@@ -43,8 +43,12 @@ func main() {
 		fs := flag.NewFlagSet("fingerprint", flag.ExitOnError)
 		timeout := fs.Duration("timeout", 0, "how long the whole fingerprint may take")
 		fs.Parse(flag.Args()[1:])
-		ctx, cancel := context.WithTimeout(context.Background(), *timeout)
-		defer cancel()
+		ctx := context.Background()
+		if *timeout > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, *timeout)
+			defer cancel()
+		}
 		result, err := guest.Fingerprint(ctx, ".")
 		if err != nil {
 			log.Fatal(err)
@@ -64,8 +68,12 @@ func main() {
 		timeout := fs.Duration("timeout", 0, "how long checking every server may take")
 		serverTimeout := fs.Duration("server-timeout", 0, "how long one server may take to start and answer")
 		fs.Parse(flag.Args()[1:])
-		ctx, cancel := context.WithTimeout(context.Background(), *timeout)
-		defer cancel()
+		ctx := context.Background()
+		if *timeout > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, *timeout)
+			defer cancel()
+		}
 		results, err := mcp.CheckFile(ctx, *file, *key, fields, *serverTimeout)
 		if err != nil {
 			log.Fatal(err)

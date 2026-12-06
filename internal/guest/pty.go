@@ -51,6 +51,8 @@ func runPTY(conn net.Conn, p guestproto.PTY) error {
 	r := &responder{conn: conn}
 	if err := r.send(guestproto.Response{Type: guestproto.RespOK}); err != nil {
 		cmd.Process.Kill()
+		tty.Close()
+		cmd.Wait()
 		return nil
 	}
 

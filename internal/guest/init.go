@@ -393,6 +393,61 @@ func mountEssentials(backend string) {
 			os.Symlink(target, link)
 		}
 	}
+	mountFstabBinds(mounted)
+}
+
+type fstabBind struct {
+	src, dst string
+}
+
+func parseFstabBinds(data string) []fstabBind {
+	var out []fstabBind
+	for _, line := range strings.Split(data, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		f := strings.Fields(line)
+		if len(f) < 4 {
+			continue
+		}
+		src, dst, opts := f[0], f[1], f[3]
+		if !filepath.IsAbs(src) || !filepath.IsAbs(dst) {
+			continue
+		}
+		if !hasMountOption(opts, "bind") {
+			continue
+		}
+		out = append(out, fstabBind{src: filepath.Clean(src), dst: filepath.Clean(dst)})
+	}
+	return out
+}
+
+func hasMountOption(opts, want string) bool {
+	for _, o := range strings.Split(opts, ",") {
+		if o == want {
+			return true
+		}
+	}
+	return false
+}
+
+func mountFstabBinds(mounted map[string]bool) {
+	data, err := os.ReadFile("/etc/fstab")
+	if err != nil {
+		return
+	}
+	for _, b := range parseFstabBinds(string(data)) {
+		if mounted[b.dst] {
+			continue
+		}
+		os.MkdirAll(b.dst, 0o755)
+		if err := unix.Mount(b.src, b.dst, "", unix.MS_BIND, ""); err != nil {
+			log.Printf("bind mount %s -> %s: %v", b.src, b.dst, err)
+			continue
+		}
+		mounted[b.dst] = true
+	}
 }
 
 func mountpoints() map[string]bool {

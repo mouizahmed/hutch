@@ -25,6 +25,23 @@ const threadSession = "hutch"
 
 func status(p guestproto.StatusParams) (guestproto.Status, error) {
 	st := guestproto.Status{Sessions: int(sessions.Load())}
+	threads, clients, viewers := defaultPTYManager.snapshot()
+	if len(threads) > 0 || clients > 0 {
+		st.Threads = threads
+		st.Clients = clients
+		st.Viewers = viewers
+	} else {
+		// Backwards-compatible fallback for any pre-v4 legacy tmux session.
+		statusLegacyTmux(&st)
+	}
+	st.Ports = listeningPorts()
+	if p.Git {
+		st.Git = gitStatus()
+	}
+	return st, nil
+}
+
+func statusLegacyTmux(st *guestproto.Status) {
 	viewed := map[int]bool{}
 	typed := map[int]int64{}
 	// Clients of the threads' session or a view grouped with it look at a window.
@@ -75,21 +92,17 @@ func status(p guestproto.StatusParams) (guestproto.Status, error) {
 		}
 		saveThreads(saved)
 	}
-	st.Ports = listeningPorts()
-	if p.Git {
-		st.Git = gitStatus()
-	}
-	return st, nil
 }
 
 // gitStatus reads /workspace's repository, or nil when it has none.
 func gitStatus() *guestproto.GitStatus {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	// The work's lines count from the parent of the first commit no remote has
 	// (the empty tree when there is none), so pushed work stops counting. Text
 	// files only, and at most 500 new ones.
-	out, err := asDev(ctx, "/workspace", "sh", "-c", `git rev-parse --git-dir >/dev/null 2>&1 || exit 3
+	out, err := asDev(ctx, "/workspace", "sh", "-c", `export GIT_OPTIONAL_LOCKS=0
+git rev-parse --git-dir >/dev/null 2>&1 || exit 3
 git symbolic-ref --short -q HEAD || echo
 git status --porcelain | wc -l
 git rev-list --count HEAD --not --remotes 2>/dev/null || echo 0
@@ -116,9 +129,13 @@ git rev-parse -q --verify HEAD >/dev/null || base=$(git hash-object -t tree /dev
 
 // listeningPorts reads TCP sockets in LISTEN state from /proc/net/tcp{,6}.
 func listeningPorts() []guestproto.ListenPort {
-	seen := map[int]*guestproto.ListenPort{}
+	return listeningPortsFrom("/proc/net/tcp", "/proc/net/tcp6")
+}
+
+func listeningPortsFrom(files ...string) []guestproto.ListenPort {
+	seen := map[int]int{}
 	var ports []guestproto.ListenPort
-	for _, file := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
+	for _, file := range files {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			continue
@@ -137,12 +154,12 @@ func listeningPorts() []guestproto.ListenPort {
 				continue
 			}
 			loopback := addr == "0100007F" || addr == "00000000000000000000000001000000"
-			if p := seen[int(port)]; p != nil {
-				p.Loopback = p.Loopback && loopback
+			if idx, ok := seen[int(port)]; ok {
+				ports[idx].Loopback = ports[idx].Loopback && loopback
 				continue
 			}
+			seen[int(port)] = len(ports)
 			ports = append(ports, guestproto.ListenPort{Port: int(port), Loopback: loopback})
-			seen[int(port)] = &ports[len(ports)-1]
 		}
 	}
 	return ports

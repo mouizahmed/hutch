@@ -145,14 +145,45 @@ func handle(ctx context.Context, conn net.Conn) {
 		r.send(guestproto.Response{Type: guestproto.RespStatus, Status: &st})
 		return
 	}
-	// A terminal running tmux is a tmux client, which status counts by whether
-	// it's on screen.
-	if req.Type != guestproto.TypePTY || req.PTY == nil || len(req.PTY.Argv) == 0 || req.PTY.Argv[0] != "tmux" {
+	if req.Type == guestproto.TypeThread {
+		r := &responder{conn: conn}
+		if req.Thread == nil {
+			r.fail(fmt.Errorf("thread request without an operation"))
+			return
+		}
+		ts, err := defaultPTYManager.handleOp(*req.Thread)
+		if err != nil {
+			r.fail(err)
+			return
+		}
+		if ts != nil {
+			r.send(guestproto.Response{Type: guestproto.RespThread, Thread: ts})
+		} else {
+			r.send(guestproto.Response{Type: guestproto.RespOK})
+		}
+		return
+	}
+	// Attached native PTY clients and legacy tmux clients are tracked via viewers
+	// (respecting HiddenOff), not raw session count.
+	isManagedClient := req.Type == guestproto.TypeAttach ||
+		(req.Type == guestproto.TypePTY && req.PTY != nil && len(req.PTY.Argv) > 0 && req.PTY.Argv[0] == "tmux")
+	if !isManagedClient {
 		sessions.Add(1)
 		defer sessions.Add(-1)
 	}
 	track(conn, true)
 	defer track(conn, false)
+
+	if req.Type == guestproto.TypeAttach {
+		if req.Attach == nil {
+			(&responder{conn: conn}).fail(fmt.Errorf("attach request without parameters"))
+			return
+		}
+		if err := defaultPTYManager.attach(conn, *req.Attach); err != nil {
+			(&responder{conn: conn}).fail(err)
+		}
+		return
+	}
 
 	if req.Type == guestproto.TypeDial {
 		if req.Dial == nil {

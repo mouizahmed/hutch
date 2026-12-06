@@ -3,9 +3,10 @@ package guestproto
 import "time"
 
 // Version 2 added input to exec (Exec.Stdin); 3 gives every process the
-// machine's environment (EnvPath), which points it at the keys proxy.
+// machine's environment (EnvPath), which points it at the keys proxy; 4 adds
+// native persistent PTY thread management in hutch-guest (replacing tmux).
 const (
-	Version = 3
+	Version = 4
 	Port    = 1024
 )
 
@@ -17,6 +18,8 @@ const (
 	TypeStatus  = "status"
 	TypeFiles   = "files"
 	TypeDial    = "dial"
+	TypeThread  = "thread"
+	TypeAttach  = "attach"
 )
 
 const (
@@ -27,6 +30,7 @@ const (
 	RespStderr = "stderr"
 	RespExit   = "exit"
 	RespStatus = "status"
+	RespThread = "thread"
 )
 
 type Request struct {
@@ -38,6 +42,37 @@ type Request struct {
 	Files   *Files        `json:"files,omitempty"`
 	Dial    *Dial         `json:"dial,omitempty"`
 	Status  *StatusParams `json:"status,omitempty"`
+	Thread  *ThreadOp     `json:"thread,omitempty"`
+	Attach  *Attach       `json:"attach,omitempty"`
+}
+
+// ThreadOp manages persistent PTY threads owned directly by hutch-guest.
+type ThreadOp struct {
+	Op       string   `json:"op"` // "new", "rm", "rename", "resume", "send"
+	N        int      `json:"n,omitempty"`
+	Argv     []string `json:"argv,omitempty"`
+	User     string   `json:"user,omitempty"`
+	Dir      string   `json:"dir,omitempty"`
+	Env      []string `json:"env,omitempty"`
+	Agent    string   `json:"agent,omitempty"`
+	Autonomy string   `json:"autonomy,omitempty"`
+	Prompt   string   `json:"prompt,omitempty"`
+	Name     string   `json:"name,omitempty"`
+	Created  int64    `json:"created,omitempty"`
+	Rows     int      `json:"rows,omitempty"`
+	Cols     int      `json:"cols,omitempty"`
+	Message  string   `json:"message,omitempty"`
+	Keep     bool     `json:"keep,omitempty"`
+}
+
+// Attach connects a streaming terminal client to a persistent thread PTY.
+// After RespOK, hutch-guest replays scrollback and streams live output; the
+// client sends InputStdin, InputResize, and InputVisibility frames.
+type Attach struct {
+	N          int    `json:"n"`
+	Rows       int    `json:"rows"`
+	Cols       int    `json:"cols"`
+	Visibility string `json:"visibility,omitempty"` // "", HiddenAway, or HiddenOff
 }
 
 // StatusParams asks for the workspace's git status. Older guests ignore it.
@@ -97,26 +132,29 @@ type PTY struct {
 }
 
 const (
-	InputStdin  = "stdin"
-	InputResize = "resize"
-	InputEOF    = "eof"
+	InputStdin      = "stdin"
+	InputResize     = "resize"
+	InputEOF        = "eof"
+	InputVisibility = "visibility"
 )
 
 type Input struct {
-	Type string `json:"type"`
-	Data []byte `json:"data,omitempty"`
-	Rows int    `json:"rows,omitempty"`
-	Cols int    `json:"cols,omitempty"`
+	Type       string `json:"type"`
+	Data       []byte `json:"data,omitempty"`
+	Rows       int    `json:"rows,omitempty"`
+	Cols       int    `json:"cols,omitempty"`
+	Visibility string `json:"visibility,omitempty"`
 }
 
 type Response struct {
-	Type     string  `json:"type"`
-	Version  int     `json:"version,omitempty"`
-	Guest    string  `json:"guest,omitempty"`
-	Error    string  `json:"error,omitempty"`
-	Data     []byte  `json:"data,omitempty"`
-	ExitCode int     `json:"exit_code,omitempty"`
-	Status   *Status `json:"status,omitempty"`
+	Type     string        `json:"type"`
+	Version  int           `json:"version,omitempty"`
+	Guest    string        `json:"guest,omitempty"`
+	Error    string        `json:"error,omitempty"`
+	Data     []byte        `json:"data,omitempty"`
+	ExitCode int           `json:"exit_code,omitempty"`
+	Status   *Status       `json:"status,omitempty"`
+	Thread   *ThreadStatus `json:"thread,omitempty"`
 }
 
 // Status is what the guest knows about activity; hutchd adds CPU from the host.
