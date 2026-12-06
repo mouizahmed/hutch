@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,8 +28,9 @@ import (
 )
 
 type Config struct {
-	Dir    string // data directory: hutch.db, master.key, bucket.json
-	Socket string // the API's Unix socket; group members of its directory may use it
+	Dir        string // data directory: hutch.db, master.key, bucket.json
+	Socket     string // the API's Unix socket; group members of its directory may use it
+	HTTPListen string // optional HTTP/JSON API + MCP listen address (overrides api.listen)
 	// Restart restarts hutchd, after a handover; Fence restarts it fenced, when
 	// another machine leads. Nil in tests.
 	Restart func()
@@ -83,8 +85,10 @@ type Server struct {
 	keyProxy *keys.Proxy
 	// revoked are the logins you were told need hutch login; dropped, each
 	// worker's last connection that ended; guarded by mu.
-	revoked map[string]bool
-	dropped map[string]*workerConn
+	revoked        map[string]bool
+	dropped        map[string]*workerConn
+	oauthSessions  map[string]*oauthSession
+	authHTTPClient *http.Client
 
 	// linkWake re-checks whether the link port should listen; backupNow backs up
 	// without waiting for backup.interval.
@@ -99,8 +103,10 @@ type Server struct {
 	// threadStates holds the latest reported state of each thread, by box and number.
 	threadStates map[string]map[int]api.ThreadState
 	// gitStates holds each box's latest git status.
-	gitStates map[string]guestproto.GitStatus
-	events    *hub
+	gitStates  map[string]guestproto.GitStatus
+	httpListen string
+	httpActive bool
+	events     *hub
 }
 
 type workerConn struct {
@@ -151,8 +157,14 @@ func New(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	if b != nil {
-		if err := (&durable.Store{Bucket: b}).CheckFormat(context.Background()); err != nil {
-			return nil, err
+		fctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		err := (&durable.Store{Bucket: b}).CheckFormat(fctx)
+		cancel()
+		if err != nil {
+			if strings.Contains(err.Error(), "has format") {
+				return nil, err
+			}
+			log.Printf("warning: bucket format check failed (%v); continuing and will retry when bucket is reachable", err)
 		}
 		s.vault.Store(&vault{bucket: b, cfg: *bcfg})
 	}
@@ -160,8 +172,15 @@ func New(cfg Config) (*Server, error) {
 }
 
 func (s *Server) Run(ctx context.Context) error {
-	errc := make(chan error, 1)
+	errc := make(chan error, 2)
 	go func() { errc <- s.listenAPI(ctx) }()
+	if addr := s.resolveHTTPListen(); addr != "" {
+		go func() {
+			if err := s.listenHTTP(ctx, addr); err != nil {
+				errc <- err
+			}
+		}()
+	}
 	if s.vault.Load() == nil {
 		log.Printf("no bucket: nothing is backed up until hutch machine bucket")
 	}
@@ -171,12 +190,56 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.maxAwakeLoop(ctx)
 	go s.linkLoop(ctx)
 	go s.leadLoop(ctx)
+	go s.authRefreshLoop(ctx)
 	select {
 	case <-ctx.Done():
 		return nil
 	case err := <-errc:
 		return err
 	}
+}
+
+func (s *Server) resolveHTTPListen() string {
+	if addr := strings.TrimSpace(s.cfg.HTTPListen); addr != "" {
+		return addr
+	}
+	if cfg, err := s.settings(); err == nil {
+		return strings.TrimSpace(cfg.String("api.listen"))
+	}
+	return ""
+}
+
+func (s *Server) listenHTTP(ctx context.Context, addr string) error {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("http api listen %s: %w", addr, err)
+	}
+	actual := ln.Addr().String()
+	s.mu.Lock()
+	s.httpListen = actual
+	s.httpActive = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.httpActive = false
+		s.mu.Unlock()
+	}()
+	log.Printf("http api listening on %s", actual)
+
+	srv := &http.Server{
+		Handler:           s.HTTPHandler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	go func() {
+		<-ctx.Done()
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutCtx)
+	}()
+	if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
+		return fmt.Errorf("http api serve: %w", err)
+	}
+	return nil
 }
 
 // listenAPI serves the CLI on a Unix socket; CLIs reach it through
@@ -387,9 +450,6 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 					go s.relieve(w)
 				}
 			}
-			for _, c := range r.Crashed {
-				go s.recoverCrash(workerID, c)
-			}
 			for _, id := range r.ForceSlept {
 				machine := workerID
 				if w != nil {
@@ -429,6 +489,9 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 				for _, t := range alerts {
 					s.alert(t)
 				}
+			}
+			for _, c := range r.Crashed {
+				go s.recoverCrash(workerID, c)
 			}
 			s.changed()
 			return nil, nil

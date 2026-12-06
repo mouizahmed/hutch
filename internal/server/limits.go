@@ -28,15 +28,14 @@ func (s *Server) limits(key string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	d, err := s.store.config("machine")
+	if v.Layer != config.User {
+		return v.Value, nil
+	}
+	mcfg, err := s.machineSettings()
 	if err != nil {
 		return nil, err
 	}
-	doc, err := config.Parse(config.Machine, "machine config", []byte(d.Content))
-	if err != nil {
-		return nil, err
-	}
-	sv, err := config.New(doc).Get(key)
+	sv, err := mcfg.Get(key)
 	if err != nil || sv.Layer != config.Machine {
 		return v.Value, err
 	}
@@ -49,12 +48,12 @@ func (s *Server) limits(key string) (any, error) {
 	return v.Value, nil
 }
 
-func (s *Server) limitInt(key string) int64 {
+func (s *Server) limitInt(key string) (int64, error) {
 	v, err := s.limits(key)
 	if err != nil {
-		return 0
+		return 0, err
 	}
-	return v.(int64)
+	return v.(int64), nil
 }
 
 // placeWait places a box, waiting (queued, with a notification) while a limit is

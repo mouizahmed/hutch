@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -14,7 +15,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"text/template"
 
 	"github.com/hashicorp/yamux"
@@ -47,12 +47,8 @@ func project(ctx context.Context, sess *yamux.Session) (*config.Repo, *config.Co
 }
 
 func git(root string, args ...string) (string, error) {
-	out, err := exec.Command("git", append([]string{"-C", root}, args...)...).Output()
+	out, err := gitRaw(root, args...)
 	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) && len(ee.Stderr) > 0 {
-			return "", fmt.Errorf("git %s: %s", args[0], strings.TrimSpace(string(ee.Stderr)))
-		}
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
@@ -247,26 +243,30 @@ func templateCommands() *cobra.Command {
 
 	var buildFlags, snapFlags formFlags
 	var commit bool
+	prepareTemplate := func(ctx context.Context, sess *yamux.Session, flags formFlags) (api.TemplateParams, error) {
+		repo, cfg, err := project(ctx, sess)
+		if err != nil {
+			return api.TemplateParams{}, err
+		}
+		if cfg, err = confirmSettings(ctx, sess, repo, cfg, flags, false); err != nil {
+			return api.TemplateParams{}, err
+		}
+		if err := readyRecipe(ctx, sess, repo, commit); err != nil {
+			return api.TemplateParams{}, err
+		}
+		p, err := templateParams(repo, cfg, true)
+		if err != nil {
+			return api.TemplateParams{}, err
+		}
+		return p, syncSecrets(ctx, sess, repo)
+	}
 	build := &cobra.Command{
 		Use:   "build",
 		Short: "Run the committed recipe in a fresh VM and verify it",
 		Args:  cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
-			repo, cfg, err := project(ctx, sess)
+			p, err := prepareTemplate(ctx, sess, buildFlags)
 			if err != nil {
-				return err
-			}
-			if cfg, err = confirmSettings(ctx, sess, repo, cfg, buildFlags, false); err != nil {
-				return err
-			}
-			if err := readyRecipe(ctx, sess, repo, commit); err != nil {
-				return err
-			}
-			p, err := templateParams(repo, cfg, true)
-			if err != nil {
-				return err
-			}
-			if err := syncSecrets(ctx, sess, repo); err != nil {
 				return err
 			}
 			var b api.Box
@@ -283,21 +283,8 @@ func templateCommands() *cobra.Command {
 		Short: "Freeze the recipe at HEAD as a new template version (builds it if needed)",
 		Args:  cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
-			repo, cfg, err := project(ctx, sess)
+			p, err := prepareTemplate(ctx, sess, snapFlags)
 			if err != nil {
-				return err
-			}
-			if cfg, err = confirmSettings(ctx, sess, repo, cfg, snapFlags, false); err != nil {
-				return err
-			}
-			if err := readyRecipe(ctx, sess, repo, commit); err != nil {
-				return err
-			}
-			p, err := templateParams(repo, cfg, true)
-			if err != nil {
-				return err
-			}
-			if err := syncSecrets(ctx, sess, repo); err != nil {
 				return err
 			}
 			var t api.Template
@@ -350,16 +337,15 @@ func templateCommands() *cobra.Command {
 				fmt.Println("no template versions yet: hutch template snapshot")
 				return nil
 			}
-			tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-			fmt.Fprintln(tw, "VERSION\tRECIPE\tFROM\tSIZE\tCREATED")
-			for i, t := range ts {
-				mark := ""
-				if i == 0 {
-					mark = "  (new boxes)"
+			return writeTable("VERSION\tRECIPE\tFROM\tSIZE\tCREATED", func(tw io.Writer) {
+				for i, t := range ts {
+					mark := ""
+					if i == 0 {
+						mark = "  (new boxes)"
+					}
+					fmt.Fprintf(tw, "v%d\t%.12s\t%s\t%d vCPU, %s\t%s%s\n", t.Version, t.Commit, shortImage(t.Image), t.VCPUs, mib(t.MemMiB), ago(t.Created), mark)
 				}
-				fmt.Fprintf(tw, "v%d\t%.12s\t%s\t%d vCPU, %s\t%s%s\n", t.Version, t.Commit, shortImage(t.Image), t.VCPUs, mib(t.MemMiB), ago(t.Created), mark)
-			}
-			return tw.Flush()
+			})
 		}),
 	}
 
@@ -698,24 +684,23 @@ func sizesCommand() *cobra.Command {
 				enc.SetIndent("", "  ")
 				return enc.Encode(opts)
 			}
-			tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-			fmt.Fprintln(tw, "SIZE\tFITS PER WORKER\t")
-			for _, o := range opts {
-				var fits []string
-				for name, n := range o.Fits {
-					if n > 0 && slices.Contains(o.Caps, name) {
-						fits = append(fits, fmt.Sprintf("%s: %d at full use, more as they use less", name, n))
-					} else {
-						fits = append(fits, fmt.Sprintf("%s: %d", name, n))
+			return writeTable("SIZE\tFITS PER WORKER\t", func(tw io.Writer) {
+				for _, o := range opts {
+					var fits []string
+					for name, n := range o.Fits {
+						if n > 0 && slices.Contains(o.Caps, name) {
+							fits = append(fits, fmt.Sprintf("%s: %d at full use, more as they use less", name, n))
+						} else {
+							fits = append(fits, fmt.Sprintf("%s: %d", name, n))
+						}
 					}
+					mark := ""
+					if o.Current {
+						mark = "(this project)"
+					}
+					fmt.Fprintf(tw, "%d vCPU, %s\t%s\t%s\n", o.CPU, o.Memory, strings.Join(fits, ", "), mark)
 				}
-				mark := ""
-				if o.Current {
-					mark = "(this project)"
-				}
-				fmt.Fprintf(tw, "%d vCPU, %s\t%s\t%s\n", o.CPU, o.Memory, strings.Join(fits, ", "), mark)
-			}
-			return tw.Flush()
+			})
 		}),
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")

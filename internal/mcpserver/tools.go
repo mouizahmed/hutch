@@ -1,0 +1,598 @@
+package mcpserver
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+type toolDefinition struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	InputSchema map[string]any `json:"inputSchema"`
+}
+
+type toolContent struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+type toolCallResult struct {
+	Content           []toolContent `json:"content"`
+	StructuredContent any           `json:"structuredContent,omitempty"`
+	IsError           bool          `json:"isError"`
+}
+
+type toolCallParams struct {
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments,omitempty"`
+}
+
+func toolDefinitions() []toolDefinition {
+	return []toolDefinition{
+		{
+			Name:        "hutch_list_boxes",
+			Description: "List all Hutch sandboxes.",
+			InputSchema: map[string]any{
+				"type":                 "object",
+				"properties":           map[string]any{},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "hutch_get_box",
+			Description: "Get details for a specific Hutch sandbox.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"id": map[string]any{
+						"type":        "string",
+						"description": "Sandbox ID.",
+					},
+				},
+				"required":             []string{"id"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "hutch_create_box",
+			Description: "Create a new Hutch sandbox.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"id": map[string]any{
+						"type":        "string",
+						"description": "Optional sandbox ID.",
+					},
+					"project": map[string]any{
+						"type":        "string",
+						"description": "Optional project name or path.",
+					},
+					"image": map[string]any{
+						"type":        "string",
+						"description": "Optional base image name.",
+					},
+					"branch": map[string]any{
+						"type":        "string",
+						"description": "Optional git branch name.",
+					},
+					"worker": map[string]any{
+						"type":        "string",
+						"description": "Optional target worker name.",
+					},
+					"vcpus": map[string]any{
+						"type":        "integer",
+						"minimum":     1,
+						"description": "Optional vCPU count.",
+					},
+					"mem_mib": map[string]any{
+						"type":        "integer",
+						"minimum":     1,
+						"description": "Optional memory allocation in MiB.",
+					},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "hutch_exec",
+			Description: "Execute a command inside a Hutch sandbox.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"box": map[string]any{
+						"type":        "string",
+						"description": "Target sandbox ID.",
+					},
+					"command": map[string]any{
+						"type":        "string",
+						"description": "Shell command to run via sh -lc when argv is empty.",
+					},
+					"argv": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "Explicit command argument vector.",
+					},
+					"dir": map[string]any{
+						"type":        "string",
+						"description": "Optional working directory inside the sandbox.",
+					},
+					"user": map[string]any{
+						"type":        "string",
+						"description": "Optional user to execute the command as.",
+					},
+				},
+				"required":             []string{"box"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "hutch_run_agent",
+			Description: "Run a coding agent headlessly inside a Hutch sandbox.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"box": map[string]any{
+						"type":        "string",
+						"description": "Target sandbox ID.",
+					},
+					"prompt": map[string]any{
+						"type":        "string",
+						"description": "Prompt for the coding agent.",
+					},
+					"agent": map[string]any{
+						"type":        "string",
+						"description": "Optional agent harness name.",
+					},
+					"model": map[string]any{
+						"type":        "string",
+						"description": "Optional model identifier.",
+					},
+					"autonomy": map[string]any{
+						"type":        "string",
+						"description": "Optional autonomy level.",
+					},
+					"session_id": map[string]any{
+						"type":        "string",
+						"description": "Optional session ID to resume.",
+					},
+					"dir": map[string]any{
+						"type":        "string",
+						"description": "Optional working directory inside the sandbox.",
+					},
+				},
+				"required":             []string{"box", "prompt"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "hutch_read_file",
+			Description: "Read a file or list a directory inside a Hutch sandbox.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"box": map[string]any{
+						"type":        "string",
+						"description": "Target sandbox ID.",
+					},
+					"path": map[string]any{
+						"type":        "string",
+						"description": "File or directory path inside the sandbox.",
+					},
+				},
+				"required":             []string{"box", "path"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "hutch_write_file",
+			Description: "Write content to a file inside a Hutch sandbox.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"box": map[string]any{
+						"type":        "string",
+						"description": "Target sandbox ID.",
+					},
+					"path": map[string]any{
+						"type":        "string",
+						"description": "Destination file path inside the sandbox.",
+					},
+					"content": map[string]any{
+						"type":        "string",
+						"description": "File contents to write.",
+					},
+				},
+				"required":             []string{"box", "path", "content"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "hutch_git_diff",
+			Description: "Get git branch, status, and diff for a Hutch sandbox.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"box": map[string]any{
+						"type":        "string",
+						"description": "Target sandbox ID.",
+					},
+				},
+				"required":             []string{"box"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "hutch_wake_box",
+			Description: "Wake a sleeping Hutch sandbox.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"id": map[string]any{
+						"type":        "string",
+						"description": "Sandbox ID.",
+					},
+				},
+				"required":             []string{"id"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "hutch_sleep_box",
+			Description: "Put a running Hutch sandbox to sleep.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"id": map[string]any{
+						"type":        "string",
+						"description": "Sandbox ID.",
+					},
+				},
+				"required":             []string{"id"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "hutch_remove_box",
+			Description: "Remove a Hutch sandbox.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"id": map[string]any{
+						"type":        "string",
+						"description": "Sandbox ID.",
+					},
+				},
+				"required":             []string{"id"},
+				"additionalProperties": false,
+			},
+		},
+	}
+}
+
+func (s *Server) handleToolCall(ctx context.Context, rawParams json.RawMessage) (*toolCallResult, *rpcError) {
+	if len(bytes.TrimSpace(rawParams)) == 0 {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "missing params for tools/call"}
+	}
+	var params toolCallParams
+	if err := json.Unmarshal(rawParams, &params); err != nil {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "invalid tools/call params: " + err.Error()}
+	}
+	if strings.TrimSpace(params.Name) == "" {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "missing tool name"}
+	}
+
+	args := params.Arguments
+	if len(bytes.TrimSpace(args)) == 0 || bytes.Equal(bytes.TrimSpace(args), []byte("null")) {
+		args = json.RawMessage(`{}`)
+	}
+
+	switch params.Name {
+	case "hutch_list_boxes":
+		return s.toolListBoxes(ctx, args)
+	case "hutch_get_box":
+		return s.toolGetBox(ctx, args)
+	case "hutch_create_box":
+		return s.toolCreateBox(ctx, args)
+	case "hutch_exec":
+		return s.toolExec(ctx, args)
+	case "hutch_run_agent":
+		return s.toolRunAgent(ctx, args)
+	case "hutch_read_file":
+		return s.toolReadFile(ctx, args)
+	case "hutch_write_file":
+		return s.toolWriteFile(ctx, args)
+	case "hutch_git_diff":
+		return s.toolGitDiff(ctx, args)
+	case "hutch_wake_box":
+		return s.toolWakeBox(ctx, args)
+	case "hutch_sleep_box":
+		return s.toolSleepBox(ctx, args)
+	case "hutch_remove_box":
+		return s.toolRemoveBox(ctx, args)
+	default:
+		return nil, &rpcError{Code: errCodeMethodNotFound, Message: fmt.Sprintf("unknown tool: %s", params.Name)}
+	}
+}
+
+func decodeToolArgs(raw json.RawMessage, dst any) *rpcError {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return &rpcError{Code: errCodeInvalidParams, Message: "invalid tool arguments: " + err.Error()}
+	}
+	return nil
+}
+
+func toolJSONResult(textPayload any, structured any, isError bool) *toolCallResult {
+	b, err := json.Marshal(textPayload)
+	if err != nil {
+		return toolErrorResult(fmt.Errorf("marshal tool result: %w", err))
+	}
+	return &toolCallResult{
+		Content: []toolContent{
+			{Type: "text", Text: string(b)},
+		},
+		StructuredContent: structured,
+		IsError:           isError,
+	}
+}
+
+func toolErrorResult(err error) *toolCallResult {
+	return &toolCallResult{
+		Content: []toolContent{
+			{Type: "text", Text: err.Error()},
+		},
+		IsError: true,
+	}
+}
+
+func (s *Server) ensureBackend() *toolCallResult {
+	if s.backend == nil {
+		return toolErrorResult(fmt.Errorf("mcp backend is not configured"))
+	}
+	return nil
+}
+
+func (s *Server) toolListBoxes(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var args struct{}
+	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	boxes, err := s.backend.ListBoxes(ctx)
+	if err != nil {
+		return toolErrorResult(err), nil
+	}
+	if boxes == nil {
+		boxes = []BoxInfo{}
+	}
+	return toolJSONResult(boxes, map[string]any{"boxes": boxes}, false), nil
+}
+
+func (s *Server) toolGetBox(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var args struct {
+		ID string `json:"id"`
+	}
+	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if strings.TrimSpace(args.ID) == "" {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "id is required"}
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	box, err := s.backend.GetBox(ctx, args.ID)
+	if err != nil {
+		return toolErrorResult(err), nil
+	}
+	return toolJSONResult(box, box, false), nil
+}
+
+func (s *Server) toolCreateBox(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var req CreateBoxRequest
+	if rpcErr := decodeToolArgs(raw, &req); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if req.VCPUs < 0 {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "vcpus must be positive"}
+	}
+	if req.MemMiB < 0 {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "mem_mib must be positive"}
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	box, err := s.backend.CreateBox(ctx, req)
+	if err != nil {
+		return toolErrorResult(err), nil
+	}
+	return toolJSONResult(box, box, false), nil
+}
+
+func (s *Server) toolExec(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var req ExecRequest
+	if rpcErr := decodeToolArgs(raw, &req); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if strings.TrimSpace(req.Box) == "" {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "box is required"}
+	}
+	if strings.TrimSpace(req.Command) == "" && len(req.Argv) == 0 {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "either command or argv is required"}
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	res, err := s.backend.Exec(ctx, req)
+	if err != nil {
+		return toolErrorResult(err), nil
+	}
+	return toolJSONResult(res, res, false), nil
+}
+
+func (s *Server) toolRunAgent(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var req RunAgentRequest
+	if rpcErr := decodeToolArgs(raw, &req); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if strings.TrimSpace(req.Box) == "" {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "box is required"}
+	}
+	if strings.TrimSpace(req.Prompt) == "" {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "prompt is required"}
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	res, err := s.backend.RunAgent(ctx, req)
+	if err != nil {
+		return toolErrorResult(err), nil
+	}
+	return toolJSONResult(res, res, res.IsError), nil
+}
+
+func (s *Server) toolReadFile(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var args struct {
+		Box  string `json:"box"`
+		Path string `json:"path"`
+	}
+	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if strings.TrimSpace(args.Box) == "" {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "box is required"}
+	}
+	if strings.TrimSpace(args.Path) == "" {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "path is required"}
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	fc, err := s.backend.ReadFile(ctx, args.Box, args.Path)
+	if err != nil {
+		return toolErrorResult(err), nil
+	}
+	return toolJSONResult(fc, fc, false), nil
+}
+
+func (s *Server) toolWriteFile(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var args struct {
+		Box     string  `json:"box"`
+		Path    string  `json:"path"`
+		Content *string `json:"content"`
+	}
+	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if strings.TrimSpace(args.Box) == "" {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "box is required"}
+	}
+	if strings.TrimSpace(args.Path) == "" {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "path is required"}
+	}
+	if args.Content == nil {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "content is required"}
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	if err := s.backend.WriteFile(ctx, args.Box, args.Path, *args.Content); err != nil {
+		return toolErrorResult(err), nil
+	}
+	out := map[string]any{
+		"ok":    true,
+		"box":   args.Box,
+		"path":  args.Path,
+		"bytes": len(*args.Content),
+	}
+	return toolJSONResult(out, out, false), nil
+}
+
+func (s *Server) toolGitDiff(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var args struct {
+		Box string `json:"box"`
+	}
+	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if strings.TrimSpace(args.Box) == "" {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "box is required"}
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	diff, err := s.backend.GitDiff(ctx, args.Box)
+	if err != nil {
+		return toolErrorResult(err), nil
+	}
+	return toolJSONResult(diff, diff, false), nil
+}
+
+func (s *Server) toolWakeBox(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var args struct {
+		ID string `json:"id"`
+	}
+	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if strings.TrimSpace(args.ID) == "" {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "id is required"}
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	box, err := s.backend.WakeBox(ctx, args.ID)
+	if err != nil {
+		return toolErrorResult(err), nil
+	}
+	return toolJSONResult(box, box, false), nil
+}
+
+func (s *Server) toolSleepBox(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var args struct {
+		ID string `json:"id"`
+	}
+	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if strings.TrimSpace(args.ID) == "" {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "id is required"}
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	box, err := s.backend.SleepBox(ctx, args.ID)
+	if err != nil {
+		return toolErrorResult(err), nil
+	}
+	return toolJSONResult(box, box, false), nil
+}
+
+func (s *Server) toolRemoveBox(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var args struct {
+		ID string `json:"id"`
+	}
+	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if strings.TrimSpace(args.ID) == "" {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "id is required"}
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	if err := s.backend.RemoveBox(ctx, args.ID); err != nil {
+		return toolErrorResult(err), nil
+	}
+	out := map[string]any{
+		"ok": true,
+		"id": args.ID,
+	}
+	return toolJSONResult(out, out, false), nil
+}

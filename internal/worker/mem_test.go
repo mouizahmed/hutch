@@ -67,6 +67,36 @@ func TestApplyDiff(t *testing.T) {
 	}
 }
 
+func TestCompactCopy(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+	// Pages: 0=data, 1=hole, 2=explicit zeros (should become hole), 3-4=data, 5-7=trailing hole.
+	writePages(t, src, 8, map[int][]byte{
+		0: page(1),
+		2: page(0),
+		3: page(3),
+		4: page(4),
+	})
+
+	if err := compactCopy(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := bytes.Join([][]byte{page(1), page(0), page(0), page(3), page(4), page(0), page(0), page(0)}, nil)
+	if !bytes.Equal(got, want) {
+		t.Fatalf("compactCopy bytes differ: got len %d, want len %d", len(got), len(want))
+	}
+	if !isData(t, dst, 0) || !isData(t, dst, 3) || !isData(t, dst, 4) {
+		t.Error("expected data pages 0, 3, 4 to be allocated")
+	}
+	if isData(t, dst, 1) || isData(t, dst, 2) || isData(t, dst, 5) {
+		t.Error("expected zero/hole pages 1, 2, 5 to remain sparse holes")
+	}
+}
+
 func isData(t *testing.T, path string, pageN int) bool {
 	f, err := os.Open(path)
 	if err != nil {

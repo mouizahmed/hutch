@@ -141,6 +141,7 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 				b.Worker = w.id
 				if err := s.store.putBox(b); err != nil {
 					log.Printf("worker %s: adopt %s: %v", w.id, b.ID, err)
+					keep = append(keep, b)
 					continue
 				}
 				s.store.putMeta(b.ID, boxMeta{project: b.Project, uid: b.UID})
@@ -169,6 +170,11 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 		r, rerr := s.returned(ctx, w, b)
 		if rerr != nil {
 			log.Printf("worker %s: keep stale %s: %v", w.id, b.ID, rerr)
+			if r.ID != "" && r.ID != b.ID {
+				keep = append(keep, r)
+			} else if err == nil && known.Worker == w.id {
+				keep = append(keep, b)
+			}
 			continue
 		}
 		keep = append(keep, r)
@@ -232,6 +238,7 @@ func (s *Server) archiveLoop(ctx context.Context) {
 		after := cfg.Duration("archive_after")
 		since, err := s.store.statesSince()
 		if err != nil {
+			log.Printf("archive: statesSince: %v", err)
 			continue
 		}
 		boxes, err := s.store.boxes()
@@ -271,6 +278,7 @@ func (s *Server) maxAwakeLoop(ctx context.Context) {
 		max := v.(time.Duration)
 		since, err := s.store.statesSince()
 		if err != nil {
+			log.Printf("max awake: statesSince: %v", err)
 			continue
 		}
 		boxes, err := s.store.boxes()
@@ -316,7 +324,10 @@ func (s *Server) admitWake(ctx context.Context, b api.Box) (api.Box, func(), err
 				}
 			}
 		}
-		lim := s.limitInt("limits.awake_boxes")
+		lim, err := s.limitInt("limits.awake_boxes")
+		if err != nil {
+			return b, nil, err
+		}
 		cfg, err := s.settingsOn(b.Worker)
 		if err != nil {
 			return b, nil, err

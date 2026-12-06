@@ -17,6 +17,7 @@ type searchState struct {
 	input  textinput.Model
 	typing bool
 	query  string
+	words  []string
 }
 
 func (m *tui) startSearch() tea.Cmd {
@@ -46,6 +47,7 @@ func (m *tui) searchKey(msg tea.KeyPressMsg) tea.Cmd {
 	var cmd tea.Cmd
 	m.search.input, cmd = m.search.input.Update(msg)
 	m.search.query = strings.TrimSpace(m.search.input.Value())
+	m.search.words = strings.Fields(strings.ToLower(m.search.query))
 	m.build()
 	m.sync()
 	return cmd
@@ -67,7 +69,10 @@ func (m *tui) threadMatches(b api.Box, t api.Thread) bool {
 
 // searchHits reports whether every word of the query is in one of fields.
 func (m *tui) searchHits(fields ...string) bool {
-	words := strings.Fields(strings.ToLower(m.search.query))
+	words := m.search.words
+	if len(words) == 0 && m.search.query != "" {
+		words = strings.Fields(strings.ToLower(m.search.query))
+	}
 	hay := strings.ToLower(strings.Join(fields, " "))
 	for _, w := range words {
 		if !strings.Contains(hay, w) {

@@ -1,0 +1,98 @@
+package mcpserver
+
+import "context"
+
+// ProtocolVersion is the MCP protocol version implemented by this server.
+const ProtocolVersion = "2025-03-26"
+
+// BoxInfo describes a Hutch sandbox.
+type BoxInfo struct {
+	ID       string `json:"id"`
+	State    string `json:"state"`
+	Machine  string `json:"machine,omitempty"`
+	Worker   string `json:"worker,omitempty"`
+	Image    string `json:"image,omitempty"`
+	Branch   string `json:"branch,omitempty"`
+	VCPUs    int    `json:"vcpus,omitempty"`
+	MemMiB   int    `json:"mem_mib,omitempty"`
+	Changes  int    `json:"changes,omitempty"`
+	Unpushed int    `json:"unpushed,omitempty"`
+}
+
+// CreateBoxRequest specifies parameters for creating a new sandbox.
+type CreateBoxRequest struct {
+	ID      string `json:"id,omitempty"`
+	Project string `json:"project,omitempty"`
+	Image   string `json:"image,omitempty"`
+	Branch  string `json:"branch,omitempty"`
+	Worker  string `json:"worker,omitempty"`
+	VCPUs   int    `json:"vcpus,omitempty"`
+	MemMiB  int    `json:"mem_mib,omitempty"`
+}
+
+// ExecRequest specifies a command to run inside a sandbox.
+type ExecRequest struct {
+	Box     string   `json:"box"`
+	Command string   `json:"command,omitempty"` // run via sh -lc if Argv is empty
+	Argv    []string `json:"argv,omitempty"`
+	Dir     string   `json:"dir,omitempty"`
+	User    string   `json:"user,omitempty"`
+}
+
+// ExecResult holds the result of executing a command inside a sandbox.
+type ExecResult struct {
+	ExitCode int    `json:"exit_code"`
+	Stdout   string `json:"stdout"`
+	Stderr   string `json:"stderr"`
+}
+
+// RunAgentRequest specifies a headless agent invocation inside a sandbox.
+type RunAgentRequest struct {
+	Box       string `json:"box"`
+	Prompt    string `json:"prompt"`
+	Agent     string `json:"agent,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Autonomy  string `json:"autonomy,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
+	Dir       string `json:"dir,omitempty"`
+}
+
+// RunAgentResult holds the output of a headless agent invocation.
+type RunAgentResult struct {
+	SessionID string   `json:"session_id,omitempty"`
+	Text      string   `json:"text"`
+	ToolsUsed []string `json:"tools_used,omitempty"`
+	ExitCode  int      `json:"exit_code"`
+	IsError   bool     `json:"is_error,omitempty"`
+	Stderr    string   `json:"stderr,omitempty"`
+}
+
+// FileContent represents the contents of a file or directory listing in a sandbox.
+type FileContent struct {
+	Path    string   `json:"path"`
+	IsDir   bool     `json:"is_dir,omitempty"`
+	Content string   `json:"content,omitempty"`
+	Entries []string `json:"entries,omitempty"`
+}
+
+// GitDiffResult holds git branch, status, and diff output for a sandbox.
+type GitDiffResult struct {
+	Branch string `json:"branch,omitempty"`
+	Status string `json:"status"`
+	Diff   string `json:"diff"`
+}
+
+// Backend abstracts Hutch operations exposed by the MCP server.
+type Backend interface {
+	ListBoxes(ctx context.Context) ([]BoxInfo, error)
+	GetBox(ctx context.Context, id string) (BoxInfo, error)
+	CreateBox(ctx context.Context, req CreateBoxRequest) (BoxInfo, error)
+	WakeBox(ctx context.Context, id string) (BoxInfo, error)
+	SleepBox(ctx context.Context, id string) (BoxInfo, error)
+	RemoveBox(ctx context.Context, id string) error
+	Exec(ctx context.Context, req ExecRequest) (ExecResult, error)
+	RunAgent(ctx context.Context, req RunAgentRequest) (RunAgentResult, error)
+	ReadFile(ctx context.Context, box, path string) (FileContent, error)
+	WriteFile(ctx context.Context, box, path, content string) error
+	GitDiff(ctx context.Context, box string) (GitDiffResult, error)
+}

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/durable"
@@ -28,7 +29,10 @@ func (s *Server) projectSecretFiles(project string) ([]guestproto.File, string, 
 		return nil, "", err
 	}
 	var files []guestproto.File
-	return files, digest, json.Unmarshal(plain, &files)
+	if err := json.Unmarshal(plain, &files); err != nil {
+		return nil, "", err
+	}
+	return files, digest, nil
 }
 
 func (s *Server) secretsGet(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
@@ -53,6 +57,13 @@ func (s *Server) secretsPut(ctx context.Context, params json.RawMessage, _ *rpc.
 	}
 	if _, err := s.store.project(p.Project); err != nil {
 		return nil, err
+	}
+	seen := make(map[string]bool, len(p.Files))
+	for _, f := range p.Files {
+		if seen[f.Path] {
+			return nil, fmt.Errorf("duplicate secret path %q", f.Path)
+		}
+		seen[f.Path] = true
 	}
 	plain, err := json.Marshal(p.Files)
 	if err != nil {

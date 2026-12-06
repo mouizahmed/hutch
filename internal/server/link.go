@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -205,6 +207,53 @@ func (s *Server) linkAddr() string {
 	return ":" + strconv.FormatInt(c.Int("machine.link_port"), 10)
 }
 
+const linkCertRenewBefore = 30 * 24 * time.Hour
+
+type linkCertCache struct {
+	mu      sync.Mutex
+	cert    *tls.Certificate
+	address string
+	caCert  []byte
+	now     func() time.Time
+}
+
+func (c *linkCertCache) get(l *linkState) (*tls.Certificate, error) {
+	if l == nil {
+		return nil, errors.New("no link CA")
+	}
+	now := time.Now
+	if c.now != nil {
+		now = c.now
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cert != nil && c.address == l.address && bytes.Equal(c.caCert, l.ca.Cert.Raw) {
+		leaf := c.cert.Leaf
+		if leaf == nil && len(c.cert.Certificate) > 0 {
+			if parsed, err := x509.ParseCertificate(c.cert.Certificate[0]); err == nil {
+				c.cert.Leaf = parsed
+				leaf = parsed
+			}
+		}
+		if leaf != nil && leaf.NotAfter.Sub(now()) >= linkCertRenewBefore {
+			return c.cert, nil
+		}
+	}
+	cert, err := l.ca.ServerCert([]string{l.address})
+	if err != nil {
+		return nil, err
+	}
+	if cert.Leaf == nil && len(cert.Certificate) > 0 {
+		if parsed, err := x509.ParseCertificate(cert.Certificate[0]); err == nil {
+			cert.Leaf = parsed
+		}
+	}
+	c.cert = &cert
+	c.address = l.address
+	c.caCert = slices.Clone(l.ca.Cert.Raw)
+	return c.cert, nil
+}
+
 func (s *Server) listenLink(ctx context.Context, addr string) (net.Addr, error) {
 	l, err := s.store.link()
 	if err != nil || l == nil {
@@ -212,29 +261,19 @@ func (s *Server) listenLink(ctx context.Context, addr string) (net.Addr, error) 
 	}
 	pool := x509.NewCertPool()
 	pool.AddCert(l.ca.Cert)
-	var mu sync.Mutex
-	var cert *tls.Certificate
-	var certFor string
+	var certs linkCertCache
 	conf := &tls.Config{
 		ClientAuth: tls.VerifyClientCertIfGiven,
 		ClientCAs:  pool,
 		MinVersion: tls.VersionTLS13,
-		// Issued for the address workers dial, again if it changes.
+		// Issued for the address workers dial, again if it changes, the CA
+		// changes, or the certificate nears expiry.
 		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 			l, err := s.store.link()
 			if err != nil {
 				return nil, err
 			}
-			mu.Lock()
-			defer mu.Unlock()
-			if cert == nil || certFor != l.address {
-				c, err := l.ca.ServerCert([]string{l.address})
-				if err != nil {
-					return nil, err
-				}
-				cert, certFor = &c, l.address
-			}
-			return cert, nil
+			return certs.get(l)
 		},
 	}
 	ln, err := tls.Listen("tcp", addr, conf)

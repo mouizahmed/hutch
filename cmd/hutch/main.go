@@ -62,6 +62,7 @@ func newRoot() *cobra.Command {
 	root.AddGroup(&cobra.Group{ID: "boxes", Title: "Boxes:"}, &cobra.Group{ID: "projects", Title: "Projects and templates:"},
 		&cobra.Group{ID: "setup", Title: "Setup:"})
 	root.AddCommand(boxCommands()...)
+	root.AddCommand(headlessRunCommand())
 	root.AddCommand(sessionCommands()...)
 	root.AddCommand(threadCommands()...)
 	root.AddCommand(gitCommands()...)
@@ -70,7 +71,7 @@ func newRoot() *cobra.Command {
 	root.AddCommand(statusCommand(), eventsCommand())
 	root.AddCommand(setupCommands()...)
 	root.AddCommand(moveCommand(), resizeCommand(), doctorCommand())
-	root.AddCommand(configCommands(), initCommand(), templateCommands(), projectCommands(), sizesCommand(), userCommands(), loginCommand())
+	root.AddCommand(configCommands(), initCommand(), templateCommands(), projectCommands(), sizesCommand(), userCommands(), loginCommand(), authCommands(), apiCommands(), mcpCommand())
 
 	setHelp(root)
 	return root
@@ -94,10 +95,33 @@ func dial() (*yamux.Session, error) {
 }
 
 func dialTarget(target string) (*yamux.Session, error) {
-	sess, err := client.Dial(target, client.Socket)
+	return dialTargetWith(target, false)
+}
+
+// errNoMachine is returned when neither a remote machine nor a local hutchd
+// socket is present yet (first-run state).
+var errNoMachine = errors.New("no machine set")
+
+func dialTargetWith(target string, fresh bool) (*yamux.Session, error) {
+	var (
+		sess *yamux.Session
+		err  error
+	)
+	if fresh {
+		sess, err = client.DialFresh(target, client.Socket)
+	} else {
+		sess, err = client.Dial(target, client.Socket)
+	}
 	if err != nil {
 		if target == "" {
-			return nil, fmt.Errorf("no machine set (hutch setup <ssh-host>, or machine in %s) and no hutchd on this computer: %w", config.UserPath(), err)
+			switch {
+			case errors.Is(err, os.ErrNotExist):
+				return nil, fmt.Errorf("%w: run `hutch setup <ssh-host>` to set up a server, or `hutch config set machine <ssh-host>` to connect to an existing one", errNoMachine)
+			case errors.Is(err, os.ErrPermission):
+				return nil, fmt.Errorf("cannot access local hutchd (%s: permission denied); log out and back in if you were just added to the hutch group", client.Socket)
+			default:
+				return nil, fmt.Errorf("%w (hutch setup <ssh-host>, or machine in %s) and no hutchd on this computer: %w", errNoMachine, config.UserPath(), err)
+			}
 		}
 		return nil, fmt.Errorf("connect to %s: %w", target, err)
 	}
@@ -133,20 +157,39 @@ var leadDown bool
 
 // connect opens a session to the machine and syncs the user config with it.
 func connect() (*yamux.Session, error) {
-	return connectTarget(machineTarget())
+	return connectContext(context.Background())
+}
+
+// connectContext is connect with a parent context so Ctrl-C aborts handshakes and config syncs.
+func connectContext(ctx context.Context) (*yamux.Session, error) {
+	return connectTargetContext(ctx, machineTarget())
 }
 
 // Setup and restore must keep using their explicit host, even when a daemon
 // already runs locally or this process predates its hutch group membership.
 func connectTarget(target string) (*yamux.Session, error) {
+	return connectTargetWith(context.Background(), target, false)
+}
+
+// connectTargetFresh is like connectTarget, but dials without SSH ControlMaster
+// reuse so newly added hutch group membership takes effect immediately.
+func connectTargetFresh(target string) (*yamux.Session, error) {
+	return connectTargetWith(context.Background(), target, true)
+}
+
+func connectTargetContext(ctx context.Context, target string) (*yamux.Session, error) {
+	return connectTargetWith(ctx, target, false)
+}
+
+func connectTargetWith(ctx context.Context, target string, fresh bool) (*yamux.Session, error) {
 	if _, err := config.ReadFile(config.User, config.UserPath()); err != nil {
 		return nil, fmt.Errorf("%w\n  fix it with: hutch config edit", err)
 	}
-	sess, err := dialTarget(target)
+	sess, err := dialTargetWith(target, fresh)
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if err := checkVersion(ctx, sess); err != nil {
 		sess.Close()

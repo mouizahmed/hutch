@@ -183,7 +183,10 @@ func (s *Server) place(n need, requested string) (*workerConn, func(), error) {
 			running++
 		}
 	}
-	awakeLimit := s.limitInt("limits.awake_boxes")
+	awakeLimit, err := s.limitInt("limits.awake_boxes")
+	if err != nil {
+		return nil, nil, err
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -436,7 +439,7 @@ func (s *Server) buildForClass(ctx context.Context, v api.Template, w *workerCon
 	if _, err := s.store.box(buildID); err == nil {
 		s.removeBox(ctx, buildID)
 	}
-	if _, err := s.build(ctx, proj, p, buildID, out, out); err != nil {
+	if _, err := s.buildBox(ctx, proj, p, buildID, out, out, false); err != nil {
 		return "", err
 	}
 	if err := s.waitQuiet(ctx, w, buildID, p.QuietTimeout); err != nil {

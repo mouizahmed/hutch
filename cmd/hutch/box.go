@@ -27,7 +27,7 @@ import (
 // withServer runs f with a session to the server.
 func withServer(f func(ctx context.Context, sess *yamux.Session, args []string) error) func(*cobra.Command, []string) error {
 	return func(cmd *cobra.Command, args []string) error {
-		sess, err := connect()
+		sess, err := connectContext(cmd.Context())
 		if err != nil {
 			return err
 		}
@@ -38,6 +38,16 @@ func withServer(f func(ctx context.Context, sess *yamux.Session, args []string) 
 		}
 		return err
 	}
+}
+
+// writeTable writes tab-aligned rows to stdout, with an optional header line.
+func writeTable(header string, write func(io.Writer)) error {
+	tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	if header != "" {
+		fmt.Fprintln(tw, header)
+	}
+	write(tw)
+	return tw.Flush()
 }
 
 // gitSummary is a box's branch when it isn't its own hutch/<box>, and its work
@@ -189,22 +199,21 @@ func boxCommands() []*cobra.Command {
 				}
 				return ""
 			}
-			tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-			fmt.Fprintln(tw, "BOX / TERMINAL\tAGENT\tSTATE\t"+col("MACHINE")+"SIZE\tCREATED")
-			for _, b := range boxes {
-				if b.Kind == api.BoxVersion {
-					continue
+			return writeTable("BOX / TERMINAL\tAGENT\tSTATE\t"+col("MACHINE")+"SIZE\tCREATED", func(tw io.Writer) {
+				for _, b := range boxes {
+					if b.Kind == api.BoxVersion {
+						continue
+					}
+					name := b.ID
+					if g := gitSummary(b); g != "" {
+						name += "  " + g
+					}
+					fmt.Fprintf(tw, "%s\t\t%s\t%s%d vCPU, %s\t%s\n", name, b.State, col(b.Machine), b.VCPUs, mib(b.MemMiB), ago(b.Created))
+					for _, t := range b.Threads {
+						fmt.Fprintf(tw, "  %d  %s\t%s\t%s\t%s\t%s\n", t.N, t.Title, threadAgent(t), threadState(b, t), col(""), ago(t.Created))
+					}
 				}
-				name := b.ID
-				if g := gitSummary(b); g != "" {
-					name += "  " + g
-				}
-				fmt.Fprintf(tw, "%s\t\t%s\t%s%d vCPU, %s\t%s\n", name, b.State, col(b.Machine), b.VCPUs, mib(b.MemMiB), ago(b.Created))
-				for _, t := range b.Threads {
-					fmt.Fprintf(tw, "  %d  %s\t%s\t%s\t%s\t%s\n", t.N, t.Title, threadAgent(t), threadState(b, t), col(""), ago(t.Created))
-				}
-			}
-			return tw.Flush()
+			})
 		}),
 	}
 
@@ -310,19 +319,21 @@ func mib(m int) string {
 }
 
 type agentFlags struct {
-	agent, cmd, model string
+	agent, cmd, model, provider string
 }
 
 func (a *agentFlags) register(c *cobra.Command) {
 	c.Flags().StringVar(&a.agent, "agent", "", "agent to run: "+strings.Join(agents.Builtin().Names(), ", ")+" (default: default_agent)")
 	c.Flags().StringVar(&a.cmd, "cmd", "", "run any terminal command instead of an agent")
 	c.Flags().StringVar(&a.model, "model", "", "the agent's model, like opus or gpt-6.1-sol (default: the agent's own)")
+	c.Flags().StringVar(&a.provider, "provider", "", "custom provider configured via hutch auth provider add")
 	c.MarkFlagsMutuallyExclusive("agent", "cmd")
 	c.MarkFlagsMutuallyExclusive("model", "cmd")
+	c.MarkFlagsMutuallyExclusive("provider", "cmd")
 }
 
 func startThread(ctx context.Context, sess *yamux.Session, cfg *config.Config, box string, a agentFlags, args []string) (api.Thread, error) {
-	p := api.ThreadParams{Box: box, Agent: a.agent, Cmd: a.cmd, Model: a.model, Autonomy: cfg.String("autonomy")}
+	p := api.ThreadParams{Box: box, Agent: a.agent, Cmd: a.cmd, Model: a.model, Provider: a.provider, Autonomy: cfg.String("autonomy")}
 	if len(args) > 0 {
 		p.Prompt = args[0]
 	}
@@ -445,17 +456,15 @@ func statusCommand() *cobra.Command {
 				return nil
 			}
 			fmt.Println()
-			tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-			fmt.Fprintln(tw, "THREAD\tAGENT\tSTATE")
-			for _, t := range b.Threads {
-				fmt.Fprintf(tw, "%d  %s\t%s\t%s\n", t.N, t.Title, threadAgent(t), threadState(b, t))
-			}
-			return tw.Flush()
+			return writeTable("THREAD\tAGENT\tSTATE", func(tw io.Writer) {
+				for _, t := range b.Threads {
+					fmt.Fprintf(tw, "%d  %s\t%s\t%s\n", t.N, t.Title, threadAgent(t), threadState(b, t))
+				}
+			})
 		}),
 	}
 }
 
-// perHour shows a price per hour, or "-" for none (asleep, or a persistent worker).
 func moveCommand() *cobra.Command {
 	var to string
 	cmd := &cobra.Command{
@@ -463,14 +472,9 @@ func moveCommand() *cobra.Command {
 		Short:   "Move a box to another machine (warm when it can, else cold)",
 		GroupID: "boxes",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			sess, err := connect()
-			if err != nil {
-				return err
-			}
-			defer sess.Close()
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			var r api.MoveResult
-			if err := rpc.CallOutput(cmd.Context(), sess, api.BoxMove, api.MoveParams{ID: args[0], To: to}, &r, os.Stdout, os.Stderr); err != nil {
+			if err := rpc.CallOutput(ctx, sess, api.BoxMove, api.MoveParams{ID: args[0], To: to}, &r, os.Stdout, os.Stderr); err != nil {
 				return err
 			}
 			switch r.Kind {
@@ -480,7 +484,7 @@ func moveCommand() *cobra.Command {
 				fmt.Printf("Cold move from %s to %s (another snapshot class): files kept, processes restarted; Enter on an agent's terminal reopens its conversations.\n", r.From, r.To)
 			}
 			return nil
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&to, "to", "", "machine to move to (default: the scheduler's choice)")
 	return cmd
@@ -516,12 +520,9 @@ disk only grows. If the box no longer fits its worker, it moves to one that fits
 			if p.VCPUs == 0 && p.MemMiB == 0 && p.DiskBytes == 0 {
 				return fmt.Errorf("give --cpu, --memory, or --disk")
 			}
-			sess, err := connect()
-			if err != nil {
-				return err
-			}
-			defer sess.Close()
-			return rpc.CallOutput(cmd.Context(), sess, api.BoxResize, p, nil, os.Stdout, os.Stderr)
+			return withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
+				return rpc.CallOutput(ctx, sess, api.BoxResize, p, nil, os.Stdout, os.Stderr)
+			})(cmd, args)
 		},
 	}
 	cmd.Flags().IntVar(&cpus, "cpu", 0, "vCPUs")
@@ -537,7 +538,6 @@ func printPlan(ctx context.Context, sess *yamux.Session, cfg *config.Config, p a
 	if err := rpc.Call(ctx, sess, api.BoxPlan, p, &plan); err != nil {
 		return err
 	}
-	tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 	where := plan.Worker
 	if where == "" {
 		where = "-"
@@ -569,10 +569,11 @@ func printPlan(ctx context.Context, sess *yamux.Session, cfg *config.Config, p a
 		{"Egress", egress},
 		{"Private targets", allow},
 	}
-	for _, r := range rows {
-		fmt.Fprintf(tw, "%s\t%s\n", r[0], r[1])
-	}
-	tw.Flush()
+	writeTable("", func(tw io.Writer) {
+		for _, r := range rows {
+			fmt.Fprintf(tw, "%s\t%s\n", r[0], r[1])
+		}
+	})
 	for _, w := range plan.Warnings {
 		fmt.Printf("warning: %s\n", w)
 	}

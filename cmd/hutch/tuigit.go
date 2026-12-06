@@ -28,8 +28,11 @@ type gitView struct {
 	loaded  bool
 	err     string
 	pos     int // the selected file, in listed order
-	diff    *boxgit.Diff
-	diffFor boxgit.File
+	diff        *boxgit.Diff
+	diffLines   []string
+	diffAdded   int
+	diffRemoved int
+	diffFor     boxgit.File
 	branch  bool // showing the task diff against the base, not one file
 	scroll  int
 	hunk    int
@@ -162,7 +165,7 @@ func (m *tui) gitMsg(msg tea.Msg) tea.Cmd {
 					return m.gitLoadDiff(f, false)
 				}
 			}
-			v.diff = nil
+			v.diff, v.diffLines, v.diffAdded, v.diffRemoved = nil, nil, 0, 0
 		}
 	case gitDiffMsg:
 		if msg.box != v.box.ID || msg.want != v.want {
@@ -177,7 +180,18 @@ func (m *tui) gitMsg(msg tea.Msg) tea.Cmd {
 		if v.diff == nil || v.diffFor != msg.file || v.branch != msg.branch {
 			v.scroll, v.hunk = 0, 0
 		}
-		v.diff, v.diffFor, v.branch = &d, msg.file, msg.branch
+		lines := d.Lines()
+		added, removed := 0, 0
+		for _, l := range lines {
+			switch {
+			case strings.HasPrefix(l, "+") && !strings.HasPrefix(l, "+++"):
+				added++
+			case strings.HasPrefix(l, "-") && !strings.HasPrefix(l, "---"):
+				removed++
+			}
+		}
+		v.diff, v.diffLines, v.diffAdded, v.diffRemoved = &d, lines, added, removed
+		v.diffFor, v.branch = msg.file, msg.branch
 		v.hunk = max(min(v.hunk, len(d.Hunks)-1), 0)
 	case gitDoneMsg:
 		if msg.box != v.box.ID {
@@ -207,7 +221,8 @@ func (m *tui) gitKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "esc", "q", "h", "left":
 		if inDiff || v.loading {
 			m.gitN++ // a diff still being read stays closed
-			v.diff, v.branch, v.loading, v.want = nil, false, false, m.gitN
+			v.diff, v.diffLines, v.diffAdded, v.diffRemoved = nil, nil, 0, 0
+			v.branch, v.loading, v.want = false, false, m.gitN
 			return nil
 		}
 		m.setView(viewNone)
@@ -227,9 +242,13 @@ func (m *tui) gitKey(msg tea.KeyPressMsg) tea.Cmd {
 			v.pos = max(v.pos-1, 0)
 		}
 	case "pgdown", "ctrl+d":
-		v.scroll += max(h-6, 1)
+		if inDiff {
+			v.scroll += max(h-6, 1)
+		}
 	case "pgup", "ctrl+u":
-		v.scroll = max(v.scroll-max(h-6, 1), 0)
+		if inDiff {
+			v.scroll = max(v.scroll-max(h-6, 1), 0)
+		}
 	case "enter", "l", "right":
 		if !inDiff && ok {
 			return m.gitLoadDiff(f, false)
@@ -517,16 +536,7 @@ func (v *gitView) ordered() []int {
 func (m *tui) gitDiffView(w, h int) []string {
 	v := m.gitv
 	d := v.diff
-	lines := d.Lines()
-	added, removed := 0, 0
-	for _, l := range lines {
-		switch {
-		case strings.HasPrefix(l, "+") && !strings.HasPrefix(l, "+++"):
-			added++
-		case strings.HasPrefix(l, "-") && !strings.HasPrefix(l, "---"):
-			removed++
-		}
-	}
+	lines, added, removed := v.diffLines, v.diffAdded, v.diffRemoved
 	title := styleBold.Render("Task diff") + styleDim.Render(" since origin/"+v.box.Base+", committed and not")
 	if !v.branch {
 		title = styleBold.Render(v.diffFor.Path) + styleDim.Render(" · "+v.diffFor.Kind.String())
@@ -538,13 +548,14 @@ func (m *tui) gitDiffView(w, h int) []string {
 	if d.Cut {
 		out = append(out, styleError.Render("Longer than tui.diff_limit: the rest isn't shown, and hunks past the cut can't be staged here."))
 	}
-	rows := max(h-len(out)-2, 1)
+	header := len(out)
+	rows := max(h-header-2, 1)
 	v.scroll = max(min(v.scroll, len(lines)-rows), 0)
 	var cur boxgit.Hunk
 	if len(d.Hunks) > 0 && !v.branch {
 		cur = d.Hunks[v.hunk]
 	}
-	for i := v.scroll; i < len(lines) && len(out) < rows+1; i++ {
+	for i := v.scroll; i < len(lines) && len(out) < header+rows; i++ {
 		// A tab is one rune but several columns: expand it, so the line fits.
 		l := truncate(fmt.Sprintf("%4d %s", i+1, strings.ReplaceAll(lines[i], "\t", "    ")), w-1)
 		switch {
@@ -556,7 +567,10 @@ func (m *tui) gitDiffView(w, h int) []string {
 			l = styleUnread.Render(l)
 		case strings.HasPrefix(lines[i], "diff --git "):
 			// A file's start in the task diff: its name, set off.
-			name := lines[i][strings.LastIndex(lines[i], " b/")+3:]
+			name := lines[i][len("diff --git "):]
+			if k := strings.LastIndex(lines[i], " b/"); k >= 0 {
+				name = lines[i][k+3:]
+			}
 			l = styleLabel.Render(truncate(fmt.Sprintf("%4s ── %s ", "", name), w-1))
 		case gitMeta(lines[i]):
 			l = styleDim.Render(l)

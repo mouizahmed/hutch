@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"os/exec"
 	"runtime"
@@ -56,11 +57,21 @@ func (m *tui) openPorts(b api.Box) tea.Cmd {
 	return m.readPorts()
 }
 
+// liveBox returns the latest state of b from m.boxes, falling back to b.
+func (m *tui) liveBox(b api.Box) api.Box {
+	for _, x := range m.boxes {
+		if x.ID == b.ID {
+			return x
+		}
+	}
+	return b
+}
+
 // readPorts asks a running box what it listens on; a sleeping box isn't woken
 // to answer.
 func (m *tui) readPorts() tea.Cmd {
 	v := m.portv
-	if v.box.State != "running" {
+	if m.liveBox(v.box).State != "running" {
 		return nil
 	}
 	ctx, sess, box := m.ctx, m.sess, v.box.ID
@@ -105,7 +116,7 @@ func (m *tui) portsKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "k", "up":
 		v.cursor = max(v.cursor-1, 0)
 	case "r":
-		if v.box.State != "running" {
+		if m.liveBox(v.box).State != "running" {
 			m.setStatus(v.box.ID + " is asleep: reading its listeners would wake it. a forwards a port you know.")
 			return nil
 		}
@@ -163,6 +174,21 @@ func parsePorts(s string) (remote, local int, err error) {
 	return remote, local, nil
 }
 
+// bindForward listens on local and starts forwarding to box:remote.
+func (m *tui) bindForward(box string, remote, local int) (*forward, error) {
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", local))
+	if err != nil {
+		return nil, err
+	}
+	local = ln.Addr().(*net.TCPAddr).Port
+	ctx, cancel := context.WithCancel(m.ctx)
+	f := &forward{box: box, remote: remote, local: local, ln: ln, cancel: cancel, started: time.Now()}
+	m.forwards[forwardKey(box, remote)] = f
+	go func() { <-ctx.Done(); ln.Close() }()
+	go serveForwardTo(ctx, m.sess, box, remote, ln, io.Discard)
+	return f, nil
+}
+
 // startForward forwards box:remote to this computer's local port, or with 0 a
 // free one; when that's taken, it asks for another.
 func (m *tui) startForward(box string, remote, local int) tea.Cmd {
@@ -171,7 +197,7 @@ func (m *tui) startForward(box string, remote, local int) tea.Cmd {
 		m.setStatus(box + ":" + strconv.Itoa(remote) + " is already at " + f.addr())
 		return nil
 	}
-	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", local))
+	f, err := m.bindForward(box, remote, local)
 	if err != nil {
 		m.input(fmt.Sprintf("localhost:%d is taken here. Forward %s:%d to which local port?", local, box, remote), "a port, or empty for any free one", "", func(s string) tea.Cmd {
 			if strings.TrimSpace(s) == "" {
@@ -186,12 +212,6 @@ func (m *tui) startForward(box string, remote, local int) tea.Cmd {
 		})
 		return nil
 	}
-	local = ln.Addr().(*net.TCPAddr).Port
-	ctx, cancel := context.WithCancel(m.ctx)
-	f := &forward{box: box, remote: remote, local: local, ln: ln, cancel: cancel, started: time.Now()}
-	m.forwards[key] = f
-	go func() { <-ctx.Done(); ln.Close() }()
-	go serveForward(ctx, m.sess, box, remote, ln)
 	m.setStatus(fmt.Sprintf("%s → %s:%d (y copies it, O opens it)", f.addr(), box, remote))
 	return nil
 }
@@ -213,10 +233,17 @@ func (m *tui) stopForwards() {
 func (m *tui) restartForwards() {
 	old := m.forwards
 	m.forwards = map[string]*forward{}
+	var failed []string
 	for _, f := range old {
 		f.cancel()
 		f.ln.Close()
-		m.startForward(f.box, f.remote, f.local)
+		if _, err := m.bindForward(f.box, f.remote, f.local); err != nil {
+			failed = append(failed, fmt.Sprintf("localhost:%d (%s:%d)", f.local, f.box, f.remote))
+		}
+	}
+	if len(failed) > 0 {
+		slices.Sort(failed)
+		m.setStatus("couldn't re-bind port forward(s): " + strings.Join(failed, ", "))
 	}
 }
 
@@ -232,11 +259,12 @@ func openURL(url string) error {
 
 func (m *tui) portsView(w, h int) string {
 	v := m.portv
-	head := styleBold.Render("Ports") + styleDim.Render("  "+v.box.ID)
+	box := m.liveBox(v.box)
+	head := styleBold.Render("Ports") + styleDim.Render("  "+box.ID)
 	var note string
 	switch {
-	case v.box.State != "running":
-		note = v.box.ID + " is " + v.box.State + ": its listeners aren't read (that would wake it). a forwards a port you know; the box wakes on its first connection."
+	case box.State != "running":
+		note = box.ID + " is " + box.State + ": its listeners aren't read (that would wake it). a forwards a port you know; the box wakes on its first connection."
 	case v.err != "":
 		note = "couldn't read its listeners: " + v.err
 	case v.read.IsZero():

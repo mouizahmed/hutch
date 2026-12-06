@@ -319,6 +319,7 @@ func run(ctx context.Context, root, fcVersion, socket string, args []string) err
 		}
 	}
 	name := fs.String("name", host, "this machine's name")
+	httpListen := fs.String("http-listen", "", "HTTP/JSON API and MCP listen address (overrides api.listen)")
 	fs.Parse(args[1:])
 	id, err := workerID(root)
 	if err != nil {
@@ -346,7 +347,9 @@ func run(ctx context.Context, root, fcVersion, socket string, args []string) err
 		a.Restart = restart
 		if ferr == nil {
 			log.Printf("fenced: %s; it dials no lead until hutch machine add", why)
-			a.Fence(ctx, why)
+			if err := a.Fence(ctx, why); err != nil {
+				log.Printf("fenced: %v", err)
+			}
 			return a.ServeCLI(ctx, socket, ld)
 		}
 		go func() {
@@ -365,10 +368,12 @@ func run(ctx context.Context, root, fcVersion, socket string, args []string) err
 			return err
 		}
 		a := agent.Start(ctx, w, *name, "")
-		a.Fence(ctx, why)
+		if err := a.Fence(ctx, why); err != nil {
+			log.Printf("fenced: %v", err)
+		}
 		return a.ServeCLI(ctx, socket, "")
 	}
-	s, err := server.New(server.Config{Dir: filepath.Join(root, "state"), Socket: socket, Restart: restart,
+	s, err := server.New(server.Config{Dir: filepath.Join(root, "state"), Socket: socket, HTTPListen: *httpListen, Restart: restart,
 		Fence: func(why string) { writeFenced(root, why); restart() }})
 	if err != nil {
 		return err

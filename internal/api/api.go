@@ -2,10 +2,11 @@
 package api
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,7 +27,10 @@ const (
 	BoxRm      = "box.rm"
 	BoxExec    = "box.exec"
 	BoxExecIn  = "box.exec_in" // a stream: exec with the caller's input
+	BoxRun     = "box.run"     // a stream: headless structured agent run
 	BoxPTY     = "box.pty"
+	BoxAttach  = "box.attach"    // a stream: attach to a native persistent thread PTY
+	BoxThreadOp = "box.thread_op" // hutchd only: native persistent thread control
 	BoxConsole = "box.console"
 	BoxSerial  = "box.serial"
 	BoxRename  = "box.rename" // hutchd only
@@ -43,10 +47,18 @@ const (
 	// each change.
 	Events = "events"
 
-	UserGet       = "user.get"
-	UserPutConfig = "user.put_config"
-	UserLoginBox  = "user.login_box"
-	UserCapture   = "user.capture"
+	UserGet            = "user.get"
+	UserPutConfig      = "user.put_config"
+	UserLoginBox       = "user.login_box"
+	UserCapture        = "user.capture"
+	UserReplayCallback = "user.replay_callback"
+
+	AuthSet           = "auth.set"
+	AuthRm            = "auth.rm"
+	AuthStatus        = "auth.status"
+	AuthOAuthStart    = "auth.oauth_start"
+	AuthOAuthComplete = "auth.oauth_complete"
+	AuthUsage         = "auth.usage"
 
 	ImageBuild            = "image.build"             // hutchd only
 	ImageRemoveDiagnostic = "image.remove_diagnostic" // hutchd only; temporary doctor images
@@ -70,6 +82,11 @@ const (
 
 	ConfigGet = "config.get"
 	ConfigPut = "config.put"
+
+	TokenCreate = "token.create"
+	TokenList   = "token.list"
+	TokenRm     = "token.rm"
+	APIInfo     = "api.info"
 
 	WorkerList     = "worker.list"
 	WorkerHello    = "worker.hello"
@@ -493,8 +510,90 @@ type UserPutConfigParams struct {
 	Layer       UserLayer `json:"layer"`
 	// MCP secrets split out of config, by adapter; they replace each adapter's "/mcp" part.
 	Secrets map[string][]guestproto.File `json:"secrets,omitempty"`
-	// KeepSecrets leaves the stored MCP secrets alone, for updates that don't carry them.
+	// GatewaySecrets are remote gateway secret fields split out of config, by adapter;
+	// they replace each adapter's "/gateway" part so real gateway tokens never enter boxes.
+	GatewaySecrets map[string][]guestproto.File `json:"gateway_secrets,omitempty"`
+	// KeepSecrets leaves the stored MCP and gateway secrets alone, for updates that don't carry them.
 	KeepSecrets bool `json:"keep_secrets,omitempty"`
+}
+
+type ReplayCallbackParams struct {
+	Box string `json:"box"`
+	URL string `json:"url"`
+}
+
+type ReplayCallbackResult struct {
+	Status string `json:"status"`
+}
+
+// AuthSetParams stores a sealed API key or custom provider on hutchd.
+type AuthSetParams struct {
+	Name       string   `json:"name"`                 // adapter, adapter:profile, or provider name
+	Kind       string   `json:"kind,omitempty"`       // "api_key" (default) or "provider"
+	APIKey     string   `json:"api_key"`              // real secret; sealed on hutchd, never returned
+	BaseURL    string   `json:"base_url,omitempty"`   // optional HTTPS gateway/provider URL
+	Protocol   string   `json:"protocol,omitempty"`   // "anthropic" or "openai" (required for provider)
+	Env        string   `json:"env,omitempty"`        // override env var injected into boxes
+	BaseURLEnv string   `json:"base_url_env,omitempty"`
+	Header     string   `json:"header,omitempty"`     // optional extra auth header
+	Hosts      []string `json:"hosts,omitempty"`      // optional allowed HTTPS host[:port] list
+}
+
+type AuthRmParams struct {
+	Name string `json:"name"`
+	Kind string `json:"kind,omitempty"` // "provider" or "" (adapter / adapter:profile)
+}
+
+// AuthEntry reports the non-secret status and health of one stored login,
+// profile, custom provider, or synced remote gateway credential.
+type AuthEntry struct {
+	Name      string    `json:"name"`
+	Adapter   string    `json:"adapter,omitempty"`
+	Profile   string    `json:"profile,omitempty"`
+	Kind      string    `json:"kind"`   // "oauth", "api_key", "provider", "gateway"
+	Health    string    `json:"health"` // "valid", "expiring", "expired", "revoked", "api_key", "missing"
+	Protocol  string    `json:"protocol,omitempty"`
+	Env       string    `json:"env,omitempty"`
+	BaseURL   string    `json:"base_url,omitempty"`
+	Hosts     []string  `json:"hosts,omitempty"`
+	ExpiresAt time.Time `json:"expires_at,omitempty"`
+	Updated   time.Time `json:"updated,omitempty"`
+	Detail    string    `json:"detail,omitempty"`
+}
+
+type AuthStatusResult struct {
+	Entries []AuthEntry `json:"entries"`
+}
+
+type AuthOAuthStartParams struct {
+	Adapter     string `json:"adapter"`
+	Profile     string `json:"profile,omitempty"`
+	Flow        string `json:"flow,omitempty"` // "device" or "pkce"; defaults to adapter's [oauth].flow
+	ClientID    string `json:"client_id,omitempty"`
+	DeviceURL   string `json:"device_url,omitempty"`
+	AuthURL     string `json:"auth_url,omitempty"`
+	TokenURL    string `json:"token_url,omitempty"`
+	RedirectURI string `json:"redirect_uri,omitempty"`
+	Scope       string `json:"scope,omitempty"`
+}
+
+type AuthOAuthStartResult struct {
+	SessionID               string    `json:"session_id"`
+	Flow                    string    `json:"flow"`
+	UserCode                string    `json:"user_code,omitempty"`
+	VerificationURI         string    `json:"verification_uri,omitempty"`
+	VerificationURIComplete string    `json:"verification_uri_complete,omitempty"`
+	AuthorizeURL            string    `json:"authorize_url,omitempty"`
+	ExpiresAt               time.Time `json:"expires_at"`
+}
+
+type AuthOAuthCompleteParams struct {
+	SessionID   string `json:"session_id"`
+	CallbackURL string `json:"callback_url,omitempty"` // for pkce flow: pasted redirect URL or auth code
+}
+
+type AuthUsageResult struct {
+	Usage []keys.Usage `json:"usage"`
 }
 
 type LoginParams struct {
@@ -509,6 +608,19 @@ type CaptureParams struct {
 type FilesParams struct {
 	ID    string           `json:"id"`
 	Files guestproto.Files `json:"files"`
+}
+
+type ThreadOpParams struct {
+	ID string              `json:"id"`
+	Op guestproto.ThreadOp `json:"op"`
+}
+
+type AttachParams struct {
+	ID         string `json:"id"`
+	N          int    `json:"n"`
+	Rows       int    `json:"rows"`
+	Cols       int    `json:"cols"`
+	Visibility string `json:"visibility,omitempty"`
 }
 
 // DialParams opens a stream to a port on a box's loopback: after a guestproto "ok"
@@ -641,6 +753,7 @@ type ThreadParams struct {
 	Prompt   string `json:"prompt,omitempty"`
 	Autonomy string `json:"autonomy,omitempty"` // full or ask
 	Model    string `json:"model,omitempty"`    // passed through the adapter's model setting; empty for its default
+	Provider string `json:"provider,omitempty"` // named custom provider configured via hutch auth provider add
 	// Resume continues this agent session, from Files written first (hutch cloud).
 	Resume string            `json:"resume,omitempty"`
 	Files  []guestproto.File `json:"files,omitempty"`
@@ -800,14 +913,93 @@ type ConsoleParams struct {
 	Follow bool   `json:"follow,omitempty"`
 }
 
+// RunParams describes a headless structured agent run inside a box.
+type RunParams struct {
+	ID        string `json:"id"`
+	Agent     string `json:"agent,omitempty"`
+	Prompt    string `json:"prompt"`
+	Autonomy  string `json:"autonomy,omitempty"`
+	Model     string `json:"model,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
+	Dir       string `json:"dir,omitempty"`
+}
+
+// APIToken is a scoped bearer token for the HTTP/JSON API and MCP endpoint.
+type APIToken struct {
+	ID       string     `json:"id"`
+	Name     string     `json:"name"`
+	Scopes   []string   `json:"scopes"`
+	Boxes    []string   `json:"boxes,omitempty"`
+	Created  time.Time  `json:"created"`
+	Expires  *time.Time `json:"expires,omitempty"`
+	LastUsed *time.Time `json:"last_used,omitempty"`
+}
+
+// HasScope reports whether the token grants scope ("admin" implies all scopes).
+func (t *APIToken) HasScope(scope string) bool {
+	if t == nil {
+		return false
+	}
+	for _, s := range t.Scopes {
+		if s == "admin" || s == scope {
+			return true
+		}
+	}
+	return false
+}
+
+// AllowsBox reports whether the token may access boxID (empty Boxes allows all).
+func (t *APIToken) AllowsBox(boxID string) bool {
+	if t == nil {
+		return false
+	}
+	if len(t.Boxes) == 0 {
+		return true
+	}
+	for _, b := range t.Boxes {
+		if b == boxID {
+			return true
+		}
+	}
+	return false
+}
+
+type TokenCreateParams struct {
+	Name   string   `json:"name"`
+	Scopes []string `json:"scopes,omitempty"`
+	Boxes  []string `json:"boxes,omitempty"`
+	TTL    string   `json:"ttl,omitempty"`
+}
+
+type TokenCreateResult struct {
+	Token  APIToken `json:"token"`
+	Secret string   `json:"secret"`
+}
+
+type APIInfoResult struct {
+	Listen  string `json:"listen,omitempty"`
+	Active  bool   `json:"active"`
+	Version string `json:"version"`
+}
+
 // SecretsDigest identifies a set of secret files by their paths and contents.
 func SecretsDigest(files []guestproto.File) string {
 	sorted := append([]guestproto.File(nil), files...)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Path < sorted[j].Path })
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].Path != sorted[j].Path {
+			return sorted[i].Path < sorted[j].Path
+		}
+		return bytes.Compare(sorted[i].Data, sorted[j].Data) < 0
+	})
 	h := sha256.New()
+	var num [24]byte
 	for _, f := range sorted {
-		fmt.Fprintf(h, "%s\x00%d\x00", f.Path, len(f.Data))
+		h.Write([]byte(f.Path))
+		h.Write([]byte{0})
+		h.Write(strconv.AppendInt(num[:0], int64(len(f.Data)), 10))
+		h.Write([]byte{0})
 		h.Write(f.Data)
 	}
-	return hex.EncodeToString(h.Sum(nil))
+	var sum [sha256.Size]byte
+	return hex.EncodeToString(h.Sum(sum[:0]))
 }

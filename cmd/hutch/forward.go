@@ -96,7 +96,11 @@ func forwardCommands() []*cobra.Command {
 			done := map[int]bool{22: true}
 			for ctx.Err() == nil {
 				var st guestproto.Status
-				if err := rpc.Call(ctx, sess, api.BoxStatus, api.IDParams{ID: box}, &st); err == nil {
+				if err := rpc.Call(ctx, sess, api.BoxStatus, api.IDParams{ID: box}, &st); err != nil {
+					if sess.IsClosed() {
+						return fmt.Errorf("connection to machine lost: %w", err)
+					}
+				} else {
 					var ports []int
 					for _, p := range st.Ports {
 						if !done[p.Port] {
@@ -137,7 +141,10 @@ func forwardCommands() []*cobra.Command {
 				fmt.Print(block)
 				return nil
 			}
-			home, _ := os.UserHomeDir()
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return err
+			}
 			path := filepath.Join(home, ".ssh", "config")
 			cur, err := os.ReadFile(path)
 			if err != nil && !errors.Is(err, os.ErrNotExist) {

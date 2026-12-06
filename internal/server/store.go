@@ -140,7 +140,26 @@ CREATE TABLE IF NOT EXISTS events (
 	kind    TEXT NOT NULL,
 	message TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS api_tokens (
+	id        TEXT PRIMARY KEY,
+	name      TEXT NOT NULL,
+	hash      TEXT NOT NULL UNIQUE,
+	scopes    TEXT NOT NULL DEFAULT '[]',
+	boxes     TEXT NOT NULL DEFAULT '[]',
+	created   TIMESTAMP NOT NULL,
+	expires   TIMESTAMP,
+	last_used TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS events_box_id ON events(box_id, id DESC);
+CREATE INDEX IF NOT EXISTS boxes_worker_id ON boxes(worker_id);
+CREATE INDEX IF NOT EXISTS box_meta_project_id ON box_meta(project_id);
+CREATE INDEX IF NOT EXISTS template_builds_box_id ON template_builds(box_id);
 `
+
+const (
+	maxEvents        = 10000
+	eventPruneStride = 500
+)
 
 type store struct {
 	db *sql.DB
@@ -152,6 +171,8 @@ type store struct {
 	// configGen counts writes to the config documents, so parsed settings are
 	// read again only after one.
 	configGen atomic.Int64
+	// eventInserts counts inserts into events to trigger periodic pruning.
+	eventInserts atomic.Int64
 }
 
 func (s *store) exec(query string, args ...any) (sql.Result, error) {
@@ -176,6 +197,7 @@ var migrations = []string{
 	`ALTER TABLE projects ADD COLUMN confirmed TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE box_meta ADD COLUMN version INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE boxes ADD COLUMN state_since TIMESTAMP`,
+	`UPDATE boxes SET state_since = updated WHERE state_since IS NULL`,
 	`ALTER TABLE workers ADD COLUMN cpus INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE workers ADD COLUMN mem_mib INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE workers ADD COLUMN arch TEXT NOT NULL DEFAULT ''`,
@@ -259,32 +281,44 @@ func (s *store) workerSeen(id string, w api.Worker) error {
 	return err
 }
 
-func (s *store) workers() ([]api.Worker, error) {
-	rows, err := s.db.Query(`SELECT id, name, class, version, last_seen, cpus, mem_mib, arch, disk_bytes, gone, draining, ssh FROM workers ORDER BY created`)
+func queryAll[T any](db *sql.DB, query string, scan func(*sql.Rows) (T, error), args ...any) ([]T, error) {
+	rows, err := db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var ws []api.Worker
+	var out []T
 	for rows.Next() {
-		var w api.Worker
-		if err := rows.Scan(&w.ID, &w.Name, &w.Class, &w.Version, &w.LastSeen, &w.CPUs, &w.MemMiB, &w.Arch, &w.Disk.Total, &w.Gone, &w.Draining, &w.SSH); err != nil {
+		v, err := scan(rows)
+		if err != nil {
 			return nil, err
 		}
-		ws = append(ws, w)
+		out = append(out, v)
 	}
-	return ws, rows.Err()
+	return out, rows.Err()
 }
 
+func (s *store) workers() ([]api.Worker, error) {
+	return queryAll(s.db, `SELECT id, name, class, version, last_seen, cpus, mem_mib, arch, disk_bytes, gone, draining, ssh FROM workers ORDER BY created`,
+		func(rows *sql.Rows) (api.Worker, error) {
+			var w api.Worker
+			err := rows.Scan(&w.ID, &w.Name, &w.Class, &w.Version, &w.LastSeen, &w.CPUs, &w.MemMiB, &w.Arch, &w.Disk.Total, &w.Gone, &w.Draining, &w.SSH)
+			return w, err
+		})
+}
+
+const putBoxSQL = `
+	INSERT INTO boxes (id, worker_id, state, image, vcpus, mem_mib, generation, class, reach_ip, created, updated, state_since)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT(id) DO UPDATE SET worker_id = excluded.worker_id, state = excluded.state, generation = excluded.generation,
+		vcpus = excluded.vcpus, mem_mib = excluded.mem_mib,
+		class = excluded.class, reach_ip = excluded.reach_ip, updated = excluded.updated,
+		state_since = CASE WHEN boxes.state = excluded.state THEN boxes.state_since ELSE excluded.updated END`
+
 func (s *store) putBox(b api.Box) error {
-	_, err := s.exec(`
-		INSERT INTO boxes (id, worker_id, state, image, vcpus, mem_mib, generation, class, reach_ip, created, updated)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET worker_id = excluded.worker_id, state = excluded.state, generation = excluded.generation,
-			vcpus = excluded.vcpus, mem_mib = excluded.mem_mib,
-			class = excluded.class, reach_ip = excluded.reach_ip, updated = excluded.updated,
-			state_since = CASE WHEN boxes.state = excluded.state THEN boxes.state_since ELSE excluded.updated END`,
-		b.ID, b.Worker, b.State, b.Image, b.VCPUs, b.MemMiB, b.Generation, b.Class, b.ReachIP, b.Created, time.Now().UTC())
+	now := time.Now().UTC()
+	_, err := s.exec(putBoxSQL,
+		b.ID, b.Worker, b.State, b.Image, b.VCPUs, b.MemMiB, b.Generation, b.Class, b.ReachIP, b.Created, now, now)
 	return err
 }
 
@@ -297,20 +331,12 @@ func (s *store) removed(id string) bool {
 
 // versionWorkers lists the workers holding a template version.
 func (s *store) versionWorkers(box string) ([]string, error) {
-	rows, err := s.db.Query(`SELECT worker_id FROM boxes WHERE id = ? UNION SELECT worker_id FROM version_copies WHERE box_id = ?`, box, box)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var ws []string
-	for rows.Next() {
-		var w string
-		if err := rows.Scan(&w); err != nil {
-			return nil, err
-		}
-		ws = append(ws, w)
-	}
-	return ws, rows.Err()
+	return queryAll(s.db, `SELECT worker_id FROM boxes WHERE id = ? UNION SELECT worker_id FROM version_copies WHERE box_id = ?`,
+		func(rows *sql.Rows) (string, error) {
+			var w string
+			err := rows.Scan(&w)
+			return w, err
+		}, box, box)
 }
 
 func (s *store) addVersionCopy(box, worker string) error {
@@ -325,7 +351,7 @@ func (s *store) deleteVersionCopy(box, worker string) error {
 
 // statesSince returns when each box entered its current state.
 func (s *store) statesSince() (map[string]time.Time, error) {
-	rows, err := s.db.Query(`SELECT id, COALESCE(state_since, updated) FROM boxes`)
+	rows, err := s.db.Query(`SELECT id, state_since, updated FROM boxes`)
 	if err != nil {
 		return nil, err
 	}
@@ -333,11 +359,16 @@ func (s *store) statesSince() (map[string]time.Time, error) {
 	out := map[string]time.Time{}
 	for rows.Next() {
 		var id string
-		var t time.Time
-		if err := rows.Scan(&id, &t); err != nil {
+		var since sql.NullTime
+		var updated time.Time
+		if err := rows.Scan(&id, &since, &updated); err != nil {
 			return nil, err
 		}
-		out[id] = t
+		if since.Valid {
+			out[id] = since.Time
+		} else {
+			out[id] = updated
+		}
 	}
 	return out, rows.Err()
 }
@@ -345,23 +376,46 @@ func (s *store) statesSince() (map[string]time.Time, error) {
 // deleteBox forgets a box, saying why in its events; a worker's report about it
 // sent before then is ignored (removed), so it can't come back without its meta.
 func (s *store) deleteBox(id, why string) error {
-	if _, err := s.exec(`DELETE FROM version_copies WHERE box_id = ?`, id); err != nil {
+	tx, err := s.db.Begin()
+	if err != nil {
 		return err
 	}
-	if _, err := s.exec(`DELETE FROM boxes WHERE id = ?`, id); err != nil {
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM version_copies WHERE box_id = ?`, id); err != nil {
 		return err
 	}
-	s.event(id, api.BoxRm, why)
+	if _, err := tx.Exec(`DELETE FROM boxes WHERE id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO events (ts, box_id, kind, message) VALUES (?, ?, ?, ?)`,
+		time.Now().UTC(), id, api.BoxRm, why); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.maybePruneEvents()
+	s.changed()
 	return nil
 }
 
-func (s *store) box(id string) (api.Box, error) {
+const boxSelect = `SELECT id, worker_id, state, boxes.image, vcpus, mem_mib, generation, class, reach_ip, created,
+	COALESCE(m.project_id, ''), COALESCE(m.kind, ''), COALESCE(g.branch, ''), COALESCE(g.base, ''), path, threads,
+	COALESCE(m.uid, ''), COALESCE(m.owner, '')
+	FROM boxes LEFT JOIN box_meta m ON m.box_id = boxes.id LEFT JOIN box_git g ON g.box_id = boxes.id`
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanBox(s rowScanner) (api.Box, error) {
 	var b api.Box
-	err := s.db.QueryRow(`SELECT id, worker_id, state, boxes.image, vcpus, mem_mib, generation, class, reach_ip, created,
-		COALESCE(m.project_id, ''), COALESCE(m.kind, ''), COALESCE(g.branch, ''), COALESCE(g.base, ''), path, threads,
-		COALESCE(m.uid, ''), COALESCE(m.owner, '')
-		FROM boxes LEFT JOIN box_meta m ON m.box_id = boxes.id LEFT JOIN box_git g ON g.box_id = boxes.id WHERE id = ?`, id).
-		Scan(&b.ID, &b.Worker, &b.State, &b.Image, &b.VCPUs, &b.MemMiB, &b.Generation, &b.Class, &b.ReachIP, &b.Created, &b.Project, &b.Kind, &b.Branch, &b.Base, &b.Path, threadsJSON{&b.Threads}, &b.UID, &b.Owner)
+	err := s.Scan(&b.ID, &b.Worker, &b.State, &b.Image, &b.VCPUs, &b.MemMiB, &b.Generation, &b.Class, &b.ReachIP, &b.Created, &b.Project, &b.Kind, &b.Branch, &b.Base, &b.Path, threadsJSON{&b.Threads}, &b.UID, &b.Owner)
+	return b, err
+}
+
+func (s *store) box(id string) (api.Box, error) {
+	b, err := scanBox(s.db.QueryRow(boxSelect+` WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, fmt.Errorf("no box %q", id)
 	}
@@ -369,23 +423,9 @@ func (s *store) box(id string) (api.Box, error) {
 }
 
 func (s *store) boxes() ([]api.Box, error) {
-	rows, err := s.db.Query(`SELECT id, worker_id, state, boxes.image, vcpus, mem_mib, generation, class, reach_ip, created,
-		COALESCE(m.project_id, ''), COALESCE(m.kind, ''), COALESCE(g.branch, ''), COALESCE(g.base, ''), path, threads,
-		COALESCE(m.uid, ''), COALESCE(m.owner, '')
-		FROM boxes LEFT JOIN box_meta m ON m.box_id = boxes.id LEFT JOIN box_git g ON g.box_id = boxes.id ORDER BY created`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var bs []api.Box
-	for rows.Next() {
-		var b api.Box
-		if err := rows.Scan(&b.ID, &b.Worker, &b.State, &b.Image, &b.VCPUs, &b.MemMiB, &b.Generation, &b.Class, &b.ReachIP, &b.Created, &b.Project, &b.Kind, &b.Branch, &b.Base, &b.Path, threadsJSON{&b.Threads}, &b.UID, &b.Owner); err != nil {
-			return nil, err
-		}
-		bs = append(bs, b)
-	}
-	return bs, rows.Err()
+	return queryAll(s.db, boxSelect+` ORDER BY created`, func(rows *sql.Rows) (api.Box, error) {
+		return scanBox(rows)
+	})
 }
 
 // syncWorkerBoxes replaces what the server knows about a worker's boxes and
@@ -426,21 +466,56 @@ func (s *store) syncWorkerBoxes(workerID string, boxes []api.Box, copies []strin
 			return err
 		}
 	}
+	if len(boxes) > 0 {
+		stmt, err := tx.Prepare(putBoxSQL)
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+		now := time.Now().UTC()
+		for _, b := range boxes {
+			if _, err := stmt.Exec(b.ID, workerID, b.State, b.Image, b.VCPUs, b.MemMiB, b.Generation, b.Class, b.ReachIP, b.Created, now, now); err != nil {
+				return err
+			}
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
 	s.changed()
-	for _, b := range boxes {
-		b.Worker = workerID
-		if err := s.putBox(b); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 
 func (s *store) event(boxID, kind, msg string) {
-	s.exec(`INSERT INTO events (ts, box_id, kind, message) VALUES (?, ?, ?, ?)`, time.Now().UTC(), boxID, kind, msg)
+	if _, err := s.exec(`INSERT INTO events (ts, box_id, kind, message) VALUES (?, ?, ?, ?)`, time.Now().UTC(), boxID, kind, msg); err == nil {
+		s.maybePruneEvents()
+	}
+}
+
+func (s *store) maybePruneEvents() {
+	if s.eventInserts.Add(1)%eventPruneStride != 0 {
+		return
+	}
+	s.pruneEvents(maxEvents)
+}
+
+// pruneEvents drops old events beyond the newest keep rows while preserving
+// any BoxRm event that is still the latest event for its box (so removed()
+// remains accurate).
+func (s *store) pruneEvents(keep int) {
+	var cutoff int64
+	err := s.db.QueryRow(`SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?`, keep).Scan(&cutoff)
+	if err != nil {
+		return
+	}
+	_, _ = s.db.Exec(`
+		DELETE FROM events
+		WHERE id <= ?
+		  AND NOT (
+			box_id != ''
+			AND kind = ?
+			AND id = (SELECT MAX(id) FROM events e2 WHERE e2.box_id = events.box_id)
+		  )`, cutoff, api.BoxRm)
 }
 
 // setThreads caches a box's threads as it reported them.
@@ -579,8 +654,8 @@ func (s *store) setImage(box, image string) error {
 
 func (s *store) meta(box string) (boxMeta, error) {
 	var m boxMeta
-	err := s.db.QueryRow(`SELECT project_id, kind, commit_sha, verified, secrets, image FROM box_meta WHERE box_id = ?`, box).
-		Scan(&m.project, &m.kind, &m.commit, &m.verified, &m.secrets, &m.image)
+	err := s.db.QueryRow(`SELECT project_id, kind, commit_sha, verified, secrets, image, uid, version FROM box_meta WHERE box_id = ?`, box).
+		Scan(&m.project, &m.kind, &m.commit, &m.verified, &m.secrets, &m.image, &m.uid, &m.version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, nil
 	}
@@ -640,20 +715,12 @@ func (s *store) addTemplate(t api.Template) error {
 
 // templates lists a project's versions, newest first.
 func (s *store) templates(project string) ([]api.Template, error) {
-	rows, err := s.db.Query(`SELECT version, commit_sha, box_id, vcpus, mem_mib, created, secrets, image FROM templates WHERE project_id = ? ORDER BY version DESC`, project)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var ts []api.Template
-	for rows.Next() {
-		t := api.Template{Project: project}
-		if err := rows.Scan(&t.Version, &t.Commit, &t.Box, &t.VCPUs, &t.MemMiB, &t.Created, &t.Secrets, &t.Image); err != nil {
-			return nil, err
-		}
-		ts = append(ts, t)
-	}
-	return ts, rows.Err()
+	return queryAll(s.db, `SELECT version, commit_sha, box_id, vcpus, mem_mib, created, secrets, image FROM templates WHERE project_id = ? ORDER BY version DESC`,
+		func(rows *sql.Rows) (api.Template, error) {
+			t := api.Template{Project: project}
+			err := rows.Scan(&t.Version, &t.Commit, &t.Box, &t.VCPUs, &t.MemMiB, &t.Created, &t.Secrets, &t.Image)
+			return t, err
+		}, project)
 }
 
 type layerPart struct {
@@ -675,9 +742,28 @@ func (s *store) layerPart(part string) (layerPart, error) {
 	return p, err
 }
 
+func prefixUpperBound(prefix string) (string, bool) {
+	b := []byte(prefix)
+	for i := len(b) - 1; i >= 0; i-- {
+		if b[i] < 0xff {
+			b[i]++
+			return string(b[:i+1]), true
+		}
+	}
+	return "", false
+}
+
 // layerParts lists the parts whose names start with prefix.
 func (s *store) layerParts(prefix string) (map[string]layerPart, error) {
-	rows, err := s.db.Query(`SELECT part, version, content, updated FROM user_layer WHERE part LIKE ? || '%'`, prefix)
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if upper, ok := prefixUpperBound(prefix); ok {
+		rows, err = s.db.Query(`SELECT part, version, content, updated FROM user_layer WHERE part >= ? AND part < ?`, prefix, upper)
+	} else {
+		rows, err = s.db.Query(`SELECT part, version, content, updated FROM user_layer WHERE part >= ?`, prefix)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -882,21 +968,13 @@ type templateBuild struct{ class, box string }
 
 // templateBuilds lists a version's builds: the original and any for other classes.
 func (s *store) templateBuilds(project string, version int) ([]templateBuild, error) {
-	rows, err := s.db.Query(`SELECT b.class, t.box_id FROM templates t JOIN boxes b ON b.id = t.box_id WHERE t.project_id = ? AND t.version = ?
-		UNION ALL SELECT class, box_id FROM template_builds WHERE project_id = ? AND version = ?`, project, version, project, version)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []templateBuild
-	for rows.Next() {
-		var b templateBuild
-		if err := rows.Scan(&b.class, &b.box); err != nil {
-			return nil, err
-		}
-		out = append(out, b)
-	}
-	return out, rows.Err()
+	return queryAll(s.db, `SELECT b.class, t.box_id FROM templates t JOIN boxes b ON b.id = t.box_id WHERE t.project_id = ? AND t.version = ?
+		UNION ALL SELECT class, box_id FROM template_builds WHERE project_id = ? AND version = ?`,
+		func(rows *sql.Rows) (templateBuild, error) {
+			var b templateBuild
+			err := rows.Scan(&b.class, &b.box)
+			return b, err
+		}, project, version, project, version)
 }
 
 func (s *store) addTemplateBuild(project string, version int, class, box string) error {
@@ -911,20 +989,11 @@ func (s *store) buildVersion(box string) (project string, version int, class str
 }
 
 func (s *store) projects() ([]string, error) {
-	rows, err := s.db.Query(`SELECT id FROM projects`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
+	return queryAll(s.db, `SELECT id FROM projects`, func(rows *sql.Rows) (string, error) {
 		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
+		err := rows.Scan(&id)
+		return id, err
+	})
 }
 
 // deleteProject forgets a project and its templates and secrets.
@@ -935,6 +1004,7 @@ func (s *store) deleteProject(id string) error {
 	}
 	defer tx.Rollback()
 	for _, q := range []string{
+		`DELETE FROM template_builds WHERE project_id = ?`,
 		`DELETE FROM templates WHERE project_id = ?`,
 		`DELETE FROM project_secrets WHERE project_id = ?`,
 		`DELETE FROM projects WHERE id = ?`,

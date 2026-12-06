@@ -106,7 +106,10 @@ func handoffCommands() []*cobra.Command {
 				noSession = true
 				fmt.Println("Session:  agent sessions don't move between Windows and boxes; the box starts a new one")
 			}
-			home, _ := os.UserHomeDir()
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return err
+			}
 			var found *agents.Session
 			for _, a := range set.Sorted() {
 				if noSession || !a.Agent() || a.Resume == "" || (agentName != "" && a.Name != agentName) {
@@ -249,7 +252,10 @@ func handoffCommands() []*cobra.Command {
 			if from == "" {
 				from = "/workspace"
 			}
-			home, _ := os.UserHomeDir()
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return err
+			}
 			for _, f := range sessions {
 				rel, data := agents.Relocate(f.transcript, f.rel, f.data, from, repo.Root)
 				dst := filepath.Join(home, filepath.FromSlash(rel))

@@ -239,15 +239,21 @@ func (s Setting) String() string { return Display(s.Raw) }
 
 // Get resolves one key.
 func (c *Config) Get(path string) (Setting, error) {
-	p, err := SplitPath(path)
-	if err != nil {
-		return Setting{}, err
+	var k *Key
+	var name string
+	if ek, ok := exactKeys[path]; ok {
+		k, name = ek, path
+	} else {
+		p, err := SplitPath(path)
+		if err != nil {
+			return Setting{}, err
+		}
+		k = Lookup(p)
+		if k == nil {
+			return Setting{}, fmt.Errorf("unknown key %s", path)
+		}
+		name = FormatPath(p)
 	}
-	k := Lookup(p)
-	if k == nil {
-		return Setting{}, fmt.Errorf("unknown key %s", path)
-	}
-	name := FormatPath(p)
 	if k.Request {
 		return c.request(name, k), nil
 	}
@@ -269,7 +275,15 @@ func (c *Config) plain(name string, k *Key, top Layer) Setting {
 	}
 	s := Setting{Path: name, Key: k, Raw: k.Default, Layer: Default, Source: "default"}
 	if k.Default != nil {
-		s.Value, _ = k.Parse(k.Default)
+		if k.defaultParsed != nil {
+			if list, ok := k.defaultParsed.([]string); ok {
+				s.Value = slices.Clone(list)
+			} else {
+				s.Value = k.defaultParsed
+			}
+		} else {
+			s.Value, _ = k.Parse(k.Default)
+		}
 	}
 	return s
 }

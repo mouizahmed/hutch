@@ -178,7 +178,6 @@ func (m *tui) formKey(msg tea.KeyPressMsg) tea.Cmd {
 	var cmd tea.Cmd
 	switch f.field {
 	case fieldModel:
-		f.model.SetWidth(lipgloss.Width(f.model.Value()) + 2)
 		f.model, cmd = f.model.Update(msg)
 		m.models[m.agent] = strings.TrimSpace(f.model.Value())
 	case fieldName:

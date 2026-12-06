@@ -1,0 +1,1367 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/headless"
+	"github.com/mouizahmed/hutch/internal/mcpserver"
+	"github.com/mouizahmed/hutch/internal/rpc"
+	"github.com/mouizahmed/hutch/internal/version"
+	"github.com/mouizahmed/hutch/internal/wire"
+)
+
+const (
+	maxHTTPJSONBodyBytes = 16 << 20 // 16 MiB
+	maxReadFileBytes     = 4 << 20  // 4 MiB
+	stdinChunkBytes      = 64 << 10 // 64 KiB
+)
+
+// HTTPHandler returns the HTTP/JSON + SSE + MCP control plane handler.
+func (s *Server) HTTPHandler() http.Handler {
+	mux := http.NewServeMux()
+
+	// Unauthenticated health and OpenAPI spec endpoints.
+	mux.HandleFunc("GET /v1/health", s.httpHealth)
+	mux.HandleFunc("GET /v1/openapi.json", s.httpOpenAPI)
+
+	// Workers & projects.
+	mux.HandleFunc("GET /v1/workers", s.withAuth("boxes:read", s.httpWorkers))
+	mux.HandleFunc("GET /v1/projects", s.withAuth("boxes:read", s.httpProjects))
+
+	// Boxes CRUD & lifecycle.
+	mux.HandleFunc("GET /v1/boxes", s.withAuth("boxes:read", s.httpListBoxes))
+	mux.HandleFunc("POST /v1/boxes", s.withAuth("boxes:write", s.httpCreateBox))
+	mux.HandleFunc("GET /v1/boxes/{id}", s.withBoxAuth("boxes:read", s.httpGetBox))
+	mux.HandleFunc("DELETE /v1/boxes/{id}", s.withBoxAuth("boxes:write", s.httpDeleteBox))
+	mux.HandleFunc("POST /v1/boxes/{id}/wake", s.withBoxAuth("boxes:write", s.httpWakeBox))
+	mux.HandleFunc("POST /v1/boxes/{id}/sleep", s.withBoxAuth("boxes:write", s.httpSleepBox))
+
+	// Execution, headless agent runs, files, git diff, threads.
+	mux.HandleFunc("POST /v1/boxes/{id}/exec", s.withBoxAuth("exec", s.httpExecBox))
+	mux.HandleFunc("POST /v1/boxes/{id}/run", s.withBoxAuth("run", s.httpRunBox))
+	mux.HandleFunc("GET /v1/boxes/{id}/files", s.withBoxAuth("boxes:read", s.httpReadFile))
+	mux.HandleFunc("PUT /v1/boxes/{id}/files", s.withBoxAuth("boxes:write", s.httpWriteFile))
+	mux.HandleFunc("GET /v1/boxes/{id}/diff", s.withBoxAuth("boxes:read", s.httpDiffBox))
+	mux.HandleFunc("GET /v1/boxes/{id}/threads", s.withBoxAuth("boxes:read", s.httpListThreads))
+	mux.HandleFunc("POST /v1/boxes/{id}/threads", s.withBoxAuth("boxes:write", s.httpCreateThread))
+
+	// Live SSE event stream.
+	mux.HandleFunc("GET /v1/events", s.withAuth("events", s.httpEvents))
+
+	// Token management (admin only).
+	mux.HandleFunc("GET /v1/tokens", s.withAuth("admin", s.httpListTokens))
+	mux.HandleFunc("POST /v1/tokens", s.withAuth("admin", s.httpCreateToken))
+	mux.HandleFunc("DELETE /v1/tokens/{id}", s.withAuth("admin", s.httpDeleteToken))
+
+	// Mounted MCP Streamable HTTP endpoint (token-scoped backend).
+	mux.HandleFunc("POST /mcp", s.httpMCP)
+	mux.HandleFunc("GET /mcp", s.httpMCP)
+	mux.HandleFunc("DELETE /mcp", s.httpMCP)
+
+	return mux
+}
+
+func (s *Server) apiInfo(_ context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
+	listen, active := s.httpAPIStatus()
+	return api.APIInfoResult{
+		Listen:  listen,
+		Active:  active,
+		Version: version.String(),
+	}, nil
+}
+
+func (s *Server) httpAPIStatus() (listen string, active bool) {
+	s.mu.Lock()
+	listen = s.httpListen
+	active = s.httpActive
+	s.mu.Unlock()
+	if listen == "" {
+		listen = strings.TrimSpace(s.cfg.HTTPListen)
+		if listen == "" {
+			if cfg, err := s.settings(); err == nil {
+				listen = strings.TrimSpace(cfg.String("api.listen"))
+			}
+		}
+	}
+	return listen, active
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeJSONError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func writeErr(w http.ResponseWriter, err error) {
+	if err == nil {
+		return
+	}
+	msg := err.Error()
+	switch {
+	case strings.HasPrefix(msg, "no box "),
+		strings.HasPrefix(msg, "no token "),
+		strings.HasPrefix(msg, "no project "):
+		writeJSONError(w, http.StatusNotFound, msg)
+	case strings.Contains(msg, "already exists"):
+		writeJSONError(w, http.StatusConflict, msg)
+	case strings.Contains(msg, "is required"),
+		strings.Contains(msg, "unknown token scope"),
+		strings.Contains(msg, "invalid ttl"),
+		strings.Contains(msg, "ttl must be positive"),
+		strings.Contains(msg, "outside the box"),
+		strings.Contains(msg, "invalid box id"),
+		strings.Contains(msg, "invalid image name"):
+		writeJSONError(w, http.StatusBadRequest, msg)
+	default:
+		writeJSONError(w, http.StatusInternalServerError, msg)
+	}
+}
+
+func decodeJSONBody(r *http.Request, dst any, allowEmpty bool) error {
+	defer r.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxHTTPJSONBodyBytes+1))
+	if err != nil {
+		return fmt.Errorf("read body: %w", err)
+	}
+	if len(body) > maxHTTPJSONBodyBytes {
+		return fmt.Errorf("request body exceeds limit")
+	}
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		if allowEmpty {
+			return nil
+		}
+		return fmt.Errorf("empty request body")
+	}
+	return json.Unmarshal(trimmed, dst)
+}
+
+func bearerSecret(r *http.Request) string {
+	h := strings.TrimSpace(r.Header.Get("Authorization"))
+	if len(h) < 7 || !strings.EqualFold(h[:7], "Bearer ") {
+		return ""
+	}
+	return strings.TrimSpace(h[7:])
+}
+
+func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request) *api.APIToken {
+	secret := bearerSecret(r)
+	if secret == "" {
+		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+		return nil
+	}
+	tok, err := s.authenticateToken(secret)
+	if err != nil {
+		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+		return nil
+	}
+	return tok
+}
+
+type authedHandler func(w http.ResponseWriter, r *http.Request, tok *api.APIToken)
+
+func (s *Server) withAuth(scope string, fn authedHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		tok := s.requireAuth(w, r)
+		if tok == nil {
+			return
+		}
+		if scope != "" && !tok.HasScope(scope) {
+			writeJSONError(w, http.StatusForbidden, "forbidden")
+			return
+		}
+		fn(w, r, tok)
+	}
+}
+
+func (s *Server) withBoxAuth(scope string, fn authedHandler) http.HandlerFunc {
+	return s.withAuth(scope, func(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+		id := r.PathValue("id")
+		if id == "" || !tok.AllowsBox(id) {
+			writeJSONError(w, http.StatusForbidden, "forbidden")
+			return
+		}
+		fn(w, r, tok)
+	})
+}
+
+func (s *Server) httpHealth(w http.ResponseWriter, _ *http.Request) {
+	listen, _ := s.httpAPIStatus()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":     "ok",
+		"version":    version.String(),
+		"api_listen": listen,
+	})
+}
+
+func (s *Server) httpWorkers(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	res, err := s.workerList(r.Context(), nil, nil)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	workers := res.([]api.Worker)
+	if workers == nil {
+		workers = []api.Worker{}
+	}
+	writeJSON(w, http.StatusOK, workers)
+}
+
+func (s *Server) httpProjects(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	res, err := s.projectList(r.Context(), nil, nil)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	projects := res.([]api.Project)
+	if projects == nil {
+		projects = []api.Project{}
+	}
+	writeJSON(w, http.StatusOK, projects)
+}
+
+func (s *Server) listBoxesForToken(ctx context.Context, tok *api.APIToken) ([]api.Box, error) {
+	res, err := s.boxList(ctx, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	all := res.([]api.Box)
+	out := make([]api.Box, 0, len(all))
+	for _, b := range all {
+		if b.Kind == api.BoxVersion {
+			continue
+		}
+		if tok.AllowsBox(b.ID) {
+			out = append(out, b)
+		}
+	}
+	return out, nil
+}
+
+func (s *Server) getBoxByID(ctx context.Context, id string) (api.Box, error) {
+	res, err := s.boxList(ctx, nil, nil)
+	if err != nil {
+		return api.Box{}, err
+	}
+	for _, b := range res.([]api.Box) {
+		if b.ID == id {
+			return b, nil
+		}
+	}
+	return api.Box{}, fmt.Errorf("no box %q", id)
+}
+
+func (s *Server) httpListBoxes(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	boxes, err := s.listBoxesForToken(r.Context(), tok)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, boxes)
+}
+
+type createBoxHTTPRequest struct {
+	ID        string `json:"id"`
+	Project   string `json:"project"`
+	Image     string `json:"image"`
+	Branch    string `json:"branch"`
+	Worker    string `json:"worker"`
+	VCPUs     int    `json:"vcpus"`
+	MemMiB    int    `json:"mem_mib"`
+	DiskBytes int64  `json:"disk_bytes"`
+	From      string `json:"from"`
+}
+
+func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req createBoxHTTPRequest) (api.Box, int, error) {
+	id := strings.TrimSpace(req.ID)
+	if id == "" {
+		id = "box-" + randomHex(4)
+	}
+	if !tok.AllowsBox(id) {
+		return api.Box{}, http.StatusForbidden, errors.New("forbidden")
+	}
+	if req.Project != "" || req.From != "" {
+		raw, err := json.Marshal(api.ForkParams{
+			ID:          id,
+			Project:     req.Project,
+			Source:      req.From,
+			Base:        req.Branch,
+			Worker:      req.Worker,
+			Credentials: []string{"*"},
+		})
+		if err != nil {
+			return api.Box{}, http.StatusInternalServerError, err
+		}
+		res, err := s.boxFork(ctx, raw, nil)
+		if err != nil {
+			return api.Box{}, 0, err
+		}
+		return res.(api.Box), http.StatusCreated, nil
+	}
+
+	image := strings.TrimSpace(req.Image)
+	if image == "" {
+		image = api.DefaultImage
+	}
+	vcpus := req.VCPUs
+	if vcpus <= 0 {
+		vcpus = 2
+	}
+	mem := req.MemMiB
+	if mem <= 0 {
+		mem = 2048
+	}
+	raw, err := json.Marshal(api.BootParams{
+		ID:        id,
+		Image:     image,
+		VCPUs:     vcpus,
+		MemMiB:    mem,
+		DiskBytes: req.DiskBytes,
+		Worker:    req.Worker,
+	})
+	if err != nil {
+		return api.Box{}, http.StatusInternalServerError, err
+	}
+	res, err := s.boxBoot(ctx, raw, nil)
+	if err != nil {
+		return api.Box{}, 0, err
+	}
+	return res.(api.Box), http.StatusCreated, nil
+}
+
+func (s *Server) httpCreateBox(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	var req createBoxHTTPRequest
+	if err := decodeJSONBody(r, &req, true); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	box, status, err := s.createBoxFromReq(r.Context(), tok, req)
+	if err != nil {
+		if status != 0 {
+			writeJSONError(w, status, err.Error())
+			return
+		}
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, box)
+}
+
+func (s *Server) httpGetBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	box, err := s.getBoxByID(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, box)
+}
+
+func (s *Server) httpDeleteBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	raw, _ := json.Marshal(api.IDParams{ID: id})
+	if _, err := s.boxRm(r.Context(), raw, nil); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
+}
+
+func (s *Server) wakeBoxByID(ctx context.Context, id string) (api.Box, error) {
+	if _, err := s.awake(ctx, id); err != nil {
+		return api.Box{}, err
+	}
+	return s.getBoxByID(ctx, id)
+}
+
+func (s *Server) httpWakeBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	box, err := s.wakeBoxByID(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, box)
+}
+
+func (s *Server) sleepBoxByID(ctx context.Context, id string) (api.Box, error) {
+	raw, _ := json.Marshal(api.IDParams{ID: id})
+	res, err := s.onBoxWorker(api.BoxSleep)(ctx, raw, nil)
+	if err != nil {
+		return api.Box{}, err
+	}
+	return res.(api.Box), nil
+}
+
+func (s *Server) httpSleepBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	box, err := s.sleepBoxByID(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, box)
+}
+
+type execHTTPRequest struct {
+	Command string   `json:"command"`
+	Argv    []string `json:"argv"`
+	Dir     string   `json:"dir"`
+	User    string   `json:"user"`
+}
+
+type execHTTPResponse struct {
+	ExitCode int    `json:"exit_code"`
+	Stdout   string `json:"stdout"`
+	Stderr   string `json:"stderr"`
+}
+
+func (s *Server) execInBox(ctx context.Context, id string, req execHTTPRequest) (execHTTPResponse, error) {
+	argv := req.Argv
+	if len(argv) == 0 && strings.TrimSpace(req.Command) != "" {
+		argv = []string{"sh", "-lc", req.Command}
+	}
+	if len(argv) == 0 {
+		return execHTTPResponse{}, fmt.Errorf("command or argv is required")
+	}
+	user := strings.TrimSpace(req.User)
+	if user == "" {
+		user = "dev"
+	}
+	if dir := strings.TrimSpace(req.Dir); dir != "" {
+		argv = append([]string{"sh", "-c", `cd "$1" && shift && exec "$@"`, "_", dir}, argv...)
+	}
+	w, err := s.awake(ctx, id)
+	if err != nil {
+		return execHTTPResponse{}, err
+	}
+	var stdout, stderr bytes.Buffer
+	code, err := rpc.Exec(ctx, w.sess, api.BoxExec, api.ExecParams{
+		ID:   id,
+		Argv: argv,
+		User: user,
+	}, &stdout, &stderr)
+	if err != nil {
+		return execHTTPResponse{}, err
+	}
+	return execHTTPResponse{
+		ExitCode: code,
+		Stdout:   stdout.String(),
+		Stderr:   stderr.String(),
+	}, nil
+}
+
+func (s *Server) httpExecBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	var req execHTTPRequest
+	if err := decodeJSONBody(r, &req, false); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	res, err := s.execInBox(r.Context(), r.PathValue("id"), req)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+type runHTTPRequest struct {
+	Prompt    string `json:"prompt"`
+	Agent     string `json:"agent"`
+	Model     string `json:"model"`
+	Autonomy  string `json:"autonomy"`
+	SessionID string `json:"session_id"`
+	Dir       string `json:"dir"`
+	Stream    bool   `json:"stream"`
+}
+
+type runHTTPResponse struct {
+	SessionID string           `json:"session_id,omitempty"`
+	Text      string           `json:"text"`
+	ToolsUsed []string         `json:"tools_used,omitempty"`
+	ExitCode  int              `json:"exit_code"`
+	IsError   bool             `json:"is_error,omitempty"`
+	Stderr    string           `json:"stderr,omitempty"`
+	Usage     *headless.Usage  `json:"usage,omitempty"`
+	Events    []headless.Event `json:"events"`
+}
+
+func (s *Server) collectHeadlessRun(ctx context.Context, p api.RunParams) (runHTTPResponse, error) {
+	var (
+		resp      runHTTPResponse
+		textParts []string
+		resultTxt string
+		stderrBuf strings.Builder
+		toolSeen  = map[string]bool{}
+	)
+	resp.Events = []headless.Event{}
+
+	err := s.runHeadless(ctx, p, func(ev headless.Event) error {
+		resp.Events = append(resp.Events, ev)
+		if ev.SessionID != "" {
+			resp.SessionID = ev.SessionID
+		}
+		if ev.Usage != nil {
+			u := *ev.Usage
+			resp.Usage = &u
+		}
+		switch ev.Type {
+		case headless.EventText:
+			if ev.Text != "" {
+				textParts = append(textParts, ev.Text)
+			}
+		case headless.EventResult:
+			if ev.Text != "" {
+				resultTxt = ev.Text
+			}
+			if ev.IsError {
+				resp.IsError = true
+			}
+		case headless.EventToolUse:
+			if ev.ToolName != "" && !toolSeen[ev.ToolName] {
+				toolSeen[ev.ToolName] = true
+				resp.ToolsUsed = append(resp.ToolsUsed, ev.ToolName)
+			}
+		case headless.EventStderr:
+			stderrBuf.WriteString(ev.Text)
+		case headless.EventError:
+			resp.IsError = true
+			if resultTxt == "" && ev.Text != "" {
+				textParts = append(textParts, ev.Text)
+			}
+		case headless.EventExit:
+			if ev.ExitCode != nil {
+				resp.ExitCode = *ev.ExitCode
+			}
+			if ev.IsError {
+				resp.IsError = true
+			}
+		}
+		return nil
+	})
+	if resultTxt != "" {
+		resp.Text = resultTxt
+	} else {
+		resp.Text = strings.Join(textParts, "")
+	}
+	resp.Stderr = stderrBuf.String()
+	if err != nil {
+		if len(resp.Events) == 0 {
+			return resp, err
+		}
+		resp.IsError = true
+	}
+	return resp, nil
+}
+
+func (s *Server) httpRunBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	var req runHTTPRequest
+	if err := decodeJSONBody(r, &req, false); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if strings.TrimSpace(req.Prompt) == "" {
+		writeJSONError(w, http.StatusBadRequest, "prompt is required")
+		return
+	}
+	p := api.RunParams{
+		ID:        r.PathValue("id"),
+		Agent:     req.Agent,
+		Prompt:    req.Prompt,
+		Autonomy:  req.Autonomy,
+		Model:     req.Model,
+		SessionID: req.SessionID,
+		Dir:       req.Dir,
+	}
+
+	wantsSSE := req.Stream || strings.Contains(r.Header.Get("Accept"), "text/event-stream")
+	if !wantsSSE {
+		res, err := s.collectHeadlessRun(r.Context(), p)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+		return
+	}
+
+	if _, err := s.store.box(p.ID); err != nil {
+		writeErr(w, err)
+		return
+	}
+
+	flusher, _ := w.(http.Flusher)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.WriteHeader(http.StatusOK)
+	if flusher != nil {
+		flusher.Flush()
+	}
+
+	var emittedErr bool
+	writeSSE := func(ev headless.Event) error {
+		if ev.Type == headless.EventError {
+			emittedErr = true
+		}
+		b, err := json.Marshal(ev)
+		if err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, b); err != nil {
+			return err
+		}
+		if flusher != nil {
+			flusher.Flush()
+		}
+		return nil
+	}
+
+	if err := s.runHeadless(r.Context(), p, writeSSE); err != nil && !emittedErr && r.Context().Err() == nil {
+		_ = writeSSE(headless.Event{
+			Type:    headless.EventError,
+			Text:    err.Error(),
+			IsError: true,
+		})
+	}
+}
+
+func resolveBoxPath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" || p == "." {
+		return workspace
+	}
+	if filepath.IsAbs(p) {
+		return filepath.Clean(p)
+	}
+	return filepath.Clean(filepath.Join(workspace, p))
+}
+
+const readFileScript = `p=$1
+if [ -d "$p" ]; then
+  printf 'D\n'
+  ls -1A -- "$p"
+elif [ -f "$p" ]; then
+  printf 'F\n'
+  head -c 4194304 -- "$p"
+else
+  exit 44
+fi`
+
+func (s *Server) readBoxFile(ctx context.Context, id, rawPath string) (mcpserver.FileContent, int, error) {
+	resolved := resolveBoxPath(rawPath)
+	res, err := s.execInBox(ctx, id, execHTTPRequest{
+		Argv: []string{"sh", "-c", readFileScript, "_", resolved},
+		User: "dev",
+	})
+	if err != nil {
+		return mcpserver.FileContent{}, 0, err
+	}
+	if res.ExitCode == 44 {
+		return mcpserver.FileContent{}, http.StatusNotFound, fmt.Errorf("path not found: %s", resolved)
+	}
+	if res.ExitCode != 0 {
+		msg := strings.TrimSpace(res.Stderr)
+		if msg == "" {
+			msg = fmt.Sprintf("read file failed with exit code %d", res.ExitCode)
+		}
+		return mcpserver.FileContent{}, http.StatusInternalServerError, errors.New(msg)
+	}
+	if strings.HasPrefix(res.Stdout, "D\n") {
+		body := strings.TrimSuffix(res.Stdout[2:], "\n")
+		var entries []string
+		if body != "" {
+			entries = strings.Split(body, "\n")
+		} else {
+			entries = []string{}
+		}
+		return mcpserver.FileContent{
+			Path:    resolved,
+			IsDir:   true,
+			Entries: entries,
+		}, http.StatusOK, nil
+	}
+	if strings.HasPrefix(res.Stdout, "F\n") {
+		return mcpserver.FileContent{
+			Path:    resolved,
+			IsDir:   false,
+			Content: res.Stdout[2:],
+		}, http.StatusOK, nil
+	}
+	return mcpserver.FileContent{
+		Path:    resolved,
+		IsDir:   false,
+		Content: res.Stdout,
+	}, http.StatusOK, nil
+}
+
+func (s *Server) httpReadFile(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	fc, status, err := s.readBoxFile(r.Context(), r.PathValue("id"), r.URL.Query().Get("path"))
+	if err != nil {
+		if status != 0 {
+			writeJSONError(w, status, err.Error())
+			return
+		}
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, fc)
+}
+
+type writeFileHTTPRequest struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+}
+
+func (s *Server) writeBoxFile(ctx context.Context, id, rawPath, content string) (string, int, error) {
+	rawPath = strings.TrimSpace(rawPath)
+	if rawPath == "" {
+		return "", 0, fmt.Errorf("path is required")
+	}
+	resolved := resolveBoxPath(rawPath)
+	w, err := s.awake(ctx, id)
+	if err != nil {
+		return "", 0, err
+	}
+	wc, err := rpc.OpenStream(ctx, w.sess, api.BoxExecIn, api.ExecParams{
+		ID:   id,
+		Argv: []string{"sh", "-c", `mkdir -p "$(dirname "$1")" && cat > "$1"`, "_", resolved},
+		User: "dev",
+	})
+	if err != nil {
+		return "", 0, err
+	}
+	defer wc.Close()
+
+	stop := context.AfterFunc(ctx, func() { _ = wc.Close() })
+	defer stop()
+
+	data := []byte(content)
+	for off := 0; off < len(data); off += stdinChunkBytes {
+		end := off + stdinChunkBytes
+		if end > len(data) {
+			end = len(data)
+		}
+		if err := wire.Write(wc, guestproto.Input{
+			Type: guestproto.InputStdin,
+			Data: data[off:end],
+		}); err != nil {
+			return "", 0, err
+		}
+	}
+	if err := wire.Write(wc, guestproto.Input{Type: guestproto.InputEOF}); err != nil {
+		return "", 0, err
+	}
+
+	var stderrBuf strings.Builder
+	for {
+		var resp guestproto.Response
+		if err := wire.Read(wc, &resp); err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return "", 0, err
+		}
+		switch resp.Type {
+		case guestproto.RespStderr:
+			stderrBuf.Write(resp.Data)
+		case guestproto.RespError:
+			return "", 0, errors.New(resp.Error)
+		case guestproto.RespExit:
+			if resp.ExitCode != 0 {
+				msg := strings.TrimSpace(stderrBuf.String())
+				if msg == "" {
+					msg = fmt.Sprintf("write file failed with exit code %d", resp.ExitCode)
+				}
+				return "", 0, errors.New(msg)
+			}
+			return resolved, len(data), nil
+		}
+	}
+	return resolved, len(data), nil
+}
+
+func (s *Server) httpWriteFile(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	var req writeFileHTTPRequest
+	if err := decodeJSONBody(r, &req, false); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if strings.TrimSpace(req.Path) == "" {
+		req.Path = r.URL.Query().Get("path")
+	}
+	resolved, n, err := s.writeBoxFile(r.Context(), r.PathValue("id"), req.Path, req.Content)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"path":  resolved,
+		"bytes": n,
+	})
+}
+
+const (
+	diffStatusMarker = "\n__HUTCH_STATUS__\n"
+	diffBodyMarker   = "\n__HUTCH_DIFF__\n"
+	gitDiffScript    = `cd /workspace && git rev-parse --abbrev-ref HEAD 2>/dev/null || true
+printf '\n__HUTCH_STATUS__\n'
+git status --porcelain 2>/dev/null || true
+printf '\n__HUTCH_DIFF__\n'
+git diff HEAD 2>/dev/null || git diff 2>/dev/null || true`
+)
+
+func (s *Server) gitDiffBox(ctx context.Context, id string) (mcpserver.GitDiffResult, error) {
+	res, err := s.execInBox(ctx, id, execHTTPRequest{
+		Argv: []string{"sh", "-c", gitDiffScript},
+		User: "dev",
+	})
+	if err != nil {
+		return mcpserver.GitDiffResult{}, err
+	}
+	out := res.Stdout
+	var branch, status, diff string
+	if idx := strings.Index(out, diffStatusMarker); idx >= 0 {
+		branch = strings.TrimSpace(out[:idx])
+		rest := out[idx+len(diffStatusMarker):]
+		if idx2 := strings.Index(rest, diffBodyMarker); idx2 >= 0 {
+			status = rest[:idx2]
+			diff = rest[idx2+len(diffBodyMarker):]
+		} else {
+			status = rest
+		}
+	} else {
+		diff = out
+	}
+	return mcpserver.GitDiffResult{
+		Branch: branch,
+		Status: status,
+		Diff:   diff,
+	}, nil
+}
+
+func (s *Server) httpDiffBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	res, err := s.gitDiffBox(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) httpListThreads(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	box, err := s.getBoxByID(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	threads := box.Threads
+	if threads == nil {
+		threads = []api.Thread{}
+	}
+	writeJSON(w, http.StatusOK, threads)
+}
+
+func (s *Server) httpCreateThread(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	var p api.ThreadParams
+	if err := decodeJSONBody(r, &p, true); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	p.Box = r.PathValue("id")
+	raw, err := json.Marshal(p)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	res, err := s.threadNew(r.Context(), raw, nil)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, res)
+}
+
+func eventAllowedForToken(e api.Event, tok *api.APIToken) bool {
+	switch e.Type {
+	case api.EventBox:
+		return e.Box != nil && tok.AllowsBox(e.Box.ID)
+	case api.EventBoxRemoved:
+		return tok.AllowsBox(e.ID)
+	case api.EventThread:
+		return e.Thread != nil && tok.AllowsBox(e.Thread.Box)
+	case api.EventThreadRemoved:
+		return tok.AllowsBox(e.ID)
+	case api.EventAlert:
+		return e.Thread == nil || tok.AllowsBox(e.Thread.Box)
+	default:
+		return true
+	}
+}
+
+func (s *Server) httpEvents(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	if s.events.isDirty() {
+		_ = s.refreshEvents()
+	}
+	ch, start := s.events.subscribe()
+	defer s.events.unsubscribe(ch)
+	if s.events.isDirty() {
+		s.changed()
+	}
+
+	flusher, _ := w.(http.Flusher)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.WriteHeader(http.StatusOK)
+
+	writeEvent := func(e api.Event) error {
+		if !eventAllowedForToken(e, tok) {
+			return nil
+		}
+		b, err := json.Marshal(e)
+		if err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e.Type, b); err != nil {
+			return err
+		}
+		if flusher != nil {
+			flusher.Flush()
+		}
+		return nil
+	}
+
+	for _, e := range start {
+		if err := writeEvent(e); err != nil {
+			return
+		}
+	}
+	if flusher != nil {
+		flusher.Flush()
+	}
+
+	keepalive := time.NewTicker(15 * time.Second)
+	defer keepalive.Stop()
+
+	for {
+		select {
+		case e, ok := <-ch:
+			if !ok {
+				return
+			}
+			if err := writeEvent(e); err != nil {
+				return
+			}
+		case <-keepalive.C:
+			if _, err := io.WriteString(w, ": keepalive\n\n"); err != nil {
+				return
+			}
+			if flusher != nil {
+				flusher.Flush()
+			}
+		case <-r.Context().Done():
+			return
+		}
+	}
+}
+
+func (s *Server) httpListTokens(w http.ResponseWriter, _ *http.Request, _ *api.APIToken) {
+	toks, err := s.store.listAPITokens()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if toks == nil {
+		toks = []api.APIToken{}
+	}
+	writeJSON(w, http.StatusOK, toks)
+}
+
+func (s *Server) httpCreateToken(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	var p api.TokenCreateParams
+	if err := decodeJSONBody(r, &p, false); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	res, err := s.createToken(p)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, res)
+}
+
+func (s *Server) httpDeleteToken(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	if err := s.store.deleteAPIToken(id); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
+}
+
+func (s *Server) httpMCP(w http.ResponseWriter, r *http.Request) {
+	tok := s.requireAuth(w, r)
+	if tok == nil {
+		return
+	}
+	backend := &tokenMCPBackend{s: s, tok: tok}
+	mcpserver.New(backend, version.String()).HTTPHandler().ServeHTTP(w, r)
+}
+
+// tokenMCPBackend adapts *Server to mcpserver.Backend while enforcing token
+// scopes and box allowlists on every MCP operation.
+type tokenMCPBackend struct {
+	s   *Server
+	tok *api.APIToken
+}
+
+func boxToMCPInfo(b api.Box) mcpserver.BoxInfo {
+	return mcpserver.BoxInfo{
+		ID:       b.ID,
+		State:    b.State,
+		Machine:  b.Machine,
+		Worker:   b.Worker,
+		Image:    b.Image,
+		Branch:   b.Branch,
+		VCPUs:    b.VCPUs,
+		MemMiB:   b.MemMiB,
+		Changes:  b.Changes,
+		Unpushed: b.Unpushed,
+	}
+}
+
+func (b *tokenMCPBackend) checkScope(scope string) error {
+	if !b.tok.HasScope(scope) {
+		return fmt.Errorf("forbidden: token lacks %s scope", scope)
+	}
+	return nil
+}
+
+func (b *tokenMCPBackend) checkBox(scope, id string) error {
+	if err := b.checkScope(scope); err != nil {
+		return err
+	}
+	if !b.tok.AllowsBox(id) {
+		return fmt.Errorf("forbidden: token is not allowed to access box %q", id)
+	}
+	return nil
+}
+
+func (b *tokenMCPBackend) ListBoxes(ctx context.Context) ([]mcpserver.BoxInfo, error) {
+	if err := b.checkScope("boxes:read"); err != nil {
+		return nil, err
+	}
+	boxes, err := b.s.listBoxesForToken(ctx, b.tok)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]mcpserver.BoxInfo, len(boxes))
+	for i, box := range boxes {
+		out[i] = boxToMCPInfo(box)
+	}
+	return out, nil
+}
+
+func (b *tokenMCPBackend) GetBox(ctx context.Context, id string) (mcpserver.BoxInfo, error) {
+	if err := b.checkBox("boxes:read", id); err != nil {
+		return mcpserver.BoxInfo{}, err
+	}
+	box, err := b.s.getBoxByID(ctx, id)
+	if err != nil {
+		return mcpserver.BoxInfo{}, err
+	}
+	return boxToMCPInfo(box), nil
+}
+
+func (b *tokenMCPBackend) CreateBox(ctx context.Context, req mcpserver.CreateBoxRequest) (mcpserver.BoxInfo, error) {
+	if err := b.checkScope("boxes:write"); err != nil {
+		return mcpserver.BoxInfo{}, err
+	}
+	box, _, err := b.s.createBoxFromReq(ctx, b.tok, createBoxHTTPRequest{
+		ID:      req.ID,
+		Project: req.Project,
+		Image:   req.Image,
+		Branch:  req.Branch,
+		Worker:  req.Worker,
+		VCPUs:   req.VCPUs,
+		MemMiB:  req.MemMiB,
+	})
+	if err != nil {
+		return mcpserver.BoxInfo{}, err
+	}
+	return boxToMCPInfo(box), nil
+}
+
+func (b *tokenMCPBackend) WakeBox(ctx context.Context, id string) (mcpserver.BoxInfo, error) {
+	if err := b.checkBox("boxes:write", id); err != nil {
+		return mcpserver.BoxInfo{}, err
+	}
+	box, err := b.s.wakeBoxByID(ctx, id)
+	if err != nil {
+		return mcpserver.BoxInfo{}, err
+	}
+	return boxToMCPInfo(box), nil
+}
+
+func (b *tokenMCPBackend) SleepBox(ctx context.Context, id string) (mcpserver.BoxInfo, error) {
+	if err := b.checkBox("boxes:write", id); err != nil {
+		return mcpserver.BoxInfo{}, err
+	}
+	box, err := b.s.sleepBoxByID(ctx, id)
+	if err != nil {
+		return mcpserver.BoxInfo{}, err
+	}
+	return boxToMCPInfo(box), nil
+}
+
+func (b *tokenMCPBackend) RemoveBox(ctx context.Context, id string) error {
+	if err := b.checkBox("boxes:write", id); err != nil {
+		return err
+	}
+	raw, _ := json.Marshal(api.IDParams{ID: id})
+	_, err := b.s.boxRm(ctx, raw, nil)
+	return err
+}
+
+func (b *tokenMCPBackend) Exec(ctx context.Context, req mcpserver.ExecRequest) (mcpserver.ExecResult, error) {
+	if err := b.checkBox("exec", req.Box); err != nil {
+		return mcpserver.ExecResult{}, err
+	}
+	res, err := b.s.execInBox(ctx, req.Box, execHTTPRequest{
+		Command: req.Command,
+		Argv:    req.Argv,
+		Dir:     req.Dir,
+		User:    req.User,
+	})
+	if err != nil {
+		return mcpserver.ExecResult{}, err
+	}
+	return mcpserver.ExecResult{
+		ExitCode: res.ExitCode,
+		Stdout:   res.Stdout,
+		Stderr:   res.Stderr,
+	}, nil
+}
+
+func (b *tokenMCPBackend) RunAgent(ctx context.Context, req mcpserver.RunAgentRequest) (mcpserver.RunAgentResult, error) {
+	if err := b.checkBox("run", req.Box); err != nil {
+		return mcpserver.RunAgentResult{}, err
+	}
+	res, err := b.s.collectHeadlessRun(ctx, api.RunParams{
+		ID:        req.Box,
+		Agent:     req.Agent,
+		Prompt:    req.Prompt,
+		Autonomy:  req.Autonomy,
+		Model:     req.Model,
+		SessionID: req.SessionID,
+		Dir:       req.Dir,
+	})
+	if err != nil {
+		return mcpserver.RunAgentResult{}, err
+	}
+	return mcpserver.RunAgentResult{
+		SessionID: res.SessionID,
+		Text:      res.Text,
+		ToolsUsed: res.ToolsUsed,
+		ExitCode:  res.ExitCode,
+		IsError:   res.IsError,
+		Stderr:    res.Stderr,
+	}, nil
+}
+
+func (b *tokenMCPBackend) ReadFile(ctx context.Context, box, path string) (mcpserver.FileContent, error) {
+	if err := b.checkBox("boxes:read", box); err != nil {
+		return mcpserver.FileContent{}, err
+	}
+	fc, _, err := b.s.readBoxFile(ctx, box, path)
+	return fc, err
+}
+
+func (b *tokenMCPBackend) WriteFile(ctx context.Context, box, path, content string) error {
+	if err := b.checkBox("boxes:write", box); err != nil {
+		return err
+	}
+	_, _, err := b.s.writeBoxFile(ctx, box, path, content)
+	return err
+}
+
+func (b *tokenMCPBackend) GitDiff(ctx context.Context, box string) (mcpserver.GitDiffResult, error) {
+	if err := b.checkBox("boxes:read", box); err != nil {
+		return mcpserver.GitDiffResult{}, err
+	}
+	return b.s.gitDiffBox(ctx, box)
+}
+
+func (s *Server) httpOpenAPI(w http.ResponseWriter, _ *http.Request) {
+	spec := map[string]any{
+		"openapi": "3.1.0",
+		"info": map[string]any{
+			"title":   "Hutch Control Plane API",
+			"version": version.String(),
+		},
+		"components": map[string]any{
+			"securitySchemes": map[string]any{
+				"bearerAuth": map[string]any{
+					"type":   "http",
+					"scheme": "bearer",
+				},
+			},
+		},
+		"security": []map[string]any{
+			{"bearerAuth": []string{}},
+		},
+		"paths": map[string]any{
+			"/v1/health": map[string]any{
+				"get": map[string]any{
+					"summary":  "Health check",
+					"security": []any{},
+					"responses": map[string]any{
+						"200": map[string]any{"description": "Service is healthy"},
+					},
+				},
+			},
+			"/v1/openapi.json": map[string]any{
+				"get": map[string]any{
+					"summary":  "OpenAPI 3.1 specification",
+					"security": []any{},
+					"responses": map[string]any{
+						"200": map[string]any{"description": "OpenAPI document"},
+					},
+				},
+			},
+			"/v1/workers": map[string]any{
+				"get": map[string]any{
+					"summary":   "List workers",
+					"responses": map[string]any{"200": map[string]any{"description": "List of workers"}},
+				},
+			},
+			"/v1/projects": map[string]any{
+				"get": map[string]any{
+					"summary":   "List projects",
+					"responses": map[string]any{"200": map[string]any{"description": "List of projects"}},
+				},
+			},
+			"/v1/boxes": map[string]any{
+				"get": map[string]any{
+					"summary":   "List boxes",
+					"responses": map[string]any{"200": map[string]any{"description": "List of boxes"}},
+				},
+				"post": map[string]any{
+					"summary":   "Create or fork a box",
+					"responses": map[string]any{"201": map[string]any{"description": "Created box"}},
+				},
+			},
+			"/v1/boxes/{id}": map[string]any{
+				"get": map[string]any{
+					"summary":   "Get a box by ID",
+					"responses": map[string]any{"200": map[string]any{"description": "Box details"}},
+				},
+				"delete": map[string]any{
+					"summary":   "Delete a box",
+					"responses": map[string]any{"200": map[string]any{"description": "Deleted"}},
+				},
+			},
+			"/v1/boxes/{id}/wake": map[string]any{
+				"post": map[string]any{
+					"summary":   "Wake a sleeping box",
+					"responses": map[string]any{"200": map[string]any{"description": "Awake box"}},
+				},
+			},
+			"/v1/boxes/{id}/sleep": map[string]any{
+				"post": map[string]any{
+					"summary":   "Put a box to sleep",
+					"responses": map[string]any{"200": map[string]any{"description": "Sleeping box"}},
+				},
+			},
+			"/v1/boxes/{id}/exec": map[string]any{
+				"post": map[string]any{
+					"summary":   "Execute a command in a box",
+					"responses": map[string]any{"200": map[string]any{"description": "Command output"}},
+				},
+			},
+			"/v1/boxes/{id}/run": map[string]any{
+				"post": map[string]any{
+					"summary":   "Run an agent headlessly (JSON or SSE)",
+					"responses": map[string]any{"200": map[string]any{"description": "Run result or SSE event stream"}},
+				},
+			},
+			"/v1/boxes/{id}/files": map[string]any{
+				"get": map[string]any{
+					"summary":   "Read a file or list a directory in a box",
+					"responses": map[string]any{"200": map[string]any{"description": "File content or directory entries"}},
+				},
+				"put": map[string]any{
+					"summary":   "Write a file in a box",
+					"responses": map[string]any{"200": map[string]any{"description": "Write summary"}},
+				},
+			},
+			"/v1/boxes/{id}/diff": map[string]any{
+				"get": map[string]any{
+					"summary":   "Get git branch, status, and diff for /workspace",
+					"responses": map[string]any{"200": map[string]any{"description": "Git diff result"}},
+				},
+			},
+			"/v1/boxes/{id}/threads": map[string]any{
+				"get": map[string]any{
+					"summary":   "List threads in a box",
+					"responses": map[string]any{"200": map[string]any{"description": "List of threads"}},
+				},
+				"post": map[string]any{
+					"summary":   "Create a new thread in a box",
+					"responses": map[string]any{"201": map[string]any{"description": "Created thread"}},
+				},
+			},
+			"/v1/events": map[string]any{
+				"get": map[string]any{
+					"summary":   "Subscribe to live box/worker/thread events over SSE",
+					"responses": map[string]any{"200": map[string]any{"description": "text/event-stream"}},
+				},
+			},
+			"/v1/tokens": map[string]any{
+				"get": map[string]any{
+					"summary":   "List API tokens",
+					"responses": map[string]any{"200": map[string]any{"description": "List of API tokens"}},
+				},
+				"post": map[string]any{
+					"summary":   "Create a scoped API token",
+					"responses": map[string]any{"201": map[string]any{"description": "Created token and secret"}},
+				},
+			},
+			"/v1/tokens/{id}": map[string]any{
+				"delete": map[string]any{
+					"summary":   "Revoke an API token",
+					"responses": map[string]any{"200": map[string]any{"description": "Deleted"}},
+				},
+			},
+			"/mcp": map[string]any{
+				"post": map[string]any{
+					"summary":   "MCP Streamable HTTP JSON-RPC 2.0 endpoint",
+					"responses": map[string]any{"200": map[string]any{"description": "JSON-RPC response"}},
+				},
+				"get": map[string]any{
+					"summary":   "MCP Streamable HTTP GET endpoint",
+					"responses": map[string]any{"405": map[string]any{"description": "Method not allowed in stateless mode"}},
+				},
+				"delete": map[string]any{
+					"summary":   "MCP Streamable HTTP session termination",
+					"responses": map[string]any{"204": map[string]any{"description": "No content"}},
+				},
+			},
+		},
+	}
+	writeJSON(w, http.StatusOK, spec)
+}

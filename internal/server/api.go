@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,10 +33,21 @@ func (s *Server) apiMux() rpc.Mux {
 		api.ThreadResume:     s.threadResume,
 		api.ThreadSend:       s.threadSend,
 		api.ConfigGet:        s.configGet,
-		api.UserGet:          s.userGet,
-		api.UserPutConfig:    s.userPutConfig,
-		api.UserLoginBox:     s.userLoginBox,
-		api.UserCapture:      s.userCapture,
+		api.TokenCreate:      s.tokenCreate,
+		api.TokenList:        s.tokenList,
+		api.TokenRm:          s.tokenRm,
+		api.APIInfo:          s.apiInfo,
+		api.UserGet:            s.userGet,
+		api.UserPutConfig:      s.userPutConfig,
+		api.UserLoginBox:       s.userLoginBox,
+		api.UserCapture:        s.userCapture,
+		api.UserReplayCallback: s.userReplayCallback,
+		api.AuthSet:            s.authSet,
+		api.AuthRm:             s.authRm,
+		api.AuthStatus:         s.authStatus,
+		api.AuthOAuthStart:     s.authOAuthStart,
+		api.AuthOAuthComplete:  s.authOAuthComplete,
+		api.AuthUsage:          s.authUsage,
 		api.ProjectInit:      s.projectInit,
 		api.TemplateBuild:    s.templateBuild,
 		api.TemplateSnapshot: s.templateSnapshot,
@@ -165,9 +177,18 @@ func (s *Server) boxBoot(ctx context.Context, params json.RawMessage, out *rpc.O
 	defer release()
 	b, err := s.callForBox(ctx, w, api.BoxBoot, p)
 	if err != nil {
-		// The worker keeps a box that failed to boot so its console can be read.
-		s.store.putBox(api.Box{ID: p.ID, Worker: w.id, State: "failed", Image: p.Image, VCPUs: p.VCPUs, MemMiB: p.MemMiB, Created: time.Now().UTC()})
-		s.store.event(p.ID, api.BoxBoot, "failed: "+err.Error())
+		msg := err.Error()
+		rejected := p.ID == "" || p.Image == "" ||
+			strings.Contains(msg, "invalid box id") ||
+			strings.Contains(msg, "invalid image name") ||
+			strings.Contains(msg, "already exists")
+		if !rejected {
+			if _, existsErr := s.store.box(p.ID); existsErr != nil {
+				// The worker keeps a box that failed to boot so its console can be read.
+				s.store.putBox(api.Box{ID: p.ID, Worker: w.id, State: "failed", Image: p.Image, VCPUs: p.VCPUs, MemMiB: p.MemMiB, Created: time.Now().UTC()})
+			}
+			s.store.event(p.ID, api.BoxBoot, "failed: "+msg)
+		}
 		return nil, err
 	}
 	return b, nil
@@ -289,13 +310,16 @@ func (s *Server) boxRm(ctx context.Context, params json.RawMessage, _ *rpc.Out) 
 }
 
 type wakeCall struct {
-	done chan struct{}
-	w    *workerConn
-	err  error
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int
+	w       *workerConn
+	err     error
 }
 
 // awake returns the worker of a box, waking the box first if it is asleep. Callers
-// that find it waking wait for that wake, which goes on if they stop waiting.
+// that find it waking wait for that wake, which continues while any caller waits
+// and cancels once the last waiter gives up.
 func (s *Server) awake(ctx context.Context, id string) (*workerConn, error) {
 	b, err := s.store.box(id)
 	if err != nil {
@@ -310,27 +334,51 @@ func (s *Server) awake(ctx context.Context, id string) (*workerConn, error) {
 	s.mu.Lock()
 	c := s.wakes[id]
 	if c == nil {
-		c = &wakeCall{done: make(chan struct{})}
+		wctx, cancel := context.WithCancel(context.Background())
+		c = &wakeCall{done: make(chan struct{}), cancel: cancel}
 		s.wakes[id] = c
 		go func() {
-			c.w, c.err = s.wake(context.WithoutCancel(ctx), b)
+			defer cancel()
+			c.w, c.err = s.wake(wctx, b)
 			s.mu.Lock()
-			delete(s.wakes, id)
+			if s.wakes[id] == c {
+				delete(s.wakes, id)
+			}
 			s.mu.Unlock()
 			close(c.done)
 		}()
 	}
+	c.waiters++
 	s.mu.Unlock()
 	select {
 	case <-c.done:
 		return c.w, c.err
 	case <-ctx.Done():
+		s.mu.Lock()
+		c.waiters--
+		if c.waiters == 0 {
+			if s.wakes[id] == c {
+				delete(s.wakes, id)
+			}
+			c.cancel()
+		}
+		s.mu.Unlock()
 		return nil, ctx.Err()
 	}
 }
 
 func (s *Server) wake(ctx context.Context, b api.Box) (*workerConn, error) {
 	id := b.ID
+	cur, err := s.store.box(id)
+	if err != nil {
+		return nil, err
+	}
+	b = cur
+	if b.State == "running" {
+		if w, err := s.worker(b.Worker); err == nil {
+			return w, nil
+		}
+	}
 	if b.State == "asleep" || b.State == "archived" {
 		var release func()
 		var err error
@@ -347,8 +395,11 @@ func (s *Server) wake(ctx context.Context, b api.Box) (*workerConn, error) {
 	if b.State == "asleep" || b.State == "archived" {
 		if _, err := s.callForBox(ctx, w, api.BoxWake, api.IDParams{ID: id}); err != nil {
 			// A failed wake leaves the box as it was; a report taken while it was
-			// starting may have recorded it running.
-			s.store.putBox(b)
+			// starting may have recorded it running, so only restore if it isn't
+			// currently running.
+			if cur, cerr := s.store.box(id); cerr != nil || cur.State != "running" {
+				s.store.putBox(b)
+			}
 			return nil, fmt.Errorf("wake %s: %w", id, err)
 		}
 		s.refreshCredentials(ctx, w, id)
@@ -381,7 +432,15 @@ func (s *Server) boxConsole(ctx context.Context, params json.RawMessage, out *rp
 }
 
 func (s *Server) apiStreams() rpc.Streams {
-	return rpc.Streams{api.BoxPTY: s.boxPTY, api.BoxSerial: s.boxSerial, api.BoxDial: s.boxDial, api.BoxExecIn: s.boxExecIn, api.Events: s.eventStream}
+	return rpc.Streams{
+		api.BoxPTY:    s.boxPTY,
+		api.BoxAttach: s.boxAttach,
+		api.BoxSerial: s.boxSerial,
+		api.BoxDial:   s.boxDial,
+		api.BoxExecIn: s.boxExecIn,
+		api.BoxRun:    s.boxRunStream,
+		api.Events:    s.eventStream,
+	}
 }
 
 // boxDial connects to a port in a box, waking it if it sleeps: the connection
@@ -446,23 +505,35 @@ func (s *Server) boxStatus(ctx context.Context, params json.RawMessage, out *rpc
 	return rpc.Relay(ctx, w.sess, api.BoxStatus, params, out)
 }
 
+func (s *Server) relayBoxStream(ctx context.Context, boxID, method string, params any, conn net.Conn, wakeFirst bool, eventKind, eventMsg string) error {
+	var (
+		w   *workerConn
+		err error
+	)
+	if wakeFirst {
+		w, err = s.awake(ctx, boxID)
+	} else {
+		w, err = s.workerFor(boxID)
+	}
+	if err != nil {
+		return err
+	}
+	wc, err := rpc.OpenStream(ctx, w.sess, method, params)
+	if err != nil {
+		return err
+	}
+	s.store.event(boxID, eventKind, eventMsg)
+	rpc.Splice(conn, wc)
+	return nil
+}
+
 // boxSerial does not wake the box: the serial console is for boxes whose guest is broken.
 func (s *Server) boxSerial(ctx context.Context, params json.RawMessage, conn net.Conn) error {
 	var p api.ConsoleParams
 	if err := rpc.Decode(params, &p); err != nil {
 		return err
 	}
-	w, err := s.workerFor(p.ID)
-	if err != nil {
-		return err
-	}
-	wc, err := rpc.OpenStream(ctx, w.sess, api.BoxSerial, p)
-	if err != nil {
-		return err
-	}
-	s.store.event(p.ID, api.BoxSerial, "")
-	rpc.Splice(conn, wc)
-	return nil
+	return s.relayBoxStream(ctx, p.ID, api.BoxSerial, p, conn, false, api.BoxSerial, "")
 }
 
 func (s *Server) boxExecIn(ctx context.Context, params json.RawMessage, conn net.Conn) error {
@@ -470,17 +541,7 @@ func (s *Server) boxExecIn(ctx context.Context, params json.RawMessage, conn net
 	if err := rpc.Decode(params, &p); err != nil {
 		return err
 	}
-	w, err := s.awake(ctx, p.ID)
-	if err != nil {
-		return err
-	}
-	wc, err := rpc.OpenStream(ctx, w.sess, api.BoxExecIn, p)
-	if err != nil {
-		return err
-	}
-	s.store.event(p.ID, api.BoxExec, strings.Join(p.Argv, " "))
-	rpc.Splice(conn, wc)
-	return nil
+	return s.relayBoxStream(ctx, p.ID, api.BoxExecIn, p, conn, true, api.BoxExec, strings.Join(p.Argv, " "))
 }
 
 func (s *Server) boxPTY(ctx context.Context, params json.RawMessage, conn net.Conn) error {
@@ -488,15 +549,13 @@ func (s *Server) boxPTY(ctx context.Context, params json.RawMessage, conn net.Co
 	if err := rpc.Decode(params, &p); err != nil {
 		return err
 	}
-	w, err := s.awake(ctx, p.ID)
-	if err != nil {
+	return s.relayBoxStream(ctx, p.ID, api.BoxPTY, p, conn, true, api.BoxPTY, strings.Join(p.Argv, " "))
+}
+
+func (s *Server) boxAttach(ctx context.Context, params json.RawMessage, conn net.Conn) error {
+	var p api.AttachParams
+	if err := rpc.Decode(params, &p); err != nil {
 		return err
 	}
-	wc, err := rpc.OpenStream(ctx, w.sess, api.BoxPTY, p)
-	if err != nil {
-		return err
-	}
-	s.store.event(p.ID, api.BoxPTY, strings.Join(p.Argv, " "))
-	rpc.Splice(conn, wc)
-	return nil
+	return s.relayBoxStream(ctx, p.ID, api.BoxAttach, p, conn, true, api.BoxAttach, strconv.Itoa(p.N))
 }

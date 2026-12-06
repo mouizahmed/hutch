@@ -11,6 +11,7 @@ Each box's size, and when it sleeps.
 | Setting | Default | Layers | |
 | --- | --- | --- | --- |
 | `default_agent` | `claude` | user, project | Agent for new threads without `--agent` or `--cmd`. *text.* |
+| `agents` | none | user, project | Agents to install into templates (empty: default_agent plus any logged-in, configured, or custom agents). *list.* |
 | `size.cpu` | `4` | project | vCPUs of every new box. *whole number, 1 to 64.* |
 | `size.memory` | `8G` | project | Memory of every new box. *size, 1G to 512G.* |
 | `disk.size` | `50G` | project | Disk of every new box (sparse). *size, 8G to 16T.* |
@@ -71,6 +72,14 @@ Memory, disk, and placement on each machine.
 | `machine.address` | none | machine | The address other machines dial when this machine leads (default: the SSH host the CLI reaches it by). *text.* |
 | `machine.link_port` | `7443` | machine | The worker link's port on the lead; open only once a second machine is added. *whole number, 1 to 65535.* |
 | `machine.chunk_cache` | `30%` | machine | Share of the machine's disk for chunks downloaded from the bucket. *percentage, 0% to 90%.* |
+
+## HTTP API
+
+Control plane HTTP/JSON API and MCP server.
+
+| Setting | Default | Layers | |
+| --- | --- | --- | --- |
+| `api.listen` | none | machine | HTTP/JSON API and MCP listen address, like 127.0.0.1:7420 (empty disables the HTTP API). *text.* |
 
 ## Several machines
 

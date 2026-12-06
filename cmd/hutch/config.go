@@ -8,11 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/hashicorp/yamux"
 	"github.com/spf13/cobra"
@@ -126,14 +126,34 @@ func readOptional(path string) ([]byte, error) {
 }
 
 func writeFileAtomic(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	f, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	tmp := f.Name()
+	if err := f.Chmod(0o600); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 func writeUserConfig(text []byte) error {
@@ -528,17 +548,14 @@ func configCommands() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			layer := editFlags.layer(nil)
 			if layer == config.Project {
-				sess, err := connect()
-				if err != nil {
+				return withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
+					repo, cfg, err := project(ctx, sess)
+					if err != nil {
+						return err
+					}
+					_, err = confirmSettings(ctx, sess, repo, cfg, projectFlags, true)
 					return err
-				}
-				defer sess.Close()
-				repo, cfg, err := project(cmd.Context(), sess)
-				if err != nil {
-					return err
-				}
-				_, err = confirmSettings(cmd.Context(), sess, repo, cfg, projectFlags, true)
-				return err
+				})(cmd, nil)
 			}
 			change := func(text []byte) ([]byte, error) { return editInEditor(text, layer, layer.String()+" config") }
 			// The user config is edited before connecting, so a broken one can be fixed.
@@ -553,16 +570,16 @@ func configCommands() *cobra.Command {
 				if err := writeUserConfig(text); err != nil {
 					return err
 				}
+				if machineTarget() == "" {
+					return nil
+				}
 			}
-			sess, err := connect()
-			if err != nil {
-				return err
-			}
-			defer sess.Close()
-			if layer == config.User {
-				return nil
-			}
-			return editLayer(cmd.Context(), sess, layer, editFlags.on, change)
+			return withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
+				if layer == config.User {
+					return nil
+				}
+				return editLayer(ctx, sess, layer, editFlags.on, change)
+			})(cmd, nil)
 		},
 	}
 	editFlags.register(edit)
@@ -580,16 +597,15 @@ func configCommands() *cobra.Command {
 			if c.ProjectID != "" {
 				fmt.Printf("project %s\n\n", c.ProjectID)
 			}
-			tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-			fmt.Fprintln(tw, "KEY\tVALUE\tFROM")
-			for _, s := range c.All() {
-				note := ""
-				if s.Withheld != nil {
-					note = "  withheld: " + config.Display(s.Withheld)
+			return writeTable("KEY\tVALUE\tFROM", func(tw io.Writer) {
+				for _, s := range c.All() {
+					note := ""
+					if s.Withheld != nil {
+						note = "  withheld: " + config.Display(s.Withheld)
+					}
+					fmt.Fprintf(tw, "%s\t%s\t%s%s\n", s.Path, s, from(s), note)
 				}
-				fmt.Fprintf(tw, "%s\t%s\t%s%s\n", s.Path, s, from(s), note)
-			}
-			return tw.Flush()
+			})
 		}),
 	}
 

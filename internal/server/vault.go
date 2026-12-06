@@ -234,21 +234,18 @@ func (s *Server) backup(ctx context.Context) error {
 	}
 	now := time.Now().UTC()
 	m := &durable.Manifest{Created: now, Files: map[string]*durable.File{}}
-	paths := map[string]string{"hutch.db": tmp}
 	k := s.master.ServerKey()
-	for name, path := range paths {
-		f, err := os.Open(path)
-		if err != nil {
-			return err
-		}
-		fi, err := f.Stat()
-		if err == nil {
-			m.Files[name], _, err = st.PutFile(ctx, k, f, fi.Size(), nil, nil)
-		}
-		f.Close()
-		if err != nil {
-			return err
-		}
+	f, err := os.Open(tmp)
+	if err != nil {
+		return err
+	}
+	fi, err := f.Stat()
+	if err == nil {
+		m.Files["hutch.db"], _, err = st.PutFile(ctx, k, f, fi.Size(), nil, nil)
+	}
+	f.Close()
+	if err != nil {
+		return err
 	}
 	if err := st.PutManifest(ctx, k, backupName(s.store.term(), now), m); err != nil {
 		return err
@@ -544,20 +541,40 @@ func (s *Server) deletePrefix(ctx context.Context, prefix string) {
 	}
 }
 
+type snapshotEntry struct {
+	owner string
+	gen   int
+}
+
+func (s *Server) listSnapshots(ctx context.Context, store *api.Store) ([]snapshotEntry, error) {
+	v := s.vault.Load()
+	if v == nil {
+		return nil, errNoBucket
+	}
+	prefix := store.Prefix + "/"
+	objs, err := v.bucket.List(ctx, prefix)
+	if err != nil {
+		return nil, err
+	}
+	var snaps []snapshotEntry
+	for _, o := range objs {
+		if ow, n, ok := durable.ParseManifestName(strings.TrimPrefix(o.Key, prefix)); ok {
+			snaps = append(snaps, snapshotEntry{owner: ow, gen: n})
+		}
+	}
+	return snaps, nil
+}
+
 // latestSnapshot returns the newest snapshot of a store in the bucket: the newest
 // generation of the highest ownership number.
 func (s *Server) latestSnapshot(ctx context.Context, store *api.Store) (owner string, gen int, err error) {
-	v := s.vault.Load()
-	if v == nil {
-		return "", 0, errNoBucket
-	}
-	objs, err := v.bucket.List(ctx, store.Prefix+"/")
+	snaps, err := s.listSnapshots(ctx, store)
 	if err != nil {
 		return "", 0, err
 	}
-	for _, o := range objs {
-		if ow, n, ok := durable.ParseManifestName(strings.TrimPrefix(o.Key, store.Prefix+"/")); ok && durable.Newer(ow, n, owner, gen) {
-			owner, gen = ow, n
+	for _, sn := range snaps {
+		if durable.Newer(sn.owner, sn.gen, owner, gen) {
+			owner, gen = sn.owner, sn.gen
 		}
 	}
 	if gen == 0 {
@@ -569,18 +586,14 @@ func (s *Server) latestSnapshot(ctx context.Context, store *api.Store) (owner st
 // storedGeneration returns the newest generation in the bucket written by the
 // store's own owner.
 func (s *Server) storedGeneration(ctx context.Context, store *api.Store) (int, error) {
-	v := s.vault.Load()
-	if v == nil {
-		return 0, errNoBucket
-	}
-	objs, err := v.bucket.List(ctx, store.Prefix+"/")
+	snaps, err := s.listSnapshots(ctx, store)
 	if err != nil {
 		return 0, err
 	}
 	gen := 0
-	for _, o := range objs {
-		if ow, n, ok := durable.ParseManifestName(strings.TrimPrefix(o.Key, store.Prefix+"/")); ok && ow == store.Owner {
-			gen = max(gen, n)
+	for _, sn := range snaps {
+		if sn.owner == store.Owner {
+			gen = max(gen, sn.gen)
 		}
 	}
 	return gen, nil

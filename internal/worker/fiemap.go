@@ -106,7 +106,26 @@ func changes(cur, ref *os.File) (func(int) durable.Change, error) {
 			out[i] = durable.Same
 		}
 	}
-	return func(i int) durable.Change { return out[i] }, nil
+	return func(i int) durable.Change {
+		if i < 0 || i >= len(out) {
+			return durable.Changed
+		}
+		return out[i]
+	}, nil
+}
+
+// extentCount returns the number of extents backing path.
+func extentCount(path string) (int, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	exts, err := extents(f)
+	if err != nil {
+		return 0, err
+	}
+	return len(exts), nil
 }
 
 // chunkPieces clips extents to one chunk, merging pieces contiguous on disk so the

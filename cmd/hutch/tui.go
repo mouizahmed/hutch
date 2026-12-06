@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image/color"
+	"io"
 	"os"
 	"os/exec"
 	"path"
@@ -102,6 +104,12 @@ type tui struct {
 	typing, zoom, below, focused bool
 	w, h                         int
 	frame                        int
+	ticking                      bool
+	machineLabel                 string
+	projectDirs                  map[string]string
+	recipeCache                  map[string]bool
+	watchGen                     int
+	watchCancel                  context.CancelFunc
 
 	form        *taskForm // the n and N popup, when open
 	confirmText string    // what the confirm popup asks, and its keys
@@ -124,9 +132,10 @@ type tui struct {
 	view       viewKind
 	gitv       *gitView
 	gitN       int // numbers Git view reads, so only the latest reply counts
-	portv      *portsView
-	machinev   int
-	helpScroll int
+	portv         *portsView
+	machinev      int
+	machineScroll int
+	helpScroll    int
 
 	menu      *menu   // the action palette, or a choice
 	prompt    *prompt // values an action asks for
@@ -147,9 +156,17 @@ type tui struct {
 }
 
 type (
-	frameMsg    struct{}
-	eventMsg    api.Event
-	lostMsg     struct{ err error }
+	frameMsg        struct{}
+	eventMsg        api.Event
+	watchedEventMsg struct {
+		gen   int
+		event api.Event
+	}
+	lostMsg        struct{ err error }
+	watchedLostMsg struct {
+		gen int
+		err error
+	}
 	retryMsg    struct{}
 	sessMsg     struct{ sess *yamux.Session }
 	projectsMsg []api.Project
@@ -179,12 +196,33 @@ var (
 	spinner      = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 )
 
+func printFirstRunGuide(w io.Writer) {
+	fmt.Fprintf(w, "%s — every coding agent gets its own computer\n\n", styleBold.Render("hutch"))
+	fmt.Fprintln(w, "No Hutch machine is connected yet.")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Get started:")
+	fmt.Fprintln(w, "  1. Set up a Linux server over SSH:")
+	fmt.Fprintln(w, "       hutch setup <ssh-host>")
+	fmt.Fprintln(w, "  2. Or connect to an existing machine:")
+	fmt.Fprintln(w, "       hutch config set machine <ssh-host>")
+	fmt.Fprintln(w, "  3. Sign in or seal an API key:")
+	fmt.Fprintln(w, "       hutch login            (or: hutch auth set claude / hutch auth import)")
+	fmt.Fprintln(w, "  4. Start a box in any Git repo:")
+	fmt.Fprintln(w, "       hutch new \"your task\"")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Run `hutch --help` to see all commands.")
+}
+
 func runTUI(cmd *cobra.Command, _ []string) error {
 	if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
 		return cmd.Help()
 	}
 	sess, err := connect()
 	if err != nil {
+		if errors.Is(err, errNoMachine) {
+			printFirstRunGuide(os.Stdout)
+			return nil
+		}
 		return err
 	}
 	ctx := cmd.Context()
@@ -210,9 +248,16 @@ func runTUI(cmd *cobra.Command, _ []string) error {
 	}
 	st := loadTabState()
 	m.active, m.closed = st.Active, st.Closed
+	m.machineLabel = machineTarget()
+	if m.machineLabel == "" {
+		m.machineLabel = "this computer"
+	}
 	m.shown.Store("")
 	m.prog = tea.NewProgram(m, tea.WithContext(ctx))
 	_, err = m.prog.Run()
+	if m.watchCancel != nil {
+		m.watchCancel()
+	}
 	m.stopTasks()
 	m.stopForwards()
 	for _, p := range m.panes {
@@ -231,25 +276,73 @@ func (m *tui) Init() tea.Cmd {
 		}
 		return agentsMsg(set)
 	}
-	return tea.Batch(m.watch(), m.fetchProjects(), agentList, frame())
+	return tea.Batch(m.watch(), m.fetchProjects(), agentList, m.ensureTick())
 }
 
 func frame() tea.Cmd { return tea.Tick(time.Second/8, func(time.Time) tea.Msg { return frameMsg{} }) }
 
+func (m *tui) needsTick() bool {
+	if m.status != "" || m.dirty.Load() {
+		return true
+	}
+	for _, t := range m.tasks {
+		if t.running() {
+			return true
+		}
+	}
+	for _, r := range m.rows {
+		if r.kind == rowThread && r.box.State == "running" && r.thread.State == api.ThreadWorking {
+			return true
+		}
+		if r.kind == rowBox && r.box.State == "running" {
+			for _, t := range r.box.Threads {
+				if t.State == api.ThreadWorking {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (m *tui) ensureTick() tea.Cmd {
+	if m.ticking || !m.needsTick() {
+		return nil
+	}
+	m.ticking = true
+	return frame()
+}
+
+func (m *tui) invalidateProjectCache() {
+	m.projectDirs = nil
+	m.recipeCache = nil
+}
+
 // watch follows the machine's events: the current state, then each change.
 func (m *tui) watch() tea.Cmd {
-	ctx, sess, prog := m.ctx, m.sess, m.prog
+	if m.watchCancel != nil {
+		m.watchCancel()
+	}
+	m.watchGen++
+	gen := m.watchGen
+	ctx, cancel := context.WithCancel(m.ctx)
+	m.watchCancel = cancel
+	sess, prog := m.sess, m.prog
 	m.synced = false
 	m.next.boxes, m.next.workers = nil, nil
 	go func() {
+		defer cancel()
 		err := watchEvents(ctx, sess, func(e api.Event) error {
-			prog.Send(eventMsg(e))
+			prog.Send(watchedEventMsg{gen: gen, event: e})
 			return nil
 		})
+		if ctx.Err() != nil {
+			return
+		}
 		if err == nil {
 			err = fmt.Errorf("the machine closed the connection")
 		}
-		prog.Send(lostMsg{err})
+		prog.Send(watchedLostMsg{gen: gen, err: err})
 	}()
 	return nil
 }
@@ -280,6 +373,17 @@ func (m *tui) layout() (x, y, w, h int) {
 }
 
 func (m *tui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	cmd := m.update(msg)
+	if tick := m.ensureTick(); tick != nil {
+		if cmd == nil {
+			return m, tick
+		}
+		return m, tea.Batch(cmd, tick)
+	}
+	return m, cmd
+}
+
+func (m *tui) update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
@@ -288,25 +392,28 @@ func (m *tui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.FocusMsg:
 		m.focused = true
 		m.markHidden()
+		m.invalidateProjectCache()
 		m.tmplFor = "" // the recipe may have been edited elsewhere
 		m.refreshTemplateInfo()
 	case tea.BlurMsg:
 		m.focused = false
 		m.markHidden()
 	case frameMsg:
+		m.ticking = false
 		m.frame++
 		if m.status != "" && time.Since(m.statusAt) > 8*time.Second && m.confirm == "" {
 			m.status = ""
 		}
-		return m, frame()
+		return nil
 	case paneMsg:
 		m.dirty.Store(false)
 	case clipMsg:
-		return m, tea.SetClipboard(string(msg))
+		return tea.SetClipboard(string(msg))
 	case agentsMsg:
 		m.adapters = agents.Set(msg)
 	case projectsMsg:
 		var cmds []tea.Cmd
+		m.invalidateProjectCache()
 		m.projects, m.projectInfo = map[string]string{}, map[string]api.Project{}
 		for _, p := range msg {
 			m.projects[p.ID], m.projectInfo[p.ID] = p.Slug, p
@@ -318,11 +425,12 @@ func (m *tui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		m.build()
-		return m, tea.Batch(cmds...)
+		return tea.Batch(cmds...)
 	case addedMsg:
-		return m, m.added(msg)
+		m.invalidateProjectCache()
+		return m.added(msg)
 	case templateWorkMsg:
-		return m, m.reviewTemplate(msg)
+		return m.reviewTemplate(msg)
 	case templatesMsg:
 		m.templates[msg.project] = msg.versions
 		m.build()
@@ -330,19 +438,25 @@ func (m *tui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refreshTemplateInfo()
 	case templateInfoMsg:
 		m.tmplInfo[msg.project] = msg.info
-	case eventMsg:
-		return m, m.event(api.Event(msg))
-	case lostMsg:
-		if m.reached || m.synced {
-			m.setStatus("lost the machine (" + msg.err.Error() + "); trying again")
+	case watchedEventMsg:
+		if msg.gen != m.watchGen {
+			return nil
 		}
-		m.reached, m.synced = false, false
-		return m, tea.Tick(m.reconnect, func(time.Time) tea.Msg { return retryMsg{} })
+		return m.event(msg.event)
+	case eventMsg:
+		return m.event(api.Event(msg))
+	case watchedLostMsg:
+		if msg.gen != m.watchGen {
+			return nil
+		}
+		return m.lost(msg.err)
+	case lostMsg:
+		return m.lost(msg.err)
 	case retryMsg:
 		if !m.sess.IsClosed() {
-			return m, m.watch()
+			return m.watch()
 		}
-		return m, func() tea.Msg {
+		return func() tea.Msg {
 			s, err := connect()
 			if err != nil {
 				return lostMsg{err}
@@ -355,16 +469,17 @@ func (m *tui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.drop(k)
 		}
 		m.restartForwards()
-		return m, tea.Batch(m.watch(), m.fetchProjects())
+		return tea.Batch(m.watch(), m.fetchProjects())
 	case taskLineMsg:
 		m.taskLine(msg)
 	case taskDoneMsg:
-		return m, m.taskDone(msg)
+		m.invalidateProjectCache()
+		return m.taskDone(msg)
 	case gitStatusMsg, gitDiffMsg, gitDoneMsg:
-		return m, m.gitMsg(msg)
+		return m.gitMsg(msg)
 	case gitRefreshMsg:
 		if m.gitv != nil && m.gitv.box.ID == msg.box {
-			return m, m.gitRefresh()
+			return m.gitRefresh()
 		}
 	case portsMsg:
 		if v := m.portv; v != nil && v.box.ID == msg.box {
@@ -376,7 +491,7 @@ func (m *tui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case interactiveDoneMsg:
-		return m, m.interactiveDone(msg)
+		return m.interactiveDone(msg)
 	case doneMsg:
 		if msg.status != "" {
 			m.setStatus(msg.status)
@@ -388,48 +503,56 @@ func (m *tui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.PasteMsg:
 		switch {
 		case m.form != nil:
-			return m, m.formPaste(msg)
+			return m.formPaste(msg)
 		case m.prompt != nil:
-			return m, m.promptPaste(msg)
+			return m.promptPaste(msg)
 		}
 		if p := m.inputPane(); m.typing && p != nil {
 			p.withEmu(func(e *vt.Emulator) { e.Paste(msg.Content) })
 		}
 	case tea.MouseMsg:
 		if m.form != nil || m.confirm != "" || m.picker != nil || m.menu != nil || m.prompt != nil {
-			return m, nil // a popup has the mouse too
+			return nil // a popup has the mouse too
 		}
-		return m, m.mouse(msg)
+		return m.mouse(msg)
 	case tea.KeyPressMsg:
 		switch {
 		case m.picker != nil:
-			return m, m.pickerKey(msg)
+			return m.pickerKey(msg)
 		case m.form != nil:
-			return m, m.formKey(msg)
+			return m.formKey(msg)
 		case m.prompt != nil:
-			return m, m.promptKey(msg)
+			return m.promptKey(msg)
 		case m.menu != nil:
-			return m, m.menuKey(msg)
+			return m.menuKey(msg)
 		case m.confirm != "":
-			return m, m.confirmKey(msg)
+			return m.confirmKey(msg)
 		case m.typing:
 			if msg.String() == "ctrl+]" {
 				m.typing = false
-				return m, nil
+				return nil
 			}
 			if p := m.inputPane(); p != nil {
 				k := uv.KeyPressEvent(uv.Key(msg))
 				p.withEmu(func(e *vt.Emulator) { e.SendKey(k) })
 			}
-			return m, nil
+			return nil
 		case m.search.typing:
-			return m, m.searchKey(msg)
+			return m.searchKey(msg)
 		case m.view != viewNone:
-			return m, m.viewKey(msg)
+			return m.viewKey(msg)
 		}
-		return m, m.key(msg)
+		return m.key(msg)
 	}
-	return m, nil
+	return nil
+}
+
+func (m *tui) lost(err error) tea.Cmd {
+	if m.reached || m.synced {
+		m.setStatus("lost the machine (" + err.Error() + "); trying again")
+	}
+	m.reached, m.synced = false, false
+	return tea.Tick(m.reconnect, func(time.Time) tea.Msg { return retryMsg{} })
 }
 
 // event applies one change. Until the stream says it's synced, the current state
@@ -945,7 +1068,7 @@ func (m *tui) refreshTemplateInfo() {
 
 func (m *tui) connect(box string, n int) {
 	_, _, w, h := m.layout()
-	p := newPane(box, n, w, h)
+	p := newPane(m.ctx, box, n, w, h)
 	key := paneKey(box, n)
 	m.panes[key] = p
 	if m.offline {
@@ -999,9 +1122,23 @@ func (m *tui) inputPane() *pane {
 	return m.shownPane()
 }
 
-// visible reports whether a kept terminal is on screen now.
+// visible reports whether a kept terminal is on screen now, or the user is
+// actively viewing its box's Git or Ports view.
 func (m *tui) visible(key string) bool {
-	return key != "" && key == m.shown.Load().(string) && m.view == viewNone
+	if key == "" || key != m.shown.Load().(string) {
+		return false
+	}
+	switch m.view {
+	case viewNone:
+		return true
+	case viewGit:
+		box, _, _ := strings.Cut(key, "/")
+		return m.gitv != nil && m.gitv.box.ID == box
+	case viewPorts:
+		box, _, _ := strings.Cut(key, "/")
+		return m.portv != nil && m.portv.box.ID == box
+	}
+	return false
 }
 
 func (m *tui) resize() {
@@ -1137,6 +1274,10 @@ func (m *tui) paneView(w, h int) (string, *uv.Position) {
 
 func (m *tui) listView(w, h int) string {
 	rows := h - 1 // under the machine line
+	if m.search.query != "" {
+		rows-- // under the search header line
+	}
+	rows = max(rows, 1)
 	if m.cursor < m.offset {
 		m.offset = m.cursor
 	}
@@ -1147,9 +1288,6 @@ func (m *tui) listView(w, h int) string {
 	lines := []string{m.machineLine(w)}
 	if q := m.search.query; q != "" {
 		lines = append(lines, styleWorking.Render(truncate(" search \""+q+"\" (esc clears)", w)))
-		if m.cursor < m.offset+1 && m.offset > 0 {
-			m.offset--
-		}
 	}
 	for i := m.offset; i < len(m.rows) && len(lines) < h; i++ {
 		line := m.rowView(m.rows[i], w)
@@ -1168,10 +1306,13 @@ func (m *tui) listView(w, h int) string {
 // machineLine is your machine: whether it's reachable, its memory in use, and how
 // many boxes are awake.
 func (m *tui) machineLine(w int) string {
-	name := machineTarget()
-	if name == "" {
-		name = "this computer"
+	if m.machineLabel == "" {
+		m.machineLabel = machineTarget()
+		if m.machineLabel == "" {
+			m.machineLabel = "this computer"
+		}
 	}
+	name := m.machineLabel
 	var online, used, total, awake int
 	for _, wk := range m.workers {
 		if wk.Gone {

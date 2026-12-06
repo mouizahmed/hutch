@@ -132,7 +132,7 @@ func (w *Worker) finishUpload(id, work string, uploaded *Box) error {
 	if err != nil {
 		return err
 	}
-	if b.Store == nil || *b.Store != *uploaded.Store {
+	if b.Store == nil || *b.Store != *uploaded.Store || b.Uploaded >= uploaded.Generation {
 		return nil
 	}
 	ref := w.refDir(id)
@@ -370,18 +370,26 @@ func (w *Worker) RollBack(id string) (*Box, error) {
 		return nil, fmt.Errorf("box %q is %s", id, b.State)
 	}
 	w.stop(b)
+	return b, w.rollBackStopped(b)
+}
+
+// rollBackStopped tears down a stopped box's network slot and resets it to its
+// newest snapshot (asleep/archived), or marks it failed if none exists or rollback fails.
+func (w *Worker) rollBackStopped(b *Box) error {
 	if b.Slot != 0 {
 		w.teardown(slot(b.Slot))
 	}
-	b.Slot, b.BaseMem = 0, ""
-	gen := w.genDir(id, b.Generation)
+	b.Slot, b.PID, b.BaseMem = 0, 0, ""
+	gen := w.genDir(b.ID, b.Generation)
 	disk := filepath.Join(gen, "rootfs.ext4")
 	if _, err := os.Stat(disk); b.Generation == 0 || err != nil {
 		b.State = Failed
-		return b, w.save(b)
+		return w.save(b)
 	}
-	if err := resetDisk(disk, filepath.Join(w.boxDir(id), "rootfs.ext4")); err != nil {
-		return nil, err
+	if err := resetDisk(disk, filepath.Join(w.boxDir(b.ID), "rootfs.ext4")); err != nil {
+		b.State = Failed
+		_ = w.save(b)
+		return err
 	}
 	b.State = Archived
 	for _, mem := range []string{"mem", "pages.img"} {
@@ -389,5 +397,5 @@ func (w *Worker) RollBack(id string) (*Box, error) {
 			b.State = Asleep
 		}
 	}
-	return b, w.save(b)
+	return w.save(b)
 }

@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/agents"
@@ -68,7 +69,10 @@ func (s *Server) loginSecrets(adapter string) ([]keys.Secret, error) {
 		return nil, err
 	}
 	var out []keys.Secret
-	return out, json.Unmarshal(p.content, &out)
+	if err := json.Unmarshal(p.content, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (s *Server) putLoginSecrets(adapter string, secrets []keys.Secret) error {
@@ -193,47 +197,76 @@ func (s *Server) proxied(ctx context.Context, w *workerConn, box string) bool {
 // boxFiles returns the stored credential files a box granted creds gets, with
 // logins and MCP keys as placeholders.
 func (s *Server) boxFiles(creds []string) ([]guestproto.File, error) {
-	stored, err := s.credentials()
+	files, changed, err := s.boxFilesLocked(creds)
 	if err != nil {
 		return nil, err
+	}
+	if changed {
+		s.pushKeys(context.Background(), nil)
+	}
+	return files, nil
+}
+
+func (s *Server) boxFilesLocked(creds []string) ([]guestproto.File, bool, error) {
+	s.keysMu.Lock()
+	defer s.keysMu.Unlock()
+	stored, err := s.credentials()
+	if err != nil {
+		return nil, false, err
 	}
 	set, err := s.adapters()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	if changed, err := s.resyncMCP(set); err != nil {
-		return nil, err
-	} else if changed {
-		s.pushKeys(context.Background(), nil)
+	changed, err := s.resyncMCP(set)
+	if err != nil {
+		return nil, false, err
 	}
 	mcpLogins, real, err := s.mcpLogins(set)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var files []guestproto.File
 	for _, c := range stored {
-		a, mcp, _ := strings.Cut(c.Part, "/")
+		a, sub, _ := strings.Cut(c.Part, "/")
 		if !granted(creds, a) || set[a] == nil {
 			continue
 		}
-		if mcp == "" {
+		if sub == "" {
 			c.Files, err = loginFiles(set[a], c.Files)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 		}
-		switch {
-		case mcp != "":
+		switch sub {
+		case "mcp":
 			part, err := mcpFiles(a, c.Files, mcpLogins, real)
 			if err != nil {
-				return nil, err
+				return nil, false, err
+			}
+			files = append(files, part...)
+			continue
+		case "gateway":
+			gw, err := s.gatewayState(a)
+			if err != nil {
+				return nil, false, err
+			}
+			if gw == nil || len(gw.Secrets) == 0 {
+				continue
+			}
+			part, err := placeholdered(c.Files, gw.Secrets)
+			if err != nil {
+				return nil, false, err
 			}
 			files = append(files, part...)
 			continue
 		}
+		if sub != "" {
+			continue
+		}
 		secrets, err := s.loginSecrets(a)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if len(secrets) == 0 {
 			// Placeholders come with the proxy's next table; until then the login
@@ -243,11 +276,11 @@ func (s *Server) boxFiles(creds []string) ([]guestproto.File, error) {
 		}
 		part, err := placeholdered(c.Files, secrets)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		files = append(files, part...)
 	}
-	return files, nil
+	return files, changed, nil
 }
 
 func (s *Server) keysTable() (keys.Table, error) {
@@ -323,26 +356,37 @@ func (s *Server) keysTable() (keys.Table, error) {
 		return t, err
 	}
 	t.Logins = append(t.Logins, mcp...)
+	authL, err := s.authLogins()
+	if err != nil {
+		return t, err
+	}
+	t.Logins = append(t.Logins, authL...)
+	gwL, err := s.gatewayLogins(set)
+	if err != nil {
+		return t, err
+	}
+	t.Logins = append(t.Logins, gwL...)
 	return t, nil
 }
 
 // pushKeys sends each worker, or with only just that one, its part of the keys
 // table, and keeps the whole table in the lead's own proxy, which signs and
-// refreshes for theirs. Pushes are one at a time, so a worker never gets an
-// older table after a newer one.
+// refreshes for theirs. Table builds are serialized under keysMu; RPCs fan out
+// concurrently so one slow worker never stalls the rest.
 func (s *Server) pushKeys(ctx context.Context, only *workerConn) {
 	s.keysMu.Lock()
-	defer s.keysMu.Unlock()
 	t, err := s.keysTable()
 	if err == nil {
 		err = s.keyProxy.Set(t)
 	}
 	if err != nil {
+		s.keysMu.Unlock()
 		log.Printf("keys: %v", err)
 		return
 	}
 	boxes, err := s.store.boxes()
 	if err != nil {
+		s.keysMu.Unlock()
 		log.Printf("keys: %v", err)
 		return
 	}
@@ -357,13 +401,24 @@ func (s *Server) pushKeys(ctx context.Context, only *workerConn) {
 		}
 	}
 	s.mu.Unlock()
+	s.keysMu.Unlock()
+
+	sem := make(chan struct{}, 16)
+	var wg sync.WaitGroup
 	for _, w := range workers {
-		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		if err := rpc.Call(ctx, w.sess, api.WorkerKeys, tables[w], nil); err != nil {
-			log.Printf("worker %s: keys: %v", w.id, err)
-		}
-		cancel()
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(w *workerConn, tbl keys.Table) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			if err := rpc.Call(wctx, w.sess, api.WorkerKeys, tbl, nil); err != nil {
+				log.Printf("worker %s: keys: %v", w.id, err)
+			}
+		}(w, tables[w])
 	}
+	wg.Wait()
 }
 
 // workerTable is the part of t a worker gets: the boxes it has or hosts the
@@ -460,9 +515,16 @@ func (s *Server) boxKeys(ctx context.Context, w *workerConn, box string) error {
 	}
 	proxy := fmt.Sprintf("http://%s:%d", keys.Gateway, keys.Port)
 	local := "localhost,127.0.0.1,::1"
-	env := strings.Join([]string{"HTTPS_PROXY=" + proxy, "https_proxy=" + proxy, "NO_PROXY=" + local, "no_proxy=" + local,
+	envLines := []string{"HTTPS_PROXY=" + proxy, "https_proxy=" + proxy, "NO_PROXY=" + local, "no_proxy=" + local,
 		"NODE_EXTRA_CA_CERTS=" + keys.CAPath, "NODE_USE_ENV_PROXY=1",
-		"SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt", "REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt"}, "\n") + "\n"
+		"SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt", "REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt"}
+	if creds, err := s.store.boxCredentials(box); err == nil && len(creds) > 0 {
+		s.keysMu.Lock()
+		extra, _ := s.authEnvForBox(creds)
+		s.keysMu.Unlock()
+		envLines = append(envLines, extra...)
+	}
+	env := strings.Join(envLines, "\n") + "\n"
 	script := `set -e
 mkdir -p "$(dirname "$3")" "$(dirname "$4")" /etc/ssl/certs
 if [ "$(cat "$3" 2>/dev/null)" != "$1" ]; then

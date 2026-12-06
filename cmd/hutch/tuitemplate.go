@@ -88,24 +88,48 @@ func (m *tui) templateKey(project, key string) tea.Cmd {
 }
 
 // hasRecipe reports whether a project has been set up: a template version, or
-// a .hutch/ in its checkout.
+// a recipe file in .hutch/ in its checkout.
 func (m *tui) hasRecipe(project string) bool {
 	if len(m.templates[project]) > 0 {
 		return true
 	}
-	dir := m.checkout(project)
-	if dir == "" {
-		return false
+	if !m.offline {
+		if v, ok := m.recipeCache[project]; ok {
+			return v
+		}
 	}
-	_, err := os.Stat(filepath.Join(dir, ".hutch", "Dockerfile"))
-	return err == nil
+	dir := m.checkout(project)
+	found := false
+	if dir != "" {
+		for _, name := range []string{"Dockerfile", "setup.sh", "on-create.sh", "verify.sh", "services", "hutch.toml"} {
+			if _, err := os.Stat(filepath.Join(dir, ".hutch", name)); err == nil {
+				found = true
+				break
+			}
+		}
+	}
+	if !m.offline {
+		if m.recipeCache == nil {
+			m.recipeCache = map[string]bool{}
+		}
+		m.recipeCache[project] = found
+	}
+	return found
 }
 
 func (m *tui) checkout(project string) string {
 	if project == m.here {
 		return m.cwd
 	}
-	return projectDir(project, m.boxes)
+	if d, ok := m.projectDirs[project]; ok {
+		return d
+	}
+	d := projectDir(project, m.boxes)
+	if m.projectDirs == nil {
+		m.projectDirs = map[string]string{}
+	}
+	m.projectDirs[project] = d
+	return d
 }
 
 // checkTemplate brings the template box's work here, in the background, for b

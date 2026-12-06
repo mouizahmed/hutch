@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/vt"
@@ -38,8 +39,10 @@ type pane struct {
 	mu  sync.Mutex // guards emu
 	emu *vt.Emulator
 
-	wmu  sync.Mutex // guards writes to conn
-	conn net.Conn
+	wmu    sync.Mutex // guards conn and cancel
+	conn   net.Conn
+	ctx    context.Context
+	cancel context.CancelFunc
 
 	// in carries what the emulator writes (keys, and its answers to terminal
 	// queries) to the stream, so typing never waits on the connection; ready
@@ -47,20 +50,36 @@ type pane struct {
 	in        chan []byte
 	ready     chan struct{}
 	readyOnce sync.Once
+	closed    chan struct{}
+	closeOnce sync.Once
 
 	ended  atomic.Bool
+	native atomic.Bool  // true when attached directly via native BoxAttach (v4+)
 	err    atomic.Value // string: why it ended
 	hidden atomic.Value // string: how its view session is marked (guestproto.HiddenOption)
 }
 
 func paneKey(box string, n int) string { return box + "/" + strconv.Itoa(n) }
 
-func newPane(box string, n, w, h int) *pane {
+func newPane(ctx context.Context, box string, n, w, h int) *pane {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	pctx, cancel := context.WithCancel(ctx)
 	b := make([]byte, 4)
 	rand.Read(b)
-	p := &pane{box: box, n: n, session: "view-" + hex.EncodeToString(b), in: make(chan []byte, 256), ready: make(chan struct{})}
+	p := &pane{
+		box:     box,
+		n:       n,
+		session: "view-" + hex.EncodeToString(b),
+		ctx:     pctx,
+		cancel:  cancel,
+		in:      make(chan []byte, 256),
+		ready:   make(chan struct{}),
+		closed:  make(chan struct{}),
+	}
 	p.emu = vt.NewEmulator(w, h)
-	p.emu.SetScrollbackSize(1) // tmux in the box keeps the history
+	p.emu.SetScrollbackSize(2000) // native PTY threads keep scrollback in the emulator
 	// The emulator's input is an unbuffered pipe: a key blocks until this reads it.
 	go func() {
 		defer close(p.in)
@@ -68,7 +87,11 @@ func newPane(box string, n, w, h int) *pane {
 		for {
 			n, err := p.emu.Read(buf)
 			if n > 0 {
-				p.in <- append([]byte(nil), buf[:n]...)
+				select {
+				case p.in <- append([]byte(nil), buf[:n]...):
+				case <-p.closed:
+					return
+				}
 			}
 			if err != nil {
 				return
@@ -76,7 +99,11 @@ func newPane(box string, n, w, h int) *pane {
 		}
 	}()
 	go func() {
-		<-p.ready
+		select {
+		case <-p.ready:
+		case <-p.closed:
+			return
+		}
 		for data := range p.in {
 			p.send(guestproto.Input{Type: guestproto.InputStdin, Data: data})
 		}
@@ -115,24 +142,62 @@ func (p *pane) run(ctx context.Context, sess *yamux.Session, changed func(), cli
 		return true
 	})
 	p.mu.Unlock()
-	conn, err := rpc.OpenStream(ctx, sess, api.BoxPTY, api.PTYParams{ID: p.box, Argv: p.argv(), User: "dev",
-		Term: "xterm-256color", Rows: h, Cols: w})
+	p.wmu.Lock()
+	if p.ctx == nil {
+		p.ctx, p.cancel = context.WithCancel(ctx)
+	}
+	pctx := p.ctx
+	p.wmu.Unlock()
+	defer p.cancel()
+	openNative := func() (net.Conn, guestproto.Response, error) {
+		vis, _ := p.hidden.Load().(string)
+		c, err := rpc.OpenStream(pctx, sess, api.BoxAttach, api.AttachParams{
+			ID: p.box, N: p.n, Rows: h, Cols: w, Visibility: vis,
+		})
+		if err != nil {
+			return nil, guestproto.Response{}, err
+		}
+		var first guestproto.Response
+		if err := wire.Read(c, &first); err != nil {
+			c.Close()
+			return nil, guestproto.Response{}, err
+		}
+		if first.Type == guestproto.RespError {
+			c.Close()
+			return nil, first, fmt.Errorf("%s", first.Error)
+		}
+		return c, first, nil
+	}
+	conn, _, err := openNative()
+	if err == nil {
+		p.native.Store(true)
+	} else if isLegacyAttachErr(err) {
+		conn, err = rpc.OpenStream(pctx, sess, api.BoxPTY, api.PTYParams{ID: p.box, Argv: p.argv(), User: "dev",
+			Term: "xterm-256color", Rows: h, Cols: w})
+		if err == nil {
+			var first guestproto.Response
+			if rerr := wire.Read(conn, &first); rerr != nil {
+				conn.Close()
+				err = rerr
+			} else if first.Type == guestproto.RespError {
+				conn.Close()
+				err = fmt.Errorf("%s", first.Error)
+			}
+		}
+	}
 	if err != nil {
 		fail(err)
 		return
 	}
 	defer conn.Close()
-	var first guestproto.Response
-	if err := wire.Read(conn, &first); err != nil {
-		fail(err)
-		return
-	}
-	if first.Type == guestproto.RespError {
-		fail(fmt.Errorf("%s", first.Error))
-		return
-	}
 	p.wmu.Lock()
-	p.conn = conn
+	select {
+	case <-p.closed:
+		p.wmu.Unlock()
+		return
+	default:
+		p.conn = conn
+	}
 	p.wmu.Unlock()
 	p.setReady()
 	for {
@@ -170,8 +235,13 @@ func (p *pane) send(in guestproto.Input) {
 
 // close ends the stream; the view session goes with its last client.
 func (p *pane) close() {
+	p.closeOnce.Do(func() { close(p.closed) })
 	p.wmu.Lock()
+	if p.cancel != nil {
+		p.cancel()
+	}
 	if p.conn != nil {
+		p.conn.SetDeadline(time.Now())
 		p.conn.Close()
 	}
 	p.wmu.Unlock()
@@ -213,6 +283,10 @@ func (p *pane) withEmu(f func(*vt.Emulator)) {
 // and sleep.
 func (p *pane) setHidden(ctx context.Context, sess *yamux.Session, mark string) {
 	if old, _ := p.hidden.Swap(mark).(string); old == mark {
+		return
+	}
+	if p.native.Load() {
+		p.send(guestproto.Input{Type: guestproto.InputVisibility, Visibility: mark})
 		return
 	}
 	argv := []string{"tmux", "set-option", "-t", p.session, "-u", guestproto.HiddenOption}

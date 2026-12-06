@@ -29,3 +29,6 @@ func (g *procGroup) signal(kill bool) {
 
 // alive reports whether anything in the group still runs.
 func (g *procGroup) alive() bool { return syscall.Kill(-g.pid, 0) == nil }
+
+// close releases any OS resources held by the process group.
+func (g *procGroup) close() {}

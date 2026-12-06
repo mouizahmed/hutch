@@ -8,6 +8,7 @@ import (
 	"log"
 	"maps"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
@@ -92,13 +93,7 @@ func (s *Server) configPut(ctx context.Context, params json.RawMessage, _ *rpc.O
 		return nil, err
 	}
 	if !conflict {
-		s.mu.Lock()
-		workers := make([]*workerConn, 0, len(s.workers))
-		for _, w := range s.workers {
-			workers = append(workers, w)
-		}
-		s.mu.Unlock()
-		for _, w := range workers {
+		for _, w := range s.connectedWorkers() {
 			s.sendWorkerSettings(ctx, w)
 		}
 		s.pushKeys(ctx, nil)
@@ -127,6 +122,26 @@ func (s *Server) settingsOn(workerID string) (*config.Config, error) {
 		s.settingsCache.Store(workerID, cachedSettings{gen, cfg})
 	}
 	return cfg, err
+}
+
+// machineSettings resolves the shared machine layer alone (cached by configGen).
+func (s *Server) machineSettings() (*config.Config, error) {
+	const cacheKey = "\x00machine"
+	gen := s.store.configGen.Load()
+	if c, ok := s.settingsCache.Load(cacheKey); ok && c.(cachedSettings).gen == gen {
+		return c.(cachedSettings).cfg, nil
+	}
+	d, err := s.store.config("machine")
+	if err != nil {
+		return nil, err
+	}
+	doc, err := config.Parse(config.Machine, "machine config", []byte(d.Content))
+	if err != nil {
+		return nil, err
+	}
+	cfg := config.New(doc)
+	s.settingsCache.Store(cacheKey, cachedSettings{gen, cfg})
+	return cfg, nil
 }
 
 type cachedSettings struct {
@@ -190,21 +205,43 @@ func (s *Server) sendWorkerSettings(ctx context.Context, w *workerConn) {
 	}
 }
 
+type hostProjectKey struct {
+	w       *workerConn
+	project string
+}
+
+var hostProjectInFlight sync.Map // hostProjectKey -> chan struct{}
+
 // hostProject gives a worker a project's key, and its boxes' logins, before it
-// gets the project's boxes.
+// gets the project's boxes. Concurrent callers for the same worker and project
+// wait until the key RPCs finish.
 func (s *Server) hostProject(ctx context.Context, w *workerConn, project string) {
 	if project == "" {
 		return
 	}
+	key := hostProjectKey{w: w, project: project}
 	s.mu.Lock()
 	known := w.projects[project]
 	if !known {
 		w.projects[project] = true
-	}
-	s.mu.Unlock()
-	if !known {
+		done := make(chan struct{})
+		hostProjectInFlight.Store(key, done)
+		s.mu.Unlock()
+		defer func() {
+			hostProjectInFlight.Delete(key)
+			close(done)
+		}()
 		s.sendWorkerSettings(ctx, w)
 		s.pushKeys(ctx, w)
+		return
+	}
+	ch, waiting := hostProjectInFlight.Load(key)
+	s.mu.Unlock()
+	if waiting {
+		select {
+		case <-ch.(chan struct{}):
+		case <-ctx.Done():
+		}
 	}
 }
 

@@ -5,14 +5,15 @@ package main
 import (
 	"os"
 	"os/exec"
+	"sync"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
-// procGroup is a started command and what it starts: a job object. The job's
-// handle stays open while Hutch runs, so a late signal never reaches another.
+// procGroup is a started command and what it starts: a job object.
 type procGroup struct {
+	mu  sync.Mutex
 	job windows.Handle // 0 when the command couldn't join one
 	p   *os.Process
 }
@@ -42,10 +43,22 @@ func startGroup(c *exec.Cmd) (*procGroup, error) {
 
 // signal stops the group: Windows has no gentler signal for another process.
 func (g *procGroup) signal(bool) {
+	g.mu.Lock()
 	if g.job != 0 {
 		windows.TerminateJobObject(g.job, 1)
 	}
+	g.mu.Unlock()
 	g.p.Kill()
+}
+
+// close releases the job object handle once the command has exited.
+func (g *procGroup) close() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.job != 0 {
+		windows.CloseHandle(g.job)
+		g.job = 0
+	}
 }
 
 // alive reports whether anything in the group still runs.
@@ -53,6 +66,8 @@ func (g *procGroup) alive() bool { return g.count() > 0 }
 
 // count is how many processes run in the job.
 func (g *procGroup) count() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	if g.job == 0 {
 		return 0
 	}

@@ -352,7 +352,11 @@ func (m *tui) addProject(dir string) tea.Cmd {
 	p := m.picker
 	dir = strings.TrimSpace(dir)
 	if rest, ok := strings.CutPrefix(dir, "~"); ok {
-		home, _ := os.UserHomeDir()
+		home, err := os.UserHomeDir()
+		if err != nil {
+			p.err = err.Error()
+			return nil
+		}
 		dir = home + rest
 	}
 	if dir == "" {

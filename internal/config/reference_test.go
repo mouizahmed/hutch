@@ -37,10 +37,11 @@ var referenceGroups = []struct {
 	title, intro string
 	prefixes     []string
 }{
-	{"Boxes", "Each box's size, and when it sleeps.", []string{"default_agent", "size", "disk", "idle_timeout", "idle", "base", "limits"}},
+	{"Boxes", "Each box's size, and when it sleeps.", []string{"default_agent", "agents", "size", "disk", "idle_timeout", "idle", "base", "limits"}},
 	{"Access", "What boxes may use. A project can only request these: see [grants](../configuration.md#grants).", []string{"autonomy", "credentials", "network", "mcp_hosts", "keys"}},
 	{"Templates", "", []string{"template", "image", "retention.template_versions"}},
 	{"The machine", "Memory, disk, and placement on each machine.", []string{"machine", "placement"}},
+	{"HTTP API", "Control plane HTTP/JSON API and MCP server.", []string{"api"}},
 	{"Several machines", "", []string{"machines"}},
 	{"Backups", "", []string{"checkpoint", "archive_after", "backup", "retention", "gc"}},
 	{"Activity and ports", "How Hutch tells a working box or terminal from an idle one, and waits for wakes.", []string{"threads", "ports"}},

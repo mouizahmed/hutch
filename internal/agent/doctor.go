@@ -55,12 +55,13 @@ func doctor(w *worker.Worker) []api.Check {
 	}
 	add("XFS with reflink", reflink, w.Root, fmt.Sprintf("put %s on XFS made with mkfs.xfs -m reflink=1", w.Root))
 
-	err := pressureEvents()
-	detail := ""
-	if err != nil {
-		detail = err.Error()
+	psi := api.Check{Area: "machine", Name: "memory pressure events", Status: "ok"}
+	if err := pressureEvents(); err != nil {
+		psi.Status = "warn"
+		psi.Detail = err.Error()
+		psi.Fix = "boot with psi=1 (or a kernel with CONFIG_PSI), so overcommit reacts at once rather than at the next check"
 	}
-	add("memory pressure events", err == nil, detail, "boot with psi=1 (or a kernel with CONFIG_PSI), so overcommit reacts at once rather than at the next check")
+	out = append(out, psi)
 
 	classes := w.Classes()
 	if w.GVisor != "" {

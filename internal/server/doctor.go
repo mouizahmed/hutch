@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
@@ -89,62 +90,89 @@ func (s *Server) doctor(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 	s.mu.Lock()
 	local := s.local
 	s.mu.Unlock()
-	for _, w := range ws {
+	workerChecks := make([][]api.Check, len(ws))
+	var wg sync.WaitGroup
+	for i, w := range ws {
 		if w.Gone {
 			continue
 		}
-		area := "machine"
-		if live > 1 {
-			area = "machine " + w.Name
-		}
-		conn, err := s.worker(w.ID)
-		switch {
-		case err != nil && w.Version == "":
-			// Its hello never arrived: it never reached the link port.
-			warn(area, "state", "added, but it has never connected to this machine",
-				"its hutchd must reach this machine's link port (machine.link_port): hutch doctor tries it from there over SSH; see journalctl -u hutchd there")
-			continue
-		case err != nil:
-			warn(area, "state", fmt.Sprintf("offline since %s", w.LastSeen.Format(time.DateTime)),
-				"start hutchd there: sudo systemctl start hutchd; if the machine is gone for good, hutch machine rm --lost "+w.Name)
-			continue
-		}
-		if w.ID != local {
-			start := time.Now()
-			if _, err := conn.sess.Ping(); err != nil {
-				check(area, "link", err, "", "see journalctl -u hutchd there")
-			} else {
-				check(area, "link", nil, fmt.Sprintf("connected, protocol %d, round trip %s", conn.info.Link, time.Since(start).Round(time.Millisecond)), "")
+		wg.Add(1)
+		go func(i int, w api.Worker) {
+			defer wg.Done()
+			var out []api.Check
+			wcheck := func(area, name string, err error, detail, fix string) {
+				c := api.Check{Area: area, Name: name, Status: "ok", Detail: detail}
+				if err != nil {
+					c.Status, c.Detail, c.Fix = "fail", err.Error(), fix
+				}
+				out = append(out, c)
 			}
-		}
-		runs := true
-		if c, err := s.settingsOn(w.ID); err == nil {
-			runs = c.Bool("machine.run_boxes")
-		}
-		var checks []api.Check
-		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		err = rpc.Call(cctx, conn.sess, api.WorkerDoctor, struct{}{}, &checks)
-		cancel()
-		if err != nil {
-			warn(area, "checks", "this hutchd can't run them: "+err.Error(), "upgrade hutchd on it")
-		}
-		if !runs {
-			check(area, "boxes", nil, "none: it coordinates only (machine.run_boxes = false)", "")
-		}
-		for _, c := range checks {
-			// A machine that runs no boxes needn't pass the checks for them.
-			if !runs && boxCheck[c.Name] {
-				continue
+			wwarn := func(area, name, detail, fix string) {
+				out = append(out, api.Check{Area: area, Name: name, Status: "warn", Detail: detail, Fix: fix})
 			}
-			c.Area = area
-			r.Checks = append(r.Checks, c)
-		}
-		if d := conn.info.Disk; d.Total > 0 && 100*float64(d.Free)/float64(d.Total) < reserve {
-			warn(area, "disk", fmt.Sprintf("%d%% free, below machine.disk_reserve; it takes no new boxes", 100*d.Free/d.Total), "remove boxes there, or give it a larger disk")
-		}
-		if conn.info.Version != r.Version {
-			warn(area, "version", "worker "+conn.info.Version+", hutchd "+r.Version, "restart hutchd there")
-		}
+			area := "machine"
+			if live > 1 {
+				area = "machine " + w.Name
+			}
+			conn, err := s.worker(w.ID)
+			switch {
+			case err != nil && w.Version == "":
+				// Its hello never arrived: it never reached the link port.
+				wwarn(area, "state", "added, but it has never connected to this machine",
+					"its hutchd must reach this machine's link port (machine.link_port): hutch doctor tries it from there over SSH; see journalctl -u hutchd there")
+				workerChecks[i] = out
+				return
+			case err != nil:
+				wwarn(area, "state", fmt.Sprintf("offline since %s", w.LastSeen.Format(time.DateTime)),
+					"start hutchd there: sudo systemctl start hutchd; if the machine is gone for good, hutch machine rm --lost "+w.Name)
+				workerChecks[i] = out
+				return
+			}
+			s.mu.Lock()
+			info := conn.info
+			s.mu.Unlock()
+			if w.ID != local {
+				start := time.Now()
+				if _, err := conn.sess.Ping(); err != nil {
+					wcheck(area, "link", err, "", "see journalctl -u hutchd there")
+				} else {
+					wcheck(area, "link", nil, fmt.Sprintf("connected, protocol %d, round trip %s", info.Link, time.Since(start).Round(time.Millisecond)), "")
+				}
+			}
+			runs := true
+			if c, err := s.settingsOn(w.ID); err == nil {
+				runs = c.Bool("machine.run_boxes")
+			}
+			var checks []api.Check
+			cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			err = rpc.Call(cctx, conn.sess, api.WorkerDoctor, struct{}{}, &checks)
+			cancel()
+			if err != nil {
+				wwarn(area, "checks", "this hutchd can't run them: "+err.Error(), "upgrade hutchd on it")
+			}
+			if !runs {
+				wcheck(area, "boxes", nil, "none: it coordinates only (machine.run_boxes = false)", "")
+			}
+			for _, c := range checks {
+				// A machine that runs no boxes needn't pass the checks for them.
+				if !runs && boxCheck[c.Name] {
+					continue
+				}
+				c.Area = area
+				out = append(out, c)
+			}
+			if d := info.Disk; d.Total > 0 && 100*float64(d.Free)/float64(d.Total) < reserve {
+				wwarn(area, "disk", fmt.Sprintf("%d%% free, below machine.disk_reserve; it takes no new boxes", 100*d.Free/d.Total), "remove boxes there, or give it a larger disk")
+			}
+			if info.Version != r.Version {
+				wwarn(area, "version", "worker "+info.Version+", hutchd "+r.Version, "restart hutchd there")
+			}
+			workerChecks[i] = out
+		}(i, w)
+	}
+	wg.Wait()
+	for _, wc := range workerChecks {
+		r.Checks = append(r.Checks, wc...)
 	}
 
 	boxes, err := s.store.boxes()

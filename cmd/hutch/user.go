@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/url"
@@ -41,17 +42,21 @@ const boxHome = "/home/dev"
 
 // collected is what `hutch user sync` reads from this machine.
 type collected struct {
-	layer    api.UserLayer
-	secrets  map[string][]guestproto.File
-	warnings []string
+	layer          api.UserLayer
+	secrets        map[string][]guestproto.File
+	gatewaySecrets map[string][]guestproto.File
+	warnings       []string
 }
 
 // notInBoxes matches paths that won't exist in a Linux box.
 var notInBoxes = regexp.MustCompile(`/Users/[^/"'\s]+|/opt/homebrew[^"'\s]*|/Applications/[^"'\s]+|C:\\\\[^"'\s]+`)
 
 func collectLayer() (collected, error) {
-	c := collected{layer: api.UserLayer{Adapters: map[string]string{}, Files: map[string][]guestproto.File{}},
-		secrets: map[string][]guestproto.File{}}
+	c := collected{
+		layer:          api.UserLayer{Adapters: map[string]string{}, Files: map[string][]guestproto.File{}},
+		secrets:        map[string][]guestproto.File{},
+		gatewaySecrets: map[string][]guestproto.File{},
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return c, err
@@ -89,6 +94,16 @@ func collectLayer() (collected, error) {
 					}
 					if note != "" {
 						c.warnings = append(c.warnings, note)
+					}
+					var gwSecret *guestproto.File
+					if f, gwSecret, note, err = splitGatewaySecrets(f, src.Gateway); err != nil {
+						return c, fmt.Errorf("%s: %w", src.File, err)
+					}
+					if note != "" {
+						c.warnings = append(c.warnings, note)
+					}
+					if gwSecret != nil {
+						c.gatewaySecrets[a.Name] = append(c.gatewaySecrets[a.Name], *gwSecret)
 					}
 				}
 				if a.MCP != nil && a.MCP.File == src.File {
@@ -348,6 +363,84 @@ func dropLocalGateway(f guestproto.File, fields []string) (guestproto.File, stri
 	return f, fmt.Sprintf("%s: %s, so boxes leave out %s and use their own login", f.Path, local, strings.Join(left, ", ")), nil
 }
 
+// splitGatewaySecrets removes secret-looking remote gateway fields (such as
+// ANTHROPIC_AUTH_TOKEN, ANTHROPIC_API_KEY, and secret custom headers) from a
+// synced config file into a separate sealed merge file so real gateway keys
+// never enter boxes. Plain http:// remote gateways are dropped outright because
+// the HTTPS keys proxy cannot protect credentials sent over unencrypted HTTP.
+func splitGatewaySecrets(f guestproto.File, fields []string) (guestproto.File, *guestproto.File, string, error) {
+	doc, err := decodeConfig(f)
+	if err != nil {
+		return f, nil, "", err
+	}
+	for _, field := range fields {
+		v, _ := agents.MCPField(doc, field)
+		s, _ := v.(string)
+		if u, err := url.Parse(s); err == nil && u.Scheme == "http" && u.Host != "" && !loopbackHost(u.Hostname()) {
+			var left []string
+			for _, gf := range fields {
+				if _, ok := agents.TakeMCPField(doc, gf); ok {
+					left = append(left, gf)
+				}
+				if parent, _, ok := strings.Cut(gf, "."); ok {
+					if m, isMap := doc[parent].(map[string]any); isMap && len(m) == 0 {
+						delete(doc, parent)
+					}
+				}
+			}
+			if f.Data, err = encodeConfig(f.Path, doc); err != nil {
+				return f, nil, "", err
+			}
+			return f, nil, fmt.Sprintf("%s: %s uses plain http:// (%s), which the HTTPS keys proxy cannot protect; leaving out %s", f.Path, field, u.Host, strings.Join(left, ", ")), nil
+		}
+	}
+	secretDoc := map[string]any{}
+	found := false
+	for _, field := range fields {
+		v, ok := agents.MCPField(doc, field)
+		if !ok {
+			continue
+		}
+		str, ok := v.(string)
+		if !ok || strings.TrimSpace(str) == "" {
+			continue
+		}
+		isSecret := false
+		if strings.HasSuffix(strings.ToUpper(field), "CUSTOM_HEADERS") {
+			for _, line := range strings.Split(str, "\n") {
+				if _, val, ok := strings.Cut(line, ":"); ok && keys.LooksSecret(strings.TrimSpace(val)) {
+					isSecret = true
+					break
+				}
+			}
+		} else if keys.LooksSecret(str) {
+			isSecret = true
+		}
+		if !isSecret {
+			continue
+		}
+		agents.TakeMCPField(doc, field)
+		agents.SetMCPField(secretDoc, field, str)
+		found = true
+		if parent, _, ok := strings.Cut(field, "."); ok {
+			if m, isMap := doc[parent].(map[string]any); isMap && len(m) == 0 {
+				delete(doc, parent)
+			}
+		}
+	}
+	if !found {
+		return f, nil, "", nil
+	}
+	if f.Data, err = encodeConfig(f.Path, doc); err != nil {
+		return f, nil, "", err
+	}
+	secData, err := encodeConfig(f.Path, secretDoc)
+	if err != nil {
+		return f, nil, "", err
+	}
+	return f, &guestproto.File{Path: f.Path, Mode: 0o600, Data: secData, Merge: true}, "", nil
+}
+
 func loopbackHost(host string) bool {
 	if strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".localhost") {
 		return true
@@ -420,20 +513,33 @@ func layerDiff(cur, next api.UserLayer) []string {
 // part's digest as well, without displaying or downloading its secret values.
 func userSyncDiff(st api.UserState, next collected) []string {
 	lines := layerDiff(st.Layer, next.layer)
-	old := map[string]string{}
+	oldMCP := map[string]string{}
+	oldGW := map[string]string{}
 	for _, c := range st.Credentials {
 		if name, ok := strings.CutSuffix(c.Part, "/mcp"); ok {
-			old[name] = c.Digest
+			oldMCP[name] = c.Digest
+		}
+		if name, ok := strings.CutSuffix(c.Part, "/gateway"); ok {
+			oldGW[name] = c.Digest
 		}
 	}
 	for name, files := range next.secrets {
-		if digest, exists := old[name]; !exists || digest != api.SecretsDigest(files) {
+		if digest, exists := oldMCP[name]; !exists || digest != api.SecretsDigest(files) {
 			lines = append(lines, "~ MCP credentials for "+name)
 		}
-		delete(old, name)
+		delete(oldMCP, name)
 	}
-	for name := range old {
+	for name := range oldMCP {
 		lines = append(lines, "- MCP credentials for "+name)
+	}
+	for name, files := range next.gatewaySecrets {
+		if digest, exists := oldGW[name]; !exists || digest != api.SecretsDigest(files) {
+			lines = append(lines, "~ gateway credentials for "+name)
+		}
+		delete(oldGW, name)
+	}
+	for name := range oldGW {
+		lines = append(lines, "- gateway credentials for "+name)
 	}
 	sort.Strings(lines)
 	return lines
@@ -471,6 +577,9 @@ func userCommands() *cobra.Command {
 			for a, s := range c.secrets {
 				fmt.Printf("  MCP secrets for %s kept apart from config (%d file)\n", a, len(s))
 			}
+			for a, s := range c.gatewaySecrets {
+				fmt.Printf("  gateway secrets for %s kept apart from config (%d file; boxes receive placeholders)\n", a, len(s))
+			}
 			if cfg, err := loadConfig(ctx, sess); err == nil {
 				for _, server := range realMCPKeys(c, cfg) {
 					fmt.Printf("  MCP server %s has credentials that stay real in granted boxes. Header tokens need HTTPS targets: hutch config set mcp_hosts.%s <hosts[:port]>. Plain HTTP and native OAuth client secrets cannot use header substitution.\n", server, server)
@@ -484,7 +593,7 @@ func userCommands() *cobra.Command {
 					return errors.New("not applied")
 				}
 			}
-			p := api.UserPutConfigParams{BaseVersion: st.Version, Layer: c.layer, Secrets: c.secrets}
+			p := api.UserPutConfigParams{BaseVersion: st.Version, Layer: c.layer, Secrets: c.secrets, GatewaySecrets: c.gatewaySecrets}
 			if err := rpc.Call(ctx, sess, api.UserPutConfig, p, nil); err != nil {
 				return err
 			}
@@ -583,9 +692,10 @@ func missingLogins(st api.UserState) ([]string, error) {
 
 func loginCommand() *cobra.Command {
 	var from string
+	var useBox bool
 	cmd := &cobra.Command{
 		Use:     "login [<agent>...]",
-		Short:   "Log in to agents and GitHub inside a box; every box gets the logins",
+		Short:   "Log in to agents and GitHub; uses host-side OAuth when supported, else a scratch box",
 		GroupID: "setup",
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			ensureGitIdentity(ctx, sess)
@@ -609,7 +719,7 @@ func loginCommand() *cobra.Command {
 				}
 			}
 			for _, n := range names {
-				if a := set[n]; a == nil || a.Login == "" {
+				if a := set[n]; a == nil || (a.Login == "" && a.OAuth == nil) {
 					return fmt.Errorf("no login for %q", n)
 				}
 			}
@@ -629,12 +739,27 @@ func loginCommand() *cobra.Command {
 				}
 				return nil
 			}
+			// Run adapters with native host-side OAuth (e.g. gh Device Flow) directly
+			// on hutchd without booting a scratch VM unless --box was explicitly asked.
+			var boxNames []string
+			for _, n := range names {
+				if !useBox && set[n].OAuth != nil {
+					if err := runHostOAuth(ctx, sess, api.AuthOAuthStartParams{Adapter: n}); err != nil {
+						return fmt.Errorf("%s host oauth: %w", n, err)
+					}
+					continue
+				}
+				boxNames = append(boxNames, n)
+			}
+			if len(boxNames) == 0 {
+				return nil
+			}
 			var b api.Box
-			if err := rpc.CallOutput(ctx, sess, api.UserLoginBox, api.LoginParams{Adapters: names}, &b, os.Stdout, os.Stderr); err != nil {
+			if err := rpc.CallOutput(ctx, sess, api.UserLoginBox, api.LoginParams{Adapters: boxNames}, &b, os.Stdout, os.Stderr); err != nil {
 				return err
 			}
 			defer rpc.Call(context.Background(), sess, api.BoxRm, api.IDParams{ID: b.ID}, nil)
-			for _, n := range names {
+			for _, n := range boxNames {
 				fmt.Printf("\n==> %s: %s\n", n, set[n].Login)
 				stop := forwardNewPorts(ctx, sess, b.ID)
 				err := terminal(ctx, sess, b.ID, []string{"bash", "-lc", set[n].Login})
@@ -652,6 +777,7 @@ func loginCommand() *cobra.Command {
 		}),
 	}
 	cmd.Flags().StringVar(&from, "from", "", "save logins already made in this box instead of logging in again")
+	cmd.Flags().BoolVar(&useBox, "box", false, "force logging in inside a scratch box even when host-side OAuth is available")
 	return cmd
 }
 
@@ -708,6 +834,13 @@ func forwardNewPorts(ctx context.Context, sess *yamux.Session, box string) (stop
 }
 
 func serveForward(ctx context.Context, sess *yamux.Session, box string, port int, ln net.Listener) {
+	serveForwardTo(ctx, sess, box, port, ln, os.Stderr)
+}
+
+func serveForwardTo(ctx context.Context, sess *yamux.Session, box string, port int, ln net.Listener, errOut io.Writer) {
+	if errOut == nil {
+		errOut = io.Discard
+	}
 	for {
 		c, err := ln.Accept()
 		if err != nil {
@@ -718,7 +851,7 @@ func serveForward(ctx context.Context, sess *yamux.Session, box string, port int
 			conn, err := rpc.OpenStream(ctx, sess, api.BoxDial, api.DialParams{ID: box, Port: port})
 			if err != nil {
 				if ctx.Err() == nil {
-					fmt.Fprintf(os.Stderr, "%s:%d: %v\n", box, port, err)
+					fmt.Fprintf(errOut, "%s:%d: %v\n", box, port, err)
 				}
 				return
 			}
@@ -727,7 +860,7 @@ func serveForward(ctx context.Context, sess *yamux.Session, box string, port int
 				if err == nil {
 					err = errors.New(r.Error)
 				}
-				fmt.Fprintf(os.Stderr, "%s:%d: %v\n", box, port, err)
+				fmt.Fprintf(errOut, "%s:%d: %v\n", box, port, err)
 				conn.Close()
 				return
 			}

@@ -90,21 +90,21 @@ func (s *Server) templateBuild(ctx context.Context, params json.RawMessage, out 
 		return nil, err
 	}
 	stdout, stderr := out.Writers()
-	return s.build(ctx, proj, p, templateBoxID(proj), stdout, stderr)
+	return s.buildBox(ctx, proj, p, templateBoxID(proj), stdout, stderr, false)
 }
 
-// build runs the recipe at p.Commit in a fresh VM, the project's template box,
-// replacing any template box there was. A failed build leaves the box to inspect.
-func (s *Server) build(ctx context.Context, proj api.Project, p api.TemplateParams, id string, stdout, stderr io.Writer) (api.Box, error) {
-	return s.buildBox(ctx, proj, p, id, stdout, stderr, false)
-}
-
+// buildBox runs the recipe at p.Commit in a fresh VM, the project's template box
+// (or a diagnostic box when diagnostic is true), replacing any template box there
+// was. A failed build leaves the box to inspect.
 func (s *Server) buildBox(ctx context.Context, proj api.Project, p api.TemplateParams, id string, stdout, stderr io.Writer, diagnostic bool) (api.Box, error) {
 	ctx, cancel := context.WithTimeout(ctx, p.BuildTimeout)
 	defer cancel()
-	if _, err := s.store.box(id); err == nil {
+	if existing, err := s.store.box(id); err == nil {
 		if diagnostic {
 			return api.Box{}, fmt.Errorf("diagnostic box %s already exists", id)
+		}
+		if existing.Kind != api.BoxTemplate {
+			return api.Box{}, fmt.Errorf("box %s already exists and is not a template box", id)
 		}
 		fmt.Fprintf(stdout, "Replacing the template box %s; changes made in it by hand are discarded.\n", id)
 		if err := s.removeBox(ctx, id); err != nil {
@@ -201,12 +201,8 @@ func (s *Server) buildBox(ctx context.Context, proj api.Project, p api.TemplateP
 const stopLeftovers = `keep=" $(sed 's/},{/}\n{/g' ` + guestproto.InitStatusPath + ` 2>/dev/null | grep '"uid":1000' | sed 's/.*"pid":\([0-9]*\).*/\1/' | tr '\n' ' ') "
 for p in $(pgrep -u dev); do s=$(ps -o sid= -p $p | tr -d ' '); case "$keep" in *" $s "*) ;; *) kill -KILL $p 2>/dev/null;; esac; done; true`
 
-// bootTemplate cold boots the project's template box from its image (built first
-// when the recipe changed) with the repository cloned at /workspace.
-func (s *Server) bootTemplate(ctx context.Context, proj api.Project, p api.TemplateParams, id string, stdout, stderr io.Writer) (api.Box, *workerConn, error) {
-	return s.bootTemplateBuild(ctx, proj, p, id, stdout, stderr, false)
-}
-
+// bootTemplateBuild cold boots the project's template box from its image (built
+// first when the recipe changed) with the repository cloned at /workspace.
 func (s *Server) bootTemplateBuild(ctx context.Context, proj api.Project, p api.TemplateParams, id string, stdout, stderr io.Writer, diagnostic bool) (api.Box, *workerConn, error) {
 	n := need{memMiB: p.MemMiB, vcpus: p.VCPUs}
 	if err := s.checkFits(ctx, n); err != nil {
@@ -261,6 +257,35 @@ func (s *Server) bootTemplateBuild(ctx context.Context, proj api.Project, p api.
 	return b, w, nil
 }
 
+// nonImageRecipeFiles are .hutch/ files that run inside the VM or configure
+// Hutch rather than affecting the Dockerfile image build.
+var nonImageRecipeFiles = map[string]bool{
+	"on-create.sh":    true,
+	"verify.sh":       true,
+	"services":        true,
+	"uploads.txt":     true,
+	"hutch.toml":      true,
+	"SETUP_PROMPT.md": true,
+	"fingerprint.sh":  true,
+}
+
+func recipeImageName(slug string, recipe map[string][]byte) string {
+	h := sha256.New()
+	names := make([]string, 0, len(recipe))
+	for n := range recipe {
+		if nonImageRecipeFiles[n] {
+			continue
+		}
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		fmt.Fprintf(h, "%s\x00%d\x00", n, len(recipe[n]))
+		h.Write(recipe[n])
+	}
+	return fmt.Sprintf("%s-%x", slug, h.Sum(nil))[:len(slug)+13]
+}
+
 // buildImage builds the template's image on w: the recipe's Dockerfile, the
 // published image the project names, or neither, the default image. An image is
 // named after what it's built from, so an unchanged recipe reuses it.
@@ -275,17 +300,7 @@ func (s *Server) buildImage(ctx context.Context, w *workerConn, proj api.Project
 		bp.Name, bp.Ref = fmt.Sprintf("%s-%x", proj.Slug, sha256.Sum256([]byte(p.Image)))[:len(proj.Slug)+13], p.Image
 		step(out, "image %s", p.Image)
 	case p.Recipe["Dockerfile"] != nil:
-		h := sha256.New()
-		names := make([]string, 0, len(p.Recipe))
-		for n := range p.Recipe {
-			names = append(names, n)
-		}
-		sort.Strings(names)
-		for _, n := range names {
-			fmt.Fprintf(h, "%s\x00%d\x00", n, len(p.Recipe[n]))
-			h.Write(p.Recipe[n])
-		}
-		bp.Name, bp.Files = fmt.Sprintf("%s-%x", proj.Slug, h.Sum(nil))[:len(proj.Slug)+13], p.Recipe
+		bp.Name, bp.Files = recipeImageName(proj.Slug, p.Recipe), p.Recipe
 		step(out, "image from .hutch/Dockerfile")
 	}
 	if diagnosticID != "" {
@@ -326,7 +341,7 @@ func (s *Server) templateSnapshot(ctx context.Context, params json.RawMessage, o
 	}
 	if m.verified && m.commit == p.Commit && m.secrets == digest && b.State == "running" {
 		fmt.Fprintf(stdout, "Using the build of %.12s in %s.\n", p.Commit, id)
-	} else if _, err := s.build(ctx, proj, p, id, stdout, stderr); err != nil {
+	} else if _, err := s.buildBox(ctx, proj, p, id, stdout, stderr, false); err != nil {
 		return nil, err
 	}
 	w, err := s.workerFor(id)
@@ -467,7 +482,7 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 	}
 	stdout, stderr := out.Writers()
 	if len(versions) == 0 {
-		b, w, err := s.bootTemplate(ctx, proj, p, id, stdout, stderr)
+		b, w, err := s.bootTemplateBuild(ctx, proj, p, id, stdout, stderr, false)
 		if err != nil {
 			return b, err
 		}
@@ -706,17 +721,32 @@ func (s *Server) pruneVersions(ctx context.Context, project string) {
 		if i < keep || inUse[v.Version] || commits[v.Commit] {
 			continue
 		}
+		builds, err := s.store.templateBuilds(project, v.Version)
+		if err != nil {
+			log.Printf("prune %s v%d: %v", project, v.Version, err)
+			continue
+		}
+		failed := false
+		for _, b := range builds {
+			if b.box != v.Box {
+				if err := s.removeBox(ctx, b.box); err != nil {
+					log.Printf("prune %s v%d (%s): %v", project, v.Version, b.box, err)
+					failed = true
+					break
+				}
+			}
+		}
+		if failed {
+			continue
+		}
 		if err := s.removeBox(ctx, v.Box); err != nil {
 			log.Printf("prune %s v%d: %v", project, v.Version, err)
 			continue
 		}
-		builds, _ := s.store.templateBuilds(project, v.Version)
-		for _, b := range builds {
-			if b.box != v.Box {
-				s.removeBox(ctx, b.box)
-			}
+		if err := s.store.deleteTemplate(project, v.Version); err != nil {
+			log.Printf("prune %s v%d: delete template: %v", project, v.Version, err)
+			continue
 		}
-		s.store.deleteTemplate(project, v.Version)
 		log.Printf("pruned template %s v%d", project, v.Version)
 	}
 }

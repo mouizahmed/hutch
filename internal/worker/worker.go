@@ -199,6 +199,9 @@ func (w *Worker) consoleInPath(id string) string { return filepath.Join(w.boxDir
 func (w *Worker) Get(id string) (*Box, error) { return w.load(id) }
 
 func (w *Worker) load(id string) (*Box, error) {
+	if !validID.MatchString(id) {
+		return nil, fmt.Errorf("invalid box id %q", id)
+	}
 	b, err := os.ReadFile(filepath.Join(w.boxDir(id), "box.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("no box %q", id)
@@ -226,17 +229,42 @@ func (w *Worker) save(b *Box) error {
 func (w *Worker) lock(id string) (func(), error) {
 	name := filepath.Join(w.Root, "boxes", ".slots.lock")
 	if id != "" {
+		if !validID.MatchString(id) {
+			return nil, fmt.Errorf("invalid box id %q", id)
+		}
 		name = filepath.Join(w.Root, "boxes", "."+id+".lock")
 	}
-	f, err := os.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o644)
-	if err != nil {
-		return nil, err
+	for {
+		f, err := os.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o644)
+		if err != nil {
+			return nil, err
+		}
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+			f.Close()
+			if errors.Is(err, syscall.EINTR) {
+				continue
+			}
+			return nil, err
+		}
+		fdInfo, err := f.Stat()
+		if err != nil {
+			f.Close()
+			return nil, err
+		}
+		pathInfo, err := os.Stat(name)
+		if err != nil {
+			f.Close()
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return nil, err
+		}
+		if !os.SameFile(fdInfo, pathInfo) {
+			f.Close()
+			continue
+		}
+		return func() { f.Close() }, nil
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-		f.Close()
-		return nil, err
-	}
-	return func() { f.Close() }, nil
 }
 
 func (w *Worker) List() ([]*Box, error) {

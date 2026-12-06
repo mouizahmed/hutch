@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hashicorp/yamux"
 	"github.com/spf13/cobra"
 
 	"github.com/mouizahmed/hutch/internal/api"
@@ -21,6 +22,25 @@ import (
 	"github.com/mouizahmed/hutch/internal/link"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
+
+// findWorkerByName returns the active worker with name.
+func findWorkerByName(ctx context.Context, sess *yamux.Session, name string) (api.Worker, error) {
+	var ws []api.Worker
+	if err := rpc.Call(ctx, sess, api.WorkerList, struct{}{}, &ws); err != nil {
+		return api.Worker{}, err
+	}
+	i := slices.IndexFunc(ws, func(w api.Worker) bool { return w.Name == name && !w.Gone })
+	if i < 0 {
+		return api.Worker{}, fmt.Errorf("no machine named %s", name)
+	}
+	return ws[i], nil
+}
+
+func fenceHost(host, reason string) ([]byte, error) {
+	c := remote{host}.cmd("sudo hutchd fence " + shellQuote(reason))
+	c.Args = slices.Insert(c.Args, 1, "-o", "ConnectTimeout=10")
+	return c.CombinedOutput()
+}
 
 func machineAddCommand() *cobra.Command {
 	var f installFlags
@@ -32,28 +52,23 @@ func machineAddCommand() *cobra.Command {
 then dials this machine (the lead) on its link port, so it needs no open port of
 its own. Several machines need a bucket.`,
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			host := args[0]
-			sess, err := connect()
-			if err != nil {
-				return err
-			}
-			defer sess.Close()
 			if name == "" {
 				name = machineName(host)
 			}
 			if name == "" {
-				out, err := exec.Command("ssh", "-o", "BatchMode=yes", host, "hostname -s").Output()
+				out, err := remote{host}.cmd("hostname -s").Output()
 				if err != nil {
 					return fmt.Errorf("ssh %s: %v", host, err)
 				}
 				name = strings.TrimSpace(string(out))
 			}
 			var tok api.MachineTokenResult
-			if err := rpc.Call(cmd.Context(), sess, api.MachineToken, api.MachineTokenParams{Address: sshHostname(machineTarget()), SSH: host}, &tok); err != nil {
+			if err := rpc.Call(ctx, sess, api.MachineToken, api.MachineTokenParams{Address: sshHostname(machineTarget()), SSH: host}, &tok); err != nil {
 				return err
 			}
-			r, p, a, st, err := prepare(cmd.Context(), host, f)
+			r, p, a, st, err := prepare(ctx, host, f)
 			if err != nil {
 				return err
 			}
@@ -72,7 +87,7 @@ its own. Several machines need a bucket.`,
 				shellQuote(tok.Lead), shellQuote(tok.Token), shellQuote(name))); err != nil {
 				return err
 			}
-			ctx, cancel := context.WithTimeout(cmd.Context(), time.Minute)
+			ctx, cancel := context.WithTimeout(ctx, time.Minute)
 			defer cancel()
 			for {
 				var ws []api.Worker
@@ -91,7 +106,7 @@ its own. Several machines need a bucket.`,
 				case <-time.After(time.Second):
 				}
 			}
-		},
+		}),
 	}
 	f.register(c, false)
 	c.Flags().StringVar(&name, "name", "", "the machine's name (default: the SSH host, else its hostname)")
@@ -113,27 +128,16 @@ from the bucket and the other machines (stopped, unplugged, firewalled); Hutch
 can't check that for you, and a machine that's still running its boxes would
 keep two copies of each working.`,
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			sess, err := connect()
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
+			w, err := findWorkerByName(ctx, sess, args[0])
 			if err != nil {
 				return err
 			}
-			defer sess.Close()
-			var ws []api.Worker
-			if err := rpc.Call(cmd.Context(), sess, api.WorkerList, struct{}{}, &ws); err != nil {
-				return err
-			}
-			i := slices.IndexFunc(ws, func(w api.Worker) bool { return w.Name == args[0] && !w.Gone })
-			if i < 0 {
-				return fmt.Errorf("no machine named %s", args[0])
-			}
-			w := ws[i]
 			unfenced := false
 			if lost && !w.Online {
 				host := cmp.Or(w.SSH, w.Name)
 				fmt.Printf("Fencing %s over SSH (%s)...\n", w.Name, host)
-				out, err := exec.Command("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host,
-					"sudo hutchd fence "+shellQuote("hutch machine rm --lost took its boxes")).CombinedOutput()
+				out, err := fenceHost(host, "hutch machine rm --lost took its boxes")
 				switch {
 				case err == nil:
 					fmt.Printf("  ✓ fenced: its hutchd restarted with every box asleep\n")
@@ -144,12 +148,12 @@ keep two copies of each working.`,
 					unfenced = true
 				}
 			}
-			if err := rpc.CallOutput(cmd.Context(), sess, api.WorkerRm, api.MachineRmParams{ID: w.ID, Lost: lost, Down: unfenced}, nil, os.Stdout, os.Stderr); err != nil {
+			if err := rpc.CallOutput(ctx, sess, api.WorkerRm, api.MachineRmParams{ID: w.ID, Lost: lost, Down: unfenced}, nil, os.Stdout, os.Stderr); err != nil {
 				return err
 			}
 			fmt.Printf("Removed %s; its hutchd can't connect again.\n", w.Name)
 			return nil
-		},
+		}),
 	}
 	c.Flags().BoolVar(&lost, "lost", false, "the machine is gone: bring its boxes back elsewhere from the bucket")
 	c.Flags().BoolVar(&down, "down", false, "with --lost: go on when the machine can't be fenced over SSH, as it's off")
@@ -253,20 +257,15 @@ worker with hutch machine add.`,
 // handOver asks the lead to hand over to the named worker, and returns the SSH
 // host to reach it at.
 func handOver(cmd *cobra.Command, name string) (string, error) {
-	sess, err := connect()
+	sess, err := connectContext(cmd.Context())
 	if err != nil {
 		return "", err
 	}
 	defer sess.Close()
-	var ws []api.Worker
-	if err := rpc.Call(cmd.Context(), sess, api.WorkerList, struct{}{}, &ws); err != nil {
+	w, err := findWorkerByName(cmd.Context(), sess, name)
+	if err != nil {
 		return "", err
 	}
-	i := slices.IndexFunc(ws, func(w api.Worker) bool { return w.Name == name && !w.Gone })
-	if i < 0 {
-		return "", fmt.Errorf("no machine named %s", name)
-	}
-	w := ws[i]
 	host := cmp.Or(w.SSH, w.Name)
 	addr := sshHostname(host)
 	if addr == "" {
@@ -289,8 +288,7 @@ func promote(cmd *cobra.Command, host string, down bool) error {
 	old := machineTarget()
 	if old != "" && old != host {
 		fmt.Printf("Fencing the old lead over SSH (%s)...\n", old)
-		out, err := exec.Command("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", old,
-			"sudo hutchd fence "+shellQuote("hutch machine lead --from-backup made "+host+" the lead")).CombinedOutput()
+		out, err := fenceHost(old, "hutch machine lead --from-backup made "+host+" the lead")
 		switch {
 		case err == nil:
 			fmt.Println("  ✓ fenced: it restarted with its boxes asleep and its state aside")
@@ -313,7 +311,7 @@ func promote(cmd *cobra.Command, host string, down bool) error {
 	}
 	body, _ := json.Marshal(api.ServerInitParams{Bucket: cfg, Passphrase: pass, Address: addr})
 	fmt.Printf("Restoring the newest backup onto %s...\n", host)
-	c := exec.Command("ssh", "-o", "BatchMode=yes", host, "sudo hutchd restore && sudo systemctl restart hutchd")
+	c := remote{host}.cmd("sudo hutchd restore && sudo systemctl restart hutchd")
 	var out bytes.Buffer
 	c.Stdin, c.Stdout, c.Stderr = bytes.NewReader(body), &out, &out
 	if err := c.Run(); err != nil {
@@ -329,8 +327,7 @@ func forgetStaleCommand() *cobra.Command {
 		Short: "Delete the lead state an old lead kept aside, once you've checked the new lead",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			out, err := exec.Command("ssh", "-o", "BatchMode=yes", args[0],
-				`sudo sh -c 'ls -d /var/lib/hutch/state/stale-lead-* 2>/dev/null && rm -rf /var/lib/hutch/state/stale-lead-*; true'`).CombinedOutput()
+			out, err := remote{args[0]}.cmd(`sudo sh -c 'ls -d /var/lib/hutch/state/stale-lead-* 2>/dev/null && rm -rf /var/lib/hutch/state/stale-lead-*; true'`).CombinedOutput()
 			if err != nil {
 				return fmt.Errorf("ssh %s: %v: %s", args[0], err, out)
 			}

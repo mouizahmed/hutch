@@ -18,6 +18,7 @@ import (
 
 func (m *tui) openMachines() {
 	m.machinev = 0
+	m.machineScroll = 0
 	m.setView(viewMachines)
 }
 
@@ -58,6 +59,7 @@ func (m *tui) machinesView(w, h int) string {
 	ws := m.liveWorkers()
 	m.machinev = max(min(m.machinev, len(ws)-1), 0)
 	lines := []string{styleBold.Render("Machines") + styleDim.Render(fmt.Sprintf("  %d", len(ws))), ""}
+	selStart, selEnd := 0, 0
 	for i, wk := range ws {
 		role := m.role(wk, ws)
 		state := styleRead.Render("online")
@@ -75,6 +77,7 @@ func (m *tui) machinesView(w, h int) string {
 		}
 		line := spread(fmt.Sprintf("  %s  %s", styleBold.Render(wk.Name), styleDim.Render(role)), state, w-1)
 		if i == m.machinev {
+			selStart = len(lines)
 			line = highlight(line, w-1, colorCursor)
 		}
 		lines = append(lines, line)
@@ -94,10 +97,19 @@ func (m *tui) machinesView(w, h int) string {
 			if wk.SSH != "" {
 				lines = append(lines, styleDim.Render("      ssh "+wk.SSH))
 			}
+			selEnd = len(lines) - 1
 		}
 	}
 	lines = append(lines, "", styleDim.Render(truncate("a add · r remove (moves its boxes) · L remove as lost · l make lead · u upgrade all · D doctor · esc", w-1)))
-	return scrollLines(lines, new(int), w, h)
+	if len(ws) > 0 && h > 0 {
+		if selEnd >= m.machineScroll+h {
+			m.machineScroll = selEnd - h + 1
+		}
+		if selStart < m.machineScroll {
+			m.machineScroll = selStart
+		}
+	}
+	return scrollLines(lines, &m.machineScroll, w, h)
 }
 
 func (m *tui) machinesKey(msg tea.KeyPressMsg) tea.Cmd {

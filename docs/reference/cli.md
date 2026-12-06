@@ -117,7 +117,7 @@ hutch new ["<prompt>"] [flags]
 
 | Flag | |
 | --- | --- |
-| `--agent <string>` | agent to run: claude, codex (default: default_agent) |
+| `--agent <string>` | agent to run: claude, codex, opencode (default: default_agent) |
 | `--cmd <string>` | run any terminal command instead of an agent |
 | `--cpus <int>` | vCPUs (with `--image`; default: size.cpu) |
 | `--dry-run` | print what would happen (template, logins, network) and start nothing |
@@ -127,6 +127,7 @@ hutch new ["<prompt>"] [flags]
 | `--model <string>` | the agent's model, like opus or gpt-6.1-sol (default: the agent's own) |
 | `--name <string>` | box name (default: generated, like quiet-fox) |
 | `--on <string>` | the machine to start it on (hutch machine lists them); it queues there while that machine is full |
+| `--provider <string>` | custom provider configured via hutch auth provider add |
 
 ### hutch pr
 
@@ -157,6 +158,23 @@ Delete a box and its snapshots.
 ```text
 hutch rm <box>
 ```
+
+### hutch run
+
+Run a coding agent headlessly in a box and stream structured output.
+
+```text
+hutch run <box> "<prompt>" [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--agent <string>` | agent to run: claude, codex, opencode (default: server default_agent) |
+| `--autonomy <string>` | agent autonomy mode: full or ask (default `full`) |
+| `--dir <string>` | subdirectory inside /workspace to run in |
+| `--json` | emit newline-delimited JSON of each headless event on stdout |
+| `--model <string>` | the agent's model (default: the agent's own) |
+| `--resume <string>` | resume an existing headless agent session ID |
 
 ### hutch send
 
@@ -202,9 +220,10 @@ Also: `thread`.
 
 | Flag | |
 | --- | --- |
-| `--agent <string>` | agent to run: claude, codex (default: default_agent) |
+| `--agent <string>` | agent to run: claude, codex, opencode (default: default_agent) |
 | `--cmd <string>` | run any terminal command instead of an agent |
 | `--model <string>` | the agent's model, like opus or gpt-6.1-sol (default: the agent's own) |
+| `--provider <string>` | custom provider configured via hutch auth provider add |
 
 ### hutch terminal rename
 
@@ -323,6 +342,201 @@ hutch template versions
 ```
 
 ## Setup
+
+### hutch api
+
+Manage the HTTP API and scoped bearer tokens.
+
+### hutch api status
+
+Show whether the HTTP API is active and its listen address.
+
+```text
+hutch api status [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--json` | print as JSON |
+
+### hutch api token
+
+Create, list, and revoke HTTP API bearer tokens.
+
+### hutch api token create
+
+Create a scoped HTTP API bearer token.
+
+```text
+hutch api token create <name> [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--boxes <stringSlice>` | optional box ID allowlist (default: all boxes) |
+| `--json` | print as JSON |
+| `--scopes <stringSlice>` | comma-separated scopes: admin, boxes:read, boxes:write, exec, run, events (default `[admin]`) |
+| `--ttl <string>` | optional expiration duration, like 24h or 720h |
+
+### hutch api token ls
+
+List HTTP API bearer tokens.
+
+```text
+hutch api token ls [flags]
+```
+
+Also: `list`.
+
+| Flag | |
+| --- | --- |
+| `--json` | print as JSON |
+
+### hutch api token rm
+
+Revoke an HTTP API bearer token.
+
+```text
+hutch api token rm <id>
+```
+
+Also: `delete`.
+
+### hutch auth
+
+Manage sealed API keys, host-side OAuth logins, custom providers, and usage.
+
+### hutch auth callback
+
+Replay a pasted http://localhost:`<port>`/callback URL into a login box.
+
+```text
+hutch auth callback <box> <url>
+```
+
+### hutch auth import
+
+Import non-rotating local API keys and GitHub tokens into hutchd (skips rotating OAuth).
+
+```text
+hutch auth import [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--yes` | import without asking |
+
+### hutch auth login
+
+Run host-side OAuth (Device Flow or PKCE) directly on hutchd with zero VM.
+
+```text
+hutch auth login <adapter> [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--auth-url <string>` | override PKCE authorization URL |
+| `--client-id <string>` | override OAuth client_id |
+| `--device-url <string>` | override device authorization URL |
+| `--flow <string>` | OAuth flow: device or pkce (default: adapter's [oauth].flow) |
+| `--profile <string>` | named profile (e.g. work, oss) |
+| `--redirect-uri <string>` | override PKCE redirect URI |
+| `--scope <string>` | override OAuth scopes |
+| `--token-url <string>` | override OAuth token URL |
+
+### hutch auth provider
+
+Configure custom LLM providers and gateways (OpenRouter, Vercel AI Gateway, LiteLLM).
+
+### hutch auth provider add
+
+Add a sealed custom provider for use with `--provider`.
+
+```text
+hutch auth provider add <name> [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--api-key-stdin` | read the API key from stdin |
+| `--base-url <string>` | provider HTTPS base URL (required) |
+| `--header <string>` | additional auth header name to substitute |
+| `--protocol <string>` | wire protocol: anthropic or openai (required) |
+
+### hutch auth provider list
+
+List configured custom providers.
+
+```text
+hutch auth provider list [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--json` | print as JSON |
+
+### hutch auth provider rm
+
+Remove a custom provider.
+
+```text
+hutch auth provider rm <name>
+```
+
+### hutch auth rm
+
+Remove a stored login, profile, or provider and revoke it across workers.
+
+```text
+hutch auth rm <name> [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--api-key` | remove only the sealed API key override (keep any captured OAuth login) |
+| `--provider` | remove a custom provider |
+
+### hutch auth set
+
+Seal an API key on hutchd; boxes receive a placeholder only.
+
+```text
+hutch auth set <adapter>[:<profile>] [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--api-key-stdin` | read the API key from stdin |
+| `--base-url <string>` | optional HTTPS gateway URL |
+| `--base-url-env <string>` | environment variable name for `--base-url` |
+| `--env <string>` | environment variable name injected into boxes |
+| `--header <string>` | additional auth header name to substitute |
+| `--hosts <string>` | comma-separated allowed HTTPS hosts (overrides adapter defaults) |
+
+### hutch auth status
+
+Show auth health, expiry, profiles, providers, and gateway keys.
+
+```text
+hutch auth status [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--json` | print as JSON |
+
+### hutch auth usage
+
+Show per-box, per-login proxied requests and token counts.
+
+```text
+hutch auth usage [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--json` | print as JSON |
 
 ### hutch config
 
@@ -445,7 +659,7 @@ hutch doctor [flags]
 
 ### hutch login
 
-Log in to agents and GitHub inside a box; every box gets the logins.
+Log in to agents and GitHub; uses host-side OAuth when supported, else a scratch box.
 
 ```text
 hutch login [<agent>...] [flags]
@@ -453,6 +667,7 @@ hutch login [<agent>...] [flags]
 
 | Flag | |
 | --- | --- |
+| `--box` | force logging in inside a scratch box even when host-side OAuth is available |
 | `--from <string>` | save logins already made in this box instead of logging in again |
 
 ### hutch machine
@@ -608,6 +823,22 @@ hutch machine upgrade [flags]
 | `--image-size <int64>` | size in GB of /var/lib/hutch.img when there's no blank disk (default: 80% of free space) |
 | `--images <string>` | local directory with `vmlinux-<arch>`, `tmux-<arch>` and terminfo.tar |
 | `--yes` | take every recommended answer without asking |
+
+### hutch mcp
+
+Start the Hutch Model Context Protocol (MCP) server so coding agents and ADEs can manage Hutch sandboxes and run headless tasks as MCP tools.
+
+By default, serves MCP over stdio using your local or SSH Hutch connection. Set `--url` (or HUTCH_API_URL) to connect via the HTTP API instead, or `--http` to serve MCP over Streamable HTTP.
+
+```text
+hutch mcp [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--http <string>` | serve MCP over Streamable HTTP on this address (e.g. 127.0.0.1:7421) instead of stdio |
+| `--token <string>` | Hutch HTTP API bearer token (default: HUTCH_API_TOKEN) |
+| `--url <string>` | Hutch HTTP API base URL (default: HUTCH_API_URL; if empty, uses local/SSH RPC) |
 
 ### hutch setup
 

@@ -71,12 +71,19 @@ func scan(text []byte) ([]line, error) {
 
 // keyEnd finds the "=" after a key, skipping quoted segments.
 func keyEnd(s string) int {
-	inQuote := false
-	for i, r := range s {
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
 		switch {
-		case r == '"':
-			inQuote = !inQuote
-		case r == '=' && !inQuote:
+		case quote == '"' && c == '\\':
+			i++
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '=':
 			return i
 		}
 	}
@@ -85,14 +92,19 @@ func keyEnd(s string) int {
 
 // brackets counts open minus closed brackets outside strings and comments.
 func brackets(s string) int {
-	n, inQuote := 0, false
+	n := 0
+	var quote byte
 	for i := 0; i < len(s); i++ {
-		switch c := s[i]; {
-		case c == '\\' && inQuote:
+		c := s[i]
+		switch {
+		case quote == '"' && c == '\\':
 			i++
-		case c == '"':
-			inQuote = !inQuote
-		case inQuote:
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
 		case c == '#':
 			return n
 		case c == '[' || c == '{':
@@ -163,15 +175,16 @@ func Set(text []byte, path []string, raw any) ([]byte, error) {
 		return check(join(lines))
 	}
 
-	// Keys under a named entry (grants.<project>.…) get a table of their own at the end.
+	// Keys under a named entry (grants.<project>.…, mcp_hosts.<name>) get a table of their own at the end.
 	if k := Lookup(path); k != nil {
-		if star := slices.Index(strings.Split(k.Path, "."), "*"); star >= 0 {
+		if star := slices.Index(strings.Split(k.Path, "."), "*"); star >= 0 && len(path) > 1 {
+			split := max(1, min(star+1, len(path)-1))
 			if len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1].text) != "" {
 				lines = append(lines, line{})
 			}
 			lines = append(lines,
-				line{text: "[" + FormatPath(path[:star+1]) + "]"},
-				line{text: FormatPath(path[star+1:]) + " = " + literal(raw)})
+				line{text: "[" + FormatPath(path[:split]) + "]"},
+				line{text: FormatPath(path[split:]) + " = " + literal(raw)})
 			return check(join(lines))
 		}
 	}
@@ -239,14 +252,19 @@ func inline(m map[string]any) string {
 
 // splitComment splits a value from a trailing "# comment" outside strings.
 func splitComment(s string) (value, comment string) {
-	inQuote := false
+	var quote byte
 	for i := 0; i < len(s); i++ {
-		switch c := s[i]; {
-		case c == '\\' && inQuote:
+		c := s[i]
+		switch {
+		case quote == '"' && c == '\\':
 			i++
-		case c == '"':
-			inQuote = !inQuote
-		case c == '#' && !inQuote:
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '#':
 			return s[:i], strings.TrimSpace(s[i:])
 		}
 	}

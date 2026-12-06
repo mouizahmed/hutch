@@ -1,14 +1,16 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/charmbracelet/huh"
+	"github.com/hashicorp/yamux"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
@@ -24,17 +26,12 @@ func setupCommands() []*cobra.Command {
 		Short:   "Your machines: what they run and how full they are",
 		GroupID: "setup",
 		Args:    cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			sess, err := connect()
-			if err != nil {
-				return err
-			}
-			defer sess.Close()
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			var ws []api.Worker
-			if err := rpc.Call(cmd.Context(), sess, api.WorkerList, struct{}{}, &ws); err != nil {
+			if err := rpc.Call(ctx, sess, api.WorkerList, struct{}{}, &ws); err != nil {
 				return err
 			}
-			boxes, err := listBoxes(cmd.Context(), sess)
+			boxes, err := listBoxes(ctx, sess)
 			if err != nil {
 				return err
 			}
@@ -85,48 +82,44 @@ func setupCommands() []*cobra.Command {
 					}
 					rows = append(rows, [2]string{"Role", role})
 				}
-				tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-				for _, r := range append(rows, [][2]string{
-					{"State", state},
-					{"hutchd", w.Version},
-					{"Class", w.Class},
-					{"CPUs", fmt.Sprint(w.CPUs)},
-					{"Memory", fmt.Sprintf("%.1f of %.1f GB reserved by awake boxes", float64(w.ReservedMiB)/1024, float64(w.MemMiB)/1024)},
-					{"Disk", disk},
-					{"Boxes", fmt.Sprintf("%d, %d awake", total, awake)},
-				}...) {
-					fmt.Fprintf(tw, "%s\t%s\n", r[0], r[1])
-				}
-				tw.Flush()
+				writeTable("", func(tw io.Writer) {
+					for _, r := range append(rows, [][2]string{
+						{"State", state},
+						{"hutchd", w.Version},
+						{"Class", w.Class},
+						{"CPUs", fmt.Sprint(w.CPUs)},
+						{"Memory", fmt.Sprintf("%.1f of %.1f GB reserved by awake boxes", float64(w.ReservedMiB)/1024, float64(w.MemMiB)/1024)},
+						{"Disk", disk},
+						{"Boxes", fmt.Sprintf("%d, %d awake", total, awake)},
+					}...) {
+						fmt.Fprintf(tw, "%s\t%s\n", r[0], r[1])
+					}
+				})
 			}
 			return nil
-		},
+		}),
 	}
 
-	bucketCmd := &cobra.Command{
+	var bucketCmd *cobra.Command
+	bucketCmd = &cobra.Command{
 		Use:   "bucket",
 		Short: "Back the machine up to a bucket, and set the recovery passphrase",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			sess, err := connect()
-			if err != nil {
-				return err
-			}
-			defer sess.Close()
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			var info api.BucketInfo
-			if err := rpc.Call(cmd.Context(), sess, api.BucketGet, struct{}{}, &info); err != nil {
+			if err := rpc.Call(ctx, sess, api.BucketGet, struct{}{}, &info); err != nil {
 				return err
 			}
 			if info.Name != "" {
 				fmt.Printf("The machine already backs up to %s. Enter its details to save them on this computer, for restoring onto a new machine.\n", info.Name)
-				return saveExistingBucket(cmd, info.Name)
+				return saveExistingBucket(bucketCmd, info.Name)
 			}
 			cfg, pass, err := bucketForm(true)
 			if err != nil {
 				return err
 			}
 			fmt.Println("Checking the bucket and writing the first backup...")
-			if err := rpc.Call(cmd.Context(), sess, api.ServerInit, api.ServerInitParams{Bucket: cfg, Passphrase: pass}, nil); err != nil {
+			if err := rpc.Call(ctx, sess, api.ServerInit, api.ServerInitParams{Bucket: cfg, Passphrase: pass}, nil); err != nil {
 				return err
 			}
 			fmt.Printf("Done. Everything durable now goes to %s, encrypted.\n", cfg.Name)
@@ -135,43 +128,34 @@ func setupCommands() []*cobra.Command {
 			}
 			fmt.Printf("Its details are in %s, sealed with your passphrase: restoring onto a new machine asks only for the passphrase.\n", recoveryPath())
 			return nil
-		},
+		}),
 	}
 
 	gc := &cobra.Command{
 		Use:   "gc",
 		Short: "Delete old box snapshots and bucket chunks nothing uses",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			sess, err := connect()
-			if err != nil {
-				return err
-			}
-			defer sess.Close()
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			var r api.GCResult
-			if err := rpc.Call(cmd.Context(), sess, api.ServerGC, struct{}{}, &r); err != nil {
+			if err := rpc.Call(ctx, sess, api.ServerGC, struct{}{}, &r); err != nil {
 				return err
 			}
 			fmt.Printf("%d manifests (%d old snapshots pruned); deleted %d of %d chunks (%d MB)\n", r.Manifests, r.Pruned, r.Deleted, r.Chunks, r.Bytes>>20)
 			return nil
-		},
+		}),
 	}
-	identity := &cobra.Command{
+	var identity *cobra.Command
+	identity = &cobra.Command{
 		Use: "identity", Short: "Print the machine's issuer and public keys for verifying box identities", Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			sess, err := connect()
-			if err != nil {
-				return err
-			}
-			defer sess.Close()
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			var public keys.PublicIdentity
-			if err := rpc.Call(cmd.Context(), sess, api.KeysIdentity, struct{}{}, &public); err != nil {
+			if err := rpc.Call(ctx, sess, api.KeysIdentity, struct{}{}, &public); err != nil {
 				return err
 			}
-			enc := json.NewEncoder(cmd.OutOrStdout())
+			enc := json.NewEncoder(identity.OutOrStdout())
 			enc.SetIndent("", "  ")
 			return enc.Encode(public)
-		},
+		}),
 	}
 	machineCmd.AddCommand(machineAddCommand(), machineRmCommand(), machineResetCommand(), machineLeadCommand(), forgetStaleCommand(), bucketCmd, gc, upgradeCommand(), restoreCommand(), addComputerCommand(), joinCommand(), identity)
 	return []*cobra.Command{setupCommand(), machineCmd}

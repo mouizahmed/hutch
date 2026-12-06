@@ -1,0 +1,210 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/hashicorp/yamux"
+	"github.com/spf13/cobra"
+
+	"github.com/mouizahmed/hutch/internal/agents"
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/headless"
+	"github.com/mouizahmed/hutch/internal/rpc"
+	"github.com/mouizahmed/hutch/internal/wire"
+)
+
+func headlessRunCommand() *cobra.Command {
+	var (
+		agent    string
+		model    string
+		autonomy string
+		resume   string
+		dir      string
+		jsonOut  bool
+	)
+
+	cmd := &cobra.Command{
+		Use:     `run <box> "<prompt>"`,
+		Short:   "Run a coding agent headlessly in a box and stream structured output",
+		GroupID: "boxes",
+		Args:    cobra.ExactArgs(2),
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
+			if autonomy != "" && autonomy != "full" && autonomy != "ask" {
+				return fmt.Errorf("invalid --autonomy %q: want full or ask", autonomy)
+			}
+			p := api.RunParams{
+				ID:        args[0],
+				Prompt:    args[1],
+				Agent:     agent,
+				Model:     model,
+				Autonomy:  autonomy,
+				SessionID: resume,
+				Dir:       dir,
+			}
+			return executeHeadlessRun(ctx, sess, p, os.Stdout, os.Stderr, jsonOut)
+		}),
+	}
+
+	cmd.Flags().StringVar(&agent, "agent", "", "agent to run: "+strings.Join(agents.Builtin().Names(), ", ")+" (default: server default_agent)")
+	cmd.Flags().StringVar(&model, "model", "", "the agent's model (default: the agent's own)")
+	cmd.Flags().StringVar(&autonomy, "autonomy", "full", "agent autonomy mode: full or ask")
+	cmd.Flags().StringVar(&resume, "resume", "", "resume an existing headless agent session ID")
+	cmd.Flags().StringVar(&dir, "dir", "", "subdirectory inside /workspace to run in")
+	cmd.Flags().BoolVar(&jsonOut, "json", false, "emit newline-delimited JSON of each headless event on stdout")
+
+	return cmd
+}
+
+func executeHeadlessRun(ctx context.Context, sess *yamux.Session, p api.RunParams, stdout, stderr io.Writer, jsonOut bool) error {
+	conn, err := rpc.OpenStream(ctx, sess, api.BoxRun, p)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+
+	formatter := newHeadlessFormatter(stdout, stderr, jsonOut)
+	for {
+		var frame struct {
+			headless.Event
+			Error string `json:"error"`
+		}
+		if err := wire.Read(conn, &frame); err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return err
+		}
+		if string(frame.Type) == rpc.FrameError && frame.Error != "" && frame.Text == "" {
+			return errors.New(frame.Error)
+		}
+		if err := formatter.WriteEvent(frame.Event); err != nil {
+			return err
+		}
+	}
+
+	if formatter.hasExit && formatter.exitCode != 0 {
+		return exitError(formatter.exitCode)
+	}
+	return nil
+}
+
+type headlessFormatter struct {
+	stdout      io.Writer
+	stderr      io.Writer
+	jsonOut     bool
+	printedText bool
+	sessionID   string
+	exitCode    int
+	hasExit     bool
+}
+
+func newHeadlessFormatter(stdout, stderr io.Writer, jsonOut bool) *headlessFormatter {
+	return &headlessFormatter{
+		stdout:  stdout,
+		stderr:  stderr,
+		jsonOut: jsonOut,
+	}
+}
+
+// WriteEvent formats a single headless.Event in either JSONL or human-readable mode.
+func (f *headlessFormatter) WriteEvent(ev headless.Event) error {
+	if ev.SessionID != "" {
+		f.sessionID = ev.SessionID
+	}
+	if ev.Type == headless.EventExit && ev.ExitCode != nil {
+		f.exitCode = *ev.ExitCode
+		f.hasExit = true
+	}
+
+	if f.jsonOut {
+		b, err := json.Marshal(ev)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(f.stdout, "%s\n", b)
+		return err
+	}
+
+	switch ev.Type {
+	case headless.EventSession:
+		if ev.SessionID != "" {
+			_, err := fmt.Fprintf(f.stderr, "[session %s]\n", ev.SessionID)
+			return err
+		}
+	case headless.EventText:
+		if ev.Text != "" {
+			f.printedText = true
+			if strings.HasSuffix(ev.Text, "\n") {
+				_, err := io.WriteString(f.stdout, ev.Text)
+				return err
+			}
+			_, err := fmt.Fprintln(f.stdout, ev.Text)
+			return err
+		}
+	case headless.EventToolUse:
+		if ev.ToolName != "" {
+			_, err := fmt.Fprintf(f.stderr, "[tool] %s\n", ev.ToolName)
+			return err
+		}
+	case headless.EventStderr:
+		if ev.Text != "" {
+			if strings.HasSuffix(ev.Text, "\n") {
+				_, err := io.WriteString(f.stderr, ev.Text)
+				return err
+			}
+			_, err := fmt.Fprintln(f.stderr, ev.Text)
+			return err
+		}
+	case headless.EventError:
+		if ev.Text != "" {
+			_, err := fmt.Fprintf(f.stderr, "error: %s\n", strings.TrimSuffix(ev.Text, "\n"))
+			return err
+		}
+	case headless.EventResult:
+		if ev.Text != "" && !f.printedText {
+			f.printedText = true
+			if strings.HasSuffix(ev.Text, "\n") {
+				if _, err := io.WriteString(f.stdout, ev.Text); err != nil {
+					return err
+				}
+			} else {
+				if _, err := fmt.Fprintln(f.stdout, ev.Text); err != nil {
+					return err
+				}
+			}
+		}
+		var parts []string
+		sid := ev.SessionID
+		if sid == "" {
+			sid = f.sessionID
+		}
+		if sid != "" {
+			parts = append(parts, "session="+sid)
+		}
+		if ev.Usage != nil {
+			if ev.Usage.InputTokens > 0 || ev.Usage.OutputTokens > 0 {
+				parts = append(parts, fmt.Sprintf("tokens=%d/%d", ev.Usage.InputTokens, ev.Usage.OutputTokens))
+			}
+			if ev.Usage.CostUSD > 0 {
+				parts = append(parts, fmt.Sprintf("cost=$%.4f", ev.Usage.CostUSD))
+			}
+		}
+		if len(parts) > 0 {
+			_, err := fmt.Fprintf(f.stderr, "[done] %s\n", strings.Join(parts, " "))
+			return err
+		}
+	}
+	return nil
+}

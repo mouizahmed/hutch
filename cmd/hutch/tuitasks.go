@@ -81,6 +81,7 @@ func (m *tui) run(dir, title, open string, args ...string) tea.Cmd {
 		r.Close()
 		err := c.Wait()
 		close(t.done)
+		g.close()
 		prog.Send(taskDoneMsg{t.ID, err})
 	}()
 	return nil
@@ -188,7 +189,14 @@ func (m *tui) cancelTask(t *task) {
 	}
 	t.canceling, t.Step = true, "canceling"
 	g.signal(false)
-	time.AfterFunc(m.cancelGrace, func() { g.signal(true) })
+	done, grace := t.done, m.cancelGrace
+	go func() {
+		select {
+		case <-done:
+		case <-time.After(grace):
+			g.signal(true)
+		}
+	}()
 	m.setStatus(t.Title + ": canceling")
 }
 

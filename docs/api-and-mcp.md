@@ -1,0 +1,77 @@
+# HTTP API, Headless Runs & MCP Server
+
+Hutch exposes three layered integration surfaces so external ADEs, coding agents, CI pipelines, and scripts can drive isolated Firecracker/gVisor boxes without touching a TUI or PTY:
+
+1. **HTTP/JSON + SSE Control Plane (`/v1/...`)** with scoped bearer tokens and OpenAPI 3.1.
+2. **Headless Structured Agent Runner (`hutch run`, `POST /v1/boxes/{id}/run`)** normalizing Claude Code, Codex, and OpenCode JSON streams.
+3. **MCP Server (`hutch mcp` stdio and `POST /mcp` Streamable HTTP)** exposing 11 sandbox & agent tools.
+
+---
+
+## 1. HTTP API & Scoped Tokens
+
+The HTTP API is disabled by default. Enable it on loopback (or a Tailscale/WireGuard interface):
+
+```bash
+hutch config set --machine api.listen 127.0.0.1:7420
+# restart hutchd (running boxes keep running)
+```
+
+Check status and mint a scoped token:
+
+```bash
+hutch api status
+hutch api token create ci-runner --scopes boxes:read,boxes:write,exec,run,events --ttl 720h
+```
+
+Scopes: `admin`, `boxes:read`, `boxes:write`, `exec`, `run`, `events`. Add `--boxes <id1>,<id2>` to restrict a token to specific boxes.
+
+### Key Endpoints
+
+- `GET /v1/health` — liveness & version (unauthenticated)
+- `GET /v1/openapi.json` — OpenAPI 3.1 specification (unauthenticated)
+- `GET /v1/workers`, `GET /v1/projects`
+- `GET /v1/boxes`, `POST /v1/boxes`, `GET /v1/boxes/{id}`, `DELETE /v1/boxes/{id}`
+- `POST /v1/boxes/{id}/wake`, `POST /v1/boxes/{id}/sleep`
+- `POST /v1/boxes/{id}/exec` — run command, returns `{exit_code, stdout, stderr}`
+- `POST /v1/boxes/{id}/run` — headless structured agent run (JSON summary, or SSE stream with `"stream": true` / `Accept: text/event-stream`)
+- `GET /v1/boxes/{id}/files?path=...`, `PUT /v1/boxes/{id}/files` — read/list/write files in `/workspace`
+- `GET /v1/boxes/{id}/diff` — git branch, short status, and diff
+- `GET /v1/boxes/{id}/threads`, `POST /v1/boxes/{id}/threads`
+- `GET /v1/events` — SSE stream of box/thread/worker updates
+- `GET/POST /v1/tokens`, `DELETE /v1/tokens/{id}` (`admin` scope)
+- `POST /mcp` — authenticated Streamable HTTP MCP endpoint (enforces token scopes & box allowlists)
+
+---
+
+## 2. Headless Agent Execution (No TUI)
+
+Run Claude Code, Codex, or OpenCode inside a box without a PTY/TUI:
+
+```bash
+# Stream readable text + tool calls
+hutch run misty-owl "run go test ./... and fix any failures"
+
+# Emit normalized JSONL events (for scripts / ADEs)
+hutch run misty-owl "summarize git diff" --json
+
+# Resume a previous session headlessly (or interactively later via hutch attach)
+hutch run misty-owl "now open a PR" --resume <session-id>
+```
+
+Built-in adapters declare `headless`, `headless_resume`, and `headless_format`:
+- **Claude Code:** `claude -p --output-format stream-json --verbose` (`claude-stream-json`)
+- **Codex:** `codex exec --json` (`codex-jsonl`)
+- **OpenCode:** `opencode run --format json` (`opencode-json`)
+
+Normalized event types: `session`, `text`, `thinking`, `tool_use`, `tool_result`, `result`, `error`, `stderr`, `exit`.
+
+---
+
+## 3. MCP Server (`hutch mcp`)
+
+`hutch mcp` runs a standard JSON-RPC 2.0 MCP server (`protocolVersion: 2025-03-26`) exposing 11 tools (`hutch_list_boxes`, `hutch_get_box`, `hutch_create_box`, `hutch_exec`, `hutch_run_agent`, `hutch_read_file`, `hutch_write_file`, `hutch_git_diff`, `hutch_wake_box`, `hutch_sleep_box`, `hutch_remove_box`) and resources (`hutch://boxes`, `hutch://boxes/{id}`).
+
+- **Zero-config local/SSH mode (default):** `hutch mcp` reuses your configured Hutch machine over SSH/Unix RPC.
+- **HTTP API mode:** set `HUTCH_API_URL` and `HUTCH_API_TOKEN` (or pass `--url` / `--token`).
+- **Streamable HTTP mode:** `hutch mcp --http 127.0.0.1:7421`, or point MCP clients directly at `hutchd`'s `POST http://<host>:7420/mcp` with `Authorization: Bearer ht_...`.

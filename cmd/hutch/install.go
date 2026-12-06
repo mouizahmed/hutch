@@ -82,7 +82,13 @@ WantedBy=multi-user.target
 type remote struct{ host string }
 
 func (r remote) cmd(script string) *exec.Cmd {
-	return exec.Command("ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", r.host, "bash -c "+shellQuote("set -euo pipefail; "+script))
+	return r.cmdWith(context.Background(), script)
+}
+
+func (r remote) cmdWith(ctx context.Context, script string, sshArgs ...string) *exec.Cmd {
+	args := append([]string{"-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new"}, sshArgs...)
+	args = append(args, r.host, "bash -c "+shellQuote("set -euo pipefail; "+script))
+	return exec.CommandContext(ctx, "ssh", args...)
 }
 
 func (r remote) run(script string) error {
@@ -112,8 +118,12 @@ func (r remote) upload(local, dst string, mode os.FileMode) error {
 	pr, pw := io.Pipe()
 	defer pr.Close() // Unblock the compressor if SSH exits before reading stdin.
 	go func() {
-		enc, _ := zstd.NewWriter(pw, zstd.WithEncoderLevel(zstd.SpeedFastest))
-		_, err := io.Copy(enc, f)
+		enc, err := zstd.NewWriter(pw, zstd.WithEncoderLevel(zstd.SpeedFastest))
+		if err != nil {
+			pw.CloseWithError(err)
+			return
+		}
+		_, err = io.Copy(enc, f)
 		if cerr := enc.Close(); err == nil {
 			err = cerr
 		}
@@ -659,7 +669,7 @@ printf %%s %[1]s | sudo tee $f >/dev/null && sudo systemctl restart hutchd && fo
 				return err
 			}
 			fmt.Printf("  ✓ machine = %q in %s\n", host, config.UserPath())
-			sess, err := connectTarget(host)
+			sess, err := connectTargetFresh(host)
 			if err != nil {
 				return err
 			}
@@ -670,7 +680,7 @@ printf %%s %[1]s | sudo tee $f >/dev/null && sudo systemctl restart hutchd && fo
 					return err
 				}
 			}
-			d := doctorCommandFor(host)
+			d := doctorCommandFor(host, true)
 			d.SetContext(cmd.Context())
 			return d.RunE(d, nil)
 		},
@@ -899,7 +909,7 @@ first time you use them. Then the new machine is your machine.`,
 				return err
 			}
 			fmt.Printf("  ✓ machine = %q; boxes restore from the bucket when you use them\n", host)
-			d := doctorCommandFor(host)
+			d := doctorCommandFor(host, true)
 			d.SetContext(cmd.Context())
 			return d.RunE(d, nil)
 		},
@@ -983,7 +993,7 @@ func saveExistingBucket(cmd *cobra.Command, name string) error {
 // adoptMachine makes host this computer's machine: its copy of your config, with
 // machine set to host, is the one to keep.
 func adoptMachine(cmd *cobra.Command, host string) error {
-	sess, err := client.Dial(host, client.Socket)
+	sess, err := client.DialFresh(host, client.Socket)
 	if err != nil {
 		return err
 	}
@@ -1097,7 +1107,10 @@ func joinCommand() *cobra.Command {
 
 // publicKey is this computer's SSH public key, if it has one.
 func publicKey() string {
-	home, _ := os.UserHomeDir()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
 	for _, name := range []string{"id_ed25519.pub", "id_ecdsa.pub", "id_rsa.pub"} {
 		if b, err := os.ReadFile(filepath.Join(home, ".ssh", name)); err == nil {
 			return strings.TrimSpace(string(b))

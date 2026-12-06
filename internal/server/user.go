@@ -71,7 +71,7 @@ func (s *Server) userGet(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (an
 		return nil, err
 	}
 	for i := range creds {
-		if strings.HasSuffix(creds[i].Part, "/mcp") {
+		if strings.HasSuffix(creds[i].Part, "/mcp") || strings.HasSuffix(creds[i].Part, "/gateway") {
 			creds[i].Digest = api.SecretsDigest(creds[i].Files)
 		}
 		for j := range creds[i].Files {
@@ -113,9 +113,14 @@ func (s *Server) userPutConfig(ctx context.Context, params json.RawMessage, _ *r
 	}
 	s.keysMu.Lock()
 	for name := range existing {
-		if a, ok := strings.CutSuffix(strings.TrimPrefix(name, credentialsPrefix), "/mcp"); ok && p.Secrets[a] == nil {
+		part := strings.TrimPrefix(name, credentialsPrefix)
+		if a, ok := strings.CutSuffix(part, "/mcp"); ok && p.Secrets[a] == nil {
 			s.store.deleteLayerPart(name)
 			s.store.deleteLayerPart(keysPrefix + a + "/mcp")
+		}
+		if a, ok := strings.CutSuffix(part, "/gateway"); ok && p.GatewaySecrets[a] == nil {
+			s.store.deleteLayerPart(name)
+			s.store.deleteLayerPart(keysPrefix + a + "/gateway")
 		}
 	}
 	for a, files := range p.Secrets {
@@ -129,6 +134,19 @@ func (s *Server) userPutConfig(ctx context.Context, params json.RawMessage, _ *r
 			}
 		}
 	}
+	if err == nil {
+		for a, files := range p.GatewaySecrets {
+			data, _ := json.Marshal(files)
+			if _, _, err = s.store.putLayerPart(credentialsPrefix+a+"/gateway", -1, data); err != nil {
+				break
+			}
+			if set[a] != nil {
+				if err = s.syncGateway(set[a], p.Layer, files); err != nil {
+					break
+				}
+			}
+		}
+	}
 	s.keysMu.Unlock()
 	if err != nil {
 		return nil, err
@@ -139,7 +157,7 @@ func (s *Server) userPutConfig(ctx context.Context, params json.RawMessage, _ *r
 
 // granted reports whether a box with these credentials grants gets adapter a's logins.
 func granted(creds []string, a string) bool {
-	return slices.Contains(creds, "*") || slices.Contains(creds, a)
+	return keys.Granted(creds, a)
 }
 
 // forkLogins is conservative about snapshot contents: older guests, unsupported
@@ -295,7 +313,83 @@ func expandWorkspace(m map[string]any, dirs []string) map[string]any {
 	return out
 }
 
-// installAgents runs every agent adapter's install command and the user's
+// agentsToInstall picks which agent adapters to install into a template box.
+// When the `agents` setting is non-empty, only those agents (or "*" for all)
+// are installed; otherwise default_agent plus any agent with a login, API key,
+// remote gateway, compatible custom provider, or user-defined adapter is installed.
+func (s *Server) agentsToInstall(set agents.Set, l api.UserLayer) (install, skipped []*agents.Adapter, err error) {
+	defaultAgent := "claude"
+	var explicit []string
+	if cfg, cerr := s.settings(); cerr == nil {
+		if d := cfg.String("default_agent"); d != "" {
+			defaultAgent = d
+		}
+		explicit = cfg.List("agents")
+	}
+	if len(explicit) > 0 {
+		all := slices.Contains(explicit, "*")
+		for _, a := range set.Sorted() {
+			if a.Install == "" || !a.Agent() {
+				continue
+			}
+			if all || slices.Contains(explicit, a.Name) {
+				install = append(install, a)
+			} else {
+				skipped = append(skipped, a)
+			}
+		}
+		return install, skipped, nil
+	}
+
+	custom := map[string]bool{}
+	for name, data := range l.Adapters {
+		if parsed, perr := agents.Parse(name, []byte(data)); perr == nil {
+			custom[parsed.Name] = true
+		}
+	}
+	configured := map[string]bool{defaultAgent: true}
+	if creds, cerr := s.credentials(); cerr == nil {
+		for _, c := range creds {
+			base, sub, _ := strings.Cut(c.Part, "/")
+			if sub == "" || sub == "gateway" {
+				configured[base] = true
+			}
+		}
+	}
+	providerProtos := map[string]bool{}
+	if recs, rerr := s.authRecords(); rerr == nil {
+		for _, r := range recs {
+			if r.Adapter != "" {
+				configured[r.Adapter] = true
+			}
+			if r.Kind == "provider" && r.Protocol != "" {
+				providerProtos[r.Protocol] = true
+			}
+		}
+	}
+	for _, a := range set.Sorted() {
+		if a.Install == "" || !a.Agent() {
+			continue
+		}
+		ok := configured[a.Name] || custom[a.Name]
+		if !ok {
+			for _, proto := range a.Protocols {
+				if providerProtos[proto] {
+					ok = true
+					break
+				}
+			}
+		}
+		if ok {
+			install = append(install, a)
+		} else {
+			skipped = append(skipped, a)
+		}
+	}
+	return install, skipped, nil
+}
+
+// installAgents runs each active agent adapter's install command and the user's
 // user-setup.sh in a template box, as dev.
 func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, stdout, stderr io.Writer) error {
 	l, _, err := s.userLayer()
@@ -306,10 +400,18 @@ func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, s
 	if err != nil {
 		return err
 	}
-	for _, a := range set.Sorted() {
-		if a.Install == "" || !a.Agent() {
-			continue
+	toInstall, skipped, err := s.agentsToInstall(set, l)
+	if err != nil {
+		return err
+	}
+	if len(skipped) > 0 {
+		names := make([]string, len(skipped))
+		for i, a := range skipped {
+			names[i] = a.Name
 		}
+		fmt.Fprintf(stdout, "skipping unconfigured agents: %s (log in or set `agents` to include)\n", strings.Join(names, ", "))
+	}
+	for _, a := range toInstall {
 		// An image that has the agent's command keeps its own.
 		if s.hasCommand(ctx, w, box, a.Start) {
 			fmt.Fprintf(stdout, "%s: the image has it\n", a.Name)
@@ -340,8 +442,25 @@ func (s *Server) userLoginBox(ctx context.Context, params json.RawMessage, out *
 	if err != nil {
 		return nil, err
 	}
+	for _, name := range p.Adapters {
+		a := set[name]
+		if a == nil || a.Login == "" {
+			return nil, fmt.Errorf("no login for %q", name)
+		}
+	}
+	var chosen need
+	var fitErr error
+	for _, n := range []need{{memMiB: 4096, vcpus: 2}, {memMiB: 2048, vcpus: 2}, {memMiB: 1024, vcpus: 1}} {
+		if fitErr = s.checkFits(ctx, n); fitErr == nil {
+			chosen = n
+			break
+		}
+	}
+	if fitErr != nil {
+		return nil, fitErr
+	}
 	stdout, stderr := out.Writers()
-	w, release, err := s.placeWait(ctx, need{memMiB: 4096, vcpus: 2}, "", "login box", stderr)
+	w, release, err := s.placeWait(ctx, chosen, "", "login box", stderr)
 	if err != nil {
 		return nil, err
 	}
@@ -350,17 +469,19 @@ func (s *Server) userLoginBox(ctx context.Context, params json.RawMessage, out *
 	rand.Read(suffix)
 	id := "login-" + hex.EncodeToString(suffix)
 	step(stdout, "boot %s", id)
-	b, err := s.callForBox(ctx, w, api.BoxBoot, api.BootParams{ID: id, Image: api.DefaultImage, VCPUs: 2, MemMiB: 4096,
-		Idle: api.Idle{Timeout: time.Hour}})
+	b, err := s.callForBox(ctx, w, api.BoxBoot, api.BootParams{
+		ID:        id,
+		Image:     api.DefaultImage,
+		VCPUs:     chosen.vcpus,
+		MemMiB:    chosen.memMiB,
+		DiskBytes: 6 << 30, // sparse ext4 headroom for native agent installers (e.g. Claude Code ~500 MB staging+install)
+		Idle:      api.Idle{Timeout: time.Hour},
+	})
 	if err != nil {
 		return nil, err
 	}
 	for _, name := range p.Adapters {
 		a := set[name]
-		if a == nil || a.Login == "" {
-			s.removeBox(ctx, id)
-			return nil, fmt.Errorf("no login for %q", name)
-		}
 		if a.Install != "" && !s.hasCommand(ctx, w, id, a.Start) {
 			step(stdout, "install %s", name)
 			if err := s.run(ctx, w, id, api.ExecParams{Argv: []string{"bash", "-eo", "pipefail", "-c", a.Install}}, stdout, stderr); err != nil {
@@ -411,6 +532,12 @@ func (s *Server) userCapture(ctx context.Context, params json.RawMessage, _ *rpc
 	if err == nil {
 		err = s.syncSecrets(a, files)
 	}
+	if err == nil {
+		// Capturing an OAuth login supersedes any prior API-key override for the
+		// same default adapter so stale keys don't shadow OAuth or leak into env.
+		_ = s.store.deleteLayerPart(authRecordPrefix + a.Name)
+		_ = s.store.deleteLayerPart(authKeysPrefix + a.Name)
+	}
 	s.keysMu.Unlock()
 	if err != nil {
 		return nil, err
@@ -419,6 +546,7 @@ func (s *Server) userCapture(ctx context.Context, params json.RawMessage, _ *rpc
 	// Every running box with the login gets the new one, as placeholders: the box
 	// it was captured from too, which had the real values.
 	s.pushLogin(ctx, a.Name)
+	s.pushAuthEnv(ctx, a.Name)
 	return api.Credentials{Part: p.Adapter, Version: v, Updated: time.Now().UTC()}, nil
 }
 

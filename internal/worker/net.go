@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 )
 
@@ -98,16 +100,49 @@ func runInput(input, name string, args ...string) error {
 }
 
 // Allowed targets can never be the slot networks (other boxes) or link-local.
-var neverAllowed = []string{"10.11.0.0/16", "10.12.0.0/16", "169.254.0.0/16"}
+var neverAllowed = []netip.Prefix{
+	netip.MustParsePrefix("10.11.0.0/16"),
+	netip.MustParsePrefix("10.12.0.0/16"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+}
+
+func hostIPs() map[netip.Addr]bool {
+	out := map[netip.Addr]bool{}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return out
+	}
+	for _, a := range addrs {
+		var ip net.IP
+		switch v := a.(type) {
+		case *net.IPNet:
+			ip = v.IP
+		case *net.IPAddr:
+			ip = v.IP
+		}
+		if ip4 := ip.To4(); ip4 != nil {
+			if addr, ok := netip.AddrFromSlice(ip4); ok {
+				out[addr] = true
+			}
+		}
+	}
+	return out
+}
 
 // allowRules resolves host:port targets to ACCEPT rules; targets that don't resolve
 // or fall in neverAllowed are skipped with a log line, and the box starts anyway.
 func allowRules(allow []string) string {
 	var rules strings.Builder
+	localIPs := hostIPs()
 	for _, target := range allow {
 		host, port, err := net.SplitHostPort(target)
 		if err != nil {
 			log.Printf("network.allow %q: %v", target, err)
+			continue
+		}
+		portNum, err := strconv.Atoi(port)
+		if err != nil || portNum < 1 || portNum > 65535 {
+			log.Printf("network.allow %q: invalid port %q", target, port)
 			continue
 		}
 		ips, err := net.LookupIP(host)
@@ -116,18 +151,24 @@ func allowRules(allow []string) string {
 			continue
 		}
 		for _, ip := range ips {
-			if ip.To4() == nil || inRanges(ip, neverAllowed) {
+			ip4 := ip.To4()
+			if ip4 == nil {
 				continue
 			}
-			fmt.Fprintf(&rules, "-A FORWARD -i tap0 -d %s/32 -p tcp --dport %s -j ACCEPT\n", ip, port)
+			addr, ok := netip.AddrFromSlice(ip4)
+			if !ok || addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() ||
+				addr.IsUnspecified() || addr.IsMulticast() || inRanges(addr, neverAllowed) || localIPs[addr] {
+				continue
+			}
+			fmt.Fprintf(&rules, "-A FORWARD -i tap0 -d %s/32 -p tcp --dport %d -j ACCEPT\n", addr, portNum)
 		}
 	}
 	return rules.String()
 }
 
-func inRanges(ip net.IP, cidrs []string) bool {
-	for _, c := range cidrs {
-		if _, n, err := net.ParseCIDR(c); err == nil && n.Contains(ip) {
+func inRanges(addr netip.Addr, prefixes []netip.Prefix) bool {
+	for _, p := range prefixes {
+		if p.Contains(addr) {
 			return true
 		}
 	}

@@ -3,10 +3,14 @@
 package worker
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -167,15 +171,57 @@ func (m *vm) restore(ctx context.Context) error {
 	return m.api.LoadSnapshot(ctx, jailState, jailMem)
 }
 
-// snapshot pauses the VM and writes a diff snapshot into the jail, returning host paths.
+// snapshot pauses the VM and writes a snapshot into the jail, returning host paths.
+// When BaseMem is set, a diff snapshot captures pages dirtied since it; when BaseMem
+// is empty (after a cold boot or a failed snapshot that already cleared Firecracker's
+// dirty-page bitmap), a full snapshot captures all guest memory.
 func (m *vm) snapshot(ctx context.Context) (state, mem string, err error) {
 	if err := m.api.Pause(ctx); err != nil {
 		return "", "", err
 	}
-	if err := m.api.CreateDiffSnapshot(ctx, jailSnap+"/vmstate", jailSnap+"/mem"); err != nil {
+	if m.box.BaseMem != "" {
+		err = m.api.CreateDiffSnapshot(ctx, jailSnap+"/vmstate", jailSnap+"/mem")
+	} else {
+		err = m.createFullSnapshot(ctx, jailSnap+"/vmstate", jailSnap+"/mem")
+	}
+	if err != nil {
 		return "", "", err
 	}
 	return filepath.Join(m.jail, jailSnap, "vmstate"), filepath.Join(m.jail, jailSnap, "mem"), nil
+}
+
+// createFullSnapshot asks Firecracker for a full memory snapshot over its API socket.
+func (m *vm) createFullSnapshot(ctx context.Context, statePath, memPath string) error {
+	body, err := json.Marshal(map[string]string{
+		"snapshot_type": "Full",
+		"snapshot_path": statePath,
+		"mem_file_path": memPath,
+	})
+	if err != nil {
+		return err
+	}
+	client := &http.Client{Transport: &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", filepath.Join(m.jail, jailAPI))
+		},
+	}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, "http://localhost/snapshot/create", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		msg, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("firecracker PUT /snapshot/create: %s: %s", resp.Status, bytes.TrimSpace(msg))
+	}
+	return nil
 }
 
 func (m *vm) kill() { m.w.killFirecracker(m.box) }

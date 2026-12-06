@@ -1,0 +1,416 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mouizahmed/hutch/internal/agents"
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/auth"
+	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/keys"
+)
+
+func newTestServer(t *testing.T) *Server {
+	t.Helper()
+	s, err := New(Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		s.keyProxy.Shutdown()
+		s.store.db.Close()
+	})
+	return s
+}
+
+func TestAuthSetAPIKeyProfilesAndEnv(t *testing.T) {
+	s := newTestServer(t)
+	ctx := context.Background()
+
+	// Set default claude API key.
+	raw, _ := json.Marshal(api.AuthSetParams{
+		Name:   "claude",
+		APIKey: "sk-ant-api03-real-default-secret-12345",
+	})
+	if _, err := s.authSet(ctx, raw, nil); err != nil {
+		t.Fatalf("authSet claude: %v", err)
+	}
+	// Set named profile claude:work with its own key.
+	rawWork, _ := json.Marshal(api.AuthSetParams{
+		Name:   "claude:work",
+		APIKey: "sk-ant-api03-real-work-secret-67890",
+	})
+	if _, err := s.authSet(ctx, rawWork, nil); err != nil {
+		t.Fatalf("authSet claude:work: %v", err)
+	}
+	// Set gh API key (should also synthesize placeholdered hosts.yml).
+	rawGH, _ := json.Marshal(api.AuthSetParams{
+		Name:   "gh",
+		APIKey: "ghp_realgithubtoken1234567890",
+	})
+	if _, err := s.authSet(ctx, rawGH, nil); err != nil {
+		t.Fatalf("authSet gh: %v", err)
+	}
+
+	// Wildcard box gets claude + gh placeholders, NOT claude:work, and NEVER real values.
+	envWild, err := s.authEnvForBox([]string{"*"})
+	if err != nil {
+		t.Fatalf("authEnvForBox(*): %v", err)
+	}
+	joinedWild := strings.Join(envWild, "\n")
+	if !strings.Contains(joinedWild, "ANTHROPIC_API_KEY=sk-ant-api03-hutch") {
+		t.Fatalf("missing claude placeholder in wildcard env: %s", joinedWild)
+	}
+	if !strings.Contains(joinedWild, "GH_TOKEN=ghp_hutch") {
+		t.Fatalf("missing gh placeholder in wildcard env: %s", joinedWild)
+	}
+	if strings.Contains(joinedWild, "real-default") || strings.Contains(joinedWild, "real-work") || strings.Contains(joinedWild, "realgithubtoken") {
+		t.Fatalf("REAL SECRET LEAKED into /etc/hutch/env: %s", joinedWild)
+	}
+	if strings.Count(joinedWild, "ANTHROPIC_API_KEY=") != 1 {
+		t.Fatalf("wildcard env must not include named profile claude:work: %s", joinedWild)
+	}
+
+	// Explicit claude:work grant gets ONLY claude:work placeholder (different from default).
+	envWork, err := s.authEnvForBox([]string{"claude:work"})
+	if err != nil {
+		t.Fatalf("authEnvForBox(claude:work): %v", err)
+	}
+	if len(envWork) != 1 || !strings.HasPrefix(envWork[0], "ANTHROPIC_API_KEY=sk-ant-api03-hutch") {
+		t.Fatalf("unexpected work env: %v", envWork)
+	}
+	if strings.Contains(joinedWild, envWork[0]) {
+		t.Fatalf("work profile must have distinct placeholder from default")
+	}
+
+	// Rotating default claude key preserves existing placeholder so running boxes keep working.
+	defaultPH := ""
+	for _, line := range envWild {
+		if strings.HasPrefix(line, "ANTHROPIC_API_KEY=") {
+			defaultPH = line
+		}
+	}
+	rawRot, _ := json.Marshal(api.AuthSetParams{
+		Name:   "claude",
+		APIKey: "sk-ant-api03-real-rotated-secret-99999",
+	})
+	if _, err := s.authSet(ctx, rawRot, nil); err != nil {
+		t.Fatalf("rotate claude: %v", err)
+	}
+	envAfter, _ := s.authEnvForBox([]string{"claude"})
+	if len(envAfter) != 1 || envAfter[0] != defaultPH {
+		t.Fatalf("placeholder changed on rotation: got %v want %q", envAfter, defaultPH)
+	}
+
+	// gh boxFiles must hold placeholder, never the real token.
+	ghFiles, err := s.boxFiles([]string{"gh"})
+	if err != nil || len(ghFiles) == 0 {
+		t.Fatalf("boxFiles(gh): %v %v", ghFiles, err)
+	}
+	if strings.Contains(string(ghFiles[0].Data), "realgithubtoken") || !strings.Contains(string(ghFiles[0].Data), "ghp_hutch") {
+		t.Fatalf("gh hosts.yml leaked or missing placeholder: %s", ghFiles[0].Data)
+	}
+
+	// Removing claude:work removes it from keysTable and authEnvForBox immediately.
+	rmRaw, _ := json.Marshal(api.AuthRmParams{Name: "claude:work"})
+	if _, err := s.authRm(ctx, rmRaw, nil); err != nil {
+		t.Fatalf("authRm: %v", err)
+	}
+	if envRemoved, _ := s.authEnvForBox([]string{"claude:work"}); len(envRemoved) != 0 {
+		t.Fatalf("expected empty env after rm, got %v", envRemoved)
+	}
+
+	// Reject short or control-character keys that could corrupt binary streams.
+	for _, bad := range []string{"\x1b\x1b", "short", "sk-ant-\x1b12345678", "sk-ant-has space"} {
+		b, _ := json.Marshal(api.AuthSetParams{Name: "claude", APIKey: bad})
+		if _, err := s.authSet(ctx, b, nil); err == nil {
+			t.Errorf("expected authSet to reject %q", bad)
+		}
+	}
+}
+
+func TestAuthProviderProtocolValidationAndThreadEnv(t *testing.T) {
+	s := newTestServer(t)
+	ctx := context.Background()
+
+	// Reject plain http:// provider URL.
+	badRaw, _ := json.Marshal(api.AuthSetParams{
+		Name:     "insecure",
+		Kind:     "provider",
+		Protocol: "openai",
+		BaseURL:  "http://openrouter.ai/api/v1",
+		APIKey:   "sk-or-v1-secret-1234567890",
+	})
+	if _, err := s.authSet(ctx, badRaw, nil); err == nil {
+		t.Fatal("expected error for plain http:// provider")
+	}
+
+	// Add openai and anthropic providers.
+	for _, p := range []api.AuthSetParams{
+		{Name: "openrouter", Kind: "provider", Protocol: "openai", BaseURL: "https://openrouter.ai/api/v1", APIKey: "sk-or-v1-realsecret1234567890"},
+		{Name: "vercel", Kind: "provider", Protocol: "anthropic", BaseURL: "https://ai-gateway.vercel.sh/v1", APIKey: "vck_realsecret1234567890"},
+	} {
+		b, _ := json.Marshal(p)
+		if _, err := s.authSet(ctx, b, nil); err != nil {
+			t.Fatalf("authSet %s: %v", p.Name, err)
+		}
+	}
+
+	if err := s.store.ensureWorker("w1", "w1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.putBox(api.Box{ID: "b1", Worker: "w1", State: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.setBoxCredentials("b1", []string{"claude"}); err != nil {
+		t.Fatal(err)
+	}
+	set := agents.Builtin()
+
+	// Incompatible protocol must be refused.
+	if _, err := s.threadProviderEnv(ctx, "b1", "claude", "openrouter", set); err == nil || !strings.Contains(err.Error(), "incompatible") {
+		t.Fatalf("expected protocol mismatch for claude+openrouter, got %v", err)
+	}
+	if _, err := s.threadProviderEnv(ctx, "b1", "codex", "vercel", set); err == nil || !strings.Contains(err.Error(), "incompatible") {
+		t.Fatalf("expected protocol mismatch for codex+vercel, got %v", err)
+	}
+
+	// Compatible combinations succeed with placeholder only and auto-grant provider to box.
+	env, err := s.threadProviderEnv(ctx, "b1", "claude", "vercel", set)
+	if err != nil {
+		t.Fatalf("claude+vercel: %v", err)
+	}
+	joined := strings.Join(env, "\n")
+	if !strings.Contains(joined, "ANTHROPIC_BASE_URL=https://ai-gateway.vercel.sh/v1") ||
+		!strings.Contains(joined, "ANTHROPIC_API_KEY=vck_hutch") ||
+		strings.Contains(joined, "realsecret") {
+		t.Fatalf("unexpected provider env: %s", joined)
+	}
+	creds, _ := s.store.boxCredentials("b1")
+	if !keys.Granted(creds, "provider/vercel") {
+		t.Fatalf("box was not granted provider/vercel: %v", creds)
+	}
+
+	// OpenCode speaks both anthropic and openai.
+	if _, err := s.threadProviderEnv(ctx, "b1", "opencode", "openrouter", set); err != nil {
+		t.Fatalf("opencode+openrouter: %v", err)
+	}
+	if _, err := s.threadProviderEnv(ctx, "b1", "opencode", "vercel", set); err != nil {
+		t.Fatalf("opencode+vercel: %v", err)
+	}
+}
+
+func TestRemoteGatewaySecretsSealedAndPlaceholdered(t *testing.T) {
+	s := newTestServer(t)
+	ctx := context.Background()
+
+	layer := api.UserLayer{
+		Files: map[string][]guestproto.File{
+			"claude": {{
+				Path: "~/.claude/settings.json",
+				Data: []byte(`{"env":{"ANTHROPIC_BASE_URL":"https://gw.example.com/v1"}}`),
+			}},
+		},
+	}
+	gwSecret := []guestproto.File{{
+		Path:  "~/.claude/settings.json",
+		Merge: true,
+		Data:  []byte(`{"env":{"ANTHROPIC_AUTH_TOKEN":"gw_realtokenabcdef123456","ANTHROPIC_CUSTOM_HEADERS":"X-Org-Key: org_secretvalue1234567890"}}`),
+	}}
+	raw, _ := json.Marshal(api.UserPutConfigParams{
+		Layer:          layer,
+		GatewaySecrets: map[string][]guestproto.File{"claude": gwSecret},
+	})
+	if _, err := s.userPutConfig(ctx, raw, nil); err != nil {
+		t.Fatalf("userPutConfig: %v", err)
+	}
+
+	// Box files must contain placeholders, NEVER real gateway tokens.
+	files, err := s.boxFiles([]string{"claude"})
+	if err != nil || len(files) != 1 {
+		t.Fatalf("boxFiles: %v, %v", files, err)
+	}
+	body := string(files[0].Data)
+	if strings.Contains(body, "realtokenabcdef") || strings.Contains(body, "secretvalue1234") {
+		t.Fatalf("REAL GATEWAY SECRET LEAKED into box file: %s", body)
+	}
+	if !strings.Contains(body, "gw_hutch") || !strings.Contains(body, "org_hutch") {
+		t.Fatalf("missing gateway placeholders in box file: %s", body)
+	}
+
+	// keysTable must include claude/gateway scoped strictly to gw.example.com with X-Org-Key header.
+	tbl, err := s.keysTable()
+	if err != nil {
+		t.Fatalf("keysTable: %v", err)
+	}
+	var gwLogin *keys.Login
+	for i := range tbl.Logins {
+		if tbl.Logins[i].Name == "claude/gateway" {
+			gwLogin = &tbl.Logins[i]
+		}
+	}
+	if gwLogin == nil {
+		t.Fatalf("claude/gateway missing from keysTable: %+v", tbl.Logins)
+	}
+	if !gwLogin.ForTarget("gw.example.com", "443") || gwLogin.ForTarget("api.anthropic.com", "443") {
+		t.Fatalf("unexpected gateway host scope: %v", gwLogin.Hosts)
+	}
+	if !strings.Contains(strings.Join(gwLogin.Headers, ","), "X-Org-Key") {
+		t.Fatalf("missing custom header X-Org-Key in gateway login: %v", gwLogin.Headers)
+	}
+
+	// Doctor checks report sealed gateway keys cleanly.
+	checks := s.doctorUser("claude")
+	foundGW := false
+	for _, c := range checks {
+		if c.Name == "gateway keys" && c.Status == "ok" {
+			foundGW = true
+		}
+	}
+	if !foundGW {
+		t.Fatalf("doctorUser did not report gateway keys ok: %+v", checks)
+	}
+}
+
+func TestHostOAuthDeviceAndPKCEFlowEndToEnd(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/device":
+			json.NewEncoder(w).Encode(map[string]any{
+				"device_code":      "dev-1",
+				"user_code":        "WXYZ-9876",
+				"verification_uri": "https://github.com/login/device",
+				"expires_in":       60,
+				"interval":         1,
+			})
+		case "/token":
+			r.ParseForm()
+			if r.FormValue("grant_type") == "authorization_code" {
+				json.NewEncoder(w).Encode(map[string]any{
+					"access_token":  "pkce_real_access_1234567890",
+					"refresh_token": "pkce_real_refresh_1234567890",
+					"expires_in":    7200,
+				})
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{
+				"access_token": "gho_realdevicetoken1234567890",
+				"token_type":   "bearer",
+			})
+		}
+	}))
+	defer srv.Close()
+
+	s := newTestServer(t)
+	s.authHTTPClient = srv.Client()
+	ctx := context.Background()
+
+	// 1. Device flow for gh (zero scratch VM).
+	startRaw, _ := json.Marshal(api.AuthOAuthStartParams{
+		Adapter:   "gh",
+		Flow:      "device",
+		ClientID:  "cid",
+		DeviceURL: srv.URL + "/device",
+		TokenURL:  srv.URL + "/token",
+	})
+	resAny, err := s.authOAuthStart(ctx, startRaw, nil)
+	if err != nil {
+		t.Fatalf("authOAuthStart device: %v", err)
+	}
+	startRes := resAny.(api.AuthOAuthStartResult)
+	if startRes.UserCode != "WXYZ-9876" {
+		t.Fatalf("unexpected user code: %+v", startRes)
+	}
+	compRaw, _ := json.Marshal(api.AuthOAuthCompleteParams{SessionID: startRes.SessionID})
+	if _, err := s.authOAuthComplete(ctx, compRaw, nil); err != nil {
+		t.Fatalf("authOAuthComplete device: %v", err)
+	}
+	ghFiles, err := s.boxFiles([]string{"gh"})
+	if err != nil || len(ghFiles) == 0 || strings.Contains(string(ghFiles[0].Data), "realdevicetoken") || !strings.Contains(string(ghFiles[0].Data), "gho_hutch") {
+		t.Fatalf("gh host oauth files unsafe: %+v %v", ghFiles, err)
+	}
+
+	// 2. PKCE flow for claude:work with state validation.
+	pkceStartRaw, _ := json.Marshal(api.AuthOAuthStartParams{
+		Adapter:     "claude",
+		Profile:     "work",
+		Flow:        "pkce",
+		ClientID:    "cid",
+		AuthURL:     srv.URL + "/authorize",
+		TokenURL:    srv.URL + "/token",
+		RedirectURI: "http://127.0.0.1:9999/cb",
+	})
+	pkceAny, err := s.authOAuthStart(ctx, pkceStartRaw, nil)
+	if err != nil {
+		t.Fatalf("authOAuthStart pkce: %v", err)
+	}
+	pkceRes := pkceAny.(api.AuthOAuthStartResult)
+	s.mu.Lock()
+	state := s.oauthSessions[pkceRes.SessionID].pkceSess.State
+	s.mu.Unlock()
+	pkceCompRaw, _ := json.Marshal(api.AuthOAuthCompleteParams{
+		SessionID:   pkceRes.SessionID,
+		CallbackURL: "http://127.0.0.1:9999/cb?code=abc123&state=" + state,
+	})
+	entryAny, err := s.authOAuthComplete(ctx, pkceCompRaw, nil)
+	if err != nil {
+		t.Fatalf("authOAuthComplete pkce: %v", err)
+	}
+	entry := entryAny.(api.AuthEntry)
+	if entry.Name != "claude:work" || entry.Health != auth.HealthValid || entry.ExpiresAt.Before(time.Now().Add(time.Hour)) {
+		t.Fatalf("unexpected pkce auth entry: %+v", entry)
+	}
+
+	// Verify authStatus never leaks any real secret values.
+	stAny, err := s.authStatus(ctx, nil, nil)
+	if err != nil {
+		t.Fatalf("authStatus: %v", err)
+	}
+	stJSON, _ := json.Marshal(stAny)
+	for _, secret := range []string{"realdevicetoken", "pkce_real_access", "pkce_real_refresh"} {
+		if strings.Contains(string(stJSON), secret) {
+			t.Fatalf("authStatus leaked secret %q: %s", secret, stJSON)
+		}
+	}
+}
+
+func TestAgentsToInstallFiltersUnconfigured(t *testing.T) {
+	s := newTestServer(t)
+	ctx := context.Background()
+	set := agents.Builtin()
+
+	// Fresh server with only default_agent=claude should install ONLY claude and skip codex/opencode.
+	install, skipped, err := s.agentsToInstall(set, api.UserLayer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(install) != 1 || install[0].Name != "claude" {
+		t.Fatalf("expected only claude installed, got %+v", install)
+	}
+	if len(skipped) != 2 {
+		t.Fatalf("expected codex and opencode skipped, got %+v", skipped)
+	}
+
+	// Adding a sealed API key for codex automatically includes codex (still skips opencode).
+	raw, _ := json.Marshal(api.AuthSetParams{Name: "codex", APIKey: "sk-proj-realsecret12345678"})
+	if _, err := s.authSet(ctx, raw, nil); err != nil {
+		t.Fatal(err)
+	}
+	install, skipped, err = s.agentsToInstall(set, api.UserLayer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(install) != 2 || install[0].Name != "claude" || install[1].Name != "codex" {
+		t.Fatalf("expected claude+codex installed, got %+v", install)
+	}
+	if len(skipped) != 1 || skipped[0].Name != "opencode" {
+		t.Fatalf("expected only opencode skipped, got %+v", skipped)
+	}
+}

@@ -3,14 +3,132 @@
 package worker
 
 import (
-	"bytes"
+	"encoding/binary"
 	"errors"
 	"os"
 
 	"golang.org/x/sys/unix"
 )
 
-const pageSize = 4096
+const (
+	pageSize               = 4096
+	compactExtentThreshold = 4096
+)
+
+func isZeroPage(b []byte) bool {
+	i := 0
+	for ; i+64 <= len(b); i += 64 {
+		if binary.NativeEndian.Uint64(b[i:])|
+			binary.NativeEndian.Uint64(b[i+8:])|
+			binary.NativeEndian.Uint64(b[i+16:])|
+			binary.NativeEndian.Uint64(b[i+24:])|
+			binary.NativeEndian.Uint64(b[i+32:])|
+			binary.NativeEndian.Uint64(b[i+40:])|
+			binary.NativeEndian.Uint64(b[i+48:])|
+			binary.NativeEndian.Uint64(b[i+56:]) != 0 {
+			return false
+		}
+	}
+	for ; i+8 <= len(b); i += 8 {
+		if binary.NativeEndian.Uint64(b[i:]) != 0 {
+			return false
+		}
+	}
+	for ; i < len(b); i++ {
+		if b[i] != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// compactCopy copies a sparse file from src to dst unshared using SEEK_DATA/SEEK_HOLE,
+// skipping zero pages so holes stay sparse and fragmented extents are compacted.
+func compactCopy(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	fi, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			out.Close()
+			os.Remove(dst)
+		}
+	}()
+	if err := out.Truncate(fi.Size()); err != nil {
+		return err
+	}
+	inFd := int(in.Fd())
+	buf := make([]byte, 1<<20)
+	var off int64
+	for {
+		start, err := unix.Seek(inFd, off, unix.SEEK_DATA)
+		if errors.Is(err, unix.ENXIO) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		end, err := unix.Seek(inFd, start, unix.SEEK_HOLE)
+		if err != nil {
+			return err
+		}
+		for pos := start; pos < end; {
+			n, err := in.ReadAt(buf[:min(int64(len(buf)), end-pos)], pos)
+			if err != nil {
+				return err
+			}
+			runStart := -1
+			for i := 0; i < n; i += pageSize {
+				pageEnd := min(i+pageSize, n)
+				if isZeroPage(buf[i:pageEnd]) {
+					if runStart >= 0 {
+						if _, err := out.WriteAt(buf[runStart:i], pos+int64(runStart)); err != nil {
+							return err
+						}
+						runStart = -1
+					}
+				} else if runStart < 0 {
+					runStart = i
+				}
+			}
+			if runStart >= 0 {
+				if _, err := out.WriteAt(buf[runStart:n], pos+int64(runStart)); err != nil {
+					return err
+				}
+			}
+			pos += int64(n)
+		}
+		off = end
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	ok = true
+	return nil
+}
+
+// prefetchFile hints to the kernel to read path into the page cache asynchronously.
+func prefetchFile(path string) {
+	go func() {
+		f, err := os.Open(path)
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		_ = unix.Fadvise(int(f.Fd()), 0, 0, unix.FADV_WILLNEED)
+	}()
+}
 
 // applyDiff writes the pages of a diff snapshot's memory file into mem. The diff's
 // data regions are the pages the VM wrote since its last snapshot; zero pages among
@@ -30,7 +148,6 @@ func applyDiff(mem, diff string) error {
 	inPlace := mem == diff
 	dfd, mfd := int(d.Fd()), int(m.Fd())
 
-	zero := make([]byte, pageSize)
 	buf := make([]byte, 1<<20)
 	// Runs of data or zero pages are flushed as one write or one hole punch.
 	var runStart int64
@@ -72,7 +189,7 @@ func applyDiff(mem, diff string) error {
 			}
 			for i := 0; i < n; i += pageSize {
 				page := buf[i:min(i+pageSize, n)]
-				isZero := bytes.Equal(page, zero[:len(page)])
+				isZero := isZeroPage(page)
 				at := pos + int64(i)
 				if at > runStart && isZero != runZero {
 					if err := flush(at); err != nil {

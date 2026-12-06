@@ -442,7 +442,14 @@ func (w *Worker) checkpointSandbox(ctx context.Context, b *Box, gen string, leav
 		return err
 	}
 	w.killSandbox(b)
-	return clone(disk, filepath.Join(gen, "rootfs.ext4"))
+	if err := clone(disk, filepath.Join(gen, "rootfs.ext4")); err != nil {
+		os.RemoveAll(gen)
+		if rbErr := w.rollBackStopped(b); rbErr != nil {
+			return fmt.Errorf("%w; and rollback failed: %v", err, rbErr)
+		}
+		return err
+	}
+	return nil
 }
 
 // snapshotSandbox writes a gVisor box's next generation, like snapshotGen.

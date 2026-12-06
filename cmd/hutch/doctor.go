@@ -18,10 +18,10 @@ import (
 )
 
 func doctorCommand() *cobra.Command {
-	return doctorCommandFor("")
+	return doctorCommandFor("", false)
 }
 
-func doctorCommandFor(target string) *cobra.Command {
+func doctorCommandFor(target string, fresh bool) *cobra.Command {
 	var template bool
 	c := &cobra.Command{
 		Use:     "doctor",
@@ -46,7 +46,12 @@ func doctorCommandFor(target string) *cobra.Command {
 			if target == "" {
 				target = machineTarget()
 			}
-			sess, err := connectTarget(target)
+			var sess *yamux.Session
+			if fresh {
+				sess, err = connectTargetFresh(target)
+			} else {
+				sess, err = connectTarget(target)
+			}
 			local("machine", err, target, "check that ssh to it works and hutchd runs there (machine in your user config, or $HUTCH_MACHINE)")
 			var r api.DoctorResult
 			if err == nil {
@@ -131,7 +136,7 @@ func linkFromWorkers(ctx context.Context, sess *yamux.Session, checks []api.Chec
 			continue
 		}
 		c := api.Check{Area: "machine " + w.Name, Name: "link port from there", Status: "ok"}
-		out, err := remote{cmp.Or(w.SSH, w.Name)}.cmd(linkProbe).CombinedOutput()
+		out, err := remote{cmp.Or(w.SSH, w.Name)}.cmdWith(ctx, linkProbe, "-o", "ConnectTimeout=10").CombinedOutput()
 		lead := strings.TrimSpace(string(out))
 		switch {
 		case err == nil:

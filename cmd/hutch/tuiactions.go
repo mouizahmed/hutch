@@ -271,7 +271,7 @@ func (m *tui) menuKey(msg tea.KeyPressMsg) tea.Cmd {
 	if !mn.search {
 		switch msg.String() {
 		case "j":
-			mn.cursor = min(mn.cursor+1, len(items)-1)
+			mn.cursor = max(min(mn.cursor+1, len(items)-1), 0)
 		case "k":
 			mn.cursor = max(mn.cursor-1, 0)
 		}
@@ -343,7 +343,7 @@ func (m *tui) form2(title, hint string, labels, placeholders, values []string, s
 		t.Prompt = ""
 		t.Placeholder = placeholders[i]
 		t.SetValue(values[i])
-		t.SetWidth(min(60, m.w-20))
+		t.SetWidth(max(min(60, m.w-20), 12))
 		p.fields = append(p.fields, t)
 	}
 	p.fields[0].Focus()
@@ -356,7 +356,7 @@ func (m *tui) writeMessage(title, placeholder string, submit func(string) (tea.C
 	a.ShowLineNumbers = false
 	a.Prompt = ""
 	a.Placeholder = placeholder
-	a.SetWidth(min(70, m.w-12))
+	a.SetWidth(max(min(70, m.w-12), 16))
 	a.SetHeight(min(8, max(m.h-14, 3)))
 	a.Focus()
 	m.prompt = &prompt{title: title, hint: "ctrl+s saves · enter newline · esc", area: &a,

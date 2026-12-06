@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hashicorp/yamux"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/config"
@@ -51,6 +52,7 @@ type monitor struct {
 	settings atomic.Pointer[api.WorkerSettingsParams] // from the server
 	defaults worker.Idle                              // for boxes created without a policy
 	kicks    chan struct{}
+	mu       sync.Mutex
 	seen     map[string]*boxActivity
 
 	// dials counts each box's open forwarded connections; dialed is when its last
@@ -126,6 +128,17 @@ func (m *monitor) run(ctx context.Context, server *atomic.Pointer[yamux.Session]
 	}
 }
 
+func (m *monitor) activity(id string, now time.Time) *boxActivity {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a := m.seen[id]
+	if a == nil {
+		a = &boxActivity{lastActive: now, since: now}
+		m.seen[id] = a
+	}
+	return a
+}
+
 func (m *monitor) check(ctx context.Context, server *atomic.Pointer[yamux.Session]) {
 	boxes, err := m.w.List()
 	if err != nil {
@@ -133,7 +146,10 @@ func (m *monitor) check(ctx context.Context, server *atomic.Pointer[yamux.Sessio
 		return
 	}
 	var report api.Report
+	var reportMu sync.Mutex
 	running := map[string]bool{}
+	var g errgroup.Group
+	g.SetLimit(8)
 	for _, b := range boxes {
 		if b.State == worker.Running && !m.w.Alive(b) {
 			// Its VM died: most likely the kernel killed it when memory ran out.
@@ -141,8 +157,10 @@ func (m *monitor) check(ctx context.Context, server *atomic.Pointer[yamux.Sessio
 				log.Printf("roll back %s: %v", b.ID, err)
 			} else {
 				log.Printf("%s's VM died; rolled back to snapshot %d (%s)", b.ID, rb.Generation, rb.State)
+				reportMu.Lock()
 				report.Boxes = append(report.Boxes, api.BoxReport{Box: toAPI(m.w, rb)})
 				report.Crashed = append(report.Crashed, api.Crash{Box: b.ID, State: string(rb.State), Since: b.Checkpointed})
+				reportMu.Unlock()
 			}
 			continue
 		}
@@ -150,30 +168,43 @@ func (m *monitor) check(ctx context.Context, server *atomic.Pointer[yamux.Sessio
 			continue
 		}
 		running[b.ID] = true
-		r, idle := m.checkBox(ctx, b)
-		if idle {
-			log.Printf("idle: %s inactive for %s, sleeping", b.ID, m.policy(b).Timeout)
-			slept, err := m.w.Sleep(ctx, b.ID)
-			if err != nil {
-				// Try again after another idle timeout, not at every check.
-				log.Printf("idle: sleep %s: %v", b.ID, err)
-				m.seen[b.ID].lastActive = time.Now()
-			} else {
-				r.Box = toAPI(m.w, slept)
-				r.Threads = nil
-				delete(m.seen, b.ID)
-				m.uploads.kick()
+		b := b
+		g.Go(func() error {
+			r, idle := m.checkBox(ctx, b)
+			if idle {
+				log.Printf("idle: %s inactive for %s, sleeping", b.ID, m.policy(b).Timeout)
+				slept, err := m.w.Sleep(ctx, b.ID)
+				if err != nil {
+					// Try again after another idle timeout, not at every check.
+					log.Printf("idle: sleep %s: %v", b.ID, err)
+					m.mu.Lock()
+					if a := m.seen[b.ID]; a != nil {
+						a.lastActive = time.Now()
+					}
+					m.mu.Unlock()
+				} else {
+					r.Box = toAPI(m.w, slept)
+					r.Threads = nil
+					m.mu.Lock()
+					delete(m.seen, b.ID)
+					m.mu.Unlock()
+					m.uploads.kick()
+				}
+			} else if m.dueCheckpoint(b) {
+				if cp, err := m.w.Checkpoint(ctx, b.ID); err != nil {
+					log.Printf("checkpoint %s: %v", b.ID, err)
+				} else {
+					r.Box = toAPI(m.w, cp)
+					m.uploads.kick()
+				}
 			}
-		} else if m.dueCheckpoint(b) {
-			if cp, err := m.w.Checkpoint(ctx, b.ID); err != nil {
-				log.Printf("checkpoint %s: %v", b.ID, err)
-			} else {
-				r.Box = toAPI(m.w, cp)
-				m.uploads.kick()
-			}
-		}
-		report.Boxes = append(report.Boxes, r)
+			reportMu.Lock()
+			report.Boxes = append(report.Boxes, r)
+			reportMu.Unlock()
+			return nil
+		})
 	}
+	_ = g.Wait()
 	for id := range m.seen {
 		if !running[id] {
 			delete(m.seen, id)
@@ -251,34 +282,44 @@ func (m *monitor) checkThreads(ctx context.Context, server *atomic.Pointer[yamux
 		return
 	}
 	now := time.Now()
+	var g errgroup.Group
+	g.SetLimit(8)
 	for _, b := range boxes {
 		if !m.w.Alive(b) {
 			continue
 		}
-		a := m.seen[b.ID]
-		if a == nil {
-			a = &boxActivity{lastActive: now, since: now}
-			m.seen[b.ID] = a
-		}
-		sctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		st, err := m.w.GuestThreads(sctx, b.ID)
-		cancel()
-		if err != nil {
-			continue
-		}
-		states := m.threadStates(a, st, now)
-		if sameThreads(a.reported, states) {
-			continue
-		}
-		a.reported = states
-		if sess := server.Load(); sess != nil {
-			rctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			if err := rpc.Call(rctx, sess, api.WorkerThreads, api.WorkerThreadsParams{Box: b.ID, Threads: states}, nil); err != nil {
-				log.Printf("threads: report %s: %v", b.ID, err)
-			}
+		b := b
+		g.Go(func() error {
+			a := m.activity(b.ID, now)
+			sctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			st, err := m.w.GuestThreads(sctx, b.ID)
 			cancel()
-		}
+			if err != nil {
+				return nil
+			}
+			m.mu.Lock()
+			states := m.threadStates(a, st, now)
+			same := sameThreads(a.reported, states)
+			m.mu.Unlock()
+			if same {
+				return nil
+			}
+			if sess := server.Load(); sess != nil {
+				rctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+				err := rpc.Call(rctx, sess, api.WorkerThreads, api.WorkerThreadsParams{Box: b.ID, Threads: states}, nil)
+				cancel()
+				if err != nil {
+					log.Printf("threads: report %s: %v", b.ID, err)
+					return nil
+				}
+				m.mu.Lock()
+				a.reported = states
+				m.mu.Unlock()
+			}
+			return nil
+		})
 	}
+	_ = g.Wait()
 }
 
 // sameThreads reports whether two readings show the same states; output times
@@ -297,7 +338,9 @@ func (m *monitor) dueCheckpoint(b *worker.Box) bool {
 	if first := m.settings.Load().FirstCheckpoint; b.Generation == 0 && first > 0 {
 		every = first
 	}
+	m.mu.Lock()
 	a := m.seen[b.ID]
+	m.mu.Unlock()
 	return b.Store != nil && every > 0 && a != nil && time.Since(b.Checkpointed) >= every && a.lastActive.After(b.Checkpointed)
 }
 
@@ -315,11 +358,7 @@ func (m *monitor) policy(b *worker.Box) worker.Idle {
 func (m *monitor) checkBox(ctx context.Context, b *worker.Box) (api.BoxReport, bool) {
 	now := time.Now()
 	policy := m.policy(b)
-	a := m.seen[b.ID]
-	if a == nil {
-		a = &boxActivity{lastActive: now, since: now}
-		m.seen[b.ID] = a
-	}
+	a := m.activity(b.ID, now)
 	r := api.BoxReport{Box: toAPI(m.w, b)}
 	a.memMiB, r.PeakMiB = m.measure(b, a)
 	r.MemMiB = a.memMiB
@@ -334,7 +373,7 @@ func (m *monitor) checkBox(ctx context.Context, b *worker.Box) (api.BoxReport, b
 		a.cpu, a.sampled = cpu, now
 	}
 
-	sctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	sctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	st, err := m.w.GuestStatus(sctx, b.ID)
 	cancel()
 	if err != nil {

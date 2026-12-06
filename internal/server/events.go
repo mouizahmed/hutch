@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"slices"
 	"sync"
+	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/wire"
@@ -20,11 +22,12 @@ type hub struct {
 	boxes   map[string]api.Box // with their threads
 	workers map[string]api.Worker
 	subs    map[chan api.Event]bool
+	dirty   bool
 }
 
 func newHub() *hub {
 	return &hub{kick: make(chan struct{}, 1), boxes: map[string]api.Box{}, workers: map[string]api.Worker{},
-		subs: map[chan api.Event]bool{}}
+		subs: map[chan api.Event]bool{}, dirty: true}
 }
 
 // changed asks for a new list; changes made while one is taken are folded into
@@ -36,45 +39,73 @@ func (s *Server) changed() {
 	}
 }
 
+func (s *Server) refreshEvents() error {
+	ctx := context.Background()
+	boxes, err := s.boxList(ctx, nil, nil)
+	if err != nil {
+		return err
+	}
+	workers, err := s.workerList(ctx, nil, nil)
+	if err != nil {
+		return err
+	}
+	s.events.update(boxes.([]api.Box), workers.([]api.Worker))
+	return nil
+}
+
 func (s *Server) publish() {
 	for range s.events.kick {
-		ctx := context.Background()
-		boxes, err := s.boxList(ctx, nil, nil)
-		if err != nil {
+		if !s.events.hasSubscribersOrMarkDirty() {
 			continue
 		}
-		workers, err := s.workerList(ctx, nil, nil)
-		if err != nil {
-			continue
-		}
-		s.events.update(boxes.([]api.Box), workers.([]api.Worker))
+		_ = s.refreshEvents()
 	}
+}
+
+func (h *hub) hasSubscribersOrMarkDirty() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.subs) == 0 {
+		h.dirty = true
+		return false
+	}
+	return true
+}
+
+func (h *hub) isDirty() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.dirty
 }
 
 func (h *hub) update(boxes []api.Box, workers []api.Worker) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	var out []api.Event
-	next := map[string]api.Box{}
+	next := make(map[string]api.Box, len(boxes))
 	for _, b := range boxes {
 		next[b.ID] = b
 		old, had := h.boxes[b.ID]
-		if !had || !same(withoutThreads(old), withoutThreads(b)) {
+		if !had || !boxEqual(old, b) {
 			bb := withoutThreads(b)
 			out = append(out, api.Event{Type: api.EventBox, Box: &bb})
 		}
-		was := map[int]api.Thread{}
-		for _, t := range old.Threads {
-			was[t.N] = t
-		}
-		for _, t := range b.Threads {
-			if prev, ok := was[t.N]; !ok || !same(prev, t) {
-				out = append(out, api.Event{Type: api.EventThread, Thread: &t})
+		if len(old.Threads) > 0 || len(b.Threads) > 0 {
+			if !had || !slices.EqualFunc(old.Threads, b.Threads, threadEqual) {
+				was := make(map[int]api.Thread, len(old.Threads))
+				for _, t := range old.Threads {
+					was[t.N] = t
+				}
+				for _, t := range b.Threads {
+					if prev, ok := was[t.N]; !ok || !threadEqual(prev, t) {
+						out = append(out, api.Event{Type: api.EventThread, Thread: &t})
+					}
+					delete(was, t.N)
+				}
+				for n := range was {
+					out = append(out, api.Event{Type: api.EventThreadRemoved, ID: b.ID, N: n})
+				}
 			}
-			delete(was, t.N)
-		}
-		for n := range was {
-			out = append(out, api.Event{Type: api.EventThreadRemoved, ID: b.ID, N: n})
 		}
 	}
 	for id := range h.boxes {
@@ -82,10 +113,10 @@ func (h *hub) update(boxes []api.Box, workers []api.Worker) {
 			out = append(out, api.Event{Type: api.EventBoxRemoved, ID: id})
 		}
 	}
-	nextWorkers := map[string]api.Worker{}
+	nextWorkers := make(map[string]api.Worker, len(workers))
 	for _, w := range workers {
 		nextWorkers[w.ID] = w
-		if old, had := h.workers[w.ID]; !had || !same(old, w) {
+		if old, had := h.workers[w.ID]; !had || !workerEqual(old, w) {
 			out = append(out, api.Event{Type: api.EventWorker, Worker: &w})
 		}
 	}
@@ -94,7 +125,7 @@ func (h *hub) update(boxes []api.Box, workers []api.Worker) {
 			out = append(out, api.Event{Type: api.EventWorkerRemoved, ID: id})
 		}
 	}
-	h.boxes, h.workers = next, nextWorkers
+	h.boxes, h.workers, h.dirty = next, nextWorkers, false
 	for ch := range h.subs {
 		for _, e := range out {
 			select {
@@ -157,13 +188,20 @@ func (h *hub) unsubscribe(ch chan api.Event) {
 }
 
 func (s *Server) eventStream(ctx context.Context, _ json.RawMessage, conn net.Conn) error {
+	if s.events.isDirty() {
+		_ = s.refreshEvents()
+	}
 	ch, start := s.events.subscribe()
 	defer s.events.unsubscribe(ch)
+	if s.events.isDirty() {
+		s.changed()
+	}
 	for _, e := range start {
 		if err := wire.Write(conn, e); err != nil {
 			return nil
 		}
 	}
+	defer func() { _ = conn.SetReadDeadline(time.Now()) }()
 	gone := make(chan struct{})
 	go func() {
 		var b [1]byte
@@ -192,8 +230,64 @@ func withoutThreads(b api.Box) api.Box {
 	return b
 }
 
-func same(a, b any) bool {
-	x, _ := json.Marshal(a)
-	y, _ := json.Marshal(b)
-	return string(x) == string(y)
+func boxEqual(a, b api.Box) bool {
+	return a.ID == b.ID &&
+		a.Worker == b.Worker &&
+		a.Machine == b.Machine &&
+		a.State == b.State &&
+		a.Image == b.Image &&
+		a.VCPUs == b.VCPUs &&
+		a.MemMiB == b.MemMiB &&
+		a.Generation == b.Generation &&
+		a.Uploaded == b.Uploaded &&
+		a.Class == b.Class &&
+		a.ReachIP == b.ReachIP &&
+		a.Created.Equal(b.Created) &&
+		a.Project == b.Project &&
+		a.Kind == b.Kind &&
+		a.Branch == b.Branch &&
+		a.Base == b.Base &&
+		a.Changes == b.Changes &&
+		a.Unpushed == b.Unpushed &&
+		a.Added == b.Added &&
+		a.Removed == b.Removed &&
+		a.Path == b.Path &&
+		a.UID == b.UID &&
+		a.Owner == b.Owner
+}
+
+func threadEqual(a, b api.Thread) bool {
+	return a.Box == b.Box &&
+		a.N == b.N &&
+		a.Agent == b.Agent &&
+		a.Autonomy == b.Autonomy &&
+		a.Title == b.Title &&
+		a.Created.Equal(b.Created) &&
+		a.State == b.State &&
+		a.Unread == b.Unread
+}
+
+func workerEqual(a, b api.Worker) bool {
+	return a.ID == b.ID &&
+		a.Name == b.Name &&
+		a.Class == b.Class &&
+		a.Version == b.Version &&
+		a.Online == b.Online &&
+		a.LastSeen.Equal(b.LastSeen) &&
+		a.CPUs == b.CPUs &&
+		a.MemMiB == b.MemMiB &&
+		a.Arch == b.Arch &&
+		slices.Equal(a.Classes, b.Classes) &&
+		a.Disk == b.Disk &&
+		slices.EqualFunc(a.Boxes, b.Boxes, func(x, y api.Box) bool {
+			return boxEqual(x, y) && slices.EqualFunc(x.Threads, y.Threads, threadEqual)
+		}) &&
+		a.ReservedMiB == b.ReservedMiB &&
+		a.UsedMiB == b.UsedMiB &&
+		a.Gone == b.Gone &&
+		a.Draining == b.Draining &&
+		a.Lead == b.Lead &&
+		a.Link == b.Link &&
+		a.SSH == b.SSH &&
+		a.NoBoxes == b.NoBoxes
 }

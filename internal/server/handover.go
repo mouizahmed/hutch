@@ -26,15 +26,33 @@ import (
 // those under way and refuses new ones; the rest (reads, sessions in boxes,
 // sleep and wake, which workers' reports carry over) go on.
 var changing = []string{api.BoxBoot, api.BoxFork, api.BoxRm, api.BoxMove, api.BoxResize, api.UserPutConfig,
-	api.UserLoginBox, api.UserCapture, api.ProjectInit, api.ProjectConfirm, api.ProjectRm, api.TemplateBuild,
+	api.UserLoginBox, api.UserCapture, api.AuthSet, api.AuthRm, api.AuthOAuthComplete,
+	api.ProjectInit, api.ProjectConfirm, api.ProjectRm, api.TemplateBuild,
 	api.TemplateSnapshot, api.TemplateBox, api.SecretsPut, api.ConfigPut, api.ServerInit, api.ServerGC,
 	api.WorkerRm, api.MachineToken}
 
 // gate counts the changing calls under way; once closed it refuses new ones.
 type gate struct {
-	mu     sync.Mutex
-	n      int
-	closed bool
+	mu          sync.Mutex
+	n           int
+	closed      bool
+	handingOver bool
+}
+
+func (g *gate) beginHandover() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.handingOver {
+		return false
+	}
+	g.handingOver = true
+	return true
+}
+
+func (g *gate) endHandover() {
+	g.mu.Lock()
+	g.handingOver = false
+	g.mu.Unlock()
 }
 
 func (g *gate) enter() bool {
@@ -99,6 +117,15 @@ func (s *Server) pause(timeout time.Duration) error {
 // stop, a consistent copy of the database goes to it with the master key, and
 // this machine becomes its worker. Boxes keep running throughout.
 func (s *Server) machineLead(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
+	if !s.gate.beginHandover() {
+		return nil, errors.New("a handover is already in progress")
+	}
+	done := false
+	defer func() {
+		if !done {
+			s.gate.endHandover()
+		}
+	}()
 	var p api.MachineLeadParams
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
@@ -135,7 +162,6 @@ func (s *Server) machineLead(ctx context.Context, params json.RawMessage, out *r
 	if err := s.pause(cfg.Duration("machines.handover_timeout")); err != nil {
 		return nil, fmt.Errorf("handover called off, nothing changed: %w", err)
 	}
-	done := false
 	defer func() {
 		if !done {
 			s.gate.setClosed(false)

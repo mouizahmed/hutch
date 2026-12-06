@@ -168,39 +168,32 @@ func toStore(s *api.Store) *worker.Store {
 	return &worker.Store{Project: s.Project, Prefix: s.Prefix, Owner: s.Owner}
 }
 
-func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.Proxy, images *image.Builder, dir link.Dir) rpc.Mux {
-	box := func(f func(context.Context, json.RawMessage) (*worker.Box, error)) rpc.Handler {
-		return func(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-			b, err := f(ctx, params)
-			if err != nil {
-				return nil, err
-			}
-			// Report now, so a started box shows its threads' states without
-			// waiting for the next check.
-			if b.State == worker.Running {
-				m.kick()
-			}
-			if b.Pending() {
-				u.kick()
-			}
-			return toAPI(w, b), nil
+func boxHandler[P any](w *worker.Worker, m *monitor, u *uploader, op func(context.Context, P) (*worker.Box, error)) rpc.Handler {
+	return rpc.Typed(func(ctx context.Context, p P, _ *rpc.Out) (any, error) {
+		b, err := op(ctx, p)
+		if err != nil {
+			return nil, err
 		}
-	}
+		// Report now, so a started box shows its threads' states without
+		// waiting for the next check.
+		if b.State == worker.Running {
+			m.kick()
+		}
+		if b.Pending() {
+			u.kick()
+		}
+		return toAPI(w, b), nil
+	})
+}
+
+func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.Proxy, images *image.Builder, dir link.Dir) rpc.Mux {
 	byID := func(op func(context.Context, string) (*worker.Box, error)) rpc.Handler {
-		return box(func(ctx context.Context, params json.RawMessage) (*worker.Box, error) {
-			var p api.IDParams
-			if err := rpc.Decode(params, &p); err != nil {
-				return nil, err
-			}
+		return boxHandler(w, m, u, func(ctx context.Context, p api.IDParams) (*worker.Box, error) {
 			return op(ctx, p.ID)
 		})
 	}
 	return rpc.Mux{
-		api.ImageBuild: func(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
-			var p api.ImageBuildParams
-			if err := rpc.Decode(params, &p); err != nil {
-				return nil, err
-			}
+		api.ImageBuild: rpc.Typed(func(ctx context.Context, p api.ImageBuildParams, out *rpc.Out) (any, error) {
 			info, err := images.Get(p.Name)
 			if err != nil || !p.Reuse || p.NoCache || info.Layer != images.LayerID() {
 				stdout, _ := out.Writers()
@@ -224,19 +217,11 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 				res.Sources = append(res.Sources, s.String())
 			}
 			return res, nil
-		},
-		api.ImageRemoveDiagnostic: func(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-			var p api.IDParams
-			if err := rpc.Decode(params, &p); err != nil {
-				return nil, err
-			}
+		}),
+		api.ImageRemoveDiagnostic: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
 			return nil, images.RemoveDiagnostic(p.ID)
-		},
-		api.WorkerHello: func(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-			var p api.LinkHello
-			if err := rpc.Decode(params, &p); err != nil {
-				return nil, err
-			}
+		}),
+		api.WorkerHello: rpc.Typed(func(ctx context.Context, p api.LinkHello, _ *rpc.Out) (any, error) {
 			if dir != "" {
 				if err := link.CheckTerm(dir, p.Term); err != nil {
 					return nil, err
@@ -252,26 +237,14 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 				info.Boxes = append(info.Boxes, toAPI(w, b))
 			}
 			return info, nil
-		},
-		api.BoxBoot: box(func(ctx context.Context, params json.RawMessage) (*worker.Box, error) {
-			var p api.BootParams
-			if err := rpc.Decode(params, &p); err != nil {
-				return nil, err
-			}
+		}),
+		api.BoxBoot: boxHandler(w, m, u, func(ctx context.Context, p api.BootParams) (*worker.Box, error) {
 			return w.Boot(ctx, p.ID, p.Image, p.VCPUs, p.MemMiB, p.DiskBytes, worker.Idle(p.Idle), p.Allow, toStore(p.Store))
 		}),
-		api.BoxFork: box(func(ctx context.Context, params json.RawMessage) (*worker.Box, error) {
-			var p api.ForkParams
-			if err := rpc.Decode(params, &p); err != nil {
-				return nil, err
-			}
+		api.BoxFork: boxHandler(w, m, u, func(ctx context.Context, p api.ForkParams) (*worker.Box, error) {
 			return w.Fork(ctx, p.Source, p.ID, worker.Idle(p.Idle), p.Allow, toStore(p.Store))
 		}),
-		api.WorkerSettings: func(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-			var p api.WorkerSettingsParams
-			if err := rpc.Decode(params, &p); err != nil {
-				return nil, err
-			}
+		api.WorkerSettings: rpc.Typed(func(ctx context.Context, p api.WorkerSettingsParams, _ *rpc.Out) (any, error) {
 			m.settings.Store(&p)
 			if dir != "" && p.Bucket != nil {
 				if err := dir.SaveBucket(*p.Bucket); err != nil {
@@ -281,29 +254,17 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 			u.configure(&p)
 			m.kick()
 			return nil, nil
-		},
-		api.WorkerKeys: func(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-			var t keys.Table
-			if err := rpc.Decode(params, &t); err != nil {
-				return nil, err
-			}
+		}),
+		api.WorkerKeys: rpc.Typed(func(_ context.Context, t keys.Table, _ *rpc.Out) (any, error) {
 			return nil, kp.Set(t)
-		},
+		}),
 		api.WorkerDoctor: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
 			return append(doctor(w), placeChecks(w, m.settings.Load())...), nil
 		},
-		api.BoxRename: box(func(ctx context.Context, params json.RawMessage) (*worker.Box, error) {
-			var p api.RenameParams
-			if err := rpc.Decode(params, &p); err != nil {
-				return nil, err
-			}
+		api.BoxRename: boxHandler(w, m, u, func(_ context.Context, p api.RenameParams) (*worker.Box, error) {
 			return w.Rename(p.ID, p.NewID, toStore(p.Store))
 		}),
-		api.BoxRestore: box(func(ctx context.Context, params json.RawMessage) (*worker.Box, error) {
-			var p api.RestoreParams
-			if err := rpc.Decode(params, &p); err != nil {
-				return nil, err
-			}
+		api.BoxRestore: boxHandler(w, m, u, func(ctx context.Context, p api.RestoreParams) (*worker.Box, error) {
 			s, k, ok := u.key(p.Store.Project)
 			if !ok {
 				return nil, fmt.Errorf("no key for project %s on this worker", p.Store.Project)
@@ -311,62 +272,37 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 			return w.Restore(ctx, p.ID, toStore(&p.Store), p.Generation, s, k)
 		}),
 		api.BoxArchive: byID(func(_ context.Context, id string) (*worker.Box, error) { return w.Archive(id) }),
-		api.BoxResize: box(func(ctx context.Context, params json.RawMessage) (*worker.Box, error) {
-			var p api.ResizeParams
-			if err := rpc.Decode(params, &p); err != nil {
-				return nil, err
-			}
+		api.BoxResize: boxHandler(w, m, u, func(_ context.Context, p api.ResizeParams) (*worker.Box, error) {
 			return w.Resize(p.ID, p.VCPUs, p.MemMiB, p.DiskBytes)
 		}),
-		api.BoxFiles: func(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-			var p api.FilesParams
-			if err := rpc.Decode(params, &p); err != nil {
-				return nil, err
-			}
+		api.BoxFiles: rpc.Typed(func(ctx context.Context, p api.FilesParams, _ *rpc.Out) (any, error) {
 			return nil, w.WriteFiles(ctx, p.ID, p.Files)
-		},
-		api.BoxGuestVersion: func(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-			var p api.IDParams
-			if err := rpc.Decode(params, &p); err != nil {
-				return nil, err
-			}
+		}),
+		api.BoxThreadOp: rpc.Typed(func(ctx context.Context, p api.ThreadOpParams, _ *rpc.Out) (any, error) {
+			return w.ThreadOp(ctx, p.ID, p.Op)
+		}),
+		api.BoxGuestVersion: rpc.Typed(func(ctx context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
 			return w.GuestVersion(ctx, p.ID)
-		},
-		api.BoxStatus: func(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-			var p api.IDParams
-			if err := rpc.Decode(params, &p); err != nil {
-				return nil, err
-			}
+		}),
+		api.BoxStatus: rpc.Typed(func(ctx context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
 			return w.GuestStatus(ctx, p.ID)
-		},
+		}),
 		api.BoxSleep: byID(w.Sleep),
 		api.BoxWake:  byID(w.Wake),
-		api.BoxRm: func(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-			var p api.IDParams
-			if err := rpc.Decode(params, &p); err != nil {
-				return nil, err
-			}
+		api.BoxRm: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
 			return nil, w.Remove(p.ID)
-		},
-		api.BoxConsole: func(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
-			var p api.ConsoleParams
-			if err := rpc.Decode(params, &p); err != nil {
-				return nil, err
-			}
+		}),
+		api.BoxConsole: rpc.Typed(func(ctx context.Context, p api.ConsoleParams, out *rpc.Out) (any, error) {
 			return rpc.ExitCode(0), followFile(ctx, w.ConsolePath(p.ID), 0, p.Follow, nil, out.Stdout)
-		},
-		api.BoxExec: func(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
-			var p api.ExecParams
-			if err := rpc.Decode(params, &p); err != nil {
-				return nil, err
-			}
+		}),
+		api.BoxExec: rpc.Typed(func(ctx context.Context, p api.ExecParams, out *rpc.Out) (any, error) {
 			stdout, stderr := out.Writers()
 			code, err := w.Exec(ctx, p.ID, guestproto.Exec{Argv: p.Argv, User: p.User, Dir: p.Dir, Env: p.Env}, stdout, stderr)
 			if err != nil {
 				return nil, err
 			}
 			return rpc.ExitCode(code), nil
-		},
+		}),
 	}
 }
 
@@ -403,6 +339,25 @@ func streamHandlers(w *worker.Worker, m *monitor) rpc.Streams {
 			}
 			req := guestproto.Request{Type: guestproto.TypePTY, Version: guestproto.Version,
 				PTY: &guestproto.PTY{Argv: p.Argv, User: p.User, Term: p.Term, Rows: p.Rows, Cols: p.Cols}}
+			if err := wire.Write(g, req); err != nil {
+				g.Close()
+				return err
+			}
+			rpc.Splice(conn, g)
+			return nil
+		},
+		// Native persistent PTY thread attach (replaces tmux view sessions).
+		api.BoxAttach: func(ctx context.Context, params json.RawMessage, conn net.Conn) error {
+			var p api.AttachParams
+			if err := rpc.Decode(params, &p); err != nil {
+				return err
+			}
+			g, err := w.DialGuest(ctx, p.ID)
+			if err != nil {
+				return err
+			}
+			req := guestproto.Request{Type: guestproto.TypeAttach, Version: guestproto.Version,
+				Attach: &guestproto.Attach{N: p.N, Rows: p.Rows, Cols: p.Cols, Visibility: p.Visibility}}
 			if err := wire.Write(g, req); err != nil {
 				g.Close()
 				return err
@@ -571,24 +526,35 @@ func (l leadKeys) Refresh(ctx context.Context, c keys.RefreshCall) (keys.Refresh
 }
 
 // Fence puts every running box to sleep and keeps this machine from acting on
-// its own: another machine has its boxes now, or leads in its place.
-func (a *Agent) Fence(ctx context.Context, why string) {
+// its own: another machine has its boxes now, or leads in its place. If a box
+// cannot be put to sleep cleanly, it is force-stopped so it cannot keep running
+// after takeover.
+func (a *Agent) Fence(ctx context.Context, why string) error {
 	a.fenced.Store(&why)
 	bs, err := a.w.List()
 	if err != nil {
 		log.Printf("fenced: %v", err)
-		return
+		return err
 	}
+	var errs []error
 	for _, b := range bs {
 		if b.State != worker.Running {
 			continue
 		}
 		if _, err := a.w.Sleep(ctx, b.ID); err != nil {
-			log.Printf("fenced: sleep %s: %v", b.ID, err)
+			log.Printf("fenced: sleep %s: %v; force-stopping", b.ID, err)
+			if ferr := a.w.ForceStop(b.ID); ferr != nil {
+				log.Printf("fenced: force-stop %s: %v", b.ID, ferr)
+				errs = append(errs, fmt.Errorf("box %s: sleep: %w; force-stop: %v", b.ID, err, ferr))
+			} else {
+				log.Printf("fenced: %s force-stopped", b.ID)
+				errs = append(errs, fmt.Errorf("box %s: sleep failed (force-stopped): %w", b.ID, err))
+			}
 		} else {
 			log.Printf("fenced: %s asleep", b.ID)
 		}
 	}
+	return errors.Join(errs...)
 }
 
 // takeLead makes this worker the lead: it keeps the database and master key the

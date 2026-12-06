@@ -17,6 +17,22 @@ import (
 // carry under 2 MB of data; larger files go in parts joined in the box.
 const filesBatch = 2 << 20
 
+// batchFiles splits files into batches under maxBytes each, keeping at least one
+// file per batch.
+func batchFiles(files []guestproto.File, maxBytes int) [][]guestproto.File {
+	var batches [][]guestproto.File
+	for len(files) > 0 {
+		n, size := 0, 0
+		for n < len(files) && (n == 0 || size+len(files[n].Data) < maxBytes) {
+			size += len(files[n].Data)
+			n++
+		}
+		batches = append(batches, files[:n])
+		files = files[n:]
+	}
+	return batches
+}
+
 // writeFiles writes files of any size into a box as dev.
 func (s *Server) writeFiles(ctx context.Context, w *workerConn, box string, files []guestproto.File) error {
 	var small []guestproto.File
@@ -25,34 +41,29 @@ func (s *Server) writeFiles(ctx context.Context, w *workerConn, box string, file
 			small = append(small, f)
 			continue
 		}
+		dir := "/tmp/hutch-parts-" + randomHex(8)
 		var parts []string
 		for i := 0; i*filesBatch < len(f.Data); i++ {
-			part := fmt.Sprintf("/tmp/hutch-parts/%d", i)
+			part := fmt.Sprintf("%s/%d", dir, i)
 			data := f.Data[i*filesBatch : min((i+1)*filesBatch, len(f.Data))]
 			if err := rpc.Call(ctx, w.sess, api.BoxFiles, api.FilesParams{ID: box, Files: guestproto.Files{Files: []guestproto.File{{Path: part, Mode: 0o600, Data: data}}}}, nil); err != nil {
 				return err
 			}
 			parts = append(parts, part)
 		}
-		join := `dst=${1/#\~/$HOME}; mode=$2; shift 2; mkdir -p "$(dirname "$dst")" && cat "$@" > "$dst.hutch-tmp" && chmod "$mode" "$dst.hutch-tmp" && mv "$dst.hutch-tmp" "$dst" && rm -f "$@"`
+		join := `dst=${1/#\~/$HOME}; mode=$2; dir=$3; shift 3; mkdir -p "$(dirname "$dst")" && cat "$@" > "$dst.hutch-tmp" && chmod "$mode" "$dst.hutch-tmp" && mv "$dst.hutch-tmp" "$dst" && rm -rf "$dir"`
 		mode := f.Mode
 		if mode == 0 {
 			mode = 0o600
 		}
-		if err := s.run(ctx, w, box, api.ExecParams{Argv: append([]string{"bash", "-c", join, "join", f.Path, fmt.Sprintf("%o", mode)}, parts...)}, io.Discard, io.Discard); err != nil {
+		if err := s.run(ctx, w, box, api.ExecParams{Argv: append([]string{"bash", "-c", join, "join", f.Path, fmt.Sprintf("%o", mode), dir}, parts...)}, io.Discard, io.Discard); err != nil {
 			return fmt.Errorf("write %s: %w", f.Path, err)
 		}
 	}
-	for len(small) > 0 {
-		n, size := 0, 0
-		for n < len(small) && (n == 0 || size+len(small[n].Data) < filesBatch) {
-			size += len(small[n].Data)
-			n++
-		}
-		if err := rpc.Call(ctx, w.sess, api.BoxFiles, api.FilesParams{ID: box, Files: guestproto.Files{Files: small[:n]}}, nil); err != nil {
+	for _, batch := range batchFiles(small, filesBatch) {
+		if err := rpc.Call(ctx, w.sess, api.BoxFiles, api.FilesParams{ID: box, Files: guestproto.Files{Files: batch}}, nil); err != nil {
 			return err
 		}
-		small = small[n:]
 	}
 	return nil
 }

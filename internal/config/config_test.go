@@ -196,3 +196,60 @@ func TestListFromString(t *testing.T) {
 		t.Error("an unclosed array was accepted")
 	}
 }
+
+func TestEditMCPHostsCreatesTable(t *testing.T) {
+	text := []byte("version = 1\ndefault_agent = \"claude\"\n")
+	out, err := Set(text, []string{"mcp_hosts", "linear"}, []any{"api.linear.app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "version = 1\ndefault_agent = \"claude\"\n\n[mcp_hosts]\nlinear = [\"api.linear.app\"]\n"
+	if string(out) != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", out, want)
+	}
+	doc := mustParse(t, User, string(out))
+	c := New(doc)
+	got := c.List("mcp_hosts.linear")
+	if len(got) != 1 || got[0] != "api.linear.app" {
+		t.Fatalf("parsed mcp_hosts.linear = %v", got)
+	}
+}
+
+func TestEditLiteralStrings(t *testing.T) {
+	text := []byte("version = 1\ndefault_agent = 'a[b'\n\n[tui]\nlist_width = 44\n")
+	out, err := Set(text, []string{"tui", "list_width"}, int64(50))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "version = 1\ndefault_agent = 'a[b'\n\n[tui]\nlist_width = 50\n"
+	if string(out) != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", out, want)
+	}
+
+	inlineText := []byte("version = 1\nsize = { cpu = 4, memory = '8G # keep' } # real comment\n")
+	if c := Comment(inlineText, []string{"size", "memory"}); c != "real comment" {
+		t.Fatalf("comment = %q, want %q", c, "real comment")
+	}
+	if n := brackets(`'a[b' # [ignored]`); n != 0 {
+		t.Fatalf("brackets = %d, want 0", n)
+	}
+	if idx := keyEnd(`'a=b' = 1`); idx != 6 {
+		t.Fatalf("keyEnd = %d, want 6", idx)
+	}
+}
+
+func TestParseSizeAndDurationLimits(t *testing.T) {
+	for _, s := range []string{"NaNG", "InfG", "-InfG", "-1G", "1e30T", "99999999T"} {
+		if v, err := ParseSize(s); err == nil {
+			t.Errorf("ParseSize(%q) = %d, want error", s, v)
+		}
+	}
+	for _, s := range []string{"999999999999999999999s", "1000000d", "9999999999999h", "100000d100000d"} {
+		if v, err := ParseDuration(s); err == nil {
+			t.Errorf("ParseDuration(%q) = %v, want error", s, v)
+		}
+	}
+	if got := Lookup([]string{"size.cpu"}); got != nil {
+		t.Errorf("Lookup single dotted segment returned %v, want nil", got)
+	}
+}

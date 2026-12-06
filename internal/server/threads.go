@@ -53,6 +53,19 @@ tmux set-option -w -t $w @hutch-agent "$agent" \; set-option -w -t $w @hutch-aut
   set-option -w -t $w @hutch-prompt "$prompt" \; set-option -w -t $w @hutch-created "$created" \; set-option -t $s @hutch-last $n
 echo $n`
 
+// nativeThreads reports whether the box's hutch-guest speaks protocol v4+,
+// which manages persistent PTY threads natively without tmux.
+func (s *Server) nativeThreads(ctx context.Context, w *workerConn, box string) bool {
+	var v int
+	return rpc.Call(ctx, w.sess, api.BoxGuestVersion, api.IDParams{ID: box}, &v) == nil && v >= 4
+}
+
+func (s *Server) threadOp(ctx context.Context, w *workerConn, box string, op guestproto.ThreadOp) (*guestproto.ThreadStatus, error) {
+	var ts *guestproto.ThreadStatus
+	err := rpc.Call(ctx, w.sess, api.BoxThreadOp, api.ThreadOpParams{ID: box, Op: op}, &ts)
+	return ts, err
+}
+
 func (s *Server) threadNew(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
 	var p api.ThreadParams
 	if err := rpc.Decode(params, &p); err != nil {
@@ -88,6 +101,16 @@ func (s *Server) threadNew(ctx context.Context, params json.RawMessage, _ *rpc.O
 	if err != nil {
 		return nil, err
 	}
+	var providerEnv []string
+	if p.Provider != "" {
+		if p.Cmd != "" {
+			return nil, fmt.Errorf("--provider cannot be combined with --cmd")
+		}
+		providerEnv, err = s.threadProviderEnv(ctx, p.Box, p.Agent, p.Provider, set)
+		if err != nil {
+			return nil, err
+		}
+	}
 	agent, name := p.Agent, p.Agent
 	if p.Cmd != "" {
 		agent, name = "", "cmd"
@@ -108,22 +131,47 @@ func (s *Server) threadNew(ctx context.Context, params json.RawMessage, _ *rpc.O
 	if err := s.writeFiles(ctx, w, p.Box, p.Files); err != nil {
 		return nil, fmt.Errorf("session files: %w", err)
 	}
+	if len(providerEnv) > 0 {
+		argv = append(append([]string{"env"}, providerEnv...), argv...)
+	}
 	prompt := agents.Title(p.Agent, p.Cmd, p.Prompt)
 	if p.Resume != "" {
 		prompt = p.Agent + " session from your laptop"
 	}
 	created := time.Now().UTC().Truncate(time.Second)
-	args := append([]string{"sh", "-c", newWindow, "sh", name, dir, agent, p.Autonomy, prompt, strconv.FormatInt(created.Unix(), 10)}, argv...)
-	out, code, err := s.boxRun(ctx, w, p.Box, args...)
-	if err != nil {
-		return nil, err
-	}
-	if code != 0 {
-		return nil, fmt.Errorf("tmux exited %d", code)
-	}
-	n, err := strconv.Atoi(strings.TrimSpace(out))
-	if err != nil {
-		return nil, fmt.Errorf("tmux window index %q: %w", out, err)
+	var n int
+	if s.nativeThreads(ctx, w, p.Box) {
+		ts, err := s.threadOp(ctx, w, p.Box, guestproto.ThreadOp{
+			Op:       "new",
+			Argv:     argv,
+			User:     "dev",
+			Dir:      dir,
+			Agent:    agent,
+			Autonomy: p.Autonomy,
+			Prompt:   prompt,
+			Created:  created.Unix(),
+			Keep:     agent != "",
+		})
+		if err != nil {
+			return nil, err
+		}
+		if ts == nil || ts.N <= 0 {
+			return nil, fmt.Errorf("guest returned invalid thread status")
+		}
+		n = ts.N
+	} else {
+		args := append([]string{"sh", "-c", newWindow, "sh", name, dir, agent, p.Autonomy, prompt, strconv.FormatInt(created.Unix(), 10)}, argv...)
+		out, code, err := s.boxRun(ctx, w, p.Box, args...)
+		if err != nil {
+			return nil, err
+		}
+		if code != 0 {
+			return nil, fmt.Errorf("tmux exited %d", code)
+		}
+		n, err = strconv.Atoi(strings.TrimSpace(out))
+		if err != nil {
+			return nil, fmt.Errorf("tmux window index %q: %w", out, err)
+		}
 	}
 	s.store.event(p.Box, api.ThreadNew, fmt.Sprintf("%d %s", n, prompt))
 	return api.Thread{Box: p.Box, N: n, Agent: agent, Autonomy: p.Autonomy, Title: prompt, Created: created}, nil
@@ -168,7 +216,11 @@ func (s *Server) threadRm(ctx context.Context, params json.RawMessage, _ *rpc.Ou
 	if err != nil {
 		return nil, err
 	}
-	s.boxRun(ctx, w, p.Box, "tmux", "kill-window", "-t", fmt.Sprintf("%s:%d", tmuxSession, p.N))
+	if s.nativeThreads(ctx, w, p.Box) {
+		_, _ = s.threadOp(ctx, w, p.Box, guestproto.ThreadOp{Op: "rm", N: p.N})
+	} else {
+		s.boxRun(ctx, w, p.Box, "tmux", "kill-window", "-t", fmt.Sprintf("%s:%d", tmuxSession, p.N))
+	}
 	s.store.event(p.Box, api.ThreadRm, strconv.Itoa(p.N))
 	s.dropThread(b, p.N)
 	return nil, nil
@@ -188,6 +240,10 @@ func (s *Server) threadRename(ctx context.Context, params json.RawMessage, _ *rp
 	}
 	w, err := s.awake(ctx, p.Box)
 	if err != nil {
+		return nil, err
+	}
+	if s.nativeThreads(ctx, w, p.Box) {
+		_, err := s.threadOp(ctx, w, p.Box, guestproto.ThreadOp{Op: "rename", N: p.N, Name: name})
 		return nil, err
 	}
 	_, code, err := s.boxRun(ctx, w, p.Box, "tmux", "set-option", "-w", "-t", fmt.Sprintf("%s:%d", tmuxSession, p.N), guestproto.OptName, name)
@@ -222,11 +278,24 @@ func (s *Server) threadResume(ctx context.Context, params json.RawMessage, _ *rp
 	if err != nil {
 		return nil, err
 	}
+	dir, _ := threadDir(b, "")
+	if s.nativeThreads(ctx, w, p.Box) {
+		if _, err := s.threadOp(ctx, w, p.Box, guestproto.ThreadOp{
+			Op:   "resume",
+			N:    p.N,
+			Argv: argv,
+			User: "dev",
+			Dir:  dir,
+		}); err != nil {
+			return nil, err
+		}
+		s.store.event(p.Box, api.ThreadResume, strconv.Itoa(p.N))
+		return t, nil
+	}
 	target := fmt.Sprintf("%s:%d", tmuxSession, p.N)
 	if dead, _ := s.paneDead(ctx, w, p.Box, target); !dead {
 		return nil, fmt.Errorf("%s/%d's %s is still running", p.Box, p.N, t.Agent)
 	}
-	dir, _ := threadDir(b, "")
 	cmd := append([]string{"tmux", "respawn-pane", "-t", target, "-c", dir, "--"}, argv...)
 	if _, code, err := s.boxRun(ctx, w, p.Box, cmd...); err != nil || code != 0 {
 		return nil, fmt.Errorf("respawn: exit %d %v", code, err)
@@ -249,6 +318,15 @@ func (s *Server) threadSend(ctx context.Context, params json.RawMessage, _ *rpc.
 	if err != nil {
 		return nil, err
 	}
+	if s.nativeThreads(ctx, w, p.Box) {
+		if _, err := s.threadOp(ctx, w, p.Box, guestproto.ThreadOp{Op: "send", N: p.N, Message: p.Message}); err != nil {
+			if strings.Contains(err.Error(), "exited") {
+				return nil, fmt.Errorf("the agent in %s/%d exited; open it to resume (hutch attach %s/%d)", p.Box, p.N, p.Box, p.N)
+			}
+			return nil, err
+		}
+		return nil, nil
+	}
 	target := fmt.Sprintf("%s:%d", tmuxSession, p.N)
 	if dead, err := s.paneDead(ctx, w, p.Box, target); err != nil {
 		return nil, err
@@ -257,6 +335,7 @@ func (s *Server) threadSend(ctx context.Context, params json.RawMessage, _ *rpc.
 	}
 	// A bracketed paste, then Enter a moment later: typed fast, a long message reads
 	// as a paste to agents, which take an Enter inside it as a newline.
-	_, _, err = s.boxRun(ctx, w, p.Box, "sh", "-c", `tmux set-buffer -b hutch-send -- "$2" && tmux paste-buffer -p -d -b hutch-send -t "$1" && sleep 0.3 && tmux send-keys -t "$1" Enter`, "sh", target, p.Message)
+	buf := "hutch-send-" + randomHex(8)
+	_, _, err = s.boxRun(ctx, w, p.Box, "sh", "-c", `tmux set-buffer -b "$3" -- "$2" && { tmux paste-buffer -p -d -b "$3" -t "$1" || { tmux delete-buffer -b "$3" 2>/dev/null; exit 1; }; } && sleep 0.3 && tmux send-keys -t "$1" Enter`, "sh", target, p.Message, buf)
 	return nil, err
 }

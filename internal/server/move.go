@@ -163,6 +163,9 @@ func (s *Server) workerRm(ctx context.Context, params json.RawMessage, out *rpc.
 		if err := s.drain(ctx, w, out); err != nil {
 			return nil, err
 		}
+		if err := s.store.setWorkerGone(w.ID); err != nil {
+			return nil, err
+		}
 	case !p.Lost:
 		return nil, fmt.Errorf("%s is offline, so its boxes can't move off it: wait for it, or if it's gone for good, hutch machine rm --lost %s brings them back elsewhere from the bucket", w.Name, w.Name)
 	default:
@@ -176,9 +179,6 @@ func (s *Server) workerRm(ctx context.Context, params json.RawMessage, out *rpc.
 		}
 	}
 	s.store.event("", "worker removed", w.Name)
-	if err := s.store.setWorkerGone(w.ID); err != nil {
-		return nil, err
-	}
 	s.mu.Lock()
 	if c := s.workers[w.ID]; c != nil {
 		c.sess.Close()

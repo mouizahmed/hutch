@@ -29,6 +29,9 @@ func (w *Worker) Boot(ctx context.Context, id, image string, vcpus, memMiB int, 
 	if !validID.MatchString(id) {
 		return nil, fmt.Errorf("invalid box id %q", id)
 	}
+	if image == "" || image == "." || strings.Contains(image, "/") || strings.Contains(image, "..") {
+		return nil, fmt.Errorf("invalid image name %q", image)
+	}
 	unlock, err := w.lock(id)
 	if err != nil {
 		return nil, err
@@ -82,19 +85,26 @@ func growDisk(path string, size int64) error {
 // Rename gives a sleeping box a new id and bucket place; template versions are
 // frozen this way.
 func (w *Worker) Rename(id, newID string, store *Store) (*Box, error) {
+	if !validID.MatchString(id) {
+		return nil, fmt.Errorf("invalid box id %q", id)
+	}
 	if !validID.MatchString(newID) {
 		return nil, fmt.Errorf("invalid box id %q", newID)
 	}
-	unlock, err := w.lock(id)
+	if id == newID {
+		return nil, fmt.Errorf("box %q already has that id", id)
+	}
+	first, second := min(id, newID), max(id, newID)
+	unlockFirst, err := w.lock(first)
 	if err != nil {
 		return nil, err
 	}
-	defer unlock()
-	unlockNew, err := w.lock(newID)
+	defer unlockFirst()
+	unlockSecond, err := w.lock(second)
 	if err != nil {
 		return nil, err
 	}
-	defer unlockNew()
+	defer unlockSecond()
 	b, err := w.load(id)
 	if err != nil {
 		return nil, err
@@ -120,21 +130,44 @@ func (w *Worker) Rename(id, newID string, store *Store) (*Box, error) {
 // Fork creates a box from a sleeping box's latest snapshot: the disk is reflinked and
 // the memory file is shared copy-on-write until the new box writes to it.
 func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []string, store *Store) (*Box, error) {
+	if !validID.MatchString(srcID) {
+		return nil, fmt.Errorf("invalid box id %q", srcID)
+	}
 	if !validID.MatchString(id) {
 		return nil, fmt.Errorf("invalid box id %q", id)
 	}
-	unlock, err := w.lock(id)
-	if err != nil {
-		return nil, err
+	if srcID == id {
+		return nil, fmt.Errorf("cannot fork box %q onto itself", id)
 	}
-	defer unlock()
+	var unlockID, unlockSrc func()
+	var err error
+	if srcID < id {
+		if unlockSrc, err = w.lock(srcID); err != nil {
+			return nil, err
+		}
+		if unlockID, err = w.lock(id); err != nil {
+			unlockSrc()
+			return nil, err
+		}
+	} else {
+		if unlockID, err = w.lock(id); err != nil {
+			return nil, err
+		}
+		if unlockSrc, err = w.lock(srcID); err != nil {
+			unlockID()
+			return nil, err
+		}
+	}
+	defer unlockID()
 	if err := os.Mkdir(w.boxDir(id), 0o755); err != nil {
+		unlockSrc()
 		if errors.Is(err, os.ErrExist) {
 			return nil, fmt.Errorf("box %q already exists", id)
 		}
 		return nil, err
 	}
 	b, err := w.copyFromSnapshot(srcID, id)
+	unlockSrc()
 	if err == nil {
 		b.Idle, b.Allow, b.Store = idle, allow, store
 		if b.GVisor != "" {
@@ -154,14 +187,10 @@ func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []
 	return b, nil
 }
 
-// copyFromSnapshot holds the source box's lock only while its files are copied
-// (reflink) and linked, so many forks of one box can start in parallel.
+// copyFromSnapshot copies (reflinks) and links the source box's snapshot files.
+// Caller must hold both srcID and id locks (in canonical order) and release srcID
+// once this returns, so many forks of one box can start in parallel.
 func (w *Worker) copyFromSnapshot(srcID, id string) (*Box, error) {
-	unlock, err := w.lock(srcID)
-	if err != nil {
-		return nil, err
-	}
-	defer unlock()
 	src, err := w.load(srcID)
 	if err != nil {
 		return nil, err
@@ -238,9 +267,11 @@ func (w *Worker) Wake(ctx context.Context, id string) (*Box, error) {
 		return nil, err
 	}
 	if b.GVisor != "" {
+		prefetchFile(filepath.Join(gen, "pages.img"))
 		err = w.startSandbox(ctx, b, gen, 10*time.Second)
 	} else {
 		b.BaseMem = filepath.Join(gen, "mem")
+		prefetchFile(b.BaseMem)
 		err = w.start(ctx, b, map[string]string{
 			jailRootfs: filepath.Join(w.boxDir(id), "rootfs.ext4"),
 			jailState:  filepath.Join(gen, "vmstate"),
@@ -316,12 +347,9 @@ func (w *Worker) Sleep(ctx context.Context, id string) (*Box, error) {
 		return nil, err
 	}
 	defer unlock()
-	b, err := w.load(id)
+	b, err := w.loadRunning(id)
 	if err != nil {
 		return nil, err
-	}
-	if b.State != Running {
-		return nil, fmt.Errorf("box %q is %s", id, b.State)
 	}
 	var cleanup func()
 	if b.GVisor != "" {
@@ -352,12 +380,9 @@ func (w *Worker) Checkpoint(ctx context.Context, id string) (*Box, error) {
 		return nil, err
 	}
 	defer unlock()
-	b, err := w.load(id)
+	b, err := w.loadRunning(id)
 	if err != nil {
 		return nil, err
-	}
-	if b.State != Running {
-		return nil, fmt.Errorf("box %q is %s", id, b.State)
 	}
 	if b.GVisor != "" {
 		cleanup, err := w.snapshotSandbox(ctx, b, true)
@@ -429,10 +454,20 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) (cleanup func()
 	os.RemoveAll(gen) // left by a snapshot hutchd didn't finish
 	w.syncGuest(ctx, b)
 	state, diff, err := m.snapshot(ctx)
+	snapshotted := err == nil
 	fail := func(err error) (func(), error) {
 		os.RemoveAll(gen)
 		os.Remove(filepath.Join(m.jail, jailSnap, "vmstate"))
 		os.Remove(filepath.Join(m.jail, jailSnap, "mem"))
+		if snapshotted {
+			// Firecracker already cleared its dirty-page bitmap on snapshot creation.
+			// Clear BaseMem so the next snapshot takes a full memory snapshot instead
+			// of a diff missing pages dirtied before this failure.
+			b.BaseMem = ""
+			if serr := w.save(b); serr != nil {
+				err = fmt.Errorf("%w; and clearing base_mem failed: %v", err, serr)
+			}
+		}
 		if rerr := m.api.Resume(ctx); rerr != nil {
 			return nil, fmt.Errorf("%w; and resuming the VM failed: %v", err, rerr)
 		}
@@ -446,8 +481,14 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) (cleanup func()
 	}
 	mem := filepath.Join(gen, "mem")
 	if b.BaseMem != "" {
-		if err := clone(b.BaseMem, mem); err != nil {
-			return fail(err)
+		var copyErr error
+		if count, err := extentCount(b.BaseMem); err == nil && count > compactExtentThreshold {
+			copyErr = compactCopy(b.BaseMem, mem)
+		} else {
+			copyErr = clone(b.BaseMem, mem)
+		}
+		if copyErr != nil {
+			return fail(copyErr)
 		}
 		if err := applyDiff(mem, diff); err != nil {
 			return fail(err)
@@ -473,6 +514,26 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) (cleanup func()
 			os.RemoveAll(w.genDir(b.ID, prev))
 		}
 	}, nil
+}
+
+// ForceStop unconditionally stops a box's VM or sandbox, tears down its network
+// slot, and rolls it back to its last snapshot (asleep/archived) or marks it failed
+// if none exists.
+func (w *Worker) ForceStop(id string) error {
+	unlock, err := w.lock(id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	b, err := w.load(id)
+	if err != nil {
+		return err
+	}
+	if b.State != Running && b.PID == 0 && b.Slot == 0 {
+		return nil
+	}
+	w.stop(b)
+	return w.rollBackStopped(b)
 }
 
 func (w *Worker) Remove(id string) error {
@@ -505,13 +566,21 @@ func (w *Worker) Remove(id string) error {
 	return nil
 }
 
-func (w *Worker) Exec(ctx context.Context, id string, e guestproto.Exec, stdout, stderr io.Writer) (int, error) {
+func (w *Worker) loadRunning(id string) (*Box, error) {
 	b, err := w.load(id)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	if b.State != Running {
-		return 0, fmt.Errorf("box %q is %s", id, b.State)
+		return nil, fmt.Errorf("box %q is %s", id, b.State)
+	}
+	return b, nil
+}
+
+func (w *Worker) Exec(ctx context.Context, id string, e guestproto.Exec, stdout, stderr io.Writer) (int, error) {
+	b, err := w.loadRunning(id)
+	if err != nil {
+		return 0, err
 	}
 	c := w.guest(b)
 	return c.Exec(ctx, e, stdout, stderr)
@@ -520,12 +589,9 @@ func (w *Worker) Exec(ctx context.Context, id string, e guestproto.Exec, stdout,
 // WriteFiles writes files into a running box and adds watch to the files its
 // status reports hashes of.
 func (w *Worker) WriteFiles(ctx context.Context, id string, f guestproto.Files) error {
-	b, err := w.load(id)
+	b, err := w.loadRunning(id)
 	if err != nil {
 		return err
-	}
-	if b.State != Running {
-		return fmt.Errorf("box %q is %s", id, b.State)
 	}
 	if len(f.Files) == 0 {
 		return nil
@@ -535,12 +601,9 @@ func (w *Worker) WriteFiles(ctx context.Context, id string, f guestproto.Files) 
 
 // DialPort opens a byte stream to a TCP port on a running box's loopback.
 func (w *Worker) DialPort(ctx context.Context, id string, port int) (net.Conn, error) {
-	b, err := w.load(id)
+	b, err := w.loadRunning(id)
 	if err != nil {
 		return nil, err
-	}
-	if b.State != Running {
-		return nil, fmt.Errorf("box %q is %s", id, b.State)
 	}
 	return w.guest(b).DialPort(ctx, port)
 }
@@ -557,12 +620,9 @@ func (w *Worker) GuestVersion(ctx context.Context, id string) (int, error) {
 
 // DialGuest opens a raw connection to a running box's hutch-guest.
 func (w *Worker) DialGuest(ctx context.Context, id string) (net.Conn, error) {
-	b, err := w.load(id)
+	b, err := w.loadRunning(id)
 	if err != nil {
 		return nil, err
-	}
-	if b.State != Running {
-		return nil, fmt.Errorf("box %q is %s", id, b.State)
 	}
 	return w.guest(b).Dial(ctx)
 }
@@ -605,6 +665,15 @@ func (w *Worker) GuestThreads(ctx context.Context, id string) (guestproto.Status
 		return guestproto.Status{}, err
 	}
 	return w.guest(b).Status(ctx, guestproto.StatusParams{})
+}
+
+// ThreadOp performs a native persistent PTY thread operation inside a running box.
+func (w *Worker) ThreadOp(ctx context.Context, id string, op guestproto.ThreadOp) (*guestproto.ThreadStatus, error) {
+	b, err := w.loadRunning(id)
+	if err != nil {
+		return nil, err
+	}
+	return w.guest(b).Thread(ctx, op)
 }
 
 // Alive reports whether a running box's Firecracker or sandbox process still exists.

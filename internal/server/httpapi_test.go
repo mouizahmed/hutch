@@ -1,0 +1,853 @@
+package server
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/hashicorp/yamux"
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/headless"
+	"github.com/mouizahmed/hutch/internal/mcpserver"
+	"github.com/mouizahmed/hutch/internal/rpc"
+	"github.com/mouizahmed/hutch/internal/wire"
+)
+
+func serveWorkerWithStreams(t *testing.T, s *Server, id string, info api.Worker, mux rpc.Mux, streams rpc.Streams) {
+	t.Helper()
+	left, right := net.Pipe()
+	cfg := yamux.DefaultConfig()
+	cfg.LogOutput = io.Discard
+	sess, err := yamux.Client(left, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := yamux.Server(right, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sess.Close(); srv.Close() })
+	ok := func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil }
+	for _, m := range []string{api.WorkerSettings, api.WorkerKeys} {
+		if mux[m] == nil {
+			mux[m] = ok
+		}
+	}
+	go rpc.Serve(t.Context(), srv, mux, streams)
+	if err := s.store.ensureWorker(id, info.Name); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.workerSeen(id, info); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.workers[id] = &workerConn{id: id, sess: sess, info: info, projects: map[string]bool{}}
+	s.mu.Unlock()
+}
+
+func doHTTPJSON(t *testing.T, method, url, token string, body any) *http.Response {
+	t.Helper()
+	var r io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), method, url, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp
+}
+
+func TestHTTPHealthAndOpenAPI(t *testing.T) {
+	s, err := New(Config{Dir: t.TempDir(), HTTPListen: "127.0.0.1:7420"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(s.HTTPHandler())
+	defer ts.Close()
+
+	// Health (unauthenticated).
+	resp := doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/health", "", nil)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/health status = %d, want 200", resp.StatusCode)
+	}
+	var health map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&health); err != nil {
+		t.Fatal(err)
+	}
+	if health["status"] != "ok" || health["api_listen"] != "127.0.0.1:7420" {
+		t.Fatalf("unexpected health payload: %+v", health)
+	}
+
+	// OpenAPI 3.1 (unauthenticated).
+	resp2 := doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/openapi.json", "", nil)
+	defer resp2.Body.Close()
+	if resp2.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/openapi.json status = %d, want 200", resp2.StatusCode)
+	}
+	var spec struct {
+		OpenAPI string         `json:"openapi"`
+		Paths   map[string]any `json:"paths"`
+	}
+	if err := json.NewDecoder(resp2.Body).Decode(&spec); err != nil {
+		t.Fatal(err)
+	}
+	if spec.OpenAPI != "3.1.0" {
+		t.Fatalf("openapi version = %q, want 3.1.0", spec.OpenAPI)
+	}
+	for _, p := range []string{"/v1/health", "/v1/boxes", "/v1/boxes/{id}/run", "/v1/events", "/v1/tokens", "/mcp"} {
+		if _, ok := spec.Paths[p]; !ok {
+			t.Errorf("openapi spec missing path %q", p)
+		}
+	}
+
+	// api.info RPC.
+	infoRes, err := s.apiInfo(t.Context(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := infoRes.(api.APIInfoResult)
+	if info.Listen != "127.0.0.1:7420" || info.Active {
+		t.Fatalf("unexpected api.info: %+v", info)
+	}
+}
+
+func TestHTTPTokensAuthScopesAndBoxAllowlist(t *testing.T) {
+	s, err := New(Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.ensureWorker("w1", "host1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.putBox(api.Box{ID: "alpha", Worker: "w1", State: "running", Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.putBox(api.Box{ID: "beta", Worker: "w1", State: "running", Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create bootstrap admin token via RPC.
+	rawCreate, _ := json.Marshal(api.TokenCreateParams{Name: "admin-cli"})
+	res, err := s.tokenCreate(t.Context(), rawCreate, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminTok := res.(api.TokenCreateResult)
+	if !strings.HasPrefix(adminTok.Token.ID, "tok_") || !strings.HasPrefix(adminTok.Secret, "ht_") {
+		t.Fatalf("unexpected token format: id=%q secret=%q", adminTok.Token.ID, adminTok.Secret)
+	}
+	if !adminTok.Token.HasScope("admin") || !adminTok.Token.HasScope("run") {
+		t.Fatalf("default scopes should include admin: %+v", adminTok.Token.Scopes)
+	}
+
+	// Reject unknown scope.
+	if _, err := s.createToken(api.TokenCreateParams{Name: "bad", Scopes: []string{"nope"}}); err == nil {
+		t.Fatal("expected error for unknown scope")
+	}
+
+	ts := httptest.NewServer(s.HTTPHandler())
+	defer ts.Close()
+
+	// Missing bearer -> 401.
+	resp := doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/boxes", "", nil)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("missing bearer status = %d, want 401", resp.StatusCode)
+	}
+
+	// Invalid bearer -> 401.
+	resp = doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/boxes", "ht_invalid", nil)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("invalid bearer status = %d, want 401", resp.StatusCode)
+	}
+
+	// Create scoped token restricted to box "alpha" with boxes:read only via HTTP.
+	resp = doHTTPJSON(t, http.MethodPost, ts.URL+"/v1/tokens", adminTok.Secret, api.TokenCreateParams{
+		Name:   "reader-alpha",
+		Scopes: []string{"boxes:read"},
+		Boxes:  []string{"alpha"},
+		TTL:    "1h",
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /v1/tokens status = %d, want 201", resp.StatusCode)
+	}
+	var readTok api.TokenCreateResult
+	if err := json.NewDecoder(resp.Body).Decode(&readTok); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	// GET /v1/boxes with restricted token returns only "alpha".
+	resp = doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/boxes", readTok.Secret, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/boxes status = %d, want 200", resp.StatusCode)
+	}
+	var boxes []api.Box
+	if err := json.NewDecoder(resp.Body).Decode(&boxes); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if len(boxes) != 1 || boxes[0].ID != "alpha" {
+		t.Fatalf("expected only box alpha, got %+v", boxes)
+	}
+
+	// GET /v1/boxes/beta -> 403 (box allowlist).
+	resp = doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/boxes/beta", readTok.Secret, nil)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("GET /v1/boxes/beta status = %d, want 403", resp.StatusCode)
+	}
+
+	// POST /v1/boxes with boxes:read token -> 403 (scope enforcement).
+	resp = doHTTPJSON(t, http.MethodPost, ts.URL+"/v1/boxes", readTok.Secret, map[string]any{"id": "gamma"})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("POST /v1/boxes status = %d, want 403", resp.StatusCode)
+	}
+
+	// GET /v1/tokens with non-admin -> 403.
+	resp = doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/tokens", readTok.Secret, nil)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("GET /v1/tokens status = %d, want 403", resp.StatusCode)
+	}
+
+	// GET /v1/tokens with admin -> lists 2 tokens.
+	resp = doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/tokens", adminTok.Secret, nil)
+	var toks []api.APIToken
+	if err := json.NewDecoder(resp.Body).Decode(&toks); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if len(toks) != 2 {
+		t.Fatalf("expected 2 tokens, got %d", len(toks))
+	}
+
+	// Expired token -> 401.
+	expTok, err := s.createToken(api.TokenCreateParams{Name: "expired", Scopes: []string{"boxes:read"}, TTL: "1ms"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Backdate expiration in DB so the test never flakes on clock granularity.
+	past := time.Now().UTC().Add(-time.Minute)
+	if _, err := s.store.db.Exec(`UPDATE api_tokens SET expires = ? WHERE id = ?`, past, expTok.Token.ID); err != nil {
+		t.Fatal(err)
+	}
+	resp = doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/boxes", expTok.Secret, nil)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expired token status = %d, want 401", resp.StatusCode)
+	}
+
+	// Delete token -> 200, then using it -> 401.
+	resp = doHTTPJSON(t, http.MethodDelete, ts.URL+"/v1/tokens/"+readTok.Token.ID, adminTok.Secret, nil)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("DELETE /v1/tokens status = %d, want 200", resp.StatusCode)
+	}
+	resp = doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/boxes", readTok.Secret, nil)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("deleted token status = %d, want 401", resp.StatusCode)
+	}
+}
+
+func TestHTTPBoxesExecFilesDiffAndRun(t *testing.T) {
+	s, err := New(Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var (
+		mu       sync.Mutex
+		files    = map[string]string{"/workspace/hello.txt": "initial\n"}
+		lastExec api.ExecParams
+		lastRun  api.ExecParams
+	)
+
+	claudeStream := strings.Join([]string{
+		`{"type":"system","subtype":"init","session_id":"sess-42"}`,
+		`{"type":"assistant","session_id":"sess-42","message":{"content":[{"type":"text","text":"Working on it. "},{"type":"tool_use","id":"tu_1","name":"Bash","input":{"command":"ls"}}]}}`,
+		`{"type":"user","session_id":"sess-42","message":{"content":[{"type":"tool_result","tool_use_id":"tu_1","content":"hello.txt"}]}}`,
+		`{"type":"result","session_id":"sess-42","result":"All done!","is_error":false,"total_cost_usd":0.012,"usage":{"input_tokens":100,"output_tokens":25,"cache_read_input_tokens":10}}`,
+	}, "\n") + "\n"
+
+	serveWorkerWithStreams(t, s, "w1", api.Worker{
+		Name:   "host1",
+		CPUs:   8,
+		MemMiB: 16384,
+		Disk:   api.Disk{Total: 100 << 30, Free: 80 << 30},
+	}, rpc.Mux{
+		api.BoxBoot: func(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.BootParams
+			if err := rpc.Decode(params, &p); err != nil {
+				return nil, err
+			}
+			return api.Box{
+				ID:      p.ID,
+				State:   "running",
+				Image:   p.Image,
+				VCPUs:   p.VCPUs,
+				MemMiB:  p.MemMiB,
+				Created: time.Now().UTC(),
+			}, nil
+		},
+		api.BoxSleep: func(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.IDParams
+			_ = rpc.Decode(params, &p)
+			b, _ := s.store.box(p.ID)
+			b.State = "asleep"
+			return b, nil
+		},
+		api.BoxWake: func(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.IDParams
+			_ = rpc.Decode(params, &p)
+			b, _ := s.store.box(p.ID)
+			b.State = "running"
+			return b, nil
+		},
+		api.BoxRm: func(_ context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
+			return nil, nil
+		},
+		api.BoxExec: func(_ context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
+			var p api.ExecParams
+			if err := rpc.Decode(params, &p); err != nil {
+				return nil, err
+			}
+			mu.Lock()
+			lastExec = p
+			mu.Unlock()
+
+			// Read file / directory script.
+			if len(p.Argv) >= 4 && p.Argv[0] == "sh" && p.Argv[1] == "-c" && strings.Contains(p.Argv[2], "head -c 4194304") {
+				target := p.Argv[4]
+				mu.Lock()
+				content, ok := files[target]
+				mu.Unlock()
+				if target == "/workspace" {
+					_ = out.Stdout([]byte("D\nhello.txt\n"))
+					return rpc.ExitCode(0), nil
+				}
+				if !ok {
+					return rpc.ExitCode(44), nil
+				}
+				_ = out.Stdout([]byte("F\n" + content))
+				return rpc.ExitCode(0), nil
+			}
+			// Git diff script.
+			if len(p.Argv) >= 3 && p.Argv[0] == "sh" && strings.Contains(p.Argv[2], "__HUTCH_DIFF__") {
+				_ = out.Stdout([]byte("main\n__HUTCH_STATUS__\n M hello.txt\n\n__HUTCH_DIFF__\ndiff --git a/hello.txt b/hello.txt\n"))
+				return rpc.ExitCode(0), nil
+			}
+			// Regular exec.
+			_ = out.Stdout([]byte("exec-ok\n"))
+			_ = out.Stderr([]byte("warn\n"))
+			return rpc.ExitCode(0), nil
+		},
+	}, rpc.Streams{
+		api.BoxExecIn: func(_ context.Context, params json.RawMessage, conn net.Conn) error {
+			defer conn.Close()
+			var p api.ExecParams
+			if err := rpc.Decode(params, &p); err != nil {
+				return err
+			}
+			// Write file stream.
+			if len(p.Argv) >= 5 && p.Argv[0] == "sh" && strings.Contains(p.Argv[2], `cat > "$1"`) {
+				target := p.Argv[4]
+				var buf bytes.Buffer
+				for {
+					var in guestproto.Input
+					if err := wire.Read(conn, &in); err != nil {
+						return err
+					}
+					if in.Type == guestproto.InputStdin {
+						buf.Write(in.Data)
+					}
+					if in.Type == guestproto.InputEOF {
+						break
+					}
+				}
+				mu.Lock()
+				files[target] = buf.String()
+				mu.Unlock()
+				return wire.Write(conn, guestproto.Response{Type: guestproto.RespExit, ExitCode: 0})
+			}
+
+			// Headless run stream.
+			mu.Lock()
+			lastRun = p
+			mu.Unlock()
+			var in guestproto.Input
+			if err := wire.Read(conn, &in); err != nil {
+				return err
+			}
+			// Split across two chunks to test LineScanner buffering.
+			mid := len(claudeStream) / 2
+			_ = wire.Write(conn, guestproto.Response{Type: guestproto.RespStdout, Data: []byte(claudeStream[:mid])})
+			_ = wire.Write(conn, guestproto.Response{Type: guestproto.RespStderr, Data: []byte("debug stderr\n")})
+			_ = wire.Write(conn, guestproto.Response{Type: guestproto.RespStdout, Data: []byte(claudeStream[mid:])})
+			return wire.Write(conn, guestproto.Response{Type: guestproto.RespExit, ExitCode: 0})
+		},
+	})
+
+	admin, err := s.createToken(api.TokenCreateParams{Name: "admin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(s.HTTPHandler())
+	defer ts.Close()
+
+	// POST /v1/boxes
+	resp := doHTTPJSON(t, http.MethodPost, ts.URL+"/v1/boxes", admin.Secret, map[string]any{
+		"id":      "dev-1",
+		"image":   "base",
+		"vcpus":   2,
+		"mem_mib": 2048,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("POST /v1/boxes status = %d: %s", resp.StatusCode, body)
+	}
+	var created api.Box
+	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if created.ID != "dev-1" || created.State != "running" {
+		t.Fatalf("unexpected created box: %+v", created)
+	}
+
+	// GET /v1/boxes/dev-1
+	resp = doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/boxes/dev-1", admin.Secret, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/boxes/dev-1 status = %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	// GET /v1/boxes/missing -> 404
+	resp = doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/boxes/missing", admin.Secret, nil)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET /v1/boxes/missing status = %d, want 404", resp.StatusCode)
+	}
+
+	// POST /v1/boxes/dev-1/exec
+	resp = doHTTPJSON(t, http.MethodPost, ts.URL+"/v1/boxes/dev-1/exec", admin.Secret, map[string]any{
+		"command": "echo hi",
+		"dir":     "/workspace/sub",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/boxes/dev-1/exec status = %d", resp.StatusCode)
+	}
+	var execRes execHTTPResponse
+	if err := json.NewDecoder(resp.Body).Decode(&execRes); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if execRes.ExitCode != 0 || execRes.Stdout != "exec-ok\n" || execRes.Stderr != "warn\n" {
+		t.Fatalf("unexpected exec response: %+v", execRes)
+	}
+	mu.Lock()
+	gotArgv := lastExec.Argv
+	mu.Unlock()
+	if len(gotArgv) < 5 || gotArgv[0] != "sh" || gotArgv[4] != "/workspace/sub" {
+		t.Fatalf("expected dir wrapper in exec argv, got %+v", gotArgv)
+	}
+
+	// PUT /v1/boxes/dev-1/files
+	resp = doHTTPJSON(t, http.MethodPut, ts.URL+"/v1/boxes/dev-1/files", admin.Secret, map[string]any{
+		"path":    "notes.txt",
+		"content": "hello world",
+	})
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("PUT /v1/boxes/dev-1/files status = %d: %s", resp.StatusCode, body)
+	}
+	var writeRes map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&writeRes); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if writeRes["path"] != "/workspace/notes.txt" || int(writeRes["bytes"].(float64)) != len("hello world") {
+		t.Fatalf("unexpected write file response: %+v", writeRes)
+	}
+
+	// GET /v1/boxes/dev-1/files?path=notes.txt
+	resp = doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/boxes/dev-1/files?path=notes.txt", admin.Secret, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET file status = %d", resp.StatusCode)
+	}
+	var fc mcpserver.FileContent
+	if err := json.NewDecoder(resp.Body).Decode(&fc); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if fc.IsDir || fc.Content != "hello world" || fc.Path != "/workspace/notes.txt" {
+		t.Fatalf("unexpected file content: %+v", fc)
+	}
+
+	// GET /v1/boxes/dev-1/files (directory listing)
+	resp = doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/boxes/dev-1/files", admin.Secret, nil)
+	var dirFC mcpserver.FileContent
+	if err := json.NewDecoder(resp.Body).Decode(&dirFC); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if !dirFC.IsDir || len(dirFC.Entries) != 1 || dirFC.Entries[0] != "hello.txt" {
+		t.Fatalf("unexpected dir listing: %+v", dirFC)
+	}
+
+	// GET /v1/boxes/dev-1/diff
+	resp = doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/boxes/dev-1/diff", admin.Secret, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET diff status = %d", resp.StatusCode)
+	}
+	var diffRes mcpserver.GitDiffResult
+	if err := json.NewDecoder(resp.Body).Decode(&diffRes); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if diffRes.Branch != "main" || !strings.Contains(diffRes.Status, "hello.txt") || !strings.Contains(diffRes.Diff, "diff --git") {
+		t.Fatalf("unexpected diff result: %+v", diffRes)
+	}
+
+	// POST /v1/boxes/dev-1/run (JSON collected mode)
+	resp = doHTTPJSON(t, http.MethodPost, ts.URL+"/v1/boxes/dev-1/run", admin.Secret, map[string]any{
+		"prompt": "inspect workspace",
+		"agent":  "claude",
+	})
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("POST /run (json) status = %d: %s", resp.StatusCode, body)
+	}
+	var runRes runHTTPResponse
+	if err := json.NewDecoder(resp.Body).Decode(&runRes); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if runRes.SessionID != "sess-42" || runRes.Text != "All done!" || runRes.ExitCode != 0 || runRes.IsError {
+		t.Fatalf("unexpected run response: %+v", runRes)
+	}
+	if len(runRes.ToolsUsed) != 1 || runRes.ToolsUsed[0] != "Bash" {
+		t.Fatalf("unexpected tools_used: %+v", runRes.ToolsUsed)
+	}
+	if runRes.Usage == nil || runRes.Usage.InputTokens != 100 || runRes.Usage.OutputTokens != 25 {
+		t.Fatalf("unexpected usage: %+v", runRes.Usage)
+	}
+	if runRes.Stderr != "debug stderr\n" {
+		t.Fatalf("unexpected stderr: %q", runRes.Stderr)
+	}
+	mu.Lock()
+	runArgv := lastRun.Argv
+	mu.Unlock()
+	if len(runArgv) == 0 || !strings.Contains(strings.Join(runArgv, " "), "claude") {
+		t.Fatalf("unexpected headless run argv: %+v", runArgv)
+	}
+
+	// POST /v1/boxes/dev-1/run (SSE streaming mode)
+	resp = doHTTPJSON(t, http.MethodPost, ts.URL+"/v1/boxes/dev-1/run", admin.Secret, map[string]any{
+		"prompt": "inspect workspace",
+		"agent":  "claude",
+		"stream": true,
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /run (sse) status = %d", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
+		t.Fatalf("expected text/event-stream, got %q", ct)
+	}
+	var sseEvents []headless.Event
+	sc := bufio.NewScanner(resp.Body)
+	for sc.Scan() {
+		line := sc.Text()
+		if strings.HasPrefix(line, "data: ") {
+			var ev headless.Event
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &ev); err != nil {
+				t.Fatalf("bad SSE event json %q: %v", line, err)
+			}
+			sseEvents = append(sseEvents, ev)
+		}
+	}
+	resp.Body.Close()
+	if len(sseEvents) < 5 {
+		t.Fatalf("expected at least 5 SSE events, got %d: %+v", len(sseEvents), sseEvents)
+	}
+	if sseEvents[0].Type != headless.EventSession || sseEvents[len(sseEvents)-1].Type != headless.EventExit {
+		t.Fatalf("unexpected SSE event sequence: first=%s last=%s", sseEvents[0].Type, sseEvents[len(sseEvents)-1].Type)
+	}
+
+	// DELETE /v1/boxes/dev-1
+	resp = doHTTPJSON(t, http.MethodDelete, ts.URL+"/v1/boxes/dev-1", admin.Secret, nil)
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("DELETE /v1/boxes/dev-1 status = %d: %s", resp.StatusCode, body)
+	}
+	resp.Body.Close()
+}
+
+func TestHTTPEventsSSE(t *testing.T) {
+	s, err := New(Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.ensureWorker("w1", "host1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.putBox(api.Box{ID: "box-a", Worker: "w1", State: "running", Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.putBox(api.Box{ID: "box-b", Worker: "w1", State: "running", Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Scoped token: events scope, only allowed to see box-a.
+	tok, err := s.createToken(api.TokenCreateParams{
+		Name:   "events-a",
+		Scopes: []string{"events"},
+		Boxes:  []string{"box-a"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ts := httptest.NewServer(s.HTTPHandler())
+	defer ts.Close()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/v1/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+tok.Secret)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/events status = %d, want 200", resp.StatusCode)
+	}
+
+	eventsCh := make(chan api.Event, 32)
+	go func() {
+		sc := bufio.NewScanner(resp.Body)
+		for sc.Scan() {
+			line := sc.Text()
+			if strings.HasPrefix(line, "data: ") {
+				var ev api.Event
+				if json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &ev) == nil {
+					eventsCh <- ev
+				}
+			}
+		}
+		close(eventsCh)
+	}()
+
+	// Wait for initial synced snapshot; must see box-a and NOT box-b.
+	var sawBoxA, sawSynced bool
+	for !sawSynced {
+		select {
+		case ev, ok := <-eventsCh:
+			if !ok {
+				t.Fatal("SSE stream closed before synced")
+			}
+			if ev.Type == api.EventBox && ev.Box != nil {
+				if ev.Box.ID == "box-b" {
+					t.Fatalf("token should not receive event for disallowed box-b")
+				}
+				if ev.Box.ID == "box-a" {
+					sawBoxA = true
+				}
+			}
+			if ev.Type == api.EventSynced {
+				sawSynced = true
+			}
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for initial SSE snapshot")
+		}
+	}
+	if !sawBoxA {
+		t.Fatal("did not receive initial box-a event")
+	}
+
+	// Trigger a live update on box-a and verify it arrives.
+	if err := s.store.putBox(api.Box{ID: "box-a", Worker: "w1", State: "asleep", Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		select {
+		case ev, ok := <-eventsCh:
+			if !ok {
+				t.Fatal("SSE stream closed before live update")
+			}
+			if ev.Type == api.EventBox && ev.Box != nil && ev.Box.ID == "box-a" && ev.Box.State == "asleep" {
+				return
+			}
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for live SSE update")
+		}
+	}
+}
+
+func TestHTTPMCPEndpoint(t *testing.T) {
+	s, err := New(Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	claudeLine := `{"type":"result","session_id":"mcp-sess-1","result":"MCP done!","is_error":false}` + "\n"
+	serveWorkerWithStreams(t, s, "w1", api.Worker{Name: "host1"}, rpc.Mux{}, rpc.Streams{
+		api.BoxExecIn: func(_ context.Context, _ json.RawMessage, conn net.Conn) error {
+			defer conn.Close()
+			var in guestproto.Input
+			_ = wire.Read(conn, &in)
+			_ = wire.Write(conn, guestproto.Response{Type: guestproto.RespStdout, Data: []byte(claudeLine)})
+			return wire.Write(conn, guestproto.Response{Type: guestproto.RespExit, ExitCode: 0})
+		},
+	})
+	if err := s.store.putBox(api.Box{ID: "mcp-box", Worker: "w1", State: "running", Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+
+	adminTok, err := s.createToken(api.TokenCreateParams{Name: "mcp-admin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	readOnlyTok, err := s.createToken(api.TokenCreateParams{Name: "mcp-read", Scopes: []string{"boxes:read"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ts := httptest.NewServer(s.HTTPHandler())
+	defer ts.Close()
+
+	// Unauthenticated -> 401.
+	resp := doHTTPJSON(t, http.MethodPost, ts.URL+"/mcp", "", map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "initialize",
+	})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated POST /mcp status = %d, want 401", resp.StatusCode)
+	}
+
+	mcpCall := func(token string, payload map[string]any) map[string]any {
+		t.Helper()
+		r := doHTTPJSON(t, http.MethodPost, ts.URL+"/mcp", token, payload)
+		defer r.Body.Close()
+		if r.StatusCode != http.StatusOK {
+			b, _ := io.ReadAll(r.Body)
+			t.Fatalf("POST /mcp status = %d: %s", r.StatusCode, b)
+		}
+		var out map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	// initialize
+	initResp := mcpCall(adminTok.Secret, map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "initialize",
+	})
+	initRes := initResp["result"].(map[string]any)
+	if initRes["protocolVersion"] != mcpserver.ProtocolVersion {
+		t.Fatalf("unexpected protocolVersion: %+v", initRes)
+	}
+
+	// tools/list
+	listResp := mcpCall(adminTok.Secret, map[string]any{
+		"jsonrpc": "2.0", "id": 2, "method": "tools/list",
+	})
+	tools := listResp["result"].(map[string]any)["tools"].([]any)
+	if len(tools) == 0 {
+		t.Fatal("expected non-empty MCP tools list")
+	}
+
+	// tools/call hutch_list_boxes
+	boxesResp := mcpCall(adminTok.Secret, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      3,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "hutch_list_boxes",
+			"arguments": map[string]any{},
+		},
+	})
+	boxesResult := boxesResp["result"].(map[string]any)
+	if isErr, _ := boxesResult["isError"].(bool); isErr {
+		t.Fatalf("hutch_list_boxes returned error: %+v", boxesResult)
+	}
+	content0 := boxesResult["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(content0, "mcp-box") {
+		t.Fatalf("hutch_list_boxes missing mcp-box: %s", content0)
+	}
+
+	// tools/call hutch_run_agent with admin token -> succeeds.
+	runResp := mcpCall(adminTok.Secret, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      4,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "hutch_run_agent",
+			"arguments": map[string]any{
+				"box":    "mcp-box",
+				"prompt": "say hi",
+				"agent":  "claude",
+			},
+		},
+	})
+	runResult := runResp["result"].(map[string]any)
+	if isErr, _ := runResult["isError"].(bool); isErr {
+		t.Fatalf("hutch_run_agent returned error: %+v", runResult)
+	}
+	runText := runResult["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(runText, "MCP done!") {
+		t.Fatalf("hutch_run_agent missing output: %s", runText)
+	}
+
+	// tools/call hutch_run_agent with boxes:read token -> isError: true (forbidden).
+	deniedResp := mcpCall(readOnlyTok.Secret, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      5,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "hutch_run_agent",
+			"arguments": map[string]any{
+				"box":    "mcp-box",
+				"prompt": "say hi",
+			},
+		},
+	})
+	deniedResult := deniedResp["result"].(map[string]any)
+	if isErr, _ := deniedResult["isError"].(bool); !isErr {
+		t.Fatalf("expected isError:true for missing run scope, got: %+v", deniedResult)
+	}
+}

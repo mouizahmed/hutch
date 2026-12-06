@@ -53,6 +53,9 @@ type Key struct {
 	// what the user granted that project.
 	Request bool
 	Doc     string
+
+	segs          []string
+	defaultParsed any
 }
 
 var (
@@ -69,6 +72,8 @@ var Keys = []*Key{
 		Doc: "your machine's SSH target, like me@hetzner (set by hutch setup or join); kept on each computer, never synced"},
 	{Path: "default_agent", Kind: String, Default: "claude", Layers: userProject,
 		Doc: "agent for new threads without --agent or --cmd"},
+	{Path: "agents", Kind: List, Layers: userProject,
+		Doc: "agents to install into templates (empty: default_agent plus any logged-in, configured, or custom agents)"},
 
 	{Path: "size.cpu", Kind: Int, Default: int64(4), Min: "1", Max: "64", Layers: project,
 		Doc: "vCPUs of every new box"},
@@ -135,6 +140,8 @@ var Keys = []*Key{
 		Doc: "the address other machines dial when this machine leads (default: the SSH host the CLI reaches it by)"},
 	{Path: "machine.link_port", Kind: Int, Default: int64(7443), Min: "1", Max: "65535", Layers: machine,
 		Doc: "the worker link's port on the lead; open only once a second machine is added"},
+	{Path: "api.listen", Kind: String, Layers: machine,
+		Doc: "HTTP/JSON API and MCP listen address, like 127.0.0.1:7420 (empty disables the HTTP API)"},
 	{Path: "machines.heartbeat", Kind: Duration, Default: "10s", Min: "1s", Max: "5m", Layers: machine,
 		Doc: "keepalive on each worker link"},
 	{Path: "machines.unreachable_after", Kind: Duration, Default: "30s", Min: "5s", Max: "1h", Layers: machine,
@@ -223,6 +230,11 @@ var Keys = []*Key{
 		Doc: "chunks younger than this are never deleted, so a sweep can't race an upload"},
 }
 
+var (
+	exactKeys    map[string]*Key
+	wildcardKeys []*Key
+)
+
 func init() {
 	for _, k := range Keys {
 		if !k.Request {
@@ -231,24 +243,41 @@ func init() {
 		Keys = append(Keys, &Key{Path: "grants.*." + k.Path, Kind: k.Kind, Enum: k.Enum, Layers: user,
 			Doc: "granted to this project: " + k.Doc})
 	}
+	exactKeys = make(map[string]*Key, len(Keys))
 	for _, k := range Keys {
 		if k.Default != nil {
-			if _, err := k.Parse(k.Default); err != nil {
+			v, err := k.Parse(k.Default)
+			if err != nil {
 				panic(fmt.Sprintf("config: default of %s: %v", k.Path, err))
 			}
+			k.defaultParsed = v
+		}
+		k.segs = strings.Split(k.Path, ".")
+		if slices.Contains(k.segs, "*") {
+			wildcardKeys = append(wildcardKeys, k)
+		} else {
+			exactKeys[k.Path] = k
 		}
 	}
 }
 
 // Lookup finds the key for a path. Paths match keys segment by segment.
 func Lookup(path []string) *Key {
-	for _, k := range Keys {
-		segs := strings.Split(k.Path, ".")
-		if len(segs) != len(path) {
+	if len(path) == 1 {
+		if k, ok := exactKeys[path[0]]; ok && len(k.segs) == 1 {
+			return k
+		}
+	} else if len(path) > 1 {
+		if k, ok := exactKeys[strings.Join(path, ".")]; ok && len(k.segs) == len(path) {
+			return k
+		}
+	}
+	for _, k := range wildcardKeys {
+		if len(k.segs) != len(path) {
 			continue
 		}
 		match := true
-		for i, s := range segs {
+		for i, s := range k.segs {
 			if s != "*" && s != path[i] {
 				match = false
 				break
@@ -416,12 +445,22 @@ func ParseDuration(s string) (time.Duration, error) {
 		if i == 0 {
 			return 0, fmt.Errorf("invalid duration %q", in)
 		}
-		n, _ := strconv.ParseInt(s[:i], 10, 64)
+		n, err := strconv.ParseInt(s[:i], 10, 64)
+		if err != nil {
+			return 0, fmt.Errorf("invalid duration %q: overflow", in)
+		}
 		s = s[i:]
 		found := false
 		for _, u := range units {
 			if strings.HasPrefix(s, u.suffix) {
-				total += time.Duration(n) * u.d
+				if n > math.MaxInt64/int64(u.d) {
+					return 0, fmt.Errorf("invalid duration %q: overflow", in)
+				}
+				part := time.Duration(n) * u.d
+				if total > math.MaxInt64-part {
+					return 0, fmt.Errorf("invalid duration %q: overflow", in)
+				}
+				total += part
 				s = s[len(u.suffix):]
 				found = true
 				break
@@ -449,10 +488,14 @@ func ParseSize(s string) (int64, error) {
 		return 0, fmt.Errorf("invalid size %q (use K, M, G, T)", s)
 	}
 	n, err := strconv.ParseFloat(t[:len(t)-1], 64)
-	if err != nil || n < 0 {
+	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) || n < 0 {
 		return 0, fmt.Errorf("invalid size %q", s)
 	}
-	return int64(math.Round(n * m)), nil
+	bytes := math.Round(n * m)
+	if math.IsNaN(bytes) || math.IsInf(bytes, 0) || bytes < 0 || bytes >= float64(math.MaxInt64) {
+		return 0, fmt.Errorf("size %q overflows", s)
+	}
+	return int64(bytes), nil
 }
 
 func parsePercent(s string) (float64, error) {

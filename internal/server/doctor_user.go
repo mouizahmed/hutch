@@ -1,12 +1,16 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/auth"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
 )
@@ -53,16 +57,54 @@ func (s *Server) doctorUser(defaultAgent string) []api.Check {
 		}
 		logins[c.Part] = c.Files
 	}
+	s.mu.Lock()
+	revoked := maps.Clone(s.revoked)
+	s.mu.Unlock()
+	recs, _ := s.authRecords()
+	recByID := map[string]authRecord{}
+	providers := 0
+	for _, r := range recs {
+		recByID[r.ID] = r
+		if r.Kind == "provider" {
+			providers++
+		}
+	}
+	now := time.Now().UTC()
 	for _, a := range set.Sorted() {
 		files, exists := logins[a.Name]
-		if !exists && a.Name != defaultAgent {
+		rec, hasRec := recByID[a.Name]
+		if !exists && !hasRec && a.Name != defaultAgent {
 			continue // Other built-in agents and GitHub are optional.
 		}
+		if hasRec {
+			secs, err := s.authSecrets(a.Name)
+			if err != nil || len(secs) == 0 || len(secs[0].Placeholders) == 0 {
+				add("login "+a.Name, "fail", "stored API key placeholder is missing", "hutch auth set "+a.Name)
+			} else if rec.Kind == "api_key" {
+				add("login "+a.Name, "ok", fmt.Sprintf("sealed API key (%s → %s)", rec.Env, strings.Join(rec.Hosts, ", ")), "")
+			} else {
+				exp := rec.ExpiresAt
+				if exp.IsZero() {
+					exp = s.inferExpiry(a.Name, secs)
+				}
+				switch auth.EvaluateHealth(rec.Kind, exp, revoked[a.Name], now, authExpiringLead) {
+				case auth.HealthRevoked:
+					add("login "+a.Name, "fail", "OAuth login was revoked by provider", "hutch auth login "+a.Name)
+				case auth.HealthExpired:
+					add("login "+a.Name, "fail", "OAuth token expired", "hutch auth login "+a.Name)
+				case auth.HealthExpiring:
+					add("login "+a.Name, "warn", "OAuth token expires within 15m (proactive refresh pending)", "hutch auth status")
+				default:
+					add("login "+a.Name, "ok", "host-side OAuth login sealed with placeholders", "")
+				}
+			}
+			continue
+		}
 		if !exists {
-			if len(a.Credentials) == 0 {
+			if len(a.Credentials) == 0 && a.APIKey == nil {
 				add("login "+a.Name, "ok", "adapter does not declare a Hutch-managed login", "")
 			} else {
-				add("login "+a.Name, "warn", "no login captured for the default agent", "hutch login "+a.Name+" (or configure the agent's own authentication)")
+				add("login "+a.Name, "warn", "no login captured for the default agent", "hutch login "+a.Name+" or hutch auth set "+a.Name)
 			}
 			continue
 		}
@@ -71,7 +113,56 @@ func (s *Server) doctorUser(defaultAgent string) []api.Check {
 			add("login "+a.Name, "fail", "stored proxy credentials could not be read", "hutch login "+a.Name)
 			continue
 		}
-		checks = append(checks, capturedLoginCheck(a, files, secrets))
+		c := capturedLoginCheck(a, files, secrets)
+		if c.Status == "ok" {
+			exp := s.inferExpiry(a.Name, secrets)
+			switch auth.EvaluateHealth("oauth", exp, revoked[a.Name], now, authExpiringLead) {
+			case auth.HealthRevoked:
+				c.Status, c.Detail, c.Fix = "fail", "OAuth refresh was refused by provider (invalid_grant)", "hutch login "+a.Name
+			case auth.HealthExpired:
+				c.Status, c.Detail, c.Fix = "warn", "access token expired (will refresh on next use or proactively)", "hutch login "+a.Name
+			case auth.HealthExpiring:
+				c.Status, c.Detail = "ok", "captured token fields and proxy placeholders match (token expiring soon; refresh queued)"
+			}
+		}
+		checks = append(checks, c)
+	}
+	if providers > 0 {
+		add("providers", "ok", fmt.Sprintf("%d sealed custom provider(s) configured", providers), "")
+	}
+	// Check that no synced remote gateway config file leaks plaintext secrets.
+	var leakyGateways []string
+	var sealedGateways int
+	for _, a := range set.Sorted() {
+		if gw, _ := s.gatewayState(a.Name); gw != nil && len(gw.Secrets) > 0 {
+			sealedGateways++
+		}
+		for _, src := range a.Config {
+			if len(src.Gateway) == 0 {
+				continue
+			}
+			for _, f := range layer.Files[a.Name] {
+				if f.Path != src.File {
+					continue
+				}
+				var doc map[string]any
+				if json.Unmarshal(f.Data, &doc) != nil {
+					continue
+				}
+				for _, field := range src.Gateway {
+					if v, ok := agents.MCPField(doc, field); ok {
+						if str, ok := v.(string); ok && keys.LooksSecret(str) {
+							leakyGateways = append(leakyGateways, a.Name+":"+field)
+						}
+					}
+				}
+			}
+		}
+	}
+	if len(leakyGateways) > 0 {
+		add("gateway keys", "fail", "plaintext gateway secret(s) in synced config: "+strings.Join(leakyGateways, ", "), "re-run hutch user sync to move gateway secrets behind the keys proxy")
+	} else if sealedGateways > 0 {
+		add("gateway keys", "ok", fmt.Sprintf("%d adapter gateway(s) sealed with proxy placeholders", sealedGateways), "")
 	}
 	proxied, real, err := s.mcpLogins(set)
 	if err != nil {
