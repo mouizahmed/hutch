@@ -52,13 +52,14 @@ func (m *Mem) Get(_ context.Context, key string) ([]byte, error) {
 	return append([]byte(nil), o.data...), nil
 }
 
-func (m *Mem) Fetch(ctx context.Context, key string) ([]byte, Object, error) {
-	data, err := m.Get(ctx, key)
-	if err != nil {
-		return nil, Object{}, err
+func (m *Mem) Fetch(_ context.Context, key string) ([]byte, Object, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	o, ok := m.objects[key]
+	if !ok {
+		return nil, Object{}, fmt.Errorf("%s: %w", key, ErrNotFound)
 	}
-	o, err := m.Head(ctx, key)
-	return data, o, err
+	return append([]byte(nil), o.data...), Object{Key: key, Size: int64(len(o.data)), Modified: o.mod, ETag: o.etag}, nil
 }
 
 func (m *Mem) Head(_ context.Context, key string) (Object, error) {

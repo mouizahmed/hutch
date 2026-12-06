@@ -71,7 +71,18 @@ func New(cfg Config) (*S3, error) {
 			return nil, fmt.Errorf("bucket endpoint %q: want https://host[:port]", cfg.Endpoint)
 		}
 	}
-	return &S3{cfg: cfg, client: &http.Client{Timeout: 5 * time.Minute}}, nil
+	tr := &http.Transport{
+		MaxIdleConns:        64,
+		MaxIdleConnsPerHost: 32,
+		IdleConnTimeout:     90 * time.Second,
+		ForceAttemptHTTP2:   true,
+	}
+	return &S3{cfg: cfg, client: &http.Client{Transport: tr, Timeout: 5 * time.Minute}}, nil
+}
+
+func drainAndClose(body io.ReadCloser) {
+	_, _ = io.Copy(io.Discard, io.LimitReader(body, 64<<10))
+	_ = body.Close()
 }
 
 // url addresses AWS buckets virtual-hosted and others path-style, which every
@@ -106,15 +117,19 @@ func (s *S3) do(ctx context.Context, method, key string, query url.Values, body 
 		return nil, err
 	}
 	if resp.StatusCode/100 != 2 {
-		defer resp.Body.Close()
+		defer drainAndClose(resp.Body)
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		switch resp.StatusCode {
 		case http.StatusNotFound:
 			return nil, fmt.Errorf("%s: %w", key, ErrNotFound)
-		case http.StatusPreconditionFailed, http.StatusConflict:
+		case http.StatusPreconditionFailed:
 			if header.Get("If-None-Match") != "" {
 				return nil, fmt.Errorf("%s: %w", key, ErrExists)
 			}
+			if header.Get("If-Match") != "" {
+				return nil, fmt.Errorf("%s: %w", key, ErrChanged)
+			}
+		case http.StatusConflict:
 			if header.Get("If-Match") != "" {
 				return nil, fmt.Errorf("%s: %w", key, ErrChanged)
 			}
@@ -144,7 +159,7 @@ func (s *S3) Put(ctx context.Context, key string, data []byte, ifAbsent bool) er
 	if err != nil {
 		return err
 	}
-	resp.Body.Close()
+	drainAndClose(resp.Body)
 	return nil
 }
 
@@ -152,13 +167,19 @@ func (s *S3) Put(ctx context.Context, key string, data []byte, ifAbsent bool) er
 func (s *S3) Create(ctx context.Context) error {
 	var body []byte
 	if s.cfg.Region != "us-east-1" {
-		body = []byte(`<CreateBucketConfiguration><LocationConstraint>` + s.cfg.Region + `</LocationConstraint></CreateBucketConfiguration>`)
+		var buf bytes.Buffer
+		buf.WriteString(`<CreateBucketConfiguration><LocationConstraint>`)
+		if err := xml.EscapeText(&buf, []byte(s.cfg.Region)); err != nil {
+			return err
+		}
+		buf.WriteString(`</LocationConstraint></CreateBucketConfiguration>`)
+		body = buf.Bytes()
 	}
 	resp, err := s.do(ctx, http.MethodPut, "", nil, body, nil)
 	if err != nil {
 		return err
 	}
-	resp.Body.Close()
+	drainAndClose(resp.Body)
 	return nil
 }
 
@@ -172,7 +193,7 @@ func (s *S3) Fetch(ctx context.Context, key string) ([]byte, Object, error) {
 	if err != nil {
 		return nil, Object{}, err
 	}
-	defer resp.Body.Close()
+	defer drainAndClose(resp.Body)
 	data, err := io.ReadAll(resp.Body)
 	mod, _ := http.ParseTime(resp.Header.Get("Last-Modified"))
 	return data, Object{Key: key, Size: int64(len(data)), Modified: mod, ETag: resp.Header.Get("ETag")}, err
@@ -183,7 +204,7 @@ func (s *S3) Head(ctx context.Context, key string) (Object, error) {
 	if err != nil {
 		return Object{}, err
 	}
-	resp.Body.Close()
+	drainAndClose(resp.Body)
 	mod, _ := http.ParseTime(resp.Header.Get("Last-Modified"))
 	return Object{Key: key, Size: resp.ContentLength, Modified: mod, ETag: resp.Header.Get("ETag")}, nil
 }
@@ -196,7 +217,7 @@ func (s *S3) Delete(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
-	resp.Body.Close()
+	drainAndClose(resp.Body)
 	return nil
 }
 
@@ -210,7 +231,7 @@ func (s *S3) DeleteIfMatch(ctx context.Context, key, etag string) error {
 	if err != nil {
 		return err
 	}
-	resp.Body.Close()
+	drainAndClose(resp.Body)
 	return nil
 }
 
@@ -221,7 +242,11 @@ func CheckConditionalDelete(ctx context.Context, b Bucket) error {
 	if err := b.Put(ctx, probe, []byte("probe"), true); err != nil {
 		return err
 	}
-	defer b.Delete(ctx, probe)
+	defer func() {
+		cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = b.Delete(cleanCtx, probe)
+	}()
 	err := b.DeleteIfMatch(ctx, probe, `"00000000000000000000000000000000"`)
 	if !errors.Is(err, ErrChanged) {
 		return fmt.Errorf("bucket must support conditional deletes (If-Match) for garbage collection: %v", err)
@@ -232,6 +257,7 @@ func CheckConditionalDelete(ctx context.Context, b Bucket) error {
 func (s *S3) List(ctx context.Context, prefix string) ([]Object, error) {
 	var out []Object
 	token := ""
+	seen := map[string]bool{}
 	for {
 		q := url.Values{"list-type": {"2"}, "prefix": {prefix}}
 		if token != "" {
@@ -252,16 +278,23 @@ func (s *S3) List(ctx context.Context, prefix string) ([]Object, error) {
 			NextContinuationToken string `xml:"NextContinuationToken"`
 		}
 		err = xml.NewDecoder(resp.Body).Decode(&page)
-		resp.Body.Close()
+		drainAndClose(resp.Body)
 		if err != nil {
 			return nil, fmt.Errorf("bucket list: %w", err)
 		}
 		for _, c := range page.Contents {
 			out = append(out, Object{Key: c.Key, Size: c.Size, Modified: c.LastModified, ETag: c.ETag})
 		}
-		if !page.IsTruncated || page.NextContinuationToken == "" {
+		if !page.IsTruncated {
 			return out, nil
 		}
+		if page.NextContinuationToken == "" {
+			return nil, errors.New("bucket list: truncated response without continuation token")
+		}
+		if seen[page.NextContinuationToken] {
+			return nil, errors.New("bucket list: repeated continuation token")
+		}
+		seen[page.NextContinuationToken] = true
 		token = page.NextContinuationToken
 	}
 }

@@ -41,7 +41,9 @@ func (s *Store) GC(ctx context.Context, keyFor ManifestKey, grace time.Duration)
 	}
 	used := map[string]bool{}
 	var mu sync.Mutex
-	g, gctx := errgroup.WithContext(ctx)
+	mctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	g, gctx := errgroup.WithContext(mctx)
 	g.SetLimit(parallel)
 	for _, o := range objs {
 		if strings.HasPrefix(o.Key, "chunks/") {
@@ -50,6 +52,8 @@ func (s *Store) GC(ctx context.Context, keyFor ManifestKey, grace time.Duration)
 		}
 		k, ok, err := keyFor(ctx, o.Key)
 		if err != nil {
+			cancel()
+			_ = g.Wait()
 			return st, fmt.Errorf("gc: %s: %w", o.Key, err)
 		}
 		if !ok {

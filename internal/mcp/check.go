@@ -174,9 +174,15 @@ func CheckFile(ctx context.Context, path, key string, fields agents.MCPFields, t
 		} else if s.Type == "sse" || s.Type == "websocket" {
 			r.Status, r.Detail = "warn", "legacy SSE/WebSocket transport needs a native client check"
 		} else {
-			cctx, cancel := context.WithTimeout(ctx, timeout)
+			cctx := ctx
+			var cancel context.CancelFunc
+			if timeout > 0 {
+				cctx, cancel = context.WithTimeout(ctx, timeout)
+			}
 			n, err := check(cctx, s)
-			cancel()
+			if cancel != nil {
+				cancel()
+			}
 			if errors.Is(err, errAuth) {
 				r.Status, r.Detail = "warn", errAuth.Error()
 			} else if errors.Is(err, errVersion) {
@@ -215,7 +221,7 @@ func check(ctx context.Context, s spec) (int, error) {
 		}
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-		cmd.WaitDelay = time.Second
+		cmd.WaitDelay = 2 * time.Second
 		stdin, err := cmd.StdinPipe()
 		if err != nil {
 			return 0, errors.New("cannot open MCP command input")
@@ -228,6 +234,8 @@ func check(ctx context.Context, s spec) (int, error) {
 			return 0, errors.New("MCP command could not start; check the executable and arguments")
 		}
 		defer func() { stdin.Close(); syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); cmd.Wait() }()
+		stop := context.AfterFunc(ctx, func() { stdout.Close() })
+		defer stop()
 		scan := bufio.NewScanner(stdout)
 		scan.Buffer(make([]byte, 4096), maxMessage)
 		talk = func(r request) (json.RawMessage, error) {
@@ -422,7 +430,9 @@ func (h *httpExchange) close() {
 	if h.session == "" {
 		return
 	}
-	r, err := http.NewRequestWithContext(h.ctx, http.MethodDelete, h.spec.URL, nil)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(h.ctx), 2*time.Second)
+	defer cancel()
+	r, err := http.NewRequestWithContext(ctx, http.MethodDelete, h.spec.URL, nil)
 	if err != nil {
 		return
 	}

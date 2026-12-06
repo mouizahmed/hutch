@@ -97,11 +97,15 @@ func (c *Client) Machine(ctx context.Context, version, arch string) (dir string,
 			dir = ""
 		}
 	}()
-	f, err := os.Create(filepath.Join(dir, "bundle.tar.gz"))
+	bundlePath := filepath.Join(dir, "bundle.tar.gz")
+	f, err := os.Create(bundlePath)
 	if err != nil {
 		return dir, err
 	}
-	defer f.Close()
+	defer func() {
+		f.Close()
+		os.Remove(bundlePath)
+	}()
 	body, err := c.get(ctx, base+asset)
 	if err != nil {
 		return dir, err

@@ -1,6 +1,7 @@
 package link
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -102,5 +103,69 @@ func TestStillAliveWithoutTimes(t *testing.T) {
 	}
 	if err := StillAlive(ctx, b, "w-a", "a"); err == nil || !strings.Contains(err.Error(), "can't be told down") {
 		t.Fatalf("a heartbeat with no time: %v", err)
+	}
+}
+
+type countingBucket struct {
+	bucket.Bucket
+	gets    []string
+	missing map[string]bool
+}
+
+func (c *countingBucket) Get(ctx context.Context, key string) ([]byte, error) {
+	c.gets = append(c.gets, key)
+	if c.missing[key] {
+		return nil, bucket.ErrNotFound
+	}
+	return c.Bucket.Get(ctx, key)
+}
+
+func TestHighestRecordDescendingAndSkipsNotFound(t *testing.T) {
+	ctx := t.Context()
+	ca, _, err := pki.NewCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mem := bucket.NewMem()
+	for term := int64(1); term <= 5; term++ {
+		if err := PutRecord(ctx, mem, ca, Record{Term: term, Address: "a:1", WorkerID: "w"}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Term 6 disappeared concurrently between List and Get.
+	if err := PutRecord(ctx, mem, ca, Record{Term: 6, Address: "gone:1", WorkerID: "w"}, false); err != nil {
+		t.Fatal(err)
+	}
+	cb := &countingBucket{Bucket: mem, missing: map[string]bool{recordKey(6): true}}
+	r, ok, err := HighestRecord(ctx, cb, ca.Cert)
+	if err != nil || !ok || r.Term != 5 {
+		t.Fatalf("HighestRecord: %+v %v %v, want term 5", r, ok, err)
+	}
+	// Should have only fetched term 6 (ErrNotFound) and term 5 (valid), stopping immediately.
+	if len(cb.gets) != 2 || cb.gets[0] != recordKey(6) || cb.gets[1] != recordKey(5) {
+		t.Fatalf("Get order = %v, want [%s %s]", cb.gets, recordKey(6), recordKey(5))
+	}
+}
+
+func TestStillAliveRejectsCorruptOrInvalidInterval(t *testing.T) {
+	ctx := t.Context()
+	b := bucket.NewMem()
+	if err := b.Put(ctx, aliveKey("bad-json"), []byte("{not json"), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := StillAlive(ctx, b, "bad-json", "bad-json"); err == nil {
+		t.Fatal("StillAlive returned nil for corrupt JSON heartbeat")
+	}
+	if err := PutAlive(ctx, b, "zero-int", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := StillAlive(ctx, b, "zero-int", "zero-int"); err == nil {
+		t.Fatal("StillAlive returned nil for zero interval heartbeat")
+	}
+	if err := PutAlive(ctx, b, "neg-int", -time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := StillAlive(ctx, b, "neg-int", "neg-int"); err == nil {
+		t.Fatal("StillAlive returned nil for negative interval heartbeat")
 	}
 }

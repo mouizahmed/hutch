@@ -21,6 +21,7 @@ func ServeSocket(ctx context.Context, path string, mux Mux, streams Streams) err
 	if err != nil {
 		return err
 	}
+	defer ln.Close()
 	if err := os.Chmod(path, 0o660); err != nil {
 		return err
 	}
@@ -29,7 +30,8 @@ func ServeSocket(ctx context.Context, path string, mux Mux, streams Streams) err
 			os.Chown(path, -1, int(st.Gid))
 		}
 	}
-	context.AfterFunc(ctx, func() { ln.Close() })
+	stop := context.AfterFunc(ctx, func() { ln.Close() })
+	defer stop()
 	for {
 		conn, err := ln.Accept()
 		if err != nil {

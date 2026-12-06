@@ -1,6 +1,7 @@
 package link
 
 import (
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/rand"
@@ -10,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -61,24 +63,36 @@ func HighestRecord(ctx context.Context, b bucket.Bucket, ca *x509.Certificate) (
 	if err != nil {
 		return Record{}, false, err
 	}
-	var best Record
-	found := false
+	type candidate struct {
+		key  string
+		term int64
+	}
+	candidates := make([]candidate, 0, len(objs))
 	for _, o := range objs {
 		term, err := strconv.ParseInt(strings.TrimPrefix(o.Key, recordPrefix), 10, 64)
-		if err != nil || (found && term <= best.Term) {
+		if err != nil {
 			continue
 		}
-		data, err := b.Get(ctx, o.Key)
+		candidates = append(candidates, candidate{key: o.Key, term: term})
+	}
+	slices.SortFunc(candidates, func(a, b candidate) int {
+		return cmp.Compare(b.term, a.term)
+	})
+	for _, c := range candidates {
+		data, err := b.Get(ctx, c.key)
+		if errors.Is(err, bucket.ErrNotFound) {
+			continue
+		}
 		if err != nil {
 			return Record{}, false, err
 		}
 		var r Record
-		if json.Unmarshal(data, &r) != nil || r.Term != term || !ecdsa.VerifyASN1(pub, r.digest(), r.Sig) {
+		if json.Unmarshal(data, &r) != nil || r.Term != c.term || !ecdsa.VerifyASN1(pub, r.digest(), r.Sig) {
 			continue
 		}
-		best, found = r, true
+		return r, true, nil
 	}
-	return best, found, nil
+	return Record{}, false, nil
 }
 
 // SaveBucket keeps the bucket's configuration, so a worker without a lead can
@@ -172,8 +186,11 @@ func StillAlive(ctx context.Context, b bucket.Bucket, id, name string) error {
 		return fmt.Errorf("reading %s's heartbeat in the bucket: %w", name, err)
 	}
 	var h heartbeat
-	if json.Unmarshal(data, &h) != nil || h.Every <= 0 {
-		return nil
+	if err := json.Unmarshal(data, &h); err != nil {
+		return fmt.Errorf("invalid heartbeat for %s in the bucket: %w", name, err)
+	}
+	if h.Every <= 0 {
+		return fmt.Errorf("invalid heartbeat interval (%s) for %s in the bucket", h.Every, name)
 	}
 	now, err := bucketNow(ctx, b)
 	if err != nil {

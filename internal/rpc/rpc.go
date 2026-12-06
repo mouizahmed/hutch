@@ -66,7 +66,7 @@ func (o *Out) Writers() (stdout, stderr io.Writer) {
 type writerFunc func([]byte) error
 
 func (f writerFunc) Write(b []byte) (int, error) {
-	if err := f(append([]byte(nil), b...)); err != nil {
+	if err := f(b); err != nil {
 		return 0, err
 	}
 	return len(b), nil
@@ -101,7 +101,10 @@ func Serve(ctx context.Context, sess *yamux.Session, mux Mux, streams Streams) e
 }
 
 func handle(ctx context.Context, conn net.Conn, mux Mux, streams Streams) {
-	defer conn.Close()
+	defer func() {
+		conn.SetReadDeadline(time.Now())
+		conn.Close()
+	}()
 	var req Request
 	if err := wire.ReadMax(conn, &req, wire.MaxRPCFrame); err != nil {
 		return
@@ -175,8 +178,13 @@ func Stream(ctx context.Context, sess *yamux.Session, method string, params any,
 // Call calls method and decodes its result into result (which may be nil).
 func Call(ctx context.Context, sess *yamux.Session, method string, params, result any) error {
 	return Stream(ctx, sess, method, params, func(f Frame) error {
-		if f.Type == FrameResult && result != nil {
-			return json.Unmarshal(f.Result, result)
+		switch f.Type {
+		case FrameExit:
+			return errors.New("unexpected exit frame")
+		case FrameResult:
+			if result != nil {
+				return json.Unmarshal(f.Result, result)
+			}
 		}
 		return nil
 	})
@@ -192,6 +200,8 @@ func CallOutput(ctx context.Context, sess *yamux.Session, method string, params,
 		case FrameStderr:
 			_, err := stderr.Write(f.Data)
 			return err
+		case FrameExit:
+			return errors.New("unexpected exit frame")
 		case FrameResult:
 			if result != nil {
 				return json.Unmarshal(f.Result, result)
@@ -212,6 +222,8 @@ func Exec(ctx context.Context, sess *yamux.Session, method string, params any, s
 		case FrameStderr:
 			_, err := stderr.Write(f.Data)
 			return err
+		case FrameResult:
+			return errors.New("unexpected result frame")
 		case FrameExit:
 			code = f.ExitCode
 		}
@@ -226,6 +238,17 @@ func Decode(params json.RawMessage, v any) error {
 		return errors.New("missing params")
 	}
 	return json.Unmarshal(params, v)
+}
+
+// Typed adapts a handler with decoded params into a Handler.
+func Typed[P any](fn func(context.Context, P, *Out) (any, error)) Handler {
+	return func(ctx context.Context, params json.RawMessage, out *Out) (any, error) {
+		var p P
+		if err := Decode(params, &p); err != nil {
+			return nil, err
+		}
+		return fn(ctx, p, out)
+	}
 }
 
 // Relay forwards a call from one session to another, frame by frame, so the
@@ -261,6 +284,9 @@ func WriteError(conn net.Conn, err error) error {
 
 // OpenStream sends a request for a StreamHandler and returns the stream.
 func OpenStream(ctx context.Context, sess *yamux.Session, method string, params any) (net.Conn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	conn, err := sess.Open()
 	if err != nil {
 		return nil, err
@@ -301,6 +327,8 @@ func Splice(a, b net.Conn) {
 	go func() { io.Copy(a, b); done <- struct{}{} }()
 	go func() { io.Copy(b, a); done <- struct{}{} }()
 	<-done
+	a.SetDeadline(time.Now())
+	b.SetDeadline(time.Now())
 	a.Close()
 	b.Close()
 	<-done

@@ -2,6 +2,7 @@ package durable
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/mouizahmed/hutch/internal/bucket"
 )
@@ -28,8 +30,15 @@ const Format = 2
 const parallel = 8
 
 var (
-	encoder, _ = zstd.NewWriter(nil)
-	decoder, _ = zstd.NewReader(nil)
+	encoder, _      = zstd.NewWriter(nil)
+	decoder, _      = zstd.NewReader(nil)
+	chunkDecoder, _ = zstd.NewReader(nil, zstd.WithDecoderMaxMemory(64<<20))
+	chunkBufPool    = sync.Pool{
+		New: func() any {
+			b := make([]byte, ChunkSize)
+			return &b
+		},
+	}
 )
 
 // Store reads and writes chunks and manifests in a bucket.
@@ -197,6 +206,7 @@ func (s *Store) PutFile(ctx context.Context, k Key, f io.ReaderAt, size int64, r
 	out := &File{Size: size, Chunks: make([]string, n)}
 	st := Stats{Chunks: n}
 	var mu sync.Mutex
+	var sf singleflight.Group
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(parallel)
 	for i := 0; i < n; i++ {
@@ -204,8 +214,12 @@ func (s *Store) PutFile(ctx context.Context, k Key, f io.ReaderAt, size int64, r
 		if change != nil {
 			c = change(i)
 		}
-		if c == Same && (ref == nil || i >= len(ref.Chunks) || ref.Size != size) {
-			c = Changed
+		if c == Same {
+			canReuse := ref != nil && i < len(ref.Chunks) &&
+				(ref.Size == size || (int64(i+1)*ChunkSize <= ref.Size && int64(i+1)*ChunkSize <= size))
+			if !canReuse {
+				c = Changed
+			}
 		}
 		switch c {
 		case Hole:
@@ -215,9 +229,15 @@ func (s *Store) PutFile(ctx context.Context, k Key, f io.ReaderAt, size int64, r
 			continue
 		}
 		g.Go(func() error {
-			buf := make([]byte, min(ChunkSize, size-int64(i)*ChunkSize))
-			if _, err := f.ReadAt(buf, int64(i)*ChunkSize); err != nil && !errors.Is(err, io.EOF) {
+			bp := chunkBufPool.Get().(*[]byte)
+			defer chunkBufPool.Put(bp)
+			buf := (*bp)[:min(ChunkSize, size-int64(i)*ChunkSize)]
+			nr, err := f.ReadAt(buf, int64(i)*ChunkSize)
+			if err != nil && !errors.Is(err, io.EOF) {
 				return err
+			}
+			if nr < len(buf) {
+				return io.ErrUnexpectedEOF
 			}
 			if allZero(buf) {
 				mu.Lock()
@@ -225,17 +245,26 @@ func (s *Store) PutFile(ctx context.Context, k Key, f io.ReaderAt, size int64, r
 				mu.Unlock()
 				return nil
 			}
-			id, wrote, err := s.putChunk(gctx, k, buf)
+			id := k.ChunkID(buf)
+			_, err, _ = sf.Do(id, func() (any, error) {
+				wrote, err := s.putChunkByID(gctx, k, id, buf)
+				if err != nil {
+					return nil, err
+				}
+				if wrote > 0 {
+					mu.Lock()
+					st.Uploaded++
+					st.Bytes += int64(wrote)
+					mu.Unlock()
+				}
+				return nil, nil
+			})
 			if err != nil {
 				return err
 			}
 			mu.Lock()
 			out.Chunks[i] = id
 			st.Read++
-			if wrote > 0 {
-				st.Uploaded++
-				st.Bytes += int64(wrote)
-			}
 			mu.Unlock()
 			return nil
 		})
@@ -250,26 +279,52 @@ func (s *Store) PutFile(ctx context.Context, k Key, f io.ReaderAt, size int64, r
 // and the bytes written.
 func (s *Store) putChunk(ctx context.Context, k Key, plain []byte) (string, int, error) {
 	id := k.ChunkID(plain)
-	body := k.Seal(id, encoder.EncodeAll(plain, make([]byte, 0, len(plain)/2)))
-	err := s.Bucket.Put(ctx, ChunkKey(id), body, true)
-	if errors.Is(err, bucket.ErrExists) {
-		obj, herr := s.Bucket.Head(ctx, ChunkKey(id))
-		if herr != nil {
-			return "", 0, herr
-		}
-		if s.Refresh == 0 || time.Since(obj.Modified) < s.Refresh {
-			return id, 0, nil
-		}
-		err = s.Bucket.Put(ctx, ChunkKey(id), body, false)
-	}
+	wrote, err := s.putChunkByID(ctx, k, id, plain)
 	if err != nil {
 		return "", 0, err
 	}
-	return id, len(body), nil
+	return id, wrote, nil
+}
+
+func (s *Store) putChunkByID(ctx context.Context, k Key, id string, plain []byte) (int, error) {
+	key := ChunkKey(id)
+	obj, err := s.Bucket.Head(ctx, key)
+	if err == nil {
+		if s.Refresh == 0 || time.Since(obj.Modified) < s.Refresh {
+			return 0, nil
+		}
+		body := k.Seal(id, encoder.EncodeAll(plain, make([]byte, 0, len(plain)/2)))
+		if err := s.Bucket.Put(ctx, key, body, false); err != nil {
+			return 0, err
+		}
+		return len(body), nil
+	}
+	if !errors.Is(err, bucket.ErrNotFound) {
+		return 0, err
+	}
+	body := k.Seal(id, encoder.EncodeAll(plain, make([]byte, 0, len(plain)/2)))
+	err = s.Bucket.Put(ctx, key, body, true)
+	if errors.Is(err, bucket.ErrExists) {
+		obj, herr := s.Bucket.Head(ctx, key)
+		if herr != nil {
+			return 0, herr
+		}
+		if s.Refresh == 0 || time.Since(obj.Modified) < s.Refresh {
+			return 0, nil
+		}
+		err = s.Bucket.Put(ctx, key, body, false)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return len(body), nil
 }
 
 // GetFile writes a file from its manifest entry into dst, leaving zero chunks as holes.
 func (s *Store) GetFile(ctx context.Context, k Key, f *File, dst *os.File) error {
+	if err := dst.Truncate(0); err != nil {
+		return err
+	}
 	if err := dst.Truncate(f.Size); err != nil {
 		return err
 	}
@@ -293,37 +348,63 @@ func (s *Store) GetFile(ctx context.Context, k Key, f *File, dst *os.File) error
 
 // GetChunk reads a chunk, from the cache when it has it, and checks it against its id.
 func (s *Store) GetChunk(ctx context.Context, k Key, id string) ([]byte, error) {
-	var body []byte
 	if s.Cache != nil {
-		body = s.Cache.get(id)
-	}
-	cached := body != nil
-	if !cached {
-		var err error
-		if body, err = s.Bucket.Get(ctx, ChunkKey(id)); err != nil {
-			return nil, err
+		if body := s.Cache.get(id); body != nil {
+			if plain, err := decodeChunk(k, id, body); err == nil {
+				return plain, nil
+			}
+			s.Cache.remove(id)
 		}
 	}
-	z, err := k.Open(id, body)
+	body, err := s.Bucket.Get(ctx, ChunkKey(id))
 	if err != nil {
 		return nil, err
 	}
-	plain, err := decoder.DecodeAll(z, make([]byte, 0, ChunkSize))
+	plain, err := decodeChunk(k, id, body)
 	if err != nil {
-		return nil, fmt.Errorf("chunk %s: %w", id, err)
+		return nil, err
 	}
-	if k.ChunkID(plain) != id {
-		return nil, fmt.Errorf("chunk %s: contents don't match its id", id)
-	}
-	if s.Cache != nil && !cached {
+	if s.Cache != nil {
 		s.Cache.put(id, body)
 	}
 	return plain, nil
 }
 
+func decodeChunk(k Key, id string, body []byte) ([]byte, error) {
+	z, err := k.Open(id, body)
+	if err != nil {
+		return nil, err
+	}
+	plain, err := chunkDecoder.DecodeAll(z, make([]byte, 0, ChunkSize))
+	if err != nil {
+		return nil, fmt.Errorf("chunk %s: %w", id, err)
+	}
+	if len(plain) > ChunkSize {
+		return nil, fmt.Errorf("chunk %s: decoded size %d exceeds %d", id, len(plain), ChunkSize)
+	}
+	if k.ChunkID(plain) != id {
+		return nil, fmt.Errorf("chunk %s: contents don't match its id", id)
+	}
+	return plain, nil
+}
+
 func allZero(b []byte) bool {
+	for len(b) >= 64 {
+		v := binary.NativeEndian.Uint64(b[0:8]) |
+			binary.NativeEndian.Uint64(b[8:16]) |
+			binary.NativeEndian.Uint64(b[16:24]) |
+			binary.NativeEndian.Uint64(b[24:32]) |
+			binary.NativeEndian.Uint64(b[32:40]) |
+			binary.NativeEndian.Uint64(b[40:48]) |
+			binary.NativeEndian.Uint64(b[48:56]) |
+			binary.NativeEndian.Uint64(b[56:64])
+		if v != 0 {
+			return false
+		}
+		b = b[64:]
+	}
 	for len(b) >= 8 {
-		if b[0]|b[1]|b[2]|b[3]|b[4]|b[5]|b[6]|b[7] != 0 {
+		if binary.NativeEndian.Uint64(b[0:8]) != 0 {
 			return false
 		}
 		b = b[8:]
@@ -344,25 +425,70 @@ type Cache struct {
 	mu    sync.Mutex
 }
 
-func (c *Cache) path(id string) string { return filepath.Join(c.Dir, id) }
+func validCacheID(id string) bool {
+	if id == "" {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if !('0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z') {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *Cache) path(id string) (string, bool) {
+	if !validCacheID(id) {
+		return "", false
+	}
+	return filepath.Join(c.Dir, id), true
+}
 
 func (c *Cache) get(id string) []byte {
-	data, err := os.ReadFile(c.path(id))
+	p, ok := c.path(id)
+	if !ok {
+		return nil
+	}
+	data, err := os.ReadFile(p)
 	if err != nil {
 		return nil
 	}
 	now := time.Now()
-	os.Chtimes(c.path(id), now, now)
+	os.Chtimes(p, now, now)
 	return data
 }
 
+func (c *Cache) remove(id string) {
+	if p, ok := c.path(id); ok {
+		_ = os.Remove(p)
+	}
+}
+
 func (c *Cache) put(id string, body []byte) {
+	p, ok := c.path(id)
+	if !ok {
+		return
+	}
 	if err := os.MkdirAll(c.Dir, 0o700); err != nil {
 		return
 	}
-	tmp := c.path(id) + ".tmp"
-	if os.WriteFile(tmp, body, 0o600) == nil {
-		os.Rename(tmp, c.path(id))
+	f, err := os.CreateTemp(c.Dir, id+".*.tmp")
+	if err != nil {
+		return
+	}
+	tmp := f.Name()
+	if _, err := f.Write(body); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		os.Remove(tmp)
 	}
 }
 
@@ -389,7 +515,7 @@ func (c *Cache) Evict() error {
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		all = append(all, entry{c.path(e.Name()), info.Size(), info.ModTime()})
+		all = append(all, entry{filepath.Join(c.Dir, e.Name()), info.Size(), info.ModTime()})
 		total += info.Size()
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].used.Before(all[j].used) })

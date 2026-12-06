@@ -70,3 +70,61 @@ func TestS3ObjectETag(t *testing.T) {
 		t.Fatalf("fetch: %+v, %v", object, err)
 	}
 }
+
+func TestS3PutIfAbsentConflictNotErrExists(t *testing.T) {
+	for _, tc := range []struct {
+		status     int
+		wantExists bool
+	}{
+		{http.StatusPreconditionFailed, true},
+		{http.StatusConflict, false},
+	} {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+			}))
+			defer srv.Close()
+			b, err := New(Config{Endpoint: srv.URL, Region: "test", Name: "test", AccessKey: "test", SecretKey: "test"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = b.Put(t.Context(), "m/1", []byte("data"), true)
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			if errors.Is(err, ErrExists) != tc.wantExists {
+				t.Fatalf("status %d: err=%v, want ErrExists=%v", tc.status, err, tc.wantExists)
+			}
+		})
+	}
+}
+
+func TestS3ListPaginationGuards(t *testing.T) {
+	t.Run("truncated without token", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, `<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>`)
+		}))
+		defer srv.Close()
+		b, err := New(Config{Endpoint: srv.URL, Region: "test", Name: "test", AccessKey: "test", SecretKey: "test"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.List(t.Context(), ""); err == nil {
+			t.Fatal("expected error for truncated listing without token")
+		}
+	})
+
+	t.Run("repeated token", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, `<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>same</NextContinuationToken></ListBucketResult>`)
+		}))
+		defer srv.Close()
+		b, err := New(Config{Endpoint: srv.URL, Region: "test", Name: "test", AccessKey: "test", SecretKey: "test"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.List(t.Context(), ""); err == nil {
+			t.Fatal("expected error for repeated continuation token")
+		}
+	})
+}

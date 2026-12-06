@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -325,4 +327,118 @@ func TestCountsAndUnpushed(t *testing.T) {
 	if len(s.Commits) != 1 || s.Commits[0].Subject != "first" {
 		t.Fatalf("commits: %+v", s.Commits)
 	}
+}
+
+func TestKindStringBounds(t *testing.T) {
+	if got := Unstaged.String(); got != "unstaged" {
+		t.Fatalf("Unstaged.String() = %q", got)
+	}
+	for _, k := range []Kind{-1, 4, 99} {
+		if got := k.String(); got == "" {
+			t.Fatalf("Kind(%d).String() empty", k)
+		}
+	}
+}
+
+func TestParseStatusMalformedXY(t *testing.T) {
+	for _, entry := range []string{
+		"1 M .... 100644 100644 100644 aaa bbb path.txt\x00",
+		"2 R .... 100644 100644 100644 aaa bbb R100 new.txt\x00old.txt\x00",
+		"1  .... 100644 100644 100644 aaa bbb path.txt\x00",
+	} {
+		if _, err := parseStatus([]byte(entry)); err == nil {
+			t.Fatalf("expected error for malformed entry %q", entry)
+		}
+	}
+}
+
+func TestGetStatusSkipsUnusedDiffsAndCommitSkipsCounts(t *testing.T) {
+	ctx := t.Context()
+	dir, baseRun := repo(t)
+	write(t, dir, "a.txt", "1\n")
+	for _, args := range [][]string{{"add", "."}, {"commit", "-qm", "init"}} {
+		if _, err := git(ctx, baseRun, nil, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var mu sync.Mutex
+	var cmds [][]string
+	recording := func(ctx context.Context, argv, env []string) ([]byte, []byte, int, error) {
+		mu.Lock()
+		cmds = append(cmds, slices.Clone(argv))
+		mu.Unlock()
+		return baseRun(ctx, argv, env)
+	}
+	hasCmd := func(substr string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range cmds {
+			if strings.Contains(strings.Join(c, " "), substr) {
+				return true
+			}
+		}
+		return false
+	}
+
+	// Clean repo: neither numstat diff nor grep should run.
+	if _, err := GetStatus(ctx, recording); err != nil {
+		t.Fatal(err)
+	}
+	if hasCmd("diff --numstat") || hasCmd("diff --cached") || hasCmd("grep") {
+		t.Fatalf("clean repo ran unexpected commands: %v", cmds)
+	}
+
+	// Only staged file + untracked file with colon: unstaged numstat skipped, colon counted.
+	cmds = nil
+	write(t, dir, "a.txt", "2\n")
+	if _, err := git(ctx, baseRun, nil, "add", "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "foo:bar.txt", "x\ny\nz\n")
+	s, err := GetStatus(ctx, recording)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hasCmd("git diff --numstat") {
+		t.Fatalf("staged-only repo ran unstaged diff: %v", cmds)
+	}
+	if !hasCmd("git diff --cached --numstat") {
+		t.Fatalf("expected staged numstat diff: %v", cmds)
+	}
+	if f, ok := find(s, "foo:bar.txt", Untracked); !ok || f.Added != 3 {
+		t.Fatalf("foo:bar.txt: %+v (ok=%v)", f, ok)
+	}
+
+	// Commit must not run git diff or grep just to verify index.
+	cmds = nil
+	if _, err := Commit(ctx, recording, "update a", s.Index); err != nil {
+		t.Fatal(err)
+	}
+	if hasCmd("diff") || hasCmd("grep") {
+		t.Fatalf("Commit ran unexpected commands: %v", cmds)
+	}
+}
+
+func FuzzParseStatus(f *testing.F) {
+	f.Add([]byte("# branch.oid (initial)\x00# branch.head main\x00? a.txt\x00"))
+	f.Add([]byte("# branch.oid abc\x00# branch.head (detached)\x00# branch.upstream origin/main\x00# branch.ab +2 -1\x001 M. N... 100644 100644 100644 h1 h2 a.go\x002 R. N... 100644 100644 100644 h1 h2 R100 b.go\x00a.go\x00u UU N... 100644 100644 100644 100644 h1 h2 h3 c.go\x00"))
+	f.Add([]byte("1 M .... 1 2 3 4 5 x\x00"))
+	f.Add([]byte(""))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		_, _ = parseStatus(data)
+	})
+}
+
+func FuzzParseDiff(f *testing.F) {
+	f.Add([]byte("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"), 60)
+	f.Add([]byte("Binary files a/x and b/x differ\n"), 0)
+	f.Add([]byte("GIT binary patch\nliteral 0\n"), 10)
+	f.Add([]byte(""), 0)
+	f.Fuzz(func(t *testing.T, data []byte, limit int) {
+		d := parseDiff(data, limit)
+		_ = d.Lines()
+		for i := range d.Hunks {
+			_, _ = d.HunkPatch(i)
+		}
+	})
 }

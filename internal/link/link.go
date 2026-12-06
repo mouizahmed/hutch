@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/pki"
@@ -111,6 +112,30 @@ func Enroll(ctx context.Context, d Dir, lead, token, name string) (string, error
 	return resp.WorkerID, Write(d, keyPEM, resp.Cert, resp.CA, name, lead)
 }
 
+var termMu sync.Mutex
+
+func writeAtomic(dir, name string, data []byte) error {
+	f, err := os.CreateTemp(dir, "."+name+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, filepath.Join(dir, name)); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
 // Write records an enrollment: the worker's key and certificate, the CA, its
 // name, and the lead's address, which goes last: it marks the enrollment complete.
 func Write(d Dir, keyPEM, cert, ca []byte, name, lead string) error {
@@ -121,7 +146,7 @@ func Write(d Dir, keyPEM, cert, ca []byte, name, lead string) error {
 		name string
 		data []byte
 	}{{"key.pem", keyPEM}, {"cert.pem", cert}, {"ca.pem", ca}, {"name", []byte(name + "\n")}, {"lead", []byte(lead + "\n")}} {
-		if err := os.WriteFile(d.path(f.name), f.data, 0o600); err != nil {
+		if err := writeAtomic(string(d), f.name, f.data); err != nil {
 			return err
 		}
 	}
@@ -168,6 +193,8 @@ func Dial(ctx context.Context, d Dir) (net.Conn, error) {
 // CheckTerm refuses a lead whose term is below the highest this worker has
 // seen, and records a higher one.
 func CheckTerm(d Dir, term int64) error {
+	termMu.Lock()
+	defer termMu.Unlock()
 	seen := d.Term()
 	if term < seen {
 		return fmt.Errorf("refusing a lead at term %d: this worker has seen term %d", term, seen)
@@ -175,9 +202,5 @@ func CheckTerm(d Dir, term int64) error {
 	if term == seen {
 		return nil
 	}
-	tmp := d.path("term.tmp")
-	if err := os.WriteFile(tmp, []byte(strconv.FormatInt(term, 10)+"\n"), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, d.path("term"))
+	return writeAtomic(string(d), "term", []byte(strconv.FormatInt(term, 10)+"\n"))
 }

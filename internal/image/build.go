@@ -400,7 +400,7 @@ func (b *Builder) ensure(ctx context.Context) error {
 	defer b.mu.Unlock()
 	if c, err := net.Dial("unix", Socket); err == nil {
 		c.Close()
-		return nil
+		return firewall()
 	}
 	runsc, err := Runsc(b.Root)
 	if err != nil {
@@ -452,7 +452,13 @@ func (b *Builder) ensure(ctx context.Context) error {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	return firewall()
+	if err := firewall(); err != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = cmd.Process.Kill()
+		_ = os.Remove(Socket)
+		return err
+	}
+	return nil
 }
 
 // Private ranges a build step must never reach: the machine's LAN, other private

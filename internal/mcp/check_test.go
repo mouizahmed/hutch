@@ -202,3 +202,40 @@ func TestNoAuthRedirect(t *testing.T) {
 		t.Fatalf("redirect followed=%v err=%v", called, err)
 	}
 }
+
+func TestHTTPSessionCleanupAfterTimeout(t *testing.T) {
+	var deleted atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			if r.Header.Get("Mcp-Session-Id") == "s1" {
+				deleted.Store(true)
+			}
+			w.WriteHeader(204)
+			return
+		}
+		var req request
+		json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Mcp-Session-Id", "s1")
+		if req.Method == "tools/list" {
+			// Stall until the client's check context expires.
+			<-r.Context().Done()
+			return
+		}
+		if req.ID == 0 {
+			w.WriteHeader(202)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(fixtureReply(req))
+	}))
+	defer server.Close()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := check(ctx, spec{URL: server.URL}); err == nil {
+		t.Fatal("expected timeout error")
+	}
+	if !deleted.Load() {
+		t.Fatal("HTTP DELETE session cleanup was not sent after context timeout")
+	}
+}

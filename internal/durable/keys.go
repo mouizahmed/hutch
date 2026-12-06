@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -64,12 +65,57 @@ func (k Key) ProjectPrefix(project string) string {
 	return "projects/" + hex.EncodeToString(h.Sum(nil))[:32]
 }
 
+type derivedKey struct {
+	chunkIDKey [32]byte
+	sealAEAD   cipher.AEAD
+}
+
+const maxDerivedKeyCache = 64
+
+var (
+	derivedCacheMu sync.Mutex
+	derivedCache   = make(map[Key]*derivedKey)
+)
+
+func (k Key) derived() *derivedKey {
+	derivedCacheMu.Lock()
+	if d, ok := derivedCache[k]; ok {
+		derivedCacheMu.Unlock()
+		return d
+	}
+	derivedCacheMu.Unlock()
+
+	ik := k.Derive("chunk-id")
+	sk := k.Derive("seal")
+	block, err := aes.NewCipher(sk[:])
+	if err != nil {
+		panic(err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		panic(err)
+	}
+	d := &derivedKey{
+		chunkIDKey: ik,
+		sealAEAD:   gcm,
+	}
+
+	derivedCacheMu.Lock()
+	if len(derivedCache) >= maxDerivedKeyCache {
+		clear(derivedCache)
+	}
+	derivedCache[k] = d
+	derivedCacheMu.Unlock()
+	return d
+}
+
 // ChunkID names a chunk of plaintext.
 func (k Key) ChunkID(plain []byte) string {
-	ik := k.Derive("chunk-id")
+	ik := k.derived().chunkIDKey
 	h := hmac.New(sha256.New, ik[:])
 	h.Write(plain)
-	return hex.EncodeToString(h.Sum(nil))
+	var sum [sha256.Size]byte
+	return hex.EncodeToString(h.Sum(sum[:0]))
 }
 
 const sealVersion = 1
@@ -97,16 +143,7 @@ func (k Key) Open(aad string, sealed []byte) ([]byte, error) {
 }
 
 func (k Key) gcm() cipher.AEAD {
-	sk := k.Derive("seal")
-	block, err := aes.NewCipher(sk[:])
-	if err != nil {
-		panic(err)
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		panic(err)
-	}
-	return gcm
+	return k.derived().sealAEAD
 }
 
 // Recovery is the master key wrapped by a key derived from the recovery passphrase.

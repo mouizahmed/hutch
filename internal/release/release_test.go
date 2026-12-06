@@ -98,6 +98,9 @@ func TestMachine(t *testing.T) {
 					t.Fatalf("%s: %q, %v", name, b, err)
 				}
 			}
+			if _, err := os.Stat(filepath.Join(dir, "bundle.tar.gz")); !os.IsNotExist(err) {
+				t.Fatalf("bundle.tar.gz was not removed: %v", err)
+			}
 		})
 	}
 }

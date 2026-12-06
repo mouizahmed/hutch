@@ -32,7 +32,7 @@ func Fingerprint(cert *x509.Certificate) string {
 
 func serial() *big.Int {
 	n, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
-	return n
+	return n.Add(n, big.NewInt(1))
 }
 
 // NewCA makes a CA, returning it with its key in PEM.
@@ -54,12 +54,16 @@ func NewCA() (*CA, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, nil, err
+	}
 	keyPEM, err := encodeKey(key)
 	if err != nil {
 		return nil, nil, err
 	}
-	ca, err := ParseCA(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), keyPEM)
-	return ca, keyPEM, err
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	return &CA{Cert: cert, Key: key, PEM: certPEM}, keyPEM, nil
 }
 
 func ParseCA(certPEM, keyPEM []byte) (*CA, error) {
@@ -67,9 +71,18 @@ func ParseCA(certPEM, keyPEM []byte) (*CA, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !cert.IsCA {
+		return nil, errors.New("certificate is not a CA")
+	}
+	if cert.KeyUsage&x509.KeyUsageCertSign == 0 {
+		return nil, errors.New("CA certificate lacks cert-sign key usage")
+	}
 	key, err := ParseKey(keyPEM)
 	if err != nil {
 		return nil, err
+	}
+	if !key.PublicKey.Equal(cert.PublicKey) {
+		return nil, errors.New("CA private key does not match certificate")
 	}
 	return &CA{Cert: cert, Key: key, PEM: certPEM}, nil
 }
@@ -100,7 +113,11 @@ func (ca *CA) ServerCert(names []string) (tls.Certificate, error) {
 	if err != nil {
 		return tls.Certificate{}, err
 	}
-	return tls.Certificate{Certificate: [][]byte{der, ca.Cert.Raw}, PrivateKey: key}, nil
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	return tls.Certificate{Certificate: [][]byte{der, ca.Cert.Raw}, PrivateKey: key, Leaf: leaf}, nil
 }
 
 // SignWorker issues a client certificate for a worker from its CSR.

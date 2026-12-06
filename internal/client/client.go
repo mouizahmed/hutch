@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"syscall"
-	"time"
 
 	"github.com/hashicorp/yamux"
 )
@@ -24,7 +23,18 @@ const Socket = "/run/hutch/api.sock"
 // Dial connects to hutchd on this machine through its socket, or, when sshTarget
 // is set, by running `hutchd api` on that host over SSH.
 func Dial(sshTarget, socketPath string) (*yamux.Session, error) {
-	var conn net.Conn
+	return dial(sshTarget, socketPath, false)
+}
+
+// DialFresh is like Dial, but bypasses any pre-existing SSH ControlMaster socket
+// so group membership changes (such as after `usermod -aG hutch`) take effect
+// immediately.
+func DialFresh(sshTarget, socketPath string) (*yamux.Session, error) {
+	return dial(sshTarget, socketPath, true)
+}
+
+func dial(sshTarget, socketPath string, fresh bool) (*yamux.Session, error) {
+	var conn io.ReadWriteCloser
 	if sshTarget == "" {
 		c, err := net.Dial("unix", socketPath)
 		if err != nil {
@@ -32,7 +42,7 @@ func Dial(sshTarget, socketPath string) (*yamux.Session, error) {
 		}
 		conn = c
 	} else {
-		c, err := sshConn(sshTarget)
+		c, err := sshConn(sshTarget, fresh)
 		if err != nil {
 			return nil, err
 		}
@@ -53,18 +63,27 @@ func SSHKeyPath() string {
 	return filepath.Join(home, ".config", "hutch", "ssh", "id_ed25519")
 }
 
-func sshConn(target string) (net.Conn, error) {
-	cmd := exec.Command("ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", target, "hutchd", "api")
+func sshConn(target string, fresh bool) (io.ReadWriteCloser, error) {
+	sshStderr.Reset()
+	args := []string{"-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new"}
+	if fresh {
+		args = append(args, "-o", "ControlMaster=no", "-o", "ControlPath=none")
+	}
+	args = append(args, "--", target, "hutchd", "api")
+	cmd := exec.Command("ssh", args...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		stdin.Close()
 		return nil, err
 	}
 	cmd.Stderr = &sshStderr
 	if err := cmd.Start(); err != nil {
+		stdin.Close()
+		stdout.Close()
 		return nil, err
 	}
 	return &pipeConn{r: stdout, w: stdin, cmd: cmd}, nil
@@ -73,15 +92,30 @@ func sshConn(target string) (net.Conn, error) {
 // sshStderr keeps what ssh and hutchd api said, for when the connection fails.
 var sshStderr lockedBuffer
 
+const maxSSHStderr = 16 << 10
+
 type lockedBuffer struct {
 	mu sync.Mutex
 	b  bytes.Buffer
 }
 
+func (l *lockedBuffer) Reset() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.b.Reset()
+}
+
 func (l *lockedBuffer) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.b.Write(p)
+	if rem := maxSSHStderr - l.b.Len(); rem > 0 {
+		if len(p) > rem {
+			l.b.Write(p[:rem])
+		} else {
+			l.b.Write(p)
+		}
+	}
+	return len(p), nil
 }
 
 // SSHError is what ssh or hutchd api printed before a connection closed.
@@ -91,32 +125,27 @@ func SSHError() string {
 	return strings.TrimSpace(sshStderr.b.String())
 }
 
-// pipeConn presents an SSH child process's stdio as a net.Conn for yamux.
+// pipeConn presents an SSH child process's stdio as an io.ReadWriteCloser for yamux.
 type pipeConn struct {
-	r   io.ReadCloser
-	w   io.WriteCloser
-	cmd *exec.Cmd
+	r         io.ReadCloser
+	w         io.WriteCloser
+	cmd       *exec.Cmd
+	closeOnce sync.Once
 }
 
 func (p *pipeConn) Read(b []byte) (int, error)  { return p.r.Read(b) }
 func (p *pipeConn) Write(b []byte) (int, error) { return p.w.Write(b) }
 func (p *pipeConn) Close() error {
-	p.w.Close()
-	p.r.Close()
-	p.cmd.Process.Kill()
-	p.cmd.Wait()
+	p.closeOnce.Do(func() {
+		p.w.Close()
+		p.r.Close()
+		if p.cmd.Process != nil {
+			p.cmd.Process.Kill()
+		}
+		p.cmd.Wait()
+	})
 	return nil
 }
-func (p *pipeConn) LocalAddr() net.Addr              { return pipeAddr{} }
-func (p *pipeConn) RemoteAddr() net.Addr             { return pipeAddr{} }
-func (p *pipeConn) SetDeadline(time.Time) error      { return nil }
-func (p *pipeConn) SetReadDeadline(time.Time) error  { return nil }
-func (p *pipeConn) SetWriteDeadline(time.Time) error { return nil }
-
-type pipeAddr struct{}
-
-func (pipeAddr) Network() string { return "ssh" }
-func (pipeAddr) String() string  { return "ssh" }
 
 // Bridge connects stdin/stdout to hutchd's socket; it is what `hutchd api` runs.
 func Bridge(socketPath string) error {
@@ -130,9 +159,12 @@ func Bridge(socketPath string) error {
 		return err
 	}
 	defer conn.Close()
-	done := make(chan struct{}, 2)
-	go func() { io.Copy(conn, os.Stdin); done <- struct{}{} }()
-	go func() { io.Copy(os.Stdout, conn); done <- struct{}{} }()
-	<-done
+	go func() {
+		io.Copy(conn, os.Stdin)
+		if uc, ok := conn.(*net.UnixConn); ok {
+			uc.CloseWrite()
+		}
+	}()
+	io.Copy(os.Stdout, conn)
 	return nil
 }

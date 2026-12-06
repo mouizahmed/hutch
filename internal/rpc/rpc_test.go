@@ -61,3 +61,106 @@ func TestOpenStreamCancelUnblocksRead(t *testing.T) {
 		t.Fatal("cancel did not unblock the stream read")
 	}
 }
+
+func TestSpliceUnblocksYamuxReads(t *testing.T) {
+	makePair := func() (net.Conn, net.Conn) {
+		t.Helper()
+		a, b := net.Pipe()
+		cfg := yamux.DefaultConfig()
+		cfg.LogOutput = io.Discard
+		client, err := yamux.Client(a, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		server, err := yamux.Server(b, cfg)
+		if err != nil {
+			client.Close()
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			client.Close()
+			server.Close()
+		})
+		s1, err := client.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		s2, err := server.Accept()
+		if err != nil {
+			s1.Close()
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			s1.Close()
+			s2.Close()
+		})
+		return s1, s2
+	}
+
+	a, peerA := makePair()
+	b, peerB := makePair()
+	_ = peerB // stays open and silent so b.Read blocks inside Splice
+
+	done := make(chan struct{})
+	go func() {
+		Splice(a, b)
+		close(done)
+	}()
+
+	// Closing peerA causes a.Read to return EOF, triggering Splice teardown
+	// while the other goroutine is still blocked in b.Read.
+	peerA.Close()
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("Splice hung waiting on blocked yamux Read")
+	}
+}
+
+func TestTerminalFrameValidationAndTyped(t *testing.T) {
+	a, b := net.Pipe()
+	cfg := yamux.DefaultConfig()
+	cfg.LogOutput = io.Discard
+	client, err := yamux.Client(a, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := yamux.Server(b, cfg)
+	if err != nil {
+		client.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		client.Close()
+		server.Close()
+	})
+
+	type echoParams struct {
+		Value string `json:"value"`
+	}
+	mux := Mux{
+		"exit": Typed(func(context.Context, struct{}, *Out) (any, error) {
+			return ExitCode(7), nil
+		}),
+		"echo": Typed(func(_ context.Context, p echoParams, _ *Out) (any, error) {
+			return p.Value, nil
+		}),
+	}
+	go Serve(t.Context(), server, mux, nil)
+
+	var out string
+	if err := Call(t.Context(), client, "echo", echoParams{Value: "ok"}, &out); err != nil {
+		t.Fatalf("Typed Call failed: %v", err)
+	}
+	if out != "ok" {
+		t.Fatalf("got %q, want %q", out, "ok")
+	}
+	if err := Call(t.Context(), client, "exit", struct{}{}, &out); err == nil || err.Error() != "unexpected exit frame" {
+		t.Fatalf("Call on exit handler: got %v, want unexpected exit frame", err)
+	}
+	code, err := Exec(t.Context(), client, "echo", echoParams{Value: "ok"}, io.Discard, io.Discard)
+	if code != -1 || err == nil || err.Error() != "unexpected result frame" {
+		t.Fatalf("Exec on result handler: got (%d, %v), want (-1, unexpected result frame)", code, err)
+	}
+}

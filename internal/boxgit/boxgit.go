@@ -14,6 +14,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"golang.org/x/sync/errgroup"
 )
 
 // Run runs argv in the repository with env added, and returns its standard
@@ -38,8 +40,13 @@ const (
 	Conflict              // an unmerged path, as Git shows it
 )
 
+var kindNames = [...]string{"unstaged", "staged", "untracked", "conflicted"}
+
 func (k Kind) String() string {
-	return [...]string{"unstaged", "staged", "untracked", "conflicted"}[k]
+	if k < 0 || int(k) >= len(kindNames) {
+		return fmt.Sprintf("kind(%d)", k)
+	}
+	return kindNames[k]
 }
 
 // File is one changed path. A file staged and edited again appears twice, once
@@ -110,93 +117,178 @@ func firstLine(s, otherwise string) string {
 	return l
 }
 
-// GetStatus reads the branch, its upstream, and every changed path.
-func GetStatus(ctx context.Context, run Run) (Status, error) {
+func readStatus(ctx context.Context, run Run) (Status, error) {
 	out, err := git(ctx, run, readEnv, "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all")
 	if err != nil {
 		return Status{}, err
 	}
-	s, err := parseStatus(out)
+	return parseStatus(out)
+}
+
+// GetStatus reads the branch, its upstream, and every changed path.
+func GetStatus(ctx context.Context, run Run) (Status, error) {
+	s, err := readStatus(ctx, run)
 	if err != nil {
 		return s, err
 	}
-	if err := s.count(ctx, run); err != nil {
-		return s, err
-	}
-	if !s.Unborn {
-		out, err := git(ctx, run, readEnv, "log", "--no-color", "--format=%h%x09%s", "-n", fmt.Sprint(MaxCommits), "HEAD", "--not", "--remotes")
-		if err != nil {
-			return s, err
-		}
-		for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-			if hash, subject, ok := strings.Cut(l, "\t"); ok {
-				s.Commits = append(s.Commits, Unpushed{Hash: hash, Subject: subject})
-			}
-		}
-	}
-	return s, nil
-}
-
-// count fills in each file's lines: staged and unstaged from Git's numstat, new
-// files by counting their text lines.
-func (s *Status) count(ctx context.Context, run Run) error {
-	lines := map[Kind]map[string][2]int{}
-	binary := map[string]bool{}
-	for kind, args := range map[Kind][]string{
-		Unstaged: {"diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv"},
-		Staged:   {"diff", "--cached", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv"},
-	} {
-		out, err := git(ctx, run, readEnv, args...)
-		if err != nil {
-			return err
-		}
-		lines[kind] = map[string][2]int{}
-		for _, e := range strings.Split(string(out), "\x00") {
-			f := strings.SplitN(e, "\t", 3)
-			if len(f) != 3 {
-				continue
-			}
-			if f[0] == "-" {
-				binary[fmt.Sprint(kind)+f[2]] = true
-				continue
-			}
-			var n [2]int
-			fmt.Sscan(f[0], &n[0])
-			fmt.Sscan(f[1], &n[1])
-			lines[kind][f[2]] = n
-		}
-	}
+	var hasUnstaged, hasStaged bool
 	var untracked []string
 	for _, f := range s.Files {
-		if f.Kind == Untracked && len(untracked) < maxUntracked {
-			untracked = append(untracked, f.Path)
-		}
-	}
-	if len(untracked) > 0 {
-		// grep counts a text file's lines and skips a binary one; it exits 1 when
-		// no file has a line.
-		out, _, code, err := run(ctx, append([]string{"grep", "-IHc", "--", ""}, untracked...), nil)
-		if err != nil {
-			return err
-		}
-		if code <= 1 {
-			lines[Untracked] = map[string][2]int{}
-			for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-				if i := strings.LastIndexByte(l, ':'); i > 0 {
-					var n int
-					fmt.Sscan(l[i+1:], &n)
-					lines[Untracked][l[:i]] = [2]int{n, 0}
-				}
+		switch f.Kind {
+		case Unstaged:
+			hasUnstaged = true
+		case Staged:
+			hasStaged = true
+		case Untracked:
+			if len(untracked) < maxUntracked {
+				untracked = append(untracked, f.Path)
 			}
 		}
+	}
+	var (
+		unstagedLines map[string][2]int
+		unstagedBin   map[string]bool
+		stagedLines   map[string][2]int
+		stagedBin     map[string]bool
+		untrackedCnt  map[string][2]int
+		commits       []Unpushed
+	)
+	g, gctx := errgroup.WithContext(ctx)
+	if hasUnstaged {
+		g.Go(func() error {
+			out, err := git(gctx, run, readEnv, "diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv")
+			if err != nil {
+				return err
+			}
+			unstagedLines, unstagedBin = parseNumstat(out)
+			return nil
+		})
+	}
+	if hasStaged {
+		g.Go(func() error {
+			out, err := git(gctx, run, readEnv, "diff", "--cached", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv")
+			if err != nil {
+				return err
+			}
+			stagedLines, stagedBin = parseNumstat(out)
+			return nil
+		})
+	}
+	if len(untracked) > 0 {
+		g.Go(func() error {
+			cnt, err := countUntracked(gctx, run, untracked)
+			if err != nil {
+				return err
+			}
+			untrackedCnt = cnt
+			return nil
+		})
+	}
+	if !s.Unborn {
+		g.Go(func() error {
+			out, err := git(gctx, run, readEnv, "log", "--no-color", "--format=%h%x09%s", "-n", fmt.Sprint(MaxCommits), "HEAD", "--not", "--remotes")
+			if err != nil {
+				return err
+			}
+			for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+				if hash, subject, ok := strings.Cut(l, "\t"); ok {
+					commits = append(commits, Unpushed{Hash: hash, Subject: subject})
+				}
+			}
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return s, err
 	}
 	for i := range s.Files {
 		f := &s.Files[i]
-		n := lines[f.Kind][f.Path]
-		f.Added, f.Removed = n[0], n[1]
-		f.Binary = binary[fmt.Sprint(f.Kind)+f.Path]
+		switch f.Kind {
+		case Unstaged:
+			n := unstagedLines[f.Path]
+			f.Added, f.Removed = n[0], n[1]
+			f.Binary = unstagedBin[f.Path]
+		case Staged:
+			n := stagedLines[f.Path]
+			f.Added, f.Removed = n[0], n[1]
+			f.Binary = stagedBin[f.Path]
+		case Untracked:
+			n := untrackedCnt[f.Path]
+			f.Added, f.Removed = n[0], n[1]
+		}
 	}
-	return nil
+	s.Commits = commits
+	return s, nil
+}
+
+func parseNumstat(out []byte) (map[string][2]int, map[string]bool) {
+	lines := map[string][2]int{}
+	binary := map[string]bool{}
+	for _, e := range strings.Split(string(out), "\x00") {
+		f := strings.SplitN(e, "\t", 3)
+		if len(f) != 3 {
+			continue
+		}
+		if f[0] == "-" {
+			binary[f[2]] = true
+			continue
+		}
+		var n [2]int
+		fmt.Sscan(f[0], &n[0])
+		fmt.Sscan(f[1], &n[1])
+		lines[f[2]] = n
+	}
+	return lines, binary
+}
+
+func countUntracked(ctx context.Context, run Run, untracked []string) (map[string][2]int, error) {
+	// grep counts a text file's lines and skips a binary one; it exits 1 when
+	// no file has a line. -Z puts a NUL after the filename so colons in names
+	// are unambiguous; fall back to -IHc if grep does not support -Z (e.g. BusyBox).
+	out, _, code, err := run(ctx, append([]string{"grep", "-IHcZ", "--", ""}, untracked...), nil)
+	if err != nil {
+		return nil, err
+	}
+	if code <= 1 {
+		lines := map[string][2]int{}
+		rest := string(out)
+		for len(rest) > 0 {
+			nul := strings.IndexByte(rest, 0)
+			if nul < 0 {
+				break
+			}
+			path := rest[:nul]
+			rest = rest[nul+1:]
+			nl := strings.IndexByte(rest, '\n')
+			var countStr string
+			if nl < 0 {
+				countStr = rest
+				rest = ""
+			} else {
+				countStr = rest[:nl]
+				rest = rest[nl+1:]
+			}
+			var n int
+			fmt.Sscan(countStr, &n)
+			lines[path] = [2]int{n, 0}
+		}
+		return lines, nil
+	}
+	out, _, code, err = run(ctx, append([]string{"grep", "-IHc", "--", ""}, untracked...), nil)
+	if err != nil {
+		return nil, err
+	}
+	lines := map[string][2]int{}
+	if code <= 1 {
+		for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+			if i := strings.LastIndexByte(l, ':'); i > 0 {
+				var n int
+				fmt.Sscan(l[i+1:], &n)
+				lines[l[:i]] = [2]int{n, 0}
+			}
+		}
+	}
+	return lines, nil
 }
 
 func parseStatus(out []byte) (Status, error) {
@@ -226,7 +318,7 @@ func parseStatus(out []byte) (Status, error) {
 				n = 10
 			}
 			f := strings.SplitN(e, " ", n)
-			if len(f) < n {
+			if len(f) < n || len(f[1]) < 2 {
 				return s, fmt.Errorf("unexpected status entry %q", e)
 			}
 			path, orig := f[n-1], ""
@@ -454,7 +546,7 @@ func Commit(ctx context.Context, run Run, message, index string) (string, error)
 	if strings.TrimSpace(message) == "" {
 		return "", errors.New("write a commit message")
 	}
-	s, err := GetStatus(ctx, run)
+	s, err := readStatus(ctx, run)
 	if err != nil {
 		return "", err
 	}

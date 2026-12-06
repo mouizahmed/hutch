@@ -98,3 +98,52 @@ func TestGCRefusesUnconditionalEndpoint(t *testing.T) {
 		t.Fatal("deleted a chunk before checking endpoint support")
 	}
 }
+
+type blockingGetBucket struct {
+	bucket.Bucket
+	started chan struct{}
+	exited  chan struct{}
+}
+
+func (b blockingGetBucket) Get(ctx context.Context, key string) ([]byte, error) {
+	close(b.started)
+	<-ctx.Done()
+	close(b.exited)
+	return nil, ctx.Err()
+}
+
+func TestGCKeyForErrorCancelsInFlight(t *testing.T) {
+	mem := bucket.NewMem()
+	if err := mem.Put(t.Context(), "m/1", []byte("x"), true); err != nil {
+		t.Fatal(err)
+	}
+	if err := mem.Put(t.Context(), "m/2", []byte("y"), true); err != nil {
+		t.Fatal(err)
+	}
+	bb := blockingGetBucket{
+		Bucket:  mem,
+		started: make(chan struct{}),
+		exited:  make(chan struct{}),
+	}
+	s := &Store{Bucket: bb}
+	calls := 0
+	_, err := s.GC(t.Context(), func(_ context.Context, name string) (Key, bool, error) {
+		if !strings.HasPrefix(name, "m/") {
+			return Key{}, false, nil
+		}
+		calls++
+		if calls == 1 {
+			return NewKey(), true, nil
+		}
+		<-bb.started
+		return Key{}, false, context.Canceled
+	}, 24*time.Hour)
+	if err == nil {
+		t.Fatal("expected keyFor error")
+	}
+	select {
+	case <-bb.exited:
+	default:
+		t.Fatal("GC returned while manifest-read goroutine was still running")
+	}
+}
