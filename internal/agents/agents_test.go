@@ -2,6 +2,8 @@ package agents
 
 import (
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -22,5 +24,191 @@ func TestArgvAutonomy(t *testing.T) {
 	}
 	if _, err := s.Argv("gh", "", "", "full", ""); err == nil {
 		t.Error("gh is a login, not an agent")
+	}
+}
+
+func TestArgvModelNoRace(t *testing.T) {
+	s := Builtin()
+	orig := slices.Clone(s["claude"].Autonomy["full"])
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			model := "opus"
+			if i%2 == 1 {
+				model = "sonnet"
+			}
+			argv, err := s.Argv("claude", "", "hi", "full", model)
+			if err != nil {
+				t.Errorf("Argv: %v", err)
+				return
+			}
+			if !slices.Contains(argv, model) {
+				t.Errorf("missing model %q in %q", model, argv)
+			}
+		}(i)
+	}
+	wg.Wait()
+	if !slices.Equal(s["claude"].Autonomy["full"], orig) {
+		t.Fatalf("built-in Autonomy slice mutated: got %q, want %q", s["claude"].Autonomy["full"], orig)
+	}
+}
+
+func TestSourceRejectsNonArray(t *testing.T) {
+	for _, tc := range []struct {
+		name, toml, want string
+	}{
+		{
+			name: "secrets string",
+			toml: "name = \"x\"\nstart = \"x\"\nhosts = [\"example.com\"]\ncredentials = [{ file = \"~/.x/auth.json\", secrets = \"token\" }]\n",
+			want: "secrets must be a list of strings",
+		},
+		{
+			name: "keys string",
+			toml: "name = \"x\"\nstart = \"x\"\nconfig = [{ file = \"~/.x/cfg.json\", keys = \"theme\" }]\n",
+			want: "keys must be a list of strings",
+		},
+		{
+			name: "gateway string",
+			toml: "name = \"x\"\nstart = \"x\"\nconfig = [{ file = \"~/.x/cfg.json\", gateway = \"url\" }]\n",
+			want: "gateway must be a list of strings",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Parse("test.toml", []byte(tc.toml))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want error containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestHeadlessArgvAndFormat(t *testing.T) {
+	s := Builtin()
+
+	if got := s.HeadlessFormat("claude"); got != "claude-stream-json" {
+		t.Errorf("claude HeadlessFormat = %q, want claude-stream-json", got)
+	}
+	if got := s.HeadlessFormat("codex"); got != "codex-jsonl" {
+		t.Errorf("codex HeadlessFormat = %q, want codex-jsonl", got)
+	}
+	if got := s.HeadlessFormat("opencode"); got != "opencode-json" {
+		t.Errorf("opencode HeadlessFormat = %q, want opencode-json", got)
+	}
+	if got := s.HeadlessFormat("unknown"); got != "" {
+		t.Errorf("unknown HeadlessFormat = %q, want empty", got)
+	}
+
+	cases := []struct {
+		name      string
+		agent     string
+		prompt    string
+		autonomy  string
+		model     string
+		sessionID string
+		want      []string
+	}{
+		{
+			name:     "claude new full model",
+			agent:    "claude",
+			prompt:   "fix the bug",
+			autonomy: "full",
+			model:    "opus",
+			want: []string{
+				"claude", "-p", "--output-format", "stream-json", "--verbose",
+				"--dangerously-skip-permissions", "--model", "opus", "fix the bug",
+			},
+		},
+		{
+			name:      "claude resume ask",
+			agent:     "claude",
+			prompt:    "continue",
+			autonomy:  "ask",
+			sessionID: "sess-123",
+			want: []string{
+				"claude", "-p", "--resume", "sess-123", "--output-format", "stream-json", "--verbose",
+				"continue",
+			},
+		},
+		{
+			name:     "codex new full model",
+			agent:    "codex",
+			prompt:   "run tests",
+			autonomy: "full",
+			model:    "gpt-6.1-sol",
+			want: []string{
+				"codex", "exec", "--json",
+				"--dangerously-bypass-approvals-and-sandbox", "--model", "gpt-6.1-sol", "run tests",
+			},
+		},
+		{
+			name:      "codex resume ask",
+			agent:     "codex",
+			prompt:    "follow up",
+			autonomy:  "ask",
+			sessionID: "thr-456",
+			want: []string{
+				"codex", "exec", "resume", "thr-456", "--json", "follow up",
+			},
+		},
+		{
+			name:     "opencode new model",
+			agent:    "opencode",
+			prompt:   "summarize",
+			autonomy: "full",
+			model:    "openai/gpt-5",
+			want: []string{
+				"opencode", "run", "--format", "json", "--model", "openai/gpt-5", "summarize",
+			},
+		},
+		{
+			name:      "opencode resume",
+			agent:     "opencode",
+			prompt:    "next step",
+			autonomy:  "ask",
+			sessionID: "ses-789",
+			want: []string{
+				"opencode", "run", "--session", "ses-789", "--format", "json", "next step",
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := s.HeadlessArgv(tc.agent, tc.prompt, tc.autonomy, tc.model, tc.sessionID)
+			if err != nil {
+				t.Fatalf("HeadlessArgv error: %v", err)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("got  %q\nwant %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestHeadlessArgvErrors(t *testing.T) {
+	s, err := Load(map[string]string{
+		"noheadless.toml": "name = \"noheadless\"\nstart = \"nh {prompt}\"\n",
+		"noresume.toml":   "name = \"noresume\"\nstart = \"nr {prompt}\"\nheadless = \"nr -p {prompt}\"\n",
+	})
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	if _, err := s.HeadlessArgv("unknown", "hi", "full", "", ""); err == nil {
+		t.Error("expected error for unknown agent")
+	}
+	if _, err := s.HeadlessArgv("gh", "hi", "full", "", ""); err == nil {
+		t.Error("expected error for login-only adapter")
+	}
+	if _, err := s.HeadlessArgv("noheadless", "hi", "full", "", ""); err == nil || !strings.Contains(err.Error(), "no headless command") {
+		t.Errorf("got %v, want error about missing headless command", err)
+	}
+	if _, err := s.HeadlessArgv("noresume", "hi", "full", "", "sess-1"); err == nil || !strings.Contains(err.Error(), "no headless_resume command") {
+		t.Errorf("got %v, want error about missing headless_resume command", err)
+	}
+	if _, err := s.HeadlessArgv("noresume", "hi", "full", "some-model", ""); err == nil || !strings.Contains(err.Error(), "no model setting") {
+		t.Errorf("got %v, want error about missing model setting", err)
 	}
 }

@@ -3,4 +3,6 @@ name        = "gh"
 # No prompts: hutchd sets up git credentials from the login in every box.
 login       = "GH_PROMPT_DISABLED=1 gh auth login --hostname github.com --git-protocol https --web"
 credentials = [{ file = "~/.config/gh/hosts.yml", secrets = ["oauth_token"] }]
-hosts       = ["github.com"]
+hosts       = ["github.com", "api.github.com"]
+api_key     = { env = "GH_TOKEN", hosts = ["github.com", "api.github.com"] }
+oauth       = { flow = "device", client_id = "178c6fc778ccc68e1d6a", device_url = "https://github.com/login/device/code", token_url = "https://github.com/login/oauth/access_token", scope = "repo read:org gist workflow" }

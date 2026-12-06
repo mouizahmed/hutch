@@ -23,13 +23,17 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 )
 
 // NewCA makes the machine's CA: the proxy signs a certificate for each login
@@ -71,14 +75,16 @@ type Proxy struct {
 	// (invalid_grant): it needs hutch login.
 	Revoked func(login string)
 
-	mu        sync.Mutex
-	table     Table
-	ca        *tls.Certificate
-	caCert    *x509.Certificate
-	certs     map[string]*tls.Certificate
-	listeners map[string]net.Listener // by netns path
-	refreshes map[string]*refreshState
-	transport *http.Transport
+	mu            sync.Mutex
+	table         Table
+	ca            *tls.Certificate
+	caCert        *x509.Certificate
+	certs         map[string]*tls.Certificate
+	certGroup     singleflight.Group
+	listeners     map[string]net.Listener // by netns path
+	listenerBoxes map[string]string       // netns path → box
+	refreshes     map[string]*refreshState
+	transport     *http.Transport
 	// pending holds refreshes not yet in a table from the server, by login: they
 	// stay applied over whatever older table arrives until it has them.
 	pending    map[string][]Change
@@ -87,6 +93,9 @@ type Proxy struct {
 	// new ones (a handover).
 	busy     int
 	draining bool
+	stopOnce sync.Once
+	stopCh   chan struct{}
+	usage    usageTracker
 }
 
 // refreshState is a login's last refresh, answered again within the reuse window.
@@ -100,7 +109,15 @@ type refreshState struct {
 }
 
 func NewProxy() *Proxy {
-	p := &Proxy{certs: map[string]*tls.Certificate{}, listeners: map[string]net.Listener{}, refreshes: map[string]*refreshState{}, pending: map[string][]Change{}, identities: map[[2]string]Token{}}
+	p := &Proxy{
+		certs:         map[string]*tls.Certificate{},
+		listeners:     map[string]net.Listener{},
+		listenerBoxes: map[string]string{},
+		refreshes:     map[string]*refreshState{},
+		pending:       map[string][]Change{},
+		identities:    map[[2]string]Token{},
+		stopCh:        make(chan struct{}),
+	}
 	p.transport = &http.Transport{
 		DialContext:         dialer(nil),
 		ForceAttemptHTTP2:   true,
@@ -181,6 +198,7 @@ func (p *Proxy) Open(box, ns string, allow []string) error {
 		old.Close()
 	}
 	p.listeners[ns] = l
+	p.listenerBoxes[ns] = box
 	p.mu.Unlock()
 	srv := &http.Server{Handler: &boxHandler{p: p, box: box, allow: allow}, ReadHeaderTimeout: time.Minute}
 	go srv.Serve(l)
@@ -194,6 +212,34 @@ func (p *Proxy) Close(ns string) {
 	if l := p.listeners[ns]; l != nil {
 		l.Close()
 		delete(p.listeners, ns)
+	}
+	if box, ok := p.listenerBoxes[ns]; ok {
+		delete(p.listenerBoxes, ns)
+		for k := range p.identities {
+			if k[0] == box {
+				delete(p.identities, k)
+			}
+		}
+	}
+}
+
+// Shutdown stops all listeners and background refresh-store retries.
+func (p *Proxy) Shutdown() {
+	p.stopOnce.Do(func() {
+		if p.stopCh != nil {
+			close(p.stopCh)
+		}
+	})
+	p.mu.Lock()
+	for ns, l := range p.listeners {
+		l.Close()
+		delete(p.listeners, ns)
+		delete(p.listenerBoxes, ns)
+	}
+	clear(p.identities)
+	p.mu.Unlock()
+	if p.transport != nil {
+		p.transport.CloseIdleConnections()
 	}
 }
 
@@ -248,7 +294,13 @@ func (h *boxHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	conn.Write([]byte("HTTP/1.1 200 Connection established\r\n\r\n"))
+	if _, err := conn.Write([]byte("HTTP/1.1 200 Connection established\r\n\r\n")); err != nil {
+		conn.Close()
+		if up != nil {
+			up.Close()
+		}
+		return
+	}
 	in := buffered(conn, buf)
 	if up != nil {
 		tunnel(in, up)
@@ -291,9 +343,12 @@ func (p *Proxy) intercept(conn net.Conn, box, host, hostport string, allow []str
 		conn.Close()
 		return
 	}
-	transport := p.transport.Clone()
-	transport.DialContext = dialer(allow)
-	defer transport.CloseIdleConnections()
+	transport := p.transport
+	if len(allow) > 0 {
+		transport = p.transport.Clone()
+		transport.DialContext = dialer(allow)
+		defer transport.CloseIdleConnections()
+	}
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.Out.URL.Scheme, r.Out.URL.Host, r.Out.Host = "https", hostport, strings.TrimSuffix(hostport, ":443")
@@ -305,12 +360,22 @@ func (p *Proxy) intercept(conn net.Conn, box, host, hostport string, allow []str
 		ModifyResponse: func(resp *http.Response) error {
 			// Keep the values actually sent too: the table can rotate before
 			// this response arrives.
-			scrub, _ := resp.Request.Context().Value(responseScrubberKey{}).(scrubber)
-			if scrub.reals == nil {
+			scrub, _ := resp.Request.Context().Value(responseScrubberKey{}).(*scrubber)
+			if scrub == nil {
 				scrub = scrubberOf(nil)
 			}
 			scrub.include(p.allLogins())
-			return scrub.response(resp)
+			if err := scrub.response(resp); err != nil {
+				return err
+			}
+			if login, _ := resp.Request.Context().Value(requestLoginKey{}).(string); login != "" {
+				p.usage.recordRequest(box, login, resp.StatusCode >= 400)
+				ct := strings.ToLower(resp.Header.Get("Content-Type"))
+				if resp.Body != nil && resp.StatusCode < 400 && (strings.Contains(ct, "application/json") || strings.Contains(ct, "text/event-stream")) {
+					resp.Body = &usageTapReader{rc: resp.Body, box: box, login: login, track: &p.usage}
+				}
+			}
+			return nil
 		},
 		Transport:     transport,
 		FlushInterval: -1,
@@ -344,16 +409,21 @@ func (p *Proxy) intercept(conn net.Conn, box, host, hostport string, allow []str
 			return
 		}
 		before := r.Header.Clone()
-		swapHeaders(r.Header, logins)
+		matchedLogin := swapHeaders(r.Header, logins)
 		scrub := scrubberOf(logins)
 		scrub.sentHeaders(before, r.Header)
-		rp.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), responseScrubberKey{}, scrub)))
+		reqCtx := context.WithValue(r.Context(), responseScrubberKey{}, scrub)
+		if matchedLogin != "" {
+			reqCtx = context.WithValue(reqCtx, requestLoginKey{}, matchedLogin)
+		}
+		rp.ServeHTTP(w, r.WithContext(reqCtx))
 	})
 	srv := &http.Server{Handler: h, ReadHeaderTimeout: time.Minute}
 	srv.Serve(&oneListener{c: tc, done: make(chan struct{})})
 }
 
 type responseScrubberKey struct{}
+type requestLoginKey struct{}
 
 // maxCerts bounds the certificate cache: login hosts include their subdomains,
 // so a box could otherwise grow it without end.
@@ -363,42 +433,61 @@ const maxCerts = 1024
 // on a worker.
 func (p *Proxy) cert(ctx context.Context, host string) (*tls.Certificate, error) {
 	p.mu.Lock()
-	c, caCert := p.certs[host], p.caCert
+	c := p.certs[host]
 	p.mu.Unlock()
 	if c != nil && time.Until(c.Leaf.NotAfter) > time.Hour {
 		return c, nil
 	}
-	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return nil, err
+	ch := p.certGroup.DoChan(host, func() (any, error) {
+		p.mu.Lock()
+		c, caCert := p.certs[host], p.caCert
+		p.mu.Unlock()
+		if c != nil && time.Until(c.Leaf.NotAfter) > time.Hour {
+			return c, nil
+		}
+		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			return nil, err
+		}
+		pub, err := x509.MarshalPKIXPublicKey(&k.PublicKey)
+		if err != nil {
+			return nil, err
+		}
+		signCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		var der []byte
+		if p.Lead != nil {
+			der, err = p.Lead.Cert(signCtx, host, pub)
+		} else {
+			der, err = p.SignCert(host, pub)
+		}
+		if err != nil {
+			return nil, err
+		}
+		leaf, err := x509.ParseCertificate(der)
+		if err != nil {
+			return nil, err
+		}
+		c = &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: k, Leaf: leaf}
+		p.mu.Lock()
+		if len(p.certs) >= maxCerts {
+			p.certs = map[string]*tls.Certificate{}
+		}
+		if p.caCert != nil && p.caCert.Equal(caCert) {
+			p.certs[host] = c
+		}
+		p.mu.Unlock()
+		return c, nil
+	})
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case res := <-ch:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		return res.Val.(*tls.Certificate), nil
 	}
-	pub, err := x509.MarshalPKIXPublicKey(&k.PublicKey)
-	if err != nil {
-		return nil, err
-	}
-	var der []byte
-	if p.Lead != nil {
-		der, err = p.Lead.Cert(ctx, host, pub)
-	} else {
-		der, err = p.SignCert(host, pub)
-	}
-	if err != nil {
-		return nil, err
-	}
-	leaf, err := x509.ParseCertificate(der)
-	if err != nil {
-		return nil, err
-	}
-	c = &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: k, Leaf: leaf}
-	p.mu.Lock()
-	if len(p.certs) >= maxCerts {
-		p.certs = map[string]*tls.Certificate{}
-	}
-	if p.caCert != nil && p.caCert.Equal(caCert) {
-		p.certs[host] = c
-	}
-	p.mu.Unlock()
-	return c, nil
 }
 
 // realOf maps each of logins' placeholders to its real value.
@@ -414,37 +503,108 @@ func realOf(logins []Login) map[string]string {
 	return m
 }
 
-// swapHeaders replaces placeholders of logins in their auth headers, including
-// inside Basic auth (git's), with their real values. Other headers keep
-// placeholders, so a host that echoes them can't hand a real value back.
-func swapHeaders(h http.Header, logins []Login) {
-	swaps := realOf(logins)
-	if len(swaps) == 0 {
-		return
+func hasSwapPlaceholders(logins []Login) bool {
+	for _, l := range logins {
+		for _, s := range l.Secrets {
+			for _, ph := range s.Placeholders {
+				if ph != "" {
+					return true
+				}
+			}
+		}
 	}
-	names := map[string]bool{}
+	return false
+}
+
+func isAuthHeader(name string, logins []Login) bool {
 	for _, n := range AuthHeaders {
-		names[http.CanonicalHeaderKey(n)] = true
+		if strings.EqualFold(name, n) {
+			return true
+		}
 	}
 	for _, l := range logins {
 		for _, n := range l.Headers {
-			names[http.CanonicalHeaderKey(n)] = true
+			if strings.EqualFold(name, n) {
+				return true
+			}
 		}
 	}
+	return false
+}
+
+func replaceLoginsString(v string, logins []Login, lazySwaps *map[string]string) (string, string) {
+	var matchedPh, matchedReal, matchedLogin string
+	matches := 0
+	for _, l := range logins {
+		for _, s := range l.Secrets {
+			for _, ph := range s.Placeholders {
+				if ph == "" || !strings.Contains(v, ph) {
+					continue
+				}
+				if matches == 0 {
+					matchedPh, matchedReal, matchedLogin = ph, s.Real, l.Name
+					matches = 1
+				} else if ph != matchedPh {
+					matches = 2
+					break
+				}
+			}
+			if matches > 1 {
+				break
+			}
+		}
+		if matches > 1 {
+			break
+		}
+	}
+	switch matches {
+	case 0:
+		return v, ""
+	case 1:
+		return strings.ReplaceAll(v, matchedPh, matchedReal), matchedLogin
+	default:
+		if *lazySwaps == nil {
+			*lazySwaps = realOf(logins)
+		}
+		return string(Replace([]byte(v), *lazySwaps)), matchedLogin
+	}
+}
+
+// swapHeaders replaces placeholders of logins in their auth headers, including
+// inside Basic auth (git's), with their real values. Other headers keep
+// placeholders, so a host that echoes them can't hand a real value back.
+// It returns the name of the first matched login, if any.
+func swapHeaders(h http.Header, logins []Login) string {
+	if !hasSwapPlaceholders(logins) {
+		return ""
+	}
+	var lazySwaps map[string]string
+	var matched string
 	for k, vs := range h {
-		if !names[http.CanonicalHeaderKey(k)] {
+		if !isAuthHeader(k, logins) {
 			continue
 		}
 		for i, v := range vs {
-			v = string(Replace([]byte(v), swaps))
-			if b, ok := strings.CutPrefix(v, "Basic "); ok {
+			var hit string
+			v, hit = replaceLoginsString(v, logins, &lazySwaps)
+			if matched == "" && hit != "" {
+				matched = hit
+			}
+			if scheme, b, ok := strings.Cut(v, " "); ok && strings.EqualFold(scheme, "Basic") {
 				if raw, err := base64.StdEncoding.DecodeString(b); err == nil {
-					v = "Basic " + base64.StdEncoding.EncodeToString(Replace(raw, swaps))
+					rawStr := string(raw)
+					if replaced, bhit := replaceLoginsString(rawStr, logins, &lazySwaps); replaced != rawStr {
+						v = "Basic " + base64.StdEncoding.EncodeToString([]byte(replaced))
+						if matched == "" && bhit != "" {
+							matched = bhit
+						}
+					}
 				}
 			}
 			h[k][i] = v
 		}
 	}
+	return matched
 }
 
 // refreshRequest recognises an OAuth 2 refresh (grant_type=refresh_token) to a
@@ -539,10 +699,16 @@ func (p *Proxy) refreshed(ctx context.Context, box, hostport string, l Login, r 
 	defer st.Unlock()
 
 	// Another box's refresh may have changed the login while this one waited.
+	found := false
 	for _, x := range p.allLogins() {
 		if x.Name == l.Name {
 			l = x
+			found = true
+			break
 		}
+	}
+	if !found {
+		return RefreshAnswer{}, fmt.Errorf("login %q was removed", l.Name)
 	}
 	sec, _ := l.refreshSecret()
 	current := sec.Real
@@ -637,6 +803,124 @@ func (p *Proxy) refreshed(ctx context.Context, box, hostport string, l Login, r 
 	return st.answer, nil
 }
 
+// ProactiveRefresh refreshes loginName's OAuth token ahead of expiry on the
+// lead, sharing the same per-login single-flight lock as reactive box refreshes
+// so a proactive refresh can never race a rotating refresh token.
+func (p *Proxy) ProactiveRefresh(ctx context.Context, loginName string, clientID string, transport http.RoundTripper) (time.Time, error) {
+	if p.Lead != nil {
+		return time.Time{}, errors.New("proactive refresh runs on the lead only")
+	}
+	p.mu.Lock()
+	st := p.refreshes[loginName]
+	if st == nil {
+		st = &refreshState{}
+		p.refreshes[loginName] = st
+	}
+	p.mu.Unlock()
+	st.Lock()
+	defer st.Unlock()
+
+	var l Login
+	found := false
+	for _, x := range p.allLogins() {
+		if x.Name == loginName {
+			l = x
+			found = true
+			break
+		}
+	}
+	if !found {
+		return time.Time{}, fmt.Errorf("login %q not found", loginName)
+	}
+	if !l.Refreshes() {
+		return time.Time{}, fmt.Errorf("login %q has no token_url", loginName)
+	}
+	sec, ok := l.refreshSecret()
+	if !ok || sec.Real == "" {
+		return time.Time{}, fmt.Errorf("login %q has no refresh_token", loginName)
+	}
+	p.mu.Lock()
+	if p.draining {
+		p.mu.Unlock()
+		return time.Time{}, errors.New("the lead is handing over")
+	}
+	p.busy++
+	p.mu.Unlock()
+	defer p.done()
+
+	form := url.Values{
+		"grant_type":    {"refresh_token"},
+		"refresh_token": {sec.Real},
+	}
+	if clientID != "" {
+		form.Set("client_id", clientID)
+	}
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), p.refreshTimeout())
+	defer cancel()
+	req, err := http.NewRequestWithContext(rctx, http.MethodPost, l.TokenURL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return time.Time{}, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept-Encoding", "identity")
+	rt := transport
+	if rt == nil {
+		rt = p.transport
+	}
+	resp, err := rt.RoundTrip(req)
+	if err != nil {
+		return time.Time{}, err
+	}
+	defer resp.Body.Close()
+	decoded, err := decodedResponse(resp)
+	if err != nil {
+		return time.Time{}, err
+	}
+	defer decoded.Close()
+	data, err := io.ReadAll(io.LimitReader(decoded, (1<<20)+1))
+	if err != nil {
+		return time.Time{}, err
+	}
+	if len(data) > 1<<20 {
+		return time.Time{}, errors.New("upstream refresh response is too large")
+	}
+	var m map[string]any
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(data, &m) != nil {
+		if p.Revoked != nil && bytes.Contains(data, []byte("invalid_grant")) {
+			p.Revoked(l.Name)
+		}
+		return time.Time{}, fmt.Errorf("upstream refresh returned %d", resp.StatusCode)
+	}
+	var expiresAt time.Time
+	if v, ok := m["expires_in"].(float64); ok && v > 0 {
+		expiresAt = time.Now().UTC().Add(time.Duration(v) * time.Second)
+	}
+	changes := Placeholdered(m, l)
+	if len(changes) > 0 {
+		p.mu.Lock()
+		p.pending[l.Name] = append(p.pending[l.Name], changes...)
+		p.applyPending()
+		p.mu.Unlock()
+		if p.Refreshed != nil {
+			if err := p.Refreshed(rctx, l.Name, changes); err != nil {
+				// Fall back to ordered retry queue so the rotated token is never lost.
+				p.mu.Lock()
+				p.busy++
+				p.mu.Unlock()
+				p.queueStore(st, l.Name, changes)
+			}
+		}
+	}
+	st.at, st.refresh = time.Now(), sec.Real
+	for _, c := range changes {
+		if c.Key == Norm("refresh_token") {
+			st.refresh = c.New
+		}
+	}
+	return expiresAt, nil
+}
+
 // queueStore preserves refresh order while allowing the box to use the new
 // tokens immediately. An unavailable store must not let a later refresh overtake
 // the one whose tokens it used.
@@ -670,14 +954,39 @@ func (p *Proxy) queueStore(st *refreshState, name string, changes []Change) {
 // the new values meanwhile, and they're the only working ones.
 func (p *Proxy) store(name string, changes []Change) {
 	for wait := time.Second; ; wait = min(2*wait, time.Minute) {
+		select {
+		case <-p.stopCh:
+			return
+		default:
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), p.refreshTimeout())
+		var stopDone chan struct{}
+		if p.stopCh != nil {
+			stopDone = make(chan struct{})
+			go func() {
+				select {
+				case <-p.stopCh:
+					cancel()
+				case <-stopDone:
+				}
+			}()
+		}
 		err := p.Refreshed(ctx, name, changes)
+		if stopDone != nil {
+			close(stopDone)
+		}
 		cancel()
 		if err == nil {
 			return
 		}
 		log.Printf("keys proxy: store %s's refresh (trying again in %s): %v", name, wait, err)
-		time.Sleep(wait)
+		timer := time.NewTimer(wait)
+		select {
+		case <-p.stopCh:
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
 	}
 }
 
@@ -737,48 +1046,123 @@ func copyHeader(dst, src http.Header) {
 // networks, or loopback, unless allow names the target (host:port).
 func dialer(allow []string) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
-		permitted := map[string]bool{}
-		for _, a := range allow {
-			host, port, err := net.SplitHostPort(a)
-			if err != nil {
-				continue
-			}
-			ips, _ := net.DefaultResolver.LookupIPAddr(ctx, host)
-			for _, ip := range ips {
-				permitted[net.JoinHostPort(ip.IP.String(), port)] = true
-			}
-		}
 		d := &net.Dialer{Timeout: 30 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
-			host, _, err := net.SplitHostPort(address)
+			host, port, err := net.SplitHostPort(address)
 			if err != nil {
 				return err
 			}
-			if ip := net.ParseIP(host); ip == nil || NeverAllowed(ip) || Blocked(ip) && !permitted[address] {
+			ip := net.ParseIP(host)
+			if ip == nil || NeverAllowed(ip) {
 				return fmt.Errorf("%s is not reachable from a box", address)
 			}
-			return nil
+			if !Blocked(ip) {
+				return nil
+			}
+			if len(allow) > 0 && isAllowedTarget(ctx, ip, port, allow) {
+				return nil
+			}
+			return fmt.Errorf("%s is not reachable from a box", address)
 		}}
 		return d.DialContext(ctx, network, addr)
 	}
 }
 
-var private = func() []*net.IPNet {
-	var out []*net.IPNet
-	for _, c := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16", "fc00::/7"} {
-		_, n, _ := net.ParseCIDR(c)
-		out = append(out, n)
+func isAllowedTarget(ctx context.Context, targetIP net.IP, targetPort string, allow []string) bool {
+	for _, a := range allow {
+		host, port, err := net.SplitHostPort(a)
+		if err != nil || port != targetPort {
+			continue
+		}
+		if parsed := net.ParseIP(host); parsed != nil {
+			if parsed.Equal(targetIP) {
+				return true
+			}
+			continue
+		}
+		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil {
+			continue
+		}
+		for _, ip := range ips {
+			if ip.IP.Equal(targetIP) {
+				return true
+			}
+		}
 	}
-	return out
-}()
+	return false
+}
+
+var privatePrefixes = []netip.Prefix{
+	netip.MustParsePrefix("10.0.0.0/8"),
+	netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("fc00::/7"),
+}
+
+type hostAddrsSnapshot struct {
+	at    time.Time
+	addrs map[netip.Addr]struct{}
+}
+
+var (
+	hostAddrsCache atomic.Pointer[hostAddrsSnapshot]
+	hostAddrsMu    sync.Mutex
+)
+
+func isHostAddr(addr netip.Addr) bool {
+	now := time.Now()
+	snap := hostAddrsCache.Load()
+	if snap == nil || now.Sub(snap.at) >= 2*time.Second {
+		hostAddrsMu.Lock()
+		snap = hostAddrsCache.Load()
+		if snap == nil || now.Sub(snap.at) >= 2*time.Second {
+			m := make(map[netip.Addr]struct{})
+			if addrs, err := net.InterfaceAddrs(); err == nil {
+				for _, a := range addrs {
+					if n, ok := a.(*net.IPNet); ok {
+						if parsed, ok := netip.AddrFromSlice(n.IP); ok {
+							m[parsed.Unmap()] = struct{}{}
+						}
+					}
+				}
+			}
+			snap = &hostAddrsSnapshot{at: now, addrs: m}
+			hostAddrsCache.Store(snap)
+		}
+		hostAddrsMu.Unlock()
+	}
+	_, ok := snap.addrs[addr]
+	return ok
+}
+
+func neverAllowedAddr(addr netip.Addr) bool {
+	if addr.IsLoopback() || addr.IsUnspecified() || addr.IsMulticast() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() {
+		return true
+	}
+	if addr.Is4() {
+		b := addr.As4()
+		if b[0] == 10 && (b[1] == 11 || b[1] == 12) {
+			return true
+		}
+	}
+	return isHostAddr(addr)
+}
 
 // Blocked reports whether ip is the machine's own, private, or otherwise not for
 // a box to reach.
 func Blocked(ip net.IP) bool {
-	if NeverAllowed(ip) {
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
 		return true
 	}
-	for _, n := range private {
-		if n.Contains(ip) {
+	addr = addr.Unmap()
+	if neverAllowedAddr(addr) {
+		return true
+	}
+	for _, p := range privatePrefixes {
+		if p.Contains(addr) {
 			return true
 		}
 	}
@@ -788,19 +1172,11 @@ func Blocked(ip net.IP) bool {
 // NeverAllowed cannot be overridden by network.allow: the machine itself,
 // metadata, loopback, and the networks used to reach other boxes.
 func NeverAllowed(ip net.IP) bool {
-	if ip.IsLoopback() || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
 		return true
 	}
-	if v4 := ip.To4(); v4 != nil && v4[0] == 10 && (v4[1] == 11 || v4[1] == 12) {
-		return true
-	}
-	addrs, _ := net.InterfaceAddrs()
-	for _, a := range addrs {
-		if n, ok := a.(*net.IPNet); ok && n.IP.Equal(ip) {
-			return true
-		}
-	}
-	return false
+	return neverAllowedAddr(addr.Unmap())
 }
 
 type prefixConn struct {

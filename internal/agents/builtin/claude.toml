@@ -2,8 +2,11 @@ name        = "claude"
 install     = "curl -fsSL https://claude.ai/install.sh | bash"
 start       = "claude {prompt}"
 autonomy    = { full = ["--dangerously-skip-permissions"], ask = [] }
-pick        = "claude --resume"
-resume      = "claude --resume {session_id}"
+pick            = "claude --resume"
+resume          = "claude --resume {session_id}"
+headless        = "claude -p --output-format stream-json --verbose {prompt}"
+headless_resume = "claude -p --resume {session_id} --output-format stream-json --verbose {prompt}"
+headless_format = "claude-stream-json"
 model       = "--model {model}"
 models      = ["fable", "opus", "sonnet", "haiku"]
 login       = "claude auth login"
@@ -14,6 +17,8 @@ credentials = [
 ]
 hosts       = ["anthropic.com", "claude.com", "claude.ai"]
 token_url   = "https://platform.claude.com/v1/oauth/token"
+protocols   = ["anthropic"]
+api_key     = { env = "ANTHROPIC_API_KEY", hosts = ["api.anthropic.com"], base_url_env = "ANTHROPIC_BASE_URL", header = "X-Api-Key" }
 config = [
   "~/.claude/CLAUDE.md",
   { file = "~/.claude/settings.json", gateway = ["env.ANTHROPIC_BASE_URL", "env.ANTHROPIC_AUTH_TOKEN", "env.ANTHROPIC_API_KEY", "env.ANTHROPIC_CUSTOM_HEADERS", "env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] },

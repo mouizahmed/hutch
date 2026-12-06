@@ -135,16 +135,6 @@ func Norm(key string) string {
 	return strings.NewReplacer("_", "", "-", "").Replace(strings.ToLower(key))
 }
 
-// ForHost reports whether a login is for host: one of its hosts or a subdomain.
-func (l Login) ForHost(host string) bool {
-	for _, h := range l.Hosts {
-		if matchesHost(host, h) {
-			return true
-		}
-	}
-	return false
-}
-
 func matchesHost(host, allowed string) bool {
 	host = strings.TrimSuffix(strings.ToLower(host), ".")
 	allowed = strings.TrimSuffix(strings.ToLower(allowed), ".")
@@ -166,10 +156,15 @@ func (l Login) ForTarget(host, port string) bool {
 	return false
 }
 
-// Granted reports whether grants include adapter.
+// Granted reports whether grants include adapter. Wildcard "*" grants default
+// logins and providers, while named profiles ("adapter:profile") require an
+// explicit grant so work/personal accounts stay isolated.
 func Granted(grants []string, adapter string) bool {
 	for _, g := range grants {
-		if g == "*" || g == adapter {
+		if g == adapter {
+			return true
+		}
+		if g == "*" && !strings.Contains(adapter, ":") {
 			return true
 		}
 	}

@@ -115,8 +115,8 @@ func TestLoginsByGrantAndHost(t *testing.T) {
 		t.Errorf("a=%s b=%s c=%s", names("a"), names("b"), names("c"))
 	}
 	l := p.table.Logins[0]
-	if !l.ForHost("api.anthropic.com") || l.ForHost("evilanthropic.com") || l.ForHost("anthropic.com.evil.io") {
-		t.Error("ForHost")
+	if !l.ForTarget("api.anthropic.com", "443") || l.ForTarget("evilanthropic.com", "443") || l.ForTarget("anthropic.com.evil.io", "443") {
+		t.Error("ForTarget")
 	}
 }
 

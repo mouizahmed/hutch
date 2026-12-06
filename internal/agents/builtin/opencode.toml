@@ -1,0 +1,15 @@
+name        = "opencode"
+install     = "curl -fsSL https://opencode.ai/install | bash && mkdir -p ~/.local/bin && ln -sf ~/.opencode/bin/opencode ~/.local/bin/opencode"
+start       = "opencode {prompt}"
+autonomy    = { full = [], ask = [] }
+pick            = "opencode --continue"
+resume          = "opencode --session {session_id}"
+headless        = "opencode run --format json {prompt}"
+headless_resume = "opencode run --session {session_id} --format json {prompt}"
+headless_format = "opencode-json"
+model       = "--model {model}"
+models      = ["anthropic/claude-sonnet-4-5", "openai/gpt-5"]
+protocols   = ["anthropic", "openai"]
+hosts       = ["api.anthropic.com", "api.openai.com"]
+api_key     = { env = "ANTHROPIC_API_KEY", hosts = ["api.anthropic.com"], base_url_env = "ANTHROPIC_BASE_URL", header = "X-Api-Key" }
+config      = ["~/.config/opencode/opencode.json"]

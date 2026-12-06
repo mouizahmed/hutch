@@ -28,9 +28,12 @@ type Adapter struct {
 	Models []string `toml:"models"`
 	// Pick is the agent's own conversation picker, run in a thread whose agent
 	// exited; Resume continues one session by id ({session_id}), for hutch cloud.
-	Pick        string   `toml:"pick"`
-	Resume      string   `toml:"resume"`
-	Login       string   `toml:"login"`
+	Pick           string   `toml:"pick"`
+	Resume         string   `toml:"resume"`
+	Headless       string   `toml:"headless"`
+	HeadlessResume string   `toml:"headless_resume"`
+	HeadlessFormat string   `toml:"headless_format"`
+	Login          string   `toml:"login"`
 	Sessions    string   `toml:"sessions"`
 	Credentials []Source `toml:"credentials"`
 	// Hosts are where its logins are used (and their subdomains): the only hosts the
@@ -38,11 +41,37 @@ type Adapter struct {
 	Hosts []string `toml:"hosts"`
 	// TokenURL is where its login refreshes (OAuth 2, grant_type=refresh_token);
 	// the keys proxy handles refreshes there, and only there.
-	TokenURL   string   `toml:"token_url"`
+	TokenURL string `toml:"token_url"`
+	// APIKey declares first-class API-key / env-var auth for this adapter.
+	APIKey *APIKeySpec `toml:"api_key"`
+	// OAuth declares native host-side OAuth (device or pkce) on hutchd.
+	OAuth *OAuthSpec `toml:"oauth"`
+	// Protocols names the LLM wire protocols this agent speaks ("anthropic", "openai").
+	Protocols  []string `toml:"protocols"`
 	Config     []Source `toml:"config"`
 	MCP        *MCP     `toml:"mcp"`
 	Transcript string   `toml:"transcript"`
 	Seed       []Seed   `toml:"seed"`
+}
+
+// APIKeySpec declares env-var API key auth for an adapter, keeping real keys
+// sealed on hutchd while boxes receive shape-preserving placeholders in /etc/hutch/env.
+type APIKeySpec struct {
+	Env        string   `toml:"env"`
+	Hosts      []string `toml:"hosts"`
+	BaseURLEnv string   `toml:"base_url_env"`
+	Header     string   `toml:"header"`
+}
+
+// OAuthSpec declares native host-side OAuth 2.0/2.1 parameters (device or pkce)
+// executed directly on hutchd without booting a scratch login VM.
+type OAuthSpec struct {
+	Flow      string `toml:"flow"` // "device" or "pkce"
+	ClientID  string `toml:"client_id"`
+	DeviceURL string `toml:"device_url"`
+	AuthURL   string `toml:"auth_url"`
+	TokenURL  string `toml:"token_url"`
+	Scope     string `toml:"scope"`
 }
 
 // Source is a file or directory under ~, or with Keys only those top-level keys of
@@ -133,7 +162,14 @@ func (s *Source) UnmarshalTOML(v any) error {
 		f, _ := v["file"].(string)
 		s.File = f
 		for name, list := range map[string]*[]string{"keys": &s.Keys, "secrets": &s.Secrets, "gateway": &s.Gateway} {
-			items, _ := v[name].([]any)
+			raw, exists := v[name]
+			if !exists {
+				continue
+			}
+			items, ok := raw.([]any)
+			if !ok {
+				return fmt.Errorf("%s must be a list of strings", name)
+			}
 			for _, k := range items {
 				ks, ok := k.(string)
 				if !ok {
@@ -238,14 +274,56 @@ func Parse(source string, data []byte) (*Adapter, error) {
 	if a.Name == "" {
 		return nil, fmt.Errorf("%s: name is required", source)
 	}
-	if a.Start == "" && a.Login == "" {
-		return nil, fmt.Errorf("%s: needs start (an agent) or login", source)
+	if a.Start == "" && a.Login == "" && a.APIKey == nil && a.OAuth == nil {
+		return nil, fmt.Errorf("%s: needs start (an agent), login, api_key, or oauth", source)
 	}
 	if a.Model != "" && !strings.Contains(a.Model, "{model}") {
 		return nil, fmt.Errorf("%s: model needs {model}, like \"--model {model}\"", source)
 	}
 	if len(a.Models) > 0 && a.Model == "" {
 		return nil, fmt.Errorf("%s: models needs model, the arguments that choose one", source)
+	}
+	if a.APIKey != nil {
+		if !validEnvName(a.APIKey.Env) {
+			return nil, fmt.Errorf("%s: api_key.env %q must be a valid environment variable name", source, a.APIKey.Env)
+		}
+		if a.APIKey.BaseURLEnv != "" && !validEnvName(a.APIKey.BaseURLEnv) {
+			return nil, fmt.Errorf("%s: api_key.base_url_env %q must be a valid environment variable name", source, a.APIKey.BaseURLEnv)
+		}
+		if len(a.APIKey.Hosts) == 0 {
+			return nil, fmt.Errorf("%s: api_key requires at least one host", source)
+		}
+	}
+	if a.OAuth != nil {
+		if a.OAuth.ClientID == "" || a.OAuth.TokenURL == "" {
+			return nil, fmt.Errorf("%s: oauth requires client_id and token_url", source)
+		}
+		switch a.OAuth.Flow {
+		case "device":
+			if a.OAuth.DeviceURL == "" {
+				return nil, fmt.Errorf("%s: oauth device flow requires device_url", source)
+			}
+		case "pkce":
+			if a.OAuth.AuthURL == "" {
+				return nil, fmt.Errorf("%s: oauth pkce flow requires auth_url", source)
+			}
+		default:
+			return nil, fmt.Errorf("%s: oauth flow must be device or pkce, not %q", source, a.OAuth.Flow)
+		}
+		for _, raw := range []string{a.OAuth.DeviceURL, a.OAuth.AuthURL, a.OAuth.TokenURL} {
+			if raw == "" {
+				continue
+			}
+			u, err := url.Parse(raw)
+			if err != nil || u.Scheme != "https" || u.Hostname() == "" {
+				return nil, fmt.Errorf("%s: oauth URL %q must be https", source, raw)
+			}
+		}
+	}
+	for _, proto := range a.Protocols {
+		if proto != "anthropic" && proto != "openai" {
+			return nil, fmt.Errorf("%s: unsupported protocol %q (want anthropic or openai)", source, proto)
+		}
 	}
 	if len(a.Credentials) > 0 {
 		secrets := false
@@ -271,6 +349,42 @@ func Parse(source string, data []byte) (*Adapter, error) {
 		}
 	}
 	return &a, nil
+}
+
+func validEnvName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		isLetter := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'
+		isDigit := c >= '0' && c <= '9'
+		if i == 0 && !isLetter || i > 0 && !isLetter && !isDigit {
+			return false
+		}
+	}
+	return true
+}
+
+// EffectiveHosts returns all allowed hosts declared by the adapter (hosts + api_key.hosts).
+func (a *Adapter) EffectiveHosts() []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, h := range a.Hosts {
+		if h != "" && !seen[h] {
+			seen[h] = true
+			out = append(out, h)
+		}
+	}
+	if a.APIKey != nil {
+		for _, h := range a.APIKey.Hosts {
+			if h != "" && !seen[h] {
+				seen[h] = true
+				out = append(out, h)
+			}
+		}
+	}
+	return out
 }
 
 // Set is the adapters in use: the built-ins, overridden by the user's own.
@@ -330,7 +444,7 @@ func (s Set) Argv(agent, cmd, prompt, autonomy, model string) ([]string, error) 
 	if err != nil {
 		return nil, err
 	}
-	flags := a.Autonomy[autonomy]
+	flags := slices.Clone(a.Autonomy[autonomy])
 	if model != "" {
 		if a.Model == "" {
 			return nil, fmt.Errorf("the %s adapter has no model setting, so a model can't be chosen", agent)
@@ -366,6 +480,44 @@ func (s Set) ResumeArgv(agent, autonomy, sessionID string) ([]string, error) {
 		return nil, fmt.Errorf("the %s adapter has no resume command", agent)
 	}
 	return fill(a.Resume, a.Autonomy[autonomy], "", sessionID), nil
+}
+
+// HeadlessArgv returns a non-interactive / structured command for the agent,
+// choosing headless_resume when sessionID is non-empty and headless otherwise.
+func (s Set) HeadlessArgv(agent, prompt, autonomy, model, sessionID string) ([]string, error) {
+	a, err := s.agent(agent)
+	if err != nil {
+		return nil, err
+	}
+	tmpl := a.Headless
+	if sessionID != "" {
+		if a.HeadlessResume == "" {
+			return nil, fmt.Errorf("the %s adapter has no headless_resume command", agent)
+		}
+		tmpl = a.HeadlessResume
+	} else if tmpl == "" {
+		return nil, fmt.Errorf("the %s adapter has no headless command", agent)
+	}
+	flags := slices.Clone(a.Autonomy[autonomy])
+	if model != "" {
+		if a.Model == "" {
+			return nil, fmt.Errorf("the %s adapter has no model setting, so a model can't be chosen", agent)
+		}
+		for _, f := range strings.Fields(a.Model) {
+			flags = append(flags, strings.ReplaceAll(f, "{model}", model))
+		}
+	}
+	return fill(tmpl, flags, prompt, sessionID), nil
+}
+
+// HeadlessFormat returns the structured output parser format identifier for
+// agent, or "" if unknown or unset.
+func (s Set) HeadlessFormat(agent string) string {
+	a, ok := s[agent]
+	if !ok {
+		return ""
+	}
+	return a.HeadlessFormat
 }
 
 func (s Set) agent(name string) (*Adapter, error) {

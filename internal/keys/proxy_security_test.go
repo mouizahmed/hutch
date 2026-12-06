@@ -1,6 +1,7 @@
 package keys
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/base64"
@@ -10,7 +11,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 // A request can finish after another box rotated the login. Its old header
@@ -256,4 +260,99 @@ func TestResponseEncodingsAndTrailers(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestZstdResponseDecoding(t *testing.T) {
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Encoding", "zstd")
+		zw, err := zstd.NewWriter(w)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		io.WriteString(zw, "prefix "+realRefresh+" suffix")
+		zw.Close()
+	}))
+	defer upstream.Close()
+	_, client := proxied(t, Table{Grants: map[string][]string{"box": {"agent"}},
+		Logins: []Login{refreshLogin("")}}, upstream, "auth.example")
+	resp, err := client.Get("https://auth.example/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "REAL") {
+		t.Fatalf("zstd response disclosed real token: %q", data)
+	}
+	if string(data) != "prefix rt-hutch-refresh suffix" {
+		t.Fatalf("zstd decoded response mismatch: got %q", data)
+	}
+}
+
+func TestSwapHeadersBasicCaseInsensitive(t *testing.T) {
+	l := refreshLogin("")
+	creds := base64.StdEncoding.EncodeToString([]byte("user:rt-hutch-refresh"))
+	wantCreds := base64.StdEncoding.EncodeToString([]byte("user:" + realRefresh))
+	for _, scheme := range []string{"Basic", "basic", "BASIC", "bAsIc"} {
+		h := http.Header{"Authorization": {scheme + " " + creds}}
+		swapHeaders(h, []Login{l})
+		got := h.Get("Authorization")
+		if got != "Basic "+wantCreds {
+			t.Errorf("scheme %q: got %q, want %q", scheme, got, "Basic "+wantCreds)
+		}
+	}
+}
+
+func TestRefreshedRejectsDeletedLogin(t *testing.T) {
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("upstream should not be called for deleted login")
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer upstream.Close()
+	l := refreshLogin("https://auth.example/oauth/token")
+	p, _ := proxied(t, Table{Grants: map[string][]string{"box": {"agent"}}, Logins: []Login{l}}, upstream, "auth.example")
+
+	// Remove the login from the table before refreshed() runs.
+	if err := p.Set(Table{CACert: p.table.CACert, CAKey: p.table.CAKey}); err != nil {
+		t.Fatal(err)
+	}
+	body := []byte(`{"grant_type":"refresh_token","refresh_token":"rt-hutch-refresh"}`)
+	req, _ := http.NewRequest(http.MethodPost, "https://auth.example/oauth/token", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	if _, err := p.refreshed(t.Context(), "box", "auth.example:443", l, req, body, time.Minute, p.transport); err == nil {
+		t.Fatal("expected error refreshing deleted login, got nil")
+	}
+}
+
+func FuzzScrubReader(f *testing.F) {
+	f.Add([]byte("hello "+realRefresh+" world"), 1)
+	f.Add([]byte(realRefresh+realRefresh), 7)
+	f.Add([]byte("rt-REAL-partial"), 3)
+	f.Add([]byte("no secrets here at all"), 16)
+	f.Add([]byte{}, 1)
+	s := scrubberOf([]Login{refreshLogin("")})
+	f.Fuzz(func(t *testing.T, data []byte, step int) {
+		if step <= 0 {
+			step = 1
+		}
+		var r io.Reader = bytes.NewReader(data)
+		if step == 1 {
+			r = iotest.OneByteReader(r)
+		}
+		got, err := io.ReadAll(s.reader(r))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := s.bytes(data)
+		if !bytes.Equal(got, want) {
+			t.Fatalf("scrubReader mismatch:\ngot:  %q\nwant: %q", got, want)
+		}
+		if bytes.Contains(got, []byte(realRefresh)) {
+			t.Fatalf("real secret leaked in output: %q", got)
+		}
+	})
 }

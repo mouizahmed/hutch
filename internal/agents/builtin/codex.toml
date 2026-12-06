@@ -3,8 +3,11 @@ name        = "codex"
 install     = "curl -fsSL https://chatgpt.com/codex/install.sh | sh"
 start       = "codex {prompt}"
 autonomy    = { full = ["--dangerously-bypass-approvals-and-sandbox"], ask = [] }
-pick        = "codex resume"
-resume      = "codex resume {session_id}"
+pick            = "codex resume"
+resume          = "codex resume {session_id}"
+headless        = "codex exec --json {prompt}"
+headless_resume = "codex exec resume {session_id} --json {prompt}"
+headless_format = "codex-jsonl"
 model       = "--model {model}"
 models      = ["gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-luna"]
 login       = "codex login"
@@ -12,6 +15,8 @@ sessions    = "~/.codex/sessions/**/*.jsonl"
 credentials = [{ file = "~/.codex/auth.json", secrets = ["access_token", "refresh_token", "id_token", "OPENAI_API_KEY"] }]
 hosts       = ["chatgpt.com", "openai.com"]
 token_url   = "https://auth.openai.com/oauth/token"
+protocols   = ["openai"]
+api_key     = { env = "OPENAI_API_KEY", hosts = ["api.openai.com"], base_url_env = "OPENAI_BASE_URL" }
 config      = ["~/.codex/config.toml", "~/.codex/AGENTS.md"]
 mcp         = { file = "~/.codex/config.toml", key = "mcp_servers", format = "codex", secrets = ["env", "http_headers"], raw_secrets = ["oauth.client_secret"], fields = { headers = "http_headers", bearer_env = "bearer_token_env_var", enabled = "enabled" } }
 transcript  = "codex"
