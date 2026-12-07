@@ -518,8 +518,8 @@ func TestHTTPWebConsoleSessionPreviewNetworkForkSnapshot(t *testing.T) {
 	if rIndex.StatusCode != http.StatusOK || !strings.Contains(string(idxBody), `<div id="root">`) {
 		t.Fatalf("GET / = %d, body len %d", rIndex.StatusCode, len(idxBody))
 	}
-	if !strings.Contains(rIndex.Header.Get("Content-Security-Policy"), "wasm-unsafe-eval") {
-		t.Fatalf("missing wasm-unsafe-eval CSP header: %q", rIndex.Header.Get("Content-Security-Policy"))
+	if !strings.Contains(rIndex.Header.Get("Content-Security-Policy"), "script-src 'self'") {
+		t.Fatalf("missing strict CSP header: %q", rIndex.Header.Get("Content-Security-Policy"))
 	}
 
 	// 2. One-time `hutch web` login code -> POST /v1/session -> HttpOnly hutch_session cookie.

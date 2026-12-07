@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -23,10 +21,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/wire"
 )
-
-// The box's agents live in the tmux session "hutch"; each `hutch shell` is its own
-// session, shell-1, shell-2, ...
-const agentSession = "hutch"
 
 func sessionCommands() []*cobra.Command {
 	attach := &cobra.Command{
@@ -73,15 +67,7 @@ func sessionCommands() []*cobra.Command {
 				}
 			}
 			meta := attachMeta(box, n, boxInfo, hasInfo)
-			err = attachThread(ctx, sess, box, n, isAgent, meta)
-			if isLegacyAttachErr(err) {
-				argv := []string{"tmux", "new-session", "-A", "-s", agentSession}
-				if n > 0 {
-					argv = viewArgv(n)
-				}
-				return terminal(ctx, sess, box, argv)
-			}
-			return err
+			return attachThread(ctx, sess, box, n, isAgent, meta)
 		}),
 	}
 
@@ -97,16 +83,6 @@ func sessionCommands() []*cobra.Command {
 	return []*cobra.Command{attach, shell}
 }
 
-func isLegacyAttachErr(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := err.Error()
-	return strings.Contains(msg, "unsupported request type") ||
-		strings.Contains(msg, "unknown method") ||
-		strings.Contains(msg, "no thread ")
-}
-
 // openShell starts a thread running bash in a box and attaches to it; the thread
 // closes when bash exits.
 func openShell(ctx context.Context, sess *yamux.Session, box string) error {
@@ -120,11 +96,7 @@ func openShell(ctx context.Context, sess *yamux.Session, box string) error {
 	}
 	b, berr := findBox(ctx, sess, box)
 	meta := attachMeta(box, t.N, b, berr == nil)
-	err := attachThread(ctx, sess, box, t.N, false, meta)
-	if isLegacyAttachErr(err) {
-		return terminal(ctx, sess, box, shellViewArgv(t.N))
-	}
-	return err
+	return attachThread(ctx, sess, box, t.N, false, meta)
 }
 
 type attachStatus struct {
@@ -527,26 +499,4 @@ func csiModIsCtrlPress(modSpec string) bool {
 	bits := mod - 1
 	// Ctrl (4) set; Alt (2), Super (8), Hyper (16), Meta (32) unset.
 	return bits&4 != 0 && bits&(2|8|16|32) == 0
-}
-
-// viewArgv attaches a thread in a session of its own grouped with the box's
-// "hutch" session, so several viewers can each show a different thread.
-func viewArgv(n int) []string {
-	b := make([]byte, 4)
-	rand.Read(b)
-	name := "view-" + hex.EncodeToString(b)
-	return []string{"tmux", "new-session", "-t", agentSession, "-s", name,
-		";", "set-option", "destroy-unattached", "on", ";", "select-window", "-t", name + ":" + strconv.Itoa(n)}
-}
-
-// shellViewArgv is viewArgv for a shell: when the shell exits and its window
-// closes, the view ends too, instead of tmux showing another of the box's
-// terminals in its place.
-func shellViewArgv(n int) []string {
-	view := viewArgv(n)
-	name := view[5]
-	script := `w=$(tmux display-message -p -t "$1:$2" '#{window_id}') || exit
-shift 2
-exec "$@" \; set-hook -t "$name" window-unlinked "if -F '#{==:#{hook_window},$w}' 'kill-session -t $name'"`
-	return append([]string{"sh", "-c", "name=" + name + "\n" + script, "sh", agentSession, strconv.Itoa(n)}, view...)
 }

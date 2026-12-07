@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -69,6 +70,9 @@ func Upgrade(w http.ResponseWriter, r *http.Request) (*Conn, error) {
 	conn, rw, err := rc.Hijack()
 	if err != nil {
 		return nil, fmt.Errorf("websocket hijack: %w", err)
+	}
+	if tc, ok := conn.(*net.TCPConn); ok {
+		_ = tc.SetNoDelay(true)
 	}
 
 	accept := computeAccept(key)
@@ -293,22 +297,21 @@ func (c *Conn) WriteFrame(op byte, payload []byte) error {
 		out = payload
 	}
 
-	if _, err := c.conn.Write(hdr[:n]); err != nil {
-		return err
-	}
-	if len(out) > 0 {
-		if _, err := c.conn.Write(out); err != nil {
-			return err
-		}
-	}
-	return nil
+	// Coalesce header + payload into one write to avoid Nagle/delayed-ACK latency.
+	frame := make([]byte, n+len(out))
+	copy(frame, hdr[:n])
+	copy(frame[n:], out)
+	_, err := c.conn.Write(frame)
+	return err
 }
 
-// Close sends a close frame (best effort) and closes the underlying connection.
+// Close sends a best-effort close frame and immediately unblocks any pending reads.
 func (c *Conn) Close() error {
 	var err error
 	c.closeOnce.Do(func() {
+		_ = c.conn.SetWriteDeadline(time.Now().Add(250 * time.Millisecond))
 		_ = c.WriteFrame(OpClose, nil)
+		_ = c.conn.SetDeadline(time.Now())
 		err = c.conn.Close()
 	})
 	return err

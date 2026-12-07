@@ -21,77 +21,17 @@ import (
 // sessions counts open exec and terminal requests.
 var sessions atomic.Int64
 
-const threadSession = "hutch"
-
 func status(p guestproto.StatusParams) (guestproto.Status, error) {
 	st := guestproto.Status{Sessions: int(sessions.Load())}
 	threads, clients, viewers := defaultPTYManager.snapshot()
-	if len(threads) > 0 || clients > 0 {
-		st.Threads = threads
-		st.Clients = clients
-		st.Viewers = viewers
-	} else {
-		// Backwards-compatible fallback for any pre-v4 legacy tmux session.
-		statusLegacyTmux(&st)
-	}
+	st.Threads = threads
+	st.Clients = clients
+	st.Viewers = viewers
 	st.Ports = listeningPorts()
 	if p.Git {
 		st.Git = gitStatus()
 	}
 	return st, nil
-}
-
-func statusLegacyTmux(st *guestproto.Status) {
-	viewed := map[int]bool{}
-	typed := map[int]int64{}
-	// Clients of the threads' session or a view grouped with it look at a window.
-	if out, err := tmuxAsDev("list-clients", "-F", "#{session_name}|#{session_group}|#{window_index}|#{"+guestproto.HiddenOption+"}|#{client_activity}"); err == nil {
-		for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-			f := strings.Split(line, "|")
-			if len(f) != 5 {
-				continue
-			}
-			st.Clients++
-			if f[3] != guestproto.HiddenOff {
-				st.Viewers++
-			}
-			if f[0] == threadSession || f[1] == threadSession {
-				n, _ := strconv.Atoi(f[2])
-				viewed[n] = viewed[n] || f[3] == ""
-				// tmux sets a client's activity when it's typed in, not when it draws.
-				at, _ := strconv.ParseInt(f[4], 10, 64)
-				typed[n] = max(typed[n], at)
-			}
-		}
-	}
-	// The box's tmux.conf records when a window last rang the bell or was resized.
-	fields := []string{"#{window_index}", "#{pane_dead}", "#{window_activity}", "#{@hutch-bell}", "#{@hutch-resized}",
-		"#{" + guestproto.OptAgent + "}", "#{" + guestproto.OptAutonomy + "}", "#{" + guestproto.OptPrompt + "}",
-		"#{" + guestproto.OptName + "}", "#{" + guestproto.OptCreated + "}", "#{pane_title}", "#{" + guestproto.OptLast + "}"}
-	out, err := tmuxAsDev("list-windows", "-t", threadSession, "-F", strings.Join(fields, sep))
-	saved := savedThreads{}
-	if err == nil {
-		for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-			f := strings.Split(line, sep)
-			if len(f) != len(fields) {
-				continue
-			}
-			n, _ := strconv.Atoi(f[0])
-			last, _ := strconv.ParseInt(f[2], 10, 64)
-			bell, _ := strconv.ParseInt(f[3], 10, 64)
-			resized, _ := strconv.ParseInt(f[4], 10, 64)
-			created, _ := strconv.ParseInt(f[9], 10, 64)
-			saved.Last, _ = strconv.Atoi(f[11])
-			t := guestproto.ThreadStatus{N: n, Dead: f[1] == "1", LastOutput: last, LastInput: typed[n],
-				Bell: bell > 0 && bell >= last, BellAt: bell, Redraw: resized > 0 && last <= resized+1, Viewed: viewed[n],
-				Agent: f[5], Autonomy: f[6], Prompt: f[7], Name: f[8], Created: created, Title: f[10]}
-			st.Threads = append(st.Threads, t)
-			if t.Agent != "" {
-				saved.Threads = append(saved.Threads, t)
-			}
-		}
-		saveThreads(saved)
-	}
 }
 
 // gitStatus reads /workspace's repository, or nil when it has none.
@@ -163,11 +103,6 @@ func listeningPortsFrom(files ...string) []guestproto.ListenPort {
 		}
 	}
 	return ports
-}
-
-// tmuxAsDev queries the tmux server of user dev; an error usually means none is running.
-func tmuxAsDev(args ...string) (string, error) {
-	return asDev(context.Background(), "", "tmux", args...)
 }
 
 // asDev runs a command as user dev and returns its stdout; on failure the error

@@ -94,6 +94,10 @@ func parseClampedInt(raw string, def, minVal, maxVal int) int {
 
 // httpAttachBox upgrades GET /v1/boxes/{id}/attach to an RFC 6455 WebSocket
 // bridged to a native v4 thread PTY (or a fresh bash PTY when ?shell=true).
+//
+// Upgrades immediately after auth/origin/noWake checks so any guest connect
+// failure is delivered as a structured {"type":"error"} frame rather than an
+// opaque browser WebSocket handshake failure.
 func (s *Server) httpAttachBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	if !sameOriginAllowed(r) {
 		writeJSONErrorCode(w, http.StatusForbidden, "origin_forbidden", "cross-origin websocket rejected")
@@ -109,9 +113,22 @@ func (s *Server) httpAttachBox(w http.ResponseWriter, r *http.Request, _ *api.AP
 	threadN := parseClampedInt(q.Get("thread"), 0, 0, 100000)
 	shellMode := strings.EqualFold(q.Get("shell"), "true") || q.Get("shell") == "1"
 
-	worker, err := s.awake(r.Context(), id)
+	wsc, err := ws.Upgrade(w, r)
 	if err != nil {
-		writeErr(w, err)
+		return
+	}
+	defer wsc.Close()
+
+	sendWSError := func(err error) {
+		msg, _ := json.Marshal(map[string]any{"type": "error", "error": err.Error()})
+		_ = wsc.WriteText(msg)
+	}
+
+	dialCtx, dialCancel := context.WithTimeout(r.Context(), 10*time.Second)
+	worker, err := s.awake(dialCtx, id)
+	dialCancel()
+	if err != nil {
+		sendWSError(err)
 		return
 	}
 
@@ -134,28 +151,25 @@ func (s *Server) httpAttachBox(w http.ResponseWriter, r *http.Request, _ *api.AP
 		})
 	}
 	if err != nil {
-		writeErr(w, err)
+		sendWSError(err)
 		return
 	}
 	defer wc.Close()
 
-	// Validate the initial guestproto handshake frame before upgrading to WS
-	// so errors surface as normal HTTP status codes.
+	// Bound the initial guestproto handshake frame so a wedged guest cannot
+	// hang the browser in "connecting" forever.
+	_ = wc.SetReadDeadline(time.Now().Add(8 * time.Second))
 	var first guestproto.Response
-	if err := wire.Read(wc, &first); err != nil {
-		writeErr(w, fmt.Errorf("open terminal: %w", err))
+	readErr := wire.Read(wc, &first)
+	_ = wc.SetReadDeadline(time.Time{})
+	if readErr != nil {
+		sendWSError(fmt.Errorf("open terminal: %w", readErr))
 		return
 	}
 	if first.Type == guestproto.RespError {
-		writeErr(w, errors.New(first.Error))
+		sendWSError(errors.New(first.Error))
 		return
 	}
-
-	wsc, err := ws.Upgrade(w, r)
-	if err != nil {
-		return
-	}
-	defer wsc.Close()
 
 	readyMsg, _ := json.Marshal(map[string]any{
 		"type":   "ready",
@@ -170,14 +184,34 @@ func (s *Server) httpAttachBox(w http.ResponseWriter, r *http.Request, _ *api.AP
 	}
 
 	var (
-		writeMu sync.Mutex
-		wg      sync.WaitGroup
+		writeMu  sync.Mutex
+		wg       sync.WaitGroup
+		lastRows = rows
+		lastCols = cols
 	)
 	sendGuest := func(in guestproto.Input) error {
 		writeMu.Lock()
 		defer writeMu.Unlock()
 		return wire.Write(wc, in)
 	}
+
+	stopPing := make(chan struct{})
+	defer close(stopPing)
+	go func() {
+		tk := time.NewTicker(25 * time.Second)
+		defer tk.Stop()
+		for {
+			select {
+			case <-tk.C:
+				if err := wsc.WriteFrame(ws.OpPing, nil); err != nil {
+					_ = wsc.Close()
+					return
+				}
+			case <-stopPing:
+				return
+			}
+		}
+	}()
 
 	// Goroutine 1: WebSocket -> guest PTY stream.
 	wg.Add(1)
@@ -206,7 +240,8 @@ func (s *Server) httpAttachBox(w http.ResponseWriter, r *http.Request, _ *api.AP
 				}
 				switch ctrl.Type {
 				case "resize":
-					if ctrl.Rows > 0 && ctrl.Cols > 0 {
+					if ctrl.Rows > 0 && ctrl.Cols > 0 && (ctrl.Rows != lastRows || ctrl.Cols != lastCols) {
+						lastRows, lastCols = ctrl.Rows, ctrl.Cols
 						if err := sendGuest(guestproto.Input{Type: guestproto.InputResize, Rows: ctrl.Rows, Cols: ctrl.Cols}); err != nil {
 							return
 						}
@@ -219,17 +254,18 @@ func (s *Server) httpAttachBox(w http.ResponseWriter, r *http.Request, _ *api.AP
 					}
 				case "visibility":
 					vis := ctrl.Visibility
-					if vis == "" && ctrl.Visible != nil {
-						if *ctrl.Visible {
-							vis = "active"
-						} else {
-							vis = "background"
+					switch vis {
+					case "active":
+						vis = ""
+					case "background":
+						vis = guestproto.HiddenAway
+					case "":
+						if ctrl.Visible != nil && !*ctrl.Visible {
+							vis = guestproto.HiddenAway
 						}
 					}
-					if vis != "" {
-						if err := sendGuest(guestproto.Input{Type: guestproto.InputVisibility, Visibility: vis}); err != nil {
-							return
-						}
+					if err := sendGuest(guestproto.Input{Type: guestproto.InputVisibility, Visibility: vis}); err != nil {
+						return
 					}
 				}
 			}

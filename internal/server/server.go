@@ -593,7 +593,8 @@ func threadTitle(b api.Box, t api.ThreadState) string {
 	for _, sep := range []string{" | ", " - "} {
 		title = strings.TrimSuffix(title, sep+filepath.Base(dir))
 	}
-	if title == "" || title == b.ID || strings.HasPrefix(title, b.ID+".") || title == filepath.Base(dir) {
+	if title == "" || title == b.ID || strings.HasPrefix(title, b.ID+".") ||
+		strings.Contains(title, "@"+b.ID+":") || title == filepath.Base(dir) {
 		title = t.Prompt
 	}
 	if r := []rune(title); len(r) > 80 {

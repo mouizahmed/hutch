@@ -67,6 +67,8 @@ type managedThread struct {
 
 	tty     *os.File
 	cmd     *exec.Cmd
+	rows    int
+	cols    int
 	scroll  ringBuffer
 	scanner termScanner
 	clients map[*attachClient]struct{}
@@ -328,6 +330,8 @@ func (m *ptyManager) startProcess(t *managedThread, argv []string, userName, dir
 	gen := t.gen
 	t.tty = tty
 	t.cmd = cmd
+	t.rows = rows
+	t.cols = cols
 	t.dead = false
 	t.exitCode = 0
 	t.lastOutput = now
@@ -576,8 +580,10 @@ func (m *ptyManager) attach(conn net.Conn, a guestproto.Attach) error {
 	tty := t.tty
 	if !dead {
 		t.clients[client] = struct{}{}
-		if a.Rows > 0 && a.Cols > 0 && tty != nil && a.Visibility != guestproto.HiddenOff {
+		if a.Rows > 0 && a.Cols > 0 && tty != nil && a.Visibility != guestproto.HiddenOff &&
+			(a.Rows != t.rows || a.Cols != t.cols) {
 			_ = pty.Setsize(tty, &pty.Winsize{Rows: uint16(a.Rows), Cols: uint16(a.Cols)})
+			t.rows, t.cols = a.Rows, a.Cols
 			t.resizedAt = time.Now().Unix()
 		}
 	}
@@ -593,9 +599,20 @@ func (m *ptyManager) attach(conn net.Conn, a guestproto.Attach) error {
 	if err := r.send(guestproto.Response{Type: guestproto.RespOK}); err != nil {
 		return nil
 	}
+	const replayChunk = 32 << 10
+	sendReplay := func(buf []byte) error {
+		for len(buf) > 0 {
+			n := min(len(buf), replayChunk)
+			if err := r.send(guestproto.Response{Type: guestproto.RespStdout, Data: buf[:n]}); err != nil {
+				return err
+			}
+			buf = buf[n:]
+		}
+		return nil
+	}
 	if dead {
 		if len(replay) > 0 {
-			_ = r.send(guestproto.Response{Type: guestproto.RespStdout, Data: replay})
+			_ = sendReplay(replay)
 		}
 		_ = r.send(guestproto.Response{Type: guestproto.RespExit, ExitCode: exitCode})
 		return nil
@@ -606,7 +623,7 @@ func (m *ptyManager) attach(conn net.Conn, a guestproto.Attach) error {
 	go func() {
 		defer close(writeDone)
 		if len(replay) > 0 {
-			if err := r.send(guestproto.Response{Type: guestproto.RespStdout, Data: replay}); err != nil {
+			if err := sendReplay(replay); err != nil {
 				conn.Close()
 				return
 			}
@@ -656,8 +673,10 @@ func (m *ptyManager) attach(conn net.Conn, a guestproto.Attach) error {
 			t.mu.Lock()
 			curTTY := t.tty
 			vis := client.visibility
-			if curTTY != nil && in.Rows > 0 && in.Cols > 0 && vis != guestproto.HiddenOff {
+			if curTTY != nil && in.Rows > 0 && in.Cols > 0 && vis != guestproto.HiddenOff &&
+				(in.Rows != t.rows || in.Cols != t.cols) {
 				_ = pty.Setsize(curTTY, &pty.Winsize{Rows: uint16(in.Rows), Cols: uint16(in.Cols)})
+				t.rows, t.cols = in.Rows, in.Cols
 				t.resizedAt = time.Now().Unix()
 			}
 			t.mu.Unlock()

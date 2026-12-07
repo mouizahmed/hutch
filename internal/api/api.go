@@ -767,7 +767,9 @@ type ThreadParams struct {
 	Resume string            `json:"resume,omitempty"`
 	Files  []guestproto.File `json:"files,omitempty"`
 	// Dir is where the thread starts, within the box's Path (default: Path).
-	Dir string `json:"dir,omitempty"`
+	Dir  string `json:"dir,omitempty"`
+	Rows int    `json:"rows,omitempty"`
+	Cols int    `json:"cols,omitempty"`
 }
 
 type SendParams struct {

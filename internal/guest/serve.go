@@ -163,11 +163,9 @@ func handle(ctx context.Context, conn net.Conn) {
 		}
 		return
 	}
-	// Attached native PTY clients and legacy tmux clients are tracked via viewers
-	// (respecting HiddenOff), not raw session count.
-	isManagedClient := req.Type == guestproto.TypeAttach ||
-		(req.Type == guestproto.TypePTY && req.PTY != nil && len(req.PTY.Argv) > 0 && req.PTY.Argv[0] == "tmux")
-	if !isManagedClient {
+	// Attached native PTY clients are tracked via viewers (respecting HiddenOff),
+	// not raw session count.
+	if req.Type != guestproto.TypeAttach {
 		sessions.Add(1)
 		defer sessions.Add(-1)
 	}

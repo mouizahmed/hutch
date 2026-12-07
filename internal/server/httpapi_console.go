@@ -997,7 +997,23 @@ func (s *Server) httpAuthUsage(w http.ResponseWriter, r *http.Request, _ *api.AP
 }
 
 func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	set := agents.Builtin()
+	set, err := s.adapters()
+	if err != nil {
+		set = agents.Builtin()
+	}
+	authed := map[string]bool{}
+	if res, err := s.authStatus(r.Context(), nil, nil); err == nil {
+		if st, ok := res.(api.AuthStatusResult); ok {
+			for _, e := range st.Entries {
+				if e.Health != "" && e.Health != "missing" {
+					if e.Adapter != "" {
+						authed[e.Adapter] = true
+					}
+					authed[e.Name] = true
+				}
+			}
+		}
+	}
 	threadCounts := map[string]int{}
 	if res, err := s.boxList(r.Context(), nil, nil); err == nil {
 		for _, b := range res.([]api.Box) {
@@ -1009,11 +1025,12 @@ func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.A
 		}
 	}
 	type agentInfo struct {
-		Name        string   `json:"name"`
-		Builtin     bool     `json:"builtin"`
-		Hosts       []string `json:"hosts,omitempty"`
-		SyncPaths   []string `json:"sync_paths,omitempty"`
-		Threads     int      `json:"threads"`
+		Name          string   `json:"name"`
+		Builtin       bool     `json:"builtin"`
+		Authenticated bool     `json:"authenticated"`
+		Hosts         []string `json:"hosts,omitempty"`
+		SyncPaths     []string `json:"sync_paths,omitempty"`
+		Threads       int      `json:"threads"`
 	}
 	out := make([]agentInfo, 0)
 	for _, a := range set.Sorted() {
@@ -1027,11 +1044,12 @@ func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.A
 			}
 		}
 		out = append(out, agentInfo{
-			Name:      a.Name,
-			Builtin:   true,
-			Hosts:     a.EffectiveHosts(),
-			SyncPaths: paths,
-			Threads:   threadCounts[a.Name],
+			Name:          a.Name,
+			Builtin:       agents.Builtin()[a.Name] != nil,
+			Authenticated: authed[a.Name],
+			Hosts:         a.EffectiveHosts(),
+			SyncPaths:     paths,
+			Threads:       threadCounts[a.Name],
 		})
 	}
 	writeJSON(w, http.StatusOK, out)

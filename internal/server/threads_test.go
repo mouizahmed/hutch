@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -17,18 +18,18 @@ func TestThreadMissingAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var commands []api.ExecParams
+	var threadOps []guestproto.ThreadOp
 	serveWorker(t, s, "worker", api.Worker{Name: "fixture"}, rpc.Mux{
-		api.BoxExec: func(_ context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
-			var p api.ExecParams
+		api.BoxThreadOp: func(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.ThreadOpParams
 			if err := rpc.Decode(params, &p); err != nil {
 				return nil, err
 			}
-			commands = append(commands, p)
-			if len(p.Argv) > 2 && strings.Contains(p.Argv[2], "command -v") {
-				return rpc.ExitCode(1), nil
+			threadOps = append(threadOps, p.Op)
+			if len(p.Op.Argv) > 0 && p.Op.Argv[0] == "codex" {
+				return nil, fmt.Errorf("exec: \"codex\": executable file not found in $PATH")
 			}
-			return rpc.ExitCode(0), out.Stdout([]byte("1\n"))
+			return &guestproto.ThreadStatus{N: 1}, nil
 		},
 	})
 	if err := s.store.putBox(api.Box{ID: "bare", Worker: "worker", State: "running", Created: time.Now()}); err != nil {
@@ -38,16 +39,13 @@ func TestThreadMissingAgent(t *testing.T) {
 	if _, err := s.threadNew(t.Context(), p, nil); err == nil || !strings.Contains(err.Error(), "codex isn't installed in box bare") {
 		t.Fatalf("missing agent: %v", err)
 	}
-	if len(commands) != 1 || commands[0].Argv[len(commands[0].Argv)-1] != "codex" {
-		t.Fatalf("missing agent was launched: %+v", commands)
-	}
-	commands = nil
-	p, _ = json.Marshal(api.ThreadParams{Box: "bare", Cmd: "bash"})
+	threadOps = nil
+	p, _ = json.Marshal(api.ThreadParams{Box: "bare", Cmd: "bash", Rows: 40, Cols: 120})
 	if _, err := s.threadNew(t.Context(), p, nil); err != nil {
 		t.Fatal("a shell in a bare box:", err)
 	}
-	if len(commands) != 1 || !strings.Contains(commands[0].Argv[2], "tmux new-window") {
-		t.Fatalf("--cmd was checked as an agent: %+v", commands)
+	if len(threadOps) != 1 || threadOps[0].Op != "new" || threadOps[0].Rows != 40 || threadOps[0].Cols != 120 {
+		t.Fatalf("expected single BoxThreadOp new with 40x120: %+v", threadOps)
 	}
 }
 
