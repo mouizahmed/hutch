@@ -17,7 +17,7 @@ hosts       = ["chatgpt.com", "openai.com"]
 token_url   = "https://auth.openai.com/oauth/token"
 protocols   = ["openai"]
 api_key     = { env = "OPENAI_API_KEY", hosts = ["api.openai.com"], base_url_env = "OPENAI_BASE_URL" }
-config      = ["~/.codex/config.toml", "~/.codex/AGENTS.md"]
+config      = ["~/.codex/config.toml", "~/.codex/AGENTS.md", "~/.codex/skills/"]
 mcp         = { file = "~/.codex/config.toml", key = "mcp_servers", format = "codex", secrets = ["env", "http_headers"], raw_secrets = ["oauth.client_secret"], fields = { headers = "http_headers", bearer_env = "bearer_token_env_var", enabled = "enabled" } }
 transcript  = "codex"
 

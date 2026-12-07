@@ -236,7 +236,38 @@ func projectCommands() *cobra.Command {
 		}),
 	}
 	rm.Flags().BoolVar(&yes, "yes", false, "don't ask")
-	proj.AddCommand(rm)
+	var lsJSON bool
+	ls := &cobra.Command{
+		Use:     "ls",
+		Aliases: []string{"list"},
+		Short:   "List projects on the machine",
+		Args:    cobra.NoArgs,
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
+			var ps []api.Project
+			if err := rpc.Call(ctx, sess, api.ProjectList, struct{}{}, &ps); err != nil {
+				return err
+			}
+			if lsJSON {
+				if ps == nil {
+					ps = []api.Project{}
+				}
+				enc := json.NewEncoder(os.Stdout)
+				enc.SetIndent("", "  ")
+				return enc.Encode(ps)
+			}
+			if len(ps) == 0 {
+				fmt.Println("No projects yet. Run `hutch init` in a repository.")
+				return nil
+			}
+			return writeTable("PROJECT\tSLUG", func(tw io.Writer) {
+				for _, p := range ps {
+					fmt.Fprintf(tw, "%s\t%s\n", p.ID, p.Slug)
+				}
+			})
+		}),
+	}
+	ls.Flags().BoolVar(&lsJSON, "json", false, "print as JSON")
+	proj.AddCommand(ls, rm)
 	return proj
 }
 

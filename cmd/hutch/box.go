@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -182,6 +183,7 @@ func boxCommands() []*cobra.Command {
 	newCmd.MarkFlagsMutuallyExclusive("from", "image")
 	newCmd.Flags().BoolVar(&dryRun, "dry-run", false, "print what would happen (template, logins, network) and start nothing")
 
+	var lsJSON bool
 	ls := &cobra.Command{
 		Use:     "ls",
 		Short:   "List boxes",
@@ -191,6 +193,17 @@ func boxCommands() []*cobra.Command {
 			boxes, err := listBoxes(ctx, sess)
 			if err != nil {
 				return err
+			}
+			if lsJSON {
+				out := make([]api.Box, 0, len(boxes))
+				for _, b := range boxes {
+					if b.Kind != api.BoxVersion {
+						out = append(out, b)
+					}
+				}
+				enc := json.NewEncoder(os.Stdout)
+				enc.SetIndent("", "  ")
+				return enc.Encode(out)
 			}
 			machines := slices.ContainsFunc(boxes, func(b api.Box) bool { return b.Machine != "" })
 			col := func(s string) string {
@@ -216,6 +229,7 @@ func boxCommands() []*cobra.Command {
 			})
 		}),
 	}
+	ls.Flags().BoolVar(&lsJSON, "json", false, "print as JSON")
 
 	var user string
 	execCmd := &cobra.Command{
@@ -434,7 +448,8 @@ func threadSubcommands() []*cobra.Command {
 }
 
 func statusCommand() *cobra.Command {
-	return &cobra.Command{
+	var asJSON bool
+	cmd := &cobra.Command{
 		Use:     "status <box>",
 		Short:   "Show a box, its branch, and its terminals",
 		GroupID: "boxes",
@@ -443,6 +458,11 @@ func statusCommand() *cobra.Command {
 			b, err := findBox(ctx, sess, args[0])
 			if err != nil {
 				return err
+			}
+			if asJSON {
+				enc := json.NewEncoder(os.Stdout)
+				enc.SetIndent("", "  ")
+				return enc.Encode(b)
 			}
 			fmt.Printf("%s  %s, %d vCPU, %s, on %s\n", b.ID, b.State, b.VCPUs, mib(b.MemMiB), b.Worker)
 			if b.Base != "" {
@@ -463,6 +483,8 @@ func statusCommand() *cobra.Command {
 			})
 		}),
 	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print as JSON")
+	return cmd
 }
 
 func moveCommand() *cobra.Command {

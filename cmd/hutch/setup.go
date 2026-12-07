@@ -21,6 +21,7 @@ import (
 )
 
 func setupCommands() []*cobra.Command {
+	var machineJSON bool
 	machineCmd := &cobra.Command{
 		Use:     "machine",
 		Short:   "Your machines: what they run and how full they are",
@@ -30,6 +31,17 @@ func setupCommands() []*cobra.Command {
 			var ws []api.Worker
 			if err := rpc.Call(ctx, sess, api.WorkerList, struct{}{}, &ws); err != nil {
 				return err
+			}
+			if machineJSON {
+				out := make([]api.Worker, 0, len(ws))
+				for _, w := range ws {
+					if !w.Gone {
+						out = append(out, w)
+					}
+				}
+				enc := json.NewEncoder(os.Stdout)
+				enc.SetIndent("", "  ")
+				return enc.Encode(out)
 			}
 			boxes, err := listBoxes(ctx, sess)
 			if err != nil {
@@ -99,6 +111,7 @@ func setupCommands() []*cobra.Command {
 			return nil
 		}),
 	}
+	machineCmd.Flags().BoolVar(&machineJSON, "json", false, "print as JSON")
 
 	var bucketCmd *cobra.Command
 	bucketCmd = &cobra.Command{

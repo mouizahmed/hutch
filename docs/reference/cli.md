@@ -92,8 +92,12 @@ hutch local <box>
 List boxes.
 
 ```text
-hutch ls
+hutch ls [flags]
 ```
+
+| Flag | |
+| --- | --- |
+| `--json` | print as JSON |
 
 ### hutch move
 
@@ -205,8 +209,12 @@ hutch sleep <box>
 Show a box, its branch, and its terminals.
 
 ```text
-hutch status <box>
+hutch status <box> [flags]
 ```
+
+| Flag | |
+| --- | --- |
+| `--json` | print as JSON |
 
 ### hutch terminal
 
@@ -262,6 +270,20 @@ hutch init
 ### hutch project
 
 Manage projects on the machine.
+
+### hutch project ls
+
+List projects on the machine.
+
+```text
+hutch project ls [flags]
+```
+
+Also: `list`.
+
+| Flag | |
+| --- | --- |
+| `--json` | print as JSON |
 
 ### hutch project rm
 
@@ -675,8 +697,12 @@ hutch login [<agent>...] [flags]
 Your machines: what they run and how full they are.
 
 ```text
-hutch machine
+hutch machine [flags]
 ```
+
+| Flag | |
+| --- | --- |
+| `--json` | print as JSON |
 
 ### hutch machine add
 
@@ -870,6 +896,7 @@ hutch ssh-config [flags]
 | Flag | |
 | --- | --- |
 | `--print` | print the entry instead of writing it |
+| `--yes` | write without asking |
 
 ### hutch user
 
@@ -894,3 +921,4 @@ hutch user sync [flags]
 | Flag | |
 | --- | --- |
 | `--yes` | apply without asking |
+

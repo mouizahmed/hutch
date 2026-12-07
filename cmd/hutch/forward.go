@@ -122,7 +122,7 @@ func forwardCommands() []*cobra.Command {
 		}),
 	}
 
-	var printOnly bool
+	var printOnly, yes bool
 	sshConfig := &cobra.Command{
 		Use:     "ssh-config",
 		Short:   "Add <box>.hutch hosts to ~/.ssh/config, for ssh, VS Code, and JetBrains",
@@ -161,8 +161,8 @@ func forwardCommands() []*cobra.Command {
 				return nil
 			}
 			fmt.Printf("Adding to %s:\n\n%s\n", path, block)
-			if !term.IsTerminal(int(os.Stdin.Fd())) || !confirm("Write it?") {
-				return errors.New("not written (--print shows the entry)")
+			if !yes && (!term.IsTerminal(int(os.Stdin.Fd())) || !confirm("Write it?")) {
+				return errors.New("not written (--print shows the entry, --yes writes without asking)")
 			}
 			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 				return err
@@ -175,6 +175,7 @@ func forwardCommands() []*cobra.Command {
 		},
 	}
 	sshConfig.Flags().BoolVar(&printOnly, "print", false, "print the entry instead of writing it")
+	sshConfig.Flags().BoolVar(&yes, "yes", false, "write without asking")
 
 	proxy := &cobra.Command{
 		Use:    "ssh-proxy <box>.hutch",
