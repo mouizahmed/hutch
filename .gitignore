@@ -3,3 +3,4 @@
 /dist/
 /hutch
 /web/node_modules/
+*.tsbuildinfo

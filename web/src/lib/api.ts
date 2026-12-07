@@ -52,9 +52,90 @@ export interface Worker {
   disk?: { free?: number; total?: number };
 }
 
+export interface ProjectPeaks {
+  mem_mib?: number;
+  cpus?: number;
+  of_vcpus?: number;
+  of_mib?: number;
+  at?: string;
+}
+
 export interface Project {
   id: string;
   slug: string;
+  peaks?: ProjectPeaks;
+  latest_version?: number;
+  latest_commit?: string;
+  versions_count?: number;
+  template_box?: string;
+  template_box_state?: string;
+  secrets_count?: number;
+  active_boxes?: number;
+}
+
+export interface ProjectTemplate {
+  project: string;
+  version: number;
+  commit?: string;
+  box: string;
+  vcpus: number;
+  mem_mib: number;
+  created: string;
+  secrets?: string;
+  image?: string;
+}
+
+export interface ProjectSecretFile {
+  path: string;
+  mode?: number;
+}
+
+export interface ProjectDetail {
+  project: Project;
+  templates: ProjectTemplate[];
+  template_box?: Box;
+  secrets_files: ProjectSecretFile[];
+  secrets_digest?: string;
+  active_boxes: Box[];
+}
+
+export interface DoctorCheck {
+  area?: string;
+  name: string;
+  status: "ok" | "warn" | "fail" | string;
+  detail?: string;
+  fix?: string;
+}
+
+export interface GitHubRepo {
+  id: string;
+  full_name: string;
+  name: string;
+  owner: string;
+  private: boolean;
+  description?: string;
+  default_branch?: string;
+  language?: string;
+  pushed_at?: string;
+  registered: boolean;
+}
+
+export interface GitHubReposResponse {
+  connected: boolean;
+  repos: GitHubRepo[];
+  error?: string;
+}
+
+export interface OpStreamEvent {
+  type: "log" | "done" | "error";
+  stream?: "stdout" | "stderr";
+  text?: string;
+  error?: string;
+  project?: Project;
+  box?: Box;
+  template?: ProjectTemplate;
+  commit?: string;
+  checks?: DoctorCheck[];
 }
 
 export interface Snapshot {
@@ -127,6 +208,7 @@ export interface AuthEntry {
 export interface AgentInfo {
   name: string;
   builtin: boolean;
+  authenticated?: boolean;
   hosts?: string[];
   sync_paths?: string[];
   threads: number;
@@ -295,7 +377,7 @@ export class HutchAPI {
     });
   }
 
-  createThread(boxId: string, body: { agent?: string; cmd?: string; prompt?: string }) {
+  createThread(boxId: string, body: { agent?: string; cmd?: string; prompt?: string; rows?: number; cols?: number }) {
     return this.request<Thread>(`/v1/boxes/${encodeURIComponent(boxId)}/threads`, {
       method: "POST",
       body: JSON.stringify(body),
@@ -372,6 +454,50 @@ export class HutchAPI {
   }
   listProjects() {
     return this.request<Project[]>("/v1/projects");
+  }
+  listGitHubRepos(q?: string) {
+    const qs = q ? `?q=${encodeURIComponent(q)}` : "";
+    return this.request<GitHubReposResponse>(`/v1/projects/repos${qs}`);
+  }
+  getProjectDetail(id: string) {
+    return this.request<ProjectDetail>(`/v1/projects/detail?id=${encodeURIComponent(id)}`);
+  }
+  createProject(body: {
+    repo: string;
+    mode?: "register" | "template_box" | "build_snapshot";
+    ref?: string;
+    vcpus?: number;
+    mem_mib?: number;
+    disk_gb?: number;
+    image?: string;
+  }) {
+    return this.request<{ project: Project; box?: Box; template?: ProjectTemplate }>("/v1/projects", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+  deleteProject(id: string) {
+    return this.request<{ deleted: string }>(`/v1/projects?id=${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  }
+  upsertProjectSecret(body: {
+    project: string;
+    path: string;
+    mode?: number;
+    text?: string;
+    data_base64?: string;
+  }) {
+    return this.request<{ project: string; digest: string; files: ProjectSecretFile[] }>(
+      "/v1/projects/secrets/file",
+      { method: "POST", body: JSON.stringify(body) },
+    );
+  }
+  deleteProjectSecret(projectId: string, filePath: string) {
+    return this.request<{ project: string; digest: string; files: ProjectSecretFile[] }>(
+      `/v1/projects/secrets/file?id=${encodeURIComponent(projectId)}&path=${encodeURIComponent(filePath)}`,
+      { method: "DELETE" },
+    );
   }
   listAgents() {
     return this.request<AgentInfo[]>("/v1/agents");
@@ -488,6 +614,70 @@ export class HutchAPI {
         }
       }
     }
+  }
+
+  // Stream a long-running POST operation that emits SSE OpStreamEvent messages.
+  async streamOperation(
+    path: string,
+    body: Record<string, unknown>,
+    opts: { signal?: AbortSignal; onEvent: (ev: OpStreamEvent) => void },
+  ): Promise<OpStreamEvent | null> {
+    const resp = await fetch(path, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+      },
+      body: JSON.stringify(body),
+      signal: opts.signal,
+    });
+    if (!resp.ok || !resp.body) {
+      const txt = await resp.text();
+      let msg = `${resp.status} ${resp.statusText}`;
+      let code: string | undefined;
+      try {
+        const obj = JSON.parse(txt) as { error?: string; code?: string };
+        if (obj.error) msg = obj.error;
+        code = obj.code;
+      } catch {
+        if (txt) msg = txt;
+      }
+      throw new APIError(msg, resp.status, code);
+    }
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    let terminal: OpStreamEvent | null = null;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let sep: number;
+      while ((sep = buf.indexOf("\n\n")) !== -1) {
+        const block = buf.slice(0, sep);
+        buf = buf.slice(sep + 2);
+        const dataLines: string[] = [];
+        for (const rawLine of block.split("\n")) {
+          const line = rawLine.replace(/\r$/, "");
+          if (line.startsWith("data:")) {
+            dataLines.push(line.slice(5).trimStart());
+          }
+        }
+        if (dataLines.length > 0) {
+          try {
+            const ev = JSON.parse(dataLines.join("\n")) as OpStreamEvent;
+            if (ev.type === "done" || ev.type === "error") {
+              terminal = ev;
+            }
+            opts.onEvent(ev);
+          } catch {
+            // Ignore malformed SSE event.
+          }
+        }
+      }
+    }
+    return terminal;
   }
 
   subscribeEvents(onEvent: (ev: SSEEvent) => void, onStatus: (connected: boolean) => void): () => void {

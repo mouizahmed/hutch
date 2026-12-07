@@ -6,6 +6,7 @@ import {
   PixelPlay as Play,
   PixelRefresh as RefreshCw,
 } from "./PixelIcons";
+import { copyText } from "../lib/clipboard";
 import { api, APIError, type Box, type BoxDiff } from "../lib/api";
 
 interface DiffViewProps {
@@ -64,7 +65,7 @@ export function DiffView({ box, onBack, onWake }: DiffViewProps) {
 
   const copyPatch = async () => {
     if (!diff?.diff) return;
-    await navigator.clipboard.writeText(diff.diff);
+    await copyText(diff.diff);
     setCopied(true);
     setTimeout(() => setCopied(false), 1800);
   };
@@ -97,7 +98,7 @@ export function DiffView({ box, onBack, onWake }: DiffViewProps) {
             <button
               type="button"
               onClick={() => void copyPatch()}
-              className="inline-flex h-8.5 items-center gap-1.5 rounded-[4px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
+              className="inline-flex h-8.5 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
             >
               {copied ? <Check className="h-3.5 w-3.5 text-ok" /> : <Copy className="h-3.5 w-3.5" />}
               {copied ? "Copied patch" : "Copy patch"}
@@ -107,7 +108,7 @@ export function DiffView({ box, onBack, onWake }: DiffViewProps) {
             type="button"
             disabled={loading || asleepGate}
             onClick={() => void load(false)}
-            className="inline-flex h-8.5 items-center gap-1.5 rounded-[4px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
+            className="inline-flex h-8.5 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
             Refresh
@@ -116,7 +117,7 @@ export function DiffView({ box, onBack, onWake }: DiffViewProps) {
       </div>
 
       {asleepGate ? (
-        <div className="rounded-[4px] border border-line bg-surface p-8 text-center">
+        <div className="rounded-[2px] border border-line bg-surface p-8 text-center">
           <div className="text-[14px] font-medium text-ink">
             Box <span className="font-mono">{box.id}</span> is {box.state}
           </div>
@@ -127,17 +128,17 @@ export function DiffView({ box, onBack, onWake }: DiffViewProps) {
             type="button"
             disabled={waking}
             onClick={() => void handleWakeAndLoad()}
-            className="mt-4 inline-flex h-9 items-center gap-2 rounded-[4px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-50"
+            className="mt-4 inline-flex h-9 items-center gap-2 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-50"
           >
             <Play className="h-3.5 w-3.5" />
             {waking ? "Waking..." : "Wake & load diff"}
           </button>
         </div>
       ) : error ? (
-        <div className="rounded-[4px] border border-err-line bg-err-bg px-4 py-3 text-[13px] text-err">{error}</div>
+        <div className="rounded-[2px] border border-err-line bg-err-bg px-4 py-3 text-[13px] text-err">{error}</div>
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
-          <div className="rounded-[4px] border border-line bg-surface">
+          <div className="rounded-[2px] border border-line bg-surface">
             <div className="border-b border-line px-3.5 py-2.5 text-[12px] font-medium text-ink-2">
               Changed files ({files.length})
             </div>
@@ -154,7 +155,7 @@ export function DiffView({ box, onBack, onWake }: DiffViewProps) {
             </div>
           </div>
 
-          <div className="overflow-hidden rounded-[4px] border border-line bg-surface">
+          <div className="overflow-hidden rounded-[2px] border border-line bg-surface">
             {loading && !diff ? (
               <div className="p-6 text-[13px] text-ink-3">Loading unified diff...</div>
             ) : diff?.diff.trim() ? (

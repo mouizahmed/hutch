@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  AgentIcon,
   PixelArrowLeft as ArrowLeft,
   PixelCamera as Camera,
   PixelCheck as Check,
@@ -16,12 +17,14 @@ import {
   PixelTerminal as Terminal,
   PixelTrash as Trash2,
 } from "./PixelIcons";
+import { copyText } from "../lib/clipboard";
 import { api, type APIToken, type Box, type BoxPort, type Thread } from "../lib/api";
 import { NetworkCard } from "./NetworkCard";
 
 interface BoxDetailPageProps {
   box: Box;
   previewListen?: string;
+  availableAgents?: string[];
   onBack: () => void;
   onOpenConsole: (opts?: { thread?: number; shell?: boolean }) => void;
   onOpenPrompt: () => void;
@@ -57,6 +60,7 @@ function stateDot(state: string): string {
 export function BoxDetailPage({
   box,
   previewListen,
+  availableAgents = [],
   onBack,
   onOpenConsole,
   onOpenPrompt,
@@ -110,7 +114,7 @@ export function BoxDetailPage({
 
   const copySsh = async () => {
     const cmd = `ssh ${box.id}.hutch`;
-    await navigator.clipboard.writeText(cmd);
+    await copyText(cmd);
     setCopiedSsh(true);
     onNotify(`Copied ${cmd}`);
     setTimeout(() => setCopiedSsh(false), 1800);
@@ -181,70 +185,66 @@ export function BoxDetailPage({
       </div>
 
       {/* Monochrome icon action bar (boat.dev rhythm) */}
-      <div className="mb-7 space-y-2">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <div className="mb-7 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <ActionButton
+          icon={copiedSsh ? <Check className="h-5 w-5 text-ok" /> : <Terminal className="h-5 w-5" />}
+          label={copiedSsh ? "Copied SSH" : "Copy SSH"}
+          onClick={() => void copySsh()}
+        />
+        <ActionButton
+          icon={<Terminal className="h-5 w-5" />}
+          label="Console"
+          badge={!isRunning ? "wakes" : undefined}
+          onClick={() => onOpenConsole()}
+        />
+        <ActionButton
+          icon={<Send className="h-5 w-5" />}
+          label="Prompt"
+          badge={!isRunning ? "wakes" : undefined}
+          onClick={onOpenPrompt}
+        />
+        <ActionButton
+          icon={<FileDiff className="h-5 w-5" />}
+          label="Diff"
+          badge={(box.changes ?? 0) > 0 ? String(box.changes) : undefined}
+          onClick={onOpenDiff}
+        />
+        {isRunning ? (
           <ActionButton
-            icon={copiedSsh ? <Check className="h-5 w-5 text-ok" /> : <Terminal className="h-5 w-5" />}
-            label={copiedSsh ? "Copied SSH" : "Copy SSH"}
-            onClick={() => void copySsh()}
+            icon={<Moon className="h-5 w-5" />}
+            label={busy === "sleep" ? "Sleeping..." : "Sleep"}
+            disabled={busy !== null}
+            onClick={() => void runAction("sleep", onSleep)}
           />
+        ) : (
           <ActionButton
-            icon={<Terminal className="h-5 w-5" />}
-            label="Console"
-            badge={!isRunning ? "wakes" : undefined}
-            onClick={() => onOpenConsole()}
+            icon={<Play className="h-5 w-5" />}
+            label={busy === "wake" ? "Waking..." : "Wake"}
+            disabled={busy !== null}
+            onClick={() => void runAction("wake", onWake)}
           />
-          <ActionButton
-            icon={<Send className="h-5 w-5" />}
-            label="Prompt"
-            badge={!isRunning ? "wakes" : undefined}
-            onClick={onOpenPrompt}
-          />
-          <ActionButton
-            icon={<FileDiff className="h-5 w-5" />}
-            label="Diff"
-            badge={(box.changes ?? 0) > 0 ? String(box.changes) : undefined}
-            onClick={onOpenDiff}
-          />
-          {isRunning ? (
-            <ActionButton
-              icon={<Moon className="h-5 w-5" />}
-              label={busy === "sleep" ? "Sleeping..." : "Sleep"}
-              disabled={busy !== null}
-              onClick={() => void runAction("sleep", onSleep)}
-            />
-          ) : (
-            <ActionButton
-              icon={<Play className="h-5 w-5" />}
-              label={busy === "wake" ? "Waking..." : "Wake"}
-              disabled={busy !== null}
-              onClick={() => void runAction("wake", onWake)}
-            />
-          )}
-          <ActionButton icon={<GitFork className="h-5 w-5" />} label="Fork" onClick={onOpenFork} />
-          <ActionButton
-            icon={<Camera className="h-5 w-5" />}
-            label={busy === "snap" ? "Snapshotting..." : "Snapshot"}
-            disabled={!isRunning || busy !== null}
-            title={!isRunning ? "An asleep box is already its latest snapshot" : "Save checkpoint"}
-            onClick={() => void runAction("snap", onSnapshot)}
-          />
-        </div>
-        <div>
-          <button
-            type="button"
-            onClick={onOpenDelete}
-            className="inline-flex h-10 items-center gap-2.5 rounded-[2px] px-3 text-[14.5px] text-ink-2 hover:bg-err-bg hover:text-err"
-          >
-            <Trash2 className="h-5 w-5" />
-            Delete permanently...
-          </button>
-        </div>
+        )}
+        <ActionButton icon={<GitFork className="h-5 w-5" />} label="Fork" onClick={onOpenFork} />
+        <ActionButton
+          icon={<Camera className="h-5 w-5" />}
+          label={busy === "snap" ? "Snapshotting..." : "Snapshot"}
+          disabled={!isRunning || busy !== null}
+          title={!isRunning ? "An asleep box is already its latest snapshot" : "Save checkpoint"}
+          onClick={() => void runAction("snap", onSnapshot)}
+        />
+        <button
+          type="button"
+          onClick={onOpenDelete}
+          className="inline-flex h-10 items-center gap-2.5 rounded-[2px] px-3 text-[14.5px] text-ink-2 hover:bg-err-bg hover:text-err"
+        >
+          <Trash2 className="h-5 w-5" />
+          Delete permanently...
+        </button>
       </div>
 
       {/* Asleep state banner (non-waking) */}
       {!isRunning && (
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-[4px] border border-line-2 bg-sleep-bg px-4 py-3">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-[2px] border border-line-2 bg-sleep-bg px-4 py-3">
           <div className="text-[13px] text-ink">
             <span className="font-medium">Box is {box.state}.</span>{" "}
             <span className="text-ink-2">
@@ -255,7 +255,7 @@ export function BoxDetailPage({
             type="button"
             disabled={busy !== null}
             onClick={() => void runAction("wake", onWake)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-[4px] bg-cta px-3.5 text-[12.5px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+            className="inline-flex h-8 items-center gap-1.5 rounded-[2px] bg-cta px-3.5 text-[12.5px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
           >
             <Play className="h-3.5 w-3.5" />
             {busy === "wake" ? "Waking..." : "Wake box"}
@@ -264,7 +264,7 @@ export function BoxDetailPage({
       )}
 
       {/* 2-row 5-column metadata summary grid */}
-      <div className="mb-5 rounded-[4px] border border-line bg-surface p-5">
+      <div className="mb-5 rounded-[2px] border border-line bg-surface p-5">
         <div className="grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-3 lg:grid-cols-5">
           <MetaItem label="State">
             <span className="inline-flex items-center gap-1.5">
@@ -317,33 +317,36 @@ export function BoxDetailPage({
       </div>
 
       {/* Threads card */}
-      <div className="mb-5 rounded-[4px] border border-line bg-surface">
+      <div className="mb-5 rounded-[2px] border border-line bg-surface">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
           <div className="flex items-center gap-2 text-[14px] font-medium">
             <Terminal className="h-4 w-4 text-ink-2" />
             Threads
           </div>
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={async () => {
-                const th = await onNewThread("claude");
-                if (th) onOpenConsole({ thread: th.n, shell: false });
-              }}
-              className="inline-flex h-7.5 items-center gap-1 rounded-[4px] border border-line-2 px-2.5 text-[12px] text-ink hover:border-line-strong hover:bg-surface-2"
-            >
-              <Plus className="h-3 w-3" />
-              Claude
-            </button>
+            {availableAgents.map((ag) => (
+              <button
+                key={ag}
+                type="button"
+                onClick={async () => {
+                  const th = await onNewThread(ag);
+                  if (th) onOpenConsole({ thread: th.n, shell: false });
+                }}
+                className="inline-flex h-7.5 items-center gap-1.5 rounded-[2px] border border-line-2 px-2.5 text-[12px] text-ink hover:border-line-strong hover:bg-surface-2"
+              >
+                <AgentIcon agent={ag} className="h-4 w-4 text-ink-2" />
+                {ag === "claude" ? "Claude" : ag === "codex" ? "Codex" : ag === "opencode" ? "OpenCode" : ag}
+              </button>
+            ))}
             <button
               type="button"
               onClick={async () => {
                 const th = await onNewThread();
                 if (th) onOpenConsole({ thread: th.n, shell: false });
               }}
-              className="inline-flex h-7.5 items-center gap-1 rounded-[4px] border border-line-2 px-2.5 text-[12px] text-ink hover:border-line-strong hover:bg-surface-2"
+              className="inline-flex h-7.5 items-center gap-1.5 rounded-[2px] border border-line-2 px-2.5 text-[12px] text-ink hover:border-line-strong hover:bg-surface-2"
             >
-              <Plus className="h-3 w-3" />
+              <Terminal className="h-4 w-4 text-ink-2" />
               Shell
             </button>
           </div>
@@ -354,7 +357,10 @@ export function BoxDetailPage({
               <span>No active threads yet.</span>
               <button
                 type="button"
-                onClick={() => onOpenConsole({ shell: true })}
+                onClick={async () => {
+                  const th = await onNewThread();
+                  if (th) onOpenConsole({ thread: th.n });
+                }}
                 className="text-[12.5px] text-ink hover:underline"
               >
                 Open shell ›
@@ -370,6 +376,11 @@ export function BoxDetailPage({
               >
                 <div className="flex min-w-0 items-center gap-3">
                   <span className="font-mono text-[12px] text-ink-3">#{th.n}</span>
+                  {th.agent ? (
+                    <AgentIcon agent={th.agent} className="h-5 w-5 text-ink-2" />
+                  ) : (
+                    <Terminal className="h-5 w-5 text-ink-3" />
+                  )}
                   <div className="min-w-0">
                     <div className="truncate text-[13.5px] font-medium text-ink">
                       {th.title || th.agent || "shell"}
@@ -391,7 +402,7 @@ export function BoxDetailPage({
                     {th.state || "idle"}
                   </span>
                   {th.unread && (
-                    <span className="rounded-[3px] border border-accent-line bg-accent-bg px-1.5 py-0.5 font-mono text-[11px] text-accent-ink">
+                    <span className="rounded-[2px] border border-accent-line bg-accent-bg px-1.5 py-0.5 font-mono text-[11px] text-accent-ink">
                       unread
                     </span>
                   )}
@@ -413,7 +424,7 @@ export function BoxDetailPage({
 
       {/* Listening ports + Box-scoped API keys side by side */}
       <div className="mb-5 grid grid-cols-1 gap-5 lg:grid-cols-2">
-        <div className="flex flex-col rounded-[4px] border border-line bg-surface">
+        <div className="flex flex-col rounded-[2px] border border-line bg-surface">
           <div className="flex items-center justify-between border-b border-line px-5 py-3">
             <div className="flex items-center gap-2 text-[14px] font-medium">
               <Plug className="h-4 w-4 text-ink-2" />
@@ -441,7 +452,7 @@ export function BoxDetailPage({
                     type="button"
                     disabled={box.inbound === "locked"}
                     onClick={() => void handleOpenPreview(p.port)}
-                    className="inline-flex h-7.5 items-center gap-1.5 rounded-[4px] border border-line-2 px-2.5 text-[12px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-40"
+                    className="inline-flex h-7.5 items-center gap-1.5 rounded-[2px] border border-line-2 px-2.5 text-[12px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-40"
                   >
                     <ExternalLink className="h-3 w-3" />
                     Preview
@@ -457,7 +468,7 @@ export function BoxDetailPage({
           </div>
         </div>
 
-        <div className="flex flex-col rounded-[4px] border border-line bg-surface">
+        <div className="flex flex-col rounded-[2px] border border-line bg-surface">
           <div className="flex items-center justify-between border-b border-line px-5 py-3">
             <div className="flex items-center gap-2 text-[14px] font-medium">
               <KeyRound className="h-4 w-4 text-ink-2" />
@@ -466,7 +477,7 @@ export function BoxDetailPage({
             <button
               type="button"
               onClick={onOpenCreateKey}
-              className="inline-flex h-7.5 items-center gap-1 rounded-[4px] border border-line-2 px-2.5 text-[12px] text-ink hover:border-line-strong hover:bg-surface-2"
+              className="inline-flex h-7.5 items-center gap-1 rounded-[2px] border border-line-2 px-2.5 text-[12px] text-ink hover:border-line-strong hover:bg-surface-2"
             >
               <Plus className="h-3 w-3" />
               Create
@@ -486,7 +497,7 @@ export function BoxDetailPage({
                       {tok.scopes.map((sc) => (
                         <span
                           key={sc}
-                          className="rounded-[3px] border border-line-2 px-1.5 py-0.2 font-mono text-[10.5px] text-ink-2"
+                          className="rounded-[2px] border border-line-2 px-1.5 py-0.2 font-mono text-[10.5px] text-ink-2"
                         >
                           {sc}
                         </span>
@@ -496,7 +507,7 @@ export function BoxDetailPage({
                   <button
                     type="button"
                     onClick={() => void handleRevokeKey(tok)}
-                    className="h-7 rounded-[4px] border border-line-2 px-2.5 text-[12px] text-err hover:border-err-line hover:bg-err-bg"
+                    className="h-7 rounded-[2px] border border-line-2 px-2.5 text-[12px] text-err hover:border-err-line hover:bg-err-bg"
                   >
                     Revoke
                   </button>
@@ -509,7 +520,7 @@ export function BoxDetailPage({
 
       {/* Asleep-only cached console card */}
       {!isRunning && (
-        <div className="rounded-[4px] border border-line bg-surface">
+        <div className="rounded-[2px] border border-line bg-surface">
           <div className="flex items-center justify-between border-b border-line px-5 py-3 text-[13.5px] font-medium">
             <span>Last console output (cached)</span>
             <span className="font-mono text-[11.5px] text-ink-3">non-waking read</span>

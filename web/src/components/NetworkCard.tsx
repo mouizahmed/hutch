@@ -121,19 +121,19 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
         : "Open";
 
   return (
-    <div className="rounded-[4px] border border-line bg-surface">
+    <div className="rounded-[2px] border border-line bg-surface">
       <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
         <div className="flex items-center gap-2 text-[14px] font-medium text-ink">
           <Globe className="h-4 w-4 text-ink-2" />
           Network
         </div>
-        <span className="inline-flex items-center gap-1.5 rounded-[3px] border border-line-2 px-2.5 py-1 text-[12px] text-ink-2">
+        <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-line-2 px-2.5 py-1 text-[12px] text-ink-2">
           {badgeLabel}
         </span>
       </div>
 
       <div className="space-y-5 p-5">
-        <div className="flex items-center gap-2.5 rounded-[3px] border border-line bg-surface-2 px-3.5 py-2.5 text-[12.5px] text-ink-2">
+        <div className="flex items-center gap-2.5 rounded-[2px] border border-line bg-surface-2 px-3.5 py-2.5 text-[12.5px] text-ink-2">
           <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-ink-3" />
           <span>
             {net?.source?.egress === "box"
@@ -204,12 +204,12 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
           )}
 
           {egress === "allowlist" && (
-            <div className="mt-2.5 rounded-[3px] border border-line-2 bg-surface p-2.5">
+            <div className="mt-2.5 rounded-[2px] border border-line-2 bg-surface p-2.5">
               <div className="flex flex-wrap items-center gap-1.5">
                 {domains.map((d) => (
                   <span
                     key={d}
-                    className="inline-flex items-center gap-1.5 rounded-[3px] border border-line-2 bg-surface-2 px-2 py-0.5 font-mono text-[12px] text-ink"
+                    className="inline-flex items-center gap-1.5 rounded-[2px] border border-line-2 bg-surface-2 px-2 py-0.5 font-mono text-[12px] text-ink"
                   >
                     {d}
                     <button
@@ -289,7 +289,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
         </div>
 
         {error && (
-          <div className="rounded-[3px] border border-err-line bg-err-bg px-3 py-2 text-[12.5px] text-err">
+          <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-[12.5px] text-err">
             {error}
           </div>
         )}
@@ -299,7 +299,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
             type="button"
             disabled={!dirty || saving}
             onClick={() => void handleApply()}
-            className="inline-flex h-8.5 items-center gap-1.5 rounded-[4px] bg-cta px-3.5 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:border disabled:border-line-2 disabled:bg-surface disabled:text-ink-3 disabled:opacity-50"
+            className="inline-flex h-8.5 items-center gap-1.5 rounded-[2px] bg-cta px-3.5 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:border disabled:border-line-2 disabled:bg-surface disabled:text-ink-3 disabled:opacity-50"
           >
             <Check className="h-3.5 w-3.5" />
             {saving ? "Applying..." : "Apply"}
@@ -308,7 +308,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
             <button
               type="button"
               onClick={handleDiscard}
-              className="h-8.5 rounded-[4px] border border-line-2 px-3 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
+              className="h-8.5 rounded-[2px] border border-line-2 px-3 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
             >
               Discard
             </button>

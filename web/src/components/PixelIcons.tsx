@@ -97,3 +97,35 @@ export const PixelSun = makePixelIcon(sun);
 export const PixelTerminal = makePixelIcon(terminal);
 export const PixelTrash = makePixelIcon(trash);
 export const PixelWarning = makePixelIcon(warning);
+
+// Brand pixel icons (24x24 integer pixel grid):
+// - Anthropic, OpenAI, GitHub from hackernoon/pixel-icon-library (MIT)
+// - OpenCode custom pixel mark matching the same 24x24 grid
+const anthropicBrand = `<svg viewBox="0 0 24 24"><path d="M16,17V15H15V12H14V10H13V8H12V6H11V4H7V6H6V8H5v2H4v2H3v3H2v2H1v2H4V17H5V15h8v2h1v2h3V17Zm-5-5H7V10H8V8h2v2h1Z"/><polygon points="23 17 23 19 20 19 20 17 19 17 19 15 18 15 18 13 17 13 17 10 16 10 16 8 15 8 15 6 14 6 14 4 17 4 17 6 18 6 18 8 19 8 19 10 20 10 20 13 21 13 21 15 22 15 22 17 23 17"/></svg>`;
+const openAIBrand = `<svg viewBox="0 0 24 24"><path d="M22,8V7H21V6H19V4H18V3H17V2H16V1H11V2H10V3H9V2H6V3H4V4H3V6H2v5H1v5H2v1H3v1H5v2H6v1H7v1H8v1h5V22h1V21h1v1h3V21h2V20h1V18h1V13h1V8ZM9,6h1V4h1V3h5V4h1V5H12V6H11V7H10V9H9v2H8V8H9ZM5,17V16H4V15H3V11H4v2H5v2h8v1H12v1Zm10,1H14v2H13v1H8V20H7V19h5V18h1V17h1V15h1V13h1v3H15Zm5,0H19v1H18v1H16V18h1V16h1V14H17V12H16V11H15v1H14v2H10V13H9v1H7V13H6V12H5V10H4V6H5V5H6V4H8V6H7V8H6v2H7v2H8v1H9V12h1V10h4v1h1V10h2v1h1v1h1v2h1Zm1-5H20V11H19V9H11V8h1V7h7V8h1V9h1Z"/></svg>`;
+const openCodeBrand = `<svg viewBox="0 0 24 24"><path d="M16 6H8v12h8V6zm4 16H4V2h16v20z"/></svg>`;
+const githubBrand = `<svg viewBox="0 0 24 24"><polygon points="23 9 23 15 22 15 22 17 21 17 21 19 20 19 20 20 19 20 19 21 18 21 18 22 16 22 16 23 15 23 15 18 14 18 14 17 15 17 15 16 17 16 17 15 18 15 18 14 19 14 19 9 18 9 18 6 16 6 16 7 15 7 15 8 14 8 14 7 10 7 10 8 9 8 9 7 8 7 8 6 6 6 6 9 5 9 5 14 6 14 6 15 7 15 7 16 9 16 9 18 7 18 7 17 6 17 6 16 4 16 4 17 5 17 5 19 6 19 6 20 9 20 9 23 8 23 8 22 6 22 6 21 5 21 5 20 4 20 4 19 3 19 3 17 2 17 2 15 1 15 1 9 2 9 2 7 3 7 3 5 4 5 4 4 5 4 5 3 7 3 7 2 9 2 9 1 15 1 15 2 17 2 17 3 19 3 19 4 20 4 20 5 21 5 21 7 22 7 22 9 23 9"/></svg>`;
+
+export const PixelAnthropic = makePixelIcon(anthropicBrand);
+export const PixelOpenAI = makePixelIcon(openAIBrand);
+export const PixelOpenCode = makePixelIcon(openCodeBrand);
+export const PixelGitHub = makePixelIcon(githubBrand);
+
+export function AgentIcon({ agent, className = "h-5 w-5" }: { agent?: string; className?: string }) {
+  switch ((agent ?? "").toLowerCase()) {
+    case "claude":
+    case "anthropic":
+      return <PixelAnthropic className={className} />;
+    case "codex":
+    case "openai":
+    case "open-ai":
+      return <PixelOpenAI className={className} />;
+    case "opencode":
+      return <PixelOpenCode className={className} />;
+    case "gh":
+    case "github":
+      return <PixelGitHub className={className} />;
+    default:
+      return <PixelSparkles className={className} />;
+  }
+}

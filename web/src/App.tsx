@@ -18,7 +18,9 @@ import {
 } from "./components/PixelIcons";
 import {
   api,
+  type AgentInfo,
   type Box,
+  type OpStreamEvent,
   type Project,
   type SessionInfo,
   type Snapshot,
@@ -41,12 +43,18 @@ import {
 } from "./components/Modals";
 import { PromptDrawer } from "./components/PromptDrawer";
 import {
+  AddProjectModal,
+  OperationLogDrawer,
+  ProjectDetailPage,
+  ProjectsPage,
+  type ActiveOperation,
+} from "./components/ProjectsView";
+import {
   AgentsPage,
   APIKeysPage,
   ConfigPage,
   EventsPage,
   MachinesPage,
-  ProjectsPage,
   SnapshotsPage,
   type EventRow,
 } from "./components/SecondaryPages";
@@ -58,6 +66,7 @@ type Route =
   | { page: "snapshots" }
   | { page: "machines" }
   | { page: "projects" }
+  | { page: "project"; id: string }
   | { page: "keys" }
   | { page: "agents" }
   | { page: "events" }
@@ -76,6 +85,9 @@ function parseHashRoute(): { route: Route; loginCode?: string } {
     const id = decodeURIComponent(parts[1]);
     if (parts[2] === "diff") return { route: { page: "diff", id } };
     return { route: { page: "box", id } };
+  }
+  if (parts[0] === "projects" && parts[1]) {
+    return { route: { page: "project", id: decodeURIComponent(parts[1]) } };
   }
   switch (parts[0]) {
     case "snapshots":
@@ -105,6 +117,8 @@ function routeToHash(r: Route): string {
       return `#/boxes/${encodeURIComponent(r.id)}`;
     case "diff":
       return `#/boxes/${encodeURIComponent(r.id)}/diff`;
+    case "project":
+      return `#/projects/${encodeURIComponent(r.id)}`;
     default:
       return `#/${r.page}`;
   }
@@ -141,6 +155,7 @@ export function App() {
   const [boxes, setBoxes] = useState<Box[]>([]);
   const [workers, setWorkers] = useState<Worker[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [sseLive, setSseLive] = useState(false);
   const [eventsPaused, setEventsPaused] = useState(false);
   const [eventLog, setEventLog] = useState<EventRow[]>([]);
@@ -150,10 +165,13 @@ export function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   // Overlays
-  const [consoleState, setConsoleState] = useState<{ open: boolean; thread?: number; shell?: boolean }>({ open: false });
+  const [consoleState, setConsoleState] = useState<{ open: boolean; box?: Box; thread?: number }>({ open: false });
   const [promptOpen, setPromptOpen] = useState(false);
   const [createBoxProject, setCreateBoxProject] = useState<string | null>(null);
   const [showCreateBox, setShowCreateBox] = useState(false);
+  const [showAddProject, setShowAddProject] = useState(false);
+  const [activeOp, setActiveOp] = useState<ActiveOperation | null>(null);
+  const [projectRefreshSeq, setProjectRefreshSeq] = useState(0);
   const [forkTarget, setForkTarget] = useState<Box | null>(null);
   const [restoreTarget, setRestoreTarget] = useState<Snapshot | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Box | null>(null);
@@ -235,18 +253,112 @@ export function App() {
   const loadFleet = useCallback(async () => {
     if (!session?.authenticated) return;
     try {
-      const [boxList, workerList, projectList] = await Promise.all([
+      const [boxList, workerList, projectList, agentList] = await Promise.all([
         api.listBoxes(),
         api.listWorkers().catch(() => [] as Worker[]),
         api.listProjects().catch(() => [] as Project[]),
+        api.listAgents().catch(() => [] as AgentInfo[]),
       ]);
       setBoxes((boxList ?? []).filter((b) => b.kind !== "version" && b.kind !== "template"));
       setWorkers(workerList ?? []);
       setProjects(projectList ?? []);
+      setAgents(agentList ?? []);
     } catch {
       // Handled per-view if needed.
     }
   }, [session?.authenticated]);
+
+  const runStreamingOp = useCallback(
+    (
+      title: string,
+      subtitle: string,
+      endpoint: string,
+      body: Record<string, unknown>,
+      opts?: { onDone?: (ev: OpStreamEvent) => void },
+    ) => {
+      const controller = new AbortController();
+      setActiveOp({
+        title,
+        subtitle,
+        running: true,
+        logs: [],
+        error: null,
+        doneMessage: null,
+        onCancel: () => controller.abort(),
+      });
+      void (async () => {
+        try {
+          const finalEv = await api.streamOperation(endpoint, body, {
+            signal: controller.signal,
+            onEvent: (ev) => {
+              if (ev.type === "log" && ev.text) {
+                setActiveOp((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        logs: [...prev.logs, { stream: ev.stream === "stderr" ? "stderr" : "stdout", text: ev.text! }],
+                      }
+                    : prev,
+                );
+              } else if (ev.type === "error") {
+                setActiveOp((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        running: false,
+                        error: ev.error || "Operation failed",
+                      }
+                    : prev,
+                );
+              } else if (ev.type === "done") {
+                let doneMessage = "Completed.";
+                if (ev.template) {
+                  doneMessage = `Snapshotted template v${ev.template.version} (${ev.template.box})`;
+                } else if (ev.checks) {
+                  const fails = ev.checks.filter((c) => c.status === "fail").length;
+                  doneMessage = fails > 0 ? `Doctor finished with ${fails} failure(s).` : "Template doctor checks passed.";
+                } else if (ev.box) {
+                  doneMessage = `Ready: ${ev.box.id}`;
+                }
+                setActiveOp((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        running: false,
+                        doneMessage,
+                        checks: ev.checks,
+                        resultBox: ev.box,
+                      }
+                    : prev,
+                );
+              }
+            },
+          });
+          await loadFleet();
+          setProjectRefreshSeq((n) => n + 1);
+          if (finalEv?.type === "done") {
+            opts?.onDone?.(finalEv);
+          } else if (!finalEv) {
+            setActiveOp((prev) => (prev && prev.running ? { ...prev, running: false, doneMessage: "Completed." } : prev));
+          }
+        } catch (e) {
+          const aborted = controller.signal.aborted;
+          setActiveOp((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  running: false,
+                  error: aborted ? "Stopped by user." : e instanceof Error ? e.message : String(e),
+                }
+              : prev,
+          );
+          await loadFleet();
+          setProjectRefreshSeq((n) => n + 1);
+        }
+      })();
+    },
+    [loadFleet],
+  );
 
   useEffect(() => {
     void loadFleet();
@@ -423,7 +535,14 @@ export function App() {
 
   const handleWake = async (box: Box) => {
     const updated = await api.wakeBox(box.id);
-    setBoxes((prev) => prev.map((b) => (b.id === updated.id ? { ...b, ...updated } : b)));
+    setBoxes((prev) =>
+      prev.some((b) => b.id === updated.id)
+        ? prev.map((b) => (b.id === updated.id ? { ...b, ...updated } : b))
+        : [...prev, updated],
+    );
+    setConsoleState((prev) =>
+      prev.box?.id === updated.id ? { ...prev, box: { ...prev.box, ...updated } } : prev,
+    );
     notify(`Woke ${box.id}`);
   };
 
@@ -439,17 +558,45 @@ export function App() {
     void loadFleet();
   };
 
-  const handleNewThread = async (box: Box, agent?: string): Promise<Thread | null> => {
+  const handleNewThread = async (
+    box: Box,
+    agent?: string,
+    size?: { rows: number; cols: number },
+  ): Promise<Thread | null> => {
     try {
-      const th = await api.createThread(box.id, agent ? { agent } : { cmd: "" });
+      const th = await api.createThread(box.id, {
+        ...(agent ? { agent } : { cmd: "bash" }),
+        ...(size ? { rows: size.rows, cols: size.cols } : {}),
+      });
       setBoxes((prev) =>
-        prev.map((b) => (b.id === box.id ? { ...b, threads: [...(b.threads ?? []), th] } : b)),
+        prev.some((b) => b.id === box.id)
+          ? prev.map((b) =>
+              b.id === box.id
+                ? { ...b, threads: [...(b.threads ?? []).filter((t) => t.n !== th.n), th] }
+                : b,
+            )
+          : [...prev, { ...box, threads: [th] }],
       );
       return th;
     } catch (err) {
       notify(err instanceof Error ? err.message : "Failed to start thread");
       return null;
     }
+  };
+
+  const openBoxWithShell = async (box: Box) => {
+    const live = boxes.find((b) => b.id === box.id) ?? box;
+    if (live.state !== "running") {
+      setConsoleState({ open: true, box: live });
+      return;
+    }
+    const existing = (live.threads ?? [])[0];
+    if (existing) {
+      setConsoleState({ open: true, box: live, thread: existing.n });
+      return;
+    }
+    const th = await handleNewThread(live);
+    setConsoleState({ open: true, box: th ? { ...live, threads: [th] } : live, thread: th?.n });
   };
 
   // Sign-in Gate (pure black / pure white)
@@ -464,7 +611,7 @@ export function App() {
   if (!session?.authenticated) {
     return (
       <div className="flex min-h-dvh items-center justify-center bg-bg p-4 text-ink">
-        <div className="w-full max-w-[400px] rounded-[4px] border border-line-2 bg-surface p-6">
+        <div className="w-full max-w-[400px] rounded-[2px] border border-line-2 bg-surface p-6">
           <div className="mb-6 flex items-center text-ink">
             <HutchWordmark className="h-10 w-auto" />
           </div>
@@ -472,7 +619,7 @@ export function App() {
             Run <code className="font-mono text-ink">hutch web</code> for a one-time login link, or paste an API key below to start an HttpOnly browser session.
           </p>
           {authError && (
-            <div className="mb-4 rounded-[3px] border border-err-line bg-err-bg px-3 py-2 text-[12.5px] text-err">
+            <div className="mb-4 rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-[12.5px] text-err">
               {authError}
             </div>
           )}
@@ -488,12 +635,12 @@ export function App() {
                 value={tokenInput}
                 onChange={(e) => setTokenInput(e.target.value)}
                 placeholder="ht_..."
-                className="h-9 w-full rounded-[4px] border border-line-2 bg-bg px-3 font-mono text-[13px] text-ink placeholder-ink-3"
+                className="h-9 w-full rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[13px] text-ink placeholder-ink-3"
               />
             </div>
             <button
               type="submit"
-              className="h-9 w-full rounded-[4px] bg-cta text-[13px] font-medium text-cta-ink hover:bg-cta-hover"
+              className="h-9 w-full rounded-[2px] bg-cta text-[13px] font-medium text-cta-ink hover:bg-cta-hover"
             >
               Sign in
             </button>
@@ -560,10 +707,11 @@ export function App() {
           right={workers.length > 0 ? String(workers.length) : undefined}
         />
         <NavItem
-          active={route.page === "projects"}
+          active={route.page === "projects" || route.page === "project"}
           onClick={() => navigate({ page: "projects" })}
           icon={<FolderGit2 className="h-5 w-5" />}
           label="Projects"
+          right={projects.length > 0 ? String(projects.length) : undefined}
         />
         <NavItem
           active={route.page === "keys"}
@@ -665,7 +813,7 @@ export function App() {
               type="button"
               aria-label="Menu"
               onClick={() => setMobileNavOpen((v) => !v)}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-[4px] border border-line-2 text-ink"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] border border-line-2 text-ink"
             >
               {mobileNavOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
             </button>
@@ -677,7 +825,7 @@ export function App() {
               setCreateBoxProject(null);
               setShowCreateBox(true);
             }}
-            className="inline-flex h-8 items-center gap-1 rounded-[4px] bg-cta px-2.5 text-[12px] font-medium text-cta-ink"
+            className="inline-flex h-8 items-center gap-1 rounded-[2px] bg-cta px-2.5 text-[12px] font-medium text-cta-ink"
           >
             <Plus className="h-3.5 w-3.5" />
             New box
@@ -836,6 +984,7 @@ export function App() {
               <BoxDetailPage
                 box={activeBox}
                 previewListen={session.preview_listen}
+                availableAgents={agents.filter((a) => a.authenticated).map((a) => a.name)}
                 onBack={() => navigate({ page: "boxes" })}
                 onOpenConsole={(opts) => setConsoleState({ open: true, ...opts })}
                 onOpenPrompt={() => setPromptOpen(true)}
@@ -863,7 +1012,7 @@ export function App() {
                 >
                   ‹ Boxes
                 </button>
-                <div className="rounded-[4px] border border-line bg-surface p-8 text-center text-[13px] text-ink-3">
+                <div className="rounded-[2px] border border-line bg-surface p-8 text-center text-[13px] text-ink-3">
                   Box <span className="font-mono text-ink">{route.id}</span> not found.
                 </div>
               </div>
@@ -906,10 +1055,34 @@ export function App() {
             <ProjectsPage
               projects={projects}
               boxes={boxes}
+              onAddProject={() => setShowAddProject(true)}
+              onOpenProject={(pid) => navigate({ page: "project", id: pid })}
               onNewBoxForProject={(pid) => {
                 setCreateBoxProject(pid);
                 setShowCreateBox(true);
               }}
+            />
+          )}
+
+          {route.page === "project" && (
+            <ProjectDetailPage
+              projectId={route.id}
+              refreshSeq={projectRefreshSeq}
+              onBack={() => navigate({ page: "projects" })}
+              onOpenBox={(boxId) => navigate({ page: "box", id: boxId })}
+              onOpenBoxConsole={(box) => void openBoxWithShell(box)}
+              onNewBoxForProject={(pid) => {
+                setCreateBoxProject(pid);
+                setShowCreateBox(true);
+              }}
+              onRunOperation={(title, subtitle, endpoint, body, opts) => {
+                runStreamingOp(title, subtitle, endpoint, body, opts);
+              }}
+              onDeleted={() => {
+                void loadFleet();
+                navigate({ page: "projects" });
+              }}
+              onNotify={notify}
             />
           )}
 
@@ -941,14 +1114,83 @@ export function App() {
       </div>
 
       {/* Drawers & Modals */}
-      {consoleState.open && activeBox && (
-        <ConsoleDrawer
-          box={activeBox}
-          initialThread={consoleState.thread}
-          initialShell={consoleState.shell}
-          onClose={() => setConsoleState({ open: false })}
-          onWake={() => handleWake(activeBox)}
-          onNewThread={(agent) => handleNewThread(activeBox, agent)}
+      {(() => {
+        const consoleBox = consoleState.box
+          ? (boxes.find((b) => b.id === consoleState.box!.id) ?? consoleState.box)
+          : activeBox;
+        if (!consoleState.open || !consoleBox) return null;
+        return (
+          <ConsoleDrawer
+            box={consoleBox}
+            theme={theme}
+            availableAgents={agents.filter((a) => a.authenticated).map((a) => a.name)}
+            initialThread={consoleState.thread}
+            onClose={() => setConsoleState({ open: false })}
+            onWake={() => handleWake(consoleBox)}
+            onNewThread={(agent, size) => handleNewThread(consoleBox, agent, size)}
+            onDeleteThread={async (n) => {
+              setBoxes((prev) =>
+                prev.map((b) =>
+                  b.id === consoleBox.id ? { ...b, threads: (b.threads ?? []).filter((t) => t.n !== n) } : b,
+                ),
+              );
+              setConsoleState((prev) =>
+                prev.box?.id === consoleBox.id
+                  ? { ...prev, box: { ...prev.box, threads: (prev.box.threads ?? []).filter((t) => t.n !== n) } }
+                  : prev,
+              );
+              try {
+                await api.deleteThread(consoleBox.id, n);
+              } catch (e) {
+                notify(e instanceof Error ? e.message : String(e));
+                void loadFleet();
+              }
+            }}
+          />
+        );
+      })()}
+
+      {activeOp && (
+        <OperationLogDrawer
+          op={activeOp}
+          onClose={() => {
+            if (activeOp.running && activeOp.onCancel) activeOp.onCancel();
+            setActiveOp(null);
+          }}
+          onOpenBoxConsole={(b) => {
+            setActiveOp(null);
+            void openBoxWithShell(b);
+          }}
+        />
+      )}
+
+      {showAddProject && (
+        <AddProjectModal
+          onClose={() => setShowAddProject(false)}
+          onStartCreate={async (req) => {
+            if (req.mode === "register") {
+              const res = await api.createProject(req);
+              setShowAddProject(false);
+              await loadFleet();
+              notify(`Registered ${res.project.id}`);
+              navigate({ page: "project", id: res.project.id });
+              return;
+            }
+            setShowAddProject(false);
+            runStreamingOp(
+              req.mode === "build_snapshot" ? "Add project · build & snapshot" : "Add project · boot template box",
+              req.repo,
+              "/v1/projects",
+              req,
+              {
+                onDone: (ev) => {
+                  if (ev.project?.id) {
+                    navigate({ page: "project", id: ev.project.id });
+                  }
+                },
+              },
+            );
+          }}
         />
       )}
 
@@ -1027,7 +1269,7 @@ export function App() {
 
       {/* Toast */}
       {toast && (
-        <div className="fixed right-5 bottom-5 z-50 rounded-[4px] border border-accent-line bg-accent-bg px-3.5 py-2 text-[12.5px] text-ink">
+        <div className="fixed right-5 bottom-5 z-50 rounded-[2px] border border-accent-line bg-accent-bg px-3.5 py-2 text-[12.5px] text-ink">
           {toast}
         </div>
       )}
