@@ -9,11 +9,14 @@ import (
 const (
 	EgressOpen      = "open"
 	EgressAllowlist = "allowlist"
+	EgressDeny      = "deny"
 )
 
 // EgressPolicy controls which outbound hosts a box may reach through the proxy.
 // When Mode is "allowlist", only domains matching Domains (plus hosts belonging
 // to logins granted to the box and explicit network.allow targets) are permitted.
+// When Mode is "deny", only hosts belonging to granted logins and explicit
+// network.allow targets are permitted.
 type EgressPolicy struct {
 	Mode    string   `json:"mode,omitempty"`
 	Domains []string `json:"domains,omitempty"`
@@ -22,6 +25,18 @@ type EgressPolicy struct {
 // Allowlist reports whether this policy restricts outbound egress to an allowlist.
 func (p EgressPolicy) Allowlist() bool {
 	return strings.EqualFold(strings.TrimSpace(p.Mode), EgressAllowlist)
+}
+
+// Deny reports whether this policy denies all outbound egress except granted
+// login hosts and explicit network.allow targets.
+func (p EgressPolicy) Deny() bool {
+	return strings.EqualFold(strings.TrimSpace(p.Mode), EgressDeny)
+}
+
+// Restricted reports whether direct outbound egress must be blocked at the
+// netns level (either allowlist or deny mode).
+func (p EgressPolicy) Restricted() bool {
+	return p.Allowlist() || p.Deny()
 }
 
 // NormalizeDomain normalizes a domain allowlist entry (lowercased, trimmed,
@@ -52,7 +67,7 @@ func NormalizeDomain(d string) (string, error) {
 // given the box's explicit network.allow host:port targets and whether the host
 // matches a login granted to this box.
 func (p EgressPolicy) AllowsHost(host, port string, allow []string, hasGrantedLogin bool) bool {
-	if !p.Allowlist() {
+	if !p.Restricted() {
 		return true
 	}
 	if hasGrantedLogin {
@@ -62,7 +77,7 @@ func (p EgressPolicy) AllowsHost(host, port string, allow []string, hasGrantedLo
 	if host == "" {
 		return false
 	}
-	// Explicit network.allow host:port entries are permitted even in allowlist mode.
+	// Explicit network.allow host:port entries are permitted even in restricted modes.
 	for _, target := range allow {
 		ah, ap, err := net.SplitHostPort(strings.TrimSpace(target))
 		if err != nil {
@@ -71,6 +86,9 @@ func (p EgressPolicy) AllowsHost(host, port string, allow []string, hasGrantedLo
 		if strings.EqualFold(strings.TrimSuffix(ah, "."), host) && ap == port {
 			return true
 		}
+	}
+	if p.Deny() {
+		return false
 	}
 	// Raw IP literals cannot match DNS domain rules.
 	if net.ParseIP(host) != nil {

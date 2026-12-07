@@ -43,6 +43,8 @@ const (
 	BoxArchive      = "box.archive" // hutchd only
 	BoxStatus       = "box.status"
 	BoxDial         = "box.dial"
+	BoxNetwork      = "box.network"
+	BoxSnapshot     = "box.snapshot"
 	// Events is a stream of Event: the current boxes, threads, and workers, then
 	// each change.
 	Events = "events"
@@ -87,6 +89,7 @@ const (
 	TokenList   = "token.list"
 	TokenRm     = "token.rm"
 	APIInfo     = "api.info"
+	WebLogin    = "web.login"
 
 	WorkerList     = "worker.list"
 	WorkerHello    = "worker.hello"
@@ -399,6 +402,10 @@ type Box struct {
 	// number (durable.ManifestName).
 	UID   string `json:"uid,omitempty"`
 	Owner string `json:"owner,omitempty"`
+	// Network policy persisted on the box (open | deny | allowlist; inbound: proxy | locked).
+	Egress  string   `json:"egress,omitempty"`
+	Domains []string `json:"domains,omitempty"`
+	Inbound string   `json:"inbound,omitempty"`
 }
 
 const (
@@ -936,6 +943,7 @@ type APIToken struct {
 	Name     string     `json:"name"`
 	Scopes   []string   `json:"scopes"`
 	Boxes    []string   `json:"boxes,omitempty"`
+	Session  bool       `json:"session,omitempty"`
 	Created  time.Time  `json:"created"`
 	Expires  *time.Time `json:"expires,omitempty"`
 	LastUsed *time.Time `json:"last_used,omitempty"`
@@ -983,9 +991,40 @@ type TokenCreateResult struct {
 }
 
 type APIInfoResult struct {
-	Listen  string `json:"listen,omitempty"`
-	Active  bool   `json:"active"`
-	Version string `json:"version"`
+	Listen        string `json:"listen,omitempty"`
+	PreviewListen string `json:"preview_listen,omitempty"`
+	WebEnabled    bool   `json:"web_enabled"`
+	Active        bool   `json:"active"`
+	Version       string `json:"version"`
+}
+
+type WebLoginResult struct {
+	Code          string    `json:"code"`
+	Listen        string    `json:"listen"`
+	PreviewListen string    `json:"preview_listen,omitempty"`
+	ExpiresAt     time.Time `json:"expires_at"`
+}
+
+type NetworkParams struct {
+	ID      string   `json:"id"`
+	Egress  string   `json:"egress"`
+	Domains []string `json:"domains,omitempty"`
+}
+
+type Snapshot struct {
+	ID         string    `json:"id"`
+	Kind       string    `json:"kind"` // "sleep", "checkpoint", "template"
+	Box        string    `json:"box,omitempty"`
+	Project    string    `json:"project,omitempty"`
+	Generation int       `json:"generation"`
+	Branch     string    `json:"branch,omitempty"`
+	Created    time.Time `json:"created"`
+	Class      string    `json:"class,omitempty"`
+	Worker     string    `json:"worker,omitempty"`
+	Local      bool      `json:"local"`
+	Bucket     string    `json:"bucket"` // "uploaded", "pending", "none"
+	VCPUs      int       `json:"vcpus,omitempty"`
+	MemMiB     int       `json:"mem_mib,omitempty"`
 }
 
 // SecretsDigest identifies a set of secret files by their paths and contents.

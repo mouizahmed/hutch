@@ -74,4 +74,9 @@ func TestBuildFilterRulesAllowlistAndOpen(t *testing.T) {
 	if !strings.Contains(alRules, "-A FORWARD -i tap0 -j DROP\n") {
 		t.Fatalf("allowlist rules must drop all other direct FORWARD egress:\n%s", alRules)
 	}
+
+	denyRules := buildFilterRules(nil, "deny")
+	if !strings.Contains(denyRules, "-A FORWARD -i tap0 -j DROP\n") {
+		t.Fatalf("deny rules must drop all direct FORWARD egress:\n%s", denyRules)
+	}
 }

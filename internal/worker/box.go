@@ -420,6 +420,38 @@ func (w *Worker) Checkpoint(ctx context.Context, id string) (*Box, error) {
 	return b, nil
 }
 
+// SetNetwork updates a box's outbound egress policy (open | deny | allowlist)
+// and domain allowlist. If the box is currently running, the netns filter table
+// and keys proxy handler are reloaded live without restarting the VM.
+func (w *Worker) SetNetwork(id, egress string, domains []string) (*Box, error) {
+	unlock, err := w.lock(id)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	b, err := w.load(id)
+	if err != nil {
+		return nil, err
+	}
+	b.Egress = egress
+	b.Domains = append([]string(nil), domains...)
+	if err := w.save(b); err != nil {
+		return nil, err
+	}
+	if b.State == Running && b.Slot != 0 && w.Alive(b) {
+		s := slot(b.Slot)
+		if err := s.reloadFilter(b.Allow, b.Egress); err != nil {
+			return nil, fmt.Errorf("reload network filter: %w", err)
+		}
+		if w.Keys != nil {
+			if err := w.Keys.Open(b.ID, s.netnsPath(), b.Allow, keys.EgressPolicy{Mode: b.Egress, Domains: b.Domains}); err != nil {
+				return nil, fmt.Errorf("reload keys proxy: %w", err)
+			}
+		}
+	}
+	return b, nil
+}
+
 // syncGuest flushes the guest's page cache to its disk, so the disk alone is a
 // consistent copy: a cold boot from it (archive, a move to another snapshot class)
 // must not lose the last writes. A guest that doesn't answer is snapshotted anyway.

@@ -289,6 +289,14 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 		}),
 		api.BoxSleep: byID(w.Sleep),
 		api.BoxWake:  byID(w.Wake),
+		api.BoxSnapshot: byID(w.Checkpoint),
+		api.BoxNetwork: rpc.Typed(func(_ context.Context, p api.NetworkParams, _ *rpc.Out) (any, error) {
+			b, err := w.SetNetwork(p.ID, p.Egress, p.Domains)
+			if err != nil {
+				return nil, err
+			}
+			return toAPI(w, b), nil
+		}),
 		api.BoxRm: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
 			return nil, w.Remove(p.ID)
 		}),

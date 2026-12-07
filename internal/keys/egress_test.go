@@ -62,6 +62,17 @@ func TestEgressPolicyAllowsHost(t *testing.T) {
 	if !open.AllowsHost("anything.example", "443", nil, false) {
 		t.Fatal("open egress should allow any host")
 	}
+
+	deny := EgressPolicy{Mode: EgressDeny, Domains: []string{"github.com"}}
+	if !deny.AllowsHost("api.anthropic.com", "443", nil, true) {
+		t.Fatal("deny egress must still allow granted Auth v2 login hosts")
+	}
+	if !deny.AllowsHost("10.0.0.5", "5432", []string{"10.0.0.5:5432"}, false) {
+		t.Fatal("deny egress must allow explicit network.allow targets")
+	}
+	if deny.AllowsHost("github.com", "443", nil, false) {
+		t.Fatal("deny egress must block public hosts even when Domains is set")
+	}
 }
 
 func TestProxyAllowlistBlocksDisallowedConnect(t *testing.T) {

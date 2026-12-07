@@ -184,7 +184,7 @@ func buildFilterRules(allow []string, egress string) string {
 	b.WriteString("*filter\n")
 	b.WriteString("-A FORWARD -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\n")
 	b.WriteString(allowRules(allow))
-	if strings.EqualFold(strings.TrimSpace(egress), "allowlist") {
+	if strings.EqualFold(strings.TrimSpace(egress), "allowlist") || strings.EqualFold(strings.TrimSpace(egress), "deny") {
 		b.WriteString("-A FORWARD -i tap0 -j DROP\n")
 	} else {
 		for _, cidr := range blocked {
@@ -263,6 +263,14 @@ COMMIT
 		}
 	}
 	return nil
+}
+
+// reloadFilter replaces only the *filter table inside an active box's netns so
+// egress mode changes ("open", "allowlist", "deny") apply live without tearing
+// down tap0, NAT rules, or active sessions.
+func (s slot) reloadFilter(allow []string, egress string) error {
+	rules := buildFilterRules(allow, egress)
+	return runInput(rules, "ip", "netns", "exec", s.netns(), "iptables-restore", "--table", "filter")
 }
 
 func (s slot) teardown() {
