@@ -1,0 +1,339 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/keys"
+	"github.com/mouizahmed/hutch/internal/rpc"
+)
+
+func TestNormalizeProjectRepoAndSecretPath(t *testing.T) {
+	valid := map[string]string{
+		"https://github.com/MouizAhmed/hutch.git": "github.com/MouizAhmed/hutch",
+		"https://GitHub.com/me/app/":              "github.com/me/app",
+		"git@github.com:me/app.git":               "github.com/me/app",
+		"github.com/me/app":                       "github.com/me/app",
+		"ssh://git@gitlab.com/org/sub/repo.git":   "gitlab.com/org/sub/repo",
+	}
+	for in, want := range valid {
+		got, err := normalizeProjectRepo(in)
+		if err != nil {
+			t.Fatalf("normalizeProjectRepo(%q) error = %v", in, err)
+		}
+		if got != want {
+			t.Fatalf("normalizeProjectRepo(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	invalid := []string{
+		"",
+		"   ",
+		"local:/tmp/foo",
+		"github.com/only-owner",
+		"notahost/owner/repo",
+		"github.com/me/../escape",
+		"github.com/me/repo;rm -rf /",
+		"-github.com/me/repo",
+		"https://github.com/me/my repo",
+	}
+	for _, in := range invalid {
+		if got, err := normalizeProjectRepo(in); err == nil {
+			t.Fatalf("normalizeProjectRepo(%q) = %q, want error", in, got)
+		}
+	}
+
+	if got, err := validateSecretPath(".env"); err != nil || got != ".env" {
+		t.Fatalf("validateSecretPath(.env) = %q, %v", got, err)
+	}
+	if got, err := validateSecretPath("config/local.env"); err != nil || got != "config/local.env" {
+		t.Fatalf("validateSecretPath(config/local.env) = %q, %v", got, err)
+	}
+	for _, bad := range []string{"", "/etc/passwd", "../secret", "a/../../b", `a\b`} {
+		if _, err := validateSecretPath(bad); err == nil {
+			t.Fatalf("validateSecretPath(%q) succeeded, want error", bad)
+		}
+	}
+}
+
+func TestHTTPProjectsCRUDTemplateBoxAndSecrets(t *testing.T) {
+	s, err := New(Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Mock worker that handles ImageBuild, BoxBoot, BoxExec, and BoxRm.
+	mux := rpc.Mux{
+		api.ImageBuild: func(_ context.Context, raw json.RawMessage, out *rpc.Out) (any, error) {
+			var p api.ImageBuildParams
+			_ = json.Unmarshal(raw, &p)
+			stdout, _ := out.Writers()
+			_, _ = io.WriteString(stdout, "image ready\n")
+			return api.Image{Name: p.Name, Sources: []string{"base"}}, nil
+		},
+		api.BoxBoot: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.BootParams
+			_ = json.Unmarshal(raw, &p)
+			return api.Box{
+				ID:      p.ID,
+				State:   "running",
+				Image:   p.Image,
+				VCPUs:   p.VCPUs,
+				MemMiB:  p.MemMiB,
+				Created: time.Now().UTC(),
+			}, nil
+		},
+		api.BoxExec: func(_ context.Context, raw json.RawMessage, out *rpc.Out) (any, error) {
+			var p api.ExecParams
+			_ = json.Unmarshal(raw, &p)
+			stdout, _ := out.Writers()
+			if len(p.Argv) >= 2 && p.Argv[0] == "git" && p.Argv[1] == "rev-parse" {
+				_, _ = io.WriteString(stdout, "main\n")
+			}
+			return rpc.ExitCode(0), nil
+		},
+		api.BoxFiles: func(_ context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
+			return nil, nil
+		},
+		api.BoxRm: func(_ context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
+			return nil, nil
+		},
+	}
+	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "homelab", Online: true, CPUs: 8, MemMiB: 16384}, mux, nil)
+
+	adminTok, err := s.createToken(api.TokenCreateParams{Name: "admin", Scopes: []string{"admin"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writerTok, err := s.createToken(api.TokenCreateParams{Name: "writer", Scopes: []string{"boxes:read", "boxes:write"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ts := httptest.NewServer(s.HTTPHandler())
+	defer ts.Close()
+
+	doReq := func(method, path, token string, body any, headers map[string]string) (*http.Response, string) {
+		t.Helper()
+		var rdr io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rdr = bytes.NewReader(b)
+		}
+		req, err := http.NewRequest(method, ts.URL+path, rdr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		return resp, string(b)
+	}
+
+	// 1. Register project via HTTPS URL.
+	r, body := doReq("POST", "/v1/projects", adminTok.Secret, map[string]any{
+		"repo": "https://github.com/acme/demo.git",
+		"mode": "register",
+	}, nil)
+	if r.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /v1/projects = %d %s", r.StatusCode, body)
+	}
+	var createResp struct {
+		Project api.Project `json:"project"`
+	}
+	_ = json.Unmarshal([]byte(body), &createResp)
+	if createResp.Project.ID != "github.com/acme/demo" || createResp.Project.Slug != "demo" {
+		t.Fatalf("unexpected project: %+v", createResp.Project)
+	}
+
+	// Duplicate returns 409.
+	rDup, _ := doReq("POST", "/v1/projects", adminTok.Secret, map[string]any{
+		"repo": "git@github.com:acme/demo.git",
+	}, nil)
+	if rDup.StatusCode != http.StatusConflict {
+		t.Fatalf("duplicate POST /v1/projects = %d, want 409", rDup.StatusCode)
+	}
+
+	// 2. Secrets upsert / get / delete + scope check.
+	rForbid, _ := doReq("POST", "/v1/projects/secrets/file", writerTok.Secret, map[string]any{
+		"project": "github.com/acme/demo",
+		"path":    ".env",
+		"text":    "SECRET=1",
+	}, nil)
+	if rForbid.StatusCode != http.StatusForbidden {
+		t.Fatalf("non-admin secrets upsert = %d, want 403", rForbid.StatusCode)
+	}
+
+	rSec1, bodySec1 := doReq("POST", "/v1/projects/secrets/file", adminTok.Secret, map[string]any{
+		"project": "github.com/acme/demo",
+		"path":    ".env",
+		"text":    "API_KEY=supersecret",
+	}, nil)
+	if rSec1.StatusCode != http.StatusOK {
+		t.Fatalf("POST secret 1 = %d %s", rSec1.StatusCode, bodySec1)
+	}
+	if strings.Contains(bodySec1, "supersecret") {
+		t.Fatalf("secret plaintext leaked in response: %s", bodySec1)
+	}
+
+	rSec2, bodySec2 := doReq("POST", "/v1/projects/secrets/file", adminTok.Secret, map[string]any{
+		"project": "github.com/acme/demo",
+		"path":    "config/local.env",
+		"mode":    0o640,
+		"text":    "DB_PASS=hidden",
+	}, nil)
+	if rSec2.StatusCode != http.StatusOK {
+		t.Fatalf("POST secret 2 = %d %s", rSec2.StatusCode, bodySec2)
+	}
+	var secResp api.Secrets
+	_ = json.Unmarshal([]byte(bodySec2), &secResp)
+	if len(secResp.Files) != 2 {
+		t.Fatalf("expected 2 preserved secrets, got %+v", secResp.Files)
+	}
+
+	// Verify stored plaintext has both files intact.
+	storedFiles, _, err := s.projectSecretFiles("github.com/acme/demo")
+	if err != nil || len(storedFiles) != 2 || string(storedFiles[0].Data) != "API_KEY=supersecret" {
+		t.Fatalf("stored secrets unexpected: %+v err=%v", storedFiles, err)
+	}
+
+	// Delete one secret file while preserving the other.
+	rDelSec, bodyDelSec := doReq("DELETE", "/v1/projects/secrets/file?id="+url.QueryEscape("github.com/acme/demo")+"&path="+url.QueryEscape(".env"), adminTok.Secret, nil, nil)
+	if rDelSec.StatusCode != http.StatusOK {
+		t.Fatalf("DELETE secret = %d %s", rDelSec.StatusCode, bodyDelSec)
+	}
+	storedFiles, _, _ = s.projectSecretFiles("github.com/acme/demo")
+	if len(storedFiles) != 1 || storedFiles[0].Path != "config/local.env" || string(storedFiles[0].Data) != "DB_PASS=hidden" {
+		t.Fatalf("after delete, stored secrets = %+v", storedFiles)
+	}
+
+	// 3. GET /v1/projects returns enriched summary & detail returns full view.
+	rList, bodyList := doReq("GET", "/v1/projects", writerTok.Secret, nil, nil)
+	if rList.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/projects = %d %s", rList.StatusCode, bodyList)
+	}
+	var summaries []httpProjectSummary
+	_ = json.Unmarshal([]byte(bodyList), &summaries)
+	if len(summaries) != 1 || summaries[0].SecretsCount != 1 {
+		t.Fatalf("unexpected summaries: %+v", summaries)
+	}
+
+	rDet, bodyDet := doReq("GET", "/v1/projects/detail?id="+url.QueryEscape("github.com/acme/demo"), writerTok.Secret, nil, nil)
+	if rDet.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/projects/detail = %d %s", rDet.StatusCode, bodyDet)
+	}
+	if strings.Contains(bodyDet, "hidden") {
+		t.Fatalf("secret leaked in detail response: %s", bodyDet)
+	}
+
+	// 4. Register + boot template box with SSE log stream.
+	rSSE, bodySSE := doReq("POST", "/v1/projects", adminTok.Secret, map[string]any{
+		"repo": "github.com/acme/streamed",
+		"mode": "template_box",
+	}, map[string]string{"Accept": "text/event-stream"})
+	if rSSE.StatusCode != http.StatusOK {
+		t.Fatalf("SSE POST /v1/projects = %d %s", rSSE.StatusCode, bodySSE)
+	}
+	if !strings.Contains(bodySSE, `"type":"log"`) || !strings.Contains(bodySSE, `"type":"done"`) {
+		t.Fatalf("expected SSE log and done events, got:\n%s", bodySSE)
+	}
+	if !strings.Contains(bodySSE, "streamed-template") {
+		t.Fatalf("expected template box ID in SSE done event, got:\n%s", bodySSE)
+	}
+
+	// 5. Deleting project with active non-template box returns 409 Conflict; without works.
+	if err := s.store.putBox(api.Box{ID: "demo-work", Worker: "w1", State: "running", Created: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.putMeta("demo-work", boxMeta{project: "github.com/acme/demo"}); err != nil {
+		t.Fatal(err)
+	}
+	rConflict, bodyConflict := doReq("DELETE", "/v1/projects?id="+url.QueryEscape("github.com/acme/demo"), adminTok.Secret, nil, nil)
+	if rConflict.StatusCode != http.StatusConflict {
+		t.Fatalf("DELETE project with active box = %d %s, want 409", rConflict.StatusCode, bodyConflict)
+	}
+	_ = s.store.deleteBox("demo-work", "test")
+	rDel, bodyDel := doReq("DELETE", "/v1/projects?id="+url.QueryEscape("github.com/acme/demo"), adminTok.Secret, nil, nil)
+	if rDel.StatusCode != http.StatusOK {
+		t.Fatalf("DELETE project = %d %s", rDel.StatusCode, bodyDel)
+	}
+}
+
+func TestHTTPProjectGitHubRepos(t *testing.T) {
+	s, err := New(Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := s.createToken(api.TokenCreateParams{Name: "read", Scopes: []string{"boxes:read"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.store.addProject("github.com/acme/already", "already"); err != nil {
+		t.Fatal(err)
+	}
+
+	ts := httptest.NewServer(s.HTTPHandler())
+	defer ts.Close()
+
+	// Without gh login: connected=false.
+	resp := doHTTPJSON(t, "GET", ts.URL+"/v1/projects/repos", tok.Secret, nil)
+	var out httpGitReposResp
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || out.Connected || len(out.Repos) != 0 {
+		t.Fatalf("without gh login = %d %+v", resp.StatusCode, out)
+	}
+
+	// Mock GitHub API + store gh login secret.
+	var gotAuth string
+	ghMock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `[
+			{"full_name":"acme/already","name":"already","private":true,"description":"Existing repo","default_branch":"main","language":"Go","pushed_at":"2026-12-07T00:00:00Z","owner":{"login":"acme"}},
+			{"full_name":"acme/fresh-app","name":"fresh-app","private":false,"description":"New repo","default_branch":"main","language":"TypeScript","pushed_at":"2026-12-06T00:00:00Z","owner":{"login":"acme"}}
+		]`)
+	}))
+	defer ghMock.Close()
+
+	oldBase := githubAPIBase
+	githubAPIBase = ghMock.URL
+	t.Cleanup(func() { githubAPIBase = oldBase })
+
+	if err := s.putLoginSecrets("gh", []keys.Secret{{Key: keys.Norm("oauth_token"), Real: "gho_test_secret_123"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	resp2 := doHTTPJSON(t, "GET", ts.URL+"/v1/projects/repos", tok.Secret, nil)
+	var out2 httpGitReposResp
+	_ = json.NewDecoder(resp2.Body).Decode(&out2)
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusOK || !out2.Connected || len(out2.Repos) != 2 {
+		t.Fatalf("with gh login = %d %+v", resp2.StatusCode, out2)
+	}
+	if gotAuth != "Bearer gho_test_secret_123" {
+		t.Fatalf("GitHub API auth header = %q", gotAuth)
+	}
+	if !out2.Repos[0].Registered || out2.Repos[1].Registered {
+		t.Fatalf("expected Registered=[true, false], got %+v", out2.Repos)
+	}
+}

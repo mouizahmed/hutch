@@ -47,6 +47,18 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("POST /v1/workers/{id}/undrain", s.withAuth("admin", s.httpWorkerDrain(false)))
 	mux.HandleFunc("DELETE /v1/workers/{id}", s.withAuth("admin", s.httpWorkerRemove))
 	mux.HandleFunc("GET /v1/projects", s.withAuth("boxes:read", s.httpProjects))
+	mux.HandleFunc("GET /v1/projects/repos", s.withAuth("boxes:read", s.httpProjectRepos))
+	mux.HandleFunc("POST /v1/projects", s.withAuth("boxes:write", s.httpProjectCreate))
+	mux.HandleFunc("DELETE /v1/projects", s.withAuth("admin", s.httpProjectDelete))
+	mux.HandleFunc("GET /v1/projects/detail", s.withAuth("boxes:read", s.httpProjectDetail))
+	mux.HandleFunc("POST /v1/projects/template-box", s.withAuth("boxes:write", s.httpProjectTemplateBox))
+	mux.HandleFunc("POST /v1/projects/template-build", s.withAuth("boxes:write", s.httpProjectTemplateBuild))
+	mux.HandleFunc("POST /v1/projects/template-snapshot", s.withAuth("boxes:write", s.httpProjectTemplateSnapshot))
+	mux.HandleFunc("POST /v1/projects/doctor", s.withAuth("admin", s.httpProjectDoctor))
+	mux.HandleFunc("GET /v1/projects/secrets", s.withAuth("admin", s.httpProjectSecretsGet))
+	mux.HandleFunc("PUT /v1/projects/secrets", s.withAuth("admin", s.httpProjectSecretsPut))
+	mux.HandleFunc("POST /v1/projects/secrets/file", s.withAuth("admin", s.httpProjectSecretUpsert))
+	mux.HandleFunc("DELETE /v1/projects/secrets/file", s.withAuth("admin", s.httpProjectSecretDelete))
 	mux.HandleFunc("GET /v1/agents", s.withAuth("boxes:read", s.httpListAgents))
 	mux.HandleFunc("GET /v1/snapshots", s.withAuth("boxes:read", s.httpListSnapshots))
 	mux.HandleFunc("POST /v1/snapshots/{sid}/fork", s.withAuth("boxes:write", s.httpForkSnapshot))
@@ -161,7 +173,8 @@ func writeErr(w http.ResponseWriter, err error) {
 		strings.HasPrefix(msg, "no token "),
 		strings.HasPrefix(msg, "no project "):
 		writeJSONError(w, http.StatusNotFound, msg)
-	case strings.Contains(msg, "already exists"):
+	case strings.Contains(msg, "already exists"),
+		strings.Contains(msg, "remove its boxes first"):
 		writeJSONError(w, http.StatusConflict, msg)
 	case strings.Contains(msg, "is required"),
 		strings.Contains(msg, "unknown token scope"),
@@ -278,19 +291,6 @@ func (s *Server) httpWorkers(w http.ResponseWriter, r *http.Request, _ *api.APIT
 		workers = []api.Worker{}
 	}
 	writeJSON(w, http.StatusOK, workers)
-}
-
-func (s *Server) httpProjects(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	res, err := s.projectList(r.Context(), nil, nil)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	projects := res.([]api.Project)
-	if projects == nil {
-		projects = []api.Project{}
-	}
-	writeJSON(w, http.StatusOK, projects)
 }
 
 func (s *Server) listBoxesForToken(ctx context.Context, tok *api.APIToken) ([]api.Box, error) {

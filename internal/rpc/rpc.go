@@ -41,13 +41,38 @@ type Frame struct {
 
 // Out sends intermediate frames (output streams) from a handler.
 type Out struct {
-	mu   sync.Mutex
-	conn net.Conn
+	mu     sync.Mutex
+	conn   net.Conn
+	stdout io.Writer
+	stderr io.Writer
+}
+
+// NewOutWriters returns an Out that writes stdout and stderr frames directly to
+// the given writers instead of a framed RPC connection.
+func NewOutWriters(stdout, stderr io.Writer) *Out {
+	if stdout == nil {
+		stdout = io.Discard
+	}
+	if stderr == nil {
+		stderr = io.Discard
+	}
+	return &Out{stdout: stdout, stderr: stderr}
 }
 
 func (o *Out) send(f Frame) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if o.stdout != nil || o.stderr != nil {
+		w := o.stdout
+		if f.Type == FrameStderr {
+			w = o.stderr
+		}
+		if w == nil {
+			return nil
+		}
+		_, err := w.Write(f.Data)
+		return err
+	}
 	return wire.WriteMax(o.conn, f, wire.MaxRPCFrame)
 }
 
