@@ -464,6 +464,8 @@ type TemplateParams struct {
 	Idle         Idle          `json:"idle"`
 	Credentials  []string      `json:"credentials,omitempty"`
 	Allow        []string      `json:"allow,omitempty"`
+	Egress       string        `json:"egress,omitempty"`
+	Domains      []string      `json:"domains,omitempty"`
 	BuildTimeout time.Duration `json:"build_timeout"`
 	QuietTimeout time.Duration `json:"quiet_timeout"`
 	// Recipe is .hutch/ at Commit, file name → content: the Dockerfile's build context.
@@ -845,7 +847,9 @@ type BootParams struct {
 	DiskBytes int64    `json:"disk_bytes,omitempty"`
 	Worker    string   `json:"worker,omitempty"`
 	Idle      Idle     `json:"idle"`
-	Allow     []string `json:"allow,omitempty"` // private host:port targets the box may reach
+	Allow     []string `json:"allow,omitempty"`   // private host:port targets the box may reach
+	Egress    string   `json:"egress,omitempty"`  // "open" (default) or "allowlist"
+	Domains   []string `json:"domains,omitempty"` // allowed DNS domains when Egress == "allowlist"
 	Store     *Store   `json:"store,omitempty"`
 }
 
@@ -860,7 +864,9 @@ type ForkParams struct {
 	// Logins the box gets ("*": all), resolved from the project's grants.
 	Credentials []string `json:"credentials,omitempty"`
 	Allow       []string `json:"allow,omitempty"`
-	Store       *Store   `json:"store,omitempty"` // set by the server
+	Egress      string   `json:"egress,omitempty"`  // "open" (default) or "allowlist"
+	Domains     []string `json:"domains,omitempty"` // allowed DNS domains when Egress == "allowlist"
+	Store       *Store   `json:"store,omitempty"`   // set by the server
 	Path        string   `json:"path,omitempty"`
 	Worker      string   `json:"worker,omitempty"` // the machine to place it on (hutch new --on)
 	// Branch makes the box take over an existing branch at Commit instead of

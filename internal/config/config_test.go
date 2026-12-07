@@ -34,21 +34,26 @@ func TestParseRejects(t *testing.T) {
 	}
 }
 
-// allowlist isn't built: a box must refuse it, but a stored value must still load,
-// or every setting (backups among them) would stop with it.
-func TestAllowlistLoadsButRefuses(t *testing.T) {
+// allowlist is enforced and loads cleanly from both user and project layers.
+func TestAllowlistSupported(t *testing.T) {
 	c := New(mustParse(t, User, `network.egress = "allowlist"`))
-	if c.Unsupported() != ErrAllowlist {
-		t.Error("allowlist from the user layer not refused")
+	if err := c.Unsupported(); err != nil {
+		t.Errorf("allowlist from user layer unexpectedly refused: %v", err)
+	}
+	if c.String("network.egress") != "allowlist" {
+		t.Errorf("network.egress = %q, want allowlist", c.String("network.egress"))
 	}
 	if c.Duration("idle_timeout") == 0 {
 		t.Error("other settings unreadable")
 	}
 	c = New(mustParse(t, User, "network.egress = \"allowlist\"\n[grants.\"github.com/me/app\"]\nnetwork.egress = \"allowlist\""),
-		mustParse(t, Project, `network.egress = "allowlist"`))
+		mustParse(t, Project, "network.egress = \"allowlist\"\nnetwork.domains = [\"proxy.golang.org\"]"))
 	c.ProjectID = "github.com/me/app"
-	if c.Unsupported() != ErrAllowlist {
-		t.Error("allowlist requested by a project not refused")
+	if err := c.Unsupported(); err != nil {
+		t.Errorf("allowlist requested by project unexpectedly refused: %v", err)
+	}
+	if got := c.List("network.domains"); len(got) != 1 || got[0] != "proxy.golang.org" {
+		t.Errorf("network.domains = %v, want [proxy.golang.org]", got)
 	}
 }
 

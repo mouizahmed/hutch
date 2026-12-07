@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/firecracker"
+	"github.com/mouizahmed/hutch/internal/keys"
 )
 
 // Worker manages boxes under Root (an XFS volume with reflink):
@@ -36,7 +37,7 @@ type Worker struct {
 	GVisor string
 	// Keys serves each running box's HTTPS_PROXY in its network; nil serves none.
 	Keys interface {
-		Open(box, ns string, allow []string) error
+		Open(box, ns string, allow []string, egress ...keys.EgressPolicy) error
 		Close(ns string)
 	}
 	vendor string
@@ -71,6 +72,9 @@ type Box struct {
 	Idle    Idle   `json:"idle"`
 	// Allow lists private targets (host:port) the box may reach despite the blocked ranges.
 	Allow []string `json:"allow,omitempty"`
+	// Egress is "open" (default) or "allowlist"; Domains are allowed DNS names in allowlist mode.
+	Egress  string   `json:"egress,omitempty"`
+	Domains []string `json:"domains,omitempty"`
 	// Store says where the box's snapshots go in the bucket; nil for boxes never stored.
 	Store *Store `json:"store,omitempty"`
 	// GVisor is the gVisor version a gVisor box runs (FCVersion is empty then).
@@ -289,7 +293,7 @@ func (w *Worker) List() ([]*Box, error) {
 
 // newNetwork picks a free slot and creates its netns under the lock, so concurrent
 // starts can't pick the same slot.
-func (w *Worker) newNetwork(id string, allow []string) (slot, error) {
+func (w *Worker) newNetwork(id string, allow []string, egress keys.EgressPolicy) (slot, error) {
 	unlock, err := w.lock("")
 	if err != nil {
 		return 0, err
@@ -310,11 +314,11 @@ func (w *Worker) newNetwork(id string, allow []string) (slot, error) {
 			if _, err := os.Stat(slot(s).netnsPath()); err == nil {
 				continue
 			}
-			if err := slot(s).setup(slot(s).uid(), allow, w.GVisor != ""); err != nil {
+			if err := slot(s).setup(slot(s).uid(), allow, egress.Mode, w.GVisor != ""); err != nil {
 				return 0, err
 			}
 			if w.Keys != nil {
-				if err := w.Keys.Open(id, slot(s).netnsPath(), allow); err != nil {
+				if err := w.Keys.Open(id, slot(s).netnsPath(), allow, egress); err != nil {
 					slot(s).teardown()
 					return 0, err
 				}
@@ -341,7 +345,7 @@ func (w *Worker) OpenKeys() {
 	}
 	for _, b := range boxes {
 		if b.State == Running && b.Slot != 0 && w.Alive(b) {
-			if err := w.Keys.Open(b.ID, slot(b.Slot).netnsPath(), b.Allow); err != nil {
+			if err := w.Keys.Open(b.ID, slot(b.Slot).netnsPath(), b.Allow, keys.EgressPolicy{Mode: b.Egress, Domains: b.Domains}); err != nil {
 				log.Print(err)
 			}
 		}

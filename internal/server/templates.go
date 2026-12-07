@@ -222,7 +222,7 @@ func (s *Server) bootTemplateBuild(ctx context.Context, proj api.Project, p api.
 		return api.Box{}, nil, err
 	}
 	step(stdout, "boot %s (%d vCPU, %d MiB)", id, p.VCPUs, p.MemMiB)
-	b, err := s.callForBox(ctx, w, api.BoxBoot, api.BootParams{ID: id, Image: img, VCPUs: p.VCPUs, MemMiB: p.MemMiB, DiskBytes: p.DiskBytes, Idle: p.Idle, Allow: p.Allow})
+	b, err := s.callForBox(ctx, w, api.BoxBoot, api.BootParams{ID: id, Image: img, VCPUs: p.VCPUs, MemMiB: p.MemMiB, DiskBytes: p.DiskBytes, Idle: p.Idle, Allow: p.Allow, Egress: p.Egress, Domains: p.Domains})
 	if err != nil {
 		// The worker keeps failed boots for inspection. Record their owner so
 		// console access and diagnostic cleanup can reach them as well.
@@ -498,7 +498,7 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 		return nil, err
 	}
 	defer release()
-	b, err := s.callForBox(ctx, w, api.BoxFork, api.ForkParams{Source: source, ID: id, Idle: p.Idle, Allow: p.Allow})
+	b, err := s.callForBox(ctx, w, api.BoxFork, api.ForkParams{Source: source, ID: id, Idle: p.Idle, Allow: p.Allow, Egress: p.Egress, Domains: p.Domains})
 	if err != nil {
 		return nil, err
 	}

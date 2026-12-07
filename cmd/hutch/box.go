@@ -137,7 +137,7 @@ func boxCommands() []*cobra.Command {
 				image = api.DefaultImage
 			}
 			if image != "" {
-				p := api.BootParams{ID: name, Image: image, VCPUs: cpus, MemMiB: memMiB, DiskBytes: cfg.Size("disk.size"), Idle: idle, Worker: on}
+				p := api.BootParams{ID: name, Image: image, VCPUs: cpus, MemMiB: memMiB, DiskBytes: cfg.Size("disk.size"), Idle: idle, Allow: cfg.List("network.allow"), Egress: cfg.String("network.egress"), Domains: cfg.List("network.domains"), Worker: on}
 				if err := rpc.Call(ctx, sess, api.BoxBoot, p, &b); err != nil {
 					// A box that failed to boot is kept, so its console can be read.
 					var bs []api.Box
@@ -148,7 +148,7 @@ func boxCommands() []*cobra.Command {
 				}
 			} else if from == "" && repo != nil {
 				p := api.ForkParams{Project: repo.ID, Path: laptopPath(repo.Root), Base: cfg.String("base"), ID: name, Idle: idle, Credentials: cfg.List("credentials"),
-					Allow: cfg.List("network.allow"), Worker: on}
+					Allow: cfg.List("network.allow"), Egress: cfg.String("network.egress"), Domains: cfg.List("network.domains"), Worker: on}
 				if err := checkAllow(p.Allow); err != nil {
 					return err
 				}
@@ -159,7 +159,7 @@ func boxCommands() []*cobra.Command {
 					return err
 				}
 			} else {
-				if err := rpc.Call(ctx, sess, api.BoxFork, api.ForkParams{Source: from, ID: name, Idle: idle, Credentials: cfg.List("credentials"), Worker: on}, &b); err != nil {
+				if err := rpc.Call(ctx, sess, api.BoxFork, api.ForkParams{Source: from, ID: name, Idle: idle, Credentials: cfg.List("credentials"), Allow: cfg.List("network.allow"), Egress: cfg.String("network.egress"), Domains: cfg.List("network.domains"), Worker: on}, &b); err != nil {
 					return err
 				}
 			}

@@ -21,11 +21,12 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/firecracker"
 	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/keys"
 )
 
 // Boot creates a box from an image and cold boots it. The image's disk is grown to
 // diskBytes when that is larger.
-func (w *Worker) Boot(ctx context.Context, id, image string, vcpus, memMiB int, diskBytes int64, idle Idle, allow []string, store *Store) (*Box, error) {
+func (w *Worker) Boot(ctx context.Context, id, image string, vcpus, memMiB int, diskBytes int64, idle Idle, allow []string, store *Store, egress ...keys.EgressPolicy) (*Box, error) {
 	if !validID.MatchString(id) {
 		return nil, fmt.Errorf("invalid box id %q", id)
 	}
@@ -43,7 +44,11 @@ func (w *Worker) Boot(ctx context.Context, id, image string, vcpus, memMiB int, 
 		}
 		return nil, err
 	}
-	b := &Box{ID: id, Image: image, VCPUs: vcpus, MemMiB: memMiB, FCVersion: w.FCVersion, GVisor: w.GVisor, Class: w.Class(), Created: time.Now().UTC(), Idle: idle, Allow: allow, Store: store}
+	var eg keys.EgressPolicy
+	if len(egress) > 0 {
+		eg = egress[0]
+	}
+	b := &Box{ID: id, Image: image, VCPUs: vcpus, MemMiB: memMiB, FCVersion: w.FCVersion, GVisor: w.GVisor, Class: w.Class(), Created: time.Now().UTC(), Idle: idle, Allow: allow, Egress: eg.Mode, Domains: eg.Domains, Store: store}
 	rootfs := filepath.Join(w.boxDir(id), "rootfs.ext4")
 	if err := clone(filepath.Join(w.imageDir(image), "rootfs.ext4"), rootfs); err != nil {
 		os.RemoveAll(w.boxDir(id))
@@ -129,7 +134,7 @@ func (w *Worker) Rename(id, newID string, store *Store) (*Box, error) {
 
 // Fork creates a box from a sleeping box's latest snapshot: the disk is reflinked and
 // the memory file is shared copy-on-write until the new box writes to it.
-func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []string, store *Store) (*Box, error) {
+func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []string, store *Store, egress ...keys.EgressPolicy) (*Box, error) {
 	if !validID.MatchString(srcID) {
 		return nil, fmt.Errorf("invalid box id %q", srcID)
 	}
@@ -170,6 +175,9 @@ func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []
 	unlockSrc()
 	if err == nil {
 		b.Idle, b.Allow, b.Store = idle, allow, store
+		if len(egress) > 0 {
+			b.Egress, b.Domains = egress[0].Mode, egress[0].Domains
+		}
 		if b.GVisor != "" {
 			err = w.startSandbox(ctx, b, filepath.Join(w.boxDir(id), "base"), 10*time.Second)
 		} else {
@@ -289,7 +297,7 @@ func (w *Worker) Wake(ctx context.Context, id string) (*Box, error) {
 // start sets up the network and jail, runs boot (cold boot or restore), then sends
 // hutch-guest the restore message. On failure everything it created is undone.
 func (w *Worker) start(ctx context.Context, b *Box, links map[string]string, boot func(*vm) error, guestTimeout time.Duration) error {
-	s, err := w.newNetwork(b.ID, b.Allow)
+	s, err := w.newNetwork(b.ID, b.Allow, keys.EgressPolicy{Mode: b.Egress, Domains: b.Domains})
 	if err != nil {
 		return err
 	}

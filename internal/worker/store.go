@@ -66,7 +66,7 @@ func (w *Worker) Upload(ctx context.Context, id string, s *durable.Store, k dura
 	}
 	m := &durable.Manifest{Created: time.Now().UTC(), Files: map[string]*durable.File{},
 		Box: &durable.BoxInfo{Image: b.Image, VCPUs: b.VCPUs, MemMiB: b.MemMiB, FCVersion: b.FCVersion, GVisor: b.GVisor, GVisorFeatures: b.GVisorFeatures, GuestToken: b.Token, Class: b.Class,
-			IdleTimeout: b.Idle.Timeout, CPUThreshold: b.Idle.CPUThreshold, Allow: b.Allow}}
+			IdleTimeout: b.Idle.Timeout, CPUThreshold: b.Idle.CPUThreshold, Allow: b.Allow, Egress: b.Egress, Domains: b.Domains}}
 	for _, name := range snapshotFiles {
 		f, err := os.Open(filepath.Join(work, name))
 		if errors.Is(err, os.ErrNotExist) {
@@ -247,7 +247,7 @@ func (w *Worker) Restore(ctx context.Context, id string, store *Store, gen int, 
 	ok = true
 	b := &Box{ID: id, Image: m.Box.Image, VCPUs: m.Box.VCPUs, MemMiB: m.Box.MemMiB, FCVersion: m.Box.FCVersion, GVisor: m.Box.GVisor, GVisorFeatures: m.Box.GVisorFeatures, Token: m.Box.GuestToken, Class: m.Box.Class,
 		State: Asleep, Generation: gen, Uploaded: gen, Created: time.Now().UTC(), Store: store,
-		Idle: Idle{Timeout: m.Box.IdleTimeout, CPUThreshold: m.Box.CPUThreshold}, Allow: m.Box.Allow}
+		Idle: Idle{Timeout: m.Box.IdleTimeout, CPUThreshold: m.Box.CPUThreshold}, Allow: m.Box.Allow, Egress: m.Box.Egress, Domains: m.Box.Domains}
 	if !warm {
 		b.State = Archived
 	}

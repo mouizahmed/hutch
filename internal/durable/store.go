@@ -80,6 +80,8 @@ type BoxInfo struct {
 	IdleTimeout  time.Duration `json:"idle_timeout,omitempty"`
 	CPUThreshold float64       `json:"cpu_threshold,omitempty"`
 	Allow        []string      `json:"allow,omitempty"`
+	Egress       string        `json:"egress,omitempty"`
+	Domains      []string      `json:"domains,omitempty"`
 }
 
 // File is one file's size and chunk ids; "" is a chunk of zeros, never stored.

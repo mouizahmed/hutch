@@ -175,9 +175,29 @@ func inRanges(addr netip.Addr, prefixes []netip.Prefix) bool {
 	return false
 }
 
+// buildFilterRules renders the *filter table rules for a box's netns.
+// In "allowlist" mode, all direct FORWARD egress from tap0 (other than explicit
+// network.allow targets) is dropped so outbound traffic must traverse keys.Proxy
+// on 169.254.0.21:3128, where domain allowlisting is enforced.
+func buildFilterRules(allow []string, egress string) string {
+	var b strings.Builder
+	b.WriteString("*filter\n")
+	b.WriteString("-A FORWARD -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\n")
+	b.WriteString(allowRules(allow))
+	if strings.EqualFold(strings.TrimSpace(egress), "allowlist") {
+		b.WriteString("-A FORWARD -i tap0 -j DROP\n")
+	} else {
+		for _, cidr := range blocked {
+			fmt.Fprintf(&b, "-A FORWARD -i tap0 -d %s -j DROP\n", cidr)
+		}
+	}
+	b.WriteString("COMMIT\n")
+	return b.String()
+}
+
 // setup creates the slot's netns, with tap0 for a Firecracker VM, or with tap0 a
 // veth to the box netns of a gVisor sandbox.
-func (s slot) setup(tapUID int, allow []string, gvisor bool) error {
+func (s slot) setup(tapUID int, allow []string, egress string, gvisor bool) error {
 	if _, err := os.Stat(s.netnsPath()); err == nil {
 		s.teardown()
 	}
@@ -215,14 +235,8 @@ route add default via %s
 -A POSTROUTING -o %s -s %s -j SNAT --to %s
 -A PREROUTING -i %s -d %s -j DNAT --to %s
 COMMIT
-*filter
--A FORWARD -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 `, s.vethPeer(), guestIP, s.peerIP(), s.vethPeer(), s.ReachIP(), guestIP)
-	nsRules += allowRules(allow)
-	for _, cidr := range blocked {
-		nsRules += fmt.Sprintf("-A FORWARD -i tap0 -d %s -j DROP\n", cidr)
-	}
-	nsRules += "COMMIT\n"
+	nsRules += buildFilterRules(allow, egress)
 
 	hostRules := fmt.Sprintf("*filter\n-I FORWARD -i %[1]s -j ACCEPT\n-I FORWARD -o %[1]s -j ACCEPT\n-I %s\nCOMMIT\n",
 		s.vethHost(), strings.Join(s.inputDrop(), " "))

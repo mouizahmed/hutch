@@ -57,3 +57,21 @@ func TestAllowRulesBlockedAddresses(t *testing.T) {
 		t.Errorf("expected empty rules for blocked addresses, got:\n%s", out)
 	}
 }
+
+func TestBuildFilterRulesAllowlistAndOpen(t *testing.T) {
+	openRules := buildFilterRules(nil, "open")
+	if !strings.Contains(openRules, "-A FORWARD -i tap0 -d 10.0.0.0/8 -j DROP") {
+		t.Fatalf("open rules missing private CIDR drop:\n%s", openRules)
+	}
+	if strings.Contains(openRules, "-A FORWARD -i tap0 -j DROP\n") {
+		t.Fatalf("open rules must not drop all FORWARD traffic:\n%s", openRules)
+	}
+
+	alRules := buildFilterRules([]string{"1.1.1.1:443"}, "allowlist")
+	if !strings.Contains(alRules, "-A FORWARD -i tap0 -d 1.1.1.1/32 -p tcp --dport 443 -j ACCEPT") {
+		t.Fatalf("allowlist rules missing explicit allow rule:\n%s", alRules)
+	}
+	if !strings.Contains(alRules, "-A FORWARD -i tap0 -j DROP\n") {
+		t.Fatalf("allowlist rules must drop all other direct FORWARD egress:\n%s", alRules)
+	}
+}

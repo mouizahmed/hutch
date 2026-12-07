@@ -97,9 +97,9 @@ var Keys = []*Key{
 	{Path: "network.allow", Kind: List, Layers: project, Request: true,
 		Doc: "private targets (host:port) boxes may reach"},
 	{Path: "network.egress", Kind: Enum, Enum: []string{"allowlist", "open"}, Default: "open", Layers: userProject, Request: true,
-		Doc: "open: any public address; allowlist is reserved and refused until enforcement is implemented"},
+		Doc: "open: any public address; allowlist: direct outbound traffic is dropped and HTTPS proxy allows only network.domains, granted login hosts, and network.allow"},
 	{Path: "network.domains", Kind: List, Layers: project,
-		Doc: "reserved for domain-restricted egress; not enforced in this version"},
+		Doc: "DNS domains (and subdomains, e.g. proxy.golang.org or *.npmjs.org) boxes may reach when network.egress = \"allowlist\""},
 
 	{Path: "template.build_timeout", Kind: Duration, Default: "1h", Min: "1m", Max: "24h", Layers: project,
 		Doc: "a template build that runs longer fails"},

@@ -504,9 +504,6 @@ func configCommands() *cobra.Command {
 				defer sess.Close()
 				return syncUserConfig(cmd.Context(), sess, machineTarget(), "mine")
 			}
-			if path, err := config.SplitPath(args[0]); err == nil && len(path) >= 2 && path[len(path)-2] == "network" && path[len(path)-1] == "egress" && args[1] == "allowlist" {
-				return config.ErrAllowlist
-			}
 			return setOnServer(cmd, args)
 		},
 	}

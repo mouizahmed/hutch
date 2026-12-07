@@ -187,11 +187,16 @@ func (p *Proxy) applyPending() {
 }
 
 // Open serves the proxy of box, whose network namespace is ns. allow lists the
-// private targets (host:port) the box may reach.
-func (p *Proxy) Open(box, ns string, allow []string) error {
+// private targets (host:port) the box may reach; optional egress restricts
+// outbound hosts when network.egress = "allowlist".
+func (p *Proxy) Open(box, ns string, allow []string, egress ...EgressPolicy) error {
 	l, err := listenIn(ns, net.JoinHostPort(Gateway, strconv.Itoa(Port)))
 	if err != nil {
 		return fmt.Errorf("keys proxy for %s: %w", box, err)
+	}
+	var pol EgressPolicy
+	if len(egress) > 0 {
+		pol = egress[0]
 	}
 	p.mu.Lock()
 	if old := p.listeners[ns]; old != nil {
@@ -200,7 +205,7 @@ func (p *Proxy) Open(box, ns string, allow []string) error {
 	p.listeners[ns] = l
 	p.listenerBoxes[ns] = box
 	p.mu.Unlock()
-	srv := &http.Server{Handler: &boxHandler{p: p, box: box, allow: allow}, ReadHeaderTimeout: time.Minute}
+	srv := &http.Server{Handler: &boxHandler{p: p, box: box, allow: allow, egress: pol}, ReadHeaderTimeout: time.Minute}
 	go srv.Serve(l)
 	return nil
 }
@@ -257,9 +262,10 @@ func (p *Proxy) logins(box string) ([]Login, time.Duration) {
 }
 
 type boxHandler struct {
-	p     *Proxy
-	box   string
-	allow []string
+	p      *Proxy
+	box    string
+	allow  []string
+	egress EgressPolicy
 }
 
 func (h *boxHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -279,6 +285,10 @@ func (h *boxHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if l.ForTarget(host, port) {
 			mine = append(mine, l)
 		}
+	}
+	if !h.egress.AllowsHost(host, port, h.allow, len(mine) > 0) {
+		http.Error(w, fmt.Sprintf("egress to %q is blocked by network.egress = allowlist", host), http.StatusForbidden)
+		return
 	}
 	var up net.Conn
 	if len(mine) == 0 && !(port == "443" && h.p.identifies(h.box, host)) {

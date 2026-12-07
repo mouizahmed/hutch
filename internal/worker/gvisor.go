@@ -28,6 +28,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/durable"
 	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/keys"
 )
 
 // gVisor boxes, on machines without /dev/kvm: a box is a runsc sandbox whose root
@@ -301,7 +302,7 @@ func (w *Worker) startSandbox(ctx context.Context, b *Box, from string, guestTim
 		}
 		b.RunscID = sandboxID(b.ID)
 	}
-	s, err := w.newNetwork(b.ID, b.Allow)
+	s, err := w.newNetwork(b.ID, b.Allow, keys.EgressPolicy{Mode: b.Egress, Domains: b.Domains})
 	if err != nil {
 		return err
 	}
