@@ -1,0 +1,191 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+:root {
+  --font-ui: "Inter", "Adwaita Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", "Cantarell", "Liberation Sans", sans-serif;
+  --font-mono: "JetBrains Mono", "Adwaita Mono", "Liberation Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Light — pure #ffffff white, crisp #000000 ink, hairline borders */
+  --bg: #ffffff;
+  --bg-side: #ffffff;
+  --surface: #ffffff;
+  --surface-2: #f7f7f7;
+  --surface-3: #eeeeee;
+  --line: #e5e5e5;
+  --line-2: #d4d4d4;
+  --line-strong: #a3a3a3;
+
+  --text: #000000;
+  --text-2: #404040;
+  --text-3: #737373;
+  --text-inv: #ffffff;
+
+  /* Crisp inverted monochrome primary CTA + navy selection wash */
+  --cta-bg: #000000;
+  --cta-hover: #1f1f1f;
+  --cta-text: #ffffff;
+
+  --accent: #2d4fe0;
+  --accent-bg: #edf1ff;
+  --accent-line: #4a67e8;
+  --accent-text: #1e3bb8;
+
+  --ok: #1a7f37;
+  --ok-dot: #22a447;
+  --warn: #8a5a00;
+  --warn-dot: #d29b0f;
+  --err: #c4222d;
+  --err-bg: #fff1f1;
+  --err-line: #f0b4b8;
+  --sleep: #5f5bd0;
+  --sleep-bg: #f1f0ff;
+
+  --add-bg: #e8fbec;
+  --add-text: #126329;
+  --del-bg: #ffeeed;
+  --del-text: #a40e26;
+  --hunk-bg: #eef4ff;
+  --hunk-text: #3a558c;
+
+  --scrim: rgba(0, 0, 0, 0.38);
+  --term-bg: #000000;
+  --term-fg: #f2f2f2;
+  --term-line: #222222;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  /* Dark — pure #000000 black, crisp #ffffff ink, hairline borders */
+  --bg: #000000;
+  --bg-side: #000000;
+  --surface: #000000;
+  --surface-2: #0a0a0a;
+  --surface-3: #141414;
+  --line: #222222;
+  --line-2: #303030;
+  --line-strong: #4a4a4a;
+
+  --text: #ffffff;
+  --text-2: #a3a3a3;
+  --text-3: #737373;
+  --text-inv: #000000;
+
+  /* Crisp inverted monochrome primary CTA + muted navy selection wash */
+  --cta-bg: #ffffff;
+  --cta-hover: #e5e5e5;
+  --cta-text: #000000;
+
+  --accent: #5a7bff;
+  --accent-bg: #0d142b;
+  --accent-line: #3553d1;
+  --accent-text: #aebfff;
+
+  --ok: #4cc26a;
+  --ok-dot: #3fb950;
+  --warn: #e3b341;
+  --warn-dot: #d29922;
+  --err: #ff6b6b;
+  --err-bg: #1a090b;
+  --err-line: #5c2226;
+  --sleep: #9b97ff;
+  --sleep-bg: #111026;
+
+  --add-bg: #081c0f;
+  --add-text: #7ee2a0;
+  --del-bg: #1f0a0c;
+  --del-text: #ff9aa2;
+  --hunk-bg: #0b1224;
+  --hunk-text: #8aa0cf;
+
+  --scrim: rgba(0, 0, 0, 0.72);
+  --term-bg: #000000;
+  --term-fg: #f2f2f2;
+  --term-line: #222222;
+  color-scheme: dark;
+}
+
+@theme {
+  --color-bg: var(--bg);
+  --color-side: var(--bg-side);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-line: var(--line);
+  --color-line-2: var(--line-2);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--text);
+  --color-ink-2: var(--text-2);
+  --color-ink-3: var(--text-3);
+  --color-cta: var(--cta-bg);
+  --color-cta-hover: var(--cta-hover);
+  --color-cta-ink: var(--cta-text);
+  --color-accent: var(--accent);
+  --color-accent-bg: var(--accent-bg);
+  --color-accent-line: var(--accent-line);
+  --color-accent-ink: var(--accent-text);
+  --color-ok: var(--ok);
+  --color-ok-dot: var(--ok-dot);
+  --color-warn: var(--warn);
+  --color-warn-dot: var(--warn-dot);
+  --color-err: var(--err);
+  --color-err-bg: var(--err-bg);
+  --color-err-line: var(--err-line);
+  --color-sleep: var(--sleep);
+  --color-sleep-bg: var(--sleep-bg);
+  --font-sans: var(--font-ui);
+  --font-mono: var(--font-mono);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  min-height: 100dvh;
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-feature-settings: "cv11", "ss01", "tnum";
+}
+
+/* Focus ring strictly for keyboard navigation, never lingering after mouse click */
+:focus {
+  outline: none;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  select:not(:disabled),
+  a[href] {
+    cursor: pointer;
+  }
+  button:disabled,
+  select:disabled,
+  input:disabled {
+    cursor: not-allowed;
+  }
+}
+
+@keyframes hutch-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.animate-working {
+  animation: hutch-pulse 1.6s ease-in-out infinite;
+}

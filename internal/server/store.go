@@ -106,6 +106,12 @@ CREATE TABLE IF NOT EXISTS box_git (
 	branch TEXT NOT NULL,
 	base   TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS box_network (
+	box_id  TEXT PRIMARY KEY REFERENCES boxes(id) ON DELETE CASCADE,
+	egress  TEXT NOT NULL DEFAULT '',
+	domains TEXT NOT NULL DEFAULT '[]',
+	inbound TEXT NOT NULL DEFAULT 'proxy'
+);
 -- A template version built again for another snapshot class, as its own box.
 CREATE TABLE IF NOT EXISTS template_builds (
 	project_id TEXT NOT NULL,
@@ -217,6 +223,7 @@ var migrations = []string{
 	`ALTER TABLE box_meta ADD COLUMN owner TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE link_tokens ADD COLUMN ssh TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE workers ADD COLUMN ssh TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE api_tokens ADD COLUMN session INTEGER NOT NULL DEFAULT 0`,
 }
 
 func openStore(path string, userKey durable.Key) (*store, error) {
@@ -1018,4 +1025,37 @@ func (s *store) deleteProject(id string) error {
 	}
 	s.changed()
 	return nil
+}
+
+func (s *store) boxNetwork(id string) (egress string, domains []string, inbound string) {
+	var domRaw string
+	err := s.db.QueryRow(`SELECT egress, domains, inbound FROM box_network WHERE box_id = ?`, id).Scan(&egress, &domRaw, &inbound)
+	if err != nil {
+		return "", nil, "proxy"
+	}
+	if domRaw != "" {
+		_ = json.Unmarshal([]byte(domRaw), &domains)
+	}
+	if inbound == "" {
+		inbound = "proxy"
+	}
+	return egress, domains, inbound
+}
+
+func (s *store) setBoxNetwork(id, egress string, domains []string, inbound string) error {
+	if domains == nil {
+		domains = []string{}
+	}
+	domRaw, err := json.Marshal(domains)
+	if err != nil {
+		return err
+	}
+	if inbound == "" {
+		inbound = "proxy"
+	}
+	_, err = s.exec(
+		`INSERT OR REPLACE INTO box_network (box_id, egress, domains, inbound) VALUES (?, ?, ?, ?)`,
+		id, egress, string(domRaw), inbound,
+	)
+	return err
 }

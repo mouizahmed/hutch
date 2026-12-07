@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,25 +30,36 @@ import (
 func (s *Server) withBoxAuthQuery(scope string, fn authedHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		secret := bearerSecret(r)
+		fromCookie := false
+		if secret == "" {
+			if c, err := r.Cookie(sessionCookieName); err == nil && strings.TrimSpace(c.Value) != "" {
+				secret = strings.TrimSpace(c.Value)
+				fromCookie = true
+			}
+		}
 		if secret == "" {
 			secret = strings.TrimSpace(r.URL.Query().Get("token"))
 		}
 		if secret == "" {
-			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+			writeJSONErrorCode(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+			return
+		}
+		if fromCookie && r.Method != http.MethodGet && r.Method != http.MethodHead && !sameOriginAllowed(r) {
+			writeJSONErrorCode(w, http.StatusForbidden, "origin_forbidden", "cross-origin cookie request rejected")
 			return
 		}
 		tok, err := s.authenticateToken(secret)
 		if err != nil {
-			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+			writeJSONErrorCode(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
 			return
 		}
 		if scope != "" && !tok.HasScope(scope) {
-			writeJSONError(w, http.StatusForbidden, "forbidden")
+			writeJSONErrorCode(w, http.StatusForbidden, "forbidden", "forbidden")
 			return
 		}
 		id := r.PathValue("id")
 		if id == "" || !tok.AllowsBox(id) {
-			writeJSONError(w, http.StatusForbidden, "forbidden")
+			writeJSONErrorCode(w, http.StatusForbidden, "forbidden", "forbidden")
 			return
 		}
 		fn(w, r, tok)
@@ -83,6 +95,13 @@ func parseClampedInt(raw string, def, minVal, maxVal int) int {
 // httpAttachBox upgrades GET /v1/boxes/{id}/attach to an RFC 6455 WebSocket
 // bridged to a native v4 thread PTY (or a fresh bash PTY when ?shell=true).
 func (s *Server) httpAttachBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	if !sameOriginAllowed(r) {
+		writeJSONErrorCode(w, http.StatusForbidden, "origin_forbidden", "cross-origin websocket rejected")
+		return
+	}
+	if !s.checkNoWake(w, r, r.PathValue("id")) {
+		return
+	}
 	id := r.PathValue("id")
 	q := r.URL.Query()
 	rows := parseClampedInt(q.Get("rows"), 24, 1, 500)
@@ -258,11 +277,28 @@ func (s *Server) httpProxyPort(w http.ResponseWriter, r *http.Request, _ *api.AP
 	portStr := r.PathValue("port")
 	port, err := strconv.Atoi(portStr)
 	if err != nil || port < 1 || port > 65535 {
-		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid port %q", portStr))
+		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", fmt.Sprintf("invalid port %q", portStr))
 		return
 	}
+	s.proxyBoxPortRequest(w, r, fmt.Sprintf("/v1/boxes/%s/ports/%d", id, port))
+}
 
-	prefix := fmt.Sprintf("/v1/boxes/%s/ports/%d", id, port)
+func (s *Server) proxyBoxPortRequest(w http.ResponseWriter, r *http.Request, prefix string) {
+	id := r.PathValue("id")
+	portStr := r.PathValue("port")
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", fmt.Sprintf("invalid port %q", portStr))
+		return
+	}
+	_, _, inbound := s.store.boxNetwork(id)
+	if inbound == "locked" {
+		writeJSONErrorCode(w, http.StatusForbidden, "inbound_locked", "inbound port previews are locked for this box")
+		return
+	}
+	if !s.checkNoWake(w, r, id) {
+		return
+	}
 	rest := r.PathValue("rest")
 	targetPath := "/"
 	if rest != "" {
@@ -302,8 +338,9 @@ func (s *Server) httpProxyPort(w http.ResponseWriter, r *http.Request, _ *api.AP
 				}
 			}
 
-			// Never forward Hutch's bearer Authorization header to the guest app.
+			// Never forward Hutch's bearer Authorization or session cookies to the guest app.
 			pr.Out.Header.Del("Authorization")
+			pr.Out.Header.Del("Cookie")
 			if boxAuth := pr.In.Header.Get("X-Box-Authorization"); boxAuth != "" {
 				pr.Out.Header.Set("Authorization", boxAuth)
 				pr.Out.Header.Del("X-Box-Authorization")
@@ -325,4 +362,97 @@ func (s *Server) httpProxyPort(w http.ResponseWriter, r *http.Request, _ *api.AP
 		},
 	}
 	rp.ServeHTTP(w, r)
+}
+
+func sameOriginAllowed(r *http.Request) bool {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return strings.EqualFold(u.Host, r.Host)
+}
+
+func (s *Server) httpConfigGet(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	res, err := s.configGet(r.Context(), nil, nil)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) httpConfigPut(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	var p api.ConfigPutParams
+	if err := decodeJSONBody(r, &p, false); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	raw, err := json.Marshal(p)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	res, err := s.configPut(r.Context(), raw, nil)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if putRes, ok := res.(api.ConfigPutResult); ok {
+		if putRes.Conflict {
+			writeJSONError(w, http.StatusConflict, "configuration was modified concurrently; reload and try again")
+			return
+		}
+		writeJSON(w, http.StatusOK, putRes.Doc)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) httpAuthStatus(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	res, err := s.authStatus(r.Context(), nil, nil)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) httpBoxConsole(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	wk, err := s.workerFor(id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	var stdout, stderr bytes.Buffer
+	if _, err := rpc.Exec(r.Context(), wk.sess, api.BoxConsole, api.ConsoleParams{ID: id, Follow: false}, &stdout, &stderr); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"id": id, "console": stdout.String()})
+}
+
+func (s *Server) httpBoxStatus(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	b, err := s.store.box(id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	// Never wake a sleeping box when reading status from the dashboard.
+	if b.State != "running" {
+		writeJSON(w, http.StatusOK, map[string]any{"id": id, "state": b.State, "ports": []any{}, "threads": b.Threads})
+		return
+	}
+	raw, _ := json.Marshal(api.IDParams{ID: id})
+	res, err := s.boxStatus(r.Context(), raw, nil)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }

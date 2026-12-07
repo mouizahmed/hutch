@@ -37,6 +37,7 @@ func (s *Server) apiMux() rpc.Mux {
 		api.TokenList:        s.tokenList,
 		api.TokenRm:          s.tokenRm,
 		api.APIInfo:          s.apiInfo,
+		api.WebLogin:         s.webLogin,
 		api.UserGet:            s.userGet,
 		api.UserPutConfig:      s.userPutConfig,
 		api.UserLoginBox:       s.userLoginBox,

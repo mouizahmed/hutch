@@ -19,6 +19,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/mcpserver"
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/version"
+	"github.com/mouizahmed/hutch/internal/webui"
 	"github.com/mouizahmed/hutch/internal/wire"
 )
 
@@ -32,13 +33,24 @@ const (
 func (s *Server) HTTPHandler() http.Handler {
 	mux := http.NewServeMux()
 
-	// Unauthenticated health and OpenAPI spec endpoints.
+	// Unauthenticated health, OpenAPI spec, and browser session endpoints.
 	mux.HandleFunc("GET /v1/health", s.httpHealth)
 	mux.HandleFunc("GET /v1/openapi.json", s.httpOpenAPI)
+	mux.HandleFunc("POST /v1/session", s.httpSessionCreate)
+	mux.HandleFunc("GET /v1/session", s.withAuth("", s.httpSessionGet))
+	mux.HandleFunc("DELETE /v1/session", s.httpSessionDelete)
 
-	// Workers & projects.
+	// Workers, projects, snapshots, agents.
 	mux.HandleFunc("GET /v1/workers", s.withAuth("boxes:read", s.httpWorkers))
+	mux.HandleFunc("POST /v1/workers/enroll", s.withAuth("admin", s.httpWorkerEnroll))
+	mux.HandleFunc("POST /v1/workers/{id}/drain", s.withAuth("admin", s.httpWorkerDrain(true)))
+	mux.HandleFunc("POST /v1/workers/{id}/undrain", s.withAuth("admin", s.httpWorkerDrain(false)))
+	mux.HandleFunc("DELETE /v1/workers/{id}", s.withAuth("admin", s.httpWorkerRemove))
 	mux.HandleFunc("GET /v1/projects", s.withAuth("boxes:read", s.httpProjects))
+	mux.HandleFunc("GET /v1/agents", s.withAuth("boxes:read", s.httpListAgents))
+	mux.HandleFunc("GET /v1/snapshots", s.withAuth("boxes:read", s.httpListSnapshots))
+	mux.HandleFunc("POST /v1/snapshots/{sid}/fork", s.withAuth("boxes:write", s.httpForkSnapshot))
+	mux.HandleFunc("POST /v1/snapshots/{sid}/restore", s.withAuth("boxes:write", s.httpRestoreSnapshot))
 
 	// Boxes CRUD & lifecycle.
 	mux.HandleFunc("GET /v1/boxes", s.withAuth("boxes:read", s.httpListBoxes))
@@ -47,6 +59,10 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("DELETE /v1/boxes/{id}", s.withBoxAuth("boxes:write", s.httpDeleteBox))
 	mux.HandleFunc("POST /v1/boxes/{id}/wake", s.withBoxAuth("boxes:write", s.httpWakeBox))
 	mux.HandleFunc("POST /v1/boxes/{id}/sleep", s.withBoxAuth("boxes:write", s.httpSleepBox))
+	mux.HandleFunc("POST /v1/boxes/{id}/fork", s.withBoxAuth("boxes:write", s.httpForkBox))
+	mux.HandleFunc("POST /v1/boxes/{id}/snapshot", s.withBoxAuth("boxes:write", s.httpSnapshotBox))
+	mux.HandleFunc("GET /v1/boxes/{id}/network", s.withBoxAuth("boxes:read", s.httpBoxNetworkGet))
+	mux.HandleFunc("PATCH /v1/boxes/{id}/network", s.withBoxAuth("boxes:write", s.httpBoxNetworkPatch))
 
 	// Execution, headless agent runs, files, git diff, threads.
 	mux.HandleFunc("POST /v1/boxes/{id}/exec", s.withBoxAuth("exec", s.httpExecBox))
@@ -56,6 +72,11 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("GET /v1/boxes/{id}/diff", s.withBoxAuth("boxes:read", s.httpDiffBox))
 	mux.HandleFunc("GET /v1/boxes/{id}/threads", s.withBoxAuth("boxes:read", s.httpListThreads))
 	mux.HandleFunc("POST /v1/boxes/{id}/threads", s.withBoxAuth("boxes:write", s.httpCreateThread))
+	mux.HandleFunc("PATCH /v1/boxes/{id}/threads/{n}", s.withBoxAuth("boxes:write", s.httpRenameThread))
+	mux.HandleFunc("DELETE /v1/boxes/{id}/threads/{n}", s.withBoxAuth("boxes:write", s.httpDeleteThread))
+	mux.HandleFunc("GET /v1/boxes/{id}/console", s.withBoxAuth("boxes:read", s.httpBoxConsole))
+	mux.HandleFunc("GET /v1/boxes/{id}/status", s.withBoxAuth("boxes:read", s.httpBoxStatus))
+	mux.HandleFunc("GET /v1/boxes/{id}/ports/{port}/link", s.withBoxAuth("boxes:read", s.httpPortPreviewLink))
 
 	// WebSocket PTY attach and HTTP port preview proxy (supports ?token= for browsers).
 	mux.HandleFunc("GET /v1/boxes/{id}/attach", s.withBoxAuthQuery("exec", s.httpAttachBox))
@@ -65,7 +86,12 @@ func (s *Server) HTTPHandler() http.Handler {
 	// Live SSE event stream.
 	mux.HandleFunc("GET /v1/events", s.withAuth("events", s.httpEvents))
 
-	// Token management (admin only).
+	// Config, auth health, and token management (admin only).
+	mux.HandleFunc("GET /v1/config", s.withAuth("admin", s.httpConfigGet))
+	mux.HandleFunc("PUT /v1/config", s.withAuth("admin", s.httpConfigPut))
+	mux.HandleFunc("POST /v1/config/validate", s.withAuth("admin", s.httpConfigValidate))
+	mux.HandleFunc("GET /v1/auth/status", s.withAuth("admin", s.httpAuthStatus))
+	mux.HandleFunc("GET /v1/auth/usage", s.withAuth("admin", s.httpAuthUsage))
 	mux.HandleFunc("GET /v1/tokens", s.withAuth("admin", s.httpListTokens))
 	mux.HandleFunc("POST /v1/tokens", s.withAuth("admin", s.httpCreateToken))
 	mux.HandleFunc("DELETE /v1/tokens/{id}", s.withAuth("admin", s.httpDeleteToken))
@@ -75,15 +101,27 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("GET /mcp", s.httpMCP)
 	mux.HandleFunc("DELETE /mcp", s.httpMCP)
 
+	// Embedded Hutch Web Console SPA (enabled by default when api.listen is set).
+	uiHandler := webui.Handler()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if !s.webEnabled() {
+			http.NotFound(w, r)
+			return
+		}
+		uiHandler.ServeHTTP(w, r)
+	})
+
 	return mux
 }
 
 func (s *Server) apiInfo(_ context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
 	listen, active := s.httpAPIStatus()
 	return api.APIInfoResult{
-		Listen:  listen,
-		Active:  active,
-		Version: version.String(),
+		Listen:        listen,
+		PreviewListen: s.resolvePreviewListen(),
+		WebEnabled:    s.webEnabled(),
+		Active:        active,
+		Version:       version.String(),
 	}, nil
 }
 
@@ -170,13 +208,24 @@ func bearerSecret(r *http.Request) string {
 
 func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request) *api.APIToken {
 	secret := bearerSecret(r)
+	fromCookie := false
 	if secret == "" {
-		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+		if c, err := r.Cookie(sessionCookieName); err == nil && strings.TrimSpace(c.Value) != "" {
+			secret = strings.TrimSpace(c.Value)
+			fromCookie = true
+		}
+	}
+	if secret == "" {
+		writeJSONErrorCode(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		return nil
+	}
+	if fromCookie && r.Method != http.MethodGet && r.Method != http.MethodHead && !sameOriginAllowed(r) {
+		writeJSONErrorCode(w, http.StatusForbidden, "origin_forbidden", "cross-origin cookie request rejected")
 		return nil
 	}
 	tok, err := s.authenticateToken(secret)
 	if err != nil {
-		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+		writeJSONErrorCode(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
 		return nil
 	}
 	return tok
@@ -281,6 +330,9 @@ func (s *Server) httpListBoxes(w http.ResponseWriter, r *http.Request, tok *api.
 		writeErr(w, err)
 		return
 	}
+	for i := range boxes {
+		boxes[i] = s.enrichBox(boxes[i])
+	}
 	writeJSON(w, http.StatusOK, boxes)
 }
 
@@ -300,8 +352,11 @@ type createBoxHTTPRequest struct {
 
 func validateEgressRequest(egress string, domains []string) (string, []string, error) {
 	mode := strings.ToLower(strings.TrimSpace(egress))
-	if mode != "" && mode != keys.EgressOpen && mode != keys.EgressAllowlist {
-		return "", nil, fmt.Errorf("invalid egress mode %q (want \"open\" or \"allowlist\")", egress)
+	if mode != "" && mode != keys.EgressOpen && mode != keys.EgressAllowlist && mode != keys.EgressDeny {
+		return "", nil, fmt.Errorf("invalid egress mode %q (want \"open\", \"deny\", or \"allowlist\")", egress)
+	}
+	if mode == keys.EgressDeny && len(domains) > 0 {
+		return "", nil, fmt.Errorf("network.domains must be empty when network.egress = \"deny\"")
 	}
 	var norm []string
 	for _, d := range domains {
@@ -344,7 +399,11 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 		if err != nil {
 			return api.Box{}, 0, err
 		}
-		return res.(api.Box), http.StatusCreated, nil
+		box := res.(api.Box)
+		if egressMode != "" || len(domains) > 0 {
+			_ = s.store.setBoxNetwork(box.ID, egressMode, domains, "proxy")
+		}
+		return s.enrichBox(box), http.StatusCreated, nil
 	}
 
 	image := strings.TrimSpace(req.Image)
@@ -376,7 +435,11 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 	if err != nil {
 		return api.Box{}, 0, err
 	}
-	return res.(api.Box), http.StatusCreated, nil
+	box := res.(api.Box)
+	if egressMode != "" || len(domains) > 0 {
+		_ = s.store.setBoxNetwork(box.ID, egressMode, domains, "proxy")
+	}
+	return s.enrichBox(box), http.StatusCreated, nil
 }
 
 func (s *Server) httpCreateBox(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
@@ -403,7 +466,7 @@ func (s *Server) httpGetBox(w http.ResponseWriter, r *http.Request, _ *api.APITo
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, box)
+	writeJSON(w, http.StatusOK, s.enrichBox(box))
 }
 
 func (s *Server) httpDeleteBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -499,6 +562,9 @@ func (s *Server) execInBox(ctx context.Context, id string, req execHTTPRequest) 
 }
 
 func (s *Server) httpExecBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	if !s.checkNoWake(w, r, r.PathValue("id")) {
+		return
+	}
 	var req execHTTPRequest
 	if err := decodeJSONBody(r, &req, false); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
@@ -602,6 +668,9 @@ func (s *Server) collectHeadlessRun(ctx context.Context, p api.RunParams) (runHT
 }
 
 func (s *Server) httpRunBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	if !s.checkNoWake(w, r, r.PathValue("id")) {
+		return
+	}
 	var req runHTTPRequest
 	if err := decodeJSONBody(r, &req, false); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
@@ -743,6 +812,9 @@ func (s *Server) readBoxFile(ctx context.Context, id, rawPath string) (mcpserver
 }
 
 func (s *Server) httpReadFile(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	if !s.checkNoWake(w, r, r.PathValue("id")) {
+		return
+	}
 	fc, status, err := s.readBoxFile(r.Context(), r.PathValue("id"), r.URL.Query().Get("path"))
 	if err != nil {
 		if status != 0 {
@@ -829,6 +901,9 @@ func (s *Server) writeBoxFile(ctx context.Context, id, rawPath, content string) 
 }
 
 func (s *Server) httpWriteFile(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	if !s.checkNoWake(w, r, r.PathValue("id")) {
+		return
+	}
 	var req writeFileHTTPRequest
 	if err := decodeJSONBody(r, &req, false); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
@@ -888,6 +963,9 @@ func (s *Server) gitDiffBox(ctx context.Context, id string) (mcpserver.GitDiffRe
 }
 
 func (s *Server) httpDiffBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	if !s.checkNoWake(w, r, r.PathValue("id")) {
+		return
+	}
 	res, err := s.gitDiffBox(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeErr(w, err)
@@ -1013,11 +1091,23 @@ func (s *Server) httpEvents(w http.ResponseWriter, r *http.Request, tok *api.API
 	}
 }
 
-func (s *Server) httpListTokens(w http.ResponseWriter, _ *http.Request, _ *api.APIToken) {
+func (s *Server) httpListTokens(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	toks, err := s.store.listAPITokens()
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	if boxFilter := strings.TrimSpace(r.URL.Query().Get("box")); boxFilter != "" {
+		filtered := make([]api.APIToken, 0)
+		for _, t := range toks {
+			for _, b := range t.Boxes {
+				if b == boxFilter {
+					filtered = append(filtered, t)
+					break
+				}
+			}
+		}
+		toks = filtered
 	}
 	if toks == nil {
 		toks = []api.APIToken{}
@@ -1370,6 +1460,34 @@ func (s *Server) httpOpenAPI(w http.ResponseWriter, _ *http.Request) {
 				"get": map[string]any{
 					"summary":   "Reverse-proxy HTTP and WebSocket traffic to a port inside a box (auto-wakes asleep boxes)",
 					"responses": map[string]any{"200": map[string]any{"description": "Proxied response"}},
+				},
+			},
+			"/v1/boxes/{id}/console": map[string]any{
+				"get": map[string]any{
+					"summary":   "Read a box's serial console log",
+					"responses": map[string]any{"200": map[string]any{"description": "Serial console output"}},
+				},
+			},
+			"/v1/boxes/{id}/status": map[string]any{
+				"get": map[string]any{
+					"summary":   "Read live guest status (listening ports, sessions, threads) without waking asleep boxes",
+					"responses": map[string]any{"200": map[string]any{"description": "Guest status"}},
+				},
+			},
+			"/v1/config": map[string]any{
+				"get": map[string]any{
+					"summary":   "Read machine and user configuration documents",
+					"responses": map[string]any{"200": map[string]any{"description": "Config documents"}},
+				},
+				"put": map[string]any{
+					"summary":   "Validate and save a configuration document",
+					"responses": map[string]any{"200": map[string]any{"description": "Saved config document"}},
+				},
+			},
+			"/v1/auth/status": map[string]any{
+				"get": map[string]any{
+					"summary":   "Inspect Auth v2 provider health and expiration (no secrets returned)",
+					"responses": map[string]any{"200": map[string]any{"description": "Auth provider status"}},
 				},
 			},
 			"/v1/events": map[string]any{

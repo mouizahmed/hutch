@@ -320,6 +320,7 @@ func run(ctx context.Context, root, fcVersion, socket string, args []string) err
 	}
 	name := fs.String("name", host, "this machine's name")
 	httpListen := fs.String("http-listen", "", "HTTP/JSON API and MCP listen address (overrides api.listen)")
+	previewListen := fs.String("preview-listen", "", "isolated HTTP preview proxy listen address (overrides api.preview_listen)")
 	fs.Parse(args[1:])
 	id, err := workerID(root)
 	if err != nil {
@@ -373,7 +374,7 @@ func run(ctx context.Context, root, fcVersion, socket string, args []string) err
 		}
 		return a.ServeCLI(ctx, socket, "")
 	}
-	s, err := server.New(server.Config{Dir: filepath.Join(root, "state"), Socket: socket, HTTPListen: *httpListen, Restart: restart,
+	s, err := server.New(server.Config{Dir: filepath.Join(root, "state"), Socket: socket, HTTPListen: *httpListen, PreviewListen: *previewListen, Restart: restart,
 		Fence: func(why string) { writeFenced(root, why); restart() }})
 	if err != nil {
 		return err

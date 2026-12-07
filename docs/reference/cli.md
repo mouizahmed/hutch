@@ -922,3 +922,10 @@ hutch user sync [flags]
 | --- | --- |
 | `--yes` | apply without asking |
 
+### hutch web
+
+Print a one-time signed-in URL for the Hutch Web Console.
+
+```text
+hutch web
+```

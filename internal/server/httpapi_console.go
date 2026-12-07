@@ -1,0 +1,1085 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/mouizahmed/hutch/internal/agents"
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/config"
+	"github.com/mouizahmed/hutch/internal/keys"
+	"github.com/mouizahmed/hutch/internal/rpc"
+)
+
+const (
+	sessionCookieName = "hutch_session"
+	previewCookieName = "hutch_preview"
+	sessionTokenTTL   = 12 * time.Hour
+	webCodeTTL        = 2 * time.Minute
+	previewCodeTTL    = 2 * time.Minute
+	previewGrantTTL   = 12 * time.Hour
+)
+
+type webCodeEntry struct {
+	expires time.Time
+}
+
+type previewCodeEntry struct {
+	box     string
+	port    int
+	expires time.Time
+}
+
+type previewGrant struct {
+	expires time.Time
+}
+
+func writeJSONErrorCode(w http.ResponseWriter, status int, code, msg string) {
+	body := map[string]string{"error": msg}
+	if code != "" {
+		body["code"] = code
+	}
+	writeJSON(w, status, body)
+}
+
+// isCookieAuth reports whether r authenticated via the browser session cookie
+// (rather than an explicit Authorization: Bearer header).
+func isCookieAuth(r *http.Request) bool {
+	if bearerSecret(r) != "" {
+		return false
+	}
+	c, err := r.Cookie(sessionCookieName)
+	return err == nil && strings.TrimSpace(c.Value) != ""
+}
+
+// checkNoWake prevents accidental box wakes from browser views. When a box is
+// not running, callers using a browser session cookie (or passing ?wake=0 /
+// X-Hutch-Wake: 0) receive 409 box_asleep unless they explicitly opt in with
+// ?wake=1 or X-Hutch-Wake: 1. CLI/SDK/MCP Bearer callers retain auto-wake by
+// default unless they opt out with wake=0.
+func (s *Server) checkNoWake(w http.ResponseWriter, r *http.Request, id string) bool {
+	b, err := s.store.box(id)
+	if err != nil {
+		return true // let downstream handler emit 404
+	}
+	if b.State == "running" {
+		return true
+	}
+	qWake := strings.TrimSpace(r.URL.Query().Get("wake"))
+	hWake := strings.TrimSpace(r.Header.Get("X-Hutch-Wake"))
+	explicitAllow := qWake == "1" || strings.EqualFold(qWake, "true") || hWake == "1" || strings.EqualFold(hWake, "true")
+	explicitBlock := qWake == "0" || strings.EqualFold(qWake, "false") || hWake == "0" || strings.EqualFold(hWake, "false")
+	if explicitAllow {
+		return true
+	}
+	if explicitBlock || isCookieAuth(r) {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error": fmt.Sprintf("box %q is %s; pass wake=1 to wake it", id, b.State),
+			"code":  "box_asleep",
+			"state": b.State,
+		})
+		return false
+	}
+	return true
+}
+
+// enrichBox attaches lead-side cached network policy without waking the box.
+func (s *Server) enrichBox(b api.Box) api.Box {
+	egress, domains, inbound := s.store.boxNetwork(b.ID)
+	if egress != "" {
+		b.Egress = egress
+	} else if b.Egress == "" {
+		b.Egress = keys.EgressOpen
+	}
+	if len(domains) > 0 {
+		b.Domains = domains
+	}
+	if inbound != "" {
+		b.Inbound = inbound
+	} else if b.Inbound == "" {
+		b.Inbound = "proxy"
+	}
+	return b
+}
+
+// ── Browser session & one-time `hutch web` login code ───────────────────────
+
+func (s *Server) webLogin(_ context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
+	listen, active := s.httpAPIStatus()
+	if !active || listen == "" {
+		return nil, fmt.Errorf("HTTP API is disabled; enable it with: hutch config set --machine api.listen 127.0.0.1:7420 (then restart hutchd)")
+	}
+	code := "wl_" + randomHex(16)
+	exp := time.Now().UTC().Add(webCodeTTL)
+	s.mu.Lock()
+	if s.webCodes == nil {
+		s.webCodes = map[string]webCodeEntry{}
+	}
+	now := time.Now().UTC()
+	for k, v := range s.webCodes {
+		if now.After(v.expires) {
+			delete(s.webCodes, k)
+		}
+	}
+	s.webCodes[code] = webCodeEntry{expires: exp}
+	previewListen := s.resolvePreviewListenLocked()
+	s.mu.Unlock()
+	return api.WebLoginResult{
+		Code:          code,
+		Listen:        listen,
+		PreviewListen: previewListen,
+		ExpiresAt:     exp,
+	}, nil
+}
+
+func (s *Server) consumeWebCode(code string) bool {
+	code = strings.TrimSpace(code)
+	if code == "" {
+		return false
+	}
+	now := time.Now().UTC()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry, ok := s.webCodes[code]
+	if !ok {
+		return false
+	}
+	delete(s.webCodes, code)
+	return !now.After(entry.expires)
+}
+
+func setSessionCookie(w http.ResponseWriter, r *http.Request, secret string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    secret,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+		Secure:   r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
+		MaxAge:   maxAge,
+	})
+}
+
+func (s *Server) httpSessionCreate(w http.ResponseWriter, r *http.Request) {
+	if !sameOriginAllowed(r) {
+		writeJSONErrorCode(w, http.StatusForbidden, "origin_forbidden", "cross-origin session creation is not allowed")
+		return
+	}
+	var req struct {
+		Code  string `json:"code"`
+		Token string `json:"token"`
+	}
+	if err := decodeJSONBody(r, &req, false); err != nil {
+		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
+		return
+	}
+	if code := strings.TrimSpace(req.Code); code != "" {
+		if !s.consumeWebCode(code) {
+			writeJSONErrorCode(w, http.StatusUnauthorized, "invalid_code", "login code is invalid or expired")
+			return
+		}
+		res, err := s.createSessionToken("web console session", sessionTokenTTL)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		setSessionCookie(w, r, res.Secret, int(sessionTokenTTL.Seconds()))
+		writeJSON(w, http.StatusOK, map[string]any{
+			"authenticated":  true,
+			"token":          res.Token,
+			"preview_listen": s.resolvePreviewListen(),
+		})
+		return
+	}
+	if tokSecret := strings.TrimSpace(req.Token); tokSecret != "" {
+		tok, err := s.authenticateToken(tokSecret)
+		if err != nil {
+			writeJSONErrorCode(w, http.StatusUnauthorized, "unauthorized", "invalid or expired token")
+			return
+		}
+		setSessionCookie(w, r, tokSecret, int(sessionTokenTTL.Seconds()))
+		writeJSON(w, http.StatusOK, map[string]any{
+			"authenticated":  true,
+			"token":          tok,
+			"preview_listen": s.resolvePreviewListen(),
+		})
+		return
+	}
+	writeJSONErrorCode(w, http.StatusBadRequest, "invalid", "code or token is required")
+}
+
+func (s *Server) httpSessionGet(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"authenticated":  true,
+		"token":          tok,
+		"preview_listen": s.resolvePreviewListen(),
+	})
+}
+
+func (s *Server) httpSessionDelete(w http.ResponseWriter, r *http.Request) {
+	if !sameOriginAllowed(r) {
+		writeJSONErrorCode(w, http.StatusForbidden, "origin_forbidden", "cross-origin sign-out is not allowed")
+		return
+	}
+	if c, err := r.Cookie(sessionCookieName); err == nil && strings.TrimSpace(c.Value) != "" {
+		if tok, err := s.authenticateToken(c.Value); err == nil && tok.Session {
+			_ = s.store.deleteAPIToken(tok.ID)
+		}
+	}
+	setSessionCookie(w, r, "", -1)
+	writeJSON(w, http.StatusOK, map[string]bool{"authenticated": false})
+}
+
+// ── Separate Preview Origin (`api.preview_listen`) ──────────────────────────
+
+func (s *Server) resolvePreviewListenLocked() string {
+	if s.previewListen != "" {
+		return s.previewListen
+	}
+	if addr := strings.TrimSpace(s.cfg.PreviewListen); addr != "" {
+		return addr
+	}
+	return ""
+}
+
+func (s *Server) resolvePreviewListen() string {
+	s.mu.Lock()
+	addr := s.previewListen
+	s.mu.Unlock()
+	if addr != "" {
+		return addr
+	}
+	if addr = strings.TrimSpace(s.cfg.PreviewListen); addr != "" {
+		return addr
+	}
+	if cfg, err := s.settings(); err == nil {
+		return strings.TrimSpace(cfg.String("api.preview_listen"))
+	}
+	return ""
+}
+
+func (s *Server) webEnabled() bool {
+	if cfg, err := s.settings(); err == nil {
+		return cfg.Bool("api.web")
+	}
+	return true
+}
+
+func (s *Server) listenPreview(ctx context.Context, addr string) error {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("preview proxy listen %s: %w", addr, err)
+	}
+	actual := ln.Addr().String()
+	s.mu.Lock()
+	s.previewListen = actual
+	s.mu.Unlock()
+	log.Printf("box preview proxy listening on %s (isolated origin)", actual)
+
+	srv := &http.Server{
+		Handler:           s.PreviewHandler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	go func() {
+		<-ctx.Done()
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutCtx)
+	}()
+	if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
+		return fmt.Errorf("preview proxy serve: %w", err)
+	}
+	return nil
+}
+
+func (s *Server) httpPortPreviewLink(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	portStr := r.PathValue("port")
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", "invalid port")
+		return
+	}
+	_, _, inbound := s.store.boxNetwork(id)
+	if inbound == "locked" {
+		writeJSONErrorCode(w, http.StatusForbidden, "inbound_locked", "inbound port previews are locked for this box")
+		return
+	}
+	if !s.checkNoWake(w, r, id) {
+		return
+	}
+	previewListen := s.resolvePreviewListen()
+	if previewListen == "" {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"url":             fmt.Sprintf("/v1/boxes/%s/ports/%d/", url.PathEscape(id), port),
+			"separate_origin": false,
+		})
+		return
+	}
+	code := "pv_" + randomHex(16)
+	now := time.Now().UTC()
+	s.mu.Lock()
+	if s.previewCodes == nil {
+		s.previewCodes = map[string]previewCodeEntry{}
+	}
+	for k, v := range s.previewCodes {
+		if now.After(v.expires) {
+			delete(s.previewCodes, k)
+		}
+	}
+	s.previewCodes[code] = previewCodeEntry{box: id, port: port, expires: now.Add(previewCodeTTL)}
+	s.mu.Unlock()
+
+	// Derive the browser-reachable host for the preview listener: keep the
+	// request's hostname (e.g. Tailscale MagicDNS name or localhost) and swap in
+	// the preview listener's port.
+	_, previewPort, _ := net.SplitHostPort(previewListen)
+	reqHost := r.Host
+	if h, _, err := net.SplitHostPort(r.Host); err == nil {
+		reqHost = h
+	}
+	scheme := "http"
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	previewOrigin := fmt.Sprintf("%s://%s", scheme, net.JoinHostPort(reqHost, previewPort))
+	nextPath := fmt.Sprintf("/%s/%d/", url.PathEscape(id), port)
+	link := fmt.Sprintf("%s/_hutch_preview?code=%s&next=%s", previewOrigin, url.QueryEscape(code), url.QueryEscape(nextPath))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"url":             link,
+		"preview_origin":  previewOrigin,
+		"separate_origin": true,
+	})
+}
+
+// PreviewHandler serves box port previews on a dedicated listener/origin
+// (`api.preview_listen`) so previewed web apps can never access the console's
+// `hutch_session` cookie or call `/v1/*` APIs.
+func (s *Server) PreviewHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /_hutch_preview", s.httpPreviewExchange)
+	mux.HandleFunc("/{id}/{port}", s.httpIsolatedPreviewPort)
+	mux.HandleFunc("/{id}/{port}/{rest...}", s.httpIsolatedPreviewPort)
+	return mux
+}
+
+func (s *Server) httpPreviewExchange(w http.ResponseWriter, r *http.Request) {
+	code := strings.TrimSpace(r.URL.Query().Get("code"))
+	nextPath := strings.TrimSpace(r.URL.Query().Get("next"))
+	if !strings.HasPrefix(nextPath, "/") || strings.HasPrefix(nextPath, "//") {
+		nextPath = "/"
+	}
+	now := time.Now().UTC()
+	s.mu.Lock()
+	entry, ok := s.previewCodes[code]
+	if ok {
+		delete(s.previewCodes, code)
+	}
+	var grantID string
+	if ok && !now.After(entry.expires) {
+		if s.previewGrants == nil {
+			s.previewGrants = map[string]previewGrant{}
+		}
+		for k, g := range s.previewGrants {
+			if now.After(g.expires) {
+				delete(s.previewGrants, k)
+			}
+		}
+		grantID = "pg_" + randomHex(16)
+		s.previewGrants[grantID] = previewGrant{expires: now.Add(previewGrantTTL)}
+	}
+	s.mu.Unlock()
+	if grantID == "" {
+		http.Error(w, "preview link is invalid or expired; open it again from the Hutch Console", http.StatusUnauthorized)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     previewCookieName,
+		Value:    grantID,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
+		MaxAge:   int(previewGrantTTL.Seconds()),
+	})
+	http.Redirect(w, r, nextPath, http.StatusFound)
+}
+
+func (s *Server) httpIsolatedPreviewPort(w http.ResponseWriter, r *http.Request) {
+	c, err := r.Cookie(previewCookieName)
+	if err != nil || strings.TrimSpace(c.Value) == "" {
+		http.Error(w, "unauthorized preview session; open preview from Hutch Console", http.StatusUnauthorized)
+		return
+	}
+	now := time.Now().UTC()
+	s.mu.Lock()
+	g, ok := s.previewGrants[strings.TrimSpace(c.Value)]
+	s.mu.Unlock()
+	if !ok || now.After(g.expires) {
+		http.Error(w, "preview session expired; open preview again from Hutch Console", http.StatusUnauthorized)
+		return
+	}
+	s.proxyBoxPortRequest(w, r, fmt.Sprintf("/%s/%s", r.PathValue("id"), r.PathValue("port")))
+}
+
+// ── Live 3-way Network Policy (`GET/PATCH /v1/boxes/{id}/network`) ──────────
+
+func (s *Server) grantedLoginHosts(boxID string) []string {
+	var out []string
+	seen := map[string]bool{}
+	res, err := s.authStatus(context.Background(), nil, nil)
+	if err != nil {
+		return out
+	}
+	st, ok := res.(api.AuthStatusResult)
+	if !ok {
+		return out
+	}
+	for _, e := range st.Entries {
+		if e.Health == "missing" || e.Health == "revoked" {
+			continue
+		}
+		for _, h := range e.Hosts {
+			h = strings.TrimSpace(h)
+			if h != "" && !seen[h] {
+				seen[h] = true
+				out = append(out, h)
+			}
+		}
+	}
+	sort.Strings(out)
+	_ = boxID
+	return out
+}
+
+func (s *Server) httpBoxNetworkGet(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	b, err := s.store.box(id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	egress, domains, inbound := s.store.boxNetwork(id)
+	source := map[string]string{"egress": "default", "domains": "default", "inbound": "default"}
+	if egress != "" {
+		source["egress"] = "box"
+	} else {
+		egress = keys.EgressOpen
+	}
+	if len(domains) > 0 {
+		source["domains"] = "box"
+	}
+	if inbound == "" {
+		inbound = "proxy"
+	} else {
+		source["inbound"] = "box"
+	}
+	applied := "on_wake"
+	if b.State == "running" {
+		applied = "live"
+	}
+	if domains == nil {
+		domains = []string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id":           id,
+		"egress":       egress,
+		"domains":      domains,
+		"inbound":      inbound,
+		"source":       source,
+		"logins_hosts": s.grantedLoginHosts(id),
+		"applied":      applied,
+	})
+}
+
+func (s *Server) httpBoxNetworkPatch(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	b, err := s.store.box(id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	curEgress, curDomains, curInbound := s.store.boxNetwork(id)
+	if curEgress == "" {
+		curEgress = keys.EgressOpen
+	}
+	if curInbound == "" {
+		curInbound = "proxy"
+	}
+
+	var req struct {
+		Egress  *string   `json:"egress"`
+		Domains *[]string `json:"domains"`
+		Inbound *string   `json:"inbound"`
+	}
+	if err := decodeJSONBody(r, &req, false); err != nil {
+		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
+		return
+	}
+
+	nextEgress := curEgress
+	if req.Egress != nil {
+		nextEgress = strings.ToLower(strings.TrimSpace(*req.Egress))
+	}
+	nextDomains := curDomains
+	if req.Domains != nil {
+		nextDomains = *req.Domains
+	}
+	if nextEgress == keys.EgressDeny && req.Domains != nil && len(*req.Domains) > 0 {
+		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", "network.domains must be empty when egress is \"deny\"")
+		return
+	}
+	if nextEgress == keys.EgressDeny {
+		nextDomains = nil
+	}
+	mode, normDomains, err := validateEgressRequest(nextEgress, nextDomains)
+	if err != nil {
+		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
+		return
+	}
+	if mode == "" {
+		mode = keys.EgressOpen
+	}
+
+	nextInbound := curInbound
+	if req.Inbound != nil {
+		v := strings.ToLower(strings.TrimSpace(*req.Inbound))
+		if v != "proxy" && v != "locked" {
+			writeJSONErrorCode(w, http.StatusBadRequest, "invalid", fmt.Sprintf("invalid inbound mode %q (want \"proxy\" or \"locked\")", *req.Inbound))
+			return
+		}
+		nextInbound = v
+	}
+
+	applied := "on_wake"
+	if b.State == "running" {
+		if wk, err := s.workerFor(id); err == nil {
+			var updated api.Box
+			if err := rpc.Call(r.Context(), wk.sess, api.BoxNetwork, api.NetworkParams{
+				ID:      id,
+				Egress:  mode,
+				Domains: normDomains,
+			}, &updated); err != nil {
+				writeErr(w, err)
+				return
+			}
+			applied = "live"
+		}
+	}
+	if err := s.store.setBoxNetwork(id, mode, normDomains, nextInbound); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if normDomains == nil {
+		normDomains = []string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id":           id,
+		"egress":       mode,
+		"domains":      normDomains,
+		"inbound":      nextInbound,
+		"source":       map[string]string{"egress": "box", "domains": "box", "inbound": "box"},
+		"logins_hosts": s.grantedLoginHosts(id),
+		"applied":      applied,
+	})
+}
+
+// ── Fork (`POST /v1/boxes/{id}/fork`) ───────────────────────────────────────
+
+func (s *Server) httpForkBox(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	srcID := r.PathValue("id")
+	src, err := s.store.box(srcID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	var req struct {
+		Name    string   `json:"name"`
+		Branch  string   `json:"branch"`
+		Worker  string   `json:"worker"`
+		From    string   `json:"from"` // "now" | "snapshot"
+		VCPUs   int      `json:"vcpus"`
+		MemMiB  int      `json:"mem_mib"`
+		Egress  string   `json:"egress"`
+		Domains []string `json:"domains"`
+	}
+	if err := decodeJSONBody(r, &req, true); err != nil {
+		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
+		return
+	}
+	newID := strings.TrimSpace(req.Name)
+	if newID == "" {
+		newID = srcID + "-fork-" + randomHex(2)
+	}
+	if !tok.AllowsBox(newID) {
+		writeJSONErrorCode(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+
+	// Inherit source network policy unless overridden.
+	egressMode, domains, inbound := s.store.boxNetwork(srcID)
+	if strings.TrimSpace(req.Egress) != "" || len(req.Domains) > 0 {
+		var verr error
+		egressMode, domains, verr = validateEgressRequest(req.Egress, req.Domains)
+		if verr != nil {
+			writeJSONErrorCode(w, http.StatusBadRequest, "invalid", verr.Error())
+			return
+		}
+	}
+
+	// Checkpoint a running box first when from == "now" (or default for running boxes)
+	// so the CoW clone captures current disk & memory state.
+	if src.State == "running" && (req.From == "" || strings.EqualFold(req.From, "now")) {
+		wk, err := s.workerFor(srcID)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		var snapBox api.Box
+		if err := rpc.Call(r.Context(), wk.sess, api.BoxSnapshot, api.IDParams{ID: srcID}, &snapBox); err != nil {
+			writeErr(w, err)
+			return
+		}
+		if snapBox.Generation > 0 {
+			snapBox.Worker = wk.id
+			_ = s.store.putBox(snapBox)
+		}
+	}
+
+	raw, err := json.Marshal(api.ForkParams{
+		ID:          newID,
+		Source:      srcID,
+		Base:        strings.TrimSpace(req.Branch),
+		Worker:      strings.TrimSpace(req.Worker),
+		Credentials: []string{"*"},
+		Egress:      egressMode,
+		Domains:     domains,
+	})
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	res, err := s.boxFork(r.Context(), raw, nil)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	forked := res.(api.Box)
+	if egressMode != "" || len(domains) > 0 || inbound != "" {
+		_ = s.store.setBoxNetwork(forked.ID, egressMode, domains, inbound)
+	}
+
+	// Optional vCPU/RAM override via boxResize.
+	if (req.VCPUs > 0 && req.VCPUs != forked.VCPUs) || (req.MemMiB > 0 && req.MemMiB != forked.MemMiB) {
+		rraw, _ := json.Marshal(api.ResizeParams{ID: forked.ID, VCPUs: req.VCPUs, MemMiB: req.MemMiB})
+		if rres, rerr := s.boxResize(r.Context(), rraw, nil); rerr == nil {
+			if rb, ok := rres.(api.Box); ok {
+				forked = rb
+			}
+		}
+	}
+	writeJSON(w, http.StatusCreated, s.enrichBox(forked))
+}
+
+// ── Snapshots (`POST /v1/boxes/{id}/snapshot`, `GET /v1/snapshots`, fork/restore) ──
+
+func boxSnapshotView(b api.Box) api.Snapshot {
+	kind := "sleep"
+	id := fmt.Sprintf("%s@%d", b.ID, b.Generation)
+	if b.Kind == api.BoxVersion {
+		kind = "template"
+		id = b.ID
+	} else if b.State == "running" {
+		kind = "checkpoint"
+	}
+	bucketState := "none"
+	if b.Uploaded > 0 && b.Uploaded >= b.Generation {
+		bucketState = "uploaded"
+	} else if b.Uploaded > 0 {
+		bucketState = "pending"
+	}
+	workerName := b.Machine
+	if workerName == "" {
+		workerName = b.Worker
+	}
+	return api.Snapshot{
+		ID:         id,
+		Kind:       kind,
+		Box:        b.ID,
+		Project:    b.Project,
+		Generation: b.Generation,
+		Branch:     b.Branch,
+		Created:    b.Created,
+		Class:      b.Class,
+		Worker:     workerName,
+		Local:      b.Worker != "",
+		Bucket:     bucketState,
+		VCPUs:      b.VCPUs,
+		MemMiB:     b.MemMiB,
+	}
+}
+
+func (s *Server) httpSnapshotBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	b, err := s.store.box(id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if b.State != "running" {
+		writeJSONErrorCode(w, http.StatusConflict, "box_asleep", "an asleep box is already its latest snapshot")
+		return
+	}
+	wk, err := s.workerFor(id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	var updated api.Box
+	if err := rpc.Call(r.Context(), wk.sess, api.BoxSnapshot, api.IDParams{ID: id}, &updated); err != nil {
+		writeErr(w, err)
+		return
+	}
+	updated.Worker = wk.id
+	_ = s.store.putBox(updated)
+	writeJSON(w, http.StatusCreated, boxSnapshotView(updated))
+}
+
+func (s *Server) httpListSnapshots(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	res, err := s.boxList(r.Context(), nil, nil)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	boxFilter := strings.TrimSpace(r.URL.Query().Get("box"))
+	kindFilter := strings.TrimSpace(r.URL.Query().Get("kind"))
+	projectFilter := strings.TrimSpace(r.URL.Query().Get("project"))
+
+	boxes := res.([]api.Box)
+	out := make([]api.Snapshot, 0)
+	for _, b := range boxes {
+		if !tok.AllowsBox(b.ID) {
+			continue
+		}
+		if b.Kind == api.BoxTemplate {
+			continue
+		}
+		if b.Generation <= 0 && b.Kind != api.BoxVersion {
+			continue
+		}
+		snap := boxSnapshotView(b)
+		if boxFilter != "" && snap.Box != boxFilter {
+			continue
+		}
+		if kindFilter != "" && snap.Kind != kindFilter {
+			continue
+		}
+		if projectFilter != "" && snap.Project != projectFilter {
+			continue
+		}
+		out = append(out, snap)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func snapshotSourceBox(sid string) string {
+	if box, _, ok := strings.Cut(sid, "@"); ok {
+		return box
+	}
+	return sid
+}
+
+func (s *Server) httpForkSnapshot(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	sid := r.PathValue("sid")
+	boxID := snapshotSourceBox(sid)
+	if !tok.AllowsBox(boxID) {
+		writeJSONErrorCode(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	r.SetPathValue("id", boxID)
+	s.httpForkBox(w, r, tok)
+}
+
+func (s *Server) httpRestoreSnapshot(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	sid := r.PathValue("sid")
+	boxID := snapshotSourceBox(sid)
+	if !tok.AllowsBox(boxID) {
+		writeJSONErrorCode(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	var req struct {
+		Mode string `json:"mode"` // "new_box" | "in_place"
+		Name string `json:"name"`
+	}
+	if err := decodeJSONBody(r, &req, true); err != nil {
+		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
+		return
+	}
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
+	if mode == "" || mode == "new_box" {
+		raw, _ := json.Marshal(api.ForkParams{
+			ID:          strings.TrimSpace(req.Name),
+			Source:      boxID,
+			Credentials: []string{"*"},
+		})
+		if strings.TrimSpace(req.Name) == "" {
+			raw, _ = json.Marshal(api.ForkParams{
+				ID:          boxID + "-restored-" + randomHex(2),
+				Source:      boxID,
+				Credentials: []string{"*"},
+			})
+		}
+		res, err := s.boxFork(r.Context(), raw, nil)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, s.enrichBox(res.(api.Box)))
+		return
+	}
+	if mode == "in_place" {
+		b, err := s.store.box(boxID)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		if b.State == "running" {
+			writeJSONErrorCode(w, http.StatusConflict, "box_running", "sleep the box before restoring in place")
+			return
+		}
+		raw, _ := json.Marshal(api.IDParams{ID: boxID})
+		res, err := s.boxWake(r.Context(), raw, nil)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, s.enrichBox(res.(api.Box)))
+		return
+	}
+	writeJSONErrorCode(w, http.StatusBadRequest, "invalid", fmt.Sprintf("invalid restore mode %q (want \"in_place\" or \"new_box\")", req.Mode))
+}
+
+// ── Thread rename/delete, Worker drain/undrain, Agents, Usage, Config validate ──
+
+func (s *Server) httpRenameThread(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	n, err := strconv.Atoi(r.PathValue("n"))
+	if err != nil || n < 1 {
+		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", "invalid thread number")
+		return
+	}
+	var req struct {
+		Title string `json:"title"`
+	}
+	if err := decodeJSONBody(r, &req, false); err != nil {
+		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
+		return
+	}
+	if !s.checkNoWake(w, r, id) {
+		return
+	}
+	raw, _ := json.Marshal(api.ThreadTarget{Box: id, N: n, Title: strings.TrimSpace(req.Title)})
+	if _, err := s.threadRename(r.Context(), raw, nil); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"box": id, "n": n, "title": strings.TrimSpace(req.Title)})
+}
+
+func (s *Server) httpDeleteThread(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	n, err := strconv.Atoi(r.PathValue("n"))
+	if err != nil || n < 1 {
+		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", "invalid thread number")
+		return
+	}
+	if !s.checkNoWake(w, r, id) {
+		return
+	}
+	raw, _ := json.Marshal(api.ThreadTarget{Box: id, N: n})
+	if _, err := s.threadRm(r.Context(), raw, nil); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func (s *Server) httpWorkerDrain(draining bool) authedHandler {
+	return func(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+		id := r.PathValue("id")
+		if err := s.store.setDraining(id, draining); err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"id": id, "draining": draining})
+	}
+}
+
+func (s *Server) httpWorkerEnroll(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	var req struct {
+		Name    string `json:"name"`
+		Address string `json:"address"`
+		SSH     string `json:"ssh"`
+	}
+	if err := decodeJSONBody(r, &req, true); err != nil {
+		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
+		return
+	}
+	addr := strings.TrimSpace(req.Address)
+	if addr == "" {
+		// Fall back to the HTTP host the browser reached (e.g. Tailscale IP / MagicDNS).
+		host := r.Host
+		if h, _, err := net.SplitHostPort(r.Host); err == nil {
+			host = h
+		}
+		addr = host
+	}
+	raw, _ := json.Marshal(api.MachineTokenParams{
+		Address: addr,
+		SSH:     strings.TrimSpace(req.SSH),
+	})
+	res, err := s.machineToken(r.Context(), raw, nil)
+	if err != nil {
+		writeJSONErrorCode(w, http.StatusBadRequest, "enroll_failed", err.Error())
+		return
+	}
+	tok := res.(api.MachineTokenResult)
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = "worker-02"
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"lead":      tok.Lead,
+		"token":     tok.Token,
+		"name":      name,
+		"join_cmd":  fmt.Sprintf("sudo hutchd join --lead %s --token %s --name %s && sudo systemctl restart hutchd", tok.Lead, tok.Token, name),
+		"cli_cmd":   fmt.Sprintf("hutch machine add %s --name %s", firstNonEmpty(strings.TrimSpace(req.SSH), "<ssh-host>"), name),
+	})
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func (s *Server) httpWorkerRemove(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	lost := strings.EqualFold(r.URL.Query().Get("lost"), "true") || r.URL.Query().Get("lost") == "1"
+	raw, _ := json.Marshal(api.MachineRmParams{ID: id, Lost: lost})
+	if _, err := s.workerRm(r.Context(), raw, nil); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func (s *Server) httpAuthUsage(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	res, err := s.authUsage(r.Context(), nil, nil)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	set := agents.Builtin()
+	threadCounts := map[string]int{}
+	if res, err := s.boxList(r.Context(), nil, nil); err == nil {
+		for _, b := range res.([]api.Box) {
+			for _, th := range b.Threads {
+				if th.Agent != "" {
+					threadCounts[th.Agent]++
+				}
+			}
+		}
+	}
+	type agentInfo struct {
+		Name        string   `json:"name"`
+		Builtin     bool     `json:"builtin"`
+		Hosts       []string `json:"hosts,omitempty"`
+		SyncPaths   []string `json:"sync_paths,omitempty"`
+		Threads     int      `json:"threads"`
+	}
+	out := make([]agentInfo, 0)
+	for _, a := range set.Sorted() {
+		if !a.Agent() {
+			continue
+		}
+		var paths []string
+		for _, src := range a.Config {
+			if src.File != "" && !slices.Contains(paths, src.File) {
+				paths = append(paths, src.File)
+			}
+		}
+		out = append(out, agentInfo{
+			Name:      a.Name,
+			Builtin:   true,
+			Hosts:     a.EffectiveHosts(),
+			SyncPaths: paths,
+			Threads:   threadCounts[a.Name],
+		})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) httpConfigValidate(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	var req struct {
+		Name    string `json:"name"`
+		On      string `json:"on"`
+		Content string `json:"content"`
+	}
+	if err := decodeJSONBody(r, &req, false); err != nil {
+		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
+		return
+	}
+	layer, ok := configLayers[req.Name]
+	if !ok {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":     false,
+			"errors": []map[string]any{{"line": 1, "message": fmt.Sprintf("unknown config %q", req.Name)}},
+		})
+		return
+	}
+	d, err := config.Parse(layer, req.Name+" config", []byte(req.Content))
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":     false,
+			"errors": []map[string]any{{"line": 1, "message": err.Error()}},
+		})
+		return
+	}
+	if req.On != "" {
+		if req.Name != "machine" {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":     false,
+				"errors": []map[string]any{{"line": 1, "message": "only machine config is set per machine"}},
+			})
+			return
+		}
+		for _, k := range d.Keys() {
+			if !strings.HasPrefix(k, "machine.") {
+				writeJSON(w, http.StatusOK, map[string]any{
+					"ok":     false,
+					"errors": []map[string]any{{"line": 1, "key": k, "message": fmt.Sprintf("%s is fleet-wide and cannot be set per machine", k)}},
+				})
+				return
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "errors": []any{}})
+}

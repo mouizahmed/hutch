@@ -1,0 +1,952 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  PixelCheck as Check,
+  PixelPause as Pause,
+  PixelPlay as Play,
+  PixelPlus as Plus,
+  PixelRefresh as RefreshCw,
+  PixelShield as ShieldCheck,
+  PixelTrash as Trash2,
+} from "./PixelIcons";
+import {
+  api,
+  type AgentInfo,
+  type APIToken,
+  type AuthEntry,
+  type Box,
+  type Configs,
+  type Project,
+  type Snapshot,
+  type Worker,
+} from "../lib/api";
+
+export interface EventRow {
+  ts: string;
+  type: string;
+  subject: string;
+  detail: string;
+}
+
+function formatGiB(mib: number): string {
+  return `${(mib / 1024).toFixed(1)} GiB`;
+}
+
+function formatBytesGiB(bytes?: number): string {
+  if (!bytes || bytes <= 0) return "0 GiB";
+  return `${(bytes / 1024 ** 3).toFixed(0)} GiB`;
+}
+
+export function SnapshotsPage({
+  onFork,
+  onRestore,
+}: {
+  onFork: (snap: Snapshot) => void;
+  onRestore: (snap: Snapshot) => void;
+}) {
+  const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
+  const [filter, setFilter] = useState<"all" | "box" | "template">("all");
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const list = await api.listSnapshots();
+      setSnapshots(list ?? []);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const visible = snapshots.filter((s) => {
+    if (filter === "template") return s.kind === "template";
+    if (filter === "box") return s.kind !== "template";
+    return true;
+  });
+
+  return (
+    <div className="w-full">
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-[28px] font-medium tracking-[-0.02em]">Snapshots</h1>
+          <p className="mt-1 text-[14.5px] text-ink-2">
+            Local Firecracker checkpoints, durable S3 backups, and template versions.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void load()}
+          className="inline-flex h-8.5 items-center gap-1.5 rounded-[4px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+          Refresh
+        </button>
+      </div>
+
+      <div className="mb-4 inline-flex overflow-hidden rounded-[4px] border border-line-2">
+        {(
+          [
+            ["all", "All"],
+            ["box", "Box snapshots"],
+            ["template", "Templates"],
+          ] as const
+        ).map(([k, label]) => (
+          <button
+            key={k}
+            type="button"
+            onClick={() => setFilter(k)}
+            className={`h-8 border-r border-line px-3 text-[12.5px] last:border-r-0 ${
+              filter === k ? "bg-accent-bg font-medium text-ink" : "text-ink-2 hover:bg-surface-2 hover:text-ink"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      <div className="overflow-x-auto rounded-[4px] border border-line bg-surface">
+        <table className="w-full border-collapse text-left">
+          <thead>
+            <tr className="border-b border-line text-[12px] font-medium text-ink-3">
+              <th className="px-5 py-3.5">Snapshot</th>
+              <th className="px-5 py-3.5">Kind</th>
+              <th className="px-5 py-3.5">Storage</th>
+              <th className="px-5 py-3.5">Machine</th>
+              <th className="px-5 py-3.5">Size</th>
+              <th className="px-5 py-3.5 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line text-[14.5px]">
+            {visible.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="px-4 py-6 text-center text-ink-3">
+                  {loading ? "Loading snapshots..." : "No snapshots recorded yet."}
+                </td>
+              </tr>
+            ) : (
+              visible.map((s) => (
+                <tr key={s.id} className="hover:bg-surface-2">
+                  <td className="px-5 py-4 font-mono font-medium text-ink">{s.id}</td>
+                  <td className="px-5 py-4">
+                    <span className="rounded-[3px] border border-line-2 px-1.5 py-0.5 font-mono text-[11px] text-ink-2">
+                      {s.kind}
+                    </span>
+                  </td>
+                  <td className="px-5 py-4 font-mono text-[12px] text-ink-2">
+                    {s.local ? "local" : "remote"} · bucket: {s.bucket}
+                  </td>
+                  <td className="px-5 py-4 font-mono text-[12px] text-ink-2">{s.worker || "—"}</td>
+                  <td className="px-5 py-4 font-mono text-[12px] text-ink-2">
+                    {s.vcpus ? `${s.vcpus} vCPU / ${(s.mem_mib ?? 0) / 1024} GB` : "—"}
+                  </td>
+                  <td className="px-5 py-4 text-right">
+                    <div className="inline-flex gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onFork(s)}
+                        className="h-7 rounded-[4px] border border-line-2 px-2.5 text-[12px] text-ink hover:border-line-strong hover:bg-surface-2"
+                      >
+                        Fork
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onRestore(s)}
+                        className="h-7 rounded-[4px] border border-line-2 px-2.5 text-[12px] text-ink hover:border-line-strong hover:bg-surface-2"
+                      >
+                        Restore
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+export function MachinesPage({
+  workers,
+  boxes,
+  onAddMachine,
+  onReload,
+  onNotify,
+}: {
+  workers: Worker[];
+  boxes: Box[];
+  onAddMachine: () => void;
+  onReload: () => void;
+  onNotify: (msg: string) => void;
+}) {
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const toggleDrain = async (w: Worker) => {
+    setBusyId(w.id);
+    try {
+      await api.drainWorker(w.id, !w.draining);
+      onNotify(w.draining ? `Resumed placement on ${w.name}` : `Draining ${w.name} — no new boxes will be placed there`);
+      onReload();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Failed to update machine state");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRemove = async (w: Worker) => {
+    if (!window.confirm(`Remove machine "${w.name}" from the fleet?`)) return;
+    setBusyId(w.id);
+    try {
+      await api.removeWorker(w.id, !w.online);
+      onNotify(`Removed machine ${w.name}`);
+      onReload();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Failed to remove machine");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <div className="w-full">
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-[28px] font-medium tracking-[-0.02em]">Machines</h1>
+          <p className="mt-1 text-[14.5px] text-ink-2">
+            Self-hosted worker nodes, memory reservations, and disk pools.
+          </p>
+        </div>
+        <div className="flex items-center gap-3">
+          <span className="font-mono text-[12px] text-ink-3">{workers.length} total</span>
+          <button
+            type="button"
+            onClick={onAddMachine}
+            className="inline-flex h-8.5 items-center gap-1.5 rounded-[4px] bg-cta px-3.5 text-[14.5px] font-medium text-cta-ink hover:bg-cta-hover"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add machine
+          </button>
+        </div>
+      </div>
+
+      <div className="space-y-4">
+        {workers.length === 0 ? (
+          <div className="rounded-[4px] border border-line bg-surface p-8 text-center text-[14.5px] text-ink-3">
+            No worker machines connected.
+          </div>
+        ) : (
+          workers.map((w) => {
+            const hosted = boxes.filter((b) => b.machine === w.name || b.worker === w.id);
+            const running = hosted.filter((b) => b.state === "running").length;
+            const totalMem = Math.max(1, w.mem_mib);
+            const usedPct = Math.min(100, Math.round(((w.used_mib ?? 0) / totalMem) * 100));
+            const resPct = Math.min(100, Math.round(((w.reserved_mib ?? 0) / totalMem) * 100));
+            const diskTotal = w.disk?.total ?? 0;
+            const diskFree = w.disk?.free ?? 0;
+            const diskUsedPct =
+              diskTotal > 0 ? Math.min(100, Math.round(((diskTotal - diskFree) / diskTotal) * 100)) : 0;
+
+            return (
+              <div key={w.id} className="rounded-[4px] border border-line bg-surface">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+                  <div className="flex items-center gap-2.5">
+                    <span className={`h-2 w-2 rounded-full ${w.online ? "bg-ok-dot" : "bg-err"}`} />
+                    <span className="font-mono text-[14px] font-semibold text-ink">{w.name}</span>
+                    {w.lead && (
+                      <span className="rounded-[3px] border border-line-2 px-1.5 py-0.5 font-mono text-[11px] text-ink-2">
+                        lead
+                      </span>
+                    )}
+                    {w.draining && (
+                      <span className="rounded-[3px] border border-warn px-1.5 py-0.5 font-mono text-[11px] text-warn">
+                        draining
+                      </span>
+                    )}
+                    <span className="font-mono text-[12px] text-ink-3">
+                      {w.class || w.arch || "linux"} · {w.version || "dev"}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={busyId === w.id}
+                      onClick={() => void toggleDrain(w)}
+                      className="h-7.5 rounded-[4px] border border-line-2 px-2.5 text-[12px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
+                    >
+                      {w.draining ? "Undrain" : "Drain"}
+                    </button>
+                    {!w.lead && (
+                      <button
+                        type="button"
+                        disabled={busyId === w.id}
+                        onClick={() => void handleRemove(w)}
+                        className="inline-flex h-7.5 items-center gap-1 rounded-[4px] border border-line-2 px-2.5 text-[12px] text-err hover:border-err-line hover:bg-err-bg disabled:opacity-45"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-5 p-5 sm:grid-cols-3">
+                  <div>
+                    <div className="text-[12px] text-ink-3">CPU &amp; boxes</div>
+                    <div className="mt-1 font-mono text-[14.5px] text-ink">
+                      {w.cpus} cores · {running} running / {hosted.length} total
+                    </div>
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between text-[12px] text-ink-3">
+                      <span>Memory</span>
+                      <span className="font-mono text-ink-2">
+                        {formatGiB(w.used_mib ?? 0)} / {formatGiB(w.reserved_mib ?? 0)} res / {formatGiB(w.mem_mib)}
+                      </span>
+                    </div>
+                    <div className="relative mt-2 h-1.5 overflow-hidden rounded-[1px] border border-line bg-surface-2">
+                      <div className="absolute inset-y-0 left-0 bg-accent-line/40" style={{ width: `${resPct}%` }} />
+                      <div className="absolute inset-y-0 left-0 bg-accent" style={{ width: `${usedPct}%` }} />
+                    </div>
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between text-[12px] text-ink-3">
+                      <span>Disk</span>
+                      <span className="font-mono text-ink-2">
+                        {diskTotal > 0 ? `${formatBytesGiB(diskFree)} free / ${formatBytesGiB(diskTotal)}` : "—"}
+                      </span>
+                    </div>
+                    {diskTotal > 0 && (
+                      <div className="mt-2 h-1.5 overflow-hidden rounded-[1px] border border-line bg-surface-2">
+                        <div
+                          className={`h-full ${diskUsedPct > 85 ? "bg-err" : "bg-ok-dot"}`}
+                          style={{ width: `${diskUsedPct}%` }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function ProjectsPage({
+  projects,
+  boxes,
+  onNewBoxForProject,
+}: {
+  projects: Project[];
+  boxes: Box[];
+  onNewBoxForProject: (projectId: string) => void;
+}) {
+  return (
+    <div className="w-full">
+      <div className="mb-6">
+        <h1 className="text-[28px] font-medium tracking-[-0.02em]">Projects</h1>
+        <p className="mt-1 text-[14.5px] text-ink-2">Registered repositories and template bases.</p>
+      </div>
+
+      <div className="overflow-x-auto rounded-[4px] border border-line bg-surface">
+        <table className="w-full border-collapse text-left">
+          <thead>
+            <tr className="border-b border-line text-[12px] font-medium text-ink-3">
+              <th className="px-5 py-3.5">Project</th>
+              <th className="px-5 py-3.5">Slug</th>
+              <th className="px-5 py-3.5">Active boxes</th>
+              <th className="px-5 py-3.5 text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line text-[14.5px]">
+            {projects.length === 0 ? (
+              <tr>
+                <td colSpan={4} className="px-4 py-6 text-center text-ink-3">
+                  No projects registered yet. Run <span className="font-mono">hutch init</span> inside a repo.
+                </td>
+              </tr>
+            ) : (
+              projects.map((p) => {
+                const count = boxes.filter((b) => b.project === p.id && b.kind !== "version").length;
+                return (
+                  <tr key={p.id} className="hover:bg-surface-2">
+                    <td className="px-5 py-4 font-mono font-medium text-ink">{p.id}</td>
+                    <td className="px-5 py-4 font-mono text-[12.5px] text-ink-2">{p.slug}</td>
+                    <td className="px-5 py-4 font-mono text-[12.5px] text-ink-2">{count}</td>
+                    <td className="px-5 py-4 text-right">
+                      <button
+                        type="button"
+                        onClick={() => onNewBoxForProject(p.id)}
+                        className="inline-flex h-7 items-center gap-1 rounded-[4px] border border-line-2 px-2.5 text-[12px] text-ink hover:border-line-strong hover:bg-surface-2"
+                      >
+                        <Plus className="h-3 w-3" />
+                        Box
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+export function APIKeysPage({
+  currentTokenId,
+  onCreateKey,
+  onNotify,
+}: {
+  currentTokenId?: string;
+  onCreateKey: () => void;
+  onNotify: (msg: string) => void;
+}) {
+  const [tokens, setTokens] = useState<APIToken[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const list = await api.listTokens();
+      setTokens(list ?? []);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const handleRevoke = async (tok: APIToken) => {
+    try {
+      await api.deleteToken(tok.id);
+      setTokens((prev) => prev.filter((t) => t.id !== tok.id));
+      onNotify(`Revoked key ${tok.name}`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Failed to revoke key");
+    }
+  };
+
+  return (
+    <div className="w-full">
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-[28px] font-medium tracking-[-0.02em]">API keys</h1>
+          <p className="mt-1 text-[14.5px] text-ink-2">
+            Bearer tokens for <span className="font-mono">/v1</span> and <span className="font-mono">/mcp</span>. Secrets show once; hutchd stores only a hash.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onCreateKey}
+          className="inline-flex h-8.5 items-center gap-1.5 rounded-[4px] bg-cta px-3.5 text-[14.5px] font-medium text-cta-ink hover:bg-cta-hover"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          Create key
+        </button>
+      </div>
+
+      <div className="overflow-x-auto rounded-[4px] border border-line bg-surface">
+        <table className="w-full border-collapse text-left">
+          <thead>
+            <tr className="border-b border-line text-[12px] font-medium text-ink-3">
+              <th className="px-5 py-3.5">Name</th>
+              <th className="px-5 py-3.5">Scopes</th>
+              <th className="px-5 py-3.5">Boxes</th>
+              <th className="px-5 py-3.5">Last used</th>
+              <th className="px-5 py-3.5">Expires</th>
+              <th className="px-5 py-3.5 text-right"></th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line text-[14.5px]">
+            {tokens.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="px-4 py-6 text-center text-ink-3">
+                  {loading ? "Loading API keys..." : "No API keys created yet."}
+                </td>
+              </tr>
+            ) : (
+              tokens.map((tok) => {
+                const isCurrent = tok.id === currentTokenId;
+                return (
+                  <tr key={tok.id} className="hover:bg-surface-2">
+                    <td className="px-5 py-4">
+                      <div className="font-mono text-[14.5px] font-medium text-ink">{tok.name}</div>
+                      <div className="font-mono text-[11px] text-ink-3">
+                        {tok.id} · created {new Date(tok.created).toLocaleDateString()}
+                      </div>
+                    </td>
+                    <td className="px-5 py-4">
+                      <div className="flex flex-wrap gap-1">
+                        {tok.scopes.map((sc) => (
+                          <span
+                            key={sc}
+                            className="rounded-[3px] border border-line-2 px-1.5 py-0.5 font-mono text-[11px] text-ink-2"
+                          >
+                            {sc}
+                          </span>
+                        ))}
+                      </div>
+                    </td>
+                    <td className="px-5 py-4 font-mono text-[12px] text-ink-2">
+                      {tok.boxes && tok.boxes.length > 0 ? tok.boxes.join(", ") : "all"}
+                    </td>
+                    <td className="px-5 py-4 text-[12.5px] text-ink-2">
+                      {tok.last_used ? new Date(tok.last_used).toLocaleString() : "never"}
+                    </td>
+                    <td className="px-5 py-4 text-[12.5px] text-ink-2">
+                      {tok.expires ? new Date(tok.expires).toLocaleDateString() : "never"}
+                    </td>
+                    <td className="px-5 py-4 text-right">
+                      {isCurrent ? (
+                        <span className="inline-block rounded-[3px] border border-line-2 px-2 py-0.5 font-mono text-[11px] text-ink-3">
+                          this session
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void handleRevoke(tok)}
+                          className="h-7 rounded-[4px] border border-line-2 px-2.5 text-[12px] text-err hover:border-err-line hover:bg-err-bg"
+                        >
+                          Revoke
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-3 font-mono text-[11.5px] text-ink-3">
+        Scopes: boxes:read · boxes:write · exec · run · events · admin (admin implies all).
+      </p>
+    </div>
+  );
+}
+
+export function AgentsPage() {
+  const [entries, setEntries] = useState<AuthEntry[]>([]);
+  const [agents, setAgents] = useState<AgentInfo[]>([]);
+  const [usage, setUsage] = useState<Array<{ adapter: string; requests: number; last?: string }>>([]);
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [authRes, agentList, usageRes] = await Promise.all([
+        api.authStatus().catch(() => ({ entries: [] })),
+        api.listAgents().catch(() => []),
+        api.authUsage().catch(() => ({ usage: [] })),
+      ]);
+      setEntries(authRes.entries ?? []);
+      setAgents(agentList ?? []);
+      setUsage(usageRes.usage ?? []);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  return (
+    <div className="w-full space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-[28px] font-medium tracking-[-0.02em]">Agents &amp; Proxying</h1>
+          <p className="mt-1 text-[14.5px] text-ink-2">
+            Auth v2 zero-secret broker and coding agent adapters with synced skills.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void load()}
+          className="inline-flex h-8.5 items-center gap-1.5 rounded-[4px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+          Refresh
+        </button>
+      </div>
+
+      <div className="flex items-center gap-2.5 rounded-[4px] border border-line bg-surface-2 px-5 py-4 text-[14.5px] text-ink-2">
+        <ShieldCheck className="h-4 w-4 shrink-0 text-ok-dot" />
+        <span>
+          <strong className="font-medium text-ink">0 secrets in boxes.</strong> OAuth tokens and API keys remain sealed on hutchd and are injected on the wire by the per-box HTTPS proxy.
+        </span>
+      </div>
+
+      <div className="overflow-x-auto rounded-[4px] border border-line bg-surface">
+        <div className="border-b border-line px-5 py-4 text-[13.5px] font-medium">Auth broker logins</div>
+        <table className="w-full border-collapse text-left">
+          <thead>
+            <tr className="border-b border-line text-[12px] font-medium text-ink-3">
+              <th className="px-5 py-3.5">Provider</th>
+              <th className="px-5 py-3.5">Kind</th>
+              <th className="px-5 py-3.5">Protocol</th>
+              <th className="px-5 py-3.5">Requests</th>
+              <th className="px-5 py-3.5">Health</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line text-[14.5px]">
+            {entries.length === 0 ? (
+              <tr>
+                <td colSpan={5} className="px-4 py-6 text-center text-ink-3">
+                  No providers configured. Run <span className="font-mono">hutch auth login</span> or{" "}
+                  <span className="font-mono">hutch auth set</span>.
+                </td>
+              </tr>
+            ) : (
+              entries.map((e) => {
+                const u = usage.find((x) => x.adapter === e.name);
+                const good = e.health === "valid" || e.health === "api_key";
+                return (
+                  <tr key={e.name} className="hover:bg-surface-2">
+                    <td className="px-5 py-4 font-mono font-medium text-ink">{e.name}</td>
+                    <td className="px-5 py-4 font-mono text-[12px] text-ink-2">{e.kind || "—"}</td>
+                    <td className="px-5 py-4 font-mono text-[12px] text-ink-2">{e.protocol || "—"}</td>
+                    <td className="px-5 py-4 font-mono text-[12px] text-ink-2">{u ? u.requests : 0}</td>
+                    <td className="px-5 py-4">
+                      <span className="inline-flex items-center gap-1.5 font-mono text-[12px]">
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            good ? "bg-ok-dot" : e.health === "expiring" ? "bg-warn-dot" : "bg-err"
+                          }`}
+                        />
+                        {e.health}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="overflow-x-auto rounded-[4px] border border-line bg-surface">
+        <div className="border-b border-line px-5 py-4 text-[13.5px] font-medium">Agent adapters &amp; synced skills</div>
+        <table className="w-full border-collapse text-left">
+          <thead>
+            <tr className="border-b border-line text-[12px] font-medium text-ink-3">
+              <th className="px-5 py-3.5">Agent</th>
+              <th className="px-5 py-3.5">Synced paths</th>
+              <th className="px-5 py-3.5">Proxy hosts</th>
+              <th className="px-5 py-3.5 text-right">Active threads</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line text-[14.5px]">
+            {agents.map((a) => (
+              <tr key={a.name} className="hover:bg-surface-2">
+                <td className="px-5 py-4 font-mono font-medium text-ink">{a.name}</td>
+                <td className="px-5 py-4 font-mono text-[12px] text-ink-2">
+                  {(a.sync_paths ?? []).join(", ") || "—"}
+                </td>
+                <td className="px-5 py-4 font-mono text-[12px] text-ink-2">
+                  {(a.hosts ?? []).join(", ") || "—"}
+                </td>
+                <td className="px-5 py-4 text-right font-mono text-[12.5px] text-ink-2">{a.threads}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+export function EventsPage({
+  events,
+  live,
+  paused,
+  onTogglePause,
+}: {
+  events: EventRow[];
+  live: boolean;
+  paused: boolean;
+  onTogglePause: () => void;
+}) {
+  const [filter, setFilter] = useState("");
+  const filtered = events.filter(
+    (e) =>
+      !filter.trim() ||
+      e.type.includes(filter.toLowerCase()) ||
+      e.subject.toLowerCase().includes(filter.toLowerCase()) ||
+      e.detail.toLowerCase().includes(filter.toLowerCase()),
+  );
+
+  return (
+    <div className="w-full">
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-[28px] font-medium tracking-[-0.02em]">Events</h1>
+          <p className="mt-1 flex items-center gap-2 text-[14.5px] text-ink-2">
+            <span className={`h-2 w-2 rounded-full ${live ? "bg-ok-dot" : "bg-warn-dot"}`} />
+            {live ? "Streaming /v1/events via SSE" : "Reconnecting to /v1/events"}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <input
+            type="text"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="Filter events..."
+            className="h-8.5 w-48 rounded-[4px] border border-line-2 bg-bg px-3 text-[12.5px] text-ink placeholder-ink-3"
+          />
+          <button
+            type="button"
+            onClick={onTogglePause}
+            className="inline-flex h-8.5 items-center gap-1.5 rounded-[4px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
+          >
+            {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+            {paused ? "Resume" : "Pause"}
+          </button>
+        </div>
+      </div>
+
+      <div className="overflow-x-auto rounded-[4px] border border-line bg-surface">
+        <table className="w-full border-collapse text-left">
+          <thead>
+            <tr className="border-b border-line text-[12px] font-medium text-ink-3">
+              <th className="px-5 py-3.5">Time</th>
+              <th className="px-5 py-3.5">Type</th>
+              <th className="px-5 py-3.5">Subject</th>
+              <th className="px-5 py-3.5">Detail</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line text-[14.5px]">
+            {filtered.length === 0 ? (
+              <tr>
+                <td colSpan={4} className="px-4 py-6 text-center text-ink-3">
+                  Waiting for fleet events...
+                </td>
+              </tr>
+            ) : (
+              filtered.map((ev, i) => (
+                <tr key={i} className="hover:bg-surface-2">
+                  <td className="px-5 py-3.5 font-mono text-[12px] text-ink-3">{ev.ts}</td>
+                  <td className="px-5 py-3.5">
+                    <span className="rounded-[3px] border border-line-2 px-1.5 py-0.5 font-mono text-[11px] text-ink-2">
+                      {ev.type}
+                    </span>
+                  </td>
+                  <td className="px-5 py-3.5 font-mono text-[12.5px] text-ink">{ev.subject}</td>
+                  <td className="px-5 py-3.5 text-[12.5px] text-ink-2">{ev.detail}</td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+type ConfigTarget = { kind: "machine" } | { kind: "user" } | { kind: "on"; machine: string };
+
+export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
+  const [configs, setConfigs] = useState<Configs | null>(null);
+  const [target, setTarget] = useState<ConfigTarget>({ kind: "machine" });
+  const [draft, setDraft] = useState("");
+  const [dirty, setDirty] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [valErrors, setValErrors] = useState<Array<{ line: number; message: string }>>([]);
+  const [valOk, setValOk] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const readDoc = (c: Configs, t: ConfigTarget) => {
+    if (t.kind === "user") return c.user;
+    if (t.kind === "on") return c.on?.[t.machine];
+    return c.machine;
+  };
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await api.getConfig();
+      setConfigs(data);
+      setDraft(readDoc(data, target)?.content ?? "");
+      setDirty(false);
+      setValErrors([]);
+      setValOk(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load configuration");
+    } finally {
+      setLoading(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const switchTarget = (next: ConfigTarget) => {
+    setTarget(next);
+    setError(null);
+    setValErrors([]);
+    setValOk(false);
+    if (configs) {
+      setDraft(readDoc(configs, next)?.content ?? "");
+      setDirty(false);
+    }
+  };
+
+  const handleValidate = async () => {
+    setError(null);
+    const name = target.kind === "user" ? "user" : "machine";
+    const on = target.kind === "on" ? target.machine : undefined;
+    try {
+      const res = await api.validateConfig(name, draft, on);
+      setValOk(res.ok);
+      setValErrors(res.errors ?? []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Validation failed");
+    }
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    setError(null);
+    const name = target.kind === "user" ? "user" : "machine";
+    const on = target.kind === "on" ? target.machine : undefined;
+    const baseVersion = configs ? readDoc(configs, target)?.version ?? 0 : 0;
+    try {
+      const updated = await api.putConfig(name, draft, baseVersion, on);
+      setConfigs((prev) => {
+        if (!prev) return prev;
+        if (target.kind === "user") return { ...prev, user: updated };
+        if (target.kind === "on") return { ...prev, on: { ...(prev.on ?? {}), [target.machine]: updated } };
+        return { ...prev, machine: updated };
+      });
+      setDirty(false);
+      setValOk(true);
+      setValErrors([]);
+      onNotify("Configuration validated and saved");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save configuration");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const perMachine = Object.keys(configs?.on ?? {}).sort();
+
+  return (
+    <div className="w-full">
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-[28px] font-medium tracking-[-0.02em]">Config</h1>
+          <p className="mt-1 text-[14.5px] text-ink-2">
+            Fleet and user TOML documents, validated server-side with optimistic concurrency.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleValidate()}
+            className="h-8.5 rounded-[4px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
+          >
+            Validate
+          </button>
+          <button
+            type="button"
+            disabled={!dirty || saving}
+            onClick={() => void handleSave()}
+            className="inline-flex h-8.5 items-center gap-1.5 rounded-[4px] bg-cta px-3.5 text-[12.5px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-40"
+          >
+            <Check className="h-3.5 w-3.5" />
+            {saving ? "Saving..." : "Save"}
+          </button>
+        </div>
+      </div>
+
+      <div className="mb-4 flex flex-wrap gap-1.5">
+        <button
+          type="button"
+          onClick={() => switchTarget({ kind: "machine" })}
+          className={`h-8 rounded-[3px] border px-3 font-mono text-[12px] ${
+            target.kind === "machine"
+              ? "border-accent-line bg-accent-bg text-ink"
+              : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
+          }`}
+        >
+          machine (hutch.toml)
+        </button>
+        <button
+          type="button"
+          onClick={() => switchTarget({ kind: "user" })}
+          className={`h-8 rounded-[3px] border px-3 font-mono text-[12px] ${
+            target.kind === "user"
+              ? "border-accent-line bg-accent-bg text-ink"
+              : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
+          }`}
+        >
+          user (user.toml)
+        </button>
+        {perMachine.map((m) => (
+          <button
+            key={m}
+            type="button"
+            onClick={() => switchTarget({ kind: "on", machine: m })}
+            className={`h-8 rounded-[3px] border px-3 font-mono text-[12px] ${
+              target.kind === "on" && target.machine === m
+                ? "border-accent-line bg-accent-bg text-ink"
+                : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
+            }`}
+          >
+            machine · {m}
+          </button>
+        ))}
+      </div>
+
+      {error && (
+        <div className="mb-3 rounded-[3px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12.5px] text-err">
+          {error}
+        </div>
+      )}
+      {valErrors.length > 0 && (
+        <div className="mb-3 space-y-1 rounded-[3px] border border-err-line bg-err-bg px-3.5 py-2.5 font-mono text-[12px] text-err">
+          {valErrors.map((e, i) => (
+            <div key={i}>
+              line {e.line}: {e.message}
+            </div>
+          ))}
+        </div>
+      )}
+      {valOk && valErrors.length === 0 && (
+        <div className="mb-3 rounded-[3px] border border-line-2 bg-surface-2 px-3.5 py-2 text-[12.5px] text-ok">
+          Valid TOML and schema.
+        </div>
+      )}
+
+      <div className="overflow-hidden rounded-[4px] border border-line bg-surface">
+        <textarea
+          value={draft}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setDirty(true);
+            setValOk(false);
+          }}
+          spellCheck={false}
+          placeholder={loading ? "Loading..." : "# Hutch TOML config"}
+          className="min-h-[420px] w-full resize-y bg-surface p-4 font-mono text-[12.5px] leading-6 text-ink placeholder-ink-3"
+        />
+      </div>
+    </div>
+  );
+}

@@ -30,7 +30,8 @@ import (
 type Config struct {
 	Dir        string // data directory: hutch.db, master.key, bucket.json
 	Socket     string // the API's Unix socket; group members of its directory may use it
-	HTTPListen string // optional HTTP/JSON API + MCP listen address (overrides api.listen)
+	HTTPListen    string // optional HTTP/JSON API + Web Console + MCP listen address (overrides api.listen)
+	PreviewListen string // optional isolated HTTP preview proxy listen address (overrides api.preview_listen)
 	// Restart restarts hutchd, after a handover; Fence restarts it fenced, when
 	// another machine leads. Nil in tests.
 	Restart func()
@@ -104,9 +105,13 @@ type Server struct {
 	threadStates map[string]map[int]api.ThreadState
 	// gitStates holds each box's latest git status.
 	gitStates  map[string]guestproto.GitStatus
-	httpListen string
-	httpActive bool
-	events     *hub
+	httpListen    string
+	httpActive    bool
+	previewListen string
+	webCodes      map[string]webCodeEntry
+	previewCodes  map[string]previewCodeEntry
+	previewGrants map[string]previewGrant
+	events        *hub
 }
 
 type workerConn struct {
@@ -172,11 +177,18 @@ func New(cfg Config) (*Server, error) {
 }
 
 func (s *Server) Run(ctx context.Context) error {
-	errc := make(chan error, 2)
+	errc := make(chan error, 3)
 	go func() { errc <- s.listenAPI(ctx) }()
 	if addr := s.resolveHTTPListen(); addr != "" {
 		go func() {
 			if err := s.listenHTTP(ctx, addr); err != nil {
+				errc <- err
+			}
+		}()
+	}
+	if paddr := s.resolvePreviewListen(); paddr != "" {
+		go func() {
+			if err := s.listenPreview(ctx, paddr); err != nil {
 				errc <- err
 			}
 		}()

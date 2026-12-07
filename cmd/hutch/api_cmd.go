@@ -164,3 +164,38 @@ func apiCommands() *cobra.Command {
 	apiCmd.AddCommand(statusCmd, tokenCmd)
 	return apiCmd
 }
+
+func webCommand() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:     "web",
+		Short:   "Print a one-time signed-in URL for the Hutch Web Console",
+		GroupID: "setup",
+		Args:    cobra.NoArgs,
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
+			var res api.WebLoginResult
+			if err := rpc.Call(ctx, sess, api.WebLogin, struct{}{}, &res); err != nil {
+				return err
+			}
+			listen := res.Listen
+			if strings.HasPrefix(listen, ":") {
+				listen = "127.0.0.1" + listen
+			}
+			fmt.Println("Hutch Web Console (one-time login link, expires in 2m)")
+			fmt.Printf("  URL: http://%s/#/login?code=%s\n", listen, res.Code)
+			if res.PreviewListen != "" {
+				fmt.Printf("  Preview origin: http://%s\n", res.PreviewListen)
+			}
+			if target := machineTarget(); target != "" && (strings.HasPrefix(listen, "127.0.0.1:") || strings.HasPrefix(listen, "localhost:")) {
+				_, port, _ := strings.Cut(listen, ":")
+				tunnel := fmt.Sprintf("ssh -N -L %s:127.0.0.1:%s", port, port)
+				if res.PreviewListen != "" && (strings.HasPrefix(res.PreviewListen, "127.0.0.1:") || strings.HasPrefix(res.PreviewListen, "localhost:")) {
+					_, pport, _ := strings.Cut(res.PreviewListen, ":")
+					tunnel += fmt.Sprintf(" -L %s:127.0.0.1:%s", pport, pport)
+				}
+				fmt.Printf("  SSH tunnel: %s %s\n", tunnel, target)
+			}
+			return nil
+		}),
+	}
+	return cmd
+}

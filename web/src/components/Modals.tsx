@@ -1,0 +1,1036 @@
+import { useState } from "react";
+import {
+  PixelCheck as Check,
+  PixelClose as X,
+  PixelCopy as Copy,
+  PixelWarning as AlertTriangle,
+} from "./PixelIcons";
+import { api, type APIToken, type Box, type Project, type Snapshot, type Worker } from "../lib/api";
+
+function ModalFrame({
+  title,
+  footerHint,
+  onClose,
+  children,
+}: {
+  title: string;
+  footerHint?: string;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[var(--scrim)] p-0 sm:items-center sm:p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="max-h-[92%] w-full overflow-auto rounded-t-[6px] border border-line-2 bg-surface text-ink sm:max-w-[520px] sm:rounded-[6px]">
+        <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
+          <h2 className="text-[14px] font-semibold">{title}</h2>
+          <button
+            type="button"
+            aria-label="Close"
+            onClick={onClose}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-[4px] text-ink-2 hover:bg-surface-2 hover:text-ink"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="p-5">{children}</div>
+        {footerHint && (
+          <div className="border-t border-line bg-surface-2 px-5 py-2.5 font-mono text-[11px] text-ink-3">
+            {footerHint}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function CreateBoxModal({
+  projects,
+  initialProject,
+  onClose,
+  onCreated,
+}: {
+  projects: Project[];
+  initialProject?: string;
+  onClose: () => void;
+  onCreated: (box: Box) => void;
+}) {
+  const [sourceType, setSourceType] = useState<"project" | "image">(
+    initialProject || projects.length > 0 ? "project" : "image",
+  );
+  const [project, setProject] = useState(initialProject ?? projects[0]?.id ?? "");
+  const [image, setImage] = useState("base");
+  const [name, setName] = useState("");
+  const [branch, setBranch] = useState("");
+  const [vcpus, setVcpus] = useState("4");
+  const [memMib, setMemMib] = useState("4096");
+  const [egress, setEgress] = useState<"open" | "deny" | "allowlist">("open");
+  const [domainsRaw, setDomainsRaw] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitting(true);
+    setError(null);
+    try {
+      const domains = domainsRaw
+        .split(/[,\n]/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const box = await api.createBox({
+        id: name.trim() || undefined,
+        project: sourceType === "project" && project ? project : undefined,
+        image: sourceType === "image" ? image.trim() || "base" : undefined,
+        branch: branch.trim() || undefined,
+        vcpus: Number.parseInt(vcpus, 10) || undefined,
+        mem_mib: Number.parseInt(memMib, 10) || undefined,
+        egress,
+        domains: egress === "allowlist" && domains.length > 0 ? domains : undefined,
+      });
+      onCreated(box);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create box");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <ModalFrame title="New box" footerHint="POST /v1/boxes" onClose={onClose}>
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {error && (
+          <div className="rounded-[3px] border border-err-line bg-err-bg px-3 py-2 text-[12.5px] text-err">
+            {error}
+          </div>
+        )}
+
+        <div>
+          <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Source</label>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={projects.length === 0}
+              onClick={() => setSourceType("project")}
+              className={`h-9 rounded-[3px] border text-[13px] ${
+                sourceType === "project"
+                  ? "border-accent-line bg-accent-bg font-medium text-ink"
+                  : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
+              } disabled:opacity-40`}
+            >
+              Project template
+            </button>
+            <button
+              type="button"
+              onClick={() => setSourceType("image")}
+              className={`h-9 rounded-[3px] border text-[13px] ${
+                sourceType === "image"
+                  ? "border-accent-line bg-accent-bg font-medium text-ink"
+                  : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
+              }`}
+            >
+              Base image
+            </button>
+          </div>
+        </div>
+
+        {sourceType === "project" ? (
+          <div>
+            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Project</label>
+            <select
+              value={project}
+              onChange={(e) => setProject(e.target.value)}
+              className="h-9 w-full rounded-[4px] border border-line-2 bg-bg px-3 text-[13px] text-ink"
+            >
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.id}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : (
+          <div>
+            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Image</label>
+            <input
+              type="text"
+              value={image}
+              onChange={(e) => setImage(e.target.value)}
+              className="h-9 w-full rounded-[4px] border border-line-2 bg-bg px-3 font-mono text-[13px] text-ink"
+            />
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Name (optional)</label>
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="auto-generated"
+              className="h-9 w-full rounded-[4px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink placeholder-ink-3"
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Branch (optional)</label>
+            <input
+              type="text"
+              value={branch}
+              onChange={(e) => setBranch(e.target.value)}
+              placeholder="main"
+              className="h-9 w-full rounded-[4px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink placeholder-ink-3"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">vCPUs</label>
+            <input
+              type="number"
+              min={1}
+              max={64}
+              value={vcpus}
+              onChange={(e) => setVcpus(e.target.value)}
+              className="h-9 w-full rounded-[4px] border border-line-2 bg-bg px-3 font-mono text-[13px] text-ink"
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Memory (MiB)</label>
+            <input
+              type="number"
+              min={512}
+              step={512}
+              value={memMib}
+              onChange={(e) => setMemMib(e.target.value)}
+              className="h-9 w-full rounded-[4px] border border-line-2 bg-bg px-3 font-mono text-[13px] text-ink"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Outbound network</label>
+          <div className="grid grid-cols-3 gap-2">
+            {(["open", "deny", "allowlist"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setEgress(m)}
+                className={`h-8.5 rounded-[3px] border text-[12.5px] ${
+                  egress === m
+                    ? "border-accent-line bg-accent-bg font-medium text-ink"
+                    : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
+                }`}
+              >
+                {m === "open" ? "Open" : m === "deny" ? "Deny all" : "Allow list"}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {egress === "allowlist" && (
+          <div>
+            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Allowed domains</label>
+            <textarea
+              rows={2}
+              value={domainsRaw}
+              onChange={(e) => setDomainsRaw(e.target.value)}
+              placeholder="github.com, *.npmjs.org, proxy.golang.org"
+              className="w-full rounded-[4px] border border-line-2 bg-bg p-2.5 font-mono text-[12px] text-ink placeholder-ink-3"
+            />
+          </div>
+        )}
+
+        <div className="flex justify-end gap-2 pt-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-8.5 rounded-[4px] border border-line-2 px-3 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={submitting}
+            className="h-8.5 rounded-[4px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+          >
+            {submitting ? "Creating..." : "Create box"}
+          </button>
+        </div>
+      </form>
+    </ModalFrame>
+  );
+}
+
+export function ForkModal({
+  box,
+  workers,
+  onClose,
+  onForked,
+}: {
+  box: Box;
+  workers: Worker[];
+  onClose: () => void;
+  onForked: (forked: Box) => void;
+}) {
+  const [from, setFrom] = useState<"now" | "snapshot">(box.state === "running" ? "now" : "snapshot");
+  const [name, setName] = useState(`${box.id}-fork`);
+  const [branch, setBranch] = useState(box.branch ? `${box.branch}-fork` : "");
+  const [worker, setWorker] = useState(box.machine || "");
+  const [vcpus, setVcpus] = useState(String(box.vcpus || 4));
+  const [memMib, setMemMib] = useState(String(box.mem_mib || 4096));
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleFork = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitting(true);
+    setError(null);
+    try {
+      const res = await api.forkBox(box.id, {
+        name: name.trim() || undefined,
+        branch: branch.trim() || undefined,
+        worker: worker || undefined,
+        from,
+        vcpus: Number.parseInt(vcpus, 10) || undefined,
+        mem_mib: Number.parseInt(memMib, 10) || undefined,
+      });
+      onForked(res);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Fork failed");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <ModalFrame
+      title={`Fork ${box.id}`}
+      footerHint={`POST /v1/boxes/${box.id}/fork`}
+      onClose={onClose}
+    >
+      <form onSubmit={handleFork} className="space-y-4">
+        {error && (
+          <div className="rounded-[3px] border border-err-line bg-err-bg px-3 py-2 text-[12.5px] text-err">
+            {error}
+          </div>
+        )}
+
+        <div>
+          <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Source state</label>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={box.state !== "running"}
+              onClick={() => setFrom("now")}
+              className={`h-9 rounded-[3px] border text-[13px] ${
+                from === "now"
+                  ? "border-accent-line bg-accent-bg font-medium text-ink"
+                  : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
+              } disabled:opacity-40`}
+            >
+              Now (checkpoint first)
+            </button>
+            <button
+              type="button"
+              onClick={() => setFrom("snapshot")}
+              className={`h-9 rounded-[3px] border text-[13px] ${
+                from === "snapshot"
+                  ? "border-accent-line bg-accent-bg font-medium text-ink"
+                  : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
+              }`}
+            >
+              Last snapshot {box.generation ? `(gen ${box.generation})` : ""}
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">New box name</label>
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="h-9 w-full rounded-[4px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink"
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Branch</label>
+            <input
+              type="text"
+              value={branch}
+              onChange={(e) => setBranch(e.target.value)}
+              className="h-9 w-full rounded-[4px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-3">
+          <div>
+            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Machine</label>
+            <select
+              value={worker}
+              onChange={(e) => setWorker(e.target.value)}
+              className="h-9 w-full rounded-[4px] border border-line-2 bg-bg px-2.5 font-mono text-[12px] text-ink"
+            >
+              <option value="">Same machine</option>
+              {workers.map((w) => (
+                <option key={w.id} value={w.name}>
+                  {w.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">vCPUs</label>
+            <input
+              type="number"
+              min={1}
+              max={64}
+              value={vcpus}
+              onChange={(e) => setVcpus(e.target.value)}
+              className="h-9 w-full rounded-[4px] border border-line-2 bg-bg px-3 font-mono text-[13px] text-ink"
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">RAM (MiB)</label>
+            <input
+              type="number"
+              min={512}
+              step={512}
+              value={memMib}
+              onChange={(e) => setMemMib(e.target.value)}
+              className="h-9 w-full rounded-[4px] border border-line-2 bg-bg px-3 font-mono text-[13px] text-ink"
+            />
+          </div>
+        </div>
+
+        <p className="text-[12px] text-ink-3">
+          Inherits network policy ({box.egress || "open"}) and Auth v2 login grants. Same-machine fork uses instant CoW cloning.
+        </p>
+
+        <div className="flex justify-end gap-2 pt-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-8.5 rounded-[4px] border border-line-2 px-3 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={submitting}
+            className="h-8.5 rounded-[4px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+          >
+            {submitting ? "Forking..." : "Fork box"}
+          </button>
+        </div>
+      </form>
+    </ModalFrame>
+  );
+}
+
+export function RestoreSnapshotModal({
+  snapshot,
+  onClose,
+  onRestored,
+}: {
+  snapshot: Snapshot;
+  onClose: () => void;
+  onRestored: (box: Box) => void;
+}) {
+  const [mode, setMode] = useState<"new_box" | "in_place">("new_box");
+  const [name, setName] = useState(`${snapshot.box || "box"}-restored`);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleRestore = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitting(true);
+    setError(null);
+    try {
+      const box = await api.restoreSnapshot(snapshot.id, {
+        mode,
+        name: mode === "new_box" ? name.trim() || undefined : undefined,
+      });
+      onRestored(box);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Restore failed");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <ModalFrame
+      title={`Restore ${snapshot.id}`}
+      footerHint={`POST /v1/snapshots/${snapshot.id}/restore`}
+      onClose={onClose}
+    >
+      <form onSubmit={handleRestore} className="space-y-4">
+        {error && (
+          <div className="rounded-[3px] border border-err-line bg-err-bg px-3 py-2 text-[12.5px] text-err">
+            {error}
+          </div>
+        )}
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setMode("new_box")}
+            className={`h-9 rounded-[3px] border text-[13px] ${
+              mode === "new_box"
+                ? "border-accent-line bg-accent-bg font-medium text-ink"
+                : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
+            }`}
+          >
+            As a new box
+          </button>
+          <button
+            type="button"
+            disabled={snapshot.kind === "template"}
+            onClick={() => setMode("in_place")}
+            className={`h-9 rounded-[3px] border text-[13px] ${
+              mode === "in_place"
+                ? "border-accent-line bg-accent-bg font-medium text-ink"
+                : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
+            } disabled:opacity-40`}
+          >
+            In place (asleep box)
+          </button>
+        </div>
+
+        {mode === "new_box" && (
+          <div>
+            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">New box name</label>
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="h-9 w-full rounded-[4px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink"
+            />
+          </div>
+        )}
+
+        <div className="flex justify-end gap-2 pt-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-8.5 rounded-[4px] border border-line-2 px-3 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={submitting}
+            className="h-8.5 rounded-[4px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+          >
+            {submitting ? "Restoring..." : "Restore"}
+          </button>
+        </div>
+      </form>
+    </ModalFrame>
+  );
+}
+
+export function DeleteBoxModal({
+  box,
+  onClose,
+  onDeleted,
+}: {
+  box: Box;
+  onClose: () => void;
+  onDeleted: () => void;
+}) {
+  const [typed, setTyped] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const hasWork = (box.changes ?? 0) > 0 || (box.unpushed ?? 0) > 0;
+  const confirmed = typed.trim() === box.id;
+
+  const handleDelete = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!confirmed) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      await api.removeBox(box.id);
+      onDeleted();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete box");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <ModalFrame
+      title={`Delete ${box.id} permanently`}
+      footerHint={`DELETE /v1/boxes/${box.id}`}
+      onClose={onClose}
+    >
+      <form onSubmit={handleDelete} className="space-y-4">
+        <div className="flex items-start gap-2.5 rounded-[3px] border border-err-line bg-err-bg px-3.5 py-3 text-[12.5px] text-err">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <div>
+            Deletes box <span className="font-mono font-medium">{box.id}</span> and its local disk snapshot on{" "}
+            <span className="font-mono">{box.machine || "host"}</span>.
+            {hasWork && (
+              <div className="mt-1">
+                Unsaved work will be lost: {box.changes ?? 0} changed files and {box.unpushed ?? 0} unpushed commits.
+              </div>
+            )}
+          </div>
+        </div>
+
+        {error && <div className="text-[12.5px] text-err">{error}</div>}
+
+        <div>
+          <label className="mb-1.5 block text-[12px] text-ink-2">
+            Type <span className="font-mono text-ink">{box.id}</span> to confirm
+          </label>
+          <input
+            type="text"
+            autoFocus
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            placeholder={box.id}
+            className="h-9 w-full rounded-[4px] border border-line-2 bg-bg px-3 font-mono text-[13px] text-ink placeholder-ink-3"
+          />
+        </div>
+
+        <div className="flex justify-end gap-2 pt-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-8.5 rounded-[4px] border border-line-2 px-3 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={!confirmed || submitting}
+            className="h-8.5 rounded-[4px] border border-err-line bg-err px-4 text-[13px] font-medium text-white disabled:opacity-40"
+          >
+            {submitting ? "Deleting..." : "Delete permanently"}
+          </button>
+        </div>
+      </form>
+    </ModalFrame>
+  );
+}
+
+const SCOPES = ["boxes:read", "boxes:write", "exec", "run", "events", "admin"] as const;
+
+export function CreateKeyModal({
+  lockedBox,
+  onClose,
+  onCreated,
+}: {
+  lockedBox?: string;
+  onClose: () => void;
+  onCreated: (token: APIToken, secret: string) => void;
+}) {
+  const [name, setName] = useState(lockedBox ? `${lockedBox}-key` : "");
+  const [scopes, setScopes] = useState<string[]>(["boxes:read", "exec"]);
+  const [boxesRaw, setBoxesRaw] = useState(lockedBox ?? "");
+  const [ttl, setTtl] = useState("720h");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [minted, setMinted] = useState<{ token: APIToken; secret: string } | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const toggleScope = (s: string) => {
+    if (lockedBox && s === "admin") return;
+    setScopes((prev) => (prev.includes(s) ? prev.filter((x) => x !== s) : [...prev, s]));
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim() || scopes.length === 0) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const boxes = lockedBox
+        ? [lockedBox]
+        : boxesRaw
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean);
+      const res = await api.createToken({
+        name: name.trim(),
+        scopes,
+        boxes: boxes.length > 0 ? boxes : undefined,
+        ttl: ttl.trim() || undefined,
+      });
+      setMinted(res);
+      onCreated(res.token, res.secret);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create key");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const copySecret = async () => {
+    if (!minted) return;
+    await navigator.clipboard.writeText(minted.secret);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  };
+
+  return (
+    <ModalFrame
+      title={lockedBox ? `Create API key for ${lockedBox}` : "Create API key"}
+      footerHint="POST /v1/tokens"
+      onClose={onClose}
+    >
+      {minted ? (
+        <div className="space-y-4">
+          <div className="rounded-[3px] border border-line-2 bg-surface-2 p-3.5 text-[12.5px] text-ink-2">
+            Key <span className="font-medium text-ink">{minted.token.name}</span> created. Copy this secret now — hutchd stores only its SHA-256 hash.
+          </div>
+          <div className="flex items-center gap-2 rounded-[3px] border border-line-2 bg-bg p-2.5">
+            <code className="flex-1 overflow-x-auto font-mono text-[12px] text-ink">{minted.secret}</code>
+            <button
+              type="button"
+              onClick={() => void copySecret()}
+              className="inline-flex h-7 items-center gap-1 rounded-[3px] border border-line-2 px-2.5 text-[12px] text-ink hover:border-line-strong"
+            >
+              {copied ? <Check className="h-3.5 w-3.5 text-ok" /> : <Copy className="h-3.5 w-3.5" />}
+              {copied ? "Copied" : "Copy"}
+            </button>
+          </div>
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={onClose}
+              className="h-8.5 rounded-[4px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover"
+            >
+              Done
+            </button>
+          </div>
+        </div>
+      ) : (
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {error && (
+            <div className="rounded-[3px] border border-err-line bg-err-bg px-3 py-2 text-[12.5px] text-err">
+              {error}
+            </div>
+          )}
+
+          <div>
+            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Name</label>
+            <input
+              type="text"
+              required
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="ci-runner"
+              className="h-9 w-full rounded-[4px] border border-line-2 bg-bg px-3 text-[13px] text-ink placeholder-ink-3"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Scopes</label>
+            <div className="flex flex-wrap gap-1.5">
+              {SCOPES.map((s) => {
+                const disabled = Boolean(lockedBox && s === "admin");
+                const on = scopes.includes(s);
+                return (
+                  <button
+                    key={s}
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => toggleScope(s)}
+                    className={`rounded-[3px] border px-2.5 py-1 font-mono text-[12px] ${
+                      on
+                        ? "border-accent-line bg-accent-bg text-ink"
+                        : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
+                    } disabled:opacity-35`}
+                  >
+                    {s}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Boxes</label>
+              <input
+                type="text"
+                disabled={Boolean(lockedBox)}
+                value={boxesRaw}
+                onChange={(e) => setBoxesRaw(e.target.value)}
+                placeholder="all boxes"
+                className="h-9 w-full rounded-[4px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink placeholder-ink-3 disabled:opacity-60"
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-[12px] font-medium text-ink-2">TTL (optional)</label>
+              <input
+                type="text"
+                value={ttl}
+                onChange={(e) => setTtl(e.target.value)}
+                placeholder="720h"
+                className="h-9 w-full rounded-[4px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink placeholder-ink-3"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="h-8.5 rounded-[4px] border border-line-2 px-3 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={submitting || !name.trim() || scopes.length === 0}
+              className="h-8.5 rounded-[4px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+            >
+              {submitting ? "Creating..." : "Create key"}
+            </button>
+          </div>
+        </form>
+      )}
+    </ModalFrame>
+  );
+}
+
+export function AddMachineModal({
+  workers,
+  onClose,
+}: {
+  workers: Worker[];
+  onClose: () => void;
+}) {
+  const [name, setName] = useState("worker-02");
+  const [sshHost, setSshHost] = useState("");
+  const [leadAddr, setLeadAddr] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<{
+    lead: string;
+    token: string;
+    name: string;
+    join_cmd: string;
+    cli_cmd: string;
+  } | null>(null);
+  const [copiedKey, setCopiedKey] = useState<"join" | "cli" | null>(null);
+
+  const connectedWorker = result
+    ? workers.find((w) => w.name === result.name && w.online)
+    : undefined;
+
+  const handleMint = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitting(true);
+    setError(null);
+    try {
+      const res = await api.enrollWorker({
+        name: name.trim() || "worker-02",
+        ssh: sshHost.trim() || undefined,
+        address: leadAddr.trim() || undefined,
+      });
+      setResult(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to mint join token");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const copyCmd = async (kind: "join" | "cli", text: string) => {
+    await navigator.clipboard.writeText(text);
+    setCopiedKey(kind);
+    setTimeout(() => setCopiedKey(null), 1800);
+  };
+
+  return (
+    <ModalFrame
+      title="Add machine"
+      footerHint="POST /v1/workers/enroll · 15m enrollment token"
+      onClose={onClose}
+    >
+      {result ? (
+        <div className="space-y-4">
+          {connectedWorker ? (
+            <div className="flex items-center gap-2 rounded-[3px] border border-line-2 bg-surface-2 px-3.5 py-2.5 text-[13px] text-ok">
+              <Check className="h-4 w-4" />
+              <span>
+                Machine <span className="font-mono font-medium">{connectedWorker.name}</span> connected (
+                {connectedWorker.cpus} cores · {(connectedWorker.mem_mib / 1024).toFixed(0)} GB).
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2.5 rounded-[3px] border border-line-2 bg-surface-2 px-3.5 py-2.5 text-[12.5px] text-ink-2">
+              <span className="h-2 w-2 rounded-full bg-warn-dot animate-working" />
+              <span>
+                Waiting for <span className="font-mono text-ink">{result.name}</span> to dial{" "}
+                <span className="font-mono text-ink">{result.lead}</span>...
+              </span>
+            </div>
+          )}
+
+          <div>
+            <div className="mb-1.5 flex items-center justify-between text-[12px] font-medium text-ink-2">
+              <span>Run on the new Linux host (if hutchd is installed)</span>
+              <button
+                type="button"
+                onClick={() => void copyCmd("join", result.join_cmd)}
+                className="inline-flex items-center gap-1 text-ink hover:underline"
+              >
+                {copiedKey === "join" ? <Check className="h-3.5 w-3.5 text-ok" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedKey === "join" ? "Copied" : "Copy"}
+              </button>
+            </div>
+            <pre className="overflow-x-auto rounded-[3px] border border-line-2 bg-bg p-2.5 font-mono text-[11.5px] text-ink">
+              {result.join_cmd}
+            </pre>
+          </div>
+
+          <div>
+            <div className="mb-1.5 flex items-center justify-between text-[12px] font-medium text-ink-2">
+              <span>Or full install + join from your laptop over SSH</span>
+              <button
+                type="button"
+                onClick={() => void copyCmd("cli", result.cli_cmd)}
+                className="inline-flex items-center gap-1 text-ink hover:underline"
+              >
+                {copiedKey === "cli" ? <Check className="h-3.5 w-3.5 text-ok" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedKey === "cli" ? "Copied" : "Copy"}
+              </button>
+            </div>
+            <pre className="overflow-x-auto rounded-[3px] border border-line-2 bg-bg p-2.5 font-mono text-[11.5px] text-ink">
+              {result.cli_cmd}
+            </pre>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={onClose}
+              className="h-8.5 rounded-[4px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover"
+            >
+              Done
+            </button>
+          </div>
+        </div>
+      ) : (
+        <form onSubmit={handleMint} className="space-y-4">
+          <p className="text-[12.5px] text-ink-2">
+            Mint a one-time 15-minute enrollment token so another Linux host can join this fleet as a worker. Multi-machine fleets require an S3/R2 bucket (<span className="font-mono text-ink">hutch machine bucket</span>).
+          </p>
+
+          {error && (
+            <div className="rounded-[3px] border border-err-line bg-err-bg px-3 py-2 text-[12.5px] text-err">
+              {error}
+            </div>
+          )}
+
+          <div>
+            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Machine name</label>
+            <input
+              type="text"
+              required
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="worker-02"
+              className="h-9 w-full rounded-[4px] border border-line-2 bg-bg px-3 font-mono text-[13px] text-ink"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1.5 block text-[12px] font-medium text-ink-2">SSH host (optional)</label>
+              <input
+                type="text"
+                value={sshHost}
+                onChange={(e) => setSshHost(e.target.value)}
+                placeholder="ubuntu@worker-02"
+                className="h-9 w-full rounded-[4px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink placeholder-ink-3"
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Lead address (optional)</label>
+              <input
+                type="text"
+                value={leadAddr}
+                onChange={(e) => setLeadAddr(e.target.value)}
+                placeholder="auto from browser host"
+                className="h-9 w-full rounded-[4px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink placeholder-ink-3"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="h-8.5 rounded-[4px] border border-line-2 px-3 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={submitting || !name.trim()}
+              className="h-8.5 rounded-[4px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+            >
+              {submitting ? "Generating..." : "Generate join command"}
+            </button>
+          </div>
+        </form>
+      )}
+    </ModalFrame>
+  );
+}
+
+export function ShortcutsModal({ onClose }: { onClose: () => void }) {
+  const rows: Array<[string, string]> = [
+    ["g b", "Go to Boxes"],
+    ["g s", "Go to Snapshots"],
+    ["g m", "Go to Machines"],
+    ["g p", "Go to Projects"],
+    ["g k", "Go to API keys"],
+    ["g a", "Go to Agents & Proxying"],
+    ["g e", "Go to Events"],
+    ["g c", "Go to Config"],
+    ["c  or  `", "Open Ghostty Console (on a box)"],
+    ["p", "Open Headless Prompt runner (on a box)"],
+    ["d", "Open Working tree Diff (on a box)"],
+    ["f", "Fork box (on a box)"],
+    ["Ctrl+]", "Detach and close Ghostty Console"],
+    ["Alt+Enter", "Toggle full-screen Console"],
+    ["?", "Toggle this sheet"],
+  ];
+  return (
+    <ModalFrame title="Keyboard shortcuts" onClose={onClose}>
+      <div className="divide-y divide-line">
+        {rows.map(([keys, desc]) => (
+          <div key={keys} className="flex items-center justify-between py-2 text-[13px]">
+            <span className="text-ink-2">{desc}</span>
+            <kbd className="rounded-[3px] border border-line-2 bg-surface-2 px-2 py-0.5 font-mono text-[11.5px] text-ink">
+              {keys}
+            </kbd>
+          </div>
+        ))}
+      </div>
+    </ModalFrame>
+  );
+}

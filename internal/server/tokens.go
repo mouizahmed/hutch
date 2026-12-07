@@ -122,6 +122,25 @@ func (s *Server) createToken(p api.TokenCreateParams) (api.TokenCreateResult, er
 	return api.TokenCreateResult{Token: tok, Secret: secret}, nil
 }
 
+func (s *Server) createSessionToken(name string, ttl time.Duration) (api.TokenCreateResult, error) {
+	now := time.Now().UTC().Truncate(time.Second)
+	exp := now.Add(ttl)
+	tok := api.APIToken{
+		ID:      "tok_" + randomHex(6),
+		Name:    name,
+		Scopes:  []string{"admin"},
+		Session: true,
+		Created: now,
+		Expires: &exp,
+	}
+	secret := "ht_" + randomHex(16)
+	hash := hashSecret(secret)
+	if err := s.store.createAPIToken(tok, hash); err != nil {
+		return api.TokenCreateResult{}, err
+	}
+	return api.TokenCreateResult{Token: tok, Secret: secret}, nil
+}
+
 func (s *Server) tokenCreate(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
 	var p api.TokenCreateParams
 	if err := rpc.Decode(params, &p); err != nil {
@@ -187,9 +206,13 @@ func (s *store) createAPIToken(tok api.APIToken, hash string) error {
 	if tok.Expires != nil {
 		expires = sql.NullTime{Time: tok.Expires.UTC(), Valid: true}
 	}
+	var sessInt int
+	if tok.Session {
+		sessInt = 1
+	}
 	_, err = s.exec(
-		`INSERT INTO api_tokens (id, name, hash, scopes, boxes, created, expires) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		tok.ID, tok.Name, hash, string(scopesJSON), string(boxesJSON), tok.Created.UTC(), expires,
+		`INSERT INTO api_tokens (id, name, hash, scopes, boxes, created, expires, session) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		tok.ID, tok.Name, hash, string(scopesJSON), string(boxesJSON), tok.Created.UTC(), expires, sessInt,
 	)
 	return err
 }
@@ -198,9 +221,11 @@ func scanAPIToken(row rowScanner) (api.APIToken, error) {
 	var tok api.APIToken
 	var scopesRaw, boxesRaw string
 	var expires, lastUsed sql.NullTime
-	if err := row.Scan(&tok.ID, &tok.Name, &scopesRaw, &boxesRaw, &tok.Created, &expires, &lastUsed); err != nil {
+	var sessInt int
+	if err := row.Scan(&tok.ID, &tok.Name, &scopesRaw, &boxesRaw, &tok.Created, &expires, &lastUsed, &sessInt); err != nil {
 		return tok, err
 	}
+	tok.Session = sessInt != 0
 	if scopesRaw != "" {
 		_ = json.Unmarshal([]byte(scopesRaw), &tok.Scopes)
 	}
@@ -222,7 +247,7 @@ func scanAPIToken(row rowScanner) (api.APIToken, error) {
 }
 
 func (s *store) listAPITokens() ([]api.APIToken, error) {
-	return queryAll(s.db, `SELECT id, name, scopes, boxes, created, expires, last_used FROM api_tokens ORDER BY created, id`,
+	return queryAll(s.db, `SELECT id, name, scopes, boxes, created, expires, last_used, session FROM api_tokens ORDER BY created, id`,
 		func(rows *sql.Rows) (api.APIToken, error) {
 			return scanAPIToken(rows)
 		})
@@ -241,7 +266,7 @@ func (s *store) deleteAPIToken(id string) error {
 
 func (s *store) lookupAPITokenByHash(hash string) (*api.APIToken, error) {
 	tok, err := scanAPIToken(s.db.QueryRow(
-		`SELECT id, name, scopes, boxes, created, expires, last_used FROM api_tokens WHERE hash = ?`, hash,
+		`SELECT id, name, scopes, boxes, created, expires, last_used, session FROM api_tokens WHERE hash = ?`, hash,
 	))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errTokenInvalid
