@@ -15,6 +15,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/headless"
+	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/mcpserver"
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/version"
@@ -55,6 +56,11 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("GET /v1/boxes/{id}/diff", s.withBoxAuth("boxes:read", s.httpDiffBox))
 	mux.HandleFunc("GET /v1/boxes/{id}/threads", s.withBoxAuth("boxes:read", s.httpListThreads))
 	mux.HandleFunc("POST /v1/boxes/{id}/threads", s.withBoxAuth("boxes:write", s.httpCreateThread))
+
+	// WebSocket PTY attach and HTTP port preview proxy (supports ?token= for browsers).
+	mux.HandleFunc("GET /v1/boxes/{id}/attach", s.withBoxAuthQuery("exec", s.httpAttachBox))
+	mux.HandleFunc("/v1/boxes/{id}/ports/{port}", s.withBoxAuthQuery("boxes:read", s.httpProxyPort))
+	mux.HandleFunc("/v1/boxes/{id}/ports/{port}/{rest...}", s.withBoxAuthQuery("boxes:read", s.httpProxyPort))
 
 	// Live SSE event stream.
 	mux.HandleFunc("GET /v1/events", s.withAuth("events", s.httpEvents))
@@ -125,7 +131,10 @@ func writeErr(w http.ResponseWriter, err error) {
 		strings.Contains(msg, "ttl must be positive"),
 		strings.Contains(msg, "outside the box"),
 		strings.Contains(msg, "invalid box id"),
-		strings.Contains(msg, "invalid image name"):
+		strings.Contains(msg, "invalid image name"),
+		strings.Contains(msg, "invalid domain"),
+		strings.Contains(msg, "invalid egress"),
+		strings.Contains(msg, "not allowed in network.domains"):
 		writeJSONError(w, http.StatusBadRequest, msg)
 	default:
 		writeJSONError(w, http.StatusInternalServerError, msg)
@@ -281,10 +290,28 @@ type createBoxHTTPRequest struct {
 	Image     string `json:"image"`
 	Branch    string `json:"branch"`
 	Worker    string `json:"worker"`
-	VCPUs     int    `json:"vcpus"`
-	MemMiB    int    `json:"mem_mib"`
-	DiskBytes int64  `json:"disk_bytes"`
-	From      string `json:"from"`
+	VCPUs     int      `json:"vcpus"`
+	MemMiB    int      `json:"mem_mib"`
+	DiskBytes int64    `json:"disk_bytes"`
+	From      string   `json:"from"`
+	Egress    string   `json:"egress"`
+	Domains   []string `json:"domains"`
+}
+
+func validateEgressRequest(egress string, domains []string) (string, []string, error) {
+	mode := strings.ToLower(strings.TrimSpace(egress))
+	if mode != "" && mode != keys.EgressOpen && mode != keys.EgressAllowlist {
+		return "", nil, fmt.Errorf("invalid egress mode %q (want \"open\" or \"allowlist\")", egress)
+	}
+	var norm []string
+	for _, d := range domains {
+		nd, err := keys.NormalizeDomain(d)
+		if err != nil {
+			return "", nil, err
+		}
+		norm = append(norm, nd)
+	}
+	return mode, norm, nil
 }
 
 func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req createBoxHTTPRequest) (api.Box, int, error) {
@@ -295,6 +322,10 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 	if !tok.AllowsBox(id) {
 		return api.Box{}, http.StatusForbidden, errors.New("forbidden")
 	}
+	egressMode, domains, err := validateEgressRequest(req.Egress, req.Domains)
+	if err != nil {
+		return api.Box{}, http.StatusBadRequest, err
+	}
 	if req.Project != "" || req.From != "" {
 		raw, err := json.Marshal(api.ForkParams{
 			ID:          id,
@@ -303,6 +334,8 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 			Base:        req.Branch,
 			Worker:      req.Worker,
 			Credentials: []string{"*"},
+			Egress:      egressMode,
+			Domains:     domains,
 		})
 		if err != nil {
 			return api.Box{}, http.StatusInternalServerError, err
@@ -333,6 +366,8 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 		MemMiB:    mem,
 		DiskBytes: req.DiskBytes,
 		Worker:    req.Worker,
+		Egress:    egressMode,
+		Domains:   domains,
 	})
 	if err != nil {
 		return api.Box{}, http.StatusInternalServerError, err
@@ -1323,6 +1358,18 @@ func (s *Server) httpOpenAPI(w http.ResponseWriter, _ *http.Request) {
 				"post": map[string]any{
 					"summary":   "Create a new thread in a box",
 					"responses": map[string]any{"201": map[string]any{"description": "Created thread"}},
+				},
+			},
+			"/v1/boxes/{id}/attach": map[string]any{
+				"get": map[string]any{
+					"summary":   "Attach to a box PTY thread or shell over WebSocket",
+					"responses": map[string]any{"101": map[string]any{"description": "WebSocket stream (binary stdin/stdout, JSON resize/exit frames)"}},
+				},
+			},
+			"/v1/boxes/{id}/ports/{port}": map[string]any{
+				"get": map[string]any{
+					"summary":   "Reverse-proxy HTTP and WebSocket traffic to a port inside a box (auto-wakes asleep boxes)",
+					"responses": map[string]any{"200": map[string]any{"description": "Proxied response"}},
 				},
 			},
 			"/v1/events": map[string]any{

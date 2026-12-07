@@ -443,21 +443,17 @@ func (s *Server) apiStreams() rpc.Streams {
 	}
 }
 
-// boxDial connects to a port in a box, waking it if it sleeps: the connection
-// waits up to ports.wake_wait, with at most ports.parked_max waiting on the machine.
-func (s *Server) boxDial(ctx context.Context, params json.RawMessage, conn net.Conn) error {
-	var p api.DialParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return err
-	}
-	b, err := s.store.box(p.ID)
+// dialBoxPort opens a TCP stream to port inside boxID, waking the box if asleep
+// up to ports.wake_wait (bounded by ports.parked_max).
+func (s *Server) dialBoxPort(ctx context.Context, boxID string, port int) (net.Conn, error) {
+	b, err := s.store.box(boxID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if b.State != "running" {
 		c, err := s.settings()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		max := c.Int("ports.parked_max")
 		s.mu.Lock()
@@ -467,7 +463,7 @@ func (s *Server) boxDial(ctx context.Context, params json.RawMessage, conn net.C
 		}
 		s.mu.Unlock()
 		if full {
-			return fmt.Errorf("%s is asleep and %d connections are already waiting for boxes to wake (ports.parked_max)", p.ID, max)
+			return nil, fmt.Errorf("%s is asleep and %d connections are already waiting for boxes to wake (ports.parked_max)", boxID, max)
 		}
 		defer func() {
 			s.mu.Lock()
@@ -475,17 +471,27 @@ func (s *Server) boxDial(ctx context.Context, params json.RawMessage, conn net.C
 			s.mu.Unlock()
 		}()
 		wctx, cancel := context.WithTimeout(ctx, c.Duration("ports.wake_wait"))
-		_, err = s.awake(wctx, p.ID)
+		_, err = s.awake(wctx, boxID)
 		cancel()
 		if err != nil {
-			return fmt.Errorf("wake %s for port %d: %w", p.ID, p.Port, err)
+			return nil, fmt.Errorf("wake %s for port %d: %w", boxID, port, err)
 		}
 	}
-	w, err := s.workerFor(p.ID)
+	w, err := s.workerFor(boxID)
 	if err != nil {
+		return nil, err
+	}
+	return rpc.OpenStream(ctx, w.sess, api.BoxDial, api.DialParams{ID: boxID, Port: port})
+}
+
+// boxDial connects to a port in a box, waking it if it sleeps: the connection
+// waits up to ports.wake_wait, with at most ports.parked_max waiting on the machine.
+func (s *Server) boxDial(ctx context.Context, params json.RawMessage, conn net.Conn) error {
+	var p api.DialParams
+	if err := rpc.Decode(params, &p); err != nil {
 		return err
 	}
-	wc, err := rpc.OpenStream(ctx, w.sess, api.BoxDial, p)
+	wc, err := s.dialBoxPort(ctx, p.ID, p.Port)
 	if err != nil {
 		return err
 	}

@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/mouizahmed/hutch/internal/headless"
+	"github.com/mouizahmed/hutch/internal/ws"
 )
 
 // Option configures a Client.
@@ -86,15 +87,25 @@ type Box struct {
 
 // CreateBoxRequest specifies parameters for POST /v1/boxes.
 type CreateBoxRequest struct {
-	ID        string `json:"id,omitempty"`
-	Project   string `json:"project,omitempty"`
-	Image     string `json:"image,omitempty"`
-	Branch    string `json:"branch,omitempty"`
-	Worker    string `json:"worker,omitempty"`
-	VCPUs     int    `json:"vcpus,omitempty"`
-	MemMiB    int    `json:"mem_mib,omitempty"`
-	DiskBytes int64  `json:"disk_bytes,omitempty"`
-	From      string `json:"from,omitempty"`
+	ID        string   `json:"id,omitempty"`
+	Project   string   `json:"project,omitempty"`
+	Image     string   `json:"image,omitempty"`
+	Branch    string   `json:"branch,omitempty"`
+	Worker    string   `json:"worker,omitempty"`
+	VCPUs     int      `json:"vcpus,omitempty"`
+	MemMiB    int      `json:"mem_mib,omitempty"`
+	DiskBytes int64    `json:"disk_bytes,omitempty"`
+	From      string   `json:"from,omitempty"`
+	Egress    string   `json:"egress,omitempty"`
+	Domains   []string `json:"domains,omitempty"`
+}
+
+// AttachOptions configures a WebSocket PTY attach connection.
+type AttachOptions struct {
+	Thread int
+	Rows   int
+	Cols   int
+	Shell  bool
 }
 
 // ExecRequest specifies parameters for POST /v1/boxes/{id}/exec.
@@ -486,4 +497,51 @@ func readSSE(r io.Reader, handle func(event string, data []byte) error) error {
 			return nil
 		}
 	}
+}
+
+// AttachURL builds the WebSocket URL for GET /v1/boxes/{id}/attach.
+func (c *Client) AttachURL(boxID string, opts AttachOptions) string {
+	wsBase := c.baseURL
+	switch {
+	case strings.HasPrefix(wsBase, "https://"):
+		wsBase = "wss://" + strings.TrimPrefix(wsBase, "https://")
+	case strings.HasPrefix(wsBase, "http://"):
+		wsBase = "ws://" + strings.TrimPrefix(wsBase, "http://")
+	}
+	q := url.Values{}
+	if opts.Thread > 0 {
+		q.Set("thread", fmt.Sprintf("%d", opts.Thread))
+	}
+	if opts.Rows > 0 {
+		q.Set("rows", fmt.Sprintf("%d", opts.Rows))
+	}
+	if opts.Cols > 0 {
+		q.Set("cols", fmt.Sprintf("%d", opts.Cols))
+	}
+	if opts.Shell {
+		q.Set("shell", "true")
+	}
+	u := fmt.Sprintf("%s/v1/boxes/%s/attach", wsBase, url.PathEscape(boxID))
+	if encoded := q.Encode(); encoded != "" {
+		u += "?" + encoded
+	}
+	return u
+}
+
+// AttachWebSocket opens a WebSocket PTY attach session to a box thread or shell.
+func (c *Client) AttachWebSocket(ctx context.Context, boxID string, opts AttachOptions) (*ws.Conn, error) {
+	hdr := http.Header{}
+	if c.token != "" {
+		hdr.Set("Authorization", "Bearer "+c.token)
+	}
+	return ws.Dial(ctx, c.AttachURL(boxID, opts), hdr)
+}
+
+// PortProxyURL builds the HTTP reverse-proxy preview URL for a port inside boxID.
+func (c *Client) PortProxyURL(boxID string, port int, subPath string) string {
+	base := fmt.Sprintf("%s/v1/boxes/%s/ports/%d", c.baseURL, url.PathEscape(boxID), port)
+	if subPath == "" || subPath == "/" {
+		return base + "/"
+	}
+	return base + "/" + strings.TrimPrefix(subPath, "/")
 }

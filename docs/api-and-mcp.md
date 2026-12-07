@@ -38,9 +38,17 @@ Scopes: `admin`, `boxes:read`, `boxes:write`, `exec`, `run`, `events`. Add `--bo
 - `GET /v1/boxes/{id}/files?path=...`, `PUT /v1/boxes/{id}/files` — read/list/write files in `/workspace`
 - `GET /v1/boxes/{id}/diff` — git branch, short status, and diff
 - `GET /v1/boxes/{id}/threads`, `POST /v1/boxes/{id}/threads`
+- `GET /v1/boxes/{id}/attach` — WebSocket PTY attach (native v4 thread or `?shell=true`, binary stdin/stdout frames + JSON `resize`/`visibility`/`exit` control frames; supports `Authorization: Bearer` or `?token=` for browsers)
+- `ANY /v1/boxes/{id}/ports/{port}/{rest...}` — HTTP & WebSocket reverse-proxy to a port inside the box (auto-wakes asleep boxes; strips Hutch auth tokens before forwarding; sets `X-Forwarded-Prefix`)
 - `GET /v1/events` — SSE stream of box/thread/worker updates
 - `GET/POST /v1/tokens`, `DELETE /v1/tokens/{id}` (`admin` scope)
 - `POST /mcp` — authenticated Streamable HTTP MCP endpoint (enforces token scopes & box allowlists)
+
+### Domain-Restricted Egress (`network.egress = "allowlist"`)
+
+Set `network.egress = "allowlist"` and `network.domains = ["proxy.golang.org", "*.npmjs.org"]` in config (or pass `"egress": "allowlist", "domains": [...]` to `POST /v1/boxes`):
+- The box's netns firewall drops all direct outbound `FORWARD` traffic (other than explicit `network.allow` targets), preventing raw TCP/UDP/IP bypasses.
+- The box's `keys.Proxy` permits `CONNECT` only to `network.domains` (and subdomains), hosts belonging to logins granted to the box, and explicit `network.allow` targets — returning `403 Forbidden` for everything else.
 
 ---
 

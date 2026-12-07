@@ -1,0 +1,328 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/rpc"
+	"github.com/mouizahmed/hutch/internal/wire"
+	"github.com/mouizahmed/hutch/internal/ws"
+)
+
+// withBoxAuthQuery authenticates using Authorization: Bearer <token> or, for
+// browser WebSocket / preview requests that cannot attach custom headers, the
+// ?token=<secret> query parameter.
+func (s *Server) withBoxAuthQuery(scope string, fn authedHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		secret := bearerSecret(r)
+		if secret == "" {
+			secret = strings.TrimSpace(r.URL.Query().Get("token"))
+		}
+		if secret == "" {
+			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		tok, err := s.authenticateToken(secret)
+		if err != nil {
+			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		if scope != "" && !tok.HasScope(scope) {
+			writeJSONError(w, http.StatusForbidden, "forbidden")
+			return
+		}
+		id := r.PathValue("id")
+		if id == "" || !tok.AllowsBox(id) {
+			writeJSONError(w, http.StatusForbidden, "forbidden")
+			return
+		}
+		fn(w, r, tok)
+	}
+}
+
+type wsClientControl struct {
+	Type       string `json:"type"`
+	Rows       int    `json:"rows,omitempty"`
+	Cols       int    `json:"cols,omitempty"`
+	Data       string `json:"data,omitempty"`
+	Visibility string `json:"visibility,omitempty"`
+	Visible    *bool  `json:"visible,omitempty"`
+}
+
+func parseClampedInt(raw string, def, minVal, maxVal int) int {
+	if strings.TrimSpace(raw) == "" {
+		return def
+	}
+	v, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil {
+		return def
+	}
+	if v < minVal {
+		return minVal
+	}
+	if v > maxVal {
+		return maxVal
+	}
+	return v
+}
+
+// httpAttachBox upgrades GET /v1/boxes/{id}/attach to an RFC 6455 WebSocket
+// bridged to a native v4 thread PTY (or a fresh bash PTY when ?shell=true).
+func (s *Server) httpAttachBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	q := r.URL.Query()
+	rows := parseClampedInt(q.Get("rows"), 24, 1, 500)
+	cols := parseClampedInt(q.Get("cols"), 80, 1, 500)
+	threadN := parseClampedInt(q.Get("thread"), 0, 0, 100000)
+	shellMode := strings.EqualFold(q.Get("shell"), "true") || q.Get("shell") == "1"
+
+	worker, err := s.awake(r.Context(), id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+
+	var wc net.Conn
+	if shellMode {
+		wc, err = rpc.OpenStream(r.Context(), worker.sess, api.BoxPTY, api.PTYParams{
+			ID:   id,
+			Argv: []string{"sh", "-c", "cd /workspace 2>/dev/null; exec bash -l"},
+			User: "dev",
+			Term: "xterm-256color",
+			Rows: rows,
+			Cols: cols,
+		})
+	} else {
+		wc, err = rpc.OpenStream(r.Context(), worker.sess, api.BoxAttach, api.AttachParams{
+			ID:   id,
+			N:    threadN,
+			Rows: rows,
+			Cols: cols,
+		})
+	}
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	defer wc.Close()
+
+	// Validate the initial guestproto handshake frame before upgrading to WS
+	// so errors surface as normal HTTP status codes.
+	var first guestproto.Response
+	if err := wire.Read(wc, &first); err != nil {
+		writeErr(w, fmt.Errorf("open terminal: %w", err))
+		return
+	}
+	if first.Type == guestproto.RespError {
+		writeErr(w, errors.New(first.Error))
+		return
+	}
+
+	wsc, err := ws.Upgrade(w, r)
+	if err != nil {
+		return
+	}
+	defer wsc.Close()
+
+	readyMsg, _ := json.Marshal(map[string]any{
+		"type":   "ready",
+		"box":    id,
+		"thread": threadN,
+		"shell":  shellMode,
+		"rows":   rows,
+		"cols":   cols,
+	})
+	if err := wsc.WriteText(readyMsg); err != nil {
+		return
+	}
+
+	var (
+		writeMu sync.Mutex
+		wg      sync.WaitGroup
+	)
+	sendGuest := func(in guestproto.Input) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		return wire.Write(wc, in)
+	}
+
+	// Goroutine 1: WebSocket -> guest PTY stream.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		defer func() {
+			_ = wc.SetDeadline(time.Now())
+			_ = wc.Close()
+		}()
+		for {
+			op, data, err := wsc.ReadMessage()
+			if err != nil {
+				return
+			}
+			switch op {
+			case ws.OpBinary:
+				if len(data) > 0 {
+					if err := sendGuest(guestproto.Input{Type: guestproto.InputStdin, Data: data}); err != nil {
+						return
+					}
+				}
+			case ws.OpText:
+				var ctrl wsClientControl
+				if err := json.Unmarshal(data, &ctrl); err != nil {
+					continue
+				}
+				switch ctrl.Type {
+				case "resize":
+					if ctrl.Rows > 0 && ctrl.Cols > 0 {
+						if err := sendGuest(guestproto.Input{Type: guestproto.InputResize, Rows: ctrl.Rows, Cols: ctrl.Cols}); err != nil {
+							return
+						}
+					}
+				case "stdin":
+					if ctrl.Data != "" {
+						if err := sendGuest(guestproto.Input{Type: guestproto.InputStdin, Data: []byte(ctrl.Data)}); err != nil {
+							return
+						}
+					}
+				case "visibility":
+					vis := ctrl.Visibility
+					if vis == "" && ctrl.Visible != nil {
+						if *ctrl.Visible {
+							vis = "active"
+						} else {
+							vis = "background"
+						}
+					}
+					if vis != "" {
+						if err := sendGuest(guestproto.Input{Type: guestproto.InputVisibility, Visibility: vis}); err != nil {
+							return
+						}
+					}
+				}
+			}
+		}
+	}()
+
+	// Main loop: guest PTY stream -> WebSocket.
+	for {
+		var resp guestproto.Response
+		if err := wire.Read(wc, &resp); err != nil {
+			break
+		}
+		switch resp.Type {
+		case guestproto.RespStdout:
+			if len(resp.Data) > 0 {
+				if err := wsc.WriteBinary(resp.Data); err != nil {
+					_ = wsc.Close()
+					wg.Wait()
+					return
+				}
+			}
+		case guestproto.RespExit:
+			msg, _ := json.Marshal(map[string]any{"type": "exit", "exit_code": resp.ExitCode})
+			_ = wsc.WriteText(msg)
+			_ = wsc.Close()
+			wg.Wait()
+			return
+		case guestproto.RespError:
+			msg, _ := json.Marshal(map[string]any{"type": "error", "error": resp.Error})
+			_ = wsc.WriteText(msg)
+			_ = wsc.Close()
+			wg.Wait()
+			return
+		}
+	}
+	_ = wsc.Close()
+	wg.Wait()
+}
+
+// httpProxyPort reverse-proxies HTTP and WebSocket traffic to a TCP port inside
+// a box via dialBoxPort (auto-waking sleeping boxes). Hutch bearer credentials
+// in Authorization or ?token= are stripped before forwarding to the box.
+func (s *Server) httpProxyPort(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	portStr := r.PathValue("port")
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid port %q", portStr))
+		return
+	}
+
+	prefix := fmt.Sprintf("/v1/boxes/%s/ports/%d", id, port)
+	rest := r.PathValue("rest")
+	targetPath := "/"
+	if rest != "" {
+		targetPath = "/" + strings.TrimPrefix(rest, "/")
+	} else if strings.HasPrefix(r.URL.Path, prefix) {
+		if tail := strings.TrimPrefix(r.URL.Path, prefix); tail != "" {
+			targetPath = tail
+		}
+	}
+
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return s.dialBoxPort(ctx, id, port)
+		},
+		DisableKeepAlives:     true,
+		ResponseHeaderTimeout: 60 * time.Second,
+	}
+	defer transport.CloseIdleConnections()
+
+	rp := &httputil.ReverseProxy{
+		Transport:     transport,
+		FlushInterval: -1,
+		ErrorLog:      log.New(io.Discard, "", 0),
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.Out.URL.Scheme = "http"
+			pr.Out.URL.Host = fmt.Sprintf("127.0.0.1:%d", port)
+			pr.Out.URL.Path = targetPath
+			pr.Out.URL.RawPath = ""
+			pr.Out.Host = pr.Out.URL.Host
+
+			// Strip Hutch's ?token= query parameter before forwarding to the box.
+			if pr.Out.URL.RawQuery != "" {
+				q, qerr := url.ParseQuery(pr.Out.URL.RawQuery)
+				if qerr == nil && q.Has("token") {
+					q.Del("token")
+					pr.Out.URL.RawQuery = q.Encode()
+				}
+			}
+
+			// Never forward Hutch's bearer Authorization header to the guest app.
+			pr.Out.Header.Del("Authorization")
+			if boxAuth := pr.In.Header.Get("X-Box-Authorization"); boxAuth != "" {
+				pr.Out.Header.Set("Authorization", boxAuth)
+				pr.Out.Header.Del("X-Box-Authorization")
+			}
+
+			pr.SetXForwarded()
+			pr.Out.Header.Set("X-Forwarded-Prefix", prefix)
+		},
+		ErrorHandler: func(rw http.ResponseWriter, _ *http.Request, proxyErr error) {
+			status := http.StatusBadGateway
+			msg := proxyErr.Error()
+			switch {
+			case strings.HasPrefix(msg, "no box "):
+				status = http.StatusNotFound
+			case strings.Contains(msg, "ports.parked_max"):
+				status = http.StatusServiceUnavailable
+			}
+			writeJSONError(rw, status, msg)
+		},
+	}
+	rp.ServeHTTP(w, r)
+}
