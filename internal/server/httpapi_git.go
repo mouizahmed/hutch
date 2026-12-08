@@ -36,8 +36,17 @@ const (
 	// Unstaging before the first commit has no HEAD to reset to.
 	gitUnstageScript = gitPrefix + `if git rev-parse -q --verify HEAD >/dev/null; then exec git reset -q -- "$@"; else exec git rm -q --cached -r -- "$@"; fi`
 	// A branch name is checked by git itself before it's used.
+	// A new branch at HEAD, or at commit $2.
 	gitBranchScript = gitPrefix + `git check-ref-format --branch "$1" >/dev/null 2>&1 || { echo "invalid branch name: $1" >&2; exit 2; }
+if [ -n "$2" ]; then exec git switch -c "$1" "$2"; fi
 exec git switch -c "$1"`
+	// Revert commit $1; a merge commit is reverted against its first parent.
+	gitRevertScript = gitPrefix + `git cat-file -e "$1^{commit}" 2>/dev/null || { echo "no commit $1" >&2; exit 2; }
+if git rev-parse -q --verify "$1^2" >/dev/null; then exec git revert --no-edit -m 1 "$1"; fi
+exec git revert --no-edit "$1"`
+	// Everything that changed between two commits.
+	gitCompareScript = gitPrefix + `for c in "$1" "$2"; do git cat-file -e "$c^{commit}" 2>/dev/null || { echo "no commit $c" >&2; exit 2; }; done
+git diff --no-ext-diff --no-textconv -M --stat --patch "$1" "$2" | head -c 2097152`
 	gitSwitchScript = gitPrefix + `git show-ref -q --verify "refs/heads/$1" || { echo "no local branch $1" >&2; exit 2; }
 exec git switch -q "$1"`
 	// A diff of one file, staged or not; an untracked file is shown as added.
@@ -124,6 +133,7 @@ func (s *Server) registerGitRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/boxes/{id}/git/blob", s.withBoxAuth("boxes:read", s.httpGitBlob))
 	mux.HandleFunc("GET /v1/boxes/{id}/git/blame", s.withBoxAuth("boxes:read", s.httpGitBlame))
 	mux.HandleFunc("GET /v1/boxes/{id}/git/text", s.withBoxAuth("boxes:read", s.httpGitText))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/compare", s.withBoxAuth("boxes:read", s.httpGitCompare))
 	mux.HandleFunc("POST /v1/boxes/{id}/git/apply", s.withBoxAuth("exec", s.httpGitApply))
 	mux.HandleFunc("GET /v1/boxes/{id}/git/stashes/{n}", s.withBoxAuth("boxes:read", s.httpGitStashShow))
 	mux.HandleFunc("GET /v1/boxes/{id}/git/commits/{sha}", s.withBoxAuth("boxes:read", s.httpGitShow))
@@ -402,6 +412,8 @@ type gitActionRequest struct {
 	To string `json:"to"`
 	// Strategy is merge or rebase (update).
 	Strategy string `json:"strategy"`
+	// Commit is a commit to revert, or (with branch) to start a branch at.
+	Commit string `json:"commit"`
 	// Side is ours or theirs (resolve).
 	Side string `json:"side"`
 	// Force deletes a branch that isn't merged (delete-branch).
@@ -519,7 +531,27 @@ func (s *Server) httpGitAction(w http.ResponseWriter, r *http.Request, _ *api.AP
 		if !ok {
 			return
 		}
-		res, err = s.runGit(ctx, id, gitBranchScript, nil, b)
+		from := strings.TrimSpace(req.Commit)
+		if from != "" && !isCommitHash(from) {
+			writeJSONError(w, http.StatusBadRequest, "commit is 4 to 64 lowercase hex digits")
+			return
+		}
+		res, err = s.runGit(ctx, id, gitBranchScript, nil, b, from)
+	case "revert":
+		// A new commit undoing an old one: safe on pushed history. Conflicts
+		// leave a revert in progress, like a merge.
+		c := strings.TrimSpace(req.Commit)
+		if !isCommitHash(c) {
+			writeJSONError(w, http.StatusBadRequest, "commit is 4 to 64 lowercase hex digits")
+			return
+		}
+		res, err = s.runGit(ctx, id, gitRevertScript, nil, c)
+		if err != nil {
+			if st, serr := s.gitStatusOf(ctx, id); serr == nil && st.Operation == "revert" {
+				writeJSON(w, http.StatusOK, map[string]any{"status": st, "output": strings.TrimSpace(res.Stdout + res.Stderr), "conflicts": true})
+				return
+			}
+		}
 	case "switch":
 		b, ok := branchName()
 		if !ok {
@@ -1369,4 +1401,27 @@ func (s *Server) httpGitApply(w http.ResponseWriter, r *http.Request, _ *api.API
 func firstLine(s string) string {
 	l, _, _ := strings.Cut(s, "\n")
 	return l
+}
+
+func isCommitHash(s string) bool {
+	return len(s) >= 4 && len(s) <= 64 && strings.Trim(s, "0123456789abcdef") == ""
+}
+
+// httpGitCompare is the diff between two commits, from (older) to to.
+func (s *Server) httpGitCompare(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	if !s.checkNoWake(w, r, id) {
+		return
+	}
+	from, to := r.URL.Query().Get("from"), r.URL.Query().Get("to")
+	if !isCommitHash(from) || !isCommitHash(to) {
+		writeJSONError(w, http.StatusBadRequest, "from and to are commits (4 to 64 lowercase hex digits)")
+		return
+	}
+	res, err := s.runGit(r.Context(), id, gitCompareScript, nil, from, to)
+	if err != nil {
+		writeGitErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"diff": res.Stdout, "truncated": len(res.Stdout) >= maxGitDiffBytes})
 }

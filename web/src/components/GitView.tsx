@@ -15,6 +15,7 @@ import {
 import { OpenPRModal } from "./BoxOps";
 import { DiffViewer, type FileVersions } from "./DiffViewer";
 import { FileInspector, type InspectView } from "./FileInspector";
+import { MergeEditor } from "./MergeEditor";
 import type { DiffFile } from "../lib/diff";
 import { copyText } from "../lib/clipboard";
 import {
@@ -38,7 +39,7 @@ interface GitViewProps {
   onNotify: (msg: string) => void;
 }
 
-type DiffMode = "staged" | "unstaged" | "untracked" | "all" | "stash";
+type DiffMode = "staged" | "unstaged" | "untracked" | "all" | "stash" | "merge";
 
 interface Selection {
   mode: DiffMode;
@@ -132,6 +133,9 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
   const [prOpen, setPrOpen] = useState(false);
   const [tab, setTab] = useState<"changes" | "history">("changes");
   const [commitSha, setCommitSha] = useState<string | null>(null);
+  // Comparing two commits: picking the second, then the pair (older, newer).
+  const [compareBase, setCompareBase] = useState<string | null>(null);
+  const [compare, setCompare] = useState<{ from: string; to: string } | null>(null);
   // A file's blame or history, opened from a diff or from Files (#/…/git?file=path).
   const [inspect, setInspect] = useState<{ path: string; view: InspectView } | null>(() => {
     const file = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("file");
@@ -165,6 +169,46 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
     [box.id],
   );
 
+  // Live refresh: while the page is visible, the box awake and the page used in
+  // the last ten minutes, re-read the status every few seconds so an agent's
+  // edits show up. A forgotten tab stops asking, so it doesn't keep the box busy.
+  const lastUse = useRef(Date.now());
+  const [live, setLive] = useState(true);
+  useEffect(() => {
+    const touch = () => {
+      lastUse.current = Date.now();
+    };
+    window.addEventListener("pointerdown", touch);
+    window.addEventListener("keydown", touch);
+    window.addEventListener("scroll", touch, true);
+    return () => {
+      window.removeEventListener("pointerdown", touch);
+      window.removeEventListener("keydown", touch);
+      window.removeEventListener("scroll", touch, true);
+    };
+  }, []);
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  useEffect(() => {
+    if (box.state !== "running") return;
+    const tick = () => {
+      const fresh = Date.now() - lastUse.current < 10 * 60 * 1000;
+      setLive(fresh);
+      if (!fresh || document.visibilityState !== "visible" || busyRef.current || !statusRef.current) return;
+      api
+        .gitStatus(box.id)
+        .then((st) => {
+          // Only a real change re-renders (and refetches the diff).
+          if (JSON.stringify(st) !== JSON.stringify(statusRef.current)) setStatus(st);
+        })
+        .catch(() => {});
+    };
+    const timer = window.setInterval(tick, 4000);
+    return () => window.clearInterval(timer);
+  }, [box.id, box.state]);
+
   useEffect(() => {
     if (box.state === "running") {
       setAsleepGate(false);
@@ -176,7 +220,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
 
   // The diff follows the selection and every status change.
   useEffect(() => {
-    if (!status || tab !== "changes") return;
+    if (!status || tab !== "changes" || selection.mode === "merge") return;
     let cancelled = false;
     setDiffLoading(true);
     const req =
@@ -256,6 +300,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
       f &&
       ((selection.mode === "staged" && isStaged(f)) ||
         (selection.mode === "unstaged" && (isUnstaged(f) || f.kind === "conflict")) ||
+        (selection.mode === "merge" && f.kind === "conflict") ||
         (selection.mode === "untracked" && f.kind === "untracked"));
     if (!still) {
       if (f && isStaged(f)) setSelection({ mode: "staged", path: f.path });
@@ -378,6 +423,13 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
               <span>{status.upstream ? `→ ${status.upstream}` : "no upstream"}</span>
               {status.ahead > 0 && <span className="text-ink">↑{status.ahead}</span>}
               {status.behind > 0 && <span className="text-warn">↓{status.behind}</span>}
+              <span
+                title={live ? "Live: changes in the box show up within a few seconds" : "Paused after ten idle minutes; click anywhere to resume"}
+                className="inline-flex items-center gap-1 text-ink-3"
+              >
+                <span className={`h-1.5 w-1.5 rounded-full ${live ? "bg-ok-dot" : "bg-ink-3"}`} />
+                {live ? "live" : "paused"}
+              </span>
               {pr && <PRChip pr={pr} />}
               {!pr && prError && (
                 <span title={prError} className="text-ink-3">
@@ -481,7 +533,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
           <span className="text-[13px] text-ink">
             {status.operation === "rebase" ? `Rebasing onto ${status.base ?? "the base"}` : `${status.operation[0].toUpperCase()}${status.operation.slice(1)} in progress`}
             {groups.conflicts.length > 0
-              ? `: ${groups.conflicts.length} conflicted file${groups.conflicts.length === 1 ? "" : "s"}. Take a side, or edit the file in Files and mark it resolved, then Continue.`
+              ? `: ${groups.conflicts.length} conflicted file${groups.conflicts.length === 1 ? "" : "s"}. Open Merge… to choose conflict by conflict, take a whole side, or edit it in Files and mark it resolved; then Continue.`
               : ". No conflicts left: Continue to finish."}
           </span>
           <span className="flex gap-2">
@@ -570,7 +622,21 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
               ))}
             </div>
             {tab === "history" ? (
-              <HistoryList boxId={box.id} refreshKey={status} selected={commitSha} onSelect={setCommitSha} />
+              <HistoryList
+                boxId={box.id}
+                refreshKey={status}
+                selected={compare ? null : commitSha}
+                onSelect={(sha) => {
+                  setCompare(null);
+                  setCommitSha(sha);
+                }}
+                compareBase={compareBase}
+                onCompare={(from, to) => {
+                  setCompareBase(null);
+                  setCompare({ from, to });
+                }}
+                onCancelCompare={() => setCompareBase(null)}
+              />
             ) : (
             <>
             <div className="max-h-[50vh] overflow-auto rounded-[2px] border border-line bg-surface lg:max-h-none lg:min-h-0 lg:flex-1">
@@ -589,10 +655,11 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
                 title="Conflicts"
                 pinned
                 files={groups.conflicts}
-                mode="unstaged"
+                mode="merge"
                 selection={selection}
                 onSelect={select}
                 actions={(f) => [
+                  { label: "Merge…", title: "Resolve conflict by conflict, side by side", run: () => select("merge", f.path) },
                   { label: sides.ours, run: () => void run("resolve", { paths: [f.path], side: "ours" }, `${sides.ours}: ${f.path}`) },
                   { label: sides.theirs, run: () => void run("resolve", { paths: [f.path], side: "theirs" }, `${sides.theirs}: ${f.path}`) },
                   { label: "Resolved", title: "Mark resolved after editing it", run: () => void run("stage", { paths: [f.path] }, "Marked resolved") },
@@ -777,8 +844,39 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
               onClose={() => setInspect(null)}
               onOpenCommit={openCommit}
             />
+          ) : tab === "history" && compare ? (
+            <ComparePane boxId={box.id} from={compare.from} to={compare.to} onClose={() => setCompare(null)} onFileAction={inspectFile} />
           ) : tab === "history" ? (
-            <CommitPane boxId={box.id} sha={commitSha} onNotify={onNotify} onFileAction={inspectFile} />
+            <CommitPane
+              boxId={box.id}
+              sha={commitSha}
+              onNotify={onNotify}
+              onFileAction={inspectFile}
+              busy={busy !== null || !!status?.operation}
+              onRevert={(sha, subject) => {
+                if (window.confirm(`Revert "${subject}"? A new commit undoes its changes; history isn't rewritten.`)) {
+                  void run("revert", { commit: sha }, `Reverted ${sha.slice(0, 7)}`);
+                }
+              }}
+              onBranchFrom={(sha) => {
+                const name = window.prompt(`New branch at ${sha.slice(0, 7)}:`)?.trim();
+                if (name) void run("branch", { branch: name, commit: sha }, `On new branch ${name}`);
+              }}
+              onCompareFrom={(sha) => {
+                setCompare(null);
+                setCompareBase(sha);
+              }}
+            />
+          ) : selection.mode === "merge" && selection.path ? (
+            <MergeEditor
+              key={selection.path}
+              boxId={box.id}
+              path={selection.path}
+              oursName={sides.ours}
+              theirsName={sides.theirs}
+              onNotify={onNotify}
+              onResolved={(p) => run("stage", { paths: [p] })}
+            />
           ) : (
           <div className="flex max-h-[75vh] min-w-0 flex-col overflow-hidden rounded-[2px] border border-line bg-surface lg:max-h-none lg:min-h-0">
             <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-3.5 py-2">
@@ -878,7 +976,10 @@ function Group({
         const active = selection.mode === mode && selection.path === f.path;
         const c = code ? code(f) : f.index + f.worktree;
         return (
-          <div key={`${mode}:${f.path}`} className={`group flex items-center gap-2 pr-2 ${active ? "bg-accent-bg" : "hover:bg-surface-2"}`}>
+          <div
+            key={`${mode}:${f.path}`}
+            className={`group flex items-center gap-2 pr-2 ${pinned ? "flex-wrap" : ""} ${active ? "bg-accent-bg" : "hover:bg-surface-2"}`}
+          >
             <button
               type="button"
               onClick={() => onSelect(mode, f.path)}
@@ -889,7 +990,10 @@ function Group({
               <span className="truncate text-ink">{f.path}</span>
             </button>
             <span
-              className={`flex shrink-0 items-center gap-0.5 ${pinned ? "" : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"}`}
+              className={`flex shrink-0 items-center gap-1 ${
+                // Pinned actions (conflicts) get their own line so the name stays readable.
+                pinned ? "w-full flex-wrap pb-2 pl-9" : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+              }`}
             >
               {actions(f).map((a) => (
                 <button
@@ -1191,11 +1295,18 @@ function HistoryList({
   refreshKey,
   selected,
   onSelect,
+  compareBase,
+  onCompare,
+  onCancelCompare,
 }: {
   boxId: string;
   refreshKey: unknown;
   selected: string | null;
   onSelect: (sha: string) => void;
+  /** Picking the second commit of a comparison with this one. */
+  compareBase: string | null;
+  onCompare: (older: string, newer: string) => void;
+  onCancelCompare: () => void;
 }) {
   const [commits, setCommits] = useState<GitCommit[] | null>(null);
   const [more, setMore] = useState(false);
@@ -1242,13 +1353,32 @@ function HistoryList({
 
   return (
     <div className="max-h-[50vh] overflow-auto rounded-[2px] border border-line bg-surface lg:max-h-none lg:min-h-0 lg:flex-1">
-      {commits.map((c) => {
-        const active = c.sha === selected;
+      {compareBase && (
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-accent-line bg-accent-bg px-3.5 py-2 text-[12.5px] text-ink">
+          <span>
+            Pick a commit to compare with <span className="font-mono">{compareBase.slice(0, 7)}</span>
+          </span>
+          <button type="button" onClick={onCancelCompare} className="text-ink-2 hover:text-ink">
+            Cancel
+          </button>
+        </div>
+      )}
+      {commits.map((c, idx) => {
+        const active = c.sha === selected || c.sha === compareBase;
         return (
           <button
             key={c.sha}
             type="button"
-            onClick={() => onSelect(c.sha)}
+            onClick={() => {
+              if (compareBase && c.sha !== compareBase) {
+                // The list is newest first: the one further down is older.
+                const baseIdx = commits.findIndex((x) => x.sha === compareBase);
+                if (baseIdx < 0 || baseIdx > idx) onCompare(compareBase, c.sha);
+                else onCompare(c.sha, compareBase);
+                return;
+              }
+              onSelect(c.sha);
+            }}
             className={`block w-full border-b border-line px-3.5 py-2.5 text-left last:border-b-0 ${active ? "bg-accent-bg" : "hover:bg-surface-2"}`}
           >
             <div className="flex items-start gap-2">
@@ -1295,11 +1425,19 @@ function CommitPane({
   sha,
   onNotify,
   onFileAction,
+  busy,
+  onRevert,
+  onBranchFrom,
+  onCompareFrom,
 }: {
   boxId: string;
   sha: string | null;
   onNotify: (msg: string) => void;
   onFileAction: (path: string, view: InspectView) => void;
+  busy: boolean;
+  onRevert: (sha: string, subject: string) => void;
+  onBranchFrom: (sha: string) => void;
+  onCompareFrom: (sha: string) => void;
 }) {
   const [detail, setDetail] = useState<GitCommitDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1348,6 +1486,32 @@ function CommitPane({
           <span>{new Date(detail.time * 1000).toLocaleString()}</span>
           {detail.parents.length > 1 && <span>merge of {detail.parents.map((p) => p.slice(0, 7)).join(" + ")}</span>}
           {detail.parents.length === 0 && <span>first commit</span>}
+        </div>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            title="A new commit that undoes this one"
+            onClick={() => onRevert(detail.sha, subject)}
+            className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong disabled:opacity-45"
+          >
+            Revert
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onBranchFrom(detail.sha)}
+            className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong disabled:opacity-45"
+          >
+            Branch from here
+          </button>
+          <button
+            type="button"
+            onClick={() => onCompareFrom(detail.sha)}
+            className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong"
+          >
+            Compare with…
+          </button>
         </div>
       </div>
       {detail.diff.trim() ? (
@@ -1412,4 +1576,64 @@ function versionsForSelection(sel: Selection, f: DiffFile): FileVersions {
     default:
       return { before: v("HEAD", f.oldPath), after: v("worktree", f.newPath) };
   }
+}
+
+/** Everything that changed from one commit to another. */
+function ComparePane({
+  boxId,
+  from,
+  to,
+  onClose,
+  onFileAction,
+}: {
+  boxId: string;
+  from: string;
+  to: string;
+  onClose: () => void;
+  onFileAction: (path: string, view: InspectView) => void;
+}) {
+  const [diff, setDiff] = useState<{ text: string; truncated?: boolean } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setDiff(null);
+    setError(null);
+    api
+      .gitCompare(boxId, from, to)
+      .then((d) => !cancelled && setDiff({ text: d.diff, truncated: d.truncated }))
+      .catch((err) => !cancelled && setError(errText(err, "Failed to compare")));
+    return () => {
+      cancelled = true;
+    };
+  }, [boxId, from, to]);
+  return (
+    <div className="flex max-h-[75vh] min-w-0 flex-col overflow-hidden rounded-[2px] border border-line bg-surface lg:max-h-none lg:min-h-0">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-3.5 py-2">
+        <span className="font-mono text-[12.5px] text-ink">
+          {from.slice(0, 7)} → {to.slice(0, 7)}
+        </span>
+        <button type="button" onClick={onClose} className="text-[12.5px] text-ink-2 hover:text-ink">
+          Close comparison
+        </button>
+      </div>
+      {error ? (
+        <div className="p-6 text-[13px] text-err">{error}</div>
+      ) : !diff ? (
+        <div className="p-6 text-[13px] text-ink-3">Comparing...</div>
+      ) : diff.text.trim() ? (
+        <DiffViewer
+          text={diff.text}
+          truncated={diff.truncated}
+          boxId={boxId}
+          versions={(f) => ({
+            before: f.oldPath ? { rev: from, path: f.oldPath } : undefined,
+            after: f.newPath ? { rev: to, path: f.newPath } : undefined,
+          })}
+          onFileAction={onFileAction}
+        />
+      ) : (
+        <div className="p-6 text-[13px] text-ink-3">No differences.</div>
+      )}
+    </div>
+  );
 }

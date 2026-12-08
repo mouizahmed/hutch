@@ -314,7 +314,8 @@ export type GitAction =
   | "stash"
   | "stash-pop"
   | "stash-apply"
-  | "stash-drop";
+  | "stash-drop"
+  | "revert";
 
 export interface GitActionBody {
   paths?: string[];
@@ -323,6 +324,7 @@ export interface GitActionBody {
   branch?: string;
   to?: string;
   strategy?: "merge" | "rebase";
+  commit?: string;
   side?: "ours" | "theirs";
   force?: boolean;
   index?: number;
@@ -695,6 +697,11 @@ export class HutchAPI {
       method: "POST",
       body: JSON.stringify(body),
     });
+  }
+  gitCompare(boxId: string, from: string, to: string) {
+    return this.request<{ diff: string; truncated?: boolean }>(
+      `/v1/boxes/${encodeURIComponent(boxId)}/git/compare?${new URLSearchParams({ from, to }).toString()}`,
+    );
   }
   gitBlobURL(boxId: string, rev: string, path: string) {
     return `/v1/boxes/${encodeURIComponent(boxId)}/git/blob?${new URLSearchParams({ rev, path }).toString()}`;

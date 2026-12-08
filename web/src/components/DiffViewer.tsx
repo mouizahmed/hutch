@@ -88,7 +88,7 @@ export function DiffViewer({
         <span className="text-[11.5px] text-ink-3">
           {parsed.files.length} file{parsed.files.length === 1 ? "" : "s"} · <span className="text-[var(--add-text)]">+{added}</span>{" "}
           <span className="text-[var(--del-text)]">−{removed}</span>
-          {staging && layout === "unified" && <span className="ml-2 font-sans">· click lines to pick them, shift-click for a range</span>}
+          {staging && <span className="ml-2 font-sans">· click changed lines to pick them, shift-click for a range</span>}
         </span>
         <div role="radiogroup" aria-label="Diff layout" className="inline-flex overflow-hidden rounded-[2px] border border-line-2 font-sans">
           {(["unified", "split"] as const).map((l) => (
@@ -276,7 +276,7 @@ function FileBody({
   }
   // Partial staging works on changed lines of a file that exists on both sides.
   const canStage = !!staging && file.status === "modified";
-  const canPick = canStage && layout === "unified";
+  const canPick = canStage;
 
   const toggle = (hunk: number, line: number, range: boolean) => {
     setPicked((prev) => {
@@ -361,15 +361,25 @@ function FileBody({
                     onPick={canPick && (l.kind === "add" || l.kind === "del") ? (range) => toggle(hi, li, range) : undefined}
                   />
                 ))
-              : splitRows(h.lines).map((r, ri) => (
-                  <SplitRow
-                    key={ri}
-                    left={r.left}
-                    right={r.right}
-                    leftTokens={r.left ? tokensFor(hi, r.left) : []}
-                    rightTokens={r.right ? tokensFor(hi, r.right) : []}
-                  />
-                ))}
+              : splitRows(h.lines).map((r, ri) => {
+                  const pick = (idx?: number, l?: DiffLine) =>
+                    canPick && idx !== undefined && l && (l.kind === "add" || l.kind === "del")
+                      ? (range: boolean) => toggle(hi, idx, range)
+                      : undefined;
+                  return (
+                    <SplitRow
+                      key={ri}
+                      left={r.left}
+                      right={r.right}
+                      leftTokens={r.left ? tokensFor(hi, r.left) : []}
+                      rightTokens={r.right ? tokensFor(hi, r.right) : []}
+                      leftPicked={r.leftIndex !== undefined && !!picked[hi]?.has(r.leftIndex)}
+                      rightPicked={r.rightIndex !== undefined && !!picked[hi]?.has(r.rightIndex)}
+                      onPickLeft={pick(r.leftIndex, r.left)}
+                      onPickRight={pick(r.rightIndex, r.right)}
+                    />
+                  );
+                })}
           </div>
         );
       })}
@@ -435,12 +445,35 @@ function UnifiedRow({
   );
 }
 
-function SplitRow({ left, right, leftTokens, rightTokens }: { left?: DiffLine; right?: DiffLine; leftTokens: Token[]; rightTokens: Token[] }) {
-  const side = (l: DiffLine | undefined, which: "old" | "new", tokens: Token[]) => {
+function SplitRow({
+  left,
+  right,
+  leftTokens,
+  rightTokens,
+  leftPicked,
+  rightPicked,
+  onPickLeft,
+  onPickRight,
+}: {
+  left?: DiffLine;
+  right?: DiffLine;
+  leftTokens: Token[];
+  rightTokens: Token[];
+  leftPicked: boolean;
+  rightPicked: boolean;
+  onPickLeft?: (range: boolean) => void;
+  onPickRight?: (range: boolean) => void;
+}) {
+  const side = (l: DiffLine | undefined, which: "old" | "new", tokens: Token[], picked: boolean, onPick?: (range: boolean) => void) => {
     if (!l) return <div className="flex min-w-0 bg-surface-2/40" />;
     if (l.kind === "note") return <div className="flex min-w-0 pl-12 text-ink-3 italic">{l.text}</div>;
     return (
-      <div className={`flex min-w-0 ${ROW_BG[l.kind]}`}>
+      <div
+        onClick={onPick ? (e) => onPick(e.shiftKey) : undefined}
+        role={onPick ? "checkbox" : undefined}
+        aria-checked={onPick ? picked : undefined}
+        className={`flex min-w-0 ${ROW_BG[l.kind]} ${onPick ? "cursor-pointer" : ""} ${picked ? "shadow-[inset_3px_0_0_var(--color-accent)] brightness-125" : ""}`}
+      >
         <span className="w-12 shrink-0 pr-2 text-right text-ink-3 select-none">{which === "old" ? l.oldNo : l.newNo}</span>
         <span className="min-w-0 flex-1 pr-3 whitespace-pre-wrap [overflow-wrap:anywhere]">
           <Code line={l} tokens={tokens} />
@@ -450,8 +483,8 @@ function SplitRow({ left, right, leftTokens, rightTokens }: { left?: DiffLine; r
   };
   return (
     <div className="grid w-full grid-cols-2 divide-x divide-line">
-      {side(left, "old", leftTokens)}
-      {side(right, "new", rightTokens)}
+      {side(left, "old", leftTokens, leftPicked, onPickLeft)}
+      {side(right, "new", rightTokens, rightPicked, onPickRight)}
     </div>
   );
 }

@@ -202,22 +202,32 @@ function markWordChanges(lines: DiffLine[]) {
   }
 }
 
+export interface SplitRowData {
+  left?: DiffLine;
+  right?: DiffLine;
+  /** The lines' indexes in the hunk, for picking them. */
+  leftIndex?: number;
+  rightIndex?: number;
+}
+
 /** Rows for the side-by-side view: removed lines beside the added lines that replace them. */
-export function splitRows(lines: DiffLine[]): Array<{ left?: DiffLine; right?: DiffLine }> {
-  const rows: Array<{ left?: DiffLine; right?: DiffLine }> = [];
+export function splitRows(lines: DiffLine[]): SplitRowData[] {
+  const rows: SplitRowData[] = [];
   let i = 0;
   while (i < lines.length) {
     const l = lines[i];
     if (l.kind === "ctx" || l.kind === "note") {
-      rows.push({ left: l, right: l });
+      rows.push({ left: l, right: l, leftIndex: i, rightIndex: i });
       i++;
       continue;
     }
-    const dels: DiffLine[] = [];
-    while (i < lines.length && lines[i].kind === "del") dels.push(lines[i++]);
-    const adds: DiffLine[] = [];
-    while (i < lines.length && lines[i].kind === "add") adds.push(lines[i++]);
-    for (let k = 0; k < Math.max(dels.length, adds.length); k++) rows.push({ left: dels[k], right: adds[k] });
+    const dels: number[] = [];
+    while (i < lines.length && lines[i].kind === "del") dels.push(i++);
+    const adds: number[] = [];
+    while (i < lines.length && lines[i].kind === "add") adds.push(i++);
+    for (let k = 0; k < Math.max(dels.length, adds.length); k++) {
+      rows.push({ left: lines[dels[k]], right: lines[adds[k]], leftIndex: dels[k], rightIndex: adds[k] });
+    }
   }
   return rows;
 }

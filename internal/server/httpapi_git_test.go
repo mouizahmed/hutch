@@ -713,3 +713,45 @@ func TestHTTPGitApplyPartial(t *testing.T) {
 	}
 	wantStatus(t, doHTTPJSON(t, http.MethodGet, g.url+"/text?rev=main..HEAD&path=f.txt", g.token, nil), http.StatusBadRequest, "range rev")
 }
+
+func TestHTTPGitHistoryActions(t *testing.T) {
+	g := newGitBox(t, "feature")
+	g.commit(t, "a.txt", "two\n", "a to two")
+	first := gitIn(t, g.root, "rev-parse", "HEAD")
+	g.commit(t, "b.txt", "b\n", "add b")
+	second := gitIn(t, g.root, "rev-parse", "HEAD")
+
+	// Revert makes a new commit; history isn't rewritten.
+	st := g.act(t, "revert", map[string]any{"commit": second[:8]}, http.StatusOK).Status
+	if !strings.HasPrefix(st.HeadSubject, `Revert "add b"`) || st.Operation != "" {
+		t.Fatalf("after revert = %+v", st)
+	}
+	if _, err := os.Stat(filepath.Join(g.root, "b.txt")); err == nil {
+		t.Fatal("b.txt still there after reverting the commit that added it")
+	}
+	g.act(t, "revert", map[string]any{"commit": "HEAD~1"}, http.StatusBadRequest)
+
+	// A conflicting revert stops with a revert in progress, and aborts cleanly.
+	g.commit(t, "a.txt", "three\n", "a to three")
+	up := g.act(t, "revert", map[string]any{"commit": first}, http.StatusOK)
+	if !up.Conflicts || up.Status.Operation != "revert" {
+		t.Fatalf("conflicting revert = %+v", up)
+	}
+	if st = g.act(t, "abort", nil, http.StatusOK).Status; st.Operation != "" || st.HeadSubject != "a to three" {
+		t.Fatalf("after abort = %+v", st)
+	}
+
+	// A branch from an older commit.
+	if st = g.act(t, "branch", map[string]any{"branch": "from-first", "commit": first[:10]}, http.StatusOK).Status; st.Branch != "from-first" || st.HeadSubject != "a to two" {
+		t.Fatalf("branch from commit = %+v", st)
+	}
+	g.act(t, "branch", map[string]any{"branch": "x", "commit": "main"}, http.StatusBadRequest)
+
+	// Compare two commits.
+	cmp := decodeBody[map[string]any](t, doHTTPJSON(t, http.MethodGet, g.url+"/compare?from="+first+"&to="+second, g.token, nil))
+	if d := cmp["diff"].(string); !strings.Contains(d, "+b") || !strings.Contains(d, "b.txt") || strings.Contains(d, "a.txt") {
+		t.Fatalf("compare = %q", d)
+	}
+	wantStatus(t, doHTTPJSON(t, http.MethodGet, g.url+"/compare?from=main&to="+second, g.token, nil), http.StatusBadRequest, "compare by name")
+	wantStatus(t, doHTTPJSON(t, http.MethodGet, g.url+"/compare?from=deadbeef&to="+second, g.token, nil), http.StatusUnprocessableEntity, "compare missing")
+}
