@@ -7,6 +7,8 @@ import {
   PixelWarning as AlertTriangle,
 } from "./PixelIcons";
 import { ModalFrame } from "./Modals";
+import { PixelServer as Server } from "./PixelIcons";
+import { PixelSelect } from "./PixelSelect";
 import { copyText } from "../lib/clipboard";
 import { api, APIError, type Box, type ExecResult, type GitStatus, type Thread, type Worker } from "../lib/api";
 
@@ -151,16 +153,20 @@ export function MoveModal({
         </div>
         <div>
           <label className={labelCls}>Destination</label>
-          <select value={to} onChange={(e) => setTo(e.target.value)} className={inputCls}>
-            <option value="">Any machine with room (scheduler picks)</option>
-            {others.map((w) => (
-              <option key={w.id} value={w.name || w.id} disabled={!w.online}>
-                {w.name || w.id}
-                {w.class ? ` · ${w.class}` : ""}
-                {!w.online ? " · offline" : ""}
-              </option>
-            ))}
-          </select>
+          <PixelSelect
+            ariaLabel="Destination"
+            value={to}
+            onChange={setTo}
+            icon={<Server />}
+            options={[
+              { value: "", label: "Any machine with room (scheduler picks)" },
+              ...others.map((w) => ({
+                value: w.name || w.id,
+                label: `${w.name || w.id}${w.class ? ` · ${w.class}` : ""}${!w.online ? " · offline" : ""}`,
+                disabled: !w.online,
+              })),
+            ]}
+          />
         </div>
         <p className="text-[12.5px] text-ink-2">
           Same snapshot class: a warm move, processes and all. Another class: a cold move; the disk moves, agents come

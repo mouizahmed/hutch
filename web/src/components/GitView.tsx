@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   PixelArrowLeft as ArrowLeft,
   PixelCheck as Check,
+  PixelChevronDown as ChevronDown,
   PixelCopy as Copy,
   PixelGitFork as Branch,
   PixelGitHub as GitHub,
@@ -255,7 +256,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
                 >
                   <Branch className="h-3.5 w-3.5 text-ink-2" />
                   {status.detached ? `detached at ${status.commit?.slice(0, 7)}` : status.branch}
-                  <span className="text-ink-3">▾</span>
+                  <ChevronDown className="h-4 w-4 text-ink-2" />
                 </button>
                 {branchMenu && (
                   <div role="menu" className="absolute top-full left-0 z-30 mt-1 w-[280px] rounded-[2px] border border-line-2 bg-bg py-1 shadow-lg">

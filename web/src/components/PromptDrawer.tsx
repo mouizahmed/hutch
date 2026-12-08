@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { PixelClose as X, PixelPlay as Play, PixelStop as Square } from "./PixelIcons";
+import { AgentIcon, PixelClose as X, PixelPlay as Play, PixelShield as Shield, PixelStop as Square } from "./PixelIcons";
+import { PixelSelect } from "./PixelSelect";
 import { api, type Box, type HeadlessEvent } from "../lib/api";
 
 interface PromptDrawerProps {
@@ -176,25 +177,25 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
         {/* Composer */}
         <div className="border-t border-line bg-surface p-4">
           <div className="mb-2.5 grid grid-cols-3 gap-2">
-            <select
-              aria-label="Agent"
+            <PixelSelect
+              size="sm"
+              ariaLabel="Agent"
               value={agent}
-              onChange={(e) => setAgent(e.target.value)}
-              className="h-8 rounded-[2px] border border-line-2 bg-bg px-2.5 text-[12.5px] text-ink"
-            >
-              <option value="claude">claude</option>
-              <option value="codex">codex</option>
-              <option value="opencode">opencode</option>
-            </select>
-            <select
-              aria-label="Autonomy"
+              onChange={setAgent}
+              icon={<AgentIcon agent={agent} />}
+              options={["claude", "codex", "opencode"].map((a) => ({ value: a, label: a }))}
+            />
+            <PixelSelect
+              size="sm"
+              ariaLabel="Autonomy"
               value={autonomy}
-              onChange={(e) => setAutonomy(e.target.value)}
-              className="h-8 rounded-[2px] border border-line-2 bg-bg px-2.5 text-[12.5px] text-ink"
-            >
-              <option value="full">autonomy: full</option>
-              <option value="ask">autonomy: ask</option>
-            </select>
+              onChange={setAutonomy}
+              icon={<Shield />}
+              options={[
+                { value: "full", label: "autonomy: full" },
+                { value: "ask", label: "autonomy: ask" },
+              ]}
+            />
             <input
               type="text"
               value={model}

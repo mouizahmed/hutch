@@ -5,6 +5,8 @@ import {
   PixelCopy as Copy,
   PixelWarning as AlertTriangle,
 } from "./PixelIcons";
+import { AgentIcon, PixelBox as BoxIcon, PixelFolder as Folder, PixelServer as Server } from "./PixelIcons";
+import { PixelSelect } from "./PixelSelect";
 import { copyText } from "../lib/clipboard";
 import {
   api,
@@ -192,13 +194,16 @@ export function CreateBoxModal({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className={label}>Project</label>
-              <select value={project} onChange={(e) => { setProject(e.target.value); setPlan(null); }} className={field}>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.id}
-                  </option>
-                ))}
-              </select>
+              <PixelSelect
+                ariaLabel="Project"
+                value={project}
+                onChange={(v) => {
+                  setProject(v);
+                  setPlan(null);
+                }}
+                icon={<Folder />}
+                options={projects.map((p) => ({ value: p.id, label: p.id }))}
+              />
             </div>
             <div>
               <label className={label}>Base branch (optional)</label>
@@ -209,14 +214,13 @@ export function CreateBoxModal({
         {sourceType === "box" && (
           <div>
             <label className={label}>Box to fork (hutch new --from)</label>
-            <select value={fromBox} onChange={(e) => setFromBox(e.target.value)} className={field}>
-              {forkable.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.id} · {b.state}
-                  {b.project ? ` · ${b.project}` : ""}
-                </option>
-              ))}
-            </select>
+            <PixelSelect
+              ariaLabel="Box to fork"
+              value={fromBox}
+              onChange={setFromBox}
+              icon={<BoxIcon />}
+              options={forkable.map((b) => ({ value: b.id, label: `${b.id} · ${b.state}${b.project ? ` · ${b.project}` : ""}` }))}
+            />
             <p className="mt-1.5 text-[11.5px] text-ink-3">The copy starts from the box's latest snapshot. Put an awake box to sleep first to include its recent work.</p>
           </div>
         )}
@@ -261,13 +265,13 @@ export function CreateBoxModal({
             <div className="grid grid-cols-3 gap-3">
               <div>
                 <label className={label}>Agent</label>
-                <select value={agent} onChange={(e) => setAgent(e.target.value)} className={field}>
-                  {agents.map((a) => (
-                    <option key={a} value={a}>
-                      {a}
-                    </option>
-                  ))}
-                </select>
+                <PixelSelect
+                  ariaLabel="Agent"
+                  value={agent}
+                  onChange={setAgent}
+                  icon={<AgentIcon agent={agent} />}
+                  options={agents.map((a) => ({ value: a, label: a }))}
+                />
               </div>
               <div>
                 <label className={label}>Model</label>
@@ -488,18 +492,13 @@ export function ForkModal({
         <div className="grid grid-cols-3 gap-3">
           <div>
             <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Machine</label>
-            <select
+            <PixelSelect
+              ariaLabel="Machine"
               value={worker}
-              onChange={(e) => setWorker(e.target.value)}
-              className="h-9 w-full rounded-[2px] border border-line-2 bg-bg px-2.5 font-mono text-[12px] text-ink"
-            >
-              <option value="">Same machine</option>
-              {workers.map((w) => (
-                <option key={w.id} value={w.name}>
-                  {w.name}
-                </option>
-              ))}
-            </select>
+              onChange={setWorker}
+              icon={<Server />}
+              options={[{ value: "", label: "Same machine" }, ...workers.map((w) => ({ value: w.name, label: w.name }))]}
+            />
           </div>
           <div>
             <label className="mb-1.5 block text-[12px] font-medium text-ink-2">vCPUs</label>
