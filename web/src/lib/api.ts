@@ -280,6 +280,12 @@ export interface GitCommitDetail {
   truncated?: boolean;
 }
 
+export interface GitBlame {
+  path: string;
+  lines: Array<{ sha: string; line: number; text: string }>;
+  commits: Record<string, { author: string; time: number; summary: string }>;
+}
+
 export interface GitStash {
   index: number;
   message: string;
@@ -659,12 +665,19 @@ export class HutchAPI {
       `/v1/boxes/${encodeURIComponent(boxId)}/git/pr-draft${q}`,
     );
   }
-  gitLog(boxId: string, skip = 0, limit = 50) {
+  gitLog(boxId: string, skip = 0, limit = 50, path?: string) {
     const q = new URLSearchParams({ skip: String(skip), limit: String(limit) });
+    if (path !== undefined) q.set("path", path);
     return this.request<{ commits: GitCommit[]; more: boolean }>(`/v1/boxes/${encodeURIComponent(boxId)}/git/log?${q.toString()}`);
   }
-  gitCommit(boxId: string, sha: string) {
-    return this.request<GitCommitDetail>(`/v1/boxes/${encodeURIComponent(boxId)}/git/commits/${encodeURIComponent(sha)}`);
+  gitCommit(boxId: string, sha: string, path?: string) {
+    const q = path !== undefined ? `?${new URLSearchParams({ path }).toString()}` : "";
+    return this.request<GitCommitDetail>(`/v1/boxes/${encodeURIComponent(boxId)}/git/commits/${encodeURIComponent(sha)}${q}`);
+  }
+  gitBlame(boxId: string, path: string, rev?: string) {
+    const q = new URLSearchParams({ path });
+    if (rev) q.set("rev", rev);
+    return this.request<GitBlame>(`/v1/boxes/${encodeURIComponent(boxId)}/git/blame?${q.toString()}`);
   }
   gitStashes(boxId: string) {
     return this.request<GitStash[]>(`/v1/boxes/${encodeURIComponent(boxId)}/git/stashes`);

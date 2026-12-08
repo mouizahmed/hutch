@@ -14,6 +14,7 @@ import {
 } from "./PixelIcons";
 import { OpenPRModal } from "./BoxOps";
 import { DiffViewer, type ImagePair } from "./DiffViewer";
+import { FileInspector, type InspectView } from "./FileInspector";
 import type { DiffFile } from "../lib/diff";
 import { copyText } from "../lib/clipboard";
 import {
@@ -131,6 +132,17 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
   const [prOpen, setPrOpen] = useState(false);
   const [tab, setTab] = useState<"changes" | "history">("changes");
   const [commitSha, setCommitSha] = useState<string | null>(null);
+  // A file's blame or history, opened from a diff or from Files (#/…/git?file=path).
+  const [inspect, setInspect] = useState<{ path: string; view: InspectView } | null>(() => {
+    const file = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("file");
+    return file ? { path: file, view: "history" } : null;
+  });
+  const openCommit = (sha: string) => {
+    setInspect(null);
+    setTab("history");
+    setCommitSha(sha);
+  };
+  const inspectFile = (path: string, view: InspectView) => setInspect({ path, view });
 
   const load = useCallback(
     async (wake = false) => {
@@ -742,8 +754,17 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
             )}
           </div>
 
-          {tab === "history" ? (
-            <CommitPane boxId={box.id} sha={commitSha} onNotify={onNotify} />
+          {inspect ? (
+            <FileInspector
+              boxId={box.id}
+              path={inspect.path}
+              view={inspect.view}
+              onView={(v) => setInspect({ ...inspect, view: v })}
+              onClose={() => setInspect(null)}
+              onOpenCommit={openCommit}
+            />
+          ) : tab === "history" ? (
+            <CommitPane boxId={box.id} sha={commitSha} onNotify={onNotify} onFileAction={inspectFile} />
           ) : (
           <div className="flex max-h-[75vh] min-w-0 flex-col overflow-hidden rounded-[2px] border border-line bg-surface lg:max-h-none lg:min-h-0">
             <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-3.5 py-2">
@@ -764,7 +785,12 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
             {diffLoading && !diff ? (
               <div className="p-6 text-[13px] text-ink-3">Loading diff...</div>
             ) : diff?.text.trim() ? (
-              <DiffViewer text={diff.text} truncated={diff.truncated} imagesFor={(f) => imagesForSelection(box.id, selection, f)} />
+              <DiffViewer
+                text={diff.text}
+                truncated={diff.truncated}
+                imagesFor={(f) => imagesForSelection(box.id, selection, f)}
+                onFileAction={inspectFile}
+              />
             ) : (
               <div className="p-6 text-[13px] text-ink-3">No differences.</div>
             )}
@@ -1244,7 +1270,17 @@ function HistoryList({
 }
 
 /** A commit's message, author, parents and patch. */
-function CommitPane({ boxId, sha, onNotify }: { boxId: string; sha: string | null; onNotify: (msg: string) => void }) {
+function CommitPane({
+  boxId,
+  sha,
+  onNotify,
+  onFileAction,
+}: {
+  boxId: string;
+  sha: string | null;
+  onNotify: (msg: string) => void;
+  onFileAction: (path: string, view: InspectView) => void;
+}) {
   const [detail, setDetail] = useState<GitCommitDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -1302,6 +1338,7 @@ function CommitPane({ boxId, sha, onNotify }: { boxId: string; sha: string | nul
             before: detail.parents[0] ? api.gitBlobURL(boxId, `${detail.sha}^`, f.oldPath) : undefined,
             after: api.gitBlobURL(boxId, detail.sha, f.newPath),
           })}
+          onFileAction={onFileAction}
         />
       ) : (
         <div className="p-6 text-[13px] text-ink-3">No file changes.</div>

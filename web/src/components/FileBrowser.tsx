@@ -763,6 +763,13 @@ function EditorPane({
           {meta?.mode ? ` · ${meta.mode}` : ""}
         </span>
         <div className="flex shrink-0 items-center gap-2">
+          <a
+            href={`#/boxes/${encodeURIComponent(boxId)}/git?file=${encodeURIComponent(file.path)}`}
+            title="Blame and history of this file"
+            className="hover:text-ink"
+          >
+            Git history
+          </a>
           <button type="button" onClick={onReload} disabled={dirty} title={dirty ? "Save or discard first" : "Reload from the box"} className="hover:text-ink disabled:opacity-40">
             Reload
           </button>

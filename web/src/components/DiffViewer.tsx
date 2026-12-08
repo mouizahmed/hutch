@@ -31,10 +31,13 @@ export function DiffViewer({
   text,
   truncated,
   imagesFor,
+  onFileAction,
 }: {
   text: string;
   truncated?: boolean;
   imagesFor?: (file: DiffFile) => ImagePair | null;
+  /** Open a file's blame or history (offered on each file's header when set). */
+  onFileAction?: (path: string, view: "blame" | "history") => void;
 }) {
   const parsed = useMemo(() => parseDiff(text), [text]);
   const [layout, setLayoutState] = useState<DiffLayout>(storedLayout);
@@ -92,6 +95,27 @@ export function DiffViewer({
               </span>
               {f.status !== "modified" && (
                 <span className="shrink-0 rounded-[2px] border border-line-2 px-1.5 text-[11px] text-ink-2">{f.status}</span>
+              )}
+              {onFileAction && f.status !== "deleted" && (
+                <span className="flex shrink-0 gap-1" onClick={(e) => e.stopPropagation()}>
+                  {(["blame", "history"] as const).map((v) => (
+                    <span
+                      key={v}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => onFileAction(f.newPath || f.oldPath, v)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          onFileAction(f.newPath || f.oldPath, v);
+                        }
+                      }}
+                      className="rounded-[2px] border border-line-2 px-1.5 text-[11px] text-ink-2 hover:border-line-strong hover:text-ink"
+                    >
+                      {v === "blame" ? "Blame" : "History"}
+                    </span>
+                  ))}
+                </span>
               )}
               <span className="shrink-0 font-mono text-[11.5px]">
                 <span className="text-[var(--add-text)]">+{f.added}</span> <span className="text-[var(--del-text)]">−{f.removed}</span>

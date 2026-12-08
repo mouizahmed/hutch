@@ -591,3 +591,65 @@ func TestBlobRev(t *testing.T) {
 		}
 	}
 }
+
+func TestHTTPGitBlameAndFileHistory(t *testing.T) {
+	g := newGitBox(t, "feature")
+	g.commit(t, "a.txt", "one\ntwo\n", "add two")
+	g.act(t, "stage", map[string]any{"paths": []string{"a.txt"}}, http.StatusOK)
+	gitIn(t, g.root, "mv", "a.txt", "b.txt")
+	g.act(t, "commit", map[string]any{"message": "rename to b"}, http.StatusOK)
+	_ = os.WriteFile(filepath.Join(g.root, "b.txt"), []byte("one\ntwo\nthree\n"), 0o644)
+	g.commit(t, "other.txt", "x\n", "unrelated")
+	_ = os.WriteFile(filepath.Join(g.root, "b.txt"), []byte("one\ntwo\nthree\n"), 0o644)
+
+	type blameResp struct {
+		Lines   []blameLine            `json:"lines"`
+		Commits map[string]blameCommit `json:"commits"`
+	}
+	bl := decodeBody[blameResp](t, doHTTPJSON(t, http.MethodGet, g.url+"/blame?path=b.txt", g.token, nil))
+	if len(bl.Lines) != 3 || bl.Lines[0].Text != "one" || bl.Lines[2].Line != 3 {
+		t.Fatalf("blame lines = %+v", bl.Lines)
+	}
+	if c := bl.Commits[bl.Lines[0].SHA]; c.Summary != "init" || c.Author != "dev" {
+		t.Fatalf("line 1 blamed on %+v", c)
+	}
+	if c := bl.Commits[bl.Lines[1].SHA]; c.Summary != "add two" {
+		t.Fatalf("line 2 blamed on %+v", c)
+	}
+	if !strings.HasPrefix(bl.Lines[2].SHA, "0000000") {
+		t.Fatalf("uncommitted line 3 blamed on %s", bl.Lines[2].SHA)
+	}
+	head := decodeBody[blameResp](t, doHTTPJSON(t, http.MethodGet, g.url+"/blame?path=b.txt&rev=HEAD", g.token, nil))
+	if len(head.Lines) != 2 {
+		t.Fatalf("blame at HEAD = %+v", head.Lines)
+	}
+	wantStatus(t, doHTTPJSON(t, http.MethodGet, g.url+"/blame?path=b.txt&rev=--reverse", g.token, nil), http.StatusBadRequest, "rev as option")
+	wantStatus(t, doHTTPJSON(t, http.MethodGet, g.url+"/blame?path=../x", g.token, nil), http.StatusBadRequest, "path outside")
+
+	// History of b.txt follows the rename and leaves out the unrelated commit.
+	type logResp struct {
+		Commits []gitCommit `json:"commits"`
+	}
+	lg := decodeBody[logResp](t, doHTTPJSON(t, http.MethodGet, g.url+"/log?path=b.txt", g.token, nil))
+	var subjects []string
+	for _, c := range lg.Commits {
+		subjects = append(subjects, c.Subject)
+	}
+	if got := strings.Join(subjects, ","); got != "rename to b,add two,init" {
+		t.Fatalf("file history = %s", got)
+	}
+	// One commit, one file.
+	cd := decodeBody[gitCommitDetail](t, doHTTPJSON(t, http.MethodGet, g.url+"/commits/"+lg.Commits[1].SHA+"?path=a.txt", g.token, nil))
+	if !strings.Contains(cd.Diff, "+two") || strings.Contains(cd.Diff, "other.txt") || strings.Contains(cd.Diff, "file changed") {
+		t.Fatalf("per-file commit diff = %q", cd.Diff)
+	}
+}
+
+func TestParseBlame(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	out := sha + " 1 1 2\nauthor Ann\nauthor-time 100\nsummary first\nfilename x\n\tline one\n" + sha + " 2 2\n\tline two\n"
+	lines, commits := parseBlame(out)
+	if len(lines) != 2 || lines[1].Line != 2 || lines[1].Text != "line two" || commits[sha].Author != "Ann" || commits[sha].Time != 100 {
+		t.Fatalf("blame = %+v %+v", lines, commits)
+	}
+}

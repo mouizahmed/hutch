@@ -51,14 +51,21 @@ esac | head -c ` + "2097152"
 	// History from HEAD, newest first, then a line of the commits no remote
 	// branch has (not pushed). $1 is how many, $2 how many to skip.
 	gitLogScript = gitPrefix + `git rev-parse -q --verify HEAD >/dev/null || exit 0
-git log -n "$1" --skip="$2" --format='%H%x1f%h%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1e' HEAD
+fmt='%H%x1f%h%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1e'
+if [ -n "$3" ]; then git log -n "$1" --skip="$2" --format="$fmt" --follow HEAD -- "$3" || exit $?
+else git log -n "$1" --skip="$2" --format="$fmt" HEAD || exit $?; fi
 printf '\035'
 git rev-list -n 1000 HEAD --not --remotes`
 	// One commit: its header, a group separator, then its patch.
 	gitShowScript = gitPrefix + `git cat-file -e "$1^{commit}" 2>/dev/null || { echo "no commit $1" >&2; exit 2; }
 git show -s --format='%H%x1f%an%x1f%ae%x1f%at%x1f%P%x1f%B' "$1"
 printf '\035'
-git show --format= --no-ext-diff --no-textconv -M --stat --patch "$1" | head -c 2097152`
+if [ -n "$2" ]; then git show --format= --no-ext-diff --no-textconv -M --patch "$1" -- "$2"
+else git show --format= --no-ext-diff --no-textconv -M --stat --patch "$1"; fi | head -c 2097152`
+	// Who last changed each line, as git blame's porcelain output; $1 is a
+	// commit, or empty for the working tree.
+	gitBlameScript = gitPrefix + `git rev-parse -q --verify HEAD >/dev/null || { echo "no commits yet" >&2; exit 2; }
+if [ -n "$1" ]; then git blame --porcelain "$1" -- "$2"; else git blame --porcelain -- "$2"; fi | head -c 8388608`
 	// Fetch the base, then merge it or rebase onto it. A rebase is refused when
 	// any of this branch's commits is on a remote: it would need a force push.
 	gitUpdateScript = gitPrefix + `base=$1; how=$2
@@ -115,6 +122,7 @@ func (s *Server) registerGitRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/boxes/{id}/git/pr", s.withBoxAuth("boxes:read", s.httpGitPR))
 	mux.HandleFunc("GET /v1/boxes/{id}/git/stashes", s.withBoxAuth("boxes:read", s.httpGitStashes))
 	mux.HandleFunc("GET /v1/boxes/{id}/git/blob", s.withBoxAuth("boxes:read", s.httpGitBlob))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/blame", s.withBoxAuth("boxes:read", s.httpGitBlame))
 	mux.HandleFunc("GET /v1/boxes/{id}/git/stashes/{n}", s.withBoxAuth("boxes:read", s.httpGitStashShow))
 	mux.HandleFunc("GET /v1/boxes/{id}/git/commits/{sha}", s.withBoxAuth("boxes:read", s.httpGitShow))
 	mux.HandleFunc("POST /v1/boxes/{id}/git/{op}", s.withBoxAuth("exec", s.httpGitAction))
@@ -772,7 +780,17 @@ func (s *Server) httpGitLog(w http.ResponseWriter, r *http.Request, _ *api.APITo
 	q := r.URL.Query()
 	limit := parseClampedInt(q.Get("limit"), 50, 1, 200)
 	skip := parseClampedInt(q.Get("skip"), 0, 0, 1_000_000)
-	res, err := s.runGit(r.Context(), id, gitLogScript, nil, strconv.Itoa(limit+1), strconv.Itoa(skip))
+	// With a path, the history of that file, across renames.
+	file := ""
+	if q.Has("path") {
+		p, perr := gitPath(q.Get("path"))
+		if perr != nil {
+			writeJSONError(w, http.StatusBadRequest, perr.Error())
+			return
+		}
+		file = p
+	}
+	res, err := s.runGit(r.Context(), id, gitLogScript, nil, strconv.Itoa(limit+1), strconv.Itoa(skip), file)
 	if err != nil {
 		writeGitErr(w, err)
 		return
@@ -806,7 +824,17 @@ func (s *Server) httpGitShow(w http.ResponseWriter, r *http.Request, _ *api.APIT
 		writeJSONError(w, http.StatusBadRequest, "a commit is 4 to 64 lowercase hex digits")
 		return
 	}
-	res, err := s.runGit(r.Context(), id, gitShowScript, nil, sha)
+	// With a path, only that file's change in the commit.
+	file := ""
+	if r.URL.Query().Has("path") {
+		p, perr := gitPath(r.URL.Query().Get("path"))
+		if perr != nil {
+			writeJSONError(w, http.StatusBadRequest, perr.Error())
+			return
+		}
+		file = p
+	}
+	res, err := s.runGit(r.Context(), id, gitShowScript, nil, sha, file)
 	if err != nil {
 		writeGitErr(w, err)
 		return
@@ -1123,4 +1151,81 @@ func (s *Server) httpGitBlob(w http.ResponseWriter, r *http.Request, _ *api.APIT
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
+}
+
+type blameLine struct {
+	SHA  string `json:"sha"`
+	Line int    `json:"line"`
+	Text string `json:"text"`
+}
+
+type blameCommit struct {
+	Author  string `json:"author"`
+	Time    int64  `json:"time"`
+	Summary string `json:"summary"`
+}
+
+// parseBlame reads git blame --porcelain: a header per line ("sha orig final
+// [count]"), the commit's details the first time it appears, then the line
+// after a tab.
+func parseBlame(out string) ([]blameLine, map[string]blameCommit) {
+	lines := []blameLine{}
+	commits := map[string]blameCommit{}
+	var sha string
+	var final int
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(l, "\t") {
+			lines = append(lines, blameLine{SHA: sha, Line: final, Text: l[1:]})
+			continue
+		}
+		f := strings.Fields(l)
+		if len(f) >= 3 && len(f[0]) == 40 && strings.Trim(f[0], "0123456789abcdef") == "" {
+			sha = f[0]
+			final, _ = strconv.Atoi(f[2])
+			if _, ok := commits[sha]; !ok {
+				commits[sha] = blameCommit{}
+			}
+			continue
+		}
+		key, val, _ := strings.Cut(l, " ")
+		c := commits[sha]
+		switch key {
+		case "author":
+			c.Author = val
+		case "author-time":
+			c.Time, _ = strconv.ParseInt(val, 10, 64)
+		case "summary":
+			c.Summary = val
+		default:
+			continue
+		}
+		commits[sha] = c
+	}
+	return lines, commits
+}
+
+func (s *Server) httpGitBlame(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	if !s.checkNoWake(w, r, id) {
+		return
+	}
+	q := r.URL.Query()
+	p, err := gitPath(q.Get("path"))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// No rev: the file as it is now, uncommitted lines included.
+	rev := q.Get("rev")
+	if rev != "" && rev != "HEAD" && (len(rev) < 4 || len(rev) > 64 || strings.Trim(rev, "0123456789abcdef") != "") {
+		writeJSONError(w, http.StatusBadRequest, "rev is empty, HEAD or a commit")
+		return
+	}
+	res, err := s.runGit(r.Context(), id, gitBlameScript, nil, rev, p)
+	if err != nil {
+		writeGitErr(w, err)
+		return
+	}
+	lines, commits := parseBlame(res.Stdout)
+	writeJSON(w, http.StatusOK, map[string]any{"path": p, "rev": rev, "lines": lines, "commits": commits})
 }
