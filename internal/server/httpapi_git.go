@@ -2,11 +2,13 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
 )
@@ -25,7 +27,7 @@ const (
 // gitPrefix runs git in /workspace without prompts, optional index locks, or
 // pathspec magic; the arguments follow.
 const gitPrefix = `cd /workspace 2>/dev/null || { echo "this box has no /workspace" >&2; exit 44; }
-export GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 GIT_LITERAL_PATHSPECS=1
+export GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 GIT_LITERAL_PATHSPECS=1 GIT_EDITOR=true
 `
 
 const (
@@ -56,6 +58,22 @@ git rev-list -n 1000 HEAD --not --remotes`
 git show -s --format='%H%x1f%an%x1f%ae%x1f%at%x1f%P%x1f%B' "$1"
 printf '\035'
 git show --format= --no-ext-diff --no-textconv -M --stat --patch "$1" | head -c 2097152`
+	// Fetch the base, then merge it or rebase onto it. A rebase is refused when
+	// any of this branch's commits is on a remote: it would need a force push.
+	gitUpdateScript = gitPrefix + `base=$1; how=$2
+[ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "commit or stash your changes first" >&2; exit 2; }
+git fetch -q origin "$base" || exit $?
+if [ "$how" = rebase ]; then
+  mine=$(git rev-list "origin/$base..HEAD" | wc -l)
+  local=$(git rev-list "origin/$base..HEAD" --not --remotes | wc -l)
+  [ "$mine" = "$local" ] || { echo "some of this branch's commits are already pushed; rebasing them would need a force push, so merge instead" >&2; exit 2; }
+  GIT_EDITOR=true exec git rebase -q "origin/$base"
+fi
+exec git merge -q --no-edit "origin/$base"`
+	// Undo the last commit, keeping its changes staged; the first commit is
+	// undone by deleting the branch's only ref.
+	gitUndoScript = gitPrefix + `if git rev-parse -q --verify HEAD~1 >/dev/null; then exec git reset -q --soft HEAD~1; fi
+exec git update-ref -d HEAD`
 	gitBranchesScript = gitPrefix + `exec git for-each-ref --format='%(refname:short)%09%(upstream:short)%09%(upstream:track)' refs/heads`
 	// The commits a pull request from HEAD into $1 would hold, oldest first:
 	// subject, unit separator, body, record separator. Against origin's copy of
@@ -72,6 +90,7 @@ func (s *Server) registerGitRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/boxes/{id}/git/branches", s.withBoxAuth("boxes:read", s.httpGitBranches))
 	mux.HandleFunc("GET /v1/boxes/{id}/git/pr-draft", s.withBoxAuth("boxes:read", s.httpGitPRDraft))
 	mux.HandleFunc("GET /v1/boxes/{id}/git/log", s.withBoxAuth("boxes:read", s.httpGitLog))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/pr", s.withBoxAuth("boxes:read", s.httpGitPR))
 	mux.HandleFunc("GET /v1/boxes/{id}/git/commits/{sha}", s.withBoxAuth("boxes:read", s.httpGitShow))
 	mux.HandleFunc("POST /v1/boxes/{id}/git/{op}", s.withBoxAuth("exec", s.httpGitAction))
 }
@@ -87,16 +106,25 @@ type gitFile struct {
 }
 
 type gitStatus struct {
-	Branch    string    `json:"branch,omitempty"`
-	Detached  bool      `json:"detached,omitempty"`
-	Unborn    bool      `json:"unborn,omitempty"`
-	Commit    string    `json:"commit,omitempty"`
-	Upstream  string    `json:"upstream,omitempty"`
-	Ahead     int       `json:"ahead"`
-	Behind    int       `json:"behind"`
-	Base      string    `json:"base,omitempty"` // the box's default branch
-	Files     []gitFile `json:"files"`
-	Truncated bool      `json:"truncated,omitempty"`
+	// Operation is a merge, rebase, cherry-pick or revert in progress.
+	Operation string `json:"operation,omitempty"`
+	// HeadUnpushed: the last commit is on no remote branch, so it may be
+	// undone or amended without ever needing a force push.
+	HeadUnpushed bool   `json:"head_unpushed,omitempty"`
+	HeadSubject  string `json:"head_subject,omitempty"`
+	// BaseAhead and BaseBehind count commits against origin's base branch.
+	BaseAhead  int       `json:"base_ahead"`
+	BaseBehind int       `json:"base_behind"`
+	Branch     string    `json:"branch,omitempty"`
+	Detached   bool      `json:"detached,omitempty"`
+	Unborn     bool      `json:"unborn,omitempty"`
+	Commit     string    `json:"commit,omitempty"`
+	Upstream   string    `json:"upstream,omitempty"`
+	Ahead      int       `json:"ahead"`
+	Behind     int       `json:"behind"`
+	Base       string    `json:"base,omitempty"` // the box's default branch
+	Files      []gitFile `json:"files"`
+	Truncated  bool      `json:"truncated,omitempty"`
 }
 
 // parseGitStatus reads git status --porcelain=v2 --branch -z.
@@ -203,14 +231,46 @@ func writeGitErr(w http.ResponseWriter, err error) {
 	writeErr(w, err)
 }
 
+// gitStatusScript prints, separated by GS: git status, the operation in
+// progress, "unpushed" when HEAD is on no remote branch, HEAD's subject, and
+// "behind ahead" against origin/$1 (the base branch).
+const gitStatusScript = gitPrefix + `git status --porcelain=v2 --branch -z --untracked-files=all || exit $?
+printf '\035'
+g=$(git rev-parse --git-dir)
+if [ -d "$g/rebase-merge" ] || [ -d "$g/rebase-apply" ]; then printf rebase
+elif [ -f "$g/MERGE_HEAD" ]; then printf merge
+elif [ -f "$g/CHERRY_PICK_HEAD" ]; then printf cherry-pick
+elif [ -f "$g/REVERT_HEAD" ]; then printf revert; fi
+printf '\035'
+if head=$(git rev-parse -q --verify HEAD); then
+  [ "$(git rev-list -n 1 HEAD --not --remotes)" = "$head" ] && printf unpushed
+  printf '\035'
+  git log -1 --format=%s HEAD
+else printf '\035'; fi
+printf '\035'
+case $1 in -*|'') ;; *) git rev-parse -q --verify "refs/remotes/origin/$1" >/dev/null && git rev-list --left-right --count "origin/$1...HEAD" ;; esac`
+
 func (s *Server) gitStatusOf(ctx context.Context, id string) (gitStatus, error) {
-	res, err := s.runGit(ctx, id, gitPlainScript, nil, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all")
+	base := ""
+	if b, err := s.store.box(id); err == nil {
+		base = b.Base
+	}
+	res, err := s.runGit(ctx, id, gitStatusScript, nil, base)
 	if err != nil {
 		return gitStatus{}, err
 	}
-	st := parseGitStatus(res.Stdout)
-	if b, err := s.store.box(id); err == nil {
-		st.Base = b.Base
+	parts := strings.SplitN(res.Stdout, "\x1d", 5)
+	for len(parts) < 5 {
+		parts = append(parts, "")
+	}
+	st := parseGitStatus(parts[0])
+	st.Base = base
+	st.Operation = strings.TrimSpace(parts[1])
+	st.HeadUnpushed = strings.TrimSpace(parts[2]) == "unpushed"
+	st.HeadSubject = strings.TrimSpace(parts[3])
+	if f := strings.Fields(parts[4]); len(f) == 2 {
+		st.BaseBehind, _ = strconv.Atoi(f[0])
+		st.BaseAhead, _ = strconv.Atoi(f[1])
 	}
 	return st, nil
 }
@@ -316,6 +376,16 @@ type gitActionRequest struct {
 	All     bool     `json:"all"`
 	Message string   `json:"message"`
 	Branch  string   `json:"branch"`
+	// To is a branch's new name (rename-branch).
+	To string `json:"to"`
+	// Strategy is merge or rebase (update).
+	Strategy string `json:"strategy"`
+	// Side is ours or theirs (resolve).
+	Side string `json:"side"`
+	// Force deletes a branch that isn't merged (delete-branch).
+	Force bool `json:"force"`
+	// Index is a stash entry (stash-pop, stash-apply, stash-drop).
+	Index int `json:"index"`
 }
 
 func (s *Server) httpGitAction(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -441,6 +511,88 @@ func (s *Server) httpGitAction(w http.ResponseWriter, r *http.Request, _ *api.AP
 	case "push":
 		// Never forced; the current branch to its name on origin, tracked after.
 		res, err = s.runGit(ctx, id, gitPlainScript, nil, "push", "-u", "origin", "HEAD")
+	case "update":
+		// Bring origin's base branch into this one. A conflict isn't an error:
+		// the status that follows shows the operation and the conflicted files.
+		strategy := req.Strategy
+		if strategy != "merge" && strategy != "rebase" {
+			writeJSONError(w, http.StatusBadRequest, "strategy is merge or rebase")
+			return
+		}
+		b, berr := s.store.box(id)
+		if berr != nil || b.Base == "" || strings.HasPrefix(b.Base, "-") {
+			writeJSONError(w, http.StatusBadRequest, "this box has no base branch to update from")
+			return
+		}
+		res, err = s.runGit(ctx, id, gitUpdateScript, nil, b.Base, strategy)
+		if err != nil {
+			if st, serr := s.gitStatusOf(ctx, id); serr == nil && st.Operation != "" {
+				writeJSON(w, http.StatusOK, map[string]any{"status": st, "output": strings.TrimSpace(res.Stdout + res.Stderr), "conflicts": true})
+				return
+			}
+		}
+	case "continue", "abort":
+		st, serr := s.gitStatusOf(ctx, id)
+		if serr != nil {
+			writeGitErr(w, serr)
+			return
+		}
+		if st.Operation == "" {
+			writeJSONError(w, http.StatusConflict, "no merge, rebase, cherry-pick or revert is in progress")
+			return
+		}
+		if op == "continue" && st.Operation == "merge" {
+			// Finishing a merge is a commit with git's prepared message.
+			res, err = s.runGit(ctx, id, gitPlainScript, nil, "commit", "--no-edit", "-q")
+		} else {
+			res, err = s.runGit(ctx, id, gitPlainScript, nil, st.Operation, "--"+op)
+		}
+		if err != nil && op == "continue" {
+			if st2, serr := s.gitStatusOf(ctx, id); serr == nil && st2.Operation != "" && hasConflicts(st2) {
+				writeJSON(w, http.StatusOK, map[string]any{"status": st2, "output": strings.TrimSpace(res.Stdout + res.Stderr), "conflicts": true})
+				return
+			}
+		}
+	case "resolve":
+		// Take one side of each conflicted file whole, then mark it resolved.
+		ps, ok := paths()
+		if !ok {
+			return
+		}
+		if req.Side != "ours" && req.Side != "theirs" {
+			writeJSONError(w, http.StatusBadRequest, "side is ours or theirs")
+			return
+		}
+		if res, err = s.runGit(ctx, id, gitPlainScript, nil, append([]string{"checkout", "--" + req.Side, "--"}, ps...)...); err == nil {
+			res, err = s.runGit(ctx, id, gitPlainScript, nil, append([]string{"add", "--"}, ps...)...)
+		}
+	case "undo-commit":
+		// Only a commit no remote has: its changes go back to staged.
+		st, serr := s.gitStatusOf(ctx, id)
+		if serr != nil {
+			writeGitErr(w, serr)
+			return
+		}
+		if !st.HeadUnpushed || st.Operation != "" {
+			writeJSONError(w, http.StatusConflict, "the last commit is already pushed (or an operation is in progress); undoing it would rewrite shared history")
+			return
+		}
+		res, err = s.runGit(ctx, id, gitUndoScript, nil)
+	case "amend":
+		st, serr := s.gitStatusOf(ctx, id)
+		if serr != nil {
+			writeGitErr(w, serr)
+			return
+		}
+		if !st.HeadUnpushed || st.Operation != "" {
+			writeJSONError(w, http.StatusConflict, "the last commit is already pushed (or an operation is in progress); amending it would rewrite shared history")
+			return
+		}
+		if msg := strings.TrimSpace(req.Message); msg != "" {
+			res, err = s.runGit(ctx, id, gitPlainScript, []byte(msg+"\n"), "commit", "-q", "--amend", "-F", "-")
+		} else {
+			res, err = s.runGit(ctx, id, gitPlainScript, nil, "commit", "-q", "--amend", "--no-edit")
+		}
 	default:
 		writeJSONError(w, http.StatusNotFound, "unknown git action "+strconv.Quote(op))
 		return
@@ -613,4 +765,117 @@ func (s *Server) httpGitShow(w http.ResponseWriter, r *http.Request, _ *api.APIT
 		d.Parents = []string{}
 	}
 	writeJSON(w, http.StatusOK, d)
+}
+
+func hasConflicts(st gitStatus) bool {
+	for _, f := range st.Files {
+		if f.Kind == "conflict" {
+			return true
+		}
+	}
+	return false
+}
+
+// gitPRScript asks gh about the pull request for the current branch.
+const gitPRScript = gitPrefix + `export GH_PROMPT_DISABLED=1 NO_COLOR=1
+command -v gh >/dev/null 2>&1 || { echo "gh is not installed in this box" >&2; exit 3; }
+exec gh pr view --json number,url,state,title,isDraft,baseRefName,headRefName,reviewDecision,statusCheckRollup`
+
+type ghCheck struct {
+	Typename   string `json:"__typename"`
+	Name       string `json:"name"`
+	Context    string `json:"context"`
+	Status     string `json:"status"`     // CheckRun: QUEUED, IN_PROGRESS, COMPLETED
+	Conclusion string `json:"conclusion"` // CheckRun: SUCCESS, FAILURE, NEUTRAL, SKIPPED, ...
+	State      string `json:"state"`      // StatusContext: SUCCESS, FAILURE, ERROR, PENDING
+}
+
+type ghPR struct {
+	Number         int       `json:"number"`
+	URL            string    `json:"url"`
+	State          string    `json:"state"` // OPEN, CLOSED, MERGED
+	Title          string    `json:"title"`
+	IsDraft        bool      `json:"isDraft"`
+	BaseRefName    string    `json:"baseRefName"`
+	HeadRefName    string    `json:"headRefName"`
+	ReviewDecision string    `json:"reviewDecision"`
+	Checks         []ghCheck `json:"statusCheckRollup"`
+}
+
+type prChecks struct {
+	Passed  int      `json:"passed"`
+	Failed  int      `json:"failed"`
+	Pending int      `json:"pending"`
+	Failing []string `json:"failing,omitempty"`
+}
+
+type prStatus struct {
+	Number int      `json:"number"`
+	URL    string   `json:"url"`
+	State  string   `json:"state"`
+	Title  string   `json:"title"`
+	Draft  bool     `json:"draft,omitempty"`
+	Base   string   `json:"base"`
+	Review string   `json:"review,omitempty"`
+	Checks prChecks `json:"checks"`
+}
+
+func summarizeChecks(cs []ghCheck) prChecks {
+	var c prChecks
+	for _, k := range cs {
+		name := k.Name
+		if name == "" {
+			name = k.Context
+		}
+		result := k.Conclusion
+		if k.Typename == "StatusContext" || (k.Status == "" && k.State != "") {
+			result = k.State
+		} else if k.Status != "" && k.Status != "COMPLETED" {
+			result = "PENDING"
+		}
+		switch result {
+		case "SUCCESS", "NEUTRAL", "SKIPPED":
+			c.Passed++
+		case "PENDING", "EXPECTED", "":
+			c.Pending++
+		default:
+			c.Failed++
+			c.Failing = append(c.Failing, name)
+		}
+	}
+	return c
+}
+
+// httpGitPR is the pull request for the current branch, or null. gh failing
+// for any other reason (not installed, not logged in) is reported, not fatal.
+func (s *Server) httpGitPR(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	if !s.checkNoWake(w, r, id) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	res, err := s.runGit(ctx, id, gitPRScript, nil)
+	if err != nil {
+		var ge *gitError
+		if errors.As(err, &ge) {
+			msg := ge.msg
+			if strings.Contains(msg, "no pull requests found") || strings.Contains(msg, "no open pull requests") {
+				msg = ""
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"pr": nil, "error": msg})
+			return
+		}
+		writeErr(w, err)
+		return
+	}
+	var pr ghPR
+	if err := json.Unmarshal([]byte(res.Stdout), &pr); err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"pr": nil, "error": "unexpected gh output"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"pr": prStatus{
+		Number: pr.Number, URL: pr.URL, State: pr.State, Title: pr.Title, Draft: pr.IsDraft,
+		Base: pr.BaseRefName, Review: pr.ReviewDecision, Checks: summarizeChecks(pr.Checks),
+	}})
 }

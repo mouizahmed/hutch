@@ -23,6 +23,7 @@ import {
   type GitCommitDetail,
   type GitFile,
   type GitStatus,
+  type PullRequestStatus,
 } from "../lib/api";
 
 interface GitViewProps {
@@ -91,6 +92,26 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
   const [diff, setDiff] = useState<{ text: string; truncated?: boolean } | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
   const [message, setMessage] = useState("");
+  const [amend, setAmend] = useState(false);
+  const [pr, setPr] = useState<PullRequestStatus | null>(null);
+  const [prError, setPrError] = useState<string | null>(null);
+  const [updateMenu, setUpdateMenu] = useState(false);
+  const updateRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!updateMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (updateRef.current && !updateRef.current.contains(e.target as Node)) setUpdateMenu(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setUpdateMenu(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [updateMenu]);
   const [copied, setCopied] = useState(false);
   const [prOpen, setPrOpen] = useState(false);
   const [tab, setTab] = useState<"changes" | "history">("changes");
@@ -158,13 +179,35 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
     [files],
   );
 
+  const loadPR = useCallback(() => {
+    api
+      .gitPR(box.id)
+      .then((r) => {
+        setPr(r.pr);
+        setPrError(r.error || null);
+      })
+      .catch(() => setPr(null));
+  }, [box.id]);
+  // The pull request for this branch, once the status names the branch, and
+  // again whenever the branch changes.
+  const branchName = status?.branch;
+  useEffect(() => {
+    if (branchName) loadPR();
+    else setPr(null);
+  }, [branchName, loadPR]);
+
   const run = async (op: GitAction, body: Parameters<typeof api.gitAction>[2] = {}, done?: string) => {
     setBusy(op);
     setActionError(null);
     try {
       const res = await api.gitAction(box.id, op, body);
       setStatus(res.status);
-      if (done) onNotify(done);
+      if (res.conflicts) {
+        onNotify("Stopped on conflicts: resolve them, then Continue");
+      } else if (done) {
+        onNotify(done);
+      }
+      if (op === "push") loadPR();
       return true;
     } catch (err) {
       setActionError(errText(err, `git ${op} failed`));
@@ -192,9 +235,33 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
   }, [status, files, selection]);
 
   const commit = async () => {
+    if (amend) {
+      if (await run("amend", { message }, "Amended the last commit")) {
+        setMessage("");
+        setAmend(false);
+      }
+      return;
+    }
     if (!message.trim() || groups.staged.length === 0) return;
     if (await run("commit", { message }, "Committed")) setMessage("");
   };
+
+  const undoCommit = () => {
+    if (window.confirm(`Undo "${status?.head_subject}"? Its changes stay staged; nothing was pushed, so nothing else changes.`)) {
+      void run("undo-commit", {}, "Undid the last commit");
+    }
+  };
+
+  const update = async (strategy: "merge" | "rebase") => {
+    setUpdateMenu(false);
+    await run("update", { strategy }, `Updated from ${status?.base}`);
+  };
+
+  // In a merge "ours" is this branch; in a rebase it's the base being rebased onto.
+  const sides =
+    status?.operation === "rebase"
+      ? { ours: `Take ${status.base ?? "base"}`, theirs: "Keep mine" }
+      : { ours: "Keep mine", theirs: `Take ${status?.operation === "merge" ? (status.base ?? "theirs") : "theirs"}` };
 
   const discard = (paths: string[], untracked: boolean) => {
     const what = paths.length === 1 ? paths[0] : `${paths.length} files`;
@@ -244,6 +311,12 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
               <span>{status.upstream ? `→ ${status.upstream}` : "no upstream"}</span>
               {status.ahead > 0 && <span className="text-ink">↑{status.ahead}</span>}
               {status.behind > 0 && <span className="text-warn">↓{status.behind}</span>}
+              {pr && <PRChip pr={pr} />}
+              {!pr && prError && (
+                <span title={prError} className="text-ink-3">
+                  PR status unavailable
+                </span>
+              )}
             </div>
           )}
         </div>
@@ -269,18 +342,66 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
           >
             {busy === "push" ? "Pushing..." : `Push${status?.ahead ? ` ↑${status.ahead}` : ""}`}
           </button>
-          {(status?.base || box.base) && (
-            <button
-              type="button"
-              disabled={!status || busy !== null}
-              title="Push this branch and open a pull request with gh"
-              onClick={() => setPrOpen(true)}
-              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
-            >
-              <GitHub className="h-3.5 w-3.5" />
-              Open PR
-            </button>
+          {status?.base && status.branch && status.branch !== status.base && !status.operation && (
+            <div ref={updateRef} className="relative">
+              <button
+                type="button"
+                disabled={busy !== null}
+                aria-haspopup="menu"
+                aria-expanded={updateMenu}
+                onClick={() => setUpdateMenu((v) => !v)}
+                title={`Bring origin/${status.base} into ${status.branch}`}
+                className={btn}
+              >
+                {busy === "update" ? "Updating..." : `Update from ${status.base}${status.base_behind ? ` ↓${status.base_behind}` : ""}`}
+                <ChevronDown className="h-4 w-4 text-ink-2" />
+              </button>
+              {updateMenu && (
+                <div role="menu" className="absolute top-full right-0 z-30 mt-1 w-[300px] rounded-[2px] border border-line-2 bg-bg py-1 shadow-lg">
+                  {(
+                    [
+                      ["merge", "Merge", `Adds a merge commit. Safe on a pushed branch.`],
+                      ["rebase", "Rebase", `Replays your commits on top of ${status.base}. Only while none of them is pushed.`],
+                    ] as const
+                  ).map(([k, title, desc]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => void update(k)}
+                      className="block w-full px-3.5 py-2.5 text-left hover:bg-surface-2"
+                    >
+                      <span className="block text-[14px] text-ink">{title}</span>
+                      <span className="block text-[12px] text-ink-3">{desc}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
+          {(status?.base || box.base) &&
+            (pr && pr.state === "OPEN" ? (
+              <a
+                href={pr.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover"
+              >
+                <GitHub className="h-3.5 w-3.5" />
+                View PR #{pr.number}
+              </a>
+            ) : (
+              <button
+                type="button"
+                disabled={!status || busy !== null}
+                title="Push this branch and open a pull request with gh"
+                onClick={() => setPrOpen(true)}
+                className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+              >
+                <GitHub className="h-3.5 w-3.5" />
+                Open PR
+              </button>
+            ))}
           <button type="button" disabled={loading || asleepGate} onClick={() => void load(false)} className={btn}>
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
             Refresh
@@ -288,7 +409,39 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
         </div>
       </div>
 
-      {status && (onBase || status.detached) && (
+      {status?.operation && (
+        <div className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-[2px] border border-warn bg-surface-2 px-3.5 py-2.5">
+          <span className="text-[13px] text-ink">
+            {status.operation === "rebase" ? `Rebasing onto ${status.base ?? "the base"}` : `${status.operation[0].toUpperCase()}${status.operation.slice(1)} in progress`}
+            {groups.conflicts.length > 0
+              ? `: ${groups.conflicts.length} conflicted file${groups.conflicts.length === 1 ? "" : "s"}. Take a side, or edit the file in Files and mark it resolved, then Continue.`
+              : ". No conflicts left: Continue to finish."}
+          </span>
+          <span className="flex gap-2">
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => {
+                if (window.confirm(`Abort the ${status.operation}? The branch goes back to where it was before it started.`)) {
+                  void run("abort", {}, "Aborted");
+                }
+              }}
+              className="h-11 rounded-[2px] border border-err-line bg-err-bg px-4 text-[14px] text-err disabled:opacity-45"
+            >
+              Abort
+            </button>
+            <button
+              type="button"
+              disabled={busy !== null || groups.conflicts.length > 0}
+              onClick={() => void run("continue", {}, `Finished the ${status.operation}`)}
+              className="h-11 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+            >
+              Continue
+            </button>
+          </span>
+        </div>
+      )}
+      {status && (onBase || status.detached) && !status.operation && (
         <div className="mb-4 shrink-0 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2.5 text-[12.5px] text-ink-2">
           {status.detached
             ? "HEAD is detached. Create a branch before committing so the work has a name."
@@ -367,11 +520,16 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
               {files.length === 0 && !loading && <div className="p-3.5 text-[12.5px] text-ink-3">Working tree is clean.</div>}
               <Group
                 title="Conflicts"
+                pinned
                 files={groups.conflicts}
                 mode="unstaged"
                 selection={selection}
                 onSelect={select}
-                actions={(f) => [{ label: "Mark resolved", run: () => void run("stage", { paths: [f.path] }, "Marked resolved") }]}
+                actions={(f) => [
+                  { label: sides.ours, run: () => void run("resolve", { paths: [f.path], side: "ours" }, `${sides.ours}: ${f.path}`) },
+                  { label: sides.theirs, run: () => void run("resolve", { paths: [f.path], side: "theirs" }, `${sides.theirs}: ${f.path}`) },
+                  { label: "Resolved", title: "Mark resolved after editing it", run: () => void run("stage", { paths: [f.path] }, "Marked resolved") },
+                ]}
               />
               <Group
                 title="Staged"
@@ -423,20 +581,44 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
                     void commit();
                   }
                 }}
-                placeholder={`Commit message: ${groups.staged.length} staged file${groups.staged.length === 1 ? "" : "s"} to ${status?.branch ?? "HEAD"}`}
+                placeholder={
+                  amend
+                    ? "New message (empty: keep it)"
+                    : `Commit message: ${groups.staged.length} staged file${groups.staged.length === 1 ? "" : "s"} to ${status?.branch ?? "HEAD"}`
+                }
                 className="w-full rounded-[2px] border border-line-2 bg-bg p-2.5 text-[13px] text-ink placeholder-ink-3"
               />
               <div className="mt-2 flex items-center justify-between gap-2">
-                <span className="text-[11.5px] text-ink-3">Commits only what's staged. ⌘/Ctrl+Enter</span>
+                <span className="text-[11.5px] text-ink-3">
+                  {amend ? "Adds what's staged to the last commit." : "Commits only what's staged."} ⌘/Ctrl+Enter
+                </span>
                 <button
                   type="button"
-                  disabled={!message.trim() || groups.staged.length === 0 || busy !== null}
+                  disabled={busy !== null || !!status?.operation || (!amend && (!message.trim() || groups.staged.length === 0))}
                   onClick={() => void commit()}
                   className="h-11 shrink-0 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
                 >
-                  {busy === "commit" ? "Committing..." : "Commit"}
+                  {busy === "commit" || busy === "amend" ? "Saving..." : amend ? "Amend" : "Commit"}
                 </button>
               </div>
+              {status?.head_unpushed && !status.operation && (
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5 text-[12.5px]">
+                  <label className="flex items-center gap-2 text-ink-2" title="Only offered while the last commit isn't pushed">
+                    <input
+                      type="checkbox"
+                      checked={amend}
+                      onChange={(e) => {
+                        setAmend(e.target.checked);
+                        if (e.target.checked && !message.trim()) setMessage(status.head_subject ?? "");
+                      }}
+                    />
+                    Amend last commit
+                  </label>
+                  <button type="button" disabled={busy !== null} onClick={undoCommit} className="text-ink-2 hover:text-ink disabled:opacity-45">
+                    Undo “{status.head_subject}”
+                  </button>
+                </div>
+              )}
             </div>
             </>
             )}
@@ -498,6 +680,7 @@ function Group({
   onSelect,
   header,
   actions,
+  pinned,
 }: {
   title: string;
   files: GitFile[];
@@ -507,6 +690,8 @@ function Group({
   onSelect: (mode: DiffMode, path?: string) => void;
   header?: { label: string; run: () => void };
   actions: (f: GitFile) => RowAction[];
+  /** Show the row actions all the time, not only on hover (conflicts). */
+  pinned?: boolean;
 }) {
   if (files.length === 0) return null;
   return (
@@ -535,7 +720,9 @@ function Group({
               <span className={`w-4 shrink-0 text-center font-semibold ${letterColor(c)}`}>{letter(c)}</span>
               <span className="truncate text-ink">{f.path}</span>
             </button>
-            <span className="flex shrink-0 items-center gap-0.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
+            <span
+              className={`flex shrink-0 items-center gap-0.5 ${pinned ? "" : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"}`}
+            >
               {actions(f).map((a) => (
                 <button
                   key={a.label}
@@ -543,7 +730,7 @@ function Group({
                   title={a.title ?? a.label}
                   aria-label={`${a.title ?? a.label} ${f.path}`}
                   onClick={a.run}
-                  className={`inline-flex h-6 min-w-6 items-center justify-center rounded-[2px] px-1 font-mono text-[12px] ${
+                  className={`inline-flex h-6 min-w-6 items-center justify-center rounded-[2px] px-1 font-mono text-[12px] ${pinned ? "border border-line-2 px-1.5 font-sans" : ""} ${
                     a.danger ? "text-ink-2 hover:bg-err-bg hover:text-err" : "text-ink-2 hover:bg-surface-3 hover:text-ink"
                   }`}
                 >
@@ -953,5 +1140,34 @@ function CommitPane({ boxId, sha, onNotify }: { boxId: string; sha: string | nul
       </div>
       {detail.diff.trim() ? <DiffLines text={detail.diff} truncated={detail.truncated} /> : <div className="p-6 text-[13px] text-ink-3">No file changes.</div>}
     </div>
+  );
+}
+
+/** The branch's pull request: state, checks and review, linked to GitHub. */
+function PRChip({ pr }: { pr: PullRequestStatus }) {
+  const c = pr.checks;
+  const state = pr.draft && pr.state === "OPEN" ? "draft" : pr.state.toLowerCase();
+  const stateColor = pr.state === "MERGED" ? "text-accent-ink" : pr.state === "CLOSED" ? "text-err" : "text-ok";
+  const checksTitle = c.failing?.length ? `Failing: ${c.failing.join(", ")}` : undefined;
+  return (
+    <a
+      href={pr.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={pr.title}
+      className="inline-flex h-7 items-center gap-2 rounded-[2px] border border-line-2 px-2 text-ink-2 hover:border-line-strong hover:text-ink"
+    >
+      <span className="text-ink">#{pr.number}</span>
+      <span className={stateColor}>{state}</span>
+      {c.passed + c.failed + c.pending > 0 && (
+        <span title={checksTitle} className="flex gap-1.5">
+          {c.passed > 0 && <span className="text-ok">✓{c.passed}</span>}
+          {c.failed > 0 && <span className="text-err">✗{c.failed}</span>}
+          {c.pending > 0 && <span className="text-warn">●{c.pending}</span>}
+        </span>
+      )}
+      {pr.review === "APPROVED" && <span className="text-ok">approved</span>}
+      {pr.review === "CHANGES_REQUESTED" && <span className="text-err">changes requested</span>}
+    </a>
   );
 }

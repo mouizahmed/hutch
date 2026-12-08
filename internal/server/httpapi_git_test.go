@@ -275,3 +275,178 @@ func TestHTTPGitPanel(t *testing.T) {
 	wantStatus(t, doHTTPJSON(t, http.MethodGet, base+"/status", ro.Secret, nil), http.StatusOK, "ro status")
 	wantStatus(t, doHTTPJSON(t, http.MethodPost, base+"/stage", ro.Secret, map[string]any{"all": true}), http.StatusForbidden, "ro stage")
 }
+
+// gitBox is a box whose /workspace is a real clone of a local bare origin.
+type gitBox struct {
+	tmp, origin, root, url, token string
+}
+
+func newGitBox(t *testing.T, branch string) gitBox {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+	tmp := t.TempDir()
+	g := gitBox{tmp: tmp, origin: filepath.Join(tmp, "origin.git"), root: filepath.Join(tmp, "ws")}
+	gitIn(t, tmp, "init", "-q", "--bare", "-b", "main", g.origin)
+	gitIn(t, tmp, "clone", "-q", g.origin, g.root)
+	gitIn(t, g.root, "config", "user.email", "dev@box")
+	gitIn(t, g.root, "config", "user.name", "dev")
+	gitIn(t, g.root, "switch", "-q", "-c", "main")
+	_ = os.WriteFile(filepath.Join(g.root, "a.txt"), []byte("one\n"), 0o644)
+	gitIn(t, g.root, "add", "a.txt")
+	gitIn(t, g.root, "commit", "-qm", "init")
+	gitIn(t, g.root, "push", "-q", "-u", "origin", "main")
+	gitIn(t, g.root, "switch", "-q", "-c", branch)
+
+	s, err := New(Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := &localBoxExec{root: g.root}
+	mux, streams := local.mux()
+	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "host", Online: true, CPUs: 4, MemMiB: 8192}, mux, streams)
+	if err := s.store.putBox(api.Box{ID: "b1", Worker: "w1", State: "running", Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.store.setBoxGit("b1", branch, "main")
+	admin, err := s.createToken(api.TokenCreateParams{Name: "admin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(s.HTTPHandler())
+	t.Cleanup(ts.Close)
+	g.url, g.token = ts.URL+"/v1/boxes/b1/git", admin.Secret
+	return g
+}
+
+// upstream commits to origin's main from another clone.
+func (g gitBox) upstream(t *testing.T, file, content, msg string) {
+	t.Helper()
+	other := filepath.Join(g.tmp, "other")
+	if _, err := os.Stat(other); err != nil {
+		gitIn(t, g.tmp, "clone", "-q", g.origin, other)
+		gitIn(t, other, "config", "user.email", "up@stream")
+		gitIn(t, other, "config", "user.name", "up")
+	}
+	gitIn(t, other, "pull", "-q")
+	_ = os.WriteFile(filepath.Join(other, file), []byte(content), 0o644)
+	gitIn(t, other, "add", file)
+	gitIn(t, other, "commit", "-qm", msg)
+	gitIn(t, other, "push", "-q", "origin", "main")
+}
+
+type gitActResp struct {
+	Status    gitStatus `json:"status"`
+	Conflicts bool      `json:"conflicts"`
+}
+
+func (g gitBox) act(t *testing.T, op string, body any, want int) gitActResp {
+	t.Helper()
+	resp := doHTTPJSON(t, http.MethodPost, g.url+"/"+op, g.token, body)
+	if resp.StatusCode != want {
+		t.Fatalf("%s: %s", op, wantStatus(t, resp, want, op))
+	}
+	if want != http.StatusOK {
+		resp.Body.Close()
+		return gitActResp{}
+	}
+	return decodeBody[gitActResp](t, resp)
+}
+
+func (g gitBox) commit(t *testing.T, file, content, msg string) gitStatus {
+	t.Helper()
+	_ = os.WriteFile(filepath.Join(g.root, file), []byte(content), 0o644)
+	g.act(t, "stage", map[string]any{"paths": []string{file}}, http.StatusOK)
+	return g.act(t, "commit", map[string]any{"message": msg}, http.StatusOK).Status
+}
+
+func TestHTTPGitUndoAmendUpdateConflicts(t *testing.T) {
+	g := newGitBox(t, "feature")
+
+	// Amend and undo work only on a commit no remote has.
+	st := g.commit(t, "a.txt", "feature\n", "feat")
+	if !st.HeadUnpushed || st.HeadSubject != "feat" || st.BaseAhead != 1 {
+		t.Fatalf("after commit = %+v", st)
+	}
+	if st = g.act(t, "amend", map[string]any{"message": "feat, amended"}, http.StatusOK).Status; st.HeadSubject != "feat, amended" {
+		t.Fatalf("after amend = %+v", st)
+	}
+	st = g.act(t, "undo-commit", nil, http.StatusOK).Status
+	if st.HeadSubject != "init" || st.HeadUnpushed || len(st.Files) != 1 || st.Files[0].Index != "M" {
+		t.Fatalf("after undo = %+v", st)
+	}
+	g.act(t, "undo-commit", nil, http.StatusConflict) // init is on origin
+	g.act(t, "amend", nil, http.StatusConflict)
+	g.act(t, "commit", map[string]any{"message": "feat"}, http.StatusOK)
+
+	// A conflicting merge from main: taking main's side, then continuing.
+	g.upstream(t, "a.txt", "main\n", "main changes a")
+	g.act(t, "continue", nil, http.StatusConflict) // nothing in progress
+	up := g.act(t, "update", map[string]any{"strategy": "merge"}, http.StatusOK)
+	if !up.Conflicts || up.Status.Operation != "merge" || !hasConflicts(up.Status) {
+		t.Fatalf("merge = %+v", up)
+	}
+	st = g.act(t, "resolve", map[string]any{"paths": []string{"a.txt"}, "side": "theirs"}, http.StatusOK).Status
+	if hasConflicts(st) || st.Operation != "merge" {
+		t.Fatalf("after resolve = %+v", st)
+	}
+	if st = g.act(t, "continue", nil, http.StatusOK).Status; st.Operation != "" || st.BaseBehind != 0 {
+		t.Fatalf("after continue = %+v", st)
+	}
+	if b, _ := os.ReadFile(filepath.Join(g.root, "a.txt")); string(b) != "main\n" {
+		t.Fatalf("a.txt = %q", b)
+	}
+	if parents := gitIn(t, g.root, "log", "-1", "--format=%P"); len(strings.Fields(parents)) != 2 {
+		t.Fatalf("merge commit parents = %q", parents)
+	}
+
+	// Once pushed, a rebase is refused (it would need a force push).
+	g.act(t, "push", nil, http.StatusOK)
+	g.upstream(t, "c.txt", "c\n", "main adds c")
+	g.act(t, "update", map[string]any{"strategy": "rebase"}, http.StatusUnprocessableEntity)
+	g.act(t, "update", map[string]any{"strategy": "squash"}, http.StatusBadRequest)
+
+	// Unpushed work rebases cleanly; a conflicting rebase can be aborted.
+	// (feature's commits are pushed, so start feature2 from main.)
+	gitIn(t, g.root, "fetch", "-q", "origin")
+	gitIn(t, g.root, "switch", "-q", "-c", "feature2", "origin/main~1")
+	g.commit(t, "b.txt", "b\n", "add b")
+	if st = g.act(t, "update", map[string]any{"strategy": "rebase"}, http.StatusOK).Status; st.Operation != "" || st.BaseBehind != 0 || st.BaseAhead != 1 {
+		t.Fatalf("clean rebase = %+v", st)
+	}
+	g.commit(t, "a.txt", "mine\n", "mine")
+	g.upstream(t, "a.txt", "theirs\n", "main changes a again")
+	up = g.act(t, "update", map[string]any{"strategy": "rebase"}, http.StatusOK)
+	if !up.Conflicts || up.Status.Operation != "rebase" {
+		t.Fatalf("conflicting rebase = %+v", up)
+	}
+	if st = g.act(t, "abort", nil, http.StatusOK).Status; st.Operation != "" || st.Branch != "feature2" {
+		t.Fatalf("after abort = %+v", st)
+	}
+	if b, _ := os.ReadFile(filepath.Join(g.root, "a.txt")); string(b) != "mine\n" {
+		t.Fatalf("a.txt after abort = %q", b)
+	}
+
+	// Updating with uncommitted changes is refused before anything runs.
+	_ = os.WriteFile(filepath.Join(g.root, "a.txt"), []byte("dirty\n"), 0o644)
+	g.act(t, "update", map[string]any{"strategy": "merge"}, http.StatusUnprocessableEntity)
+
+	// No GitHub remote here: the PR lookup says so instead of failing.
+	pr := decodeBody[map[string]any](t, doHTTPJSON(t, http.MethodGet, g.url+"/pr", g.token, nil))
+	if pr["pr"] != nil {
+		t.Fatalf("pr = %+v", pr)
+	}
+}
+
+func TestSummarizeChecks(t *testing.T) {
+	c := summarizeChecks([]ghCheck{
+		{Typename: "CheckRun", Name: "test", Status: "COMPLETED", Conclusion: "SUCCESS"},
+		{Typename: "CheckRun", Name: "lint", Status: "COMPLETED", Conclusion: "FAILURE"},
+		{Typename: "CheckRun", Name: "build", Status: "IN_PROGRESS"},
+		{Typename: "StatusContext", Context: "ci/legacy", State: "SUCCESS"},
+		{Typename: "CheckRun", Name: "docs", Status: "COMPLETED", Conclusion: "SKIPPED"},
+	})
+	if c.Passed != 3 || c.Failed != 1 || c.Pending != 1 || len(c.Failing) != 1 || c.Failing[0] != "lint" {
+		t.Fatalf("checks = %+v", c)
+	}
+}

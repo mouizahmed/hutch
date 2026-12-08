@@ -234,6 +234,11 @@ export interface GitFile {
 }
 
 export interface GitStatus {
+  operation?: "merge" | "rebase" | "cherry-pick" | "revert" | "";
+  head_unpushed?: boolean;
+  head_subject?: string;
+  base_ahead: number;
+  base_behind: number;
   branch?: string;
   detached?: boolean;
   unborn?: boolean;
@@ -274,7 +279,52 @@ export interface GitCommitDetail {
   truncated?: boolean;
 }
 
-export type GitAction = "stage" | "unstage" | "discard" | "commit" | "branch" | "switch" | "fetch" | "pull" | "push";
+export type GitAction =
+  | "stage"
+  | "unstage"
+  | "discard"
+  | "commit"
+  | "branch"
+  | "switch"
+  | "fetch"
+  | "pull"
+  | "push"
+  | "update"
+  | "continue"
+  | "abort"
+  | "resolve"
+  | "undo-commit"
+  | "amend"
+  | "delete-branch"
+  | "rename-branch"
+  | "checkout-remote"
+  | "stash"
+  | "stash-pop"
+  | "stash-apply"
+  | "stash-drop";
+
+export interface GitActionBody {
+  paths?: string[];
+  all?: boolean;
+  message?: string;
+  branch?: string;
+  to?: string;
+  strategy?: "merge" | "rebase";
+  side?: "ours" | "theirs";
+  force?: boolean;
+  index?: number;
+}
+
+export interface PullRequestStatus {
+  number: number;
+  url: string;
+  state: "OPEN" | "CLOSED" | "MERGED";
+  title: string;
+  draft?: boolean;
+  base: string;
+  review?: string;
+  checks: { passed: number; failed: number; pending: number; failing?: string[] };
+}
 
 export interface Snapshot {
   id: string;
@@ -612,8 +662,11 @@ export class HutchAPI {
   gitBranches(boxId: string) {
     return this.request<GitBranch[]>(`/v1/boxes/${encodeURIComponent(boxId)}/git/branches`);
   }
-  gitAction(boxId: string, op: GitAction, body: { paths?: string[]; all?: boolean; message?: string; branch?: string } = {}) {
-    return this.request<{ status: GitStatus; output: string }>(`/v1/boxes/${encodeURIComponent(boxId)}/git/${op}`, {
+  gitPR(boxId: string) {
+    return this.request<{ pr: PullRequestStatus | null; error?: string }>(`/v1/boxes/${encodeURIComponent(boxId)}/git/pr`);
+  }
+  gitAction(boxId: string, op: GitAction, body: GitActionBody = {}) {
+    return this.request<{ status: GitStatus; output: string; conflicts?: boolean }>(`/v1/boxes/${encodeURIComponent(boxId)}/git/${op}`, {
       method: "POST",
       body: JSON.stringify(body),
     });
