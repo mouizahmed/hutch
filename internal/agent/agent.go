@@ -301,7 +301,7 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 			return nil, w.Remove(p.ID)
 		}),
 		api.BoxConsole: rpc.Typed(func(ctx context.Context, p api.ConsoleParams, out *rpc.Out) (any, error) {
-			return rpc.ExitCode(0), followFile(ctx, w.ConsolePath(p.ID), 0, p.Follow, nil, out.Stdout)
+			return rpc.ExitCode(0), followFile(ctx, w.ConsolePath(p.ID), 0, p.Follow, nil, nil, out.Stdout)
 		}),
 		api.BoxExec: rpc.Typed(func(ctx context.Context, p api.ExecParams, out *rpc.Out) (any, error) {
 			stdout, stderr := out.Writers()
@@ -435,6 +435,8 @@ func streamHandlers(w *worker.Worker, m *monitor) rpc.Streams {
 			}
 			ctx, cancel := context.WithCancel(ctx)
 			defer cancel()
+			// A keystroke wakes the reader so its echo shows at once.
+			typed := make(chan struct{}, 1)
 			go func() {
 				defer cancel()
 				for {
@@ -448,6 +450,10 @@ func streamHandlers(w *worker.Worker, m *monitor) rpc.Streams {
 					if _, err := in.Write(i.Data); err != nil {
 						return
 					}
+					select {
+					case typed <- struct{}{}:
+					default:
+					}
 				}
 			}()
 			running := func() error {
@@ -456,16 +462,27 @@ func streamHandlers(w *worker.Worker, m *monitor) rpc.Streams {
 				}
 				return nil
 			}
-			return followFile(ctx, w.ConsolePath(p.ID), info.Size(), true, running, func(b []byte) error {
+			return followFile(ctx, w.ConsolePath(p.ID), info.Size(), true, running, typed, func(b []byte) error {
 				return wire.Write(conn, guestproto.Response{Type: guestproto.RespStdout, Data: b})
 			})
 		},
 	}
 }
 
+// How a followed file is polled: often while there's activity (output, or
+// input on wake), rarely once it's been quiet; the liveness check runs at most
+// once per checkEvery. Variables so tests can stretch them.
+var (
+	followFast       = 10 * time.Millisecond
+	followSlow       = 200 * time.Millisecond
+	followFastWindow = 2 * time.Second
+	followCheckEvery = time.Second
+)
+
 // followFile sends a file's contents from offset, then with follow keeps sending what
-// is appended until ctx ends or check fails.
-func followFile(ctx context.Context, path string, offset int64, follow bool, check func() error, emit func([]byte) error) error {
+// is appended until ctx ends or check fails. A receive on wake (input was just
+// sent) makes it read again at once and poll quickly for a while.
+func followFile(ctx context.Context, path string, offset int64, follow bool, check func() error, wake <-chan struct{}, emit func([]byte) error) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -475,9 +492,15 @@ func followFile(ctx context.Context, path string, offset int64, follow bool, che
 		return err
 	}
 	buf := make([]byte, 32<<10)
+	active := time.Now()
+	var checked time.Time
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	<-timer.C
 	for {
 		n, err := f.Read(buf)
 		if n > 0 {
+			active = time.Now()
 			if err := emit(append([]byte(nil), buf[:n]...)); err != nil {
 				return err
 			}
@@ -491,15 +514,26 @@ func followFile(ctx context.Context, path string, offset int64, follow bool, che
 		if !follow {
 			return nil
 		}
-		if check != nil {
+		if check != nil && time.Since(checked) >= followCheckEvery {
 			if err := check(); err != nil {
 				return err
 			}
+			checked = time.Now()
 		}
+		wait := followSlow
+		if time.Since(active) < followFastWindow {
+			wait = followFast
+		}
+		timer.Reset(wait)
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(200 * time.Millisecond):
+		case <-wake:
+			active = time.Now()
+			if !timer.Stop() {
+				<-timer.C
+			}
+		case <-timer.C:
 		}
 	}
 }
