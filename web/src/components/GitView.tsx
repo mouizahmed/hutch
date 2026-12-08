@@ -10,6 +10,7 @@ import {
   PixelPlus as Plus,
   PixelRefresh as RefreshCw,
   PixelSearch as Search,
+  PixelTrash as Trash,
 } from "./PixelIcons";
 import { OpenPRModal } from "./BoxOps";
 import { copyText } from "../lib/clipboard";
@@ -22,6 +23,7 @@ import {
   type GitCommit,
   type GitCommitDetail,
   type GitFile,
+  type GitStash,
   type GitStatus,
   type PullRequestStatus,
 } from "../lib/api";
@@ -33,11 +35,13 @@ interface GitViewProps {
   onNotify: (msg: string) => void;
 }
 
-type DiffMode = "staged" | "unstaged" | "untracked" | "all";
+type DiffMode = "staged" | "unstaged" | "untracked" | "all" | "stash";
 
 interface Selection {
   mode: DiffMode;
   path?: string;
+  /** The stash entry, for mode "stash". */
+  index?: number;
 }
 
 const isStaged = (f: GitFile) => f.kind !== "untracked" && f.kind !== "conflict" && f.index !== ".";
@@ -96,6 +100,15 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
   const [pr, setPr] = useState<PullRequestStatus | null>(null);
   const [prError, setPrError] = useState<string | null>(null);
   const [updateMenu, setUpdateMenu] = useState(false);
+  const [stashes, setStashes] = useState<GitStash[]>([]);
+  // Stashes follow every status change (a stash, a pop, a checkout).
+  useEffect(() => {
+    if (!status) return;
+    api
+      .gitStashes(box.id)
+      .then(setStashes)
+      .catch(() => setStashes([]));
+  }, [box.id, status]);
   const updateRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!updateMenu) return;
@@ -152,8 +165,11 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
     if (!status || tab !== "changes") return;
     let cancelled = false;
     setDiffLoading(true);
-    api
-      .gitDiff(box.id, selection.mode, selection.path)
+    const req =
+      selection.mode === "stash"
+        ? api.gitStashDiff(box.id, selection.index ?? 0)
+        : api.gitDiff(box.id, selection.mode, selection.path);
+    req
       .then((d) => {
         if (!cancelled) setDiff({ text: d.diff, truncated: d.truncated });
       })
@@ -246,6 +262,26 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
     if (await run("commit", { message }, "Committed")) setMessage("");
   };
 
+  // Delete a local branch: git refuses one that isn't merged, and that gets a
+  // second, explicit question before forcing it.
+  const deleteBranch = async (name: string) => {
+    if (!window.confirm(`Delete the local branch ${name}? Its copy on origin, if any, stays.`)) return false;
+    setActionError(null);
+    try {
+      setStatus((await api.gitAction(box.id, "delete-branch", { branch: name })).status);
+      onNotify(`Deleted ${name}`);
+      return true;
+    } catch (err) {
+      const msg = errText(err, "Delete failed");
+      if (!/not fully merged/i.test(msg)) {
+        setActionError(msg);
+        return false;
+      }
+      if (!window.confirm(`${name} has commits that aren't merged anywhere else. Delete it anyway? Those commits would be lost.`)) return false;
+      return run("delete-branch", { branch: name, force: true }, `Deleted ${name}`);
+    }
+  };
+
   const undoCommit = () => {
     if (window.confirm(`Undo "${status?.head_subject}"? Its changes stay staged; nothing was pushed, so nothing else changes.`)) {
       void run("undo-commit", {}, "Undid the last commit");
@@ -307,6 +343,9 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
                 disabled={busy !== null}
                 onSwitch={(name) => run("switch", { branch: name }, `Switched to ${name}`)}
                 onCreate={(name) => run("branch", { branch: name }, `On new branch ${name}`)}
+                onCheckoutRemote={(name) => run("checkout-remote", { branch: name }, `Checked out ${name}`)}
+                onRename={(name, to) => run("rename-branch", { branch: name, to }, `Renamed ${name} to ${to}`)}
+                onDelete={deleteBranch}
               />
               <span>{status.upstream ? `→ ${status.upstream}` : "no upstream"}</span>
               {status.ahead > 0 && <span className="text-ink">↑{status.ahead}</span>}
@@ -568,6 +607,83 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
                 ]}
               />
               {status?.truncated && <div className="px-3.5 py-2 text-[11.5px] text-warn">Only the first 2000 files are listed.</div>}
+              {files.length > 0 && !status?.operation && (
+                <div className="border-t border-line px-3.5 py-2">
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => {
+                      const msg = window.prompt("Stash every change, untracked files included. Name (optional):", "");
+                      if (msg !== null) void run("stash", { message: msg }, "Stashed");
+                    }}
+                    className="text-[12.5px] text-ink-2 hover:text-ink disabled:opacity-45"
+                  >
+                    Stash all changes
+                  </button>
+                </div>
+              )}
+              {stashes.length > 0 && (
+                <div className="border-t border-line">
+                  <div className="px-3.5 pt-2.5 pb-1 text-[11.5px] font-medium tracking-wide text-ink-3 uppercase">
+                    Stashes <span className="font-mono">{stashes.length}</span>
+                  </div>
+                  {stashes.map((st) => {
+                    const active = selection.mode === "stash" && selection.index === st.index;
+                    const label = st.message.replace(/^(On|WIP on) [^:]+: /, "");
+                    return (
+                      <div key={st.index} className={`group flex items-center gap-2 pr-2 ${active ? "bg-accent-bg" : "hover:bg-surface-2"}`}>
+                        <button
+                          type="button"
+                          onClick={() => setSelection({ mode: "stash", index: st.index })}
+                          title={st.message}
+                          className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-3.5 text-left"
+                        >
+                          <span className="w-4 shrink-0 text-center font-mono text-[11px] text-ink-3">{st.index}</span>
+                          <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink">{label}</span>
+                          <span className="shrink-0 font-mono text-[11px] text-ink-3">{ago(st.time)}</span>
+                        </button>
+                        <span className="flex shrink-0 items-center gap-0.5">
+                          {(
+                            [
+                              ["stash-pop", "Pop", "Apply and remove from the list"],
+                              ["stash-apply", "Apply", "Apply and keep it in the list"],
+                            ] as const
+                          ).map(([op, label2, title]) => (
+                            <button
+                              key={op}
+                              type="button"
+                              title={title}
+                              disabled={busy !== null || !!status?.operation}
+                              onClick={() => {
+                                // A pop renumbers the stashes after it.
+                                if (op === "stash-pop" && selection.mode === "stash") setSelection({ mode: "all" });
+                                void run(op, { index: st.index }, op === "stash-pop" ? "Popped the stash" : "Applied the stash");
+                              }}
+                              className="inline-flex h-6 items-center rounded-[2px] border border-line-2 px-1.5 text-[11.5px] text-ink-2 hover:border-line-strong hover:text-ink disabled:opacity-45"
+                            >
+                              {label2}
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            title="Drop: delete this stash"
+                            disabled={busy !== null}
+                            onClick={() => {
+                              if (window.confirm(`Drop stash ${st.index} (${label})? Its changes are deleted.`)) {
+                                if (selection.mode === "stash") setSelection({ mode: "all" });
+                                void run("stash-drop", { index: st.index }, "Dropped the stash");
+                              }
+                            }}
+                            className="inline-flex h-6 w-6 items-center justify-center rounded-[2px] text-ink-2 hover:bg-err-bg hover:text-err disabled:opacity-45"
+                          >
+                            <Trash className="h-3.5 w-3.5" />
+                          </button>
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <div className="shrink-0 rounded-[2px] border border-line bg-surface p-3.5">
@@ -630,7 +746,11 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
           <div className="flex max-h-[75vh] min-w-0 flex-col overflow-hidden rounded-[2px] border border-line bg-surface lg:max-h-none lg:min-h-0">
             <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-3.5 py-2">
               <span className="truncate font-mono text-[12px] text-ink-2">
-                {selection.mode === "all" ? "All changes against HEAD" : `${selection.path} · ${selection.mode}`}
+                {selection.mode === "all"
+                  ? "All changes against HEAD"
+                  : selection.mode === "stash"
+                    ? `stash@{${selection.index}}`
+                    : `${selection.path} · ${selection.mode}`}
               </span>
               {diff?.text && (
                 <button type="button" onClick={() => void copyPatch()} className="inline-flex shrink-0 items-center gap-1.5 text-[12px] text-ink-2 hover:text-ink">
@@ -765,6 +885,9 @@ function BranchPicker({
   disabled,
   onSwitch,
   onCreate,
+  onCheckoutRemote,
+  onRename,
+  onDelete,
 }: {
   boxId: string;
   current?: string;
@@ -772,8 +895,12 @@ function BranchPicker({
   disabled: boolean;
   onSwitch: (name: string) => Promise<boolean>;
   onCreate: (name: string) => Promise<boolean>;
+  onCheckoutRemote: (name: string) => Promise<boolean>;
+  onRename: (name: string, to: string) => Promise<boolean>;
+  onDelete: (name: string) => Promise<boolean>;
 }) {
   const [open, setOpen] = useState(false);
+  const [reloadSeq, setReloadSeq] = useState(0);
   const [query, setQuery] = useState("");
   const [branches, setBranches] = useState<GitBranch[] | null>(null);
   const [active, setActive] = useState(0);
@@ -782,13 +909,17 @@ function BranchPicker({
 
   useEffect(() => {
     if (!open) return;
-    setQuery("");
-    setActive(0);
-    setBranches(null);
     void api
       .gitBranches(boxId)
       .then(setBranches)
       .catch(() => setBranches([]));
+  }, [open, boxId, reloadSeq]);
+
+  useEffect(() => {
+    if (!open) return;
+    setQuery("");
+    setActive(0);
+    setBranches(null);
     const onDown = (e: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
     };
@@ -800,7 +931,13 @@ function BranchPicker({
     const q = query.trim();
     const list = [...(branches ?? [])]
       .filter((b) => b.name.toLowerCase().includes(q.toLowerCase()))
-      .sort((a, b) => (a.name === current ? -1 : b.name === current ? 1 : a.name.localeCompare(b.name)))
+      .sort((a, b) => {
+        // The current branch, then local branches, then origin's.
+        if (a.name === current) return -1;
+        if (b.name === current) return 1;
+        if (!!a.remote !== !!b.remote) return a.remote ? 1 : -1;
+        return a.name.localeCompare(b.name);
+      })
       .map((b): PickerItem => ({ kind: "branch", branch: b }));
     if (q && !(branches ?? []).some((b) => b.name === q)) list.push({ kind: "create", name: q });
     return list;
@@ -818,7 +955,8 @@ function BranchPicker({
   const choose = async (item: PickerItem) => {
     if (item.kind === "branch") {
       if (item.branch.name === current) return close();
-      if (await onSwitch(item.branch.name)) close();
+      const ok = item.branch.remote ? await onCheckoutRemote(item.branch.name) : await onSwitch(item.branch.name);
+      if (ok) close();
     } else if (await onCreate(item.name)) {
       close();
     }
@@ -907,27 +1045,69 @@ function BranchPicker({
                 }
                 const b = item.branch;
                 const isCurrent = b.name === current;
-                const track = trackInfo(b);
+                const track = b.remote ? { text: "on origin", warn: false } : trackInfo(b);
+                const prev = items[i - 1];
+                const firstRemote = b.remote && !(prev?.kind === "branch" && prev.branch.remote);
                 return (
-                  <button
-                    key={b.name}
-                    type="button"
-                    role="option"
-                    aria-selected={hot}
-                    aria-current={isCurrent}
-                    disabled={disabled}
-                    onMouseEnter={() => setActive(i)}
-                    onClick={() => void choose(item)}
-                    className={`flex h-11 w-full items-center gap-2 px-4 text-left disabled:opacity-45 ${hot ? "bg-surface-2" : ""}`}
-                  >
-                    {isCurrent ? <Check className="h-4 w-4 text-accent-ink" /> : <span className="w-4 shrink-0" />}
-                    <span className={`min-w-0 flex-1 truncate font-mono text-[12.5px] ${isCurrent ? "font-medium text-ink" : "text-ink"}`}>
-                      {b.name}
-                    </span>
-                    {track.text && (
-                      <span className={`shrink-0 font-mono text-[11px] ${track.warn ? "text-warn" : "text-ink-3"}`}>{track.text}</span>
+                  <div key={b.name}>
+                    {firstRemote && (
+                      <div className="border-t border-line px-4 pt-2 pb-1 text-[11px] tracking-wide text-ink-3 uppercase">
+                        Only on origin
+                      </div>
                     )}
-                  </button>
+                    <div
+                      onMouseEnter={() => setActive(i)}
+                      className={`group flex h-11 w-full items-center gap-2 px-4 ${hot ? "bg-surface-2" : ""}`}
+                    >
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={hot}
+                        aria-current={isCurrent}
+                        disabled={disabled}
+                        title={b.remote ? `Check out ${b.name} as a local branch tracking it` : undefined}
+                        onClick={() => void choose(item)}
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left disabled:opacity-45"
+                      >
+                        {isCurrent ? <Check className="h-4 w-4 text-accent-ink" /> : <span className="w-4 shrink-0" />}
+                        <span className={`min-w-0 flex-1 truncate font-mono text-[12.5px] ${isCurrent ? "font-medium text-ink" : b.remote ? "text-ink-2" : "text-ink"}`}>
+                          {b.name}
+                        </span>
+                        {track.text && (
+                          <span className={`shrink-0 font-mono text-[11px] ${track.warn ? "text-warn" : "text-ink-3"}`}>{track.text}</span>
+                        )}
+                      </button>
+                      {!b.remote && (
+                        <span className={`${hot ? "flex" : "hidden group-focus-within:flex"} shrink-0 items-center gap-0.5`}>
+                          <button
+                            type="button"
+                            disabled={disabled}
+                            title={`Rename ${b.name}`}
+                            onClick={async () => {
+                              const to = window.prompt(`Rename ${b.name} to:`, b.name)?.trim();
+                              if (to && to !== b.name && (await onRename(b.name, to))) setReloadSeq((n) => n + 1);
+                            }}
+                            className="inline-flex h-7 items-center rounded-[2px] px-1.5 font-mono text-[11px] text-ink-2 hover:bg-surface-3 hover:text-ink"
+                          >
+                            mv
+                          </button>
+                          {!isCurrent && (
+                            <button
+                              type="button"
+                              disabled={disabled}
+                              title={`Delete the local branch ${b.name}`}
+                              onClick={async () => {
+                                if (await onDelete(b.name)) setReloadSeq((n) => n + 1);
+                              }}
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-[2px] text-ink-2 hover:bg-err-bg hover:text-err"
+                            >
+                              <Trash className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </span>
+                      )}
+                    </div>
+                  </div>
                 );
               })
             )}

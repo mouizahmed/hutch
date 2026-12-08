@@ -252,6 +252,7 @@ export interface GitStatus {
 }
 
 export interface GitBranch {
+  remote?: boolean;
   name: string;
   upstream?: string;
   track?: string;
@@ -277,6 +278,12 @@ export interface GitCommitDetail {
   message: string;
   diff: string;
   truncated?: boolean;
+}
+
+export interface GitStash {
+  index: number;
+  message: string;
+  time: number;
 }
 
 export type GitAction =
@@ -658,6 +665,12 @@ export class HutchAPI {
   }
   gitCommit(boxId: string, sha: string) {
     return this.request<GitCommitDetail>(`/v1/boxes/${encodeURIComponent(boxId)}/git/commits/${encodeURIComponent(sha)}`);
+  }
+  gitStashes(boxId: string) {
+    return this.request<GitStash[]>(`/v1/boxes/${encodeURIComponent(boxId)}/git/stashes`);
+  }
+  gitStashDiff(boxId: string, index: number) {
+    return this.request<{ diff: string; truncated?: boolean }>(`/v1/boxes/${encodeURIComponent(boxId)}/git/stashes/${index}`);
   }
   gitBranches(boxId: string) {
     return this.request<GitBranch[]>(`/v1/boxes/${encodeURIComponent(boxId)}/git/branches`);

@@ -74,7 +74,28 @@ exec git merge -q --no-edit "origin/$base"`
 	// undone by deleting the branch's only ref.
 	gitUndoScript = gitPrefix + `if git rev-parse -q --verify HEAD~1 >/dev/null; then exec git reset -q --soft HEAD~1; fi
 exec git update-ref -d HEAD`
-	gitBranchesScript = gitPrefix + `exec git for-each-ref --format='%(refname:short)%09%(upstream:short)%09%(upstream:track)' refs/heads`
+	// Local branches, then origin's (marked R), as name, upstream, track.
+	gitBranchesScript = gitPrefix + `git for-each-ref --format='L%09%(refname:short)%09%(upstream:short)%09%(upstream:track)' refs/heads || exit $?
+exec git for-each-ref --format='R%09%(refname:short)%09%09' refs/remotes`
+	// Stashes as index, message and time.
+	// git stash uses pathspec magic itself (":/"), so it runs without literal
+	// pathspecs; none of its arguments come from the browser as paths.
+	gitStashScript     = gitPrefix + `unset GIT_LITERAL_PATHSPECS; exec git stash "$@"`
+	gitStashListScript = gitPrefix + `exec git stash list --format='%gd%x1f%gs%x1f%ct'`
+	// A stash's patch, untracked files included where git can.
+	gitStashShowScript = gitPrefix + `unset GIT_LITERAL_PATHSPECS
+{ git stash show -p --include-untracked --no-ext-diff --no-textconv "stash@{$1}" 2>/dev/null || git stash show -p --no-ext-diff --no-textconv "stash@{$1}"; } | head -c 2097152`
+	gitRenameBranchScript = gitPrefix + `git check-ref-format --branch "$2" >/dev/null 2>&1 || { echo "invalid branch name: $2" >&2; exit 2; }
+git show-ref -q --verify "refs/heads/$1" || { echo "no local branch $1" >&2; exit 2; }
+exec git branch -m "$1" "$2"`
+	gitDeleteBranchScript = gitPrefix + `git show-ref -q --verify "refs/heads/$1" || { echo "no local branch $1" >&2; exit 2; }
+[ "$(git symbolic-ref -q --short HEAD)" != "$1" ] || { echo "$1 is the current branch; switch to another first" >&2; exit 2; }
+exec git branch "$2" "$1"`
+	// A local branch tracking a branch that exists only on origin.
+	gitCheckoutRemoteScript = gitPrefix + `git show-ref -q --verify "refs/remotes/$1" || { echo "no remote branch $1" >&2; exit 2; }
+local=${1#*/}
+git show-ref -q --verify "refs/heads/$local" && { echo "a local branch $local already exists; switch to it instead" >&2; exit 2; }
+exec git switch -q --track "$1"`
 	// The commits a pull request from HEAD into $1 would hold, oldest first:
 	// subject, unit separator, body, record separator. Against origin's copy of
 	// the base when there is one.
@@ -91,6 +112,8 @@ func (s *Server) registerGitRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/boxes/{id}/git/pr-draft", s.withBoxAuth("boxes:read", s.httpGitPRDraft))
 	mux.HandleFunc("GET /v1/boxes/{id}/git/log", s.withBoxAuth("boxes:read", s.httpGitLog))
 	mux.HandleFunc("GET /v1/boxes/{id}/git/pr", s.withBoxAuth("boxes:read", s.httpGitPR))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/stashes", s.withBoxAuth("boxes:read", s.httpGitStashes))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/stashes/{n}", s.withBoxAuth("boxes:read", s.httpGitStashShow))
 	mux.HandleFunc("GET /v1/boxes/{id}/git/commits/{sha}", s.withBoxAuth("boxes:read", s.httpGitShow))
 	mux.HandleFunc("POST /v1/boxes/{id}/git/{op}", s.withBoxAuth("exec", s.httpGitAction))
 }
@@ -324,6 +347,8 @@ func (s *Server) httpGitDiff(w http.ResponseWriter, r *http.Request, _ *api.APIT
 }
 
 type gitBranch struct {
+	// Remote is a branch on origin with no local branch of the same name.
+	Remote   bool   `json:"remote,omitempty"`
 	Name     string `json:"name"`
 	Upstream string `json:"upstream,omitempty"`
 	Track    string `json:"track,omitempty"` // "[ahead 1, behind 2]", "[gone]"
@@ -339,22 +364,7 @@ func (s *Server) httpGitBranches(w http.ResponseWriter, r *http.Request, _ *api.
 		writeGitErr(w, err)
 		return
 	}
-	out := []gitBranch{}
-	for _, line := range strings.Split(strings.TrimSpace(res.Stdout), "\n") {
-		if line == "" {
-			continue
-		}
-		f := strings.SplitN(line, "\t", 3)
-		b := gitBranch{Name: f[0]}
-		if len(f) > 1 {
-			b.Upstream = f[1]
-		}
-		if len(f) > 2 {
-			b.Track = f[2]
-		}
-		out = append(out, b)
-	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, parseBranches(res.Stdout))
 }
 
 // gitPath checks a repository-relative path from the browser.
@@ -592,6 +602,53 @@ func (s *Server) httpGitAction(w http.ResponseWriter, r *http.Request, _ *api.AP
 			res, err = s.runGit(ctx, id, gitPlainScript, []byte(msg+"\n"), "commit", "-q", "--amend", "-F", "-")
 		} else {
 			res, err = s.runGit(ctx, id, gitPlainScript, nil, "commit", "-q", "--amend", "--no-edit")
+		}
+	case "rename-branch":
+		b, ok := branchName()
+		if !ok {
+			return
+		}
+		to := strings.TrimSpace(req.To)
+		if to == "" || strings.HasPrefix(to, "-") || strings.ContainsAny(to, " \t\n\x00") {
+			writeJSONError(w, http.StatusBadRequest, "invalid new branch name")
+			return
+		}
+		res, err = s.runGit(ctx, id, gitRenameBranchScript, nil, b, to)
+	case "delete-branch":
+		// Local only; an unmerged branch needs force. Remote branches stay.
+		b, ok := branchName()
+		if !ok {
+			return
+		}
+		flag := "-d"
+		if req.Force {
+			flag = "-D"
+		}
+		res, err = s.runGit(ctx, id, gitDeleteBranchScript, nil, b, flag)
+	case "checkout-remote":
+		b, ok := branchName()
+		if !ok {
+			return
+		}
+		res, err = s.runGit(ctx, id, gitCheckoutRemoteScript, nil, b)
+	case "stash":
+		args := []string{"push", "-q", "--include-untracked"}
+		if msg := strings.TrimSpace(req.Message); msg != "" {
+			args = append(args, "-m", msg)
+		}
+		res, err = s.runGit(ctx, id, gitStashScript, nil, args...)
+	case "stash-pop", "stash-apply", "stash-drop":
+		if req.Index < 0 {
+			writeJSONError(w, http.StatusBadRequest, "invalid stash index")
+			return
+		}
+		res, err = s.runGit(ctx, id, gitStashScript, nil, strings.TrimPrefix(op, "stash-"), "-q", fmt.Sprintf("stash@{%d}", req.Index))
+		if err != nil && op != "stash-drop" {
+			// A conflicting pop keeps the stash and leaves the conflicts to resolve.
+			if st, serr := s.gitStatusOf(ctx, id); serr == nil && hasConflicts(st) {
+				writeJSON(w, http.StatusOK, map[string]any{"status": st, "output": strings.TrimSpace(res.Stdout + res.Stderr), "conflicts": true})
+				return
+			}
 		}
 	default:
 		writeJSONError(w, http.StatusNotFound, "unknown git action "+strconv.Quote(op))
@@ -878,4 +935,101 @@ func (s *Server) httpGitPR(w http.ResponseWriter, r *http.Request, _ *api.APITok
 		Number: pr.Number, URL: pr.URL, State: pr.State, Title: pr.Title, Draft: pr.IsDraft,
 		Base: pr.BaseRefName, Review: pr.ReviewDecision, Checks: summarizeChecks(pr.Checks),
 	}})
+}
+
+// parseBranches reads gitBranchesScript: local branches, then origin's that no
+// local branch tracks or shares a name with.
+func parseBranches(out string) []gitBranch {
+	local := []gitBranch{}
+	var remote []string
+	have := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		f := strings.SplitN(line, "\t", 4)
+		if len(f) < 2 || f[1] == "" {
+			continue
+		}
+		switch f[0] {
+		case "L":
+			b := gitBranch{Name: f[1]}
+			if len(f) > 2 {
+				b.Upstream = f[2]
+			}
+			if len(f) > 3 {
+				b.Track = f[3]
+			}
+			local = append(local, b)
+			have[b.Name] = true
+			if b.Upstream != "" {
+				have[b.Upstream] = true
+			}
+		case "R":
+			// origin/HEAD is an alias, and "origin" alone is how it's shortened.
+			if strings.HasSuffix(f[1], "/HEAD") || !strings.Contains(f[1], "/") {
+				continue
+			}
+			remote = append(remote, f[1])
+		}
+	}
+	for _, r := range remote {
+		_, short, _ := strings.Cut(r, "/")
+		if have[r] || have[short] {
+			continue
+		}
+		local = append(local, gitBranch{Name: r, Remote: true})
+	}
+	return local
+}
+
+type gitStash struct {
+	Index   int    `json:"index"`
+	Message string `json:"message"`
+	Time    int64  `json:"time"`
+}
+
+func parseStashes(out string) []gitStash {
+	stashes := []gitStash{}
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		f := strings.SplitN(line, "\x1f", 3)
+		if len(f) != 3 {
+			continue
+		}
+		n, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(f[0], "stash@{"), "}"))
+		if err != nil {
+			continue
+		}
+		t, _ := strconv.ParseInt(f[2], 10, 64)
+		stashes = append(stashes, gitStash{Index: n, Message: f[1], Time: t})
+	}
+	return stashes
+}
+
+func (s *Server) httpGitStashes(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	if !s.checkNoWake(w, r, id) {
+		return
+	}
+	res, err := s.runGit(r.Context(), id, gitStashListScript, nil)
+	if err != nil {
+		writeGitErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, parseStashes(res.Stdout))
+}
+
+func (s *Server) httpGitStashShow(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	if !s.checkNoWake(w, r, id) {
+		return
+	}
+	n, err := strconv.Atoi(r.PathValue("n"))
+	if err != nil || n < 0 {
+		writeJSONError(w, http.StatusBadRequest, "invalid stash index")
+		return
+	}
+	res, err := s.runGit(r.Context(), id, gitStashShowScript, nil, strconv.Itoa(n))
+	if err != nil {
+		writeGitErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"diff": res.Stdout, "truncated": len(res.Stdout) >= maxGitDiffBytes})
 }

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -448,5 +449,98 @@ func TestSummarizeChecks(t *testing.T) {
 	})
 	if c.Passed != 3 || c.Failed != 1 || c.Pending != 1 || len(c.Failing) != 1 || c.Failing[0] != "lint" {
 		t.Fatalf("checks = %+v", c)
+	}
+}
+
+func TestHTTPGitBranchesAndStash(t *testing.T) {
+	g := newGitBox(t, "feature")
+	branches := func() []gitBranch {
+		t.Helper()
+		return decodeBody[[]gitBranch](t, doHTTPJSON(t, http.MethodGet, g.url+"/branches", g.token, nil))
+	}
+
+	// A branch only on origin is listed as remote and checked out as a tracking branch.
+	g.upstream(t, "a.txt", "x\n", "on main")
+	other := filepath.Join(g.tmp, "other")
+	gitIn(t, other, "switch", "-q", "-c", "theirs")
+	gitIn(t, other, "push", "-q", "origin", "theirs")
+	g.act(t, "fetch", nil, http.StatusOK)
+	var remote []string
+	for _, b := range branches() {
+		if b.Remote {
+			remote = append(remote, b.Name)
+		}
+	}
+	if strings.Join(remote, ",") != "origin/theirs" {
+		t.Fatalf("remote branches = %v (origin/main is tracked by main, origin/HEAD is an alias)", remote)
+	}
+	if st := g.act(t, "checkout-remote", map[string]any{"branch": "origin/theirs"}, http.StatusOK).Status; st.Branch != "theirs" || st.Upstream != "origin/theirs" {
+		t.Fatalf("after checkout-remote = %+v", st)
+	}
+	g.act(t, "checkout-remote", map[string]any{"branch": "origin/theirs"}, http.StatusUnprocessableEntity) // exists locally now
+	g.act(t, "checkout-remote", map[string]any{"branch": "origin/nope"}, http.StatusUnprocessableEntity)
+
+	// Rename, and delete: never the current branch; unmerged needs force.
+	g.act(t, "switch", map[string]any{"branch": "feature"}, http.StatusOK)
+	g.commit(t, "f.txt", "f\n", "unmerged work")
+	g.act(t, "switch", map[string]any{"branch": "main"}, http.StatusOK)
+	g.act(t, "rename-branch", map[string]any{"branch": "feature", "to": "feature-renamed"}, http.StatusOK)
+	g.act(t, "rename-branch", map[string]any{"branch": "feature-renamed", "to": "bad..name"}, http.StatusUnprocessableEntity)
+	g.act(t, "delete-branch", map[string]any{"branch": "main"}, http.StatusUnprocessableEntity) // current
+	g.act(t, "delete-branch", map[string]any{"branch": "feature-renamed"}, http.StatusUnprocessableEntity)
+	g.act(t, "delete-branch", map[string]any{"branch": "feature-renamed", "force": true}, http.StatusOK)
+	for _, b := range branches() {
+		if strings.HasPrefix(b.Name, "feature") {
+			t.Fatalf("feature branch still listed: %+v", b)
+		}
+	}
+
+	// Stash: tracked and untracked changes, listed, shown, applied, popped, dropped.
+	_ = os.WriteFile(filepath.Join(g.root, "a.txt"), []byte("stashed\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(g.root, "new.txt"), []byte("new\n"), 0o644)
+	if st := g.act(t, "stash", map[string]any{"message": "wip one"}, http.StatusOK).Status; len(st.Files) != 0 {
+		t.Fatalf("after stash = %+v", st.Files)
+	}
+	stashes := decodeBody[[]gitStash](t, doHTTPJSON(t, http.MethodGet, g.url+"/stashes", g.token, nil))
+	if len(stashes) != 1 || stashes[0].Index != 0 || !strings.Contains(stashes[0].Message, "wip one") {
+		t.Fatalf("stashes = %+v", stashes)
+	}
+	show := decodeBody[map[string]any](t, doHTTPJSON(t, http.MethodGet, g.url+"/stashes/0", g.token, nil))
+	if d := show["diff"].(string); !strings.Contains(d, "+stashed") {
+		t.Fatalf("stash diff = %q", d)
+	}
+	if st := g.act(t, "stash-apply", map[string]any{"index": 0}, http.StatusOK).Status; len(st.Files) != 2 {
+		t.Fatalf("after apply = %+v", st.Files)
+	}
+	g.act(t, "discard", map[string]any{"paths": []string{"a.txt", "new.txt"}}, http.StatusOK)
+	if st := g.act(t, "stash-pop", map[string]any{"index": 0}, http.StatusOK).Status; len(st.Files) != 2 {
+		t.Fatalf("after pop = %+v", st.Files)
+	}
+	if left := decodeBody[[]gitStash](t, doHTTPJSON(t, http.MethodGet, g.url+"/stashes", g.token, nil)); len(left) != 0 {
+		t.Fatalf("stashes after pop = %+v", left)
+	}
+
+	// A pop that conflicts keeps the stash and reports the conflict.
+	g.act(t, "stash", nil, http.StatusOK)
+	g.commit(t, "a.txt", "committed meanwhile\n", "meanwhile")
+	if pop := g.act(t, "stash-pop", map[string]any{"index": 0}, http.StatusOK); !pop.Conflicts || !hasConflicts(pop.Status) {
+		t.Fatalf("conflicting pop = %+v", pop)
+	}
+	if left := decodeBody[[]gitStash](t, doHTTPJSON(t, http.MethodGet, g.url+"/stashes", g.token, nil)); len(left) != 1 {
+		t.Fatalf("stash lost on a conflicting pop: %+v", left)
+	}
+	g.act(t, "stash-drop", map[string]any{"index": 0}, http.StatusOK)
+	g.act(t, "stash-drop", map[string]any{"index": 0}, http.StatusUnprocessableEntity)
+	wantStatus(t, doHTTPJSON(t, http.MethodGet, g.url+"/stashes/x", g.token, nil), http.StatusBadRequest, "stash index")
+}
+
+func TestParseBranches(t *testing.T) {
+	out := "L\tmain\torigin/main\t[behind 2]\nL\tfeature\t\t\nR\torigin/HEAD\t\t\nR\torigin\t\t\nR\torigin/main\t\t\nR\torigin/feature\t\t\nR\torigin/theirs\t\t\n"
+	var names []string
+	for _, b := range parseBranches(out) {
+		names = append(names, fmt.Sprintf("%s:%v", b.Name, b.Remote))
+	}
+	if got := strings.Join(names, ","); got != "main:false,feature:false,origin/theirs:true" {
+		t.Fatalf("branches = %s", got)
 	}
 }
