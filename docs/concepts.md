@@ -94,5 +94,5 @@ A snapshot class is a runtime and its version, and the CPU vendor a memory snaps
 A **snapshot** is a box saved on its machine, for sleeping and waking, and for template versions. A **backup** is a copy in the bucket, for when a machine is lost: awake boxes are checkpointed to it every `checkpoint.interval` (15 minutes), and the lead's state every `backup.interval` (1 minute) when it changes. See [backups and recovery](backups.md).
 
 ## Your work and Git
-
+test
 An agent works on its box's branch, committing as it goes. Nothing leaves the box until you push it: review with `hutch diff` or the TUI's Git view, then push the branch or open a pull request, or bring it back to your own checkout with `hutch local`. See [review and deliver work](git.md) and [move between local and cloud](handoff.md).
