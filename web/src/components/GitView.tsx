@@ -7,7 +7,9 @@ import {
   PixelGitFork as Branch,
   PixelGitHub as GitHub,
   PixelPlay as Play,
+  PixelPlus as Plus,
   PixelRefresh as RefreshCw,
+  PixelSearch as Search,
 } from "./PixelIcons";
 import { OpenPRModal } from "./BoxOps";
 import { copyText } from "../lib/clipboard";
@@ -69,7 +71,6 @@ function errText(err: unknown, fallback: string): string {
 
 export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
   const [status, setStatus] = useState<GitStatus | null>(null);
-  const [branches, setBranches] = useState<GitBranch[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [asleepGate, setAsleepGate] = useState(box.state !== "running");
@@ -80,11 +81,8 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
   const [diff, setDiff] = useState<{ text: string; truncated?: boolean } | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
   const [message, setMessage] = useState("");
-  const [branchMenu, setBranchMenu] = useState(false);
-  const [newBranch, setNewBranch] = useState("");
   const [copied, setCopied] = useState(false);
   const [prOpen, setPrOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(
     async (wake = false) => {
@@ -136,19 +134,6 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
       cancelled = true;
     };
   }, [box.id, selection, status]);
-
-  useEffect(() => {
-    if (!branchMenu) return;
-    void api
-      .gitBranches(box.id)
-      .then(setBranches)
-      .catch(() => setBranches([]));
-    const onDown = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setBranchMenu(false);
-    };
-    window.addEventListener("mousedown", onDown);
-    return () => window.removeEventListener("mousedown", onDown);
-  }, [branchMenu, box.id]);
 
   const files = status?.files ?? [];
   const groups = useMemo(
@@ -214,16 +199,6 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
     void run("push", {}, `Pushed ${status?.branch}`);
   };
 
-  const createBranch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const name = newBranch.trim();
-    if (!name) return;
-    if (await run("branch", { branch: name }, `On new branch ${name}`)) {
-      setNewBranch("");
-      setBranchMenu(false);
-    }
-  };
-
   const copyPatch = async () => {
     if (!diff?.text) return;
     await copyText(diff.text);
@@ -246,55 +221,14 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
           <h1 className="text-[28px] font-medium tracking-[-0.02em]">Git</h1>
           {status && (
             <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[12.5px] text-ink-2">
-              <div ref={menuRef} className="relative">
-                <button
-                  type="button"
-                  onClick={() => setBranchMenu((v) => !v)}
-                  aria-haspopup="menu"
-                  aria-expanded={branchMenu}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-[2px] border border-line-2 px-2 text-ink hover:border-line-strong"
-                >
-                  <Branch className="h-3.5 w-3.5 text-ink-2" />
-                  {status.detached ? `detached at ${status.commit?.slice(0, 7)}` : status.branch}
-                  <ChevronDown className="h-4 w-4 text-ink-2" />
-                </button>
-                {branchMenu && (
-                  <div role="menu" className="absolute top-full left-0 z-30 mt-1 w-[280px] rounded-[2px] border border-line-2 bg-bg py-1 shadow-lg">
-                    <form onSubmit={createBranch} className="flex gap-1.5 border-b border-line px-2 pb-2 pt-1">
-                      <input
-                        autoFocus
-                        value={newBranch}
-                        onChange={(e) => setNewBranch(e.target.value)}
-                        placeholder="new branch name"
-                        className="h-7.5 min-w-0 flex-1 rounded-[2px] border border-line-2 bg-bg px-2 text-[12px] text-ink placeholder-ink-3"
-                      />
-                      <button type="submit" disabled={!newBranch.trim() || busy !== null} className="h-7.5 rounded-[2px] bg-cta px-2.5 text-[12px] text-cta-ink disabled:opacity-45">
-                        Create
-                      </button>
-                    </form>
-                    <div className="max-h-[260px] overflow-auto py-1">
-                      {branches.map((b) => (
-                        <button
-                          key={b.name}
-                          type="button"
-                          role="menuitem"
-                          disabled={b.name === status.branch || busy !== null}
-                          onClick={async () => {
-                            if (await run("switch", { branch: b.name }, `Switched to ${b.name}`)) setBranchMenu(false);
-                          }}
-                          className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-[12px] text-ink hover:bg-surface-2 disabled:text-ink-3 disabled:hover:bg-transparent"
-                        >
-                          <span className="truncate">
-                            {b.name === status.branch ? "● " : ""}
-                            {b.name}
-                          </span>
-                          <span className="shrink-0 text-[11px] text-ink-3">{b.track || (b.upstream ? "" : "local")}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
+              <BranchPicker
+                boxId={box.id}
+                current={status.branch}
+                label={status.detached ? `detached at ${status.commit?.slice(0, 7)}` : (status.branch ?? "HEAD")}
+                disabled={busy !== null}
+                onSwitch={(name) => run("switch", { branch: name }, `Switched to ${name}`)}
+                onCreate={(name) => run("branch", { branch: name }, `On new branch ${name}`)}
+              />
               <span>{status.upstream ? `→ ${status.upstream}` : "no upstream"}</span>
               {status.ahead > 0 && <span className="text-ink">↑{status.ahead}</span>}
               {status.behind > 0 && <span className="text-warn">↓{status.behind}</span>}
@@ -603,6 +537,199 @@ function Group({
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/** "[ahead 1, behind 2]" and friends, as the picker shows them. */
+function trackInfo(b: GitBranch): { text: string; warn: boolean } {
+  if (!b.upstream) return { text: "not pushed", warn: false };
+  if (b.track === "[gone]") return { text: "upstream gone", warn: true };
+  const ahead = /ahead (\d+)/.exec(b.track ?? "")?.[1];
+  const behind = /behind (\d+)/.exec(b.track ?? "")?.[1];
+  const parts = [ahead ? `↑${ahead}` : "", behind ? `↓${behind}` : ""].filter(Boolean);
+  return { text: parts.join(" "), warn: !!behind };
+}
+
+type PickerItem = { kind: "branch"; branch: GitBranch } | { kind: "create"; name: string };
+
+/** Find a branch to switch to, or create one from the current branch, in one field. */
+function BranchPicker({
+  boxId,
+  current,
+  label,
+  disabled,
+  onSwitch,
+  onCreate,
+}: {
+  boxId: string;
+  current?: string;
+  label: string;
+  disabled: boolean;
+  onSwitch: (name: string) => Promise<boolean>;
+  onCreate: (name: string) => Promise<boolean>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [branches, setBranches] = useState<GitBranch[] | null>(null);
+  const [active, setActive] = useState(0);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setQuery("");
+    setActive(0);
+    setBranches(null);
+    void api
+      .gitBranches(boxId)
+      .then(setBranches)
+      .catch(() => setBranches([]));
+    const onDown = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    return () => window.removeEventListener("mousedown", onDown);
+  }, [open, boxId]);
+
+  const items = useMemo<PickerItem[]>(() => {
+    const q = query.trim();
+    const list = [...(branches ?? [])]
+      .filter((b) => b.name.toLowerCase().includes(q.toLowerCase()))
+      .sort((a, b) => (a.name === current ? -1 : b.name === current ? 1 : a.name.localeCompare(b.name)))
+      .map((b): PickerItem => ({ kind: "branch", branch: b }));
+    if (q && !(branches ?? []).some((b) => b.name === q)) list.push({ kind: "create", name: q });
+    return list;
+  }, [branches, query, current]);
+
+  useEffect(() => {
+    setActive((i) => Math.min(i, Math.max(0, items.length - 1)));
+  }, [items.length]);
+
+  const close = () => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
+
+  const choose = async (item: PickerItem) => {
+    if (item.kind === "branch") {
+      if (item.branch.name === current) return close();
+      if (await onSwitch(item.branch.name)) close();
+    } else if (await onCreate(item.name)) {
+      close();
+    }
+  };
+
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        ref={triggerRef}
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        className={`inline-flex h-8 items-center gap-2 rounded-[2px] border px-2.5 text-ink hover:border-line-strong ${
+          open ? "border-accent-line" : "border-line-2"
+        }`}
+      >
+        <Branch className="h-4 w-4 text-ink-2" />
+        <span className="max-w-[260px] truncate">{label}</span>
+        <ChevronDown className="h-4.5 w-4.5 text-ink-2" />
+      </button>
+      {open && (
+        <div className="absolute top-full left-0 z-30 mt-1 w-[min(340px,calc(100vw-32px))] rounded-[2px] border border-line-2 bg-bg font-sans shadow-lg">
+          <div className="relative border-b border-line p-2">
+            <Search className="pointer-events-none absolute top-1/2 left-4.5 h-4 w-4 -translate-y-1/2 text-ink-3" />
+            <input
+              autoFocus
+              value={query}
+              disabled={disabled}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setActive(0);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setActive((i) => Math.min(i + 1, items.length - 1));
+                } else if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setActive((i) => Math.max(i - 1, 0));
+                } else if (e.key === "Enter") {
+                  e.preventDefault();
+                  const item = items[active];
+                  if (item) void choose(item);
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  close();
+                }
+              }}
+              placeholder="Find or create a branch"
+              aria-label="Find or create a branch"
+              className="h-8 w-full rounded-[2px] border border-line-2 bg-bg pr-2.5 pl-8.5 font-mono text-[12.5px] text-ink placeholder-ink-3 focus:border-accent-line focus:outline-none"
+            />
+          </div>
+          <div role="listbox" className="max-h-[280px] overflow-auto py-1">
+            {branches === null ? (
+              <div className="px-3 py-2 text-[12px] text-ink-3">Loading branches...</div>
+            ) : items.length === 0 ? (
+              <div className="px-3 py-2 text-[12px] text-ink-3">No branches match.</div>
+            ) : (
+              items.map((item, i) => {
+                const hot = i === active;
+                if (item.kind === "create") {
+                  return (
+                    <button
+                      key="create"
+                      type="button"
+                      role="option"
+                      aria-selected={hot}
+                      disabled={disabled}
+                      onMouseEnter={() => setActive(i)}
+                      onClick={() => void choose(item)}
+                      className={`flex w-full items-start gap-2 border-t border-line px-3 py-2 text-left disabled:opacity-45 ${hot ? "bg-surface-2" : ""}`}
+                    >
+                      <Plus className="mt-0.5 h-4 w-4 text-ink-2" />
+                      <span className="min-w-0">
+                        <span className="block truncate text-[12.5px] text-ink">
+                          Create branch <span className="font-mono">{item.name}</span>
+                        </span>
+                        <span className="block text-[11.5px] text-ink-3">
+                          from {current ?? "HEAD"}; uncommitted changes come along
+                        </span>
+                      </span>
+                    </button>
+                  );
+                }
+                const b = item.branch;
+                const isCurrent = b.name === current;
+                const track = trackInfo(b);
+                return (
+                  <button
+                    key={b.name}
+                    type="button"
+                    role="option"
+                    aria-selected={hot}
+                    aria-current={isCurrent}
+                    disabled={disabled}
+                    onMouseEnter={() => setActive(i)}
+                    onClick={() => void choose(item)}
+                    className={`flex h-8 w-full items-center gap-2 px-3 text-left disabled:opacity-45 ${hot ? "bg-surface-2" : ""}`}
+                  >
+                    {isCurrent ? <Check className="h-4 w-4 text-accent-ink" /> : <span className="w-4 shrink-0" />}
+                    <span className={`min-w-0 flex-1 truncate font-mono text-[12.5px] ${isCurrent ? "font-medium text-ink" : "text-ink"}`}>
+                      {b.name}
+                    </span>
+                    {track.text && (
+                      <span className={`shrink-0 font-mono text-[11px] ${track.warn ? "text-warn" : "text-ink-3"}`}>{track.text}</span>
+                    )}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
