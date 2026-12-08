@@ -4,6 +4,7 @@
 package agent
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -462,11 +463,38 @@ func streamHandlers(w *worker.Worker, m *monitor) rpc.Streams {
 				}
 				return nil
 			}
-			return followFile(ctx, w.ConsolePath(p.ID), info.Size(), true, running, typed, func(b []byte) error {
+			// Start with the log's recent lines (the boot, the last prompt) for context.
+			start := tailStart(w.ConsolePath(p.ID), info.Size(), serialHistoryBytes)
+			return followFile(ctx, w.ConsolePath(p.ID), start, true, running, typed, func(b []byte) error {
 				return wire.Write(conn, guestproto.Response{Type: guestproto.RespStdout, Data: b})
 			})
 		},
 	}
+}
+
+// serialHistoryBytes is how much of the console log an interactive serial
+// console shows before following it.
+const serialHistoryBytes = 16 << 10
+
+// tailStart is the offset of the first whole line in a file's last n bytes, or 0
+// when the file is no longer than n.
+func tailStart(path string, size, n int64) int64 {
+	if size <= n {
+		return 0
+	}
+	// One byte before the window, so a window that already starts a line keeps it.
+	from := size - n - 1
+	f, err := os.Open(path)
+	if err != nil {
+		return size
+	}
+	defer f.Close()
+	buf := make([]byte, n+1)
+	m, _ := f.ReadAt(buf, from)
+	if i := bytes.IndexByte(buf[:m], '\n'); i >= 0 {
+		return from + int64(i) + 1
+	}
+	return from + 1
 }
 
 // How a followed file is polled: often while there's activity (output, or

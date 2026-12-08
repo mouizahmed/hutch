@@ -58,3 +58,22 @@ func TestFollowFileWakesOnInput(t *testing.T) {
 		t.Fatalf("liveness checked %d times in well under a second", checks)
 	}
 }
+
+func TestTailStartBeginsOnALine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "console.log")
+	data := "aaaa\nbbbb\ncccc\n" // lines start at 0, 5, 10; 15 bytes
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ n, want int64 }{
+		{100, 0}, // the whole file
+		{15, 0},  // exactly the file
+		{10, 5},  // the window starts a line: keep it
+		{8, 10},  // the window starts mid-line: skip to the next
+		{3, 15},  // no whole line in the window: nothing old
+	} {
+		if got := tailStart(path, int64(len(data)), c.n); got != c.want {
+			t.Errorf("tailStart(n=%d) = %d, want %d", c.n, got, c.want)
+		}
+	}
+}
