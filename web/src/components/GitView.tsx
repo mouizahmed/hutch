@@ -474,62 +474,60 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
         {box.id}
       </button>
 
-      <div className="mb-4 flex shrink-0 flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-[28px] font-medium tracking-[-0.02em]">Git</h1>
-          {status && (
-            <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[12.5px] text-ink-2">
-              <WorktreePicker
-                box={box}
-                wt={wt}
-                worktrees={worktrees}
-                currentBranch={status.branch}
-                disabled={busy !== null}
-                onReload={loadWorktrees}
-                onOpen={onWorktree}
-                onNotify={onNotify}
-                onError={setActionError}
+      <div className="mb-4 grid shrink-0 gap-3 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center">
+        <h1 className="text-[28px] font-medium tracking-[-0.02em]">Git</h1>
+        {status && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 font-mono text-[12.5px] text-ink-2 sm:col-span-2">
+            <WorktreePicker
+              box={box}
+              wt={wt}
+              worktrees={worktrees}
+              currentBranch={status.branch}
+              disabled={busy !== null}
+              onReload={loadWorktrees}
+              onOpen={onWorktree}
+              onNotify={onNotify}
+              onError={setActionError}
+            />
+            {wt && (
+              <AgentHere
+                agents={agents}
+                onStart={(agent) => onStartThread(agent, `/workspace/${wt}`)}
               />
-              {wt && (
-                <AgentHere
-                  agents={agents}
-                  onStart={(agent) => onStartThread(agent, `/workspace/${wt}`)}
-                />
-              )}
-              <BranchPicker
-                repo={repo}
-                worktrees={worktrees}
-                here={worktrees?.find((w) => (wt ? w.path === wt : w.main))?.abs}
-                onOpenWorktree={onWorktree}
-                current={status.branch}
-                label={status.detached ? `detached at ${status.commit?.slice(0, 7)}` : (status.branch ?? "HEAD")}
-                disabled={busy !== null}
-                onSwitch={(name) => run("switch", { branch: name }, `Switched to ${name}`)}
-                onCreate={(name) => run("branch", { branch: name }, `On new branch ${name}`)}
-                onCheckoutRemote={(name) => run("checkout-remote", { branch: name }, `Checked out ${name}`)}
-                onRename={(name, to) => run("rename-branch", { branch: name, to }, `Renamed ${name} to ${to}`)}
-                onDelete={deleteBranch}
-              />
-              <span>{status.upstream ? `→ ${status.upstream}` : "no upstream"}</span>
-              {status.ahead > 0 && <span className="text-ink">↑{status.ahead}</span>}
-              {status.behind > 0 && <span className="text-warn">↓{status.behind}</span>}
-              <span
-                title={live ? "Live: changes in the box show up within a few seconds" : "Paused after ten idle minutes; click anywhere to resume"}
-                className="inline-flex items-center gap-1 text-ink-3"
-              >
-                <span className={`h-1.5 w-1.5 rounded-full ${live ? "bg-ok-dot" : "bg-ink-3"}`} />
-                {live ? "live" : "paused"}
+            )}
+            <BranchPicker
+              repo={repo}
+              worktrees={worktrees}
+              here={worktrees?.find((w) => (wt ? w.path === wt : w.main))?.abs}
+              onOpenWorktree={onWorktree}
+              current={status.branch}
+              label={status.detached ? `detached at ${status.commit?.slice(0, 7)}` : (status.branch ?? "HEAD")}
+              disabled={busy !== null}
+              onSwitch={(name) => run("switch", { branch: name }, `Switched to ${name}`)}
+              onCreate={(name) => run("branch", { branch: name }, `On new branch ${name}`)}
+              onCheckoutRemote={(name) => run("checkout-remote", { branch: name }, `Checked out ${name}`)}
+              onRename={(name, to) => run("rename-branch", { branch: name, to }, `Renamed ${name} to ${to}`)}
+              onDelete={deleteBranch}
+            />
+            <span>{status.upstream ? `→ ${status.upstream}` : "no upstream"}</span>
+            {status.ahead > 0 && <span className="text-ink">↑{status.ahead}</span>}
+            {status.behind > 0 && <span className="text-warn">↓{status.behind}</span>}
+            <span
+              title={live ? "Live: changes in the box show up within a few seconds" : "Paused after ten idle minutes; click anywhere to resume"}
+              className="inline-flex items-center gap-1 text-ink-3"
+            >
+              <span className={`h-1.5 w-1.5 rounded-full ${live ? "bg-ok-dot" : "bg-ink-3"}`} />
+              {live ? "live" : "paused"}
+            </span>
+            {pr && <PRChip pr={pr} />}
+            {!pr && prError && (
+              <span title={prError} className="text-ink-3">
+                PR status unavailable
               </span>
-              {pr && <PRChip pr={pr} />}
-              {!pr && prError && (
-                <span title={prError} className="text-ink-3">
-                  PR status unavailable
-                </span>
-              )}
-            </div>
-          )}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
+            )}
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-2 sm:col-start-2 sm:row-start-1 sm:justify-end">
           <button type="button" disabled={!status || busy !== null} onClick={() => void run("fetch", {}, "Fetched")} className={btn}>
             {busy === "fetch" ? "Fetching..." : "Fetch"}
           </button>
