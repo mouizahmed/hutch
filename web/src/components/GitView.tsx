@@ -617,7 +617,15 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
                 Open PR
               </button>
             ))}
-          <button type="button" disabled={loading || asleepGate} onClick={() => void load(false)} className={btn}>
+          <button
+            type="button"
+            disabled={loading || asleepGate}
+            onClick={() => {
+              void load(false);
+              loadPR(prBranch, true);
+            }}
+            className={btn}
+          >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
             Refresh
           </button>
@@ -1034,6 +1042,7 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
           onClose={() => {
             setPrOpen(false);
             void load(false);
+            loadPR(prBranch, true);
           }}
           onNotify={onNotify}
         />
