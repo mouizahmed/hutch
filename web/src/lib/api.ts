@@ -631,6 +631,13 @@ export class HutchAPI {
       { method: "POST", body: JSON.stringify({ message }) },
     );
   }
+  /** Starts an exited agent thread again in its own session (hutch attach does this first). */
+  resumeThread(boxId: string, n: number, wake = false) {
+    return this.request<{ resumed: boolean }>(
+      `/v1/boxes/${encodeURIComponent(boxId)}/threads/${n}/resume${wake ? "?wake=1" : ""}`,
+      { method: "POST" },
+    );
+  }
   execBox(boxId: string, body: { command: string; dir?: string; user?: string }, wake = false) {
     return this.request<ExecResult>(`/v1/boxes/${encodeURIComponent(boxId)}/exec${wake ? "?wake=1" : ""}`, {
       method: "POST",

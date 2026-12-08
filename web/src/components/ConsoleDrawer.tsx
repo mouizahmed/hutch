@@ -137,6 +137,8 @@ interface TerminalPaneProps {
   active: boolean;
   fullscreen: boolean;
   reconnectSeq: number;
+  /** An agent whose process exited: start it again in its session before attaching. */
+  resumeFirst?: boolean;
   onCloseDrawer: () => void;
   onToggleFullscreen: () => void;
   onStateChange: (state: PaneState) => void;
@@ -151,6 +153,7 @@ function TerminalPane({
   active,
   fullscreen,
   reconnectSeq,
+  resumeFirst = false,
   onCloseDrawer,
   onToggleFullscreen,
   onStateChange,
@@ -166,6 +169,8 @@ function TerminalPane({
   activeRef.current = active;
   const themeRef = useRef(theme);
   themeRef.current = theme;
+  const resumeRef = useRef(resumeFirst);
+  resumeRef.current = resumeFirst;
 
   const onCloseRef = useRef(onCloseDrawer);
   onCloseRef.current = onCloseDrawer;
@@ -277,6 +282,19 @@ function TerminalPane({
       lastSizeRef.current = { cols, rows };
       reportState("connecting", "", cols, rows);
 
+      if (mode === "thread" && resumeRef.current) {
+        term.write("\x1b[90mResuming the agent's session...\x1b[0m\r\n");
+        try {
+          await api.resumeThread(boxId, thread);
+        } catch (err) {
+          if (disposed) return;
+          const msg = err instanceof Error ? err.message : "Failed to resume";
+          setLocalError(msg);
+          reportState("error", msg);
+          return;
+        }
+        if (disposed) return;
+      }
       const url =
         mode === "serial" ? api.serialWSURL(boxId, { rows, cols }) : api.attachWSURL(boxId, { thread, rows, cols });
       ws = new WebSocket(url);
@@ -982,6 +1000,7 @@ export function ConsoleDrawer({
                   active={isActive}
                   fullscreen={fullscreen}
                   reconnectSeq={reconnectMap[key] ?? 0}
+                  resumeFirst={threads.some((t) => t.n === n && !!t.agent && t.state === "exited")}
                   onCloseDrawer={onClose}
                   onToggleFullscreen={() => setFullscreen((f) => !f)}
                   onStateChange={(st) => setPaneStates((prev) => ({ ...prev, [key]: st }))}

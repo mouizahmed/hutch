@@ -22,6 +22,7 @@ import (
 // interactive serial console.
 func (s *Server) registerBoxOpRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/boxes/{id}/threads/{n}/send", s.withBoxAuth("exec", s.httpThreadSend))
+	mux.HandleFunc("POST /v1/boxes/{id}/threads/{n}/resume", s.withBoxAuth("exec", s.httpThreadResume))
 	mux.HandleFunc("POST /v1/boxes/{id}/resize", s.withBoxAuth("boxes:write", s.httpResizeBox))
 	mux.HandleFunc("POST /v1/boxes/{id}/move", s.withBoxAuth("boxes:write", s.httpMoveBox))
 	mux.HandleFunc("POST /v1/boxes/{id}/pr", s.gitAuth("exec", s.httpBoxPR))
@@ -62,6 +63,30 @@ func (s *Server) httpThreadSend(w http.ResponseWriter, r *http.Request, _ *api.A
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sent": true, "box": id, "n": n})
+}
+
+// httpThreadResume starts an exited agent thread again in its own session, as
+// hutch attach does before attaching to one.
+func (s *Server) httpThreadResume(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	n, err := strconv.Atoi(r.PathValue("n"))
+	if err != nil || n < 1 {
+		writeJSONError(w, http.StatusBadRequest, "invalid terminal number")
+		return
+	}
+	if !s.checkNoWake(w, r, id) {
+		return
+	}
+	raw, _ := json.Marshal(api.ThreadTarget{Box: id, N: n})
+	if _, err := s.threadResume(r.Context(), raw, nil); err != nil {
+		if strings.Contains(err.Error(), "not an agent") {
+			writeJSONErrorCode(w, http.StatusConflict, "not_an_agent", err.Error())
+			return
+		}
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"resumed": true, "box": id, "n": n})
 }
 
 type resizeHTTPRequest struct {

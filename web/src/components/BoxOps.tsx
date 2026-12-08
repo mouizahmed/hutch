@@ -106,7 +106,7 @@ export function ResizeModal({
         </div>
         <p className="text-[12.5px] text-ink-2">
           {box.state === "running"
-            ? "An awake box is snapshotted, resized and booted again; its terminals come back. If it no longer fits its machine, it moves."
+            ? "An awake box is snapshotted, resized and booted again: its processes stop. Agents resume their sessions when you open them; shells and commands don't come back. If it no longer fits its machine, it moves."
             : "The box stays asleep and wakes with the new size."}{" "}
           Disks only grow.
         </p>
@@ -169,8 +169,8 @@ export function MoveModal({
           />
         </div>
         <p className="text-[12.5px] text-ink-2">
-          Same snapshot class: a warm move, processes and all. Another class: a cold move; the disk moves, agents come
-          back exited and can be resumed. A move waits while no machine has room.
+          Same snapshot class: a warm move, processes and all. Another class: a cold move; the disk moves, agents resume
+          their sessions when you open them, and shells and commands don't come back. A move waits while no machine has room.
         </p>
         {others.length === 0 && (
           <div className="flex items-center gap-2 rounded-[2px] border border-line-2 px-3 py-2 text-[12.5px] text-ink-2">

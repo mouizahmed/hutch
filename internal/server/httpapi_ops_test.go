@@ -397,6 +397,23 @@ func TestHTTPBoxOperations(t *testing.T) {
 	}
 	mu.Unlock()
 
+	// Resuming an exited agent, as the console does before attaching to one.
+	if err := s.store.setThreads("b1", []api.Thread{
+		{Box: "b1", N: 2, Agent: "claude", State: api.ThreadExited},
+		{Box: "b1", N: 3, Title: "bash"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wantStatus(t, post("/v1/boxes/b1/threads/2/resume", nil), http.StatusOK, "resume")
+	wantStatus(t, post("/v1/boxes/b1/threads/3/resume", nil), http.StatusConflict, "resume a shell")
+	wantStatus(t, post("/v1/boxes/b1/threads/0/resume", nil), http.StatusBadRequest, "resume terminal 0")
+	mu.Lock()
+	if len(ops) != 2 || ops[1].Op != "resume" || ops[1].N != 2 || len(ops[1].Argv) == 0 {
+		t.Fatalf("thread ops = %+v", ops)
+	}
+	ops = ops[:1]
+	mu.Unlock()
+
 	// Opening a pull request: hutch pr's checks and gh flags, run in /workspace.
 	prResp := post("/v1/boxes/b1/pr", map[string]any{})
 	if prResp.StatusCode != http.StatusOK {
