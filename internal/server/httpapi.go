@@ -188,7 +188,8 @@ func writeErr(w http.ResponseWriter, err error) {
 		strings.Contains(msg, "invalid image name"),
 		strings.Contains(msg, "invalid domain"),
 		strings.Contains(msg, "invalid egress"),
-		strings.Contains(msg, "not allowed in network.domains"):
+		strings.Contains(msg, "not allowed in network.domains"),
+		strings.Contains(msg, "doesn't fit any machine"):
 		writeJSONError(w, http.StatusBadRequest, msg)
 	default:
 		writeJSONError(w, http.StatusInternalServerError, msg)

@@ -431,7 +431,7 @@ func TestHTTPBoxOperations(t *testing.T) {
 		t.Fatalf("resize = %d %v %+v", rs.StatusCode, done, resized)
 	}
 	wantStatus(t, post("/v1/boxes/zz/resize", map[string]any{}), http.StatusBadRequest, "resize to nothing")
-	wantStatus(t, post("/v1/boxes/zz/resize", map[string]any{"vcpus": 512}), http.StatusInternalServerError, "resize larger than any machine")
+	wantStatus(t, post("/v1/boxes/zz/resize", map[string]any{"vcpus": 512}), http.StatusBadRequest, "resize larger than any machine")
 	wantStatus(t, post("/v1/boxes/missing/move", map[string]any{}), http.StatusNotFound, "move a missing box")
 
 	// Creating a box with a terminal in it, and the dry-run plan.
