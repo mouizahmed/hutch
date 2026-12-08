@@ -443,7 +443,7 @@ export function DiffView({ box, onBack, onWake, onNotify }: DiffViewProps) {
                     void commit();
                   }
                 }}
-                placeholder={`Commit message (${groups.staged.length} staged file${groups.staged.length === 1 ? "" : "s"})`}
+                placeholder={`Commit message: ${groups.staged.length} staged file${groups.staged.length === 1 ? "" : "s"} to ${status?.branch ?? "HEAD"}`}
                 className="w-full rounded-[2px] border border-line-2 bg-bg p-2.5 text-[13px] text-ink placeholder-ink-3"
               />
               <div className="mt-2 flex items-center justify-between gap-2">
@@ -452,9 +452,9 @@ export function DiffView({ box, onBack, onWake, onNotify }: DiffViewProps) {
                   type="button"
                   disabled={!message.trim() || groups.staged.length === 0 || busy !== null}
                   onClick={() => void commit()}
-                  className="h-8.5 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+                  className="h-8.5 shrink-0 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
                 >
-                  {busy === "commit" ? "Committing..." : `Commit to ${status?.branch ?? "HEAD"}`}
+                  {busy === "commit" ? "Committing..." : "Commit"}
                 </button>
               </div>
             </div>
