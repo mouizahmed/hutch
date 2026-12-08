@@ -19,7 +19,6 @@ import {
   PixelServer as Server,
   PixelSliders as Sliders,
   PixelTerminal as Terminal,
-  PixelWarning as Warning,
   PixelTrash as Trash2,
 } from "./PixelIcons";
 import { copyText } from "../lib/clipboard";
@@ -40,7 +39,6 @@ interface BoxDetailPageProps {
   onOpenCreateKey: () => void;
   onOpenFiles: () => void;
   onOpenExec: () => void;
-  onOpenSerial: () => void;
   onOpenResize: () => void;
   onOpenMove: () => void;
   onOpenPR: () => void;
@@ -82,7 +80,6 @@ export function BoxDetailPage({
   onOpenCreateKey,
   onOpenFiles,
   onOpenExec,
-  onOpenSerial,
   onOpenResize,
   onOpenMove,
   onOpenPR,
@@ -266,13 +263,7 @@ export function BoxDetailPage({
         <ActionButton icon={<GitFork className="h-5 w-5" />} label="Fork" onClick={onOpenFork} />
         <ActionButton icon={<Sliders className="h-5 w-5" />} label="Resize" onClick={onOpenResize} />
         <ActionButton icon={<Server className="h-5 w-5" />} label="Move" onClick={onOpenMove} />
-        <ActionButton
-          icon={<Warning className="h-5 w-5" />}
-          label="Serial console"
-          disabled={!isRunning}
-          title={isRunning ? "Root shell on the VM's serial console (admin)" : "Needs a running VM; never wakes the box"}
-          onClick={onOpenSerial}
-        />
+
         <ActionButton
           icon={<Camera className="h-5 w-5" />}
           label={busy === "snap" ? "Snapshotting..." : "Snapshot"}

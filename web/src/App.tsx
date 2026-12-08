@@ -31,7 +31,7 @@ import {
 import { applyTheme, loadTheme, type Theme } from "./lib/theme";
 import { BoxDetailPage } from "./components/BoxDetailPage";
 import { ConsoleDrawer } from "./components/ConsoleDrawer";
-import { ExecDrawer, MoveModal, OpenPRModal, ResizeModal, SerialConsoleDrawer } from "./components/BoxOps";
+import { ExecDrawer, MoveModal, OpenPRModal, ResizeModal } from "./components/BoxOps";
 import { FileBrowser } from "./components/FileBrowser";
 import { DiffView } from "./components/DiffView";
 import {
@@ -187,7 +187,6 @@ export function App() {
   const [keyRefreshSeq, setKeyRefreshSeq] = useState(0);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [execBox, setExecBox] = useState<Box | null>(null);
-  const [serialBox, setSerialBox] = useState<Box | null>(null);
   const [resizeBox, setResizeBox] = useState<Box | null>(null);
   const [moveBox, setMoveBox] = useState<Box | null>(null);
   const [prBox, setPrBox] = useState<Box | null>(null);
@@ -1010,7 +1009,6 @@ export function App() {
                 }}
                 onOpenFiles={() => navigate({ page: "files", id: activeBox.id })}
                 onOpenExec={() => setExecBox(activeBox)}
-                onOpenSerial={() => setSerialBox(activeBox)}
                 onOpenResize={() => setResizeBox(activeBox)}
                 onOpenMove={() => setMoveBox(activeBox)}
                 onOpenPR={() => setPrBox(activeBox)}
@@ -1154,6 +1152,7 @@ export function App() {
             theme={theme}
             availableAgents={agents.filter((a) => a.authenticated).map((a) => a.name)}
             initialThread={consoleState.thread}
+            canSerial={session.token?.scopes.includes("admin") ?? false}
             onClose={() => setConsoleState({ open: false })}
             onWake={() => handleWake(consoleBox)}
             onNewThread={(agent, size) => handleNewThread(consoleBox, agent, size)}
@@ -1304,13 +1303,6 @@ export function App() {
       )}
 
       {execBox && <ExecDrawer box={boxes.find((b) => b.id === execBox.id) ?? execBox} onClose={() => setExecBox(null)} />}
-      {serialBox && (
-        <SerialConsoleDrawer
-          box={boxes.find((b) => b.id === serialBox.id) ?? serialBox}
-          theme={theme}
-          onClose={() => setSerialBox(null)}
-        />
-      )}
       {resizeBox && (
         <ResizeModal
           box={resizeBox}

@@ -18,6 +18,8 @@ interface ConsoleDrawerProps {
   theme: "light" | "dark";
   availableAgents?: string[];
   initialThread?: number;
+  /** The token may open the serial console (admin); adds a pinned Serial tab. */
+  canSerial?: boolean;
   onClose: () => void;
   onWake: () => Promise<void>;
   onNewThread: (agent?: string, size?: { rows: number; cols: number }) => Promise<Thread | null>;
@@ -36,7 +38,7 @@ function agentLabel(name: string): string {
 
 type PaneStatus = "connecting" | "connected" | "closed" | "error";
 
-export interface PaneState {
+interface PaneState {
   status: PaneStatus;
   msg: string;
   cols: number;
@@ -66,7 +68,7 @@ function loadXterm(): Promise<XtermBundle> {
   return xtermPromise;
 }
 
-export const TOUCH_KEYS: Array<{ label: string; seq: string }> = [
+const TOUCH_KEYS: Array<{ label: string; seq: string }> = [
   { label: "Esc", seq: "\x1b" },
   { label: "Tab", seq: "\t" },
   { label: "^C", seq: "\x03" },
@@ -141,7 +143,7 @@ interface TerminalPaneProps {
   onRegisterSender: (send: ((seq: string) => void) | null) => void;
 }
 
-export function TerminalPane({
+function TerminalPane({
   boxId,
   thread,
   mode = "thread",
@@ -493,11 +495,19 @@ export function TerminalPane({
   );
 }
 
+// The serial console's tab key among thread numbers.
+const SERIAL = -1;
+
+function isTarget(n: number | null): n is number {
+  return n !== null && (n > 0 || n === SERIAL);
+}
+
 export function ConsoleDrawer({
   box,
   theme,
   availableAgents = [],
   initialThread,
+  canSerial = false,
   onClose,
   onWake,
   onNewThread,
@@ -557,17 +567,17 @@ export function ConsoleDrawer({
   const liveThreadSet = useMemo(() => new Set(threads.map((t) => t.n)), [threads]);
   useEffect(() => {
     setOpenedThreads((prev) => {
-      const next = prev.filter((n) => liveThreadSet.has(n));
+      const next = prev.filter((n) => n === SERIAL || liveThreadSet.has(n));
       return next.length === prev.length ? prev : next;
     });
-    if (selectedThread !== null && !liveThreadSet.has(selectedThread)) {
+    if (selectedThread !== null && selectedThread !== SERIAL && !liveThreadSet.has(selectedThread)) {
       setSelectedThread(threads[0]?.n ?? null);
     }
   }, [liveThreadSet, selectedThread, threads]);
 
   // Ensure selected thread is in openedThreads.
   useEffect(() => {
-    if (selectedThread && selectedThread > 0) {
+    if (isTarget(selectedThread)) {
       setOpenedThreads((prev) => (prev.includes(selectedThread) ? prev : [...prev, selectedThread]));
     }
   }, [selectedThread]);
@@ -673,7 +683,8 @@ export function ConsoleDrawer({
     setQuickInput("");
   };
 
-  const hasTarget = selectedThread !== null && selectedThread > 0;
+  const hasTarget = isTarget(selectedThread);
+  const serialActive = selectedThread === SERIAL;
 
   return (
     <div
@@ -757,6 +768,33 @@ export function ConsoleDrawer({
               );
             })}
           </div>
+
+          {/* Serial console: pinned, admin only, never wakes the box */}
+          {canSerial && (
+            <div
+              role="tab"
+              aria-selected={serialActive}
+              aria-disabled={!isRunning}
+              title={
+                isRunning
+                  ? "The VM's serial console: a root shell that works when the guest is broken"
+                  : "The serial console needs a running VM; it never wakes the box"
+              }
+              onClick={() => {
+                if (isRunning) setSelectedThread(SERIAL);
+              }}
+              className={`relative flex shrink-0 items-center gap-1.5 border-l border-line px-3 font-mono text-[12.5px] transition ${
+                !isRunning
+                  ? "cursor-not-allowed text-ink-3 opacity-50"
+                  : serialActive
+                    ? "cursor-pointer bg-accent-bg text-ink after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-accent"
+                    : "cursor-pointer text-ink-2 hover:bg-surface-2 hover:text-ink"
+              }`}
+            >
+              <span>serial</span>
+              <span className="rounded-[2px] border border-warn px-1 text-[10.5px] leading-4 text-warn">root</span>
+            </div>
+          )}
 
           {/* Right-pinned utility controls */}
           <div className="flex shrink-0 items-center gap-0.5 border-l border-line px-1.5">
@@ -922,6 +960,12 @@ export function ConsoleDrawer({
           </div>
         ) : (
           <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-bg">
+            {serialActive && (
+              <div className="shrink-0 border-b border-line bg-surface-2 px-3.5 py-1.5 text-[12px] text-ink-2">
+                The VM's serial console, beside the guest agent: it works when the guest is broken. Press Enter for a
+                prompt. Everything typed here runs as root.
+              </div>
+            )}
             {openedThreads.map((n) => {
               const key = String(n);
               const isActive = selectedThread === n;
@@ -929,7 +973,8 @@ export function ConsoleDrawer({
                 <TerminalPane
                   key={`${box.id}:${n}`}
                   boxId={box.id}
-                  thread={n}
+                  thread={n === SERIAL ? 0 : n}
+                  mode={n === SERIAL ? "serial" : "thread"}
                   theme={theme}
                   active={isActive}
                   fullscreen={fullscreen}
@@ -992,7 +1037,7 @@ export function ConsoleDrawer({
             </span>
             {isRunning && hasTarget && (
               <>
-                <span>#{selectedThread}</span>
+                <span>{serialActive ? "serial · root" : `#${selectedThread}`}</span>
                 <span>
                   {activeState.cols}×{activeState.rows}
                 </span>

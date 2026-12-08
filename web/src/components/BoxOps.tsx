@@ -7,7 +7,6 @@ import {
   PixelWarning as AlertTriangle,
 } from "./PixelIcons";
 import { ModalFrame } from "./Modals";
-import { TerminalPane, TOUCH_KEYS, type PaneState } from "./ConsoleDrawer";
 import { copyText } from "../lib/clipboard";
 import { api, APIError, type Box, type ExecResult, type Thread, type Worker } from "../lib/api";
 
@@ -462,121 +461,6 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
             </button>
           </div>
         </form>
-      </div>
-    </div>
-  );
-}
-
-export function SerialConsoleDrawer({
-  box,
-  theme,
-  onClose,
-}: {
-  box: Box;
-  theme: "light" | "dark";
-  onClose: () => void;
-}) {
-  const [state, setState] = useState<PaneState>({ status: "connecting", msg: "", cols: 80, rows: 24 });
-  const [reconnect, setReconnect] = useState(0);
-  const [fullscreen, setFullscreen] = useState(() => window.innerWidth <= 860);
-  const senderRef = useRef<((seq: string) => void) | null>(null);
-  const isRunning = box.state === "running";
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end bg-[var(--scrim)]"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div
-        className={`flex h-full flex-col border-l border-line bg-bg text-ink ${
-          fullscreen ? "w-full border-l-0" : "w-full md:w-[min(1040px,82vw)]"
-        }`}
-      >
-        <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-line px-3.5">
-          <div className="flex min-w-0 items-center gap-2">
-            <span
-              className={`h-2 w-2 shrink-0 rounded-full ${
-                state.status === "connected" ? "bg-ok-dot" : state.status === "error" ? "bg-err" : "bg-warn-dot"
-              }`}
-            />
-            <span className="font-mono text-[13px] font-medium">{box.id}</span>
-            <span className="rounded-[2px] border border-warn px-1.5 font-mono text-[11px] text-warn">serial · root</span>
-          </div>
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setReconnect((n) => n + 1)}
-              className="h-8 rounded-[2px] px-2.5 text-[12.5px] text-ink-2 hover:bg-surface-2 hover:text-ink"
-            >
-              Reconnect
-            </button>
-            <button
-              type="button"
-              onClick={() => setFullscreen((f) => !f)}
-              className="h-8 rounded-[2px] px-2.5 text-[12.5px] text-ink-2 hover:bg-surface-2 hover:text-ink"
-            >
-              {fullscreen ? "Window" : "Full screen"}
-            </button>
-            <button
-              type="button"
-              aria-label="Close"
-              onClick={onClose}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] text-ink-2 hover:bg-err-bg hover:text-err"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-        <div className="border-b border-line bg-surface-2 px-3.5 py-2 text-[12px] text-ink-2">
-          The VM's serial console, beside the guest agent: it works when the guest is broken. Press Enter for a login
-          prompt. Everything typed here runs as root; closing the drawer leaves the console as it is.
-        </div>
-        {isRunning ? (
-          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-            <TerminalPane
-              key={`${box.id}:serial`}
-              boxId={box.id}
-              thread={0}
-              mode="serial"
-              theme={theme}
-              active
-              fullscreen={fullscreen}
-              reconnectSeq={reconnect}
-              onCloseDrawer={onClose}
-              onToggleFullscreen={() => setFullscreen((f) => !f)}
-              onStateChange={setState}
-              onRegisterSender={(fn) => {
-                senderRef.current = fn;
-              }}
-            />
-          </div>
-        ) : (
-          <div className="flex flex-1 items-center justify-center p-6 text-center text-[13px] text-ink-2">
-            {box.id} is {box.state}. The serial console needs a running VM, and opening it never wakes the box.
-          </div>
-        )}
-        {isRunning && (
-          <div className="flex gap-1.5 overflow-x-auto border-t border-line px-3 py-2">
-            {TOUCH_KEYS.map((k) => (
-              <button
-                key={k.label}
-                type="button"
-                onClick={() => senderRef.current?.(k.seq)}
-                className="h-8 shrink-0 rounded-[2px] border border-line-2 bg-surface-2 px-2.5 font-mono text-[12px] text-ink"
-              >
-                {k.label}
-              </button>
-            ))}
-          </div>
-        )}
-        <div className="flex items-center justify-between border-t border-line px-3.5 py-1.5 font-mono text-[11px] text-ink-3">
-          <span className="truncate">{state.msg || state.status}</span>
-          <span>
-            {state.cols}×{state.rows}
-          </span>
-        </div>
       </div>
     </div>
   );
