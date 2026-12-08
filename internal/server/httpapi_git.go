@@ -44,6 +44,11 @@ exec git switch -c "$1"`
 	gitRevertScript = gitPrefix + `git cat-file -e "$1^{commit}" 2>/dev/null || { echo "no commit $1" >&2; exit 2; }
 if git rev-parse -q --verify "$1^2" >/dev/null; then exec git revert --no-edit -m 1 "$1"; fi
 exec git revert --no-edit "$1"`
+	// Apply commit $1's change on top of the current branch; a merge commit's
+	// change is taken against its first parent.
+	gitCherryPickScript = gitPrefix + `git cat-file -e "$1^{commit}" 2>/dev/null || { echo "no commit $1" >&2; exit 2; }
+if git rev-parse -q --verify "$1^2" >/dev/null; then exec git cherry-pick -m 1 "$1"; fi
+exec git cherry-pick "$1"`
 	// Everything that changed between two commits.
 	gitCompareScript = gitPrefix + `for c in "$1" "$2"; do git cat-file -e "$c^{commit}" 2>/dev/null || { echo "no commit $c" >&2; exit 2; }; done
 git diff --no-ext-diff --no-textconv -M --stat --patch "$1" "$2" | head -c 2097152`
@@ -59,12 +64,16 @@ all) if git rev-parse -q --verify HEAD >/dev/null; then git diff HEAD --no-ext-d
 esac | head -c ` + "2097152"
 	// History from HEAD, newest first, then a line of the commits no remote
 	// branch has (not pushed). $1 is how many, $2 how many to skip.
-	gitLogScript = gitPrefix + `git rev-parse -q --verify HEAD >/dev/null || exit 0
+	// $4 is the branch to list (default HEAD): a local or remote-tracking branch.
+	gitLogScript = gitPrefix + `ref=${4:-HEAD}
+case $ref in -*) echo "invalid branch" >&2; exit 2;; esac
+if [ "$ref" != HEAD ]; then git show-ref -q --verify "refs/heads/$ref" || git show-ref -q --verify "refs/remotes/$ref" || { echo "no branch $ref" >&2; exit 2; }; fi
+git rev-parse -q --verify "$ref^{commit}" >/dev/null || exit 0
 fmt='%H%x1f%h%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1e'
-if [ -n "$3" ]; then git log -n "$1" --skip="$2" --format="$fmt" --follow HEAD -- "$3" || exit $?
-else git log -n "$1" --skip="$2" --format="$fmt" HEAD || exit $?; fi
+if [ -n "$3" ]; then git log -n "$1" --skip="$2" --format="$fmt" --follow "$ref" -- "$3" || exit $?
+else git log -n "$1" --skip="$2" --format="$fmt" "$ref" -- || exit $?; fi
 printf '\035'
-git rev-list -n 1000 HEAD --not --remotes`
+git rev-list -n 1000 "$ref" --not --remotes --`
 	// One commit: its header, a group separator, then its patch.
 	gitShowScript = gitPrefix + `git cat-file -e "$1^{commit}" 2>/dev/null || { echo "no commit $1" >&2; exit 2; }
 git show -s --format='%H%x1f%an%x1f%ae%x1f%at%x1f%P%x1f%B' "$1"
@@ -537,6 +546,18 @@ func (s *Server) httpGitAction(w http.ResponseWriter, r *http.Request, _ *api.AP
 			return
 		}
 		res, err = s.runGit(ctx, id, gitBranchScript, nil, b, from)
+	case "cherry-pick":
+		// A copy of another commit's change as a new commit here. Conflicts
+		// leave a cherry-pick in progress, like a merge.
+		c := strings.TrimSpace(req.Commit)
+		if !isCommitHash(c) {
+			writeJSONError(w, http.StatusBadRequest, "commit is 4 to 64 lowercase hex digits")
+			return
+		}
+		res, err = s.runGit(ctx, id, gitCherryPickScript, nil, c)
+		if err != nil && s.stoppedOnConflict(ctx, w, id, "cherry-pick", res, "that change is already on this branch; nothing to cherry-pick") {
+			return
+		}
 	case "revert":
 		// A new commit undoing an old one: safe on pushed history. Conflicts
 		// leave a revert in progress, like a merge.
@@ -546,11 +567,8 @@ func (s *Server) httpGitAction(w http.ResponseWriter, r *http.Request, _ *api.AP
 			return
 		}
 		res, err = s.runGit(ctx, id, gitRevertScript, nil, c)
-		if err != nil {
-			if st, serr := s.gitStatusOf(ctx, id); serr == nil && st.Operation == "revert" {
-				writeJSON(w, http.StatusOK, map[string]any{"status": st, "output": strings.TrimSpace(res.Stdout + res.Stderr), "conflicts": true})
-				return
-			}
+		if err != nil && s.stoppedOnConflict(ctx, w, id, "revert", res, "that change is already undone on this branch; nothing to revert") {
+			return
 		}
 	case "switch":
 		b, ok := branchName()
@@ -824,7 +842,12 @@ func (s *Server) httpGitLog(w http.ResponseWriter, r *http.Request, _ *api.APITo
 		}
 		file = p
 	}
-	res, err := s.runGit(r.Context(), id, gitLogScript, nil, strconv.Itoa(limit+1), strconv.Itoa(skip), file)
+	ref := strings.TrimSpace(q.Get("ref"))
+	if strings.HasPrefix(ref, "-") || strings.ContainsAny(ref, " \t\n\x00") {
+		writeJSONError(w, http.StatusBadRequest, "invalid branch")
+		return
+	}
+	res, err := s.runGit(r.Context(), id, gitLogScript, nil, strconv.Itoa(limit+1), strconv.Itoa(skip), file, ref)
 	if err != nil {
 		writeGitErr(w, err)
 		return
@@ -1424,4 +1447,23 @@ func (s *Server) httpGitCompare(w http.ResponseWriter, r *http.Request, _ *api.A
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"diff": res.Stdout, "truncated": len(res.Stdout) >= maxGitDiffBytes})
+}
+
+// stoppedOnConflict answers a failed cherry-pick or revert that git left in
+// progress. With conflicts, it reports them for the user to resolve. With
+// nothing to apply (the change is already there), git still leaves the
+// operation open; that one is aborted and reported as an error. It returns
+// false when nothing is in progress and the caller reports git's error.
+func (s *Server) stoppedOnConflict(ctx context.Context, w http.ResponseWriter, id, op string, res execHTTPResponse, empty string) bool {
+	st, err := s.gitStatusOf(ctx, id)
+	if err != nil || st.Operation != op {
+		return false
+	}
+	if !hasConflicts(st) && len(st.Files) == 0 {
+		_, _ = s.runGit(ctx, id, gitPlainScript, nil, op, "--abort")
+		writeJSONErrorCode(w, http.StatusUnprocessableEntity, "git_failed", empty)
+		return true
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": st, "output": strings.TrimSpace(res.Stdout + res.Stderr), "conflicts": true})
+	return true
 }

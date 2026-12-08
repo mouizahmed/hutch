@@ -315,7 +315,8 @@ export type GitAction =
   | "stash-pop"
   | "stash-apply"
   | "stash-drop"
-  | "revert";
+  | "revert"
+  | "cherry-pick";
 
 export interface GitActionBody {
   paths?: string[];
@@ -667,9 +668,10 @@ export class HutchAPI {
       `/v1/boxes/${encodeURIComponent(boxId)}/git/pr-draft${q}`,
     );
   }
-  gitLog(boxId: string, skip = 0, limit = 50, path?: string) {
+  gitLog(boxId: string, skip = 0, limit = 50, path?: string, ref?: string) {
     const q = new URLSearchParams({ skip: String(skip), limit: String(limit) });
     if (path !== undefined) q.set("path", path);
+    if (ref) q.set("ref", ref);
     return this.request<{ commits: GitCommit[]; more: boolean }>(`/v1/boxes/${encodeURIComponent(boxId)}/git/log?${q.toString()}`);
   }
   gitCommit(boxId: string, sha: string, path?: string) {

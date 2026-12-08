@@ -14,6 +14,7 @@ import {
 } from "./PixelIcons";
 import { OpenPRModal } from "./BoxOps";
 import { DiffViewer, type FileVersions } from "./DiffViewer";
+import { PixelSelect } from "./PixelSelect";
 import { FileInspector, type InspectView } from "./FileInspector";
 import { MergeEditor } from "./MergeEditor";
 import type { DiffFile } from "../lib/diff";
@@ -858,6 +859,12 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
                   void run("revert", { commit: sha }, `Reverted ${sha.slice(0, 7)}`);
                 }
               }}
+              branch={status?.branch}
+              onCherryPick={(sha, subject) => {
+                if (window.confirm(`Cherry-pick "${subject}" onto ${status?.branch ?? "the current branch"}? Its change is applied as a new commit here.`)) {
+                  void run("cherry-pick", { commit: sha }, `Cherry-picked ${sha.slice(0, 7)}`);
+                }
+              }}
               onBranchFrom={(sha) => {
                 const name = window.prompt(`New branch at ${sha.slice(0, 7)}:`)?.trim();
                 if (name) void run("branch", { branch: name, commit: sha }, `On new branch ${name}`);
@@ -1312,11 +1319,21 @@ function HistoryList({
   const [more, setMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Which branch's history: "" is the current one; others are for cherry-picking from.
+  const [ref, setRef] = useState("");
+  const [branches, setBranches] = useState<GitBranch[]>([]);
+  useEffect(() => {
+    api
+      .gitBranches(boxId)
+      .then(setBranches)
+      .catch(() => setBranches([]));
+  }, [boxId, refreshKey]);
 
   useEffect(() => {
     let cancelled = false;
+    setCommits(null);
     api
-      .gitLog(boxId, 0)
+      .gitLog(boxId, 0, 50, undefined, ref || undefined)
       .then((r) => {
         if (cancelled) return;
         setCommits(r.commits);
@@ -1331,13 +1348,13 @@ function HistoryList({
       cancelled = true;
     };
     // Reload when the status changes (a commit, a pull, a branch switch).
-  }, [boxId, refreshKey]);
+  }, [boxId, refreshKey, ref]);
 
   const loadMore = async () => {
     if (!commits) return;
     setLoadingMore(true);
     try {
-      const r = await api.gitLog(boxId, commits.length);
+      const r = await api.gitLog(boxId, commits.length, 50, undefined, ref || undefined);
       setCommits([...commits, ...r.commits]);
       setMore(r.more);
     } catch (err) {
@@ -1347,11 +1364,44 @@ function HistoryList({
     }
   };
 
-  if (error) return <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12.5px] text-err">{error}</div>;
-  if (!commits) return <div className="rounded-[2px] border border-line bg-surface p-3.5 text-[12.5px] text-ink-3">Loading history...</div>;
-  if (commits.length === 0) return <div className="rounded-[2px] border border-line bg-surface p-3.5 text-[12.5px] text-ink-3">No commits yet.</div>;
+  const picker = (
+    <PixelSelect
+      ariaLabel="Branch whose history to show"
+      value={ref}
+      onChange={setRef}
+      icon={<Branch />}
+      className="shrink-0"
+      options={[
+        { value: "", label: "Current branch" },
+        ...branches.map((b) => ({ value: b.name, label: b.remote ? `${b.name} (origin only)` : b.name })),
+      ]}
+    />
+  );
+  if (error)
+    return (
+      <>
+        {picker}
+        <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12.5px] text-err">{error}</div>
+      </>
+    );
+  if (!commits)
+    return (
+      <>
+        {picker}
+        <div className="rounded-[2px] border border-line bg-surface p-3.5 text-[12.5px] text-ink-3">Loading history...</div>
+      </>
+    );
+  if (commits.length === 0)
+    return (
+      <>
+        {picker}
+        <div className="rounded-[2px] border border-line bg-surface p-3.5 text-[12.5px] text-ink-3">No commits yet.</div>
+      </>
+    );
 
   return (
+    <>
+    {picker}
     <div className="max-h-[50vh] overflow-auto rounded-[2px] border border-line bg-surface lg:max-h-none lg:min-h-0 lg:flex-1">
       {compareBase && (
         <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-accent-line bg-accent-bg px-3.5 py-2 text-[12.5px] text-ink">
@@ -1416,6 +1466,7 @@ function HistoryList({
         </button>
       )}
     </div>
+    </>
   );
 }
 
@@ -1427,6 +1478,8 @@ function CommitPane({
   onFileAction,
   busy,
   onRevert,
+  branch,
+  onCherryPick,
   onBranchFrom,
   onCompareFrom,
 }: {
@@ -1436,6 +1489,8 @@ function CommitPane({
   onFileAction: (path: string, view: InspectView) => void;
   busy: boolean;
   onRevert: (sha: string, subject: string) => void;
+  branch?: string;
+  onCherryPick: (sha: string, subject: string) => void;
   onBranchFrom: (sha: string) => void;
   onCompareFrom: (sha: string) => void;
 }) {
@@ -1496,6 +1551,15 @@ function CommitPane({
             className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong disabled:opacity-45"
           >
             Revert
+          </button>
+          <button
+            type="button"
+            disabled={busy || !branch}
+            title="Apply this commit's change as a new commit on the current branch"
+            onClick={() => onCherryPick(detail.sha, subject)}
+            className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong disabled:opacity-45"
+          >
+            Cherry-pick onto {branch ?? "HEAD"}
           </button>
           <button
             type="button"

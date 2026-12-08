@@ -755,3 +755,50 @@ func TestHTTPGitHistoryActions(t *testing.T) {
 	wantStatus(t, doHTTPJSON(t, http.MethodGet, g.url+"/compare?from=main&to="+second, g.token, nil), http.StatusBadRequest, "compare by name")
 	wantStatus(t, doHTTPJSON(t, http.MethodGet, g.url+"/compare?from=deadbeef&to="+second, g.token, nil), http.StatusUnprocessableEntity, "compare missing")
 }
+
+func TestHTTPGitCherryPick(t *testing.T) {
+	g := newGitBox(t, "feature")
+	g.commit(t, "fix.txt", "fix\n", "the fix")
+	fix := gitIn(t, g.root, "rev-parse", "HEAD")
+	g.commit(t, "a.txt", "feature\n", "feature a")
+	clash := gitIn(t, g.root, "rev-parse", "HEAD")
+
+	// Onto another branch: a new commit with the same change.
+	g.act(t, "branch", map[string]any{"branch": "release", "commit": gitIn(t, g.root, "rev-parse", "main")}, http.StatusOK)
+	// History of another branch, to pick from while on this one.
+	type logResp struct {
+		Commits []gitCommit `json:"commits"`
+	}
+	if lg := decodeBody[logResp](t, doHTTPJSON(t, http.MethodGet, g.url+"/log?ref=feature", g.token, nil)); len(lg.Commits) != 3 || lg.Commits[1].SHA != fix {
+		t.Fatalf("feature's history from release = %+v", lg.Commits)
+	}
+	if lg := decodeBody[logResp](t, doHTTPJSON(t, http.MethodGet, g.url+"/log?ref=origin/main", g.token, nil)); len(lg.Commits) != 1 {
+		t.Fatalf("origin/main history = %+v", lg.Commits)
+	}
+	wantStatus(t, doHTTPJSON(t, http.MethodGet, g.url+"/log?ref=--all", g.token, nil), http.StatusBadRequest, "ref as option")
+	wantStatus(t, doHTTPJSON(t, http.MethodGet, g.url+"/log?ref=nope", g.token, nil), http.StatusUnprocessableEntity, "unknown ref")
+	st := g.act(t, "cherry-pick", map[string]any{"commit": fix[:8]}, http.StatusOK).Status
+	if st.Branch != "release" || st.HeadSubject != "the fix" || st.Operation != "" {
+		t.Fatalf("after cherry-pick = %+v", st)
+	}
+	if b, _ := os.ReadFile(filepath.Join(g.root, "fix.txt")); string(b) != "fix\n" {
+		t.Fatalf("fix.txt = %q", b)
+	}
+	// Picking it again has nothing to apply: git refuses and nothing is left in progress.
+	g.act(t, "cherry-pick", map[string]any{"commit": fix}, http.StatusUnprocessableEntity)
+	if st := decodeBody[gitStatus](t, doHTTPJSON(t, http.MethodGet, g.url+"/status", g.token, nil)); st.Operation != "" {
+		t.Fatalf("an empty cherry-pick was left in progress: %+v", st)
+	}
+
+	// A conflicting pick stops with a cherry-pick in progress; take theirs and continue.
+	g.commit(t, "a.txt", "release\n", "release a")
+	up := g.act(t, "cherry-pick", map[string]any{"commit": clash}, http.StatusOK)
+	if !up.Conflicts || up.Status.Operation != "cherry-pick" {
+		t.Fatalf("conflicting cherry-pick = %+v", up)
+	}
+	g.act(t, "resolve", map[string]any{"paths": []string{"a.txt"}, "side": "theirs"}, http.StatusOK)
+	if st = g.act(t, "continue", nil, http.StatusOK).Status; st.Operation != "" || st.HeadSubject != "feature a" {
+		t.Fatalf("after continue = %+v", st)
+	}
+	g.act(t, "cherry-pick", map[string]any{"commit": "main"}, http.StatusBadRequest)
+}
