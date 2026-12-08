@@ -16,7 +16,6 @@ export function PixelSelect({
   onChange,
   options,
   icon,
-  size = "md",
   mono = true,
   ariaLabel,
   className = "",
@@ -25,12 +24,10 @@ export function PixelSelect({
   onChange: (value: string) => void;
   options: PixelSelectOption[];
   icon?: React.ReactNode;
-  size?: "sm" | "md";
   mono?: boolean;
   ariaLabel?: string;
   className?: string;
 }) {
-  const h = size === "sm" ? "h-8 text-[12.5px]" : "h-9 text-[13px]";
   return (
     <div className={`relative w-full ${className}`}>
       {icon && (
@@ -42,7 +39,7 @@ export function PixelSelect({
         aria-label={ariaLabel}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className={`${h} w-full cursor-pointer appearance-none truncate rounded-[2px] border border-line-2 bg-bg pr-9 text-ink hover:border-line-strong focus:border-accent-line focus:outline-none ${
+        className={`h-11 w-full cursor-pointer appearance-none truncate rounded-[2px] text-[14px] border border-line-2 bg-bg pr-9 text-ink hover:border-line-strong focus:border-accent-line focus:outline-none ${
           icon ? "pl-9" : "pl-3"
         } ${mono ? "font-mono" : ""}`}
       >

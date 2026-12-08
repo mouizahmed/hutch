@@ -13,12 +13,12 @@ import { copyText } from "../lib/clipboard";
 import { api, APIError, type Box, type ExecResult, type GitStatus, type Thread, type Worker } from "../lib/api";
 
 const inputCls =
-  "h-9 w-full rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[13px] text-ink placeholder-ink-3";
+  "h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink placeholder-ink-3";
 const labelCls = "mb-1.5 block text-[12px] font-medium text-ink-2";
 const primaryBtn =
-  "h-8.5 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45";
+  "h-11 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45";
 const secondaryBtn =
-  "h-8.5 rounded-[2px] border border-line-2 px-3 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink";
+  "h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink-2 hover:border-line-strong hover:text-ink";
 
 function ErrorNote({ msg }: { msg: string | null }) {
   if (!msg) return null;
@@ -317,11 +317,11 @@ export function OpenPRModal({
                   : `${dirty} uncommitted file${dirty === 1 ? "" : "s"}; commit them (or discard) first.`}
             </span>
             {onOpenChanges ? (
-              <button type="button" onClick={onOpenChanges} className="h-7.5 rounded-[2px] bg-cta px-2.5 text-[12px] font-medium text-cta-ink hover:bg-cta-hover">
+              <button type="button" onClick={onOpenChanges} className="h-11 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover">
                 Review changes
               </button>
             ) : (
-              <button type="button" onClick={onClose} className="h-7.5 rounded-[2px] border border-line-2 bg-bg px-2.5 text-[12px] text-ink hover:border-line-strong">
+              <button type="button" onClick={onClose} className="h-11 rounded-[2px] border border-line-2 bg-bg px-4 text-[14px] text-ink hover:border-line-strong">
                 Back to Git
               </button>
             )}
@@ -342,7 +342,7 @@ export function OpenPRModal({
               className={inputCls}
             />
           </div>
-          <label className="flex h-9 items-center gap-2 text-[13px] text-ink-2">
+          <label className="flex h-11 items-center gap-2 text-[14px] text-ink-2">
             <input type="checkbox" checked={draft} onChange={(e) => setDraft(e.target.checked)} />
             Draft
           </label>
@@ -526,7 +526,7 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
               value={dir}
               onChange={(e) => setDir(e.target.value)}
               aria-label="Working directory"
-              className="h-9 w-[180px] rounded-[2px] border border-line-2 bg-bg px-2.5 font-mono text-[12.5px] text-ink"
+              className="h-11 w-[180px] rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink"
             />
             <label className="flex items-center gap-1.5 text-[12.5px] text-ink-2">
               <input type="checkbox" checked={asRoot} onChange={(e) => setAsRoot(e.target.checked)} />
@@ -543,7 +543,7 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
               autoCapitalize="off"
               autoCorrect="off"
               spellCheck={false}
-              className="h-9 flex-1 rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[13px] text-ink placeholder-ink-3"
+              className="h-11 flex-1 rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink placeholder-ink-3"
             />
             <button type="submit" disabled={busy || !command.trim()} className={primaryBtn}>
               {busy ? "Running..." : "Run"}

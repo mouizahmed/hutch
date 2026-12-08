@@ -316,7 +316,7 @@ export function FileBrowser({
                 setWaking(false);
               }
             }}
-            className="mt-4 inline-flex h-9 items-center gap-2 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-50"
+            className="mt-4 inline-flex h-11 items-center gap-2 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-50"
           >
             <Play className="h-3.5 w-3.5" />
             {waking ? "Waking..." : "Wake to open files"}
@@ -332,7 +332,7 @@ export function FileBrowser({
         <button
           type="button"
           onClick={() => setTreeOpen((v) => !v)}
-          className="inline-flex h-8 items-center gap-1.5 rounded-[2px] border border-line-2 px-2.5 text-[12.5px] text-ink hover:bg-surface-2 md:hidden"
+          className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:bg-surface-2 md:hidden"
         >
           <ListIcon className="h-4 w-4" />
           {treeOpen ? "Editor" : "Files"}
@@ -685,7 +685,7 @@ function EditorPane({
         <a
           href={api.workspaceDownloadURL(boxId, file.path)}
           download={baseName(file.path)}
-          className="inline-flex h-8.5 items-center rounded-[2px] border border-line-2 px-3 text-[13px] text-ink hover:bg-surface-2"
+          className="inline-flex h-11 items-center rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:bg-surface-2"
         >
           Download
         </a>
@@ -706,7 +706,7 @@ function EditorPane({
             <button
               type="button"
               onClick={() => void copyText(toBox(file.buffer, file.crlf)).then(() => onNotify("Copied your version"))}
-              className="h-7.5 rounded-[2px] border border-line-2 bg-bg px-2.5 text-[12px] hover:border-line-strong"
+              className="h-11 rounded-[2px] border border-line-2 bg-bg px-4 text-[14px] hover:border-line-strong"
             >
               Copy my version
             </button>
@@ -715,7 +715,7 @@ function EditorPane({
               onClick={() => {
                 if (window.confirm("Discard your edits and load the box's version?")) onReload();
               }}
-              className="h-7.5 rounded-[2px] border border-line-2 bg-bg px-2.5 text-[12px] hover:border-line-strong"
+              className="h-11 rounded-[2px] border border-line-2 bg-bg px-4 text-[14px] hover:border-line-strong"
             >
               Load theirs (discard mine)
             </button>
@@ -724,7 +724,7 @@ function EditorPane({
               onClick={() => {
                 if (window.confirm(`Replace ${file.path} in the box with your version?`)) onSave(true);
               }}
-              className="h-7.5 rounded-[2px] border border-err-line bg-err-bg px-2.5 text-[12px] text-err"
+              className="h-11 rounded-[2px] border border-err-line bg-err-bg px-4 text-[14px] text-err"
             >
               Overwrite with mine
             </button>
@@ -829,20 +829,20 @@ function NameDialog({
           autoFocus
           value={name}
           onChange={(e) => setName(e.target.value)}
-          className="h-9 w-full rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[13px] text-ink"
+          className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink"
         />
         <div className="flex justify-end gap-2">
           <button
             type="button"
             onClick={onClose}
-            className="h-8.5 rounded-[2px] border border-line-2 px-3 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
+            className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink-2 hover:border-line-strong hover:text-ink"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={busy || !name.trim()}
-            className="h-8.5 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+            className="h-11 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
           >
             {action}
           </button>

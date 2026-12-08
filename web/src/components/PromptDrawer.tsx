@@ -110,7 +110,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex h-8 items-center gap-1 rounded-[2px] border border-line-2 px-2.5 text-[12.5px] text-ink-2 hover:border-line-strong hover:text-ink"
+            className="inline-flex h-11 items-center gap-1 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink-2 hover:border-line-strong hover:text-ink"
           >
             <X className="h-3.5 w-3.5" />
             Close
@@ -178,7 +178,6 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
         <div className="border-t border-line bg-surface p-4">
           <div className="mb-2.5 grid grid-cols-3 gap-2">
             <PixelSelect
-              size="sm"
               ariaLabel="Agent"
               value={agent}
               onChange={setAgent}
@@ -186,7 +185,6 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
               options={["claude", "codex", "opencode"].map((a) => ({ value: a, label: a }))}
             />
             <PixelSelect
-              size="sm"
               ariaLabel="Autonomy"
               value={autonomy}
               onChange={setAutonomy}
@@ -201,7 +199,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
               value={model}
               onChange={(e) => setModel(e.target.value)}
               placeholder="model (default)"
-              className="h-8 rounded-[2px] border border-line-2 bg-bg px-2.5 font-mono text-[12px] text-ink placeholder-ink-3"
+              className="h-11 rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink placeholder-ink-3"
             />
           </div>
 
@@ -210,7 +208,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
             value={dir}
             onChange={(e) => setDir(e.target.value)}
             placeholder="working dir (default: /workspace)"
-            className="mb-2.5 h-8 w-full rounded-[2px] border border-line-2 bg-bg px-2.5 font-mono text-[12px] text-ink placeholder-ink-3"
+            className="mb-2.5 h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink placeholder-ink-3"
           />
 
           <textarea
@@ -239,7 +237,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
                     setSessionId("");
                     setEvents([]);
                   }}
-                  className="h-8 rounded-[2px] border border-line-2 px-2.5 text-[12.5px] text-ink-2 hover:border-line-strong hover:text-ink"
+                  className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink-2 hover:border-line-strong hover:text-ink"
                 >
                   Reset
                 </button>
@@ -248,7 +246,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
                 <button
                   type="button"
                   onClick={stopRun}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-[2px] border border-err-line bg-err-bg px-3 text-[12.5px] font-medium text-err"
+                  className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-err-line bg-err-bg px-4 text-[14px] font-medium text-err"
                 >
                   <Square className="h-3 w-3" />
                   Stop
@@ -258,7 +256,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
                   type="button"
                   disabled={!prompt.trim()}
                   onClick={() => void handleRun(asleep)}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-[2px] bg-cta px-3.5 text-[12.5px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-40"
+                  className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-40"
                 >
                   <Play className="h-3 w-3" />
                   {asleep ? "Wake & run" : "Run"}

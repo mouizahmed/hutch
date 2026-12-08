@@ -299,7 +299,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
             type="button"
             disabled={!dirty || saving}
             onClick={() => void handleApply()}
-            className="inline-flex h-8.5 items-center gap-1.5 rounded-[2px] bg-cta px-3.5 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:border disabled:border-line-2 disabled:bg-surface disabled:text-ink-3 disabled:opacity-50"
+            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:border disabled:border-line-2 disabled:bg-surface disabled:text-ink-3 disabled:opacity-50"
           >
             <Check className="h-3.5 w-3.5" />
             {saving ? "Applying..." : "Apply"}
@@ -308,7 +308,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
             <button
               type="button"
               onClick={handleDiscard}
-              className="h-8.5 rounded-[2px] border border-line-2 px-3 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
+              className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink-2 hover:border-line-strong hover:text-ink"
             >
               Discard
             </button>

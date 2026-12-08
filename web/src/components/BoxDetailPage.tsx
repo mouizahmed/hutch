@@ -263,7 +263,7 @@ export function BoxDetailPage({
         <button
           type="button"
           onClick={onOpenDelete}
-          className="inline-flex h-10 items-center gap-2.5 rounded-[2px] px-3 text-[14.5px] text-ink-2 hover:bg-err-bg hover:text-err"
+          className="inline-flex h-11 items-center gap-2.5 rounded-[2px] px-4 text-[14.5px] text-ink-2 hover:bg-err-bg hover:text-err"
         >
           <Trash2 className="h-5 w-5" />
           Delete permanently...
@@ -283,7 +283,7 @@ export function BoxDetailPage({
             type="button"
             disabled={busy !== null}
             onClick={() => void runAction("wake", onWake)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-[2px] bg-cta px-3.5 text-[12.5px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
           >
             <Play className="h-3.5 w-3.5" />
             {busy === "wake" ? "Waking..." : "Wake box"}
@@ -360,7 +360,7 @@ export function BoxDetailPage({
                   const th = await onNewThread(ag);
                   if (th) onOpenConsole({ thread: th.n, shell: false });
                 }}
-                className="inline-flex h-7.5 items-center gap-1.5 rounded-[2px] border border-line-2 px-2.5 text-[12px] text-ink hover:border-line-strong hover:bg-surface-2"
+                className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
               >
                 <AgentIcon agent={ag} className="h-4 w-4 text-ink-2" />
                 {ag === "claude" ? "Claude" : ag === "codex" ? "Codex" : ag === "opencode" ? "OpenCode" : ag}
@@ -372,7 +372,7 @@ export function BoxDetailPage({
                 const th = await onNewThread();
                 if (th) onOpenConsole({ thread: th.n, shell: false });
               }}
-              className="inline-flex h-7.5 items-center gap-1.5 rounded-[2px] border border-line-2 px-2.5 text-[12px] text-ink hover:border-line-strong hover:bg-surface-2"
+              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
             >
               <Terminal className="h-4 w-4 text-ink-2" />
               Shell
@@ -447,7 +447,7 @@ export function BoxDetailPage({
                   onClick={() => setReplyTo((cur) => (cur === th.n ? null : th.n))}
                   aria-expanded={replyTo === th.n}
                   title={`Type a message into #${th.n} without attaching`}
-                  className={`mr-3 inline-flex h-7.5 shrink-0 items-center gap-1.5 rounded-[2px] border px-2.5 text-[12px] ${
+                  className={`mr-3 inline-flex h-11 shrink-0 items-center gap-1.5 rounded-[2px] border px-4 text-[14px] ${
                     replyTo === th.n
                       ? "border-accent-line bg-accent-bg text-ink"
                       : "border-line-2 text-ink hover:border-line-strong"
@@ -502,7 +502,7 @@ export function BoxDetailPage({
                     type="button"
                     disabled={box.inbound === "locked"}
                     onClick={() => void handleOpenPreview(p.port)}
-                    className="inline-flex h-7.5 items-center gap-1.5 rounded-[2px] border border-line-2 px-2.5 text-[12px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-40"
+                    className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-40"
                   >
                     <ExternalLink className="h-3 w-3" />
                     Preview
@@ -527,7 +527,7 @@ export function BoxDetailPage({
             <button
               type="button"
               onClick={onOpenCreateKey}
-              className="inline-flex h-7.5 items-center gap-1 rounded-[2px] border border-line-2 px-2.5 text-[12px] text-ink hover:border-line-strong hover:bg-surface-2"
+              className="inline-flex h-11 items-center gap-1 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
             >
               <Plus className="h-3 w-3" />
               Create
@@ -557,7 +557,7 @@ export function BoxDetailPage({
                   <button
                     type="button"
                     onClick={() => void handleRevokeKey(tok)}
-                    className="h-7 rounded-[2px] border border-line-2 px-2.5 text-[12px] text-err hover:border-err-line hover:bg-err-bg"
+                    className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-err hover:border-err-line hover:bg-err-bg"
                   >
                     Revoke
                   </button>
@@ -605,7 +605,7 @@ function ActionButton({
       disabled={disabled}
       title={title}
       onClick={onClick}
-      className="inline-flex h-10 items-center gap-2.5 rounded-[2px] border border-transparent px-3 text-[14.5px] text-ink hover:border-line-2 hover:bg-surface-2 disabled:opacity-40"
+      className="inline-flex h-11 items-center gap-2.5 rounded-[2px] border border-transparent px-4 text-[14.5px] text-ink hover:border-line-2 hover:bg-surface-2 disabled:opacity-40"
     >
       <span className="text-ink-2">{icon}</span>
       <span>{label}</span>

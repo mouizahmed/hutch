@@ -219,7 +219,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
   };
 
   const btn =
-    "inline-flex h-8.5 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45";
+    "inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45";
 
   return (
     <div className="flex w-full flex-col lg:h-[calc(100dvh-4rem)]">
@@ -275,7 +275,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
               disabled={!status || busy !== null}
               title="Push this branch and open a pull request with gh"
               onClick={() => setPrOpen(true)}
-              className="inline-flex h-8.5 items-center gap-1.5 rounded-[2px] bg-cta px-3 text-[12.5px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
             >
               <GitHub className="h-3.5 w-3.5" />
               Open PR
@@ -324,7 +324,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
                 setWaking(false);
               }
             }}
-            className="mt-4 inline-flex h-9 items-center gap-2 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-50"
+            className="mt-4 inline-flex h-11 items-center gap-2 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-50"
           >
             <Play className="h-3.5 w-3.5" />
             {waking ? "Waking..." : "Wake & load changes"}
@@ -343,7 +343,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
                   role="tab"
                   aria-selected={tab === t}
                   onClick={() => setTab(t)}
-                  className={`h-8 rounded-[2px] text-[12.5px] ${tab === t ? "bg-accent-bg font-medium text-ink" : "text-ink-2 hover:text-ink"}`}
+                  className={`h-11 rounded-[2px] text-[14px] ${tab === t ? "bg-accent-bg font-medium text-ink" : "text-ink-2 hover:text-ink"}`}
                 >
                   {t === "changes" ? `Changes${files.length ? ` ${files.length}` : ""}` : "History"}
                 </button>
@@ -432,7 +432,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
                   type="button"
                   disabled={!message.trim() || groups.staged.length === 0 || busy !== null}
                   onClick={() => void commit()}
-                  className="h-8.5 shrink-0 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+                  className="h-11 shrink-0 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
                 >
                   {busy === "commit" ? "Committing..." : "Commit"}
                 </button>
@@ -645,7 +645,7 @@ function BranchPicker({
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="listbox"
         aria-expanded={open}
-        className={`inline-flex h-8 items-center gap-2 rounded-[2px] border px-2.5 text-ink hover:border-line-strong ${
+        className={`inline-flex h-11 items-center gap-2 rounded-[2px] border px-4 text-ink hover:border-line-strong ${
           open ? "border-accent-line" : "border-line-2"
         }`}
       >
@@ -683,7 +683,7 @@ function BranchPicker({
               }}
               placeholder="Find or create a branch"
               aria-label="Find or create a branch"
-              className="h-8 w-full rounded-[2px] border border-line-2 bg-bg pr-2.5 pl-8.5 font-mono text-[12.5px] text-ink placeholder-ink-3 focus:border-accent-line focus:outline-none"
+              className="h-11 w-full rounded-[2px] border border-line-2 bg-bg pr-3.5 pl-9.5 font-mono text-[14px] text-ink placeholder-ink-3 focus:border-accent-line focus:outline-none"
             />
           </div>
           <div role="listbox" className="max-h-[280px] overflow-auto py-1">
@@ -731,7 +731,7 @@ function BranchPicker({
                     disabled={disabled}
                     onMouseEnter={() => setActive(i)}
                     onClick={() => void choose(item)}
-                    className={`flex h-8 w-full items-center gap-2 px-3 text-left disabled:opacity-45 ${hot ? "bg-surface-2" : ""}`}
+                    className={`flex h-11 w-full items-center gap-2 px-4 text-left disabled:opacity-45 ${hot ? "bg-surface-2" : ""}`}
                   >
                     {isCurrent ? <Check className="h-4 w-4 text-accent-ink" /> : <span className="w-4 shrink-0" />}
                     <span className={`min-w-0 flex-1 truncate font-mono text-[12.5px] ${isCurrent ? "font-medium text-ink" : "text-ink"}`}>

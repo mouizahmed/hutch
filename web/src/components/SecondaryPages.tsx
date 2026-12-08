@@ -79,7 +79,7 @@ export function SnapshotsPage({
         <button
           type="button"
           onClick={() => void load()}
-          className="inline-flex h-8.5 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
+          className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
           Refresh
@@ -98,7 +98,7 @@ export function SnapshotsPage({
             key={k}
             type="button"
             onClick={() => setFilter(k)}
-            className={`h-8 border-r border-line px-3 text-[12.5px] last:border-r-0 ${
+            className={`h-11 border-r border-line px-4 text-[14px] last:border-r-0 ${
               filter === k ? "bg-accent-bg font-medium text-ink" : "text-ink-2 hover:bg-surface-2 hover:text-ink"
             }`}
           >
@@ -147,14 +147,14 @@ export function SnapshotsPage({
                       <button
                         type="button"
                         onClick={() => onFork(s)}
-                        className="h-7 rounded-[2px] border border-line-2 px-2.5 text-[12px] text-ink hover:border-line-strong hover:bg-surface-2"
+                        className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
                       >
                         Fork
                       </button>
                       <button
                         type="button"
                         onClick={() => onRestore(s)}
-                        className="h-7 rounded-[2px] border border-line-2 px-2.5 text-[12px] text-ink hover:border-line-strong hover:bg-surface-2"
+                        className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
                       >
                         Restore
                       </button>
@@ -226,7 +226,7 @@ export function MachinesPage({
           <button
             type="button"
             onClick={onAddMachine}
-            className="inline-flex h-8.5 items-center gap-1.5 rounded-[2px] bg-cta px-3.5 text-[14.5px] font-medium text-cta-ink hover:bg-cta-hover"
+            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[14.5px] font-medium text-cta-ink hover:bg-cta-hover"
           >
             <Plus className="h-3.5 w-3.5" />
             Add machine
@@ -276,7 +276,7 @@ export function MachinesPage({
                       type="button"
                       disabled={busyId === w.id}
                       onClick={() => void toggleDrain(w)}
-                      className="h-7.5 rounded-[2px] border border-line-2 px-2.5 text-[12px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
+                      className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
                     >
                       {w.draining ? "Undrain" : "Drain"}
                     </button>
@@ -285,7 +285,7 @@ export function MachinesPage({
                         type="button"
                         disabled={busyId === w.id}
                         onClick={() => void handleRemove(w)}
-                        className="inline-flex h-7.5 items-center gap-1 rounded-[2px] border border-line-2 px-2.5 text-[12px] text-err hover:border-err-line hover:bg-err-bg disabled:opacity-45"
+                        className="inline-flex h-11 items-center gap-1 rounded-[2px] border border-line-2 px-4 text-[14px] text-err hover:border-err-line hover:bg-err-bg disabled:opacity-45"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                         Remove
@@ -387,7 +387,7 @@ export function APIKeysPage({
         <button
           type="button"
           onClick={onCreateKey}
-          className="inline-flex h-8.5 items-center gap-1.5 rounded-[2px] bg-cta px-3.5 text-[14.5px] font-medium text-cta-ink hover:bg-cta-hover"
+          className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[14.5px] font-medium text-cta-ink hover:bg-cta-hover"
         >
           <Plus className="h-3.5 w-3.5" />
           Create key
@@ -454,7 +454,7 @@ export function APIKeysPage({
                         <button
                           type="button"
                           onClick={() => void handleRevoke(tok)}
-                          className="h-7 rounded-[2px] border border-line-2 px-2.5 text-[12px] text-err hover:border-err-line hover:bg-err-bg"
+                          className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-err hover:border-err-line hover:bg-err-bg"
                         >
                           Revoke
                         </button>
@@ -512,7 +512,7 @@ export function AgentsPage() {
         <button
           type="button"
           onClick={() => void load()}
-          className="inline-flex h-8.5 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
+          className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
           Refresh
@@ -651,12 +651,12 @@ export function EventsPage({
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             placeholder="Filter events..."
-            className="h-8.5 w-48 rounded-[2px] border border-line-2 bg-bg px-3 text-[12.5px] text-ink placeholder-ink-3"
+            className="h-11 w-48 rounded-[2px] border border-line-2 bg-bg px-3.5 text-[14px] text-ink placeholder-ink-3"
           />
           <button
             type="button"
             onClick={onTogglePause}
-            className="inline-flex h-8.5 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
+            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
           >
             {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
             {paused ? "Resume" : "Pause"}
@@ -807,7 +807,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
           <button
             type="button"
             onClick={() => void handleValidate()}
-            className="h-8.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
+            className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
           >
             Validate
           </button>
@@ -815,7 +815,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
             type="button"
             disabled={!dirty || saving}
             onClick={() => void handleSave()}
-            className="inline-flex h-8.5 items-center gap-1.5 rounded-[2px] bg-cta px-3.5 text-[12.5px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-40"
+            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-40"
           >
             <Check className="h-3.5 w-3.5" />
             {saving ? "Saving..." : "Save"}
@@ -827,7 +827,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
         <button
           type="button"
           onClick={() => switchTarget({ kind: "machine" })}
-          className={`h-8 rounded-[2px] border px-3 font-mono text-[12px] ${
+          className={`h-11 rounded-[2px] border px-4 font-mono text-[14px] ${
             target.kind === "machine"
               ? "border-accent-line bg-accent-bg text-ink"
               : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
@@ -838,7 +838,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
         <button
           type="button"
           onClick={() => switchTarget({ kind: "user" })}
-          className={`h-8 rounded-[2px] border px-3 font-mono text-[12px] ${
+          className={`h-11 rounded-[2px] border px-4 font-mono text-[14px] ${
             target.kind === "user"
               ? "border-accent-line bg-accent-bg text-ink"
               : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
@@ -851,7 +851,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
             key={m}
             type="button"
             onClick={() => switchTarget({ kind: "on", machine: m })}
-            className={`h-8 rounded-[2px] border px-3 font-mono text-[12px] ${
+            className={`h-11 rounded-[2px] border px-4 font-mono text-[14px] ${
               target.kind === "on" && target.machine === m
                 ? "border-accent-line bg-accent-bg text-ink"
                 : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"

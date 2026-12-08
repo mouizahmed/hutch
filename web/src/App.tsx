@@ -647,12 +647,12 @@ export function App() {
                 value={tokenInput}
                 onChange={(e) => setTokenInput(e.target.value)}
                 placeholder="ht_..."
-                className="h-9 w-full rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[13px] text-ink placeholder-ink-3"
+                className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink placeholder-ink-3"
               />
             </div>
             <button
               type="submit"
-              className="h-9 w-full rounded-[2px] bg-cta text-[13px] font-medium text-cta-ink hover:bg-cta-hover"
+              className="h-11 w-full rounded-[2px] bg-cta text-[14px] font-medium text-cta-ink hover:bg-cta-hover"
             >
               Sign in
             </button>
@@ -837,7 +837,7 @@ export function App() {
               setCreateBoxProject(null);
               setShowCreateBox(true);
             }}
-            className="inline-flex h-8 items-center gap-1 rounded-[2px] bg-cta px-2.5 text-[12px] font-medium text-cta-ink"
+            className="inline-flex h-11 items-center gap-1 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink"
           >
             <Plus className="h-3.5 w-3.5" />
             New box

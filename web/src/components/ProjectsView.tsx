@@ -79,7 +79,7 @@ export function OperationLogDrawer({
               <button
                 type="button"
                 onClick={op.onCancel}
-                className="h-8 rounded-[2px] border border-err-line bg-err-bg px-3 text-[12.5px] text-err hover:opacity-90"
+                className="h-11 rounded-[2px] border border-err-line bg-err-bg px-4 text-[14px] text-err hover:opacity-90"
               >
                 Stop
               </button>
@@ -162,7 +162,7 @@ export function OperationLogDrawer({
                 <button
                   type="button"
                   onClick={() => onOpenBoxConsole(op.resultBox!)}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-[2px] border border-line-strong bg-bg px-3 text-[12.5px] text-ink hover:bg-surface-2"
+                  className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-strong bg-bg px-4 text-[14px] text-ink hover:bg-surface-2"
                 >
                   <Terminal className="h-3.5 w-3.5" />
                   Open Console
@@ -315,7 +315,7 @@ export function AddProjectModal({
             <button
               type="button"
               onClick={() => setSourceTab("github")}
-              className={`h-9 border-r border-line text-[13px] ${
+              className={`h-11 border-r border-line text-[14px] ${
                 sourceTab === "github"
                   ? "bg-accent-bg font-medium text-ink"
                   : "text-ink-2 hover:text-ink"
@@ -326,7 +326,7 @@ export function AddProjectModal({
             <button
               type="button"
               onClick={() => setSourceTab("url")}
-              className={`h-9 text-[13px] ${
+              className={`h-11 text-[14px] ${
                 sourceTab === "url"
                   ? "bg-accent-bg font-medium text-ink"
                   : "text-ink-2 hover:text-ink"
@@ -359,7 +359,7 @@ export function AddProjectModal({
                         value={ghSearch}
                         onChange={(e) => setGhSearch(e.target.value)}
                         placeholder="Search repositories..."
-                        className="h-9.5 w-full rounded-[2px] border border-line-2 bg-bg pr-3 pl-9 font-mono text-[13px] text-ink outline-none placeholder:text-ink-3 focus:border-line-strong"
+                        className="h-11 w-full rounded-[2px] border border-line-2 bg-bg pr-3.5 pl-10 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3 focus:border-line-strong"
                       />
                     </div>
                     <button
@@ -448,7 +448,7 @@ export function AddProjectModal({
                   if (e.key === "Enter" && !busy && repo.trim()) void submit();
                 }}
                 placeholder="https://github.com/owner/repo or git@github.com:owner/repo.git"
-                className="h-10 w-full rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[13.5px] text-ink outline-none placeholder:text-ink-3 focus:border-line-strong"
+                className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3 focus:border-line-strong"
               />
               {normalized && (
                 <div className="mt-1.5 font-mono text-[12px] text-ink-3">
@@ -520,7 +520,7 @@ export function AddProjectModal({
                       value={refName}
                       onChange={(e) => setRefName(e.target.value)}
                       placeholder="main"
-                      className="h-9 w-full rounded-[2px] border border-line-2 bg-surface px-2.5 font-mono text-[13px] text-ink outline-none focus:border-line-strong"
+                      className="h-11 w-full rounded-[2px] border border-line-2 bg-surface px-3.5 font-mono text-[14px] text-ink outline-none focus:border-line-strong"
                     />
                   </div>
                   <div>
@@ -531,7 +531,7 @@ export function AddProjectModal({
                       value={vcpus}
                       onChange={(e) => setVcpus(e.target.value)}
                       placeholder="default"
-                      className="h-9 w-full rounded-[2px] border border-line-2 bg-surface px-2.5 font-mono text-[13px] text-ink outline-none focus:border-line-strong"
+                      className="h-11 w-full rounded-[2px] border border-line-2 bg-surface px-3.5 font-mono text-[14px] text-ink outline-none focus:border-line-strong"
                     />
                   </div>
                   <div>
@@ -542,7 +542,7 @@ export function AddProjectModal({
                       value={memGB}
                       onChange={(e) => setMemGB(e.target.value)}
                       placeholder="default"
-                      className="h-9 w-full rounded-[2px] border border-line-2 bg-surface px-2.5 font-mono text-[13px] text-ink outline-none focus:border-line-strong"
+                      className="h-11 w-full rounded-[2px] border border-line-2 bg-surface px-3.5 font-mono text-[14px] text-ink outline-none focus:border-line-strong"
                     />
                   </div>
                   <div>
@@ -553,7 +553,7 @@ export function AddProjectModal({
                       value={diskGB}
                       onChange={(e) => setDiskGB(e.target.value)}
                       placeholder="default"
-                      className="h-9 w-full rounded-[2px] border border-line-2 bg-surface px-2.5 font-mono text-[13px] text-ink outline-none focus:border-line-strong"
+                      className="h-11 w-full rounded-[2px] border border-line-2 bg-surface px-3.5 font-mono text-[14px] text-ink outline-none focus:border-line-strong"
                     />
                   </div>
                   <div>
@@ -563,7 +563,7 @@ export function AddProjectModal({
                       value={image}
                       onChange={(e) => setImage(e.target.value)}
                       placeholder="default / .hutch/Dockerfile"
-                      className="h-9 w-full rounded-[2px] border border-line-2 bg-surface px-2.5 font-mono text-[13px] text-ink outline-none focus:border-line-strong"
+                      className="h-11 w-full rounded-[2px] border border-line-2 bg-surface px-3.5 font-mono text-[14px] text-ink outline-none focus:border-line-strong"
                     />
                   </div>
                 </div>
@@ -582,7 +582,7 @@ export function AddProjectModal({
               type="button"
               disabled={busy}
               onClick={onClose}
-              className="h-9 rounded-[2px] border border-line-2 px-3.5 text-[13px] text-ink-2 hover:text-ink disabled:opacity-40"
+              className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink-2 hover:text-ink disabled:opacity-40"
             >
               Cancel
             </button>
@@ -590,7 +590,7 @@ export function AddProjectModal({
               type="button"
               disabled={busy || !repo.trim()}
               onClick={() => void submit()}
-              className="h-9 rounded-[2px] border border-cta bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+              className="h-11 rounded-[2px] border border-cta bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
             >
               {busy
                 ? "Starting..."
@@ -632,7 +632,7 @@ export function ProjectsPage({
         <button
           type="button"
           onClick={onAddProject}
-          className="inline-flex h-10 items-center gap-2 rounded-[2px] border border-cta bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover"
+          className="inline-flex h-11 items-center gap-2 rounded-[2px] border border-cta bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover"
         >
           <Plus className="h-4 w-4" />
           Add project
@@ -710,7 +710,7 @@ export function ProjectsPage({
                           <button
                             type="button"
                             onClick={() => onNewBoxForProject(p.id)}
-                            className="inline-flex h-8 items-center gap-1 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
+                            className="inline-flex h-11 items-center gap-1 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
                           >
                             <Plus className="h-3.5 w-3.5" />
                             Box
@@ -719,7 +719,7 @@ export function ProjectsPage({
                           <button
                             type="button"
                             onClick={() => onOpenProject(p.id)}
-                            className="inline-flex h-8 items-center gap-1 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink-2 hover:border-line-strong hover:text-ink"
+                            className="inline-flex h-11 items-center gap-1 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink-2 hover:border-line-strong hover:text-ink"
                           >
                             Setup
                           </button>
@@ -1010,7 +1010,7 @@ export function ProjectDetailPage({
               disabled={!latest}
               onClick={() => onNewBoxForProject(projectId)}
               title={!latest ? "Snapshot a template version first" : "Create a new box from this project"}
-              className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-cta bg-cta px-3.5 text-[13.5px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-40"
+              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-cta bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-40"
             >
               <Plus className="h-3.5 w-3.5" />
               New box
@@ -1018,7 +1018,7 @@ export function ProjectDetailPage({
             <button
               type="button"
               onClick={handleOpenTemplateShell}
-              className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
             >
               <Terminal className="h-3.5 w-3.5" />
               Template shell
@@ -1026,7 +1026,7 @@ export function ProjectDetailPage({
             <button
               type="button"
               onClick={handleBuild}
-              className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
             >
               <Play className="h-3.5 w-3.5" />
               Build
@@ -1034,7 +1034,7 @@ export function ProjectDetailPage({
             <button
               type="button"
               onClick={handleSnapshot}
-              className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
             >
               <Camera className="h-3.5 w-3.5" />
               Snapshot
@@ -1042,7 +1042,7 @@ export function ProjectDetailPage({
             <button
               type="button"
               onClick={handleDoctor}
-              className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
             >
               <Shield className="h-3.5 w-3.5" />
               Doctor
@@ -1058,7 +1058,7 @@ export function ProjectDetailPage({
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-err-line bg-err-bg px-3 text-[13px] text-err hover:opacity-90"
+              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-err-line bg-err-bg px-4 text-[14px] text-err hover:opacity-90"
             >
               <Trash2 className="h-3.5 w-3.5" />
               Remove
@@ -1083,7 +1083,7 @@ export function ProjectDetailPage({
                 key={opt.id}
                 type="button"
                 onClick={() => setRefTarget(opt.id)}
-                className={`h-7.5 rounded-[2px] border px-2.5 font-mono text-[12px] ${
+                className={`h-11 rounded-[2px] border px-4 font-mono text-[14px] ${
                   refTarget === opt.id
                     ? "border-accent-line bg-accent-bg text-ink"
                     : "border-line text-ink-2 hover:border-line-2 hover:text-ink"
@@ -1099,7 +1099,7 @@ export function ProjectDetailPage({
               value={customRef}
               onChange={(e) => setCustomRef(e.target.value)}
               placeholder="branch, tag, or commit SHA"
-              className="mt-2.5 h-8.5 w-full rounded-[2px] border border-line-2 bg-bg px-2.5 font-mono text-[12.5px] text-ink outline-none focus:border-line-strong"
+              className="mt-2.5 h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink outline-none focus:border-line-strong"
             />
           )}
         </div>
@@ -1125,7 +1125,7 @@ export function ProjectDetailPage({
               <button
                 type="button"
                 onClick={handleOpenTemplateShell}
-                className="h-8 rounded-[2px] border border-line-2 px-2.5 text-[12px] text-ink hover:border-line-strong hover:bg-surface-2"
+                className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
               >
                 Shell
               </button>
@@ -1237,7 +1237,7 @@ export function ProjectDetailPage({
           <button
             type="button"
             onClick={() => setShowAddSecret((v) => !v)}
-            className="inline-flex h-8.5 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
+            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
           >
             <Plus className="h-3.5 w-3.5" />
             {showAddSecret ? "Cancel" : "Add / update file"}
@@ -1256,7 +1256,7 @@ export function ProjectDetailPage({
                   value={secretPath}
                   onChange={(e) => setSecretPath(e.target.value)}
                   placeholder=".env or config/secrets.json"
-                  className="h-9 w-full rounded-[2px] border border-line-2 bg-surface px-3 font-mono text-[13px] text-ink outline-none focus:border-line-strong"
+                  className="h-11 w-full rounded-[2px] border border-line-2 bg-surface px-3.5 font-mono text-[14px] text-ink outline-none focus:border-line-strong"
                 />
               </div>
               <div>
@@ -1266,7 +1266,7 @@ export function ProjectDetailPage({
                   value={secretMode}
                   onChange={(e) => setSecretMode(e.target.value)}
                   placeholder="0600"
-                  className="h-9 w-full rounded-[2px] border border-line-2 bg-surface px-3 font-mono text-[13px] text-ink outline-none focus:border-line-strong"
+                  className="h-11 w-full rounded-[2px] border border-line-2 bg-surface px-3.5 font-mono text-[14px] text-ink outline-none focus:border-line-strong"
                 />
               </div>
             </div>
@@ -1313,7 +1313,7 @@ export function ProjectDetailPage({
                 type="button"
                 disabled={secretSaving}
                 onClick={() => setShowAddSecret(false)}
-                className="h-8.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink-2 hover:text-ink"
+                className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink-2 hover:text-ink"
               >
                 Cancel
               </button>
@@ -1321,7 +1321,7 @@ export function ProjectDetailPage({
                 type="button"
                 disabled={secretSaving || !secretPath.trim()}
                 onClick={() => void handleSaveSecret()}
-                className="h-8.5 rounded-[2px] border border-cta bg-cta px-3.5 text-[12.5px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+                className="h-11 rounded-[2px] border border-cta bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
               >
                 {secretSaving ? "Sealing..." : "Seal secret"}
               </button>
@@ -1346,7 +1346,7 @@ export function ProjectDetailPage({
                 <button
                   type="button"
                   onClick={() => void handleDeleteSecret(f.path)}
-                  className="inline-flex h-7.5 items-center gap-1 rounded-[2px] border border-line-2 px-2.5 text-[12px] text-err hover:border-err-line hover:bg-err-bg"
+                  className="inline-flex h-11 items-center gap-1 rounded-[2px] border border-line-2 px-4 text-[14px] text-err hover:border-err-line hover:bg-err-bg"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   Remove
@@ -1422,7 +1422,7 @@ export function ProjectDetailPage({
                 type="button"
                 disabled={deleting}
                 onClick={() => setConfirmDelete(false)}
-                className="h-9 rounded-[2px] border border-line-2 px-3.5 text-[13px] text-ink-2 hover:text-ink"
+                className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink-2 hover:text-ink"
               >
                 Cancel
               </button>
@@ -1430,7 +1430,7 @@ export function ProjectDetailPage({
                 type="button"
                 disabled={deleting || detail.active_boxes.length > 0}
                 onClick={() => void handleDeleteProject()}
-                className="h-9 rounded-[2px] border border-err-line bg-err-bg px-4 text-[13px] font-medium text-err hover:opacity-90 disabled:opacity-40"
+                className="h-11 rounded-[2px] border border-err-line bg-err-bg px-4 text-[14px] font-medium text-err hover:opacity-90 disabled:opacity-40"
               >
                 {deleting ? "Removing..." : "Remove project"}
               </button>
