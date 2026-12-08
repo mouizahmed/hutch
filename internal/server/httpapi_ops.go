@@ -207,6 +207,10 @@ func (s *Server) httpBoxPR(w http.ResponseWriter, r *http.Request, _ *api.APITok
 		writeJSONError(w, http.StatusBadRequest, "invalid base branch")
 		return
 	}
+	if strings.TrimSpace(req.Title) == "" && strings.TrimSpace(req.Body) != "" {
+		writeJSONError(w, http.StatusBadRequest, "a description needs a title; leave both empty to use the commits")
+		return
+	}
 	argv := append([]string{"bash", "-c", prScript, "bash", base}, prArgs(req)...)
 	res, err := s.execInBox(r.Context(), id, execHTTPRequest{Argv: argv, Dir: workspace, User: "dev"})
 	if err != nil {

@@ -574,6 +574,12 @@ export class HutchAPI {
     if (path) q.set("path", path);
     return this.request<{ diff: string; truncated?: boolean }>(`/v1/boxes/${encodeURIComponent(boxId)}/git/diff?${q.toString()}`);
   }
+  gitPRDraft(boxId: string, base?: string) {
+    const q = base ? `?${new URLSearchParams({ base }).toString()}` : "";
+    return this.request<{ title: string; body: string; commits: string[] }>(
+      `/v1/boxes/${encodeURIComponent(boxId)}/git/pr-draft${q}`,
+    );
+  }
   gitBranches(boxId: string) {
     return this.request<GitBranch[]>(`/v1/boxes/${encodeURIComponent(boxId)}/git/branches`);
   }

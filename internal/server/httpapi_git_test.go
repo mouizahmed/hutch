@@ -65,6 +65,20 @@ func TestParseGitStatus(t *testing.T) {
 	}
 }
 
+func TestDraftPR(t *testing.T) {
+	if d := draftPR(""); d.Title != "" || len(d.Commits) != 0 {
+		t.Fatalf("no commits = %+v", d)
+	}
+	one := draftPR("Fix the thing\x1fBecause it broke.\n\x1e\n")
+	if one.Title != "Fix the thing" || one.Body != "Because it broke." {
+		t.Fatalf("one commit = %+v", one)
+	}
+	two := draftPR("First\x1f\x1e\nSecond\x1fbody\x1e\n")
+	if two.Title != "First" || two.Body != "- First\n- Second" {
+		t.Fatalf("two commits = %+v", two)
+	}
+}
+
 func TestHTTPGitPanel(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
 	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
@@ -189,6 +203,12 @@ func TestHTTPGitPanel(t *testing.T) {
 	if st := act("branch", map[string]any{"branch": "feature/x"}); st.Branch != "feature/x" {
 		t.Fatalf("after branch = %+v", st)
 	}
+	// The pull request draft: the one commit origin/main lacks.
+	draft := decodeBody[prDraft](t, doHTTPJSON(t, http.MethodGet, base+"/pr-draft?base=main", admin.Secret, nil))
+	if draft.Title != "Change a.txt" || draft.Body != "with a body" || len(draft.Commits) != 1 {
+		t.Fatalf("pr draft = %+v", draft)
+	}
+	wantStatus(t, doHTTPJSON(t, http.MethodGet, base+"/pr-draft?base=-x", admin.Secret, nil), http.StatusBadRequest, "pr draft base as a flag")
 	wantStatus(t, doHTTPJSON(t, http.MethodPost, base+"/branch", admin.Secret, map[string]any{"branch": "bad..name"}), http.StatusUnprocessableEntity, "bad branch name")
 	wantStatus(t, doHTTPJSON(t, http.MethodPost, base+"/branch", admin.Secret, map[string]any{"branch": "-f"}), http.StatusBadRequest, "option as a branch")
 	wantStatus(t, doHTTPJSON(t, http.MethodPost, base+"/switch", admin.Secret, map[string]any{"branch": "nope"}), http.StatusUnprocessableEntity, "switch to a missing branch")

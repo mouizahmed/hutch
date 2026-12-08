@@ -423,6 +423,7 @@ func TestHTTPBoxOperations(t *testing.T) {
 	}
 	wantStatus(t, post("/v1/boxes/zz/pr", map[string]any{}), http.StatusBadRequest, "pr without a repository")
 	wantStatus(t, post("/v1/boxes/b1/pr", map[string]any{"base": "--force"}), http.StatusBadRequest, "pr base as a flag")
+	wantStatus(t, post("/v1/boxes/b1/pr", map[string]any{"body": "details only"}), http.StatusBadRequest, "pr body without a title")
 
 	// Resize an asleep box: no wake, just the new size.
 	rs := post("/v1/boxes/zz/resize", map[string]any{"vcpus": 4, "mem_mib": 4096})

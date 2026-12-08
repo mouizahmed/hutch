@@ -46,12 +46,20 @@ all) if git rev-parse -q --verify HEAD >/dev/null; then git diff HEAD --no-ext-d
 *) git diff --no-ext-diff --no-textconv -- "$@" ;;
 esac | head -c ` + "2097152"
 	gitBranchesScript = gitPrefix + `exec git for-each-ref --format='%(refname:short)%09%(upstream:short)%09%(upstream:track)' refs/heads`
+	// The commits a pull request from HEAD into $1 would hold, oldest first:
+	// subject, unit separator, body, record separator. Against origin's copy of
+	// the base when there is one.
+	gitPRCommitsScript = gitPrefix + `ref=origin/$1
+git rev-parse -q --verify "$ref^{commit}" >/dev/null || ref=$1
+git rev-parse -q --verify "$ref^{commit}" >/dev/null || exit 0
+exec git log --reverse --format='%s%x1f%b%x1e' "$ref..HEAD"`
 )
 
 func (s *Server) registerGitRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/boxes/{id}/git/status", s.withBoxAuth("boxes:read", s.httpGitStatus))
 	mux.HandleFunc("GET /v1/boxes/{id}/git/diff", s.withBoxAuth("boxes:read", s.httpGitDiff))
 	mux.HandleFunc("GET /v1/boxes/{id}/git/branches", s.withBoxAuth("boxes:read", s.httpGitBranches))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/pr-draft", s.withBoxAuth("boxes:read", s.httpGitPRDraft))
 	mux.HandleFunc("POST /v1/boxes/{id}/git/{op}", s.withBoxAuth("exec", s.httpGitAction))
 }
 
@@ -435,4 +443,62 @@ func (s *Server) httpGitAction(w http.ResponseWriter, r *http.Request, _ *api.AP
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": st, "output": strings.TrimSpace(res.Stdout + res.Stderr)})
+}
+
+type prDraft struct {
+	Title   string   `json:"title"`
+	Body    string   `json:"body"`
+	Commits []string `json:"commits"`
+}
+
+// draftPR is what gh pr create --fill would write: one commit gives its subject
+// and body; several give the first subject and a list of all of them.
+func draftPR(log string) prDraft {
+	d := prDraft{Commits: []string{}}
+	var bodies []string
+	for _, rec := range strings.Split(log, "\x1e") {
+		rec = strings.TrimLeft(rec, "\n")
+		if rec == "" {
+			continue
+		}
+		subject, body, _ := strings.Cut(rec, "\x1f")
+		d.Commits = append(d.Commits, strings.TrimSpace(subject))
+		bodies = append(bodies, strings.TrimSpace(body))
+	}
+	switch len(d.Commits) {
+	case 0:
+	case 1:
+		d.Title, d.Body = d.Commits[0], bodies[0]
+	default:
+		d.Title = d.Commits[0]
+		lines := make([]string, len(d.Commits))
+		for i, c := range d.Commits {
+			lines[i] = "- " + c
+		}
+		d.Body = strings.Join(lines, "\n")
+	}
+	return d
+}
+
+func (s *Server) httpGitPRDraft(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	if !s.checkNoWake(w, r, id) {
+		return
+	}
+	base := strings.TrimSpace(r.URL.Query().Get("base"))
+	if base == "" {
+		if b, err := s.store.box(id); err == nil {
+			base = b.Base
+		}
+	}
+	if base == "" || strings.HasPrefix(base, "-") || strings.ContainsAny(base, " \t\n\x00") {
+		writeJSONError(w, http.StatusBadRequest, "invalid base branch")
+		return
+	}
+	res, err := s.runGit(r.Context(), id, gitPRCommitsScript, nil, base)
+	if err != nil {
+		writeGitErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, draftPR(res.Stdout))
 }

@@ -216,9 +216,34 @@ export function OpenPRModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [url, setUrl] = useState<string | null>(null);
+  const [commits, setCommits] = useState<string[] | null>(null);
+  const edited = useRef(false);
+
+  // Pre-fill the title and description from the commits the pull request would
+  // hold (as gh --fill does), until the user types in either.
+  const loadDraft = (forBase: string) => {
+    if (box.state !== "running") return;
+    api
+      .gitPRDraft(box.id, forBase.trim() || undefined)
+      .then((d) => {
+        setCommits(d.commits);
+        if (!edited.current) {
+          setTitle(d.title);
+          setBody(d.body);
+        }
+      })
+      .catch(() => setCommits(null));
+  };
+  useEffect(() => {
+    loadDraft(box.base ?? "");
+  }, [box.id]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!title.trim() && body.trim()) {
+      setError("Add a title, or clear the description to let gh write both from the commits.");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -298,12 +323,18 @@ export function OpenPRModal({
         )}
         <div className="text-[12.5px] text-ink-2">
           Pushes <span className="font-mono text-ink">{git?.branch || box.branch || "the box's branch"}</span> (never forced) and runs{" "}
-          <span className="font-mono">gh pr create</span> in the box. Uncommitted changes stop it; commit them first.
+          <span className="font-mono">gh pr create</span> in the box.
         </div>
         <div className="grid grid-cols-[1fr_auto] items-end gap-3">
           <div>
             <label className={labelCls}>Base branch</label>
-            <input value={base} onChange={(e) => setBase(e.target.value)} placeholder="main" className={inputCls} />
+            <input
+              value={base}
+              onChange={(e) => setBase(e.target.value)}
+              onBlur={() => loadDraft(base)}
+              placeholder="main"
+              className={inputCls}
+            />
           </div>
           <label className="flex h-9 items-center gap-2 text-[13px] text-ink-2">
             <input type="checkbox" checked={draft} onChange={(e) => setDraft(e.target.checked)} />
@@ -311,20 +342,37 @@ export function OpenPRModal({
           </label>
         </div>
         <div>
-          <label className={labelCls}>Title (empty: from the commits)</label>
-          <input value={title} onChange={(e) => setTitle(e.target.value)} className={inputCls} />
+          <label className={labelCls}>Title</label>
+          <input
+            value={title}
+            onChange={(e) => {
+              edited.current = true;
+              setTitle(e.target.value);
+            }}
+            placeholder="empty: from the commits"
+            className={inputCls}
+          />
         </div>
-        {title.trim() && (
-          <div>
-            <label className={labelCls}>Description</label>
-            <textarea
-              rows={5}
-              value={body}
-              onChange={(e) => setBody(e.target.value)}
-              className="w-full rounded-[2px] border border-line-2 bg-bg p-2.5 font-mono text-[12.5px] text-ink"
-            />
-          </div>
-        )}
+        <div>
+          <label className={labelCls}>Description</label>
+          <textarea
+            rows={8}
+            value={body}
+            onChange={(e) => {
+              edited.current = true;
+              setBody(e.target.value);
+            }}
+            placeholder="Markdown"
+            className="w-full resize-y rounded-[2px] border border-line-2 bg-bg p-2.5 font-mono text-[12.5px] text-ink placeholder-ink-3"
+          />
+          {commits && (
+            <div className="mt-1 text-[11.5px] text-ink-3">
+              {commits.length === 0
+                ? `No commits ahead of ${base || "the base"} yet.`
+                : `Drafted from ${commits.length} commit${commits.length === 1 ? "" : "s"} ahead of ${base || "the base"}.`}
+            </div>
+          )}
+        </div>
         <div className="flex justify-end gap-2 pt-1">
           <button type="button" onClick={onClose} className={secondaryBtn}>
             Cancel
