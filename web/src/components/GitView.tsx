@@ -222,13 +222,13 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
     "inline-flex h-8.5 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45";
 
   return (
-    <div className="w-full">
-      <button type="button" onClick={onBack} className="mb-5 inline-flex items-center gap-2 text-[14px] text-ink-2 hover:text-ink">
+    <div className="flex w-full flex-col lg:h-[calc(100dvh-4rem)]">
+      <button type="button" onClick={onBack} className="mb-5 inline-flex shrink-0 self-start items-center gap-2 text-[14px] text-ink-2 hover:text-ink">
         <ArrowLeft className="h-4.5 w-4.5" />
         {box.id}
       </button>
 
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+      <div className="mb-4 flex shrink-0 flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-[28px] font-medium tracking-[-0.02em]">Git</h1>
           {status && (
@@ -289,14 +289,14 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
       </div>
 
       {status && (onBase || status.detached) && (
-        <div className="mb-4 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2.5 text-[12.5px] text-ink-2">
+        <div className="mb-4 shrink-0 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2.5 text-[12.5px] text-ink-2">
           {status.detached
             ? "HEAD is detached. Create a branch before committing so the work has a name."
             : `You're on ${status.branch}, the default branch. A pull request needs its own branch: create one from the branch menu; uncommitted changes come along.`}
         </div>
       )}
       {actionError && (
-        <div className="mb-4 flex items-start justify-between gap-3 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 font-mono text-[12px] whitespace-pre-wrap text-err">
+        <div className="mb-4 flex shrink-0 items-start justify-between gap-3 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 font-mono text-[12px] whitespace-pre-wrap text-err">
           <span>{actionError}</span>
           <button type="button" onClick={() => setActionError(null)} className="shrink-0 font-sans text-[12px] underline">
             Dismiss
@@ -333,9 +333,9 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
       ) : error ? (
         <div className="rounded-[2px] border border-err-line bg-err-bg px-4 py-3 text-[13px] text-err">{error}</div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
-          <div className="flex min-w-0 flex-col gap-4">
-            <div role="tablist" className="grid grid-cols-2 rounded-[2px] border border-line bg-surface p-1">
+        <div className="grid grid-cols-1 gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-[340px_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]">
+          <div className="flex min-w-0 flex-col gap-4 lg:min-h-0">
+            <div role="tablist" className="grid shrink-0 grid-cols-2 rounded-[2px] border border-line bg-surface p-1">
               {(["changes", "history"] as const).map((t) => (
                 <button
                   key={t}
@@ -353,7 +353,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
               <HistoryList boxId={box.id} refreshKey={status} selected={commitSha} onSelect={setCommitSha} />
             ) : (
             <>
-            <div className="rounded-[2px] border border-line bg-surface">
+            <div className="max-h-[50vh] overflow-auto rounded-[2px] border border-line bg-surface lg:max-h-none lg:min-h-0 lg:flex-1">
               <button
                 type="button"
                 onClick={() => select("all")}
@@ -412,7 +412,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
               {status?.truncated && <div className="px-3.5 py-2 text-[11.5px] text-warn">Only the first 2000 files are listed.</div>}
             </div>
 
-            <div className="rounded-[2px] border border-line bg-surface p-3.5">
+            <div className="shrink-0 rounded-[2px] border border-line bg-surface p-3.5">
               <textarea
                 rows={3}
                 value={message}
@@ -445,8 +445,8 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
           {tab === "history" ? (
             <CommitPane boxId={box.id} sha={commitSha} onNotify={onNotify} />
           ) : (
-          <div className="min-w-0 overflow-hidden rounded-[2px] border border-line bg-surface">
-            <div className="flex items-center justify-between gap-3 border-b border-line px-3.5 py-2">
+          <div className="flex max-h-[75vh] min-w-0 flex-col overflow-hidden rounded-[2px] border border-line bg-surface lg:max-h-none lg:min-h-0">
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-3.5 py-2">
               <span className="truncate font-mono text-[12px] text-ink-2">
                 {selection.mode === "all" ? "All changes against HEAD" : `${selection.path} · ${selection.mode}`}
               </span>
@@ -753,7 +753,8 @@ function BranchPicker({
 
 function DiffLines({ text, truncated }: { text: string; truncated?: boolean }) {
   return (
-    <div className="overflow-x-auto py-2 font-mono text-[12px] leading-5">
+    <div className="min-h-0 flex-1 overflow-auto py-2 font-mono text-[12px] leading-5">
+      <div className="w-max min-w-full">
       {text.split("\n").map((line, idx) => {
         let cls = "text-ink-2";
         if (line.startsWith("+") && !line.startsWith("+++")) {
@@ -771,6 +772,7 @@ function DiffLines({ text, truncated }: { text: string; truncated?: boolean }) {
           </div>
         );
       })}
+      </div>
       {truncated && <div className="px-4 py-2 text-warn">Diff cut at 2 MB.</div>}
     </div>
   );
@@ -850,7 +852,7 @@ function HistoryList({
   if (commits.length === 0) return <div className="rounded-[2px] border border-line bg-surface p-3.5 text-[12.5px] text-ink-3">No commits yet.</div>;
 
   return (
-    <div className="max-h-[70vh] overflow-auto rounded-[2px] border border-line bg-surface">
+    <div className="max-h-[50vh] overflow-auto rounded-[2px] border border-line bg-surface lg:max-h-none lg:min-h-0 lg:flex-1">
       {commits.map((c) => {
         const active = c.sha === selected;
         return (
@@ -921,7 +923,7 @@ function CommitPane({ boxId, sha, onNotify }: { boxId: string; sha: string | nul
     };
   }, [boxId, sha]);
 
-  const frame = "min-w-0 overflow-hidden rounded-[2px] border border-line bg-surface";
+  const frame = "flex max-h-[75vh] min-w-0 flex-col overflow-hidden rounded-[2px] border border-line bg-surface lg:max-h-none lg:min-h-0";
   if (!sha) return <div className={`${frame} p-6 text-[13px] text-ink-3`}>Pick a commit.</div>;
   if (error) return <div className={`${frame} p-6 text-[13px] text-err`}>{error}</div>;
   if (!detail) return <div className={`${frame} p-6 text-[13px] text-ink-3`}>Loading commit...</div>;
@@ -930,7 +932,7 @@ function CommitPane({ boxId, sha, onNotify }: { boxId: string; sha: string | nul
   const body = rest.join("\n").trim();
   return (
     <div className={frame}>
-      <div className="border-b border-line px-4 py-3.5">
+      <div className="max-h-[35%] shrink-0 overflow-auto border-b border-line px-4 py-3.5">
         <div className="text-[15px] font-medium text-ink">{subject}</div>
         {body && <pre className="mt-2 font-sans text-[13px] whitespace-pre-wrap text-ink-2">{body}</pre>}
         <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11.5px] text-ink-3">
