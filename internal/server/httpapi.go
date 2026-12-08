@@ -341,11 +341,11 @@ func (s *Server) httpListBoxes(w http.ResponseWriter, r *http.Request, tok *api.
 }
 
 type createBoxHTTPRequest struct {
-	ID        string `json:"id"`
-	Project   string `json:"project"`
-	Image     string `json:"image"`
-	Branch    string `json:"branch"`
-	Worker    string `json:"worker"`
+	ID        string   `json:"id"`
+	Project   string   `json:"project"`
+	Image     string   `json:"image"`
+	Branch    string   `json:"branch"`
+	Worker    string   `json:"worker"`
 	VCPUs     int      `json:"vcpus"`
 	MemMiB    int      `json:"mem_mib"`
 	DiskBytes int64    `json:"disk_bytes"`

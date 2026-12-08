@@ -28,8 +28,8 @@ import (
 )
 
 type Config struct {
-	Dir        string // data directory: hutch.db, master.key, bucket.json
-	Socket     string // the API's Unix socket; group members of its directory may use it
+	Dir           string // data directory: hutch.db, master.key, bucket.json
+	Socket        string // the API's Unix socket; group members of its directory may use it
 	HTTPListen    string // optional HTTP/JSON API + Web Console + MCP listen address (overrides api.listen)
 	PreviewListen string // optional isolated HTTP preview proxy listen address (overrides api.preview_listen)
 	// Restart restarts hutchd, after a handover; Fence restarts it fenced, when
@@ -104,7 +104,7 @@ type Server struct {
 	// threadStates holds the latest reported state of each thread, by box and number.
 	threadStates map[string]map[int]api.ThreadState
 	// gitStates holds each box's latest git status.
-	gitStates  map[string]guestproto.GitStatus
+	gitStates     map[string]guestproto.GitStatus
 	httpListen    string
 	httpActive    bool
 	previewListen string

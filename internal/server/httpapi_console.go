@@ -959,11 +959,11 @@ func (s *Server) httpWorkerEnroll(w http.ResponseWriter, r *http.Request, _ *api
 		name = "worker-02"
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"lead":      tok.Lead,
-		"token":     tok.Token,
-		"name":      name,
-		"join_cmd":  fmt.Sprintf("sudo hutchd join --lead %s --token %s --name %s && sudo systemctl restart hutchd", tok.Lead, tok.Token, name),
-		"cli_cmd":   fmt.Sprintf("hutch machine add %s --name %s", firstNonEmpty(strings.TrimSpace(req.SSH), "<ssh-host>"), name),
+		"lead":     tok.Lead,
+		"token":    tok.Token,
+		"name":     name,
+		"join_cmd": fmt.Sprintf("sudo hutchd join --lead %s --token %s --name %s && sudo systemctl restart hutchd", tok.Lead, tok.Token, name),
+		"cli_cmd":  fmt.Sprintf("hutch machine add %s --name %s", firstNonEmpty(strings.TrimSpace(req.SSH), "<ssh-host>"), name),
 	})
 }
 
