@@ -24,7 +24,7 @@ func (s *Server) registerBoxOpRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/boxes/{id}/threads/{n}/send", s.withBoxAuth("exec", s.httpThreadSend))
 	mux.HandleFunc("POST /v1/boxes/{id}/resize", s.withBoxAuth("boxes:write", s.httpResizeBox))
 	mux.HandleFunc("POST /v1/boxes/{id}/move", s.withBoxAuth("boxes:write", s.httpMoveBox))
-	mux.HandleFunc("POST /v1/boxes/{id}/pr", s.withBoxAuth("exec", s.httpBoxPR))
+	mux.HandleFunc("POST /v1/boxes/{id}/pr", s.gitAuth("exec", s.httpBoxPR))
 	// The serial console is a root shell beside the guest agent, so it needs admin.
 	mux.HandleFunc("GET /v1/boxes/{id}/serial", s.withBoxAuthQuery("admin", s.httpSerialBox))
 }
@@ -211,7 +211,7 @@ func (s *Server) httpBoxPR(w http.ResponseWriter, r *http.Request, _ *api.APITok
 		writeJSONError(w, http.StatusBadRequest, "a description needs a title; leave both empty to use the commits")
 		return
 	}
-	argv := append([]string{"bash", "-c", prScript, "bash", base}, prArgs(req)...)
+	argv := worktreeArgv(r.Context(), append([]string{"bash", "-c", gitCd + prScript, "bash", base}, prArgs(req)...))
 	res, err := s.execInBox(r.Context(), id, execHTTPRequest{Argv: argv, Dir: workspace, User: "dev"})
 	if err != nil {
 		writeErr(w, err)

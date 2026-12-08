@@ -149,6 +149,11 @@ func threadDir(b api.Box, dir string) (string, error) {
 	if dir == "" || dir == root {
 		return root, nil
 	}
+	// /workspace is the same folder as the box's path (a bind mount), and the
+	// console names folders by it.
+	if root != workspace && (dir == workspace || strings.HasPrefix(dir, workspace+"/")) {
+		dir = root + strings.TrimPrefix(dir, workspace)
+	}
 	if rel, err := filepath.Rel(root, dir); err != nil || rel == ".." || strings.HasPrefix(rel, "../") || !filepath.IsAbs(dir) {
 		return "", fmt.Errorf("%s is outside the box's %s", dir, root)
 	}

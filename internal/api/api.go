@@ -656,6 +656,7 @@ type Thread struct {
 	Title    string    `json:"title"`
 	Created  time.Time `json:"created"`
 	State    string    `json:"state,omitempty"` // working, waiting, exited
+	Dir      string    `json:"dir,omitempty"`   // where it started, when the box reports it
 	// Unread: it stopped working while nobody was looking at it.
 	Unread bool `json:"unread,omitempty"`
 }
@@ -721,6 +722,7 @@ type ThreadState struct {
 	Name     string    `json:"name,omitempty"`
 	Created  time.Time `json:"created"`
 	Title    string    `json:"title,omitempty"`
+	Dir      string    `json:"dir,omitempty"`
 }
 
 // WorkerThreadsParams reports a box's thread states when they change.

@@ -567,7 +567,7 @@ func (s *Server) applyThreads(box string, running bool, threads []api.ThreadStat
 			u = true
 		}
 		th := api.Thread{Box: box, N: t.N, Agent: t.Agent, Autonomy: t.Autonomy, Title: threadTitle(b, t),
-			Created: t.Created, State: t.State, Unread: u}
+			Created: t.Created, State: t.State, Unread: u, Dir: t.Dir}
 		out = append(out, th)
 		if known && t.Agent != "" && !t.Viewed &&
 			(t.Bell.After(prev.Bell) || t.State == api.ThreadExited && prev.State != api.ThreadExited) {

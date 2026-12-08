@@ -25,10 +25,21 @@ const (
 	maxCommitMessage = 64 << 10
 )
 
-// gitPrefix runs git in /workspace without prompts, optional index locks, or
-// pathspec magic; the arguments follow.
-const gitPrefix = `cd /workspace 2>/dev/null || { echo "this box has no /workspace" >&2; exit 44; }
-export GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 GIT_LITERAL_PATHSPECS=1 GIT_EDITOR=true
+// gitCd goes to /workspace, or to the worktree $HUTCH_WT names, a folder
+// within it; one that resolves outside /workspace, or isn't a worktree's top,
+// is refused.
+const gitCd = `cd /workspace 2>/dev/null || { echo "this box has no /workspace" >&2; exit 44; }
+if [ -n "${HUTCH_WT-}" ]; then
+  top=$(pwd -P)
+  cd -- "$HUTCH_WT" 2>/dev/null || { echo "no worktree at $HUTCH_WT" >&2; exit 44; }
+  case "$(pwd -P)/" in "$top"/?*) ;; *) echo "$HUTCH_WT is outside /workspace" >&2; exit 2 ;; esac
+  [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$(pwd -P)" ] || { echo "$HUTCH_WT is not a worktree" >&2; exit 44; }
+fi
+`
+
+// gitPrefix runs git in /workspace (or the request's worktree) without
+// prompts, optional index locks, or pathspec magic; the arguments follow.
+const gitPrefix = gitCd + `export GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 GIT_LITERAL_PATHSPECS=1 GIT_EDITOR=true
 `
 
 const (
@@ -100,8 +111,9 @@ exec git merge -q --no-edit "origin/$base"`
 	// undone by deleting the branch's only ref.
 	gitUndoScript = gitPrefix + `if git rev-parse -q --verify HEAD~1 >/dev/null; then exec git reset -q --soft HEAD~1; fi
 exec git update-ref -d HEAD`
-	// Local branches, then origin's (marked R), as name, upstream, track.
-	gitBranchesScript = gitPrefix + `git for-each-ref --format='L%09%(refname:short)%09%(upstream:short)%09%(upstream:track)' refs/heads || exit $?
+	// Local branches, then origin's (marked R), as name, upstream, track, and
+	// the worktree that has it checked out.
+	gitBranchesScript = gitPrefix + `git for-each-ref --format='L%09%(refname:short)%09%(upstream:short)%09%(upstream:track)%09%(worktreepath)' refs/heads || exit $?
 exec git for-each-ref --format='R%09%(refname:short)%09%09' refs/remotes`
 	// Stashes as index, message and time.
 	// git stash uses pathspec magic itself (":/"), so it runs without literal
@@ -132,21 +144,24 @@ exec git log --reverse --format='%s%x1f%b%x1e' "$ref..HEAD"`
 )
 
 func (s *Server) registerGitRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/boxes/{id}/git/status", s.withBoxAuth("boxes:read", s.httpGitStatus))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/diff", s.withBoxAuth("boxes:read", s.httpGitDiff))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/branches", s.withBoxAuth("boxes:read", s.httpGitBranches))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/pr-draft", s.withBoxAuth("boxes:read", s.httpGitPRDraft))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/log", s.withBoxAuth("boxes:read", s.httpGitLog))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/pr", s.withBoxAuth("boxes:read", s.httpGitPR))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/stashes", s.withBoxAuth("boxes:read", s.httpGitStashes))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/blob", s.withBoxAuth("boxes:read", s.httpGitBlob))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/blame", s.withBoxAuth("boxes:read", s.httpGitBlame))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/text", s.withBoxAuth("boxes:read", s.httpGitText))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/compare", s.withBoxAuth("boxes:read", s.httpGitCompare))
-	mux.HandleFunc("POST /v1/boxes/{id}/git/apply", s.withBoxAuth("exec", s.httpGitApply))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/stashes/{n}", s.withBoxAuth("boxes:read", s.httpGitStashShow))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/commits/{sha}", s.withBoxAuth("boxes:read", s.httpGitShow))
-	mux.HandleFunc("POST /v1/boxes/{id}/git/{op}", s.withBoxAuth("exec", s.httpGitAction))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/status", s.gitAuth("boxes:read", s.httpGitStatus))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/diff", s.gitAuth("boxes:read", s.httpGitDiff))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/branches", s.gitAuth("boxes:read", s.httpGitBranches))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/pr-draft", s.gitAuth("boxes:read", s.httpGitPRDraft))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/log", s.gitAuth("boxes:read", s.httpGitLog))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/pr", s.gitAuth("boxes:read", s.httpGitPR))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/stashes", s.gitAuth("boxes:read", s.httpGitStashes))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/blob", s.gitAuth("boxes:read", s.httpGitBlob))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/blame", s.gitAuth("boxes:read", s.httpGitBlame))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/text", s.gitAuth("boxes:read", s.httpGitText))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/compare", s.gitAuth("boxes:read", s.httpGitCompare))
+	mux.HandleFunc("POST /v1/boxes/{id}/git/apply", s.gitAuth("exec", s.httpGitApply))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/stashes/{n}", s.gitAuth("boxes:read", s.httpGitStashShow))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/commits/{sha}", s.gitAuth("boxes:read", s.httpGitShow))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/worktrees", s.gitAuth("boxes:read", s.httpGitWorktrees))
+	mux.HandleFunc("POST /v1/boxes/{id}/git/worktrees", s.gitAuth("exec", s.httpGitWorktreeAdd))
+	mux.HandleFunc("POST /v1/boxes/{id}/git/worktrees/remove", s.gitAuth("exec", s.httpGitWorktreeRemove))
+	mux.HandleFunc("POST /v1/boxes/{id}/git/{op}", s.gitAuth("exec", s.httpGitAction))
 }
 
 type gitFile struct {
@@ -248,7 +263,7 @@ type gitError struct {
 func (e *gitError) Error() string { return e.msg }
 
 func (s *Server) runGit(ctx context.Context, id, script string, stdin []byte, args ...string) (execHTTPResponse, error) {
-	argv := append([]string{"sh", "-c", script, "sh"}, args...)
+	argv := worktreeArgv(ctx, append([]string{"sh", "-c", script, "sh"}, args...))
 	var res execHTTPResponse
 	var err error
 	if stdin != nil {
@@ -383,6 +398,8 @@ type gitBranch struct {
 	Name     string `json:"name"`
 	Upstream string `json:"upstream,omitempty"`
 	Track    string `json:"track,omitempty"` // "[ahead 1, behind 2]", "[gone]"
+	// Worktree is the absolute folder of the checkout it's checked out in.
+	Worktree string `json:"worktree,omitempty"`
 }
 
 func (s *Server) httpGitBranches(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -1089,7 +1106,7 @@ func parseBranches(out string) []gitBranch {
 	var remote []string
 	have := map[string]bool{}
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-		f := strings.SplitN(line, "\t", 4)
+		f := strings.SplitN(line, "\t", 5)
 		if len(f) < 2 || f[1] == "" {
 			continue
 		}
@@ -1101,6 +1118,9 @@ func parseBranches(out string) []gitBranch {
 			}
 			if len(f) > 3 {
 				b.Track = f[3]
+			}
+			if len(f) > 4 {
+				b.Worktree = f[4]
 			}
 			local = append(local, b)
 			have[b.Name] = true

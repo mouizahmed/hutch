@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { PixelChevronRight as ChevronRight } from "./PixelIcons";
-import { api } from "../lib/api";
+import { api, type GitRepo } from "../lib/api";
 import { buildPatch, parseDiff, splitRows, type DiffFile, type DiffHunk, type DiffLine } from "../lib/diff";
 import { guessState, highlightLines, langFor, TOKEN_CLASS, type Token } from "../lib/highlight";
 
@@ -55,7 +55,7 @@ type TextCache = Map<string, Promise<string | null>>;
 export function DiffViewer({
   text,
   truncated,
-  boxId,
+  repo,
   versions,
   staging,
   onFileAction,
@@ -63,7 +63,7 @@ export function DiffViewer({
   text: string;
   truncated?: boolean;
   /** With versions: where to read whole files and images from. */
-  boxId?: string;
+  repo?: GitRepo;
   versions?: (file: DiffFile) => FileVersions | null;
   staging?: Staging;
   /** Open a file's blame or history (offered on each file's header when set). */
@@ -71,7 +71,7 @@ export function DiffViewer({
 }) {
   const parsed = useMemo(() => parseDiff(text), [text]);
   // Fetched file versions belong to this diff; a new diff reads them again.
-  const cache = useMemo<TextCache>(() => new Map(), [text]);
+  const cache = useMemo<TextCache>(() => new Map(), [text, repo]);
   const [layout, setLayoutState] = useState<DiffLayout>(storedLayout);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const setLayout = (l: DiffLayout) => {
@@ -97,7 +97,7 @@ export function DiffViewer({
 
   const added = parsed.files.reduce((s, f) => s + f.added, 0);
   const removed = parsed.files.reduce((s, f) => s + f.removed, 0);
-  const colourWhole = !!boxId && !!versions && parsed.files.length <= MAX_COLOURED_FILES;
+  const colourWhole = !!repo && !!versions && parsed.files.length <= MAX_COLOURED_FILES;
 
   return (
     <div className="min-h-0 flex-1 overflow-auto font-mono text-[12px] leading-5">
@@ -177,7 +177,7 @@ export function DiffViewer({
               <FileBody
                 file={f}
                 layout={layout}
-                boxId={boxId}
+                repo={repo}
                 versions={versions?.(f) ?? null}
                 colourWhole={colourWhole}
                 cache={cache}
@@ -192,12 +192,12 @@ export function DiffViewer({
   );
 }
 
-function readVersion(cache: TextCache, boxId: string, v: VersionRef): Promise<string | null> {
+function readVersion(cache: TextCache, repo: GitRepo, v: VersionRef): Promise<string | null> {
   const key = `${v.rev}\x00${v.path}`;
   let p = cache.get(key);
   if (!p) {
     p = api
-      .gitText(boxId, v.rev, v.path)
+      .gitText(repo, v.rev, v.path)
       .then((r) => (typeof r.content === "string" ? r.content : null))
       .catch(() => null);
     cache.set(key, p);
@@ -213,17 +213,17 @@ const splitLines = (content: string) => content.replace(/\n$/, "").split("\n").m
  * when they load (so comments and strings that span lines are right), and
  * meanwhile from each hunk's lines read in order on each side.
  */
-function useLineTokens(file: DiffFile, boxId: string | undefined, versions: FileVersions | null, colourWhole: boolean, cache: TextCache) {
+function useLineTokens(file: DiffFile, repo: GitRepo | undefined, versions: FileVersions | null, colourWhole: boolean, cache: TextCache) {
   const lang = useMemo(() => langFor(file.newPath || file.oldPath), [file.newPath, file.oldPath]);
   const [whole, setWhole] = useState<{ old?: { lines: string[]; tokens: Token[][] }; new?: { lines: string[]; tokens: Token[][] } } | null>(null);
 
   useEffect(() => {
     setWhole(null);
-    if (!lang || !colourWhole || !boxId || !versions || file.binary) return;
+    if (!lang || !colourWhole || !repo || !versions || file.binary) return;
     let cancelled = false;
     const side = async (v?: VersionRef) => {
       if (!v) return undefined;
-      const content = await readVersion(cache, boxId, v);
+      const content = await readVersion(cache, repo, v);
       if (content === null) return undefined;
       const lines = splitLines(content);
       return { lines, tokens: highlightLines(lines, lang) };
@@ -236,7 +236,7 @@ function useLineTokens(file: DiffFile, boxId: string | undefined, versions: File
     return () => {
       cancelled = true;
     };
-  }, [file, lang, boxId, versions?.before?.rev, versions?.before?.path, versions?.after?.rev, versions?.after?.path, colourWhole, cache]);
+  }, [file, lang, repo, versions?.before?.rev, versions?.before?.path, versions?.after?.rev, versions?.after?.path, colourWhole, cache]);
 
   // Per hunk, each side's lines in order: carries comments and strings that start inside the hunk.
   const byHunk = useMemo(
@@ -265,7 +265,7 @@ function useLineTokens(file: DiffFile, boxId: string | undefined, versions: File
 function FileBody({
   file,
   layout,
-  boxId,
+  repo,
   versions,
   colourWhole,
   cache,
@@ -273,13 +273,13 @@ function FileBody({
 }: {
   file: DiffFile;
   layout: DiffLayout;
-  boxId?: string;
+  repo?: GitRepo;
   versions: FileVersions | null;
   colourWhole: boolean;
   cache: TextCache;
   staging?: Staging;
 }) {
-  const tokensFor = useLineTokens(file, boxId, versions, colourWhole, cache);
+  const tokensFor = useLineTokens(file, repo, versions, colourWhole, cache);
   // Picked lines per hunk, cleared whenever the diff changes.
   const [picked, setPicked] = useState<Record<number, Set<number>>>({});
   const [anchor, setAnchor] = useState<{ hunk: number; line: number } | null>(null);
@@ -296,7 +296,7 @@ function FileBody({
 
   const path = file.newPath || file.oldPath;
   if (file.binary || (file.hunks.length === 0 && IMAGE.test(path))) {
-    if (boxId && versions && IMAGE.test(path)) return <ImageCompare file={file} boxId={boxId} versions={versions} />;
+    if (repo && versions && IMAGE.test(path)) return <ImageCompare file={file} repo={repo} versions={versions} />;
     return <div className="px-4 py-3 font-sans text-[12.5px] text-ink-3">Binary file; not shown.</div>;
   }
   if (file.hunks.length === 0) {
@@ -567,8 +567,8 @@ function Code({ line, tokens }: { line: DiffLine; tokens: Token[] }) {
   return <>{parts}</>;
 }
 
-function ImageCompare({ file, boxId, versions }: { file: DiffFile; boxId: string; versions: FileVersions }) {
-  const url = (v?: VersionRef) => (v && v.path ? api.gitBlobURL(boxId, v.rev, v.path) : undefined);
+function ImageCompare({ file, repo, versions }: { file: DiffFile; repo: GitRepo; versions: FileVersions }) {
+  const url = (v?: VersionRef) => (v && v.path ? api.gitBlobURL(repo, v.rev, v.path) : undefined);
   const before = file.status === "added" ? undefined : url(versions.before);
   const after = file.status === "deleted" ? undefined : url(versions.after);
   const pane = (label: string, src?: string) => (

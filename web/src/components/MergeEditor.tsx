@@ -20,6 +20,7 @@ function errText(err: unknown, fallback: string): string {
  */
 export function MergeEditor({
   boxId,
+  root,
   path,
   oursName,
   theirsName,
@@ -27,6 +28,8 @@ export function MergeEditor({
   onNotify,
 }: {
   boxId: string;
+  /** The worktree folder (relative to /workspace) the path is in, if not the main checkout. */
+  root?: string;
   path: string;
   /** What the two sides are, in words: "Keep mine" / "Take main" and the like. */
   oursName: string;
@@ -39,19 +42,20 @@ export function MergeEditor({
   const [choices, setChoices] = useState<Array<Choice | undefined>>([]);
   const [saving, setSaving] = useState(false);
 
+  const filePath = root ? `${root}/${path}` : path;
   const load = () => {
     setFile(null);
     setError(null);
     setChoices([]);
     api
-      .readWorkspaceFile(boxId, path)
+      .readWorkspaceFile(boxId, filePath)
       .then((f) => {
         if (f.binary || f.too_large) setError("This file can't be merged here; take a side instead.");
         else setFile({ content: f.content, revision: f.revision });
       })
       .catch((err) => setError(errText(err, "Failed to read the file")));
   };
-  useEffect(load, [boxId, path]);
+  useEffect(load, [boxId, filePath]);
 
   const segments = useMemo(() => (file ? parseConflicts(file.content) : []), [file]);
   const blocks = segments.filter((s): s is ConflictBlock => s.kind === "conflict");
@@ -70,7 +74,7 @@ export function MergeEditor({
     setSaving(true);
     setError(null);
     try {
-      await api.writeWorkspaceFile(boxId, { path, content: result, base_revision: file.revision });
+      await api.writeWorkspaceFile(boxId, { path: filePath, content: result, base_revision: file.revision });
       if (await onResolved(path)) onNotify(`Resolved ${path}`);
     } catch (err) {
       setError(

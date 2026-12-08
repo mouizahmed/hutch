@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   PixelClose as X,
   PixelCopy as Copy,
@@ -10,7 +10,7 @@ import { ModalFrame } from "./Modals";
 import { PixelServer as Server } from "./PixelIcons";
 import { PixelSelect } from "./PixelSelect";
 import { copyText } from "../lib/clipboard";
-import { api, APIError, type Box, type ExecResult, type GitStatus, type Thread, type Worker } from "../lib/api";
+import { api, APIError, type Box, type ExecResult, type GitRepo, type GitStatus, type Thread, type Worker } from "../lib/api";
 
 const inputCls =
   "h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink placeholder-ink-3";
@@ -193,11 +193,14 @@ export function MoveModal({
 
 export function OpenPRModal({
   box,
+  wt,
   onClose,
   onNotify,
   onOpenChanges,
 }: {
   box: Box;
+  /** A worktree folder (relative to /workspace) to open it from, not the main checkout. */
+  wt?: string;
   onClose: () => void;
   onNotify: (msg: string) => void;
   /** Where to review the changes; absent when the dialog is already on the Git page. */
@@ -206,13 +209,14 @@ export function OpenPRModal({
   // What would stop the pull request, checked up front: uncommitted work, or
   // being on the default branch. Asleep boxes are checked when they wake.
   const [git, setGit] = useState<GitStatus | null>(null);
+  const repo = useMemo<GitRepo>(() => (wt ? { box: box.id, wt } : box.id), [box.id, wt]);
   useEffect(() => {
     if (box.state !== "running") return;
     api
-      .gitStatus(box.id)
+      .gitStatus(repo)
       .then(setGit)
       .catch(() => setGit(null));
-  }, [box.id, box.state]);
+  }, [repo, box.state]);
   const dirty = git ? git.files.length : 0;
   const onDefault = !!git?.branch && git.branch === (git.base || box.base);
   const [base, setBase] = useState(box.base ?? "");
@@ -230,7 +234,7 @@ export function OpenPRModal({
   const loadDraft = (forBase: string) => {
     if (box.state !== "running") return;
     api
-      .gitPRDraft(box.id, forBase.trim() || undefined)
+      .gitPRDraft(repo, forBase.trim() || undefined)
       .then((d) => {
         setCommits(d.commits);
         if (!edited.current) {
@@ -242,7 +246,7 @@ export function OpenPRModal({
   };
   useEffect(() => {
     loadDraft(box.base ?? "");
-  }, [box.id]);
+  }, [repo]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -254,7 +258,7 @@ export function OpenPRModal({
     setError(null);
     try {
       const res = await api.openPR(
-        box.id,
+        repo,
         { base: base.trim() || undefined, title: title.trim() || undefined, body, draft },
         box.state !== "running",
       );

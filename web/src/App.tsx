@@ -64,7 +64,7 @@ import {
 type Route =
   | { page: "boxes" }
   | { page: "box"; id: string }
-  | { page: "git"; id: string }
+  | { page: "git"; id: string; wt?: string }
   | { page: "files"; id: string }
   | { page: "snapshots" }
   | { page: "machines" }
@@ -87,7 +87,10 @@ function parseHashRoute(): { route: Route; loginCode?: string } {
   if (parts[0] === "boxes" && parts[1]) {
     const id = decodeURIComponent(parts[1]);
     // #/boxes/<id>/diff is the page's old address.
-    if (parts[2] === "git" || parts[2] === "diff") return { route: { page: "git", id } };
+    if (parts[2] === "git" || parts[2] === "diff") {
+      const wt = new URLSearchParams(raw.split("?")[1] ?? "").get("wt") || undefined;
+      return { route: { page: "git", id, wt } };
+    }
     if (parts[2] === "files") return { route: { page: "files", id } };
     return { route: { page: "box", id } };
   }
@@ -121,7 +124,7 @@ function routeToHash(r: Route): string {
     case "box":
       return `#/boxes/${encodeURIComponent(r.id)}`;
     case "git":
-      return `#/boxes/${encodeURIComponent(r.id)}/git`;
+      return `#/boxes/${encodeURIComponent(r.id)}/git${r.wt ? `?${new URLSearchParams({ wt: r.wt }).toString()}` : ""}`;
     case "files":
       return `#/boxes/${encodeURIComponent(r.id)}/files`;
     case "project":
@@ -574,11 +577,13 @@ export function App() {
     box: Box,
     agent?: string,
     size?: { rows: number; cols: number },
+    dir?: string,
   ): Promise<Thread | null> => {
     try {
       const th = await api.createThread(box.id, {
         ...(agent ? { agent } : { cmd: "bash" }),
         ...(size ? { rows: size.rows, cols: size.cols } : {}),
+        ...(dir ? { dir } : {}),
       });
       setBoxes((prev) =>
         prev.some((b) => b.id === box.id)
@@ -1037,7 +1042,15 @@ export function App() {
           {/* Git sub-page */}
           {route.page === "git" && activeBox && (
             <GitView
+              key={`${activeBox.id}:${route.wt ?? ""}`}
               box={activeBox}
+              wt={route.wt}
+              onWorktree={(wt) => navigate({ page: "git", id: activeBox.id, wt })}
+              agents={agents.filter((a) => a.authenticated).map((a) => a.name)}
+              onStartThread={async (agent, dir) => {
+                const th = await handleNewThread(activeBox, agent, undefined, dir);
+                if (th) setConsoleState({ open: true, box: { ...activeBox, threads: [...(activeBox.threads ?? []), th] }, thread: th.n });
+              }}
               onBack={() => navigate({ page: "box", id: activeBox.id })}
               onWake={() => handleWake(activeBox)}
               onNotify={notify}

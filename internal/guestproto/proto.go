@@ -210,6 +210,8 @@ type ThreadStatus struct {
 	Name     string `json:"name,omitempty"`
 	Created  int64  `json:"created,omitempty"`
 	Title    string `json:"title,omitempty"`
+	// Dir is where it started, and where a resume starts it again.
+	Dir string `json:"dir,omitempty"`
 }
 
 // A thread's tmux window carries what hutchd started in it, so the box's tmux is

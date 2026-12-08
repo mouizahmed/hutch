@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { PixelClose as X } from "./PixelIcons";
 import { DiffViewer } from "./DiffViewer";
-import { api, type GitBlame, type GitCommit } from "../lib/api";
+import { api, type GitBlame, type GitCommit, type GitRepo } from "../lib/api";
 import { highlightLines, langFor, TOKEN_CLASS, type Token } from "../lib/highlight";
 
 export type InspectView = "blame" | "history";
@@ -22,14 +22,14 @@ function errText(err: unknown, fallback: string): string {
 
 /** One file's blame (who last changed each line) and history (the commits that touched it). */
 export function FileInspector({
-  boxId,
+  repo,
   path,
   view,
   onView,
   onClose,
   onOpenCommit,
 }: {
-  boxId: string;
+  repo: GitRepo;
   path: string;
   view: InspectView;
   onView: (v: InspectView) => void;
@@ -64,15 +64,15 @@ export function FileInspector({
         </button>
       </div>
       {view === "blame" ? (
-        <BlameView boxId={boxId} path={path} onOpenCommit={onOpenCommit} />
+        <BlameView repo={repo} path={path} onOpenCommit={onOpenCommit} />
       ) : (
-        <FileHistory boxId={boxId} path={path} onOpenCommit={onOpenCommit} />
+        <FileHistory repo={repo} path={path} onOpenCommit={onOpenCommit} />
       )}
     </div>
   );
 }
 
-function BlameView({ boxId, path, onOpenCommit }: { boxId: string; path: string; onOpenCommit: (sha: string) => void }) {
+function BlameView({ repo, path, onOpenCommit }: { repo: GitRepo; path: string; onOpenCommit: (sha: string) => void }) {
   const [blame, setBlame] = useState<GitBlame | null>(null);
   const [error, setError] = useState<string | null>(null);
   const lang = useMemo(() => langFor(path), [path]);
@@ -84,13 +84,13 @@ function BlameView({ boxId, path, onOpenCommit }: { boxId: string; path: string;
     setBlame(null);
     setError(null);
     api
-      .gitBlame(boxId, path)
+      .gitBlame(repo, path)
       .then((b) => !cancelled && setBlame(b))
       .catch((err) => !cancelled && setError(errText(err, "Failed to blame")));
     return () => {
       cancelled = true;
     };
-  }, [boxId, path]);
+  }, [repo, path]);
 
   if (error) return <div className="p-6 text-[13px] text-err">{error}</div>;
   if (!blame) return <div className="p-6 text-[13px] text-ink-3">Reading blame...</div>;
@@ -155,7 +155,7 @@ function Highlighted({ text, tokens }: { text: string; tokens: Token[] }) {
   return <>{parts}</>;
 }
 
-function FileHistory({ boxId, path, onOpenCommit }: { boxId: string; path: string; onOpenCommit: (sha: string) => void }) {
+function FileHistory({ repo, path, onOpenCommit }: { repo: GitRepo; path: string; onOpenCommit: (sha: string) => void }) {
   const [commits, setCommits] = useState<GitCommit[] | null>(null);
   const [more, setMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -167,7 +167,7 @@ function FileHistory({ boxId, path, onOpenCommit }: { boxId: string; path: strin
     setCommits(null);
     setError(null);
     api
-      .gitLog(boxId, 0, 50, path)
+      .gitLog(repo, 0, 50, path)
       .then((r) => {
         if (cancelled) return;
         setCommits(r.commits);
@@ -178,7 +178,7 @@ function FileHistory({ boxId, path, onOpenCommit }: { boxId: string; path: strin
     return () => {
       cancelled = true;
     };
-  }, [boxId, path]);
+  }, [repo, path]);
 
   // The change to this file in the open commit. History follows renames, so in
   // an older commit the file may have had another name and show nothing under
@@ -188,7 +188,7 @@ function FileHistory({ boxId, path, onOpenCommit }: { boxId: string; path: strin
     let cancelled = false;
     setDiff(null);
     api
-      .gitCommit(boxId, open, path)
+      .gitCommit(repo, open, path)
       .then((d) => {
         if (cancelled) return;
         if (d.diff.trim()) {
@@ -196,13 +196,13 @@ function FileHistory({ boxId, path, onOpenCommit }: { boxId: string; path: strin
           return;
         }
         // Empty under this name: the file had another name then.
-        return api.gitCommit(boxId, open).then((all) => !cancelled && setDiff({ sha: open, text: all.diff }));
+        return api.gitCommit(repo, open).then((all) => !cancelled && setDiff({ sha: open, text: all.diff }));
       })
       .catch((err) => !cancelled && setDiff({ sha: open, text: `# ${errText(err, "Failed to load the change")}` }));
     return () => {
       cancelled = true;
     };
-  }, [boxId, open, path]);
+  }, [repo, open, path]);
 
   if (error) return <div className="p-6 text-[13px] text-err">{error}</div>;
   if (!commits) return <div className="p-6 text-[13px] text-ink-3">Loading history...</div>;
@@ -238,7 +238,7 @@ function FileHistory({ boxId, path, onOpenCommit }: { boxId: string; path: strin
                 {diff?.sha === c.sha ? (
                   <DiffViewer
                     text={diff.text}
-                    boxId={boxId}
+                    repo={repo}
                     versions={(f) => ({
                       before: f.oldPath ? { rev: `${c.sha}^`, path: f.oldPath } : undefined,
                       after: f.newPath ? { rev: c.sha, path: f.newPath } : undefined,
@@ -256,7 +256,7 @@ function FileHistory({ boxId, path, onOpenCommit }: { boxId: string; path: strin
         <button
           type="button"
           onClick={async () => {
-            const r = await api.gitLog(boxId, commits.length, 50, path);
+            const r = await api.gitLog(repo, commits.length, 50, path);
             setCommits([...commits, ...r.commits]);
             setMore(r.more);
           }}

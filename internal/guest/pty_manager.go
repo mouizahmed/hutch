@@ -514,9 +514,10 @@ func (m *ptyManager) resumeThread(op guestproto.ThreadOp) (*guestproto.ThreadSta
 		t.mu.Unlock()
 		return nil, fmt.Errorf("thread %d is still running", op.N)
 	}
-	dir := op.Dir
+	// Where the thread started (a worktree, say) wins over the box's default.
+	dir := t.dir
 	if dir == "" {
-		dir = t.dir
+		dir = op.Dir
 	}
 	t.scroll = newRingBuffer(defaultScrollbackBytes)
 	t.mu.Unlock()
@@ -716,6 +717,7 @@ func (t *managedThread) status() guestproto.ThreadStatus {
 		Name:       t.name,
 		Created:    t.created,
 		Title:      t.title,
+		Dir:        t.dir,
 	}
 }
 
@@ -792,7 +794,7 @@ func (m *ptyManager) restoreFromDisk() {
 			autonomy: ts.Autonomy,
 			prompt:   ts.Prompt,
 			name:     ts.Name,
-			dir:      "/workspace",
+			dir:      ts.Dir,
 			created:  ts.Created,
 			keep:     true,
 			dead:     true,

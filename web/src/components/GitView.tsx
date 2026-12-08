@@ -4,14 +4,18 @@ import {
   PixelCheck as Check,
   PixelChevronDown as ChevronDown,
   PixelCopy as Copy,
+  PixelFolder as Folder,
   PixelGitFork as Branch,
   PixelGitHub as GitHub,
   PixelPlay as Play,
   PixelPlus as Plus,
   PixelRefresh as RefreshCw,
   PixelSearch as Search,
+  PixelTerminal as Terminal,
   PixelTrash as Trash,
+  AgentIcon,
 } from "./PixelIcons";
+import { agentLabel } from "./ConsoleDrawer";
 import { OpenPRModal } from "./BoxOps";
 import { DiffViewer, type FileVersions } from "./DiffViewer";
 import { PixelSelect } from "./PixelSelect";
@@ -28,13 +32,22 @@ import {
   type GitCommit,
   type GitCommitDetail,
   type GitFile,
+  type GitRepo,
   type GitStash,
+  type GitWorktree,
   type GitStatus,
   type PullRequestStatus,
 } from "../lib/api";
 
 interface GitViewProps {
   box: Box;
+  /** The worktree folder (relative to /workspace) shown; the main checkout when unset. */
+  wt?: string;
+  onWorktree: (wt: string | undefined) => void;
+  /** Agents signed in, for starting one in a worktree. */
+  agents: string[];
+  /** Start a thread (an agent, or a shell when unset) in a folder and show it. */
+  onStartThread: (agent: string | undefined, dir: string) => Promise<void>;
   onBack: () => void;
   onWake: () => Promise<void>;
   onNotify: (msg: string) => void;
@@ -89,7 +102,24 @@ function errText(err: unknown, fallback: string): string {
   return err instanceof Error ? err.message : fallback;
 }
 
-export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
+export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, onWake, onNotify }: GitViewProps) {
+  // Every git call goes to this checkout: the box's main one, or a worktree.
+  const repo = useMemo<GitRepo>(() => (wt ? { box: box.id, wt } : box.id), [box.id, wt]);
+  const [worktrees, setWorktrees] = useState<GitWorktree[] | null>(null);
+  const loadWorktrees = useCallback(
+    () =>
+      api
+        .gitWorktrees(box.id)
+        .then((l) => {
+          setWorktrees(l);
+          return l;
+        })
+        .catch(() => null),
+    [box.id],
+  );
+  useEffect(() => {
+    if (box.state === "running") void loadWorktrees();
+  }, [box.state, loadWorktrees]);
   const [status, setStatus] = useState<GitStatus | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -113,10 +143,10 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
   useEffect(() => {
     if (!status) return;
     api
-      .gitStashes(box.id)
+      .gitStashes(repo)
       .then(setStashes)
       .catch(() => setStashes([]));
-  }, [box.id, status]);
+  }, [repo, status]);
   const updateRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!updateMenu) return;
@@ -160,12 +190,16 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
       setLoading(true);
       setError(null);
       try {
-        const st = await api.gitStatus(box.id, wake);
+        const st = await api.gitStatus(repo, wake);
         setStatus(st);
         setAsleepGate(false);
       } catch (err) {
         if (err instanceof APIError && err.code === "box_asleep") {
           setAsleepGate(true);
+        } else if (wt && err instanceof APIError && err.status === 404) {
+          // The worktree was removed (from a terminal, say): back to the main checkout.
+          onNotify(`The worktree ${wt} is gone`);
+          onWorktree(undefined);
         } else {
           setError(errText(err, "Failed to read git status"));
         }
@@ -173,7 +207,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
         setLoading(false);
       }
     },
-    [box.id],
+    [repo],
   );
 
   // Live refresh: while the page is visible, the box awake and the page used in
@@ -205,7 +239,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
       setLive(fresh);
       if (!fresh || document.visibilityState !== "visible" || busyRef.current || !statusRef.current) return;
       api
-        .gitStatus(box.id)
+        .gitStatus(repo)
         .then((st) => {
           // Only a real change re-renders (and refetches the diff).
           if (JSON.stringify(st) !== JSON.stringify(statusRef.current)) setStatus(st);
@@ -214,7 +248,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
     };
     const timer = window.setInterval(tick, 4000);
     return () => window.clearInterval(timer);
-  }, [box.id, box.state]);
+  }, [repo, box.state]);
 
   useEffect(() => {
     if (box.state === "running") {
@@ -232,8 +266,8 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
     setDiffLoading(true);
     const req =
       selection.mode === "stash"
-        ? api.gitStashDiff(box.id, selection.index ?? 0)
-        : api.gitDiff(box.id, selection.mode, selection.path);
+        ? api.gitStashDiff(repo, selection.index ?? 0)
+        : api.gitDiff(repo, selection.mode, selection.path);
     req
       .then((d) => {
         if (!cancelled) setDiff({ text: d.diff, truncated: d.truncated });
@@ -247,7 +281,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
     return () => {
       cancelled = true;
     };
-  }, [box.id, selection, status, tab]);
+  }, [repo, selection, status, tab]);
 
   const files = status?.files ?? [];
   const groups = useMemo(
@@ -278,20 +312,20 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
         setPrLoading(false);
       };
       api
-        .gitPR(box.id, branch, !fresh)
+        .gitPR(repo, branch, !fresh)
         .then((r) => {
           apply(r);
-          if (r.cached) return api.gitPR(box.id, branch, false).then(apply);
+          if (r.cached) return api.gitPR(repo, branch, false).then(apply);
         })
         .catch(() => {
           if (prFor.current === branch) setPrLoading(false);
         });
     },
-    [box.id],
+    [repo],
   );
   // Asked as the page opens, with the branch the box last reported, so it runs
   // alongside the status; again whenever the live branch differs.
-  const prBranch = status ? status.branch : box.branch;
+  const prBranch = status ? status.branch : wt ? worktrees?.find((w) => w.path === wt)?.branch : box.branch;
   useEffect(() => {
     loadPR(prBranch);
   }, [prBranch, loadPR]);
@@ -300,7 +334,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
     setBusy(op);
     setActionError(null);
     try {
-      const res = await api.gitAction(box.id, op, body);
+      const res = await api.gitAction(repo, op, body);
       setStatus(res.status);
       if (res.conflicts) {
         onNotify("Stopped on conflicts: resolve them, then Continue");
@@ -363,7 +397,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
     if (!window.confirm(`Delete the local branch ${name}? Its copy on origin, if any, stays.`)) return false;
     setActionError(null);
     try {
-      setStatus((await api.gitAction(box.id, "delete-branch", { branch: name })).status);
+      setStatus((await api.gitAction(repo, "delete-branch", { branch: name })).status);
       onNotify(`Deleted ${name}`);
       return true;
     } catch (err) {
@@ -381,7 +415,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
   const applyPatch = async (patch: string, target: "index" | "worktree", reverse: boolean, done: string) => {
     setActionError(null);
     try {
-      const res = await api.gitApply(box.id, { patch, target, reverse });
+      const res = await api.gitApply(repo, { patch, target, reverse });
       setStatus(res.status);
       onNotify(done);
       return true;
@@ -445,8 +479,28 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
           <h1 className="text-[28px] font-medium tracking-[-0.02em]">Git</h1>
           {status && (
             <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[12.5px] text-ink-2">
+              <WorktreePicker
+                box={box}
+                wt={wt}
+                worktrees={worktrees}
+                currentBranch={status.branch}
+                disabled={busy !== null}
+                onReload={loadWorktrees}
+                onOpen={onWorktree}
+                onNotify={onNotify}
+                onError={setActionError}
+              />
+              {wt && (
+                <AgentHere
+                  agents={agents}
+                  onStart={(agent) => onStartThread(agent, `/workspace/${wt}`)}
+                />
+              )}
               <BranchPicker
-                boxId={box.id}
+                repo={repo}
+                worktrees={worktrees}
+                here={worktrees?.find((w) => (wt ? w.path === wt : w.main))?.abs}
+                onOpenWorktree={onWorktree}
                 current={status.branch}
                 label={status.detached ? `detached at ${status.commit?.slice(0, 7)}` : (status.branch ?? "HEAD")}
                 disabled={busy !== null}
@@ -667,7 +721,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
             </div>
             {tab === "history" ? (
               <HistoryList
-                boxId={box.id}
+                repo={repo}
                 refreshKey={status}
                 selected={compare ? null : commitSha}
                 onSelect={(sha, auto) => {
@@ -888,7 +942,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
           <div ref={paneRef} className="flex min-h-[70vh] min-w-0 scroll-mt-4 flex-col lg:min-h-0 lg:[&>*]:flex-1">
           {inspect ? (
             <FileInspector
-              boxId={box.id}
+              repo={repo}
               path={inspect.path}
               view={inspect.view}
               onView={(v) => setInspect({ ...inspect, view: v })}
@@ -896,10 +950,10 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
               onOpenCommit={openCommit}
             />
           ) : tab === "history" && compare ? (
-            <ComparePane boxId={box.id} from={compare.from} to={compare.to} onClose={() => setCompare(null)} onFileAction={inspectFile} />
+            <ComparePane repo={repo} from={compare.from} to={compare.to} onClose={() => setCompare(null)} onFileAction={inspectFile} />
           ) : tab === "history" ? (
             <CommitPane
-              boxId={box.id}
+              repo={repo}
               sha={commitSha}
               onNotify={onNotify}
               onFileAction={inspectFile}
@@ -928,6 +982,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
             <MergeEditor
               key={selection.path}
               boxId={box.id}
+              root={wt}
               path={selection.path}
               oursName={sides.ours}
               theirsName={sides.theirs}
@@ -957,7 +1012,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
               <DiffViewer
                 text={diff.text}
                 truncated={diff.truncated}
-                boxId={box.id}
+                repo={repo}
                 versions={(f) => versionsForSelection(selection, f)}
                 staging={
                   (selection.mode === "unstaged" || selection.mode === "staged") && !status?.operation
@@ -977,6 +1032,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
       {prOpen && (
         <OpenPRModal
           box={box}
+          wt={wt}
           onClose={() => {
             setPrOpen(false);
             void load(false);
@@ -1075,6 +1131,341 @@ function Group({
   );
 }
 
+function folderName(p: string): string {
+  return p.split("/").filter(Boolean).pop() ?? p;
+}
+
+/** A menu that closes on an outside click or Escape. */
+function useDismiss(open: boolean, close: () => void) {
+  const ref = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) closeRef.current();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeRef.current();
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  return ref;
+}
+
+/**
+ * Which checkout the page shows: the box's main one or a worktree, each on its
+ * own branch. Also adds a worktree (for an existing branch or a new one) and
+ * removes one; its branch and commits stay.
+ */
+function WorktreePicker({
+  box,
+  wt,
+  worktrees,
+  currentBranch,
+  disabled,
+  onReload,
+  onOpen,
+  onNotify,
+  onError,
+}: {
+  box: Box;
+  wt?: string;
+  worktrees: GitWorktree[] | null;
+  /** The branch checked out where the page is, offered as a starting point. */
+  currentBranch?: string;
+  disabled: boolean;
+  onReload: () => Promise<GitWorktree[] | null>;
+  onOpen: (wt: string | undefined) => void;
+  onNotify: (msg: string) => void;
+  onError: (msg: string | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [query, setQuery] = useState("");
+  const [branches, setBranches] = useState<GitBranch[] | null>(null);
+  const [working, setWorking] = useState(false);
+  const ref = useDismiss(open, () => setOpen(false));
+
+  useEffect(() => {
+    if (!open) return;
+    setAdding(false);
+    void onReload();
+  }, [open, onReload]);
+  useEffect(() => {
+    if (!adding) return;
+    setQuery("");
+    setBranches(null);
+    api
+      .gitBranches(box.id)
+      .then(setBranches)
+      .catch(() => setBranches([]));
+  }, [adding, box.id]);
+
+  const extra = (worktrees ?? []).filter((w) => !w.main).length;
+  const openWorktree = (w: GitWorktree) => {
+    setOpen(false);
+    onOpen(w.main ? undefined : w.path);
+  };
+  const byAbs = (abs?: string) => (abs ? (worktrees ?? []).find((w) => w.abs === abs) : undefined);
+
+  const add = async (branch: string, create: boolean, from?: string) => {
+    setWorking(true);
+    onError(null);
+    try {
+      const r = await api.addGitWorktree(box.id, { branch, create, from });
+      onNotify(`Worktree for ${branch} at /workspace/${r.path}`);
+      setOpen(false);
+      onOpen(r.path);
+    } catch (err) {
+      onError(errText(err, "Couldn't add the worktree"));
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const remove = async (w: GitWorktree) => {
+    const keep = w.branch ? ` The branch ${w.branch} and its commits stay.` : "";
+    const msg = w.prunable
+      ? `Forget the worktree ${w.path}? Its folder is already gone.`
+      : w.changes > 0
+        ? `Remove the worktree ${w.path}? Its ${w.changes} uncommitted change${w.changes === 1 ? " is" : "s are"} deleted.${keep} Threads running there lose their folder.`
+        : `Remove the worktree ${w.path}?${keep} Threads running there lose their folder.`;
+    if (!window.confirm(msg)) return;
+    setWorking(true);
+    onError(null);
+    try {
+      await api.removeGitWorktree(box.id, { path: w.path, force: w.changes > 0 });
+      onNotify(`Removed ${w.path}`);
+      await onReload();
+      if (wt === w.path) {
+        setOpen(false);
+        onOpen(undefined);
+      }
+    } catch (err) {
+      onError(errText(err, "Couldn't remove the worktree"));
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const q = query.trim();
+  // New branches start from origin's copy of the base when there is one: the
+  // local base may be behind.
+  const localBase = (branches ?? []).find((b) => !b.remote && b.name === box.base);
+  const remoteBase =
+    localBase?.upstream || ((branches ?? []).some((b) => b.remote && b.name === `origin/${box.base}`) ? `origin/${box.base}` : box.base);
+  const matches = (branches ?? [])
+    .filter((b) => b.name.toLowerCase().includes(q.toLowerCase()))
+    .filter((b) => !(b.remote && (branches ?? []).some((l) => !l.remote && l.name === b.name.replace(/^[^/]+\//, ""))))
+    .sort((a, b) => (!!a.remote !== !!b.remote ? (a.remote ? 1 : -1) : a.name.localeCompare(b.name)));
+  const exists = (branches ?? []).some((b) => b.name === q || (b.remote && b.name.replace(/^[^/]+\//, "") === q));
+  const row = "flex w-full items-center gap-2 px-4 text-left disabled:opacity-45";
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title="The checkout this page shows: the box's main one or a worktree"
+        className={`inline-flex h-11 items-center gap-2 rounded-[2px] border px-4 text-ink hover:border-line-strong ${
+          open ? "border-accent-line" : wt ? "border-accent-line bg-accent-bg" : "border-line-2"
+        }`}
+      >
+        <Folder className="h-4 w-4 text-ink-2" />
+        <span className="max-w-[200px] truncate">{wt ? folderName(wt) : "main checkout"}</span>
+        {!wt && extra > 0 && <span className="font-mono text-[11px] text-ink-3">+{extra}</span>}
+        <ChevronDown className="h-4.5 w-4.5 text-ink-2" />
+      </button>
+      {open && (
+        <div className="absolute top-full left-0 z-30 mt-1 w-[min(380px,calc(100vw-32px))] rounded-[2px] border border-line-2 bg-bg font-sans shadow-lg">
+          {adding ? (
+            <>
+              <div className="border-b border-line p-2">
+                <input
+                  autoFocus
+                  value={query}
+                  disabled={working}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && q && !exists) {
+                      e.preventDefault();
+                      void add(q, true, remoteBase);
+                    }
+                  }}
+                  placeholder="Branch for the new worktree"
+                  aria-label="Branch for the new worktree"
+                  className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink placeholder-ink-3 focus:border-accent-line focus:outline-none"
+                />
+                <p className="mt-1.5 px-1 text-[11.5px] text-ink-3">
+                  A second checkout under /workspace/.hutch/worktrees, sharing the repository. Dependencies aren't installed there yet.
+                </p>
+              </div>
+              <div className="max-h-[300px] overflow-auto py-1">
+                {q && !exists && (
+                  <>
+                    {[remoteBase, currentBranch]
+                      .filter((f, i, all): f is string => !!f && all.indexOf(f) === i)
+                      .map((from) => (
+                        <button key={from} type="button" disabled={working} onClick={() => void add(q, true, from)} className={`${row} items-start py-2 hover:bg-surface-2`}>
+                          <Plus className="mt-0.5 h-4 w-4 shrink-0 text-ink-2" />
+                          <span className="min-w-0">
+                            <span className="block truncate text-[12.5px] text-ink">
+                              Create <span className="font-mono">{q}</span>
+                            </span>
+                            <span className="block text-[11.5px] text-ink-3">from {from}</span>
+                          </span>
+                        </button>
+                      ))}
+                  </>
+                )}
+                {branches === null ? (
+                  <div className="px-4 py-2 text-[12px] text-ink-3">Loading branches...</div>
+                ) : (
+                  matches.map((b) => {
+                    const there = byAbs(b.worktree);
+                    return (
+                      <button
+                        key={b.name}
+                        type="button"
+                        disabled={working}
+                        title={there ? `Already checked out in ${there.main ? "the main checkout" : there.path}; open it` : undefined}
+                        onClick={() => (there ? openWorktree(there) : void add(b.remote ? b.name.replace(/^[^/]+\//, "") : b.name, false))}
+                        className={`${row} h-11 hover:bg-surface-2`}
+                      >
+                        <Branch className="h-4 w-4 shrink-0 text-ink-3" />
+                        <span className={`min-w-0 flex-1 truncate font-mono text-[12.5px] ${b.remote ? "text-ink-2" : "text-ink"}`}>{b.name}</span>
+                        <span className="shrink-0 text-[11px] text-ink-3">
+                          {there ? `in ${there.main ? "main checkout" : folderName(there.path)}` : b.remote ? "on origin" : ""}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+              <div className="border-t border-line px-4 py-2">
+                <button type="button" onClick={() => setAdding(false)} className="text-[12.5px] text-ink-2 hover:text-ink">
+                  Back to worktrees
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div role="menu" className="max-h-[320px] overflow-auto py-1">
+                {worktrees === null ? (
+                  <div className="px-4 py-2 text-[12px] text-ink-3">Loading worktrees...</div>
+                ) : (
+                  worktrees.map((w) => {
+                    const here = w.main ? !wt : wt === w.path;
+                    const state = w.prunable || w.changes < 0 ? "folder missing" : w.changes > 0 ? `${w.changes} changed` : "clean";
+                    return (
+                      <div key={w.abs} className={`group flex items-center gap-1 pr-2 ${here ? "bg-accent-bg" : "hover:bg-surface-2"}`}>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={w.outside || w.prunable || working}
+                          title={w.outside ? `${w.abs} is outside /workspace, so it isn't shown here` : w.abs}
+                          onClick={() => openWorktree(w)}
+                          className="flex min-w-0 flex-1 items-center gap-2 py-2 pl-4 text-left disabled:opacity-60"
+                        >
+                          {here ? <Check className="h-4 w-4 shrink-0 text-accent-ink" /> : <span className="w-4 shrink-0" />}
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[13px] text-ink">{w.main ? "Main checkout" : w.outside ? w.abs : folderName(w.path)}</span>
+                            <span className="block truncate font-mono text-[11.5px] text-ink-3">
+                              {w.detached ? `detached at ${w.head?.slice(0, 7)}` : w.branch} · {w.outside ? "outside /workspace" : state}
+                              {w.locked ? " · locked" : ""}
+                            </span>
+                          </span>
+                        </button>
+                        {!w.main && !w.outside && (
+                          <button
+                            type="button"
+                            disabled={working || disabled}
+                            title={w.prunable ? "Forget this worktree" : "Remove this worktree"}
+                            aria-label={`Remove the worktree ${w.path}`}
+                            onClick={() => void remove(w)}
+                            className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[2px] text-ink-2 hover:bg-err-bg hover:text-err disabled:opacity-45 ${
+                              here ? "" : "sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+                            }`}
+                          >
+                            <Trash className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={disabled || working}
+                onClick={() => setAdding(true)}
+                className={`${row} h-11 border-t border-line hover:bg-surface-2`}
+              >
+                <Plus className="h-4 w-4 text-ink-2" />
+                <span className="text-[13px] text-ink">New worktree…</span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Start an agent (or a shell) in this worktree, in the console. */
+function AgentHere({ agents, onStart }: { agents: string[]; onStart: (agent: string | undefined) => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const ref = useDismiss(open, () => setOpen(false));
+  const start = async (agent?: string) => {
+    setStarting(true);
+    try {
+      await onStart(agent);
+      setOpen(false);
+    } finally {
+      setStarting(false);
+    }
+  };
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title="Start a thread in this worktree"
+        onClick={() => setOpen((v) => !v)}
+        className="inline-flex h-11 items-center gap-2 rounded-[2px] border border-line-2 px-4 font-sans text-[14px] text-ink hover:border-line-strong"
+      >
+        <Terminal className="h-4 w-4 text-ink-2" />
+        {starting ? "Starting..." : "Start here"}
+        <ChevronDown className="h-4.5 w-4.5 text-ink-2" />
+      </button>
+      {open && (
+        <div role="menu" className="absolute top-full left-0 z-30 mt-1 w-[220px] rounded-[2px] border border-line-2 bg-bg py-1 font-sans shadow-lg">
+          {agents.map((a) => (
+            <button key={a} type="button" role="menuitem" disabled={starting} onClick={() => void start(a)} className="flex h-11 w-full items-center gap-2.5 px-4 text-left text-[14px] text-ink hover:bg-surface-2 disabled:opacity-45">
+              <AgentIcon agent={a} className="h-4.5 w-4.5" />
+              {agentLabel(a)}
+            </button>
+          ))}
+          <button type="button" role="menuitem" disabled={starting} onClick={() => void start(undefined)} className="flex h-11 w-full items-center gap-2.5 px-4 text-left text-[14px] text-ink hover:bg-surface-2 disabled:opacity-45">
+            <Terminal className="h-4.5 w-4.5" />
+            Shell
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** "[ahead 1, behind 2]" and friends, as the picker shows them. */
 function trackInfo(b: GitBranch): { text: string; warn: boolean } {
   if (!b.upstream) return { text: "not pushed", warn: false };
@@ -1089,7 +1480,10 @@ type PickerItem = { kind: "branch"; branch: GitBranch } | { kind: "create"; name
 
 /** Find a branch to switch to, or create one from the current branch, in one field. */
 function BranchPicker({
-  boxId,
+  repo,
+  worktrees,
+  here,
+  onOpenWorktree,
   current,
   label,
   disabled,
@@ -1099,7 +1493,11 @@ function BranchPicker({
   onRename,
   onDelete,
 }: {
-  boxId: string;
+  repo: GitRepo;
+  worktrees: GitWorktree[] | null;
+  /** This checkout's folder, to tell branches checked out elsewhere. */
+  here?: string;
+  onOpenWorktree: (wt: string | undefined) => void;
   current?: string;
   label: string;
   disabled: boolean;
@@ -1120,10 +1518,10 @@ function BranchPicker({
   useEffect(() => {
     if (!open) return;
     void api
-      .gitBranches(boxId)
+      .gitBranches(repo)
       .then(setBranches)
       .catch(() => setBranches([]));
-  }, [open, boxId, reloadSeq]);
+  }, [open, repo, reloadSeq]);
 
   useEffect(() => {
     if (!open) return;
@@ -1135,7 +1533,7 @@ function BranchPicker({
     };
     window.addEventListener("mousedown", onDown);
     return () => window.removeEventListener("mousedown", onDown);
-  }, [open, boxId]);
+  }, [open, repo]);
 
   const items = useMemo<PickerItem[]>(() => {
     const q = query.trim();
@@ -1162,9 +1560,18 @@ function BranchPicker({
     triggerRef.current?.focus();
   };
 
+  // A branch checked out in another worktree opens there; git won't check it out twice.
+  const elsewhere = (b: GitBranch) =>
+    b.worktree && b.worktree !== here ? (worktrees ?? []).find((w) => w.abs === b.worktree && !w.outside) : undefined;
+
   const choose = async (item: PickerItem) => {
     if (item.kind === "branch") {
       if (item.branch.name === current) return close();
+      const there = elsewhere(item.branch);
+      if (there) {
+        setOpen(false);
+        return onOpenWorktree(there.main ? undefined : there.path);
+      }
       const ok = item.branch.remote ? await onCheckoutRemote(item.branch.name) : await onSwitch(item.branch.name);
       if (ok) close();
     } else if (await onCreate(item.name)) {
@@ -1255,7 +1662,14 @@ function BranchPicker({
                 }
                 const b = item.branch;
                 const isCurrent = b.name === current;
-                const track = b.remote ? { text: "on origin", warn: false } : trackInfo(b);
+                const there = elsewhere(b);
+                const track = b.remote
+                  ? { text: "on origin", warn: false }
+                  : there
+                    ? { text: `in ${there.main ? "main checkout" : folderName(there.path)}`, warn: false }
+                    : b.worktree && b.worktree !== here
+                      ? { text: "in another worktree", warn: false }
+                      : trackInfo(b);
                 const prev = items[i - 1];
                 const firstRemote = b.remote && !(prev?.kind === "branch" && prev.branch.remote);
                 return (
@@ -1275,7 +1689,13 @@ function BranchPicker({
                         aria-selected={hot}
                         aria-current={isCurrent}
                         disabled={disabled}
-                        title={b.remote ? `Check out ${b.name} as a local branch tracking it` : undefined}
+                        title={
+                          b.remote
+                            ? `Check out ${b.name} as a local branch tracking it`
+                            : there
+                              ? `Checked out in ${there.main ? "the main checkout" : there.path}; open it there`
+                              : undefined
+                        }
                         onClick={() => void choose(item)}
                         className="flex min-w-0 flex-1 items-center gap-2 text-left disabled:opacity-45"
                       >
@@ -1349,7 +1769,7 @@ function refLabels(refs?: string[]): { label: string; head: boolean; remote: boo
 
 /** Commits from HEAD, newest first, fifty at a time. */
 function HistoryList({
-  boxId,
+  repo,
   refreshKey,
   selected,
   onSelect,
@@ -1357,7 +1777,7 @@ function HistoryList({
   onCompare,
   onCancelCompare,
 }: {
-  boxId: string;
+  repo: GitRepo;
   refreshKey: unknown;
   selected: string | null;
   /** auto: the list chose its newest commit itself, not the user. */
@@ -1376,16 +1796,16 @@ function HistoryList({
   const [branches, setBranches] = useState<GitBranch[]>([]);
   useEffect(() => {
     api
-      .gitBranches(boxId)
+      .gitBranches(repo)
       .then(setBranches)
       .catch(() => setBranches([]));
-  }, [boxId, refreshKey]);
+  }, [repo, refreshKey]);
 
   useEffect(() => {
     let cancelled = false;
     setCommits(null);
     api
-      .gitLog(boxId, 0, 50, undefined, ref || undefined)
+      .gitLog(repo, 0, 50, undefined, ref || undefined)
       .then((r) => {
         if (cancelled) return;
         setCommits(r.commits);
@@ -1400,13 +1820,13 @@ function HistoryList({
       cancelled = true;
     };
     // Reload when the status changes (a commit, a pull, a branch switch).
-  }, [boxId, refreshKey, ref]);
+  }, [repo, refreshKey, ref]);
 
   const loadMore = async () => {
     if (!commits) return;
     setLoadingMore(true);
     try {
-      const r = await api.gitLog(boxId, commits.length, 50, undefined, ref || undefined);
+      const r = await api.gitLog(repo, commits.length, 50, undefined, ref || undefined);
       setCommits([...commits, ...r.commits]);
       setMore(r.more);
     } catch (err) {
@@ -1524,7 +1944,7 @@ function HistoryList({
 
 /** A commit's message, author, parents and patch. */
 function CommitPane({
-  boxId,
+  repo,
   sha,
   onNotify,
   onFileAction,
@@ -1535,7 +1955,7 @@ function CommitPane({
   onBranchFrom,
   onCompareFrom,
 }: {
-  boxId: string;
+  repo: GitRepo;
   sha: string | null;
   onNotify: (msg: string) => void;
   onFileAction: (path: string, view: InspectView) => void;
@@ -1555,7 +1975,7 @@ function CommitPane({
     setDetail(null);
     setError(null);
     api
-      .gitCommit(boxId, sha)
+      .gitCommit(repo, sha)
       .then((d) => {
         if (!cancelled) setDetail(d);
       })
@@ -1565,7 +1985,7 @@ function CommitPane({
     return () => {
       cancelled = true;
     };
-  }, [boxId, sha]);
+  }, [repo, sha]);
 
   const frame = "flex max-h-[75vh] min-w-0 flex-col overflow-hidden rounded-[2px] border border-line bg-surface lg:max-h-none lg:min-h-0";
   if (!sha) return <div className={`${frame} p-6 text-[13px] text-ink-3`}>Pick a commit.</div>;
@@ -1634,7 +2054,7 @@ function CommitPane({
         <DiffViewer
           text={detail.diff}
           truncated={detail.truncated}
-          boxId={boxId}
+          repo={repo}
           versions={(f) => ({
             before: detail.parents[0] && f.oldPath ? { rev: `${detail.sha}^`, path: f.oldPath } : undefined,
             after: f.newPath ? { rev: detail.sha, path: f.newPath } : undefined,
@@ -1696,13 +2116,13 @@ function versionsForSelection(sel: Selection, f: DiffFile): FileVersions {
 
 /** Everything that changed from one commit to another. */
 function ComparePane({
-  boxId,
+  repo,
   from,
   to,
   onClose,
   onFileAction,
 }: {
-  boxId: string;
+  repo: GitRepo;
   from: string;
   to: string;
   onClose: () => void;
@@ -1715,13 +2135,13 @@ function ComparePane({
     setDiff(null);
     setError(null);
     api
-      .gitCompare(boxId, from, to)
+      .gitCompare(repo, from, to)
       .then((d) => !cancelled && setDiff({ text: d.diff, truncated: d.truncated }))
       .catch((err) => !cancelled && setError(errText(err, "Failed to compare")));
     return () => {
       cancelled = true;
     };
-  }, [boxId, from, to]);
+  }, [repo, from, to]);
   return (
     <div className="flex max-h-[75vh] min-w-0 flex-col overflow-hidden rounded-[2px] border border-line bg-surface lg:max-h-none lg:min-h-0">
       <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-3.5 py-2">
@@ -1740,7 +2160,7 @@ function ComparePane({
         <DiffViewer
           text={diff.text}
           truncated={diff.truncated}
-          boxId={boxId}
+          repo={repo}
           versions={(f) => ({
             before: f.oldPath ? { rev: from, path: f.oldPath } : undefined,
             after: f.newPath ? { rev: to, path: f.newPath } : undefined,

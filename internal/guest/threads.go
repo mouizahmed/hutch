@@ -33,7 +33,7 @@ func saveThreadsTo(path string, s savedThreads) {
 	cleaned := savedThreads{Last: s.Last, Threads: make([]guestproto.ThreadStatus, len(s.Threads))}
 	for i, t := range s.Threads {
 		cleaned.Threads[i] = guestproto.ThreadStatus{
-			N: t.N, Agent: t.Agent, Autonomy: t.Autonomy, Prompt: t.Prompt, Name: t.Name, Created: t.Created,
+			N: t.N, Agent: t.Agent, Autonomy: t.Autonomy, Prompt: t.Prompt, Name: t.Name, Created: t.Created, Dir: t.Dir,
 		}
 	}
 	data, _ := json.Marshal(cleaned)

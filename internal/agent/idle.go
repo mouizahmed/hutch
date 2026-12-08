@@ -261,7 +261,7 @@ func (m *monitor) threadStates(a *boxActivity, st guestproto.Status, now time.Ti
 			a.lastActive = last
 		}
 		out = append(out, api.ThreadState{N: th.N, State: state, LastOutput: last, Bell: unixTime(th.BellAt), Viewed: th.Viewed, Agent: th.Agent,
-			Autonomy: th.Autonomy, Prompt: th.Prompt, Name: th.Name, Created: unixTime(th.Created), Title: th.Title})
+			Autonomy: th.Autonomy, Prompt: th.Prompt, Name: th.Name, Created: unixTime(th.Created), Title: th.Title, Dir: th.Dir})
 	}
 	return out
 }

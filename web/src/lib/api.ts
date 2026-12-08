@@ -6,6 +6,8 @@ export interface Thread {
   state?: string;
   unread?: boolean;
   created?: string;
+  /** Where it started, when the box reports it. */
+  dir?: string;
 }
 
 export interface Box {
@@ -256,6 +258,36 @@ export interface GitBranch {
   name: string;
   upstream?: string;
   track?: string;
+  /** The absolute folder of the checkout that has it checked out. */
+  worktree?: string;
+}
+
+export interface GitWorktree {
+  /** Relative to /workspace; "" for the main checkout. */
+  path: string;
+  abs: string;
+  main?: boolean;
+  /** Outside /workspace: listed, not opened here. */
+  outside?: boolean;
+  branch?: string;
+  head?: string;
+  detached?: boolean;
+  locked?: boolean;
+  /** Its folder is gone. */
+  prunable?: boolean;
+  /** Changed and untracked files; -1 when the folder is missing. */
+  changes: number;
+}
+
+/** A box's checkout for the Git routes: its id (the main checkout), or a worktree in it. */
+export type GitRepo = string | { box: string; wt?: string };
+
+export function gitURL(repo: GitRepo, sub: string, query: Record<string, string> = {}) {
+  const box = typeof repo === "string" ? repo : repo.box;
+  const q = new URLSearchParams(query);
+  if (typeof repo !== "string" && repo.wt) q.set("wt", repo.wt);
+  const qs = q.toString();
+  return `/v1/boxes/${encodeURIComponent(box)}/git/${sub}${qs ? `?${qs}` : ""}`;
 }
 
 export interface GitCommit {
@@ -574,7 +606,7 @@ export class HutchAPI {
     });
   }
 
-  createThread(boxId: string, body: { agent?: string; cmd?: string; prompt?: string; rows?: number; cols?: number }) {
+  createThread(boxId: string, body: { agent?: string; cmd?: string; prompt?: string; rows?: number; cols?: number; dir?: string }) {
     return this.request<Thread>(`/v1/boxes/${encodeURIComponent(boxId)}/threads`, {
       method: "POST",
       body: JSON.stringify(body),
@@ -605,8 +637,13 @@ export class HutchAPI {
       body: JSON.stringify(body),
     });
   }
-  openPR(boxId: string, body: { base?: string; title?: string; body?: string; draft?: boolean }, wake = false) {
-    return this.request<PRResult>(`/v1/boxes/${encodeURIComponent(boxId)}/pr${wake ? "?wake=1" : ""}`, {
+  openPR(repo: GitRepo, body: { base?: string; title?: string; body?: string; draft?: boolean }, wake = false) {
+    const box = typeof repo === "string" ? repo : repo.box;
+    const q = new URLSearchParams();
+    if (typeof repo !== "string" && repo.wt) q.set("wt", repo.wt);
+    if (wake) q.set("wake", "1");
+    const qs = q.toString();
+    return this.request<PRResult>(`/v1/boxes/${encodeURIComponent(box)}/pr${qs ? `?${qs}` : ""}`, {
       method: "POST",
       body: JSON.stringify(body),
     });
@@ -654,73 +691,74 @@ export class HutchAPI {
   workspaceDownloadURL(boxId: string, path: string) {
     return this.wsPath(boxId, "download", { path }, false);
   }
-  gitStatus(boxId: string, wake = false) {
-    return this.request<GitStatus>(`/v1/boxes/${encodeURIComponent(boxId)}/git/status${wake ? "?wake=1" : ""}`);
+  gitStatus(repo: GitRepo, wake = false) {
+    return this.request<GitStatus>(gitURL(repo, "status", wake ? { wake: "1" } : {}));
   }
-  gitDiff(boxId: string, mode: "staged" | "unstaged" | "untracked" | "all", path?: string) {
-    const q = new URLSearchParams({ mode });
-    if (path) q.set("path", path);
-    return this.request<{ diff: string; truncated?: boolean }>(`/v1/boxes/${encodeURIComponent(boxId)}/git/diff?${q.toString()}`);
+  gitDiff(repo: GitRepo, mode: "staged" | "unstaged" | "untracked" | "all", path?: string) {
+    return this.request<{ diff: string; truncated?: boolean }>(gitURL(repo, "diff", path ? { mode, path } : { mode }));
   }
-  gitPRDraft(boxId: string, base?: string) {
-    const q = base ? `?${new URLSearchParams({ base }).toString()}` : "";
-    return this.request<{ title: string; body: string; commits: string[] }>(
-      `/v1/boxes/${encodeURIComponent(boxId)}/git/pr-draft${q}`,
-    );
+  gitPRDraft(repo: GitRepo, base?: string) {
+    return this.request<{ title: string; body: string; commits: string[] }>(gitURL(repo, "pr-draft", base ? { base } : {}));
   }
-  gitLog(boxId: string, skip = 0, limit = 50, path?: string, ref?: string) {
-    const q = new URLSearchParams({ skip: String(skip), limit: String(limit) });
-    if (path !== undefined) q.set("path", path);
-    if (ref) q.set("ref", ref);
-    return this.request<{ commits: GitCommit[]; more: boolean }>(`/v1/boxes/${encodeURIComponent(boxId)}/git/log?${q.toString()}`);
+  gitLog(repo: GitRepo, skip = 0, limit = 50, path?: string, ref?: string) {
+    const q: Record<string, string> = { skip: String(skip), limit: String(limit) };
+    if (path !== undefined) q.path = path;
+    if (ref) q.ref = ref;
+    return this.request<{ commits: GitCommit[]; more: boolean }>(gitURL(repo, "log", q));
   }
-  gitCommit(boxId: string, sha: string, path?: string) {
-    const q = path !== undefined ? `?${new URLSearchParams({ path }).toString()}` : "";
-    return this.request<GitCommitDetail>(`/v1/boxes/${encodeURIComponent(boxId)}/git/commits/${encodeURIComponent(sha)}${q}`);
+  gitCommit(repo: GitRepo, sha: string, path?: string) {
+    return this.request<GitCommitDetail>(gitURL(repo, `commits/${encodeURIComponent(sha)}`, path !== undefined ? { path } : {}));
   }
-  gitBlame(boxId: string, path: string, rev?: string) {
-    const q = new URLSearchParams({ path });
-    if (rev) q.set("rev", rev);
-    return this.request<GitBlame>(`/v1/boxes/${encodeURIComponent(boxId)}/git/blame?${q.toString()}`);
+  gitBlame(repo: GitRepo, path: string, rev?: string) {
+    return this.request<GitBlame>(gitURL(repo, "blame", rev ? { path, rev } : { path }));
   }
-  gitStashes(boxId: string) {
-    return this.request<GitStash[]>(`/v1/boxes/${encodeURIComponent(boxId)}/git/stashes`);
+  gitStashes(repo: GitRepo) {
+    return this.request<GitStash[]>(gitURL(repo, "stashes"));
   }
-  gitStashDiff(boxId: string, index: number) {
-    return this.request<{ diff: string; truncated?: boolean }>(`/v1/boxes/${encodeURIComponent(boxId)}/git/stashes/${index}`);
+  gitStashDiff(repo: GitRepo, index: number) {
+    return this.request<{ diff: string; truncated?: boolean }>(gitURL(repo, `stashes/${index}`));
   }
-  gitText(boxId: string, rev: string, path: string) {
-    return this.request<{ content?: string; binary?: boolean; too_large?: boolean }>(
-      `/v1/boxes/${encodeURIComponent(boxId)}/git/text?${new URLSearchParams({ rev, path }).toString()}`,
-    );
+  gitText(repo: GitRepo, rev: string, path: string) {
+    return this.request<{ content?: string; binary?: boolean; too_large?: boolean }>(gitURL(repo, "text", { rev, path }));
   }
-  gitApply(boxId: string, body: { patch: string; target: "index" | "worktree"; reverse: boolean }) {
-    return this.request<{ status: GitStatus }>(`/v1/boxes/${encodeURIComponent(boxId)}/git/apply`, {
+  gitApply(repo: GitRepo, body: { patch: string; target: "index" | "worktree"; reverse: boolean }) {
+    return this.request<{ status: GitStatus }>(gitURL(repo, "apply"), {
       method: "POST",
       body: JSON.stringify(body),
     });
   }
-  gitCompare(boxId: string, from: string, to: string) {
-    return this.request<{ diff: string; truncated?: boolean }>(
-      `/v1/boxes/${encodeURIComponent(boxId)}/git/compare?${new URLSearchParams({ from, to }).toString()}`,
-    );
+  gitCompare(repo: GitRepo, from: string, to: string) {
+    return this.request<{ diff: string; truncated?: boolean }>(gitURL(repo, "compare", { from, to }));
   }
-  gitBlobURL(boxId: string, rev: string, path: string) {
-    return `/v1/boxes/${encodeURIComponent(boxId)}/git/blob?${new URLSearchParams({ rev, path }).toString()}`;
+  gitBlobURL(repo: GitRepo, rev: string, path: string) {
+    return gitURL(repo, "blob", { rev, path });
   }
-  gitBranches(boxId: string) {
-    return this.request<GitBranch[]>(`/v1/boxes/${encodeURIComponent(boxId)}/git/branches`);
+  gitBranches(repo: GitRepo) {
+    return this.request<GitBranch[]>(gitURL(repo, "branches"));
   }
-  gitPR(boxId: string, branch?: string, cached = false) {
-    const q = new URLSearchParams();
-    if (branch) q.set("branch", branch);
-    if (cached) q.set("cached", "1");
-    return this.request<{ pr: PullRequestStatus | null; error?: string; cached?: boolean; age_seconds?: number }>(
-      `/v1/boxes/${encodeURIComponent(boxId)}/git/pr?${q.toString()}`,
-    );
+  gitPR(repo: GitRepo, branch?: string, cached = false) {
+    const q: Record<string, string> = {};
+    if (branch) q.branch = branch;
+    if (cached) q.cached = "1";
+    return this.request<{ pr: PullRequestStatus | null; error?: string; cached?: boolean; age_seconds?: number }>(gitURL(repo, "pr", q));
   }
-  gitAction(boxId: string, op: GitAction, body: GitActionBody = {}) {
-    return this.request<{ status: GitStatus; output: string; conflicts?: boolean }>(`/v1/boxes/${encodeURIComponent(boxId)}/git/${op}`, {
+  gitAction(repo: GitRepo, op: GitAction, body: GitActionBody = {}) {
+    return this.request<{ status: GitStatus; output: string; conflicts?: boolean }>(gitURL(repo, op), {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+  gitWorktrees(boxId: string) {
+    return this.request<GitWorktree[]>(gitURL(boxId, "worktrees"));
+  }
+  addGitWorktree(boxId: string, body: { branch: string; create?: boolean; from?: string }) {
+    return this.request<{ path: string; worktrees: GitWorktree[] }>(gitURL(boxId, "worktrees"), {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+  removeGitWorktree(boxId: string, body: { path: string; force?: boolean }) {
+    return this.request<{ worktrees: GitWorktree[] }>(gitURL(boxId, "worktrees/remove"), {
       method: "POST",
       body: JSON.stringify(body),
     });

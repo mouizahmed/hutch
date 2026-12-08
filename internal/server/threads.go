@@ -124,7 +124,7 @@ func (s *Server) threadNew(ctx context.Context, params json.RawMessage, _ *rpc.O
 		return nil, fmt.Errorf("guest returned invalid thread status")
 	}
 	n := ts.N
-	th := api.Thread{Box: p.Box, N: n, Agent: agent, Autonomy: p.Autonomy, Title: prompt, Created: created}
+	th := api.Thread{Box: p.Box, N: n, Agent: agent, Autonomy: p.Autonomy, Title: prompt, Created: created, Dir: dir}
 	// Cache the new thread immediately so attach/rename/rm work before the next poll.
 	if cur, cerr := s.store.box(p.Box); cerr == nil {
 		updated := make([]api.Thread, 0, len(cur.Threads)+1)
@@ -231,7 +231,12 @@ func (s *Server) threadResume(ctx context.Context, params json.RawMessage, _ *rp
 	if err != nil {
 		return nil, err
 	}
-	dir, _ := threadDir(b, "")
+	// Where it started when the box reports that (a worktree, say); the box's
+	// path otherwise. The guest prefers its own record of it either way.
+	dir, err := threadDir(b, t.Dir)
+	if err != nil {
+		dir, _ = threadDir(b, "")
+	}
 	if _, err := s.threadOp(ctx, w, p.Box, guestproto.ThreadOp{
 		Op:   "resume",
 		N:    p.N,

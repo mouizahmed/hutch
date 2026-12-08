@@ -32,7 +32,7 @@ const AGENT_LABELS: Record<string, string> = {
   opencode: "OpenCode",
 };
 
-function agentLabel(name: string): string {
+export function agentLabel(name: string): string {
   return AGENT_LABELS[name] ?? name.charAt(0).toUpperCase() + name.slice(1);
 }
 
@@ -724,13 +724,15 @@ export function ConsoleDrawer({
             {threads.map((th: Thread) => {
               const active = selectedThread === th.n;
               const label = th.title || th.agent || "thread";
+              // A thread started in a worktree says which.
+              const where = th.dir?.match(/\/\.hutch\/worktrees\/([^/]+)$/)?.[1];
               const isClosing = closingThread === th.n;
               return (
                 <div
                   key={th.n}
                   role="tab"
                   aria-selected={active}
-                  title={`#${th.n} ${label} (middle-click to close)`}
+                  title={`#${th.n} ${label}${where ? ` in worktree ${where}` : ""} (middle-click to close)`}
                   onClick={() => setSelectedThread(th.n)}
                   onAuxClick={(e) => {
                     if (e.button === 1) {
@@ -746,6 +748,7 @@ export function ConsoleDrawer({
                 >
                   <span className={active ? "text-accent-ink" : "text-ink-3"}>#{th.n}</span>
                   <span className="max-w-[150px] truncate">{label}</span>
+                  {where && <span className="max-w-[90px] truncate text-[11px] text-ink-3">@{where}</span>}
                   {th.unread && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />}
                   <button
                     type="button"

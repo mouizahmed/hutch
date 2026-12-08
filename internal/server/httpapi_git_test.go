@@ -843,3 +843,135 @@ func TestHTTPGitPRCache(t *testing.T) {
 		t.Fatalf("after push = %+v, gh runs %d", a, runs())
 	}
 }
+
+func TestHTTPGitWorktrees(t *testing.T) {
+	g := newGitBox(t, "feature")
+	list := func() []gitWorktree {
+		t.Helper()
+		return decodeBody[[]gitWorktree](t, doHTTPJSON(t, http.MethodGet, g.url+"/worktrees", g.token, nil))
+	}
+	if l := list(); len(l) != 1 || !l[0].Main || l[0].Branch != "feature" || l[0].Changes != 0 {
+		t.Fatalf("worktrees = %+v", l)
+	}
+
+	// A new branch from main in its own worktree, kept out of the main checkout's status.
+	added := decodeBody[struct {
+		Path      string        `json:"path"`
+		Worktrees []gitWorktree `json:"worktrees"`
+	}](t, doHTTPJSON(t, http.MethodPost, g.url+"/worktrees", g.token, map[string]any{"branch": "feat/two", "create": true, "from": "main"}))
+	wt := ".hutch/worktrees/feat-two"
+	if added.Path != wt || len(added.Worktrees) != 2 || added.Worktrees[1].Path != wt || added.Worktrees[1].Branch != "feat/two" || added.Worktrees[1].Outside {
+		t.Fatalf("added = %+v", added)
+	}
+	if st := decodeBody[gitStatus](t, doHTTPJSON(t, http.MethodGet, g.url+"/status", g.token, nil)); len(st.Files) != 0 {
+		t.Fatalf("main status lists the worktree: %+v", st.Files)
+	}
+
+	// Every route works in it with ?wt=.
+	q := "?wt=" + wt
+	_ = os.WriteFile(filepath.Join(g.root, wt, "b.txt"), []byte("two\n"), 0o644)
+	st := decodeBody[gitStatus](t, doHTTPJSON(t, http.MethodGet, g.url+"/status"+q, g.token, nil))
+	if st.Branch != "feat/two" || len(st.Files) != 1 || st.Files[0].Path != "b.txt" {
+		t.Fatalf("worktree status = %+v", st)
+	}
+	if l := list(); l[1].Changes != 1 || l[0].Changes != 0 {
+		t.Fatalf("change counts = %+v", l)
+	}
+	g.act(t, "stage"+q, map[string]any{"paths": []string{"b.txt"}}, http.StatusOK)
+	if st = g.act(t, "commit"+q, map[string]any{"message": "two"}, http.StatusOK).Status; st.HeadSubject != "two" || len(st.Files) != 0 {
+		t.Fatalf("worktree commit = %+v", st)
+	}
+	if got := gitIn(t, g.root, "log", "-1", "--format=%s", "feature"); got != "init" {
+		t.Fatalf("main checkout's branch moved: %q", got)
+	}
+	log := decodeBody[struct{ Commits []gitCommit }](t, doHTTPJSON(t, http.MethodGet, g.url+"/log"+q, g.token, nil))
+	if len(log.Commits) == 0 || log.Commits[0].Subject != "two" {
+		t.Fatalf("worktree log = %+v", log)
+	}
+
+	// Branches say where they're checked out; git refuses a second checkout.
+	for _, b := range decodeBody[[]gitBranch](t, doHTTPJSON(t, http.MethodGet, g.url+"/branches", g.token, nil)) {
+		if b.Name == "feat/two" && !strings.HasSuffix(b.Worktree, "/"+wt) {
+			t.Fatalf("feat/two checked out in %q", b.Worktree)
+		}
+	}
+	g.act(t, "switch", map[string]any{"branch": "feat/two"}, http.StatusUnprocessableEntity)
+
+	// An existing branch, one only on origin, and names already taken.
+	gitIn(t, g.root, "branch", "side", "main")
+	if p := decodeBody[map[string]any](t, doHTTPJSON(t, http.MethodPost, g.url+"/worktrees", g.token, map[string]any{"branch": "side"}))["path"]; p != ".hutch/worktrees/side" {
+		t.Fatalf("existing branch at %v", p)
+	}
+	g.upstream(t, "c.txt", "c\n", "c")
+	other := filepath.Join(g.tmp, "other")
+	gitIn(t, other, "push", "-q", "origin", "main:only-remote")
+	g.act(t, "fetch", nil, http.StatusOK)
+	if p := decodeBody[map[string]any](t, doHTTPJSON(t, http.MethodPost, g.url+"/worktrees", g.token, map[string]any{"branch": "only-remote"}))["path"]; p != ".hutch/worktrees/only-remote" {
+		t.Fatalf("remote branch at %v", p)
+	}
+	if up := gitIn(t, g.root, "rev-parse", "--abbrev-ref", "only-remote@{upstream}"); up != "origin/only-remote" {
+		t.Fatalf("only-remote tracks %q", up)
+	}
+	wantStatus(t, doHTTPJSON(t, http.MethodPost, g.url+"/worktrees", g.token, map[string]any{"branch": "side", "create": true}), http.StatusUnprocessableEntity, "create existing")
+	wantStatus(t, doHTTPJSON(t, http.MethodPost, g.url+"/worktrees", g.token, map[string]any{"branch": "nope"}), http.StatusUnprocessableEntity, "no such branch")
+	wantStatus(t, doHTTPJSON(t, http.MethodPost, g.url+"/worktrees", g.token, map[string]any{"branch": "--x"}), http.StatusBadRequest, "branch as a flag")
+	wantStatus(t, doHTTPJSON(t, http.MethodPost, g.url+"/worktrees", g.token, map[string]any{"branch": "x", "create": true, "from": "-x"}), http.StatusBadRequest, "from as a flag")
+
+	// ?wt= stays inside /workspace and names a worktree.
+	_ = os.MkdirAll(filepath.Join(g.root, "plain"), 0o755)
+	_ = os.Symlink(g.tmp, filepath.Join(g.root, "out"))
+	wantStatus(t, doHTTPJSON(t, http.MethodGet, g.url+"/status?wt=../x", g.token, nil), http.StatusBadRequest, "wt up")
+	wantStatus(t, doHTTPJSON(t, http.MethodGet, g.url+"/status?wt=/etc", g.token, nil), http.StatusBadRequest, "wt absolute")
+	wantStatus(t, doHTTPJSON(t, http.MethodGet, g.url+"/status?wt=plain", g.token, nil), http.StatusNotFound, "wt not a worktree")
+	wantStatus(t, doHTTPJSON(t, http.MethodGet, g.url+"/status?wt=missing", g.token, nil), http.StatusNotFound, "wt missing")
+	wantStatus(t, doHTTPJSON(t, http.MethodGet, g.url+"/status?wt=out/other", g.token, nil), http.StatusUnprocessableEntity, "wt through a symlink")
+
+	// One outside /workspace is listed but not opened.
+	gitIn(t, g.root, "worktree", "add", "-q", filepath.Join(g.tmp, "elsewhere"), "-b", "elsewhere", "main")
+	l := list()
+	found := false
+	for _, w := range l {
+		if w.Branch == "elsewhere" {
+			found = w.Outside && w.Path == ""
+		}
+	}
+	if len(l) != 5 || !found {
+		t.Fatalf("outside worktree = %+v", l)
+	}
+
+	// Removing one with changes needs force; a deleted folder is pruned.
+	remove := func(p string, force bool, want int) {
+		t.Helper()
+		wantStatus(t, doHTTPJSON(t, http.MethodPost, g.url+"/worktrees/remove", g.token, map[string]any{"path": p, "force": force}), want, "remove "+p)
+	}
+	_ = os.WriteFile(filepath.Join(g.root, wt, "dirty.txt"), []byte("x"), 0o644)
+	remove(wt, false, http.StatusUnprocessableEntity)
+	remove(wt, true, http.StatusOK)
+	_ = os.RemoveAll(filepath.Join(g.root, ".hutch/worktrees/side"))
+	remove(".hutch/worktrees/side", false, http.StatusOK)
+	remove("", false, http.StatusBadRequest)
+	remove(".", false, http.StatusBadRequest)
+	if l := list(); len(l) != 3 || l[2].Path != ".hutch/worktrees/only-remote" {
+		t.Fatalf("after removing = %+v", l)
+	}
+	if got := gitIn(t, g.root, "log", "-1", "--format=%s", "feat/two"); got != "two" {
+		t.Fatalf("removing the worktree lost its branch: %q", got)
+	}
+}
+
+func TestThreadDirWorkspaceAlias(t *testing.T) {
+	b := api.Box{Path: "/home/me/app"}
+	for in, want := range map[string]string{
+		"":                                "/home/me/app",
+		"/workspace":                      "/home/me/app",
+		"/workspace/.hutch/worktrees/x":   "/home/me/app/.hutch/worktrees/x",
+		"/home/me/app/.hutch/worktrees/x": "/home/me/app/.hutch/worktrees/x",
+	} {
+		if got, err := threadDir(b, in); err != nil || got != want {
+			t.Fatalf("threadDir(%q) = %q, %v", in, got, err)
+		}
+	}
+	if _, err := threadDir(b, "/workspace2"); err == nil {
+		t.Fatal("/workspace2 accepted")
+	}
+}
