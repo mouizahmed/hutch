@@ -1041,6 +1041,7 @@ export function App() {
               box={activeBox}
               onBack={() => navigate({ page: "box", id: activeBox.id })}
               onWake={() => handleWake(activeBox)}
+              onNotify={notify}
             />
           )}
 
@@ -1322,7 +1323,17 @@ export function App() {
           }
         />
       )}
-      {prBox && <OpenPRModal box={prBox} onClose={() => setPrBox(null)} onNotify={notify} />}
+      {prBox && (
+        <OpenPRModal
+          box={prBox}
+          onClose={() => setPrBox(null)}
+          onNotify={notify}
+          onOpenChanges={() => {
+            setPrBox(null);
+            navigate({ page: "diff", id: prBox.id });
+          }}
+        />
+      )}
 
       {showShortcuts && <ShortcutsModal onClose={() => setShowShortcuts(false)} />}
 

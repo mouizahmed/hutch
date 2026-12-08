@@ -1,41 +1,100 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   PixelArrowLeft as ArrowLeft,
   PixelCheck as Check,
   PixelCopy as Copy,
+  PixelGitFork as Branch,
   PixelPlay as Play,
   PixelRefresh as RefreshCw,
 } from "./PixelIcons";
 import { copyText } from "../lib/clipboard";
-import { api, APIError, type Box, type BoxDiff } from "../lib/api";
+import { api, APIError, type Box, type GitAction, type GitBranch, type GitFile, type GitStatus } from "../lib/api";
 
 interface DiffViewProps {
   box: Box;
   onBack: () => void;
   onWake: () => Promise<void>;
+  onNotify: (msg: string) => void;
 }
 
-export function DiffView({ box, onBack, onWake }: DiffViewProps) {
-  const [diff, setDiff] = useState<BoxDiff | null>(null);
+type DiffMode = "staged" | "unstaged" | "untracked" | "all";
+
+interface Selection {
+  mode: DiffMode;
+  path?: string;
+}
+
+const isStaged = (f: GitFile) => f.kind !== "untracked" && f.kind !== "conflict" && f.index !== ".";
+const isUnstaged = (f: GitFile) => f.kind !== "untracked" && f.kind !== "conflict" && f.worktree !== ".";
+
+function letter(c: string): string {
+  switch (c) {
+    case "M":
+      return "M";
+    case "A":
+      return "A";
+    case "D":
+      return "D";
+    case "R":
+      return "R";
+    case "C":
+      return "C";
+    case "T":
+      return "T";
+    default:
+      return c;
+  }
+}
+
+function letterColor(c: string): string {
+  switch (c) {
+    case "A":
+    case "?":
+      return "text-ok";
+    case "D":
+      return "text-err";
+    case "U":
+      return "text-err";
+    default:
+      return "text-warn";
+  }
+}
+
+function errText(err: unknown, fallback: string): string {
+  return err instanceof Error ? err.message : fallback;
+}
+
+export function DiffView({ box, onBack, onWake, onNotify }: DiffViewProps) {
+  const [status, setStatus] = useState<GitStatus | null>(null);
+  const [branches, setBranches] = useState<GitBranch[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [asleepGate, setAsleepGate] = useState(box.state !== "running");
-  const [copied, setCopied] = useState(false);
   const [waking, setWaking] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [selection, setSelection] = useState<Selection>({ mode: "all" });
+  const [diff, setDiff] = useState<{ text: string; truncated?: boolean } | null>(null);
+  const [diffLoading, setDiffLoading] = useState(false);
+  const [message, setMessage] = useState("");
+  const [branchMenu, setBranchMenu] = useState(false);
+  const [newBranch, setNewBranch] = useState("");
+  const [copied, setCopied] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(
     async (wake = false) => {
       setLoading(true);
       setError(null);
       try {
-        const res = await api.diffBox(box.id, wake);
-        setDiff(res);
+        const st = await api.gitStatus(box.id, wake);
+        setStatus(st);
         setAsleepGate(false);
       } catch (err) {
         if (err instanceof APIError && err.code === "box_asleep") {
           setAsleepGate(true);
         } else {
-          setError(err instanceof Error ? err.message : "Failed to load diff");
+          setError(errText(err, "Failed to read git status"));
         }
       } finally {
         setLoading(false);
@@ -53,68 +112,235 @@ export function DiffView({ box, onBack, onWake }: DiffViewProps) {
     }
   }, [box.state, load]);
 
-  const handleWakeAndLoad = async () => {
-    setWaking(true);
+  // The diff follows the selection and every status change.
+  useEffect(() => {
+    if (!status) return;
+    let cancelled = false;
+    setDiffLoading(true);
+    api
+      .gitDiff(box.id, selection.mode, selection.path)
+      .then((d) => {
+        if (!cancelled) setDiff({ text: d.diff, truncated: d.truncated });
+      })
+      .catch((err) => {
+        if (!cancelled) setDiff({ text: `# ${errText(err, "Failed to load diff")}` });
+      })
+      .finally(() => {
+        if (!cancelled) setDiffLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [box.id, selection, status]);
+
+  useEffect(() => {
+    if (!branchMenu) return;
+    void api
+      .gitBranches(box.id)
+      .then(setBranches)
+      .catch(() => setBranches([]));
+    const onDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setBranchMenu(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    return () => window.removeEventListener("mousedown", onDown);
+  }, [branchMenu, box.id]);
+
+  const files = status?.files ?? [];
+  const groups = useMemo(
+    () => ({
+      conflicts: files.filter((f) => f.kind === "conflict"),
+      staged: files.filter(isStaged),
+      unstaged: files.filter(isUnstaged),
+      untracked: files.filter((f) => f.kind === "untracked"),
+    }),
+    [files],
+  );
+
+  const run = async (op: GitAction, body: Parameters<typeof api.gitAction>[2] = {}, done?: string) => {
+    setBusy(op);
+    setActionError(null);
     try {
-      await onWake();
-      await load(true);
+      const res = await api.gitAction(box.id, op, body);
+      setStatus(res.status);
+      if (done) onNotify(done);
+      return true;
+    } catch (err) {
+      setActionError(errText(err, `git ${op} failed`));
+      return false;
     } finally {
-      setWaking(false);
+      setBusy(null);
+    }
+  };
+
+  const select = (mode: DiffMode, path?: string) => setSelection({ mode, path });
+  // When a selected file moves between groups (staged it, say), follow it or fall back to all.
+  useEffect(() => {
+    if (!status || selection.mode === "all" || !selection.path) return;
+    const f = files.find((x) => x.path === selection.path);
+    const still =
+      f &&
+      ((selection.mode === "staged" && isStaged(f)) ||
+        (selection.mode === "unstaged" && (isUnstaged(f) || f.kind === "conflict")) ||
+        (selection.mode === "untracked" && f.kind === "untracked"));
+    if (!still) {
+      if (f && isStaged(f)) setSelection({ mode: "staged", path: f.path });
+      else if (f && isUnstaged(f)) setSelection({ mode: "unstaged", path: f.path });
+      else setSelection({ mode: "all" });
+    }
+  }, [status, files, selection]);
+
+  const commit = async () => {
+    if (!message.trim() || groups.staged.length === 0) return;
+    if (await run("commit", { message }, "Committed")) setMessage("");
+  };
+
+  const discard = (paths: string[], untracked: boolean) => {
+    const what = paths.length === 1 ? paths[0] : `${paths.length} files`;
+    const msg = untracked
+      ? `Delete ${what} from ${box.id}? Untracked files can't be recovered.`
+      : `Discard your unstaged changes to ${what}? This can't be undone.`;
+    if (window.confirm(msg)) void run("discard", { paths }, untracked ? "Deleted" : "Discarded");
+  };
+
+  const onBase = !!status?.branch && !!status.base && status.branch === status.base;
+
+  const push = () => {
+    if (onBase && !window.confirm(`Push straight to ${status?.branch}, the default branch, on origin? (Never forced.)`)) return;
+    void run("push", {}, `Pushed ${status?.branch}`);
+  };
+
+  const createBranch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = newBranch.trim();
+    if (!name) return;
+    if (await run("branch", { branch: name }, `On new branch ${name}`)) {
+      setNewBranch("");
+      setBranchMenu(false);
     }
   };
 
   const copyPatch = async () => {
-    if (!diff?.diff) return;
-    await copyText(diff.diff);
+    if (!diff?.text) return;
+    await copyText(diff.text);
     setCopied(true);
     setTimeout(() => setCopied(false), 1800);
   };
 
-  const files = (diff?.status ?? "")
-    .split("\n")
-    .map((l) => l.trimEnd())
-    .filter(Boolean);
+  const btn =
+    "inline-flex h-8.5 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45";
 
   return (
     <div className="w-full">
-      <button
-        type="button"
-        onClick={onBack}
-        className="mb-5 inline-flex items-center gap-2 text-[14px] text-ink-2 hover:text-ink"
-      >
+      <button type="button" onClick={onBack} className="mb-5 inline-flex items-center gap-2 text-[14px] text-ink-2 hover:text-ink">
         <ArrowLeft className="h-4.5 w-4.5" />
         {box.id}
       </button>
 
-      <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-[28px] font-medium tracking-[-0.02em]">Working tree diff</h1>
-          <div className="mt-1 font-mono text-[12.5px] text-ink-2">
-            {diff?.branch || box.branch || "HEAD"} · {box.changes ?? files.length} changed · {box.unpushed ?? 0} unpushed
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          {diff?.diff && (
-            <button
-              type="button"
-              onClick={() => void copyPatch()}
-              className="inline-flex h-8.5 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
-            >
-              {copied ? <Check className="h-3.5 w-3.5 text-ok" /> : <Copy className="h-3.5 w-3.5" />}
-              {copied ? "Copied patch" : "Copy patch"}
-            </button>
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-[28px] font-medium tracking-[-0.02em]">Changes</h1>
+          {status && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[12.5px] text-ink-2">
+              <div ref={menuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setBranchMenu((v) => !v)}
+                  aria-haspopup="menu"
+                  aria-expanded={branchMenu}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-[2px] border border-line-2 px-2 text-ink hover:border-line-strong"
+                >
+                  <Branch className="h-3.5 w-3.5 text-ink-2" />
+                  {status.detached ? `detached at ${status.commit?.slice(0, 7)}` : status.branch}
+                  <span className="text-ink-3">▾</span>
+                </button>
+                {branchMenu && (
+                  <div role="menu" className="absolute top-full left-0 z-30 mt-1 w-[280px] rounded-[2px] border border-line-2 bg-bg py-1 shadow-lg">
+                    <form onSubmit={createBranch} className="flex gap-1.5 border-b border-line px-2 pb-2 pt-1">
+                      <input
+                        autoFocus
+                        value={newBranch}
+                        onChange={(e) => setNewBranch(e.target.value)}
+                        placeholder="new branch name"
+                        className="h-7.5 min-w-0 flex-1 rounded-[2px] border border-line-2 bg-bg px-2 text-[12px] text-ink placeholder-ink-3"
+                      />
+                      <button type="submit" disabled={!newBranch.trim() || busy !== null} className="h-7.5 rounded-[2px] bg-cta px-2.5 text-[12px] text-cta-ink disabled:opacity-45">
+                        Create
+                      </button>
+                    </form>
+                    <div className="max-h-[260px] overflow-auto py-1">
+                      {branches.map((b) => (
+                        <button
+                          key={b.name}
+                          type="button"
+                          role="menuitem"
+                          disabled={b.name === status.branch || busy !== null}
+                          onClick={async () => {
+                            if (await run("switch", { branch: b.name }, `Switched to ${b.name}`)) setBranchMenu(false);
+                          }}
+                          className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-[12px] text-ink hover:bg-surface-2 disabled:text-ink-3 disabled:hover:bg-transparent"
+                        >
+                          <span className="truncate">
+                            {b.name === status.branch ? "● " : ""}
+                            {b.name}
+                          </span>
+                          <span className="shrink-0 text-[11px] text-ink-3">{b.track || (b.upstream ? "" : "local")}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+              <span>{status.upstream ? `→ ${status.upstream}` : "no upstream"}</span>
+              {status.ahead > 0 && <span className="text-ink">↑{status.ahead}</span>}
+              {status.behind > 0 && <span className="text-warn">↓{status.behind}</span>}
+            </div>
           )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" disabled={!status || busy !== null} onClick={() => void run("fetch", {}, "Fetched")} className={btn}>
+            {busy === "fetch" ? "Fetching..." : "Fetch"}
+          </button>
           <button
             type="button"
-            disabled={loading || asleepGate}
-            onClick={() => void load(false)}
-            className="inline-flex h-8.5 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
+            disabled={!status?.upstream || busy !== null}
+            title="Fast-forward only: stops if the branches diverged"
+            onClick={() => void run("pull", {}, "Pulled")}
+            className={btn}
           >
+            {busy === "pull" ? "Pulling..." : `Pull${status?.behind ? ` ↓${status.behind}` : ""}`}
+          </button>
+          <button
+            type="button"
+            disabled={!status || status.detached || busy !== null}
+            title="Never forced; sets the upstream the first time"
+            onClick={push}
+            className={btn}
+          >
+            {busy === "push" ? "Pushing..." : `Push${status?.ahead ? ` ↑${status.ahead}` : ""}`}
+          </button>
+          <button type="button" disabled={loading || asleepGate} onClick={() => void load(false)} className={btn}>
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
             Refresh
           </button>
         </div>
       </div>
+
+      {status && (onBase || status.detached) && (
+        <div className="mb-4 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2.5 text-[12.5px] text-ink-2">
+          {status.detached
+            ? "HEAD is detached. Create a branch before committing so the work has a name."
+            : `You're on ${status.branch}, the default branch. A pull request needs its own branch: create one from the branch menu; uncommitted changes come along.`}
+        </div>
+      )}
+      {actionError && (
+        <div className="mb-4 flex items-start justify-between gap-3 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 font-mono text-[12px] whitespace-pre-wrap text-err">
+          <span>{actionError}</span>
+          <button type="button" onClick={() => setActionError(null)} className="shrink-0 font-sans text-[12px] underline">
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {asleepGate ? (
         <div className="rounded-[2px] border border-line bg-surface p-8 text-center">
@@ -122,45 +348,135 @@ export function DiffView({ box, onBack, onWake }: DiffViewProps) {
             Box <span className="font-mono">{box.id}</span> is {box.state}
           </div>
           <p className="mt-1 text-[13px] text-ink-2">
-            Last reported: {box.changes ?? 0} changed files, {box.unpushed ?? 0} unpushed commits. Reading live diff requires waking the VM.
+            Last reported: {box.changes ?? 0} changed files, {box.unpushed ?? 0} unpushed commits. Reading git needs the VM awake.
           </p>
           <button
             type="button"
             disabled={waking}
-            onClick={() => void handleWakeAndLoad()}
+            onClick={async () => {
+              setWaking(true);
+              try {
+                await onWake();
+                await load(true);
+              } finally {
+                setWaking(false);
+              }
+            }}
             className="mt-4 inline-flex h-9 items-center gap-2 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-50"
           >
             <Play className="h-3.5 w-3.5" />
-            {waking ? "Waking..." : "Wake & load diff"}
+            {waking ? "Waking..." : "Wake & load changes"}
           </button>
         </div>
       ) : error ? (
         <div className="rounded-[2px] border border-err-line bg-err-bg px-4 py-3 text-[13px] text-err">{error}</div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
-          <div className="rounded-[2px] border border-line bg-surface">
-            <div className="border-b border-line px-3.5 py-2.5 text-[12px] font-medium text-ink-2">
-              Changed files ({files.length})
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
+          <div className="flex flex-col gap-4">
+            <div className="rounded-[2px] border border-line bg-surface">
+              <button
+                type="button"
+                onClick={() => select("all")}
+                className={`flex w-full items-center justify-between border-b border-line px-3.5 py-2.5 text-left text-[12.5px] ${
+                  selection.mode === "all" ? "bg-accent-bg text-ink" : "text-ink-2 hover:bg-surface-2"
+                }`}
+              >
+                <span className="font-medium">All changes</span>
+                <span className="font-mono text-[11.5px] text-ink-3">{files.length} files</span>
+              </button>
+              {files.length === 0 && !loading && <div className="p-3.5 text-[12.5px] text-ink-3">Working tree is clean.</div>}
+              <Group
+                title="Conflicts"
+                files={groups.conflicts}
+                mode="unstaged"
+                selection={selection}
+                onSelect={select}
+                actions={(f) => [{ label: "Mark resolved", run: () => void run("stage", { paths: [f.path] }, "Marked resolved") }]}
+              />
+              <Group
+                title="Staged"
+                files={groups.staged}
+                mode="staged"
+                code={(f) => f.index}
+                selection={selection}
+                onSelect={select}
+                header={{ label: "Unstage all", run: () => void run("unstage", { all: true }) }}
+                actions={(f) => [{ label: "−", title: "Unstage", run: () => void run("unstage", { paths: [f.path] }) }]}
+              />
+              <Group
+                title="Changes"
+                files={groups.unstaged}
+                mode="unstaged"
+                code={(f) => f.worktree}
+                selection={selection}
+                onSelect={select}
+                header={{ label: "Stage all", run: () => void run("stage", { paths: groups.unstaged.map((f) => f.path) }) }}
+                actions={(f) => [
+                  { label: "↺", title: "Discard changes", danger: true, run: () => discard([f.path], false) },
+                  { label: "+", title: "Stage", run: () => void run("stage", { paths: [f.path] }) },
+                ]}
+              />
+              <Group
+                title="Untracked"
+                files={groups.untracked}
+                mode="untracked"
+                code={() => "?"}
+                selection={selection}
+                onSelect={select}
+                header={{ label: "Stage all", run: () => void run("stage", { paths: groups.untracked.map((f) => f.path) }) }}
+                actions={(f) => [
+                  { label: "✕", title: "Delete file", danger: true, run: () => discard([f.path], true) },
+                  { label: "+", title: "Stage", run: () => void run("stage", { paths: [f.path] }) },
+                ]}
+              />
+              {status?.truncated && <div className="px-3.5 py-2 text-[11.5px] text-warn">Only the first 2000 files are listed.</div>}
             </div>
-            <div className="divide-y divide-line">
-              {files.length === 0 ? (
-                <div className="p-3.5 text-[12.5px] text-ink-3">Working tree is clean.</div>
-              ) : (
-                files.map((line, i) => (
-                  <div key={i} className="truncate px-3.5 py-2 font-mono text-[12px] text-ink-2">
-                    {line}
-                  </div>
-                ))
-              )}
+
+            <div className="rounded-[2px] border border-line bg-surface p-3.5">
+              <textarea
+                rows={3}
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                    e.preventDefault();
+                    void commit();
+                  }
+                }}
+                placeholder={`Commit message (${groups.staged.length} staged file${groups.staged.length === 1 ? "" : "s"})`}
+                className="w-full rounded-[2px] border border-line-2 bg-bg p-2.5 text-[13px] text-ink placeholder-ink-3"
+              />
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <span className="text-[11.5px] text-ink-3">Commits only what's staged. ⌘/Ctrl+Enter</span>
+                <button
+                  type="button"
+                  disabled={!message.trim() || groups.staged.length === 0 || busy !== null}
+                  onClick={() => void commit()}
+                  className="h-8.5 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+                >
+                  {busy === "commit" ? "Committing..." : `Commit to ${status?.branch ?? "HEAD"}`}
+                </button>
+              </div>
             </div>
           </div>
 
-          <div className="overflow-hidden rounded-[2px] border border-line bg-surface">
-            {loading && !diff ? (
-              <div className="p-6 text-[13px] text-ink-3">Loading unified diff...</div>
-            ) : diff?.diff.trim() ? (
+          <div className="min-w-0 overflow-hidden rounded-[2px] border border-line bg-surface">
+            <div className="flex items-center justify-between gap-3 border-b border-line px-3.5 py-2">
+              <span className="truncate font-mono text-[12px] text-ink-2">
+                {selection.mode === "all" ? "All changes against HEAD" : `${selection.path} · ${selection.mode}`}
+              </span>
+              {diff?.text && (
+                <button type="button" onClick={() => void copyPatch()} className="inline-flex shrink-0 items-center gap-1.5 text-[12px] text-ink-2 hover:text-ink">
+                  {copied ? <Check className="h-3.5 w-3.5 text-ok" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copied ? "Copied" : "Copy patch"}
+                </button>
+              )}
+            </div>
+            {diffLoading && !diff ? (
+              <div className="p-6 text-[13px] text-ink-3">Loading diff...</div>
+            ) : diff?.text.trim() ? (
               <div className="overflow-x-auto py-2 font-mono text-[12px] leading-5">
-                {diff.diff.split("\n").map((line, idx) => {
+                {diff.text.split("\n").map((line, idx) => {
                   let cls = "text-ink-2";
                   if (line.startsWith("+") && !line.startsWith("+++")) {
                     cls = "bg-[var(--add-bg)] text-[var(--add-text)]";
@@ -177,13 +493,90 @@ export function DiffView({ box, onBack, onWake }: DiffViewProps) {
                     </div>
                   );
                 })}
+                {diff.truncated && <div className="px-4 py-2 text-warn">Diff cut at 2 MB.</div>}
               </div>
             ) : (
-              <div className="p-6 text-[13px] text-ink-3">No unstaged or staged diff.</div>
+              <div className="p-6 text-[13px] text-ink-3">No differences.</div>
             )}
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+interface RowAction {
+  label: string;
+  title?: string;
+  danger?: boolean;
+  run: () => void;
+}
+
+function Group({
+  title,
+  files,
+  mode,
+  code,
+  selection,
+  onSelect,
+  header,
+  actions,
+}: {
+  title: string;
+  files: GitFile[];
+  mode: DiffMode;
+  code?: (f: GitFile) => string;
+  selection: Selection;
+  onSelect: (mode: DiffMode, path?: string) => void;
+  header?: { label: string; run: () => void };
+  actions: (f: GitFile) => RowAction[];
+}) {
+  if (files.length === 0) return null;
+  return (
+    <div className="border-b border-line last:border-b-0">
+      <div className="flex items-center justify-between px-3.5 pt-2.5 pb-1">
+        <span className="text-[11.5px] font-medium tracking-wide text-ink-3 uppercase">
+          {title} <span className="font-mono">{files.length}</span>
+        </span>
+        {header && (
+          <button type="button" onClick={header.run} className="text-[11.5px] text-ink-2 hover:text-ink">
+            {header.label}
+          </button>
+        )}
+      </div>
+      {files.map((f) => {
+        const active = selection.mode === mode && selection.path === f.path;
+        const c = code ? code(f) : f.index + f.worktree;
+        return (
+          <div key={`${mode}:${f.path}`} className={`group flex items-center gap-2 pr-2 ${active ? "bg-accent-bg" : "hover:bg-surface-2"}`}>
+            <button
+              type="button"
+              onClick={() => onSelect(mode, f.path)}
+              title={f.orig_path ? `${f.orig_path} → ${f.path}` : f.path}
+              className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-3.5 text-left font-mono text-[12px]"
+            >
+              <span className={`w-4 shrink-0 text-center font-semibold ${letterColor(c)}`}>{letter(c)}</span>
+              <span className="truncate text-ink">{f.path}</span>
+            </button>
+            <span className="flex shrink-0 items-center gap-0.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
+              {actions(f).map((a) => (
+                <button
+                  key={a.label}
+                  type="button"
+                  title={a.title ?? a.label}
+                  aria-label={`${a.title ?? a.label} ${f.path}`}
+                  onClick={a.run}
+                  className={`inline-flex h-6 min-w-6 items-center justify-center rounded-[2px] px-1 font-mono text-[12px] ${
+                    a.danger ? "text-ink-2 hover:bg-err-bg hover:text-err" : "text-ink-2 hover:bg-surface-3 hover:text-ink"
+                  }`}
+                >
+                  {a.label}
+                </button>
+              ))}
+            </span>
+          </div>
+        );
+      })}
     </div>
   );
 }

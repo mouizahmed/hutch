@@ -8,7 +8,7 @@ import {
 } from "./PixelIcons";
 import { ModalFrame } from "./Modals";
 import { copyText } from "../lib/clipboard";
-import { api, APIError, type Box, type ExecResult, type Thread, type Worker } from "../lib/api";
+import { api, APIError, type Box, type ExecResult, type GitStatus, type Thread, type Worker } from "../lib/api";
 
 const inputCls =
   "h-9 w-full rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[13px] text-ink placeholder-ink-3";
@@ -189,11 +189,25 @@ export function OpenPRModal({
   box,
   onClose,
   onNotify,
+  onOpenChanges,
 }: {
   box: Box;
   onClose: () => void;
   onNotify: (msg: string) => void;
+  onOpenChanges: () => void;
 }) {
+  // What would stop the pull request, checked up front: uncommitted work, or
+  // being on the default branch. Asleep boxes are checked when they wake.
+  const [git, setGit] = useState<GitStatus | null>(null);
+  useEffect(() => {
+    if (box.state !== "running") return;
+    api
+      .gitStatus(box.id)
+      .then(setGit)
+      .catch(() => setGit(null));
+  }, [box.id, box.state]);
+  const dirty = git ? git.files.length : 0;
+  const onDefault = !!git?.branch && git.branch === (git.base || box.base);
   const [base, setBase] = useState(box.base ?? "");
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
@@ -261,8 +275,22 @@ export function OpenPRModal({
       <form onSubmit={submit} className="space-y-4">
         <ErrorNote msg={error} />
         <WakeNote box={box} />
+        {(dirty > 0 || onDefault || git?.detached) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[2px] border border-line-2 bg-surface-2 px-3 py-2 text-[12.5px] text-ink">
+            <span>
+              {git?.detached
+                ? "HEAD is detached; create a branch first."
+                : onDefault
+                  ? `The box is on ${git?.branch}, the default branch; a pull request needs its own branch.`
+                  : `${dirty} uncommitted file${dirty === 1 ? "" : "s"}; commit them (or discard) first.`}
+            </span>
+            <button type="button" onClick={onOpenChanges} className="h-7.5 rounded-[2px] bg-cta px-2.5 text-[12px] font-medium text-cta-ink hover:bg-cta-hover">
+              Review changes
+            </button>
+          </div>
+        )}
         <div className="text-[12.5px] text-ink-2">
-          Pushes <span className="font-mono text-ink">{box.branch || "the box's branch"}</span> (never forced) and runs{" "}
+          Pushes <span className="font-mono text-ink">{git?.branch || box.branch || "the box's branch"}</span> (never forced) and runs{" "}
           <span className="font-mono">gh pr create</span> in the box. Uncommitted changes stop it; commit them first.
         </div>
         <div className="grid grid-cols-[1fr_auto] items-end gap-3">
@@ -294,7 +322,7 @@ export function OpenPRModal({
           <button type="button" onClick={onClose} className={secondaryBtn}>
             Cancel
           </button>
-          <button type="submit" disabled={busy} className={primaryBtn}>
+          <button type="submit" disabled={busy || dirty > 0 || onDefault || !!git?.detached} className={primaryBtn}>
             {busy ? "Pushing..." : "Push & open PR"}
           </button>
         </div>

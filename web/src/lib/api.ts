@@ -225,6 +225,35 @@ export interface WorkspaceFile {
   content: string;
 }
 
+export interface GitFile {
+  path: string;
+  orig_path?: string;
+  index: string;
+  worktree: string;
+  kind: "changed" | "renamed" | "untracked" | "conflict";
+}
+
+export interface GitStatus {
+  branch?: string;
+  detached?: boolean;
+  unborn?: boolean;
+  commit?: string;
+  upstream?: string;
+  ahead: number;
+  behind: number;
+  base?: string;
+  files: GitFile[];
+  truncated?: boolean;
+}
+
+export interface GitBranch {
+  name: string;
+  upstream?: string;
+  track?: string;
+}
+
+export type GitAction = "stage" | "unstage" | "discard" | "commit" | "branch" | "switch" | "fetch" | "pull" | "push";
+
 export interface Snapshot {
   id: string;
   kind: "sleep" | "checkpoint" | "template" | string;
@@ -536,6 +565,23 @@ export class HutchAPI {
   }
   workspaceDownloadURL(boxId: string, path: string) {
     return this.wsPath(boxId, "download", { path }, false);
+  }
+  gitStatus(boxId: string, wake = false) {
+    return this.request<GitStatus>(`/v1/boxes/${encodeURIComponent(boxId)}/git/status${wake ? "?wake=1" : ""}`);
+  }
+  gitDiff(boxId: string, mode: "staged" | "unstaged" | "untracked" | "all", path?: string) {
+    const q = new URLSearchParams({ mode });
+    if (path) q.set("path", path);
+    return this.request<{ diff: string; truncated?: boolean }>(`/v1/boxes/${encodeURIComponent(boxId)}/git/diff?${q.toString()}`);
+  }
+  gitBranches(boxId: string) {
+    return this.request<GitBranch[]>(`/v1/boxes/${encodeURIComponent(boxId)}/git/branches`);
+  }
+  gitAction(boxId: string, op: GitAction, body: { paths?: string[]; all?: boolean; message?: string; branch?: string } = {}) {
+    return this.request<{ status: GitStatus; output: string }>(`/v1/boxes/${encodeURIComponent(boxId)}/git/${op}`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
   }
   diffBox(id: string, wake = false) {
     return this.request<BoxDiff>(`/v1/boxes/${encodeURIComponent(id)}/diff${wake ? "?wake=1" : ""}`);

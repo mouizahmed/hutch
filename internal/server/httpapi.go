@@ -92,6 +92,7 @@ func (s *Server) HTTPHandler() http.Handler {
 
 	s.registerBoxOpRoutes(mux)
 	s.registerWorkspaceRoutes(mux)
+	s.registerGitRoutes(mux)
 
 	// WebSocket PTY attach and HTTP port preview proxy (supports ?token= for browsers).
 	mux.HandleFunc("GET /v1/boxes/{id}/attach", s.withBoxAuthQuery("exec", s.httpAttachBox))
@@ -1582,6 +1583,30 @@ func (s *Server) httpOpenAPI(w http.ResponseWriter, _ *http.Request) {
 				"post": map[string]any{
 					"summary":   "Rename or move a /workspace entry",
 					"responses": map[string]any{"200": map[string]any{"description": "Renamed"}},
+				},
+			},
+			"/v1/boxes/{id}/git/status": map[string]any{
+				"get": map[string]any{
+					"summary":   "Branch, upstream, ahead/behind and staged, unstaged, untracked and conflicted files in /workspace",
+					"responses": map[string]any{"200": map[string]any{"description": "Git status"}},
+				},
+			},
+			"/v1/boxes/{id}/git/diff": map[string]any{
+				"get": map[string]any{
+					"summary":   "One file's diff (mode=staged, unstaged or untracked), or mode=all against HEAD",
+					"responses": map[string]any{"200": map[string]any{"description": "Unified diff"}},
+				},
+			},
+			"/v1/boxes/{id}/git/branches": map[string]any{
+				"get": map[string]any{
+					"summary":   "Local branches with their upstreams",
+					"responses": map[string]any{"200": map[string]any{"description": "Branches"}},
+				},
+			},
+			"/v1/boxes/{id}/git/{op}": map[string]any{
+				"post": map[string]any{
+					"summary":   "stage, unstage, discard, commit, branch, switch, fetch, pull (fast-forward only) or push (never forced)",
+					"responses": map[string]any{"200": map[string]any{"description": "Git status after the action"}, "422": map[string]any{"description": "Git refused; its message"}},
 				},
 			},
 			"/v1/config": map[string]any{

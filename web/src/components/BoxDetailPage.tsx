@@ -221,7 +221,7 @@ export function BoxDetailPage({
         />
         <ActionButton
           icon={<FileDiff className="h-5 w-5" />}
-          label="Diff"
+          label="Changes"
           badge={(box.changes ?? 0) > 0 ? String(box.changes) : undefined}
           onClick={onOpenDiff}
         />
