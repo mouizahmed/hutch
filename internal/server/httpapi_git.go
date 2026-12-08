@@ -45,6 +45,17 @@ untracked) git diff --no-index --no-ext-diff --no-textconv -- /dev/null "$@"; [ 
 all) if git rev-parse -q --verify HEAD >/dev/null; then git diff HEAD --no-ext-diff --no-textconv -M; else git diff --cached --no-ext-diff --no-textconv; fi ;;
 *) git diff --no-ext-diff --no-textconv -- "$@" ;;
 esac | head -c ` + "2097152"
+	// History from HEAD, newest first, then a line of the commits no remote
+	// branch has (not pushed). $1 is how many, $2 how many to skip.
+	gitLogScript = gitPrefix + `git rev-parse -q --verify HEAD >/dev/null || exit 0
+git log -n "$1" --skip="$2" --format='%H%x1f%h%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1e' HEAD
+printf '\035'
+git rev-list -n 1000 HEAD --not --remotes`
+	// One commit: its header, a group separator, then its patch.
+	gitShowScript = gitPrefix + `git cat-file -e "$1^{commit}" 2>/dev/null || { echo "no commit $1" >&2; exit 2; }
+git show -s --format='%H%x1f%an%x1f%ae%x1f%at%x1f%P%x1f%B' "$1"
+printf '\035'
+git show --format= --no-ext-diff --no-textconv -M --stat --patch "$1" | head -c 2097152`
 	gitBranchesScript = gitPrefix + `exec git for-each-ref --format='%(refname:short)%09%(upstream:short)%09%(upstream:track)' refs/heads`
 	// The commits a pull request from HEAD into $1 would hold, oldest first:
 	// subject, unit separator, body, record separator. Against origin's copy of
@@ -60,6 +71,8 @@ func (s *Server) registerGitRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/boxes/{id}/git/diff", s.withBoxAuth("boxes:read", s.httpGitDiff))
 	mux.HandleFunc("GET /v1/boxes/{id}/git/branches", s.withBoxAuth("boxes:read", s.httpGitBranches))
 	mux.HandleFunc("GET /v1/boxes/{id}/git/pr-draft", s.withBoxAuth("boxes:read", s.httpGitPRDraft))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/log", s.withBoxAuth("boxes:read", s.httpGitLog))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/commits/{sha}", s.withBoxAuth("boxes:read", s.httpGitShow))
 	mux.HandleFunc("POST /v1/boxes/{id}/git/{op}", s.withBoxAuth("exec", s.httpGitAction))
 }
 
@@ -501,4 +514,103 @@ func (s *Server) httpGitPRDraft(w http.ResponseWriter, r *http.Request, _ *api.A
 		return
 	}
 	writeJSON(w, http.StatusOK, draftPR(res.Stdout))
+}
+
+type gitCommit struct {
+	SHA      string   `json:"sha"`
+	Short    string   `json:"short"`
+	Author   string   `json:"author"`
+	Email    string   `json:"email"`
+	Time     int64    `json:"time"` // Unix seconds, author date
+	Refs     []string `json:"refs,omitempty"`
+	Subject  string   `json:"subject"`
+	Unpushed bool     `json:"unpushed,omitempty"` // on no remote branch
+}
+
+// parseGitLog reads gitLogScript's output.
+func parseGitLog(out string) []gitCommit {
+	commits := []gitCommit{}
+	log, rest, _ := strings.Cut(out, "\x1d")
+	unpushed := map[string]bool{}
+	for _, sha := range strings.Fields(rest) {
+		unpushed[sha] = true
+	}
+	for _, rec := range strings.Split(log, "\x1e") {
+		rec = strings.TrimLeft(rec, "\n")
+		f := strings.Split(rec, "\x1f")
+		if len(f) != 7 {
+			continue
+		}
+		c := gitCommit{SHA: f[0], Short: f[1], Author: f[2], Email: f[3], Subject: f[6], Unpushed: unpushed[f[0]]}
+		c.Time, _ = strconv.ParseInt(f[4], 10, 64)
+		for _, r := range strings.Split(f[5], ", ") {
+			if r = strings.TrimSpace(r); r != "" {
+				c.Refs = append(c.Refs, r)
+			}
+		}
+		commits = append(commits, c)
+	}
+	return commits
+}
+
+func (s *Server) httpGitLog(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	if !s.checkNoWake(w, r, id) {
+		return
+	}
+	q := r.URL.Query()
+	limit := parseClampedInt(q.Get("limit"), 50, 1, 200)
+	skip := parseClampedInt(q.Get("skip"), 0, 0, 1_000_000)
+	res, err := s.runGit(r.Context(), id, gitLogScript, nil, strconv.Itoa(limit+1), strconv.Itoa(skip))
+	if err != nil {
+		writeGitErr(w, err)
+		return
+	}
+	commits := parseGitLog(res.Stdout)
+	more := len(commits) > limit
+	if more {
+		commits = commits[:limit]
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"commits": commits, "more": more})
+}
+
+type gitCommitDetail struct {
+	SHA       string   `json:"sha"`
+	Author    string   `json:"author"`
+	Email     string   `json:"email"`
+	Time      int64    `json:"time"`
+	Parents   []string `json:"parents"`
+	Message   string   `json:"message"`
+	Diff      string   `json:"diff"`
+	Truncated bool     `json:"truncated,omitempty"`
+}
+
+func (s *Server) httpGitShow(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	if !s.checkNoWake(w, r, id) {
+		return
+	}
+	sha := r.PathValue("sha")
+	if len(sha) < 4 || len(sha) > 64 || strings.Trim(sha, "0123456789abcdef") != "" {
+		writeJSONError(w, http.StatusBadRequest, "a commit is 4 to 64 lowercase hex digits")
+		return
+	}
+	res, err := s.runGit(r.Context(), id, gitShowScript, nil, sha)
+	if err != nil {
+		writeGitErr(w, err)
+		return
+	}
+	head, diff, _ := strings.Cut(res.Stdout, "\x1d")
+	f := strings.SplitN(head, "\x1f", 6)
+	if len(f) != 6 {
+		writeJSONError(w, http.StatusInternalServerError, "unexpected git show output")
+		return
+	}
+	d := gitCommitDetail{SHA: f[0], Author: f[1], Email: f[2], Parents: strings.Fields(f[4]), Message: strings.TrimRight(f[5], "\n"), Diff: strings.TrimLeft(diff, "\n")}
+	d.Time, _ = strconv.ParseInt(f[3], 10, 64)
+	d.Truncated = len(diff) >= maxGitDiffBytes
+	if d.Parents == nil {
+		d.Parents = []string{}
+	}
+	writeJSON(w, http.StatusOK, d)
 }

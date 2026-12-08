@@ -252,6 +252,28 @@ export interface GitBranch {
   track?: string;
 }
 
+export interface GitCommit {
+  sha: string;
+  short: string;
+  author: string;
+  email: string;
+  time: number;
+  refs?: string[];
+  subject: string;
+  unpushed?: boolean;
+}
+
+export interface GitCommitDetail {
+  sha: string;
+  author: string;
+  email: string;
+  time: number;
+  parents: string[];
+  message: string;
+  diff: string;
+  truncated?: boolean;
+}
+
 export type GitAction = "stage" | "unstage" | "discard" | "commit" | "branch" | "switch" | "fetch" | "pull" | "push";
 
 export interface Snapshot {
@@ -579,6 +601,13 @@ export class HutchAPI {
     return this.request<{ title: string; body: string; commits: string[] }>(
       `/v1/boxes/${encodeURIComponent(boxId)}/git/pr-draft${q}`,
     );
+  }
+  gitLog(boxId: string, skip = 0, limit = 50) {
+    const q = new URLSearchParams({ skip: String(skip), limit: String(limit) });
+    return this.request<{ commits: GitCommit[]; more: boolean }>(`/v1/boxes/${encodeURIComponent(boxId)}/git/log?${q.toString()}`);
+  }
+  gitCommit(boxId: string, sha: string) {
+    return this.request<GitCommitDetail>(`/v1/boxes/${encodeURIComponent(boxId)}/git/commits/${encodeURIComponent(sha)}`);
   }
   gitBranches(boxId: string) {
     return this.request<GitBranch[]>(`/v1/boxes/${encodeURIComponent(boxId)}/git/branches`);

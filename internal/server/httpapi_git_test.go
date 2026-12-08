@@ -184,6 +184,13 @@ func TestHTTPGitPanel(t *testing.T) {
 	if msg := gitIn(t, root, "log", "-1", "--format=%B"); msg != "Change a.txt\n\nwith a body" {
 		t.Fatalf("commit message = %q", msg)
 	}
+	// Not pushed yet: the new commit is marked, the pushed one isn't.
+	type logResp0 struct {
+		Commits []gitCommit `json:"commits"`
+	}
+	if lg := decodeBody[logResp0](t, doHTTPJSON(t, http.MethodGet, base+"/log", admin.Secret, nil)); len(lg.Commits) != 2 || !lg.Commits[0].Unpushed || lg.Commits[1].Unpushed {
+		t.Fatalf("unpushed marks = %+v", lg.Commits)
+	}
 	resp := doHTTPJSON(t, http.MethodPost, base+"/commit", admin.Secret, map[string]any{"message": "nothing staged"})
 	if body := wantStatus(t, resp, http.StatusUnprocessableEntity, "commit with nothing staged"); !strings.Contains(string(body), "git_failed") {
 		t.Fatalf("empty commit body = %s", body)
@@ -224,6 +231,30 @@ func TestHTTPGitPanel(t *testing.T) {
 	if st := act("switch", map[string]any{"branch": "main"}); st.Branch != "main" || st.Ahead != 1 {
 		t.Fatalf("after switch = %+v", st)
 	}
+	// History marks the commit no remote has; its detail has the message and patch.
+	type logResp struct {
+		Commits []gitCommit `json:"commits"`
+		More    bool        `json:"more"`
+	}
+	lg := decodeBody[logResp](t, doHTTPJSON(t, http.MethodGet, base+"/log?limit=1", admin.Secret, nil))
+	if len(lg.Commits) != 1 || !lg.More || lg.Commits[0].Subject != "Change a.txt" || lg.Commits[0].Author != "dev" {
+		t.Fatalf("log = %+v", lg)
+	}
+	// feature/x was pushed, so the commit is on a remote branch already.
+	if lg.Commits[0].Unpushed {
+		t.Fatalf("commit on origin/feature/x counted as unpushed: %+v", lg.Commits[0])
+	}
+	lg = decodeBody[logResp](t, doHTTPJSON(t, http.MethodGet, base+"/log?skip=1", admin.Secret, nil))
+	if len(lg.Commits) != 1 || lg.Commits[0].Subject != "init" || lg.More || len(lg.Commits[0].Refs) == 0 {
+		t.Fatalf("log skip = %+v", lg)
+	}
+	sha := gitIn(t, root, "rev-parse", "HEAD")
+	cd := decodeBody[gitCommitDetail](t, doHTTPJSON(t, http.MethodGet, base+"/commits/"+sha[:7], admin.Secret, nil))
+	if cd.SHA != sha || cd.Message != "Change a.txt\n\nwith a body" || !strings.Contains(cd.Diff, "+two") || len(cd.Parents) != 1 {
+		t.Fatalf("commit detail = %+v", cd)
+	}
+	wantStatus(t, doHTTPJSON(t, http.MethodGet, base+"/commits/HEAD", admin.Secret, nil), http.StatusBadRequest, "commit by name")
+	wantStatus(t, doHTTPJSON(t, http.MethodGet, base+"/commits/deadbeef", admin.Secret, nil), http.StatusUnprocessableEntity, "missing commit")
 	act("push", nil)
 	if got := gitIn(t, tmp, "--git-dir", origin, "log", "-1", "--format=%s", "main"); got != "Change a.txt" {
 		t.Fatalf("origin main = %q", got)

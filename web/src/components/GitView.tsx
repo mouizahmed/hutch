@@ -13,7 +13,17 @@ import {
 } from "./PixelIcons";
 import { OpenPRModal } from "./BoxOps";
 import { copyText } from "../lib/clipboard";
-import { api, APIError, type Box, type GitAction, type GitBranch, type GitFile, type GitStatus } from "../lib/api";
+import {
+  api,
+  APIError,
+  type Box,
+  type GitAction,
+  type GitBranch,
+  type GitCommit,
+  type GitCommitDetail,
+  type GitFile,
+  type GitStatus,
+} from "../lib/api";
 
 interface GitViewProps {
   box: Box;
@@ -83,6 +93,8 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
   const [message, setMessage] = useState("");
   const [copied, setCopied] = useState(false);
   const [prOpen, setPrOpen] = useState(false);
+  const [tab, setTab] = useState<"changes" | "history">("changes");
+  const [commitSha, setCommitSha] = useState<string | null>(null);
 
   const load = useCallback(
     async (wake = false) => {
@@ -116,7 +128,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
 
   // The diff follows the selection and every status change.
   useEffect(() => {
-    if (!status) return;
+    if (!status || tab !== "changes") return;
     let cancelled = false;
     setDiffLoading(true);
     api
@@ -133,7 +145,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
     return () => {
       cancelled = true;
     };
-  }, [box.id, selection, status]);
+  }, [box.id, selection, status, tab]);
 
   const files = status?.files ?? [];
   const groups = useMemo(
@@ -322,7 +334,25 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
         <div className="rounded-[2px] border border-err-line bg-err-bg px-4 py-3 text-[13px] text-err">{error}</div>
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
-          <div className="flex flex-col gap-4">
+          <div className="flex min-w-0 flex-col gap-4">
+            <div role="tablist" className="grid grid-cols-2 rounded-[2px] border border-line bg-surface p-1">
+              {(["changes", "history"] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === t}
+                  onClick={() => setTab(t)}
+                  className={`h-8 rounded-[2px] text-[12.5px] ${tab === t ? "bg-accent-bg font-medium text-ink" : "text-ink-2 hover:text-ink"}`}
+                >
+                  {t === "changes" ? `Changes${files.length ? ` ${files.length}` : ""}` : "History"}
+                </button>
+              ))}
+            </div>
+            {tab === "history" ? (
+              <HistoryList boxId={box.id} refreshKey={status} selected={commitSha} onSelect={setCommitSha} />
+            ) : (
+            <>
             <div className="rounded-[2px] border border-line bg-surface">
               <button
                 type="button"
@@ -408,8 +438,13 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
                 </button>
               </div>
             </div>
+            </>
+            )}
           </div>
 
+          {tab === "history" ? (
+            <CommitPane boxId={box.id} sha={commitSha} onNotify={onNotify} />
+          ) : (
           <div className="min-w-0 overflow-hidden rounded-[2px] border border-line bg-surface">
             <div className="flex items-center justify-between gap-3 border-b border-line px-3.5 py-2">
               <span className="truncate font-mono text-[12px] text-ink-2">
@@ -425,30 +460,12 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
             {diffLoading && !diff ? (
               <div className="p-6 text-[13px] text-ink-3">Loading diff...</div>
             ) : diff?.text.trim() ? (
-              <div className="overflow-x-auto py-2 font-mono text-[12px] leading-5">
-                {diff.text.split("\n").map((line, idx) => {
-                  let cls = "text-ink-2";
-                  if (line.startsWith("+") && !line.startsWith("+++")) {
-                    cls = "bg-[var(--add-bg)] text-[var(--add-text)]";
-                  } else if (line.startsWith("-") && !line.startsWith("---")) {
-                    cls = "bg-[var(--del-bg)] text-[var(--del-text)]";
-                  } else if (line.startsWith("@@")) {
-                    cls = "bg-[var(--hunk-bg)] text-[var(--hunk-text)]";
-                  } else if (line.startsWith("diff --git") || line.startsWith("+++") || line.startsWith("---")) {
-                    cls = "font-medium text-ink";
-                  }
-                  return (
-                    <div key={idx} className={`whitespace-pre px-4 ${cls}`}>
-                      {line || " "}
-                    </div>
-                  );
-                })}
-                {diff.truncated && <div className="px-4 py-2 text-warn">Diff cut at 2 MB.</div>}
-              </div>
+              <DiffLines text={diff.text} truncated={diff.truncated} />
             ) : (
               <div className="p-6 text-[13px] text-ink-3">No differences.</div>
             )}
           </div>
+          )}
         </div>
       )}
       {prOpen && (
@@ -730,6 +747,209 @@ function BranchPicker({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function DiffLines({ text, truncated }: { text: string; truncated?: boolean }) {
+  return (
+    <div className="overflow-x-auto py-2 font-mono text-[12px] leading-5">
+      {text.split("\n").map((line, idx) => {
+        let cls = "text-ink-2";
+        if (line.startsWith("+") && !line.startsWith("+++")) {
+          cls = "bg-[var(--add-bg)] text-[var(--add-text)]";
+        } else if (line.startsWith("-") && !line.startsWith("---")) {
+          cls = "bg-[var(--del-bg)] text-[var(--del-text)]";
+        } else if (line.startsWith("@@")) {
+          cls = "bg-[var(--hunk-bg)] text-[var(--hunk-text)]";
+        } else if (line.startsWith("diff --git") || line.startsWith("+++") || line.startsWith("---")) {
+          cls = "font-medium text-ink";
+        }
+        return (
+          <div key={idx} className={`whitespace-pre px-4 ${cls}`}>
+            {line || " "}
+          </div>
+        );
+      })}
+      {truncated && <div className="px-4 py-2 text-warn">Diff cut at 2 MB.</div>}
+    </div>
+  );
+}
+
+function ago(unix: number): string {
+  const s = Math.max(0, Date.now() / 1000 - unix);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  if (s < 86400 * 30) return `${Math.floor(s / 86400)}d ago`;
+  return new Date(unix * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+/** Branch and tag labels from git's decoration, without HEAD's arrow. */
+function refLabels(refs?: string[]): { label: string; head: boolean; remote: boolean }[] {
+  return (refs ?? []).map((r) => {
+    const head = r.startsWith("HEAD -> ");
+    const label = head ? r.slice("HEAD -> ".length) : r.replace(/^tag: /, "tag ");
+    return { label, head, remote: label.includes("/") && /^(origin|upstream)\//.test(label) };
+  });
+}
+
+/** Commits from HEAD, newest first, fifty at a time. */
+function HistoryList({
+  boxId,
+  refreshKey,
+  selected,
+  onSelect,
+}: {
+  boxId: string;
+  refreshKey: unknown;
+  selected: string | null;
+  onSelect: (sha: string) => void;
+}) {
+  const [commits, setCommits] = useState<GitCommit[] | null>(null);
+  const [more, setMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .gitLog(boxId, 0)
+      .then((r) => {
+        if (cancelled) return;
+        setCommits(r.commits);
+        setMore(r.more);
+        setError(null);
+        if (!selected && r.commits[0]) onSelect(r.commits[0].sha);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(errText(err, "Failed to load history"));
+      });
+    return () => {
+      cancelled = true;
+    };
+    // Reload when the status changes (a commit, a pull, a branch switch).
+  }, [boxId, refreshKey]);
+
+  const loadMore = async () => {
+    if (!commits) return;
+    setLoadingMore(true);
+    try {
+      const r = await api.gitLog(boxId, commits.length);
+      setCommits([...commits, ...r.commits]);
+      setMore(r.more);
+    } catch (err) {
+      setError(errText(err, "Failed to load more"));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  if (error) return <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12.5px] text-err">{error}</div>;
+  if (!commits) return <div className="rounded-[2px] border border-line bg-surface p-3.5 text-[12.5px] text-ink-3">Loading history...</div>;
+  if (commits.length === 0) return <div className="rounded-[2px] border border-line bg-surface p-3.5 text-[12.5px] text-ink-3">No commits yet.</div>;
+
+  return (
+    <div className="max-h-[70vh] overflow-auto rounded-[2px] border border-line bg-surface">
+      {commits.map((c) => {
+        const active = c.sha === selected;
+        return (
+          <button
+            key={c.sha}
+            type="button"
+            onClick={() => onSelect(c.sha)}
+            className={`block w-full border-b border-line px-3.5 py-2.5 text-left last:border-b-0 ${active ? "bg-accent-bg" : "hover:bg-surface-2"}`}
+          >
+            <div className="flex items-start gap-2">
+              <span className="min-w-0 flex-1 truncate text-[13px] text-ink">{c.subject}</span>
+              {c.unpushed && (
+                <span title="Not on any remote branch yet" className="shrink-0 rounded-[2px] border border-accent-line px-1 font-mono text-[10.5px] text-accent-ink">
+                  ↑ local
+                </span>
+              )}
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px] text-ink-3">
+              <span className="text-ink-2">{c.short}</span>
+              <span className="truncate">{c.author}</span>
+              <span title={new Date(c.time * 1000).toLocaleString()}>{ago(c.time)}</span>
+              {refLabels(c.refs).map((r) => (
+                <span
+                  key={r.label}
+                  className={`rounded-[2px] border px-1 ${r.head ? "border-accent-line text-accent-ink" : r.remote ? "border-line-2 text-ink-3" : "border-line-strong text-ink-2"}`}
+                >
+                  {r.label}
+                </span>
+              ))}
+            </div>
+          </button>
+        );
+      })}
+      {more && (
+        <button
+          type="button"
+          disabled={loadingMore}
+          onClick={() => void loadMore()}
+          className="block w-full px-3.5 py-2.5 text-center text-[12.5px] text-ink-2 hover:bg-surface-2 hover:text-ink disabled:opacity-45"
+        >
+          {loadingMore ? "Loading..." : "Load older commits"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** A commit's message, author, parents and patch. */
+function CommitPane({ boxId, sha, onNotify }: { boxId: string; sha: string | null; onNotify: (msg: string) => void }) {
+  const [detail, setDetail] = useState<GitCommitDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!sha) return;
+    let cancelled = false;
+    setDetail(null);
+    setError(null);
+    api
+      .gitCommit(boxId, sha)
+      .then((d) => {
+        if (!cancelled) setDetail(d);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(errText(err, "Failed to load the commit"));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [boxId, sha]);
+
+  const frame = "min-w-0 overflow-hidden rounded-[2px] border border-line bg-surface";
+  if (!sha) return <div className={`${frame} p-6 text-[13px] text-ink-3`}>Pick a commit.</div>;
+  if (error) return <div className={`${frame} p-6 text-[13px] text-err`}>{error}</div>;
+  if (!detail) return <div className={`${frame} p-6 text-[13px] text-ink-3`}>Loading commit...</div>;
+
+  const [subject, ...rest] = detail.message.split("\n");
+  const body = rest.join("\n").trim();
+  return (
+    <div className={frame}>
+      <div className="border-b border-line px-4 py-3.5">
+        <div className="text-[15px] font-medium text-ink">{subject}</div>
+        {body && <pre className="mt-2 font-sans text-[13px] whitespace-pre-wrap text-ink-2">{body}</pre>}
+        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11.5px] text-ink-3">
+          <button
+            type="button"
+            title="Copy the full hash"
+            onClick={() => void copyText(detail.sha).then(() => onNotify("Copied commit hash"))}
+            className="inline-flex items-center gap-1 text-ink-2 hover:text-ink"
+          >
+            <Copy className="h-3 w-3" />
+            {detail.sha.slice(0, 12)}
+          </button>
+          <span title={detail.email}>{detail.author}</span>
+          <span>{new Date(detail.time * 1000).toLocaleString()}</span>
+          {detail.parents.length > 1 && <span>merge of {detail.parents.map((p) => p.slice(0, 7)).join(" + ")}</span>}
+          {detail.parents.length === 0 && <span>first commit</span>}
+        </div>
+      </div>
+      {detail.diff.trim() ? <DiffLines text={detail.diff} truncated={detail.truncated} /> : <div className="p-6 text-[13px] text-ink-3">No file changes.</div>}
     </div>
   );
 }
