@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   PixelArrowLeft as ArrowLeft,
   PixelChevronRight as ChevronRight,
@@ -279,17 +279,109 @@ export function FileBrowser({
     setDialog(null);
   };
 
-  // Pick up agents' changes when the tab comes back into view, for clean buffers only.
+  // Live refresh, as on the Git page: while the tab is visible and the page was
+  // used in the last ten minutes, check the open file's revision every few
+  // seconds. An agent's change loads in place when there are no unsaved edits;
+  // with unsaved edits, the conflict shows at once instead of at the next save.
+  const filesRef = useRef(files);
+  filesRef.current = files;
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const lastUse = useRef(Date.now());
+  const [live, setLive] = useState(true);
+  const [updated, setUpdated] = useState<string | null>(null);
+  useEffect(() => {
+    const touch = () => {
+      lastUse.current = Date.now();
+    };
+    window.addEventListener("pointerdown", touch);
+    window.addEventListener("keydown", touch);
+    window.addEventListener("scroll", touch, true);
+    return () => {
+      window.removeEventListener("pointerdown", touch);
+      window.removeEventListener("keydown", touch);
+      window.removeEventListener("scroll", touch, true);
+    };
+  }, []);
+  useEffect(() => {
+    if (!updated) return;
+    const t = window.setTimeout(() => setUpdated(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [updated]);
   useEffect(() => {
     if (!isRunning) return;
+    let polling = false;
+    let unsupported = false;
+    const watchable = (f: OpenFile | undefined): f is OpenFile =>
+      !!f && !f.loading && !f.saving && !f.error && !!f.revision && !f.meta?.binary && !f.meta?.too_large;
+    const tick = async () => {
+      const fresh = Date.now() - lastUse.current < 10 * 60 * 1000;
+      setLive(fresh);
+      if (!fresh || polling || unsupported || document.visibilityState !== "visible") return;
+      const path = activeRef.current;
+      const start = filesRef.current.find((x) => x.path === path);
+      if (!path || !watchable(start)) return;
+      const asked = start.revision;
+      polling = true;
+      try {
+        let st: { revision?: string; too_large?: boolean } | null;
+        try {
+          st = await api.statWorkspaceFile(box.id, path);
+        } catch (err) {
+          if (!(err instanceof APIError)) return;
+          if (err.status === 501) unsupported = true; // no sha256sum in this box
+          if (err.status !== 404) return;
+          st = null; // deleted
+        }
+        const cur = filesRef.current.find((x) => x.path === path);
+        // A save, reload or switch happened meanwhile: this answer is stale.
+        if (!watchable(cur) || cur.revision !== asked) return;
+        if (st === null) {
+          if (!cur.conflict?.deleted) updateFile(path, { conflict: { deleted: true } });
+          return;
+        }
+        if (!st.too_large && st.revision === cur.revision) {
+          // Back to what was opened (an agent undid its change, say).
+          if (cur.conflict) updateFile(path, { conflict: undefined });
+          return;
+        }
+        if (cur.buffer !== cur.original) {
+          if (cur.conflict?.current !== st.revision || cur.conflict?.deleted) {
+            updateFile(path, { conflict: { current: st.revision } });
+          }
+          return;
+        }
+        const meta = await api.readWorkspaceFile(box.id, path);
+        const { text, crlf } = fromBox(meta.content);
+        let loaded = false;
+        setFiles((prev) =>
+          prev.map((f) => {
+            if (f.path !== path || f.revision !== asked) return f;
+            if (f.buffer !== f.original) {
+              // Typing started while it was read: keep it, and say it changed.
+              return { ...f, conflict: { current: meta.revision } };
+            }
+            loaded = true;
+            return { ...f, meta, original: text, buffer: text, crlf, revision: meta.revision, conflict: undefined, error: null };
+          }),
+        );
+        if (loaded) setUpdated(path);
+      } catch {
+        // Best effort; the next tick tries again.
+      } finally {
+        polling = false;
+      }
+    };
+    const timer = window.setInterval(() => void tick(), 4000);
     const onVis = () => {
-      if (document.visibilityState !== "visible" || !active) return;
-      const f = files.find((x) => x.path === active);
-      if (f && !f.loading && f.buffer === f.original && !f.meta?.binary && !f.meta?.too_large) void readInto(active, false);
+      if (document.visibilityState === "visible") void tick();
     };
     document.addEventListener("visibilitychange", onVis);
-    return () => document.removeEventListener("visibilitychange", onVis);
-  }, [isRunning, active, files, readInto]);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [isRunning, box.id]);
 
   const activeFile = files.find((f) => f.path === active) ?? null;
 
@@ -427,6 +519,8 @@ export function FileBrowser({
                 void readInto(activeFile.path, false);
               }}
               onNotify={onNotify}
+              live={live}
+              updated={updated === activeFile.path}
             />
           ) : (
             <div className="flex flex-1 items-center justify-center p-6 text-center text-[13px] text-ink-3">
@@ -630,6 +724,8 @@ function EditorPane({
   onSave,
   onReload,
   onNotify,
+  live,
+  updated,
 }: {
   file: OpenFile;
   boxId: string;
@@ -637,9 +733,33 @@ function EditorPane({
   onSave: (overwrite: boolean) => void;
   onReload: () => void;
   onNotify: (msg: string) => void;
+  live: boolean;
+  updated: boolean;
 }) {
   const taRef = useRef<HTMLTextAreaElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
+  // Where the cursor and scroll were, so new text from the box keeps them.
+  const viewRef = useRef({ start: 0, end: 0, top: 0 });
+  const remember = () => {
+    const ta = taRef.current;
+    if (ta) viewRef.current = { start: ta.selectionStart, end: ta.selectionEnd, top: ta.scrollTop };
+  };
+  useEffect(() => {
+    const onSel = () => {
+      if (document.activeElement === taRef.current) remember();
+    };
+    document.addEventListener("selectionchange", onSel);
+    return () => document.removeEventListener("selectionchange", onSel);
+  }, []);
+  useLayoutEffect(() => {
+    const ta = taRef.current;
+    if (!ta) return;
+    const { start, end, top } = viewRef.current;
+    const n = ta.value.length;
+    if (document.activeElement === ta) ta.setSelectionRange(Math.min(start, n), Math.min(end, n));
+    ta.scrollTop = top;
+    if (gutterRef.current) gutterRef.current.scrollTop = ta.scrollTop;
+  }, [file.original]);
   const dirty = file.buffer !== file.original;
   const lines = useMemo(() => file.buffer.split("\n").length, [file.buffer]);
 
@@ -748,6 +868,7 @@ function EditorPane({
           onKeyDown={onKeyDown}
           onScroll={(e) => {
             if (gutterRef.current) gutterRef.current.scrollTop = e.currentTarget.scrollTop;
+            remember();
           }}
           spellCheck={false}
           autoCapitalize="off"
@@ -763,6 +884,17 @@ function EditorPane({
           {meta?.mode ? ` · ${meta.mode}` : ""}
         </span>
         <div className="flex shrink-0 items-center gap-2">
+          {updated ? (
+            <span className="text-ok">updated from the box</span>
+          ) : (
+            <span
+              title={live ? "Live: changes in the box show up within a few seconds" : "Paused after ten idle minutes; click anywhere to resume"}
+              className="inline-flex items-center gap-1"
+            >
+              <span className={`h-1.5 w-1.5 rounded-full ${live ? "bg-ok-dot" : "bg-ink-3"}`} />
+              {live ? "live" : "paused"}
+            </span>
+          )}
           <a
             href={`#/boxes/${encodeURIComponent(boxId)}/git?file=${encodeURIComponent(file.path)}`}
             title="Blame and history of this file"

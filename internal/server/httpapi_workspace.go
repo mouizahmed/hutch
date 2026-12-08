@@ -90,6 +90,18 @@ printf '%s %s\n' "$s" "$m"
 [ "$s" -le "$2" ] || exit 52
 cat -- "$p"`
 
+// wsStatScript prints the file's size and, up to $2 bytes, its revision on the
+// next line: what the editor polls to notice an agent's change without reading
+// the file.
+const wsStatScript = wsPrelude + `p=$1
+[ -e "$p" ] || { echo "no such file" >&2; exit 45; }
+real "$p"
+[ -f "$p" ] || { echo "not a regular file" >&2; exit 48; }
+s=$(fsize "$p")
+printf '%s\n' "$s"
+[ "$s" -le "$2" ] || exit 52
+rev "$p"`
+
 // wsWriteScript replaces $1 with stdin when its revision is still $2 ("" means it
 // must not exist yet, "*" overwrites whatever is there), keeping its mode.
 const wsWriteScript = wsPrelude + `p=$1; base=$2
@@ -145,6 +157,7 @@ fi`
 func (s *Server) registerWorkspaceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/boxes/{id}/workspace/list", s.withBoxAuth("boxes:read", s.httpWorkspaceList))
 	mux.HandleFunc("GET /v1/boxes/{id}/workspace/file", s.withBoxAuth("boxes:read", s.httpWorkspaceRead))
+	mux.HandleFunc("GET /v1/boxes/{id}/workspace/stat", s.withBoxAuth("boxes:read", s.httpWorkspaceStat))
 	mux.HandleFunc("GET /v1/boxes/{id}/workspace/download", s.withBoxAuth("boxes:read", s.httpWorkspaceDownload))
 	mux.HandleFunc("PUT /v1/boxes/{id}/workspace/file", s.withBoxAuth("boxes:write", s.httpWorkspaceWrite))
 	mux.HandleFunc("DELETE /v1/boxes/{id}/workspace/file", s.withBoxAuth("boxes:write", s.httpWorkspaceDelete))
@@ -407,6 +420,46 @@ func (s *Server) httpWorkspaceRead(w http.ResponseWriter, r *http.Request, _ *ap
 		}
 	}
 	writeJSON(w, http.StatusOK, f)
+}
+
+type workspaceStat struct {
+	Path     string `json:"path"`
+	Size     int64  `json:"size"`
+	Revision string `json:"revision,omitempty"`
+	TooLarge bool   `json:"too_large,omitempty"`
+}
+
+// httpWorkspaceStat reports a file's size and revision (the sha256 the editor
+// saves against) without its content, so an open file can be checked cheaply.
+func (s *Server) httpWorkspaceStat(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	if !s.checkNoWake(w, r, id) {
+		return
+	}
+	abs, rel, err := workspacePath(r.URL.Query().Get("path"))
+	if err != nil || rel == "" {
+		writeJSONError(w, http.StatusBadRequest, cmpErr(err, "path is required"))
+		return
+	}
+	res, err := s.wsExec(r.Context(), id, wsStatScript, abs, strconv.Itoa(maxEditorFileBytes))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	size, rev, _ := strings.Cut(res.Stdout, "\n")
+	st := workspaceStat{Path: rel}
+	st.Size, _ = strconv.ParseInt(strings.TrimSpace(size), 10, 64)
+	if res.ExitCode == wsExitTooLarge {
+		st.TooLarge = true
+		writeJSON(w, http.StatusOK, st)
+		return
+	}
+	if err := wsResult(res); err != nil {
+		writeWSError(w, err)
+		return
+	}
+	st.Revision = strings.TrimSpace(rev)
+	writeJSON(w, http.StatusOK, st)
 }
 
 func cmpErr(err error, fallback string) string {

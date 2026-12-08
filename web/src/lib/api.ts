@@ -227,6 +227,14 @@ export interface WorkspaceFile {
   content: string;
 }
 
+/** A file's size and revision without its content (what the editor polls). */
+export interface WorkspaceStat {
+  path: string;
+  size: number;
+  revision?: string;
+  too_large?: boolean;
+}
+
 export interface GitFile {
   path: string;
   orig_path?: string;
@@ -666,6 +674,9 @@ export class HutchAPI {
   }
   readWorkspaceFile(boxId: string, path: string, wake = false) {
     return this.request<WorkspaceFile>(this.wsPath(boxId, "file", { path }, wake));
+  }
+  statWorkspaceFile(boxId: string, path: string) {
+    return this.request<WorkspaceStat>(this.wsPath(boxId, "stat", { path }, false));
   }
   writeWorkspaceFile(
     boxId: string,

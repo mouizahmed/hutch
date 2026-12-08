@@ -225,6 +225,28 @@ func testWorkspaceFiles(t *testing.T, noFind bool) {
 	wantStatus(t, do(http.MethodGet, "/file?path=missing.txt", nil), http.StatusNotFound, "read missing")
 	wantStatus(t, do(http.MethodGet, "/file?path=sub", nil), http.StatusBadRequest, "read a folder")
 
+	// Stat: the revision a read gives, without the content; what the editor polls.
+	if st := decodeBody[workspaceStat](t, do(http.MethodGet, "/stat?path=hello.txt", nil)); st.Revision != f.Revision || st.Size != 3 || st.TooLarge {
+		t.Fatalf("stat hello.txt = %+v", st)
+	}
+	must(os.WriteFile(filepath.Join(root, "agent.txt"), []byte("one\n"), 0o644))
+	before := decodeBody[workspaceStat](t, do(http.MethodGet, "/stat?path=agent.txt", nil))
+	must(os.WriteFile(filepath.Join(root, "agent.txt"), []byte("two\n"), 0o644))
+	after := decodeBody[workspaceStat](t, do(http.MethodGet, "/stat?path=agent.txt", nil))
+	if before.Revision != revision([]byte("one\n")) || after.Revision != revision([]byte("two\n")) {
+		t.Fatalf("stat across an edit = %+v, %+v", before, after)
+	}
+	must(os.WriteFile(filepath.Join(root, "big.txt"), bytes.Repeat([]byte("x"), maxEditorFileBytes+1), 0o644))
+	if st := decodeBody[workspaceStat](t, do(http.MethodGet, "/stat?path=big.txt", nil)); !st.TooLarge || st.Revision != "" || st.Size != maxEditorFileBytes+1 {
+		t.Fatalf("stat big.txt = %+v", st)
+	}
+	must(os.Remove(filepath.Join(root, "agent.txt")))
+	must(os.Remove(filepath.Join(root, "big.txt")))
+	wantStatus(t, do(http.MethodGet, "/stat?path=agent.txt", nil), http.StatusNotFound, "stat deleted")
+	wantStatus(t, do(http.MethodGet, "/stat?path=sub", nil), http.StatusBadRequest, "stat a folder")
+	wantStatus(t, do(http.MethodGet, "/stat?path=escape/secret", nil), http.StatusBadRequest, "stat through symlink")
+	wantStatus(t, do(http.MethodGet, "/stat?path=../x", nil), http.StatusBadRequest, "stat ..")
+
 	// Saves check the revision the edit started from.
 	stale := do(http.MethodPut, "/file", map[string]any{"path": "hello.txt", "content": "mine\n", "base_revision": revision([]byte("old"))})
 	conflict := decodeBody[map[string]any](t, stale)
