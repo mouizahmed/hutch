@@ -147,7 +147,10 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
     setTab("history");
     setCommitSha(sha);
   };
-  const inspectFile = (path: string, view: InspectView) => setInspect({ path, view });
+  const inspectFile = (path: string, view: InspectView) => {
+    setInspect({ path, view });
+    showPane();
+  };
 
   const load = useCallback(
     async (wake = false) => {
@@ -292,7 +295,17 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
     }
   };
 
-  const select = (mode: DiffMode, path?: string) => setSelection({ mode, path });
+  // The right-hand pane; on narrow screens it's below the lists, so choosing
+  // something brings it into view.
+  const paneRef = useRef<HTMLDivElement>(null);
+  const showPane = () => {
+    if (!window.matchMedia("(max-width: 1023px)").matches) return;
+    requestAnimationFrame(() => paneRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  };
+  const select = (mode: DiffMode, path?: string) => {
+    setSelection({ mode, path });
+    showPane();
+  };
   // When a selected file moves between groups (staged it, say), follow it or fall back to all.
   useEffect(() => {
     if (!status || selection.mode === "all" || !selection.path) return;
@@ -618,7 +631,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
                   onClick={() => setTab(t)}
                   className={`h-11 rounded-[2px] text-[14px] ${tab === t ? "bg-accent-bg font-medium text-ink" : "text-ink-2 hover:text-ink"}`}
                 >
-                  {t === "changes" ? `Changes${files.length ? ` ${files.length}` : ""}` : "History"}
+                  {t === "changes" ? `Changes${files.length ? ` ${files.length}${status?.truncated ? "+" : ""}` : ""}` : "History"}
                 </button>
               ))}
             </div>
@@ -627,14 +640,16 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
                 boxId={box.id}
                 refreshKey={status}
                 selected={compare ? null : commitSha}
-                onSelect={(sha) => {
+                onSelect={(sha, auto) => {
                   setCompare(null);
                   setCommitSha(sha);
+                  if (!auto) showPane();
                 }}
                 compareBase={compareBase}
                 onCompare={(from, to) => {
                   setCompareBase(null);
                   setCompare({ from, to });
+                  showPane();
                 }}
                 onCancelCompare={() => setCompareBase(null)}
               />
@@ -730,7 +745,10 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
                       <div key={st.index} className={`group flex items-center gap-2 pr-2 ${active ? "bg-accent-bg" : "hover:bg-surface-2"}`}>
                         <button
                           type="button"
-                          onClick={() => setSelection({ mode: "stash", index: st.index })}
+                          onClick={() => {
+                            setSelection({ mode: "stash", index: st.index });
+                            showPane();
+                          }}
                           title={st.message}
                           className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-3.5 text-left"
                         >
@@ -836,6 +854,8 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
             )}
           </div>
 
+          {/* On a phone the panes stack: choosing something scrolls here. */}
+          <div ref={paneRef} className="flex min-h-[70vh] min-w-0 scroll-mt-4 flex-col lg:min-h-0 lg:[&>*]:flex-1">
           {inspect ? (
             <FileInspector
               boxId={box.id}
@@ -921,6 +941,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
             )}
           </div>
           )}
+          </div>
         </div>
       )}
       {prOpen && (
@@ -1309,7 +1330,8 @@ function HistoryList({
   boxId: string;
   refreshKey: unknown;
   selected: string | null;
-  onSelect: (sha: string) => void;
+  /** auto: the list chose its newest commit itself, not the user. */
+  onSelect: (sha: string, auto?: boolean) => void;
   /** Picking the second commit of a comparison with this one. */
   compareBase: string | null;
   onCompare: (older: string, newer: string) => void;
@@ -1339,7 +1361,7 @@ function HistoryList({
         setCommits(r.commits);
         setMore(r.more);
         setError(null);
-        if (!selected && r.commits[0]) onSelect(r.commits[0].sha);
+        if (!selected && r.commits[0]) onSelect(r.commits[0].sha, true);
       })
       .catch((err) => {
         if (!cancelled) setError(errText(err, "Failed to load history"));

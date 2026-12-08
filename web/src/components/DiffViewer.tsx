@@ -39,6 +39,11 @@ export interface Staging {
 const IMAGE = /\.(png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i;
 // Whole-file colouring fetches two versions per file; past this, hunks are coloured on their own.
 const MAX_COLOURED_FILES = 30;
+// Big diffs render in part, so a phone isn't handed hundreds of thousands of
+// elements: files open until this many lines are shown, the rest start folded.
+const OPEN_LINE_BUDGET = 2500;
+// And one long file shows this many lines until asked for the rest.
+const FILE_LINE_CAP = 1000;
 
 type TextCache = Map<string, Promise<string | null>>;
 
@@ -78,6 +83,18 @@ export function DiffViewer({
     }
   };
 
+  // Files past the line budget start folded; a click opens any of them.
+  const autoFolded = useMemo(() => {
+    const folded = new Set<number>();
+    let shown = 0;
+    parsed.files.forEach((f, i) => {
+      const lines = f.hunks.reduce((n, h) => n + h.lines.length, 0);
+      if (shown >= OPEN_LINE_BUDGET) folded.add(i);
+      shown += Math.min(lines, FILE_LINE_CAP);
+    });
+    return folded;
+  }, [parsed]);
+
   const added = parsed.files.reduce((s, f) => s + f.added, 0);
   const removed = parsed.files.reduce((s, f) => s + f.removed, 0);
   const colourWhole = !!boxId && !!versions && parsed.files.length <= MAX_COLOURED_FILES;
@@ -85,12 +102,13 @@ export function DiffViewer({
   return (
     <div className="min-h-0 flex-1 overflow-auto font-mono text-[12px] leading-5">
       <div className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-line bg-surface px-3.5 py-1.5">
-        <span className="text-[11.5px] text-ink-3">
+        <span className="min-w-0 text-[11.5px] text-ink-3">
           {parsed.files.length} file{parsed.files.length === 1 ? "" : "s"} · <span className="text-[var(--add-text)]">+{added}</span>{" "}
           <span className="text-[var(--del-text)]">−{removed}</span>
-          {staging && <span className="ml-2 font-sans">· click changed lines to pick them, shift-click for a range</span>}
+          {truncated && <span className="ml-2 font-sans text-warn">· cut at 2 MB; open a file for its own diff</span>}
+          {staging && <span className="ml-2 hidden font-sans md:inline">· click changed lines to pick them, shift-click for a range</span>}
         </span>
-        <div role="radiogroup" aria-label="Diff layout" className="inline-flex overflow-hidden rounded-[2px] border border-line-2 font-sans">
+        <div role="radiogroup" aria-label="Diff layout" className="inline-flex shrink-0 overflow-hidden rounded-[2px] border border-line-2 font-sans">
           {(["unified", "split"] as const).map((l) => (
             <button
               key={l}
@@ -105,17 +123,22 @@ export function DiffViewer({
           ))}
         </div>
       </div>
+      {autoFolded.size > 0 && (
+        <div className="border-b border-line bg-surface-2 px-3.5 py-1.5 font-sans text-[12px] text-ink-2">
+          A big diff: the first files are open, the other {autoFolded.size} are folded. Click a file to open it.
+        </div>
+      )}
       {parsed.preamble.trim() && (
         <pre className="border-b border-line px-4 py-2 whitespace-pre text-ink-2">{parsed.preamble}</pre>
       )}
       {parsed.files.map((f, idx) => {
         const key = `${idx}:${f.newPath || f.oldPath}`;
-        const isCollapsed = collapsed[key];
+        const isCollapsed = collapsed[key] ?? autoFolded.has(idx);
         return (
           <section key={key} className="border-b border-line last:border-b-0">
             <button
               type="button"
-              onClick={() => setCollapsed((c) => ({ ...c, [key]: !c[key] }))}
+              onClick={() => setCollapsed((c) => ({ ...c, [key]: !(c[key] ?? autoFolded.has(idx)) }))}
               className="sticky top-[41px] z-10 flex w-full items-center gap-2 border-b border-line bg-surface-2 px-3 py-1.5 text-left font-sans"
             >
               <ChevronRight className={`h-4 w-4 shrink-0 text-ink-3 transition-transform ${isCollapsed ? "" : "rotate-90"}`} />
@@ -261,10 +284,15 @@ function FileBody({
   const [picked, setPicked] = useState<Record<number, Set<number>>>({});
   const [anchor, setAnchor] = useState<{ hunk: number; line: number } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [showAll, setShowAll] = useState(false);
   useEffect(() => {
     setPicked({});
     setAnchor(null);
+    setShowAll(false);
   }, [file]);
+  const totalLines = file.hunks.reduce((n, h) => n + h.lines.length, 0);
+  // Lines still allowed before the cap, counted down as hunks render.
+  let budget = showAll ? Infinity : FILE_LINE_CAP;
 
   const path = file.newPath || file.oldPath;
   if (file.binary || (file.hunks.length === 0 && IMAGE.test(path))) {
@@ -317,6 +345,10 @@ function FileBody({
   return (
     <div className={layout === "unified" ? "w-max min-w-full" : "w-full"}>
       {file.hunks.map((h, hi) => {
+        if (budget <= 0) return null;
+        const visible = Math.min(h.lines.length, budget);
+        budget -= h.lines.length;
+        const lines = visible < h.lines.length ? h.lines.slice(0, visible) : h.lines;
         const n = picked[hi]?.size ?? 0;
         const label = n ? `${n} line${n === 1 ? "" : "s"}` : "hunk";
         return (
@@ -352,7 +384,7 @@ function FileBody({
               )}
             </div>
             {layout === "unified"
-              ? h.lines.map((l, li) => (
+              ? lines.map((l, li) => (
                   <UnifiedRow
                     key={li}
                     line={l}
@@ -361,7 +393,7 @@ function FileBody({
                     onPick={canPick && (l.kind === "add" || l.kind === "del") ? (range) => toggle(hi, li, range) : undefined}
                   />
                 ))
-              : splitRows(h.lines).map((r, ri) => {
+              : splitRows(lines).map((r, ri) => {
                   const pick = (idx?: number, l?: DiffLine) =>
                     canPick && idx !== undefined && l && (l.kind === "add" || l.kind === "del")
                       ? (range: boolean) => toggle(hi, idx, range)
@@ -383,6 +415,15 @@ function FileBody({
           </div>
         );
       })}
+      {!showAll && totalLines > FILE_LINE_CAP && (
+        <button
+          type="button"
+          onClick={() => setShowAll(true)}
+          className="sticky left-0 block w-full max-w-full border-t border-line bg-surface-2 px-4 py-2 text-left font-sans text-[12.5px] text-ink-2 hover:text-ink"
+        >
+          Showing {FILE_LINE_CAP.toLocaleString()} of {totalLines.toLocaleString()} lines. Show all
+        </button>
+      )}
     </div>
   );
 }
