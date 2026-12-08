@@ -13,6 +13,8 @@ import {
   PixelTrash as Trash,
 } from "./PixelIcons";
 import { OpenPRModal } from "./BoxOps";
+import { DiffViewer, type ImagePair } from "./DiffViewer";
+import type { DiffFile } from "../lib/diff";
 import { copyText } from "../lib/clipboard";
 import {
   api,
@@ -762,7 +764,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
             {diffLoading && !diff ? (
               <div className="p-6 text-[13px] text-ink-3">Loading diff...</div>
             ) : diff?.text.trim() ? (
-              <DiffLines text={diff.text} truncated={diff.truncated} />
+              <DiffViewer text={diff.text} truncated={diff.truncated} imagesFor={(f) => imagesForSelection(box.id, selection, f)} />
             ) : (
               <div className="p-6 text-[13px] text-ink-3">No differences.</div>
             )}
@@ -1118,32 +1120,6 @@ function BranchPicker({
   );
 }
 
-function DiffLines({ text, truncated }: { text: string; truncated?: boolean }) {
-  return (
-    <div className="min-h-0 flex-1 overflow-auto py-2 font-mono text-[12px] leading-5">
-      <div className="w-max min-w-full">
-      {text.split("\n").map((line, idx) => {
-        let cls = "text-ink-2";
-        if (line.startsWith("+") && !line.startsWith("+++")) {
-          cls = "bg-[var(--add-bg)] text-[var(--add-text)]";
-        } else if (line.startsWith("-") && !line.startsWith("---")) {
-          cls = "bg-[var(--del-bg)] text-[var(--del-text)]";
-        } else if (line.startsWith("@@")) {
-          cls = "bg-[var(--hunk-bg)] text-[var(--hunk-text)]";
-        } else if (line.startsWith("diff --git") || line.startsWith("+++") || line.startsWith("---")) {
-          cls = "font-medium text-ink";
-        }
-        return (
-          <div key={idx} className={`whitespace-pre px-4 ${cls}`}>
-            {line || " "}
-          </div>
-        );
-      })}
-      </div>
-      {truncated && <div className="px-4 py-2 text-warn">Diff cut at 2 MB.</div>}
-    </div>
-  );
-}
 
 function ago(unix: number): string {
   const s = Math.max(0, Date.now() / 1000 - unix);
@@ -1318,7 +1294,18 @@ function CommitPane({ boxId, sha, onNotify }: { boxId: string; sha: string | nul
           {detail.parents.length === 0 && <span>first commit</span>}
         </div>
       </div>
-      {detail.diff.trim() ? <DiffLines text={detail.diff} truncated={detail.truncated} /> : <div className="p-6 text-[13px] text-ink-3">No file changes.</div>}
+      {detail.diff.trim() ? (
+        <DiffViewer
+          text={detail.diff}
+          truncated={detail.truncated}
+          imagesFor={(f) => ({
+            before: detail.parents[0] ? api.gitBlobURL(boxId, `${detail.sha}^`, f.oldPath) : undefined,
+            after: api.gitBlobURL(boxId, detail.sha, f.newPath),
+          })}
+        />
+      ) : (
+        <div className="p-6 text-[13px] text-ink-3">No file changes.</div>
+      )}
     </div>
   );
 }
@@ -1350,4 +1337,21 @@ function PRChip({ pr }: { pr: PullRequestStatus }) {
       {pr.review === "CHANGES_REQUESTED" && <span className="text-err">changes requested</span>}
     </a>
   );
+}
+
+/** Which two versions an image in the working-tree diff compares, by what's selected. */
+function imagesForSelection(boxId: string, sel: Selection, f: DiffFile): ImagePair {
+  const url = (rev: string, p: string) => (p ? api.gitBlobURL(boxId, rev, p) : undefined);
+  switch (sel.mode) {
+    case "staged":
+      return { before: url("HEAD", f.oldPath), after: url("index", f.newPath) };
+    case "unstaged":
+      return { before: url("index", f.oldPath), after: url("worktree", f.newPath) };
+    case "untracked":
+      return { after: url("worktree", f.newPath) };
+    case "stash":
+      return { before: url(`stash@{${sel.index ?? 0}}^1`, f.oldPath), after: url(`stash@{${sel.index ?? 0}}`, f.newPath) };
+    default:
+      return { before: url("HEAD", f.oldPath), after: url("worktree", f.newPath) };
+  }
 }

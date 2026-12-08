@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -113,6 +114,7 @@ func (s *Server) registerGitRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/boxes/{id}/git/log", s.withBoxAuth("boxes:read", s.httpGitLog))
 	mux.HandleFunc("GET /v1/boxes/{id}/git/pr", s.withBoxAuth("boxes:read", s.httpGitPR))
 	mux.HandleFunc("GET /v1/boxes/{id}/git/stashes", s.withBoxAuth("boxes:read", s.httpGitStashes))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/blob", s.withBoxAuth("boxes:read", s.httpGitBlob))
 	mux.HandleFunc("GET /v1/boxes/{id}/git/stashes/{n}", s.withBoxAuth("boxes:read", s.httpGitStashShow))
 	mux.HandleFunc("GET /v1/boxes/{id}/git/commits/{sha}", s.withBoxAuth("boxes:read", s.httpGitShow))
 	mux.HandleFunc("POST /v1/boxes/{id}/git/{op}", s.withBoxAuth("exec", s.httpGitAction))
@@ -1032,4 +1034,93 @@ func (s *Server) httpGitStashShow(w http.ResponseWriter, r *http.Request, _ *api
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"diff": res.Stdout, "truncated": len(res.Stdout) >= maxGitDiffBytes})
+}
+
+// maxBlobBytes bounds an image shown in a diff.
+const maxBlobBytes = 10 << 20
+
+// gitBlobScript prints the blob $1 (rev:path) when it is no larger than $2.
+const gitBlobScript = gitPrefix + `size=$(git cat-file -s "$1" 2>/dev/null) || { echo "not in that version" >&2; exit 2; }
+[ "$size" -le "$2" ] || { echo "too large to preview" >&2; exit 2; }
+exec git cat-file blob "$1"`
+
+var imageTypes = map[string]string{
+	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+	".webp": "image/webp", ".avif": "image/avif", ".bmp": "image/bmp", ".ico": "image/x-icon",
+	".svg": "image/svg+xml",
+}
+
+// blobRev checks a version name from the browser: worktree, index, HEAD, a
+// commit (optionally ^ or ^N for a parent), or a stash (optionally ^N).
+func blobRev(rev string) bool {
+	switch rev {
+	case "worktree", "index", "HEAD":
+		return true
+	}
+	base, parent, _ := strings.Cut(rev, "^")
+	if parent != "" && strings.Trim(parent, "0123456789") != "" {
+		return false
+	}
+	if strings.HasPrefix(base, "stash@{") && strings.HasSuffix(base, "}") {
+		n := strings.TrimSuffix(strings.TrimPrefix(base, "stash@{"), "}")
+		return n != "" && strings.Trim(n, "0123456789") == ""
+	}
+	return len(base) >= 4 && len(base) <= 64 && strings.Trim(base, "0123456789abcdef") == ""
+}
+
+// httpGitBlob is an image file as one version of the repository has it, for
+// previews in diffs. Only image types; served so an SVG can't script the console.
+func (s *Server) httpGitBlob(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	if !s.checkNoWake(w, r, id) {
+		return
+	}
+	q := r.URL.Query()
+	rev := q.Get("rev")
+	p, err := gitPath(q.Get("path"))
+	if err != nil || !blobRev(rev) {
+		writeJSONError(w, http.StatusBadRequest, "invalid rev or path")
+		return
+	}
+	ctype, ok := imageTypes[strings.ToLower(path.Ext(p))]
+	if !ok {
+		writeJSONError(w, http.StatusBadRequest, "only images are previewed")
+		return
+	}
+	var data []byte
+	if rev == "worktree" {
+		abs, rel, perr := workspacePath(p)
+		if perr != nil {
+			writeJSONError(w, http.StatusBadRequest, perr.Error())
+			return
+		}
+		f, body, rerr := s.readWorkspaceFile(r.Context(), id, abs, rel, maxBlobBytes)
+		if rerr != nil {
+			writeWSError(w, rerr)
+			return
+		}
+		if f.TooLarge {
+			writeJSONError(w, http.StatusRequestEntityTooLarge, "too large to preview")
+			return
+		}
+		data = body
+	} else {
+		obj := rev + ":" + p
+		if rev == "index" {
+			obj = ":" + p
+		}
+		res, gerr := s.runGit(r.Context(), id, gitBlobScript, nil, obj, strconv.Itoa(maxBlobBytes))
+		if gerr != nil {
+			writeGitErr(w, gerr)
+			return
+		}
+		data = []byte(res.Stdout)
+	}
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+	w.Header().Set("Cache-Control", "private, no-cache")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
 }

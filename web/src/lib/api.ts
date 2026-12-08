@@ -672,6 +672,9 @@ export class HutchAPI {
   gitStashDiff(boxId: string, index: number) {
     return this.request<{ diff: string; truncated?: boolean }>(`/v1/boxes/${encodeURIComponent(boxId)}/git/stashes/${index}`);
   }
+  gitBlobURL(boxId: string, rev: string, path: string) {
+    return `/v1/boxes/${encodeURIComponent(boxId)}/git/blob?${new URLSearchParams({ rev, path }).toString()}`;
+  }
   gitBranches(boxId: string) {
     return this.request<GitBranch[]>(`/v1/boxes/${encodeURIComponent(boxId)}/git/branches`);
   }

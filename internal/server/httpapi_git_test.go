@@ -544,3 +544,50 @@ func TestParseBranches(t *testing.T) {
 		t.Fatalf("branches = %s", got)
 	}
 }
+
+func TestHTTPGitBlob(t *testing.T) {
+	g := newGitBox(t, "feature")
+	old := []byte("\x89PNG\r\n\x1a\nold")
+	g.commit(t, "img.png", string(old), "add image")
+	_ = os.WriteFile(filepath.Join(g.root, "img.png"), []byte("\x89PNG\r\n\x1a\nnew"), 0o644)
+	_ = os.WriteFile(filepath.Join(g.root, "x.svg"), []byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`), 0o644)
+	get := func(q string) *http.Response {
+		return doHTTPJSON(t, http.MethodGet, g.url+"/blob?"+q, g.token, nil)
+	}
+	sha := gitIn(t, g.root, "rev-parse", "HEAD")
+	for _, c := range []struct{ q, want string }{
+		{"rev=HEAD&path=img.png", string(old)},
+		{"rev=" + sha[:8] + "&path=img.png", string(old)},
+		{"rev=index&path=img.png", string(old)},
+		{"rev=worktree&path=img.png", "\x89PNG\r\n\x1a\nnew"},
+	} {
+		resp := get(c.q)
+		body := wantStatus(t, resp, http.StatusOK, c.q)
+		if string(body) != c.want || resp.Header.Get("Content-Type") != "image/png" {
+			t.Fatalf("%s = %q %s", c.q, body, resp.Header.Get("Content-Type"))
+		}
+	}
+	resp := get("rev=worktree&path=x.svg")
+	wantStatus(t, resp, http.StatusOK, "svg")
+	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "sandbox") || resp.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("svg headers = %v", resp.Header)
+	}
+	wantStatus(t, get("rev=HEAD&path=a.txt"), http.StatusBadRequest, "not an image")
+	wantStatus(t, get("rev=HEAD~1&path=img.png"), http.StatusBadRequest, "rev with ~")
+	wantStatus(t, get("rev=--output=x&path=img.png"), http.StatusBadRequest, "rev as an option")
+	wantStatus(t, get("rev=HEAD&path=../img.png"), http.StatusBadRequest, "path outside")
+	wantStatus(t, get("rev="+sha[:8]+"^&path=img.png"), http.StatusUnprocessableEntity, "not in the parent")
+}
+
+func TestBlobRev(t *testing.T) {
+	for _, ok := range []string{"worktree", "index", "HEAD", "abcd", "abcdef12^", "abcdef12^2", "stash@{0}", "stash@{3}^1", "stash@{3}^3"} {
+		if !blobRev(ok) {
+			t.Errorf("blobRev(%q) refused", ok)
+		}
+	}
+	for _, bad := range []string{"", "HEAD~1", "main", "-x", "stash@{x}", "abc", "abcd^x", "ABCD", "abcd:path"} {
+		if blobRev(bad) {
+			t.Errorf("blobRev(%q) accepted", bad)
+		}
+	}
+}

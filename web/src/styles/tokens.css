@@ -47,6 +47,13 @@
   --del-text: #a40e26;
   --hunk-bg: #eef4ff;
   --hunk-text: #3a558c;
+  --add-word: #b4ecc1;
+  --del-word: #ffc6c6;
+  --syn-kw: #8a3fbf;
+  --syn-str: #0b6b3a;
+  --syn-num: #a35200;
+  --syn-com: #868c96;
+  --syn-type: #1f5fbf;
 
   --scrim: rgba(0, 0, 0, 0.38);
   --term-bg: #000000;
@@ -97,6 +104,13 @@
   --del-text: #ff9aa2;
   --hunk-bg: #0b1224;
   --hunk-text: #8aa0cf;
+  --add-word: #1a5a2e;
+  --del-word: #6a1c25;
+  --syn-kw: #c792ea;
+  --syn-str: #a9dc9b;
+  --syn-num: #f4b67a;
+  --syn-com: #6b7280;
+  --syn-type: #82aaff;
 
   --scrim: rgba(0, 0, 0, 0.72);
   --term-bg: #000000;
