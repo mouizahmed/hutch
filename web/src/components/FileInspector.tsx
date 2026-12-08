@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { PixelClose as X } from "./PixelIcons";
 import { DiffViewer } from "./DiffViewer";
 import { api, type GitBlame, type GitCommit } from "../lib/api";
-import { highlight, langFor, TOKEN_CLASS } from "../lib/highlight";
+import { highlightLines, langFor, TOKEN_CLASS, type Token } from "../lib/highlight";
 
 export type InspectView = "blame" | "history";
 
@@ -76,6 +76,8 @@ function BlameView({ boxId, path, onOpenCommit }: { boxId: string; path: string;
   const [blame, setBlame] = useState<GitBlame | null>(null);
   const [error, setError] = useState<string | null>(null);
   const lang = useMemo(() => langFor(path), [path]);
+  // Blame has every line of the file, so it's coloured as one file.
+  const tokens = useMemo(() => (blame ? highlightLines(blame.lines.map((l) => l.text), lang) : []), [blame, lang]);
 
   useEffect(() => {
     let cancelled = false;
@@ -126,7 +128,7 @@ function BlameView({ boxId, path, onOpenCommit }: { boxId: string; path: string;
               </button>
               <span className="w-12 shrink-0 pr-2 text-right text-ink-3 select-none">{l.line}</span>
               <span className="pr-4 whitespace-pre">
-                <Highlighted text={l.text} lang={lang} />
+                <Highlighted text={l.text} tokens={tokens[i] ?? []} />
               </span>
             </div>
           );
@@ -136,8 +138,7 @@ function BlameView({ boxId, path, onOpenCommit }: { boxId: string; path: string;
   );
 }
 
-function Highlighted({ text, lang }: { text: string; lang: ReturnType<typeof langFor> }) {
-  const tokens = useMemo(() => highlight(text, lang), [text, lang]);
+function Highlighted({ text, tokens }: { text: string; tokens: Token[] }) {
   if (!text) return <>{" "}</>;
   const parts = [];
   let at = 0;
@@ -235,7 +236,14 @@ function FileHistory({ boxId, path, onOpenCommit }: { boxId: string; path: strin
             {isOpen && (
               <div className="flex max-h-[60vh] flex-col border-t border-line">
                 {diff?.sha === c.sha ? (
-                  <DiffViewer text={diff.text} />
+                  <DiffViewer
+                    text={diff.text}
+                    boxId={boxId}
+                    versions={(f) => ({
+                      before: f.oldPath ? { rev: `${c.sha}^`, path: f.oldPath } : undefined,
+                      after: f.newPath ? { rev: c.sha, path: f.newPath } : undefined,
+                    })}
+                  />
                 ) : (
                   <div className="p-4 text-[12.5px] text-ink-3">Loading the change...</div>
                 )}

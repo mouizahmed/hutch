@@ -16,6 +16,10 @@ interface Lang {
   line?: string[];
   block?: [string, string];
   strings: string[];
+  /** String openers that may run over several lines (and their closers). */
+  multi?: string[];
+  /** Strings whose backslashes are literal (Go's raw `...`). */
+  raw?: string[];
   types?: boolean;
 }
 
@@ -29,6 +33,8 @@ const LANGS: Record<string, Lang> = {
     line: ["//"],
     block: ["/*", "*/"],
     strings: ['"', "`", "'"],
+    multi: ["`"],
+    raw: ["`"],
     types: true,
   },
   js: {
@@ -36,12 +42,14 @@ const LANGS: Record<string, Lang> = {
     line: ["//"],
     block: ["/*", "*/"],
     strings: ['"', "'", "`"],
+    multi: ["`"],
     types: true,
   },
   py: {
     keywords: words("False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield self match case"),
     line: ["#"],
     strings: ['"', "'"],
+    multi: ['"""', "'''"],
     types: true,
   },
   rs: {
@@ -92,28 +100,91 @@ export function langFor(path: string): Lang | null {
 const IDENT = /[A-Za-z_$][\w$]*/y;
 const NUMBER = /(?:0[xX][\da-fA-F_]+|0[bB][01_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?)\b/y;
 
-export function highlight(text: string, lang: Lang | null): Token[] {
-  if (!lang || text.length > 2000) return [];
+export const TOKEN_CLASS: Record<TokenKind, string> = {
+  kw: "text-[var(--syn-kw)]",
+  str: "text-[var(--syn-str)]",
+  num: "text-[var(--syn-num)]",
+  com: "text-[var(--syn-com)] italic",
+  type: "text-[var(--syn-type)]",
+};
+
+/** Where a line starts: inside a block comment, inside a multi-line string, or neither. */
+export interface LineState {
+  comment?: boolean;
+  string?: string;
+}
+
+/**
+ * Colour consecutive lines of one file, carrying block comments and
+ * multi-line strings from line to line. start is the state before the first
+ * line, when the lines are a slice of a file.
+ */
+export function highlightLines(lines: string[], lang: Lang | null, start: LineState = {}): Token[][] {
+  if (!lang) return lines.map(() => []);
+  let state: LineState = { ...start };
+  return lines.map((text) => {
+    const [tokens, next] = scanLine(text, lang, state);
+    state = next;
+    return tokens;
+  });
+}
+
+/** Where a string opened by q (at i) ends, or -1 when it runs past the line. */
+function stringEnd(text: string, i: number, q: string, raw: boolean): number {
+  let j = i;
+  while (j < text.length) {
+    if (!raw && text[j] === "\\") {
+      j += 2;
+      continue;
+    }
+    if (text.startsWith(q, j)) return j + q.length;
+    j++;
+  }
+  return -1;
+}
+
+function scanLine(text: string, lang: Lang, state: LineState): [Token[], LineState] {
   const out: Token[] = [];
-  let i = 0;
   const n = text.length;
+  let i = 0;
+  if (n > 2000) return [[], state];
+  if (state.comment && lang.block) {
+    const close = text.indexOf(lang.block[1]);
+    if (close < 0) return [n ? [{ start: 0, end: n, kind: "com" }] : [], state];
+    out.push({ start: 0, end: close + lang.block[1].length, kind: "com" });
+    i = close + lang.block[1].length;
+  } else if (state.string) {
+    const end = stringEnd(text, 0, state.string, !!lang.raw?.includes(state.string));
+    if (end < 0) return [n ? [{ start: 0, end: n, kind: "str" }] : [], state];
+    out.push({ start: 0, end, kind: "str" });
+    i = end;
+  }
   while (i < n) {
     const c = text[i];
     if (lang.line?.some((p) => text.startsWith(p, i))) {
       out.push({ start: i, end: n, kind: "com" });
-      break;
+      return [out, {}];
     }
     if (lang.block && text.startsWith(lang.block[0], i)) {
       const close = text.indexOf(lang.block[1], i + lang.block[0].length);
-      const end = close < 0 ? n : close + lang.block[1].length;
-      out.push({ start: i, end, kind: "com" });
-      i = end;
+      if (close < 0) {
+        out.push({ start: i, end: n, kind: "com" });
+        return [out, { comment: true }];
+      }
+      out.push({ start: i, end: close + lang.block[1].length, kind: "com" });
+      i = close + lang.block[1].length;
       continue;
     }
-    // A line inside a block comment ("* foo" or ending "*/") reads as one.
-    if (lang.block && i === text.search(/\S/) && (text.startsWith("* ", i) || text.trimEnd().endsWith(lang.block[1]))) {
-      out.push({ start: i, end: n, kind: "com" });
-      break;
+    const multi = lang.multi?.find((q) => text.startsWith(q, i));
+    if (multi) {
+      const end = stringEnd(text, i + multi.length, multi, !!lang.raw?.includes(multi));
+      if (end < 0) {
+        out.push({ start: i, end: n, kind: "str" });
+        return [out, { string: multi }];
+      }
+      out.push({ start: i, end, kind: "str" });
+      i = end;
+      continue;
     }
     if (lang.strings.includes(c)) {
       let j = i + 1;
@@ -145,13 +216,14 @@ export function highlight(text: string, lang: Lang | null): Token[] {
     }
     i++;
   }
-  return out;
+  return [out, {}];
 }
 
-export const TOKEN_CLASS: Record<TokenKind, string> = {
-  kw: "text-[var(--syn-kw)]",
-  str: "text-[var(--syn-str)]",
-  num: "text-[var(--syn-num)]",
-  com: "text-[var(--syn-com)] italic",
-  type: "text-[var(--syn-type)]",
-};
+/** A guess at the state before a slice of a file starts, from its first line. */
+export function guessState(first: string, lang: Lang | null): LineState {
+  if (!lang?.block) return {};
+  const t = first.trimStart();
+  // " * text" or a line that closes a comment it didn't open.
+  if (t.startsWith("* ") || t === "*" || (t.includes(lang.block[1]) && !t.includes(lang.block[0]))) return { comment: true };
+  return {};
+}

@@ -653,3 +653,63 @@ func TestParseBlame(t *testing.T) {
 		t.Fatalf("blame = %+v %+v", lines, commits)
 	}
 }
+
+func TestHTTPGitApplyPartial(t *testing.T) {
+	g := newGitBox(t, "feature")
+	var orig []string
+	for i := 1; i <= 30; i++ {
+		orig = append(orig, fmt.Sprintf("line %d", i))
+	}
+	g.commit(t, "f.txt", strings.Join(orig, "\n")+"\n", "thirty lines")
+	edited := append([]string(nil), orig...)
+	edited[1] = "line 2 changed"   // hunk 1
+	edited[14] = "line 15 changed" // hunk 2
+	edited[27] = "line 28 changed" // hunk 3
+	_ = os.WriteFile(filepath.Join(g.root, "f.txt"), []byte(strings.Join(edited, "\n")+"\n"), 0o644)
+
+	diff := decodeBody[map[string]any](t, doHTTPJSON(t, http.MethodGet, g.url+"/diff?path=f.txt", g.token, nil))["diff"].(string)
+	// The patch for hunk 2 only: the file header and that hunk.
+	header, rest, _ := strings.Cut(diff, "@@")
+	hunks := strings.Split("@@"+rest, "\n@@")
+	if len(hunks) != 3 {
+		t.Fatalf("hunks = %d in %q", len(hunks), diff)
+	}
+	hunk2 := header + "@@" + strings.TrimPrefix(hunks[1], "@@")
+	if !strings.HasSuffix(hunk2, "\n") {
+		hunk2 += "\n"
+	}
+	apply := func(patch, target string, reverse bool, want int) {
+		t.Helper()
+		resp := doHTTPJSON(t, http.MethodPost, g.url+"/apply", g.token, map[string]any{"patch": patch, "target": target, "reverse": reverse})
+		wantStatus(t, resp, want, "apply "+target)
+	}
+	apply(hunk2, "index", false, http.StatusOK)
+	if cached := gitIn(t, g.root, "diff", "--cached"); !strings.Contains(cached, "+line 15 changed") || strings.Contains(cached, "line 2 changed") || strings.Contains(cached, "line 28") {
+		t.Fatalf("index after staging hunk 2 = %q", cached)
+	}
+	apply(hunk2, "index", false, http.StatusConflict) // already staged: stale
+	apply(hunk2, "index", true, http.StatusOK)        // unstage it again
+	if cached := gitIn(t, g.root, "diff", "--cached"); cached != "" {
+		t.Fatalf("index after unstaging = %q", cached)
+	}
+	apply(hunk2, "worktree", true, http.StatusOK) // discard hunk 2 in the file
+	b, _ := os.ReadFile(filepath.Join(g.root, "f.txt"))
+	if strings.Contains(string(b), "line 15 changed") || !strings.Contains(string(b), "line 2 changed") || !strings.Contains(string(b), "line 28 changed") {
+		t.Fatalf("file after discarding hunk 2 = %q", b)
+	}
+	apply(hunk2, "worktree", false, http.StatusBadRequest)
+	apply(hunk2, "elsewhere", false, http.StatusBadRequest)
+	apply("not a patch", "index", false, http.StatusBadRequest)
+	apply("diff --git a/n.txt b/n.txt\nnew file mode 100644\n--- /dev/null\n+++ b/n.txt\n@@ -0,0 +1 @@\n+x\n", "index", false, http.StatusBadRequest)
+
+	// Whole file versions for colouring.
+	txt := decodeBody[map[string]any](t, doHTTPJSON(t, http.MethodGet, g.url+"/text?rev=HEAD&path=f.txt", g.token, nil))
+	if c, _ := txt["content"].(string); !strings.HasPrefix(c, "line 1\nline 2\n") {
+		t.Fatalf("text at HEAD = %v", txt)
+	}
+	txt = decodeBody[map[string]any](t, doHTTPJSON(t, http.MethodGet, g.url+"/text?rev=worktree&path=f.txt", g.token, nil))
+	if c, _ := txt["content"].(string); !strings.Contains(c, "line 2 changed") {
+		t.Fatalf("text in worktree = %v", txt)
+	}
+	wantStatus(t, doHTTPJSON(t, http.MethodGet, g.url+"/text?rev=main..HEAD&path=f.txt", g.token, nil), http.StatusBadRequest, "range rev")
+}

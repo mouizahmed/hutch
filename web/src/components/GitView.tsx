@@ -13,7 +13,7 @@ import {
   PixelTrash as Trash,
 } from "./PixelIcons";
 import { OpenPRModal } from "./BoxOps";
-import { DiffViewer, type ImagePair } from "./DiffViewer";
+import { DiffViewer, type FileVersions } from "./DiffViewer";
 import { FileInspector, type InspectView } from "./FileInspector";
 import type { DiffFile } from "../lib/diff";
 import { copyText } from "../lib/clipboard";
@@ -293,6 +293,20 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
       }
       if (!window.confirm(`${name} has commits that aren't merged anywhere else. Delete it anyway? Those commits would be lost.`)) return false;
       return run("delete-branch", { branch: name, force: true }, `Deleted ${name}`);
+    }
+  };
+
+  // Stage, unstage or discard part of a file: a patch built from the diff on screen.
+  const applyPatch = async (patch: string, target: "index" | "worktree", reverse: boolean, done: string) => {
+    setActionError(null);
+    try {
+      const res = await api.gitApply(box.id, { patch, target, reverse });
+      setStatus(res.status);
+      onNotify(done);
+      return true;
+    } catch (err) {
+      setActionError(errText(err, "Couldn't apply the change"));
+      return false;
     }
   };
 
@@ -788,7 +802,13 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
               <DiffViewer
                 text={diff.text}
                 truncated={diff.truncated}
-                imagesFor={(f) => imagesForSelection(box.id, selection, f)}
+                boxId={box.id}
+                versions={(f) => versionsForSelection(selection, f)}
+                staging={
+                  (selection.mode === "unstaged" || selection.mode === "staged") && !status?.operation
+                    ? { kind: selection.mode, apply: applyPatch }
+                    : undefined
+                }
                 onFileAction={inspectFile}
               />
             ) : (
@@ -1334,9 +1354,10 @@ function CommitPane({
         <DiffViewer
           text={detail.diff}
           truncated={detail.truncated}
-          imagesFor={(f) => ({
-            before: detail.parents[0] ? api.gitBlobURL(boxId, `${detail.sha}^`, f.oldPath) : undefined,
-            after: api.gitBlobURL(boxId, detail.sha, f.newPath),
+          boxId={boxId}
+          versions={(f) => ({
+            before: detail.parents[0] && f.oldPath ? { rev: `${detail.sha}^`, path: f.oldPath } : undefined,
+            after: f.newPath ? { rev: detail.sha, path: f.newPath } : undefined,
           })}
           onFileAction={onFileAction}
         />
@@ -1376,19 +1397,19 @@ function PRChip({ pr }: { pr: PullRequestStatus }) {
   );
 }
 
-/** Which two versions an image in the working-tree diff compares, by what's selected. */
-function imagesForSelection(boxId: string, sel: Selection, f: DiffFile): ImagePair {
-  const url = (rev: string, p: string) => (p ? api.gitBlobURL(boxId, rev, p) : undefined);
+/** Which two versions of a file the working-tree diff compares, by what's selected. */
+function versionsForSelection(sel: Selection, f: DiffFile): FileVersions {
+  const v = (rev: string, path: string) => (path ? { rev, path } : undefined);
   switch (sel.mode) {
     case "staged":
-      return { before: url("HEAD", f.oldPath), after: url("index", f.newPath) };
+      return { before: v("HEAD", f.oldPath), after: v("index", f.newPath) };
     case "unstaged":
-      return { before: url("index", f.oldPath), after: url("worktree", f.newPath) };
+      return { before: v("index", f.oldPath), after: v("worktree", f.newPath) };
     case "untracked":
-      return { after: url("worktree", f.newPath) };
+      return { after: v("worktree", f.newPath) };
     case "stash":
-      return { before: url(`stash@{${sel.index ?? 0}}^1`, f.oldPath), after: url(`stash@{${sel.index ?? 0}}`, f.newPath) };
+      return { before: v(`stash@{${sel.index ?? 0}}^1`, f.oldPath), after: v(`stash@{${sel.index ?? 0}}`, f.newPath) };
     default:
-      return { before: url("HEAD", f.oldPath), after: url("worktree", f.newPath) };
+      return { before: v("HEAD", f.oldPath), after: v("worktree", f.newPath) };
   }
 }

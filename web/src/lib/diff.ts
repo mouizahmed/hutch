@@ -221,3 +221,62 @@ export function splitRows(lines: DiffLine[]): Array<{ left?: DiffLine; right?: D
   }
   return rows;
 }
+
+/** A path as git writes it in a patch header, C-quoted when it needs to be. */
+export function quotePath(p: string): string {
+  if (!/["\\\x00-\x1f\x7f]/.test(p)) return p;
+  const esc = p.replace(/[\\"\x00-\x1f\x7f]/g, (c) => {
+    const named: Record<string, string> = { "\\": "\\\\", '"': '\\"', "\n": "\\n", "\t": "\\t", "\r": "\\r" };
+    return named[c] ?? `\\${c.charCodeAt(0).toString(8).padStart(3, "0")}`;
+  });
+  return `"${esc}"`;
+}
+
+/**
+ * A patch for part of a hunk, to stage (forward) or to unstage or discard
+ * (reverse, applied with git apply -R). selected holds indexes into the hunk's
+ * lines; null takes the whole hunk.
+ *
+ * Forward, an unpicked removal stays as context and an unpicked addition is
+ * left out. Reversed it's the other way round: the target already has the
+ * unpicked additions (context) and lacks the unpicked removals (left out).
+ * Returns null when nothing would change.
+ */
+export function buildPatch(file: DiffFile, hunk: DiffHunk, selected: Set<number> | null, reverse: boolean): string | null {
+  const out: string[] = [];
+  let changes = 0;
+  let oldCount = 0;
+  let newCount = 0;
+  let lastKept = false;
+  hunk.lines.forEach((l, i) => {
+    const picked = selected === null || selected.has(i);
+    let emit: string | null = null;
+    if (l.kind === "ctx") emit = " ";
+    else if (l.kind === "add") emit = picked ? "+" : reverse ? " " : null;
+    else if (l.kind === "del") emit = picked ? "-" : reverse ? null : " ";
+    else if (l.kind === "note") {
+      if (lastKept) out.push(`\\ ${l.text}`);
+      return;
+    }
+    lastKept = emit !== null;
+    if (emit === null) return;
+    if (emit !== " ") changes++;
+    if (emit !== "+") oldCount++;
+    if (emit !== "-") newCount++;
+    out.push(emit + l.text);
+  });
+  if (changes === 0) return null;
+  const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/.exec(hunk.header);
+  const oldStart = m ? Number(m[1]) : 1;
+  const newStart = m ? Number(m[2]) : 1;
+  const a = quotePath(`a/${file.oldPath}`);
+  const b = quotePath(`b/${file.newPath}`);
+  return [
+    `diff --git ${a} ${b}`,
+    `--- ${a}`,
+    `+++ ${b}`,
+    `@@ -${oldStart},${oldCount} +${newStart},${newCount} @@${m?.[3] ?? ""}`,
+    ...out,
+    "",
+  ].join("\n");
+}

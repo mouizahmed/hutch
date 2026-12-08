@@ -685,6 +685,17 @@ export class HutchAPI {
   gitStashDiff(boxId: string, index: number) {
     return this.request<{ diff: string; truncated?: boolean }>(`/v1/boxes/${encodeURIComponent(boxId)}/git/stashes/${index}`);
   }
+  gitText(boxId: string, rev: string, path: string) {
+    return this.request<{ content?: string; binary?: boolean; too_large?: boolean }>(
+      `/v1/boxes/${encodeURIComponent(boxId)}/git/text?${new URLSearchParams({ rev, path }).toString()}`,
+    );
+  }
+  gitApply(boxId: string, body: { patch: string; target: "index" | "worktree"; reverse: boolean }) {
+    return this.request<{ status: GitStatus }>(`/v1/boxes/${encodeURIComponent(boxId)}/git/apply`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
   gitBlobURL(boxId: string, rev: string, path: string) {
     return `/v1/boxes/${encodeURIComponent(boxId)}/git/blob?${new URLSearchParams({ rev, path }).toString()}`;
   }

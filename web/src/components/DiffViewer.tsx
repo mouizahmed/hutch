@@ -1,7 +1,8 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { PixelChevronRight as ChevronRight } from "./PixelIcons";
-import { parseDiff, splitRows, type DiffFile, type DiffLine } from "../lib/diff";
-import { highlight, langFor, TOKEN_CLASS, type Token } from "../lib/highlight";
+import { api } from "../lib/api";
+import { buildPatch, parseDiff, splitRows, type DiffFile, type DiffHunk, type DiffLine } from "../lib/diff";
+import { guessState, highlightLines, langFor, TOKEN_CLASS, type Token } from "../lib/highlight";
 
 export type DiffLayout = "unified" | "split";
 
@@ -15,31 +16,57 @@ function storedLayout(): DiffLayout {
   }
 }
 
-export interface ImagePair {
-  before?: string;
-  after?: string;
+/** One version of a file: a rev the git endpoints take (HEAD, index, worktree, a commit...) and its path there. */
+export interface VersionRef {
+  rev: string;
+  path: string;
+}
+
+export interface FileVersions {
+  before?: VersionRef;
+  after?: VersionRef;
+}
+
+/**
+ * Partial staging: which diff this is, and how to apply a patch built from it.
+ * "unstaged" offers Stage and Discard; "staged" offers Unstage.
+ */
+export interface Staging {
+  kind: "unstaged" | "staged";
+  apply: (patch: string, target: "index" | "worktree", reverse: boolean, done: string) => Promise<boolean>;
 }
 
 const IMAGE = /\.(png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i;
+// Whole-file colouring fetches two versions per file; past this, hunks are coloured on their own.
+const MAX_COLOURED_FILES = 30;
+
+type TextCache = Map<string, Promise<string | null>>;
 
 /**
  * A unified diff as files and hunks: unified or side-by-side, word-level
- * marks inside changed lines, syntax colours, and before/after previews for
- * images when imagesFor can name the two versions.
+ * marks inside changed lines, syntax colours from whole files, before/after
+ * previews for images, and (with staging) hunk and line staging.
  */
 export function DiffViewer({
   text,
   truncated,
-  imagesFor,
+  boxId,
+  versions,
+  staging,
   onFileAction,
 }: {
   text: string;
   truncated?: boolean;
-  imagesFor?: (file: DiffFile) => ImagePair | null;
+  /** With versions: where to read whole files and images from. */
+  boxId?: string;
+  versions?: (file: DiffFile) => FileVersions | null;
+  staging?: Staging;
   /** Open a file's blame or history (offered on each file's header when set). */
   onFileAction?: (path: string, view: "blame" | "history") => void;
 }) {
   const parsed = useMemo(() => parseDiff(text), [text]);
+  // Fetched file versions belong to this diff; a new diff reads them again.
+  const cache = useMemo<TextCache>(() => new Map(), [text]);
   const [layout, setLayoutState] = useState<DiffLayout>(storedLayout);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const setLayout = (l: DiffLayout) => {
@@ -53,6 +80,7 @@ export function DiffViewer({
 
   const added = parsed.files.reduce((s, f) => s + f.added, 0);
   const removed = parsed.files.reduce((s, f) => s + f.removed, 0);
+  const colourWhole = !!boxId && !!versions && parsed.files.length <= MAX_COLOURED_FILES;
 
   return (
     <div className="min-h-0 flex-1 overflow-auto font-mono text-[12px] leading-5">
@@ -60,6 +88,7 @@ export function DiffViewer({
         <span className="text-[11.5px] text-ink-3">
           {parsed.files.length} file{parsed.files.length === 1 ? "" : "s"} · <span className="text-[var(--add-text)]">+{added}</span>{" "}
           <span className="text-[var(--del-text)]">−{removed}</span>
+          {staging && layout === "unified" && <span className="ml-2 font-sans">· click lines to pick them, shift-click for a range</span>}
         </span>
         <div role="radiogroup" aria-label="Diff layout" className="inline-flex overflow-hidden rounded-[2px] border border-line-2 font-sans">
           {(["unified", "split"] as const).map((l) => (
@@ -121,7 +150,17 @@ export function DiffViewer({
                 <span className="text-[var(--add-text)]">+{f.added}</span> <span className="text-[var(--del-text)]">−{f.removed}</span>
               </span>
             </button>
-            {!isCollapsed && <FileBody file={f} layout={layout} images={imagesFor?.(f) ?? null} />}
+            {!isCollapsed && (
+              <FileBody
+                file={f}
+                layout={layout}
+                boxId={boxId}
+                versions={versions?.(f) ?? null}
+                colourWhole={colourWhole}
+                cache={cache}
+                staging={staging}
+              />
+            )}
           </section>
         );
       })}
@@ -130,28 +169,226 @@ export function DiffViewer({
   );
 }
 
-function FileBody({ file, layout, images }: { file: DiffFile; layout: DiffLayout; images: ImagePair | null }) {
+function readVersion(cache: TextCache, boxId: string, v: VersionRef): Promise<string | null> {
+  const key = `${v.rev}\x00${v.path}`;
+  let p = cache.get(key);
+  if (!p) {
+    p = api
+      .gitText(boxId, v.rev, v.path)
+      .then((r) => (typeof r.content === "string" ? r.content : null))
+      .catch(() => null);
+    cache.set(key, p);
+  }
+  return p;
+}
+
+/** Lines of a file version, without the carriage returns a CRLF file carries. */
+const splitLines = (content: string) => content.replace(/\n$/, "").split("\n").map((l) => l.replace(/\r$/, ""));
+
+/**
+ * Colours for every line of a file's diff: from the whole old and new files
+ * when they load (so comments and strings that span lines are right), and
+ * meanwhile from each hunk's lines read in order on each side.
+ */
+function useLineTokens(file: DiffFile, boxId: string | undefined, versions: FileVersions | null, colourWhole: boolean, cache: TextCache) {
   const lang = useMemo(() => langFor(file.newPath || file.oldPath), [file.newPath, file.oldPath]);
+  const [whole, setWhole] = useState<{ old?: { lines: string[]; tokens: Token[][] }; new?: { lines: string[]; tokens: Token[][] } } | null>(null);
+
+  useEffect(() => {
+    setWhole(null);
+    if (!lang || !colourWhole || !boxId || !versions || file.binary) return;
+    let cancelled = false;
+    const side = async (v?: VersionRef) => {
+      if (!v) return undefined;
+      const content = await readVersion(cache, boxId, v);
+      if (content === null) return undefined;
+      const lines = splitLines(content);
+      return { lines, tokens: highlightLines(lines, lang) };
+    };
+    void Promise.all([side(file.status === "added" ? undefined : versions.before), side(file.status === "deleted" ? undefined : versions.after)]).then(
+      ([o, n]) => {
+        if (!cancelled) setWhole({ old: o, new: n });
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [file, lang, boxId, versions?.before?.rev, versions?.before?.path, versions?.after?.rev, versions?.after?.path, colourWhole, cache]);
+
+  // Per hunk, each side's lines in order: carries comments and strings that start inside the hunk.
+  const byHunk = useMemo(
+    () =>
+      file.hunks.map((h) => {
+        const oldLines = h.lines.filter((l) => l.kind === "ctx" || l.kind === "del");
+        const newLines = h.lines.filter((l) => l.kind === "ctx" || l.kind === "add");
+        const ot = highlightLines(oldLines.map((l) => l.text), lang, guessState(oldLines[0]?.text ?? "", lang));
+        const nt = highlightLines(newLines.map((l) => l.text), lang, guessState(newLines[0]?.text ?? "", lang));
+        const m = new Map<DiffLine, Token[]>();
+        oldLines.forEach((l, i) => m.set(l, ot[i]));
+        newLines.forEach((l, i) => m.set(l, nt[i]));
+        return m;
+      }),
+    [file, lang],
+  );
+
+  return (hunk: number, line: DiffLine): Token[] => {
+    const fromWhole = (side?: { lines: string[]; tokens: Token[][] }, no?: number) =>
+      side && no && side.lines[no - 1] === line.text ? side.tokens[no - 1] : undefined;
+    const t = line.kind === "del" ? fromWhole(whole?.old, line.oldNo) : fromWhole(whole?.new, line.newNo) ?? fromWhole(whole?.old, line.oldNo);
+    return t ?? byHunk[hunk]?.get(line) ?? [];
+  };
+}
+
+function FileBody({
+  file,
+  layout,
+  boxId,
+  versions,
+  colourWhole,
+  cache,
+  staging,
+}: {
+  file: DiffFile;
+  layout: DiffLayout;
+  boxId?: string;
+  versions: FileVersions | null;
+  colourWhole: boolean;
+  cache: TextCache;
+  staging?: Staging;
+}) {
+  const tokensFor = useLineTokens(file, boxId, versions, colourWhole, cache);
+  // Picked lines per hunk, cleared whenever the diff changes.
+  const [picked, setPicked] = useState<Record<number, Set<number>>>({});
+  const [anchor, setAnchor] = useState<{ hunk: number; line: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    setPicked({});
+    setAnchor(null);
+  }, [file]);
+
   const path = file.newPath || file.oldPath;
   if (file.binary || (file.hunks.length === 0 && IMAGE.test(path))) {
-    if (images && IMAGE.test(path)) return <ImageCompare file={file} images={images} />;
+    if (boxId && versions && IMAGE.test(path)) return <ImageCompare file={file} boxId={boxId} versions={versions} />;
     return <div className="px-4 py-3 font-sans text-[12.5px] text-ink-3">Binary file; not shown.</div>;
   }
   if (file.hunks.length === 0) {
     return <div className="px-4 py-3 font-sans text-[12.5px] text-ink-3">No content changes (a rename or mode change).</div>;
   }
+  // Partial staging works on changed lines of a file that exists on both sides.
+  const canStage = !!staging && file.status === "modified";
+  const canPick = canStage && layout === "unified";
+
+  const toggle = (hunk: number, line: number, range: boolean) => {
+    setPicked((prev) => {
+      const cur = new Set(prev[hunk] ?? []);
+      const lines = file.hunks[hunk].lines;
+      const changed = (i: number) => lines[i].kind === "add" || lines[i].kind === "del";
+      if (range && anchor && anchor.hunk === hunk) {
+        const [a, b] = anchor.line < line ? [anchor.line, line] : [line, anchor.line];
+        for (let i = a; i <= b; i++) if (changed(i)) cur.add(i);
+      } else if (cur.has(line)) {
+        cur.delete(line);
+      } else {
+        cur.add(line);
+      }
+      return { ...prev, [hunk]: cur };
+    });
+    setAnchor({ hunk, line });
+  };
+
+  const act = async (hunk: DiffHunk, hi: number, op: "stage" | "unstage" | "discard") => {
+    if (!staging) return;
+    const sel = picked[hi]?.size ? picked[hi] : null;
+    const reverse = op !== "stage";
+    const patch = buildPatch(file, hunk, sel, reverse);
+    if (!patch) return;
+    const what = sel ? `${sel.size} line${sel.size === 1 ? "" : "s"}` : "this hunk";
+    if (op === "discard" && !window.confirm(`Discard ${what} in ${path}? The change is deleted from the file.`)) return;
+    setBusy(true);
+    try {
+      const done = { stage: "Staged", unstage: "Unstaged", discard: "Discarded" }[op];
+      await staging.apply(patch, op === "discard" ? "worktree" : "index", reverse, `${done} ${what}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   // Unified scrolls sideways at its longest line; split fits the pane and wraps.
   return (
     <div className={layout === "unified" ? "w-max min-w-full" : "w-full"}>
-      {file.hunks.map((h, hi) => (
-        <div key={hi}>
-          <div className="bg-[var(--hunk-bg)] px-4 text-[var(--hunk-text)]">{h.header}</div>
-          {layout === "unified"
-            ? h.lines.map((l, li) => <UnifiedRow key={li} line={l} lang={lang} />)
-            : splitRows(h.lines).map((r, ri) => <SplitRow key={ri} left={r.left} right={r.right} lang={lang} />)}
-        </div>
-      ))}
+      {file.hunks.map((h, hi) => {
+        const n = picked[hi]?.size ?? 0;
+        const label = n ? `${n} line${n === 1 ? "" : "s"}` : "hunk";
+        return (
+          <div key={hi}>
+            <div className="flex items-center gap-3 bg-[var(--hunk-bg)] pr-2 pl-4 text-[var(--hunk-text)]">
+              <span className="min-w-0 flex-1 truncate">{h.header}</span>
+              {canStage && (
+                <span className="sticky right-2 flex shrink-0 gap-1 py-0.5 font-sans">
+                  {n > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setPicked((p) => ({ ...p, [hi]: new Set() }))}
+                      className="h-6 rounded-[2px] px-1.5 text-[11.5px] text-ink-2 hover:text-ink"
+                    >
+                      Clear
+                    </button>
+                  )}
+                  {staging!.kind === "unstaged" ? (
+                    <>
+                      <HunkButton disabled={busy} danger onClick={() => void act(h, hi, "discard")}>
+                        Discard {label}
+                      </HunkButton>
+                      <HunkButton disabled={busy} onClick={() => void act(h, hi, "stage")}>
+                        Stage {label}
+                      </HunkButton>
+                    </>
+                  ) : (
+                    <HunkButton disabled={busy} onClick={() => void act(h, hi, "unstage")}>
+                      Unstage {label}
+                    </HunkButton>
+                  )}
+                </span>
+              )}
+            </div>
+            {layout === "unified"
+              ? h.lines.map((l, li) => (
+                  <UnifiedRow
+                    key={li}
+                    line={l}
+                    tokens={tokensFor(hi, l)}
+                    picked={!!picked[hi]?.has(li)}
+                    onPick={canPick && (l.kind === "add" || l.kind === "del") ? (range) => toggle(hi, li, range) : undefined}
+                  />
+                ))
+              : splitRows(h.lines).map((r, ri) => (
+                  <SplitRow
+                    key={ri}
+                    left={r.left}
+                    right={r.right}
+                    leftTokens={r.left ? tokensFor(hi, r.left) : []}
+                    rightTokens={r.right ? tokensFor(hi, r.right) : []}
+                  />
+                ))}
+          </div>
+        );
+      })}
     </div>
+  );
+}
+
+function HunkButton({ children, onClick, disabled, danger }: { children: React.ReactNode; onClick: () => void; disabled?: boolean; danger?: boolean }) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className={`h-6 rounded-[2px] border bg-bg px-2 text-[11.5px] disabled:opacity-45 ${
+        danger ? "border-line-2 text-ink-2 hover:border-err-line hover:text-err" : "border-line-2 text-ink hover:border-line-strong"
+      }`}
+    >
+      {children}
+    </button>
   );
 }
 
@@ -162,13 +399,28 @@ const ROW_BG: Record<string, string> = {
   note: "",
 };
 
-function UnifiedRow({ line, lang }: { line: DiffLine; lang: ReturnType<typeof langFor> }) {
+function UnifiedRow({
+  line,
+  tokens,
+  picked,
+  onPick,
+}: {
+  line: DiffLine;
+  tokens: Token[];
+  picked: boolean;
+  onPick?: (range: boolean) => void;
+}) {
   if (line.kind === "note") {
     return <div className="pl-[104px] text-ink-3 italic">{line.text}</div>;
   }
   const mark = line.kind === "add" ? "+" : line.kind === "del" ? "−" : " ";
   return (
-    <div className={`flex ${ROW_BG[line.kind]}`}>
+    <div
+      onClick={onPick ? (e) => onPick(e.shiftKey) : undefined}
+      role={onPick ? "checkbox" : undefined}
+      aria-checked={onPick ? picked : undefined}
+      className={`flex ${ROW_BG[line.kind]} ${onPick ? "cursor-pointer" : ""} ${picked ? "shadow-[inset_3px_0_0_var(--color-accent)] brightness-125" : ""}`}
+    >
       <span className="w-12 shrink-0 pr-2 text-right text-ink-3 select-none">{line.oldNo ?? ""}</span>
       <span className="w-12 shrink-0 pr-2 text-right text-ink-3 select-none">{line.newNo ?? ""}</span>
       <span
@@ -177,44 +429,42 @@ function UnifiedRow({ line, lang }: { line: DiffLine; lang: ReturnType<typeof la
         {mark}
       </span>
       <span className="pr-4 whitespace-pre">
-        <Code line={line} lang={lang} />
+        <Code line={line} tokens={tokens} />
       </span>
     </div>
   );
 }
 
-function SplitRow({ left, right, lang }: { left?: DiffLine; right?: DiffLine; lang: ReturnType<typeof langFor> }) {
-  const side = (l: DiffLine | undefined, which: "old" | "new") => {
+function SplitRow({ left, right, leftTokens, rightTokens }: { left?: DiffLine; right?: DiffLine; leftTokens: Token[]; rightTokens: Token[] }) {
+  const side = (l: DiffLine | undefined, which: "old" | "new", tokens: Token[]) => {
     if (!l) return <div className="flex min-w-0 bg-surface-2/40" />;
     if (l.kind === "note") return <div className="flex min-w-0 pl-12 text-ink-3 italic">{l.text}</div>;
-    const kind = l.kind === "ctx" ? "ctx" : l.kind;
     return (
-      <div className={`flex min-w-0 ${ROW_BG[kind]}`}>
+      <div className={`flex min-w-0 ${ROW_BG[l.kind]}`}>
         <span className="w-12 shrink-0 pr-2 text-right text-ink-3 select-none">{which === "old" ? l.oldNo : l.newNo}</span>
         <span className="min-w-0 flex-1 pr-3 whitespace-pre-wrap [overflow-wrap:anywhere]">
-          <Code line={l} lang={lang} />
+          <Code line={l} tokens={tokens} />
         </span>
       </div>
     );
   };
   return (
     <div className="grid w-full grid-cols-2 divide-x divide-line">
-      {side(left, "old")}
-      {side(right, "new")}
+      {side(left, "old", leftTokens)}
+      {side(right, "new", rightTokens)}
     </div>
   );
 }
 
 /** A line's text with syntax colours and, inside changed lines, the changed words marked. */
-function Code({ line, lang }: { line: DiffLine; lang: ReturnType<typeof langFor> }) {
+function Code({ line, tokens }: { line: DiffLine; tokens: Token[] }) {
   const text = line.text;
-  const tokens = useMemo(() => highlight(text, lang), [text, lang]);
   if (!text) return <>{" "}</>;
   const changed = line.changed ?? [];
   const cuts = new Set<number>([0, text.length]);
   for (const t of tokens) {
-    cuts.add(t.start);
-    cuts.add(t.end);
+    cuts.add(Math.min(t.start, text.length));
+    cuts.add(Math.min(t.end, text.length));
   }
   for (const [a, b] of changed) {
     cuts.add(a);
@@ -243,9 +493,10 @@ function Code({ line, lang }: { line: DiffLine; lang: ReturnType<typeof langFor>
   return <>{parts}</>;
 }
 
-function ImageCompare({ file, images }: { file: DiffFile; images: ImagePair }) {
-  const before = file.status === "added" ? undefined : images.before;
-  const after = file.status === "deleted" ? undefined : images.after;
+function ImageCompare({ file, boxId, versions }: { file: DiffFile; boxId: string; versions: FileVersions }) {
+  const url = (v?: VersionRef) => (v && v.path ? api.gitBlobURL(boxId, v.rev, v.path) : undefined);
+  const before = file.status === "added" ? undefined : url(versions.before);
+  const after = file.status === "deleted" ? undefined : url(versions.after);
   const pane = (label: string, src?: string) => (
     <figure className="min-w-0 flex-1">
       <figcaption className="mb-1.5 font-sans text-[11.5px] text-ink-3">{label}</figcaption>

@@ -123,6 +123,8 @@ func (s *Server) registerGitRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/boxes/{id}/git/stashes", s.withBoxAuth("boxes:read", s.httpGitStashes))
 	mux.HandleFunc("GET /v1/boxes/{id}/git/blob", s.withBoxAuth("boxes:read", s.httpGitBlob))
 	mux.HandleFunc("GET /v1/boxes/{id}/git/blame", s.withBoxAuth("boxes:read", s.httpGitBlame))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/text", s.withBoxAuth("boxes:read", s.httpGitText))
+	mux.HandleFunc("POST /v1/boxes/{id}/git/apply", s.withBoxAuth("exec", s.httpGitApply))
 	mux.HandleFunc("GET /v1/boxes/{id}/git/stashes/{n}", s.withBoxAuth("boxes:read", s.httpGitStashShow))
 	mux.HandleFunc("GET /v1/boxes/{id}/git/commits/{sha}", s.withBoxAuth("boxes:read", s.httpGitShow))
 	mux.HandleFunc("POST /v1/boxes/{id}/git/{op}", s.withBoxAuth("exec", s.httpGitAction))
@@ -1228,4 +1230,143 @@ func (s *Server) httpGitBlame(w http.ResponseWriter, r *http.Request, _ *api.API
 	}
 	lines, commits := parseBlame(res.Stdout)
 	writeJSON(w, http.StatusOK, map[string]any{"path": p, "rev": rev, "lines": lines, "commits": commits})
+}
+
+// maxTextVersion bounds a whole file fetched to colour a diff.
+const maxTextVersion = 1 << 20
+
+// httpGitText is a text file as one version of the repository has it, so the
+// diff viewer can colour whole files (comments and strings across lines).
+func (s *Server) httpGitText(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	if !s.checkNoWake(w, r, id) {
+		return
+	}
+	q := r.URL.Query()
+	rev := q.Get("rev")
+	p, err := gitPath(q.Get("path"))
+	if err != nil || !blobRev(rev) {
+		writeJSONError(w, http.StatusBadRequest, "invalid rev or path")
+		return
+	}
+	var data []byte
+	if rev == "worktree" {
+		abs, rel, perr := workspacePath(p)
+		if perr != nil {
+			writeJSONError(w, http.StatusBadRequest, perr.Error())
+			return
+		}
+		f, body, rerr := s.readWorkspaceFile(r.Context(), id, abs, rel, maxTextVersion)
+		if rerr != nil {
+			writeWSError(w, rerr)
+			return
+		}
+		if f.TooLarge {
+			writeJSON(w, http.StatusOK, map[string]any{"too_large": true})
+			return
+		}
+		data = body
+	} else {
+		obj := rev + ":" + p
+		if rev == "index" {
+			obj = ":" + p
+		}
+		res, gerr := s.runGit(r.Context(), id, gitBlobScript, nil, obj, strconv.Itoa(maxTextVersion))
+		if gerr != nil {
+			var ge *gitError
+			if errors.As(gerr, &ge) && strings.Contains(ge.msg, "too large") {
+				writeJSON(w, http.StatusOK, map[string]any{"too_large": true})
+				return
+			}
+			writeGitErr(w, gerr)
+			return
+		}
+		data = []byte(res.Stdout)
+	}
+	if looksBinary(data) {
+		writeJSON(w, http.StatusOK, map[string]any{"binary": true})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"content": string(data)})
+}
+
+const maxApplyPatch = 2 << 20
+
+type gitApplyRequest struct {
+	Patch string `json:"patch"`
+	// Target is "index" (stage or unstage) or "worktree" (discard).
+	Target  string `json:"target"`
+	Reverse bool   `json:"reverse"`
+}
+
+// gitApplyScript applies the patch on stdin to the index ($1 = "--cached") or
+// the working tree, reversed when $2 = "-R". git apply checks every context
+// line, so a patch made from a diff that's since gone stale is refused whole.
+const gitApplyScript = gitPrefix + `exec git apply $1 $2 --recount --whitespace=nowarn -`
+
+// httpGitApply stages, unstages or discards part of a file: the hunks or lines
+// the browser picked, as a patch built from the diff it showed.
+func (s *Server) httpGitApply(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	if !s.checkNoWake(w, r, id) {
+		return
+	}
+	var req gitApplyRequest
+	if err := decodeJSONBody(r, &req, false); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if len(req.Patch) > maxApplyPatch || !strings.HasPrefix(req.Patch, "diff --git ") {
+		writeJSONError(w, http.StatusBadRequest, "not a patch")
+		return
+	}
+	// Only content changes to existing files: no mode changes, renames, new or
+	// deleted files, or binary patches, which whole-file actions cover.
+	for _, l := range strings.Split(req.Patch, "\n") {
+		for _, bad := range []string{"new file mode", "deleted file mode", "old mode", "new mode", "rename from", "rename to", "copy from", "copy to", "GIT binary patch", "Binary files"} {
+			if strings.HasPrefix(l, bad) {
+				writeJSONError(w, http.StatusBadRequest, "partial staging is for changed lines in existing files")
+				return
+			}
+		}
+	}
+	cached := ""
+	switch req.Target {
+	case "index":
+		cached = "--cached"
+	case "worktree":
+		if !req.Reverse {
+			writeJSONError(w, http.StatusBadRequest, "the working tree only takes reversed patches (discard)")
+			return
+		}
+	default:
+		writeJSONError(w, http.StatusBadRequest, "target is index or worktree")
+		return
+	}
+	reverse := ""
+	if req.Reverse {
+		reverse = "-R"
+	}
+	if _, err := s.runGit(r.Context(), id, gitApplyScript, []byte(req.Patch), cached, reverse); err != nil {
+		var ge *gitError
+		if errors.As(err, &ge) {
+			writeJSONErrorCode(w, http.StatusConflict, "stale",
+				"the file changed since this diff was loaded; refresh and try again ("+firstLine(ge.msg)+")")
+			return
+		}
+		writeErr(w, err)
+		return
+	}
+	s.store.event(id, "git", "apply")
+	st, err := s.gitStatusOf(r.Context(), id)
+	if err != nil {
+		writeGitErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": st})
+}
+
+func firstLine(s string) string {
+	l, _, _ := strings.Cut(s, "\n")
+	return l
 }
