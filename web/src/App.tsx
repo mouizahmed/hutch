@@ -31,6 +31,8 @@ import {
 import { applyTheme, loadTheme, type Theme } from "./lib/theme";
 import { BoxDetailPage } from "./components/BoxDetailPage";
 import { ConsoleDrawer } from "./components/ConsoleDrawer";
+import { ExecDrawer, MoveModal, OpenPRModal, ResizeModal, SerialConsoleDrawer } from "./components/BoxOps";
+import { FileBrowser } from "./components/FileBrowser";
 import { DiffView } from "./components/DiffView";
 import {
   AddMachineModal,
@@ -63,6 +65,7 @@ type Route =
   | { page: "boxes" }
   | { page: "box"; id: string }
   | { page: "diff"; id: string }
+  | { page: "files"; id: string }
   | { page: "snapshots" }
   | { page: "machines" }
   | { page: "projects" }
@@ -84,6 +87,7 @@ function parseHashRoute(): { route: Route; loginCode?: string } {
   if (parts[0] === "boxes" && parts[1]) {
     const id = decodeURIComponent(parts[1]);
     if (parts[2] === "diff") return { route: { page: "diff", id } };
+    if (parts[2] === "files") return { route: { page: "files", id } };
     return { route: { page: "box", id } };
   }
   if (parts[0] === "projects" && parts[1]) {
@@ -117,6 +121,8 @@ function routeToHash(r: Route): string {
       return `#/boxes/${encodeURIComponent(r.id)}`;
     case "diff":
       return `#/boxes/${encodeURIComponent(r.id)}/diff`;
+    case "files":
+      return `#/boxes/${encodeURIComponent(r.id)}/files`;
     case "project":
       return `#/projects/${encodeURIComponent(r.id)}`;
     default:
@@ -180,6 +186,11 @@ export function App() {
   const [showAddMachine, setShowAddMachine] = useState(false);
   const [keyRefreshSeq, setKeyRefreshSeq] = useState(0);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [execBox, setExecBox] = useState<Box | null>(null);
+  const [serialBox, setSerialBox] = useState<Box | null>(null);
+  const [resizeBox, setResizeBox] = useState<Box | null>(null);
+  const [moveBox, setMoveBox] = useState<Box | null>(null);
+  const [prBox, setPrBox] = useState<Box | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const toastTimerRef = useRef<number | null>(null);
@@ -317,6 +328,8 @@ export function App() {
                 } else if (ev.checks) {
                   const fails = ev.checks.filter((c) => c.status === "fail").length;
                   doneMessage = fails > 0 ? `Doctor finished with ${fails} failure(s).` : "Template doctor checks passed.";
+                } else if (ev.result) {
+                  doneMessage = `Moved ${ev.result.kind} from ${ev.result.from} to ${ev.result.to}.`;
                 } else if (ev.box) {
                   doneMessage = `Ready: ${ev.box.id}`;
                 }
@@ -436,7 +449,7 @@ export function App() {
   }, [session?.authenticated]);
 
   const activeBox = useMemo(() => {
-    if (route.page === "box" || route.page === "diff") {
+    if (route.page === "box" || route.page === "diff" || route.page === "files") {
       return boxes.find((b) => b.id === route.id) ?? null;
     }
     return null;
@@ -995,6 +1008,12 @@ export function App() {
                   setCreateKeyBox(activeBox.id);
                   setShowCreateKey(true);
                 }}
+                onOpenFiles={() => navigate({ page: "files", id: activeBox.id })}
+                onOpenExec={() => setExecBox(activeBox)}
+                onOpenSerial={() => setSerialBox(activeBox)}
+                onOpenResize={() => setResizeBox(activeBox)}
+                onOpenMove={() => setMoveBox(activeBox)}
+                onOpenPR={() => setPrBox(activeBox)}
                 onWake={() => handleWake(activeBox)}
                 onSleep={() => handleSleep(activeBox)}
                 onSnapshot={() => handleSnapshot(activeBox)}
@@ -1024,6 +1043,16 @@ export function App() {
               box={activeBox}
               onBack={() => navigate({ page: "box", id: activeBox.id })}
               onWake={() => handleWake(activeBox)}
+            />
+          )}
+
+          {route.page === "files" && activeBox && (
+            <FileBrowser
+              key={activeBox.id}
+              box={activeBox}
+              onBack={() => navigate({ page: "box", id: activeBox.id })}
+              onWake={() => handleWake(activeBox)}
+              onNotify={notify}
             />
           )}
 
@@ -1205,12 +1234,21 @@ export function App() {
       {showCreateBox && (
         <CreateBoxModal
           projects={projects}
+          boxes={boxes}
+          agents={agents.filter((a) => a.authenticated).map((a) => a.name)}
           initialProject={createBoxProject ?? undefined}
           onClose={() => setShowCreateBox(false)}
           onCreated={(box) => {
             setBoxes((prev) => [box, ...prev.filter((b) => b.id !== box.id)]);
             navigate({ page: "box", id: box.id });
-            notify(`Created ${box.id}`);
+            if (box.thread_error) {
+              notify(`Created ${box.id}, but its terminal failed: ${box.thread_error}`);
+            } else if (box.thread) {
+              notify(`Created ${box.id} with ${box.thread.agent || "a command"} in #${box.thread.n}`);
+              setConsoleState({ open: true, box, thread: box.thread.n });
+            } else {
+              notify(`Created ${box.id}`);
+            }
           }}
         />
       )}
@@ -1264,6 +1302,35 @@ export function App() {
       {showAddMachine && (
         <AddMachineModal workers={workers} onClose={() => setShowAddMachine(false)} />
       )}
+
+      {execBox && <ExecDrawer box={boxes.find((b) => b.id === execBox.id) ?? execBox} onClose={() => setExecBox(null)} />}
+      {serialBox && (
+        <SerialConsoleDrawer
+          box={boxes.find((b) => b.id === serialBox.id) ?? serialBox}
+          theme={theme}
+          onClose={() => setSerialBox(null)}
+        />
+      )}
+      {resizeBox && (
+        <ResizeModal
+          box={resizeBox}
+          onClose={() => setResizeBox(null)}
+          onSubmit={(body) =>
+            runStreamingOp(`Resize ${resizeBox.id}`, `POST /v1/boxes/${resizeBox.id}/resize`, `/v1/boxes/${encodeURIComponent(resizeBox.id)}/resize`, body)
+          }
+        />
+      )}
+      {moveBox && (
+        <MoveModal
+          box={moveBox}
+          workers={workers}
+          onClose={() => setMoveBox(null)}
+          onSubmit={(body) =>
+            runStreamingOp(`Move ${moveBox.id}`, body.to ? `to ${body.to}` : "to any machine with room", `/v1/boxes/${encodeURIComponent(moveBox.id)}/move`, body)
+          }
+        />
+      )}
+      {prBox && <OpenPRModal box={prBox} onClose={() => setPrBox(null)} onNotify={notify} />}
 
       {showShortcuts && <ShortcutsModal onClose={() => setShowShortcuts(false)} />}
 

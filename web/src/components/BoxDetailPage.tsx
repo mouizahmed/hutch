@@ -7,19 +7,25 @@ import {
   PixelChevronRight as ChevronRight,
   PixelExternalLink as ExternalLink,
   PixelFileDiff as FileDiff,
+  PixelFolder as Folder,
   PixelGitFork as GitFork,
+  PixelGitHub as GitHub,
   PixelKey as KeyRound,
   PixelMoon as Moon,
   PixelPlay as Play,
   PixelPlug as Plug,
   PixelPlus as Plus,
   PixelSend as Send,
+  PixelServer as Server,
+  PixelSliders as Sliders,
   PixelTerminal as Terminal,
+  PixelWarning as Warning,
   PixelTrash as Trash2,
 } from "./PixelIcons";
 import { copyText } from "../lib/clipboard";
 import { api, type APIToken, type Box, type BoxPort, type Thread } from "../lib/api";
 import { NetworkCard } from "./NetworkCard";
+import { ThreadReply } from "./BoxOps";
 
 interface BoxDetailPageProps {
   box: Box;
@@ -32,6 +38,12 @@ interface BoxDetailPageProps {
   onOpenFork: () => void;
   onOpenDelete: () => void;
   onOpenCreateKey: () => void;
+  onOpenFiles: () => void;
+  onOpenExec: () => void;
+  onOpenSerial: () => void;
+  onOpenResize: () => void;
+  onOpenMove: () => void;
+  onOpenPR: () => void;
   onWake: () => Promise<void>;
   onSleep: () => Promise<void>;
   onSnapshot: () => Promise<void>;
@@ -68,6 +80,12 @@ export function BoxDetailPage({
   onOpenFork,
   onOpenDelete,
   onOpenCreateKey,
+  onOpenFiles,
+  onOpenExec,
+  onOpenSerial,
+  onOpenResize,
+  onOpenMove,
+  onOpenPR,
   onWake,
   onSleep,
   onSnapshot,
@@ -81,6 +99,7 @@ export function BoxDetailPage({
   const [cachedConsole, setCachedConsole] = useState("");
   const [copiedSsh, setCopiedSsh] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const [replyTo, setReplyTo] = useState<number | null>(null);
   const isRunning = box.state === "running";
 
   const loadMeta = useCallback(async () => {
@@ -224,7 +243,36 @@ export function BoxDetailPage({
             onClick={() => void runAction("wake", onWake)}
           />
         )}
+        <ActionButton
+          icon={<Folder className="h-5 w-5" />}
+          label="Files"
+          badge={!isRunning ? "asleep" : undefined}
+          onClick={onOpenFiles}
+        />
+        <ActionButton
+          icon={<Terminal className="h-5 w-5" />}
+          label="Run command"
+          badge={!isRunning ? "wakes" : undefined}
+          onClick={onOpenExec}
+        />
+        {box.base && (
+          <ActionButton
+            icon={<GitHub className="h-5 w-5" />}
+            label="Open PR"
+            badge={(box.unpushed ?? 0) > 0 ? `${box.unpushed} unpushed` : undefined}
+            onClick={onOpenPR}
+          />
+        )}
         <ActionButton icon={<GitFork className="h-5 w-5" />} label="Fork" onClick={onOpenFork} />
+        <ActionButton icon={<Sliders className="h-5 w-5" />} label="Resize" onClick={onOpenResize} />
+        <ActionButton icon={<Server className="h-5 w-5" />} label="Move" onClick={onOpenMove} />
+        <ActionButton
+          icon={<Warning className="h-5 w-5" />}
+          label="Serial console"
+          disabled={!isRunning}
+          title={isRunning ? "Root shell on the VM's serial console (admin)" : "Needs a running VM; never wakes the box"}
+          onClick={onOpenSerial}
+        />
         <ActionButton
           icon={<Camera className="h-5 w-5" />}
           label={busy === "snap" ? "Snapshotting..." : "Snapshot"}
@@ -368,11 +416,12 @@ export function BoxDetailPage({
             </div>
           ) : (
             threads.map((th) => (
+              <div key={th.n}>
+              <div className="flex w-full items-center hover:bg-surface-2">
               <button
-                key={th.n}
                 type="button"
                 onClick={() => onOpenConsole({ thread: th.n, shell: false })}
-                className="flex w-full items-center justify-between gap-3 px-5 py-3 text-left hover:bg-surface-2"
+                className="flex min-w-0 flex-1 items-center justify-between gap-3 py-3 pl-5 pr-3 text-left"
               >
                 <div className="flex min-w-0 items-center gap-3">
                   <span className="font-mono text-[12px] text-ink-3">#{th.n}</span>
@@ -412,6 +461,27 @@ export function BoxDetailPage({
                   </span>
                 </div>
               </button>
+              {th.agent && (
+                <button
+                  type="button"
+                  onClick={() => setReplyTo((cur) => (cur === th.n ? null : th.n))}
+                  aria-expanded={replyTo === th.n}
+                  title={`Type a message into #${th.n} without attaching`}
+                  className={`mr-3 inline-flex h-7.5 shrink-0 items-center gap-1.5 rounded-[2px] border px-2.5 text-[12px] ${
+                    replyTo === th.n
+                      ? "border-accent-line bg-accent-bg text-ink"
+                      : "border-line-2 text-ink hover:border-line-strong"
+                  }`}
+                >
+                  <Send className="h-3.5 w-3.5 text-ink-2" />
+                  Reply
+                </button>
+              )}
+              </div>
+              {replyTo === th.n && (
+                <ThreadReply box={box} thread={th} onNotify={onNotify} onDone={() => setReplyTo(null)} />
+              )}
+              </div>
             ))
           )}
         </div>

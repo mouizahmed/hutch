@@ -36,7 +36,7 @@ function agentLabel(name: string): string {
 
 type PaneStatus = "connecting" | "connected" | "closed" | "error";
 
-interface PaneState {
+export interface PaneState {
   status: PaneStatus;
   msg: string;
   cols: number;
@@ -66,7 +66,7 @@ function loadXterm(): Promise<XtermBundle> {
   return xtermPromise;
 }
 
-const TOUCH_KEYS: Array<{ label: string; seq: string }> = [
+export const TOUCH_KEYS: Array<{ label: string; seq: string }> = [
   { label: "Esc", seq: "\x1b" },
   { label: "Tab", seq: "\t" },
   { label: "^C", seq: "\x03" },
@@ -129,6 +129,8 @@ const XTERM_THEME_LIGHT = {
 interface TerminalPaneProps {
   boxId: string;
   thread: number;
+  /** "serial" attaches to the VM's serial console instead of a thread. */
+  mode?: "thread" | "serial";
   theme: "light" | "dark";
   active: boolean;
   fullscreen: boolean;
@@ -139,9 +141,10 @@ interface TerminalPaneProps {
   onRegisterSender: (send: ((seq: string) => void) | null) => void;
 }
 
-function TerminalPane({
+export function TerminalPane({
   boxId,
   thread,
+  mode = "thread",
   theme,
   active,
   fullscreen,
@@ -272,7 +275,8 @@ function TerminalPane({
       lastSizeRef.current = { cols, rows };
       reportState("connecting", "", cols, rows);
 
-      const url = api.attachWSURL(boxId, { thread, rows, cols });
+      const url =
+        mode === "serial" ? api.serialWSURL(boxId, { rows, cols }) : api.attachWSURL(boxId, { thread, rows, cols });
       ws = new WebSocket(url);
       ws.binaryType = "arraybuffer";
       wsRef.current = ws;
@@ -432,7 +436,7 @@ function TerminalPane({
       term?.dispose();
       containerRef.current?.replaceChildren();
     };
-  }, [boxId, thread, reconnectSeq, localReconnect, reportState, sendVisibility]);
+  }, [boxId, thread, mode, reconnectSeq, localReconnect, reportState, sendVisibility]);
 
   // Update xterm theme live when Light/Dark changes without reconnecting.
   useEffect(() => {

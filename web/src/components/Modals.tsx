@@ -6,9 +6,20 @@ import {
   PixelWarning as AlertTriangle,
 } from "./PixelIcons";
 import { copyText } from "../lib/clipboard";
-import { api, type APIToken, type Box, type Project, type Snapshot, type Worker } from "../lib/api";
+import {
+  api,
+  type APIToken,
+  type Box,
+  type BoxPlan,
+  type CreateBoxRequest,
+  type CreateThreadOptions,
+  type CreatedBox,
+  type Project,
+  type Snapshot,
+  type Worker,
+} from "../lib/api";
 
-function ModalFrame({
+export function ModalFrame({
   title,
   footerHint,
   onClose,
@@ -51,19 +62,25 @@ function ModalFrame({
 
 export function CreateBoxModal({
   projects,
+  boxes = [],
+  agents = [],
   initialProject,
   onClose,
   onCreated,
 }: {
   projects: Project[];
+  boxes?: Box[];
+  agents?: string[];
   initialProject?: string;
   onClose: () => void;
-  onCreated: (box: Box) => void;
+  onCreated: (box: CreatedBox) => void;
 }) {
-  const [sourceType, setSourceType] = useState<"project" | "image">(
+  const forkable = boxes.filter((b) => !b.kind);
+  const [sourceType, setSourceType] = useState<"project" | "box" | "image">(
     initialProject || projects.length > 0 ? "project" : "image",
   );
   const [project, setProject] = useState(initialProject ?? projects[0]?.id ?? "");
+  const [fromBox, setFromBox] = useState(forkable.find((b) => b.state !== "running")?.id ?? forkable[0]?.id ?? "");
   const [image, setImage] = useState("base");
   const [name, setName] = useState("");
   const [branch, setBranch] = useState("");
@@ -71,28 +88,66 @@ export function CreateBoxModal({
   const [memMib, setMemMib] = useState("4096");
   const [egress, setEgress] = useState<"open" | "deny" | "allowlist">("open");
   const [domainsRaw, setDomainsRaw] = useState("");
+  const [start, setStart] = useState<"none" | "agent" | "cmd">(agents.length > 0 ? "agent" : "none");
+  const [agent, setAgent] = useState(agents[0] ?? "");
+  const [model, setModel] = useState("");
+  const [provider, setProvider] = useState("");
+  const [cmd, setCmd] = useState("bash");
+  const [prompt, setPrompt] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [planning, setPlanning] = useState(false);
+  const [plan, setPlan] = useState<BoxPlan | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const buildRequest = (): CreateBoxRequest => {
+    const domains = domainsRaw
+      .split(/[,\n]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    let thread: CreateThreadOptions | undefined;
+    if (start === "agent") {
+      thread = {
+        agent: agent || undefined,
+        model: model.trim() || undefined,
+        provider: provider.trim() || undefined,
+        prompt: prompt.trim() || undefined,
+      };
+    } else if (start === "cmd" && cmd.trim()) {
+      thread = { cmd: cmd.trim() };
+    }
+    return {
+      id: name.trim() || undefined,
+      project: sourceType === "project" && project ? project : undefined,
+      from: sourceType === "box" && fromBox ? fromBox : undefined,
+      image: sourceType === "image" ? image.trim() || "base" : undefined,
+      branch: sourceType === "project" ? branch.trim() || undefined : undefined,
+      vcpus: sourceType === "image" ? Number.parseInt(vcpus, 10) || undefined : undefined,
+      mem_mib: sourceType === "image" ? Number.parseInt(memMib, 10) || undefined : undefined,
+      egress,
+      domains: egress === "allowlist" && domains.length > 0 ? domains : undefined,
+      thread,
+    };
+  };
+
+  const handlePlan = async () => {
+    setPlanning(true);
+    setError(null);
+    try {
+      setPlan(await api.planBox(buildRequest()));
+    } catch (err) {
+      setPlan(null);
+      setError(err instanceof Error ? err.message : "Failed to plan");
+    } finally {
+      setPlanning(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
     setError(null);
     try {
-      const domains = domainsRaw
-        .split(/[,\n]/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const box = await api.createBox({
-        id: name.trim() || undefined,
-        project: sourceType === "project" && project ? project : undefined,
-        image: sourceType === "image" ? image.trim() || "base" : undefined,
-        branch: branch.trim() || undefined,
-        vcpus: Number.parseInt(vcpus, 10) || undefined,
-        mem_mib: Number.parseInt(memMib, 10) || undefined,
-        egress,
-        domains: egress === "allowlist" && domains.length > 0 ? domains : undefined,
-      });
+      const box = await api.createBox(buildRequest());
       onCreated(box);
       onClose();
     } catch (err) {
@@ -101,6 +156,13 @@ export function CreateBoxModal({
       setSubmitting(false);
     }
   };
+
+  const seg = (on: boolean) =>
+    `h-9 rounded-[2px] border text-[13px] ${
+      on ? "border-accent-line bg-accent-bg font-medium text-ink" : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
+    } disabled:opacity-40`;
+  const field = "h-9 w-full rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink placeholder-ink-3";
+  const label = "mb-1.5 block text-[12px] font-medium text-ink-2";
 
   return (
     <ModalFrame title="New box" footerHint="POST /v1/boxes" onClose={onClose}>
@@ -112,123 +174,134 @@ export function CreateBoxModal({
         )}
 
         <div>
-          <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Source</label>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              disabled={projects.length === 0}
-              onClick={() => setSourceType("project")}
-              className={`h-9 rounded-[2px] border text-[13px] ${
-                sourceType === "project"
-                  ? "border-accent-line bg-accent-bg font-medium text-ink"
-                  : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
-              } disabled:opacity-40`}
-            >
+          <label className={label}>Source</label>
+          <div className="grid grid-cols-3 gap-2">
+            <button type="button" disabled={projects.length === 0} onClick={() => setSourceType("project")} className={seg(sourceType === "project")}>
               Project template
             </button>
-            <button
-              type="button"
-              onClick={() => setSourceType("image")}
-              className={`h-9 rounded-[2px] border text-[13px] ${
-                sourceType === "image"
-                  ? "border-accent-line bg-accent-bg font-medium text-ink"
-                  : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
-              }`}
-            >
+            <button type="button" disabled={forkable.length === 0} onClick={() => setSourceType("box")} className={seg(sourceType === "box")}>
+              Fork a box
+            </button>
+            <button type="button" onClick={() => setSourceType("image")} className={seg(sourceType === "image")}>
               Base image
             </button>
           </div>
         </div>
 
-        {sourceType === "project" ? (
+        {sourceType === "project" && (
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className={label}>Project</label>
+              <select value={project} onChange={(e) => { setProject(e.target.value); setPlan(null); }} className={field}>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.id}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className={label}>Base branch (optional)</label>
+              <input type="text" value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="default branch" className={field} />
+            </div>
+          </div>
+        )}
+        {sourceType === "box" && (
           <div>
-            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Project</label>
-            <select
-              value={project}
-              onChange={(e) => setProject(e.target.value)}
-              className="h-9 w-full rounded-[2px] border border-line-2 bg-bg px-3 text-[13px] text-ink"
-            >
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.id}
+            <label className={label}>Box to fork (hutch new --from)</label>
+            <select value={fromBox} onChange={(e) => setFromBox(e.target.value)} className={field}>
+              {forkable.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.id} · {b.state}
+                  {b.project ? ` · ${b.project}` : ""}
                 </option>
               ))}
             </select>
+            <p className="mt-1.5 text-[11.5px] text-ink-3">The copy starts from the box's latest snapshot. Put an awake box to sleep first to include its recent work.</p>
           </div>
-        ) : (
-          <div>
-            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Image</label>
-            <input
-              type="text"
-              value={image}
-              onChange={(e) => setImage(e.target.value)}
-              className="h-9 w-full rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[13px] text-ink"
-            />
+        )}
+        {sourceType === "image" && (
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <label className={label}>Image</label>
+              <input type="text" value={image} onChange={(e) => setImage(e.target.value)} className={field} />
+            </div>
+            <div>
+              <label className={label}>vCPUs</label>
+              <input type="number" min={1} max={64} value={vcpus} onChange={(e) => setVcpus(e.target.value)} className={field} />
+            </div>
+            <div>
+              <label className={label}>Memory (MiB)</label>
+              <input type="number" min={512} step={512} value={memMib} onChange={(e) => setMemMib(e.target.value)} className={field} />
+            </div>
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Name (optional)</label>
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="auto-generated"
-              className="h-9 w-full rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink placeholder-ink-3"
-            />
-          </div>
-          <div>
-            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Branch (optional)</label>
-            <input
-              type="text"
-              value={branch}
-              onChange={(e) => setBranch(e.target.value)}
-              placeholder="main"
-              className="h-9 w-full rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink placeholder-ink-3"
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">vCPUs</label>
-            <input
-              type="number"
-              min={1}
-              max={64}
-              value={vcpus}
-              onChange={(e) => setVcpus(e.target.value)}
-              className="h-9 w-full rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[13px] text-ink"
-            />
-          </div>
-          <div>
-            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Memory (MiB)</label>
-            <input
-              type="number"
-              min={512}
-              step={512}
-              value={memMib}
-              onChange={(e) => setMemMib(e.target.value)}
-              className="h-9 w-full rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[13px] text-ink"
-            />
-          </div>
+        <div>
+          <label className={label}>Name (optional)</label>
+          <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="auto-generated" className={field} />
         </div>
 
         <div>
-          <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Outbound network</label>
+          <label className={label}>Start in it</label>
+          <div className="grid grid-cols-3 gap-2">
+            <button type="button" onClick={() => setStart("agent")} disabled={agents.length === 0} className={seg(start === "agent")}>
+              Agent
+            </button>
+            <button type="button" onClick={() => setStart("cmd")} className={seg(start === "cmd")}>
+              Command
+            </button>
+            <button type="button" onClick={() => setStart("none")} className={seg(start === "none")}>
+              Nothing
+            </button>
+          </div>
+        </div>
+        {start === "agent" && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className={label}>Agent</label>
+                <select value={agent} onChange={(e) => setAgent(e.target.value)} className={field}>
+                  {agents.map((a) => (
+                    <option key={a} value={a}>
+                      {a}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className={label}>Model</label>
+                <input value={model} onChange={(e) => setModel(e.target.value)} placeholder="agent default" className={field} />
+              </div>
+              <div>
+                <label className={label}>Provider</label>
+                <input value={provider} onChange={(e) => setProvider(e.target.value)} placeholder="none" className={field} />
+              </div>
+            </div>
+            <div>
+              <label className={label}>Prompt (optional)</label>
+              <textarea
+                rows={3}
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                placeholder="What should the agent do?"
+                className="w-full rounded-[2px] border border-line-2 bg-bg p-2.5 text-[13px] text-ink placeholder-ink-3"
+              />
+            </div>
+          </div>
+        )}
+        {start === "cmd" && (
+          <div>
+            <label className={label}>Command (hutch new --cmd)</label>
+            <input value={cmd} onChange={(e) => setCmd(e.target.value)} placeholder="bash" className={field} />
+          </div>
+        )}
+
+        <div>
+          <label className={label}>Outbound network</label>
           <div className="grid grid-cols-3 gap-2">
             {(["open", "deny", "allowlist"] as const).map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => setEgress(m)}
-                className={`h-8.5 rounded-[2px] border text-[12.5px] ${
-                  egress === m
-                    ? "border-accent-line bg-accent-bg font-medium text-ink"
-                    : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
-                }`}
-              >
+              <button key={m} type="button" onClick={() => setEgress(m)} className={seg(egress === m)}>
                 {m === "open" ? "Open" : m === "deny" ? "Deny all" : "Allow list"}
               </button>
             ))}
@@ -237,7 +310,7 @@ export function CreateBoxModal({
 
         {egress === "allowlist" && (
           <div>
-            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Allowed domains</label>
+            <label className={label}>Allowed domains</label>
             <textarea
               rows={2}
               value={domainsRaw}
@@ -248,21 +321,59 @@ export function CreateBoxModal({
           </div>
         )}
 
-        <div className="flex justify-end gap-2 pt-2">
+        {plan && (
+          <div className="rounded-[2px] border border-line bg-surface-2">
+            <div className="border-b border-line px-3 py-2 text-[12px] font-medium text-ink-2">Plan (nothing started)</div>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 px-3 py-2.5 font-mono text-[12px]">
+              {[
+                ["Machine", plan.worker || "-"],
+                ["Why", plan.why],
+                ["Start", `warm, from the template snapshot${plan.class ? ` (${plan.class})` : ""}`],
+                ["Template", plan.template],
+                ["Size", plan.size],
+                ["Terminal", plan.cmd ? `command: ${plan.cmd}` : plan.agent ? `${plan.agent}${plan.model ? ` · ${plan.model}` : ""}${plan.provider ? ` · ${plan.provider}` : ""}` : "none"],
+                ["Autonomy", plan.autonomy || "-"],
+                ["Logins", plan.logins.join(", ")],
+                ["Egress", plan.egress + (plan.domains?.length ? ` (${plan.domains.join(", ")})` : "")],
+              ].map(([k, v]) => (
+                <div key={k} className="contents">
+                  <dt className="text-ink-3">{k}</dt>
+                  <dd className="break-words text-ink">{v}</dd>
+                </div>
+              ))}
+            </dl>
+            {plan.warnings && plan.warnings.length > 0 && (
+              <div className="border-t border-line px-3 py-2 text-[12px] text-warn">{plan.warnings.join("; ")}</div>
+            )}
+          </div>
+        )}
+
+        <div className="flex items-center justify-between gap-2 pt-2">
           <button
             type="button"
-            onClick={onClose}
-            className="h-8.5 rounded-[2px] border border-line-2 px-3 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
+            onClick={() => void handlePlan()}
+            disabled={sourceType !== "project" || planning}
+            title={sourceType !== "project" ? "Plans are for project boxes" : "hutch new --dry-run"}
+            className="h-8.5 rounded-[2px] border border-line-2 px-3 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink disabled:opacity-40"
           >
-            Cancel
+            {planning ? "Planning..." : "Dry run"}
           </button>
-          <button
-            type="submit"
-            disabled={submitting}
-            className="h-8.5 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
-          >
-            {submitting ? "Creating..." : "Create box"}
-          </button>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="h-8.5 rounded-[2px] border border-line-2 px-3 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={submitting || (sourceType === "box" && !fromBox)}
+              className="h-8.5 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+            >
+              {submitting ? "Creating..." : "Create box"}
+            </button>
+          </div>
         </div>
       </form>
     </ModalFrame>

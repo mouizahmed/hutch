@@ -136,6 +136,93 @@ export interface OpStreamEvent {
   template?: ProjectTemplate;
   commit?: string;
   checks?: DoctorCheck[];
+  result?: { from: string; to: string; kind: string };
+}
+
+export interface CreateThreadOptions {
+  agent?: string;
+  cmd?: string;
+  model?: string;
+  provider?: string;
+  prompt?: string;
+  rows?: number;
+  cols?: number;
+}
+
+export interface CreateBoxRequest {
+  id?: string;
+  project?: string;
+  image?: string;
+  from?: string;
+  branch?: string;
+  worker?: string;
+  vcpus?: number;
+  mem_mib?: number;
+  egress?: string;
+  domains?: string[];
+  thread?: CreateThreadOptions;
+}
+
+export interface CreatedBox extends Box {
+  thread?: Thread;
+  thread_error?: string;
+}
+
+export interface BoxPlan {
+  template: string;
+  size: string;
+  worker?: string;
+  why: string;
+  class?: string;
+  warnings?: string[];
+  project: string;
+  branch?: string;
+  agent?: string;
+  cmd?: string;
+  model?: string;
+  provider?: string;
+  autonomy?: string;
+  logins: string[];
+  egress: string;
+  domains?: string[];
+}
+
+export interface ExecResult {
+  exit_code: number;
+  stdout: string;
+  stderr: string;
+}
+
+export interface PRResult {
+  url?: string;
+  exit_code: number;
+  stdout: string;
+  stderr: string;
+}
+
+export interface WorkspaceEntry {
+  name: string;
+  path: string;
+  type: "file" | "dir" | "symlink" | "other";
+  target?: "file" | "dir" | "broken" | "other";
+  size: number;
+  modified?: number;
+}
+
+export interface WorkspaceListing {
+  path: string;
+  entries: WorkspaceEntry[];
+  truncated?: boolean;
+}
+
+export interface WorkspaceFile {
+  path: string;
+  size: number;
+  mode?: string;
+  revision?: string;
+  binary?: boolean;
+  too_large?: boolean;
+  content: string;
 }
 
 export interface Snapshot {
@@ -325,18 +412,11 @@ export class HutchAPI {
   getBox(id: string) {
     return this.request<Box>(`/v1/boxes/${encodeURIComponent(id)}`);
   }
-  createBox(body: {
-    id?: string;
-    project?: string;
-    image?: string;
-    branch?: string;
-    from?: string;
-    vcpus?: number;
-    mem_mib?: number;
-    egress?: string;
-    domains?: string[];
-  }) {
-    return this.request<Box>("/v1/boxes", { method: "POST", body: JSON.stringify(body) });
+  createBox(body: CreateBoxRequest) {
+    return this.request<CreatedBox>("/v1/boxes", { method: "POST", body: JSON.stringify(body) });
+  }
+  planBox(body: CreateBoxRequest) {
+    return this.request<BoxPlan>("/v1/boxes", { method: "POST", body: JSON.stringify({ ...body, dry_run: true }) });
   }
   wakeBox(id: string) {
     return this.request<Box>(`/v1/boxes/${encodeURIComponent(id)}/wake`, { method: "POST" });
@@ -396,6 +476,67 @@ export class HutchAPI {
     );
   }
 
+  sendToThread(boxId: string, n: number, message: string, wake = false) {
+    return this.request<{ sent: boolean }>(
+      `/v1/boxes/${encodeURIComponent(boxId)}/threads/${n}/send${wake ? "?wake=1" : ""}`,
+      { method: "POST", body: JSON.stringify({ message }) },
+    );
+  }
+  execBox(boxId: string, body: { command: string; dir?: string; user?: string }, wake = false) {
+    return this.request<ExecResult>(`/v1/boxes/${encodeURIComponent(boxId)}/exec${wake ? "?wake=1" : ""}`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+  openPR(boxId: string, body: { base?: string; title?: string; body?: string; draft?: boolean }, wake = false) {
+    return this.request<PRResult>(`/v1/boxes/${encodeURIComponent(boxId)}/pr${wake ? "?wake=1" : ""}`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+  private wsPath(boxId: string, op: string, params: Record<string, string>, wake: boolean) {
+    const q = new URLSearchParams(params);
+    if (wake) q.set("wake", "1");
+    const qs = q.toString();
+    return `/v1/boxes/${encodeURIComponent(boxId)}/workspace/${op}${qs ? `?${qs}` : ""}`;
+  }
+  listWorkspace(boxId: string, path: string, wake = false) {
+    return this.request<WorkspaceListing>(this.wsPath(boxId, "list", { path }, wake));
+  }
+  readWorkspaceFile(boxId: string, path: string, wake = false) {
+    return this.request<WorkspaceFile>(this.wsPath(boxId, "file", { path }, wake));
+  }
+  writeWorkspaceFile(
+    boxId: string,
+    body: { path: string; content: string; base_revision?: string; overwrite?: boolean },
+    wake = false,
+  ) {
+    return this.request<{ path: string; revision: string; size: number }>(this.wsPath(boxId, "file", {}, wake), {
+      method: "PUT",
+      body: JSON.stringify(body),
+    });
+  }
+  deleteWorkspaceEntry(boxId: string, path: string, opts: { recursive?: boolean; baseRevision?: string } = {}) {
+    const params: Record<string, string> = { path };
+    if (opts.recursive) params.recursive = "1";
+    if (opts.baseRevision) params.base_revision = opts.baseRevision;
+    return this.request<{ deleted: boolean }>(this.wsPath(boxId, "file", params, false), { method: "DELETE" });
+  }
+  mkdirWorkspace(boxId: string, path: string) {
+    return this.request<{ path: string }>(this.wsPath(boxId, "mkdir", {}, false), {
+      method: "POST",
+      body: JSON.stringify({ path }),
+    });
+  }
+  renameWorkspace(boxId: string, from: string, to: string) {
+    return this.request<{ from: string; to: string }>(this.wsPath(boxId, "rename", {}, false), {
+      method: "POST",
+      body: JSON.stringify({ from, to }),
+    });
+  }
+  workspaceDownloadURL(boxId: string, path: string) {
+    return this.wsPath(boxId, "download", { path }, false);
+  }
   diffBox(id: string, wake = false) {
     return this.request<BoxDiff>(`/v1/boxes/${encodeURIComponent(id)}/diff${wake ? "?wake=1" : ""}`);
   }
@@ -556,6 +697,13 @@ export class HutchAPI {
       q.set("wake", "1");
     }
     return `${proto}//${window.location.host}/v1/boxes/${encodeURIComponent(boxId)}/attach?${q.toString()}`;
+  }
+
+  // Cookie-authenticated serial console WebSocket (admin; never wakes the box).
+  serialWSURL(boxId: string, opts: { rows: number; cols: number }): string {
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const q = new URLSearchParams({ rows: String(opts.rows), cols: String(opts.cols) });
+    return `${proto}//${window.location.host}/v1/boxes/${encodeURIComponent(boxId)}/serial?${q.toString()}`;
   }
 
   // Stream POST /v1/boxes/{id}/run (SSE over fetch ReadableStream).
