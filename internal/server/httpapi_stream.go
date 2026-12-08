@@ -182,7 +182,14 @@ func (s *Server) httpAttachBox(w http.ResponseWriter, r *http.Request, _ *api.AP
 	if err := wsc.WriteText(readyMsg); err != nil {
 		return
 	}
+	bridgeTerminalWS(wsc, wc, rows, cols)
+}
 
+// bridgeTerminalWS relays a guestproto terminal stream (Input in, Response out)
+// to a browser WebSocket after the stream's first frame was accepted: binary
+// frames are stdin, JSON text frames are resize/stdin/visibility controls, and
+// guest exit/error frames end the socket with a JSON message.
+func bridgeTerminalWS(wsc *ws.Conn, wc net.Conn, rows, cols int) {
 	var (
 		writeMu  sync.Mutex
 		wg       sync.WaitGroup

@@ -1,0 +1,394 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/rpc"
+	"github.com/mouizahmed/hutch/internal/wire"
+	"github.com/mouizahmed/hutch/internal/ws"
+)
+
+// Box operations the CLI has and the browser console needs: typing into a
+// terminal, resize, move, a dry-run plan, opening a pull request, and the
+// interactive serial console.
+func (s *Server) registerBoxOpRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /v1/boxes/{id}/threads/{n}/send", s.withBoxAuth("exec", s.httpThreadSend))
+	mux.HandleFunc("POST /v1/boxes/{id}/resize", s.withBoxAuth("boxes:write", s.httpResizeBox))
+	mux.HandleFunc("POST /v1/boxes/{id}/move", s.withBoxAuth("boxes:write", s.httpMoveBox))
+	mux.HandleFunc("POST /v1/boxes/{id}/pr", s.withBoxAuth("exec", s.httpBoxPR))
+	// The serial console is a root shell beside the guest agent, so it needs admin.
+	mux.HandleFunc("GET /v1/boxes/{id}/serial", s.withBoxAuthQuery("admin", s.httpSerialBox))
+}
+
+type threadSendHTTPRequest struct {
+	Message string `json:"message"`
+}
+
+func (s *Server) httpThreadSend(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	n, err := strconv.Atoi(r.PathValue("n"))
+	if err != nil || n < 1 {
+		writeJSONError(w, http.StatusBadRequest, "invalid terminal number")
+		return
+	}
+	if !s.checkNoWake(w, r, id) {
+		return
+	}
+	var req threadSendHTTPRequest
+	if err := decodeJSONBody(r, &req, false); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if strings.TrimSpace(req.Message) == "" {
+		writeJSONError(w, http.StatusBadRequest, "message is required")
+		return
+	}
+	raw, _ := json.Marshal(api.SendParams{Box: id, N: n, Message: req.Message})
+	if _, err := s.threadSend(r.Context(), raw, nil); err != nil {
+		if strings.Contains(err.Error(), "exited") {
+			writeJSONErrorCode(w, http.StatusConflict, "thread_exited", err.Error())
+			return
+		}
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sent": true, "box": id, "n": n})
+}
+
+type resizeHTTPRequest struct {
+	VCPUs     int   `json:"vcpus"`
+	MemMiB    int   `json:"mem_mib"`
+	DiskBytes int64 `json:"disk_bytes"`
+}
+
+func (s *Server) httpResizeBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	var req resizeHTTPRequest
+	if err := decodeJSONBody(r, &req, false); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.VCPUs < 0 || req.MemMiB < 0 || req.DiskBytes < 0 {
+		writeJSONError(w, http.StatusBadRequest, "sizes must be positive")
+		return
+	}
+	if req.VCPUs == 0 && req.MemMiB == 0 && req.DiskBytes == 0 {
+		writeJSONError(w, http.StatusBadRequest, "vcpus, mem_mib or disk_bytes is required")
+		return
+	}
+	if _, err := s.store.box(id); err != nil {
+		writeErr(w, err)
+		return
+	}
+	stream := newSSEOpStream(w, r)
+	raw, _ := json.Marshal(api.ResizeParams{ID: id, VCPUs: req.VCPUs, MemMiB: req.MemMiB, DiskBytes: req.DiskBytes})
+	res, err := s.boxResize(r.Context(), raw, stream.Out())
+	if err != nil {
+		stream.Error(err)
+		return
+	}
+	stream.Done(http.StatusOK, map[string]any{"box": s.enrichBox(res.(api.Box))})
+}
+
+type moveHTTPRequest struct {
+	To string `json:"to"`
+}
+
+func (s *Server) httpMoveBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	var req moveHTTPRequest
+	if err := decodeJSONBody(r, &req, true); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if _, err := s.store.box(id); err != nil {
+		writeErr(w, err)
+		return
+	}
+	stream := newSSEOpStream(w, r)
+	raw, _ := json.Marshal(api.MoveParams{ID: id, To: strings.TrimSpace(req.To)})
+	res, err := s.boxMove(r.Context(), raw, stream.Out())
+	if err != nil {
+		stream.Error(err)
+		return
+	}
+	payload := map[string]any{"result": res}
+	if b, err := s.getBoxByID(r.Context(), id); err == nil {
+		payload["box"] = s.enrichBox(b)
+	}
+	stream.Done(http.StatusOK, payload)
+}
+
+// prScript is hutch pr's: it refuses a detached HEAD, the default branch and
+// uncommitted work, then pushes the branch (never forced) and runs gh pr create.
+// $1 is the base branch; the rest are gh pr create flags.
+const prScript = `branch=$(git symbolic-ref --short -q HEAD) || { echo "HEAD is detached in the box; check out a branch first" >&2; exit 3; }
+if [ "$branch" = "$1" ]; then echo "the box is on $1, the default branch; a pull request needs a branch of its own (git switch -c <name> in the box)" >&2; exit 3; fi
+if [ -n "$(git status --porcelain)" ]; then
+  echo "the box has uncommitted changes; commit them first (or ask the agent to):" >&2
+  git status --short >&2
+  exit 3
+fi
+git push -q -u origin "refs/heads/$branch:refs/heads/$branch" && gh pr create --head "$branch" --base "$1" "${@:2}"`
+
+type prHTTPRequest struct {
+	Base  string `json:"base"`
+	Title string `json:"title"`
+	Body  string `json:"body"`
+	Draft bool   `json:"draft"`
+}
+
+type prHTTPResponse struct {
+	URL      string `json:"url,omitempty"`
+	ExitCode int    `json:"exit_code"`
+	Stdout   string `json:"stdout"`
+	Stderr   string `json:"stderr"`
+}
+
+// prArgs builds gh pr create flags: an explicit title (and body) or --fill.
+func prArgs(req prHTTPRequest) []string {
+	var args []string
+	if title := strings.TrimSpace(req.Title); title != "" {
+		args = append(args, "--title", title, "--body", req.Body)
+	} else {
+		args = append(args, "--fill")
+	}
+	if req.Draft {
+		args = append(args, "--draft")
+	}
+	return args
+}
+
+// prURL is the last line of gh's output that looks like a URL.
+func prURL(stdout string) string {
+	lines := strings.Split(strings.TrimSpace(stdout), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		l := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(l, "https://") || strings.HasPrefix(l, "http://") {
+			return l
+		}
+	}
+	return ""
+}
+
+func (s *Server) httpBoxPR(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	if !s.checkNoWake(w, r, id) {
+		return
+	}
+	var req prHTTPRequest
+	if err := decodeJSONBody(r, &req, true); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	b, err := s.store.box(id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	base := strings.TrimSpace(req.Base)
+	if base == "" {
+		base = b.Base
+	}
+	if base == "" {
+		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("%s has no repository: only boxes created in a project have one", id))
+		return
+	}
+	if strings.HasPrefix(base, "-") {
+		writeJSONError(w, http.StatusBadRequest, "invalid base branch")
+		return
+	}
+	argv := append([]string{"bash", "-c", prScript, "bash", base}, prArgs(req)...)
+	res, err := s.execInBox(r.Context(), id, execHTTPRequest{Argv: argv, Dir: workspace, User: "dev"})
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	out := prHTTPResponse{URL: prURL(res.Stdout), ExitCode: res.ExitCode, Stdout: res.Stdout, Stderr: res.Stderr}
+	if res.ExitCode != 0 {
+		msg := strings.TrimSpace(res.Stderr)
+		if msg == "" {
+			msg = fmt.Sprintf("gh pr create exited %d", res.ExitCode)
+		}
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"error": msg, "code": "pr_failed", "exit_code": res.ExitCode, "stdout": res.Stdout, "stderr": res.Stderr,
+		})
+		return
+	}
+	s.store.event(id, "pr", out.URL)
+	writeJSON(w, http.StatusOK, out)
+}
+
+// httpSerialBox bridges a WebSocket to a running box's serial console: its
+// output live, and keystrokes typed into it (a root login on the console). It
+// never wakes a box; the console is for boxes whose guest is broken.
+func (s *Server) httpSerialBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	if !sameOriginAllowed(r) {
+		writeJSONErrorCode(w, http.StatusForbidden, "origin_forbidden", "cross-origin websocket rejected")
+		return
+	}
+	id := r.PathValue("id")
+	b, err := s.store.box(id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if b.State != "running" {
+		writeJSONErrorCode(w, http.StatusConflict, "box_asleep", fmt.Sprintf("box %q is %s; the serial console needs a running VM", id, b.State))
+		return
+	}
+	q := r.URL.Query()
+	rows := parseClampedInt(q.Get("rows"), 24, 1, 500)
+	cols := parseClampedInt(q.Get("cols"), 80, 1, 500)
+
+	wsc, err := ws.Upgrade(w, r)
+	if err != nil {
+		return
+	}
+	defer wsc.Close()
+	sendWSError := func(err error) {
+		msg, _ := json.Marshal(map[string]any{"type": "error", "error": err.Error()})
+		_ = wsc.WriteText(msg)
+	}
+
+	worker, err := s.workerFor(id)
+	if err != nil {
+		sendWSError(err)
+		return
+	}
+	wc, err := rpc.OpenStream(r.Context(), worker.sess, api.BoxSerial, api.ConsoleParams{ID: id})
+	if err != nil {
+		sendWSError(err)
+		return
+	}
+	defer wc.Close()
+
+	_ = wc.SetReadDeadline(time.Now().Add(8 * time.Second))
+	var first guestproto.Response
+	readErr := wire.Read(wc, &first)
+	_ = wc.SetReadDeadline(time.Time{})
+	if readErr != nil {
+		sendWSError(fmt.Errorf("open serial console: %w", readErr))
+		return
+	}
+	if first.Type == guestproto.RespError {
+		sendWSError(errors.New(first.Error))
+		return
+	}
+	s.store.event(id, api.BoxSerial, "web console")
+	readyMsg, _ := json.Marshal(map[string]any{"type": "ready", "box": id, "serial": true, "rows": rows, "cols": cols})
+	if err := wsc.WriteText(readyMsg); err != nil {
+		return
+	}
+	bridgeTerminalWS(wsc, wc, rows, cols)
+}
+
+// createThreadOpts starts a terminal in a box right after creating it, like
+// hutch new's --agent, --cmd, --model and --provider flags and its prompt.
+type createThreadOpts struct {
+	Agent    string `json:"agent"`
+	Cmd      string `json:"cmd"`
+	Model    string `json:"model"`
+	Provider string `json:"provider"`
+	Prompt   string `json:"prompt"`
+	Rows     int    `json:"rows"`
+	Cols     int    `json:"cols"`
+}
+
+func (o *createThreadOpts) validate() error {
+	if o == nil {
+		return nil
+	}
+	o.Agent, o.Cmd = strings.TrimSpace(o.Agent), strings.TrimSpace(o.Cmd)
+	o.Model, o.Provider = strings.TrimSpace(o.Model), strings.TrimSpace(o.Provider)
+	if o.Cmd != "" && (o.Agent != "" || o.Model != "" || o.Provider != "") {
+		return errors.New("thread.cmd cannot be combined with thread.agent, thread.model or thread.provider")
+	}
+	return nil
+}
+
+// threadParams fills in the configured default agent and autonomy, as the CLI does.
+func (s *Server) createThreadParams(box string, o createThreadOpts) api.ThreadParams {
+	p := api.ThreadParams{Box: box, Agent: o.Agent, Cmd: o.Cmd, Model: o.Model, Provider: o.Provider, Prompt: o.Prompt, Rows: o.Rows, Cols: o.Cols}
+	if cfg, err := s.settings(); err == nil {
+		if p.Agent == "" && p.Cmd == "" {
+			p.Agent = strings.TrimSpace(cfg.String("default_agent"))
+		}
+		p.Autonomy = strings.TrimSpace(cfg.String("autonomy"))
+	}
+	return p
+}
+
+func (s *Server) startCreatedThread(ctx context.Context, box string, o createThreadOpts) (api.Thread, error) {
+	raw, err := json.Marshal(s.createThreadParams(box, o))
+	if err != nil {
+		return api.Thread{}, err
+	}
+	res, err := s.threadNew(ctx, raw, nil)
+	if err != nil {
+		return api.Thread{}, err
+	}
+	return res.(api.Thread), nil
+}
+
+// boxPlanHTTPResponse is hutch new --dry-run: where a project box would start
+// and with what, without starting anything.
+type boxPlanHTTPResponse struct {
+	api.Plan
+	Project  string   `json:"project"`
+	Branch   string   `json:"branch,omitempty"`
+	Agent    string   `json:"agent,omitempty"`
+	Cmd      string   `json:"cmd,omitempty"`
+	Model    string   `json:"model,omitempty"`
+	Provider string   `json:"provider,omitempty"`
+	Autonomy string   `json:"autonomy,omitempty"`
+	Logins   []string `json:"logins"`
+	Egress   string   `json:"egress"`
+	Domains  []string `json:"domains,omitempty"`
+}
+
+func (s *Server) planBoxFromReq(ctx context.Context, req createBoxHTTPRequest) (boxPlanHTTPResponse, int, error) {
+	if strings.TrimSpace(req.Project) == "" {
+		return boxPlanHTTPResponse{}, http.StatusBadRequest, errors.New("a dry run needs a project: forks and image boots start where the source box or image is")
+	}
+	egressMode, domains, err := validateEgressRequest(req.Egress, req.Domains)
+	if err != nil {
+		return boxPlanHTTPResponse{}, http.StatusBadRequest, err
+	}
+	if err := req.Thread.validate(); err != nil {
+		return boxPlanHTTPResponse{}, http.StatusBadRequest, err
+	}
+	raw, _ := json.Marshal(api.ForkParams{Project: req.Project, Base: req.Branch, Worker: req.Worker, Credentials: []string{"*"}, Egress: egressMode, Domains: domains})
+	res, err := s.boxPlan(ctx, raw, nil)
+	if err != nil {
+		if errors.Is(err, errNoTemplate) {
+			return boxPlanHTTPResponse{}, http.StatusConflict, err
+		}
+		return boxPlanHTTPResponse{}, 0, err
+	}
+	out := boxPlanHTTPResponse{Project: req.Project, Branch: req.Branch, Logins: []string{"*"}, Egress: egressMode, Domains: domains}
+	out.Plan = res.(api.Plan)
+	if out.Egress == "" {
+		out.Egress = "open"
+		if cfg, err := s.settings(); err == nil && cfg.String("network.egress") != "" {
+			out.Egress = cfg.String("network.egress")
+		}
+	}
+	if req.Thread != nil {
+		tp := s.createThreadParams("", *req.Thread)
+		out.Agent, out.Cmd, out.Model, out.Provider, out.Autonomy = tp.Agent, tp.Cmd, tp.Model, tp.Provider, tp.Autonomy
+		if out.Autonomy == "" {
+			out.Autonomy = "full"
+		}
+	}
+	return out, http.StatusOK, nil
+}

@@ -90,6 +90,9 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("GET /v1/boxes/{id}/status", s.withBoxAuth("boxes:read", s.httpBoxStatus))
 	mux.HandleFunc("GET /v1/boxes/{id}/ports/{port}/link", s.withBoxAuth("boxes:read", s.httpPortPreviewLink))
 
+	s.registerBoxOpRoutes(mux)
+	s.registerWorkspaceRoutes(mux)
+
 	// WebSocket PTY attach and HTTP port preview proxy (supports ?token= for browsers).
 	mux.HandleFunc("GET /v1/boxes/{id}/attach", s.withBoxAuthQuery("exec", s.httpAttachBox))
 	mux.HandleFunc("/v1/boxes/{id}/ports/{port}", s.withBoxAuthQuery("boxes:read", s.httpProxyPort))
@@ -348,6 +351,18 @@ type createBoxHTTPRequest struct {
 	From      string   `json:"from"`
 	Egress    string   `json:"egress"`
 	Domains   []string `json:"domains"`
+	// Thread starts a terminal (an agent or a command) once the box exists.
+	Thread *createThreadOpts `json:"thread,omitempty"`
+	// DryRun returns the placement plan for a project box and starts nothing.
+	DryRun bool `json:"dry_run,omitempty"`
+}
+
+// createBoxHTTPResponse is the created box, plus the terminal started in it
+// when the request asked for one. A failed terminal leaves the box in place.
+type createBoxHTTPResponse struct {
+	api.Box
+	Thread      *api.Thread `json:"thread,omitempty"`
+	ThreadError string      `json:"thread_error,omitempty"`
 }
 
 func validateEgressRequest(egress string, domains []string) (string, []string, error) {
@@ -448,6 +463,23 @@ func (s *Server) httpCreateBox(w http.ResponseWriter, r *http.Request, tok *api.
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if req.DryRun {
+		plan, status, err := s.planBoxFromReq(r.Context(), req)
+		if err != nil {
+			if status != 0 {
+				writeJSONError(w, status, err.Error())
+				return
+			}
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, plan)
+		return
+	}
+	if err := req.Thread.validate(); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	box, status, err := s.createBoxFromReq(r.Context(), tok, req)
 	if err != nil {
 		if status != 0 {
@@ -457,7 +489,16 @@ func (s *Server) httpCreateBox(w http.ResponseWriter, r *http.Request, tok *api.
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, box)
+	resp := createBoxHTTPResponse{Box: box}
+	if req.Thread != nil {
+		if th, err := s.startCreatedThread(r.Context(), box.ID, *req.Thread); err != nil {
+			resp.ThreadError = err.Error()
+		} else {
+			resp.Thread = &th
+			resp.Threads = append(resp.Threads, th)
+		}
+	}
+	writeJSON(w, http.StatusCreated, resp)
 }
 
 func (s *Server) httpGetBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -1386,7 +1427,7 @@ func (s *Server) httpOpenAPI(w http.ResponseWriter, _ *http.Request) {
 					"responses": map[string]any{"200": map[string]any{"description": "List of boxes"}},
 				},
 				"post": map[string]any{
-					"summary":   "Create or fork a box",
+					"summary":   "Create or fork a box, optionally starting a terminal in it (thread) or returning its plan (dry_run)",
 					"responses": map[string]any{"201": map[string]any{"description": "Created box"}},
 				},
 			},
@@ -1472,6 +1513,74 @@ func (s *Server) httpOpenAPI(w http.ResponseWriter, _ *http.Request) {
 				"get": map[string]any{
 					"summary":   "Read live guest status (listening ports, sessions, threads) without waking asleep boxes",
 					"responses": map[string]any{"200": map[string]any{"description": "Guest status"}},
+				},
+			},
+			"/v1/boxes/{id}/threads/{n}/send": map[string]any{
+				"post": map[string]any{
+					"summary":   "Type a message into a box's terminal (hutch send)",
+					"responses": map[string]any{"200": map[string]any{"description": "Sent"}},
+				},
+			},
+			"/v1/boxes/{id}/resize": map[string]any{
+				"post": map[string]any{
+					"summary":   "Change a box's vCPUs, memory or disk; snapshots and reboots an awake box (JSON or SSE)",
+					"responses": map[string]any{"200": map[string]any{"description": "Resized box"}},
+				},
+			},
+			"/v1/boxes/{id}/move": map[string]any{
+				"post": map[string]any{
+					"summary":   "Move a box to another machine, warm or cold (JSON or SSE)",
+					"responses": map[string]any{"200": map[string]any{"description": "Move result and box"}},
+				},
+			},
+			"/v1/boxes/{id}/pr": map[string]any{
+				"post": map[string]any{
+					"summary":   "Push the box's branch and open a pull request with gh (hutch pr)",
+					"responses": map[string]any{"200": map[string]any{"description": "Pull request URL"}, "422": map[string]any{"description": "Refused or gh failed"}},
+				},
+			},
+			"/v1/boxes/{id}/serial": map[string]any{
+				"get": map[string]any{
+					"summary":   "Interactive serial console over WebSocket (admin; never wakes the box)",
+					"responses": map[string]any{"101": map[string]any{"description": "WebSocket stream"}},
+				},
+			},
+			"/v1/boxes/{id}/workspace/list": map[string]any{
+				"get": map[string]any{
+					"summary":   "List a directory under /workspace",
+					"responses": map[string]any{"200": map[string]any{"description": "Entries"}},
+				},
+			},
+			"/v1/boxes/{id}/workspace/file": map[string]any{
+				"get": map[string]any{
+					"summary":   "Read a /workspace file with its revision",
+					"responses": map[string]any{"200": map[string]any{"description": "File"}},
+				},
+				"put": map[string]any{
+					"summary":   "Save a /workspace file atomically if its revision is unchanged",
+					"responses": map[string]any{"200": map[string]any{"description": "New revision"}, "409": map[string]any{"description": "Changed since it was opened"}},
+				},
+				"delete": map[string]any{
+					"summary":   "Delete a /workspace file, or a folder with recursive=1",
+					"responses": map[string]any{"200": map[string]any{"description": "Deleted"}},
+				},
+			},
+			"/v1/boxes/{id}/workspace/download": map[string]any{
+				"get": map[string]any{
+					"summary":   "Download a /workspace file as an attachment",
+					"responses": map[string]any{"200": map[string]any{"description": "File bytes"}},
+				},
+			},
+			"/v1/boxes/{id}/workspace/mkdir": map[string]any{
+				"post": map[string]any{
+					"summary":   "Create a /workspace folder",
+					"responses": map[string]any{"200": map[string]any{"description": "Created"}},
+				},
+			},
+			"/v1/boxes/{id}/workspace/rename": map[string]any{
+				"post": map[string]any{
+					"summary":   "Rename or move a /workspace entry",
+					"responses": map[string]any{"200": map[string]any{"description": "Renamed"}},
 				},
 			},
 			"/v1/config": map[string]any{
