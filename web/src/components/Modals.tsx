@@ -1125,7 +1125,7 @@ export function ShortcutsModal({ onClose }: { onClose: () => void }) {
     ["g c", "Go to Config"],
     ["c  or  `", "Open Ghostty Console (on a box)"],
     ["p", "Open Headless Prompt runner (on a box)"],
-    ["d", "Open Working tree Diff (on a box)"],
+    ["d", "Open Git: changes, commit, push, pull request (on a box)"],
     ["f", "Fork box (on a box)"],
     ["Ctrl+]", "Detach and close Ghostty Console"],
     ["Alt+Enter", "Toggle full-screen Console"],

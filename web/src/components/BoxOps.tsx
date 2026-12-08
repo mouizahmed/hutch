@@ -194,7 +194,8 @@ export function OpenPRModal({
   box: Box;
   onClose: () => void;
   onNotify: (msg: string) => void;
-  onOpenChanges: () => void;
+  /** Where to review the changes; absent when the dialog is already on the Git page. */
+  onOpenChanges?: () => void;
 }) {
   // What would stop the pull request, checked up front: uncommitted work, or
   // being on the default branch. Asleep boxes are checked when they wake.
@@ -284,9 +285,15 @@ export function OpenPRModal({
                   ? `The box is on ${git?.branch}, the default branch; a pull request needs its own branch.`
                   : `${dirty} uncommitted file${dirty === 1 ? "" : "s"}; commit them (or discard) first.`}
             </span>
-            <button type="button" onClick={onOpenChanges} className="h-7.5 rounded-[2px] bg-cta px-2.5 text-[12px] font-medium text-cta-ink hover:bg-cta-hover">
-              Review changes
-            </button>
+            {onOpenChanges ? (
+              <button type="button" onClick={onOpenChanges} className="h-7.5 rounded-[2px] bg-cta px-2.5 text-[12px] font-medium text-cta-ink hover:bg-cta-hover">
+                Review changes
+              </button>
+            ) : (
+              <button type="button" onClick={onClose} className="h-7.5 rounded-[2px] border border-line-2 bg-bg px-2.5 text-[12px] text-ink hover:border-line-strong">
+                Back to Git
+              </button>
+            )}
           </div>
         )}
         <div className="text-[12.5px] text-ink-2">

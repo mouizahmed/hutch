@@ -4,13 +4,15 @@ import {
   PixelCheck as Check,
   PixelCopy as Copy,
   PixelGitFork as Branch,
+  PixelGitHub as GitHub,
   PixelPlay as Play,
   PixelRefresh as RefreshCw,
 } from "./PixelIcons";
+import { OpenPRModal } from "./BoxOps";
 import { copyText } from "../lib/clipboard";
 import { api, APIError, type Box, type GitAction, type GitBranch, type GitFile, type GitStatus } from "../lib/api";
 
-interface DiffViewProps {
+interface GitViewProps {
   box: Box;
   onBack: () => void;
   onWake: () => Promise<void>;
@@ -64,7 +66,7 @@ function errText(err: unknown, fallback: string): string {
   return err instanceof Error ? err.message : fallback;
 }
 
-export function DiffView({ box, onBack, onWake, onNotify }: DiffViewProps) {
+export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
   const [status, setStatus] = useState<GitStatus | null>(null);
   const [branches, setBranches] = useState<GitBranch[]>([]);
   const [loading, setLoading] = useState(false);
@@ -80,6 +82,7 @@ export function DiffView({ box, onBack, onWake, onNotify }: DiffViewProps) {
   const [branchMenu, setBranchMenu] = useState(false);
   const [newBranch, setNewBranch] = useState("");
   const [copied, setCopied] = useState(false);
+  const [prOpen, setPrOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(
@@ -239,7 +242,7 @@ export function DiffView({ box, onBack, onWake, onNotify }: DiffViewProps) {
 
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-[28px] font-medium tracking-[-0.02em]">Changes</h1>
+          <h1 className="text-[28px] font-medium tracking-[-0.02em]">Git</h1>
           {status && (
             <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[12.5px] text-ink-2">
               <div ref={menuRef} className="relative">
@@ -319,6 +322,18 @@ export function DiffView({ box, onBack, onWake, onNotify }: DiffViewProps) {
           >
             {busy === "push" ? "Pushing..." : `Push${status?.ahead ? ` ↑${status.ahead}` : ""}`}
           </button>
+          {(status?.base || box.base) && (
+            <button
+              type="button"
+              disabled={!status || busy !== null}
+              title="Push this branch and open a pull request with gh"
+              onClick={() => setPrOpen(true)}
+              className="inline-flex h-8.5 items-center gap-1.5 rounded-[2px] bg-cta px-3 text-[12.5px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+            >
+              <GitHub className="h-3.5 w-3.5" />
+              Open PR
+            </button>
+          )}
           <button type="button" disabled={loading || asleepGate} onClick={() => void load(false)} className={btn}>
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
             Refresh
@@ -500,6 +515,16 @@ export function DiffView({ box, onBack, onWake, onNotify }: DiffViewProps) {
             )}
           </div>
         </div>
+      )}
+      {prOpen && (
+        <OpenPRModal
+          box={box}
+          onClose={() => {
+            setPrOpen(false);
+            void load(false);
+          }}
+          onNotify={onNotify}
+        />
       )}
     </div>
   );

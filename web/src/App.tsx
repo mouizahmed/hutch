@@ -31,9 +31,9 @@ import {
 import { applyTheme, loadTheme, type Theme } from "./lib/theme";
 import { BoxDetailPage } from "./components/BoxDetailPage";
 import { ConsoleDrawer } from "./components/ConsoleDrawer";
-import { ExecDrawer, MoveModal, OpenPRModal, ResizeModal } from "./components/BoxOps";
+import { ExecDrawer, MoveModal, ResizeModal } from "./components/BoxOps";
 import { FileBrowser } from "./components/FileBrowser";
-import { DiffView } from "./components/DiffView";
+import { GitView } from "./components/GitView";
 import {
   AddMachineModal,
   CreateBoxModal,
@@ -64,7 +64,7 @@ import {
 type Route =
   | { page: "boxes" }
   | { page: "box"; id: string }
-  | { page: "diff"; id: string }
+  | { page: "git"; id: string }
   | { page: "files"; id: string }
   | { page: "snapshots" }
   | { page: "machines" }
@@ -86,7 +86,8 @@ function parseHashRoute(): { route: Route; loginCode?: string } {
   const parts = path.split("/").filter(Boolean);
   if (parts[0] === "boxes" && parts[1]) {
     const id = decodeURIComponent(parts[1]);
-    if (parts[2] === "diff") return { route: { page: "diff", id } };
+    // #/boxes/<id>/diff is the page's old address.
+    if (parts[2] === "git" || parts[2] === "diff") return { route: { page: "git", id } };
     if (parts[2] === "files") return { route: { page: "files", id } };
     return { route: { page: "box", id } };
   }
@@ -119,8 +120,8 @@ function routeToHash(r: Route): string {
       return "#/boxes";
     case "box":
       return `#/boxes/${encodeURIComponent(r.id)}`;
-    case "diff":
-      return `#/boxes/${encodeURIComponent(r.id)}/diff`;
+    case "git":
+      return `#/boxes/${encodeURIComponent(r.id)}/git`;
     case "files":
       return `#/boxes/${encodeURIComponent(r.id)}/files`;
     case "project":
@@ -189,7 +190,6 @@ export function App() {
   const [execBox, setExecBox] = useState<Box | null>(null);
   const [resizeBox, setResizeBox] = useState<Box | null>(null);
   const [moveBox, setMoveBox] = useState<Box | null>(null);
-  const [prBox, setPrBox] = useState<Box | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const toastTimerRef = useRef<number | null>(null);
@@ -448,7 +448,7 @@ export function App() {
   }, [session?.authenticated]);
 
   const activeBox = useMemo(() => {
-    if (route.page === "box" || route.page === "diff" || route.page === "files") {
+    if (route.page === "box" || route.page === "git" || route.page === "files") {
       return boxes.find((b) => b.id === route.id) ?? null;
     }
     return null;
@@ -510,7 +510,7 @@ export function App() {
           setPromptOpen(true);
         } else if (e.key === "d") {
           e.preventDefault();
-          navigate({ page: "diff", id: activeBox.id });
+          navigate({ page: "git", id: activeBox.id });
         } else if (e.key === "f") {
           e.preventDefault();
           setForkTarget(activeBox);
@@ -699,7 +699,7 @@ export function App() {
       {/* Navigation */}
       <nav className="flex flex-1 flex-col gap-1 border-t border-line pt-4">
         <NavItem
-          active={route.page === "boxes" || route.page === "box" || route.page === "diff"}
+          active={route.page === "boxes" || route.page === "box" || route.page === "git" || route.page === "files"}
           onClick={() => navigate({ page: "boxes" })}
           icon={<PixelBox className="h-5 w-5" />}
           label="Boxes"
@@ -1000,7 +1000,7 @@ export function App() {
                 onBack={() => navigate({ page: "boxes" })}
                 onOpenConsole={(opts) => setConsoleState({ open: true, ...opts })}
                 onOpenPrompt={() => setPromptOpen(true)}
-                onOpenDiff={() => navigate({ page: "diff", id: activeBox.id })}
+                onOpenGit={() => navigate({ page: "git", id: activeBox.id })}
                 onOpenFork={() => setForkTarget(activeBox)}
                 onOpenDelete={() => setDeleteTarget(activeBox)}
                 onOpenCreateKey={() => {
@@ -1011,7 +1011,6 @@ export function App() {
                 onOpenExec={() => setExecBox(activeBox)}
                 onOpenResize={() => setResizeBox(activeBox)}
                 onOpenMove={() => setMoveBox(activeBox)}
-                onOpenPR={() => setPrBox(activeBox)}
                 onWake={() => handleWake(activeBox)}
                 onSleep={() => handleSleep(activeBox)}
                 onSnapshot={() => handleSnapshot(activeBox)}
@@ -1035,9 +1034,9 @@ export function App() {
               </div>
             ))}
 
-          {/* Diff sub-page */}
-          {route.page === "diff" && activeBox && (
-            <DiffView
+          {/* Git sub-page */}
+          {route.page === "git" && activeBox && (
+            <GitView
               box={activeBox}
               onBack={() => navigate({ page: "box", id: activeBox.id })}
               onWake={() => handleWake(activeBox)}
@@ -1321,17 +1320,6 @@ export function App() {
           onSubmit={(body) =>
             runStreamingOp(`Move ${moveBox.id}`, body.to ? `to ${body.to}` : "to any machine with room", `/v1/boxes/${encodeURIComponent(moveBox.id)}/move`, body)
           }
-        />
-      )}
-      {prBox && (
-        <OpenPRModal
-          box={prBox}
-          onClose={() => setPrBox(null)}
-          onNotify={notify}
-          onOpenChanges={() => {
-            setPrBox(null);
-            navigate({ page: "diff", id: prBox.id });
-          }}
         />
       )}
 

@@ -9,7 +9,6 @@ import {
   PixelFileDiff as FileDiff,
   PixelFolder as Folder,
   PixelGitFork as GitFork,
-  PixelGitHub as GitHub,
   PixelKey as KeyRound,
   PixelMoon as Moon,
   PixelPlay as Play,
@@ -33,7 +32,7 @@ interface BoxDetailPageProps {
   onBack: () => void;
   onOpenConsole: (opts?: { thread?: number; shell?: boolean }) => void;
   onOpenPrompt: () => void;
-  onOpenDiff: () => void;
+  onOpenGit: () => void;
   onOpenFork: () => void;
   onOpenDelete: () => void;
   onOpenCreateKey: () => void;
@@ -41,7 +40,6 @@ interface BoxDetailPageProps {
   onOpenExec: () => void;
   onOpenResize: () => void;
   onOpenMove: () => void;
-  onOpenPR: () => void;
   onWake: () => Promise<void>;
   onSleep: () => Promise<void>;
   onSnapshot: () => Promise<void>;
@@ -74,7 +72,7 @@ export function BoxDetailPage({
   onBack,
   onOpenConsole,
   onOpenPrompt,
-  onOpenDiff,
+  onOpenGit,
   onOpenFork,
   onOpenDelete,
   onOpenCreateKey,
@@ -82,7 +80,6 @@ export function BoxDetailPage({
   onOpenExec,
   onOpenResize,
   onOpenMove,
-  onOpenPR,
   onWake,
   onSleep,
   onSnapshot,
@@ -221,9 +218,9 @@ export function BoxDetailPage({
         />
         <ActionButton
           icon={<FileDiff className="h-5 w-5" />}
-          label="Changes"
+          label="Git"
           badge={(box.changes ?? 0) > 0 ? String(box.changes) : undefined}
-          onClick={onOpenDiff}
+          onClick={onOpenGit}
         />
         {isRunning ? (
           <ActionButton
@@ -252,14 +249,6 @@ export function BoxDetailPage({
           badge={!isRunning ? "wakes" : undefined}
           onClick={onOpenExec}
         />
-        {box.base && (
-          <ActionButton
-            icon={<GitHub className="h-5 w-5" />}
-            label="Open PR"
-            badge={(box.unpushed ?? 0) > 0 ? `${box.unpushed} unpushed` : undefined}
-            onClick={onOpenPR}
-          />
-        )}
         <ActionButton icon={<GitFork className="h-5 w-5" />} label="Fork" onClick={onOpenFork} />
         <ActionButton icon={<Sliders className="h-5 w-5" />} label="Resize" onClick={onOpenResize} />
         <ActionButton icon={<Server className="h-5 w-5" />} label="Move" onClick={onOpenMove} />
