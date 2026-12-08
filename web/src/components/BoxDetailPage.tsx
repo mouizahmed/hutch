@@ -397,7 +397,7 @@ export function BoxDetailPage({
           ) : (
             threads.map((th) => (
               <div key={th.n}>
-              <div className="flex w-full items-center hover:bg-surface-2">
+              <div className="flex min-h-15 w-full items-center hover:bg-surface-2">
               <button
                 type="button"
                 onClick={() => onOpenConsole({ thread: th.n, shell: false })}
