@@ -711,8 +711,13 @@ export class HutchAPI {
   gitBranches(boxId: string) {
     return this.request<GitBranch[]>(`/v1/boxes/${encodeURIComponent(boxId)}/git/branches`);
   }
-  gitPR(boxId: string) {
-    return this.request<{ pr: PullRequestStatus | null; error?: string }>(`/v1/boxes/${encodeURIComponent(boxId)}/git/pr`);
+  gitPR(boxId: string, branch?: string, cached = false) {
+    const q = new URLSearchParams();
+    if (branch) q.set("branch", branch);
+    if (cached) q.set("cached", "1");
+    return this.request<{ pr: PullRequestStatus | null; error?: string; cached?: boolean; age_seconds?: number }>(
+      `/v1/boxes/${encodeURIComponent(boxId)}/git/pr?${q.toString()}`,
+    );
   }
   gitAction(boxId: string, op: GitAction, body: GitActionBody = {}) {
     return this.request<{ status: GitStatus; output: string; conflicts?: boolean }>(`/v1/boxes/${encodeURIComponent(boxId)}/git/${op}`, {

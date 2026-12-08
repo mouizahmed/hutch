@@ -720,6 +720,9 @@ func (s *Server) httpGitAction(w http.ResponseWriter, r *http.Request, _ *api.AP
 		writeGitErr(w, err)
 		return
 	}
+	if op == "push" {
+		s.forgetPR(id)
+	}
 	s.store.event(id, "git", op)
 	st, err := s.gitStatusOf(ctx, id)
 	if err != nil {
@@ -992,36 +995,91 @@ func summarizeChecks(cs []ghCheck) prChecks {
 
 // httpGitPR is the pull request for the current branch, or null. gh failing
 // for any other reason (not installed, not logged in) is reported, not fatal.
+// prAnswer is what the PR lookup says: the pull request, or none, and why not.
+type prAnswer struct {
+	PR    *prStatus `json:"pr"`
+	Error string    `json:"error,omitempty"`
+	// Cached: from memory, AgeSeconds old; the page asks again for a fresh one.
+	Cached     bool  `json:"cached,omitempty"`
+	AgeSeconds int64 `json:"age_seconds,omitempty"`
+}
+
+type cachedPR struct {
+	answer prAnswer
+	at     time.Time
+}
+
+func prCacheKey(box, branch string) string { return box + "\x00" + branch }
+
+// forgetPR drops a box's remembered PR answers (after a push or a new PR).
+func (s *Server) forgetPR(box string) {
+	s.prCache.Range(func(k, _ any) bool {
+		if strings.HasPrefix(k.(string), box+"\x00") {
+			s.prCache.Delete(k)
+		}
+		return true
+	})
+}
+
+// lookupPR asks gh in the box about the current branch's pull request. gh
+// starting and GitHub answering take a second or more, so the answer is
+// remembered per box and branch.
+func (s *Server) lookupPR(ctx context.Context, id, branch string) (prAnswer, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	res, err := s.runGit(ctx, id, gitPRScript, nil)
+	var a prAnswer
+	if err != nil {
+		var ge *gitError
+		if !errors.As(err, &ge) {
+			return a, err
+		}
+		if !strings.Contains(ge.msg, "no pull requests found") && !strings.Contains(ge.msg, "no open pull requests") {
+			a.Error = ge.msg
+		}
+	} else {
+		var pr ghPR
+		if err := json.Unmarshal([]byte(res.Stdout), &pr); err != nil {
+			a.Error = "unexpected gh output"
+		} else {
+			a.PR = &prStatus{
+				Number: pr.Number, URL: pr.URL, State: pr.State, Title: pr.Title, Draft: pr.IsDraft,
+				Base: pr.BaseRefName, Review: pr.ReviewDecision, Checks: summarizeChecks(pr.Checks),
+			}
+		}
+	}
+	if branch != "" {
+		s.prCache.Store(prCacheKey(id, branch), cachedPR{answer: a, at: time.Now()})
+	}
+	return a, nil
+}
+
+// httpGitPR is the pull request for the current branch, or null. gh failing
+// for any other reason (not installed, not logged in) is reported, not fatal.
+// With cached=1 and a remembered answer for ?branch, that answer comes back at
+// once (marked cached) and the page asks again for a fresh one.
 func (s *Server) httpGitPR(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
+	q := r.URL.Query()
+	branch := strings.TrimSpace(q.Get("branch"))
+	if q.Get("cached") == "1" && branch != "" {
+		if v, ok := s.prCache.Load(prCacheKey(id, branch)); ok {
+			c := v.(cachedPR)
+			a := c.answer
+			a.Cached, a.AgeSeconds = true, int64(time.Since(c.at).Seconds())
+			writeJSON(w, http.StatusOK, a)
+			return
+		}
+	}
 	if !s.checkNoWake(w, r, id) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-	defer cancel()
-	res, err := s.runGit(ctx, id, gitPRScript, nil)
+	a, err := s.lookupPR(r.Context(), id, branch)
 	if err != nil {
-		var ge *gitError
-		if errors.As(err, &ge) {
-			msg := ge.msg
-			if strings.Contains(msg, "no pull requests found") || strings.Contains(msg, "no open pull requests") {
-				msg = ""
-			}
-			writeJSON(w, http.StatusOK, map[string]any{"pr": nil, "error": msg})
-			return
-		}
 		writeErr(w, err)
 		return
 	}
-	var pr ghPR
-	if err := json.Unmarshal([]byte(res.Stdout), &pr); err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"pr": nil, "error": "unexpected gh output"})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"pr": prStatus{
-		Number: pr.Number, URL: pr.URL, State: pr.State, Title: pr.Title, Draft: pr.IsDraft,
-		Base: pr.BaseRefName, Review: pr.ReviewDecision, Checks: summarizeChecks(pr.Checks),
-	}})
+	writeJSON(w, http.StatusOK, a)
 }
 
 // parseBranches reads gitBranchesScript: local branches, then origin's that no

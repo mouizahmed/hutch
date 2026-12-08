@@ -45,6 +45,7 @@ type Server struct {
 	master   durable.Key
 	vault    atomic.Pointer[vault]
 	recorded sync.Map // projects whose ID record is in the bucket
+	prCache  sync.Map // box + branch → cachedPR: the last pull request lookup
 	backupMu sync.Mutex
 	// The last backup's time and the changes it covered; guarded by backupMu.
 	lastBackup time.Time

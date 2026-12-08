@@ -228,6 +228,7 @@ func (s *Server) httpBoxPR(w http.ResponseWriter, r *http.Request, _ *api.APITok
 		})
 		return
 	}
+	s.forgetPR(id)
 	s.store.event(id, "pr", out.URL)
 	writeJSON(w, http.StatusOK, out)
 }

@@ -104,6 +104,9 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
   const [amend, setAmend] = useState(false);
   const [pr, setPr] = useState<PullRequestStatus | null>(null);
   const [prError, setPrError] = useState<string | null>(null);
+  // Until the first answer for this branch, the PR button waits rather than
+  // saying "Open PR" and then turning into "View PR".
+  const [prLoading, setPrLoading] = useState(true);
   const [updateMenu, setUpdateMenu] = useState(false);
   const [stashes, setStashes] = useState<GitStash[]>([]);
   // Stashes follow every status change (a stash, a pop, a checkout).
@@ -257,22 +260,41 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
     [files],
   );
 
-  const loadPR = useCallback(() => {
-    api
-      .gitPR(box.id)
-      .then((r) => {
+  // The pull request comes from gh in the box, which takes a second or more.
+  // The server's remembered answer shows at once; a fresh one replaces it.
+  const prFor = useRef<string | undefined>(undefined);
+  const loadPR = useCallback(
+    (branch: string | undefined, fresh = false) => {
+      prFor.current = branch;
+      if (!branch) {
+        setPr(null);
+        setPrLoading(false);
+        return;
+      }
+      const apply = (r: { pr: PullRequestStatus | null; error?: string }) => {
+        if (prFor.current !== branch) return; // switched branches meanwhile
         setPr(r.pr);
         setPrError(r.error || null);
-      })
-      .catch(() => setPr(null));
-  }, [box.id]);
-  // The pull request for this branch, once the status names the branch, and
-  // again whenever the branch changes.
-  const branchName = status?.branch;
+        setPrLoading(false);
+      };
+      api
+        .gitPR(box.id, branch, !fresh)
+        .then((r) => {
+          apply(r);
+          if (r.cached) return api.gitPR(box.id, branch, false).then(apply);
+        })
+        .catch(() => {
+          if (prFor.current === branch) setPrLoading(false);
+        });
+    },
+    [box.id],
+  );
+  // Asked as the page opens, with the branch the box last reported, so it runs
+  // alongside the status; again whenever the live branch differs.
+  const prBranch = status ? status.branch : box.branch;
   useEffect(() => {
-    if (branchName) loadPR();
-    else setPr(null);
-  }, [branchName, loadPR]);
+    loadPR(prBranch);
+  }, [prBranch, loadPR]);
 
   const run = async (op: GitAction, body: Parameters<typeof api.gitAction>[2] = {}, done?: string) => {
     setBusy(op);
@@ -285,7 +307,7 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
       } else if (done) {
         onNotify(done);
       }
-      if (op === "push") loadPR();
+      if (op === "push") loadPR(res.status.branch, true);
       return true;
     } catch (err) {
       setActionError(errText(err, `git ${op} failed`));
@@ -513,7 +535,15 @@ export function GitView({ box, onBack, onWake, onNotify }: GitViewProps) {
             </div>
           )}
           {(status?.base || box.base) &&
-            (pr && pr.state === "OPEN" ? (
+            (prLoading && !pr ? (
+              <span
+                aria-busy="true"
+                className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink-3"
+              >
+                <GitHub className="h-3.5 w-3.5" />
+                Pull request…
+              </span>
+            ) : pr && pr.state === "OPEN" ? (
               <a
                 href={pr.url}
                 target="_blank"

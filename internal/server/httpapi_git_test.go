@@ -802,3 +802,44 @@ func TestHTTPGitCherryPick(t *testing.T) {
 	}
 	g.act(t, "cherry-pick", map[string]any{"commit": "main"}, http.StatusBadRequest)
 }
+
+func TestHTTPGitPRCache(t *testing.T) {
+	// A fake gh that counts its runs and reports PR #7.
+	bin := t.TempDir()
+	calls := filepath.Join(bin, "calls")
+	script := "#!/bin/sh\necho x >> " + calls + "\n" +
+		`echo '{"number":7,"url":"https://github.com/o/r/pull/7","state":"OPEN","title":"T","isDraft":false,"baseRefName":"main","headRefName":"feature","reviewDecision":"","statusCheckRollup":[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}'` + "\n"
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	runs := func() int {
+		b, _ := os.ReadFile(calls)
+		return strings.Count(string(b), "x")
+	}
+	g := newGitBox(t, "feature")
+	get := func(q string) prAnswer {
+		t.Helper()
+		return decodeBody[prAnswer](t, doHTTPJSON(t, http.MethodGet, g.url+"/pr?"+q, g.token, nil))
+	}
+
+	if a := get("cached=1&branch=feature"); a.PR == nil || a.PR.Number != 7 || a.Cached || a.PR.Checks.Passed != 1 || runs() != 1 {
+		t.Fatalf("first lookup = %+v, gh runs %d", a, runs())
+	}
+	if a := get("cached=1&branch=feature"); !a.Cached || a.PR == nil || a.PR.Number != 7 || runs() != 1 {
+		t.Fatalf("cached lookup = %+v, gh runs %d", a, runs())
+	}
+	if a := get("branch=feature"); a.Cached || runs() != 2 {
+		t.Fatalf("fresh lookup = %+v, gh runs %d", a, runs())
+	}
+	// Another branch has its own answer.
+	if a := get("cached=1&branch=other"); a.Cached || runs() != 3 {
+		t.Fatalf("other branch = %+v, gh runs %d", a, runs())
+	}
+	// A push forgets the box's answers.
+	g.commit(t, "x.txt", "x\n", "x")
+	g.act(t, "push", nil, http.StatusOK)
+	if a := get("cached=1&branch=feature"); a.Cached || runs() != 4 {
+		t.Fatalf("after push = %+v, gh runs %d", a, runs())
+	}
+}
