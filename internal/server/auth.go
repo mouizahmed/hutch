@@ -20,8 +20,8 @@ import (
 	"github.com/mouizahmed/hutch/internal/auth"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
-	"github.com/mouizahmed/hutch/internal/userlayer"
 	"github.com/mouizahmed/hutch/internal/rpc"
+	"github.com/mouizahmed/hutch/internal/userlayer"
 )
 
 const (
@@ -732,7 +732,6 @@ func gatewayHostsFromLayer(a *agents.Adapter, layer api.UserLayer) []string {
 	}
 	return hosts
 }
-
 
 func (s *Server) gatewayLogins(set agents.Set) ([]keys.Login, error) {
 	var out []keys.Login
