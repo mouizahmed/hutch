@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/auth"
 	"github.com/mouizahmed/hutch/internal/config"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
@@ -1150,4 +1152,196 @@ func (s *Server) httpConfigValidate(w http.ResponseWriter, r *http.Request, _ *a
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "errors": []any{}})
+}
+
+// oauthAdapter is an adapter the console can log in, and how.
+type oauthAdapter struct {
+	Name  string `json:"name"`
+	Agent bool   `json:"agent"`
+	Flow  string `json:"flow,omitempty"` // empty: needs the advanced fields
+}
+
+// httpOAuthAdapters lists every adapter for the OAuth wizard; Flow is set on
+// those that declare host-side OAuth, so the wizard needs nothing more.
+func (s *Server) httpOAuthAdapters(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	set, err := s.adapters()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	out := make([]oauthAdapter, 0, len(set))
+	for _, a := range set.Sorted() {
+		o := oauthAdapter{Name: a.Name, Agent: a.Agent()}
+		if a.OAuth != nil {
+			o.Flow = a.OAuth.Flow
+		}
+		out = append(out, o)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// httpOAuthStart starts a host-side OAuth login. A Device Flow is then
+// polled by hutchd itself, since approval can take minutes; the page asks
+// GET /v1/auth/oauth/{id} for the outcome. A PKCE login finishes with
+// POST /v1/auth/oauth/{id}/complete.
+func (s *Server) httpOAuthStart(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	var p api.AuthOAuthStartParams
+	if err := decodeJSONBody(r, &p, false); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	sess, res, err := s.startOAuth(r.Context(), p)
+	if err != nil {
+		if errors.As(err, new(oauthInputError)) {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+		} else {
+			writeJSONError(w, http.StatusBadGateway, err.Error())
+		}
+		return
+	}
+	var ctx context.Context
+	if sess.flow == "device" {
+		ctx, sess.cancel = context.WithDeadline(context.Background(), sess.expiresAt)
+	}
+	if err := s.addOAuthSession(sess); err != nil {
+		if sess.cancel != nil {
+			sess.cancel()
+		}
+		writeJSONError(w, http.StatusTooManyRequests, err.Error())
+		return
+	}
+	if sess.cancel != nil {
+		go s.pollWebDevice(ctx, sess)
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// pollWebDevice waits for the user to approve a Device Flow, seals the login,
+// and leaves the outcome on the session for the page to collect.
+func (s *Server) pollWebDevice(ctx context.Context, sess *oauthSession) {
+	defer sess.cancel()
+	live := func() bool { return s.oauthSessions[sess.id] == sess }
+	tok, err := auth.PollDevice(ctx, sess.deviceCfg, sess.deviceSess)
+	if errors.Is(err, context.DeadlineExceeded) {
+		err = errors.New("device code expired before approval")
+	}
+	var entry api.AuthEntry
+	if err == nil {
+		s.mu.Lock()
+		ok := live()
+		s.mu.Unlock()
+		if !ok {
+			return // cancelled while the token arrived
+		}
+		storeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		entry, err = s.storeHostOAuthToken(storeCtx, sess, tok)
+		cancel()
+	}
+	s.mu.Lock()
+	if live() {
+		sess.done, sess.entry, sess.err = true, entry, err
+		sess.expiresAt = time.Now().UTC().Add(2 * time.Minute)
+	}
+	s.mu.Unlock()
+}
+
+type oauthStatus struct {
+	State     string         `json:"state"` // pending, done, or error
+	Entry     *api.AuthEntry `json:"entry,omitempty"`
+	Error     string         `json:"error,omitempty"`
+	ExpiresAt time.Time      `json:"expires_at"`
+}
+
+// httpOAuthStatus reports an OAuth login. A finished one is reported once.
+func (s *Server) httpOAuthStatus(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	s.mu.Lock()
+	sess := s.oauthSessions[id]
+	var st oauthStatus
+	switch {
+	case sess == nil || time.Now().UTC().After(sess.expiresAt):
+	case sess.done:
+		delete(s.oauthSessions, id)
+		if sess.err != nil {
+			st = oauthStatus{State: "error", Error: sess.err.Error()}
+		} else {
+			e := sess.entry
+			st = oauthStatus{State: "done", Entry: &e}
+		}
+	default:
+		st = oauthStatus{State: "pending", ExpiresAt: sess.expiresAt}
+	}
+	s.mu.Unlock()
+	if st.State == "" {
+		writeJSONError(w, http.StatusNotFound, "OAuth login not found or expired; start again")
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+// httpOAuthComplete finishes a PKCE login with the pasted redirect URL or
+// code. A malformed paste or a state mismatch keeps the login open to retry.
+func (s *Server) httpOAuthComplete(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	var body struct {
+		CallbackURL string `json:"callback_url"`
+	}
+	if err := decodeJSONBody(r, &body, false); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.mu.Lock()
+	sess := s.oauthSessions[id]
+	if sess != nil && time.Now().UTC().After(sess.expiresAt) {
+		sess = nil
+	}
+	s.mu.Unlock()
+	if sess == nil {
+		writeJSONError(w, http.StatusNotFound, "OAuth login not found or expired; start again")
+		return
+	}
+	if sess.flow != "pkce" {
+		writeJSONError(w, http.StatusBadRequest, "a device login finishes by itself once you approve it")
+		return
+	}
+	code, err := auth.ParseCallbackURL(strings.TrimSpace(body.CallbackURL), sess.pkceSess.State)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.mu.Lock()
+	if s.oauthSessions[id] != sess {
+		sess = nil
+	} else {
+		delete(s.oauthSessions, id) // a code is good for one exchange
+	}
+	s.mu.Unlock()
+	if sess == nil {
+		writeJSONError(w, http.StatusNotFound, "OAuth login already completed")
+		return
+	}
+	tok, err := auth.ExchangePKCE(r.Context(), sess.pkceCfg, sess.pkceSess, code)
+	if err != nil {
+		writeJSONError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	entry, err := s.storeHostOAuthToken(r.Context(), sess, tok)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, entry)
+}
+
+// httpOAuthCancel drops an OAuth login and stops its poller.
+func (s *Server) httpOAuthCancel(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	id := r.PathValue("id")
+	s.mu.Lock()
+	sess := s.oauthSessions[id]
+	delete(s.oauthSessions, id)
+	s.mu.Unlock()
+	if sess != nil && sess.cancel != nil {
+		sess.cancel()
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"cancelled": sess != nil})
 }

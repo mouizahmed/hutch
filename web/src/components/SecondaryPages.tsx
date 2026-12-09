@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { removalOf, SealAuthModal } from "./AuthForms";
+import { OAuthLoginModal } from "./OAuthWizard";
 import {
   AgentIcon,
   PixelCheck as Check,
   PixelPause as Pause,
   PixelPlay as Play,
+  PixelKey as KeyRound,
   PixelPlus as Plus,
   PixelRefresh as RefreshCw,
   PixelShield as ShieldCheck,
@@ -478,19 +480,25 @@ export function APIKeysPage({
 export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
   const [sealing, setSealing] = useState<"api_key" | "provider" | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
+  // The OAuth wizard: open with an adapter preselected, or "" for the default.
+  const [loggingIn, setLoggingIn] = useState<string | null>(null);
   const [entries, setEntries] = useState<AuthEntry[]>([]);
   const [agents, setAgents] = useState<AgentInfo[]>([]);
+  // Adapters that declare host-side OAuth, so a row can offer "Log in".
+  const [oauthReady, setOAuthReady] = useState<Set<string>>(new Set());
   const [usage, setUsage] = useState<Array<{ adapter: string; requests: number; last?: string }>>([]);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [authRes, agentList, usageRes] = await Promise.all([
+      const [authRes, agentList, usageRes, oauthList] = await Promise.all([
         api.authStatus().catch(() => ({ entries: [] })),
         api.listAgents().catch(() => []),
         api.authUsage().catch(() => ({ usage: [] })),
+        api.oauthAdapters().catch(() => []),
       ]);
+      setOAuthReady(new Set(oauthList.filter((a) => a.flow).map((a) => a.name)));
       setEntries(authRes.entries ?? []);
       setAgents(agentList ?? []);
       setUsage(usageRes.usage ?? []);
@@ -532,6 +540,17 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
           }}
         />
       )}
+      {loggingIn !== null && (
+        <OAuthLoginModal
+          initialAdapter={loggingIn || undefined}
+          onClose={() => setLoggingIn(null)}
+          onDone={(entry) => {
+            setLoggingIn(null);
+            onNotify(`Logged in ${entry.name}`);
+            void load();
+          }}
+        />
+      )}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-[28px] font-medium tracking-[-0.02em]">Agents &amp; Proxying</h1>
@@ -560,6 +579,14 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
           <span className="text-[13.5px] font-medium">Auth broker logins</span>
           <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setLoggingIn("")}
+              className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              Log in
+            </button>
             <button
               type="button"
               onClick={() => setSealing("api_key")}
@@ -595,7 +622,7 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
                 <td colSpan={6} className="px-4 py-6 text-center text-ink-3">
                   {loading ? "Loading logins..." : (
                     <>
-                      Nothing sealed yet. Add an API key or a provider, or run{" "}
+                      Nothing sealed yet. Log in, add an API key or a provider, or run{" "}
                       <span className="font-mono">hutch login</span>.
                     </>
                   )}
@@ -627,6 +654,18 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
                       </span>
                     </td>
                     <td className="px-5 py-3 text-right">
+                      {e.kind === "oauth" &&
+                        (e.health === "missing" || e.health === "expired") &&
+                        oauthReady.has(e.adapter || e.name.split(":")[0]) && (
+                        <button
+                          type="button"
+                          onClick={() => setLoggingIn(e.adapter || e.name.split(":")[0])}
+                          className="mr-2 inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+                        >
+                          <KeyRound className="h-3.5 w-3.5" />
+                          Log in
+                        </button>
+                      )}
                       {removalOf(e) && (
                         <button
                           type="button"

@@ -74,7 +74,18 @@ type oauthSession struct {
 	pkceCfg    auth.PKCEConfig
 	pkceSess   *auth.PKCESession
 	expiresAt  time.Time
+
+	// A Device Flow started from the web console has a background poller
+	// (cancel stops it); its outcome waits here until the page asks for it.
+	cancel context.CancelFunc
+	done   bool
+	entry  api.AuthEntry
+	err    error
 }
+
+// oauthInputError is an OAuth request hutchd refuses before asking the
+// provider anything: a bad adapter, profile or flow.
+type oauthInputError struct{ error }
 
 func validAuthToken(s string) bool {
 	if s == "" || len(s) > 64 {
@@ -771,13 +782,34 @@ func (s *Server) authOAuthStart(ctx context.Context, params json.RawMessage, _ *
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	set, err := s.adapters()
+	sess, res, err := s.startOAuth(ctx, p)
 	if err != nil {
 		return nil, err
 	}
+	if err := s.addOAuthSession(sess); err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
+// startOAuth checks an OAuth request and starts it with the provider. The
+// caller registers the session.
+func (s *Server) startOAuth(ctx context.Context, p api.AuthOAuthStartParams) (*oauthSession, api.AuthOAuthStartResult, error) {
+	var res api.AuthOAuthStartResult
+	set, err := s.adapters()
+	if err != nil {
+		return nil, res, err
+	}
 	a := set[p.Adapter]
 	if a == nil {
-		return nil, fmt.Errorf("unknown adapter %q", p.Adapter)
+		return nil, res, oauthInputError{fmt.Errorf("unknown adapter %q", p.Adapter)}
+	}
+	profile := strings.TrimSpace(p.Profile)
+	if profile == "default" {
+		profile = ""
+	}
+	if profile != "" && !validAuthToken(profile) {
+		return nil, res, oauthInputError{fmt.Errorf("invalid profile name %q", profile)}
 	}
 	flow := strings.ToLower(strings.TrimSpace(p.Flow))
 	clientID := strings.TrimSpace(p.ClientID)
@@ -794,7 +826,7 @@ func (s *Server) authOAuthStart(ctx context.Context, params json.RawMessage, _ *
 		scope = cmp.Or(scope, a.OAuth.Scope)
 	}
 	if flow == "" {
-		return nil, fmt.Errorf("adapter %q does not support host-side OAuth; use hutch login %s or hutch auth set %s", p.Adapter, p.Adapter, p.Adapter)
+		return nil, res, oauthInputError{fmt.Errorf("adapter %q does not support host-side OAuth; use hutch login %s or hutch auth set %s", p.Adapter, p.Adapter, p.Adapter)}
 	}
 	rawID := make([]byte, 16)
 	rand.Read(rawID)
@@ -803,10 +835,9 @@ func (s *Server) authOAuthStart(ctx context.Context, params json.RawMessage, _ *
 	sess := &oauthSession{
 		id:      sid,
 		adapter: p.Adapter,
-		profile: p.Profile,
+		profile: profile,
 		flow:    flow,
 	}
-	var res api.AuthOAuthStartResult
 	res.SessionID = sid
 	res.Flow = flow
 
@@ -819,9 +850,12 @@ func (s *Server) authOAuthStart(ctx context.Context, params json.RawMessage, _ *
 			Scope:      scope,
 			HTTPClient: s.authHTTPClient,
 		}
+		if cfg.ClientID == "" || cfg.DeviceURL == "" || cfg.TokenURL == "" {
+			return nil, res, oauthInputError{errors.New("device flow requires client_id, device_url, and token_url")}
+		}
 		ds, err := auth.StartDevice(ctx, cfg)
 		if err != nil {
-			return nil, err
+			return nil, res, err
 		}
 		sess.deviceCfg, sess.deviceSess, sess.expiresAt = cfg, ds, ds.ExpiresAt
 		res.UserCode = ds.UserCode
@@ -839,32 +873,40 @@ func (s *Server) authOAuthStart(ctx context.Context, params json.RawMessage, _ *
 		}
 		ps, err := auth.StartPKCE(cfg)
 		if err != nil {
-			return nil, err
+			return nil, res, oauthInputError{err}
 		}
 		sess.pkceCfg, sess.pkceSess, sess.expiresAt = cfg, ps, ps.ExpiresAt
 		res.AuthorizeURL = ps.AuthorizeURL
 		res.ExpiresAt = ps.ExpiresAt
 	default:
-		return nil, fmt.Errorf("unsupported oauth flow %q (want device or pkce)", flow)
+		return nil, res, oauthInputError{fmt.Errorf("unsupported oauth flow %q (want device or pkce)", flow)}
 	}
+	return sess, res, nil
+}
 
+var errTooManyOAuth = errors.New("too many in-flight OAuth sessions; try again shortly")
+
+// addOAuthSession registers sess after dropping expired sessions.
+func (s *Server) addOAuthSession(sess *oauthSession) error {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.oauthSessions == nil {
 		s.oauthSessions = map[string]*oauthSession{}
 	}
 	now := time.Now().UTC()
 	for k, v := range s.oauthSessions {
 		if now.After(v.expiresAt) {
+			if v.cancel != nil {
+				v.cancel()
+			}
 			delete(s.oauthSessions, k)
 		}
 	}
 	if len(s.oauthSessions) >= maxOAuthSessions {
-		s.mu.Unlock()
-		return nil, errors.New("too many in-flight OAuth sessions; try again shortly")
+		return errTooManyOAuth
 	}
-	s.oauthSessions[sid] = sess
-	s.mu.Unlock()
-	return res, nil
+	s.oauthSessions[sess.id] = sess
+	return nil
 }
 
 func (s *Server) authOAuthComplete(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
@@ -874,7 +916,11 @@ func (s *Server) authOAuthComplete(ctx context.Context, params json.RawMessage, 
 	}
 	s.mu.Lock()
 	sess := s.oauthSessions[p.SessionID]
-	delete(s.oauthSessions, p.SessionID)
+	if sess != nil && sess.cancel != nil {
+		sess = nil // the web console's poller owns it
+	} else {
+		delete(s.oauthSessions, p.SessionID)
+	}
 	s.mu.Unlock()
 	if sess == nil {
 		return nil, errors.New("OAuth session not found or already completed")

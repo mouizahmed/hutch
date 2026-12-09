@@ -463,6 +463,42 @@ export interface AuthSetBody {
   header?: string;
 }
 
+/** An adapter the OAuth wizard can log in; flow is unset when it needs the OAuth settings filled in. */
+export interface OAuthAdapter {
+  name: string;
+  agent: boolean;
+  flow?: string;
+}
+
+export interface OAuthStartBody {
+  adapter: string;
+  profile?: string;
+  flow?: "device" | "pkce";
+  client_id?: string;
+  device_url?: string;
+  auth_url?: string;
+  token_url?: string;
+  redirect_uri?: string;
+  scope?: string;
+}
+
+export interface OAuthStart {
+  session_id: string;
+  flow: "device" | "pkce";
+  user_code?: string;
+  verification_uri?: string;
+  verification_uri_complete?: string;
+  authorize_url?: string;
+  expires_at: string;
+}
+
+export interface OAuthStatus {
+  state: "pending" | "done" | "error";
+  entry?: AuthEntry;
+  error?: string;
+  expires_at?: string;
+}
+
 export interface AgentInfo {
   name: string;
   builtin: boolean;
@@ -929,6 +965,25 @@ export class HutchAPI {
     const qs = new URLSearchParams({ name });
     if (kind) qs.set("kind", kind);
     return this.request<{ removed: string }>(`/v1/auth?${qs}`, { method: "DELETE" });
+  }
+  oauthAdapters() {
+    return this.request<OAuthAdapter[]>("/v1/auth/oauth");
+  }
+  startOAuth(body: OAuthStartBody) {
+    return this.request<OAuthStart>("/v1/auth/oauth", { method: "POST", body: JSON.stringify(body) });
+  }
+  oauthStatus(id: string) {
+    return this.request<OAuthStatus>(`/v1/auth/oauth/${encodeURIComponent(id)}`);
+  }
+  /** Finishes a PKCE login with the pasted redirect URL or code. */
+  completeOAuth(id: string, callbackURL: string) {
+    return this.request<AuthEntry>(`/v1/auth/oauth/${encodeURIComponent(id)}/complete`, {
+      method: "POST",
+      body: JSON.stringify({ callback_url: callbackURL }),
+    });
+  }
+  cancelOAuth(id: string) {
+    return this.request<{ cancelled: boolean }>(`/v1/auth/oauth/${encodeURIComponent(id)}`, { method: "DELETE" });
   }
   authUsage() {
     return this.request<{ usage: Array<{ adapter: string; requests: number; last?: string }> }>("/v1/auth/usage");

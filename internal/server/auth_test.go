@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -525,6 +526,186 @@ func TestHTTPAuthSetAndRemove(t *testing.T) {
 	for _, l := range logins {
 		if l.Name == "provider/openrouter" {
 			t.Fatal("provider login still in the proxy table")
+		}
+	}
+}
+
+// TestHTTPOAuthWizard drives both host-side OAuth flows through the web
+// console's routes: a Device Flow that hutchd polls on its own, and a PKCE
+// login that survives a bad paste. No token ever appears in a response.
+func TestHTTPOAuthWizard(t *testing.T) {
+	var approved atomic.Bool
+	prov := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/device":
+			json.NewEncoder(w).Encode(map[string]any{
+				"device_code": "dev-1", "user_code": "WXYZ-9876",
+				"verification_uri": "https://github.com/login/device",
+				"expires_in":       60, "interval": 1,
+			})
+		case "/token":
+			r.ParseForm()
+			if r.FormValue("grant_type") == "authorization_code" {
+				if r.FormValue("code") != "abc123" {
+					w.WriteHeader(http.StatusBadRequest)
+					json.NewEncoder(w).Encode(map[string]any{"error": "invalid_grant"})
+					return
+				}
+				json.NewEncoder(w).Encode(map[string]any{
+					"access_token": "pkce_real_access_1234567890", "refresh_token": "pkce_real_refresh_1234567890", "expires_in": 7200,
+				})
+				return
+			}
+			if !approved.Load() {
+				json.NewEncoder(w).Encode(map[string]any{"error": "authorization_pending"})
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"access_token": "gho_realdevicetoken1234567890", "token_type": "bearer"})
+		}
+	}))
+	defer prov.Close()
+
+	s := newTestServer(t)
+	s.authHTTPClient = prov.Client()
+	token := func(scopes ...string) string {
+		raw, _ := json.Marshal(api.TokenCreateParams{Name: strings.Join(scopes, "-"), Scopes: scopes})
+		res, err := s.tokenCreate(t.Context(), raw, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.(api.TokenCreateResult).Secret
+	}
+	admin, reader := token("admin"), token("boxes:read")
+	ts := httptest.NewServer(s.HTTPHandler())
+	defer ts.Close()
+	var seen strings.Builder
+	do := func(secret, method, path, body string, hdr ...string) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequestWithContext(t.Context(), method, ts.URL+path, strings.NewReader(body))
+		if secret != "" {
+			req.Header.Set("Authorization", "Bearer "+secret)
+		}
+		for i := 0; i+1 < len(hdr); i += 2 {
+			req.Header.Set(hdr[i], hdr[i+1])
+		}
+		r, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Body.Close()
+		var b strings.Builder
+		_, _ = io.Copy(&b, r.Body)
+		seen.WriteString(b.String())
+		return r.StatusCode, b.String()
+	}
+	var start api.AuthOAuthStartResult
+	begin := func(body string) {
+		t.Helper()
+		code, b := do(admin, "POST", "/v1/auth/oauth", body)
+		if code != http.StatusOK {
+			t.Fatalf("POST /v1/auth/oauth = %d %s", code, b)
+		}
+		start = api.AuthOAuthStartResult{}
+		json.Unmarshal([]byte(b), &start)
+	}
+	device := `{"adapter":"gh","flow":"device","client_id":"cid","device_url":"` + prov.URL + `/device","token_url":"` + prov.URL + `/token"}`
+
+	// gh is a login, not an agent, but the wizard offers it with its flow.
+	if code, b := do(admin, "GET", "/v1/auth/oauth", ""); code != http.StatusOK || !strings.Contains(b, `{"name":"gh","agent":false,"flow":"device"}`) {
+		t.Fatalf("GET /v1/auth/oauth = %d %s", code, b)
+	}
+	if code, _ := do(reader, "POST", "/v1/auth/oauth", device); code != http.StatusForbidden {
+		t.Fatalf("non-admin start = %d, want 403", code)
+	}
+	if code, b := do("", "POST", "/v1/auth/oauth", device, "Cookie", sessionCookieName+"=x", "Origin", "https://evil.example"); code != http.StatusForbidden || !strings.Contains(b, "origin_forbidden") {
+		t.Fatalf("cross-origin cookie start = %d %s", code, b)
+	}
+	for name, body := range map[string]string{
+		"empty":    ``,
+		"adapter":  `{"adapter":"nosuch"}`,
+		"no oauth": `{"adapter":"opencode"}`,
+		"profile":  `{"adapter":"gh","profile":"../x"}`,
+		"flow":     `{"adapter":"gh","flow":"implicit"}`,
+		"pkce url": `{"adapter":"claude","flow":"pkce","client_id":"c","auth_url":"http://evil.example/a","token_url":"https://x/t"}`,
+	} {
+		if code, b := do(admin, "POST", "/v1/auth/oauth", body); code != http.StatusBadRequest {
+			t.Errorf("%s: start = %d %s, want 400", name, code, b)
+		}
+	}
+
+	// Device Flow: pending until approved, then sealed by hutchd's poller.
+	begin(device)
+	if start.Flow != "device" || start.UserCode != "WXYZ-9876" {
+		t.Fatalf("device start = %+v", start)
+	}
+	if code, b := do(admin, "POST", "/v1/auth/oauth/"+start.SessionID+"/complete", `{"callback_url":"x"}`); code != http.StatusBadRequest {
+		t.Fatalf("complete on a device login = %d %s, want 400", code, b)
+	}
+	raw, _ := json.Marshal(api.AuthOAuthCompleteParams{SessionID: start.SessionID})
+	if _, err := s.authOAuthComplete(t.Context(), raw, nil); err == nil {
+		t.Fatal("the RPC completed a login the web poller owns")
+	}
+	if code, b := do(admin, "GET", "/v1/auth/oauth/"+start.SessionID, ""); code != http.StatusOK || !strings.Contains(b, `"pending"`) {
+		t.Fatalf("status before approval = %d %s", code, b)
+	}
+	approved.Store(true)
+	var st oauthStatus
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		code, b := do(admin, "GET", "/v1/auth/oauth/"+start.SessionID, "")
+		if code != http.StatusOK {
+			t.Fatalf("status = %d %s", code, b)
+		}
+		st = oauthStatus{}
+		json.Unmarshal([]byte(b), &st)
+		if st.State != "pending" || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if st.State != "done" || st.Entry == nil || st.Entry.Name != "gh" || st.Entry.Kind != "oauth" {
+		t.Fatalf("device outcome = %+v", st)
+	}
+	if code, _ := do(admin, "GET", "/v1/auth/oauth/"+start.SessionID, ""); code != http.StatusNotFound {
+		t.Fatalf("outcome reported twice: %d", code)
+	}
+
+	// Cancel stops a pending Device Flow.
+	approved.Store(false)
+	begin(device)
+	if code, b := do(admin, "DELETE", "/v1/auth/oauth/"+start.SessionID, ""); code != http.StatusOK || !strings.Contains(b, "true") {
+		t.Fatalf("cancel = %d %s", code, b)
+	}
+	if code, _ := do(admin, "GET", "/v1/auth/oauth/"+start.SessionID, ""); code != http.StatusNotFound {
+		t.Fatalf("status after cancel = %d, want 404", code)
+	}
+
+	// PKCE: a wrong state is refused and the login stays open for a retry.
+	begin(`{"adapter":"claude","profile":"work","flow":"pkce","client_id":"cid","auth_url":"` + prov.URL + `/authorize","token_url":"` + prov.URL + `/token","redirect_uri":"http://127.0.0.1:9999/cb"}`)
+	if start.Flow != "pkce" || !strings.HasPrefix(start.AuthorizeURL, prov.URL+"/authorize?") {
+		t.Fatalf("pkce start = %+v", start)
+	}
+	s.mu.Lock()
+	state := s.oauthSessions[start.SessionID].pkceSess.State
+	s.mu.Unlock()
+	if code, b := do(admin, "POST", "/v1/auth/oauth/"+start.SessionID+"/complete", `{"callback_url":"http://127.0.0.1:9999/cb?code=abc123&state=forged"}`); code != http.StatusBadRequest {
+		t.Fatalf("forged state = %d %s, want 400", code, b)
+	}
+	code, b := do(admin, "POST", "/v1/auth/oauth/"+start.SessionID+"/complete", `{"callback_url":"http://127.0.0.1:9999/cb?code=abc123&state=`+state+`"}`)
+	if code != http.StatusOK || !strings.Contains(b, `"claude:work"`) {
+		t.Fatalf("pkce complete = %d %s", code, b)
+	}
+	if code, _ := do(admin, "POST", "/v1/auth/oauth/"+start.SessionID+"/complete", `{"callback_url":"abc123"}`); code != http.StatusNotFound {
+		t.Fatalf("second complete = %d, want 404", code)
+	}
+
+	_, status := do(admin, "GET", "/v1/auth/status", "")
+	if !strings.Contains(status, `"claude:work"`) || !strings.Contains(status, `"gh"`) {
+		t.Fatalf("status missing the new logins: %s", status)
+	}
+	for _, secret := range []string{"realdevicetoken", "pkce_real_access", "pkce_real_refresh"} {
+		if strings.Contains(seen.String(), secret) {
+			t.Fatalf("a response leaked %q", secret)
 		}
 	}
 }
