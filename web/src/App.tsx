@@ -675,6 +675,9 @@ export function App() {
 
   const runningCount = boxes.filter((b) => b.state === "running").length;
   const leadWorker = workers.find((w) => w.lead) ?? workers[0];
+  // hutchd names a box's machine only when there are several; pages that show
+  // it anyway look the name up rather than show the worker's ID.
+  const withMachine = (b: Box): Box => (b.machine ? b : { ...b, machine: workers.find((w) => w.id === b.worker)?.name });
   const filteredBoxes = boxes.filter((b) => {
     if (!boxFilter.trim()) return true;
     const q = boxFilter.toLowerCase();
@@ -870,7 +873,7 @@ export function App() {
                     setCreateBoxProject(null);
                     setShowCreateBox(true);
                   }}
-                  className="inline-flex h-11 items-center gap-2 rounded-[2px] bg-cta px-5 text-[15px] font-medium text-cta-ink hover:bg-cta-hover"
+                  className="hidden h-11 items-center gap-2 rounded-[2px] bg-cta px-5 text-[15px] font-medium text-cta-ink hover:bg-cta-hover md:inline-flex"
                 >
                   <Plus className="h-5 w-5" />
                   New
@@ -899,7 +902,7 @@ export function App() {
           {route.page === "box" &&
             (activeBox ? (
               <BoxDetailPage
-                box={activeBox}
+                box={withMachine(activeBox)}
                 previewListen={session.preview_listen}
                 availableAgents={agents.filter((a) => a.authenticated).map((a) => a.name)}
                 onBack={() => navigate({ page: "boxes" })}
@@ -1228,7 +1231,7 @@ export function App() {
       )}
       {moveBox && (
         <MoveModal
-          box={moveBox}
+          box={withMachine(moveBox)}
           workers={workers}
           onClose={() => setMoveBox(null)}
           onSubmit={(body) =>

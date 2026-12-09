@@ -92,7 +92,9 @@ function BoxRow({ box: b, onOpen }: { box: Box; onOpen: () => void }) {
         <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
           <span className="font-mono text-[14.5px] font-medium text-ink">{b.id}</span>
           {b.project && <span className="font-mono text-[12.5px] text-ink-3">{b.project}</span>}
-          {bad && <span className="font-mono text-[12.5px] text-err">{b.state}</span>}
+          {b.state !== "running" && (
+            <span className={`font-mono text-[12.5px] ${bad ? "text-err" : "text-sleep"}`}>{b.state}</span>
+          )}
         </div>
 
         {urgent.map((t) => (
@@ -118,7 +120,7 @@ function BoxRow({ box: b, onOpen }: { box: Box; onOpen: () => void }) {
             {(b.unpushed ?? 0) > 0 && ` · ${b.unpushed} unpushed`}
           </span>
           {summary && <span>{summary}</span>}
-          <span>{b.machine || b.worker}</span>
+          {b.machine && <span>{b.machine}</span>}
           <span>
             {b.vcpus} vCPU / {Math.round(b.mem_mib / 1024)} GB
           </span>
