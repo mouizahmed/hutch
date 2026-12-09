@@ -408,6 +408,15 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 	if !tok.AllowsBox(id) {
 		return api.Box{}, http.StatusForbidden, errors.New("forbidden")
 	}
+	// A fork copies its source's files and logins, so the token must reach the
+	// source too. A project box carries the project's secret files, which only
+	// a token for every box (as admin's are) may read.
+	if req.From != "" && !tok.AllowsBox(req.From) {
+		return api.Box{}, http.StatusForbidden, fmt.Errorf("forbidden: this token can't reach %s", req.From)
+	}
+	if req.Project != "" && len(tok.Boxes) > 0 {
+		return api.Box{}, http.StatusForbidden, errors.New("forbidden: a token limited to some boxes can't start project boxes, which hold the project's secrets")
+	}
 	egressMode, domains, err := validateEgressRequest(req.Egress, req.Domains)
 	if err != nil {
 		return api.Box{}, http.StatusBadRequest, err

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -829,18 +830,12 @@ func (s *Server) httpRestoreSnapshot(w http.ResponseWriter, r *http.Request, tok
 	}
 	mode := strings.ToLower(strings.TrimSpace(req.Mode))
 	if mode == "" || mode == "new_box" {
-		raw, _ := json.Marshal(api.ForkParams{
-			ID:          strings.TrimSpace(req.Name),
-			Source:      boxID,
-			Credentials: []string{"*"},
-		})
-		if strings.TrimSpace(req.Name) == "" {
-			raw, _ = json.Marshal(api.ForkParams{
-				ID:          boxID + "-restored-" + randomHex(2),
-				Source:      boxID,
-				Credentials: []string{"*"},
-			})
+		id := cmp.Or(strings.TrimSpace(req.Name), boxID+"-restored-"+randomHex(2))
+		if !tok.AllowsBox(id) {
+			writeJSONErrorCode(w, http.StatusForbidden, "forbidden", "forbidden")
+			return
 		}
+		raw, _ := json.Marshal(api.ForkParams{ID: id, Source: boxID, Credentials: []string{"*"}})
 		res, err := s.boxFork(r.Context(), raw, nil)
 		if err != nil {
 			writeErr(w, err)
@@ -1345,4 +1340,3 @@ func (s *Server) httpOAuthCancel(w http.ResponseWriter, r *http.Request, _ *api.
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"cancelled": sess != nil})
 }
-

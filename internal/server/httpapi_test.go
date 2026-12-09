@@ -1092,3 +1092,23 @@ func TestDefaultTemplate(t *testing.T) {
 		t.Fatalf("custom image: boots %d %v, forks %d", boots, bootImages, forks)
 	}
 }
+
+// A token limited to some boxes can't fork another box, or start a project box
+// (which holds the project's secret files). Audit 2026-12-09 S1/S6.
+func TestCreateBoxScopedTokenSources(t *testing.T) {
+	s := newTestServer(t)
+	mine := &api.APIToken{Scopes: []string{"boxes:write"}, Boxes: []string{"mine"}}
+	for _, req := range []createBoxHTTPRequest{
+		{ID: "mine", From: "victim"},
+		{ID: "mine", Project: "github.com/me/app"},
+	} {
+		if _, status, err := s.createBoxFromReq(t.Context(), mine, req); status != http.StatusForbidden {
+			t.Fatalf("%+v: status=%d err=%v; want 403", req, status, err)
+		}
+	}
+	// Forking a box the token does reach gets past the check.
+	both := &api.APIToken{Scopes: []string{"boxes:write"}, Boxes: []string{"mine", "theirs"}}
+	if _, status, _ := s.createBoxFromReq(t.Context(), both, createBoxHTTPRequest{ID: "mine", From: "theirs"}); status == http.StatusForbidden {
+		t.Fatal("fork of a reachable box refused")
+	}
+}
