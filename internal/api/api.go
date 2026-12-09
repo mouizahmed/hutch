@@ -19,22 +19,22 @@ import (
 // Methods the server serves to the CLI. The box.* methods are also served by
 // hutchd to the server, which forwards them to the box's worker.
 const (
-	BoxList    = "box.list"
-	BoxBoot    = "box.boot"
-	BoxFork    = "box.fork"
-	BoxSleep   = "box.sleep"
-	BoxWake    = "box.wake"
-	BoxRm      = "box.rm"
-	BoxExec    = "box.exec"
-	BoxExecIn  = "box.exec_in" // a stream: exec with the caller's input
-	BoxRun     = "box.run"     // a stream: headless structured agent run
-	BoxPTY     = "box.pty"
-	BoxAttach  = "box.attach"    // a stream: attach to a native persistent thread PTY
+	BoxList     = "box.list"
+	BoxBoot     = "box.boot"
+	BoxFork     = "box.fork"
+	BoxSleep    = "box.sleep"
+	BoxWake     = "box.wake"
+	BoxRm       = "box.rm"
+	BoxExec     = "box.exec"
+	BoxExecIn   = "box.exec_in" // a stream: exec with the caller's input
+	BoxRun      = "box.run"     // a stream: headless structured agent run
+	BoxPTY      = "box.pty"
+	BoxAttach   = "box.attach"    // a stream: attach to a native persistent thread PTY
 	BoxThreadOp = "box.thread_op" // hutchd only: native persistent thread control
-	BoxConsole = "box.console"
-	BoxSerial  = "box.serial"
-	BoxRename  = "box.rename" // hutchd only
-	BoxFiles   = "box.files"  // hutchd only
+	BoxConsole  = "box.console"
+	BoxSerial   = "box.serial"
+	BoxRename   = "box.rename" // hutchd only
+	BoxFiles    = "box.files"  // hutchd only
 	// BoxGuestVersion is the protocol version a running box's hutch-guest speaks.
 	BoxGuestVersion = "box.guest_version" // hutchd only
 	BoxRestore      = "box.restore"       // hutchd only
@@ -537,15 +537,15 @@ type ReplayCallbackResult struct {
 
 // AuthSetParams stores a sealed API key or custom provider on hutchd.
 type AuthSetParams struct {
-	Name       string   `json:"name"`                 // adapter, adapter:profile, or provider name
-	Kind       string   `json:"kind,omitempty"`       // "api_key" (default) or "provider"
-	APIKey     string   `json:"api_key"`              // real secret; sealed on hutchd, never returned
-	BaseURL    string   `json:"base_url,omitempty"`   // optional HTTPS gateway/provider URL
-	Protocol   string   `json:"protocol,omitempty"`   // "anthropic" or "openai" (required for provider)
-	Env        string   `json:"env,omitempty"`        // override env var injected into boxes
+	Name       string   `json:"name"`               // adapter, adapter:profile, or provider name
+	Kind       string   `json:"kind,omitempty"`     // "api_key" (default) or "provider"
+	APIKey     string   `json:"api_key"`            // real secret; sealed on hutchd, never returned
+	BaseURL    string   `json:"base_url,omitempty"` // optional HTTPS gateway/provider URL
+	Protocol   string   `json:"protocol,omitempty"` // "anthropic" or "openai" (required for provider)
+	Env        string   `json:"env,omitempty"`      // override env var injected into boxes
 	BaseURLEnv string   `json:"base_url_env,omitempty"`
-	Header     string   `json:"header,omitempty"`     // optional extra auth header
-	Hosts      []string `json:"hosts,omitempty"`      // optional allowed HTTPS host[:port] list
+	Header     string   `json:"header,omitempty"` // optional extra auth header
+	Hosts      []string `json:"hosts,omitempty"`  // optional allowed HTTPS host[:port] list
 }
 
 type AuthRmParams struct {
@@ -862,6 +862,9 @@ type BootParams struct {
 	Egress    string   `json:"egress,omitempty"`  // "open" (default) or "allowlist"
 	Domains   []string `json:"domains,omitempty"` // allowed DNS domains when Egress == "allowlist"
 	Store     *Store   `json:"store,omitempty"`
+	// Credentials are the logins the box is granted, as for a fork. Unset (null)
+	// grants all of them; an empty list grants none.
+	Credentials []string `json:"credentials"`
 }
 
 // ForkParams forks Source, or with Project the project's newest template version,

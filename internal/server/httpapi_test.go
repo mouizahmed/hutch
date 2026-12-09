@@ -16,6 +16,7 @@ import (
 
 	"github.com/hashicorp/yamux"
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/auth"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/headless"
 	"github.com/mouizahmed/hutch/internal/mcpserver"
@@ -38,7 +39,8 @@ func serveWorkerWithStreams(t *testing.T, s *Server, id string, info api.Worker,
 	}
 	t.Cleanup(func() { sess.Close(); srv.Close() })
 	ok := func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil }
-	for _, m := range []string{api.WorkerSettings, api.WorkerKeys} {
+	// box.files: a booted box gets the user layer written into it.
+	for _, m := range []string{api.WorkerSettings, api.WorkerKeys, api.BoxFiles} {
 		if mux[m] == nil {
 			mux[m] = ok
 		}
@@ -849,5 +851,83 @@ func TestHTTPMCPEndpoint(t *testing.T) {
 	deniedResult := deniedResp["result"].(map[string]any)
 	if isErr, _ := deniedResult["isError"].(bool); !isErr {
 		t.Fatalf("expected isError:true for missing run scope, got: %+v", deniedResult)
+	}
+}
+
+// TestImageBootGetsUserLayer: a box booted straight from an image gets the
+// user layer and its granted logins, as placeholders, like a forked box. The
+// API grants all of them; an empty credentials list grants none.
+func TestImageBootGetsUserLayer(t *testing.T) {
+	s := newTestServer(t)
+	var (
+		mu    sync.Mutex
+		wrote = map[string][]string{}
+	)
+	ok := func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return rpc.ExitCode(0), nil }
+	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "m1", CPUs: 8, MemMiB: 16384}, rpc.Mux{
+		api.BoxBoot: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.BootParams
+			_ = json.Unmarshal(raw, &p)
+			return api.Box{ID: p.ID, State: "running", Image: p.Image, VCPUs: p.VCPUs, MemMiB: p.MemMiB, Created: time.Now().UTC()}, nil
+		},
+		api.BoxGuestVersion: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return 4, nil },
+		api.BoxExec:         ok,
+		api.BoxFiles: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.FilesParams
+			_ = json.Unmarshal(raw, &p)
+			mu.Lock()
+			defer mu.Unlock()
+			for _, f := range p.Files.Files {
+				wrote[p.ID] = append(wrote[p.ID], f.Path+"="+string(f.Data))
+			}
+			return nil, nil
+		},
+	}, nil)
+	// A gh login, as hutchd's own sign-in leaves it.
+	if _, err := s.storeHostOAuthToken(t.Context(), &oauthSession{adapter: "gh"}, &auth.Token{AccessToken: "gho_realtoken1234567890abcdef"}); err != nil {
+		t.Fatal(err)
+	}
+	ghLogin := func(id string) string {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, f := range wrote[id] {
+			if strings.HasPrefix(f, "~/.config/gh/hosts.yml=") {
+				return f
+			}
+		}
+		return ""
+	}
+
+	raw, _ := json.Marshal(api.TokenCreateParams{Name: "admin", Scopes: []string{"admin"}})
+	res, err := s.tokenCreate(t.Context(), raw, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(s.HTTPHandler())
+	defer ts.Close()
+	r := doHTTPJSON(t, http.MethodPost, ts.URL+"/v1/boxes", res.(api.TokenCreateResult).Secret, map[string]any{"id": "api-box", "image": "base"})
+	r.Body.Close()
+	if r.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /v1/boxes = %d", r.StatusCode)
+	}
+	if f := ghLogin("api-box"); !strings.Contains(f, "gho_hutch") || strings.Contains(f, "realtoken") {
+		t.Fatalf("API box's gh login = %q, want a placeholder", f)
+	}
+
+	// The CLI sends the credentials setting: null grants all, [] none.
+	for id, creds := range map[string][]string{"all-box": nil, "none-box": {}} {
+		raw, _ := json.Marshal(api.BootParams{ID: id, Image: "base", VCPUs: 2, MemMiB: 2048, Credentials: creds})
+		if _, err := s.boxBoot(t.Context(), raw, nil); err != nil {
+			t.Fatalf("boot %s: %v", id, err)
+		}
+	}
+	if !strings.Contains(ghLogin("all-box"), "gho_hutch") {
+		t.Fatal("a box booted with no credentials setting got no gh login")
+	}
+	mu.Lock()
+	n := len(wrote["none-box"])
+	mu.Unlock()
+	if ghLogin("none-box") != "" || n == 0 {
+		t.Fatalf("credentials=[] box: gh login %q, %d files (want config only)", ghLogin("none-box"), n)
 	}
 }

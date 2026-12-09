@@ -176,6 +176,11 @@ func (s *Server) boxBoot(ctx context.Context, params json.RawMessage, out *rpc.O
 		return nil, err
 	}
 	defer release()
+	creds := p.Credentials
+	if creds == nil {
+		creds = []string{"*"}
+	}
+	p.Credentials = nil // the worker doesn't take them
 	b, err := s.callForBox(ctx, w, api.BoxBoot, p)
 	if err != nil {
 		msg := err.Error()
@@ -191,6 +196,11 @@ func (s *Server) boxBoot(ctx context.Context, params json.RawMessage, out *rpc.O
 			s.store.event(p.ID, api.BoxBoot, "failed: "+msg)
 		}
 		return nil, err
+	}
+	// Like a fork, a box booted from an image gets the user layer: agent
+	// config and its granted logins, as placeholders.
+	if err := s.applyUserLayer(ctx, w, b.ID, creds); err != nil {
+		return b, err
 	}
 	return b, nil
 }

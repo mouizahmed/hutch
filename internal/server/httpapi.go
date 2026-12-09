@@ -453,14 +453,15 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 		mem = 2048
 	}
 	raw, err := json.Marshal(api.BootParams{
-		ID:        id,
-		Image:     image,
-		VCPUs:     vcpus,
-		MemMiB:    mem,
-		DiskBytes: req.DiskBytes,
-		Worker:    req.Worker,
-		Egress:    egressMode,
-		Domains:   domains,
+		ID:          id,
+		Image:       image,
+		VCPUs:       vcpus,
+		MemMiB:      mem,
+		DiskBytes:   req.DiskBytes,
+		Worker:      req.Worker,
+		Egress:      egressMode,
+		Domains:     domains,
+		Credentials: []string{"*"},
 	})
 	if err != nil {
 		return api.Box{}, http.StatusInternalServerError, err
