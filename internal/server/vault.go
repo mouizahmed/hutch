@@ -168,7 +168,7 @@ func checkBucket(ctx context.Context, b bucket.Bucket) error {
 	}
 	defer b.Delete(ctx, probe)
 	if err := b.Put(ctx, probe, []byte("probe"), true); !errors.Is(err, bucket.ErrExists) {
-		return fmt.Errorf("the bucket doesn't support conditional writes (If-None-Match); Hutch needs them (%v)", err)
+		return fmt.Errorf("the bucket doesn't support conditional writes (If-None-Match); Hutch needs them (%w)", err)
 	}
 	return nil
 }

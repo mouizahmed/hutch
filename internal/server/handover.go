@@ -150,7 +150,7 @@ func (s *Server) machineLead(ctx context.Context, params json.RawMessage, out *r
 	v := s.vault.Load()
 	l, err := s.store.link()
 	if v == nil || l == nil || err != nil {
-		return nil, fmt.Errorf("a handover needs a bucket and the worker link: %v", err)
+		return nil, fmt.Errorf("a handover needs a bucket and the worker link: %w", err)
 	}
 	cfg, err := s.settings()
 	if err != nil {

@@ -96,7 +96,7 @@ func (r remote) run(script string) error {
 	var out bytes.Buffer
 	c.Stdout, c.Stderr = &out, &out
 	if err := c.Run(); err != nil {
-		return fmt.Errorf("%v: %s", err, strings.TrimSpace(out.String()))
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(out.String()))
 	}
 	return nil
 }
@@ -146,7 +146,7 @@ sudo mv -T -- "$tmp" %s`,
 	var out bytes.Buffer
 	c.Stdin, c.Stdout, c.Stderr = pr, &out, &out
 	if err := c.Run(); err != nil {
-		return fmt.Errorf("upload %s: %v: %s", filepath.Base(local), err, strings.TrimSpace(out.String()))
+		return fmt.Errorf("upload %s: %w: %s", filepath.Base(local), err, strings.TrimSpace(out.String()))
 	}
 	return nil
 }
@@ -205,7 +205,7 @@ func (r remote) probe() (probe, error) {
 	c.Stderr = &stderr
 	out, err := c.Output()
 	if err != nil {
-		return probe{}, fmt.Errorf("ssh %s: %v: %s", r.host, err, strings.TrimSpace(stderr.String()))
+		return probe{}, fmt.Errorf("ssh %s: %w: %s", r.host, err, strings.TrimSpace(stderr.String()))
 	}
 	p := probe{values: map[string]string{}}
 	sc := bufio.NewScanner(bytes.NewReader(out))
@@ -550,7 +550,7 @@ fi`, bk, buildkitVersion, goarch, buildkitSHA256[arch]))); err != nil {
 			c := r.cmd("sudo hutchd image build base")
 			c.Stdout, c.Stderr = &out, &out
 			if err := c.Run(); err != nil {
-				return fmt.Errorf("default image: %v\n%s", err, lastLines(out.String(), 30))
+				return fmt.Errorf("default image: %w\n%s", err, lastLines(out.String(), 30))
 			}
 			fmt.Println("  ✓ default image")
 		}
@@ -897,7 +897,7 @@ first time you use them. Then the new machine is your machine.`,
 			var out bytes.Buffer
 			c.Stdin, c.Stdout, c.Stderr = bytes.NewReader(body), &out, &out
 			if err := c.Run(); err != nil {
-				return fmt.Errorf("restore: %v: %s", err, strings.TrimSpace(out.String()))
+				return fmt.Errorf("restore: %w: %s", err, strings.TrimSpace(out.String()))
 			}
 			fmt.Print("  ✓ " + out.String())
 			if err := r.run("sudo systemctl restart hutchd && for i in $(seq 50); do [ -S /run/hutch/api.sock ] && exit 0; sleep 0.2; done; exit 1"); err != nil {

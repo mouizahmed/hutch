@@ -257,7 +257,7 @@ func (c *linkCertCache) get(l *linkState) (*tls.Certificate, error) {
 func (s *Server) listenLink(ctx context.Context, addr string) (net.Addr, error) {
 	l, err := s.store.link()
 	if err != nil || l == nil {
-		return nil, fmt.Errorf("no link CA: %v", err)
+		return nil, fmt.Errorf("no link CA: %w", err)
 	}
 	pool := x509.NewCertPool()
 	pool.AddCert(l.ca.Cert)
