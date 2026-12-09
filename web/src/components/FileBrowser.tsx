@@ -283,10 +283,17 @@ export function FileBrowser({
   // used in the last ten minutes, check the open file's revision every few
   // seconds. An agent's change loads in place when there are no unsaved edits;
   // with unsaved edits, the conflict shows at once instead of at the next save.
+  // The same tick re-lists the folders open in the tree.
   const filesRef = useRef(files);
   filesRef.current = files;
   const activeRef = useRef(active);
   activeRef.current = active;
+  const dirsRef = useRef(dirs);
+  dirsRef.current = dirs;
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
+  const treeOpenRef = useRef(treeOpen);
+  treeOpenRef.current = treeOpen;
   const lastUse = useRef(Date.now());
   const [live, setLive] = useState(true);
   const [updated, setUpdated] = useState<string | null>(null);
@@ -312,12 +319,48 @@ export function FileBrowser({
     if (!isRunning) return;
     let polling = false;
     let unsupported = false;
+    let listing = false;
+    // The tree: re-list each folder on screen (expanded, under expanded
+    // parents) without a loading state, and touch state only when a listing
+    // changed, so an agent's new, deleted or resized files show up.
+    const shownDirs = () => {
+      const exp = expandedRef.current;
+      const shown = (p: string): boolean => p === "" || (exp.has(p) && shown(parentOf(p)));
+      return [...exp].filter((p) => shown(p) && dirsRef.current[p] && !dirsRef.current[p].loading).slice(0, 24);
+    };
+    const treeTick = async () => {
+      // On a phone the tree is hidden while the editor is open.
+      if (listing || (!treeOpenRef.current && window.innerWidth < 768)) return;
+      listing = true;
+      try {
+        const paths = shownDirs();
+        const got = await Promise.allSettled(paths.map((p) => api.listWorkspace(box.id, p)));
+        setDirs((prev) => {
+          let next = prev;
+          got.forEach((r, i) => {
+            const p = paths[i];
+            const cur = prev[p];
+            // Gone (its parent's listing drops it), or reloaded by hand meanwhile.
+            if (r.status !== "fulfilled" || !cur || cur.loading) return;
+            const l = r.value;
+            if (!cur.error && !!cur.truncated === !!l.truncated && JSON.stringify(cur.entries) === JSON.stringify(l.entries)) return;
+            if (next === prev) next = { ...prev };
+            next[p] = { entries: l.entries, loading: false, error: null, truncated: l.truncated };
+          });
+          return next;
+        });
+      } finally {
+        listing = false;
+      }
+    };
     const watchable = (f: OpenFile | undefined): f is OpenFile =>
       !!f && !f.loading && !f.saving && !f.error && !!f.revision && !f.meta?.binary && !f.meta?.too_large;
     const tick = async () => {
       const fresh = Date.now() - lastUse.current < 10 * 60 * 1000;
       setLive(fresh);
-      if (!fresh || polling || unsupported || document.visibilityState !== "visible") return;
+      if (!fresh || document.visibilityState !== "visible") return;
+      void treeTick();
+      if (polling || unsupported) return;
       const path = activeRef.current;
       const start = filesRef.current.find((x) => x.path === path);
       if (!path || !watchable(start)) return;
