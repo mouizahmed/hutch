@@ -38,7 +38,7 @@ export function agentLabel(name: string): string {
 
 type PaneStatus = "connecting" | "connected" | "closed" | "error";
 
-export interface PaneState {
+interface PaneState {
   status: PaneStatus;
   msg: string;
   cols: number;
@@ -131,10 +131,8 @@ const XTERM_THEME_LIGHT = {
 interface TerminalPaneProps {
   boxId: string;
   thread: number;
-  /** "serial" attaches to the VM's serial console instead of a thread; "login"
-   * runs the login adapter's login command (login boxes only). */
-  mode?: "thread" | "serial" | "login";
-  login?: string;
+  /** "serial" attaches to the VM's serial console instead of a thread. */
+  mode?: "thread" | "serial";
   theme: "light" | "dark";
   active: boolean;
   fullscreen: boolean;
@@ -147,11 +145,10 @@ interface TerminalPaneProps {
   onRegisterSender: (send: ((seq: string) => void) | null) => void;
 }
 
-export function TerminalPane({
+function TerminalPane({
   boxId,
   thread,
   mode = "thread",
-  login,
   theme,
   active,
   fullscreen,
@@ -301,7 +298,7 @@ export function TerminalPane({
       const url =
         mode === "serial"
           ? api.serialWSURL(boxId, { rows, cols })
-          : api.attachWSURL(boxId, mode === "login" ? { login, rows, cols } : { thread, rows, cols });
+          : api.attachWSURL(boxId, { thread, rows, cols });
       ws = new WebSocket(url);
       ws.binaryType = "arraybuffer";
       wsRef.current = ws;
@@ -461,7 +458,7 @@ export function TerminalPane({
       term?.dispose();
       containerRef.current?.replaceChildren();
     };
-  }, [boxId, thread, mode, login, reconnectSeq, localReconnect, reportState, sendVisibility]);
+  }, [boxId, thread, mode, reconnectSeq, localReconnect, reportState, sendVisibility]);
 
   // Update xterm theme live when Light/Dark changes without reconnecting.
   useEffect(() => {

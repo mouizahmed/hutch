@@ -9,7 +9,6 @@ headless_resume = "claude -p --resume {session_id} --output-format stream-json -
 headless_format = "claude-stream-json"
 model       = "--model {model}"
 models      = ["fable", "opus", "sonnet", "haiku"]
-login       = "claude auth login"
 sessions    = "~/.claude/projects/**/*.jsonl"
 credentials = [
   { file = "~/.claude/.credentials.json", keys = ["claudeAiOauth"], secrets = ["accessToken", "refreshToken"] },

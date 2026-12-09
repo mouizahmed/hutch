@@ -8,17 +8,13 @@ Hutch runs each agent's own CLI in a box, as you would on your computer. This pa
 hutch login claude gh      # or codex, or any of them
 ```
 
-Each login runs the tool's own sign-in flow in a temporary box: a browser link or a device code, as usual. Hutch keeps the result on the machine, encrypted, and removes the box. With no names, `hutch login` signs in whatever isn't signed in yet.
+The machine signs in to each provider itself, with the tool's own sign-in: GitHub shows a code to approve, and Claude and Codex give you a link, then take the code or the address you land on, pasted back. No box is involved. Hutch keeps the login on the machine, encrypted, and writes the tool's own login files into boxes. With no names, `hutch login` signs in whatever isn't signed in yet. The web console's Agents & Proxying page does the same.
+
+An agent without a sign-in Hutch knows, such as OpenCode or one you add, uses an API key instead: `hutch auth set <agent>`.
 
 Every box gets the logins, but never the real tokens. A box holds placeholders, and a proxy on the machine swaps them for the real credentials only in requests to that agent's own hosts, such as `anthropic.com` for Claude. Refreshes happen on the machine, so one box refreshing a login doesn't sign the others out. See the [security model](security.md#credentials) for what this protects and what it doesn't.
 
 `gh` gives boxes Git access to your GitHub repositories, which private projects need, and the `gh` command.
-
-To keep a login you already made inside a box:
-
-```sh
-hutch login --from <box> claude
-```
 
 To sign in again, for a different account or after a provider revokes the login, run `hutch login <agent>` again.
 

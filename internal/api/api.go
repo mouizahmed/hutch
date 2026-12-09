@@ -49,11 +49,8 @@ const (
 	// each change.
 	Events = "events"
 
-	UserGet            = "user.get"
-	UserPutConfig      = "user.put_config"
-	UserLoginBox       = "user.login_box"
-	UserCapture        = "user.capture"
-	UserReplayCallback = "user.replay_callback"
+	UserGet       = "user.get"
+	UserPutConfig = "user.put_config"
 
 	AuthSet           = "auth.set"
 	AuthRm            = "auth.rm"
@@ -529,15 +526,6 @@ type UserPutConfigParams struct {
 	KeepSecrets bool `json:"keep_secrets,omitempty"`
 }
 
-type ReplayCallbackParams struct {
-	Box string `json:"box"`
-	URL string `json:"url"`
-}
-
-type ReplayCallbackResult struct {
-	Status string `json:"status"`
-}
-
 // AuthSetParams stores a sealed API key or custom provider on hutchd.
 type AuthSetParams struct {
 	Name       string   `json:"name"`               // adapter, adapter:profile, or provider name
@@ -606,15 +594,6 @@ type AuthOAuthCompleteParams struct {
 
 type AuthUsageResult struct {
 	Usage []keys.Usage `json:"usage"`
-}
-
-type LoginParams struct {
-	Adapters []string `json:"adapters"`
-}
-
-type CaptureParams struct {
-	Box     string `json:"box"`
-	Adapter string `json:"adapter"`
 }
 
 type FilesParams struct {

@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bufio"
 	"cmp"
 	"context"
 	"crypto/rand"
@@ -11,7 +10,6 @@ import (
 	"fmt"
 	"log"
 	"maps"
-	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -23,7 +21,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
-	"github.com/mouizahmed/hutch/internal/wire"
 )
 
 const (
@@ -1062,50 +1059,6 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		ExpiresAt: tok.ExpiresAt,
 		Updated:   now,
 	}, nil
-}
-
-// --- Callback Replay for Sandboxed CLI Login (Web UI / Phone / Headless) ---
-
-func (s *Server) userReplayCallback(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.ReplayCallbackParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	if p.Box == "" {
-		return nil, errors.New("box is required")
-	}
-	port, reqURI, hostHeader, err := auth.ValidateRedirectLoopback(p.URL)
-	if err != nil {
-		return nil, err
-	}
-	w, err := s.workerFor(p.Box)
-	if err != nil {
-		return nil, err
-	}
-	dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	conn, err := rpc.OpenStream(dctx, w.sess, api.BoxDial, api.DialParams{ID: p.Box, Port: port})
-	if err != nil {
-		return nil, fmt.Errorf("dial %s:%d: %w", p.Box, port, err)
-	}
-	defer conn.Close()
-	var r guestproto.Response
-	if err := wire.Read(conn, &r); err != nil || r.Type != guestproto.RespOK {
-		if err == nil {
-			err = errors.New(r.Error)
-		}
-		return nil, fmt.Errorf("box %s:%d refused callback: %w", p.Box, port, err)
-	}
-	req := fmt.Sprintf("GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: hutch-callback-bridge\r\nConnection: close\r\n\r\n", reqURI, hostHeader)
-	if _, err := conn.Write([]byte(req)); err != nil {
-		return nil, fmt.Errorf("send callback to %s:%d: %w", p.Box, port, err)
-	}
-	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
-	if err != nil {
-		return nil, fmt.Errorf("read callback response from %s:%d: %w", p.Box, port, err)
-	}
-	resp.Body.Close()
-	return api.ReplayCallbackResult{Status: resp.Status}, nil
 }
 
 // --- Auth Status, Health & Usage ---

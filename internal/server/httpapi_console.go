@@ -1159,8 +1159,6 @@ type oauthAdapter struct {
 	Name  string `json:"name"`
 	Agent bool   `json:"agent"`
 	Flow  string `json:"flow,omitempty"` // empty: needs the advanced fields
-	// Login: it has a login command to run in a scratch login box.
-	Login bool `json:"login,omitempty"`
 }
 
 // httpOAuthAdapters lists every adapter for the OAuth wizard; Flow is set on
@@ -1173,7 +1171,7 @@ func (s *Server) httpOAuthAdapters(w http.ResponseWriter, r *http.Request, _ *ap
 	}
 	out := make([]oauthAdapter, 0, len(set))
 	for _, a := range set.Sorted() {
-		o := oauthAdapter{Name: a.Name, Agent: a.Agent(), Login: a.Login != ""}
+		o := oauthAdapter{Name: a.Name, Agent: a.Agent()}
 		if a.OAuth != nil {
 			o.Flow = a.OAuth.Flow
 		}
@@ -1348,107 +1346,3 @@ func (s *Server) httpOAuthCancel(w http.ResponseWriter, r *http.Request, _ *api.
 	writeJSON(w, http.StatusOK, map[string]bool{"cancelled": sess != nil})
 }
 
-// loginBoxPrefix names the scratch boxes user.login_box starts. The console's
-// login-box routes act only on these.
-const loginBoxPrefix = "login-"
-
-func loginBoxID(w http.ResponseWriter, r *http.Request) (string, bool) {
-	id := r.PathValue("id")
-	if !strings.HasPrefix(id, loginBoxPrefix) {
-		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("%q is not a login box", id))
-		return "", false
-	}
-	return id, true
-}
-
-// httpLoginBox starts a scratch login box with the adapter installed, for an
-// agent with no host-side OAuth. Progress streams as SSE when asked; the
-// result is the box. A box finished after the page went away is removed.
-func (s *Server) httpLoginBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	var p struct {
-		Adapter string `json:"adapter"`
-	}
-	if err := decodeJSONBody(r, &p, false); err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	set, err := s.adapters()
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	if a := set[p.Adapter]; a == nil || a.Login == "" {
-		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("no login for %q", p.Adapter))
-		return
-	}
-	stream := newSSEOpStream(w, r)
-	raw, _ := json.Marshal(api.LoginParams{Adapters: []string{p.Adapter}})
-	res, err := s.userLoginBox(context.WithoutCancel(r.Context()), raw, stream.Out())
-	if err != nil {
-		stream.Error(err)
-		return
-	}
-	b := res.(api.Box)
-	if r.Context().Err() != nil {
-		_ = s.removeBox(context.Background(), b.ID)
-		return
-	}
-	stream.Done(http.StatusOK, map[string]any{"box": b})
-}
-
-// httpLoginBoxCapture saves the login an adapter left in a login box.
-func (s *Server) httpLoginBoxCapture(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	id, ok := loginBoxID(w, r)
-	if !ok {
-		return
-	}
-	var p struct {
-		Adapter string `json:"adapter"`
-	}
-	if err := decodeJSONBody(r, &p, false); err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	raw, _ := json.Marshal(api.CaptureParams{Box: id, Adapter: p.Adapter})
-	res, err := s.userCapture(r.Context(), raw, nil)
-	if err != nil {
-		msg := err.Error()
-		switch {
-		case strings.HasPrefix(msg, "no adapter "):
-			writeJSONError(w, http.StatusBadRequest, msg)
-		case strings.Contains(msg, "did the login finish"), strings.Contains(msg, "managed login"):
-			writeJSONError(w, http.StatusConflict, msg)
-		default:
-			writeErr(w, err)
-		}
-		return
-	}
-	writeJSON(w, http.StatusOK, res)
-}
-
-// httpLoginBoxCallback replays a pasted http://localhost:<port>/... redirect
-// into the login box, where the agent's login is listening for it.
-func (s *Server) httpLoginBoxCallback(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	id, ok := loginBoxID(w, r)
-	if !ok {
-		return
-	}
-	var p struct {
-		URL string `json:"url"`
-	}
-	if err := decodeJSONBody(r, &p, false); err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if _, _, _, err := auth.ValidateRedirectLoopback(p.URL); err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	raw, _ := json.Marshal(api.ReplayCallbackParams{Box: id, URL: p.URL})
-	res, err := s.userReplayCallback(r.Context(), raw, nil)
-	if err != nil {
-		writeJSONError(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, res)
-}

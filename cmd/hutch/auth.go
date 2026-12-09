@@ -218,19 +218,6 @@ func authCommands() *cobra.Command {
 	}
 	importCmd.Flags().BoolVar(&importYes, "yes", false, "import without asking")
 
-	callbackCmd := &cobra.Command{
-		Use:   "callback <box> <url>",
-		Short: "Replay a pasted http://localhost:<port>/callback URL into a login box",
-		Args:  cobra.ExactArgs(2),
-		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			var res api.ReplayCallbackResult
-			if err := rpc.Call(ctx, sess, api.UserReplayCallback, api.ReplayCallbackParams{Box: args[0], URL: args[1]}, &res); err != nil {
-				return err
-			}
-			fmt.Printf("Replayed callback to %s (%s).\n", args[0], res.Status)
-			return nil
-		}),
-	}
 
 	var usageJSON bool
 	usageCmd := &cobra.Command{
@@ -354,7 +341,7 @@ func authCommands() *cobra.Command {
 	}
 
 	providerCmd.AddCommand(provAddCmd, provListCmd, provRmCmd)
-	authCmd.AddCommand(statusCmd, setCmd, rmCmd, oauthLoginCmd, importCmd, callbackCmd, usageCmd, providerCmd)
+	authCmd.AddCommand(statusCmd, setCmd, rmCmd, oauthLoginCmd, importCmd, usageCmd, providerCmd)
 	return authCmd
 }
 

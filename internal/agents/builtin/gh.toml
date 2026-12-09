@@ -1,7 +1,5 @@
 # A login, not an agent: GitHub access for git and gh in every box.
 name        = "gh"
-# No prompts: hutchd sets up git credentials from the login in every box.
-login       = "GH_PROMPT_DISABLED=1 gh auth login --hostname github.com --git-protocol https --web"
 credentials = [{ file = "~/.config/gh/hosts.yml", secrets = ["oauth_token"] }]
 hosts       = ["github.com", "api.github.com"]
 api_key     = { env = "GH_TOKEN", hosts = ["github.com", "api.github.com"] }

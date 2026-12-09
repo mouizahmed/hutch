@@ -179,21 +179,3 @@ func TestJWTExpiryAndHealth(t *testing.T) {
 	}
 }
 
-func TestValidateRedirectLoopback(t *testing.T) {
-	port, uri, host, err := ValidateRedirectLoopback("http://localhost:1455/auth/callback?code=abc&state=xyz")
-	if err != nil || port != 1455 || uri != "/auth/callback?code=abc&state=xyz" || host != "localhost:1455" {
-		t.Fatalf("valid loopback failed: %d %q %q %v", port, uri, host, err)
-	}
-	for _, bad := range []string{
-		"https://localhost:1455/cb",
-		"http://evil.example:1455/cb",
-		"http://169.254.169.254:80/latest/meta-data/",
-		"http://localhost/cb",
-		"http://localhost:99999/cb",
-		"http://localhost:1455/cb\r\nX-Injected: 1",
-	} {
-		if _, _, _, err := ValidateRedirectLoopback(bad); err == nil {
-			t.Errorf("expected rejection for %q", bad)
-		}
-	}
-}

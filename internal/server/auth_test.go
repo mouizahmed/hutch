@@ -630,7 +630,7 @@ func TestHTTPOAuthWizard(t *testing.T) {
 	device := `{"adapter":"gh","flow":"device","client_id":"cid","device_url":"` + prov.URL + `/device","token_url":"` + prov.URL + `/token"}`
 
 	// gh is a login, not an agent, but the wizard offers it with its flow.
-	if code, b := do(admin, "GET", "/v1/auth/oauth", ""); code != http.StatusOK || !strings.Contains(b, `{"name":"gh","agent":false,"flow":"device","login":true}`) {
+	if code, b := do(admin, "GET", "/v1/auth/oauth", ""); code != http.StatusOK || !strings.Contains(b, `{"name":"gh","agent":false,"flow":"device"}`) {
 		t.Fatalf("GET /v1/auth/oauth = %d %s", code, b)
 	}
 	if code, _ := do(reader, "POST", "/v1/auth/oauth", device); code != http.StatusForbidden {

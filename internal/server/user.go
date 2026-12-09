@@ -3,8 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +11,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/BurntSushi/toml"
 
@@ -384,176 +381,6 @@ func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, s
 		}
 	}
 	return nil
-}
-
-// userLoginBox starts a scratch box from the base image with the requested agents
-// installed, for `hutch login` to run their logins in.
-func (s *Server) userLoginBox(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
-	var p api.LoginParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	set, err := s.adapters()
-	if err != nil {
-		return nil, err
-	}
-	for _, name := range p.Adapters {
-		a := set[name]
-		if a == nil || a.Login == "" {
-			return nil, fmt.Errorf("no login for %q", name)
-		}
-	}
-	var chosen need
-	var fitErr error
-	for _, n := range []need{{memMiB: 4096, vcpus: 2}, {memMiB: 2048, vcpus: 2}, {memMiB: 1024, vcpus: 1}} {
-		if fitErr = s.checkFits(ctx, n); fitErr == nil {
-			chosen = n
-			break
-		}
-	}
-	if fitErr != nil {
-		return nil, fitErr
-	}
-	stdout, stderr := out.Writers()
-	w, release, err := s.placeWait(ctx, chosen, "", "login box", stderr)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	suffix := make([]byte, 3)
-	rand.Read(suffix)
-	id := "login-" + hex.EncodeToString(suffix)
-	step(stdout, "boot %s", id)
-	b, err := s.callForBox(ctx, w, api.BoxBoot, api.BootParams{
-		ID:        id,
-		Image:     api.DefaultImage,
-		VCPUs:     chosen.vcpus,
-		MemMiB:    chosen.memMiB,
-		DiskBytes: 6 << 30, // sparse ext4 headroom for native agent installers (e.g. Claude Code ~500 MB staging+install)
-		Idle:      api.Idle{Timeout: time.Hour},
-	})
-	if err != nil {
-		return nil, err
-	}
-	for _, name := range p.Adapters {
-		a := set[name]
-		if a.Install != "" && !s.hasCommand(ctx, w, id, a.Start) {
-			step(stdout, "install %s", name)
-			if err := s.run(ctx, w, id, api.ExecParams{Argv: []string{"bash", "-eo", "pipefail", "-c", a.Install}}, stdout, stderr); err != nil {
-				s.removeBox(ctx, id)
-				return nil, err
-			}
-		}
-	}
-	return b, nil
-}
-
-// userCapture copies an adapter's credential files from a box into the user layer.
-func (s *Server) userCapture(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.CaptureParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	set, err := s.adapters()
-	if err != nil {
-		return nil, err
-	}
-	a := set[p.Adapter]
-	if a == nil {
-		return nil, fmt.Errorf("no adapter %q", p.Adapter)
-	}
-	w, err := s.awake(ctx, p.Box)
-	if err != nil {
-		return nil, err
-	}
-	files, err := s.readSources(ctx, w, p.Box, a.Credentials)
-	if err != nil {
-		return nil, err
-	}
-	if len(files) == 0 {
-		return nil, fmt.Errorf("%s left no credentials in the box; did the login finish?", p.Adapter)
-	}
-	s.keysMu.Lock()
-	known, err := s.loginSecrets(a.Name)
-	if err == nil {
-		err = checkCapturedLogin(a, files, known)
-	}
-	if err != nil {
-		s.keysMu.Unlock()
-		return nil, err
-	}
-	data, _ := json.Marshal(files)
-	v, _, err := s.store.putLayerPart(credentialsPrefix+p.Adapter, -1, data)
-	if err == nil {
-		err = s.syncSecrets(a, files)
-	}
-	if err == nil {
-		// Capturing an OAuth login supersedes any prior API-key override for the
-		// same default adapter so stale keys don't shadow OAuth or leak into env.
-		_ = s.store.deleteLayerPart(authRecordPrefix + a.Name)
-		_ = s.store.deleteLayerPart(authKeysPrefix + a.Name)
-	}
-	s.keysMu.Unlock()
-	if err != nil {
-		return nil, err
-	}
-	s.pushKeys(ctx, nil)
-	// Every running box with the login gets the new one, as placeholders: the box
-	// it was captured from too, which had the real values.
-	s.pushLogin(ctx, a.Name)
-	s.pushAuthEnv(ctx, a.Name)
-	return api.Credentials{Part: p.Adapter, Version: v, Updated: time.Now().UTC()}, nil
-}
-
-// A normal managed box already holds placeholders. Saving those as real tokens
-// would replace the working host login for every box. Metadata alone likewise
-// does not establish that an adapter left a usable login in its declared files.
-func checkCapturedLogin(a *agents.Adapter, files []guestproto.File, known []keys.Secret) error {
-	found, err := loginValues(a, files)
-	if err != nil {
-		return err
-	}
-	for value := range found {
-		for _, secret := range known {
-			if slices.Contains(secret.Placeholders, value) {
-				return fmt.Errorf("%s's files already use a managed login; run hutch login %s to log in again instead of capturing its placeholders", a.Name, a.Name)
-			}
-		}
-	}
-	if len(found) == 0 {
-		return fmt.Errorf("%s left no token fields in its declared credential files; did the login finish?", a.Name)
-	}
-	return nil
-}
-
-// readSources reads adapter sources from a box; missing files are skipped.
-const maxCredentialFileBytes = 1 << 20
-
-func (s *Server) readSources(ctx context.Context, w *workerConn, box string, sources []agents.Source) ([]guestproto.File, error) {
-	var files []guestproto.File
-	for _, src := range sources {
-		data := boundedBuffer{limit: maxCredentialFileBytes}
-		err := s.run(ctx, w, box, api.ExecParams{Argv: []string{"sh", "-c", `f="$HOME/${1#\~/}"; [ ! -f "$f" ] || cat -- "$f"`, "sh", src.File}}, &data, io.Discard)
-		if err != nil {
-			return nil, fmt.Errorf("capture %s (maximum %d bytes): %w", src.File, maxCredentialFileBytes, err)
-		}
-		if data.Len() == 0 {
-			continue
-		}
-		f := guestproto.File{Path: src.File, Mode: 0o600, Data: data.Bytes()}
-		if len(src.Keys) > 0 {
-			subset, err := agents.JSONKeys(data.Bytes(), src.Keys)
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", src.File, err)
-			}
-			if subset == nil {
-				continue
-			}
-			f.Data, f.Merge = subset, true
-		}
-		files = append(files, f)
-	}
-	return files, nil
 }
 
 // pushLogin writes adapter's login into every running box granted it.

@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { LoginBoxSheet } from "./LoginBox";
 import { ModalFrame } from "./Modals";
 import { PixelSelect } from "./PixelSelect";
 import {
@@ -39,10 +38,10 @@ function errText(err: unknown, fallback: string) {
 }
 
 /**
- * Logs an adapter in. With host-side OAuth hutchd talks to the provider and
- * seals the token, so no box is involved: Device Flow shows a code to approve
- * and hutchd waits for it; PKCE takes the pasted redirect URL. An adapter
- * without it logs in inside a scratch login box (LoginBoxSheet).
+ * Logs an adapter in: hutchd talks to the provider and seals the token, so no
+ * box is involved. Device Flow shows a code to approve and hutchd waits for
+ * it; PKCE takes the pasted code or redirect URL. An adapter that declares no
+ * OAuth can be given the settings here, or an API key instead.
  */
 export function OAuthLoginModal({
   initialAdapter,
@@ -70,9 +69,6 @@ export function OAuthLoginModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  // null: the adapter's default way, OAuth when it declares it, else a login box.
-  const [boxPref, setBoxPref] = useState<boolean | null>(null);
-  const [boxRunning, setBoxRunning] = useState(false);
   // The login in progress, so closing the dialog can cancel it.
   const pending = useRef<string | null>(null);
   const doneRef = useRef(onDone);
@@ -102,9 +98,8 @@ export function OAuthLoginModal({
 
   const info = adapters?.find((a) => a.name === adapter);
   const declared = info?.flow;
-  const useBox = boxPref ?? (!declared && !!info?.login);
-  const needsSettings = !!adapters && !declared && !useBox;
-  const showSettings = !useBox && (advanced || needsSettings);
+  const needsSettings = !!adapters && !declared;
+  const showSettings = advanced || needsSettings;
   const effectiveFlow = (showSettings ? flow : declared) as
     "device" | "pkce" | undefined;
 
@@ -145,11 +140,6 @@ export function OAuthLoginModal({
   const begin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!adapter || busy) return;
-    if (useBox) {
-      setError(null);
-      setBoxRunning(true);
-      return;
-    }
     setBusy(true);
     setError(null);
     const body: OAuthStartBody = {
@@ -351,30 +341,16 @@ export function OAuthLoginModal({
     );
   }
 
-  if (boxRunning) {
-    return (
-      <LoginBoxSheet
-        adapter={adapter}
-        onClose={onClose}
-        onDone={(name) => doneRef.current(name)}
-      />
-    );
-  }
-
-  const linkBtn =
-    "text-[13px] text-ink-2 underline decoration-line-2 underline-offset-4 hover:text-ink";
   return (
     <ModalFrame
       title="Log in"
-      footerHint={useBox ? `hutch login ${adapter}` : "hutch auth login"}
+      footerHint={`hutch login ${adapter}`}
       onClose={onClose}
     >
       <form onSubmit={begin} className="space-y-4" autoComplete="off">
         <p className="text-[13px] text-ink-2">
-          {useBox
-            ? `hutchd starts a scratch box with ${adapter} installed and runs its login in a terminal here. When the login finishes, hutchd saves it and removes the box.`
-            : "hutchd signs in to the provider itself and seals the token; no box is started for the login."}{" "}
-          Boxes only ever get a placeholder.
+          hutchd signs in to the provider itself and seals the token; boxes only
+          ever get a placeholder.
         </p>
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
@@ -384,7 +360,6 @@ export function OAuthLoginModal({
                 value={adapter}
                 onChange={(v) => {
                   setAdapter(v);
-                  setBoxPref(null);
                   setAdvanced(false);
                 }}
                 ariaLabel="Adapter"
@@ -392,9 +367,7 @@ export function OAuthLoginModal({
                   value: a.name,
                   label: a.flow
                     ? `${a.name} · ${a.flow}`
-                    : a.login
-                      ? `${a.name} · login box`
-                      : `${a.name} · settings needed`,
+                    : `${a.name} · settings needed`,
                 }))}
               />
             ) : (
@@ -403,7 +376,7 @@ export function OAuthLoginModal({
               </div>
             )}
           </div>
-          <div className={useBox ? "hidden" : ""}>
+          <div>
             <label className={label} htmlFor="oauth-profile">
               Profile (optional)
             </label>
@@ -418,47 +391,21 @@ export function OAuthLoginModal({
         </div>
         {needsSettings && (
           <p className="text-[13px] text-ink-2">
-            {adapter} has neither OAuth settings nor a login command. Fill the
-            OAuth settings in below, or add an API key instead.
+            {adapter} has no OAuth settings of its own. Fill them in below, or
+            add an API key for it instead.
           </p>
         )}
-        <div className="flex flex-wrap gap-x-5 gap-y-2">
-          {useBox ? (
-            <button
-              type="button"
-              onClick={() => {
-                setBoxPref(false);
-                setAdvanced(true);
-              }}
-              className={linkBtn}
-            >
-              Use OAuth settings instead
-            </button>
-          ) : (
-            <>
-              {!needsSettings && (
-                <button
-                  type="button"
-                  onClick={() => setAdvanced((v) => !v)}
-                  className={linkBtn}
-                >
-                  {advanced
-                    ? "Use the adapter's OAuth settings"
-                    : "Override OAuth settings"}
-                </button>
-              )}
-              {info?.login && (
-                <button
-                  type="button"
-                  onClick={() => setBoxPref(true)}
-                  className={linkBtn}
-                >
-                  Log in in a scratch box instead
-                </button>
-              )}
-            </>
-          )}
-        </div>
+        {!needsSettings && (
+          <button
+            type="button"
+            onClick={() => setAdvanced((v) => !v)}
+            className="text-[13px] text-ink-2 underline decoration-line-2 underline-offset-4 hover:text-ink"
+          >
+            {advanced
+              ? "Use the adapter's OAuth settings"
+              : "Override OAuth settings"}
+          </button>
+        )}
         {showSettings && (
           <div className="space-y-4 rounded-[2px] border border-line px-4 py-4">
             <div className="grid gap-4 sm:grid-cols-2">
@@ -568,10 +515,10 @@ export function OAuthLoginModal({
           </button>
           <button
             type="submit"
-            disabled={!adapter || busy || (!useBox && !effectiveFlow)}
+            disabled={!adapter || busy || !effectiveFlow}
             className={primaryBtn}
           >
-            {busy ? "Starting..." : useBox ? "Start login box" : "Start login"}
+            {busy ? "Starting..." : "Start login"}
           </button>
         </div>
       </form>

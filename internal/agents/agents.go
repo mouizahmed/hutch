@@ -33,9 +33,8 @@ type Adapter struct {
 	Headless       string   `toml:"headless"`
 	HeadlessResume string   `toml:"headless_resume"`
 	HeadlessFormat string   `toml:"headless_format"`
-	Login          string   `toml:"login"`
-	Sessions    string   `toml:"sessions"`
-	Credentials []Source `toml:"credentials"`
+	Sessions       string   `toml:"sessions"`
+	Credentials    []Source `toml:"credentials"`
 	// Hosts are where its logins are used (and their subdomains): the only hosts the
 	// keys proxy swaps their placeholders for real values toward.
 	Hosts []string `toml:"hosts"`
@@ -282,8 +281,8 @@ func Parse(source string, data []byte) (*Adapter, error) {
 	if a.Name == "" {
 		return nil, fmt.Errorf("%s: name is required", source)
 	}
-	if a.Start == "" && a.Login == "" && a.APIKey == nil && a.OAuth == nil {
-		return nil, fmt.Errorf("%s: needs start (an agent), login, api_key, or oauth", source)
+	if a.Start == "" && a.APIKey == nil && a.OAuth == nil {
+		return nil, fmt.Errorf("%s: needs start (an agent), api_key, or oauth", source)
 	}
 	if a.Model != "" && !strings.Contains(a.Model, "{model}") {
 		return nil, fmt.Errorf("%s: model needs {model}, like \"--model {model}\"", source)

@@ -428,14 +428,6 @@ Also: `delete`.
 
 Manage sealed API keys, host-side OAuth logins, custom providers, and usage.
 
-### hutch auth callback
-
-Replay a pasted http://localhost:`<port>`/callback URL into a login box.
-
-```text
-hutch auth callback <box> <url>
-```
-
 ### hutch auth import
 
 Import non-rotating local API keys and GitHub tokens into hutchd (skips rotating OAuth).
@@ -681,16 +673,11 @@ hutch doctor [flags]
 
 ### hutch login
 
-Log in to agents and GitHub; uses host-side OAuth when supported, else a scratch box.
+Log in to agents and GitHub: hutchd signs in to each one itself.
 
 ```text
-hutch login [<agent>...] [flags]
+hutch login [<agent>...]
 ```
-
-| Flag | |
-| --- | --- |
-| `--box` | force logging in inside a scratch box even when host-side OAuth is available |
-| `--from <string>` | save logins already made in this box instead of logging in again |
 
 ### hutch machine
 

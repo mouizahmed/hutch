@@ -10,7 +10,6 @@ headless_resume = "codex exec resume {session_id} --json {prompt}"
 headless_format = "codex-jsonl"
 model       = "--model {model}"
 models      = ["gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-luna"]
-login       = "codex login"
 sessions    = "~/.codex/sessions/**/*.jsonl"
 credentials = [{ file = "~/.codex/auth.json", secrets = ["access_token", "refresh_token", "id_token", "OPENAI_API_KEY"] }]
 hosts       = ["chatgpt.com", "openai.com"]

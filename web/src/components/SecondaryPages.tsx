@@ -484,7 +484,7 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
   const [loggingIn, setLoggingIn] = useState<string | null>(null);
   const [entries, setEntries] = useState<AuthEntry[]>([]);
   const [agents, setAgents] = useState<AgentInfo[]>([]);
-  // Adapters the console can log in (host-side OAuth or a login box), so a row can offer "Log in".
+  // Adapters hutchd can sign in to, so a row can offer "Log in".
   const [oauthReady, setOAuthReady] = useState<Set<string>>(new Set());
   const [usage, setUsage] = useState<Array<{ adapter: string; requests: number; last?: string }>>([]);
   const [loading, setLoading] = useState(true);
@@ -498,7 +498,7 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
         api.authUsage().catch(() => ({ usage: [] })),
         api.oauthAdapters().catch(() => []),
       ]);
-      setOAuthReady(new Set(oauthList.filter((a) => a.flow || a.login).map((a) => a.name)));
+      setOAuthReady(new Set(oauthList.filter((a) => a.flow).map((a) => a.name)));
       setEntries(authRes.entries ?? []);
       setAgents(agentList ?? []);
       setUsage(usageRes.usage ?? []);

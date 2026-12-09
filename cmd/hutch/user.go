@@ -15,8 +15,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/hashicorp/yamux"
 	"github.com/spf13/cobra"
@@ -456,7 +454,7 @@ func userCommands() *cobra.Command {
 			}
 			for _, a := range set.Sorted() {
 				line := fmt.Sprintf("%-8s config: %d files", a.Name, len(st.Layer.Files[a.Name]))
-				if a.Login != "" {
+				if a.OAuth != nil {
 					switch state := loginState(a, logins); state {
 					case "":
 						line += fmt.Sprintf(", logged in (updated %s)", ago(logins[a.Name].Updated))
@@ -505,7 +503,7 @@ func loginState(a *agents.Adapter, logins map[string]api.Credentials) string {
 	return ""
 }
 
-// missingLogins lists the adapters with a login that the user layer lacks.
+// missingLogins lists the adapters hutchd can sign in to that aren't logged in.
 func missingLogins(st api.UserState) ([]string, error) {
 	set, err := agents.Load(st.Layer.Adapters)
 	if err != nil {
@@ -517,7 +515,7 @@ func missingLogins(st api.UserState) ([]string, error) {
 	}
 	var missing []string
 	for _, a := range set.Sorted() {
-		if a.Login != "" && loginState(a, logins) != "" {
+		if a.OAuth != nil && loginState(a, logins) != "" {
 			missing = append(missing, a.Name)
 		}
 	}
@@ -525,11 +523,9 @@ func missingLogins(st api.UserState) ([]string, error) {
 }
 
 func loginCommand() *cobra.Command {
-	var from string
-	var useBox bool
 	cmd := &cobra.Command{
 		Use:     "login [<agent>...]",
-		Short:   "Log in to agents and GitHub; uses host-side OAuth when supported, else a scratch box",
+		Short:   "Log in to agents and GitHub: hutchd signs in to each one itself",
 		GroupID: "setup",
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			ensureGitIdentity(ctx, sess)
@@ -553,118 +549,23 @@ func loginCommand() *cobra.Command {
 				}
 			}
 			for _, n := range names {
-				if a := set[n]; a == nil || (a.Login == "" && a.OAuth == nil) {
-					return fmt.Errorf("no login for %q", n)
+				a := set[n]
+				if a == nil {
+					return fmt.Errorf("no agent %q", n)
+				}
+				if a.OAuth == nil {
+					return fmt.Errorf("%s has no sign-in through hutchd; seal an API key for it instead: hutch auth set %s", n, n)
 				}
 			}
-			if from != "" {
-				var failed []string
-				for _, n := range names {
-					var c api.Credentials
-					if err := rpc.Call(ctx, sess, api.UserCapture, api.CaptureParams{Box: from, Adapter: n}, &c); err != nil {
-						fmt.Fprintf(os.Stderr, "%s: %v\n", n, err)
-						failed = append(failed, n)
-						continue
-					}
-					fmt.Printf("Saved the %s login from %s.\n", n, from)
-				}
-				if len(failed) > 0 {
-					return fmt.Errorf("no login saved for %s", strings.Join(failed, ", "))
-				}
-				return nil
-			}
-			// Run adapters with native host-side OAuth (e.g. gh Device Flow) directly
-			// on hutchd without booting a scratch VM unless --box was explicitly asked.
-			var boxNames []string
 			for _, n := range names {
-				if !useBox && set[n].OAuth != nil {
-					if err := runHostOAuth(ctx, sess, api.AuthOAuthStartParams{Adapter: n}); err != nil {
-						return fmt.Errorf("%s host oauth: %w", n, err)
-					}
-					continue
+				if err := runHostOAuth(ctx, sess, api.AuthOAuthStartParams{Adapter: n}); err != nil {
+					return fmt.Errorf("%s: %w", n, err)
 				}
-				boxNames = append(boxNames, n)
-			}
-			if len(boxNames) == 0 {
-				return nil
-			}
-			var b api.Box
-			if err := rpc.CallOutput(ctx, sess, api.UserLoginBox, api.LoginParams{Adapters: boxNames}, &b, os.Stdout, os.Stderr); err != nil {
-				return err
-			}
-			defer rpc.Call(context.Background(), sess, api.BoxRm, api.IDParams{ID: b.ID}, nil)
-			for _, n := range boxNames {
-				fmt.Printf("\n==> %s: %s\n", n, set[n].Login)
-				stop := forwardNewPorts(ctx, sess, b.ID)
-				err := terminal(ctx, sess, b.ID, []string{"bash", "-lc", set[n].Login})
-				stop()
-				if err != nil {
-					return fmt.Errorf("%s login: %w", n, err)
-				}
-				var c api.Credentials
-				if err := rpc.Call(ctx, sess, api.UserCapture, api.CaptureParams{Box: b.ID, Adapter: n}, &c); err != nil {
-					return err
-				}
-				fmt.Printf("Saved the %s login; new boxes get it.\n", n)
 			}
 			return nil
 		}),
 	}
-	cmd.Flags().StringVar(&from, "from", "", "save logins already made in this box instead of logging in again")
-	cmd.Flags().BoolVar(&useBox, "box", false, "force logging in inside a scratch box even when host-side OAuth is available")
 	return cmd
-}
-
-// forwardNewPorts makes ports that start listening in the box reachable on this
-// machine's localhost, so a login's browser callback reaches the box.
-func forwardNewPorts(ctx context.Context, sess *yamux.Session, box string) (stop func()) {
-	ctx, cancel := context.WithCancel(ctx)
-	ports := func() map[int]bool {
-		var st guestproto.Status
-		if err := rpc.Call(ctx, sess, api.BoxStatus, api.IDParams{ID: box}, &st); err != nil {
-			return nil
-		}
-		m := map[int]bool{}
-		for _, p := range st.Ports {
-			m[p.Port] = true
-		}
-		return m
-	}
-	before := ports()
-	var mu sync.Mutex
-	var listeners []net.Listener
-	go func() {
-		for ctx.Err() == nil {
-			select {
-			case <-ctx.Done():
-			case <-time.After(500 * time.Millisecond):
-			}
-			for port := range ports() {
-				if before[port] {
-					continue
-				}
-				before[port] = true
-				ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
-				if err != nil {
-					fmt.Fprintf(os.Stderr, "\r\n[hutch] can't forward localhost:%d: %v\r\n", port, err)
-					continue
-				}
-				mu.Lock()
-				listeners = append(listeners, ln)
-				mu.Unlock()
-				fmt.Fprintf(os.Stderr, "\r\n[hutch] localhost:%d now reaches the box\r\n", port)
-				go serveForward(ctx, sess, box, port, ln)
-			}
-		}
-	}()
-	return func() {
-		cancel()
-		mu.Lock()
-		defer mu.Unlock()
-		for _, ln := range listeners {
-			ln.Close()
-		}
-	}
 }
 
 func serveForward(ctx context.Context, sess *yamux.Session, box string, port int, ln net.Listener) {

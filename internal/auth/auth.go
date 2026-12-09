@@ -14,10 +14,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -480,36 +478,3 @@ func EvaluateHealth(kind string, expiresAt time.Time, revoked bool, now time.Tim
 	return HealthValid
 }
 
-// ValidateRedirectLoopback validates a pasted OAuth callback URL before
-// replaying it into a login box's loopback port via BoxDial. Only http URLs
-// targeting localhost/127.0.0.1 with an explicit valid port and safe request URI
-// are accepted.
-func ValidateRedirectLoopback(rawURL string) (port int, requestURI string, hostHeader string, err error) {
-	rawURL = strings.TrimSpace(rawURL)
-	if strings.ContainsAny(rawURL, "\r\n") {
-		return 0, "", "", errors.New("callback URL contains control characters")
-	}
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return 0, "", "", fmt.Errorf("invalid callback URL: %w", err)
-	}
-	if u.Scheme != "http" {
-		return 0, "", "", fmt.Errorf("callback URL must use http://localhost:<port>, got %q", u.Scheme)
-	}
-	h, portStr, err := net.SplitHostPort(u.Host)
-	if err != nil {
-		return 0, "", "", errors.New("callback URL must include an explicit loopback port")
-	}
-	if !strings.EqualFold(h, "localhost") && h != "127.0.0.1" && h != "::1" {
-		return 0, "", "", fmt.Errorf("callback host %q is not loopback", h)
-	}
-	port, err = strconv.Atoi(portStr)
-	if err != nil || port < 1 || port > 65535 {
-		return 0, "", "", fmt.Errorf("invalid callback port %q", portStr)
-	}
-	reqURI := u.RequestURI()
-	if strings.ContainsAny(reqURI, "\r\n ") {
-		return 0, "", "", errors.New("callback URI contains unsafe characters")
-	}
-	return port, reqURI, u.Host, nil
-}
