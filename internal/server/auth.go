@@ -223,9 +223,19 @@ func (s *Server) authSet(ctx context.Context, params json.RawMessage, _ *rpc.Out
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
+	rec, err := s.authRecordFor(&p)
+	if err != nil {
+		return nil, err
+	}
+	return s.storeAuth(ctx, rec, p.APIKey)
+}
+
+// authRecordFor checks what to seal and says how: every error it returns is
+// the caller's to fix.
+func (s *Server) authRecordFor(p *api.AuthSetParams) (authRecord, error) {
 	p.APIKey = strings.TrimSpace(p.APIKey)
 	if err := validateAPIKeyValue(p.APIKey); err != nil {
-		return nil, err
+		return authRecord{}, err
 	}
 	kind := p.Kind
 	if kind == "" {
@@ -236,15 +246,15 @@ func (s *Server) authSet(ctx context.Context, params json.RawMessage, _ *rpc.Out
 		}
 	}
 	if kind != "api_key" && kind != "provider" {
-		return nil, fmt.Errorf("unsupported auth kind %q (want api_key or provider)", kind)
+		return authRecord{}, fmt.Errorf("unsupported auth kind %q (want api_key or provider)", kind)
 	}
 	id, adapterName, profile, err := parseAuthTarget(p.Name, kind)
 	if err != nil {
-		return nil, err
+		return authRecord{}, err
 	}
 	set, err := s.adapters()
 	if err != nil {
-		return nil, err
+		return authRecord{}, err
 	}
 
 	now := time.Now().UTC()
@@ -272,7 +282,7 @@ func (s *Server) authSet(ctx context.Context, params json.RawMessage, _ *rpc.Out
 	if rec.BaseURL != "" {
 		bh, err := hostTargetFromHTTPS(rec.BaseURL)
 		if err != nil {
-			return nil, err
+			return authRecord{}, err
 		}
 		if !slices.Contains(hosts, bh) {
 			hosts = append(hosts, bh)
@@ -281,10 +291,10 @@ func (s *Server) authSet(ctx context.Context, params json.RawMessage, _ *rpc.Out
 
 	if kind == "provider" {
 		if rec.BaseURL == "" {
-			return nil, errors.New("provider requires --base-url (https://...)")
+			return authRecord{}, errors.New("provider requires --base-url (https://...)")
 		}
 		if rec.Protocol != "anthropic" && rec.Protocol != "openai" {
-			return nil, fmt.Errorf("provider requires --protocol anthropic or openai, got %q", rec.Protocol)
+			return authRecord{}, fmt.Errorf("provider requires --protocol anthropic or openai, got %q", rec.Protocol)
 		}
 		if rec.Env == "" {
 			if rec.Protocol == "anthropic" {
@@ -299,7 +309,7 @@ func (s *Server) authSet(ctx context.Context, params json.RawMessage, _ *rpc.Out
 	} else {
 		a := set[adapterName]
 		if a == nil {
-			return nil, fmt.Errorf("unknown adapter %q", adapterName)
+			return authRecord{}, fmt.Errorf("unknown adapter %q", adapterName)
 		}
 		if a.APIKey != nil {
 			rec.Env = cmp.Or(rec.Env, a.APIKey.Env)
@@ -310,19 +320,25 @@ func (s *Server) authSet(ctx context.Context, params json.RawMessage, _ *rpc.Out
 			hosts = append(hosts, a.EffectiveHosts()...)
 		}
 		if rec.Env == "" {
-			return nil, fmt.Errorf("adapter %q does not declare [api_key].env; pass --env", adapterName)
+			return authRecord{}, fmt.Errorf("adapter %q does not declare [api_key].env; pass --env", adapterName)
 		}
 	}
 	if !validEnvVarName(rec.Env) {
-		return nil, fmt.Errorf("invalid env variable name %q", rec.Env)
+		return authRecord{}, fmt.Errorf("invalid env variable name %q", rec.Env)
 	}
 	if rec.BaseURLEnv != "" && !validEnvVarName(rec.BaseURLEnv) {
-		return nil, fmt.Errorf("invalid base_url_env variable name %q", rec.BaseURLEnv)
+		return authRecord{}, fmt.Errorf("invalid base_url_env variable name %q", rec.BaseURLEnv)
 	}
 	if len(hosts) == 0 {
-		return nil, errors.New("at least one allowed HTTPS host is required")
+		return authRecord{}, errors.New("at least one allowed HTTPS host is required")
 	}
 	rec.Hosts = hosts
+	return rec, nil
+}
+
+// storeAuth seals the key for rec and pushes it to the proxies and boxes.
+func (s *Server) storeAuth(ctx context.Context, rec authRecord, apiKey string) (api.AuthEntry, error) {
+	id := rec.ID
 
 	s.keysMu.Lock()
 	if prev, _ := s.authRecord(id); prev != nil && !prev.Created.IsZero() {
@@ -331,16 +347,16 @@ func (s *Server) authSet(ctx context.Context, params json.RawMessage, _ *rpc.Out
 	oldSecrets, err := s.authSecrets(id)
 	if err != nil {
 		s.keysMu.Unlock()
-		return nil, err
+		return api.AuthEntry{}, err
 	}
-	sec := keys.Secret{Key: keys.Norm(rec.Env), Real: p.APIKey}
+	sec := keys.Secret{Key: keys.Norm(rec.Env), Real: apiKey}
 	if len(oldSecrets) > 0 && len(oldSecrets[0].Placeholders) > 0 {
 		sec.Placeholders = slices.Clone(oldSecrets[0].Placeholders)
-		if oldSecrets[0].Real != p.APIKey && keys.IsJWT(p.APIKey) {
-			sec.Placeholders = append([]string{keys.Placeholder(p.APIKey)}, sec.Placeholders...)
+		if oldSecrets[0].Real != apiKey && keys.IsJWT(apiKey) {
+			sec.Placeholders = append([]string{keys.Placeholder(apiKey)}, sec.Placeholders...)
 		}
 	} else {
-		sec.Placeholders = []string{keys.Placeholder(p.APIKey)}
+		sec.Placeholders = []string{keys.Placeholder(apiKey)}
 	}
 	recBytes, _ := json.Marshal(rec)
 	secBytes, _ := json.Marshal([]keys.Secret{sec})
@@ -351,16 +367,16 @@ func (s *Server) authSet(ctx context.Context, params json.RawMessage, _ *rpc.Out
 	// If this is GitHub's default login, also synthesize ~/.config/gh/hosts.yml so
 	// both `gh` and `git push` work seamlessly using only the placeholder in boxes.
 	if id == "gh" {
-		ghFiles := synthesizeGHFiles(p.APIKey)
+		ghFiles := synthesizeGHFiles(apiKey)
 		ghData, _ := json.Marshal(ghFiles)
-		ghSecBytes, _ := json.Marshal([]keys.Secret{{Key: keys.Norm("oauth_token"), Real: p.APIKey, Placeholders: sec.Placeholders}})
+		ghSecBytes, _ := json.Marshal([]keys.Secret{{Key: keys.Norm("oauth_token"), Real: apiKey, Placeholders: sec.Placeholders}})
 		updates[credentialsPrefix+"gh"] = ghData
 		updates[keysPrefix+"gh"] = ghSecBytes
 	}
 	err = s.store.putLayerParts(updates)
 	s.keysMu.Unlock()
 	if err != nil {
-		return nil, err
+		return api.AuthEntry{}, err
 	}
 	s.loginWorks(id)
 	s.pushKeys(ctx, nil)

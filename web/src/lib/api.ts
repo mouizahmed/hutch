@@ -440,13 +440,27 @@ export interface Configs {
 
 export interface AuthEntry {
   name: string;
+  adapter?: string;
+  profile?: string;
   kind?: string;
   health: string;
   protocol?: string;
+  env?: string;
   base_url?: string;
   hosts?: string[];
   expires_at?: string;
+  updated?: string;
   detail?: string;
+}
+
+/** What to seal on hutchd. The key goes in and never comes back out. */
+export interface AuthSetBody {
+  name: string;
+  kind: "api_key" | "provider";
+  api_key: string;
+  base_url?: string;
+  protocol?: "anthropic" | "openai";
+  header?: string;
 }
 
 export interface AgentInfo {
@@ -906,6 +920,15 @@ export class HutchAPI {
 
   authStatus() {
     return this.request<{ entries: AuthEntry[] }>("/v1/auth/status");
+  }
+  sealAuth(body: AuthSetBody) {
+    return this.request<AuthEntry>("/v1/auth", { method: "POST", body: JSON.stringify(body) });
+  }
+  /** kind: "api_key" removes only a sealed key, "provider" a provider, "" a captured login. */
+  removeAuth(name: string, kind: "" | "api_key" | "provider") {
+    const qs = new URLSearchParams({ name });
+    if (kind) qs.set("kind", kind);
+    return this.request<{ removed: string }>(`/v1/auth?${qs}`, { method: "DELETE" });
   }
   authUsage() {
     return this.request<{ usage: Array<{ adapter: string; requests: number; last?: string }> }>("/v1/auth/usage");

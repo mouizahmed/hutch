@@ -1138,7 +1138,7 @@ export function App() {
             />
           )}
 
-          {route.page === "agents" && <AgentsPage />}
+          {route.page === "agents" && <AgentsPage onNotify={notify} />}
 
           {route.page === "events" && (
             <EventsPage

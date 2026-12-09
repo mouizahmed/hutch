@@ -996,6 +996,56 @@ func (s *Server) httpAuthUsage(w http.ResponseWriter, r *http.Request, _ *api.AP
 	writeJSON(w, http.StatusOK, res)
 }
 
+// httpAuthSet seals an API key, or a custom provider with its key, on hutchd.
+// The key is never sent back: the answer is the login's status.
+func (s *Server) httpAuthSet(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	var p api.AuthSetParams
+	if err := decodeJSONBody(r, &p, false); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if p.Kind == "" {
+		p.Kind = "api_key"
+	}
+	rec, err := s.authRecordFor(&p)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	entry, err := s.storeAuth(r.Context(), rec, p.APIKey)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, entry)
+}
+
+// httpAuthRm removes a login, a sealed key or a provider (?name=&kind=), and
+// revokes it on every machine. kind=api_key removes only a sealed key and keeps
+// a captured login; kind=provider names a provider.
+func (s *Server) httpAuthRm(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	q := r.URL.Query()
+	p := api.AuthRmParams{Name: strings.TrimSpace(q.Get("name")), Kind: q.Get("kind")}
+	if p.Name == "" {
+		writeJSONError(w, http.StatusBadRequest, "name is required")
+		return
+	}
+	if p.Kind != "" && p.Kind != "api_key" && p.Kind != "provider" {
+		writeJSONError(w, http.StatusBadRequest, "kind must be api_key, provider, or empty")
+		return
+	}
+	if _, _, _, err := parseAuthTarget(p.Name, p.Kind); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	raw, _ := json.Marshal(p)
+	if _, err := s.authRm(r.Context(), raw, nil); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"removed": p.Name})
+}
+
 func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	set, err := s.adapters()
 	if err != nil {

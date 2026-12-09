@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -412,5 +413,118 @@ func TestAgentsToInstallFiltersUnconfigured(t *testing.T) {
 	}
 	if len(skipped) != 1 || skipped[0].Name != "opencode" {
 		t.Fatalf("expected only opencode skipped, got %+v", skipped)
+	}
+}
+
+// The console seals keys and providers over HTTP: admin only, cross-origin
+// cookie requests refused, and the key never comes back. A provider's key is
+// swapped in only toward its own base URL's host.
+func TestHTTPAuthSetAndRemove(t *testing.T) {
+	s := newTestServer(t)
+	token := func(scopes ...string) string {
+		raw, _ := json.Marshal(api.TokenCreateParams{Name: strings.Join(scopes, "-"), Scopes: scopes})
+		res, err := s.tokenCreate(t.Context(), raw, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.(api.TokenCreateResult).Secret
+	}
+	admin, reader := token("admin"), token("boxes:read")
+	ts := httptest.NewServer(s.HTTPHandler())
+	defer ts.Close()
+	do := func(secret, method, path, body string, hdr ...string) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequestWithContext(t.Context(), method, ts.URL+path, strings.NewReader(body))
+		if secret != "" {
+			req.Header.Set("Authorization", "Bearer "+secret)
+		}
+		for i := 0; i+1 < len(hdr); i += 2 {
+			req.Header.Set(hdr[i], hdr[i+1])
+		}
+		r, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Body.Close()
+		var b strings.Builder
+		_, _ = io.Copy(&b, r.Body)
+		return r.StatusCode, b.String()
+	}
+	const orKey = "sk-or-v1-realsecret1234567890"
+	provider := `{"name":"openrouter","kind":"provider","protocol":"openai","base_url":"https://openrouter.ai/api/v1","api_key":"` + orKey + `"}`
+
+	if code, _ := do(reader, "POST", "/v1/auth", provider); code != http.StatusForbidden {
+		t.Fatalf("non-admin POST = %d, want 403", code)
+	}
+	if code, body := do("", "POST", "/v1/auth", provider, "Cookie", sessionCookieName+"=x", "Origin", "https://evil.example"); code != http.StatusForbidden || !strings.Contains(body, "origin_forbidden") {
+		t.Fatalf("cross-origin cookie POST = %d %s, want 403 origin_forbidden", code, body)
+	}
+	for name, body := range map[string]string{
+		"empty":     ``,
+		"http":      `{"name":"x","kind":"provider","protocol":"openai","base_url":"http://openrouter.ai","api_key":"sk-1234567890"}`,
+		"protocol":  `{"name":"x","kind":"provider","protocol":"grpc","base_url":"https://openrouter.ai","api_key":"sk-1234567890"}`,
+		"short key": `{"name":"claude","api_key":"short"}`,
+		"adapter":   `{"name":"nosuchagent","api_key":"sk-1234567890"}`,
+		"kind":      `{"name":"claude","kind":"oauth","api_key":"sk-1234567890"}`,
+	} {
+		if code, b := do(admin, "POST", "/v1/auth", body); code != http.StatusBadRequest {
+			t.Errorf("%s: POST = %d %s, want 400", name, code, b)
+		}
+	}
+
+	code, body := do(admin, "POST", "/v1/auth", provider)
+	if code != http.StatusOK || strings.Contains(body, "realsecret") || !strings.Contains(body, `"provider/openrouter"`) {
+		t.Fatalf("POST provider = %d %s", code, body)
+	}
+	if code, body := do(admin, "POST", "/v1/auth", `{"name":"claude","api_key":"sk-ant-realsecret1234567890"}`); code != http.StatusOK || !strings.Contains(body, `"api_key"`) {
+		t.Fatalf("POST claude key = %d %s", code, body)
+	}
+	_, status := do(admin, "GET", "/v1/auth/status", "")
+	if strings.Contains(status, "realsecret") || !strings.Contains(status, `"provider/openrouter"`) || !strings.Contains(status, `"openrouter.ai"`) {
+		t.Fatalf("status: %s", status)
+	}
+
+	logins, err := s.authLogins()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var or *keys.Login
+	for i := range logins {
+		if logins[i].Name == "provider/openrouter" {
+			or = &logins[i]
+		}
+	}
+	if or == nil || len(or.Hosts) != 1 || or.Hosts[0] != "openrouter.ai" {
+		t.Fatalf("provider login: %+v", or)
+	}
+	if !or.ForTarget("openrouter.ai", "443") {
+		t.Error("the provider's key isn't swapped toward its own host")
+	}
+	for _, host := range []string{"api.openai.com", "api.anthropic.com", "evil-openrouter.ai", "openrouter.ai.evil.io"} {
+		if or.ForTarget(host, "443") {
+			t.Errorf("the provider's key would be swapped toward %s", host)
+		}
+	}
+
+	if code, _ := do(admin, "DELETE", "/v1/auth?kind=provider", ""); code != http.StatusBadRequest {
+		t.Errorf("DELETE without name = %d, want 400", code)
+	}
+	if code, _ := do(admin, "DELETE", "/v1/auth?name=openrouter&kind=bogus", ""); code != http.StatusBadRequest {
+		t.Errorf("DELETE bad kind = %d, want 400", code)
+	}
+	if code, _ := do(reader, "DELETE", "/v1/auth?name=openrouter&kind=provider", ""); code != http.StatusForbidden {
+		t.Errorf("non-admin DELETE = %d, want 403", code)
+	}
+	if code, body := do(admin, "DELETE", "/v1/auth?name=openrouter&kind=provider", ""); code != http.StatusOK {
+		t.Fatalf("DELETE provider = %d %s", code, body)
+	}
+	if _, status := do(admin, "GET", "/v1/auth/status", ""); strings.Contains(status, "provider/openrouter") {
+		t.Fatalf("provider still listed: %s", status)
+	}
+	logins, _ = s.authLogins()
+	for _, l := range logins {
+		if l.Name == "provider/openrouter" {
+			t.Fatal("provider login still in the proxy table")
+		}
 	}
 }

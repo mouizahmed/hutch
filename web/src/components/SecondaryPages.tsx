@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { removalOf, SealAuthModal } from "./AuthForms";
 import {
   AgentIcon,
   PixelCheck as Check,
@@ -474,7 +475,9 @@ export function APIKeysPage({
   );
 }
 
-export function AgentsPage() {
+export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
+  const [sealing, setSealing] = useState<"api_key" | "provider" | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
   const [entries, setEntries] = useState<AuthEntry[]>([]);
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [usage, setUsage] = useState<Array<{ adapter: string; requests: number; last?: string }>>([]);
@@ -500,8 +503,35 @@ export function AgentsPage() {
     void load();
   }, [load]);
 
+  const remove = async (e: AuthEntry) => {
+    const how = removalOf(e);
+    if (!how || !window.confirm(how.confirm)) return;
+    setRemoving(e.name);
+    try {
+      await api.removeAuth(e.name, how.kind);
+      onNotify(`Removed ${e.name}`);
+      await load();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : `Failed to remove ${e.name}`);
+    } finally {
+      setRemoving(null);
+    }
+  };
+
   return (
     <div className="w-full space-y-6">
+      {sealing && (
+        <SealAuthModal
+          mode={sealing}
+          agents={agents.map((a) => a.name)}
+          onClose={() => setSealing(null)}
+          onSealed={(entry) => {
+            setSealing(null);
+            onNotify(`Sealed ${entry.name}`);
+            void load();
+          }}
+        />
+      )}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-[28px] font-medium tracking-[-0.02em]">Agents &amp; Proxying</h1>
@@ -527,7 +557,27 @@ export function AgentsPage() {
       </div>
 
       <div className="overflow-x-auto rounded-[2px] border border-line bg-surface">
-        <div className="border-b border-line px-5 py-4 text-[13.5px] font-medium">Auth broker logins</div>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
+          <span className="text-[13.5px] font-medium">Auth broker logins</span>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setSealing("api_key")}
+              className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              API key
+            </button>
+            <button
+              type="button"
+              onClick={() => setSealing("provider")}
+              className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Provider
+            </button>
+          </div>
+        </div>
         <table className="w-full border-collapse text-left">
           <thead>
             <tr className="border-b border-line text-[12px] font-medium text-ink-3">
@@ -536,14 +586,19 @@ export function AgentsPage() {
               <th className="px-5 py-3.5">Protocol</th>
               <th className="px-5 py-3.5">Requests</th>
               <th className="px-5 py-3.5">Health</th>
+              <th className="px-5 py-3.5 text-right"></th>
             </tr>
           </thead>
           <tbody className="divide-y divide-line text-[14.5px]">
             {entries.length === 0 ? (
               <tr>
-                <td colSpan={5} className="px-4 py-6 text-center text-ink-3">
-                  No providers configured. Run <span className="font-mono">hutch auth login</span> or{" "}
-                  <span className="font-mono">hutch auth set</span>.
+                <td colSpan={6} className="px-4 py-6 text-center text-ink-3">
+                  {loading ? "Loading logins..." : (
+                    <>
+                      Nothing sealed yet. Add an API key or a provider, or run{" "}
+                      <span className="font-mono">hutch login</span>.
+                    </>
+                  )}
                 </td>
               </tr>
             ) : (
@@ -570,6 +625,20 @@ export function AgentsPage() {
                         />
                         {e.health}
                       </span>
+                    </td>
+                    <td className="px-5 py-3 text-right">
+                      {removalOf(e) && (
+                        <button
+                          type="button"
+                          disabled={removing === e.name}
+                          onClick={() => void remove(e)}
+                          title={e.kind === "oauth" ? "Log out" : "Remove"}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[13px] text-err hover:border-err-line hover:bg-err-bg disabled:opacity-45"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          {e.kind === "oauth" ? "Log out" : "Remove"}
+                        </button>
+                      )}
                     </td>
                   </tr>
                 );
