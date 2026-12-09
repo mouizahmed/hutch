@@ -1,0 +1,78 @@
+import type { Box, SSEEvent, Worker } from "./api";
+
+/** applyBoxEvent is boxes after ev; the same array when ev doesn't change them. */
+export function applyBoxEvent(boxes: Box[], ev: SSEEvent): Box[] {
+  switch (ev.type) {
+    case "box": {
+      const nb = ev.box;
+      if (nb.kind === "version" || nb.kind === "template") return boxes;
+      const i = boxes.findIndex((b) => b.id === nb.id);
+      if (i === -1) return [nb, ...boxes];
+      // Replace, not merge: hutchd leaves zero values out, so a count that fell
+      // to 0 (changes, unpushed) only clears by dropping the old one. Threads
+      // come as their own events.
+      return boxes.map((b, j) => (j === i ? { ...nb, threads: nb.threads ?? b.threads } : b));
+    }
+    case "box_removed":
+      return boxes.filter((b) => b.id !== ev.id);
+    case "thread": {
+      const th = ev.thread;
+      return boxes.map((b) => {
+        if (b.id !== th.box) return b;
+        const list = b.threads ?? [];
+        const i = list.findIndex((t) => t.n === th.n);
+        return { ...b, threads: i === -1 ? [...list, th] : list.map((t, j) => (j === i ? th : t)) };
+      });
+    }
+    case "thread_removed":
+      return boxes.map((b) => (b.id === ev.id ? { ...b, threads: (b.threads ?? []).filter((t) => t.n !== ev.n) } : b));
+    case "worker":
+    case "worker_removed":
+    case "alert":
+    case "synced":
+      return boxes;
+  }
+}
+
+/** applyWorkerEvent is workers after ev; the same array when ev doesn't change them. */
+export function applyWorkerEvent(workers: Worker[], ev: SSEEvent): Worker[] {
+  switch (ev.type) {
+    case "worker": {
+      const nw = ev.worker;
+      const i = workers.findIndex((w) => w.id === nw.id);
+      return i === -1 ? [...workers, nw] : workers.map((w, j) => (j === i ? nw : w));
+    }
+    case "worker_removed":
+      return workers.filter((w) => w.id !== ev.id);
+    case "box":
+    case "box_removed":
+    case "thread":
+    case "thread_removed":
+    case "alert":
+    case "synced":
+      return workers;
+  }
+}
+
+/** describeEvent is what the events page shows for ev. */
+export function describeEvent(ev: SSEEvent): { type: string; subject: string; detail: string } {
+  switch (ev.type) {
+    case "box":
+      return { type: ev.type, subject: ev.box.id, detail: `state=${ev.box.state}${ev.box.branch ? ` branch=${ev.box.branch}` : ""}` };
+    case "thread":
+    case "alert":
+      return {
+        type: ev.type,
+        subject: ev.thread.box,
+        detail: `#${ev.thread.n} ${ev.thread.title || ev.thread.agent || "thread"} (${ev.thread.state || "idle"})`,
+      };
+    case "worker":
+      return { type: ev.type, subject: ev.worker.name, detail: `${ev.worker.name} online=${ev.worker.online}` };
+    case "box_removed":
+    case "thread_removed":
+    case "worker_removed":
+      return { type: ev.type, subject: ev.id, detail: ev.type };
+    case "synced":
+      return { type: ev.type, subject: "fleet", detail: ev.type };
+  }
+}

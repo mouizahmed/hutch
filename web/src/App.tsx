@@ -31,6 +31,7 @@ import {
   errText,
 } from "./lib/api";
 import { applyTheme, loadTheme, type Theme } from "./lib/theme";
+import { applyBoxEvent, applyWorkerEvent, describeEvent } from "./lib/fleet";
 import { UserLayerPage } from "./components/UserLayerPage";
 import { BoxDetailPage } from "./components/BoxDetailPage";
 import { BoxList } from "./components/BoxList";
@@ -390,73 +391,12 @@ export function App() {
   useEffect(() => {
     if (!session?.authenticated) return;
     return api.subscribeEvents((ev: SSEEvent) => {
-      const now = new Date().toLocaleTimeString([], { hour12: false });
       if (!eventsPausedRef.current && ev.type !== "synced") {
-        setEventLog((prev) =>
-          [
-            {
-              ts: now,
-              type: ev.type,
-              subject: ev.box?.id || ev.worker?.name || ev.thread?.box || ev.id || "fleet",
-              detail:
-                ev.type === "box" && ev.box
-                  ? `state=${ev.box.state}${ev.box.branch ? ` branch=${ev.box.branch}` : ""}`
-                  : ev.type === "thread" && ev.thread
-                    ? `#${ev.thread.n} ${ev.thread.title || ev.thread.agent || "thread"} (${ev.thread.state || "idle"})`
-                    : ev.type === "worker" && ev.worker
-                      ? `${ev.worker.name} online=${ev.worker.online}`
-                      : ev.type,
-            },
-            ...prev,
-          ].slice(0, 200),
-        );
+        const ts = new Date().toLocaleTimeString([], { hour12: false });
+        setEventLog((prev) => [{ ts, ...describeEvent(ev) }, ...prev].slice(0, 200));
       }
-
-      if (ev.type === "box" && ev.box) {
-        const nb = ev.box;
-        if (nb.kind === "version" || nb.kind === "template") return;
-        setBoxes((prev) => {
-          const idx = prev.findIndex((b) => b.id === nb.id);
-          if (idx === -1) return [nb, ...prev];
-          const copy = [...prev];
-          // Replace, not merge: hutchd leaves zero values out, so a count that
-          // fell to 0 (changes, unpushed) only clears by dropping the old one.
-          // Threads come as their own events.
-          copy[idx] = { ...nb, threads: nb.threads ?? copy[idx].threads };
-          return copy;
-        });
-      } else if (ev.type === "box_removed" && ev.id) {
-        setBoxes((prev) => prev.filter((b) => b.id !== ev.id));
-      } else if (ev.type === "thread" && ev.thread) {
-        const th = ev.thread;
-        setBoxes((prev) =>
-          prev.map((b) => {
-            if (b.id !== th.box) return b;
-            const list = [...(b.threads ?? [])];
-            const idx = list.findIndex((t) => t.n === th.n);
-            if (idx === -1) list.push(th);
-            else list[idx] = th;
-            return { ...b, threads: list };
-          }),
-        );
-      } else if (ev.type === "thread_removed" && ev.id && ev.n !== undefined) {
-        setBoxes((prev) =>
-          prev.map((b) =>
-            b.id === ev.id ? { ...b, threads: (b.threads ?? []).filter((t) => t.n !== ev.n) } : b,
-          ),
-        );
-      } else if (ev.type === "worker" && ev.worker) {
-        const nw = ev.worker;
-        setWorkers((prev) => {
-          const idx = prev.findIndex((w) => w.id === nw.id);
-          if (idx === -1) return [...prev, nw];
-          const copy = [...prev];
-          copy[idx] = nw;
-          return copy;
-        });
-      } else if (ev.type === "worker_removed" && ev.id) {
-        setWorkers((prev) => prev.filter((w) => w.id !== ev.id));
-      }
+      setBoxes((prev) => applyBoxEvent(prev, ev));
+      setWorkers((prev) => applyWorkerEvent(prev, ev));
     }, setSseLive);
   }, [session?.authenticated]);
 

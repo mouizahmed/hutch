@@ -577,13 +577,43 @@ export interface SessionInfo {
   preview_listen?: string;
 }
 
-export interface SSEEvent {
-  type: string;
-  id?: string;
-  n?: number;
-  box?: Box;
-  thread?: Thread;
-  worker?: Worker;
+/** An event on /v1/events, one per kind hutchd sends (api.EventType). */
+export type SSEEvent =
+  | { type: "box"; box: Box }
+  | { type: "box_removed"; id: string }
+  | { type: "thread"; thread: Thread }
+  | { type: "thread_removed"; id: string; n: number }
+  | { type: "worker"; worker: Worker }
+  | { type: "worker_removed"; id: string }
+  /** An agent wants you; never part of the state. */
+  | { type: "alert"; thread: Thread }
+  /** The current state has been sent. */
+  | { type: "synced" };
+
+/** parseSSE is an event from hutchd's JSON, or null for one this console
+ * doesn't know or that lacks what its kind carries. */
+export function parseSSE(data: string): SSEEvent | null {
+  const ev = JSON.parse(data) as Record<string, unknown> & { type?: unknown };
+  const has = (k: string) => typeof ev[k] === "object" && ev[k] !== null;
+  const id = typeof ev.id === "string" && ev.id !== "";
+  switch (ev.type) {
+    case "box":
+      return has("box") ? (ev as SSEEvent) : null;
+    case "thread":
+    case "alert":
+      return has("thread") ? (ev as SSEEvent) : null;
+    case "worker":
+      return has("worker") ? (ev as SSEEvent) : null;
+    case "box_removed":
+    case "worker_removed":
+      return id ? (ev as SSEEvent) : null;
+    case "thread_removed":
+      return id && typeof ev.n === "number" ? (ev as SSEEvent) : null;
+    case "synced":
+      return { type: "synced" };
+    default:
+      return null;
+  }
 }
 
 export interface HeadlessEvent {
@@ -1231,7 +1261,8 @@ export class HutchAPI {
     es.onerror = () => onStatus(false);
     const handle = (msg: MessageEvent<string>) => {
       try {
-        onEvent(JSON.parse(msg.data) as SSEEvent);
+        const ev = parseSSE(msg.data);
+        if (ev) onEvent(ev);
       } catch {
         // Ignore malformed SSE payload.
       }
@@ -1248,6 +1279,6 @@ export class HutchAPI {
 }
 
 /** The event names /v1/events sends (internal/api's Event* constants). */
-const sseEventTypes = ["box", "box_removed", "thread", "thread_removed", "worker", "worker_removed", "alert", "synced"];
+const sseEventTypes: SSEEvent["type"][] = ["box", "box_removed", "thread", "thread_removed", "worker", "worker_removed", "alert", "synced"];
 
 export const api = new HutchAPI();
