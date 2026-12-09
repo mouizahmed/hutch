@@ -51,9 +51,6 @@ func newRoot() *cobra.Command {
 		Version:       version.String(),
 		SilenceUsage:  true,
 		SilenceErrors: true,
-		Args:          cobra.NoArgs,
-		// With no command, hutch prints a console sign-in link, like hutch web.
-		RunE: webCommand().RunE,
 	}
 
 	root.AddGroup(&cobra.Group{ID: "boxes", Title: "Boxes:"}, &cobra.Group{ID: "projects", Title: "Projects and templates:"},

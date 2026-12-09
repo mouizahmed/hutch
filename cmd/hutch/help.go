@@ -8,7 +8,7 @@ import (
 )
 
 // coreCommands are all hutch --help shows; changing them needs a decisions.md entry.
-var coreCommands = []string{"new", "cloud", "local", "ls", "attach", "pr", "rm"}
+var coreCommands = []string{"new", "cloud", "local", "ls", "attach", "pr", "rm", "web"}
 
 // setHelp makes hutch --help show the core commands, and hutch help more the rest.
 func setHelp(root *cobra.Command) {
@@ -19,7 +19,7 @@ func setHelp(root *cobra.Command) {
 			return
 		}
 		var b strings.Builder
-		fmt.Fprintf(&b, "%s\n\nUsage:\n  hutch                    sign in to the web console (hutch web)\n  hutch <command>\n\nCommands:\n", root.Short)
+		fmt.Fprintf(&b, "%s\n\nUsage:\n  hutch <command>\n\nCommands:\n", root.Short)
 		for _, name := range coreCommands {
 			if c, _, err := root.Find([]string{name}); err == nil && c != root {
 				fmt.Fprintf(&b, "  %-10s %s\n", c.Name(), c.Short)

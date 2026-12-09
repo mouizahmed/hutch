@@ -71,7 +71,7 @@ The box starts in seconds, as a copy of the template on its own branch, and the 
 hutch attach <box>   # ctrl+] gives the keys back
 ```
 
-Or run `hutch` for a sign-in link to [the web console](console.md), which shows every box and terminal.
+Or run `hutch web` for a sign-in link to [the web console](console.md), which shows every box and terminal.
 
 ## Review the work
 

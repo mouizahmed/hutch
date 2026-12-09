@@ -5,7 +5,7 @@ The web console is Hutch's interactive view: every project, box, and terminal, a
 ## Open it
 
 ```sh
-hutch            # or: hutch web
+hutch web
 ```
 
 This prints a one-time sign-in link that expires in two minutes. When the machine is reached over SSH and the console listens only on its loopback, it also prints the `ssh -N -L …` command that forwards the console's port, and its preview port, to your computer. Open the link after the tunnel is up. Signing in sets a browser session; running `hutch web` again gives a new link.
