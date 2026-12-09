@@ -24,48 +24,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/ws"
 )
 
-// withBoxAuthQuery authenticates using Authorization: Bearer <token> or, for
-// browser WebSocket / preview requests that cannot attach custom headers, the
-// ?token=<secret> query parameter.
-func (s *Server) withBoxAuthQuery(scope string, fn authedHandler) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		secret := bearerSecret(r)
-		fromCookie := false
-		if secret == "" {
-			if c, err := r.Cookie(sessionCookieName); err == nil && strings.TrimSpace(c.Value) != "" {
-				secret = strings.TrimSpace(c.Value)
-				fromCookie = true
-			}
-		}
-		if secret == "" {
-			secret = strings.TrimSpace(r.URL.Query().Get("token"))
-		}
-		if secret == "" {
-			writeJSONErrorCode(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
-			return
-		}
-		if fromCookie && r.Method != http.MethodGet && r.Method != http.MethodHead && !sameOriginAllowed(r) {
-			writeJSONErrorCode(w, http.StatusForbidden, "origin_forbidden", "cross-origin cookie request rejected")
-			return
-		}
-		tok, err := s.authenticateToken(secret)
-		if err != nil {
-			writeJSONErrorCode(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
-			return
-		}
-		if scope != "" && !tok.HasScope(scope) {
-			writeJSONErrorCode(w, http.StatusForbidden, "forbidden", "forbidden")
-			return
-		}
-		id := r.PathValue("id")
-		if id == "" || !tok.AllowsBox(id) {
-			writeJSONErrorCode(w, http.StatusForbidden, "forbidden", "forbidden")
-			return
-		}
-		fn(w, r, tok)
-	}
-}
-
 type wsClientControl struct {
 	Type       string `json:"type"`
 	Rows       int    `json:"rows,omitempty"`

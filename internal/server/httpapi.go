@@ -280,17 +280,20 @@ func bearerSecret(r *http.Request) string {
 	return strings.TrimSpace(h[7:])
 }
 
-func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request) *api.APIToken {
-	secret := bearerSecret(r)
-	fromCookie := false
-	if secret == "" {
-		if c, err := r.Cookie(sessionCookieName); err == nil && strings.TrimSpace(c.Value) != "" {
-			secret = strings.TrimSpace(c.Value)
-			fromCookie = true
-		}
+// requireAuth is the request's token: a bearer token, the console's session
+// cookie (same-origin only for writes), or, with query, ?token= for browser
+// WebSockets and previews, which can't set headers. It answers the request
+// itself and returns nil when there's none.
+func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request, query bool) *api.APIToken {
+	secret, fromCookie := bearerSecret(r), false
+	if c, err := r.Cookie(sessionCookieName); secret == "" && err == nil {
+		secret, fromCookie = strings.TrimSpace(c.Value), true
+	}
+	if secret == "" && query {
+		secret, fromCookie = strings.TrimSpace(r.URL.Query().Get("token")), false
 	}
 	if secret == "" {
-		writeJSONErrorCode(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 		return nil
 	}
 	if fromCookie && r.Method != http.MethodGet && r.Method != http.MethodHead && !sameOriginAllowed(r) {
@@ -299,7 +302,7 @@ func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request) *api.APITok
 	}
 	tok, err := s.authenticateToken(secret)
 	if err != nil {
-		writeJSONErrorCode(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 		return nil
 	}
 	return tok
@@ -307,29 +310,32 @@ func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request) *api.APITok
 
 type authedHandler func(w http.ResponseWriter, r *http.Request, tok *api.APIToken)
 
-func (s *Server) withAuth(scope string, fn authedHandler) http.HandlerFunc {
+// auth wraps fn with requireAuth and a scope check; with box, the token must
+// also allow the {id} box.
+func (s *Server) auth(scope string, box, query bool, fn authedHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		tok := s.requireAuth(w, r)
-		if tok == nil {
-			return
-		}
-		if scope != "" && !tok.HasScope(scope) {
+		tok := s.requireAuth(w, r, query)
+		switch {
+		case tok == nil:
+		case scope != "" && !tok.HasScope(scope), box && (r.PathValue("id") == "" || !tok.AllowsBox(r.PathValue("id"))):
 			writeJSONError(w, http.StatusForbidden, "forbidden")
-			return
+		default:
+			fn(w, r, tok)
 		}
-		fn(w, r, tok)
 	}
 }
 
+func (s *Server) withAuth(scope string, fn authedHandler) http.HandlerFunc {
+	return s.auth(scope, false, false, fn)
+}
+
 func (s *Server) withBoxAuth(scope string, fn authedHandler) http.HandlerFunc {
-	return s.withAuth(scope, func(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-		id := r.PathValue("id")
-		if id == "" || !tok.AllowsBox(id) {
-			writeJSONError(w, http.StatusForbidden, "forbidden")
-			return
-		}
-		fn(w, r, tok)
-	})
+	return s.auth(scope, true, false, fn)
+}
+
+// withBoxAuthQuery is withBoxAuth that also takes ?token=.
+func (s *Server) withBoxAuthQuery(scope string, fn authedHandler) http.HandlerFunc {
+	return s.auth(scope, true, true, fn)
 }
 
 func (s *Server) httpHealth(w http.ResponseWriter, _ *http.Request) {
@@ -1259,7 +1265,7 @@ func (s *Server) httpDeleteToken(w http.ResponseWriter, r *http.Request, _ *api.
 }
 
 func (s *Server) httpMCP(w http.ResponseWriter, r *http.Request) {
-	tok := s.requireAuth(w, r)
+	tok := s.requireAuth(w, r, false)
 	if tok == nil {
 		return
 	}
