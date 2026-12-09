@@ -30,9 +30,13 @@ func proxied(t *testing.T, table Table, upstream *httptest.Server, host string) 
 	if err := p.Set(table); err != nil {
 		t.Fatal(err)
 	}
-	upTLS := upstream.Client().Transport.(*http.Transport).TLSClientConfig
-	p.transport.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		return (&tls.Dialer{Config: upTLS}).DialContext(ctx, "tcp", upstream.Listener.Addr().String())
+	// The transport does its own TLS, as toward a real host, so it negotiates
+	// HTTP/2 when upstream offers it. httptest's certificate is for example.com.
+	upTLS := upstream.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	upTLS.ServerName, upTLS.NextProtos = "example.com", nil
+	p.transport.TLSClientConfig = upTLS
+	p.transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", upstream.Listener.Addr().String())
 	}
 	roots := x509.NewCertPool()
 	roots.AppendCertsFromPEM(cert)
@@ -209,4 +213,95 @@ func TestScrubReader(t *testing.T) {
 		t.Errorf("held back %q", buf[:n])
 	}
 	pw.Close()
+}
+
+// A WebSocket through the proxy works toward a host that also speaks HTTP/2,
+// as chatgpt.com does: the box gets a clean 101 (one "Connection: Upgrade",
+// no "Connection: close", which WebSocket clients refuse), the host gets the
+// real token, and the box only ever sees its placeholder, in messages too.
+// Go sends the upgrade itself over HTTP/1.1; other requests use HTTP/2.
+func TestWebSocketThroughProxy(t *testing.T) {
+	const real, placeholder = "sk-REAL-websocket-token-0123456789", "sk-hutch-websocket-token"
+	var normalProto string
+	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Upgrade") != "websocket" {
+			normalProto = r.Proto
+			w.Write([]byte("plain"))
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer "+real {
+			http.Error(w, "bad token: "+r.Header.Get("Authorization"), http.StatusUnauthorized)
+			return
+		}
+		conn, rw, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+		rw.Flush()
+		line, err := rw.ReadString('\n')
+		if err != nil {
+			return
+		}
+		// Echo what the box sent, and leak the real token: the box mustn't see it.
+		rw.WriteString("echo " + strings.TrimSpace(line) + " " + real + "\n")
+		rw.Flush()
+	}))
+	upstream.EnableHTTP2 = true
+	upstream.StartTLS()
+	defer upstream.Close()
+
+	_, client := proxied(t, Table{Grants: map[string][]string{"box": {"agent"}}, Logins: []Login{{
+		Name: "agent", Adapter: "agent", Hosts: []string{"chat.example"},
+		Secrets: []Secret{{Key: "accesstoken", Real: real, Placeholders: []string{placeholder}}},
+	}}}, upstream, "chat.example")
+
+	req, _ := http.NewRequest(http.MethodGet, "https://chat.example/backend-api/responses", nil)
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "websocket")
+	req.Header.Set("Sec-WebSocket-Version", "13")
+	req.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+	req.Header.Set("Authorization", "Bearer "+placeholder)
+	// The transport, as a WebSocket library uses it: http.Client's timeout
+	// wraps an upgraded body read-only.
+	resp, err := client.Transport.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusSwitchingProtocols || !strings.EqualFold(resp.Header.Get("Connection"), "upgrade") {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("upgrade = %d (Connection %q): %s", resp.StatusCode, resp.Header.Get("Connection"), b)
+	}
+	conn, ok := resp.Body.(io.ReadWriteCloser)
+	if !ok {
+		t.Fatalf("the upgraded body isn't a connection: %T", resp.Body)
+	}
+	if _, err := conn.Write([]byte("hello\n")); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, 256)
+	n, _ := io.ReadAtLeast(conn, got, len("echo hello "))
+	for n < len(got) && !bytes.Contains(got[:n], []byte("\n")) {
+		m, err := conn.Read(got[n:])
+		n += m
+		if err != nil {
+			break
+		}
+	}
+	line := string(got[:n])
+	if !strings.HasPrefix(line, "echo hello ") || strings.Contains(line, "REAL") || !strings.Contains(line, placeholder) {
+		t.Fatalf("message back = %q", line)
+	}
+
+	r, err := client.Get("https://chat.example/plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Body.Close()
+	if normalProto != "HTTP/2.0" {
+		t.Fatalf("a plain request went upstream as %s; want HTTP/2.0", normalProto)
+	}
 }

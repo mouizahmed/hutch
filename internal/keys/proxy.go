@@ -382,6 +382,13 @@ func (p *Proxy) intercept(conn net.Conn, box, host, hostport string, allow []str
 			if err := scrub.response(resp); err != nil {
 				return err
 			}
+			if resp.StatusCode == http.StatusSwitchingProtocols {
+				// The scrubbed body is the upgraded connection, not a body of unknown
+				// length: written to the box with ContentLength -1, the 101 would get
+				// "Connection: close" beside "Connection: Upgrade", which WebSocket
+				// clients refuse.
+				resp.ContentLength, resp.Close = 0, false
+			}
 			if login, _ := resp.Request.Context().Value(requestLoginKey{}).(string); login != "" {
 				p.usage.recordRequest(box, login, resp.StatusCode >= 400)
 				ct := strings.ToLower(resp.Header.Get("Content-Type"))
