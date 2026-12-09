@@ -35,10 +35,12 @@ config = [
 mcp        = { file = "~/.claude.json", key = "mcpServers", format = "claude", secrets = ["env", "headers"], raw_secrets = ["oauth.clientSecret"], scoped = "projects", project = ".mcp.json", fields = { headers = "headers", type = "type" } }
 transcript = "claude"
 
-# First-run prompts a box would otherwise stop at, and the bell Hutch alerts on.
+# First-run prompts a box would otherwise stop at, and the bell Hutch alerts on,
+# rung a second after a turn ends rather than Claude Code's default minute: it
+# is how hutchd knows a turn ended, to run verify.sh.
 [[seed]]
 file  = "~/.claude.json"
-merge = { hasCompletedOnboarding = true, preferredNotifChannel = "terminal_bell", projects = { "{workspace}" = { hasTrustDialogAccepted = true } } }
+merge = { hasCompletedOnboarding = true, preferredNotifChannel = "terminal_bell", messageIdleNotifThresholdMs = 1000, projects = { "{workspace}" = { hasTrustDialogAccepted = true } } }
 
 [[seed]]
 file  = "~/.claude/settings.json"
