@@ -849,7 +849,7 @@ hutch mcp [flags]
 
 | Flag | |
 | --- | --- |
-| `--http <string>` | serve MCP over Streamable HTTP on this address (e.g. 127.0.0.1:7421) instead of stdio |
+| `--http <string>` | serve MCP over Streamable HTTP on this address (e.g. 127.0.0.1:7422) instead of stdio; clients need the bearer token it prints, or HUTCH_MCP_TOKEN |
 | `--token <string>` | Hutch HTTP API bearer token (default: HUTCH_API_TOKEN) |
 | `--url <string>` | Hutch HTTP API base URL (default: HUTCH_API_URL; if empty, uses local/SSH RPC) |
 
