@@ -5,11 +5,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1112,5 +1114,73 @@ func TestCreateBoxScopedTokenSources(t *testing.T) {
 	both := &api.APIToken{Scopes: []string{"boxes:write"}, Boxes: []string{"mine", "theirs"}}
 	if _, status, _ := s.createBoxFromReq(t.Context(), both, createBoxHTTPRequest{ID: "mine", From: "theirs"}); status == http.StatusForbidden {
 		t.Fatal("fork of a reachable box refused")
+	}
+}
+
+// A box exists only when making it worked: a boot the worker couldn't finish
+// stays, failed, for its console; one whose setup failed after is removed; a
+// request the worker refused leaves nothing.
+func TestBoxCreationFailures(t *testing.T) {
+	s := newTestServer(t)
+	var (
+		mu      sync.Mutex
+		removed []string
+	)
+	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "m1", CPUs: 32, MemMiB: 65536}, rpc.Mux{
+		api.BoxBoot: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.BootParams
+			_ = json.Unmarshal(raw, &p)
+			switch p.ID {
+			case "no-boot":
+				return nil, errors.New("firecracker exited")
+			case "bad name":
+				return nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", p.ID)
+			}
+			return api.Box{ID: p.ID, State: api.BoxRunning, Image: p.Image, Created: time.Now().UTC()}, nil
+		},
+		api.BoxGuestVersion: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return 4, nil },
+		api.BoxFiles: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
+			return nil, errors.New("guest went away")
+		},
+		api.BoxRm: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.IDParams
+			_ = json.Unmarshal(raw, &p)
+			mu.Lock()
+			removed = append(removed, p.ID)
+			mu.Unlock()
+			return nil, nil
+		},
+	}, nil)
+	boot := func(id string) error {
+		raw, _ := json.Marshal(api.BootParams{ID: id, Image: "base"})
+		_, err := s.boxBoot(t.Context(), raw, nil)
+		return err
+	}
+
+	if err := boot("no-boot"); err == nil {
+		t.Fatal("boot no-boot: no error")
+	}
+	if b, err := s.store.box("no-boot"); err != nil || b.State != api.BoxFailed {
+		t.Fatalf("no-boot = %+v, %v; want kept, failed", b, err)
+	}
+
+	if err := boot("half-made"); err == nil || !strings.Contains(err.Error(), "guest went away") {
+		t.Fatalf("boot half-made: %v", err)
+	}
+	if _, err := s.store.box("half-made"); err == nil {
+		t.Fatal("half-made box kept after its setup failed")
+	}
+	mu.Lock()
+	gone := slices.Contains(removed, "half-made")
+	mu.Unlock()
+	if !gone {
+		t.Fatal("half-made box not removed from its worker")
+	}
+
+	if err := boot("bad name"); rpc.KindOf(err) != rpc.Invalid {
+		t.Fatalf("boot 'bad name': %v, want invalid", err)
+	}
+	if _, err := s.store.box("bad name"); err == nil {
+		t.Fatal("a refused box was recorded")
 	}
 }

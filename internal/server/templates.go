@@ -224,10 +224,7 @@ func (s *Server) bootTemplateBuild(ctx context.Context, proj api.Project, p api.
 	step(stdout, "boot %s (%d vCPU, %d MiB)", id, p.VCPUs, p.MemMiB)
 	b, err := s.callForBox(ctx, w, api.BoxBoot, api.BootParams{ID: id, Image: img, VCPUs: p.VCPUs, MemMiB: p.MemMiB, DiskBytes: p.DiskBytes, Idle: p.Idle, Allow: p.Allow, Egress: p.Egress, Domains: p.Domains})
 	if err != nil {
-		// The worker keeps failed boots for inspection. Record their owner so
-		// console access and diagnostic cleanup can reach them as well.
-		s.store.putBox(api.Box{ID: id, Worker: w.id, State: "failed", Image: img, VCPUs: p.VCPUs, MemMiB: p.MemMiB, Created: time.Now().UTC()})
-		return b, w, err
+		return b, w, s.bootFailed(w, api.BootParams{ID: id, Image: img, VCPUs: p.VCPUs, MemMiB: p.MemMiB}, err)
 	}
 	// A diagnostic build is never the project's template box, even while it builds.
 	meta := boxMeta{project: proj.ID, kind: api.BoxTemplate}
@@ -538,12 +535,8 @@ func (s *Server) forkProject(ctx context.Context, p api.ForkParams, stdout, stde
 	if err != nil {
 		return b, err
 	}
-	// Until it's on its branch, a box is no use: one that fails before, or whose
-	// caller gives up, is removed rather than left half made.
-	if err := s.finishFork(ctx, w, &b, p, v, uid, stdout, stderr); err != nil {
-		rm, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-		defer cancel()
-		s.removeBox(rm, b.ID)
+	// Until it's on its branch, a box is no use.
+	if err := s.finish(ctx, b.ID, api.BoxFork, func() error { return s.finishFork(ctx, w, &b, p, v, uid, stdout, stderr) }); err != nil {
 		return api.Box{}, err
 	}
 	if s.run(ctx, w, b.ID, api.ExecParams{Dir: workspace, Argv: []string{"test", "-f", ".hutch/on-create.sh"}}, io.Discard, io.Discard) == nil {

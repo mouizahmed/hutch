@@ -161,24 +161,29 @@ func (s *Server) forkDefault(ctx context.Context, p api.BootParams, creds []stri
 	if err != nil {
 		return api.Box{}, err
 	}
-	if err := s.applyUserLayer(ctx, w, b.ID, creds); err != nil {
-		return b, err
-	}
-	resize := api.ResizeParams{ID: b.ID}
-	if p.VCPUs > 0 && p.VCPUs != b.VCPUs {
-		resize.VCPUs = p.VCPUs
-	}
-	if p.MemMiB > 0 && p.MemMiB != b.MemMiB {
-		resize.MemMiB = p.MemMiB
-	}
-	if resize.VCPUs > 0 || resize.MemMiB > 0 {
+	err = s.finish(ctx, b.ID, api.BoxBoot, func() error {
+		if err := s.applyUserLayer(ctx, w, b.ID, creds); err != nil {
+			return err
+		}
+		resize := api.ResizeParams{ID: b.ID}
+		if p.VCPUs > 0 && p.VCPUs != b.VCPUs {
+			resize.VCPUs = p.VCPUs
+		}
+		if p.MemMiB > 0 && p.MemMiB != b.MemMiB {
+			resize.MemMiB = p.MemMiB
+		}
+		if resize.VCPUs == 0 && resize.MemMiB == 0 {
+			return nil
+		}
 		raw, _ := json.Marshal(resize)
 		if _, err := s.boxResize(ctx, raw, out); err != nil {
-			return b, fmt.Errorf("resize %s: %w", b.ID, err)
+			return fmt.Errorf("resize %s: %w", b.ID, err)
 		}
-		if nb, err := s.store.box(b.ID); err == nil {
-			b = nb
-		}
+		b, err = s.store.box(b.ID)
+		return err
+	})
+	if err != nil {
+		return api.Box{}, err
 	}
 	return b, nil
 }

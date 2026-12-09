@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net"
 	"strconv"
 	"strings"
@@ -163,6 +164,34 @@ func (s *Server) callForBox(ctx context.Context, w *workerConn, method string, p
 	return b, nil
 }
 
+// bootFailed records a boot the worker took on and couldn't finish: it keeps
+// the VM's disk and console to read, so the box stays, failed. A request the
+// worker refused (a bad name, one taken) leaves nothing.
+func (s *Server) bootFailed(w *workerConn, p api.BootParams, err error) error {
+	if rpc.KindOf(err) == "" {
+		s.store.putBox(api.Box{ID: p.ID, Worker: w.id, State: api.BoxFailed, Image: p.Image, VCPUs: p.VCPUs, MemMiB: p.MemMiB, Created: time.Now().UTC()})
+		s.store.event(p.ID, api.BoxBoot, "failed: "+err.Error())
+	}
+	return err
+}
+
+// finish runs a new box's setup. A box exists only when making it worked: if
+// setup fails, or its caller gives up, the box is removed, and the failure kept
+// in its events.
+func (s *Server) finish(ctx context.Context, id, method string, setup func() error) error {
+	err := setup()
+	if err == nil {
+		return nil
+	}
+	s.store.event(id, method, "failed: "+err.Error())
+	rm, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	if rerr := s.removeBox(rm, id); rerr != nil {
+		log.Printf("removing %s, which failed: %v", id, rerr)
+	}
+	return err
+}
+
 func (s *Server) boxBoot(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
 	var p api.BootParams
 	if err := rpc.Decode(params, &p); err != nil {
@@ -196,24 +225,12 @@ func (s *Server) boxBoot(ctx context.Context, params json.RawMessage, out *rpc.O
 	defer release()
 	b, err := s.callForBox(ctx, w, api.BoxBoot, p)
 	if err != nil {
-		msg := err.Error()
-		rejected := p.ID == "" || p.Image == "" ||
-			strings.Contains(msg, "invalid box id") ||
-			strings.Contains(msg, "invalid image name") ||
-			strings.Contains(msg, "already exists")
-		if !rejected {
-			if _, existsErr := s.store.box(p.ID); existsErr != nil {
-				// The worker keeps a box that failed to boot so its console can be read.
-				s.store.putBox(api.Box{ID: p.ID, Worker: w.id, State: "failed", Image: p.Image, VCPUs: p.VCPUs, MemMiB: p.MemMiB, Created: time.Now().UTC()})
-			}
-			s.store.event(p.ID, api.BoxBoot, "failed: "+msg)
-		}
-		return nil, err
+		return nil, s.bootFailed(w, p, err)
 	}
 	// Like a fork, a box booted from an image gets the user layer: agent
 	// config and its granted logins, as placeholders.
-	if err := s.applyUserLayer(ctx, w, b.ID, creds); err != nil {
-		return b, err
+	if err := s.finish(ctx, b.ID, api.BoxBoot, func() error { return s.applyUserLayer(ctx, w, b.ID, creds) }); err != nil {
+		return nil, err
 	}
 	// An image of your own has no template with the agents in it: they're
 	// installed now. A failed install leaves a usable box.
@@ -257,14 +274,20 @@ func (s *Server) boxFork(ctx context.Context, params json.RawMessage, out *rpc.O
 		return nil, err
 	}
 	_, stderr := out.Writers()
-	if err := s.linkPath(ctx, w, b.ID, p.Path, stderr); err != nil {
-		return b, err
-	}
-	if err := s.applyUserLayer(ctx, w, b.ID, p.Credentials); err != nil {
-		return b, err
-	}
-	if p.Delta.Size() > 0 {
-		return b, s.extractFiles(ctx, w, b.ID, p.Delta, stderr)
+	err = s.finish(ctx, b.ID, api.BoxFork, func() error {
+		if err := s.linkPath(ctx, w, b.ID, p.Path, stderr); err != nil {
+			return err
+		}
+		if err := s.applyUserLayer(ctx, w, b.ID, p.Credentials); err != nil {
+			return err
+		}
+		if p.Delta.Size() > 0 {
+			return s.extractFiles(ctx, w, b.ID, p.Delta, stderr)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return b, nil
 }
