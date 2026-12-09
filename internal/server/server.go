@@ -618,6 +618,17 @@ func (s *Server) applyThreads(box string, running bool, threads []api.ThreadStat
 // " - <folder>" for the box's folder, and not the bare hostname), else the first
 // line of what it was started with.
 func threadTitle(b api.Box, t api.ThreadState) string {
+	// The box chose these: control characters (CR, LF, BS) in them could forge
+	// rows in hutch ls or rewrite the operator's terminal line.
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, rawThreadTitle(b, t))
+}
+
+func rawThreadTitle(b api.Box, t api.ThreadState) string {
 	if t.Name != "" {
 		return t.Name
 	}

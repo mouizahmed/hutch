@@ -211,15 +211,16 @@ func HeaderSecret(name, value string) bool {
 }
 
 // SecretName reports whether a setting's name says it holds a secret: a part
-// of its last segment, split at underscores, is TOKEN, KEY, SECRET, PASSWORD
-// or APIKEY (so AWS_BEARER_TOKEN_BEDROCK is, MAX_OUTPUT_TOKENS isn't).
+// of its last segment, split at underscores, names a credential: TOKEN, KEY,
+// SECRET, PASSWORD, PASSWD, APIKEY, PAT, CREDENTIAL(S) or COOKIE (so
+// AWS_BEARER_TOKEN_BEDROCK and GITHUB_PAT are, MAX_OUTPUT_TOKENS isn't).
 func SecretName(field string) bool {
 	if i := strings.LastIndex(field, "."); i >= 0 {
 		field = field[i+1:]
 	}
 	for _, part := range strings.Split(strings.ToUpper(field), "_") {
 		switch part {
-		case "TOKEN", "KEY", "SECRET", "PASSWORD", "APIKEY":
+		case "TOKEN", "KEY", "SECRET", "PASSWORD", "PASSWD", "APIKEY", "PAT", "CREDENTIAL", "CREDENTIALS", "COOKIE":
 			return true
 		}
 	}

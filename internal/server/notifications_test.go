@@ -2,6 +2,7 @@ package server
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,4 +58,13 @@ func TestThreadNotificationsRequireNewAgentEvents(t *testing.T) {
 	report(0)
 	thread.State, thread.Bell = api.ThreadExited, thread.Bell.Add(time.Minute)
 	report(0) // Shells and command terminals do not send agent notifications.
+}
+
+// A box can't forge listing rows with control characters in its terminal
+// title (audit 2026-12-09 S15).
+func TestThreadTitleControlCharacters(t *testing.T) {
+	got := threadTitle(api.Box{ID: "b"}, api.ThreadState{Title: "fix\r  9  bold-owl  claude  waiting\nmore"})
+	if strings.ContainsAny(got, "\r\n") {
+		t.Fatalf("title kept control characters: %q", got)
+	}
 }

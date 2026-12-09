@@ -170,3 +170,43 @@ func TestMCPSyncCutShort(t *testing.T) {
 		}
 	}
 }
+
+// A short or spaced token in a declared secret field is sealed like any other,
+// so it never reaches a box as its real value (audit 2026-12-09 S7).
+func TestMCPShortSecretsSealed(t *testing.T) {
+	st, err := openStore(filepath.Join(t.TempDir(), "test.db"), durable.NewKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.db.Close()
+	s := &Server{store: st}
+	a := agents.Builtin()["claude"]
+	secret := guestproto.File{Path: a.MCP.File, Data: []byte(`{"mcpServers":{"api":{"headers":{"Authorization":"Bearer abc123","X-Key":"k 1"}}}}`)}
+	if err := s.syncMCP(a, []guestproto.File{secret}); err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := s.mcpSecrets(a.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sealed["api"]) != 2 {
+		t.Fatalf("sealed = %+v; want both header values", sealed["api"])
+	}
+	layer := api.UserLayer{Files: map[string][]guestproto.File{a.Name: {{Path: a.MCP.File,
+		Data: []byte(`{"mcpServers":{"api":{"url":"https://mcp.example/mcp"}}}`)}}}}
+	data, _ := json.Marshal(layer)
+	if _, _, err := st.putLayerPart("config", 0, data); err != nil {
+		t.Fatal(err)
+	}
+	logins, real, err := s.mcpLogins(agents.Builtin())
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := mcpFiles(a.Name, []guestproto.File{secret}, logins, real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(files[0].Data); strings.Contains(got, "abc123") || strings.Contains(got, "k 1") {
+		t.Fatalf("a short MCP token reached the box: %s", got)
+	}
+}

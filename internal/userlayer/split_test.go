@@ -29,7 +29,7 @@ func TestGatewaySecret(t *testing.T) {
 		}
 	}
 	for name, want := range map[string]bool{
-		"AWS_BEARER_TOKEN_BEDROCK": true, "OPENAI_API_KEY": true, "CLIENT_SECRET": true, "DB_PASSWORD": true,
+		"AWS_BEARER_TOKEN_BEDROCK": true, "OPENAI_API_KEY": true, "CLIENT_SECRET": true, "DB_PASSWORD": true, "GITHUB_PAT": true, "DB_CREDENTIALS": true, "SMTP_PASSWD": true,
 		"CLAUDE_CODE_MAX_OUTPUT_TOKENS": false, "MAX_THINKING_TOKENS": false, "AWS_REGION": false, "KEYBOARD": false,
 	} {
 		if SecretName(name) != want {

@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/charmbracelet/x/ansi"
 	"io"
 	"os"
 	"strings"
+	"unicode"
 
 	"github.com/hashicorp/yamux"
 	"github.com/spf13/cobra"
@@ -137,6 +139,9 @@ func (f *headlessFormatter) WriteEvent(ev headless.Event) error {
 		return err
 	}
 
+	// What an agent prints is the box's: escape sequences in it (clipboard
+	// writes, fake links, retitling) must not reach this terminal.
+	ev.Text, ev.ToolName, ev.SessionID = termSafe(ev.Text), termSafe(ev.ToolName), termSafe(ev.SessionID)
 	switch ev.Type {
 	case headless.EventSession:
 		if ev.SessionID != "" {
@@ -207,4 +212,15 @@ func (f *headlessFormatter) WriteEvent(ev headless.Event) error {
 		}
 	}
 	return nil
+}
+
+// termSafe drops escape sequences and control characters other than newline
+// and tab, so box-made text can't drive the terminal it's printed on.
+func termSafe(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, ansi.Strip(s))
 }

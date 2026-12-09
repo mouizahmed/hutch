@@ -45,7 +45,10 @@ func (s *Server) syncMCP(a *agents.Adapter, files []guestproto.File) error {
 		}
 		for name, server := range agents.MCPServers(f.Path, f.Data, a.MCP.Key) {
 			for k, v := range agents.MCPSecretValues(server, a.MCP.Secrets) {
-				if !keys.LooksSecret(v) {
+				// Every value of a declared secret field is sealed, however it
+				// looks: a short token is still a token, and a header that
+				// isn't one comes back unchanged through the proxy.
+				if v == "" {
 					continue
 				}
 				sec := keys.Secret{Key: k, Real: v}
