@@ -1120,6 +1120,7 @@ export function ShortcutsModal({ onClose }: { onClose: () => void }) {
     ["g p", "Go to Projects"],
     ["g k", "Go to API keys"],
     ["g a", "Go to Agents & Proxying"],
+    ["g l", "Go to Agent config"],
     ["g e", "Go to Events"],
     ["g c", "Go to Config"],
     ["c  or  `", "Open Ghostty Console (on a box)"],

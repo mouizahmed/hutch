@@ -501,6 +501,37 @@ export interface OAuthStatus {
   expires_at?: string;
 }
 
+/** The user layer: what every new box gets from hutchd. Sealed values never come back. */
+export interface UserLayerView {
+  version: number;
+  git_name: string;
+  git_email: string;
+  user_setup: string;
+  adapters: UserLayerAdapter[];
+  custom_adapters?: string[];
+}
+
+export interface UserLayerAdapter {
+  name: string;
+  agent: boolean;
+  sources: string[];
+  files: Array<{ path: string; size: number; kind: "file" | "mcp" | "gateway"; binary?: boolean }>;
+  mcp?: {
+    file: string;
+    key: string;
+    secret_fields: string[];
+    servers: Array<{ name: string; config: Record<string, unknown>; sealed?: string[] }>;
+  };
+}
+
+export interface UserLayerFile {
+  path: string;
+  kind: "file" | "mcp" | "gateway";
+  content: string;
+  /** Gateway fields hutchd holds sealed for this file. */
+  sealed?: string[];
+}
+
 export interface AgentInfo {
   name: string;
   builtin: boolean;
@@ -1004,6 +1035,38 @@ export class HutchAPI {
   }
   cancelOAuth(id: string) {
     return this.request<{ cancelled: boolean }>(`/v1/auth/oauth/${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+  getUserLayer() {
+    return this.request<UserLayerView>("/v1/user");
+  }
+  getUserFile(adapter: string, path: string) {
+    return this.request<UserLayerFile>(`/v1/user/file?${new URLSearchParams({ adapter, path })}`);
+  }
+  putUserFile(baseVersion: number, adapter: string, path: string, content: string) {
+    return this.request<{ version: number; notes?: string[] }>("/v1/user/file", {
+      method: "PUT",
+      body: JSON.stringify({ base_version: baseVersion, adapter, path, content }),
+    });
+  }
+  deleteUserFile(baseVersion: number, adapter: string, path: string) {
+    const qs = new URLSearchParams({ adapter, path, base_version: String(baseVersion) });
+    return this.request<{ version: number }>(`/v1/user/file?${qs}`, { method: "DELETE" });
+  }
+  putMCPServer(baseVersion: number, adapter: string, name: string, server: Record<string, unknown>) {
+    return this.request<{ version: number }>("/v1/user/mcp", {
+      method: "PUT",
+      body: JSON.stringify({ base_version: baseVersion, adapter, name, server }),
+    });
+  }
+  deleteMCPServer(baseVersion: number, adapter: string, name: string) {
+    const qs = new URLSearchParams({ adapter, name, base_version: String(baseVersion) });
+    return this.request<{ version: number }>(`/v1/user/mcp?${qs}`, { method: "DELETE" });
+  }
+  putUserIdentity(baseVersion: number, body: { git_name: string; git_email: string; user_setup: string }) {
+    return this.request<{ version: number }>("/v1/user/identity", {
+      method: "PUT",
+      body: JSON.stringify({ base_version: baseVersion, ...body }),
+    });
   }
   authUsage() {
     return this.request<{ usage: Array<{ adapter: string; requests: number; last?: string }> }>("/v1/auth/usage");

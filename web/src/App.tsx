@@ -8,6 +8,7 @@ import {
   PixelLogOut as LogOut,
   PixelMenu as Menu,
   PixelMoon as Moon,
+  PixelPlug as Plug,
   PixelPlus as Plus,
   PixelSearch as Search,
   PixelServer as Server,
@@ -29,6 +30,7 @@ import {
   type Worker,
 } from "./lib/api";
 import { applyTheme, loadTheme, type Theme } from "./lib/theme";
+import { UserLayerPage } from "./components/UserLayerPage";
 import { BoxDetailPage } from "./components/BoxDetailPage";
 import { ConsoleDrawer } from "./components/ConsoleDrawer";
 import { ExecDrawer, MoveModal, ResizeModal } from "./components/BoxOps";
@@ -72,6 +74,7 @@ type Route =
   | { page: "project"; id: string }
   | { page: "keys" }
   | { page: "agents" }
+  | { page: "user-layer" }
   | { page: "events" }
   | { page: "config" };
 
@@ -108,6 +111,8 @@ function parseHashRoute(): { route: Route; loginCode?: string } {
       return { route: { page: "keys" } };
     case "agents":
       return { route: { page: "agents" } };
+    case "user-layer":
+      return { route: { page: "user-layer" } };
     case "events":
       return { route: { page: "events" } };
     case "config":
@@ -488,6 +493,7 @@ export function App() {
           p: { page: "projects" },
           k: { page: "keys" },
           a: { page: "agents" },
+          l: { page: "user-layer" },
           e: { page: "events" },
           c: { page: "config" },
         };
@@ -741,6 +747,12 @@ export function App() {
           onClick={() => navigate({ page: "agents" })}
           icon={<Sparkles className="h-5 w-5" />}
           label="Agents & Proxying"
+        />
+        <NavItem
+          active={route.page === "user-layer"}
+          onClick={() => navigate({ page: "user-layer" })}
+          icon={<Plug className="h-5 w-5" />}
+          label="Agent config"
         />
         <NavItem
           active={route.page === "events"}
@@ -1139,6 +1151,7 @@ export function App() {
           )}
 
           {route.page === "agents" && <AgentsPage onNotify={notify} />}
+          {route.page === "user-layer" && <UserLayerPage onNotify={notify} />}
 
           {route.page === "events" && (
             <EventsPage

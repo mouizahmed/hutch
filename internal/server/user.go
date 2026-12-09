@@ -86,30 +86,39 @@ func (s *Server) userPutConfig(ctx context.Context, params json.RawMessage, _ *r
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
+	return s.putUserLayer(ctx, p)
+}
+
+// errLayerChanged is a user layer write based on an older version.
+var errLayerChanged = errors.New("the user layer changed since you looked; run hutch user sync again")
+
+// putUserLayer stores the user layer and, unless p.KeepSecrets, replaces every
+// adapter's MCP and gateway secrets with p's.
+func (s *Server) putUserLayer(ctx context.Context, p api.UserPutConfigParams) (api.UserState, error) {
 	if _, err := agents.Load(p.Layer.Adapters); err != nil {
-		return nil, err
+		return api.UserState{}, err
 	}
 	data, err := json.Marshal(p.Layer)
 	if err != nil {
-		return nil, err
+		return api.UserState{}, err
 	}
 	v, conflict, err := s.store.putLayerPart("config", p.BaseVersion, data)
 	if err != nil {
-		return nil, err
+		return api.UserState{}, err
 	}
 	if conflict {
-		return nil, errors.New("the user layer changed since you looked; run hutch user sync again")
+		return api.UserState{}, errLayerChanged
 	}
 	if p.KeepSecrets {
 		return api.UserState{Version: v, Layer: p.Layer}, nil
 	}
 	existing, err := s.store.layerParts(credentialsPrefix)
 	if err != nil {
-		return nil, err
+		return api.UserState{}, err
 	}
 	set, err := agents.Load(p.Layer.Adapters)
 	if err != nil {
-		return nil, err
+		return api.UserState{}, err
 	}
 	s.keysMu.Lock()
 	for name := range existing {
@@ -149,7 +158,7 @@ func (s *Server) userPutConfig(ctx context.Context, params json.RawMessage, _ *r
 	}
 	s.keysMu.Unlock()
 	if err != nil {
-		return nil, err
+		return api.UserState{}, err
 	}
 	s.pushKeys(ctx, nil)
 	return api.UserState{Version: v, Layer: p.Layer}, nil
