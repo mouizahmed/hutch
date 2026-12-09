@@ -15,6 +15,7 @@ import {
   type UserLayerView,
   errText,
 } from "../lib/api";
+import { useAction } from "../lib/hooks";
 
 const field =
   "h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink placeholder-ink-3";
@@ -662,8 +663,7 @@ function MCPServerModal({
   const [json, setJSON] = useState(
     JSON.stringify(existing?.config ?? serverTemplate(adapter.name), null, 2),
   );
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, setError, run } = useAction();
   const secretFields = adapter.mcp?.secret_fields ?? [];
 
   const save = async (e: React.SyntheticEvent) => {
@@ -679,9 +679,7 @@ function MCPServerModal({
       setError("The server must be a JSON object");
       return;
     }
-    setBusy(true);
-    setError(null);
-    try {
+    await run("Failed to save", async () => {
       await api.putMCPServer(
         version,
         adapter.name,
@@ -689,11 +687,7 @@ function MCPServerModal({
         server as Record<string, unknown>,
       );
       onSaved(`Saved MCP server ${serverName.trim()}`);
-    } catch (err) {
-      setError(errText(err, "Failed to save"));
-    } finally {
-      setBusy(false);
-    }
+    });
   };
 
   return (

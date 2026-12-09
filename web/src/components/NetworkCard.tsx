@@ -8,7 +8,8 @@ import {
   PixelShield as Shield,
   PixelSliders as SlidersHorizontal,
 } from "./PixelIcons";
-import { api, type Box, type BoxNetwork, type EgressMode, type InboundMode, errText } from "../lib/api";
+import { api, type Box, type BoxNetwork, type EgressMode, type InboundMode } from "../lib/api";
+import { useAction } from "../lib/hooks";
 import { normalizeDomain } from "../lib/domain";
 
 interface NetworkCardProps {
@@ -24,8 +25,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
   const [inbound, setInbound] = useState<InboundMode>("proxy");
   const [domainInput, setDomainInput] = useState("");
   const [domainErr, setDomainErr] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy: saving, error, setError, run } = useAction();
 
   useEffect(() => {
     let cancelled = false;
@@ -79,9 +79,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
   };
 
   const handleApply = async () => {
-    setSaving(true);
-    setError(null);
-    try {
+    await run("Failed to apply network policy", async () => {
       const updated = await api.patchNetwork(box.id, {
         egress,
         domains: egress === "allowlist" ? domains : [],
@@ -97,11 +95,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
           ? `Applied live network policy (${updated.egress}) to ${box.id}`
           : `Saved network policy (${updated.egress}) — applies when ${box.id} wakes`,
       );
-    } catch (err) {
-      setError(errText(err, "Failed to apply network policy"));
-    } finally {
-      setSaving(false);
-    }
+    });
   };
 
   const handleDiscard = () => {

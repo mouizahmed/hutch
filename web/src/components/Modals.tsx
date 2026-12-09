@@ -21,6 +21,7 @@ import {
   type Worker,
   errText,
 } from "../lib/api";
+import { useAction } from "../lib/hooks";
 
 export function ModalFrame({
   title,
@@ -402,14 +403,11 @@ export function ForkModal({
   const [worker, setWorker] = useState(box.machine || "");
   const [vcpus, setVcpus] = useState(String(box.vcpus || 4));
   const [memMib, setMemMib] = useState(String(box.mem_mib || 4096));
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy: submitting, error, run } = useAction();
 
   const handleFork = async (e: React.SubmitEvent) => {
     e.preventDefault();
-    setSubmitting(true);
-    setError(null);
-    try {
+    await run("Fork failed", async () => {
       const res = await api.forkBox(box.id, {
         name: name.trim() || undefined,
         branch: branch.trim() || undefined,
@@ -420,11 +418,7 @@ export function ForkModal({
       });
       onForked(res);
       onClose();
-    } catch (err) {
-      setError(errText(err, "Fork failed"));
-    } finally {
-      setSubmitting(false);
-    }
+    });
   };
 
   return (
@@ -561,25 +555,18 @@ export function RestoreSnapshotModal({
 }) {
   const [mode, setMode] = useState<"new_box" | "in_place">("new_box");
   const [name, setName] = useState(`${snapshot.box || "box"}-restored`);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy: submitting, error, run } = useAction();
 
   const handleRestore = async (e: React.SubmitEvent) => {
     e.preventDefault();
-    setSubmitting(true);
-    setError(null);
-    try {
+    await run("Restore failed", async () => {
       const box = await api.restoreSnapshot(snapshot.id, {
         mode,
         name: mode === "new_box" ? name.trim() || undefined : undefined,
       });
       onRestored(box);
       onClose();
-    } catch (err) {
-      setError(errText(err, "Restore failed"));
-    } finally {
-      setSubmitting(false);
-    }
+    });
   };
 
   return (
@@ -756,8 +743,7 @@ export function CreateKeyModal({
   const [scopes, setScopes] = useState<string[]>(["boxes:read", "exec"]);
   const [boxesRaw, setBoxesRaw] = useState(lockedBox ?? "");
   const [ttl, setTtl] = useState("720h");
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy: submitting, error, run } = useAction();
   const [minted, setMinted] = useState<{ token: APIToken; secret: string } | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -769,9 +755,7 @@ export function CreateKeyModal({
   const handleSubmit = async (e: React.SubmitEvent) => {
     e.preventDefault();
     if (!name.trim() || scopes.length === 0) return;
-    setSubmitting(true);
-    setError(null);
-    try {
+    await run("Failed to create key", async () => {
       const boxes = lockedBox
         ? [lockedBox]
         : boxesRaw
@@ -786,11 +770,7 @@ export function CreateKeyModal({
       });
       setMinted(res);
       onCreated(res.token, res.secret);
-    } catch (err) {
-      setError(errText(err, "Failed to create key"));
-    } finally {
-      setSubmitting(false);
-    }
+    });
   };
 
   const copySecret = async () => {
@@ -934,8 +914,7 @@ export function AddMachineModal({
   const [name, setName] = useState("worker-02");
   const [sshHost, setSshHost] = useState("");
   const [leadAddr, setLeadAddr] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy: submitting, error, run } = useAction();
   const [result, setResult] = useState<{
     lead: string;
     token: string;
@@ -951,20 +930,14 @@ export function AddMachineModal({
 
   const handleMint = async (e: React.SubmitEvent) => {
     e.preventDefault();
-    setSubmitting(true);
-    setError(null);
-    try {
+    await run("Failed to mint join token", async () => {
       const res = await api.enrollWorker({
         name: name.trim() || "worker-02",
         ssh: sshHost.trim() || undefined,
         address: leadAddr.trim() || undefined,
       });
       setResult(res);
-    } catch (err) {
-      setError(errText(err, "Failed to mint join token"));
-    } finally {
-      setSubmitting(false);
-    }
+    });
   };
 
   const copyCmd = async (kind: "join" | "cli", text: string) => {

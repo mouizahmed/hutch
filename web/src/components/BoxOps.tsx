@@ -11,6 +11,7 @@ import { PixelServer as Server } from "./PixelIcons";
 import { PixelSelect } from "./PixelSelect";
 import { copyText } from "../lib/clipboard";
 import { api, APIError, type Box, type ExecResult, type GitRepo, type GitStatus, type Thread, type Worker, errText } from "../lib/api";
+import { useAction } from "../lib/hooks";
 
 const inputCls =
   "h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink placeholder-ink-3";
@@ -220,8 +221,7 @@ export function OpenPRModal({
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [draft, setDraft] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, setError, run } = useAction();
   const [url, setUrl] = useState<string | null>(null);
   const [commits, setCommits] = useState<string[] | null>(null);
   const edited = useRef(false);
@@ -254,9 +254,7 @@ export function OpenPRModal({
       setError("Add a title, or clear the description to let gh write both from the commits.");
       return;
     }
-    setBusy(true);
-    setError(null);
-    try {
+    await run("Failed to open pull request", async () => {
       const res = await api.openPR(
         repo,
         { base: base.trim() || undefined, title: title.trim() || undefined, body, draft },
@@ -268,11 +266,7 @@ export function OpenPRModal({
       } else {
         setError(res.stdout || "gh finished without printing a pull request URL.");
       }
-    } catch (err) {
-      setError(errText(err, "Failed to open pull request"));
-    } finally {
-      setBusy(false);
-    }
+    });
   };
 
   if (url) {

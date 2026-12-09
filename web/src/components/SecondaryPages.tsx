@@ -23,6 +23,7 @@ import {
   type Worker,
   errText,
 } from "../lib/api";
+import { useLoad } from "../lib/hooks";
 
 export interface EventRow {
   ts: string;
@@ -47,23 +48,10 @@ export function SnapshotsPage({
   onFork: (snap: Snapshot) => void;
   onRestore: (snap: Snapshot) => void;
 }) {
-  const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
   const [filter, setFilter] = useState<"all" | "box" | "template">("all");
-  const [loading, setLoading] = useState(true);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const list = await api.listSnapshots();
-      setSnapshots(list);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const [load, reload] = useLoad(() => api.listSnapshots(), [], "Failed to load snapshots");
+  const snapshots = load.data ?? [];
+  const loading = load.status === "loading";
 
   const visible = snapshots.filter((s) => {
     if (filter === "template") return s.kind === "template";
@@ -82,7 +70,7 @@ export function SnapshotsPage({
         </div>
         <button
           type="button"
-          onClick={() => void load()}
+          onClick={() => void reload()}
           className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
@@ -127,7 +115,7 @@ export function SnapshotsPage({
             {visible.length === 0 ? (
               <tr>
                 <td colSpan={6} className="px-4 py-6 text-center text-ink-3">
-                  {loading ? "Loading snapshots..." : "No snapshots recorded yet."}
+                  {loading ? "Loading snapshots..." : load.status === "error" ? load.error : "No snapshots recorded yet."}
                 </td>
               </tr>
             ) : (
@@ -352,27 +340,14 @@ export function APIKeysPage({
   onCreateKey: () => void;
   onNotify: (msg: string) => void;
 }) {
-  const [tokens, setTokens] = useState<APIToken[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const list = await api.listTokens();
-      setTokens(list);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const [load, reload] = useLoad(() => api.listTokens(), [], "Failed to load API keys");
+  const tokens = load.data ?? [];
+  const loading = load.status === "loading";
 
   const handleRevoke = async (tok: APIToken) => {
     try {
       await api.deleteToken(tok.id);
-      setTokens((prev) => prev.filter((t) => t.id !== tok.id));
+      void reload();
       onNotify(`Revoked key ${tok.name}`);
     } catch (err) {
       onNotify(errText(err, "Failed to revoke key"));
@@ -414,7 +389,7 @@ export function APIKeysPage({
             {tokens.length === 0 ? (
               <tr>
                 <td colSpan={6} className="px-4 py-6 text-center text-ink-3">
-                  {loading ? "Loading API keys..." : "No API keys created yet."}
+                  {loading ? "Loading API keys..." : load.status === "error" ? load.error : "No API keys created yet."}
                 </td>
               </tr>
             ) : (

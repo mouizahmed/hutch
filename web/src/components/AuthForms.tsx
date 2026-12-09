@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { ModalFrame } from "./Modals";
 import { PixelSelect } from "./PixelSelect";
-import { api, type AuthEntry, errText } from "../lib/api";
+import { api, type AuthEntry } from "../lib/api";
+import { useAction } from "../lib/hooks";
 
 const field =
   "h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink placeholder-ink-3";
@@ -29,8 +30,7 @@ export function SealAuthModal({
   const [baseURL, setBaseURL] = useState("");
   const [header, setHeader] = useState("");
   const [key, setKey] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy: submitting, error, run } = useAction();
 
   const provider = mode === "provider";
   const target = provider
@@ -46,9 +46,7 @@ export function SealAuthModal({
   const submit = async (e: React.SubmitEvent) => {
     e.preventDefault();
     if (!ready || submitting) return;
-    setSubmitting(true);
-    setError(null);
-    try {
+    await run("Failed to seal the key", async () => {
       const entry = await api.sealAuth(
         provider
           ? {
@@ -63,11 +61,7 @@ export function SealAuthModal({
       );
       setKey("");
       onSealed(entry);
-    } catch (err) {
-      setError(errText(err, "Failed to seal the key"));
-    } finally {
-      setSubmitting(false);
-    }
+    });
   };
 
   return (
