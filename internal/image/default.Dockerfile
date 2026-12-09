@@ -4,7 +4,11 @@
 FROM ubuntu:24.04@sha256:24737cef17f4e22b1977df7d9a05e77c4e28b7da5b8911f8d8ccda136bf3573c
 ARG TARGETARCH
 
-RUN apt-get update \
+# Ubuntu's mirrors are briefly inconsistent while they sync ("File has unexpected
+# size"), so the index download is retried rather than failing the build.
+RUN n=0; until apt-get -o Acquire::Retries=3 update; do \
+      n=$((n+1)); [ "$n" -lt 5 ] || exit 1; rm -rf /var/lib/apt/lists/*; sleep $((n*15)); \
+    done \
  && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       ca-certificates curl git tmux ncurses-term sudo openssh-server less xz-utils unzip \
