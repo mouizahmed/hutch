@@ -974,3 +974,21 @@ func TestCodexHostLogin(t *testing.T) {
 		t.Fatalf("box auth.json = %v", boxed)
 	}
 }
+
+// Sign-in endpoints a request names are reached only on public addresses, so
+// the OAuth routes can't probe the machine or its network (audit 2026-12-09 S13).
+func TestOAuthEndpointsPublicOnly(t *testing.T) {
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("hutchd reached a loopback endpoint")
+	}))
+	defer local.Close()
+	s, err := New(Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = s.startOAuth(t.Context(), api.AuthOAuthStartParams{Adapter: "gh", Flow: "device", ClientID: "c",
+		DeviceURL: local.URL + "/device", TokenURL: local.URL + "/token"})
+	if err == nil || !strings.Contains(err.Error(), "not reachable") {
+		t.Fatalf("err = %v; want the loopback endpoint refused", err)
+	}
+}

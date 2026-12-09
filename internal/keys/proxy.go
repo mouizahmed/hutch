@@ -1063,6 +1063,11 @@ func copyHeader(dst, src http.Header) {
 	}
 }
 
+// PublicDial connects only to public addresses: never to the machine, private
+// or link-local networks, metadata services, or loopback. For connections to
+// endpoints that someone other than the operator could name.
+var PublicDial = dialer(nil)
+
 // dialer connects for a box: never to the machine itself, private or link-local
 // networks, or loopback, unless allow names the target (host:port).
 func dialer(allow []string) func(ctx context.Context, network, addr string) (net.Conn, error) {

@@ -147,7 +147,7 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{started: time.Now(), cfg: cfg, store: st, master: master, workers: map[string]*workerConn{}, linkWake: make(chan struct{}, 1), backupNow: make(chan struct{}, 1), pending: map[string]int{}, placing: map[string]int{}, wakes: map[string]*wakeCall{}, peaks: map[string]int{}, relieving: map[string]bool{}, threadStates: map[string]map[int]api.ThreadState{},
+	s := &Server{authHTTPClient: publicHTTPClient(), started: time.Now(), cfg: cfg, store: st, master: master, workers: map[string]*workerConn{}, linkWake: make(chan struct{}, 1), backupNow: make(chan struct{}, 1), pending: map[string]int{}, placing: map[string]int{}, wakes: map[string]*wakeCall{}, peaks: map[string]int{}, relieving: map[string]bool{}, threadStates: map[string]map[int]api.ThreadState{},
 		gitStates: map[string]guestproto.GitStatus{}, events: newHub()}
 	s.keyProxy = keys.NewProxy()
 	s.keyProxy.Refreshed = func(ctx context.Context, login string, changes []keys.Change) error {
@@ -180,6 +180,15 @@ func New(cfg Config) (*Server, error) {
 		s.vault.Store(&vault{bucket: b, cfg: *bcfg})
 	}
 	return s, nil
+}
+
+// publicHTTPClient is hutchd's client for sign-in endpoints, which a request can
+// name: it reaches only public addresses, so it can't probe the machine or its
+// network.
+func publicHTTPClient() *http.Client {
+	return &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{
+		DialContext: keys.PublicDial, ForceAttemptHTTP2: true, TLSHandshakeTimeout: 10 * time.Second,
+	}}
 }
 
 func (s *Server) Run(ctx context.Context) error {
