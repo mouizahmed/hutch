@@ -970,14 +970,18 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 	}
 	now := time.Now().UTC()
 
-	// For gh and Claude, hutchd writes the login files the tool's own login
-	// would leave, so boxes use them exactly like a captured login.
+	// For gh, Claude and Codex, hutchd writes the login files the tool's own
+	// login would leave, so boxes use them exactly like a captured login.
 	var files []guestproto.File
 	switch id {
 	case "gh":
 		files = synthesizeGHFiles(tok.AccessToken)
 	case "claude":
 		if files, err = s.claudeLoginFiles(ctx, tok); err != nil {
+			return api.AuthEntry{}, err
+		}
+	case "codex":
+		if files, err = codexLoginFiles(tok, sess.pkceCfg.ClientID); err != nil {
 			return api.AuthEntry{}, err
 		}
 	}

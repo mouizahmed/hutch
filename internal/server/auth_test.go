@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -849,5 +851,97 @@ func TestClaudeHostLogin(t *testing.T) {
 	stJSON, _ := json.Marshal(st)
 	if strings.Contains(string(stJSON), `"api_key"`) || strings.Contains(string(stJSON), "real") {
 		t.Fatalf("status after login = %s", stJSON)
+	}
+}
+
+// fakeJWT is an unsigned JWT with these claims, as OpenAI's tokens look.
+func fakeJWT(claims map[string]any) string {
+	enc := func(v any) string { b, _ := json.Marshal(v); return base64.RawURLEncoding.EncodeToString(b) }
+	return enc(map[string]any{"alg": "RS256", "typ": "JWT"}) + "." + enc(claims) + ".c2lnbmF0dXJlLXJlYWxzZWNyZXQtMTIzNDU2Nzg5MA"
+}
+
+// TestCodexHostLogin logs Codex in from hutchd: Codex's own sign-in link, the
+// pasted address its local listener would have got, a standard form token
+// request, then the ~/.codex/auth.json Codex expects, placeholders in boxes.
+func TestCodexHostLogin(t *testing.T) {
+	idToken := fakeJWT(map[string]any{"email": "ada@example.com", "exp": time.Now().Add(time.Hour).Unix(),
+		"https://api.openai.com/auth": map[string]any{"chatgpt_account_id": "acct-codex-1", "chatgpt_plan_type": "plus"}})
+	access := fakeJWT(map[string]any{"exp": time.Now().Add(10 * 24 * time.Hour).Unix(), "sub": "user-1"})
+	var got map[string]string
+	prov := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = tokenRequest(r)
+		got["content-type"] = r.Header.Get("Content-Type")
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"id_token": idToken, "access_token": access, "refresh_token": "rt_realrefresh1234567890abcdef", "token_type": "Bearer", "expires_in": 864000})
+	}))
+	defer prov.Close()
+	s := newTestServer(t)
+	s.authHTTPClient = prov.Client()
+
+	sess, start, err := s.startOAuth(t.Context(), api.AuthOAuthStartParams{Adapter: "codex", TokenURL: prov.URL + "/oauth/token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.addOAuthSession(sess); err != nil {
+		t.Fatal(err)
+	}
+	link, _ := url.Parse(start.AuthorizeURL)
+	q := link.Query()
+	if link.Host != "auth.openai.com" || q.Get("client_id") != "app_EMoamEEZ73f0CkXaXp7hrann" || q.Get("originator") != "codex_cli_rs" ||
+		q.Get("redirect_uri") != "http://127.0.0.1:1455/auth/callback" || !strings.Contains(q.Get("scope"), "offline_access") {
+		t.Fatalf("sign-in link = %s", start.AuthorizeURL)
+	}
+	// The browser can't reach Codex's listener; the address it was sent to is pasted.
+	pasted := "http://127.0.0.1:1455/auth/callback?code=the-code&scope=openid&state=" + url.QueryEscape(q.Get("state"))
+	raw, _ := json.Marshal(api.AuthOAuthCompleteParams{SessionID: start.SessionID, CallbackURL: pasted})
+	if _, err := s.authOAuthComplete(t.Context(), raw, nil); err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+	if !strings.Contains(got["content-type"], "form") || got["code"] != "the-code" || got["client_id"] != "app_EMoamEEZ73f0CkXaXp7hrann" || got["code_verifier"] == "" {
+		t.Fatalf("token request = %v", got)
+	}
+
+	p, err := s.store.layerPart(credentialsPrefix + "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files []guestproto.File
+	json.Unmarshal(p.content, &files)
+	if len(files) != 1 || files[0].Path != "~/.codex/auth.json" || files[0].Merge {
+		t.Fatalf("files = %+v", files)
+	}
+	var authJSON struct {
+		Mode   string `json:"auth_mode"`
+		Tokens struct {
+			ID, Access, Refresh, Account string
+			Provenance                   map[string]string `json:"oauth_provenance"`
+		} `json:"tokens"`
+	}
+	json.Unmarshal(files[0].Data, &authJSON)
+	tk := map[string]any{}
+	var whole map[string]any
+	json.Unmarshal(files[0].Data, &whole)
+	tk, _ = whole["tokens"].(map[string]any)
+	if authJSON.Mode != "chatgpt" || tk["account_id"] != "acct-codex-1" || tk["refresh_token"] != "rt_realrefresh1234567890abcdef" ||
+		tk["id_token"] != idToken || authJSON.Tokens.Provenance["client_id"] != "app_EMoamEEZ73f0CkXaXp7hrann" {
+		t.Fatalf("auth.json = %s", files[0].Data)
+	}
+
+	// Boxes get placeholders; the ID token's placeholder keeps the claims Codex reads.
+	boxFiles, err := s.boxFiles([]string{"codex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var boxed map[string]any
+	for _, f := range boxFiles {
+		if f.Path == "~/.codex/auth.json" {
+			json.Unmarshal(f.Data, &boxed)
+		}
+	}
+	bt, _ := boxed["tokens"].(map[string]any)
+	bid, _ := bt["id_token"].(string)
+	if bt == nil || strings.Contains(fmt.Sprint(boxed), "realrefresh") || strings.Contains(bid, "realsecret") || bid == idToken ||
+		chatGPTAccountID(bid) != "acct-codex-1" {
+		t.Fatalf("box auth.json = %v", boxed)
 	}
 }
