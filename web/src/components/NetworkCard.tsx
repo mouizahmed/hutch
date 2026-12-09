@@ -34,16 +34,16 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
       .then((res) => {
         if (cancelled) return;
         setNet(res);
-        setEgress(res.egress || "open");
-        setDomains(res.domains ?? []);
-        setInbound(res.inbound || "proxy");
+        setEgress(res.egress);
+        setDomains(res.domains);
+        setInbound(res.inbound);
       })
       .catch(() => {
         // Fallback to cached Box fields if /network fails.
         if (cancelled) return;
-        setEgress((box.egress as "open" | "deny" | "allowlist") || "open");
+        setEgress(box.egress || "open");
         setDomains(box.domains ?? []);
-        setInbound((box.inbound as "proxy" | "locked") || "proxy");
+        setInbound(box.inbound || "proxy");
       });
     return () => {
       cancelled = true;
@@ -54,7 +54,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
     net !== null &&
     (egress !== net.egress ||
       inbound !== net.inbound ||
-      JSON.stringify(domains) !== JSON.stringify(net.domains ?? []));
+      JSON.stringify(domains) !== JSON.stringify(net.domains));
 
   const addDomainsFromRaw = (raw: string) => {
     const parts = raw
@@ -89,7 +89,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
       });
       setNet(updated);
       setEgress(updated.egress);
-      setDomains(updated.domains ?? []);
+      setDomains(updated.domains);
       setInbound(updated.inbound);
       onUpdated();
       onNotify(
@@ -107,7 +107,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
   const handleDiscard = () => {
     if (!net) return;
     setEgress(net.egress);
-    setDomains(net.domains ?? []);
+    setDomains(net.domains);
     setInbound(net.inbound);
     setDomainErr(null);
     setError(null);

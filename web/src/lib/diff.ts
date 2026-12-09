@@ -147,7 +147,7 @@ export function wordDiff(a: string, b: string): [Array<[number, number]>, Array<
   const ra: Array<[number, number]> = [];
   const rb: Array<[number, number]> = [];
   const push = (r: Array<[number, number]>, s: number, e: number) => {
-    const last = r[r.length - 1];
+    const last = r.at(-1);
     if (last && last[1] === s) last[1] = e;
     else r.push([s, e]);
   };
@@ -264,7 +264,8 @@ export function buildPatch(file: DiffFile, hunk: DiffHunk, selected: Set<number>
     if (l.kind === "ctx") emit = " ";
     else if (l.kind === "add") emit = picked ? "+" : reverse ? " " : null;
     else if (l.kind === "del") emit = picked ? "-" : reverse ? null : " ";
-    else if (l.kind === "note") {
+    else {
+      // The only remaining kind is "note".
       if (lastKept) out.push(`\\ ${l.text}`);
       return;
     }

@@ -92,7 +92,7 @@ export function langFor(path: string): Lang | null {
   const base = path.split("/").pop() ?? path;
   if (/^(Dockerfile|Containerfile)(\..*)?$/.test(base)) return LANGS.docker;
   if (base === "Makefile" || base.endsWith(".mk")) return LANGS.sh;
-  const ext = base.includes(".") ? base.split(".").pop()!.toLowerCase() : "";
+  const ext = base.includes(".") ? (base.split(".").pop() ?? "").toLowerCase() : "";
   const key = BY_EXT[ext];
   return key ? LANGS[key] : null;
 }

@@ -71,7 +71,13 @@ export function DiffViewer({
 }) {
   const parsed = useMemo(() => parseDiff(text), [text]);
   // Fetched file versions belong to this diff; a new diff reads them again.
-  const cache = useMemo<TextCache>(() => new Map(), [text, repo]);
+  const [cacheFor, setCacheFor] = useState<{ text: string; repo: GitRepo | undefined; cache: TextCache }>(() => ({
+    text,
+    repo,
+    cache: new Map(),
+  }));
+  if (cacheFor.text !== text || cacheFor.repo !== repo) setCacheFor({ text, repo, cache: new Map() });
+  const cache = cacheFor.cache;
   const [layout, setLayoutState] = useState<DiffLayout>(storedLayout);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const setLayout = (l: DiffLayout) => {
@@ -213,13 +219,23 @@ const splitLines = (content: string) => content.replace(/\n$/, "").split("\n").m
  * when they load (so comments and strings that span lines are right), and
  * meanwhile from each hunk's lines read in order on each side.
  */
+function versionRef(rev: string | undefined, path: string | undefined): VersionRef | undefined {
+  return rev === undefined || path === undefined ? undefined : { rev, path };
+}
+
 function useLineTokens(file: DiffFile, repo: GitRepo | undefined, versions: FileVersions | null, colourWhole: boolean, cache: TextCache) {
   const lang = useMemo(() => langFor(file.newPath || file.oldPath), [file.newPath, file.oldPath]);
   const [whole, setWhole] = useState<{ old?: { lines: string[]; tokens: Token[][] }; new?: { lines: string[]; tokens: Token[][] } } | null>(null);
+  // The parent builds a new versions object each render, so the effect keys on its fields.
+  const hasVersions = versions !== null;
+  const beforeRev = versions?.before?.rev;
+  const beforePath = versions?.before?.path;
+  const afterRev = versions?.after?.rev;
+  const afterPath = versions?.after?.path;
 
   useEffect(() => {
     setWhole(null);
-    if (!lang || !colourWhole || !repo || !versions || file.binary) return;
+    if (!lang || !colourWhole || !repo || !hasVersions || file.binary) return;
     let cancelled = false;
     const side = async (v?: VersionRef) => {
       if (!v) return undefined;
@@ -228,15 +244,16 @@ function useLineTokens(file: DiffFile, repo: GitRepo | undefined, versions: File
       const lines = splitLines(content);
       return { lines, tokens: highlightLines(lines, lang) };
     };
-    void Promise.all([side(file.status === "added" ? undefined : versions.before), side(file.status === "deleted" ? undefined : versions.after)]).then(
-      ([o, n]) => {
-        if (!cancelled) setWhole({ old: o, new: n });
-      },
-    );
+    void Promise.all([
+      side(file.status === "added" ? undefined : versionRef(beforeRev, beforePath)),
+      side(file.status === "deleted" ? undefined : versionRef(afterRev, afterPath)),
+    ]).then(([o, n]) => {
+      if (!cancelled) setWhole({ old: o, new: n });
+    });
     return () => {
       cancelled = true;
     };
-  }, [file, lang, repo, versions?.before?.rev, versions?.before?.path, versions?.after?.rev, versions?.after?.path, colourWhole, cache]);
+  }, [file, lang, repo, hasVersions, beforeRev, beforePath, afterRev, afterPath, colourWhole, cache]);
 
   // Per hunk, each side's lines in order: carries comments and strings that start inside the hunk.
   const byHunk = useMemo(
@@ -281,7 +298,7 @@ function FileBody({
 }) {
   const tokensFor = useLineTokens(file, repo, versions, colourWhole, cache);
   // Picked lines per hunk, cleared whenever the diff changes.
-  const [picked, setPicked] = useState<Record<number, Set<number>>>({});
+  const [picked, setPicked] = useState<Partial<Record<number, Set<number>>>>({});
   const [anchor, setAnchor] = useState<{ hunk: number; line: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [showAll, setShowAll] = useState(false);
@@ -355,7 +372,7 @@ function FileBody({
           <div key={hi}>
             <div className="flex items-center gap-3 bg-[var(--hunk-bg)] pr-2 pl-4 text-[var(--hunk-text)]">
               <span className="min-w-0 flex-1 truncate">{h.header}</span>
-              {canStage && (
+              {staging && canStage && (
                 <span className="sticky right-2 flex shrink-0 gap-1 py-0.5 font-sans">
                   {n > 0 && (
                     <button
@@ -366,7 +383,7 @@ function FileBody({
                       Clear
                     </button>
                   )}
-                  {staging!.kind === "unstaged" ? (
+                  {staging.kind === "unstaged" ? (
                     <>
                       <HunkButton disabled={busy} danger onClick={() => void act(h, hi, "discard")}>
                         Discard {label}

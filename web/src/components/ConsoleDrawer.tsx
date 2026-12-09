@@ -208,6 +208,10 @@ function TerminalPane({
     let connectTimer: number | null = null;
     let cleanupVis: (() => void) | undefined;
     let readyReceived = false;
+    const container = containerRef.current;
+    // Read through a function: TS narrows `disposed` to false after the check in start
+    // and does not see the cleanup's write across the awaits below.
+    const isDisposed = () => disposed;
 
     setLocalError(null);
     reportState("connecting", "");
@@ -287,13 +291,13 @@ function TerminalPane({
         try {
           await api.resumeThread(boxId, thread);
         } catch (err) {
-          if (disposed) return;
+          if (isDisposed()) return;
           const msg = err instanceof Error ? err.message : "Failed to resume";
           setLocalError(msg);
           reportState("error", msg);
           return;
         }
-        if (disposed) return;
+        if (isDisposed()) return;
       }
       const url =
         mode === "serial"
@@ -456,7 +460,7 @@ function TerminalPane({
       fitRef.current = null;
       termRef.current = null;
       term?.dispose();
-      containerRef.current?.replaceChildren();
+      container?.replaceChildren();
     };
   }, [boxId, thread, mode, reconnectSeq, localReconnect, reportState, sendVisibility]);
 
@@ -533,7 +537,7 @@ export function ConsoleDrawer({
   onNewThread,
   onDeleteThread,
 }: ConsoleDrawerProps) {
-  const threads = box.threads ?? [];
+  const threads = useMemo(() => box.threads ?? [], [box.threads]);
   const isRunning = box.state === "running";
 
   const [selectedThread, setSelectedThread] = useState<number | null>(() => {
@@ -609,7 +613,7 @@ export function ConsoleDrawer({
     void api
       .consoleBox(box.id)
       .then((res) => {
-        if (!cancelled) setCachedConsole(res.console ?? "");
+        if (!cancelled) setCachedConsole(res.console);
       })
       .catch(() => {
         if (!cancelled) setCachedConsole("");
@@ -696,7 +700,7 @@ export function ConsoleDrawer({
     }
   };
 
-  const handleQuickSend = (e: React.FormEvent) => {
+  const handleQuickSend = (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!quickInput) return;
     activeSenderRef.current?.(quickInput + "\r");

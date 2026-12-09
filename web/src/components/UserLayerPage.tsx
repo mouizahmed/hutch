@@ -380,7 +380,7 @@ function IdentityCard({
     email !== view.git_email ||
     setup !== view.user_setup;
 
-  const save = async (e: React.FormEvent) => {
+  const save = async (e: React.SyntheticEvent) => {
     e.preventDefault();
     if (!dirty || saving) return;
     setSaving(true);
@@ -400,7 +400,7 @@ function IdentityCard({
 
   return (
     <form
-      onSubmit={save}
+      onSubmit={(e) => void save(e)}
       className="space-y-4 rounded-[2px] border border-line bg-surface px-5 py-4"
       autoComplete="off"
     >
@@ -474,7 +474,7 @@ function FileEditor({
   const creating = !path;
   const dirSource = adapter.sources.find((s) => s.endsWith("/"));
   const [target, setTarget] = useState(
-    path ?? dirSource ?? adapter.sources[0] ?? "~/",
+    path ?? dirSource ?? adapter.sources.at(0) ?? "~/",
   );
   const [content, setContent] = useState("");
   const [original, setOriginal] = useState("");
@@ -496,7 +496,7 @@ function FileEditor({
         setSealed(f.sealed ?? []);
         setKind(f.kind);
       })
-      .catch((err) => live && setError(errText(err, "Failed to load the file")))
+      .catch((err: unknown) => live && setError(errText(err, "Failed to load the file")))
       .finally(() => live && setLoading(false));
     return () => {
       live = false;
@@ -668,7 +668,7 @@ function MCPServerModal({
   const [error, setError] = useState<string | null>(null);
   const secretFields = adapter.mcp?.secret_fields ?? [];
 
-  const save = async (e: React.FormEvent) => {
+  const save = async (e: React.SyntheticEvent) => {
     e.preventDefault();
     let server: unknown;
     try {
@@ -704,7 +704,7 @@ function MCPServerModal({
       footerHint={adapter.mcp?.file}
       onClose={onClose}
     >
-      <form onSubmit={save} className="space-y-4" autoComplete="off">
+      <form onSubmit={(e) => void save(e)} className="space-y-4" autoComplete="off">
         <p className="text-[13px] text-ink-2">
           Its <span className="font-mono">{secretFields.join(", ")}</span> are
           sealed on hutchd; boxes get placeholders.

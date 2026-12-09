@@ -57,7 +57,7 @@ export function ResizeModal({
   const [diskGiB, setDiskGiB] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  const submit = (e: React.FormEvent) => {
+  const submit = (e: React.SyntheticEvent) => {
     e.preventDefault();
     const v = Number.parseInt(vcpus, 10);
     const m = Number.parseFloat(memGiB);
@@ -244,11 +244,14 @@ export function OpenPRModal({
       })
       .catch(() => setCommits(null));
   };
+  // Read through a ref so the effect runs on repo changes only, as before.
+  const draftLoad = useRef({ load: loadDraft, base: box.base });
+  draftLoad.current = { load: loadDraft, base: box.base };
   useEffect(() => {
-    loadDraft(box.base ?? "");
+    draftLoad.current.load(draftLoad.current.base ?? "");
   }, [repo]);
 
-  const submit = async (e: React.FormEvent) => {
+  const submit = async (e: React.SyntheticEvent) => {
     e.preventDefault();
     if (!title.trim() && body.trim()) {
       setError("Add a title, or clear the description to let gh write both from the commits.");
@@ -308,7 +311,7 @@ export function OpenPRModal({
 
   return (
     <ModalFrame title={`Open pull request from ${box.id}`} footerHint="POST /v1/boxes/{id}/pr · gh pr create" onClose={onClose}>
-      <form onSubmit={submit} className="space-y-4">
+      <form onSubmit={(e) => void submit(e)} className="space-y-4">
         <ErrorNote msg={error} />
         <WakeNote box={box} />
         {(dirty > 0 || onDefault || git?.detached) && (
@@ -317,7 +320,7 @@ export function OpenPRModal({
               {git?.detached
                 ? "HEAD is detached; create a branch first."
                 : onDefault
-                  ? `The box is on ${git?.branch}, the default branch; a pull request needs its own branch.`
+                  ? `The box is on ${git.branch}, the default branch; a pull request needs its own branch.`
                   : `${dirty} uncommitted file${dirty === 1 ? "" : "s"}; commit them (or discard) first.`}
             </span>
             {onOpenChanges ? (
@@ -427,7 +430,7 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const run = async (e: React.FormEvent) => {
+  const run = async (e: React.SyntheticEvent) => {
     e.preventDefault();
     const cmd = command.trim();
     if (!cmd || busy) return;
@@ -523,7 +526,7 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
           <ErrorNote msg={error} />
           <div ref={endRef} />
         </div>
-        <form onSubmit={run} className="space-y-2 border-t border-line p-3.5">
+        <form onSubmit={(e) => void run(e)} className="space-y-2 border-t border-line p-3.5">
           {box.state !== "running" && <WakeNote box={box} />}
           <div className="flex flex-wrap items-center gap-2">
             <input

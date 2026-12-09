@@ -81,8 +81,8 @@ export function CreateBoxModal({
   const [sourceType, setSourceType] = useState<"project" | "box" | "image">(
     initialProject || projects.length > 0 ? "project" : "image",
   );
-  const [project, setProject] = useState(initialProject ?? projects[0]?.id ?? "");
-  const [fromBox, setFromBox] = useState(forkable.find((b) => b.state !== "running")?.id ?? forkable[0]?.id ?? "");
+  const [project, setProject] = useState(initialProject ?? projects.at(0)?.id ?? "");
+  const [fromBox, setFromBox] = useState(forkable.find((b) => b.state !== "running")?.id ?? forkable.at(0)?.id ?? "");
   const [image, setImage] = useState("base");
   const [name, setName] = useState("");
   const [branch, setBranch] = useState("");
@@ -144,7 +144,7 @@ export function CreateBoxModal({
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.SubmitEvent) => {
     e.preventDefault();
     setSubmitting(true);
     setError(null);
@@ -168,7 +168,7 @@ export function CreateBoxModal({
 
   return (
     <ModalFrame title="New box" footerHint="POST /v1/boxes" onClose={onClose}>
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
         {error && (
           <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-[12.5px] text-err">
             {error}
@@ -404,7 +404,7 @@ export function ForkModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const handleFork = async (e: React.FormEvent) => {
+  const handleFork = async (e: React.SubmitEvent) => {
     e.preventDefault();
     setSubmitting(true);
     setError(null);
@@ -432,7 +432,7 @@ export function ForkModal({
       footerHint={`POST /v1/boxes/${box.id}/fork`}
       onClose={onClose}
     >
-      <form onSubmit={handleFork} className="space-y-4">
+      <form onSubmit={(e) => void handleFork(e)} className="space-y-4">
         {error && (
           <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-[12.5px] text-err">
             {error}
@@ -563,7 +563,7 @@ export function RestoreSnapshotModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const handleRestore = async (e: React.FormEvent) => {
+  const handleRestore = async (e: React.SubmitEvent) => {
     e.preventDefault();
     setSubmitting(true);
     setError(null);
@@ -587,7 +587,7 @@ export function RestoreSnapshotModal({
       footerHint={`POST /v1/snapshots/${snapshot.id}/restore`}
       onClose={onClose}
     >
-      <form onSubmit={handleRestore} className="space-y-4">
+      <form onSubmit={(e) => void handleRestore(e)} className="space-y-4">
         {error && (
           <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-[12.5px] text-err">
             {error}
@@ -667,7 +667,7 @@ export function DeleteBoxModal({
   const hasWork = (box.changes ?? 0) > 0 || (box.unpushed ?? 0) > 0;
   const confirmed = typed.trim() === box.id;
 
-  const handleDelete = async (e: React.FormEvent) => {
+  const handleDelete = async (e: React.SubmitEvent) => {
     e.preventDefault();
     if (!confirmed) return;
     setSubmitting(true);
@@ -689,7 +689,7 @@ export function DeleteBoxModal({
       footerHint={`DELETE /v1/boxes/${box.id}`}
       onClose={onClose}
     >
-      <form onSubmit={handleDelete} className="space-y-4">
+      <form onSubmit={(e) => void handleDelete(e)} className="space-y-4">
         <div className="flex items-start gap-2.5 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-3 text-[12.5px] text-err">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <div>
@@ -765,7 +765,7 @@ export function CreateKeyModal({
     setScopes((prev) => (prev.includes(s) ? prev.filter((x) => x !== s) : [...prev, s]));
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.SubmitEvent) => {
     e.preventDefault();
     if (!name.trim() || scopes.length === 0) return;
     setSubmitting(true);
@@ -832,7 +832,7 @@ export function CreateKeyModal({
           </div>
         </div>
       ) : (
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           {error && (
             <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-[12.5px] text-err">
               {error}
@@ -948,7 +948,7 @@ export function AddMachineModal({
     ? workers.find((w) => w.name === result.name && w.online)
     : undefined;
 
-  const handleMint = async (e: React.FormEvent) => {
+  const handleMint = async (e: React.SubmitEvent) => {
     e.preventDefault();
     setSubmitting(true);
     setError(null);
@@ -1043,7 +1043,7 @@ export function AddMachineModal({
           </div>
         </div>
       ) : (
-        <form onSubmit={handleMint} className="space-y-4">
+        <form onSubmit={(e) => void handleMint(e)} className="space-y-4">
           <p className="text-[12.5px] text-ink-2">
             Mint a one-time 15-minute enrollment token so another Linux host can join this fleet as a worker. Multi-machine fleets require an S3/R2 bucket (<span className="font-mono text-ink">hutch machine bucket</span>).
           </p>

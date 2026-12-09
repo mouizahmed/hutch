@@ -1089,7 +1089,7 @@ func (s *Server) collectAuthStatus() ([]api.AuthEntry, error) {
 		credByPart[c.Part] = c
 	}
 
-	var entries []api.AuthEntry
+	entries := []api.AuthEntry{} // an empty list, not null, for API clients
 	seen := map[string]bool{}
 
 	for _, a := range set.Sorted() {

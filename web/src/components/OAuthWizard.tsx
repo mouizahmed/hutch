@@ -83,11 +83,11 @@ export function OAuthLoginModal({
         setAdapters(list);
         setAdapter((cur) => {
           if (cur && list.some((a) => a.name === cur)) return cur;
-          return (list.find((a) => a.flow) ?? list[0])?.name ?? "";
+          return (list.find((a) => a.flow) ?? list.at(0))?.name ?? "";
         });
       })
       .catch(
-        (err) => live && setError(errText(err, "Failed to list adapters")),
+        (err: unknown) => live && setError(errText(err, "Failed to list adapters")),
       );
     return () => {
       live = false;
@@ -137,7 +137,7 @@ export function OAuthLoginModal({
     };
   }, [start]);
 
-  const begin = async (e: React.FormEvent) => {
+  const begin = async (e: React.SyntheticEvent) => {
     e.preventDefault();
     if (!adapter || busy) return;
     setBusy(true);
@@ -170,7 +170,7 @@ export function OAuthLoginModal({
     }
   };
 
-  const finish = async (e: React.FormEvent) => {
+  const finish = async (e: React.SyntheticEvent) => {
     e.preventDefault();
     if (!start || !callback.trim() || busy) return;
     setBusy(true);
@@ -288,7 +288,7 @@ export function OAuthLoginModal({
         footerHint="hutch auth login"
         onClose={onClose}
       >
-        <form onSubmit={finish} className="space-y-4" autoComplete="off">
+        <form onSubmit={(e) => void finish(e)} className="space-y-4" autoComplete="off">
           <p className="text-[13px] text-ink-2">
             Sign in on the provider's page, then paste the code it shows you
             here. If it sends you to an address that doesn't load instead, paste
@@ -347,7 +347,7 @@ export function OAuthLoginModal({
       footerHint={`hutch login ${adapter}`}
       onClose={onClose}
     >
-      <form onSubmit={begin} className="space-y-4" autoComplete="off">
+      <form onSubmit={(e) => void begin(e)} className="space-y-4" autoComplete="off">
         <p className="text-[13px] text-ink-2">
           hutchd signs in to the provider itself and seals the token; boxes only
           ever get a placeholder.

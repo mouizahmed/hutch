@@ -54,7 +54,7 @@ export function SnapshotsPage({
     setLoading(true);
     try {
       const list = await api.listSnapshots();
-      setSnapshots(list ?? []);
+      setSnapshots(list);
     } finally {
       setLoading(false);
     }
@@ -358,7 +358,7 @@ export function APIKeysPage({
     setLoading(true);
     try {
       const list = await api.listTokens();
-      setTokens(list ?? []);
+      setTokens(list);
     } finally {
       setLoading(false);
     }
@@ -499,9 +499,9 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
         api.oauthAdapters().catch(() => []),
       ]);
       setOAuthReady(new Set(oauthList.filter((a) => a.flow).map((a) => a.name)));
-      setEntries(authRes.entries ?? []);
-      setAgents(agentList ?? []);
-      setUsage(usageRes.usage ?? []);
+      setEntries(authRes.entries);
+      setAgents(agentList);
+      setUsage(usageRes.usage);
     } finally {
       setLoading(false);
     }
@@ -869,7 +869,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
     try {
       const res = await api.validateConfig(name, draft, on);
       setValOk(res.ok);
-      setValErrors(res.errors ?? []);
+      setValErrors(res.errors);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Validation failed");
     }

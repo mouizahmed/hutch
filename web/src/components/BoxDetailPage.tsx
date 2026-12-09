@@ -98,11 +98,11 @@ export function BoxDetailPage({
       api.listTokens(box.id).catch(() => []),
     ]);
     if (stRes) setPorts(stRes.ports ?? []);
-    setBoxKeys(keysRes ?? []);
+    setBoxKeys(keysRes);
     if (!isRunning) {
       api
         .consoleBox(box.id)
-        .then((res) => setCachedConsole(res.console ?? ""))
+        .then((res) => setCachedConsole(res.console))
         .catch(() => setCachedConsole(""));
     }
   }, [box.id, isRunning]);
@@ -353,10 +353,10 @@ export function BoxDetailPage({
               <button
                 key={ag}
                 type="button"
-                onClick={async () => {
+                onClick={() => void (async () => {
                   const th = await onNewThread(ag);
                   if (th) onOpenConsole({ thread: th.n, shell: false });
-                }}
+                })()}
                 className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
               >
                 <AgentIcon agent={ag} className="h-4 w-4 text-ink-2" />
@@ -365,10 +365,10 @@ export function BoxDetailPage({
             ))}
             <button
               type="button"
-              onClick={async () => {
+              onClick={() => void (async () => {
                 const th = await onNewThread();
                 if (th) onOpenConsole({ thread: th.n, shell: false });
-              }}
+              })()}
               className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
             >
               <Terminal className="h-4 w-4 text-ink-2" />
@@ -382,10 +382,10 @@ export function BoxDetailPage({
               <span>No active threads yet.</span>
               <button
                 type="button"
-                onClick={async () => {
+                onClick={() => void (async () => {
                   const th = await onNewThread();
                   if (th) onOpenConsole({ thread: th.n });
-                }}
+                })()}
                 className="text-[12.5px] text-ink hover:underline"
               >
                 Open shell ›

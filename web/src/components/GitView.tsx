@@ -185,6 +185,13 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
     showPane();
   };
 
+  // load reads these through refs so its identity follows only the repo (the parent passes new callbacks each render).
+  const wtRef = useRef(wt);
+  wtRef.current = wt;
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
+  const onWorktreeRef = useRef(onWorktree);
+  onWorktreeRef.current = onWorktree;
   const load = useCallback(
     async (wake = false) => {
       setLoading(true);
@@ -196,10 +203,10 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
       } catch (err) {
         if (err instanceof APIError && err.code === "box_asleep") {
           setAsleepGate(true);
-        } else if (wt && err instanceof APIError && err.status === 404) {
+        } else if (wtRef.current && err instanceof APIError && err.status === 404) {
           // The worktree was removed (from a terminal, say): back to the main checkout.
-          onNotify(`The worktree ${wt} is gone`);
-          onWorktree(undefined);
+          onNotifyRef.current(`The worktree ${wtRef.current} is gone`);
+          onWorktreeRef.current(undefined);
         } else {
           setError(errText(err, "Failed to read git status"));
         }
@@ -272,7 +279,7 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
       .then((d) => {
         if (!cancelled) setDiff({ text: d.diff, truncated: d.truncated });
       })
-      .catch((err) => {
+      .catch((err: unknown) => {
         if (!cancelled) setDiff({ text: `# ${errText(err, "Failed to load diff")}` });
       })
       .finally(() => {
@@ -283,7 +290,7 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
     };
   }, [repo, selection, status, tab]);
 
-  const files = status?.files ?? [];
+  const files = useMemo(() => status?.files ?? [], [status]);
   const groups = useMemo(
     () => ({
       conflicts: files.filter((f) => f.kind === "conflict"),
@@ -315,7 +322,7 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
         .gitPR(repo, branch, !fresh)
         .then((r) => {
           apply(r);
-          if (r.cached) return api.gitPR(repo, branch, false).then(apply);
+          return r.cached ? api.gitPR(repo, branch, false).then(apply) : undefined;
         })
         .catch(() => {
           if (prFor.current === branch) setPrLoading(false);
@@ -453,7 +460,7 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
   const onBase = !!status?.branch && !!status.base && status.branch === status.base;
 
   const push = () => {
-    if (onBase && !window.confirm(`Push straight to ${status?.branch}, the default branch, on origin? (Never forced.)`)) return;
+    if (onBase && !window.confirm(`Push straight to ${status.branch}, the default branch, on origin? (Never forced.)`)) return;
     void run("push", {}, `Pushed ${status?.branch}`);
   };
 
@@ -691,15 +698,17 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
           <button
             type="button"
             disabled={waking}
-            onClick={async () => {
-              setWaking(true);
-              try {
-                await onWake();
-                await load(true);
-              } finally {
-                setWaking(false);
-              }
-            }}
+            onClick={() =>
+              void (async () => {
+                setWaking(true);
+                try {
+                  await onWake();
+                  await load(true);
+                } finally {
+                  setWaking(false);
+                }
+              })()
+            }
             className="mt-4 inline-flex h-11 items-center gap-2 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-50"
           >
             <Play className="h-3.5 w-3.5" />
@@ -1623,7 +1632,7 @@ function BranchPicker({
                   setActive((i) => Math.max(i - 1, 0));
                 } else if (e.key === "Enter") {
                   e.preventDefault();
-                  const item = items[active];
+                  const item = items.at(active);
                   if (item) void choose(item);
                 } else if (e.key === "Escape") {
                   e.preventDefault();
@@ -1677,7 +1686,7 @@ function BranchPicker({
                     : b.worktree && b.worktree !== here
                       ? { text: "in another worktree", warn: false }
                       : trackInfo(b);
-                const prev = items[i - 1];
+                const prev = i > 0 ? items[i - 1] : undefined;
                 const firstRemote = b.remote && !(prev?.kind === "branch" && prev.branch.remote);
                 return (
                   <div key={b.name}>
@@ -1720,10 +1729,12 @@ function BranchPicker({
                             type="button"
                             disabled={disabled}
                             title={`Rename ${b.name}`}
-                            onClick={async () => {
-                              const to = window.prompt(`Rename ${b.name} to:`, b.name)?.trim();
-                              if (to && to !== b.name && (await onRename(b.name, to))) setReloadSeq((n) => n + 1);
-                            }}
+                            onClick={() =>
+                              void (async () => {
+                                const to = window.prompt(`Rename ${b.name} to:`, b.name)?.trim();
+                                if (to && to !== b.name && (await onRename(b.name, to))) setReloadSeq((n) => n + 1);
+                              })()
+                            }
                             className="inline-flex h-7 items-center rounded-[2px] px-1.5 font-mono text-[11px] text-ink-2 hover:bg-surface-3 hover:text-ink"
                           >
                             mv
@@ -1733,9 +1744,11 @@ function BranchPicker({
                               type="button"
                               disabled={disabled}
                               title={`Delete the local branch ${b.name}`}
-                              onClick={async () => {
-                                if (await onDelete(b.name)) setReloadSeq((n) => n + 1);
-                              }}
+                              onClick={() =>
+                                void (async () => {
+                                  if (await onDelete(b.name)) setReloadSeq((n) => n + 1);
+                                })()
+                              }
                               className="inline-flex h-7 w-7 items-center justify-center rounded-[2px] text-ink-2 hover:bg-err-bg hover:text-err"
                             >
                               <Trash className="h-3.5 w-3.5" />
@@ -1808,8 +1821,15 @@ function HistoryList({
       .catch(() => setBranches([]));
   }, [repo, refreshKey]);
 
+  // The log effect reads the selection and callback as they were when it started; it must not re-run when they change.
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
+  const onSelectRef = useRef(onSelect);
+  onSelectRef.current = onSelect;
   useEffect(() => {
     let cancelled = false;
+    const selectedAtStart = selectedRef.current;
+    const onSelectAtStart = onSelectRef.current;
     setCommits(null);
     api
       .gitLog(repo, 0, 50, undefined, ref || undefined)
@@ -1818,9 +1838,9 @@ function HistoryList({
         setCommits(r.commits);
         setMore(r.more);
         setError(null);
-        if (!selected && r.commits[0]) onSelect(r.commits[0].sha, true);
+        if (!selectedAtStart && r.commits[0]) onSelectAtStart(r.commits[0].sha, true);
       })
-      .catch((err) => {
+      .catch((err: unknown) => {
         if (!cancelled) setError(errText(err, "Failed to load history"));
       });
     return () => {
@@ -1986,7 +2006,7 @@ function CommitPane({
       .then((d) => {
         if (!cancelled) setDetail(d);
       })
-      .catch((err) => {
+      .catch((err: unknown) => {
         if (!cancelled) setError(errText(err, "Failed to load the commit"));
       });
     return () => {
@@ -2144,7 +2164,7 @@ function ComparePane({
     api
       .gitCompare(repo, from, to)
       .then((d) => !cancelled && setDiff({ text: d.diff, truncated: d.truncated }))
-      .catch((err) => !cancelled && setError(errText(err, "Failed to compare")));
+      .catch((err: unknown) => !cancelled && setError(errText(err, "Failed to compare")));
     return () => {
       cancelled = true;
     };

@@ -43,7 +43,7 @@ export function SealAuthModal({
     key.trim().length > 0 &&
     (!provider || baseURL.trim().length > 0);
 
-  const submit = async (e: React.FormEvent) => {
+  const submit = async (e: React.SubmitEvent) => {
     e.preventDefault();
     if (!ready || submitting) return;
     setSubmitting(true);
@@ -76,7 +76,7 @@ export function SealAuthModal({
       footerHint={provider ? "hutch auth provider add" : "hutch auth set"}
       onClose={onClose}
     >
-      <form onSubmit={submit} className="space-y-4" autoComplete="off">
+      <form onSubmit={(e) => void submit(e)} className="space-y-4" autoComplete="off">
         <p className="text-[13px] text-ink-2">
           {provider
             ? "An OpenAI- or Anthropic-compatible endpoint, such as OpenRouter or a LiteLLM gateway. Start an agent on it with --provider."

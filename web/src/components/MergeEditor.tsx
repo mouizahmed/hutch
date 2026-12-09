@@ -53,7 +53,7 @@ export function MergeEditor({
         if (f.binary || f.too_large) setError("This file can't be merged here; take a side instead.");
         else setFile({ content: f.content, revision: f.revision });
       })
-      .catch((err) => setError(errText(err, "Failed to read the file")));
+      .catch((err: unknown) => setError(errText(err, "Failed to read the file")));
   };
   useEffect(load, [boxId, filePath]);
 

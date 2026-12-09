@@ -277,10 +277,10 @@ export function App() {
         api.listProjects().catch(() => [] as Project[]),
         api.listAgents().catch(() => [] as AgentInfo[]),
       ]);
-      setBoxes((boxList ?? []).filter((b) => b.kind !== "version" && b.kind !== "template"));
-      setWorkers(workerList ?? []);
-      setProjects(projectList ?? []);
-      setAgents(agentList ?? []);
+      setBoxes(boxList.filter((b) => b.kind !== "version" && b.kind !== "template"));
+      setWorkers(workerList);
+      setProjects(projectList);
+      setAgents(agentList);
     } catch {
       // Handled per-view if needed.
     }
@@ -310,11 +310,12 @@ export function App() {
             signal: controller.signal,
             onEvent: (ev) => {
               if (ev.type === "log" && ev.text) {
+                const text = ev.text;
                 setActiveOp((prev) =>
                   prev
                     ? {
                         ...prev,
-                        logs: [...prev.logs, { stream: ev.stream === "stderr" ? "stderr" : "stdout", text: ev.text! }],
+                        logs: [...prev.logs, { stream: ev.stream === "stderr" ? "stderr" : "stdout", text }],
                       }
                     : prev,
                 );
@@ -489,7 +490,7 @@ export function App() {
       if (gPrefix) {
         gPrefix = false;
         if (gTimer) window.clearTimeout(gTimer);
-        const map: Record<string, Route> = {
+        const map: Partial<Record<string, Route>> = {
           b: { page: "boxes" },
           s: { page: "snapshots" },
           m: { page: "machines" },
@@ -500,9 +501,10 @@ export function App() {
           e: { page: "events" },
           c: { page: "config" },
         };
-        if (map[e.key]) {
+        const target = map[e.key];
+        if (target) {
           e.preventDefault();
-          navigate(map[e.key]);
+          navigate(target);
         }
         return;
       }
@@ -533,7 +535,7 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [activeBox, route.page, consoleState.open, promptOpen, showCreateBox, forkTarget, deleteTarget, showCreateKey, showAddMachine, navigate]);
 
-  const handleTokenLogin = async (e: React.FormEvent) => {
+  const handleTokenLogin = async (e: React.SubmitEvent) => {
     e.preventDefault();
     if (!tokenInput.trim()) return;
     setAuthError(null);
@@ -616,7 +618,7 @@ export function App() {
       setConsoleState({ open: true, box: live });
       return;
     }
-    const existing = (live.threads ?? [])[0];
+    const existing = (live.threads ?? []).at(0);
     if (existing) {
       setConsoleState({ open: true, box: live, thread: existing.n });
       return;
@@ -649,7 +651,7 @@ export function App() {
               {authError}
             </div>
           )}
-          <form onSubmit={handleTokenLogin} className="space-y-3">
+          <form onSubmit={(e) => void handleTokenLogin(e)} className="space-y-3">
             <div>
               <label htmlFor="hutch-token" className="mb-1.5 block text-[12px] font-medium text-ink-2">
                 API key
@@ -677,7 +679,7 @@ export function App() {
   }
 
   const runningCount = boxes.filter((b) => b.state === "running").length;
-  const leadWorker = workers.find((w) => w.lead) ?? workers[0];
+  const leadWorker = workers.find((w) => w.lead) ?? workers.at(0);
   // hutchd names a box's machine only when there are several; pages that show
   // it anyway look the name up rather than show the worker's ID.
   const withMachine = (b: Box): Box => (b.machine ? b : { ...b, machine: workers.find((w) => w.id === b.worker)?.name });
@@ -1062,8 +1064,9 @@ export function App() {
 
       {/* Drawers & Modals */}
       {(() => {
-        const consoleBox = consoleState.box
-          ? (boxes.find((b) => b.id === consoleState.box!.id) ?? consoleState.box)
+        const stateBox = consoleState.box;
+        const consoleBox = stateBox
+          ? (boxes.find((b) => b.id === stateBox.id) ?? stateBox)
           : activeBox;
         if (!consoleState.open || !consoleBox) return null;
         return (

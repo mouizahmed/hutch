@@ -161,7 +161,9 @@ export function OperationLogDrawer({
               {op.resultBox && onOpenBoxConsole && (
                 <button
                   type="button"
-                  onClick={() => onOpenBoxConsole(op.resultBox!)}
+                  onClick={() => {
+                    if (op.resultBox) onOpenBoxConsole(op.resultBox);
+                  }}
                   className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-strong bg-bg px-4 text-[14px] text-ink hover:bg-surface-2"
                 >
                   <Terminal className="h-3.5 w-3.5" />
@@ -239,7 +241,7 @@ export function AddProjectModal({
     try {
       const res = await api.listGitHubRepos();
       setGhConnected(res.connected);
-      setGhRepos(res.repos ?? []);
+      setGhRepos(res.repos);
       if (res.error) setGhError(res.error);
       if (!res.connected) setSourceTab("url");
     } catch (e) {
@@ -963,7 +965,7 @@ export function ProjectDetailPage({
     );
   }
 
-  const latest = detail.templates[0];
+  const latest = detail.templates.at(0);
   const peaks = detail.project.peaks;
 
   return (

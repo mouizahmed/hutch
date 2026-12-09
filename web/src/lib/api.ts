@@ -42,9 +42,9 @@ export interface Box {
   added?: number;
   removed?: number;
   created?: string;
-  egress?: "open" | "deny" | "allowlist" | string;
+  egress?: "open" | "deny" | "allowlist";
   domains?: string[];
-  inbound?: "proxy" | "locked" | string;
+  inbound?: "proxy" | "locked";
   threads?: Thread[];
 }
 
@@ -115,7 +115,7 @@ export interface ProjectDetail {
 export interface DoctorCheck {
   area?: string;
   name: string;
-  status: "ok" | "warn" | "fail" | string;
+  status: "ok" | "warn" | "fail";
   detail?: string;
   fix?: string;
 }
@@ -395,7 +395,7 @@ export interface PullRequestStatus {
 
 export interface Snapshot {
   id: string;
-  kind: "sleep" | "checkpoint" | "template" | string;
+  kind: "sleep" | "checkpoint" | "template";
   box?: string;
   project?: string;
   generation: number;
@@ -404,7 +404,7 @@ export interface Snapshot {
   class?: string;
   worker?: string;
   local: boolean;
-  bucket: "uploaded" | "pending" | "none" | string;
+  bucket: "uploaded" | "pending" | "none";
   vcpus?: number;
   mem_mib?: number;
 }
@@ -434,7 +434,7 @@ export interface BoxNetwork {
   inbound: "proxy" | "locked";
   source?: Record<string, string>;
   logins_hosts?: string[];
-  applied: "live" | "on_wake" | string;
+  applied: "live" | "on_wake";
 }
 
 export interface ConfigDoc {
@@ -1137,7 +1137,7 @@ export class HutchAPI {
     const reader = resp.body.getReader();
     const decoder = new TextDecoder();
     let buf = "";
-    while (true) {
+    for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
       buf += decoder.decode(value, { stream: true });
@@ -1196,7 +1196,7 @@ export class HutchAPI {
     const decoder = new TextDecoder();
     let buf = "";
     let terminal: OpStreamEvent | null = null;
-    while (true) {
+    for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
       buf += decoder.decode(value, { stream: true });
@@ -1231,7 +1231,7 @@ export class HutchAPI {
     const es = new EventSource("/v1/events", { withCredentials: true });
     es.onopen = () => onStatus(true);
     es.onerror = () => onStatus(false);
-    const handle = (msg: MessageEvent) => {
+    const handle = (msg: MessageEvent<string>) => {
       try {
         onEvent(JSON.parse(msg.data) as SSEEvent);
       } catch {

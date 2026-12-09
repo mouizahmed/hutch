@@ -55,7 +55,9 @@ export function parseConflicts(content: string): Segment[] {
         block = null;
         continue;
       }
-      (part === "ours" ? block.ours : part === "base" ? block.base! : block.theirs).push(l);
+      const target = part === "ours" ? block.ours : part === "base" ? block.base : block.theirs;
+      if (!target) throw new Error("conflict block has no base section");
+      target.push(l);
       continue;
     }
     text.push(l);

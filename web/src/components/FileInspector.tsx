@@ -86,7 +86,7 @@ function BlameView({ repo, path, onOpenCommit }: { repo: GitRepo; path: string; 
     api
       .gitBlame(repo, path)
       .then((b) => !cancelled && setBlame(b))
-      .catch((err) => !cancelled && setError(errText(err, "Failed to blame")));
+      .catch((err: unknown) => !cancelled && setError(errText(err, "Failed to blame")));
     return () => {
       cancelled = true;
     };
@@ -112,7 +112,7 @@ function BlameView({ repo, path, onOpenCommit }: { repo: GitRepo; path: string; 
                 type="button"
                 disabled={!first || uncommitted}
                 onClick={() => onOpenCommit(l.sha)}
-                title={first && c && !uncommitted ? `${c.summary}\n${c.author}, ${new Date(c.time * 1000).toLocaleString()}` : undefined}
+                title={first && !uncommitted ? `${c.summary}\n${c.author}, ${new Date(c.time * 1000).toLocaleString()}` : undefined}
                 className="flex w-[300px] shrink-0 items-center gap-2 border-r border-line px-2.5 text-left font-sans text-[11.5px] disabled:cursor-default"
               >
                 {first &&
@@ -121,8 +121,8 @@ function BlameView({ repo, path, onOpenCommit }: { repo: GitRepo; path: string; 
                   ) : (
                     <>
                       <span className="shrink-0 font-mono text-ink-2 hover:text-ink">{l.sha.slice(0, 7)}</span>
-                      <span className="min-w-0 flex-1 truncate text-ink">{c?.summary}</span>
-                      <span className="shrink-0 text-ink-3">{c ? ago(c.time) : ""}</span>
+                      <span className="min-w-0 flex-1 truncate text-ink">{c.summary}</span>
+                      <span className="shrink-0 text-ink-3">{ago(c.time)}</span>
                     </>
                   ))}
               </button>
@@ -174,7 +174,7 @@ function FileHistory({ repo, path, onOpenCommit }: { repo: GitRepo; path: string
         setMore(r.more);
         if (r.commits[0]) setOpen(r.commits[0].sha);
       })
-      .catch((err) => !cancelled && setError(errText(err, "Failed to load history")));
+      .catch((err: unknown) => !cancelled && setError(errText(err, "Failed to load history")));
     return () => {
       cancelled = true;
     };
@@ -198,7 +198,7 @@ function FileHistory({ repo, path, onOpenCommit }: { repo: GitRepo; path: string
         // Empty under this name: the file had another name then.
         return api.gitCommit(repo, open).then((all) => !cancelled && setDiff({ sha: open, text: all.diff }));
       })
-      .catch((err) => !cancelled && setDiff({ sha: open, text: `# ${errText(err, "Failed to load the change")}` }));
+      .catch((err: unknown) => !cancelled && setDiff({ sha: open, text: `# ${errText(err, "Failed to load the change")}` }));
     return () => {
       cancelled = true;
     };
@@ -255,11 +255,11 @@ function FileHistory({ repo, path, onOpenCommit }: { repo: GitRepo; path: string
       {more && (
         <button
           type="button"
-          onClick={async () => {
+          onClick={() => void (async () => {
             const r = await api.gitLog(repo, commits.length, 50, path);
             setCommits([...commits, ...r.commits]);
             setMore(r.more);
-          }}
+          })()}
           className="block w-full px-3.5 py-2.5 text-center text-[12.5px] text-ink-2 hover:bg-surface-2 hover:text-ink"
         >
           Load older commits

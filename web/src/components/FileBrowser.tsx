@@ -89,7 +89,7 @@ export function FileBrowser({
 }) {
   const isRunning = box.state === "running";
   const cached = openFilesCache.get(box.id);
-  const [dirs, setDirs] = useState<Record<string, DirState>>({});
+  const [dirs, setDirs] = useState<Record<string, DirState | undefined>>({});
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set([""]));
   const [selectedDir, setSelectedDir] = useState("");
   const [files, setFiles] = useState<OpenFile[]>(cached?.files ?? []);
@@ -396,7 +396,7 @@ export function FileBrowser({
         }
         const meta = await api.readWorkspaceFile(box.id, path);
         const { text, crlf } = fromBox(meta.content);
-        let loaded = false;
+        let loaded = false as boolean;
         setFiles((prev) =>
           prev.map((f) => {
             if (f.path !== path || f.revision !== asked) return f;
@@ -443,14 +443,14 @@ export function FileBrowser({
           <button
             type="button"
             disabled={waking}
-            onClick={async () => {
+            onClick={() => void (async () => {
               setWaking(true);
               try {
                 await onWake();
               } finally {
                 setWaking(false);
               }
-            }}
+            })()}
             className="mt-4 inline-flex h-11 items-center gap-2 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-50"
           >
             <Play className="h-3.5 w-3.5" />
@@ -637,7 +637,7 @@ function TreeLevel({
 }: {
   path: string;
   depth: number;
-  dirs: Record<string, DirState>;
+  dirs: Record<string, DirState | undefined>;
   expanded: Set<string>;
   active: string | null;
   selectedDir: string;
@@ -992,7 +992,7 @@ function NameDialog({
   return (
     <ModalFrame title={title} onClose={onClose}>
       <form
-        onSubmit={async (e) => {
+        onSubmit={(e) => void (async () => {
           e.preventDefault();
           setBusy(true);
           setError(null);
@@ -1003,7 +1003,7 @@ function NameDialog({
           } finally {
             setBusy(false);
           }
-        }}
+        })()}
         className="space-y-3"
       >
         {error && <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-[12.5px] text-err">{error}</div>}
