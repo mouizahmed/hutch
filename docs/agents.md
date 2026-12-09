@@ -8,7 +8,7 @@ Hutch runs each agent's own CLI in a box, as you would on your computer. This pa
 hutch login claude gh      # or codex, or any of them
 ```
 
-The machine signs in to each provider itself, with the tool's own sign-in: GitHub shows a code to approve, and Claude and Codex give you a link, then take the code or the address you land on, pasted back. No box is involved. Hutch keeps the login on the machine, encrypted, and writes the tool's own login files into boxes. With no names, `hutch login` signs in whatever isn't signed in yet. The web console's Agents & Proxying page does the same.
+The machine signs in to each provider itself, with the tool's own sign-in: GitHub and Codex show a code to enter on their site, and Claude gives you a link, then takes the code it shows, pasted back. No box is involved. Hutch keeps the login on the machine, encrypted, and writes the tool's own login files into boxes. With no names, `hutch login` signs in whatever isn't signed in yet. The web console's Agents & Proxying page does the same.
 
 An agent without a sign-in Hutch knows, such as OpenCode or one you add, uses an API key instead: `hutch auth set <agent>`.
 

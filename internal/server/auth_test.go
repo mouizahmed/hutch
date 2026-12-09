@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -863,37 +864,70 @@ func TestCodexHostLogin(t *testing.T) {
 		"https://api.openai.com/auth": map[string]any{"chatgpt_account_id": "acct-codex-1", "chatgpt_plan_type": "plus"}})
 	access := fakeJWT(map[string]any{"exp": time.Now().Add(10 * 24 * time.Hour).Unix(), "sub": "user-1"})
 	var got map[string]string
+	polls := 0
 	prov := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got = tokenRequest(r)
-		got["content-type"] = r.Header.Get("Content-Type")
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"id_token": idToken, "access_token": access, "refresh_token": "rt_realrefresh1234567890abcdef", "token_type": "Bearer", "expires_in": 864000})
+		if r.Host != "auth.openai.com" {
+			w.WriteHeader(http.StatusMisdirectedRequest)
+			return
+		}
+		req := tokenRequest(r)
+		switch r.URL.Path {
+		case "/api/accounts/deviceauth/usercode":
+			if req["client_id"] != "app_EMoamEEZ73f0CkXaXp7hrann" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"device_auth_id": "deviceauth_1", "user_code": "ABCD-12345", "interval": "1",
+				"expires_at": time.Now().Add(15 * time.Minute).Format(time.RFC3339)})
+		case "/api/accounts/deviceauth/token":
+			if req["device_auth_id"] != "deviceauth_1" || req["user_code"] != "ABCD-12345" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if polls++; polls == 1 { // not approved yet
+				w.WriteHeader(http.StatusForbidden)
+				json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": "deviceauth_authorization_pending"}})
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"authorization_code": "the-code", "code_challenge": "ch", "code_verifier": "the-verifier"})
+		case "/oauth/token":
+			got = req
+			got["content-type"] = r.Header.Get("Content-Type")
+			json.NewEncoder(w).Encode(map[string]any{"id_token": idToken, "access_token": access, "refresh_token": "rt_realrefresh1234567890abcdef", "token_type": "Bearer", "expires_in": 864000})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
 	}))
 	defer prov.Close()
 	s := newTestServer(t)
-	s.authHTTPClient = prov.Client()
+	// codex.toml's own URLs, answered by the fake.
+	tr := prov.Client().Transport.(*http.Transport).Clone()
+	tr.TLSClientConfig.ServerName = "example.com"
+	tr.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, prov.Listener.Addr().String())
+	}
+	s.authHTTPClient = &http.Client{Transport: tr}
 
-	sess, start, err := s.startOAuth(t.Context(), api.AuthOAuthStartParams{Adapter: "codex", TokenURL: prov.URL + "/oauth/token"})
+	sess, start, err := s.startOAuth(t.Context(), api.AuthOAuthStartParams{Adapter: "codex"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := s.addOAuthSession(sess); err != nil {
 		t.Fatal(err)
 	}
-	link, _ := url.Parse(start.AuthorizeURL)
-	q := link.Query()
-	if link.Host != "auth.openai.com" || q.Get("client_id") != "app_EMoamEEZ73f0CkXaXp7hrann" || q.Get("originator") != "codex_cli_rs" ||
-		q.Get("redirect_uri") != "http://127.0.0.1:1455/auth/callback" || !strings.Contains(q.Get("scope"), "offline_access") {
-		t.Fatalf("sign-in link = %s", start.AuthorizeURL)
+	if start.Flow != "device" || start.UserCode != "ABCD-12345" || start.VerificationURI != "https://auth.openai.com/codex/device" {
+		t.Fatalf("start = %+v", start)
 	}
-	// The browser can't reach Codex's listener; the address it was sent to is pasted.
-	pasted := "http://127.0.0.1:1455/auth/callback?code=the-code&scope=openid&state=" + url.QueryEscape(q.Get("state"))
-	raw, _ := json.Marshal(api.AuthOAuthCompleteParams{SessionID: start.SessionID, CallbackURL: pasted})
+	// Completing waits for approval, then exchanges the code OpenAI hands back.
+	raw, _ := json.Marshal(api.AuthOAuthCompleteParams{SessionID: start.SessionID})
 	if _, err := s.authOAuthComplete(t.Context(), raw, nil); err != nil {
 		t.Fatalf("complete: %v", err)
 	}
-	if !strings.Contains(got["content-type"], "form") || got["code"] != "the-code" || got["client_id"] != "app_EMoamEEZ73f0CkXaXp7hrann" || got["code_verifier"] == "" {
-		t.Fatalf("token request = %v", got)
+	if polls != 2 || !strings.Contains(got["content-type"], "form") || got["grant_type"] != "authorization_code" || got["code"] != "the-code" ||
+		got["code_verifier"] != "the-verifier" || got["client_id"] != "app_EMoamEEZ73f0CkXaXp7hrann" ||
+		got["redirect_uri"] != "https://auth.openai.com/deviceauth/callback" {
+		t.Fatalf("polls = %d, token request = %v", polls, got)
 	}
 
 	p, err := s.store.layerPart(credentialsPrefix + "codex")

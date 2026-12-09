@@ -79,6 +79,12 @@ type OAuthSpec struct {
 	// TokenBody is "json" when the token endpoint takes a JSON body rather
 	// than a form.
 	TokenBody string `toml:"token_body"`
+	// DeviceAPI "openai" runs OpenAI's own device sign-in: device_url issues
+	// the code, poll_url is polled until approval, the user enters the code at
+	// verification_uri, and the code it yields is exchanged with redirect_uri.
+	DeviceAPI       string `toml:"device_api"`
+	PollURL         string `toml:"poll_url"`
+	VerificationURI string `toml:"verification_uri"`
 }
 
 // Source is a file or directory under ~, or with Keys only those top-level keys of
@@ -310,6 +316,15 @@ func Parse(source string, data []byte) (*Adapter, error) {
 			if a.OAuth.DeviceURL == "" {
 				return nil, fmt.Errorf("%s: oauth device flow requires device_url", source)
 			}
+			switch a.OAuth.DeviceAPI {
+			case "":
+			case "openai":
+				if a.OAuth.PollURL == "" || a.OAuth.VerificationURI == "" || a.OAuth.RedirectURI == "" {
+					return nil, fmt.Errorf("%s: oauth device_api openai requires poll_url, verification_uri, and redirect_uri", source)
+				}
+			default:
+				return nil, fmt.Errorf("%s: oauth device_api must be empty or openai, not %q", source, a.OAuth.DeviceAPI)
+			}
 		case "pkce":
 			if a.OAuth.AuthURL == "" {
 				return nil, fmt.Errorf("%s: oauth pkce flow requires auth_url", source)
@@ -317,7 +332,7 @@ func Parse(source string, data []byte) (*Adapter, error) {
 		default:
 			return nil, fmt.Errorf("%s: oauth flow must be device or pkce, not %q", source, a.OAuth.Flow)
 		}
-		for _, raw := range []string{a.OAuth.DeviceURL, a.OAuth.AuthURL, a.OAuth.TokenURL} {
+		for _, raw := range []string{a.OAuth.DeviceURL, a.OAuth.AuthURL, a.OAuth.TokenURL, a.OAuth.PollURL, a.OAuth.VerificationURI} {
 			if raw == "" {
 				continue
 			}

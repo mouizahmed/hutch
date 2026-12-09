@@ -36,14 +36,23 @@ type Token struct {
 	Raw json.RawMessage `json:"-"`
 }
 
-// DeviceConfig configures an RFC 8628 Device Authorization Grant.
+// DeviceConfig configures an RFC 8628 Device Authorization Grant, or with
+// API "openai" OpenAI's own device sign-in (Codex's --device-auth).
 type DeviceConfig struct {
 	ClientID    string
 	DeviceURL   string
 	TokenURL    string
 	Scope       string
 	ExtraParams map[string]string
-	HTTPClient  *http.Client
+	// API "openai": DeviceURL issues the code, PollURL is polled until the
+	// user approves and returns an authorization code with its PKCE verifier,
+	// which is exchanged at TokenURL with RedirectURI. The user enters the
+	// code at VerificationURI.
+	API             string
+	PollURL         string
+	VerificationURI string
+	RedirectURI     string
+	HTTPClient      *http.Client
 }
 
 // DeviceSession is an active RFC 8628 device authorization waiting for approval.
@@ -99,6 +108,9 @@ func randomURLSafe(nBytes int) (string, error) {
 func StartDevice(ctx context.Context, cfg DeviceConfig) (*DeviceSession, error) {
 	if cfg.ClientID == "" || cfg.DeviceURL == "" || cfg.TokenURL == "" {
 		return nil, errors.New("device flow requires client_id, device_url, and token_url")
+	}
+	if cfg.API == "openai" {
+		return startOpenAIDevice(ctx, cfg)
 	}
 	form := url.Values{"client_id": {cfg.ClientID}}
 	if cfg.Scope != "" {
@@ -167,6 +179,9 @@ func StartDevice(ctx context.Context, cfg DeviceConfig) (*DeviceSession, error) 
 func PollDevice(ctx context.Context, cfg DeviceConfig, sess *DeviceSession) (*Token, error) {
 	if sess == nil || sess.DeviceCode == "" {
 		return nil, errors.New("missing device session")
+	}
+	if cfg.API == "openai" {
+		return pollOpenAIDevice(ctx, cfg, sess)
 	}
 	interval := sess.Interval
 	if interval <= 0 {

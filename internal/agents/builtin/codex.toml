@@ -14,10 +14,9 @@ sessions    = "~/.codex/sessions/**/*.jsonl"
 credentials = [{ file = "~/.codex/auth.json", secrets = ["access_token", "refresh_token", "id_token", "OPENAI_API_KEY"] }]
 hosts       = ["chatgpt.com", "openai.com"]
 token_url   = "https://auth.openai.com/oauth/token"
-# Codex's own ChatGPT sign-in, run by hutchd so no login box is needed. The
-# redirect is Codex's local listener, which doesn't exist in your browser: the
-# page that fails to load has the code in its address, which you paste back.
-oauth       = { flow = "pkce", client_id = "app_EMoamEEZ73f0CkXaXp7hrann", auth_url = "https://auth.openai.com/oauth/authorize", token_url = "https://auth.openai.com/oauth/token", redirect_uri = "http://127.0.0.1:1455/auth/callback", scope = "openid profile email offline_access api.connectors.read api.connectors.invoke", params = { id_token_add_organizations = "true", codex_cli_simplified_flow = "true", originator = "codex_cli_rs" } }
+# Codex's ChatGPT sign-in by device code (codex login --device-auth), run by
+# hutchd: you enter the code it shows at auth.openai.com/codex/device.
+oauth       = { flow = "device", device_api = "openai", client_id = "app_EMoamEEZ73f0CkXaXp7hrann", device_url = "https://auth.openai.com/api/accounts/deviceauth/usercode", poll_url = "https://auth.openai.com/api/accounts/deviceauth/token", verification_uri = "https://auth.openai.com/codex/device", token_url = "https://auth.openai.com/oauth/token", redirect_uri = "https://auth.openai.com/deviceauth/callback" }
 protocols   = ["openai"]
 api_key     = { env = "OPENAI_API_KEY", hosts = ["api.openai.com"], base_url_env = "OPENAI_BASE_URL" }
 config      = ["~/.codex/config.toml", "~/.codex/AGENTS.md", "~/.codex/skills/"]

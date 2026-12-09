@@ -816,8 +816,10 @@ func (s *Server) startOAuth(ctx context.Context, p api.AuthOAuthStartParams) (*o
 	scope := strings.TrimSpace(p.Scope)
 	redirectURI := strings.TrimSpace(p.RedirectURI)
 	var params map[string]string
+	var device agents.OAuthSpec
 	jsonBody := false
 	if a.OAuth != nil {
+		device = *a.OAuth
 		flow = cmp.Or(flow, a.OAuth.Flow)
 		clientID = cmp.Or(clientID, a.OAuth.ClientID)
 		deviceURL = cmp.Or(deviceURL, a.OAuth.DeviceURL)
@@ -847,11 +849,15 @@ func (s *Server) startOAuth(ctx context.Context, p api.AuthOAuthStartParams) (*o
 	switch flow {
 	case "device":
 		cfg := auth.DeviceConfig{
-			ClientID:   clientID,
-			DeviceURL:  deviceURL,
-			TokenURL:   tokenURL,
-			Scope:      scope,
-			HTTPClient: s.authHTTPClient,
+			ClientID:        clientID,
+			DeviceURL:       deviceURL,
+			TokenURL:        tokenURL,
+			Scope:           scope,
+			API:             device.DeviceAPI,
+			PollURL:         device.PollURL,
+			VerificationURI: device.VerificationURI,
+			RedirectURI:     redirectURI,
+			HTTPClient:      s.authHTTPClient,
 		}
 		if cfg.ClientID == "" || cfg.DeviceURL == "" || cfg.TokenURL == "" {
 			return nil, res, oauthInputError{errors.New("device flow requires client_id, device_url, and token_url")}
@@ -887,6 +893,10 @@ func (s *Server) startOAuth(ctx context.Context, p api.AuthOAuthStartParams) (*o
 		return nil, res, oauthInputError{fmt.Errorf("unsupported oauth flow %q (want device or pkce)", flow)}
 	}
 	return sess, res, nil
+}
+
+func (sess *oauthSession) clientID() string {
+	return cmp.Or(sess.deviceCfg.ClientID, sess.pkceCfg.ClientID)
 }
 
 var errTooManyOAuth = errors.New("too many in-flight OAuth sessions; try again shortly")
@@ -978,7 +988,7 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 			return api.AuthEntry{}, err
 		}
 	case "codex":
-		if files, err = codexLoginFiles(tok, sess.pkceCfg.ClientID); err != nil {
+		if files, err = codexLoginFiles(tok, sess.clientID()); err != nil {
 			return api.AuthEntry{}, err
 		}
 	}
@@ -1034,11 +1044,7 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 			return api.AuthEntry{}, err
 		}
 	}
-	clientID := sess.deviceCfg.ClientID
-	if clientID == "" {
-		clientID = sess.pkceCfg.ClientID
-	}
-	_ = s.putAuthMeta(id, authMeta{ExpiresAt: tok.ExpiresAt, ClientID: clientID, Flow: sess.flow})
+	_ = s.putAuthMeta(id, authMeta{ExpiresAt: tok.ExpiresAt, ClientID: sess.clientID(), Flow: sess.flow})
 	s.keysMu.Unlock()
 
 	s.loginWorks(id)
