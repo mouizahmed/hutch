@@ -78,14 +78,13 @@ func threadAgent(t api.Thread) string {
 // threadState is a thread's state as lists show it; a sleeping box's threads
 // have none.
 func threadState(b api.Box, t api.Thread) string {
-	state := t.State
-	if b.State != "running" {
-		state = "asleep"
+	if b.State != api.BoxRunning {
+		return string(api.BoxAsleep)
 	}
-	if t.Unread && !api.ThreadBusy(state) {
-		return state + ", unread"
+	if t.Unread && !api.ThreadBusy(t.State) {
+		return string(t.State) + ", unread"
 	}
-	return state
+	return string(t.State)
 }
 
 func listBoxes(ctx context.Context, sess *yamux.Session) ([]api.Box, error) {

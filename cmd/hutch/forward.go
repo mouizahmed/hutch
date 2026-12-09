@@ -247,7 +247,7 @@ func ensureAwake(ctx context.Context, sess *yamux.Session, box string) error {
 	if err != nil {
 		return err
 	}
-	if b.State == "asleep" || b.State == "archived" {
+	if b.State.Sleeping() {
 		fmt.Printf("Waking %s...\n", box)
 		return rpc.Call(ctx, sess, api.BoxWake, api.IDParams{ID: box}, nil)
 	}

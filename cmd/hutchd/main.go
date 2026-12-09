@@ -207,9 +207,9 @@ func dispatch(ctx context.Context, root, fcVersion, socket string, args []string
 		tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 		fmt.Fprintln(tw, "BOX\tSTATE\tSIZE\tREACH\tGEN\tCLASS")
 		for _, b := range boxes {
-			state := string(b.State)
-			if b.State == worker.Running && !w.Alive(b) {
-				state = "crashed"
+			state := b.State
+			if state == worker.Running && !w.Alive(b) {
+				state = api.BoxCrashed
 			}
 			fmt.Fprintf(tw, "%s\t%s\t%d vCPU, %d MiB\t%s\t%d\t%s\n", b.ID, state, b.VCPUs, b.MemMiB, b.ReachIP(), b.Generation, b.Class)
 		}

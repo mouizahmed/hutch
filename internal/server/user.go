@@ -388,7 +388,7 @@ func (s *Server) pushLogin(ctx context.Context, adapter string) {
 		return
 	}
 	for _, b := range boxes {
-		if b.State != "running" {
+		if b.State != api.BoxRunning {
 			continue
 		}
 		creds, err := s.store.boxCredentials(b.ID)

@@ -272,7 +272,7 @@ func (s *Server) httpSerialBox(w http.ResponseWriter, r *http.Request, _ *api.AP
 		writeErr(w, err)
 		return
 	}
-	if b.State != "running" {
+	if b.State != api.BoxRunning {
 		writeJSONErrorCode(w, http.StatusConflict, "box_asleep", fmt.Sprintf("box %q is %s; the serial console needs a running VM", id, b.State))
 		return
 	}

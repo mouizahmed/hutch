@@ -70,7 +70,7 @@ func (m *tui) machinesView(w, h int) string {
 		for _, b := range m.boxes {
 			if b.Worker == wk.ID && b.Kind != api.BoxVersion {
 				total++
-				if b.State == "running" {
+				if b.State == api.BoxRunning {
 					awake++
 				}
 			}

@@ -71,7 +71,7 @@ func (m *tui) liveBox(b api.Box) api.Box {
 // to answer.
 func (m *tui) readPorts() tea.Cmd {
 	v := m.portv
-	if m.liveBox(v.box).State != "running" {
+	if m.liveBox(v.box).State != api.BoxRunning {
 		return nil
 	}
 	ctx, sess, box := m.ctx, m.sess, v.box.ID
@@ -116,7 +116,7 @@ func (m *tui) portsKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "k", "up":
 		v.cursor = max(v.cursor-1, 0)
 	case "r":
-		if m.liveBox(v.box).State != "running" {
+		if m.liveBox(v.box).State != api.BoxRunning {
 			m.setStatus(v.box.ID + " is asleep: reading its listeners would wake it. a forwards a port you know.")
 			return nil
 		}
@@ -263,8 +263,8 @@ func (m *tui) portsView(w int) string {
 	head := styleBold.Render("Ports") + styleDim.Render("  "+box.ID)
 	var note string
 	switch {
-	case box.State != "running":
-		note = box.ID + " is " + box.State + ": its listeners aren't read (that would wake it). a forwards a port you know; the box wakes on its first connection."
+	case box.State != api.BoxRunning:
+		note = box.ID + " is " + string(box.State) + ": its listeners aren't read (that would wake it). a forwards a port you know; the box wakes on its first connection."
 	case v.err != "":
 		note = "couldn't read its listeners: " + v.err
 	case v.read.IsZero():

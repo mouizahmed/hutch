@@ -294,10 +294,10 @@ func (m *tui) templatePane(project string, tb *api.Box, w int) string {
 		switch {
 		case tb == nil:
 			line(dim, "template box", "none: N starts one with a terminal")
-		case tb.State == "failed":
+		case tb.State == api.BoxFailed:
 			line(bad, "template box", tb.ID+" failed and can't be read; b builds a new one")
-		case tb.State != "running":
-			line(dim, "template box", tb.ID+" is "+tb.State)
+		case tb.State != api.BoxRunning:
+			line(dim, "template box", tb.ID+" is "+string(tb.State))
 		default:
 			var ts []string
 			for _, t := range tb.Threads {
@@ -327,7 +327,7 @@ func (m *tui) templatePane(project string, tb *api.Box, w int) string {
 		default:
 			line(ok, "recipe", fmt.Sprintf("as v%d", vs[0].Version))
 		}
-		if tb != nil && tb.State != "failed" {
+		if tb != nil && tb.State != api.BoxFailed {
 			line(dim, "", "work in the template box comes back with b or S, for review first")
 		}
 		switch {
@@ -351,7 +351,7 @@ func (m *tui) templatePane(project string, tb *api.Box, w int) string {
 		default:
 			next = "up to date · N opens a terminal on the template to change it"
 		}
-		if tb != nil && tb.State == "running" {
+		if tb != nil && tb.State == api.BoxRunning {
 			if t := waitingThread(*tb); t.Agent != "" && t.State == api.ThreadWaiting {
 				next = fmt.Sprintf("Enter opens terminal %d: %s is waiting for you · then %s", t.N, t.Agent, next)
 			}

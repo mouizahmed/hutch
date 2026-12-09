@@ -59,7 +59,7 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 	if o.to == src.id || o.to == src.info.Name {
 		return r, fmt.Errorf("%s is already on %s", id, src.info.Name)
 	}
-	awake := b.State == "running"
+	awake := b.State == api.BoxRunning
 	n := need{memMiB: b.MemMiB, vcpus: b.VCPUs, class: b.Class, avoid: src.id, asleep: !awake && !o.wake && !o.forWake, strict: o.forWake}
 	var w *workerConn
 	var release func()
@@ -100,7 +100,7 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 		fmt.Fprintf(stderr, "warning: removing the old copy on %s: %v (it's kept asleep as %s-returned when that machine reconnects)\n", src.info.Name, err, id)
 	}
 	r = api.MoveResult{From: src.info.Name, To: w.info.Name, Kind: "warm"}
-	if nb.State == "archived" {
+	if nb.State == api.BoxArchived {
 		r.Kind = "cold"
 	}
 	s.store.event(id, "moved", fmt.Sprintf("%s move from %s to %s", r.Kind, r.From, r.To))
@@ -230,6 +230,7 @@ func (s *Server) drain(ctx context.Context, w api.Worker, out *rpc.Out) (err err
 			continue
 		case api.BoxTemplate:
 			return stop(fmt.Sprintf("is %s's template box, which isn't kept in the bucket: remove it first (hutch rm %s)", b.Project, b.ID))
+		case api.BoxWork:
 		}
 		r, err := s.move(ctx, b.ID, moveOpts{}, stdout, stderr)
 		if err != nil {
@@ -270,7 +271,7 @@ func (s *Server) boxResize(ctx context.Context, params json.RawMessage, out *rpc
 	if err != nil {
 		return nil, err
 	}
-	awake := b.State == "running"
+	awake := b.State == api.BoxRunning
 	if awake {
 		fmt.Fprintf(stdout, "Snapshotting %s...\n", p.ID)
 		if _, err := s.callForBox(ctx, w, api.BoxSleep, api.IDParams{ID: p.ID}); err != nil {
@@ -325,7 +326,7 @@ func (s *Server) relieve(w *workerConn) {
 	}
 	var pick api.Box
 	for _, b := range boxes {
-		if b.Worker != w.id || b.State != "running" || b.Kind != "" {
+		if b.Worker != w.id || b.State != api.BoxRunning || b.Kind != "" {
 			continue
 		}
 		if _, err := s.storeOf(b); err != nil {
@@ -389,13 +390,13 @@ func (s *Server) lose(ctx context.Context, w api.Worker, out *rpc.Out) error {
 			continue
 		}
 		age := time.Since(at).Round(time.Second)
-		if b.State == "running" {
+		if b.State == api.BoxRunning {
 			wake = append(wake, b.ID)
 			fmt.Fprintf(stdout, "%s: back elsewhere now, from its snapshot of %s ago (work since then is lost)\n", b.ID, age)
 		} else {
 			fmt.Fprintf(stdout, "%s: back elsewhere when you use it, from its snapshot of %s ago\n", b.ID, age)
 		}
-		b.State = "asleep"
+		b.State = api.BoxAsleep
 		if err := s.store.putBox(b); err != nil {
 			return err
 		}

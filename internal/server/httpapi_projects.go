@@ -43,16 +43,16 @@ type httpGitReposResp struct {
 }
 
 type httpProjectSummary struct {
-	ID               string     `json:"id"`
-	Slug             string     `json:"slug"`
-	Peaks            *api.Peaks `json:"peaks,omitempty"`
-	LatestVersion    int        `json:"latest_version"`
-	LatestCommit     string     `json:"latest_commit,omitempty"`
-	VersionsCount    int        `json:"versions_count"`
-	TemplateBox      string     `json:"template_box,omitempty"`
-	TemplateBoxState string     `json:"template_box_state,omitempty"`
-	SecretsCount     int        `json:"secrets_count"`
-	ActiveBoxes      int        `json:"active_boxes"`
+	ID               string       `json:"id"`
+	Slug             string       `json:"slug"`
+	Peaks            *api.Peaks   `json:"peaks,omitempty"`
+	LatestVersion    int          `json:"latest_version"`
+	LatestCommit     string       `json:"latest_commit,omitempty"`
+	VersionsCount    int          `json:"versions_count"`
+	TemplateBox      string       `json:"template_box,omitempty"`
+	TemplateBoxState api.BoxState `json:"template_box_state,omitempty"`
+	SecretsCount     int          `json:"secrets_count"`
+	ActiveBoxes      int          `json:"active_boxes"`
 }
 
 type httpProjectDetailResp struct {
@@ -512,7 +512,7 @@ func (s *Server) httpProjectTemplateBox(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	b := res.(api.Box)
-	if b.State != "running" {
+	if b.State != api.BoxRunning {
 		if _, err := s.awake(r.Context(), b.ID); err != nil {
 			stream.Error(err)
 			return

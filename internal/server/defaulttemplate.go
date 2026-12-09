@@ -82,7 +82,7 @@ func (s *Server) ensureDefaultTemplate(ctx context.Context, w *workerConn, out i
 		return "", err
 	}
 	if b, err := s.store.box(id); err == nil {
-		if m, err := s.store.meta(id); err == nil && m.commit == key && b.State == "asleep" {
+		if m, err := s.store.meta(id); err == nil && m.commit == key && b.State == api.BoxAsleep {
 			return id, nil
 		}
 		step(out, "rebuild the default template")

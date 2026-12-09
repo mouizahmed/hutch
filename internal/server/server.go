@@ -475,7 +475,7 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 				w.memTotal, w.memAvailable = r.MemTotal, r.MemAvailable
 			}
 			for _, br := range r.Boxes {
-				if br.PeakMiB > 0 && br.Box.State == "running" {
+				if br.PeakMiB > 0 && br.Box.State == api.BoxRunning {
 					s.peaks[br.Box.ID] = br.PeakMiB
 				} else {
 					delete(s.peaks, br.Box.ID)
@@ -512,10 +512,10 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 					return nil, err
 				}
 				if err == nil && prev.State != br.Box.State {
-					s.store.event(br.Box.ID, "state", br.Box.State)
+					s.store.event(br.Box.ID, "state", string(br.Box.State))
 				}
 				s.mu.Lock()
-				alerts, verify := s.applyThreads(br.Box.ID, br.Box.State == "running", br.Threads)
+				alerts, verify := s.applyThreads(br.Box.ID, br.Box.State == api.BoxRunning, br.Threads)
 				if g := br.Git; g != nil {
 					s.gitStates[br.Box.ID] = *g
 					if g.Branch != "" && prev.Branch != "" && g.Branch != prev.Branch {
@@ -541,7 +541,7 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 			if err := rpc.Decode(params, &p); err != nil {
 				return nil, err
 			}
-			if b, err := s.store.box(p.Box); err != nil || b.Worker != workerID || b.State != "running" {
+			if b, err := s.store.box(p.Box); err != nil || b.Worker != workerID || b.State != api.BoxRunning {
 				return nil, nil
 			}
 			s.mu.Lock()

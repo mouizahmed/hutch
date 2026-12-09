@@ -14,7 +14,7 @@ func TestTypingIsNotWorking(t *testing.T) {
 	m := newMonitor(nil, nil)
 	now := time.Unix(1_800_000_000, 0)
 	a := &boxActivity{since: now.Add(-time.Minute)}
-	state := func(output, input time.Time) string {
+	state := func(output, input time.Time) api.ThreadStatus {
 		st := guestproto.Status{Threads: []guestproto.ThreadStatus{{N: 1, Agent: "claude", LastOutput: output.Unix(), LastInput: input.Unix()}}}
 		return m.threadStates(a, st, now)[0].State
 	}

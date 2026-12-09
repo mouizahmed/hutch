@@ -293,10 +293,10 @@ func (m *tui) needsTick() bool {
 		}
 	}
 	for _, r := range m.rows {
-		if r.kind == rowThread && r.box.State == "running" && api.ThreadBusy(r.thread.State) {
+		if r.kind == rowThread && r.box.State == api.BoxRunning && api.ThreadBusy(r.thread.State) {
 			return true
 		}
-		if r.kind == rowBox && r.box.State == "running" {
+		if r.kind == rowBox && r.box.State == api.BoxRunning {
 			for _, t := range r.box.Threads {
 				if api.ThreadBusy(t.State) {
 					return true
@@ -709,7 +709,7 @@ func (m *tui) enter(r tuiRow) tea.Cmd {
 	if r.box.ID == "" {
 		return nil
 	}
-	if r.box.State != "running" {
+	if r.box.State != api.BoxRunning {
 		return m.sleepWake(r.box)
 	}
 	if r.kind == rowBox && r.box.Kind == api.BoxTemplate {
@@ -747,7 +747,7 @@ func (m *tui) enter(r tuiRow) tea.Cmd {
 func (m *tui) sleepWake(b api.Box) tea.Cmd {
 	ctx, sess := m.ctx, m.sess
 	method, doing, done := api.BoxSleep, "putting "+b.ID+" to sleep…", b.ID+" is asleep"
-	if b.State != "running" {
+	if b.State != api.BoxRunning {
 		method, doing, done = api.BoxWake, "waking "+b.ID+"…", b.ID+" is awake"
 	}
 	m.setStatus(doing)
@@ -999,7 +999,7 @@ func (m *tui) move(d int) {
 // latest thread. A box that isn't running shows none: nothing wakes by browsing.
 func (m *tui) target(r tuiRow) (box string, n int, ok bool) {
 	t, ok := shownThread(r)
-	if r.box.State != "running" || !ok {
+	if r.box.State != api.BoxRunning || !ok {
 		return "", 0, false
 	}
 	return r.box.ID, t.N, true
@@ -1030,7 +1030,7 @@ func (m *tui) sync() {
 	live := map[string]bool{}
 	for _, b := range m.boxes {
 		for _, t := range b.Threads {
-			live[paneKey(b.ID, t.N)] = b.State == "running"
+			live[paneKey(b.ID, t.N)] = b.State == api.BoxRunning
 		}
 	}
 	for k := range m.panes {
@@ -1230,7 +1230,7 @@ func (m *tui) paneView(w, h int) (string, *uv.Position) {
 			return box.Render(styleDim.Render("\n  No projects yet. p adds a checkout.")), nil
 		}
 		return box.Render(styleDim.Render("\n  No boxes here yet. n starts a task in a new box.")), nil
-	case exited.Agent != "" && exited.State == api.ThreadExited && r.box.State == "running":
+	case exited.Agent != "" && exited.State == api.ThreadExited && r.box.State == api.BoxRunning:
 		// Its last screen stays, under what Enter does now.
 		hint := styleDim.Render(exited.Agent+" exited. ") + styleBold.Render("Enter") + styleDim.Render(" opens its conversation picker here; d removes the terminal.")
 		if p == nil || p.ended.Load() || h < 2 {
@@ -1272,7 +1272,7 @@ func (m *tui) paneView(w, h int) (string, *uv.Position) {
 	case p != nil:
 		s, cur := p.render()
 		return box.Render(s), cur
-	case r.box.ID != "" && r.box.State != "running":
+	case r.box.ID != "" && r.box.State != api.BoxRunning:
 		return box.Render(styleDim.Render(fmt.Sprintf("\n  %s is %s. Enter wakes it.", r.box.ID, r.box.State))), nil
 	case r.kind == rowBox:
 		return box.Render(styleDim.Render("\n  No terminals. N starts one: an agent, a shell, or a command.")), nil
@@ -1333,7 +1333,7 @@ func (m *tui) machineLine(w int) string {
 		}
 	}
 	for _, b := range m.boxes {
-		if b.State == "running" && b.Kind != api.BoxVersion {
+		if b.State == api.BoxRunning && b.Kind != api.BoxVersion {
 			awake++
 		}
 	}
@@ -1354,12 +1354,8 @@ func (m *tui) rowView(r tuiRow, w int) string {
 	switch r.kind {
 	case rowBox:
 		state := ""
-		switch r.box.State {
-		case "running":
-		case "asleep":
-			state = "asleep"
-		default:
-			state = r.box.State
+		if r.box.State != api.BoxRunning {
+			state = string(r.box.State)
 		}
 		var only []string
 		if r.box.Machine != "" {
@@ -1380,7 +1376,7 @@ func (m *tui) rowView(r tuiRow, w int) string {
 			branch += styleWorking.Render(" ↳ " + r.box.Branch)
 		}
 		name := styleBold.Render(r.label)
-		if r.box.State != "running" {
+		if r.box.State != api.BoxRunning {
 			name = styleDim.Render(r.label)
 		}
 		return spread(" "+name+truncate(branch, w-lipgloss.Width(r.label)-lipgloss.Width(state)-4), right, w)
@@ -1408,9 +1404,9 @@ func (m *tui) rowView(r tuiRow, w int) string {
 	key := r.key()
 	dot := styleDim.Render("●")
 	switch {
-	case r.box.State != "running" && t.Unread && !m.read[key]:
+	case r.box.State != api.BoxRunning && t.Unread && !m.read[key]:
 		dot = styleUnread.Render("●") // asleep, with something you haven't seen
-	case r.box.State != "running":
+	case r.box.State != api.BoxRunning:
 		dot = styleDim.Render("z")
 	case api.ThreadBusy(t.State):
 		dot = styleWorking.Render(spinner[m.frame%len(spinner)])

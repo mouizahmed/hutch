@@ -245,7 +245,7 @@ func isSessionClosedErr(err error) bool {
 func apiBoxToMCP(b api.Box) mcpserver.BoxInfo {
 	return mcpserver.BoxInfo{
 		ID:       b.ID,
-		State:    b.State,
+		State:    string(b.State),
 		Machine:  b.Machine,
 		Worker:   b.Worker,
 		Image:    b.Image,

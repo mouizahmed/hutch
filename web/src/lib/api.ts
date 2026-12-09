@@ -1,8 +1,9 @@
 /** A thread's state as hutchd reports it (internal/api ThreadWorking…). */
 export type ThreadState = "working" | "waiting" | "exited" | "verifying";
 
-/** A box's state as hutchd reports it (internal/worker State). */
-export type BoxState = "running" | "asleep" | "archived" | "failed";
+/** A box's state as hutchd reports it (internal/api BoxState). Crashed: its VM
+ * died and the next report rolls it back to its snapshot. */
+export type BoxState = "running" | "asleep" | "archived" | "failed" | "crashed";
 
 /** Asleep or archived: it wakes on use, from memory or a cold boot. */
 export function isSleeping(state: BoxState): boolean {

@@ -185,7 +185,7 @@ func (s *Server) doctor(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 	var legacy []string
 	for _, b := range boxes {
 		creds, _ := s.store.boxCredentials(b.ID)
-		if b.State != "running" || len(creds) == 0 {
+		if b.State != api.BoxRunning || len(creds) == 0 {
 			continue
 		}
 		if w, err := s.worker(b.Worker); err == nil {

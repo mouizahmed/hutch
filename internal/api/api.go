@@ -372,7 +372,7 @@ type Box struct {
 	ID         string    `json:"id"`
 	Worker     string    `json:"worker,omitempty"`
 	Machine    string    `json:"machine,omitempty"` // its worker's name, once there's more than one
-	State      string    `json:"state"`
+	State      BoxState  `json:"state"`
 	Image      string    `json:"image"`
 	VCPUs      int       `json:"vcpus"`
 	MemMiB     int       `json:"mem_mib"`
@@ -383,7 +383,7 @@ type Box struct {
 	Created    time.Time `json:"created"`
 	Threads    []Thread  `json:"threads,omitempty"`
 	Project    string    `json:"project,omitempty"`
-	Kind       string    `json:"kind,omitempty"` // BoxTemplate, BoxVersion, or empty for a box
+	Kind       BoxKind   `json:"kind,omitempty"`
 	Branch     string    `json:"branch,omitempty"`
 	Base       string    `json:"base,omitempty"`
 	// Changes and Unpushed are uncommitted files and commits on no remote, from the
@@ -405,14 +405,37 @@ type Box struct {
 	Inbound string   `json:"inbound,omitempty"`
 }
 
+// BoxState is where a box's VM is, as its worker reports it.
+type BoxState string
+
 const (
+	BoxRunning BoxState = "running"
+	BoxAsleep  BoxState = "asleep"
+	// Archived boxes keep only their disk; waking them is a cold boot.
+	BoxArchived BoxState = "archived"
+	// Failed boxes did not boot; they are kept so their console can be read.
+	BoxFailed BoxState = "failed"
+	// Crashed: recorded as running, but its VM process is gone. Only a worker's
+	// own listing says it; the next report rolls the box back (Crash).
+	BoxCrashed BoxState = "crashed"
+)
+
+// Sleeping reports whether a box is asleep or archived: it wakes on use.
+func (s BoxState) Sleeping() bool { return s == BoxAsleep || s == BoxArchived }
+
+// BoxKind tells the boxes you work in from the ones Hutch keeps for templates.
+type BoxKind string
+
+const (
+	// BoxWork is an ordinary box.
+	BoxWork BoxKind = ""
 	// The template box of a project: where builds run and template threads work.
-	BoxTemplate = "template"
+	BoxTemplate BoxKind = "template"
 	// A frozen template version: never woken, only forked.
-	BoxVersion = "version"
+	BoxVersion BoxKind = "version"
 	// A machine's default template: the base image with every agent, asleep,
 	// that boxes without a project fork. Hidden, and rebuilt rather than moved.
-	BoxDefault = "default"
+	BoxDefault BoxKind = "default"
 )
 
 // Project is a repository Hutch builds templates for. Slug names its boxes.
@@ -631,14 +654,14 @@ type RenameParams struct {
 // A Thread is a terminal in a box running an agent or a command, as the box last
 // reported it (threads.md).
 type Thread struct {
-	Box      string    `json:"box"`
-	N        int       `json:"n"`
-	Agent    string    `json:"agent,omitempty"` // empty for a command
-	Autonomy string    `json:"autonomy,omitempty"`
-	Title    string    `json:"title"`
-	Created  time.Time `json:"created"`
-	State    string    `json:"state,omitempty"` // working, waiting, exited
-	Dir      string    `json:"dir,omitempty"`   // where it started, when the box reports it
+	Box      string       `json:"box"`
+	N        int          `json:"n"`
+	Agent    string       `json:"agent,omitempty"` // empty for a command
+	Autonomy string       `json:"autonomy,omitempty"`
+	Title    string       `json:"title"`
+	Created  time.Time    `json:"created"`
+	State    ThreadStatus `json:"state,omitempty"`
+	Dir      string       `json:"dir,omitempty"` // where it started, when the box reports it
 	// Unread: it stopped working while nobody was looking at it.
 	Unread bool `json:"unread,omitempty"`
 }
@@ -650,17 +673,20 @@ type ThreadTarget struct {
 	Title string `json:"title,omitempty"`
 }
 
+// ThreadStatus is what a thread is doing.
+type ThreadStatus string
+
 const (
-	ThreadWorking = "working"
-	ThreadWaiting = "waiting"
-	ThreadExited  = "exited"
+	ThreadWorking ThreadStatus = "working"
+	ThreadWaiting ThreadStatus = "waiting"
+	ThreadExited  ThreadStatus = "exited"
 	// ThreadVerifying: the agent's turn ended and hutchd runs the project's
 	// verify.sh before telling you; the server sets it, the box never reports it.
-	ThreadVerifying = "verifying"
+	ThreadVerifying ThreadStatus = "verifying"
 )
 
 // ThreadBusy reports whether a thread is under way rather than wanting you.
-func ThreadBusy(state string) bool { return state == ThreadWorking || state == ThreadVerifying }
+func ThreadBusy(state ThreadStatus) bool { return state == ThreadWorking || state == ThreadVerifying }
 
 // Report is sent by hutchd after each activity check and after it puts a box to sleep.
 type Report struct {
@@ -682,7 +708,7 @@ type Report struct {
 // (asleep or archived), or failed when it had none.
 type Crash struct {
 	Box   string    `json:"box"`
-	State string    `json:"state"`
+	State BoxState  `json:"state"`
 	Since time.Time `json:"since"`
 }
 
@@ -698,11 +724,11 @@ type BoxReport struct {
 }
 
 type ThreadState struct {
-	N          int       `json:"n"`
-	State      string    `json:"state"`
-	LastOutput time.Time `json:"last_output"`
-	Bell       time.Time `json:"bell"`             // when it last rang the bell
-	Viewed     bool      `json:"viewed,omitempty"` // a client shows it now
+	N          int          `json:"n"`
+	State      ThreadStatus `json:"state"`
+	LastOutput time.Time    `json:"last_output"`
+	Bell       time.Time    `json:"bell"`             // when it last rang the bell
+	Viewed     bool         `json:"viewed,omitempty"` // a client shows it now
 	// What its window carries (guestproto.ThreadStatus).
 	Agent    string    `json:"agent,omitempty"`
 	Autonomy string    `json:"autonomy,omitempty"`

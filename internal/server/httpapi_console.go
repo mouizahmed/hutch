@@ -81,7 +81,7 @@ func (s *Server) checkNoWake(w http.ResponseWriter, r *http.Request, id string) 
 	if err != nil {
 		return true // let downstream handler emit 404
 	}
-	if b.State == "running" {
+	if b.State == api.BoxRunning {
 		return true
 	}
 	qWake := strings.TrimSpace(r.URL.Query().Get("wake"))
@@ -523,7 +523,7 @@ func (s *Server) httpBoxNetworkGet(w http.ResponseWriter, r *http.Request, _ *ap
 		source["inbound"] = "box"
 	}
 	applied := "on_wake"
-	if b.State == "running" {
+	if b.State == api.BoxRunning {
 		applied = "live"
 	}
 	if domains == nil {
@@ -600,7 +600,7 @@ func (s *Server) httpBoxNetworkPatch(w http.ResponseWriter, r *http.Request, _ *
 	}
 
 	applied := "on_wake"
-	if b.State == "running" {
+	if b.State == api.BoxRunning {
 		if wk, err := s.workerFor(id); err == nil {
 			var updated api.Box
 			if err := rpc.Call(r.Context(), wk.sess, api.BoxNetwork, api.NetworkParams{
@@ -677,7 +677,7 @@ func (s *Server) httpForkBox(w http.ResponseWriter, r *http.Request, tok *api.AP
 
 	// Checkpoint a running box first when from == "now" (or default for running boxes)
 	// so the CoW clone captures current disk & memory state.
-	if src.State == "running" && (req.From == "" || strings.EqualFold(req.From, "now")) {
+	if src.State == api.BoxRunning && (req.From == "" || strings.EqualFold(req.From, "now")) {
 		wk, err := s.workerFor(srcID)
 		if err != nil {
 			writeErr(w, err)
@@ -737,7 +737,7 @@ func boxSnapshotView(b api.Box) api.Snapshot {
 	if b.Kind == api.BoxVersion {
 		kind = "template"
 		id = b.ID
-	} else if b.State == "running" {
+	} else if b.State == api.BoxRunning {
 		kind = "checkpoint"
 	}
 	bucketState := "none"
@@ -774,7 +774,7 @@ func (s *Server) httpSnapshotBox(w http.ResponseWriter, r *http.Request, _ *api.
 		writeErr(w, err)
 		return
 	}
-	if b.State != "running" {
+	if b.State != api.BoxRunning {
 		writeJSONErrorCode(w, http.StatusConflict, "box_asleep", "an asleep box is already its latest snapshot")
 		return
 	}
@@ -885,7 +885,7 @@ func (s *Server) httpRestoreSnapshot(w http.ResponseWriter, r *http.Request, tok
 			writeErr(w, err)
 			return
 		}
-		if b.State == "running" {
+		if b.State == api.BoxRunning {
 			writeJSONErrorCode(w, http.StatusConflict, "box_running", "sleep the box before restoring in place")
 			return
 		}

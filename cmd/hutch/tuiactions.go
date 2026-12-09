@@ -101,7 +101,7 @@ func (m *tui) actions() []action {
 	add("Box", "N", "New terminal in this box", noNewTerm, newTerm)
 	add("Box", "enter", "Type into the terminal, or wake its box (ctrl+] returns)", noBox, func() tea.Cmd { return m.enter(r) })
 	sleepName := "Sleep"
-	if b.ID != "" && b.State != "running" {
+	if b.ID != "" && b.State != api.BoxRunning {
 		sleepName = "Wake"
 	}
 	add("Box", "s", sleepName, noBox, func() tea.Cmd { return m.sleepWake(b) })

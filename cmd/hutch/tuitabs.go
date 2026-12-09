@@ -178,7 +178,7 @@ func (m *tui) tabDots(id string) string {
 			switch {
 			case t.Unread && !m.read[key] && !api.ThreadBusy(t.State):
 				unread++
-			case b.State != "running":
+			case b.State != api.BoxRunning:
 			case t.State == api.ThreadExited && t.Agent != "":
 				exited++
 			case api.ThreadBusy(t.State):

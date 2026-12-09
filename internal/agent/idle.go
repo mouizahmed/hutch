@@ -159,7 +159,7 @@ func (m *monitor) check(ctx context.Context, server *atomic.Pointer[yamux.Sessio
 				log.Printf("%s's VM died; rolled back to snapshot %d (%s)", b.ID, rb.Generation, rb.State)
 				reportMu.Lock()
 				report.Boxes = append(report.Boxes, api.BoxReport{Box: toAPI(m.w, rb)})
-				report.Crashed = append(report.Crashed, api.Crash{Box: b.ID, State: string(rb.State), Since: b.Checkpointed})
+				report.Crashed = append(report.Crashed, api.Crash{Box: b.ID, State: rb.State, Since: b.Checkpointed})
 				reportMu.Unlock()
 			}
 			continue

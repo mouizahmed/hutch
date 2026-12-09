@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/firecracker"
 	"github.com/mouizahmed/hutch/internal/keys"
 )
@@ -43,15 +44,14 @@ type Worker struct {
 	vendor string
 }
 
-type State string
+// State is api.BoxState; a worker never records BoxCrashed.
+type State = api.BoxState
 
 const (
-	Running State = "running"
-	Asleep  State = "asleep"
-	// Archived boxes keep only their disk; waking them is a cold boot.
-	Archived State = "archived"
-	// Failed boxes did not boot; they are kept so their console can be read.
-	Failed State = "failed"
+	Running  = api.BoxRunning
+	Asleep   = api.BoxAsleep
+	Archived = api.BoxArchived
+	Failed   = api.BoxFailed
 )
 
 type Box struct {

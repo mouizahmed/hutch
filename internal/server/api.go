@@ -107,7 +107,7 @@ func (s *Server) boxList(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (an
 			boxes[i].Machine = cmp.Or(names[boxes[i].Worker], lost[boxes[i].Worker])
 		}
 		// A sleeping box's threads keep their last titles, without live states.
-		if boxes[i].State != "running" {
+		if boxes[i].State != api.BoxRunning {
 			for j := range boxes[i].Threads {
 				boxes[i].Threads[j].State = ""
 			}
@@ -130,7 +130,7 @@ func (s *Server) workerList(ctx context.Context, _ json.RawMessage, _ *rpc.Out) 
 	}
 	reserved := map[string]int{}
 	for _, b := range boxes {
-		if b.State == "running" {
+		if b.State == api.BoxRunning {
 			reserved[b.Worker] += b.MemMiB
 		}
 	}
@@ -159,7 +159,7 @@ func (s *Server) callForBox(ctx context.Context, w *workerConn, method string, p
 	if err := s.store.putBox(b); err != nil {
 		return b, err
 	}
-	s.store.event(b.ID, method, b.State)
+	s.store.event(b.ID, method, string(b.State))
 	return b, nil
 }
 
@@ -307,7 +307,7 @@ func (s *Server) boxWake(ctx context.Context, params json.RawMessage, _ *rpc.Out
 	if err != nil {
 		return nil, err
 	}
-	if b.State != "asleep" && b.State != "archived" {
+	if !b.State.Sleeping() {
 		if _, err := s.worker(b.Worker); err == nil {
 			return nil, fmt.Errorf("box %q is %s", p.ID, b.State)
 		}
@@ -325,6 +325,7 @@ func notVersion(b api.Box) error {
 		return fmt.Errorf("%s is a frozen template version; use hutch template shell", b.ID)
 	case api.BoxDefault:
 		return fmt.Errorf("%s is this machine's default template, which hutchd manages", b.ID)
+	case api.BoxWork, api.BoxTemplate:
 	}
 	return nil
 }
@@ -363,7 +364,7 @@ func (s *Server) awake(ctx context.Context, id string) (*workerConn, error) {
 	if err := notVersion(b); err != nil {
 		return nil, err
 	}
-	if b.State != "asleep" && b.State != "archived" {
+	if !b.State.Sleeping() {
 		return s.wake(ctx, b)
 	}
 	s.mu.Lock()
@@ -409,12 +410,12 @@ func (s *Server) wake(ctx context.Context, b api.Box) (*workerConn, error) {
 		return nil, err
 	}
 	b = cur
-	if b.State == "running" {
+	if b.State == api.BoxRunning {
 		if w, err := s.worker(b.Worker); err == nil {
 			return w, nil
 		}
 	}
-	if b.State == "asleep" || b.State == "archived" {
+	if b.State.Sleeping() {
 		var release func()
 		var err error
 		b, release, err = s.admitWake(ctx, b)
@@ -427,12 +428,12 @@ func (s *Server) wake(ctx context.Context, b api.Box) (*workerConn, error) {
 	if err != nil {
 		return nil, err
 	}
-	if b.State == "asleep" || b.State == "archived" {
+	if b.State.Sleeping() {
 		if _, err := s.callForBox(ctx, w, api.BoxWake, api.IDParams{ID: id}); err != nil {
 			// A failed wake leaves the box as it was; a report taken while it was
 			// starting may have recorded it running, so only restore if it isn't
 			// currently running.
-			if cur, cerr := s.store.box(id); cerr != nil || cur.State != "running" {
+			if cur, cerr := s.store.box(id); cerr != nil || cur.State != api.BoxRunning {
 				s.store.putBox(b)
 			}
 			return nil, fmt.Errorf("wake %s: %w", id, err)
@@ -485,7 +486,7 @@ func (s *Server) dialBoxPort(ctx context.Context, boxID string, port int) (net.C
 	if err != nil {
 		return nil, err
 	}
-	if b.State != "running" {
+	if b.State != api.BoxRunning {
 		c, err := s.settings()
 		if err != nil {
 			return nil, err

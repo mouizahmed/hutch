@@ -500,7 +500,7 @@ func (s *Server) httpBoxStatus(w http.ResponseWriter, r *http.Request, _ *api.AP
 		return
 	}
 	// Never wake a sleeping box when reading status from the dashboard.
-	if b.State != "running" {
+	if b.State != api.BoxRunning {
 		writeJSON(w, http.StatusOK, map[string]any{"id": id, "state": b.State, "ports": []any{}, "threads": b.Threads})
 		return
 	}

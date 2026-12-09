@@ -74,8 +74,8 @@ func boxRun(sess *yamux.Session, box string) boxgit.Run {
 }
 
 func (m *tui) openGit(b api.Box) tea.Cmd {
-	if b.State != "running" {
-		m.ask(b.ID+" is "+b.State+". The Git view reads its checkout live, so it has to be awake.\n\nWake it?", "y wakes it · any other key doesn't", func() tea.Cmd {
+	if b.State != api.BoxRunning {
+		m.ask(b.ID+" is "+string(b.State)+". The Git view reads its checkout live, so it has to be awake.\n\nWake it?", "y wakes it · any other key doesn't", func() tea.Cmd {
 			return tea.Batch(m.sleepWake(b), func() tea.Msg { return doneMsg{status: "g opens Git once " + b.ID + " is awake"} })
 		})
 		return nil

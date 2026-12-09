@@ -21,6 +21,7 @@ export function boxGroup(b: Box): BoxGroup {
     case "archived":
       return "asleep";
     case "failed":
+    case "crashed":
       return "needs";
   }
 }
@@ -88,7 +89,7 @@ function BoxRow({ box: b, onOpen }: { box: Box; onOpen: () => void }) {
   const urgent = threads.filter(needsYou);
   // A sleeping box's threads have no live state to count.
   const summary = b.state === "running" ? threadSummary(threads) : "";
-  const bad = b.state === "failed";
+  const bad = b.state === "failed" || b.state === "crashed";
   return (
     <button
       type="button"

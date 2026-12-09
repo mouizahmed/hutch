@@ -66,7 +66,7 @@ func setupCommands() []*cobra.Command {
 				for _, b := range boxes {
 					if b.Worker == w.ID && b.Kind != api.BoxVersion {
 						total++
-						if b.State == "running" {
+						if b.State == api.BoxRunning {
 							awake++
 						}
 					}

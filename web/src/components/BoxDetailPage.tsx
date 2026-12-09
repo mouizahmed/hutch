@@ -57,6 +57,7 @@ function stateDot(state: BoxState): string {
     case "archived":
       return "bg-sleep";
     case "failed":
+    case "crashed":
       return "bg-err";
   }
 }

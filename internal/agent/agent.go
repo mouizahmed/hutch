@@ -149,9 +149,9 @@ func (a *Agent) Link(ctx context.Context, dir link.Dir) {
 }
 
 func toAPI(w *worker.Worker, b *worker.Box) api.Box {
-	state := string(b.State)
-	if b.State == worker.Running && !w.Alive(b) {
-		state = "crashed"
+	state := b.State
+	if state == worker.Running && !w.Alive(b) {
+		state = api.BoxCrashed
 	}
 	ab := api.Box{ID: b.ID, State: state, Image: b.Image, VCPUs: b.VCPUs, MemMiB: b.MemMiB,
 		Generation: b.Generation, Uploaded: b.Uploaded, Class: b.Class, ReachIP: b.ReachIP(), Created: b.Created}

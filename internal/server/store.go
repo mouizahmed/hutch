@@ -594,12 +594,13 @@ func (s *store) putConfig(name string, base int64, content string) (api.ConfigDo
 }
 
 type boxMeta struct {
-	project, kind, commit string
-	uid                   string // the box's name in the bucket; set once
-	verified              bool
-	secrets               string // digest of the project secrets a template box was built with
-	version               int    // the template version a box was forked from
-	image                 string // a template box's image: what it was built from, pinned
+	project, commit string
+	kind            api.BoxKind
+	uid             string // the box's name in the bucket; set once
+	verified        bool
+	secrets         string // digest of the project secrets a template box was built with
+	version         int    // the template version a box was forked from
+	image           string // a template box's image: what it was built from, pinned
 }
 
 func (s *store) putMeta(box string, m boxMeta) error {

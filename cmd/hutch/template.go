@@ -440,7 +440,7 @@ func templateWork(ctx context.Context, sess *yamux.Session, project, root string
 	i := slices.IndexFunc(boxes, func(b api.Box) bool { return b.Kind == api.BoxTemplate && b.Project == project })
 	// A failed one never ran or died before a snapshot: there's nothing to read,
 	// and the build replaces it.
-	if i < 0 || boxes[i].State == "failed" {
+	if i < 0 || boxes[i].State == api.BoxFailed {
 		return nil, nil
 	}
 	box := boxes[i].ID

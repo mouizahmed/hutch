@@ -154,7 +154,7 @@ func (s *Server) place(n need, requested string) (*workerConn, func(), error) {
 	reserved, promised, awake := map[string]int{}, map[string]int{}, map[string]int{}
 	s.mu.Lock()
 	for _, b := range boxes {
-		if b.State != "running" {
+		if b.State != api.BoxRunning {
 			continue
 		}
 		awake[b.Worker]++
@@ -179,7 +179,7 @@ func (s *Server) place(n need, requested string) (*workerConn, func(), error) {
 
 	running := 0
 	for _, b := range boxes {
-		if b.State == "running" {
+		if b.State == api.BoxRunning {
 			running++
 		}
 	}

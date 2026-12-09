@@ -216,7 +216,7 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 // returned puts a worker's stale copy of a box to sleep under a name of its own,
 // with its own place in the bucket, so it never writes over the box.
 func (s *Server) returned(ctx context.Context, w *workerConn, b api.Box) (api.Box, error) {
-	if b.State == "running" || b.State == "crashed" {
+	if b.State == api.BoxRunning || b.State == api.BoxCrashed {
 		if err := rpcCall(ctx, w, api.BoxSleep, api.IDParams{ID: b.ID}); err != nil {
 			return b, err
 		}
@@ -274,7 +274,7 @@ func (s *Server) archiveLoop(ctx context.Context) {
 			continue
 		}
 		for _, b := range boxes {
-			if b.State != "asleep" || b.Kind != "" || time.Since(since[b.ID]) < after {
+			if b.State != api.BoxAsleep || b.Kind != "" || time.Since(since[b.ID]) < after {
 				continue
 			}
 			w, err := s.worker(b.Worker)
@@ -316,7 +316,7 @@ func (s *Server) maxAwakeLoop(ctx context.Context) {
 		for _, b := range boxes {
 			// Only plain boxes: a template or the default template mid-build
 			// must not be put to sleep (as the archive sweep also skips them).
-			if b.State != "running" || b.Kind != "" || time.Since(since[b.ID]) < max {
+			if b.State != api.BoxRunning || b.Kind != "" || time.Since(since[b.ID]) < max {
 				continue
 			}
 			w, err := s.worker(b.Worker)
@@ -347,7 +347,7 @@ func (s *Server) admitWake(ctx context.Context, b api.Box) (api.Box, func(), err
 		}
 		running, there := 0, 0
 		for _, o := range boxes {
-			if o.State == "running" {
+			if o.State == api.BoxRunning {
 				running++
 				if o.Worker == b.Worker {
 					there++
@@ -426,7 +426,7 @@ func (s *Server) moveQueued(ctx context.Context, b api.Box, after time.Duration)
 // recoverCrash tells you a box's VM died and wakes it from the snapshot it was
 // rolled back to, so its agents carry on from there.
 func (s *Server) recoverCrash(workerID string, c api.Crash) {
-	if c.State == "failed" {
+	if c.State == api.BoxFailed {
 		msg := fmt.Sprintf("%s's VM died on %s before it had any snapshot; it can't be recovered (its pushed commits are on origin)", c.Box, workerID)
 		s.store.event(c.Box, "crashed", msg)
 		s.notify("crashed", c.Box, "Box lost", msg)

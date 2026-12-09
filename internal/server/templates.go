@@ -339,7 +339,7 @@ func (s *Server) templateSnapshot(ctx context.Context, params json.RawMessage, o
 	if err != nil {
 		return nil, err
 	}
-	if m.verified && m.commit == p.Commit && m.secrets == digest && b.State == "running" {
+	if m.verified && m.commit == p.Commit && m.secrets == digest && b.State == api.BoxRunning {
 		fmt.Fprintf(stdout, "Using the build of %.12s in %s.\n", p.Commit, id)
 	} else if _, err := s.buildBox(ctx, proj, p, id, stdout, stderr, false); err != nil {
 		return nil, err
