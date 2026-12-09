@@ -1,7 +1,10 @@
 package guestproto
 
 import (
+	"errors"
 	"time"
+
+	"github.com/mouizahmed/hutch/internal/rpc"
 
 	"github.com/mouizahmed/hutch/internal/agents"
 )
@@ -174,6 +177,7 @@ type Response struct {
 	Version  int           `json:"version,omitempty"`
 	Guest    string        `json:"guest,omitempty"`
 	Error    string        `json:"error,omitempty"`
+	Code     rpc.Kind      `json:"code,omitempty"` // with Error: its kind, from guests that send one
 	Data     []byte        `json:"data,omitempty"`
 	ExitCode int           `json:"exit_code,omitempty"`
 	Status   *Status       `json:"status,omitempty"`
@@ -273,4 +277,12 @@ type ServiceStatus struct {
 	UID   int       `json:"uid"`
 	Since time.Time `json:"since,omitzero"`
 	Fails int       `json:"fails"`
+}
+
+// Err is the error a RespError carries, with its kind.
+func (r Response) Err() error {
+	if r.Code != "" {
+		return rpc.Errorf(r.Code, "%s", r.Error)
+	}
+	return errors.New(r.Error)
 }

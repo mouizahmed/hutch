@@ -13,7 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/durable"
@@ -711,7 +712,8 @@ func (s *store) addProject(id, base string) (api.Project, error) {
 		if err == nil {
 			return api.Project{ID: id, Slug: slug}, nil
 		}
-		if !strings.Contains(err.Error(), "UNIQUE") || n > 100 {
+		var se *sqlite.Error
+		if !errors.As(err, &se) || se.Code() != sqlite3.SQLITE_CONSTRAINT_UNIQUE || n > 100 {
 			return api.Project{}, err
 		}
 	}

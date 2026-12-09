@@ -105,7 +105,7 @@ func (c *Client) call(ctx context.Context, req Request, handle func(Response) (d
 			return err
 		}
 		if resp.Type == RespError {
-			return fmt.Errorf("guest: %s", resp.Error)
+			return fmt.Errorf("guest: %w", resp.Err())
 		}
 		done, err := handle(resp)
 		if err != nil || done {
@@ -214,7 +214,7 @@ func (c *Client) DialPort(ctx context.Context, port int) (net.Conn, error) {
 	}
 	if r.Type == RespError {
 		conn.Close()
-		return nil, errors.New(r.Error)
+		return nil, r.Err()
 	}
 	if err := conn.SetDeadline(time.Time{}); err != nil {
 		conn.Close()

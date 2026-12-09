@@ -204,7 +204,7 @@ func (s *Server) threadResume(ctx context.Context, params json.RawMessage, _ *rp
 		return nil, err
 	}
 	if t.Agent == "" {
-		return nil, fmt.Errorf("%s/%d runs a command, not an agent", p.Box, p.N)
+		return nil, rpc.Errorf(rpc.NotAnAgent, "%s/%d runs a command, not an agent", p.Box, p.N)
 	}
 	set, err := s.adapters()
 	if err != nil {
@@ -248,8 +248,8 @@ func (s *Server) threadSend(ctx context.Context, params json.RawMessage, _ *rpc.
 	}
 	s.resetVerify(p.Box, p.N) // your message starts a new round
 	if _, err := s.threadOp(ctx, w, p.Box, guestproto.ThreadOp{Op: guestproto.ThreadSend, N: p.N, Message: p.Message}); err != nil {
-		if strings.Contains(err.Error(), "exited") {
-			return nil, fmt.Errorf("the agent in %s/%d exited; open it to resume (hutch attach %s/%d)", p.Box, p.N, p.Box, p.N)
+		if rpc.KindOf(err) == rpc.ThreadExited {
+			return nil, rpc.Errorf(rpc.ThreadExited, "the agent in %s/%d exited; open it to resume (hutch attach %s/%d)", p.Box, p.N, p.Box, p.N)
 		}
 		return nil, err
 	}

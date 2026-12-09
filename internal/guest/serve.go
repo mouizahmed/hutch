@@ -16,6 +16,7 @@ import (
 
 	"github.com/mdlayher/vsock"
 	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/version"
 	"github.com/mouizahmed/hutch/internal/wire"
 )
@@ -95,7 +96,7 @@ func (r *responder) send(resp guestproto.Response) error {
 }
 
 func (r *responder) fail(err error) {
-	r.send(guestproto.Response{Type: guestproto.RespError, Error: err.Error()})
+	r.send(guestproto.Response{Type: guestproto.RespError, Error: err.Error(), Code: rpc.KindOf(err)})
 }
 
 var open = struct {

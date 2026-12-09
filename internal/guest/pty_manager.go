@@ -19,6 +19,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/wire"
 )
 
@@ -546,7 +547,7 @@ func (m *ptyManager) sendThread(n int, message string) error {
 	t.mu.Lock()
 	if t.dead || t.tty == nil {
 		t.mu.Unlock()
-		return fmt.Errorf("thread %d exited", n)
+		return rpc.Errorf(rpc.ThreadExited, "thread %d exited", n)
 	}
 	tty := t.tty
 	t.lastInput = time.Now().Unix()

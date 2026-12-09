@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -1001,7 +1000,7 @@ func TestDefaultTemplate(t *testing.T) {
 			if stale && strings.HasPrefix(p.ID, "hutch-default-") {
 				stale = false
 				mu.Unlock()
-				return nil, fmt.Errorf("box %q already exists", p.ID)
+				return nil, rpc.Errorf(rpc.Conflict, "box %q already exists", p.ID)
 			}
 			boots++
 			bootImages = append(bootImages, p.Image)

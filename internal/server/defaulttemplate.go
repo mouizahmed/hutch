@@ -111,7 +111,7 @@ func (s *Server) buildDefaultTemplate(ctx context.Context, w *workerConn, id, ke
 	n := s.defaultTemplateSize()
 	boot := api.BootParams{ID: id, Image: api.DefaultImage, VCPUs: n.vcpus, MemMiB: n.memMiB, DiskBytes: disk, Idle: api.Idle{Timeout: time.Hour}}
 	_, err := s.callForBox(ctx, w, api.BoxBoot, boot)
-	if err != nil && strings.Contains(err.Error(), "already exists") {
+	if rpc.KindOf(err) == rpc.Conflict {
 		// The machine has one this lead doesn't know (a lead whose state was
 		// reset or restored): it's stale, and only hutchd ever made it.
 		if err := rpc.Call(ctx, w.sess, api.BoxRm, api.IDParams{ID: id}, nil); err != nil {

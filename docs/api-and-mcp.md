@@ -46,7 +46,7 @@ Scopes: `admin`, `boxes:read`, `boxes:write`, `exec`, `run`, `events`. Add `--bo
 
 ### Errors
 
-Every error is JSON, `{"error": "<message>", "code": "<code>"}`. The code names the status (`invalid`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `too_large`, `rate_limited`, `unavailable`, `internal`), or is more specific where a client can act on it: `box_asleep`, `inbound_locked`, `thread_exited`, `git_failed`, `stale`.
+Every error is JSON, `{"error": "<message>", "code": "<code>"}`. The code names the status (`invalid`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `too_large`, `rate_limited`, `unavailable`, `internal`), or is more specific where a client can act on it: `box_asleep`, `inbound_locked`, `thread_exited`, `not_an_agent`, `git_failed`, `stale`.
 
 ### Domain-Restricted Egress (`network.egress = "allowlist"`)
 

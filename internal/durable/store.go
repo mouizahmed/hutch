@@ -54,6 +54,9 @@ type Store struct {
 	Refresh time.Duration
 }
 
+// ErrNewerFormat is data a newer Hutch wrote, which this one can't read.
+var ErrNewerFormat = errors.New("upgrade Hutch")
+
 func ChunkKey(id string) string { return "chunks/" + id }
 
 // Manifest lists every chunk of a set of files: complete, never a diff.
@@ -126,7 +129,7 @@ func (s *Store) CheckFormat(ctx context.Context) error {
 		return fmt.Errorf("bucket format file: %w", err)
 	}
 	if f.Format > Format {
-		return fmt.Errorf("the bucket has format %d; this Hutch reads up to %d, upgrade it", f.Format, Format)
+		return fmt.Errorf("the bucket has format %d; this Hutch reads up to %d: %w", f.Format, Format, ErrNewerFormat)
 	}
 	if f.Format < Format {
 		// Older builds can't read what this one writes, so they're told to upgrade.
@@ -167,7 +170,7 @@ func OpenManifest(k Key, name string, sealed []byte) (*Manifest, error) {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 	if m.Format > Format {
-		return nil, fmt.Errorf("%s has format %d; this Hutch reads up to %d", name, m.Format, Format)
+		return nil, fmt.Errorf("%s has format %d; this Hutch reads up to %d: %w", name, m.Format, Format, ErrNewerFormat)
 	}
 	return &m, nil
 }

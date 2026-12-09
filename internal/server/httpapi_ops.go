@@ -57,10 +57,6 @@ func (s *Server) httpThreadSend(w http.ResponseWriter, r *http.Request, _ *api.A
 	}
 	raw, _ := json.Marshal(api.SendParams{Box: id, N: n, Message: req.Message})
 	if _, err := s.threadSend(r.Context(), raw, nil); err != nil {
-		if strings.Contains(err.Error(), "exited") {
-			writeJSONErrorCode(w, http.StatusConflict, "thread_exited", err.Error())
-			return
-		}
 		writeErr(w, err)
 		return
 	}
@@ -81,10 +77,6 @@ func (s *Server) httpThreadResume(w http.ResponseWriter, r *http.Request, _ *api
 	}
 	raw, _ := json.Marshal(api.ThreadTarget{Box: id, N: n})
 	if _, err := s.threadResume(r.Context(), raw, nil); err != nil {
-		if strings.Contains(err.Error(), "not an agent") {
-			writeJSONErrorCode(w, http.StatusConflict, "not_an_agent", err.Error())
-			return
-		}
 		writeErr(w, err)
 		return
 	}

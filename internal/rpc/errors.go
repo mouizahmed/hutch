@@ -13,6 +13,10 @@ const (
 	NotFound Kind = "not_found"
 	Conflict Kind = "conflict"
 	Invalid  Kind = "invalid"
+	// ThreadExited: a terminal whose program exited was asked for input.
+	ThreadExited Kind = "thread_exited"
+	// NotAnAgent: an agent-only operation on a terminal that runs a command.
+	NotAnAgent Kind = "not_an_agent"
 )
 
 // Error is an error of a Kind. The kind crosses an RPC with the message.

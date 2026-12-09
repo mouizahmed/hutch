@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -167,7 +168,7 @@ func New(cfg Config) (*Server, error) {
 		err := (&durable.Store{Bucket: b}).CheckFormat(fctx)
 		cancel()
 		if err != nil {
-			if strings.Contains(err.Error(), "has format") {
+			if errors.Is(err, durable.ErrNewerFormat) {
 				return nil, err
 			}
 			log.Printf("warning: bucket format check failed (%v); continuing and will retry when bucket is reachable", err)

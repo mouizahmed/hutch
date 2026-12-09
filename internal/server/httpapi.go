@@ -239,17 +239,18 @@ func writeErr(w http.ResponseWriter, err error) {
 	if err == nil {
 		return
 	}
+	kind := rpc.KindOf(err)
 	status := http.StatusInternalServerError
-	switch rpc.KindOf(err) {
+	switch kind {
 	case rpc.NotFound:
 		status = http.StatusNotFound
-	case rpc.Conflict:
+	case rpc.Conflict, rpc.ThreadExited, rpc.NotAnAgent:
 		status = http.StatusConflict
 	case rpc.Invalid:
 		status = http.StatusBadRequest
 	case "":
 	}
-	writeJSONError(w, status, err.Error())
+	writeJSONErrorCode(w, status, string(kind), err.Error())
 }
 
 func decodeJSONBody(r *http.Request, dst any, allowEmpty bool) error {
