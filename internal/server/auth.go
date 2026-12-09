@@ -646,7 +646,7 @@ func (s *Server) syncGateway(a *agents.Adapter, layer api.UserLayer, secretFiles
 				}
 				if strings.HasSuffix(strings.ToUpper(field), "CUSTOM_HEADERS") {
 					for hdr, val := range userlayer.CustomHeaders(str) {
-						if userlayer.HeaderSecret(hdr, val) {
+						if userlayer.GatewaySecret(hdr, val) {
 							headerSet[hdr] = true
 							k := keys.Norm(field + "." + hdr)
 							if _, dup := found[val]; !dup {

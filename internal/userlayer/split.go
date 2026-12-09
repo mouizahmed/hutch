@@ -177,59 +177,46 @@ func SplitGatewaySecrets(f guestproto.File, fields []string) (guestproto.File, *
 	return f, &guestproto.File{Path: f.Path, Mode: 0o600, Data: secData, Merge: true}, "", nil
 }
 
-// GatewaySecret reports whether a gateway field's value is a secret to seal.
-// A token or key field always is, however its value looks, so a short or
-// unusual key never reaches a box; a custom-headers field is when any header is.
-func GatewaySecret(field, value string) bool {
-	if strings.TrimSpace(value) == "" {
+// Secret reports whether a setting holds a credential, by its name: a word of
+// its last segment, split at _ - and ., names one (TOKEN, KEY, SECRET,
+// PASSWORD, PASSWD, APIKEY, PAT, CREDENTIAL(S), COOKIE, AUTH, AUTHORIZATION),
+// so AWS_BEARER_TOKEN_BEDROCK, GITHUB_PAT and X-Api-Key do and
+// MAX_OUTPUT_TOKENS doesn't. A number or boolean never is a credential:
+// CLAUDE_CODE_API_KEY_HELPER_TTL_MS=3600000 is a setting.
+func Secret(name, value string) bool {
+	value = strings.TrimSpace(value)
+	if value == "" || plainSetting(value) {
 		return false
 	}
-	if strings.HasSuffix(strings.ToUpper(field), "CUSTOM_HEADERS") {
-		for name, v := range CustomHeaders(value) {
-			if HeaderSecret(name, v) {
-				return true
-			}
-		}
-		return false
+	if i := strings.LastIndex(name, "."); i >= 0 {
+		name = name[i+1:]
 	}
-	return SecretName(field) || keys.LooksSecret(value)
-}
-
-// HeaderSecret reports whether a custom header carries a credential: its name
-// says so (Authorization, X-Api-Key, X-Org-Token…) or its value looks like a key.
-func HeaderSecret(name, value string) bool {
-	if value == "" {
-		return false
-	}
-	n := strings.ToLower(name)
-	for _, w := range []string{"auth", "key", "token", "secret", "password", "cookie"} {
-		if strings.Contains(n, w) {
-			return true
-		}
-	}
-	return keys.LooksSecret(value)
-}
-
-// SecretName reports whether a setting's name says it holds a secret: a part
-// of its last segment, split at underscores, names a credential: TOKEN, KEY,
-// SECRET, PASSWORD, PASSWD, APIKEY, PAT, CREDENTIAL(S) or COOKIE (so
-// AWS_BEARER_TOKEN_BEDROCK and GITHUB_PAT are, MAX_OUTPUT_TOKENS isn't).
-func SecretName(field string) bool {
-	if i := strings.LastIndex(field, "."); i >= 0 {
-		field = field[i+1:]
-	}
-	for _, part := range strings.Split(strings.ToUpper(field), "_") {
-		switch part {
-		case "TOKEN", "KEY", "SECRET", "PASSWORD", "PASSWD", "APIKEY", "PAT", "CREDENTIAL", "CREDENTIALS", "COOKIE":
+	for _, word := range strings.FieldsFunc(strings.ToUpper(name), func(r rune) bool { return r == '_' || r == '-' }) {
+		switch word {
+		case "TOKEN", "KEY", "SECRET", "PASSWORD", "PASSWD", "APIKEY", "PAT", "CREDENTIAL", "CREDENTIALS", "COOKIE", "AUTH", "AUTHORIZATION":
 			return true
 		}
 	}
 	return false
 }
 
-// PlainSetting reports whether a value is a number or a boolean, which no
-// secret is: CLAUDE_CODE_API_KEY_HELPER_TTL_MS=3600000 is a setting.
-func PlainSetting(v string) bool {
+// GatewaySecret reports whether a gateway field's value is sealed behind a
+// placeholder. Gateway fields hold only endpoints, keys and switches, so a
+// value shaped like a key is sealed whatever its name; a custom-headers field
+// is checked header by header.
+func GatewaySecret(field, value string) bool {
+	if strings.HasSuffix(strings.ToUpper(field), "CUSTOM_HEADERS") {
+		for name, v := range CustomHeaders(value) {
+			if GatewaySecret(name, v) {
+				return true
+			}
+		}
+		return false
+	}
+	return Secret(field, value) || keys.LooksSecret(strings.TrimSpace(value))
+}
+
+func plainSetting(v string) bool {
 	if _, err := strconv.ParseFloat(v, 64); err == nil {
 		return true
 	}
@@ -266,7 +253,7 @@ func DropEnvSecrets(f guestproto.File, gateway []string) (guestproto.File, strin
 	var left []string
 	for name, v := range env {
 		s, _ := v.(string)
-		if s == "" || !SecretName(name) || PlainSetting(s) || slices.Contains(gateway, "env."+name) {
+		if !Secret(name, s) || slices.Contains(gateway, "env."+name) {
 			continue
 		}
 		delete(env, name)

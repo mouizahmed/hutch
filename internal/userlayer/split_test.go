@@ -28,12 +28,22 @@ func TestGatewaySecret(t *testing.T) {
 			t.Errorf("GatewaySecret(%q, %q) = %v", c.field, c.value, got)
 		}
 	}
+}
+
+func TestSecret(t *testing.T) {
 	for name, want := range map[string]bool{
 		"AWS_BEARER_TOKEN_BEDROCK": true, "OPENAI_API_KEY": true, "CLIENT_SECRET": true, "DB_PASSWORD": true, "GITHUB_PAT": true, "DB_CREDENTIALS": true, "SMTP_PASSWD": true,
-		"CLAUDE_CODE_MAX_OUTPUT_TOKENS": false, "MAX_THINKING_TOKENS": false, "AWS_REGION": false, "KEYBOARD": false,
+		"X-Api-Key": true, "Authorization": true, "X-Custom-Auth": true, "env.SESSION_COOKIE": true,
+		"CLAUDE_CODE_MAX_OUTPUT_TOKENS": false, "MAX_THINKING_TOKENS": false, "AWS_REGION": false, "KEYBOARD": false, "X-Portkey-Config": false,
 	} {
-		if SecretName(name) != want {
-			t.Errorf("SecretName(%q) = %v", name, !want)
+		if Secret(name, "some-value") != want {
+			t.Errorf("Secret(%q) = %v", name, !want)
+		}
+	}
+	// Numbers, booleans and blanks are settings whatever the name.
+	for _, v := range []string{"3600000", "true", "  "} {
+		if Secret("CLAUDE_CODE_API_KEY_HELPER_TTL_MS", v) {
+			t.Errorf("Secret(_, %q) = true", v)
 		}
 	}
 }
@@ -72,7 +82,7 @@ func TestDropEnvSecrets(t *testing.T) {
 	if !strings.Contains(note, "env.AWS_BEARER_TOKEN_BEDROCK, env.GITHUB_TOKEN") {
 		t.Fatalf("note = %q", note)
 	}
-	if _, note, _ := DropEnvSecrets(guestproto.File{Path: f.Path, Data: []byte(`{"env":{"MAX_THINKING_TOKENS":"1","CLAUDE_CODE_API_KEY_HELPER_TTL_MS":"3600000","DISABLE_KEY_X":"true"}}`)}, gateway); note != "" {
+	if _, note, _ := DropEnvSecrets(guestproto.File{Path: f.Path, Data: []byte(`{"env":{"MAX_THINKING_TOKENS":"1","CLAUDE_CODE_API_KEY_HELPER_TTL_MS":"3600000","DISABLE_KEY_X":"true","ANTHROPIC_MODEL":"claude-sonnet-4-5-20250929"}}`)}, gateway); note != "" {
 		t.Fatalf("dropped a setting: %q", note)
 	}
 }

@@ -208,7 +208,7 @@ func realMCPKeys(c collected, cfg *config.Config) []string {
 			for name, server := range agents.MCPServers(f.Path, f.Data, a.MCP.Key) {
 				configured, _ := hosts[name].Value.([]string)
 				raw := len(agents.MCPSecretValues(server, a.MCP.RawSecrets)) > 0
-				if seen[name] || !raw && (len(keys.MCPHosts(urls[name], configured)) > 0 || !hasKey(server, a.MCP.Secrets)) {
+				if seen[name] || !raw && (len(keys.MCPHosts(urls[name], configured)) > 0 || len(agents.MCPSecretValues(server, a.MCP.Secrets)) == 0) {
 					continue
 				}
 				seen[name] = true
@@ -218,15 +218,6 @@ func realMCPKeys(c collected, cfg *config.Config) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-func hasKey(server map[string]any, fields []string) bool {
-	for _, value := range agents.MCPSecretValues(server, fields) {
-		if keys.LooksSecret(value) {
-			return true
-		}
-	}
-	return false
 }
 
 // readLocal reads one adapter source from this machine; missing paths are skipped.

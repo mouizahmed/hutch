@@ -159,7 +159,7 @@ func (s *Server) doctorUser(defaultAgent string) []api.Check {
 				}
 				env, _ := doc["env"].(map[string]any)
 				for name, v := range env {
-					if str, _ := v.(string); str != "" && userlayer.SecretName(name) && !userlayer.PlainSetting(str) && !slices.Contains(src.Gateway, "env."+name) {
+					if str, _ := v.(string); userlayer.Secret(name, str) && !slices.Contains(src.Gateway, "env."+name) {
 						leakyGateways = append(leakyGateways, a.Name+":env."+name)
 					}
 				}
