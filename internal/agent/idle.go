@@ -384,7 +384,7 @@ func (m *monitor) checkBox(ctx context.Context, b *worker.Box) (api.BoxReport, b
 	}
 	r.Git = st.Git
 	open, dialed := m.dialing(b.ID)
-	a.attached = st.Viewers > 0 || st.Sessions > 0 || open > 0
+	a.attached = st.Clients > 0 || st.Sessions > 0 || open > 0
 	if a.attached {
 		a.lastActive = now
 	}

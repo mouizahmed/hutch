@@ -74,7 +74,7 @@ func TestNativePTYManagerLifecycleAttachSendResumePersist(t *testing.T) {
 	// Wait briefly for READY output to enter scrollback.
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		list, _, _ := m.snapshot()
+		list, _ := m.snapshot()
 		if len(list) == 1 && list[0].Title == "Test Agent" {
 			break
 		}
@@ -94,25 +94,24 @@ func TestNativePTYManagerLifecycleAttachSendResumePersist(t *testing.T) {
 		t.Fatalf("expected RespOK, got %+v, %v", first, err)
 	}
 
-	// Verify visibility tracking: initially viewed + 1 viewer.
-	list, clients, viewers := m.snapshot()
-	if clients != 1 || viewers != 1 || len(list) != 1 || !list[0].Viewed {
-		t.Fatalf("unexpected viewer state: clients=%d viewers=%d list=%+v", clients, viewers, list)
+	// Verify visibility tracking: initially viewed by its 1 client.
+	list, clients := m.snapshot()
+	if clients != 1 || len(list) != 1 || !list[0].Viewed {
+		t.Fatalf("unexpected viewer state: clients=%d list=%+v", clients, list)
 	}
-	// Mark hidden off -> viewers drops to 0.
-	if err := wire.Write(c1, guestproto.Input{Type: guestproto.InputVisibility, Visibility: guestproto.HiddenOff}); err != nil {
+	// A client in an unfocused window still counts, but doesn't view it.
+	if err := wire.Write(c1, guestproto.Input{Type: guestproto.InputVisibility, Visibility: guestproto.HiddenAway}); err != nil {
 		t.Fatal(err)
 	}
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		_, _, v := m.snapshot()
-		if v == 0 {
+		if l, _ := m.snapshot(); !l[0].Viewed {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if _, _, v := m.snapshot(); v != 0 {
-		t.Fatalf("expected viewers=0 after HiddenOff, got %d", v)
+	if l, c := m.snapshot(); l[0].Viewed || c != 1 {
+		t.Fatalf("expected an unviewed thread with 1 client after HiddenAway, got viewed=%v clients=%d", l[0].Viewed, c)
 	}
 
 	// 3. Send input via thread send op ("bye") -> should echo and exit cleanly with RespExit.
@@ -157,7 +156,7 @@ func TestNativePTYManagerLifecycleAttachSendResumePersist(t *testing.T) {
 	// 5. Cold-boot restore recovers persisted agent thread as dead with preserved last index.
 	m2 := newPTYManager(statePath)
 	m2.restoreFromDisk()
-	restored, _, _ := m2.snapshot()
+	restored, _ := m2.snapshot()
 	if len(restored) != 1 || restored[0].N != 1 || !restored[0].Dead || restored[0].Name != "custom title" {
 		t.Fatalf("restoreFromDisk: %+v", restored)
 	}
@@ -166,7 +165,7 @@ func TestNativePTYManagerLifecycleAttachSendResumePersist(t *testing.T) {
 	if _, err := m.handleOp(guestproto.ThreadOp{Op: "rm", N: 1}); err != nil {
 		t.Fatalf("rm: %v", err)
 	}
-	if after, _, _ := m.snapshot(); len(after) != 0 {
+	if after, _ := m.snapshot(); len(after) != 0 {
 		t.Fatalf("expected 0 threads after rm, got %+v", after)
 	}
 }

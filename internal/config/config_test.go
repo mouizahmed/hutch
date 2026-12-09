@@ -220,6 +220,10 @@ func TestEditMCPHostsCreatesTable(t *testing.T) {
 	}
 }
 
+func TestRemovedTUISettingsAreIgnored(t *testing.T) {
+	mustParse(t, User, "version = 1\n\n[tui]\nlist_width = 44\n")
+}
+
 func TestEditLiteralStrings(t *testing.T) {
 	text := []byte("version = 1\ndefault_agent = 'a[b'\n\n[tui]\nlist_width = 44\n")
 	out, err := Set(text, []string{"tui", "list_width"}, int64(50))

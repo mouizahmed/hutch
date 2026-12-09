@@ -100,9 +100,9 @@ hutch doctor --template
 
 This builds the committed, pushed recipe twice from scratch in temporary boxes, without the Dockerfile layer cache, and compares the two: package and tool versions, and the project's files that Git doesn't ignore. It also starts each MCP server, yours from `hutch user sync` and the repository's, and asks it for its tools, without running any. Two builds that differ usually mean an unpinned dependency. For your own checks, such as hashing generated files Git ignores, add `.hutch/fingerprint.sh`. The temporary boxes are removed afterwards, and the working template is left as it was.
 
-## The TUI
+## In the web console
 
-A project's template has its own row at the end of its list in [the TUI](tui.md). It shows where the template stands and the one key that moves it on: set up (`i`), open the setup agent (Enter), build (`b`), and snapshot (`S`).
+The Projects page of [the web console](console.md) shows where each template stands: its template box, the peak use of the last build, and its versions. From there you can boot the template box, build, snapshot, and run the doctor.
 
 ## Remove a project
 

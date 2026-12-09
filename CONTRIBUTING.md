@@ -21,7 +21,7 @@ make linux images
 
 Image and kernel builds need Docker. Runtime tests need a disposable Linux machine with XFS/reflink and the chosen backend. Do not run destructive storage or isolation experiments against a machine holding your work. `make compat` runs the guest protocol compatibility suite in a privileged container.
 
-Keep changes focused and explain their effect on CLI/TUI behavior, box state, failure recovery, and compatibility where relevant. Include the checks actually run and any untested runtime assumptions. Prefer shared operations for CLI and TUI workflows.
+Keep changes focused and explain their effect on CLI and web console behavior, box state, failure recovery, and compatibility where relevant. Include the checks actually run and any untested runtime assumptions. Prefer shared operations for CLI, console, and API workflows.
 
 Commit subjects use short, concrete, lower-case descriptions, for example `forwarded ports wake sleeping boxes, one wake per box`. Do not add automated co-author attribution.
 

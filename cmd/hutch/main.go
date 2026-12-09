@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -50,13 +52,8 @@ func newRoot() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Args:          cobra.NoArgs,
-		RunE:          runTUI,
-		// The TUI opens a project's tab in its checkout, so remember where it is.
-		PersistentPreRun: func(*cobra.Command, []string) {
-			if repo, _ := config.FindRepo("."); repo != nil && !strings.HasPrefix(repo.ID, "local:") {
-				rememberProject(repo.ID, repo.Root)
-			}
-		},
+		// With no command, hutch prints a console sign-in link, like hutch web.
+		RunE: webCommand().RunE,
 	}
 
 	root.AddGroup(&cobra.Group{ID: "boxes", Title: "Boxes:"}, &cobra.Group{ID: "projects", Title: "Projects and templates:"},
@@ -207,3 +204,15 @@ func connectTargetWith(ctx context.Context, target string, fresh bool) (*yamux.S
 	}
 	return sess, nil
 }
+
+// selfPath is this binary as run, not resolved: package managers link it to
+// versioned paths.
+func selfPath() (string, error) {
+	exe, err := exec.LookPath(os.Args[0])
+	if err != nil {
+		return "", err
+	}
+	return filepath.Abs(exe)
+}
+
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

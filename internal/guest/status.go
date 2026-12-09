@@ -23,10 +23,7 @@ var sessions atomic.Int64
 
 func status(p guestproto.StatusParams) guestproto.Status {
 	st := guestproto.Status{Sessions: int(sessions.Load())}
-	threads, clients, viewers := defaultPTYManager.snapshot()
-	st.Threads = threads
-	st.Clients = clients
-	st.Viewers = viewers
+	st.Threads, st.Clients = defaultPTYManager.snapshot()
 	st.Ports = listeningPorts()
 	if p.Git {
 		st.Git = gitStatus()

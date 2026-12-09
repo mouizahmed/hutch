@@ -90,10 +90,9 @@ type ThreadOp struct {
 // After RespOK, hutch-guest replays scrollback and streams live output; the
 // client sends InputStdin, InputResize, and InputVisibility frames.
 type Attach struct {
-	N          int    `json:"n"`
-	Rows       int    `json:"rows"`
-	Cols       int    `json:"cols"`
-	Visibility string `json:"visibility,omitempty"` // "", HiddenAway, or HiddenOff
+	N    int `json:"n"`
+	Rows int `json:"rows"`
+	Cols int `json:"cols"`
 }
 
 // StatusParams asks for the workspace's git status. Older guests ignore it.
@@ -184,8 +183,7 @@ type Response struct {
 // Status is what the guest knows about activity; hutchd adds CPU from the host.
 type Status struct {
 	Threads  []ThreadStatus `json:"threads"`
-	Clients  int            `json:"clients"`  // attached tmux clients, any session
-	Viewers  int            `json:"viewers"`  // those that keep the box awake: all but the TUI's off-screen views
+	Clients  int            `json:"clients"`  // attached terminal clients, which keep the box awake
 	Sessions int            `json:"sessions"` // open exec and terminal sessions, but tmux clients
 	Ports    []ListenPort   `json:"ports,omitempty"`
 	Git      *GitStatus     `json:"git,omitempty"`
@@ -223,7 +221,7 @@ type ThreadStatus struct {
 	// Redraw: its last output came right after its window was resized, the app
 	// redrawing rather than working.
 	Redraw bool `json:"redraw,omitempty"`
-	// Viewed: a client shows it, other than a view the TUI keeps off screen.
+	// Viewed: a client shows it in a focused window.
 	Viewed bool `json:"viewed,omitempty"`
 	// What hutchd started in the window, from its tmux options: the agent (empty for
 	// a command), its autonomy, the prompt's first line or the command, your name
@@ -254,15 +252,9 @@ const (
 // after a cold boot.
 const ThreadsPath = "/var/lib/hutch-guest/threads.json"
 
-// HiddenOption marks a tmux view session the TUI keeps: HiddenOff while it's off
-// screen, which neither looks at its window nor keeps the box awake; HiddenAway
-// while it's on screen in a terminal that isn't focused, which keeps the box
-// awake without looking.
-const (
-	HiddenOption = "@hutch-hidden"
-	HiddenOff    = "off"
-	HiddenAway   = "away"
-)
+// HiddenAway is the visibility of a client on screen in a window that isn't
+// focused: it keeps the box awake without looking at the terminal.
+const HiddenAway = "away"
 
 // ServicesPath lists a box's services, one shell command per line, run as dev by
 // its init; a SIGHUP to PID 1 applies changes.

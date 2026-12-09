@@ -8,7 +8,7 @@ This page is for contributors: how Hutch's parts talk to each other, and where e
  computer                  lead machine                         worker machine
 ┌───────────┐  SSH  ┌──────────────────────────────┐  link  ┌──────────────────────┐
 │ hutch     │ ────▶ │ hutchd                       │ ◀───── │ hutchd               │
-│ CLI + TUI │       │  server: state, placement,   │  mTLS  │  agent + worker      │
+│    CLI    │       │  server: state, placement,   │  mTLS  │  agent + worker      │
 └───────────┘       │    login signing, backups    │  7443  │  keys proxy          │
                     │  agent + worker: its boxes   │        │                      │
                     │  keys proxy                  │        │  ┌────────┐ ┌──────┐ │
@@ -22,7 +22,7 @@ This page is for contributors: how Hutch's parts talk to each other, and where e
 
 Three binaries:
 
-- **`hutch`** (`cmd/hutch`), on your computer: the CLI and the TUI. It keeps no state beyond your config and its SSH key.
+- **`hutch`** (`cmd/hutch`), on your computer: the CLI. It keeps no state beyond your config and its SSH key.
 - **`hutchd`** (`cmd/hutchd`), on every machine, as a systemd service. On the lead it is the **server**, which keeps the state and answers the CLI. On every machine it is also an **agent** and a **worker**, which run that machine's boxes. A lead's server talks to its own agent in memory, and to other machines' agents over the link.
 - **`hutch-guest`** (`cmd/hutch-guest`), PID 1 in every box.
 
@@ -78,7 +78,7 @@ The bucket holds everything durable (`internal/bucket`, `internal/durable`): box
 
 | Package | |
 | --- | --- |
-| `cmd/hutch` | The CLI and TUI: commands, forms, the TUI's list, panes, views, and tasks |
+| `cmd/hutch` | The CLI: commands and forms |
 | `cmd/hutchd` | The daemon: `run`, and the steps setup and restore call on the machine |
 | `cmd/hutch-guest` | The guest's init and server |
 | `internal/server` | The lead: state, scheduling and placement, templates, moves, leads and handovers, the keys proxy's server side, doctor, backups |
@@ -113,7 +113,7 @@ A change to the guest, snapshots, or networking needs the `runtime` workflow to 
 
 ## Where to start
 
-- **A new command:** add it in `cmd/hutch`, with an API method in `internal/api` and its handler in `internal/server`. Commands the TUI can run belong in its palette too (`cmd/hutch/tuiactions.go`). Run `go test ./cmd/hutch -run TestCLIReference -update` to update the [CLI reference](reference/cli.md).
+- **A new command:** add it in `cmd/hutch`, with an API method in `internal/api` and its handler in `internal/server`. Run `go test ./cmd/hutch -run TestCLIReference -update` to update the [CLI reference](reference/cli.md).
 - **A new setting:** add it to the schema in `internal/config/schema.go`, then `go test ./internal/config -run TestSettingsReference -update` for the [settings reference](reference/settings.md).
 - **A new agent:** usually only a TOML adapter, like those in `internal/agents/builtin`. See [another agent](agents.md#another-agent).
 - **Guest changes:** keep old guests working: boxes and snapshots outlive releases. `make compat` runs the compatibility suite.

@@ -651,11 +651,10 @@ type ThreadOpParams struct {
 }
 
 type AttachParams struct {
-	ID         string `json:"id"`
-	N          int    `json:"n"`
-	Rows       int    `json:"rows"`
-	Cols       int    `json:"cols"`
-	Visibility string `json:"visibility,omitempty"`
+	ID   string `json:"id"`
+	N    int    `json:"n"`
+	Rows int    `json:"rows"`
+	Cols int    `json:"cols"`
 }
 
 // DialParams opens a stream to a port on a box's loopback: after a guestproto "ok"

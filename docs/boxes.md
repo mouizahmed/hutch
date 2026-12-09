@@ -1,6 +1,6 @@
 # Boxes and terminals
 
-A box is one agent's computer: a copy of the project's template with its own files, processes, services, and branch. This page covers making boxes, working in their terminals, and sleeping, moving, resizing, and removing them. Everything here is also in [the TUI](tui.md).
+A box is one agent's computer: a copy of the project's template with its own files, processes, services, and branch. This page covers making boxes, working in their terminals, and sleeping, moving, resizing, and removing them. Most of it is also in [the web console](console.md).
 
 ## Make a box
 

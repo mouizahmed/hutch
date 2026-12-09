@@ -365,7 +365,7 @@ func streamHandlers(w *worker.Worker, m *monitor) rpc.Streams {
 				return err
 			}
 			req := guestproto.Request{Type: guestproto.TypeAttach, Version: guestproto.Version,
-				Attach: &guestproto.Attach{N: p.N, Rows: p.Rows, Cols: p.Cols, Visibility: p.Visibility}}
+				Attach: &guestproto.Attach{N: p.N, Rows: p.Rows, Cols: p.Cols}}
 			if err := wire.Write(g, req); err != nil {
 				g.Close()
 				return err

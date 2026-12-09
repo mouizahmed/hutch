@@ -570,9 +570,8 @@ func (m *ptyManager) attach(conn net.Conn, a guestproto.Attach) error {
 	}
 
 	client := &attachClient{
-		ch:         make(chan []byte, 256),
-		exitCh:     make(chan int, 1),
-		visibility: a.Visibility,
+		ch:     make(chan []byte, 256),
+		exitCh: make(chan int, 1),
 	}
 
 	t.mu.Lock()
@@ -582,7 +581,7 @@ func (m *ptyManager) attach(conn net.Conn, a guestproto.Attach) error {
 	tty := t.tty
 	if !dead {
 		t.clients[client] = struct{}{}
-		if a.Rows > 0 && a.Cols > 0 && tty != nil && a.Visibility != guestproto.HiddenOff &&
+		if a.Rows > 0 && a.Cols > 0 && tty != nil &&
 			(a.Rows != t.rows || a.Cols != t.cols) {
 			_ = pty.Setsize(tty, &pty.Winsize{Rows: uint16(a.Rows), Cols: uint16(a.Cols)})
 			t.rows, t.cols = a.Rows, a.Cols
@@ -674,8 +673,7 @@ func (m *ptyManager) attach(conn net.Conn, a guestproto.Attach) error {
 		case guestproto.InputResize:
 			t.mu.Lock()
 			curTTY := t.tty
-			vis := client.visibility
-			if curTTY != nil && in.Rows > 0 && in.Cols > 0 && vis != guestproto.HiddenOff &&
+			if curTTY != nil && in.Rows > 0 && in.Cols > 0 &&
 				(in.Rows != t.rows || in.Cols != t.cols) {
 				_ = pty.Setsize(curTTY, &pty.Winsize{Rows: uint16(in.Rows), Cols: uint16(in.Cols)})
 				t.rows, t.cols = in.Rows, in.Cols
@@ -723,7 +721,7 @@ func (t *managedThread) status() guestproto.ThreadStatus {
 	}
 }
 
-func (m *ptyManager) snapshot() (threads []guestproto.ThreadStatus, clients, viewers int) {
+func (m *ptyManager) snapshot() (threads []guestproto.ThreadStatus, clients int) {
 	m.mu.Lock()
 	list := make([]*managedThread, 0, len(m.threads))
 	for _, t := range m.threads {
@@ -734,16 +732,11 @@ func (m *ptyManager) snapshot() (threads []guestproto.ThreadStatus, clients, vie
 	slices.SortFunc(list, func(a, b *managedThread) int { return a.n - b.n })
 	for _, t := range list {
 		t.mu.Lock()
-		for c := range t.clients {
-			clients++
-			if c.visibility != guestproto.HiddenOff {
-				viewers++
-			}
-		}
+		clients += len(t.clients)
 		t.mu.Unlock()
 		threads = append(threads, t.status())
 	}
-	return threads, clients, viewers
+	return threads, clients
 }
 
 func (m *ptyManager) persist() {

@@ -42,7 +42,7 @@ hutch config validate                  # check every layer against the schema
 | `limits.awake_boxes` | machine, user | `8` | Boxes awake at once; more queue |
 | `notify.command` | user | none | A command run on events, like an agent waiting for you |
 
-The [settings reference](reference/settings.md) has the rest, including the machine's memory, placement, backup, and TUI settings.
+The [settings reference](reference/settings.md) has the rest, including the machine's memory, placement, and backup settings.
 
 ## Your config on several computers
 

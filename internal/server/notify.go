@@ -57,7 +57,7 @@ func (s *Server) notifyTest(ctx context.Context, _ json.RawMessage, _ *rpc.Out) 
 	return nil, runNotify(cmd, "test", "", "Hutch", "Notifications from your machine work.")
 }
 
-// alert tells you an agent wants you: the user's notify command, and each TUI.
+// alert tells you an agent wants you: the user's notify command, and the event stream.
 func (s *Server) alert(t api.Thread) {
 	s.events.send(api.Event{Type: api.EventAlert, Thread: &t})
 	if t.State == api.ThreadExited {

@@ -1,6 +1,6 @@
 # CLI reference
 
-Every `hutch` command and flag, generated from the commands themselves. `hutch <command> --help` shows the same for the version you have installed. With no command, `hutch` opens [the TUI](../tui.md).
+Every `hutch` command and flag, generated from the commands themselves. `hutch <command> --help` shows the same for the version you have installed. With no command, `hutch` prints a web console sign-in link, like `hutch web`.
 
 ## Boxes
 

@@ -15,7 +15,7 @@ hutch diff <box>          # everything since the base, committed or not, and unt
 hutch diff <box> --stat   # a summary per file
 ```
 
-The TUI's Git view (`g` on a box) goes further: each file's lines, the commits not yet pushed, every file's diff, and the task diff against the base (Tab). From there you can stage whole files or single hunks, and commit what's staged. Staging a hunk is refused if its file changed since you looked, and a commit is refused if what's staged changed, so you never commit something you haven't seen. See [the TUI](tui.md#git-g).
+The web console's Git tab goes further: each file's lines, the commits not yet pushed, every file's diff, and the task diff against the base. From there you can stage or unstage whole files or single hunks, and commit what's staged. See [the web console](console.md).
 
 To look around the box yourself:
 
@@ -37,7 +37,7 @@ It's refused, with the reason, if the box has uncommitted changes (commit them, 
 
 ## Push without a pull request
 
-In the TUI's Git view, `P` pushes the box's branch, and sets its upstream the first time; `f` fetches and `p` pulls, fast-forward only. Each asks first. From the command line:
+The web console's Git tab can fetch, pull, and push the box's branch. From the command line:
 
 ```sh
 hutch exec <box> -- git push -u origin HEAD

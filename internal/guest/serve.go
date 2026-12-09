@@ -159,8 +159,8 @@ func handle(ctx context.Context, conn net.Conn) {
 		}
 		return
 	}
-	// Attached native PTY clients are tracked via viewers (respecting HiddenOff),
-	// not raw session count.
+	// Attached PTY clients are counted as clients,
+	// not as sessions.
 	if req.Type != guestproto.TypeAttach {
 		sessions.Add(1)
 		defer sessions.Add(-1)

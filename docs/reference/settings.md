@@ -140,17 +140,11 @@ How Hutch tells a working box or terminal from an idle one, and waits for wakes.
 | `doctor.mcp_timeout` | `5m` | machine | How long doctor `--template` may take to check every MCP server. *duration, 10s to 1h.* |
 | `mcp.start_timeout` | `1m` | machine, user | How long one MCP server may take to start and answer doctor's check (npx downloads count). *duration, 1s to 30m.* |
 
-## Notifications and the TUI
+## Notifications
 
 | Setting | Default | Layers | |
 | --- | --- | --- | --- |
 | `notify.command` | none | user | Command the machine runs on events, with HUTCH_EVENT, HUTCH_BOX, HUTCH_TITLE, HUTCH_MESSAGE set. *text.* |
-| `tui.list_width` | `44` | user | The TUI's list width in columns, beside the terminal. *whole number, 24 to 120.* |
-| `tui.kept_panes` | `4` | user | Terminals the TUI keeps connected, so returning to one paints at once. *whole number, 1 to 16.* |
-| `tui.reconnect` | `2s` | user | How often the TUI tries the machine again after losing it. *duration, 250ms to 1m.* |
-| `tui.task_lines` | `2000` | user | Output lines kept for each TUI task; earlier ones are dropped, and the task says so. *whole number, 100 to 100000.* |
-| `tui.cancel_grace` | `5s` | user | How long a canceled TUI task, or one running when Hutch quits, has to stop before it's stopped for good. *duration, 1s to 1m.* |
-| `tui.diff_limit` | `2M` | user | The most of one diff the TUI's Git view reads; the rest is left out, and it says so. *size, 64K to 64M.* |
 
 ## Grants
 

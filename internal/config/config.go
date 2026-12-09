@@ -65,6 +65,7 @@ func Parse(layer Layer, source string, text []byte) (*Doc, error) {
 		name := FormatPath(path)
 		k := Lookup(path)
 		switch {
+		case k == nil && path[0] == "tui": // the TUI's settings, from before it was removed
 		case k == nil:
 			errs = append(errs, fmt.Sprintf("unknown key %s", name))
 		case !k.allowed(layer):

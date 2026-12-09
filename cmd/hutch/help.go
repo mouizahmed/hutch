@@ -19,7 +19,7 @@ func setHelp(root *cobra.Command) {
 			return
 		}
 		var b strings.Builder
-		fmt.Fprintf(&b, "%s\n\nUsage:\n  hutch                    open the TUI\n  hutch <command>\n\nCommands:\n", root.Short)
+		fmt.Fprintf(&b, "%s\n\nUsage:\n  hutch                    sign in to the web console (hutch web)\n  hutch <command>\n\nCommands:\n", root.Short)
 		for _, name := range coreCommands {
 			if c, _, err := root.Find([]string{name}); err == nil && c != root {
 				fmt.Fprintf(&b, "  %-10s %s\n", c.Name(), c.Short)

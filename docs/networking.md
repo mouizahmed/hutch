@@ -14,7 +14,7 @@ hutch forward <box>               # every port it listens on, as each one starts
 
 Each forward is a listener on your computer's loopback, and lasts until you press Ctrl-C. If a local port is taken, that forward fails; give another with `<port>:<local port>`. With no ports, Hutch watches the box and forwards each new port at the same number, trying again when a local port frees up.
 
-In the TUI, `o` opens the Ports view: what the box listens on, and Enter to forward one, choosing another local port when that one's taken.
+The web console's Network card lists what the box listens on, with a preview link for each port.
 
 ### Sleeping boxes
 

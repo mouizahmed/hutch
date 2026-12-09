@@ -6,7 +6,7 @@ These guides describe Hutch v0.2.5. Hutch is early software and has not had an i
 
 ## What you need
 
-- **A computer** running Linux, macOS, or Windows, for the `hutch` command and its terminal UI.
+- **A computer** running Linux, macOS, or Windows, for the `hutch` command and a browser for the web console.
 - **A Linux machine** you reach over SSH, where the boxes run: x86_64, systemd, kernel 6.1 or newer, and passwordless sudo. Machines with KVM run boxes as Firecracker microVMs; other machines use gVisor sandboxes.
 - **An agent CLI** with its own login, such as Claude Code or Codex. Other agents work through a TOML adapter.
 - Optionally, **an S3-compatible bucket** for backups. Without one, losing the machine loses its boxes.
@@ -16,7 +16,7 @@ See [install and requirements](install.md) for the details.
 ## Where to start
 
 - **New to Hutch:** [install the CLI](install.md), then follow [first box](quickstart.md) from an empty machine to an agent working in a box.
-- **Working day to day:** [the TUI](tui.md) shows every project, box, and terminal, and reviews an agent's changes.
+- **Working day to day:** [the web console](console.md) shows every project, box, and terminal, and reviews an agent's changes.
 - **More than one machine:** [several machines](machines.md) covers adding workers, placing boxes, and what happens when the lead is unreachable.
 - **Settings:** [configuration](configuration.md) covers config files, agent logins, MCP servers, and what projects may ask for.
 

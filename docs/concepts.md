@@ -12,7 +12,7 @@ With more than one machine, one is the **lead**: it keeps the state, places boxe
  your computer          the lead machine                               a worker machine
 ┌─────────────┐  SSH  ┌──────────────────────────────────────┐  link  ┌──────────────────┐
 │ hutch       │ ────▶ │ hutchd: state, placement, backups    │ ◀───── │ hutchd           │
-│ CLI and TUI │       │                                      │  7443  │                  │
+│ CLI and web │       │                                      │  7443  │                  │
 └─────────────┘       │  ┌─────────────────┐  ┌───────────┐  │        │  ┌────────────┐  │
                       │  │ box             │  │ box       │  │        │  │ box        │  │
                       │  │  init, services │  │  ...      │  │        │  │  ...       │  │
@@ -68,7 +68,7 @@ This keeps a login from being copied out of a box, but a box can still use it wh
 
 A box runs any number of **terminals**. Each is a program in its own terminal session: an agent like Claude Code or Codex, a shell, or any command. Terminals in one box share its files and services, so one can run the tests while another writes code.
 
-A terminal keeps running when you close the TUI or your computer sleeps, because it runs in tmux inside the box, not on your computer; attaching again shows it as it is now. An agent's **conversation** is the agent's own: it lives in the agent's session files, not in the terminal. If a terminal's process ends, the conversation can be resumed in a new one with the agent's own picker.
+A terminal keeps running when you close your terminal or browser, or your computer sleeps, because it runs in tmux inside the box, not on your computer; attaching again shows it as it is now. An agent's **conversation** is the agent's own: it lives in the agent's session files, not in the terminal. If a terminal's process ends, the conversation can be resumed in a new one with the agent's own picker.
 
 ## Sleep and wake
 
@@ -95,4 +95,4 @@ A **snapshot** is a box saved on its machine, for sleeping and waking, and for t
 
 ## Your work and Git
 
-An agent works on its box's branch, committing as it goes. Nothing leaves the box until you push it: review with `hutch diff` or the TUI's Git view, then push the branch or open a pull request, or bring it back to your own checkout with `hutch local`. See [review and deliver work](git.md) and [move between local and cloud](handoff.md).
+An agent works on its box's branch, committing as it goes. Nothing leaves the box until you push it: review with `hutch diff` or the web console's Git tab, then push the branch or open a pull request, or bring it back to your own checkout with `hutch local`. See [review and deliver work](git.md) and [move between local and cloud](handoff.md).

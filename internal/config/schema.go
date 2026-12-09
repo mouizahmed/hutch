@@ -223,18 +223,6 @@ var Keys = []*Key{
 	{Path: "notify.command", Kind: String, Layers: user,
 		Doc: "command the machine runs on events, with HUTCH_EVENT, HUTCH_BOX, HUTCH_TITLE, HUTCH_MESSAGE set"},
 
-	{Path: "tui.list_width", Kind: Int, Default: int64(44), Min: "24", Max: "120", Layers: user,
-		Doc: "the TUI's list width in columns, beside the terminal"},
-	{Path: "tui.kept_panes", Kind: Int, Default: int64(4), Min: "1", Max: "16", Layers: user,
-		Doc: "terminals the TUI keeps connected, so returning to one paints at once"},
-	{Path: "tui.reconnect", Kind: Duration, Default: "2s", Min: "250ms", Max: "1m", Layers: user,
-		Doc: "how often the TUI tries the machine again after losing it"},
-	{Path: "tui.task_lines", Kind: Int, Default: int64(2000), Min: "100", Max: "100000", Layers: user,
-		Doc: "output lines kept for each TUI task; earlier ones are dropped, and the task says so"},
-	{Path: "tui.cancel_grace", Kind: Duration, Default: "5s", Min: "1s", Max: "1m", Layers: user,
-		Doc: "how long a canceled TUI task, or one running when Hutch quits, has to stop before it's stopped for good"},
-	{Path: "tui.diff_limit", Kind: Size, Default: "2M", Min: "64K", Max: "64M", Layers: user,
-		Doc: "the most of one diff the TUI's Git view reads; the rest is left out, and it says so"},
 	{Path: "gc.grace", Kind: Duration, Default: "24h", Min: "1h", Max: "30d", Layers: machine,
 		Doc: "chunks younger than this are never deleted, so a sweep can't race an upload"},
 }

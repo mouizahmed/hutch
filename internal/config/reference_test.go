@@ -47,7 +47,7 @@ var referenceGroups = []struct {
 	{"Backups", "", []string{"checkpoint", "archive_after", "backup", "retention", "gc"}},
 	{"Activity and ports", "How Hutch tells a working box or terminal from an idle one, and waits for wakes.", []string{"threads", "ports"}},
 	{"Doctor and MCP checks", "", []string{"doctor", "mcp"}},
-	{"Notifications and the TUI", "", []string{"notify", "tui"}},
+	{"Notifications", "", []string{"notify"}},
 	{"Grants", "Written by Hutch when you grant a project more than your own settings; see [grants](../configuration.md#grants).", []string{"grants"}},
 }
 

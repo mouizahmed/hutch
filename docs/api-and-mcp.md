@@ -1,6 +1,6 @@
 # HTTP API, Headless Runs & MCP Server
 
-Hutch exposes three layered integration surfaces so external ADEs, coding agents, CI pipelines, and scripts can drive isolated Firecracker/gVisor boxes without touching a TUI or PTY:
+Hutch exposes three layered integration surfaces so external ADEs, coding agents, CI pipelines, and scripts can drive isolated Firecracker/gVisor boxes without a terminal:
 
 1. **HTTP/JSON + SSE Control Plane (`/v1/...`)** with scoped bearer tokens and OpenAPI 3.1.
 2. **Headless Structured Agent Runner (`hutch run`, `POST /v1/boxes/{id}/run`)** normalizing Claude Code, Codex, and OpenCode JSON streams.
@@ -56,9 +56,9 @@ Set `network.egress = "allowlist"` and `network.domains = ["proxy.golang.org", "
 
 ---
 
-## 2. Headless Agent Execution (No TUI)
+## 2. Headless Agent Execution (No Terminal)
 
-Run Claude Code, Codex, or OpenCode inside a box without a PTY/TUI:
+Run Claude Code, Codex, or OpenCode inside a box without a terminal:
 
 ```bash
 # Stream readable text + tool calls

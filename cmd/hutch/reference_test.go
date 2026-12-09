@@ -35,7 +35,7 @@ func TestCLIReference(t *testing.T) {
 func cliReference(root *cobra.Command) string {
 	var b strings.Builder
 	b.WriteString("# CLI reference\n\n")
-	b.WriteString("Every `hutch` command and flag, generated from the commands themselves. `hutch <command> --help` shows the same for the version you have installed. With no command, `hutch` opens [the TUI](../tui.md).\n")
+	b.WriteString("Every `hutch` command and flag, generated from the commands themselves. `hutch <command> --help` shows the same for the version you have installed. With no command, `hutch` prints a web console sign-in link, like `hutch web`.\n")
 	groups := []struct{ id, title string }{{"boxes", "Boxes"}, {"projects", "Projects and templates"}, {"setup", "Setup"}, {"", "Other"}}
 	for _, g := range groups {
 		var cmds []*cobra.Command

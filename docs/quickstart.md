@@ -65,13 +65,13 @@ The first time, a form asks you to confirm the box size. The build commits and p
 hutch new "Run the tests and fix any that fail"
 ```
 
-The box starts in seconds, as a copy of the template on its own branch, and the agent starts with your prompt. Open the TUI to watch it:
+The box starts in seconds, as a copy of the template on its own branch, and the agent starts with your prompt. Attach to its terminal to watch it:
 
 ```sh
-hutch
+hutch attach <box>   # ctrl+] gives the keys back
 ```
 
-Your projects are tabs along the top, with their boxes and terminals on the left and the selected terminal on the right. Enter types into the terminal, and `ctrl+]` gives the keys back. Space lists every action, and `?` every key. See [the TUI](tui.md).
+Or run `hutch` for a sign-in link to [the web console](console.md), which shows every box and terminal.
 
 ## Review the work
 
@@ -82,7 +82,7 @@ hutch diff <box>
 hutch pr <box>       # push its branch and open a pull request
 ```
 
-Or, in the TUI, `g` opens the box's Git view. To carry on in your own checkout instead, `hutch local <box>` brings its branch and the agent's conversation back. See [review and deliver work](git.md).
+Or open the box's Git tab in the web console. To carry on in your own checkout instead, `hutch local <box>` brings its branch and the agent's conversation back. See [review and deliver work](git.md).
 
 Boxes sleep on their own after 10 minutes without activity, and wake when you come back to them. Remove one when its work is pushed:
 
