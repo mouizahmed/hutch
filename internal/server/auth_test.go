@@ -406,37 +406,32 @@ func TestHostOAuthDeviceAndPKCEFlowEndToEnd(t *testing.T) {
 	}
 }
 
-func TestAgentsToInstallFiltersUnconfigured(t *testing.T) {
+func TestAgentsToInstallIsEveryAgent(t *testing.T) {
 	s := newTestServer(t)
-	ctx := context.Background()
 	set := agents.Builtin()
-
-	// Fresh server with only default_agent=claude should install ONLY claude and skip codex/opencode.
+	names := func(as []*agents.Adapter) string {
+		var out []string
+		for _, a := range as {
+			out = append(out, a.Name)
+		}
+		return strings.Join(out, ",")
+	}
+	// Every box gets every agent, logged in or not.
 	install, skipped, err := s.agentsToInstall(set, api.UserLayer{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(install) != 1 || install[0].Name != "claude" {
-		t.Fatalf("expected only claude installed, got %+v", install)
+	if names(install) != "claude,codex,opencode" || len(skipped) != 0 {
+		t.Fatalf("install %s, skipped %s", names(install), names(skipped))
 	}
-	if len(skipped) != 2 {
-		t.Fatalf("expected codex and opencode skipped, got %+v", skipped)
-	}
-
-	// Adding a sealed API key for codex automatically includes codex (still skips opencode).
-	raw, _ := json.Marshal(api.AuthSetParams{Name: "codex", APIKey: "sk-proj-realsecret12345678"})
-	if _, err := s.authSet(ctx, raw, nil); err != nil {
+	// The agents setting narrows it.
+	raw, _ := json.Marshal(api.ConfigPutParams{Name: "user", Content: "agents = [\"codex\"]\n"})
+	if _, err := s.configPut(t.Context(), raw, nil); err != nil {
 		t.Fatal(err)
 	}
-	install, skipped, err = s.agentsToInstall(set, api.UserLayer{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(install) != 2 || install[0].Name != "claude" || install[1].Name != "codex" {
-		t.Fatalf("expected claude+codex installed, got %+v", install)
-	}
-	if len(skipped) != 1 || skipped[0].Name != "opencode" {
-		t.Fatalf("expected only opencode skipped, got %+v", skipped)
+	install, skipped, _ = s.agentsToInstall(set, api.UserLayer{})
+	if names(install) != "codex" || names(skipped) != "claude,opencode" {
+		t.Fatalf("with agents = [codex]: install %s, skipped %s", names(install), names(skipped))
 	}
 }
 

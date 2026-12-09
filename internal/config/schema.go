@@ -73,7 +73,7 @@ var Keys = []*Key{
 	{Path: "default_agent", Kind: String, Default: "claude", Layers: userProject,
 		Doc: "agent for new threads without --agent or --cmd"},
 	{Path: "agents", Kind: List, Layers: userProject,
-		Doc: "agents to install into templates (empty: default_agent plus any logged-in, configured, or custom agents)"},
+		Doc: "agents to install into templates (empty: every agent, built-in and custom)"},
 
 	{Path: "size.cpu", Kind: Int, Default: int64(4), Min: "1", Max: "64", Layers: project,
 		Doc: "vCPUs of every new box"},

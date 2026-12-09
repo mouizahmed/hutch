@@ -322,74 +322,20 @@ func expandWorkspace(m map[string]any, dirs []string) map[string]any {
 	return out
 }
 
-// agentsToInstall picks which agent adapters to install into a template box.
-// When the `agents` setting is non-empty, only those agents (or "*" for all)
-// are installed; otherwise default_agent plus any agent with a login, API key,
-// remote gateway, compatible custom provider, or user-defined adapter is installed.
-func (s *Server) agentsToInstall(set agents.Set, l api.UserLayer) (install, skipped []*agents.Adapter, err error) {
-	defaultAgent := "claude"
+// agentsToInstall is every agent adapter with an installer, built-in or the
+// user's own, so every box has every agent. The agents setting narrows it
+// ("*" or names); skipped are the ones it leaves out.
+func (s *Server) agentsToInstall(set agents.Set, _ api.UserLayer) (install, skipped []*agents.Adapter, err error) {
 	var explicit []string
 	if cfg, cerr := s.settings(); cerr == nil {
-		if d := cfg.String("default_agent"); d != "" {
-			defaultAgent = d
-		}
 		explicit = cfg.List("agents")
 	}
-	if len(explicit) > 0 {
-		all := slices.Contains(explicit, "*")
-		for _, a := range set.Sorted() {
-			if a.Install == "" || !a.Agent() {
-				continue
-			}
-			if all || slices.Contains(explicit, a.Name) {
-				install = append(install, a)
-			} else {
-				skipped = append(skipped, a)
-			}
-		}
-		return install, skipped, nil
-	}
-
-	custom := map[string]bool{}
-	for name, data := range l.Adapters {
-		if parsed, perr := agents.Parse(name, []byte(data)); perr == nil {
-			custom[parsed.Name] = true
-		}
-	}
-	configured := map[string]bool{defaultAgent: true}
-	if creds, cerr := s.credentials(); cerr == nil {
-		for _, c := range creds {
-			base, sub, _ := strings.Cut(c.Part, "/")
-			if sub == "" || sub == "gateway" {
-				configured[base] = true
-			}
-		}
-	}
-	providerProtos := map[string]bool{}
-	if recs, rerr := s.authRecords(); rerr == nil {
-		for _, r := range recs {
-			if r.Adapter != "" {
-				configured[r.Adapter] = true
-			}
-			if r.Kind == "provider" && r.Protocol != "" {
-				providerProtos[r.Protocol] = true
-			}
-		}
-	}
+	all := len(explicit) == 0 || slices.Contains(explicit, "*")
 	for _, a := range set.Sorted() {
 		if a.Install == "" || !a.Agent() {
 			continue
 		}
-		ok := configured[a.Name] || custom[a.Name]
-		if !ok {
-			for _, proto := range a.Protocols {
-				if providerProtos[proto] {
-					ok = true
-					break
-				}
-			}
-		}
-		if ok {
+		if all || slices.Contains(explicit, a.Name) {
 			install = append(install, a)
 		} else {
 			skipped = append(skipped, a)
@@ -418,7 +364,7 @@ func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, s
 		for i, a := range skipped {
 			names[i] = a.Name
 		}
-		fmt.Fprintf(stdout, "skipping unconfigured agents: %s (log in or set `agents` to include)\n", strings.Join(names, ", "))
+		fmt.Fprintf(stdout, "skipping agents the agents setting leaves out: %s\n", strings.Join(names, ", "))
 	}
 	for _, a := range toInstall {
 		// An image that has the agent's command keeps its own.
