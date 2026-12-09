@@ -1,6 +1,6 @@
 # Lint rules that catch what generated code tends to get wrong: dead code,
-# unused results, lost error chains, swallowed errors, and switches that miss
-# a case of a typed state. Blocking in CI (make lint).
+# unused results, lost error chains, and switches that miss a case of a typed
+# state. Blocking in CI (make lint).
 version: "2"
 run:
   timeout: 10m
@@ -33,6 +33,9 @@ linters:
     rules:
       - path: _test\.go
         linters: [unparam]
+formatters:
+  enable:
+    - gofmt
 issues:
   max-issues-per-linter: 0
   max-same-issues: 0

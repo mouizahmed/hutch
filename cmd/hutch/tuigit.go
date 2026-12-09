@@ -23,24 +23,24 @@ import (
 const workspace = "/workspace"
 
 type gitView struct {
-	box     api.Box // captured when opened: the view never changes target
-	status  boxgit.Status
-	loaded  bool
-	err     string
-	pos     int // the selected file, in listed order
+	box         api.Box // captured when opened: the view never changes target
+	status      boxgit.Status
+	loaded      bool
+	err         string
+	pos         int // the selected file, in listed order
 	diff        *boxgit.Diff
 	diffLines   []string
 	diffAdded   int
 	diffRemoved int
 	diffFor     boxgit.File
-	branch  bool // showing the task diff against the base, not one file
-	scroll  int
-	hunk    int
-	busy    string
-	at      time.Time // when status was read
-	want    int       // the diff read last asked for; an earlier one's reply is dropped
-	asked   int       // likewise for the status
-	loading bool
+	branch      bool // showing the task diff against the base, not one file
+	scroll      int
+	hunk        int
+	busy        string
+	at          time.Time // when status was read
+	want        int       // the diff read last asked for; an earlier one's reply is dropped
+	asked       int       // likewise for the status
+	loading     bool
 }
 
 type (

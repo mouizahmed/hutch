@@ -492,4 +492,3 @@ func EvaluateHealth(kind string, expiresAt time.Time, revoked bool, now time.Tim
 	}
 	return HealthValid
 }
-

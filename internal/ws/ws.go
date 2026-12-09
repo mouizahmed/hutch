@@ -29,8 +29,8 @@ const (
 	OpPing         = 0x9
 	OpPong         = 0xA
 
-	wsGUID            = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-	maxFramePayload   = 4 << 20 // 4 MiB per message cap
+	wsGUID          = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+	maxFramePayload = 4 << 20 // 4 MiB per message cap
 )
 
 // Conn is an RFC 6455 WebSocket connection. Reads must be called from a single

@@ -1,10 +1,10 @@
 package main
 
 import (
-	"crypto/subtle"
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -524,9 +524,9 @@ func (b *rpcMCPBackend) RunAgent(ctx context.Context, req mcpserver.RunAgentRequ
 }
 
 const (
-	mcpWorkspaceDir     = "/workspace"
-	mcpStdinChunkBytes  = 64 << 10
-	mcpReadFileScript   = `p=$1
+	mcpWorkspaceDir    = "/workspace"
+	mcpStdinChunkBytes = 64 << 10
+	mcpReadFileScript  = `p=$1
 if [ -d "$p" ]; then
   printf 'D\n'
   ls -1A -- "$p"

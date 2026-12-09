@@ -178,4 +178,3 @@ func TestJWTExpiryAndHealth(t *testing.T) {
 		t.Fatalf("want api_key, got %s", h)
 	}
 }
-

@@ -131,9 +131,9 @@ type tui struct {
 	read map[string]bool // threads you've looked at since they last worked
 
 	// The view in the workspace pane (viewNone: the terminal), and each view's state.
-	view       viewKind
-	gitv       *gitView
-	gitN       int // numbers Git view reads, so only the latest reply counts
+	view          viewKind
+	gitv          *gitView
+	gitN          int // numbers Git view reads, so only the latest reply counts
 	portv         *portsView
 	machinev      int
 	machineScroll int

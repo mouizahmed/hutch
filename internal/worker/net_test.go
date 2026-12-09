@@ -42,13 +42,13 @@ func TestAllowRulesValidation(t *testing.T) {
 
 func TestAllowRulesBlockedAddresses(t *testing.T) {
 	blockedTargets := []string{
-		"10.11.0.1:80",      // neverAllowed slot reach network
-		"10.12.0.1:80",      // neverAllowed slot veth network
+		"10.11.0.1:80",       // neverAllowed slot reach network
+		"10.12.0.1:80",       // neverAllowed slot veth network
 		"169.254.169.254:80", // neverAllowed link-local / metadata
-		"127.0.0.1:8080",    // loopback
-		"0.0.0.0:80",        // unspecified
-		"224.0.0.1:5353",    // multicast
-		"224.0.0.251:5353",  // link-local multicast
+		"127.0.0.1:8080",     // loopback
+		"0.0.0.0:80",         // unspecified
+		"224.0.0.1:5353",     // multicast
+		"224.0.0.251:5353",   // link-local multicast
 	}
 	for addr := range hostIPs() {
 		blockedTargets = append(blockedTargets, netip.AddrPortFrom(addr, 8080).String())

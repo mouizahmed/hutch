@@ -218,7 +218,6 @@ func authCommands() *cobra.Command {
 	}
 	importCmd.Flags().BoolVar(&importYes, "yes", false, "import without asking")
 
-
 	var usageJSON bool
 	usageCmd := &cobra.Command{
 		Use:   "usage",
