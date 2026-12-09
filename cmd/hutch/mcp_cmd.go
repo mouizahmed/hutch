@@ -310,6 +310,7 @@ func (b *rpcMCPBackend) CreateBox(ctx context.Context, req mcpserver.CreateBoxRe
 			VCPUs:  vcpus,
 			MemMiB: mem,
 			Worker: strings.TrimSpace(req.Worker),
+			Agents: true,
 		}, &box)
 	})
 	if err != nil {

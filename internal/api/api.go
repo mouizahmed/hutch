@@ -868,6 +868,10 @@ type BootParams struct {
 	// Credentials are the logins the box is granted, as for a fork. Unset (null)
 	// grants all of them; an empty list grants none.
 	Credentials []string `json:"credentials"`
+	// Agents makes it a box to work in, with every agent: of the default image,
+	// a fork of the machine's default template; of another, installed at boot.
+	// Without it, a boot is just the image (and the user layer).
+	Agents bool `json:"agents,omitempty"`
 }
 
 // ForkParams forks Source, or with Project the project's newest template version,

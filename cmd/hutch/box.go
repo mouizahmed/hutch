@@ -143,7 +143,8 @@ func boxCommands() []*cobra.Command {
 					}
 				}
 				p := api.BootParams{ID: name, Image: image, VCPUs: cpus, MemMiB: memMiB, DiskBytes: cfg.Size("disk.size"), Idle: idle, Allow: cfg.List("network.allow"), Egress: cfg.String("network.egress"), Domains: cfg.List("network.domains"), Worker: on,
-					Credentials: append([]string{}, cfg.List("credentials")...)} // never null: an empty list grants none
+					Credentials: append([]string{}, cfg.List("credentials")...), // never null: an empty list grants none
+					Agents:      true}
 				// Shows building the machine's default template, when a box waits for it.
 				if err := rpc.CallOutput(ctx, sess, api.BoxBoot, p, &b, os.Stdout, os.Stderr); err != nil {
 					// A box that failed to boot is kept, so its console can be read.

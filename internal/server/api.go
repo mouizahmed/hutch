@@ -178,7 +178,12 @@ func (s *Server) boxBoot(ctx context.Context, params json.RawMessage, out *rpc.O
 		creds = []string{"*"}
 	}
 	p.Credentials = nil // the worker doesn't take them
-	if p.Image == "" || p.Image == api.DefaultImage {
+	agents := p.Agents
+	p.Agents = false
+	if p.Image == "" {
+		p.Image = api.DefaultImage
+	}
+	if agents && p.Image == api.DefaultImage {
 		return s.forkDefault(ctx, p, creds, out)
 	}
 	n := need{memMiB: p.MemMiB, vcpus: p.VCPUs}
@@ -214,9 +219,11 @@ func (s *Server) boxBoot(ctx context.Context, params json.RawMessage, out *rpc.O
 	}
 	// An image of your own has no template with the agents in it: they're
 	// installed now. A failed install leaves a usable box.
-	stdout, stderr := out.Writers()
-	if err := s.installAgents(ctx, w, b.ID, stdout, stderr); err != nil {
-		fmt.Fprintf(stderr, "warning: installing agents in %s: %v\n", b.ID, err)
+	if agents {
+		stdout, stderr := out.Writers()
+		if err := s.installAgents(ctx, w, b.ID, stdout, stderr); err != nil {
+			fmt.Fprintf(stderr, "warning: installing agents in %s: %v\n", b.ID, err)
+		}
 	}
 	return b, nil
 }

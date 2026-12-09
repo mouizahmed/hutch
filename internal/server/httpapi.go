@@ -464,6 +464,7 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 		Egress:      egressMode,
 		Domains:     domains,
 		Credentials: []string{"*"},
+		Agents:      true,
 	})
 	if err != nil {
 		return api.Box{}, http.StatusInternalServerError, err

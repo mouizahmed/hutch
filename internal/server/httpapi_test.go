@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -985,6 +986,7 @@ func TestDefaultTemplate(t *testing.T) {
 	var (
 		mu                  sync.Mutex
 		boots, forks, rms   int
+		stale               = true // the machine has a template this lead doesn't know
 		bootImages, sources []string
 	)
 	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "m1", CPUs: 32, MemMiB: 65536}, rpc.Mux{
@@ -992,6 +994,11 @@ func TestDefaultTemplate(t *testing.T) {
 			var p api.BootParams
 			_ = json.Unmarshal(raw, &p)
 			mu.Lock()
+			if stale && strings.HasPrefix(p.ID, "hutch-default-") {
+				stale = false
+				mu.Unlock()
+				return nil, fmt.Errorf("box %q already exists", p.ID)
+			}
 			boots++
 			bootImages = append(bootImages, p.Image)
 			mu.Unlock()
@@ -1025,10 +1032,22 @@ func TestDefaultTemplate(t *testing.T) {
 	}
 	tid := "hutch-default-w1"
 
-	a, b := boot(api.BootParams{ID: "a", Image: "base"}), boot(api.BootParams{ID: "b"})
+	// A plain boot is just the image, as hutch's own runtime tests use it.
+	boot(api.BootParams{ID: "plain", Image: "base", VCPUs: 1, MemMiB: 1024})
 	mu.Lock()
-	if boots != 1 || forks != 2 || sources[0] != tid || sources[1] != tid {
-		t.Fatalf("boots %d, forks %d from %v: want the template built once and forked twice", boots, forks, sources)
+	if boots != 1 || forks != 0 {
+		t.Fatalf("a plain boot: %d boots, %d forks", boots, forks)
+	}
+	if _, err := s.store.box(tid); err == nil {
+		t.Fatal("a plain boot built the default template")
+	}
+	boots = 0
+	mu.Unlock()
+
+	a, b := boot(api.BootParams{ID: "a", Image: "base", Agents: true}), boot(api.BootParams{ID: "b", Agents: true})
+	mu.Lock()
+	if boots != 1 || forks != 2 || sources[0] != tid || sources[1] != tid || rms != 1 {
+		t.Fatalf("boots %d, forks %d from %v, %d removals: want the stale template removed, built once and forked twice", boots, forks, sources, rms)
 	}
 	mu.Unlock()
 	if tb, err := s.store.box(tid); err != nil || tb.State != "asleep" || tb.Kind != api.BoxDefault || a.VCPUs != tb.VCPUs || b.MemMiB != tb.MemMiB {
@@ -1048,7 +1067,7 @@ func TestDefaultTemplate(t *testing.T) {
 	}
 
 	// A different size is a fork, resized.
-	if c := boot(api.BootParams{ID: "c", VCPUs: 1, MemMiB: 1024}); c.VCPUs != 1 || c.MemMiB != 1024 {
+	if c := boot(api.BootParams{ID: "c", VCPUs: 1, MemMiB: 1024, Agents: true}); c.VCPUs != 1 || c.MemMiB != 1024 {
 		t.Fatalf("resized fork = %+v", c)
 	}
 
@@ -1058,18 +1077,18 @@ func TestDefaultTemplate(t *testing.T) {
 	if _, err := s.putUserLayer(t.Context(), api.UserPutConfigParams{BaseVersion: v, Layer: l, KeepSecrets: true}); err != nil {
 		t.Fatal(err)
 	}
-	boot(api.BootParams{ID: "d"})
+	boot(api.BootParams{ID: "d", Agents: true})
 	mu.Lock()
-	if boots != 2 || rms != 1 {
+	if boots != 2 || rms != 2 {
 		t.Fatalf("after user-setup.sh changed: %d boots, %d removals; want a rebuild", boots, rms)
 	}
 	mu.Unlock()
 
 	// Your own image has no template: it boots, and gets the agents installed.
-	boot(api.BootParams{ID: "e", Image: "hutch-custom", VCPUs: 2, MemMiB: 2048})
+	boot(api.BootParams{ID: "e", Image: "hutch-custom", VCPUs: 2, MemMiB: 2048, Agents: true})
 	mu.Lock()
 	defer mu.Unlock()
-	if boots != 3 || bootImages[2] != "hutch-custom" || forks != 4 {
+	if boots != 3 || bootImages[len(bootImages)-1] != "hutch-custom" || forks != 4 {
 		t.Fatalf("custom image: boots %d %v, forks %d", boots, bootImages, forks)
 	}
 }

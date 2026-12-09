@@ -112,10 +112,17 @@ func (s *Server) buildDefaultTemplate(ctx context.Context, w *workerConn, id, ke
 		disk = cfg.Size("disk.size")
 	}
 	n := s.defaultTemplateSize(ctx)
-	if _, err := s.callForBox(ctx, w, api.BoxBoot, api.BootParams{
-		ID: id, Image: api.DefaultImage, VCPUs: n.vcpus, MemMiB: n.memMiB,
-		DiskBytes: disk, Idle: api.Idle{Timeout: time.Hour},
-	}); err != nil {
+	boot := api.BootParams{ID: id, Image: api.DefaultImage, VCPUs: n.vcpus, MemMiB: n.memMiB, DiskBytes: disk, Idle: api.Idle{Timeout: time.Hour}}
+	_, err := s.callForBox(ctx, w, api.BoxBoot, boot)
+	if err != nil && strings.Contains(err.Error(), "already exists") {
+		// The machine has one this lead doesn't know (a lead whose state was
+		// reset or restored): it's stale, and only hutchd ever made it.
+		if err := rpc.Call(ctx, w.sess, api.BoxRm, api.IDParams{ID: id}, nil); err != nil {
+			return fmt.Errorf("remove a stale default template: %w", err)
+		}
+		_, err = s.callForBox(ctx, w, api.BoxBoot, boot)
+	}
+	if err != nil {
 		return err
 	}
 	// It's never been given a login: forks may be granted any.
@@ -130,7 +137,7 @@ func (s *Server) buildDefaultTemplate(ctx context.Context, w *workerConn, id, ke
 	}
 	s.run(ctx, w, id, api.ExecParams{User: "root", Argv: []string{"sh", "-c", stopLeftovers}}, io.Discard, io.Discard)
 	s.run(ctx, w, id, api.ExecParams{User: "root", Argv: []string{"sh", "-c", "sync; echo 3 > /proc/sys/vm/drop_caches"}}, io.Discard, io.Discard)
-	_, err := s.callForBox(ctx, w, api.BoxSleep, api.IDParams{ID: id})
+	_, err = s.callForBox(ctx, w, api.BoxSleep, api.IDParams{ID: id})
 	return err
 }
 
@@ -179,9 +186,14 @@ func (s *Server) forkDefault(ctx context.Context, p api.BootParams, creds []stri
 	return b, nil
 }
 
-// warmDefaultTemplate builds a machine's default template in the background
-// when it connects, so the first box without a project doesn't wait for it.
+// warmDefaultTemplate rebuilds a machine's default template in the
+// background when it connects, if it has one that an upgrade made out of date,
+// so the next box doesn't wait. A machine that never made one (one only used
+// for projects, or CI's) doesn't start now: the first box asking builds it.
 func (s *Server) warmDefaultTemplate(ctx context.Context, w *workerConn) {
+	if b, err := s.store.box(defaultTemplateID(w)); err != nil || b.Kind != api.BoxDefault {
+		return
+	}
 	if _, err := s.ensureDefaultTemplate(ctx, w, io.Discard); err != nil && ctx.Err() == nil {
 		log.Printf("worker %s: %v", w.id, err)
 	}
