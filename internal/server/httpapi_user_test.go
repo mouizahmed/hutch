@@ -185,6 +185,39 @@ func TestHTTPUserLayerEditor(t *testing.T) {
 		t.Fatalf("gateway secret dropped by an edit that didn't mention it")
 	}
 
+	// A short gateway token is sealed too, and a non-gateway env secret never
+	// reaches boxes; the box gets a placeholder the proxy swaps at the gateway.
+	ok("PUT", "/v1/user/file", map[string]any{"base_version": view.Version, "adapter": "claude", "path": "~/.claude/settings.json",
+		"content": `{"env":{"ANTHROPIC_BASE_URL":"https://gw.example.com","ANTHROPIC_AUTH_TOKEN":"gw-tiny","AWS_BEARER_TOKEN_BEDROCK":"bedrock-real"}}`})
+	boxed, err := s.boxFiles([]string{"claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var boxSettings string
+	for _, f := range boxed {
+		if f.Path == "~/.claude/settings.json" {
+			boxSettings += string(f.Data)
+		}
+	}
+	if strings.Contains(boxSettings, "gw-tiny") || strings.Contains(boxSettings, "bedrock-real") || !strings.Contains(boxSettings, "gw-hutch") {
+		t.Fatalf("box settings.json = %s", boxSettings)
+	}
+	tbl, err := s.keysTable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	swapped := false
+	for _, l := range tbl.Logins {
+		for _, sec := range l.Secrets {
+			if l.Name == "claude/gateway" && sec.Real == "gw-tiny" && l.ForTarget("gw.example.com", "443") && !l.ForTarget("api.anthropic.com", "443") {
+				swapped = strings.Contains(boxSettings, sec.Placeholders[0])
+			}
+		}
+	}
+	if !swapped {
+		t.Fatalf("no gateway login swaps the box's placeholder: %+v", tbl.Logins)
+	}
+
 	// Identity, and removing a file.
 	if code, _ := do(admin, "PUT", "/v1/user/identity", map[string]any{"base_version": view.Version, "git_name": "A\nB"}); code != http.StatusBadRequest {
 		t.Fatalf("multi-line git name = %d", code)

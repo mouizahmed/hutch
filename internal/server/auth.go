@@ -20,6 +20,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/auth"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
+	"github.com/mouizahmed/hutch/internal/userlayer"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -644,8 +645,8 @@ func (s *Server) syncGateway(a *agents.Adapter, layer api.UserLayer, secretFiles
 					continue
 				}
 				if strings.HasSuffix(strings.ToUpper(field), "CUSTOM_HEADERS") {
-					for hdr, val := range parseCustomHeaders(str) {
-						if keys.LooksSecret(val) {
+					for hdr, val := range userlayer.CustomHeaders(str) {
+						if userlayer.HeaderSecret(hdr, val) {
 							headerSet[hdr] = true
 							k := keys.Norm(field + "." + hdr)
 							if _, dup := found[val]; !dup {
@@ -656,7 +657,7 @@ func (s *Server) syncGateway(a *agents.Adapter, layer api.UserLayer, secretFiles
 					}
 					continue
 				}
-				if keys.LooksSecret(str) {
+				if userlayer.GatewaySecret(field, str) {
 					if _, dup := found[str]; !dup {
 						found[str] = keys.Norm(field)
 						foundKeys = append(foundKeys, str)
@@ -732,24 +733,6 @@ func gatewayHostsFromLayer(a *agents.Adapter, layer api.UserLayer) []string {
 	return hosts
 }
 
-func parseCustomHeaders(raw string) map[string]string {
-	out := map[string]string{}
-	for _, line := range strings.Split(raw, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		k, v, ok := strings.Cut(line, ":")
-		if !ok {
-			continue
-		}
-		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
-		if k != "" && v != "" {
-			out[k] = v
-		}
-	}
-	return out
-}
 
 func (s *Server) gatewayLogins(set agents.Set) ([]keys.Login, error) {
 	var out []keys.Login

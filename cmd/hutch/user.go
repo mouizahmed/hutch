@@ -91,6 +91,12 @@ func collectLayer() (collected, error) {
 					if note != "" {
 						c.warnings = append(c.warnings, note)
 					}
+					if f, note, err = userlayer.DropEnvSecrets(f, src.Gateway); err != nil {
+						return c, fmt.Errorf("%s: %w", src.File, err)
+					}
+					if note != "" {
+						c.warnings = append(c.warnings, note)
+					}
 					var gwSecret *guestproto.File
 					if f, gwSecret, note, err = splitGatewaySecrets(f, src.Gateway); err != nil {
 						return c, fmt.Errorf("%s: %w", src.File, err)

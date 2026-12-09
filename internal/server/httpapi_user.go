@@ -349,6 +349,12 @@ func (s *Server) putLayerFile(ctx context.Context, base int64, adapter, p string
 			if note != "" {
 				notes = append(notes, note)
 			}
+			if f, note, err = userlayer.DropEnvSecrets(f, src.Gateway); err != nil {
+				return 0, nil, userInputErrorf("%s: %v", p, err)
+			}
+			if note != "" {
+				notes = append(notes, note)
+			}
 			var secret *guestproto.File
 			if f, secret, note, err = userlayer.SplitGatewaySecrets(f, src.Gateway); err != nil {
 				return 0, nil, userInputErrorf("%s: %v", p, err)

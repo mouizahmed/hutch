@@ -13,6 +13,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/auth"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
+	"github.com/mouizahmed/hutch/internal/userlayer"
 )
 
 // doctorUser checks captured configuration without waking boxes, starting an
@@ -151,9 +152,15 @@ func (s *Server) doctorUser(defaultAgent string) []api.Check {
 				}
 				for _, field := range src.Gateway {
 					if v, ok := agents.MCPField(doc, field); ok {
-						if str, ok := v.(string); ok && keys.LooksSecret(str) {
+						if str, ok := v.(string); ok && userlayer.GatewaySecret(field, str) {
 							leakyGateways = append(leakyGateways, a.Name+":"+field)
 						}
+					}
+				}
+				env, _ := doc["env"].(map[string]any)
+				for name, v := range env {
+					if str, _ := v.(string); str != "" && userlayer.SecretName(name) && !userlayer.PlainSetting(str) && !slices.Contains(src.Gateway, "env."+name) {
+						leakyGateways = append(leakyGateways, a.Name+":env."+name)
 					}
 				}
 			}

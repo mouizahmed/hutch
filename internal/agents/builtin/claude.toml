@@ -16,9 +16,8 @@ credentials = [
 ]
 hosts       = ["anthropic.com", "claude.com", "claude.ai"]
 token_url   = "https://platform.claude.com/v1/oauth/token"
-# Claude Code's own sign-in, run by hutchd so no login box is needed: the
-# provider's page shows a code to paste back. Scopes are what claude auth
-# login asks for; `hutch login claude --box` still runs Claude Code's login.
+# Claude Code's own sign-in, run by hutchd: the provider's page shows a code
+# to paste back. Scopes are what claude auth login asks for.
 oauth       = { flow = "pkce", client_id = "9d1c250a-e61b-44d9-88ed-5944d1962f5e", auth_url = "https://claude.com/cai/oauth/authorize", token_url = "https://platform.claude.com/v1/oauth/token", redirect_uri = "https://platform.claude.com/oauth/code/callback", scope = "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload user:plugins user:privacy_consents:write org:desktop_config", params = { code = "true" }, token_body = "json" }
 protocols   = ["anthropic"]
 api_key     = { env = "ANTHROPIC_API_KEY", hosts = ["api.anthropic.com"], base_url_env = "ANTHROPIC_BASE_URL", header = "X-Api-Key" }

@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -150,18 +152,7 @@ func SplitGatewaySecrets(f guestproto.File, fields []string) (guestproto.File, *
 		if !ok || strings.TrimSpace(str) == "" {
 			continue
 		}
-		isSecret := false
-		if strings.HasSuffix(strings.ToUpper(field), "CUSTOM_HEADERS") {
-			for _, line := range strings.Split(str, "\n") {
-				if _, val, ok := strings.Cut(line, ":"); ok && keys.LooksSecret(strings.TrimSpace(val)) {
-					isSecret = true
-					break
-				}
-			}
-		} else if keys.LooksSecret(str) {
-			isSecret = true
-		}
-		if !isSecret {
+		if !GatewaySecret(field, str) {
 			continue
 		}
 		agents.TakeMCPField(doc, field)
@@ -184,6 +175,113 @@ func SplitGatewaySecrets(f guestproto.File, fields []string) (guestproto.File, *
 		return f, nil, "", err
 	}
 	return f, &guestproto.File{Path: f.Path, Mode: 0o600, Data: secData, Merge: true}, "", nil
+}
+
+// GatewaySecret reports whether a gateway field's value is a secret to seal.
+// A token or key field always is, however its value looks, so a short or
+// unusual key never reaches a box; a custom-headers field is when any header is.
+func GatewaySecret(field, value string) bool {
+	if strings.TrimSpace(value) == "" {
+		return false
+	}
+	if strings.HasSuffix(strings.ToUpper(field), "CUSTOM_HEADERS") {
+		for name, v := range CustomHeaders(value) {
+			if HeaderSecret(name, v) {
+				return true
+			}
+		}
+		return false
+	}
+	return SecretName(field) || keys.LooksSecret(value)
+}
+
+// HeaderSecret reports whether a custom header carries a credential: its name
+// says so (Authorization, X-Api-Key, X-Org-Token…) or its value looks like a key.
+func HeaderSecret(name, value string) bool {
+	if value == "" {
+		return false
+	}
+	n := strings.ToLower(name)
+	for _, w := range []string{"auth", "key", "token", "secret", "password", "cookie"} {
+		if strings.Contains(n, w) {
+			return true
+		}
+	}
+	return keys.LooksSecret(value)
+}
+
+// SecretName reports whether a setting's name says it holds a secret: a part
+// of its last segment, split at underscores, is TOKEN, KEY, SECRET, PASSWORD
+// or APIKEY (so AWS_BEARER_TOKEN_BEDROCK is, MAX_OUTPUT_TOKENS isn't).
+func SecretName(field string) bool {
+	if i := strings.LastIndex(field, "."); i >= 0 {
+		field = field[i+1:]
+	}
+	for _, part := range strings.Split(strings.ToUpper(field), "_") {
+		switch part {
+		case "TOKEN", "KEY", "SECRET", "PASSWORD", "APIKEY":
+			return true
+		}
+	}
+	return false
+}
+
+// PlainSetting reports whether a value is a number or a boolean, which no
+// secret is: CLAUDE_CODE_API_KEY_HELPER_TTL_MS=3600000 is a setting.
+func PlainSetting(v string) bool {
+	if _, err := strconv.ParseFloat(v, 64); err == nil {
+		return true
+	}
+	_, err := strconv.ParseBool(v)
+	return err == nil
+}
+
+// CustomHeaders parses a "Name: value" per line header list, as in
+// ANTHROPIC_CUSTOM_HEADERS.
+func CustomHeaders(raw string) map[string]string {
+	out := map[string]string{}
+	for _, line := range strings.Split(raw, "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(line), ":")
+		if !ok {
+			continue
+		}
+		if k, v = strings.TrimSpace(k), strings.TrimSpace(v); k != "" && v != "" {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// DropEnvSecrets leaves out of a config file's env the entries whose names say
+// they hold a secret, other than its gateway fields, which are sealed behind
+// placeholders instead: a box can't be given a placeholder for a key with no
+// host for the proxy to swap it at, and must not get the real one.
+func DropEnvSecrets(f guestproto.File, gateway []string) (guestproto.File, string, error) {
+	doc, err := DecodeConfig(f)
+	if err != nil {
+		return f, "", err
+	}
+	env, _ := doc["env"].(map[string]any)
+	var left []string
+	for name, v := range env {
+		s, _ := v.(string)
+		if s == "" || !SecretName(name) || PlainSetting(s) || slices.Contains(gateway, "env."+name) {
+			continue
+		}
+		delete(env, name)
+		left = append(left, "env."+name)
+	}
+	if len(left) == 0 {
+		return f, "", nil
+	}
+	if len(env) == 0 {
+		delete(doc, "env")
+	}
+	if f.Data, err = EncodeConfig(f.Path, doc); err != nil {
+		return f, "", err
+	}
+	slices.Sort(left)
+	return f, fmt.Sprintf("%s: boxes leave out %s, which hold secrets; give a box a key with hutch auth set instead", f.Path, strings.Join(left, ", ")), nil
 }
 
 func LoopbackHost(host string) bool {
