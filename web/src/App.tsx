@@ -417,7 +417,10 @@ export function App() {
           const idx = prev.findIndex((b) => b.id === nb.id);
           if (idx === -1) return [nb, ...prev];
           const copy = [...prev];
-          copy[idx] = { ...copy[idx], ...nb, threads: nb.threads ?? copy[idx].threads };
+          // Replace, not merge: hutchd leaves zero values out, so a count that
+          // fell to 0 (changes, unpushed) only clears by dropping the old one.
+          // Threads come as their own events.
+          copy[idx] = { ...nb, threads: nb.threads ?? copy[idx].threads };
           return copy;
         });
       } else if (ev.type === "box_removed" && ev.id) {
