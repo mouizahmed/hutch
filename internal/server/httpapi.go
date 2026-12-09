@@ -738,6 +738,8 @@ func (s *Server) collectHeadlessRun(ctx context.Context, p api.RunParams) (runHT
 			if ev.IsError {
 				resp.IsError = true
 			}
+		case headless.EventSession, headless.EventThinking, headless.EventToolResult:
+			// Nothing to do for these.
 		}
 		return nil
 	})

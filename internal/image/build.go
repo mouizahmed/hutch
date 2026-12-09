@@ -211,7 +211,7 @@ func layoutDigest(layout string) (string, error) {
 }
 
 func (b *Builder) build(ctx context.Context, name string, files map[string][]byte, out io.Writer, extra ...string) (Info, error) {
-	if err := b.ensure(ctx); err != nil {
+	if err := b.ensure(); err != nil {
 		return Info{}, fmt.Errorf("start buildkit: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Join(b.Root, "tmp"), 0o755); err != nil {
@@ -258,7 +258,7 @@ func (b *Builder) build(ctx context.Context, name string, files map[string][]byt
 		return Info{}, fmt.Errorf("build failed: %w", err)
 	}
 	if err := untar.Wait(); err != nil {
-		return Info{}, fmt.Errorf("unpack: %v: %s", err, bytes.TrimSpace(tarErr.Bytes()))
+		return Info{}, fmt.Errorf("unpack: %w: %s", err, bytes.TrimSpace(tarErr.Bytes()))
 	}
 
 	info := Info{Name: name, Built: time.Now().UTC(), Layer: b.LayerID()}
@@ -332,7 +332,7 @@ func flatten(tree, disk string) error {
 	os.Remove(tmp)
 	if out, err := exec.Command("mkfs.ext4", "-q", "-L", "rootfs", "-d", tree, tmp, fmt.Sprintf("%dk", size>>10)).CombinedOutput(); err != nil {
 		os.Remove(tmp)
-		return fmt.Errorf("mkfs.ext4: %v: %s", err, out)
+		return fmt.Errorf("mkfs.ext4: %w: %s", err, out)
 	}
 	return os.Rename(tmp, disk)
 }
@@ -395,7 +395,7 @@ exec %s --overlay2=none --network=host "$@"
 const buildNet = "10.10.0.0/16"
 
 // ensure starts buildkitd unless it's answering.
-func (b *Builder) ensure(ctx context.Context) error {
+func (b *Builder) ensure() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if c, err := net.Dial("unix", Socket); err == nil {
@@ -475,7 +475,7 @@ func firewall() error {
 			continue
 		}
 		if out, err := exec.Command("iptables", append([]string{"-I"}, r...)...).CombinedOutput(); err != nil {
-			return fmt.Errorf("iptables: %v: %s", err, out)
+			return fmt.Errorf("iptables: %w: %s", err, out)
 		}
 	}
 	return nil

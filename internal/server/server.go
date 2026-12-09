@@ -70,10 +70,6 @@ type Server struct {
 	// the workers a box is being moved off for memory; guarded by mu.
 	peaks     map[string]int
 	relieving map[string]bool
-	// Bucket requests not yet in the ledger, and the server's own count when last
-	// read; guarded by mu. bucketBytes is the bucket's size, measured hourly.
-	requests, ownRequests [2]int64
-	bucketBytes           atomic.Int64
 
 	// keysMu orders changes to the keys proxy's state and the pushes of its table.
 	keysMu sync.Mutex
@@ -130,7 +126,6 @@ type workerConn struct {
 	// guarded by Server.mu.
 	projects  map[string]bool
 	uploading int
-	requests  [2]int64 // its bucket requests as last reported
 	// Its memory and how much is available, in MiB, as last reported.
 	memTotal, memAvailable int
 }

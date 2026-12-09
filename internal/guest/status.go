@@ -21,7 +21,7 @@ import (
 // sessions counts open exec and terminal requests.
 var sessions atomic.Int64
 
-func status(p guestproto.StatusParams) (guestproto.Status, error) {
+func status(p guestproto.StatusParams) guestproto.Status {
 	st := guestproto.Status{Sessions: int(sessions.Load())}
 	threads, clients, viewers := defaultPTYManager.snapshot()
 	st.Threads = threads
@@ -31,7 +31,7 @@ func status(p guestproto.StatusParams) (guestproto.Status, error) {
 	if p.Git {
 		st.Git = gitStatus()
 	}
-	return st, nil
+	return st
 }
 
 // gitStatus reads /workspace's repository, or nil when it has none.

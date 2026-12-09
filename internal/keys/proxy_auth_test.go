@@ -3,6 +3,7 @@ package keys
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -40,7 +41,7 @@ func TestUsageTapReaderJSONAndSSE(t *testing.T) {
 	buf := make([]byte, 17) // tiny chunks to force boundary overlaps
 	for {
 		_, err := tap.Read(buf)
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {

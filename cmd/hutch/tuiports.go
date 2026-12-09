@@ -122,7 +122,7 @@ func (m *tui) portsKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return m.readPorts()
 	case "a":
-		m.input("Forward a port of "+v.box.ID+" (the box wakes on the first connection)", "port, or port:local port", "", func(s string) tea.Cmd {
+		m.input("Forward a port of "+v.box.ID+" (the box wakes on the first connection)", "port, or port:local port", func(s string) tea.Cmd {
 			remote, local, err := parsePorts(s)
 			if err != nil {
 				m.setStatus(err.Error())
@@ -199,7 +199,7 @@ func (m *tui) startForward(box string, remote, local int) tea.Cmd {
 	}
 	f, err := m.bindForward(box, remote, local)
 	if err != nil {
-		m.input(fmt.Sprintf("localhost:%d is taken here. Forward %s:%d to which local port?", local, box, remote), "a port, or empty for any free one", "", func(s string) tea.Cmd {
+		m.input(fmt.Sprintf("localhost:%d is taken here. Forward %s:%d to which local port?", local, box, remote), "a port, or empty for any free one", func(s string) tea.Cmd {
 			if strings.TrimSpace(s) == "" {
 				return m.startForward(box, remote, 0)
 			}
@@ -257,7 +257,7 @@ func openURL(url string) error {
 	return exec.Command("xdg-open", url).Start()
 }
 
-func (m *tui) portsView(w, h int) string {
+func (m *tui) portsView(w int) string {
 	v := m.portv
 	box := m.liveBox(v.box)
 	head := styleBold.Render("Ports") + styleDim.Render("  "+box.ID)

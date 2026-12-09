@@ -207,7 +207,7 @@ func (s *Server) doctor(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 			continue
 		}
 		n++
-		if err := s.checkFits(ctx, need{memMiB: b.MemMiB, vcpus: b.VCPUs}); err != nil {
+		if err := s.checkFits(need{memMiB: b.MemMiB, vcpus: b.VCPUs}); err != nil {
 			stranded++
 			check("boxes", b.ID, err, "", "hutch resize "+b.ID+" --cpu N --memory SIZE, or a bigger machine")
 		}

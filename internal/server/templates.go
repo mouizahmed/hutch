@@ -205,7 +205,7 @@ for p in $(pgrep -u dev); do s=$(ps -o sid= -p $p | tr -d ' '); case "$keep" in 
 // first when the recipe changed) with the repository cloned at /workspace.
 func (s *Server) bootTemplateBuild(ctx context.Context, proj api.Project, p api.TemplateParams, id string, stdout, stderr io.Writer, diagnostic bool) (api.Box, *workerConn, error) {
 	n := need{memMiB: p.MemMiB, vcpus: p.VCPUs}
-	if err := s.checkFits(ctx, n); err != nil {
+	if err := s.checkFits(n); err != nil {
 		return api.Box{}, nil, err
 	}
 	w, release, err := s.placeWait(ctx, n, p.Worker, id, stderr)

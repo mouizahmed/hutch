@@ -64,6 +64,8 @@ func (r tuiRow) key() string {
 		return "template " + r.project
 	case rowThread:
 		return paneKey(r.box.ID, r.thread.N)
+	case rowBox:
+		// Nothing to do for these.
 	}
 	return r.box.ID
 }
@@ -692,6 +694,8 @@ func (m *tui) viewKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.machinesKey(msg)
 	case viewHelp:
 		return m.helpKey(msg)
+	case viewNone:
+		// Nothing to do for these.
 	}
 	return nil
 }
@@ -1137,6 +1141,8 @@ func (m *tui) visible(key string) bool {
 	case viewPorts:
 		box, _, _ := strings.Cut(key, "/")
 		return m.portv != nil && m.portv.box.ID == box
+	case viewMachines, viewHelp:
+		// Nothing to do for these.
 	}
 	return false
 }
@@ -1200,11 +1206,13 @@ func (m *tui) workspaceView(w, h int) (string, *uv.Position) {
 	case viewGit:
 		s = m.gitView(w, h)
 	case viewPorts:
-		s = m.portsView(w, h)
+		s = m.portsView(w)
 	case viewMachines:
 		s = m.machinesView(w, h)
 	case viewHelp:
 		s = m.helpView(w, h)
+	case viewNone:
+		// Nothing to do for these.
 	}
 	return box.Render(s), nil
 }
@@ -1393,6 +1401,8 @@ func (m *tui) rowView(r tuiRow, w int) string {
 		}
 		right := styleDim.Render(truncate(step, w/2))
 		return spread(" "+dot+" "+truncate(t.Title, w-lipgloss.Width(right)-5), right, w)
+	case rowThread:
+		// Nothing to do for these.
 	}
 	t := r.thread
 	key := r.key()

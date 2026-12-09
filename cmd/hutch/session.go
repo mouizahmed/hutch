@@ -110,7 +110,7 @@ func attachMeta(box string, n int, b api.Box, hasBox bool) attachStatus {
 	if n > 0 {
 		label = fmt.Sprintf("%s/%d", box, n)
 	}
-	worker := ""
+	var worker string
 	branch := ""
 	if hasBox {
 		worker = b.Machine

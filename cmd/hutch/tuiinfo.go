@@ -220,7 +220,7 @@ func (m *tui) resizeBox(b api.Box) tea.Cmd {
 
 func (m *tui) renameTerminal(r tuiRow) tea.Cmd {
 	key := r.key()
-	m.input("Rename terminal "+key+" (now: "+r.thread.Title+"); empty gives the title back to its program", "a name", "", func(name string) tea.Cmd {
+	m.input("Rename terminal "+key+" (now: "+r.thread.Title+"); empty gives the title back to its program", "a name", func(name string) tea.Cmd {
 		t := m.run(m.cwd, "rename "+key, key, "terminal", "rename", key, name)
 		return t
 	})

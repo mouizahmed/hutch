@@ -320,7 +320,7 @@ func TestPromptOpensAnother(t *testing.T) {
 	}
 	defer taken.Close()
 	port := taken.Addr().(*net.TCPAddr).Port
-	m.input("Forward", "", "", func(string) tea.Cmd { return m.startForward("quiet-fox", 8000, port) })
+	m.input("Forward", "", func(string) tea.Cmd { return m.startForward("quiet-fox", 8000, port) })
 	press(t, m, "enter")
 	if m.prompt == nil || !strings.Contains(m.prompt.title, "is taken") {
 		t.Fatalf("the taken-port prompt didn't stay open: %+v", m.prompt)

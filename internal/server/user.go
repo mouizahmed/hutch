@@ -322,7 +322,7 @@ func expandWorkspace(m map[string]any, dirs []string) map[string]any {
 // agentsToInstall is every agent adapter with an installer, built-in or the
 // user's own, so every box has every agent. The agents setting narrows it
 // ("*" or names); skipped are the ones it leaves out.
-func (s *Server) agentsToInstall(set agents.Set, _ api.UserLayer) (install, skipped []*agents.Adapter, err error) {
+func (s *Server) agentsToInstall(set agents.Set) (install, skipped []*agents.Adapter) {
 	var explicit []string
 	if cfg, cerr := s.settings(); cerr == nil {
 		explicit = cfg.List("agents")
@@ -338,7 +338,7 @@ func (s *Server) agentsToInstall(set agents.Set, _ api.UserLayer) (install, skip
 			skipped = append(skipped, a)
 		}
 	}
-	return install, skipped, nil
+	return install, skipped
 }
 
 // installAgents runs each active agent adapter's install command and the user's
@@ -352,10 +352,7 @@ func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, s
 	if err != nil {
 		return err
 	}
-	toInstall, skipped, err := s.agentsToInstall(set, l)
-	if err != nil {
-		return err
-	}
+	toInstall, skipped := s.agentsToInstall(set)
 	if len(skipped) > 0 {
 		names := make([]string, len(skipped))
 		for i, a := range skipped {

@@ -190,10 +190,7 @@ func (w *Worker) Restore(ctx context.Context, id string, store *Store, gen int, 
 	if m.Box == nil || m.Files["rootfs.ext4"] == nil {
 		return nil, fmt.Errorf("%s is not a box snapshot", name)
 	}
-	warm, err := w.restoresWarm(m.Box)
-	if err != nil {
-		return nil, err
-	}
+	warm := w.restoresWarm(m.Box)
 	tmp := filepath.Join(w.Root, "boxes", ".restore-"+id)
 	os.RemoveAll(tmp)
 	ok := false

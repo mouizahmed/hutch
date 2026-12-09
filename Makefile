@@ -1,7 +1,7 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/mouizahmed/hutch/internal/version.Version=$(VERSION)
 
-.PHONY: build linux test vet vuln check clean images kernel layer compat
+.PHONY: build linux test vet lint vuln check clean images kernel layer compat
 
 build:
 	go build -trimpath -ldflags '$(LDFLAGS)' -o bin/ ./cmd/...
@@ -20,7 +20,12 @@ vet:
 vuln:
 	go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
 
-check: vet test vuln
+# The rules in .golangci.yml: dead code, unused results, lost error chains,
+# switches that miss a case.
+lint:
+	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run ./...
+
+check: vet lint test vuln
 
 # Builds every guest in compat/guests.txt and tests the current client against it.
 compat:

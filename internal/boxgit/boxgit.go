@@ -143,6 +143,8 @@ func GetStatus(ctx context.Context, run Run) (Status, error) {
 			if len(untracked) < maxUntracked {
 				untracked = append(untracked, f.Path)
 			}
+		case Conflict:
+			// Nothing to do for these.
 		}
 	}
 	var (
@@ -215,6 +217,8 @@ func GetStatus(ctx context.Context, run Run) (Status, error) {
 		case Untracked:
 			n := untrackedCnt[f.Path]
 			f.Added, f.Removed = n[0], n[1]
+		case Conflict:
+			// Nothing to do for these.
 		}
 	}
 	s.Commits = commits

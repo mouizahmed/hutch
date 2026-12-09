@@ -210,6 +210,8 @@ func (f *headlessFormatter) WriteEvent(ev headless.Event) error {
 			_, err := fmt.Fprintf(f.stderr, "[done] %s\n", strings.Join(parts, " "))
 			return err
 		}
+	case headless.EventThinking, headless.EventToolResult, headless.EventExit:
+		// Nothing to do for these.
 	}
 	return nil
 }

@@ -25,7 +25,7 @@ var claudeProfileURL = "https://api.anthropic.com/api/oauth/profile"
 // profile; Claude Code fills in anything missing on its own.
 func (s *Server) claudeLoginFiles(ctx context.Context, tok *auth.Token) ([]guestproto.File, error) {
 	if tok.AccessToken == "" || tok.RefreshToken == "" {
-		return nil, errors.New("Anthropic's token response has no access or refresh token")
+		return nil, errors.New("the token response from Anthropic has no access or refresh token")
 	}
 	var resp struct {
 		Account struct {

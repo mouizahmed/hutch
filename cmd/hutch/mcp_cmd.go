@@ -504,6 +504,8 @@ func (b *rpcMCPBackend) RunAgent(ctx context.Context, req mcpserver.RunAgentRequ
 				if ev.IsError {
 					res.IsError = true
 				}
+			case headless.EventSession, headless.EventThinking, headless.EventToolResult:
+				// Nothing to do for these.
 			}
 		}
 

@@ -28,10 +28,10 @@ import (
 // by default, or on a machine too small for that, the biggest smaller size
 // that fits. (size.cpu and size.memory are project settings; a box without a
 // project has none.) Its memory snapshot takes that much disk.
-func (s *Server) defaultTemplateSize(ctx context.Context) need {
+func (s *Server) defaultTemplateSize() need {
 	sizes := []need{{memMiB: 4096, vcpus: 2}, {memMiB: 2048, vcpus: 2}, {memMiB: 1024, vcpus: 1}}
 	for _, n := range sizes {
-		if s.checkFits(ctx, n) == nil {
+		if s.checkFits(n) == nil {
 			return n
 		}
 	}
@@ -49,7 +49,7 @@ func defaultTemplateID(w *workerConn) string {
 // defaultTemplateKey changes whenever the template would come out different:
 // a new hutchd (whose upgrade may bring a new base image), the agents to
 // install, user-setup.sh, or the default box size.
-func (s *Server) defaultTemplateKey(ctx context.Context) (string, error) {
+func (s *Server) defaultTemplateKey() (string, error) {
 	set, err := s.adapters()
 	if err != nil {
 		return "", err
@@ -58,11 +58,8 @@ func (s *Server) defaultTemplateKey(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	install, _, err := s.agentsToInstall(set, l)
-	if err != nil {
-		return "", err
-	}
-	n := s.defaultTemplateSize(ctx)
+	install, _ := s.agentsToInstall(set)
+	n := s.defaultTemplateSize()
 	parts := []string{version.String(), l.UserSetup, fmt.Sprintf("%d/%d", n.vcpus, n.memMiB)}
 	for _, a := range install {
 		parts = append(parts, a.Name+"\x00"+a.Install)
@@ -80,7 +77,7 @@ func (s *Server) ensureDefaultTemplate(ctx context.Context, w *workerConn, out i
 	defer mu.(*sync.Mutex).Unlock()
 
 	id := defaultTemplateID(w)
-	key, err := s.defaultTemplateKey(ctx)
+	key, err := s.defaultTemplateKey()
 	if err != nil {
 		return "", err
 	}
@@ -111,7 +108,7 @@ func (s *Server) buildDefaultTemplate(ctx context.Context, w *workerConn, id, ke
 	if cfg, err := s.settings(); err == nil {
 		disk = cfg.Size("disk.size")
 	}
-	n := s.defaultTemplateSize(ctx)
+	n := s.defaultTemplateSize()
 	boot := api.BootParams{ID: id, Image: api.DefaultImage, VCPUs: n.vcpus, MemMiB: n.memMiB, DiskBytes: disk, Idle: api.Idle{Timeout: time.Hour}}
 	_, err := s.callForBox(ctx, w, api.BoxBoot, boot)
 	if err != nil && strings.Contains(err.Error(), "already exists") {
@@ -146,8 +143,8 @@ func (s *Server) buildDefaultTemplate(ctx context.Context, w *workerConn, id, ke
 // it asked for a size other than the template's.
 func (s *Server) forkDefault(ctx context.Context, p api.BootParams, creds []string, out *rpc.Out) (api.Box, error) {
 	stdout, stderr := out.Writers()
-	n := s.defaultTemplateSize(ctx)
-	if err := s.checkFits(ctx, n); err != nil {
+	n := s.defaultTemplateSize()
+	if err := s.checkFits(n); err != nil {
 		return api.Box{}, err
 	}
 	w, release, err := s.placeWait(ctx, n, p.Worker, p.ID, stderr)

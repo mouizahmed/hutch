@@ -60,7 +60,7 @@ its own. Several machines need a bucket.`,
 			if name == "" {
 				out, err := remote{host}.cmd("hostname -s").Output()
 				if err != nil {
-					return fmt.Errorf("ssh %s: %v", host, err)
+					return fmt.Errorf("ssh %s: %w", host, err)
 				}
 				name = strings.TrimSpace(string(out))
 			}
@@ -142,7 +142,7 @@ keep two copies of each working.`,
 				case err == nil:
 					fmt.Printf("  ✓ fenced: its hutchd restarted with every box asleep\n")
 				case !down:
-					return fmt.Errorf("can't fence %s over SSH (%v: %s).\nIf it's off or cut off from the bucket and the other machines, run this again with --down; if it's still running its boxes, they'd have two working copies", w.Name, err, strings.TrimSpace(string(out)))
+					return fmt.Errorf("can't fence %s over SSH (%w: %s).\nIf it's off or cut off from the bucket and the other machines, run this again with --down; if it's still running its boxes, they'd have two working copies", w.Name, err, strings.TrimSpace(string(out)))
 				default:
 					fmt.Printf("  ! not fenced (%v); going on, as you said it's down\n", err)
 					unfenced = true
@@ -293,7 +293,7 @@ func promote(cmd *cobra.Command, host string, down bool) error {
 		case err == nil:
 			fmt.Println("  ✓ fenced: it restarted with its boxes asleep and its state aside")
 		case !down:
-			return fmt.Errorf("can't fence the old lead %s over SSH (%v: %s).\nIf it's off or cut off from the bucket and the other machines, run this again with --down; if it still leads, there'd be two leads until it reads the new lead record", old, err, strings.TrimSpace(string(out)))
+			return fmt.Errorf("can't fence the old lead %s over SSH (%w: %s).\nIf it's off or cut off from the bucket and the other machines, run this again with --down; if it still leads, there'd be two leads until it reads the new lead record", old, err, strings.TrimSpace(string(out)))
 		default:
 			fmt.Printf("  ! not fenced (%v); going on, as you said it's down\n", err)
 			b, err := bucket.New(cfg)
@@ -315,7 +315,7 @@ func promote(cmd *cobra.Command, host string, down bool) error {
 	var out bytes.Buffer
 	c.Stdin, c.Stdout, c.Stderr = bytes.NewReader(body), &out, &out
 	if err := c.Run(); err != nil {
-		return fmt.Errorf("restore on %s: %v: %s", host, err, strings.TrimSpace(out.String()))
+		return fmt.Errorf("restore on %s: %w: %s", host, err, strings.TrimSpace(out.String()))
 	}
 	fmt.Print("  ✓ " + out.String())
 	return nil
@@ -329,7 +329,7 @@ func forgetStaleCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			out, err := remote{args[0]}.cmd(`sudo sh -c 'ls -d /var/lib/hutch/state/stale-lead-* 2>/dev/null && rm -rf /var/lib/hutch/state/stale-lead-*; true'`).CombinedOutput()
 			if err != nil {
-				return fmt.Errorf("ssh %s: %v: %s", args[0], err, out)
+				return fmt.Errorf("ssh %s: %w: %s", args[0], err, out)
 			}
 			if len(bytes.TrimSpace(out)) == 0 {
 				fmt.Printf("%s keeps no old lead state.\n", args[0])

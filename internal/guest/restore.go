@@ -93,7 +93,7 @@ func newSSHHostKeys() error {
 		os.Remove(key + ".tmp")
 		os.Remove(key + ".tmp.pub")
 		if out, err := exec.Command("ssh-keygen", "-q", "-t", t, "-N", "", "-f", key+".tmp").CombinedOutput(); err != nil {
-			return fmt.Errorf("%v: %s", err, out)
+			return fmt.Errorf("%w: %s", err, out)
 		}
 		if err := os.Rename(key+".tmp.pub", key+".pub"); err != nil {
 			return err

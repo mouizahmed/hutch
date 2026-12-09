@@ -144,7 +144,7 @@ func TestPlaceAcrossMachines(t *testing.T) {
 	if _, _, err := s.place(need{memMiB: 1024, vcpus: 1, class: "intel"}, ""); err == nil {
 		t.Fatal("placed past limits.awake_boxes")
 	}
-	w, release, err = s.place(need{memMiB: 1024, vcpus: 1, class: "intel", admitted: true}, "")
+	_, release, err = s.place(need{memMiB: 1024, vcpus: 1, class: "intel", admitted: true}, "")
 	if err != nil || s.starting != 1 {
 		t.Fatalf("an admitted wake: %v, starting %d", err, s.starting)
 	}
@@ -219,7 +219,7 @@ func TestRunNoBoxes(t *testing.T) {
 	if err := s.store.workerSeen("w-lead", api.Worker{Name: "lead", CPUs: 2, MemMiB: 2048}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.checkFits(t.Context(), need{memMiB: 1024, vcpus: 1}); err == nil || !strings.Contains(err.Error(), "hutch machine add") {
+	if err := s.checkFits(need{memMiB: 1024, vcpus: 1}); err == nil || !strings.Contains(err.Error(), "hutch machine add") {
 		t.Fatalf("a box with no machine that runs boxes: %v", err)
 	}
 }

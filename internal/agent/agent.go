@@ -587,7 +587,7 @@ func (a *Agent) Fence(ctx context.Context, why string) error {
 			log.Printf("fenced: sleep %s: %v; force-stopping", b.ID, err)
 			if ferr := a.w.ForceStop(b.ID); ferr != nil {
 				log.Printf("fenced: force-stop %s: %v", b.ID, ferr)
-				errs = append(errs, fmt.Errorf("box %s: sleep: %w; force-stop: %v", b.ID, err, ferr))
+				errs = append(errs, fmt.Errorf("box %s: sleep: %w; force-stop: %w", b.ID, err, ferr))
 			} else {
 				log.Printf("fenced: %s force-stopped", b.ID)
 				errs = append(errs, fmt.Errorf("box %s: sleep failed (force-stopped): %w", b.ID, err))

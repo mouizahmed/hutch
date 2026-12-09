@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -167,7 +168,7 @@ func (p *pane) run(ctx context.Context, sess *yamux.Session, changed func(), cli
 	for {
 		var r guestproto.Response
 		if err := wire.Read(conn, &r); err != nil {
-			if err == io.EOF {
+			if errors.Is(err, io.EOF) {
 				err = fmt.Errorf("disconnected")
 			}
 			fail(err)

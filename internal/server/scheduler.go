@@ -291,7 +291,7 @@ func (s *Server) place(n need, requested string) (*workerConn, func(), error) {
 
 // checkFits refuses a box size no worker could ever hold, so it fails at once
 // instead of waiting for room that never comes.
-func (s *Server) checkFits(ctx context.Context, n need) error {
+func (s *Server) checkFits(n need) error {
 	ws, err := s.store.workers()
 	if err != nil {
 		return err
@@ -337,7 +337,7 @@ func (s *Server) checkFits(ctx context.Context, n need) error {
 // release frees the fork's reservation.
 func (s *Server) versionWorker(ctx context.Context, v api.Template, requested, box string, out io.Writer) (*workerConn, func(), string, error) {
 	n := need{memMiB: v.MemMiB, vcpus: v.VCPUs}
-	if err := s.checkFits(ctx, n); err != nil {
+	if err := s.checkFits(n); err != nil {
 		return nil, nil, "", err
 	}
 	for attempt := 0; attempt < 2; attempt++ {
@@ -486,10 +486,10 @@ func (s *Server) boxPlan(ctx context.Context, params json.RawMessage, _ *rpc.Out
 	}
 	n := need{memMiB: v.MemMiB, vcpus: v.VCPUs, class: src.Class, strict: true, version: v.Box}
 	plan := api.Plan{Template: fmt.Sprintf("v%d (recipe @ %.12s)", v.Version, v.Commit), Size: n.String(), Class: src.Class}
-	if err := s.checkFits(ctx, n); err != nil {
+	if err := s.checkFits(n); err != nil {
 		return nil, err
 	}
-	plan.Warnings = s.fitWarnings(ctx, n)
+	plan.Warnings = s.fitWarnings(n)
 	w, release, err := s.place(n, p.Worker)
 	if err == nil {
 		release()
@@ -517,7 +517,7 @@ func (s *Server) boxPlan(ctx context.Context, params json.RawMessage, _ *rpc.Out
 }
 
 // fitWarnings warns when a box size fits only one box per worker.
-func (s *Server) fitWarnings(ctx context.Context, n need) []string {
+func (s *Server) fitWarnings(n need) []string {
 	var out []string
 	check := func(id, name string, memMiB int) {
 		cfg, err := s.settingsOn(id)

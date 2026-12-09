@@ -453,7 +453,7 @@ func fence(root string, args []string) error {
 	}
 	exec.Command("systemctl", "kill", "--kill-whom=main", "--signal=SIGKILL", "hutchd").Run()
 	if out, err := exec.Command("systemctl", "restart", "hutchd").CombinedOutput(); err != nil {
-		return fmt.Errorf("restart hutchd: %v: %s", err, out)
+		return fmt.Errorf("restart hutchd: %w: %s", err, out)
 	}
 	fmt.Println("fenced:", why)
 	return nil

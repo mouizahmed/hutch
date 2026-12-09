@@ -136,12 +136,8 @@ func handle(ctx context.Context, conn net.Conn) {
 		if req.Status != nil {
 			p = *req.Status
 		}
-		st, err := status(p)
+		st := status(p)
 		r := &responder{conn: conn}
-		if err != nil {
-			r.fail(err)
-			return
-		}
 		r.send(guestproto.Response{Type: guestproto.RespStatus, Status: &st})
 		return
 	}

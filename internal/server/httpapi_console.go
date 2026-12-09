@@ -417,8 +417,9 @@ func (s *Server) httpPreviewExchange(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		// Add to this browser's grant, so previews it has open keep working.
-		g, had := previewGrant{}, false
+		var g previewGrant
 		if c, err := r.Cookie(previewCookieName); err == nil {
+			var had bool
 			if g, had = s.previewGrants[c.Value]; had && !now.After(g.expires) {
 				grantID = c.Value
 			}

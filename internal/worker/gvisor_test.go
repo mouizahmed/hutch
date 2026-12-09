@@ -35,9 +35,8 @@ func TestImportedGVisorCPURequirements(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			info := &durable.BoxInfo{GVisor: "fixture", Class: w.Class(), GVisorFeatures: tt.features, Archived: tt.archived}
-			got, err := w.restoresWarm(info)
-			if err != nil || got != tt.warm {
-				t.Fatalf("warm=%v, err=%v; want %v", got, err, tt.warm)
+			if got := w.restoresWarm(info); got != tt.warm {
+				t.Fatalf("warm=%v; want %v", got, tt.warm)
 			}
 		})
 	}

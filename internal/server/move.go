@@ -263,7 +263,7 @@ func (s *Server) boxResize(ctx context.Context, params json.RawMessage, out *rpc
 	if p.VCPUs > 0 {
 		n.vcpus = p.VCPUs
 	}
-	if err := s.checkFits(ctx, n); err != nil {
+	if err := s.checkFits(n); err != nil {
 		return nil, err
 	}
 	w, b, err := s.boxWorker(ctx, b)

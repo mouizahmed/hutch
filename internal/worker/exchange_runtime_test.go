@@ -262,10 +262,7 @@ func TestSnapshotImport(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = w.Remove(id) })
-			warm, err := w.restoresWarm(m.Box)
-			if err != nil {
-				t.Fatal(err)
-			}
+			warm := w.restoresWarm(m.Box)
 			if (b.State == Asleep) != warm || (b.State == Archived) == warm {
 				t.Fatalf("incorrect warm/cold state for %s -> %s: %s", f.Class, w.Class(), b.State)
 			}

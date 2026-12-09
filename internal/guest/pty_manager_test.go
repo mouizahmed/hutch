@@ -120,7 +120,7 @@ func TestNativePTYManagerLifecycleAttachSendResumePersist(t *testing.T) {
 		t.Fatalf("send: %v", err)
 	}
 	var out bytes.Buffer
-	gotExit := false
+	var gotExit bool
 	c1.SetReadDeadline(time.Now().Add(3 * time.Second))
 	for {
 		var resp guestproto.Response

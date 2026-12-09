@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -14,19 +13,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
-
-// boxRun runs argv in a box as dev and returns its stdout.
-func (s *Server) boxRun(ctx context.Context, w *workerConn, box string, argv ...string) (string, int, error) {
-	var stdout, stderr bytes.Buffer
-	code, err := rpc.Exec(ctx, w.sess, api.BoxExec, api.ExecParams{ID: box, Argv: argv}, &stdout, &stderr)
-	if err != nil {
-		return "", code, err
-	}
-	if code != 0 && stderr.Len() > 0 {
-		return stdout.String(), code, fmt.Errorf("%s: %s", argv[0], strings.TrimSpace(stderr.String()))
-	}
-	return stdout.String(), code, nil
-}
 
 func (s *Server) threadOp(ctx context.Context, w *workerConn, box string, op guestproto.ThreadOp) (*guestproto.ThreadStatus, error) {
 	var ts *guestproto.ThreadStatus

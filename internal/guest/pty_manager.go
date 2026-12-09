@@ -209,7 +209,8 @@ func (m *ptyManager) handleOp(op guestproto.ThreadOp) (*guestproto.ThreadStatus,
 	case "new":
 		return m.newThread(op)
 	case "rm":
-		return nil, m.removeThread(op.N)
+		m.removeThread(op.N)
+		return nil, nil
 	case "rename":
 		return m.renameThread(op.N, op.Name)
 	case "resume":
@@ -455,13 +456,13 @@ func (m *ptyManager) get(n int) *managedThread {
 	return best
 }
 
-func (m *ptyManager) removeThread(n int) error {
+func (m *ptyManager) removeThread(n int) {
 	m.mu.Lock()
 	t := m.threads[n]
 	delete(m.threads, n)
 	m.mu.Unlock()
 	if t == nil {
-		return nil
+		return
 	}
 	t.mu.Lock()
 	cmd, tty := t.cmd, t.tty
@@ -485,7 +486,6 @@ func (m *ptyManager) removeThread(n int) error {
 		c.notifyExit(0)
 	}
 	m.persist()
-	return nil
 }
 
 func (m *ptyManager) renameThread(n int, name string) (*guestproto.ThreadStatus, error) {

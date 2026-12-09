@@ -181,9 +181,9 @@ func (c *compiledScrubber) containsAnyBytes(b []byte) bool {
 		}
 	}
 	for _, g := range c.anchors {
-		if bytes.Index(b, g.anchor) >= 0 {
+		if bytes.Contains(b, g.anchor) {
 			for _, idx := range g.indices {
-				if len(g.anchor) == len(c.reals[idx]) || bytes.Index(b, c.reals[idx]) >= 0 {
+				if len(g.anchor) == len(c.reals[idx]) || bytes.Contains(b, c.reals[idx]) {
 					return true
 				}
 			}
@@ -211,9 +211,9 @@ func (c *compiledScrubber) containsAnyString(s string) bool {
 		}
 	}
 	for _, g := range c.anchors {
-		if strings.Index(s, g.anchorStr) >= 0 {
+		if strings.Contains(s, g.anchorStr) {
 			for _, idx := range g.indices {
-				if len(g.anchorStr) == len(c.realStrs[idx]) || strings.Index(s, c.realStrs[idx]) >= 0 {
+				if len(g.anchorStr) == len(c.realStrs[idx]) || strings.Contains(s, c.realStrs[idx]) {
 					return true
 				}
 			}

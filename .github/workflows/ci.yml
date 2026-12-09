@@ -23,6 +23,7 @@ jobs:
             exit 1
           fi
       - run: make vet
+      - run: make lint
       - run: make test
       - run: sh scripts/test-install.sh
       - run: make vuln

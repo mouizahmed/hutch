@@ -418,10 +418,7 @@ func TestAgentsToInstallIsEveryAgent(t *testing.T) {
 		return strings.Join(out, ",")
 	}
 	// Every box gets every agent, logged in or not.
-	install, skipped, err := s.agentsToInstall(set, api.UserLayer{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	install, skipped := s.agentsToInstall(set)
 	if names(install) != "claude,codex,opencode" || len(skipped) != 0 {
 		t.Fatalf("install %s, skipped %s", names(install), names(skipped))
 	}
@@ -430,7 +427,7 @@ func TestAgentsToInstallIsEveryAgent(t *testing.T) {
 	if _, err := s.configPut(t.Context(), raw, nil); err != nil {
 		t.Fatal(err)
 	}
-	install, skipped, _ = s.agentsToInstall(set, api.UserLayer{})
+	install, skipped = s.agentsToInstall(set)
 	if names(install) != "codex" || names(skipped) != "claude,opencode" {
 		t.Fatalf("with agents = [codex]: install %s, skipped %s", names(install), names(skipped))
 	}
@@ -947,10 +944,9 @@ func TestCodexHostLogin(t *testing.T) {
 		} `json:"tokens"`
 	}
 	json.Unmarshal(files[0].Data, &authJSON)
-	tk := map[string]any{}
 	var whole map[string]any
 	json.Unmarshal(files[0].Data, &whole)
-	tk, _ = whole["tokens"].(map[string]any)
+	tk, _ := whole["tokens"].(map[string]any)
 	if authJSON.Mode != "chatgpt" || tk["account_id"] != "acct-codex-1" || tk["refresh_token"] != "rt_realrefresh1234567890abcdef" ||
 		tk["id_token"] != idToken || authJSON.Tokens.Provenance["client_id"] != "app_EMoamEEZ73f0CkXaXp7hrann" {
 		t.Fatalf("auth.json = %s", files[0].Data)

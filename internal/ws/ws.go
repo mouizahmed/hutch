@@ -209,7 +209,7 @@ func (c *Conn) readFrame() (fin bool, op byte, payload []byte, err error) {
 	if !c.isServer && masked {
 		return false, 0, nil, errors.New("websocket: server frames must not be masked")
 	}
-	var length uint64 = uint64(hdr[1] & 0x7f)
+	length := uint64(hdr[1] & 0x7f)
 	switch length {
 	case 126:
 		var ext [2]byte

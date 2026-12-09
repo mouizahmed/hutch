@@ -315,7 +315,7 @@ func Remove(text []byte, prefix []string) ([]byte, error) {
 func check(text []byte) ([]byte, error) {
 	var m map[string]any
 	if _, err := toml.Decode(string(text), &m); err != nil {
-		return nil, fmt.Errorf("edit would make the file invalid (%v); edit it by hand instead", err)
+		return nil, fmt.Errorf("edit would make the file invalid (%w); edit it by hand instead", err)
 	}
 	return text, nil
 }

@@ -356,6 +356,8 @@ func (k *Key) parse(raw any) (any, error) {
 			out[i] = s
 		}
 		return out, nil
+	case String, Duration, Size, Percent, Enum:
+		// Nothing to do for these.
 	}
 	s, ok := raw.(string)
 	if !ok {
@@ -372,6 +374,8 @@ func (k *Key) parse(raw any) (any, error) {
 		if !slices.Contains(k.Enum, s) {
 			return nil, fmt.Errorf("want one of %s, got %q", strings.Join(k.Enum, ", "), s)
 		}
+	case String, Bool, Int, List, Float:
+		// Nothing to do for these.
 	}
 	return s, nil
 }
@@ -430,6 +434,8 @@ func (k *Key) FromString(s string) (any, error) {
 			}
 		}
 		return items, nil
+	case String, Duration, Size, Percent, Enum:
+		// Nothing to do for these.
 	}
 	return s, nil
 }

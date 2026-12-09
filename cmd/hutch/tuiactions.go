@@ -328,8 +328,8 @@ type prompt struct {
 }
 
 // input asks for one value.
-func (m *tui) input(title, placeholder, value string, submit func(string) tea.Cmd) {
-	m.form2(title, "enter · esc", []string{""}, []string{placeholder}, []string{value}, func(v []string) (tea.Cmd, string) {
+func (m *tui) input(title, placeholder string, submit func(string) tea.Cmd) {
+	m.form2(title, "enter · esc", []string{""}, []string{placeholder}, []string{""}, func(v []string) (tea.Cmd, string) {
 		return submit(strings.TrimSpace(v[0])), ""
 	})
 }
@@ -512,7 +512,7 @@ func (m *tui) loginMenu() tea.Cmd {
 }
 
 func (m *tui) addMachine() tea.Cmd {
-	m.input("Add a machine: its SSH host (it gets hutchd, then joins this lead)", "user@host or a Host from ~/.ssh/config", "", func(host string) tea.Cmd {
+	m.input("Add a machine: its SSH host (it gets hutchd, then joins this lead)", "user@host or a Host from ~/.ssh/config", func(host string) tea.Cmd {
 		if host == "" {
 			return nil
 		}

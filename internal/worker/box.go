@@ -81,7 +81,7 @@ func growDisk(path string, size int64) error {
 	if out, err := exec.Command("e2fsck", "-fp", path).CombinedOutput(); err != nil {
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) || exit.ExitCode() >= 4 {
-			return fmt.Errorf("e2fsck %s: %v: %s", path, err, out)
+			return fmt.Errorf("e2fsck %s: %w: %s", path, err, out)
 		}
 	}
 	return run("resize2fs", "-f", path)
@@ -505,11 +505,11 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) (cleanup func()
 			// of a diff missing pages dirtied before this failure.
 			b.BaseMem = ""
 			if serr := w.save(b); serr != nil {
-				err = fmt.Errorf("%w; and clearing base_mem failed: %v", err, serr)
+				err = fmt.Errorf("%w; and clearing base_mem failed: %w", err, serr)
 			}
 		}
 		if rerr := m.api.Resume(ctx); rerr != nil {
-			return nil, fmt.Errorf("%w; and resuming the VM failed: %v", err, rerr)
+			return nil, fmt.Errorf("%w; and resuming the VM failed: %w", err, rerr)
 		}
 		return nil, err
 	}

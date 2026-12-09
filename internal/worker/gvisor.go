@@ -92,22 +92,22 @@ func supportsFeatures(available, required []string) bool {
 // additional feature check: two AMD (or Intel) hosts can have different SIMD.
 // Unknown older imports keep their disk and cold boot; local legacy boxes keep
 // their existing warm behavior.
-func (w *Worker) restoresWarm(info *durable.BoxInfo) (bool, error) {
+func (w *Worker) restoresWarm(info *durable.BoxInfo) bool {
 	if info.Archived || !w.warm(info.Class) {
-		return false, nil
+		return false
 	}
 	if info.GVisor == "" {
-		return true, nil
+		return true
 	}
 	if len(info.GVisorFeatures) == 0 {
-		return false, nil
+		return false
 	}
 	available, err := w.gvisorCPUFeatures(info.GVisor)
 	if err != nil {
 		log.Printf("restore cold: %v", err)
-		return false, nil
+		return false
 	}
-	return supportsFeatures(available, info.GVisorFeatures), nil
+	return supportsFeatures(available, info.GVisorFeatures)
 }
 
 // gvisorVersions lists the installed gVisor versions, oldest first.
@@ -172,7 +172,7 @@ func (w *Worker) runsc(v string, args ...string) ([]byte, error) {
 		if len(msg) > 2000 {
 			msg = msg[:2000]
 		}
-		return out, fmt.Errorf("runsc %s: %v: %s", args[0], err, msg)
+		return out, fmt.Errorf("runsc %s: %w: %s", args[0], err, msg)
 	}
 	return out, nil
 }
@@ -339,7 +339,7 @@ func (w *Worker) startSandbox(ctx context.Context, b *Box, from string, guestTim
 	err = cmd.Run()
 	console.Close()
 	if err != nil {
-		return fail(fmt.Errorf("runsc %s: %v (see hutch console %s)", args[0], err, b.ID))
+		return fail(fmt.Errorf("runsc %s: %w (see hutch console %s)", args[0], err, b.ID))
 	}
 	if from == "" {
 		if _, err := w.runsc(b.GVisor, "start", b.sandboxID()); err != nil {
@@ -446,7 +446,7 @@ func (w *Worker) checkpointSandbox(ctx context.Context, b *Box, gen string, leav
 	if err := clone(disk, filepath.Join(gen, "rootfs.ext4")); err != nil {
 		os.RemoveAll(gen)
 		if rbErr := w.rollBackStopped(b); rbErr != nil {
-			return fmt.Errorf("%w; and rollback failed: %v", err, rbErr)
+			return fmt.Errorf("%w; and rollback failed: %w", err, rbErr)
 		}
 		return err
 	}

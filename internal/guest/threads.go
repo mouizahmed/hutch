@@ -12,9 +12,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/guestproto"
 )
 
-// sep separates the fields of legacy tmux window lines; prompts and titles may hold "|".
-const sep = "|~|"
-
 // savedThreads is the box's agent threads as kept on its disk.
 type savedThreads struct {
 	Last    int                       `json:"last"`
@@ -23,11 +20,6 @@ type savedThreads struct {
 
 var savedMu sync.Mutex
 var savedLast []byte
-
-// saveThreads writes the box's agent threads to its default disk path when they change.
-func saveThreads(s savedThreads) {
-	saveThreadsTo(guestproto.ThreadsPath, s)
-}
 
 func saveThreadsTo(path string, s savedThreads) {
 	cleaned := savedThreads{Last: s.Last, Threads: make([]guestproto.ThreadStatus, len(s.Threads))}

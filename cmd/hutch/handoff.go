@@ -472,7 +472,7 @@ func boxSessions(ctx context.Context, sess *yamux.Session, box string, set agent
 		found := false
 		for {
 			h, err := tr.Next()
-			if err == io.EOF {
+			if errors.Is(err, io.EOF) {
 				break
 			}
 			if err != nil {

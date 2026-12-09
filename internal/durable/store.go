@@ -229,6 +229,8 @@ func (s *Store) PutFile(ctx context.Context, k Key, f io.ReaderAt, size int64, r
 		case Same:
 			out.Chunks[i] = ref.Chunks[i]
 			continue
+		case Changed:
+			// Nothing to do for these.
 		}
 		g.Go(func() error {
 			bp := chunkBufPool.Get().(*[]byte)

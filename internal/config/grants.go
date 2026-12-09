@@ -49,6 +49,8 @@ func (c *Config) request(name string, k *Key) Setting {
 		if len(withheld) > 0 {
 			s.Withheld = anyList(withheld)
 		}
+	case String, Bool, Int, Duration, Size, Percent, Float:
+		// Nothing to do for these.
 	}
 	return s
 }

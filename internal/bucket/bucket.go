@@ -249,7 +249,7 @@ func CheckConditionalDelete(ctx context.Context, b Bucket) error {
 	}()
 	err := b.DeleteIfMatch(ctx, probe, `"00000000000000000000000000000000"`)
 	if !errors.Is(err, ErrChanged) {
-		return fmt.Errorf("bucket must support conditional deletes (If-Match) for garbage collection: %v", err)
+		return fmt.Errorf("bucket must support conditional deletes (If-Match) for garbage collection: %w", err)
 	}
 	return nil
 }
