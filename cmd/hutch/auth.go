@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
@@ -156,7 +157,7 @@ func authCommands() *cobra.Command {
 			return runHostOAuth(ctx, sess, api.AuthOAuthStartParams{
 				Adapter:     args[0],
 				Profile:     oauthProfile,
-				Flow:        oauthFlow,
+				Flow:        agents.OAuthFlow(oauthFlow),
 				ClientID:    oauthClientID,
 				DeviceURL:   oauthDevURL,
 				AuthURL:     oauthAuthURL,
@@ -351,7 +352,7 @@ func runHostOAuth(ctx context.Context, sess *yamux.Session, params api.AuthOAuth
 	}
 	var cb string
 	switch start.Flow {
-	case "device":
+	case agents.OAuthDevice:
 		fmt.Printf("Host-side OAuth for %s (no scratch VM; real token never enters boxes):\n", params.Adapter)
 		if start.VerificationURIComplete != "" {
 			fmt.Printf("  Open: %s\n", start.VerificationURIComplete)
@@ -360,7 +361,7 @@ func runHostOAuth(ctx context.Context, sess *yamux.Session, params api.AuthOAuth
 		}
 		fmt.Printf("  Code: %s\n", start.UserCode)
 		fmt.Println("Waiting for approval in your browser (Ctrl-C to cancel)...")
-	case "pkce":
+	case agents.OAuthPKCE:
 		fmt.Printf("Host-side PKCE OAuth for %s:\n", params.Adapter)
 		fmt.Printf("  Open: %s\n", start.AuthorizeURL)
 		fmt.Print("Paste the redirect URL or authorization code: ")

@@ -174,9 +174,20 @@ type gitFile struct {
 	Kind string `json:"kind"`
 }
 
+// gitOperation is what git can stop in the middle of; it is also the
+// subcommand that continues or aborts it.
+type gitOperation string
+
+const (
+	gitMerge      gitOperation = "merge"
+	gitRebase     gitOperation = "rebase"
+	gitCherryPick gitOperation = "cherry-pick"
+	gitRevert     gitOperation = "revert"
+)
+
 type gitStatus struct {
-	// Operation is a merge, rebase, cherry-pick or revert in progress.
-	Operation string `json:"operation,omitempty"`
+	// Operation is the one in progress, if any.
+	Operation gitOperation `json:"operation,omitempty"`
 	// HeadUnpushed: the last commit is on no remote branch, so it may be
 	// undone or amended without ever needing a force push.
 	HeadUnpushed bool   `json:"head_unpushed,omitempty"`
@@ -336,8 +347,8 @@ func (s *Server) gitStatusOf(ctx context.Context, id string) (gitStatus, error) 
 	st.Base = base
 	// The box reports it, and it becomes a git subcommand: only the four
 	// operations git can be in the middle of.
-	switch op := strings.TrimSpace(parts[1]); op {
-	case "merge", "rebase", "cherry-pick", "revert":
+	switch op := gitOperation(strings.TrimSpace(parts[1])); op {
+	case gitMerge, gitRebase, gitCherryPick, gitRevert:
 		st.Operation = op
 	}
 	st.HeadUnpushed = strings.TrimSpace(parts[2]) == "unpushed"
@@ -577,7 +588,7 @@ func (s *Server) httpGitAction(w http.ResponseWriter, r *http.Request, _ *api.AP
 			return
 		}
 		res, err = s.runGit(ctx, id, gitCherryPickScript, nil, c)
-		if err != nil && s.stoppedOnConflict(ctx, w, id, "cherry-pick", res, "that change is already on this branch; nothing to cherry-pick") {
+		if err != nil && s.stoppedOnConflict(ctx, w, id, gitCherryPick, res, "that change is already on this branch; nothing to cherry-pick") {
 			return
 		}
 	case "revert":
@@ -589,7 +600,7 @@ func (s *Server) httpGitAction(w http.ResponseWriter, r *http.Request, _ *api.AP
 			return
 		}
 		res, err = s.runGit(ctx, id, gitRevertScript, nil, c)
-		if err != nil && s.stoppedOnConflict(ctx, w, id, "revert", res, "that change is already undone on this branch; nothing to revert") {
+		if err != nil && s.stoppedOnConflict(ctx, w, id, gitRevert, res, "that change is already undone on this branch; nothing to revert") {
 			return
 		}
 	case "switch":
@@ -608,8 +619,8 @@ func (s *Server) httpGitAction(w http.ResponseWriter, r *http.Request, _ *api.AP
 	case "update":
 		// Bring origin's base branch into this one. A conflict isn't an error:
 		// the status that follows shows the operation and the conflicted files.
-		strategy := req.Strategy
-		if strategy != "merge" && strategy != "rebase" {
+		strategy := gitOperation(req.Strategy)
+		if strategy != gitMerge && strategy != gitRebase {
 			writeJSONError(w, http.StatusBadRequest, "strategy is merge or rebase")
 			return
 		}
@@ -618,7 +629,7 @@ func (s *Server) httpGitAction(w http.ResponseWriter, r *http.Request, _ *api.AP
 			writeJSONError(w, http.StatusBadRequest, "this box has no base branch to update from")
 			return
 		}
-		res, err = s.runGit(ctx, id, gitUpdateScript, nil, b.Base, strategy)
+		res, err = s.runGit(ctx, id, gitUpdateScript, nil, b.Base, string(strategy))
 		if err != nil {
 			// Like continue: a conflict reply only when git stopped on conflicts,
 			// not for any failure while an operation happens to be under way.
@@ -637,11 +648,11 @@ func (s *Server) httpGitAction(w http.ResponseWriter, r *http.Request, _ *api.AP
 			writeJSONError(w, http.StatusConflict, "no merge, rebase, cherry-pick or revert is in progress")
 			return
 		}
-		if op == "continue" && st.Operation == "merge" {
+		if op == "continue" && st.Operation == gitMerge {
 			// Finishing a merge is a commit with git's prepared message.
 			res, err = s.runGit(ctx, id, gitPlainScript, nil, "commit", "--no-edit", "-q")
 		} else {
-			res, err = s.runGit(ctx, id, gitPlainScript, nil, st.Operation, "--"+op)
+			res, err = s.runGit(ctx, id, gitPlainScript, nil, string(st.Operation), "--"+op)
 		}
 		if err != nil && op == "continue" {
 			if st2, serr := s.gitStatusOf(ctx, id); serr == nil && st2.Operation != "" && hasConflicts(st2) {
@@ -1539,13 +1550,13 @@ func (s *Server) httpGitCompare(w http.ResponseWriter, r *http.Request, _ *api.A
 // nothing to apply (the change is already there), git still leaves the
 // operation open; that one is aborted and reported as an error. It returns
 // false when nothing is in progress and the caller reports git's error.
-func (s *Server) stoppedOnConflict(ctx context.Context, w http.ResponseWriter, id, op string, res execHTTPResponse, empty string) bool {
+func (s *Server) stoppedOnConflict(ctx context.Context, w http.ResponseWriter, id string, op gitOperation, res execHTTPResponse, empty string) bool {
 	st, err := s.gitStatusOf(ctx, id)
 	if err != nil || st.Operation != op {
 		return false
 	}
 	if !hasConflicts(st) && len(st.Files) == 0 {
-		_, _ = s.runGit(ctx, id, gitPlainScript, nil, op, "--abort")
+		_, _ = s.runGit(ctx, id, gitPlainScript, nil, string(op), "--abort")
 		writeJSONErrorCode(w, http.StatusUnprocessableEntity, "git_failed", empty)
 		return true
 	}

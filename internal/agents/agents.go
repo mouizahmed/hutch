@@ -83,15 +83,25 @@ type APIKeySpec struct {
 	Header     string   `toml:"header"`
 }
 
+// OAuthFlow is how hutchd signs in to a provider on your behalf.
+type OAuthFlow string
+
+const (
+	// OAuthDevice: you enter a code on the provider's page; hutchd polls.
+	OAuthDevice OAuthFlow = "device"
+	// OAuthPKCE: you sign in and paste back the redirect URL.
+	OAuthPKCE OAuthFlow = "pkce"
+)
+
 // OAuthSpec declares native host-side OAuth 2.0/2.1 parameters (device or pkce)
 // executed directly on hutchd without booting a scratch login VM.
 type OAuthSpec struct {
-	Flow      string `toml:"flow"` // "device" or "pkce"
-	ClientID  string `toml:"client_id"`
-	DeviceURL string `toml:"device_url"`
-	AuthURL   string `toml:"auth_url"`
-	TokenURL  string `toml:"token_url"`
-	Scope     string `toml:"scope"`
+	Flow      OAuthFlow `toml:"flow"`
+	ClientID  string    `toml:"client_id"`
+	DeviceURL string    `toml:"device_url"`
+	AuthURL   string    `toml:"auth_url"`
+	TokenURL  string    `toml:"token_url"`
+	Scope     string    `toml:"scope"`
 	// RedirectURI is where a PKCE sign-in ends; a provider page that shows the
 	// code to paste back works without a listener.
 	RedirectURI string `toml:"redirect_uri"`
@@ -333,7 +343,7 @@ func Parse(source string, data []byte) (*Adapter, error) {
 			return nil, fmt.Errorf("%s: oauth requires client_id and token_url", source)
 		}
 		switch a.OAuth.Flow {
-		case "device":
+		case OAuthDevice:
 			if a.OAuth.DeviceURL == "" {
 				return nil, fmt.Errorf("%s: oauth device flow requires device_url", source)
 			}
@@ -346,7 +356,7 @@ func Parse(source string, data []byte) (*Adapter, error) {
 			default:
 				return nil, fmt.Errorf("%s: oauth device_api must be empty or openai, not %q", source, a.OAuth.DeviceAPI)
 			}
-		case "pkce":
+		case OAuthPKCE:
 			if a.OAuth.AuthURL == "" {
 				return nil, fmt.Errorf("%s: oauth pkce flow requires auth_url", source)
 			}

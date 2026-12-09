@@ -86,7 +86,7 @@ func (s *Server) threadNew(ctx context.Context, params json.RawMessage, _ *rpc.O
 	}
 	created := time.Now().UTC().Truncate(time.Second)
 	ts, err := s.threadOp(ctx, w, p.Box, guestproto.ThreadOp{
-		Op:       "new",
+		Op:       guestproto.ThreadNew,
 		Argv:     argv,
 		User:     "dev",
 		Dir:      dir,
@@ -167,7 +167,7 @@ func (s *Server) threadRm(ctx context.Context, params json.RawMessage, _ *rpc.Ou
 	if err != nil {
 		return nil, err
 	}
-	_, _ = s.threadOp(ctx, w, p.Box, guestproto.ThreadOp{Op: "rm", N: p.N})
+	_, _ = s.threadOp(ctx, w, p.Box, guestproto.ThreadOp{Op: guestproto.ThreadRm, N: p.N})
 	s.store.event(p.Box, api.ThreadRm, strconv.Itoa(p.N))
 	s.dropThread(b, p.N)
 	return nil, nil
@@ -189,7 +189,7 @@ func (s *Server) threadRename(ctx context.Context, params json.RawMessage, _ *rp
 	if err != nil {
 		return nil, err
 	}
-	_, err = s.threadOp(ctx, w, p.Box, guestproto.ThreadOp{Op: "rename", N: p.N, Name: name})
+	_, err = s.threadOp(ctx, w, p.Box, guestproto.ThreadOp{Op: guestproto.ThreadRename, N: p.N, Name: name})
 	return nil, err
 }
 
@@ -225,7 +225,7 @@ func (s *Server) threadResume(ctx context.Context, params json.RawMessage, _ *rp
 		dir, _ = threadDir(b, "")
 	}
 	if _, err := s.threadOp(ctx, w, p.Box, guestproto.ThreadOp{
-		Op:   "resume",
+		Op:   guestproto.ThreadResume,
 		N:    p.N,
 		Argv: argv,
 		User: "dev",
@@ -247,7 +247,7 @@ func (s *Server) threadSend(ctx context.Context, params json.RawMessage, _ *rpc.
 		return nil, err
 	}
 	s.resetVerify(p.Box, p.N) // your message starts a new round
-	if _, err := s.threadOp(ctx, w, p.Box, guestproto.ThreadOp{Op: "send", N: p.N, Message: p.Message}); err != nil {
+	if _, err := s.threadOp(ctx, w, p.Box, guestproto.ThreadOp{Op: guestproto.ThreadSend, N: p.N, Message: p.Message}); err != nil {
 		if strings.Contains(err.Error(), "exited") {
 			return nil, fmt.Errorf("the agent in %s/%d exited; open it to resume (hutch attach %s/%d)", p.Box, p.N, p.Box, p.N)
 		}

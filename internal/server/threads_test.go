@@ -114,7 +114,7 @@ func TestNativeThreadsV4UsesBoxThreadOp(t *testing.T) {
 		t.Fatalf("threadRm: %v", err)
 	}
 
-	wantOps := []string{"new", "rename", "send", "resume", "rm"}
+	wantOps := []guestproto.ThreadOpKind{guestproto.ThreadNew, guestproto.ThreadRename, guestproto.ThreadSend, guestproto.ThreadResume, guestproto.ThreadRm}
 	if len(ops) != len(wantOps) {
 		t.Fatalf("got %d ops (%+v), want %v", len(ops), ops, wantOps)
 	}

@@ -220,6 +220,7 @@ func handle(ctx context.Context, conn net.Conn) {
 					inW.Write(in.Data)
 				case guestproto.InputEOF:
 					inW.Close()
+				case guestproto.InputResize, guestproto.InputVisibility: // exec has no terminal
 				}
 			}
 		}()

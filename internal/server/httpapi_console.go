@@ -1165,9 +1165,9 @@ func (s *Server) httpConfigValidate(w http.ResponseWriter, r *http.Request, _ *a
 
 // oauthAdapter is an adapter the console can log in, and how.
 type oauthAdapter struct {
-	Name  string `json:"name"`
-	Agent bool   `json:"agent"`
-	Flow  string `json:"flow,omitempty"` // empty: needs the advanced fields
+	Name  string           `json:"name"`
+	Agent bool             `json:"agent"`
+	Flow  agents.OAuthFlow `json:"flow,omitempty"` // empty: needs the advanced fields
 }
 
 // httpOAuthAdapters lists every adapter for the OAuth wizard; Flow is set on
@@ -1209,7 +1209,7 @@ func (s *Server) httpOAuthStart(w http.ResponseWriter, r *http.Request, _ *api.A
 		return
 	}
 	var ctx context.Context
-	if sess.flow == "device" {
+	if sess.flow == agents.OAuthDevice {
 		ctx, sess.cancel = context.WithDeadline(context.Background(), sess.expiresAt)
 	}
 	if err := s.addOAuthSession(sess); err != nil {
@@ -1314,7 +1314,7 @@ func (s *Server) httpOAuthComplete(w http.ResponseWriter, r *http.Request, _ *ap
 		writeJSONError(w, http.StatusNotFound, "OAuth login not found or expired; start again")
 		return
 	}
-	if sess.flow != "pkce" {
+	if sess.flow != agents.OAuthPKCE {
 		writeJSONError(w, http.StatusBadRequest, "a device login finishes by itself once you approve it")
 		return
 	}

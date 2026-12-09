@@ -610,25 +610,25 @@ type AuthStatusResult struct {
 }
 
 type AuthOAuthStartParams struct {
-	Adapter     string `json:"adapter"`
-	Profile     string `json:"profile,omitempty"`
-	Flow        string `json:"flow,omitempty"` // "device" or "pkce"; defaults to adapter's [oauth].flow
-	ClientID    string `json:"client_id,omitempty"`
-	DeviceURL   string `json:"device_url,omitempty"`
-	AuthURL     string `json:"auth_url,omitempty"`
-	TokenURL    string `json:"token_url,omitempty"`
-	RedirectURI string `json:"redirect_uri,omitempty"`
-	Scope       string `json:"scope,omitempty"`
+	Adapter     string           `json:"adapter"`
+	Profile     string           `json:"profile,omitempty"`
+	Flow        agents.OAuthFlow `json:"flow,omitempty"` // defaults to the adapter's [oauth].flow
+	ClientID    string           `json:"client_id,omitempty"`
+	DeviceURL   string           `json:"device_url,omitempty"`
+	AuthURL     string           `json:"auth_url,omitempty"`
+	TokenURL    string           `json:"token_url,omitempty"`
+	RedirectURI string           `json:"redirect_uri,omitempty"`
+	Scope       string           `json:"scope,omitempty"`
 }
 
 type AuthOAuthStartResult struct {
-	SessionID               string    `json:"session_id"`
-	Flow                    string    `json:"flow"`
-	UserCode                string    `json:"user_code,omitempty"`
-	VerificationURI         string    `json:"verification_uri,omitempty"`
-	VerificationURIComplete string    `json:"verification_uri_complete,omitempty"`
-	AuthorizeURL            string    `json:"authorize_url,omitempty"`
-	ExpiresAt               time.Time `json:"expires_at"`
+	SessionID               string           `json:"session_id"`
+	Flow                    agents.OAuthFlow `json:"flow"`
+	UserCode                string           `json:"user_code,omitempty"`
+	VerificationURI         string           `json:"verification_uri,omitempty"`
+	VerificationURIComplete string           `json:"verification_uri_complete,omitempty"`
+	AuthorizeURL            string           `json:"authorize_url,omitempty"`
+	ExpiresAt               time.Time        `json:"expires_at"`
 }
 
 type AuthOAuthCompleteParams struct {
@@ -769,27 +769,30 @@ type WorkerThreadsParams struct {
 // An Event is one change: a box (without its threads) or thread as it is now, a
 // worker, or a box, thread, or worker removed.
 type Event struct {
-	Type   string  `json:"type"`
-	Box    *Box    `json:"box,omitempty"`
-	Thread *Thread `json:"thread,omitempty"`
-	Worker *Worker `json:"worker,omitempty"`
+	Type   EventType `json:"type"`
+	Box    *Box      `json:"box,omitempty"`
+	Thread *Thread   `json:"thread,omitempty"`
+	Worker *Worker   `json:"worker,omitempty"`
 	// ID and N name what was removed.
 	ID string `json:"id,omitempty"`
 	N  int    `json:"n,omitempty"`
 }
 
+// EventType says what an Event carries.
+type EventType string
+
 const (
-	EventBox           = "box"
-	EventBoxRemoved    = "box_removed"
-	EventThread        = "thread"
-	EventThreadRemoved = "thread_removed"
-	EventWorker        = "worker"
-	EventWorkerRemoved = "worker_removed"
+	EventBox           EventType = "box"
+	EventBoxRemoved    EventType = "box_removed"
+	EventThread        EventType = "thread"
+	EventThreadRemoved EventType = "thread_removed"
+	EventWorker        EventType = "worker"
+	EventWorkerRemoved EventType = "worker_removed"
 	// EventAlert is an agent wanting you: it rang the bell or exited while no
 	// one looked. Sent once, never part of the state.
-	EventAlert = "alert"
+	EventAlert EventType = "alert"
 	// EventSynced follows the current state when a stream starts.
-	EventSynced = "synced"
+	EventSynced EventType = "synced"
 )
 
 type ThreadParams struct {

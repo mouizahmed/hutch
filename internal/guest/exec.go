@@ -159,7 +159,7 @@ func execute(ctx context.Context, e guestproto.Exec, stdin io.Reader, r *respond
 	}
 }
 
-func stream(wg *sync.WaitGroup, src io.Reader, typ string, r *responder) {
+func stream(wg *sync.WaitGroup, src io.Reader, typ guestproto.ResponseType, r *responder) {
 	defer wg.Done()
 	buf := make([]byte, 32<<10)
 	for {

@@ -27,6 +27,8 @@ linters:
       comparison: true
     exhaustive:
       default-signifies-exhaustive: true
+      # Each guest stream carries a few response kinds and reads only those.
+      ignore-types: guestproto\.ResponseType
   exclusions:
     paths: [private, web]
     presets: [comments, std-error-handling]

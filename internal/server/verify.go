@@ -221,7 +221,7 @@ func (s *Server) runVerify(t api.Thread) {
 	msg := fmt.Sprintf(".hutch/verify.sh failed (%s) after your changes; this is fix %d of %d. "+
 		"Fix what it reports, then stop. Its output:\n\n%s", why, fails+1, attempts, strings.TrimSpace(tail.String()))
 	sctx, scancel := context.WithTimeout(context.Background(), 30*time.Second)
-	_, err = s.threadOp(sctx, w, t.Box, guestproto.ThreadOp{Op: "send", N: t.N, Message: msg})
+	_, err = s.threadOp(sctx, w, t.Box, guestproto.ThreadOp{Op: guestproto.ThreadSend, N: t.N, Message: msg})
 	scancel()
 	if err != nil {
 		log.Printf("verify %s: sending the failure back: %v", k, err)

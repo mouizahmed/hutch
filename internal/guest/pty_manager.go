@@ -207,16 +207,16 @@ func parseOSCTitle(buf []byte) (string, bool) {
 
 func (m *ptyManager) handleOp(op guestproto.ThreadOp) (*guestproto.ThreadStatus, error) {
 	switch op.Op {
-	case "new":
+	case guestproto.ThreadNew:
 		return m.newThread(op)
-	case "rm":
+	case guestproto.ThreadRm:
 		m.removeThread(op.N)
 		return nil, nil
-	case "rename":
+	case guestproto.ThreadRename:
 		return m.renameThread(op.N, op.Name)
-	case "resume":
+	case guestproto.ThreadResume:
 		return m.resumeThread(op)
-	case "send":
+	case guestproto.ThreadSend:
 		return nil, m.sendThread(op.N, op.Message)
 	default:
 		return nil, fmt.Errorf("unknown thread op %q", op.Op)
@@ -686,6 +686,7 @@ func (m *ptyManager) attach(conn net.Conn, a guestproto.Attach) error {
 			t.mu.Lock()
 			client.visibility = in.Visibility
 			t.mu.Unlock()
+		case guestproto.InputEOF: // a terminal has none; detaching is closing the stream
 		}
 	}
 	close(stopWrite)

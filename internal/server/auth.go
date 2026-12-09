@@ -56,17 +56,17 @@ func (r authRecord) grantKey() string {
 }
 
 type authMeta struct {
-	ExpiresAt time.Time `json:"expires_at,omitempty"`
-	ClientID  string    `json:"client_id,omitempty"`
-	Flow      string    `json:"flow,omitempty"`
-	Updated   time.Time `json:"updated,omitempty"`
+	ExpiresAt time.Time        `json:"expires_at,omitempty"`
+	ClientID  string           `json:"client_id,omitempty"`
+	Flow      agents.OAuthFlow `json:"flow,omitempty"`
+	Updated   time.Time        `json:"updated,omitempty"`
 }
 
 type oauthSession struct {
 	id         string
 	adapter    string
 	profile    string
-	flow       string
+	flow       agents.OAuthFlow
 	deviceCfg  auth.DeviceConfig
 	deviceSess *auth.DeviceSession
 	pkceCfg    auth.PKCEConfig
@@ -790,7 +790,7 @@ func (s *Server) startOAuth(ctx context.Context, p api.AuthOAuthStartParams) (*o
 	if profile != "" && !validAuthToken(profile) {
 		return nil, res, oauthInputError{fmt.Errorf("invalid profile name %q", profile)}
 	}
-	flow := strings.ToLower(strings.TrimSpace(p.Flow))
+	flow := agents.OAuthFlow(strings.ToLower(strings.TrimSpace(string(p.Flow))))
 	clientID := strings.TrimSpace(p.ClientID)
 	deviceURL := strings.TrimSpace(p.DeviceURL)
 	authURL := strings.TrimSpace(p.AuthURL)
@@ -829,7 +829,7 @@ func (s *Server) startOAuth(ctx context.Context, p api.AuthOAuthStartParams) (*o
 	res.Flow = flow
 
 	switch flow {
-	case "device":
+	case agents.OAuthDevice:
 		cfg := auth.DeviceConfig{
 			ClientID:        clientID,
 			DeviceURL:       deviceURL,
@@ -853,7 +853,7 @@ func (s *Server) startOAuth(ctx context.Context, p api.AuthOAuthStartParams) (*o
 		res.VerificationURI = ds.VerificationURI
 		res.VerificationURIComplete = ds.VerificationURIComplete
 		res.ExpiresAt = ds.ExpiresAt
-	case "pkce":
+	case agents.OAuthPKCE:
 		cfg := auth.PKCEConfig{
 			ClientID:    clientID,
 			AuthURL:     authURL,
@@ -927,9 +927,9 @@ func (s *Server) authOAuthComplete(ctx context.Context, params json.RawMessage, 
 		err error
 	)
 	switch sess.flow {
-	case "device":
+	case agents.OAuthDevice:
 		tok, err = auth.PollDevice(ctx, sess.deviceCfg, sess.deviceSess)
-	case "pkce":
+	case agents.OAuthPKCE:
 		code, perr := auth.ParseCallbackURL(p.CallbackURL, sess.pkceSess.State)
 		if perr != nil {
 			return nil, perr

@@ -14,31 +14,37 @@ const (
 	Port    = 1024
 )
 
-const (
-	TypeHello   = "hello"
-	TypeRestore = "restore"
-	TypeExec    = "exec"
-	TypePTY     = "pty"
-	TypeStatus  = "status"
-	TypeFiles   = "files"
-	TypeDial    = "dial"
-	TypeThread  = "thread"
-	TypeAttach  = "attach"
-)
+// RequestType names what a Request asks the guest for.
+type RequestType string
 
 const (
-	RespHello  = "hello"
-	RespOK     = "ok"
-	RespError  = "error"
-	RespStdout = "stdout"
-	RespStderr = "stderr"
-	RespExit   = "exit"
-	RespStatus = "status"
-	RespThread = "thread"
+	TypeHello   RequestType = "hello"
+	TypeRestore RequestType = "restore"
+	TypeExec    RequestType = "exec"
+	TypePTY     RequestType = "pty"
+	TypeStatus  RequestType = "status"
+	TypeFiles   RequestType = "files"
+	TypeDial    RequestType = "dial"
+	TypeThread  RequestType = "thread"
+	TypeAttach  RequestType = "attach"
+)
+
+// ResponseType names what a Response carries.
+type ResponseType string
+
+const (
+	RespHello  ResponseType = "hello"
+	RespOK     ResponseType = "ok"
+	RespError  ResponseType = "error"
+	RespStdout ResponseType = "stdout"
+	RespStderr ResponseType = "stderr"
+	RespExit   ResponseType = "exit"
+	RespStatus ResponseType = "status"
+	RespThread ResponseType = "thread"
 )
 
 type Request struct {
-	Type    string        `json:"type"`
+	Type    RequestType   `json:"type"`
 	Version int           `json:"version"`
 	Restore *Restore      `json:"restore,omitempty"`
 	Exec    *Exec         `json:"exec,omitempty"`
@@ -50,9 +56,20 @@ type Request struct {
 	Attach  *Attach       `json:"attach,omitempty"`
 }
 
+// ThreadOpKind is what a ThreadOp does to a thread.
+type ThreadOpKind string
+
+const (
+	ThreadNew    ThreadOpKind = "new"
+	ThreadRm     ThreadOpKind = "rm"
+	ThreadRename ThreadOpKind = "rename"
+	ThreadResume ThreadOpKind = "resume"
+	ThreadSend   ThreadOpKind = "send"
+)
+
 // ThreadOp manages persistent PTY threads owned directly by hutch-guest.
 type ThreadOp struct {
-	Op       string          `json:"op"` // "new", "rm", "rename", "resume", "send"
+	Op       ThreadOpKind    `json:"op"`
 	N        int             `json:"n,omitempty"`
 	Argv     []string        `json:"argv,omitempty"`
 	User     string          `json:"user,omitempty"`
@@ -135,23 +152,26 @@ type PTY struct {
 	Cols int      `json:"cols"`
 }
 
+// InputType names what an Input to a PTY carries.
+type InputType string
+
 const (
-	InputStdin      = "stdin"
-	InputResize     = "resize"
-	InputEOF        = "eof"
-	InputVisibility = "visibility"
+	InputStdin      InputType = "stdin"
+	InputResize     InputType = "resize"
+	InputEOF        InputType = "eof"
+	InputVisibility InputType = "visibility"
 )
 
 type Input struct {
-	Type       string `json:"type"`
-	Data       []byte `json:"data,omitempty"`
-	Rows       int    `json:"rows,omitempty"`
-	Cols       int    `json:"cols,omitempty"`
-	Visibility string `json:"visibility,omitempty"`
+	Type       InputType `json:"type"`
+	Data       []byte    `json:"data,omitempty"`
+	Rows       int       `json:"rows,omitempty"`
+	Cols       int       `json:"cols,omitempty"`
+	Visibility string    `json:"visibility,omitempty"`
 }
 
 type Response struct {
-	Type     string        `json:"type"`
+	Type     ResponseType  `json:"type"`
 	Version  int           `json:"version,omitempty"`
 	Guest    string        `json:"guest,omitempty"`
 	Error    string        `json:"error,omitempty"`

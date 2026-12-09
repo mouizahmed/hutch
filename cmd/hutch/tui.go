@@ -630,6 +630,7 @@ func applyEvent(boxes *[]api.Box, workers *[]api.Worker, e api.Event) {
 		}
 	case api.EventWorkerRemoved:
 		*workers = slices.DeleteFunc(*workers, func(x api.Worker) bool { return x.ID == e.ID })
+	case api.EventAlert, api.EventSynced: // not state
 	}
 }
 

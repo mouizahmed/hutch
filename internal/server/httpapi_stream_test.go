@@ -118,6 +118,7 @@ func TestHTTPAttachWebSocketAndPortPreviewProxy(t *testing.T) {
 						_ = wire.Write(conn, guestproto.Response{Type: guestproto.RespExit, ExitCode: 0})
 						return nil
 					}
+				case guestproto.InputEOF, guestproto.InputVisibility:
 				}
 			}
 		},
