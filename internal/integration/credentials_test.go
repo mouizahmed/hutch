@@ -49,7 +49,7 @@ func TestCredentialIsolation(t *testing.T) {
 	})
 	layer := api.UserLayer{
 		Adapters: map[string]string{
-			"claude.toml": "name=\"claude\"\nstart=\"true\"\nlogin=\"true\"\nhosts=[\"credential.invalid\"]\ncredentials=[{file=\"~/.claude/.credentials.json\",keys=[\"claudeAiOauth\"],secrets=[\"accessToken\",\"refreshToken\"]}]\n",
+			"claude.toml": "name=\"claude\"\nstart=\"true\"\nhosts=[\"credential.invalid\"]\ncredentials=[{file=\"~/.claude/.credentials.json\",keys=[\"claudeAiOauth\"],secrets=[\"accessToken\",\"refreshToken\"]}]\n",
 			"codex.toml":  "name=\"codex\"\nstart=\"true\"\n",
 			"phase9.toml": "name=\"phase9\"\nstart=\"sh\"\nconfig=[\"~/.phase9.json\"]\n[mcp]\nfile=\"~/.phase9.json\"\nkey=\"mcpServers\"\nsecrets=[\"env\"]\n",
 		},
