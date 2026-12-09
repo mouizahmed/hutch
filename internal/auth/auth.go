@@ -33,6 +33,9 @@ type Token struct {
 	TokenType    string    `json:"token_type,omitempty"`
 	Scope        string    `json:"scope,omitempty"`
 	ExpiresAt    time.Time `json:"expires_at,omitempty"`
+	// Raw is the token response as the provider sent it, for providers that
+	// return account details alongside the tokens. Never stored as is.
+	Raw json.RawMessage `json:"-"`
 }
 
 // DeviceConfig configures an RFC 8628 Device Authorization Grant.
@@ -63,7 +66,10 @@ type PKCEConfig struct {
 	RedirectURI string
 	Scope       string
 	ExtraParams map[string]string
-	HTTPClient  *http.Client
+	// JSONBody sends the code exchange as JSON, with the state, as some
+	// providers (Anthropic) expect, instead of a form.
+	JSONBody   bool
+	HTTPClient *http.Client
 }
 
 // PKCESession holds cryptographic state for an in-flight PKCE authorization.
@@ -365,11 +371,20 @@ func ExchangePKCE(ctx context.Context, cfg PKCEConfig, sess *PKCESession, code s
 	if sess.RedirectURI != "" {
 		form.Set("redirect_uri", sess.RedirectURI)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.TokenURL, strings.NewReader(form.Encode()))
+	reqBody, contentType := form.Encode(), "application/x-www-form-urlencoded"
+	if cfg.JSONBody {
+		m := map[string]string{"state": sess.State}
+		for k := range form {
+			m[k] = form.Get(k)
+		}
+		b, _ := json.Marshal(m)
+		reqBody, contentType = string(b), "application/json"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.TokenURL, strings.NewReader(reqBody))
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("Accept", "application/json")
 	resp, err := httpClient(cfg.HTTPClient).Do(req)
 	if err != nil {
@@ -405,6 +420,7 @@ func ExchangePKCE(ctx context.Context, cfg PKCEConfig, sess *PKCESession, code s
 		IDToken:      payload.IDToken,
 		TokenType:    payload.TokenType,
 		Scope:        payload.Scope,
+		Raw:          json.RawMessage(body),
 	}
 	if payload.ExpiresIn > 0 {
 		t.ExpiresAt = time.Now().UTC().Add(time.Duration(payload.ExpiresIn) * time.Second)

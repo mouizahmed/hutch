@@ -72,6 +72,14 @@ type OAuthSpec struct {
 	AuthURL   string `toml:"auth_url"`
 	TokenURL  string `toml:"token_url"`
 	Scope     string `toml:"scope"`
+	// RedirectURI is where a PKCE sign-in ends; a provider page that shows the
+	// code to paste back works without a listener.
+	RedirectURI string `toml:"redirect_uri"`
+	// Params are extra authorize-link parameters the provider expects.
+	Params map[string]string `toml:"params"`
+	// TokenBody is "json" when the token endpoint takes a JSON body rather
+	// than a form.
+	TokenBody string `toml:"token_body"`
 }
 
 // Source is a file or directory under ~, or with Keys only those top-level keys of

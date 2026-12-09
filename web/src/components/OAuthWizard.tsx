@@ -300,9 +300,9 @@ export function OAuthLoginModal({
       >
         <form onSubmit={finish} className="space-y-4" autoComplete="off">
           <p className="text-[13px] text-ink-2">
-            Sign in on the provider's page. It then sends you to a redirect
-            address that may not load; copy that whole address from the address
-            bar, or just the code, and paste it here.
+            Sign in on the provider's page, then paste the code it shows you
+            here. If it sends you to an address that doesn't load instead, paste
+            that whole address from the address bar.
           </p>
           {link ? (
             <a
@@ -321,13 +321,13 @@ export function OAuthLoginModal({
           )}
           <div>
             <label className={label} htmlFor="oauth-callback">
-              Redirect URL or code
+              Code or redirect address
             </label>
             <input
               id="oauth-callback"
               value={callback}
               onChange={(e) => setCallback(e.target.value)}
-              placeholder="http://127.0.0.1:.../callback?code=..."
+              placeholder="Paste the code"
               className={field}
               spellCheck={false}
               autoFocus

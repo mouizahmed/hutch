@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,6 +18,26 @@ import (
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
 )
+
+// tokenRequest reads a token request's fields, sent as a form or as JSON.
+func tokenRequest(r *http.Request) map[string]string {
+	out := map[string]string{}
+	if strings.Contains(r.Header.Get("Content-Type"), "json") {
+		var m map[string]any
+		json.NewDecoder(r.Body).Decode(&m)
+		for k, v := range m {
+			if s, ok := v.(string); ok {
+				out[k] = s
+			}
+		}
+		return out
+	}
+	r.ParseForm()
+	for k := range r.Form {
+		out[k] = r.Form.Get(k)
+	}
+	return out
+}
 
 func newTestServer(t *testing.T) *Server {
 	t.Helper()
@@ -293,8 +314,8 @@ func TestHostOAuthDeviceAndPKCEFlowEndToEnd(t *testing.T) {
 				"interval":         1,
 			})
 		case "/token":
-			r.ParseForm()
-			if r.FormValue("grant_type") == "authorization_code" {
+			f := tokenRequest(r)
+			if f["grant_type"] == "authorization_code" {
 				json.NewEncoder(w).Encode(map[string]any{
 					"access_token":  "pkce_real_access_1234567890",
 					"refresh_token": "pkce_real_refresh_1234567890",
@@ -545,9 +566,9 @@ func TestHTTPOAuthWizard(t *testing.T) {
 				"expires_in":       60, "interval": 1,
 			})
 		case "/token":
-			r.ParseForm()
-			if r.FormValue("grant_type") == "authorization_code" {
-				if r.FormValue("code") != "abc123" {
+			f := tokenRequest(r)
+			if f["grant_type"] == "authorization_code" {
+				if f["code"] != "abc123" {
 					w.WriteHeader(http.StatusBadRequest)
 					json.NewEncoder(w).Encode(map[string]any{"error": "invalid_grant"})
 					return
@@ -707,5 +728,126 @@ func TestHTTPOAuthWizard(t *testing.T) {
 		if strings.Contains(seen.String(), secret) {
 			t.Fatalf("a response leaked %q", secret)
 		}
+	}
+}
+
+// TestClaudeHostLogin logs Claude in from hutchd, as the console's "Log in"
+// and `hutch login claude` do: Claude Code's sign-in link, the pasted
+// code#state, a JSON token request like Claude Code's own, then the login
+// files Claude Code expects, which boxes get with placeholders only.
+func TestClaudeHostLogin(t *testing.T) {
+	var got map[string]string
+	prov := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/oauth/token":
+			got = tokenRequest(r)
+			got["content-type"] = r.Header.Get("Content-Type")
+			json.NewEncoder(w).Encode(map[string]any{
+				"access_token": "sk-ant-oat01-realaccess1234567890", "refresh_token": "sk-ant-ort01-realrefresh1234567890",
+				"expires_in": 28800, "token_type": "Bearer",
+				"scope":        "user:inference user:profile user:sessions:claude_code",
+				"account":      map[string]any{"uuid": "acct-1", "email_address": "ada@example.com"},
+				"organization": map[string]any{"uuid": "org-1", "name": "Ada's Org"},
+			})
+		case "/api/oauth/profile":
+			if r.Header.Get("Authorization") != "Bearer sk-ant-oat01-realaccess1234567890" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{
+				"account":      map[string]any{"uuid": "acct-1", "email": "ada@example.com", "display_name": "Ada", "full_name": "Ada Lovelace"},
+				"organization": map[string]any{"uuid": "org-1", "name": "Ada's Org", "organization_type": "claude_max", "rate_limit_tier": "default_claude_max_20x", "billing_type": "stripe_subscription", "has_extra_usage_enabled": false},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer prov.Close()
+	defer func(u string) { claudeProfileURL = u }(claudeProfileURL)
+	claudeProfileURL = prov.URL + "/api/oauth/profile"
+
+	s := newTestServer(t)
+	s.authHTTPClient = prov.Client()
+	// A sealed API key is superseded by the new login, as with a captured one.
+	raw, _ := json.Marshal(api.AuthSetParams{Name: "claude", APIKey: "sk-ant-api03-oldkey1234567890"})
+	if _, err := s.authSet(t.Context(), raw, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Only the token endpoint is overridden: everything else is claude.toml's.
+	sess, start, err := s.startOAuth(t.Context(), api.AuthOAuthStartParams{Adapter: "claude", TokenURL: prov.URL + "/v1/oauth/token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.addOAuthSession(sess); err != nil {
+		t.Fatal(err)
+	}
+	link, _ := url.Parse(start.AuthorizeURL)
+	q := link.Query()
+	if start.Flow != "pkce" || link.Host != "claude.com" || link.Path != "/cai/oauth/authorize" ||
+		q.Get("client_id") != "9d1c250a-e61b-44d9-88ed-5944d1962f5e" || q.Get("code") != "true" ||
+		q.Get("redirect_uri") != "https://platform.claude.com/oauth/code/callback" || q.Get("code_challenge_method") != "S256" ||
+		!strings.Contains(q.Get("scope"), "user:inference") || q.Get("state") == "" {
+		t.Fatalf("sign-in link = %s", start.AuthorizeURL)
+	}
+	// Anthropic's page shows code#state to paste back.
+	raw, _ = json.Marshal(api.AuthOAuthCompleteParams{SessionID: start.SessionID, CallbackURL: "the-code#" + q.Get("state")})
+	entryAny, err := s.authOAuthComplete(t.Context(), raw, nil)
+	if err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+	if got["content-type"] != "application/json" || got["grant_type"] != "authorization_code" || got["code"] != "the-code" ||
+		got["state"] != q.Get("state") || got["code_verifier"] == "" || got["client_id"] != "9d1c250a-e61b-44d9-88ed-5944d1962f5e" ||
+		got["redirect_uri"] != "https://platform.claude.com/oauth/code/callback" {
+		t.Fatalf("token request = %v", got)
+	}
+	if e := entryAny.(api.AuthEntry); e.Name != "claude" || e.Kind != "oauth" {
+		t.Fatalf("entry = %+v", e)
+	}
+
+	// The stored login is Claude Code's own files.
+	p, err := s.store.layerPart(credentialsPrefix + "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files []guestproto.File
+	json.Unmarshal(p.content, &files)
+	byPath := map[string]map[string]any{}
+	for _, f := range files {
+		var m map[string]any
+		json.Unmarshal(f.Data, &m)
+		byPath[f.Path] = m
+		if !f.Merge || f.Mode != 0o600 {
+			t.Fatalf("%s: merge=%v mode=%o", f.Path, f.Merge, f.Mode)
+		}
+	}
+	creds, _ := byPath["~/.claude/.credentials.json"]["claudeAiOauth"].(map[string]any)
+	acct, _ := byPath["~/.claude.json"]["oauthAccount"].(map[string]any)
+	if creds["accessToken"] != "sk-ant-oat01-realaccess1234567890" || creds["subscriptionType"] != "max" ||
+		creds["rateLimitTier"] != "default_claude_max_20x" || creds["accountUuid"] != "acct-1" || creds["expiresAt"] == nil ||
+		len(creds["scopes"].([]any)) != 3 {
+		t.Fatalf("claudeAiOauth = %v", creds)
+	}
+	if acct["emailAddress"] != "ada@example.com" || acct["organizationName"] != "Ada's Org" || acct["displayName"] != "Ada" ||
+		acct["organizationType"] != "claude_max" || acct["profileFetchedAt"] == nil {
+		t.Fatalf("oauthAccount = %v", acct)
+	}
+
+	// Boxes get placeholders; the sealed API key is gone.
+	boxFiles, err := s.boxFiles([]string{"claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, _ := json.Marshal(boxFiles)
+	for _, f := range boxFiles {
+		all = append(all, f.Data...)
+	}
+	if strings.Contains(string(all), "realaccess") || strings.Contains(string(all), "realrefresh") || !strings.Contains(string(all), "accessToken") {
+		t.Fatalf("box files = %s", all)
+	}
+	st, _ := s.authStatus(t.Context(), nil, nil)
+	stJSON, _ := json.Marshal(st)
+	if strings.Contains(string(stJSON), `"api_key"`) || strings.Contains(string(stJSON), "real") {
+		t.Fatalf("status after login = %s", stJSON)
 	}
 }

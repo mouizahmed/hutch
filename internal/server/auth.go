@@ -817,6 +817,9 @@ func (s *Server) startOAuth(ctx context.Context, p api.AuthOAuthStartParams) (*o
 	authURL := strings.TrimSpace(p.AuthURL)
 	tokenURL := strings.TrimSpace(p.TokenURL)
 	scope := strings.TrimSpace(p.Scope)
+	redirectURI := strings.TrimSpace(p.RedirectURI)
+	var params map[string]string
+	jsonBody := false
 	if a.OAuth != nil {
 		flow = cmp.Or(flow, a.OAuth.Flow)
 		clientID = cmp.Or(clientID, a.OAuth.ClientID)
@@ -824,6 +827,9 @@ func (s *Server) startOAuth(ctx context.Context, p api.AuthOAuthStartParams) (*o
 		authURL = cmp.Or(authURL, a.OAuth.AuthURL)
 		tokenURL = cmp.Or(tokenURL, a.OAuth.TokenURL)
 		scope = cmp.Or(scope, a.OAuth.Scope)
+		redirectURI = cmp.Or(redirectURI, a.OAuth.RedirectURI)
+		params = a.OAuth.Params
+		jsonBody = a.OAuth.TokenBody == "json"
 	}
 	if flow == "" {
 		return nil, res, oauthInputError{fmt.Errorf("adapter %q does not support host-side OAuth; use hutch login %s or hutch auth set %s", p.Adapter, p.Adapter, p.Adapter)}
@@ -867,8 +873,10 @@ func (s *Server) startOAuth(ctx context.Context, p api.AuthOAuthStartParams) (*o
 			ClientID:    clientID,
 			AuthURL:     authURL,
 			TokenURL:    tokenURL,
-			RedirectURI: strings.TrimSpace(p.RedirectURI),
+			RedirectURI: redirectURI,
 			Scope:       scope,
+			ExtraParams: params,
+			JSONBody:    jsonBody,
 			HTTPClient:  s.authHTTPClient,
 		}
 		ps, err := auth.StartPKCE(cfg)
@@ -962,17 +970,34 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 	}
 	now := time.Now().UTC()
 
+	// For gh and Claude, hutchd writes the login files the tool's own login
+	// would leave, so boxes use them exactly like a captured login.
+	var files []guestproto.File
+	switch id {
+	case "gh":
+		files = synthesizeGHFiles(tok.AccessToken)
+	case "claude":
+		if files, err = s.claudeLoginFiles(ctx, tok); err != nil {
+			return api.AuthEntry{}, err
+		}
+	}
+
 	s.keysMu.Lock()
-	if id == "gh" {
-		files := synthesizeGHFiles(tok.AccessToken)
+	if files != nil {
 		data, _ := json.Marshal(files)
-		if _, _, err := s.store.putLayerPart(credentialsPrefix+"gh", -1, data); err != nil {
+		if _, _, err := s.store.putLayerPart(credentialsPrefix+a.Name, -1, data); err != nil {
 			s.keysMu.Unlock()
 			return api.AuthEntry{}, err
 		}
 		if err := s.syncSecrets(a, files); err != nil {
 			s.keysMu.Unlock()
 			return api.AuthEntry{}, err
+		}
+		if id != "gh" {
+			// As with a captured login, a new login supersedes a sealed API
+			// key for the same adapter, so the key doesn't shadow it.
+			_ = s.store.deleteLayerPart(authRecordPrefix + a.Name)
+			_ = s.store.deleteLayerPart(authKeysPrefix + a.Name)
 		}
 	} else {
 		var secs []keys.Secret
@@ -1017,8 +1042,11 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 
 	s.loginWorks(id)
 	s.pushKeys(ctx, nil)
-	if id == "gh" {
-		s.pushLogin(ctx, "gh")
+	if files != nil {
+		s.pushLogin(ctx, a.Name)
+		if id != "gh" {
+			s.pushAuthEnv(ctx, a.Name)
+		}
 	}
 	return api.AuthEntry{
 		Name:      id,
