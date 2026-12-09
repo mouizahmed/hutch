@@ -30,7 +30,7 @@ func (s *Server) threadNew(ctx context.Context, params json.RawMessage, _ *rpc.O
 	}
 	var err error
 	if p.Autonomy, err = agents.ParseAutonomy(p.Autonomy); err != nil {
-		return nil, err
+		return nil, rpc.Errorf(rpc.Invalid, "%w", err)
 	}
 	set, err := s.adapters()
 	if err != nil {

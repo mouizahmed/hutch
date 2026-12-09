@@ -18,6 +18,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/firecracker"
 	"github.com/mouizahmed/hutch/internal/keys"
+	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 // Worker manages boxes under Root (an XFS volume with reflink):
@@ -204,11 +205,11 @@ func (w *Worker) Get(id string) (*Box, error) { return w.load(id) }
 
 func (w *Worker) load(id string) (*Box, error) {
 	if !validID.MatchString(id) {
-		return nil, fmt.Errorf("invalid box id %q", id)
+		return nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", id)
 	}
 	b, err := os.ReadFile(filepath.Join(w.boxDir(id), "box.json"))
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("no box %q", id)
+		return nil, rpc.Errorf(rpc.NotFound, "no box %q", id)
 	}
 	if err != nil {
 		return nil, err
@@ -234,7 +235,7 @@ func (w *Worker) lock(id string) (func(), error) {
 	name := filepath.Join(w.Root, "boxes", ".slots.lock")
 	if id != "" {
 		if !validID.MatchString(id) {
-			return nil, fmt.Errorf("invalid box id %q", id)
+			return nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", id)
 		}
 		name = filepath.Join(w.Root, "boxes", "."+id+".lock")
 	}

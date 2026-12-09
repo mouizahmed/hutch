@@ -53,14 +53,6 @@ type previewGrant struct {
 
 func previewKey(box string, port any) string { return fmt.Sprintf("%s/%v", box, port) }
 
-func writeJSONErrorCode(w http.ResponseWriter, status int, code, msg string) {
-	body := map[string]string{"error": msg}
-	if code != "" {
-		body["code"] = code
-	}
-	writeJSON(w, status, body)
-}
-
 // isCookieAuth reports whether r authenticated via the browser session cookie
 // (rather than an explicit Authorization: Bearer header).
 func isCookieAuth(r *http.Request) bool {

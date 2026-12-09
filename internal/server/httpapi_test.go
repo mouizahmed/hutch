@@ -499,11 +499,13 @@ func TestHTTPBoxesExecFilesDiffAndRun(t *testing.T) {
 	}
 	resp.Body.Close()
 
-	// GET /v1/boxes/missing -> 404
+	// GET /v1/boxes/missing -> 404, in the one error shape
 	resp = doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/boxes/missing", admin.Secret, nil)
+	var apiErr struct{ Error, Code string }
+	_ = json.NewDecoder(resp.Body).Decode(&apiErr)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("GET /v1/boxes/missing status = %d, want 404", resp.StatusCode)
+	if resp.StatusCode != http.StatusNotFound || apiErr.Code != "not_found" || apiErr.Error != `no box "missing"` {
+		t.Fatalf("GET /v1/boxes/missing = %d %+v, want 404 not_found", resp.StatusCode, apiErr)
 	}
 
 	// POST /v1/boxes/dev-1/exec

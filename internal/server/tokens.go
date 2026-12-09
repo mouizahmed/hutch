@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -41,7 +40,7 @@ func normalizeTokenScopes(raw []string) ([]string, error) {
 			continue
 		}
 		if !slices.Contains(validTokenScopes, s) {
-			return nil, fmt.Errorf("unknown token scope %q (valid: %s)", s, strings.Join(validTokenScopes, ", "))
+			return nil, rpc.Errorf(rpc.Invalid, "unknown token scope %q (valid: %s)", s, strings.Join(validTokenScopes, ", "))
 		}
 		if !seen[s] {
 			seen[s] = true
@@ -77,11 +76,11 @@ func parseTokenTTL(ttl string) (time.Duration, error) {
 	if err != nil {
 		d, err = config.ParseDuration(ttl)
 		if err != nil {
-			return 0, fmt.Errorf("invalid ttl %q: %w", ttl, err)
+			return 0, rpc.Errorf(rpc.Invalid, "invalid ttl %q: %w", ttl, err)
 		}
 	}
 	if d <= 0 {
-		return 0, fmt.Errorf("ttl must be positive, got %q", ttl)
+		return 0, rpc.Errorf(rpc.Invalid, "ttl must be positive, got %q", ttl)
 	}
 	return d, nil
 }
@@ -89,7 +88,7 @@ func parseTokenTTL(ttl string) (time.Duration, error) {
 func (s *Server) createToken(p api.TokenCreateParams) (api.TokenCreateResult, error) {
 	name := strings.TrimSpace(p.Name)
 	if name == "" {
-		return api.TokenCreateResult{}, fmt.Errorf("token name is required")
+		return api.TokenCreateResult{}, rpc.Errorf(rpc.Invalid, "token name is required")
 	}
 	scopes, err := normalizeTokenScopes(p.Scopes)
 	if err != nil {
@@ -167,7 +166,7 @@ func (s *Server) tokenRm(_ context.Context, params json.RawMessage, _ *rpc.Out) 
 	}
 	id := strings.TrimSpace(p.ID)
 	if id == "" {
-		return nil, fmt.Errorf("token id is required")
+		return nil, rpc.Errorf(rpc.Invalid, "token id is required")
 	}
 	return nil, s.store.deleteAPIToken(id)
 }
@@ -259,7 +258,7 @@ func (s *store) deleteAPIToken(id string) error {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("no token %q", id)
+		return rpc.Errorf(rpc.NotFound, "no token %q", id)
 	}
 	return nil
 }

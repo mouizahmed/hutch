@@ -339,7 +339,7 @@ func (s *Server) authRecordFor(p *api.AuthSetParams) (authRecord, error) {
 		return authRecord{}, fmt.Errorf("invalid base_url_env variable name %q", rec.BaseURLEnv)
 	}
 	if len(hosts) == 0 {
-		return authRecord{}, errors.New("at least one allowed HTTPS host is required")
+		return authRecord{}, rpc.Errorf(rpc.Invalid, "at least one allowed HTTPS host is required")
 	}
 	rec.Hosts = hosts
 	return rec, nil

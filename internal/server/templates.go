@@ -101,10 +101,10 @@ func (s *Server) buildBox(ctx context.Context, proj api.Project, p api.TemplateP
 	defer cancel()
 	if existing, err := s.store.box(id); err == nil {
 		if diagnostic {
-			return api.Box{}, fmt.Errorf("diagnostic box %s already exists", id)
+			return api.Box{}, rpc.Errorf(rpc.Conflict, "diagnostic box %s already exists", id)
 		}
 		if existing.Kind != api.BoxTemplate {
-			return api.Box{}, fmt.Errorf("box %s already exists and is not a template box", id)
+			return api.Box{}, rpc.Errorf(rpc.Conflict, "box %s already exists and is not a template box", id)
 		}
 		fmt.Fprintf(stdout, "Replacing the template box %s; changes made in it by hand are discarded.\n", id)
 		if err := s.removeBox(ctx, id); err != nil {
@@ -793,7 +793,7 @@ func (s *Server) projectRm(ctx context.Context, params json.RawMessage, _ *rpc.O
 		owned = append(owned, b.ID)
 	}
 	if len(work) > 0 {
-		return nil, fmt.Errorf("remove its boxes first: %s", strings.Join(work, ", "))
+		return nil, rpc.Errorf(rpc.Conflict, "remove its boxes first: %s", strings.Join(work, ", "))
 	}
 	for _, id := range owned {
 		if err := s.removeBox(ctx, id); err != nil {

@@ -1,0 +1,52 @@
+package rpc
+
+import (
+	"errors"
+	"fmt"
+)
+
+// Kind classifies an error for whoever answers it: the HTTP API picks its
+// status and code by it. An error with no Kind is the server's fault.
+type Kind string
+
+const (
+	NotFound Kind = "not_found"
+	Conflict Kind = "conflict"
+	Invalid  Kind = "invalid"
+)
+
+// Error is an error of a Kind. The kind crosses an RPC with the message.
+type Error struct {
+	Kind Kind
+	err  error
+}
+
+func (e *Error) Error() string { return e.err.Error() }
+func (e *Error) Unwrap() error { return e.err }
+
+// Errorf is fmt.Errorf (wrapping included) with a Kind.
+func Errorf(kind Kind, format string, a ...any) error {
+	return &Error{Kind: kind, err: fmt.Errorf(format, a...)}
+}
+
+// KindOf is err's Kind, or empty.
+func KindOf(err error) Kind {
+	var e *Error
+	if errors.As(err, &e) {
+		return e.Kind
+	}
+	return ""
+}
+
+// errorFrame is the frame that carries err.
+func errorFrame(err error) Frame {
+	return Frame{Type: FrameError, Error: err.Error(), Code: KindOf(err)}
+}
+
+// Err is the error a received error frame carries.
+func (f Frame) Err() error {
+	if f.Code != "" {
+		return &Error{Kind: f.Code, err: errors.New(f.Error)}
+	}
+	return errors.New(f.Error)
+}

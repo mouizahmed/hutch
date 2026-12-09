@@ -2,6 +2,8 @@ package rpc
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"testing"
@@ -162,5 +164,42 @@ func TestTerminalFrameValidationAndTyped(t *testing.T) {
 	code, err := Exec(t.Context(), client, "echo", echoParams{Value: "ok"}, io.Discard, io.Discard)
 	if code != -1 || err == nil || err.Error() != "unexpected result frame" {
 		t.Fatalf("Exec on result handler: got (%d, %v), want (-1, unexpected result frame)", code, err)
+	}
+}
+
+// An error's Kind crosses the call; an error without one arrives without one.
+func TestErrorKindCrossesCall(t *testing.T) {
+	a, b := net.Pipe()
+	cfg := yamux.DefaultConfig()
+	cfg.LogOutput = io.Discard
+	client, err := yamux.Client(a, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := yamux.Server(b, cfg)
+	if err != nil {
+		client.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		client.Close()
+		server.Close()
+	})
+	mux := Mux{
+		"missing": Typed(func(context.Context, struct{}, *Out) (any, error) {
+			return nil, fmt.Errorf("looking: %w", Errorf(NotFound, "no box %q", "b1"))
+		}),
+		"broken": Typed(func(context.Context, struct{}, *Out) (any, error) {
+			return nil, errors.New("disk on fire")
+		}),
+	}
+	go Serve(t.Context(), server, mux, nil)
+
+	err = Call(t.Context(), client, "missing", struct{}{}, nil)
+	if KindOf(err) != NotFound || err.Error() != `looking: no box "b1"` {
+		t.Fatalf("got %v (%q)", err, KindOf(err))
+	}
+	if err := Call(t.Context(), client, "broken", struct{}{}, nil); err == nil || KindOf(err) != "" {
+		t.Fatalf("got %v (%q)", err, KindOf(err))
 	}
 }

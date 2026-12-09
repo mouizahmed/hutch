@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 // The console's Git panel: structured status, per-file diffs, and the manual
@@ -434,7 +435,7 @@ func (s *Server) httpGitBranches(w http.ResponseWriter, r *http.Request, _ *api.
 // gitPath checks a repository-relative path from the browser.
 func gitPath(p string) (string, error) {
 	if p == "" {
-		return "", errors.New("path is required")
+		return "", rpc.Errorf(rpc.Invalid, "path is required")
 	}
 	if strings.ContainsRune(p, 0) {
 		return "", errors.New("invalid path")

@@ -324,7 +324,7 @@ func (s *Server) checkFits(n need) error {
 	if len(candidates) == 0 {
 		return errors.New("no machine runs boxes (machine.run_boxes = false on every one): add one with hutch machine add <ssh-host>")
 	}
-	return fmt.Errorf("a %s box doesn't fit any machine (%s); choose a smaller size, or add a bigger machine",
+	return rpc.Errorf(rpc.Invalid, "a %s box doesn't fit any machine (%s); choose a smaller size, or add a bigger machine",
 		n, strings.Join(candidates, "; "))
 }
 
@@ -399,7 +399,7 @@ func (s *Server) copyVersion(ctx context.Context, w *workerConn, v api.Template,
 		if store.Owner, gen, err = s.latestSnapshot(ctx, store); err == nil {
 			s.hostProject(ctx, w, v.Project)
 			err = rpc.Call(ctx, w.sess, api.BoxRestore, api.RestoreParams{ID: buildBox, Store: *store, Generation: gen}, nil)
-			if err != nil && strings.Contains(err.Error(), "already exists") {
+			if rpc.KindOf(err) == rpc.Conflict {
 				err = nil // the worker has it; the server hadn't recorded it
 			}
 		}

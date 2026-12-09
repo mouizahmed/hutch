@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -197,38 +198,58 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// writeJSONError answers with the one error shape: {"error", "code"}, the code
+// named after the status.
 func writeJSONError(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]string{"error": msg})
+	writeJSONErrorCode(w, status, "", msg)
 }
 
+// writeJSONErrorCode answers with a code more specific than the status's.
+func writeJSONErrorCode(w http.ResponseWriter, status int, code, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg, "code": cmp.Or(code, statusCode(status))})
+}
+
+func statusCode(status int) string {
+	switch status {
+	case http.StatusBadRequest:
+		return string(rpc.Invalid)
+	case http.StatusUnauthorized:
+		return "unauthorized"
+	case http.StatusForbidden:
+		return "forbidden"
+	case http.StatusNotFound:
+		return string(rpc.NotFound)
+	case http.StatusConflict:
+		return string(rpc.Conflict)
+	case http.StatusRequestEntityTooLarge:
+		return "too_large"
+	case http.StatusTooManyRequests:
+		return "rate_limited"
+	case http.StatusServiceUnavailable:
+		return "unavailable"
+	}
+	if status >= 500 {
+		return "internal"
+	}
+	return "error"
+}
+
+// writeErr answers with err, its status set by its rpc.Kind.
 func writeErr(w http.ResponseWriter, err error) {
 	if err == nil {
 		return
 	}
-	msg := err.Error()
-	switch {
-	case strings.HasPrefix(msg, "no box "),
-		strings.HasPrefix(msg, "no token "),
-		strings.HasPrefix(msg, "no project "):
-		writeJSONError(w, http.StatusNotFound, msg)
-	case strings.Contains(msg, "already exists"),
-		strings.Contains(msg, "remove its boxes first"):
-		writeJSONError(w, http.StatusConflict, msg)
-	case strings.Contains(msg, "is required"),
-		strings.Contains(msg, "unknown token scope"),
-		strings.Contains(msg, "invalid ttl"),
-		strings.Contains(msg, "ttl must be positive"),
-		strings.Contains(msg, "outside the box"),
-		strings.Contains(msg, "invalid box id"),
-		strings.Contains(msg, "invalid image name"),
-		strings.Contains(msg, "invalid domain"),
-		strings.Contains(msg, "invalid egress"),
-		strings.Contains(msg, "not allowed in network.domains"),
-		strings.Contains(msg, "doesn't fit any machine"):
-		writeJSONError(w, http.StatusBadRequest, msg)
-	default:
-		writeJSONError(w, http.StatusInternalServerError, msg)
+	status := http.StatusInternalServerError
+	switch rpc.KindOf(err) {
+	case rpc.NotFound:
+		status = http.StatusNotFound
+	case rpc.Conflict:
+		status = http.StatusConflict
+	case rpc.Invalid:
+		status = http.StatusBadRequest
+	case "":
 	}
+	writeJSONError(w, status, err.Error())
 }
 
 func decodeJSONBody(r *http.Request, dst any, allowEmpty bool) error {
@@ -360,7 +381,7 @@ func (s *Server) getBoxByID(ctx context.Context, id string) (api.Box, error) {
 			return b, nil
 		}
 	}
-	return api.Box{}, fmt.Errorf("no box %q", id)
+	return api.Box{}, rpc.Errorf(rpc.NotFound, "no box %q", id)
 }
 
 func (s *Server) httpListBoxes(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
@@ -628,7 +649,7 @@ func (s *Server) execInBox(ctx context.Context, id string, req execHTTPRequest) 
 		argv = []string{"sh", "-lc", req.Command}
 	}
 	if len(argv) == 0 {
-		return execHTTPResponse{}, fmt.Errorf("command or argv is required")
+		return execHTTPResponse{}, rpc.Errorf(rpc.Invalid, "command or argv is required")
 	}
 	user := strings.TrimSpace(req.User)
 	if user == "" {
@@ -933,7 +954,7 @@ type writeFileHTTPRequest struct {
 func (s *Server) writeBoxFile(ctx context.Context, id, rawPath, content string) (string, int, error) {
 	rawPath = strings.TrimSpace(rawPath)
 	if rawPath == "" {
-		return "", 0, fmt.Errorf("path is required")
+		return "", 0, rpc.Errorf(rpc.Invalid, "path is required")
 	}
 	resolved := resolveBoxPath(rawPath)
 	w, err := s.awake(ctx, id)
@@ -1437,6 +1458,17 @@ func (s *Server) httpOpenAPI(w http.ResponseWriter, _ *http.Request) {
 			"version": version.String(),
 		},
 		"components": map[string]any{
+			// Every error response, whatever the endpoint.
+			"schemas": map[string]any{
+				"Error": map[string]any{
+					"type":     "object",
+					"required": []string{"error", "code"},
+					"properties": map[string]any{
+						"error": map[string]any{"type": "string"},
+						"code":  map[string]any{"type": "string", "description": "invalid, unauthorized, forbidden, not_found, conflict, too_large, rate_limited, unavailable, internal, or a more specific code such as box_asleep or git_failed"},
+					},
+				},
+			},
 			"securitySchemes": map[string]any{
 				"bearerAuth": map[string]any{
 					"type":   "http",

@@ -22,16 +22,17 @@ import (
 	"github.com/mouizahmed/hutch/internal/firecracker"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
+	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 // Boot creates a box from an image and cold boots it. The image's disk is grown to
 // diskBytes when that is larger.
 func (w *Worker) Boot(ctx context.Context, id, image string, vcpus, memMiB int, diskBytes int64, idle Idle, allow []string, store *Store, egress ...keys.EgressPolicy) (*Box, error) {
 	if !validID.MatchString(id) {
-		return nil, fmt.Errorf("invalid box id %q", id)
+		return nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", id)
 	}
 	if image == "" || image == "." || strings.Contains(image, "/") || strings.Contains(image, "..") {
-		return nil, fmt.Errorf("invalid image name %q", image)
+		return nil, rpc.Errorf(rpc.Invalid, "invalid image name %q", image)
 	}
 	unlock, err := w.lock(id)
 	if err != nil {
@@ -40,7 +41,7 @@ func (w *Worker) Boot(ctx context.Context, id, image string, vcpus, memMiB int, 
 	defer unlock()
 	if err := os.Mkdir(w.boxDir(id), 0o755); err != nil {
 		if errors.Is(err, os.ErrExist) {
-			return nil, fmt.Errorf("box %q already exists", id)
+			return nil, rpc.Errorf(rpc.Conflict, "box %q already exists", id)
 		}
 		return nil, err
 	}
@@ -91,10 +92,10 @@ func growDisk(path string, size int64) error {
 // frozen this way.
 func (w *Worker) Rename(id, newID string, store *Store) (*Box, error) {
 	if !validID.MatchString(id) {
-		return nil, fmt.Errorf("invalid box id %q", id)
+		return nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", id)
 	}
 	if !validID.MatchString(newID) {
-		return nil, fmt.Errorf("invalid box id %q", newID)
+		return nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", newID)
 	}
 	if id == newID {
 		return nil, fmt.Errorf("box %q already has that id", id)
@@ -118,7 +119,7 @@ func (w *Worker) Rename(id, newID string, store *Store) (*Box, error) {
 		return nil, fmt.Errorf("box %q must be asleep to rename it", id)
 	}
 	if _, err := os.Stat(w.boxDir(newID)); err == nil {
-		return nil, fmt.Errorf("box %q already exists", newID)
+		return nil, rpc.Errorf(rpc.Conflict, "box %q already exists", newID)
 	}
 	if err := os.Rename(w.boxDir(id), w.boxDir(newID)); err != nil {
 		return nil, err
@@ -136,10 +137,10 @@ func (w *Worker) Rename(id, newID string, store *Store) (*Box, error) {
 // the memory file is shared copy-on-write until the new box writes to it.
 func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []string, store *Store, egress ...keys.EgressPolicy) (*Box, error) {
 	if !validID.MatchString(srcID) {
-		return nil, fmt.Errorf("invalid box id %q", srcID)
+		return nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", srcID)
 	}
 	if !validID.MatchString(id) {
-		return nil, fmt.Errorf("invalid box id %q", id)
+		return nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", id)
 	}
 	if srcID == id {
 		return nil, fmt.Errorf("cannot fork box %q onto itself", id)
@@ -167,7 +168,7 @@ func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []
 	if err := os.Mkdir(w.boxDir(id), 0o755); err != nil {
 		unlockSrc()
 		if errors.Is(err, os.ErrExist) {
-			return nil, fmt.Errorf("box %q already exists", id)
+			return nil, rpc.Errorf(rpc.Conflict, "box %q already exists", id)
 		}
 		return nil, err
 	}

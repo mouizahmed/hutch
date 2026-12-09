@@ -44,6 +44,10 @@ Scopes: `admin`, `boxes:read`, `boxes:write`, `exec`, `run`, `events`. Add `--bo
 - `GET/POST /v1/tokens`, `DELETE /v1/tokens/{id}` (`admin` scope)
 - `POST /mcp` — authenticated Streamable HTTP MCP endpoint (enforces token scopes & box allowlists)
 
+### Errors
+
+Every error is JSON, `{"error": "<message>", "code": "<code>"}`. The code names the status (`invalid`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `too_large`, `rate_limited`, `unavailable`, `internal`), or is more specific where a client can act on it: `box_asleep`, `inbound_locked`, `thread_exited`, `git_failed`, `stale`.
+
 ### Domain-Restricted Egress (`network.egress = "allowlist"`)
 
 Set `network.egress = "allowlist"` and `network.domains = ["proxy.golang.org", "*.npmjs.org"]` in config (or pass `"egress": "allowlist", "domains": [...]` to `POST /v1/boxes`):

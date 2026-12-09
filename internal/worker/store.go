@@ -13,6 +13,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/bucket"
 	"github.com/mouizahmed/hutch/internal/durable"
+	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 // The files of a snapshot, a Firecracker VM's or a gVisor sandbox's; an archived
@@ -172,7 +173,7 @@ func uploadFile(ctx context.Context, s *durable.Store, k durable.Key, f *os.File
 // another snapshot class.
 func (w *Worker) Restore(ctx context.Context, id string, store *Store, gen int, s *durable.Store, k durable.Key) (*Box, error) {
 	if !validID.MatchString(id) {
-		return nil, fmt.Errorf("invalid box id %q", id)
+		return nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", id)
 	}
 	unlock, err := w.lock(id)
 	if err != nil {
@@ -180,7 +181,7 @@ func (w *Worker) Restore(ctx context.Context, id string, store *Store, gen int, 
 	}
 	defer unlock()
 	if _, err := os.Stat(w.boxDir(id)); err == nil {
-		return nil, fmt.Errorf("box %q already exists", id)
+		return nil, rpc.Errorf(rpc.Conflict, "box %q already exists", id)
 	}
 	name := ManifestName(store, gen)
 	m, err := s.GetManifest(ctx, k, name)

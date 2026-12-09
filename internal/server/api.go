@@ -169,7 +169,7 @@ func (s *Server) boxBoot(ctx context.Context, params json.RawMessage, out *rpc.O
 		return nil, err
 	}
 	if _, err := s.store.box(p.ID); err == nil {
-		return nil, fmt.Errorf("box %q already exists", p.ID)
+		return nil, rpc.Errorf(rpc.Conflict, "box %q already exists", p.ID)
 	}
 	creds := p.Credentials
 	if creds == nil {
@@ -232,7 +232,7 @@ func (s *Server) boxFork(ctx context.Context, params json.RawMessage, out *rpc.O
 		return nil, err
 	}
 	if _, err := s.store.box(p.ID); err == nil {
-		return nil, fmt.Errorf("box %q already exists", p.ID)
+		return nil, rpc.Errorf(rpc.Conflict, "box %q already exists", p.ID)
 	}
 	if p.Project != "" {
 		stdout, stderr := out.Writers()

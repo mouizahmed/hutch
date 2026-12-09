@@ -35,6 +35,7 @@ type Frame struct {
 	Type     string          `json:"type"`
 	Result   json.RawMessage `json:"result,omitempty"`
 	Error    string          `json:"error,omitempty"`
+	Code     Kind            `json:"code,omitempty"` // an error frame's Kind
 	Data     []byte          `json:"data,omitempty"`
 	ExitCode int             `json:"exit_code,omitempty"`
 }
@@ -157,7 +158,7 @@ func handle(ctx context.Context, conn net.Conn, mux Mux, streams Streams) {
 	result, err := h(ctx, req.Params, out)
 	switch {
 	case err != nil:
-		out.send(Frame{Type: FrameError, Error: err.Error()})
+		out.send(errorFrame(err))
 	default:
 		if code, ok := result.(ExitCode); ok {
 			out.send(Frame{Type: FrameExit, ExitCode: int(code)})
@@ -189,7 +190,7 @@ func Stream(ctx context.Context, sess *yamux.Session, method string, params any,
 			return fmt.Errorf("%s: %w", method, err)
 		}
 		if f.Type == FrameError {
-			return errors.New(f.Error)
+			return f.Err()
 		}
 		if err := onFrame(f); err != nil {
 			return err
@@ -304,7 +305,7 @@ func Relay(ctx context.Context, to *yamux.Session, method string, params json.Ra
 
 // WriteError ends a stream with an error frame.
 func WriteError(conn net.Conn, err error) error {
-	return wire.WriteMax(conn, Frame{Type: FrameError, Error: err.Error()}, wire.MaxRPCFrame)
+	return wire.WriteMax(conn, errorFrame(err), wire.MaxRPCFrame)
 }
 
 // OpenStream sends a request for a StreamHandler and returns the stream.

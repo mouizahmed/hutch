@@ -102,7 +102,7 @@ type projectSecretsPutHTTPRequest struct {
 func normalizeProjectRepo(raw string) (string, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
-		return "", errors.New("repo is required")
+		return "", rpc.Errorf(rpc.Invalid, "repo is required")
 	}
 	if strings.ContainsAny(s, " \t\r\n") {
 		return "", errors.New("invalid repo URL: contains whitespace")
@@ -138,7 +138,7 @@ func normalizeProjectRepo(raw string) (string, error) {
 func validateSecretPath(raw string) (string, error) {
 	p := strings.TrimSpace(raw)
 	if p == "" {
-		return "", errors.New("secret path is required")
+		return "", rpc.Errorf(rpc.Invalid, "secret path is required")
 	}
 	if strings.HasPrefix(p, "/") || strings.Contains(p, "\\") || strings.ContainsRune(p, 0) {
 		return "", errors.New("secret path must be relative to /workspace")

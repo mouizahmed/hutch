@@ -155,7 +155,7 @@ func threadDir(b api.Box, dir string) (string, error) {
 		dir = root + strings.TrimPrefix(dir, workspace)
 	}
 	if rel, err := filepath.Rel(root, dir); err != nil || rel == ".." || strings.HasPrefix(rel, "../") || !filepath.IsAbs(dir) {
-		return "", fmt.Errorf("%s is outside the box's %s", dir, root)
+		return "", rpc.Errorf(rpc.Invalid, "%s is outside the box's %s", dir, root)
 	}
 	return dir, nil
 }

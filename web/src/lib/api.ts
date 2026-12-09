@@ -614,6 +614,21 @@ export class APIError extends Error {
   }
 }
 
+/** The error a failed response carries: hutchd's {"error", "code"}, or its text. */
+function apiError(resp: Response, text: string): APIError {
+  // A proxy's HTML error page is no message.
+  let msg = text && !text.trimStart().startsWith("<") ? text.trim() : `${resp.status} ${resp.statusText}`;
+  let code: string | undefined;
+  try {
+    const obj = JSON.parse(text) as { error?: string; code?: string };
+    if (obj.error) msg = obj.error;
+    code = obj.code;
+  } catch {
+    // not JSON: the text is the message
+  }
+  return new APIError(msg, resp.status, code);
+}
+
 export class HutchAPI {
   private async request<T>(path: string, init?: RequestInit): Promise<T> {
     const headers = new Headers(init?.headers);
@@ -626,21 +641,13 @@ export class HutchAPI {
       credentials: "same-origin",
     });
     const text = await resp.text();
-    let parsed: unknown = null;
-    if (text) {
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        parsed = text;
-      }
+    if (!resp.ok) throw apiError(resp, text);
+    if (!text) return null as T;
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      return text as T;
     }
-    if (!resp.ok) {
-      const obj = typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : null;
-      const msg = obj && "error" in obj ? String(obj.error) : `${resp.status} ${resp.statusText}`;
-      const code = obj && "code" in obj ? String(obj.code) : undefined;
-      throw new APIError(msg, resp.status, code);
-    }
-    return parsed as T;
   }
 
   health() {
@@ -1131,19 +1138,7 @@ export class HutchAPI {
       body: JSON.stringify({ ...body, stream: true }),
       signal: opts.signal,
     });
-    if (!resp.ok || !resp.body) {
-      const txt = await resp.text();
-      let msg = `${resp.status} ${resp.statusText}`;
-      let code: string | undefined;
-      try {
-        const obj = JSON.parse(txt) as { error?: string; code?: string };
-        if (obj.error) msg = obj.error;
-        code = obj.code;
-      } catch {
-        if (txt) msg = txt;
-      }
-      throw new APIError(msg, resp.status, code);
-    }
+    if (!resp.ok || !resp.body) throw apiError(resp, await resp.text());
     const reader = resp.body.getReader();
     const decoder = new TextDecoder();
     let buf = "";
@@ -1189,19 +1184,7 @@ export class HutchAPI {
       body: JSON.stringify(body),
       signal: opts.signal,
     });
-    if (!resp.ok || !resp.body) {
-      const txt = await resp.text();
-      let msg = `${resp.status} ${resp.statusText}`;
-      let code: string | undefined;
-      try {
-        const obj = JSON.parse(txt) as { error?: string; code?: string };
-        if (obj.error) msg = obj.error;
-        code = obj.code;
-      } catch {
-        if (txt) msg = txt;
-      }
-      throw new APIError(msg, resp.status, code);
-    }
+    if (!resp.ok || !resp.body) throw apiError(resp, await resp.text());
     const reader = resp.body.getReader();
     const decoder = new TextDecoder();
     let buf = "";

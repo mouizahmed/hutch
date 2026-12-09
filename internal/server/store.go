@@ -18,6 +18,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/durable"
 	"github.com/mouizahmed/hutch/internal/keys"
+	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 const schema = `
@@ -425,7 +426,7 @@ func scanBox(s rowScanner) (api.Box, error) {
 func (s *store) box(id string) (api.Box, error) {
 	b, err := scanBox(s.db.QueryRow(boxSelect+` WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
-		return b, fmt.Errorf("no box %q", id)
+		return b, rpc.Errorf(rpc.NotFound, "no box %q", id)
 	}
 	return b, err
 }
@@ -676,7 +677,7 @@ func (s *store) project(id string) (api.Project, error) {
 	var peaks string
 	err := s.db.QueryRow(`SELECT slug, peaks, confirmed FROM projects WHERE id = ?`, id).Scan(&p.Slug, &peaks, &p.Confirmed)
 	if errors.Is(err, sql.ErrNoRows) {
-		return p, fmt.Errorf("no project %s on the machine (run hutch init)", id)
+		return p, rpc.Errorf(rpc.NotFound, "no project %s on the machine (run hutch init)", id)
 	}
 	if err == nil && peaks != "" {
 		p.Peaks = &api.Peaks{}

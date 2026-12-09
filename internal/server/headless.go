@@ -20,10 +20,10 @@ import (
 func (s *Server) runHeadless(ctx context.Context, p api.RunParams, emit func(headless.Event) error) error {
 	p.ID = strings.TrimSpace(p.ID)
 	if p.ID == "" {
-		return fmt.Errorf("box id is required")
+		return rpc.Errorf(rpc.Invalid, "box id is required")
 	}
 	if strings.TrimSpace(p.Prompt) == "" {
-		return fmt.Errorf("prompt is required")
+		return rpc.Errorf(rpc.Invalid, "prompt is required")
 	}
 	if p.Agent == "" {
 		if cfg, err := s.settings(); err == nil {
@@ -35,7 +35,7 @@ func (s *Server) runHeadless(ctx context.Context, p api.RunParams, emit func(hea
 	}
 	var err error
 	if p.Autonomy, err = agents.ParseAutonomy(p.Autonomy); err != nil {
-		return err
+		return rpc.Errorf(rpc.Invalid, "%w", err)
 	}
 
 	set, err := s.adapters()
