@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -400,9 +401,28 @@ type Box struct {
 	UID   string `json:"uid,omitempty"`
 	Owner string `json:"owner,omitempty"`
 	// Network policy persisted on the box (open | deny | allowlist; inbound: proxy | locked).
-	Egress  string   `json:"egress,omitempty"`
-	Domains []string `json:"domains,omitempty"`
-	Inbound string   `json:"inbound,omitempty"`
+	Egress  keys.EgressMode `json:"egress,omitempty"`
+	Domains []string        `json:"domains,omitempty"`
+	Inbound InboundMode     `json:"inbound,omitempty"`
+}
+
+// InboundMode is who may reach a box's ports.
+type InboundMode string
+
+const (
+	// InboundProxy: your clients, through hutchd's port forwarding (the default).
+	InboundProxy InboundMode = "proxy"
+	// InboundLocked: nobody; forwards and previews are refused.
+	InboundLocked InboundMode = "locked"
+)
+
+// ParseInboundMode reads a mode as a person writes it, in any case.
+func ParseInboundMode(s string) (InboundMode, error) {
+	switch m := InboundMode(strings.ToLower(strings.TrimSpace(s))); m {
+	case InboundProxy, InboundLocked:
+		return m, nil
+	}
+	return "", fmt.Errorf("invalid inbound mode %q (want \"proxy\" or \"locked\")", s)
 }
 
 // BoxState is where a box's VM is, as its worker reports it.
@@ -485,19 +505,19 @@ type Secrets struct {
 // TemplateParams describes a build: the recipe at Commit, cloned from CloneURL,
 // in a fresh VM of the project's size.
 type TemplateParams struct {
-	Project      string        `json:"project"`
-	CloneURL     string        `json:"clone_url"`
-	Commit       string        `json:"commit"`
-	VCPUs        int           `json:"vcpus"`
-	MemMiB       int           `json:"mem_mib"`
-	DiskBytes    int64         `json:"disk_bytes"`
-	Idle         Idle          `json:"idle"`
-	Credentials  []string      `json:"credentials,omitempty"`
-	Allow        []string      `json:"allow,omitempty"`
-	Egress       string        `json:"egress,omitempty"`
-	Domains      []string      `json:"domains,omitempty"`
-	BuildTimeout time.Duration `json:"build_timeout"`
-	QuietTimeout time.Duration `json:"quiet_timeout"`
+	Project      string          `json:"project"`
+	CloneURL     string          `json:"clone_url"`
+	Commit       string          `json:"commit"`
+	VCPUs        int             `json:"vcpus"`
+	MemMiB       int             `json:"mem_mib"`
+	DiskBytes    int64           `json:"disk_bytes"`
+	Idle         Idle            `json:"idle"`
+	Credentials  []string        `json:"credentials,omitempty"`
+	Allow        []string        `json:"allow,omitempty"`
+	Egress       keys.EgressMode `json:"egress,omitempty"`
+	Domains      []string        `json:"domains,omitempty"`
+	BuildTimeout time.Duration   `json:"build_timeout"`
+	QuietTimeout time.Duration   `json:"quiet_timeout"`
 	// Recipe is .hutch/ at Commit, file name → content: the Dockerfile's build context.
 	Recipe map[string][]byte `json:"recipe,omitempty"`
 	// Image is a published image to build from instead of the recipe's Dockerfile.
@@ -865,17 +885,17 @@ type Image struct {
 }
 
 type BootParams struct {
-	ID        string   `json:"id"`
-	Image     string   `json:"image"`
-	VCPUs     int      `json:"vcpus"`
-	MemMiB    int      `json:"mem_mib"`
-	DiskBytes int64    `json:"disk_bytes,omitempty"`
-	Worker    string   `json:"worker,omitempty"`
-	Idle      Idle     `json:"idle"`
-	Allow     []string `json:"allow,omitempty"`   // private host:port targets the box may reach
-	Egress    string   `json:"egress,omitempty"`  // "open" (default) or "allowlist"
-	Domains   []string `json:"domains,omitempty"` // allowed DNS domains when Egress == "allowlist"
-	Store     *Store   `json:"store,omitempty"`
+	ID        string          `json:"id"`
+	Image     string          `json:"image"`
+	VCPUs     int             `json:"vcpus"`
+	MemMiB    int             `json:"mem_mib"`
+	DiskBytes int64           `json:"disk_bytes,omitempty"`
+	Worker    string          `json:"worker,omitempty"`
+	Idle      Idle            `json:"idle"`
+	Allow     []string        `json:"allow,omitempty"` // private host:port targets the box may reach
+	Egress    keys.EgressMode `json:"egress,omitempty"`
+	Domains   []string        `json:"domains,omitempty"` // allowed DNS domains when Egress is allowlist
+	Store     *Store          `json:"store,omitempty"`
 	// Credentials are the logins the box is granted, as for a fork. Unset (null)
 	// grants all of them; an empty list grants none.
 	Credentials []string `json:"credentials"`
@@ -894,13 +914,13 @@ type ForkParams struct {
 	ID      string `json:"id"`
 	Idle    Idle   `json:"idle"`
 	// Logins the box gets ("*": all), resolved from the project's grants.
-	Credentials []string `json:"credentials,omitempty"`
-	Allow       []string `json:"allow,omitempty"`
-	Egress      string   `json:"egress,omitempty"`  // "open" (default) or "allowlist"
-	Domains     []string `json:"domains,omitempty"` // allowed DNS domains when Egress == "allowlist"
-	Store       *Store   `json:"store,omitempty"`   // set by the server
-	Path        string   `json:"path,omitempty"`
-	Worker      string   `json:"worker,omitempty"` // the machine to place it on (hutch new --on)
+	Credentials []string        `json:"credentials,omitempty"`
+	Allow       []string        `json:"allow,omitempty"`
+	Egress      keys.EgressMode `json:"egress,omitempty"`
+	Domains     []string        `json:"domains,omitempty"` // allowed DNS domains when Egress is allowlist
+	Store       *Store          `json:"store,omitempty"`   // set by the server
+	Path        string          `json:"path,omitempty"`
+	Worker      string          `json:"worker,omitempty"` // the machine to place it on (hutch new --on)
 	// Branch makes the box take over an existing branch at Commit instead of
 	// starting hutch/<id> (hutch cloud), with Delta applied.
 	Branch string `json:"branch,omitempty"`
@@ -1031,9 +1051,9 @@ type WebLoginResult struct {
 }
 
 type NetworkParams struct {
-	ID      string   `json:"id"`
-	Egress  string   `json:"egress"`
-	Domains []string `json:"domains,omitempty"`
+	ID      string          `json:"id"`
+	Egress  keys.EgressMode `json:"egress"`
+	Domains []string        `json:"domains,omitempty"`
 }
 
 type Snapshot struct {

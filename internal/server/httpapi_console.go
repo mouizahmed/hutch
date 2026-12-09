@@ -113,11 +113,7 @@ func (s *Server) enrichBox(b api.Box) api.Box {
 	if len(domains) > 0 {
 		b.Domains = domains
 	}
-	if inbound != "" {
-		b.Inbound = inbound
-	} else if b.Inbound == "" {
-		b.Inbound = "proxy"
-	}
+	b.Inbound = inbound
 	return b
 }
 
@@ -332,7 +328,7 @@ func (s *Server) httpPortPreviewLink(w http.ResponseWriter, r *http.Request, _ *
 		return
 	}
 	_, _, inbound := s.store.boxNetwork(id)
-	if inbound == "locked" {
+	if inbound == api.InboundLocked {
 		writeJSONErrorCode(w, http.StatusForbidden, "inbound_locked", "inbound port previews are locked for this box")
 		return
 	}
@@ -517,9 +513,7 @@ func (s *Server) httpBoxNetworkGet(w http.ResponseWriter, r *http.Request, _ *ap
 	if len(domains) > 0 {
 		source["domains"] = "box"
 	}
-	if inbound == "" {
-		inbound = "proxy"
-	} else {
+	if inbound != api.InboundProxy {
 		source["inbound"] = "box"
 	}
 	applied := "on_wake"
@@ -548,13 +542,6 @@ func (s *Server) httpBoxNetworkPatch(w http.ResponseWriter, r *http.Request, _ *
 		return
 	}
 	curEgress, curDomains, curInbound := s.store.boxNetwork(id)
-	if curEgress == "" {
-		curEgress = keys.EgressOpen
-	}
-	if curInbound == "" {
-		curInbound = "proxy"
-	}
-
 	var req struct {
 		Egress  *string   `json:"egress"`
 		Domains *[]string `json:"domains"`
@@ -564,23 +551,18 @@ func (s *Server) httpBoxNetworkPatch(w http.ResponseWriter, r *http.Request, _ *
 		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
 		return
 	}
-
-	nextEgress := curEgress
+	egress := string(curEgress)
 	if req.Egress != nil {
-		nextEgress = strings.ToLower(strings.TrimSpace(*req.Egress))
+		egress = *req.Egress
 	}
+	// Switching to deny drops the domains, unless the request names some.
 	nextDomains := curDomains
 	if req.Domains != nil {
 		nextDomains = *req.Domains
-	}
-	if nextEgress == keys.EgressDeny && req.Domains != nil && len(*req.Domains) > 0 {
-		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", "network.domains must be empty when egress is \"deny\"")
-		return
-	}
-	if nextEgress == keys.EgressDeny {
+	} else if m, _ := keys.ParseEgressMode(egress); m == keys.EgressDeny {
 		nextDomains = nil
 	}
-	mode, normDomains, err := validateEgressRequest(nextEgress, nextDomains)
+	mode, normDomains, err := validateEgressRequest(egress, nextDomains)
 	if err != nil {
 		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
 		return
@@ -588,15 +570,12 @@ func (s *Server) httpBoxNetworkPatch(w http.ResponseWriter, r *http.Request, _ *
 	if mode == "" {
 		mode = keys.EgressOpen
 	}
-
 	nextInbound := curInbound
 	if req.Inbound != nil {
-		v := strings.ToLower(strings.TrimSpace(*req.Inbound))
-		if v != "proxy" && v != "locked" {
-			writeJSONErrorCode(w, http.StatusBadRequest, "invalid", fmt.Sprintf("invalid inbound mode %q (want \"proxy\" or \"locked\")", *req.Inbound))
+		if nextInbound, err = api.ParseInboundMode(*req.Inbound); err != nil {
+			writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
 			return
 		}
-		nextInbound = v
 	}
 
 	applied := "on_wake"

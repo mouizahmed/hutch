@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/mouizahmed/hutch/internal/bucket"
+	"github.com/mouizahmed/hutch/internal/keys"
 )
 
 // ChunkSize is part of the bucket format: files are cut into chunks of this size.
@@ -77,11 +78,11 @@ type BoxInfo struct {
 	// Archived boxes keep only their disk; waking them is a cold boot.
 	Archived bool `json:"archived,omitempty"`
 	// The box's policies, so it restores anywhere as it was.
-	IdleTimeout  time.Duration `json:"idle_timeout,omitempty"`
-	CPUThreshold float64       `json:"cpu_threshold,omitempty"`
-	Allow        []string      `json:"allow,omitempty"`
-	Egress       string        `json:"egress,omitempty"`
-	Domains      []string      `json:"domains,omitempty"`
+	IdleTimeout  time.Duration   `json:"idle_timeout,omitempty"`
+	CPUThreshold float64         `json:"cpu_threshold,omitempty"`
+	Allow        []string        `json:"allow,omitempty"`
+	Egress       keys.EgressMode `json:"egress,omitempty"`
+	Domains      []string        `json:"domains,omitempty"`
 }
 
 // File is one file's size and chunk ids; "" is a chunk of zeros, never stored.

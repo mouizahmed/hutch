@@ -72,9 +72,9 @@ type Box struct {
 	Idle    Idle   `json:"idle"`
 	// Allow lists private targets (host:port) the box may reach despite the blocked ranges.
 	Allow []string `json:"allow,omitempty"`
-	// Egress is "open" (default) or "allowlist"; Domains are allowed DNS names in allowlist mode.
-	Egress  string   `json:"egress,omitempty"`
-	Domains []string `json:"domains,omitempty"`
+	// Domains are the DNS names Egress allowlist mode lets through.
+	Egress  keys.EgressMode `json:"egress,omitempty"`
+	Domains []string        `json:"domains,omitempty"`
 	// Store says where the box's snapshots go in the bucket; nil for boxes never stored.
 	Store *Store `json:"store,omitempty"`
 	// GVisor is the gVisor version a gVisor box runs (FCVersion is empty then).

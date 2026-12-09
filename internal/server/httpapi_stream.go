@@ -338,7 +338,7 @@ func (s *Server) proxyBoxPortRequest(w http.ResponseWriter, r *http.Request, pre
 		return
 	}
 	_, _, inbound := s.store.boxNetwork(id)
-	if inbound == "locked" {
+	if inbound == api.InboundLocked {
 		writeJSONErrorCode(w, http.StatusForbidden, "inbound_locked", "inbound port previews are locked for this box")
 		return
 	}

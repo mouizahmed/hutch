@@ -400,10 +400,16 @@ type createBoxHTTPResponse struct {
 	ThreadError string      `json:"thread_error,omitempty"`
 }
 
-func validateEgressRequest(egress string, domains []string) (string, []string, error) {
-	mode := strings.ToLower(strings.TrimSpace(egress))
-	if mode != "" && mode != keys.EgressOpen && mode != keys.EgressAllowlist && mode != keys.EgressDeny {
-		return "", nil, fmt.Errorf("invalid egress mode %q (want \"open\", \"deny\", or \"allowlist\")", egress)
+// validateEgressRequest checks a requested policy; the mode stays empty when
+// none was asked for.
+func validateEgressRequest(egress string, domains []string) (keys.EgressMode, []string, error) {
+	var mode keys.EgressMode
+	if strings.TrimSpace(egress) != "" {
+		m, err := keys.ParseEgressMode(egress)
+		if err != nil {
+			return "", nil, err
+		}
+		mode = m
 	}
 	if mode == keys.EgressDeny && len(domains) > 0 {
 		return "", nil, fmt.Errorf("network.domains must be empty when network.egress = \"deny\"")
@@ -460,7 +466,7 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 		}
 		box := res.(api.Box)
 		if egressMode != "" || len(domains) > 0 {
-			_ = s.store.setBoxNetwork(box.ID, egressMode, domains, "proxy")
+			_ = s.store.setBoxNetwork(box.ID, egressMode, domains, api.InboundProxy)
 		}
 		return s.enrichBox(box), http.StatusCreated, nil
 	}
@@ -500,7 +506,7 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 	}
 	box := res.(api.Box)
 	if egressMode != "" || len(domains) > 0 {
-		_ = s.store.setBoxNetwork(box.ID, egressMode, domains, "proxy")
+		_ = s.store.setBoxNetwork(box.ID, egressMode, domains, api.InboundProxy)
 	}
 	return s.enrichBox(box), http.StatusCreated, nil
 }

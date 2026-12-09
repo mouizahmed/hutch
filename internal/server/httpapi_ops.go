@@ -12,6 +12,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/wire"
 	"github.com/mouizahmed/hutch/internal/ws"
@@ -374,16 +375,16 @@ func (s *Server) startCreatedThread(ctx context.Context, box string, o createThr
 // and with what, without starting anything.
 type boxPlanHTTPResponse struct {
 	api.Plan
-	Project  string   `json:"project"`
-	Branch   string   `json:"branch,omitempty"`
-	Agent    string   `json:"agent,omitempty"`
-	Cmd      string   `json:"cmd,omitempty"`
-	Model    string   `json:"model,omitempty"`
-	Provider string   `json:"provider,omitempty"`
-	Autonomy string   `json:"autonomy,omitempty"`
-	Logins   []string `json:"logins"`
-	Egress   string   `json:"egress"`
-	Domains  []string `json:"domains,omitempty"`
+	Project  string          `json:"project"`
+	Branch   string          `json:"branch,omitempty"`
+	Agent    string          `json:"agent,omitempty"`
+	Cmd      string          `json:"cmd,omitempty"`
+	Model    string          `json:"model,omitempty"`
+	Provider string          `json:"provider,omitempty"`
+	Autonomy string          `json:"autonomy,omitempty"`
+	Logins   []string        `json:"logins"`
+	Egress   keys.EgressMode `json:"egress"`
+	Domains  []string        `json:"domains,omitempty"`
 }
 
 func (s *Server) planBoxFromReq(ctx context.Context, req createBoxHTTPRequest) (boxPlanHTTPResponse, int, error) {
@@ -408,9 +409,9 @@ func (s *Server) planBoxFromReq(ctx context.Context, req createBoxHTTPRequest) (
 	out := boxPlanHTTPResponse{Project: req.Project, Branch: req.Branch, Logins: []string{"*"}, Egress: egressMode, Domains: domains}
 	out.Plan = res.(api.Plan)
 	if out.Egress == "" {
-		out.Egress = "open"
+		out.Egress = keys.EgressOpen
 		if cfg, err := s.settings(); err == nil && cfg.String("network.egress") != "" {
-			out.Egress = cfg.String("network.egress")
+			out.Egress = keys.EgressMode(cfg.String("network.egress"))
 		}
 	}
 	if req.Thread != nil {

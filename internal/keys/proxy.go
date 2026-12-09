@@ -287,11 +287,7 @@ func (h *boxHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !h.egress.AllowsHost(host, port, h.allow, len(mine) > 0) {
-		mode := strings.TrimSpace(h.egress.Mode)
-		if mode == "" {
-			mode = EgressAllowlist
-		}
-		http.Error(w, fmt.Sprintf("egress to %q is blocked by network.egress = %s", host, mode), http.StatusForbidden)
+		http.Error(w, fmt.Sprintf("egress to %q is blocked by network.egress = %s", host, h.egress.Mode), http.StatusForbidden)
 		return
 	}
 	var up net.Conn

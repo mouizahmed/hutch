@@ -423,7 +423,7 @@ func (w *Worker) Checkpoint(ctx context.Context, id string) (*Box, error) {
 // SetNetwork updates a box's outbound egress policy (open | deny | allowlist)
 // and domain allowlist. If the box is currently running, the netns filter table
 // and keys proxy handler are reloaded live without restarting the VM.
-func (w *Worker) SetNetwork(id, egress string, domains []string) (*Box, error) {
+func (w *Worker) SetNetwork(id string, egress keys.EgressMode, domains []string) (*Box, error) {
 	unlock, err := w.lock(id)
 	if err != nil {
 		return nil, err

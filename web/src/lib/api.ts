@@ -5,6 +5,12 @@ export type ThreadState = "working" | "waiting" | "exited" | "verifying";
  * died and the next report rolls it back to its snapshot. */
 export type BoxState = "running" | "asleep" | "archived" | "failed" | "crashed";
 
+/** How far a box may reach outward (internal/keys EgressMode). */
+export type EgressMode = "open" | "deny" | "allowlist";
+
+/** Who may reach a box's ports (internal/api InboundMode). */
+export type InboundMode = "proxy" | "locked";
+
 /** Asleep or archived: it wakes on use, from memory or a cold boot. */
 export function isSleeping(state: BoxState): boolean {
   return state === "asleep" || state === "archived";
@@ -43,9 +49,9 @@ export interface Box {
   added?: number;
   removed?: number;
   created?: string;
-  egress?: "open" | "deny" | "allowlist";
+  egress?: EgressMode;
   domains?: string[];
-  inbound?: "proxy" | "locked";
+  inbound?: InboundMode;
   threads?: Thread[];
 }
 
@@ -172,7 +178,7 @@ export interface CreateBoxRequest {
   worker?: string;
   vcpus?: number;
   mem_mib?: number;
-  egress?: string;
+  egress?: EgressMode;
   domains?: string[];
   thread?: CreateThreadOptions;
 }
@@ -197,7 +203,7 @@ export interface BoxPlan {
   provider?: string;
   autonomy?: string;
   logins: string[];
-  egress: string;
+  egress: EgressMode;
   domains?: string[];
 }
 
@@ -430,9 +436,9 @@ export interface BoxStatus {
 
 export interface BoxNetwork {
   id: string;
-  egress: "open" | "deny" | "allowlist";
+  egress: EgressMode;
   domains: string[];
-  inbound: "proxy" | "locked";
+  inbound: InboundMode;
   source?: Record<string, string>;
   logins_hosts?: string[];
   applied: "live" | "on_wake";
@@ -700,7 +706,7 @@ export class HutchAPI {
   getNetwork(id: string) {
     return this.request<BoxNetwork>(`/v1/boxes/${encodeURIComponent(id)}/network`);
   }
-  patchNetwork(id: string, body: { egress?: string; domains?: string[]; inbound?: string }) {
+  patchNetwork(id: string, body: { egress?: EgressMode; domains?: string[]; inbound?: InboundMode }) {
     return this.request<BoxNetwork>(`/v1/boxes/${encodeURIComponent(id)}/network`, {
       method: "PATCH",
       body: JSON.stringify(body),

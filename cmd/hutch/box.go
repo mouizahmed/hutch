@@ -21,6 +21,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/config"
 	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/wire"
 )
@@ -141,7 +142,7 @@ func boxCommands() []*cobra.Command {
 						memMiB = int(cfg.Size("size.memory") >> 20)
 					}
 				}
-				p := api.BootParams{ID: name, Image: image, VCPUs: cpus, MemMiB: memMiB, DiskBytes: cfg.Size("disk.size"), Idle: idle, Allow: cfg.List("network.allow"), Egress: cfg.String("network.egress"), Domains: cfg.List("network.domains"), Worker: on,
+				p := api.BootParams{ID: name, Image: image, VCPUs: cpus, MemMiB: memMiB, DiskBytes: cfg.Size("disk.size"), Idle: idle, Allow: cfg.List("network.allow"), Egress: keys.EgressMode(cfg.String("network.egress")), Domains: cfg.List("network.domains"), Worker: on,
 					Credentials: append([]string{}, cfg.List("credentials")...), // never null: an empty list grants none
 					Agents:      true}
 				// Shows building the machine's default template, when a box waits for it.
@@ -155,7 +156,7 @@ func boxCommands() []*cobra.Command {
 				}
 			} else if from == "" && repo != nil {
 				p := api.ForkParams{Project: repo.ID, Path: laptopPath(repo.Root), Base: cfg.String("base"), ID: name, Idle: idle, Credentials: cfg.List("credentials"),
-					Allow: cfg.List("network.allow"), Egress: cfg.String("network.egress"), Domains: cfg.List("network.domains"), Worker: on}
+					Allow: cfg.List("network.allow"), Egress: keys.EgressMode(cfg.String("network.egress")), Domains: cfg.List("network.domains"), Worker: on}
 				if err := checkAllow(p.Allow); err != nil {
 					return err
 				}
@@ -166,7 +167,7 @@ func boxCommands() []*cobra.Command {
 					return err
 				}
 			} else {
-				if err := rpc.Call(ctx, sess, api.BoxFork, api.ForkParams{Source: from, ID: name, Idle: idle, Credentials: cfg.List("credentials"), Allow: cfg.List("network.allow"), Egress: cfg.String("network.egress"), Domains: cfg.List("network.domains"), Worker: on}, &b); err != nil {
+				if err := rpc.Call(ctx, sess, api.BoxFork, api.ForkParams{Source: from, ID: name, Idle: idle, Credentials: cfg.List("credentials"), Allow: cfg.List("network.allow"), Egress: keys.EgressMode(cfg.String("network.egress")), Domains: cfg.List("network.domains"), Worker: on}, &b); err != nil {
 					return err
 				}
 			}
@@ -578,7 +579,7 @@ func printPlan(ctx context.Context, sess *yamux.Session, cfg *config.Config, p a
 		agentName = "command: " + agent.cmd
 	}
 	egress := cfg.String("network.egress")
-	if egress == "allowlist" {
+	if keys.EgressMode(egress) == keys.EgressAllowlist {
 		egress += " (" + strings.Join(cfg.List("network.domains"), ", ") + ")"
 	}
 	allow := strings.Join(p.Allow, ", ")

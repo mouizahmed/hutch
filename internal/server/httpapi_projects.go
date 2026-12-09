@@ -16,6 +16,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/config"
 	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -841,7 +842,7 @@ func (s *Server) baseWebTemplateParams(proj api.Project, req projectTemplateHTTP
 		Idle:         api.Idle{Timeout: cfg.Duration("idle_timeout"), CPUThreshold: cfg.Percent("idle.cpu_threshold")},
 		Credentials:  cfg.List("credentials"),
 		Allow:        cfg.List("network.allow"),
-		Egress:       cfg.String("network.egress"),
+		Egress:       keys.EgressMode(cfg.String("network.egress")),
 		Domains:      cfg.List("network.domains"),
 		BuildTimeout: cfg.Duration("template.build_timeout"),
 		QuietTimeout: cfg.Duration("template.quiet_timeout"),

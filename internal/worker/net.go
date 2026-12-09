@@ -12,6 +12,8 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+
+	"github.com/mouizahmed/hutch/internal/keys"
 )
 
 // Every box sees the same guest network; only the netns and veth addresses differ per slot.
@@ -179,12 +181,12 @@ func inRanges(addr netip.Addr, prefixes []netip.Prefix) bool {
 // In "allowlist" mode, all direct FORWARD egress from tap0 (other than explicit
 // network.allow targets) is dropped so outbound traffic must traverse keys.Proxy
 // on 169.254.0.21:3128, where domain allowlisting is enforced.
-func buildFilterRules(allow []string, egress string) string {
+func buildFilterRules(allow []string, egress keys.EgressMode) string {
 	var b strings.Builder
 	b.WriteString("*filter\n")
 	b.WriteString("-A FORWARD -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\n")
 	b.WriteString(allowRules(allow))
-	if strings.EqualFold(strings.TrimSpace(egress), "allowlist") || strings.EqualFold(strings.TrimSpace(egress), "deny") {
+	if egress.Restricted() {
 		b.WriteString("-A FORWARD -i tap0 -j DROP\n")
 	} else {
 		for _, cidr := range blocked {
@@ -197,7 +199,7 @@ func buildFilterRules(allow []string, egress string) string {
 
 // setup creates the slot's netns, with tap0 for a Firecracker VM, or with tap0 a
 // veth to the box netns of a gVisor sandbox.
-func (s slot) setup(tapUID int, allow []string, egress string, gvisor bool) error {
+func (s slot) setup(tapUID int, allow []string, egress keys.EgressMode, gvisor bool) error {
 	if _, err := os.Stat(s.netnsPath()); err == nil {
 		s.teardown()
 	}
@@ -268,7 +270,7 @@ COMMIT
 // reloadFilter replaces only the *filter table inside an active box's netns so
 // egress mode changes ("open", "allowlist", "deny") apply live without tearing
 // down tap0, NAT rules, or active sessions.
-func (s slot) reloadFilter(allow []string, egress string) error {
+func (s slot) reloadFilter(allow []string, egress keys.EgressMode) error {
 	rules := buildFilterRules(allow, egress)
 	return runInput(rules, "ip", "netns", "exec", s.netns(), "iptables-restore", "--table", "filter")
 }

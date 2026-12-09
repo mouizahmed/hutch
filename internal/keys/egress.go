@@ -6,37 +6,37 @@ import (
 	"strings"
 )
 
+// EgressMode is how far a box may reach outward. Stored policies leave it empty
+// for the default, open.
+type EgressMode string
+
 const (
-	EgressOpen      = "open"
-	EgressAllowlist = "allowlist"
-	EgressDeny      = "deny"
+	EgressOpen EgressMode = "open"
+	// EgressAllowlist: only Domains, granted logins' hosts, and network.allow.
+	EgressAllowlist EgressMode = "allowlist"
+	// EgressDeny: only granted logins' hosts and network.allow.
+	EgressDeny EgressMode = "deny"
 )
 
+// ParseEgressMode reads a mode as a person writes it: any case, and empty for open.
+func ParseEgressMode(s string) (EgressMode, error) {
+	switch m := EgressMode(strings.ToLower(strings.TrimSpace(s))); m {
+	case "":
+		return EgressOpen, nil
+	case EgressOpen, EgressAllowlist, EgressDeny:
+		return m, nil
+	}
+	return "", fmt.Errorf("invalid egress mode %q (want \"open\", \"deny\", or \"allowlist\")", s)
+}
+
+// Restricted reports whether direct outbound traffic is blocked at the netns,
+// leaving only what the proxy lets through.
+func (m EgressMode) Restricted() bool { return m == EgressAllowlist || m == EgressDeny }
+
 // EgressPolicy controls which outbound hosts a box may reach through the proxy.
-// When Mode is "allowlist", only domains matching Domains (plus hosts belonging
-// to logins granted to the box and explicit network.allow targets) are permitted.
-// When Mode is "deny", only hosts belonging to granted logins and explicit
-// network.allow targets are permitted.
 type EgressPolicy struct {
-	Mode    string   `json:"mode,omitempty"`
-	Domains []string `json:"domains,omitempty"`
-}
-
-// Allowlist reports whether this policy restricts outbound egress to an allowlist.
-func (p EgressPolicy) Allowlist() bool {
-	return strings.EqualFold(strings.TrimSpace(p.Mode), EgressAllowlist)
-}
-
-// Deny reports whether this policy denies all outbound egress except granted
-// login hosts and explicit network.allow targets.
-func (p EgressPolicy) Deny() bool {
-	return strings.EqualFold(strings.TrimSpace(p.Mode), EgressDeny)
-}
-
-// Restricted reports whether direct outbound egress must be blocked at the
-// netns level (either allowlist or deny mode).
-func (p EgressPolicy) Restricted() bool {
-	return p.Allowlist() || p.Deny()
+	Mode    EgressMode `json:"mode,omitempty"`
+	Domains []string   `json:"domains,omitempty"`
 }
 
 // NormalizeDomain normalizes a domain allowlist entry (lowercased, trimmed,
@@ -67,7 +67,7 @@ func NormalizeDomain(d string) (string, error) {
 // given the box's explicit network.allow host:port targets and whether the host
 // matches a login granted to this box.
 func (p EgressPolicy) AllowsHost(host, port string, allow []string, hasGrantedLogin bool) bool {
-	if !p.Restricted() {
+	if !p.Mode.Restricted() {
 		return true
 	}
 	if hasGrantedLogin {
@@ -87,7 +87,7 @@ func (p EgressPolicy) AllowsHost(host, port string, allow []string, hasGrantedLo
 			return true
 		}
 	}
-	if p.Deny() {
+	if p.Mode == EgressDeny {
 		return false
 	}
 	// Raw IP literals cannot match DNS domain rules.

@@ -8,7 +8,7 @@ import {
   PixelShield as Shield,
   PixelSliders as SlidersHorizontal,
 } from "./PixelIcons";
-import { api, type Box, type BoxNetwork } from "../lib/api";
+import { api, type Box, type BoxNetwork, type EgressMode, type InboundMode } from "../lib/api";
 import { normalizeDomain } from "../lib/domain";
 
 interface NetworkCardProps {
@@ -19,9 +19,9 @@ interface NetworkCardProps {
 
 export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
   const [net, setNet] = useState<BoxNetwork | null>(null);
-  const [egress, setEgress] = useState<"open" | "deny" | "allowlist">("open");
+  const [egress, setEgress] = useState<EgressMode>("open");
   const [domains, setDomains] = useState<string[]>([]);
-  const [inbound, setInbound] = useState<"proxy" | "locked">("proxy");
+  const [inbound, setInbound] = useState<InboundMode>("proxy");
   const [domainInput, setDomainInput] = useState("");
   const [domainErr, setDomainErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);

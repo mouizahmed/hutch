@@ -17,6 +17,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/durable"
+	"github.com/mouizahmed/hutch/internal/keys"
 )
 
 const schema = `
@@ -1028,22 +1029,24 @@ func (s *store) deleteProject(id string) error {
 	return nil
 }
 
-func (s *store) boxNetwork(id string) (egress string, domains []string, inbound string) {
+// boxNetwork is a box's own network policy; egress is empty when the box
+// keeps the default.
+func (s *store) boxNetwork(id string) (egress keys.EgressMode, domains []string, inbound api.InboundMode) {
 	var domRaw string
 	err := s.db.QueryRow(`SELECT egress, domains, inbound FROM box_network WHERE box_id = ?`, id).Scan(&egress, &domRaw, &inbound)
 	if err != nil {
-		return "", nil, "proxy"
+		return "", nil, api.InboundProxy
 	}
 	if domRaw != "" {
 		_ = json.Unmarshal([]byte(domRaw), &domains)
 	}
 	if inbound == "" {
-		inbound = "proxy"
+		inbound = api.InboundProxy
 	}
 	return egress, domains, inbound
 }
 
-func (s *store) setBoxNetwork(id, egress string, domains []string, inbound string) error {
+func (s *store) setBoxNetwork(id string, egress keys.EgressMode, domains []string, inbound api.InboundMode) error {
 	if domains == nil {
 		domains = []string{}
 	}
@@ -1052,7 +1055,7 @@ func (s *store) setBoxNetwork(id, egress string, domains []string, inbound strin
 		return err
 	}
 	if inbound == "" {
-		inbound = "proxy"
+		inbound = api.InboundProxy
 	}
 	_, err = s.exec(
 		`INSERT OR REPLACE INTO box_network (box_id, egress, domains, inbound) VALUES (?, ?, ?, ?)`,
