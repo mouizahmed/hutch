@@ -82,4 +82,4 @@ Normalized event types: `session`, `text`, `thinking`, `tool_use`, `tool_result`
 
 - **Zero-config local/SSH mode (default):** `hutch mcp` reuses your configured Hutch machine over SSH/Unix RPC.
 - **HTTP API mode:** set `HUTCH_API_URL` and `HUTCH_API_TOKEN` (or pass `--url` / `--token`).
-- **Streamable HTTP mode:** `hutch mcp --http 127.0.0.1:7421`, or point MCP clients directly at `hutchd`'s `POST http://<host>:7420/mcp` with `Authorization: Bearer ht_...`.
+- **Streamable HTTP mode:** `hutch mcp --http 127.0.0.1:7422`, whose clients send `Authorization: Bearer <token>` with the token it prints (or `HUTCH_MCP_TOKEN`); browsers are refused. or point MCP clients directly at `hutchd`'s `POST http://<host>:7420/mcp` with `Authorization: Bearer ht_...`.

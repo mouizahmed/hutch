@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/subtle"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -76,7 +77,7 @@ to serve MCP over Streamable HTTP.`,
 
 	cmd.Flags().StringVar(&apiURL, "url", "", "Hutch HTTP API base URL (default: HUTCH_API_URL; if empty, uses local/SSH RPC)")
 	cmd.Flags().StringVar(&apiToken, "token", "", "Hutch HTTP API bearer token (default: HUTCH_API_TOKEN)")
-	cmd.Flags().StringVar(&httpAddr, "http", "", "serve MCP over Streamable HTTP on this address (e.g. 127.0.0.1:7421) instead of stdio")
+	cmd.Flags().StringVar(&httpAddr, "http", "", "serve MCP over Streamable HTTP on this address (e.g. 127.0.0.1:7422) instead of stdio; clients need the bearer token it prints, or HUTCH_MCP_TOKEN")
 
 	return cmd
 }
@@ -89,7 +90,18 @@ func selectMCPBackend(apiURL, apiToken string) mcpserver.Backend {
 }
 
 func serveMCPHTTP(ctx context.Context, srv *mcpserver.Server, addr string) error {
-	h := srv.HTTPHandler()
+	// This listener acts with all your authority over Hutch, so it takes a
+	// bearer token (HUTCH_MCP_TOKEN, or one made now) and refuses browsers:
+	// any page you visit could otherwise POST to it.
+	token := strings.TrimSpace(os.Getenv("HUTCH_MCP_TOKEN"))
+	if token == "" {
+		b := make([]byte, 24)
+		if _, err := rand.Read(b); err != nil {
+			return err
+		}
+		token = "hm_" + hex.EncodeToString(b)
+	}
+	h := mcpAuth(token, srv.HTTPHandler())
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", h)
 	mux.Handle("/", h)
@@ -108,10 +120,31 @@ func serveMCPHTTP(ctx context.Context, srv *mcpserver.Server, addr string) error
 	}()
 
 	fmt.Fprintf(os.Stderr, "hutch mcp listening on http://%s/mcp\n", ln.Addr().String())
+	if os.Getenv("HUTCH_MCP_TOKEN") == "" {
+		fmt.Fprintf(os.Stderr, "clients send: Authorization: Bearer %s\n(set HUTCH_MCP_TOKEN to choose it)\n", token)
+	}
 	if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil
+}
+
+// mcpAuth admits requests with the bearer token and without an Origin header:
+// MCP clients don't send one, browsers always do on cross-origin requests.
+func mcpAuth(token string, next http.Handler) http.Handler {
+	want := []byte("Bearer " + token)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Origin") != "" {
+			http.Error(w, "browsers may not use this endpoint", http.StatusForbidden)
+			return
+		}
+		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), want) != 1 {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // rpcMCPBackend implements mcpserver.Backend directly over Hutch's yamux RPC
