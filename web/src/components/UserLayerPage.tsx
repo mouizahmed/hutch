@@ -272,38 +272,88 @@ export function UserLayerPage({
                     )}
                   </p>
                 ) : (
-                  <ul className="divide-y divide-line">
-                    {a.files.map((f) => (
-                      <li key={f.path}>
-                        <button
-                          type="button"
-                          disabled={f.binary}
-                          onClick={() =>
-                            setEditing({ adapter: a, path: f.path })
-                          }
-                          className="flex w-full items-center gap-3 px-5 py-2.5 text-left hover:bg-surface-2 disabled:cursor-default disabled:hover:bg-transparent"
-                        >
-                          <span className="min-w-0 flex-1 truncate font-mono text-[13px] text-ink">
-                            {f.path}
-                          </span>
-                          {f.kind !== "file" && (
-                            <span className="font-mono text-[11.5px] text-ink-3">
-                              {f.kind === "mcp" ? "MCP" : "gateway"}
-                            </span>
-                          )}
-                          <span className="shrink-0 font-mono text-[12px] text-ink-3">
-                            {f.binary ? "binary" : fmtSize(f.size)}
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
+                  <FileList
+                    adapter={a}
+                    onOpen={(path) => setEditing({ adapter: a, path })}
+                  />
                 )}
               </div>
             ))}
         </>
       )}
     </div>
+  );
+}
+
+type LayerFile = UserLayerAdapter["files"][number];
+
+/** A synced directory with many files starts collapsed: plugin caches run to thousands. */
+const OPEN_LIMIT = 12;
+
+/**
+ * An adapter's files: single-file sources on their own, files under a synced
+ * directory grouped by it.
+ */
+function FileList({
+  adapter,
+  onOpen,
+}: {
+  adapter: UserLayerAdapter;
+  onOpen: (path: string) => void;
+}) {
+  const dirs = adapter.sources
+    .filter((src) => src.endsWith("/"))
+    .sort((x, y) => y.length - x.length);
+  const loose: LayerFile[] = [];
+  const groups = new Map<string, LayerFile[]>();
+  for (const f of adapter.files) {
+    const dir = dirs.find((d) => f.path.startsWith(d));
+    if (!dir) loose.push(f);
+    else groups.set(dir, [...(groups.get(dir) ?? []), f]);
+  }
+  const row = (f: LayerFile, label = f.path) => (
+    <li key={f.path}>
+      <button
+        type="button"
+        disabled={f.binary}
+        onClick={() => onOpen(f.path)}
+        className="flex w-full items-center gap-3 px-5 py-2.5 text-left hover:bg-surface-2 disabled:cursor-default disabled:hover:bg-transparent"
+      >
+        <span className="min-w-0 flex-1 truncate font-mono text-[13px] text-ink">
+          {label}
+        </span>
+        {f.kind !== "file" && (
+          <span className="font-mono text-[11.5px] text-ink-3">
+            {f.kind === "mcp" ? "MCP" : "gateway"}
+          </span>
+        )}
+        <span className="shrink-0 font-mono text-[12px] text-ink-3">
+          {f.binary ? "binary" : fmtSize(f.size)}
+        </span>
+      </button>
+    </li>
+  );
+  return (
+    <ul className="divide-y divide-line">
+      {loose.map((f) => row(f))}
+      {[...groups].map(([dir, files]) => (
+        <li key={dir}>
+          <details open={files.length <= OPEN_LIMIT}>
+            <summary className="flex cursor-pointer list-none items-center gap-3 px-5 py-2.5 hover:bg-surface-2">
+              <span className="min-w-0 flex-1 truncate font-mono text-[13px] text-ink-2">
+                {dir}
+              </span>
+              <span className="shrink-0 font-mono text-[12px] text-ink-3">
+                {files.length} {files.length === 1 ? "file" : "files"}
+              </span>
+            </summary>
+            <ul className="divide-y divide-line border-t border-line bg-bg/40">
+              {files.map((f) => row(f, f.path.slice(dir.length)))}
+            </ul>
+          </details>
+        </li>
+      ))}
+    </ul>
   );
 }
 
