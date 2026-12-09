@@ -90,6 +90,7 @@ Control plane HTTP/JSON API and MCP server.
 | --- | --- | --- | --- |
 | `api.listen` | none | machine | HTTP/JSON API, Web Console, and MCP listen address, like 127.0.0.1:7420 (empty disables the HTTP API). *text.* |
 | `api.preview_listen` | none | machine | Listen address for box port previews, their own origin so a previewed app can't act as you in the console; empty: the port after api.listen. *text.* |
+| `api.hosts` | none | machine | Names the HTTP API, console and previews answer to, like homelab.tailnet.ts.net; IP addresses and localhost always work, and other names are refused so a DNS-rebinding page can't reach them. *list.* |
 | `api.web` | `true` | machine | Serve the embedded Hutch Web Console on api.listen. *true or false.* |
 
 ## Several machines

@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -162,7 +164,37 @@ func (s *Server) HTTPHandler() http.Handler {
 		uiHandler.ServeHTTP(w, r)
 	})
 
-	return s.handoverGate(mux)
+	return s.hostCheck(s.handoverGate(mux))
+}
+
+// hostCheck refuses a request whose Host header doesn't name this machine: an
+// IP address, localhost, or a name in api.hosts. A name nobody configured is
+// how a DNS-rebinding page, which can point its own name at this machine,
+// would reach the API from your browser.
+func (s *Server) hostCheck(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.hostAllowed(r.Host) {
+			writeJSONErrorCode(w, http.StatusForbidden, "host_forbidden",
+				fmt.Sprintf("%q isn't a name for this machine; to reach Hutch by it, add it to api.hosts", r.Host))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) hostAllowed(hostport string) bool {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	host = strings.ToLower(strings.TrimSuffix(strings.Trim(host, "[]"), "."))
+	if net.ParseIP(host) != nil || host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	cfg, err := s.settings()
+	return err == nil && slices.ContainsFunc(cfg.List("api.hosts"), func(n string) bool {
+		return strings.EqualFold(strings.TrimSuffix(n, "."), host)
+	})
 }
 
 func (s *Server) apiInfo(_ context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {

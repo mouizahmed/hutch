@@ -379,7 +379,7 @@ func (s *Server) PreviewHandler() http.Handler {
 	mux.HandleFunc("GET /_hutch_preview", s.httpPreviewExchange)
 	mux.HandleFunc("/{id}/{port}", s.httpIsolatedPreviewPort)
 	mux.HandleFunc("/{id}/{port}/{rest...}", s.httpIsolatedPreviewPort)
-	return mux
+	return s.hostCheck(mux)
 }
 
 func (s *Server) httpPreviewExchange(w http.ResponseWriter, r *http.Request) {

@@ -17,6 +17,14 @@ hutch config set --machine api.listen 127.0.0.1:7420
 # restart hutchd (running boxes keep running)
 ```
 
+Every request needs an API token or the console's session cookie. A cookie request that changes something is refused (`origin_forbidden`) unless it comes from the console's own origin. The API, console and previews answer to IP addresses and `localhost`. To reach them by a name, such as a Tailscale MagicDNS name, add it to `api.hosts`:
+
+```bash
+hutch config set --machine api.hosts homelab.tailnet.ts.net
+```
+
+Any other name is refused (`host_forbidden`). This stops a web page whose own name resolves to your machine (DNS rebinding) from reaching the API from your browser.
+
 Check status and mint a scoped token:
 
 ```bash
@@ -46,7 +54,7 @@ Scopes: `admin`, `boxes:read`, `boxes:write`, `exec`, `run`, `events`. Add `--bo
 
 ### Errors
 
-Every error is JSON, `{"error": "<message>", "code": "<code>"}`. The code names the status (`invalid`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `too_large`, `rate_limited`, `unavailable`, `internal`), or is more specific where a client can act on it: `box_asleep`, `inbound_locked`, `thread_exited`, `not_an_agent`, `git_failed`, `stale`.
+Every error is JSON, `{"error": "<message>", "code": "<code>"}`. The code names the status (`invalid`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `too_large`, `rate_limited`, `unavailable`, `internal`), or is more specific where a client can act on it: `box_asleep`, `inbound_locked`, `thread_exited`, `not_an_agent`, `git_failed`, `stale`, `origin_forbidden`, `host_forbidden`.
 
 ### Domain-Restricted Egress (`network.egress = "allowlist"`)
 
