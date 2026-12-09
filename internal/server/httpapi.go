@@ -444,13 +444,15 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 	if image == "" {
 		image = api.DefaultImage
 	}
-	vcpus := req.VCPUs
-	if vcpus <= 0 {
-		vcpus = 2
-	}
-	mem := req.MemMiB
-	if mem <= 0 {
-		mem = 2048
+	vcpus, mem := req.VCPUs, req.MemMiB
+	if image != api.DefaultImage {
+		// The default template has a size; another image boots at this one.
+		if vcpus <= 0 {
+			vcpus = 2
+		}
+		if mem <= 0 {
+			mem = 2048
+		}
 	}
 	raw, err := json.Marshal(api.BootParams{
 		ID:          id,

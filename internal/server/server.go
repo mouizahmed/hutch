@@ -40,6 +40,9 @@ type Config struct {
 
 type Server struct {
 	cfg   Config
+	// running is set once Run starts: background work like building a
+	// machine's default template only happens in a running hutchd.
+	running atomic.Bool
 	store *store
 	// master derives every key ([durable.Key]); vault is the bucket, once initialized.
 	master   durable.Key
@@ -178,6 +181,7 @@ func New(cfg Config) (*Server, error) {
 }
 
 func (s *Server) Run(ctx context.Context) error {
+	s.running.Store(true)
 	errc := make(chan error, 3)
 	go func() { errc <- s.listenAPI(ctx) }()
 	if addr := s.resolveHTTPListen(); addr != "" {
@@ -347,6 +351,9 @@ func (s *Server) attach(ctx context.Context, id, name string, conn net.Conn, lin
 	s.changed()
 	log.Printf("worker %s (%s) connected: %s, %d boxes", id, info.Name, info.Class, len(info.Boxes))
 	go s.pruneAll(ctx)
+	if s.running.Load() && !info.Draining {
+		go s.warmDefaultTemplate(ctx, w)
+	}
 
 	<-sess.CloseChan()
 	s.mu.Lock()

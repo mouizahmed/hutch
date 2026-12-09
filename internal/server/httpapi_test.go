@@ -45,6 +45,51 @@ func serveWorkerWithStreams(t *testing.T, s *Server, id string, info api.Worker,
 			mux[m] = ok
 		}
 	}
+	// A box without a project forks the machine's default template, built
+	// once: booted, given the agents (already "there" here), then put to sleep.
+	if mux[api.BoxExec] == nil {
+		mux[api.BoxExec] = func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return rpc.ExitCode(0), nil }
+	}
+	if mux[api.BoxSleep] == nil {
+		mux[api.BoxSleep] = func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.IDParams
+			_ = json.Unmarshal(raw, &p)
+			b, _ := s.store.box(p.ID)
+			b.State, b.Generation = "asleep", b.Generation+1
+			return b, nil
+		}
+	}
+	if mux[api.BoxWake] == nil {
+		mux[api.BoxWake] = func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.IDParams
+			_ = json.Unmarshal(raw, &p)
+			b, _ := s.store.box(p.ID)
+			b.State = "running"
+			return b, nil
+		}
+	}
+	if mux[api.BoxResize] == nil {
+		mux[api.BoxResize] = func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.ResizeParams
+			_ = json.Unmarshal(raw, &p)
+			b, _ := s.store.box(p.ID)
+			if p.VCPUs > 0 {
+				b.VCPUs = p.VCPUs
+			}
+			if p.MemMiB > 0 {
+				b.MemMiB = p.MemMiB
+			}
+			return b, nil
+		}
+	}
+	if mux[api.BoxFork] == nil {
+		mux[api.BoxFork] = func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.ForkParams
+			_ = json.Unmarshal(raw, &p)
+			src, _ := s.store.box(p.Source)
+			return api.Box{ID: p.ID, State: "running", Image: src.Image, VCPUs: src.VCPUs, MemMiB: src.MemMiB, Created: time.Now().UTC()}, nil
+		}
+	}
 	go rpc.Serve(t.Context(), srv, mux, streams)
 	if err := s.store.ensureWorker(id, info.Name); err != nil {
 		t.Fatal(err)
@@ -864,7 +909,7 @@ func TestImageBootGetsUserLayer(t *testing.T) {
 		wrote = map[string][]string{}
 	)
 	ok := func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return rpc.ExitCode(0), nil }
-	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "m1", CPUs: 8, MemMiB: 16384}, rpc.Mux{
+	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "m1", CPUs: 32, MemMiB: 65536}, rpc.Mux{
 		api.BoxBoot: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
 			var p api.BootParams
 			_ = json.Unmarshal(raw, &p)
@@ -916,7 +961,7 @@ func TestImageBootGetsUserLayer(t *testing.T) {
 
 	// The CLI sends the credentials setting: null grants all, [] none.
 	for id, creds := range map[string][]string{"all-box": nil, "none-box": {}} {
-		raw, _ := json.Marshal(api.BootParams{ID: id, Image: "base", VCPUs: 2, MemMiB: 2048, Credentials: creds})
+		raw, _ := json.Marshal(api.BootParams{ID: id, Image: "base", Credentials: creds})
 		if _, err := s.boxBoot(t.Context(), raw, nil); err != nil {
 			t.Fatalf("boot %s: %v", id, err)
 		}
@@ -929,5 +974,102 @@ func TestImageBootGetsUserLayer(t *testing.T) {
 	mu.Unlock()
 	if ghLogin("none-box") != "" || n == 0 {
 		t.Fatalf("credentials=[] box: gh login %q, %d files (want config only)", ghLogin("none-box"), n)
+	}
+}
+
+// TestDefaultTemplate: boxes without a project fork their machine's default
+// template, built once and rebuilt only when what it holds changes. It's no
+// one's box: hidden from lists and refused to hand operations.
+func TestDefaultTemplate(t *testing.T) {
+	s := newTestServer(t)
+	var (
+		mu                  sync.Mutex
+		boots, forks, rms   int
+		bootImages, sources []string
+	)
+	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "m1", CPUs: 32, MemMiB: 65536}, rpc.Mux{
+		api.BoxBoot: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.BootParams
+			_ = json.Unmarshal(raw, &p)
+			mu.Lock()
+			boots++
+			bootImages = append(bootImages, p.Image)
+			mu.Unlock()
+			return api.Box{ID: p.ID, State: "running", Image: p.Image, VCPUs: p.VCPUs, MemMiB: p.MemMiB, Created: time.Now().UTC()}, nil
+		},
+		api.BoxFork: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.ForkParams
+			_ = json.Unmarshal(raw, &p)
+			src, _ := s.store.box(p.Source)
+			mu.Lock()
+			forks++
+			sources = append(sources, p.Source)
+			mu.Unlock()
+			return api.Box{ID: p.ID, State: "running", Image: src.Image, VCPUs: src.VCPUs, MemMiB: src.MemMiB, Created: time.Now().UTC()}, nil
+		},
+		api.BoxRm: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
+			mu.Lock()
+			rms++
+			mu.Unlock()
+			return nil, nil
+		},
+	}, nil)
+	boot := func(p api.BootParams) api.Box {
+		t.Helper()
+		raw, _ := json.Marshal(p)
+		res, err := s.boxBoot(t.Context(), raw, nil)
+		if err != nil {
+			t.Fatalf("boot %s: %v", p.ID, err)
+		}
+		return res.(api.Box)
+	}
+	tid := "hutch-default-w1"
+
+	a, b := boot(api.BootParams{ID: "a", Image: "base"}), boot(api.BootParams{ID: "b"})
+	mu.Lock()
+	if boots != 1 || forks != 2 || sources[0] != tid || sources[1] != tid {
+		t.Fatalf("boots %d, forks %d from %v: want the template built once and forked twice", boots, forks, sources)
+	}
+	mu.Unlock()
+	if tb, err := s.store.box(tid); err != nil || tb.State != "asleep" || tb.Kind != api.BoxDefault || a.VCPUs != tb.VCPUs || b.MemMiB != tb.MemMiB {
+		t.Fatalf("template %+v (%v); forks %+v %+v", tb, err, a, b)
+	}
+
+	// No one's box: not listed, not removable by hand.
+	listed, _ := s.boxList(t.Context(), nil, nil)
+	for _, x := range listed.([]api.Box) {
+		if x.ID == tid {
+			t.Fatal("the default template is listed")
+		}
+	}
+	raw, _ := json.Marshal(api.IDParams{ID: tid})
+	if _, err := s.boxRm(t.Context(), raw, nil); err == nil || !strings.Contains(err.Error(), "default template") {
+		t.Fatalf("rm the default template = %v", err)
+	}
+
+	// A different size is a fork, resized.
+	if c := boot(api.BootParams{ID: "c", VCPUs: 1, MemMiB: 1024}); c.VCPUs != 1 || c.MemMiB != 1024 {
+		t.Fatalf("resized fork = %+v", c)
+	}
+
+	// What it holds changed (user-setup.sh): rebuilt before the next fork.
+	l, v, _ := s.userLayer()
+	l.UserSetup = "echo hi\n"
+	if _, err := s.putUserLayer(t.Context(), api.UserPutConfigParams{BaseVersion: v, Layer: l, KeepSecrets: true}); err != nil {
+		t.Fatal(err)
+	}
+	boot(api.BootParams{ID: "d"})
+	mu.Lock()
+	if boots != 2 || rms != 1 {
+		t.Fatalf("after user-setup.sh changed: %d boots, %d removals; want a rebuild", boots, rms)
+	}
+	mu.Unlock()
+
+	// Your own image has no template: it boots, and gets the agents installed.
+	boot(api.BootParams{ID: "e", Image: "hutch-custom", VCPUs: 2, MemMiB: 2048})
+	mu.Lock()
+	defer mu.Unlock()
+	if boots != 3 || bootImages[2] != "hutch-custom" || forks != 4 {
+		t.Fatalf("custom image: boots %d %v, forks %d", boots, bootImages, forks)
 	}
 }

@@ -1,0 +1,195 @@
+package server
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/rpc"
+	"github.com/mouizahmed/hutch/internal/version"
+)
+
+// A box that isn't from a project starts from its machine's default template:
+// the base image with every agent installed, asleep, so a new box is a warm
+// fork with everything there. Like a project template it holds no logins or
+// config of its own; each fork gets the user layer. It's rebuilt when hutchd,
+// the agents or user-setup.sh change, and a fork doesn't depend on it after.
+
+// defaultTemplateSize is the size boxes are by default (size.cpu and
+// size.memory), so a fork needn't be resized; on machines too small for that,
+// the biggest of the login box's sizes that fits.
+func (s *Server) defaultTemplateSize(ctx context.Context) need {
+	want := need{memMiB: 4096, vcpus: 2}
+	if cfg, err := s.settings(); err == nil {
+		if c := int(cfg.Int("size.cpu")); c > 0 {
+			want.vcpus = c
+		}
+		if m := int(cfg.Size("size.memory") >> 20); m > 0 {
+			want.memMiB = m
+		}
+	}
+	for _, n := range []need{want, {memMiB: 4096, vcpus: 2}, {memMiB: 2048, vcpus: 2}, {memMiB: 1024, vcpus: 1}} {
+		if n.memMiB <= want.memMiB && s.checkFits(ctx, n) == nil {
+			return n
+		}
+	}
+	return want
+}
+
+// defaultTemplateLocks keeps two callers from building one machine's default
+// template at once.
+var defaultTemplateLocks sync.Map // worker id → *sync.Mutex
+
+func defaultTemplateID(w *workerConn) string {
+	return "hutch-default-" + strings.TrimPrefix(w.id, "w-")
+}
+
+// defaultTemplateKey changes whenever the template would come out different:
+// a new hutchd (whose upgrade may bring a new base image), the agents to
+// install, user-setup.sh, or the default box size.
+func (s *Server) defaultTemplateKey(ctx context.Context) (string, error) {
+	set, err := s.adapters()
+	if err != nil {
+		return "", err
+	}
+	l, _, err := s.userLayer()
+	if err != nil {
+		return "", err
+	}
+	install, _, err := s.agentsToInstall(set, l)
+	if err != nil {
+		return "", err
+	}
+	n := s.defaultTemplateSize(ctx)
+	parts := []string{version.String(), l.UserSetup, fmt.Sprintf("%d/%d", n.vcpus, n.memMiB)}
+	for _, a := range install {
+		parts = append(parts, a.Name+"\x00"+a.Install)
+	}
+	sort.Strings(parts[3:])
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x01")))
+	return "default:" + hex.EncodeToString(sum[:8]), nil
+}
+
+// ensureDefaultTemplate returns w's default template, building it first when
+// there's none or it's out of date. Building takes a minute or two.
+func (s *Server) ensureDefaultTemplate(ctx context.Context, w *workerConn, out io.Writer) (string, error) {
+	mu, _ := defaultTemplateLocks.LoadOrStore(w.id, &sync.Mutex{})
+	mu.(*sync.Mutex).Lock()
+	defer mu.(*sync.Mutex).Unlock()
+
+	id := defaultTemplateID(w)
+	key, err := s.defaultTemplateKey(ctx)
+	if err != nil {
+		return "", err
+	}
+	if b, err := s.store.box(id); err == nil {
+		if m, err := s.store.meta(id); err == nil && m.commit == key && b.State == "asleep" {
+			return id, nil
+		}
+		step(out, "rebuild the default template")
+		if err := s.removeBox(ctx, id); err != nil {
+			return "", fmt.Errorf("replace the default template: %w", err)
+		}
+	} else {
+		step(out, "build the default template (once; later boxes start from it)")
+	}
+	if err := s.buildDefaultTemplate(ctx, w, id, key, out); err != nil {
+		rm, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		s.removeBox(rm, id)
+		return "", fmt.Errorf("default template: %w", err)
+	}
+	return id, nil
+}
+
+func (s *Server) buildDefaultTemplate(ctx context.Context, w *workerConn, id, key string, out io.Writer) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancel()
+	disk := int64(0)
+	if cfg, err := s.settings(); err == nil {
+		disk = cfg.Size("disk.size")
+	}
+	n := s.defaultTemplateSize(ctx)
+	if _, err := s.callForBox(ctx, w, api.BoxBoot, api.BootParams{
+		ID: id, Image: api.DefaultImage, VCPUs: n.vcpus, MemMiB: n.memMiB,
+		DiskBytes: disk, Idle: api.Idle{Timeout: time.Hour},
+	}); err != nil {
+		return err
+	}
+	// It's never been given a login: forks may be granted any.
+	if err := s.store.setBoxCredentials(id, []string{}); err != nil {
+		return err
+	}
+	if err := s.store.putMeta(id, boxMeta{kind: api.BoxDefault, commit: key}); err != nil {
+		return err
+	}
+	if err := s.installAgents(ctx, w, id, out, out); err != nil {
+		return err
+	}
+	s.run(ctx, w, id, api.ExecParams{User: "root", Argv: []string{"sh", "-c", stopLeftovers}}, io.Discard, io.Discard)
+	s.run(ctx, w, id, api.ExecParams{User: "root", Argv: []string{"sh", "-c", "sync; echo 3 > /proc/sys/vm/drop_caches"}}, io.Discard, io.Discard)
+	_, err := s.callForBox(ctx, w, api.BoxSleep, api.IDParams{ID: id})
+	return err
+}
+
+// forkDefault starts a box that isn't from a project: a fork of its machine's
+// default template, given the user layer and its logins, then resized when
+// it asked for a size other than the template's.
+func (s *Server) forkDefault(ctx context.Context, p api.BootParams, creds []string, out *rpc.Out) (api.Box, error) {
+	stdout, stderr := out.Writers()
+	n := s.defaultTemplateSize(ctx)
+	if err := s.checkFits(ctx, n); err != nil {
+		return api.Box{}, err
+	}
+	w, release, err := s.placeWait(ctx, n, p.Worker, p.ID, stderr)
+	if err != nil {
+		return api.Box{}, err
+	}
+	tid, err := s.ensureDefaultTemplate(ctx, w, stdout)
+	if err != nil {
+		release()
+		return api.Box{}, err
+	}
+	b, err := s.callForBox(ctx, w, api.BoxFork, api.ForkParams{Source: tid, ID: p.ID, Idle: p.Idle, Allow: p.Allow, Egress: p.Egress, Domains: p.Domains})
+	release()
+	if err != nil {
+		return api.Box{}, err
+	}
+	if err := s.applyUserLayer(ctx, w, b.ID, creds); err != nil {
+		return b, err
+	}
+	resize := api.ResizeParams{ID: b.ID}
+	if p.VCPUs > 0 && p.VCPUs != b.VCPUs {
+		resize.VCPUs = p.VCPUs
+	}
+	if p.MemMiB > 0 && p.MemMiB != b.MemMiB {
+		resize.MemMiB = p.MemMiB
+	}
+	if resize.VCPUs > 0 || resize.MemMiB > 0 {
+		raw, _ := json.Marshal(resize)
+		if _, err := s.boxResize(ctx, raw, out); err != nil {
+			return b, fmt.Errorf("resize %s: %w", b.ID, err)
+		}
+		if nb, err := s.store.box(b.ID); err == nil {
+			b = nb
+		}
+	}
+	return b, nil
+}
+
+// warmDefaultTemplate builds a machine's default template in the background
+// when it connects, so the first box without a project doesn't wait for it.
+func (s *Server) warmDefaultTemplate(ctx context.Context, w *workerConn) {
+	if _, err := s.ensureDefaultTemplate(ctx, w, io.Discard); err != nil && ctx.Err() == nil {
+		log.Printf("worker %s: %v", w.id, err)
+	}
+}

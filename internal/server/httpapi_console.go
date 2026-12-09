@@ -773,7 +773,7 @@ func (s *Server) httpListSnapshots(w http.ResponseWriter, r *http.Request, tok *
 		if !tok.AllowsBox(b.ID) {
 			continue
 		}
-		if b.Kind == api.BoxTemplate {
+		if b.Kind == api.BoxTemplate || b.Kind == api.BoxDefault {
 			continue
 		}
 		if b.Generation <= 0 && b.Kind != api.BoxVersion {

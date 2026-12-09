@@ -212,6 +212,12 @@ func (s *Server) drain(ctx context.Context, w api.Worker, out *rpc.Out) (err err
 			return fmt.Errorf("%s %s, so %s isn't removed; it takes new boxes again", b.ID, why, w.Name)
 		}
 		switch b.Kind {
+		case api.BoxDefault:
+			// Rebuilt on whichever machine needs one; nothing to keep.
+			if err := s.removeBox(ctx, b.ID); err != nil {
+				return stop("can't be removed: " + err.Error())
+			}
+			continue
 		case api.BoxVersion:
 			// Other machines copy a template version from the bucket.
 			store, err := s.storeOf(b)
@@ -362,6 +368,10 @@ func (s *Server) lose(ctx context.Context, w api.Worker, out *rpc.Out) error {
 		}
 		if b.Kind == api.BoxVersion {
 			continue // other machines copy it from the bucket
+		}
+		if b.Kind == api.BoxDefault {
+			s.store.deleteBox(b.ID, "lost with "+w.Name) // rebuilt where it's needed
+			continue
 		}
 		store, err := s.storeOf(b)
 		var at time.Time

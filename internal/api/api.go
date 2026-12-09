@@ -413,6 +413,9 @@ const (
 	BoxTemplate = "template"
 	// A frozen template version: never woken, only forked.
 	BoxVersion = "version"
+	// A machine's default template: the base image with every agent, asleep,
+	// that boxes without a project fork. Hidden, and rebuilt rather than moved.
+	BoxDefault = "default"
 )
 
 // Project is a repository Hutch builds templates for. Slug names its boxes.

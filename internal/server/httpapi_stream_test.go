@@ -59,6 +59,7 @@ func TestHTTPAttachWebSocketAndPortPreviewProxy(t *testing.T) {
 	var (
 		mu          sync.Mutex
 		gotBoot     api.BootParams
+		gotFork     api.ForkParams
 		gotAttach   api.AttachParams
 		gotResizes  [][2]int
 		gotStdin    []string
@@ -66,6 +67,15 @@ func TestHTTPAttachWebSocketAndPortPreviewProxy(t *testing.T) {
 	)
 
 	mux := rpc.Mux{
+		// A box without a project is a fork of the default template.
+		api.BoxFork: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.ForkParams
+			_ = json.Unmarshal(raw, &p)
+			mu.Lock()
+			gotFork = p
+			mu.Unlock()
+			return api.Box{ID: p.ID, State: "running", Image: "base", VCPUs: 2, MemMiB: 4096, Created: time.Now().UTC()}, nil
+		},
 		api.BoxBoot: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
 			var p api.BootParams
 			_ = json.Unmarshal(raw, &p)
@@ -163,8 +173,11 @@ func TestHTTPAttachWebSocketAndPortPreviewProxy(t *testing.T) {
 		t.Fatalf("CreateBox allowlist: %v", err)
 	}
 	mu.Lock()
-	if gotBoot.Egress != "allowlist" || len(gotBoot.Domains) != 2 || gotBoot.Domains[0] != "proxy.golang.org" {
-		t.Fatalf("worker did not receive egress policy: %+v", gotBoot)
+	if gotFork.Egress != "allowlist" || len(gotFork.Domains) != 2 || gotFork.Domains[0] != "proxy.golang.org" || !strings.HasPrefix(gotFork.Source, "hutch-default-") {
+		t.Fatalf("worker did not receive egress policy: %+v", gotFork)
+	}
+	if gotBoot.ID != gotFork.Source || gotBoot.Image != "base" || gotBoot.Egress != "" {
+		t.Fatalf("the default template's boot = %+v", gotBoot)
 	}
 	mu.Unlock()
 

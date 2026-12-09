@@ -79,9 +79,16 @@ func (s *Server) apiMux() rpc.Mux {
 }
 
 func (s *Server) boxList(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
-	boxes, err := s.store.boxes()
+	all, err := s.store.boxes()
 	if err != nil {
 		return nil, err
+	}
+	// A machine's default template isn't anyone's box.
+	boxes := all[:0]
+	for _, b := range all {
+		if b.Kind != api.BoxDefault {
+			boxes = append(boxes, b)
+		}
 	}
 	ws, err := s.store.workers()
 	if err != nil {
@@ -166,6 +173,14 @@ func (s *Server) boxBoot(ctx context.Context, params json.RawMessage, out *rpc.O
 	if _, err := s.store.box(p.ID); err == nil {
 		return nil, fmt.Errorf("box %q already exists", p.ID)
 	}
+	creds := p.Credentials
+	if creds == nil {
+		creds = []string{"*"}
+	}
+	p.Credentials = nil // the worker doesn't take them
+	if p.Image == "" || p.Image == api.DefaultImage {
+		return s.forkDefault(ctx, p, creds, out)
+	}
 	n := need{memMiB: p.MemMiB, vcpus: p.VCPUs}
 	if err := s.checkFits(ctx, n); err != nil {
 		return nil, err
@@ -176,11 +191,6 @@ func (s *Server) boxBoot(ctx context.Context, params json.RawMessage, out *rpc.O
 		return nil, err
 	}
 	defer release()
-	creds := p.Credentials
-	if creds == nil {
-		creds = []string{"*"}
-	}
-	p.Credentials = nil // the worker doesn't take them
 	b, err := s.callForBox(ctx, w, api.BoxBoot, p)
 	if err != nil {
 		msg := err.Error()
@@ -201,6 +211,12 @@ func (s *Server) boxBoot(ctx context.Context, params json.RawMessage, out *rpc.O
 	// config and its granted logins, as placeholders.
 	if err := s.applyUserLayer(ctx, w, b.ID, creds); err != nil {
 		return b, err
+	}
+	// An image of your own has no template with the agents in it: they're
+	// installed now. A failed install leaves a usable box.
+	stdout, stderr := out.Writers()
+	if err := s.installAgents(ctx, w, b.ID, stdout, stderr); err != nil {
+		fmt.Fprintf(stderr, "warning: installing agents in %s: %v\n", b.ID, err)
 	}
 	return b, nil
 }
@@ -299,8 +315,11 @@ func (s *Server) boxWake(ctx context.Context, params json.RawMessage, _ *rpc.Out
 
 // notVersion refuses to touch a template version: boxes fork from it as it is.
 func notVersion(b api.Box) error {
-	if b.Kind == api.BoxVersion {
+	switch b.Kind {
+	case api.BoxVersion:
 		return fmt.Errorf("%s is a frozen template version; use hutch template shell", b.ID)
+	case api.BoxDefault:
+		return fmt.Errorf("%s is this machine's default template, which hutchd manages", b.ID)
 	}
 	return nil
 }
