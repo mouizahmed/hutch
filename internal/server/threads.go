@@ -139,7 +139,7 @@ func (s *Server) thread(box string, n int) (api.Box, api.Thread, error) {
 			return b, t, nil
 		}
 	}
-	return b, api.Thread{}, fmt.Errorf("no thread %s/%d", box, n)
+	return b, api.Thread{}, rpc.Errorf(rpc.NotFound, "no thread %s/%d", box, n)
 }
 
 // dropThread takes a thread out of its box's cached list at once, before the next

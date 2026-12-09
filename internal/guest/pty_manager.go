@@ -493,7 +493,7 @@ func (m *ptyManager) removeThread(n int) {
 func (m *ptyManager) renameThread(n int, name string) (*guestproto.ThreadStatus, error) {
 	t := m.get(n)
 	if t == nil {
-		return nil, fmt.Errorf("no thread %d", n)
+		return nil, rpc.Errorf(rpc.NotFound, "no thread %d", n)
 	}
 	t.mu.Lock()
 	t.name = name
@@ -509,7 +509,7 @@ func (m *ptyManager) resumeThread(op guestproto.ThreadOp) (*guestproto.ThreadSta
 	}
 	t := m.get(op.N)
 	if t == nil {
-		return nil, fmt.Errorf("no thread %d", op.N)
+		return nil, rpc.Errorf(rpc.NotFound, "no thread %d", op.N)
 	}
 	t.mu.Lock()
 	if !t.dead {
@@ -542,7 +542,7 @@ func (m *ptyManager) resumeThread(op guestproto.ThreadOp) (*guestproto.ThreadSta
 func (m *ptyManager) sendThread(n int, message string) error {
 	t := m.get(n)
 	if t == nil {
-		return fmt.Errorf("no thread %d", n)
+		return rpc.Errorf(rpc.NotFound, "no thread %d", n)
 	}
 	t.mu.Lock()
 	if t.dead || t.tty == nil {
@@ -567,7 +567,7 @@ func (m *ptyManager) sendThread(n int, message string) error {
 func (m *ptyManager) attach(conn net.Conn, a guestproto.Attach) error {
 	t := m.get(a.N)
 	if t == nil {
-		return fmt.Errorf("no thread %d", a.N)
+		return rpc.Errorf(rpc.NotFound, "no thread %d", a.N)
 	}
 
 	client := &attachClient{
