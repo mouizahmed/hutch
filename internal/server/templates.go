@@ -629,7 +629,7 @@ func (s *Server) removeBox(ctx context.Context, id string) error {
 		return fmt.Errorf("%s is on a machine that is offline; remove it once that machine is back", id)
 	}
 	if store != nil {
-		if b.Kind == "" {
+		if b.Kind == api.BoxWork {
 			cfg, err := s.settings()
 			if err != nil {
 				return err
@@ -780,7 +780,7 @@ func (s *Server) projectRm(ctx context.Context, params json.RawMessage, _ *rpc.O
 		if b.Project != proj.ID {
 			continue
 		}
-		if b.Kind == "" {
+		if b.Kind == api.BoxWork {
 			work = append(work, b.ID)
 		}
 		owned = append(owned, b.ID)

@@ -203,7 +203,7 @@ func (s *Server) doctor(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 	}
 	stranded, n := 0, 0
 	for _, b := range boxes {
-		if b.Kind != "" {
+		if b.Kind != api.BoxWork {
 			continue
 		}
 		n++

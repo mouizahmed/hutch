@@ -107,7 +107,7 @@ func (s *Server) storeOf(b api.Box) (*api.Store, error) {
 			return s.versionStore(project, class, version), nil
 		}
 	}
-	if b.Kind != "" || b.Project == "" {
+	if b.Kind != api.BoxWork || b.Project == "" {
 		return nil, fmt.Errorf("%s isn't stored in the bucket", b.ID)
 	}
 	uid := b.UID
@@ -178,7 +178,7 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 			s.store.event(b.ID, "adopted", fmt.Sprintf("%s reported it and the lead had no record of it", w.info.Name))
 			keep = append(keep, b)
 			continue
-		case err == nil && known.Kind != "":
+		case err == nil && known.Kind != api.BoxWork:
 			keep = append(keep, b)
 			continue
 		case err == nil && (known.Worker == w.id && !durable.OwnerLess(b.Owner, known.Owner) || durable.OwnerLess(known.Owner, b.Owner) ||
@@ -316,7 +316,7 @@ func (s *Server) maxAwakeLoop(ctx context.Context) {
 		for _, b := range boxes {
 			// Only plain boxes: a template or the default template mid-build
 			// must not be put to sleep (as the archive sweep also skips them).
-			if b.State != api.BoxRunning || b.Kind != "" || time.Since(since[b.ID]) < max {
+			if b.State != api.BoxRunning || b.Kind != api.BoxWork || time.Since(since[b.ID]) < max {
 				continue
 			}
 			w, err := s.worker(b.Worker)

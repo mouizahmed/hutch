@@ -45,7 +45,7 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 	if err != nil {
 		return r, err
 	}
-	if b.Kind != "" {
+	if b.Kind != api.BoxWork {
 		return r, fmt.Errorf("%s is a template box; it isn't moved", id)
 	}
 	store, err := s.storeOf(b)
@@ -254,7 +254,7 @@ func (s *Server) boxResize(ctx context.Context, params json.RawMessage, out *rpc
 	if err != nil {
 		return nil, err
 	}
-	if b.Kind != "" {
+	if b.Kind != api.BoxWork {
 		return nil, fmt.Errorf("%s is a template box; change the project size instead", p.ID)
 	}
 	n := need{memMiB: b.MemMiB, vcpus: b.VCPUs}
@@ -326,7 +326,7 @@ func (s *Server) relieve(w *workerConn) {
 	}
 	var pick api.Box
 	for _, b := range boxes {
-		if b.Worker != w.id || b.State != api.BoxRunning || b.Kind != "" {
+		if b.Worker != w.id || b.State != api.BoxRunning || b.Kind != api.BoxWork {
 			continue
 		}
 		if _, err := s.storeOf(b); err != nil {
