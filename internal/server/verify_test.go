@@ -91,6 +91,14 @@ func TestVerifyLoop(t *testing.T) {
 	report(th) // baseline
 	alerts()
 
+	// Quiet between tool calls, without a bell, isn't the end of a turn.
+	th.State, th.LastOutput = api.ThreadWorking, now.Add(time.Second)
+	report(th)
+	th.State = api.ThreadWaiting
+	if _, verify := report(th); len(verify) != 0 {
+		t.Fatal("verify started on a pause mid-turn")
+	}
+
 	// It fails: the output goes back to the agent, and you aren't told.
 	results = []int{1, 1, 1}
 	for fix := 1; fix <= 2; fix++ {

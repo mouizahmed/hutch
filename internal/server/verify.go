@@ -38,12 +38,14 @@ type verifyRun struct {
 func verifyKey(box string, n int) string { return fmt.Sprintf("%s/%d", box, n) }
 
 // verifyTurn reports whether a thread's report ends an agent's turn that the
-// loop checks: it was working, now waits, and nobody is watching it. An agent
-// that asks before acting may be waiting on a permission prompt, which a
-// message would answer, so it is left alone.
+// loop checks: it rang the bell, which Claude Code and Codex do (as Hutch sets
+// them up) when a turn ends, and waits, with nobody watching. Going quiet alone
+// isn't the end: an agent is quiet between its tool calls. An agent that asks
+// before acting may be waiting on a permission prompt, which a message would
+// answer, so it is left alone.
 func verifyTurn(prev, t api.ThreadState, known bool) bool {
 	return known && t.Agent != "" && !t.Viewed && t.Autonomy != "ask" &&
-		prev.State == api.ThreadWorking && t.State == api.ThreadWaiting
+		t.State == api.ThreadWaiting && t.Bell.After(prev.Bell)
 }
 
 // noteVerify updates a thread's round from its report, with s.mu held. It
