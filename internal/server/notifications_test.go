@@ -23,10 +23,12 @@ func TestThreadNotificationsRequireNewAgentEvents(t *testing.T) {
 	}
 	s := &Server{store: st, threadStates: map[string]map[int]api.ThreadState{}}
 	now := time.Date(2026, 10, 30, 23, 0, 0, 0, time.UTC)
-	thread := api.ThreadState{N: 1, Agent: "claude", State: api.ThreadWaiting, Bell: now, Created: now}
+	// An agent that asks before acting, so its turns start no verify.sh round
+	// (verify_test.go covers alerts held by one).
+	thread := api.ThreadState{N: 1, Agent: "claude", Autonomy: "ask", State: api.ThreadWaiting, Bell: now, Created: now}
 	report := func(want int) {
 		t.Helper()
-		if alerts := s.applyThreads("box", true, []api.ThreadState{thread}); len(alerts) != want {
+		if alerts, _ := s.applyThreads("box", true, []api.ThreadState{thread}); len(alerts) != want {
 			t.Fatalf("alerts=%d; want %d for %+v", len(alerts), want, thread)
 		}
 	}

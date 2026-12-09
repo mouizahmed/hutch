@@ -88,6 +88,11 @@ var Keys = []*Key{
 	{Path: "base", Kind: String, Layers: project,
 		Doc: "branch new boxes start from; empty means the repo's default branch"},
 
+	{Path: "verify.attempts", Kind: Int, Default: int64(3), Min: "0", Max: "20", Layers: userProject,
+		Doc: "when an agent finishes a turn unwatched, .hutch/verify.sh runs and a failure goes back to the agent, this many times before you're told; 0 turns it off"},
+	{Path: "verify.timeout", Kind: Duration, Default: "10m", Min: "10s", Max: "2h", Layers: userProject,
+		Doc: "how long verify.sh may run after an agent's turn before it counts as failed"},
+
 	{Path: "autonomy", Kind: Enum, Enum: []string{"ask", "full"}, Default: "full", Layers: userProject, Request: true,
 		Doc: "full: agents run without asking for permission; ask: they ask"},
 	{Path: "credentials", Kind: List, Default: []any{"*"}, Layers: userProject, Request: true,

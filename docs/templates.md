@@ -25,7 +25,7 @@ When the agent is done, review what it wrote in `.hutch/` as you would any code:
 | `Dockerfile` | The environment: system packages, runtimes, databases. Built on the machine with `.hutch/` as its context. Start from `ghcr.io/mouizahmed/hutch-default`. |
 | `services` | One command per line for services every box runs, started as `dev` and restarted if they exit. |
 | `on-create.sh` | Runs as `dev` in `/workspace` after checkout, in the template and again in each new box: install the project's dependencies here. |
-| `verify.sh` | Runs as `dev` after `on-create.sh` and must exit 0, or no template is made: build the project, run fast tests. |
+| `verify.sh` | Runs as `dev` after `on-create.sh` and must exit 0, or no template is made: build the project, run fast tests. Boxes run it again after an agent's turns too: see [checking an agent's work](#checking-an-agents-work). |
 | `uploads.txt` | Files from your checkout that boxes need but Git must never have, like `.env.local`. |
 | `hutch.toml` | Project settings: box size, disk, idle timeout, and requests like private network targets. |
 
@@ -56,6 +56,10 @@ A build clones the commit at your checkout's `HEAD`, so the recipe must be commi
 The first build of a project, and the first after its settings change, opens the project form to confirm the box size, disk, and idle timeout. `--cpu`, `--memory`, `--disk`, and `--idle` set them directly, and `--yes` accepts them as they are.
 
 A build runs, in order: the image, the checkout, your files from `uploads.txt`, the agents' CLIs, `services`, `on-create.sh`, and `verify.sh`. It then reports the peak memory and CPU it used, which helps with sizing. A build that fails leaves the template box running so you can look: `hutch template shell`.
+
+## Checking an agent's work
+
+When an agent finishes a turn and nobody is watching its terminal, the box runs `.hutch/verify.sh` in the agent's checkout (its worktree, if it has one). While it runs, the terminal shows as `verifying`. If it fails, the end of its output goes back to the agent as its next message, and the agent fixes it. That repeats up to `verify.attempts` times (3 by default). You're notified once: when `verify.sh` passes, or when the attempts run out. It doesn't run when nothing changed since it last passed, for an agent that asks before acting (whose stop may be a permission question), or while you're attached. A message you send starts a new count. `verify.attempts = 0` turns it off, and `verify.timeout` (10 minutes by default) bounds each run.
 
 `snapshot` builds first when needed, waits for the services to be up, and saves the next version. Building and snapshotting the same commit again reuses the build. New boxes start from the newest version; boxes that exist already keep their own environment.
 

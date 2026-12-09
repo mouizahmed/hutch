@@ -176,12 +176,12 @@ func (m *tui) tabDots(id string) string {
 		for _, t := range b.Threads {
 			key := paneKey(b.ID, t.N)
 			switch {
-			case t.Unread && !m.read[key] && t.State != api.ThreadWorking:
+			case t.Unread && !m.read[key] && !api.ThreadBusy(t.State):
 				unread++
 			case b.State != "running":
 			case t.State == api.ThreadExited && t.Agent != "":
 				exited++
-			case t.State == api.ThreadWorking:
+			case api.ThreadBusy(t.State):
 				working++
 			}
 		}

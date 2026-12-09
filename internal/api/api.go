@@ -654,7 +654,13 @@ const (
 	ThreadWorking = "working"
 	ThreadWaiting = "waiting"
 	ThreadExited  = "exited"
+	// ThreadVerifying: the agent's turn ended and hutchd runs the project's
+	// verify.sh before telling you; the server sets it, the box never reports it.
+	ThreadVerifying = "verifying"
 )
+
+// ThreadBusy reports whether a thread is under way rather than wanting you.
+func ThreadBusy(state string) bool { return state == ThreadWorking || state == ThreadVerifying }
 
 // Report is sent by hutchd after each activity check and after it puts a box to sleep.
 type Report struct {

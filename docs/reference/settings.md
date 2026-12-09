@@ -40,6 +40,15 @@ What boxes may use. A project can only request these: see [grants](../configurat
 | `keys.identity_renew` | `1m` | machine | A box's identity token from the lead is renewed this long before it expires (it lasts five minutes). *duration, 0s to 4m.* |
 | `keys.identity_hosts` | none | user | Exact HTTPS hosts that receive X-Hutch-Identity, a signed five-minute JWT naming the calling box and project. *list.* |
 
+## Verification
+
+What happens when an agent finishes a turn in a project with a `.hutch/verify.sh`.
+
+| Setting | Default | Layers | |
+| --- | --- | --- | --- |
+| `verify.attempts` | `3` | user, project | When an agent finishes a turn unwatched, .hutch/verify.sh runs and a failure goes back to the agent, this many times before you're told; 0 turns it off. *whole number, 0 to 20.* |
+| `verify.timeout` | `10m` | user, project | How long verify.sh may run after an agent's turn before it counts as failed. *duration, 10s to 2h.* |
+
 ## Templates
 
 | Setting | Default | Layers | |

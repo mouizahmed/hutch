@@ -291,12 +291,12 @@ func (m *tui) needsTick() bool {
 		}
 	}
 	for _, r := range m.rows {
-		if r.kind == rowThread && r.box.State == "running" && r.thread.State == api.ThreadWorking {
+		if r.kind == rowThread && r.box.State == "running" && api.ThreadBusy(r.thread.State) {
 			return true
 		}
 		if r.kind == rowBox && r.box.State == "running" {
 			for _, t := range r.box.Threads {
-				if t.State == api.ThreadWorking {
+				if api.ThreadBusy(t.State) {
 					return true
 				}
 			}
@@ -877,7 +877,7 @@ func (m *tui) sendMouse(p *pane, msg tea.MouseMsg, e uv.Mouse) {
 func (m *tui) changes(boxes []api.Box) {
 	for _, b := range boxes {
 		for _, t := range b.Threads {
-			if t.State == api.ThreadWorking {
+			if api.ThreadBusy(t.State) {
 				delete(m.read, paneKey(b.ID, t.N))
 			}
 		}
@@ -1402,7 +1402,7 @@ func (m *tui) rowView(r tuiRow, w int) string {
 		dot = styleUnread.Render("●") // asleep, with something you haven't seen
 	case r.box.State != "running":
 		dot = styleDim.Render("z")
-	case t.State == api.ThreadWorking:
+	case api.ThreadBusy(t.State):
 		dot = styleWorking.Render(spinner[m.frame%len(spinner)])
 	case t.State == api.ThreadExited:
 		dot = styleExited.Render("●")

@@ -71,6 +71,7 @@ function threadSummary(threads: Thread[]) {
   const parts = [
     n("waiting") && `${n("waiting")} waiting`,
     n("working") && `${n("working")} working`,
+    n("verifying") && `${n("verifying")} verifying`,
     n("idle") && `${n("idle")} idle`,
   ].filter(Boolean);
   return parts.join(" · ");

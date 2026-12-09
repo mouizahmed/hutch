@@ -259,6 +259,7 @@ func (s *Server) threadSend(ctx context.Context, params json.RawMessage, _ *rpc.
 	if err != nil {
 		return nil, err
 	}
+	s.resetVerify(p.Box, p.N) // your message starts a new round
 	if _, err := s.threadOp(ctx, w, p.Box, guestproto.ThreadOp{Op: "send", N: p.N, Message: p.Message}); err != nil {
 		if strings.Contains(err.Error(), "exited") {
 			return nil, fmt.Errorf("the agent in %s/%d exited; open it to resume (hutch attach %s/%d)", p.Box, p.N, p.Box, p.N)

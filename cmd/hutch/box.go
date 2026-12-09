@@ -82,7 +82,7 @@ func threadState(b api.Box, t api.Thread) string {
 	if b.State != "running" {
 		state = "asleep"
 	}
-	if t.Unread && state != api.ThreadWorking {
+	if t.Unread && !api.ThreadBusy(state) {
 		return state + ", unread"
 	}
 	return state

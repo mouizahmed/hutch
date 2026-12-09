@@ -422,7 +422,7 @@ export function BoxDetailPage({
                   <span className="inline-flex items-center gap-1.5 font-mono text-[12px] text-ink-2">
                     <span
                       className={`h-1.5 w-1.5 rounded-full ${
-                        th.state === "working"
+                        th.state === "working" || th.state === "verifying"
                           ? "bg-warn-dot animate-working"
                           : th.state === "waiting"
                             ? "bg-accent"

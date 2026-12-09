@@ -107,6 +107,8 @@ type Server struct {
 	enrolledAt time.Time
 	// threadStates holds the latest reported state of each thread, by box and number.
 	threadStates map[string]map[int]api.ThreadState
+	// verifies holds each thread's verification loop (verify.go), by box/n.
+	verifies map[string]*verifyRun
 	// gitStates holds each box's latest git status.
 	gitStates     map[string]guestproto.GitStatus
 	httpListen    string
@@ -498,7 +500,7 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 					s.store.event(br.Box.ID, "state", br.Box.State)
 				}
 				s.mu.Lock()
-				alerts := s.applyThreads(br.Box.ID, br.Box.State == "running", br.Threads)
+				alerts, verify := s.applyThreads(br.Box.ID, br.Box.State == "running", br.Threads)
 				if g := br.Git; g != nil {
 					s.gitStates[br.Box.ID] = *g
 					if g.Branch != "" && prev.Branch != "" && g.Branch != prev.Branch {
@@ -508,6 +510,9 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 				s.mu.Unlock()
 				for _, t := range alerts {
 					s.alert(t)
+				}
+				for _, t := range verify {
+					go s.runVerify(t)
 				}
 			}
 			for _, c := range r.Crashed {
@@ -525,10 +530,13 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 				return nil, nil
 			}
 			s.mu.Lock()
-			alerts := s.applyThreads(p.Box, true, p.Threads)
+			alerts, verify := s.applyThreads(p.Box, true, p.Threads)
 			s.mu.Unlock()
 			for _, t := range alerts {
 				s.alert(t)
+			}
+			for _, t := range verify {
+				go s.runVerify(t)
 			}
 			s.changed()
 			return nil, nil
@@ -541,7 +549,7 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 // listed, and forgets their states, so the first report after a wake, whose redraw
 // is output, is only a baseline. It returns the agents that want you: a new bell,
 // or an exit, while no one looked. Output alone never alerts: an idle app redraws.
-func (s *Server) applyThreads(box string, running bool, threads []api.ThreadState) (alerts []api.Thread) {
+func (s *Server) applyThreads(box string, running bool, threads []api.ThreadState) (alerts, verify []api.Thread) {
 	states := map[int]api.ThreadState{}
 	for _, t := range threads {
 		states[t.N] = t
@@ -549,12 +557,12 @@ func (s *Server) applyThreads(box string, running bool, threads []api.ThreadStat
 	prevStates := s.threadStates[box]
 	if !running {
 		delete(s.threadStates, box)
-		return nil
+		return nil, nil
 	}
 	s.threadStates[box] = states
 	b, err := s.store.box(box)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	unread := map[int]bool{}
 	for _, t := range b.Threads {
@@ -576,13 +584,22 @@ func (s *Server) applyThreads(box string, running bool, threads []api.ThreadStat
 		th := api.Thread{Box: box, N: t.N, Agent: t.Agent, Autonomy: t.Autonomy, Title: threadTitle(b, t),
 			Created: t.Created, State: t.State, Unread: u, Dir: t.Dir}
 		out = append(out, th)
+		hold, start := s.noteVerify(box, prev, t, known)
+		if start {
+			verify = append(verify, th)
+		}
 		if known && t.Agent != "" && !t.Viewed &&
 			(t.Bell.After(prev.Bell) || t.State == api.ThreadExited && prev.State != api.ThreadExited) {
-			alerts = append(alerts, th)
+			if hold {
+				// Its round of verify.sh decides when you hear about it.
+				s.verifies[verifyKey(box, t.N)].held = &th
+			} else {
+				alerts = append(alerts, th)
+			}
 		}
 	}
 	s.store.setThreads(box, out)
-	return alerts
+	return alerts, verify
 }
 
 // threadTitle is your name for a thread, else the title its program gives its

@@ -112,6 +112,7 @@ func (s *Server) boxList(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (an
 				boxes[i].Threads[j].State = ""
 			}
 		}
+		s.showVerifying(&boxes[i])
 		g := s.gitStates[boxes[i].ID]
 		boxes[i].Changes, boxes[i].Unpushed, boxes[i].Added, boxes[i].Removed = g.Changes, g.Unpushed, g.Added, g.Removed
 	}

@@ -649,6 +649,11 @@ func (s *Server) removeBox(ctx context.Context, id string) error {
 	}
 	s.mu.Lock()
 	delete(s.threadStates, id)
+	for k := range s.verifies {
+		if strings.HasPrefix(k, id+"/") {
+			delete(s.verifies, k)
+		}
+	}
 	s.mu.Unlock()
 	return s.store.deleteBox(id, "removed")
 }
