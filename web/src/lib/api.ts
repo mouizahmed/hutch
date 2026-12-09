@@ -468,6 +468,8 @@ export interface OAuthAdapter {
   name: string;
   agent: boolean;
   flow?: string;
+  /** It has a login command to run in a scratch login box. */
+  login?: boolean;
 }
 
 export interface OAuthStartBody {
@@ -982,6 +984,24 @@ export class HutchAPI {
       body: JSON.stringify({ callback_url: callbackURL }),
     });
   }
+  /** Starts a scratch login box with the adapter installed; progress arrives as log events. */
+  startLoginBox(adapter: string, opts: { signal?: AbortSignal; onEvent: (ev: OpStreamEvent) => void }) {
+    return this.streamOperation("/v1/auth/login-box", { adapter }, opts);
+  }
+  /** Saves the login the adapter left in a login box. */
+  captureLogin(box: string, adapter: string) {
+    return this.request<{ part: string; version: number }>(
+      `/v1/auth/login-box/${encodeURIComponent(box)}/capture`,
+      { method: "POST", body: JSON.stringify({ adapter }) },
+    );
+  }
+  /** Replays a pasted http://localhost:<port>/... redirect into a login box. */
+  replayCallback(box: string, url: string) {
+    return this.request<{ status: string }>(`/v1/auth/login-box/${encodeURIComponent(box)}/callback`, {
+      method: "POST",
+      body: JSON.stringify({ url }),
+    });
+  }
   cancelOAuth(id: string) {
     return this.request<{ cancelled: boolean }>(`/v1/auth/oauth/${encodeURIComponent(id)}`, { method: "DELETE" });
   }
@@ -1004,13 +1024,18 @@ export class HutchAPI {
   }
 
   // Cookie-authenticated WS URL (no ?token= in URL or browser history!).
-  attachWSURL(boxId: string, opts: { thread?: number; shell?: boolean; rows: number; cols: number; wake?: boolean }): string {
+  attachWSURL(
+    boxId: string,
+    opts: { thread?: number; shell?: boolean; login?: string; rows: number; cols: number; wake?: boolean },
+  ): string {
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const q = new URLSearchParams({
       rows: String(opts.rows),
       cols: String(opts.cols),
     });
-    if (opts.shell) {
+    if (opts.login) {
+      q.set("login", opts.login);
+    } else if (opts.shell) {
       q.set("shell", "true");
     } else if (opts.thread && opts.thread > 0) {
       q.set("thread", String(opts.thread));

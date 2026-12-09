@@ -112,6 +112,8 @@ func (s *Server) httpAttachBox(w http.ResponseWriter, r *http.Request, _ *api.AP
 	cols := parseClampedInt(q.Get("cols"), 80, 1, 500)
 	threadN := parseClampedInt(q.Get("thread"), 0, 0, 100000)
 	shellMode := strings.EqualFold(q.Get("shell"), "true") || q.Get("shell") == "1"
+	// login=<adapter> runs that adapter's login command, in a login box only.
+	login := q.Get("login")
 
 	wsc, err := ws.Upgrade(w, r)
 	if err != nil {
@@ -132,8 +134,36 @@ func (s *Server) httpAttachBox(w http.ResponseWriter, r *http.Request, _ *api.AP
 		return
 	}
 
+	var loginArgv []string
+	if login != "" {
+		set, err := s.adapters()
+		if err != nil {
+			sendWSError(err)
+			return
+		}
+		a := set[login]
+		switch {
+		case !strings.HasPrefix(id, loginBoxPrefix):
+			sendWSError(fmt.Errorf("%q is not a login box", id))
+			return
+		case a == nil || a.Login == "":
+			sendWSError(fmt.Errorf("no login for %q", login))
+			return
+		}
+		loginArgv = []string{"bash", "-lc", a.Login}
+	}
+
 	var wc net.Conn
-	if shellMode {
+	if loginArgv != nil {
+		wc, err = rpc.OpenStream(r.Context(), worker.sess, api.BoxPTY, api.PTYParams{
+			ID:   id,
+			Argv: loginArgv,
+			User: "dev",
+			Term: "xterm-256color",
+			Rows: rows,
+			Cols: cols,
+		})
+	} else if shellMode {
 		wc, err = rpc.OpenStream(r.Context(), worker.sess, api.BoxPTY, api.PTYParams{
 			ID:   id,
 			Argv: []string{"sh", "-c", "cd /workspace 2>/dev/null; exec bash -l"},
