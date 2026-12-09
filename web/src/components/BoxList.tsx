@@ -79,7 +79,8 @@ function threadSummary(threads: Thread[]) {
 function BoxRow({ box: b, onOpen }: { box: Box; onOpen: () => void }) {
   const threads = b.threads ?? [];
   const urgent = threads.filter(needsYou);
-  const summary = threadSummary(threads);
+  // A sleeping box's threads have no live state to count.
+  const summary = b.state === "running" ? threadSummary(threads) : "";
   const bad = b.state !== "running" && b.state !== "asleep" && b.state !== "stopped";
   return (
     <button

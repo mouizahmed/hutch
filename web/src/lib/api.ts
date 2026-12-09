@@ -1220,18 +1220,25 @@ export class HutchAPI {
     const es = new EventSource("/v1/events", { withCredentials: true });
     es.onopen = () => onStatus(true);
     es.onerror = () => onStatus(false);
-    es.onmessage = (msg) => {
+    const handle = (msg: MessageEvent) => {
       try {
         onEvent(JSON.parse(msg.data) as SSEEvent);
       } catch {
         // Ignore malformed SSE payload.
       }
     };
+    // hutchd names every event ("event: box"), and EventSource hands named
+    // events only to listeners for that name, never to onmessage.
+    for (const type of sseEventTypes) es.addEventListener(type, handle);
+    es.onmessage = handle;
     return () => {
       es.close();
       onStatus(false);
     };
   }
 }
+
+/** The event names /v1/events sends (internal/api's Event* constants). */
+const sseEventTypes = ["box", "box_removed", "thread", "thread_removed", "worker", "worker_removed", "alert", "synced"];
 
 export const api = new HutchAPI();
