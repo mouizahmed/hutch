@@ -39,11 +39,11 @@ type Config struct {
 }
 
 type Server struct {
-	cfg   Config
+	cfg Config
 	// running is set once Run starts: background work like building a
 	// machine's default template only happens in a running hutchd.
 	running atomic.Bool
-	store *store
+	store   *store
 	// master derives every key ([durable.Key]); vault is the bucket, once initialized.
 	master   durable.Key
 	vault    atomic.Pointer[vault]
