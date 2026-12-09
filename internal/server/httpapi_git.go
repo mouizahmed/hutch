@@ -465,9 +465,57 @@ type gitActionRequest struct {
 	Index int `json:"index"`
 }
 
+// paths are the request's paths, checked, or "." for all.
+func (q gitActionRequest) paths() ([]string, error) {
+	if q.All {
+		return []string{"."}, nil
+	}
+	if len(q.Paths) == 0 {
+		return nil, rpc.Errorf(rpc.Invalid, "paths or all is required")
+	}
+	out := make([]string, 0, len(q.Paths))
+	for _, p := range q.Paths {
+		c, err := gitPath(p)
+		if err != nil {
+			return nil, rpc.Errorf(rpc.Invalid, "%w", err)
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// branchName is a branch name from a request, refused when git could read it
+// as a flag; what names it in the error.
+func branchName(b, what string) (string, error) {
+	b = strings.TrimSpace(b)
+	if b == "" || strings.HasPrefix(b, "-") || strings.ContainsAny(b, " \t\n\x00") {
+		return "", rpc.Errorf(rpc.Invalid, "invalid %s", what)
+	}
+	return b, nil
+}
+
+func commitArg(c string, optional bool) (string, error) {
+	c = strings.TrimSpace(c)
+	if (c != "" || !optional) && !isCommitHash(c) {
+		return "", rpc.Errorf(rpc.Invalid, "commit is 4 to 64 lowercase hex digits")
+	}
+	return c, nil
+}
+
+// gitPlain are the actions that are one fixed git command.
+var gitPlain = map[string][]string{
+	"fetch": {"fetch", "-q", "--prune"},
+	"pull":  {"pull", "-q", "--ff-only"},
+	// Never forced: the current branch to its name on origin, tracked after.
+	"push": {"push", "-u", "origin", "HEAD"},
+}
+
+// gitStops are the actions git can stop on conflicts. That isn't a failure:
+// the reply is the status, which shows the operation and the conflicted files.
+var gitStops = map[string]bool{"cherry-pick": true, "revert": true, "update": true, "continue": true, "stash-pop": true, "stash-apply": true}
+
 func (s *Server) httpGitAction(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	id := r.PathValue("id")
-	op := r.PathValue("op")
+	id, op := r.PathValue("id"), r.PathValue("op")
 	if !s.checkNoWake(w, r, id) {
 		return
 	}
@@ -476,281 +524,14 @@ func (s *Server) httpGitAction(w http.ResponseWriter, r *http.Request, _ *api.AP
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	paths := func() ([]string, bool) {
-		if req.All {
-			return []string{"."}, true
-		}
-		if len(req.Paths) == 0 {
-			writeJSONError(w, http.StatusBadRequest, "paths or all is required")
-			return nil, false
-		}
-		out := make([]string, 0, len(req.Paths))
-		for _, p := range req.Paths {
-			c, err := gitPath(p)
-			if err != nil {
-				writeJSONError(w, http.StatusBadRequest, err.Error())
-				return nil, false
-			}
-			out = append(out, c)
-		}
-		return out, true
-	}
-	branchName := func() (string, bool) {
-		b := strings.TrimSpace(req.Branch)
-		if b == "" || strings.HasPrefix(b, "-") || strings.ContainsAny(b, " \t\n\x00") {
-			writeJSONError(w, http.StatusBadRequest, "invalid branch name")
-			return "", false
-		}
-		return b, true
-	}
-
 	ctx := r.Context()
-	var (
-		res execHTTPResponse
-		err error
-	)
-	switch op {
-	case "stage":
-		ps, ok := paths()
-		if !ok {
+	res, err := s.gitAction(ctx, id, op, req)
+	var ge *gitError
+	if errors.As(err, &ge) && gitStops[op] {
+		if st, serr := s.gitStatusOf(ctx, id); serr == nil && hasConflicts(st) {
+			writeJSON(w, http.StatusOK, map[string]any{"status": st, "output": strings.TrimSpace(res.Stdout + res.Stderr), "conflicts": true})
 			return
 		}
-		res, err = s.runGit(ctx, id, gitPlainScript, nil, append([]string{"add", "-A", "--"}, ps...)...)
-	case "unstage":
-		ps, ok := paths()
-		if !ok {
-			return
-		}
-		res, err = s.runGit(ctx, id, gitUnstageScript, nil, ps...)
-	case "discard":
-		// Unstaged edits to tracked files go back to the staged (or committed)
-		// version; untracked files are deleted. Both are confirmed in the UI.
-		ps, ok := paths()
-		if !ok {
-			return
-		}
-		st, serr := s.gitStatusOf(ctx, id)
-		if serr != nil {
-			writeGitErr(w, serr)
-			return
-		}
-		untracked := map[string]bool{}
-		for _, f := range st.Files {
-			if f.Kind == "untracked" {
-				untracked[f.Path] = true
-			}
-		}
-		var tracked, fresh []string
-		for _, p := range ps {
-			if p == "." {
-				tracked = append(tracked, p)
-			} else if untracked[p] {
-				fresh = append(fresh, p)
-			} else {
-				tracked = append(tracked, p)
-			}
-		}
-		if len(tracked) > 0 {
-			if res, err = s.runGit(ctx, id, gitPlainScript, nil, append([]string{"checkout", "--"}, tracked...)...); err != nil {
-				break
-			}
-		}
-		if len(fresh) > 0 {
-			res, err = s.runGit(ctx, id, gitPlainScript, nil, append([]string{"clean", "-f", "-q", "--"}, fresh...)...)
-		}
-	case "commit":
-		msg := strings.TrimSpace(req.Message)
-		if msg == "" {
-			writeJSONError(w, http.StatusBadRequest, "a commit message is required")
-			return
-		}
-		if len(msg) > maxCommitMessage {
-			writeJSONError(w, http.StatusBadRequest, "the commit message is too long")
-			return
-		}
-		res, err = s.runGit(ctx, id, gitPlainScript, []byte(msg+"\n"), "commit", "-q", "-F", "-")
-	case "branch":
-		b, ok := branchName()
-		if !ok {
-			return
-		}
-		from := strings.TrimSpace(req.Commit)
-		if from != "" && !isCommitHash(from) {
-			writeJSONError(w, http.StatusBadRequest, "commit is 4 to 64 lowercase hex digits")
-			return
-		}
-		res, err = s.runGit(ctx, id, gitBranchScript, nil, b, from)
-	case "cherry-pick":
-		// A copy of another commit's change as a new commit here. Conflicts
-		// leave a cherry-pick in progress, like a merge.
-		c := strings.TrimSpace(req.Commit)
-		if !isCommitHash(c) {
-			writeJSONError(w, http.StatusBadRequest, "commit is 4 to 64 lowercase hex digits")
-			return
-		}
-		res, err = s.runGit(ctx, id, gitCherryPickScript, nil, c)
-		if err != nil && s.stoppedOnConflict(ctx, w, id, gitCherryPick, res, "that change is already on this branch; nothing to cherry-pick") {
-			return
-		}
-	case "revert":
-		// A new commit undoing an old one: safe on pushed history. Conflicts
-		// leave a revert in progress, like a merge.
-		c := strings.TrimSpace(req.Commit)
-		if !isCommitHash(c) {
-			writeJSONError(w, http.StatusBadRequest, "commit is 4 to 64 lowercase hex digits")
-			return
-		}
-		res, err = s.runGit(ctx, id, gitRevertScript, nil, c)
-		if err != nil && s.stoppedOnConflict(ctx, w, id, gitRevert, res, "that change is already undone on this branch; nothing to revert") {
-			return
-		}
-	case "switch":
-		b, ok := branchName()
-		if !ok {
-			return
-		}
-		res, err = s.runGit(ctx, id, gitSwitchScript, nil, b)
-	case "fetch":
-		res, err = s.runGit(ctx, id, gitPlainScript, nil, "fetch", "-q", "--prune")
-	case "pull":
-		res, err = s.runGit(ctx, id, gitPlainScript, nil, "pull", "-q", "--ff-only")
-	case "push":
-		// Never forced; the current branch to its name on origin, tracked after.
-		res, err = s.runGit(ctx, id, gitPlainScript, nil, "push", "-u", "origin", "HEAD")
-	case "update":
-		// Bring origin's base branch into this one. A conflict isn't an error:
-		// the status that follows shows the operation and the conflicted files.
-		strategy := gitOperation(req.Strategy)
-		if strategy != gitMerge && strategy != gitRebase {
-			writeJSONError(w, http.StatusBadRequest, "strategy is merge or rebase")
-			return
-		}
-		b, berr := s.store.box(id)
-		if berr != nil || b.Base == "" || strings.HasPrefix(b.Base, "-") {
-			writeJSONError(w, http.StatusBadRequest, "this box has no base branch to update from")
-			return
-		}
-		res, err = s.runGit(ctx, id, gitUpdateScript, nil, b.Base, string(strategy))
-		if err != nil {
-			// Like continue: a conflict reply only when git stopped on conflicts,
-			// not for any failure while an operation happens to be under way.
-			if st, serr := s.gitStatusOf(ctx, id); serr == nil && st.Operation != "" && hasConflicts(st) {
-				writeJSON(w, http.StatusOK, map[string]any{"status": st, "output": strings.TrimSpace(res.Stdout + res.Stderr), "conflicts": true})
-				return
-			}
-		}
-	case "continue", "abort":
-		st, serr := s.gitStatusOf(ctx, id)
-		if serr != nil {
-			writeGitErr(w, serr)
-			return
-		}
-		if st.Operation == "" {
-			writeJSONError(w, http.StatusConflict, "no merge, rebase, cherry-pick or revert is in progress")
-			return
-		}
-		if op == "continue" && st.Operation == gitMerge {
-			// Finishing a merge is a commit with git's prepared message.
-			res, err = s.runGit(ctx, id, gitPlainScript, nil, "commit", "--no-edit", "-q")
-		} else {
-			res, err = s.runGit(ctx, id, gitPlainScript, nil, string(st.Operation), "--"+op)
-		}
-		if err != nil && op == "continue" {
-			if st2, serr := s.gitStatusOf(ctx, id); serr == nil && st2.Operation != "" && hasConflicts(st2) {
-				writeJSON(w, http.StatusOK, map[string]any{"status": st2, "output": strings.TrimSpace(res.Stdout + res.Stderr), "conflicts": true})
-				return
-			}
-		}
-	case "resolve":
-		// Take one side of each conflicted file whole, then mark it resolved.
-		ps, ok := paths()
-		if !ok {
-			return
-		}
-		if req.Side != "ours" && req.Side != "theirs" {
-			writeJSONError(w, http.StatusBadRequest, "side is ours or theirs")
-			return
-		}
-		if res, err = s.runGit(ctx, id, gitPlainScript, nil, append([]string{"checkout", "--" + req.Side, "--"}, ps...)...); err == nil {
-			res, err = s.runGit(ctx, id, gitPlainScript, nil, append([]string{"add", "--"}, ps...)...)
-		}
-	case "undo-commit":
-		// Only a commit no remote has: its changes go back to staged.
-		st, serr := s.gitStatusOf(ctx, id)
-		if serr != nil {
-			writeGitErr(w, serr)
-			return
-		}
-		if !st.HeadUnpushed || st.Operation != "" {
-			writeJSONError(w, http.StatusConflict, "the last commit is already pushed (or an operation is in progress); undoing it would rewrite shared history")
-			return
-		}
-		res, err = s.runGit(ctx, id, gitUndoScript, nil)
-	case "amend":
-		st, serr := s.gitStatusOf(ctx, id)
-		if serr != nil {
-			writeGitErr(w, serr)
-			return
-		}
-		if !st.HeadUnpushed || st.Operation != "" {
-			writeJSONError(w, http.StatusConflict, "the last commit is already pushed (or an operation is in progress); amending it would rewrite shared history")
-			return
-		}
-		if msg := strings.TrimSpace(req.Message); msg != "" {
-			res, err = s.runGit(ctx, id, gitPlainScript, []byte(msg+"\n"), "commit", "-q", "--amend", "-F", "-")
-		} else {
-			res, err = s.runGit(ctx, id, gitPlainScript, nil, "commit", "-q", "--amend", "--no-edit")
-		}
-	case "rename-branch":
-		b, ok := branchName()
-		if !ok {
-			return
-		}
-		to := strings.TrimSpace(req.To)
-		if to == "" || strings.HasPrefix(to, "-") || strings.ContainsAny(to, " \t\n\x00") {
-			writeJSONError(w, http.StatusBadRequest, "invalid new branch name")
-			return
-		}
-		res, err = s.runGit(ctx, id, gitRenameBranchScript, nil, b, to)
-	case "delete-branch":
-		// Local only; an unmerged branch needs force. Remote branches stay.
-		b, ok := branchName()
-		if !ok {
-			return
-		}
-		flag := "-d"
-		if req.Force {
-			flag = "-D"
-		}
-		res, err = s.runGit(ctx, id, gitDeleteBranchScript, nil, b, flag)
-	case "checkout-remote":
-		b, ok := branchName()
-		if !ok {
-			return
-		}
-		res, err = s.runGit(ctx, id, gitCheckoutRemoteScript, nil, b)
-	case "stash":
-		args := []string{"push", "-q", "--include-untracked"}
-		if msg := strings.TrimSpace(req.Message); msg != "" {
-			args = append(args, "-m", msg)
-		}
-		res, err = s.runGit(ctx, id, gitStashScript, nil, args...)
-	case "stash-pop", "stash-apply", "stash-drop":
-		if req.Index < 0 {
-			writeJSONError(w, http.StatusBadRequest, "invalid stash index")
-			return
-		}
-		res, err = s.runGit(ctx, id, gitStashScript, nil, strings.TrimPrefix(op, "stash-"), "-q", fmt.Sprintf("stash@{%d}", req.Index))
-		if err != nil && op != "stash-drop" {
-			// A conflicting pop keeps the stash and leaves the conflicts to resolve.
-			if st, serr := s.gitStatusOf(ctx, id); serr == nil && hasConflicts(st) {
-				writeJSON(w, http.StatusOK, map[string]any{"status": st, "output": strings.TrimSpace(res.Stdout + res.Stderr), "conflicts": true})
-				return
-			}
-		}
-	default:
-		writeJSONError(w, http.StatusNotFound, "unknown git action "+strconv.Quote(op))
-		return
 	}
 	if err != nil {
 		writeGitErr(w, err)
@@ -766,6 +547,194 @@ func (s *Server) httpGitAction(w http.ResponseWriter, r *http.Request, _ *api.AP
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": st, "output": strings.TrimSpace(res.Stdout + res.Stderr)})
+}
+
+// gitAction runs POST /git/{op}. A request it can't run is an rpc error of a
+// kind; git's own failure is a *gitError.
+func (s *Server) gitAction(ctx context.Context, id, op string, req gitActionRequest) (execHTTPResponse, error) {
+	plain := func(stdin []byte, args ...string) (execHTTPResponse, error) {
+		return s.runGit(ctx, id, gitPlainScript, stdin, args...)
+	}
+	// unpushedHead refuses to rewrite a commit a remote has.
+	unpushedHead := func(verb string) error {
+		st, err := s.gitStatusOf(ctx, id)
+		if err == nil && (!st.HeadUnpushed || st.Operation != "") {
+			err = rpc.Errorf(rpc.Conflict, "the last commit is already pushed (or an operation is in progress); %s it would rewrite shared history", verb)
+		}
+		return err
+	}
+	if args, ok := gitPlain[op]; ok {
+		return plain(nil, args...)
+	}
+	var none execHTTPResponse
+	switch op {
+	case "stage", "unstage", "discard", "resolve":
+		ps, err := req.paths()
+		if err != nil {
+			return none, err
+		}
+		return s.gitPathAction(ctx, id, op, req.Side, ps)
+	case "commit":
+		msg := strings.TrimSpace(req.Message)
+		switch {
+		case msg == "":
+			return none, rpc.Errorf(rpc.Invalid, "a commit message is required")
+		case len(msg) > maxCommitMessage:
+			return none, rpc.Errorf(rpc.Invalid, "the commit message is too long")
+		}
+		return plain([]byte(msg+"\n"), "commit", "-q", "-F", "-")
+	case "amend":
+		if err := unpushedHead("amending"); err != nil {
+			return none, err
+		}
+		if msg := strings.TrimSpace(req.Message); msg != "" {
+			return plain([]byte(msg+"\n"), "commit", "-q", "--amend", "-F", "-")
+		}
+		return plain(nil, "commit", "-q", "--amend", "--no-edit")
+	case "undo-commit":
+		// Its changes go back to staged.
+		if err := unpushedHead("undoing"); err != nil {
+			return none, err
+		}
+		return s.runGit(ctx, id, gitUndoScript, nil)
+	case "cherry-pick", "revert":
+		// A copy of another commit's change, or one undoing it, as a new commit
+		// here. Conflicts leave the operation in progress, like a merge.
+		c, err := commitArg(req.Commit, false)
+		if err != nil {
+			return none, err
+		}
+		script, already := gitCherryPickScript, "that change is already on this branch; nothing to cherry-pick"
+		if op == "revert" {
+			script, already = gitRevertScript, "that change is already undone on this branch; nothing to revert"
+		}
+		res, err := s.runGit(ctx, id, script, nil, c)
+		// Git stops on a change with nothing left to do as if on a conflict.
+		if st, serr := s.gitStatusOf(ctx, id); err != nil && serr == nil && st.Operation == gitOperation(op) && len(st.Files) == 0 {
+			_, _ = plain(nil, op, "--abort")
+			err = &gitError{status: http.StatusUnprocessableEntity, msg: already}
+		}
+		return res, err
+	case "update":
+		// Bring origin's base branch into this one.
+		strategy := gitOperation(req.Strategy)
+		if strategy != gitMerge && strategy != gitRebase {
+			return none, rpc.Errorf(rpc.Invalid, "strategy is merge or rebase")
+		}
+		b, err := s.store.box(id)
+		if err != nil || b.Base == "" || strings.HasPrefix(b.Base, "-") {
+			return none, rpc.Errorf(rpc.Invalid, "this box has no base branch to update from")
+		}
+		return s.runGit(ctx, id, gitUpdateScript, nil, b.Base, string(strategy))
+	case "continue", "abort":
+		st, err := s.gitStatusOf(ctx, id)
+		switch {
+		case err != nil:
+			return none, err
+		case st.Operation == "":
+			return none, rpc.Errorf(rpc.Conflict, "no merge, rebase, cherry-pick or revert is in progress")
+		case op == "continue" && st.Operation == gitMerge:
+			// Finishing a merge is a commit with git's prepared message.
+			return plain(nil, "commit", "--no-edit", "-q")
+		}
+		return plain(nil, string(st.Operation), "--"+op)
+	case "branch":
+		b, err := branchName(req.Branch, "branch name")
+		if err != nil {
+			return none, err
+		}
+		from, err := commitArg(req.Commit, true)
+		if err != nil {
+			return none, err
+		}
+		return s.runGit(ctx, id, gitBranchScript, nil, b, from)
+	case "switch", "checkout-remote", "delete-branch", "rename-branch":
+		b, err := branchName(req.Branch, "branch name")
+		if err != nil {
+			return none, err
+		}
+		switch op {
+		case "switch":
+			return s.runGit(ctx, id, gitSwitchScript, nil, b)
+		case "checkout-remote":
+			return s.runGit(ctx, id, gitCheckoutRemoteScript, nil, b)
+		case "delete-branch":
+			// Local only; an unmerged branch needs force. Remote branches stay.
+			flag := "-d"
+			if req.Force {
+				flag = "-D"
+			}
+			return s.runGit(ctx, id, gitDeleteBranchScript, nil, b, flag)
+		}
+		to, err := branchName(req.To, "new branch name")
+		if err != nil {
+			return none, err
+		}
+		return s.runGit(ctx, id, gitRenameBranchScript, nil, b, to)
+	case "stash":
+		args := []string{"push", "-q", "--include-untracked"}
+		if msg := strings.TrimSpace(req.Message); msg != "" {
+			args = append(args, "-m", msg)
+		}
+		return s.runGit(ctx, id, gitStashScript, nil, args...)
+	case "stash-pop", "stash-apply", "stash-drop":
+		// A conflicting pop keeps the stash and leaves the conflicts to resolve.
+		if req.Index < 0 {
+			return none, rpc.Errorf(rpc.Invalid, "invalid stash index")
+		}
+		return s.runGit(ctx, id, gitStashScript, nil, strings.TrimPrefix(op, "stash-"), "-q", fmt.Sprintf("stash@{%d}", req.Index))
+	}
+	return none, rpc.Errorf(rpc.NotFound, "unknown git action %q", op)
+}
+
+// gitPathAction stages, unstages, discards, or resolves (taking side whole)
+// the paths.
+func (s *Server) gitPathAction(ctx context.Context, id, op, side string, ps []string) (execHTTPResponse, error) {
+	plain := func(args ...string) (execHTTPResponse, error) {
+		return s.runGit(ctx, id, gitPlainScript, nil, append(args, ps...)...)
+	}
+	switch op {
+	case "stage":
+		return plain("add", "-A", "--")
+	case "unstage":
+		return s.runGit(ctx, id, gitUnstageScript, nil, ps...)
+	case "resolve":
+		if side != "ours" && side != "theirs" {
+			return execHTTPResponse{}, rpc.Errorf(rpc.Invalid, "side is ours or theirs")
+		}
+		if res, err := plain("checkout", "--"+side, "--"); err != nil {
+			return res, err
+		}
+		return plain("add", "--")
+	}
+	// Discard: unstaged edits to tracked files go back to the staged (or
+	// committed) version; untracked files are deleted. The UI confirms both.
+	st, err := s.gitStatusOf(ctx, id)
+	if err != nil {
+		return execHTTPResponse{}, err
+	}
+	untracked := map[string]bool{}
+	for _, f := range st.Files {
+		untracked[f.Path] = f.Kind == "untracked"
+	}
+	var tracked, fresh []string
+	for _, p := range ps {
+		if untracked[p] {
+			fresh = append(fresh, p)
+		} else {
+			tracked = append(tracked, p)
+		}
+	}
+	var res execHTTPResponse
+	if len(tracked) > 0 {
+		if res, err = s.runGit(ctx, id, gitPlainScript, nil, append([]string{"checkout", "--"}, tracked...)...); err != nil {
+			return res, err
+		}
+	}
+	if len(fresh) > 0 {
+		res, err = s.runGit(ctx, id, gitPlainScript, nil, append([]string{"clean", "-f", "-q", "--"}, fresh...)...)
+	}
+	return res, err
 }
 
 type prDraft struct {
@@ -1544,23 +1513,4 @@ func (s *Server) httpGitCompare(w http.ResponseWriter, r *http.Request, _ *api.A
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"diff": res.Stdout, "truncated": len(res.Stdout) >= maxGitDiffBytes})
-}
-
-// stoppedOnConflict answers a failed cherry-pick or revert that git left in
-// progress. With conflicts, it reports them for the user to resolve. With
-// nothing to apply (the change is already there), git still leaves the
-// operation open; that one is aborted and reported as an error. It returns
-// false when nothing is in progress and the caller reports git's error.
-func (s *Server) stoppedOnConflict(ctx context.Context, w http.ResponseWriter, id string, op gitOperation, res execHTTPResponse, empty string) bool {
-	st, err := s.gitStatusOf(ctx, id)
-	if err != nil || st.Operation != op {
-		return false
-	}
-	if !hasConflicts(st) && len(st.Files) == 0 {
-		_, _ = s.runGit(ctx, id, gitPlainScript, nil, string(op), "--abort")
-		writeJSONErrorCode(w, http.StatusUnprocessableEntity, "git_failed", empty)
-		return true
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": st, "output": strings.TrimSpace(res.Stdout + res.Stderr), "conflicts": true})
-	return true
 }
