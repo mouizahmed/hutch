@@ -21,7 +21,7 @@ import {
   PixelTrash as Trash2,
 } from "./PixelIcons";
 import { copyText } from "../lib/clipboard";
-import { api, type APIToken, type Box, type BoxPort, type Thread } from "../lib/api";
+import { api, type APIToken, type Box, type BoxPort, type BoxState, type Thread } from "../lib/api";
 import { NetworkCard } from "./NetworkCard";
 import { ThreadReply } from "./BoxOps";
 
@@ -49,19 +49,15 @@ interface BoxDetailPageProps {
   keyRefreshSeq: number;
 }
 
-function stateDot(state: string): string {
+function stateDot(state: BoxState): string {
   switch (state) {
     case "running":
       return "bg-ok-dot";
     case "asleep":
-    case "stopped":
+    case "archived":
       return "bg-sleep";
     case "failed":
-    case "crashed":
-    case "error":
       return "bg-err";
-    default:
-      return "bg-warn-dot";
   }
 }
 

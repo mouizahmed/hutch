@@ -1,4 +1,4 @@
-import type { Box, Thread } from "../lib/api";
+import { isSleeping, type Box, type Thread } from "../lib/api";
 import { AgentIcon, PixelChevronRight as ChevronRight, PixelTerminal as Terminal } from "./PixelIcons";
 
 export type BoxGroup = "needs" | "working" | "asleep";
@@ -14,9 +14,15 @@ function needsYou(t: Thread) {
  */
 export function boxGroup(b: Box): BoxGroup {
   if ((b.threads ?? []).some(needsYou)) return "needs";
-  if (b.state === "running") return "working";
-  if (b.state === "asleep" || b.state === "stopped") return "asleep";
-  return "needs";
+  switch (b.state) {
+    case "running":
+      return "working";
+    case "asleep":
+    case "archived":
+      return "asleep";
+    case "failed":
+      return "needs";
+  }
 }
 
 const groups: { key: BoxGroup; label: string }[] = [
@@ -61,18 +67,18 @@ export function BoxList({ boxes, onOpen }: { boxes: Box[]; onOpen: (id: string) 
 
 function stateDot(b: Box) {
   if (b.state === "running") return "bg-ok-dot";
-  if (b.state === "asleep" || b.state === "stopped") return "bg-sleep";
+  if (isSleeping(b.state)) return "bg-sleep";
   return "bg-err";
 }
 
 /** One line on what the box's threads are doing, most urgent first. */
 function threadSummary(threads: Thread[]) {
-  const n = (s: string) => threads.filter((t) => (t.state || "idle") === s).length;
+  const n = (s: Thread["state"]) => threads.filter((t) => t.state === s).length;
   const parts = [
     n("waiting") && `${n("waiting")} waiting`,
     n("working") && `${n("working")} working`,
     n("verifying") && `${n("verifying")} verifying`,
-    n("idle") && `${n("idle")} idle`,
+    n(undefined) && `${n(undefined)} idle`,
   ].filter(Boolean);
   return parts.join(" · ");
 }
@@ -82,7 +88,7 @@ function BoxRow({ box: b, onOpen }: { box: Box; onOpen: () => void }) {
   const urgent = threads.filter(needsYou);
   // A sleeping box's threads have no live state to count.
   const summary = b.state === "running" ? threadSummary(threads) : "";
-  const bad = b.state !== "running" && b.state !== "asleep" && b.state !== "stopped";
+  const bad = b.state === "failed";
   return (
     <button
       type="button"

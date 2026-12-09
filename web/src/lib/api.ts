@@ -1,9 +1,20 @@
+/** A thread's state as hutchd reports it (internal/api ThreadWorking…). */
+export type ThreadState = "working" | "waiting" | "exited" | "verifying";
+
+/** A box's state as hutchd reports it (internal/worker State). */
+export type BoxState = "running" | "asleep" | "archived" | "failed";
+
+/** Asleep or archived: it wakes on use, from memory or a cold boot. */
+export function isSleeping(state: BoxState): boolean {
+  return state === "asleep" || state === "archived";
+}
+
 export interface Thread {
   box: string;
   n: number;
   title: string;
   agent?: string;
-  state?: string;
+  state?: ThreadState;
   unread?: boolean;
   created?: string;
   /** Where it started, when the box reports it. */
@@ -13,7 +24,7 @@ export interface Thread {
 export interface Box {
   id: string;
   uid?: string;
-  state: string;
+  state: BoxState;
   machine?: string;
   worker?: string;
   image?: string;
