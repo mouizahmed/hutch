@@ -123,12 +123,29 @@ export function LoginBoxSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [exited, run]);
 
+  // Types into the login's terminal; set while the terminal is attached.
+  const typeRef = useRef<((seq: string) => void) | null>(null);
+
+  // A localhost redirect goes to the box's listener; anything else, such as
+  // a pasted code, is typed into the login, which is easier than pasting
+  // into the terminal on a phone.
   const replay = async (e: React.FormEvent) => {
     e.preventDefault();
     const b = boxRef.current;
-    if (!b || !callback.trim()) return;
+    const text = callback.trim();
+    if (!b || !text) return;
     setError(null);
     setSent(null);
+    if (!/^https?:\/\//i.test(text)) {
+      if (!typeRef.current) {
+        setError("The login isn't running; run it again first.");
+        return;
+      }
+      typeRef.current(text + "\r");
+      setSent("Typed into the login.");
+      setCallback("");
+      return;
+    }
     try {
       const res = await api.replayCallback(b.id, callback.trim());
       setSent(`Sent to the box (${res.status}).`);
@@ -185,7 +202,9 @@ export function LoginBoxSheet({
             onCloseDrawer={() => {}}
             onToggleFullscreen={() => {}}
             onStateChange={onTermState}
-            onRegisterSender={() => {}}
+            onRegisterSender={(send) => {
+              typeRef.current = send;
+            }}
           />
         ) : (
           <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 py-4">
@@ -212,8 +231,8 @@ export function LoginBoxSheet({
               <input
                 value={callback}
                 onChange={(e) => setCallback(e.target.value)}
-                placeholder="Redirected to http://localhost:…? Paste that address here"
-                aria-label="Redirect URL"
+                placeholder="Paste the code, or the http://localhost:… address you were sent to"
+                aria-label="Code or redirect URL"
                 className="h-10 min-w-0 flex-1 rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[13px] text-ink placeholder-ink-3"
                 spellCheck={false}
               />
@@ -223,7 +242,7 @@ export function LoginBoxSheet({
                 className={secondaryBtn}
               >
                 <Send className="h-3.5 w-3.5" />
-                Send to box
+                Send
               </button>
             </form>
           )}
