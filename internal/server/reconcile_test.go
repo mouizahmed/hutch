@@ -11,6 +11,8 @@ import (
 
 	"github.com/hashicorp/yamux"
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/bucket"
+	"github.com/mouizahmed/hutch/internal/durable"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -85,6 +87,15 @@ func TestReconcile(t *testing.T) {
 	if err := s.store.recordDeleted("b-gone", "1.2", time.Hour); err != nil {
 		t.Fatal(err)
 	}
+	// "backed" has a snapshot in project p, sealed with p's key; "unknown"
+	// only claims p.
+	mem := bucket.NewMem()
+	s.vault.Store(&vault{bucket: mem})
+	backed := s.boxStore("p", "b-backed", "")
+	m := &durable.Manifest{Created: time.Now(), Box: &durable.BoxInfo{}, Files: map[string]*durable.File{}}
+	if err := (&durable.Store{Bucket: mem}).PutManifest(ctx, s.master.ProjectKey("p"), durable.ManifestName(backed.Prefix, "2.3", 1), m); err != nil {
+		t.Fatal(err)
+	}
 	report := []api.Box{
 		{ID: "same", State: "running", Owner: "1.3", Project: "p", UID: "b-same"},
 		{ID: "missed", State: "asleep", Owner: "2.1", Project: "p", UID: "b-missed"},
@@ -93,6 +104,7 @@ func TestReconcile(t *testing.T) {
 		{ID: "held", State: "asleep", Owner: "1.8", Project: "p", UID: "b-held"},
 		{ID: "gone", State: "asleep", Owner: "1.2", Project: "p", UID: "b-gone"},
 		{ID: "unknown", State: "asleep", Owner: "2.2", Project: "p", UID: "b-unknown"},
+		{ID: "backed", State: "asleep", Owner: "2.3", Project: "p", UID: "b-backed"},
 	}
 	w := &workerConn{id: "w-old", sess: sess, info: api.Worker{Name: "old", Boxes: report}, projects: map[string]bool{}}
 	keep, _ := s.reconcile(ctx, w, report)
@@ -112,11 +124,19 @@ func TestReconcile(t *testing.T) {
 		"stale-returned":  "w-old ",
 		"gone-returned":   "w-old ",
 		"behind-returned": "w-old ",
-		"unknown":         "w-old 2.2",
+		"unknown":         "w-old ", // adopted, but not into the project it claimed
+		"backed":          "w-old 2.3",
 		"held":            "w-old 1.8",
 	} {
 		if where[id] != want {
 			t.Errorf("%s: %q, want %q", id, where[id], want)
+		}
+	}
+	// A worker's word alone doesn't put a box in a project, and so doesn't get
+	// it that project's key or logins (audit 2026-12-09 S4).
+	for id, want := range map[string]string{"unknown": "", "backed": "p"} {
+		if m, _ := s.store.meta(id); m.project != want {
+			t.Errorf("%s adopted into project %q, want %q", id, m.project, want)
 		}
 	}
 	if _, ok := where["gone"]; ok {

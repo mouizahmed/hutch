@@ -117,6 +117,25 @@ func (s *Server) storeOf(b api.Box) (*api.Store, error) {
 	return s.boxStore(b.Project, uid, b.Owner), nil
 }
 
+// backedUpIn reports whether the bucket holds a snapshot of the box with this
+// bucket ID under the project, readable with the project's key.
+func (s *Server) backedUpIn(ctx context.Context, project, uid string) bool {
+	store := s.boxStore(project, uid, "")
+	if store == nil || uid == "" {
+		return false
+	}
+	owner, gen, err := s.latestSnapshot(ctx, store)
+	if err != nil {
+		return false
+	}
+	st, err := s.bucketStore()
+	if err != nil {
+		return false
+	}
+	_, err = st.GetManifest(ctx, s.master.ProjectKey(project), durable.ManifestName(store.Prefix, owner, gen))
+	return err == nil
+}
+
 // reconcile compares a reconnecting worker's boxes with what the lead knows, by
 // ownership number. Its copy of a box is the box when the lead has it there at
 // that number, or at a lower one (a move the lead's database missed), and is
@@ -137,6 +156,15 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 		}
 		switch {
 		case err != nil && !deleted && !s.store.removed(b.ID):
+			// The project is the worker's word, and it decides which keys and
+			// logins the worker is sent: keep it only when the bucket has this
+			// box's snapshot sealed under that project's key, which a worker
+			// can't make without having held the key.
+			if b.Project != "" && !s.backedUpIn(ctx, b.Project, b.UID) {
+				log.Printf("worker %s: adopting %s without its claimed project %s: no snapshot of it there", w.id, b.ID, b.Project)
+				s.store.event(b.ID, "adopted", fmt.Sprintf("without the project %s it claimed: no snapshot of it in that project", b.Project))
+				b.Project = ""
+			}
 			if b.Project != "" {
 				b.Worker = w.id
 				if err := s.store.putBox(b); err != nil {
