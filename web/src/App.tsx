@@ -67,12 +67,12 @@ import {
 } from "./components/SecondaryPages";
 
 type Overlay =
-  | { kind: "createBox"; project?: string }
+  | { kind: "createBox"; project?: string | undefined }
   | { kind: "addProject" }
   | { kind: "fork"; box: Box }
   | { kind: "restore"; snapshot: Snapshot }
   | { kind: "delete"; box: Box }
-  | { kind: "createKey"; box?: string }
+  | { kind: "createKey"; box?: string | undefined }
   | { kind: "addMachine" }
   | { kind: "shortcuts" }
   | { kind: "exec"; box: Box }
@@ -82,7 +82,7 @@ type Overlay =
 type Route =
   | { page: "boxes" }
   | { page: "box"; id: string }
-  | { page: "git"; id: string; wt?: string }
+  | { page: "git"; id: string; wt?: string | undefined }
   | { page: "files"; id: string }
   | { page: "snapshots" }
   | { page: "machines" }
@@ -94,7 +94,7 @@ type Route =
   | { page: "events" }
   | { page: "config" };
 
-function parseHashRoute(): { route: Route; loginCode?: string } {
+function parseHashRoute(): { route: Route; loginCode?: string | undefined } {
   const raw = window.location.hash.replace(/^#/, "");
   if (raw.startsWith("/login")) {
     const qs = raw.includes("?") ? raw.slice(raw.indexOf("?") + 1) : "";
@@ -155,7 +155,7 @@ function routeToHash(r: Route): string {
   }
 }
 
-function HutchWordmark({ className = "h-7 w-auto" }: { className?: string }) {
+function HutchWordmark({ className = "h-7 w-auto" }: { className?: string | undefined }) {
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
@@ -195,7 +195,7 @@ export function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   // Overlays
-  const [consoleState, setConsoleState] = useState<{ open: boolean; box?: Box; thread?: number }>({ open: false });
+  const [consoleState, setConsoleState] = useState<{ open: boolean; box?: Box | undefined; thread?: number | undefined }>({ open: false });
   const [promptOpen, setPromptOpen] = useState(false);
   const [activeOp, setActiveOp] = useState<ActiveOperation | null>(null);
   // The one dialog or drawer open over the page, if any.
@@ -297,7 +297,7 @@ export function App() {
       subtitle: string,
       endpoint: string,
       body: Record<string, unknown>,
-      opts?: { onDone?: (ev: OpStreamEvent) => void },
+      opts?: { onDone?: ((ev: OpStreamEvent) => void) | undefined},
     ) => {
       const controller = new AbortController();
       setActiveOp({
@@ -626,7 +626,10 @@ export function App() {
   const leadWorker = workers.find((w) => w.lead) ?? workers.at(0);
   // hutchd names a box's machine only when there are several; pages that show
   // it anyway look the name up rather than show the worker's ID.
-  const withMachine = (b: Box): Box => (b.machine ? b : { ...b, machine: workers.find((w) => w.id === b.worker)?.name });
+  const withMachine = (b: Box): Box => {
+    const name = workers.find((w) => w.id === b.worker)?.name;
+    return b.machine || !name ? b : { ...b, machine: name };
+  };
   const filteredBoxes = boxes.filter((b) => {
     if (!boxFilter.trim()) return true;
     const q = boxFilter.toLowerCase();
@@ -1206,8 +1209,8 @@ function NavItem({
   onClick: () => void;
   icon: React.ReactNode;
   label: string;
-  right?: string;
-  liveDot?: boolean;
+  right?: string | undefined;
+  liveDot?: boolean | undefined;
 }) {
   return (
     <button

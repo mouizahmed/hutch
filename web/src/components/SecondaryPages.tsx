@@ -336,7 +336,7 @@ export function APIKeysPage({
   onCreateKey,
   onNotify,
 }: {
-  currentTokenId?: string;
+  currentTokenId?: string | undefined;
   onCreateKey: () => void;
   onNotify: (msg: string) => void;
 }) {
@@ -462,7 +462,7 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   // Adapters hutchd can sign in to, so a row can offer "Log in".
   const [oauthReady, setOAuthReady] = useState<Set<string>>(new Set());
-  const [usage, setUsage] = useState<Array<{ adapter: string; requests: number; last?: string }>>([]);
+  const [usage, setUsage] = useState<Array<{ adapter: string; requests: number; last?: string | undefined }>>([]);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
@@ -632,10 +632,10 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
                     <td className="px-5 py-3 text-right">
                       {e.kind === "oauth" &&
                         (e.health === "missing" || e.health === "expired") &&
-                        oauthReady.has(e.adapter || e.name.split(":")[0]) && (
+                        oauthReady.has(e.adapter || (e.name.split(":")[0] ?? e.name)) && (
                         <button
                           type="button"
-                          onClick={() => setLoggingIn(e.adapter || e.name.split(":")[0])}
+                          onClick={() => setLoggingIn(e.adapter || (e.name.split(":")[0] ?? e.name))}
                           className="mr-2 inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
                         >
                           <KeyRound className="h-3.5 w-3.5" />

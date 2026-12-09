@@ -43,7 +43,7 @@ import {
 interface GitViewProps {
   box: Box;
   /** The worktree folder (relative to /workspace) shown; the main checkout when unset. */
-  wt?: string;
+  wt?: string | undefined;
   onWorktree: (wt: string | undefined) => void;
   /** Agents signed in, for starting one in a worktree. */
   agents: string[];
@@ -58,9 +58,9 @@ type DiffMode = "staged" | "unstaged" | "untracked" | "all" | "stash" | "merge";
 
 interface Selection {
   mode: DiffMode;
-  path?: string;
+  path?: string | undefined;
   /** The stash entry, for mode "stash". */
-  index?: number;
+  index?: number | undefined;
 }
 
 const isStaged = (f: GitFile) => f.kind !== "untracked" && f.kind !== "conflict" && f.index !== ".";
@@ -126,7 +126,7 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [selection, setSelection] = useState<Selection>({ mode: "all" });
-  const [diff, setDiff] = useState<{ text: string; truncated?: boolean } | null>(null);
+  const [diff, setDiff] = useState<{ text: string; truncated?: boolean | undefined } | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
   const [message, setMessage] = useState("");
   const [amend, setAmend] = useState(false);
@@ -310,7 +310,7 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
         setPrLoading(false);
         return;
       }
-      const apply = (r: { pr: PullRequestStatus | null; error?: string }) => {
+      const apply = (r: { pr: PullRequestStatus | null; error?: string | undefined }) => {
         if (prFor.current !== branch) return; // switched branches meanwhile
         setPr(r.pr);
         setPrError(r.error || null);
@@ -640,7 +640,7 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
       {status?.operation && (
         <div className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-[2px] border border-warn bg-surface-2 px-3.5 py-2.5">
           <span className="text-[13px] text-ink">
-            {status.operation === "rebase" ? `Rebasing onto ${status.base ?? "the base"}` : `${status.operation[0].toUpperCase()}${status.operation.slice(1)} in progress`}
+            {status.operation === "rebase" ? `Rebasing onto ${status.base ?? "the base"}` : `${status.operation.charAt(0).toUpperCase()}${status.operation.slice(1)} in progress`}
             {groups.conflicts.length > 0
               ? `: ${groups.conflicts.length} conflicted file${groups.conflicts.length === 1 ? "" : "s"}. Open Merge… to choose conflict by conflict, take a whole side, or edit it in Files and mark it resolved; then Continue.`
               : ". No conflicts left: Continue to finish."}
@@ -1060,8 +1060,8 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
 
 interface RowAction {
   label: string;
-  title?: string;
-  danger?: boolean;
+  title?: string | undefined;
+  danger?: boolean | undefined;
   run: () => void;
 }
 
@@ -1079,13 +1079,13 @@ function Group({
   title: string;
   files: GitFile[];
   mode: DiffMode;
-  code?: (f: GitFile) => string;
+  code?: ((f: GitFile) => string) | undefined;
   selection: Selection;
   onSelect: (mode: DiffMode, path?: string) => void;
   header?: { label: string; run: () => void };
   actions: (f: GitFile) => RowAction[];
   /** Show the row actions all the time, not only on hover (conflicts). */
-  pinned?: boolean;
+  pinned?: boolean | undefined;
 }) {
   if (files.length === 0) return null;
   return (
@@ -1189,10 +1189,10 @@ function WorktreePicker({
   onError,
 }: {
   box: Box;
-  wt?: string;
+  wt?: string | undefined;
   worktrees: GitWorktree[] | null;
   /** The branch checked out where the page is, offered as a starting point. */
-  currentBranch?: string;
+  currentBranch?: string | undefined;
   disabled: boolean;
   onReload: () => Promise<GitWorktree[] | null>;
   onOpen: (wt: string | undefined) => void;
@@ -1510,9 +1510,9 @@ function BranchPicker({
   repo: GitRepo;
   worktrees: GitWorktree[] | null;
   /** This checkout's folder, to tell branches checked out elsewhere. */
-  here?: string;
+  here?: string | undefined;
   onOpenWorktree: (wt: string | undefined) => void;
-  current?: string;
+  current?: string | undefined;
   label: string;
   disabled: boolean;
   onSwitch: (name: string) => Promise<boolean>;
@@ -1986,7 +1986,7 @@ function CommitPane({
   onFileAction: (path: string, view: InspectView) => void;
   busy: boolean;
   onRevert: (sha: string, subject: string) => void;
-  branch?: string;
+  branch?: string | undefined;
   onCherryPick: (sha: string, subject: string) => void;
   onBranchFrom: (sha: string) => void;
   onCompareFrom: (sha: string) => void;
@@ -2017,7 +2017,7 @@ function CommitPane({
   if (error) return <div className={`${frame} p-6 text-[13px] text-err`}>{error}</div>;
   if (!detail) return <div className={`${frame} p-6 text-[13px] text-ink-3`}>Loading commit...</div>;
 
-  const [subject, ...rest] = detail.message.split("\n");
+  const [subject = "", ...rest] = detail.message.split("\n");
   const body = rest.join("\n").trim();
   return (
     <div className={frame}>
@@ -2153,7 +2153,7 @@ function ComparePane({
   onClose: () => void;
   onFileAction: (path: string, view: InspectView) => void;
 }) {
-  const [diff, setDiff] = useState<{ text: string; truncated?: boolean } | null>(null);
+  const [diff, setDiff] = useState<{ text: string; truncated?: boolean | undefined } | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;

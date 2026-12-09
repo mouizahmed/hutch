@@ -48,7 +48,7 @@ export function ResizeModal({
 }: {
   box: Box;
   onClose: () => void;
-  onSubmit: (body: { vcpus?: number; mem_mib?: number; disk_bytes?: number }) => void;
+  onSubmit: (body: { vcpus?: number | undefined; mem_mib?: number | undefined; disk_bytes?: number | undefined }) => void;
 }) {
   const [vcpus, setVcpus] = useState(String(box.vcpus || 2));
   const [memGiB, setMemGiB] = useState(String(Math.max(1, Math.round((box.mem_mib || 2048) / 1024))));
@@ -64,7 +64,7 @@ export function ResizeModal({
       setError("Sizes must be positive numbers.");
       return;
     }
-    const body: { vcpus?: number; mem_mib?: number; disk_bytes?: number } = {};
+    const body: { vcpus?: number | undefined; mem_mib?: number | undefined; disk_bytes?: number | undefined } = {};
     if (v !== box.vcpus) body.vcpus = v;
     const mib = Math.round(m * 1024);
     if (mib !== box.mem_mib) body.mem_mib = mib;
@@ -130,7 +130,7 @@ export function MoveModal({
   box: Box;
   workers: Worker[];
   onClose: () => void;
-  onSubmit: (body: { to?: string }) => void;
+  onSubmit: (body: { to?: string | undefined }) => void;
 }) {
   const current = box.worker || "";
   const others = workers.filter((w) => w.id !== current && w.name !== box.machine);
@@ -198,11 +198,11 @@ export function OpenPRModal({
 }: {
   box: Box;
   /** A worktree folder (relative to /workspace) to open it from, not the main checkout. */
-  wt?: string;
+  wt?: string | undefined;
   onClose: () => void;
   onNotify: (msg: string) => void;
   /** Where to review the changes; absent when the dialog is already on the Git page. */
-  onOpenChanges?: () => void;
+  onOpenChanges?: (() => void) | undefined;
 }) {
   // What would stop the pull request, checked up front: uncommitted work, or
   // being on the default branch. Asleep boxes are checked when they wake.
@@ -452,7 +452,7 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
       e.preventDefault();
       const next = histIdx < 0 ? history.length - 1 : Math.max(0, histIdx - 1);
       setHistIdx(next);
-      setCommand(history[next]);
+      setCommand(history[next] ?? "");
     } else if (e.key === "ArrowDown" && histIdx >= 0) {
       e.preventDefault();
       const next = histIdx + 1;
@@ -461,7 +461,7 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
         setCommand("");
       } else {
         setHistIdx(next);
-        setCommand(history[next]);
+        setCommand(history[next] ?? "");
       }
     }
   };

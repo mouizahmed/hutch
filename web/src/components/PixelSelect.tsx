@@ -3,7 +3,7 @@ import { PixelChevronDown as ChevronDown } from "./PixelIcons";
 export interface PixelSelectOption<T extends string = string> {
   value: T;
   label: string;
-  disabled?: boolean;
+  disabled?: boolean | undefined;
 }
 
 /**
@@ -23,10 +23,10 @@ export function PixelSelect<T extends string>({
   value: T;
   onChange: (value: T) => void;
   options: PixelSelectOption<T>[];
-  icon?: React.ReactNode;
-  mono?: boolean;
-  ariaLabel?: string;
-  className?: string;
+  icon?: React.ReactNode | undefined;
+  mono?: boolean | undefined;
+  ariaLabel?: string | undefined;
+  className?: string | undefined;
 }) {
   return (
     <div className={`relative w-full ${className}`}>

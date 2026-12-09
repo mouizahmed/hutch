@@ -23,8 +23,8 @@ export interface VersionRef {
 }
 
 export interface FileVersions {
-  before?: VersionRef;
-  after?: VersionRef;
+  before?: VersionRef | undefined;
+  after?: VersionRef | undefined;
 }
 
 /**
@@ -61,13 +61,13 @@ export function DiffViewer({
   onFileAction,
 }: {
   text: string;
-  truncated?: boolean;
+  truncated?: boolean | undefined;
   /** With versions: where to read whole files and images from. */
-  repo?: GitRepo;
-  versions?: (file: DiffFile) => FileVersions | null;
-  staging?: Staging;
+  repo?: GitRepo | undefined;
+  versions?: ((file: DiffFile) => FileVersions | null) | undefined;
+  staging?: Staging | undefined;
   /** Open a file's blame or history (offered on each file's header when set). */
-  onFileAction?: (path: string, view: "blame" | "history") => void;
+  onFileAction?: ((path: string, view: "blame" | "history") => void) | undefined;
 }) {
   const parsed = useMemo(() => parseDiff(text), [text]);
   // Fetched file versions belong to this diff; a new diff reads them again.
@@ -225,7 +225,7 @@ function versionRef(rev: string | undefined, path: string | undefined): VersionR
 
 function useLineTokens(file: DiffFile, repo: GitRepo | undefined, versions: FileVersions | null, colourWhole: boolean, cache: TextCache) {
   const lang = useMemo(() => langFor(file.newPath || file.oldPath), [file.newPath, file.oldPath]);
-  const [whole, setWhole] = useState<{ old?: { lines: string[]; tokens: Token[][] }; new?: { lines: string[]; tokens: Token[][] } } | null>(null);
+  const [whole, setWhole] = useState<{ old: { lines: string[]; tokens: Token[][] } | undefined; new: { lines: string[]; tokens: Token[][] } | undefined } | null>(null);
   // The parent builds a new versions object each render, so the effect keys on its fields.
   const hasVersions = versions !== null;
   const beforeRev = versions?.before?.rev;
@@ -264,8 +264,8 @@ function useLineTokens(file: DiffFile, repo: GitRepo | undefined, versions: File
         const ot = highlightLines(oldLines.map((l) => l.text), lang, guessState(oldLines[0]?.text ?? "", lang));
         const nt = highlightLines(newLines.map((l) => l.text), lang, guessState(newLines[0]?.text ?? "", lang));
         const m = new Map<DiffLine, Token[]>();
-        oldLines.forEach((l, i) => m.set(l, ot[i]));
-        newLines.forEach((l, i) => m.set(l, nt[i]));
+        oldLines.forEach((l, i) => m.set(l, ot[i] ?? []));
+        newLines.forEach((l, i) => m.set(l, nt[i] ?? []));
         return m;
       }),
     [file, lang],
@@ -290,11 +290,11 @@ function FileBody({
 }: {
   file: DiffFile;
   layout: DiffLayout;
-  repo?: GitRepo;
+  repo?: GitRepo | undefined;
   versions: FileVersions | null;
   colourWhole: boolean;
   cache: TextCache;
-  staging?: Staging;
+  staging?: Staging | undefined;
 }) {
   const tokensFor = useLineTokens(file, repo, versions, colourWhole, cache);
   // Picked lines per hunk, cleared whenever the diff changes.
@@ -326,8 +326,8 @@ function FileBody({
   const toggle = (hunk: number, line: number, range: boolean) => {
     setPicked((prev) => {
       const cur = new Set(prev[hunk] ?? []);
-      const lines = file.hunks[hunk].lines;
-      const changed = (i: number) => lines[i].kind === "add" || lines[i].kind === "del";
+      const lines = file.hunks[hunk]?.lines ?? [];
+      const changed = (i: number) => lines[i]?.kind === "add" || lines[i]?.kind === "del";
       if (range && anchor && anchor.hunk === hunk) {
         const [a, b] = anchor.line < line ? [anchor.line, line] : [line, anchor.line];
         for (let i = a; i <= b; i++) if (changed(i)) cur.add(i);
@@ -445,7 +445,7 @@ function FileBody({
   );
 }
 
-function HunkButton({ children, onClick, disabled, danger }: { children: React.ReactNode; onClick: () => void; disabled?: boolean; danger?: boolean }) {
+function HunkButton({ children, onClick, disabled, danger }: { children: React.ReactNode; onClick: () => void; disabled?: boolean | undefined; danger?: boolean | undefined }) {
   return (
     <button
       type="button"
@@ -476,7 +476,7 @@ function UnifiedRow({
   line: DiffLine;
   tokens: Token[];
   picked: boolean;
-  onPick?: (range: boolean) => void;
+  onPick?: ((range: boolean) => void) | undefined;
 }) {
   if (line.kind === "note") {
     return <div className="pl-[104px] text-ink-3 italic">{line.text}</div>;
@@ -513,14 +513,14 @@ function SplitRow({
   onPickLeft,
   onPickRight,
 }: {
-  left?: DiffLine;
-  right?: DiffLine;
+  left?: DiffLine | undefined;
+  right?: DiffLine | undefined;
   leftTokens: Token[];
   rightTokens: Token[];
   leftPicked: boolean;
   rightPicked: boolean;
-  onPickLeft?: (range: boolean) => void;
-  onPickRight?: (range: boolean) => void;
+  onPickLeft?: ((range: boolean) => void) | undefined;
+  onPickRight?: ((range: boolean) => void) | undefined;
 }) {
   const side = (l: DiffLine | undefined, which: "old" | "new", tokens: Token[], picked: boolean, onPick?: (range: boolean) => void) => {
     if (!l) return <div className="flex min-w-0 bg-surface-2/40" />;
@@ -567,7 +567,8 @@ function Code({ line, tokens }: { line: DiffLine; tokens: Token[] }) {
   const wordBg = line.kind === "add" ? "bg-[var(--add-word)]" : "bg-[var(--del-word)]";
   const parts = [];
   for (let k = 0; k < points.length - 1; k++) {
-    const [a, b] = [points[k], points[k + 1]];
+    const a = points[k] ?? 0;
+    const b = points[k + 1] ?? a;
     if (a === b) continue;
     const t = tokenAt(a);
     const cls = `${t ? TOKEN_CLASS[t.kind] : ""} ${changedAt(a) ? `${wordBg} rounded-[2px]` : ""}`.trim();

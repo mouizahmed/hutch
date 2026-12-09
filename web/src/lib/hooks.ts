@@ -4,8 +4,8 @@ import { errText } from "./api";
 /** Load is data being fetched: loading (keeping what a reload replaces),
  * failed (likewise), or ready. */
 export type Load<T> =
-  | { status: "loading"; data?: T }
-  | { status: "error"; error: string; data?: T }
+  | { status: "loading"; data?: T | undefined }
+  | { status: "error"; error: string; data?: T | undefined }
   | { status: "ready"; data: T };
 
 /** useLoad fetches when the component mounts and when deps change; reload

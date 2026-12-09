@@ -29,14 +29,14 @@ import {
 
 export interface ActiveOperation {
   title: string;
-  subtitle?: string;
+  subtitle?: string | undefined;
   running: boolean;
   logs: Array<{ stream: "stdout" | "stderr"; text: string }>;
-  error?: string | null;
-  doneMessage?: string | null;
-  checks?: DoctorCheck[];
-  resultBox?: Box;
-  onCancel?: () => void;
+  error?: string | null | undefined;
+  doneMessage?: string | null | undefined;
+  checks?: DoctorCheck[] | undefined;
+  resultBox?: Box | undefined;
+  onCancel?: (() => void) | undefined;
 }
 
 export function OperationLogDrawer({
@@ -46,7 +46,7 @@ export function OperationLogDrawer({
 }: {
   op: ActiveOperation;
   onClose: () => void;
-  onOpenBoxConsole?: (box: Box) => void;
+  onOpenBoxConsole?: ((box: Box) => void) | undefined;
 }) {
   const endRef = useRef<HTMLDivElement | null>(null);
 
@@ -212,11 +212,11 @@ export function AddProjectModal({
   onStartCreate: (req: {
     repo: string;
     mode: "register" | "template_box" | "build_snapshot";
-    ref?: string;
-    vcpus?: number;
-    mem_mib?: number;
-    disk_gb?: number;
-    image?: string;
+    ref?: string | undefined;
+    vcpus?: number | undefined;
+    mem_mib?: number | undefined;
+    disk_gb?: number | undefined;
+    image?: string | undefined;
   }) => Promise<void>;
 }) {
   const [repo, setRepo] = useState("");
@@ -761,7 +761,7 @@ export function ProjectDetailPage({
     subtitle: string,
     endpoint: string,
     body: Record<string, unknown>,
-    opts?: { onDone?: (ev: OpStreamEvent) => void },
+    opts?: { onDone?: ((ev: OpStreamEvent) => void) | undefined},
   ) => void;
   onDeleted: () => void;
   onNotify: (msg: string) => void;

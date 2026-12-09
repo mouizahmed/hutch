@@ -16,14 +16,14 @@ import { api, type Box, type Thread, errText } from "../lib/api";
 interface ConsoleDrawerProps {
   box: Box;
   theme: "light" | "dark";
-  availableAgents?: string[];
-  initialThread?: number;
+  availableAgents?: string[] | undefined;
+  initialThread?: number | undefined;
   /** The token may open the serial console (admin); adds a pinned Serial tab. */
-  canSerial?: boolean;
+  canSerial?: boolean | undefined;
   onClose: () => void;
   onWake: () => Promise<void>;
   onNewThread: (agent?: string, size?: { rows: number; cols: number }) => Promise<Thread | null>;
-  onDeleteThread?: (n: number) => Promise<void>;
+  onDeleteThread?: ((n: number) => Promise<void>) | undefined;
 }
 
 const AGENT_LABELS: Record<string, string> = {
@@ -132,13 +132,13 @@ interface TerminalPaneProps {
   boxId: string;
   thread: number;
   /** "serial" attaches to the VM's serial console instead of a thread. */
-  mode?: "thread" | "serial";
+  mode?: "thread" | "serial" | undefined;
   theme: "light" | "dark";
   active: boolean;
   fullscreen: boolean;
   reconnectSeq: number;
   /** An agent whose process exited: start it again in its session before attaching. */
-  resumeFirst?: boolean;
+  resumeFirst?: boolean | undefined;
   onCloseDrawer: () => void;
   onToggleFullscreen: () => void;
   onStateChange: (state: PaneState) => void;
@@ -390,7 +390,7 @@ function TerminalPane({
         }
         if (typeof ev.data === "string") {
           try {
-            const msg = JSON.parse(ev.data) as { type: string; exit_code?: number; error?: string };
+            const msg = JSON.parse(ev.data) as { type: string; exit_code?: number | undefined; error?: string | undefined };
             if (msg.type === "ready") {
               readyReceived = true;
               if (connectTimer !== null) {

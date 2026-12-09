@@ -90,11 +90,11 @@ const BY_EXT: Record<string, string> = {
 /** The highlighter for a path, or null for files it doesn't know (plain text). */
 export function langFor(path: string): Lang | null {
   const base = path.split("/").pop() ?? path;
-  if (/^(Dockerfile|Containerfile)(\..*)?$/.test(base)) return LANGS.docker;
-  if (base === "Makefile" || base.endsWith(".mk")) return LANGS.sh;
+  if (/^(Dockerfile|Containerfile)(\..*)?$/.test(base)) return LANGS.docker ?? null;
+  if (base === "Makefile" || base.endsWith(".mk")) return LANGS.sh ?? null;
   const ext = base.includes(".") ? (base.split(".").pop() ?? "").toLowerCase() : "";
   const key = BY_EXT[ext];
-  return key ? LANGS[key] : null;
+  return key ? (LANGS[key] ?? null) : null;
 }
 
 const IDENT = /[A-Za-z_$][\w$]*/y;
@@ -160,7 +160,7 @@ function scanLine(text: string, lang: Lang, state: LineState): [Token[], LineSta
     i = end;
   }
   while (i < n) {
-    const c = text[i];
+    const c = text.charAt(i);
     if (lang.line?.some((p) => text.startsWith(p, i))) {
       out.push({ start: i, end: n, kind: "com" });
       return [out, {}];
@@ -194,7 +194,7 @@ function scanLine(text: string, lang: Lang, state: LineState): [Token[], LineSta
       i = end;
       continue;
     }
-    if (/\d/.test(c) && (i === 0 || !/[\w$]/.test(text[i - 1]))) {
+    if (/\d/.test(c) && (i === 0 || !/[\w$]/.test(text.charAt(i - 1)))) {
       NUMBER.lastIndex = i;
       const m = NUMBER.exec(text);
       if (m) {
@@ -203,7 +203,7 @@ function scanLine(text: string, lang: Lang, state: LineState): [Token[], LineSta
         continue;
       }
     }
-    if (/[A-Za-z_$]/.test(c) && (i === 0 || !/[\w$]/.test(text[i - 1]))) {
+    if (/[A-Za-z_$]/.test(c) && (i === 0 || !/[\w$]/.test(text.charAt(i - 1)))) {
       IDENT.lastIndex = i;
       const m = IDENT.exec(text);
       if (m) {

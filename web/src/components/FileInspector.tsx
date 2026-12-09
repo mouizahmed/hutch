@@ -99,7 +99,7 @@ function BlameView({ repo, path, onOpenCommit }: { repo: GitRepo; path: string; 
     <div className="min-h-0 flex-1 overflow-auto font-mono text-[12px] leading-5">
       <div className="w-max min-w-full">
         {blame.lines.map((l, i) => {
-          const first = i === 0 || blame.lines[i - 1].sha !== l.sha;
+          const first = i === 0 || blame.lines[i - 1]?.sha !== l.sha;
           if (first && i > 0) band++;
           const uncommitted = ZERO.test(l.sha);
           const c = blame.commits[l.sha];
@@ -109,7 +109,7 @@ function BlameView({ repo, path, onOpenCommit }: { repo: GitRepo; path: string; 
                 type="button"
                 disabled={!first || uncommitted}
                 onClick={() => onOpenCommit(l.sha)}
-                title={first && !uncommitted ? `${c.summary}\n${c.author}, ${new Date(c.time * 1000).toLocaleString()}` : undefined}
+                title={first && !uncommitted && c ? `${c.summary}\n${c.author}, ${new Date(c.time * 1000).toLocaleString()}` : undefined}
                 className="flex w-[300px] shrink-0 items-center gap-2 border-r border-line px-2.5 text-left font-sans text-[11.5px] disabled:cursor-default"
               >
                 {first &&
@@ -118,8 +118,8 @@ function BlameView({ repo, path, onOpenCommit }: { repo: GitRepo; path: string; 
                   ) : (
                     <>
                       <span className="shrink-0 font-mono text-ink-2 hover:text-ink">{l.sha.slice(0, 7)}</span>
-                      <span className="min-w-0 flex-1 truncate text-ink">{c.summary}</span>
-                      <span className="shrink-0 text-ink-3">{ago(c.time)}</span>
+                      <span className="min-w-0 flex-1 truncate text-ink">{c?.summary}</span>
+                      <span className="shrink-0 text-ink-3">{c && ago(c.time)}</span>
                     </>
                   ))}
               </button>

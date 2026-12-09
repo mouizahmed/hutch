@@ -11,7 +11,10 @@ export function applyBoxEvent(boxes: Box[], ev: SSEEvent): Box[] {
       // Replace, not merge: hutchd leaves zero values out, so a count that fell
       // to 0 (changes, unpushed) only clears by dropping the old one. Threads
       // come as their own events.
-      return boxes.map((b, j) => (j === i ? { ...nb, threads: nb.threads ?? b.threads } : b));
+      return boxes.map((b, j) => {
+        const threads = nb.threads ?? b.threads;
+        return j !== i ? b : threads ? { ...nb, threads } : nb;
+      });
     }
     case "box_removed":
       return boxes.filter((b) => b.id !== ev.id);

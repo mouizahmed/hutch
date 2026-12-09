@@ -44,7 +44,7 @@ function unquote(p: string): string {
       bytes.push(...enc.encode(c));
       continue;
     }
-    const n = body[++i];
+    const n = body[++i] ?? "";
     if (/[0-7]/.test(n)) {
       bytes.push(parseInt(body.slice(i, i + 3), 8));
       i += 2;
@@ -74,8 +74,8 @@ export function parseDiff(text: string): ParsedDiff {
       // "diff --git a/x b/x": the --- and +++ lines refine the paths below.
       const rest = line.slice("diff --git ".length);
       const m = /^(".*?"|\S+) (".*"|\S+)$/.exec(rest);
-      const a = m ? stripPrefix(m[1]) : rest;
-      const b = m ? stripPrefix(m[2]) : rest;
+      const a = m?.[1] === undefined ? rest : stripPrefix(m[1]);
+      const b = m?.[2] === undefined ? rest : stripPrefix(m[2]);
       file = { oldPath: a, newPath: b, status: "modified", binary: false, hunks: [], added: 0, removed: 0 };
       files.push(file);
       hunk = null;
@@ -138,10 +138,13 @@ export function wordDiff(a: string, b: string): [Array<[number, number]>, Array<
   if (ta.length * tb.length > 40000) return null;
   const n = ta.length;
   const m = tb.length;
-  const dp: Uint16Array[] = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  // dp[i][j], flattened: the LCS length of ta[i:] and tb[j:].
+  const w = m + 1;
+  const dp = new Uint16Array((n + 1) * w);
+  const at = (i: number, j: number) => dp[i * w + j] ?? 0;
   for (let i = n - 1; i >= 0; i--) {
     for (let j = m - 1; j >= 0; j--) {
-      dp[i][j] = ta[i] === tb[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+      dp[i * w + j] = ta[i] === tb[j] ? at(i + 1, j + 1) + 1 : Math.max(at(i + 1, j), at(i, j + 1));
     }
   }
   const ra: Array<[number, number]> = [];
@@ -156,18 +159,20 @@ export function wordDiff(a: string, b: string): [Array<[number, number]>, Array<
   let pa = 0;
   let pb = 0;
   while (i < n || j < m) {
-    if (i < n && j < m && ta[i] === tb[j]) {
-      pa += ta[i].length;
-      pb += tb[j].length;
+    const a = ta[i] ?? "";
+    const b = tb[j] ?? "";
+    if (i < n && j < m && a === b) {
+      pa += a.length;
+      pb += b.length;
       i++;
       j++;
-    } else if (j < m && (i >= n || dp[i][j + 1] >= dp[i + 1][j])) {
-      push(rb, pb, pb + tb[j].length);
-      pb += tb[j].length;
+    } else if (j < m && (i >= n || at(i, j + 1) >= at(i + 1, j))) {
+      push(rb, pb, pb + b.length);
+      pb += b.length;
       j++;
     } else {
-      push(ra, pa, pa + ta[i].length);
-      pa += ta[i].length;
+      push(ra, pa, pa + a.length);
+      pa += a.length;
       i++;
     }
   }
@@ -182,51 +187,53 @@ export function wordDiff(a: string, b: string): [Array<[number, number]>, Array<
 function markWordChanges(lines: DiffLine[]) {
   let i = 0;
   while (i < lines.length) {
-    if (lines[i].kind !== "del") {
+    if (lines[i]?.kind !== "del") {
       i++;
       continue;
     }
     const dels: DiffLine[] = [];
-    while (i < lines.length && lines[i].kind === "del") dels.push(lines[i++]);
+    for (let l = lines[i]; l?.kind === "del"; l = lines[++i]) dels.push(l);
     const adds: DiffLine[] = [];
-    while (i < lines.length && lines[i].kind === "add") adds.push(lines[i++]);
-    for (let k = 0; k < Math.min(dels.length, adds.length); k++) {
-      const d = wordDiff(dels[k].text, adds[k].text);
-      if (!d) continue;
+    for (let l = lines[i]; l?.kind === "add"; l = lines[++i]) adds.push(l);
+    dels.forEach((del, k) => {
+      const add = adds[k];
+      const d = add && wordDiff(del.text, add.text);
+      if (!add || !d) return;
       // A line that changed almost entirely reads better without marks.
       const share = (r: Array<[number, number]>, len: number) => r.reduce((s, [a, b]) => s + b - a, 0) / Math.max(1, len);
-      if (share(d[0], dels[k].text.length) > 0.7 && share(d[1], adds[k].text.length) > 0.7) continue;
-      dels[k].changed = d[0];
-      adds[k].changed = d[1];
-    }
+      if (share(d[0], del.text.length) > 0.7 && share(d[1], add.text.length) > 0.7) return;
+      del.changed = d[0];
+      add.changed = d[1];
+    });
   }
 }
 
 export interface SplitRowData {
-  left?: DiffLine;
-  right?: DiffLine;
+  left: DiffLine | undefined;
+  right: DiffLine | undefined;
   /** The lines' indexes in the hunk, for picking them. */
-  leftIndex?: number;
-  rightIndex?: number;
+  leftIndex: number | undefined;
+  rightIndex: number | undefined;
 }
 
 /** Rows for the side-by-side view: removed lines beside the added lines that replace them. */
 export function splitRows(lines: DiffLine[]): SplitRowData[] {
   const rows: SplitRowData[] = [];
   let i = 0;
-  while (i < lines.length) {
-    const l = lines[i];
+  for (let l = lines[i]; l; l = lines[i]) {
     if (l.kind === "ctx" || l.kind === "note") {
       rows.push({ left: l, right: l, leftIndex: i, rightIndex: i });
       i++;
       continue;
     }
     const dels: number[] = [];
-    while (i < lines.length && lines[i].kind === "del") dels.push(i++);
+    while (lines[i]?.kind === "del") dels.push(i++);
     const adds: number[] = [];
-    while (i < lines.length && lines[i].kind === "add") adds.push(i++);
+    while (lines[i]?.kind === "add") adds.push(i++);
     for (let k = 0; k < Math.max(dels.length, adds.length); k++) {
-      rows.push({ left: lines[dels[k]], right: lines[adds[k]], leftIndex: dels[k], rightIndex: adds[k] });
+      const li = dels[k];
+      const ri = adds[k];
+      rows.push({ left: li === undefined ? undefined : lines[li], right: ri === undefined ? undefined : lines[ri], leftIndex: li, rightIndex: ri });
     }
   }
   return rows;

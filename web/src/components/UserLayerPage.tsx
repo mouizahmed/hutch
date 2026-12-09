@@ -74,11 +74,11 @@ export function UserLayerPage({
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<{
     adapter: UserLayerAdapter;
-    path?: string;
+    path?: string | undefined;
   } | null>(null);
   const [mcpEdit, setMCPEdit] = useState<{
     adapter: UserLayerAdapter;
-    name?: string;
+    name?: string | undefined;
   } | null>(null);
 
   const load = useCallback(async () => {
@@ -465,7 +465,7 @@ function FileEditor({
   onSaved,
 }: {
   adapter: UserLayerAdapter;
-  path?: string;
+  path?: string | undefined;
   version: number;
   onClose: () => void;
   onSaved: (msg: string) => void;
@@ -653,7 +653,7 @@ function MCPServerModal({
   onSaved,
 }: {
   adapter: UserLayerAdapter;
-  name?: string;
+  name?: string | undefined;
   version: number;
   onClose: () => void;
   onSaved: (msg: string) => void;

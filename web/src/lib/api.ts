@@ -163,27 +163,27 @@ export interface OpStreamEvent {
 }
 
 export interface CreateThreadOptions {
-  agent?: string;
-  cmd?: string;
-  model?: string;
-  provider?: string;
-  prompt?: string;
-  rows?: number;
-  cols?: number;
+  agent?: string | undefined;
+  cmd?: string | undefined;
+  model?: string | undefined;
+  provider?: string | undefined;
+  prompt?: string | undefined;
+  rows?: number | undefined;
+  cols?: number | undefined;
 }
 
 export interface CreateBoxRequest {
-  id?: string;
-  project?: string;
-  image?: string;
-  from?: string;
-  branch?: string;
-  worker?: string;
-  vcpus?: number;
-  mem_mib?: number;
-  egress?: EgressMode;
-  domains?: string[];
-  thread?: CreateThreadOptions;
+  id?: string | undefined;
+  project?: string | undefined;
+  image?: string | undefined;
+  from?: string | undefined;
+  branch?: string | undefined;
+  worker?: string | undefined;
+  vcpus?: number | undefined;
+  mem_mib?: number | undefined;
+  egress?: EgressMode | undefined;
+  domains?: string[] | undefined;
+  thread?: CreateThreadOptions | undefined;
 }
 
 export interface CreatedBox extends Box {
@@ -380,16 +380,16 @@ export type GitAction =
   | "cherry-pick";
 
 export interface GitActionBody {
-  paths?: string[];
-  all?: boolean;
-  message?: string;
-  branch?: string;
-  to?: string;
-  strategy?: "merge" | "rebase";
-  commit?: string;
-  side?: "ours" | "theirs";
-  force?: boolean;
-  index?: number;
+  paths?: string[] | undefined;
+  all?: boolean | undefined;
+  message?: string | undefined;
+  branch?: string | undefined;
+  to?: string | undefined;
+  strategy?: "merge" | "rebase" | undefined;
+  commit?: string | undefined;
+  side?: "ours" | "theirs" | undefined;
+  force?: boolean | undefined;
+  index?: number | undefined;
 }
 
 export interface PullRequestStatus {
@@ -479,9 +479,9 @@ export interface AuthSetBody {
   name: string;
   kind: "api_key" | "provider";
   api_key: string;
-  base_url?: string;
-  protocol?: "anthropic" | "openai";
-  header?: string;
+  base_url?: string | undefined;
+  protocol?: "anthropic" | "openai" | undefined;
+  header?: string | undefined;
 }
 
 /** An adapter the OAuth wizard can log in; flow is unset when it needs the OAuth settings filled in. */
@@ -493,14 +493,14 @@ export interface OAuthAdapter {
 
 export interface OAuthStartBody {
   adapter: string;
-  profile?: string;
-  flow?: "device" | "pkce";
-  client_id?: string;
-  device_url?: string;
-  auth_url?: string;
-  token_url?: string;
-  redirect_uri?: string;
-  scope?: string;
+  profile?: string | undefined;
+  flow?: "device" | "pkce" | undefined;
+  client_id?: string | undefined;
+  device_url?: string | undefined;
+  auth_url?: string | undefined;
+  token_url?: string | undefined;
+  redirect_uri?: string | undefined;
+  scope?: string | undefined;
 }
 
 export interface OAuthStart {
@@ -731,12 +731,12 @@ export class HutchAPI {
   forkBox(
     id: string,
     body: {
-      name?: string;
-      branch?: string;
-      worker?: string;
-      from?: "now" | "snapshot";
-      vcpus?: number;
-      mem_mib?: number;
+      name?: string | undefined;
+      branch?: string | undefined;
+      worker?: string | undefined;
+      from?: "now" | "snapshot" | undefined;
+      vcpus?: number | undefined;
+      mem_mib?: number | undefined;
     },
   ) {
     return this.request<Box>(`/v1/boxes/${encodeURIComponent(id)}/fork`, {
@@ -751,14 +751,14 @@ export class HutchAPI {
   getNetwork(id: string) {
     return this.request<BoxNetwork>(`/v1/boxes/${encodeURIComponent(id)}/network`);
   }
-  patchNetwork(id: string, body: { egress?: EgressMode; domains?: string[]; inbound?: InboundMode }) {
+  patchNetwork(id: string, body: { egress?: EgressMode | undefined; domains?: string[] | undefined; inbound?: InboundMode | undefined }) {
     return this.request<BoxNetwork>(`/v1/boxes/${encodeURIComponent(id)}/network`, {
       method: "PATCH",
       body: JSON.stringify(body),
     });
   }
 
-  createThread(boxId: string, body: { agent?: string; cmd?: string; prompt?: string; rows?: number; cols?: number; dir?: string }) {
+  createThread(boxId: string, body: { agent?: string | undefined; cmd?: string | undefined; prompt?: string | undefined; rows?: number | undefined; cols?: number | undefined; dir?: string | undefined }) {
     return this.request<Thread>(`/v1/boxes/${encodeURIComponent(boxId)}/threads`, {
       method: "POST",
       body: JSON.stringify(body),
@@ -790,13 +790,13 @@ export class HutchAPI {
       { method: "POST" },
     );
   }
-  execBox(boxId: string, body: { command: string; dir?: string; user?: string }, wake = false) {
+  execBox(boxId: string, body: { command: string; dir?: string | undefined; user?: string | undefined }, wake = false) {
     return this.request<ExecResult>(`/v1/boxes/${encodeURIComponent(boxId)}/exec${wake ? "?wake=1" : ""}`, {
       method: "POST",
       body: JSON.stringify(body),
     });
   }
-  openPR(repo: GitRepo, body: { base?: string; title?: string; body?: string; draft?: boolean }, wake = false) {
+  openPR(repo: GitRepo, body: { base?: string | undefined; title?: string | undefined; body?: string | undefined; draft?: boolean | undefined }, wake = false) {
     const box = typeof repo === "string" ? repo : repo.box;
     const q = new URLSearchParams();
     if (typeof repo !== "string" && repo.wt) q.set("wt", repo.wt);
@@ -824,7 +824,7 @@ export class HutchAPI {
   }
   writeWorkspaceFile(
     boxId: string,
-    body: { path: string; content: string; base_revision?: string; overwrite?: boolean },
+    body: { path: string; content: string; base_revision?: string | undefined; overwrite?: boolean | undefined },
     wake = false,
   ) {
     return this.request<{ path: string; revision: string; size: number }>(this.wsPath(boxId, "file", {}, wake), {
@@ -832,7 +832,7 @@ export class HutchAPI {
       body: JSON.stringify(body),
     });
   }
-  deleteWorkspaceEntry(boxId: string, path: string, opts: { recursive?: boolean; baseRevision?: string } = {}) {
+  deleteWorkspaceEntry(boxId: string, path: string, opts: { recursive?: boolean | undefined; baseRevision?: string | undefined } = {}) {
     const params: Record<string, string> = { path };
     if (opts.recursive) params.recursive = "1";
     if (opts.baseRevision) params.base_revision = opts.baseRevision;
@@ -913,13 +913,13 @@ export class HutchAPI {
   gitWorktrees(boxId: string) {
     return this.request<GitWorktree[]>(gitURL(boxId, "worktrees"));
   }
-  addGitWorktree(boxId: string, body: { branch: string; create?: boolean; from?: string }) {
+  addGitWorktree(boxId: string, body: { branch: string; create?: boolean | undefined; from?: string | undefined }) {
     return this.request<{ path: string; worktrees: GitWorktree[] }>(gitURL(boxId, "worktrees"), {
       method: "POST",
       body: JSON.stringify(body),
     });
   }
-  removeGitWorktree(boxId: string, body: { path: string; force?: boolean }) {
+  removeGitWorktree(boxId: string, body: { path: string; force?: boolean | undefined }) {
     return this.request<{ worktrees: GitWorktree[] }>(gitURL(boxId, "worktrees/remove"), {
       method: "POST",
       body: JSON.stringify(body),
@@ -940,20 +940,20 @@ export class HutchAPI {
     );
   }
 
-  listSnapshots(filter?: { box?: string; kind?: string }) {
+  listSnapshots(filter?: { box?: string | undefined; kind?: string | undefined }) {
     const q = new URLSearchParams();
     if (filter?.box) q.set("box", filter.box);
     if (filter?.kind) q.set("kind", filter.kind);
     const qs = q.toString();
     return this.request<Snapshot[]>(`/v1/snapshots${qs ? "?" + qs : ""}`);
   }
-  forkSnapshot(sid: string, body: { name?: string; branch?: string }) {
+  forkSnapshot(sid: string, body: { name?: string | undefined; branch?: string | undefined }) {
     return this.request<Box>(`/v1/snapshots/${encodeURIComponent(sid)}/fork`, {
       method: "POST",
       body: JSON.stringify(body),
     });
   }
-  restoreSnapshot(sid: string, body: { mode: "in_place" | "new_box"; name?: string }) {
+  restoreSnapshot(sid: string, body: { mode: "in_place" | "new_box"; name?: string | undefined }) {
     return this.request<Box>(`/v1/snapshots/${encodeURIComponent(sid)}/restore`, {
       method: "POST",
       body: JSON.stringify(body),
@@ -963,7 +963,7 @@ export class HutchAPI {
   listWorkers() {
     return this.request<Worker[]>("/v1/workers");
   }
-  enrollWorker(body: { name?: string; address?: string; ssh?: string }) {
+  enrollWorker(body: { name?: string | undefined; address?: string | undefined; ssh?: string | undefined }) {
     return this.request<{ lead: string; token: string; name: string; join_cmd: string; cli_cmd: string }>(
       "/v1/workers/enroll",
       { method: "POST", body: JSON.stringify(body) },
@@ -993,12 +993,12 @@ export class HutchAPI {
   }
   createProject(body: {
     repo: string;
-    mode?: "register" | "template_box" | "build_snapshot";
-    ref?: string;
-    vcpus?: number;
-    mem_mib?: number;
-    disk_gb?: number;
-    image?: string;
+    mode?: "register" | "template_box" | "build_snapshot" | undefined;
+    ref?: string | undefined;
+    vcpus?: number | undefined;
+    mem_mib?: number | undefined;
+    disk_gb?: number | undefined;
+    image?: string | undefined;
   }) {
     return this.request<{ project: Project; box?: Box; template?: ProjectTemplate }>("/v1/projects", {
       method: "POST",
@@ -1013,9 +1013,9 @@ export class HutchAPI {
   upsertProjectSecret(body: {
     project: string;
     path: string;
-    mode?: number;
-    text?: string;
-    data_base64?: string;
+    mode?: number | undefined;
+    text?: string | undefined;
+    data_base64?: string | undefined;
   }) {
     return this.request<{ project: string; digest: string; files: ProjectSecretFile[] }>(
       "/v1/projects/secrets/file",
@@ -1119,7 +1119,7 @@ export class HutchAPI {
     const qs = box ? `?box=${encodeURIComponent(box)}` : "";
     return this.request<APIToken[]>(`/v1/tokens${qs}`);
   }
-  createToken(body: { name: string; scopes: string[]; boxes?: string[]; ttl?: string }) {
+  createToken(body: { name: string; scopes: string[]; boxes?: string[] | undefined; ttl?: string | undefined }) {
     return this.request<{ token: APIToken; secret: string }>("/v1/tokens", {
       method: "POST",
       body: JSON.stringify(body),
@@ -1132,7 +1132,7 @@ export class HutchAPI {
   // Cookie-authenticated WS URL (no ?token= in URL or browser history!).
   attachWSURL(
     boxId: string,
-    opts: { thread?: number; shell?: boolean; rows: number; cols: number; wake?: boolean },
+    opts: { thread?: number | undefined; shell?: boolean | undefined; rows: number; cols: number; wake?: boolean | undefined },
   ): string {
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const q = new URLSearchParams({
@@ -1160,8 +1160,8 @@ export class HutchAPI {
   // Stream POST /v1/boxes/{id}/run (SSE over fetch ReadableStream).
   async runPromptStream(
     boxId: string,
-    body: { prompt: string; agent?: string; model?: string; autonomy?: Autonomy; dir?: string; session_id?: string },
-    opts: { wake?: boolean; signal?: AbortSignal; onEvent: (ev: HeadlessEvent) => void },
+    body: { prompt: string; agent?: string | undefined; model?: string | undefined; autonomy?: Autonomy | undefined; dir?: string | undefined; session_id?: string | undefined },
+    opts: { wake?: boolean | undefined; signal?: AbortSignal | undefined; onEvent: (ev: HeadlessEvent) => void },
   ): Promise<void> {
     const resp = await fetch(`/v1/boxes/${encodeURIComponent(boxId)}/run${opts.wake ? "?wake=1" : ""}`, {
       method: "POST",
@@ -1171,7 +1171,7 @@ export class HutchAPI {
         Accept: "text/event-stream",
       },
       body: JSON.stringify({ ...body, stream: true }),
-      signal: opts.signal,
+      signal: opts.signal ?? null,
     });
     if (!resp.ok || !resp.body) throw apiError(resp, await resp.text());
     const reader = resp.body.getReader();
@@ -1207,7 +1207,7 @@ export class HutchAPI {
   async streamOperation(
     path: string,
     body: Record<string, unknown>,
-    opts: { signal?: AbortSignal; onEvent: (ev: OpStreamEvent) => void },
+    opts: { signal?: AbortSignal | undefined; onEvent: (ev: OpStreamEvent) => void },
   ): Promise<OpStreamEvent | null> {
     const resp = await fetch(path, {
       method: "POST",
@@ -1217,7 +1217,7 @@ export class HutchAPI {
         Accept: "text/event-stream",
       },
       body: JSON.stringify(body),
-      signal: opts.signal,
+      signal: opts.signal ?? null,
     });
     if (!resp.ok || !resp.body) throw apiError(resp, await resp.text());
     const reader = resp.body.getReader();

@@ -27,10 +27,10 @@ import { ThreadReply } from "./BoxOps";
 
 interface BoxDetailPageProps {
   box: Box;
-  previewListen?: string;
-  availableAgents?: string[];
+  previewListen?: string | undefined;
+  availableAgents?: string[] | undefined;
   onBack: () => void;
-  onOpenConsole: (opts?: { thread?: number; shell?: boolean }) => void;
+  onOpenConsole: (opts?: { thread?: number | undefined; shell?: boolean | undefined }) => void;
   onOpenPrompt: () => void;
   onOpenGit: () => void;
   onOpenFork: () => void;
@@ -648,9 +648,9 @@ function ActionButton({
 }: {
   icon: React.ReactNode;
   label: string;
-  badge?: string;
-  disabled?: boolean;
-  title?: string;
+  badge?: string | undefined;
+  disabled?: boolean | undefined;
+  title?: string | undefined;
   onClick: () => void;
 }) {
   return (
@@ -678,7 +678,7 @@ function MetaItem({
   children,
 }: {
   label: string;
-  mono?: boolean;
+  mono?: boolean | undefined;
   children: React.ReactNode;
 }) {
   return (

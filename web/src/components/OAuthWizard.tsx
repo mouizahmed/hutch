@@ -46,7 +46,7 @@ export function OAuthLoginModal({
   onClose,
   onDone,
 }: {
-  initialAdapter?: string;
+  initialAdapter?: string | undefined;
   onClose: () => void;
   /** The login saved, by name (adapter or adapter:profile). */
   onDone: (name: string) => void;

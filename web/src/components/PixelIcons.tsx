@@ -47,7 +47,7 @@ function extractInner(svg: string): string {
 
 function makePixelIcon(raw: string) {
   const inner = extractInner(raw);
-  return function PixelIcon({ className = "h-4 w-4" }: { className?: string }) {
+  return function PixelIcon({ className = "h-4 w-4" }: { className?: string | undefined }) {
     return (
       <svg
         viewBox="0 0 24 24"
@@ -113,7 +113,7 @@ export const PixelOpenAI = makePixelIcon(openAIBrand);
 export const PixelOpenCode = makePixelIcon(openCodeBrand);
 export const PixelGitHub = makePixelIcon(githubBrand);
 
-export function AgentIcon({ agent, className = "h-5 w-5" }: { agent?: string; className?: string }) {
+export function AgentIcon({ agent, className = "h-5 w-5" }: { agent?: string | undefined; className?: string | undefined }) {
   switch ((agent ?? "").toLowerCase()) {
     case "claude":
     case "anthropic":

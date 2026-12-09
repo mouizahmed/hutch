@@ -19,21 +19,21 @@ interface DirState {
   entries: WorkspaceEntry[];
   loading: boolean;
   error: string | null;
-  truncated?: boolean;
+  truncated?: boolean | undefined;
 }
 
 interface OpenFile {
   path: string;
   loading: boolean;
   error: string | null;
-  meta?: WorkspaceFile;
+  meta?: WorkspaceFile | undefined;
   /** What the box had when it was read, newlines normalized for the textarea. */
   original: string;
   buffer: string;
   crlf: boolean;
-  revision?: string;
-  conflict?: { current?: string; deleted?: boolean };
-  saving?: boolean;
+  revision?: string | undefined;
+  conflict?: { current?: string | undefined; deleted?: boolean | undefined } | undefined;
+  saving?: boolean | undefined;
 }
 
 // Dirty buffers survive leaving the page (and coming back) for the life of the tab.
@@ -336,9 +336,9 @@ export function FileBrowser({
           let next = prev;
           got.forEach((r, i) => {
             const p = paths[i];
-            const cur = prev[p];
+            const cur = p === undefined ? undefined : prev[p];
             // Gone (its parent's listing drops it), or reloaded by hand meanwhile.
-            if (r.status !== "fulfilled" || !cur || cur.loading) return;
+            if (p === undefined || r.status !== "fulfilled" || !cur || cur.loading) return;
             const l = r.value;
             if (!cur.error && !!cur.truncated === !!l.truncated && JSON.stringify(cur.entries) === JSON.stringify(l.entries)) return;
             if (next === prev) next = { ...prev };
@@ -364,7 +364,7 @@ export function FileBrowser({
       const asked = start.revision;
       polling = true;
       try {
-        let st: { revision?: string; too_large?: boolean } | null;
+        let st: { revision?: string | undefined; too_large?: boolean | undefined } | null;
         try {
           st = await api.statWorkspaceFile(box.id, path);
         } catch (err) {
@@ -589,7 +589,7 @@ export function FileBrowser({
   );
 }
 
-function Header({ box, onBack, children }: { box: Box; onBack: () => void; children?: React.ReactNode }) {
+function Header({ box, onBack, children }: { box: Box; onBack: () => void; children?: React.ReactNode | undefined }) {
   return (
     <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
       <div className="flex min-w-0 items-center gap-3">

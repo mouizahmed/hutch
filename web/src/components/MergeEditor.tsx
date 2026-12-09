@@ -26,7 +26,7 @@ export function MergeEditor({
 }: {
   boxId: string;
   /** The worktree folder (relative to /workspace) the path is in, if not the main checkout. */
-  root?: string;
+  root?: string | undefined;
   path: string;
   /** What the two sides are, in words: "Keep mine" / "Take main" and the like. */
   oursName: string;
@@ -34,7 +34,7 @@ export function MergeEditor({
   onResolved: (path: string) => Promise<boolean>;
   onNotify: (msg: string) => void;
 }) {
-  const [file, setFile] = useState<{ content: string; revision?: string } | null>(null);
+  const [file, setFile] = useState<{ content: string; revision?: string | undefined } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [choices, setChoices] = useState<Array<Choice | undefined>>([]);
   const [saving, setSaving] = useState(false);
@@ -176,7 +176,7 @@ function ConflictView({
 }: {
   index: number;
   block: ConflictBlock;
-  choice?: Choice;
+  choice?: Choice | undefined;
   oursName: string;
   theirsName: string;
   onChoose: (c: Choice | undefined) => void;

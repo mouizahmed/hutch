@@ -30,7 +30,7 @@ export function ModalFrame({
   children,
 }: {
   title: string;
-  footerHint?: string;
+  footerHint?: string | undefined;
   onClose: () => void;
   children: React.ReactNode;
 }) {
@@ -73,9 +73,9 @@ export function CreateBoxModal({
   onCreated,
 }: {
   projects: Project[];
-  boxes?: Box[];
-  agents?: string[];
-  initialProject?: string;
+  boxes?: Box[] | undefined;
+  agents?: string[] | undefined;
+  initialProject?: string | undefined;
   onClose: () => void;
   onCreated: (box: CreatedBox) => void;
 }) {
@@ -735,7 +735,7 @@ export function CreateKeyModal({
   onClose,
   onCreated,
 }: {
-  lockedBox?: string;
+  lockedBox?: string | undefined;
   onClose: () => void;
   onCreated: (token: APIToken, secret: string) => void;
 }) {
