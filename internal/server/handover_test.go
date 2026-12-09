@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -59,6 +61,45 @@ func TestHandoverPausesChanges(t *testing.T) {
 	select {
 	case err := <-paused:
 		t.Fatalf("the pause didn't wait for the change under way: %v", err)
+	default:
+	}
+	close(finish)
+	if err := <-paused; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// HTTP writes stop for a handover like RPC changes do, and a write under way
+// holds the pause; reads go on (MOU-64).
+func TestHandoverPausesHTTPWrites(t *testing.T) {
+	s := &Server{}
+	started, finish := make(chan struct{}), make(chan struct{})
+	h := s.handoverGate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/slow" {
+			close(started)
+			<-finish
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	do := func(method, path string) int {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(method, path, nil))
+		return w.Code
+	}
+	go do(http.MethodPost, "/slow")
+	<-started
+	paused := make(chan error)
+	go func() { paused <- s.pause(5 * time.Second) }()
+	time.Sleep(20 * time.Millisecond)
+	if code := do(http.MethodPost, "/v1/boxes"); code != http.StatusServiceUnavailable {
+		t.Fatalf("a write during a handover: %d", code)
+	}
+	if code := do(http.MethodGet, "/v1/boxes"); code != http.StatusOK {
+		t.Fatalf("a read during a handover: %d", code)
+	}
+	select {
+	case err := <-paused:
+		t.Fatalf("the pause didn't wait for the write under way: %v", err)
 	default:
 	}
 	close(finish)

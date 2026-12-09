@@ -30,6 +30,25 @@ const (
 )
 
 // HTTPHandler returns the HTTP/JSON + SSE + MCP control plane handler.
+// handoverGate holds every request that can change state to the same pause as
+// RPC calls (handover.go), so a lead handover copies a database nothing is
+// writing to.
+func (s *Server) handoverGate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+			next.ServeHTTP(w, r)
+			return
+		}
+		if !s.gate.enter() {
+			writeJSONErrorCode(w, http.StatusServiceUnavailable, "handover", "this machine is handing the lead to another: try again in a minute")
+			return
+		}
+		defer s.gate.leave()
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (s *Server) HTTPHandler() http.Handler {
 	mux := http.NewServeMux()
 
@@ -141,7 +160,7 @@ func (s *Server) HTTPHandler() http.Handler {
 		uiHandler.ServeHTTP(w, r)
 	})
 
-	return mux
+	return s.handoverGate(mux)
 }
 
 func (s *Server) apiInfo(_ context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {

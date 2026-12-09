@@ -1262,9 +1262,14 @@ func (s *Server) pollWebDevice(ctx context.Context, sess *oauthSession) {
 		if !ok {
 			return // cancelled while the token arrived
 		}
-		storeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		entry, err = s.storeHostOAuthToken(storeCtx, sess, tok)
-		cancel()
+		if !s.gate.enter() {
+			err = errors.New("this machine is handing the lead to another: sign in again in a minute")
+		} else {
+			storeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			entry, err = s.storeHostOAuthToken(storeCtx, sess, tok)
+			cancel()
+			s.gate.leave()
+		}
 	}
 	s.mu.Lock()
 	if live() {
