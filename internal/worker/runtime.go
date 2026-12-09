@@ -1,0 +1,257 @@
+package worker
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"log"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/mouizahmed/hutch/internal/firecracker"
+	"github.com/mouizahmed/hutch/internal/guestproto"
+)
+
+// boxRuntime is what runs a box: a Firecracker microVM on a machine with KVM, or a
+// gVisor sandbox. A box keeps the one it was made on until a cold boot.
+type boxRuntime interface {
+	// coldStart boots b from its disk alone.
+	coldStart(ctx context.Context, b *Box) error
+	// linkBase links a snapshot generation's memory into a fork's directory,
+	// as the base the fork starts from.
+	linkBase(b *Box, gen, dir string) error
+	// startFork starts a fork from the base linkBase left.
+	startFork(ctx context.Context, b *Box) error
+	// wake starts b from its snapshot generation gen.
+	wake(ctx context.Context, b *Box, gen string) error
+	// snapshot writes b's next generation. Without leaveRunning, b is left
+	// paused for its caller to stop. The caller saves b, then calls cleanup.
+	snapshot(ctx context.Context, b *Box, leaveRunning bool) (cleanup func(), err error)
+	// resume runs b again after a pause a stopped hutchd left behind.
+	resume(ctx context.Context, b *Box)
+	stop(b *Box)
+	// beforeRemove readies b's directory to be deleted.
+	beforeRemove(id string) error
+	guest(b *Box) *guestproto.Client
+	cpuTime(b *Box) (time.Duration, error)
+	memUse(b *Box) (int, error)
+	reclaim(ctx context.Context, b *Box, headroomMiB int) (int, error)
+	release(ctx context.Context, b *Box) error
+}
+
+func (w *Worker) runtime(b *Box) boxRuntime {
+	if b.GVisor != "" {
+		return sandbox{w}
+	}
+	return microVM{w}
+}
+
+func (w *Worker) guest(b *Box) *guestproto.Client { return w.runtime(b).guest(b) }
+
+// stop ends a box's VM or sandbox.
+func (w *Worker) stop(b *Box) { w.runtime(b).stop(b) }
+
+// CPUTime returns the total CPU time a running box has used.
+func (w *Worker) CPUTime(b *Box) (time.Duration, error) { return w.runtime(b).cpuTime(b) }
+
+// MemUse returns the host memory a running box holds, in MiB.
+func (w *Worker) MemUse(b *Box) (int, error) { return w.runtime(b).memUse(b) }
+
+// Reclaim takes the memory a running box's guest doesn't need, keeping
+// headroom free, and returns the MiB taken. Release gives it all back.
+func (w *Worker) Reclaim(ctx context.Context, b *Box, headroomMiB int) (int, error) {
+	return w.runtime(b).reclaim(ctx, b, headroomMiB)
+}
+
+func (w *Worker) Release(ctx context.Context, b *Box) error { return w.runtime(b).release(ctx, b) }
+
+// microVM runs boxes as Firecracker microVMs.
+type microVM struct{ w *Worker }
+
+func (r microVM) coldStart(ctx context.Context, b *Box) error {
+	w := r.w
+	return w.start(ctx, b, map[string]string{
+		jailKernel: w.kernelPath(),
+		jailRootfs: filepath.Join(w.boxDir(b.ID), "rootfs.ext4"),
+	}, func(m *vm) error { return m.coldBoot(ctx, w.vendor) }, 60*time.Second)
+}
+
+func (r microVM) linkBase(b *Box, gen, dir string) error {
+	if err := os.Link(filepath.Join(gen, "mem"), filepath.Join(dir, "base.mem")); err != nil {
+		return err
+	}
+	if err := os.Link(filepath.Join(gen, "vmstate"), filepath.Join(dir, "base.vmstate")); err != nil {
+		return err
+	}
+	b.BaseMem = filepath.Join(dir, "base.mem")
+	return nil
+}
+
+func (r microVM) startFork(ctx context.Context, b *Box) error {
+	return r.restore(ctx, b, filepath.Join(r.w.boxDir(b.ID), "base.vmstate"))
+}
+
+func (r microVM) wake(ctx context.Context, b *Box, gen string) error {
+	b.BaseMem = filepath.Join(gen, "mem")
+	prefetchFile(b.BaseMem)
+	return r.restore(ctx, b, filepath.Join(gen, "vmstate"))
+}
+
+// restore starts b from the VM state at state, with b.BaseMem its memory.
+func (r microVM) restore(ctx context.Context, b *Box, state string) error {
+	return r.w.start(ctx, b, map[string]string{
+		jailRootfs: filepath.Join(r.w.boxDir(b.ID), "rootfs.ext4"),
+		jailState:  state,
+		jailMem:    b.BaseMem,
+	}, func(m *vm) error { return m.restore(ctx) }, 10*time.Second)
+}
+
+func (r microVM) snapshot(ctx context.Context, b *Box, leaveRunning bool) (func(), error) {
+	m := r.w.running(b)
+	cleanup, err := r.w.snapshotGen(ctx, b, m)
+	if err != nil || !leaveRunning {
+		return cleanup, err
+	}
+	if err := m.api.Resume(ctx); err != nil {
+		return nil, fmt.Errorf("resume after checkpoint: %w", err)
+	}
+	// The next diff is relative to this snapshot.
+	b.BaseMem = filepath.Join(r.w.genDir(b.ID, b.Generation), "mem")
+	return cleanup, nil
+}
+
+func (r microVM) resume(ctx context.Context, b *Box) { r.w.running(b).api.Resume(ctx) }
+func (r microVM) stop(b *Box)                        { r.w.killFirecracker(b) }
+func (r microVM) beforeRemove(string) error          { return nil }
+
+// guest is the box's hutch-guest over vsock.
+func (r microVM) guest(b *Box) *guestproto.Client {
+	return &guestproto.Client{UDSPath: r.w.vsockPath(b.ID)}
+}
+
+// cpuTime is the Firecracker process's.
+func (r microVM) cpuTime(b *Box) (time.Duration, error) {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", b.PID))
+	if err != nil {
+		return 0, err
+	}
+	// Fields after the parenthesized command name; utime and stime are fields 14 and 15.
+	s := string(data)
+	f := strings.Fields(s[strings.LastIndexByte(s, ')')+1:])
+	if len(f) < 13 {
+		return 0, fmt.Errorf("short /proc/%d/stat", b.PID)
+	}
+	utime, _ := strconv.ParseInt(f[11], 10, 64)
+	stime, _ := strconv.ParseInt(f[12], 10, 64)
+	return time.Duration(utime+stime) * time.Second / 100, nil
+}
+
+// memUse is the VM's proportional share, so pages it shares with its template
+// or other forks count once across them.
+func (r microVM) memUse(b *Box) (int, error) {
+	f, err := os.Open(fmt.Sprintf("/proc/%d/smaps_rollup", b.PID))
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		if rest, ok := strings.CutPrefix(sc.Text(), "Pss:"); ok {
+			kb, err := strconv.Atoi(strings.TrimSuffix(strings.TrimSpace(rest), " kB"))
+			return kb / 1024, err
+		}
+	}
+	return 0, fmt.Errorf("no Pss for box %s", b.ID)
+}
+
+// reclaim inflates the VM's balloon.
+func (r microVM) reclaim(ctx context.Context, b *Box, headroomMiB int) (int, error) {
+	c := firecracker.NewClient(r.w.jailAPIPath(b.ID))
+	st, err := c.BalloonStats(ctx)
+	if err != nil {
+		return 0, err
+	}
+	take := st.ActualMiB + int(st.Available>>20) - headroomMiB
+	if take <= st.ActualMiB {
+		return 0, nil
+	}
+	return take - st.ActualMiB, c.SetBalloon(ctx, take)
+}
+
+func (r microVM) release(ctx context.Context, b *Box) error {
+	return firecracker.NewClient(r.w.jailAPIPath(b.ID)).SetBalloon(ctx, 0)
+}
+
+// sandbox runs boxes as gVisor sandboxes.
+type sandbox struct{ w *Worker }
+
+func (r sandbox) coldStart(ctx context.Context, b *Box) error {
+	if features, err := r.w.gvisorCPUFeatures(b.GVisor); err == nil {
+		b.GVisorFeatures = features
+	} else {
+		log.Printf("%s: boots without CPU features, so its snapshots restore cold on other machines: %v", b.ID, err)
+	}
+	if b.Token == "" {
+		b.Token = newToken()
+	}
+	return r.w.startSandbox(ctx, b, "", 60*time.Second)
+}
+
+// linkBase links the checkpoint a fork restores from; its pages load lazily,
+// so it stays until the fork's first sleep.
+func (r sandbox) linkBase(_ *Box, gen, dir string) error {
+	if err := os.Mkdir(filepath.Join(dir, "base"), 0o755); err != nil {
+		return err
+	}
+	for _, f := range checkpointFiles {
+		if err := os.Link(filepath.Join(gen, f), filepath.Join(dir, "base", f)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r sandbox) startFork(ctx context.Context, b *Box) error {
+	return r.w.startSandbox(ctx, b, filepath.Join(r.w.boxDir(b.ID), "base"), 10*time.Second)
+}
+
+func (r sandbox) wake(ctx context.Context, b *Box, gen string) error {
+	prefetchFile(filepath.Join(gen, "pages.img"))
+	return r.w.startSandbox(ctx, b, gen, 10*time.Second)
+}
+
+func (r sandbox) snapshot(ctx context.Context, b *Box, leaveRunning bool) (func(), error) {
+	return r.w.snapshotSandbox(ctx, b, leaveRunning)
+}
+
+func (r sandbox) resume(_ context.Context, b *Box) { r.w.runsc(b.GVisor, "resume", b.sandboxID()) }
+func (r sandbox) stop(b *Box)                      { r.w.killSandbox(b) }
+
+// beforeRemove unmounts the sandbox's disk: deleting must never descend into
+// its mounted filesystem.
+func (r sandbox) beforeRemove(id string) error { return r.w.unmountDisk(id) }
+
+// guest is the box's hutch-guest over TCP with the machine's token, through
+// the address DNATed to it.
+func (r sandbox) guest(b *Box) *guestproto.Client {
+	return &guestproto.Client{Addr: net.JoinHostPort(b.ReachIP(), fmt.Sprint(guestproto.Port)), Token: b.Token}
+}
+
+// cpuTime is the sandbox cgroup's.
+func (r sandbox) cpuTime(b *Box) (time.Duration, error) {
+	us, err := r.w.cgroupStat(b, "cpu.stat", "usage_usec")
+	return time.Duration(us) * time.Microsecond, err
+}
+
+func (r sandbox) memUse(b *Box) (int, error) {
+	n, err := r.w.cgroupStat(b, "memory.current", "")
+	return int(n >> 20), err
+}
+
+// reclaim takes nothing: gVisor hands freed memory back to the host itself.
+func (r sandbox) reclaim(context.Context, *Box, int) (int, error) { return 0, nil }
+func (r sandbox) release(context.Context, *Box) error             { return nil }

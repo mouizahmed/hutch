@@ -8,12 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -179,15 +177,7 @@ func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []
 		if len(egress) > 0 {
 			b.Egress, b.Domains = egress[0].Mode, egress[0].Domains
 		}
-		if b.GVisor != "" {
-			err = w.startSandbox(ctx, b, filepath.Join(w.boxDir(id), "base"), 10*time.Second)
-		} else {
-			err = w.start(ctx, b, map[string]string{
-				jailRootfs: filepath.Join(w.boxDir(id), "rootfs.ext4"),
-				jailState:  filepath.Join(w.boxDir(id), "base.vmstate"),
-				jailMem:    b.BaseMem,
-			}, func(m *vm) error { return m.restore(ctx) }, 10*time.Second)
-		}
+		err = w.runtime(b).startFork(ctx, b)
 	}
 	if err != nil {
 		os.RemoveAll(w.boxDir(id))
@@ -215,25 +205,6 @@ func (w *Worker) copyFromSnapshot(srcID, id string) (*Box, error) {
 	if err := clone(filepath.Join(gen, "rootfs.ext4"), filepath.Join(dir, "rootfs.ext4")); err != nil {
 		return nil, err
 	}
-	if src.GVisor != "" {
-		// The checkpoint a fork restores from; its pages load lazily, so it stays
-		// until the fork's first sleep.
-		if err := os.Mkdir(filepath.Join(dir, "base"), 0o755); err != nil {
-			return nil, err
-		}
-		for _, f := range checkpointFiles {
-			if err := os.Link(filepath.Join(gen, f), filepath.Join(dir, "base", f)); err != nil {
-				return nil, err
-			}
-		}
-	} else {
-		if err := os.Link(filepath.Join(gen, "mem"), filepath.Join(dir, "base.mem")); err != nil {
-			return nil, err
-		}
-		if err := os.Link(filepath.Join(gen, "vmstate"), filepath.Join(dir, "base.vmstate")); err != nil {
-			return nil, err
-		}
-	}
 	// The source's stored chunks are the fork's until it changes them, so its first
 	// upload compares against them.
 	if src.Store != nil && src.Uploaded == src.Generation {
@@ -243,8 +214,8 @@ func (w *Worker) copyFromSnapshot(srcID, id string) (*Box, error) {
 	}
 	b := &Box{ID: id, Image: src.Image, VCPUs: src.VCPUs, MemMiB: src.MemMiB, FCVersion: src.FCVersion, GVisor: src.GVisor, GVisorFeatures: append([]string(nil), src.GVisorFeatures...), Class: src.Class,
 		Token: src.Token, Created: time.Now().UTC()}
-	if src.GVisor == "" {
-		b.BaseMem = filepath.Join(dir, "base.mem")
+	if err := w.runtime(b).linkBase(b, gen, dir); err != nil {
+		return nil, err
 	}
 	return b, nil
 }
@@ -275,19 +246,7 @@ func (w *Worker) Wake(ctx context.Context, id string) (*Box, error) {
 	if err := resetDisk(filepath.Join(gen, "rootfs.ext4"), filepath.Join(w.boxDir(id), "rootfs.ext4")); err != nil {
 		return nil, err
 	}
-	if b.GVisor != "" {
-		prefetchFile(filepath.Join(gen, "pages.img"))
-		err = w.startSandbox(ctx, b, gen, 10*time.Second)
-	} else {
-		b.BaseMem = filepath.Join(gen, "mem")
-		prefetchFile(b.BaseMem)
-		err = w.start(ctx, b, map[string]string{
-			jailRootfs: filepath.Join(w.boxDir(id), "rootfs.ext4"),
-			jailState:  filepath.Join(gen, "vmstate"),
-			jailMem:    b.BaseMem,
-		}, func(m *vm) error { return m.restore(ctx) }, 10*time.Second)
-	}
-	if err != nil {
+	if err := w.runtime(b).wake(ctx, b, gen); err != nil {
 		b.State, b.PID, b.BaseMem = Asleep, 0, ""
 		w.save(b)
 		return nil, err
@@ -360,12 +319,7 @@ func (w *Worker) Sleep(ctx context.Context, id string) (*Box, error) {
 	if err != nil {
 		return nil, err
 	}
-	var cleanup func()
-	if b.GVisor != "" {
-		cleanup, err = w.snapshotSandbox(ctx, b, false)
-	} else {
-		cleanup, err = w.snapshotGen(ctx, b, w.running(b))
-	}
+	cleanup, err := w.runtime(b).snapshot(ctx, b, false)
 	if err != nil {
 		return nil, err
 	}
@@ -393,27 +347,10 @@ func (w *Worker) Checkpoint(ctx context.Context, id string) (*Box, error) {
 	if err != nil {
 		return nil, err
 	}
-	if b.GVisor != "" {
-		cleanup, err := w.snapshotSandbox(ctx, b, true)
-		if err != nil {
-			return nil, err
-		}
-		if err := w.save(b); err != nil {
-			return nil, err
-		}
-		cleanup()
-		return b, nil
-	}
-	m := w.running(b)
-	cleanup, err := w.snapshotGen(ctx, b, m)
+	cleanup, err := w.runtime(b).snapshot(ctx, b, true)
 	if err != nil {
 		return nil, err
 	}
-	if err := m.api.Resume(ctx); err != nil {
-		return nil, fmt.Errorf("resume after checkpoint: %w", err)
-	}
-	// The next diff is relative to this snapshot.
-	b.BaseMem = filepath.Join(w.genDir(id, b.Generation), "mem")
 	if err := w.save(b); err != nil {
 		return nil, err
 	}
@@ -472,11 +409,7 @@ func (w *Worker) Recover(ctx context.Context) {
 		if !w.Alive(b) {
 			continue
 		}
-		if b.GVisor != "" {
-			w.runsc(b.GVisor, "resume", b.sandboxID())
-		} else {
-			w.running(b).api.Resume(ctx)
-		}
+		w.runtime(b).resume(ctx, b)
 	}
 }
 
@@ -591,11 +524,8 @@ func (w *Worker) Remove(id string) error {
 		return err
 	}
 	w.stop(b)
-	if b.GVisor != "" {
-		// Never descend into a sandbox's mounted filesystem while deleting it.
-		if err := w.unmountDisk(id); err != nil {
-			return err
-		}
+	if err := w.runtime(b).beforeRemove(id); err != nil {
+		return err
 	}
 	if b.Slot != 0 {
 		w.teardown(slot(b.Slot))
@@ -668,28 +598,6 @@ func (w *Worker) DialGuest(ctx context.Context, id string) (net.Conn, error) {
 	return w.guest(b).Dial(ctx)
 }
 
-// CPUTime returns the total CPU time a running box has used: its Firecracker's, or
-// its sandbox cgroup's.
-func (w *Worker) CPUTime(b *Box) (time.Duration, error) {
-	if b.GVisor != "" {
-		us, err := w.cgroupStat(b, "cpu.stat", "usage_usec")
-		return time.Duration(us) * time.Microsecond, err
-	}
-	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", b.PID))
-	if err != nil {
-		return 0, err
-	}
-	// Fields after the parenthesized command name; utime and stime are fields 14 and 15.
-	s := string(data)
-	f := strings.Fields(s[strings.LastIndexByte(s, ')')+1:])
-	if len(f) < 13 {
-		return 0, fmt.Errorf("short /proc/%d/stat", b.PID)
-	}
-	utime, _ := strconv.ParseInt(f[11], 10, 64)
-	stime, _ := strconv.ParseInt(f[12], 10, 64)
-	return time.Duration(utime+stime) * time.Second / 100, nil
-}
-
 func (w *Worker) GuestStatus(ctx context.Context, id string) (guestproto.Status, error) {
 	b, err := w.load(id)
 	if err != nil {
@@ -746,43 +654,11 @@ func clone(src, dst string) error {
 	return out.Close()
 }
 
-// guest is the client for a box's hutch-guest: vsock for a VM, TCP with the
-// machine's token for a sandbox, through the address DNATed to it.
-func (w *Worker) guest(b *Box) *guestproto.Client {
-	if b.GVisor != "" {
-		return &guestproto.Client{Addr: net.JoinHostPort(b.ReachIP(), fmt.Sprint(guestproto.Port)), Token: b.Token}
-	}
-	return &guestproto.Client{UDSPath: w.vsockPath(b.ID)}
-}
-
-// stop ends a box's VM or sandbox.
-func (w *Worker) stop(b *Box) {
-	if b.GVisor != "" {
-		w.killSandbox(b)
-		return
-	}
-	w.killFirecracker(b)
-}
-
 // coldStart boots a box from its disk alone, on this worker's backend.
 func (w *Worker) coldStart(ctx context.Context, b *Box) error {
 	b.BaseMem, b.Class, b.FCVersion, b.GVisor = "", w.Class(), w.FCVersion, w.GVisor
 	b.GVisorFeatures = nil
-	if b.GVisor != "" {
-		if features, err := w.gvisorCPUFeatures(b.GVisor); err == nil {
-			b.GVisorFeatures = features
-		} else {
-			log.Printf("%s: boots without CPU features, so its snapshots restore cold on other machines: %v", b.ID, err)
-		}
-		if b.Token == "" {
-			b.Token = newToken()
-		}
-		return w.startSandbox(ctx, b, "", 60*time.Second)
-	}
-	return w.start(ctx, b, map[string]string{
-		jailKernel: w.kernelPath(),
-		jailRootfs: filepath.Join(w.boxDir(b.ID), "rootfs.ext4"),
-	}, func(m *vm) error { return m.coldBoot(ctx, w.vendor) }, 60*time.Second)
+	return w.runtime(b).coldStart(ctx, b)
 }
 
 // resetDisk replaces a box's disk with a reflink of a snapshot's.
