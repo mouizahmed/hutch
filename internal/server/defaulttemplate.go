@@ -24,25 +24,18 @@ import (
 // config of its own; each fork gets the user layer. It's rebuilt when hutchd,
 // the agents or user-setup.sh change, and a fork doesn't depend on it after.
 
-// defaultTemplateSize is the size boxes are by default (size.cpu and
-// size.memory), so a fork needn't be resized; on machines too small for that,
-// the biggest of the login box's sizes that fits.
+// defaultTemplateSize is 2 vCPU and 4 GB, the size project templates have
+// by default, or on a machine too small for that, the biggest smaller size
+// that fits. (size.cpu and size.memory are project settings; a box without a
+// project has none.) Its memory snapshot takes that much disk.
 func (s *Server) defaultTemplateSize(ctx context.Context) need {
-	want := need{memMiB: 4096, vcpus: 2}
-	if cfg, err := s.settings(); err == nil {
-		if c := int(cfg.Int("size.cpu")); c > 0 {
-			want.vcpus = c
-		}
-		if m := int(cfg.Size("size.memory") >> 20); m > 0 {
-			want.memMiB = m
-		}
-	}
-	for _, n := range []need{want, {memMiB: 4096, vcpus: 2}, {memMiB: 2048, vcpus: 2}, {memMiB: 1024, vcpus: 1}} {
-		if n.memMiB <= want.memMiB && s.checkFits(ctx, n) == nil {
+	sizes := []need{{memMiB: 4096, vcpus: 2}, {memMiB: 2048, vcpus: 2}, {memMiB: 1024, vcpus: 1}}
+	for _, n := range sizes {
+		if s.checkFits(ctx, n) == nil {
 			return n
 		}
 	}
-	return want
+	return sizes[0]
 }
 
 // defaultTemplateLocks keeps two callers from building one machine's default

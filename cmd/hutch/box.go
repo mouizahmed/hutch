@@ -118,12 +118,6 @@ func boxCommands() []*cobra.Command {
 				return err
 			}
 			ensureGitIdentity(ctx, sess)
-			if cpus == 0 {
-				cpus = int(cfg.Int("size.cpu"))
-			}
-			if memMiB == 0 {
-				memMiB = int(cfg.Size("size.memory") >> 20)
-			}
 			idle := api.Idle{Timeout: cfg.Duration("idle_timeout"), CPUThreshold: cfg.Percent("idle.cpu_threshold")}
 			start := time.Now()
 			var b api.Box
@@ -138,6 +132,16 @@ func boxCommands() []*cobra.Command {
 				image = api.DefaultImage
 			}
 			if image != "" {
+				// The default image's boxes fork its template at the template's
+				// size unless --cpus or --mem asks for another; others boot at size.*.
+				if image != api.DefaultImage {
+					if cpus == 0 {
+						cpus = int(cfg.Int("size.cpu"))
+					}
+					if memMiB == 0 {
+						memMiB = int(cfg.Size("size.memory") >> 20)
+					}
+				}
 				p := api.BootParams{ID: name, Image: image, VCPUs: cpus, MemMiB: memMiB, DiskBytes: cfg.Size("disk.size"), Idle: idle, Allow: cfg.List("network.allow"), Egress: cfg.String("network.egress"), Domains: cfg.List("network.domains"), Worker: on,
 					Credentials: append([]string{}, cfg.List("credentials")...)} // never null: an empty list grants none
 				// Shows building the machine's default template, when a box waits for it.
