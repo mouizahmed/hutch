@@ -9,6 +9,7 @@ import (
 	"net"
 	"strings"
 
+	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/headless"
@@ -32,8 +33,9 @@ func (s *Server) runHeadless(ctx context.Context, p api.RunParams, emit func(hea
 			p.Agent = "claude"
 		}
 	}
-	if p.Autonomy == "" {
-		p.Autonomy = "full"
+	var err error
+	if p.Autonomy, err = agents.ParseAutonomy(p.Autonomy); err != nil {
+		return err
 	}
 
 	set, err := s.adapters()

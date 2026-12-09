@@ -17,6 +17,7 @@ import (
 
 	"github.com/creack/pty"
 
+	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/wire"
 )
@@ -50,7 +51,7 @@ type managedThread struct {
 	mu         sync.Mutex
 	n          int
 	agent      string
-	autonomy   string
+	autonomy   agents.Autonomy
 	prompt     string
 	name       string
 	dir        string

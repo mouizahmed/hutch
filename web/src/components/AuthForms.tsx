@@ -105,7 +105,7 @@ export function SealAuthModal({
                 <label className={label}>Protocol</label>
                 <PixelSelect
                   value={protocol}
-                  onChange={(v) => setProtocol(v as "anthropic" | "openai")}
+                  onChange={setProtocol}
                   ariaLabel="Protocol"
                   options={[
                     { value: "openai", label: "openai" },

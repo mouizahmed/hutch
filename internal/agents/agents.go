@@ -17,11 +17,32 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
+// Autonomy is how far an agent acts before asking you.
+type Autonomy string
+
+const (
+	// AutonomyFull: the agent runs its tools without asking (the default).
+	AutonomyFull Autonomy = "full"
+	// AutonomyAsk: the agent asks before it acts.
+	AutonomyAsk Autonomy = "ask"
+)
+
+// ParseAutonomy checks a requested mode; empty is the default, full.
+func ParseAutonomy(s Autonomy) (Autonomy, error) {
+	switch s {
+	case "":
+		return AutonomyFull, nil
+	case AutonomyFull, AutonomyAsk:
+		return s, nil
+	}
+	return "", fmt.Errorf("invalid autonomy %q: want full or ask", s)
+}
+
 type Adapter struct {
-	Name     string              `toml:"name"`
-	Install  string              `toml:"install"` // shell, as dev, at template build and in login boxes
-	Start    string              `toml:"start"`   // command; {prompt} is filled in
-	Autonomy map[string][]string `toml:"autonomy"`
+	Name     string                `toml:"name"`
+	Install  string                `toml:"install"` // shell, as dev, at template build and in login boxes
+	Start    string                `toml:"start"`   // command; {prompt} is filled in
+	Autonomy map[Autonomy][]string `toml:"autonomy"`
 	// Model is the arguments that choose a model, with {model}; Models are
 	// suggestions to pick from.
 	Model  string   `toml:"model"`
@@ -366,7 +387,7 @@ func Parse(source string, data []byte) (*Adapter, error) {
 		return nil, fmt.Errorf("%s: mcp needs secrets, the server fields that hold keys, like [\"env\"]", source)
 	}
 	for mode := range a.Autonomy {
-		if mode != "full" && mode != "ask" {
+		if mode != AutonomyFull && mode != AutonomyAsk {
 			return nil, fmt.Errorf("%s: autonomy modes are full and ask, not %q", source, mode)
 		}
 	}
@@ -458,7 +479,7 @@ func (s Set) Sorted() []*Adapter {
 
 // Argv returns a thread's command: the agent with its autonomy flags, model, and
 // prompt, or a generic command run by bash when cmd is set.
-func (s Set) Argv(agent, cmd, prompt, autonomy, model string) ([]string, error) {
+func (s Set) Argv(agent, cmd, prompt string, autonomy Autonomy, model string) ([]string, error) {
 	if cmd != "" {
 		return []string{"bash", "-lc", cmd}, nil
 	}
@@ -480,7 +501,7 @@ func (s Set) Argv(agent, cmd, prompt, autonomy, model string) ([]string, error) 
 
 // PickArgv restarts an agent that exited in its thread: its conversation picker,
 // or without one, the agent fresh.
-func (s Set) PickArgv(agent, autonomy string) ([]string, error) {
+func (s Set) PickArgv(agent string, autonomy Autonomy) ([]string, error) {
 	a, err := s.agent(agent)
 	if err != nil {
 		return nil, err
@@ -493,7 +514,7 @@ func (s Set) PickArgv(agent, autonomy string) ([]string, error) {
 }
 
 // ResumeArgv continues one session by id: hutch cloud's, from the laptop.
-func (s Set) ResumeArgv(agent, autonomy, sessionID string) ([]string, error) {
+func (s Set) ResumeArgv(agent string, autonomy Autonomy, sessionID string) ([]string, error) {
 	a, err := s.agent(agent)
 	if err != nil {
 		return nil, err
@@ -506,7 +527,7 @@ func (s Set) ResumeArgv(agent, autonomy, sessionID string) ([]string, error) {
 
 // HeadlessArgv returns a non-interactive / structured command for the agent,
 // choosing headless_resume when sessionID is non-empty and headless otherwise.
-func (s Set) HeadlessArgv(agent, prompt, autonomy, model, sessionID string) ([]string, error) {
+func (s Set) HeadlessArgv(agent, prompt string, autonomy Autonomy, model, sessionID string) ([]string, error) {
 	a, err := s.agent(agent)
 	if err != nil {
 		return nil, err

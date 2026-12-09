@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/charmbracelet/x/ansi"
 	"io"
 	"os"
 	"strings"
 	"unicode"
+
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/hashicorp/yamux"
 	"github.com/spf13/cobra"
@@ -37,15 +38,12 @@ func headlessRunCommand() *cobra.Command {
 		GroupID: "boxes",
 		Args:    cobra.ExactArgs(2),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			if autonomy != "" && autonomy != "full" && autonomy != "ask" {
-				return fmt.Errorf("invalid --autonomy %q: want full or ask", autonomy)
-			}
 			p := api.RunParams{
 				ID:        args[0],
 				Prompt:    args[1],
 				Agent:     agent,
 				Model:     model,
-				Autonomy:  autonomy,
+				Autonomy:  agents.Autonomy(autonomy),
 				SessionID: resume,
 				Dir:       dir,
 			}

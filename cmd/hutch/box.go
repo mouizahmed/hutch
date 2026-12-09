@@ -354,7 +354,7 @@ func (a *agentFlags) register(c *cobra.Command) {
 }
 
 func startThread(ctx context.Context, sess *yamux.Session, cfg *config.Config, box string, a agentFlags, args []string) (api.Thread, error) {
-	p := api.ThreadParams{Box: box, Agent: a.agent, Cmd: a.cmd, Model: a.model, Provider: a.provider, Autonomy: cfg.String("autonomy")}
+	p := api.ThreadParams{Box: box, Agent: a.agent, Cmd: a.cmd, Model: a.model, Provider: a.provider, Autonomy: agents.Autonomy(cfg.String("autonomy"))}
 	if len(args) > 0 {
 		p.Prompt = args[0]
 	}

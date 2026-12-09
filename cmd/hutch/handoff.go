@@ -123,7 +123,7 @@ func handoffCommands() []*cobra.Command {
 					found = s
 				}
 			}
-			tp := api.ThreadParams{Agent: agentName, Autonomy: cfg.String("autonomy"), Dir: boxDir(root, dir)}
+			tp := api.ThreadParams{Agent: agentName, Autonomy: agents.Autonomy(cfg.String("autonomy")), Dir: boxDir(root, dir)}
 			if tp.Agent == "" {
 				tp.Agent = cfg.String("default_agent")
 			}

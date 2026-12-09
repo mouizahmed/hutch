@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/config"
 	"github.com/mouizahmed/hutch/internal/guestproto"
@@ -44,7 +45,7 @@ func verifyKey(box string, n int) string { return fmt.Sprintf("%s/%d", box, n) }
 // before acting may be waiting on a permission prompt, which a message would
 // answer, so it is left alone.
 func verifyTurn(prev, t api.ThreadState, known bool) bool {
-	return known && t.Agent != "" && !t.Viewed && t.Autonomy != "ask" &&
+	return known && t.Agent != "" && !t.Viewed && t.Autonomy != agents.AutonomyAsk &&
 		t.State == api.ThreadWaiting && t.Bell.After(prev.Bell)
 }
 

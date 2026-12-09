@@ -1,6 +1,10 @@
 package guestproto
 
-import "time"
+import (
+	"time"
+
+	"github.com/mouizahmed/hutch/internal/agents"
+)
 
 // Version 2 added input to exec (Exec.Stdin); 3 gives every process the
 // machine's environment (EnvPath), which points it at the keys proxy; 4 adds
@@ -48,21 +52,21 @@ type Request struct {
 
 // ThreadOp manages persistent PTY threads owned directly by hutch-guest.
 type ThreadOp struct {
-	Op       string   `json:"op"` // "new", "rm", "rename", "resume", "send"
-	N        int      `json:"n,omitempty"`
-	Argv     []string `json:"argv,omitempty"`
-	User     string   `json:"user,omitempty"`
-	Dir      string   `json:"dir,omitempty"`
-	Env      []string `json:"env,omitempty"`
-	Agent    string   `json:"agent,omitempty"`
-	Autonomy string   `json:"autonomy,omitempty"`
-	Prompt   string   `json:"prompt,omitempty"`
-	Name     string   `json:"name,omitempty"`
-	Created  int64    `json:"created,omitempty"`
-	Rows     int      `json:"rows,omitempty"`
-	Cols     int      `json:"cols,omitempty"`
-	Message  string   `json:"message,omitempty"`
-	Keep     bool     `json:"keep,omitempty"`
+	Op       string          `json:"op"` // "new", "rm", "rename", "resume", "send"
+	N        int             `json:"n,omitempty"`
+	Argv     []string        `json:"argv,omitempty"`
+	User     string          `json:"user,omitempty"`
+	Dir      string          `json:"dir,omitempty"`
+	Env      []string        `json:"env,omitempty"`
+	Agent    string          `json:"agent,omitempty"`
+	Autonomy agents.Autonomy `json:"autonomy,omitempty"`
+	Prompt   string          `json:"prompt,omitempty"`
+	Name     string          `json:"name,omitempty"`
+	Created  int64           `json:"created,omitempty"`
+	Rows     int             `json:"rows,omitempty"`
+	Cols     int             `json:"cols,omitempty"`
+	Message  string          `json:"message,omitempty"`
+	Keep     bool            `json:"keep,omitempty"`
 }
 
 // Attach connects a streaming terminal client to a persistent thread PTY.
@@ -204,12 +208,12 @@ type ThreadStatus struct {
 	// What hutchd started in the window, from its tmux options: the agent (empty for
 	// a command), its autonomy, the prompt's first line or the command, your name
 	// for it, and when (unix seconds); and the terminal title its program sets.
-	Agent    string `json:"agent,omitempty"`
-	Autonomy string `json:"autonomy,omitempty"`
-	Prompt   string `json:"prompt,omitempty"`
-	Name     string `json:"name,omitempty"`
-	Created  int64  `json:"created,omitempty"`
-	Title    string `json:"title,omitempty"`
+	Agent    string          `json:"agent,omitempty"`
+	Autonomy agents.Autonomy `json:"autonomy,omitempty"`
+	Prompt   string          `json:"prompt,omitempty"`
+	Name     string          `json:"name,omitempty"`
+	Created  int64           `json:"created,omitempty"`
+	Title    string          `json:"title,omitempty"`
 	// Dir is where it started, and where a resume starts it again.
 	Dir string `json:"dir,omitempty"`
 }

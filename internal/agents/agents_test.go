@@ -104,7 +104,7 @@ func TestHeadlessArgvAndFormat(t *testing.T) {
 		name      string
 		agent     string
 		prompt    string
-		autonomy  string
+		autonomy  Autonomy
 		model     string
 		sessionID string
 		want      []string

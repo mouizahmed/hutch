@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
@@ -354,7 +355,7 @@ func (s *Server) createThreadParams(box string, o createThreadOpts) api.ThreadPa
 		if p.Agent == "" && p.Cmd == "" {
 			p.Agent = strings.TrimSpace(cfg.String("default_agent"))
 		}
-		p.Autonomy = strings.TrimSpace(cfg.String("autonomy"))
+		p.Autonomy = agents.Autonomy(strings.TrimSpace(cfg.String("autonomy")))
 	}
 	return p
 }
@@ -381,7 +382,7 @@ type boxPlanHTTPResponse struct {
 	Cmd      string          `json:"cmd,omitempty"`
 	Model    string          `json:"model,omitempty"`
 	Provider string          `json:"provider,omitempty"`
-	Autonomy string          `json:"autonomy,omitempty"`
+	Autonomy agents.Autonomy `json:"autonomy,omitempty"`
 	Logins   []string        `json:"logins"`
 	Egress   keys.EgressMode `json:"egress"`
 	Domains  []string        `json:"domains,omitempty"`
@@ -418,7 +419,7 @@ func (s *Server) planBoxFromReq(ctx context.Context, req createBoxHTTPRequest) (
 		tp := s.createThreadParams("", *req.Thread)
 		out.Agent, out.Cmd, out.Model, out.Provider, out.Autonomy = tp.Agent, tp.Cmd, tp.Model, tp.Provider, tp.Autonomy
 		if out.Autonomy == "" {
-			out.Autonomy = "full"
+			out.Autonomy = agents.AutonomyFull
 		}
 	}
 	return out, http.StatusOK, nil

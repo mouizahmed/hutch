@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AgentIcon, PixelClose as X, PixelPlay as Play, PixelShield as Shield, PixelStop as Square } from "./PixelIcons";
 import { PixelSelect } from "./PixelSelect";
-import { api, type Box, type HeadlessEvent } from "../lib/api";
+import { api, type Autonomy, type Box, type HeadlessEvent } from "../lib/api";
 
 interface PromptDrawerProps {
   box: Box;
@@ -12,7 +12,7 @@ interface PromptDrawerProps {
 export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) {
   const [agent, setAgent] = useState("claude");
   const [model, setModel] = useState("");
-  const [autonomy, setAutonomy] = useState("full");
+  const [autonomy, setAutonomy] = useState<Autonomy>("full");
   const [dir, setDir] = useState("");
   const [prompt, setPrompt] = useState("");
   const [sessionId, setSessionId] = useState("");

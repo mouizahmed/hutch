@@ -413,7 +413,7 @@ export function OAuthLoginModal({
                 <label className={label}>Flow</label>
                 <PixelSelect
                   value={flow}
-                  onChange={(v) => setFlow(v as "device" | "pkce")}
+                  onChange={setFlow}
                   ariaLabel="Flow"
                   options={[
                     { value: "device", label: "device" },

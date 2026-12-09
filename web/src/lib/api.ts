@@ -8,6 +8,9 @@ export type BoxState = "running" | "asleep" | "archived" | "failed" | "crashed";
 /** How far a box may reach outward (internal/keys EgressMode). */
 export type EgressMode = "open" | "deny" | "allowlist";
 
+/** How far an agent acts before asking you (internal/agents Autonomy). */
+export type Autonomy = "full" | "ask";
+
 /** Who may reach a box's ports (internal/api InboundMode). */
 export type InboundMode = "proxy" | "locked";
 
@@ -201,7 +204,7 @@ export interface BoxPlan {
   cmd?: string;
   model?: string;
   provider?: string;
-  autonomy?: string;
+  autonomy?: Autonomy;
   logins: string[];
   egress: EgressMode;
   domains?: string[];
@@ -1115,7 +1118,7 @@ export class HutchAPI {
   // Stream POST /v1/boxes/{id}/run (SSE over fetch ReadableStream).
   async runPromptStream(
     boxId: string,
-    body: { prompt: string; agent?: string; model?: string; autonomy?: string; dir?: string; session_id?: string },
+    body: { prompt: string; agent?: string; model?: string; autonomy?: Autonomy; dir?: string; session_id?: string },
     opts: { wake?: boolean; signal?: AbortSignal; onEvent: (ev: HeadlessEvent) => void },
   ): Promise<void> {
     const resp = await fetch(`/v1/boxes/${encodeURIComponent(boxId)}/run${opts.wake ? "?wake=1" : ""}`, {

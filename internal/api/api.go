@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/bucket"
 	"github.com/mouizahmed/hutch/internal/config"
 	"github.com/mouizahmed/hutch/internal/guestproto"
@@ -674,14 +675,14 @@ type RenameParams struct {
 // A Thread is a terminal in a box running an agent or a command, as the box last
 // reported it (threads.md).
 type Thread struct {
-	Box      string       `json:"box"`
-	N        int          `json:"n"`
-	Agent    string       `json:"agent,omitempty"` // empty for a command
-	Autonomy string       `json:"autonomy,omitempty"`
-	Title    string       `json:"title"`
-	Created  time.Time    `json:"created"`
-	State    ThreadStatus `json:"state,omitempty"`
-	Dir      string       `json:"dir,omitempty"` // where it started, when the box reports it
+	Box      string          `json:"box"`
+	N        int             `json:"n"`
+	Agent    string          `json:"agent,omitempty"` // empty for a command
+	Autonomy agents.Autonomy `json:"autonomy,omitempty"`
+	Title    string          `json:"title"`
+	Created  time.Time       `json:"created"`
+	State    ThreadStatus    `json:"state,omitempty"`
+	Dir      string          `json:"dir,omitempty"` // where it started, when the box reports it
 	// Unread: it stopped working while nobody was looking at it.
 	Unread bool `json:"unread,omitempty"`
 }
@@ -750,13 +751,13 @@ type ThreadState struct {
 	Bell       time.Time    `json:"bell"`             // when it last rang the bell
 	Viewed     bool         `json:"viewed,omitempty"` // a client shows it now
 	// What its window carries (guestproto.ThreadStatus).
-	Agent    string    `json:"agent,omitempty"`
-	Autonomy string    `json:"autonomy,omitempty"`
-	Prompt   string    `json:"prompt,omitempty"`
-	Name     string    `json:"name,omitempty"`
-	Created  time.Time `json:"created"`
-	Title    string    `json:"title,omitempty"`
-	Dir      string    `json:"dir,omitempty"`
+	Agent    string          `json:"agent,omitempty"`
+	Autonomy agents.Autonomy `json:"autonomy,omitempty"`
+	Prompt   string          `json:"prompt,omitempty"`
+	Name     string          `json:"name,omitempty"`
+	Created  time.Time       `json:"created"`
+	Title    string          `json:"title,omitempty"`
+	Dir      string          `json:"dir,omitempty"`
 }
 
 // WorkerThreadsParams reports a box's thread states when they change.
@@ -792,13 +793,13 @@ const (
 )
 
 type ThreadParams struct {
-	Box      string `json:"box"`
-	Agent    string `json:"agent,omitempty"`
-	Cmd      string `json:"cmd,omitempty"`
-	Prompt   string `json:"prompt,omitempty"`
-	Autonomy string `json:"autonomy,omitempty"` // full or ask
-	Model    string `json:"model,omitempty"`    // passed through the adapter's model setting; empty for its default
-	Provider string `json:"provider,omitempty"` // named custom provider configured via hutch auth provider add
+	Box      string          `json:"box"`
+	Agent    string          `json:"agent,omitempty"`
+	Cmd      string          `json:"cmd,omitempty"`
+	Prompt   string          `json:"prompt,omitempty"`
+	Autonomy agents.Autonomy `json:"autonomy,omitempty"`
+	Model    string          `json:"model,omitempty"`    // passed through the adapter's model setting; empty for its default
+	Provider string          `json:"provider,omitempty"` // named custom provider configured via hutch auth provider add
 	// Resume continues this agent session, from Files written first (hutch cloud).
 	Resume string            `json:"resume,omitempty"`
 	Files  []guestproto.File `json:"files,omitempty"`
@@ -973,13 +974,13 @@ type ConsoleParams struct {
 
 // RunParams describes a headless structured agent run inside a box.
 type RunParams struct {
-	ID        string `json:"id"`
-	Agent     string `json:"agent,omitempty"`
-	Prompt    string `json:"prompt"`
-	Autonomy  string `json:"autonomy,omitempty"`
-	Model     string `json:"model,omitempty"`
-	SessionID string `json:"session_id,omitempty"`
-	Dir       string `json:"dir,omitempty"`
+	ID        string          `json:"id"`
+	Agent     string          `json:"agent,omitempty"`
+	Prompt    string          `json:"prompt"`
+	Autonomy  agents.Autonomy `json:"autonomy,omitempty"`
+	Model     string          `json:"model,omitempty"`
+	SessionID string          `json:"session_id,omitempty"`
+	Dir       string          `json:"dir,omitempty"`
 }
 
 // APIToken is a scoped bearer token for the HTTP/JSON API and MCP endpoint.

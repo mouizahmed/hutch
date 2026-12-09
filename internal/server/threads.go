@@ -28,8 +28,9 @@ func (s *Server) threadNew(ctx context.Context, params json.RawMessage, _ *rpc.O
 	if p.Agent == "" && p.Cmd == "" {
 		p.Agent = "claude"
 	}
-	if p.Autonomy == "" {
-		p.Autonomy = "full"
+	var err error
+	if p.Autonomy, err = agents.ParseAutonomy(p.Autonomy); err != nil {
+		return nil, err
 	}
 	set, err := s.adapters()
 	if err != nil {

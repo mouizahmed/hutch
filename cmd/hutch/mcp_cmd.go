@@ -20,6 +20,7 @@ import (
 	"github.com/hashicorp/yamux"
 	"github.com/spf13/cobra"
 
+	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/apiclient"
 	"github.com/mouizahmed/hutch/internal/guestproto"
@@ -429,7 +430,7 @@ func (b *rpcMCPBackend) RunAgent(ctx context.Context, req mcpserver.RunAgentRequ
 			Prompt:    req.Prompt,
 			Agent:     req.Agent,
 			Model:     req.Model,
-			Autonomy:  req.Autonomy,
+			Autonomy:  agents.Autonomy(req.Autonomy),
 			SessionID: req.SessionID,
 			Dir:       req.Dir,
 		})

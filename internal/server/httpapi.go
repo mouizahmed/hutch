@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/headless"
@@ -781,7 +782,7 @@ func (s *Server) httpRunBox(w http.ResponseWriter, r *http.Request, _ *api.APITo
 		ID:        r.PathValue("id"),
 		Agent:     req.Agent,
 		Prompt:    req.Prompt,
-		Autonomy:  req.Autonomy,
+		Autonomy:  agents.Autonomy(req.Autonomy),
 		Model:     req.Model,
 		SessionID: req.SessionID,
 		Dir:       req.Dir,
@@ -1387,7 +1388,7 @@ func (b *tokenMCPBackend) RunAgent(ctx context.Context, req mcpserver.RunAgentRe
 		ID:        req.Box,
 		Agent:     req.Agent,
 		Prompt:    req.Prompt,
-		Autonomy:  req.Autonomy,
+		Autonomy:  agents.Autonomy(req.Autonomy),
 		Model:     req.Model,
 		SessionID: req.SessionID,
 		Dir:       req.Dir,
