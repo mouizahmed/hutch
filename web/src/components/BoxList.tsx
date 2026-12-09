@@ -1,0 +1,130 @@
+import type { Box, Thread } from "../lib/api";
+import { AgentIcon, PixelChevronRight as ChevronRight, PixelTerminal as Terminal } from "./PixelIcons";
+
+export type BoxGroup = "needs" | "working" | "asleep";
+
+/** waiting: an agent is waiting on you; unread: it finished and you haven't looked. */
+function needsYou(t: Thread) {
+  return t.state === "waiting" || !!t.unread;
+}
+
+/**
+ * Where a box belongs: needs you when an agent waits on it, has output you
+ * haven't read, or the box is in a bad state; otherwise by whether it runs.
+ */
+export function boxGroup(b: Box): BoxGroup {
+  if ((b.threads ?? []).some(needsYou)) return "needs";
+  if (b.state === "running") return "working";
+  if (b.state === "asleep" || b.state === "stopped") return "asleep";
+  return "needs";
+}
+
+const groups: { key: BoxGroup; label: string }[] = [
+  { key: "needs", label: "Needs you" },
+  { key: "working", label: "Working" },
+  { key: "asleep", label: "Asleep" },
+];
+
+export function BoxList({ boxes, onOpen }: { boxes: Box[]; onOpen: (id: string) => void }) {
+  if (boxes.length === 0) {
+    return (
+      <div className="rounded-[2px] border border-line bg-surface px-5 py-10 text-center text-[14.5px] text-ink-3">
+        No boxes match. Click <strong className="text-ink">New</strong> to boot one.
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-7">
+      {groups.map(({ key, label }) => {
+        const list = boxes.filter((b) => boxGroup(b) === key);
+        if (list.length === 0) return null;
+        return (
+          <section key={key} aria-label={label}>
+            <h2 className="mb-2.5 flex items-center gap-2 text-[13px] font-medium tracking-[0.02em] text-ink-2 uppercase">
+              {key === "needs" && <span className="h-2 w-2 rounded-full bg-accent" />}
+              {label}
+              <span className="font-mono text-ink-3">{list.length}</span>
+            </h2>
+            <ul className="divide-y divide-line overflow-hidden rounded-[2px] border border-line bg-surface">
+              {list.map((b) => (
+                <li key={b.id}>
+                  <BoxRow box={b} onOpen={() => onOpen(b.id)} />
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function stateDot(b: Box) {
+  if (b.state === "running") return "bg-ok-dot";
+  if (b.state === "asleep" || b.state === "stopped") return "bg-sleep";
+  return "bg-err";
+}
+
+/** One line on what the box's threads are doing, most urgent first. */
+function threadSummary(threads: Thread[]) {
+  const n = (s: string) => threads.filter((t) => (t.state || "idle") === s).length;
+  const parts = [
+    n("waiting") && `${n("waiting")} waiting`,
+    n("working") && `${n("working")} working`,
+    n("idle") && `${n("idle")} idle`,
+  ].filter(Boolean);
+  return parts.join(" · ");
+}
+
+function BoxRow({ box: b, onOpen }: { box: Box; onOpen: () => void }) {
+  const threads = b.threads ?? [];
+  const urgent = threads.filter(needsYou);
+  const summary = threadSummary(threads);
+  const bad = b.state !== "running" && b.state !== "asleep" && b.state !== "stopped";
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="flex w-full items-center gap-3 px-4 py-3.5 text-left hover:bg-surface-2 sm:px-5"
+    >
+      <span className={`h-2 w-2 shrink-0 self-start rounded-full ${stateDot(b)} mt-[7px]`} aria-hidden />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+          <span className="font-mono text-[14.5px] font-medium text-ink">{b.id}</span>
+          {b.project && <span className="font-mono text-[12.5px] text-ink-3">{b.project}</span>}
+          {bad && <span className="font-mono text-[12.5px] text-err">{b.state}</span>}
+        </div>
+
+        {urgent.map((t) => (
+          <div key={t.n} className="mt-1.5 flex min-w-0 items-center gap-2 text-[13.5px]">
+            {t.agent ? (
+              <AgentIcon agent={t.agent} className="h-4 w-4 shrink-0 text-ink-2" />
+            ) : (
+              <Terminal className="h-4 w-4 shrink-0 text-ink-3" />
+            )}
+            <span className="shrink-0 font-medium text-accent-ink">
+              {t.state === "waiting" ? "waiting on you" : "finished"}
+            </span>
+            <span className="truncate text-ink-2">
+              #{t.n} {t.title || t.agent || "shell"}
+            </span>
+          </div>
+        ))}
+
+        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[12.5px] text-ink-3">
+          <span>
+            {b.branch || "main"}
+            {(b.changes ?? 0) > 0 && ` · ${b.changes} chg`}
+            {(b.unpushed ?? 0) > 0 && ` · ${b.unpushed} unpushed`}
+          </span>
+          {summary && <span>{summary}</span>}
+          <span>{b.machine || b.worker}</span>
+          <span>
+            {b.vcpus} vCPU / {Math.round(b.mem_mib / 1024)} GB
+          </span>
+        </div>
+      </div>
+      <ChevronRight className="h-4.5 w-4.5 shrink-0 text-ink-3" />
+    </button>
+  );
+}

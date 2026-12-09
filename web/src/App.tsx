@@ -32,6 +32,7 @@ import {
 import { applyTheme, loadTheme, type Theme } from "./lib/theme";
 import { UserLayerPage } from "./components/UserLayerPage";
 import { BoxDetailPage } from "./components/BoxDetailPage";
+import { BoxList } from "./components/BoxList";
 import { ConsoleDrawer } from "./components/ConsoleDrawer";
 import { ExecDrawer, MoveModal, ResizeModal } from "./components/BoxOps";
 import { FileBrowser } from "./components/FileBrowser";
@@ -176,7 +177,6 @@ export function App() {
   const [eventLog, setEventLog] = useState<EventRow[]>([]);
 
   const [boxFilter, setBoxFilter] = useState("");
-  const [boxStateFilter, setBoxStateFilter] = useState<"all" | "running" | "asleep">("all");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   // Overlays
@@ -674,11 +674,8 @@ export function App() {
   }
 
   const runningCount = boxes.filter((b) => b.state === "running").length;
-  const asleepCount = boxes.length - runningCount;
   const leadWorker = workers.find((w) => w.lead) ?? workers[0];
   const filteredBoxes = boxes.filter((b) => {
-    if (boxStateFilter === "running" && b.state !== "running") return false;
-    if (boxStateFilter === "asleep" && b.state === "running") return false;
     if (!boxFilter.trim()) return true;
     const q = boxFilter.toLowerCase();
     return (
@@ -892,118 +889,9 @@ export function App() {
                   />
                 </div>
 
-                <div className="inline-flex overflow-hidden rounded-[2px] border border-line-2">
-                  {(
-                    [
-                      ["all", `All (${boxes.length})`],
-                      ["running", `Running (${runningCount})`],
-                      ["asleep", `Asleep (${asleepCount})`],
-                    ] as const
-                  ).map(([k, label]) => (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => setBoxStateFilter(k)}
-                      className={`h-11 border-r border-line px-4 text-[14px] last:border-r-0 ${
-                        boxStateFilter === k
-                          ? "bg-accent-bg font-medium text-ink"
-                          : "text-ink-2 hover:bg-surface-2 hover:text-ink"
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
               </div>
 
-              <div className="overflow-x-auto rounded-[2px] border border-line bg-surface">
-                <table className="w-full border-collapse text-left">
-                  <thead>
-                    <tr className="border-b border-line text-[13px] font-medium text-ink-2">
-                      <th className="px-5 py-3.5">Name</th>
-                      <th className="px-5 py-3.5">State</th>
-                      <th className="px-5 py-3.5">Snapshot</th>
-                      <th className="px-5 py-3.5">Branch &amp; diff</th>
-                      <th className="px-5 py-3.5">Machine</th>
-                      <th className="px-5 py-3.5">Type</th>
-                      <th className="px-5 py-3.5">Created</th>
-                      <th className="px-5 py-3.5 text-right">Threads</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-line text-[14.5px]">
-                    {filteredBoxes.length === 0 ? (
-                      <tr>
-                        <td colSpan={8} className="px-5 py-10 text-center text-[14.5px] text-ink-3">
-                          No boxes match. Click <strong className="text-ink">New</strong> to boot one.
-                        </td>
-                      </tr>
-                    ) : (
-                      filteredBoxes.map((b) => {
-                        const unread = (b.threads ?? []).filter((t) => t.unread).length;
-                        return (
-                          <tr
-                            key={b.id}
-                            onClick={() => navigate({ page: "box", id: b.id })}
-                            className="cursor-pointer hover:bg-surface-2"
-                          >
-                            <td className="px-5 py-4">
-                              <div className="font-medium text-ink">{b.id}</div>
-                              <div className="mt-0.5 font-mono text-[12.5px] text-ink-3">
-                                {b.uid || b.project || b.image || "base"}
-                              </div>
-                            </td>
-                            <td className="px-5 py-4">
-                              <span className="inline-flex items-center gap-2 text-[14px]">
-                                <span
-                                  className={`h-2 w-2 rounded-full ${
-                                    b.state === "running"
-                                      ? "bg-ok-dot"
-                                      : b.state === "asleep" || b.state === "stopped"
-                                        ? "bg-sleep"
-                                        : "bg-err"
-                                  }`}
-                                />
-                                {b.state}
-                              </span>
-                            </td>
-                            <td className="px-5 py-4 font-mono text-[13.5px] text-ink-2">
-                              {b.generation ? `gen ${b.generation}` : "—"}
-                            </td>
-                            <td className="px-5 py-4 font-mono text-[13.5px] text-ink-2">
-                              <div>{b.branch || "main"}</div>
-                              {(b.changes ?? 0) > 0 && (
-                                <div className="mt-0.5 text-[12px] text-ink-3">
-                                  {b.changes} chg{b.unpushed ? ` · ${b.unpushed} unpushed` : ""}
-                                </div>
-                              )}
-                            </td>
-                            <td className="px-5 py-4 font-mono text-[13.5px] text-ink-2">
-                              {b.machine || b.worker || "—"}
-                            </td>
-                            <td className="px-5 py-4 font-mono text-[13.5px] text-ink-2">
-                              {b.vcpus} vCPU / {(b.mem_mib / 1024).toFixed(0)} GB
-                            </td>
-                            <td className="px-5 py-4 text-[13.5px] text-ink-2">
-                              {b.created
-                                ? new Date(b.created).toLocaleString(undefined, {
-                                    day: "numeric",
-                                    month: "short",
-                                    hour: "2-digit",
-                                    minute: "2-digit",
-                                  })
-                                : "—"}
-                            </td>
-                            <td className="px-5 py-4 text-right font-mono text-[13.5px] text-ink-2">
-                              {(b.threads ?? []).length}
-                              {unread > 0 && <span className="ml-1.5 text-accent">+{unread}</span>}
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
+              <BoxList boxes={filteredBoxes} onOpen={(id) => navigate({ page: "box", id })} />
             </div>
           )}
 

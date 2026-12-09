@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AgentIcon,
   PixelArrowLeft as ArrowLeft,
@@ -204,6 +204,7 @@ export function BoxDetailPage({
           label={copiedSsh ? "Copied SSH" : "Copy SSH"}
           onClick={() => void copySsh()}
         />
+        <OpenInEditor host={`${box.id}.hutch`} />
         <ActionButton
           icon={<Terminal className="h-5 w-5" />}
           label="Console"
@@ -578,6 +579,62 @@ export function BoxDetailPage({
           <pre className="max-h-60 overflow-auto p-4 font-mono text-[12px] leading-5 text-ink-2">
             {cachedConsole || "No serial console log captured."}
           </pre>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Remote editors open /workspace over SSH through the box's <box>.hutch entry,
+// which hutch ssh-config adds on the computer the editor runs on.
+const editors = [
+  { name: "VS Code", url: (h: string) => `vscode://vscode-remote/ssh-remote+${h}/workspace` },
+  { name: "Cursor", url: (h: string) => `cursor://vscode-remote/ssh-remote+${h}/workspace` },
+  { name: "Zed", url: (h: string) => `zed://ssh/${h}/workspace` },
+];
+
+function OpenInEditor({ host }: { host: string }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", close);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", close);
+    };
+  }, [open]);
+  return (
+    <div ref={ref} className="relative">
+      <ActionButton
+        icon={<ExternalLink className="h-5 w-5" />}
+        label="Open in editor"
+        title={`Opens /workspace over SSH as ${host}; needs hutch ssh-config on this computer`}
+        onClick={() => setOpen((v) => !v)}
+      />
+      {open && (
+        <div
+          role="menu"
+          className="absolute top-full left-0 z-20 mt-1 w-56 rounded-[2px] border border-line-2 bg-surface py-1 shadow-lg"
+        >
+          {editors.map((e) => (
+            <a
+              key={e.name}
+              role="menuitem"
+              href={e.url(host)}
+              onClick={() => setOpen(false)}
+              className="block px-4 py-2.5 text-[14px] text-ink hover:bg-surface-2"
+            >
+              {e.name}
+            </a>
+          ))}
+          <div className="border-t border-line px-4 pt-2 pb-1.5 font-mono text-[11.5px] text-ink-3">
+            needs <span className="text-ink-2">hutch ssh-config</span>
+          </div>
         </div>
       )}
     </div>
