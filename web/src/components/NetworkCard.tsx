@@ -8,7 +8,7 @@ import {
   PixelShield as Shield,
   PixelSliders as SlidersHorizontal,
 } from "./PixelIcons";
-import { api, type Box, type BoxNetwork, type EgressMode, type InboundMode } from "../lib/api";
+import { api, type Box, type BoxNetwork, type EgressMode, type InboundMode, errText } from "../lib/api";
 import { normalizeDomain } from "../lib/domain";
 
 interface NetworkCardProps {
@@ -98,7 +98,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
           : `Saved network policy (${updated.egress}) — applies when ${box.id} wakes`,
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to apply network policy");
+      setError(errText(err, "Failed to apply network policy"));
     } finally {
       setSaving(false);
     }

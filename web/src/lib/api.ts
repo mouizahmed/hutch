@@ -604,6 +604,11 @@ export interface HeadlessEvent {
   };
 }
 
+/** The message to show for a caught error: its own, or fallback. */
+export function errText(err: unknown, fallback?: string): string {
+  return err instanceof Error ? err.message : (fallback ?? String(err));
+}
+
 export class APIError extends Error {
   constructor(
     message: string,

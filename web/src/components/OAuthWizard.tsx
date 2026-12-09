@@ -12,6 +12,7 @@ import {
   type OAuthAdapter,
   type OAuthStart,
   type OAuthStartBody,
+  errText,
 } from "../lib/api";
 
 const field =
@@ -33,9 +34,6 @@ function webLink(raw?: string): string | null {
   }
 }
 
-function errText(err: unknown, fallback: string) {
-  return err instanceof Error ? err.message : fallback;
-}
 
 /**
  * Logs an adapter in: hutchd talks to the provider and seals the token, so no

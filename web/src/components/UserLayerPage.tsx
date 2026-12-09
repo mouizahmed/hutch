@@ -13,6 +13,7 @@ import {
   APIError,
   type UserLayerAdapter,
   type UserLayerView,
+  errText,
 } from "../lib/api";
 
 const field =
@@ -29,9 +30,6 @@ const secondaryBtn =
 const primaryBtn =
   "inline-flex h-11 items-center justify-center rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45";
 
-function errText(err: unknown, fallback: string) {
-  return err instanceof Error ? err.message : fallback;
-}
 
 function ErrorBox({ error }: { error: string | null }) {
   if (!error) return null;

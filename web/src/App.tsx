@@ -28,6 +28,7 @@ import {
   type SSEEvent,
   type Thread,
   type Worker,
+  errText,
 } from "./lib/api";
 import { applyTheme, loadTheme, type Theme } from "./lib/theme";
 import { UserLayerPage } from "./components/UserLayerPage";
@@ -369,7 +370,7 @@ export function App() {
               ? {
                   ...prev,
                   running: false,
-                  error: aborted ? "Stopped by user." : e instanceof Error ? e.message : String(e),
+                  error: aborted ? "Stopped by user." : errText(e),
                 }
               : prev,
           );
@@ -544,7 +545,7 @@ export function App() {
       setSession(s);
       setTokenInput("");
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : "Sign-in failed");
+      setAuthError(errText(err, "Sign-in failed"));
     }
   };
 
@@ -607,7 +608,7 @@ export function App() {
       );
       return th;
     } catch (err) {
-      notify(err instanceof Error ? err.message : "Failed to start thread");
+      notify(errText(err, "Failed to start thread"));
       return null;
     }
   };
@@ -1093,7 +1094,7 @@ export function App() {
               try {
                 await api.deleteThread(consoleBox.id, n);
               } catch (e) {
-                notify(e instanceof Error ? e.message : String(e));
+                notify(errText(e));
                 void loadFleet();
               }
             }}

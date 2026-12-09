@@ -11,7 +11,7 @@ import {
   PixelSend as Send,
   PixelTerminal as TerminalIcon,
 } from "./PixelIcons";
-import { api, type Box, type Thread } from "../lib/api";
+import { api, type Box, type Thread, errText } from "../lib/api";
 
 interface ConsoleDrawerProps {
   box: Box;
@@ -222,7 +222,7 @@ function TerminalPane({
         bundle = await loadXterm();
       } catch (err) {
         if (!disposed) {
-          const msg = err instanceof Error ? err.message : "Failed to load terminal";
+          const msg = errText(err, "Failed to load terminal");
           setLocalError(msg);
           reportState("error", msg);
         }
@@ -292,7 +292,7 @@ function TerminalPane({
           await api.resumeThread(boxId, thread);
         } catch (err) {
           if (isDisposed()) return;
-          const msg = err instanceof Error ? err.message : "Failed to resume";
+          const msg = errText(err, "Failed to resume");
           setLocalError(msg);
           reportState("error", msg);
           return;

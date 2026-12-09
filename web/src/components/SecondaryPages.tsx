@@ -21,6 +21,7 @@ import {
   type Configs,
   type Snapshot,
   type Worker,
+  errText,
 } from "../lib/api";
 
 export interface EventRow {
@@ -195,7 +196,7 @@ export function MachinesPage({
       onNotify(w.draining ? `Resumed placement on ${w.name}` : `Draining ${w.name} — no new boxes will be placed there`);
       onReload();
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Failed to update machine state");
+      onNotify(errText(err, "Failed to update machine state"));
     } finally {
       setBusyId(null);
     }
@@ -209,7 +210,7 @@ export function MachinesPage({
       onNotify(`Removed machine ${w.name}`);
       onReload();
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Failed to remove machine");
+      onNotify(errText(err, "Failed to remove machine"));
     } finally {
       setBusyId(null);
     }
@@ -374,7 +375,7 @@ export function APIKeysPage({
       setTokens((prev) => prev.filter((t) => t.id !== tok.id));
       onNotify(`Revoked key ${tok.name}`);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Failed to revoke key");
+      onNotify(errText(err, "Failed to revoke key"));
     }
   };
 
@@ -520,7 +521,7 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
       onNotify(`Removed ${e.name}`);
       await load();
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : `Failed to remove ${e.name}`);
+      onNotify(errText(err, `Failed to remove ${e.name}`));
     } finally {
       setRemoving(null);
     }
@@ -840,7 +841,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
       setValErrors([]);
       setValOk(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load configuration");
+      setError(errText(err, "Failed to load configuration"));
     } finally {
       setLoading(false);
     }
@@ -871,7 +872,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
       setValOk(res.ok);
       setValErrors(res.errors);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Validation failed");
+      setError(errText(err, "Validation failed"));
     }
   };
 
@@ -894,7 +895,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
       setValErrors([]);
       onNotify("Configuration validated and saved");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save configuration");
+      setError(errText(err, "Failed to save configuration"));
     } finally {
       setSaving(false);
     }

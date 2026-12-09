@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AgentIcon, PixelClose as X, PixelPlay as Play, PixelShield as Shield, PixelStop as Square } from "./PixelIcons";
 import { PixelSelect } from "./PixelSelect";
-import { api, type Autonomy, type Box, type HeadlessEvent } from "../lib/api";
+import { api, type Autonomy, type Box, type HeadlessEvent, errText } from "../lib/api";
 
 interface PromptDrawerProps {
   box: Box;
@@ -80,7 +80,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
       onBoxUpdated();
     } catch (err) {
       if ((err as Error).name !== "AbortError") {
-        setError(err instanceof Error ? err.message : "Run failed");
+        setError(errText(err, "Run failed"));
       }
     } finally {
       abortRef.current = null;

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, APIError } from "../lib/api";
+import { api, APIError, errText } from "../lib/api";
 import { assemble, parseConflicts, resolved, type Choice, type ConflictBlock } from "../lib/conflicts";
 
 const OPTIONS: Array<{ take: Exclude<Choice["take"], "edit">; label: (o: string, t: string) => string }> = [
@@ -9,9 +9,6 @@ const OPTIONS: Array<{ take: Exclude<Choice["take"], "edit">; label: (o: string,
   { take: "theirs-ours", label: () => "Both, theirs first" },
 ];
 
-function errText(err: unknown, fallback: string): string {
-  return err instanceof Error ? err.message : fallback;
-}
 
 /**
  * A conflicted file, conflict by conflict: the two versions side by side and

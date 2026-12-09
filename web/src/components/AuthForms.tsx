@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ModalFrame } from "./Modals";
 import { PixelSelect } from "./PixelSelect";
-import { api, type AuthEntry } from "../lib/api";
+import { api, type AuthEntry, errText } from "../lib/api";
 
 const field =
   "h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink placeholder-ink-3";
@@ -64,7 +64,7 @@ export function SealAuthModal({
       setKey("");
       onSealed(entry);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to seal the key");
+      setError(errText(err, "Failed to seal the key"));
     } finally {
       setSubmitting(false);
     }

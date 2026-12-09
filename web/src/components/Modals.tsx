@@ -19,6 +19,7 @@ import {
   type Project,
   type Snapshot,
   type Worker,
+  errText,
 } from "../lib/api";
 
 export function ModalFrame({
@@ -138,7 +139,7 @@ export function CreateBoxModal({
       setPlan(await api.planBox(buildRequest()));
     } catch (err) {
       setPlan(null);
-      setError(err instanceof Error ? err.message : "Failed to plan");
+      setError(errText(err, "Failed to plan"));
     } finally {
       setPlanning(false);
     }
@@ -153,7 +154,7 @@ export function CreateBoxModal({
       onCreated(box);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create box");
+      setError(errText(err, "Failed to create box"));
     } finally {
       setSubmitting(false);
     }
@@ -420,7 +421,7 @@ export function ForkModal({
       onForked(res);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Fork failed");
+      setError(errText(err, "Fork failed"));
     } finally {
       setSubmitting(false);
     }
@@ -575,7 +576,7 @@ export function RestoreSnapshotModal({
       onRestored(box);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Restore failed");
+      setError(errText(err, "Restore failed"));
     } finally {
       setSubmitting(false);
     }
@@ -677,7 +678,7 @@ export function DeleteBoxModal({
       onDeleted();
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete box");
+      setError(errText(err, "Failed to delete box"));
     } finally {
       setSubmitting(false);
     }
@@ -786,7 +787,7 @@ export function CreateKeyModal({
       setMinted(res);
       onCreated(res.token, res.secret);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create key");
+      setError(errText(err, "Failed to create key"));
     } finally {
       setSubmitting(false);
     }
@@ -960,7 +961,7 @@ export function AddMachineModal({
       });
       setResult(res);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to mint join token");
+      setError(errText(err, "Failed to mint join token"));
     } finally {
       setSubmitting(false);
     }

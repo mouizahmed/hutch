@@ -10,7 +10,7 @@ import { ModalFrame } from "./Modals";
 import { PixelServer as Server } from "./PixelIcons";
 import { PixelSelect } from "./PixelSelect";
 import { copyText } from "../lib/clipboard";
-import { api, APIError, type Box, type ExecResult, type GitRepo, type GitStatus, type Thread, type Worker } from "../lib/api";
+import { api, APIError, type Box, type ExecResult, type GitRepo, type GitStatus, type Thread, type Worker, errText } from "../lib/api";
 
 const inputCls =
   "h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink placeholder-ink-3";
@@ -29,9 +29,6 @@ function ErrorNote({ msg }: { msg: string | null }) {
   );
 }
 
-function errText(err: unknown, fallback: string): string {
-  return err instanceof Error ? err.message : fallback;
-}
 
 /** Asleep boxes wake only when the user says so; this asks before an action that wakes. */
 function WakeNote({ box }: { box: Box }) {

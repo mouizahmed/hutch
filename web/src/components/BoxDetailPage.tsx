@@ -21,7 +21,7 @@ import {
   PixelTrash as Trash2,
 } from "./PixelIcons";
 import { copyText } from "../lib/clipboard";
-import { api, type APIToken, type Box, type BoxPort, type BoxState, type Thread } from "../lib/api";
+import { api, type APIToken, type Box, type BoxPort, type BoxState, type Thread, errText } from "../lib/api";
 import { NetworkCard } from "./NetworkCard";
 import { ThreadReply } from "./BoxOps";
 
@@ -135,7 +135,7 @@ export function BoxDetailPage({
       const link = await api.portPreviewLink(box.id, port);
       window.open(link.url, "_blank", "noopener,noreferrer");
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Failed to open port preview");
+      onNotify(errText(err, "Failed to open port preview"));
     }
   };
 
@@ -145,7 +145,7 @@ export function BoxDetailPage({
       setBoxKeys((prev) => prev.filter((k) => k.id !== tok.id));
       onNotify(`Revoked key ${tok.name}`);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Failed to revoke key");
+      onNotify(errText(err, "Failed to revoke key"));
     }
   };
 

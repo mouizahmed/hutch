@@ -37,6 +37,7 @@ import {
   type GitWorktree,
   type GitStatus,
   type PullRequestStatus,
+  errText,
 } from "../lib/api";
 
 interface GitViewProps {
@@ -98,9 +99,6 @@ function letterColor(c: string): string {
   }
 }
 
-function errText(err: unknown, fallback: string): string {
-  return err instanceof Error ? err.message : fallback;
-}
 
 export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, onWake, onNotify }: GitViewProps) {
   // Every git call goes to this checkout: the box's main one, or a worktree.

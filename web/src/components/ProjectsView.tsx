@@ -24,6 +24,7 @@ import {
   type OpStreamEvent,
   type Project,
   type ProjectDetail,
+  errText,
 } from "../lib/api";
 
 export interface ActiveOperation {
@@ -245,7 +246,7 @@ export function AddProjectModal({
       if (res.error) setGhError(res.error);
       if (!res.connected) setSourceTab("url");
     } catch (e) {
-      setGhError(e instanceof Error ? e.message : String(e));
+      setGhError(errText(e));
     } finally {
       setGhLoading(false);
     }
@@ -286,7 +287,7 @@ export function AddProjectModal({
         image: image.trim() || undefined,
       });
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(errText(e));
       setBusy(false);
     }
   };
@@ -789,7 +790,7 @@ export function ProjectDetailPage({
       const d = await api.getProjectDetail(projectId);
       setDetail(d);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errText(e));
     } finally {
       setLoading(false);
     }
@@ -872,7 +873,7 @@ export function ProjectDetailPage({
       onNotify(`Removed ${projectId}`);
       onDeleted();
     } catch (e) {
-      onNotify(e instanceof Error ? e.message : String(e));
+      onNotify(errText(e));
       setDeleting(false);
       setConfirmDelete(false);
     }
@@ -913,7 +914,7 @@ export function ProjectDetailPage({
       onNotify(`Sealed secret ${secretPath.trim()}`);
       await load();
     } catch (e) {
-      onNotify(e instanceof Error ? e.message : String(e));
+      onNotify(errText(e));
     } finally {
       setSecretSaving(false);
     }
@@ -925,7 +926,7 @@ export function ProjectDetailPage({
       onNotify(`Removed secret ${filePath}`);
       await load();
     } catch (e) {
-      onNotify(e instanceof Error ? e.message : String(e));
+      onNotify(errText(e));
     }
   };
 

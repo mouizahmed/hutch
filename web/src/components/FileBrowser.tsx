@@ -13,7 +13,7 @@ import {
 } from "./PixelIcons";
 import { ModalFrame } from "./Modals";
 import { copyText } from "../lib/clipboard";
-import { api, APIError, type Box, type WorkspaceEntry, type WorkspaceFile } from "../lib/api";
+import { api, APIError, type Box, type WorkspaceEntry, type WorkspaceFile, errText } from "../lib/api";
 
 interface DirState {
   entries: WorkspaceEntry[];
@@ -63,9 +63,6 @@ function isDirLike(e: WorkspaceEntry): boolean {
   return e.type === "dir" || (e.type === "symlink" && e.target === "dir");
 }
 
-function errText(err: unknown, fallback: string): string {
-  return err instanceof Error ? err.message : fallback;
-}
 
 function fromBox(content: string): { text: string; crlf: boolean } {
   const crlf = content.includes("\r\n");

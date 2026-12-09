@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { PixelClose as X } from "./PixelIcons";
 import { DiffViewer } from "./DiffViewer";
-import { api, type GitBlame, type GitCommit, type GitRepo } from "../lib/api";
+import { api, type GitBlame, type GitCommit, type GitRepo, errText } from "../lib/api";
 import { highlightLines, langFor, TOKEN_CLASS, type Token } from "../lib/highlight";
 
 export type InspectView = "blame" | "history";
@@ -16,9 +16,6 @@ function ago(unix: number): string {
   return new Date(unix * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
-function errText(err: unknown, fallback: string): string {
-  return err instanceof Error ? err.message : fallback;
-}
 
 /** One file's blame (who last changed each line) and history (the commits that touched it). */
 export function FileInspector({
