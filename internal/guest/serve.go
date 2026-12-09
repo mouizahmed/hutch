@@ -5,6 +5,7 @@ package guest
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -131,147 +132,136 @@ func handle(ctx context.Context, conn net.Conn) {
 		log.Printf("read request: %v", err)
 		return
 	}
+	r := &responder{conn: conn}
+	if err := serve(ctx, conn, r, req); err != nil {
+		r.fail(err)
+	}
+}
 
-	if req.Type == guestproto.TypeStatus {
+// session counts conn as an open session, and tracks it for closeOthers,
+// until the func it returns.
+func session(conn net.Conn) func() {
+	sessions.Add(1)
+	track(conn, true)
+	return func() {
+		track(conn, false)
+		sessions.Add(-1)
+	}
+}
+
+// serve answers req; an error it returns is the reply. Status and thread
+// requests are quick questions, attached terminals count as clients, and the
+// rest are sessions.
+func serve(ctx context.Context, conn net.Conn, r *responder, req guestproto.Request) error {
+	switch req.Type {
+	case guestproto.TypeStatus:
 		var p guestproto.StatusParams
 		if req.Status != nil {
 			p = *req.Status
 		}
 		st := status(p)
-		r := &responder{conn: conn}
-		r.send(guestproto.Response{Type: guestproto.RespStatus, Status: &st})
-		return
-	}
-	if req.Type == guestproto.TypeThread {
-		r := &responder{conn: conn}
+		return r.send(guestproto.Response{Type: guestproto.RespStatus, Status: &st})
+	case guestproto.TypeThread:
 		if req.Thread == nil {
-			r.fail(fmt.Errorf("thread request without an operation"))
-			return
+			return errors.New("thread request without an operation")
 		}
 		ts, err := defaultPTYManager.handleOp(*req.Thread)
 		if err != nil {
-			r.fail(err)
-			return
+			return err
 		}
-		if ts != nil {
-			r.send(guestproto.Response{Type: guestproto.RespThread, Thread: ts})
-		} else {
-			r.send(guestproto.Response{Type: guestproto.RespOK})
+		if ts == nil {
+			return r.send(guestproto.Response{Type: guestproto.RespOK})
 		}
-		return
-	}
-	// Attached PTY clients are counted as clients,
-	// not as sessions.
-	if req.Type != guestproto.TypeAttach {
-		sessions.Add(1)
-		defer sessions.Add(-1)
-	}
-	track(conn, true)
-	defer track(conn, false)
-
-	if req.Type == guestproto.TypeAttach {
+		return r.send(guestproto.Response{Type: guestproto.RespThread, Thread: ts})
+	case guestproto.TypeAttach:
 		if req.Attach == nil {
-			(&responder{conn: conn}).fail(fmt.Errorf("attach request without parameters"))
-			return
+			return errors.New("attach request without parameters")
 		}
-		if err := defaultPTYManager.attach(conn, *req.Attach); err != nil {
-			(&responder{conn: conn}).fail(err)
-		}
-		return
-	}
-
-	if req.Type == guestproto.TypeDial {
+		track(conn, true)
+		defer track(conn, false)
+		return defaultPTYManager.attach(conn, *req.Attach)
+	case guestproto.TypeHello:
+		defer session(conn)()
+		return r.send(guestproto.Response{Type: guestproto.RespHello, Version: guestproto.Version, Guest: version.String()})
+	case guestproto.TypeDial:
 		if req.Dial == nil {
-			(&responder{conn: conn}).fail(fmt.Errorf("dial request without a port"))
-			return
+			return errors.New("dial request without a port")
 		}
+		defer session(conn)()
 		dial(conn, *req.Dial)
-		return
-	}
-
-	if req.Type == guestproto.TypePTY {
+		return nil
+	case guestproto.TypePTY:
 		if req.PTY == nil || len(req.PTY.Argv) == 0 {
-			(&responder{conn: conn}).fail(fmt.Errorf("pty request without a command"))
-			return
+			return errors.New("pty request without a command")
 		}
-		if err := runPTY(conn, *req.PTY); err != nil {
-			(&responder{conn: conn}).fail(err)
+		defer session(conn)()
+		return runPTY(conn, *req.PTY)
+	case guestproto.TypeRestore:
+		if req.Restore == nil {
+			return errors.New("restore request without body")
 		}
-		return
+		defer session(conn)()
+		// Connections from before a sleep look open but their host is gone, and
+		// their terminals would count as watched forever.
+		closeOthers(conn)
+		if err := restore(*req.Restore); err != nil {
+			return err
+		}
+		return r.send(guestproto.Response{Type: guestproto.RespOK})
+	case guestproto.TypeFiles:
+		if req.Files == nil {
+			return errors.New("files request without body")
+		}
+		defer session(conn)()
+		if err := writeFiles(*req.Files); err != nil {
+			return err
+		}
+		return r.send(guestproto.Response{Type: guestproto.RespOK})
+	case guestproto.TypeExec:
+		if req.Exec == nil || len(req.Exec.Argv) == 0 {
+			return errors.New("exec request without a command")
+		}
+		defer session(conn)()
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		code, err := execute(ctx, *req.Exec, hostInput(conn, req.Exec.Stdin, cancel), r)
+		if err != nil {
+			return err
+		}
+		return r.send(guestproto.Response{Type: guestproto.RespExit, ExitCode: code})
 	}
+	return fmt.Errorf("unsupported request type %q", req.Type)
+}
 
-	// The host sends nothing after the request but a command's input, so a read
-	// returning (or failing) means it hung up.
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	var stdin io.Reader
-	if req.Type == guestproto.TypeExec && req.Exec != nil && req.Exec.Stdin {
-		inR, inW := io.Pipe()
-		stdin = inR
-		go func() {
-			for {
-				var in guestproto.Input
-				if err := wire.Read(conn, &in); err != nil {
-					inW.Close()
-					cancel()
-					return
-				}
-				switch in.Type {
-				case guestproto.InputStdin:
-					inW.Write(in.Data)
-				case guestproto.InputEOF:
-					inW.Close()
-				case guestproto.InputResize, guestproto.InputVisibility: // exec has no terminal
-				}
-			}
-		}()
-	} else {
+// hostInput reads what the host sends after an exec request: the command's
+// input when it has some, and otherwise nothing, so a read returning (or
+// failing) means the host hung up. Either way, hanging up cancels.
+func hostInput(conn net.Conn, stdin bool, cancel context.CancelFunc) io.Reader {
+	if !stdin {
 		go func() {
 			var b [1]byte
 			conn.Read(b[:])
 			cancel()
 		}()
+		return nil
 	}
-
-	r := &responder{conn: conn}
-	switch req.Type {
-	case guestproto.TypeHello:
-		r.send(guestproto.Response{Type: guestproto.RespHello, Version: guestproto.Version, Guest: version.String()})
-	case guestproto.TypeRestore:
-		if req.Restore == nil {
-			r.fail(fmt.Errorf("restore request without body"))
-			return
+	inR, inW := io.Pipe()
+	go func() {
+		for {
+			var in guestproto.Input
+			if err := wire.Read(conn, &in); err != nil {
+				inW.Close()
+				cancel()
+				return
+			}
+			switch in.Type {
+			case guestproto.InputStdin:
+				inW.Write(in.Data)
+			case guestproto.InputEOF:
+				inW.Close()
+			case guestproto.InputResize, guestproto.InputVisibility: // exec has no terminal
+			}
 		}
-		// Connections from before a sleep look open but their host is gone, and
-		// their terminals would count as watched forever.
-		closeOthers(conn)
-		if err := restore(*req.Restore); err != nil {
-			r.fail(err)
-			return
-		}
-		r.send(guestproto.Response{Type: guestproto.RespOK})
-	case guestproto.TypeExec:
-		if req.Exec == nil || len(req.Exec.Argv) == 0 {
-			r.fail(fmt.Errorf("exec request without a command"))
-			return
-		}
-		code, err := execute(ctx, *req.Exec, stdin, r)
-		if err != nil {
-			r.fail(err)
-			return
-		}
-		r.send(guestproto.Response{Type: guestproto.RespExit, ExitCode: code})
-	case guestproto.TypeFiles:
-		if req.Files == nil {
-			r.fail(fmt.Errorf("files request without body"))
-			return
-		}
-		if err := writeFiles(*req.Files); err != nil {
-			r.fail(err)
-			return
-		}
-		r.send(guestproto.Response{Type: guestproto.RespOK})
-	default:
-		r.fail(fmt.Errorf("unsupported request type %q", req.Type))
-	}
+	}()
+	return inR
 }
