@@ -66,6 +66,19 @@ import {
   type EventRow,
 } from "./components/SecondaryPages";
 
+type Overlay =
+  | { kind: "createBox"; project?: string }
+  | { kind: "addProject" }
+  | { kind: "fork"; box: Box }
+  | { kind: "restore"; snapshot: Snapshot }
+  | { kind: "delete"; box: Box }
+  | { kind: "createKey"; box?: string }
+  | { kind: "addMachine" }
+  | { kind: "shortcuts" }
+  | { kind: "exec"; box: Box }
+  | { kind: "resize"; box: Box }
+  | { kind: "move"; box: Box };
+
 type Route =
   | { page: "boxes" }
   | { page: "box"; id: string }
@@ -184,22 +197,12 @@ export function App() {
   // Overlays
   const [consoleState, setConsoleState] = useState<{ open: boolean; box?: Box; thread?: number }>({ open: false });
   const [promptOpen, setPromptOpen] = useState(false);
-  const [createBoxProject, setCreateBoxProject] = useState<string | null>(null);
-  const [showCreateBox, setShowCreateBox] = useState(false);
-  const [showAddProject, setShowAddProject] = useState(false);
   const [activeOp, setActiveOp] = useState<ActiveOperation | null>(null);
+  // The one dialog or drawer open over the page, if any.
+  const [overlay, setOverlay] = useState<Overlay | null>(null);
+  const close = () => setOverlay(null);
   const [projectRefreshSeq, setProjectRefreshSeq] = useState(0);
-  const [forkTarget, setForkTarget] = useState<Box | null>(null);
-  const [restoreTarget, setRestoreTarget] = useState<Snapshot | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<Box | null>(null);
-  const [createKeyBox, setCreateKeyBox] = useState<string | undefined>(undefined);
-  const [showCreateKey, setShowCreateKey] = useState(false);
-  const [showAddMachine, setShowAddMachine] = useState(false);
   const [keyRefreshSeq, setKeyRefreshSeq] = useState(0);
-  const [showShortcuts, setShowShortcuts] = useState(false);
-  const [execBox, setExecBox] = useState<Box | null>(null);
-  const [resizeBox, setResizeBox] = useState<Box | null>(null);
-  const [moveBox, setMoveBox] = useState<Box | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const toastTimerRef = useRef<number | null>(null);
@@ -413,18 +416,18 @@ export function App() {
     let gTimer: number | null = null;
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (consoleState.open || promptOpen || showCreateBox || forkTarget || deleteTarget || showCreateKey || showAddMachine) return;
+      if (consoleState.open || promptOpen || (overlay && overlay.kind !== "shortcuts")) return;
       const tag = (document.activeElement?.tagName ?? "").toLowerCase();
       if (tag === "input" || tag === "textarea" || tag === "select") return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       if (e.key === "?") {
         e.preventDefault();
-        setShowShortcuts((v) => !v);
+        setOverlay((o) => (o?.kind === "shortcuts" ? null : { kind: "shortcuts" }));
         return;
       }
       if (e.key === "Escape") {
-        setShowShortcuts(false);
+        setOverlay((o) => (o?.kind === "shortcuts" ? null : o));
         setMobileNavOpen(false);
         return;
       }
@@ -468,13 +471,13 @@ export function App() {
           navigate({ page: "git", id: activeBox.id });
         } else if (e.key === "f") {
           e.preventDefault();
-          setForkTarget(activeBox);
+          setOverlay({ kind: "fork", box: activeBox });
         }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeBox, route.page, consoleState.open, promptOpen, showCreateBox, forkTarget, deleteTarget, showCreateKey, showAddMachine, navigate]);
+  }, [activeBox, route.page, consoleState.open, promptOpen, overlay, navigate]);
 
   const handleTokenLogin = async (e: React.SubmitEvent) => {
     e.preventDefault();
@@ -751,7 +754,7 @@ export function App() {
 
         <div className="flex items-center justify-between px-1 pt-1 font-mono text-[11.5px] text-ink-3">
           <span>{version ? `hutchd ${version.split("-")[0]}` : "hutchd"}</span>
-          <button type="button" onClick={() => setShowShortcuts(true)} className="hover:text-ink">
+          <button type="button" onClick={() => setOverlay({ kind: "shortcuts" })} className="hover:text-ink">
             ? shortcuts
           </button>
         </div>
@@ -797,8 +800,7 @@ export function App() {
           <button
             type="button"
             onClick={() => {
-              setCreateBoxProject(null);
-              setShowCreateBox(true);
+              setOverlay({ kind: "createBox" });
             }}
             className="inline-flex h-11 items-center gap-1 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink"
           >
@@ -816,8 +818,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    setCreateBoxProject(null);
-                    setShowCreateBox(true);
+                    setOverlay({ kind: "createBox" });
                   }}
                   className="hidden h-11 items-center gap-2 rounded-[2px] bg-cta px-5 text-[15px] font-medium text-cta-ink hover:bg-cta-hover md:inline-flex"
                 >
@@ -855,16 +856,15 @@ export function App() {
                 onOpenConsole={(opts) => setConsoleState({ open: true, ...opts })}
                 onOpenPrompt={() => setPromptOpen(true)}
                 onOpenGit={() => navigate({ page: "git", id: activeBox.id })}
-                onOpenFork={() => setForkTarget(activeBox)}
-                onOpenDelete={() => setDeleteTarget(activeBox)}
+                onOpenFork={() => setOverlay({ kind: "fork", box: activeBox })}
+                onOpenDelete={() => setOverlay({ kind: "delete", box: activeBox })}
                 onOpenCreateKey={() => {
-                  setCreateKeyBox(activeBox.id);
-                  setShowCreateKey(true);
+                  setOverlay({ kind: "createKey", box: activeBox.id });
                 }}
                 onOpenFiles={() => navigate({ page: "files", id: activeBox.id })}
-                onOpenExec={() => setExecBox(activeBox)}
-                onOpenResize={() => setResizeBox(activeBox)}
-                onOpenMove={() => setMoveBox(activeBox)}
+                onOpenExec={() => setOverlay({ kind: "exec", box: activeBox })}
+                onOpenResize={() => setOverlay({ kind: "resize", box: activeBox })}
+                onOpenMove={() => setOverlay({ kind: "move", box: activeBox })}
                 onWake={() => handleWake(activeBox)}
                 onSleep={() => handleSleep(activeBox)}
                 onSnapshot={() => handleSnapshot(activeBox)}
@@ -921,12 +921,12 @@ export function App() {
               onFork={(snap) => {
                 const match = boxes.find((b) => b.id === snap.box);
                 if (match) {
-                  setForkTarget(match);
+                  setOverlay({ kind: "fork", box: match });
                 } else {
-                  setRestoreTarget(snap);
+                  setOverlay({ kind: "restore", snapshot: snap });
                 }
               }}
-              onRestore={(snap) => setRestoreTarget(snap)}
+              onRestore={(snap) => setOverlay({ kind: "restore", snapshot: snap })}
             />
           )}
 
@@ -934,7 +934,7 @@ export function App() {
             <MachinesPage
               workers={workers}
               boxes={boxes}
-              onAddMachine={() => setShowAddMachine(true)}
+              onAddMachine={() => setOverlay({ kind: "addMachine" })}
               onReload={() => void loadFleet()}
               onNotify={notify}
             />
@@ -944,11 +944,10 @@ export function App() {
             <ProjectsPage
               projects={projects}
               boxes={boxes}
-              onAddProject={() => setShowAddProject(true)}
+              onAddProject={() => setOverlay({ kind: "addProject" })}
               onOpenProject={(pid) => navigate({ page: "project", id: pid })}
               onNewBoxForProject={(pid) => {
-                setCreateBoxProject(pid);
-                setShowCreateBox(true);
+                setOverlay({ kind: "createBox", project: pid });
               }}
             />
           )}
@@ -961,8 +960,7 @@ export function App() {
               onOpenBox={(boxId) => navigate({ page: "box", id: boxId })}
               onOpenBoxConsole={(box) => void openBoxWithShell(box)}
               onNewBoxForProject={(pid) => {
-                setCreateBoxProject(pid);
-                setShowCreateBox(true);
+                setOverlay({ kind: "createBox", project: pid });
               }}
               onRunOperation={(title, subtitle, endpoint, body, opts) => {
                 runStreamingOp(title, subtitle, endpoint, body, opts);
@@ -980,8 +978,7 @@ export function App() {
               key={keyRefreshSeq}
               currentTokenId={session.token?.id}
               onCreateKey={() => {
-                setCreateKeyBox(undefined);
-                setShowCreateKey(true);
+                setOverlay({ kind: "createKey" });
               }}
               onNotify={notify}
             />
@@ -1056,19 +1053,19 @@ export function App() {
         />
       )}
 
-      {showAddProject && (
+      {overlay?.kind === "addProject" && (
         <AddProjectModal
-          onClose={() => setShowAddProject(false)}
+          onClose={close}
           onStartCreate={async (req) => {
             if (req.mode === "register") {
               const res = await api.createProject(req);
-              setShowAddProject(false);
+              close();
               await loadFleet();
               notify(`Registered ${res.project.id}`);
               navigate({ page: "project", id: res.project.id });
               return;
             }
-            setShowAddProject(false);
+            close();
             runStreamingOp(
               req.mode === "build_snapshot" ? "Add project · build & snapshot" : "Add project · boot template box",
               req.repo,
@@ -1094,13 +1091,13 @@ export function App() {
         />
       )}
 
-      {showCreateBox && (
+      {overlay?.kind === "createBox" && (
         <CreateBoxModal
           projects={projects}
           boxes={boxes}
           agents={agents.filter((a) => a.authenticated).map((a) => a.name)}
-          initialProject={createBoxProject ?? undefined}
-          onClose={() => setShowCreateBox(false)}
+          initialProject={overlay.project}
+          onClose={close}
           onCreated={(box) => {
             setBoxes((prev) => [box, ...prev.filter((b) => b.id !== box.id)]);
             navigate({ page: "box", id: box.id });
@@ -1116,37 +1113,37 @@ export function App() {
         />
       )}
 
-      {forkTarget && (
+      {overlay?.kind === "fork" && (
         <ForkModal
-          box={forkTarget}
+          box={overlay.box}
           workers={workers}
-          onClose={() => setForkTarget(null)}
+          onClose={close}
           onForked={(forked) => {
             setBoxes((prev) => [forked, ...prev.filter((b) => b.id !== forked.id)]);
             navigate({ page: "box", id: forked.id });
-            notify(`Forked ${forkTarget.id} → ${forked.id}`);
+            notify(`Forked ${overlay.box.id} → ${forked.id}`);
           }}
         />
       )}
 
-      {restoreTarget && (
+      {overlay?.kind === "restore" && (
         <RestoreSnapshotModal
-          snapshot={restoreTarget}
-          onClose={() => setRestoreTarget(null)}
+          snapshot={overlay.snapshot}
+          onClose={close}
           onRestored={(box) => {
             setBoxes((prev) => [box, ...prev.filter((b) => b.id !== box.id)]);
             navigate({ page: "box", id: box.id });
-            notify(`Restored ${restoreTarget.id} → ${box.id}`);
+            notify(`Restored ${overlay.snapshot.id} → ${box.id}`);
           }}
         />
       )}
 
-      {deleteTarget && (
+      {overlay?.kind === "delete" && (
         <DeleteBoxModal
-          box={deleteTarget}
-          onClose={() => setDeleteTarget(null)}
+          box={overlay.box}
+          onClose={close}
           onDeleted={() => {
-            const id = deleteTarget.id;
+            const id = overlay.box.id;
             setBoxes((prev) => prev.filter((b) => b.id !== id));
             navigate({ page: "boxes" });
             notify(`Deleted ${id}`);
@@ -1154,40 +1151,38 @@ export function App() {
         />
       )}
 
-      {showCreateKey && (
+      {overlay?.kind === "createKey" && (
         <CreateKeyModal
-          lockedBox={createKeyBox}
-          onClose={() => setShowCreateKey(false)}
+          lockedBox={overlay.box}
+          onClose={close}
           onCreated={() => setKeyRefreshSeq((n) => n + 1)}
         />
       )}
 
-      {showAddMachine && (
-        <AddMachineModal workers={workers} onClose={() => setShowAddMachine(false)} />
-      )}
+      {overlay?.kind === "addMachine" && <AddMachineModal workers={workers} onClose={close} />}
 
-      {execBox && <ExecDrawer box={boxes.find((b) => b.id === execBox.id) ?? execBox} onClose={() => setExecBox(null)} />}
-      {resizeBox && (
+      {overlay?.kind === "exec" && <ExecDrawer box={boxes.find((b) => b.id === overlay.box.id) ?? overlay.box} onClose={close} />}
+      {overlay?.kind === "resize" && (
         <ResizeModal
-          box={resizeBox}
-          onClose={() => setResizeBox(null)}
+          box={overlay.box}
+          onClose={close}
           onSubmit={(body) =>
-            runStreamingOp(`Resize ${resizeBox.id}`, `POST /v1/boxes/${resizeBox.id}/resize`, `/v1/boxes/${encodeURIComponent(resizeBox.id)}/resize`, body)
+            runStreamingOp(`Resize ${overlay.box.id}`, `POST /v1/boxes/${overlay.box.id}/resize`, `/v1/boxes/${encodeURIComponent(overlay.box.id)}/resize`, body)
           }
         />
       )}
-      {moveBox && (
+      {overlay?.kind === "move" && (
         <MoveModal
-          box={withMachine(moveBox)}
+          box={withMachine(overlay.box)}
           workers={workers}
-          onClose={() => setMoveBox(null)}
+          onClose={close}
           onSubmit={(body) =>
-            runStreamingOp(`Move ${moveBox.id}`, body.to ? `to ${body.to}` : "to any machine with room", `/v1/boxes/${encodeURIComponent(moveBox.id)}/move`, body)
+            runStreamingOp(`Move ${overlay.box.id}`, body.to ? `to ${body.to}` : "to any machine with room", `/v1/boxes/${encodeURIComponent(overlay.box.id)}/move`, body)
           }
         />
       )}
 
-      {showShortcuts && <ShortcutsModal onClose={() => setShowShortcuts(false)} />}
+      {overlay?.kind === "shortcuts" && <ShortcutsModal onClose={close} />}
 
       {/* Toast */}
       {toast && (
