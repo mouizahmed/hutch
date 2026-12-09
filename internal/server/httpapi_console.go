@@ -43,9 +43,15 @@ type previewCodeEntry struct {
 	expires time.Time
 }
 
+// previewGrant is one browser's access on the preview origin: the box ports it
+// was given links to (each checked against its token when issued), as
+// "<box>/<port>", until it expires. Opening another link adds to it.
 type previewGrant struct {
 	expires time.Time
+	ports   map[string]bool
 }
+
+func previewKey(box string, port any) string { return fmt.Sprintf("%s/%v", box, port) }
 
 func writeJSONErrorCode(w http.ResponseWriter, status int, code, msg string) {
 	body := map[string]string{"error": msg}
@@ -271,6 +277,18 @@ func (s *Server) resolvePreviewListen() string {
 	return ""
 }
 
+// nextPort is the address after an API listen address (7420 gives 7421): the
+// preview origin hutchd uses unless api.preview_listen names one, so box apps
+// never share the console's origin.
+func nextPort(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	n, perr := strconv.Atoi(port)
+	if err != nil || perr != nil || n <= 0 || n >= 65535 {
+		return ""
+	}
+	return net.JoinHostPort(host, strconv.Itoa(n+1))
+}
+
 func (s *Server) webEnabled() bool {
 	if cfg, err := s.settings(); err == nil {
 		return cfg.Bool("api.web")
@@ -398,8 +416,20 @@ func (s *Server) httpPreviewExchange(w http.ResponseWriter, r *http.Request) {
 				delete(s.previewGrants, k)
 			}
 		}
-		grantID = "pg_" + randomHex(16)
-		s.previewGrants[grantID] = previewGrant{expires: now.Add(previewGrantTTL)}
+		// Add to this browser's grant, so previews it has open keep working.
+		g, had := previewGrant{}, false
+		if c, err := r.Cookie(previewCookieName); err == nil {
+			if g, had = s.previewGrants[c.Value]; had && !now.After(g.expires) {
+				grantID = c.Value
+			}
+		}
+		if grantID == "" {
+			grantID = "pg_" + randomHex(16)
+			g = previewGrant{ports: map[string]bool{}}
+		}
+		g.expires = now.Add(previewGrantTTL)
+		g.ports[previewKey(entry.box, entry.port)] = true
+		s.previewGrants[grantID] = g
 	}
 	s.mu.Unlock()
 	if grantID == "" {
@@ -432,7 +462,11 @@ func (s *Server) httpIsolatedPreviewPort(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "preview session expired; open preview again from Hutch Console", http.StatusUnauthorized)
 		return
 	}
-	s.proxyBoxPortRequest(w, r, fmt.Sprintf("/%s/%s", r.PathValue("id"), r.PathValue("port")))
+	if !g.ports[previewKey(r.PathValue("id"), r.PathValue("port"))] {
+		http.Error(w, "no preview link for this port; open it from Hutch Console", http.StatusForbidden)
+		return
+	}
+	s.proxyBoxPortRequest(w, r, fmt.Sprintf("/%s/%s", r.PathValue("id"), r.PathValue("port")), false)
 }
 
 // ── Live 3-way Network Policy (`GET/PATCH /v1/boxes/{id}/network`) ──────────

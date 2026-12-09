@@ -442,6 +442,8 @@ func TestHTTPWebConsoleSessionPreviewNetworkForkSnapshot(t *testing.T) {
 		if r.Header.Get("Cookie") != "" {
 			t.Errorf("preview leaked Cookie header to guest app: %q", r.Header.Get("Cookie"))
 		}
+		// A box app trying to overwrite the console's session cookie.
+		http.SetCookie(w, &http.Cookie{Name: sessionCookieName, Value: "evil", Path: "/"})
 		_, _ = io.WriteString(w, "isolated-preview-ok")
 	}))
 	defer guestApp.Close()
@@ -655,6 +657,29 @@ func TestHTTPWebConsoleSessionPreviewNetworkForkSnapshot(t *testing.T) {
 	_ = rPv.Body.Close()
 	if rPv.StatusCode != http.StatusOK || string(pvBody) != "isolated-preview-ok" {
 		t.Fatalf("isolated preview = %d %q", rPv.StatusCode, pvBody)
+	}
+	if rPv.Header.Get("Set-Cookie") != "" {
+		t.Fatalf("a box app set a cookie through the preview: %q", rPv.Header.Get("Set-Cookie"))
+	}
+	// The grant opens only the port it was issued for: not another port, not
+	// another box (audit 2026-12-09 S2).
+	for _, path := range []string{"/fox-1/8080/", "/other-box/5173/"} {
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, previewServer.URL+path, nil)
+		req.AddCookie(pvCookie)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("preview grant for fox-1/5173 opened %s: %d", path, resp.StatusCode)
+		}
+	}
+	// On the console origin, a preview is sandboxed into an opaque origin (S3).
+	rSame, sameBody := cookieJSON(http.MethodGet, "/v1/boxes/fox-1/ports/5173/", "")
+	if rSame.StatusCode != http.StatusOK || sameBody != "isolated-preview-ok" ||
+		!strings.HasPrefix(rSame.Header.Get("Content-Security-Policy"), "sandbox ") || strings.Contains(rSame.Header.Get("Content-Security-Policy"), "allow-same-origin") {
+		t.Fatalf("console-origin preview = %d %q CSP %q", rSame.StatusCode, sameBody, rSame.Header.Get("Content-Security-Policy"))
 	}
 	// ...and is rejected by the main /v1 API!
 	pvAttack, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, apiServer.URL+"/v1/boxes", nil)

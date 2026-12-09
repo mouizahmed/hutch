@@ -323,10 +323,13 @@ func (s *Server) httpProxyPort(w http.ResponseWriter, r *http.Request, _ *api.AP
 		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", fmt.Sprintf("invalid port %q", portStr))
 		return
 	}
-	s.proxyBoxPortRequest(w, r, fmt.Sprintf("/v1/boxes/%s/ports/%d", id, port))
+	s.proxyBoxPortRequest(w, r, fmt.Sprintf("/v1/boxes/%s/ports/%d", id, port), true)
 }
 
-func (s *Server) proxyBoxPortRequest(w http.ResponseWriter, r *http.Request, prefix string) {
+// proxyBoxPortRequest proxies to a box port. consoleOrigin: the response is
+// served on the console's own origin, so it's sandboxed into an opaque origin,
+// where it can't call /v1 with the console's session.
+func (s *Server) proxyBoxPortRequest(w http.ResponseWriter, r *http.Request, prefix string, consoleOrigin bool) {
 	id := r.PathValue("id")
 	portStr := r.PathValue("port")
 	port, err := strconv.Atoi(portStr)
@@ -391,6 +394,16 @@ func (s *Server) proxyBoxPortRequest(w http.ResponseWriter, r *http.Request, pre
 
 			pr.SetXForwarded()
 			pr.Out.Header.Set("X-Forwarded-Prefix", prefix)
+		},
+		ModifyResponse: func(resp *http.Response) error {
+			// The box never gets the browser's cookies, and must not set them:
+			// browsers share cookies across ports, so it could overwrite the
+			// console's.
+			resp.Header.Del("Set-Cookie")
+			if consoleOrigin {
+				resp.Header.Set("Content-Security-Policy", "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads")
+			}
+			return nil
 		},
 		ErrorHandler: func(rw http.ResponseWriter, _ *http.Request, proxyErr error) {
 			status := http.StatusBadGateway

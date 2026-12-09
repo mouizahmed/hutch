@@ -193,10 +193,21 @@ func (s *Server) Run(ctx context.Context) error {
 			}
 		}()
 	}
-	if paddr := s.resolvePreviewListen(); paddr != "" {
+	// Previews get their own origin: api.preview_listen, else the port after
+	// the API's. A taken default port isn't fatal: links then fall back to the
+	// console origin, sandboxed.
+	paddr, chosen := s.resolvePreviewListen(), true
+	if paddr == "" {
+		paddr, chosen = nextPort(s.resolveHTTPListen()), false
+	}
+	if paddr != "" {
 		go func() {
 			if err := s.listenPreview(ctx, paddr); err != nil {
-				errc <- err
+				if chosen {
+					errc <- err
+					return
+				}
+				log.Printf("%v; set api.preview_listen to give box previews their own origin", err)
 			}
 		}()
 	}

@@ -89,7 +89,7 @@ Control plane HTTP/JSON API and MCP server.
 | Setting | Default | Layers | |
 | --- | --- | --- | --- |
 | `api.listen` | none | machine | HTTP/JSON API, Web Console, and MCP listen address, like 127.0.0.1:7420 (empty disables the HTTP API). *text.* |
-| `api.preview_listen` | none | machine | Separate HTTP listen address for box port previews, like 127.0.0.1:7421 (isolates previewed box apps from the console origin). *text.* |
+| `api.preview_listen` | none | machine | Listen address for box port previews, their own origin so a previewed app can't act as you in the console; empty: the port after api.listen. *text.* |
 | `api.web` | `true` | machine | Serve the embedded Hutch Web Console on api.listen. *true or false.* |
 
 ## Several machines

@@ -148,7 +148,7 @@ var Keys = []*Key{
 	{Path: "api.listen", Kind: String, Layers: machine,
 		Doc: "HTTP/JSON API, Web Console, and MCP listen address, like 127.0.0.1:7420 (empty disables the HTTP API)"},
 	{Path: "api.preview_listen", Kind: String, Layers: machine,
-		Doc: "separate HTTP listen address for box port previews, like 127.0.0.1:7421 (isolates previewed box apps from the console origin)"},
+		Doc: "listen address for box port previews, their own origin so a previewed app can't act as you in the console; empty: the port after api.listen"},
 	{Path: "api.web", Kind: Bool, Default: true, Layers: machine,
 		Doc: "serve the embedded Hutch Web Console on api.listen"},
 	{Path: "machines.heartbeat", Kind: Duration, Default: "10s", Min: "1s", Max: "5m", Layers: machine,
