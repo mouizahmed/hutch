@@ -314,7 +314,9 @@ func (s *Server) maxAwakeLoop(ctx context.Context) {
 			continue
 		}
 		for _, b := range boxes {
-			if b.State != "running" || b.Kind == api.BoxTemplate || time.Since(since[b.ID]) < max {
+			// Only plain boxes: a template or the default template mid-build
+			// must not be put to sleep (as the archive sweep also skips them).
+			if b.State != "running" || b.Kind != "" || time.Since(since[b.ID]) < max {
 				continue
 			}
 			w, err := s.worker(b.Worker)

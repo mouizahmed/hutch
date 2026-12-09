@@ -334,7 +334,12 @@ func (s *Server) gitStatusOf(ctx context.Context, id string) (gitStatus, error) 
 	}
 	st := parseGitStatus(parts[0])
 	st.Base = base
-	st.Operation = strings.TrimSpace(parts[1])
+	// The box reports it, and it becomes a git subcommand: only the four
+	// operations git can be in the middle of.
+	switch op := strings.TrimSpace(parts[1]); op {
+	case "merge", "rebase", "cherry-pick", "revert":
+		st.Operation = op
+	}
 	st.HeadUnpushed = strings.TrimSpace(parts[2]) == "unpushed"
 	st.HeadSubject = strings.TrimSpace(parts[3])
 	if f := strings.Fields(parts[4]); len(f) == 2 {
@@ -615,7 +620,9 @@ func (s *Server) httpGitAction(w http.ResponseWriter, r *http.Request, _ *api.AP
 		}
 		res, err = s.runGit(ctx, id, gitUpdateScript, nil, b.Base, strategy)
 		if err != nil {
-			if st, serr := s.gitStatusOf(ctx, id); serr == nil && st.Operation != "" {
+			// Like continue: a conflict reply only when git stopped on conflicts,
+			// not for any failure while an operation happens to be under way.
+			if st, serr := s.gitStatusOf(ctx, id); serr == nil && st.Operation != "" && hasConflicts(st) {
 				writeJSON(w, http.StatusOK, map[string]any{"status": st, "output": strings.TrimSpace(res.Stdout + res.Stderr), "conflicts": true})
 				return
 			}
