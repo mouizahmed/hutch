@@ -293,13 +293,15 @@ func (b *rpcMCPBackend) CreateBox(ctx context.Context, req mcpserver.CreateBoxRe
 	if image == "" {
 		image = api.DefaultImage
 	}
-	vcpus := req.VCPUs
-	if vcpus <= 0 {
-		vcpus = 2
-	}
-	mem := req.MemMiB
-	if mem <= 0 {
-		mem = 2048
+	vcpus, mem := req.VCPUs, req.MemMiB
+	if image != api.DefaultImage {
+		// The default image's boxes fork its template at the template's size.
+		if vcpus <= 0 {
+			vcpus = 2
+		}
+		if mem <= 0 {
+			mem = 2048
+		}
 	}
 	err := b.withSession(ctx, func(sess *yamux.Session) error {
 		return rpc.Call(ctx, sess, api.BoxBoot, api.BootParams{
