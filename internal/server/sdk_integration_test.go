@@ -498,8 +498,21 @@ func TestMCPOverSDKAgainstRealHTTPServer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 
-	client := apiclient.New(h.ts.URL, h.adminSecret)
-	mcp := mcpserver.New(apiclient.NewMCPBackend(client), "test")
+	// What hutch mcp --url does: each message to /mcp.
+	mcp := mcpserver.NewProxy(func(ctx context.Context, msg []byte) ([]byte, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.ts.URL+"/mcp", bytes.NewReader(msg))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+h.adminSecret)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		return io.ReadAll(resp.Body)
+	})
 
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()

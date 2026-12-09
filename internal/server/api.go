@@ -52,6 +52,7 @@ func (s *Server) apiMux() rpc.Mux {
 		api.TemplateSnapshot:  s.templateSnapshot,
 		api.TemplateList:      s.templateList,
 		api.TemplateBox:       s.templateBox,
+		api.MCPMessage:        s.mcpMessage,
 		api.ProjectConfirm:    s.projectConfirm,
 		api.ProjectRm:         s.projectRm,
 		api.SecretsGet:        s.secretsGet,

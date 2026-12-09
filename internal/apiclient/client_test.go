@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/headless"
-	"github.com/mouizahmed/hutch/internal/mcpserver"
 )
 
 func TestHealthAndAuthErrors(t *testing.T) {
@@ -449,101 +448,4 @@ func TestEventsStreamAndCancel(t *testing.T) {
 	if events[1].Event != "" {
 		t.Fatalf("event 1 name = %q, want empty", events[1].Event)
 	}
-}
-
-func TestMCPBackendRoundTrip(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer mcp-tok" {
-			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte(`{"error":"bad token"}`))
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/boxes":
-			_ = json.NewEncoder(w).Encode([]Box{{ID: "b1", State: "running", Branch: "main"}})
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/boxes/b1":
-			_ = json.NewEncoder(w).Encode(Box{ID: "b1", State: "running", Image: "dev"})
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/boxes":
-			var req CreateBoxRequest
-			_ = json.NewDecoder(r.Body).Decode(&req)
-			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(Box{ID: req.ID, State: "running", Image: req.Image})
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/boxes/b1/wake":
-			_ = json.NewEncoder(w).Encode(Box{ID: "b1", State: "running"})
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/boxes/b1/sleep":
-			_ = json.NewEncoder(w).Encode(Box{ID: "b1", State: "sleeping"})
-		case r.Method == http.MethodDelete && r.URL.Path == "/v1/boxes/b1":
-			_, _ = w.Write([]byte(`{"deleted":true,"id":"b1"}`))
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/boxes/b1/exec":
-			_ = json.NewEncoder(w).Encode(ExecResult{ExitCode: 0, Stdout: "ok\n"})
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/boxes/b1/run":
-			_ = json.NewEncoder(w).Encode(RunResult{SessionID: "s1", Text: "agent done", ToolsUsed: []string{"edit"}, ExitCode: 0})
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/boxes/b1/files":
-			_ = json.NewEncoder(w).Encode(FileContent{Path: r.URL.Query().Get("path"), Content: "file-data"})
-		case r.Method == http.MethodPut && r.URL.Path == "/v1/boxes/b1/files":
-			_, _ = w.Write([]byte(`{"path":"a.txt","bytes":3}`))
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/boxes/b1/diff":
-			_ = json.NewEncoder(w).Encode(GitDiffResult{Branch: "main", Status: "clean", Diff: ""})
-		default:
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"error":"unknown"}`))
-		}
-	}))
-	defer srv.Close()
-
-	client := New(srv.URL, "mcp-tok", WithHTTPClient(srv.Client()))
-	mcpSrv := mcpserver.New(NewMCPBackend(client), "test")
-
-	callTool := func(id int, name string, args map[string]any) map[string]any {
-		t.Helper()
-		reqBody, err := json.Marshal(map[string]any{
-			"jsonrpc": "2.0",
-			"id":      id,
-			"method":  "tools/call",
-			"params": map[string]any{
-				"name":      name,
-				"arguments": args,
-			},
-		})
-		if err != nil {
-			t.Fatalf("marshal rpc: %v", err)
-		}
-		rawResp, ok := mcpSrv.HandleMessage(context.Background(), reqBody)
-		if !ok {
-			t.Fatalf("expected response for %s", name)
-		}
-		var resp struct {
-			Result map[string]any `json:"result"`
-			Error  any            `json:"error"`
-		}
-		if err := json.Unmarshal(rawResp, &resp); err != nil {
-			t.Fatalf("unmarshal rpc response for %s: %v", name, err)
-		}
-		if resp.Error != nil {
-			t.Fatalf("rpc error for %s: %+v", name, resp.Error)
-		}
-		if isErr, _ := resp.Result["isError"].(bool); isErr {
-			t.Fatalf("tool %s returned isError=true: %+v", name, resp.Result)
-		}
-		return resp.Result
-	}
-
-	callTool(1, "hutch_list_boxes", map[string]any{})
-	callTool(2, "hutch_get_box", map[string]any{"id": "b1"})
-	callTool(3, "hutch_create_box", map[string]any{"id": "b2", "image": "dev"})
-	callTool(4, "hutch_wake_box", map[string]any{"id": "b1"})
-	callTool(5, "hutch_sleep_box", map[string]any{"id": "b1"})
-	callTool(6, "hutch_exec", map[string]any{"box": "b1", "command": "echo ok"})
-	runRes := callTool(7, "hutch_run_agent", map[string]any{"box": "b1", "prompt": "hi"})
-	if structured, ok := runRes["structuredContent"].(map[string]any); !ok || structured["text"] != "agent done" {
-		t.Fatalf("unexpected hutch_run_agent result: %+v", runRes)
-	}
-	readRes := callTool(8, "hutch_read_file", map[string]any{"box": "b1", "path": "README.md"})
-	if structured, ok := readRes["structuredContent"].(map[string]any); !ok || structured["content"] != "file-data" {
-		t.Fatalf("unexpected hutch_read_file result: %+v", readRes)
-	}
-	callTool(9, "hutch_write_file", map[string]any{"box": "b1", "path": "a.txt", "content": "abc"})
-	callTool(10, "hutch_git_diff", map[string]any{"box": "b1"})
-	callTool(11, "hutch_remove_box", map[string]any{"id": "b1"})
 }

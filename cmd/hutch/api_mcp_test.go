@@ -11,7 +11,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mouizahmed/hutch/internal/apiclient"
 	"github.com/mouizahmed/hutch/internal/headless"
 	"github.com/mouizahmed/hutch/internal/mcpserver"
 )
@@ -71,117 +70,49 @@ func TestCLICommandRegistration(t *testing.T) {
 	}
 }
 
-func TestSelectMCPBackend(t *testing.T) {
-	rpcBackend := selectMCPBackend("", "")
-	if _, ok := rpcBackend.(*rpcMCPBackend); !ok {
-		t.Fatalf("empty url should select *rpcMCPBackend, got %T", rpcBackend)
-	}
-
-	httpBackend := selectMCPBackend("http://127.0.0.1:7420", "ht_secret")
-	if _, ok := httpBackend.(*rpcMCPBackend); ok {
-		t.Fatalf("non-empty url should select HTTP apiclient backend, got %T", httpBackend)
-	}
-}
-
-func TestMCPStdioWithHTTPBackend(t *testing.T) {
+func TestMCPStdioForwardsToAPI(t *testing.T) {
 	var gotAuth string
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/boxes":
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode([]apiclient.Box{
-				{ID: "quiet-fox", State: "running", VCPUs: 4, MemMiB: 4096},
-			})
-		default:
-			http.NotFound(w, r)
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
 		}
+		if r.URL.Path != "/mcp" || json.NewDecoder(r.Body).Decode(&req) != nil {
+			http.NotFound(w, r)
+			return
+		}
+		if req.ID == nil {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]string{"method": req.Method}})
 	}))
 	defer ts.Close()
-
-	backend := selectMCPBackend(ts.URL, "ht_test_token")
-	srv := mcpserver.New(backend, "test-version")
 
 	input := strings.Join([]string{
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
-		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"hutch_list_boxes","arguments":{}}}`,
 	}, "\n") + "\n"
-
 	var stdout bytes.Buffer
-	if err := srv.ServeStdio(context.Background(), strings.NewReader(input), &stdout); err != nil {
+	if err := mcpserver.NewProxy(mcpForward(ts.URL, "ht_test_token")).ServeStdio(context.Background(), strings.NewReader(input), &stdout); err != nil {
 		t.Fatalf("ServeStdio: %v", err)
 	}
-
-	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
-	if len(lines) != 3 {
-		t.Fatalf("got %d response lines, want 3:\n%s", len(lines), stdout.String())
-	}
-
-	// 1. initialize
-	var initResp struct {
-		ID     int `json:"id"`
-		Result struct {
-			ProtocolVersion string `json:"protocolVersion"`
-			ServerInfo      struct {
-				Name    string `json:"name"`
-				Version string `json:"version"`
-			} `json:"serverInfo"`
-		} `json:"result"`
-	}
-	if err := json.Unmarshal([]byte(lines[0]), &initResp); err != nil {
-		t.Fatalf("unmarshal initialize: %v", err)
-	}
-	if initResp.ID != 1 || initResp.Result.ServerInfo.Name != "hutch" || initResp.Result.ServerInfo.Version != "test-version" {
-		t.Errorf("unexpected initialize response: %+v", initResp)
-	}
-
-	// 2. tools/list
-	var listResp struct {
-		ID     int `json:"id"`
-		Result struct {
-			Tools []struct {
-				Name string `json:"name"`
-			} `json:"tools"`
-		} `json:"result"`
-	}
-	if err := json.Unmarshal([]byte(lines[1]), &listResp); err != nil {
-		t.Fatalf("unmarshal tools/list: %v", err)
-	}
-	foundListBoxes := false
-	for _, tool := range listResp.Result.Tools {
-		if tool.Name == "hutch_list_boxes" {
-			foundListBoxes = true
-			break
-		}
-	}
-	if !foundListBoxes {
-		t.Errorf("tools/list did not include hutch_list_boxes: %+v", listResp.Result.Tools)
-	}
-
-	// 3. tools/call hutch_list_boxes
-	var callResp struct {
-		ID     int `json:"id"`
-		Result struct {
-			IsError bool `json:"isError"`
-			Content []struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"content"`
-		} `json:"result"`
-	}
-	if err := json.Unmarshal([]byte(lines[2]), &callResp); err != nil {
-		t.Fatalf("unmarshal tools/call: %v", err)
-	}
-	if callResp.Result.IsError {
-		t.Fatalf("tools/call returned error: %s", lines[2])
+	want := `{"id":1,"jsonrpc":"2.0","result":{"method":"initialize"}}` + "\n" + `{"id":2,"jsonrpc":"2.0","result":{"method":"tools/list"}}`
+	if got := strings.TrimSpace(stdout.String()); got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}
 	if gotAuth != "Bearer ht_test_token" {
-		t.Errorf("Authorization header = %q, want %q", gotAuth, "Bearer ht_test_token")
+		t.Errorf("Authorization header = %q", gotAuth)
 	}
-	if len(callResp.Result.Content) == 0 || !strings.Contains(callResp.Result.Content[0].Text, "quiet-fox") {
-		t.Errorf("tools/call output missing quiet-fox: %+v", callResp.Result.Content)
+
+	// A failure reaching hutchd is the request's error, not a dropped reply.
+	var out bytes.Buffer
+	bad := mcpserver.NewProxy(mcpForward("http://127.0.0.1:1", "x"))
+	_ = bad.ServeStdio(context.Background(), strings.NewReader(`{"jsonrpc":"2.0","id":7,"method":"tools/list"}`+"\n"), &out)
+	if !strings.Contains(out.String(), `"id":7`) || !strings.Contains(out.String(), `"error"`) {
+		t.Fatalf("unreachable API reply = %s", out.String())
 	}
 }
 
@@ -282,23 +213,5 @@ func TestHeadlessFormatterJSONMode(t *testing.T) {
 	}
 	if !f.hasExit || f.exitCode != 1 {
 		t.Errorf("exit = (%v, %d), want (true, 1)", f.hasExit, f.exitCode)
-	}
-}
-
-func TestResolveWorkspacePath(t *testing.T) {
-	cases := []struct {
-		in   string
-		want string
-	}{
-		{"", "/workspace"},
-		{".", "/workspace"},
-		{"README.md", "/workspace/README.md"},
-		{"src/main.go", "/workspace/src/main.go"},
-		{"/etc/hosts", "/etc/hosts"},
-	}
-	for _, tc := range cases {
-		if got := resolveWorkspacePath(tc.in); got != tc.want {
-			t.Errorf("resolveWorkspacePath(%q) = %q, want %q", tc.in, got, tc.want)
-		}
 	}
 }

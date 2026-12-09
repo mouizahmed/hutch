@@ -80,6 +80,17 @@ type resourceContents struct {
 type Server struct {
 	backend       Backend
 	serverVersion string
+	forward       Forward
+}
+
+// Forward sends one MCP message to another Hutch MCP server and returns its
+// reply, which is empty for a notification.
+type Forward func(ctx context.Context, msg []byte) ([]byte, error)
+
+// NewProxy is a Server that answers each message by forwarding it, so a
+// client's transport (stdio, HTTP) can serve hutchd's own MCP server.
+func NewProxy(f Forward) *Server {
+	return &Server{forward: f}
 }
 
 // New constructs a new MCP Server backed by backend.
@@ -108,6 +119,13 @@ func (s *Server) HandleMessage(ctx context.Context, raw []byte) ([]byte, bool) {
 	}
 
 	isNotification := len(bytes.TrimSpace(req.ID)) == 0
+	if s.forward != nil {
+		resp, err := s.forward(ctx, trimmed)
+		if err != nil {
+			return marshalRPCError(req.ID, errCodeInternalError, err.Error()), !isNotification
+		}
+		return resp, len(bytes.TrimSpace(resp)) > 0
+	}
 	if req.JSONRPC != "2.0" || strings.TrimSpace(req.Method) == "" {
 		return marshalRPCError(req.ID, errCodeInvalidRequest, "invalid JSON-RPC 2.0 request"), true
 	}

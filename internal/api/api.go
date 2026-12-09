@@ -89,6 +89,9 @@ const (
 	TokenRm     = "token.rm"
 	APIInfo     = "api.info"
 	WebLogin    = "web.login"
+	// MCPMessage is one MCP JSON-RPC message for hutchd's MCP server, with all
+	// of the caller's authority; its result is the reply, or null.
+	MCPMessage = "mcp.message"
 
 	WorkerList     = "worker.list"
 	WorkerHello    = "worker.hello"

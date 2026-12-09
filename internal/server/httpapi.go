@@ -1273,6 +1273,16 @@ func (s *Server) httpMCP(w http.ResponseWriter, r *http.Request) {
 	mcpserver.New(backend, version.String()).HTTPHandler().ServeHTTP(w, r)
 }
 
+// mcpMessage answers one MCP message from the CLI (hutch mcp), which acts
+// with the machine's full authority.
+func (s *Server) mcpMessage(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+	srv := mcpserver.New(&tokenMCPBackend{s: s, tok: &api.APIToken{Name: "hutch mcp", Scopes: []string{"admin"}}}, version.String())
+	if resp, ok := srv.HandleMessage(ctx, params); ok {
+		return json.RawMessage(resp), nil
+	}
+	return nil, nil
+}
+
 // tokenMCPBackend adapts *Server to mcpserver.Backend while enforcing token
 // scopes and box allowlists on every MCP operation.
 type tokenMCPBackend struct {
