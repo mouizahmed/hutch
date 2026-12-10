@@ -160,6 +160,33 @@ keep two copies of each working.`,
 	return c
 }
 
+func machineDrainCommand(draining bool) *cobra.Command {
+	use, short := "undrain <name>", "Let a draining machine take new boxes again"
+	if draining {
+		use, short = "drain <name>", "Stop placing new boxes on a machine; its boxes stay where they are"
+	}
+	return &cobra.Command{
+		Use:   use,
+		Short: short,
+		Args:  cobra.ExactArgs(1),
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
+			w, err := findWorkerByName(ctx, sess, args[0])
+			if err != nil {
+				return err
+			}
+			if err := rpc.Call(ctx, sess, api.WorkerDrain, api.MachineDrainParams{ID: w.ID, Draining: draining}, nil); err != nil {
+				return err
+			}
+			if draining {
+				fmt.Printf("%s takes no new boxes; undo with hutch machine undrain %s.\n", w.Name, w.Name)
+			} else {
+				fmt.Printf("%s takes new boxes again.\n", w.Name)
+			}
+			return nil
+		}),
+	}
+}
+
 // machineName is a machine's name from the SSH host it's reached as, like
 // hutch-vps2 from ubuntu@hutch-vps2:2222, or empty for an IP address.
 func machineName(target string) string {

@@ -29,7 +29,7 @@ var changing = []string{api.BoxBoot, api.BoxFork, api.BoxRm, api.BoxMove, api.Bo
 	api.AuthSet, api.AuthRm, api.AuthOAuthComplete,
 	api.ProjectInit, api.ProjectConfirm, api.ProjectRm, api.TemplateBuild,
 	api.TemplateSnapshot, api.TemplateBox, api.TemplateRm, api.SecretsPut, api.ConfigPut, api.ServerInit, api.ServerGC,
-	api.WorkerRm, api.MachineToken}
+	api.WorkerRm, api.WorkerDrain, api.MachineToken}
 
 // gate counts the changing calls under way; once closed it refuses new ones.
 type gate struct {
