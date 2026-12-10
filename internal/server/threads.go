@@ -36,18 +36,6 @@ func (s *Server) threadNew(ctx context.Context, params json.RawMessage, _ *rpc.O
 	if err != nil {
 		return nil, err
 	}
-	var argv []string
-	if p.Resume != "" {
-		argv, err = set.ResumeArgv(p.Agent, p.Autonomy, p.Resume)
-	} else {
-		argv, err = set.Argv(p.Agent, p.Cmd, p.Prompt, p.Autonomy, p.Model)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if len(argv) == 0 {
-		return nil, fmt.Errorf("the %s adapter has an empty start command", p.Agent)
-	}
 	b, err := s.store.box(p.Box)
 	if err != nil {
 		return nil, err
@@ -56,15 +44,27 @@ func (s *Server) threadNew(ctx context.Context, params json.RawMessage, _ *rpc.O
 	if err != nil {
 		return nil, err
 	}
-	var providerEnv []string
+	var providerEnv, providerArgs []string
 	if p.Provider != "" {
 		if p.Cmd != "" {
 			return nil, fmt.Errorf("--provider cannot be combined with --cmd")
 		}
-		providerEnv, err = s.threadProviderEnv(ctx, p.Box, p.Agent, p.Provider, set)
+		providerEnv, providerArgs, err = s.threadProvider(ctx, p.Box, p.Agent, p.Provider, set)
 		if err != nil {
 			return nil, err
 		}
+	}
+	var argv []string
+	if p.Resume != "" {
+		argv, err = set.ResumeArgv(p.Agent, p.Autonomy, p.Resume)
+	} else {
+		argv, err = set.Argv(p.Agent, p.Cmd, p.Prompt, p.Autonomy, p.Model, providerArgs...)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(argv) == 0 {
+		return nil, fmt.Errorf("the %s adapter has an empty start command", p.Agent)
 	}
 	agent := p.Agent
 	if p.Cmd != "" {
