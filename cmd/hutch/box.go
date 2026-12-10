@@ -251,7 +251,7 @@ func boxCommands() []*cobra.Command {
 			if term.IsTerminal(int(os.Stdin.Fd())) {
 				code, err = rpc.Exec(ctx, sess, api.BoxExec, p, os.Stdout, os.Stderr)
 			} else {
-				code, err = execWithInput(ctx, sess, p, os.Stdin)
+				code, err = execWithInput(ctx, sess, p, os.Stdin, os.Stdout, os.Stderr)
 			}
 			if err != nil {
 				return err
@@ -623,7 +623,7 @@ func printPlan(ctx context.Context, sess *yamux.Session, cfg *config.Config, p a
 
 // execWithInput runs a command in a box with in as its input, over a stream that
 // speaks hutch-guest's frames end to end.
-func execWithInput(ctx context.Context, sess *yamux.Session, p api.ExecParams, in io.Reader) (int, error) {
+func execWithInput(ctx context.Context, sess *yamux.Session, p api.ExecParams, in io.Reader, stdout, stderr io.Writer) (int, error) {
 	conn, err := rpc.OpenStream(ctx, sess, api.BoxExecIn, p)
 	if err != nil {
 		return 0, err
@@ -649,9 +649,9 @@ func execWithInput(ctx context.Context, sess *yamux.Session, p api.ExecParams, i
 		}
 		switch r.Type {
 		case guestproto.RespStdout:
-			os.Stdout.Write(r.Data)
+			stdout.Write(r.Data)
 		case guestproto.RespStderr:
-			os.Stderr.Write(r.Data)
+			stderr.Write(r.Data)
 		case guestproto.RespExit:
 			return r.ExitCode, nil
 		case guestproto.RespError:
