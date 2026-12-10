@@ -341,8 +341,8 @@ func (s *Server) agentsToInstall(set agents.Set) (install, skipped []*agents.Ada
 	return install, skipped
 }
 
-// installAgents runs each active agent adapter's install command and the user's
-// user-setup.sh in a template box, as dev.
+// installAgents runs each active agent adapter's install command, the tools
+// agents use (agents.Tools), and the user's user-setup.sh in a template box, as dev.
 func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, stdout, stderr io.Writer) error {
 	l, _, err := s.userLayer()
 	if err != nil {
@@ -370,6 +370,10 @@ func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, s
 		if err := s.run(ctx, w, box, api.ExecParams{Argv: []string{"bash", "-eo", "pipefail", "-c", a.Install}}, stdout, stderr); err != nil {
 			return fmt.Errorf("install %s: %w", a.Name, err)
 		}
+	}
+	step(stdout, "install agent-browser and tuistory")
+	if err := s.run(ctx, w, box, api.ExecParams{Argv: []string{"sh", "-ec", string(agents.Tools)}}, stdout, stderr); err != nil {
+		return fmt.Errorf("install agent-browser and tuistory: %w", err)
 	}
 	if l.UserSetup != "" {
 		step(stdout, "user-setup.sh (as dev)")

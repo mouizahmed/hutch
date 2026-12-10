@@ -27,6 +27,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
 )
 
@@ -121,7 +122,7 @@ func (b *Builder) RemoveDiagnostic(name string) error {
 
 // BuildDefaultDiagnostic leaves the machine's default image and OCI layout alone.
 func (b *Builder) BuildDefaultDiagnostic(ctx context.Context, name string, out io.Writer) (Info, error) {
-	return b.Build(ctx, name, map[string][]byte{"Dockerfile": defaultDockerfile}, nil, out, true)
+	return b.Build(ctx, name, map[string][]byte{"Dockerfile": defaultDockerfile, "tools.sh": agents.Tools}, nil, out, true)
 }
 
 // BuildDefault builds Hutch's default image, kept also as an OCI layout for project
@@ -132,7 +133,7 @@ func (b *Builder) BuildDefault(ctx context.Context, out io.Writer) (Info, error)
 	if err := os.MkdirAll(b.Dir(Default), 0o755); err != nil {
 		return Info{}, err
 	}
-	return b.build(ctx, Default, map[string][]byte{"Dockerfile": defaultDockerfile}, out,
+	return b.build(ctx, Default, map[string][]byte{"Dockerfile": defaultDockerfile, "tools.sh": agents.Tools}, out,
 		"--output", "type=oci,tar=false,dest="+layout)
 }
 

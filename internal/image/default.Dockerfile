@@ -32,3 +32,7 @@ RUN set -e; fetch() { curl -fsSL --retry 5 --retry-all-errors --speed-limit 5000
     fetch https://github.com/astral-sh/uv/releases/download/0.13.0/uv-$uv-unknown-linux-musl.tar.gz $uvsum /tmp/uv.tar.gz; \
     tar -xzf /tmp/uv.tar.gz -C /tmp && install -m755 /tmp/uv-$uv-unknown-linux-musl/uv /tmp/uv-$uv-unknown-linux-musl/uvx /usr/local/bin/; \
     rm -rf /tmp/*
+
+# agent-browser with Chrome for Testing, and tuistory: see tools.sh.
+COPY tools.sh /tmp/
+RUN sh -e /tmp/tools.sh && rm -rf /tmp/* /root/.npm
