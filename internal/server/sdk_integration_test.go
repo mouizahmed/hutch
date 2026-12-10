@@ -431,7 +431,7 @@ func TestSDKAgainstRealHTTPServer(t *testing.T) {
 		}
 	}
 
-	if err := client.RemoveBox(ctx, "sdk-box-live"); err != nil {
+	if err := client.RemoveBox(ctx, "sdk-box-live", false); err != nil {
 		t.Fatalf("RemoveBox live: %v", err)
 	}
 	var sawLiveRemove bool
@@ -473,7 +473,7 @@ func TestSDKAgainstRealHTTPServer(t *testing.T) {
 	}
 
 	// 9. RemoveBox + verify GetBox returns 404 *apiclient.APIError.
-	if err := client.RemoveBox(ctx, "sdk-box-1"); err != nil {
+	if err := client.RemoveBox(ctx, "sdk-box-1", false); err != nil {
 		t.Fatalf("RemoveBox: %v", err)
 	}
 	_, err = client.GetBox(ctx, "sdk-box-1")

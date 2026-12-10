@@ -153,6 +153,11 @@ func TestBoxExecFilesDiffAndTokens(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(Box{ID: "box-1", State: "sleeping"})
 
 		case r.Method == http.MethodDelete && r.URL.Path == "/v1/boxes/box-1":
+			if r.URL.Query().Get("force") != "true" {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"error":{"code":"conflict","message":"box-1 has 1 unpushed commit"}}`))
+				return
+			}
 			_, _ = w.Write([]byte(`{"deleted":true,"id":"box-1"}`))
 
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/boxes/box-1/exec":
@@ -263,7 +268,10 @@ func TestBoxExecFilesDiffAndTokens(t *testing.T) {
 	if slept, err := c.SleepBox(ctx, "box-1"); err != nil || slept.State != "sleeping" {
 		t.Fatalf("SleepBox: %+v, err=%v", slept, err)
 	}
-	if err := c.RemoveBox(ctx, "box-1"); err != nil {
+	if err := c.RemoveBox(ctx, "box-1", false); err == nil {
+		t.Fatal("RemoveBox without force: want the conflict")
+	}
+	if err := c.RemoveBox(ctx, "box-1", true); err != nil {
 		t.Fatalf("RemoveBox: %v", err)
 	}
 

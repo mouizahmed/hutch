@@ -1001,6 +1001,13 @@ type IDParams struct {
 	ID string `json:"id"`
 }
 
+// RmParams removes a box. Without Force, a box whose latest report has
+// uncommitted files or unpushed commits is refused.
+type RmParams struct {
+	ID    string `json:"id"`
+	Force bool   `json:"force,omitempty"`
+}
+
 type ExecParams struct {
 	ID   string   `json:"id"`
 	Argv []string `json:"argv"`

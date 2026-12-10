@@ -317,13 +317,17 @@ func toolDefinitions() []toolDefinition {
 		},
 		{
 			Name:        "hutch_remove_box",
-			Description: "Remove a Hutch sandbox.",
+			Description: "Remove a Hutch sandbox. A sandbox with uncommitted files or unpushed commits is refused unless force is true.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"id": map[string]any{
 						"type":        "string",
 						"description": "Sandbox ID.",
+					},
+					"force": map[string]any{
+						"type":        "boolean",
+						"description": "Remove it even if it has uncommitted files or unpushed commits, which are lost.",
 					},
 				},
 				"required":             []string{"id"},
@@ -641,7 +645,8 @@ func (s *Server) toolSleepBox(ctx context.Context, raw json.RawMessage) (*toolCa
 
 func (s *Server) toolRemoveBox(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
 	var args struct {
-		ID string `json:"id"`
+		ID    string `json:"id"`
+		Force bool   `json:"force"`
 	}
 	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
 		return nil, rpcErr
@@ -652,7 +657,7 @@ func (s *Server) toolRemoveBox(ctx context.Context, raw json.RawMessage) (*toolC
 	if errRes := s.ensureBackend(); errRes != nil {
 		return errRes, nil
 	}
-	if err := s.backend.RemoveBox(ctx, args.ID); err != nil {
+	if err := s.backend.RemoveBox(ctx, args.ID, args.Force); err != nil {
 		return toolErrorResult(err), nil
 	}
 	out := map[string]any{

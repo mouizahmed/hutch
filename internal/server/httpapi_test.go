@@ -654,8 +654,20 @@ func TestHTTPBoxesExecFilesDiffAndRun(t *testing.T) {
 		t.Fatalf("unexpected SSE event sequence: first=%s last=%s", sseEvents[0].Type, sseEvents[len(sseEvents)-1].Type)
 	}
 
-	// DELETE /v1/boxes/dev-1
+	// DELETE /v1/boxes/dev-1 refuses a box with work only in it, unless forced.
+	s.mu.Lock()
+	s.gitStates["dev-1"] = guestproto.GitStatus{Changes: 1, Unpushed: 2}
+	s.mu.Unlock()
 	resp = doHTTPJSON(t, http.MethodDelete, ts.URL+"/v1/boxes/dev-1", admin.Secret, nil)
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), "2 unpushed commits and 1 uncommitted file") {
+		t.Fatalf("DELETE with unpushed work = %d: %s", resp.StatusCode, body)
+	}
+	if _, err := s.store.box("dev-1"); err != nil {
+		t.Fatalf("refused DELETE removed the box: %v", err)
+	}
+	resp = doHTTPJSON(t, http.MethodDelete, ts.URL+"/v1/boxes/dev-1?force=true", admin.Secret, nil)
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
 		t.Fatalf("DELETE /v1/boxes/dev-1 status = %d: %s", resp.StatusCode, body)

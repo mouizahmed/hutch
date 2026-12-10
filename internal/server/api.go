@@ -360,7 +360,7 @@ func notVersion(b api.Box) error {
 }
 
 func (s *Server) boxRm(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.IDParams
+	var p api.RmParams
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
@@ -371,7 +371,32 @@ func (s *Server) boxRm(ctx context.Context, params json.RawMessage, _ *rpc.Out) 
 	if err := notVersion(b); err != nil {
 		return nil, err
 	}
+	if !p.Force {
+		if err := s.unsavedWork(p.ID); err != nil {
+			return nil, err
+		}
+	}
 	return nil, s.removeBox(ctx, p.ID)
+}
+
+// unsavedWork refuses to remove a box whose latest git report has work that is
+// only in the box: uncommitted files or commits on no remote.
+func (s *Server) unsavedWork(id string) error {
+	s.mu.Lock()
+	g := s.gitStates[id]
+	s.mu.Unlock()
+	if g.Changes == 0 && g.Unpushed == 0 {
+		return nil
+	}
+	return rpc.Errorf(rpc.Conflict, "%s has %s and %s that are only in the box; remove it with force to lose them",
+		id, countOf(g.Unpushed, "unpushed commit"), countOf(g.Changes, "uncommitted file"))
+}
+
+func countOf(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return fmt.Sprintf("%d %ss", n, word)
 }
 
 type wakeCall struct {

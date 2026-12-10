@@ -725,8 +725,9 @@ export class HutchAPI {
   sleepBox(id: string) {
     return this.request<Box>(`/v1/boxes/${encodeURIComponent(id)}/sleep`, { method: "POST" });
   }
+  // The console confirms by typing the box's name, so it always forces.
   removeBox(id: string) {
-    return this.request<{ deleted: boolean }>(`/v1/boxes/${encodeURIComponent(id)}`, { method: "DELETE" });
+    return this.request<{ deleted: boolean }>(`/v1/boxes/${encodeURIComponent(id)}?force=true`, { method: "DELETE" });
   }
   forkBox(
     id: string,
