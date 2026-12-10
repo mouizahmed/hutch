@@ -120,14 +120,20 @@ func compactCopy(src, dst string) error {
 
 // prefetchFile hints to the kernel to read path into the page cache asynchronously.
 func prefetchFile(path string) {
-	go func() {
-		f, err := os.Open(path)
-		if err != nil {
-			return
-		}
-		defer f.Close()
-		_ = unix.Fadvise(int(f.Fd()), 0, 0, unix.FADV_WILLNEED)
-	}()
+	go prefetch(path)
+}
+
+// prefetch asks the kernel to read path into the page cache: a restored VM
+// faults its memory in from the file at random-read IOPS, which a cold cache
+// makes slow (seconds for the first guest status), while readahead reads it
+// sequentially. It returns once the reads are queued, not done.
+func prefetch(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return unix.Fadvise(int(f.Fd()), 0, 0, unix.FADV_WILLNEED)
 }
 
 // applyDiff writes the pages of a diff snapshot's memory file into mem. The diff's

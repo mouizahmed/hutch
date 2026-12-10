@@ -60,6 +60,13 @@ type candidate struct {
 	hasVersion bool
 }
 
+// diskAboveReserve: a machine whose disk is below machine.disk_reserve (a
+// fraction of its size) takes no more boxes, so snapshots never fill it. One that
+// reports no disk is let through.
+func diskAboveReserve(d api.Disk, reserve float64) bool {
+	return d.Total == 0 || float64(d.Free) >= reserve*float64(d.Total)
+}
+
 // why says why a box doesn't fit a worker, or "" when it does.
 func (c candidate) why(n need) string {
 	switch {
@@ -242,7 +249,7 @@ func (s *Server) place(n need, requested string) (*workerConn, func(), error) {
 			admitMiB:   admit,
 			cpus:       w.info.CPUs,
 			full:       full,
-			diskOK:     d.Total == 0 || float64(d.Free) >= reserve*float64(d.Total),
+			diskOK:     diskAboveReserve(d, reserve),
 			classes:    workerClasses(w.info),
 			hasVersion: copies[id],
 		})

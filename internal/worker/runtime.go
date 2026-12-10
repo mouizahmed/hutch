@@ -92,6 +92,8 @@ func (r microVM) linkBase(b *Box, gen, dir string) error {
 }
 
 func (r microVM) startFork(ctx context.Context, b *Box) error {
+	// A template version not forked lately is as cold as a sleeping box.
+	prefetchFile(b.BaseMem)
 	return r.restore(ctx, b, filepath.Join(r.w.boxDir(b.ID), "base.vmstate"))
 }
 

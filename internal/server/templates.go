@@ -402,6 +402,20 @@ func (s *Server) templateSnapshot(ctx context.Context, params json.RawMessage, o
 
 // waitQuiet waits until every service init runs has been up a few seconds: the
 // snapshot has them running, not starting.
+// servicesDown lists the services a template snapshot would catch down: not
+// running, or started less than 3 s ago (crash-looping, or still coming up).
+// Boxes run no systemd, so there are no queued jobs or timers to catch; the
+// box's init runs only these.
+func servicesDown(st []guestproto.ServiceStatus, now time.Time) []string {
+	var down []string
+	for _, sv := range st {
+		if sv.PID == 0 || now.Sub(sv.Since) < 3*time.Second {
+			down = append(down, fmt.Sprintf("%s (restarted %d times; see /var/log/hutch)", sv.Name, sv.Fails))
+		}
+	}
+	return down
+}
+
 func (s *Server) waitQuiet(ctx context.Context, w *workerConn, box string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for {
@@ -413,12 +427,7 @@ func (s *Server) waitQuiet(ctx context.Context, w *workerConn, box string, timeo
 		if err := json.Unmarshal(out.Bytes(), &st); err != nil {
 			return fmt.Errorf("init status: %w", err)
 		}
-		var down []string
-		for _, sv := range st {
-			if sv.PID == 0 || time.Since(sv.Since) < 3*time.Second {
-				down = append(down, fmt.Sprintf("%s (restarted %d times; see /var/log/hutch)", sv.Name, sv.Fails))
-			}
-		}
+		down := servicesDown(st, time.Now())
 		if len(down) == 0 {
 			return nil
 		}

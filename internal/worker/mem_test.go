@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -105,4 +107,78 @@ func isData(t *testing.T, path string, pageN int) bool {
 	defer f.Close()
 	off, err := unix.Seek(int(f.Fd()), int64(pageN*pageSize), unix.SEEK_DATA)
 	return err == nil && off == int64(pageN*pageSize)
+}
+
+// prefetch fills the page cache from a memory file, so a woken VM's first
+// touches don't read the disk page by page.
+func TestPrefetch(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mem")
+	const n = 256 // 1 MiB
+	if err := os.WriteFile(path, bytes.Repeat([]byte{7}, n*pageSize), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := f.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Fadvise(int(f.Fd()), 0, 0, unix.FADV_DONTNEED); err != nil {
+		t.Fatal(err)
+	}
+	m, err := unix.Mmap(int(f.Fd()), 0, n*pageSize, unix.PROT_READ, unix.MAP_SHARED)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Munmap(m)
+	resident := func() int {
+		vec := make([]byte, n)
+		if _, _, errno := unix.Syscall(unix.SYS_MINCORE, uintptr(unsafe.Pointer(&m[0])), uintptr(len(m)), uintptr(unsafe.Pointer(&vec[0]))); errno != 0 {
+			t.Fatal(errno)
+		}
+		c := 0
+		for _, v := range vec {
+			c += int(v & 1)
+		}
+		return c
+	}
+	if r := resident(); r > n/2 {
+		t.Skipf("%d of %d pages stay cached after FADV_DONTNEED (tmpfs?); can't tell what prefetch reads", r, n)
+	}
+	if err := prefetch(path); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for resident() < n && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if r := resident(); r < n {
+		t.Fatalf("%d of %d pages cached after prefetch", r, n)
+	}
+	if err := prefetch(filepath.Join(t.TempDir(), "missing")); err == nil {
+		t.Fatal("prefetch of a missing file succeeded")
+	}
+}
+
+// Firecracker reports the guest's free pages to the host only when the guest
+// kernel has page reporting and the balloon driver; without them a template's
+// memory file keeps every page its build touched.
+func TestKernelReportsFreePages(t *testing.T) {
+	configs, err := filepath.Glob("../../images/kernel/*.config")
+	if err != nil || len(configs) == 0 {
+		t.Fatalf("no kernel configs: %v", err)
+	}
+	for _, c := range configs {
+		data, err := os.ReadFile(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, opt := range []string{"CONFIG_PAGE_REPORTING=y", "CONFIG_VIRTIO_BALLOON=y"} {
+			if !bytes.Contains(data, []byte("\n"+opt+"\n")) {
+				t.Errorf("%s lacks %s", c, opt)
+			}
+		}
+	}
 }
