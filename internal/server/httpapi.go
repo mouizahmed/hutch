@@ -70,6 +70,7 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("POST /v1/workers/{id}/drain", s.withAuth("admin", s.httpWorkerDrain(true)))
 	mux.HandleFunc("POST /v1/workers/{id}/undrain", s.withAuth("admin", s.httpWorkerDrain(false)))
 	mux.HandleFunc("DELETE /v1/workers/{id}", s.withAuth("admin", s.httpWorkerRemove))
+	mux.HandleFunc("GET /v1/workers/{id}/logs", s.withAuth("admin", s.httpWorkerLogs))
 	mux.HandleFunc("GET /v1/projects", s.withAuth("boxes:read", s.httpProjects))
 	mux.HandleFunc("GET /v1/projects/repos", s.withAuth("boxes:read", s.httpProjectRepos))
 	mux.HandleFunc("POST /v1/projects", s.withAuth("boxes:write", s.httpProjectCreate))
@@ -1690,6 +1691,18 @@ func (s *Server) httpOpenAPI(w http.ResponseWriter, _ *http.Request) {
 				"get": map[string]any{
 					"summary":   "List workers",
 					"responses": map[string]any{"200": map[string]any{"description": "List of workers"}},
+				},
+			},
+			"/v1/workers/{id}/logs": map[string]any{
+				"get": map[string]any{
+					"summary": "Read a machine's hutchd log (admin only): the last lines as JSON, or with follow=true new lines over SSE (event: log, one line per data)",
+					"parameters": []any{
+						map[string]any{"name": "lines", "in": "query", "schema": map[string]any{"type": "integer"}, "description": "How many recent lines: 200 by default, at most 1000"},
+						map[string]any{"name": "since", "in": "query", "schema": map[string]any{"type": "string"}, "description": "A duration like 10m, or an RFC 3339 time"},
+						map[string]any{"name": "follow", "in": "query", "schema": map[string]any{"type": "boolean"}, "description": "Stream new lines as server-sent events"},
+					},
+					"responses": map[string]any{"200": map[string]any{"description": "Log text, or text/event-stream"},
+						"404": map[string]any{"description": "No such machine, or it is offline"}},
 				},
 			},
 			"/v1/projects": map[string]any{

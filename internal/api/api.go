@@ -127,6 +127,7 @@ const (
 	WorkerDoctor   = "worker.doctor"   // hutchd only
 	MachineToken   = "machine.token"   // a one-time token for hutch machine add
 	MachineLead    = "machine.lead"    // hand the lead to another machine
+	MachineLogs    = "machine.logs"    // a machine's hutchd log, streamed; also served by hutchd
 	// The lead hands another machine the lead, and tells the rest where it is.
 	WorkerTakeLead = "worker.take_lead"
 	WorkerLead     = "worker.lead"
@@ -1073,6 +1074,16 @@ type PTYParams struct {
 
 type ConsoleParams struct {
 	ID     string `json:"id"`
+	Follow bool   `json:"follow,omitempty"`
+}
+
+// MachineLogsParams reads a machine's hutchd log, newest lines last. Lines
+// bounds how many (default 200, at most 1000). Since is a duration like 10m or
+// an RFC 3339 time. Follow keeps sending new lines until the caller goes away.
+type MachineLogsParams struct {
+	ID     string `json:"id,omitempty"` // the worker, when asked of the lead
+	Lines  int    `json:"lines,omitempty"`
+	Since  string `json:"since,omitempty"`
 	Follow bool   `json:"follow,omitempty"`
 }
 

@@ -76,6 +76,7 @@ func (s *Server) apiMux() rpc.Mux {
 		api.KeysIdentity:      s.keysIdentity,
 		api.WorkerList:        s.workerList,
 		api.MachineToken:      s.machineToken,
+		api.MachineLogs:       s.machineLogs,
 	}
 	s.gated(mux)
 	return mux
@@ -579,6 +580,20 @@ func (s *Server) boxConsole(ctx context.Context, params json.RawMessage, out *rp
 		return nil, err
 	}
 	return rpc.Relay(ctx, w.sess, api.BoxConsole, params, out)
+}
+
+// machineLogs relays a machine's hutchd log from the machine itself, which
+// reads only its own unit.
+func (s *Server) machineLogs(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
+	var p api.MachineLogsParams
+	if err := rpc.Decode(params, &p); err != nil {
+		return nil, err
+	}
+	w, err := s.worker(p.ID)
+	if err != nil {
+		return nil, rpc.Errorf(rpc.NotFound, "%v", err)
+	}
+	return rpc.Relay(ctx, w.sess, api.MachineLogs, params, out)
 }
 
 func (s *Server) apiStreams() rpc.Streams {

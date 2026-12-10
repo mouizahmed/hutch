@@ -160,31 +160,28 @@ keep two copies of each working.`,
 	return c
 }
 
-func machineDrainCommand(draining bool) *cobra.Command {
-	use, short := "undrain <name>", "Let a draining machine take new boxes again"
-	if draining {
-		use, short = "drain <name>", "Stop placing new boxes on a machine; its boxes stay where they are"
-	}
-	return &cobra.Command{
-		Use:   use,
-		Short: short,
-		Args:  cobra.ExactArgs(1),
+func machineLogsCommand() *cobra.Command {
+	var follow bool
+	c := &cobra.Command{
+		Use:   "logs <name>",
+		Short: "Show a machine's recent hutchd log, with secrets redacted",
+		Long: `Show a machine's recent hutchd log, with secrets redacted: the last 200 lines of
+its hutchd unit's journal, read by the machine itself. It reads nothing else.`,
+		Args: cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			w, err := findWorkerByName(ctx, sess, args[0])
 			if err != nil {
 				return err
 			}
-			if err := rpc.Call(ctx, sess, api.WorkerDrain, api.MachineDrainParams{ID: w.ID, Draining: draining}, nil); err != nil {
-				return err
+			_, err = rpc.Exec(ctx, sess, api.MachineLogs, api.MachineLogsParams{ID: w.ID, Follow: follow}, os.Stdout, os.Stderr)
+			if ctx.Err() != nil {
+				return nil
 			}
-			if draining {
-				fmt.Printf("%s takes no new boxes; undo with hutch machine undrain %s.\n", w.Name, w.Name)
-			} else {
-				fmt.Printf("%s takes new boxes again.\n", w.Name)
-			}
-			return nil
+			return err
 		}),
 	}
+	c.Flags().BoolVarP(&follow, "follow", "f", false, "keep printing new lines")
+	return c
 }
 
 // machineName is a machine's name from the SSH host it's reached as, like
@@ -384,4 +381,31 @@ func leftoverBoxes(p probe, host, token string) error {
 	return fmt.Errorf("%s holds boxes from another Hutch setup (%s); as a worker here they'd be taken for this machine's.\n"+
 		"Move their work somewhere you keep it, then remove them on %s with sudo hutchd box rm <box>, and add it again",
 		host, strings.Join(boxes, ", "), host)
+}
+
+func machineDrainCommand(draining bool) *cobra.Command {
+	use, short := "undrain <name>", "Let a draining machine take new boxes again"
+	if draining {
+		use, short = "drain <name>", "Stop placing new boxes on a machine; its boxes stay where they are"
+	}
+	return &cobra.Command{
+		Use:   use,
+		Short: short,
+		Args:  cobra.ExactArgs(1),
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
+			w, err := findWorkerByName(ctx, sess, args[0])
+			if err != nil {
+				return err
+			}
+			if err := rpc.Call(ctx, sess, api.WorkerDrain, api.MachineDrainParams{ID: w.ID, Draining: draining}, nil); err != nil {
+				return err
+			}
+			if draining {
+				fmt.Printf("%s takes no new boxes; undo with hutch machine undrain %s.\n", w.Name, w.Name)
+			} else {
+				fmt.Printf("%s takes new boxes again.\n", w.Name)
+			}
+			return nil
+		}),
+	}
 }
