@@ -55,7 +55,7 @@ Boxes run on a Linux machine you reach over SSH: a VPS, a cloud instance, or a c
 | x86_64 | arm64 machines aren't supported yet; arm64 computers can use an x86_64 machine. |
 | Linux 6.1 or newer, with systemd | `hutchd` runs as a systemd service. |
 | `ssh <ssh-host>` with a key, and passwordless sudo | Setup and upgrades run over SSH. |
-| A blank disk, or at least 20 GB free for an image file | `/var/lib/hutch` must be XFS with reflink; setup formats a blank disk or creates an image file, and asks first. |
+| A blank disk, or at least 20 GB free for an image file | `/var/lib/hutch` must be XFS with reflink; setup formats a blank disk of 20 GB or more or creates an image file, and asks first. It never picks a cloud VM's temporary disk (Azure local NVMe or resource disk, AWS instance store, GCP local SSD), which the cloud erases when the VM stops; `--disk` can name one after a warning. |
 | About 8 GB of memory to start | Each awake box reserves its size; leave room for your projects and their snapshots. |
 
 An Ubuntu machine with `apt` is the simplest path.

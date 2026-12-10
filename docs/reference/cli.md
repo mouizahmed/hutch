@@ -726,7 +726,7 @@ hutch machine add <ssh-host> [flags]
 
 | Flag | |
 | --- | --- |
-| `--disk <string>` | blank disk to format for /var/lib/hutch (default: the only blank disk; none: an image file) |
+| `--disk <string>` | blank disk to format for /var/lib/hutch (default: the only blank disk that isn't a cloud VM's temporary disk; none: an image file) |
 | `--force` | install even when the machine runs this or a newer hutchd |
 | `--hutchd <string>` | local hutchd binary for the machine (default: download the matching release, or use build output) |
 | `--image-size <int64>` | size in GB of /var/lib/hutch.img when there's no blank disk (default: 80% of free space) |
@@ -827,7 +827,7 @@ hutch machine restore <ssh-host> [flags]
 
 | Flag | |
 | --- | --- |
-| `--disk <string>` | blank disk to format for /var/lib/hutch (default: the only blank disk; none: an image file) |
+| `--disk <string>` | blank disk to format for /var/lib/hutch (default: the only blank disk that isn't a cloud VM's temporary disk; none: an image file) |
 | `--force` | install even when the machine runs this or a newer hutchd |
 | `--hutchd <string>` | local hutchd binary for the machine (default: download the matching release, or use build output) |
 | `--image-size <int64>` | size in GB of /var/lib/hutch.img when there's no blank disk (default: 80% of free space) |
@@ -859,7 +859,7 @@ hutch machine upgrade [flags]
 
 | Flag | |
 | --- | --- |
-| `--disk <string>` | blank disk to format for /var/lib/hutch (default: the only blank disk; none: an image file) |
+| `--disk <string>` | blank disk to format for /var/lib/hutch (default: the only blank disk that isn't a cloud VM's temporary disk; none: an image file) |
 | `--force` | install even when the machine runs this or a newer hutchd |
 | `--hutchd <string>` | local hutchd binary for the machine (default: download the matching release, or use build output) |
 | `--image-size <int64>` | size in GB of /var/lib/hutch.img when there's no blank disk (default: 80% of free space) |
@@ -892,7 +892,7 @@ hutch setup <ssh-host> [flags]
 
 | Flag | |
 | --- | --- |
-| `--disk <string>` | blank disk to format for /var/lib/hutch (default: the only blank disk; none: an image file) |
+| `--disk <string>` | blank disk to format for /var/lib/hutch (default: the only blank disk that isn't a cloud VM's temporary disk; none: an image file) |
 | `--force` | install even when the machine runs this or a newer hutchd |
 | `--hutchd <string>` | local hutchd binary for the machine (default: download the matching release, or use build output) |
 | `--image-size <int64>` | size in GB of /var/lib/hutch.img when there's no blank disk (default: 80% of free space) |
