@@ -121,6 +121,41 @@ func toolDefinitions() []toolDefinition {
 						"minimum":     1,
 						"description": "Optional memory allocation in MiB.",
 					},
+					"disk_bytes": map[string]any{
+						"type":        "integer",
+						"minimum":     1,
+						"description": "Optional disk size in bytes.",
+					},
+					"from": map[string]any{
+						"type":        "string",
+						"description": "Optional box ID to copy into the new box.",
+					},
+					"egress": map[string]any{
+						"type":        "string",
+						"enum":        []string{"open", "allowlist", "deny"},
+						"description": "Optional network egress policy for the box.",
+					},
+					"domains": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "Domains the box may reach when egress is allowlist.",
+					},
+					"thread": map[string]any{
+						"type":        "object",
+						"description": "Optional terminal to start once the box exists: an agent or a command (cmd cannot be combined with the others).",
+						"properties": map[string]any{
+							"agent":    map[string]any{"type": "string", "description": "Agent to run, such as claude or codex. Defaults to the configured default agent."},
+							"prompt":   map[string]any{"type": "string", "description": "Prompt to start the agent with."},
+							"cmd":      map[string]any{"type": "string", "description": "Command to run instead of an agent."},
+							"model":    map[string]any{"type": "string", "description": "Optional model for the agent."},
+							"provider": map[string]any{"type": "string", "description": "Optional custom provider for the agent."},
+						},
+						"additionalProperties": false,
+					},
+					"dry_run": map[string]any{
+						"type":        "boolean",
+						"description": "Return the placement plan for a project box and create nothing.",
+					},
 				},
 				"additionalProperties": false,
 			},
@@ -538,6 +573,9 @@ func (s *Server) toolCreateBox(ctx context.Context, raw json.RawMessage) (*toolC
 	}
 	if req.MemMiB < 0 {
 		return nil, &rpcError{Code: errCodeInvalidParams, Message: "mem_mib must be positive"}
+	}
+	if req.DiskBytes < 0 {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "disk_bytes must be positive"}
 	}
 	if errRes := s.ensureBackend(); errRes != nil {
 		return errRes, nil

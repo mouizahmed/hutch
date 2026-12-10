@@ -41,6 +41,32 @@ type CreateBoxRequest struct {
 	Worker  string `json:"worker,omitempty"`
 	VCPUs   int    `json:"vcpus,omitempty"`
 	MemMiB  int    `json:"mem_mib,omitempty"`
+	// DiskBytes, From, Egress, Domains, Thread and DryRun are POST /v1/boxes's
+	// fields of the same names.
+	DiskBytes int64            `json:"disk_bytes,omitempty"`
+	From      string           `json:"from,omitempty"`
+	Egress    string           `json:"egress,omitempty"`
+	Domains   []string         `json:"domains,omitempty"`
+	Thread    *CreateBoxThread `json:"thread,omitempty"`
+	DryRun    bool             `json:"dry_run,omitempty"`
+}
+
+// CreateBoxThread is the terminal to start once the box exists: an agent
+// (with an optional prompt, model and provider) or a command.
+type CreateBoxThread struct {
+	Agent    string `json:"agent,omitempty"`
+	Prompt   string `json:"prompt,omitempty"`
+	Cmd      string `json:"cmd,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Provider string `json:"provider,omitempty"`
+}
+
+// CreateBoxResult is the created box and the terminal started in it. A failed
+// terminal leaves the box in place and is reported in ThreadError.
+type CreateBoxResult struct {
+	BoxInfo
+	Thread      *ThreadInfo `json:"thread,omitempty"`
+	ThreadError string      `json:"thread_error,omitempty"`
 }
 
 // ExecRequest specifies a command to run inside a sandbox.
@@ -154,7 +180,8 @@ type Backend interface {
 	SetMachineDraining(ctx context.Context, id string, draining bool) error
 	ListBoxes(ctx context.Context) ([]BoxInfo, error)
 	GetBox(ctx context.Context, id string) (BoxInfo, error)
-	CreateBox(ctx context.Context, req CreateBoxRequest) (BoxInfo, error)
+	// CreateBox returns a CreateBoxResult, or the placement plan for a dry run.
+	CreateBox(ctx context.Context, req CreateBoxRequest) (any, error)
 	WakeBox(ctx context.Context, id string) (BoxInfo, error)
 	SleepBox(ctx context.Context, id string) (BoxInfo, error)
 	RemoveBox(ctx context.Context, id string, force bool) error
