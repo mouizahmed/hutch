@@ -939,25 +939,25 @@ func (s *store) putProjectSecrets(project, digest string, content []byte) error 
 	return err
 }
 
-// versionsInUse returns the template versions a project's boxes were forked from,
-// and the commits of boxes forked before versions were recorded.
-func (s *store) versionsInUse(project string) (map[int]bool, map[string]bool, error) {
-	rows, err := s.db.Query(`SELECT version, commit_sha FROM box_meta WHERE project_id = ? AND kind != ?`, project, api.BoxVersion)
+// versionsInUse returns the boxes forked from each of a project's template
+// versions, and by commit those forked before versions were recorded.
+func (s *store) versionsInUse(project string) (map[int][]string, map[string][]string, error) {
+	rows, err := s.db.Query(`SELECT box_id, version, commit_sha FROM box_meta WHERE project_id = ? AND kind != ? ORDER BY box_id`, project, api.BoxVersion)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer rows.Close()
-	versions, commits := map[int]bool{}, map[string]bool{}
+	versions, commits := map[int][]string{}, map[string][]string{}
 	for rows.Next() {
+		var id, c string
 		var v int
-		var c string
-		if err := rows.Scan(&v, &c); err != nil {
+		if err := rows.Scan(&id, &v, &c); err != nil {
 			return nil, nil, err
 		}
 		if v > 0 {
-			versions[v] = true
+			versions[v] = append(versions[v], id)
 		} else if c != "" {
-			commits[c] = true
+			commits[c] = append(commits[c], id)
 		}
 	}
 	return versions, commits, rows.Err()

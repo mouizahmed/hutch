@@ -394,12 +394,43 @@ func templateCommands() *cobra.Command {
 
 	versions.Flags().BoolVar(&versionsJSON, "json", false, "print as JSON, newest (the one new boxes start from) first")
 
+	var rmForce bool
+	rm := &cobra.Command{
+		Use:   "rm <version>",
+		Short: "Remove a template version to free disk space",
+		Long: `Remove an old template version (v2 or 2): its box for each class and its record, as pruning does.
+It refuses the newest version, which new boxes start from, and a version boxes were
+forked from, since moving or handing those boxes off later builds on it; --force
+removes that anyway.`,
+		Args: cobra.ExactArgs(1),
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
+			n, err := strconv.Atoi(strings.TrimPrefix(strings.ToLower(args[0]), "v"))
+			if err != nil || n <= 0 {
+				return fmt.Errorf("%q is not a template version: use v2 or 2", args[0])
+			}
+			repo, err := config.FindRepo(".")
+			if err != nil {
+				return err
+			}
+			if repo == nil {
+				return errors.New("not in a Git repository")
+			}
+			p := api.TemplateRmParams{Project: repo.ID, Version: n, Force: rmForce}
+			if err := rpc.Call(ctx, sess, api.TemplateRm, p, nil); err != nil {
+				return err
+			}
+			fmt.Printf("removed v%d\n", n)
+			return nil
+		}),
+	}
+	rm.Flags().BoolVar(&rmForce, "force", false, "remove it even if boxes were forked from it")
+
 	buildFlags.register(build.Flags())
 	snapFlags.register(snapshot.Flags())
 	for _, c := range []*cobra.Command{build, snapshot} {
 		c.Flags().BoolVar(&commit, "commit", false, "commit .hutch/ changes, merge the template box's work, and push without asking")
 	}
-	tmpl.AddCommand(build, snapshot, shell, versions)
+	tmpl.AddCommand(build, snapshot, shell, versions, rm)
 	return tmpl
 }
 

@@ -69,6 +69,7 @@ const (
 	TemplateSnapshot = "template.snapshot"
 	TemplateList     = "template.list"
 	TemplateBox      = "template.box"
+	TemplateRm       = "template.rm"
 	ProjectConfirm   = "project.confirm"
 	ProjectRm        = "project.rm"
 	ProjectList      = "project.list"
@@ -589,6 +590,14 @@ type TemplateParams struct {
 
 type ProjectParams struct {
 	Project string `json:"project"`
+}
+
+// TemplateRmParams names a template version to remove. Force removes one that
+// boxes were forked from.
+type TemplateRmParams struct {
+	Project string `json:"project"`
+	Version int    `json:"version"`
+	Force   bool   `json:"force,omitempty"`
 }
 
 // UserLayer is the part of the user layer synced from a laptop: no secrets.
