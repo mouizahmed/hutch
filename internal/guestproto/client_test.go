@@ -1,6 +1,7 @@
 package guestproto
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net"
@@ -138,4 +139,93 @@ func TestCallHonorsContextCancellation(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected timeout error from Hello")
 	}
+}
+
+// FuzzClientResponses feeds a guest's arbitrary reply to each client call: a
+// guest is untrusted, so whatever it sends must end in a result or an error,
+// never a panic or a hang.
+func FuzzClientResponses(f *testing.F) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		f.Fatal(err)
+	}
+	defer ln.Close()
+	replies := make(chan []byte)
+	go func() {
+		for reply := range replies {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			if _, err := ReadLine(conn); err == nil {
+				io.WriteString(conn, "OK 1\n")
+				var req Request
+				if wire.Read(conn, &req) == nil {
+					conn.Write(reply)
+				}
+			}
+			conn.Close()
+		}
+	}()
+	defer close(replies)
+
+	frame := func(rs ...Response) []byte {
+		var b bytes.Buffer
+		for _, r := range rs {
+			wire.Write(&b, r)
+		}
+		return b.Bytes()
+	}
+	f.Add(uint8(0), frame(Response{Type: RespHello, Version: Version, Guest: "v"}))
+	f.Add(uint8(1), frame(Response{Type: RespStdout, Data: []byte("out")}, Response{Type: RespStderr, Data: []byte("err")}, Response{Type: RespExit, ExitCode: 3}))
+	f.Add(uint8(1), frame(Response{Type: "bogus"}))
+	f.Add(uint8(2), frame(Response{Type: RespStatus, Status: &Status{Threads: []ThreadStatus{{N: 1}}, Git: &GitStatus{Branch: "main"}}}))
+	f.Add(uint8(3), frame(Response{Type: RespThread, Thread: &ThreadStatus{N: 2, Agent: "claude"}}))
+	f.Add(uint8(4), frame(Response{Type: RespError, Error: "no", Code: "thread_exited"}))
+	f.Add(uint8(1), []byte{0, 0, 0, 5, '{', '"'})
+	f.Add(uint8(2), []byte{0xff, 0xff, 0xff, 0xff})
+	f.Add(uint8(3), []byte(`{"type":"thread","thread":null}`))
+
+	f.Fuzz(func(t *testing.T, call uint8, reply []byte) {
+		replies <- reply
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		c := &Client{Addr: ln.Addr().String(), Token: "tok"}
+		switch call % 6 {
+		case 0:
+			c.Hello(ctx)
+		case 1:
+			c.Exec(ctx, Exec{Argv: []string{"true"}}, io.Discard, io.Discard)
+		case 2:
+			c.Status(ctx, StatusParams{Git: true})
+		case 3:
+			c.Thread(ctx, ThreadOp{Op: ThreadNew})
+		case 4:
+			c.Files(ctx, Files{Files: []File{{Path: "/x"}}})
+		case 5:
+			if conn, err := c.DialPort(ctx, 80); err == nil {
+				conn.Close()
+			}
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("call %d hung on reply %q", call%6, reply)
+		}
+	})
+}
+
+// FuzzReadLine checks the handshake reader never reads past its bound.
+func FuzzReadLine(f *testing.F) {
+	f.Add([]byte("OK 1\n"))
+	f.Add(bytes.Repeat([]byte("a"), 300))
+	f.Add([]byte(""))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		r := bytes.NewReader(data)
+		line, err := ReadLine(r)
+		if err == nil && (len(line) >= 256 || bytes.IndexByte([]byte(line), '\n') >= 0) {
+			t.Fatalf("bad line %q", line)
+		}
+		if consumed := len(data) - r.Len(); consumed > 256 {
+			t.Fatalf("read %d bytes, past the 256-byte bound", consumed)
+		}
+	})
 }

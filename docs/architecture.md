@@ -104,6 +104,7 @@ The bucket holds everything durable (`internal/bucket`, `internal/durable`): box
 | | Runs | Covers |
 | --- | --- | --- |
 | `make check` | Anywhere: `go vet`, `go test ./...`, and `govulncheck` | Everything that runs without a machine, including the docs' generated references |
+| `make race`, `make fuzz` | Anywhere, and as the `race` and `fuzz` jobs in `ci` | The tests under the race detector; a short run (`FUZZTIME`, default 10s) of every fuzz target: guest frames, git output, the keys proxy's scrubber |
 | `make compat` | In a privileged container | The current client against every guest version in `compat/guests.txt`: old boxes must keep working |
 | `internal/integration` | Only in CI, on a disposable machine (`HUTCH_TEST_DISPOSABLE`) | Real boxes on each runtime: lifecycle, failures, credentials, upgrades |
 | `runtime` workflow | On every push to `main` and pull request, and nightly | Both runtimes, snapshot export and import across Firecracker versions, and upgrades |

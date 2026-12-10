@@ -1,7 +1,7 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/mouizahmed/hutch/internal/version.Version=$(VERSION)
 
-.PHONY: build linux test vet lint vuln check clean images kernel layer compat
+.PHONY: build linux test race fuzz vet lint vuln check clean images kernel layer compat
 
 build:
 	go build -trimpath -ldflags '$(LDFLAGS)' -o bin/ ./cmd/...
@@ -13,6 +13,13 @@ linux:
 
 test:
 	go test ./...
+
+race:
+	go test -race ./...
+
+# A short run of every fuzz target; FUZZTIME sets how long each runs.
+fuzz:
+	sh scripts/fuzz-smoke.sh
 
 vet:
 	go vet ./...
