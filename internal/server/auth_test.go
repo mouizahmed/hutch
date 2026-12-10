@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -214,7 +215,7 @@ func TestAuthProviderProtocolValidationAndThreadEnv(t *testing.T) {
 	}
 	joined := strings.Join(env, "\n")
 	if !strings.Contains(joined, "ANTHROPIC_BASE_URL=https://ai-gateway.vercel.sh/v1") ||
-		!strings.Contains(joined, "ANTHROPIC_API_KEY=vck_hutch") ||
+		!strings.Contains(joined, "ANTHROPIC_AUTH_TOKEN=vck_hutch") || strings.Contains(joined, "ANTHROPIC_API_KEY") ||
 		strings.Contains(joined, "realsecret") {
 		t.Fatalf("unexpected provider env: %s", joined)
 	}
@@ -997,5 +998,34 @@ func TestOAuthEndpointsPublicOnly(t *testing.T) {
 		DeviceURL: local.URL + "/device", TokenURL: local.URL + "/token"})
 	if err == nil || !strings.Contains(err.Error(), "not reachable") {
 		t.Fatalf("err = %v; want the loopback endpoint refused", err)
+	}
+}
+
+// An agent's thread doesn't see another agent's API-key variables from
+// /etc/hutch/env (OpenCode's ANTHROPIC_API_KEY would stop Claude Code at "use
+// this key?"), but keeps its own and tools' like GH_TOKEN (MOU-103).
+func TestForeignAuthEnv(t *testing.T) {
+	s := newTestServer(t)
+	ctx := context.Background()
+	for _, p := range []api.AuthSetParams{{Name: "opencode", APIKey: "sk-ant-api03-real-opencode-secret-1"}, {Name: "gh", APIKey: "ghp_realgithubtoken1234567890"}} {
+		raw, _ := json.Marshal(p)
+		if _, err := s.authSet(ctx, raw, nil); err != nil {
+			t.Fatalf("authSet %s: %v", p.Name, err)
+		}
+	}
+	set := agents.Builtin()
+	all := []string{"*"}
+	if got, err := s.foreignAuthEnv(all, "claude", set); err != nil || !slices.Equal(got, []string{"ANTHROPIC_API_KEY"}) {
+		t.Fatalf("claude: %q %v", got, err)
+	}
+	if got, _ := s.foreignAuthEnv(all, "opencode", set); len(got) != 0 {
+		t.Fatalf("opencode keeps its own key: %q", got)
+	}
+	raw, _ := json.Marshal(api.AuthSetParams{Name: "claude", APIKey: "sk-ant-api03-real-claude-secret-2"})
+	if _, err := s.authSet(ctx, raw, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.foreignAuthEnv(all, "claude", set); len(got) != 0 {
+		t.Fatalf("claude's own API key stays: %q", got)
 	}
 }

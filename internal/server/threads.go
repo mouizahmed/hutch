@@ -77,8 +77,22 @@ func (s *Server) threadNew(ctx context.Context, params json.RawMessage, _ *rpc.O
 	if err := s.writeFiles(ctx, w, p.Box, p.Files); err != nil {
 		return nil, fmt.Errorf("session files: %w", err)
 	}
-	if len(providerEnv) > 0 {
-		argv = append(append([]string{"env"}, providerEnv...), argv...)
+	var unset []string
+	if agent != "" {
+		creds, err := s.store.boxCredentials(p.Box)
+		if err != nil {
+			return nil, err
+		}
+		if unset, err = s.foreignAuthEnv(creds, agent, set); err != nil {
+			return nil, err
+		}
+	}
+	if len(providerEnv) > 0 || len(unset) > 0 {
+		pre := []string{"env"}
+		for _, n := range unset {
+			pre = append(pre, "-u", n)
+		}
+		argv = append(append(pre, providerEnv...), argv...)
 	}
 	prompt := agents.Title(p.Agent, p.Cmd, p.Prompt)
 	if p.Resume != "" {
