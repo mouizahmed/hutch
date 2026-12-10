@@ -3,10 +3,12 @@ package bucket
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestS3ConditionalDelete(t *testing.T) {
@@ -127,4 +129,89 @@ func TestS3ListPaginationGuards(t *testing.T) {
 			t.Fatal("expected error for repeated continuation token")
 		}
 	})
+}
+
+func TestPresign(t *testing.T) {
+	fake := NewFakeS3()
+	srv := httptest.NewServer(fake)
+	defer srv.Close()
+	fake.Config.Endpoint = srv.URL
+	s, err := New(fake.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckPresignedCreate(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Put(t.Context(), "chunks/a b", []byte("data"), true); err != nil {
+		t.Fatal(err)
+	}
+	get := s.Presign(http.MethodGet, "chunks/a b", nil, time.Minute)
+	resp, err := http.Get(get)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || string(body) != "data" {
+		t.Fatalf("presigned GET: %s %q", resp.Status, body)
+	}
+	// The signature covers the method, the key, and the expiry.
+	for name, u := range map[string]string{
+		"other key": strings.Replace(get, "a%20b", "a%20c", 1),
+		"expired":   s.Presign(http.MethodGet, "chunks/a b", nil, -time.Minute),
+	} {
+		resp, err := http.Get(u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Errorf("%s: %s, want 403", name, resp.Status)
+		}
+	}
+	req, _ := http.NewRequest(http.MethodDelete, get, nil)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("DELETE on a presigned GET: %s, want 403", resp.Status)
+	}
+}
+
+func TestURLs(t *testing.T) {
+	fake := NewFakeS3()
+	srv := httptest.NewServer(fake)
+	defer srv.Close()
+	fake.Config.Endpoint = srv.URL
+	s, err := New(fake.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if err := s.Put(ctx, "lead/1", []byte("one"), true); err != nil {
+		t.Fatal(err)
+	}
+	u := &URLs{
+		Gets:  map[string]string{"lead/1": s.Presign(http.MethodGet, "lead/1", nil, time.Minute)},
+		Puts:  map[string]string{"alive/w": s.Presign(http.MethodPut, "alive/w", nil, time.Minute)},
+		Lists: map[string]string{"lead/": s.PresignList("lead/", time.Minute)},
+	}
+	if objs, err := u.List(ctx, "lead/"); err != nil || len(objs) != 1 || objs[0].Key != "lead/1" {
+		t.Fatalf("list: %v %v", objs, err)
+	}
+	if data, err := u.Get(ctx, "lead/1"); err != nil || string(data) != "one" {
+		t.Fatalf("get: %q %v", data, err)
+	}
+	if err := u.Put(ctx, "alive/w", []byte("x"), false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := u.Get(ctx, "alive/w"); !errors.Is(err, ErrNoURL) {
+		t.Fatalf("get without a URL: %v", err)
+	}
+	if err := u.Delete(ctx, "lead/1"); !errors.Is(err, ErrNoURL) {
+		t.Fatalf("delete: %v", err)
+	}
 }

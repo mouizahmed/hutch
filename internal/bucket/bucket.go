@@ -112,7 +112,12 @@ func (s *S3) do(ctx context.Context, method, key string, query url.Values, body 
 	}
 	creds := sigv4.Credentials{AccessKey: s.cfg.AccessKey, SecretKey: s.cfg.SecretKey}
 	sigv4.Sign(req, body, "s3", s.cfg.Region, creds, time.Now())
-	resp, err := s.client.Do(req)
+	return send(s.client, req, key)
+}
+
+// send sends req, for key, mapping S3's errors to this package's.
+func send(client *http.Client, req *http.Request, key string) (*http.Response, error) {
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -123,18 +128,18 @@ func (s *S3) do(ctx context.Context, method, key string, query url.Values, body 
 		case http.StatusNotFound:
 			return nil, fmt.Errorf("%s: %w", key, ErrNotFound)
 		case http.StatusPreconditionFailed:
-			if header.Get("If-None-Match") != "" {
+			if req.Header.Get("If-None-Match") != "" {
 				return nil, fmt.Errorf("%s: %w", key, ErrExists)
 			}
-			if header.Get("If-Match") != "" {
+			if req.Header.Get("If-Match") != "" {
 				return nil, fmt.Errorf("%s: %w", key, ErrChanged)
 			}
 		case http.StatusConflict:
-			if header.Get("If-Match") != "" {
+			if req.Header.Get("If-Match") != "" {
 				return nil, fmt.Errorf("%s: %w", key, ErrChanged)
 			}
 		}
-		return nil, fmt.Errorf("bucket %s %s: %s: %s", method, key, resp.Status, errorMessage(msg))
+		return nil, fmt.Errorf("bucket %s %s: %s: %s", req.Method, key, resp.Status, errorMessage(msg))
 	}
 	return resp, nil
 }
@@ -193,6 +198,10 @@ func (s *S3) Fetch(ctx context.Context, key string) ([]byte, Object, error) {
 	if err != nil {
 		return nil, Object{}, err
 	}
+	return readObject(resp, key)
+}
+
+func readObject(resp *http.Response, key string) ([]byte, Object, error) {
 	defer drainAndClose(resp.Body)
 	data, err := io.ReadAll(resp.Body)
 	mod, _ := http.ParseTime(resp.Header.Get("Last-Modified"))
@@ -267,34 +276,123 @@ func (s *S3) List(ctx context.Context, prefix string) ([]Object, error) {
 		if err != nil {
 			return nil, err
 		}
-		var page struct {
-			Contents []struct {
-				Key          string    `xml:"Key"`
-				Size         int64     `xml:"Size"`
-				LastModified time.Time `xml:"LastModified"`
-				ETag         string    `xml:"ETag"`
-			} `xml:"Contents"`
-			IsTruncated           bool   `xml:"IsTruncated"`
-			NextContinuationToken string `xml:"NextContinuationToken"`
-		}
-		err = xml.NewDecoder(resp.Body).Decode(&page)
-		drainAndClose(resp.Body)
+		page, err := readList(resp.Body)
 		if err != nil {
-			return nil, fmt.Errorf("bucket list: %w", err)
+			return nil, err
 		}
-		for _, c := range page.Contents {
-			out = append(out, Object{Key: c.Key, Size: c.Size, Modified: c.LastModified, ETag: c.ETag})
-		}
-		if !page.IsTruncated {
+		out = append(out, page.objects...)
+		if !page.truncated {
 			return out, nil
 		}
-		if page.NextContinuationToken == "" {
+		if page.next == "" {
 			return nil, errors.New("bucket list: truncated response without continuation token")
 		}
-		if seen[page.NextContinuationToken] {
+		if seen[page.next] {
 			return nil, errors.New("bucket list: repeated continuation token")
 		}
-		seen[page.NextContinuationToken] = true
-		token = page.NextContinuationToken
+		seen[page.next] = true
+		token = page.next
 	}
+}
+
+// Presign returns a URL anyone can send method to key with, without credentials,
+// for expires. The conditional headers in header are signed, so a request must
+// carry them as given.
+func (s *S3) Presign(method, key string, header http.Header, expires time.Duration) string {
+	return s.presign(method, key, nil, header, expires)
+}
+
+// PresignList returns a URL that lists the first page of objects under prefix,
+// up to a thousand.
+func (s *S3) PresignList(prefix string, expires time.Duration) string {
+	return s.presign(http.MethodGet, "", url.Values{"list-type": {"2"}, "prefix": {prefix}}, nil, expires)
+}
+
+func (s *S3) presign(method, key string, query url.Values, header http.Header, expires time.Duration) string {
+	u := s.url(key, query)
+	req := &http.Request{Method: method, URL: u, Header: header.Clone()}
+	if req.Header == nil {
+		req.Header = http.Header{}
+	}
+	creds := sigv4.Credentials{AccessKey: s.cfg.AccessKey, SecretKey: s.cfg.SecretKey}
+	sigv4.Presign(req, "s3", s.cfg.Region, creds, time.Now(), expires)
+	return req.URL.String()
+}
+
+// CheckPresignedCreate reports whether the bucket enforces a signed If-None-Match
+// on presigned PUTs: such a PUT must be refused without the header, and refused
+// when the object exists. Workers given presigned chunk PUTs rely on both.
+func CheckPresignedCreate(ctx context.Context, s *S3) error {
+	probe := "probe/presign-" + rand.Text()
+	defer func() {
+		cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = s.Delete(cleanCtx, probe)
+	}()
+	h := http.Header{"If-None-Match": {"*"}}
+	u := s.Presign(http.MethodPut, probe, h, time.Minute)
+	send := func(header http.Header) (int, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPut, u, strings.NewReader("probe"))
+		if err != nil {
+			return 0, err
+		}
+		for k, v := range header {
+			req.Header[k] = v
+		}
+		resp, err := s.client.Do(req)
+		if err != nil {
+			return 0, err
+		}
+		drainAndClose(resp.Body)
+		return resp.StatusCode, nil
+	}
+	code, err := send(nil)
+	if err != nil {
+		return err
+	}
+	if code/100 == 2 {
+		return errors.New("the bucket accepted a presigned PUT without its signed If-None-Match")
+	}
+	if code, err = send(h); err != nil {
+		return err
+	}
+	if code/100 != 2 {
+		return fmt.Errorf("the bucket refused a presigned PUT: %d", code)
+	}
+	if code, err = send(h); err != nil {
+		return err
+	}
+	if code != http.StatusPreconditionFailed {
+		return fmt.Errorf("the bucket let a presigned PUT with If-None-Match: * replace an object (%d)", code)
+	}
+	return nil
+}
+
+type listPage struct {
+	objects   []Object
+	truncated bool
+	next      string
+}
+
+// readList reads a page of a ListObjectsV2 response, and closes body.
+func readList(body io.ReadCloser) (listPage, error) {
+	defer drainAndClose(body)
+	var page struct {
+		Contents []struct {
+			Key          string    `xml:"Key"`
+			Size         int64     `xml:"Size"`
+			LastModified time.Time `xml:"LastModified"`
+			ETag         string    `xml:"ETag"`
+		} `xml:"Contents"`
+		IsTruncated           bool   `xml:"IsTruncated"`
+		NextContinuationToken string `xml:"NextContinuationToken"`
+	}
+	if err := xml.NewDecoder(body).Decode(&page); err != nil {
+		return listPage{}, fmt.Errorf("bucket list: %w", err)
+	}
+	out := listPage{truncated: page.IsTruncated, next: page.NextContinuationToken}
+	for _, c := range page.Contents {
+		out.objects = append(out.objects, Object{Key: c.Key, Size: c.Size, Modified: c.LastModified, ETag: c.ETag})
+	}
+	return out, nil
 }
