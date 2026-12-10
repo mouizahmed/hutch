@@ -221,11 +221,16 @@ func TestOpenCodeStartPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"opencode", "--model", "openai/gpt-5", "--prompt=say hi"}; !slices.Equal(got, want) {
+	// OpenCode 2's TUI takes no --model: the model goes in its config's environment.
+	if want := []string{"env", `OPENCODE_CONFIG_CONTENT={"model":"openai/gpt-5"}`, "opencode", "--prompt=say hi"}; !slices.Equal(got, want) {
 		t.Errorf("StartArgv = %q, want %q", got, want)
 	}
 	got, _ = s.Argv("opencode", "", "", AutonomyFull, "")
 	if want := []string{"opencode"}; !slices.Equal(got, want) {
 		t.Errorf("StartArgv without a prompt = %q, want %q", got, want)
+	}
+	got, _ = s.HeadlessArgv("opencode", "say hi", AutonomyFull, "openai/gpt-5", "")
+	if want := []string{"opencode", "run", "--format", "json", "--model", "openai/gpt-5", "say hi"}; !slices.Equal(got, want) {
+		t.Errorf("HeadlessArgv = %q, want %q", got, want)
 	}
 }
