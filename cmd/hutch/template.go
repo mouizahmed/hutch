@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,7 +14,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"text/template"
 
 	"github.com/hashicorp/yamux"
 	"github.com/spf13/cobra"
@@ -26,10 +24,8 @@ import (
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
+	"github.com/mouizahmed/hutch/internal/setupprompt"
 )
-
-//go:embed prompts/setup.md
-var setupPrompt string
 
 // project resolves the repository in the current directory and its config.
 func project(ctx context.Context, sess *yamux.Session) (*config.Repo, *config.Config, error) {
@@ -165,13 +161,7 @@ func initCommand() *cobra.Command {
 					"  move them to .hutch/on-create.sh, which runs as dev in /workspace after checkout.\n" +
 					"  Steps that enable systemd services: put the service's command in .hutch/services.")
 			}
-			var prompt bytes.Buffer
-			err = template.Must(template.New("setup").Parse(setupPrompt)).Execute(&prompt, map[string]string{
-				"Slug": proj.Slug, "TemplateBox": proj.Slug + "-template", "Node": "24", "DefaultRef": api.DefaultImageRef, "Arch": "x86_64 or arm64"})
-			if err != nil {
-				return err
-			}
-			if err := os.WriteFile(filepath.Join(dir, "SETUP_PROMPT.md"), prompt.Bytes(), 0o644); err != nil {
+			if err := writeSetupPrompt(dir, proj.Slug); err != nil {
 				return err
 			}
 			fmt.Printf("\nProject %s (boxes named %s-…)\n", repo.ID, proj.Slug)
@@ -185,6 +175,15 @@ func initCommand() *cobra.Command {
 			return nil
 		}),
 	}
+}
+
+// writeSetupPrompt writes the setup prompt into a checkout's .hutch/.
+func writeSetupPrompt(dir, slug string) error {
+	prompt, err := setupprompt.Render(slug)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "SETUP_PROMPT.md"), []byte(prompt), 0o644)
 }
 
 // convertedDockerfile runs a project's old setup.sh as an image build step.

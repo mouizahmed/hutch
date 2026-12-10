@@ -136,7 +136,7 @@ This builds the committed, pushed recipe twice from scratch in temporary boxes, 
 
 ## In the web console
 
-The Projects page of [the web console](console.md) shows where each template stands: its template box, the peak use of the last build, and its versions. From there you can boot the template box, build, snapshot, and run the doctor.
+The Projects page of [the web console](console.md) shows where each template stands: its template box, the peak use of the last build, and its versions. From there you can boot the template box, build, snapshot, and run the doctor. Booting a template box that didn't exist writes the same setup prompt into it, as `.hutch/SETUP_PROMPT.md`, and starts your default agent on it, so a new project can be set up without the CLI. `hutch template box` doesn't start an agent.
 
 ## Remove a project
 

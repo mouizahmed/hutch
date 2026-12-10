@@ -5,16 +5,21 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
+	"github.com/mouizahmed/hutch/internal/setupprompt"
+	"github.com/mouizahmed/hutch/internal/wire"
 )
 
 func TestNormalizeProjectRepoAndSecretPath(t *testing.T) {
@@ -336,4 +341,123 @@ func TestHTTPProjectGitHubRepos(t *testing.T) {
 	if !out2.Repos[0].Registered || out2.Repos[1].Registered {
 		t.Fatalf("expected Registered=[true, false], got %+v", out2.Repos)
 	}
+}
+
+func TestHTTPTemplateBoxStartsSetupAgent(t *testing.T) {
+	s, err := New(Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var (
+		mu     sync.Mutex
+		ops    []guestproto.ThreadOp
+		writes = map[string]string{} // path → content written into the box
+	)
+	mux := rpc.Mux{
+		api.ImageBuild: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.ImageBuildParams
+			_ = json.Unmarshal(raw, &p)
+			return api.Image{Name: p.Name, Sources: []string{"base"}}, nil
+		},
+		api.BoxBoot: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.BootParams
+			_ = json.Unmarshal(raw, &p)
+			return api.Box{ID: p.ID, State: "running", Image: p.Image, VCPUs: p.VCPUs, MemMiB: p.MemMiB, Created: time.Now().UTC()}, nil
+		},
+		api.BoxExec:  func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return rpc.ExitCode(0), nil },
+		api.BoxFiles: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil },
+		api.BoxThreadOp: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.ThreadOpParams
+			if err := rpc.Decode(raw, &p); err != nil {
+				return nil, err
+			}
+			mu.Lock()
+			ops = append(ops, p.Op)
+			mu.Unlock()
+			return &guestproto.ThreadStatus{N: 1}, nil
+		},
+	}
+	streams := rpc.Streams{
+		// The prompt goes in through `sh -c 'cat > "$1"'`: argv ends with the path.
+		api.BoxExecIn: func(_ context.Context, raw json.RawMessage, conn net.Conn) error {
+			defer conn.Close()
+			var p api.ExecParams
+			if err := rpc.Decode(raw, &p); err != nil {
+				return err
+			}
+			var in bytes.Buffer
+			for {
+				var msg guestproto.Input
+				if err := wire.Read(conn, &msg); err != nil {
+					return err
+				}
+				if msg.Type == guestproto.InputStdin {
+					in.Write(msg.Data)
+				}
+				if msg.Type == guestproto.InputEOF {
+					break
+				}
+			}
+			mu.Lock()
+			writes[p.Argv[len(p.Argv)-1]] = in.String()
+			mu.Unlock()
+			return wire.Write(conn, guestproto.Response{Type: guestproto.RespExit})
+		},
+	}
+	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "homelab", Online: true, CPUs: 8, MemMiB: 16384}, mux, streams)
+	admin, err := s.createToken(api.TokenCreateParams{Name: "admin", Scopes: []string{"admin"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(s.HTTPHandler())
+	defer ts.Close()
+	post := func(path string, body any) string {
+		t.Helper()
+		resp := doHTTPJSON(t, http.MethodPost, ts.URL+path, admin.Secret, body)
+		return string(wantStatus(t, resp, resp.StatusCode, path))
+	}
+	// The prompt hutch init writes for a project is setupprompt.Render of its slug.
+	want, err := setupprompt.Render("demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkStarted := func(when string, wantOps int) {
+		t.Helper()
+		mu.Lock()
+		defer mu.Unlock()
+		if got := writes["/workspace/.hutch/SETUP_PROMPT.md"]; got != want {
+			t.Fatalf("%s: prompt written into the box differs from hutch init's:\n%q", when, got)
+		}
+		if len(ops) != wantOps {
+			t.Fatalf("%s: thread ops = %d, want %d", when, len(ops), wantOps)
+		}
+		last := ops[len(ops)-1]
+		if last.Op != guestproto.ThreadNew || last.Agent != "claude" || !strings.Contains(strings.Join(last.Argv, "\n"), want) {
+			t.Fatalf("%s: thread start = %+v", when, last)
+		}
+	}
+
+	// Register & boot: the new template box gets the prompt and the default agent on it.
+	body := post("/v1/projects", map[string]any{"repo": "github.com/acme/demo", "mode": "template_box"})
+	if strings.Contains(body, "thread_error") {
+		t.Fatalf("register & boot: %s", body)
+	}
+	checkStarted("register & boot", 1)
+
+	// Booting the same box again keeps its work: no second agent. Removing it and
+	// booting again starts one.
+	post("/v1/projects/template-box", map[string]any{"id": "github.com/acme/demo"})
+	mu.Lock()
+	if len(ops) != 1 {
+		t.Fatalf("booting an existing template box started another agent: %d ops", len(ops))
+	}
+	mu.Unlock()
+	if err := s.store.deleteBox("demo-template", "test"); err != nil {
+		t.Fatal(err)
+	}
+	body = post("/v1/projects/template-box", map[string]any{"id": "github.com/acme/demo"})
+	if !strings.Contains(body, `"thread"`) || strings.Contains(body, "thread_error") {
+		t.Fatalf("template-box: %s", body)
+	}
+	checkStarted("template-box", 2)
 }
