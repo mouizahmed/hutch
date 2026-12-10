@@ -17,14 +17,17 @@ is to draft those files so I can review and commit them.
 - The repository is cloned at `/workspace`, owned by `dev`, after the image is built.
 - Full outbound internet. No inbound access except through Hutch.
 
-A template box for this project is running now: **{{.TemplateBox}}**, started from the
+{{if .InBox}}You are running in this project's template box, **{{.TemplateBox}}**, started from the
+default image, as `dev` in `/workspace` (use `sudo` for root). Try every command here
+before you put it in a file.
+{{else}}A template box for this project is running now: **{{.TemplateBox}}**, started from the
 default image. Use it to try every command before you put it in a file:
 
 ```sh
 hutch exec {{.TemplateBox}} -- bash -lc 'cd /workspace && <command>'              # as dev
 hutch exec {{.TemplateBox}} --user root -- bash -lc 'cd /workspace && <command>'  # as root
 ```
-
+{{end}}
 It is thrown away when the template is built; only what is in `.hutch/` survives.
 
 ## Write these files

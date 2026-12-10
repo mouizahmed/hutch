@@ -17,10 +17,12 @@ var text string
 // Path is where the prompt lives, relative to the repository root.
 const Path = ".hutch/SETUP_PROMPT.md"
 
-// Render fills the prompt in for the project with this slug.
-func Render(slug string) (string, error) {
+// Render fills the prompt in for the project with this slug. inBox is for an
+// agent running inside the template box, which works there directly instead of
+// through hutch exec.
+func Render(slug string, inBox bool) (string, error) {
 	var b bytes.Buffer
-	err := template.Must(template.New("setup").Parse(text)).Execute(&b, map[string]string{
-		"Slug": slug, "TemplateBox": slug + "-template", "Node": "24", "DefaultRef": api.DefaultImageRef, "Arch": "x86_64 or arm64"})
+	err := template.Must(template.New("setup").Parse(text)).Execute(&b, map[string]any{
+		"InBox": inBox, "Slug": slug, "TemplateBox": slug + "-template", "Node": "24", "DefaultRef": api.DefaultImageRef, "Arch": "x86_64 or arm64"})
 	return b.String(), err
 }

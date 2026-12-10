@@ -534,7 +534,7 @@ func (s *Server) httpProjectTemplateBox(w http.ResponseWriter, r *http.Request, 
 // booted and starts the default agent on it, as hutch init leaves it to the user
 // to do in their checkout. A failure is reported in done, not fatal: the box is usable.
 func (s *Server) startSetupAgent(ctx context.Context, proj api.Project, box string, done map[string]any) {
-	prompt, err := setupprompt.Render(proj.Slug)
+	prompt, err := setupprompt.Render(proj.Slug, true)
 	if err == nil {
 		_, _, err = s.writeBoxFile(ctx, box, setupprompt.Path, prompt)
 	}

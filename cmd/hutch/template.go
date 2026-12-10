@@ -179,7 +179,7 @@ func initCommand() *cobra.Command {
 
 // writeSetupPrompt writes the setup prompt into a checkout's .hutch/.
 func writeSetupPrompt(dir, slug string) error {
-	prompt, err := setupprompt.Render(slug)
+	prompt, err := setupprompt.Render(slug, false)
 	if err != nil {
 		return err
 	}

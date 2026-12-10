@@ -417,7 +417,7 @@ func TestHTTPTemplateBoxStartsSetupAgent(t *testing.T) {
 		return string(wantStatus(t, resp, resp.StatusCode, path))
 	}
 	// The prompt hutch init writes for a project is setupprompt.Render of its slug.
-	want, err := setupprompt.Render("demo")
+	want, err := setupprompt.Render("demo", true)
 	if err != nil {
 		t.Fatal(err)
 	}
