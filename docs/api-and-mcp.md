@@ -4,7 +4,7 @@ Hutch exposes three layered integration surfaces so external ADEs, coding agents
 
 1. **HTTP/JSON + SSE Control Plane (`/v1/...`)** with scoped bearer tokens and OpenAPI 3.1.
 2. **Headless Structured Agent Runner (`hutch run`, `POST /v1/boxes/{id}/run`)** normalizing Claude Code, Codex, and OpenCode JSON streams.
-3. **MCP Server (`hutch mcp` stdio and `POST /mcp` Streamable HTTP)** exposing 13 sandbox & agent tools.
+3. **MCP Server (`hutch mcp` stdio and `POST /mcp` Streamable HTTP)** exposing 16 sandbox, machine and agent tools.
 
 ---
 
@@ -98,8 +98,10 @@ Normalized event types: `session`, `text`, `thinking`, `tool_use`, `tool_result`
 
 ## 3. MCP Server (`hutch mcp`)
 
-`hutch mcp` runs a standard JSON-RPC 2.0 MCP server (`protocolVersion: 2025-03-26`) exposing 13 tools (`hutch_list_boxes`, `hutch_get_box`, `hutch_create_box`, `hutch_exec`, `hutch_run_agent`, `hutch_read_file`, `hutch_write_file`, `hutch_git_diff`, `hutch_wake_box`, `hutch_sleep_box`, `hutch_remove_box`, `hutch_fork_box`, `hutch_wait`) and resources (`hutch://boxes`, `hutch://boxes/{id}`).
+`hutch mcp` runs a standard JSON-RPC 2.0 MCP server (`protocolVersion: 2025-03-26`) exposing 16 tools (`hutch_list_machines`, `hutch_drain_machine`, `hutch_undrain_machine`, `hutch_list_boxes`, `hutch_get_box`, `hutch_create_box`, `hutch_exec`, `hutch_run_agent`, `hutch_read_file`, `hutch_write_file`, `hutch_git_diff`, `hutch_wake_box`, `hutch_sleep_box`, `hutch_remove_box`, `hutch_fork_box`, `hutch_wait`) and resources (`hutch://boxes`, `hutch://boxes/{id}`).
 
+- `hutch_list_machines` requires `boxes:read` and excludes removed machines. Each entry gives the ID, name, online, lead and draining flags, runtime, CPU count, free memory in MiB and free disk in bytes. Free memory estimates capacity from awake boxes' reservations, using reported usage for gVisor when available. Placement also applies the machine’s configured limits. Pass the name of an online, non-draining machine with a compatible runtime and sufficient capacity as `worker` to `hutch_fork_box`.
+- `hutch_drain_machine` and `hutch_undrain_machine` require `admin` and take a machine `id`. Draining stops new placements. Undraining allows them again.
 - `hutch_fork_box` copies a box into a new one: its disk and, if it is running, its memory as they are now (`POST /v1/boxes/{id}/fork`).
 - `hutch_wait` blocks until a box or one of its threads reaches a state: `idle` (the default: the thread, or every agent thread, has finished its turn), `exited`, `asleep` or `awake`. It returns the box and its threads with `met`, or `timed_out` after `timeout_seconds` (default 300, at most 3600). Over stdio, `hutch mcp` handles requests concurrently, so a wait doesn't hold up other calls, and `notifications/cancelled` ends one.
 

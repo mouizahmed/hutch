@@ -1358,6 +1358,48 @@ func (b *tokenMCPBackend) checkBox(scope, id string) error {
 	return nil
 }
 
+func (b *tokenMCPBackend) ListMachines(ctx context.Context) ([]mcpserver.MachineInfo, error) {
+	if err := b.checkScope("boxes:read"); err != nil {
+		return nil, err
+	}
+	res, err := b.s.workerList(ctx, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	workers := res.([]api.Worker)
+	machines := make([]mcpserver.MachineInfo, 0, len(workers))
+	for _, w := range workers {
+		if w.Gone {
+			continue
+		}
+		runtime := "unknown"
+		used := w.ReservedMiB
+		switch {
+		case w.NoBoxes:
+			runtime = "none"
+		case api.GVisorClass(w.Class):
+			runtime = "gvisor"
+			if w.UsedMiB > 0 {
+				used = w.UsedMiB
+			}
+		case strings.Contains(w.Class, "/fc-"):
+			runtime = "firecracker"
+		}
+		machines = append(machines, mcpserver.MachineInfo{
+			ID: w.ID, Name: w.Name, Online: w.Online, Lead: w.Lead, Draining: w.Draining,
+			Runtime: runtime, CPUs: w.CPUs, MemFreeMiB: max(0, w.MemMiB-used), DiskFreeBytes: w.Disk.Free,
+		})
+	}
+	return machines, nil
+}
+
+func (b *tokenMCPBackend) SetMachineDraining(ctx context.Context, id string, draining bool) error {
+	if err := b.checkScope("admin"); err != nil {
+		return err
+	}
+	return b.s.store.setDraining(id, draining)
+}
+
 func (b *tokenMCPBackend) ListBoxes(ctx context.Context) ([]mcpserver.BoxInfo, error) {
 	if err := b.checkScope("boxes:read"); err != nil {
 		return nil, err

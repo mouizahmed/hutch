@@ -33,7 +33,34 @@ type toolCallParams struct {
 }
 
 func toolDefinitions() []toolDefinition {
+	machineID := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"id": map[string]any{"type": "string", "description": "Machine ID from hutch_list_machines."},
+		},
+		"required":             []string{"id"},
+		"additionalProperties": false,
+	}
 	return []toolDefinition{
+		{
+			Name:        "hutch_list_machines",
+			Description: "List machines and their capacity. Use an online, non-draining machine's name as the worker for hutch_fork_box.",
+			InputSchema: map[string]any{
+				"type":                 "object",
+				"properties":           map[string]any{},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "hutch_drain_machine",
+			Description: "Stop placing new boxes on a machine. Requires admin scope.",
+			InputSchema: machineID,
+		},
+		{
+			Name:        "hutch_undrain_machine",
+			Description: "Allow new boxes on a machine again. Requires admin scope.",
+			InputSchema: machineID,
+		},
 		{
 			Name:        "hutch_list_boxes",
 			Description: "List all Hutch sandboxes.",
@@ -355,6 +382,10 @@ func (s *Server) handleToolCall(ctx context.Context, rawParams json.RawMessage) 
 	}
 
 	switch params.Name {
+	case "hutch_list_machines":
+		return s.toolListMachines(ctx, args)
+	case "hutch_drain_machine", "hutch_undrain_machine":
+		return s.toolSetMachineDraining(ctx, args, params.Name == "hutch_drain_machine")
 	case "hutch_list_boxes":
 		return s.toolListBoxes(ctx, args)
 	case "hutch_get_box":
@@ -423,6 +454,40 @@ func (s *Server) ensureBackend() *toolCallResult {
 		return toolErrorResult(fmt.Errorf("mcp backend is not configured"))
 	}
 	return nil
+}
+
+func (s *Server) toolListMachines(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	if rpcErr := decodeToolArgs(raw, &struct{}{}); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	machines, err := s.backend.ListMachines(ctx)
+	if err != nil {
+		return toolErrorResult(err), nil
+	}
+	return toolJSONResult(machines, map[string]any{"machines": machines}, false), nil
+}
+
+func (s *Server) toolSetMachineDraining(ctx context.Context, raw json.RawMessage, draining bool) (*toolCallResult, *rpcError) {
+	var args struct {
+		ID string `json:"id"`
+	}
+	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if strings.TrimSpace(args.ID) == "" {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "id is required"}
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	if err := s.backend.SetMachineDraining(ctx, args.ID, draining); err != nil {
+		return toolErrorResult(err), nil
+	}
+	result := map[string]any{"id": args.ID, "draining": draining}
+	return toolJSONResult(result, result, false), nil
 }
 
 func (s *Server) toolListBoxes(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {

@@ -5,6 +5,19 @@ import "context"
 // ProtocolVersion is the MCP protocol version implemented by this server.
 const ProtocolVersion = "2025-03-26"
 
+// MachineInfo describes a placement target and its last known capacity.
+type MachineInfo struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Online        bool   `json:"online"`
+	Lead          bool   `json:"lead"`
+	Draining      bool   `json:"draining"`
+	Runtime       string `json:"runtime"`
+	CPUs          int    `json:"cpus"`
+	MemFreeMiB    int    `json:"mem_free_mib"`
+	DiskFreeBytes int64  `json:"disk_free_bytes"`
+}
+
 // BoxInfo describes a Hutch sandbox.
 type BoxInfo struct {
 	ID       string `json:"id"`
@@ -137,6 +150,8 @@ type WaitResult struct {
 
 // Backend abstracts Hutch operations exposed by the MCP server.
 type Backend interface {
+	ListMachines(ctx context.Context) ([]MachineInfo, error)
+	SetMachineDraining(ctx context.Context, id string, draining bool) error
 	ListBoxes(ctx context.Context) ([]BoxInfo, error)
 	GetBox(ctx context.Context, id string) (BoxInfo, error)
 	CreateBox(ctx context.Context, req CreateBoxRequest) (BoxInfo, error)

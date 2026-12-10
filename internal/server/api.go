@@ -149,7 +149,7 @@ func (s *Server) workerList(ctx context.Context, _ json.RawMessage, _ *rpc.Out) 
 		ws[i].ReservedMiB = reserved[ws[i].ID]
 		ws[i].Lead = ws[i].ID == s.local
 		if w := s.workers[ws[i].ID]; w != nil {
-			ws[i].Online, ws[i].Disk = true, w.info.Disk
+			ws[i].Online, ws[i].Disk, ws[i].NoBoxes = true, w.info.Disk, w.info.NoBoxes
 			if w.memTotal > 0 {
 				ws[i].UsedMiB = w.memTotal - w.memAvailable
 			}
