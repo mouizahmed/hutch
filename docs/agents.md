@@ -1,6 +1,6 @@
 # Agents, logins, and MCPs
 
-Hutch runs each agent's own CLI in a box, as you would on your computer. This page covers signing agents in, bringing your agent config and MCP servers into boxes, and adding an agent Hutch doesn't know. Claude Code, Codex, OpenCode, pi, and the GitHub CLI are built in.
+Hutch runs each agent's own CLI in a box, as you would on your computer. This page covers signing agents in, bringing your agent config and MCP servers into boxes, and adding an agent Hutch doesn't know. Antigravity CLI (`agy`), Claude Code, Codex, OpenCode, pi, and the GitHub CLI are built in.
 
 ## Log in
 
@@ -17,6 +17,10 @@ Every box gets the logins, but never the real tokens. A box holds placeholders, 
 `gh` gives boxes Git access to your GitHub repositories, which private projects need, and the `gh` command.
 
 To sign in again, for a different account or after a provider revokes the login, run `hutch login <agent>` again.
+
+### Antigravity CLI
+
+Antigravity signs in with a Gemini API key: `hutch auth set agy`. The box gets a placeholder in `GEMINI_API_KEY`, and the proxy swaps in the real key only toward `generativelanguage.googleapis.com`. Google account sign-in (`agy login`) isn't supported in boxes. Antigravity keeps conversations in SQLite databases, so they stay in the box: `hutch cloud` and `hutch local` don't move them. `agy models` lists the IDs `--model` takes.
 
 ### Which boxes get which logins
 

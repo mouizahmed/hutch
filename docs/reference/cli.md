@@ -180,7 +180,7 @@ hutch new ["<prompt>"] [flags]
 
 | Flag | |
 | --- | --- |
-| `--agent <string>` | agent to run: claude, codex, opencode, pi (default: default_agent) |
+| `--agent <string>` | agent to run: agy, claude, codex, opencode, pi (default: default_agent) |
 | `--cmd <string>` | run any terminal command instead of an agent |
 | `--cpus <int>` | vCPUs (with `--image`; default: size.cpu) |
 | `--dry-run` | print what would happen (template, logins, network) and start nothing |
@@ -263,7 +263,7 @@ hutch run <box> "<prompt>" | run --push <dir> [flags] -- <command> [args...]
 
 | Flag | |
 | --- | --- |
-| `--agent <string>` | agent to run: claude, codex, opencode, pi (default: server default_agent) |
+| `--agent <string>` | agent to run: agy, claude, codex, opencode, pi (default: server default_agent) |
 | `--autonomy <string>` | agent autonomy mode: full or ask (default `full`) |
 | `--cpus <int>` | with `--push` and `--image`: vCPUs (default: size.cpu) |
 | `--dir <string>` | subdirectory inside /workspace to run in (with `--push`, of the copied folder) |
@@ -329,7 +329,7 @@ Also: `thread`.
 
 | Flag | |
 | --- | --- |
-| `--agent <string>` | agent to run: claude, codex, opencode, pi (default: default_agent) |
+| `--agent <string>` | agent to run: agy, claude, codex, opencode, pi (default: default_agent) |
 | `--cmd <string>` | run any terminal command instead of an agent |
 | `--model <string>` | the agent's model, like opus or gpt-6.1-sol (default: the agent's own) |
 | `--provider <string>` | custom provider configured via hutch auth provider add |
