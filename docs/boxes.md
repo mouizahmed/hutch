@@ -68,7 +68,7 @@ hutch diff <box>                  # its changes against its base, committed or n
 hutch console <box>               # its serial console, even when the box is broken
 ```
 
-`hutch ls` shows each terminal's state: working, waiting for you, or exited. `hutch events` prints the same as JSON lines, as things change, for scripts.
+`hutch ls` shows each terminal's state: working, waiting for you, or exited. `hutch events` follows the same as things change. With `--json` it prints a stable JSON line per event for scripts: box and terminal state changes, `idle` when an agent finishes its turn, `finished` when it exits, and `attention` when it wants you (`hutch events --help` lists the fields).
 
 ## Sleep and wake
 

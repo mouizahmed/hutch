@@ -1,9 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
 
 	"github.com/hashicorp/yamux"
 	"github.com/spf13/cobra"
@@ -37,7 +41,7 @@ func boxBranch(ctx context.Context, sess *yamux.Session, id string) (api.Box, er
 }
 
 func gitCommands() []*cobra.Command {
-	var stat bool
+	var stat, asJSON bool
 	diff := &cobra.Command{
 		Use:     "diff <box>",
 		Short:   "Show a box's changes against its base, committed or not",
@@ -47,6 +51,15 @@ func gitCommands() []*cobra.Command {
 			b, err := boxBranch(ctx, sess, args[0])
 			if err != nil {
 				return err
+			}
+			if asJSON {
+				d, err := boxDiff(ctx, sess, b, !stat)
+				if err != nil {
+					return err
+				}
+				enc := json.NewEncoder(os.Stdout)
+				enc.SetIndent("", "  ")
+				return enc.Encode(d)
 			}
 			flags := ""
 			if stat {
@@ -64,6 +77,7 @@ func gitCommands() []*cobra.Command {
 		}),
 	}
 	diff.Flags().BoolVar(&stat, "stat", false, "only a summary per file")
+	diff.Flags().BoolVar(&asJSON, "json", false, "print as JSON: files with lines added and removed, untracked files, and the patch (not with --stat)")
 
 	pr := &cobra.Command{
 		Use:     "pr <box> [-- <gh pr create flags>]",
@@ -94,4 +108,86 @@ git push -q -u origin "refs/heads/$branch:refs/heads/$branch" && gh pr create --
 		}),
 	}
 	return []*cobra.Command{diff, pr}
+}
+
+// diffFile is one changed file in hutch diff --json; Binary files count no lines.
+type diffFile struct {
+	Path    string `json:"path"`
+	Added   int    `json:"added"`
+	Removed int    `json:"removed"`
+	Binary  bool   `json:"binary,omitempty"`
+}
+
+type diffJSON struct {
+	Box       string     `json:"box"`
+	Base      string     `json:"base"` // the branch it's compared with, from its merge base
+	Files     []diffFile `json:"files"`
+	Untracked []string   `json:"untracked"`
+	Patch     string     `json:"patch,omitempty"`
+}
+
+// boxDiff is hutch diff as data: the box's changes since its merge base with
+// origin's base branch, committed or not, and its untracked files.
+func boxDiff(ctx context.Context, sess *yamux.Session, b api.Box, patch bool) (diffJSON, error) {
+	d := diffJSON{Box: b.ID, Base: b.Base, Files: []diffFile{}, Untracked: []string{}}
+	run := func(script string) (string, error) {
+		var out, errOut bytes.Buffer
+		code, err := rpc.Exec(ctx, sess, api.BoxExec, api.ExecParams{ID: b.ID, Dir: "/workspace",
+			Argv: []string{"sh", "-c", `base=$(git merge-base HEAD "origin/$1") && ` + script, "sh", b.Base}}, &out, &errOut)
+		if err == nil && code != 0 {
+			err = fmt.Errorf("git in %s: exit %d: %s", b.ID, code, strings.TrimSpace(errOut.String()))
+		}
+		return out.String(), err
+	}
+	numstat, err := run(`git -c core.quotepath=off diff --no-renames --numstat -z "$base"`)
+	if err != nil {
+		return d, err
+	}
+	if d.Files, err = parseNumstat(numstat); err != nil {
+		return d, err
+	}
+	untracked, err := run(`git ls-files -z --others --exclude-standard`)
+	if err != nil {
+		return d, err
+	}
+	for _, f := range strings.Split(untracked, "\x00") {
+		if f != "" {
+			d.Untracked = append(d.Untracked, f)
+		}
+	}
+	if patch {
+		if d.Patch, err = run(`git diff "$base"`); err != nil {
+			return d, err
+		}
+	}
+	return d, nil
+}
+
+// parseNumstat reads git diff --numstat -z without renames: "added\tremoved\tpath\0"
+// per file, with "-" for both counts of a binary file.
+func parseNumstat(out string) ([]diffFile, error) {
+	files := []diffFile{}
+	for _, rec := range strings.Split(out, "\x00") {
+		if rec == "" {
+			continue
+		}
+		parts := strings.SplitN(rec, "\t", 3)
+		if len(parts) != 3 {
+			return nil, fmt.Errorf("git numstat: %q", rec)
+		}
+		f := diffFile{Path: parts[2]}
+		if parts[0] == "-" && parts[1] == "-" {
+			f.Binary = true
+		} else {
+			var err error
+			if f.Added, err = strconv.Atoi(parts[0]); err != nil {
+				return nil, fmt.Errorf("git numstat: %q", rec)
+			}
+			if f.Removed, err = strconv.Atoi(parts[1]); err != nil {
+				return nil, fmt.Errorf("git numstat: %q", rec)
+			}
+		}
+		files = append(files, f)
+	}
+	return files, nil
 }

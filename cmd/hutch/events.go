@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"time"
 
 	"github.com/hashicorp/yamux"
 	"github.com/spf13/cobra"
@@ -15,21 +17,196 @@ import (
 )
 
 func eventsCommand() *cobra.Command {
-	return &cobra.Command{
+	var asJSON, raw bool
+	cmd := &cobra.Command{
 		Use:   "events",
-		Short: "Print box, terminal, and worker changes as JSON lines",
-		Long: `Print box, terminal, and worker changes as JSON lines: first everything as it
-is now, then a {"type":"synced"} line, then each change as it happens. Types:
-box, thread, worker (the whole object as it is now), box_removed,
-thread_removed, worker_removed (with id, and n for a thread), and alert (a
-terminal whose agent rang the bell or exited while nobody was looking).`,
+		Short: "Follow boxes and agents as they change",
+		Long: `Follow boxes and agents as they change: first every box and terminal as it is
+now, then each change as it happens, until interrupted.
+
+--json prints a stable stream for scripts: one JSON object per line, with "v": 1,
+"type", "time" (RFC 3339) and, except for synced, "box". Fields may be added;
+existing ones keep their meaning while "v" is 1.
+
+The types: box, a box appeared or changed state ("state", "machine"); thread, a
+terminal appeared or changed state ("n", "agent", empty for a command, "title",
+and "state": working, verifying, waiting or exited); idle, an agent finished its
+turn and waits for you ("n", "agent"); finished, an agent exited ("n", "agent");
+attention, an agent wants you: it rang the bell, a verify round ended, or it
+exited while nobody was looking ("n", "agent", and "reason": waiting or exited);
+removed, a box was removed, or with "n" one of its terminals; synced, the current
+state has been sent and changes follow.
+
+--raw prints the machine's own stream, whole box, thread and worker objects,
+for tools that mirror its state.`,
 		GroupID: "boxes",
 		Args:    cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			enc := json.NewEncoder(os.Stdout)
-			return watchEvents(ctx, sess, func(e api.Event) error { return enc.Encode(e) })
+			if raw {
+				return watchEvents(ctx, sess, func(e api.Event) error { return enc.Encode(e) })
+			}
+			var tr eventTranslator
+			return watchEvents(ctx, sess, func(e api.Event) error {
+				for _, se := range tr.translate(e, time.Now()) {
+					var err error
+					if asJSON {
+						err = enc.Encode(se)
+					} else {
+						_, err = fmt.Println(se.line())
+					}
+					if err != nil {
+						return err
+					}
+				}
+				return nil
+			})
 		}),
 	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "a stable JSON line per event, for scripts")
+	cmd.Flags().BoolVar(&raw, "raw", false, "the machine's stream of whole box, thread and worker objects")
+	cmd.MarkFlagsMutuallyExclusive("json", "raw")
+	return cmd
+}
+
+// stableEvent is one line of hutch events --json, version 1.
+type stableEvent struct {
+	V       int    `json:"v"`
+	Type    string `json:"type"`
+	Time    string `json:"time"`
+	Box     string `json:"box,omitempty"`
+	State   string `json:"state,omitempty"`
+	Machine string `json:"machine,omitempty"`
+	N       int    `json:"n,omitempty"`
+	Agent   string `json:"agent,omitempty"`
+	Title   string `json:"title,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// line is the event for a person to read.
+func (e stableEvent) line() string {
+	t := e.Time
+	if ts, err := time.Parse(time.RFC3339, e.Time); err == nil {
+		t = ts.Local().Format("15:04:05")
+	}
+	what := e.Box
+	if e.N > 0 {
+		what = fmt.Sprintf("%s/%d", e.Box, e.N)
+	}
+	who := e.Agent
+	if who == "" && e.N > 0 {
+		who = "command"
+	}
+	switch e.Type {
+	case "synced":
+		return t + "  (up to date; changes follow)"
+	case "box":
+		on := ""
+		if e.Machine != "" {
+			on = " on " + e.Machine
+		}
+		return fmt.Sprintf("%s  %s %s%s", t, what, e.State, on)
+	case "thread":
+		state := e.State
+		if state == "" {
+			state = "(box asleep)"
+		}
+		return fmt.Sprintf("%s  %s %s %s", t, what, who, state)
+	case "attention":
+		return fmt.Sprintf("%s  %s %s wants you (%s)", t, what, who, e.Reason)
+	}
+	return fmt.Sprintf("%s  %s %s %s", t, what, who, e.Type)
+}
+
+// eventTranslator turns the machine's state diffs into stable events: it
+// remembers each box's and terminal's last state, to report only changes and
+// to tell when an agent went idle or finished.
+type eventTranslator struct {
+	boxes   map[string]string // box -> state
+	threads map[string]api.Thread
+	synced  bool
+}
+
+func (tr *eventTranslator) translate(e api.Event, now time.Time) []stableEvent {
+	if tr.boxes == nil {
+		tr.boxes, tr.threads = map[string]string{}, map[string]api.Thread{}
+	}
+	at := now.UTC().Format(time.RFC3339)
+	ev := func(typ, box string) stableEvent { return stableEvent{V: 1, Type: typ, Time: at, Box: box} }
+	key := func(box string, n int) string { return fmt.Sprintf("%s/%d", box, n) }
+	switch e.Type {
+	case api.EventSynced:
+		if tr.synced {
+			return nil // a reconnect's resend
+		}
+		tr.synced = true
+		return []stableEvent{ev("synced", "")}
+	case api.EventBox:
+		if e.Box == nil {
+			return nil
+		}
+		b := *e.Box
+		if prev, ok := tr.boxes[b.ID]; ok && prev == string(b.State) {
+			return nil
+		}
+		tr.boxes[b.ID] = string(b.State)
+		out := ev("box", b.ID)
+		out.State, out.Machine = string(b.State), b.Machine
+		return []stableEvent{out}
+	case api.EventBoxRemoved:
+		delete(tr.boxes, e.ID)
+		for k, t := range tr.threads {
+			if t.Box == e.ID {
+				delete(tr.threads, k)
+			}
+		}
+		return []stableEvent{ev("removed", e.ID)}
+	case api.EventThread:
+		if e.Thread == nil {
+			return nil
+		}
+		t := *e.Thread
+		prev, had := tr.threads[key(t.Box, t.N)]
+		tr.threads[key(t.Box, t.N)] = t
+		if had && prev.State == t.State {
+			return nil
+		}
+		out := ev("thread", t.Box)
+		out.N, out.Agent, out.Title, out.State = t.N, t.Agent, t.Title, string(t.State)
+		events := []stableEvent{out}
+		if had && t.Agent != "" {
+			was := prev.State == api.ThreadWorking || prev.State == api.ThreadVerifying
+			switch {
+			case t.State == api.ThreadExited:
+				f := ev("finished", t.Box)
+				f.N, f.Agent = t.N, t.Agent
+				events = append(events, f)
+			case was && t.State == api.ThreadWaiting:
+				i := ev("idle", t.Box)
+				i.N, i.Agent = t.N, t.Agent
+				events = append(events, i)
+			}
+		}
+		return events
+	case api.EventThreadRemoved:
+		delete(tr.threads, key(e.ID, e.N))
+		out := ev("removed", e.ID)
+		out.N = e.N
+		return []stableEvent{out}
+	case api.EventAlert:
+		if e.Thread == nil {
+			return nil
+		}
+		out := ev("attention", e.Thread.Box)
+		out.N, out.Agent, out.Reason = e.Thread.N, e.Thread.Agent, "waiting"
+		if e.Thread.State == api.ThreadExited {
+			out.Reason = "exited"
+		}
+		return []stableEvent{out}
+	case api.EventWorker, api.EventWorkerRemoved:
+		// Machines aren't part of the stable stream; --raw has them.
+	}
+	return nil
 }
 
 // watchEvents calls f with each event from the machine until the stream ends.

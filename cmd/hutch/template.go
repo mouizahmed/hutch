@@ -351,6 +351,7 @@ func templateCommands() *cobra.Command {
 		}),
 	}
 
+	var versionsJSON bool
 	versions := &cobra.Command{
 		Use:   "versions",
 		Short: "List template versions",
@@ -367,6 +368,14 @@ func templateCommands() *cobra.Command {
 			if err := rpc.Call(ctx, sess, api.TemplateList, api.ProjectParams{Project: repo.ID}, &ts); err != nil {
 				return err
 			}
+			if versionsJSON {
+				if ts == nil {
+					ts = []api.Template{}
+				}
+				enc := json.NewEncoder(os.Stdout)
+				enc.SetIndent("", "  ")
+				return enc.Encode(ts) // newest first: the one new boxes start from
+			}
 			if len(ts) == 0 {
 				fmt.Println("no template versions yet: hutch template snapshot")
 				return nil
@@ -382,6 +391,8 @@ func templateCommands() *cobra.Command {
 			})
 		}),
 	}
+
+	versions.Flags().BoolVar(&versionsJSON, "json", false, "print as JSON, newest (the one new boxes start from) first")
 
 	buildFlags.register(build.Flags())
 	snapFlags.register(snapshot.Flags())

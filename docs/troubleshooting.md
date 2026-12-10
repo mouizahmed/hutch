@@ -12,7 +12,7 @@ Then, depending on what's wrong:
 | --- | --- |
 | `hutch ls`, `hutch status <box>` | What each box and terminal is doing, and why a box is queued |
 | `hutch console <box>` | A box's serial console, even when the box itself is broken |
-| `hutch events` | Box, terminal, and machine changes as they happen |
+| `hutch events` | Box and terminal changes as they happen (`--raw` adds machines) |
 | `ssh <machine> journalctl -u hutchd` | The machine's own log |
 
 Each section below gives a symptom, what usually causes it, and what to do.

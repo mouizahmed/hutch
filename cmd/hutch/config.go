@@ -436,6 +436,7 @@ func configCommands() *cobra.Command {
 	cfgCmd := &cobra.Command{Use: "config", Short: "Show and change settings", GroupID: "setup"}
 
 	var getOn string
+	var getJSON bool
 	get := &cobra.Command{
 		Use:   "get <key>",
 		Short: "Print a setting's effective value and where it comes from",
@@ -449,6 +450,9 @@ func configCommands() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if getJSON {
+				return printJSON(settingJSONOf(s))
+			}
 			fmt.Printf("%s\t(%s)\n", s, from(s))
 			if s.Withheld != nil {
 				fmt.Printf("withheld: %s (not granted to %s)\n", config.Display(s.Withheld), c.ProjectID)
@@ -458,6 +462,7 @@ func configCommands() *cobra.Command {
 	}
 
 	get.Flags().StringVar(&getOn, "on", "", "as one machine has it")
+	get.Flags().BoolVar(&getJSON, "json", false, "print as JSON: the value, and the layer and file it comes from")
 
 	var setLayer layerFlags
 	setOnServer := withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
@@ -582,6 +587,7 @@ func configCommands() *cobra.Command {
 	editFlags.register(edit)
 	projectFlags.register(edit.Flags())
 
+	var explainJSON bool
 	explain := &cobra.Command{
 		Use:   "explain",
 		Short: "Print the effective config for this project, with sources",
@@ -590,6 +596,16 @@ func configCommands() *cobra.Command {
 			c, err := loadConfig(ctx, sess)
 			if err != nil {
 				return err
+			}
+			if explainJSON {
+				out := struct {
+					Project  string        `json:"project,omitempty"`
+					Settings []settingJSON `json:"settings"`
+				}{Project: c.ProjectID, Settings: []settingJSON{}}
+				for _, st := range c.All() {
+					out.Settings = append(out.Settings, settingJSONOf(st))
+				}
+				return printJSON(out)
 			}
 			if c.ProjectID != "" {
 				fmt.Printf("project %s\n\n", c.ProjectID)
@@ -605,6 +621,8 @@ func configCommands() *cobra.Command {
 			})
 		}),
 	}
+
+	explain.Flags().BoolVar(&explainJSON, "json", false, "print as JSON")
 
 	validate := &cobra.Command{
 		Use:   "validate",
@@ -693,6 +711,28 @@ func configCommands() *cobra.Command {
 
 	cfgCmd.AddCommand(get, set, unset, edit, explain, validate, grants, syncCmd)
 	return cfgCmd
+}
+
+// settingJSON is a setting in hutch config get/explain --json: its value as
+// TOML would hold it, the layer it comes from and that layer's file, and for a
+// project's request, the part its grants withhold.
+type settingJSON struct {
+	Key      string `json:"key"`
+	Value    any    `json:"value"`
+	Display  string `json:"display"`
+	Layer    string `json:"layer"`
+	Source   string `json:"source,omitempty"`
+	Withheld any    `json:"withheld,omitempty"`
+}
+
+func settingJSONOf(s config.Setting) settingJSON {
+	return settingJSON{Key: s.Path, Value: s.Raw, Display: s.String(), Layer: s.Layer.String(), Source: s.Source, Withheld: s.Withheld}
+}
+
+func printJSON(v any) error {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
 }
 
 func from(s config.Setting) string {

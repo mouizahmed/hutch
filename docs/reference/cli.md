@@ -49,15 +49,27 @@ hutch diff <box> [flags]
 
 | Flag | |
 | --- | --- |
+| `--json` | print as JSON: files with lines added and removed, untracked files, and the patch (not with `--stat`) |
 | `--stat` | only a summary per file |
 
 ### hutch events
 
-Print box, terminal, and worker changes as JSON lines: first everything as it is now, then a {"type":"synced"} line, then each change as it happens. Types: box, thread, worker (the whole object as it is now), box_removed, thread_removed, worker_removed (with id, and n for a thread), and alert (a terminal whose agent rang the bell or exited while nobody was looking).
+Follow boxes and agents as they change: first every box and terminal as it is now, then each change as it happens, until interrupted.
+
+`--json` prints a stable stream for scripts: one JSON object per line, with "v": 1, "type", "time" (RFC 3339) and, except for synced, "box". Fields may be added; existing ones keep their meaning while "v" is 1.
+
+The types: box, a box appeared or changed state ("state", "machine"); thread, a terminal appeared or changed state ("n", "agent", empty for a command, "title", and "state": working, verifying, waiting or exited); idle, an agent finished its turn and waits for you ("n", "agent"); finished, an agent exited ("n", "agent"); attention, an agent wants you: it rang the bell, a verify round ended, or it exited while nobody was looking ("n", "agent", and "reason": waiting or exited); removed, a box was removed, or with "n" one of its terminals; synced, the current state has been sent and changes follow.
+
+`--raw` prints the machine's own stream, whole box, thread and worker objects, for tools that mirror its state.
 
 ```text
-hutch events
+hutch events [flags]
 ```
+
+| Flag | |
+| --- | --- |
+| `--json` | a stable JSON line per event, for scripts |
+| `--raw` | the machine's stream of whole box, thread and worker objects |
 
 ### hutch exec
 
@@ -360,8 +372,12 @@ hutch template snapshot [flags]
 List template versions.
 
 ```text
-hutch template versions
+hutch template versions [flags]
 ```
+
+| Flag | |
+| --- | --- |
+| `--json` | print as JSON, newest (the one new boxes start from) first |
 
 ## Setup
 
@@ -581,8 +597,12 @@ hutch config edit [flags]
 Print the effective config for this project, with sources.
 
 ```text
-hutch config explain
+hutch config explain [flags]
 ```
+
+| Flag | |
+| --- | --- |
+| `--json` | print as JSON |
 
 ### hutch config get
 
@@ -594,6 +614,7 @@ hutch config get <key> [flags]
 
 | Flag | |
 | --- | --- |
+| `--json` | print as JSON: the value, and the layer and file it comes from |
 | `--on <string>` | as one machine has it |
 
 ### hutch config grants
