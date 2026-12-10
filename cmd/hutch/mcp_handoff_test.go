@@ -79,6 +79,7 @@ func TestMCPHandoffTools(t *testing.T) {
 	if out, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v: %s", err, out)
 	}
+	dirJSON, _ := json.Marshal(repo) // Windows paths have backslashes
 	toolErr := func(msg string) string {
 		t.Helper()
 		res := call(msg)["result"].(map[string]any)
@@ -87,7 +88,7 @@ func TestMCPHandoffTools(t *testing.T) {
 		}
 		return res["content"].([]any)[0].(map[string]any)["text"].(string)
 	}
-	if got := toolErr(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hutch_bring_back","arguments":{"box":"far","dir":"` + repo + `"}}}`); !strings.Contains(got, "run this in a checkout of github.com/acme/other") {
+	if got := toolErr(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hutch_bring_back","arguments":{"box":"far","dir":` + string(dirJSON) + `}}}`); !strings.Contains(got, "run this in a checkout of github.com/acme/other") {
 		t.Fatalf("bring_back into the wrong checkout: %s", got)
 	}
 	if got := toolErr(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"hutch_bring_back","arguments":{}}}`); got != "box is required" {
