@@ -468,8 +468,13 @@ func threadSubcommands() []*cobra.Command {
 func statusCommand() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
-		Use:     "status <box>",
-		Short:   "Show a box, its branch, and its terminals",
+		Use:   "status <box>",
+		Short: "Show a box, its branch, and its terminals",
+		Long: `Show a box, its branch, its model usage and its terminals.
+
+--json prints the box as the API has it. Its "usage" lists, per login, what the
+box's model requests through the keys proxy came to since the machine started:
+"requests", "errors", "input_tokens", "output_tokens" and "last_used".`,
 		GroupID: "boxes",
 		Args:    cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
@@ -489,6 +494,9 @@ func statusCommand() *cobra.Command {
 					fmt.Printf(": %s, only in the box", plural(fmt.Sprint(b.Unpushed), "commit")+" not pushed, "+plural(fmt.Sprint(b.Changes), "uncommitted file"))
 				}
 				fmt.Println()
+			}
+			for _, u := range b.Usage {
+				fmt.Printf("usage %s: %s, %d in / %d out tokens\n", u.Login, plural(fmt.Sprint(u.Requests), "request"), u.InputTokens, u.OutputTokens)
 			}
 			if len(b.Threads) == 0 {
 				return nil

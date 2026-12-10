@@ -58,7 +58,7 @@ Follow boxes and agents as they change: first every box and terminal as it is no
 
 `--json` prints a stable stream for scripts: one JSON object per line, with "v": 1, "type", "time" (RFC 3339) and, except for synced, "box". Fields may be added; existing ones keep their meaning while "v" is 1.
 
-The types: box, a box appeared or changed state ("state", "machine"); thread, a terminal appeared or changed state ("n", "agent", empty for a command, "title", and "state": working, verifying, waiting or exited); idle, an agent finished its turn and waits for you ("n", "agent"); finished, an agent exited ("n", "agent"); attention, an agent wants you: it rang the bell, a verify round ended, or it exited while nobody was looking ("n", "agent", and "reason": waiting or exited); removed, a box was removed, or with "n" one of its terminals; synced, the current state has been sent and changes follow.
+The types: box, a box appeared or changed state ("state", "machine"); thread, a terminal appeared or changed state ("n", "agent", empty for a command, "title", and "state": working, verifying, waiting or exited); idle, an agent finished its turn and waits for you ("n", "agent"); finished, an agent exited ("n", "agent"); attention, an agent wants you: it rang the bell, a verify round ended, or it exited while nobody was looking ("n", "agent", and "reason": waiting or exited); usage, a box's model requests through the keys proxy came to new totals for one login ("login", "requests", "errors", "input_tokens", "output_tokens"; at most every 10 seconds per box); removed, a box was removed, or with "n" one of its terminals; synced, the current state has been sent and changes follow.
 
 `--raw` prints the machine's own stream, whole box, thread and worker objects, for tools that mirror its state.
 
@@ -222,7 +222,9 @@ hutch sleep <box>
 
 ### hutch status
 
-Show a box, its branch, and its terminals.
+Show a box, its branch, its model usage and its terminals.
+
+`--json` prints the box as the API has it. Its "usage" lists, per login, what the box's model requests through the keys proxy came to since the machine started: "requests", "errors", "input_tokens", "output_tokens" and "last_used".
 
 ```text
 hutch status <box> [flags]

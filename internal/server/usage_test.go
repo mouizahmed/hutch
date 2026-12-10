@@ -41,3 +41,60 @@ func TestAuthUsageFromWorkers(t *testing.T) {
 		t.Fatalf("usage = %+v", u)
 	}
 }
+
+// A box carries its usage, and the event stream sends a box's new usage at most
+// every api.UsageEvery, its latest once that has passed (MOU-20).
+func TestBoxUsage(t *testing.T) {
+	s, err := New(Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveWorker(t, s, "w1", api.Worker{ID: "w1", Name: "a", Online: true}, rpc.Mux{})
+	if err := s.store.putBox(api.Box{ID: "x", Worker: "w1", State: "running", Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	report := func(requests int64) []api.Box {
+		t.Helper()
+		raw, _ := json.Marshal(api.Report{Usage: []keys.Usage{{Box: "x", Login: "claude", Requests: requests, InputTokens: 10 * requests, OutputTokens: 2, LastUsed: time.Now()}}})
+		if _, err := s.workerMux("w1")[api.WorkerReport](t.Context(), raw, nil); err != nil {
+			t.Fatal(err)
+		}
+		boxes, err := s.boxList(t.Context(), nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return boxes.([]api.Box)
+	}
+	boxes := report(1)
+	if len(boxes) != 1 || len(boxes[0].Usage) != 1 || boxes[0].Usage[0].Login != "claude" || boxes[0].Usage[0].Requests != 1 || boxes[0].Usage[0].InputTokens != 10 {
+		t.Fatalf("box usage = %+v", boxes)
+	}
+
+	h := newHub()
+	ch, _ := h.subscribe()
+	usageEvents := func() (n int, last []api.BoxUsage) {
+		for {
+			select {
+			case e := <-ch:
+				if e.Type == api.EventUsage {
+					n, last = n+1, e.Usage
+				}
+			default:
+				return
+			}
+		}
+	}
+	h.update(boxes, nil)
+	if n, u := usageEvents(); n != 1 || u[0].Requests != 1 {
+		t.Fatalf("first usage: %d events, %+v", n, u)
+	}
+	h.update(report(2), nil)
+	if n, _ := usageEvents(); n != 0 {
+		t.Fatalf("%d usage events within api.UsageEvery", n)
+	}
+	h.usage["x"] = sentUsage{h.usage["x"].usage, time.Now().Add(-api.UsageEvery)}
+	h.update(report(3), nil)
+	if n, u := usageEvents(); n != 1 || u[0].Requests != 3 {
+		t.Fatalf("after api.UsageEvery: %d events, %+v", n, u)
+	}
+}

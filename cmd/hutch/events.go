@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/hashicorp/yamux"
@@ -34,8 +35,10 @@ and "state": working, verifying, waiting or exited); idle, an agent finished its
 turn and waits for you ("n", "agent"); finished, an agent exited ("n", "agent");
 attention, an agent wants you: it rang the bell, a verify round ended, or it
 exited while nobody was looking ("n", "agent", and "reason": waiting or exited);
-removed, a box was removed, or with "n" one of its terminals; synced, the current
-state has been sent and changes follow.
+usage, a box's model requests through the keys proxy came to new totals for one
+login ("login", "requests", "errors", "input_tokens", "output_tokens"; at most
+every 10 seconds per box); removed, a box was removed, or with "n" one of its
+terminals; synced, the current state has been sent and changes follow.
 
 --raw prints the machine's own stream, whole box, thread and worker objects,
 for tools that mirror its state.`,
@@ -81,6 +84,12 @@ type stableEvent struct {
 	Agent   string `json:"agent,omitempty"`
 	Title   string `json:"title,omitempty"`
 	Reason  string `json:"reason,omitempty"`
+	// A usage event's: one login's totals from the box.
+	Login        string `json:"login,omitempty"`
+	Requests     int64  `json:"requests,omitempty"`
+	Errors       int64  `json:"errors,omitempty"`
+	InputTokens  int64  `json:"input_tokens,omitempty"`
+	OutputTokens int64  `json:"output_tokens,omitempty"`
 }
 
 // line is the event for a person to read.
@@ -114,6 +123,9 @@ func (e stableEvent) line() string {
 		return fmt.Sprintf("%s  %s %s %s", t, what, who, state)
 	case "attention":
 		return fmt.Sprintf("%s  %s %s wants you (%s)", t, what, who, e.Reason)
+	case "usage":
+		return fmt.Sprintf("%s  %s used %s: %s, %d in / %d out tokens", t, what, e.Login,
+			plural(fmt.Sprint(e.Requests), "request"), e.InputTokens, e.OutputTokens)
 	}
 	return fmt.Sprintf("%s  %s %s %s", t, what, who, e.Type)
 }
@@ -124,12 +136,29 @@ func (e stableEvent) line() string {
 type eventTranslator struct {
 	boxes   map[string]string // box -> state
 	threads map[string]api.Thread
+	usage   map[string]api.BoxUsage // box/login -> as last reported
 	synced  bool
+}
+
+// usage is a usage event for each of a box's logins whose totals changed.
+func (tr *eventTranslator) usageEvents(box string, us []api.BoxUsage, at string) []stableEvent {
+	var out []stableEvent
+	for _, u := range us {
+		k := box + "/" + u.Login
+		if prev, ok := tr.usage[k]; ok && prev.Requests == u.Requests && prev.Errors == u.Errors &&
+			prev.InputTokens == u.InputTokens && prev.OutputTokens == u.OutputTokens {
+			continue
+		}
+		tr.usage[k] = u
+		out = append(out, stableEvent{V: 1, Type: "usage", Time: at, Box: box, Login: u.Login, Requests: u.Requests,
+			Errors: u.Errors, InputTokens: u.InputTokens, OutputTokens: u.OutputTokens})
+	}
+	return out
 }
 
 func (tr *eventTranslator) translate(e api.Event, now time.Time) []stableEvent {
 	if tr.boxes == nil {
-		tr.boxes, tr.threads = map[string]string{}, map[string]api.Thread{}
+		tr.boxes, tr.threads, tr.usage = map[string]string{}, map[string]api.Thread{}, map[string]api.BoxUsage{}
 	}
 	at := now.UTC().Format(time.RFC3339)
 	ev := func(typ, box string) stableEvent { return stableEvent{V: 1, Type: typ, Time: at, Box: box} }
@@ -146,15 +175,23 @@ func (tr *eventTranslator) translate(e api.Event, now time.Time) []stableEvent {
 			return nil
 		}
 		b := *e.Box
-		if prev, ok := tr.boxes[b.ID]; ok && prev == string(b.State) {
-			return nil
+		var events []stableEvent
+		if prev, ok := tr.boxes[b.ID]; !ok || prev != string(b.State) {
+			tr.boxes[b.ID] = string(b.State)
+			out := ev("box", b.ID)
+			out.State, out.Machine = string(b.State), b.Machine
+			events = append(events, out)
 		}
-		tr.boxes[b.ID] = string(b.State)
-		out := ev("box", b.ID)
-		out.State, out.Machine = string(b.State), b.Machine
-		return []stableEvent{out}
+		return append(events, tr.usageEvents(b.ID, b.Usage, at)...)
+	case api.EventUsage:
+		return tr.usageEvents(e.ID, e.Usage, at)
 	case api.EventBoxRemoved:
 		delete(tr.boxes, e.ID)
+		for k := range tr.usage {
+			if strings.HasPrefix(k, e.ID+"/") {
+				delete(tr.usage, k)
+			}
+		}
 		for k, t := range tr.threads {
 			if t.Box == e.ID {
 				delete(tr.threads, k)

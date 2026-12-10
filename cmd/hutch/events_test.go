@@ -99,3 +99,31 @@ func TestSettingJSON(t *testing.T) {
 		t.Fatalf("got %s", b)
 	}
 }
+
+// Usage events: a box's usage on first sight and each login whose totals change,
+// from box events and the machine's usage events.
+func TestEventTranslatorUsage(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	var tr eventTranslator
+	u := func(login string, req, in, out int64) api.BoxUsage {
+		return api.BoxUsage{Login: login, Requests: req, InputTokens: in, OutputTokens: out}
+	}
+	es := tr.translate(api.Event{Type: api.EventBox, Box: &api.Box{ID: "b", State: api.BoxRunning, Usage: []api.BoxUsage{u("claude", 1, 10, 2)}}}, now)
+	if len(es) != 2 || es[0].Type != "box" || es[1].Type != "usage" || es[1].Login != "claude" || es[1].Requests != 1 {
+		t.Fatalf("box with usage: %+v", es)
+	}
+	if es := tr.translate(api.Event{Type: api.EventUsage, ID: "b", Usage: []api.BoxUsage{u("claude", 1, 10, 2)}}, now); len(es) != 0 {
+		t.Fatalf("unchanged usage: %+v", es)
+	}
+	es = tr.translate(api.Event{Type: api.EventUsage, ID: "b", Usage: []api.BoxUsage{u("claude", 3, 40, 9), u("provider/vercel", 1, 5, 1)}}, now)
+	if len(es) != 2 || es[0].Requests != 3 || es[1].Login != "provider/vercel" {
+		t.Fatalf("changed usage: %+v", es)
+	}
+	b, _ := json.Marshal(es[0])
+	if string(b) != `{"v":1,"type":"usage","time":"2026-12-10T12:00:00Z","box":"b","login":"claude","requests":3,"input_tokens":40,"output_tokens":9}` {
+		t.Fatalf("usage as JSON: %s", b)
+	}
+	if line := es[0].line(); !strings.HasSuffix(line, "b used claude: 3 requests, 40 in / 9 out tokens") {
+		t.Fatalf("line: %q", line)
+	}
+}

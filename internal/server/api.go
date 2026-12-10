@@ -103,9 +103,15 @@ func (s *Server) boxList(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (an
 			lost[w.ID] = w.Name + " (lost)"
 		}
 	}
+	usage := map[string][]api.BoxUsage{}
+	for _, u := range s.usage() {
+		usage[u.Box] = append(usage[u.Box], api.BoxUsage{Login: u.Login, Requests: u.Requests, Errors: u.Errors,
+			InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, LastUsed: u.LastUsed})
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range boxes {
+		boxes[i].Usage = usage[boxes[i].ID]
 		if len(names) > 1 {
 			boxes[i].Machine = cmp.Or(names[boxes[i].Worker], lost[boxes[i].Worker])
 		}

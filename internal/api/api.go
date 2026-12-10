@@ -446,10 +446,23 @@ type Box struct {
 	// number (durable.ManifestName).
 	UID   string `json:"uid,omitempty"`
 	Owner string `json:"owner,omitempty"`
+	// Usage is what the box's model requests through the keys proxy came to,
+	// per login, since the machine started.
+	Usage []BoxUsage `json:"usage,omitempty"`
 	// Network policy persisted on the box (open | deny | allowlist; inbound: proxy | locked).
 	Egress  keys.EgressMode `json:"egress,omitempty"`
 	Domains []string        `json:"domains,omitempty"`
 	Inbound InboundMode     `json:"inbound,omitempty"`
+}
+
+// BoxUsage is one login's proxied requests and tokens from one box.
+type BoxUsage struct {
+	Login        string    `json:"login"`
+	Requests     int64     `json:"requests"`
+	Errors       int64     `json:"errors,omitempty"`
+	InputTokens  int64     `json:"input_tokens,omitempty"`
+	OutputTokens int64     `json:"output_tokens,omitempty"`
+	LastUsed     time.Time `json:"last_used"`
 }
 
 // InboundMode is who may reach a box's ports.
@@ -820,9 +833,10 @@ type Event struct {
 	Box    *Box      `json:"box,omitempty"`
 	Thread *Thread   `json:"thread,omitempty"`
 	Worker *Worker   `json:"worker,omitempty"`
-	// ID and N name what was removed.
-	ID string `json:"id,omitempty"`
-	N  int    `json:"n,omitempty"`
+	// ID and N name what was removed; ID and Usage, whose usage changed.
+	ID    string     `json:"id,omitempty"`
+	N     int        `json:"n,omitempty"`
+	Usage []BoxUsage `json:"usage,omitempty"`
 }
 
 // EventType says what an Event carries.
@@ -840,7 +854,12 @@ const (
 	EventAlert EventType = "alert"
 	// EventSynced follows the current state when a stream starts.
 	EventSynced EventType = "synced"
+	// EventUsage is a box's new usage (ID, Usage), at most every UsageEvery.
+	EventUsage EventType = "usage"
 )
+
+// UsageEvery is how often a busy box's usage events come at most.
+const UsageEvery = 10 * time.Second
 
 type ThreadParams struct {
 	Box      string          `json:"box"`

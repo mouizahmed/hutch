@@ -23,11 +23,19 @@ type hub struct {
 	workers map[string]api.Worker
 	subs    map[chan api.Event]bool
 	dirty   bool
+	// usage is each box's usage as last sent, and when: a busy box's usage goes
+	// out at most every api.UsageEvery, its latest on the first list after that.
+	usage map[string]sentUsage
+}
+
+type sentUsage struct {
+	usage []api.BoxUsage
+	at    time.Time
 }
 
 func newHub() *hub {
 	return &hub{kick: make(chan struct{}, 1), boxes: map[string]api.Box{}, workers: map[string]api.Worker{},
-		subs: map[chan api.Event]bool{}, dirty: true}
+		subs: map[chan api.Event]bool{}, dirty: true, usage: map[string]sentUsage{}}
 }
 
 // changed asks for a new list; changes made while one is taken are folded into
@@ -108,9 +116,18 @@ func (h *hub) update(boxes []api.Box, workers []api.Worker) {
 			}
 		}
 	}
+	now := time.Now()
+	for _, b := range boxes {
+		sent := h.usage[b.ID]
+		if !slices.EqualFunc(sent.usage, b.Usage, usageEqual) && now.Sub(sent.at) >= api.UsageEvery {
+			out = append(out, api.Event{Type: api.EventUsage, ID: b.ID, Usage: b.Usage})
+			h.usage[b.ID] = sentUsage{b.Usage, now}
+		}
+	}
 	for id := range h.boxes {
 		if _, ok := next[id]; !ok {
 			out = append(out, api.Event{Type: api.EventBoxRemoved, ID: id})
+			delete(h.usage, id)
 		}
 	}
 	nextWorkers := make(map[string]api.Worker, len(workers))
@@ -262,6 +279,11 @@ func boxEqual(a, b api.Box) bool {
 		a.Path == b.Path &&
 		a.UID == b.UID &&
 		a.Owner == b.Owner
+}
+
+func usageEqual(a, b api.BoxUsage) bool {
+	return a.Login == b.Login && a.Requests == b.Requests && a.Errors == b.Errors &&
+		a.InputTokens == b.InputTokens && a.OutputTokens == b.OutputTokens
 }
 
 func threadEqual(a, b api.Thread) bool {
