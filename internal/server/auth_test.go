@@ -1029,3 +1029,43 @@ func TestForeignAuthEnv(t *testing.T) {
 		t.Fatalf("claude's own API key stays: %q", got)
 	}
 }
+
+// hutch run --provider: the headless command gets the provider's environment and
+// arguments as a thread's does, without other agents' API-key variables (MOU-146).
+func TestHeadlessArgvProvider(t *testing.T) {
+	s := newTestServer(t)
+	ctx := context.Background()
+	for _, p := range []api.AuthSetParams{
+		{Name: "openrouter", Kind: "provider", Protocol: "openai", BaseURL: "https://openrouter.ai/api/v1", APIKey: "sk-or-v1-realsecret1234567890"},
+		{Name: "opencode", APIKey: "sk-ant-api03-real-opencode-secret-1"},
+	} {
+		raw, _ := json.Marshal(p)
+		if _, err := s.authSet(ctx, raw, nil); err != nil {
+			t.Fatalf("authSet %s: %v", p.Name, err)
+		}
+	}
+	if err := s.store.ensureWorker("w1", "w1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.putBox(api.Box{ID: "b1", Worker: "w1", State: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.setBoxCredentials("b1", []string{"*"}); err != nil {
+		t.Fatal(err)
+	}
+	set := agents.Builtin()
+	argv, err := s.headlessArgv(ctx, api.RunParams{ID: "b1", Agent: "codex", Prompt: "hi", Autonomy: agents.AutonomyFull, Model: "openai/gpt-4o-mini", Provider: "openrouter"}, set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := strings.Join(argv, " ")
+	if !strings.HasPrefix(a, "env -u ANTHROPIC_API_KEY OPENAI_BASE_URL=https://openrouter.ai/api/v1 OPENAI_API_KEY=") ||
+		!strings.Contains(a, " codex exec --json ") || !strings.Contains(a, `-c model_providers.hutch.base_url="https://openrouter.ai/api/v1"`) ||
+		!strings.HasSuffix(a, " hi") || strings.Contains(a, "realsecret") {
+		t.Fatalf("argv %q", argv)
+	}
+	plain, err := s.headlessArgv(ctx, api.RunParams{ID: "b1", Agent: "opencode", Prompt: "hi", Autonomy: agents.AutonomyFull}, set)
+	if err != nil || plain[0] != "opencode" {
+		t.Fatalf("opencode keeps its own key, no env wrapper: %q %v", plain, err)
+	}
+}

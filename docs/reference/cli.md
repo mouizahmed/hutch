@@ -194,6 +194,7 @@ hutch run <box> "<prompt>" [flags]
 | `--dir <string>` | subdirectory inside /workspace to run in |
 | `--json` | emit newline-delimited JSON of each headless event on stdout |
 | `--model <string>` | the agent's model (default: the agent's own) |
+| `--provider <string>` | custom provider configured via hutch auth provider add |
 | `--resume <string>` | resume an existing headless agent session ID |
 
 ### hutch send

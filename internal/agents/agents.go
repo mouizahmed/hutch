@@ -566,7 +566,7 @@ func (s Set) ResumeArgv(agent string, autonomy Autonomy, sessionID string) ([]st
 
 // HeadlessArgv returns a non-interactive / structured command for the agent,
 // choosing headless_resume when sessionID is non-empty and headless otherwise.
-func (s Set) HeadlessArgv(agent, prompt string, autonomy Autonomy, model, sessionID string) ([]string, error) {
+func (s Set) HeadlessArgv(agent, prompt string, autonomy Autonomy, model, sessionID string, extra ...string) ([]string, error) {
 	a, err := s.agent(agent)
 	if err != nil {
 		return nil, err
@@ -580,7 +580,7 @@ func (s Set) HeadlessArgv(agent, prompt string, autonomy Autonomy, model, sessio
 	} else if tmpl == "" {
 		return nil, fmt.Errorf("the %s adapter has no headless command", agent)
 	}
-	flags := slices.Clone(a.Autonomy[autonomy])
+	flags := append(slices.Clone(a.Autonomy[autonomy]), extra...)
 	if model != "" {
 		if a.Model == "" {
 			return nil, fmt.Errorf("the %s adapter has no model setting, so a model can't be chosen", agent)

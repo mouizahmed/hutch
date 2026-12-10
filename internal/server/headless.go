@@ -42,15 +42,6 @@ func (s *Server) runHeadless(ctx context.Context, p api.RunParams, emit func(hea
 	if err != nil {
 		return err
 	}
-	argv, err := set.HeadlessArgv(p.Agent, p.Prompt, p.Autonomy, p.Model, p.SessionID)
-	if err != nil {
-		return err
-	}
-	if len(argv) == 0 {
-		return fmt.Errorf("the %s adapter has an empty headless command", p.Agent)
-	}
-	format := set.HeadlessFormat(p.Agent)
-
 	b, err := s.store.box(p.ID)
 	if err != nil {
 		return err
@@ -59,6 +50,11 @@ func (s *Server) runHeadless(ctx context.Context, p api.RunParams, emit func(hea
 	if err != nil {
 		return err
 	}
+	argv, err := s.headlessArgv(ctx, p, set)
+	if err != nil {
+		return err
+	}
+	format := set.HeadlessFormat(p.Agent)
 
 	w, err := s.awake(ctx, p.ID)
 	if err != nil {
@@ -156,4 +152,40 @@ func (s *Server) boxRunStream(ctx context.Context, params json.RawMessage, conn 
 	return s.runHeadless(ctx, p, func(ev headless.Event) error {
 		return wire.Write(conn, ev)
 	})
+}
+
+// headlessArgv is a headless run's command: the agent's headless command, with a
+// custom provider's arguments and environment when the run names one, and
+// without other agents' API-key variables, as a thread's.
+func (s *Server) headlessArgv(ctx context.Context, p api.RunParams, set agents.Set) ([]string, error) {
+	var env, args []string
+	if p.Provider != "" {
+		var err error
+		if env, args, err = s.threadProvider(ctx, p.ID, p.Agent, p.Provider, set); err != nil {
+			return nil, err
+		}
+	}
+	argv, err := set.HeadlessArgv(p.Agent, p.Prompt, p.Autonomy, p.Model, p.SessionID, args...)
+	if err != nil {
+		return nil, err
+	}
+	if len(argv) == 0 {
+		return nil, fmt.Errorf("the %s adapter has an empty headless command", p.Agent)
+	}
+	creds, err := s.store.boxCredentials(p.ID)
+	if err != nil {
+		return nil, err
+	}
+	unset, err := s.foreignAuthEnv(creds, p.Agent, set)
+	if err != nil {
+		return nil, err
+	}
+	if len(env) == 0 && len(unset) == 0 {
+		return argv, nil
+	}
+	pre := []string{"env"}
+	for _, n := range unset {
+		pre = append(pre, "-u", n)
+	}
+	return append(append(pre, env...), argv...), nil
 }
