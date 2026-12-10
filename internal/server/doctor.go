@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/bucket"
 	"github.com/mouizahmed/hutch/internal/link"
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/version"
@@ -71,6 +72,7 @@ func (s *Server) doctor(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 		} else {
 			check("machine", "backup", nil, "current", "")
 		}
+		r.Checks = append(r.Checks, bucketChecks(ctx, v)...)
 	}
 
 	ws, err := s.store.workers()
@@ -264,4 +266,34 @@ func (s *Server) doctorLead(ctx context.Context) []api.Check {
 		c.Detail = fmt.Sprintf("this machine leads at term %d (%s)", h.Term, h.Address)
 	}
 	return []api.Check{c}
+}
+
+// bucketChecks are the bucket's protection against a key holder replacing or
+// deleting objects, and how workers write to it.
+func bucketChecks(ctx context.Context, v *vault) []api.Check {
+	s3, ok := v.bucket.(*bucket.S3)
+	if !ok {
+		return nil
+	}
+	c := api.Check{Area: "machine", Name: "bucket versioning", Status: "ok"}
+	p, err := s3.Protection(ctx)
+	switch {
+	case err != nil:
+		c.Status, c.Detail = "warn", "can't tell whether the bucket keeps old versions: "+err.Error()
+		c.Fix = "if your provider offers versioning or Object Lock, turn it on, so objects replaced or deleted can be recovered"
+	case p.ObjectLock:
+		c.Detail = "Object Lock on"
+	case p.Versioning == "Enabled":
+		c.Detail = "versioning on"
+	default:
+		c.Status, c.Detail = "warn", "off: objects the lead replaces or deletes, or bad snapshots a compromised worker writes of its boxes, can't be recovered"
+		c.Fix = "turn on versioning at your provider, with a lifecycle rule that expires noncurrent versions after 30 days"
+	}
+	out := []api.Check{c}
+	w := api.Check{Area: "machine", Name: "workers' chunks", Status: "ok", Detail: "straight to the bucket, on presigned creates"}
+	if !v.creates(ctx) {
+		w.Status, w.Detail = "warn", "through this machine: the bucket doesn't refuse a presigned PUT that would replace an object"
+		w.Fix = "nothing to do; checkpoints from other machines use this machine's bandwidth"
+	}
+	return append(out, w)
 }

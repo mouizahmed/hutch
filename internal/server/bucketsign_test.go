@@ -326,3 +326,29 @@ func TestBucketKey(t *testing.T) {
 		t.Fatal("the revoked key still reads")
 	}
 }
+
+func TestBucketChecks(t *testing.T) {
+	for _, tc := range []struct {
+		versioning         string
+		noCreates          bool
+		protected, creates string
+	}{
+		{"", false, "warn", "ok"},
+		{"Enabled", false, "ok", "ok"},
+		{"Suspended", true, "warn", "warn"},
+	} {
+		fake := bucket.NewFakeS3()
+		fake.Versioning, fake.NoCreates = tc.versioning, tc.noCreates
+		srv := httptest.NewServer(fake)
+		fake.Config.Endpoint = srv.URL
+		b, err := bucket.New(fake.Config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checks := bucketChecks(t.Context(), &vault{bucket: b, cfg: fake.Config})
+		srv.Close()
+		if len(checks) != 2 || checks[0].Status != tc.protected || checks[1].Status != tc.creates {
+			t.Errorf("versioning %q, no creates %v: %+v", tc.versioning, tc.noCreates, checks)
+		}
+	}
+}

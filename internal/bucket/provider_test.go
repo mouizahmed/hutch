@@ -28,3 +28,20 @@ func TestProvider(t *testing.T) {
 		t.Errorf("presigned create: %v", err)
 	}
 }
+
+func TestProviderProtection(t *testing.T) {
+	raw := os.Getenv("HUTCH_TEST_BUCKET")
+	if raw == "" {
+		t.Skip("HUTCH_TEST_BUCKET is not set")
+	}
+	var cfg Config
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.Protection(t.Context())
+	t.Logf("versioning %q, object lock %v, err %v", p.Versioning, p.ObjectLock, err)
+}

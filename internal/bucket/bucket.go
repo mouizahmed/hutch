@@ -396,3 +396,48 @@ func readList(body io.ReadCloser) (listPage, error) {
 	}
 	return out, nil
 }
+
+// Protection is what lets an operator recover objects a key holder replaced or
+// deleted: the bucket's versioning, and its Object Lock.
+type Protection struct {
+	Versioning string // "Enabled", "Suspended", or "" (never enabled)
+	ObjectLock bool
+}
+
+// Protection reads the bucket's versioning and Object Lock settings. A provider
+// without the API returns an error.
+func (s *S3) Protection(ctx context.Context) (Protection, error) {
+	var p Protection
+	resp, err := s.do(ctx, http.MethodGet, "", url.Values{"versioning": {""}}, nil, nil)
+	if err != nil {
+		return p, err
+	}
+	var v struct {
+		Status string `xml:"Status"`
+	}
+	err = xml.NewDecoder(resp.Body).Decode(&v)
+	drainAndClose(resp.Body)
+	if err != nil {
+		return p, fmt.Errorf("bucket versioning: %w", err)
+	}
+	p.Versioning = v.Status
+	resp, err = s.do(ctx, http.MethodGet, "", url.Values{"object-lock": {""}}, nil, nil)
+	if errors.Is(err, ErrNotFound) {
+		return p, nil
+	}
+	if err != nil {
+		// AWS answers 404 ObjectLockConfigurationNotFoundError; others may
+		// not have the API.
+		if strings.Contains(err.Error(), "ObjectLockConfigurationNotFound") {
+			return p, nil
+		}
+		return p, err
+	}
+	var l struct {
+		Enabled string `xml:"ObjectLockEnabled"`
+	}
+	err = xml.NewDecoder(resp.Body).Decode(&l)
+	drainAndClose(resp.Body)
+	p.ObjectLock = l.Enabled == "Enabled"
+	return p, err
+}

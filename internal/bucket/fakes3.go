@@ -3,6 +3,7 @@ package bucket
 import (
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -20,6 +21,11 @@ type FakeS3 struct {
 	Config Config
 	// Keys are more access keys it accepts, to their secrets.
 	Keys map[string]string
+	// Versioning is the status it reports, "" for never enabled.
+	Versioning string
+	// NoCreates makes it ignore If-None-Match on presigned PUTs, as a provider
+	// that doesn't enforce presigned creates does.
+	NoCreates bool
 }
 
 // secret is the secret of access key ak, if the bucket accepts it.
@@ -64,6 +70,10 @@ func (f *FakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	switch {
+	case r.Method == http.MethodGet && key == "" && r.URL.Query().Has("versioning"):
+		fmt.Fprintf(w, "<VersioningConfiguration><Status>%s</Status></VersioningConfiguration>", f.Versioning)
+	case r.Method == http.MethodGet && key == "" && r.URL.Query().Has("object-lock"):
+		http.Error(w, "<Error><Code>ObjectLockConfigurationNotFoundError</Code></Error>", http.StatusNotFound)
 	case r.Method == http.MethodGet && key == "" && r.URL.Query().Get("list-type") == "2":
 		objs, _ := f.List(ctx, r.URL.Query().Get("prefix"))
 		type content struct {
@@ -99,7 +109,7 @@ func (f *FakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		ifAbsent := r.Header.Get("If-None-Match") == "*"
+		ifAbsent := r.Header.Get("If-None-Match") == "*" && !(f.NoCreates && r.URL.Query().Has("X-Amz-Signature"))
 		if err := f.Put(ctx, key, data, ifAbsent); errors.Is(err, ErrExists) {
 			http.Error(w, "PreconditionFailed", http.StatusPreconditionFailed)
 		}

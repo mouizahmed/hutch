@@ -103,6 +103,10 @@ Each section below gives a symptom, what usually causes it, and what to do.
 
 **Doctor: no bucket.** Losing the machine loses its boxes. Add one: `hutch machine bucket`.
 
+**Doctor: bucket versioning off.** The lead's key can replace or delete anything in the bucket, and a compromised worker can write bad snapshots of its own boxes. With versioning (or Object Lock) on, you can get the old objects back from your provider. Turn it on, with a lifecycle rule that expires noncurrent versions after 30 days so garbage collection still frees space.
+
+**Doctor: workers' chunks go through this machine.** The bucket doesn't refuse a presigned upload that would replace an object, so other machines send their checkpoints' chunks through the lead, which checks them. It's as safe, but uses the lead's bandwidth.
+
 **`the bucket doesn't support conditional writes`.** Hutch needs `If-None-Match` on writes, so two machines can't overwrite each other's snapshots. Use a provider that supports it, like AWS S3.
 
 **`hutch machine gc`: the bucket must support conditional deletes.** Garbage collection deletes nothing until it does; backups and restores still work. Use a provider that supports `If-Match` on delete, like AWS S3.
