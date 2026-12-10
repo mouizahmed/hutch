@@ -322,3 +322,17 @@ func TestParsePiJSON(t *testing.T) {
 		t.Fatalf("sysStart = %+v, sysEnd = %+v, retry = %+v, failed = %+v", sysStart, sysEnd, retry, failed)
 	}
 }
+
+func TestParseAgyJSON(t *testing.T) {
+	ok := ParseLine("agy-json", []byte(`{"conversation_id":"c-1","status":"SUCCESS","response":"hi","error":"","num_turns":1,"usage":{"input_tokens":10,"output_tokens":2}}`))
+	if len(ok) != 2 || ok[0].Type != EventSession || ok[0].SessionID != "c-1" || ok[1].Type != EventResult || ok[1].Text != "hi" || ok[1].IsError || ok[1].Usage.InputTokens != 10 {
+		t.Errorf("success = %+v", ok)
+	}
+	failed := ParseLine("agy-json", []byte(`{"conversation_id":"c-2","status":"ERROR","response":"","error":"Individual quota reached.","usage":{"input_tokens":0}}`))
+	if len(failed) != 3 || failed[1].Type != EventError || failed[1].Text != "Individual quota reached." || failed[2].Type != EventResult || !failed[2].IsError {
+		t.Errorf("error = %+v", failed)
+	}
+	if got := ParseLine("agy-json", []byte("plain text")); len(got) != 1 || got[0].Type != EventText {
+		t.Errorf("plain = %+v", got)
+	}
+}

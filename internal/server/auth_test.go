@@ -431,7 +431,7 @@ func TestAgentsToInstallIsEveryAgent(t *testing.T) {
 	}
 	// Every box gets every agent, logged in or not.
 	install, skipped := s.agentsToInstall(set)
-	if names(install) != "claude,codex,opencode,pi" || len(skipped) != 0 {
+	if names(install) != "agy,claude,codex,opencode,pi" || len(skipped) != 0 {
 		t.Fatalf("install %s, skipped %s", names(install), names(skipped))
 	}
 	// The agents setting narrows it.
@@ -440,7 +440,7 @@ func TestAgentsToInstallIsEveryAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	install, skipped = s.agentsToInstall(set)
-	if names(install) != "codex" || names(skipped) != "claude,opencode,pi" {
+	if names(install) != "codex" || names(skipped) != "agy,claude,opencode,pi" {
 		t.Fatalf("with agents = [codex]: install %s, skipped %s", names(install), names(skipped))
 	}
 }

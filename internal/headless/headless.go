@@ -55,6 +55,8 @@ func ParseLine(format string, line []byte) []Event {
 		return nil
 	}
 	switch format {
+	case "agy-json":
+		return parseAgyResult(trimmed)
 	case "claude-stream-json":
 		return parseClaudeLine(trimmed)
 	case "codex-jsonl":
@@ -160,6 +162,28 @@ func stringifyContent(raw json.RawMessage) string {
 		}
 	}
 	return string(trimmed)
+}
+
+// Print mode emits one JSON result for the turn, including on a timeout.
+func parseAgyResult(line []byte) []Event {
+	var result struct {
+		ID       string `json:"conversation_id"`
+		Response string `json:"response"`
+		Error    string `json:"error"`
+		Status   string `json:"status"`
+		Usage    *Usage `json:"usage"`
+	}
+	if !parseJSONObject(line, &result) || result.Status == "" {
+		return []Event{{Type: EventText, Text: string(line)}}
+	}
+	var events []Event
+	if result.ID != "" {
+		events = append(events, Event{Type: EventSession, SessionID: result.ID})
+	}
+	if result.Error != "" {
+		events = append(events, Event{Type: EventError, Text: result.Error, IsError: true, SessionID: result.ID})
+	}
+	return append(events, Event{Type: EventResult, SessionID: result.ID, Text: result.Response, Usage: result.Usage, IsError: result.Status != "SUCCESS", Raw: cloneRaw(line)})
 }
 
 // --- claude-stream-json ---
