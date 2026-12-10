@@ -19,11 +19,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/mouizahmed/hutch/internal/api"
 )
@@ -83,9 +85,22 @@ type Builder struct {
 
 func (b *Builder) Dir(name string) string { return filepath.Join(b.Root, "images", name) }
 
+var validName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+
+// checkName refuses an image name that isn't one directory under images/.
+func checkName(name string) error {
+	if !validName.MatchString(name) {
+		return fmt.Errorf("invalid image name %q: letters, digits, '.', '_' and '-', starting with a letter or digit", name)
+	}
+	return nil
+}
+
 // Get returns a built image's description.
 func (b *Builder) Get(name string) (Info, error) {
 	var info Info
+	if err := checkName(name); err != nil {
+		return info, err
+	}
 	data, err := os.ReadFile(filepath.Join(b.Dir(name), "image.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return info, fmt.Errorf("no image %q", name)
@@ -123,6 +138,9 @@ func (b *Builder) BuildDefault(ctx context.Context, out io.Writer) (Info, error)
 
 // FromRef builds an image that is a published image plus Hutch's layer.
 func (b *Builder) FromRef(ctx context.Context, name, ref string, pins []string, out io.Writer, noCache bool) (Info, error) {
+	if ref == "" || strings.ContainsFunc(ref, unicode.IsSpace) {
+		return Info{}, fmt.Errorf("invalid image reference %q", ref)
+	}
 	return b.Build(ctx, name, map[string][]byte{"Dockerfile": []byte("FROM " + ref + "\n")}, pins, out, noCache)
 }
 
@@ -130,6 +148,9 @@ func (b *Builder) FromRef(ctx context.Context, name, ref string, pins []string, 
 // into image name, replacing any image of that name. Base images named in pins
 // ("ref@sha256:…") are used at those digests, whatever their tags point to now.
 func (b *Builder) Build(ctx context.Context, name string, files map[string][]byte, pins []string, out io.Writer, noCache bool) (Info, error) {
+	if err := checkName(name); err != nil {
+		return Info{}, err
+	}
 	layout := filepath.Join(b.Dir(Default), "oci")
 	digest, err := layoutDigest(layout)
 	if err != nil {
@@ -465,18 +486,31 @@ func (b *Builder) ensure() error {
 // networks, link-local (cloud metadata), and the machine itself.
 var blocked = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16"}
 
+// firewall keeps build steps off the machine and private networks. The
+// private ranges are dropped in the raw table, before any filter chain: the CNI
+// bridge plugin inserts its own FORWARD rules, which accept the step's traffic,
+// above anything put in FORWARD before it.
 func firewall() error {
-	rules := [][]string{{"INPUT", "-s", buildNet, "-m", "conntrack", "--ctstate", "NEW", "-j", "DROP"}}
-	for _, c := range blocked {
-		rules = append(rules, []string{"FORWARD", "-s", buildNet, "-d", c, "-j", "DROP"})
-	}
-	for _, r := range rules {
-		if exec.Command("iptables", append([]string{"-C"}, r...)...).Run() == nil {
+	for _, r := range firewallRules() {
+		if exec.Command("iptables", append([]string{"-t", r.table, "-C"}, r.rule...)...).Run() == nil {
 			continue
 		}
-		if out, err := exec.Command("iptables", append([]string{"-I"}, r...)...).CombinedOutput(); err != nil {
+		if out, err := exec.Command("iptables", append([]string{"-t", r.table, "-I"}, r.rule...)...).CombinedOutput(); err != nil {
 			return fmt.Errorf("iptables: %w: %s", err, out)
 		}
 	}
 	return nil
+}
+
+type tableRule struct {
+	table string
+	rule  []string
+}
+
+func firewallRules() []tableRule {
+	rules := []tableRule{{"filter", []string{"INPUT", "-s", buildNet, "-m", "conntrack", "--ctstate", "NEW", "-j", "DROP"}}}
+	for _, c := range blocked {
+		rules = append(rules, tableRule{"raw", []string{"PREROUTING", "-s", buildNet, "-d", c, "-j", "DROP"}})
+	}
+	return rules
 }
