@@ -41,7 +41,7 @@ Every `gc.interval` (24 hours), the machine deletes old snapshots and the chunks
 hutch machine gc
 ```
 
-Only the lead holds the bucket's key. Other machines read and write through URLs the lead signs for them, one object at a time, and only for the boxes they run: they can add chunks and their boxes' snapshots, but never replace or delete anything. If your machines ran a Hutch from before this, they kept the key on disk: replace it with a new one at your provider once they're upgraded. The lead itself can still delete everything, so turn on your provider's object versioning or retention if you need to recover from a compromised lead.
+Only the lead holds the bucket's key. Other machines read and write through URLs the lead signs for them, one object at a time, and only for the boxes they run: they can add chunks and their boxes' snapshots, but never replace or delete anything. Machines that ran an older Hutch kept the key on disk; upgrading removes it, but a copy taken before then still works until the key is replaced, which Hutch can't do yet. The lead itself can still delete everything, so turn on your provider's object versioning or retention if you need to recover from a compromised lead.
 
 ## A lost machine
 
