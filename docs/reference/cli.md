@@ -348,6 +348,18 @@ hutch template build [flags]
 | `--memory <string>` | memory of every box, like 8G (skips the project form) |
 | `--yes` | accept the project settings as they are |
 
+### hutch template rm
+
+Remove an old template version (v2 or 2): its box for each class and its record, as pruning does. It refuses the newest version, which new boxes start from, and a version boxes were forked from, since moving or handing those boxes off later builds on it; `--force` removes that anyway.
+
+```text
+hutch template rm <version> [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--force` | remove it even if boxes were forked from it |
+
 ### hutch template shell
 
 Open a shell on the template box.

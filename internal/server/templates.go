@@ -11,6 +11,7 @@ import (
 	"log"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -783,37 +784,82 @@ func (s *Server) pruneVersions(ctx context.Context, project string) {
 	}
 	keep := int(cfg.Int("retention.template_versions"))
 	for i, v := range versions {
-		if i < keep || inUse[v.Version] || commits[v.Commit] {
+		if i < keep || len(inUse[v.Version]) > 0 || len(commits[v.Commit]) > 0 {
 			continue
 		}
-		builds, err := s.store.templateBuilds(project, v.Version)
-		if err != nil {
+		if err := s.removeVersion(ctx, v); err != nil {
 			log.Printf("prune %s v%d: %v", project, v.Version, err)
-			continue
-		}
-		failed := false
-		for _, b := range builds {
-			if b.box != v.Box {
-				if err := s.removeBox(ctx, b.box); err != nil {
-					log.Printf("prune %s v%d (%s): %v", project, v.Version, b.box, err)
-					failed = true
-					break
-				}
-			}
-		}
-		if failed {
-			continue
-		}
-		if err := s.removeBox(ctx, v.Box); err != nil {
-			log.Printf("prune %s v%d: %v", project, v.Version, err)
-			continue
-		}
-		if err := s.store.deleteTemplate(project, v.Version); err != nil {
-			log.Printf("prune %s v%d: delete template: %v", project, v.Version, err)
 			continue
 		}
 		log.Printf("pruned template %s v%d", project, v.Version)
 	}
+}
+
+// removeVersion removes a template version: each class's build, then its own
+// box, then its record. Pruning and hutch template rm both remove this way.
+func (s *Server) removeVersion(ctx context.Context, v api.Template) error {
+	builds, err := s.store.templateBuilds(v.Project, v.Version)
+	if err != nil {
+		return err
+	}
+	for _, b := range builds {
+		if b.box != v.Box {
+			if err := s.removeBox(ctx, b.box); err != nil {
+				return fmt.Errorf("%s: %w", b.box, err)
+			}
+		}
+	}
+	if err := s.removeBox(ctx, v.Box); err != nil {
+		return err
+	}
+	if err := s.store.deleteTemplate(v.Project, v.Version); err != nil {
+		return fmt.Errorf("delete template: %w", err)
+	}
+	return nil
+}
+
+// templateRm removes one of a project's template versions. It refuses the
+// newest, which new boxes start from, and without Force one a box was forked from.
+func (s *Server) templateRm(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+	var p api.TemplateRmParams
+	if err := rpc.Decode(params, &p); err != nil {
+		return nil, err
+	}
+	if p.Version <= 0 {
+		return nil, rpc.Errorf(rpc.Invalid, "version must be a positive number, like v2")
+	}
+	versions, err := s.store.templates(p.Project)
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(versions, func(t api.Template) bool { return t.Version == p.Version })
+	if i < 0 {
+		return nil, rpc.Errorf(rpc.NotFound, "%s has no template v%d", p.Project, p.Version)
+	}
+	v := versions[i]
+	if i == 0 {
+		return nil, rpc.Errorf(rpc.Conflict, "v%d is the newest template version, which new boxes start from; snapshot a newer one first", v.Version)
+	}
+	if !p.Force {
+		inUse, commits, err := s.store.versionsInUse(p.Project)
+		if err != nil {
+			return nil, err
+		}
+		boxes := slices.Concat(inUse[v.Version], commits[v.Commit])
+		if len(boxes) > 0 {
+			noun := "boxes"
+			if len(boxes) == 1 {
+				noun = "box"
+			}
+			return nil, rpc.Errorf(rpc.Conflict, "v%d is the base of %d %s (%s); moving or handing them off later builds on v%d: --force removes it anyway",
+				v.Version, len(boxes), noun, strings.Join(boxes, ", "), v.Version)
+		}
+	}
+	if err := s.removeVersion(ctx, v); err != nil {
+		return nil, fmt.Errorf("remove v%d: %w", v.Version, err)
+	}
+	log.Printf("removed template %s v%d", p.Project, v.Version)
+	return nil, nil
 }
 
 // pruneAll applies template retention to every project, as workers connect.

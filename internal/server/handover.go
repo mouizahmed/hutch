@@ -28,7 +28,7 @@ import (
 var changing = []string{api.BoxBoot, api.BoxFork, api.BoxRm, api.BoxMove, api.BoxResize, api.UserPutConfig,
 	api.AuthSet, api.AuthRm, api.AuthOAuthComplete,
 	api.ProjectInit, api.ProjectConfirm, api.ProjectRm, api.TemplateBuild,
-	api.TemplateSnapshot, api.TemplateBox, api.SecretsPut, api.ConfigPut, api.ServerInit, api.ServerGC,
+	api.TemplateSnapshot, api.TemplateBox, api.TemplateRm, api.SecretsPut, api.ConfigPut, api.ServerInit, api.ServerGC,
 	api.WorkerRm, api.MachineToken}
 
 // gate counts the changing calls under way; once closed it refuses new ones.
