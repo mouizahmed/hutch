@@ -10,11 +10,36 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/mouizahmed/hutch/internal/rpc"
 )
+
+// A box can't be made from an image the machine lacks: the refusal lists the
+// images there are, and leaves no box directory behind.
+func TestBootMissingImage(t *testing.T) {
+	root := t.TempDir()
+	for _, d := range []string{"images/base", "images/half"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "images/base/rootfs.ext4"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w := &Worker{Root: root}
+	_, err := w.Boot(t.Context(), "probe", "default", 1, 1024, 0, Idle{}, nil, nil)
+	if rpc.KindOf(err) != rpc.Invalid || !strings.Contains(err.Error(), "images here: base") || strings.Contains(err.Error(), "half") {
+		t.Fatalf("Boot with a missing image: %v", err)
+	}
+	if _, err := os.Stat(w.boxDir("probe")); err == nil {
+		t.Fatal("box directory left behind")
+	}
+}
 
 // TestLockStabilityAcrossConcurrentRemove verifies that lock() re-acquires the
 // current path inode when another goroutine unlinks the lock file (as Remove or
