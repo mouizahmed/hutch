@@ -561,7 +561,7 @@ func install(r remote, p probe, a artifacts, st storagePlan, start bool) error {
 		if err := step("Firecracker "+fcVersion, "installing Firecracker "+fcVersion, r.run(fmt.Sprintf(`
 if [ ! -x %[1]s/firecracker ]; then
   t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
-  curl -fsSL -o "$t/fc.tgz" https://github.com/firecracker-microvm/firecracker/releases/download/%[2]s/%[3]s
+  curl -fsSL --retry 5 --retry-all-errors -o "$t/fc.tgz" https://github.com/firecracker-microvm/firecracker/releases/download/%[2]s/%[3]s
   echo "%[4]s  $t/fc.tgz" | sha256sum -c --quiet
   tar -C "$t" -xzf "$t/fc.tgz"
   sudo mkdir -p %[1]s
@@ -576,7 +576,7 @@ fi`, fc, fcVersion, tgz, fcSHA256[arch], arch))); err != nil {
 		if err := step("gVisor "+gvisorVersion, "installing gVisor "+gvisorVersion, r.run(fmt.Sprintf(`
 if [ ! -x %[1]s/runsc ]; then
   t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
-  curl -fsSL -o "$t/gvisor.tar.zstd" https://storage.googleapis.com/gvisor/releases/release/%[2]s/%[3]s/gvisor.tar.zstd
+  curl -fsSL --retry 5 --retry-all-errors -o "$t/gvisor.tar.zstd" https://storage.googleapis.com/gvisor/releases/release/%[2]s/%[3]s/gvisor.tar.zstd
   echo "%[4]s  $t/gvisor.tar.zstd" | sha256sum -c --quiet
   sudo mkdir -p %[1]s.new && sudo tar -C %[1]s.new --zstd -xf "$t/gvisor.tar.zstd" && sudo mv %[1]s.new %[1]s
 fi`, gv, gvisorVersion, arch, gvisorSHA256[arch]))); err != nil {
@@ -587,7 +587,7 @@ fi`, gv, gvisorVersion, arch, gvisorSHA256[arch]))); err != nil {
 		if err := step("BuildKit "+buildkitVersion, "installing BuildKit "+buildkitVersion, r.run(fmt.Sprintf(`
 if [ ! -x %[1]s/bin/buildkitd ]; then
   t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
-  curl -fsSL -o "$t/bk.tgz" https://github.com/moby/buildkit/releases/download/%[2]s/buildkit-%[2]s.linux-%[3]s.tar.gz
+  curl -fsSL --retry 5 --retry-all-errors -o "$t/bk.tgz" https://github.com/moby/buildkit/releases/download/%[2]s/buildkit-%[2]s.linux-%[3]s.tar.gz
   echo "%[4]s  $t/bk.tgz" | sha256sum -c --quiet
   sudo mkdir -p %[1]s.new && sudo tar -C %[1]s.new -xzf "$t/bk.tgz" && sudo mv %[1]s.new %[1]s
 fi`, bk, buildkitVersion, goarch, buildkitSHA256[arch]))); err != nil {
