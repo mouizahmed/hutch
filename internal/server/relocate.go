@@ -334,6 +334,42 @@ func (s *Server) maxAwakeLoop(ctx context.Context) {
 	}
 }
 
+// expiryLoop removes boxes whose ttl has passed, as hutch rm --force does:
+// running or asleep, with their snapshots.
+func (s *Server) expiryLoop(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(30 * time.Second):
+		}
+		s.removeExpired(ctx)
+	}
+}
+
+func (s *Server) removeExpired(ctx context.Context) {
+	boxes, err := s.store.boxes()
+	if err != nil {
+		return
+	}
+	for _, b := range boxes {
+		if b.Expires == nil || time.Now().Before(*b.Expires) {
+			continue
+		}
+		// A handover pauses changes: the expiry stays in the database it copies.
+		if !s.gate.enter() {
+			return
+		}
+		err := s.removeBox(ctx, b.ID)
+		s.gate.leave()
+		if err != nil {
+			log.Printf("expire %s: %v", b.ID, err)
+			continue
+		}
+		log.Printf("expire %s: removed, its ttl passed at %s", b.ID, b.Expires.Format(time.RFC3339))
+	}
+}
+
 // admitWake waits while limits.awake_boxes, or machine.max_boxes on the box's
 // machine, is reached, then counts the box as starting until release. A box
 // queued on its full machine for placement.move_queued_after moves to one of its

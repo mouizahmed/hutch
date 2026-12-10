@@ -156,6 +156,10 @@ func toolDefinitions() []toolDefinition {
 						"type":        "boolean",
 						"description": "Return the placement plan for a project box and create nothing.",
 					},
+					"ttl": map[string]any{
+						"type":        "string",
+						"description": "Optional lifetime, like 1h or 2d. The lead removes the box, running or asleep, with its snapshots, when it passes.",
+					},
 				},
 				"additionalProperties": false,
 			},

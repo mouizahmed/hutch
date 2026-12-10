@@ -19,6 +19,7 @@ The box is a copy of the newest template version, on a new branch `hutch/<box>` 
 | `--cmd bash` | Run any command instead of an agent. |
 | `--on <machine>` | Start it on this machine; it waits there while that machine is full. |
 | `--from <box>` | Copy a sleeping box instead of the template: its files and checkout as they are, on its machine. |
+| `--ttl 2h` | Remove the box after this long, running or asleep, with its snapshots; `hutch ls` shows when. Unpushed work goes with it. |
 | `--dry-run` | Say which template, logins, and network access the box would get, and start nothing. |
 
 Outside a project, or with `--image base`, a box boots from an image instead of a template: no checkout, nothing installed beyond the image. Such a box has no agent CLIs either: requesting one tells you it's missing and keeps the box so you can start a shell with `--cmd bash`:
@@ -106,7 +107,7 @@ A move is warm between machines of the same snapshot class, and cold otherwise. 
 hutch rm <box>
 ```
 
-This deletes the box and all its snapshots. A box with uncommitted files or unpushed commits is refused unless you confirm (on a terminal, `rm` asks) or pass `--force`; that work goes with the box. Push the branch first, or bring it to your checkout with `hutch local`; see [review and deliver work](git.md). `DELETE /v1/boxes/{id}` and the MCP `hutch_remove_box` tool refuse the same way unless forced.
+This deletes the box and all its snapshots. A box with uncommitted files or unpushed commits is refused unless you confirm (on a terminal, `rm` asks) or pass `--force`; that work goes with the box. Push the branch first, or bring it to your checkout with `hutch local`; see [review and deliver work](git.md). `DELETE /v1/boxes/{id}` and the MCP `hutch_remove_box` tool refuse the same way unless forced. A box made with `--ttl` (or `ttl` in the API) is removed this way, forced, once it expires.
 
 ## Name, branch, and base
 

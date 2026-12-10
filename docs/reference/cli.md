@@ -159,6 +159,7 @@ hutch new ["<prompt>"] [flags]
 | `--name <string>` | box name (default: generated, like quiet-fox) |
 | `--on <string>` | the machine to start it on (hutch machine lists them); it queues there while that machine is full |
 | `--provider <string>` | custom provider configured via hutch auth provider add |
+| `--ttl <string>` | remove the box after this long, running or asleep, with its snapshots (like 1h or 2d) |
 
 ### hutch pr
 

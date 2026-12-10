@@ -448,6 +448,8 @@ type createBoxHTTPRequest struct {
 	From      string   `json:"from"`
 	Egress    string   `json:"egress"`
 	Domains   []string `json:"domains"`
+	// TTL, like "1h", is how long the box lives before the lead removes it.
+	TTL string `json:"ttl"`
 	// Thread starts a terminal (an agent or a command) once the box exists.
 	Thread *createThreadOpts `json:"thread,omitempty"`
 	// DryRun returns the placement plan for a project box and starts nothing.
@@ -518,6 +520,7 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 			Credentials: []string{"*"},
 			Egress:      egressMode,
 			Domains:     domains,
+			TTL:         req.TTL,
 		})
 		if err != nil {
 			return api.Box{}, http.StatusInternalServerError, err
@@ -558,6 +561,7 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 		Domains:     domains,
 		Credentials: []string{"*"},
 		Agents:      true,
+		TTL:         req.TTL,
 	})
 	if err != nil {
 		return api.Box{}, http.StatusInternalServerError, err
@@ -1347,6 +1351,7 @@ func boxToMCPInfo(b api.Box) mcpserver.BoxInfo {
 		MemMiB:   b.MemMiB,
 		Changes:  b.Changes,
 		Unpushed: b.Unpushed,
+		Expires:  b.Expires,
 	}
 }
 
@@ -1452,6 +1457,7 @@ func (b *tokenMCPBackend) CreateBox(ctx context.Context, req mcpserver.CreateBox
 		Egress:    req.Egress,
 		Domains:   req.Domains,
 		DryRun:    req.DryRun,
+		TTL:       req.TTL,
 	}
 	if t := req.Thread; t != nil {
 		hreq.Thread = &createThreadOpts{Agent: t.Agent, Cmd: t.Cmd, Model: t.Model, Provider: t.Provider, Prompt: t.Prompt}
@@ -1700,8 +1706,27 @@ func (s *Server) httpOpenAPI(w http.ResponseWriter, _ *http.Request) {
 					"responses": map[string]any{"200": map[string]any{"description": "List of boxes"}},
 				},
 				"post": map[string]any{
-					"summary":   "Create or fork a box, optionally starting a terminal in it (thread) or returning its plan (dry_run)",
-					"responses": map[string]any{"201": map[string]any{"description": "Created box"}},
+					"summary": "Create or fork a box, optionally starting a terminal in it (thread) or returning its plan (dry_run)",
+					"requestBody": map[string]any{"content": map[string]any{"application/json": map[string]any{"schema": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"id":         map[string]any{"type": "string"},
+							"project":    map[string]any{"type": "string"},
+							"image":      map[string]any{"type": "string"},
+							"branch":     map[string]any{"type": "string"},
+							"worker":     map[string]any{"type": "string"},
+							"vcpus":      map[string]any{"type": "integer"},
+							"mem_mib":    map[string]any{"type": "integer"},
+							"disk_bytes": map[string]any{"type": "integer"},
+							"from":       map[string]any{"type": "string"},
+							"egress":     map[string]any{"type": "string"},
+							"domains":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+							"ttl":        map[string]any{"type": "string", "description": "How long the box lives, like 1h or 2d. The lead removes it, running or asleep, with its snapshots, when that passes; the box's expires field says when."},
+							"thread":     map[string]any{"type": "object"},
+							"dry_run":    map[string]any{"type": "boolean"},
+						},
+					}}}},
+					"responses": map[string]any{"201": map[string]any{"description": "Created box (expires is set when ttl was)"}},
 				},
 			},
 			"/v1/boxes/{id}": map[string]any{

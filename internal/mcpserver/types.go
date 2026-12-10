@@ -1,6 +1,9 @@
 package mcpserver
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // ProtocolVersion is the MCP protocol version implemented by this server.
 const ProtocolVersion = "2025-03-26"
@@ -30,6 +33,8 @@ type BoxInfo struct {
 	MemMiB   int    `json:"mem_mib,omitempty"`
 	Changes  int    `json:"changes,omitempty"`
 	Unpushed int    `json:"unpushed,omitempty"`
+	// Expires is when the box is removed, for one created with a ttl.
+	Expires *time.Time `json:"expires,omitempty"`
 }
 
 // CreateBoxRequest specifies parameters for creating a new sandbox.
@@ -49,6 +54,7 @@ type CreateBoxRequest struct {
 	Domains   []string         `json:"domains,omitempty"`
 	Thread    *CreateBoxThread `json:"thread,omitempty"`
 	DryRun    bool             `json:"dry_run,omitempty"`
+	TTL       string           `json:"ttl,omitempty"`
 }
 
 // CreateBoxThread is the terminal to start once the box exists: an agent

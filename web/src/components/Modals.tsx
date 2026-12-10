@@ -87,6 +87,7 @@ export function CreateBoxModal({
   const [fromBox, setFromBox] = useState(forkable.find((b) => b.state !== "running")?.id ?? forkable.at(0)?.id ?? "");
   const [image, setImage] = useState("base");
   const [name, setName] = useState("");
+  const [ttl, setTtl] = useState("");
   const [branch, setBranch] = useState("");
   const [vcpus, setVcpus] = useState("4");
   const [memMib, setMemMib] = useState("4096");
@@ -129,6 +130,7 @@ export function CreateBoxModal({
       mem_mib: sourceType === "image" ? Number.parseInt(memMib, 10) || undefined : undefined,
       egress,
       domains: egress === "allowlist" && domains.length > 0 ? domains : undefined,
+      ttl: ttl.trim() || undefined,
       thread,
     };
   };
@@ -246,6 +248,11 @@ export function CreateBoxModal({
         <div>
           <label className={label}>Name (optional)</label>
           <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="auto-generated" className={field} />
+        </div>
+
+        <div>
+          <label className={label}>Remove after (optional)</label>
+          <input type="text" value={ttl} onChange={(e) => setTtl(e.target.value)} placeholder="never; like 1h or 2d" className={field} />
         </div>
 
         <div>

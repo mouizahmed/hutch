@@ -52,6 +52,7 @@ export interface Box {
   added?: number;
   removed?: number;
   created?: string;
+  expires?: string;
   egress?: EgressMode;
   domains?: string[];
   inbound?: InboundMode;
@@ -185,6 +186,7 @@ export interface CreateBoxRequest {
   mem_mib?: number | undefined;
   egress?: EgressMode | undefined;
   domains?: string[] | undefined;
+  ttl?: string | undefined;
   thread?: CreateThreadOptions | undefined;
 }
 

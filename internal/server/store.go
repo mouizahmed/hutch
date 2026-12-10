@@ -123,6 +123,11 @@ CREATE TABLE IF NOT EXISTS box_network (
 	domains TEXT NOT NULL DEFAULT '[]',
 	inbound TEXT NOT NULL DEFAULT 'proxy'
 );
+-- When the lead removes a box that was created with a ttl.
+CREATE TABLE IF NOT EXISTS box_expiry (
+	box_id  TEXT PRIMARY KEY REFERENCES boxes(id) ON DELETE CASCADE,
+	expires TIMESTAMP NOT NULL
+);
 -- A template version built again for another snapshot class, as its own box.
 CREATE TABLE IF NOT EXISTS template_builds (
 	project_id TEXT NOT NULL,
@@ -422,8 +427,9 @@ func (s *store) deleteBox(id, why string) error {
 
 const boxSelect = `SELECT id, worker_id, state, boxes.image, vcpus, mem_mib, generation, class, reach_ip, created,
 	COALESCE(m.project_id, ''), COALESCE(m.kind, ''), COALESCE(g.branch, ''), COALESCE(g.base, ''), path, threads,
-	COALESCE(m.uid, ''), COALESCE(m.owner, '')
-	FROM boxes LEFT JOIN box_meta m ON m.box_id = boxes.id LEFT JOIN box_git g ON g.box_id = boxes.id`
+	COALESCE(m.uid, ''), COALESCE(m.owner, ''), x.expires
+	FROM boxes LEFT JOIN box_meta m ON m.box_id = boxes.id LEFT JOIN box_git g ON g.box_id = boxes.id
+	LEFT JOIN box_expiry x ON x.box_id = boxes.id`
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -431,7 +437,12 @@ type rowScanner interface {
 
 func scanBox(s rowScanner) (api.Box, error) {
 	var b api.Box
-	err := s.Scan(&b.ID, &b.Worker, &b.State, &b.Image, &b.VCPUs, &b.MemMiB, &b.Generation, &b.Class, &b.ReachIP, &b.Created, &b.Project, &b.Kind, &b.Branch, &b.Base, &b.Path, threadsJSON{&b.Threads}, &b.UID, &b.Owner)
+	var expires sql.NullTime
+	err := s.Scan(&b.ID, &b.Worker, &b.State, &b.Image, &b.VCPUs, &b.MemMiB, &b.Generation, &b.Class, &b.ReachIP, &b.Created, &b.Project, &b.Kind, &b.Branch, &b.Base, &b.Path, threadsJSON{&b.Threads}, &b.UID, &b.Owner, &expires)
+	if expires.Valid {
+		t := expires.Time.UTC()
+		b.Expires = &t
+	}
 	return b, err
 }
 
@@ -1107,6 +1118,11 @@ func (s *store) setBoxNetwork(id string, egress keys.EgressMode, domains []strin
 		`INSERT OR REPLACE INTO box_network (box_id, egress, domains, inbound) VALUES (?, ?, ?, ?)`,
 		id, egress, string(domRaw), inbound,
 	)
+	return err
+}
+
+func (s *store) setBoxExpiry(id string, expires time.Time) error {
+	_, err := s.exec(`INSERT OR REPLACE INTO box_expiry (box_id, expires) VALUES (?, ?)`, id, expires.UTC())
 	return err
 }
 

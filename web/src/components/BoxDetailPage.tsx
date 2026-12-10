@@ -289,6 +289,11 @@ export function BoxDetailPage({
           <MetaItem label="Created">
             {box.created ? new Date(box.created).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—"}
           </MetaItem>
+          {box.expires && (
+            <MetaItem label="Expires">
+              {new Date(box.expires).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+            </MetaItem>
+          )}
           <MetaItem label="Type" mono>
             {box.image || "base"} · {box.vcpus} vCPU / {(box.mem_mib / 1024).toFixed(0)} GB
           </MetaItem>
