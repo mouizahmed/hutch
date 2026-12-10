@@ -160,7 +160,9 @@ var starting = func() bool {
 var dialRetry = 15 * time.Second
 
 // Bridge connects stdin/stdout to hutchd's socket; it is what `hutchd api` runs.
-func Bridge(socketPath string) error {
+func Bridge(socketPath string) error { return bridge(socketPath, os.Stdin, os.Stdout) }
+
+func bridge(socketPath string, in io.Reader, out io.Writer) error {
 	conn, err := net.Dial("unix", socketPath)
 	for deadline := time.Now().Add(dialRetry); err != nil && (errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED)) &&
 		time.Now().Before(deadline) && starting(); {
@@ -177,11 +179,11 @@ func Bridge(socketPath string) error {
 	}
 	defer conn.Close()
 	go func() {
-		io.Copy(conn, os.Stdin)
+		io.Copy(conn, in)
 		if uc, ok := conn.(*net.UnixConn); ok {
 			uc.CloseWrite()
 		}
 	}()
-	io.Copy(os.Stdout, conn)
+	io.Copy(out, conn)
 	return nil
 }
