@@ -6,7 +6,7 @@
 
 Every coding agent gets its own computer, on a Linux machine you rent or own. Hutch clones boxes from snapshots of your project's environment, keeps terminals running when you disconnect, and sleeps idle boxes. Machines with KVM run boxes as Firecracker microVMs; others use gVisor sandboxes.
 
-<p align="center"><img src="docs/assets/tui.png" alt="The Hutch TUI: three boxes across two machines, with an agent's summary of its work open on the right." width="100%"></p>
+<p align="center"><img src="docs/assets/console.png" alt="The Hutch console: the Boxes page, listing three boxes with their terminals." width="100%"></p>
 
 - **A box per task.** Each box has its own files, processes, services, and Git branch, copied in seconds from your project's template.
 - **Work that keeps going.** Agents carry on with your computer closed; attach again from anywhere and see where they are.
@@ -38,7 +38,7 @@ cd /path/to/your/checkout
 hutch init                     # then give .hutch/SETUP_PROMPT.md to your agent
 hutch template snapshot
 hutch new "Run the tests and fix any that fail"
-hutch                          # the TUI
+hutch web                      # the console
 ```
 
 [First box](docs/quickstart.md) walks through each step.
@@ -46,7 +46,7 @@ hutch                          # the TUI
 ## Documentation
 
 - [Overview](docs/index.md) and [how Hutch works](docs/concepts.md)
-- [Projects and templates](docs/templates.md), [boxes and terminals](docs/boxes.md), [the TUI](docs/tui.md)
+- [Projects and templates](docs/templates.md), [boxes and terminals](docs/boxes.md), [the console](docs/console.md)
 - [Agents, logins, and MCPs](docs/agents.md), [configuration](docs/configuration.md)
 - [Several machines](docs/machines.md), [backups and recovery](docs/backups.md), [troubleshooting](docs/troubleshooting.md)
 - [CLI](docs/reference/cli.md) and [settings](docs/reference/settings.md) references, the [security model](docs/security.md)

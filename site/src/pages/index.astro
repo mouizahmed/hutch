@@ -4,7 +4,7 @@ import GlyphDither from '../components/GlyphDither.astro';
 import InstallCommand from '../components/InstallCommand.astro';
 import Footer from '../components/Footer.astro';
 import { Image } from 'astro:assets';
-import tui from '../../../docs/assets/tui.png';
+import consoleShot from '../../../docs/assets/console.png';
 ---
 <Layout title="Hutch: every coding agent gets its own computer" description="Hutch clones boxes from snapshots of your project's environment, keeps terminals running when you disconnect, and sleeps idle boxes, on a Linux machine you rent or own.">
   <main>
@@ -46,13 +46,13 @@ import tui from '../../../docs/assets/tui.png';
         </div>
         <div>
           <dt>Review before it ships.</dt>
-          <dd>See each box’s changes at a glance, read every diff, and commit or push from the TUI. Nothing leaves a box until you say so.</dd>
+          <dd>See each box’s changes at a glance, read every diff, and commit or push from the console. Nothing leaves a box until you say so.</dd>
         </div>
       </dl>
     </div>
     <figure class="shot">
-      <Image src={tui} widths={[800, 1400, 2000]} sizes="(max-width: 800px) 100vw, 66vw" alt="The Hutch TUI: three boxes across two machines, their terminals on the left, and an agent's summary of its work open on the right." />
-      <figcaption>The TUI: every project, box, and terminal, across your machines.</figcaption>
+      <Image src={consoleShot} widths={[800, 1400, 2000]} sizes="(max-width: 800px) 100vw, 66vw" alt="The Hutch console: the Boxes page, listing three boxes with their terminals." />
+      <figcaption>The console: every project, box, and terminal, across your machines.</figcaption>
     </figure>
   </section>
 
@@ -73,9 +73,9 @@ import tui from '../../../docs/assets/tui.png';
       </li>
       <li>
         <h3>Start agents.</h3>
-        <p>Each box is a copy of the snapshot on its own branch, up in seconds. Watch them all in the TUI, and close your laptop.</p>
+        <p>Each box is a copy of the snapshot on its own branch, up in seconds. Watch them all in the console, and close your laptop.</p>
         <pre><code><span class="prompt">$</span> hutch new "Fix the flaky login test"
-<span class="prompt">$</span> hutch</code></pre>
+<span class="prompt">$</span> hutch web</code></pre>
       </li>
     </ol>
     <p class="more"><a href="/docs/quickstart/">Your first box, step by step →</a></p>

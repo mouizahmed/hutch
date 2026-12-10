@@ -15,7 +15,7 @@ export const nav: { title: string; pages: { id: string; label: string }[] }[] = 
     pages: [
       { id: 'templates', label: 'Projects and templates' },
       { id: 'boxes', label: 'Boxes and terminals' },
-      { id: 'tui', label: 'The TUI' },
+      { id: 'console', label: 'The console' },
       { id: 'handoff', label: 'Local and cloud' },
       { id: 'git', label: 'Review and deliver' },
       { id: 'networking', label: 'Ports, SSH, editors' },

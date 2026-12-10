@@ -4,7 +4,7 @@ This page explains the pieces Hutch is made of, what runs where, and how a box g
 
 ## Computer and machine
 
-Your **computer** is where you type: it runs the `hutch` command and its terminal UI, and holds your own checkouts. A **machine** is the Linux server that runs boxes, with the `hutchd` daemon on it. Your computer reaches the machine over SSH; nothing on the machine is published to the internet for you.
+Your **computer** is where you type: it runs the `hutch` command, opens the web console with `hutch web`, and holds your own checkouts. A **machine** is the Linux server that runs boxes, with the `hutchd` daemon on it. Your computer reaches the machine over SSH; nothing on the machine is published to the internet for you.
 
 With more than one machine, one is the **lead**: it keeps the state, places boxes, and answers the CLI. The others are **workers** that run boxes for it, and dial out to the lead, so they need no open port. See [several machines](machines.md).
 
