@@ -216,3 +216,70 @@ func TestCheckpointAsleepIsNotRunning(t *testing.T) {
 		t.Fatalf("Checkpoint of an asleep box = %v", err)
 	}
 }
+
+// A running box forks from its newest checkpoint generation, disk and memory,
+// and keeps running (HUTCH-150). A project box's fork also takes its stored
+// chunks as the reference for its first upload.
+func TestForkCopiesRunningBoxCheckpoint(t *testing.T) {
+	for _, gvisor := range []bool{false, true} {
+		for _, project := range []bool{false, true} {
+			name := map[bool]string{false: "firecracker", true: "gvisor"}[gvisor] + map[bool]string{false: "", true: "/project"}[project]
+			t.Run(name, func(t *testing.T) {
+				w := &Worker{Root: t.TempDir(), vendor: "amd"}
+				bin := filepath.Join(w.Root, "firecracker", "v1.17.0", "firecracker")
+				files := []string{"rootfs.ext4", "mem", "vmstate"}
+				base := []string{"base.mem", "base.vmstate"}
+				if gvisor {
+					w.GVisor = "fixture"
+					bin = filepath.Join(w.Root, "gvisor", "fixture", "runsc")
+					files = append([]string{"rootfs.ext4"}, checkpointFiles...)
+					base = []string{"base/checkpoint.img", "base/pages.img", "base/pages_meta.img"}
+				} else {
+					w.FCVersion = "v1.17.0"
+				}
+				gen := w.genDir("src", 2)
+				for _, dir := range []string{filepath.Dir(bin), gen, w.refDir("src"), w.boxDir("fork")} {
+					if err := os.MkdirAll(dir, 0o755); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.WriteFile(bin, nil, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				for _, f := range append(files, filepath.Join(w.refDir("src"), "manifest.json")) {
+					if !filepath.IsAbs(f) {
+						f = filepath.Join(gen, f)
+					}
+					if err := os.WriteFile(f, nil, 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := clone(filepath.Join(gen, "rootfs.ext4"), filepath.Join(w.Root, "probe")); err != nil {
+					t.Skipf("needs a filesystem with reflink (run with TMPDIR on XFS or btrfs): %v", err)
+				}
+				src := &Box{ID: "src", State: Running, Generation: 2, Class: w.Class(), GVisor: w.GVisor}
+				if project {
+					src.Store, src.Uploaded = &Store{Project: "p1", Prefix: "p1/boxes/b-src"}, 2
+				}
+				if err := w.save(src); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := w.copyFromSnapshot("src", "fork"); err != nil {
+					t.Fatalf("fork of a running box: %v", err)
+				}
+				want := append(base, "rootfs.ext4")
+				if project {
+					want = append(want, "ref/manifest.json")
+				}
+				for _, f := range want {
+					if _, err := os.Stat(filepath.Join(w.boxDir("fork"), f)); err != nil {
+						t.Errorf("fork lacks %s: %v", f, err)
+					}
+				}
+				if got, err := w.load("src"); err != nil || got.State != Running || got.Generation != 2 {
+					t.Fatalf("source after fork = %+v, %v; want running at generation 2", got, err)
+				}
+			})
+		}
+	}
+}
