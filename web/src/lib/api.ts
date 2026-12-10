@@ -70,6 +70,8 @@ export interface Worker {
   used_mib?: number;
   reserved_mib?: number;
   online: boolean;
+  /** Removed (`hutch machine rm`); its boxes restore elsewhere. Not a live machine. */
+  gone?: boolean;
   lead?: boolean;
   draining?: boolean;
   disk?: { free?: number; total?: number };

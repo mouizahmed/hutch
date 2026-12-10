@@ -37,11 +37,17 @@ export function applyBoxEvent(boxes: Box[], ev: SSEEvent): Box[] {
   }
 }
 
+/** liveWorkers is workers without the removed ones, which the API still lists as gone. */
+export function liveWorkers(workers: Worker[]): Worker[] {
+  return workers.filter((w) => !w.gone);
+}
+
 /** applyWorkerEvent is workers after ev; the same array when ev doesn't change them. */
 export function applyWorkerEvent(workers: Worker[], ev: SSEEvent): Worker[] {
   switch (ev.type) {
     case "worker": {
       const nw = ev.worker;
+      if (nw.gone) return workers.filter((w) => w.id !== nw.id);
       const i = workers.findIndex((w) => w.id === nw.id);
       return i === -1 ? [...workers, nw] : workers.map((w, j) => (j === i ? nw : w));
     }

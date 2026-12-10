@@ -21,7 +21,8 @@ import {
   PixelTrash as Trash2,
 } from "./PixelIcons";
 import { copyText } from "../lib/clipboard";
-import { api, type APIToken, type Box, type BoxPort, type BoxState, type Thread, errText } from "../lib/api";
+import { boxStateDot, threadStateDot } from "../lib/states";
+import { api, type APIToken, type Box, type BoxPort, type Thread, errText } from "../lib/api";
 import { NetworkCard } from "./NetworkCard";
 import { ThreadReply } from "./BoxOps";
 
@@ -47,19 +48,6 @@ interface BoxDetailPageProps {
   onNotify: (msg: string) => void;
   onRefresh: () => void;
   keyRefreshSeq: number;
-}
-
-function stateDot(state: BoxState): string {
-  switch (state) {
-    case "running":
-      return "bg-ok-dot";
-    case "asleep":
-    case "archived":
-      return "bg-sleep";
-    case "failed":
-    case "crashed":
-      return "bg-err";
-  }
 }
 
 export function BoxDetailPage({
@@ -294,7 +282,7 @@ export function BoxDetailPage({
         <div className="grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-3 lg:grid-cols-5">
           <MetaItem label="State">
             <span className="inline-flex items-center gap-1.5">
-              <span className={`h-1.5 w-1.5 rounded-full ${stateDot(box.state)}`} />
+              <span className={`h-1.5 w-1.5 rounded-full ${boxStateDot(box.state)}`} />
               {box.state}
             </span>
           </MetaItem>
@@ -418,13 +406,7 @@ export function BoxDetailPage({
                 <div className="flex shrink-0 items-center gap-3">
                   <span className="inline-flex items-center gap-1.5 font-mono text-[12px] text-ink-2">
                     <span
-                      className={`h-1.5 w-1.5 rounded-full ${
-                        th.state === "working" || th.state === "verifying"
-                          ? "bg-warn-dot animate-working"
-                          : th.state === "waiting"
-                            ? "bg-accent"
-                            : "bg-ink-3"
-                      }`}
+                      className={`h-1.5 w-1.5 rounded-full ${threadStateDot(th.state)}`}
                     />
                     {th.state || "idle"}
                   </span>

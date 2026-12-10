@@ -31,7 +31,7 @@ import {
   errText,
 } from "./lib/api";
 import { applyTheme, loadTheme, type Theme } from "./lib/theme";
-import { applyBoxEvent, applyWorkerEvent, describeEvent } from "./lib/fleet";
+import { applyBoxEvent, applyWorkerEvent, describeEvent, liveWorkers } from "./lib/fleet";
 import { UserLayerPage } from "./components/UserLayerPage";
 import { BoxDetailPage } from "./components/BoxDetailPage";
 import { BoxList } from "./components/BoxList";
@@ -283,7 +283,7 @@ export function App() {
         api.listAgents().catch(() => [] as AgentInfo[]),
       ]);
       setBoxes(boxList.filter((b) => b.kind !== "version" && b.kind !== "template"));
-      setWorkers(workerList);
+      setWorkers(liveWorkers(workerList));
       setProjects(projectList);
       setAgents(agentList);
     } catch {
