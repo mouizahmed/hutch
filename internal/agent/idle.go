@@ -16,6 +16,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/config"
 	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/worker"
 )
@@ -212,6 +213,9 @@ func (m *monitor) check(ctx context.Context, server *atomic.Pointer[yamux.Sessio
 	}
 	m.relieve(ctx, boxes, &report)
 	report.Disk = diskUsage(m.w.Root)
+	if kp, ok := m.w.Keys.(interface{ Usage() []keys.Usage }); ok {
+		report.Usage = kp.Usage()
+	}
 	for _, b := range boxes {
 		if b.Pending() {
 			report.Uploading++

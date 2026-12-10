@@ -767,6 +767,9 @@ type Report struct {
 	Pressure     string   `json:"pressure,omitempty"`
 	ForceSlept   []string `json:"force_slept,omitempty"`
 	Crashed      []Crash  `json:"crashed,omitempty"`
+	// Usage is what the worker's keys proxy counted for its boxes since it
+	// started; the lead shows it in hutch auth usage.
+	Usage []keys.Usage `json:"usage,omitempty"`
 }
 
 // Crash is a box whose VM died and was rolled back to its snapshot from Since

@@ -1196,8 +1196,40 @@ func (s *Server) inferExpiry(name string, secs []keys.Secret) time.Time {
 	return time.Time{}
 }
 
+// authUsage is what every keys proxy counted: the lead's own, and each
+// connected worker's, which proxies its boxes' requests.
 func (s *Server) authUsage(_ context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
-	return api.AuthUsageResult{Usage: s.keyProxy.Usage()}, nil
+	return api.AuthUsageResult{Usage: s.usage()}, nil
+}
+
+func (s *Server) usage() []keys.Usage {
+	all := s.keyProxy.Usage()
+	s.mu.Lock()
+	for _, w := range s.workers {
+		all = append(all, w.usage...)
+	}
+	s.mu.Unlock()
+	type key struct{ box, login string }
+	at := map[key]int{}
+	var out []keys.Usage
+	for _, u := range all {
+		k := key{u.Box, u.Login}
+		i, ok := at[k]
+		if !ok {
+			at[k] = len(out)
+			out = append(out, u)
+			continue
+		}
+		m := &out[i]
+		m.Requests += u.Requests
+		m.Errors += u.Errors
+		m.InputTokens += u.InputTokens
+		m.OutputTokens += u.OutputTokens
+		if u.LastUsed.After(m.LastUsed) {
+			m.LastUsed = u.LastUsed
+		}
+	}
+	return out
 }
 
 // --- Proactive Background OAuth Refresh ---

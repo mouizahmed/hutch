@@ -134,6 +134,8 @@ type workerConn struct {
 	// guarded by Server.mu.
 	projects  map[string]bool
 	uploading int
+	// usage is the latest of what this worker's keys proxy counted.
+	usage []keys.Usage
 	// Its memory and how much is available, in MiB, as last reported.
 	memTotal, memAvailable int
 }
@@ -516,6 +518,7 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 					w.info.Disk = r.Disk
 				}
 				w.uploading = r.Uploading
+				w.usage = r.Usage
 				w.memTotal, w.memAvailable = r.MemTotal, r.MemAvailable
 			}
 			for _, br := range r.Boxes {
