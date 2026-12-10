@@ -1382,7 +1382,7 @@ func (b *tokenMCPBackend) ListMachines(ctx context.Context) ([]mcpserver.Machine
 			if w.UsedMiB > 0 {
 				used = w.UsedMiB
 			}
-		case strings.Contains(w.Class, "/fc-"):
+		case api.FirecrackerClass(w.Class):
 			runtime = "firecracker"
 		}
 		machines = append(machines, mcpserver.MachineInfo{

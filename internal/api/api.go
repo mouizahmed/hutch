@@ -935,6 +935,9 @@ type Disk struct {
 // take memory as they use it, their size a cap.
 func GVisorClass(class string) bool { return strings.Contains(class, "/gvisor-") }
 
+// FirecrackerClass reports whether class is a Firecracker snapshot class.
+func FirecrackerClass(class string) bool { return strings.Contains(class, "/fc-") }
+
 // DefaultImage is the image projects without a Dockerfile use.
 const DefaultImage = "base"
 
