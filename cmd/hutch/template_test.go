@@ -19,7 +19,7 @@ func TestWriteSetupPromptMatchesServerRender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := setupprompt.Render("demo")
+	want, err := setupprompt.Render("demo", false)
 	if err != nil {
 		t.Fatal(err)
 	}
