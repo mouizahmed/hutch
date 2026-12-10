@@ -190,6 +190,38 @@ func boxCommands() []*cobra.Command {
 	newCmd.MarkFlagsMutuallyExclusive("from", "image")
 	newCmd.Flags().BoolVar(&dryRun, "dry-run", false, "print what would happen (template, logins, network) and start nothing")
 
+	var forkName, forkBranch, forkOn string
+	var forkJSON bool
+	forkCmd := &cobra.Command{
+		Use:   "fork <box>",
+		Short: "Copy a box: its disk, and its memory if it is running",
+		Long: `Copy a box into a new one. A running box is checkpointed and forked with its
+memory as it is now, and runs on; a sleeping box is forked from its snapshot.
+The copy is named --name (default: the box's name, -fork-, and four hex digits);
+in a project it starts a new branch, --branch (default: hutch/ and the copy's
+name). The copy is made on the machine the box is on.`,
+		GroupID: "boxes",
+		Args:    cobra.ExactArgs(1),
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
+			start := time.Now()
+			var b api.Box
+			if err := rpc.Call(ctx, sess, api.BoxForkNow, api.ForkParams{Source: args[0], ID: forkName, Branch: forkBranch, Worker: forkOn}, &b); err != nil {
+				return err
+			}
+			if forkJSON {
+				enc := json.NewEncoder(os.Stdout)
+				enc.SetIndent("", "  ")
+				return enc.Encode(b)
+			}
+			fmt.Printf("%s %s, forked from %s in %s\n", b.ID, b.State, args[0], time.Since(start).Round(time.Millisecond))
+			return nil
+		}),
+	}
+	forkCmd.Flags().StringVar(&forkName, "name", "", "the copy's name (default: the box's name plus -fork- and four hex digits)")
+	forkCmd.Flags().StringVar(&forkBranch, "branch", "", "the copy's branch in a project (default: hutch/ and its name)")
+	forkCmd.Flags().StringVar(&forkOn, "on", "", "the machine to make it on; only the one the box is on")
+	forkCmd.Flags().BoolVar(&forkJSON, "json", false, "print as JSON")
+
 	var lsJSON bool
 	ls := &cobra.Command{
 		Use:     "ls",
@@ -336,7 +368,7 @@ func boxCommands() []*cobra.Command {
 	rm.Flags().BoolVarP(&force, "force", "f", false, "remove it even with uncommitted files or unpushed commits")
 
 	return []*cobra.Command{
-		newCmd, ls, execCmd, console,
+		newCmd, forkCmd, ls, execCmd, console,
 		state("sleep", "Snapshot a box and stop its VM", api.BoxSleep),
 		state("wake", "Restore a sleeping box", api.BoxWake),
 		rm,

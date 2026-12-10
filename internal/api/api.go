@@ -24,6 +24,7 @@ const (
 	BoxList     = "box.list"
 	BoxBoot     = "box.boot"
 	BoxFork     = "box.fork"
+	BoxForkNow  = "box.fork_now" // BoxFork of a box as it is now: a running source is checkpointed first (hutch fork)
 	BoxSleep    = "box.sleep"
 	BoxWake     = "box.wake"
 	BoxRm       = "box.rm"

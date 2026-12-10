@@ -83,6 +83,21 @@ hutch exec <box> -- <command> [args...] [flags]
 | --- | --- |
 | `--user <string>` | user to run as (default `dev`) |
 
+### hutch fork
+
+Copy a box into a new one. A running box is checkpointed and forked with its memory as it is now, and runs on; a sleeping box is forked from its snapshot. The copy is named `--name` (default: the box's name, -fork-, and four hex digits); in a project it starts a new branch, `--branch` (default: hutch/ and the copy's name). The copy is made on the machine the box is on.
+
+```text
+hutch fork <box> [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--branch <string>` | the copy's branch in a project (default: hutch/ and its name) |
+| `--json` | print as JSON |
+| `--name <string>` | the copy's name (default: the box's name plus -fork- and four hex digits) |
+| `--on <string>` | the machine to make it on; only the one the box is on |
+
 ### hutch forward
 
 Reach a box's ports on localhost; with no ports, each port it listens on.

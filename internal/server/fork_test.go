@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -134,5 +135,86 @@ func TestForkProjectBox(t *testing.T) {
 	defer mu.Unlock()
 	if !slices.Equal(snaps, []string{"live"}) || forks[len(forks)-1].Source != "live" {
 		t.Errorf("snapshots %v, last fork %+v: want live checkpointed, then forked", snaps, forks[len(forks)-1])
+	}
+}
+
+// hutch fork: a running box is checkpointed, then forked into a running copy
+// that keeps the source running; a sleeping box is forked from its snapshot
+// without a new checkpoint; a token that can't reach the source is refused
+// before anything runs.
+func TestForkNow(t *testing.T) {
+	s, err := New(Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var (
+		mu    sync.Mutex
+		forks []api.ForkParams
+		snaps []string
+	)
+	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "homelab", Online: true, CPUs: 4, MemMiB: 8192}, rpc.Mux{
+		api.BoxSnapshot: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.IDParams
+			_ = json.Unmarshal(raw, &p)
+			mu.Lock()
+			snaps = append(snaps, p.ID)
+			mu.Unlock()
+			return api.Box{ID: p.ID, State: "running", Generation: 2, Created: time.Now().UTC()}, nil
+		},
+		api.BoxFork: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.ForkParams
+			_ = json.Unmarshal(raw, &p)
+			mu.Lock()
+			forks = append(forks, p)
+			mu.Unlock()
+			return api.Box{ID: p.ID, State: "running", Image: "base", VCPUs: 2, MemMiB: 2048, Created: time.Now().UTC()}, nil
+		},
+	}, nil)
+	for id, state := range map[string]api.BoxState{"live": api.BoxRunning, "napping": api.BoxAsleep} {
+		if err := s.store.putBox(api.Box{ID: id, Worker: "w1", State: state, Generation: 1, Created: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fork := func(src, name string) (api.Box, error) {
+		raw, _ := json.Marshal(api.ForkParams{Source: src, ID: name})
+		res, err := s.boxForkNow(t.Context(), raw, nil)
+		if err != nil {
+			return api.Box{}, err
+		}
+		return res.(api.Box), nil
+	}
+
+	b, err := fork("live", "live-copy")
+	if err != nil || b.ID != "live-copy" || b.State != api.BoxRunning {
+		t.Fatalf("fork of a running box = %+v, %v; want a running copy", b, err)
+	}
+	if src, _ := s.store.box("live"); src.State != api.BoxRunning {
+		t.Fatalf("source after fork = %q, want running", src.State)
+	}
+	mu.Lock()
+	if !slices.Equal(snaps, []string{"live"}) || forks[len(forks)-1].Source != "live" {
+		t.Errorf("snapshots %v, last fork %+v: want live checkpointed, then forked", snaps, forks[len(forks)-1])
+	}
+	mu.Unlock()
+
+	b, err = fork("napping", "")
+	if err != nil || !strings.HasPrefix(b.ID, "napping-fork-") {
+		t.Fatalf("fork of a sleeping box = %+v, %v; want a copy named napping-fork-*", b, err)
+	}
+	mu.Lock()
+	if !slices.Equal(snaps, []string{"live"}) || forks[len(forks)-1].Source != "napping" {
+		t.Errorf("snapshots %v, last fork %+v: a sleeping box is forked from its snapshot, not checkpointed", snaps, forks[len(forks)-1])
+	}
+	nForks := len(forks)
+	mu.Unlock()
+
+	scoped := &api.APIToken{Scopes: []string{"boxes:write"}, Boxes: []string{"mine"}}
+	if _, status, err := s.forkBoxFromReq(t.Context(), scoped, "live", forkHTTPRequest{Name: "mine"}); status != http.StatusForbidden || err == nil {
+		t.Fatalf("fork of a box the token can't reach: status %d, %v; want 403", status, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(forks) != nForks || len(snaps) != 1 {
+		t.Errorf("a refused fork reached the worker: %d forks, snapshots %v", len(forks)-nForks, snaps)
 	}
 }

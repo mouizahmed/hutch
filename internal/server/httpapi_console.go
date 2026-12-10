@@ -641,6 +641,9 @@ func (s *Server) httpForkBox(w http.ResponseWriter, r *http.Request, tok *api.AP
 // forkBoxFromReq forks box srcID; an error comes with its HTTP status when it
 // isn't the error's kind's.
 func (s *Server) forkBoxFromReq(ctx context.Context, tok *api.APIToken, srcID string, req forkHTTPRequest) (api.Box, int, error) {
+	if !tok.AllowsBox(srcID) {
+		return api.Box{}, http.StatusForbidden, errors.New("forbidden")
+	}
 	src, err := s.store.box(srcID)
 	if err != nil {
 		return api.Box{}, 0, err
