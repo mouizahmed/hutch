@@ -123,17 +123,42 @@ func prefetchFile(path string) {
 	go prefetch(path)
 }
 
-// prefetch asks the kernel to read path into the page cache: a restored VM
-// faults its memory in from the file at random-read IOPS, which a cold cache
-// makes slow (seconds for the first guest status), while readahead reads it
-// sequentially. It returns once the reads are queued, not done.
+// prefetch reads path's data into the page cache: a restored VM faults its
+// memory in from the file at random-read IOPS, which a cold cache makes slow
+// (seconds for the first guest status), while reading it in order is fast. It
+// reads only data extents (memory files are sparse) and returns when done.
+// FADV_WILLNEED isn't enough: some kernels read only the device's readahead
+// window (128 KB) of it.
 func prefetch(path string) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	return unix.Fadvise(int(f.Fd()), 0, 0, unix.FADV_WILLNEED)
+	fd := int(f.Fd())
+	_ = unix.Fadvise(fd, 0, 0, unix.FADV_SEQUENTIAL)
+	buf := make([]byte, 1<<20)
+	var off int64
+	for {
+		data, err := unix.Seek(fd, off, unix.SEEK_DATA)
+		if errors.Is(err, unix.ENXIO) {
+			return nil // no data past off
+		}
+		if err != nil {
+			return err
+		}
+		hole, err := unix.Seek(fd, data, unix.SEEK_HOLE)
+		if err != nil {
+			return err
+		}
+		for off = data; off < hole; {
+			n, err := f.ReadAt(buf[:min(int64(len(buf)), hole-off)], off)
+			off += int64(n)
+			if err != nil {
+				return err
+			}
+		}
+	}
 }
 
 // applyDiff writes the pages of a diff snapshot's memory file into mem. The diff's

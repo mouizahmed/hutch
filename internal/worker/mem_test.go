@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -113,10 +112,15 @@ func isData(t *testing.T, path string, pageN int) bool {
 // touches don't read the disk page by page.
 func TestPrefetch(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mem")
-	const n = 256 // 1 MiB
-	if err := os.WriteFile(path, bytes.Repeat([]byte{7}, n*pageSize), 0o600); err != nil {
-		t.Fatal(err)
+	const n = 8192 // 32 MiB, mostly a hole
+	// Data, a hole, then data: memory files are sparse.
+	pages := map[int][]byte{}
+	for i := range n {
+		if i < 64 || i >= n-64 {
+			pages[i] = page(byte(i%250 + 1))
+		}
 	}
+	writePages(t, path, n, pages)
 	f, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
@@ -144,18 +148,20 @@ func TestPrefetch(t *testing.T) {
 		}
 		return c
 	}
-	if r := resident(); r > n/2 {
+	if r := resident(); r > 64 {
 		t.Skipf("%d of %d pages stay cached after FADV_DONTNEED (tmpfs?); can't tell what prefetch reads", r, n)
 	}
 	if err := prefetch(path); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for resident() < n && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	vec := make([]byte, n)
+	if _, _, errno := unix.Syscall(unix.SYS_MINCORE, uintptr(unsafe.Pointer(&m[0])), uintptr(len(m)), uintptr(unsafe.Pointer(&vec[0]))); errno != 0 {
+		t.Fatal(errno)
 	}
-	if r := resident(); r < n {
-		t.Fatalf("%d of %d pages cached after prefetch", r, n)
+	for i := range n {
+		if pages[i] != nil && vec[i]&1 == 0 {
+			t.Fatalf("data page %d not cached after prefetch (%d of %d pages cached)", i, resident(), n)
+		}
 	}
 	if err := prefetch(filepath.Join(t.TempDir(), "missing")); err == nil {
 		t.Fatal("prefetch of a missing file succeeded")
