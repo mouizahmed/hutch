@@ -224,7 +224,7 @@ func (s *Server) bucketPut(ctx context.Context, workerID string, p api.BucketPut
 		return nil
 	}
 	rest, ok := strings.CutPrefix(p.Key, st.Prefix+"/")
-	owner, _, valid := durable.ParseManifestName(rest)
+	owner, gen, valid := durable.ParseManifestName(rest)
 	if !ok || !valid || owner != st.Owner || strings.Contains(rest, "/") {
 		return fmt.Errorf("%s isn't a manifest of box %s at owner %q", p.Key, p.Box, st.Owner)
 	}
@@ -244,7 +244,7 @@ func (s *Server) bucketPut(ctx context.Context, workerID string, p api.BucketPut
 		return err
 	}
 	s.chunks.written(st.Prefix, ids)
-	return nil
+	return s.store.raiseAnchor(st.Prefix, owner, gen)
 }
 
 // chunkGuard keeps garbage collection from deleting a chunk a manifest the lead

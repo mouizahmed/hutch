@@ -558,6 +558,12 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 				if err == nil && prev.State != br.Box.State {
 					s.store.event(br.Box.ID, "state", string(br.Box.State))
 				}
+				// What the worker uploaded, the bucket has: restores never go below it.
+				if err == nil && br.Box.Uploaded > 0 {
+					if st, serr := s.storeOf(prev); serr == nil && prev.Kind == api.BoxWork {
+						s.store.raiseAnchor(st.Prefix, prev.Owner, br.Box.Uploaded)
+					}
+				}
 				s.mu.Lock()
 				alerts, verify := s.applyThreads(br.Box.ID, br.Box.State == api.BoxRunning, br.Threads)
 				if g := br.Git; g != nil {

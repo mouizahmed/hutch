@@ -111,6 +111,8 @@ Each section below gives a symptom, what usually causes it, and what to do.
 
 **`hutch machine gc`: the bucket must support conditional deletes.** Garbage collection deletes nothing until it does; backups and restores still work. Use a provider that supports `If-Match` on delete, like AWS S3.
 
+**`newer snapshots of it were deleted from the bucket`.** A restore or move found the box's newest snapshots missing, though the bucket had them. Hutch won't restore an older one in their place, since that silently undoes the box's later work and settings. With versioning on, restore the deleted `projects/…/boxes/…` manifests from your provider, then try again. Otherwise the box can only be removed, with `hutch rm`.
+
 **Doctor warns the backup is behind.** Changes have waited more than `backup.warn_after` to reach the bucket. Look for bucket errors in `journalctl -u hutchd` on the lead: expired keys, a full bucket, or no network.
 
 ## Still stuck

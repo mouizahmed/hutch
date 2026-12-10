@@ -104,6 +104,13 @@ CREATE TABLE IF NOT EXISTS box_credentials (
 	box_id      TEXT PRIMARY KEY REFERENCES boxes(id) ON DELETE CASCADE,
 	credentials TEXT NOT NULL
 );
+-- The newest snapshot the lead knows each box store has in the bucket (by its
+-- prefix), so a restore never goes below it when newer manifests were deleted.
+CREATE TABLE IF NOT EXISTS box_anchor (
+	prefix TEXT PRIMARY KEY,
+	owner  TEXT NOT NULL,
+	gen    INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS box_git (
 	box_id TEXT PRIMARY KEY REFERENCES boxes(id) ON DELETE CASCADE,
 	branch TEXT NOT NULL,
@@ -1064,5 +1071,36 @@ func (s *store) setBoxNetwork(id string, egress keys.EgressMode, domains []strin
 		`INSERT OR REPLACE INTO box_network (box_id, egress, domains, inbound) VALUES (?, ?, ?, ?)`,
 		id, egress, string(domRaw), inbound,
 	)
+	return err
+}
+
+// raiseAnchor records that the bucket has the snapshot (owner, gen) of the box
+// store at prefix, unless a newer one is recorded.
+func (s *store) raiseAnchor(prefix, owner string, gen int) error {
+	if gen <= 0 {
+		return nil
+	}
+	have, hgen, ok, err := s.anchor(prefix)
+	if err != nil || ok && !durable.Newer(owner, gen, have, hgen) {
+		return err
+	}
+	_, err = s.exec(`INSERT INTO box_anchor (prefix, owner, gen) VALUES (?, ?, ?)
+		ON CONFLICT(prefix) DO UPDATE SET owner = excluded.owner, gen = excluded.gen`, prefix, owner, gen)
+	return err
+}
+
+// anchor is the newest snapshot recorded for the box store at prefix.
+func (s *store) anchor(prefix string) (owner string, gen int, ok bool, err error) {
+	err = s.db.QueryRow(`SELECT owner, gen FROM box_anchor WHERE prefix = ?`, prefix).Scan(&owner, &gen)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", 0, false, nil
+	}
+	return owner, gen, err == nil, err
+}
+
+// dropAnchors forgets the snapshots recorded at prefix and under it: a removed
+// box's, or a removed project's.
+func (s *store) dropAnchors(prefix string) error {
+	_, err := s.exec(`DELETE FROM box_anchor WHERE prefix = ? OR substr(prefix, 1, ?) = ?`, prefix, len(prefix)+1, prefix+"/")
 	return err
 }

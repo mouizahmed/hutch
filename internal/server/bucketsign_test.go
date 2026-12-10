@@ -200,6 +200,10 @@ func TestBucketPut(t *testing.T) {
 	if _, err := st.GetManifest(ctx, k, name); err != nil {
 		t.Fatal(err)
 	}
+	// The lead remembers it wrote it (S12).
+	if owner, gen, ok, _ := s.store.anchor(web.Prefix); !ok || owner != web.Owner || gen == 0 {
+		t.Fatalf("no record of the manifest the lead wrote: %q %d %v", owner, gen, ok)
+	}
 
 	// A chunk sent through the lead, where presigned creates aren't enforced.
 	mem := bucket.NewMem()

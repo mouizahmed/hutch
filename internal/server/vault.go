@@ -25,6 +25,9 @@ var errNoBucket = errors.New("the machine has no bucket: hutch machine bucket")
 
 var errNoSnapshot = errors.New("the bucket has no snapshot of it")
 
+// errRolledBack is a box whose newest snapshots are missing from the bucket.
+var errRolledBack = errors.New("newer snapshots of it were deleted from the bucket")
+
 // loadMaster reads the master key, creating it on first start. It never leaves the
 // server except wrapped by the recovery passphrase.
 func loadMaster(dir string) (durable.Key, error) {
@@ -578,6 +581,9 @@ func pruneBoxSnapshots(ctx context.Context, b bucket.Bucket, keep int) (int, err
 // deletePrefix removes every object under prefix: a removed box's or project's manifests.
 // Their chunks go at the next collection.
 func (s *Server) deletePrefix(ctx context.Context, prefix string) {
+	if err := s.store.dropAnchors(prefix); err != nil {
+		log.Printf("delete %s: %v", prefix, err)
+	}
 	v := s.vault.Load()
 	if v == nil {
 		return
@@ -619,7 +625,9 @@ func (s *Server) listSnapshots(ctx context.Context, store *api.Store) ([]snapsho
 }
 
 // latestSnapshot returns the newest snapshot of a store in the bucket: the newest
-// generation of the highest ownership number.
+// generation of the highest ownership number. It refuses one older than the
+// lead knows the bucket had: a newer manifest was deleted, and restoring would
+// silently roll the box back (an older egress allow-list, an older guest token).
 func (s *Server) latestSnapshot(ctx context.Context, store *api.Store) (owner string, gen int, err error) {
 	snaps, err := s.listSnapshots(ctx, store)
 	if err != nil {
@@ -630,8 +638,18 @@ func (s *Server) latestSnapshot(ctx context.Context, store *api.Store) (owner st
 			owner, gen = sn.owner, sn.gen
 		}
 	}
+	aOwner, aGen, ok, err := s.store.anchor(store.Prefix)
+	if err != nil {
+		return "", 0, err
+	}
+	if ok && durable.Newer(aOwner, aGen, owner, gen) {
+		return "", 0, fmt.Errorf("%w: the bucket's newest snapshot is generation %d, but it had generation %d (owner %q); refusing to restore an older one", errRolledBack, gen, aGen, aOwner)
+	}
 	if gen == 0 {
 		return "", 0, errNoSnapshot
+	}
+	if err := s.store.raiseAnchor(store.Prefix, owner, gen); err != nil {
+		return "", 0, err
 	}
 	return owner, gen, nil
 }
