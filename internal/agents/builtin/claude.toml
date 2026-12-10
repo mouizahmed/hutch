@@ -20,6 +20,9 @@ token_url   = "https://platform.claude.com/v1/oauth/token"
 # to paste back. Scopes are what claude auth login asks for.
 oauth       = { flow = "pkce", client_id = "9d1c250a-e61b-44d9-88ed-5944d1962f5e", auth_url = "https://claude.com/cai/oauth/authorize", token_url = "https://platform.claude.com/v1/oauth/token", redirect_uri = "https://platform.claude.com/oauth/code/callback", scope = "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload user:plugins user:privacy_consents:write org:desktop_config", params = { code = "true" }, token_body = "json" }
 protocols   = ["anthropic"]
+# Claude Code asks before using ANTHROPIC_API_KEY, so a provider's key goes in
+# ANTHROPIC_AUTH_TOKEN (sent as a bearer token), as Vercel's and OpenRouter's docs set it.
+provider_env = { anthropic = "ANTHROPIC_BASE_URL={base_url} ANTHROPIC_AUTH_TOKEN={key}" }
 api_key     = { env = "ANTHROPIC_API_KEY", hosts = ["api.anthropic.com"], base_url_env = "ANTHROPIC_BASE_URL", header = "X-Api-Key" }
 config = [
   "~/.claude/CLAUDE.md",

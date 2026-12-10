@@ -55,6 +55,10 @@ type Adapter struct {
 	// custom provider (hutch new --provider), with {name} and {base_url}, for an
 	// agent that doesn't take the provider's base URL from its environment.
 	ProviderArgs map[string]string `toml:"provider_args"`
+	// ProviderEnv, by protocol, replaces the environment a custom provider gets
+	// (NAME=value fields with {base_url} and {key}, the key's placeholder), for an
+	// agent that reads the provider differently from the protocol's usual names.
+	ProviderEnv map[string]string `toml:"provider_env"`
 	// Pick is the agent's own conversation picker, run in a thread whose agent
 	// exited; Resume continues one session by id ({session_id}), for hutch cloud.
 	Pick           string   `toml:"pick"`

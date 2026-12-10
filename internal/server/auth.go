@@ -505,6 +505,37 @@ func (s *Server) authEnvForBox(creds []string) ([]string, error) {
 	return lines, nil
 }
 
+// foreignAuthEnv names the variables /etc/hutch/env sets for creds' API-key
+// logins of agents other than agent, which agent's thread mustn't see: OpenCode's
+// ANTHROPIC_API_KEY would otherwise stop Claude Code at "use this API key?" and
+// take over from its own login. A variable agent's own login sets stays, and so
+// do tools' logins, like gh's GH_TOKEN.
+func (s *Server) foreignAuthEnv(creds []string, agent string, set agents.Set) ([]string, error) {
+	recs, err := s.authRecords()
+	if err != nil {
+		return nil, err
+	}
+	own, foreign := map[string]bool{}, []string{}
+	for _, r := range recs {
+		if r.Kind != "api_key" || r.Env == "" || !keys.Granted(creds, r.grantKey()) {
+			continue
+		}
+		names := []string{r.Env}
+		if r.BaseURL != "" && r.BaseURLEnv != "" {
+			names = append(names, r.BaseURLEnv)
+		}
+		for _, n := range names {
+			other := set[r.Adapter]
+			if r.Adapter == agent {
+				own[n] = true
+			} else if other != nil && other.Agent() && !slices.Contains(foreign, n) {
+				foreign = append(foreign, n)
+			}
+		}
+	}
+	return slices.DeleteFunc(foreign, func(n string) bool { return own[n] }), nil
+}
+
 // pushAuthEnv updates /etc/hutch/env on running boxes granted authID.
 func (s *Server) pushAuthEnv(ctx context.Context, authID string) {
 	boxes, err := s.store.boxes()
@@ -581,6 +612,13 @@ func (s *Server) threadProviderEnv(ctx context.Context, box, agentName, provider
 	}
 	ph := secs[0].Placeholders[0]
 	var envVars []string
+	if tmpl := a.ProviderEnv[rec.Protocol]; tmpl != "" {
+		r := strings.NewReplacer("{base_url}", rec.BaseURL, "{key}", ph)
+		for _, f := range strings.Fields(tmpl) {
+			envVars = append(envVars, r.Replace(f))
+		}
+		return envVars, rec, nil
+	}
 	switch rec.Protocol {
 	case "anthropic":
 		envVars = append(envVars, "ANTHROPIC_BASE_URL="+rec.BaseURL, "ANTHROPIC_API_KEY="+ph, "ANTHROPIC_AUTH_TOKEN="+ph)
