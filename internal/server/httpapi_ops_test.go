@@ -474,6 +474,25 @@ func TestHTTPBoxOperations(t *testing.T) {
 	if rs.StatusCode != http.StatusOK || resized.VCPUs != 4 || resized.MemMiB != 4096 {
 		t.Fatalf("resize = %d %v %+v", rs.StatusCode, done, resized)
 	}
+	// A console (cookie) resize of an asleep box needs no wake=1: it never wakes it.
+	rb, err := json.Marshal(map[string]any{"vcpus": 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	creq, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+"/v1/boxes/zz/resize", bytes.NewReader(rb))
+	if err != nil {
+		t.Fatal(err)
+	}
+	creq.Header.Set("Content-Type", "application/json")
+	creq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: admin.Secret})
+	cresp, err := http.DefaultClient.Do(creq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantStatus(t, cresp, http.StatusOK, "cookie resize of an asleep box")
+	if b, err := s.store.box("zz"); err != nil || b.State != api.BoxAsleep {
+		t.Fatalf("box after cookie resize = %+v, %v; want asleep", b, err)
+	}
 	wantStatus(t, post("/v1/boxes/zz/resize", map[string]any{}), http.StatusBadRequest, "resize to nothing")
 	wantStatus(t, post("/v1/boxes/zz/resize", map[string]any{"vcpus": 512}), http.StatusBadRequest, "resize larger than any machine")
 	wantStatus(t, post("/v1/boxes/missing/move", map[string]any{}), http.StatusNotFound, "move a missing box")

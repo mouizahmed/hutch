@@ -89,6 +89,7 @@ type resizeHTTPRequest struct {
 	DiskBytes int64 `json:"disk_bytes"`
 }
 
+// No checkNoWake: resizing a sleeping box leaves it asleep (boxResize wakes only a box that was awake).
 func (s *Server) httpResizeBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
 	var req resizeHTTPRequest
@@ -122,6 +123,7 @@ type moveHTTPRequest struct {
 	To string `json:"to"`
 }
 
+// No checkNoWake: moving a sleeping box leaves it asleep (move wakes only a box that was awake).
 func (s *Server) httpMoveBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
 	var req moveHTTPRequest
