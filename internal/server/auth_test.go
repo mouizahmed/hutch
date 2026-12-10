@@ -200,16 +200,16 @@ func TestAuthProviderProtocolValidationAndThreadEnv(t *testing.T) {
 	set := agents.Builtin()
 
 	// Incompatible protocol must be refused.
-	if _, err := s.threadProviderEnv(ctx, "b1", "claude", "openrouter", set); err == nil || !strings.Contains(err.Error(), "incompatible") {
+	if _, _, err := s.threadProvider(ctx, "b1", "claude", "openrouter", set); err == nil || !strings.Contains(err.Error(), "incompatible") {
 		t.Fatalf("expected protocol mismatch for claude+openrouter, got %v", err)
 	}
-	if _, err := s.threadProviderEnv(ctx, "b1", "codex", "vercel", set); err == nil || !strings.Contains(err.Error(), "incompatible") {
+	if _, _, err := s.threadProvider(ctx, "b1", "codex", "vercel", set); err == nil || !strings.Contains(err.Error(), "incompatible") {
 		t.Fatalf("expected protocol mismatch for codex+vercel, got %v", err)
 	}
 
 	// Compatible combinations succeed with placeholder only and auto-grant provider to box.
-	env, err := s.threadProviderEnv(ctx, "b1", "claude", "vercel", set)
-	if err != nil {
+	env, args, err := s.threadProvider(ctx, "b1", "claude", "vercel", set)
+	if err != nil || len(args) != 0 {
 		t.Fatalf("claude+vercel: %v", err)
 	}
 	joined := strings.Join(env, "\n")
@@ -223,11 +223,22 @@ func TestAuthProviderProtocolValidationAndThreadEnv(t *testing.T) {
 		t.Fatalf("box was not granted provider/vercel: %v", creds)
 	}
 
+	// Codex takes the provider from its config: arguments name it, with its base
+	// URL; the key stays a placeholder in OPENAI_API_KEY.
+	env, args, err = s.threadProvider(ctx, "b1", "codex", "openrouter", set)
+	if err != nil {
+		t.Fatalf("codex+openrouter: %v", err)
+	}
+	if a := strings.Join(args, " "); !strings.Contains(a, `-c model_provider="hutch"`) || !strings.Contains(a, `model_providers.hutch.base_url="https://openrouter.ai/api/v1"`) ||
+		!strings.Contains(a, `model_providers.hutch.name="openrouter"`) || !strings.Contains(strings.Join(env, " "), "OPENAI_API_KEY=") || strings.Contains(a+strings.Join(env, " "), "realsecret") {
+		t.Fatalf("codex+openrouter args %q env %q", args, env)
+	}
+
 	// OpenCode speaks both anthropic and openai.
-	if _, err := s.threadProviderEnv(ctx, "b1", "opencode", "openrouter", set); err != nil {
+	if _, _, err := s.threadProvider(ctx, "b1", "opencode", "openrouter", set); err != nil {
 		t.Fatalf("opencode+openrouter: %v", err)
 	}
-	if _, err := s.threadProviderEnv(ctx, "b1", "opencode", "vercel", set); err != nil {
+	if _, _, err := s.threadProvider(ctx, "b1", "opencode", "vercel", set); err != nil {
 		t.Fatalf("opencode+vercel: %v", err)
 	}
 }

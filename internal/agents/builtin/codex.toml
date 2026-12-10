@@ -9,6 +9,9 @@ headless        = "codex exec --json {prompt}"
 headless_resume = "codex exec resume {session_id} --json {prompt}"
 headless_format = "codex-jsonl"
 model       = "--model {model}"
+# Codex takes an OpenAI-protocol provider from its config, not OPENAI_BASE_URL;
+# the keys proxy swaps the placeholder in OPENAI_API_KEY for the real key.
+provider_args = { openai = '-c model_provider="hutch" -c model_providers.hutch.name="{name}" -c model_providers.hutch.base_url="{base_url}" -c model_providers.hutch.env_key="OPENAI_API_KEY" -c model_providers.hutch.wire_api="responses"' }
 models      = ["gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-luna"]
 sessions    = "~/.codex/sessions/**/*.jsonl"
 credentials = [{ file = "~/.codex/auth.json", secrets = ["access_token", "refresh_token", "id_token", "OPENAI_API_KEY"] }]
