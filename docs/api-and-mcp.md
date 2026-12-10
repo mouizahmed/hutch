@@ -45,7 +45,7 @@ Scopes: `admin`, `boxes:read`, `boxes:write`, `exec`, `run`, `events`. Add `--bo
 ### Key Endpoints
 
 - `GET /v1/health` — liveness & version (unauthenticated)
-- `GET /v1/openapi.json` — OpenAPI 3.1 specification (unauthenticated)
+- `GET /v1/openapi.json` — OpenAPI 3.1 specification (unauthenticated); lists every `/v1` route, and a test fails if a route is registered without an entry
 - `GET /v1/workers`, `GET /v1/projects`
 - `GET /v1/boxes`, `POST /v1/boxes`, `GET /v1/boxes/{id}`, `DELETE /v1/boxes/{id}` (409 if the box has uncommitted files or unpushed commits; `?force=true` removes it anyway)
 - `POST /v1/boxes/{id}/wake`, `POST /v1/boxes/{id}/sleep`
@@ -56,6 +56,12 @@ Scopes: `admin`, `boxes:read`, `boxes:write`, `exec`, `run`, `events`. Add `--bo
 - `GET /v1/boxes/{id}/threads`, `POST /v1/boxes/{id}/threads`
 - `GET /v1/boxes/{id}/attach` — WebSocket PTY attach (native v4 thread or `?shell=true`, binary stdin/stdout frames + JSON `resize`/`visibility`/`exit` control frames; supports `Authorization: Bearer` or `?token=` for browsers)
 - `ANY /v1/boxes/{id}/ports/{port}/{rest...}` — HTTP & WebSocket reverse-proxy to a port inside the box (auto-wakes asleep boxes; strips Hutch auth tokens before forwarding; sets `X-Forwarded-Prefix`)
+- `POST /v1/boxes/{id}/fork`, `POST /v1/boxes/{id}/snapshot`, `GET /v1/snapshots`, `POST /v1/snapshots/{sid}/fork`, `POST /v1/snapshots/{sid}/restore` — fork a box, snapshot a running one, and fork or restore from a snapshot (`mode` is `new_box` or `in_place`)
+- `GET /v1/boxes/{id}/git/{status,diff,branches,log,stashes,...}`, `POST /v1/boxes/{id}/git/{op}`, `POST /v1/boxes/{id}/git/apply` — read a box's git state and stage, commit, branch, fetch, pull (fast-forward only) and push (never forced); also `git/worktrees`, `git/blame`, `git/compare`, `git/commits/{sha}`, `git/pr` and `git/pr-draft`
+- `GET/PATCH /v1/boxes/{id}/network`, `GET /v1/boxes/{id}/ports/{port}/link`, `PATCH/DELETE /v1/boxes/{id}/threads/{n}`, `POST /v1/boxes/{id}/threads/{n}/resume`, `GET /v1/boxes/{id}/workspace/stat` — egress and inbound settings, preview links, thread rename/delete/resume, and a file's size and revision
+- `/v1/projects/*` — create, delete, detail, GitHub repos, template build/snapshot/doctor (SSE) and secret files
+- `/v1/user*`, `/v1/auth*`, `GET /v1/agents`, `/v1/session` — user layer (config files, MCP servers, git identity), logins and OAuth, agent adapters, and the console's session cookie (all but `/v1/agents` and `/v1/session` need `admin`)
+- `/v1/workers/*`, `POST /v1/config/validate` — enroll, drain, undrain and remove machines; check a config document (`admin`)
 - `GET /v1/events` — SSE stream of box/thread/worker updates
 - `GET/POST /v1/tokens`, `DELETE /v1/tokens/{id}` (`admin` scope)
 - `POST /mcp` — authenticated Streamable HTTP MCP endpoint (enforces token scopes & box allowlists)

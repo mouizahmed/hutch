@@ -1662,6 +1662,8 @@ func (s *Server) httpOpenAPI(w http.ResponseWriter, _ *http.Request) {
 					"summary":   "List projects",
 					"responses": map[string]any{"200": map[string]any{"description": "List of projects"}},
 				},
+				"post":   map[string]any{"summary": "Register a project, or create its repository, from a repo (mode=register by default; SSE when it also builds a template)", "responses": map[string]any{"201": map[string]any{"description": "Created project"}}},
+				"delete": map[string]any{"summary": "Delete a project (admin)", "responses": map[string]any{"200": map[string]any{"description": "Deleted"}}},
 			},
 			"/v1/boxes": map[string]any{
 				"get": map[string]any{
@@ -1889,6 +1891,163 @@ func (s *Server) httpOpenAPI(w http.ResponseWriter, _ *http.Request) {
 					"summary":   "Revoke an API token",
 					"responses": map[string]any{"200": map[string]any{"description": "Deleted"}},
 				},
+			},
+			"/v1/boxes/{id}/fork": map[string]any{
+				"post": map[string]any{"summary": "Fork a box: copy its disk and, if it is running, its memory into a new box", "responses": map[string]any{"201": map[string]any{"description": "Forked box"}}},
+			},
+			"/v1/boxes/{id}/snapshot": map[string]any{
+				"post": map[string]any{"summary": "Snapshot a running box now (an asleep box is already its latest snapshot)", "responses": map[string]any{"201": map[string]any{"description": "Snapshot"}}},
+			},
+			"/v1/snapshots": map[string]any{
+				"get": map[string]any{"summary": "List snapshots of the boxes the token can see", "responses": map[string]any{"200": map[string]any{"description": "List of snapshots"}}},
+			},
+			"/v1/snapshots/{sid}/fork": map[string]any{
+				"post": map[string]any{"summary": "Fork a new box from a snapshot", "responses": map[string]any{"201": map[string]any{"description": "Forked box"}}},
+			},
+			"/v1/snapshots/{sid}/restore": map[string]any{
+				"post": map[string]any{"summary": "Restore a snapshot into a new box or, with mode=in_place, over its source box", "responses": map[string]any{"200": map[string]any{"description": "Restored box"}}},
+			},
+			"/v1/boxes/{id}/network": map[string]any{
+				"get":   map[string]any{"summary": "Read a box's egress policy, allowed domains and inbound preview setting", "responses": map[string]any{"200": map[string]any{"description": "Network settings"}}},
+				"patch": map[string]any{"summary": "Change a box's egress, domains or inbound setting", "responses": map[string]any{"200": map[string]any{"description": "Updated network settings"}}},
+			},
+			"/v1/boxes/{id}/ports/{port}/link": map[string]any{
+				"get": map[string]any{"summary": "Get a link that opens a box port on the preview origin", "responses": map[string]any{"200": map[string]any{"description": "Preview link"}}},
+			},
+			"/v1/boxes/{id}/ports/{port}/{rest}": map[string]any{
+				"get": map[string]any{"summary": "Reverse-proxy to a path under a port inside a box (any method, as /v1/boxes/{id}/ports/{port})", "responses": map[string]any{"200": map[string]any{"description": "Proxied response"}}},
+			},
+			"/v1/boxes/{id}/threads/{n}": map[string]any{
+				"patch":  map[string]any{"summary": "Rename a thread", "responses": map[string]any{"200": map[string]any{"description": "Renamed"}}},
+				"delete": map[string]any{"summary": "Delete a thread", "responses": map[string]any{"200": map[string]any{"description": "Deleted"}}},
+			},
+			"/v1/boxes/{id}/threads/{n}/resume": map[string]any{
+				"post": map[string]any{"summary": "Start an exited agent thread again in its own session", "responses": map[string]any{"200": map[string]any{"description": "Resumed thread"}}},
+			},
+			"/v1/boxes/{id}/workspace/stat": map[string]any{
+				"get": map[string]any{"summary": "Read a /workspace file's size and revision without its content", "responses": map[string]any{"200": map[string]any{"description": "Size and revision"}}},
+			},
+			"/v1/boxes/{id}/git/pr-draft": map[string]any{
+				"get": map[string]any{"summary": "Draft a pull request title and body from the branch's commits against a base", "responses": map[string]any{"200": map[string]any{"description": "PR draft"}}},
+			},
+			"/v1/boxes/{id}/git/log": map[string]any{
+				"get": map[string]any{"summary": "Commit log of the current branch", "responses": map[string]any{"200": map[string]any{"description": "Commits"}}},
+			},
+			"/v1/boxes/{id}/git/pr": map[string]any{
+				"get": map[string]any{"summary": "The pull request for the current branch, or null (needs gh)", "responses": map[string]any{"200": map[string]any{"description": "Pull request or null"}}},
+			},
+			"/v1/boxes/{id}/git/stashes": map[string]any{
+				"get": map[string]any{"summary": "List stashes", "responses": map[string]any{"200": map[string]any{"description": "Stashes"}}},
+			},
+			"/v1/boxes/{id}/git/stashes/{n}": map[string]any{
+				"get": map[string]any{"summary": "One stash's diff", "responses": map[string]any{"200": map[string]any{"description": "Stash diff"}}},
+			},
+			"/v1/boxes/{id}/git/blob": map[string]any{
+				"get": map[string]any{"summary": "An image file as one version of the repository has it", "responses": map[string]any{"200": map[string]any{"description": "Image bytes"}}},
+			},
+			"/v1/boxes/{id}/git/blame": map[string]any{
+				"get": map[string]any{"summary": "Blame for a file", "responses": map[string]any{"200": map[string]any{"description": "Blame lines"}}},
+			},
+			"/v1/boxes/{id}/git/text": map[string]any{
+				"get": map[string]any{"summary": "A text file as one version of the repository has it", "responses": map[string]any{"200": map[string]any{"description": "File text"}}},
+			},
+			"/v1/boxes/{id}/git/compare": map[string]any{
+				"get": map[string]any{"summary": "The diff between two commits (from, to)", "responses": map[string]any{"200": map[string]any{"description": "Unified diff"}}},
+			},
+			"/v1/boxes/{id}/git/commits/{sha}": map[string]any{
+				"get": map[string]any{"summary": "One commit's message and diff, or one file's change in it with path", "responses": map[string]any{"200": map[string]any{"description": "Commit"}}},
+			},
+			"/v1/boxes/{id}/git/apply": map[string]any{
+				"post": map[string]any{"summary": "Stage, unstage or discard part of a file from a patch of the hunks or lines picked", "responses": map[string]any{"200": map[string]any{"description": "Git status after the action"}}},
+			},
+			"/v1/boxes/{id}/git/worktrees": map[string]any{
+				"get":  map[string]any{"summary": "List git worktrees in /workspace", "responses": map[string]any{"200": map[string]any{"description": "Worktrees"}}},
+				"post": map[string]any{"summary": "Add a git worktree", "responses": map[string]any{"200": map[string]any{"description": "Created worktree"}}},
+			},
+			"/v1/boxes/{id}/git/worktrees/remove": map[string]any{
+				"post": map[string]any{"summary": "Remove a git worktree (force discards uncommitted changes)", "responses": map[string]any{"200": map[string]any{"description": "Removed"}}},
+			},
+			"/v1/projects/repos": map[string]any{
+				"get": map[string]any{"summary": "List the connected GitHub account's repositories", "responses": map[string]any{"200": map[string]any{"description": "Repositories, with connected=false when no GitHub login is set"}}},
+			},
+			"/v1/projects/detail": map[string]any{
+				"get": map[string]any{"summary": "One project with its templates and boxes (?id=)", "responses": map[string]any{"200": map[string]any{"description": "Project detail"}}},
+			},
+			"/v1/projects/template-box": map[string]any{
+				"post": map[string]any{"summary": "Start a box to prepare a project's template (SSE)", "responses": map[string]any{"200": map[string]any{"description": "SSE progress and result"}}},
+			},
+			"/v1/projects/template-build": map[string]any{
+				"post": map[string]any{"summary": "Build a project's template (SSE)", "responses": map[string]any{"200": map[string]any{"description": "SSE progress and result"}}},
+			},
+			"/v1/projects/template-snapshot": map[string]any{
+				"post": map[string]any{"summary": "Snapshot a prepared template box as the project's template (SSE)", "responses": map[string]any{"200": map[string]any{"description": "SSE progress and result"}}},
+			},
+			"/v1/projects/doctor": map[string]any{
+				"post": map[string]any{"summary": "Check a project's template (admin, SSE)", "responses": map[string]any{"200": map[string]any{"description": "SSE progress and result"}}},
+			},
+			"/v1/projects/secrets": map[string]any{
+				"get": map[string]any{"summary": "List a project's secret files, without their values (admin; ?id=)", "responses": map[string]any{"200": map[string]any{"description": "Secret files"}}},
+				"put": map[string]any{"summary": "Replace a project's secret files (admin)", "responses": map[string]any{"200": map[string]any{"description": "Saved"}}},
+			},
+			"/v1/projects/secrets/file": map[string]any{
+				"post":   map[string]any{"summary": "Add or replace one project secret file (admin)", "responses": map[string]any{"200": map[string]any{"description": "Saved"}}},
+				"delete": map[string]any{"summary": "Remove one project secret file (admin)", "responses": map[string]any{"200": map[string]any{"description": "Removed"}}},
+			},
+			"/v1/user": map[string]any{
+				"get": map[string]any{"summary": "Read the user layer: agent adapters, skills, MCP servers and git identity (admin)", "responses": map[string]any{"200": map[string]any{"description": "User layer"}}},
+			},
+			"/v1/user/file": map[string]any{
+				"get":    map[string]any{"summary": "Read one user-layer config file's text; sealed values are not in it (admin)", "responses": map[string]any{"200": map[string]any{"description": "File text"}}},
+				"put":    map[string]any{"summary": "Save one user-layer config file (admin)", "responses": map[string]any{"200": map[string]any{"description": "Saved"}}},
+				"delete": map[string]any{"summary": "Delete one user-layer config file (admin)", "responses": map[string]any{"200": map[string]any{"description": "Deleted"}}},
+			},
+			"/v1/user/mcp": map[string]any{
+				"put":    map[string]any{"summary": "Add or replace an MCP server in the user layer (admin)", "responses": map[string]any{"200": map[string]any{"description": "Saved"}}},
+				"delete": map[string]any{"summary": "Remove an MCP server from the user layer (admin)", "responses": map[string]any{"200": map[string]any{"description": "Removed"}}},
+			},
+			"/v1/user/identity": map[string]any{
+				"put": map[string]any{"summary": "Set the git identity and user-setup.sh every box gets (admin)", "responses": map[string]any{"200": map[string]any{"description": "Saved"}}},
+			},
+			"/v1/agents": map[string]any{
+				"get": map[string]any{"summary": "List the agent adapters boxes can run", "responses": map[string]any{"200": map[string]any{"description": "Agents"}}},
+			},
+			"/v1/auth": map[string]any{
+				"post":   map[string]any{"summary": "Seal an API key, or a custom provider with its key, on hutchd; the key is never returned (admin)", "responses": map[string]any{"200": map[string]any{"description": "Login status"}}},
+				"delete": map[string]any{"summary": "Remove a login, sealed key or provider, and revoke it on every machine (admin; ?name=&kind=)", "responses": map[string]any{"200": map[string]any{"description": "Removed"}}},
+			},
+			"/v1/auth/usage": map[string]any{
+				"get": map[string]any{"summary": "Agent subscription usage per login (admin)", "responses": map[string]any{"200": map[string]any{"description": "Usage"}}},
+			},
+			"/v1/auth/oauth": map[string]any{
+				"get":  map[string]any{"summary": "List adapters for the OAuth login wizard (admin)", "responses": map[string]any{"200": map[string]any{"description": "Adapters"}}},
+				"post": map[string]any{"summary": "Start a host-side OAuth login, device flow or PKCE (admin)", "responses": map[string]any{"200": map[string]any{"description": "Login in progress"}}},
+			},
+			"/v1/auth/oauth/{id}": map[string]any{
+				"get":    map[string]any{"summary": "Poll an OAuth login; a finished one is reported once (admin)", "responses": map[string]any{"200": map[string]any{"description": "Login state"}}},
+				"delete": map[string]any{"summary": "Cancel an OAuth login (admin)", "responses": map[string]any{"200": map[string]any{"description": "Canceled"}}},
+			},
+			"/v1/auth/oauth/{id}/complete": map[string]any{
+				"post": map[string]any{"summary": "Finish a PKCE login with the pasted redirect URL or code (admin)", "responses": map[string]any{"200": map[string]any{"description": "Login status"}}},
+			},
+			"/v1/session": map[string]any{
+				"post":   map[string]any{"summary": "Exchange a console code or API token for a session cookie (unauthenticated; same-origin only)", "security": []any{}, "responses": map[string]any{"200": map[string]any{"description": "Session cookie set"}}},
+				"get":    map[string]any{"summary": "Read the calling token and the preview origin", "responses": map[string]any{"200": map[string]any{"description": "Session"}}},
+				"delete": map[string]any{"summary": "End the session and clear its cookie (unauthenticated)", "security": []any{}, "responses": map[string]any{"200": map[string]any{"description": "Signed out"}}},
+			},
+			"/v1/workers/enroll": map[string]any{
+				"post": map[string]any{"summary": "Enroll a machine and get its join command (admin)", "responses": map[string]any{"201": map[string]any{"description": "Enrollment"}}},
+			},
+			"/v1/workers/{id}/drain": map[string]any{
+				"post": map[string]any{"summary": "Stop new placements on a machine (admin)", "responses": map[string]any{"200": map[string]any{"description": "Draining machine"}}},
+			},
+			"/v1/workers/{id}/undrain": map[string]any{
+				"post": map[string]any{"summary": "Allow placements on a machine again (admin)", "responses": map[string]any{"200": map[string]any{"description": "Machine"}}},
+			},
+			"/v1/workers/{id}": map[string]any{
+				"delete": map[string]any{"summary": "Remove a machine (admin)", "responses": map[string]any{"200": map[string]any{"description": "Removed"}}},
+			},
+			"/v1/config/validate": map[string]any{
+				"post": map[string]any{"summary": "Validate a configuration document without saving it (admin)", "responses": map[string]any{"200": map[string]any{"description": "ok, or errors with line and message"}}},
 			},
 			"/mcp": map[string]any{
 				"post": map[string]any{
