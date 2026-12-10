@@ -94,7 +94,7 @@ func listBoxes(ctx context.Context, sess *yamux.Session) ([]api.Box, error) {
 }
 
 func boxCommands() []*cobra.Command {
-	var name, from, image, on string
+	var name, from, image, on, ttl string
 	var cpus, memMiB int
 	var dryRun bool
 	var agent agentFlags
@@ -144,7 +144,7 @@ func boxCommands() []*cobra.Command {
 				}
 				p := api.BootParams{ID: name, Image: image, VCPUs: cpus, MemMiB: memMiB, DiskBytes: cfg.Size("disk.size"), Idle: idle, Allow: cfg.List("network.allow"), Egress: keys.EgressMode(cfg.String("network.egress")), Domains: cfg.List("network.domains"), Worker: on,
 					Credentials: append([]string{}, cfg.List("credentials")...), // never null: an empty list grants none
-					Agents:      true}
+					Agents:      true, TTL: ttl}
 				// Shows building the machine's default template, when a box waits for it.
 				if err := rpc.CallOutput(ctx, sess, api.BoxBoot, p, &b, os.Stdout, os.Stderr); err != nil {
 					// A box that failed to boot is kept, so its console can be read.
@@ -156,7 +156,7 @@ func boxCommands() []*cobra.Command {
 				}
 			} else if from == "" && repo != nil {
 				p := api.ForkParams{Project: repo.ID, Path: laptopPath(repo.Root), Base: cfg.String("base"), ID: name, Idle: idle, Credentials: cfg.List("credentials"),
-					Allow: cfg.List("network.allow"), Egress: keys.EgressMode(cfg.String("network.egress")), Domains: cfg.List("network.domains"), Worker: on}
+					Allow: cfg.List("network.allow"), Egress: keys.EgressMode(cfg.String("network.egress")), Domains: cfg.List("network.domains"), Worker: on, TTL: ttl}
 				if err := checkAllow(p.Allow); err != nil {
 					return err
 				}
@@ -167,7 +167,7 @@ func boxCommands() []*cobra.Command {
 					return err
 				}
 			} else {
-				if err := rpc.Call(ctx, sess, api.BoxFork, api.ForkParams{Source: from, ID: name, Idle: idle, Credentials: cfg.List("credentials"), Allow: cfg.List("network.allow"), Egress: keys.EgressMode(cfg.String("network.egress")), Domains: cfg.List("network.domains"), Worker: on}, &b); err != nil {
+				if err := rpc.Call(ctx, sess, api.BoxFork, api.ForkParams{Source: from, ID: name, Idle: idle, Credentials: cfg.List("credentials"), Allow: cfg.List("network.allow"), Egress: keys.EgressMode(cfg.String("network.egress")), Domains: cfg.List("network.domains"), Worker: on, TTL: ttl}, &b); err != nil {
 					return err
 				}
 			}
@@ -187,6 +187,7 @@ func boxCommands() []*cobra.Command {
 	newCmd.Flags().IntVar(&cpus, "cpus", 0, "vCPUs (with --image; default: size.cpu)")
 	newCmd.Flags().IntVar(&memMiB, "mem", 0, "memory in MiB (with --image; default: size.memory)")
 	newCmd.Flags().StringVar(&on, "on", "", "the machine to start it on (hutch machine lists them); it queues there while that machine is full")
+	newCmd.Flags().StringVar(&ttl, "ttl", "", "remove the box after this long, running or asleep, with its snapshots (like 1h or 2d)")
 	newCmd.MarkFlagsMutuallyExclusive("from", "image")
 	newCmd.Flags().BoolVar(&dryRun, "dry-run", false, "print what would happen (template, logins, network) and start nothing")
 
@@ -251,7 +252,12 @@ name). The copy is made on the machine the box is on.`,
 				}
 				return ""
 			}
-			return writeTable("BOX / TERMINAL\tAGENT\tSTATE\t"+col("MACHINE")+"SIZE\tCREATED", func(tw io.Writer) {
+			expiring := slices.ContainsFunc(boxes, func(b api.Box) bool { return b.Expires != nil })
+			header := "BOX / TERMINAL\tAGENT\tSTATE\t" + col("MACHINE") + "SIZE\tCREATED"
+			if expiring {
+				header += "\tEXPIRES"
+			}
+			return writeTable(header, func(tw io.Writer) {
 				for _, b := range boxes {
 					if b.Kind == api.BoxVersion {
 						continue
@@ -260,7 +266,11 @@ name). The copy is made on the machine the box is on.`,
 					if g := gitSummary(b); g != "" {
 						name += "  " + g
 					}
-					fmt.Fprintf(tw, "%s\t\t%s\t%s%d vCPU, %s\t%s\n", name, b.State, col(b.Machine), b.VCPUs, mib(b.MemMiB), ago(b.Created))
+					expires := ""
+					if expiring {
+						expires = "\t" + until(b.Expires)
+					}
+					fmt.Fprintf(tw, "%s\t\t%s\t%s%d vCPU, %s\t%s%s\n", name, b.State, col(b.Machine), b.VCPUs, mib(b.MemMiB), ago(b.Created), expires)
 					for _, t := range b.Threads {
 						fmt.Fprintf(tw, "  %d  %s\t%s\t%s\t%s\t%s\n", t.N, t.Title, threadAgent(t), threadState(b, t), col(""), ago(t.Created))
 					}

@@ -462,6 +462,9 @@ type Box struct {
 	Egress  keys.EgressMode `json:"egress,omitempty"`
 	Domains []string        `json:"domains,omitempty"`
 	Inbound InboundMode     `json:"inbound,omitempty"`
+	// Expires is when the lead removes the box, running or asleep, with its
+	// snapshots (set by a ttl at creation).
+	Expires *time.Time `json:"expires,omitempty"`
 }
 
 // BoxUsage is one login's proxied requests and tokens from one box.
@@ -993,6 +996,8 @@ type BootParams struct {
 	// a fork of the machine's default template; of another, installed at boot.
 	// Without it, a boot is just the image (and the user layer).
 	Agents bool `json:"agents,omitempty"`
+	// TTL, like 1h, is how long the box lives before the lead removes it.
+	TTL string `json:"ttl,omitempty"`
 }
 
 // ForkParams forks Source, or with Project the project's newest template version,
@@ -1017,6 +1022,8 @@ type ForkParams struct {
 	Branch string `json:"branch,omitempty"`
 	Commit string `json:"commit,omitempty"`
 	Delta  *Delta `json:"delta,omitempty"`
+	// TTL, like 1h, is how long the box lives before the lead removes it.
+	TTL string `json:"ttl,omitempty"`
 }
 
 // Delta is local work a box starts with: commits origin lacks, as a bundle of

@@ -200,6 +200,26 @@ func ago(t time.Time) string {
 	}
 }
 
+// until is how long remains before t, as lists show it; empty without one.
+func until(t *time.Time) string {
+	if t == nil {
+		return ""
+	}
+	d := time.Until(*t)
+	switch {
+	case d <= 0:
+		return "due"
+	case d < time.Minute:
+		return "in <1m"
+	case d < time.Hour:
+		return fmt.Sprintf("in %dm", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("in %dh", int(d.Hours()))
+	default:
+		return fmt.Sprintf("in %dd", int(d.Hours()/24))
+	}
+}
+
 // replaceBucketKey gives the machine a new access key for the bucket it has,
 // checked here with the recovery passphrase, and saves it in this computer's
 // recovery file.

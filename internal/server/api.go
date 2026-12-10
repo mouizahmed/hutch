@@ -203,7 +203,38 @@ func (s *Server) finish(ctx context.Context, id, method string, setup func() err
 	return err
 }
 
+// withExpiry runs create, then records the new box's expiry when ttl is set. A
+// bad ttl is refused before anything is created.
+func (s *Server) withExpiry(ctx context.Context, ttl string, create func() (any, error)) (any, error) {
+	d, err := parseTokenTTL(ttl)
+	if err != nil {
+		return nil, err
+	}
+	res, err := create()
+	if err != nil || d == 0 {
+		return res, err
+	}
+	b := res.(api.Box)
+	exp := time.Now().UTC().Add(d)
+	if err := s.store.setBoxExpiry(b.ID, exp); err != nil {
+		rm, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		_ = s.removeBox(rm, b.ID)
+		return nil, err
+	}
+	b.Expires = &exp
+	return b, nil
+}
+
 func (s *Server) boxBoot(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
+	var p api.BootParams
+	if err := rpc.Decode(params, &p); err != nil {
+		return nil, err
+	}
+	return s.withExpiry(ctx, p.TTL, func() (any, error) { return s.bootBox(ctx, params, out) })
+}
+
+func (s *Server) bootBox(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
 	var p api.BootParams
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
@@ -255,6 +286,14 @@ func (s *Server) boxBoot(ctx context.Context, params json.RawMessage, out *rpc.O
 }
 
 func (s *Server) boxFork(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
+	var p api.ForkParams
+	if err := rpc.Decode(params, &p); err != nil {
+		return nil, err
+	}
+	return s.withExpiry(ctx, p.TTL, func() (any, error) { return s.forkBox(ctx, params, out) })
+}
+
+func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
 	var p api.ForkParams
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err

@@ -48,6 +48,7 @@ Scopes: `admin`, `boxes:read`, `boxes:write`, `exec`, `run`, `events`. Add `--bo
 - `GET /v1/openapi.json` — OpenAPI 3.1 specification (unauthenticated); lists every `/v1` route, and a test fails if a route is registered without an entry
 - `GET /v1/workers`, `GET /v1/projects`
 - `GET /v1/boxes`, `POST /v1/boxes`, `GET /v1/boxes/{id}`, `DELETE /v1/boxes/{id}` (409 if the box has uncommitted files or unpushed commits; `?force=true` removes it anyway)
+- `POST /v1/boxes` takes an optional `ttl` (a duration like `"1h"` or `"2d"`, as for a token's `--ttl`). The lead removes the box when it passes, running or asleep, with its snapshots, as `DELETE /v1/boxes/{id}?force=true` would, so work not pushed is lost. The box's `expires` (an RFC 3339 time) says when; it survives a lead restart and handover. `hutch_create_box` takes the same `ttl`.
 - `POST /v1/boxes/{id}/wake`, `POST /v1/boxes/{id}/sleep`
 - `POST /v1/boxes/{id}/exec` — run command, returns `{exit_code, stdout, stderr}`
 - `POST /v1/boxes/{id}/run` — headless structured agent run (JSON summary, or SSE stream with `"stream": true` / `Accept: text/event-stream`; `"provider"` names a custom provider, as `hutch run --provider`)
