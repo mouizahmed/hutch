@@ -263,3 +263,25 @@ func TestLineScannerChunkedAndFlush(t *testing.T) {
 		t.Errorf("round-trip decoded = %+v", decoded)
 	}
 }
+
+// OpenCode 2's run --format json, trimmed from a real run: the call id is the
+// tool part's id, and the shell tool is "shell".
+func TestParseOpenCode2JSON(t *testing.T) {
+	lines := []string{
+		`{"type":"step_start","timestamp":1796899960453,"sessionID":"ses_2","part":{"id":"prt_0","sessionID":"ses_2","messageID":"msg_1","type":"step-start"}}`,
+		`{"type":"tool_use","timestamp":1796899960792,"sessionID":"ses_2","part":{"partID":"prt_1","sessionID":"ses_2","messageID":"msg_1","type":"tool","id":"call_0db9","tool":"shell","state":{"status":"completed","input":{"command":"echo hi"},"output":"hi\n","title":"shell","time":{"start":1796899960703,"end":1796899960792}}}}`,
+		`{"type":"text","timestamp":1796899961318,"sessionID":"ses_2","part":{"id":"prt_2","sessionID":"ses_2","messageID":"msg_2","type":"text","text":"ok","time":{"start":1796899961317,"end":1796899961318}}}`,
+		`{"type":"step_finish","timestamp":1796899961320,"sessionID":"ses_2","part":{"id":"prt_3","sessionID":"ses_2","messageID":"msg_2","type":"step-finish","reason":"stop","cost":0,"tokens":{"input":130,"output":2,"reasoning":0,"cache":{"read":14720,"write":0}}}}`,
+	}
+	var got []Event
+	for _, line := range lines {
+		got = append(got, ParseLine("opencode-json", []byte(line))...)
+	}
+	if len(got) != 5 || got[0].Type != EventSession || got[0].SessionID != "ses_2" ||
+		got[1].Type != EventToolUse || got[1].ToolID != "call_0db9" || got[1].ToolName != "shell" || string(got[1].ToolInput) != `{"command":"echo hi"}` ||
+		got[2].Type != EventToolResult || got[2].ToolOutput != "hi\n" ||
+		got[3].Type != EventText || got[3].Text != "ok" ||
+		got[4].Type != EventResult || got[4].Usage == nil || got[4].Usage.InputTokens != 130 || got[4].Usage.CacheRead != 14720 {
+		t.Fatalf("events = %+v", got)
+	}
+}
