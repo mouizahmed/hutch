@@ -17,6 +17,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -163,7 +164,9 @@ echo "mem_kb=$(awk '/MemTotal/{print $2}' /proc/meminfo)"
 echo "cpus=$(nproc)"
 echo "root_free_kb=$(df -Pk / | awk 'NR==2{print $4}')"
 echo "hutch_fs=$(findmnt -n -o FSTYPE /var/lib/hutch 2>/dev/null || true)"
-lsblk -nrpbo NAME,TYPE,FSTYPE,SIZE,PKNAME 2>/dev/null | sed 's/^/blk=/' || true
+lsblk -nrpbo NAME,TYPE,FSTYPE,SIZE,PKNAME,RM,TRAN,MODEL 2>/dev/null | sed 's/^/blk=/' || true
+# Cloud VMs' temporary disks, erased when the VM stops: Azure's resource disk, GCP's local SSDs.
+for l in /dev/disk/azure/resource* /dev/disk/by-id/google-local-*; do [ -e "$l" ] && echo "eph=$(readlink -f "$l")"; done
 echo "hutchd=$(hutchd version 2>/dev/null | awk '{print $2}' || true)"
 # An interrupted upload can leave a different binary on disk. Query the running
 # executable directly, even if its API protocol is newer than this client.
@@ -188,8 +191,9 @@ echo "link_ca=$cas"
 `
 
 type probe struct {
-	values map[string]string
-	blocks []string
+	values    map[string]string
+	blocks    []string
+	ephemeral []string // devices the cloud's temporary-disk links point at
 }
 
 func (p probe) get(k string) string { return p.values[k] }
@@ -211,30 +215,87 @@ func (r remote) probe() (probe, error) {
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	for sc.Scan() {
 		k, v, _ := strings.Cut(sc.Text(), "=")
-		if k == "blk" {
+		switch k {
+		case "blk":
 			p.blocks = append(p.blocks, v)
-		} else {
+		case "eph":
+			p.ephemeral = append(p.ephemeral, v)
+		default:
 			p.values[k] = v
 		}
 	}
 	return p, nil
 }
 
-// blankDisks are whole disks with no filesystem and no partitions.
-func (p probe) blankDisks() [][2]string {
-	parents := map[string]bool{}
+// minBlankDisk is the smallest disk setup will format for /var/lib/hutch, the
+// same floor as an image file on /.
+const minBlankDisk = 20 << 30
+
+// blankDisk is a whole disk with no filesystem and no partitions that setup can
+// format for /var/lib/hutch.
+type blankDisk struct {
+	name string
+	size int64
+	// ephemeral: a cloud VM's temporary disk (Azure's resource or NVMe direct
+	// disk, AWS instance store, GCP local SSD), erased when the VM stops.
+	ephemeral bool
+}
+
+func (d blankDisk) gb() string { return fmt.Sprintf("%d GB", d.size>>30) }
+
+// ephemeralModels are the lsblk MODELs of cloud VMs' temporary disks.
+var ephemeralModels = []string{
+	"Microsoft NVMe Direct Disk", // Azure's local NVMe (the "d" in alds)
+	"Amazon EC2 NVMe Instance Storage",
+	"EphemeralDisk", // GCP local SSD over SCSI
+}
+
+// blankDisks are whole disks with no filesystem and no partitions, leaving out
+// removable ones, floppies, zram and any under minBlankDisk. Each line of
+// p.blocks is lsblk -nrpbo NAME,TYPE,FSTYPE,SIZE,PKNAME,RM,TRAN,MODEL.
+func (p probe) blankDisks() []blankDisk {
+	parentOf, isParent := map[string]string{}, map[string]bool{}
+	var rows [][]string
 	for _, b := range p.blocks {
-		if f := strings.Split(b, " "); len(f) == 5 && f[4] != "" {
-			parents[f[4]] = true
+		f := strings.SplitN(b, " ", 8)
+		if len(f) < 8 {
+			continue
+		}
+		f[7] = strings.TrimSpace(strings.ReplaceAll(f[7], `\x20`, " "))
+		if f[4] != "" {
+			parentOf[f[0]], isParent[f[4]] = f[4], true
+		}
+		rows = append(rows, f)
+	}
+	eph := map[string]bool{}
+	for _, e := range p.ephemeral {
+		eph[e] = true
+		if parent := parentOf[e]; parent != "" {
+			eph[parent] = true
 		}
 	}
-	var out [][2]string
-	for _, b := range p.blocks {
-		f := strings.Split(b, " ")
-		if len(f) == 5 && f[1] == "disk" && f[2] == "" && !parents[f[0]] {
-			size, _ := strconv.ParseInt(f[3], 10, 64)
-			out = append(out, [2]string{f[0], fmt.Sprintf("%d GB", size>>30)})
+	var out []blankDisk
+	for _, f := range rows {
+		name, base := f[0], filepath.Base(f[0])
+		if f[1] != "disk" || f[2] != "" || isParent[name] ||
+			f[5] == "1" || strings.HasPrefix(base, "fd") || strings.HasPrefix(base, "zram") {
+			continue
 		}
+		size, _ := strconv.ParseInt(f[3], 10, 64)
+		if size < minBlankDisk {
+			continue
+		}
+		d := blankDisk{name: name, size: size, ephemeral: eph[name]}
+		model := f[7]
+		if model == "nvme_card" { // GCP local NVMe SSD; persistent disks are nvme_card-pd
+			d.ephemeral = true
+		}
+		for _, m := range ephemeralModels {
+			if strings.HasPrefix(model, m) {
+				d.ephemeral = true
+			}
+		}
+		out = append(out, d)
 	}
 	return out
 }
@@ -319,21 +380,34 @@ func planStorage(p probe, disk string, imageGB int64, yes bool) (storagePlan, er
 		return storagePlan{}, check(fs == "xfs", "/var/lib/hutch", fs, "/var/lib/hutch must be XFS with reflink; unmount it, then run setup again", true)
 	}
 	blank := p.blankDisks()
-	if disk == "" && len(blank) == 1 {
-		disk = blank[0][0]
-	}
-	if disk != "" {
-		size := ""
-		for _, b := range blank {
-			if b[0] == disk {
-				size = b[1]
+	if disk == "" {
+		var lasting []blankDisk
+		for _, d := range blank {
+			if d.ephemeral {
+				fmt.Printf("  %s (%s) is the VM's temporary disk, erased when it stops: not used (--disk %s uses it anyway).\n", d.name, d.gb(), d.name)
+			} else {
+				lasting = append(lasting, d)
 			}
 		}
-		if size == "" {
-			return storagePlan{}, fmt.Errorf("%s isn't a blank disk on the machine", disk)
+		if len(lasting) == 1 {
+			disk = lasting[0].name
 		}
-		fmt.Printf("  %s (%s) is blank: it becomes /var/lib/hutch, formatted as XFS with reflink.\n", disk, size)
-		if !yes && !confirm("Format "+disk+"?") {
+	}
+	if disk != "" {
+		i := slices.IndexFunc(blank, func(d blankDisk) bool { return d.name == disk })
+		if i < 0 {
+			return storagePlan{}, fmt.Errorf("%s isn't a blank disk of %d GB or more on the machine", disk, minBlankDisk>>30)
+		}
+		d := blank[i]
+		fmt.Printf("  %s (%s) is blank: it becomes /var/lib/hutch, formatted as XFS with reflink.\n", disk, d.gb())
+		if d.ephemeral {
+			// --yes doesn't cover this: every box on the machine is lost when the VM stops.
+			fmt.Printf("  ! %s is the VM's temporary disk: the cloud erases it when the VM stops, is resized or moves host.\n", disk)
+			fmt.Println("    Every box on the machine goes with it; only boxes already in the bucket survive.")
+			if !term.IsTerminal(int(os.Stdin.Fd())) || !confirm("Put /var/lib/hutch on "+disk+" anyway?") {
+				return storagePlan{}, errors.New("cancelled; choose another disk with --disk, or none with --disk none (confirm a temporary disk on a terminal; --yes doesn't)")
+			}
+		} else if !yes && !confirm("Format "+disk+"?") {
 			return storagePlan{}, errors.New("cancelled; choose another disk with --disk, or none with --disk none")
 		}
 		return storagePlan{disk: disk}, nil
@@ -437,20 +511,23 @@ func sameCommit(path string) error {
 	return nil
 }
 
+// step reports a setup step: done as a ✓ line, or an error saying that doing
+// it failed.
+func step(done, doing string, err error) error {
+	if err != nil {
+		return fmt.Errorf("%s failed: %w", doing, err)
+	}
+	fmt.Println("  ✓ " + done)
+	return nil
+}
+
 // install puts hutchd on the machine as a service: packages, storage, Firecracker,
 // hutchd, the base image, and the hutch group. It starts hutchd unless told not to.
 func install(r remote, p probe, a artifacts, st storagePlan, start bool) error {
 	arch := p.get("arch")
-	step := func(what string, err error) error {
-		if err != nil {
-			return fmt.Errorf("%s: %w", what, err)
-		}
-		fmt.Println("  ✓ " + what)
-		return nil
-	}
 	fmt.Println("\nInstalling")
 	if p.get("apt") == "yes" {
-		if err := step("packages: xfsprogs, zstd, curl", r.run("sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xfsprogs zstd curl ca-certificates >/dev/null")); err != nil {
+		if err := step("packages: xfsprogs, zstd, curl", "installing xfsprogs, zstd and curl", r.run("sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xfsprogs zstd curl ca-certificates >/dev/null")); err != nil {
 			return err
 		}
 	}
@@ -460,19 +537,19 @@ func install(r remote, p probe, a artifacts, st storagePlan, start bool) error {
 	}
 	switch {
 	case st.disk != "":
-		if err := step("formatted "+st.disk+" as XFS, mounted at /var/lib/hutch", r.run(
+		if err := step("formatted "+st.disk+" as XFS, mounted at /var/lib/hutch", "formatting "+st.disk+" as XFS and mounting it at /var/lib/hutch", r.run(
 			fmt.Sprintf("sudo mkfs.xfs -q -L hutch -m reflink=1 %s && ", shellQuote(st.disk))+fstab("LABEL=hutch", "defaults,nofail"))); err != nil {
 			return err
 		}
 	case st.imageSize > 0:
-		if err := step(fmt.Sprintf("created /var/lib/hutch.img (%d GB, XFS), mounted at /var/lib/hutch", st.imageSize), r.run(
+		if err := step(fmt.Sprintf("created /var/lib/hutch.img (%d GB, XFS), mounted at /var/lib/hutch", st.imageSize), "creating /var/lib/hutch.img and mounting it at /var/lib/hutch", r.run(
 			fmt.Sprintf("sudo truncate -s %dG /var/lib/hutch.img && sudo mkfs.xfs -q -m reflink=1 /var/lib/hutch.img && ", st.imageSize)+fstab("/var/lib/hutch.img", "loop,nofail"))); err != nil {
 			return err
 		}
 	}
 	noBoxes := p.get("noboxes") == "yes"
 	if noBoxes {
-		if err := step("/var/lib/hutch, marked to run no boxes", r.run("sudo mkdir -p /var/lib/hutch && sudo touch /var/lib/hutch/no-boxes")); err != nil {
+		if err := step("/var/lib/hutch, marked to run no boxes", "marking /var/lib/hutch to run no boxes", r.run("sudo mkdir -p /var/lib/hutch && sudo touch /var/lib/hutch/no-boxes")); err != nil {
 			return err
 		}
 	} else if err := r.run("xfs_info /var/lib/hutch | grep -q reflink=1"); err != nil {
@@ -481,7 +558,7 @@ func install(r remote, p probe, a artifacts, st storagePlan, start bool) error {
 	fc := "/var/lib/hutch/firecracker/" + fcVersion
 	tgz := fmt.Sprintf("firecracker-%s-%s.tgz", fcVersion, arch)
 	if p.get("kvm") == "yes" && !noBoxes {
-		if err := step("Firecracker "+fcVersion, r.run(fmt.Sprintf(`
+		if err := step("Firecracker "+fcVersion, "installing Firecracker "+fcVersion, r.run(fmt.Sprintf(`
 if [ ! -x %[1]s/firecracker ]; then
   t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
   curl -fsSL -o "$t/fc.tgz" https://github.com/firecracker-microvm/firecracker/releases/download/%[2]s/%[3]s
@@ -496,7 +573,7 @@ fi`, fc, fcVersion, tgz, fcSHA256[arch], arch))); err != nil {
 	}
 	if !noBoxes {
 		gv := "/var/lib/hutch/gvisor/" + gvisorVersion
-		if err := step("gVisor "+gvisorVersion, r.run(fmt.Sprintf(`
+		if err := step("gVisor "+gvisorVersion, "installing gVisor "+gvisorVersion, r.run(fmt.Sprintf(`
 if [ ! -x %[1]s/runsc ]; then
   t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
   curl -fsSL -o "$t/gvisor.tar.zstd" https://storage.googleapis.com/gvisor/releases/release/%[2]s/%[3]s/gvisor.tar.zstd
@@ -507,7 +584,7 @@ fi`, gv, gvisorVersion, arch, gvisorSHA256[arch]))); err != nil {
 		}
 		bk := "/var/lib/hutch/buildkit/" + buildkitVersion
 		goarch := map[string]string{"x86_64": "amd64", "aarch64": "arm64"}[arch]
-		if err := step("BuildKit "+buildkitVersion, r.run(fmt.Sprintf(`
+		if err := step("BuildKit "+buildkitVersion, "installing BuildKit "+buildkitVersion, r.run(fmt.Sprintf(`
 if [ ! -x %[1]s/bin/buildkitd ]; then
   t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
   curl -fsSL -o "$t/bk.tgz" https://github.com/moby/buildkit/releases/download/%[2]s/buildkit-%[2]s.linux-%[3]s.tar.gz
@@ -517,7 +594,7 @@ fi`, bk, buildkitVersion, goarch, buildkitSHA256[arch]))); err != nil {
 			return err
 		}
 	}
-	if err := step("hutchd", r.upload(a.hutchd, "/usr/local/bin/hutchd", 0o755)); err != nil {
+	if err := step("hutchd", "uploading hutchd", r.upload(a.hutchd, "/usr/local/bin/hutchd", 0o755)); err != nil {
 		return err
 	}
 	if !noBoxes {
@@ -555,7 +632,7 @@ fi`, bk, buildkitVersion, goarch, buildkitSHA256[arch]))); err != nil {
 			fmt.Println("  ✓ default image")
 		}
 	}
-	if err := step("group hutch, with "+p.get("user")+" in it", r.run(`sudo groupadd -f hutch && sudo usermod -aG hutch "$(id -un)"`)); err != nil {
+	if err := step("group hutch, with "+p.get("user")+" in it", "adding "+p.get("user")+" to group hutch", r.run(`sudo groupadd -f hutch && sudo usermod -aG hutch "$(id -un)"`)); err != nil {
 		return err
 	}
 	unit := "sudo tee /etc/systemd/system/hutchd.service >/dev/null <<'UNIT'\n" + hutchdUnit + "UNIT\nsudo systemctl daemon-reload && sudo systemctl enable -q hutchd"
@@ -564,13 +641,13 @@ fi`, bk, buildkitVersion, goarch, buildkitSHA256[arch]))); err != nil {
 			// The uploaded binary understands the current checkpoint operation,
 			// even when the old daemon predates it. Per-box file locks coordinate
 			// this with that daemon's own checkpoints. Failure leaves it running.
-			if err := step("checkpointed running boxes", r.run("sudo /usr/local/bin/hutchd box checkpoint --running")); err != nil {
+			if err := step("checkpointed running boxes", "checkpointing running boxes", r.run("sudo /usr/local/bin/hutchd box checkpoint --running")); err != nil {
 				return err
 			}
 		}
 		unit += " && sudo systemctl restart hutchd && for i in $(seq 50); do [ -S /run/hutch/api.sock ] && exit 0; sleep 0.2; done; echo 'hutchd did not start:'; sudo journalctl -u hutchd -n 20 --no-pager; exit 1"
 	}
-	return step("hutchd service", r.run(unit))
+	return step("hutchd service", "installing the hutchd service", r.run(unit))
 }
 
 type installFlags struct {
@@ -585,7 +662,7 @@ type installFlags struct {
 
 func (f *installFlags) register(c *cobra.Command, setup bool) {
 	c.Flags().BoolVar(&f.yes, "yes", false, "take every recommended answer without asking")
-	c.Flags().StringVar(&f.disk, "disk", "", "blank disk to format for /var/lib/hutch (default: the only blank disk; none: an image file)")
+	c.Flags().StringVar(&f.disk, "disk", "", "blank disk to format for /var/lib/hutch (default: the only blank disk that isn't a cloud VM's temporary disk; none: an image file)")
 	c.Flags().Int64Var(&f.imageSize, "image-size", 0, "size in GB of /var/lib/hutch.img when there's no blank disk (default: 80% of free space)")
 	c.Flags().StringVar(&f.hutchd, "hutchd", "", "local hutchd binary for the machine (default: download the matching release, or use build output)")
 	c.Flags().StringVar(&f.images, "images", "", "local directory with vmlinux-<arch>, tmux-<arch> and terminfo.tar")
