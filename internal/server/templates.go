@@ -568,6 +568,64 @@ func (s *Server) finishFork(ctx context.Context, w *workerConn, b *api.Box, p ap
 	return err
 }
 
+// forkProjectBox forks a box in a project. The fork is a project box too: it
+// has the source's project, base and template version, is stored in the bucket
+// under its own uid, and starts its own branch (p.Branch, else hutch/<id>) from
+// where the source's work stands, uncommitted changes included.
+func (s *Server) forkProjectBox(ctx context.Context, w *workerConn, src api.Box, p api.ForkParams, stderr io.Writer) (api.Box, error) {
+	branch := p.Branch
+	if branch == "" {
+		branch = "hutch/" + p.ID
+	}
+	if strings.HasPrefix(branch, "-") {
+		return api.Box{}, rpc.Errorf(rpc.Invalid, "invalid branch name %q", branch)
+	}
+	m, err := s.store.meta(src.ID)
+	if err != nil {
+		return api.Box{}, err
+	}
+	s.hostProject(ctx, w, src.Project)
+	uid := "b-" + randomHex(8)
+	p.Branch, p.Store = "", s.boxStore(src.Project, uid, "")
+	b, err := s.callForBox(ctx, w, api.BoxFork, p)
+	if err != nil {
+		return b, err
+	}
+	path := p.Path
+	if path == "" {
+		path = src.Path
+	}
+	err = s.finish(ctx, b.ID, api.BoxFork, func() error {
+		if err := s.store.putMeta(b.ID, boxMeta{project: src.Project, commit: m.commit, version: m.version, uid: uid}); err != nil {
+			return err
+		}
+		if err := s.linkPath(ctx, w, b.ID, path, stderr); err != nil {
+			return err
+		}
+		if err := s.applyUserLayer(ctx, w, b.ID, p.Credentials); err != nil {
+			return err
+		}
+		return s.branchFork(ctx, w, b.ID, branch, src.Base, stderr)
+	})
+	if err != nil {
+		return api.Box{}, err
+	}
+	return s.store.box(b.ID)
+}
+
+// branchFork puts a fork's /workspace on its own branch at the commit it
+// was forked at, keeping uncommitted changes, with the source's base (empty:
+// the default branch).
+func (s *Server) branchFork(ctx context.Context, w *workerConn, box, branch, base string, stderr io.Writer) error {
+	var out bytes.Buffer
+	if err := s.run(ctx, w, box, api.ExecParams{Dir: workspace, Argv: []string{"sh", "-ec", `git check-ref-format --branch "$1" >/dev/null 2>&1 || { echo "invalid branch name: $1" >&2; exit 2; }
+git switch -q --no-track -C "$1"
+echo "${2:-$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's,^origin/,,')}"`, "sh", branch, base}}, &out, stderr); err != nil {
+		return fmt.Errorf("branch %s: %w", branch, err)
+	}
+	return s.store.setBoxGit(box, branch, strings.TrimSpace(out.String()))
+}
+
 // writeSecrets puts project secrets into the checkout and keeps Git from ever
 // committing them, so an agent's "git add -A" can't push them.
 func (s *Server) writeSecrets(ctx context.Context, w *workerConn, box string, files []guestproto.File) error {

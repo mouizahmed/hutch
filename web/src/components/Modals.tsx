@@ -5,7 +5,7 @@ import {
   PixelCopy as Copy,
   PixelWarning as AlertTriangle,
 } from "./PixelIcons";
-import { AgentIcon, PixelBox as BoxIcon, PixelFolder as Folder, PixelServer as Server } from "./PixelIcons";
+import { AgentIcon, PixelBox as BoxIcon, PixelFolder as Folder } from "./PixelIcons";
 import { PixelSelect } from "./PixelSelect";
 import { copyText } from "../lib/clipboard";
 import {
@@ -388,19 +388,17 @@ export function CreateBoxModal({
 
 export function ForkModal({
   box,
-  workers,
   onClose,
   onForked,
 }: {
   box: Box;
-  workers: Worker[];
   onClose: () => void;
   onForked: (forked: Box) => void;
 }) {
   const [from, setFrom] = useState<"now" | "snapshot">(box.state === "running" ? "now" : "snapshot");
   const [name, setName] = useState(`${box.id}-fork`);
-  const [branch, setBranch] = useState(box.branch ? `${box.branch}-fork` : "");
-  const [worker, setWorker] = useState(box.machine || "");
+  // A fork of a project box starts its own branch; other boxes have none.
+  const [branch, setBranch] = useState(box.project && box.branch ? `${box.branch}-fork` : "");
   const [vcpus, setVcpus] = useState(String(box.vcpus || 4));
   const [memMib, setMemMib] = useState(String(box.mem_mib || 4096));
   const { busy: submitting, error, run } = useAction();
@@ -410,8 +408,7 @@ export function ForkModal({
     await run("Fork failed", async () => {
       const res = await api.forkBox(box.id, {
         name: name.trim() || undefined,
-        branch: branch.trim() || undefined,
-        worker: worker || undefined,
+        branch: (box.project && branch.trim()) || undefined,
         from,
         vcpus: Number.parseInt(vcpus, 10) || undefined,
         mem_mib: Number.parseInt(memMib, 10) || undefined,
@@ -473,28 +470,21 @@ export function ForkModal({
               className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink"
             />
           </div>
-          <div>
-            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Branch</label>
-            <input
-              type="text"
-              value={branch}
-              onChange={(e) => setBranch(e.target.value)}
-              className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink"
-            />
-          </div>
+          {box.project && (
+            <div>
+              <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Branch</label>
+              <input
+                type="text"
+                value={branch}
+                onChange={(e) => setBranch(e.target.value)}
+                placeholder={`hutch/${name.trim() || "<name>"}`}
+                className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink"
+              />
+            </div>
+          )}
         </div>
 
-        <div className="grid grid-cols-3 gap-3">
-          <div>
-            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Machine</label>
-            <PixelSelect
-              ariaLabel="Machine"
-              value={worker}
-              onChange={setWorker}
-              icon={<Server />}
-              options={[{ value: "", label: "Same machine" }, ...workers.map((w) => ({ value: w.name, label: w.name }))]}
-            />
-          </div>
+        <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="mb-1.5 block text-[12px] font-medium text-ink-2">vCPUs</label>
             <input
@@ -520,7 +510,8 @@ export function ForkModal({
         </div>
 
         <p className="text-[12px] text-ink-3">
-          Inherits network policy ({box.egress || "open"}) and Auth v2 login grants. Same-machine fork uses instant CoW cloning.
+          Made on {box.machine || "the source's machine"}, copy-on-write. Inherits network policy ({box.egress || "open"}) and login grants.
+          {box.project && " The fork is backed up on its own and opens PRs against the same base."}
         </p>
 
         <div className="flex justify-end gap-2 pt-2">

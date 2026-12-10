@@ -969,8 +969,9 @@ type ForkParams struct {
 	Store       *Store          `json:"store,omitempty"`   // set by the server
 	Path        string          `json:"path,omitempty"`
 	Worker      string          `json:"worker,omitempty"` // the machine to place it on (hutch new --on)
-	// Branch makes the box take over an existing branch at Commit instead of
-	// starting hutch/<id> (hutch cloud), with Delta applied.
+	// With Project, Branch makes the box take over an existing branch at Commit
+	// instead of starting hutch/<id> (hutch cloud), with Delta applied. With a
+	// Source in a project, it names the fork's new branch (default hutch/<id>).
 	Branch string `json:"branch,omitempty"`
 	Commit string `json:"commit,omitempty"`
 	Delta  *Delta `json:"delta,omitempty"`

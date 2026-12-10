@@ -668,7 +668,7 @@ func (s *Server) httpForkBox(w http.ResponseWriter, r *http.Request, tok *api.AP
 	raw, err := json.Marshal(api.ForkParams{
 		ID:          newID,
 		Source:      srcID,
-		Base:        strings.TrimSpace(req.Branch),
+		Branch:      strings.TrimSpace(req.Branch),
 		Worker:      strings.TrimSpace(req.Worker),
 		Credentials: []string{"*"},
 		Egress:      egressMode,

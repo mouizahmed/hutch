@@ -1119,7 +1119,6 @@ export function App() {
       {overlay?.kind === "fork" && (
         <ForkModal
           box={overlay.box}
-          workers={workers}
           onClose={close}
           onForked={(forked) => {
             setBoxes((prev) => [forked, ...prev.filter((b) => b.id !== forked.id)]);

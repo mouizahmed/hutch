@@ -271,6 +271,10 @@ func (s *Server) boxFork(ctx context.Context, params json.RawMessage, out *rpc.O
 	if p.Worker != "" && p.Worker != w.id && p.Worker != w.info.Name {
 		return nil, fmt.Errorf("a fork of %s is made where %s is, on %s", src.ID, src.ID, w.info.Name)
 	}
+	if src.Kind == api.BoxWork && src.Project != "" {
+		_, stderr := out.Writers()
+		return s.forkProjectBox(ctx, w, src, p, stderr)
+	}
 	b, err := s.callForBox(ctx, w, api.BoxFork, p)
 	if err != nil {
 		return nil, err

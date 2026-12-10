@@ -20,6 +20,8 @@ The Boxes page lists every box by project, with its state and what its terminals
 - **Network.** The box's egress policy and inbound mode, and the ports it listens on, with a preview link for each. See [ports, SSH, and editors](networking.md).
 - **Actions.** Sleep and wake, fork, move, resize, save a checkpoint, copy an SSH command, and open the box in VS Code, Cursor, or Zed.
 
+A fork is made on the source's machine. A fork of a project box stays in the project: it starts its own branch (the name you give, else `hutch/<name>`) from the source's work, uncommitted changes included, opens pull requests against the same base, and is backed up on its own.
+
 New boxes start from a project's latest template version, with a prompt for the agent or a command to run.
 
 ## Projects and templates
