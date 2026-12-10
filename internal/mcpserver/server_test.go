@@ -82,6 +82,11 @@ func (f *fakeBackend) checkErrLocked(op string) error {
 	return f.errByOp[op]
 }
 
+func (f *fakeBackend) ListMachines(context.Context) ([]MachineInfo, error) {
+	return []MachineInfo{}, nil
+}
+func (f *fakeBackend) SetMachineDraining(context.Context, string, bool) error { return nil }
+
 func (f *fakeBackend) ListBoxes(_ context.Context) ([]BoxInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -425,6 +430,9 @@ func TestToolsListSchemas(t *testing.T) {
 	}
 
 	wantNames := []string{
+		"hutch_list_machines",
+		"hutch_drain_machine",
+		"hutch_undrain_machine",
 		"hutch_list_boxes",
 		"hutch_get_box",
 		"hutch_create_box",

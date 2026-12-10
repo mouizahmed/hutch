@@ -1195,3 +1195,109 @@ func TestBoxCreationFailures(t *testing.T) {
 		t.Fatal("a refused box was recorded")
 	}
 }
+
+func TestMCPMachinePlacementAndDrain(t *testing.T) {
+	s := newTestServer(t)
+	const class = "x86_64-intel/fc-1"
+	serveWorkerWithStreams(t, s, "w1", api.Worker{Name: "host1", Class: class, CPUs: 8, MemMiB: 8192, Disk: api.Disk{Total: 100 << 30, Free: 50 << 30}}, rpc.Mux{}, nil)
+	s.local = "w1"
+	for _, id := range []string{"offline", "removed"} {
+		if err := s.store.ensureWorker(id, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.store.setWorkerGone("removed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.putBox(api.Box{ID: "source", State: api.BoxAsleep, Worker: "w1", Class: class, MemMiB: 1024, VCPUs: 1, Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.putBox(api.Box{ID: "busy", State: api.BoxRunning, Worker: "w1", MemMiB: 2048, Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := s.createToken(api.TokenCreateParams{Name: "reader", Scopes: []string{"boxes:read"}, Boxes: []string{"source"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, err := s.createToken(api.TokenCreateParams{Name: "admin", Scopes: []string{"admin"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(s.HTTPHandler())
+	defer ts.Close()
+	call := func(token, name string, args map[string]string, wantError bool) json.RawMessage {
+		t.Helper()
+		r := doHTTPJSON(t, http.MethodPost, ts.URL+"/mcp", token, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}})
+		defer r.Body.Close()
+		var reply struct {
+			Result *struct {
+				IsError           bool
+				StructuredContent json.RawMessage
+				Content           []struct{ Text string }
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&reply); err != nil {
+			t.Fatal(err)
+		}
+		if reply.Result == nil || reply.Result.IsError != wantError {
+			t.Fatalf("%s: %+v", name, reply.Result)
+		}
+		if wantError && !strings.Contains(reply.Result.Content[0].Text, "token lacks admin scope") {
+			t.Fatalf("%s: %+v", name, reply.Result.Content)
+		}
+		return reply.Result.StructuredContent
+	}
+	id := map[string]string{"id": "w1"}
+	list := func() []mcpserver.MachineInfo {
+		t.Helper()
+		var result struct{ Machines []mcpserver.MachineInfo }
+		if err := json.Unmarshal(call(reader.Secret, "hutch_list_machines", map[string]string{}, false), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result.Machines
+	}
+	call(reader.Secret, "hutch_drain_machine", id, true)
+	machines := list()
+	if len(machines) != 2 {
+		t.Fatalf("machines = %+v", machines)
+	}
+	var target string
+	for _, m := range machines {
+		switch m.ID {
+		case "offline":
+			if m.Online {
+				t.Fatal("offline machine reported online")
+			}
+		case "w1":
+			if m.Online && m.Lead && !m.Draining && m.Runtime == "firecracker" && m.CPUs == 8 && m.MemFreeMiB == 6144 && m.DiskFreeBytes == 50<<30 {
+				target = m.Name
+			}
+		default:
+			t.Fatalf("unexpected machine: %+v", m)
+		}
+	}
+	if target == "" {
+		t.Fatalf("no eligible machine: %+v", machines)
+	}
+	var fork mcpserver.BoxInfo
+	if err := json.Unmarshal(call(admin.Secret, "hutch_fork_box", map[string]string{"box": "source", "name": "forked", "worker": target}, false), &fork); err != nil {
+		t.Fatal(err)
+	}
+	if fork.Worker != "w1" {
+		t.Fatalf("fork placed on %q", fork.Worker)
+	}
+	call(admin.Secret, "hutch_drain_machine", id, false)
+	call(reader.Secret, "hutch_undrain_machine", id, true)
+	checkDraining := func(want bool) {
+		t.Helper()
+		for _, m := range list() {
+			if m.ID == "w1" && m.Draining == want {
+				return
+			}
+		}
+		t.Fatalf("expected w1 draining=%v", want)
+	}
+	checkDraining(true)
+	call(admin.Secret, "hutch_undrain_machine", id, false)
+	checkDraining(false)
+}
