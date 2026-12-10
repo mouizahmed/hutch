@@ -743,6 +743,7 @@ type runHTTPRequest struct {
 	Autonomy  string `json:"autonomy"`
 	SessionID string `json:"session_id"`
 	Dir       string `json:"dir"`
+	Provider  string `json:"provider"`
 	Stream    bool   `json:"stream"`
 }
 
@@ -848,6 +849,7 @@ func (s *Server) httpRunBox(w http.ResponseWriter, r *http.Request, _ *api.APITo
 		Model:     req.Model,
 		SessionID: req.SessionID,
 		Dir:       req.Dir,
+		Provider:  req.Provider,
 	}
 
 	wantsSSE := req.Stream || strings.Contains(r.Header.Get("Accept"), "text/event-stream")

@@ -50,7 +50,7 @@ Scopes: `admin`, `boxes:read`, `boxes:write`, `exec`, `run`, `events`. Add `--bo
 - `GET /v1/boxes`, `POST /v1/boxes`, `GET /v1/boxes/{id}`, `DELETE /v1/boxes/{id}` (409 if the box has uncommitted files or unpushed commits; `?force=true` removes it anyway)
 - `POST /v1/boxes/{id}/wake`, `POST /v1/boxes/{id}/sleep`
 - `POST /v1/boxes/{id}/exec` — run command, returns `{exit_code, stdout, stderr}`
-- `POST /v1/boxes/{id}/run` — headless structured agent run (JSON summary, or SSE stream with `"stream": true` / `Accept: text/event-stream`)
+- `POST /v1/boxes/{id}/run` — headless structured agent run (JSON summary, or SSE stream with `"stream": true` / `Accept: text/event-stream`; `"provider"` names a custom provider, as `hutch run --provider`)
 - `GET /v1/boxes/{id}/files?path=...`, `PUT /v1/boxes/{id}/files` — read/list/write files in `/workspace`
 - `GET /v1/boxes/{id}/diff` — git branch, short status, and diff
 - `GET /v1/boxes/{id}/threads`, `POST /v1/boxes/{id}/threads`

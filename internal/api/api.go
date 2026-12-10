@@ -1067,6 +1067,7 @@ type RunParams struct {
 	Model     string          `json:"model,omitempty"`
 	SessionID string          `json:"session_id,omitempty"`
 	Dir       string          `json:"dir,omitempty"`
+	Provider  string          `json:"provider,omitempty"` // named custom provider (hutch auth provider add)
 }
 
 // APIToken is a scoped bearer token for the HTTP/JSON API and MCP endpoint.
