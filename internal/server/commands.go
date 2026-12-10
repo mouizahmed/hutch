@@ -35,6 +35,12 @@ type commandTable struct {
 }
 
 // snapshot is the command as it is now.
+func (c *command) running() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.c.Status == api.CommandRunning
+}
+
 func (c *command) snapshot() api.Command {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -76,7 +82,7 @@ func (t *commandTable) add(box string) (*command, error) {
 	}
 	running := 0
 	for _, o := range t.m {
-		if o.snapshot().Status == api.CommandRunning {
+		if o.running() {
 			running++
 		}
 	}
@@ -84,7 +90,7 @@ func (t *commandTable) add(box string) (*command, error) {
 		return nil, rpc.Errorf(rpc.Conflict, "%d detached commands are already running", commandsRunning)
 	}
 	for i := 0; len(t.m) >= commandsKept && i < len(t.order); i++ {
-		if t.m[t.order[i]].snapshot().Status != api.CommandRunning {
+		if !t.m[t.order[i]].running() {
 			delete(t.m, t.order[i])
 			t.order = append(t.order[:i], t.order[i+1:]...)
 			i--
