@@ -179,15 +179,40 @@ func (s *Server) readSettings(workerID string) (*config.Config, error) {
 // sendWorkerSettings sends a worker the server settings it uses, the bucket, and
 // the keys of the projects whose boxes it hosts.
 func (s *Server) sendWorkerSettings(ctx context.Context, w *workerConn) {
-	c, err := s.settingsOn(w.id)
+	p, err := s.workerSettings(ctx, w)
 	if err != nil {
 		log.Printf("worker %s: settings: %v", w.id, err)
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := rpc.Call(ctx, w.sess, api.WorkerSettings, p, nil); err != nil {
+		log.Printf("worker %s: settings: %v", w.id, err)
+	}
+}
+
+// workerSettings are a worker's settings. Only the lead's own worker gets the
+// bucket's key; the others get URLs for what they do in the bucket without the
+// lead, and ask the lead for the rest.
+func (s *Server) workerSettings(ctx context.Context, w *workerConn) (api.WorkerSettingsParams, error) {
+	c, err := s.settingsOn(w.id)
+	if err != nil {
+		return api.WorkerSettingsParams{}, err
+	}
 	p := api.NewWorkerSettings(c)
 	if v := s.vault.Load(); v != nil {
-		cfg := v.cfg
-		p.Bucket = &cfg
+		s.mu.Lock()
+		local := w.id == s.local
+		s.mu.Unlock()
+		if local {
+			cfg := v.cfg
+			p.Bucket = &cfg
+		} else {
+			p.BucketURLs = s.bucketURLs(v, w.id)
+			if w.info.Link < 2 {
+				log.Printf("worker %s: hutchd %s can't write to the bucket without its key: upgrade it, or its boxes' snapshots stay on it", w.id, w.info.Version)
+			}
+		}
 		p.Keys = map[string][]byte{}
 		s.mu.Lock()
 		projects := maps.Clone(w.projects)
@@ -198,11 +223,7 @@ func (s *Server) sendWorkerSettings(ctx context.Context, w *workerConn) {
 			s.projectRecord(ctx, project)
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if err := rpc.Call(ctx, w.sess, api.WorkerSettings, p, nil); err != nil {
-		log.Printf("worker %s: settings: %v", w.id, err)
-	}
+	return p, nil
 }
 
 type hostProjectKey struct {

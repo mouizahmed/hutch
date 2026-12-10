@@ -17,11 +17,16 @@ import (
 	"github.com/mouizahmed/hutch/internal/worker"
 )
 
-// vault is what hutchd needs to reach the bucket: the store and the keys of the
-// projects it hosts, from the server, in memory only.
+// vault is what hutchd needs to reach the bucket: the bucket itself (on the
+// lead's machine) or a way to the lead, and the keys of the projects it hosts,
+// from the server, in memory only.
 type vault struct {
-	store *durable.Store
-	keys  map[string]durable.Key
+	// direct is the bucket, reached with its key; nil on a worker without it,
+	// which goes through the lead.
+	direct  bucket.Bucket
+	refresh time.Duration
+	cache   *durable.Cache
+	keys    map[string]durable.Key
 }
 
 // uploader stores boxes' new generations in the bucket, one box at a time, so
@@ -30,6 +35,8 @@ type uploader struct {
 	w     *worker.Worker
 	vault atomic.Pointer[vault]
 	kicks chan struct{}
+	// lead calls the lead, for a worker without the bucket's key.
+	lead func(ctx context.Context, method string, params, out any) error
 }
 
 func newUploader(w *worker.Worker) *uploader {
@@ -45,18 +52,23 @@ func (u *uploader) kick() {
 
 // configure applies the bucket settings from the server.
 func (u *uploader) configure(p *api.WorkerSettingsParams) {
-	if p.Bucket == nil {
+	v := &vault{cache: &durable.Cache{Dir: filepath.Join(u.w.Root, "cache", "chunks"), Limit: cacheLimit(u.w.Root, p.ChunkCache)},
+		keys: map[string]durable.Key{}}
+	switch {
+	case p.Bucket != nil:
+		b, err := bucket.New(*p.Bucket)
+		if err != nil {
+			log.Printf("bucket: %v", err)
+			return
+		}
+		v.direct, v.refresh = b, p.Refresh
+	case p.BucketURLs != nil && u.lead != nil:
+		// Workers never rewrite a chunk: the lead keeps GC from the chunks of
+		// the manifests it writes for them instead.
+	default:
 		u.vault.Store(nil)
 		return
 	}
-	b, err := bucket.New(*p.Bucket)
-	if err != nil {
-		log.Printf("bucket: %v", err)
-		return
-	}
-	v := &vault{store: &durable.Store{Bucket: b, Refresh: p.Refresh,
-		Cache: &durable.Cache{Dir: filepath.Join(u.w.Root, "cache", "chunks"), Limit: cacheLimit(u.w.Root, p.ChunkCache)}},
-		keys: map[string]durable.Key{}}
 	for project, raw := range p.Keys {
 		if k, err := durable.ParseKey(raw); err == nil {
 			v.keys[project] = k
@@ -70,14 +82,22 @@ func cacheLimit(root string, percent float64) int64 {
 	return int64(float64(diskUsage(root).Total) * percent / 100)
 }
 
-// key returns the store and a project's key, or false without them.
-func (u *uploader) key(project string) (*durable.Store, durable.Key, bool) {
+// store returns the store box (stored at st) reads and writes through, and its
+// project's key, or false without them.
+func (u *uploader) store(box string, st *worker.Store) (*durable.Store, durable.Key, bool) {
 	v := u.vault.Load()
-	if v == nil {
+	if v == nil || st == nil {
 		return nil, durable.Key{}, false
 	}
-	k, ok := v.keys[project]
-	return v.store, k, ok
+	k, ok := v.keys[st.Project]
+	if !ok {
+		return nil, durable.Key{}, false
+	}
+	b := v.direct
+	if b == nil {
+		b = newLeadBucket(u.lead, box, &api.Store{Project: st.Project, Prefix: st.Prefix, Owner: st.Owner})
+	}
+	return &durable.Store{Bucket: b, Refresh: v.refresh, Cache: v.cache}, k, true
 }
 
 func (u *uploader) run(ctx context.Context) {
@@ -97,7 +117,7 @@ func (u *uploader) run(ctx context.Context) {
 			if !b.Pending() || time.Since(failed[b.ID]) < time.Minute {
 				continue
 			}
-			s, k, ok := u.key(b.Store.Project)
+			s, k, ok := u.store(b.ID, b.Store)
 			if !ok {
 				continue
 			}

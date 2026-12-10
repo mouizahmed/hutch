@@ -62,6 +62,7 @@ func Start(ctx context.Context, w *worker.Worker, name string, dir link.Dir) *Ag
 	m := newMonitor(w, u)
 	a := &Agent{w: w, m: m, dir: dir}
 	kp.Lead = leadKeys{a}
+	u.lead = leadKeys{a}.call
 	w.OpenKeys()
 	go m.run(ctx, &a.server)
 	go m.watchPressure(ctx)
@@ -246,7 +247,11 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 		}),
 		api.WorkerSettings: rpc.Typed(func(ctx context.Context, p api.WorkerSettingsParams, _ *rpc.Out) (any, error) {
 			m.settings.Store(&p)
-			if dir != "" && p.Bucket != nil {
+			if dir != "" && p.BucketURLs != nil {
+				if err := dir.SaveBucketURLs(p.BucketURLs); err != nil {
+					log.Printf("link: keeping the bucket's URLs: %v", err)
+				}
+			} else if dir != "" && p.Bucket != nil {
 				if err := dir.SaveBucket(*p.Bucket); err != nil {
 					log.Printf("link: keeping the bucket's settings: %v", err)
 				}
@@ -265,7 +270,7 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 			return w.Rename(p.ID, p.NewID, toStore(p.Store))
 		}),
 		api.BoxRestore: boxHandler(w, m, u, func(ctx context.Context, p api.RestoreParams) (*worker.Box, error) {
-			s, k, ok := u.key(p.Store.Project)
+			s, k, ok := u.store(p.ID, toStore(&p.Store))
 			if !ok {
 				return nil, fmt.Errorf("no key for project %s on this worker", p.Store.Project)
 			}
@@ -641,17 +646,22 @@ func (a *Agent) heartbeat(ctx context.Context) {
 	var client bucket.Bucket
 	var clientFor bucket.Config
 	for {
-		cfg, every, ok := heartbeatBucket(a.m.settings.Load(), a.dir)
-		if ok && id != "" {
-			if client == nil || cfg != clientFor {
-				if c, err := bucket.New(cfg); err == nil {
-					client, clientFor = c, cfg
+		cfg, urls, every := heartbeatBucket(a.m.settings.Load(), a.dir)
+		var b bucket.Bucket
+		switch {
+		case urls != nil:
+			b = urls
+		case cfg != nil:
+			if client == nil || *cfg != clientFor {
+				if c, err := bucket.New(*cfg); err == nil {
+					client, clientFor = c, *cfg
 				}
 			}
-			if client != nil {
-				if err := link.PutAlive(ctx, client, id, every); err != nil {
-					log.Printf("heartbeat: %v", err)
-				}
+			b = client
+		}
+		if b != nil && id != "" {
+			if err := link.PutAlive(ctx, b, id, every); err != nil {
+				log.Printf("heartbeat: %v", err)
 			}
 		}
 		select {
@@ -663,15 +673,25 @@ func (a *Agent) heartbeat(ctx context.Context) {
 }
 
 // heartbeatBucket is where and how often a worker writes its heartbeat: the
-// lead's settings, or while it's away (a restart cut off from it) the bucket's
-// as it last sent them.
-func heartbeatBucket(p *api.WorkerSettingsParams, dir link.Dir) (bucket.Config, time.Duration, bool) {
+// bucket (on the lead's machine) or the URL the lead gave it, or while it's
+// away (a restart cut off from it) what the lead last sent. Neither is set
+// before the lead sends either.
+func heartbeatBucket(p *api.WorkerSettingsParams, dir link.Dir) (*bucket.Config, bucket.Bucket, time.Duration) {
 	every := 30 * time.Second
-	if p != nil && p.Bucket != nil {
-		return *p.Bucket, cmp.Or(p.LeadCheck, every), true
+	if p != nil {
+		every = cmp.Or(p.LeadCheck, every)
+		if p.Bucket != nil {
+			return p.Bucket, nil, every
+		}
+		if p.BucketURLs != nil {
+			return nil, p.BucketURLs, every
+		}
 	}
-	if cfg, saved, err := dir.Bucket(); err == nil && saved {
-		return cfg, every, true
+	if dir == "" {
+		return nil, nil, every
 	}
-	return bucket.Config{}, every, false
+	if b, err := dir.SavedBucket(); err == nil && b != nil {
+		return nil, b, every
+	}
+	return nil, nil, every
 }

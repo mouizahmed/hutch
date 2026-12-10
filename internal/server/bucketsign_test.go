@@ -1,0 +1,278 @@
+package server
+
+import (
+	"bytes"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/bucket"
+	"github.com/mouizahmed/hutch/internal/durable"
+)
+
+// bucketServer is a server leading two linked workers, w-a and w-b, over a fake
+// S3 bucket that checks presigned requests' signatures. Box web (owner 1.2) is
+// on w-a and box api (owner 1.3) on w-b, both in project p.
+func bucketServer(t *testing.T) (*Server, *bucket.FakeS3) {
+	t.Helper()
+	s, err := New(Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := bucket.NewFakeS3()
+	srv := httptest.NewServer(fake)
+	t.Cleanup(srv.Close)
+	fake.Config.Endpoint = srv.URL
+	b, err := bucket.New(fake.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.vault.Store(&vault{bucket: b, cfg: fake.Config})
+	s.local = "w-lead"
+	for _, id := range []string{"w-lead", "w-a", "w-b"} {
+		if err := s.store.ensureWorker(id, id); err != nil {
+			t.Fatal(err)
+		}
+		s.workers[id] = &workerConn{id: id, projects: map[string]bool{"p": true}}
+	}
+	for _, box := range []struct{ id, worker, owner string }{{"web", "w-a", "1.2"}, {"api", "w-b", "1.3"}} {
+		if err := s.store.putBox(api.Box{ID: box.id, Worker: box.worker, State: "running", Created: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.store.putMeta(box.id, boxMeta{project: "p", uid: "b-" + box.id}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.store.setOwner(box.id, box.owner); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return s, fake
+}
+
+// Only the lead's own worker gets the bucket's key; a linked worker gets URLs
+// for its own heartbeat and the lead record, nothing it could write elsewhere
+// or delete with.
+func TestWorkerSettingsHaveNoBucketKey(t *testing.T) {
+	s, _ := bucketServer(t)
+	lead, err := s.workerSettings(t.Context(), s.workers["w-lead"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lead.Bucket == nil || lead.Bucket.SecretKey == "" {
+		t.Fatalf("the lead's worker has no bucket key: %+v", lead.Bucket)
+	}
+	p, err := s.workerSettings(t.Context(), s.workers["w-a"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Bucket != nil {
+		t.Fatalf("a linked worker got the bucket's key: %+v", p.Bucket)
+	}
+	u := p.BucketURLs
+	if u == nil || len(u.Puts) != 1 || u.Puts["alive/w-a"] == "" || len(u.Lists) != 1 || u.Lists["lead/"] == "" {
+		t.Fatalf("a linked worker's URLs: %+v", u)
+	}
+	for k := range u.Gets {
+		if !strings.HasPrefix(k, "lead/") {
+			t.Errorf("a linked worker can read %s without the lead", k)
+		}
+	}
+	if err := u.Put(t.Context(), "alive/w-a", []byte(`{"every":30000000000}`), false); err != nil {
+		t.Fatalf("heartbeat: %v", err)
+	}
+	// The heartbeat URL writes only that object.
+	resp, err := bucket.SendURL(t.Context(), http.MethodPut, strings.Replace(u.Puts["alive/w-a"], "alive/w-a", "server/master", 1), "server/master", nil, []byte("x"))
+	if err == nil {
+		resp.Body.Close()
+		t.Fatal("the heartbeat URL wrote server/master")
+	}
+}
+
+func TestBucketSign(t *testing.T) {
+	s, fake := bucketServer(t)
+	ctx := t.Context()
+	web := s.boxStore("p", "b-web", "1.2")
+	k := s.master.ProjectKey("p")
+	plain := []byte("chunk contents")
+	id := k.ChunkID(plain)
+	sealed := k.Seal(id, plain) // OpenChunk needs zstd, not needed to test the PUT itself
+
+	u, err := s.bucketSign(ctx, "w-a", api.BucketSignParams{Box: "web", Store: web, Put: []string{id}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := u.Puts[durable.ChunkKey(id)]
+	if put == "" {
+		t.Fatalf("no presigned create: %+v", u)
+	}
+	send := func(header http.Header) error {
+		resp, err := bucket.SendURL(ctx, http.MethodPut, put, durable.ChunkKey(id), header, sealed)
+		if err == nil {
+			resp.Body.Close()
+		}
+		return err
+	}
+	if err := send(nil); err == nil {
+		t.Fatal("the presigned create worked without its If-None-Match")
+	}
+	create := http.Header{"If-None-Match": {"*"}}
+	if err := send(create); err != nil {
+		t.Fatal(err)
+	}
+	if err := send(create); !errors.Is(err, bucket.ErrExists) {
+		t.Fatalf("a presigned create replaced a chunk: %v", err)
+	}
+	if got, _ := fake.Get(ctx, durable.ChunkKey(id)); !bytes.Equal(got, sealed) {
+		t.Fatal("the chunk changed")
+	}
+
+	for name, tc := range map[string]struct {
+		worker string
+		p      api.BucketSignParams
+	}{
+		"another machine's box": {"w-b", api.BucketSignParams{Box: "web", Store: web, Put: []string{id}}},
+		"a lower owner":         {"w-a", api.BucketSignParams{Box: "web", Store: s.boxStore("p", "b-web", "1.1"), Put: []string{id}}},
+		"another box's store":   {"w-a", api.BucketSignParams{Box: "web", Store: s.boxStore("p", "b-api", "1.3"), Put: []string{id}}},
+		"no store":              {"w-a", api.BucketSignParams{Box: "web", Put: []string{id}}},
+		"not a chunk":           {"w-a", api.BucketSignParams{Box: "web", Store: web, Put: []string{"../server/master"}}},
+		"the server's master":   {"w-a", api.BucketSignParams{Get: []string{"server/master"}}},
+		"lead records":          {"w-a", api.BucketSignParams{Get: []string{"lead/00000000000000000001"}}},
+		"another project":       {"w-a", api.BucketSignParams{Get: []string{s.projectPrefix("q") + "/boxes/x/0000000001"}}},
+	} {
+		if _, err := s.bucketSign(ctx, tc.worker, tc.p); err == nil {
+			t.Errorf("%s: signed", name)
+		}
+	}
+	if u, err := s.bucketSign(ctx, "w-b", api.BucketSignParams{Get: []string{durable.ChunkKey(id), web.Prefix + "/1.2-0000000001"}}); err != nil || len(u.Gets) != 2 || len(u.Puts) != 0 {
+		t.Fatalf("reads of the project's chunks and snapshots: %+v %v", u, err)
+	}
+}
+
+func TestBucketPut(t *testing.T) {
+	s, fake := bucketServer(t)
+	ctx := t.Context()
+	web := s.boxStore("p", "b-web", "1.2")
+	k := s.master.ProjectKey("p")
+	st := &durable.Store{Bucket: fake}
+	f, _, err := st.PutFile(ctx, k, bytes.NewReader([]byte("disk")), 4, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := func(k durable.Key, name string, files map[string]*durable.File) []byte {
+		m := &durable.Manifest{Format: durable.Format, Created: time.Now(), Box: &durable.BoxInfo{}, Files: files}
+		mem := bucket.NewMem()
+		if err := (&durable.Store{Bucket: mem}).PutManifest(ctx, k, name, m); err != nil {
+			t.Fatal(err)
+		}
+		data, _ := mem.Get(ctx, name)
+		return data
+	}
+	name := durable.ManifestName(web.Prefix, "1.2", 1)
+	apiStore := s.boxStore("p", "b-api", "1.3")
+	apiName := durable.ManifestName(apiStore.Prefix, "1.3", 1)
+	good := manifest(k, name, map[string]*durable.File{"rootfs.ext4": f})
+	missing := &durable.File{Size: 4, Chunks: []string{strings.Repeat("ab", 32)}}
+	for what, p := range map[string]api.BucketPutParams{
+		"another box's name":   {Box: "web", Store: *web, Key: durable.ManifestName(s.boxStore("p", "b-api", "1.3").Prefix, "1.3", 1), Data: good},
+		"a lower owner's name": {Box: "web", Store: *web, Key: durable.ManifestName(web.Prefix, "1.1", 1), Data: good},
+		"a box it doesn't own": {Box: "api", Store: *apiStore, Key: apiName, Data: manifest(k, apiName, map[string]*durable.File{"rootfs.ext4": f})},
+		"another project's key": {Box: "web", Store: *web, Key: name,
+			Data: manifest(s.master.ProjectKey("q"), name, map[string]*durable.File{"rootfs.ext4": f})},
+		"a missing chunk": {Box: "web", Store: *web, Key: name, Data: manifest(k, name, map[string]*durable.File{"rootfs.ext4": missing})},
+		"a forged chunk":  {Box: "web", Store: *web, Key: durable.ChunkKey(strings.Repeat("cd", 32)), Data: []byte("not sealed")},
+	} {
+		if err := s.bucketPut(ctx, "w-a", p); err == nil {
+			t.Errorf("%s: written", what)
+		}
+		if p.Key != durable.ChunkKey(strings.Repeat("cd", 32)) {
+			if _, err := fake.Head(ctx, p.Key); err == nil {
+				t.Fatalf("%s: the manifest is in the bucket", what)
+			}
+		}
+	}
+	if err := s.bucketPut(ctx, "w-a", api.BucketPutParams{Box: "web", Store: *web, Key: name, Data: good}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.GetManifest(ctx, k, name); err != nil {
+		t.Fatal(err)
+	}
+
+	// A chunk sent through the lead, where presigned creates aren't enforced.
+	mem := bucket.NewMem()
+	other := &durable.Store{Bucket: mem}
+	g, _, err := other.PutFile(ctx, k, bytes.NewReader([]byte("memory")), 6, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := durable.ChunkKey(g.Chunks[0])
+	data, _ := mem.Get(ctx, key)
+	if err := s.bucketPut(ctx, "w-a", api.BucketPutParams{Box: "web", Store: *web, Key: key, Data: data}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := fake.Get(ctx, key); !bytes.Equal(got, data) {
+		t.Fatal("the chunk isn't in the bucket")
+	}
+}
+
+// GC never deletes a chunk a manifest the lead is writing for a worker uses,
+// and the lead never writes a manifest using a chunk GC is deleting.
+func TestChunkGuard(t *testing.T) {
+	var g chunkGuard
+	// A manifest begun before a sweep and finished during it.
+	if err := g.use([]string{"x"}); err != nil {
+		t.Fatal(err)
+	}
+	g.start()
+	g.release([]string{"x"})
+	if got := g.condemn([]string{"x", "y"}); len(got) != 1 || got[0] != "y" {
+		t.Fatalf("condemned %v, want [y]", got)
+	}
+	if err := g.use([]string{"y"}); err == nil {
+		t.Fatal("a manifest used a chunk being deleted")
+	}
+	g.stop()
+
+	// A manifest still being written when the sweep condemns.
+	if err := g.use([]string{"z"}); err != nil {
+		t.Fatal(err)
+	}
+	g.start()
+	if got := g.condemn([]string{"z"}); len(got) != 0 {
+		t.Fatalf("condemned %v while a manifest uses it", got)
+	}
+	g.release([]string{"z"})
+	g.stop()
+
+	// Whole sweeps: an old, unused chunk is collected, unless a manifest is
+	// being written with it.
+	s, fake := bucketServer(t)
+	ctx := t.Context()
+	k := s.master.ProjectKey("p")
+	fake.Now = func() time.Time { return time.Now().Add(-72 * time.Hour) }
+	f, _, err := (&durable.Store{Bucket: fake}).PutFile(ctx, k, bytes.NewReader([]byte("old")), 3, nil, nil)
+	fake.Now = nil
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := f.Chunks
+	if err := s.chunks.use(ids); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.gc(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fake.Head(ctx, durable.ChunkKey(ids[0])); err != nil {
+		t.Fatalf("GC deleted a chunk a manifest being written uses: %v", err)
+	}
+	s.chunks.release(ids)
+	if _, err := s.gc(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fake.Head(ctx, durable.ChunkKey(ids[0])); !errors.Is(err, bucket.ErrNotFound) {
+		t.Fatalf("GC kept an unused chunk: %v", err)
+	}
+}

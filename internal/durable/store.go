@@ -59,6 +59,19 @@ var ErrNewerFormat = errors.New("upgrade Hutch")
 
 func ChunkKey(id string) string { return "chunks/" + id }
 
+// ValidChunkID reports whether id has the form of a chunk id: a hex HMAC-SHA256.
+func ValidChunkID(id string) bool {
+	if len(id) != 64 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		if c := id[i]; !('0' <= c && c <= '9' || 'a' <= c && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 // Manifest lists every chunk of a set of files: complete, never a diff.
 type Manifest struct {
 	Format  int              `json:"format"`
@@ -328,8 +341,25 @@ func (s *Store) putChunkByID(ctx context.Context, k Key, id string, plain []byte
 	return len(body), nil
 }
 
+// Preparer is a bucket that reads faster when told ahead which objects it will
+// read: one a worker reaches through URLs the lead presigns, in batches.
+type Preparer interface {
+	Prepare(ctx context.Context, keys []string) error
+}
+
 // GetFile writes a file from its manifest entry into dst, leaving zero chunks as holes.
 func (s *Store) GetFile(ctx context.Context, k Key, f *File, dst *os.File) error {
+	if p, ok := s.Bucket.(Preparer); ok {
+		var keys []string
+		for _, id := range f.Chunks {
+			if id != "" && (s.Cache == nil || !s.Cache.has(id)) {
+				keys = append(keys, ChunkKey(id))
+			}
+		}
+		if err := p.Prepare(ctx, keys); err != nil {
+			return err
+		}
+	}
 	if err := dst.Truncate(0); err != nil {
 		return err
 	}
@@ -358,7 +388,7 @@ func (s *Store) GetFile(ctx context.Context, k Key, f *File, dst *os.File) error
 func (s *Store) GetChunk(ctx context.Context, k Key, id string) ([]byte, error) {
 	if s.Cache != nil {
 		if body := s.Cache.get(id); body != nil {
-			if plain, err := decodeChunk(k, id, body); err == nil {
+			if plain, err := OpenChunk(k, id, body); err == nil {
 				return plain, nil
 			}
 			s.Cache.remove(id)
@@ -368,7 +398,7 @@ func (s *Store) GetChunk(ctx context.Context, k Key, id string) ([]byte, error) 
 	if err != nil {
 		return nil, err
 	}
-	plain, err := decodeChunk(k, id, body)
+	plain, err := OpenChunk(k, id, body)
 	if err != nil {
 		return nil, err
 	}
@@ -378,7 +408,8 @@ func (s *Store) GetChunk(ctx context.Context, k Key, id string) ([]byte, error) 
 	return plain, nil
 }
 
-func decodeChunk(k Key, id string, body []byte) ([]byte, error) {
+// OpenChunk opens a sealed chunk and checks its contents against its id.
+func OpenChunk(k Key, id string, body []byte) ([]byte, error) {
 	z, err := k.Open(id, body)
 	if err != nil {
 		return nil, err
@@ -465,6 +496,15 @@ func (c *Cache) get(id string) []byte {
 	now := time.Now()
 	os.Chtimes(p, now, now)
 	return data
+}
+
+func (c *Cache) has(id string) bool {
+	p, ok := c.path(id)
+	if !ok {
+		return false
+	}
+	_, err := os.Stat(p)
+	return err == nil
 }
 
 func (c *Cache) remove(id string) {

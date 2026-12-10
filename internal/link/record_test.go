@@ -42,7 +42,7 @@ func TestFollowSignedRecordsOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	forged, _ := json.Marshal(Record{Term: 8, Address: "evil.example:7443", WorkerID: "w-evil", Sig: []byte("x")})
-	b.Put(ctx, recordKey(8), forged, false)
+	b.Put(ctx, RecordKey(8), forged, false)
 	r, ok, err := HighestRecord(ctx, b, ca.Cert)
 	if err != nil || !ok || r.Term != 2 {
 		t.Fatalf("highest record: %+v %v %v, want term 2", r, ok, err)
@@ -136,21 +136,21 @@ func TestHighestRecordDescendingAndSkipsNotFound(t *testing.T) {
 	if err := PutRecord(ctx, mem, ca, Record{Term: 6, Address: "gone:1", WorkerID: "w"}, false); err != nil {
 		t.Fatal(err)
 	}
-	cb := &countingBucket{Bucket: mem, missing: map[string]bool{recordKey(6): true}}
+	cb := &countingBucket{Bucket: mem, missing: map[string]bool{RecordKey(6): true}}
 	r, ok, err := HighestRecord(ctx, cb, ca.Cert)
 	if err != nil || !ok || r.Term != 5 {
 		t.Fatalf("HighestRecord: %+v %v %v, want term 5", r, ok, err)
 	}
 	// Should have only fetched term 6 (ErrNotFound) and term 5 (valid), stopping immediately.
-	if len(cb.gets) != 2 || cb.gets[0] != recordKey(6) || cb.gets[1] != recordKey(5) {
-		t.Fatalf("Get order = %v, want [%s %s]", cb.gets, recordKey(6), recordKey(5))
+	if len(cb.gets) != 2 || cb.gets[0] != RecordKey(6) || cb.gets[1] != RecordKey(5) {
+		t.Fatalf("Get order = %v, want [%s %s]", cb.gets, RecordKey(6), RecordKey(5))
 	}
 }
 
 func TestStillAliveRejectsCorruptOrInvalidInterval(t *testing.T) {
 	ctx := t.Context()
 	b := bucket.NewMem()
-	if err := b.Put(ctx, aliveKey("bad-json"), []byte("{not json"), false); err != nil {
+	if err := b.Put(ctx, AliveKey("bad-json"), []byte("{not json"), false); err != nil {
 		t.Fatal(err)
 	}
 	if err := StillAlive(ctx, b, "bad-json", "bad-json"); err == nil {

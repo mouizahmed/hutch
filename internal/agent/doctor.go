@@ -16,6 +16,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/bucket"
+	"github.com/mouizahmed/hutch/internal/link"
 	"github.com/mouizahmed/hutch/internal/worker"
 )
 
@@ -101,12 +102,19 @@ func checkReflink(root string) bool {
 // read with the credentials it was given, and lead state it keeps aside.
 func placeChecks(w *worker.Worker, p *api.WorkerSettingsParams) []api.Check {
 	var out []api.Check
-	if p != nil && p.Bucket != nil {
-		c := api.Check{Area: "machine", Name: "bucket from here", Status: "ok", Detail: p.Bucket.Name}
-		b, err := bucket.New(*p.Bucket)
+	if p != nil && (p.Bucket != nil || p.BucketURLs != nil) {
+		c := api.Check{Area: "machine", Name: "bucket from here", Status: "ok"}
+		var b bucket.Bucket = p.BucketURLs
+		var err error
+		if p.Bucket != nil {
+			c.Detail = p.Bucket.Name
+			b, err = bucket.New(*p.Bucket)
+		} else {
+			c.Detail = "through the lead's presigned URLs"
+		}
 		if err == nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			_, err = b.List(ctx, "lead/")
+			_, err = b.List(ctx, link.RecordPrefix)
 			cancel()
 		}
 		if err != nil {

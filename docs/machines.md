@@ -48,7 +48,7 @@ On a Firecracker machine, with `machine.overcommit` above 1, boxes are placed by
 
 ## Logins on workers
 
-The keys proxy's CA key, the identity signing key, and the master key stay on the lead. A worker gets only the logins granted to the boxes it runs, held in memory, and certificates and identity tokens the lead signs. Token refreshes go through the lead, one at a time per login. The bucket's credentials are on every machine; turn on your provider's object versioning or retention to recover from a compromised machine deleting objects.
+The keys proxy's CA key, the identity signing key, and the master key stay on the lead. A worker gets only the logins granted to the boxes it runs, held in memory, and certificates and identity tokens the lead signs. Token refreshes go through the lead, one at a time per login. The bucket's key stays on the lead too: a worker reads and writes the bucket through URLs the lead signs for the boxes it runs, and can't replace or delete anything ([backups](backups.md)).
 
 ## Use the machine from another computer
 

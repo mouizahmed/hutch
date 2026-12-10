@@ -30,9 +30,11 @@ type Record struct {
 	Sig      []byte `json:"sig,omitempty"`
 }
 
-const recordPrefix = "lead/"
+// RecordPrefix is where lead records are in the bucket.
+const RecordPrefix = "lead/"
 
-func recordKey(term int64) string { return fmt.Sprintf("%s%020d", recordPrefix, term) }
+// RecordKey is where term's lead record is.
+func RecordKey(term int64) string { return fmt.Sprintf("%s%020d", RecordPrefix, term) }
 
 func (r Record) digest() []byte {
 	b, _ := json.Marshal(Record{Term: r.Term, Address: r.Address, WorkerID: r.WorkerID})
@@ -49,7 +51,7 @@ func PutRecord(ctx context.Context, b bucket.Bucket, ca *pki.CA, r Record, repla
 	}
 	r.Sig = sig
 	data, _ := json.Marshal(r)
-	return b.Put(ctx, recordKey(r.Term), data, !replace)
+	return b.Put(ctx, RecordKey(r.Term), data, !replace)
 }
 
 // HighestRecord is the validly signed record of the highest term, and whether
@@ -59,7 +61,7 @@ func HighestRecord(ctx context.Context, b bucket.Bucket, ca *x509.Certificate) (
 	if !ok {
 		return Record{}, false, errors.New("the link CA's key isn't ECDSA")
 	}
-	objs, err := b.List(ctx, recordPrefix)
+	objs, err := b.List(ctx, RecordPrefix)
 	if err != nil {
 		return Record{}, false, err
 	}
@@ -69,7 +71,7 @@ func HighestRecord(ctx context.Context, b bucket.Bucket, ca *x509.Certificate) (
 	}
 	candidates := make([]candidate, 0, len(objs))
 	for _, o := range objs {
-		term, err := strconv.ParseInt(strings.TrimPrefix(o.Key, recordPrefix), 10, 64)
+		term, err := strconv.ParseInt(strings.TrimPrefix(o.Key, RecordPrefix), 10, 64)
 		if err != nil {
 			continue
 		}
@@ -80,7 +82,9 @@ func HighestRecord(ctx context.Context, b bucket.Bucket, ca *x509.Certificate) (
 	})
 	for _, c := range candidates {
 		data, err := b.Get(ctx, c.key)
-		if errors.Is(err, bucket.ErrNotFound) {
+		// A worker reads with the URLs the lead gave it, for the terms just
+		// above the lead's; it can't read a record outside them.
+		if errors.Is(err, bucket.ErrNotFound) || errors.Is(err, bucket.ErrNoURL) {
 			continue
 		}
 		if err != nil {
@@ -109,22 +113,58 @@ func (d Dir) SaveBucket(cfg bucket.Config) error {
 	return os.Rename(tmp, d.path("bucket.json"))
 }
 
+// SaveBucketURLs keeps the URLs a worker without the bucket's key writes its
+// heartbeat and reads the lead record with, so it can while it has no lead, and
+// removes any of the bucket's settings an older lead sent with its key.
+func (d Dir) SaveBucketURLs(u *bucket.URLs) error {
+	data, _ := json.Marshal(u)
+	tmp := d.path("bucket-urls.json.tmp")
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, d.path("bucket-urls.json")); err != nil {
+		return err
+	}
+	if err := os.Remove(d.path("bucket.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 // Follow reads the lead record and, when it names a higher term than this
 // worker has seen at another address, dials that address from then on. It
 // reports whether the address changed.
 func (d Dir) Follow(ctx context.Context) (bool, error) {
-	cfg, ok, err := d.Bucket()
-	if err != nil || !ok {
+	b, err := d.SavedBucket()
+	if err != nil || b == nil {
 		return false, err // no bucket yet: nothing to follow
-	}
-	b, err := bucket.New(cfg)
-	if err != nil {
-		return false, err
 	}
 	return follow(ctx, d, b)
 }
 
-// Bucket is the bucket's settings as the lead last sent them, if it has.
+// SavedBucket is the bucket as the lead last let this worker reach it: through
+// the URLs it sent, or with the key an older lead sent. It is nil when the lead
+// has sent neither.
+func (d Dir) SavedBucket() (bucket.Bucket, error) {
+	data, err := os.ReadFile(d.path("bucket-urls.json"))
+	if err == nil {
+		var u bucket.URLs
+		if err := json.Unmarshal(data, &u); err != nil {
+			return nil, err
+		}
+		return &u, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	cfg, ok, err := d.Bucket()
+	if err != nil || !ok {
+		return nil, err
+	}
+	return bucket.New(cfg)
+}
+
+// Bucket is the bucket's settings as an older lead last sent them, with its key.
 func (d Dir) Bucket() (bucket.Config, bool, error) {
 	var cfg bucket.Config
 	data, err := os.ReadFile(d.path("bucket.json"))
@@ -167,18 +207,19 @@ type heartbeat struct {
 	Every time.Duration `json:"every"`
 }
 
-func aliveKey(id string) string { return "alive/" + id }
+// AliveKey is where machine id's heartbeat is.
+func AliveKey(id string) string { return "alive/" + id }
 
 // PutAlive writes machine id's heartbeat, to be written again within every.
 func PutAlive(ctx context.Context, b bucket.Bucket, id string, every time.Duration) error {
 	data, _ := json.Marshal(heartbeat{Every: every})
-	return b.Put(ctx, aliveKey(id), data, false)
+	return b.Put(ctx, AliveKey(id), data, false)
 }
 
 // StillAlive returns an error naming how recently machine id wrote its
 // heartbeat, when that's within three of its intervals: it isn't down.
 func StillAlive(ctx context.Context, b bucket.Bucket, id, name string) error {
-	data, o, err := b.Fetch(ctx, aliveKey(id))
+	data, o, err := b.Fetch(ctx, AliveKey(id))
 	if errors.Is(err, bucket.ErrNotFound) {
 		return nil
 	}

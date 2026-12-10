@@ -49,6 +49,7 @@ type Server struct {
 	master   durable.Key
 	vault    atomic.Pointer[vault]
 	recorded sync.Map // projects whose ID record is in the bucket
+	chunks   chunkGuard
 	prCache  sync.Map // box + branch → cachedPR: the last pull request lookup
 	backupMu sync.Mutex
 	// The last backup's time and the changes it covered; guarded by backupMu.
@@ -221,6 +222,7 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 	go s.backupLoop(ctx)
 	go s.gcLoop(ctx)
+	go s.renewBucketURLs(ctx)
 	go s.archiveLoop(ctx)
 	go s.maxAwakeLoop(ctx)
 	go s.linkLoop(ctx)
@@ -456,6 +458,12 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 			}
 			return s.keyProxy.Refresh(ctx, c)
 		},
+		api.WorkerBucketSign: rpc.Typed(func(ctx context.Context, p api.BucketSignParams, _ *rpc.Out) (any, error) {
+			return s.bucketSign(ctx, workerID, p)
+		}),
+		api.WorkerBucketPut: rpc.Typed(func(ctx context.Context, p api.BucketPutParams, _ *rpc.Out) (any, error) {
+			return nil, s.bucketPut(ctx, workerID, p)
+		}),
 		api.WorkerReport: func(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
 			var r api.Report
 			if err := rpc.Decode(params, &r); err != nil {

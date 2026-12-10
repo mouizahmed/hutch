@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +31,13 @@ type ManifestKey func(ctx context.Context, name string) (Key, bool, error)
 // its chunks can't be told apart. Deletes match the listed ETag so a concurrent
 // upload that refreshes an old chunk protects it from this sweep.
 func (s *Store) GC(ctx context.Context, keyFor ManifestKey, grace time.Duration) (GCStats, error) {
+	return s.GCWith(ctx, keyFor, grace, nil)
+}
+
+// GCWith is GC that, before deleting, passes the chunks it would delete to
+// condemn and deletes only those it returns: the lead spares the chunks of
+// manifests it wrote for workers while the sweep ran, which the sweep didn't read.
+func (s *Store) GCWith(ctx context.Context, keyFor ManifestKey, grace time.Duration, condemn func(ids []string) []string) (GCStats, error) {
 	var st GCStats
 	if err := bucket.CheckConditionalDelete(ctx, s.Bucket); err != nil {
 		return st, err
@@ -76,13 +84,25 @@ func (s *Store) GC(ctx context.Context, keyFor ManifestKey, grace time.Duration)
 	if err := g.Wait(); err != nil {
 		return st, err
 	}
-	g, gctx = errgroup.WithContext(ctx)
-	g.SetLimit(parallel)
+	var doomed []bucket.Object
+	var ids []string
 	for _, o := range objs {
 		id, ok := strings.CutPrefix(o.Key, "chunks/")
-		if !ok || used[id] || !o.Modified.Before(cutoff) {
-			continue
+		if ok && !used[id] && o.Modified.Before(cutoff) {
+			doomed = append(doomed, o)
+			ids = append(ids, id)
 		}
+	}
+	if condemn != nil {
+		allowed := map[string]bool{}
+		for _, id := range condemn(ids) {
+			allowed[id] = true
+		}
+		doomed = slices.DeleteFunc(doomed, func(o bucket.Object) bool { return !allowed[strings.TrimPrefix(o.Key, "chunks/")] })
+	}
+	g, gctx = errgroup.WithContext(ctx)
+	g.SetLimit(parallel)
+	for _, o := range doomed {
 		g.Go(func() error {
 			err := s.Bucket.DeleteIfMatch(gctx, o.Key, o.ETag)
 			if errors.Is(err, bucket.ErrChanged) || errors.Is(err, bucket.ErrNotFound) {

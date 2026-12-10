@@ -104,6 +104,11 @@ const (
 	WorkerKeysCert     = "worker.keys_cert"
 	WorkerKeysIdentity = "worker.keys_identity"
 	WorkerKeysRefresh  = "worker.keys_refresh"
+	// A worker without the bucket's key asks the lead to presign its reads and
+	// chunk creates, and sends it the manifests (and, where the bucket doesn't
+	// enforce presigned creates, the chunks) it writes.
+	WorkerBucketSign = "worker.bucket_sign"
+	WorkerBucketPut  = "worker.bucket_put"
 
 	ServerInit     = "server.init"
 	ServerGC       = "server.gc"
@@ -174,8 +179,9 @@ type MoveResult struct {
 const Protocol = 1
 
 // LinkProtocol is the worker link's version; the lead accepts workers at it and
-// the one before.
-const LinkProtocol = 1
+// the one before. 2: workers get no bucket key, and write through the lead
+// (WorkerBucketSign, WorkerBucketPut).
+const LinkProtocol = 2
 
 // LinkHello is the lead's hello to a worker: what it speaks, its term, and the
 // worker's ID from its certificate.
@@ -206,6 +212,26 @@ type TakeLeadParams struct {
 	DB     []byte        `json:"db"`
 	Master []byte        `json:"master"`
 	Bucket bucket.Config `json:"bucket"`
+}
+
+// BucketSignParams asks the lead to presign reads of the objects Get (chunks,
+// and its projects' manifests), and creates of the chunks Put of box Box, which
+// the worker stores at Store.
+type BucketSignParams struct {
+	Get   []string `json:"get,omitempty"`
+	Box   string   `json:"box,omitempty"`
+	Store *Store   `json:"store,omitempty"`
+	Put   []string `json:"put,omitempty"`
+}
+
+// BucketPutParams has the lead write object Key of box Box, stored at Store: a
+// manifest under the store, which the lead checks, or a chunk the bucket can't
+// take on a presigned create.
+type BucketPutParams struct {
+	Box   string `json:"box"`
+	Store Store  `json:"store"`
+	Key   string `json:"key"`
+	Data  []byte `json:"data"`
 }
 
 // LeadParams points a worker at a new lead's link address and term.
@@ -316,6 +342,8 @@ type KeysRefreshedParams struct {
 
 // WorkerSettingsParams carries the server-layer keys hutchd uses, and the bucket
 // with the keys of the projects it hosts. hutchd keeps them in memory only.
+// Only the lead's own worker gets the bucket's key (Bucket); the others get
+// BucketURLs and reach the rest of the bucket through the lead.
 type WorkerSettingsParams struct {
 	IdleInterval    time.Duration `json:"idle_interval"`
 	ThreadInterval  time.Duration `json:"thread_interval"`
@@ -327,9 +355,14 @@ type WorkerSettingsParams struct {
 	// ChunkCache is the share of the worker's disk downloaded chunks may use, in percent.
 	ChunkCache float64 `json:"chunk_cache"`
 	// Refresh is half the GC grace period: older chunks are written again when reused.
-	Refresh time.Duration     `json:"refresh"`
-	Bucket  *bucket.Config    `json:"bucket,omitempty"`
-	Keys    map[string][]byte `json:"keys,omitempty"` // project ID → key
+	Refresh time.Duration  `json:"refresh"`
+	Bucket  *bucket.Config `json:"bucket,omitempty"`
+	// BucketURLs are what a worker without the key does in the bucket while it
+	// may be cut off from the lead: write its heartbeat and read the lead record.
+	// They last a week; the lead sends new ones daily. A worker kept away from
+	// the lead longer stops writing its heartbeat.
+	BucketURLs *bucket.URLs      `json:"bucket_urls,omitempty"`
+	Keys       map[string][]byte `json:"keys,omitempty"` // project ID → key
 	// Overcommit above 1 turns on memory pressure handling, at these shares of the
 	// worker's memory, in percent; boxes count at their peak over PeakWindow.
 	Overcommit     float64       `json:"overcommit,omitempty"`

@@ -67,6 +67,9 @@ func writeBucket(dir string, cfg bucket.Config) error {
 type vault struct {
 	bucket bucket.Bucket
 	cfg    bucket.Config
+	// Whether the bucket enforces presigned creates (vault.creates).
+	createsMu                 sync.Mutex
+	createsChecked, createsOK bool
 }
 
 // bucketStore returns the store for the server's bucket, refreshing reused chunks
@@ -479,7 +482,9 @@ func (s *Server) gc(ctx context.Context) (api.GCResult, error) {
 		keys[parts[1]] = k
 		return k, true, nil
 	}
-	gs, err := st.GC(ctx, keyFor, cfg.Duration("gc.grace"))
+	s.chunks.start()
+	defer s.chunks.stop()
+	gs, err := st.GCWith(ctx, keyFor, cfg.Duration("gc.grace"), s.chunks.condemn)
 	r.Manifests, r.Chunks, r.Deleted, r.Bytes = gs.Manifests, gs.Chunks, gs.Deleted, gs.Bytes
 	return r, err
 }
