@@ -34,6 +34,31 @@ const (
 	maxWorkspaceWrite     = 8 << 20  // saved from the editor
 )
 
+// maxUploadBytes caps a raw upload, as maxDownloadBytes caps a download.
+const maxUploadBytes = maxDownloadBytes
+
+// isRawUpload is a PUT whose body is the file's bytes, not JSON.
+func isRawUpload(r *http.Request) bool {
+	mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return mt == "application/octet-stream"
+}
+
+// readRawUpload reads a raw upload's body. It answers 413 itself when the body
+// passes maxUploadBytes, and returns false.
+func readRawUpload(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	defer r.Body.Close()
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxUploadBytes))
+	if err != nil {
+		if errors.As(err, new(*http.MaxBytesError)) {
+			writeJSONErrorCode(w, http.StatusRequestEntityTooLarge, "too_large", fmt.Sprintf("uploads stop at %d bytes", maxUploadBytes))
+		} else {
+			writeJSONError(w, http.StatusBadRequest, "read body: "+err.Error())
+		}
+		return nil, false
+	}
+	return data, true
+}
+
 // Exit codes the scripts below use.
 const (
 	wsExitNoWorkspace = 44
@@ -568,24 +593,36 @@ func (s *Server) httpWorkspaceWrite(w http.ResponseWriter, r *http.Request, _ *a
 		return
 	}
 	var req workspaceWriteRequest
-	if err := decodeJSONBody(r, &req, false); err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-		return
+	var data []byte
+	if isRawUpload(r) {
+		// The file's bytes are the body; the rest of the request is in the query.
+		q := r.URL.Query()
+		req.Path, req.BaseRevision = q.Get("path"), q.Get("base_revision")
+		req.Overwrite = q.Get("overwrite") == "1" || strings.EqualFold(q.Get("overwrite"), "true")
+		var ok bool
+		if data, ok = readRawUpload(w, r); !ok {
+			return
+		}
+	} else {
+		if err := decodeJSONBody(r, &req, false); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if len(req.Content) > maxWorkspaceWrite {
+			writeJSONErrorCode(w, http.StatusRequestEntityTooLarge, "too_large", fmt.Sprintf("files saved from the browser stop at %d bytes", maxWorkspaceWrite))
+			return
+		}
+		data = []byte(req.Content)
 	}
 	abs, rel, err := workspacePath(req.Path)
 	if err != nil || rel == "" {
 		writeJSONError(w, http.StatusBadRequest, cmpErr(err, "path is required"))
 		return
 	}
-	if len(req.Content) > maxWorkspaceWrite {
-		writeJSONErrorCode(w, http.StatusRequestEntityTooLarge, "too_large", fmt.Sprintf("files saved from the browser stop at %d bytes", maxWorkspaceWrite))
-		return
-	}
 	base := strings.TrimSpace(req.BaseRevision)
 	if req.Overwrite {
 		base = "*"
 	}
-	data := []byte(req.Content)
 	res, err := s.execWithStdin(r.Context(), id, []string{"sh", "-c", wsWriteScript, "sh", abs, base}, data)
 	if err != nil {
 		writeErr(w, err)

@@ -869,6 +869,15 @@ export class HutchAPI {
       body: JSON.stringify(body),
     });
   }
+  /** Uploads a file's bytes as they are (up to 32 MiB); without overwrite, an existing file is a 409. */
+  uploadWorkspaceFile(boxId: string, path: string, file: Blob, overwrite = false) {
+    const params: Record<string, string> = overwrite ? { path, overwrite: "1" } : { path };
+    return this.request<{ path: string; revision: string; size: number }>(this.wsPath(boxId, "file", params, false), {
+      method: "PUT",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: file,
+    });
+  }
   deleteWorkspaceEntry(boxId: string, path: string, opts: { recursive?: boolean | undefined; baseRevision?: string | undefined } = {}) {
     const params: Record<string, string> = { path };
     if (opts.recursive) params.recursive = "1";

@@ -1166,7 +1166,13 @@ func (s *Server) httpWriteFile(w http.ResponseWriter, r *http.Request, _ *api.AP
 		return
 	}
 	var req writeFileHTTPRequest
-	if err := decodeJSONBody(r, &req, false); err != nil {
+	if isRawUpload(r) {
+		data, ok := readRawUpload(w, r)
+		if !ok {
+			return
+		}
+		req.Content = string(data)
+	} else if err := decodeJSONBody(r, &req, false); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -1935,8 +1941,12 @@ func (s *Server) httpOpenAPI(w http.ResponseWriter, _ *http.Request) {
 					"responses": map[string]any{"200": map[string]any{"description": "File content or directory entries"}},
 				},
 				"put": map[string]any{
-					"summary":   "Write a file in a box",
-					"responses": map[string]any{"200": map[string]any{"description": "Write summary"}},
+					"summary": "Write a file in a box: JSON {path, content} for text, or raw bytes with Content-Type application/octet-stream and the path in the path query parameter (up to 32 MiB)",
+					"requestBody": map[string]any{"content": map[string]any{
+						"application/json":         map[string]any{"schema": map[string]any{"type": "object"}},
+						"application/octet-stream": map[string]any{"schema": map[string]any{"type": "string", "format": "binary"}},
+					}},
+					"responses": map[string]any{"200": map[string]any{"description": "Write summary"}, "413": map[string]any{"description": "Raw upload over 32 MiB"}},
 				},
 			},
 			"/v1/boxes/{id}/diff": map[string]any{
@@ -2021,8 +2031,12 @@ func (s *Server) httpOpenAPI(w http.ResponseWriter, _ *http.Request) {
 					"responses": map[string]any{"200": map[string]any{"description": "File"}},
 				},
 				"put": map[string]any{
-					"summary":   "Save a /workspace file atomically if its revision is unchanged",
-					"responses": map[string]any{"200": map[string]any{"description": "New revision"}, "409": map[string]any{"description": "Changed since it was opened"}},
+					"summary": "Save a /workspace file atomically if its revision is unchanged: JSON {path, content, base_revision, overwrite} for text, or raw bytes with Content-Type application/octet-stream and path, base_revision and overwrite as query parameters (up to 32 MiB)",
+					"requestBody": map[string]any{"content": map[string]any{
+						"application/json":         map[string]any{"schema": map[string]any{"type": "object"}},
+						"application/octet-stream": map[string]any{"schema": map[string]any{"type": "string", "format": "binary"}},
+					}},
+					"responses": map[string]any{"200": map[string]any{"description": "New revision"}, "409": map[string]any{"description": "Changed since it was opened"}, "413": map[string]any{"description": "Raw upload over 32 MiB"}},
 				},
 				"delete": map[string]any{
 					"summary":   "Delete a /workspace file, or a folder with recursive=1",

@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -302,7 +303,12 @@ func toolDefinitions() []toolDefinition {
 					},
 					"content": map[string]any{
 						"type":        "string",
-						"description": "File contents to write.",
+						"description": "File contents to write: text, or base64 when encoding is \"base64\".",
+					},
+					"encoding": map[string]any{
+						"type":        "string",
+						"enum":        []string{"utf8", "base64"},
+						"description": "How content is encoded. Default utf8; use base64 to write binary files.",
 					},
 				},
 				"required":             []string{"box", "path", "content"},
@@ -721,9 +727,10 @@ func (s *Server) toolReadFile(ctx context.Context, raw json.RawMessage) (*toolCa
 
 func (s *Server) toolWriteFile(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
 	var args struct {
-		Box     string  `json:"box"`
-		Path    string  `json:"path"`
-		Content *string `json:"content"`
+		Box      string  `json:"box"`
+		Path     string  `json:"path"`
+		Content  *string `json:"content"`
+		Encoding string  `json:"encoding"`
 	}
 	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
 		return nil, rpcErr
@@ -737,17 +744,29 @@ func (s *Server) toolWriteFile(ctx context.Context, raw json.RawMessage) (*toolC
 	if args.Content == nil {
 		return nil, &rpcError{Code: errCodeInvalidParams, Message: "content is required"}
 	}
+	content := *args.Content
+	switch args.Encoding {
+	case "", "utf8":
+	case "base64":
+		data, err := base64.StdEncoding.DecodeString(content)
+		if err != nil {
+			return nil, &rpcError{Code: errCodeInvalidParams, Message: "content is not valid base64: " + err.Error()}
+		}
+		content = string(data)
+	default:
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: `encoding must be "utf8" or "base64"`}
+	}
 	if errRes := s.ensureBackend(); errRes != nil {
 		return errRes, nil
 	}
-	if err := s.backend.WriteFile(ctx, args.Box, args.Path, *args.Content); err != nil {
+	if err := s.backend.WriteFile(ctx, args.Box, args.Path, content); err != nil {
 		return toolErrorResult(err), nil
 	}
 	out := map[string]any{
 		"ok":    true,
 		"box":   args.Box,
 		"path":  args.Path,
-		"bytes": len(*args.Content),
+		"bytes": len(content),
 	}
 	return toolJSONResult(out, out, false), nil
 }

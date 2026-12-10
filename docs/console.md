@@ -16,7 +16,7 @@ The Boxes page lists every box by project, with its state and what its terminals
 
 - **Terminals.** Each terminal opens in the console drawer, attached to the same tmux window as `hutch attach`. Typing wakes a sleeping box. A terminal keeps running when you close the tab.
 - **Git.** The box's checkout: staged, unstaged, untracked, and conflicted files, the commits not yet pushed, each file's diff, and the task diff against the base. You can stage, unstage, or discard a whole file or one hunk, commit, fetch, pull, and push. See [review and deliver work](git.md).
-- **Files.** The box's files, to read and edit.
+- **Files.** The box's files, to read and edit. The Upload button, or dropping files on the tree, puts files from your computer into the selected folder, up to 32 MiB each; one that already exists is replaced only after you confirm. For larger files, use `hutch cp`.
 - **Network.** The box's egress policy and inbound mode, and the ports it listens on, with a preview link for each. See [ports, SSH, and editors](networking.md).
 - **Actions.** Sleep and wake, fork, move, resize, save a checkpoint, copy an SSH command, and open the box in VS Code, Cursor, or Zed.
 
