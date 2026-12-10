@@ -308,6 +308,9 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 		api.BoxConsole: rpc.Typed(func(ctx context.Context, p api.ConsoleParams, out *rpc.Out) (any, error) {
 			return rpc.ExitCode(0), followFile(ctx, w.ConsolePath(p.ID), 0, p.Follow, nil, nil, out.Stdout)
 		}),
+		api.MachineLogs: rpc.Typed(func(ctx context.Context, p api.MachineLogsParams, out *rpc.Out) (any, error) {
+			return rpc.ExitCode(0), serveLogs(ctx, p, out.Stdout)
+		}),
 		api.BoxExec: rpc.Typed(func(ctx context.Context, p api.ExecParams, out *rpc.Out) (any, error) {
 			stdout, stderr := out.Writers()
 			code, err := w.Exec(ctx, p.ID, guestproto.Exec{Argv: p.Argv, User: p.User, Dir: p.Dir, Env: p.Env}, stdout, stderr)

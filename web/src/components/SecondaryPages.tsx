@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { removalOf, SealAuthModal } from "./AuthForms";
 import { OAuthLoginModal } from "./OAuthWizard";
 import {
@@ -162,20 +162,73 @@ export function SnapshotsPage({
   );
 }
 
+const maxLogLines = 1000;
+
+/** MachineLogs shows a machine's hutchd log: its recent lines, then new ones as they come. */
+function MachineLogs({ id }: { id: string }) {
+  const [lines, setLines] = useState<string[]>([]);
+  const [error, setError] = useState("");
+  const box = useRef<HTMLPreElement>(null);
+
+  useEffect(() => {
+    const es = new EventSource(`/v1/workers/${encodeURIComponent(id)}/logs?follow=true`, { withCredentials: true });
+    // Each connection starts with the recent lines again, so a reconnect starts over.
+    es.onopen = () => setLines([]);
+    es.addEventListener("log", (e) => {
+      setError("");
+      setLines((l) => [...l, (e as MessageEvent<string>).data].slice(-maxLogLines));
+    });
+    es.addEventListener("error", (e) => {
+      // A named error event carries the machine's message; a dropped connection retries.
+      const data = (e as MessageEvent<string | undefined>).data;
+      if (data) {
+        try {
+          setError((JSON.parse(data) as { error: string }).error);
+        } catch {
+          setError(data);
+        }
+        es.close();
+      }
+    });
+    return () => es.close();
+  }, [id]);
+
+  useEffect(() => {
+    const el = box.current;
+    if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 80) el.scrollTop = el.scrollHeight;
+  }, [lines]);
+
+  return (
+    <div className="border-t border-line p-5">
+      {error && <div className="mb-2 text-[13px] text-err">{error}</div>}
+      <pre
+        ref={box}
+        className="h-72 overflow-auto rounded-[2px] border border-line bg-surface-2 p-3 font-mono text-[12px] leading-[1.5] whitespace-pre-wrap text-ink-2"
+      >
+        {lines.length > 0 ? lines.join("\n") : "Waiting for hutchd's log…"}
+      </pre>
+    </div>
+  );
+}
+
 export function MachinesPage({
   workers,
   boxes,
+  canLogs,
   onAddMachine,
   onReload,
   onNotify,
 }: {
   workers: Worker[];
   boxes: Box[];
+  /** The token may read hutchd's log (admin). */
+  canLogs: boolean;
   onAddMachine: () => void;
   onReload: () => void;
   onNotify: (msg: string) => void;
 }) {
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [logsId, setLogsId] = useState<string | null>(null);
 
   const toggleDrain = async (w: Worker) => {
     setBusyId(w.id);
@@ -264,6 +317,15 @@ export function MachinesPage({
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
+                    {canLogs && w.online && (
+                      <button
+                        type="button"
+                        onClick={() => setLogsId(logsId === w.id ? null : w.id)}
+                        className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
+                      >
+                        {logsId === w.id ? "Hide logs" : "Logs"}
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={busyId === w.id}
@@ -322,6 +384,7 @@ export function MachinesPage({
                     )}
                   </div>
                 </div>
+                {logsId === w.id && <MachineLogs id={w.id} />}
               </div>
             );
           })

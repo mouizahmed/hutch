@@ -937,6 +937,7 @@ export function App() {
             <MachinesPage
               workers={workers}
               boxes={boxes}
+              canLogs={session.token?.scopes.includes("admin") ?? false}
               onAddMachine={() => setOverlay({ kind: "addMachine" })}
               onReload={() => void loadFleet()}
               onNotify={notify}

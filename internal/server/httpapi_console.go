@@ -1,11 +1,13 @@
 package server
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -941,6 +943,54 @@ func (s *Server) httpWorkerDrain(draining bool) authedHandler {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"id": id, "draining": draining})
+	}
+}
+
+// httpWorkerLogs answers a machine's hutchd log: as JSON, or with follow=true
+// as server-sent events, one "log" event per line.
+func (s *Server) httpWorkerLogs(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	q := r.URL.Query()
+	p := api.MachineLogsParams{ID: r.PathValue("id"), Lines: parseClampedInt(q.Get("lines"), 0, 0, 1<<20), Since: q.Get("since"),
+		Follow: strings.EqualFold(q.Get("follow"), "true") || q.Get("follow") == "1"}
+	wk, err := s.worker(p.ID)
+	if err != nil {
+		writeErr(w, rpc.Errorf(rpc.NotFound, "%v", err))
+		return
+	}
+	if !p.Follow {
+		var stdout bytes.Buffer
+		if _, err := rpc.Exec(r.Context(), wk.sess, api.MachineLogs, p, &stdout, io.Discard); err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"id": p.ID, "logs": stdout.String()})
+		return
+	}
+	flusher, _ := w.(http.Flusher)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.WriteHeader(http.StatusOK)
+	if flusher != nil {
+		flusher.Flush()
+	}
+	err = rpc.Stream(r.Context(), wk.sess, api.MachineLogs, p, func(f rpc.Frame) error {
+		if f.Type != rpc.FrameStdout {
+			return nil
+		}
+		for _, line := range strings.Split(strings.TrimSuffix(string(f.Data), "\n"), "\n") {
+			if _, err := fmt.Fprintf(w, "event: log\ndata: %s\n\n", line); err != nil {
+				return err
+			}
+		}
+		if flusher != nil {
+			flusher.Flush()
+		}
+		return nil
+	})
+	if err != nil && r.Context().Err() == nil {
+		b, _ := json.Marshal(map[string]string{"error": err.Error()})
+		fmt.Fprintf(w, "event: error\ndata: %s\n\n", b)
 	}
 }
 

@@ -842,6 +842,18 @@ hutch machine lead <machine> [flags]
 | `--down` | with `--from-backup`: go on when the old lead can't be fenced over SSH, as it's off |
 | `--from-backup` | the lead is dead: promote `<machine>` (its SSH host) from the bucket's newest backup |
 
+### hutch machine logs
+
+Show a machine's recent hutchd log, with secrets redacted: the last 200 lines of its hutchd unit's journal, read by the machine itself. It reads nothing else.
+
+```text
+hutch machine logs <name> [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `-f`, `--follow` | keep printing new lines |
+
 ### hutch machine reset
 
 Delete every local box, snapshot, project, login, setting, and machine identity on the SSH host. This permanently deletes work kept only there. Installed runtimes, images, build cache, and the storage mount are kept; the bucket is untouched. The daemon is stopped and disabled until setup runs again.
