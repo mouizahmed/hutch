@@ -1,8 +1,8 @@
 package client
 
 import (
+	"io"
 	"net"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -34,10 +34,7 @@ func TestBridgeWaitsForStartingHutchd(t *testing.T) {
 		}
 		l.Close()
 	}()
-	stdin := os.Stdin
-	defer func() { os.Stdin = stdin }()
-	os.Stdin, _ = os.Open(os.DevNull)
-	if err := Bridge(sock); err != nil {
+	if err := bridge(sock, strings.NewReader(""), io.Discard); err != nil {
 		t.Fatalf("starting hutchd: %v", err)
 	}
 }
