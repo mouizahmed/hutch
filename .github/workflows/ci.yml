@@ -97,13 +97,14 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
-      - name: Type-check and lint the web console, and check its committed bundle is current
+      - name: Type-check, lint and test the web console, and check its committed bundle is current
         working-directory: web
         run: |
           corepack enable
           pnpm install --frozen-lockfile
           pnpm typecheck
           pnpm lint
+          pnpm test
           pnpm build
           if [ -n "$(git status --porcelain -- ../internal/webui/dist)" ]; then
             git status --short -- ../internal/webui/dist

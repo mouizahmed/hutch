@@ -1,4 +1,5 @@
-import { isSleeping, type Box, type Thread } from "../lib/api";
+import type { Box, Thread } from "../lib/api";
+import { boxStateDot } from "../lib/states";
 import { AgentIcon, PixelChevronRight as ChevronRight, PixelTerminal as Terminal } from "./PixelIcons";
 
 export type BoxGroup = "needs" | "working" | "asleep";
@@ -66,12 +67,6 @@ export function BoxList({ boxes, onOpen }: { boxes: Box[]; onOpen: (id: string) 
   );
 }
 
-function stateDot(b: Box) {
-  if (b.state === "running") return "bg-ok-dot";
-  if (isSleeping(b.state)) return "bg-sleep";
-  return "bg-err";
-}
-
 /** One line on what the box's threads are doing, most urgent first. */
 function threadSummary(threads: Thread[]) {
   const n = (s: Thread["state"]) => threads.filter((t) => t.state === s).length;
@@ -96,7 +91,7 @@ function BoxRow({ box: b, onOpen }: { box: Box; onOpen: () => void }) {
       onClick={onOpen}
       className="flex w-full items-center gap-3 px-4 py-3.5 text-left hover:bg-surface-2 sm:px-5"
     >
-      <span className={`h-2 w-2 shrink-0 self-start rounded-full ${stateDot(b)} mt-[7px]`} aria-hidden />
+      <span className={`h-2 w-2 shrink-0 self-start rounded-full ${boxStateDot(b.state)} mt-[7px]`} aria-hidden />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
           <span className="font-mono text-[14.5px] font-medium text-ink">{b.id}</span>
