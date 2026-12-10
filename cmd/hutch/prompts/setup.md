@@ -9,7 +9,8 @@ is to draft those files so I can review and commit them.
 
 - Hutch's default image, `{{.DefaultRef}}`: Ubuntu 24.04 ({{.Arch}}) with git, curl,
   tmux, gh, Node {{.Node}} with npm, uv (and Python through it), build-essential, and
-  openssh-server. No databases, Docker, or browsers.
+  openssh-server, plus agent-browser with a headless Chrome and tuistory (for agents to see
+  what they build). No databases or Docker.
 - User `dev` (uid 1000) with passwordless sudo. Hutch adds it on top of any image, and
   takes over an image's own uid-1000 user (`ubuntu` in the default image).
 - No systemd: Hutch's init runs the box. Long-running services go in `.hutch/services`.

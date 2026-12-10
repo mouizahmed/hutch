@@ -25,7 +25,7 @@ A project's recipe is its `.hutch/` directory. This page gives each file's exact
 2. **Boot** the template box from the image, with a `dev` user (uid 1000) and passwordless sudo added. An image's own uid-1000 user is taken over.
 3. **Checkout** of the commit, at `/workspace`, owned by `dev`.
 4. **Uploads.** The files in `uploads.txt`, into the checkout, mode `0600`, excluded from Git.
-5. **Agents.** Each agent adapter's `install` command, as `dev`, skipped when the image already has the agent's command; then your `~/.config/hutch/user-setup.sh`, if you have one.
+5. **Agents.** Each agent adapter's `install` command, as `dev`, skipped when the image already has the agent's command; then agent-browser, Chrome for Testing and tuistory where the image lacks them, and their skills; then your `~/.config/hutch/user-setup.sh`, if you have one.
 6. **Services.** `services` is installed and its commands start.
 7. **`on-create.sh`**, with `bash -eo pipefail`.
 8. **`verify.sh`**, with `bash -eo pipefail`. It must exit 0.
@@ -39,7 +39,7 @@ The build reports its peak memory and CPU use. It must finish within `template.b
 
 Built on the machine, with BuildKit. Start from `ghcr.io/mouizahmed/hutch-default`, or any image. The build context is `.hutch/` only: `COPY` can reach files there but not the rest of the repository, so install the project's own dependencies in `on-create.sh`.
 
-The default image is Ubuntu 24.04 with Git, curl, tmux, the GitHub CLI, Node 24 with npm, uv, build-essential, and an SSH server. There's no systemd in a box: Hutch's own init runs it.
+The default image is Ubuntu 24.04 with Git, curl, tmux, the GitHub CLI, Node 24 with npm, uv, build-essential, an SSH server, agent-browser with a headless Chrome for Testing, and tuistory: see [seeing what agents build](../templates.md#seeing-what-agents-build). There's no systemd in a box: Hutch's own init runs it.
 
 Files a service writes should be owned by `1000:1000`.
 

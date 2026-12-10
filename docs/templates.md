@@ -31,7 +31,7 @@ When the agent is done, review what it wrote in `.hutch/` as you would any code:
 
 None of them is required: without a Dockerfile, the default image is used. `image = "node:22"` in `hutch.toml` uses a published image instead, and takes the place of the Dockerfile.
 
-The default image is Ubuntu 24.04 with Git, curl, tmux, the GitHub CLI, Node 24, uv, build-essential, and an SSH server. Every box adds a `dev` user (uid 1000) with passwordless sudo and the agents' CLIs. There's no systemd: long-running services go in `services`.
+The default image is Ubuntu 24.04 with Git, curl, tmux, the GitHub CLI, Node 24, uv, build-essential, an SSH server, and the tools in [seeing what agents build](#seeing-what-agents-build). Every box adds a `dev` user (uid 1000) with passwordless sudo and the agents' CLIs. There's no systemd: long-running services go in `services`.
 
 `hutch.toml` is the one recipe file read on your computer rather than in the VM. A typical one:
 
@@ -68,6 +68,40 @@ hutch template versions
 ```
 
 Hutch keeps the newest `retention.template_versions` versions (2 by default), and any version a box was forked from.
+
+## Seeing what agents build
+
+Agents in a box see web apps and terminal programs without a display. The default image has [agent-browser](https://github.com/vercel-labs/agent-browser) 0.45.0, a browser CLI for agents, with a headless Chrome for Testing 160, and [tuistory](https://github.com/remorses/tuistory) 0.12.0, which runs a terminal program in the background for an agent to type into, read, and screenshot. Where agents are installed in a box whose image lacks them, they're installed too, when the image has npm (and, for Chrome, `apt-get`). Each tool's skill goes into `~/.claude/skills` and `~/.codex/skills`; a skill of the same name from `hutch user sync` is kept instead.
+
+tuistory emulates its terminal. To show what a real terminal emulator receives and draws, add Factory's [true-input](https://github.com/factory-ai/factory-plugins/blob/e63e519a736140c86f37be95a529a0c44dc9a96e/plugins/droid-control/skills/droid-control/atoms/true-input/ATOM.md) to your Dockerfile. Its `tctl` runs kitty in a headless Wayland compositor (cage), types with wtype, and takes screenshots with grim, all rendered in software. Only its Linux mode works in a box: its macOS and Windows modes need nested virtualization. The Linux mode runs under gVisor.
+
+```dockerfile
+FROM ghcr.io/mouizahmed/hutch-default
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      cage wtype grim kitty libgl1-mesa-dri python3 \
+ && rm -rf /var/lib/apt/lists/* \
+ && install -d -m755 /usr/local/libexec \
+ && curl -fsSL -o /usr/local/libexec/tctl \
+      https://raw.githubusercontent.com/factory-ai/factory-plugins/e63e519a736140c86f37be95a529a0c44dc9a96e/plugins/droid-control/bin/tctl \
+ && echo "47a3db3136e49f6c1563b22b06d19eeb654bca5280fc57f8f312eb71e48aba80  /usr/local/libexec/tctl" | sha256sum -c --quiet \
+ && chmod 755 /usr/local/libexec/tctl
+# Boxes have no /run/user, where tctl keeps the compositor's socket by default.
+COPY --chmod=755 <<'EOF' /usr/local/bin/tctl
+#!/bin/sh
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/runtime-$(id -u)}"
+mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+exec /usr/local/libexec/tctl "$@"
+EOF
+```
+
+In the box:
+
+```sh
+tctl launch "bash" -s demo --backend true-input
+tctl -s demo type "echo hello" && tctl -s demo press enter
+tctl -s demo screenshot -o /tmp/demo.png
+tctl -s demo close
+```
 
 ## Change the environment
 
