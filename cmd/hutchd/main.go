@@ -181,7 +181,8 @@ func dispatch(ctx context.Context, root, fcVersion, socket string, args []string
 		}
 		for _, b := range boxes {
 			if b.State == worker.Running && w.Alive(b) {
-				if err := done(w.Checkpoint(ctx, b.ID)); err != nil {
+				// A box that went to sleep since the list has its snapshot already.
+				if err := done(w.Checkpoint(ctx, b.ID)); err != nil && !errors.As(err, new(worker.NotRunningError)) {
 					return fmt.Errorf("checkpoint %s: %w", b.ID, err)
 				}
 			}

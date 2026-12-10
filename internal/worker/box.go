@@ -543,10 +543,18 @@ func (w *Worker) loadRunning(id string) (*Box, error) {
 		return nil, err
 	}
 	if b.State != Running {
-		return nil, fmt.Errorf("box %q is %s", id, b.State)
+		return nil, NotRunningError{ID: id, State: b.State}
 	}
 	return b, nil
 }
+
+// NotRunningError: a box that had to be running wasn't.
+type NotRunningError struct {
+	ID    string
+	State State
+}
+
+func (e NotRunningError) Error() string { return fmt.Sprintf("box %q is %s", e.ID, e.State) }
 
 func (w *Worker) Exec(ctx context.Context, id string, e guestproto.Exec, stdout, stderr io.Writer) (int, error) {
 	b, err := w.loadRunning(id)

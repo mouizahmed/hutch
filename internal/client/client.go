@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/hashicorp/yamux"
 )
@@ -147,9 +148,25 @@ func (p *pipeConn) Close() error {
 	return nil
 }
 
+// starting reports whether systemd has hutchd starting or running, so a socket
+// that refuses is one it hasn't opened yet (a restart, like an upgrade's).
+var starting = func() bool {
+	out, _ := exec.Command("systemctl", "is-active", "hutchd").Output()
+	s := strings.TrimSpace(string(out))
+	return s == "active" || s == "activating" || s == "reloading"
+}
+
+// dialRetry is how long Bridge waits for a starting hutchd's socket.
+var dialRetry = 15 * time.Second
+
 // Bridge connects stdin/stdout to hutchd's socket; it is what `hutchd api` runs.
 func Bridge(socketPath string) error {
 	conn, err := net.Dial("unix", socketPath)
+	for deadline := time.Now().Add(dialRetry); err != nil && (errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED)) &&
+		time.Now().Before(deadline) && starting(); {
+		time.Sleep(200 * time.Millisecond)
+		conn, err = net.Dial("unix", socketPath)
+	}
 	switch {
 	case errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED):
 		return errors.New("not running here: sudo systemctl start hutchd (journalctl -u hutchd says why it stopped)")
