@@ -47,6 +47,14 @@ type Adapter struct {
 	// suggestions to pick from.
 	Model  string   `toml:"model"`
 	Models []string `toml:"models"`
+	// ModelEnv, when set, chooses the model of an interactive start instead of
+	// Model: one NAME=value environment variable with {model}, for an agent whose
+	// interactive command takes no model argument (OpenCode 2).
+	ModelEnv string `toml:"model_env"`
+	// ProviderArgs, by protocol, are the arguments that point the agent at a
+	// custom provider (hutch new --provider), with {name} and {base_url}, for an
+	// agent that doesn't take the provider's base URL from its environment.
+	ProviderArgs map[string]string `toml:"provider_args"`
 	// Pick is the agent's own conversation picker, run in a thread whose agent
 	// exited; Resume continues one session by id ({session_id}), for hutch cloud.
 	Pick           string   `toml:"pick"`
@@ -324,6 +332,9 @@ func Parse(source string, data []byte) (*Adapter, error) {
 	if a.Model != "" && !strings.Contains(a.Model, "{model}") {
 		return nil, fmt.Errorf("%s: model needs {model}, like \"--model {model}\"", source)
 	}
+	if name, _, ok := strings.Cut(a.ModelEnv, "="); a.ModelEnv != "" && (!ok || !validEnvName(name) || !strings.Contains(a.ModelEnv, "{model}") || a.Model == "") {
+		return nil, fmt.Errorf("%s: model_env needs NAME=value with {model}, and model for headless runs", source)
+	}
 	if len(a.Models) > 0 && a.Model == "" {
 		return nil, fmt.Errorf("%s: models needs model, the arguments that choose one", source)
 	}
@@ -487,9 +498,19 @@ func (s Set) Sorted() []*Adapter {
 	return out
 }
 
-// Argv returns a thread's command: the agent with its autonomy flags, model, and
-// prompt, or a generic command run by bash when cmd is set.
-func (s Set) Argv(agent, cmd, prompt string, autonomy Autonomy, model string) ([]string, error) {
+// ProviderFlags are the agent's arguments for a custom provider of protocol, or
+// none when it takes the provider from its environment alone.
+func (a *Adapter) ProviderFlags(protocol, name, baseURL string) []string {
+	var out []string
+	for _, f := range strings.Fields(a.ProviderArgs[protocol]) {
+		out = append(out, strings.NewReplacer("{name}", name, "{base_url}", baseURL).Replace(f))
+	}
+	return out
+}
+
+// Argv returns a thread's command: the agent with its autonomy flags, model,
+// extra flags and prompt, or a generic command run by bash when cmd is set.
+func (s Set) Argv(agent, cmd, prompt string, autonomy Autonomy, model string, extra ...string) ([]string, error) {
 	if cmd != "" {
 		return []string{"bash", "-lc", cmd}, nil
 	}
@@ -497,7 +518,11 @@ func (s Set) Argv(agent, cmd, prompt string, autonomy Autonomy, model string) ([
 	if err != nil {
 		return nil, err
 	}
-	flags := slices.Clone(a.Autonomy[autonomy])
+	flags := append(slices.Clone(a.Autonomy[autonomy]), extra...)
+	if model != "" && a.ModelEnv != "" {
+		env := strings.ReplaceAll(a.ModelEnv, "{model}", model)
+		return append([]string{"env", env}, fill(a.Start, flags, prompt, "")...), nil
+	}
 	if model != "" {
 		if a.Model == "" {
 			return nil, fmt.Errorf("the %s adapter has no model setting, so a model can't be chosen", agent)
