@@ -18,6 +18,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
+	"github.com/mouizahmed/hutch/internal/setupprompt"
 )
 
 const maxWebRecipeBytes = 8 << 20
@@ -440,10 +441,9 @@ func (s *Server) httpProjectCreate(w http.ResponseWriter, r *http.Request, _ *ap
 			stream.Error(err)
 			return
 		}
-		stream.Done(http.StatusCreated, map[string]any{
-			"project": proj,
-			"box":     res,
-		})
+		done := map[string]any{"project": proj, "box": res}
+		s.startSetupAgent(r.Context(), proj, res.(api.Box).ID, done)
+		stream.Done(http.StatusCreated, done)
 		return
 	}
 
@@ -506,6 +506,7 @@ func (s *Server) httpProjectTemplateBox(w http.ResponseWriter, r *http.Request, 
 		stream.Error(err)
 		return
 	}
+	_, notThere := s.store.box(templateBoxID(proj))
 	raw, _ := json.Marshal(tp)
 	res, err := s.templateBox(r.Context(), raw, stream.Out())
 	if err != nil {
@@ -522,7 +523,30 @@ func (s *Server) httpProjectTemplateBox(w http.ResponseWriter, r *http.Request, 
 			b = refreshed
 		}
 	}
-	stream.Done(http.StatusOK, map[string]any{"box": b})
+	done := map[string]any{"box": b}
+	if notThere != nil { // a box that was already there keeps its work: no new agent
+		s.startSetupAgent(r.Context(), proj, b.ID, done)
+	}
+	stream.Done(http.StatusOK, done)
+}
+
+// startSetupAgent writes the setup prompt into a template box that was just
+// booted and starts the default agent on it, as hutch init leaves it to the user
+// to do in their checkout. A failure is reported in done, not fatal: the box is usable.
+func (s *Server) startSetupAgent(ctx context.Context, proj api.Project, box string, done map[string]any) {
+	prompt, err := setupprompt.Render(proj.Slug)
+	if err == nil {
+		_, _, err = s.writeBoxFile(ctx, box, setupprompt.Path, prompt)
+	}
+	if err == nil {
+		var th api.Thread
+		if th, err = s.startCreatedThread(ctx, box, createThreadOpts{Prompt: prompt}); err == nil {
+			done["thread"] = th
+		}
+	}
+	if err != nil {
+		done["thread_error"] = err.Error()
+	}
 }
 
 func (s *Server) httpProjectTemplateBuild(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
