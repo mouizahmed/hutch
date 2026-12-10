@@ -6,11 +6,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -129,6 +135,72 @@ func doHTTPJSON(t *testing.T, method, url, token string, body any) *http.Respons
 		t.Fatal(err)
 	}
 	return resp
+}
+
+// Every /v1 route registered on the mux in this package's source must be in
+// the OpenAPI spec, so a route added without a spec entry fails here.
+func TestOpenAPIDocumentsEveryV1Route(t *testing.T) {
+	s, err := New(Config{Dir: t.TempDir(), HTTPListen: "127.0.0.1:7420"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(s.HTTPHandler())
+	defer ts.Close()
+	resp := doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/openapi.json", "", nil)
+	defer resp.Body.Close()
+	var spec struct {
+		Paths map[string]map[string]any `json:"paths"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&spec); err != nil {
+		t.Fatal(err)
+	}
+
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pattern := regexp.MustCompile(`^(?:([A-Z]+) )?(/v1/\S*)$`)
+	fset := token.NewFileSet()
+	routes := 0
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, f, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) == 0 {
+				return true
+			}
+			if sel, ok := call.Fun.(*ast.SelectorExpr); !ok || (sel.Sel.Name != "HandleFunc" && sel.Sel.Name != "Handle") {
+				return true
+			}
+			lit, ok := call.Args[0].(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			pat, _ := strconv.Unquote(lit.Value)
+			m := pattern.FindStringSubmatch(pat)
+			if m == nil {
+				return true
+			}
+			routes++
+			method, path := strings.ToLower(m[1]), strings.ReplaceAll(m[2], "...}", "}")
+			ops, ok := spec.Paths[path]
+			if !ok {
+				t.Errorf("%s: openapi spec missing path %s", pat, path)
+			} else if _, ok := ops[method]; method != "" && !ok {
+				t.Errorf("%s: openapi spec path %s has no %s operation", pat, path, method)
+			}
+			return true
+		})
+	}
+	if routes < 100 {
+		t.Fatalf("found only %d /v1 routes in the source; the walk is broken", routes)
+	}
 }
 
 func TestHTTPHealthAndOpenAPI(t *testing.T) {
