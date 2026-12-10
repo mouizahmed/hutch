@@ -82,6 +82,11 @@ type ExecRequest struct {
 	Argv    []string `json:"argv,omitempty"`
 	Dir     string   `json:"dir,omitempty"`
 	User    string   `json:"user,omitempty"`
+	// Env and Stdin are never stored or logged.
+	Env     map[string]string `json:"env,omitempty"`
+	Stdin   string            `json:"stdin,omitempty"`
+	Timeout int               `json:"timeout,omitempty"` // seconds
+	Detach  bool              `json:"detach,omitempty"`
 }
 
 // ExecResult holds the result of executing a command inside a sandbox.
@@ -89,6 +94,19 @@ type ExecResult struct {
 	ExitCode int    `json:"exit_code"`
 	Stdout   string `json:"stdout"`
 	Stderr   string `json:"stderr"`
+	TimedOut bool   `json:"timed_out"`
+}
+
+// CommandInfo is a detached command: its status, and its output up to a bound.
+type CommandInfo struct {
+	ID        string `json:"id"`
+	Box       string `json:"box"`
+	Status    string `json:"status"` // running, exited, timed_out or failed
+	ExitCode  int    `json:"exit_code"`
+	Stdout    string `json:"stdout"`
+	Stderr    string `json:"stderr"`
+	Truncated bool   `json:"truncated,omitempty"`
+	Error     string `json:"error,omitempty"`
 }
 
 // RunAgentRequest specifies a headless agent invocation inside a sandbox.
@@ -192,6 +210,8 @@ type Backend interface {
 	SleepBox(ctx context.Context, id string) (BoxInfo, error)
 	RemoveBox(ctx context.Context, id string, force bool) error
 	Exec(ctx context.Context, req ExecRequest) (ExecResult, error)
+	StartCommand(ctx context.Context, req ExecRequest) (CommandInfo, error)
+	GetCommand(ctx context.Context, box, id string) (CommandInfo, error)
 	RunAgent(ctx context.Context, req RunAgentRequest) (RunAgentResult, error)
 	ReadFile(ctx context.Context, box, path string) (FileContent, error)
 	WriteFile(ctx context.Context, box, path, content string) error

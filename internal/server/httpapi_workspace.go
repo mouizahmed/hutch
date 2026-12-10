@@ -515,9 +515,19 @@ func (s *Server) execWithStdin(ctx context.Context, id string, argv []string, da
 	if err != nil {
 		return execHTTPResponse{}, err
 	}
-	wc, err := rpc.OpenStream(ctx, wk.sess, api.BoxExecIn, api.ExecParams{ID: id, Argv: argv, User: "dev"})
+	var stdout, stderr strings.Builder
+	code, err := execInWithStdin(ctx, wk, api.ExecParams{ID: id, Argv: argv, User: "dev"}, data, &stdout, &stderr)
 	if err != nil {
 		return execHTTPResponse{}, err
+	}
+	return execHTTPResponse{ExitCode: code, Stdout: stdout.String(), Stderr: stderr.String()}, nil
+}
+
+// execInWithStdin runs p in the box wk is on with data on its stdin.
+func execInWithStdin(ctx context.Context, wk *workerConn, p api.ExecParams, data []byte, stdout, stderr io.Writer) (int, error) {
+	wc, err := rpc.OpenStream(ctx, wk.sess, api.BoxExecIn, p)
+	if err != nil {
+		return 0, err
 	}
 	defer wc.Close()
 	stop := context.AfterFunc(ctx, func() { _ = wc.Close() })
@@ -525,20 +535,19 @@ func (s *Server) execWithStdin(ctx context.Context, id string, argv []string, da
 	for off := 0; off < len(data); off += stdinChunkBytes {
 		end := min(off+stdinChunkBytes, len(data))
 		if err := wire.Write(wc, guestproto.Input{Type: guestproto.InputStdin, Data: data[off:end]}); err != nil {
-			return execHTTPResponse{}, err
+			return 0, err
 		}
 	}
 	if err := wire.Write(wc, guestproto.Input{Type: guestproto.InputEOF}); err != nil {
-		return execHTTPResponse{}, err
+		return 0, err
 	}
-	var stdout, stderr strings.Builder
 	for {
 		var resp guestproto.Response
 		if err := wire.Read(wc, &resp); err != nil {
 			if errors.Is(err, io.EOF) {
-				return execHTTPResponse{}, errors.New("the box closed the stream before the command exited")
+				return 0, errors.New("the box closed the stream before the command exited")
 			}
-			return execHTTPResponse{}, err
+			return 0, err
 		}
 		switch resp.Type {
 		case guestproto.RespStdout:
@@ -546,9 +555,9 @@ func (s *Server) execWithStdin(ctx context.Context, id string, argv []string, da
 		case guestproto.RespStderr:
 			stderr.Write(resp.Data)
 		case guestproto.RespError:
-			return execHTTPResponse{}, errors.New(resp.Error)
+			return 0, errors.New(resp.Error)
 		case guestproto.RespExit:
-			return execHTTPResponse{ExitCode: resp.ExitCode, Stdout: stdout.String(), Stderr: stderr.String()}, nil
+			return resp.ExitCode, nil
 		}
 	}
 }

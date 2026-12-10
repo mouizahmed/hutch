@@ -103,6 +103,7 @@ func (s *Server) HTTPHandler() http.Handler {
 
 	// Execution, headless agent runs, files, git diff, threads.
 	mux.HandleFunc("POST /v1/boxes/{id}/exec", s.withBoxAuth("exec", s.httpExecBox))
+	mux.HandleFunc("GET /v1/boxes/{id}/commands/{cid}", s.withBoxAuth("exec", s.httpGetCommand))
 	mux.HandleFunc("POST /v1/boxes/{id}/run", s.withBoxAuth("run", s.httpRunBox))
 	mux.HandleFunc("GET /v1/boxes/{id}/files", s.withBoxAuth("boxes:read", s.httpReadFile))
 	mux.HandleFunc("PUT /v1/boxes/{id}/files", s.withBoxAuth("boxes:write", s.httpWriteFile))
@@ -686,25 +687,53 @@ func (s *Server) httpSleepBox(w http.ResponseWriter, r *http.Request, _ *api.API
 }
 
 type execHTTPRequest struct {
-	Command string   `json:"command"`
-	Argv    []string `json:"argv"`
-	Dir     string   `json:"dir"`
-	User    string   `json:"user"`
+	Command string            `json:"command"`
+	Argv    []string          `json:"argv"`
+	Dir     string            `json:"dir"`
+	User    string            `json:"user"`
+	Env     map[string]string `json:"env"`
+	// Stdin is the command's input. Env and Stdin are never stored or logged.
+	Stdin string `json:"stdin"`
+	// Timeout is seconds; see bound.
+	Timeout int `json:"timeout"`
+	// Detach returns a command ID at once; the command is read with GET .../commands/{id}.
+	Detach bool `json:"detach"`
 }
 
 type execHTTPResponse struct {
 	ExitCode int    `json:"exit_code"`
 	Stdout   string `json:"stdout"`
 	Stderr   string `json:"stderr"`
+	TimedOut bool   `json:"timed_out"`
 }
 
-func (s *Server) execInBox(ctx context.Context, id string, req execHTTPRequest) (execHTTPResponse, error) {
+// What /v1 and MCP give a command that sets no timeout, and the longest they
+// allow. Internal callers and the CLI set none and are not bounded.
+const (
+	execDefaultTimeout = 300
+	execMaxTimeout     = 3600
+)
+
+// bound gives a request without a timeout the default and refuses one past the maximum.
+func (req *execHTTPRequest) bound() error {
+	if req.Timeout == 0 {
+		req.Timeout = execDefaultTimeout
+	}
+	if req.Timeout < 0 || req.Timeout > execMaxTimeout {
+		return rpc.Errorf(rpc.Invalid, "timeout is 1 to %d seconds", execMaxTimeout)
+	}
+	return nil
+}
+
+// params is what to run in box id: the argv (the command through sh -lc, in
+// dir) as the user, with env.
+func (req execHTTPRequest) params(id string) (api.ExecParams, error) {
 	argv := req.Argv
 	if len(argv) == 0 && strings.TrimSpace(req.Command) != "" {
 		argv = []string{"sh", "-lc", req.Command}
 	}
 	if len(argv) == 0 {
-		return execHTTPResponse{}, rpc.Errorf(rpc.Invalid, "command or argv is required")
+		return api.ExecParams{}, rpc.Errorf(rpc.Invalid, "command or argv is required")
 	}
 	user := strings.TrimSpace(req.User)
 	if user == "" {
@@ -713,16 +742,49 @@ func (s *Server) execInBox(ctx context.Context, id string, req execHTTPRequest) 
 	if dir := strings.TrimSpace(req.Dir); dir != "" {
 		argv = append([]string{"sh", "-c", `cd "$1" && shift && exec "$@"`, "_", dir}, argv...)
 	}
-	w, err := s.awake(ctx, id)
+	var env []string
+	for k, v := range req.Env {
+		if k == "" || strings.ContainsAny(k, "=\x00") || strings.Contains(v, "\x00") {
+			return api.ExecParams{}, rpc.Errorf(rpc.Invalid, "env names are not empty and have no = or NUL, and values no NUL")
+		}
+		env = append(env, k+"="+v)
+	}
+	slices.Sort(env)
+	return api.ExecParams{ID: id, Argv: argv, User: user, Env: env}, nil
+}
+
+// runExec runs p in its box with stdin as the command's input. When timeout
+// (0 for none) passes it stops the command's process group and reports a
+// timeout, as exit code 124 like timeout(1) does.
+func (s *Server) runExec(ctx context.Context, p api.ExecParams, stdin []byte, timeout time.Duration, stdout, stderr io.Writer) (code int, timedOut bool, err error) {
+	w, err := s.awake(ctx, p.ID)
+	if err != nil {
+		return 0, false, err
+	}
+	parent := ctx
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(parent, timeout)
+		defer cancel()
+	}
+	if len(stdin) > 0 {
+		code, err = execInWithStdin(ctx, w, p, stdin, stdout, stderr)
+	} else {
+		code, err = rpc.Exec(ctx, w.sess, api.BoxExec, p, stdout, stderr)
+	}
+	if err != nil && ctx.Err() == context.DeadlineExceeded && parent.Err() == nil {
+		return 124, true, nil
+	}
+	return code, false, err
+}
+
+func (s *Server) execInBox(ctx context.Context, id string, req execHTTPRequest) (execHTTPResponse, error) {
+	p, err := req.params(id)
 	if err != nil {
 		return execHTTPResponse{}, err
 	}
 	var stdout, stderr bytes.Buffer
-	code, err := rpc.Exec(ctx, w.sess, api.BoxExec, api.ExecParams{
-		ID:   id,
-		Argv: argv,
-		User: user,
-	}, &stdout, &stderr)
+	code, timedOut, err := s.runExec(ctx, p, []byte(req.Stdin), time.Duration(req.Timeout)*time.Second, &stdout, &stderr)
 	if err != nil {
 		return execHTTPResponse{}, err
 	}
@@ -730,6 +792,7 @@ func (s *Server) execInBox(ctx context.Context, id string, req execHTTPRequest) 
 		ExitCode: code,
 		Stdout:   stdout.String(),
 		Stderr:   stderr.String(),
+		TimedOut: timedOut,
 	}, nil
 }
 
@@ -742,12 +805,34 @@ func (s *Server) httpExecBox(w http.ResponseWriter, r *http.Request, _ *api.APIT
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if err := req.bound(); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if req.Detach {
+		cmd, err := s.startCommandHTTP(r.Context(), r.PathValue("id"), req)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusAccepted, cmd)
+		return
+	}
 	res, err := s.execInBox(r.Context(), r.PathValue("id"), req)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) httpGetCommand(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	cmd, err := s.getCommand(r.PathValue("id"), r.PathValue("cid"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, cmd)
 }
 
 type runHTTPRequest struct {
@@ -1512,16 +1597,28 @@ func (b *tokenMCPBackend) RemoveBox(ctx context.Context, id string, force bool) 
 	return err
 }
 
-func (b *tokenMCPBackend) Exec(ctx context.Context, req mcpserver.ExecRequest) (mcpserver.ExecResult, error) {
-	if err := b.checkBox("exec", req.Box); err != nil {
-		return mcpserver.ExecResult{}, err
-	}
-	res, err := b.s.execInBox(ctx, req.Box, execHTTPRequest{
+func mcpExecRequest(req mcpserver.ExecRequest) (execHTTPRequest, error) {
+	r := execHTTPRequest{
 		Command: req.Command,
 		Argv:    req.Argv,
 		Dir:     req.Dir,
 		User:    req.User,
-	})
+		Env:     req.Env,
+		Stdin:   req.Stdin,
+		Timeout: req.Timeout,
+	}
+	return r, r.bound()
+}
+
+func (b *tokenMCPBackend) Exec(ctx context.Context, req mcpserver.ExecRequest) (mcpserver.ExecResult, error) {
+	if err := b.checkBox("exec", req.Box); err != nil {
+		return mcpserver.ExecResult{}, err
+	}
+	r, err := mcpExecRequest(req)
+	if err != nil {
+		return mcpserver.ExecResult{}, err
+	}
+	res, err := b.s.execInBox(ctx, req.Box, r)
 	if err != nil {
 		return mcpserver.ExecResult{}, err
 	}
@@ -1529,7 +1626,33 @@ func (b *tokenMCPBackend) Exec(ctx context.Context, req mcpserver.ExecRequest) (
 		ExitCode: res.ExitCode,
 		Stdout:   res.Stdout,
 		Stderr:   res.Stderr,
+		TimedOut: res.TimedOut,
 	}, nil
+}
+
+func mcpCommand(c api.Command) mcpserver.CommandInfo {
+	return mcpserver.CommandInfo{ID: c.ID, Box: c.Box, Status: c.Status, ExitCode: c.ExitCode,
+		Stdout: c.Stdout, Stderr: c.Stderr, Truncated: c.Truncated, Error: c.Error}
+}
+
+func (b *tokenMCPBackend) StartCommand(ctx context.Context, req mcpserver.ExecRequest) (mcpserver.CommandInfo, error) {
+	if err := b.checkBox("exec", req.Box); err != nil {
+		return mcpserver.CommandInfo{}, err
+	}
+	r, err := mcpExecRequest(req)
+	if err != nil {
+		return mcpserver.CommandInfo{}, err
+	}
+	c, err := b.s.startCommandHTTP(ctx, req.Box, r)
+	return mcpCommand(c), err
+}
+
+func (b *tokenMCPBackend) GetCommand(_ context.Context, box, id string) (mcpserver.CommandInfo, error) {
+	if err := b.checkBox("exec", box); err != nil {
+		return mcpserver.CommandInfo{}, err
+	}
+	c, err := b.s.getCommand(box, id)
+	return mcpCommand(c), err
 }
 
 func (b *tokenMCPBackend) RunAgent(ctx context.Context, req mcpserver.RunAgentRequest) (mcpserver.RunAgentResult, error) {
@@ -1769,8 +1892,35 @@ func (s *Server) httpOpenAPI(w http.ResponseWriter, _ *http.Request) {
 			},
 			"/v1/boxes/{id}/exec": map[string]any{
 				"post": map[string]any{
-					"summary":   "Execute a command in a box",
-					"responses": map[string]any{"200": map[string]any{"description": "Command output"}},
+					"summary":     "Execute a command in a box",
+					"description": "Runs command (through sh -lc) or argv. The command is killed, process group and all, after timeout seconds (default 300, at most 3600) and the response has timed_out true and exit_code 124. env and stdin reach the command and are never stored or logged. With detach the call returns 202 and a command at once; read it with GET /v1/boxes/{id}/commands/{cid}.",
+					"requestBody": map[string]any{"content": map[string]any{"application/json": map[string]any{"schema": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"command": map[string]any{"type": "string", "description": "Shell command, run with sh -lc when argv is empty"},
+							"argv":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+							"dir":     map[string]any{"type": "string"},
+							"user":    map[string]any{"type": "string", "description": "Default dev"},
+							"env":     map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Environment variables for this command only"},
+							"stdin":   map[string]any{"type": "string", "description": "The command's input"},
+							"timeout": map[string]any{"type": "integer", "minimum": 1, "maximum": execMaxTimeout, "default": execDefaultTimeout, "description": "Seconds before the command is killed"},
+							"detach":  map[string]any{"type": "boolean", "description": "Return a command ID at once instead of waiting"},
+						},
+					}}}},
+					"responses": map[string]any{
+						"200": map[string]any{"description": "Command output: exit_code, stdout, stderr, timed_out"},
+						"202": map[string]any{"description": "Detached command (a Command with status running)"},
+					},
+				},
+			},
+			"/v1/boxes/{id}/commands/{cid}": map[string]any{
+				"get": map[string]any{
+					"summary":     "Read a detached command: status, exit code and output",
+					"description": "status is running, exited, timed_out or failed (error says why). Each output stream keeps its first 1 MiB and truncated says when more was dropped. The command stays readable after it ends, until hutchd restarts or newer commands push it out (the newest 256 are kept).",
+					"responses": map[string]any{
+						"200": map[string]any{"description": "Command"},
+						"404": map[string]any{"description": "No such command in this box"},
+					},
 				},
 			},
 			"/v1/boxes/{id}/run": map[string]any{

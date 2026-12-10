@@ -26,6 +26,18 @@ hutch cloud [<dir>] [flags]
 | `--name <string>` | box name (default: generated) |
 | `--no-session` | move only the code; start a new agent |
 
+### hutch command
+
+Show the status of a command started with hutch exec `--detach`, and its output. Each stream keeps its first 1 MiB; the command stays readable after it ends, until the server restarts or newer commands push it out (the newest 256 are kept).
+
+```text
+hutch command <box> <id> [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--json` | print as JSON |
+
 ### hutch console
 
 Show a box's serial console (works when the guest is broken).
@@ -73,7 +85,11 @@ hutch events [flags]
 
 ### hutch exec
 
-Run one command in a box; output and exit code.
+Run one command in a box and print its output and exit code. Input piped to hutch exec reaches the command's stdin.
+
+`--timeout` kills the command's process group when it expires and exits 124. `--env` sets a variable for the command only; KEY alone takes the value from your own environment, so a secret stays off the command line. Env and stdin are never stored or logged.
+
+`--detach` starts the command and prints its ID at once; read it with hutch command. The server keeps detached commands in memory, so a restart loses them.
 
 ```text
 hutch exec <box> -- <command> [args...] [flags]
@@ -81,6 +97,9 @@ hutch exec <box> -- <command> [args...] [flags]
 
 | Flag | |
 | --- | --- |
+| `--detach` | start the command, print its ID and return; read it with hutch command |
+| `-e`, `--env <stringArray>` | set KEY=VALUE for the command; KEY alone takes it from your environment (repeatable) |
+| `--timeout <duration>` | kill the command after this long, such as 30s or 5m; 0 is no limit (default `0s`) |
 | `--user <string>` | user to run as (default `dev`) |
 
 ### hutch fork

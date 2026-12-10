@@ -181,6 +181,19 @@ func (f *fakeBackend) RemoveBox(_ context.Context, id string, force bool) error 
 	return nil
 }
 
+func (f *fakeBackend) StartCommand(_ context.Context, req ExecRequest) (CommandInfo, error) {
+	return CommandInfo{ID: "cmd_1", Box: req.Box, Status: "running"}, nil
+}
+
+func (f *fakeBackend) GetCommand(_ context.Context, box, id string) (CommandInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.checkErrLocked("GetCommand"); err != nil {
+		return CommandInfo{}, err
+	}
+	return CommandInfo{ID: id, Box: box, Status: "exited", Stdout: "done"}, nil
+}
+
 func (f *fakeBackend) Exec(_ context.Context, req ExecRequest) (ExecResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -437,6 +450,7 @@ func TestToolsListSchemas(t *testing.T) {
 		"hutch_get_box",
 		"hutch_create_box",
 		"hutch_exec",
+		"hutch_get_command",
 		"hutch_run_agent",
 		"hutch_read_file",
 		"hutch_write_file",
@@ -570,6 +584,21 @@ func TestToolsCallAllTools(t *testing.T) {
 				}
 				if er.ExitCode != 0 || er.Stdout != "ran: echo hi" {
 					t.Fatalf("unexpected exec result: %+v", er)
+				}
+			},
+		},
+		{
+			name:        "hutch_get_command",
+			op:          "GetCommand",
+			validArgs:   `{"box":"box-1","id":"cmd_1"}`,
+			invalidArgs: `{"box":"box-1"}`,
+			check: func(t *testing.T, res toolCallResult) {
+				var c CommandInfo
+				if err := json.Unmarshal([]byte(res.Content[0].Text), &c); err != nil {
+					t.Fatalf("unmarshal command: %v", err)
+				}
+				if c.ID != "cmd_1" || c.Status != "exited" || c.Stdout != "done" {
+					t.Fatalf("unexpected command: %+v", c)
 				}
 			},
 		},

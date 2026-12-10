@@ -27,6 +27,8 @@ func (s *Server) apiMux() rpc.Mux {
 		api.BoxWake:           s.boxWake,
 		api.BoxRm:             s.boxRm,
 		api.BoxExec:           s.boxExec,
+		api.BoxExecDetach:     s.boxExecDetach,
+		api.BoxCommand:        s.boxCommand,
 		api.BoxConsole:        s.boxConsole,
 		api.BoxStatus:         s.boxStatus,
 		api.ThreadNew:         s.threadNew,

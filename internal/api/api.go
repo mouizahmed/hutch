@@ -18,6 +18,13 @@ import (
 	"github.com/mouizahmed/hutch/internal/keys"
 )
 
+// BoxExecDetach starts a command that outlives the call and BoxCommand reads
+// it; both are served by hutchd only.
+const (
+	BoxExecDetach = "box.exec_detach"
+	BoxCommand    = "box.command"
+)
+
 // Methods the server serves to the CLI. The box.* methods are also served by
 // hutchd to the server, which forwards them to the box's worker.
 const (
@@ -1061,6 +1068,42 @@ type ExecParams struct {
 	User string   `json:"user,omitempty"`
 	Dir  string   `json:"dir,omitempty"`
 	Env  []string `json:"env,omitempty"`
+}
+
+// DetachParams starts a command that keeps running after the call returns.
+type DetachParams struct {
+	ExecParams
+	Stdin      []byte `json:"stdin,omitempty"`
+	TimeoutSec int    `json:"timeout_sec,omitempty"`
+}
+
+// CommandParams names a detached command of a box.
+type CommandParams struct {
+	Box string `json:"box"`
+	ID  string `json:"id"`
+}
+
+// Command statuses.
+const (
+	CommandRunning  = "running"
+	CommandExited   = "exited"
+	CommandTimedOut = "timed_out"
+	CommandFailed   = "failed" // it could not run; Error says why
+)
+
+// Command is a detached command: its status, and its output up to a bound.
+// Env and stdin are never kept.
+type Command struct {
+	ID        string     `json:"id"`
+	Box       string     `json:"box"`
+	Status    string     `json:"status"`
+	ExitCode  int        `json:"exit_code"`
+	Stdout    string     `json:"stdout"`
+	Stderr    string     `json:"stderr"`
+	Truncated bool       `json:"truncated"` // an output stream hit the bound and the rest was dropped
+	Error     string     `json:"error,omitempty"`
+	Started   time.Time  `json:"started"`
+	Finished  *time.Time `json:"finished,omitempty"`
 }
 
 type PTYParams struct {
