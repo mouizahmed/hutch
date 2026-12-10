@@ -32,7 +32,7 @@ func TestAPIListenPerMachine(t *testing.T) {
 		t.Fatalf("another machine's api.listen = %q", c.String("api.listen"))
 	}
 
-	ln, err := s.listenHere("http api", "192.0.2.1:0") // TEST-NET-1: never this machine's
+	ln, err := s.listenHere("the HTTP API", "api.listen", "192.0.2.1:0") // TEST-NET-1: never this machine's
 	if err != nil {
 		t.Fatalf("listen on another machine's address: %v", err)
 	}

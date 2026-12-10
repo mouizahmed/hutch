@@ -271,7 +271,7 @@ func handOver(cmd *cobra.Command, name string) (string, error) {
 	if addr == "" {
 		return "", fmt.Errorf("can't tell %s's address from its SSH host %s", w.Name, host)
 	}
-	fmt.Printf("Handing the lead to %s (%s)...\n", w.Name, addr)
+	fmt.Printf("Handing the lead to %s...\n", w.Name)
 	if err := rpc.CallOutput(cmd.Context(), sess, api.MachineLead, api.MachineLeadParams{ID: w.ID, Address: addr, Self: machineTarget()}, nil, os.Stdout, os.Stderr); err != nil {
 		return "", err
 	}

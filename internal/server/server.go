@@ -117,7 +117,7 @@ type Server struct {
 	httpActive    bool
 	previewListen string
 	// listenNotes say why the HTTP API or previews aren't where config asks.
-	listenNotes   []string
+	listenNotes   []listenNote
 	webCodes      map[string]webCodeEntry
 	previewCodes  map[string]previewCodeEntry
 	previewGrants map[string]previewGrant
@@ -204,7 +204,7 @@ func (s *Server) Run(ctx context.Context) error {
 	if addr := s.resolveHTTPListen(); addr != "" {
 		go func() {
 			if err := s.listenHTTP(ctx, addr); err != nil {
-				s.listenNote(err.Error() + ": set api.listen to an address of this machine")
+				s.listenNote(listenNote{err.Error(), "api.listen"})
 			}
 		}()
 	}
@@ -217,7 +217,7 @@ func (s *Server) Run(ctx context.Context) error {
 	if paddr != "" {
 		go func() {
 			if err := s.listenPreview(ctx, paddr); err != nil {
-				s.listenNote(err.Error() + ": set api.preview_listen to give box previews their own origin")
+				s.listenNote(listenNote{err.Error(), "api.preview_listen"})
 			}
 		}()
 	}
@@ -250,37 +250,39 @@ func (s *Server) resolveHTTPListen() string {
 	return ""
 }
 
-// listenNote logs why the HTTP API or previews aren't where config asks, and
-// keeps it for doctor.
-func (s *Server) listenNote(note string) {
-	log.Print(note)
+// listenNote is why the HTTP API or previews aren't where key asks.
+type listenNote struct{ detail, key string }
+
+// listenNote logs n and keeps it for doctor.
+func (s *Server) listenNote(n listenNote) {
+	log.Print(n.detail)
 	s.mu.Lock()
-	s.listenNotes = append(s.listenNotes, note)
+	s.listenNotes = append(s.listenNotes, n)
 	s.mu.Unlock()
 }
 
-// listenHere listens on addr. An address this machine doesn't have, such as
-// another machine's in config that moved with the lead, falls back to
-// 127.0.0.1 at the same port, noted.
-func (s *Server) listenHere(what, addr string) (net.Listener, error) {
+// listenHere listens on addr, which key set. An address this machine doesn't
+// have, such as another machine's in config that moved with the lead, falls
+// back to 127.0.0.1 at the same port, noted.
+func (s *Server) listenHere(what, key, addr string) (net.Listener, error) {
 	ln, err := net.Listen("tcp", addr)
 	if err == nil || !errors.Is(err, syscall.EADDRNOTAVAIL) {
 		if err != nil {
-			return nil, fmt.Errorf("%s listen %s: %w", what, addr, err)
+			return nil, fmt.Errorf("%s: listen on %s: %w", what, addr, err)
 		}
 		return ln, nil
 	}
 	_, port, _ := net.SplitHostPort(addr)
 	ln, ferr := net.Listen("tcp", net.JoinHostPort("127.0.0.1", port))
 	if ferr != nil {
-		return nil, fmt.Errorf("%s listen %s: %w", what, addr, err)
+		return nil, fmt.Errorf("%s: listen on %s: %w", what, addr, err)
 	}
-	s.listenNote(fmt.Sprintf("%s: %s isn't an address of this machine, so it listens on %s: hutch config set --on <this machine> with one it has", what, addr, ln.Addr()))
+	s.listenNote(listenNote{fmt.Sprintf("%s listens on %s: %s (%s) isn't an address of this machine", what, ln.Addr(), addr, key), key})
 	return ln, nil
 }
 
 func (s *Server) listenHTTP(ctx context.Context, addr string) error {
-	ln, err := s.listenHere("http api", addr)
+	ln, err := s.listenHere("the HTTP API", "api.listen", addr)
 	if err != nil {
 		return err
 	}

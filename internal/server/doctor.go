@@ -62,8 +62,12 @@ func (s *Server) doctor(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 	s.mu.Lock()
 	notes := slices.Clone(s.listenNotes)
 	s.mu.Unlock()
+	name := s.localID()
+	if w, err := s.worker(name); err == nil {
+		name = w.info.Name
+	}
 	for _, n := range notes {
-		warn("machine", "http api", n, "hutch config set --on <this machine> api.listen <its address>:7420 (or api.preview_listen), then restart hutchd")
+		warn("machine", "http api", n.detail, fmt.Sprintf("hutch config set --on %s %s <an address it has>, then restart hutchd", name, n.key))
 	}
 	if v := s.vault.Load(); v == nil {
 		warn("machine", "bucket", "none: losing the machine loses its boxes", "hutch machine bucket")

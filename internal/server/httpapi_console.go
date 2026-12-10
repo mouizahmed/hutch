@@ -285,7 +285,7 @@ func (s *Server) webEnabled() bool {
 }
 
 func (s *Server) listenPreview(ctx context.Context, addr string) error {
-	ln, err := s.listenHere("preview proxy", addr)
+	ln, err := s.listenHere("box previews", "api.preview_listen", addr)
 	if err != nil {
 		return err
 	}
