@@ -66,7 +66,7 @@ Every error is JSON, `{"error": "<message>", "code": "<code>"}`. The code names 
 
 ### Domain-Restricted Egress (`network.egress = "allowlist"`)
 
-Set `network.egress = "allowlist"` and `network.domains = ["proxy.golang.org", "*.npmjs.org"]` in config (or pass `"egress": "allowlist", "domains": [...]` to `POST /v1/boxes`):
+Set `network.egress = "allowlist"` and `network.domains = ["proxy.golang.org", "*.npmjs.org"]` in config (or pass `"egress": "allowlist", "domains": [...]` to `POST /v1/boxes` or `hutch_create_box`):
 - The box's netns firewall drops all direct outbound `FORWARD` traffic (other than explicit `network.allow` targets), preventing raw TCP/UDP/IP bypasses.
 - The box's `keys.Proxy` permits `CONNECT` only to `network.domains` (and subdomains), hosts belonging to logins granted to the box, and explicit `network.allow` targets — returning `403 Forbidden` for everything else.
 
@@ -102,6 +102,7 @@ Normalized event types: `session`, `text`, `thinking`, `tool_use`, `tool_result`
 
 - `hutch_list_machines` requires `boxes:read` and excludes removed machines. Each entry gives the ID, name, online, lead and draining flags, runtime, CPU count, free memory in MiB and free disk in bytes. Free memory estimates capacity from awake boxes' reservations, using reported usage for gVisor when available. Placement also applies the machine’s configured limits. Pass the name of an online, non-draining machine with a compatible runtime and sufficient capacity as `worker` to `hutch_fork_box`.
 - `hutch_drain_machine` and `hutch_undrain_machine` require `admin` and take a machine `id`. Draining stops new placements. Undraining allows them again.
+- `hutch_create_box` takes the same fields as `POST /v1/boxes`: `id`, `project`, `image`, `branch`, `worker`, `vcpus`, `mem_mib`, `disk_bytes`, `from` (copy a box), `egress` (`open`, `allowlist` or `deny`) with `domains`, and `thread`, a terminal to start once the box exists: `{"agent": "codex", "prompt": "...", "model": "...", "provider": "..."}` or `{"cmd": "..."}` (`cmd` can't be combined with the others). It returns the box and the started `thread`; if the terminal fails to start, the box stays and `thread_error` says why. `dry_run: true` (with a `project`) returns the placement plan and creates nothing.
 - `hutch_fork_box` copies a box into a new one: its disk and, if it is running, its memory as they are now (`POST /v1/boxes/{id}/fork`).
 - `hutch_wait` blocks until a box or one of its threads reaches a state: `idle` (the default: the thread, or every agent thread, has finished its turn), `exited`, `asleep` or `awake`. It returns the box and its threads with `met`, or `timed_out` after `timeout_seconds` (default 300, at most 3600). Over stdio, `hutch mcp` handles requests concurrently, so a wait doesn't hold up other calls, and `notifications/cancelled` ends one.
 

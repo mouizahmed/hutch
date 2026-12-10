@@ -113,11 +113,11 @@ func (f *fakeBackend) GetBox(_ context.Context, id string) (BoxInfo, error) {
 	return b, nil
 }
 
-func (f *fakeBackend) CreateBox(_ context.Context, req CreateBoxRequest) (BoxInfo, error) {
+func (f *fakeBackend) CreateBox(_ context.Context, req CreateBoxRequest) (any, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.checkErrLocked("CreateBox"); err != nil {
-		return BoxInfo{}, err
+		return nil, err
 	}
 	id := req.ID
 	if id == "" {
@@ -546,7 +546,7 @@ func TestToolsCallAllTools(t *testing.T) {
 		{
 			name:        "hutch_create_box",
 			op:          "CreateBox",
-			validArgs:   `{"id":"box-new","image":"ubuntu","branch":"dev","vcpus":2,"mem_mib":1024}`,
+			validArgs:   `{"id":"box-new","image":"ubuntu","branch":"dev","vcpus":2,"mem_mib":1024,"disk_bytes":1073741824,"from":"box-1","egress":"allowlist","domains":["proxy.golang.org"],"thread":{"agent":"codex","prompt":"hi","model":"m","provider":"p","cmd":""},"dry_run":false}`,
 			invalidArgs: `{"vcpus":-1}`,
 			check: func(t *testing.T, res toolCallResult) {
 				var box BoxInfo

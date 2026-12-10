@@ -592,11 +592,7 @@ func (s *Server) httpCreateBox(w http.ResponseWriter, r *http.Request, tok *api.
 		writeJSON(w, http.StatusOK, plan)
 		return
 	}
-	if err := req.Thread.validate(); err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	box, status, err := s.createBoxFromReq(r.Context(), tok, req)
+	resp, status, err := s.createBoxWithThread(r.Context(), tok, req)
 	if err != nil {
 		if status != 0 {
 			writeJSONError(w, status, err.Error())
@@ -605,16 +601,29 @@ func (s *Server) httpCreateBox(w http.ResponseWriter, r *http.Request, tok *api.
 		writeErr(w, err)
 		return
 	}
+	writeJSON(w, http.StatusCreated, resp)
+}
+
+// createBoxWithThread creates the box and starts the requested terminal in it,
+// for POST /v1/boxes and hutch_create_box alike.
+func (s *Server) createBoxWithThread(ctx context.Context, tok *api.APIToken, req createBoxHTTPRequest) (createBoxHTTPResponse, int, error) {
+	if err := req.Thread.validate(); err != nil {
+		return createBoxHTTPResponse{}, http.StatusBadRequest, err
+	}
+	box, status, err := s.createBoxFromReq(ctx, tok, req)
+	if err != nil {
+		return createBoxHTTPResponse{}, status, err
+	}
 	resp := createBoxHTTPResponse{Box: box}
 	if req.Thread != nil {
-		if th, err := s.startCreatedThread(r.Context(), box.ID, *req.Thread); err != nil {
+		if th, err := s.startCreatedThread(ctx, box.ID, *req.Thread); err != nil {
 			resp.ThreadError = err.Error()
 		} else {
 			resp.Thread = &th
 			resp.Threads = append(resp.Threads, th)
 		}
 	}
-	writeJSON(w, http.StatusCreated, resp)
+	return resp, status, nil
 }
 
 func (s *Server) httpGetBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -1426,23 +1435,43 @@ func (b *tokenMCPBackend) GetBox(ctx context.Context, id string) (mcpserver.BoxI
 	return boxToMCPInfo(box), nil
 }
 
-func (b *tokenMCPBackend) CreateBox(ctx context.Context, req mcpserver.CreateBoxRequest) (mcpserver.BoxInfo, error) {
+func (b *tokenMCPBackend) CreateBox(ctx context.Context, req mcpserver.CreateBoxRequest) (any, error) {
 	if err := b.checkScope("boxes:write"); err != nil {
-		return mcpserver.BoxInfo{}, err
+		return nil, err
 	}
-	box, _, err := b.s.createBoxFromReq(ctx, b.tok, createBoxHTTPRequest{
-		ID:      req.ID,
-		Project: req.Project,
-		Image:   req.Image,
-		Branch:  req.Branch,
-		Worker:  req.Worker,
-		VCPUs:   req.VCPUs,
-		MemMiB:  req.MemMiB,
-	})
+	hreq := createBoxHTTPRequest{
+		ID:        req.ID,
+		Project:   req.Project,
+		Image:     req.Image,
+		Branch:    req.Branch,
+		Worker:    req.Worker,
+		VCPUs:     req.VCPUs,
+		MemMiB:    req.MemMiB,
+		DiskBytes: req.DiskBytes,
+		From:      req.From,
+		Egress:    req.Egress,
+		Domains:   req.Domains,
+		DryRun:    req.DryRun,
+	}
+	if t := req.Thread; t != nil {
+		hreq.Thread = &createThreadOpts{Agent: t.Agent, Cmd: t.Cmd, Model: t.Model, Provider: t.Provider, Prompt: t.Prompt}
+	}
+	if hreq.DryRun {
+		plan, _, err := b.s.planBoxFromReq(ctx, hreq)
+		if err != nil {
+			return nil, err
+		}
+		return plan, nil
+	}
+	resp, _, err := b.s.createBoxWithThread(ctx, b.tok, hreq)
 	if err != nil {
-		return mcpserver.BoxInfo{}, err
+		return nil, err
 	}
-	return boxToMCPInfo(box), nil
+	out := mcpserver.CreateBoxResult{BoxInfo: boxToMCPInfo(resp.Box), ThreadError: resp.ThreadError}
+	if th := resp.Thread; th != nil {
+		out.Thread = &mcpserver.ThreadInfo{N: th.N, Agent: th.Agent, Title: th.Title, State: string(th.State), Unread: th.Unread}
+	}
+	return out, nil
 }
 
 func (b *tokenMCPBackend) WakeBox(ctx context.Context, id string) (mcpserver.BoxInfo, error) {
