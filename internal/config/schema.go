@@ -214,6 +214,8 @@ var Keys = []*Key{
 		Doc: "how often the machine backs up its database to the bucket, when it changed"},
 	{Path: "backup.warn_after", Kind: Duration, Default: "5m", Min: "1m", Max: "24h", Layers: machine,
 		Doc: "hutch doctor warns when changes have waited this long for a backup"},
+	{Path: "retention.box_heads", Kind: Duration, Default: "30d", Min: "1d", Max: "3650d", Layers: machine,
+		Doc: "on a bucket with Object Lock, how long each box snapshot's head stays locked, so nobody can roll the box back by deleting its newest snapshots"},
 	{Path: "retention.backups", Kind: Duration, Default: "30d", Min: "1d", Max: "3650d", Layers: machine,
 		Doc: "backups of the machine's database are kept this long: all from the last hour, then one per hour for a day, then one per day"},
 	{Path: "gc.interval", Kind: Duration, Default: "24h", Min: "1h", Max: "30d", Layers: machine,

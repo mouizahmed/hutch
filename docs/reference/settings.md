@@ -115,6 +115,7 @@ Control plane HTTP/JSON API and MCP server.
 | `retention.box_checkpoints` | `3` | machine | Snapshots kept in the bucket per box. *whole number, 1 to 100.* |
 | `backup.interval` | `1m` | machine | How often the machine backs up its database to the bucket, when it changed. *duration, 10s to 1h.* |
 | `backup.warn_after` | `5m` | machine | Hutch doctor warns when changes have waited this long for a backup. *duration, 1m to 24h.* |
+| `retention.box_heads` | `30d` | machine | On a bucket with Object Lock, how long each box snapshot's head stays locked, so nobody can roll the box back by deleting its newest snapshots. *duration, 1d to 3650d.* |
 | `retention.backups` | `30d` | machine | Backups of the machine's database are kept this long: all from the last hour, then one per hour for a day, then one per day. *duration, 1d to 3650d.* |
 | `gc.interval` | `24h` | machine | How often the machine deletes bucket chunks nothing uses. *duration, 1h to 30d.* |
 | `gc.grace` | `24h` | machine | Chunks younger than this are never deleted, so a sweep can't race an upload. *duration, 1h to 30d.* |

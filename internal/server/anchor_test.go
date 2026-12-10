@@ -41,13 +41,13 @@ func TestRestoreNeverRollsBack(t *testing.T) {
 	}
 
 	// A worker's report of an upload raises the record too.
-	if err := s.store.raiseAnchor(store.Prefix, "", 2); err != nil {
+	if _, err := s.store.raiseAnchor(store.Prefix, "", 2); err != nil {
 		t.Fatal(err)
 	}
 	if o, g, _, _ := s.store.anchor(store.Prefix); g != 3 || o != "" {
 		t.Fatalf("an older report lowered the record to %q %d", o, g)
 	}
-	if err := s.store.raiseAnchor(store.Prefix, "1.1", 1); err != nil {
+	if _, err := s.store.raiseAnchor(store.Prefix, "1.1", 1); err != nil {
 		t.Fatal(err)
 	}
 	if o, g, _, _ := s.store.anchor(store.Prefix); o != "1.1" || g != 1 {

@@ -564,7 +564,7 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 				// What the worker uploaded, the bucket has: restores never go below it.
 				if err == nil && br.Box.Uploaded > 0 {
 					if st, serr := s.storeOf(prev); serr == nil && prev.Kind == api.BoxWork {
-						s.store.raiseAnchor(st.Prefix, prev.Owner, br.Box.Uploaded)
+						go s.recordSnapshot(context.WithoutCancel(ctx), st, prev.Owner, br.Box.Uploaded)
 					}
 				}
 				s.mu.Lock()

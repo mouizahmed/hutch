@@ -43,6 +43,8 @@ hutch machine gc
 
 Only the lead holds the bucket's key. Other machines read and write through URLs the lead signs for them, one object at a time, and only for the boxes they run: they can add chunks and their boxes' snapshots, but never replace or delete anything. Machines that ran an older Hutch kept the key on disk; upgrading removes it, but a copy taken before then still works until you replace the key. Create a new key at your provider, give it to the machine with `hutch machine bucket --key`, then revoke the old one. Do the same whenever a key may have leaked. The lead itself can still delete everything, so turn on your provider's object versioning or retention if you need to recover from a compromised lead.
 
+A restore never goes back to an older snapshot of a box when newer ones are missing from the bucket: the lead records each box's newest snapshot, and refuses. On a bucket created with Object Lock, the lead also writes a small locked head for each snapshot, kept for `retention.box_heads` (30 days), which nobody can delete, so the check holds even after the lead itself is restored from an older backup. Garbage collection removes heads no restore needs once their lock ends.
+
 ## A lost machine
 
 For a single machine that's gone, set up a new one from the bucket:

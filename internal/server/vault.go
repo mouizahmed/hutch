@@ -74,6 +74,9 @@ type vault struct {
 	// Whether the bucket enforces presigned creates (vault.creates).
 	createsMu                 sync.Mutex
 	createsChecked, createsOK bool
+	// Whether the bucket has Object Lock on (vault.locker).
+	lockMu              sync.Mutex
+	lockChecked, locked bool
 }
 
 // bucketStore returns the store for the server's bucket, refreshing reused chunks
@@ -505,6 +508,7 @@ func (s *Server) gc(ctx context.Context) (api.GCResult, error) {
 	if r.Pruned, err = pruneBoxSnapshots(ctx, st.Bucket, int(cfg.Int("retention.box_checkpoints"))); err != nil {
 		return r, err
 	}
+	s.pruneHeads(ctx)
 	var mu sync.Mutex
 	keys := map[string]durable.Key{}
 	keyFor := func(ctx context.Context, name string) (durable.Key, bool, error) {
@@ -645,10 +649,17 @@ func (s *Server) latestSnapshot(ctx context.Context, store *api.Store) (owner st
 	if ok && durable.Newer(aOwner, aGen, owner, gen) {
 		return "", 0, fmt.Errorf("%w: the bucket's newest snapshot is generation %d, but it had generation %d (owner %q); refusing to restore an older one", errRolledBack, gen, aGen, aOwner)
 	}
+	hOwner, hGen, ok, err := s.lockedHead(ctx, store)
+	if err != nil {
+		return "", 0, err
+	}
+	if ok && durable.Newer(hOwner, hGen, owner, gen) {
+		return "", 0, fmt.Errorf("%w: the bucket's newest snapshot is generation %d, but its locked head names generation %d (owner %q); refusing to restore an older one", errRolledBack, gen, hGen, hOwner)
+	}
 	if gen == 0 {
 		return "", 0, errNoSnapshot
 	}
-	if err := s.store.raiseAnchor(store.Prefix, owner, gen); err != nil {
+	if err := s.recordSnapshot(ctx, store, owner, gen); err != nil {
 		return "", 0, err
 	}
 	return owner, gen, nil

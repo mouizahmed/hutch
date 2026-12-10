@@ -1076,17 +1076,17 @@ func (s *store) setBoxNetwork(id string, egress keys.EgressMode, domains []strin
 
 // raiseAnchor records that the bucket has the snapshot (owner, gen) of the box
 // store at prefix, unless a newer one is recorded.
-func (s *store) raiseAnchor(prefix, owner string, gen int) error {
+func (s *store) raiseAnchor(prefix, owner string, gen int) (bool, error) {
 	if gen <= 0 {
-		return nil
+		return false, nil
 	}
 	have, hgen, ok, err := s.anchor(prefix)
 	if err != nil || ok && !durable.Newer(owner, gen, have, hgen) {
-		return err
+		return false, err
 	}
 	_, err = s.exec(`INSERT INTO box_anchor (prefix, owner, gen) VALUES (?, ?, ?)
 		ON CONFLICT(prefix) DO UPDATE SET owner = excluded.owner, gen = excluded.gen`, prefix, owner, gen)
-	return err
+	return err == nil, err
 }
 
 // anchor is the newest snapshot recorded for the box store at prefix.

@@ -244,7 +244,7 @@ func (s *Server) bucketPut(ctx context.Context, workerID string, p api.BucketPut
 		return err
 	}
 	s.chunks.written(st.Prefix, ids)
-	return s.store.raiseAnchor(st.Prefix, owner, gen)
+	return s.recordSnapshot(ctx, st, owner, gen)
 }
 
 // chunkGuard keeps garbage collection from deleting a chunk a manifest the lead
