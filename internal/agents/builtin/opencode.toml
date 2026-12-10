@@ -1,5 +1,5 @@
 name        = "opencode"
-install     = "curl -fsSL https://opencode.ai/install | bash && mkdir -p ~/.local/bin && ln -sf ~/.opencode/bin/opencode ~/.local/bin/opencode"
+install     = "curl -fsSL https://opencode.ai/v2/install | bash && mkdir -p ~/.local/bin && ln -sf ~/.opencode/bin/opencode ~/.local/bin/opencode"
 start       = "opencode --prompt={prompt}" # a bare argument is the project directory
 autonomy    = { full = [], ask = [] }
 pick            = "opencode --continue"
