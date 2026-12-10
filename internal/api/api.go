@@ -117,7 +117,7 @@ const (
 	Hello          = "hello"
 	NotifyTest     = "notify.test"
 	BucketGet      = "bucket.get"
-	BucketKey      = "bucket.key" // replace the lead's access key for its bucket
+	BucketKey      = "bucket.key"      // replace the lead's access key for its bucket
 	Doctor         = "doctor"          // the server's checks
 	DoctorTemplate = "doctor.template" // two diagnostic builds of a committed recipe
 	KeysIdentity   = "keys.identity"   // public box identity verification keys
