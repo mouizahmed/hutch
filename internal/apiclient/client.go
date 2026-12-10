@@ -237,9 +237,14 @@ func (c *Client) SleepBox(ctx context.Context, id string) (Box, error) {
 	return out, err
 }
 
-// RemoveBox calls DELETE /v1/boxes/{id}.
-func (c *Client) RemoveBox(ctx context.Context, id string) error {
-	return c.doJSON(ctx, http.MethodDelete, "/v1/boxes/"+url.PathEscape(id), true, nil, nil)
+// RemoveBox calls DELETE /v1/boxes/{id}. Without force, a box with uncommitted
+// files or unpushed commits is refused with a conflict.
+func (c *Client) RemoveBox(ctx context.Context, id string, force bool) error {
+	path := "/v1/boxes/" + url.PathEscape(id)
+	if force {
+		path += "?force=true"
+	}
+	return c.doJSON(ctx, http.MethodDelete, path, true, nil, nil)
 }
 
 // Exec calls POST /v1/boxes/{id}/exec.

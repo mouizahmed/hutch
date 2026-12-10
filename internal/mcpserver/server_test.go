@@ -25,6 +25,7 @@ type fakeBackend struct {
 	agentFn func(req RunAgentRequest) (RunAgentResult, error)
 	diffBy  map[string]GitDiffResult
 	threads map[string][]ThreadInfo
+	forced  []bool // RemoveBox's force, per call
 }
 
 func newFakeBackend() *fakeBackend {
@@ -160,9 +161,10 @@ func (f *fakeBackend) SleepBox(_ context.Context, id string) (BoxInfo, error) {
 	return b, nil
 }
 
-func (f *fakeBackend) RemoveBox(_ context.Context, id string) error {
+func (f *fakeBackend) RemoveBox(_ context.Context, id string, force bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.forced = append(f.forced, force)
 	if err := f.checkErrLocked("RemoveBox"); err != nil {
 		return err
 	}
@@ -1080,7 +1082,7 @@ func TestWaitTool(t *testing.T) {
 		fb := newFakeBackend()
 		go func() {
 			time.Sleep(50 * time.Millisecond)
-			fb.RemoveBox(context.Background(), "box-1")
+			fb.RemoveBox(context.Background(), "box-1", false)
 		}()
 		res, rpcErr := toolCall(t, New(fb, "1"), "hutch_wait", `{"box":"box-1","until":"asleep","timeout_seconds":5}`)
 		if rpcErr != nil || !res.IsError {
@@ -1241,5 +1243,18 @@ func TestServeStdioConcurrentAndCancel(t *testing.T) {
 	}
 	if r, ok := <-replies; ok {
 		t.Fatalf("the cancelled call replied: %s", r.ID)
+	}
+}
+
+func TestRemoveBoxPassesForce(t *testing.T) {
+	fb := newFakeBackend()
+	srv := New(fb, "1")
+	for _, args := range []string{`{"id":"box-1"}`, `{"id":"box-2","force":true}`} {
+		if res, rpcErr := toolCall(t, srv, "hutch_remove_box", args); rpcErr != nil || res.IsError {
+			t.Fatalf("%s: %+v %+v", args, rpcErr, res)
+		}
+	}
+	if len(fb.forced) != 2 || fb.forced[0] || !fb.forced[1] {
+		t.Fatalf("force per call = %v, want [false true]", fb.forced)
 	}
 }

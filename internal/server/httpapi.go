@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -627,7 +628,8 @@ func (s *Server) httpGetBox(w http.ResponseWriter, r *http.Request, _ *api.APITo
 
 func (s *Server) httpDeleteBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	raw, _ := json.Marshal(api.IDParams{ID: id})
+	force, _ := strconv.ParseBool(r.URL.Query().Get("force"))
+	raw, _ := json.Marshal(api.RmParams{ID: id, Force: force})
 	if _, err := s.boxRm(r.Context(), raw, nil); err != nil {
 		writeErr(w, err)
 		return
@@ -1421,11 +1423,11 @@ func (b *tokenMCPBackend) SleepBox(ctx context.Context, id string) (mcpserver.Bo
 	return boxToMCPInfo(box), nil
 }
 
-func (b *tokenMCPBackend) RemoveBox(ctx context.Context, id string) error {
+func (b *tokenMCPBackend) RemoveBox(ctx context.Context, id string, force bool) error {
 	if err := b.checkBox("boxes:write", id); err != nil {
 		return err
 	}
-	raw, _ := json.Marshal(api.IDParams{ID: id})
+	raw, _ := json.Marshal(api.RmParams{ID: id, Force: force})
 	_, err := b.s.boxRm(ctx, raw, nil)
 	return err
 }
@@ -1633,8 +1635,11 @@ func (s *Server) httpOpenAPI(w http.ResponseWriter, _ *http.Request) {
 					"responses": map[string]any{"200": map[string]any{"description": "Box details"}},
 				},
 				"delete": map[string]any{
-					"summary":   "Delete a box",
-					"responses": map[string]any{"200": map[string]any{"description": "Deleted"}},
+					"summary": "Delete a box",
+					"parameters": []any{map[string]any{"name": "force", "in": "query", "schema": map[string]any{"type": "boolean"},
+						"description": "Delete it even if it has uncommitted files or unpushed commits"}},
+					"responses": map[string]any{"200": map[string]any{"description": "Deleted"},
+						"409": map[string]any{"description": "The box has uncommitted files or unpushed commits and force is not set"}},
 				},
 			},
 			"/v1/boxes/{id}/wake": map[string]any{

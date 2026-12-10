@@ -47,7 +47,7 @@ Scopes: `admin`, `boxes:read`, `boxes:write`, `exec`, `run`, `events`. Add `--bo
 - `GET /v1/health` — liveness & version (unauthenticated)
 - `GET /v1/openapi.json` — OpenAPI 3.1 specification (unauthenticated)
 - `GET /v1/workers`, `GET /v1/projects`
-- `GET /v1/boxes`, `POST /v1/boxes`, `GET /v1/boxes/{id}`, `DELETE /v1/boxes/{id}`
+- `GET /v1/boxes`, `POST /v1/boxes`, `GET /v1/boxes/{id}`, `DELETE /v1/boxes/{id}` (409 if the box has uncommitted files or unpushed commits; `?force=true` removes it anyway)
 - `POST /v1/boxes/{id}/wake`, `POST /v1/boxes/{id}/sleep`
 - `POST /v1/boxes/{id}/exec` — run command, returns `{exit_code, stdout, stderr}`
 - `POST /v1/boxes/{id}/run` — headless structured agent run (JSON summary, or SSE stream with `"stream": true` / `Accept: text/event-stream`)

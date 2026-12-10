@@ -142,7 +142,7 @@ type Backend interface {
 	CreateBox(ctx context.Context, req CreateBoxRequest) (BoxInfo, error)
 	WakeBox(ctx context.Context, id string) (BoxInfo, error)
 	SleepBox(ctx context.Context, id string) (BoxInfo, error)
-	RemoveBox(ctx context.Context, id string) error
+	RemoveBox(ctx context.Context, id string, force bool) error
 	Exec(ctx context.Context, req ExecRequest) (ExecResult, error)
 	RunAgent(ctx context.Context, req RunAgentRequest) (RunAgentResult, error)
 	ReadFile(ctx context.Context, box, path string) (FileContent, error)

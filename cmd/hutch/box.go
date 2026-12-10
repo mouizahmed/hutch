@@ -303,9 +303,11 @@ func boxCommands() []*cobra.Command {
 		}
 	}
 
+	var force bool
 	rm := &cobra.Command{
 		Use:     "rm <box>",
 		Short:   "Delete a box and its snapshots",
+		Long:    "Delete a box and its snapshots. A box with uncommitted files or unpushed commits\nis refused unless you confirm or pass --force; branches it pushed stay on origin.",
 		GroupID: "boxes",
 		Args:    cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
@@ -313,16 +315,25 @@ func boxCommands() []*cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := rpc.Call(ctx, sess, api.BoxRm, api.IDParams{ID: args[0]}, nil); err != nil {
+			if !force && (b.Unpushed > 0 || b.Changes > 0) {
+				work := plural(fmt.Sprint(b.Unpushed), "unpushed commit") + " and " + plural(fmt.Sprint(b.Changes), "uncommitted file")
+				if !term.IsTerminal(int(os.Stdin.Fd())) {
+					return fmt.Errorf("%s has %s that are only in the box; pass --force to remove it anyway", args[0], work)
+				}
+				fmt.Fprintf(os.Stderr, "%s has %s that are only in the box.\n", args[0], work)
+				if !confirm("Remove it and lose them?") {
+					return fmt.Errorf("%s not removed", args[0])
+				}
+				force = true
+			}
+			if err := rpc.Call(ctx, sess, api.BoxRm, api.RmParams{ID: args[0], Force: force}, nil); err != nil {
 				return err
 			}
 			fmt.Println(args[0], "removed")
-			if b.Unpushed > 0 || b.Changes > 0 {
-				fmt.Printf("Its unpushed work went with it; any branch it pushed is still on origin.\n")
-			}
 			return nil
 		}),
 	}
+	rm.Flags().BoolVarP(&force, "force", "f", false, "remove it even with uncommitted files or unpushed commits")
 
 	return []*cobra.Command{
 		newCmd, ls, execCmd, console,

@@ -169,11 +169,15 @@ hutch resize <box> [flags]
 
 ### hutch rm
 
-Delete a box and its snapshots.
+Delete a box and its snapshots. A box with uncommitted files or unpushed commits is refused unless you confirm or pass `--force`; branches it pushed stay on origin.
 
 ```text
-hutch rm <box>
+hutch rm <box> [flags]
 ```
+
+| Flag | |
+| --- | --- |
+| `-f`, `--force` | remove it even with uncommitted files or unpushed commits |
 
 ### hutch run
 
