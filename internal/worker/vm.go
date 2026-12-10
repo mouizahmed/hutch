@@ -110,6 +110,8 @@ func (w *Worker) startJailer(ctx context.Context, b *Box, s slot, links map[stri
 		// A VM holds at most its memory plus the VMM's own: a runaway one is
 		// throttled, not allowed to take the worker's memory.
 		"--cgroup", fmt.Sprintf("memory.high=%d", int64(b.MemMiB+vmmOverheadMiB)<<20),
+		// Firecracker 1.x installs its seccomp filter by default (each thread
+		// shows Seccomp: 2): never pass --no-seccomp (TestSeccompOn).
 		"--", "--api-sock", jailAPI, "--log-path", jailLog)
 	cmd.Stdin = stdin
 	cmd.Stdout = console
