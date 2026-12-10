@@ -18,6 +18,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/durable"
+	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
@@ -234,6 +235,9 @@ var migrations = []string{
 	`ALTER TABLE link_tokens ADD COLUMN ssh TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE workers ADD COLUMN ssh TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE api_tokens ADD COLUMN session INTEGER NOT NULL DEFAULT 0`,
+	// A box's last git report (guestproto.GitStatus as JSON), so a sleeping box's
+	// unpushed work is still known after hutchd restarts.
+	`ALTER TABLE box_git ADD COLUMN status TEXT NOT NULL DEFAULT ''`,
 }
 
 func openStore(path string, userKey durable.Key) (*store, error) {
@@ -922,6 +926,38 @@ func (s *store) setBoxGit(box, branch, base string) error {
 	_, err := s.exec(`INSERT INTO box_git (box_id, branch, base) VALUES (?, ?, ?)
 		ON CONFLICT(box_id) DO UPDATE SET branch = excluded.branch, base = excluded.base`, box, branch, base)
 	return err
+}
+
+// setGitStatus keeps a box's last git report, leaving its branch and base.
+func (s *store) setGitStatus(box string, g guestproto.GitStatus) error {
+	b, err := json.Marshal(g)
+	if err != nil {
+		return err
+	}
+	_, err = s.exec(`INSERT INTO box_git (box_id, branch, base, status) VALUES (?, '', '', ?)
+		ON CONFLICT(box_id) DO UPDATE SET status = excluded.status`, box, string(b))
+	return err
+}
+
+// gitStatuses are every box's last git report.
+func (s *store) gitStatuses() (map[string]guestproto.GitStatus, error) {
+	rows, err := s.db.Query(`SELECT box_id, status FROM box_git WHERE status != ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]guestproto.GitStatus{}
+	for rows.Next() {
+		var id, raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			return nil, err
+		}
+		var g guestproto.GitStatus
+		if json.Unmarshal([]byte(raw), &g) == nil {
+			out[id] = g
+		}
+	}
+	return out, rows.Err()
 }
 
 func (s *store) projectSecrets(project string) (digest string, content []byte, err error) {

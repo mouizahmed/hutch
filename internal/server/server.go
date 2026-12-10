@@ -152,8 +152,12 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	gitStates, err := st.gitStatuses()
+	if err != nil {
+		return nil, err
+	}
 	s := &Server{authHTTPClient: publicHTTPClient(), started: time.Now(), cfg: cfg, store: st, master: master, workers: map[string]*workerConn{}, linkWake: make(chan struct{}, 1), backupNow: make(chan struct{}, 1), pending: map[string]int{}, placing: map[string]int{}, wakes: map[string]*wakeCall{}, peaks: map[string]int{}, relieving: map[string]bool{}, threadStates: map[string]map[int]api.ThreadState{},
-		gitStates: map[string]guestproto.GitStatus{}, events: newHub(), local: cfg.Local}
+		gitStates: gitStates, events: newHub(), local: cfg.Local}
 	s.keyProxy = keys.NewProxy()
 	s.keyProxy.Refreshed = func(ctx context.Context, login string, changes []keys.Change) error {
 		return s.keysRefreshed(ctx, api.KeysRefreshedParams{Adapter: login, Changes: changes})
@@ -570,6 +574,11 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 				s.mu.Lock()
 				alerts, verify := s.applyThreads(br.Box.ID, br.Box.State == api.BoxRunning, br.Threads)
 				if g := br.Git; g != nil {
+					if s.gitStates[br.Box.ID] != *g {
+						if serr := s.store.setGitStatus(br.Box.ID, *g); serr != nil {
+							log.Printf("git status of %s: %v", br.Box.ID, serr)
+						}
+					}
 					s.gitStates[br.Box.ID] = *g
 					if g.Branch != "" && prev.Branch != "" && g.Branch != prev.Branch {
 						s.store.setBoxGit(br.Box.ID, g.Branch, prev.Base)

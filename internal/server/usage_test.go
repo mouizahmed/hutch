@@ -2,10 +2,12 @@ package server
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
@@ -96,5 +98,36 @@ func TestBoxUsage(t *testing.T) {
 	h.update(report(3), nil)
 	if n, u := usageEvents(); n != 1 || u[0].Requests != 3 {
 		t.Fatalf("after api.UsageEvery: %d events, %+v", n, u)
+	}
+}
+
+// A box's last git report outlives hutchd: after a restart, a sleeping box that
+// had unpushed work is still refused by rm without force (MOU-123).
+func TestGitStatusSurvivesRestart(t *testing.T) {
+	dir := t.TempDir()
+	s, err := New(Config{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveWorker(t, s, "w1", api.Worker{ID: "w1", Name: "a", Online: true}, rpc.Mux{})
+	raw, _ := json.Marshal(api.Report{Boxes: []api.BoxReport{{
+		Box: api.Box{ID: "x", State: api.BoxAsleep, Created: time.Now()},
+		Git: &guestproto.GitStatus{Branch: "main", Unpushed: 2, Changes: 1},
+	}}})
+	if _, err := s.workerMux("w1")[api.WorkerReport](t.Context(), raw, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	s2, err := New(Config{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rm, _ := json.Marshal(api.RmParams{ID: "x"})
+	if _, err := s2.boxRm(t.Context(), rm, nil); err == nil || !strings.Contains(err.Error(), "2 unpushed commits and 1 uncommitted file") {
+		t.Fatalf("rm after restart = %v", err)
+	}
+	boxes, err := s2.boxList(t.Context(), nil, nil)
+	if err != nil || len(boxes.([]api.Box)) != 1 || boxes.([]api.Box)[0].Unpushed != 2 {
+		t.Fatalf("list after restart = %+v, %v", boxes, err)
 	}
 }
