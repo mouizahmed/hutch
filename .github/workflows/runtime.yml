@@ -21,8 +21,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A pull request that changes only docs, the console or the site skips the
+  # machine jobs; the runtime job below still reports, so it can be required.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      runtime: ${{ steps.diff.outputs.runtime }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          runtime=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && ! git diff --name-only "origin/$BASE...HEAD" | grep -qvE '^(docs|web|site)/|\.md$'; then
+            runtime=false
+          fi
+          echo "runtime=$runtime" >> "$GITHUB_OUTPUT"
+
   files:
-    if: github.event_name != 'workflow_dispatch' || inputs.replay_run == ''
+    needs: changes
+    if: needs.changes.outputs.runtime == 'true' && (github.event_name != 'workflow_dispatch' || inputs.replay_run == '')
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -191,6 +213,15 @@ jobs:
           sudo env GITHUB_ACTIONS=true HUTCH_TEST_DISPOSABLE=1 \
             HUTCH_TEST_EXCHANGE="$GITHUB_WORKSPACE/dist/exchange" \
             "$RUNNER_TEMP/exchange.test" -test.v -test.timeout=10m -test.run='^TestSnapshotImport$'
+
+  runtime:
+    if: always()
+    needs: [changes, files, boxes, snapshot-export, snapshot-import]
+    runs-on: ubuntu-latest
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
+      - run: echo "machine jobs ran or were skipped for this change"
 
   snapshot-replay:
     if: github.event_name == 'workflow_dispatch' && inputs.replay_run != ''
