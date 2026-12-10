@@ -117,6 +117,7 @@ const (
 	Hello          = "hello"
 	NotifyTest     = "notify.test"
 	BucketGet      = "bucket.get"
+	BucketKey      = "bucket.key" // replace the lead's access key for its bucket
 	Doctor         = "doctor"          // the server's checks
 	DoctorTemplate = "doctor.template" // two diagnostic builds of a committed recipe
 	KeysIdentity   = "keys.identity"   // public box identity verification keys
@@ -266,7 +267,15 @@ type Handshake struct {
 
 // BucketInfo names the machine's bucket, if it has one; never its credentials.
 type BucketInfo struct {
-	Name string `json:"name,omitempty"`
+	Name     string `json:"name,omitempty"`
+	Endpoint string `json:"endpoint,omitempty"`
+	Region   string `json:"region,omitempty"`
+}
+
+// BucketKeyParams gives the lead a new access key for the bucket it has.
+type BucketKeyParams struct {
+	AccessKey string `json:"access_key"`
+	SecretKey string `json:"secret_key"`
 }
 
 // MinPassphrase is the shortest recovery passphrase accepted.

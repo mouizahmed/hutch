@@ -184,6 +184,9 @@ func (s *Server) sendWorkerSettings(ctx context.Context, w *workerConn) {
 		log.Printf("worker %s: settings: %v", w.id, err)
 		return
 	}
+	if w.sess == nil {
+		return // a test's worker
+	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err := rpc.Call(ctx, w.sess, api.WorkerSettings, p, nil); err != nil {

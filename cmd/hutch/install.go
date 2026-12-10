@@ -980,7 +980,7 @@ func saveExistingBucket(cmd *cobra.Command, name string) error {
 	if cfg.Name != name {
 		return fmt.Errorf("the machine's bucket is %s, not %s", name, cfg.Name)
 	}
-	if err := checkPassphrase(cmd, cfg, pass); err != nil {
+	if err := checkPassphrase(cmd.Context(), cfg, pass); err != nil {
 		return err
 	}
 	if err := saveRecovery(cfg, pass); err != nil {
@@ -1140,7 +1140,7 @@ func saveBucketFrom(cmd *cobra.Command, r remote, name string) error {
 	if err != nil {
 		return err
 	}
-	if err := checkPassphrase(cmd, cfg, pass); err != nil {
+	if err := checkPassphrase(cmd.Context(), cfg, pass); err != nil {
 		return err
 	}
 	if err := saveRecovery(cfg, pass); err != nil {
@@ -1151,12 +1151,12 @@ func saveBucketFrom(cmd *cobra.Command, r remote, name string) error {
 }
 
 // checkPassphrase opens the machine's keys in the bucket with pass.
-func checkPassphrase(cmd *cobra.Command, cfg bucket.Config, pass string) error {
+func checkPassphrase(ctx context.Context, cfg bucket.Config, pass string) error {
 	b, err := bucket.New(cfg)
 	if err != nil {
 		return err
 	}
-	data, err := b.Get(cmd.Context(), "server/master")
+	data, err := b.Get(ctx, "server/master")
 	if err != nil {
 		return fmt.Errorf("read %s: %w", cfg.Name, err)
 	}

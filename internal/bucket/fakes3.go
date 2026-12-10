@@ -18,6 +18,17 @@ import (
 type FakeS3 struct {
 	*Mem
 	Config Config
+	// Keys are more access keys it accepts, to their secrets.
+	Keys map[string]string
+}
+
+// secret is the secret of access key ak, if the bucket accepts it.
+func (f *FakeS3) secret(ak string) (string, bool) {
+	if ak == f.Config.AccessKey {
+		return f.Config.SecretKey, true
+	}
+	s, ok := f.Keys[ak]
+	return s, ok
 }
 
 // NewFakeS3 serves an empty bucket; give Config's endpoint once it's listening.
@@ -33,14 +44,23 @@ func (f *FakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	key := strings.TrimPrefix(rest, "/")
 	if r.URL.Query().Has("X-Amz-Signature") {
-		creds := sigv4.Credentials{AccessKey: f.Config.AccessKey, SecretKey: f.Config.SecretKey}
-		if err := sigv4.VerifyPresigned(r, "s3", f.Config.Region, creds, time.Now()); err != nil {
+		ak, _, _ := strings.Cut(r.URL.Query().Get("X-Amz-Credential"), "/")
+		sk, known := f.secret(ak)
+		creds := sigv4.Credentials{AccessKey: ak, SecretKey: sk}
+		if err := sigv4.VerifyPresigned(r, "s3", f.Config.Region, creds, time.Now()); !known || err != nil {
+			if err == nil {
+				err = errors.New("unknown access key")
+			}
 			http.Error(w, "<Error><Code>AccessDenied</Code><Message>"+err.Error()+"</Message></Error>", http.StatusForbidden)
 			return
 		}
-	} else if !strings.Contains(r.Header.Get("Authorization"), "Credential="+f.Config.AccessKey+"/") {
-		http.Error(w, "<Error><Code>AccessDenied</Code></Error>", http.StatusForbidden)
-		return
+	} else {
+		_, cred, _ := strings.Cut(r.Header.Get("Authorization"), "Credential=")
+		ak, _, _ := strings.Cut(cred, "/")
+		if _, ok := f.secret(ak); !ok || ak == "" {
+			http.Error(w, "<Error><Code>AccessDenied</Code></Error>", http.StatusForbidden)
+			return
+		}
 	}
 	ctx := r.Context()
 	switch {

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -403,9 +404,56 @@ func restoreFromBucket(ctx context.Context, dir string, cfg bucket.Config, passp
 func (s *Server) bucketGet(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
 	var info api.BucketInfo
 	if v := s.vault.Load(); v != nil {
-		info.Name = v.cfg.Name
+		info.Name, info.Endpoint, info.Region = v.cfg.Name, v.cfg.Endpoint, v.cfg.Region
 	}
 	return info, nil
+}
+
+// bucketKey replaces the lead's access key for its bucket, once the new one
+// reads the same machine keys there and can write, create and delete. Workers
+// get new URLs, since those signed with the old key stop working when it's
+// revoked.
+func (s *Server) bucketKey(ctx context.Context, p api.BucketKeyParams, _ *rpc.Out) (any, error) {
+	v := s.vault.Load()
+	if v == nil {
+		return nil, errNoBucket
+	}
+	cfg := v.cfg
+	cfg.AccessKey, cfg.SecretKey = strings.TrimSpace(p.AccessKey), strings.TrimSpace(p.SecretKey)
+	if cfg.AccessKey == v.cfg.AccessKey {
+		return nil, errors.New("that's the key the machine already uses")
+	}
+	b, err := bucket.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	want, err := v.bucket.Get(ctx, "server/master")
+	if err != nil {
+		return nil, fmt.Errorf("reading the machine's keys with the current key: %w", err)
+	}
+	got, err := b.Get(ctx, "server/master")
+	if err != nil {
+		return nil, fmt.Errorf("reading the machine's keys with the new key: %w", err)
+	}
+	if !bytes.Equal(got, want) {
+		return nil, errors.New("the new key reads a different server/master: is it for the same bucket?")
+	}
+	if err := checkBucket(ctx, b); err != nil {
+		return nil, err
+	}
+	if err := bucket.CheckConditionalDelete(ctx, b); err != nil {
+		return nil, err
+	}
+	if err := writeBucket(s.cfg.Dir, cfg); err != nil {
+		return nil, err
+	}
+	s.vault.Store(&vault{bucket: b, cfg: cfg})
+	for _, w := range s.connectedWorkers() {
+		s.sendWorkerSettings(ctx, w)
+	}
+	s.store.event("", "bucket", "the machine uses a new access key for "+cfg.Name)
+	log.Printf("bucket %s: new access key %s", cfg.Name, cfg.AccessKey)
+	return nil, nil
 }
 
 func (s *Server) gcLoop(ctx context.Context) {

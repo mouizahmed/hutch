@@ -276,3 +276,53 @@ func TestChunkGuard(t *testing.T) {
 		t.Fatalf("GC kept an unused chunk: %v", err)
 	}
 }
+
+// The lead takes a new key for its bucket only when it reaches the same
+// bucket, and workers' URLs are signed with it from then on.
+func TestBucketKey(t *testing.T) {
+	s, fake := bucketServer(t)
+	ctx := t.Context()
+	if err := fake.Put(ctx, "server/master", []byte("wrapped"), true); err != nil {
+		t.Fatal(err)
+	}
+	old := fake.Config
+	fake.Keys = map[string]string{"new-access": "new-secret"}
+
+	// A key for another bucket, with its own server/master.
+	other := bucket.NewFakeS3()
+	osrv := httptest.NewServer(other)
+	defer osrv.Close()
+	other.Config.Endpoint = osrv.URL
+	other.Keys = map[string]string{"other-access": "other-secret"}
+	other.Put(ctx, "server/master", []byte("someone else's"), true)
+	s.vault.Load().cfg.Endpoint = osrv.URL // so the new key's client points there
+	if _, err := s.bucketKey(ctx, api.BucketKeyParams{AccessKey: "other-access", SecretKey: "other-secret"}, nil); err == nil {
+		t.Fatal("took a key for another bucket")
+	}
+	s.vault.Load().cfg.Endpoint = old.Endpoint
+
+	if _, err := s.bucketKey(ctx, api.BucketKeyParams{AccessKey: "unknown", SecretKey: "x"}, nil); err == nil {
+		t.Fatal("took a key the bucket refuses")
+	}
+	if _, err := s.bucketKey(ctx, api.BucketKeyParams{AccessKey: "new-access", SecretKey: "new-secret"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	// The old key is revoked; the machine and its workers carry on.
+	fake.Config.AccessKey, fake.Config.SecretKey = "new-access", "new-secret"
+	fake.Keys = nil
+	lead, _ := s.workerSettings(ctx, s.workers["w-lead"])
+	if lead.Bucket.AccessKey != "new-access" {
+		t.Fatalf("the lead's worker has key %s", lead.Bucket.AccessKey)
+	}
+	if _, err := s.vault.Load().bucket.Get(ctx, "server/master"); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := s.workerSettings(ctx, s.workers["w-a"])
+	if err := w.BucketURLs.Put(ctx, "alive/w-a", []byte("{}"), false); err != nil {
+		t.Fatalf("a worker's heartbeat with the new key's URL: %v", err)
+	}
+	oldClient, _ := bucket.New(old)
+	if _, err := oldClient.Get(ctx, "server/master"); err == nil {
+		t.Fatal("the revoked key still reads")
+	}
+}

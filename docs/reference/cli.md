@@ -722,8 +722,12 @@ hutch machine add-computer [<public key>]
 Back the machine up to a bucket, and set the recovery passphrase.
 
 ```text
-hutch machine bucket
+hutch machine bucket [flags]
 ```
+
+| Flag | |
+| --- | --- |
+| `--key` | give the machine a new access key for its bucket, then revoke the old one at your provider |
 
 ### hutch machine forget-stale
 

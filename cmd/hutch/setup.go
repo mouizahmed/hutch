@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -114,6 +115,7 @@ func setupCommands() []*cobra.Command {
 	machineCmd.Flags().BoolVar(&machineJSON, "json", false, "print as JSON")
 
 	var bucketCmd *cobra.Command
+	var replaceKey bool
 	bucketCmd = &cobra.Command{
 		Use:   "bucket",
 		Short: "Back the machine up to a bucket, and set the recovery passphrase",
@@ -122,6 +124,9 @@ func setupCommands() []*cobra.Command {
 			var info api.BucketInfo
 			if err := rpc.Call(ctx, sess, api.BucketGet, struct{}{}, &info); err != nil {
 				return err
+			}
+			if replaceKey {
+				return replaceBucketKey(ctx, sess, info)
 			}
 			if info.Name != "" {
 				fmt.Printf("The machine already backs up to %s. Enter its details to save them on this computer, for restoring onto a new machine.\n", info.Name)
@@ -143,6 +148,8 @@ func setupCommands() []*cobra.Command {
 			return nil
 		}),
 	}
+
+	bucketCmd.Flags().BoolVar(&replaceKey, "key", false, "give the machine a new access key for its bucket, then revoke the old one at your provider")
 
 	gc := &cobra.Command{
 		Use:   "gc",
@@ -188,6 +195,40 @@ func ago(t time.Time) string {
 	default:
 		return fmt.Sprintf("%dd ago", int(d.Hours()/24))
 	}
+}
+
+// replaceBucketKey gives the machine a new access key for the bucket it has,
+// checked here with the recovery passphrase, and saves it in this computer's
+// recovery file.
+func replaceBucketKey(ctx context.Context, sess *yamux.Session, info api.BucketInfo) error {
+	if info.Name == "" {
+		return errors.New("the machine has no bucket: hutch machine bucket")
+	}
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
+		return errors.New("this needs a terminal: keys and the recovery passphrase are typed, never passed as arguments")
+	}
+	cfg := bucket.Config{Name: info.Name, Endpoint: info.Endpoint, Region: info.Region}
+	var pass string
+	err := huh.NewForm(huh.NewGroup(
+		huh.NewInput().Title("New access key").Description("For "+info.Name+": it must read, write, list, and delete there.").Value(&cfg.AccessKey),
+		huh.NewInput().Title("Secret key").EchoMode(huh.EchoModePassword).Value(&cfg.SecretKey),
+		huh.NewInput().Title("Recovery passphrase").Description("Checks the new key reads the machine's keys, and seals it on this computer.").EchoMode(huh.EchoModePassword).Value(&pass),
+	)).Run()
+	if err != nil {
+		return err
+	}
+	cfg.AccessKey, cfg.SecretKey = strings.TrimSpace(cfg.AccessKey), strings.TrimSpace(cfg.SecretKey)
+	if err := checkPassphrase(ctx, cfg, pass); err != nil {
+		return err
+	}
+	if err := rpc.Call(ctx, sess, api.BucketKey, api.BucketKeyParams{AccessKey: cfg.AccessKey, SecretKey: cfg.SecretKey}, nil); err != nil {
+		return err
+	}
+	if err := saveRecovery(cfg, pass); err != nil {
+		return err
+	}
+	fmt.Printf("The machine uses the new key, and %s has it. Revoke the old key at your provider: until then, any copy of it still works.\n", recoveryPath())
+	return nil
 }
 
 // bucketForm asks for the bucket and the recovery passphrase; at init the passphrase
