@@ -169,3 +169,15 @@ func TestStillAliveRejectsCorruptOrInvalidInterval(t *testing.T) {
 		t.Fatal("StillAlive returned nil for negative interval heartbeat")
 	}
 }
+
+func TestDialable(t *testing.T) {
+	for host, want := range map[string]bool{
+		"localhost": false, "LOCALHOST.": false, "box.localhost": false, "127.0.0.1": false, "127.1.2.3": false,
+		"::1": false, "[::1]": false, "0.0.0.0": false, "::": false, "": false,
+		"100.90.31.22": true, "homelab": true, "homelab.tailnet.ts.net": true, "fd7a:115c:a1e0::1": true,
+	} {
+		if got := Dialable(host); got != want {
+			t.Errorf("Dialable(%q) = %v, want %v", host, got, want)
+		}
+	}
+}

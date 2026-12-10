@@ -13,6 +13,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/config"
+	"github.com/mouizahmed/hutch/internal/link"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -82,7 +83,7 @@ func (s *Server) configPut(ctx context.Context, params json.RawMessage, _ *rpc.O
 			return nil, errors.New("only machine config is set per machine")
 		}
 		for _, k := range d.Keys() {
-			if !strings.HasPrefix(k, "machine.") {
+			if !config.PerMachine(k) {
 				return nil, fmt.Errorf("%s is the same on every machine: set it with --machine, not --on", k)
 			}
 		}
@@ -93,12 +94,58 @@ func (s *Server) configPut(ctx context.Context, params json.RawMessage, _ *rpc.O
 		return nil, err
 	}
 	if !conflict {
+		s.syncLinkAddress()
 		for _, w := range s.connectedWorkers() {
 			s.sendWorkerSettings(ctx, w)
 		}
 		s.pushKeys(ctx, nil)
 	}
 	return api.ConfigPutResult{Doc: doc, Conflict: conflict}, nil
+}
+
+// localID is this machine's worker ID.
+func (s *Server) localID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.local
+}
+
+// ownAddress is machine.address as machine id's own config sets it (--on).
+// One set for every machine names whichever machine led when it was set, so
+// it's never taken for another's.
+func (s *Server) ownAddress(id string) string {
+	d, err := s.store.config(machineDoc(id))
+	if err != nil {
+		return ""
+	}
+	doc, err := config.Parse(config.Machine, "its own machine config", []byte(d.Content))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(config.New(doc).String("machine.address"))
+}
+
+// syncLinkAddress gives the lead record this machine's own machine.address
+// once it's set or changed, so hutch config set --on <lead> machine.address
+// moves where workers dial.
+func (s *Server) syncLinkAddress() {
+	addr := s.ownAddress(s.localID())
+	l, err := s.store.link()
+	if addr == "" || !link.Dialable(addr) || err != nil || l == nil || l.address == addr {
+		return
+	}
+	if _, err := s.store.ensureLink(addr); err != nil {
+		log.Printf("link address %s: %v", addr, err)
+		return
+	}
+	log.Printf("link address: workers now dial %s", addr)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if err := s.checkLead(ctx); err != nil && !errors.Is(err, errNotLead) {
+			log.Printf("lead record: %v", err)
+		}
+	}()
 }
 
 // settings resolves the machine and user layers as this machine has them, the

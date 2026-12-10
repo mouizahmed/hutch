@@ -21,7 +21,7 @@ Machines are named by the SSH host you set them up or add them as, like `hutch-v
 
 - **Cloud firewalls and security groups:** allow TCP 7443 into the lead from each worker's address. Workers need no inbound rule.
 - **The lead's own firewall:** `ufw`, `firewalld`, or `nftables` on the lead must allow it too, like `sudo ufw allow 7443/tcp`.
-- **The address:** workers dial the lead's SSH host. If that's an alias or an address the workers can't use, set the one they can before adding them: `hutch config set --machine machine.address <host>`. Machines in one private network usually want the private address.
+- **The address:** workers dial the lead's SSH host. If that's an alias or an address the workers can't use, set the one they can before adding them: `hutch config set --on <lead> machine.address <host>`. Setting it later moves where workers dial. Machines in one private network usually want the private address.
 
 `hutch doctor` tries the link port from each worker over SSH, so a blocked port shows as such. A worker's own log is `journalctl -u hutchd` on it.
 
@@ -97,6 +97,8 @@ hutch machine lead <ssh-host> --from-backup       # the lead is dead
 ```
 
 A planned handover pauses changes for seconds, waits for login refreshes in flight, and hands the database and master key to the other machine; the old lead becomes its worker. Promoting from the backup is a disaster procedure; see [backups and recovery](backups.md#a-lost-lead). It asks for the recovery passphrase, fences the old lead (or needs `--down`), and loses up to `backup.interval` of changes; boxes made or moved in that window are recovered from the workers' reports. Leads are numbered by term in a lead record signed in the bucket; a lead that finds a higher term stops leading and keeps its old state aside until `hutch machine forget-stale <ssh-host>`. Add it back with `hutch machine add`.
+
+The other machines dial the new lead at its own `machine.address` (`--on <machine>`), else its SSH host; a handover to an address only that machine can reach, like `localhost`, is refused before anything changes. Settings naming one machine's address, `api.listen` and `api.preview_listen`, belong in each machine's own config for the same reason: a lead without its address listens on `127.0.0.1` instead, and `hutch doctor` says so.
 
 ## Upgrades and checks
 

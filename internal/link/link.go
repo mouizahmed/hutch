@@ -204,3 +204,17 @@ func CheckTerm(d Dir, term int64) error {
 	}
 	return writeAtomic(string(d), "term", []byte(strconv.FormatInt(term, 10)+"\n"))
 }
+
+// Dialable reports whether other machines could dial host as a lead's address:
+// a loopback or unspecified address, or localhost, only ever reaches the
+// machine dialing it.
+func Dialable(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return false
+	}
+	if ip := net.ParseIP(strings.Trim(host, "[]")); ip != nil {
+		return !ip.IsLoopback() && !ip.IsUnspecified()
+	}
+	return true
+}

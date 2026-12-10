@@ -146,7 +146,7 @@ var Keys = []*Key{
 	{Path: "machine.link_port", Kind: Int, Default: int64(7443), Min: "1", Max: "65535", Layers: machine,
 		Doc: "the worker link's port on the lead; open only once a second machine is added"},
 	{Path: "api.listen", Kind: String, Layers: machine,
-		Doc: "HTTP/JSON API, Web Console, and MCP listen address, like 127.0.0.1:7420 (empty disables the HTTP API)"},
+		Doc: "HTTP/JSON API, Web Console, and MCP listen address, like 127.0.0.1:7420 (empty disables the HTTP API); an address one machine has goes in its own config (--on)"},
 	{Path: "api.preview_listen", Kind: String, Layers: machine,
 		Doc: "listen address for box port previews, their own origin so a previewed app can't act as you in the console; empty: the port after api.listen"},
 	{Path: "api.hosts", Kind: List, Layers: machine,
@@ -290,6 +290,17 @@ func Lookup(path []string) *Key {
 }
 
 func (k *Key) allowed(l Layer) bool { return slices.Contains(k.Layers, l) }
+
+// PerMachine reports whether a machine-layer key can differ between machines
+// (hutch config set --on): machine.* keys, and the HTTP API's addresses and
+// names, which are one machine's and move with the lead otherwise.
+func PerMachine(path string) bool {
+	switch path {
+	case "api.listen", "api.preview_listen", "api.hosts":
+		return true
+	}
+	return strings.HasPrefix(path, "machine.")
+}
 
 // Parse checks a raw value against the key and returns its parsed form.
 func (k *Key) Parse(raw any) (any, error) {

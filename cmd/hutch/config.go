@@ -477,7 +477,7 @@ func configCommands() *cobra.Command {
 			return fmt.Errorf("%s: %w", args[0], err)
 		}
 		layer := setLayer.layer(k)
-		if setLayer.on != "" && !strings.HasPrefix(k.Path, "machine.") {
+		if setLayer.on != "" && !config.PerMachine(k.Path) {
 			return fmt.Errorf("%s is the same on every machine: set it with --machine, not --on", args[0])
 		}
 		return editLayer(ctx, sess, layer, setLayer.on, func(text []byte) ([]byte, error) {
@@ -526,7 +526,7 @@ func configCommands() *cobra.Command {
 			if args[0] == "machine" {
 				return errors.New("machine says where the machine is: change it with hutch config set machine")
 			}
-			if unsetLayer.on != "" && !strings.HasPrefix(k.Path, "machine.") {
+			if unsetLayer.on != "" && !config.PerMachine(k.Path) {
 				return fmt.Errorf("%s is the same on every machine: unset it with --machine, not --on", args[0])
 			}
 			return editLayer(ctx, sess, unsetLayer.layer(k), unsetLayer.on, func(text []byte) ([]byte, error) {

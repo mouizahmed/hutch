@@ -285,9 +285,9 @@ func (s *Server) webEnabled() bool {
 }
 
 func (s *Server) listenPreview(ctx context.Context, addr string) error {
-	ln, err := net.Listen("tcp", addr)
+	ln, err := s.listenHere("preview proxy", addr)
 	if err != nil {
-		return fmt.Errorf("preview proxy listen %s: %w", addr, err)
+		return err
 	}
 	actual := ln.Addr().String()
 	s.mu.Lock()

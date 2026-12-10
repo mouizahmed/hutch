@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -58,6 +59,12 @@ func (s *Server) doctor(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 	check("config", "egress", cfg.Unsupported(), cfg.String("network.egress"), `hutch config set network.egress open (in the layer that sets it)`)
 	r.Checks = append(r.Checks, s.doctorUser(cmp.Or(p.DefaultAgent, cfg.String("default_agent")))...)
 
+	s.mu.Lock()
+	notes := slices.Clone(s.listenNotes)
+	s.mu.Unlock()
+	for _, n := range notes {
+		warn("machine", "http api", n, "hutch config set --on <this machine> api.listen <its address>:7420 (or api.preview_listen), then restart hutchd")
+	}
 	if v := s.vault.Load(); v == nil {
 		warn("machine", "bucket", "none: losing the machine loses its boxes", "hutch machine bucket")
 	} else {

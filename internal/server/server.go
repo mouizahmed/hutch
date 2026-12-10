@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode"
 
@@ -33,6 +34,9 @@ type Config struct {
 	Socket        string // the API's Unix socket; group members of its directory may use it
 	HTTPListen    string // optional HTTP/JSON API + Web Console + MCP listen address (overrides api.listen)
 	PreviewListen string // optional isolated HTTP preview proxy listen address (overrides api.preview_listen)
+	// Local is this machine's worker ID, so its own config (hutch config set
+	// --on) applies from the start, before its worker attaches.
+	Local string
 	// Restart restarts hutchd, after a handover; Fence restarts it fenced, when
 	// another machine leads. Nil in tests.
 	Restart func()
@@ -112,6 +116,8 @@ type Server struct {
 	httpListen    string
 	httpActive    bool
 	previewListen string
+	// listenNotes say why the HTTP API or previews aren't where config asks.
+	listenNotes   []string
 	webCodes      map[string]webCodeEntry
 	previewCodes  map[string]previewCodeEntry
 	previewGrants map[string]previewGrant
@@ -145,7 +151,7 @@ func New(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{authHTTPClient: publicHTTPClient(), started: time.Now(), cfg: cfg, store: st, master: master, workers: map[string]*workerConn{}, linkWake: make(chan struct{}, 1), backupNow: make(chan struct{}, 1), pending: map[string]int{}, placing: map[string]int{}, wakes: map[string]*wakeCall{}, peaks: map[string]int{}, relieving: map[string]bool{}, threadStates: map[string]map[int]api.ThreadState{},
-		gitStates: map[string]guestproto.GitStatus{}, events: newHub()}
+		gitStates: map[string]guestproto.GitStatus{}, events: newHub(), local: cfg.Local}
 	s.keyProxy = keys.NewProxy()
 	s.keyProxy.Refreshed = func(ctx context.Context, login string, changes []keys.Change) error {
 		return s.keysRefreshed(ctx, api.KeysRefreshedParams{Adapter: login, Changes: changes})
@@ -192,28 +198,26 @@ func (s *Server) Run(ctx context.Context) error {
 	s.running.Store(true)
 	errc := make(chan error, 3)
 	go func() { errc <- s.listenAPI(ctx) }()
+	// The HTTP API and previews are optional: failing to listen is logged and
+	// shown by doctor, never fatal, so a lead whose config names another
+	// machine's address (it moved with the lead) still leads.
 	if addr := s.resolveHTTPListen(); addr != "" {
 		go func() {
 			if err := s.listenHTTP(ctx, addr); err != nil {
-				errc <- err
+				s.listenNote(err.Error() + ": set api.listen to an address of this machine")
 			}
 		}()
 	}
 	// Previews get their own origin: api.preview_listen, else the port after
-	// the API's. A taken default port isn't fatal: links then fall back to the
-	// console origin, sandboxed.
-	paddr, chosen := s.resolvePreviewListen(), true
+	// the API's. Without one, links fall back to the console origin, sandboxed.
+	paddr := s.resolvePreviewListen()
 	if paddr == "" {
-		paddr, chosen = nextPort(s.resolveHTTPListen()), false
+		paddr = nextPort(s.resolveHTTPListen())
 	}
 	if paddr != "" {
 		go func() {
 			if err := s.listenPreview(ctx, paddr); err != nil {
-				if chosen {
-					errc <- err
-					return
-				}
-				log.Printf("%v; set api.preview_listen to give box previews their own origin", err)
+				s.listenNote(err.Error() + ": set api.preview_listen to give box previews their own origin")
 			}
 		}()
 	}
@@ -246,10 +250,39 @@ func (s *Server) resolveHTTPListen() string {
 	return ""
 }
 
-func (s *Server) listenHTTP(ctx context.Context, addr string) error {
+// listenNote logs why the HTTP API or previews aren't where config asks, and
+// keeps it for doctor.
+func (s *Server) listenNote(note string) {
+	log.Print(note)
+	s.mu.Lock()
+	s.listenNotes = append(s.listenNotes, note)
+	s.mu.Unlock()
+}
+
+// listenHere listens on addr. An address this machine doesn't have, such as
+// another machine's in config that moved with the lead, falls back to
+// 127.0.0.1 at the same port, noted.
+func (s *Server) listenHere(what, addr string) (net.Listener, error) {
 	ln, err := net.Listen("tcp", addr)
+	if err == nil || !errors.Is(err, syscall.EADDRNOTAVAIL) {
+		if err != nil {
+			return nil, fmt.Errorf("%s listen %s: %w", what, addr, err)
+		}
+		return ln, nil
+	}
+	_, port, _ := net.SplitHostPort(addr)
+	ln, ferr := net.Listen("tcp", net.JoinHostPort("127.0.0.1", port))
+	if ferr != nil {
+		return nil, fmt.Errorf("%s listen %s: %w", what, addr, err)
+	}
+	s.listenNote(fmt.Sprintf("%s: %s isn't an address of this machine, so it listens on %s: hutch config set --on <this machine> with one it has", what, addr, ln.Addr()))
+	return ln, nil
+}
+
+func (s *Server) listenHTTP(ctx context.Context, addr string) error {
+	ln, err := s.listenHere("http api", addr)
 	if err != nil {
-		return fmt.Errorf("http api listen %s: %w", addr, err)
+		return err
 	}
 	actual := ln.Addr().String()
 	s.mu.Lock()

@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -141,12 +142,9 @@ func (s *Server) machineToken(ctx context.Context, params json.RawMessage, _ *rp
 	if err != nil {
 		return nil, err
 	}
-	addr := c.String("machine.address")
-	if addr == "" {
-		addr = p.Address
-	}
-	if addr == "" {
-		return nil, errors.New("other machines can't know this one's address: hutch config set --machine machine.address <host>")
+	addr := cmp.Or(s.ownAddress(s.localID()), c.String("machine.address"), p.Address)
+	if !link.Dialable(addr) {
+		return nil, fmt.Errorf("other machines can't dial this one at %q: hutch config set --on <this machine> machine.address <its address>", addr)
 	}
 	l, err := s.store.ensureLink(addr)
 	if err != nil {

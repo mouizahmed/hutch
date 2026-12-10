@@ -144,8 +144,12 @@ func (s *Server) machineLead(ctx context.Context, params json.RawMessage, out *r
 	if w.info.Version != version.String() {
 		return nil, fmt.Errorf("%s runs hutchd %s and this lead %s: upgrade it first", w.info.Name, w.info.Version, version.String())
 	}
-	if p.Address == "" {
-		return nil, fmt.Errorf("no address for %s that other machines can dial", w.info.Name)
+	// The new lead's own machine.address, else the host the CLI reaches it at.
+	if own := s.ownAddress(p.ID); own != "" {
+		p.Address = own
+	}
+	if !link.Dialable(p.Address) {
+		return nil, fmt.Errorf("handover called off, nothing changed: other machines can't dial %s at %q: hutch config set --on %s machine.address <its address>", w.info.Name, p.Address, w.info.Name)
 	}
 	v := s.vault.Load()
 	l, err := s.store.link()

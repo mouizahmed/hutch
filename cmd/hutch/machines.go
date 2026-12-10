@@ -306,8 +306,8 @@ func promote(cmd *cobra.Command, host string, down bool) error {
 		}
 	}
 	addr := sshHostname(host)
-	if addr == "" {
-		return fmt.Errorf("can't tell %s's address", host)
+	if !link.Dialable(addr) {
+		return fmt.Errorf("other machines can't dial %s at %q: promote it by an SSH host whose HostName they can reach", host, addr)
 	}
 	body, _ := json.Marshal(api.ServerInitParams{Bucket: cfg, Passphrase: pass, Address: addr})
 	fmt.Printf("Restoring the newest backup onto %s...\n", host)

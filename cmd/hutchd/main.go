@@ -374,7 +374,7 @@ func run(ctx context.Context, root, fcVersion, socket string, args []string) err
 		}
 		return a.ServeCLI(ctx, socket, "")
 	}
-	s, err := server.New(server.Config{Dir: filepath.Join(root, "state"), Socket: socket, HTTPListen: *httpListen, PreviewListen: *previewListen, Restart: restart,
+	s, err := server.New(server.Config{Dir: filepath.Join(root, "state"), Local: id, Socket: socket, HTTPListen: *httpListen, PreviewListen: *previewListen, Restart: restart,
 		Fence: func(why string) { writeFenced(root, why); restart() }})
 	if err != nil {
 		return err
