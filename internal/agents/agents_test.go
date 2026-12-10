@@ -172,6 +172,17 @@ func TestHeadlessArgvAndFormat(t *testing.T) {
 				"opencode", "run", "--session", "ses-789", "--format", "json", "next step",
 			},
 		},
+		{
+			name:      "pi resume model",
+			agent:     "pi",
+			prompt:    "next step",
+			autonomy:  "full",
+			model:     "anthropic/claude-sonnet-5-5",
+			sessionID: "01a26029",
+			want: []string{
+				"pi", "--mode", "json", "--session", "01a26029", "--model", "anthropic/claude-sonnet-5-5", "next step",
+			},
+		},
 	}
 
 	for _, tc := range cases {

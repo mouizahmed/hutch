@@ -1,0 +1,24 @@
+name        = "pi"
+# Pi's npm package ships a shrinkwrap, so the major version pins its dependencies.
+install     = "npm install -g --prefix ~/.local --ignore-scripts @earendil-works/pi-coding-agent@1"
+start       = "pi {prompt}"
+autonomy    = { full = [], ask = [] } # pi has no approval prompts
+pick            = "pi --continue"
+resume          = "pi --session {session_id}"
+headless        = "pi --mode json {prompt}"
+headless_resume = "pi --mode json --session {session_id} {prompt}"
+headless_format = "pi-json"
+model       = "--model {model}"
+models      = ["anthropic/claude-sonnet-5-5", "anthropic/claude-opus-5-5", "openai/gpt-6.1-sol"]
+protocols   = ["anthropic", "openai"]
+hosts       = ["api.anthropic.com", "api.openai.com"]
+# Pi takes its base URL from models.json, not ANTHROPIC_BASE_URL.
+api_key     = { env = "ANTHROPIC_API_KEY", hosts = ["api.anthropic.com"], header = "X-Api-Key" }
+config      = ["~/.pi/agent/settings.json", "~/.pi/agent/AGENTS.md", "~/.pi/agent/skills/", "~/.pi/agent/prompts/"]
+sessions    = "~/.pi/agent/sessions/**/*.jsonl"
+transcript  = "pi"
+
+# Trust the workspace's .pi config, which print and JSON modes can't ask about.
+[[seed]]
+file  = "~/.pi/agent/trust.json"
+merge = { "{workspace}" = true }

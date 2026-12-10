@@ -1,5 +1,5 @@
 // Package headless normalizes structured JSONL output from headless agent runs
-// (Claude Code, Codex, OpenCode, or plain-text fallback) into a uniform stream
+// (Claude Code, Codex, OpenCode, pi, or plain-text fallback) into a uniform stream
 // of typed events.
 package headless
 
@@ -46,7 +46,8 @@ type Event struct {
 }
 
 // ParseLine parses a single line of agent output according to format
-// ("claude-stream-json", "codex-jsonl", "opencode-json", or "" for plain text).
+// ("claude-stream-json", "codex-jsonl", "opencode-json", "pi-json", or "" for
+// plain text).
 // Blank lines return nil.
 func ParseLine(format string, line []byte) []Event {
 	trimmed := bytes.TrimSpace(line)
@@ -60,6 +61,8 @@ func ParseLine(format string, line []byte) []Event {
 		return parseCodexLine(trimmed)
 	case "opencode-json":
 		return parseOpenCodeLine(trimmed)
+	case "pi-json":
+		return parsePiLine(trimmed)
 	default:
 		return []Event{{Type: EventText, Text: string(trimmed)}}
 	}
@@ -687,5 +690,127 @@ func parseOpenCodeLine(trimmed []byte) []Event {
 			SessionID: msg.SessionID,
 			Raw:       raw,
 		}}
+	}
+}
+
+// --- pi-json ---
+
+type piLine struct {
+	Type       string        `json:"type"`
+	ID         string        `json:"id"`
+	Message    *piMessage    `json:"message"`
+	Messages   []piMessage   `json:"messages"`
+	WillRetry  bool          `json:"willRetry"`
+	ToolCallID string        `json:"toolCallId"`
+	ToolName   string        `json:"toolName"`
+	Result     *piToolResult `json:"result"`
+	IsError    bool          `json:"isError"`
+}
+
+type piMessage struct {
+	Role         string    `json:"role"`
+	Content      []piBlock `json:"content"`
+	StopReason   string    `json:"stopReason"`
+	ErrorMessage string    `json:"errorMessage"`
+	Usage        *struct {
+		Input     int64 `json:"input"`
+		Output    int64 `json:"output"`
+		CacheRead int64 `json:"cacheRead"`
+		Cost      struct {
+			Total float64 `json:"total"`
+		} `json:"cost"`
+	} `json:"usage"`
+}
+
+type piBlock struct {
+	Type      string          `json:"type"`
+	Text      string          `json:"text"`
+	Thinking  string          `json:"thinking"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments"`
+}
+
+type piToolResult struct {
+	Content json.RawMessage `json:"content"`
+}
+
+// parsePiLine reads pi's --mode json stream: completed messages (message_end),
+// tool results, and agent_end for the run's outcome. Streaming deltas are
+// skipped, since message_end repeats them whole.
+func parsePiLine(trimmed []byte) []Event {
+	var msg piLine
+	if !parseJSONObject(trimmed, &msg) {
+		return []Event{{Type: EventText, Text: string(trimmed)}}
+	}
+	switch msg.Type {
+	case "session":
+		return []Event{{Type: EventSession, SessionID: msg.ID, Raw: cloneRaw(trimmed)}}
+
+	case "message_end":
+		if msg.Message == nil || msg.Message.Role != "assistant" {
+			return nil
+		}
+		var events []Event
+		for _, b := range msg.Message.Content {
+			switch b.Type {
+			case "text":
+				events = append(events, Event{Type: EventText, Text: b.Text})
+			case "thinking":
+				events = append(events, Event{Type: EventThinking, Text: b.Thinking})
+			case "toolCall":
+				events = append(events, Event{Type: EventToolUse, ToolID: b.ID, ToolName: b.Name, ToolInput: cloneRaw(b.Arguments)})
+			}
+		}
+		return events
+
+	case "tool_execution_end":
+		out := ""
+		if msg.Result != nil {
+			out = stringifyContent(msg.Result.Content)
+		}
+		return []Event{{Type: EventToolResult, ToolID: msg.ToolCallID, ToolName: msg.ToolName, ToolOutput: out, IsError: msg.IsError}}
+
+	case "agent_end":
+		// A failed attempt pi retries isn't the outcome.
+		if msg.WillRetry {
+			return nil
+		}
+		var usage *Usage
+		var last *piMessage
+		for i := range msg.Messages {
+			m := &msg.Messages[i]
+			if m.Role != "assistant" {
+				continue
+			}
+			last = m
+			if m.Usage != nil {
+				if usage == nil {
+					usage = &Usage{}
+				}
+				usage.InputTokens += m.Usage.Input
+				usage.OutputTokens += m.Usage.Output
+				usage.CacheRead += m.Usage.CacheRead
+				usage.CostUSD += m.Usage.Cost.Total
+			}
+		}
+		res := Event{Type: EventResult, Usage: usage, Raw: cloneRaw(trimmed)}
+		// pi exits 0 when the provider fails; the error is on the message.
+		if last != nil && (last.StopReason == "error" || last.StopReason == "aborted") {
+			res.IsError = true
+			text := last.ErrorMessage
+			if text == "" {
+				text = last.StopReason
+			}
+			return []Event{{Type: EventError, Text: text, IsError: true}, res}
+		}
+		return []Event{res}
+
+	case "agent_start", "agent_settled", "turn_start", "turn_end", "message_start", "message_update",
+		"tool_execution_start", "tool_execution_update":
+		return nil
+
+	default:
+		return []Event{{Type: EventText, Raw: cloneRaw(trimmed)}}
 	}
 }
