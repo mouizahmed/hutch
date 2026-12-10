@@ -10,7 +10,7 @@ import { ModalFrame } from "./Modals";
 import { PixelServer as Server } from "./PixelIcons";
 import { PixelSelect } from "./PixelSelect";
 import { copyText } from "../lib/clipboard";
-import { api, APIError, type Box, type ExecResult, type GitRepo, type GitStatus, type Thread, type Worker, errText } from "../lib/api";
+import { api, APIError, type Box, type DetachedCommand, type ExecResult, type GitRepo, type GitStatus, type Thread, type Worker, errText } from "../lib/api";
 import { useAction } from "../lib/hooks";
 
 const inputCls =
@@ -394,12 +394,68 @@ interface ExecRun extends ExecResult {
   command: string;
   dir: string;
   ms: number;
+  /** Set for a detached run: its ID, and where it is. */
+  id?: string;
+  status?: DetachedCommand["status"];
+  note?: string;
+}
+
+const savedKey = (box: string) => `hutch.commands.${box}`;
+type SavedRun = { id: string; command: string; dir: string };
+
+/** Detached runs the drawer started, so a reopened drawer can read them again. */
+function loadSaved(box: string): SavedRun[] {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(savedKey(box)) ?? "[]");
+    return Array.isArray(v) ? (v as SavedRun[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRuns(box: string, runs: SavedRun[]) {
+  try {
+    localStorage.setItem(savedKey(box), JSON.stringify(runs.slice(-10)));
+  } catch {
+    // storage unavailable: the run is still on screen
+  }
+}
+
+function detachedRun(c: DetachedCommand, command: string, dir: string, ms = 0): ExecRun {
+  const note = c.status === "failed" ? c.error : c.truncated ? "output truncated at 1 MiB" : undefined;
+  return {
+    command, dir, ms, id: c.id, status: c.status, exit_code: c.exit_code, stdout: c.stdout, stderr: c.stderr,
+    timed_out: c.status === "timed_out", ...(note ? { note } : {}),
+  };
+}
+
+function runLabel(r: ExecRun): string {
+  if (r.id) {
+    const state = r.status === "exited" ? `exit ${r.exit_code}` : r.status === "timed_out" ? "timed out" : (r.status ?? "");
+    return `${r.id} · ${state}`;
+  }
+  return `${r.timed_out ? "timed out" : `exit ${r.exit_code}`} · ${r.ms} ms`;
+}
+
+/** KEY=VALUE per line; a line without = is an error. */
+function parseEnv(text: string): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    const i = line.indexOf("=");
+    if (i < 1) throw new Error(`Environment line "${line.trim()}" is not KEY=VALUE`);
+    env[line.slice(0, i).trim()] = line.slice(i + 1);
+  }
+  return env;
 }
 
 export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) {
   const [command, setCommand] = useState("");
   const [dir, setDir] = useState("/workspace");
   const [asRoot, setAsRoot] = useState(false);
+  const [timeout, setTimeoutSecs] = useState("");
+  const [envText, setEnvText] = useState("");
+  const [detach, setDetach] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [runs, setRuns] = useState<ExecRun[]>([]);
@@ -413,6 +469,42 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "auto" });
   }, [runs.length, error]);
+  // Detached runs from an earlier visit: read them again.
+  useEffect(() => {
+    const saved = loadSaved(box.id);
+    if (saved.length === 0) return;
+    let live = true;
+    void Promise.all(
+      saved.map((r) =>
+        api.getCommand(box.id, r.id).then(
+          (c) => detachedRun(c, r.command, r.dir),
+          () => null, // gone: hutchd restarted, or newer commands pushed it out
+        ),
+      ),
+    ).then((found) => {
+      if (!live) return;
+      const kept = found.filter((r): r is ExecRun => r !== null);
+      saveRuns(box.id, kept.map((r) => ({ id: r.id ?? "", command: r.command, dir: r.dir })));
+      setRuns((prev) => [...kept, ...prev]);
+    });
+    return () => {
+      live = false;
+    };
+  }, [box.id]);
+  // Running ones are read again until they end.
+  const pending = runs.filter((r) => r.status === "running").map((r) => r.id).join(",");
+  useEffect(() => {
+    if (!pending) return;
+    const t = setInterval(() => {
+      for (const id of pending.split(",")) {
+        api.getCommand(box.id, id).then(
+          (c) => setRuns((prev) => prev.map((r) => (r.id === id ? detachedRun(c, r.command, r.dir, r.ms) : r))),
+          () => undefined,
+        );
+      }
+    }, 2000);
+    return () => clearInterval(t);
+  }, [pending, box.id]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -429,12 +521,25 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
     setError(null);
     const started = performance.now();
     try {
-      const res = await api.execBox(
-        box.id,
-        { command: cmd, dir: dir.trim() || undefined, user: asRoot ? "root" : "dev" },
-        box.state !== "running",
-      );
-      setRuns((prev) => [...prev, { ...res, command: cmd, dir: dir.trim(), ms: Math.round(performance.now() - started) }]);
+      const secs = timeout.trim() ? Number(timeout) : undefined;
+      if (secs !== undefined && (!Number.isInteger(secs) || secs < 1 || secs > 3600)) {
+        throw new Error("Timeout is a whole number of seconds, 1 to 3600 (default 300).");
+      }
+      const body = {
+        command: cmd,
+        dir: dir.trim() || undefined,
+        user: asRoot ? "root" : "dev",
+        env: parseEnv(envText),
+        timeout: secs,
+      };
+      if (detach) {
+        const c = await api.detachBox(box.id, body, box.state !== "running");
+        saveRuns(box.id, [...loadSaved(box.id), { id: c.id, command: cmd, dir: dir.trim() }]);
+        setRuns((prev) => [...prev, detachedRun(c, cmd, dir.trim())]);
+      } else {
+        const res = await api.execBox(box.id, body, box.state !== "running");
+        setRuns((prev) => [...prev, { ...res, command: cmd, dir: dir.trim(), ms: Math.round(performance.now() - started) }]);
+      }
       setCommand("");
       setHistIdx(-1);
     } catch (err) {
@@ -494,7 +599,9 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
           {runs.length === 0 && !error && (
             <div className="text-[13px] text-ink-3">
               Runs with <span className="font-mono">sh -lc</span>; stdout, stderr and the exit code come back when it
-              finishes. For interactive programs open a terminal instead.
+              finishes. A command is killed after its timeout (default 300 s, at most 3600). A detached run returns at
+              once and keeps its output, which you can read again here later. Environment values are sent with the
+              command and never stored. For interactive programs open a terminal instead.
             </div>
           )}
           {runs.map((r, i) => (
@@ -503,14 +610,15 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
                 <span className="min-w-0 truncate text-ink">
                   <span className="text-ink-3">{r.dir || "~"} $</span> {r.command}
                 </span>
-                <span className={`shrink-0 ${r.exit_code === 0 ? "text-ok" : "text-err"}`}>
-                  exit {r.exit_code} · {r.ms} ms
+                <span className={`shrink-0 ${r.status === "running" ? "text-ink-3" : r.exit_code === 0 && !r.timed_out && r.status !== "failed" ? "text-ok" : "text-err"}`}>
+                  {runLabel(r)}
                 </span>
               </div>
               <pre className="max-h-[50vh] overflow-auto p-3.5 font-mono text-[12px] leading-5 whitespace-pre-wrap break-words">
                 {r.stdout && <span className="text-ink">{r.stdout}</span>}
                 {r.stderr && <span className="text-warn">{r.stderr}</span>}
-                {!r.stdout && !r.stderr && <span className="text-ink-3">(no output)</span>}
+                {!r.stdout && !r.stderr && !r.note && <span className="text-ink-3">(no output)</span>}
+                {r.note && <span className="text-ink-3">{"\n"}{r.note}</span>}
               </pre>
             </div>
           ))}
@@ -530,7 +638,30 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
               <input type="checkbox" checked={asRoot} onChange={(e) => setAsRoot(e.target.checked)} />
               root
             </label>
+            <input
+              value={timeout}
+              onChange={(e) => setTimeoutSecs(e.target.value)}
+              inputMode="numeric"
+              placeholder="timeout s"
+              aria-label="Timeout in seconds"
+              className="h-11 w-[110px] rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink placeholder-ink-3"
+            />
+            <label className="flex items-center gap-1.5 text-[12.5px] text-ink-2">
+              <input type="checkbox" checked={detach} onChange={(e) => setDetach(e.target.checked)} />
+              detach
+            </label>
           </div>
+          <textarea
+            value={envText}
+            onChange={(e) => setEnvText(e.target.value)}
+            aria-label="Environment, one KEY=VALUE per line"
+            placeholder={"Environment, one KEY=VALUE per line (not stored)"}
+            rows={2}
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            className="w-full rounded-[2px] border border-line-2 bg-bg px-3.5 py-2 font-mono text-[13px] text-ink placeholder-ink-3"
+          />
           <div className="flex gap-2">
             <input
               ref={inputRef}

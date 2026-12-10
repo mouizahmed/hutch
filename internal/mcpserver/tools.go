@@ -166,7 +166,7 @@ func toolDefinitions() []toolDefinition {
 		},
 		{
 			Name:        "hutch_exec",
-			Description: "Execute a command inside a Hutch sandbox.",
+			Description: "Execute a command inside a Hutch sandbox. It is killed after timeout seconds (default 300, at most 3600) and the result says timed_out. With detach it returns a command id at once; read it with hutch_get_command.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -191,8 +191,40 @@ func toolDefinitions() []toolDefinition {
 						"type":        "string",
 						"description": "Optional user to execute the command as.",
 					},
+					"env": map[string]any{
+						"type":                 "object",
+						"additionalProperties": map[string]any{"type": "string"},
+						"description":          "Environment variables for the command. Never stored or logged.",
+					},
+					"stdin": map[string]any{
+						"type":        "string",
+						"description": "Input for the command. Never stored or logged.",
+					},
+					"timeout": map[string]any{
+						"type":        "integer",
+						"minimum":     1,
+						"maximum":     3600,
+						"description": "Seconds before the command's process group is killed. Default 300.",
+					},
+					"detach": map[string]any{
+						"type":        "boolean",
+						"description": "Return a command id at once instead of waiting; read it with hutch_get_command.",
+					},
 				},
 				"required":             []string{"box"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "hutch_get_command",
+			Description: "Read a detached command: its status (running, exited, timed_out, failed), exit code and output. Each stream keeps its first 1 MiB (truncated says when more was dropped). Commands are kept in memory, so they are gone when hutchd restarts.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"box": map[string]any{"type": "string", "description": "Sandbox ID the command runs in."},
+					"id":  map[string]any{"type": "string", "description": "Command id from hutch_exec with detach."},
+				},
+				"required":             []string{"box", "id"},
 				"additionalProperties": false,
 			},
 		},
@@ -433,6 +465,8 @@ func (s *Server) handleToolCall(ctx context.Context, rawParams json.RawMessage) 
 		return s.toolCreateBox(ctx, args)
 	case "hutch_exec":
 		return s.toolExec(ctx, args)
+	case "hutch_get_command":
+		return s.toolGetCommand(ctx, args)
 	case "hutch_run_agent":
 		return s.toolRunAgent(ctx, args)
 	case "hutch_read_file":
@@ -605,11 +639,39 @@ func (s *Server) toolExec(ctx context.Context, raw json.RawMessage) (*toolCallRe
 	if errRes := s.ensureBackend(); errRes != nil {
 		return errRes, nil
 	}
+	if req.Detach {
+		cmd, err := s.backend.StartCommand(ctx, req)
+		if err != nil {
+			return toolErrorResult(err), nil
+		}
+		return toolJSONResult(cmd, cmd, false), nil
+	}
 	res, err := s.backend.Exec(ctx, req)
 	if err != nil {
 		return toolErrorResult(err), nil
 	}
 	return toolJSONResult(res, res, false), nil
+}
+
+func (s *Server) toolGetCommand(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var args struct {
+		Box string `json:"box"`
+		ID  string `json:"id"`
+	}
+	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if strings.TrimSpace(args.Box) == "" || strings.TrimSpace(args.ID) == "" {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "box and id are required"}
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	cmd, err := s.backend.GetCommand(ctx, args.Box, args.ID)
+	if err != nil {
+		return toolErrorResult(err), nil
+	}
+	return toolJSONResult(cmd, cmd, false), nil
 }
 
 func (s *Server) toolRunAgent(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {

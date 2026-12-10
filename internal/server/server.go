@@ -55,6 +55,7 @@ type Server struct {
 	recorded sync.Map // projects whose ID record is in the bucket
 	chunks   chunkGuard
 	prCache  sync.Map // box + branch → cachedPR: the last pull request lookup
+	cmds     commandTable
 	backupMu sync.Mutex
 	// The last backup's time and the changes it covered; guarded by backupMu.
 	lastBackup time.Time

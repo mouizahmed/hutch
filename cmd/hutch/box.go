@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"slices"
 	"strconv"
@@ -280,22 +281,63 @@ name). The copy is made on the machine the box is on.`,
 	}
 	ls.Flags().BoolVar(&lsJSON, "json", false, "print as JSON")
 
-	var user string
+	var (
+		user    string
+		timeout time.Duration
+		envs    []string
+		detach  bool
+	)
 	execCmd := &cobra.Command{
 		Use:     "exec <box> -- <command> [args...]",
 		Short:   "Run one command in a box; output and exit code",
+		Long:    "Run one command in a box and print its output and exit code. Input piped to hutch exec reaches the command's stdin.\n\n--timeout kills the command's process group when it expires and exits 124. --env sets a variable for the command only; KEY alone takes the value from your own environment, so a secret stays off the command line. Env and stdin are never stored or logged.\n\n--detach starts the command and prints its ID at once; read it with hutch command. The server keeps detached commands in memory, so a restart loses them.",
 		GroupID: "boxes",
 		Args:    cobra.MinimumNArgs(2),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			p := api.ExecParams{ID: args[0], Argv: args[1:], User: user}
+			for _, e := range envs {
+				if !strings.Contains(e, "=") {
+					v, ok := os.LookupEnv(e)
+					if !ok {
+						return fmt.Errorf("--env %s: not set in your environment", e)
+					}
+					e += "=" + v
+				}
+				p.Env = append(p.Env, e)
+			}
+			piped := !term.IsTerminal(int(os.Stdin.Fd()))
+			if detach {
+				d := api.DetachParams{ExecParams: p, TimeoutSec: int(math.Ceil(timeout.Seconds()))}
+				if piped {
+					var err error
+					if d.Stdin, err = io.ReadAll(os.Stdin); err != nil {
+						return err
+					}
+				}
+				var c api.Command
+				if err := rpc.Call(ctx, sess, api.BoxExecDetach, d, &c); err != nil {
+					return err
+				}
+				fmt.Println(c.ID)
+				return nil
+			}
+			if timeout > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, timeout)
+				defer cancel()
+			}
 			var code int
 			var err error
-			if term.IsTerminal(int(os.Stdin.Fd())) {
+			if !piped {
 				code, err = rpc.Exec(ctx, sess, api.BoxExec, p, os.Stdout, os.Stderr)
 			} else {
 				code, err = execWithInput(ctx, sess, p, os.Stdin, os.Stdout, os.Stderr)
 			}
 			if err != nil {
+				if timeout > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+					fmt.Fprintf(os.Stderr, "hutch: timed out after %s; the command was killed\n", timeout)
+					return exitError(124)
+				}
 				return err
 			}
 			if code != 0 {
@@ -305,6 +347,44 @@ name). The copy is made on the machine the box is on.`,
 		}),
 	}
 	execCmd.Flags().StringVar(&user, "user", "dev", "user to run as")
+	execCmd.Flags().DurationVar(&timeout, "timeout", 0, "kill the command after this long, such as 30s or 5m; 0 is no limit")
+	execCmd.Flags().StringArrayVarP(&envs, "env", "e", nil, "set KEY=VALUE for the command; KEY alone takes it from your environment (repeatable)")
+	execCmd.Flags().BoolVar(&detach, "detach", false, "start the command, print its ID and return; read it with hutch command")
+
+	var commandJSON bool
+	commandCmd := &cobra.Command{
+		Use:     "command <box> <id>",
+		Short:   "Show a detached command's status and output",
+		Long:    "Show the status of a command started with hutch exec --detach, and its output. Each stream keeps its first 1 MiB; the command stays readable after it ends, until the server restarts or newer commands push it out (the newest 256 are kept).",
+		GroupID: "boxes",
+		Args:    cobra.ExactArgs(2),
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
+			var c api.Command
+			if err := rpc.Call(ctx, sess, api.BoxCommand, api.CommandParams{Box: args[0], ID: args[1]}, &c); err != nil {
+				return err
+			}
+			if commandJSON {
+				enc := json.NewEncoder(os.Stdout)
+				enc.SetIndent("", "  ")
+				return enc.Encode(c)
+			}
+			os.Stdout.WriteString(c.Stdout)
+			os.Stderr.WriteString(c.Stderr)
+			status := c.Status
+			switch c.Status {
+			case api.CommandExited:
+				status += fmt.Sprintf(" with code %d", c.ExitCode)
+			case api.CommandFailed:
+				status += ": " + c.Error
+			}
+			if c.Truncated {
+				status += " (output truncated)"
+			}
+			fmt.Fprintln(os.Stderr, "hutch:", status)
+			return nil
+		}),
+	}
+	commandCmd.Flags().BoolVar(&commandJSON, "json", false, "print as JSON")
 
 	var follow, interactive bool
 	console := &cobra.Command{
@@ -378,7 +458,7 @@ name). The copy is made on the machine the box is on.`,
 	rm.Flags().BoolVarP(&force, "force", "f", false, "remove it even with uncommitted files or unpushed commits")
 
 	return []*cobra.Command{
-		newCmd, forkCmd, ls, execCmd, console,
+		newCmd, forkCmd, ls, execCmd, commandCmd, console,
 		state("sleep", "Snapshot a box and stop its VM", api.BoxSleep),
 		state("wake", "Restore a sleeping box", api.BoxWake),
 		rm,

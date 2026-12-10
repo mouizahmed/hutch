@@ -218,6 +218,28 @@ export interface ExecResult {
   exit_code: number;
   stdout: string;
   stderr: string;
+  timed_out: boolean;
+}
+
+/** A detached command: its output is bounded (1 MiB per stream) and kept in hutchd's memory. */
+export interface ExecBody {
+  command: string;
+  dir?: string | undefined;
+  user?: string | undefined;
+  env?: Record<string, string> | undefined;
+  /** Seconds; the server's default is 300 and its maximum 3600. */
+  timeout?: number | undefined;
+}
+
+export interface DetachedCommand {
+  id: string;
+  box: string;
+  status: "running" | "exited" | "timed_out" | "failed";
+  exit_code: number;
+  stdout: string;
+  stderr: string;
+  truncated: boolean;
+  error?: string;
 }
 
 export interface PRResult {
@@ -795,11 +817,21 @@ export class HutchAPI {
       { method: "POST" },
     );
   }
-  execBox(boxId: string, body: { command: string; dir?: string | undefined; user?: string | undefined }, wake = false) {
+  execBox(boxId: string, body: ExecBody, wake = false) {
     return this.request<ExecResult>(`/v1/boxes/${encodeURIComponent(boxId)}/exec${wake ? "?wake=1" : ""}`, {
       method: "POST",
       body: JSON.stringify(body),
     });
+  }
+  /** Starts a command that keeps running after the request returns. */
+  detachBox(boxId: string, body: ExecBody, wake = false) {
+    return this.request<DetachedCommand>(`/v1/boxes/${encodeURIComponent(boxId)}/exec${wake ? "?wake=1" : ""}`, {
+      method: "POST",
+      body: JSON.stringify({ ...body, detach: true }),
+    });
+  }
+  getCommand(boxId: string, id: string) {
+    return this.request<DetachedCommand>(`/v1/boxes/${encodeURIComponent(boxId)}/commands/${encodeURIComponent(id)}`);
   }
   openPR(repo: GitRepo, body: { base?: string | undefined; title?: string | undefined; body?: string | undefined; draft?: boolean | undefined }, wake = false) {
     const box = typeof repo === "string" ? repo : repo.box;
