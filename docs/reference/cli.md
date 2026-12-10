@@ -51,6 +51,16 @@ hutch console <box> [flags]
 | `-f`, `--follow` | keep printing new output |
 | `-i`, `--interactive` | type into the console of a running box (root shell) |
 
+### hutch cp
+
+Copy one file between this machine and a box, byte for byte, so binaries and archives work. Give the box side as `<box>`:`<path>`: as the destination to upload (hutch cp ./data.tar.gz misty-owl:data/) or as the source to download (hutch cp misty-owl:out.bin ./out.bin).
+
+A relative box path is under /workspace. A destination that is a folder, or ends in /, gets the file's own name. Uploading creates missing folders and replaces the file if it exists. The copy streams, with no size limit.
+
+```text
+hutch cp <local> <box>:<path>
+```
+
 ### hutch diff
 
 Show a box's changes against its base, committed or not.

@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -301,6 +302,89 @@ func testWorkspaceFiles(t *testing.T, noFind bool) {
 	must(err)
 	wantStatus(t, doHTTPJSON(t, http.MethodGet, base+"/list", ro.Secret, nil), http.StatusOK, "ro list")
 	wantStatus(t, doHTTPJSON(t, http.MethodPut, base+"/file", ro.Secret, map[string]any{"path": "x", "content": "x"}), http.StatusForbidden, "ro write")
+}
+
+// A file with every byte value goes in raw through each upload route, and the
+// MCP tool with base64, and comes back byte for byte from the download route.
+func TestHTTPBinaryUpload(t *testing.T) {
+	s, err := New(Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(t.TempDir(), "ws")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mux, streams := (&localBoxExec{root: root}).mux()
+	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "host", Online: true, CPUs: 4, MemMiB: 8192}, mux, streams)
+	if err := s.store.putBox(api.Box{ID: "b1", Worker: "w1", State: "running", Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	admin, err := s.createToken(api.TokenCreateParams{Name: "admin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(s.HTTPHandler())
+	defer ts.Close()
+
+	all := make([]byte, 256)
+	for i := range all {
+		all[i] = byte(i)
+	}
+	put := func(path string, body []byte) *http.Response {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPut, ts.URL+"/v1/boxes/b1/"+path, bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+admin.Secret)
+		req.Header.Set("Content-Type", "application/octet-stream")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	download := func(name string) []byte {
+		t.Helper()
+		return wantStatus(t, doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/boxes/b1/workspace/download?path="+name, admin.Secret, nil), http.StatusOK, "download "+name)
+	}
+
+	wantStatus(t, put("workspace/file?path=sub/ws.bin", all), http.StatusOK, "raw upload to the workspace route")
+	wantStatus(t, put("files?path=files.bin", all), http.StatusOK, "raw upload to the files route")
+	for _, name := range []string{"sub/ws.bin", "files.bin"} {
+		if got := download(name); !bytes.Equal(got, all) {
+			t.Fatalf("%s came back as % x, want every byte value", name, got)
+		}
+	}
+
+	// The MCP tool takes the same bytes as base64.
+	resp := doHTTPJSON(t, http.MethodPost, ts.URL+"/mcp", admin.Secret, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{
+		"name": "hutch_write_file", "arguments": map[string]any{"box": "b1", "path": "mcp.bin", "encoding": "base64", "content": base64.StdEncoding.EncodeToString(all)},
+	}})
+	if body := wantStatus(t, resp, http.StatusOK, "mcp write"); !strings.Contains(string(body), `"bytes":256`) {
+		t.Fatalf("mcp write = %s", body)
+	}
+	if got := download("mcp.bin"); !bytes.Equal(got, all) {
+		t.Fatalf("mcp.bin came back as % x, want every byte value", got)
+	}
+
+	// The workspace route still refuses to replace a file unless told to.
+	wantStatus(t, put("workspace/file?path=files.bin", []byte("x")), http.StatusConflict, "raw upload over an existing file")
+	wantStatus(t, put("workspace/file?path=files.bin&overwrite=1", []byte("x")), http.StatusOK, "raw upload with overwrite")
+	if got := download("files.bin"); string(got) != "x" {
+		t.Fatalf("files.bin = %q after overwrite", got)
+	}
+
+	// An upload over the limit is refused, and nothing is written.
+	big := make([]byte, maxUploadBytes+1)
+	wantStatus(t, put("workspace/file?path=big-ws.bin", big), http.StatusRequestEntityTooLarge, "oversized upload, workspace route")
+	wantStatus(t, put("files?path=big-files.bin", big), http.StatusRequestEntityTooLarge, "oversized upload, files route")
+	for _, name := range []string{"big-ws.bin", "big-files.bin"} {
+		if _, err := os.Stat(filepath.Join(root, name)); err == nil {
+			t.Fatalf("%s was written", name)
+		}
+	}
 }
 
 func TestWorkspacePath(t *testing.T) {

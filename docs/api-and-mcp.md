@@ -53,7 +53,8 @@ Scopes: `admin`, `boxes:read`, `boxes:write`, `exec`, `run`, `events`. Add `--bo
 - `POST /v1/boxes/{id}/exec` — run command, returns `{exit_code, stdout, stderr, timed_out}`; see [Running commands](#running-commands)
 - `GET /v1/boxes/{id}/commands/{cid}` — a detached command's status and output
 - `POST /v1/boxes/{id}/run` — headless structured agent run (JSON summary, or SSE stream with `"stream": true` / `Accept: text/event-stream`; `"provider"` names a custom provider, as `hutch run --provider`)
-- `GET /v1/boxes/{id}/files?path=...`, `PUT /v1/boxes/{id}/files` — read/list/write files in `/workspace`
+- `GET /v1/boxes/{id}/files?path=...`, `PUT /v1/boxes/{id}/files` — read/list/write files in `/workspace`; see [Uploading files](#uploading-files)
+- `GET /v1/boxes/{id}/workspace/download?path=...` — download a `/workspace` file as `application/octet-stream` (up to 32 MiB)
 - `GET /v1/boxes/{id}/diff` — git branch, short status, and diff
 - `GET /v1/boxes/{id}/threads`, `POST /v1/boxes/{id}/threads`
 - `GET /v1/boxes/{id}/attach` — WebSocket PTY attach (native v4 thread or `?shell=true`, binary stdin/stdout frames + JSON `resize`/`visibility`/`exit` control frames; supports `Authorization: Bearer` or `?token=` for browsers)
@@ -90,6 +91,17 @@ curl -s $HUTCH_API_URL/v1/boxes/misty-owl/commands/cmd_9f2c... -H "Authorization
 `GET /v1/boxes/{id}/commands/{cid}` returns `status` (`running`, `exited`, `timed_out`, or `failed` with `error`), `exit_code`, `stdout`, `stderr`, `started` and `finished`. It needs the `exec` scope on the box and works after the command ends. Each output stream keeps its **first 1 MiB**; `truncated` is `true` once more was dropped. hutchd keeps detached commands in memory: the newest 256 are kept, at most 64 run at once (`conflict` beyond that), and a restart loses them. A detached command has the same timeout default and maximum as any other, so pass `timeout` for a job that runs longer than 5 minutes.
 
 `hutch exec <box> --timeout 30s -e KEY=VALUE -- cmd` and `--detach` do the same from the CLI (piped input is the stdin; `hutch exec` has no default timeout and no maximum); `hutch command <box> <id>` reads a detached command. The console's "Run a command" drawer has timeout, environment and detach fields, and lists the detached runs it started so a reopened drawer shows their output.
+
+### Uploading files
+
+`PUT /v1/boxes/{id}/files` writes a file anywhere in the box. Send JSON, `{"path": "notes.txt", "content": "text"}`, for text. For anything else, send the file's bytes as the body with `Content-Type: application/octet-stream` and the path in the query:
+
+```bash
+curl -X PUT -H "Authorization: Bearer $HUTCH_API_TOKEN" -H "Content-Type: application/octet-stream" \
+  --data-binary @data.tar.gz "http://127.0.0.1:7420/v1/boxes/misty-owl/files?path=data/data.tar.gz"
+```
+
+A relative path is under `/workspace`; missing folders are created and an existing file is replaced. `PUT /v1/boxes/{id}/workspace/file` (the console's editor route) takes the same raw body, with `path`, `base_revision` and `overwrite` as query parameters; without `overwrite=1` it refuses to replace an existing file (`409`). A raw upload may be up to 32 MiB, the same as a download; a larger body is refused with `413` (`too_large`) and nothing is written. The JSON form stops at 16 MiB, and the workspace route's JSON form at 8 MiB. `hutch cp` has no limit.
 
 ### Errors
 
@@ -135,6 +147,7 @@ Normalized event types: `session`, `text`, `thinking`, `tool_use`, `tool_result`
 - `hutch_drain_machine` and `hutch_undrain_machine` require `admin` and take a machine `id`. Draining stops new placements. Undraining allows them again.
 - `hutch_create_box` takes the same fields as `POST /v1/boxes`: `id`, `project`, `image`, `branch`, `worker`, `vcpus`, `mem_mib`, `disk_bytes`, `from` (copy a box), `egress` (`open`, `allowlist` or `deny`) with `domains`, and `thread`, a terminal to start once the box exists: `{"agent": "codex", "prompt": "...", "model": "...", "provider": "..."}` or `{"cmd": "..."}` (`cmd` can't be combined with the others). It returns the box and the started `thread`; if the terminal fails to start, the box stays and `thread_error` says why. `dry_run: true` (with a `project`) returns the placement plan and creates nothing.
 - `hutch_exec` takes `env`, `stdin`, `timeout` (default 300, at most 3600 seconds) and `detach`, as `POST /v1/boxes/{id}/exec` does, and returns `timed_out`. A detached run returns a command; `hutch_get_command` (`box`, `id`) reads its status and output.
+- `hutch_write_file` takes `content` as text, or as base64 with `"encoding": "base64"` to write binary files. The MCP request body is JSON, so keep base64 content under about 12 MiB; `PUT /v1/boxes/{id}/files` with a raw body goes up to 32 MiB.
 - `hutch_fork_box` copies a box into a new one: its disk and, if it is running, its memory as they are now (`POST /v1/boxes/{id}/fork`).
 - `hutch_wait` blocks until a box or one of its threads reaches a state: `idle` (the default: the thread, or every agent thread, has finished its turn), `exited`, `asleep` or `awake`. It returns the box and its threads with `met`, or `timed_out` after `timeout_seconds` (default 300, at most 3600). Over stdio, `hutch mcp` handles requests concurrently, so a wait doesn't hold up other calls, and `notifications/cancelled` ends one.
 

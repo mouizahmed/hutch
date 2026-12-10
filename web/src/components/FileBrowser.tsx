@@ -39,6 +39,9 @@ interface OpenFile {
 // Dirty buffers survive leaving the page (and coming back) for the life of the tab.
 const openFilesCache = new Map<string, { files: OpenFile[]; active: string | null }>();
 
+// What the server accepts in one raw upload.
+const maxUploadBytes = 32 * 1024 * 1024;
+
 function parentOf(p: string): string {
   const i = p.lastIndexOf("/");
   return i < 0 ? "" : p.slice(0, i);
@@ -98,6 +101,8 @@ export function FileBrowser({
     | null
   >(null);
   const [waking, setWaking] = useState(false);
+  const [dropping, setDropping] = useState(false);
+  const uploadInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     openFilesCache.set(box.id, { files, active });
@@ -242,6 +247,29 @@ export function FileBrowser({
       onNotify(errText(err, "Delete failed"));
     }
     void loadDir(parentOf(e.path));
+  };
+
+  // Files go in as raw bytes, into the selected folder. One that exists is
+  // replaced only after a confirmation.
+  const uploadFiles = async (list: File[], dir: string) => {
+    for (const f of list) {
+      const p = joinPath(dir, f.name);
+      try {
+        if (f.size > maxUploadBytes) throw new Error(`${f.name} is over ${fmtSize(maxUploadBytes)}; use hutch cp`);
+        try {
+          await api.uploadWorkspaceFile(box.id, p, f);
+        } catch (err) {
+          if (!(err instanceof APIError && err.status === 409)) throw err;
+          if (!window.confirm(`${p} already exists in ${box.id}. Replace it?`)) continue;
+          await api.uploadWorkspaceFile(box.id, p, f, true);
+        }
+        onNotify(`Uploaded ${p}`);
+      } catch (err) {
+        onNotify(errText(err, `Upload of ${f.name} failed`));
+      }
+    }
+    setExpanded((prev) => new Set(prev).add(dir));
+    void loadDir(dir);
   };
 
   const submitDialog = async (name: string) => {
@@ -473,7 +501,23 @@ export function FileBrowser({
       <div className="flex min-h-0 flex-1 overflow-hidden rounded-[2px] border border-line bg-surface">
         {/* Tree */}
         <div
-          className={`${treeOpen ? "flex" : "hidden"} w-full min-w-0 flex-col border-r border-line md:flex md:w-[300px] md:shrink-0`}
+          onDragOver={(e) => {
+            if (!e.dataTransfer.types.includes("Files")) return;
+            e.preventDefault();
+            setDropping(true);
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false);
+          }}
+          onDrop={(e) => {
+            if (!e.dataTransfer.types.includes("Files")) return;
+            e.preventDefault();
+            setDropping(false);
+            void uploadFiles(Array.from(e.dataTransfer.files), selectedDir);
+          }}
+          className={`${treeOpen ? "flex" : "hidden"} w-full min-w-0 flex-col border-r border-line md:flex md:w-[300px] md:shrink-0 ${
+            dropping ? "bg-accent-bg" : ""
+          }`}
         >
           <div className="flex items-center justify-between gap-1 border-b border-line px-3 py-2">
             <span className="truncate font-mono text-[12px] text-ink-3">/workspace/{selectedDir}</span>
@@ -484,6 +528,24 @@ export function FileBrowser({
               <IconBtn title="New folder" onClick={() => setDialog({ kind: "new-folder", dir: selectedDir })}>
                 <Folder className="h-4 w-4" />
               </IconBtn>
+              <input
+                ref={uploadInput}
+                type="file"
+                multiple
+                hidden
+                onChange={(e) => {
+                  void uploadFiles(Array.from(e.target.files ?? []), selectedDir);
+                  e.target.value = "";
+                }}
+              />
+              <button
+                type="button"
+                title={`Upload files to /workspace/${selectedDir} (or drop them here)`}
+                onClick={() => uploadInput.current?.click()}
+                className="inline-flex h-7 items-center rounded-[2px] px-2 text-[12px] text-ink-2 hover:bg-surface-2 hover:text-ink"
+              >
+                Upload
+              </button>
               <IconBtn
                 title="Refresh"
                 onClick={() => {

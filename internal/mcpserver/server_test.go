@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1293,5 +1294,35 @@ func TestRemoveBoxPassesForce(t *testing.T) {
 	}
 	if len(fb.forced) != 2 || fb.forced[0] || !fb.forced[1] {
 		t.Fatalf("force per call = %v, want [false true]", fb.forced)
+	}
+}
+
+func TestWriteFileBase64(t *testing.T) {
+	fb := newFakeBackend()
+	srv := New(fb, "1.0.0")
+	all := make([]byte, 256)
+	for i := range all {
+		all[i] = byte(i)
+	}
+	call := func(args map[string]any) decodedRPCResponse {
+		t.Helper()
+		payload, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "hutch_write_file", "arguments": args}})
+		resp, _ := callRPC(t, srv, string(payload))
+		return resp
+	}
+	resp := call(map[string]any{"box": "box-1", "path": "/workspace/all.bin", "encoding": "base64", "content": base64.StdEncoding.EncodeToString(all)})
+	if resp.Error != nil {
+		t.Fatalf("base64 write: %+v", resp.Error)
+	}
+	if got := fb.files["box-1"]["/workspace/all.bin"]; got != string(all) {
+		t.Fatalf("backend got % x, want every byte value", got)
+	}
+	for _, args := range []map[string]any{
+		{"box": "box-1", "path": "/workspace/x", "encoding": "base64", "content": "not base64!"},
+		{"box": "box-1", "path": "/workspace/x", "encoding": "rot13", "content": "x"},
+	} {
+		if resp := call(args); resp.Error == nil || resp.Error.Code != errCodeInvalidParams {
+			t.Fatalf("%v: want invalid params, got %+v", args, resp)
+		}
 	}
 }

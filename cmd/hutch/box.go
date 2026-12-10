@@ -8,6 +8,9 @@ import (
 	"io"
 	"math"
 	"os"
+	"path"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -386,6 +389,55 @@ name). The copy is made on the machine the box is on.`,
 	}
 	commandCmd.Flags().BoolVar(&commandJSON, "json", false, "print as JSON")
 
+	cp := &cobra.Command{
+		Use:   "cp <local> <box>:<path>",
+		Short: "Copy a file into a box, or out of it",
+		Long: `Copy one file between this machine and a box, byte for byte, so binaries and archives work. Give the box side as <box>:<path>: as the destination to upload (hutch cp ./data.tar.gz misty-owl:data/) or as the source to download (hutch cp misty-owl:out.bin ./out.bin).
+
+A relative box path is under /workspace. A destination that is a folder, or ends in /, gets the file's own name. Uploading creates missing folders and replaces the file if it exists. The copy streams, with no size limit.`,
+		GroupID: "boxes",
+		Args:    cobra.ExactArgs(2),
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
+			srcBox, srcPath, srcRemote := splitBoxPath(args[0])
+			dstBox, dstPath, dstRemote := splitBoxPath(args[1])
+			if srcRemote == dstRemote {
+				return errors.New("one side must be <box>:<path>, the other a local path")
+			}
+			if dstRemote {
+				f, err := os.Open(args[0])
+				if err != nil {
+					return err
+				}
+				defer f.Close()
+				if st, err := f.Stat(); err != nil || st.IsDir() {
+					return fmt.Errorf("%s is not a file", args[0])
+				}
+				// $2 is the name a folder destination gets.
+				script := `p=$1; case $p in /*) ;; *) p=/workspace/$p;; esac
+if [ -d "$p" ] || [ "${p%/}" != "$p" ]; then p=${p%/}/$2; fi
+mkdir -p -- "$(dirname -- "$p")" && cat > "$p"`
+				return runCopy(ctx, sess, api.ExecParams{ID: dstBox, User: "dev", Argv: []string{"sh", "-c", script, "sh", dstPath, filepath.Base(args[0])}}, f, io.Discard)
+			}
+			if st, err := os.Stat(args[1]); err == nil && st.IsDir() {
+				args[1] = filepath.Join(args[1], path.Base(srcPath))
+			}
+			out, err := os.Create(args[1])
+			if err != nil {
+				return err
+			}
+			script := `p=$1; case $p in /*) ;; *) p=/workspace/$p;; esac
+cat -- "$p"`
+			err = runCopy(ctx, sess, api.ExecParams{ID: srcBox, User: "dev", Argv: []string{"sh", "-c", script, "sh", srcPath}}, strings.NewReader(""), out)
+			if cerr := out.Close(); err == nil {
+				err = cerr
+			}
+			if err != nil {
+				os.Remove(args[1])
+			}
+			return err
+		}),
+	}
+
 	var follow, interactive bool
 	console := &cobra.Command{
 		Use:     "console <box>",
@@ -458,7 +510,7 @@ name). The copy is made on the machine the box is on.`,
 	rm.Flags().BoolVarP(&force, "force", "f", false, "remove it even with uncommitted files or unpushed commits")
 
 	return []*cobra.Command{
-		newCmd, forkCmd, ls, execCmd, commandCmd, console,
+		newCmd, forkCmd, ls, execCmd, commandCmd, cp, console,
 		state("sleep", "Snapshot a box and stop its VM", api.BoxSleep),
 		state("wake", "Restore a sleeping box", api.BoxWake),
 		rm,
@@ -748,6 +800,28 @@ func printPlan(ctx context.Context, sess *yamux.Session, cfg *config.Config, p a
 		fmt.Printf("warning: %s\n", w)
 	}
 	fmt.Println("Nothing was started (--dry-run).")
+	return nil
+}
+
+// splitBoxPath splits <box>:<path>; ok is false for a local path, one with a
+// slash before its first colon or, on Windows, a drive letter.
+func splitBoxPath(arg string) (box, path string, ok bool) {
+	i := strings.Index(arg, ":")
+	if i <= 0 || strings.ContainsAny(arg[:i], `/\`) || (i == 1 && runtime.GOOS == "windows") {
+		return "", arg, false
+	}
+	return arg[:i], arg[i+1:], true
+}
+
+// runCopy runs a copy script in a box and turns its failure into an error.
+func runCopy(ctx context.Context, sess *yamux.Session, p api.ExecParams, in io.Reader, stdout io.Writer) error {
+	code, err := execWithInput(ctx, sess, p, in, stdout, os.Stderr)
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return exitError(code)
+	}
 	return nil
 }
 
