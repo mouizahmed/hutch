@@ -131,8 +131,9 @@ func (w *Worker) Rename(id, newID string, store *Store) (*Box, error) {
 	return b, nil
 }
 
-// Fork creates a box from a sleeping box's latest snapshot: the disk is reflinked and
-// the memory file is shared copy-on-write until the new box writes to it.
+// Fork creates a box from a sleeping box's snapshot or a running box's newest
+// checkpoint: the disk is reflinked and the memory file is shared copy-on-write
+// until the new box writes to it.
 func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []string, store *Store, egress ...keys.EgressPolicy) (*Box, error) {
 	if !validID.MatchString(srcID) {
 		return nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", srcID)
@@ -194,8 +195,10 @@ func (w *Worker) copyFromSnapshot(srcID, id string) (*Box, error) {
 	if err != nil {
 		return nil, err
 	}
-	if src.State != Asleep {
-		return nil, fmt.Errorf("box %q must be asleep to fork it", srcID)
+	// A running box forks from its newest checkpoint, which the held lock keeps
+	// from being replaced; the source runs on.
+	if src.State != Asleep && (src.State != Running || src.Generation == 0) {
+		return nil, fmt.Errorf("box %q must be asleep or checkpointed to fork it", srcID)
 	}
 	if !w.warm(src.Class) {
 		return nil, fmt.Errorf("box %q has snapshot class %s, this worker runs %s", srcID, src.Class, strings.Join(w.Classes(), ", "))
