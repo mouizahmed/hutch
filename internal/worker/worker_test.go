@@ -5,6 +5,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"os"
@@ -196,5 +197,22 @@ func TestSnapshotGenClearsBaseMemOnPostSnapshotFailure(t *testing.T) {
 	}
 	if len(snapTypes) != 2 || snapTypes[0] != "Diff" || snapTypes[1] != "Full" {
 		t.Fatalf("snapshot_types = %v, want [Diff Full]", snapTypes)
+	}
+}
+
+// Checkpointing a box that went to sleep since it was listed says so with
+// NotRunningError, which hutchd box checkpoint --running skips (MOU-147).
+func TestCheckpointAsleepIsNotRunning(t *testing.T) {
+	w := &Worker{Root: t.TempDir()}
+	if err := os.MkdirAll(filepath.Join(w.Root, "boxes", "b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.save(&Box{ID: "b", State: Asleep}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := w.Checkpoint(t.Context(), "b")
+	var nr NotRunningError
+	if !errors.As(err, &nr) || nr.ID != "b" || err.Error() != `box "b" is asleep` {
+		t.Fatalf("Checkpoint of an asleep box = %v", err)
 	}
 }
