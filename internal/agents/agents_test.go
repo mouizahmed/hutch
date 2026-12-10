@@ -212,3 +212,20 @@ func TestHeadlessArgvErrors(t *testing.T) {
 		t.Errorf("got %v, want error about missing model setting", err)
 	}
 }
+
+// OpenCode takes a bare argument as its project directory, so a prompt goes in
+// --prompt, which is left out without one.
+func TestOpenCodeStartPrompt(t *testing.T) {
+	s := Builtin()
+	got, err := s.Argv("opencode", "", "say hi", AutonomyFull, "openai/gpt-5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"opencode", "--model", "openai/gpt-5", "--prompt=say hi"}; !slices.Equal(got, want) {
+		t.Errorf("StartArgv = %q, want %q", got, want)
+	}
+	got, _ = s.Argv("opencode", "", "", AutonomyFull, "")
+	if want := []string{"opencode"}; !slices.Equal(got, want) {
+		t.Errorf("StartArgv without a prompt = %q, want %q", got, want)
+	}
+}

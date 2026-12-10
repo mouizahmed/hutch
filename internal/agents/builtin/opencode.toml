@@ -1,6 +1,6 @@
 name        = "opencode"
 install     = "curl -fsSL https://opencode.ai/install | bash && mkdir -p ~/.local/bin && ln -sf ~/.opencode/bin/opencode ~/.local/bin/opencode"
-start       = "opencode {prompt}"
+start       = "opencode --prompt={prompt}" # a bare argument is the project directory
 autonomy    = { full = [], ask = [] }
 pick            = "opencode --continue"
 resume          = "opencode --session {session_id}"

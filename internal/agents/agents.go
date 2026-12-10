@@ -582,19 +582,20 @@ func (s Set) agent(name string) (*Adapter, error) {
 }
 
 // fill splits a command template into argv. Flags go where {prompt} is, before
-// the prompt, or at the end.
+// the prompt, or at the end. A word holding {prompt}, like --prompt={prompt}, is
+// left out when there's no prompt.
 func fill(template string, flags []string, prompt, sessionID string) []string {
 	var argv []string
 	placed := false
 	for _, f := range strings.Fields(template) {
-		switch f {
-		case "{session_id}":
+		switch {
+		case f == "{session_id}":
 			argv = append(argv, sessionID)
-		case "{prompt}":
+		case strings.Contains(f, "{prompt}"):
 			argv = append(argv, flags...)
 			placed = true
 			if prompt != "" {
-				argv = append(argv, prompt)
+				argv = append(argv, strings.Replace(f, "{prompt}", prompt, 1))
 			}
 		default:
 			argv = append(argv, f)

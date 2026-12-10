@@ -76,7 +76,7 @@ An adapter is a TOML file describing an agent's CLI. Put yours in `~/.config/hut
 ```toml
 name    = "myagent"
 install = "npm install -g myagent@1.4.0"     # runs as dev in template builds
-start   = "myagent {prompt}"                  # split on spaces; use a wrapper script for shell syntax
+start   = "myagent {prompt}"                  # split on spaces; use a wrapper script for shell syntax. "--prompt={prompt}" passes it as a flag, left out with no prompt
 autonomy = { full = ["--yes"], ask = [] }     # flags for each autonomy setting
 model   = "--model {model}"
 pick    = "myagent sessions"                  # its own picker, for a terminal whose agent exited
