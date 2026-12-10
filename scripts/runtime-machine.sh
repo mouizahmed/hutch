@@ -20,6 +20,9 @@ esac
 
 # The runner's unused Android SDK occupies the space setup needs for XFS.
 sudo rm -rf /usr/local/lib/android
+# The runner's preinstalled Microsoft repository sometimes answers 403, which fails
+# every apt-get update on the machine, including setup's; Hutch needs nothing from it.
+sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
 sudo apt-get update -qq
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openssh-server iproute2 iptables xfsprogs zstd e2fsprogs >/dev/null
 sudo systemctl start ssh
