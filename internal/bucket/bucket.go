@@ -257,6 +257,9 @@ func CheckConditionalDelete(ctx context.Context, b Bucket) error {
 		_ = b.Delete(cleanCtx, probe)
 	}()
 	err := b.DeleteIfMatch(ctx, probe, `"00000000000000000000000000000000"`)
+	if err == nil {
+		return errors.New("bucket must support conditional deletes (If-Match) for garbage collection: it deleted an object whose ETag didn't match")
+	}
 	if !errors.Is(err, ErrChanged) {
 		return fmt.Errorf("bucket must support conditional deletes (If-Match) for garbage collection: %w", err)
 	}
@@ -428,7 +431,7 @@ func (s *S3) Protection(ctx context.Context) (Protection, error) {
 	if err != nil {
 		// AWS answers 404 ObjectLockConfigurationNotFoundError; others may
 		// not have the API.
-		if strings.Contains(err.Error(), "ObjectLockConfigurationNotFound") {
+		if strings.Contains(err.Error(), "ObjectLockConfigurationNotFound") || strings.Contains(err.Error(), "NotImplemented") {
 			return p, nil
 		}
 		return p, err

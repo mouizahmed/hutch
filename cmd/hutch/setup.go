@@ -253,7 +253,7 @@ func bucketForm(init bool) (bucket.Config, string, error) {
 	groups := []*huh.Group{
 		huh.NewGroup(
 			huh.NewInput().Title("Bucket").Description("An S3-compatible bucket with conditional writes, empty at init.").Value(&cfg.Name).Validate(notEmpty),
-			huh.NewInput().Title("Endpoint").Description("Blank for AWS S3; otherwise https://host[:port] (R2, MinIO, Garage).").Value(&cfg.Endpoint),
+			huh.NewInput().Title("Endpoint").Description("Blank for AWS S3; otherwise https://host[:port] (R2, MinIO, RustFS).").Value(&cfg.Endpoint),
 			huh.NewInput().Title("Region").Value(&cfg.Region).Validate(notEmpty),
 			huh.NewInput().Title("Access key").Value(&cfg.AccessKey).Validate(notEmpty),
 			huh.NewInput().Title("Secret key").EchoMode(huh.EchoModePassword).Value(&cfg.SecretKey).Validate(notEmpty),

@@ -7,7 +7,7 @@ import (
 )
 
 // TestProvider runs the bucket's capability probes against a real bucket, given
-// as a Config in JSON in HUTCH_TEST_BUCKET.
+// as a Config in JSON in HUTCH_TEST_BUCKET; HUTCH_TEST_CREATE=1 creates it first.
 func TestProvider(t *testing.T) {
 	raw := os.Getenv("HUTCH_TEST_BUCKET")
 	if raw == "" {
@@ -20,6 +20,11 @@ func TestProvider(t *testing.T) {
 	s, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if os.Getenv("HUTCH_TEST_CREATE") == "1" {
+		if err := s.Create(t.Context()); err != nil {
+			t.Logf("create: %v", err)
+		}
 	}
 	if err := CheckConditionalDelete(t.Context(), s); err != nil {
 		t.Errorf("conditional delete: %v", err)

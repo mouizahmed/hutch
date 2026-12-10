@@ -10,7 +10,7 @@ Setup offers one; to add it later:
 hutch machine bucket
 ```
 
-You need an empty S3-compatible bucket and a key that can read, write, list, and delete in it. Leave the endpoint blank for AWS S3, or give `https://host[:port]` for another provider, like Cloudflare R2, MinIO, or Garage. The bucket must support conditional writes (`If-None-Match`), which keep two machines from overwriting each other's snapshots, and conditional deletes (`If-Match`), which garbage collection needs. AWS S3 supports both; Hutch checks before it relies on either.
+You need an empty S3-compatible bucket and a key that can read, write, list, and delete in it. Leave the endpoint blank for AWS S3, or give `https://host[:port]` for another provider, like Cloudflare R2, MinIO, or RustFS. The bucket must support conditional writes (`If-None-Match`), which keep two machines from overwriting each other's snapshots, and conditional deletes (`If-Match`), which garbage collection needs. AWS S3 and RustFS support both; Garage (2.1) supports neither. Hutch checks before it relies on either.
 
 Several machines need a bucket: workers write their boxes' snapshots to it.
 
