@@ -35,6 +35,11 @@ var nonAlnum = regexp.MustCompile(`[^A-Za-z0-9]`)
 // claudeKey is the directory Claude Code keeps a working directory's sessions in.
 func claudeKey(dir string) string { return nonAlnum.ReplaceAllString(dir, "-") }
 
+// piKey is the directory pi keeps a working directory's sessions in.
+func piKey(dir string) string {
+	return "--" + strings.NewReplacer("/", "-", "\\", "-", ":", "-").Replace(strings.TrimPrefix(dir, "/")) + "--"
+}
+
 // LatestSession returns the adapter's most recently written session that ran in
 // dir, or nil. Finding sessions by directory depends on the transcript format.
 func LatestSession(a *Adapter, home, dir string) (*Session, error) {
@@ -62,6 +67,16 @@ func LatestSession(a *Adapter, home, dir string) (*Session, error) {
 			return nil
 		})
 		return s, nil
+	case "pi":
+		files, err := filepath.Glob(filepath.Join(root, piKey(dir), "*.jsonl"))
+		if err != nil || len(files) == 0 {
+			return nil, err
+		}
+		newest, at := newestFile(files)
+		// Files are named <timestamp>_<session id>.jsonl.
+		_, id, _ := strings.Cut(strings.TrimSuffix(filepath.Base(newest), ".jsonl"), "_")
+		rel, _ := filepath.Rel(home, newest)
+		return &Session{Agent: a.Name, ID: id, Files: []string{rel}, Modified: at}, nil
 	case "codex":
 		var files []string
 		filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
@@ -124,7 +139,7 @@ func codexMeta(path string) (id, cwd string, subagent bool) {
 }
 
 // Relocate rewrites a session file that ran in from for use in to: its path under
-// home (Claude Code keys sessions by directory) and each mention of the directory
+// home (Claude Code and pi key sessions by directory) and each mention of the directory
 // in it, so the history's file paths point at the code there.
 func Relocate(transcript, rel string, data []byte, from, to string) (string, []byte) {
 	if from == to {
@@ -132,6 +147,9 @@ func Relocate(transcript, rel string, data []byte, from, to string) (string, []b
 	}
 	if transcript == "claude" {
 		rel = strings.Replace(rel, "/"+claudeKey(from)+"/", "/"+claudeKey(to)+"/", 1)
+	}
+	if transcript == "pi" {
+		rel = strings.Replace(rel, "/"+piKey(from)+"/", "/"+piKey(to)+"/", 1)
 	}
 	re := regexp.MustCompile(regexp.QuoteMeta(from) + `([/"\\])`)
 	return rel, re.ReplaceAll(data, []byte(strings.ReplaceAll(to, "$", "$$")+"${1}"))

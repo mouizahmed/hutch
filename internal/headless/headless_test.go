@@ -285,3 +285,37 @@ func TestParseOpenCode2JSON(t *testing.T) {
 		t.Fatalf("events = %+v", got)
 	}
 }
+
+// Lines pi 1.9.0's --mode json printed, trimmed: a bash call, then an answer.
+func TestParsePiJSON(t *testing.T) {
+	lines := []string{
+		`{"type":"session","version":3,"id":"01a26029-a9d3-706f-bbba-8855e7e67e92","timestamp":"2026-12-10T13:34:32.916Z","cwd":"/workspace"}`,
+		`{"type":"agent_start"}`,
+		`{"type":"message_update","usage":{"input":10,"output":5},"assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"PONG"}}`,
+		`{"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"TOOL please"}],"timestamp":1796909672916}}`,
+		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"toolCall","id":"toolu_01","name":"bash","arguments":{"command":"echo hi"}}],"stopReason":"toolUse","usage":{"input":10,"output":7,"cacheRead":0,"cost":{"total":0.00009}}}}`,
+		`{"type":"tool_execution_end","toolCallId":"toolu_01","toolName":"bash","result":{"content":[{"type":"text","text":"hi\n"}],"structuredContent":{"output":"hi\n","truncated":false,"exit_code":0,"wall_time_seconds":0}},"isError":false,"durationMs":4}`,
+		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"PONG turn 2"}],"stopReason":"stop","usage":{"input":10,"output":5,"cacheRead":0,"cost":{"total":0.00007}}}}`,
+		`{"type":"agent_end","messages":[{"role":"assistant","content":[{"type":"toolCall","id":"toolu_01","name":"bash","arguments":{"command":"echo hi"}}],"stopReason":"toolUse","usage":{"input":10,"output":7,"cacheRead":0,"cost":{"total":0.00009}}},{"role":"assistant","content":[{"type":"text","text":"PONG turn 2"}],"stopReason":"stop","usage":{"input":10,"output":5,"cacheRead":0,"cost":{"total":0.00007}}}],"willRetry":false}`,
+		`{"type":"agent_settled","aborted":false}`,
+	}
+	var got []Event
+	for _, line := range lines {
+		got = append(got, ParseLine("pi-json", []byte(line))...)
+	}
+	if len(got) != 5 || got[0].Type != EventSession || got[0].SessionID != "01a26029-a9d3-706f-bbba-8855e7e67e92" ||
+		got[1].Type != EventToolUse || got[1].ToolID != "toolu_01" || got[1].ToolName != "bash" || string(got[1].ToolInput) != `{"command":"echo hi"}` ||
+		got[2].Type != EventToolResult || got[2].ToolID != "toolu_01" || got[2].ToolOutput != "hi\n" || got[2].IsError ||
+		got[3].Type != EventText || got[3].Text != "PONG turn 2" ||
+		got[4].Type != EventResult || got[4].IsError || got[4].Usage == nil || got[4].Usage.InputTokens != 20 || got[4].Usage.OutputTokens != 12 {
+		t.Fatalf("events = %+v", got)
+	}
+
+	// pi exits 0 when the provider refuses; only the final attempt is the outcome.
+	retry := ParseLine("pi-json", []byte(`{"type":"agent_end","messages":[{"role":"assistant","content":[],"stopReason":"error","errorMessage":"529 overloaded"}],"willRetry":true}`))
+	failed := ParseLine("pi-json", []byte(`{"type":"agent_end","messages":[{"role":"assistant","content":[],"stopReason":"error","errorMessage":"401 invalid x-api-key"}],"willRetry":false}`))
+	if len(retry) != 0 || len(failed) != 2 || failed[0].Type != EventError || failed[0].Text != "401 invalid x-api-key" ||
+		failed[1].Type != EventResult || !failed[1].IsError {
+		t.Fatalf("retry = %+v, failed = %+v", retry, failed)
+	}
+}

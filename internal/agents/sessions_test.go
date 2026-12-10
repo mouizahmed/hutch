@@ -23,6 +23,9 @@ func TestSessionHandoff(t *testing.T) {
 	write(".claude/projects/-home-me-app/new/subagents/a.jsonl", "{}\n", time.Minute)
 	write(".claude/projects/-home-me-app-2/newest.jsonl", "{}\n", 0)
 	write(".codex/sessions/2026/10/27/rollout-1-main.jsonl", `{"type":"session_meta","payload":{"id":"main","cwd":"/home/me/app"}}`+"\n", time.Minute)
+	write(".pi/agent/sessions/--home-me-app--/2026-12-10T13-32-10-515Z_old.jsonl", "{}\n", time.Hour)
+	write(".pi/agent/sessions/--home-me-app--/2026-12-10T13-34-32-916Z_01a26029-a9d3.jsonl", "{}\n", time.Minute)
+	write(".pi/agent/sessions/--home-me-app-2--/2026-12-10T13-40-00-000Z_sibling.jsonl", "{}\n", 0)
 	write(".codex/sessions/2026/10/27/rollout-2-sub.jsonl", `{"type":"session_meta","payload":{"id":"sub","cwd":"/home/me/app","parent_thread_id":"main"}}`+"\n", 0)
 
 	s := Builtin()
@@ -33,6 +36,13 @@ func TestSessionHandoff(t *testing.T) {
 	x, _ := LatestSession(s["codex"], home, "/home/me/app")
 	if x == nil || x.ID != "main" {
 		t.Fatalf("codex: %+v", x)
+	}
+	p, _ := LatestSession(s["pi"], home, "/home/me/app")
+	if p == nil || p.ID != "01a26029-a9d3" || len(p.Files) != 1 {
+		t.Fatalf("pi: %+v", p)
+	}
+	if rel, _ := Relocate("pi", p.Files[0], nil, "/home/me/app", "/workspace"); rel != ".pi/agent/sessions/--workspace--/2026-12-10T13-34-32-916Z_01a26029-a9d3.jsonl" {
+		t.Errorf("pi rel %s", rel)
 	}
 
 	data := []byte(`{"cwd":"/home/me/app","file":"/home/me/app/main.go","other":"/home/me/app-2/x"}`)

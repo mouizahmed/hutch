@@ -1,6 +1,6 @@
 # Agents, logins, and MCPs
 
-Hutch runs each agent's own CLI in a box, as you would on your computer. This page covers signing agents in, bringing your agent config and MCP servers into boxes, and adding an agent Hutch doesn't know. Claude Code, Codex, and the GitHub CLI are built in.
+Hutch runs each agent's own CLI in a box, as you would on your computer. This page covers signing agents in, bringing your agent config and MCP servers into boxes, and adding an agent Hutch doesn't know. Claude Code, Codex, OpenCode, pi, and the GitHub CLI are built in.
 
 ## Log in
 
@@ -10,7 +10,7 @@ hutch login claude gh      # or codex, or any of them
 
 The machine signs in to each provider itself, with the tool's own sign-in: GitHub and Codex show a code to enter on their site, and Claude gives you a link, then takes the code it shows, pasted back. No box is involved. Hutch keeps the login on the machine, encrypted, and writes the tool's own login files into boxes. With no names, `hutch login` signs in whatever isn't signed in yet. The web console's Agents & Proxying page does the same.
 
-An agent without a sign-in Hutch knows, such as OpenCode or one you add, uses an API key instead: `hutch auth set <agent>`.
+An agent without a sign-in Hutch knows, such as OpenCode, pi, or one you add, uses an API key instead: `hutch auth set <agent>`.
 
 Every box gets the logins, but never the real tokens. A box holds placeholders, and a proxy on the machine swaps them for the real credentials only in requests to that agent's own hosts, such as `anthropic.com` for Claude. Refreshes happen on the machine, so one box refreshing a login doesn't sign the others out. See the [security model](security.md#credentials) for what this protects and what it doesn't.
 
@@ -90,4 +90,4 @@ token_url   = "https://auth.myagent.dev/oauth/token"   # where its login refresh
 config = ["~/.myagent/config.toml"]           # copied by hutch user sync
 ```
 
-A custom agent runs and signs in like a built-in one. Moving its conversation with `hutch cloud` and `hutch local` needs a transcript format Hutch reads: Claude Code's, Codex's or OpenCode's. OpenCode keeps sessions in a database, so they move through its own export and import: that needs `curl` and the same OpenCode major version on both sides, since OpenCode 1 and 2 can't import each other's sessions. Boxes install OpenCode 2.
+A custom agent runs and signs in like a built-in one. Moving its conversation with `hutch cloud` and `hutch local` needs a transcript format Hutch reads: Claude Code's, Codex's, OpenCode's or pi's. OpenCode keeps sessions in a database, so they move through its own export and import: that needs `curl` and the same OpenCode major version on both sides, since OpenCode 1 and 2 can't import each other's sessions. Boxes install OpenCode 2.
