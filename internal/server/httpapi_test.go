@@ -1147,6 +1147,9 @@ func TestBoxCreationFailures(t *testing.T) {
 			case "bad name":
 				return nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", p.ID)
 			}
+			if p.Image == "nope" {
+				return nil, rpc.Errorf(rpc.Invalid, "no image %q on this machine; images here: base", p.Image)
+			}
 			return api.Box{ID: p.ID, State: api.BoxRunning, Image: p.Image, Created: time.Now().UTC()}, nil
 		},
 		api.BoxGuestVersion: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return 4, nil },
@@ -1193,6 +1196,22 @@ func TestBoxCreationFailures(t *testing.T) {
 	}
 	if _, err := s.store.box("bad name"); err == nil {
 		t.Fatal("a refused box was recorded")
+	}
+
+	// An image the machine lacks is refused, naming the images it has, over
+	// RPC and over POST /v1/boxes, and leaves no box.
+	raw, _ := json.Marshal(api.BootParams{ID: "no-image", Image: "nope"})
+	if _, err := s.boxBoot(t.Context(), raw, nil); rpc.KindOf(err) != rpc.Invalid || !strings.Contains(err.Error(), "images here: base") {
+		t.Fatalf("boot with a missing image: %v", err)
+	}
+	_, _, err := s.createBoxFromReq(t.Context(), &api.APIToken{Scopes: []string{"boxes:write"}}, createBoxHTTPRequest{ID: "no-image-http", Image: "nope"})
+	if rpc.KindOf(err) != rpc.Invalid || !strings.Contains(err.Error(), "images here: base") {
+		t.Fatalf("create with a missing image: %v", err)
+	}
+	for _, id := range []string{"no-image", "no-image-http"} {
+		if _, err := s.store.box(id); err == nil {
+			t.Fatalf("%s recorded after its image was refused", id)
+		}
 	}
 }
 

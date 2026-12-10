@@ -32,6 +32,9 @@ func (w *Worker) Boot(ctx context.Context, id, image string, vcpus, memMiB int, 
 	if image == "" || image == "." || strings.Contains(image, "/") || strings.Contains(image, "..") {
 		return nil, rpc.Errorf(rpc.Invalid, "invalid image name %q", image)
 	}
+	if _, err := os.Stat(filepath.Join(w.imageDir(image), "rootfs.ext4")); errors.Is(err, os.ErrNotExist) {
+		return nil, rpc.Errorf(rpc.Invalid, "no image %q on this machine; images here: %s", image, w.imageNames())
+	}
 	unlock, err := w.lock(id)
 	if err != nil {
 		return nil, err
@@ -64,6 +67,21 @@ func (w *Worker) Boot(ctx context.Context, id, image string, vcpus, memMiB int, 
 		return b, fmt.Errorf("%w (box kept as failed; see its console)", err)
 	}
 	return b, nil
+}
+
+// imageNames lists the images on this machine, for an error that names them.
+func (w *Worker) imageNames() string {
+	var names []string
+	ents, _ := os.ReadDir(filepath.Join(w.Root, "images"))
+	for _, e := range ents {
+		if _, err := os.Stat(filepath.Join(w.imageDir(e.Name()), "rootfs.ext4")); err == nil {
+			names = append(names, e.Name())
+		}
+	}
+	if len(names) == 0 {
+		return "none"
+	}
+	return strings.Join(names, ", ")
 }
 
 // growDisk extends a sparse ext4 image and its filesystem, offline.
