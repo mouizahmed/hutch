@@ -13,3 +13,7 @@ protocols   = ["anthropic", "openai"]
 hosts       = ["api.anthropic.com", "api.openai.com"]
 api_key     = { env = "ANTHROPIC_API_KEY", hosts = ["api.anthropic.com"], base_url_env = "ANTHROPIC_BASE_URL", header = "X-Api-Key" }
 config      = ["~/.config/opencode/opencode.json", "~/.config/opencode/skills/"]
+# Sessions live in this database; hutch cloud and hutch local move them with
+# OpenCode's own export and import (agents.OpenCodeScript), not as files.
+sessions    = "~/.local/share/opencode/opencode.db"
+transcript  = "opencode"

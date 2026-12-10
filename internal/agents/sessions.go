@@ -40,6 +40,8 @@ func claudeKey(dir string) string { return nonAlnum.ReplaceAllString(dir, "-") }
 func LatestSession(a *Adapter, home, dir string) (*Session, error) {
 	root := filepath.Join(home, a.SessionsRoot())
 	switch a.Transcript {
+	case "opencode":
+		return latestOpenCode(a, home, dir)
 	case "claude":
 		keyDir := filepath.Join(root, claudeKey(dir))
 		files, err := filepath.Glob(filepath.Join(keyDir, "*.jsonl"))

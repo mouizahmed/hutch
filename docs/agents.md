@@ -90,4 +90,4 @@ token_url   = "https://auth.myagent.dev/oauth/token"   # where its login refresh
 config = ["~/.myagent/config.toml"]           # copied by hutch user sync
 ```
 
-A custom agent runs and signs in like a built-in one. Moving its conversation with `hutch cloud` and `hutch local` needs a transcript format Hutch reads, which today means Claude Code's or Codex's.
+A custom agent runs and signs in like a built-in one. Moving its conversation with `hutch cloud` and `hutch local` needs a transcript format Hutch reads: Claude Code's, Codex's or OpenCode's. OpenCode keeps sessions in a database, so they move through its own export and import, which needs `curl` and `opencode` on both sides.
