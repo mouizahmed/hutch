@@ -21,6 +21,7 @@ func (s *Server) apiMux() rpc.Mux {
 		api.BoxList:           s.boxList,
 		api.BoxBoot:           s.boxBoot,
 		api.BoxFork:           s.boxFork,
+		api.BoxForkNow:        s.boxForkNow,
 		api.ProjectList:       s.projectList,
 		api.BoxSleep:          s.onBoxWorker(api.BoxSleep),
 		api.BoxWake:           s.boxWake,
@@ -304,6 +305,18 @@ func (s *Server) boxFork(ctx context.Context, params json.RawMessage, out *rpc.O
 		return nil, err
 	}
 	return b, nil
+}
+
+// boxForkNow is what the HTTP API and MCP fork do, for the CLI's full authority:
+// p.Source is forked as it is now, a running box checkpointed first.
+func (s *Server) boxForkNow(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+	var p api.ForkParams
+	if err := rpc.Decode(params, &p); err != nil {
+		return nil, err
+	}
+	b, _, err := s.forkBoxFromReq(ctx, &api.APIToken{Name: "hutch", Scopes: []string{"admin"}}, p.Source,
+		forkHTTPRequest{Name: p.ID, Branch: p.Branch, Worker: p.Worker})
+	return b, err
 }
 
 func (s *Server) workerFor(id string) (*workerConn, error) {
