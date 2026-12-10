@@ -178,6 +178,14 @@ func (h *hub) subscribe() (chan api.Event, []api.Event) {
 	return ch, start
 }
 
+// box is a box as the hub last listed it, with its threads.
+func (h *hub) box(id string) (api.Box, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	b, ok := h.boxes[id]
+	return b, ok
+}
+
 func (h *hub) unsubscribe(ch chan api.Event) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

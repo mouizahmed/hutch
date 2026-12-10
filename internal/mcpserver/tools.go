@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 type toolDefinition struct {
@@ -255,6 +257,65 @@ func toolDefinitions() []toolDefinition {
 			},
 		},
 		{
+			Name:        "hutch_fork_box",
+			Description: "Fork a Hutch sandbox: a new sandbox with a copy of its disk and, if it is running, its memory as they are now.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"box": map[string]any{
+						"type":        "string",
+						"description": "Sandbox ID to fork.",
+					},
+					"name": map[string]any{
+						"type":        "string",
+						"description": "Optional ID for the new sandbox.",
+					},
+					"branch": map[string]any{
+						"type":        "string",
+						"description": "Optional git branch for the new sandbox to work on.",
+					},
+					"worker": map[string]any{
+						"type":        "string",
+						"description": "Optional target worker name.",
+					},
+				},
+				"required":             []string{"box"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name: "hutch_wait",
+			Description: "Wait until a Hutch sandbox or one of its threads reaches a state: idle (an agent finished its turn), exited, asleep or awake. " +
+				"Returns the sandbox and its threads, with met false and timed_out true if the timeout passed first.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"box": map[string]any{
+						"type":        "string",
+						"description": "Sandbox ID.",
+					},
+					"thread": map[string]any{
+						"type":        "integer",
+						"minimum":     1,
+						"description": "Optional thread number; without it, idle and exited mean every agent thread.",
+					},
+					"until": map[string]any{
+						"type":        "string",
+						"enum":        []string{UntilIdle, UntilExited, UntilAsleep, UntilAwake},
+						"description": "State to wait for (default idle).",
+					},
+					"timeout_seconds": map[string]any{
+						"type":        "integer",
+						"minimum":     1,
+						"maximum":     maxWaitSeconds,
+						"description": "How long to wait (default 300).",
+					},
+				},
+				"required":             []string{"box"},
+				"additionalProperties": false,
+			},
+		},
+		{
 			Name:        "hutch_remove_box",
 			Description: "Remove a Hutch sandbox.",
 			InputSchema: map[string]any{
@@ -312,6 +373,10 @@ func (s *Server) handleToolCall(ctx context.Context, rawParams json.RawMessage) 
 		return s.toolSleepBox(ctx, args)
 	case "hutch_remove_box":
 		return s.toolRemoveBox(ctx, args)
+	case "hutch_fork_box":
+		return s.toolForkBox(ctx, args)
+	case "hutch_wait":
+		return s.toolWait(ctx, args)
 	default:
 		return nil, &rpcError{Code: errCodeMethodNotFound, Message: fmt.Sprintf("unknown tool: %s", params.Name)}
 	}
@@ -595,4 +660,106 @@ func (s *Server) toolRemoveBox(ctx context.Context, raw json.RawMessage) (*toolC
 		"id": args.ID,
 	}
 	return toolJSONResult(out, out, false), nil
+}
+
+func (s *Server) toolForkBox(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var req ForkBoxRequest
+	if rpcErr := decodeToolArgs(raw, &req); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if strings.TrimSpace(req.Box) == "" {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "box is required"}
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	box, err := s.backend.ForkBox(ctx, req)
+	if err != nil {
+		return toolErrorResult(err), nil
+	}
+	return toolJSONResult(box, box, false), nil
+}
+
+const (
+	defaultWaitSeconds = 300
+	maxWaitSeconds     = 3600
+)
+
+func (s *Server) toolWait(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var req WaitRequest
+	if rpcErr := decodeToolArgs(raw, &req); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if strings.TrimSpace(req.Box) == "" {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "box is required"}
+	}
+	if req.Thread < 0 {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "thread must be positive"}
+	}
+	switch req.Until {
+	case "":
+		req.Until = UntilIdle
+	case UntilIdle, UntilExited, UntilAsleep, UntilAwake:
+	default:
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: fmt.Sprintf("until must be %s, %s, %s or %s", UntilIdle, UntilExited, UntilAsleep, UntilAwake)}
+	}
+	if req.TimeoutSeconds < 0 || req.TimeoutSeconds > maxWaitSeconds {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: fmt.Sprintf("timeout_seconds must be between 1 and %d", maxWaitSeconds)}
+	}
+	if req.TimeoutSeconds == 0 {
+		req.TimeoutSeconds = defaultWaitSeconds
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	wctx, cancel := context.WithTimeout(ctx, time.Duration(req.TimeoutSeconds)*time.Second)
+	defer cancel()
+	res := WaitResult{Until: req.Until}
+	err := s.backend.Watch(wctx, req.Box, func(box BoxInfo, threads []ThreadInfo) bool {
+		res.Box, res.Threads = box, threads
+		res.Met = req.met(box, threads)
+		return res.Met
+	})
+	switch {
+	case err == nil:
+	case ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded):
+		res.TimedOut = true
+	default:
+		return toolErrorResult(err), nil
+	}
+	if res.Threads == nil {
+		res.Threads = []ThreadInfo{}
+	}
+	return toolJSONResult(res, res, false), nil
+}
+
+// met says whether the box and its threads are what r waits for. A thread
+// that isn't listed (yet) hasn't reached anything.
+func (r WaitRequest) met(box BoxInfo, threads []ThreadInfo) bool {
+	switch r.Until {
+	case UntilAsleep:
+		return box.State == "asleep" || box.State == "archived"
+	case UntilAwake:
+		return box.State == "running"
+	}
+	done := func(t ThreadInfo) bool {
+		if r.Until == UntilExited {
+			return t.State == ThreadExited
+		}
+		return t.State != ThreadWorking && t.State != ThreadVerifying
+	}
+	if r.Thread > 0 {
+		for _, t := range threads {
+			if t.N == r.Thread {
+				return done(t)
+			}
+		}
+		return false
+	}
+	for _, t := range threads {
+		if t.Agent != "" && !done(t) {
+			return false
+		}
+	}
+	return true
 }

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +24,7 @@ type fakeBackend struct {
 	execFn  func(req ExecRequest) (ExecResult, error)
 	agentFn func(req RunAgentRequest) (RunAgentResult, error)
 	diffBy  map[string]GitDiffResult
+	threads map[string][]ThreadInfo
 }
 
 func newFakeBackend() *fakeBackend {
@@ -264,6 +266,65 @@ func (f *fakeBackend) GitDiff(_ context.Context, box string) (GitDiffResult, err
 	return diff, nil
 }
 
+func (f *fakeBackend) ForkBox(_ context.Context, req ForkBoxRequest) (BoxInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.checkErrLocked("ForkBox"); err != nil {
+		return BoxInfo{}, err
+	}
+	src, ok := f.boxes[req.Box]
+	if !ok {
+		return BoxInfo{}, fmt.Errorf("box %q not found", req.Box)
+	}
+	b := src
+	b.ID = req.Name
+	if b.ID == "" {
+		b.ID = req.Box + "-fork"
+	}
+	if req.Branch != "" {
+		b.Branch = req.Branch
+	}
+	f.boxes[b.ID] = b
+	return b, nil
+}
+
+func (f *fakeBackend) setState(box, state string, threads ...ThreadInfo) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	b := f.boxes[box]
+	b.State = state
+	f.boxes[box] = b
+	if f.threads == nil {
+		f.threads = map[string][]ThreadInfo{}
+	}
+	f.threads[box] = threads
+}
+
+// Watch polls: what it reports is the same as an event stream's, only later.
+func (f *fakeBackend) Watch(ctx context.Context, box string, state func(BoxInfo, []ThreadInfo) bool) error {
+	var last string
+	for {
+		f.mu.Lock()
+		b, ok := f.boxes[box]
+		threads := slices.Clone(f.threads[box])
+		f.mu.Unlock()
+		if !ok {
+			return fmt.Errorf("box %q not found", box)
+		}
+		if now := fmt.Sprint(b, threads); now != last {
+			last = now
+			if state(b, threads) {
+				return nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+}
+
 type decodedRPCResponse struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id"`
@@ -373,6 +434,8 @@ func TestToolsListSchemas(t *testing.T) {
 		"hutch_wake_box",
 		"hutch_sleep_box",
 		"hutch_remove_box",
+		"hutch_fork_box",
+		"hutch_wait",
 	}
 	if len(parsed.Tools) != len(wantNames) {
 		t.Fatalf("got %d tools, want %d", len(parsed.Tools), len(wantNames))
@@ -764,27 +827,36 @@ func TestServeStdioAndLargePayload(t *testing.T) {
 		t.Fatalf("marshal write params: %v", err)
 	}
 
-	var input bytes.Buffer
-	input.WriteString(`{"jsonrpc":"2.0","id":1,"method":"initialize"}` + "\n")
-	input.WriteString(`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n")
-	input.WriteString("\n") // blank line should be skipped
-	input.WriteString(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":` + string(writeParams) + `}` + "\n")
-	input.WriteString(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"hutch_read_file","arguments":{"box":"box-1","path":"/workspace/large.txt"}}}` + "\n")
-	input.WriteString(`{"jsonrpc":"2.0","id":4,"method":"ping"}`) // trailing line without newline
-
-	var output bytes.Buffer
-	if err := srv.ServeStdio(context.Background(), &input, &output); err != nil {
-		t.Fatalf("ServeStdio returned error: %v", err)
+	// Requests run concurrently, so the read goes in a session after the write's.
+	serve := func(input string) []string {
+		t.Helper()
+		var output bytes.Buffer
+		if err := srv.ServeStdio(context.Background(), strings.NewReader(input), &output); err != nil {
+			t.Fatalf("ServeStdio returned error: %v", err)
+		}
+		return strings.Split(strings.TrimSpace(output.String()), "\n")
 	}
-
-	lines := strings.Split(strings.TrimSpace(output.String()), "\n")
-	if len(lines) != 4 {
-		t.Fatalf("got %d responses, want 4", len(lines))
+	lines := serve(`{"jsonrpc":"2.0","id":1,"method":"initialize"}` + "\n" +
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
+		"\n" + // blank line should be skipped
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":` + string(writeParams) + `}` + "\n")
+	if len(lines) != 2 {
+		t.Fatalf("got %d responses, want 2", len(lines))
+	}
+	lines = serve(`{"jsonrpc":"2.0","id":4,"method":"ping"}` + "\n" +
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"hutch_read_file","arguments":{"box":"box-1","path":"/workspace/large.txt"}}}`) // trailing line without newline
+	if len(lines) != 2 {
+		t.Fatalf("got %d responses, want 2", len(lines))
+	}
+	for _, l := range lines {
+		if strings.Contains(l, `"id":3`) {
+			lines[0] = l
+		}
 	}
 
 	// Verify response #3 (hutch_read_file) round-tripped the entire 192 KiB payload.
 	var readResp decodedRPCResponse
-	if err := json.Unmarshal([]byte(lines[2]), &readResp); err != nil {
+	if err := json.Unmarshal([]byte(lines[0]), &readResp); err != nil {
 		t.Fatalf("unmarshal read response: %v", err)
 	}
 	if readResp.Error != nil {
@@ -902,4 +974,272 @@ func TestHTTPHandler(t *testing.T) {
 			t.Fatalf("status = %d, want 204", rec.Code)
 		}
 	})
+}
+
+func toolCall(t *testing.T, srv *Server, name, args string) (toolCallResult, *rpcError) {
+	t.Helper()
+	resp, ok := callRPC(t, srv, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"`+name+`","arguments":`+args+`}}`)
+	if !ok {
+		t.Fatal("no response")
+	}
+	if resp.Error != nil {
+		return toolCallResult{}, resp.Error
+	}
+	var res toolCallResult
+	if err := json.Unmarshal(resp.Result, &res); err != nil {
+		t.Fatal(err)
+	}
+	return res, nil
+}
+
+func TestForkBoxTool(t *testing.T) {
+	fb := newFakeBackend()
+	srv := New(fb, "1.0.0")
+	res, rpcErr := toolCall(t, srv, "hutch_fork_box", `{"box":"box-1","name":"box-1b","branch":"try-2"}`)
+	if rpcErr != nil || res.IsError {
+		t.Fatalf("fork failed: %+v %+v", rpcErr, res)
+	}
+	var b BoxInfo
+	if err := json.Unmarshal([]byte(res.Content[0].Text), &b); err != nil {
+		t.Fatal(err)
+	}
+	if b.ID != "box-1b" || b.Branch != "try-2" || fb.boxes["box-1b"].ID != "box-1b" {
+		t.Fatalf("got %+v", b)
+	}
+	if _, rpcErr := toolCall(t, srv, "hutch_fork_box", `{"name":"x"}`); rpcErr == nil || rpcErr.Code != errCodeInvalidParams {
+		t.Fatalf("fork without box: %+v", rpcErr)
+	}
+	if _, rpcErr := toolCall(t, srv, "hutch_fork_box", `{"box":"box-1","from":"now"}`); rpcErr == nil || rpcErr.Code != errCodeInvalidParams {
+		t.Fatalf("unknown argument: %+v", rpcErr)
+	}
+	if res, _ := toolCall(t, srv, "hutch_fork_box", `{"box":"nope"}`); !res.IsError {
+		t.Fatal("forking a missing box should be a tool error")
+	}
+}
+
+func TestWaitTool(t *testing.T) {
+	decode := func(t *testing.T, res toolCallResult) WaitResult {
+		t.Helper()
+		if res.IsError {
+			t.Fatalf("tool error: %s", res.Content[0].Text)
+		}
+		var w WaitResult
+		if err := json.Unmarshal([]byte(res.Content[0].Text), &w); err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+
+	t.Run("already met", func(t *testing.T) {
+		fb := newFakeBackend()
+		fb.setState("box-1", "running", ThreadInfo{N: 1, Agent: "claude", State: ThreadWaiting})
+		w := decode(t, mustTool(t, New(fb, "1"), "hutch_wait", `{"box":"box-1"}`))
+		if !w.Met || w.TimedOut || w.Until != UntilIdle || len(w.Threads) != 1 {
+			t.Fatalf("got %+v", w)
+		}
+	})
+
+	t.Run("an agent finishing", func(t *testing.T) {
+		fb := newFakeBackend()
+		fb.setState("box-1", "running", ThreadInfo{N: 1, Agent: "claude", State: ThreadWorking}, ThreadInfo{N: 2, State: ThreadWorking})
+		go func() {
+			time.Sleep(50 * time.Millisecond)
+			fb.setState("box-1", "running", ThreadInfo{N: 1, Agent: "claude", State: ThreadVerifying}, ThreadInfo{N: 2, State: ThreadWorking})
+			time.Sleep(50 * time.Millisecond)
+			fb.setState("box-1", "running", ThreadInfo{N: 1, Agent: "claude", State: ThreadWaiting}, ThreadInfo{N: 2, State: ThreadWorking})
+		}()
+		w := decode(t, mustTool(t, New(fb, "1"), "hutch_wait", `{"box":"box-1","timeout_seconds":5}`))
+		if !w.Met || w.Threads[0].State != ThreadWaiting {
+			t.Fatalf("got %+v", w)
+		}
+	})
+
+	t.Run("one thread exiting", func(t *testing.T) {
+		fb := newFakeBackend()
+		fb.setState("box-1", "running", ThreadInfo{N: 1, Agent: "claude", State: ThreadWaiting}, ThreadInfo{N: 2, Agent: "codex", State: ThreadWorking})
+		go func() {
+			time.Sleep(50 * time.Millisecond)
+			fb.setState("box-1", "running", ThreadInfo{N: 1, Agent: "claude", State: ThreadWaiting}, ThreadInfo{N: 2, Agent: "codex", State: ThreadExited})
+		}()
+		w := decode(t, mustTool(t, New(fb, "1"), "hutch_wait", `{"box":"box-1","thread":2,"until":"exited","timeout_seconds":5}`))
+		if !w.Met || w.Threads[1].State != ThreadExited {
+			t.Fatalf("got %+v", w)
+		}
+	})
+
+	t.Run("timeout", func(t *testing.T) {
+		fb := newFakeBackend()
+		start := time.Now()
+		w := decode(t, mustTool(t, New(fb, "1"), "hutch_wait", `{"box":"box-1","until":"asleep","timeout_seconds":1}`))
+		if w.Met || !w.TimedOut || w.Box.State != "running" || time.Since(start) < time.Second {
+			t.Fatalf("got %+v after %s", w, time.Since(start))
+		}
+	})
+
+	t.Run("box removed", func(t *testing.T) {
+		fb := newFakeBackend()
+		go func() {
+			time.Sleep(50 * time.Millisecond)
+			fb.RemoveBox(context.Background(), "box-1")
+		}()
+		res, rpcErr := toolCall(t, New(fb, "1"), "hutch_wait", `{"box":"box-1","until":"asleep","timeout_seconds":5}`)
+		if rpcErr != nil || !res.IsError {
+			t.Fatalf("got %+v %+v", rpcErr, res)
+		}
+	})
+
+	t.Run("invalid", func(t *testing.T) {
+		srv := New(newFakeBackend(), "1")
+		for _, args := range []string{`{}`, `{"box":"box-1","until":"done"}`, `{"box":"box-1","timeout_seconds":3601}`, `{"box":"box-1","thread":-1}`} {
+			if _, rpcErr := toolCall(t, srv, "hutch_wait", args); rpcErr == nil || rpcErr.Code != errCodeInvalidParams {
+				t.Fatalf("%s: got %+v", args, rpcErr)
+			}
+		}
+	})
+}
+
+func mustTool(t *testing.T, srv *Server, name, args string) toolCallResult {
+	t.Helper()
+	res, rpcErr := toolCall(t, srv, name, args)
+	if rpcErr != nil {
+		t.Fatalf("%s: %+v", name, rpcErr)
+	}
+	return res
+}
+
+func TestWaitMet(t *testing.T) {
+	agent := func(n int, state string) ThreadInfo { return ThreadInfo{N: n, Agent: "claude", State: state} }
+	for _, c := range []struct {
+		r       WaitRequest
+		state   string
+		threads []ThreadInfo
+		want    bool
+	}{
+		{WaitRequest{Until: UntilIdle}, "running", nil, true},
+		{WaitRequest{Until: UntilIdle}, "running", []ThreadInfo{agent(1, ThreadWorking)}, false},
+		{WaitRequest{Until: UntilIdle}, "running", []ThreadInfo{agent(1, ThreadVerifying)}, false},
+		{WaitRequest{Until: UntilIdle}, "running", []ThreadInfo{agent(1, ThreadWaiting), agent(2, ThreadExited)}, true},
+		{WaitRequest{Until: UntilIdle}, "running", []ThreadInfo{agent(1, ThreadWaiting), {N: 2, State: ThreadWorking}}, true},
+		{WaitRequest{Until: UntilIdle, Thread: 2}, "running", []ThreadInfo{agent(1, ThreadWaiting)}, false},
+		{WaitRequest{Until: UntilIdle, Thread: 2}, "running", []ThreadInfo{agent(1, ThreadWorking), {N: 2, State: ThreadWaiting}}, true},
+		{WaitRequest{Until: UntilExited}, "running", []ThreadInfo{agent(1, ThreadWaiting)}, false},
+		{WaitRequest{Until: UntilExited}, "running", []ThreadInfo{agent(1, ThreadExited)}, true},
+		{WaitRequest{Until: UntilAsleep}, "running", nil, false},
+		{WaitRequest{Until: UntilAsleep}, "asleep", nil, true},
+		{WaitRequest{Until: UntilAsleep}, "archived", nil, true},
+		{WaitRequest{Until: UntilAwake}, "asleep", nil, false},
+		{WaitRequest{Until: UntilAwake}, "running", nil, true},
+	} {
+		if got := c.r.met(BoxInfo{State: c.state}, c.threads); got != c.want {
+			t.Errorf("%+v on %s %+v: got %v, want %v", c.r, c.state, c.threads, got, c.want)
+		}
+	}
+}
+
+func TestProxyLocalTools(t *testing.T) {
+	upstream := New(newFakeBackend(), "1.0.0")
+	var forwarded []string
+	var mu sync.Mutex
+	forward := func(ctx context.Context, msg []byte) ([]byte, error) {
+		mu.Lock()
+		forwarded = append(forwarded, string(msg))
+		mu.Unlock()
+		resp, _ := upstream.HandleMessage(ctx, msg)
+		return resp, nil
+	}
+	var got json.RawMessage
+	srv := NewProxy(forward, LocalTool{
+		Name:        "hutch_local_thing",
+		Description: "Works here.",
+		InputSchema: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
+		Call: func(_ context.Context, args json.RawMessage) (any, error) {
+			got = args
+			if strings.Contains(string(args), "fail") {
+				return nil, errors.New("it failed")
+			}
+			return map[string]any{"ok": true}, nil
+		},
+	})
+
+	resp, _ := callRPC(t, srv, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	var parsed struct {
+		Tools []toolDefinition `json:"tools"`
+	}
+	if err := json.Unmarshal(resp.Result, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(parsed.Tools); n != len(toolDefinitions())+1 || parsed.Tools[n-1].Name != "hutch_local_thing" {
+		t.Fatalf("tools/list: %+v", parsed.Tools)
+	}
+
+	res := mustTool(t, srv, "hutch_local_thing", `{"x":1}`)
+	if res.IsError || res.Content[0].Text != `{"ok":true}` || string(got) != `{"x":1}` {
+		t.Fatalf("local call: %+v, args %s", res, got)
+	}
+	if res := mustTool(t, srv, "hutch_local_thing", `{"fail":true}`); !res.IsError || res.Content[0].Text != "it failed" {
+		t.Fatalf("local error: %+v", res)
+	}
+	if res := mustTool(t, srv, "hutch_get_box", `{"id":"box-1"}`); res.IsError {
+		t.Fatalf("forwarded call: %+v", res)
+	}
+	for _, m := range forwarded {
+		if strings.Contains(m, "hutch_local_thing") {
+			t.Fatalf("a local tool's call was forwarded: %s", m)
+		}
+	}
+}
+
+// A long call doesn't hold up the others, and a cancelled one gets no reply.
+func TestServeStdioConcurrentAndCancel(t *testing.T) {
+	fb := newFakeBackend()
+	srv := New(fb, "1.0.0")
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.ServeStdio(context.Background(), inR, outW); outW.Close() }()
+	replies := make(chan decodedRPCResponse, 8)
+	go func() {
+		dec := json.NewDecoder(outR)
+		for {
+			var r decodedRPCResponse
+			if dec.Decode(&r) != nil {
+				close(replies)
+				return
+			}
+			replies <- r
+		}
+	}()
+	send := func(line string) {
+		if _, err := io.WriteString(inW, line+"\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next := func() decodedRPCResponse {
+		select {
+		case r := <-replies:
+			return r
+		case <-time.After(3 * time.Second):
+			t.Fatal("no reply")
+		}
+		return decodedRPCResponse{}
+	}
+
+	send(`{"jsonrpc":"2.0","id":"w1","method":"tools/call","params":{"name":"hutch_wait","arguments":{"box":"box-1","until":"asleep","timeout_seconds":60}}}`)
+	send(`{"jsonrpc":"2.0","id":"w2","method":"tools/call","params":{"name":"hutch_wait","arguments":{"box":"box-1","until":"asleep","timeout_seconds":60}}}`)
+	send(`{"jsonrpc":"2.0","id":"p","method":"ping"}`)
+	if r := next(); string(r.ID) != `"p"` {
+		t.Fatalf("ping waited behind hutch_wait: got reply %s", r.ID)
+	}
+	send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"w1"}}`)
+	fb.setState("box-1", "asleep")
+	if r := next(); string(r.ID) != `"w2"` || r.Error != nil {
+		t.Fatalf("got %s %+v", r.ID, r.Error)
+	}
+	inW.Close()
+	if err := <-errCh; err != nil {
+		t.Fatal(err)
+	}
+	if r, ok := <-replies; ok {
+		t.Fatalf("the cancelled call replied: %s", r.ID)
+	}
 }

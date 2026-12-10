@@ -53,7 +53,13 @@ to serve MCP over Streamable HTTP.`,
 				token = strings.TrimSpace(os.Getenv("HUTCH_API_TOKEN"))
 			}
 
-			srv := mcpserver.NewProxy(mcpForward(url, token))
+			var srv *mcpserver.Server
+			if url != "" {
+				srv = mcpserver.NewProxy(mcpForward(url, token))
+			} else {
+				conn := &mcpConn{}
+				srv = mcpserver.NewProxy(conn.forward, handoffTools(conn)...)
+			}
 
 			if addr := strings.TrimSpace(httpAddr); addr != "" {
 				return serveMCPHTTP(cmd.Context(), srv, addr)
@@ -103,33 +109,155 @@ func mcpForward(apiURL, apiToken string) mcpserver.Forward {
 			return bytes.TrimSpace(body), nil
 		}
 	}
-	var (
-		mu   sync.Mutex
-		sess *yamux.Session
-	)
-	return func(ctx context.Context, msg []byte) ([]byte, error) {
-		for retried := false; ; retried = true {
-			mu.Lock()
-			if sess == nil || sess.IsClosed() {
-				s, err := connectContext(ctx)
-				if err != nil {
-					mu.Unlock()
+	return (&mcpConn{}).forward
+}
+
+// mcpConn is hutch mcp's connection to the server, dialed again when it drops
+// (hutchd restarted, or the link went idle).
+type mcpConn struct {
+	mu   sync.Mutex
+	sess *yamux.Session
+}
+
+func (c *mcpConn) session(ctx context.Context) (*yamux.Session, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.sess == nil || c.sess.IsClosed() {
+		s, err := connectContext(ctx)
+		if err != nil {
+			return nil, err
+		}
+		c.sess = s
+	}
+	return c.sess, nil
+}
+
+func (c *mcpConn) forward(ctx context.Context, msg []byte) ([]byte, error) {
+	for retried := false; ; retried = true {
+		cur, err := c.session(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var out json.RawMessage
+		err = rpc.Call(ctx, cur, api.MCPMessage, json.RawMessage(msg), &out)
+		if err != nil && !retried && cur.IsClosed() && ctx.Err() == nil {
+			continue
+		}
+		if string(bytes.TrimSpace(out)) == "null" {
+			out = nil
+		}
+		return out, err
+	}
+}
+
+// handoffTools are hutch cloud and hutch local as MCP tools. They work on this
+// computer's checkout, so hutch mcp serves them itself; hutchd's own MCP
+// server, and hutch mcp --url, don't have them. One runs at a time.
+func handoffTools(c *mcpConn) []mcpserver.LocalTool {
+	var mu sync.Mutex
+	decode := func(raw json.RawMessage, dst any) error {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(dst); err != nil {
+			return fmt.Errorf("invalid tool arguments: %w", err)
+		}
+		return nil
+	}
+	// withLog adds what the command printed to its result.
+	withLog := func(v any, log *bytes.Buffer) any {
+		b, _ := json.Marshal(v)
+		var m map[string]any
+		_ = json.Unmarshal(b, &m)
+		m["log"] = log.String()
+		return m
+	}
+	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
+	return []mcpserver.LocalTool{
+		{
+			Name: "hutch_move_to_box",
+			Description: "Move the work in a local Git checkout into a new Hutch sandbox, like hutch cloud: its branch, commits not on origin, uncommitted and untracked files, " +
+				"and the newest agent session recorded for the directory, resumed in a thread there. Local changes are stashed afterwards. Needs the project's template (hutch init, hutch template build).",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"dir":        str("Directory in the checkout (default: where hutch mcp runs)."),
+					"name":       str("Optional ID for the new sandbox."),
+					"agent":      str("Only hand over this agent's session."),
+					"no_session": map[string]any{"type": "boolean", "description": "Move only the code; the sandbox starts a new agent."},
+				},
+				"additionalProperties": false,
+			},
+			Call: func(ctx context.Context, raw json.RawMessage) (any, error) {
+				var args struct {
+					Dir       string `json:"dir"`
+					Name      string `json:"name"`
+					Agent     string `json:"agent"`
+					NoSession bool   `json:"no_session"`
+				}
+				if err := decode(raw, &args); err != nil {
 					return nil, err
 				}
-				sess = s
-			}
-			cur := sess
-			mu.Unlock()
-			var out json.RawMessage
-			err := rpc.Call(ctx, cur, api.MCPMessage, json.RawMessage(msg), &out)
-			if err != nil && !retried && cur.IsClosed() && ctx.Err() == nil {
-				continue
-			}
-			if string(bytes.TrimSpace(out)) == "null" {
-				out = nil
-			}
-			return out, err
-		}
+				if args.Agent != "" && args.NoSession {
+					return nil, errors.New("agent and no_session can't both be set")
+				}
+				if args.Dir == "" {
+					args.Dir = "."
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				sess, err := c.session(ctx)
+				if err != nil {
+					return nil, err
+				}
+				var log bytes.Buffer
+				res, err := moveToBox(ctx, sess, args.Dir, cloudOpts{name: args.Name, agent: args.Agent, noSession: args.NoSession}, &log)
+				if err != nil {
+					return nil, fmt.Errorf("%w\n%s", err, log.String())
+				}
+				return withLog(res, &log), nil
+			},
+		},
+		{
+			Name: "hutch_bring_back",
+			Description: "Bring a Hutch sandbox's work into a local Git checkout, like hutch local: its uncommitted work is committed as WIP, its branch fetched and checked out here, " +
+				"its agents' sessions copied here, and the sandbox put to sleep. The checkout must have no uncommitted changes.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"box": str("Sandbox ID."),
+					"dir": str("Directory in the checkout (default: where hutch mcp runs)."),
+				},
+				"required":             []string{"box"},
+				"additionalProperties": false,
+			},
+			Call: func(ctx context.Context, raw json.RawMessage) (any, error) {
+				var args struct {
+					Box string `json:"box"`
+					Dir string `json:"dir"`
+				}
+				if err := decode(raw, &args); err != nil {
+					return nil, err
+				}
+				if strings.TrimSpace(args.Box) == "" {
+					return nil, errors.New("box is required")
+				}
+				if args.Dir == "" {
+					args.Dir = "."
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				sess, err := c.session(ctx)
+				if err != nil {
+					return nil, err
+				}
+				var log bytes.Buffer
+				res, err := bringBack(ctx, sess, args.Box, args.Dir, &log)
+				if err != nil {
+					return nil, fmt.Errorf("%w\n%s", err, log.String())
+				}
+				return withLog(res, &log), nil
+			},
+		},
 	}
 }
 

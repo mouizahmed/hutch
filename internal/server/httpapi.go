@@ -1499,6 +1499,64 @@ func (b *tokenMCPBackend) GitDiff(ctx context.Context, box string) (mcpserver.Gi
 	return b.s.gitDiffBox(ctx, box)
 }
 
+func (b *tokenMCPBackend) ForkBox(ctx context.Context, req mcpserver.ForkBoxRequest) (mcpserver.BoxInfo, error) {
+	if err := b.checkBox("boxes:write", req.Box); err != nil {
+		return mcpserver.BoxInfo{}, err
+	}
+	box, _, err := b.s.forkBoxFromReq(ctx, b.tok, req.Box, forkHTTPRequest{Name: req.Name, Branch: req.Branch, Worker: req.Worker})
+	if err != nil {
+		return mcpserver.BoxInfo{}, err
+	}
+	return boxToMCPInfo(box), nil
+}
+
+// Watch follows the box in the events hub, the stream the web console shows.
+func (b *tokenMCPBackend) Watch(ctx context.Context, id string, state func(mcpserver.BoxInfo, []mcpserver.ThreadInfo) bool) error {
+	if err := b.checkBox("boxes:read", id); err != nil {
+		return err
+	}
+	if _, err := b.s.store.box(id); err != nil {
+		return err
+	}
+	s := b.s
+	var last api.Box
+	seen := false
+	for {
+		if s.events.isDirty() {
+			_ = s.refreshEvents()
+		}
+		ch, _ := s.events.subscribe()
+		if s.events.isDirty() {
+			s.changed()
+		}
+		for open := true; open; {
+			box, ok := s.events.box(id)
+			switch {
+			case !ok && seen:
+				s.events.unsubscribe(ch)
+				return rpc.Errorf(rpc.NotFound, "box %s was removed", id)
+			case ok && (!seen || !boxEqual(last, box) || !slices.EqualFunc(last.Threads, box.Threads, threadEqual)):
+				seen, last = true, box
+				threads := make([]mcpserver.ThreadInfo, len(box.Threads))
+				for i, t := range box.Threads {
+					threads[i] = mcpserver.ThreadInfo{N: t.N, Agent: t.Agent, Title: t.Title, State: string(t.State), Unread: t.Unread}
+				}
+				if state(boxToMCPInfo(box), threads) {
+					s.events.unsubscribe(ch)
+					return nil
+				}
+			}
+			select {
+			case <-ctx.Done():
+				s.events.unsubscribe(ch)
+				return ctx.Err()
+			case _, open = <-ch:
+				// Too far behind when closed: subscribe again.
+			}
+		}
+	}
+}
+
 func (s *Server) httpOpenAPI(w http.ResponseWriter, _ *http.Request) {
 	spec := map[string]any{
 		"openapi": "3.1.0",

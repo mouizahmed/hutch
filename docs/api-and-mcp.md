@@ -98,7 +98,12 @@ Normalized event types: `session`, `text`, `thinking`, `tool_use`, `tool_result`
 
 ## 3. MCP Server (`hutch mcp`)
 
-`hutch mcp` runs a standard JSON-RPC 2.0 MCP server (`protocolVersion: 2025-03-26`) exposing 11 tools (`hutch_list_boxes`, `hutch_get_box`, `hutch_create_box`, `hutch_exec`, `hutch_run_agent`, `hutch_read_file`, `hutch_write_file`, `hutch_git_diff`, `hutch_wake_box`, `hutch_sleep_box`, `hutch_remove_box`) and resources (`hutch://boxes`, `hutch://boxes/{id}`).
+`hutch mcp` runs a standard JSON-RPC 2.0 MCP server (`protocolVersion: 2025-03-26`) exposing 13 tools (`hutch_list_boxes`, `hutch_get_box`, `hutch_create_box`, `hutch_exec`, `hutch_run_agent`, `hutch_read_file`, `hutch_write_file`, `hutch_git_diff`, `hutch_wake_box`, `hutch_sleep_box`, `hutch_remove_box`, `hutch_fork_box`, `hutch_wait`) and resources (`hutch://boxes`, `hutch://boxes/{id}`).
+
+- `hutch_fork_box` copies a box into a new one: its disk and, if it is running, its memory as they are now (`POST /v1/boxes/{id}/fork`).
+- `hutch_wait` blocks until a box or one of its threads reaches a state: `idle` (the default: the thread, or every agent thread, has finished its turn), `exited`, `asleep` or `awake`. It returns the box and its threads with `met`, or `timed_out` after `timeout_seconds` (default 300, at most 3600). Over stdio, `hutch mcp` handles requests concurrently, so a wait doesn't hold up other calls, and `notifications/cancelled` ends one.
+
+Over its default local/SSH connection, `hutch mcp` also serves two tools itself, since they work on the checkout where it runs: `hutch_move_to_box` is `hutch cloud` (the checkout's work and newest agent session into a new box) and `hutch_bring_back` is `hutch local` (a box's branch and sessions into the checkout; the box sleeps). Both take a `dir`, defaulting to where `hutch mcp` runs. `hutchd`'s own `/mcp` endpoint and `hutch mcp --url` don't have them.
 
 - **Zero-config local/SSH mode (default):** `hutch mcp` reuses your configured Hutch machine over SSH/Unix RPC.
 - **HTTP API mode:** set `HUTCH_API_URL` and `HUTCH_API_TOKEN` (or pass `--url` / `--token`).

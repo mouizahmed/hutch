@@ -605,34 +605,52 @@ func (s *Server) httpBoxNetworkPatch(w http.ResponseWriter, r *http.Request, _ *
 
 // ── Fork (`POST /v1/boxes/{id}/fork`) ───────────────────────────────────────
 
+// forkHTTPRequest is a fork's options: its name, branch and machine, whether
+// a running source is checkpointed first ("now", the default) or forked from
+// its last snapshot, its size, and its network if not the source's.
+type forkHTTPRequest struct {
+	Name    string   `json:"name"`
+	Branch  string   `json:"branch"`
+	Worker  string   `json:"worker"`
+	From    string   `json:"from"` // "now" | "snapshot"
+	VCPUs   int      `json:"vcpus"`
+	MemMiB  int      `json:"mem_mib"`
+	Egress  string   `json:"egress"`
+	Domains []string `json:"domains"`
+}
+
 func (s *Server) httpForkBox(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-	srcID := r.PathValue("id")
-	src, err := s.store.box(srcID)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	var req struct {
-		Name    string   `json:"name"`
-		Branch  string   `json:"branch"`
-		Worker  string   `json:"worker"`
-		From    string   `json:"from"` // "now" | "snapshot"
-		VCPUs   int      `json:"vcpus"`
-		MemMiB  int      `json:"mem_mib"`
-		Egress  string   `json:"egress"`
-		Domains []string `json:"domains"`
-	}
+	var req forkHTTPRequest
 	if err := decodeJSONBody(r, &req, true); err != nil {
 		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
 		return
+	}
+	forked, status, err := s.forkBoxFromReq(r.Context(), tok, r.PathValue("id"), req)
+	switch {
+	case err == nil:
+		writeJSON(w, http.StatusCreated, s.enrichBox(forked))
+	case status == http.StatusForbidden:
+		writeJSONErrorCode(w, status, "forbidden", err.Error())
+	case status == http.StatusBadRequest:
+		writeJSONErrorCode(w, status, "invalid", err.Error())
+	default:
+		writeErr(w, err)
+	}
+}
+
+// forkBoxFromReq forks box srcID; an error comes with its HTTP status when it
+// isn't the error's kind's.
+func (s *Server) forkBoxFromReq(ctx context.Context, tok *api.APIToken, srcID string, req forkHTTPRequest) (api.Box, int, error) {
+	src, err := s.store.box(srcID)
+	if err != nil {
+		return api.Box{}, 0, err
 	}
 	newID := strings.TrimSpace(req.Name)
 	if newID == "" {
 		newID = srcID + "-fork-" + randomHex(2)
 	}
 	if !tok.AllowsBox(newID) {
-		writeJSONErrorCode(w, http.StatusForbidden, "forbidden", "forbidden")
-		return
+		return api.Box{}, http.StatusForbidden, errors.New("forbidden")
 	}
 
 	// Inherit source network policy unless overridden.
@@ -641,8 +659,7 @@ func (s *Server) httpForkBox(w http.ResponseWriter, r *http.Request, tok *api.AP
 		var verr error
 		egressMode, domains, verr = validateEgressRequest(req.Egress, req.Domains)
 		if verr != nil {
-			writeJSONErrorCode(w, http.StatusBadRequest, "invalid", verr.Error())
-			return
+			return api.Box{}, http.StatusBadRequest, verr
 		}
 	}
 
@@ -651,13 +668,11 @@ func (s *Server) httpForkBox(w http.ResponseWriter, r *http.Request, tok *api.AP
 	if src.State == api.BoxRunning && (req.From == "" || strings.EqualFold(req.From, "now")) {
 		wk, err := s.workerFor(srcID)
 		if err != nil {
-			writeErr(w, err)
-			return
+			return api.Box{}, 0, err
 		}
 		var snapBox api.Box
-		if err := rpc.Call(r.Context(), wk.sess, api.BoxSnapshot, api.IDParams{ID: srcID}, &snapBox); err != nil {
-			writeErr(w, err)
-			return
+		if err := rpc.Call(ctx, wk.sess, api.BoxSnapshot, api.IDParams{ID: srcID}, &snapBox); err != nil {
+			return api.Box{}, 0, err
 		}
 		if snapBox.Generation > 0 {
 			snapBox.Worker = wk.id
@@ -675,13 +690,11 @@ func (s *Server) httpForkBox(w http.ResponseWriter, r *http.Request, tok *api.AP
 		Domains:     domains,
 	})
 	if err != nil {
-		writeErr(w, err)
-		return
+		return api.Box{}, 0, err
 	}
-	res, err := s.boxFork(r.Context(), raw, nil)
+	res, err := s.boxFork(ctx, raw, nil)
 	if err != nil {
-		writeErr(w, err)
-		return
+		return api.Box{}, 0, err
 	}
 	forked := res.(api.Box)
 	if egressMode != "" || len(domains) > 0 || inbound != "" {
@@ -691,13 +704,13 @@ func (s *Server) httpForkBox(w http.ResponseWriter, r *http.Request, tok *api.AP
 	// Optional vCPU/RAM override via boxResize.
 	if (req.VCPUs > 0 && req.VCPUs != forked.VCPUs) || (req.MemMiB > 0 && req.MemMiB != forked.MemMiB) {
 		rraw, _ := json.Marshal(api.ResizeParams{ID: forked.ID, VCPUs: req.VCPUs, MemMiB: req.MemMiB})
-		if rres, rerr := s.boxResize(r.Context(), rraw, nil); rerr == nil {
+		if rres, rerr := s.boxResize(ctx, rraw, nil); rerr == nil {
 			if rb, ok := rres.(api.Box); ok {
 				forked = rb
 			}
 		}
 	}
-	writeJSON(w, http.StatusCreated, s.enrichBox(forked))
+	return forked, 0, nil
 }
 
 // ── Snapshots (`POST /v1/boxes/{id}/snapshot`, `GET /v1/snapshots`, fork/restore) ──

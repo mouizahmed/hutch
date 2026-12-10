@@ -82,6 +82,59 @@ type GitDiffResult struct {
 	Diff   string `json:"diff"`
 }
 
+// ForkBoxRequest copies a box, its disk and (for a running box) its memory as
+// they are now, into a new box.
+type ForkBoxRequest struct {
+	Box    string `json:"box"`
+	Name   string `json:"name,omitempty"`
+	Branch string `json:"branch,omitempty"`
+	Worker string `json:"worker,omitempty"`
+}
+
+// ThreadInfo is one of a box's threads: an agent (or, with no agent, a
+// command) in a terminal, and whether it's working, waiting or exited.
+type ThreadInfo struct {
+	N      int    `json:"n"`
+	Agent  string `json:"agent,omitempty"`
+	Title  string `json:"title,omitempty"`
+	State  string `json:"state,omitempty"`
+	Unread bool   `json:"unread,omitempty"`
+}
+
+// Thread states, as hutchd reports them.
+const (
+	ThreadWorking   = "working"
+	ThreadWaiting   = "waiting"
+	ThreadExited    = "exited"
+	ThreadVerifying = "verifying"
+)
+
+// What hutch_wait waits for.
+const (
+	UntilIdle   = "idle"   // the thread, or every agent thread, has stopped working
+	UntilExited = "exited" // the thread, or every agent thread, has exited
+	UntilAsleep = "asleep"
+	UntilAwake  = "awake"
+)
+
+// WaitRequest blocks until a box or one of its threads reaches Until, or
+// TimeoutSeconds pass.
+type WaitRequest struct {
+	Box            string `json:"box"`
+	Thread         int    `json:"thread,omitempty"`
+	Until          string `json:"until,omitempty"`
+	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
+}
+
+// WaitResult is the box and its threads when the wait ended.
+type WaitResult struct {
+	Box      BoxInfo      `json:"box"`
+	Threads  []ThreadInfo `json:"threads"`
+	Until    string       `json:"until"`
+	Met      bool         `json:"met"`
+	TimedOut bool         `json:"timed_out,omitempty"`
+}
+
 // Backend abstracts Hutch operations exposed by the MCP server.
 type Backend interface {
 	ListBoxes(ctx context.Context) ([]BoxInfo, error)
@@ -95,4 +148,9 @@ type Backend interface {
 	ReadFile(ctx context.Context, box, path string) (FileContent, error)
 	WriteFile(ctx context.Context, box, path, content string) error
 	GitDiff(ctx context.Context, box string) (GitDiffResult, error)
+	ForkBox(ctx context.Context, req ForkBoxRequest) (BoxInfo, error)
+	// Watch calls state with the box and its threads now, then again each time
+	// they change, until state returns true or ctx ends. It fails when the box
+	// is removed.
+	Watch(ctx context.Context, box string, state func(BoxInfo, []ThreadInfo) bool) error
 }

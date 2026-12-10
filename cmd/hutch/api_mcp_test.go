@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -71,9 +73,9 @@ func TestCLICommandRegistration(t *testing.T) {
 }
 
 func TestMCPStdioForwardsToAPI(t *testing.T) {
-	var gotAuth string
+	var gotAuth atomic.Value
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotAuth = r.Header.Get("Authorization")
+		gotAuth.Store(r.Header.Get("Authorization"))
 		var req struct {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
@@ -99,11 +101,14 @@ func TestMCPStdioForwardsToAPI(t *testing.T) {
 	if err := mcpserver.NewProxy(mcpForward(ts.URL, "ht_test_token")).ServeStdio(context.Background(), strings.NewReader(input), &stdout); err != nil {
 		t.Fatalf("ServeStdio: %v", err)
 	}
+	// Requests run concurrently, so replies come in either order.
 	want := `{"id":1,"jsonrpc":"2.0","result":{"method":"initialize"}}` + "\n" + `{"id":2,"jsonrpc":"2.0","result":{"method":"tools/list"}}`
-	if got := strings.TrimSpace(stdout.String()); got != want {
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	slices.Sort(lines)
+	if got := strings.Join(lines, "\n"); got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}
-	if gotAuth != "Bearer ht_test_token" {
+	if gotAuth.Load() != "Bearer ht_test_token" {
 		t.Errorf("Authorization header = %q", gotAuth)
 	}
 

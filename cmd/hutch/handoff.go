@@ -30,8 +30,7 @@ import (
 const maxHandoff = 32 << 20
 
 func handoffCommands() []*cobra.Command {
-	var name, agentName string
-	var noSession bool
+	var o cloudOpts
 	cloud := &cobra.Command{
 		Use:     "cloud [<dir>]",
 		Short:   "Move this work and its agent session into a new box",
@@ -42,145 +41,13 @@ func handoffCommands() []*cobra.Command {
 			if len(args) > 0 {
 				dir = args[0]
 			}
-			// Agents record the resolved directory they ran in.
-			dir, err := filepath.Abs(dir)
-			if err == nil {
-				dir, err = filepath.EvalSymlinks(dir)
-			}
-			if err == nil {
-				err = os.Chdir(dir)
-			}
-			if err != nil {
-				return err
-			}
-			cfg, err := loadConfig(ctx, sess)
-			if err != nil {
-				return err
-			}
-			if cfg, err = applyGrants(ctx, sess, cfg); err != nil {
-				return err
-			}
-			ensureGitIdentity(ctx, sess)
-			if name == "" {
-				if name, err = newBoxName(ctx, sess); err != nil {
-					return err
-				}
-			}
-			p := api.ForkParams{ID: name, Idle: api.Idle{Timeout: cfg.Duration("idle_timeout"), CPUThreshold: cfg.Percent("idle.cpu_threshold")},
-				Credentials: cfg.List("credentials"), Allow: cfg.List("network.allow")}
-			if err := checkAllow(p.Allow); err != nil {
-				return err
-			}
-			repo, err := config.FindRepo(dir)
-			if err != nil {
-				return err
-			}
-			project := false
-			if repo != nil {
-				var versions []api.Template
-				if err := rpc.Call(ctx, sess, api.TemplateList, api.ProjectParams{Project: repo.ID}, &versions); err != nil {
-					return err
-				}
-				project = len(versions) > 0
-			}
-			if !project {
-				return fmt.Errorf("%s has no project template to start from: run hutch init in its Git repository, then hutch template build, and retry hutch cloud", dir)
-			}
-			p.Project, p.Path = repo.ID, laptopPath(repo.Root)
-			if err := gitDelta(repo.Root, &p); err != nil {
-				return err
-			}
-			if p.Delta.Size() > maxHandoff {
-				return fmt.Errorf("the changes come to %s; hutch cloud carries up to %s: commit and push large files first, or ignore them", size(p.Delta.Size()), size(maxHandoff))
-			}
-
-			set, err := serverAdapters(ctx, sess)
-			if err != nil {
-				return err
-			}
-			root := dir
-			if repo != nil {
-				root = repo.Root
-			}
-			if !movesSessions && !noSession {
-				noSession = true
-				fmt.Println("Session:  agent sessions don't move between Windows and boxes; the box starts a new one")
-			}
-			home, err := os.UserHomeDir()
-			if err != nil {
-				return err
-			}
-			var found *agents.Session
-			for _, a := range set.Sorted() {
-				if noSession || !a.Agent() || a.Resume == "" || (agentName != "" && a.Name != agentName) {
-					continue
-				}
-				s, err := agents.LatestSession(a, home, dir)
-				if err != nil {
-					return err
-				}
-				if s != nil && (found == nil || s.Modified.After(found.Modified)) {
-					found = s
-				}
-			}
-			tp := api.ThreadParams{Agent: agentName, Autonomy: agents.Autonomy(cfg.String("autonomy")), Dir: boxDir(root, dir)}
-			if tp.Agent == "" {
-				tp.Agent = cfg.String("default_agent")
-			}
-			if found != nil {
-				tp.Agent, tp.Resume = found.Agent, found.ID
-				total := 0
-				for _, rel := range found.Files {
-					data, err := os.ReadFile(filepath.Join(home, rel))
-					if err != nil {
-						return err
-					}
-					total += len(data)
-					tp.Files = append(tp.Files, guestproto.File{Path: "~/" + filepath.ToSlash(rel), Mode: 0o600, Data: data})
-				}
-				if total > maxHandoff {
-					return fmt.Errorf("the %s session is %s; hutch cloud carries up to %s", found.Agent, size(total), size(maxHandoff))
-				}
-				fmt.Printf("Session:  %s session %s, last written %s\n", found.Agent, found.ID, ago(found.Modified))
-				if time.Since(found.Modified) < 30*time.Second {
-					fmt.Printf("          If %s is still running here, quit it: what it does from now on stays on this laptop.\n", found.Agent)
-				}
-			} else if !noSession {
-				fmt.Printf("Session:  none found for %s; starting a new %s\n", dir, tp.Agent)
-			}
-
-			start := time.Now()
-			var b api.Box
-			if err := rpc.CallOutput(ctx, sess, api.BoxFork, p, &b, os.Stdout, os.Stderr); err != nil {
-				return err
-			}
-			tp.Box = b.ID
-			var t api.Thread
-			if err := rpc.Call(ctx, sess, api.ThreadNew, tp, &t); err != nil {
-				return fmt.Errorf("box %s has your work, but its terminal failed: %w", b.ID, err)
-			}
-			verb := "started"
-			if tp.Resume != "" {
-				verb = "resumed your session"
-			}
-			fmt.Printf("\n✓ %s/%d %s %s in %s\n  hutch attach %s/%d\n", b.ID, t.N, t.Agent, verb, time.Since(start).Round(100*time.Millisecond), b.ID, t.N)
-			if project {
-				if dirty, _ := git(repo.Root, "status", "--porcelain"); dirty != "" {
-					msg := "hutch cloud " + b.ID
-					if _, err := git(repo.Root, "stash", "push", "-q", "-u", "-m", msg); err != nil {
-						fmt.Printf("Couldn't stash your local changes (%v); the box has them too.\n", err)
-					} else {
-						fmt.Printf("Stashed your local changes as %q; the box has them, so drop it once you're done.\n", msg)
-					}
-				}
-			}
-			fmt.Println("You can close your laptop.")
-			return nil
+			_, err := moveToBox(ctx, sess, dir, o, os.Stdout)
+			return err
 		}),
 	}
-	cloud.Flags().StringVar(&name, "name", "", "box name (default: generated)")
-	cloud.Flags().StringVar(&agentName, "agent", "", "only hand over this agent's session")
-	cloud.Flags().BoolVar(&noSession, "no-session", false, "move only the code; start a new agent")
+	cloud.Flags().StringVar(&o.name, "name", "", "box name (default: generated)")
+	cloud.Flags().StringVar(&o.agent, "agent", "", "only hand over this agent's session")
+	cloud.Flags().BoolVar(&o.noSession, "no-session", false, "move only the code; start a new agent")
 	cloud.MarkFlagsMutuallyExclusive("agent", "no-session")
 
 	local := &cobra.Command{
@@ -189,97 +56,277 @@ func handoffCommands() []*cobra.Command {
 		GroupID: "boxes",
 		Args:    cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			id := args[0]
-			b, err := boxBranch(ctx, sess, id)
-			if err != nil {
-				return err
-			}
-			repo, err := config.FindRepo(".")
-			if err != nil {
-				return err
-			}
-			if repo == nil || repo.ID != b.Project {
-				return fmt.Errorf("run this in a checkout of %s", b.Project)
-			}
-			// Every session of the box's agents comes back; the agent's own picker
-			// chooses among them.
-			var agentNames []string
-			for _, t := range b.Threads {
-				if t.Agent != "" && !slices.Contains(agentNames, t.Agent) {
-					agentNames = append(agentNames, t.Agent)
-				}
-			}
-
-			if dirty, err := git(repo.Root, "status", "--porcelain"); err != nil {
-				return err
-			} else if dirty != "" {
-				return fmt.Errorf("%s has uncommitted changes; commit or stash them first, so the box's branch can come in", repo.Root)
-			}
-
-			branch, head, wip, err := commitBox(ctx, sess, id)
-			if err != nil {
-				return err
-			}
-			if wip {
-				fmt.Printf("Committed %s's uncommitted work as \"WIP (hutch)\".\n", id)
-			}
-			if err := fetchBox(ctx, sess, id, repo.Root, "refs/heads/"+branch, head); err != nil {
-				return err
-			}
-
-			set, err := serverAdapters(ctx, sess)
-			if err != nil {
-				return err
-			}
-			if !movesSessions {
-				// Their paths are the box's; on Windows they stay there.
-				agentNames = nil
-			}
-			sessions, err := boxSessions(ctx, sess, id, set, agentNames)
-			if err != nil {
-				return err
-			}
-			if err := checkoutHere(repo.Root, branch, head); err != nil {
-				return err
-			}
-			var slept api.Box
-			asleep := fmt.Sprintf("✓ %s is asleep", id)
-			if err := rpc.Call(ctx, sess, api.BoxSleep, api.IDParams{ID: id}, &slept); err != nil {
-				asleep = fmt.Sprintf("! %s is still awake (sleep failed: %v): hutch sleep %s", id, err, id)
-			}
-
-			from := b.Path
-			if from == "" {
-				from = "/workspace"
-			}
-			home, err := os.UserHomeDir()
-			if err != nil {
-				return err
-			}
-			for _, f := range sessions {
-				rel, data := agents.Relocate(f.transcript, f.rel, f.data, from, repo.Root)
-				dst := filepath.Join(home, filepath.FromSlash(rel))
-				if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-					return err
-				}
-				if err := os.WriteFile(dst, data, 0o600); err != nil {
-					return err
-				}
-			}
-
-			subject, _ := git(repo.Root, "log", "-1", "--format=%h %s")
-			fmt.Printf("\n✓ %s at %s\n  in %s\n%s\n", branch, subject, repo.Root, asleep)
-			for _, name := range agentNames {
-				argv, err := set.PickArgv(name, "ask")
-				if err != nil {
-					continue
-				}
-				fmt.Printf("\nContinue a %s session here:\n  %s\n", name, strings.Join(argv, " "))
-			}
-			return nil
+			_, err := bringBack(ctx, sess, args[0], ".", os.Stdout)
+			return err
 		}),
 	}
 	return []*cobra.Command{cloud, local}
+}
+
+// cloudOpts are hutch cloud's flags: the box's name, and which agent's session
+// goes with the work (agent), or none.
+type cloudOpts struct {
+	name, agent string
+	noSession   bool
+}
+
+// movedToBox is where hutch cloud put the work: the box, and the thread running
+// its agent, resumed from the session found here or new.
+type movedToBox struct {
+	Box     string `json:"box"`
+	Thread  int    `json:"thread"`
+	Agent   string `json:"agent"`
+	Session string `json:"session,omitempty"`
+	Stash   string `json:"stash,omitempty"`
+}
+
+// moveToBox is hutch cloud: it forks the project's template into a new box with
+// the Git work in dir that origin lacks, and resumes the newest agent session
+// recorded for dir in a thread there. It writes its progress to out.
+func moveToBox(ctx context.Context, sess *yamux.Session, dir string, o cloudOpts, out io.Writer) (movedToBox, error) {
+	var res movedToBox
+	// Agents record the resolved directory they ran in.
+	dir, err := filepath.Abs(dir)
+	if err == nil {
+		dir, err = filepath.EvalSymlinks(dir)
+	}
+	if err != nil {
+		return res, err
+	}
+	cfg, err := loadConfigIn(ctx, sess, "", dir)
+	if err != nil {
+		return res, err
+	}
+	if cfg, err = applyGrants(ctx, sess, cfg); err != nil {
+		return res, err
+	}
+	ensureGitIdentity(ctx, sess)
+	name, noSession := o.name, o.noSession
+	if name == "" {
+		if name, err = newBoxName(ctx, sess); err != nil {
+			return res, err
+		}
+	}
+	p := api.ForkParams{ID: name, Idle: api.Idle{Timeout: cfg.Duration("idle_timeout"), CPUThreshold: cfg.Percent("idle.cpu_threshold")},
+		Credentials: cfg.List("credentials"), Allow: cfg.List("network.allow")}
+	if err := checkAllow(p.Allow); err != nil {
+		return res, err
+	}
+	repo, err := config.FindRepo(dir)
+	if err != nil {
+		return res, err
+	}
+	project := false
+	if repo != nil {
+		var versions []api.Template
+		if err := rpc.Call(ctx, sess, api.TemplateList, api.ProjectParams{Project: repo.ID}, &versions); err != nil {
+			return res, err
+		}
+		project = len(versions) > 0
+	}
+	if !project {
+		return res, fmt.Errorf("%s has no project template to start from: run hutch init in its Git repository, then hutch template build, and retry hutch cloud", dir)
+	}
+	p.Project, p.Path = repo.ID, laptopPath(repo.Root)
+	if err := gitDelta(repo.Root, &p, out); err != nil {
+		return res, err
+	}
+	if p.Delta.Size() > maxHandoff {
+		return res, fmt.Errorf("the changes come to %s; hutch cloud carries up to %s: commit and push large files first, or ignore them", size(p.Delta.Size()), size(maxHandoff))
+	}
+
+	set, err := serverAdapters(ctx, sess)
+	if err != nil {
+		return res, err
+	}
+	if !movesSessions && !noSession {
+		noSession = true
+		fmt.Fprintln(out, "Session:  agent sessions don't move between Windows and boxes; the box starts a new one")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return res, err
+	}
+	var found *agents.Session
+	for _, a := range set.Sorted() {
+		if noSession || !a.Agent() || a.Resume == "" || (o.agent != "" && a.Name != o.agent) {
+			continue
+		}
+		s, err := agents.LatestSession(a, home, dir)
+		if err != nil {
+			return res, err
+		}
+		if s != nil && (found == nil || s.Modified.After(found.Modified)) {
+			found = s
+		}
+	}
+	tp := api.ThreadParams{Agent: o.agent, Autonomy: agents.Autonomy(cfg.String("autonomy")), Dir: boxDir(repo.Root, dir)}
+	if tp.Agent == "" {
+		tp.Agent = cfg.String("default_agent")
+	}
+	if found != nil {
+		tp.Agent, tp.Resume = found.Agent, found.ID
+		total := 0
+		for _, rel := range found.Files {
+			data, err := os.ReadFile(filepath.Join(home, rel))
+			if err != nil {
+				return res, err
+			}
+			total += len(data)
+			tp.Files = append(tp.Files, guestproto.File{Path: "~/" + filepath.ToSlash(rel), Mode: 0o600, Data: data})
+		}
+		if total > maxHandoff {
+			return res, fmt.Errorf("the %s session is %s; hutch cloud carries up to %s", found.Agent, size(total), size(maxHandoff))
+		}
+		fmt.Fprintf(out, "Session:  %s session %s, last written %s\n", found.Agent, found.ID, ago(found.Modified))
+		if time.Since(found.Modified) < 30*time.Second {
+			fmt.Fprintf(out, "          If %s is still running here, quit it: what it does from now on stays on this laptop.\n", found.Agent)
+		}
+	} else if !noSession {
+		fmt.Fprintf(out, "Session:  none found for %s; starting a new %s\n", dir, tp.Agent)
+	}
+
+	start := time.Now()
+	var b api.Box
+	if err := rpc.CallOutput(ctx, sess, api.BoxFork, p, &b, out, out); err != nil {
+		return res, err
+	}
+	res.Box = b.ID
+	tp.Box = b.ID
+	var t api.Thread
+	if err := rpc.Call(ctx, sess, api.ThreadNew, tp, &t); err != nil {
+		return res, fmt.Errorf("box %s has your work, but its terminal failed: %w", b.ID, err)
+	}
+	res.Thread, res.Agent, res.Session = t.N, t.Agent, tp.Resume
+	verb := "started"
+	if tp.Resume != "" {
+		verb = "resumed your session"
+	}
+	fmt.Fprintf(out, "\n✓ %s/%d %s %s in %s\n  hutch attach %s/%d\n", b.ID, t.N, t.Agent, verb, time.Since(start).Round(100*time.Millisecond), b.ID, t.N)
+	if dirty, _ := git(repo.Root, "status", "--porcelain"); dirty != "" {
+		msg := "hutch cloud " + b.ID
+		if _, err := git(repo.Root, "stash", "push", "-q", "-u", "-m", msg); err != nil {
+			fmt.Fprintf(out, "Couldn't stash your local changes (%v); the box has them too.\n", err)
+		} else {
+			res.Stash = msg
+			fmt.Fprintf(out, "Stashed your local changes as %q; the box has them, so drop it once you're done.\n", msg)
+		}
+	}
+	fmt.Fprintln(out, "You can close your laptop.")
+	return res, nil
+}
+
+// broughtBack is what hutch local checked out, and how to continue each agent's
+// sessions here.
+type broughtBack struct {
+	Box      string            `json:"box"`
+	Branch   string            `json:"branch"`
+	Head     string            `json:"head"`
+	Checkout string            `json:"checkout"`
+	WIP      bool              `json:"wip,omitempty"`
+	Asleep   bool              `json:"asleep"`
+	Continue map[string]string `json:"continue,omitempty"`
+}
+
+// bringBack is hutch local: it commits box id's work, checks its branch out in
+// the clean checkout at dir, copies its agents' sessions here, and puts it to
+// sleep. It writes its progress to out.
+func bringBack(ctx context.Context, sess *yamux.Session, id, dir string, out io.Writer) (broughtBack, error) {
+	res := broughtBack{Box: id}
+	b, err := boxBranch(ctx, sess, id)
+	if err != nil {
+		return res, err
+	}
+	repo, err := config.FindRepo(dir)
+	if err != nil {
+		return res, err
+	}
+	if repo == nil || repo.ID != b.Project {
+		return res, fmt.Errorf("run this in a checkout of %s", b.Project)
+	}
+	// Every session of the box's agents comes back; the agent's own picker
+	// chooses among them.
+	var agentNames []string
+	for _, t := range b.Threads {
+		if t.Agent != "" && !slices.Contains(agentNames, t.Agent) {
+			agentNames = append(agentNames, t.Agent)
+		}
+	}
+
+	if dirty, err := git(repo.Root, "status", "--porcelain"); err != nil {
+		return res, err
+	} else if dirty != "" {
+		return res, fmt.Errorf("%s has uncommitted changes; commit or stash them first, so the box's branch can come in", repo.Root)
+	}
+
+	branch, head, wip, err := commitBox(ctx, sess, id)
+	if err != nil {
+		return res, err
+	}
+	if wip {
+		fmt.Fprintf(out, "Committed %s's uncommitted work as \"WIP (hutch)\".\n", id)
+	}
+	if err := fetchBox(ctx, sess, id, repo.Root, "refs/heads/"+branch, head); err != nil {
+		return res, err
+	}
+
+	set, err := serverAdapters(ctx, sess)
+	if err != nil {
+		return res, err
+	}
+	if !movesSessions {
+		// Their paths are the box's; on Windows they stay there.
+		agentNames = nil
+	}
+	sessions, err := boxSessions(ctx, sess, id, set, agentNames, out)
+	if err != nil {
+		return res, err
+	}
+	if err := checkoutHere(repo.Root, branch, head); err != nil {
+		return res, err
+	}
+	res.Branch, res.Head, res.Checkout, res.WIP = branch, head, repo.Root, wip
+	var slept api.Box
+	asleep := fmt.Sprintf("✓ %s is asleep", id)
+	if err := rpc.Call(ctx, sess, api.BoxSleep, api.IDParams{ID: id}, &slept); err != nil {
+		asleep = fmt.Sprintf("! %s is still awake (sleep failed: %v): hutch sleep %s", id, err, id)
+	} else {
+		res.Asleep = true
+	}
+
+	from := b.Path
+	if from == "" {
+		from = "/workspace"
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return res, err
+	}
+	for _, f := range sessions {
+		rel, data := agents.Relocate(f.transcript, f.rel, f.data, from, repo.Root)
+		dst := filepath.Join(home, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			return res, err
+		}
+		if err := os.WriteFile(dst, data, 0o600); err != nil {
+			return res, err
+		}
+	}
+
+	subject, _ := git(repo.Root, "log", "-1", "--format=%h %s")
+	fmt.Fprintf(out, "\n✓ %s at %s\n  in %s\n%s\n", branch, subject, repo.Root, asleep)
+	for _, name := range agentNames {
+		argv, err := set.PickArgv(name, "ask")
+		if err != nil {
+			continue
+		}
+		if res.Continue == nil {
+			res.Continue = map[string]string{}
+		}
+		res.Continue[name] = strings.Join(argv, " ")
+		fmt.Fprintf(out, "\nContinue a %s session here:\n  %s\n", name, res.Continue[name])
+	}
+	return res, nil
 }
 
 func newBoxName(ctx context.Context, sess *yamux.Session) (string, error) {
@@ -305,7 +352,7 @@ func serverAdapters(ctx context.Context, sess *yamux.Session) (agents.Set, error
 
 // gitDelta fills in what a box needs to continue the current branch: HEAD, the
 // commits origin lacks, staged and unstaged changes, and untracked files.
-func gitDelta(root string, p *api.ForkParams) error {
+func gitDelta(root string, p *api.ForkParams, out io.Writer) error {
 	branch, _ := git(root, "symbolic-ref", "--short", "-q", "HEAD")
 	if branch == "" {
 		return errors.New("HEAD is detached; check out a branch first (the box continues your branch)")
@@ -354,15 +401,15 @@ func gitDelta(root string, p *api.ForkParams) error {
 	}
 	p.Branch, p.Commit, p.Delta = branch, commit, d
 	if def, _ := git(root, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"); def == "origin/"+branch {
-		fmt.Printf("Branch:   %s @ %s (the default branch, so the box works on hutch/%s from here)\n", branch, commit[:7], p.ID)
+		fmt.Fprintf(out, "Branch:   %s @ %s (the default branch, so the box works on hutch/%s from here)\n", branch, commit[:7], p.ID)
 	} else {
-		fmt.Printf("Branch:   %s @ %s (the box continues this branch)\n", branch, commit[:7])
+		fmt.Fprintf(out, "Branch:   %s @ %s (the box continues this branch)\n", branch, commit[:7])
 	}
 	delta := fmt.Sprintf("%d changed, %d untracked", nChanged, len(untracked))
 	if ahead != "0" && ahead != "" {
 		delta = plural(ahead, "commit") + " not on origin, " + delta
 	}
-	fmt.Printf("Delta:    %s (%s)\n", delta, size(d.Size()))
+	fmt.Fprintf(out, "Delta:    %s (%s)\n", delta, size(d.Size()))
 	return nil
 }
 
@@ -452,7 +499,7 @@ func boxDir(root, dir string) string {
 	return "/workspace/" + filepath.ToSlash(rel)
 }
 
-func boxSessions(ctx context.Context, sess *yamux.Session, box string, set agents.Set, names []string) ([]sessionFile, error) {
+func boxSessions(ctx context.Context, sess *yamux.Session, box string, set agents.Set, names []string, warn io.Writer) ([]sessionFile, error) {
 	var out []sessionFile
 	for _, name := range names {
 		a := set[name]
@@ -489,7 +536,7 @@ func boxSessions(ctx context.Context, sess *yamux.Session, box string, set agent
 			found = true
 		}
 		if !found {
-			fmt.Printf("warning: no %s session files in %s\n", name, box)
+			fmt.Fprintf(warn, "warning: no %s session files in %s\n", name, box)
 		}
 	}
 	return out, nil
