@@ -79,6 +79,15 @@ hutch machine rm --lost <machine>   # it's gone: its boxes come back elsewhere f
 
 The first moves every box off the machine, warm where it can, then removes it; it's refused from then on. The second is for a machine that's gone, and is covered in [backups and recovery](backups.md#a-lost-worker). In short: `--lost` first fences the machine over SSH, so it stops running its copies. When it can't be reached, add `--down` only if you know it's off or cut off from the bucket and the other machines: otherwise two copies of its boxes keep working. Every machine writes a heartbeat to the bucket each `machines.lead_check`, and `--down` is refused while a machine's is recent. Boxes come back from their newest snapshot (`checkpoint.interval`); work since then is lost. Hutch never restores them on its own; it notifies you after `machines.lost_notify_after`. A lost machine added back keeps its stale copies asleep as `<box>-returned`.
 
+## Drain a machine
+
+```sh
+hutch machine drain <machine>      # no new boxes are placed on it; its boxes stay
+hutch machine undrain <machine>    # takes boxes again
+```
+
+Use it before maintenance. A draining machine is marked in `hutch machine`, and a box asked for on it by name is refused. Move its boxes off with `hutch move`.
+
 ## Reset a machine
 
 ```sh

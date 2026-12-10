@@ -188,6 +188,11 @@ func (s *Server) workerRm(ctx context.Context, params json.RawMessage, out *rpc.
 	return nil, nil
 }
 
+// workerDrain sets whether a machine takes new boxes; its boxes stay where they are.
+func (s *Server) workerDrain(_ context.Context, p api.MachineDrainParams, _ *rpc.Out) (any, error) {
+	return nil, s.store.setDraining(p.ID, p.Draining)
+}
+
 // drain moves every box off a worker. It takes no new boxes meanwhile; a box
 // that can't move stops the drain, and the worker takes boxes again.
 func (s *Server) drain(ctx context.Context, w api.Worker, out *rpc.Out) (err error) {

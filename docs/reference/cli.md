@@ -769,6 +769,14 @@ hutch machine bucket [flags]
 | --- | --- |
 | `--key` | give the machine a new access key for its bucket, then revoke the old one at your provider |
 
+### hutch machine drain
+
+Stop placing new boxes on a machine; its boxes stay where they are.
+
+```text
+hutch machine drain <name>
+```
+
 ### hutch machine forget-stale
 
 Delete the lead state an old lead kept aside, once you've checked the new lead.
@@ -863,6 +871,14 @@ hutch machine rm <name> [flags]
 | --- | --- |
 | `--down` | with `--lost`: go on when the machine can't be fenced over SSH, as it's off |
 | `--lost` | the machine is gone: bring its boxes back elsewhere from the bucket |
+
+### hutch machine undrain
+
+Let a draining machine take new boxes again.
+
+```text
+hutch machine undrain <name>
+```
 
 ### hutch machine upgrade
 

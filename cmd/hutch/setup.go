@@ -87,6 +87,9 @@ func setupCommands() []*cobra.Command {
 					}
 					label += " (" + target + ")"
 				}
+				if w.Draining {
+					state += ", draining: takes no new boxes"
+				}
 				rows := [][2]string{{"Machine", label}}
 				if several > 1 {
 					role := "worker"
@@ -177,7 +180,7 @@ func setupCommands() []*cobra.Command {
 			return enc.Encode(public)
 		}),
 	}
-	machineCmd.AddCommand(machineAddCommand(), machineRmCommand(), machineResetCommand(), machineLeadCommand(), forgetStaleCommand(), bucketCmd, gc, upgradeCommand(), restoreCommand(), addComputerCommand(), joinCommand(), identity)
+	machineCmd.AddCommand(machineAddCommand(), machineRmCommand(), machineDrainCommand(true), machineDrainCommand(false), machineResetCommand(), machineLeadCommand(), forgetStaleCommand(), bucketCmd, gc, upgradeCommand(), restoreCommand(), addComputerCommand(), joinCommand(), identity)
 	return []*cobra.Command{setupCommand(), machineCmd}
 }
 

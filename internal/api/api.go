@@ -115,6 +115,7 @@ const (
 	ServerGC       = "server.gc"
 	BoxMove        = "box.move"
 	WorkerRm       = "worker.rm"
+	WorkerDrain    = "worker.drain" // stop or resume placing new boxes on a machine
 	Hello          = "hello"
 	NotifyTest     = "notify.test"
 	BucketGet      = "bucket.get"
@@ -249,6 +250,12 @@ type MachineRmParams struct {
 	// Down: it wasn't fenced, as you say it's off; one still writing to the
 	// bucket is refused.
 	Down bool `json:"down,omitempty"`
+}
+
+// MachineDrainParams sets whether a machine takes new boxes.
+type MachineDrainParams struct {
+	ID       string `json:"id"`
+	Draining bool   `json:"draining"`
 }
 
 // MachineTokenResult is a one-time enrollment token and the address to dial.

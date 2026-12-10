@@ -65,6 +65,7 @@ func (s *Server) apiMux() rpc.Mux {
 		api.BoxResize:         s.boxResize,
 		api.BoxPlan:           s.boxPlan,
 		api.WorkerRm:          s.workerRm,
+		api.WorkerDrain:       rpc.Typed(s.workerDrain),
 		api.BucketGet:         s.bucketGet,
 		api.BucketKey:         rpc.Typed(s.bucketKey),
 		api.Hello:             s.hello,

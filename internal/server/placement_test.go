@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -129,14 +130,23 @@ func TestPlaceAcrossMachines(t *testing.T) {
 	}
 
 	// A machine being removed takes nothing, even asked for by name.
-	if err := s.store.setDraining("w-big", true); err != nil {
+	// hutch machine drain does the same, shows in the list, and undrain reverses it.
+	if _, err := s.workerDrain(t.Context(), api.MachineDrainParams{ID: "w-big", Draining: true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := s.place(need{memMiB: 1024, vcpus: 1, class: "intel"}, "big"); err == nil || !strings.Contains(err.Error(), "being removed") {
 		t.Fatalf("on a machine being removed: %v", err)
 	}
-	if err := s.store.setDraining("w-big", false); err != nil {
+	if res, err := s.workerList(t.Context(), nil, nil); err != nil {
 		t.Fatal(err)
+	} else if i := slices.IndexFunc(res.([]api.Worker), func(w api.Worker) bool { return w.ID == "w-big" }); i < 0 || !res.([]api.Worker)[i].Draining {
+		t.Fatalf("a draining machine isn't marked in the list: %+v", res)
+	}
+	if _, err := s.workerDrain(t.Context(), api.MachineDrainParams{ID: "w-big"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.workerDrain(t.Context(), api.MachineDrainParams{ID: "w-nope", Draining: true}, nil); err == nil {
+		t.Fatal("drained a machine that doesn't exist")
 	}
 
 	// A wake already admitted against limits.awake_boxes isn't counted again.
