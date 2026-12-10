@@ -25,8 +25,17 @@ func TestForkProjectBox(t *testing.T) {
 		mu    sync.Mutex
 		forks []api.ForkParams
 		execs [][]string
+		snaps []string
 	)
 	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "homelab", Online: true, CPUs: 4, MemMiB: 8192}, rpc.Mux{
+		api.BoxSnapshot: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.IDParams
+			_ = json.Unmarshal(raw, &p)
+			mu.Lock()
+			snaps = append(snaps, p.ID)
+			mu.Unlock()
+			return api.Box{ID: p.ID, State: "running", Generation: 2, Created: time.Now().UTC()}, nil
+		},
 		api.BoxFork: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
 			var p api.ForkParams
 			_ = json.Unmarshal(raw, &p)
@@ -91,7 +100,6 @@ func TestForkProjectBox(t *testing.T) {
 		}
 	}
 	mu.Lock()
-	defer mu.Unlock()
 	for _, p := range forks {
 		if p.Store == nil || p.Store.Project != "p1" || p.Branch != "" {
 			t.Errorf("worker got fork %s with store %+v, branch %q", p.ID, p.Store, p.Branch)
@@ -100,9 +108,31 @@ func TestForkProjectBox(t *testing.T) {
 	if !slices.ContainsFunc(execs, func(a []string) bool { return len(a) > 4 && a[4] == "feature-x" }) {
 		t.Errorf("no exec switched to feature-x: %q", execs)
 	}
+	mu.Unlock()
 
 	raw, _ := json.Marshal(api.ForkParams{Source: "src", ID: "f3", Branch: "-x", Credentials: all})
 	if _, err := s.boxFork(t.Context(), raw, nil); err == nil {
 		t.Error("fork with branch -x succeeded")
+	}
+
+	// A running project box is checkpointed, then forked from that checkpoint,
+	// and runs on (HUTCH-150).
+	if err := s.store.putBox(api.Box{ID: "live", Worker: "w1", State: "running", Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.putMeta("live", boxMeta{project: "p1", commit: "abc", version: 3, uid: "b-live"}); err != nil {
+		t.Fatal(err)
+	}
+	f4, _, err := s.forkBoxFromReq(t.Context(), &api.APIToken{}, "live", forkHTTPRequest{Name: "f4"})
+	if err != nil || f4.ID != "f4" || f4.Project != "p1" {
+		t.Fatalf("fork of a running project box = %+v, %v", f4, err)
+	}
+	if live, err := s.store.box("live"); err != nil || live.State != api.BoxRunning || live.Generation != 2 {
+		t.Fatalf("source after fork = %+v, %v; want running at its checkpoint", live, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(snaps, []string{"live"}) || forks[len(forks)-1].Source != "live" {
+		t.Errorf("snapshots %v, last fork %+v: want live checkpointed, then forked", snaps, forks[len(forks)-1])
 	}
 }
