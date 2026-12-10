@@ -164,20 +164,15 @@ func moveToBox(ctx context.Context, sess *yamux.Session, dir string, o cloudOpts
 	if tp.Agent == "" {
 		tp.Agent = cfg.String("default_agent")
 	}
-	var openCodeImport []byte // the found OpenCode session, imported once the box exists
+	var openCodeExport []byte // the found OpenCode session, imported once the box exists
 	if found != nil {
 		tp.Agent, tp.Resume = found.Agent, found.ID
 		total := 0
 		if set[found.Agent].Transcript == "opencode" {
-			export, err := agents.RunOpenCode(home, nil, "export", found.ID)
-			if err != nil {
+			if openCodeExport, err = agents.RunOpenCode(home, nil, "export", found.ID); err != nil {
 				return res, err
 			}
-			// The box has the work at this same path.
-			if _, openCodeImport, err = agents.OpenCodeImport(export, dir, dir); err != nil {
-				return res, err
-			}
-			total = len(openCodeImport)
+			total = len(openCodeExport)
 		}
 		for _, rel := range found.Files {
 			data, err := os.ReadFile(filepath.Join(home, rel))
@@ -205,8 +200,13 @@ func moveToBox(ctx context.Context, sess *yamux.Session, dir string, o cloudOpts
 	}
 	res.Box = b.ID
 	tp.Box = b.ID
-	if openCodeImport != nil {
-		if err := importOpenCode(ctx, sess, b.ID, found.ID, openCodeImport); err != nil {
+	if openCodeExport != nil {
+		// The box has the work at this same path.
+		err := importOpenCode(ctx, sess, b.ID, openCodeExport, dir, dir)
+		if errors.Is(err, agents.ErrOpenCodeVersions) {
+			fmt.Fprintf(out, "Session:  %v, so the box starts a new one\n", err)
+			tp.Resume = ""
+		} else if err != nil {
 			return res, fmt.Errorf("box %s has your work, but its OpenCode session didn't go in: %w", b.ID, err)
 		}
 	}
@@ -319,14 +319,26 @@ func bringBack(ctx context.Context, sess *yamux.Session, id, dir string, out io.
 	if err != nil {
 		return res, err
 	}
+	openCodeHere := 0 // OpenCode's major version here, once a session needs it
 	for _, f := range sessions {
 		if f.transcript == "opencode" {
-			id, body, err := agents.OpenCodeImport(f.data, from, repo.Root)
+			if openCodeHere == 0 {
+				openCodeHere = -1
+				if v, err := agents.RunOpenCode(home, nil, "version"); err != nil {
+					fmt.Fprintf(out, "warning: %s's OpenCode sessions stay there: %v\n", id, err)
+				} else {
+					openCodeHere = agents.OpenCodeVersion(v)
+				}
+			}
+			if openCodeHere < 0 {
+				continue
+			}
+			sid, dir, body, err := agents.OpenCodeImport(f.data, from, repo.Root, openCodeHere)
 			if err == nil {
-				_, err = agents.RunOpenCode(home, bytes.NewReader(body), "import", id)
+				_, err = agents.RunOpenCode(home, bytes.NewReader(body), "import", sid, dir)
 			}
 			if err != nil {
-				fmt.Fprintf(out, "warning: OpenCode session %s didn't come back: %v\n", id, err)
+				fmt.Fprintf(out, "warning: OpenCode session %s didn't come back: %v\n", sid, err)
 			}
 			continue
 		}
@@ -694,16 +706,25 @@ func openCodeInBox(ctx context.Context, sess *yamux.Session, box string, in []by
 	return out.Bytes(), err
 }
 
-// importOpenCode puts a session, as agents.OpenCodeImport made it, into a box's OpenCode.
-func importOpenCode(ctx context.Context, sess *yamux.Session, box, id string, body []byte) error {
-	_, err := openCodeInBox(ctx, sess, box, body, "import", id)
+// importOpenCode puts a session's export into a box's OpenCode, its directory
+// from becoming to.
+func importOpenCode(ctx context.Context, sess *yamux.Session, box string, export []byte, from, to string) error {
+	v, err := openCodeInBox(ctx, sess, box, nil, "version")
+	if err != nil {
+		return err
+	}
+	id, dir, body, err := agents.OpenCodeImport(export, from, to, agents.OpenCodeVersion(v))
+	if err != nil {
+		return err
+	}
+	_, err = openCodeInBox(ctx, sess, box, body, "import", id, dir)
 	return err
 }
 
 // boxOpenCodeSessions exports every top-level OpenCode session in a box, each as
 // a sessionFile whose data is its export.
 func boxOpenCodeSessions(ctx context.Context, sess *yamux.Session, box string) ([]sessionFile, error) {
-	list, err := openCodeInBox(ctx, sess, box, nil, "list")
+	list, err := openCodeInBox(ctx, sess, box, nil, "list", "/workspace")
 	if errors.Is(err, agents.ErrNoOpenCode) {
 		return nil, nil
 	}
@@ -722,11 +743,10 @@ func boxOpenCodeSessions(ctx context.Context, sess *yamux.Session, box string) (
 	if err != nil {
 		return nil, err
 	}
+	split, err := agents.SplitOpenCodeExports(exports)
 	var out []sessionFile
-	for line := range bytes.Lines(exports) {
-		if line = bytes.TrimSpace(line); len(line) > 0 {
-			out = append(out, sessionFile{transcript: "opencode", data: line})
-		}
+	for _, e := range split {
+		out = append(out, sessionFile{transcript: "opencode", data: e})
 	}
-	return out, nil
+	return out, err
 }

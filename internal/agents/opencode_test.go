@@ -3,6 +3,7 @@ package agents
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,32 +18,73 @@ const sampleOpenCodeExport = `{"data":{"info":{"id":"ses_sample1","projectID":"a
 	`{"id":"msg_2","time":{"created":1796809922661,"completed":1796809923392},"type":"assistant","agent":"build","model":{"id":"claude-sonnet-4-5","providerID":"anthropic"},"content":[{"type":"text","text":"Done."}],"finish":"stop"},` +
 	`{"id":"msg_3","time":{"created":1796809923396},"type":"idle","outcome":"succeeded"}]}}`
 
+// sampleOpenCode1Export is a session as OpenCode 1.19's opencode export prints it.
+const sampleOpenCode1Export = `{
+  "info": {"id":"ses_v1sample","slug":"tidy-river","projectID":"1e92e9d3ca92","directory":"/home/me/app","path":"","title":"v1 sample","agent":"build","version":"1.19.6","cost":0,"tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},"time":{"created":1796899778865,"updated":1796899780090}},
+  "messages": [{"info":{"role":"user","time":{"created":1796899780073},"agent":"build","model":{"providerID":"opencode","modelID":"big-pickle"},"id":"msg_1","sessionID":"ses_v1sample"},
+    "parts":[{"type":"text","text":"edit /home/me/app/README.md, not /home/me/app-2/x","id":"prt_1","sessionID":"ses_v1sample","messageID":"msg_1"}]}]
+}`
+
 func TestOpenCodeImport(t *testing.T) {
-	id, body, err := OpenCodeImport([]byte(sampleOpenCodeExport+"\n"), "/home/me/app", "/home/me/app/.hutch/worktrees/b")
-	if err != nil || id != "ses_sample1" {
-		t.Fatalf("OpenCodeImport = %q, %v", id, err)
+	to := "/home/me/app/.hutch/worktrees/b"
+	id, dir, body, err := OpenCodeImport([]byte(sampleOpenCodeExport+"\n"), "/home/me/app", to, 2)
+	if err != nil || id != "ses_sample1" || dir != to {
+		t.Fatalf("OpenCode 2: %q %q %v", id, dir, err)
 	}
-	var in struct {
+	var in2 struct {
 		Info     struct{ ID string }
 		Messages []struct{ Text string }
 		Location struct{ Directory string }
 	}
-	if err := json.Unmarshal(body, &in); err != nil {
+	if err := json.Unmarshal(body, &in2); err != nil {
 		t.Fatal(err)
 	}
-	if in.Info.ID != id || in.Location.Directory != "/home/me/app/.hutch/worktrees/b" || len(in.Messages) != 3 ||
-		in.Messages[0].Text != "fix /home/me/app/.hutch/worktrees/b/main.go, not /home/me/app-2/x" {
-		t.Fatalf("import body %s", body)
+	if in2.Info.ID != id || in2.Location.Directory != to || len(in2.Messages) != 3 ||
+		in2.Messages[0].Text != "fix "+to+"/main.go, not /home/me/app-2/x" {
+		t.Fatalf("OpenCode 2 import body %s", body)
 	}
-	if _, _, err := OpenCodeImport([]byte(`{"data":{}}`), "/a", "/b"); err == nil {
+
+	id, dir, body, err = OpenCodeImport([]byte(sampleOpenCode1Export), "/home/me/app", to, 1)
+	if err != nil || id != "ses_v1sample" || dir != to {
+		t.Fatalf("OpenCode 1: %q %q %v", id, dir, err)
+	}
+	var in1 struct {
+		Info     struct{ Directory string }
+		Messages []struct{ Parts []struct{ Text string } }
+	}
+	if err := json.Unmarshal(body, &in1); err != nil || in1.Info.Directory != to ||
+		in1.Messages[0].Parts[0].Text != "edit "+to+"/README.md, not /home/me/app-2/x" {
+		t.Fatalf("OpenCode 1 import body %s (%v)", body, err)
+	}
+
+	for _, c := range []struct {
+		export string
+		dest   int
+	}{{sampleOpenCodeExport, 1}, {sampleOpenCode1Export, 2}} {
+		if _, _, _, err := OpenCodeImport([]byte(c.export), "/a", "/b", c.dest); !errors.Is(err, ErrOpenCodeVersions) {
+			t.Errorf("into OpenCode %d: %v, want ErrOpenCodeVersions", c.dest, err)
+		}
+	}
+	if _, _, _, err := OpenCodeImport([]byte(`{"data":{}}`), "/a", "/b", 2); err == nil {
 		t.Fatal("an export with no session imported")
 	}
 }
 
 func TestParseOpenCodeSessions(t *testing.T) {
-	ss, err := ParseOpenCodeSessions([]byte(`{"data":[{"id":"ses_b","time":{"created":1,"updated":1796810739171},"location":{"directory":"/home/me/app"}},{"id":"ses_a","time":{"updated":1796809923392}}],"cursor":{}}`))
-	if err != nil || len(ss) != 2 || ss[0].ID != "ses_b" || ss[0].Modified.UnixMilli() != 1796810739171 {
-		t.Fatalf("ParseOpenCodeSessions = %+v, %v", ss, err)
+	v2, err := ParseOpenCodeSessions([]byte(`{"data":[{"id":"ses_b","time":{"created":1,"updated":1796810739171},"location":{"directory":"/home/me/app"}},{"id":"ses_a","time":{"updated":1796809923392}}],"cursor":{}}`))
+	if err != nil || len(v2) != 2 || v2[0].ID != "ses_b" || v2[0].Dir != "/home/me/app" || v2[0].Modified.UnixMilli() != 1796810739171 {
+		t.Fatalf("OpenCode 2 list = %+v, %v", v2, err)
+	}
+	v1, err := ParseOpenCodeSessions([]byte("[\n  {\"id\": \"ses_c\", \"title\": \"probe\", \"updated\": 1796899699382, \"created\": 1796899699382, \"projectId\": \"1e92\", \"directory\": \"/workspace/docs\"}\n]\n"))
+	if err != nil || len(v1) != 1 || v1[0].ID != "ses_c" || v1[0].Dir != "/workspace/docs" || v1[0].Modified.UnixMilli() != 1796899699382 {
+		t.Fatalf("OpenCode 1 list = %+v, %v", v1, err)
+	}
+	if none, err := ParseOpenCodeSessions(nil); err != nil || none != nil {
+		t.Fatalf("empty list = %+v, %v", none, err)
+	}
+	exports, err := SplitOpenCodeExports([]byte(sampleOpenCode1Export + "\n" + sampleOpenCodeExport + "\n"))
+	if err != nil || len(exports) != 2 {
+		t.Fatalf("SplitOpenCodeExports = %d, %v", len(exports), err)
 	}
 }
 
@@ -67,11 +109,16 @@ func TestOpenCodeScriptRoundTrip(t *testing.T) {
 	}
 	dir := filepath.Join(home, "app")
 	os.MkdirAll(dir, 0o755)
-	id, body, err := OpenCodeImport([]byte(sampleOpenCodeExport), "/home/me/app", dir)
+	v, err := RunOpenCode(home, nil, "version")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := RunOpenCode(home, bytes.NewReader(body), "import", id); err != nil {
+	sample := map[int]string{1: sampleOpenCode1Export, 2: sampleOpenCodeExport}[OpenCodeVersion(v)]
+	id, _, body, err := OpenCodeImport([]byte(sample), "/home/me/app", dir, OpenCodeVersion(v))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RunOpenCode(home, bytes.NewReader(body), "import", id, dir); err != nil {
 		t.Fatal(err)
 	}
 	s, err := LatestSession(Builtin()["opencode"], home, dir)
@@ -79,17 +126,18 @@ func TestOpenCodeScriptRoundTrip(t *testing.T) {
 		t.Fatalf("LatestSession = %+v, %v", s, err)
 	}
 	out, err := RunOpenCode(home, nil, "export", id)
-	if err != nil || bytes.Count(bytes.TrimSpace(out), []byte("\n")) != 0 {
-		t.Fatalf("export = %s, %v", out, err)
+	exports, serr := SplitOpenCodeExports(out)
+	if err != nil || serr != nil || len(exports) != 1 {
+		t.Fatalf("export = %s, %v %v", out, err, serr)
 	}
-	if !strings.Contains(string(out), dir+"/main.go") {
+	if !strings.Contains(string(out), dir+"/") {
 		t.Fatalf("export lost the moved paths: %s", out)
 	}
 	// Again over itself: the import replaces the session of that id.
-	if _, body, err = OpenCodeImport(out, dir, dir); err != nil {
+	if _, _, body, err = OpenCodeImport(exports[0], dir, dir, OpenCodeVersion(v)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := RunOpenCode(home, bytes.NewReader(body), "import", id); err != nil {
+	if _, err := RunOpenCode(home, bytes.NewReader(body), "import", id, dir); err != nil {
 		t.Fatalf("re-import: %v", err)
 	}
 }
