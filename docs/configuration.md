@@ -38,7 +38,7 @@ hutch config validate                  # check every layer against the schema
 | `autonomy` | user, project request | `full` | `full`: agents run without asking permission; `ask`: they ask |
 | `credentials` | user, project request | `["*"]` | Logins boxes get |
 | `network.allow` | project request | none | Private `host:port` targets boxes may reach |
-| `network.egress` | user, project request | `open` | Public internet; `allowlist` isn't enforced yet, so boxes refuse to start with it |
+| `network.egress` | user, project request | `open` | `open`: any public address; `allowlist`: only `network.domains`, granted login hosts and `network.allow`, through the proxy; `deny`: only granted login hosts and `network.allow` |
 | `limits.awake_boxes` | machine, user | `8` | Boxes awake at once; more queue |
 | `notify.command` | user | none | A command run on events, like an agent waiting for you |
 

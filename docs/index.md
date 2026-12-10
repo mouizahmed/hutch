@@ -8,7 +8,7 @@ These guides describe Hutch v0.2.5. Hutch is early software and has not had an i
 
 - **A computer** running Linux, macOS, or Windows, for the `hutch` command and a browser for the web console.
 - **A Linux machine** you reach over SSH, where the boxes run: x86_64, systemd, kernel 6.1 or newer, and passwordless sudo. Machines with KVM run boxes as Firecracker microVMs; other machines use gVisor sandboxes.
-- **An agent CLI** with its own login, such as Claude Code or Codex. Other agents work through a TOML adapter.
+- **An agent CLI** with its own login: Claude Code, Codex and OpenCode are built in. Other agents work through a TOML adapter.
 - Optionally, **an S3-compatible bucket** for backups. Without one, losing the machine loses its boxes.
 
 See [install and requirements](install.md) for the details.
@@ -22,7 +22,7 @@ See [install and requirements](install.md) for the details.
 
 ## How it fits together
 
-You run `hutch` on your computer. It talks over SSH to `hutchd`, the daemon on your machine, which keeps your projects and boxes. A project is a Git repository with a `.hutch/` recipe; building that recipe and taking a snapshot makes a template version, and every new box starts as a copy of one. An agent then works in the box on its own branch, and you review and push its work, or bring it back to your computer.
+You drive Hutch from the `hutch` CLI, the [web console](console.md), its [HTTP API, or MCP](api-and-mcp.md) from any agent; they all reach `hutchd`, the daemon on your machine, which keeps your projects and boxes. The CLI talks to it over SSH. A project is a Git repository with a `.hutch/` recipe; building that recipe and taking a snapshot makes a template version, and every new box starts as a copy of one. An agent then works in the box on its own branch, and you review and push its work, or bring it back to your computer.
 
 ## Releases
 

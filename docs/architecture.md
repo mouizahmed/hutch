@@ -28,6 +28,8 @@ Three binaries:
 
 ## Connections
 
+**Interfaces.** The same lead answers every way of driving Hutch: the CLI over SSH (below), and the HTTP API at `/v1` (`internal/server/httpapi*.go`), which serves the web console (`web/`), MCP over Streamable HTTP at `/mcp` (`internal/mcpserver`), and any script. `hutch mcp` serves MCP over stdio through the CLI's connection. The console uses only `/v1`, the same routes any other client gets. See [HTTP API and MCP](api-and-mcp.md).
+
 **CLI to lead.** The CLI runs `ssh <machine>` and speaks to `hutchd`'s Unix socket at `/run/hutch/api.sock` through it (`internal/client`). Calls are framed JSON over yamux streams (`internal/rpc`, `internal/wire`): each call opens a stream, so a long one, like a template build streaming its output, doesn't block the rest. Access to that socket is administrative access to everything: see the [security model](security.md).
 
 **Lead to workers.** A worker dials the lead on `machine.link_port` with mutual TLS, from a certificate it got by enrolling with a one-time token (`internal/link`, `internal/pki`). The same RPC runs over that link, in both directions.

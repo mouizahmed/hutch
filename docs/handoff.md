@@ -58,4 +58,4 @@ On native Windows, `hutch cloud` and `hutch local` move code but not conversatio
 
 ## Which agents
 
-Conversations move for agents whose session format Hutch reads: Claude Code and Codex. Other agents' code moves the same way, and they start a new conversation.
+Conversations move for agents whose sessions Hutch can carry: Claude Code and Codex as session files, and OpenCode through its own export and import. Other agents' code moves the same way, and they start a new conversation.

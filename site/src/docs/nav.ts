@@ -37,6 +37,7 @@ export const nav: { title: string; pages: { id: string; label: string }[] }[] = 
       { id: 'reference/cli', label: 'CLI' },
       { id: 'reference/settings', label: 'Settings' },
       { id: 'reference/recipe', label: 'Recipe' },
+      { id: 'api-and-mcp', label: 'HTTP API and MCP' },
       { id: 'security', label: 'Security model' },
     ],
   },

@@ -8,7 +8,7 @@ The Linux machine and `hutchd` are trusted. Access to its SSH account, the API s
 
 Firecracker boxes use KVM and a jailer. Machines without KVM use gVisor, which has a different isolation boundary and does not support every VM workload. Root inside a box controls that box; it should not provide access to the machine or another box. Terminals within one box intentionally share its files and processes.
 
-Outbound public internet access is enabled. Private networks are blocked apart from explicitly granted `network.allow` targets. The keys proxy refuses machine addresses, loopback, metadata/link-local addresses, and the box slot networks even when named as allowed targets. Domain-restricted egress is not implemented; with `network.egress = "allowlist"`, boxes refuse to start instead of silently using open egress. Open egress allows exfiltration of data the box can read.
+Outbound public internet access is enabled. Private networks are blocked apart from explicitly granted `network.allow` targets. The keys proxy refuses machine addresses, loopback, metadata/link-local addresses, and the box slot networks even when named as allowed targets. With `network.egress = "allowlist"`, direct outbound traffic is dropped and the HTTPS proxy allows only `network.domains`, granted login hosts, and `network.allow`; `deny` allows only the last two. Open egress, the default, allows exfiltration of data the box can read.
 
 The machine exposes SSH. Forwarding a box service uses a listener on your own computer and that SSH connection. No public token-protected port service is included in this phase.
 

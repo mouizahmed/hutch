@@ -98,7 +98,7 @@ A move is warm between machines of the same snapshot class, and cold otherwise. 
 hutch rm <box>
 ```
 
-This deletes the box and all its snapshots, at once and without asking. Work that's only in the box goes with it: commits that weren't pushed, and changes that weren't committed. Push the branch first, or bring it to your checkout with `hutch local`; see [review and deliver work](git.md).
+This deletes the box and all its snapshots. A box with uncommitted files or unpushed commits is refused unless you confirm (on a terminal, `rm` asks) or pass `--force`; that work goes with the box. Push the branch first, or bring it to your checkout with `hutch local`; see [review and deliver work](git.md). `DELETE /v1/boxes/{id}` and the MCP `hutch_remove_box` tool refuse the same way unless forced.
 
 ## Name, branch, and base
 

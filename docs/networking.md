@@ -51,4 +51,4 @@ These editor setups haven't been through Hutch's release tests; `ssh <box>.hutch
 - **Private networks:** blocked, including the machine itself, other boxes, and cloud metadata addresses, except `host:port` targets you allow with `network.allow`. A project can ask for targets in its `hutch.toml`, which you grant; see [grants](configuration.md#grants).
 - **Inbound:** nothing, except through forwards and SSH as above.
 
-Restricting outbound traffic to a list of domains isn't implemented yet: with `network.egress = "allowlist"`, boxes refuse to start rather than run open. See the [security model](security.md).
+To restrict outbound traffic to a list of domains, set `network.egress = "allowlist"` and list them in `network.domains`: direct outbound traffic is dropped, and the HTTPS proxy allows only those domains, the hosts of granted logins, and `network.allow`. `network.egress = "deny"` allows only granted login hosts and `network.allow`. See the [security model](security.md).
