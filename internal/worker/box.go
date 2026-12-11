@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"os"
 	"os/exec"
@@ -269,8 +270,18 @@ func (w *Worker) Wake(ctx context.Context, id string) (*Box, error) {
 	}
 	if err := w.runtime(b).wake(ctx, b, gen); err != nil {
 		b.State, b.PID, b.BaseMem = Asleep, 0, ""
-		w.save(b)
-		return nil, err
+		if !errors.Is(err, errSnapshotRefused) {
+			w.save(b)
+			return nil, err
+		}
+		// The disk was reset to the snapshot's and the guest never ran: drop the
+		// memory as Archive does and boot that disk, so the box still wakes.
+		log.Printf("wake %s: %v; cold booting generation %d's disk instead", id, err, b.Generation)
+		if err := w.archive(b); err != nil {
+			w.save(b)
+			return nil, err
+		}
+		return w.coldWake(ctx, b)
 	}
 	return b, nil
 }

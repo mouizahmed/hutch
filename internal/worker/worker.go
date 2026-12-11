@@ -43,6 +43,8 @@ type Worker struct {
 		Close(ns string)
 	}
 	vendor string
+	// fake replaces the runtime a box would use, in tests.
+	fake boxRuntime
 }
 
 // State is api.BoxState; a worker never records BoxCrashed.

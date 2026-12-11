@@ -44,6 +44,9 @@ type boxRuntime interface {
 }
 
 func (w *Worker) runtime(b *Box) boxRuntime {
+	if w.fake != nil {
+		return w.fake
+	}
 	if b.GVisor != "" {
 		return sandbox{w}
 	}
