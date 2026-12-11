@@ -23,18 +23,31 @@ func (s *Server) boxMove(ctx context.Context, params json.RawMessage, out *rpc.O
 		return nil, err
 	}
 	stdout, stderr := out.Writers()
-	return s.move(ctx, p.ID, moveOpts{to: p.To, wait: true}, stdout, stderr)
+	return s.move(ctx, p.ID, moveOpts{to: p.To, mode: moveQueued}, stdout, stderr)
 }
 
-// moveOpts: to is the machine to move to, else the scheduler's choice. With
-// wait, a move queues until a machine has room; without, no room is an error and
-// the box stays where it is. With wake, the box is awake afterwards even if it
-// was asleep. forWake is for a wake that waits: only a machine of its class with
-// room will do, and the caller wakes it.
+// moveOpts: to is the machine to move to, else the scheduler's choice.
 type moveOpts struct {
-	to                  string
-	wait, wake, forWake bool
+	to   string
+	mode moveMode
 }
+
+// moveMode says what a move does when no machine has room, and whether the box
+// is awake afterwards. A box that was awake is always awake again.
+type moveMode int
+
+const (
+	// moveNow fails when no machine has room; the box stays where it is.
+	moveNow moveMode = iota
+	// moveQueued waits until a machine has room.
+	moveQueued
+	// moveQueuedWake waits for room, and the box is awake afterwards even if
+	// it was asleep.
+	moveQueuedWake
+	// moveForWake is for a wake that waits: only a machine of the box's class
+	// with room to run it will do, and the caller wakes it.
+	moveForWake
+)
 
 // move puts a box on another worker through the bucket: warm (processes and all)
 // on a worker of its snapshot class, else cold (its disk, booted; agents' threads
@@ -60,10 +73,10 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 		return r, fmt.Errorf("%s is already on %s", id, src.info.Name)
 	}
 	awake := b.State == api.BoxRunning
-	n := need{memMiB: b.MemMiB, vcpus: b.VCPUs, class: b.Class, avoid: src.id, asleep: !awake && !o.wake && !o.forWake, strict: o.forWake}
+	n := need{memMiB: b.MemMiB, vcpus: b.VCPUs, class: b.Class, avoid: src.id, asleep: !awake && o.mode != moveQueuedWake && o.mode != moveForWake, strict: o.mode == moveForWake}
 	var w *workerConn
 	var release func()
-	if o.wait {
+	if o.mode == moveQueued || o.mode == moveQueuedWake {
 		w, release, err = s.placeWait(ctx, n, o.to, id, stderr)
 	} else {
 		w, release, err = s.place(n, o.to)
@@ -104,7 +117,7 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 		r.Kind = "cold"
 	}
 	s.store.event(id, "moved", fmt.Sprintf("%s move from %s to %s", r.Kind, r.From, r.To))
-	if awake || o.wake {
+	if awake || o.mode == moveQueuedWake {
 		release()
 		release = func() {}
 		if _, err := s.awake(ctx, id); err != nil {
@@ -238,7 +251,7 @@ func (s *Server) drain(ctx context.Context, w api.Worker, out *rpc.Out) (err err
 			return stop(fmt.Sprintf("is %s's template box, which isn't kept in the bucket: remove it first (hutch rm %s)", b.Project, b.ID))
 		case api.BoxWork:
 		}
-		r, err := s.move(ctx, b.ID, moveOpts{}, stdout, stderr)
+		r, err := s.move(ctx, b.ID, moveOpts{mode: moveNow}, stdout, stderr)
 		if err != nil {
 			return stop("can't move: " + err.Error())
 		}
@@ -298,7 +311,7 @@ func (s *Server) boxResize(ctx context.Context, params json.RawMessage, out *rpc
 		release()
 	} else {
 		fmt.Fprintf(stdout, "It no longer fits %s; moving it.\n", w.info.Name)
-		if _, err := s.move(ctx, p.ID, moveOpts{wait: true, wake: true}, stdout, stderr); err != nil {
+		if _, err := s.move(ctx, p.ID, moveOpts{mode: moveQueuedWake}, stdout, stderr); err != nil {
 			return nil, err
 		}
 		return s.store.box(p.ID)
@@ -348,7 +361,7 @@ func (s *Server) relieve(w *workerConn) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	log.Printf("memory: moving %s off %s", pick.ID, w.info.Name)
-	r, err := s.move(ctx, pick.ID, moveOpts{}, io.Discard, io.Discard)
+	r, err := s.move(ctx, pick.ID, moveOpts{mode: moveNow}, io.Discard, io.Discard)
 	if err != nil {
 		log.Printf("memory: move %s: %v", pick.ID, err)
 		return

@@ -844,8 +844,10 @@ func (s *Server) resolveClaims(ctx context.Context, reconnected string) {
 			continue
 		case err != nil && rpc.KindOf(err) != rpc.NotFound:
 			continue
-		case err == nil && c.worker != reconnected && !s.lostWorker(c.worker):
-			continue
+		case err == nil && c.worker != reconnected:
+			if lost, err := s.workerLost(c.worker); err != nil || !lost {
+				continue
+			}
 		}
 		log.Printf("%s: taking back the claim %s that a stop left", c.box, c.owner)
 		s.unclaim(ctx, &api.Store{Prefix: c.prefix, Owner: c.owner}, c.gen)
