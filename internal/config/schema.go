@@ -323,69 +323,127 @@ func (k *Key) Parse(raw any) (any, error) {
 	return v, nil
 }
 
-func (k *Key) parse(raw any) (any, error) {
-	switch k.Kind {
-	case Bool:
-		if b, ok := raw.(bool); ok {
-			return b, nil
-		}
-		return nil, fmt.Errorf("want true or false, got %s", Display(raw))
-	case Int:
-		if n, ok := raw.(int64); ok {
-			return n, nil
-		}
-		return nil, fmt.Errorf("want a whole number, got %s", Display(raw))
-	case Float:
-		switch n := raw.(type) {
-		case float64:
-			if !math.IsNaN(n) && !math.IsInf(n, 0) {
+// kind is how a Kind's values are read: parse checks a TOML-decoded value and
+// returns its parsed form; fromString turns a command-line value into the raw
+// form a TOML file would hold.
+type kind struct {
+	parse      func(k *Key, raw any) (any, error)
+	fromString func(s string) (any, error)
+}
+
+// kinds drives every Kind; a Kind missing here panics on first use.
+var kinds = [...]kind{
+	String: {parse: parseString, fromString: rawString},
+	Bool: {
+		parse: func(_ *Key, raw any) (any, error) {
+			if b, ok := raw.(bool); ok {
+				return b, nil
+			}
+			return nil, fmt.Errorf("want true or false, got %s", Display(raw))
+		},
+		fromString: func(s string) (any, error) { return strconv.ParseBool(s) },
+	},
+	Int: {
+		parse: func(_ *Key, raw any) (any, error) {
+			if n, ok := raw.(int64); ok {
 				return n, nil
 			}
-		case int64:
-			return float64(n), nil
-		case string:
-			if f, err := strconv.ParseFloat(n, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
-				return f, nil
+			return nil, fmt.Errorf("want a whole number, got %s", Display(raw))
+		},
+		fromString: func(s string) (any, error) { return strconv.ParseInt(s, 10, 64) },
+	},
+	Duration: {parse: stringThen(func(s string) (any, error) { return ParseDuration(s) }), fromString: rawString},
+	Size:     {parse: stringThen(func(s string) (any, error) { return ParseSize(s) }), fromString: rawString},
+	Percent:  {parse: stringThen(func(s string) (any, error) { return parsePercent(s) }), fromString: rawString},
+	Enum: {
+		parse: func(k *Key, raw any) (any, error) {
+			s, err := parseString(k, raw)
+			if err != nil {
+				return nil, err
 			}
-		}
-		return nil, fmt.Errorf("want a finite number, got %s", Display(raw))
-	case List:
-		items, ok := raw.([]any)
-		if !ok {
-			return nil, fmt.Errorf("want a list of strings, got %s", Display(raw))
-		}
-		out := make([]string, len(items))
-		for i, it := range items {
-			s, ok := it.(string)
+			if !slices.Contains(k.Enum, s.(string)) {
+				return nil, fmt.Errorf("want one of %s, got %q", strings.Join(k.Enum, ", "), s)
+			}
+			return s, nil
+		},
+		fromString: rawString,
+	},
+	List: {
+		parse: func(_ *Key, raw any) (any, error) {
+			items, ok := raw.([]any)
 			if !ok {
 				return nil, fmt.Errorf("want a list of strings, got %s", Display(raw))
 			}
-			out[i] = s
-		}
-		return out, nil
-	case String, Duration, Size, Percent, Enum:
-		// Nothing to do for these.
-	}
+			out := make([]string, len(items))
+			for i, it := range items {
+				s, ok := it.(string)
+				if !ok {
+					return nil, fmt.Errorf("want a list of strings, got %s", Display(raw))
+				}
+				out[i] = s
+			}
+			return out, nil
+		},
+		// Lists are comma-separated, or written as TOML arrays.
+		fromString: func(s string) (any, error) {
+			if t := strings.TrimSpace(s); strings.HasPrefix(t, "[") {
+				var m map[string]any
+				if _, err := toml.Decode("v = "+t, &m); err != nil {
+					return nil, fmt.Errorf("invalid list %s", t)
+				}
+				return m["v"], nil
+			}
+			items := []any{}
+			for _, it := range strings.Split(s, ",") {
+				if it = strings.TrimSpace(it); it != "" {
+					items = append(items, it)
+				}
+			}
+			return items, nil
+		},
+	},
+	Float: {
+		parse: func(_ *Key, raw any) (any, error) {
+			switch n := raw.(type) {
+			case float64:
+				if !math.IsNaN(n) && !math.IsInf(n, 0) {
+					return n, nil
+				}
+			case int64:
+				return float64(n), nil
+			case string:
+				if f, err := strconv.ParseFloat(n, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+					return f, nil
+				}
+			}
+			return nil, fmt.Errorf("want a finite number, got %s", Display(raw))
+		},
+		fromString: func(s string) (any, error) { return strconv.ParseFloat(s, 64) },
+	},
+}
+
+func parseString(_ *Key, raw any) (any, error) {
 	s, ok := raw.(string)
 	if !ok {
 		return nil, fmt.Errorf("want a string, got %s", Display(raw))
 	}
-	switch k.Kind {
-	case Duration:
-		return ParseDuration(s)
-	case Size:
-		return ParseSize(s)
-	case Percent:
-		return parsePercent(s)
-	case Enum:
-		if !slices.Contains(k.Enum, s) {
-			return nil, fmt.Errorf("want one of %s, got %q", strings.Join(k.Enum, ", "), s)
-		}
-	case String, Bool, Int, List, Float:
-		// Nothing to do for these.
-	}
 	return s, nil
 }
+
+// stringThen parses a value written as a string.
+func stringThen(fn func(string) (any, error)) func(*Key, any) (any, error) {
+	return func(k *Key, raw any) (any, error) {
+		s, err := parseString(k, raw)
+		if err != nil {
+			return nil, err
+		}
+		return fn(s.(string))
+	}
+}
+
+func rawString(s string) (any, error) { return s, nil }
+
+func (k *Key) parse(raw any) (any, error) { return kinds[k.Kind].parse(k, raw) }
 
 func (k *Key) compare(v any, bound string) int {
 	var b any
@@ -418,34 +476,7 @@ func cmp[T int64 | time.Duration | float64](a, b T) int {
 
 // FromString turns a command-line value into the raw form a TOML file would hold.
 // Lists are comma-separated, or written as TOML arrays.
-func (k *Key) FromString(s string) (any, error) {
-	switch k.Kind {
-	case Bool:
-		return strconv.ParseBool(s)
-	case Int:
-		return strconv.ParseInt(s, 10, 64)
-	case Float:
-		return strconv.ParseFloat(s, 64)
-	case List:
-		if t := strings.TrimSpace(s); strings.HasPrefix(t, "[") {
-			var m map[string]any
-			if _, err := toml.Decode("v = "+t, &m); err != nil {
-				return nil, fmt.Errorf("invalid list %s", t)
-			}
-			return m["v"], nil
-		}
-		items := []any{}
-		for _, it := range strings.Split(s, ",") {
-			if it = strings.TrimSpace(it); it != "" {
-				items = append(items, it)
-			}
-		}
-		return items, nil
-	case String, Duration, Size, Percent, Enum:
-		// Nothing to do for these.
-	}
-	return s, nil
-}
+func (k *Key) FromString(s string) (any, error) { return kinds[k.Kind].fromString(s) }
 
 var units = []struct {
 	suffix string

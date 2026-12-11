@@ -81,23 +81,16 @@ func startOpenAIDevice(ctx context.Context, cfg DeviceConfig) (*DeviceSession, e
 
 func pollOpenAIDevice(ctx context.Context, cfg DeviceConfig, sess *DeviceSession) (*Token, error) {
 	client := httpClient(cfg.HTTPClient)
-	interval := sess.Interval
-	if interval <= 0 {
-		interval = 5 * time.Second
-	}
-	for {
-		if !sess.ExpiresAt.IsZero() && time.Now().UTC().After(sess.ExpiresAt) {
-			return nil, errors.New("device code expired before approval")
-		}
+	return waitDevice(ctx, sess, func() (*Token, bool, error) {
 		status, body, err := postJSON(ctx, client, cfg.PollURL, map[string]string{
 			"device_auth_id": sess.DeviceCode,
 			"user_code":      sess.UserCode,
 		})
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil, ctx.Err()
+				return nil, false, ctx.Err()
 			}
-			return nil, fmt.Errorf("device token poll: %w", err)
+			return nil, false, fmt.Errorf("device token poll: %w", err)
 		}
 		switch status {
 		case http.StatusOK:
@@ -106,23 +99,19 @@ func pollOpenAIDevice(ctx context.Context, cfg DeviceConfig, sess *DeviceSession
 				Verifier string `json:"code_verifier"`
 			}
 			if err := json.Unmarshal(body, &res); err != nil || res.Code == "" || res.Verifier == "" {
-				return nil, errors.New("device approval response missing authorization_code or code_verifier")
+				return nil, false, errors.New("device approval response missing authorization_code or code_verifier")
 			}
-			return ExchangePKCE(ctx,
+			tok, err := ExchangePKCE(ctx,
 				PKCEConfig{ClientID: cfg.ClientID, TokenURL: cfg.TokenURL, HTTPClient: cfg.HTTPClient},
 				&PKCESession{Verifier: res.Verifier, RedirectURI: cfg.RedirectURI},
 				res.Code)
+			if err != nil {
+				return nil, false, err
+			}
+			return tok, false, nil
 		case http.StatusForbidden, http.StatusNotFound:
-			// still pending
-		default:
-			return nil, fmt.Errorf("device sign-in failed (%d): %s", status, strings.TrimSpace(string(body)))
+			return nil, false, nil // still pending
 		}
-		t := time.NewTimer(interval)
-		select {
-		case <-ctx.Done():
-			t.Stop()
-			return nil, ctx.Err()
-		case <-t.C:
-		}
-	}
+		return nil, false, fmt.Errorf("device sign-in failed (%d): %s", status, strings.TrimSpace(string(body)))
+	})
 }

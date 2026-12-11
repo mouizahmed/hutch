@@ -217,19 +217,10 @@ func Stream(ctx context.Context, sess *yamux.Session, method string, params any,
 	}
 }
 
-// Call calls method and decodes its result into result (which may be nil).
+// Call calls method and decodes its result into result (which may be nil),
+// dropping any output it streams first.
 func Call(ctx context.Context, sess *yamux.Session, method string, params, result any) error {
-	return Stream(ctx, sess, method, params, func(f Frame) error {
-		switch f.Type {
-		case FrameExit:
-			return errors.New("unexpected exit frame")
-		case FrameResult:
-			if result != nil {
-				return json.Unmarshal(f.Result, result)
-			}
-		}
-		return nil
-	})
+	return CallOutput(ctx, sess, method, params, result, io.Discard, io.Discard)
 }
 
 // CallOutput calls a method that streams output before its result.
