@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { removalOf, SealAuthModal } from "./AuthForms";
 import { OAuthLoginModal } from "./OAuthWizard";
 import {
@@ -521,34 +521,28 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
   const [removing, setRemoving] = useState<string | null>(null);
   // The OAuth wizard: open with an adapter preselected, or "" for the default.
   const [loggingIn, setLoggingIn] = useState<string | null>(null);
-  const [entries, setEntries] = useState<AuthEntry[]>([]);
-  const [agents, setAgents] = useState<AgentInfo[]>([]);
-  // Adapters hutchd can sign in to, so a row can offer "Log in".
-  const [oauthReady, setOAuthReady] = useState<Set<string>>(new Set());
-  const [usage, setUsage] = useState<Array<{ adapter: string; requests: number; last?: string | undefined }>>([]);
-  const [loading, setLoading] = useState(true);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
+  // Each part fails alone (to empty), so the page always loads.
+  const [state, load] = useLoad(
+    async () => {
       const [authRes, agentList, usageRes, oauthList] = await Promise.all([
         api.authStatus().catch(() => ({ entries: [] })),
         api.listAgents().catch(() => []),
         api.authUsage().catch(() => ({ usage: [] })),
         api.oauthAdapters().catch(() => []),
       ]);
-      setOAuthReady(new Set(oauthList.filter((a) => a.flow).map((a) => a.name)));
-      setEntries(authRes.entries);
-      setAgents(agentList);
-      setUsage(usageRes.usage);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+      return {
+        entries: authRes.entries as AuthEntry[],
+        agents: agentList as AgentInfo[],
+        usage: usageRes.usage as Array<{ adapter: string; requests: number; last?: string | undefined }>,
+        // Adapters hutchd can sign in to, so a row can offer "Log in".
+        oauthReady: new Set(oauthList.filter((a) => a.flow).map((a) => a.name)),
+      };
+    },
+    [],
+    "Failed to load logins",
+  );
+  const loading = state.status === "loading";
+  const { entries = [], agents = [], usage = [], oauthReady = new Set<string>() } = state.data ?? {};
 
   const remove = async (e: AuthEntry) => {
     const how = removalOf(e);
@@ -856,7 +850,6 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
   const [target, setTarget] = useState<ConfigTarget>({ kind: "machine" });
   const [draft, setDraft] = useState("");
   const [dirty, setDirty] = useState(false);
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [valErrors, setValErrors] = useState<Array<{ line: number; message: string }>>([]);
   const [valOk, setValOk] = useState(false);
@@ -868,27 +861,22 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
     return c.machine;
   };
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
+  // The loaded documents seed the editor; saving updates configs in place.
+  const [loaded] = useLoad(
+    async () => {
       const data = await api.getConfig();
       setConfigs(data);
       setDraft(readDoc(data, target)?.content ?? "");
       setDirty(false);
       setValErrors([]);
       setValOk(false);
-    } catch (err) {
-      setError(errText(err, "Failed to load configuration"));
-    } finally {
-      setLoading(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+      return data;
+    },
+    [],
+    "Failed to load configuration",
+  );
+  const loading = loaded.status === "loading";
+  const shownError = error ?? (loaded.status === "error" ? loaded.error : null);
 
   const switchTarget = (next: ConfigTarget) => {
     setTarget(next);
@@ -1009,9 +997,9 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
         ))}
       </div>
 
-      {error && (
+      {shownError && (
         <div className="mb-3 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12.5px] text-err">
-          {error}
+          {shownError}
         </div>
       )}
       {valErrors.length > 0 && (

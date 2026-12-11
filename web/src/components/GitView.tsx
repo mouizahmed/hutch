@@ -118,50 +118,10 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
   useEffect(() => {
     if (box.state === "running") void loadWorktrees();
   }, [box.state, loadWorktrees]);
-  const [status, setStatus] = useState<GitStatus | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [asleepGate, setAsleepGate] = useState(box.state !== "running");
-  const [waking, setWaking] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [selection, setSelection] = useState<Selection>({ mode: "all" });
-  const [diff, setDiff] = useState<{ text: string; truncated?: boolean | undefined } | null>(null);
-  const [diffLoading, setDiffLoading] = useState(false);
-  const [message, setMessage] = useState("");
-  const [amend, setAmend] = useState(false);
-  const [pr, setPr] = useState<PullRequestStatus | null>(null);
-  const [prError, setPrError] = useState<string | null>(null);
-  // Until the first answer for this branch, the PR button waits rather than
-  // saying "Open PR" and then turning into "View PR".
-  const [prLoading, setPrLoading] = useState(true);
-  const [updateMenu, setUpdateMenu] = useState(false);
-  const [stashes, setStashes] = useState<GitStash[]>([]);
-  // Stashes follow every status change (a stash, a pop, a checkout).
-  useEffect(() => {
-    if (!status) return;
-    api
-      .gitStashes(repo)
-      .then(setStashes)
-      .catch(() => setStashes([]));
-  }, [repo, status]);
-  const updateRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!updateMenu) return;
-    const onDown = (e: MouseEvent) => {
-      if (updateRef.current && !updateRef.current.contains(e.target as Node)) setUpdateMenu(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setUpdateMenu(false);
-    };
-    window.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [updateMenu]);
-  const [copied, setCopied] = useState(false);
+  const { status, setStatus, loading, error, asleepGate, live, load } = useGitStatus(repo, box.state, busy, wt, onWorktree, onNotify);
   const [prOpen, setPrOpen] = useState(false);
   const [tab, setTab] = useState<"changes" | "history">("changes");
   const [commitSha, setCommitSha] = useState<string | null>(null);
@@ -183,110 +143,7 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
     showPane();
   };
 
-  // load reads these through refs so its identity follows only the repo (the parent passes new callbacks each render).
-  const wtRef = useRef(wt);
-  wtRef.current = wt;
-  const onNotifyRef = useRef(onNotify);
-  onNotifyRef.current = onNotify;
-  const onWorktreeRef = useRef(onWorktree);
-  onWorktreeRef.current = onWorktree;
-  const load = useCallback(
-    async (wake = false) => {
-      setLoading(true);
-      setError(null);
-      try {
-        const st = await api.gitStatus(repo, wake);
-        setStatus(st);
-        setAsleepGate(false);
-      } catch (err) {
-        if (err instanceof APIError && err.code === "box_asleep") {
-          setAsleepGate(true);
-        } else if (wtRef.current && err instanceof APIError && err.status === 404) {
-          // The worktree was removed (from a terminal, say): back to the main checkout.
-          onNotifyRef.current(`The worktree ${wtRef.current} is gone`);
-          onWorktreeRef.current(undefined);
-        } else {
-          setError(errText(err, "Failed to read git status"));
-        }
-      } finally {
-        setLoading(false);
-      }
-    },
-    [repo],
-  );
 
-  // Live refresh: while the page is visible, the box awake and the page used in
-  // the last ten minutes, re-read the status every few seconds so an agent's
-  // edits show up. A forgotten tab stops asking, so it doesn't keep the box busy.
-  const lastUse = useRef(Date.now());
-  const [live, setLive] = useState(true);
-  useEffect(() => {
-    const touch = () => {
-      lastUse.current = Date.now();
-    };
-    window.addEventListener("pointerdown", touch);
-    window.addEventListener("keydown", touch);
-    window.addEventListener("scroll", touch, true);
-    return () => {
-      window.removeEventListener("pointerdown", touch);
-      window.removeEventListener("keydown", touch);
-      window.removeEventListener("scroll", touch, true);
-    };
-  }, []);
-  const statusRef = useRef(status);
-  statusRef.current = status;
-  const busyRef = useRef(busy);
-  busyRef.current = busy;
-  useEffect(() => {
-    if (box.state !== "running") return;
-    const tick = () => {
-      const fresh = Date.now() - lastUse.current < 10 * 60 * 1000;
-      setLive(fresh);
-      if (!fresh || document.visibilityState !== "visible" || busyRef.current || !statusRef.current) return;
-      api
-        .gitStatus(repo)
-        .then((st) => {
-          // Only a real change re-renders (and refetches the diff).
-          if (JSON.stringify(st) !== JSON.stringify(statusRef.current)) setStatus(st);
-        })
-        .catch(() => {});
-    };
-    const timer = window.setInterval(tick, 4000);
-    return () => window.clearInterval(timer);
-  }, [repo, box.state]);
-
-  useEffect(() => {
-    if (box.state === "running") {
-      setAsleepGate(false);
-      void load(false);
-    } else {
-      setAsleepGate(true);
-    }
-  }, [box.state, load]);
-
-  // The diff follows the selection and every status change.
-  useEffect(() => {
-    if (!status || tab !== "changes" || selection.mode === "merge") return;
-    let cancelled = false;
-    setDiffLoading(true);
-    const req =
-      selection.mode === "stash"
-        ? api.gitStashDiff(repo, selection.index ?? 0)
-        : api.gitDiff(repo, selection.mode, selection.path);
-    req
-      .then((d) => {
-        if (!cancelled) setDiff({ text: d.diff, truncated: d.truncated });
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) setDiff({ text: `# ${errText(err, "Failed to load diff")}` });
-      })
-      .finally(() => {
-        if (!cancelled) setDiffLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [repo, selection, status, tab]);
 
   const files = useMemo(() => status?.files ?? [], [status]);
   const groups = useMemo(
@@ -299,41 +156,10 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
     [files],
   );
 
-  // The pull request comes from gh in the box, which takes a second or more.
-  // The server's remembered answer shows at once; a fresh one replaces it.
-  const prFor = useRef<string | undefined>(undefined);
-  const loadPR = useCallback(
-    (branch: string | undefined, fresh = false) => {
-      prFor.current = branch;
-      if (!branch) {
-        setPr(null);
-        setPrLoading(false);
-        return;
-      }
-      const apply = (r: { pr: PullRequestStatus | null; error?: string | undefined }) => {
-        if (prFor.current !== branch) return; // switched branches meanwhile
-        setPr(r.pr);
-        setPrError(r.error || null);
-        setPrLoading(false);
-      };
-      api
-        .gitPR(repo, branch, !fresh)
-        .then((r) => {
-          apply(r);
-          return r.cached ? api.gitPR(repo, branch, false).then(apply) : undefined;
-        })
-        .catch(() => {
-          if (prFor.current === branch) setPrLoading(false);
-        });
-    },
-    [repo],
-  );
   // Asked as the page opens, with the branch the box last reported, so it runs
   // alongside the status; again whenever the live branch differs.
   const prBranch = status ? status.branch : wt ? worktrees?.find((w) => w.path === wt)?.branch : box.branch;
-  useEffect(() => {
-    loadPR(prBranch);
-  }, [prBranch, loadPR]);
+  const { pr, prError, prLoading, loadPR } = usePullRequest(repo, prBranch);
 
   const run = async (op: GitAction, body: Parameters<typeof api.gitAction>[2] = {}, done?: string) => {
     setBusy(op);
@@ -384,18 +210,6 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
     }
   }, [status, files, selection]);
 
-  const commit = async () => {
-    if (amend) {
-      if (await run("amend", { message }, "Amended the last commit")) {
-        setMessage("");
-        setAmend(false);
-      }
-      return;
-    }
-    if (!message.trim() || groups.staged.length === 0) return;
-    if (await run("commit", { message }, "Committed")) setMessage("");
-  };
-
   // Delete a local branch: git refuses one that isn't merged, and that gets a
   // second, explicit question before forcing it.
   const deleteBranch = async (name: string) => {
@@ -430,17 +244,6 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
     }
   };
 
-  const undoCommit = () => {
-    if (window.confirm(`Undo "${status?.head_subject}"? Its changes stay staged; nothing was pushed, so nothing else changes.`)) {
-      void run("undo-commit", {}, "Undid the last commit");
-    }
-  };
-
-  const update = async (strategy: "merge" | "rebase") => {
-    setUpdateMenu(false);
-    await run("update", { strategy }, `Updated from ${status?.base}`);
-  };
-
   // In a merge "ours" is this branch; in a rebase it's the base being rebased onto.
   const sides =
     status?.operation === "rebase"
@@ -460,13 +263,6 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
   const push = () => {
     if (onBase && !window.confirm(`Push straight to ${status.branch}, the default branch, on origin? (Never forced.)`)) return;
     void run("push", {}, `Pushed ${status?.branch}`);
-  };
-
-  const copyPatch = async () => {
-    if (!diff?.text) return;
-    await copyText(diff.text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
   };
 
   const btn =
@@ -555,41 +351,7 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
             {busy === "push" ? "Pushing..." : `Push${status?.ahead ? ` ↑${status.ahead}` : ""}`}
           </button>
           {status?.base && status.branch && status.branch !== status.base && !status.operation && (
-            <div ref={updateRef} className="relative">
-              <button
-                type="button"
-                disabled={busy !== null}
-                aria-haspopup="menu"
-                aria-expanded={updateMenu}
-                onClick={() => setUpdateMenu((v) => !v)}
-                title={`Bring origin/${status.base} into ${status.branch}`}
-                className={btn}
-              >
-                {busy === "update" ? "Updating..." : `Update from ${status.base}${status.base_behind ? ` ↓${status.base_behind}` : ""}`}
-                <ChevronDown className="h-4 w-4 text-ink-2" />
-              </button>
-              {updateMenu && (
-                <div role="menu" className="absolute top-full right-0 z-30 mt-1 w-[300px] rounded-[2px] border border-line-2 bg-bg py-1 shadow-lg">
-                  {(
-                    [
-                      ["merge", "Merge", `Adds a merge commit. Safe on a pushed branch.`],
-                      ["rebase", "Rebase", `Replays your commits on top of ${status.base}. Only while none of them is pushed.`],
-                    ] as const
-                  ).map(([k, title, desc]) => (
-                    <button
-                      key={k}
-                      type="button"
-                      role="menuitem"
-                      onClick={() => void update(k)}
-                      className="block w-full px-3.5 py-2.5 text-left hover:bg-surface-2"
-                    >
-                      <span className="block text-[14px] text-ink">{title}</span>
-                      <span className="block text-[12px] text-ink-3">{desc}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+            <UpdateMenu base={status.base} branch={status.branch} behind={status.base_behind} busy={busy} className={btn} onUpdate={(strategy) => void run("update", { strategy }, `Updated from ${status.base}`)} />
           )}
           {(status?.base || box.base) &&
             (prLoading && !pr ? (
@@ -686,33 +448,13 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
       )}
 
       {asleepGate ? (
-        <div className="rounded-[2px] border border-line bg-surface p-8 text-center">
-          <div className="text-[14px] font-medium text-ink">
-            Box <span className="font-mono">{box.id}</span> is {box.state}
-          </div>
-          <p className="mt-1 text-[13px] text-ink-2">
-            Last reported: {box.changes ?? 0} changed files, {box.unpushed ?? 0} unpushed commits. Reading git needs the VM awake.
-          </p>
-          <button
-            type="button"
-            disabled={waking}
-            onClick={() =>
-              void (async () => {
-                setWaking(true);
-                try {
-                  await onWake();
-                  await load(true);
-                } finally {
-                  setWaking(false);
-                }
-              })()
-            }
-            className="mt-4 inline-flex h-11 items-center gap-2 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-50"
-          >
-            <Play className="h-3.5 w-3.5" />
-            {waking ? "Waking..." : "Wake & load changes"}
-          </button>
-        </div>
+        <WakeGate
+          box={box}
+          onWake={async () => {
+            await onWake();
+            await load(true);
+          }}
+        />
       ) : error ? (
         <div className="rounded-[2px] border border-err-line bg-err-bg px-4 py-3 text-[13px] text-err">{error}</div>
       ) : (
@@ -830,123 +572,24 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
                   </button>
                 </div>
               )}
-              {stashes.length > 0 && (
-                <div className="border-t border-line">
-                  <div className="px-3.5 pt-2.5 pb-1 text-[11.5px] font-medium tracking-wide text-ink-3 uppercase">
-                    Stashes <span className="font-mono">{stashes.length}</span>
-                  </div>
-                  {stashes.map((st) => {
-                    const active = selection.mode === "stash" && selection.index === st.index;
-                    const label = st.message.replace(/^(On|WIP on) [^:]+: /, "");
-                    return (
-                      <div key={st.index} className={`group flex items-center gap-2 pr-2 ${active ? "bg-accent-bg" : "hover:bg-surface-2"}`}>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelection({ mode: "stash", index: st.index });
-                            showPane();
-                          }}
-                          title={st.message}
-                          className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-3.5 text-left"
-                        >
-                          <span className="w-4 shrink-0 text-center font-mono text-[11px] text-ink-3">{st.index}</span>
-                          <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink">{label}</span>
-                          <span className="shrink-0 font-mono text-[11px] text-ink-3">{ago(st.time)}</span>
-                        </button>
-                        <span className="flex shrink-0 items-center gap-0.5">
-                          {(
-                            [
-                              ["stash-pop", "Pop", "Apply and remove from the list"],
-                              ["stash-apply", "Apply", "Apply and keep it in the list"],
-                            ] as const
-                          ).map(([op, label2, title]) => (
-                            <button
-                              key={op}
-                              type="button"
-                              title={title}
-                              disabled={busy !== null || !!status?.operation}
-                              onClick={() => {
-                                // A pop renumbers the stashes after it.
-                                if (op === "stash-pop" && selection.mode === "stash") setSelection({ mode: "all" });
-                                void run(op, { index: st.index }, op === "stash-pop" ? "Popped the stash" : "Applied the stash");
-                              }}
-                              className="inline-flex h-6 items-center rounded-[2px] border border-line-2 px-1.5 text-[11.5px] text-ink-2 hover:border-line-strong hover:text-ink disabled:opacity-45"
-                            >
-                              {label2}
-                            </button>
-                          ))}
-                          <button
-                            type="button"
-                            title="Drop: delete this stash"
-                            disabled={busy !== null}
-                            onClick={() => {
-                              if (window.confirm(`Drop stash ${st.index} (${label})? Its changes are deleted.`)) {
-                                if (selection.mode === "stash") setSelection({ mode: "all" });
-                                void run("stash-drop", { index: st.index }, "Dropped the stash");
-                              }
-                            }}
-                            className="inline-flex h-6 w-6 items-center justify-center rounded-[2px] text-ink-2 hover:bg-err-bg hover:text-err disabled:opacity-45"
-                          >
-                            <Trash className="h-3.5 w-3.5" />
-                          </button>
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+              <StashList
+                repo={repo}
+                status={status}
+                busy={busy !== null}
+                selected={selection.mode === "stash" ? selection.index : undefined}
+                onSelect={(index) => {
+                  setSelection({ mode: "stash", index });
+                  showPane();
+                }}
+                onRun={(op, index, done) => {
+                  // A pop or a drop renumbers the stashes after it.
+                  if (op !== "stash-apply" && selection.mode === "stash") setSelection({ mode: "all" });
+                  void run(op, { index }, done);
+                }}
+              />
             </div>
 
-            <div className="shrink-0 rounded-[2px] border border-line bg-surface p-3.5">
-              <textarea
-                rows={3}
-                value={message}
-                onChange={(e) => setMessage(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-                    e.preventDefault();
-                    void commit();
-                  }
-                }}
-                placeholder={
-                  amend
-                    ? "New message (empty: keep it)"
-                    : `Commit message: ${groups.staged.length} staged file${groups.staged.length === 1 ? "" : "s"} to ${status?.branch ?? "HEAD"}`
-                }
-                className="w-full rounded-[2px] border border-line-2 bg-bg p-2.5 text-[13px] text-ink placeholder-ink-3"
-              />
-              <div className="mt-2 flex items-center justify-between gap-2">
-                <span className="text-[11.5px] text-ink-3">
-                  {amend ? "Adds what's staged to the last commit." : "Commits only what's staged."} ⌘/Ctrl+Enter
-                </span>
-                <button
-                  type="button"
-                  disabled={busy !== null || !!status?.operation || (!amend && (!message.trim() || groups.staged.length === 0))}
-                  onClick={() => void commit()}
-                  className="h-11 shrink-0 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
-                >
-                  {busy === "commit" || busy === "amend" ? "Saving..." : amend ? "Amend" : "Commit"}
-                </button>
-              </div>
-              {status?.head_unpushed && !status.operation && (
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5 text-[12.5px]">
-                  <label className="flex items-center gap-2 text-ink-2" title="Only offered while the last commit isn't pushed">
-                    <input
-                      type="checkbox"
-                      checked={amend}
-                      onChange={(e) => {
-                        setAmend(e.target.checked);
-                        if (e.target.checked && !message.trim()) setMessage(status.head_subject ?? "");
-                      }}
-                    />
-                    Amend last commit
-                  </label>
-                  <button type="button" disabled={busy !== null} onClick={undoCommit} className="text-ink-2 hover:text-ink disabled:opacity-45">
-                    Undo “{status.head_subject}”
-                  </button>
-                </div>
-              )}
-            </div>
+            <CommitBox status={status} staged={groups.staged.length} busy={busy} run={run} />
             </>
             )}
           </div>
@@ -1003,41 +646,7 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
               onResolved={(p) => run("stage", { paths: [p] })}
             />
           ) : (
-          <div className="flex max-h-[75vh] min-w-0 flex-col overflow-hidden rounded-[2px] border border-line bg-surface lg:max-h-none lg:min-h-0">
-            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-3.5 py-2">
-              <span className="truncate font-mono text-[12px] text-ink-2">
-                {selection.mode === "all"
-                  ? "All changes against HEAD"
-                  : selection.mode === "stash"
-                    ? `stash@{${selection.index}}`
-                    : `${selection.path} · ${selection.mode}`}
-              </span>
-              {diff?.text && (
-                <button type="button" onClick={() => void copyPatch()} className="inline-flex shrink-0 items-center gap-1.5 text-[12px] text-ink-2 hover:text-ink">
-                  {copied ? <Check className="h-3.5 w-3.5 text-ok" /> : <Copy className="h-3.5 w-3.5" />}
-                  {copied ? "Copied" : "Copy patch"}
-                </button>
-              )}
-            </div>
-            {diffLoading && !diff ? (
-              <div className="p-6 text-[13px] text-ink-3">Loading diff...</div>
-            ) : diff?.text.trim() ? (
-              <DiffViewer
-                text={diff.text}
-                truncated={diff.truncated}
-                repo={repo}
-                versions={(f) => versionsForSelection(selection, f)}
-                staging={
-                  (selection.mode === "unstaged" || selection.mode === "staged") && !status?.operation
-                    ? { kind: selection.mode, apply: applyPatch }
-                    : undefined
-                }
-                onFileAction={inspectFile}
-              />
-            ) : (
-              <div className="p-6 text-[13px] text-ink-3">No differences.</div>
-            )}
-          </div>
+            <DiffPane repo={repo} selection={selection} status={status} applyPatch={applyPatch} onFileAction={inspectFile} />
           )}
           </div>
         </div>
@@ -1053,6 +662,509 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
           }}
           onNotify={onNotify}
         />
+      )}
+    </div>
+  );
+}
+
+/** useGitStatus reads a checkout's git status. While the page is visible, the
+ * box awake and the page used in the last ten minutes, it re-reads it every few
+ * seconds so an agent's edits show up (live); a forgotten tab stops asking, so it
+ * doesn't keep the box busy. A missing worktree goes back to the main checkout. */
+function useGitStatus(
+  repo: GitRepo,
+  boxState: Box["state"],
+  busy: string | null,
+  wt: string | undefined,
+  onWorktree: (wt: string | undefined) => void,
+  onNotify: (msg: string) => void,
+) {
+  const [status, setStatus] = useState<GitStatus | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [asleepGate, setAsleepGate] = useState(boxState !== "running");
+  const [live, setLive] = useState(true);
+
+  // load reads these through refs so its identity follows only the repo (the parent passes new callbacks each render).
+  const wtRef = useRef(wt);
+  wtRef.current = wt;
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
+  const onWorktreeRef = useRef(onWorktree);
+  onWorktreeRef.current = onWorktree;
+  const load = useCallback(
+    async (wake = false) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const st = await api.gitStatus(repo, wake);
+        setStatus(st);
+        setAsleepGate(false);
+      } catch (err) {
+        if (err instanceof APIError && err.code === "box_asleep") {
+          setAsleepGate(true);
+        } else if (wtRef.current && err instanceof APIError && err.status === 404) {
+          // The worktree was removed (from a terminal, say): back to the main checkout.
+          onNotifyRef.current(`The worktree ${wtRef.current} is gone`);
+          onWorktreeRef.current(undefined);
+        } else {
+          setError(errText(err, "Failed to read git status"));
+        }
+      } finally {
+        setLoading(false);
+      }
+    },
+    [repo],
+  );
+
+  const lastUse = useRef(Date.now());
+  useEffect(() => {
+    const touch = () => {
+      lastUse.current = Date.now();
+    };
+    window.addEventListener("pointerdown", touch);
+    window.addEventListener("keydown", touch);
+    window.addEventListener("scroll", touch, true);
+    return () => {
+      window.removeEventListener("pointerdown", touch);
+      window.removeEventListener("keydown", touch);
+      window.removeEventListener("scroll", touch, true);
+    };
+  }, []);
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  useEffect(() => {
+    if (boxState !== "running") return;
+    const tick = () => {
+      const fresh = Date.now() - lastUse.current < 10 * 60 * 1000;
+      setLive(fresh);
+      if (!fresh || document.visibilityState !== "visible" || busyRef.current || !statusRef.current) return;
+      api
+        .gitStatus(repo)
+        .then((st) => {
+          // Only a real change re-renders (and refetches the diff).
+          if (JSON.stringify(st) !== JSON.stringify(statusRef.current)) setStatus(st);
+        })
+        .catch(() => {});
+    };
+    const timer = window.setInterval(tick, 4000);
+    return () => window.clearInterval(timer);
+  }, [repo, boxState]);
+
+  useEffect(() => {
+    if (boxState === "running") {
+      setAsleepGate(false);
+      void load(false);
+    } else {
+      setAsleepGate(true);
+    }
+  }, [boxState, load]);
+
+  return { status, setStatus, loading, error, asleepGate, live, load };
+}
+
+/** usePullRequest follows the pull request for a branch. It comes from gh in the
+ * box, which takes a second or more: the server's remembered answer shows at
+ * once, and a fresh one replaces it. loadPR(branch, true) asks again. */
+function usePullRequest(repo: GitRepo, branch: string | undefined) {
+  const [pr, setPr] = useState<PullRequestStatus | null>(null);
+  const [prError, setPrError] = useState<string | null>(null);
+  // Until the first answer for this branch, the PR button waits rather than
+  // saying "Open PR" and then turning into "View PR".
+  const [prLoading, setPrLoading] = useState(true);
+  const prFor = useRef<string | undefined>(undefined);
+  const loadPR = useCallback(
+    (branch: string | undefined, fresh = false) => {
+      prFor.current = branch;
+      if (!branch) {
+        setPr(null);
+        setPrLoading(false);
+        return;
+      }
+      const apply = (r: { pr: PullRequestStatus | null; error?: string | undefined }) => {
+        if (prFor.current !== branch) return; // switched branches meanwhile
+        setPr(r.pr);
+        setPrError(r.error || null);
+        setPrLoading(false);
+      };
+      api
+        .gitPR(repo, branch, !fresh)
+        .then((r) => {
+          apply(r);
+          return r.cached ? api.gitPR(repo, branch, false).then(apply) : undefined;
+        })
+        .catch(() => {
+          if (prFor.current === branch) setPrLoading(false);
+        });
+    },
+    [repo],
+  );
+  useEffect(() => {
+    loadPR(branch);
+  }, [branch, loadPR]);
+  return { pr, prError, prLoading, loadPR };
+}
+
+/** UpdateMenu brings origin's base branch into this one, by a merge or a rebase. */
+function UpdateMenu({
+  base,
+  branch,
+  behind,
+  busy,
+  className,
+  onUpdate,
+}: {
+  base: string;
+  branch: string;
+  behind?: number | undefined;
+  busy: string | null;
+  className: string;
+  onUpdate: (strategy: "merge" | "rebase") => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        disabled={busy !== null}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        title={`Bring origin/${base} into ${branch}`}
+        className={className}
+      >
+        {busy === "update" ? "Updating..." : `Update from ${base}${behind ? ` ↓${behind}` : ""}`}
+        <ChevronDown className="h-4 w-4 text-ink-2" />
+      </button>
+      {open && (
+        <div role="menu" className="absolute top-full right-0 z-30 mt-1 w-[300px] rounded-[2px] border border-line-2 bg-bg py-1 shadow-lg">
+          {(
+            [
+              ["merge", "Merge", `Adds a merge commit. Safe on a pushed branch.`],
+              ["rebase", "Rebase", `Replays your commits on top of ${base}. Only while none of them is pushed.`],
+            ] as const
+          ).map(([k, title, desc]) => (
+            <button
+              key={k}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onUpdate(k);
+              }}
+              className="block w-full px-3.5 py-2.5 text-left hover:bg-surface-2"
+            >
+              <span className="block text-[14px] text-ink">{title}</span>
+              <span className="block text-[12px] text-ink-3">{desc}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** WakeGate stands in for the page while the box sleeps. */
+function WakeGate({ box, onWake }: { box: Box; onWake: () => Promise<void> }) {
+  const [waking, setWaking] = useState(false);
+  return (
+    <div className="rounded-[2px] border border-line bg-surface p-8 text-center">
+      <div className="text-[14px] font-medium text-ink">
+        Box <span className="font-mono">{box.id}</span> is {box.state}
+      </div>
+      <p className="mt-1 text-[13px] text-ink-2">
+        Last reported: {box.changes ?? 0} changed files, {box.unpushed ?? 0} unpushed commits. Reading git needs the VM awake.
+      </p>
+      <button
+        type="button"
+        disabled={waking}
+        onClick={() =>
+          void (async () => {
+            setWaking(true);
+            try {
+              await onWake();
+            } finally {
+              setWaking(false);
+            }
+          })()
+        }
+        className="mt-4 inline-flex h-11 items-center gap-2 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-50"
+      >
+        <Play className="h-3.5 w-3.5" />
+        {waking ? "Waking..." : "Wake & load changes"}
+      </button>
+    </div>
+  );
+}
+
+type StashOp = "stash-pop" | "stash-apply" | "stash-drop";
+
+/** StashList lists the checkout's stashes, read again after every status change
+ * (a stash, a pop, a checkout). */
+function StashList({
+  repo,
+  status,
+  busy,
+  selected,
+  onSelect,
+  onRun,
+}: {
+  repo: GitRepo;
+  status: GitStatus | null;
+  busy: boolean;
+  /** The stash shown, if any. */
+  selected: number | undefined;
+  onSelect: (index: number) => void;
+  onRun: (op: StashOp, index: number, done: string) => void;
+}) {
+  const [stashes, setStashes] = useState<GitStash[]>([]);
+  useEffect(() => {
+    if (!status) return;
+    api
+      .gitStashes(repo)
+      .then(setStashes)
+      .catch(() => setStashes([]));
+  }, [repo, status]);
+  if (stashes.length === 0) return null;
+  return (
+    <div className="border-t border-line">
+      <div className="px-3.5 pt-2.5 pb-1 text-[11.5px] font-medium tracking-wide text-ink-3 uppercase">
+        Stashes <span className="font-mono">{stashes.length}</span>
+      </div>
+      {stashes.map((st) => {
+        const active = selected === st.index;
+        const label = st.message.replace(/^(On|WIP on) [^:]+: /, "");
+        return (
+          <div key={st.index} className={`group flex items-center gap-2 pr-2 ${active ? "bg-accent-bg" : "hover:bg-surface-2"}`}>
+            <button
+              type="button"
+              onClick={() => onSelect(st.index)}
+              title={st.message}
+              className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-3.5 text-left"
+            >
+              <span className="w-4 shrink-0 text-center font-mono text-[11px] text-ink-3">{st.index}</span>
+              <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink">{label}</span>
+              <span className="shrink-0 font-mono text-[11px] text-ink-3">{ago(st.time)}</span>
+            </button>
+            <span className="flex shrink-0 items-center gap-0.5">
+              {(
+                [
+                  ["stash-pop", "Pop", "Apply and remove from the list"],
+                  ["stash-apply", "Apply", "Apply and keep it in the list"],
+                ] as const
+              ).map(([op, label2, title]) => (
+                <button
+                  key={op}
+                  type="button"
+                  title={title}
+                  disabled={busy || !!status?.operation}
+                  onClick={() => onRun(op, st.index, op === "stash-pop" ? "Popped the stash" : "Applied the stash")}
+                  className="inline-flex h-6 items-center rounded-[2px] border border-line-2 px-1.5 text-[11.5px] text-ink-2 hover:border-line-strong hover:text-ink disabled:opacity-45"
+                >
+                  {label2}
+                </button>
+              ))}
+              <button
+                type="button"
+                title="Drop: delete this stash"
+                disabled={busy}
+                onClick={() => {
+                  if (window.confirm(`Drop stash ${st.index} (${label})? Its changes are deleted.`)) {
+                    onRun("stash-drop", st.index, "Dropped the stash");
+                  }
+                }}
+                className="inline-flex h-6 w-6 items-center justify-center rounded-[2px] text-ink-2 hover:bg-err-bg hover:text-err disabled:opacity-45"
+              >
+                <Trash className="h-3.5 w-3.5" />
+              </button>
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** CommitBox commits what's staged, or amends or undoes the last commit while it
+ * isn't pushed. */
+function CommitBox({
+  status,
+  staged,
+  busy,
+  run,
+}: {
+  status: GitStatus | null;
+  /** How many files are staged. */
+  staged: number;
+  busy: string | null;
+  run: (op: GitAction, body?: Parameters<typeof api.gitAction>[2], done?: string) => Promise<boolean>;
+}) {
+  const [message, setMessage] = useState("");
+  const [amend, setAmend] = useState(false);
+  const commit = async () => {
+    if (amend) {
+      if (await run("amend", { message }, "Amended the last commit")) {
+        setMessage("");
+        setAmend(false);
+      }
+      return;
+    }
+    if (!message.trim() || staged === 0) return;
+    if (await run("commit", { message }, "Committed")) setMessage("");
+  };
+  const undoCommit = () => {
+    if (window.confirm(`Undo "${status?.head_subject}"? Its changes stay staged; nothing was pushed, so nothing else changes.`)) {
+      void run("undo-commit", {}, "Undid the last commit");
+    }
+  };
+  return (
+    <div className="shrink-0 rounded-[2px] border border-line bg-surface p-3.5">
+      <textarea
+        rows={3}
+        value={message}
+        onChange={(e) => setMessage(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            void commit();
+          }
+        }}
+        placeholder={
+          amend ? "New message (empty: keep it)" : `Commit message: ${staged} staged file${staged === 1 ? "" : "s"} to ${status?.branch ?? "HEAD"}`
+        }
+        className="w-full rounded-[2px] border border-line-2 bg-bg p-2.5 text-[13px] text-ink placeholder-ink-3"
+      />
+      <div className="mt-2 flex items-center justify-between gap-2">
+        <span className="text-[11.5px] text-ink-3">
+          {amend ? "Adds what's staged to the last commit." : "Commits only what's staged."} ⌘/Ctrl+Enter
+        </span>
+        <button
+          type="button"
+          disabled={busy !== null || !!status?.operation || (!amend && (!message.trim() || staged === 0))}
+          onClick={() => void commit()}
+          className="h-11 shrink-0 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+        >
+          {busy === "commit" || busy === "amend" ? "Saving..." : amend ? "Amend" : "Commit"}
+        </button>
+      </div>
+      {status?.head_unpushed && !status.operation && (
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5 text-[12.5px]">
+          <label className="flex items-center gap-2 text-ink-2" title="Only offered while the last commit isn't pushed">
+            <input
+              type="checkbox"
+              checked={amend}
+              onChange={(e) => {
+                setAmend(e.target.checked);
+                if (e.target.checked && !message.trim()) setMessage(status.head_subject ?? "");
+              }}
+            />
+            Amend last commit
+          </label>
+          <button type="button" disabled={busy !== null} onClick={undoCommit} className="text-ink-2 hover:text-ink disabled:opacity-45">
+            Undo “{status.head_subject}”
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** DiffPane shows the selection's diff, read again on every status change. A
+ * file's unstaged or staged diff can be staged, unstaged or discarded in part. */
+function DiffPane({
+  repo,
+  selection,
+  status,
+  applyPatch,
+  onFileAction,
+}: {
+  repo: GitRepo;
+  selection: Selection;
+  status: GitStatus | null;
+  applyPatch: (patch: string, target: "index" | "worktree", reverse: boolean, done: string) => Promise<boolean>;
+  onFileAction: (path: string, view: InspectView) => void;
+}) {
+  const [diff, setDiff] = useState<{ text: string; truncated?: boolean | undefined } | null>(null);
+  const [diffLoading, setDiffLoading] = useState(false);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!status || selection.mode === "merge") return;
+    let cancelled = false;
+    setDiffLoading(true);
+    const req =
+      selection.mode === "stash" ? api.gitStashDiff(repo, selection.index ?? 0) : api.gitDiff(repo, selection.mode, selection.path);
+    req
+      .then((d) => {
+        if (!cancelled) setDiff({ text: d.diff, truncated: d.truncated });
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setDiff({ text: `# ${errText(err, "Failed to load diff")}` });
+      })
+      .finally(() => {
+        if (!cancelled) setDiffLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [repo, selection, status]);
+  const copyPatch = async () => {
+    if (!diff?.text) return;
+    await copyText(diff.text);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  };
+  return (
+    <div className="flex max-h-[75vh] min-w-0 flex-col overflow-hidden rounded-[2px] border border-line bg-surface lg:max-h-none lg:min-h-0">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-3.5 py-2">
+        <span className="truncate font-mono text-[12px] text-ink-2">
+          {selection.mode === "all"
+            ? "All changes against HEAD"
+            : selection.mode === "stash"
+              ? `stash@{${selection.index}}`
+              : `${selection.path} · ${selection.mode}`}
+        </span>
+        {diff?.text && (
+          <button type="button" onClick={() => void copyPatch()} className="inline-flex shrink-0 items-center gap-1.5 text-[12px] text-ink-2 hover:text-ink">
+            {copied ? <Check className="h-3.5 w-3.5 text-ok" /> : <Copy className="h-3.5 w-3.5" />}
+            {copied ? "Copied" : "Copy patch"}
+          </button>
+        )}
+      </div>
+      {diffLoading && !diff ? (
+        <div className="p-6 text-[13px] text-ink-3">Loading diff...</div>
+      ) : diff?.text.trim() ? (
+        <DiffViewer
+          text={diff.text}
+          truncated={diff.truncated}
+          repo={repo}
+          versions={(f) => versionsForSelection(selection, f)}
+          staging={
+            (selection.mode === "unstaged" || selection.mode === "staged") && !status?.operation
+              ? { kind: selection.mode, apply: applyPatch }
+              : undefined
+          }
+          onFileAction={onFileAction}
+        />
+      ) : (
+        <div className="p-6 text-[13px] text-ink-3">No differences.</div>
       )}
     </div>
   );

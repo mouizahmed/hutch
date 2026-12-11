@@ -51,6 +51,7 @@ import {
   ShortcutsModal,
 } from "./components/Modals";
 import { PromptDrawer } from "./components/PromptDrawer";
+import { parseRoute, routeToHash, type Route } from "./lib/routes";
 import {
   AddProjectModal,
   OperationLogDrawer,
@@ -81,21 +82,6 @@ type Overlay =
   | { kind: "resize"; box: Box }
   | { kind: "move"; box: Box };
 
-type Route =
-  | { page: "boxes" }
-  | { page: "box"; id: string }
-  | { page: "git"; id: string; wt?: string | undefined }
-  | { page: "files"; id: string }
-  | { page: "snapshots" }
-  | { page: "machines" }
-  | { page: "projects" }
-  | { page: "project"; id: string }
-  | { page: "keys" }
-  | { page: "agents" }
-  | { page: "user-layer" }
-  | { page: "events" }
-  | { page: "config" };
-
 function parseHashRoute(): { route: Route; loginCode?: string | undefined } {
   const raw = window.location.hash.replace(/^#/, "");
   if (raw.startsWith("/login")) {
@@ -103,58 +89,7 @@ function parseHashRoute(): { route: Route; loginCode?: string | undefined } {
     const code = new URLSearchParams(qs).get("code") ?? undefined;
     return { route: { page: "boxes" }, loginCode: code };
   }
-  const path = raw.split("?")[0] || "/boxes";
-  const parts = path.split("/").filter(Boolean);
-  if (parts[0] === "boxes" && parts[1]) {
-    const id = decodeURIComponent(parts[1]);
-    // #/boxes/<id>/diff is the page's old address.
-    if (parts[2] === "git" || parts[2] === "diff") {
-      const wt = new URLSearchParams(raw.split("?")[1] ?? "").get("wt") || undefined;
-      return { route: { page: "git", id, wt } };
-    }
-    if (parts[2] === "files") return { route: { page: "files", id } };
-    return { route: { page: "box", id } };
-  }
-  if (parts[0] === "projects" && parts[1]) {
-    return { route: { page: "project", id: decodeURIComponent(parts[1]) } };
-  }
-  switch (parts[0]) {
-    case "snapshots":
-      return { route: { page: "snapshots" } };
-    case "machines":
-      return { route: { page: "machines" } };
-    case "projects":
-      return { route: { page: "projects" } };
-    case "keys":
-      return { route: { page: "keys" } };
-    case "agents":
-      return { route: { page: "agents" } };
-    case "user-layer":
-      return { route: { page: "user-layer" } };
-    case "events":
-      return { route: { page: "events" } };
-    case "config":
-      return { route: { page: "config" } };
-    default:
-      return { route: { page: "boxes" } };
-  }
-}
-
-function routeToHash(r: Route): string {
-  switch (r.page) {
-    case "boxes":
-      return "#/boxes";
-    case "box":
-      return `#/boxes/${encodeURIComponent(r.id)}`;
-    case "git":
-      return `#/boxes/${encodeURIComponent(r.id)}/git${r.wt ? `?${new URLSearchParams({ wt: r.wt }).toString()}` : ""}`;
-    case "files":
-      return `#/boxes/${encodeURIComponent(r.id)}/files`;
-    case "project":
-      return `#/projects/${encodeURIComponent(r.id)}`;
-    default:
-      return `#/${r.page}`;
-  }
+  return { route: parseRoute(raw) };
 }
 
 function HutchWordmark({ className = "h-7 w-auto" }: { className?: string | undefined }) {
