@@ -188,7 +188,7 @@ type Response struct {
 type Status struct {
 	Threads  []ThreadStatus `json:"threads"`
 	Clients  int            `json:"clients"`  // attached terminal clients, which keep the box awake
-	Sessions int            `json:"sessions"` // open exec and terminal sessions, but tmux clients
+	Sessions int            `json:"sessions"` // open exec and terminal sessions
 	Ports    []ListenPort   `json:"ports,omitempty"`
 	Git      *GitStatus     `json:"git,omitempty"`
 }
@@ -227,7 +227,7 @@ type ThreadStatus struct {
 	Redraw bool `json:"redraw,omitempty"`
 	// Viewed: a client shows it in a focused window.
 	Viewed bool `json:"viewed,omitempty"`
-	// What hutchd started in the window, from its tmux options: the agent (empty for
+	// What hutchd started in the thread: the agent (empty for
 	// a command), its autonomy, the prompt's first line or the command, your name
 	// for it, and when (unix seconds); and the terminal title its program sets.
 	Agent    string          `json:"agent,omitempty"`
@@ -239,18 +239,6 @@ type ThreadStatus struct {
 	// Dir is where it started, and where a resume starts it again.
 	Dir string `json:"dir,omitempty"`
 }
-
-// A thread's tmux window carries what hutchd started in it, so the box's tmux is
-// the only record of its threads; the session carries the highest number used, so
-// numbers aren't reused.
-const (
-	OptAgent    = "@hutch-agent"
-	OptAutonomy = "@hutch-autonomy"
-	OptPrompt   = "@hutch-prompt"
-	OptName     = "@hutch-name"
-	OptCreated  = "@hutch-created"
-	OptLast     = "@hutch-last"
-)
 
 // ThreadsPath keeps the box's thread list on its disk, to recreate agent threads
 // after a cold boot.

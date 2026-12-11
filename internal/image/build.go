@@ -34,7 +34,7 @@ import (
 // Under Root (/var/lib/hutch):
 //
 //	images/<name>/{rootfs.ext4,image.json}
-//	layer/{hutch-guest,tmux-<arch>,terminfo.tar}   what Hutch adds to every image
+//	layer/{hutch-guest,terminfo.tar}   what Hutch adds to every image
 //	buildkit/<version>/bin/   buildkit/state/   buildkit/buildkitd.log
 //	gvisor/<version>/{runsc,gvisor-bin/}
 const Socket = "/run/hutch/buildkit.sock"
@@ -60,12 +60,11 @@ type Info struct {
 // LayerID identifies the machine's current Hutch layer.
 func (b *Builder) LayerID() string {
 	h := sha256.New()
-	for _, f := range []string{"hutch-guest", "tmux-" + arch(), "terminfo.tar"} {
+	for _, f := range []string{"hutch-guest", "terminfo.tar"} {
 		if data, err := os.ReadFile(filepath.Join(b.Root, "layer", f)); err == nil {
 			h.Write(data)
 		}
 	}
-	h.Write(tmuxConf)
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 

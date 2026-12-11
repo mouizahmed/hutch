@@ -12,19 +12,15 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"syscall"
 )
-
-//go:embed tmux.conf
-var tmuxConf []byte
 
 // devUID is the dev user's uid and gid in every box.
 const devUID = 1000
 
 // applyLayer adds Hutch's layer to an image's tree: hutch-guest (the box's init),
-// tmux when the image has none, terminfo it lacks, the dev user, and the files a
+// terminfo it lacks, the dev user, and the files a
 // box's identity and network need.
 func applyLayer(tree, layer string) error {
 	root, err := os.OpenRoot(tree)
@@ -39,15 +35,7 @@ func applyLayer(tree, layer string) error {
 	if err := copyFile(root, filepath.Join(layer, "hutch-guest"), in("usr/local/bin/hutch-guest"), 0o755); err != nil {
 		return err
 	}
-	if !exists(root, in("usr/bin/tmux")) && !exists(root, in("usr/local/bin/tmux")) && !exists(root, in("bin/tmux")) {
-		if err := copyFile(root, filepath.Join(layer, "tmux-"+arch()), in("usr/local/bin/tmux"), 0o755); err != nil {
-			return err
-		}
-	}
 	if err := addTerminfo(root, filepath.Join(layer, "terminfo.tar")); err != nil {
-		return err
-	}
-	if err := writeFile(root, in("etc/tmux.conf"), tmuxConf, 0o644); err != nil {
 		return err
 	}
 	if err := devUser(root); err != nil {
@@ -91,13 +79,6 @@ func applyLayer(tree, layer string) error {
 		}
 	}
 	return nil
-}
-
-func arch() string {
-	if runtime.GOARCH == "arm64" {
-		return "aarch64"
-	}
-	return "x86_64"
 }
 
 // addTerminfo installs the layer's terminfo entries the image doesn't have.

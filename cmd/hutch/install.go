@@ -179,7 +179,7 @@ case "$daemon_pid" in
   *) echo "hutchd_running=$(sudo -n /proc/"$daemon_pid"/exe version 2>/dev/null | awk '{print $2}' || true)" ;;
 esac
 if [ -f /var/lib/hutch/images/base/image.json ]; then echo base=yes; fi
-for f in kernel/vmlinux layer/hutch-guest layer/tmux-$(uname -m) layer/terminfo.tar; do echo "sum_$(basename $f)=$(sudo -n sha256sum /var/lib/hutch/$f 2>/dev/null | cut -c1-64)"; done
+for f in kernel/vmlinux layer/hutch-guest layer/terminfo.tar; do echo "sum_$(basename $f)=$(sudo -n sha256sum /var/lib/hutch/$f 2>/dev/null | cut -c1-64)"; done
 if [ -n "$(sudo -n ls /var/lib/hutch/state/hutch.db 2>/dev/null)" ]; then echo state=yes; fi
 if [ -n "$(sudo -n ls /var/lib/hutch/link/lead 2>/dev/null)" ]; then echo worker=yes; fi
 if [ -e /var/lib/hutch/no-boxes ]; then echo noboxes=yes; fi
@@ -432,8 +432,8 @@ func planStorage(p probe, disk string, imageGB int64, yes bool) (storagePlan, er
 // artifacts are what setup puts on the machine from this computer, built for its
 // architecture: hutchd, the Firecracker guest kernel, and Hutch's image layer.
 type artifacts struct {
-	hutchd, guest, kernel, tmux, terminfo string
-	downloadDir                           string
+	hutchd, guest, kernel, terminfo string
+	downloadDir                     string
 }
 
 func (a artifacts) close() {
@@ -455,8 +455,7 @@ func findArtifacts(ctx context.Context, arch, hutchd, images string) (artifacts,
 			return artifacts{}, fmt.Errorf("machine release: %w", err)
 		}
 		return artifacts{hutchd: filepath.Join(dir, "hutchd"), guest: filepath.Join(dir, "hutch-guest"),
-			kernel: filepath.Join(dir, "vmlinux-"+arch), tmux: filepath.Join(dir, "tmux-"+arch),
-			terminfo: filepath.Join(dir, "terminfo.tar"), downloadDir: dir}, nil
+			kernel: filepath.Join(dir, "vmlinux-"+arch), terminfo: filepath.Join(dir, "terminfo.tar"), downloadDir: dir}, nil
 	}
 	exe, err := selfPath()
 	if err != nil {
@@ -474,8 +473,8 @@ func findArtifacts(ctx context.Context, arch, hutchd, images string) (artifacts,
 		images = filepath.Join(dir, "..", "dist", "images")
 	}
 	a := artifacts{hutchd: hutchd, guest: filepath.Join(filepath.Dir(hutchd), "hutch-guest"), kernel: filepath.Join(images, "vmlinux-"+arch),
-		tmux: filepath.Join(images, "tmux-"+arch), terminfo: filepath.Join(images, "terminfo.tar")}
-	for _, f := range []string{a.hutchd, a.guest, a.kernel, a.tmux, a.terminfo} {
+		terminfo: filepath.Join(images, "terminfo.tar")}
+	for _, f := range []string{a.hutchd, a.guest, a.kernel, a.terminfo} {
 		if _, err := os.Stat(f); err != nil {
 			return a, fmt.Errorf("%s: build it with make linux images, or pass --hutchd and --images", f)
 		}
@@ -603,7 +602,6 @@ fi`, bk, buildkitVersion, goarch, buildkitSHA256[arch]))); err != nil {
 	if !noBoxes {
 		files := []struct{ local, path string }{
 			{a.guest, "/var/lib/hutch/layer/hutch-guest"},
-			{a.tmux, "/var/lib/hutch/layer/tmux-" + arch},
 			{a.terminfo, "/var/lib/hutch/layer/terminfo.tar"},
 		}
 		if p.get("kvm") == "yes" {
@@ -622,6 +620,10 @@ fi`, bk, buildkitVersion, goarch, buildkitSHA256[arch]))); err != nil {
 				return err
 			}
 			guestChanged = guestChanged || filepath.Base(f.path) == "hutch-guest"
+		}
+		// Machines installed before terminals moved into hutch-guest still have its tmux.
+		if err := r.cmd("sudo rm -f /var/lib/hutch/layer/tmux-x86_64").Run(); err != nil {
+			return err
 		}
 		fmt.Println("  ✓ Hutch's image layer" + map[bool]string{true: " and the guest kernel"}[p.get("kvm") == "yes"])
 		if p.get("base") != "yes" || guestChanged {
@@ -668,7 +670,7 @@ func (f *installFlags) register(c *cobra.Command, setup bool) {
 	c.Flags().StringVar(&f.disk, "disk", "", "blank disk to format for /var/lib/hutch (default: the only blank disk that isn't a cloud VM's temporary disk; none: an image file)")
 	c.Flags().Int64Var(&f.imageSize, "image-size", 0, "size in GB of /var/lib/hutch.img when there's no blank disk (default: 80% of free space)")
 	c.Flags().StringVar(&f.hutchd, "hutchd", "", "local hutchd binary for the machine (default: download the matching release, or use build output)")
-	c.Flags().StringVar(&f.images, "images", "", "local directory with vmlinux-<arch>, tmux-<arch> and terminfo.tar")
+	c.Flags().StringVar(&f.images, "images", "", "local directory with vmlinux-<arch> and terminfo.tar")
 	c.Flags().BoolVar(&f.force, "force", false, "install even when the machine runs this or a newer hutchd")
 	if setup {
 		c.Flags().BoolVar(&f.noBucket, "no-bucket", false, "no bucket for now (add one later with hutch machine bucket)")

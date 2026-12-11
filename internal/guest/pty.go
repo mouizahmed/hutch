@@ -105,7 +105,7 @@ func runPTY(conn net.Conn, p guestproto.PTY) error {
 }
 
 // hasTerminfo reports whether the guest can describe the client's terminal; newer
-// terminals (Ghostty, kitty, WezTerm) are often missing, and tmux refuses to start.
+// terminals (Ghostty, kitty, WezTerm) are often missing, and programs then misdraw.
 func hasTerminfo(term string) bool {
 	if term == "" || strings.ContainsAny(term, "/.") {
 		return false

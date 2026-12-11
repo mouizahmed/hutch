@@ -824,7 +824,7 @@ hutch machine add <ssh-host> [flags]
 | `--force` | install even when the machine runs this or a newer hutchd |
 | `--hutchd <string>` | local hutchd binary for the machine (default: download the matching release, or use build output) |
 | `--image-size <int64>` | size in GB of /var/lib/hutch.img when there's no blank disk (default: 80% of free space) |
-| `--images <string>` | local directory with `vmlinux-<arch>`, `tmux-<arch>` and terminfo.tar |
+| `--images <string>` | local directory with `vmlinux-<arch>` and terminfo.tar |
 | `--name <string>` | the machine's name (default: the SSH host, else its hostname) |
 | `--yes` | take every recommended answer without asking |
 
@@ -945,7 +945,7 @@ hutch machine restore <ssh-host> [flags]
 | `--force` | install even when the machine runs this or a newer hutchd |
 | `--hutchd <string>` | local hutchd binary for the machine (default: download the matching release, or use build output) |
 | `--image-size <int64>` | size in GB of /var/lib/hutch.img when there's no blank disk (default: 80% of free space) |
-| `--images <string>` | local directory with `vmlinux-<arch>`, `tmux-<arch>` and terminfo.tar |
+| `--images <string>` | local directory with `vmlinux-<arch>` and terminfo.tar |
 | `--yes` | take every recommended answer without asking |
 
 ### hutch machine rm
@@ -985,7 +985,7 @@ hutch machine upgrade [flags]
 | `--force` | install even when the machine runs this or a newer hutchd |
 | `--hutchd <string>` | local hutchd binary for the machine (default: download the matching release, or use build output) |
 | `--image-size <int64>` | size in GB of /var/lib/hutch.img when there's no blank disk (default: 80% of free space) |
-| `--images <string>` | local directory with `vmlinux-<arch>`, `tmux-<arch>` and terminfo.tar |
+| `--images <string>` | local directory with `vmlinux-<arch>` and terminfo.tar |
 | `--yes` | take every recommended answer without asking |
 
 ### hutch mcp
@@ -1018,7 +1018,7 @@ hutch setup <ssh-host> [flags]
 | `--force` | install even when the machine runs this or a newer hutchd |
 | `--hutchd <string>` | local hutchd binary for the machine (default: download the matching release, or use build output) |
 | `--image-size <int64>` | size in GB of /var/lib/hutch.img when there's no blank disk (default: 80% of free space) |
-| `--images <string>` | local directory with `vmlinux-<arch>`, `tmux-<arch>` and terminfo.tar |
+| `--images <string>` | local directory with `vmlinux-<arch>` and terminfo.tar |
 | `--no-boxes` | a machine that only coordinates (machine.run_boxes = false): no KVM, XFS, or box runtimes needed |
 | `--no-bucket` | no bucket for now (add one later with hutch machine bucket) |
 | `--yes` | take every recommended answer without asking |

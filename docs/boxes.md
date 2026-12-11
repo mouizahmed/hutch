@@ -50,7 +50,7 @@ hutch attach <box>        # its terminals; wakes it if it's asleep
 hutch attach <box>/2      # one terminal
 ```
 
-Attaching opens the box's terminals in tmux: switch between them with `Ctrl-b n` and `Ctrl-b p`, and detach with `Ctrl-b d`. Everything keeps running.
+Attaching without a number opens the first terminal still running. Detach with `Ctrl-]`; everything keeps running.
 
 To work with terminals without attaching:
 

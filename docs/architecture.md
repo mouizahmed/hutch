@@ -56,7 +56,7 @@ The worker (`internal/worker`) runs each box with the machine's runtime. Both st
 2. **Server** (`internal/server/templates.go`, `forkProject`): takes the project's newest template version, checks the grants against the version's logins, and picks a machine for it (`scheduler.go`), fetching the version from the bucket if that machine doesn't have it.
 3. **Worker**: forks the version's snapshot, reflinking its disk and sharing its memory, and restores it warm. The services are already running.
 4. **Server**: links the box's checkout to your path, writes your user layer (agent config, placeholders for logins), checks out `hutch/<box>` from the base, and runs `on-create.sh`. A box that fails before it's on its branch is removed.
-5. **CLI**: starts the first terminal (`ThreadNew`), which `hutch-guest` runs in tmux, with the agent's command from its adapter.
+5. **CLI**: starts the first terminal (`ThreadNew`), which `hutch-guest` runs in a terminal it keeps, with the agent's command from its adapter.
 
 Most commands follow the same path: the CLI resolves settings and calls one method, the server decides and records, and the worker that holds the box does the work.
 
@@ -99,7 +99,7 @@ The bucket holds everything durable (`internal/bucket`, `internal/durable`): box
 | `internal/mcp` | Model-free MCP readiness checks for `doctor --template` |
 | `internal/release`, `internal/version` | Downloading machine files for a release, and comparing versions |
 | `internal/compat`, `internal/integration` | Guest protocol compatibility tests, and tests against real machines |
-| `images/` | The guest kernel and the static tmux layer |
+| `images/` | The guest kernel and the terminfo layer |
 
 ## Tests
 

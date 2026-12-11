@@ -43,7 +43,7 @@ images: kernel layer
 kernel:
 	images/kernel/build.sh dist/images
 
-# Static tmux and terminfo for images that lack them.
+# Terminfo for images that lack it.
 layer:
 	images/layer/build.sh dist/images x86_64
 
