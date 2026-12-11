@@ -121,16 +121,49 @@ func (w *Worker) startJailer(ctx context.Context, b *Box, s slot, links map[stri
 		return nil, err
 	}
 	b.PID = cmd.Process.Pid
-	go cmd.Wait()
+	// A jailer that exits ends the wait at once, with its exit status, rather
+	// than after the whole timeout.
+	exitCtx, exited := context.WithCancelCause(ctx)
+	go func() {
+		err := cmd.Wait()
+		if err == nil {
+			err = errors.New("exit status 0")
+		}
+		exited(fmt.Errorf("jailer exited: %w", err))
+	}()
 
 	m := &vm{w: w, box: b, slot: s, jail: jail, api: firecracker.NewClient(filepath.Join(jail, jailAPI))}
-	waitCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	waitCtx, cancel := context.WithTimeout(exitCtx, socketTimeout)
 	defer cancel()
 	if err := firecracker.WaitForSocket(waitCtx, filepath.Join(jail, jailAPI)); err != nil {
+		if cause := context.Cause(exitCtx); cause != nil && !errors.Is(cause, context.Canceled) {
+			err = fmt.Errorf("%w: %w", err, cause)
+		}
+		if tail := fileTail(filepath.Join(jail, jailLog), 2048); tail != "" {
+			err = fmt.Errorf("%w; firecracker.log: %s", err, tail)
+		}
 		m.kill()
 		return nil, err
 	}
 	return m, nil
+}
+
+// socketTimeout is how long Firecracker has to open its API socket. A shared CI
+// runner busy restoring a snapshot has taken over 10 seconds (HUTCH-165).
+const socketTimeout = 30 * time.Second
+
+// fileTail is up to the last n bytes of a file, trimmed, or "".
+func fileTail(path string, n int64) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err == nil && fi.Size() > n {
+		f.Seek(fi.Size()-n, io.SeekStart)
+	}
+	b, _ := io.ReadAll(f)
+	return string(bytes.TrimSpace(b))
 }
 
 func (m *vm) coldBoot(ctx context.Context, vendor string) error {
