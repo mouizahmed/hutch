@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -18,17 +17,26 @@ func TestThreadMissingAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The guest starts every thread, as it does when an env prefix hides the
+	// missing agent from exec: only the check before the start catches it.
 	var threadOps []guestproto.ThreadOp
 	serveWorker(t, s, "worker", api.Worker{Name: "fixture"}, rpc.Mux{
+		api.BoxExec: func(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.ExecParams
+			if err := rpc.Decode(params, &p); err != nil {
+				return nil, err
+			}
+			if strings.Contains(strings.Join(p.Argv, " "), "command -v codex") {
+				return rpc.ExitCode(1), nil
+			}
+			return rpc.ExitCode(0), nil
+		},
 		api.BoxThreadOp: func(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
 			var p api.ThreadOpParams
 			if err := rpc.Decode(params, &p); err != nil {
 				return nil, err
 			}
 			threadOps = append(threadOps, p.Op)
-			if len(p.Op.Argv) > 0 && p.Op.Argv[0] == "codex" {
-				return nil, fmt.Errorf("exec: \"codex\": executable file not found in $PATH")
-			}
 			return &guestproto.ThreadStatus{N: 1}, nil
 		},
 	})
@@ -38,6 +46,9 @@ func TestThreadMissingAgent(t *testing.T) {
 	p, _ := json.Marshal(api.ThreadParams{Box: "bare", Agent: "codex", Prompt: "hello"})
 	if _, err := s.threadNew(t.Context(), p, nil); err == nil || !strings.Contains(err.Error(), "codex isn't installed in box bare") {
 		t.Fatalf("missing agent: %v", err)
+	}
+	if len(threadOps) != 0 {
+		t.Fatalf("a missing agent's thread was started: %+v", threadOps)
 	}
 	threadOps = nil
 	p, _ = json.Marshal(api.ThreadParams{Box: "bare", Cmd: "bash", Rows: 40, Cols: 120})

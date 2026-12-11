@@ -74,6 +74,11 @@ func (s *Server) threadNew(ctx context.Context, params json.RawMessage, _ *rpc.O
 	if err != nil {
 		return nil, err
 	}
+	// Checked before the start: behind an env prefix a missing agent isn't an
+	// exec error, only a thread that exits at once.
+	if p.Cmd == "" && !s.hasCommand(ctx, w, p.Box, argv[0]) {
+		return nil, notInstalled(p.Agent, p.Box)
+	}
 	if err := s.writeFiles(ctx, w, p.Box, p.Files); err != nil {
 		return nil, fmt.Errorf("session files: %w", err)
 	}
@@ -116,7 +121,7 @@ func (s *Server) threadNew(ctx context.Context, params json.RawMessage, _ *rpc.O
 		if p.Cmd == "" {
 			msg := err.Error()
 			if strings.Contains(msg, "executable file not found") || strings.Contains(msg, "no such file or directory") {
-				return nil, fmt.Errorf("%s isn't installed in box %s: use a project template that installs it, or start a shell with hutch terminal %s --cmd bash", p.Agent, p.Box, p.Box)
+				return nil, notInstalled(p.Agent, p.Box)
 			}
 		}
 		return nil, err
@@ -268,4 +273,8 @@ func (s *Server) threadSend(ctx context.Context, params json.RawMessage, _ *rpc.
 		return nil, err
 	}
 	return nil, nil
+}
+
+func notInstalled(agent, box string) error {
+	return fmt.Errorf("%s isn't installed in box %s: use a project template that installs it, or start a shell with hutch terminal %s --cmd bash", agent, box, box)
 }

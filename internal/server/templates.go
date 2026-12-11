@@ -493,6 +493,10 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 		if err != nil {
 			return b, err
 		}
+		// As a build does, so the setup agent can start in it.
+		if err := s.installAgents(ctx, w, id, stdout, stderr); err != nil {
+			return b, err
+		}
 		b.Branch, b.Base, err = s.checkoutBranch(ctx, w, id, "hutch/template", "", stderr)
 		return b, err
 	}
