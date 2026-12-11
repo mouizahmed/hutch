@@ -275,6 +275,54 @@ func (s *Server) asOp(kind string, boxOf func(json.RawMessage) string, h rpc.Han
 	}
 }
 
+// idempotentOp runs an idempotent create as an operation of kind on box, for
+// callers that answer with a result rather than a stream (POST /v1/boxes, MCP).
+// A caller that goes away gets ctx's error and leaves the operation running; its
+// result is still recorded under the idempotency key.
+func idempotentOp[T any](ctx context.Context, s *Server, kind, box string, do func(context.Context) (T, int, bool, error)) (T, int, bool, error) {
+	type outcome struct {
+		res      T
+		status   int
+		replayed bool
+	}
+	var zero T
+	op, err := s.startOp(kind, box, func(ctx context.Context, _ *rpc.Out) (any, error) {
+		res, status, replayed, err := do(ctx)
+		if err != nil {
+			return nil, statusError{status, err}
+		}
+		return outcome{res, status, replayed}, nil
+	})
+	if err != nil {
+		return zero, 0, false, err
+	}
+	select {
+	case <-op.done:
+	case <-ctx.Done():
+		return zero, 0, false, ctx.Err()
+	}
+	v, err := op.outcome()
+	if err != nil {
+		var se statusError
+		if errors.As(err, &se) {
+			return zero, se.status, false, se.err
+		}
+		return zero, 0, false, err
+	}
+	o := v.(outcome)
+	return o.res, o.status, o.replayed, nil
+}
+
+// statusError carries an error's HTTP status, when it isn't its kind's, out of
+// an operation.
+type statusError struct {
+	status int
+	err    error
+}
+
+func (e statusError) Error() string { return e.err.Error() }
+func (e statusError) Unwrap() error { return e.err }
+
 // boxIDParam is the "id" in a call's params.
 func boxIDParam(params json.RawMessage) string {
 	var p api.IDParams
