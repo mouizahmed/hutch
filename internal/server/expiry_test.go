@@ -16,6 +16,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/bucket"
 	"github.com/mouizahmed/hutch/internal/durable"
+	"github.com/mouizahmed/hutch/internal/mcpserver"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -166,6 +167,103 @@ func TestExpiredBoxesAreRemoved(t *testing.T) {
 		objs, _ := mem.List(t.Context(), prefixes[id]+"/")
 		if (len(objs) > 0) != want {
 			t.Fatalf("box %s has %d snapshot objects, want kept = %v", id, len(objs), want)
+		}
+	}
+}
+
+// A fork's ttl is its own: without one it has no expiry even when its source
+// does; with one, the sweep removes the fork and leaves the source. A bad ttl
+// is refused before a running source is checkpointed.
+func TestForkTTL(t *testing.T) {
+	s := newTestServer(t)
+	s.vault.Store(&vault{bucket: bucket.NewMem()})
+	var (
+		mu                    sync.Mutex
+		snaps, forks, removed []string
+	)
+	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "m1", Online: true, CPUs: 8, MemMiB: 16384}, rpc.Mux{
+		api.BoxSnapshot: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.IDParams
+			_ = json.Unmarshal(raw, &p)
+			mu.Lock()
+			snaps = append(snaps, p.ID)
+			mu.Unlock()
+			return api.Box{ID: p.ID, State: api.BoxRunning, Generation: 2, Created: time.Now().UTC()}, nil
+		},
+		api.BoxFork: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.ForkParams
+			_ = json.Unmarshal(raw, &p)
+			mu.Lock()
+			forks = append(forks, p.ID)
+			mu.Unlock()
+			return api.Box{ID: p.ID, State: api.BoxRunning, Image: "base", Created: time.Now().UTC()}, nil
+		},
+		api.BoxRm: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.IDParams
+			_ = json.Unmarshal(raw, &p)
+			mu.Lock()
+			removed = append(removed, p.ID)
+			mu.Unlock()
+			return nil, nil
+		},
+	}, nil)
+	if err := s.store.putBox(api.Box{ID: "src", Worker: "w1", State: api.BoxRunning, Generation: 1, Created: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.setBoxExpiry("src", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	admin := &api.APIToken{Scopes: []string{"admin"}}
+
+	plain, _, err := s.forkBoxFromReq(t.Context(), admin, "src", forkHTTPRequest{Name: "plain"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.store.box("plain"); plain.Expires != nil || got.Expires != nil {
+		t.Fatalf("fork without ttl expires %v (stored %v); want none, not its source's", plain.Expires, got.Expires)
+	}
+
+	before := time.Now()
+	short, _, err := s.forkBoxFromReq(t.Context(), admin, "src", forkHTTPRequest{Name: "short", TTL: "30m", VCPUs: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if short.Expires == nil || short.Expires.Before(before.Add(30*time.Minute)) || short.Expires.After(time.Now().Add(30*time.Minute)) {
+		t.Fatalf("fork with ttl 30m expires %v", short.Expires)
+	}
+
+	mu.Lock()
+	nSnaps, nForks := len(snaps), len(forks)
+	mu.Unlock()
+	if _, status, err := s.forkBoxFromReq(t.Context(), admin, "src", forkHTTPRequest{Name: "bad", TTL: "soon"}); status != http.StatusBadRequest || err == nil {
+		t.Fatalf("fork with a bad ttl: status %d, %v; want 400", status, err)
+	}
+	mu.Lock()
+	if len(snaps) != nSnaps || len(forks) != nForks {
+		t.Fatalf("a fork with a bad ttl reached the worker: snapshots %v, forks %v", snaps, forks)
+	}
+	mu.Unlock()
+
+	// hutch_fork_box takes the same ttl.
+	srv := mcpserver.New(&tokenMCPBackend{s: s, tok: admin}, "test")
+	out, _ := srv.HandleMessage(t.Context(), []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"hutch_fork_box","arguments":{"box":"src","name":"viamcp","ttl":"2h"}}}`))
+	if got, err := s.store.box("viamcp"); err != nil || got.Expires == nil || time.Until(*got.Expires) < time.Hour {
+		t.Fatalf("hutch_fork_box with ttl 2h: %s; stored %+v, %v", out, got, err)
+	}
+
+	// Once its ttl passes, the sweep removes the fork and nothing else.
+	if err := s.store.setBoxExpiry("short", time.Now().Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	s.removeExpired(t.Context())
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(removed, []string{"short"}) {
+		t.Fatalf("removed %v, want only short", removed)
+	}
+	for id, want := range map[string]bool{"src": true, "plain": true, "viamcp": true, "short": false} {
+		if _, err := s.store.box(id); (err == nil) != want {
+			t.Fatalf("box %s kept = %v, want %v", id, err == nil, want)
 		}
 	}
 }

@@ -357,7 +357,7 @@ func (s *Server) boxForkNow(ctx context.Context, params json.RawMessage, _ *rpc.
 		return nil, err
 	}
 	b, _, err := s.forkBoxFromReq(ctx, &api.APIToken{Name: "hutch", Scopes: []string{"admin"}}, p.Source,
-		forkHTTPRequest{Name: p.ID, Branch: p.Branch, Worker: p.Worker})
+		forkHTTPRequest{Name: p.ID, Branch: p.Branch, Worker: p.Worker, TTL: p.TTL})
 	return b, err
 }
 

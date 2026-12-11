@@ -195,7 +195,7 @@ func boxCommands() []*cobra.Command {
 	newCmd.MarkFlagsMutuallyExclusive("from", "image")
 	newCmd.Flags().BoolVar(&dryRun, "dry-run", false, "print what would happen (template, logins, network) and start nothing")
 
-	var forkName, forkBranch, forkOn string
+	var forkName, forkBranch, forkOn, forkTTL string
 	var forkJSON bool
 	forkCmd := &cobra.Command{
 		Use:   "fork <box>",
@@ -210,7 +210,7 @@ name). The copy is made on the machine the box is on.`,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			start := time.Now()
 			var b api.Box
-			if err := rpc.Call(ctx, sess, api.BoxForkNow, api.ForkParams{Source: args[0], ID: forkName, Branch: forkBranch, Worker: forkOn}, &b); err != nil {
+			if err := rpc.Call(ctx, sess, api.BoxForkNow, api.ForkParams{Source: args[0], ID: forkName, Branch: forkBranch, Worker: forkOn, TTL: forkTTL}, &b); err != nil {
 				return err
 			}
 			if forkJSON {
@@ -225,6 +225,7 @@ name). The copy is made on the machine the box is on.`,
 	forkCmd.Flags().StringVar(&forkName, "name", "", "the copy's name (default: the box's name plus -fork- and four hex digits)")
 	forkCmd.Flags().StringVar(&forkBranch, "branch", "", "the copy's branch in a project (default: hutch/ and its name)")
 	forkCmd.Flags().StringVar(&forkOn, "on", "", "the machine to make it on; only the one the box is on")
+	forkCmd.Flags().StringVar(&forkTTL, "ttl", "", "remove the copy after this long, running or asleep, with its snapshots (like 1h or 2d); it never takes the box's")
 	forkCmd.Flags().BoolVar(&forkJSON, "json", false, "print as JSON")
 
 	var lsJSON bool

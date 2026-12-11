@@ -383,6 +383,10 @@ func toolDefinitions() []toolDefinition {
 						"type":        "string",
 						"description": "Optional git branch for the new sandbox to work on.",
 					},
+					"ttl": map[string]any{
+						"type":        "string",
+						"description": "Optional lifetime for the new sandbox, like 1h or 2d. The lead removes it, running or asleep, with its snapshots, when it passes. A fork never takes its source's.",
+					},
 					"idempotency_key": map[string]any{
 						"type":        "string",
 						"maxLength":   255,

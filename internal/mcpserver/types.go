@@ -155,6 +155,8 @@ type ForkBoxRequest struct {
 	Name   string `json:"name,omitempty"`
 	Branch string `json:"branch,omitempty"`
 	Worker string `json:"worker,omitempty"`
+	// TTL is CreateBoxRequest's, for the fork; it never takes its source's.
+	TTL string `json:"ttl,omitempty"`
 	// IdempotencyKey is CreateBoxRequest's, for a fork.
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
