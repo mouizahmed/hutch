@@ -435,6 +435,20 @@ func (s *Server) httpAuthStatus(w http.ResponseWriter, r *http.Request, _ *api.A
 	writeJSON(w, http.StatusOK, res)
 }
 
+type boxConsoleHTTPResponse struct {
+	ID      string `json:"id"`
+	Console string `json:"console"`
+}
+
+// asleepBoxStatus is a box's status while it isn't running: no ports, and the
+// threads it last reported.
+type asleepBoxStatus struct {
+	ID      string                  `json:"id"`
+	State   api.BoxState            `json:"state"`
+	Ports   []guestproto.ListenPort `json:"ports"`
+	Threads []api.Thread            `json:"threads"`
+}
+
 func (s *Server) httpBoxConsole(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
 	wk, err := s.workerFor(id)
@@ -447,7 +461,7 @@ func (s *Server) httpBoxConsole(w http.ResponseWriter, r *http.Request, _ *api.A
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"id": id, "console": stdout.String()})
+	writeJSON(w, http.StatusOK, boxConsoleHTTPResponse{ID: id, Console: stdout.String()})
 }
 
 func (s *Server) httpBoxStatus(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -459,7 +473,7 @@ func (s *Server) httpBoxStatus(w http.ResponseWriter, r *http.Request, _ *api.AP
 	}
 	// Never wake a sleeping box when reading status from the dashboard.
 	if b.State != api.BoxRunning {
-		writeJSON(w, http.StatusOK, map[string]any{"id": id, "state": b.State, "ports": []any{}, "threads": b.Threads})
+		writeJSON(w, http.StatusOK, asleepBoxStatus{ID: id, State: b.State, Ports: []guestproto.ListenPort{}, Threads: b.Threads})
 		return
 	}
 	raw, _ := json.Marshal(api.IDParams{ID: id})

@@ -232,6 +232,15 @@ func worktreeFolder(branch string) string {
 	return n
 }
 
+type gitWorktreeAddHTTPResponse struct {
+	Path      string        `json:"path"`
+	Worktrees []gitWorktree `json:"worktrees"`
+}
+
+type gitWorktreesHTTPResponse struct {
+	Worktrees []gitWorktree `json:"worktrees"`
+}
+
 type worktreeAddRequest struct {
 	Branch string `json:"branch"`
 	// Create makes Branch, starting at From (a branch or commit; default HEAD).
@@ -274,7 +283,7 @@ func (s *Server) httpGitWorktreeAdd(w http.ResponseWriter, r *http.Request, _ *a
 		writeGitErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"path": strings.TrimSpace(res.Stdout), "worktrees": list})
+	writeJSON(w, http.StatusOK, gitWorktreeAddHTTPResponse{Path: strings.TrimSpace(res.Stdout), Worktrees: list})
 }
 
 type worktreeRemoveRequest struct {
@@ -312,5 +321,5 @@ func (s *Server) httpGitWorktreeRemove(w http.ResponseWriter, r *http.Request, _
 		writeGitErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"worktrees": list})
+	writeJSON(w, http.StatusOK, gitWorktreesHTTPResponse{Worktrees: list})
 }

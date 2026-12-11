@@ -226,7 +226,24 @@ func (s *sseOpStream) emitLog(stream string, b []byte) {
 	_ = s.rc.Flush()
 }
 
-func (s *sseOpStream) Done(status int, payload map[string]any) {
+// opDoneHTTPResponse is what a long operation (resize, move, a project's
+// setup) ends with: the JSON response, or the data of the last server-sent
+// event, with type done. Output is what it printed, in a JSON response only;
+// over SSE that came as log events.
+type opDoneHTTPResponse struct {
+	Type        string            `json:"type,omitempty" doc:"done, over SSE"`
+	Box         *api.Box          `json:"box,omitempty"`
+	Project     *api.Project      `json:"project,omitempty"`
+	Template    *api.Template     `json:"template,omitempty"`
+	Thread      *api.Thread       `json:"thread,omitempty" doc:"The agent started in a new template box"`
+	ThreadError string            `json:"thread_error,omitempty" doc:"Why that agent didn't start; the box is usable"`
+	Commit      string            `json:"commit,omitempty"`
+	Checks      *api.DoctorResult `json:"checks,omitempty"`
+	Result      *api.MoveResult   `json:"result,omitempty"`
+	Output      string            `json:"output,omitempty"`
+}
+
+func (s *sseOpStream) Done(status int, payload opDoneHTTPResponse) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -234,18 +251,12 @@ func (s *sseOpStream) Done(status int, payload map[string]any) {
 	}
 	s.closed = true
 	if !s.sse {
-		if s.buf.Len() > 0 {
-			payload["output"] = s.buf.String()
-		}
+		payload.Output = s.buf.String()
 		writeJSON(s.w, status, payload)
 		return
 	}
-	out := make(map[string]any, len(payload)+1)
-	for k, v := range payload {
-		out[k] = v
-	}
-	out["type"] = "done"
-	data, _ := json.Marshal(out)
+	payload.Type = "done"
+	data, _ := json.Marshal(payload)
 	_, _ = fmt.Fprintf(s.w, "data: %s\n\n", data)
 	_ = s.rc.Flush()
 }
@@ -407,7 +418,7 @@ func (s *Server) httpProjectCreate(w http.ResponseWriter, r *http.Request, _ *ap
 			writeErr(w, err)
 			return
 		}
-		writeJSON(w, http.StatusCreated, map[string]any{"project": proj})
+		writeJSON(w, http.StatusCreated, opDoneHTTPResponse{Project: &proj})
 		return
 	}
 
@@ -441,8 +452,9 @@ func (s *Server) httpProjectCreate(w http.ResponseWriter, r *http.Request, _ *ap
 			stream.Error(err)
 			return
 		}
-		done := map[string]any{"project": proj, "box": res}
-		s.startSetupAgent(r.Context(), proj, res.(api.Box).ID, done)
+		b := res.(api.Box)
+		done := opDoneHTTPResponse{Project: &proj, Box: &b}
+		s.startSetupAgent(r.Context(), proj, b.ID, &done)
 		stream.Done(http.StatusCreated, done)
 		return
 	}
@@ -459,18 +471,22 @@ func (s *Server) httpProjectCreate(w http.ResponseWriter, r *http.Request, _ *ap
 		stream.Error(err)
 		return
 	}
-	stream.Done(http.StatusCreated, map[string]any{
-		"project":  proj,
-		"template": tmpl,
-	})
+	t := tmpl.(api.Template)
+	stream.Done(http.StatusCreated, opDoneHTTPResponse{Project: &proj, Template: &t})
+}
+
+type projectDeleteHTTPRequest struct {
+	ID string `json:"id"`
+}
+
+type projectDeletedHTTPResponse struct {
+	Deleted string `json:"deleted"`
 }
 
 func (s *Server) httpProjectDelete(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := strings.TrimSpace(r.URL.Query().Get("id"))
 	if id == "" {
-		var body struct {
-			ID string `json:"id"`
-		}
+		var body projectDeleteHTTPRequest
 		if err := decodeJSONBody(r, &body, true); err != nil {
 			writeJSONError(w, http.StatusBadRequest, err.Error())
 			return
@@ -486,7 +502,7 @@ func (s *Server) httpProjectDelete(w http.ResponseWriter, r *http.Request, _ *ap
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"deleted": id})
+	writeJSON(w, http.StatusOK, projectDeletedHTTPResponse{Deleted: id})
 }
 
 func (s *Server) httpProjectTemplateBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -523,9 +539,9 @@ func (s *Server) httpProjectTemplateBox(w http.ResponseWriter, r *http.Request, 
 			b = refreshed
 		}
 	}
-	done := map[string]any{"box": b}
+	done := opDoneHTTPResponse{Box: &b}
 	if notThere != nil { // a box that was already there keeps its work: no new agent
-		s.startSetupAgent(r.Context(), proj, b.ID, done)
+		s.startSetupAgent(r.Context(), proj, b.ID, &done)
 	}
 	stream.Done(http.StatusOK, done)
 }
@@ -533,7 +549,7 @@ func (s *Server) httpProjectTemplateBox(w http.ResponseWriter, r *http.Request, 
 // startSetupAgent writes the setup prompt into a template box that was just
 // booted and starts the default agent on it, as hutch init leaves it to the user
 // to do in their checkout. A failure is reported in done, not fatal: the box is usable.
-func (s *Server) startSetupAgent(ctx context.Context, proj api.Project, box string, done map[string]any) {
+func (s *Server) startSetupAgent(ctx context.Context, proj api.Project, box string, done *opDoneHTTPResponse) {
 	prompt, err := setupprompt.Render(proj.Slug, true)
 	if err == nil {
 		_, _, err = s.writeBoxFile(ctx, box, setupprompt.Path, prompt)
@@ -541,11 +557,11 @@ func (s *Server) startSetupAgent(ctx context.Context, proj api.Project, box stri
 	if err == nil {
 		var th api.Thread
 		if th, err = s.startCreatedThread(ctx, box, createThreadOpts{Prompt: prompt}); err == nil {
-			done["thread"] = th
+			done.Thread = &th
 		}
 	}
 	if err != nil {
-		done["thread_error"] = err.Error()
+		done.ThreadError = err.Error()
 	}
 }
 
@@ -572,10 +588,8 @@ func (s *Server) httpProjectTemplateBuild(w http.ResponseWriter, r *http.Request
 		stream.Error(err)
 		return
 	}
-	stream.Done(http.StatusOK, map[string]any{
-		"box":    res,
-		"commit": tp.Commit,
-	})
+	b := res.(api.Box)
+	stream.Done(http.StatusOK, opDoneHTTPResponse{Box: &b, Commit: tp.Commit})
 }
 
 func (s *Server) httpProjectTemplateSnapshot(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -601,7 +615,8 @@ func (s *Server) httpProjectTemplateSnapshot(w http.ResponseWriter, r *http.Requ
 		stream.Error(err)
 		return
 	}
-	stream.Done(http.StatusOK, map[string]any{"template": res})
+	t := res.(api.Template)
+	stream.Done(http.StatusOK, opDoneHTTPResponse{Template: &t})
 }
 
 func (s *Server) httpProjectDoctor(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -627,10 +642,8 @@ func (s *Server) httpProjectDoctor(w http.ResponseWriter, r *http.Request, _ *ap
 		stream.Error(err)
 		return
 	}
-	stream.Done(http.StatusOK, map[string]any{
-		"checks": res,
-		"commit": tp.Commit,
-	})
+	checks := res.(api.DoctorResult)
+	stream.Done(http.StatusOK, opDoneHTTPResponse{Checks: &checks, Commit: tp.Commit})
 }
 
 func (s *Server) httpProjectSecretsGet(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {

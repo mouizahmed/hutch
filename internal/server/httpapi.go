@@ -374,13 +374,15 @@ func (s *Server) withBoxAuthQuery(scope string, fn authedHandler) http.HandlerFu
 	return s.auth(scope, true, true, fn)
 }
 
+type healthHTTPResponse struct {
+	Status    string `json:"status"`
+	Version   string `json:"version"`
+	APIListen string `json:"api_listen"`
+}
+
 func (s *Server) httpHealth(w http.ResponseWriter, _ *http.Request) {
 	listen, _ := s.httpAPIStatus()
-	writeJSON(w, http.StatusOK, map[string]any{
-		"status":     "ok",
-		"version":    version.String(),
-		"api_listen": listen,
-	})
+	writeJSON(w, http.StatusOK, healthHTTPResponse{Status: "ok", Version: version.String(), APIListen: listen})
 }
 
 func (s *Server) httpWorkers(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -452,7 +454,7 @@ type createBoxHTTPRequest struct {
 	Egress    string   `json:"egress"`
 	Domains   []string `json:"domains"`
 	// TTL, like "1h", is how long the box lives before the lead removes it.
-	TTL string `json:"ttl"`
+	TTL string `json:"ttl" doc:"How long the box lives, like 1h or 2d. The lead removes it, running or asleep, with its snapshots, when that passes; the box's expires field says when."`
 	// Thread starts a terminal (an agent or a command) once the box exists.
 	Thread *createThreadOpts `json:"thread,omitempty"`
 	// DryRun returns the placement plan for a project box and starts nothing.
@@ -656,6 +658,12 @@ func (s *Server) httpGetBox(w http.ResponseWriter, r *http.Request, _ *api.APITo
 	writeJSON(w, http.StatusOK, s.enrichBox(box))
 }
 
+// deletedHTTPResponse answers a delete; ID is the box's or token's.
+type deletedHTTPResponse struct {
+	Deleted bool   `json:"deleted"`
+	ID      string `json:"id,omitempty"`
+}
+
 func (s *Server) httpDeleteBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
 	force, _ := strconv.ParseBool(r.URL.Query().Get("force"))
@@ -664,7 +672,7 @@ func (s *Server) httpDeleteBox(w http.ResponseWriter, r *http.Request, _ *api.AP
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
+	writeJSON(w, http.StatusOK, deletedHTTPResponse{Deleted: true, ID: id})
 }
 
 func (s *Server) wakeBoxByID(ctx context.Context, id string) (api.Box, error) {
@@ -702,17 +710,17 @@ func (s *Server) httpSleepBox(w http.ResponseWriter, r *http.Request, _ *api.API
 }
 
 type execHTTPRequest struct {
-	Command string            `json:"command"`
+	Command string            `json:"command" doc:"Shell command, run with sh -lc when argv is empty"`
 	Argv    []string          `json:"argv"`
 	Dir     string            `json:"dir"`
-	User    string            `json:"user"`
-	Env     map[string]string `json:"env"`
+	User    string            `json:"user" doc:"Default dev"`
+	Env     map[string]string `json:"env" doc:"Environment variables for this command only"`
 	// Stdin is the command's input. Env and Stdin are never stored or logged.
-	Stdin string `json:"stdin"`
+	Stdin string `json:"stdin" doc:"The command's input"`
 	// Timeout is seconds; see bound.
-	Timeout int `json:"timeout"`
+	Timeout int `json:"timeout" doc:"Seconds before the command is killed: 300 by default, at most 3600"`
 	// Detach returns a command ID at once; the command is read with GET .../commands/{id}.
-	Detach bool `json:"detach"`
+	Detach bool `json:"detach" doc:"Return a command ID at once instead of waiting"`
 }
 
 type execHTTPResponse struct {
@@ -1108,6 +1116,11 @@ type writeFileHTTPRequest struct {
 	Content string `json:"content"`
 }
 
+type writeFileHTTPResponse struct {
+	Path  string `json:"path"`
+	Bytes int    `json:"bytes"`
+}
+
 func (s *Server) writeBoxFile(ctx context.Context, id, rawPath, content string) (string, int, error) {
 	rawPath = strings.TrimSpace(rawPath)
 	if rawPath == "" {
@@ -1199,10 +1212,7 @@ func (s *Server) httpWriteFile(w http.ResponseWriter, r *http.Request, _ *api.AP
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"path":  resolved,
-		"bytes": n,
-	})
+	writeJSON(w, http.StatusOK, writeFileHTTPResponse{Path: resolved, Bytes: n})
 }
 
 const (
@@ -1417,7 +1427,7 @@ func (s *Server) httpDeleteToken(w http.ResponseWriter, r *http.Request, _ *api.
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
+	writeJSON(w, http.StatusOK, deletedHTTPResponse{Deleted: true, ID: id})
 }
 
 func (s *Server) httpMCP(w http.ResponseWriter, r *http.Request) {
@@ -1781,567 +1791,4 @@ func (b *tokenMCPBackend) Watch(ctx context.Context, id string, state func(mcpse
 			}
 		}
 	}
-}
-
-func (s *Server) httpOpenAPI(w http.ResponseWriter, _ *http.Request) {
-	spec := map[string]any{
-		"openapi": "3.1.0",
-		"info": map[string]any{
-			"title":   "Hutch Control Plane API",
-			"version": version.String(),
-		},
-		"components": map[string]any{
-			// Every error response, whatever the endpoint.
-			"schemas": map[string]any{
-				"Error": map[string]any{
-					"type":     "object",
-					"required": []string{"error", "code"},
-					"properties": map[string]any{
-						"error": map[string]any{"type": "string"},
-						"code":  map[string]any{"type": "string", "description": "invalid, unauthorized, forbidden, not_found, conflict, too_large, rate_limited, unavailable, internal, or a more specific code such as box_asleep or git_failed"},
-					},
-				},
-			},
-			"securitySchemes": map[string]any{
-				"bearerAuth": map[string]any{
-					"type":   "http",
-					"scheme": "bearer",
-				},
-			},
-		},
-		"security": []map[string]any{
-			{"bearerAuth": []string{}},
-		},
-		"paths": map[string]any{
-			"/v1/health": map[string]any{
-				"get": map[string]any{
-					"summary":  "Health check",
-					"security": []any{},
-					"responses": map[string]any{
-						"200": map[string]any{"description": "Service is healthy"},
-					},
-				},
-			},
-			"/v1/openapi.json": map[string]any{
-				"get": map[string]any{
-					"summary":  "OpenAPI 3.1 specification",
-					"security": []any{},
-					"responses": map[string]any{
-						"200": map[string]any{"description": "OpenAPI document"},
-					},
-				},
-			},
-			"/v1/workers": map[string]any{
-				"get": map[string]any{
-					"summary":   "List workers",
-					"responses": map[string]any{"200": map[string]any{"description": "List of workers"}},
-				},
-			},
-			"/v1/workers/{id}/logs": map[string]any{
-				"get": map[string]any{
-					"summary": "Read a machine's hutchd log (admin only): the last lines as JSON, or with follow=true new lines over SSE (event: log, one line per data)",
-					"parameters": []any{
-						map[string]any{"name": "lines", "in": "query", "schema": map[string]any{"type": "integer"}, "description": "How many recent lines: 200 by default, at most 1000"},
-						map[string]any{"name": "since", "in": "query", "schema": map[string]any{"type": "string"}, "description": "A duration like 10m, or an RFC 3339 time"},
-						map[string]any{"name": "follow", "in": "query", "schema": map[string]any{"type": "boolean"}, "description": "Stream new lines as server-sent events"},
-					},
-					"responses": map[string]any{"200": map[string]any{"description": "Log text, or text/event-stream"},
-						"404": map[string]any{"description": "No such machine, or it is offline"}},
-				},
-			},
-			"/v1/projects": map[string]any{
-				"get": map[string]any{
-					"summary":   "List projects",
-					"responses": map[string]any{"200": map[string]any{"description": "List of projects"}},
-				},
-				"post":   map[string]any{"summary": "Register a project, or create its repository, from a repo (mode=register by default; SSE when it also builds a template)", "responses": map[string]any{"201": map[string]any{"description": "Created project"}}},
-				"delete": map[string]any{"summary": "Delete a project (admin)", "responses": map[string]any{"200": map[string]any{"description": "Deleted"}}},
-			},
-			"/v1/boxes": map[string]any{
-				"get": map[string]any{
-					"summary":   "List boxes",
-					"responses": map[string]any{"200": map[string]any{"description": "List of boxes"}},
-				},
-				"post": map[string]any{
-					"summary":    "Create or fork a box, optionally starting a terminal in it (thread) or returning its plan (dry_run)",
-					"parameters": []any{idempotencyKeyParam},
-					"requestBody": map[string]any{"content": map[string]any{"application/json": map[string]any{"schema": map[string]any{
-						"type": "object",
-						"properties": map[string]any{
-							"id":         map[string]any{"type": "string"},
-							"project":    map[string]any{"type": "string"},
-							"image":      map[string]any{"type": "string"},
-							"branch":     map[string]any{"type": "string"},
-							"worker":     map[string]any{"type": "string"},
-							"vcpus":      map[string]any{"type": "integer"},
-							"mem_mib":    map[string]any{"type": "integer"},
-							"disk_bytes": map[string]any{"type": "integer"},
-							"from":       map[string]any{"type": "string"},
-							"egress":     map[string]any{"type": "string"},
-							"domains":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-							"ttl":        map[string]any{"type": "string", "description": "How long the box lives, like 1h or 2d. The lead removes it, running or asleep, with its snapshots, when that passes; the box's expires field says when."},
-							"thread":     map[string]any{"type": "object"},
-							"dry_run":    map[string]any{"type": "boolean"},
-						},
-					}}}},
-					"responses": map[string]any{"201": map[string]any{"description": "Created box (expires is set when ttl was)"},
-						"422": map[string]any{"description": "The Idempotency-Key was used with a different body"}},
-				},
-			},
-			"/v1/boxes/{id}": map[string]any{
-				"get": map[string]any{
-					"summary":   "Get a box by ID",
-					"responses": map[string]any{"200": map[string]any{"description": "Box details"}},
-				},
-				"delete": map[string]any{
-					"summary": "Delete a box",
-					"parameters": []any{map[string]any{"name": "force", "in": "query", "schema": map[string]any{"type": "boolean"},
-						"description": "Delete it even if it has uncommitted files or unpushed commits"}},
-					"responses": map[string]any{"200": map[string]any{"description": "Deleted"},
-						"409": map[string]any{"description": "The box has uncommitted files or unpushed commits and force is not set"}},
-				},
-			},
-			"/v1/boxes/{id}/wake": map[string]any{
-				"post": map[string]any{
-					"summary":   "Wake a sleeping box",
-					"responses": map[string]any{"200": map[string]any{"description": "Awake box"}},
-				},
-			},
-			"/v1/boxes/{id}/sleep": map[string]any{
-				"post": map[string]any{
-					"summary":   "Put a box to sleep",
-					"responses": map[string]any{"200": map[string]any{"description": "Sleeping box"}},
-				},
-			},
-			"/v1/boxes/{id}/exec": map[string]any{
-				"post": map[string]any{
-					"summary":     "Execute a command in a box",
-					"description": "Runs command (through sh -lc) or argv. The command is killed, process group and all, after timeout seconds (default 300, at most 3600) and the response has timed_out true and exit_code 124. env and stdin reach the command and are never stored or logged. With detach the call returns 202 and a command at once; read it with GET /v1/boxes/{id}/commands/{cid}.",
-					"requestBody": map[string]any{"content": map[string]any{"application/json": map[string]any{"schema": map[string]any{
-						"type": "object",
-						"properties": map[string]any{
-							"command": map[string]any{"type": "string", "description": "Shell command, run with sh -lc when argv is empty"},
-							"argv":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-							"dir":     map[string]any{"type": "string"},
-							"user":    map[string]any{"type": "string", "description": "Default dev"},
-							"env":     map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Environment variables for this command only"},
-							"stdin":   map[string]any{"type": "string", "description": "The command's input"},
-							"timeout": map[string]any{"type": "integer", "minimum": 1, "maximum": execMaxTimeout, "default": execDefaultTimeout, "description": "Seconds before the command is killed"},
-							"detach":  map[string]any{"type": "boolean", "description": "Return a command ID at once instead of waiting"},
-						},
-					}}}},
-					"responses": map[string]any{
-						"200": map[string]any{"description": "Command output: exit_code, stdout, stderr, timed_out"},
-						"202": map[string]any{"description": "Detached command (a Command with status running)"},
-					},
-				},
-			},
-			"/v1/run": map[string]any{
-				"post": map[string]any{
-					"summary":     "Run a command in a new box, then remove the box",
-					"description": "Creates a box (from the base image, or from or image), writes archive and then files into /workspace, runs command (through sh -lc) or argv in dir under /workspace, and removes the box when the command ends, times out or the caller disconnects, unless keep. Needs the boxes:write and exec scopes. The timeout is exec's (default 300, at most 3600 seconds). The whole request is at most 16 MiB of JSON, so the base64 archive is at most about 12 MiB.",
-					"requestBody": map[string]any{"content": map[string]any{"application/json": map[string]any{"schema": map[string]any{
-						"type": "object",
-						"properties": map[string]any{
-							"command":    map[string]any{"type": "string", "description": "Shell command, run with sh -lc when argv is empty"},
-							"argv":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-							"dir":        map[string]any{"type": "string", "description": "Folder under /workspace to run in"},
-							"env":        map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Environment variables for the command only; never stored or logged"},
-							"timeout":    map[string]any{"type": "integer", "minimum": 1, "maximum": execMaxTimeout, "default": execDefaultTimeout},
-							"files":      map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Text files to write, by path under /workspace"},
-							"archive":    map[string]any{"type": "string", "contentEncoding": "base64", "description": "A tar or gzipped tar unpacked into /workspace before files"},
-							"keep":       map[string]any{"type": "boolean", "description": "Leave the box when the command ends"},
-							"from":       map[string]any{"type": "string", "description": "Sleeping box to fork instead of the base image"},
-							"image":      map[string]any{"type": "string"},
-							"vcpus":      map[string]any{"type": "integer"},
-							"mem_mib":    map[string]any{"type": "integer"},
-							"disk_bytes": map[string]any{"type": "integer"},
-							"worker":     map[string]any{"type": "string"},
-							"egress":     map[string]any{"type": "string"},
-							"domains":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-						},
-					}}}},
-					"responses": map[string]any{
-						"200": map[string]any{"description": "box, kept, exit_code, stdout, stderr, timed_out"},
-					},
-				},
-			},
-			"/v1/boxes/{id}/commands/{cid}": map[string]any{
-				"get": map[string]any{
-					"summary":     "Read a detached command: status, exit code and output",
-					"description": "status is running, exited, timed_out or failed (error says why). Each output stream keeps its first 1 MiB and truncated says when more was dropped. The command stays readable after it ends, until hutchd restarts or newer commands push it out (the newest 256 are kept).",
-					"responses": map[string]any{
-						"200": map[string]any{"description": "Command"},
-						"404": map[string]any{"description": "No such command in this box"},
-					},
-				},
-			},
-			"/v1/boxes/{id}/run": map[string]any{
-				"post": map[string]any{
-					"summary":   "Run an agent headlessly (JSON or SSE)",
-					"responses": map[string]any{"200": map[string]any{"description": "Run result or SSE event stream"}},
-				},
-			},
-			"/v1/boxes/{id}/files": map[string]any{
-				"get": map[string]any{
-					"summary":   "Read a file or list a directory in a box",
-					"responses": map[string]any{"200": map[string]any{"description": "File content or directory entries"}},
-				},
-				"put": map[string]any{
-					"summary": "Write a file in a box: JSON {path, content} for text, or raw bytes with Content-Type application/octet-stream and the path in the path query parameter (up to 32 MiB)",
-					"requestBody": map[string]any{"content": map[string]any{
-						"application/json":         map[string]any{"schema": map[string]any{"type": "object"}},
-						"application/octet-stream": map[string]any{"schema": map[string]any{"type": "string", "format": "binary"}},
-					}},
-					"responses": map[string]any{"200": map[string]any{"description": "Write summary"}, "413": map[string]any{"description": "Raw upload over 32 MiB"}},
-				},
-			},
-			"/v1/boxes/{id}/diff": map[string]any{
-				"get": map[string]any{
-					"summary":   "Get git branch, status, and diff for /workspace",
-					"responses": map[string]any{"200": map[string]any{"description": "Git diff result"}},
-				},
-			},
-			"/v1/boxes/{id}/threads": map[string]any{
-				"get": map[string]any{
-					"summary":   "List threads in a box",
-					"responses": map[string]any{"200": map[string]any{"description": "List of threads"}},
-				},
-				"post": map[string]any{
-					"summary":   "Create a new thread in a box",
-					"responses": map[string]any{"201": map[string]any{"description": "Created thread"}},
-				},
-			},
-			"/v1/boxes/{id}/attach": map[string]any{
-				"get": map[string]any{
-					"summary":   "Attach to a box PTY thread or shell over WebSocket",
-					"responses": map[string]any{"101": map[string]any{"description": "WebSocket stream (binary stdin/stdout, JSON resize/exit frames)"}},
-				},
-			},
-			"/v1/boxes/{id}/ports/{port}": map[string]any{
-				"get": map[string]any{
-					"summary":   "Reverse-proxy HTTP and WebSocket traffic to a port inside a box (auto-wakes asleep boxes)",
-					"responses": map[string]any{"200": map[string]any{"description": "Proxied response"}},
-				},
-			},
-			"/v1/boxes/{id}/console": map[string]any{
-				"get": map[string]any{
-					"summary":   "Read a box's serial console log",
-					"responses": map[string]any{"200": map[string]any{"description": "Serial console output"}},
-				},
-			},
-			"/v1/boxes/{id}/status": map[string]any{
-				"get": map[string]any{
-					"summary":   "Read live guest status (listening ports, sessions, threads) without waking asleep boxes",
-					"responses": map[string]any{"200": map[string]any{"description": "Guest status"}},
-				},
-			},
-			"/v1/boxes/{id}/threads/{n}/send": map[string]any{
-				"post": map[string]any{
-					"summary":   "Type a message into a box's terminal (hutch send)",
-					"responses": map[string]any{"200": map[string]any{"description": "Sent"}},
-				},
-			},
-			"/v1/boxes/{id}/resize": map[string]any{
-				"post": map[string]any{
-					"summary":   "Change a box's vCPUs, memory or disk; snapshots and reboots an awake box (JSON or SSE)",
-					"responses": map[string]any{"200": map[string]any{"description": "Resized box"}},
-				},
-			},
-			"/v1/boxes/{id}/move": map[string]any{
-				"post": map[string]any{
-					"summary":   "Move a box to another machine, warm or cold (JSON or SSE)",
-					"responses": map[string]any{"200": map[string]any{"description": "Move result and box"}},
-				},
-			},
-			"/v1/boxes/{id}/pr": map[string]any{
-				"post": map[string]any{
-					"summary":   "Push the box's branch and open a pull request with gh (hutch pr)",
-					"responses": map[string]any{"200": map[string]any{"description": "Pull request URL"}, "422": map[string]any{"description": "Refused or gh failed"}},
-				},
-			},
-			"/v1/boxes/{id}/serial": map[string]any{
-				"get": map[string]any{
-					"summary":   "Interactive serial console over WebSocket (admin; never wakes the box)",
-					"responses": map[string]any{"101": map[string]any{"description": "WebSocket stream"}},
-				},
-			},
-			"/v1/boxes/{id}/workspace/list": map[string]any{
-				"get": map[string]any{
-					"summary":   "List a directory under /workspace",
-					"responses": map[string]any{"200": map[string]any{"description": "Entries"}},
-				},
-			},
-			"/v1/boxes/{id}/workspace/file": map[string]any{
-				"get": map[string]any{
-					"summary":   "Read a /workspace file with its revision",
-					"responses": map[string]any{"200": map[string]any{"description": "File"}},
-				},
-				"put": map[string]any{
-					"summary": "Save a /workspace file atomically if its revision is unchanged: JSON {path, content, base_revision, overwrite} for text, or raw bytes with Content-Type application/octet-stream and path, base_revision and overwrite as query parameters (up to 32 MiB)",
-					"requestBody": map[string]any{"content": map[string]any{
-						"application/json":         map[string]any{"schema": map[string]any{"type": "object"}},
-						"application/octet-stream": map[string]any{"schema": map[string]any{"type": "string", "format": "binary"}},
-					}},
-					"responses": map[string]any{"200": map[string]any{"description": "New revision"}, "409": map[string]any{"description": "Changed since it was opened"}, "413": map[string]any{"description": "Raw upload over 32 MiB"}},
-				},
-				"delete": map[string]any{
-					"summary":   "Delete a /workspace file, or a folder with recursive=1",
-					"responses": map[string]any{"200": map[string]any{"description": "Deleted"}},
-				},
-			},
-			"/v1/boxes/{id}/workspace/download": map[string]any{
-				"get": map[string]any{
-					"summary":   "Download a /workspace file as an attachment",
-					"responses": map[string]any{"200": map[string]any{"description": "File bytes"}},
-				},
-			},
-			"/v1/boxes/{id}/workspace/mkdir": map[string]any{
-				"post": map[string]any{
-					"summary":   "Create a /workspace folder",
-					"responses": map[string]any{"200": map[string]any{"description": "Created"}},
-				},
-			},
-			"/v1/boxes/{id}/workspace/rename": map[string]any{
-				"post": map[string]any{
-					"summary":   "Rename or move a /workspace entry",
-					"responses": map[string]any{"200": map[string]any{"description": "Renamed"}},
-				},
-			},
-			"/v1/boxes/{id}/git/status": map[string]any{
-				"get": map[string]any{
-					"summary":   "Branch, upstream, ahead/behind and staged, unstaged, untracked and conflicted files in /workspace",
-					"responses": map[string]any{"200": map[string]any{"description": "Git status"}},
-				},
-			},
-			"/v1/boxes/{id}/git/diff": map[string]any{
-				"get": map[string]any{
-					"summary":   "One file's diff (mode=staged, unstaged or untracked), or mode=all against HEAD",
-					"responses": map[string]any{"200": map[string]any{"description": "Unified diff"}},
-				},
-			},
-			"/v1/boxes/{id}/git/branches": map[string]any{
-				"get": map[string]any{
-					"summary":   "Local branches with their upstreams",
-					"responses": map[string]any{"200": map[string]any{"description": "Branches"}},
-				},
-			},
-			"/v1/boxes/{id}/git/{op}": map[string]any{
-				"post": map[string]any{
-					"summary":   "stage, unstage, discard, commit, branch, switch, fetch, pull (fast-forward only) or push (never forced)",
-					"responses": map[string]any{"200": map[string]any{"description": "Git status after the action"}, "422": map[string]any{"description": "Git refused; its message"}},
-				},
-			},
-			"/v1/config": map[string]any{
-				"get": map[string]any{
-					"summary":   "Read machine and user configuration documents",
-					"responses": map[string]any{"200": map[string]any{"description": "Config documents"}},
-				},
-				"put": map[string]any{
-					"summary":   "Validate and save a configuration document",
-					"responses": map[string]any{"200": map[string]any{"description": "Saved config document"}},
-				},
-			},
-			"/v1/auth/status": map[string]any{
-				"get": map[string]any{
-					"summary":   "Inspect Auth v2 provider health and expiration (no secrets returned)",
-					"responses": map[string]any{"200": map[string]any{"description": "Auth provider status"}},
-				},
-			},
-			"/v1/events": map[string]any{
-				"get": map[string]any{
-					"summary":   "Subscribe to live box/worker/thread events over SSE",
-					"responses": map[string]any{"200": map[string]any{"description": "text/event-stream"}},
-				},
-			},
-			"/v1/tokens": map[string]any{
-				"get": map[string]any{
-					"summary":   "List API tokens",
-					"responses": map[string]any{"200": map[string]any{"description": "List of API tokens"}},
-				},
-				"post": map[string]any{
-					"summary":   "Create a scoped API token",
-					"responses": map[string]any{"201": map[string]any{"description": "Created token and secret"}},
-				},
-			},
-			"/v1/tokens/{id}": map[string]any{
-				"delete": map[string]any{
-					"summary":   "Revoke an API token",
-					"responses": map[string]any{"200": map[string]any{"description": "Deleted"}},
-				},
-			},
-			"/v1/boxes/{id}/fork": map[string]any{
-				"post": map[string]any{"summary": "Fork a box: copy its disk and, if it is running, its memory into a new box", "requestBody": forkRequestBody, "parameters": []any{idempotencyKeyParam}, "responses": map[string]any{"201": map[string]any{"description": "Forked box"}, "422": map[string]any{"description": "The Idempotency-Key was used with a different body"}}},
-			},
-			"/v1/boxes/{id}/snapshot": map[string]any{
-				"post": map[string]any{"summary": "Snapshot a running box now (an asleep box is already its latest snapshot)", "responses": map[string]any{"201": map[string]any{"description": "Snapshot"}}},
-			},
-			"/v1/snapshots": map[string]any{
-				"get": map[string]any{"summary": "List snapshots of the boxes the token can see", "responses": map[string]any{"200": map[string]any{"description": "List of snapshots"}}},
-			},
-			"/v1/snapshots/{sid}/fork": map[string]any{
-				"post": map[string]any{"summary": "Fork a new box from a snapshot", "requestBody": forkRequestBody, "parameters": []any{idempotencyKeyParam}, "responses": map[string]any{"201": map[string]any{"description": "Forked box"}, "422": map[string]any{"description": "The Idempotency-Key was used with a different body"}}},
-			},
-			"/v1/snapshots/{sid}/restore": map[string]any{
-				"post": map[string]any{"summary": "Restore a snapshot into a new box or, with mode=in_place, over its source box", "responses": map[string]any{"200": map[string]any{"description": "Restored box"}}},
-			},
-			"/v1/boxes/{id}/network": map[string]any{
-				"get":   map[string]any{"summary": "Read a box's egress policy, allowed domains and inbound preview setting", "responses": map[string]any{"200": map[string]any{"description": "Network settings"}}},
-				"patch": map[string]any{"summary": "Change a box's egress, domains or inbound setting", "responses": map[string]any{"200": map[string]any{"description": "Updated network settings"}}},
-			},
-			"/v1/boxes/{id}/ports/{port}/link": map[string]any{
-				"get": map[string]any{"summary": "Get a link that opens a box port on the preview origin", "responses": map[string]any{"200": map[string]any{"description": "Preview link"}}},
-			},
-			"/v1/boxes/{id}/ports/{port}/{rest}": map[string]any{
-				"get": map[string]any{"summary": "Reverse-proxy to a path under a port inside a box (any method, as /v1/boxes/{id}/ports/{port})", "responses": map[string]any{"200": map[string]any{"description": "Proxied response"}}},
-			},
-			"/v1/boxes/{id}/threads/{n}": map[string]any{
-				"patch":  map[string]any{"summary": "Rename a thread", "responses": map[string]any{"200": map[string]any{"description": "Renamed"}}},
-				"delete": map[string]any{"summary": "Delete a thread", "responses": map[string]any{"200": map[string]any{"description": "Deleted"}}},
-			},
-			"/v1/boxes/{id}/threads/{n}/resume": map[string]any{
-				"post": map[string]any{"summary": "Start an exited agent thread again in its own session", "responses": map[string]any{"200": map[string]any{"description": "Resumed thread"}}},
-			},
-			"/v1/boxes/{id}/workspace/stat": map[string]any{
-				"get": map[string]any{"summary": "Read a /workspace file's size and revision without its content", "responses": map[string]any{"200": map[string]any{"description": "Size and revision"}}},
-			},
-			"/v1/boxes/{id}/git/pr-draft": map[string]any{
-				"get": map[string]any{"summary": "Draft a pull request title and body from the branch's commits against a base", "responses": map[string]any{"200": map[string]any{"description": "PR draft"}}},
-			},
-			"/v1/boxes/{id}/git/log": map[string]any{
-				"get": map[string]any{"summary": "Commit log of the current branch", "responses": map[string]any{"200": map[string]any{"description": "Commits"}}},
-			},
-			"/v1/boxes/{id}/git/pr": map[string]any{
-				"get": map[string]any{"summary": "The pull request for the current branch, or null (needs gh)", "responses": map[string]any{"200": map[string]any{"description": "Pull request or null"}}},
-			},
-			"/v1/boxes/{id}/git/stashes": map[string]any{
-				"get": map[string]any{"summary": "List stashes", "responses": map[string]any{"200": map[string]any{"description": "Stashes"}}},
-			},
-			"/v1/boxes/{id}/git/stashes/{n}": map[string]any{
-				"get": map[string]any{"summary": "One stash's diff", "responses": map[string]any{"200": map[string]any{"description": "Stash diff"}}},
-			},
-			"/v1/boxes/{id}/git/blob": map[string]any{
-				"get": map[string]any{"summary": "An image file as one version of the repository has it", "responses": map[string]any{"200": map[string]any{"description": "Image bytes"}}},
-			},
-			"/v1/boxes/{id}/git/blame": map[string]any{
-				"get": map[string]any{"summary": "Blame for a file", "responses": map[string]any{"200": map[string]any{"description": "Blame lines"}}},
-			},
-			"/v1/boxes/{id}/git/text": map[string]any{
-				"get": map[string]any{"summary": "A text file as one version of the repository has it", "responses": map[string]any{"200": map[string]any{"description": "File text"}}},
-			},
-			"/v1/boxes/{id}/git/compare": map[string]any{
-				"get": map[string]any{"summary": "The diff between two commits (from, to)", "responses": map[string]any{"200": map[string]any{"description": "Unified diff"}}},
-			},
-			"/v1/boxes/{id}/git/commits/{sha}": map[string]any{
-				"get": map[string]any{"summary": "One commit's message and diff, or one file's change in it with path", "responses": map[string]any{"200": map[string]any{"description": "Commit"}}},
-			},
-			"/v1/boxes/{id}/git/apply": map[string]any{
-				"post": map[string]any{"summary": "Stage, unstage or discard part of a file from a patch of the hunks or lines picked", "responses": map[string]any{"200": map[string]any{"description": "Git status after the action"}}},
-			},
-			"/v1/boxes/{id}/git/worktrees": map[string]any{
-				"get":  map[string]any{"summary": "List git worktrees in /workspace", "responses": map[string]any{"200": map[string]any{"description": "Worktrees"}}},
-				"post": map[string]any{"summary": "Add a git worktree", "responses": map[string]any{"200": map[string]any{"description": "Created worktree"}}},
-			},
-			"/v1/boxes/{id}/git/worktrees/remove": map[string]any{
-				"post": map[string]any{"summary": "Remove a git worktree (force discards uncommitted changes)", "responses": map[string]any{"200": map[string]any{"description": "Removed"}}},
-			},
-			"/v1/projects/repos": map[string]any{
-				"get": map[string]any{"summary": "List the connected GitHub account's repositories", "responses": map[string]any{"200": map[string]any{"description": "Repositories, with connected=false when no GitHub login is set"}}},
-			},
-			"/v1/projects/detail": map[string]any{
-				"get": map[string]any{"summary": "One project with its templates and boxes (?id=)", "responses": map[string]any{"200": map[string]any{"description": "Project detail"}}},
-			},
-			"/v1/projects/template-box": map[string]any{
-				"post": map[string]any{"summary": "Start a box to prepare a project's template (SSE)", "responses": map[string]any{"200": map[string]any{"description": "SSE progress and result"}}},
-			},
-			"/v1/projects/template-build": map[string]any{
-				"post": map[string]any{"summary": "Build a project's template (SSE)", "responses": map[string]any{"200": map[string]any{"description": "SSE progress and result"}}},
-			},
-			"/v1/projects/template-snapshot": map[string]any{
-				"post": map[string]any{"summary": "Snapshot a prepared template box as the project's template (SSE)", "responses": map[string]any{"200": map[string]any{"description": "SSE progress and result"}}},
-			},
-			"/v1/projects/doctor": map[string]any{
-				"post": map[string]any{"summary": "Check a project's template (admin, SSE)", "responses": map[string]any{"200": map[string]any{"description": "SSE progress and result"}}},
-			},
-			"/v1/projects/secrets": map[string]any{
-				"get": map[string]any{"summary": "List a project's secret files, without their values (admin; ?id=)", "responses": map[string]any{"200": map[string]any{"description": "Secret files"}}},
-				"put": map[string]any{"summary": "Replace a project's secret files (admin)", "responses": map[string]any{"200": map[string]any{"description": "Saved"}}},
-			},
-			"/v1/projects/secrets/file": map[string]any{
-				"post":   map[string]any{"summary": "Add or replace one project secret file (admin)", "responses": map[string]any{"200": map[string]any{"description": "Saved"}}},
-				"delete": map[string]any{"summary": "Remove one project secret file (admin)", "responses": map[string]any{"200": map[string]any{"description": "Removed"}}},
-			},
-			"/v1/user": map[string]any{
-				"get": map[string]any{"summary": "Read the user layer: agent adapters, skills, MCP servers and git identity (admin)", "responses": map[string]any{"200": map[string]any{"description": "User layer"}}},
-			},
-			"/v1/user/file": map[string]any{
-				"get":    map[string]any{"summary": "Read one user-layer config file's text; sealed values are not in it (admin)", "responses": map[string]any{"200": map[string]any{"description": "File text"}}},
-				"put":    map[string]any{"summary": "Save one user-layer config file (admin)", "responses": map[string]any{"200": map[string]any{"description": "Saved"}}},
-				"delete": map[string]any{"summary": "Delete one user-layer config file (admin)", "responses": map[string]any{"200": map[string]any{"description": "Deleted"}}},
-			},
-			"/v1/user/mcp": map[string]any{
-				"put":    map[string]any{"summary": "Add or replace an MCP server in the user layer (admin)", "responses": map[string]any{"200": map[string]any{"description": "Saved"}}},
-				"delete": map[string]any{"summary": "Remove an MCP server from the user layer (admin)", "responses": map[string]any{"200": map[string]any{"description": "Removed"}}},
-			},
-			"/v1/user/identity": map[string]any{
-				"put": map[string]any{"summary": "Set the git identity and user-setup.sh every box gets (admin)", "responses": map[string]any{"200": map[string]any{"description": "Saved"}}},
-			},
-			"/v1/agents": map[string]any{
-				"get": map[string]any{"summary": "List the agent adapters boxes can run", "responses": map[string]any{"200": map[string]any{"description": "Agents"}}},
-			},
-			"/v1/auth": map[string]any{
-				"post":   map[string]any{"summary": "Seal an API key, or a custom provider with its key, on hutchd; the key is never returned (admin)", "responses": map[string]any{"200": map[string]any{"description": "Login status"}}},
-				"delete": map[string]any{"summary": "Remove a login, sealed key or provider, and revoke it on every machine (admin; ?name=&kind=)", "responses": map[string]any{"200": map[string]any{"description": "Removed"}}},
-			},
-			"/v1/auth/usage": map[string]any{
-				"get": map[string]any{"summary": "Agent subscription usage per login (admin)", "responses": map[string]any{"200": map[string]any{"description": "Usage"}}},
-			},
-			"/v1/auth/oauth": map[string]any{
-				"get":  map[string]any{"summary": "List adapters for the OAuth login wizard (admin)", "responses": map[string]any{"200": map[string]any{"description": "Adapters"}}},
-				"post": map[string]any{"summary": "Start a host-side OAuth login, device flow or PKCE (admin)", "responses": map[string]any{"200": map[string]any{"description": "Login in progress"}}},
-			},
-			"/v1/auth/oauth/{id}": map[string]any{
-				"get":    map[string]any{"summary": "Poll an OAuth login; a finished one is reported once (admin)", "responses": map[string]any{"200": map[string]any{"description": "Login state"}}},
-				"delete": map[string]any{"summary": "Cancel an OAuth login (admin)", "responses": map[string]any{"200": map[string]any{"description": "Canceled"}}},
-			},
-			"/v1/auth/oauth/{id}/complete": map[string]any{
-				"post": map[string]any{"summary": "Finish a PKCE login with the pasted redirect URL or code (admin)", "responses": map[string]any{"200": map[string]any{"description": "Login status"}}},
-			},
-			"/v1/session": map[string]any{
-				"post":   map[string]any{"summary": "Exchange a console code or API token for a session cookie (unauthenticated; same-origin only)", "security": []any{}, "responses": map[string]any{"200": map[string]any{"description": "Session cookie set"}}},
-				"get":    map[string]any{"summary": "Read the calling token and the preview origin", "responses": map[string]any{"200": map[string]any{"description": "Session"}}},
-				"delete": map[string]any{"summary": "End the session and clear its cookie (unauthenticated)", "security": []any{}, "responses": map[string]any{"200": map[string]any{"description": "Signed out"}}},
-			},
-			"/v1/workers/enroll": map[string]any{
-				"post": map[string]any{"summary": "Enroll a machine and get its join command (admin)", "responses": map[string]any{"201": map[string]any{"description": "Enrollment"}}},
-			},
-			"/v1/workers/{id}/drain": map[string]any{
-				"post": map[string]any{"summary": "Stop new placements on a machine (admin)", "responses": map[string]any{"200": map[string]any{"description": "Draining machine"}}},
-			},
-			"/v1/workers/{id}/undrain": map[string]any{
-				"post": map[string]any{"summary": "Allow placements on a machine again (admin)", "responses": map[string]any{"200": map[string]any{"description": "Machine"}}},
-			},
-			"/v1/workers/{id}": map[string]any{
-				"delete": map[string]any{"summary": "Remove a machine (admin)", "responses": map[string]any{"200": map[string]any{"description": "Removed"}}},
-			},
-			"/v1/config/validate": map[string]any{
-				"post": map[string]any{"summary": "Validate a configuration document without saving it (admin)", "responses": map[string]any{"200": map[string]any{"description": "ok, or errors with line and message"}}},
-			},
-			"/mcp": map[string]any{
-				"post": map[string]any{
-					"summary":   "MCP Streamable HTTP JSON-RPC 2.0 endpoint",
-					"responses": map[string]any{"200": map[string]any{"description": "JSON-RPC response"}},
-				},
-				"get": map[string]any{
-					"summary":   "MCP Streamable HTTP GET endpoint",
-					"responses": map[string]any{"405": map[string]any{"description": "Method not allowed in stateless mode"}},
-				},
-				"delete": map[string]any{
-					"summary":   "MCP Streamable HTTP session termination",
-					"responses": map[string]any{"204": map[string]any{"description": "No content"}},
-				},
-			},
-		},
-	}
-	writeJSON(w, http.StatusOK, spec)
 }

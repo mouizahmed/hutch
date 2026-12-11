@@ -23,18 +23,18 @@ import (
 // runOnceHTTPRequest is POST /v1/run: a command to run in a new box with files
 // copied in first, after which the box is removed unless Keep.
 type runOnceHTTPRequest struct {
-	Command string            `json:"command"`
+	Command string            `json:"command" doc:"Shell command, run with sh -lc when argv is empty"`
 	Argv    []string          `json:"argv"`
-	Dir     string            `json:"dir"`
-	Env     map[string]string `json:"env"`
-	Timeout int               `json:"timeout"`
+	Dir     string            `json:"dir" doc:"Folder under /workspace to run in"`
+	Env     map[string]string `json:"env" doc:"Environment variables for the command only; never stored or logged"`
+	Timeout int               `json:"timeout" doc:"Seconds before the command is killed: 300 by default, at most 3600"`
 	// Files are text files to write, by path under /workspace.
-	Files map[string]string `json:"files"`
+	Files map[string]string `json:"files" doc:"Text files to write, by path under /workspace"`
 	// Archive is a tar, or a gzipped tar, unpacked into /workspace before Files.
-	Archive []byte `json:"archive"`
-	Keep    bool   `json:"keep"`
+	Archive []byte `json:"archive" doc:"A tar or gzipped tar unpacked into /workspace before files"`
+	Keep    bool   `json:"keep" doc:"Leave the box when the command ends"`
 
-	From      string   `json:"from"`
+	From      string   `json:"from" doc:"Sleeping box to fork instead of the base image"`
 	Image     string   `json:"image"`
 	VCPUs     int      `json:"vcpus"`
 	MemMiB    int      `json:"mem_mib"`

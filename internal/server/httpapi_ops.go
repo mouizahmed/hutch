@@ -36,6 +36,12 @@ type threadSendHTTPRequest struct {
 	Message string `json:"message"`
 }
 
+type threadSendHTTPResponse struct {
+	Sent bool   `json:"sent"`
+	Box  string `json:"box"`
+	N    int    `json:"n"`
+}
+
 func (s *Server) httpThreadSend(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
 	n, err := strconv.Atoi(r.PathValue("n"))
@@ -60,7 +66,13 @@ func (s *Server) httpThreadSend(w http.ResponseWriter, r *http.Request, _ *api.A
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"sent": true, "box": id, "n": n})
+	writeJSON(w, http.StatusOK, threadSendHTTPResponse{Sent: true, Box: id, N: n})
+}
+
+type threadResumeHTTPResponse struct {
+	Resumed bool   `json:"resumed"`
+	Box     string `json:"box"`
+	N       int    `json:"n"`
 }
 
 // httpThreadResume starts an exited agent thread again in its own session, as
@@ -80,7 +92,7 @@ func (s *Server) httpThreadResume(w http.ResponseWriter, r *http.Request, _ *api
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"resumed": true, "box": id, "n": n})
+	writeJSON(w, http.StatusOK, threadResumeHTTPResponse{Resumed: true, Box: id, N: n})
 }
 
 type resizeHTTPRequest struct {
@@ -116,7 +128,8 @@ func (s *Server) httpResizeBox(w http.ResponseWriter, r *http.Request, _ *api.AP
 		stream.Error(err)
 		return
 	}
-	stream.Done(http.StatusOK, map[string]any{"box": s.enrichBox(res.(api.Box))})
+	b := s.enrichBox(res.(api.Box))
+	stream.Done(http.StatusOK, opDoneHTTPResponse{Box: &b})
 }
 
 type moveHTTPRequest struct {
@@ -142,9 +155,11 @@ func (s *Server) httpMoveBox(w http.ResponseWriter, r *http.Request, _ *api.APIT
 		stream.Error(err)
 		return
 	}
-	payload := map[string]any{"result": res}
+	mr := res.(api.MoveResult)
+	payload := opDoneHTTPResponse{Result: &mr}
 	if b, err := s.getBoxByID(r.Context(), id); err == nil {
-		payload["box"] = s.enrichBox(b)
+		b = s.enrichBox(b)
+		payload.Box = &b
 	}
 	stream.Done(http.StatusOK, payload)
 }

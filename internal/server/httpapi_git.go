@@ -403,10 +403,13 @@ func (s *Server) httpGitDiff(w http.ResponseWriter, r *http.Request, _ *api.APIT
 		writeGitErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"diff":      res.Stdout,
-		"truncated": len(res.Stdout) >= maxGitDiffBytes,
-	})
+	writeJSON(w, http.StatusOK, gitDiffHTTPResponse{Diff: res.Stdout, Truncated: len(res.Stdout) >= maxGitDiffBytes})
+}
+
+// gitDiffHTTPResponse is a unified diff, cut at maxGitDiffBytes when truncated.
+type gitDiffHTTPResponse struct {
+	Diff      string `json:"diff"`
+	Truncated bool   `json:"truncated"`
 }
 
 type gitBranch struct {
@@ -444,6 +447,14 @@ func gitPath(p string) (string, error) {
 		return "", err
 	}
 	return p, nil
+}
+
+// gitActionHTTPResponse is the status after a git action and what git printed.
+// Conflicts is set when a merge, rebase or stash pop stopped on them.
+type gitActionHTTPResponse struct {
+	Status    gitStatus `json:"status"`
+	Output    string    `json:"output"`
+	Conflicts bool      `json:"conflicts,omitempty"`
 }
 
 type gitActionRequest struct {
@@ -529,7 +540,7 @@ func (s *Server) httpGitAction(w http.ResponseWriter, r *http.Request, _ *api.AP
 	var ge *gitError
 	if errors.As(err, &ge) && gitStops[op] {
 		if st, serr := s.gitStatusOf(ctx, id); serr == nil && hasConflicts(st) {
-			writeJSON(w, http.StatusOK, map[string]any{"status": st, "output": strings.TrimSpace(res.Stdout + res.Stderr), "conflicts": true})
+			writeJSON(w, http.StatusOK, gitActionHTTPResponse{Status: st, Output: strings.TrimSpace(res.Stdout + res.Stderr), Conflicts: true})
 			return
 		}
 	}
@@ -546,7 +557,7 @@ func (s *Server) httpGitAction(w http.ResponseWriter, r *http.Request, _ *api.AP
 		writeGitErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": st, "output": strings.TrimSpace(res.Stdout + res.Stderr)})
+	writeJSON(w, http.StatusOK, gitActionHTTPResponse{Status: st, Output: strings.TrimSpace(res.Stdout + res.Stderr)})
 }
 
 // gitAction runs POST /git/{op}. A request it can't run is an rpc error of a
@@ -806,6 +817,11 @@ type gitCommit struct {
 	Unpushed bool     `json:"unpushed,omitempty"` // on no remote branch
 }
 
+type gitLogHTTPResponse struct {
+	Commits []gitCommit `json:"commits"`
+	More    bool        `json:"more"`
+}
+
 // parseGitLog reads gitLogScript's output.
 func parseGitLog(out string) []gitCommit {
 	commits := []gitCommit{}
@@ -865,7 +881,7 @@ func (s *Server) httpGitLog(w http.ResponseWriter, r *http.Request, _ *api.APITo
 	if more {
 		commits = commits[:limit]
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"commits": commits, "more": more})
+	writeJSON(w, http.StatusOK, gitLogHTTPResponse{Commits: commits, More: more})
 }
 
 type gitCommitDetail struct {
@@ -1184,7 +1200,7 @@ func (s *Server) httpGitStashShow(w http.ResponseWriter, r *http.Request, _ *api
 		writeGitErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"diff": res.Stdout, "truncated": len(res.Stdout) >= maxGitDiffBytes})
+	writeJSON(w, http.StatusOK, gitDiffHTTPResponse{Diff: res.Stdout, Truncated: len(res.Stdout) >= maxGitDiffBytes})
 }
 
 // maxBlobBytes bounds an image shown in a diff.
@@ -1288,6 +1304,13 @@ type blameCommit struct {
 	Summary string `json:"summary"`
 }
 
+type gitBlameHTTPResponse struct {
+	Path    string                 `json:"path"`
+	Rev     string                 `json:"rev"`
+	Lines   []blameLine            `json:"lines"`
+	Commits map[string]blameCommit `json:"commits"`
+}
+
 // parseBlame reads git blame --porcelain: a header per line ("sha orig final
 // [count]"), the commit's details the first time it appears, then the line
 // after a tab.
@@ -1350,7 +1373,14 @@ func (s *Server) httpGitBlame(w http.ResponseWriter, r *http.Request, _ *api.API
 		return
 	}
 	lines, commits := parseBlame(res.Stdout)
-	writeJSON(w, http.StatusOK, map[string]any{"path": p, "rev": rev, "lines": lines, "commits": commits})
+	writeJSON(w, http.StatusOK, gitBlameHTTPResponse{Path: p, Rev: rev, Lines: lines, Commits: commits})
+}
+
+// gitTextHTTPResponse holds one of: the file's text, binary, or too_large.
+type gitTextHTTPResponse struct {
+	Content  *string `json:"content,omitempty"`
+	Binary   bool    `json:"binary,omitempty"`
+	TooLarge bool    `json:"too_large,omitempty"`
 }
 
 // maxTextVersion bounds a whole file fetched to colour a diff.
@@ -1383,7 +1413,7 @@ func (s *Server) httpGitText(w http.ResponseWriter, r *http.Request, _ *api.APIT
 			return
 		}
 		if f.TooLarge {
-			writeJSON(w, http.StatusOK, map[string]any{"too_large": true})
+			writeJSON(w, http.StatusOK, gitTextHTTPResponse{TooLarge: true})
 			return
 		}
 		data = body
@@ -1396,7 +1426,7 @@ func (s *Server) httpGitText(w http.ResponseWriter, r *http.Request, _ *api.APIT
 		if gerr != nil {
 			var ge *gitError
 			if errors.As(gerr, &ge) && strings.Contains(ge.msg, "too large") {
-				writeJSON(w, http.StatusOK, map[string]any{"too_large": true})
+				writeJSON(w, http.StatusOK, gitTextHTTPResponse{TooLarge: true})
 				return
 			}
 			writeGitErr(w, gerr)
@@ -1405,13 +1435,18 @@ func (s *Server) httpGitText(w http.ResponseWriter, r *http.Request, _ *api.APIT
 		data = []byte(res.Stdout)
 	}
 	if looksBinary(data) {
-		writeJSON(w, http.StatusOK, map[string]any{"binary": true})
+		writeJSON(w, http.StatusOK, gitTextHTTPResponse{Binary: true})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"content": string(data)})
+	text := string(data)
+	writeJSON(w, http.StatusOK, gitTextHTTPResponse{Content: &text})
 }
 
 const maxApplyPatch = 2 << 20
+
+type gitApplyHTTPResponse struct {
+	Status gitStatus `json:"status"`
+}
 
 type gitApplyRequest struct {
 	Patch string `json:"patch"`
@@ -1484,7 +1519,7 @@ func (s *Server) httpGitApply(w http.ResponseWriter, r *http.Request, _ *api.API
 		writeGitErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": st})
+	writeJSON(w, http.StatusOK, gitApplyHTTPResponse{Status: st})
 }
 
 func firstLine(s string) string {
@@ -1512,5 +1547,5 @@ func (s *Server) httpGitCompare(w http.ResponseWriter, r *http.Request, _ *api.A
 		writeGitErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"diff": res.Stdout, "truncated": len(res.Stdout) >= maxGitDiffBytes})
+	writeJSON(w, http.StatusOK, gitDiffHTTPResponse{Diff: res.Stdout, Truncated: len(res.Stdout) >= maxGitDiffBytes})
 }

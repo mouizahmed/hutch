@@ -633,7 +633,18 @@ func (s *Server) httpWorkspaceWrite(w http.ResponseWriter, r *http.Request, _ *a
 		return
 	}
 	s.store.event(id, "file", "saved "+rel)
-	writeJSON(w, http.StatusOK, map[string]any{"path": rel, "revision": revision(data), "size": len(data)})
+	writeJSON(w, http.StatusOK, workspaceSavedHTTPResponse{Path: rel, Revision: revision(data), Size: len(data)})
+}
+
+type workspaceSavedHTTPResponse struct {
+	Path     string `json:"path"`
+	Revision string `json:"revision"`
+	Size     int    `json:"size"`
+}
+
+type workspaceDeletedHTTPResponse struct {
+	Deleted bool   `json:"deleted"`
+	Path    string `json:"path"`
 }
 
 func (s *Server) httpWorkspaceDelete(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -661,11 +672,20 @@ func (s *Server) httpWorkspaceDelete(w http.ResponseWriter, r *http.Request, _ *
 		return
 	}
 	s.store.event(id, "file", "deleted "+rel)
-	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "path": rel})
+	writeJSON(w, http.StatusOK, workspaceDeletedHTTPResponse{Deleted: true, Path: rel})
 }
 
 type workspacePathRequest struct {
 	Path string `json:"path"`
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+type workspacePathHTTPResponse struct {
+	Path string `json:"path"`
+}
+
+type workspaceRenamedHTTPResponse struct {
 	From string `json:"from"`
 	To   string `json:"to"`
 }
@@ -694,7 +714,7 @@ func (s *Server) httpWorkspaceMkdir(w http.ResponseWriter, r *http.Request, _ *a
 		writeWSError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"path": rel})
+	writeJSON(w, http.StatusOK, workspacePathHTTPResponse{Path: rel})
 }
 
 func (s *Server) httpWorkspaceRename(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -727,5 +747,5 @@ func (s *Server) httpWorkspaceRename(w http.ResponseWriter, r *http.Request, _ *
 		return
 	}
 	s.store.event(id, "file", "renamed "+from+" to "+to)
-	writeJSON(w, http.StatusOK, map[string]any{"from": from, "to": to})
+	writeJSON(w, http.StatusOK, workspaceRenamedHTTPResponse{From: from, To: to})
 }

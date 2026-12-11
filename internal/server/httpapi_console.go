@@ -169,15 +169,27 @@ func setSessionCookie(w http.ResponseWriter, r *http.Request, secret string, max
 	})
 }
 
+type sessionHTTPRequest struct {
+	Code  string `json:"code"`
+	Token string `json:"token"`
+}
+
+type sessionHTTPResponse struct {
+	Authenticated bool          `json:"authenticated"`
+	Token         *api.APIToken `json:"token"`
+	PreviewListen string        `json:"preview_listen"`
+}
+
+type signedOutHTTPResponse struct {
+	Authenticated bool `json:"authenticated"`
+}
+
 func (s *Server) httpSessionCreate(w http.ResponseWriter, r *http.Request) {
 	if !sameOriginAllowed(r) {
 		writeJSONErrorCode(w, http.StatusForbidden, "origin_forbidden", "cross-origin session creation is not allowed")
 		return
 	}
-	var req struct {
-		Code  string `json:"code"`
-		Token string `json:"token"`
-	}
+	var req sessionHTTPRequest
 	if err := decodeJSONBody(r, &req, false); err != nil {
 		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
 		return
@@ -193,11 +205,7 @@ func (s *Server) httpSessionCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		setSessionCookie(w, r, res.Secret, int(sessionTokenTTL.Seconds()))
-		writeJSON(w, http.StatusOK, map[string]any{
-			"authenticated":  true,
-			"token":          res.Token,
-			"preview_listen": s.resolvePreviewListen(),
-		})
+		writeJSON(w, http.StatusOK, sessionHTTPResponse{Authenticated: true, Token: &res.Token, PreviewListen: s.resolvePreviewListen()})
 		return
 	}
 	if tokSecret := strings.TrimSpace(req.Token); tokSecret != "" {
@@ -207,22 +215,14 @@ func (s *Server) httpSessionCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		setSessionCookie(w, r, tokSecret, int(sessionTokenTTL.Seconds()))
-		writeJSON(w, http.StatusOK, map[string]any{
-			"authenticated":  true,
-			"token":          tok,
-			"preview_listen": s.resolvePreviewListen(),
-		})
+		writeJSON(w, http.StatusOK, sessionHTTPResponse{Authenticated: true, Token: tok, PreviewListen: s.resolvePreviewListen()})
 		return
 	}
 	writeJSONErrorCode(w, http.StatusBadRequest, "invalid", "code or token is required")
 }
 
 func (s *Server) httpSessionGet(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-	writeJSON(w, http.StatusOK, map[string]any{
-		"authenticated":  true,
-		"token":          tok,
-		"preview_listen": s.resolvePreviewListen(),
-	})
+	writeJSON(w, http.StatusOK, sessionHTTPResponse{Authenticated: true, Token: tok, PreviewListen: s.resolvePreviewListen()})
 }
 
 func (s *Server) httpSessionDelete(w http.ResponseWriter, r *http.Request) {
@@ -236,7 +236,7 @@ func (s *Server) httpSessionDelete(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	setSessionCookie(w, r, "", -1)
-	writeJSON(w, http.StatusOK, map[string]bool{"authenticated": false})
+	writeJSON(w, http.StatusOK, signedOutHTTPResponse{Authenticated: false})
 }
 
 // ── Separate Preview Origin (`api.preview_listen`) ──────────────────────────
@@ -313,6 +313,14 @@ func (s *Server) listenPreview(ctx context.Context, addr string) error {
 	return nil
 }
 
+// previewLinkHTTPResponse is a link to a box port. With a preview listener it
+// is on that separate origin, with a one-time code; otherwise it is a path here.
+type previewLinkHTTPResponse struct {
+	URL            string `json:"url"`
+	PreviewOrigin  string `json:"preview_origin,omitempty"`
+	SeparateOrigin bool   `json:"separate_origin"`
+}
+
 func (s *Server) httpPortPreviewLink(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
 	portStr := r.PathValue("port")
@@ -331,10 +339,7 @@ func (s *Server) httpPortPreviewLink(w http.ResponseWriter, r *http.Request, _ *
 	}
 	previewListen := s.resolvePreviewListen()
 	if previewListen == "" {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"url":             fmt.Sprintf("/v1/boxes/%s/ports/%d/", url.PathEscape(id), port),
-			"separate_origin": false,
-		})
+		writeJSON(w, http.StatusOK, previewLinkHTTPResponse{URL: fmt.Sprintf("/v1/boxes/%s/ports/%d/", url.PathEscape(id), port)})
 		return
 	}
 	code := "pv_" + randomHex(16)
@@ -366,11 +371,7 @@ func (s *Server) httpPortPreviewLink(w http.ResponseWriter, r *http.Request, _ *
 	previewOrigin := fmt.Sprintf("%s://%s", scheme, net.JoinHostPort(reqHost, previewPort))
 	nextPath := fmt.Sprintf("/%s/%d/", url.PathEscape(id), port)
 	link := fmt.Sprintf("%s/_hutch_preview?code=%s&next=%s", previewOrigin, url.QueryEscape(code), url.QueryEscape(nextPath))
-	writeJSON(w, http.StatusOK, map[string]any{
-		"url":             link,
-		"preview_origin":  previewOrigin,
-		"separate_origin": true,
-	})
+	writeJSON(w, http.StatusOK, previewLinkHTTPResponse{URL: link, PreviewOrigin: previewOrigin, SeparateOrigin: true})
 }
 
 // PreviewHandler serves box port previews on a dedicated listener/origin
@@ -517,15 +518,26 @@ func (s *Server) httpBoxNetworkGet(w http.ResponseWriter, r *http.Request, _ *ap
 	if domains == nil {
 		domains = []string{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"id":           id,
-		"egress":       egress,
-		"domains":      domains,
-		"inbound":      inbound,
-		"source":       source,
-		"logins_hosts": s.grantedLoginHosts(id),
-		"applied":      applied,
-	})
+	writeJSON(w, http.StatusOK, networkHTTPResponse{ID: id, Egress: egress, Domains: domains, Inbound: inbound, Source: source, LoginsHosts: s.grantedLoginHosts(id), Applied: applied})
+}
+
+type networkPatchHTTPRequest struct {
+	Egress  *string   `json:"egress"`
+	Domains *[]string `json:"domains"`
+	Inbound *string   `json:"inbound"`
+}
+
+// networkHTTPResponse is a box's network settings. Source says, per setting,
+// whether the box set it or it is the default; Applied is live when a running
+// box has them now, on_wake when they take effect at its next wake.
+type networkHTTPResponse struct {
+	ID          string            `json:"id"`
+	Egress      keys.EgressMode   `json:"egress"`
+	Domains     []string          `json:"domains"`
+	Inbound     api.InboundMode   `json:"inbound"`
+	Source      map[string]string `json:"source"`
+	LoginsHosts []string          `json:"logins_hosts"`
+	Applied     string            `json:"applied"`
 }
 
 func (s *Server) httpBoxNetworkPatch(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -536,11 +548,7 @@ func (s *Server) httpBoxNetworkPatch(w http.ResponseWriter, r *http.Request, _ *
 		return
 	}
 	curEgress, curDomains, curInbound := s.store.boxNetwork(id)
-	var req struct {
-		Egress  *string   `json:"egress"`
-		Domains *[]string `json:"domains"`
-		Inbound *string   `json:"inbound"`
-	}
+	var req networkPatchHTTPRequest
 	if err := decodeJSONBody(r, &req, false); err != nil {
 		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
 		return
@@ -594,15 +602,8 @@ func (s *Server) httpBoxNetworkPatch(w http.ResponseWriter, r *http.Request, _ *
 	if normDomains == nil {
 		normDomains = []string{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"id":           id,
-		"egress":       mode,
-		"domains":      normDomains,
-		"inbound":      nextInbound,
-		"source":       map[string]string{"egress": "box", "domains": "box", "inbound": "box"},
-		"logins_hosts": s.grantedLoginHosts(id),
-		"applied":      applied,
-	})
+	writeJSON(w, http.StatusOK, networkHTTPResponse{ID: id, Egress: mode, Domains: normDomains, Inbound: nextInbound,
+		Source: map[string]string{"egress": "box", "domains": "box", "inbound": "box"}, LoginsHosts: s.grantedLoginHosts(id), Applied: applied})
 }
 
 // ── Fork (`POST /v1/boxes/{id}/fork`) ───────────────────────────────────────
@@ -614,32 +615,15 @@ type forkHTTPRequest struct {
 	Name    string   `json:"name"`
 	Branch  string   `json:"branch"`
 	Worker  string   `json:"worker"`
-	From    string   `json:"from"` // "now" | "snapshot"
+	From    string   `json:"from" doc:"now (the default) checkpoints a running source first; snapshot forks from its last snapshot"`
 	VCPUs   int      `json:"vcpus"`
 	MemMiB  int      `json:"mem_mib"`
 	Egress  string   `json:"egress"`
 	Domains []string `json:"domains"`
 	// TTL, like "1h", is how long the fork lives before the lead removes it. A
 	// fork never takes its source's.
-	TTL string `json:"ttl"`
+	TTL string `json:"ttl" doc:"How long the fork lives, like 1h or 2d. The lead removes it, running or asleep, with its snapshots, when that passes; the box's expires field says when. A fork never takes its source's ttl."`
 }
-
-// forkRequestBody documents forkHTTPRequest in /v1/openapi.json.
-var forkRequestBody = map[string]any{"content": map[string]any{"application/json": map[string]any{"schema": map[string]any{
-	"type": "object",
-	"properties": map[string]any{
-		"name":    map[string]any{"type": "string"},
-		"branch":  map[string]any{"type": "string"},
-		"worker":  map[string]any{"type": "string"},
-		"from":    map[string]any{"type": "string", "enum": []string{"now", "snapshot"}},
-		"vcpus":   map[string]any{"type": "integer"},
-		"mem_mib": map[string]any{"type": "integer"},
-		"egress":  map[string]any{"type": "string"},
-		"domains": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-		"ttl": map[string]any{"type": "string", "description": "How long the fork lives, like 1h or 2d. The lead removes it, running or asleep, with its snapshots, " +
-			"when that passes; the box's expires field says when. A fork never takes its source's ttl."},
-	},
-}}}}
 
 func (s *Server) httpForkBox(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
 	var req forkHTTPRequest
@@ -880,6 +864,11 @@ func (s *Server) httpForkSnapshot(w http.ResponseWriter, r *http.Request, tok *a
 	s.httpForkBox(w, r, tok)
 }
 
+type restoreSnapshotHTTPRequest struct {
+	Mode string `json:"mode" doc:"new_box (the default) or in_place"`
+	Name string `json:"name" doc:"The new box's ID, for new_box"`
+}
+
 func (s *Server) httpRestoreSnapshot(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
 	sid := r.PathValue("sid")
 	boxID := snapshotSourceBox(sid)
@@ -887,10 +876,7 @@ func (s *Server) httpRestoreSnapshot(w http.ResponseWriter, r *http.Request, tok
 		writeJSONErrorCode(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
-	var req struct {
-		Mode string `json:"mode"` // "new_box" | "in_place"
-		Name string `json:"name"`
-	}
+	var req restoreSnapshotHTTPRequest
 	if err := decodeJSONBody(r, &req, true); err != nil {
 		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
 		return
@@ -935,6 +921,16 @@ func (s *Server) httpRestoreSnapshot(w http.ResponseWriter, r *http.Request, tok
 
 // ── Thread rename/delete, Worker drain/undrain, Agents, Usage, Config validate ──
 
+type threadRenameHTTPRequest struct {
+	Title string `json:"title"`
+}
+
+type threadRenamedHTTPResponse struct {
+	Box   string `json:"box"`
+	N     int    `json:"n"`
+	Title string `json:"title"`
+}
+
 func (s *Server) httpRenameThread(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
 	n, err := strconv.Atoi(r.PathValue("n"))
@@ -942,9 +938,7 @@ func (s *Server) httpRenameThread(w http.ResponseWriter, r *http.Request, _ *api
 		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", "invalid thread number")
 		return
 	}
-	var req struct {
-		Title string `json:"title"`
-	}
+	var req threadRenameHTTPRequest
 	if err := decodeJSONBody(r, &req, false); err != nil {
 		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
 		return
@@ -957,7 +951,7 @@ func (s *Server) httpRenameThread(w http.ResponseWriter, r *http.Request, _ *api
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"box": id, "n": n, "title": strings.TrimSpace(req.Title)})
+	writeJSON(w, http.StatusOK, threadRenamedHTTPResponse{Box: id, N: n, Title: strings.TrimSpace(req.Title)})
 }
 
 func (s *Server) httpDeleteThread(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -975,7 +969,17 @@ func (s *Server) httpDeleteThread(w http.ResponseWriter, r *http.Request, _ *api
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+	writeJSON(w, http.StatusOK, deletedHTTPResponse{Deleted: true})
+}
+
+type workerDrainHTTPResponse struct {
+	ID       string `json:"id"`
+	Draining bool   `json:"draining"`
+}
+
+type workerLogsHTTPResponse struct {
+	ID   string `json:"id"`
+	Logs string `json:"logs"`
 }
 
 func (s *Server) httpWorkerDrain(draining bool) authedHandler {
@@ -985,7 +989,7 @@ func (s *Server) httpWorkerDrain(draining bool) authedHandler {
 			writeErr(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"id": id, "draining": draining})
+		writeJSON(w, http.StatusOK, workerDrainHTTPResponse{ID: id, Draining: draining})
 	}
 }
 
@@ -1006,7 +1010,7 @@ func (s *Server) httpWorkerLogs(w http.ResponseWriter, r *http.Request, _ *api.A
 			writeErr(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]string{"id": p.ID, "logs": stdout.String()})
+		writeJSON(w, http.StatusOK, workerLogsHTTPResponse{ID: p.ID, Logs: stdout.String()})
 		return
 	}
 	flusher, _ := w.(http.Flusher)
@@ -1037,12 +1041,24 @@ func (s *Server) httpWorkerLogs(w http.ResponseWriter, r *http.Request, _ *api.A
 	}
 }
 
+type enrollHTTPRequest struct {
+	Name    string `json:"name"`
+	Address string `json:"address"`
+	SSH     string `json:"ssh"`
+}
+
+// enrollHTTPResponse is what joins a machine: JoinCmd to run on it, or CLICmd
+// to run here with SSH access to it.
+type enrollHTTPResponse struct {
+	Lead    string `json:"lead"`
+	Token   string `json:"token"`
+	Name    string `json:"name"`
+	JoinCmd string `json:"join_cmd"`
+	CLICmd  string `json:"cli_cmd"`
+}
+
 func (s *Server) httpWorkerEnroll(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	var req struct {
-		Name    string `json:"name"`
-		Address string `json:"address"`
-		SSH     string `json:"ssh"`
-	}
+	var req enrollHTTPRequest
 	if err := decodeJSONBody(r, &req, true); err != nil {
 		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
 		return
@@ -1070,12 +1086,12 @@ func (s *Server) httpWorkerEnroll(w http.ResponseWriter, r *http.Request, _ *api
 	if name == "" {
 		name = "worker-02"
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{
-		"lead":     tok.Lead,
-		"token":    tok.Token,
-		"name":     name,
-		"join_cmd": fmt.Sprintf("sudo hutchd join --lead %s --token %s --name %s && sudo systemctl restart hutchd", tok.Lead, tok.Token, name),
-		"cli_cmd":  fmt.Sprintf("hutch machine add %s --name %s", firstNonEmpty(strings.TrimSpace(req.SSH), "<ssh-host>"), name),
+	writeJSON(w, http.StatusCreated, enrollHTTPResponse{
+		Lead:    tok.Lead,
+		Token:   tok.Token,
+		Name:    name,
+		JoinCmd: fmt.Sprintf("sudo hutchd join --lead %s --token %s --name %s && sudo systemctl restart hutchd", tok.Lead, tok.Token, name),
+		CLICmd:  fmt.Sprintf("hutch machine add %s --name %s", firstNonEmpty(strings.TrimSpace(req.SSH), "<ssh-host>"), name),
 	})
 }
 
@@ -1096,7 +1112,7 @@ func (s *Server) httpWorkerRemove(w http.ResponseWriter, r *http.Request, _ *api
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+	writeJSON(w, http.StatusOK, deletedHTTPResponse{Deleted: true})
 }
 
 func (s *Server) httpAuthUsage(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -1132,6 +1148,10 @@ func (s *Server) httpAuthSet(w http.ResponseWriter, r *http.Request, _ *api.APIT
 	writeJSON(w, http.StatusOK, entry)
 }
 
+type authRemovedHTTPResponse struct {
+	Removed string `json:"removed"`
+}
+
 // httpAuthRm removes a login, a sealed key or a provider (?name=&kind=), and
 // revokes it on every machine. kind=api_key removes only a sealed key and keeps
 // a captured login; kind=provider names a provider.
@@ -1155,7 +1175,16 @@ func (s *Server) httpAuthRm(w http.ResponseWriter, r *http.Request, _ *api.APITo
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"removed": p.Name})
+	writeJSON(w, http.StatusOK, authRemovedHTTPResponse{Removed: p.Name})
+}
+
+type agentInfo struct {
+	Name          string   `json:"name"`
+	Builtin       bool     `json:"builtin"`
+	Authenticated bool     `json:"authenticated"`
+	Hosts         []string `json:"hosts,omitempty"`
+	SyncPaths     []string `json:"sync_paths,omitempty"`
+	Threads       int      `json:"threads"`
 }
 
 func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -1186,14 +1215,6 @@ func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.A
 			}
 		}
 	}
-	type agentInfo struct {
-		Name          string   `json:"name"`
-		Builtin       bool     `json:"builtin"`
-		Authenticated bool     `json:"authenticated"`
-		Hosts         []string `json:"hosts,omitempty"`
-		SyncPaths     []string `json:"sync_paths,omitempty"`
-		Threads       int      `json:"threads"`
-	}
 	out := make([]agentInfo, 0)
 	for _, a := range set.Sorted() {
 		if !a.Agent() {
@@ -1217,51 +1238,53 @@ func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.A
 	writeJSON(w, http.StatusOK, out)
 }
 
+type configValidateHTTPRequest struct {
+	Name    string `json:"name"`
+	On      string `json:"on"`
+	Content string `json:"content"`
+}
+
+// configValidateHTTPResponse is ok, or the errors that stop the document saving.
+type configValidateHTTPResponse struct {
+	OK     bool          `json:"ok"`
+	Errors []configError `json:"errors"`
+}
+
+type configError struct {
+	Line    int    `json:"line"`
+	Key     string `json:"key,omitempty"`
+	Message string `json:"message"`
+}
+
 func (s *Server) httpConfigValidate(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	var req struct {
-		Name    string `json:"name"`
-		On      string `json:"on"`
-		Content string `json:"content"`
-	}
+	var req configValidateHTTPRequest
 	if err := decodeJSONBody(r, &req, false); err != nil {
 		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
 		return
 	}
 	layer, ok := configLayers[req.Name]
 	if !ok {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"ok":     false,
-			"errors": []map[string]any{{"line": 1, "message": fmt.Sprintf("unknown config %q", req.Name)}},
-		})
+		writeJSON(w, http.StatusOK, configValidateHTTPResponse{Errors: []configError{{Line: 1, Message: fmt.Sprintf("unknown config %q", req.Name)}}})
 		return
 	}
 	d, err := config.Parse(layer, req.Name+" config", []byte(req.Content))
 	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"ok":     false,
-			"errors": []map[string]any{{"line": 1, "message": err.Error()}},
-		})
+		writeJSON(w, http.StatusOK, configValidateHTTPResponse{Errors: []configError{{Line: 1, Message: err.Error()}}})
 		return
 	}
 	if req.On != "" {
 		if req.Name != "machine" {
-			writeJSON(w, http.StatusOK, map[string]any{
-				"ok":     false,
-				"errors": []map[string]any{{"line": 1, "message": "only machine config is set per machine"}},
-			})
+			writeJSON(w, http.StatusOK, configValidateHTTPResponse{Errors: []configError{{Line: 1, Message: "only machine config is set per machine"}}})
 			return
 		}
 		for _, k := range d.Keys() {
 			if !strings.HasPrefix(k, "machine.") {
-				writeJSON(w, http.StatusOK, map[string]any{
-					"ok":     false,
-					"errors": []map[string]any{{"line": 1, "key": k, "message": fmt.Sprintf("%s is fleet-wide and cannot be set per machine", k)}},
-				})
+				writeJSON(w, http.StatusOK, configValidateHTTPResponse{Errors: []configError{{Line: 1, Key: k, Message: fmt.Sprintf("%s is fleet-wide and cannot be set per machine", k)}}})
 				return
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "errors": []any{}})
+	writeJSON(w, http.StatusOK, configValidateHTTPResponse{OK: true, Errors: []configError{}})
 }
 
 // oauthAdapter is an adapter the console can log in, and how.
@@ -1394,13 +1417,15 @@ func (s *Server) httpOAuthStatus(w http.ResponseWriter, r *http.Request, _ *api.
 	writeJSON(w, http.StatusOK, st)
 }
 
+type oauthCompleteHTTPRequest struct {
+	CallbackURL string `json:"callback_url" doc:"The redirect URL the browser landed on, or the code it shows"`
+}
+
 // httpOAuthComplete finishes a PKCE login with the pasted redirect URL or
 // code. A malformed paste or a state mismatch keeps the login open to retry.
 func (s *Server) httpOAuthComplete(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	var body struct {
-		CallbackURL string `json:"callback_url"`
-	}
+	var body oauthCompleteHTTPRequest
 	if err := decodeJSONBody(r, &body, false); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
@@ -1448,6 +1473,10 @@ func (s *Server) httpOAuthComplete(w http.ResponseWriter, r *http.Request, _ *ap
 	writeJSON(w, http.StatusOK, entry)
 }
 
+type oauthCancelHTTPResponse struct {
+	Cancelled bool `json:"cancelled"`
+}
+
 // httpOAuthCancel drops an OAuth login and stops its poller.
 func (s *Server) httpOAuthCancel(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
@@ -1458,5 +1487,5 @@ func (s *Server) httpOAuthCancel(w http.ResponseWriter, r *http.Request, _ *api.
 	if sess != nil && sess.cancel != nil {
 		sess.cancel()
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"cancelled": sess != nil})
+	writeJSON(w, http.StatusOK, oauthCancelHTTPResponse{Cancelled: sess != nil})
 }
