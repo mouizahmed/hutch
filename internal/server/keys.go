@@ -197,7 +197,7 @@ func (s *Server) proxied(ctx context.Context, w *workerConn, box string) bool {
 // boxFiles returns the stored credential files a box granted creds gets, with
 // logins and MCP keys as placeholders.
 func (s *Server) boxFiles(creds []string) ([]guestproto.File, error) {
-	files, changed, err := s.boxFilesLocked(creds)
+	files, changed, err := s.storedBoxFiles(creds)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +207,10 @@ func (s *Server) boxFiles(creds []string) ([]guestproto.File, error) {
 	return files, nil
 }
 
-func (s *Server) boxFilesLocked(creds []string) ([]guestproto.File, bool, error) {
+// storedBoxFiles takes keysMu and reads the files from the stored credentials.
+// It also reports whether resyncing MCP keys changed them, for the caller to
+// push once the lock is released.
+func (s *Server) storedBoxFiles(creds []string) ([]guestproto.File, bool, error) {
 	s.keysMu.Lock()
 	defer s.keysMu.Unlock()
 	stored, err := s.credentials()

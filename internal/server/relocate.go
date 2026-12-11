@@ -28,11 +28,6 @@ func (s *Server) workerLost(id string) (bool, error) {
 	return true, nil
 }
 
-func (s *Server) lostWorker(id string) bool {
-	lost, err := s.workerLost(id)
-	return err == nil && lost
-}
-
 // boxWorker returns the worker that has a box. When that worker has been lost,
 // the box is restored on another one from its newest snapshot in the bucket.
 func (s *Server) boxWorker(ctx context.Context, b api.Box) (*workerConn, api.Box, error) {
@@ -186,6 +181,13 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 			copies = append(copies, b.ID)
 			continue
 		}
+		// A lost machine added again before its box was restored elsewhere has
+		// the box, with work the bucket may lack.
+		returned := false
+		if err == nil && known.Kind == api.BoxWork && b.Owner == known.Owner {
+			lost, lerr := s.workerLost(known.Worker)
+			returned = lerr == nil && lost
+		}
 		deleted := false
 		if b.UID != "" {
 			_, deleted = s.store.deleted(b.UID)
@@ -222,9 +224,7 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 			keep = append(keep, b)
 			continue
 		case err == nil && (known.Worker == w.id && !durable.OwnerLess(b.Owner, known.Owner) || durable.OwnerLess(known.Owner, b.Owner) ||
-			b.Owner == known.Owner && s.lostWorker(known.Worker)):
-			// The last case: a lost machine added again before its box was
-			// restored elsewhere has the box, with work the bucket may lack.
+			returned):
 			if b.Owner != known.Owner {
 				s.store.setOwner(b.ID, b.Owner)
 			}
@@ -483,7 +483,7 @@ func (s *Server) moveQueued(ctx context.Context, b api.Box, after time.Duration)
 	if have, err := s.storedGeneration(ctx, store); err != nil || have < b.Generation {
 		return b, fmt.Errorf("generation %d isn't in the bucket yet", b.Generation)
 	}
-	r, err := s.move(ctx, b.ID, moveOpts{forWake: true}, io.Discard, io.Discard)
+	r, err := s.move(ctx, b.ID, moveOpts{mode: moveForWake}, io.Discard, io.Discard)
 	if err != nil {
 		return b, err
 	}
