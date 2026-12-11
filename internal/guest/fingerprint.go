@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -90,11 +89,7 @@ func (b *fingerprintBuffer) Write(p []byte) (int, error) {
 }
 
 func fingerprintCommand(ctx context.Context, root string, limit int, name string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd := proc{argv: append([]string{name}, args...), dir: root, env: []string{"LC_ALL=C"}, group: true}.cmd(ctx)
 	cmd.WaitDelay = time.Second
 	var out = fingerprintBuffer{limit: limit}
 	cmd.Stdout = &out

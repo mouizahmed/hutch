@@ -80,17 +80,7 @@ func execute(ctx context.Context, e guestproto.Exec, stdin io.Reader, r *respond
 		return 0, err
 	}
 
-	cmd := exec.CommandContext(ctx, lookPath(e.Argv[0], u.HomeDir), e.Argv[1:]...)
-	cmd.Dir = e.Dir
-	if cmd.Dir == "" {
-		cmd.Dir = u.HomeDir
-	}
-	cmd.Env = append(append([]string{userPath(u.HomeDir), "HOME=" + u.HomeDir, "USER=" + u.Username, "LOGNAME=" + u.Username}, machineEnv()...), e.Env...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Credential: credential(u),
-		Setpgid:    true,
-	}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd := proc{argv: e.Argv, user: u, dir: e.Dir, env: e.Env, group: true}.cmd(ctx)
 
 	// Plain pipes rather than StdoutPipe: background processes the command starts
 	// inherit them, and the call must still end when the command itself exits.

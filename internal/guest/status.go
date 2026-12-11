@@ -7,12 +7,10 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/user"
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/guestproto"
@@ -109,10 +107,7 @@ func asDev(ctx context.Context, dir, name string, args ...string) (string, error
 	if err != nil {
 		return "", err
 	}
-	cmd := exec.CommandContext(ctx, lookPath(name, u.HomeDir), args...)
-	cmd.Dir = dir
-	cmd.Env = append([]string{userPath(u.HomeDir), "HOME=" + u.HomeDir, "USER=dev"}, machineEnv()...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: credential(u)}
+	cmd := proc{argv: append([]string{name}, args...), user: u, dir: dir}.cmd(ctx)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
