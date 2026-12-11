@@ -92,6 +92,7 @@ func (s *Server) HTTPHandler() http.Handler {
 	// Boxes CRUD & lifecycle.
 	mux.HandleFunc("GET /v1/boxes", s.withAuth("boxes:read", s.httpListBoxes))
 	mux.HandleFunc("POST /v1/boxes", s.withAuth("boxes:write", s.httpCreateBox))
+	mux.HandleFunc("POST /v1/run", s.withAuth("boxes:write", s.httpRunOnce))
 	mux.HandleFunc("GET /v1/boxes/{id}", s.withBoxAuth("boxes:read", s.httpGetBox))
 	mux.HandleFunc("DELETE /v1/boxes/{id}", s.withBoxAuth("boxes:write", s.httpDeleteBox))
 	mux.HandleFunc("POST /v1/boxes/{id}/wake", s.withBoxAuth("boxes:write", s.httpWakeBox))
@@ -1932,6 +1933,36 @@ func (s *Server) httpOpenAPI(w http.ResponseWriter, _ *http.Request) {
 					"responses": map[string]any{
 						"200": map[string]any{"description": "Command output: exit_code, stdout, stderr, timed_out"},
 						"202": map[string]any{"description": "Detached command (a Command with status running)"},
+					},
+				},
+			},
+			"/v1/run": map[string]any{
+				"post": map[string]any{
+					"summary":     "Run a command in a new box, then remove the box",
+					"description": "Creates a box (from the base image, or from or image), writes archive and then files into /workspace, runs command (through sh -lc) or argv in dir under /workspace, and removes the box when the command ends, times out or the caller disconnects, unless keep. Needs the boxes:write and exec scopes. The timeout is exec's (default 300, at most 3600 seconds). The whole request is at most 16 MiB of JSON, so the base64 archive is at most about 12 MiB.",
+					"requestBody": map[string]any{"content": map[string]any{"application/json": map[string]any{"schema": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"command":    map[string]any{"type": "string", "description": "Shell command, run with sh -lc when argv is empty"},
+							"argv":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+							"dir":        map[string]any{"type": "string", "description": "Folder under /workspace to run in"},
+							"env":        map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Environment variables for the command only; never stored or logged"},
+							"timeout":    map[string]any{"type": "integer", "minimum": 1, "maximum": execMaxTimeout, "default": execDefaultTimeout},
+							"files":      map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Text files to write, by path under /workspace"},
+							"archive":    map[string]any{"type": "string", "contentEncoding": "base64", "description": "A tar or gzipped tar unpacked into /workspace before files"},
+							"keep":       map[string]any{"type": "boolean", "description": "Leave the box when the command ends"},
+							"from":       map[string]any{"type": "string", "description": "Sleeping box to fork instead of the base image"},
+							"image":      map[string]any{"type": "string"},
+							"vcpus":      map[string]any{"type": "integer"},
+							"mem_mib":    map[string]any{"type": "integer"},
+							"disk_bytes": map[string]any{"type": "integer"},
+							"worker":     map[string]any{"type": "string"},
+							"egress":     map[string]any{"type": "string"},
+							"domains":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+						},
+					}}}},
+					"responses": map[string]any{
+						"200": map[string]any{"description": "box, kept, exit_code, stdout, stderr, timed_out"},
 					},
 				},
 			},

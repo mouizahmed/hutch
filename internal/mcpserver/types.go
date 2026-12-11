@@ -133,6 +133,30 @@ type RunAgentResult struct {
 	Stderr    string   `json:"stderr,omitempty"`
 }
 
+// RunOnceRequest runs a command in a new box with Files copied into
+// /workspace first, and removes the box afterwards unless Keep.
+type RunOnceRequest struct {
+	Command string            `json:"command,omitempty"` // run via sh -lc if Argv is empty
+	Argv    []string          `json:"argv,omitempty"`
+	Dir     string            `json:"dir,omitempty"` // under /workspace
+	Env     map[string]string `json:"env,omitempty"`
+	Timeout int               `json:"timeout,omitempty"` // seconds
+	Files   map[string]string `json:"files,omitempty"`   // path under /workspace: content
+	Keep    bool              `json:"keep,omitempty"`
+	From    string            `json:"from,omitempty"`
+	Image   string            `json:"image,omitempty"`
+}
+
+// RunOnceResult is the command's result and the box it ran in.
+type RunOnceResult struct {
+	Box      string `json:"box"`
+	Kept     bool   `json:"kept"`
+	ExitCode int    `json:"exit_code"`
+	Stdout   string `json:"stdout"`
+	Stderr   string `json:"stderr"`
+	TimedOut bool   `json:"timed_out"`
+}
+
 // FileContent represents the contents of a file or directory listing in a sandbox.
 type FileContent struct {
 	Path    string   `json:"path"`
@@ -220,6 +244,7 @@ type Backend interface {
 	StartCommand(ctx context.Context, req ExecRequest) (CommandInfo, error)
 	GetCommand(ctx context.Context, box, id string) (CommandInfo, error)
 	RunAgent(ctx context.Context, req RunAgentRequest) (RunAgentResult, error)
+	RunOnce(ctx context.Context, req RunOnceRequest) (RunOnceResult, error)
 	ReadFile(ctx context.Context, box, path string) (FileContent, error)
 	WriteFile(ctx context.Context, box, path, content string) error
 	GitDiff(ctx context.Context, box string) (GitDiffResult, error)

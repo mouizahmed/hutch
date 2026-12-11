@@ -33,12 +33,34 @@ func headlessRunCommand() *cobra.Command {
 		jsonOut  bool
 	)
 
+	var push pushOpts
 	cmd := &cobra.Command{
-		Use:     `run <box> "<prompt>"`,
-		Short:   "Run a coding agent headlessly in a box and stream structured output",
+		Use:   `run <box> "<prompt>" | run --push <dir> [flags] -- <command> [args...]`,
+		Short: "Run a coding agent headlessly in a box, or a command in a throwaway box",
+		Long: `Run a coding agent headlessly in a box and stream structured output.
+
+With --push, run a command in a new box instead: create the box, copy <dir> into
+/workspace (in a Git checkout, only the files .gitignore keeps; elsewhere all but
+.git), run the command there with its output streamed, exit with its exit code,
+and remove the box. --keep leaves the box. Ctrl-C stops the command and removes
+the box too.
+
+  hutch run --push . -- make test`,
 		GroupID: "boxes",
-		Args:    cobra.ExactArgs(2),
+		Args: func(cmd *cobra.Command, args []string) error {
+			if push.dir != "" {
+				if len(args) == 0 {
+					return errors.New("--push needs a command: hutch run --push <dir> -- <command> [args...]")
+				}
+				return nil
+			}
+			return cobra.ExactArgs(2)(cmd, args)
+		},
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
+			if push.dir != "" {
+				push.workdir = dir
+				return runPushed(ctx, sess, push, args, os.Stdout, os.Stderr)
+			}
 			p := api.RunParams{
 				ID:        args[0],
 				Prompt:    args[1],
@@ -53,12 +75,21 @@ func headlessRunCommand() *cobra.Command {
 		}),
 	}
 
+	cmd.Flags().StringVar(&push.dir, "push", "", "run the command after -- in a new box with this folder copied into /workspace, then remove the box")
+	cmd.Flags().StringVar(&push.name, "name", "", "with --push: the box's name (default: generated)")
+	cmd.Flags().StringVar(&push.from, "from", "", "with --push: sleeping box to fork from (default: the base image)")
+	cmd.Flags().StringVar(&push.image, "image", "", "with --push: cold boot from this image on the machine instead")
+	cmd.Flags().IntVar(&push.cpus, "cpus", 0, "with --push and --image: vCPUs (default: size.cpu)")
+	cmd.Flags().IntVar(&push.memMiB, "mem", 0, "with --push and --image: memory in MiB (default: size.memory)")
+	cmd.Flags().StringVar(&push.on, "on", "", "with --push: the machine to start the box on")
+	cmd.Flags().BoolVar(&push.keep, "keep", false, "with --push: leave the box when the command ends")
+	cmd.MarkFlagsMutuallyExclusive("from", "image")
 	cmd.Flags().StringVar(&agent, "agent", "", "agent to run: "+strings.Join(agents.Builtin().Names(), ", ")+" (default: server default_agent)")
 	cmd.Flags().StringVar(&model, "model", "", "the agent's model (default: the agent's own)")
 	cmd.Flags().StringVar(&provider, "provider", "", "custom provider configured via hutch auth provider add")
 	cmd.Flags().StringVar(&autonomy, "autonomy", "full", "agent autonomy mode: full or ask")
 	cmd.Flags().StringVar(&resume, "resume", "", "resume an existing headless agent session ID")
-	cmd.Flags().StringVar(&dir, "dir", "", "subdirectory inside /workspace to run in")
+	cmd.Flags().StringVar(&dir, "dir", "", "subdirectory inside /workspace to run in (with --push, of the copied folder)")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "emit newline-delimited JSON of each headless event on stdout")
 
 	return cmd

@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/mouizahmed/hutch/internal/dirtar"
 	"github.com/mouizahmed/hutch/internal/headless"
 	"github.com/mouizahmed/hutch/internal/ws"
 )
@@ -121,6 +122,36 @@ type ExecResult struct {
 	ExitCode int    `json:"exit_code"`
 	Stdout   string `json:"stdout"`
 	Stderr   string `json:"stderr"`
+}
+
+// RunOnceRequest specifies parameters for POST /v1/run: a command to run in a
+// new box, with Archive and then Files copied into /workspace first.
+type RunOnceRequest struct {
+	Command string            `json:"command,omitempty"`
+	Argv    []string          `json:"argv,omitempty"`
+	Dir     string            `json:"dir,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+	Timeout int               `json:"timeout,omitempty"`
+	// Files are text files by path under /workspace.
+	Files map[string]string `json:"files,omitempty"`
+	// Archive is a tar or gzipped tar; ArchiveDir makes one of a folder.
+	Archive []byte `json:"archive,omitempty"`
+	// Keep leaves the box when the command ends.
+	Keep   bool   `json:"keep,omitempty"`
+	From   string `json:"from,omitempty"`
+	Image  string `json:"image,omitempty"`
+	VCPUs  int    `json:"vcpus,omitempty"`
+	MemMiB int    `json:"mem_mib,omitempty"`
+}
+
+// RunOnceResult is returned by POST /v1/run.
+type RunOnceResult struct {
+	Box      string `json:"box"`
+	Kept     bool   `json:"kept"`
+	ExitCode int    `json:"exit_code"`
+	Stdout   string `json:"stdout"`
+	Stderr   string `json:"stderr"`
+	TimedOut bool   `json:"timed_out"`
 }
 
 // RunRequest specifies parameters for POST /v1/boxes/{id}/run.
@@ -252,6 +283,24 @@ func (c *Client) Exec(ctx context.Context, boxID string, req ExecRequest) (ExecR
 	var out ExecResult
 	err := c.doJSON(ctx, http.MethodPost, "/v1/boxes/"+url.PathEscape(boxID)+"/exec", true, req, &out)
 	return out, err
+}
+
+// RunOnce calls POST /v1/run: it creates a box, copies the request's files in,
+// runs the command, and removes the box unless req.Keep.
+func (c *Client) RunOnce(ctx context.Context, req RunOnceRequest) (RunOnceResult, error) {
+	var out RunOnceResult
+	err := c.doJSON(ctx, http.MethodPost, "/v1/run", true, req, &out)
+	return out, err
+}
+
+// ArchiveDir is a tar of dir for RunOnceRequest.Archive: in a Git checkout the
+// files .gitignore keeps, elsewhere all but .git.
+func ArchiveDir(dir string) ([]byte, error) {
+	var buf bytes.Buffer
+	if err := dirtar.Dir(&buf, dir); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 // Run calls POST /v1/boxes/{id}/run with stream=false and returns the aggregated result.

@@ -222,6 +222,57 @@ func toolDefinitions() []toolDefinition {
 			},
 		},
 		{
+			Name:        "hutch_run_once",
+			Description: "Run a command in a new, throwaway Hutch sandbox: create it, write files into /workspace, run the command there, return its output and exit code, and remove the sandbox (unless keep). For running tests, builds or untrusted code in a clean machine in one call. The command is killed after timeout seconds (default 300, at most 3600).",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"command": map[string]any{
+						"type":        "string",
+						"description": "Shell command to run via sh -lc when argv is empty.",
+					},
+					"argv": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "Explicit command argument vector.",
+					},
+					"files": map[string]any{
+						"type":                 "object",
+						"additionalProperties": map[string]any{"type": "string"},
+						"description":          "Text files to write before the command runs, by path under /workspace (like \"src/main.py\") to content.",
+					},
+					"dir": map[string]any{
+						"type":        "string",
+						"description": "Folder under /workspace to run in. Default /workspace.",
+					},
+					"env": map[string]any{
+						"type":                 "object",
+						"additionalProperties": map[string]any{"type": "string"},
+						"description":          "Environment variables for the command. Never stored or logged.",
+					},
+					"timeout": map[string]any{
+						"type":        "integer",
+						"minimum":     1,
+						"maximum":     3600,
+						"description": "Seconds before the command's process group is killed. Default 300.",
+					},
+					"from": map[string]any{
+						"type":        "string",
+						"description": "Sleeping box to fork instead of starting from the base image.",
+					},
+					"image": map[string]any{
+						"type":        "string",
+						"description": "Image to boot instead of the base image.",
+					},
+					"keep": map[string]any{
+						"type":        "boolean",
+						"description": "Leave the sandbox when the command ends; the result names it.",
+					},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
 			Name:        "hutch_get_command",
 			Description: "Read a detached command: its status (running, exited, timed_out, failed), exit code and output. Each stream keeps its first 1 MiB (truncated says when more was dropped). Commands are kept in memory, so they are gone when hutchd restarts.",
 			InputSchema: map[string]any{
@@ -485,6 +536,8 @@ func (s *Server) handleToolCall(ctx context.Context, rawParams json.RawMessage) 
 		return s.toolCreateBox(ctx, args)
 	case "hutch_exec":
 		return s.toolExec(ctx, args)
+	case "hutch_run_once":
+		return s.toolRunOnce(ctx, args)
 	case "hutch_get_command":
 		return s.toolGetCommand(ctx, args)
 	case "hutch_run_agent":
@@ -667,6 +720,24 @@ func (s *Server) toolExec(ctx context.Context, raw json.RawMessage) (*toolCallRe
 		return toolJSONResult(cmd, cmd, false), nil
 	}
 	res, err := s.backend.Exec(ctx, req)
+	if err != nil {
+		return toolErrorResult(err), nil
+	}
+	return toolJSONResult(res, res, false), nil
+}
+
+func (s *Server) toolRunOnce(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var req RunOnceRequest
+	if rpcErr := decodeToolArgs(raw, &req); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if strings.TrimSpace(req.Command) == "" && len(req.Argv) == 0 {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "either command or argv is required"}
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	res, err := s.backend.RunOnce(ctx, req)
 	if err != nil {
 		return toolErrorResult(err), nil
 	}
