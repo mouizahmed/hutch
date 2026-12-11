@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   PixelCheck as Check,
   PixelClose as X,
@@ -22,6 +22,11 @@ import {
   errText,
 } from "../lib/api";
 import { useAction } from "../lib/hooks";
+import { modalKeyDown, openModal } from "../lib/modals";
+
+// One listener for every modal, ahead of the page's own (capture), so Escape
+// closes the newest modal and nothing underneath.
+window.addEventListener("keydown", modalKeyDown, true);
 
 export function ModalFrame({
   title,
@@ -34,6 +39,9 @@ export function ModalFrame({
   onClose: () => void;
   children: React.ReactNode;
 }) {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => openModal(() => closeRef.current()), []);
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-[var(--scrim)] p-0 sm:items-center sm:p-4"
