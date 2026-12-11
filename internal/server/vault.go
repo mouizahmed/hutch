@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -588,6 +589,9 @@ func (s *Server) deletePrefix(ctx context.Context, prefix string) {
 	if err := s.store.dropAnchors(prefix); err != nil {
 		log.Printf("delete %s: %v", prefix, err)
 	}
+	if err := s.store.dropClaims(prefix); err != nil {
+		log.Printf("delete %s: %v", prefix, err)
+	}
 	v := s.vault.Load()
 	if v == nil {
 		return
@@ -637,7 +641,15 @@ func (s *Server) latestSnapshot(ctx context.Context, store *api.Store) (owner st
 	if err != nil {
 		return "", 0, err
 	}
+	// A claim's copy isn't a snapshot of the box until its restore is recorded.
+	claims, err := s.store.claims(store.Prefix)
+	if err != nil {
+		return "", 0, err
+	}
 	for _, sn := range snaps {
+		if slices.ContainsFunc(claims, func(c claimRow) bool { return c.owner == sn.owner && c.gen == sn.gen }) {
+			continue
+		}
 		if durable.Newer(sn.owner, sn.gen, owner, gen) {
 			owner, gen = sn.owner, sn.gen
 		}
@@ -681,11 +693,13 @@ func (s *Server) storedGeneration(ctx context.Context, store *api.Store) (int, e
 	return gen, nil
 }
 
-// claim gives a box a new ownership number before it is placed on another
-// machine, with its snapshot from (owner, gen) stored again under that number,
-// so the new copy has it and the old copy's later writes never mix with its own.
-// It returns the store the new copy writes to.
-func (s *Server) claim(ctx context.Context, store *api.Store, owner string, gen int) (*api.Store, error) {
+// claim gives a box a new ownership number before it is placed on worker dest,
+// with its snapshot from (owner, gen) stored again under that number, so the new
+// copy has it and the old copy's later writes never mix with its own. It returns
+// the store the new copy writes to. The claim is recorded before the copy is
+// made, and lasts until commitClaim or unclaim: a stop in between leaves it for
+// resolveClaims.
+func (s *Server) claim(ctx context.Context, box string, store *api.Store, owner string, gen int, dest string) (*api.Store, error) {
 	st, err := s.bucketStore()
 	if err != nil {
 		return nil, err
@@ -709,21 +723,81 @@ func (s *Server) claim(ctx context.Context, store *api.Store, owner string, gen 
 	if err != nil {
 		return nil, err
 	}
-	if err := st.PutManifest(ctx, k, durable.ManifestName(store.Prefix, next, gen), m); err != nil && !errors.Is(err, bucket.ErrExists) {
+	c := claimRow{prefix: store.Prefix, owner: next, box: box, gen: gen, worker: dest}
+	s.claiming.Store(c.key(), true)
+	if err := s.store.putClaim(c); err != nil {
+		s.claiming.Delete(c.key())
 		return nil, err
 	}
 	claimed := *store
 	claimed.Owner = next
+	if err := st.PutManifest(ctx, k, durable.ManifestName(store.Prefix, next, gen), m); err != nil && !errors.Is(err, bucket.ErrExists) {
+		s.unclaim(context.WithoutCancel(ctx), &claimed, gen)
+		return nil, err
+	}
 	return &claimed, nil
 }
 
+// commitClaim records a claim's owner as the box's once its restore succeeded,
+// which ends the claim.
+func (s *Server) commitClaim(box string, claimed *api.Store) error {
+	defer s.claiming.Delete(claimRow{prefix: claimed.Prefix, owner: claimed.Owner}.key())
+	return s.store.setOwner(box, claimed.Owner)
+}
+
 // unclaim takes back a claim whose restore failed: its copy of the manifest
-// would outrank the box's own newer snapshots where it still is.
+// would outrank the box's own newer snapshots where it still is. The claim
+// stays recorded while the copy can't be deleted, for resolveClaims to try again.
 func (s *Server) unclaim(ctx context.Context, claimed *api.Store, gen int) {
-	if v := s.vault.Load(); v != nil {
-		if err := v.bucket.Delete(ctx, durable.ManifestName(claimed.Prefix, claimed.Owner, gen)); err != nil {
-			log.Printf("take back the claim %s of %s: %v", claimed.Owner, claimed.Prefix, err)
+	defer s.claiming.Delete(claimRow{prefix: claimed.Prefix, owner: claimed.Owner}.key())
+	v := s.vault.Load()
+	if v == nil {
+		return
+	}
+	if err := v.bucket.Delete(ctx, durable.ManifestName(claimed.Prefix, claimed.Owner, gen)); err != nil {
+		log.Printf("take back the claim %s of %s: %v", claimed.Owner, claimed.Prefix, err)
+		return
+	}
+	if err := s.store.dropClaim(claimed.Prefix, claimed.Owner); err != nil {
+		log.Printf("forget the claim %s of %s: %v", claimed.Owner, claimed.Prefix, err)
+	}
+}
+
+// resolveClaims settles the claims a stop left behind (hutchd killed, crashed or
+// restarted between a claim and its restore being recorded), once what became of
+// each is known. It runs at startup and after each worker's reconcile, with the
+// worker that reconnected (none at startup). A claim is
+//   - recorded, when the box's owner is the claimed one: the restore happened and
+//     reconcile adopted it from the worker; the copy is the box's own snapshot;
+//   - taken back, when its box is gone, its destination is lost, or its
+//     destination reconnected without the box at that number;
+//   - kept, while its destination is offline but not lost: the box may be there.
+//
+// A claim an operation of this process still runs is never touched.
+func (s *Server) resolveClaims(ctx context.Context, reconnected string) {
+	claims, err := s.store.claims("")
+	if err != nil {
+		log.Printf("claims: %v", err)
+		return
+	}
+	for _, c := range claims {
+		if _, live := s.claiming.Load(c.key()); live {
+			continue
 		}
+		b, err := s.store.box(c.box)
+		switch {
+		case err == nil && b.Owner == c.owner:
+			if err := s.store.dropClaim(c.prefix, c.owner); err != nil {
+				log.Printf("claims: %v", err)
+			}
+			continue
+		case err != nil && rpc.KindOf(err) != rpc.NotFound:
+			continue
+		case err == nil && c.worker != reconnected && !s.lostWorker(c.worker):
+			continue
+		}
+		log.Printf("%s: taking back the claim %s that a stop left", c.box, c.owner)
+		s.unclaim(ctx, &api.Store{Prefix: c.prefix, Owner: c.owner}, c.gen)
 	}
 }
 

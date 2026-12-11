@@ -112,6 +112,18 @@ CREATE TABLE IF NOT EXISTS box_anchor (
 	owner  TEXT NOT NULL,
 	gen    INTEGER NOT NULL
 );
+-- A box's snapshot copied to a new ownership number for a restore on another
+-- machine, until the restore is recorded or the copy deleted. A stop in between
+-- leaves the copy in the bucket, where it outranks the box's later snapshots.
+CREATE TABLE IF NOT EXISTS claims (
+	prefix  TEXT NOT NULL,
+	owner   TEXT NOT NULL,
+	box     TEXT NOT NULL,
+	gen     INTEGER NOT NULL,
+	worker  TEXT NOT NULL,
+	created TIMESTAMP NOT NULL,
+	PRIMARY KEY (prefix, owner)
+);
 CREATE TABLE IF NOT EXISTS box_git (
 	box_id TEXT PRIMARY KEY REFERENCES boxes(id) ON DELETE CASCADE,
 	branch TEXT NOT NULL,
@@ -660,9 +672,66 @@ func (s *store) nextOwner(term int64) (string, error) {
 	return durable.Owner(term, n), nil
 }
 
+// setOwner records a box's ownership number. A claim of that number for the box
+// ends with it, in the same transaction: the restore it was for happened.
 func (s *store) setOwner(box, owner string) error {
-	_, err := s.exec(`UPDATE box_meta SET owner = ? WHERE box_id = ?`, owner, box)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE box_meta SET owner = ? WHERE box_id = ?`, owner, box); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM claims WHERE box = ? AND owner = ?`, box, owner); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.changed()
+	return nil
+}
+
+// claimRow is a box's snapshot (prefix, gen) copied to the ownership number
+// owner for a restore on the worker.
+type claimRow struct {
+	prefix, owner, box, worker string
+	gen                        int
+}
+
+func (c claimRow) key() string { return c.prefix + " " + c.owner }
+
+func (s *store) putClaim(c claimRow) error {
+	_, err := s.exec(`INSERT INTO claims (prefix, owner, box, gen, worker, created) VALUES (?, ?, ?, ?, ?, ?)`,
+		c.prefix, c.owner, c.box, c.gen, c.worker, time.Now().UTC())
 	return err
+}
+
+func (s *store) dropClaim(prefix, owner string) error {
+	_, err := s.exec(`DELETE FROM claims WHERE prefix = ? AND owner = ?`, prefix, owner)
+	return err
+}
+
+// dropClaims forgets the claims at prefix and under it: a removed box's, or a
+// removed project's. Their copies go with the prefix.
+func (s *store) dropClaims(prefix string) error {
+	_, err := s.exec(`DELETE FROM claims WHERE prefix = ? OR substr(prefix, 1, ?) = ?`, prefix, len(prefix)+1, prefix+"/")
+	return err
+}
+
+// claims lists the claims not yet recorded or taken back; prefix limits them to
+// one box store's.
+func (s *store) claims(prefix string) ([]claimRow, error) {
+	q := `SELECT prefix, owner, box, gen, worker FROM claims`
+	var args []any
+	if prefix != "" {
+		q, args = q+` WHERE prefix = ?`, append(args, prefix)
+	}
+	return queryAll(s.db, q+` ORDER BY created`, func(rows *sql.Rows) (c claimRow, err error) {
+		err = rows.Scan(&c.prefix, &c.owner, &c.box, &c.gen, &c.worker)
+		return c, err
+	}, args...)
 }
 
 // recordDeleted keeps a removed box's bucket ID and ownership number, and forgets
