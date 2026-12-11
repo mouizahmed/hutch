@@ -195,6 +195,28 @@ func (f *fakeBackend) GetCommand(_ context.Context, box, id string) (CommandInfo
 	return CommandInfo{ID: id, Box: box, Status: "exited", Stdout: "done"}, nil
 }
 
+func (f *fakeBackend) ListOperations(_ context.Context, all bool) ([]OperationInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.checkErrLocked("ListOperations"); err != nil {
+		return nil, err
+	}
+	ops := []OperationInfo{{ID: "op-1", Kind: "move", Box: "box-1", State: "running"}}
+	if all {
+		ops = append(ops, OperationInfo{ID: "op-2", Kind: "resize", Box: "box-2", State: "done"})
+	}
+	return ops, nil
+}
+
+func (f *fakeBackend) GetOperation(_ context.Context, id string) (OperationInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.checkErrLocked("GetOperation"); err != nil {
+		return OperationInfo{}, err
+	}
+	return OperationInfo{ID: id, Kind: "move", Box: "box-1", State: "interrupted", Error: "hutchd stopped before it finished"}, nil
+}
+
 func (f *fakeBackend) Exec(_ context.Context, req ExecRequest) (ExecResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -458,6 +480,8 @@ func TestToolsListSchemas(t *testing.T) {
 		"hutch_undrain_machine",
 		"hutch_list_boxes",
 		"hutch_get_box",
+		"hutch_list_operations",
+		"hutch_get_operation",
 		"hutch_create_box",
 		"hutch_exec",
 		"hutch_run_once",
@@ -595,6 +619,36 @@ func TestToolsCallAllTools(t *testing.T) {
 				}
 				if er.ExitCode != 0 || er.Stdout != "ran: echo hi" {
 					t.Fatalf("unexpected exec result: %+v", er)
+				}
+			},
+		},
+		{
+			name:        "hutch_list_operations",
+			op:          "ListOperations",
+			validArgs:   `{"all":true}`,
+			invalidArgs: `{"all":"yes"}`,
+			check: func(t *testing.T, res toolCallResult) {
+				var ops []OperationInfo
+				if err := json.Unmarshal([]byte(res.Content[0].Text), &ops); err != nil {
+					t.Fatalf("unmarshal operations: %v", err)
+				}
+				if len(ops) != 2 || ops[0].ID != "op-1" || ops[1].State != "done" {
+					t.Fatalf("unexpected operations: %+v", ops)
+				}
+			},
+		},
+		{
+			name:        "hutch_get_operation",
+			op:          "GetOperation",
+			validArgs:   `{"id":"op-9"}`,
+			invalidArgs: `{}`,
+			check: func(t *testing.T, res toolCallResult) {
+				var o OperationInfo
+				if err := json.Unmarshal([]byte(res.Content[0].Text), &o); err != nil {
+					t.Fatalf("unmarshal operation: %v", err)
+				}
+				if o.ID != "op-9" || o.State != "interrupted" {
+					t.Fatalf("unexpected operation: %+v", o)
 				}
 			},
 		},

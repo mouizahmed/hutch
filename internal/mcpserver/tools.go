@@ -87,6 +87,29 @@ func toolDefinitions() []toolDefinition {
 			},
 		},
 		{
+			Name:        "hutch_list_operations",
+			Description: "List the long operations hutchd is running (a box move or resize, a template build): they carry on if their caller goes away. By default the running ones; with all, those that ended in the last 24 hours too. Read one with hutch_get_operation.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"all": map[string]any{"type": "boolean", "description": "Include operations that ended in the last 24 hours."},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "hutch_get_operation",
+			Description: "Read a long operation: its state (running, done, failed, canceled, or interrupted when hutchd stopped before it finished), its error, and its result once done.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"id": map[string]any{"type": "string", "description": "Operation ID from hutch_list_operations."},
+				},
+				"required":             []string{"id"},
+				"additionalProperties": false,
+			},
+		},
+		{
 			Name:        "hutch_create_box",
 			Description: "Create a new Hutch sandbox.",
 			InputSchema: map[string]any{
@@ -532,6 +555,10 @@ func (s *Server) handleToolCall(ctx context.Context, rawParams json.RawMessage) 
 		return s.toolListBoxes(ctx, args)
 	case "hutch_get_box":
 		return s.toolGetBox(ctx, args)
+	case "hutch_list_operations":
+		return s.toolListOperations(ctx, args)
+	case "hutch_get_operation":
+		return s.toolGetOperation(ctx, args)
 	case "hutch_create_box":
 		return s.toolCreateBox(ctx, args)
 	case "hutch_exec":
@@ -672,6 +699,46 @@ func (s *Server) toolGetBox(ctx context.Context, raw json.RawMessage) (*toolCall
 		return toolErrorResult(err), nil
 	}
 	return toolJSONResult(box, box, false), nil
+}
+
+func (s *Server) toolListOperations(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var args struct {
+		All bool `json:"all"`
+	}
+	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	ops, err := s.backend.ListOperations(ctx, args.All)
+	if err != nil {
+		return toolErrorResult(err), nil
+	}
+	if ops == nil {
+		ops = []OperationInfo{}
+	}
+	return toolJSONResult(ops, map[string]any{"operations": ops}, false), nil
+}
+
+func (s *Server) toolGetOperation(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var args struct {
+		ID string `json:"id"`
+	}
+	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if strings.TrimSpace(args.ID) == "" {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "id is required"}
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	op, err := s.backend.GetOperation(ctx, args.ID)
+	if err != nil {
+		return toolErrorResult(err), nil
+	}
+	return toolJSONResult(op, op, false), nil
 }
 
 func (s *Server) toolCreateBox(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {

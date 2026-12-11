@@ -147,7 +147,7 @@ func initCommand() *cobra.Command {
 				return err
 			}
 			var b api.Box
-			boxErr := rpc.CallOutput(ctx, sess, api.TemplateBox, p, &b, os.Stdout, os.Stderr)
+			boxErr := callOperation(ctx, sess, api.TemplateBox, p, &b, os.Stdout, os.Stderr)
 
 			dir := filepath.Join(repo.Root, ".hutch")
 			if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -303,7 +303,7 @@ func templateCommands() *cobra.Command {
 				return err
 			}
 			var b api.Box
-			if err := rpc.CallOutput(ctx, sess, api.TemplateBuild, p, &b, os.Stdout, os.Stderr); err != nil {
+			if err := callOperation(ctx, sess, api.TemplateBuild, p, &b, os.Stdout, os.Stderr); err != nil {
 				return err
 			}
 			fmt.Printf("\nLook around: hutch template shell\nFreeze it:   hutch template snapshot\n")
@@ -321,7 +321,7 @@ func templateCommands() *cobra.Command {
 				return err
 			}
 			var t api.Template
-			if err := rpc.CallOutput(ctx, sess, api.TemplateSnapshot, p, &t, os.Stdout, os.Stderr); err != nil {
+			if err := callOperation(ctx, sess, api.TemplateSnapshot, p, &t, os.Stdout, os.Stderr); err != nil {
 				return err
 			}
 			fmt.Printf("New boxes in this project start from v%d: hutch new \"<prompt>\"\n", t.Version)
@@ -343,7 +343,7 @@ func templateCommands() *cobra.Command {
 				return err
 			}
 			var b api.Box
-			if err := rpc.CallOutput(ctx, sess, api.TemplateBox, p, &b, os.Stderr, os.Stderr); err != nil {
+			if err := callOperation(ctx, sess, api.TemplateBox, p, &b, os.Stderr, os.Stderr); err != nil {
 				return err
 			}
 			return openShell(ctx, sess, b.ID)
@@ -452,7 +452,7 @@ func templateThread(ctx context.Context, sess *yamux.Session, cfg *config.Config
 		return err
 	}
 	var b api.Box
-	if err := rpc.CallOutput(ctx, sess, api.TemplateBox, p, &b, os.Stderr, os.Stderr); err != nil {
+	if err := callOperation(ctx, sess, api.TemplateBox, p, &b, os.Stderr, os.Stderr); err != nil {
 		return err
 	}
 	if len(args) > 0 && agent.cmd == "" {

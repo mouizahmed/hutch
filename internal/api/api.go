@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
@@ -138,7 +139,58 @@ const (
 	// The lead hands another machine the lead, and tells the rest where it is.
 	WorkerTakeLead = "worker.take_lead"
 	WorkerLead     = "worker.lead"
+	// Long box operations run on hutchd's own lifetime, not their caller's; these
+	// list, read and cancel them.
+	OperationList   = "operation.list"
+	OperationGet    = "operation.get"
+	OperationCancel = "operation.cancel"
 )
+
+// OperationState is where a long operation is. A running operation ends done,
+// failed, or canceled; interrupted is one hutchd stopped before it finished.
+type OperationState string
+
+const (
+	OperationRunning     OperationState = "running"
+	OperationDone        OperationState = "done"
+	OperationFailed      OperationState = "failed"
+	OperationCanceled    OperationState = "canceled"
+	OperationInterrupted OperationState = "interrupted"
+)
+
+// What a long operation does.
+const (
+	OpMove             = "move"
+	OpResize           = "resize"
+	OpFork             = "fork"
+	OpBoot             = "boot"
+	OpTemplateBox      = "template_box"
+	OpTemplateBuild    = "template_build"
+	OpTemplateSnapshot = "template_snapshot"
+	OpTemplateDoctor   = "template_doctor"
+	OpProjectCreate    = "project_create"
+)
+
+// An Operation is a long box operation hutchd runs on its own, whoever started
+// it: a caller that goes away stops following it, and it carries on.
+type Operation struct {
+	ID      string         `json:"id"`
+	Kind    string         `json:"kind" doc:"move, resize, fork, boot, template_box, template_build, template_snapshot, template_doctor or project_create"`
+	Box     string         `json:"box,omitempty" doc:"The box it works on, when it has one"`
+	State   OperationState `json:"state" doc:"running, done, failed, canceled or interrupted"`
+	Started time.Time      `json:"started"`
+	Ended   *time.Time     `json:"ended,omitempty"`
+	Error   string         `json:"error,omitempty" doc:"Why it failed, was canceled or was interrupted"`
+	// Result is what the operation returned, as JSON, once it is done. It is what
+	// the endpoint that started it answers with: for a move, resize or project
+	// operation, that endpoint's done event.
+	Result json.RawMessage `json:"result,omitempty"`
+}
+
+// OperationListParams: all includes operations that ended in the last 24 hours.
+type OperationListParams struct {
+	All bool `json:"all,omitempty"`
+}
 
 // Check is one hutch doctor result: Status ok, warn, or fail, with a fix for the others.
 type Check struct {
@@ -861,6 +913,8 @@ type Event struct {
 	Box    *Box      `json:"box,omitempty"`
 	Thread *Thread   `json:"thread,omitempty"`
 	Worker *Worker   `json:"worker,omitempty"`
+	// Operation is a long operation's new state.
+	Operation *Operation `json:"operation,omitempty"`
 	// ID and N name what was removed; ID and Usage, whose usage changed.
 	ID    string     `json:"id,omitempty"`
 	N     int        `json:"n,omitempty"`
@@ -884,6 +938,9 @@ const (
 	EventSynced EventType = "synced"
 	// EventUsage is a box's new usage (ID, Usage), at most every UsageEvery.
 	EventUsage EventType = "usage"
+	// EventOperation is a long operation as it is now, sent as it starts and
+	// when it ends; a stream also starts with the running ones.
+	EventOperation EventType = "operation"
 )
 
 // UsageEvery is how often a busy box's usage events come at most.

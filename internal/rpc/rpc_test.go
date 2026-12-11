@@ -1,6 +1,7 @@
 package rpc
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -201,5 +202,50 @@ func TestErrorKindCrossesCall(t *testing.T) {
 	}
 	if err := Call(t.Context(), client, "broken", struct{}{}, nil); err == nil || KindOf(err) != "" {
 		t.Fatalf("got %v (%q)", err, KindOf(err))
+	}
+}
+
+// A call that follows an operation learns its ID before any output, and a
+// plain CallOutput ignores the frame.
+func TestOperationFrameReachesTheCaller(t *testing.T) {
+	a, b := net.Pipe()
+	cfg := yamux.DefaultConfig()
+	cfg.LogOutput = io.Discard
+	client, err := yamux.Client(a, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := yamux.Server(b, cfg)
+	if err != nil {
+		client.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		client.Close()
+		server.Close()
+	})
+	mux := Mux{"op": Typed(func(_ context.Context, _ struct{}, out *Out) (any, error) {
+		_ = out.Operation("op-1")
+		_ = out.Stdout([]byte("hello"))
+		return "done", nil
+	})}
+	go Serve(t.Context(), server, mux, nil)
+
+	var id, got string
+	var out bytes.Buffer
+	if err := CallFollow(t.Context(), client, "op", struct{}{}, &got, &out, &out, func(op string) { id = op }); err != nil {
+		t.Fatal(err)
+	}
+	if id != "op-1" || got != "done" || out.String() != "hello" {
+		t.Fatalf("id %q, result %q, output %q", id, got, out.String())
+	}
+	out.Reset()
+	if err := CallOutput(t.Context(), client, "op", struct{}{}, &got, &out, &out); err != nil || out.String() != "hello" {
+		t.Fatalf("CallOutput: %v, output %q", err, out.String())
+	}
+	// A handler called directly, without a connection, ignores it.
+	var direct bytes.Buffer
+	if err := NewOutWriters(&direct, &direct).Operation("op-2"); err != nil || direct.Len() != 0 {
+		t.Fatalf("direct: %v, wrote %q", err, direct.String())
 	}
 }

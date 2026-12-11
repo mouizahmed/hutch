@@ -183,6 +183,17 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
 	created     TIMESTAMP NOT NULL,
 	PRIMARY KEY (token, op, key)
 );
+-- Long box operations (ops.go): their metadata, not their output.
+CREATE TABLE IF NOT EXISTS operations (
+	id      TEXT PRIMARY KEY,
+	kind    TEXT NOT NULL,
+	box     TEXT NOT NULL DEFAULT '',
+	state   TEXT NOT NULL,
+	started TIMESTAMP NOT NULL,
+	ended   TIMESTAMP,
+	error   TEXT NOT NULL DEFAULT '',
+	result  TEXT NOT NULL DEFAULT ''
+);
 CREATE INDEX IF NOT EXISTS events_box_id ON events(box_id, id DESC);
 CREATE INDEX IF NOT EXISTS boxes_worker_id ON boxes(worker_id);
 CREATE INDEX IF NOT EXISTS box_meta_project_id ON box_meta(project_id);

@@ -80,7 +80,7 @@ func doctorCommandFor(target string, fresh bool) *cobra.Command {
 						if err != nil {
 							return err
 						}
-						return rpc.CallOutput(cmd.Context(), sess, api.DoctorTemplate, p, &result, os.Stdout, os.Stderr)
+						return callOperation(cmd.Context(), sess, api.DoctorTemplate, p, &result, os.Stdout, os.Stderr)
 					}()
 					if checkErr != nil {
 						checks = append(checks, api.Check{Area: "template", Name: "check", Status: "fail", Detail: checkErr.Error(), Fix: "commit and push the recipe; run hutch init if this project is not registered; upgrade hutchd if it lacks this check"})

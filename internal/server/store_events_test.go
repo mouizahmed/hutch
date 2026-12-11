@@ -287,7 +287,12 @@ func TestHubTypedEqualityAndEventStreamCancel(t *testing.T) {
 	}
 
 	// eventStream unblocks reader goroutine promptly on ctx cancellation.
-	s := &Server{events: h}
+	st, err := openStore(filepath.Join(t.TempDir(), "state.db"), durable.NewKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.db.Close()
+	s := &Server{events: h, store: st}
 	h.mu.Lock()
 	h.dirty = false
 	h.mu.Unlock()

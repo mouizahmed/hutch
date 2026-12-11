@@ -1,0 +1,169 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/hashicorp/yamux"
+	"github.com/spf13/cobra"
+
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/rpc"
+)
+
+// callOperation calls a method that hutchd runs as an operation, and follows
+// it. Ctrl-C stops following: the operation goes on, and the error says how to
+// check it.
+func callOperation(ctx context.Context, sess *yamux.Session, method string, params, result any, stdout, stderr io.Writer) error {
+	var id string
+	err := rpc.CallFollow(ctx, sess, method, params, result, stdout, stderr, func(op string) { id = op })
+	if err != nil && ctx.Err() != nil && id != "" {
+		return fmt.Errorf("stopped following; the operation keeps running\n  hutch operations %s", id)
+	}
+	return err
+}
+
+// callOperationOrCancel is callOperation for work nobody wants once its caller
+// has gone, such as a throwaway box: Ctrl-C cancels the operation.
+func callOperationOrCancel(ctx context.Context, sess *yamux.Session, method string, params, result any, stdout, stderr io.Writer) error {
+	var id string
+	err := rpc.CallFollow(ctx, sess, method, params, result, stdout, stderr, func(op string) { id = op })
+	if err != nil && ctx.Err() != nil && id != "" {
+		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		_ = rpc.Call(c, sess, api.OperationCancel, api.IDParams{ID: id}, nil)
+	}
+	return err
+}
+
+func operationsCommand() *cobra.Command {
+	var all, asJSON bool
+	cmd := &cobra.Command{
+		Use:   "operations [id]",
+		Short: "List the box operations hutchd is running, or show one",
+		Long: `List the long operations hutchd is running: moves, resizes, template builds and
+new boxes. They run on hutchd, not on your terminal: Ctrl-C in hutch move stops
+following it, and hutchd stopping waits for them. --all adds those that ended in
+the last 24 hours. With an operation's ID, show it.`,
+		GroupID: "boxes",
+		Args:    cobra.MaximumNArgs(1),
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
+			if len(args) == 1 {
+				var op api.Operation
+				if err := rpc.Call(ctx, sess, api.OperationGet, api.IDParams{ID: args[0]}, &op); err != nil {
+					return err
+				}
+				if asJSON {
+					return printJSON(op)
+				}
+				printOperation(op)
+				return nil
+			}
+			var ops []api.Operation
+			if err := rpc.Call(ctx, sess, api.OperationList, api.OperationListParams{All: all}, &ops); err != nil {
+				return err
+			}
+			if asJSON {
+				if ops == nil {
+					ops = []api.Operation{}
+				}
+				return printJSON(ops)
+			}
+			if len(ops) == 0 {
+				fmt.Println("No operations running.")
+				return nil
+			}
+			return writeTable("ID\tKIND\tBOX\tSTATE\tSTARTED", func(tw io.Writer) {
+				for _, op := range ops {
+					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", op.ID, op.Kind, op.Box, op.State, ago(op.Started))
+				}
+			})
+		}),
+	}
+	cmd.Flags().BoolVar(&all, "all", false, "include operations that ended in the last 24 hours")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print as JSON")
+	cmd.AddCommand(&cobra.Command{
+		Use:   "cancel <id>",
+		Short: "Cancel a running operation",
+		Long: `Cancel a running operation through its own cancel path, as hutchd's stop does
+for those still running after five minutes: a move gives its box back to where
+it was.`,
+		Args: cobra.ExactArgs(1),
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
+			var op api.Operation
+			if err := rpc.Call(ctx, sess, api.OperationCancel, api.IDParams{ID: args[0]}, &op); err != nil {
+				return err
+			}
+			printOperation(op)
+			return nil
+		}),
+	})
+	return cmd
+}
+
+// operationSubject is what an operation does, and to what.
+func operationSubject(op api.Operation) string {
+	if op.Box == "" {
+		return op.Kind
+	}
+	return op.Kind + " " + op.Box
+}
+
+func printOperation(op api.Operation) {
+	fmt.Printf("%s  %s, %s", op.ID, operationSubject(op), op.State)
+	if op.Ended != nil {
+		fmt.Printf(" after %s", op.Ended.Sub(op.Started).Round(time.Second))
+	} else {
+		fmt.Printf(" for %s", time.Since(op.Started).Round(time.Second))
+	}
+	fmt.Println()
+	if op.Error != "" {
+		fmt.Println(op.Error)
+	}
+	if len(op.Result) > 0 {
+		fmt.Println(strings.TrimSpace(string(op.Result)))
+	}
+}
+
+// waitForOperations waits until hutchd runs no operation, printing each one it
+// waits for and as it finishes. An older hutchd that doesn't know operations has none.
+func waitForOperations(ctx context.Context, sess *yamux.Session) error {
+	seen := map[string]api.Operation{}
+	for {
+		var ops []api.Operation
+		if err := rpc.Call(ctx, sess, api.OperationList, api.OperationListParams{}, &ops); err != nil {
+			if ctx.Err() == nil && strings.Contains(err.Error(), "unknown method") {
+				return nil
+			}
+			return err
+		}
+		running := map[string]bool{}
+		for _, op := range ops {
+			running[op.ID] = true
+			if _, ok := seen[op.ID]; !ok {
+				if len(seen) == 0 {
+					fmt.Println("  Waiting for running operations before restarting (Ctrl-C stops waiting and restarts nothing):")
+				}
+				fmt.Printf("    %s, running for %s: hutch operations %s\n", operationSubject(op), time.Since(op.Started).Round(time.Second), op.ID)
+			}
+			seen[op.ID] = op
+		}
+		for id, op := range seen {
+			if !running[id] {
+				fmt.Printf("    ✓ %s finished\n", operationSubject(op))
+				delete(seen, id)
+			}
+		}
+		if len(ops) == 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
+}

@@ -1,0 +1,97 @@
+package server
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/rpc"
+)
+
+func (s *Server) registerOperationRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /v1/operations", s.withAuth("boxes:read", s.httpOperations))
+	mux.HandleFunc("GET /v1/operations/{id}", s.withAuth("boxes:read", s.httpOperation))
+	mux.HandleFunc("POST /v1/operations/{id}/cancel", s.withAuth("boxes:write", s.httpOperationCancel))
+}
+
+// opVisible reports whether the token may see the operation: one on a box needs
+// the box; one without a box (a project's) needs a token that isn't limited to boxes.
+func opVisible(tok *api.APIToken, o api.Operation) bool {
+	if o.Box != "" {
+		return tok.AllowsBox(o.Box)
+	}
+	return len(tok.Boxes) == 0
+}
+
+// visibleOp is operation id as the token may see it; one it may not is as good as none.
+func (s *Server) visibleOp(tok *api.APIToken, id string) (*operation, api.Operation, error) {
+	op, info, err := s.findOp(id)
+	if err == nil && !opVisible(tok, info) {
+		err = rpc.Errorf(rpc.NotFound, "no operation %q", id)
+	}
+	return op, info, err
+}
+
+func (s *Server) httpOperations(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	all := r.URL.Query().Get("all")
+	ops, err := s.listOps(all == "1" || strings.EqualFold(all, "true"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	out := make([]api.Operation, 0, len(ops))
+	for _, o := range ops {
+		if opVisible(tok, o) {
+			out = append(out, o)
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// httpOperation reads an operation, or with Accept: text/event-stream follows
+// it: the output it kept, then what it prints, then its result or error.
+func (s *Server) httpOperation(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	op, info, err := s.visibleOp(tok, r.PathValue("id"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if !wantsSSE(r) {
+		writeJSON(w, http.StatusOK, info)
+		return
+	}
+	stream := newSSEOpStream(w, r)
+	stream.Operation(info.ID)
+	if op != nil {
+		if !stream.follow(r.Context(), op) {
+			return
+		}
+		info = op.snapshot()
+	}
+	switch info.State {
+	case api.OperationDone:
+		stream.DoneRaw(info.Result)
+	case api.OperationRunning: // recorded as running by a hutchd that has since stopped
+		stream.Error(errors.New(opInterrupted))
+	default:
+		msg := info.Error
+		if msg == "" {
+			msg = string(info.State)
+		}
+		stream.Error(errors.New(msg))
+	}
+}
+
+func (s *Server) httpOperationCancel(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	if _, _, err := s.visibleOp(tok, r.PathValue("id")); err != nil {
+		writeErr(w, err)
+		return
+	}
+	info, err := s.cancelOp(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, info)
+}

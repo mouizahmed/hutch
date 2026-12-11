@@ -121,15 +121,15 @@ func (s *Server) httpResizeBox(w http.ResponseWriter, r *http.Request, _ *api.AP
 		writeErr(w, err)
 		return
 	}
-	stream := newSSEOpStream(w, r)
 	raw, _ := json.Marshal(api.ResizeParams{ID: id, VCPUs: req.VCPUs, MemMiB: req.MemMiB, DiskBytes: req.DiskBytes})
-	res, err := s.boxResize(r.Context(), raw, stream.Out())
-	if err != nil {
-		stream.Error(err)
-		return
-	}
-	b := s.enrichBox(res.(api.Box))
-	stream.Done(http.StatusOK, opDoneHTTPResponse{Box: &b})
+	s.runOp(w, r, api.OpResize, id, http.StatusOK, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
+		res, err := s.boxResize(ctx, raw, out)
+		if err != nil {
+			return opDoneHTTPResponse{}, err
+		}
+		b := s.enrichBox(res.(api.Box))
+		return opDoneHTTPResponse{Box: &b}, nil
+	})
 }
 
 type moveHTTPRequest struct {
@@ -148,20 +148,20 @@ func (s *Server) httpMoveBox(w http.ResponseWriter, r *http.Request, _ *api.APIT
 		writeErr(w, err)
 		return
 	}
-	stream := newSSEOpStream(w, r)
 	raw, _ := json.Marshal(api.MoveParams{ID: id, To: strings.TrimSpace(req.To)})
-	res, err := s.boxMove(r.Context(), raw, stream.Out())
-	if err != nil {
-		stream.Error(err)
-		return
-	}
-	mr := res.(api.MoveResult)
-	payload := opDoneHTTPResponse{Result: &mr}
-	if b, err := s.getBoxByID(r.Context(), id); err == nil {
-		b = s.enrichBox(b)
-		payload.Box = &b
-	}
-	stream.Done(http.StatusOK, payload)
+	s.runOp(w, r, api.OpMove, id, http.StatusOK, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
+		res, err := s.boxMove(ctx, raw, out)
+		if err != nil {
+			return opDoneHTTPResponse{}, err
+		}
+		mr := res.(api.MoveResult)
+		payload := opDoneHTTPResponse{Result: &mr}
+		if b, err := s.getBoxByID(ctx, id); err == nil {
+			b = s.enrichBox(b)
+			payload.Box = &b
+		}
+		return payload, nil
+	})
 }
 
 // prScript is hutch pr's: it refuses a detached HEAD, the default branch and

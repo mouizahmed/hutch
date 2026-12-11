@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -72,13 +73,41 @@ func main() {
 		return
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sig := make(chan os.Signal, 2)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-sig
+		// The lead drains its operations first, with the machine still running
+		// under them; a second signal stops at once.
+		if drain := drainOnStop.Load(); drain != nil {
+			drained := make(chan struct{})
+			go func() {
+				(*drain)()
+				close(drained)
+			}()
+			select {
+			case <-drained:
+			case <-sig:
+				log.Printf("stopping at once")
+				os.Exit(1)
+			}
+		}
+		cancel()
+	}()
 	if err := dispatch(ctx, *root, *fcVersion, *socket, args); err != nil {
 		fmt.Fprintln(os.Stderr, "hutchd:", err)
 		os.Exit(1)
 	}
 }
+
+// drainOnStop is set by a lead: what it does on the first SIGINT or SIGTERM
+// before stopping, which is to wait for its running operations.
+var drainOnStop atomic.Pointer[func()]
+
+// drainGrace is how long a stopping lead waits for running operations before it cancels them.
+const drainGrace = 5 * time.Minute
 
 func dispatch(ctx context.Context, root, fcVersion, socket string, args []string) error {
 	switch args[0] {
@@ -380,6 +409,9 @@ func run(ctx context.Context, root, fcVersion, socket string, args []string) err
 	if err != nil {
 		return err
 	}
+	// The lead's own worker runs here too, so it keeps running until the drain ends.
+	drain := func() { s.Drain(drainGrace) }
+	drainOnStop.Store(&drain)
 	a, b := net.Pipe()
 	go func() {
 		if err := agent.Start(ctx, w, *name, "").Serve(ctx, a); err != nil && ctx.Err() == nil {

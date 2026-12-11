@@ -150,7 +150,7 @@ func boxCommands() []*cobra.Command {
 					Credentials: append([]string{}, cfg.List("credentials")...), // never null: an empty list grants none
 					Agents:      true, TTL: ttl}
 				// Shows building the machine's default template, when a box waits for it.
-				if err := rpc.CallOutput(ctx, sess, api.BoxBoot, p, &b, os.Stdout, os.Stderr); err != nil {
+				if err := callOperation(ctx, sess, api.BoxBoot, p, &b, os.Stdout, os.Stderr); err != nil {
 					// A box that failed to boot is kept, so its console can be read.
 					var bs []api.Box
 					if rpc.Call(ctx, sess, api.BoxList, struct{}{}, &bs) == nil && slices.ContainsFunc(bs, func(x api.Box) bool { return x.ID == name }) {
@@ -167,11 +167,11 @@ func boxCommands() []*cobra.Command {
 				if dryRun {
 					return printPlan(ctx, sess, cfg, p, agent)
 				}
-				if err := rpc.CallOutput(ctx, sess, api.BoxFork, p, &b, os.Stdout, os.Stderr); err != nil {
+				if err := callOperation(ctx, sess, api.BoxFork, p, &b, os.Stdout, os.Stderr); err != nil {
 					return err
 				}
 			} else {
-				if err := rpc.Call(ctx, sess, api.BoxFork, api.ForkParams{Source: from, ID: name, Idle: idle, Credentials: cfg.List("credentials"), Allow: cfg.List("network.allow"), Egress: keys.EgressMode(cfg.String("network.egress")), Domains: cfg.List("network.domains"), Worker: on, TTL: ttl}, &b); err != nil {
+				if err := callOperation(ctx, sess, api.BoxFork, api.ForkParams{Source: from, ID: name, Idle: idle, Credentials: cfg.List("credentials"), Allow: cfg.List("network.allow"), Egress: keys.EgressMode(cfg.String("network.egress")), Domains: cfg.List("network.domains"), Worker: on, TTL: ttl}, &b, io.Discard, io.Discard); err != nil {
 					return err
 				}
 			}
@@ -210,7 +210,7 @@ name). The copy is made on the machine the box is on.`,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			start := time.Now()
 			var b api.Box
-			if err := rpc.Call(ctx, sess, api.BoxForkNow, api.ForkParams{Source: args[0], ID: forkName, Branch: forkBranch, Worker: forkOn, TTL: forkTTL}, &b); err != nil {
+			if err := callOperation(ctx, sess, api.BoxForkNow, api.ForkParams{Source: args[0], ID: forkName, Branch: forkBranch, Worker: forkOn, TTL: forkTTL}, &b, io.Discard, io.Discard); err != nil {
 				return err
 			}
 			if forkJSON {
@@ -697,7 +697,7 @@ func moveCommand() *cobra.Command {
 		Args:    cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			var r api.MoveResult
-			if err := rpc.CallOutput(ctx, sess, api.BoxMove, api.MoveParams{ID: args[0], To: to}, &r, os.Stdout, os.Stderr); err != nil {
+			if err := callOperation(ctx, sess, api.BoxMove, api.MoveParams{ID: args[0], To: to}, &r, os.Stdout, os.Stderr); err != nil {
 				return err
 			}
 			switch r.Kind {
@@ -744,7 +744,7 @@ disk only grows. If the box no longer fits its worker, it moves to one that fits
 				return fmt.Errorf("give --cpu, --memory, or --disk")
 			}
 			return withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
-				return rpc.CallOutput(ctx, sess, api.BoxResize, p, nil, os.Stdout, os.Stderr)
+				return callOperation(ctx, sess, api.BoxResize, p, nil, os.Stdout, os.Stderr)
 			})(cmd, args)
 		},
 	}

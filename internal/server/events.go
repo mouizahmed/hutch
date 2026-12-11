@@ -218,6 +218,7 @@ func (s *Server) eventStream(ctx context.Context, _ json.RawMessage, conn net.Co
 	}
 	ch, start := s.events.subscribe()
 	defer s.events.unsubscribe(ch)
+	start = append(s.runningOpEvents(), start...)
 	if s.events.isDirty() {
 		s.changed()
 	}
@@ -248,6 +249,19 @@ func (s *Server) eventStream(ctx context.Context, _ json.RawMessage, conn net.Co
 			return nil
 		}
 	}
+}
+
+// runningOpEvents are the running operations as events, for a stream to start with.
+func (s *Server) runningOpEvents() []api.Event {
+	ops, err := s.store.ops(false)
+	if err != nil {
+		return nil
+	}
+	events := make([]api.Event, len(ops))
+	for i := range ops {
+		events[i] = api.Event{Type: api.EventOperation, Operation: &ops[i]}
+	}
+	return events
 }
 
 func withoutThreads(b api.Box) api.Box {

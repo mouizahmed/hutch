@@ -167,7 +167,6 @@ type sseOpStream struct {
 	sse    bool
 	mu     sync.Mutex
 	buf    bytes.Buffer
-	out    *rpc.Out
 	closed bool
 }
 
@@ -185,24 +184,34 @@ func newSSEOpStream(w http.ResponseWriter, r *http.Request) *sseOpStream {
 		w.WriteHeader(http.StatusOK)
 		_ = s.rc.Flush()
 	}
-	s.out = rpc.NewOutWriters(
-		streamWriterFunc(func(b []byte) (int, error) {
-			s.emitLog("stdout", b)
-			return len(b), nil
-		}),
-		streamWriterFunc(func(b []byte) (int, error) {
-			s.emitLog("stderr", b)
-			return len(b), nil
-		}),
-	)
 	return s
 }
 
-type streamWriterFunc func([]byte) (int, error)
+// follow sends the operation's output until it ends; it reports false if the
+// request ended first.
+func (s *sseOpStream) follow(ctx context.Context, op *operation) bool {
+	return op.follow(ctx, func(stderr bool, b []byte) error {
+		name := "stdout"
+		if stderr {
+			name = "stderr"
+		}
+		s.emitLog(name, b)
+		return nil
+	}) == nil
+}
 
-func (f streamWriterFunc) Write(b []byte) (int, error) { return f(b) }
-
-func (s *sseOpStream) Out() *rpc.Out { return s.out }
+// Operation sends the ID of the operation the stream follows, first of its
+// events; a JSON response carries it in its operation field instead.
+func (s *sseOpStream) Operation(id string) {
+	if !s.sse {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data, _ := json.Marshal(map[string]any{"type": "operation", "id": id})
+	_, _ = fmt.Fprintf(s.w, "data: %s\n\n", data)
+	_ = s.rc.Flush()
+}
 
 func (s *sseOpStream) emitLog(stream string, b []byte) {
 	if len(b) == 0 {
@@ -241,6 +250,7 @@ type opDoneHTTPResponse struct {
 	Checks      *api.DoctorResult `json:"checks,omitempty"`
 	Result      *api.MoveResult   `json:"result,omitempty"`
 	Output      string            `json:"output,omitempty"`
+	Operation   string            `json:"operation,omitempty" doc:"The operation that ran it, which GET /v1/operations/{id} reads"`
 }
 
 func (s *sseOpStream) Done(status int, payload opDoneHTTPResponse) {
@@ -257,6 +267,23 @@ func (s *sseOpStream) Done(status int, payload opDoneHTTPResponse) {
 	}
 	payload.Type = "done"
 	data, _ := json.Marshal(payload)
+	_, _ = fmt.Fprintf(s.w, "data: %s\n\n", data)
+	_ = s.rc.Flush()
+}
+
+// DoneRaw ends an SSE stream with result, an operation's recorded result, as
+// the data of its done event.
+func (s *sseOpStream) DoneRaw(result json.RawMessage) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	s.closed = true
+	fields := map[string]json.RawMessage{}
+	_ = json.Unmarshal(result, &fields)
+	fields["type"] = json.RawMessage(`"done"`)
+	data, _ := json.Marshal(fields)
 	_, _ = fmt.Fprintf(s.w, "data: %s\n\n", data)
 	_ = s.rc.Flush()
 }
@@ -278,6 +305,30 @@ func (s *sseOpStream) Error(err error) {
 	})
 	_, _ = fmt.Fprintf(s.w, "data: %s\n\n", data)
 	_ = s.rc.Flush()
+}
+
+// runOp runs fn as an operation of kind and answers the request with it: its
+// ID, its output and its result, as server-sent events or one JSON response.
+// The request ending stops the answer, not the operation.
+func (s *Server) runOp(w http.ResponseWriter, r *http.Request, kind, box string, status int, fn func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error)) {
+	op, err := s.startOp(kind, box, func(ctx context.Context, out *rpc.Out) (any, error) { return fn(ctx, out) })
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	stream := newSSEOpStream(w, r)
+	stream.Operation(op.info.ID)
+	if !stream.follow(r.Context(), op) {
+		return
+	}
+	res, err := op.outcome()
+	if err != nil {
+		stream.Error(err)
+		return
+	}
+	done := res.(opDoneHTTPResponse)
+	done.Operation = op.info.ID
+	stream.Done(status, done)
 }
 
 func (s *Server) httpProjects(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
@@ -422,57 +473,52 @@ func (s *Server) httpProjectCreate(w http.ResponseWriter, r *http.Request, _ *ap
 		return
 	}
 
-	stream := newSSEOpStream(w, r)
-	stdout, _ := stream.Out().Writers()
-	proj, err := s.store.addProject(repoID, slugFor(repoID))
-	if err != nil {
-		stream.Error(err)
-		return
-	}
-	fmt.Fprintf(stdout, "==> Registered %s (slug %s)\n", proj.ID, proj.Slug)
-
-	tplReq := projectTemplateHTTPRequest{
-		ID:     proj.ID,
-		Ref:    req.Ref,
-		VCPUs:  req.VCPUs,
-		MemMiB: req.MemMiB,
-		DiskGB: req.DiskGB,
-		Image:  req.Image,
-	}
-
-	if mode == "template_box" {
-		tp, err := s.baseWebTemplateParams(proj, tplReq, nil)
+	s.runOp(w, r, api.OpProjectCreate, "", http.StatusCreated, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
+		stdout, _ := out.Writers()
+		proj, err := s.store.addProject(repoID, slugFor(repoID))
 		if err != nil {
-			stream.Error(err)
-			return
+			return opDoneHTTPResponse{}, err
+		}
+		fmt.Fprintf(stdout, "==> Registered %s (slug %s)\n", proj.ID, proj.Slug)
+
+		tplReq := projectTemplateHTTPRequest{
+			ID:     proj.ID,
+			Ref:    req.Ref,
+			VCPUs:  req.VCPUs,
+			MemMiB: req.MemMiB,
+			DiskGB: req.DiskGB,
+			Image:  req.Image,
+		}
+
+		if mode == "template_box" {
+			tp, err := s.baseWebTemplateParams(proj, tplReq, nil)
+			if err != nil {
+				return opDoneHTTPResponse{}, err
+			}
+			raw, _ := json.Marshal(tp)
+			res, err := s.templateBox(ctx, raw, out)
+			if err != nil {
+				return opDoneHTTPResponse{}, err
+			}
+			b := res.(api.Box)
+			done := opDoneHTTPResponse{Project: &proj, Box: &b}
+			s.startSetupAgent(ctx, proj, b.ID, &done)
+			return done, nil
+		}
+
+		// mode == "build_snapshot": clone via template box, inspect .hutch/ recipe at remote HEAD, build & snapshot v1.
+		tp, err := s.resolveWebTemplateParams(ctx, proj, tplReq, out)
+		if err != nil {
+			return opDoneHTTPResponse{}, err
 		}
 		raw, _ := json.Marshal(tp)
-		res, err := s.templateBox(r.Context(), raw, stream.Out())
+		tmpl, err := s.templateSnapshot(ctx, raw, out)
 		if err != nil {
-			stream.Error(err)
-			return
+			return opDoneHTTPResponse{}, err
 		}
-		b := res.(api.Box)
-		done := opDoneHTTPResponse{Project: &proj, Box: &b}
-		s.startSetupAgent(r.Context(), proj, b.ID, &done)
-		stream.Done(http.StatusCreated, done)
-		return
-	}
-
-	// mode == "build_snapshot": clone via template box, inspect .hutch/ recipe at remote HEAD, build & snapshot v1.
-	tp, err := s.resolveWebTemplateParams(r.Context(), proj, tplReq, stream.Out())
-	if err != nil {
-		stream.Error(err)
-		return
-	}
-	raw, _ := json.Marshal(tp)
-	tmpl, err := s.templateSnapshot(r.Context(), raw, stream.Out())
-	if err != nil {
-		stream.Error(err)
-		return
-	}
-	t := tmpl.(api.Template)
-	stream.Done(http.StatusCreated, opDoneHTTPResponse{Project: &proj, Template: &t})
+		t := tmpl.(api.Template)
+		return opDoneHTTPResponse{Project: &proj, Template: &t}, nil
+	})
 }
 
 type projectDeleteHTTPRequest struct {
@@ -516,34 +562,32 @@ func (s *Server) httpProjectTemplateBox(w http.ResponseWriter, r *http.Request, 
 		writeErr(w, err)
 		return
 	}
-	stream := newSSEOpStream(w, r)
-	tp, err := s.baseWebTemplateParams(proj, req, nil)
-	if err != nil {
-		stream.Error(err)
-		return
-	}
-	_, notThere := s.store.box(templateBoxID(proj))
-	raw, _ := json.Marshal(tp)
-	res, err := s.templateBox(r.Context(), raw, stream.Out())
-	if err != nil {
-		stream.Error(err)
-		return
-	}
-	b := res.(api.Box)
-	if b.State != api.BoxRunning {
-		if _, err := s.awake(r.Context(), b.ID); err != nil {
-			stream.Error(err)
-			return
+	s.runOp(w, r, api.OpTemplateBox, templateBoxID(proj), http.StatusOK, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
+		tp, err := s.baseWebTemplateParams(proj, req, nil)
+		if err != nil {
+			return opDoneHTTPResponse{}, err
 		}
-		if refreshed, err := s.store.box(b.ID); err == nil {
-			b = refreshed
+		_, notThere := s.store.box(templateBoxID(proj))
+		raw, _ := json.Marshal(tp)
+		res, err := s.templateBox(ctx, raw, out)
+		if err != nil {
+			return opDoneHTTPResponse{}, err
 		}
-	}
-	done := opDoneHTTPResponse{Box: &b}
-	if notThere != nil { // a box that was already there keeps its work: no new agent
-		s.startSetupAgent(r.Context(), proj, b.ID, &done)
-	}
-	stream.Done(http.StatusOK, done)
+		b := res.(api.Box)
+		if b.State != api.BoxRunning {
+			if _, err := s.awake(ctx, b.ID); err != nil {
+				return opDoneHTTPResponse{}, err
+			}
+			if refreshed, err := s.store.box(b.ID); err == nil {
+				b = refreshed
+			}
+		}
+		done := opDoneHTTPResponse{Box: &b}
+		if notThere != nil { // a box that was already there keeps its work: no new agent
+			s.startSetupAgent(ctx, proj, b.ID, &done)
+		}
+		return done, nil
+	})
 }
 
 // startSetupAgent writes the setup prompt into a template box that was just
@@ -576,20 +620,19 @@ func (s *Server) httpProjectTemplateBuild(w http.ResponseWriter, r *http.Request
 		writeErr(w, err)
 		return
 	}
-	stream := newSSEOpStream(w, r)
-	tp, err := s.resolveWebTemplateParams(r.Context(), proj, req, stream.Out())
-	if err != nil {
-		stream.Error(err)
-		return
-	}
-	raw, _ := json.Marshal(tp)
-	res, err := s.templateBuild(r.Context(), raw, stream.Out())
-	if err != nil {
-		stream.Error(err)
-		return
-	}
-	b := res.(api.Box)
-	stream.Done(http.StatusOK, opDoneHTTPResponse{Box: &b, Commit: tp.Commit})
+	s.runOp(w, r, api.OpTemplateBuild, templateBoxID(proj), http.StatusOK, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
+		tp, err := s.resolveWebTemplateParams(ctx, proj, req, out)
+		if err != nil {
+			return opDoneHTTPResponse{}, err
+		}
+		raw, _ := json.Marshal(tp)
+		res, err := s.templateBuild(ctx, raw, out)
+		if err != nil {
+			return opDoneHTTPResponse{}, err
+		}
+		b := res.(api.Box)
+		return opDoneHTTPResponse{Box: &b, Commit: tp.Commit}, nil
+	})
 }
 
 func (s *Server) httpProjectTemplateSnapshot(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -603,20 +646,19 @@ func (s *Server) httpProjectTemplateSnapshot(w http.ResponseWriter, r *http.Requ
 		writeErr(w, err)
 		return
 	}
-	stream := newSSEOpStream(w, r)
-	tp, err := s.resolveWebTemplateParams(r.Context(), proj, req, stream.Out())
-	if err != nil {
-		stream.Error(err)
-		return
-	}
-	raw, _ := json.Marshal(tp)
-	res, err := s.templateSnapshot(r.Context(), raw, stream.Out())
-	if err != nil {
-		stream.Error(err)
-		return
-	}
-	t := res.(api.Template)
-	stream.Done(http.StatusOK, opDoneHTTPResponse{Template: &t})
+	s.runOp(w, r, api.OpTemplateSnapshot, templateBoxID(proj), http.StatusOK, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
+		tp, err := s.resolveWebTemplateParams(ctx, proj, req, out)
+		if err != nil {
+			return opDoneHTTPResponse{}, err
+		}
+		raw, _ := json.Marshal(tp)
+		res, err := s.templateSnapshot(ctx, raw, out)
+		if err != nil {
+			return opDoneHTTPResponse{}, err
+		}
+		t := res.(api.Template)
+		return opDoneHTTPResponse{Template: &t}, nil
+	})
 }
 
 func (s *Server) httpProjectDoctor(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -630,20 +672,19 @@ func (s *Server) httpProjectDoctor(w http.ResponseWriter, r *http.Request, _ *ap
 		writeErr(w, err)
 		return
 	}
-	stream := newSSEOpStream(w, r)
-	tp, err := s.resolveWebTemplateParams(r.Context(), proj, req, stream.Out())
-	if err != nil {
-		stream.Error(err)
-		return
-	}
-	raw, _ := json.Marshal(tp)
-	res, err := s.doctorTemplate(r.Context(), raw, stream.Out())
-	if err != nil {
-		stream.Error(err)
-		return
-	}
-	checks := res.(api.DoctorResult)
-	stream.Done(http.StatusOK, opDoneHTTPResponse{Checks: &checks, Commit: tp.Commit})
+	s.runOp(w, r, api.OpTemplateDoctor, templateBoxID(proj), http.StatusOK, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
+		tp, err := s.resolveWebTemplateParams(ctx, proj, req, out)
+		if err != nil {
+			return opDoneHTTPResponse{}, err
+		}
+		raw, _ := json.Marshal(tp)
+		res, err := s.doctorTemplate(ctx, raw, out)
+		if err != nil {
+			return opDoneHTTPResponse{}, err
+		}
+		checks := res.(api.DoctorResult)
+		return opDoneHTTPResponse{Checks: &checks, Commit: tp.Commit}, nil
+	})
 }
 
 func (s *Server) httpProjectSecretsGet(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {

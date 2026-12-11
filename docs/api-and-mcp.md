@@ -67,9 +67,21 @@ Scopes: `admin`, `boxes:read`, `boxes:write`, `exec`, `run`, `events`. Add `--bo
 - `/v1/projects/*` — create, delete, detail, GitHub repos, template build/snapshot/doctor (SSE) and secret files
 - `/v1/user*`, `/v1/auth*`, `GET /v1/agents`, `/v1/session` — user layer (config files, MCP servers, git identity), logins and OAuth, agent adapters, and the console's session cookie (all but `/v1/agents` and `/v1/session` need `admin`)
 - `/v1/workers/*`, `POST /v1/config/validate` — enroll, drain, undrain and remove machines; check a config document (`admin`)
-- `GET /v1/events` — SSE stream of box/thread/worker updates
+- `GET /v1/events` — SSE stream of box/thread/worker updates, and an `operation` event each time a long operation starts or ends
+- `GET /v1/operations`, `GET /v1/operations/{id}`, `POST /v1/operations/{id}/cancel` — long box operations; see [Long operations](#long-operations)
 - `GET/POST /v1/tokens`, `DELETE /v1/tokens/{id}` (`admin` scope)
 - `POST /mcp` — authenticated Streamable HTTP MCP endpoint (enforces token scopes & box allowlists)
+
+### Long operations
+
+A move, a resize, a template build or snapshot, a project's setup, and `hutch new` run on `hutchd`'s own lifetime, not their caller's: a closed tab, a dropped connection or Ctrl-C stops following the operation, and it carries on. Each is recorded with an `id`, its `kind`, its `box` if it has one, its `state` (`running`, `done`, `failed`, `canceled`, or `interrupted` when `hutchd` stopped before it finished), `started`, `ended`, `error`, and its `result` once done.
+
+- A streamed operation's first event is `{"type":"operation","id":"op-..."}`, then `log` events, then `done` or `error`. A JSON response has the same `id` in its `operation` field.
+- `GET /v1/operations` lists the running ones, or with `?all=1` those that ended in the last 24 hours too; finished operations are kept that long. `GET /v1/operations/{id}` reads one. With `Accept: text/event-stream` it follows one again: the last 256 KiB of its output, then what it prints, then `done` with its result or `error`. Output isn't kept across a `hutchd` restart.
+- `POST /v1/operations/{id}/cancel` cancels a running one through its own cancel path, as the stop does, and answers with it once it has stopped (409 if it isn't running).
+- Reading needs `boxes:read` and cancelling `boxes:write`. A token restricted to boxes sees only operations on them.
+- `hutchd` stopping (a restart, `hutch machine upgrade`) refuses new operations with 503 `unavailable` ("hutchd is restarting; try again in a moment"), waits up to 5 minutes for the running ones, then cancels the rest and gives them 30 seconds to stop. `hutch machine upgrade` waits for running operations first.
+- The CLI has `hutch operations`, `hutch operations <id>` and `hutch operations cancel <id>`; MCP has `hutch_list_operations` and `hutch_get_operation`.
 
 ### Running commands
 
@@ -163,10 +175,11 @@ Normalized event types: `session`, `text`, `thinking`, `tool_use`, `tool_result`
 
 ## 3. MCP Server (`hutch mcp`)
 
-`hutch mcp` runs a standard JSON-RPC 2.0 MCP server (`protocolVersion: 2025-03-26`) exposing 18 tools (`hutch_list_machines`, `hutch_drain_machine`, `hutch_undrain_machine`, `hutch_list_boxes`, `hutch_get_box`, `hutch_create_box`, `hutch_exec`, `hutch_run_once`, `hutch_get_command`, `hutch_run_agent`, `hutch_read_file`, `hutch_write_file`, `hutch_git_diff`, `hutch_wake_box`, `hutch_sleep_box`, `hutch_remove_box`, `hutch_fork_box`, `hutch_wait`) and resources (`hutch://boxes`, `hutch://boxes/{id}`).
+`hutch mcp` runs a standard JSON-RPC 2.0 MCP server (`protocolVersion: 2025-03-26`) exposing 20 tools (`hutch_list_machines`, `hutch_drain_machine`, `hutch_undrain_machine`, `hutch_list_boxes`, `hutch_get_box`, `hutch_list_operations`, `hutch_get_operation`, `hutch_create_box`, `hutch_exec`, `hutch_run_once`, `hutch_get_command`, `hutch_run_agent`, `hutch_read_file`, `hutch_write_file`, `hutch_git_diff`, `hutch_wake_box`, `hutch_sleep_box`, `hutch_remove_box`, `hutch_fork_box`, `hutch_wait`) and resources (`hutch://boxes`, `hutch://boxes/{id}`).
 
 - `hutch_list_machines` requires `boxes:read` and excludes removed machines. Each entry gives the ID, name, online, lead and draining flags, runtime, CPU count, free memory in MiB and free disk in bytes. Free memory estimates capacity from awake boxes' reservations, using reported usage for gVisor when available. Placement also applies the machine’s configured limits. Pass the name of an online, non-draining machine with a compatible runtime and sufficient capacity as `worker` to `hutch_fork_box`.
 - `hutch_drain_machine` and `hutch_undrain_machine` require `admin` and take a machine `id`. Draining stops new placements. Undraining allows them again.
+- `hutch_list_operations` (`all` includes those that ended in the last 24 hours) and `hutch_get_operation` (`id`) require `boxes:read` and read long operations, as `GET /v1/operations` does.
 - `hutch_create_box` takes the same fields as `POST /v1/boxes`: `id`, `project`, `image`, `branch`, `worker`, `vcpus`, `mem_mib`, `disk_bytes`, `from` (copy a box), `egress` (`open`, `allowlist` or `deny`) with `domains`, and `thread`, a terminal to start once the box exists: `{"agent": "codex", "prompt": "...", "model": "...", "provider": "..."}` or `{"cmd": "..."}` (`cmd` can't be combined with the others). It returns the box and the started `thread`; if the terminal fails to start, the box stays and `thread_error` says why. `dry_run: true` (with a `project`) returns the placement plan and creates nothing.
 - `hutch_exec` takes `env`, `stdin`, `timeout` (default 300, at most 3600 seconds) and `detach`, as `POST /v1/boxes/{id}/exec` does, and returns `timed_out`. A detached run returns a command; `hutch_get_command` (`box`, `id`) reads its status and output.
 - `hutch_run_once` runs a command in a new box and removes it, as `POST /v1/run` does: `command` or `argv`, `files` (text by path under `/workspace`), `dir`, `env`, `timeout`, `from` or `image`, and `keep`. It returns `box`, `kept`, `exit_code`, `stdout`, `stderr` and `timed_out`.

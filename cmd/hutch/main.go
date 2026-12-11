@@ -64,7 +64,7 @@ func newRoot() *cobra.Command {
 	root.AddCommand(forwardCommands()...)
 	root.AddCommand(statusCommand(), eventsCommand())
 	root.AddCommand(setupCommands()...)
-	root.AddCommand(moveCommand(), resizeCommand(), doctorCommand())
+	root.AddCommand(moveCommand(), resizeCommand(), operationsCommand(), doctorCommand())
 	root.AddCommand(configCommands(), initCommand(), templateCommands(), projectCommands(), sizesCommand(), userCommands(), loginCommand(), authCommands(), apiCommands(), webCommand(), mcpCommand())
 
 	setHelp(root)

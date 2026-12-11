@@ -29,6 +29,9 @@ const (
 	FrameStdout = "stdout"
 	FrameStderr = "stderr"
 	FrameExit   = "exit"
+	// FrameOperation names the operation a call follows; the call goes on
+	// without its caller if it goes away.
+	FrameOperation = "operation"
 )
 
 type Frame struct {
@@ -38,6 +41,8 @@ type Frame struct {
 	Code     Kind            `json:"code,omitempty"` // an error frame's Kind
 	Data     []byte          `json:"data,omitempty"`
 	ExitCode int             `json:"exit_code,omitempty"`
+	// Operation is an operation frame's operation ID.
+	Operation string `json:"operation,omitempty"`
 }
 
 // Out sends intermediate frames (output streams) from a handler.
@@ -64,6 +69,9 @@ func (o *Out) send(f Frame) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.stdout != nil || o.stderr != nil {
+		if f.Type == FrameOperation {
+			return nil
+		}
 		w := o.stdout
 		if f.Type == FrameStderr {
 			w = o.stderr
@@ -79,6 +87,14 @@ func (o *Out) send(f Frame) error {
 
 func (o *Out) Stdout(b []byte) error { return o.send(Frame{Type: FrameStdout, Data: b}) }
 func (o *Out) Stderr(b []byte) error { return o.send(Frame{Type: FrameStderr, Data: b}) }
+
+// Operation tells the caller which operation its call follows.
+func (o *Out) Operation(id string) error {
+	if o == nil {
+		return nil
+	}
+	return o.send(Frame{Type: FrameOperation, Operation: id})
+}
 
 // Writers adapts Out to io.Writers for stdout and stderr; a nil Out (a handler
 // called directly) discards.
@@ -218,8 +234,19 @@ func Call(ctx context.Context, sess *yamux.Session, method string, params, resul
 
 // CallOutput calls a method that streams output before its result.
 func CallOutput(ctx context.Context, sess *yamux.Session, method string, params, result any, stdout, stderr io.Writer) error {
+	return CallFollow(ctx, sess, method, params, result, stdout, stderr, nil)
+}
+
+// CallFollow is CallOutput for a method that runs as an operation: onOperation,
+// if not nil, gets the operation's ID before any output. When ctx ends the call
+// stops following; the operation goes on.
+func CallFollow(ctx context.Context, sess *yamux.Session, method string, params, result any, stdout, stderr io.Writer, onOperation func(id string)) error {
 	return Stream(ctx, sess, method, params, func(f Frame) error {
 		switch f.Type {
+		case FrameOperation:
+			if onOperation != nil {
+				onOperation(f.Operation)
+			}
 		case FrameStdout:
 			_, err := stdout.Write(f.Data)
 			return err

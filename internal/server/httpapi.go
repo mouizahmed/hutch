@@ -118,6 +118,7 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("GET /v1/boxes/{id}/ports/{port}/link", s.withBoxAuth("boxes:read", s.httpPortPreviewLink))
 
 	s.registerBoxOpRoutes(mux)
+	s.registerOperationRoutes(mux)
 	s.registerWorkspaceRoutes(mux)
 	s.registerGitRoutes(mux)
 
@@ -284,6 +285,8 @@ func writeErr(w http.ResponseWriter, err error) {
 		status = http.StatusConflict
 	case rpc.Invalid:
 		status = http.StatusBadRequest
+	case rpc.Unavailable:
+		status = http.StatusServiceUnavailable
 	case "":
 	}
 	writeJSONErrorCode(w, status, string(kind), err.Error())
@@ -1311,6 +1314,8 @@ func eventAllowedForToken(e api.Event, tok *api.APIToken) bool {
 		return tok.AllowsBox(e.ID)
 	case api.EventAlert:
 		return e.Thread == nil || tok.AllowsBox(e.Thread.Box)
+	case api.EventOperation:
+		return e.Operation != nil && opVisible(tok, *e.Operation)
 	default:
 		return true
 	}
@@ -1322,6 +1327,7 @@ func (s *Server) httpEvents(w http.ResponseWriter, r *http.Request, tok *api.API
 	}
 	ch, start := s.events.subscribe()
 	defer s.events.unsubscribe(ch)
+	start = append(s.runningOpEvents(), start...)
 	if s.events.isDirty() {
 		s.changed()
 	}
@@ -1544,6 +1550,35 @@ func (b *tokenMCPBackend) ListBoxes(ctx context.Context) ([]mcpserver.BoxInfo, e
 		out[i] = boxToMCPInfo(box)
 	}
 	return out, nil
+}
+
+func opToMCPInfo(o api.Operation) mcpserver.OperationInfo {
+	return mcpserver.OperationInfo{ID: o.ID, Kind: o.Kind, Box: o.Box, State: string(o.State), Started: o.Started, Ended: o.Ended, Error: o.Error, Result: o.Result}
+}
+
+func (b *tokenMCPBackend) ListOperations(_ context.Context, all bool) ([]mcpserver.OperationInfo, error) {
+	if err := b.checkScope("boxes:read"); err != nil {
+		return nil, err
+	}
+	ops, err := b.s.listOps(all)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]mcpserver.OperationInfo, 0, len(ops))
+	for _, o := range ops {
+		if opVisible(b.tok, o) {
+			out = append(out, opToMCPInfo(o))
+		}
+	}
+	return out, nil
+}
+
+func (b *tokenMCPBackend) GetOperation(_ context.Context, id string) (mcpserver.OperationInfo, error) {
+	if err := b.checkScope("boxes:read"); err != nil {
+		return mcpserver.OperationInfo{}, err
+	}
+	_, o, err := b.s.visibleOp(b.tok, id)
+	return opToMCPInfo(o), err
 }
 
 func (b *tokenMCPBackend) GetBox(ctx context.Context, id string) (mcpserver.BoxInfo, error) {

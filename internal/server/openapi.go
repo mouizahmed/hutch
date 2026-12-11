@@ -65,7 +65,7 @@ var (
 
 // opEvents are the event types of a long operation's stream; each event's
 // data has its type in a type field, done carries the result.
-var opEvents = []string{"log", "done", "error"}
+var opEvents = []string{"operation", "log", "done", "error"}
 
 func withWake(ps ...apiParam) []apiParam { return append([]apiParam{wakeParam}, ps...) }
 func gitQuery(ps ...apiParam) []apiParam { return append([]apiParam{wakeParam, wtParam}, ps...) }
@@ -73,7 +73,8 @@ func gitQuery(ps ...apiParam) []apiParam { return append([]apiParam{wakeParam, w
 // opStreamEvent is the data of a long operation's server-sent events: a log
 // line, the result (opDoneHTTPResponse, type done), or the error that ended it.
 type opStreamEvent struct {
-	Type   string `json:"type" doc:"log, done or error"`
+	Type   string `json:"type" doc:"operation, log, done or error"`
+	ID     string `json:"id,omitempty" doc:"The operation's ID, for operation, the first event: GET /v1/operations/{id} follows it again, and the operation goes on if this stream ends"`
 	Stream string `json:"stream,omitempty" doc:"stdout or stderr, for log"`
 	Text   string `json:"text,omitempty" doc:"The output, for log"`
 	Error  string `json:"error,omitempty" doc:"Why it failed, for error"`
@@ -87,7 +88,7 @@ var headlessEvents = []string{
 
 var apiEvents = []string{
 	string(api.EventBox), string(api.EventBoxRemoved), string(api.EventThread), string(api.EventThreadRemoved),
-	string(api.EventWorker), string(api.EventWorkerRemoved), string(api.EventAlert), string(api.EventSynced), string(api.EventUsage),
+	string(api.EventWorker), string(api.EventWorkerRemoved), string(api.EventAlert), string(api.EventSynced), string(api.EventUsage), string(api.EventOperation),
 }
 
 var apiOps = map[string]map[string]apiOp{
@@ -386,6 +387,29 @@ var apiOps = map[string]map[string]apiOp{
 		},
 	},
 
+	"/v1/operations": {
+		"get": {
+			summary:     "List long box operations: running ones, or with all, those that ended in the last 24 hours too",
+			description: "A move, resize, template build or snapshot, or project setup runs on hutchd's own lifetime: the request that started it ending, or its caller disconnecting, doesn't stop it. An operation's state is running, done, failed, canceled, or interrupted (hutchd stopped before it finished).",
+			query:       []apiParam{qBool("all", "Include operations that ended in the last 24 hours")},
+			resp:        ty[[]api.Operation](),
+		},
+	},
+	"/v1/operations/{id}": {
+		"get": {
+			summary:     "Read an operation, or with Accept: text/event-stream follow it again",
+			description: "The event stream replays the output kept (the last 256 KiB), then follows it live, then ends with done (its result) or error, as the request that started it did. An operation hutchd stopped, or one that ended before hutchd restarted, has no output to replay.",
+			resp:        ty[api.Operation](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent](),
+			other: map[int]string{http.StatusNotFound: "No such operation, or it ended more than 24 hours ago"},
+		},
+	},
+	"/v1/operations/{id}/cancel": {
+		"post": {
+			summary: "Cancel a running operation through its own cancel path, and wait briefly for it to stop",
+			resp:    ty[api.Operation](),
+			other:   map[int]string{http.StatusConflict: "The operation isn't running"},
+		},
+	},
 	"/v1/events": {
 		"get": {summary: "Subscribe to live box/worker/thread events over SSE", media: mediaSSE, events: apiEvents, event: ty[api.Event]()},
 	},
