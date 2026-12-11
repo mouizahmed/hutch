@@ -183,35 +183,47 @@ func PollDevice(ctx context.Context, cfg DeviceConfig, sess *DeviceSession) (*To
 	if cfg.API == "openai" {
 		return pollOpenAIDevice(ctx, cfg, sess)
 	}
+	client := httpClient(cfg.HTTPClient)
+	return waitDevice(ctx, sess, func() (*Token, bool, error) {
+		tok, errCode, errDesc, err := pollDeviceOnce(ctx, client, cfg, sess.DeviceCode)
+		if err != nil || tok != nil {
+			return tok, false, err
+		}
+		switch errCode {
+		case "authorization_pending":
+			return nil, false, nil
+		case "slow_down":
+			return nil, true, nil
+		case "expired_token":
+			return nil, false, errors.New("device code expired before approval")
+		case "access_denied":
+			return nil, false, errors.New("authorization was denied by the user")
+		}
+		if errDesc != "" {
+			return nil, false, fmt.Errorf("oauth device error (%s): %s", errCode, errDesc)
+		}
+		return nil, false, fmt.Errorf("oauth device error: %s", errCode)
+	})
+}
+
+// waitDevice calls poll until it returns a token or an error, waiting the
+// session's interval between calls; slower adds five seconds to it. It gives up
+// when the device code expires or ctx ends.
+func waitDevice(ctx context.Context, sess *DeviceSession, poll func() (tok *Token, slower bool, err error)) (*Token, error) {
 	interval := sess.Interval
 	if interval <= 0 {
 		interval = 5 * time.Second
 	}
-	client := httpClient(cfg.HTTPClient)
 	for {
 		if !sess.ExpiresAt.IsZero() && time.Now().UTC().After(sess.ExpiresAt) {
 			return nil, errors.New("device code expired before approval")
 		}
-		tok, errCode, errDesc, err := pollDeviceOnce(ctx, client, cfg, sess.DeviceCode)
-		if err != nil {
-			return nil, err
+		tok, slower, err := poll()
+		if err != nil || tok != nil {
+			return tok, err
 		}
-		if tok != nil {
-			return tok, nil
-		}
-		switch errCode {
-		case "authorization_pending":
-		case "slow_down":
+		if slower {
 			interval += 5 * time.Second
-		case "expired_token":
-			return nil, errors.New("device code expired before approval")
-		case "access_denied":
-			return nil, errors.New("authorization was denied by the user")
-		default:
-			if errDesc != "" {
-				return nil, fmt.Errorf("oauth device error (%s): %s", errCode, errDesc)
-			}
-			return nil, fmt.Errorf("oauth device error: %s", errCode)
 		}
 		t := time.NewTimer(interval)
 		select {
