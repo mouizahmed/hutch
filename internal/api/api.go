@@ -816,7 +816,6 @@ type SetStoreParams struct {
 	Store Store  `json:"store"`
 }
 
-// Thread is one agent session: a tmux window in the box's "hutch" session.
 // A Thread is a terminal in a box running an agent or a command, as the box last
 // reported it (threads.md).
 type Thread struct {

@@ -15,4 +15,4 @@ CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath \
 images/kernel/build.sh "$tmp"
 images/layer/build.sh "$tmp" "$uname_arch"
 tar -czf "$out/hutch-machine_${version}_linux_${arch}.tar.gz" -C "$tmp" \
-  hutchd hutch-guest "vmlinux-$uname_arch" "tmux-$uname_arch" terminfo.tar
+  hutchd hutch-guest "vmlinux-$uname_arch" terminfo.tar

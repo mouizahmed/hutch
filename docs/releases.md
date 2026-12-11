@@ -4,7 +4,7 @@ Releases provide CLI archives, matching machine bundles and build attestations. 
 
 ## Artifacts
 
-The release workflow builds static CLI binaries for Linux, macOS, and Windows, each for amd64 and arm64. The amd64 Linux machine bundle includes `hutchd`, `hutch-guest`, the guest kernel, static tmux, and terminfo. ARM clients can use an x86_64 machine; the daemon's arm64 runtime is not implemented yet and no arm64 machine bundle is released. Setup downloads the machine bundle matching the CLI version; the default userspace image is still built on the machine during setup.
+The release workflow builds static CLI binaries for Linux, macOS, and Windows, each for amd64 and arm64. The amd64 Linux machine bundle includes `hutchd`, `hutch-guest`, the guest kernel, and terminfo. ARM clients can use an x86_64 machine; the daemon's arm64 runtime is not implemented yet and no arm64 machine bundle is released. Setup downloads the machine bundle matching the CLI version; the default userspace image is still built on the machine during setup.
 
 Run a build rehearsal with the release workflow's manual dispatch and an explicit version. It uploads workflow artifacts without creating a release. Local build commands are:
 

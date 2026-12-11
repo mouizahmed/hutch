@@ -44,7 +44,7 @@ func bundle(t *testing.T, names []string, link bool) []byte {
 }
 
 func TestMachine(t *testing.T) {
-	files := []string{"hutchd", "hutch-guest", "vmlinux-x86_64", "tmux-x86_64", "terminfo.tar"}
+	files := []string{"hutchd", "hutch-guest", "vmlinux-x86_64", "terminfo.tar"}
 	for _, tt := range []struct {
 		name     string
 		files    []string
@@ -58,7 +58,7 @@ func TestMachine(t *testing.T) {
 		{name: "no checksum", files: files, noSum: true, wantFail: "no checksum"},
 		{name: "traversal", files: append(append([]string{}, files...), "../outside"), wantFail: "unexpected archive entry"},
 		{name: "symlink", files: files, link: true, wantFail: "unexpected archive entry"},
-		{name: "missing", files: files[:4], wantFail: "missing terminfo.tar"},
+		{name: "missing", files: files[:3], wantFail: "missing terminfo.tar"},
 		{name: "duplicate", files: append(append([]string{}, files...), "hutchd"), wantFail: "unexpected archive entry"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

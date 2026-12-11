@@ -190,8 +190,8 @@ func serialConsole(ctx context.Context, sess *yamux.Session, box string) error {
 }
 
 // escape filters keystrokes for a serial console, which has no exit of its own: "~."
-// at the start of a line quits, as in ssh, and "~~" sends one "~". Hutch's local tmux
-// already binds Ctrl-] and Ctrl-\, so those can't be the escape.
+// at the start of a line quits, as in ssh, and "~~" sends one "~". Ctrl-] already detaches
+// from a box's terminal, so it can't be the escape.
 type escape struct {
 	lineStart, tilde bool
 }

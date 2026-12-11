@@ -44,7 +44,7 @@ Host hutch-ci
   BatchMode yes
 SSH
 chmod 600 "$HOME/.ssh/config"
-chmod +x dist/runtime/hutch dist/runtime/hutchd dist/runtime/hutch-guest dist/runtime/tmux-x86_64
+chmod +x dist/runtime/hutch dist/runtime/hutchd dist/runtime/hutch-guest
 ci_daemon="$PWD/dist/runtime/hutchd"
 if [[ ${HUTCH_TEST_PREVIOUS:-} == 1 ]]; then
   chmod +x dist/runtime/hutchd-previous

@@ -262,7 +262,7 @@ var migrations = []string{
 	`ALTER TABLE workers ADD COLUMN draining INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE templates ADD COLUMN params TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE boxes ADD COLUMN path TEXT NOT NULL DEFAULT ''`,
-	// A box's threads, as it last reported them: its tmux is their record.
+	// A box's threads, as it last reported them.
 	`ALTER TABLE boxes ADD COLUMN threads TEXT NOT NULL DEFAULT ''`,
 	`DROP TABLE IF EXISTS threads`,
 	`UPDATE configs SET name = 'machine' WHERE name = 'server'`,

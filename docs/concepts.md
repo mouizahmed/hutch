@@ -16,7 +16,7 @@ With more than one machine, one is the **lead**: it keeps the state, places boxe
 └─────────────┘       │  ┌─────────────────┐  ┌───────────┐  │        │  ┌────────────┐  │
                       │  │ box             │  │ box       │  │        │  │ box        │  │
                       │  │  init, services │  │  ...      │  │        │  │  ...       │  │
-                      │  │  tmux terminals │  │           │  │        │  └─────┬──────┘  │
+                      │  │  terminals      │  │           │  │        │  └─────┬──────┘  │
                       │  └────────┬────────┘  └───────────┘  │        │        │         │
                       │           ▼ HTTPS                    │        │        ▼         │
                       │  keys proxy: placeholders → logins   │        │   keys proxy     │
@@ -34,7 +34,7 @@ A **box** is one agent's computer. New boxes start as copies of the newest templ
 
 ## Inside a box
 
-A box is a whole Linux system, whatever its image. Hutch's own init, `hutch-guest`, runs it in place of systemd: it starts the commands in the project's `.hutch/services` and restarts them if they exit, runs each terminal in tmux, and carries out the commands Hutch sends it, like `hutch exec`.
+A box is a whole Linux system, whatever its image. Hutch's own init, `hutch-guest`, runs it in place of systemd: it starts the commands in the project's `.hutch/services` and restarts them if they exit, keeps each terminal running, and carries out the commands Hutch sends it, like `hutch exec`.
 
 You and the agents work as `dev`, with passwordless sudo. Root inside a box controls that box, and only that box.
 
@@ -68,7 +68,7 @@ This keeps a login from being copied out of a box, but a box can still use it wh
 
 A box runs any number of **terminals**. Each is a program in its own terminal session: an agent like Claude Code or Codex, a shell, or any command. Terminals in one box share its files and services, so one can run the tests while another writes code.
 
-A terminal keeps running when you close your terminal or browser, or your computer sleeps, because it runs in tmux inside the box, not on your computer; attaching again shows it as it is now. An agent's **conversation** is the agent's own: it lives in the agent's session files, not in the terminal. If a terminal's process ends, the conversation can be resumed in a new one with the agent's own picker.
+A terminal keeps running when you close your terminal or browser, or your computer sleeps, because `hutch-guest` holds it inside the box, not on your computer; attaching again shows it as it is now. An agent's **conversation** is the agent's own: it lives in the agent's session files, not in the terminal. If a terminal's process ends, the conversation can be resumed in a new one with the agent's own picker.
 
 ## Sleep and wake
 
