@@ -421,7 +421,7 @@ export function App() {
                 reconnecting: false,
                 onCancel: undefined,
                 error: "hutchd restarted before this finished.",
-                boxNote: box ? `${box.id} is ${box.state}${box.machine || box.worker ? ` on ${box.machine || box.worker}` : ""}.` : null,
+                boxNote: box ? `${box.id} is ${box.state}${box.machine ? ` on ${box.machine}` : ""}.` : null,
                 onRetry: run,
               });
             } else {
