@@ -61,6 +61,16 @@ A build runs, in order: the image, the checkout, your files from `uploads.txt`, 
 
 When an agent finishes a turn (it rings the terminal bell, which Claude Code and Codex do as Hutch sets them up) and nobody is watching its terminal, the box runs `.hutch/verify.sh` in the agent's checkout (its worktree, if it has one). While it runs, the terminal shows as `verifying`. If it fails, the end of its output goes back to the agent as its next message, and the agent fixes it. That repeats up to `verify.attempts` times (3 by default). You're notified once: when `verify.sh` passes, or when the attempts run out. It doesn't run when nothing changed since it last passed, for an agent that asks before acting (whose stop may be a permission question), or while you're attached. A message you send starts a new count. `verify.attempts = 0` turns it off, and `verify.timeout` (10 minutes by default) bounds each run.
 
+### Pull request checks
+
+When the agent's branch has an open pull request, the round goes on after `verify.sh` passes (or straight away, in a project without one): the box reads the pull request's checks with `gh`, under the box's GitHub login, and waits for them to finish, showing the terminal as `verifying` meanwhile. A failed check goes back to the agent with its name, its link and, for a GitHub Actions job, the end of its failed steps' log, and the agent fixes it, commits and pushes. CI failures and `verify.sh` failures draw on the same `verify.attempts`, and you're still told once: when `verify.sh` and the checks both pass, or when the attempts run out.
+
+- **What starts a round** is the agent's turn ending, as for `verify.sh`, not a push: a box can't see pushes, and an agent pushes in the middle of turns. A round finds the pull request with `gh pr view` from the agent's checkout and waits on whatever commit its head is. If the head hasn't moved since a failure went back, the agent is told to push its fix.
+- **How long it waits** is `verify.ci_timeout`, 30 minutes by default. Checks still running then end the round with a `ci_pending` notification instead of a verdict. A pull request with no checks after 90 seconds is taken to have no CI. Checks that already passed on the same head aren't waited on again. The box counts as in use while the round waits, so it doesn't sleep under it.
+- **`verify.sh` gates the wait, not the push.** Hutch can't stop an agent's `git push`; it only waits for CI once `verify.sh` has passed, so a turn that breaks `verify.sh` goes back to the agent without anyone waiting on CI. Have your agent run `verify.sh` before it pushes if a failed CI run costs you something.
+
+There's nothing to wait for, and the round ends as before, without an open pull request, or without `gh` logged in to GitHub in the box (`hutch login gh`). `verify.ci = false` turns this part off and keeps `verify.sh`. A message you send, or attaching to the terminal, ends the wait.
+
 `snapshot` builds first when needed, waits for the services to be up, and saves the next version. Building and snapshotting the same commit again reuses the build. New boxes start from the newest version; boxes that exist already keep their own environment.
 
 ```sh

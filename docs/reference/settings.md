@@ -42,12 +42,14 @@ What boxes may use. A project can only request these: see [grants](../configurat
 
 ## Verification
 
-What happens when an agent finishes a turn in a project with a `.hutch/verify.sh`.
+What happens when an agent finishes a turn: `.hutch/verify.sh`, then the checks of its branch's pull request.
 
 | Setting | Default | Layers | |
 | --- | --- | --- | --- |
-| `verify.attempts` | `3` | user, project | When an agent finishes a turn unwatched, .hutch/verify.sh runs and a failure goes back to the agent, this many times before you're told; 0 turns it off. *whole number, 0 to 20.* |
+| `verify.attempts` | `3` | user, project | When an agent finishes a turn unwatched, a failure of .hutch/verify.sh or of its pull request's checks goes back to the agent, this many times in all before you're told; 0 turns it off. *whole number, 0 to 20.* |
 | `verify.timeout` | `10m` | user, project | How long verify.sh may run after an agent's turn before it counts as failed. *duration, 10s to 2h.* |
+| `verify.ci` | `true` | user, project | After verify.sh, wait for the checks of the branch's open pull request (through gh in the box) and send a failure back to the agent, from the same verify.attempts. *true or false.* |
+| `verify.ci_timeout` | `30m` | user, project | How long a round waits for a pull request's checks to finish before telling you they're still running. *duration, 1m to 6h.* |
 
 ## Templates
 

@@ -313,6 +313,10 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 		}),
 		api.BoxExec: rpc.Typed(func(ctx context.Context, p api.ExecParams, out *rpc.Out) (any, error) {
 			stdout, stderr := out.Writers()
+			// A command run in the box is use of it, as a forwarded connection
+			// is: polling it (the verification loop's wait for CI) keeps it awake.
+			m.dial(p.ID, 1)
+			defer m.dial(p.ID, -1)
 			code, err := w.Exec(ctx, p.ID, guestproto.Exec{Argv: p.Argv, User: p.User, Dir: p.Dir, Env: p.Env}, stdout, stderr)
 			if err != nil {
 				return nil, err
