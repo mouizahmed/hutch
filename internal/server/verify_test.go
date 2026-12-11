@@ -341,10 +341,13 @@ func TestVerifyCI(t *testing.T) {
 }
 
 func TestCILog(t *testing.T) {
-	in := "test\tUNKNOWN STEP\t2026-12-11T06:02:09.8000000Z \x1b[31m--- FAIL: TestCI\x1b[0m\n" +
+	// As gh run view --log-failed writes it: a byte order mark on a step's
+	// first line, and colors as ^[ when its output isn't a terminal.
+	in := "test\tchangelog\t\ufeff2026-12-11T06:02:09.7000000Z ^[[36;1mtest -f CHANGELOG.md^[[0m\n" +
+		"test\tUNKNOWN STEP\t2026-12-11T06:02:09.8000000Z \x1b[31m--- FAIL: TestCI\x1b[0m\n" +
 		"test\tUNKNOWN STEP\t2026-12-11T06:02:09.8236148Z ##[error]Process completed with exit code 1.\n" +
 		"test\tUNKNOWN STEP\t2026-12-11T06:02:09.9018997Z Post job cleanup.\n"
-	if got, want := ciLog(in), "--- FAIL: TestCI\n##[error]Process completed with exit code 1."; got != want {
+	if got, want := ciLog(in), "test -f CHANGELOG.md\n--- FAIL: TestCI\n##[error]Process completed with exit code 1."; got != want {
 		t.Fatalf("ciLog = %q, want %q", got, want)
 	}
 }
