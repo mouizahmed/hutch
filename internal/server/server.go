@@ -56,6 +56,7 @@ type Server struct {
 	chunks   chunkGuard
 	prCache  sync.Map // box + branch → cachedPR: the last pull request lookup
 	cmds     commandTable
+	idem     idemLocks // held while a create or fork with an idempotency key runs
 	backupMu sync.Mutex
 	// The last backup's time and the changes it covered; guarded by backupMu.
 	lastBackup time.Time

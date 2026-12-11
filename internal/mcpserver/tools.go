@@ -127,6 +127,11 @@ func toolDefinitions() []toolDefinition {
 						"minimum":     1,
 						"description": "Optional disk size in bytes.",
 					},
+					"idempotency_key": map[string]any{
+						"type":        "string",
+						"maxLength":   255,
+						"description": "Optional key that makes a retry safe: repeating the call with the same key and arguments within 24 hours returns the first call's sandbox instead of making another; the same key with different arguments is an error.",
+					},
 					"from": map[string]any{
 						"type":        "string",
 						"description": "Optional box ID to copy into the new box.",
@@ -377,6 +382,11 @@ func toolDefinitions() []toolDefinition {
 					"branch": map[string]any{
 						"type":        "string",
 						"description": "Optional git branch for the new sandbox to work on.",
+					},
+					"idempotency_key": map[string]any{
+						"type":        "string",
+						"maxLength":   255,
+						"description": "Optional key that makes a retry safe: repeating the call with the same key and arguments within 24 hours returns the first fork instead of making another; the same key with different arguments is an error.",
 					},
 					"worker": map[string]any{
 						"type":        "string",

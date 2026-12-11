@@ -598,8 +598,12 @@ func (s *Server) httpCreateBox(w http.ResponseWriter, r *http.Request, tok *api.
 		writeJSON(w, http.StatusOK, plan)
 		return
 	}
-	resp, status, err := s.createBoxWithThread(r.Context(), tok, req)
+	resp, status, replayed, err := s.createBoxIdempotent(r.Context(), tok, idempotencyKeyFromHeader(r), req)
 	if err != nil {
+		if errors.Is(err, errIdempotencyMismatch) {
+			writeJSONErrorCode(w, status, "idempotency_mismatch", err.Error())
+			return
+		}
 		if status != 0 {
 			writeJSONError(w, status, err.Error())
 			return
@@ -607,7 +611,17 @@ func (s *Server) httpCreateBox(w http.ResponseWriter, r *http.Request, tok *api.
 		writeErr(w, err)
 		return
 	}
+	if replayed {
+		w.Header().Set(idempotentReplayHeader, "true")
+	}
 	writeJSON(w, http.StatusCreated, resp)
+}
+
+// createBoxIdempotent is createBoxWithThread run once per idempotency key.
+func (s *Server) createBoxIdempotent(ctx context.Context, tok *api.APIToken, key string, req createBoxHTTPRequest) (createBoxHTTPResponse, int, bool, error) {
+	return idempotent(s, tok, idemCreateBox, key, req, func() (createBoxHTTPResponse, int, error) {
+		return s.createBoxWithThread(ctx, tok, req)
+	})
 }
 
 // createBoxWithThread creates the box and starts the requested terminal in it,
@@ -1561,7 +1575,7 @@ func (b *tokenMCPBackend) CreateBox(ctx context.Context, req mcpserver.CreateBox
 		}
 		return plan, nil
 	}
-	resp, _, err := b.s.createBoxWithThread(ctx, b.tok, hreq)
+	resp, _, _, err := b.s.createBoxIdempotent(ctx, b.tok, strings.TrimSpace(req.IdempotencyKey), hreq)
 	if err != nil {
 		return nil, err
 	}
@@ -1714,7 +1728,7 @@ func (b *tokenMCPBackend) ForkBox(ctx context.Context, req mcpserver.ForkBoxRequ
 	if err := b.checkBox("boxes:write", req.Box); err != nil {
 		return mcpserver.BoxInfo{}, err
 	}
-	box, _, err := b.s.forkBoxFromReq(ctx, b.tok, req.Box, forkHTTPRequest{Name: req.Name, Branch: req.Branch, Worker: req.Worker})
+	box, _, _, err := b.s.forkBoxIdempotent(ctx, b.tok, strings.TrimSpace(req.IdempotencyKey), req.Box, forkHTTPRequest{Name: req.Name, Branch: req.Branch, Worker: req.Worker})
 	if err != nil {
 		return mcpserver.BoxInfo{}, err
 	}
@@ -1848,7 +1862,8 @@ func (s *Server) httpOpenAPI(w http.ResponseWriter, _ *http.Request) {
 					"responses": map[string]any{"200": map[string]any{"description": "List of boxes"}},
 				},
 				"post": map[string]any{
-					"summary": "Create or fork a box, optionally starting a terminal in it (thread) or returning its plan (dry_run)",
+					"summary":    "Create or fork a box, optionally starting a terminal in it (thread) or returning its plan (dry_run)",
+					"parameters": []any{idempotencyKeyParam},
 					"requestBody": map[string]any{"content": map[string]any{"application/json": map[string]any{"schema": map[string]any{
 						"type": "object",
 						"properties": map[string]any{
@@ -1868,7 +1883,8 @@ func (s *Server) httpOpenAPI(w http.ResponseWriter, _ *http.Request) {
 							"dry_run":    map[string]any{"type": "boolean"},
 						},
 					}}}},
-					"responses": map[string]any{"201": map[string]any{"description": "Created box (expires is set when ttl was)"}},
+					"responses": map[string]any{"201": map[string]any{"description": "Created box (expires is set when ttl was)"},
+						"422": map[string]any{"description": "The Idempotency-Key was used with a different body"}},
 				},
 			},
 			"/v1/boxes/{id}": map[string]any{
@@ -2124,7 +2140,7 @@ func (s *Server) httpOpenAPI(w http.ResponseWriter, _ *http.Request) {
 				},
 			},
 			"/v1/boxes/{id}/fork": map[string]any{
-				"post": map[string]any{"summary": "Fork a box: copy its disk and, if it is running, its memory into a new box", "responses": map[string]any{"201": map[string]any{"description": "Forked box"}}},
+				"post": map[string]any{"summary": "Fork a box: copy its disk and, if it is running, its memory into a new box", "parameters": []any{idempotencyKeyParam}, "responses": map[string]any{"201": map[string]any{"description": "Forked box"}, "422": map[string]any{"description": "The Idempotency-Key was used with a different body"}}},
 			},
 			"/v1/boxes/{id}/snapshot": map[string]any{
 				"post": map[string]any{"summary": "Snapshot a running box now (an asleep box is already its latest snapshot)", "responses": map[string]any{"201": map[string]any{"description": "Snapshot"}}},
@@ -2133,7 +2149,7 @@ func (s *Server) httpOpenAPI(w http.ResponseWriter, _ *http.Request) {
 				"get": map[string]any{"summary": "List snapshots of the boxes the token can see", "responses": map[string]any{"200": map[string]any{"description": "List of snapshots"}}},
 			},
 			"/v1/snapshots/{sid}/fork": map[string]any{
-				"post": map[string]any{"summary": "Fork a new box from a snapshot", "responses": map[string]any{"201": map[string]any{"description": "Forked box"}}},
+				"post": map[string]any{"summary": "Fork a new box from a snapshot", "parameters": []any{idempotencyKeyParam}, "responses": map[string]any{"201": map[string]any{"description": "Forked box"}, "422": map[string]any{"description": "The Idempotency-Key was used with a different body"}}},
 			},
 			"/v1/snapshots/{sid}/restore": map[string]any{
 				"post": map[string]any{"summary": "Restore a snapshot into a new box or, with mode=in_place, over its source box", "responses": map[string]any{"200": map[string]any{"description": "Restored box"}}},
