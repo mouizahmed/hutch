@@ -274,6 +274,15 @@ func (f *fakeBackend) WriteFile(_ context.Context, box, path, content string) er
 	return nil
 }
 
+func (f *fakeBackend) RunOnce(_ context.Context, req RunOnceRequest) (RunOnceResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.checkErrLocked("RunOnce"); err != nil {
+		return RunOnceResult{}, err
+	}
+	return RunOnceResult{Box: "box-tmp", ExitCode: 3, Stdout: fmt.Sprintf("%s %d files", req.Command, len(req.Files))}, nil
+}
+
 func (f *fakeBackend) GitDiff(_ context.Context, box string) (GitDiffResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -451,6 +460,7 @@ func TestToolsListSchemas(t *testing.T) {
 		"hutch_get_box",
 		"hutch_create_box",
 		"hutch_exec",
+		"hutch_run_once",
 		"hutch_get_command",
 		"hutch_run_agent",
 		"hutch_read_file",
@@ -600,6 +610,21 @@ func TestToolsCallAllTools(t *testing.T) {
 				}
 				if c.ID != "cmd_1" || c.Status != "exited" || c.Stdout != "done" {
 					t.Fatalf("unexpected command: %+v", c)
+				}
+			},
+		},
+		{
+			name:        "hutch_run_once",
+			op:          "RunOnce",
+			validArgs:   `{"command":"make test","files":{"Makefile":"test:\\n\\ttrue\\n"}}`,
+			invalidArgs: `{"files":{}}`,
+			check: func(t *testing.T, res toolCallResult) {
+				var r RunOnceResult
+				if err := json.Unmarshal([]byte(res.Content[0].Text), &r); err != nil {
+					t.Fatalf("unmarshal run-once result: %v", err)
+				}
+				if r.Box != "box-tmp" || r.ExitCode != 3 || r.Stdout != "make test 1 files" {
+					t.Fatalf("unexpected run-once result: %+v", r)
 				}
 			},
 		},

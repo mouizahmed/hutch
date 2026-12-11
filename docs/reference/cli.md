@@ -229,18 +229,30 @@ hutch rm <box> [flags]
 
 Run a coding agent headlessly in a box and stream structured output.
 
+With `--push`, run a command in a new box instead: create the box, copy `<dir>` into /workspace (in a Git checkout, only the files .gitignore keeps; elsewhere all but .git), run the command there with its output streamed, exit with its exit code, and remove the box. `--keep` leaves the box. Ctrl-C stops the command and removes the box too.
+
+hutch run `--push` . -- make test.
+
 ```text
-hutch run <box> "<prompt>" [flags]
+hutch run <box> "<prompt>" | run --push <dir> [flags] -- <command> [args...]
 ```
 
 | Flag | |
 | --- | --- |
 | `--agent <string>` | agent to run: claude, codex, opencode (default: server default_agent) |
 | `--autonomy <string>` | agent autonomy mode: full or ask (default `full`) |
-| `--dir <string>` | subdirectory inside /workspace to run in |
+| `--cpus <int>` | with `--push` and `--image`: vCPUs (default: size.cpu) |
+| `--dir <string>` | subdirectory inside /workspace to run in (with `--push`, of the copied folder) |
+| `--from <string>` | with `--push`: sleeping box to fork from (default: the base image) |
+| `--image <string>` | with `--push`: cold boot from this image on the machine instead |
 | `--json` | emit newline-delimited JSON of each headless event on stdout |
+| `--keep` | with `--push`: leave the box when the command ends |
+| `--mem <int>` | with `--push` and `--image`: memory in MiB (default: size.memory) |
 | `--model <string>` | the agent's model (default: the agent's own) |
+| `--name <string>` | with `--push`: the box's name (default: generated) |
+| `--on <string>` | with `--push`: the machine to start the box on |
 | `--provider <string>` | custom provider configured via hutch auth provider add |
+| `--push <string>` | run the command after -- in a new box with this folder copied into /workspace, then remove the box |
 | `--resume <string>` | resume an existing headless agent session ID |
 
 ### hutch send

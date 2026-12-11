@@ -53,6 +53,7 @@ Scopes: `admin`, `boxes:read`, `boxes:write`, `exec`, `run`, `events`. Add `--bo
 - `POST /v1/boxes/{id}/wake`, `POST /v1/boxes/{id}/sleep`
 - `POST /v1/boxes/{id}/exec` — run command, returns `{exit_code, stdout, stderr, timed_out}`; see [Running commands](#running-commands)
 - `GET /v1/boxes/{id}/commands/{cid}` — a detached command's status and output
+- `POST /v1/run` — run a command in a new box with files copied in, then remove the box; see [Running in a throwaway box](#running-in-a-throwaway-box)
 - `POST /v1/boxes/{id}/run` — headless structured agent run (JSON summary, or SSE stream with `"stream": true` / `Accept: text/event-stream`; `"provider"` names a custom provider, as `hutch run --provider`)
 - `GET /v1/boxes/{id}/files?path=...`, `PUT /v1/boxes/{id}/files` — read/list/write files in `/workspace`; see [Uploading files](#uploading-files)
 - `GET /v1/boxes/{id}/workspace/download?path=...` — download a `/workspace` file as `application/octet-stream` (up to 32 MiB)
@@ -92,6 +93,26 @@ curl -s $HUTCH_API_URL/v1/boxes/misty-owl/commands/cmd_9f2c... -H "Authorization
 `GET /v1/boxes/{id}/commands/{cid}` returns `status` (`running`, `exited`, `timed_out`, or `failed` with `error`), `exit_code`, `stdout`, `stderr`, `started` and `finished`. It needs the `exec` scope on the box and works after the command ends. Each output stream keeps its **first 1 MiB**; `truncated` is `true` once more was dropped. hutchd keeps detached commands in memory: the newest 256 are kept, at most 64 run at once (`conflict` beyond that), and a restart loses them. A detached command has the same timeout default and maximum as any other, so pass `timeout` for a job that runs longer than 5 minutes.
 
 `hutch exec <box> --timeout 30s -e KEY=VALUE -- cmd` and `--detach` do the same from the CLI (piped input is the stdin; `hutch exec` has no default timeout and no maximum); `hutch command <box> <id>` reads a detached command. The console's "Run a command" drawer has timeout, environment and detach fields, and lists the detached runs it started so a reopened drawer shows their output.
+
+### Running in a throwaway box
+
+`POST /v1/run` does in one call what `POST /v1/boxes`, a file upload, `exec` and `DELETE` do in four: it creates a box, copies files into `/workspace`, runs the command there and removes the box. It needs the `boxes:write` and `exec` scopes. It takes:
+
+- `command` (run with `sh -lc`) or `argv`, with `dir` (a folder under `/workspace`, the default), `env` and `timeout` as for `exec`. The command runs as `dev`.
+- `archive`: a tar or gzipped tar, base64 in the JSON, unpacked into `/workspace`.
+- `files`: text files by path under `/workspace`, written after the archive.
+- `keep`: `true` leaves the box; the response names it either way.
+- The box to make, as `POST /v1/boxes` takes it: `from` (fork a sleeping box) or `image`, `vcpus`, `mem_mib`, `disk_bytes`, `worker`, `egress` and `domains`. Without `from` or `image` it is a fork of the machine's default template.
+
+The response is `{box, kept, exit_code, stdout, stderr, timed_out}`. The box is removed when the command ends, times out or the caller disconnects. As a backstop it is created with a `ttl` of the timeout plus 15 minutes, so the lead removes it even if hutchd restarts mid-run. The request is at most 16 MiB of JSON, so keep the archive under about 12 MiB; for a bigger folder use `hutch run --push`, which streams.
+
+```bash
+curl -sX POST $HUTCH_API_URL/v1/run -H "Authorization: Bearer $HUTCH_API_TOKEN" \
+  -d "{\"command\": \"make test\", \"archive\": \"$(git archive HEAD | base64 -w0)\"}"
+# {"box": "box-3f9a1c2e", "kept": false, "exit_code": 0, "stdout": "...", "stderr": "", "timed_out": false}
+```
+
+The Go SDK's `RunOnce` sends it, and `apiclient.ArchiveDir(dir)` makes the archive of a folder the way the CLI does. `hutch_run_once` is the MCP tool. From the CLI, `hutch run --push <dir> -- <command>` creates the box, streams a tar of the folder in (in a Git checkout, the files `.gitignore` keeps; elsewhere everything but `.git`), streams the command's output, exits with its exit code and removes the box, on Ctrl-C too. It has no timeout; `--keep` leaves the box.
 
 ### Uploading files
 
@@ -142,12 +163,13 @@ Normalized event types: `session`, `text`, `thinking`, `tool_use`, `tool_result`
 
 ## 3. MCP Server (`hutch mcp`)
 
-`hutch mcp` runs a standard JSON-RPC 2.0 MCP server (`protocolVersion: 2025-03-26`) exposing 17 tools (`hutch_list_machines`, `hutch_drain_machine`, `hutch_undrain_machine`, `hutch_list_boxes`, `hutch_get_box`, `hutch_create_box`, `hutch_exec`, `hutch_get_command`, `hutch_run_agent`, `hutch_read_file`, `hutch_write_file`, `hutch_git_diff`, `hutch_wake_box`, `hutch_sleep_box`, `hutch_remove_box`, `hutch_fork_box`, `hutch_wait`) and resources (`hutch://boxes`, `hutch://boxes/{id}`).
+`hutch mcp` runs a standard JSON-RPC 2.0 MCP server (`protocolVersion: 2025-03-26`) exposing 18 tools (`hutch_list_machines`, `hutch_drain_machine`, `hutch_undrain_machine`, `hutch_list_boxes`, `hutch_get_box`, `hutch_create_box`, `hutch_exec`, `hutch_run_once`, `hutch_get_command`, `hutch_run_agent`, `hutch_read_file`, `hutch_write_file`, `hutch_git_diff`, `hutch_wake_box`, `hutch_sleep_box`, `hutch_remove_box`, `hutch_fork_box`, `hutch_wait`) and resources (`hutch://boxes`, `hutch://boxes/{id}`).
 
 - `hutch_list_machines` requires `boxes:read` and excludes removed machines. Each entry gives the ID, name, online, lead and draining flags, runtime, CPU count, free memory in MiB and free disk in bytes. Free memory estimates capacity from awake boxes' reservations, using reported usage for gVisor when available. Placement also applies the machine’s configured limits. Pass the name of an online, non-draining machine with a compatible runtime and sufficient capacity as `worker` to `hutch_fork_box`.
 - `hutch_drain_machine` and `hutch_undrain_machine` require `admin` and take a machine `id`. Draining stops new placements. Undraining allows them again.
 - `hutch_create_box` takes the same fields as `POST /v1/boxes`: `id`, `project`, `image`, `branch`, `worker`, `vcpus`, `mem_mib`, `disk_bytes`, `from` (copy a box), `egress` (`open`, `allowlist` or `deny`) with `domains`, and `thread`, a terminal to start once the box exists: `{"agent": "codex", "prompt": "...", "model": "...", "provider": "..."}` or `{"cmd": "..."}` (`cmd` can't be combined with the others). It returns the box and the started `thread`; if the terminal fails to start, the box stays and `thread_error` says why. `dry_run: true` (with a `project`) returns the placement plan and creates nothing.
 - `hutch_exec` takes `env`, `stdin`, `timeout` (default 300, at most 3600 seconds) and `detach`, as `POST /v1/boxes/{id}/exec` does, and returns `timed_out`. A detached run returns a command; `hutch_get_command` (`box`, `id`) reads its status and output.
+- `hutch_run_once` runs a command in a new box and removes it, as `POST /v1/run` does: `command` or `argv`, `files` (text by path under `/workspace`), `dir`, `env`, `timeout`, `from` or `image`, and `keep`. It returns `box`, `kept`, `exit_code`, `stdout`, `stderr` and `timed_out`.
 - `hutch_write_file` takes `content` as text, or as base64 with `"encoding": "base64"` to write binary files. The MCP request body is JSON, so keep base64 content under about 12 MiB; `PUT /v1/boxes/{id}/files` with a raw body goes up to 32 MiB.
 - `hutch_fork_box` copies a box into a new one: its disk and, if it is running, its memory as they are now (`POST /v1/boxes/{id}/fork`).
 - `hutch_wait` blocks until a box or one of its threads reaches a state: `idle` (the default: the thread, or every agent thread, has finished its turn), `exited`, `asleep` or `awake`. It returns the box and its threads with `met`, or `timed_out` after `timeout_seconds` (default 300, at most 3600). Over stdio, `hutch mcp` handles requests concurrently, so a wait doesn't hold up other calls, and `notifications/cancelled` ends one.

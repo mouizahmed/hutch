@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,6 +20,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/config"
+	"github.com/mouizahmed/hutch/internal/dirtar"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/names"
 	"github.com/mouizahmed/hutch/internal/rpc"
@@ -474,45 +474,7 @@ func splitNul(b []byte) []string {
 // tarFiles archives files and symlinks under root; anything else is skipped.
 func tarFiles(root string, files []string) ([]byte, error) {
 	var buf bytes.Buffer
-	tw := tar.NewWriter(&buf)
-	for _, rel := range files {
-		p := filepath.Join(root, rel)
-		fi, err := os.Lstat(p)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue // listed by Git but deleted
-		}
-		if err != nil {
-			return nil, err
-		}
-		link := ""
-		if fi.Mode()&fs.ModeSymlink != 0 {
-			if link, err = os.Readlink(p); err != nil {
-				return nil, err
-			}
-		} else if !fi.Mode().IsRegular() {
-			continue
-		}
-		h, err := tar.FileInfoHeader(fi, link)
-		if err != nil {
-			return nil, err
-		}
-		h.Name, h.Uname, h.Gname, h.Uid, h.Gid = filepath.ToSlash(rel), "", "", 0, 0
-		if err := tw.WriteHeader(h); err != nil {
-			return nil, err
-		}
-		if fi.Mode().IsRegular() {
-			f, err := os.Open(p)
-			if err != nil {
-				return nil, err
-			}
-			_, err = io.Copy(tw, f)
-			f.Close()
-			if err != nil {
-				return nil, err
-			}
-		}
-	}
-	if err := tw.Close(); err != nil {
+	if err := dirtar.Write(&buf, root, files); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
