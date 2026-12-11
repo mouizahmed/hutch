@@ -98,7 +98,7 @@ func runPushed(ctx context.Context, sess *yamux.Session, o pushOpts, argv []stri
 	start := time.Now()
 	var b api.Box
 	if o.from != "" {
-		err = rpc.CallOutput(ctx, sess, api.BoxFork, api.ForkParams{Source: o.from, ID: name, Idle: idle, Credentials: cfg.List("credentials"),
+		err = callOperationOrCancel(ctx, sess, api.BoxFork, api.ForkParams{Source: o.from, ID: name, Idle: idle, Credentials: cfg.List("credentials"),
 			Allow: allow, Egress: egress, Domains: domains, Worker: o.on}, &b, stderr, stderr)
 	} else {
 		image, cpus, mem := o.image, o.cpus, o.memMiB
@@ -113,7 +113,7 @@ func runPushed(ctx context.Context, sess *yamux.Session, o pushOpts, argv []stri
 				mem = int(cfg.Size("size.memory") >> 20)
 			}
 		}
-		err = rpc.CallOutput(ctx, sess, api.BoxBoot, api.BootParams{ID: name, Image: image, VCPUs: cpus, MemMiB: mem, DiskBytes: cfg.Size("disk.size"),
+		err = callOperationOrCancel(ctx, sess, api.BoxBoot, api.BootParams{ID: name, Image: image, VCPUs: cpus, MemMiB: mem, DiskBytes: cfg.Size("disk.size"),
 			Idle: idle, Allow: allow, Egress: egress, Domains: domains, Worker: o.on,
 			Credentials: append([]string{}, cfg.List("credentials")...), Agents: true}, &b, stderr, stderr)
 	}

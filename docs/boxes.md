@@ -103,6 +103,8 @@ hutch resize <box> --cpu 8 --memory 16G --disk 100G
 
 A move is warm between machines of the same snapshot class, and cold otherwise. A resize is always a cold boot: running processes restart, and each agent's terminal waits at its session picker. CPU and memory can go up or down; the disk only grows. A box that no longer fits its machine moves to one that does.
 
+Both run on `hutchd`, not your terminal. Ctrl-C stops following and the operation goes on; `hutch operations` lists what is running, `hutch operations <id>` shows one, and `hutch operations cancel <id>` cancels it. See [long operations](api-and-mcp.md#long-operations).
+
 ## Remove a box
 
 ```sh

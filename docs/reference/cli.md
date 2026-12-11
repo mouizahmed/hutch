@@ -191,6 +191,27 @@ hutch new ["<prompt>"] [flags]
 | `--provider <string>` | custom provider configured via hutch auth provider add |
 | `--ttl <string>` | remove the box after this long, running or asleep, with its snapshots (like 1h or 2d) |
 
+### hutch operations
+
+List the long operations hutchd is running: moves, resizes, template builds and new boxes. They run on hutchd, not on your terminal: Ctrl-C in hutch move stops following it, and hutchd stopping waits for them. `--all` adds those that ended in the last 24 hours. With an operation's ID, show it.
+
+```text
+hutch operations [id] [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--all` | include operations that ended in the last 24 hours |
+| `--json` | print as JSON |
+
+### hutch operations cancel
+
+Cancel a running operation through its own cancel path, as hutchd's stop does for those still running after five minutes: a move gives its box back to where it was.
+
+```text
+hutch operations cancel <id>
+```
+
 ### hutch pr
 
 Push a box's branch and open a pull request from it.
@@ -952,7 +973,7 @@ hutch machine undrain <name>
 
 ### hutch machine upgrade
 
-Install this version of hutchd on the lead, then on every other machine, and restart them. Running boxes are checkpointed first and keep running; each worker reconnects within seconds. A worker that can't be reached over SSH is skipped and named.
+Install this version of hutchd on the lead, then on every other machine, and restart them. Running boxes are checkpointed first and keep running; each worker reconnects within seconds. A worker that can't be reached over SSH is skipped and named. Before it restarts a machine it waits for the operations running (moves, resizes, template builds), and says which; Ctrl-C stops waiting and restarts nothing.
 
 ```text
 hutch machine upgrade [flags]

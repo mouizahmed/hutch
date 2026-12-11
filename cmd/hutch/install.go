@@ -74,6 +74,9 @@ ExecStart=/usr/local/bin/hutchd run
 Restart=always
 RestartSec=2
 KillMode=process
+# A stop waits up to 5 minutes for running operations, then 30 seconds for those
+# it cancels to unwind (hutchd's Drain).
+TimeoutStopSec=6min
 
 [Install]
 WantedBy=multi-user.target
@@ -811,12 +814,17 @@ func upgradeCommand() *cobra.Command {
 		Long: `Install this version of hutchd on the lead, then on every other machine, and
 restart them. Running boxes are checkpointed first and keep running; each
 worker reconnects within seconds. A worker that can't be reached over SSH is
-skipped and named.`,
+skipped and named. Before it restarts a machine it waits for the operations
+running (moves, resizes, template builds), and says which; Ctrl-C stops
+waiting and restarts nothing.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			host := machineTarget()
 			if host == "" {
 				return errors.New("no machine set: hutch setup <ssh-host>")
+			}
+			if err := waitForIdleLead(cmd.Context(), host); err != nil {
+				return err
 			}
 			if err := upgradeHost(cmd, host, f, ""); err != nil {
 				return err
@@ -845,6 +853,9 @@ skipped and named.`,
 				running := ""
 				if w.Online {
 					running = w.Version
+				}
+				if err := waitForIdleLead(cmd.Context(), host); err != nil {
+					return err
 				}
 				if err := upgradeHost(cmd, target, f, running); err != nil {
 					fmt.Printf("  ! %v\n", err)
@@ -905,6 +916,25 @@ func upgradeHost(cmd *cobra.Command, host string, f installFlags, running string
 		return err
 	}
 	fmt.Println("Upgraded.")
+	return nil
+}
+
+// waitForIdleLead waits until the lead at host runs no operation, since
+// restarting a machine cuts off what runs on it. A lead that can't be asked has
+// nothing to wait for.
+func waitForIdleLead(ctx context.Context, host string) error {
+	sess, err := client.Dial(host, client.Socket)
+	if err != nil {
+		return nil
+	}
+	defer sess.Close()
+	err = waitForOperations(ctx, sess)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		fmt.Printf("  ! can't list the running operations: %v\n", err)
+	}
 	return nil
 }
 

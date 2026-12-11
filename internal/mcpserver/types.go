@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 )
 
@@ -35,6 +36,20 @@ type BoxInfo struct {
 	Unpushed int    `json:"unpushed,omitempty"`
 	// Expires is when the box is removed, for one created with a ttl.
 	Expires *time.Time `json:"expires,omitempty"`
+}
+
+// OperationInfo is a long box operation hutchd runs on its own: a move, a
+// resize, a template build. Its state is running, done, failed, canceled, or
+// interrupted (hutchd stopped before it finished).
+type OperationInfo struct {
+	ID      string          `json:"id"`
+	Kind    string          `json:"kind"`
+	Box     string          `json:"box,omitempty"`
+	State   string          `json:"state"`
+	Started time.Time       `json:"started"`
+	Ended   *time.Time      `json:"ended,omitempty"`
+	Error   string          `json:"error,omitempty"`
+	Result  json.RawMessage `json:"result,omitempty"`
 }
 
 // CreateBoxRequest specifies parameters for creating a new sandbox.
@@ -235,6 +250,9 @@ type Backend interface {
 	SetMachineDraining(ctx context.Context, id string, draining bool) error
 	ListBoxes(ctx context.Context) ([]BoxInfo, error)
 	GetBox(ctx context.Context, id string) (BoxInfo, error)
+	// ListOperations is the operations running, or with all, those that ended in the last 24 hours too.
+	ListOperations(ctx context.Context, all bool) ([]OperationInfo, error)
+	GetOperation(ctx context.Context, id string) (OperationInfo, error)
 	// CreateBox returns a CreateBoxResult, or the placement plan for a dry run.
 	CreateBox(ctx context.Context, req CreateBoxRequest) (any, error)
 	WakeBox(ctx context.Context, id string) (BoxInfo, error)

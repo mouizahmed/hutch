@@ -17,6 +17,8 @@ const (
 	ThreadExited Kind = "thread_exited"
 	// NotAnAgent: an agent-only operation on a terminal that runs a command.
 	NotAnAgent Kind = "not_an_agent"
+	// Unavailable: hutchd is stopping and takes no new long operations; try again shortly.
+	Unavailable Kind = "unavailable"
 )
 
 // Error is an error of a Kind. The kind crosses an RPC with the message.

@@ -240,8 +240,8 @@ func (tr *eventTranslator) translate(e api.Event, now time.Time) []stableEvent {
 			out.Reason = "exited"
 		}
 		return []stableEvent{out}
-	case api.EventWorker, api.EventWorkerRemoved:
-		// Machines aren't part of the stable stream; --raw has them.
+	case api.EventWorker, api.EventWorkerRemoved, api.EventOperation:
+		// Machines and operations aren't part of the stable stream; --raw has them.
 	}
 	return nil
 }

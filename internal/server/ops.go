@@ -1,0 +1,477 @@
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/rpc"
+)
+
+// Long box operations (a move, a resize, a template build) run on hutchd's own
+// lifetime, never their caller's: a caller that goes away stops following one,
+// and it carries on. Each is recorded, so any client can find out what became
+// of it, and hutchd's stop waits for them (Drain).
+
+const (
+	// opOutputMax is how much of an operation's output is kept, the tail of it,
+	// for a client that follows it from the start.
+	opOutputMax = 256 << 10
+	// opKeep is how long a finished operation is kept.
+	opKeep = 24 * time.Hour
+	// opUnwind is how long Drain gives the operations it cancels to stop.
+	opUnwind = 30 * time.Second
+	// opCancelWait is how long a cancel waits for the operation to stop before answering.
+	opCancelWait = 5 * time.Second
+
+	opInterrupted = "hutchd stopped before it finished"
+)
+
+// opFunc is the work of an operation: ctx is the operation's own, canceled by
+// a cancel or a stop that gives up waiting, and out takes its output.
+type opFunc func(ctx context.Context, out *rpc.Out) (any, error)
+
+type opChunk struct {
+	stderr bool
+	data   []byte
+}
+
+// An operation is running or finished work. Its metadata is in the database;
+// its output and typed result are kept here, until it is pruned or hutchd stops.
+type operation struct {
+	cancel context.CancelFunc
+	done   chan struct{} // closed once it has ended
+
+	mu      sync.Mutex
+	info    api.Operation
+	err     error // what ended it, as fn returned it: its rpc.Kind survives
+	result  any
+	chunks  []opChunk // the newest output, at most opOutputMax bytes
+	base    int       // how many chunks were dropped before chunks[0]
+	size    int
+	changed chan struct{} // closed and replaced when output arrives or the operation ends
+}
+
+type opRegistry struct {
+	mu       sync.Mutex
+	ctx      context.Context // the operations' parent, canceled only when a stop gives up waiting
+	cancel   context.CancelFunc
+	draining bool
+	ops      map[string]*operation
+	running  sync.WaitGroup
+}
+
+func newOpRegistry() *opRegistry {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &opRegistry{ctx: ctx, cancel: cancel, ops: map[string]*operation{}}
+}
+
+func newOpID() string {
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	return "op-" + hex.EncodeToString(b)
+}
+
+// startOp runs fn as an operation of kind (on box, if it has one) and returns
+// at once. It is refused while hutchd is stopping.
+func (s *Server) startOp(kind, box string, fn opFunc) (*operation, error) {
+	r := s.ops
+	r.mu.Lock()
+	if r.draining {
+		r.mu.Unlock()
+		return nil, rpc.Errorf(rpc.Unavailable, "hutchd is restarting; try again in a moment")
+	}
+	// A handover waits for the operations under way, as for any changing call.
+	if !s.gate.enter() {
+		r.mu.Unlock()
+		return nil, errors.New("this machine is handing the lead to another: try again in a minute")
+	}
+	ctx, cancel := context.WithCancel(r.ctx)
+	o := &operation{cancel: cancel, done: make(chan struct{}), changed: make(chan struct{}),
+		info: api.Operation{ID: newOpID(), Kind: kind, Box: box, State: api.OperationRunning, Started: time.Now().UTC()}}
+	if err := s.store.putOp(o.info); err != nil {
+		cancel()
+		s.gate.leave()
+		r.mu.Unlock()
+		return nil, err
+	}
+	r.ops[o.info.ID] = o
+	r.running.Add(1)
+	r.mu.Unlock()
+	s.publishOp(o.info)
+	s.pruneOps()
+
+	out := rpc.NewOutWriters(opWriter{o, false}, opWriter{o, true})
+	go func() {
+		defer r.running.Done()
+		defer s.gate.leave()
+		defer cancel()
+		res, err := fn(ctx, out)
+		s.finishOp(o, ctx, res, err)
+	}()
+	return o, nil
+}
+
+type opWriter struct {
+	o      *operation
+	stderr bool
+}
+
+func (w opWriter) Write(b []byte) (int, error) {
+	w.o.append(w.stderr, b)
+	return len(b), nil
+}
+
+// append keeps b as output, dropping the oldest output beyond opOutputMax.
+func (o *operation) append(stderr bool, b []byte) {
+	if len(b) == 0 {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if len(b) > opOutputMax {
+		b = b[len(b)-opOutputMax:]
+	}
+	o.chunks = append(o.chunks, opChunk{stderr, slices.Clone(b)})
+	o.size += len(b)
+	for o.size > opOutputMax && len(o.chunks) > 1 {
+		o.size -= len(o.chunks[0].data)
+		o.chunks = o.chunks[1:]
+		o.base++
+	}
+	o.wakeLocked()
+}
+
+func (o *operation) wakeLocked() {
+	close(o.changed)
+	o.changed = make(chan struct{})
+}
+
+// finishOp records how an operation ended: canceled if its context ended, else
+// done or failed.
+func (s *Server) finishOp(o *operation, ctx context.Context, res any, err error) {
+	now := time.Now().UTC()
+	o.mu.Lock()
+	o.info.Ended = &now
+	o.err, o.result = err, res
+	switch {
+	case err == nil:
+		o.info.State = api.OperationDone
+		if b, merr := json.Marshal(res); merr != nil {
+			log.Printf("operation %s: result: %v", o.info.ID, merr)
+		} else if res != nil {
+			o.info.Result = b
+		}
+	case ctx.Err() != nil:
+		o.info.State = api.OperationCanceled
+		o.info.Error = err.Error()
+	default:
+		o.info.State = api.OperationFailed
+		o.info.Error = err.Error()
+	}
+	info := o.info
+	if perr := s.store.putOp(info); perr != nil {
+		log.Printf("operation %s: record its end: %v", info.ID, perr)
+	}
+	close(o.done)
+	o.wakeLocked()
+	o.mu.Unlock()
+	s.publishOp(info)
+}
+
+func (s *Server) publishOp(info api.Operation) {
+	s.events.send(api.Event{Type: api.EventOperation, Operation: &info})
+}
+
+// snapshot is the operation as clients see it.
+func (o *operation) snapshot() api.Operation {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.info
+}
+
+// follow passes emit the operation's output, from the oldest kept, until it has
+// ended. If ctx ends first, follow stops and the operation goes on.
+func (o *operation) follow(ctx context.Context, emit func(stderr bool, b []byte) error) error {
+	next := 0
+	for {
+		o.mu.Lock()
+		next = max(next, o.base)
+		batch := slices.Clone(o.chunks[next-o.base:])
+		next += len(batch)
+		ended := o.info.State != api.OperationRunning
+		wait := o.changed
+		o.mu.Unlock()
+		for _, c := range batch {
+			if err := emit(c.stderr, c.data); err != nil {
+				return err
+			}
+		}
+		if len(batch) > 0 {
+			continue
+		}
+		if ended {
+			return nil
+		}
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// outcome is what an ended operation returned: its result, or its error with
+// the kind it had.
+func (o *operation) outcome() (any, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.result, o.err
+}
+
+// await follows op for an RPC call: its ID, then its output, then its result.
+// A caller that goes away leaves the operation running.
+func (o *operation) await(ctx context.Context, out *rpc.Out) (any, error) {
+	if err := out.Operation(o.info.ID); err != nil {
+		return nil, err
+	}
+	stdout, stderr := out.Writers()
+	err := o.follow(ctx, func(isErr bool, b []byte) error {
+		w := stdout
+		if isErr {
+			w = stderr
+		}
+		_, err := w.Write(b)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return o.outcome()
+}
+
+// asOp runs a handler as an operation of kind, on the box boxOf names in its
+// params, and follows it for the RPC caller.
+func (s *Server) asOp(kind string, boxOf func(json.RawMessage) string, h rpc.Handler) rpc.Handler {
+	return func(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
+		box := ""
+		if boxOf != nil {
+			box = boxOf(params)
+		}
+		op, err := s.startOp(kind, box, func(ctx context.Context, out *rpc.Out) (any, error) { return h(ctx, params, out) })
+		if err != nil {
+			return nil, err
+		}
+		return op.await(ctx, out)
+	}
+}
+
+// boxIDParam is the "id" in a call's params.
+func boxIDParam(params json.RawMessage) string {
+	var p api.IDParams
+	_ = json.Unmarshal(params, &p)
+	return p.ID
+}
+
+// templateBoxParam is the template box of the "project" in a call's params.
+func (s *Server) templateBoxParam(params json.RawMessage) string {
+	var p api.TemplateParams
+	_ = json.Unmarshal(params, &p)
+	if proj, err := s.store.project(p.Project); err == nil {
+		return templateBoxID(proj)
+	}
+	return ""
+}
+
+// findOp is the operation id, from memory with its output, or else as recorded.
+func (s *Server) findOp(id string) (*operation, api.Operation, error) {
+	s.ops.mu.Lock()
+	o := s.ops.ops[id]
+	s.ops.mu.Unlock()
+	if o != nil {
+		return o, o.snapshot(), nil
+	}
+	info, err := s.store.op(id)
+	return nil, info, err
+}
+
+// listOps is the running operations, or with all, those that ended in the last 24 hours too.
+func (s *Server) listOps(all bool) ([]api.Operation, error) {
+	s.pruneOps()
+	ops, err := s.store.ops(all)
+	if err != nil {
+		return nil, err
+	}
+	if ops == nil {
+		ops = []api.Operation{}
+	}
+	return ops, nil
+}
+
+// cancelOp stops a running operation through its context, as its own cancel
+// path does, and waits briefly for it to end.
+func (s *Server) cancelOp(ctx context.Context, id string) (api.Operation, error) {
+	o, info, err := s.findOp(id)
+	if err != nil {
+		return info, err
+	}
+	if info.State != api.OperationRunning || o == nil {
+		return info, rpc.Errorf(rpc.Conflict, "operation %s is %s", id, info.State)
+	}
+	o.cancel()
+	select {
+	case <-o.done:
+	case <-time.After(opCancelWait):
+	case <-ctx.Done():
+	}
+	return o.snapshot(), nil
+}
+
+// pruneOps forgets operations that ended more than a day ago.
+func (s *Server) pruneOps() {
+	cutoff := time.Now().Add(-opKeep)
+	s.ops.mu.Lock()
+	for id, o := range s.ops.ops {
+		if i := o.snapshot(); i.Ended != nil && i.Ended.Before(cutoff) {
+			delete(s.ops.ops, id)
+		}
+	}
+	s.ops.mu.Unlock()
+	if err := s.store.pruneOps(cutoff); err != nil {
+		log.Printf("operations: prune: %v", err)
+	}
+}
+
+// Drain is hutchd's stop: new operations are refused, those running get grace
+// to finish, and the rest are canceled and get opUnwind to stop. It returns when
+// none is running; the caller stops hutchd's other work after.
+func (s *Server) Drain(grace time.Duration) {
+	r := s.ops
+	r.mu.Lock()
+	r.draining = true
+	r.mu.Unlock()
+	idle := make(chan struct{})
+	go func() {
+		r.running.Wait()
+		close(idle)
+	}()
+	select {
+	case <-idle:
+		return
+	default:
+	}
+	if running, err := s.store.ops(false); err == nil {
+		log.Printf("stopping: waiting up to %s for %d running operations", grace, len(running))
+	}
+	select {
+	case <-idle:
+		return
+	case <-time.After(grace):
+	}
+	log.Printf("stopping: canceling the operations still running")
+	r.cancel()
+	select {
+	case <-idle:
+	case <-time.After(opUnwind):
+		log.Printf("stopping: operations still running after %s; stopping anyway", opUnwind)
+	}
+}
+
+// --- store
+
+func (s *store) putOp(o api.Operation) error {
+	var ended any
+	if o.Ended != nil {
+		ended = o.Ended.UTC()
+	}
+	_, err := s.db.Exec(`INSERT INTO operations (id, kind, box, state, started, ended, error, result) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET state = excluded.state, ended = excluded.ended, error = excluded.error, result = excluded.result`,
+		o.ID, o.Kind, o.Box, o.State, o.Started.UTC(), ended, o.Error, string(o.Result))
+	return err
+}
+
+const opColumns = `id, kind, box, state, started, ended, error, result`
+
+func scanOp(r interface{ Scan(...any) error }) (api.Operation, error) {
+	var o api.Operation
+	var ended sql.NullTime
+	var result string
+	if err := r.Scan(&o.ID, &o.Kind, &o.Box, &o.State, &o.Started, &ended, &o.Error, &result); err != nil {
+		return o, err
+	}
+	if ended.Valid {
+		o.Ended = &ended.Time
+	}
+	if result != "" {
+		o.Result = json.RawMessage(result)
+	}
+	return o, nil
+}
+
+func (s *store) op(id string) (api.Operation, error) {
+	o, err := scanOp(s.db.QueryRow(`SELECT `+opColumns+` FROM operations WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return o, rpc.Errorf(rpc.NotFound, "no operation %q", id)
+	}
+	return o, err
+}
+
+// ops lists operations, newest first: the running ones, or with all, every one kept.
+func (s *store) ops(all bool) ([]api.Operation, error) {
+	q := `SELECT ` + opColumns + ` FROM operations`
+	if !all {
+		q += fmt.Sprintf(` WHERE state = '%s'`, api.OperationRunning)
+	}
+	return queryAll(s.db, q+` ORDER BY started DESC, id`, func(r *sql.Rows) (api.Operation, error) { return scanOp(r) })
+}
+
+func (s *store) pruneOps(before time.Time) error {
+	_, err := s.db.Exec(`DELETE FROM operations WHERE ended IS NOT NULL AND ended < ?`, before.UTC())
+	return err
+}
+
+// interruptOps marks every operation still running, which no hutchd is running,
+// interrupted.
+func (s *store) interruptOps(now time.Time) error {
+	_, err := s.db.Exec(`UPDATE operations SET state = ?, ended = ?, error = ? WHERE state = ?`,
+		api.OperationInterrupted, now, opInterrupted, api.OperationRunning)
+	return err
+}
+
+// --- RPC
+
+func (s *Server) operationList(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+	var p api.OperationListParams
+	if len(params) > 0 {
+		if err := rpc.Decode(params, &p); err != nil {
+			return nil, err
+		}
+	}
+	return s.listOps(p.All)
+}
+
+func (s *Server) operationGet(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+	var p api.IDParams
+	if err := rpc.Decode(params, &p); err != nil {
+		return nil, err
+	}
+	_, info, err := s.findOp(p.ID)
+	return info, err
+}
+
+func (s *Server) operationCancel(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+	var p api.IDParams
+	if err := rpc.Decode(params, &p); err != nil {
+		return nil, err
+	}
+	return s.cancelOp(ctx, p.ID)
+}

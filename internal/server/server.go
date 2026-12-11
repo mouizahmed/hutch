@@ -127,6 +127,8 @@ type Server struct {
 	previewCodes  map[string]previewCodeEntry
 	previewGrants map[string]previewGrant
 	events        *hub
+	// ops is the long operations (ops.go), which run on hutchd's own lifetime.
+	ops *opRegistry
 }
 
 type workerConn struct {
@@ -164,8 +166,12 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Operations still running belong to a hutchd that stopped.
+	if err := st.interruptOps(time.Now().UTC()); err != nil {
+		return nil, err
+	}
 	s := &Server{authHTTPClient: publicHTTPClient(), started: time.Now(), cfg: cfg, store: st, master: master, workers: map[string]*workerConn{}, linkWake: make(chan struct{}, 1), backupNow: make(chan struct{}, 1), pending: map[string]int{}, placing: map[string]int{}, wakes: map[string]*wakeCall{}, peaks: map[string]int{}, relieving: map[string]bool{}, threadStates: map[string]map[int]api.ThreadState{},
-		gitStates: gitStates, events: newHub(), local: cfg.Local}
+		gitStates: gitStates, events: newHub(), ops: newOpRegistry(), local: cfg.Local}
 	s.keyProxy = keys.NewProxy()
 	s.keyProxy.Refreshed = func(ctx context.Context, login string, changes []keys.Change) error {
 		return s.keysRefreshed(ctx, api.KeysRefreshedParams{Adapter: login, Changes: changes})

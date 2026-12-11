@@ -195,7 +195,7 @@ func moveToBox(ctx context.Context, sess *yamux.Session, dir string, o cloudOpts
 
 	start := time.Now()
 	var b api.Box
-	if err := rpc.CallOutput(ctx, sess, api.BoxFork, p, &b, out, out); err != nil {
+	if err := callOperation(ctx, sess, api.BoxFork, p, &b, out, out); err != nil {
 		return res, err
 	}
 	res.Box = b.ID
