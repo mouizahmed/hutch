@@ -224,6 +224,13 @@ func sortServers(v []mcpServerView) {
 	}
 }
 
+type userFileHTTPResponse struct {
+	Path    string   `json:"path"`
+	Kind    string   `json:"kind"`
+	Content string   `json:"content"`
+	Sealed  []string `json:"sealed,omitempty"`
+}
+
 // httpUserFile returns one config file's text. Sealed values aren't in it;
 // sealed names the fields hutchd holds for a gateway file.
 func (s *Server) httpUserFile(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -254,12 +261,12 @@ func (s *Server) httpUserFile(w http.ResponseWriter, r *http.Request, _ *api.API
 		return
 	}
 	src, _ := sourceFor(a, f.Path)
-	res := map[string]any{"path": f.Path, "kind": fileKind(a, src), "content": string(f.Data)}
+	res := userFileHTTPResponse{Path: f.Path, Kind: fileKind(a, src), Content: string(f.Data)}
 	if len(src.Gateway) > 0 {
 		if _, gw, err := s.layerSecrets(); err == nil {
 			if j := fileAt(gw[a.Name], f.Path); j >= 0 {
 				if doc, err := userlayer.DecodeConfig(gw[a.Name][j]); err == nil {
-					res["sealed"] = sealedFields(doc, src.Gateway)
+					res.Sealed = sealedFields(doc, src.Gateway)
 				}
 			}
 		}
@@ -432,13 +439,25 @@ func mergeMCPSecrets(a *agents.Adapter, layerFile guestproto.File, fresh *guestp
 	return &guestproto.File{Path: a.MCP.File, Mode: 0o600, Data: data, Merge: true}, nil
 }
 
+type userFilePutHTTPRequest struct {
+	BaseVersion int64   `json:"base_version"`
+	Adapter     string  `json:"adapter"`
+	Path        string  `json:"path"`
+	Content     *string `json:"content"`
+}
+
+type userFileSavedHTTPResponse struct {
+	Version int64    `json:"version"`
+	Notes   []string `json:"notes"`
+}
+
+// userVersionHTTPResponse answers a change to the user layer with its new version.
+type userVersionHTTPResponse struct {
+	Version int64 `json:"version"`
+}
+
 func (s *Server) httpUserPutFile(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	var body struct {
-		BaseVersion int64   `json:"base_version"`
-		Adapter     string  `json:"adapter"`
-		Path        string  `json:"path"`
-		Content     *string `json:"content"`
-	}
+	var body userFilePutHTTPRequest
 	if err := decodeJSONBody(r, &body, false); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
@@ -452,7 +471,7 @@ func (s *Server) httpUserPutFile(w http.ResponseWriter, r *http.Request, _ *api.
 		writeUserErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"version": v, "notes": notes})
+	writeJSON(w, http.StatusOK, userFileSavedHTTPResponse{Version: v, Notes: notes})
 }
 
 func (s *Server) httpUserDeleteFile(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -467,7 +486,7 @@ func (s *Server) httpUserDeleteFile(w http.ResponseWriter, r *http.Request, _ *a
 		writeUserErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"version": v})
+	writeJSON(w, http.StatusOK, userVersionHTTPResponse{Version: v})
 }
 
 var mcpNameRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$`)
@@ -521,13 +540,15 @@ func (s *Server) putMCPServer(ctx context.Context, base int64, adapter, name str
 	return v, err
 }
 
+type userMCPPutHTTPRequest struct {
+	BaseVersion int64          `json:"base_version"`
+	Adapter     string         `json:"adapter"`
+	Name        string         `json:"name"`
+	Server      map[string]any `json:"server"`
+}
+
 func (s *Server) httpUserPutMCP(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	var body struct {
-		BaseVersion int64          `json:"base_version"`
-		Adapter     string         `json:"adapter"`
-		Name        string         `json:"name"`
-		Server      map[string]any `json:"server"`
-	}
+	var body userMCPPutHTTPRequest
 	if err := decodeJSONBody(r, &body, false); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
@@ -541,7 +562,7 @@ func (s *Server) httpUserPutMCP(w http.ResponseWriter, r *http.Request, _ *api.A
 		writeUserErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"version": v})
+	writeJSON(w, http.StatusOK, userVersionHTTPResponse{Version: v})
 }
 
 func (s *Server) httpUserDeleteMCP(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -556,17 +577,19 @@ func (s *Server) httpUserDeleteMCP(w http.ResponseWriter, r *http.Request, _ *ap
 		writeUserErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"version": v})
+	writeJSON(w, http.StatusOK, userVersionHTTPResponse{Version: v})
+}
+
+type userIdentityPutHTTPRequest struct {
+	BaseVersion int64  `json:"base_version"`
+	GitName     string `json:"git_name"`
+	GitEmail    string `json:"git_email"`
+	UserSetup   string `json:"user_setup"`
 }
 
 // httpUserPutIdentity sets the git identity and user-setup.sh every box gets.
 func (s *Server) httpUserPutIdentity(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	var body struct {
-		BaseVersion int64  `json:"base_version"`
-		GitName     string `json:"git_name"`
-		GitEmail    string `json:"git_email"`
-		UserSetup   string `json:"user_setup"`
-	}
+	var body userIdentityPutHTTPRequest
 	if err := decodeJSONBody(r, &body, false); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
@@ -594,5 +617,5 @@ func (s *Server) httpUserPutIdentity(w http.ResponseWriter, r *http.Request, _ *
 		writeUserErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"version": st.Version})
+	writeJSON(w, http.StatusOK, userVersionHTTPResponse{Version: st.Version})
 }

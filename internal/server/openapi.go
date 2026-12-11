@@ -1,0 +1,603 @@
+package server
+
+import (
+	"encoding/json"
+	"maps"
+	"net/http"
+	"reflect"
+	"regexp"
+	"slices"
+	"strconv"
+	"sync"
+
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/headless"
+	"github.com/mouizahmed/hutch/internal/mcpserver"
+	"github.com/mouizahmed/hutch/internal/version"
+)
+
+// apiOp is one operation in /v1/openapi.json. Its schemas come from the Go
+// types the handler reads and writes, so they change when those do.
+type apiOp struct {
+	summary     string
+	description string
+	query       []apiParam
+	public      bool // needs no token
+	idempotent  bool // takes an Idempotency-Key header
+
+	body    reflect.Type // the JSON request body
+	rawBody bool         // also takes the body as raw bytes (application/octet-stream)
+
+	status int                  // the success status; 200 when 0
+	resp   reflect.Type         // the JSON success body
+	oneOf  []reflect.Type       // the JSON success body when it is one of these instead
+	media  string               // a success body that isn't JSON, or with resp, the stream it can be instead
+	events []string             // the event types of a text/event-stream body
+	event  reflect.Type         // the data of each of those events
+	alt    map[int]reflect.Type // other success statuses and their JSON bodies
+	other  map[int]string       // other statuses worth naming, beside the default Error
+}
+
+type apiParam struct {
+	name, typ, doc string
+}
+
+const (
+	mediaSSE    = "text/event-stream"
+	mediaBinary = "application/octet-stream"
+	mediaWS     = "websocket"
+	mediaAny    = "*/*"
+)
+
+func ty[T any]() reflect.Type { return reflect.TypeFor[T]() }
+
+func q(name, doc string) apiParam     { return apiParam{name, "string", doc} }
+func qBool(name, doc string) apiParam { return apiParam{name, "boolean", doc} }
+func qInt(name, doc string) apiParam  { return apiParam{name, "integer", doc} }
+
+var (
+	wakeParam   = q("wake", "1 wakes an asleep box; 0 answers 409 box_asleep instead. Token callers wake by default, browser sessions don't")
+	streamParam = qBool("stream", "Stream progress as server-sent events, as Accept: text/event-stream does")
+	wtParam     = q("wt", "A git worktree's path to act in instead of /workspace")
+	pathParam   = q("path", "A path under /workspace")
+)
+
+// opEvents are the event types of a long operation's stream; each event's
+// data has its type in a type field, done carries the result.
+var opEvents = []string{"log", "done", "error"}
+
+func withWake(ps ...apiParam) []apiParam { return append([]apiParam{wakeParam}, ps...) }
+func gitQuery(ps ...apiParam) []apiParam { return append([]apiParam{wakeParam, wtParam}, ps...) }
+
+// opStreamEvent is the data of a long operation's server-sent events: a log
+// line, the result (opDoneHTTPResponse, type done), or the error that ended it.
+type opStreamEvent struct {
+	Type   string `json:"type" doc:"log, done or error"`
+	Stream string `json:"stream,omitempty" doc:"stdout or stderr, for log"`
+	Text   string `json:"text,omitempty" doc:"The output, for log"`
+	Error  string `json:"error,omitempty" doc:"Why it failed, for error"`
+}
+
+var headlessEvents = []string{
+	string(headless.EventSession), string(headless.EventText), string(headless.EventThinking),
+	string(headless.EventToolUse), string(headless.EventToolResult), string(headless.EventResult),
+	string(headless.EventError), string(headless.EventStderr), string(headless.EventExit),
+}
+
+var apiEvents = []string{
+	string(api.EventBox), string(api.EventBoxRemoved), string(api.EventThread), string(api.EventThreadRemoved),
+	string(api.EventWorker), string(api.EventWorkerRemoved), string(api.EventAlert), string(api.EventSynced), string(api.EventUsage),
+}
+
+var apiOps = map[string]map[string]apiOp{
+	"/v1/health": {
+		"get": {summary: "Health check", public: true, resp: ty[healthHTTPResponse]()},
+	},
+	"/v1/openapi.json": {
+		"get": {summary: "OpenAPI 3.1 specification", public: true, resp: ty[map[string]any]()},
+	},
+	"/v1/session": {
+		"post":   {summary: "Exchange a console code or API token for a session cookie (unauthenticated; same-origin only)", public: true, body: ty[sessionHTTPRequest](), resp: ty[sessionHTTPResponse]()},
+		"get":    {summary: "Read the calling token and the preview origin", resp: ty[sessionHTTPResponse]()},
+		"delete": {summary: "End the session and clear its cookie (unauthenticated)", public: true, resp: ty[signedOutHTTPResponse]()},
+	},
+
+	"/v1/workers": {
+		"get": {summary: "List workers", resp: ty[[]api.Worker]()},
+	},
+	"/v1/workers/enroll": {
+		"post": {summary: "Enroll a machine and get its join command (admin)", body: ty[enrollHTTPRequest](), status: http.StatusCreated, resp: ty[enrollHTTPResponse]()},
+	},
+	"/v1/workers/{id}/drain": {
+		"post": {summary: "Stop new placements on a machine (admin)", resp: ty[workerDrainHTTPResponse]()},
+	},
+	"/v1/workers/{id}/undrain": {
+		"post": {summary: "Allow placements on a machine again (admin)", resp: ty[workerDrainHTTPResponse]()},
+	},
+	"/v1/workers/{id}": {
+		"delete": {summary: "Remove a machine (admin)", query: []apiParam{qBool("lost", "Remove a machine that is gone for good, forgetting its boxes")}, resp: ty[deletedHTTPResponse]()},
+	},
+	"/v1/workers/{id}/logs": {
+		"get": {
+			summary: "Read a machine's hutchd log (admin only): the last lines as JSON, or with follow=true new lines over SSE (event: log, one line per data)",
+			query: []apiParam{
+				qInt("lines", "How many recent lines: 200 by default, at most 1000"),
+				q("since", "A duration like 10m, or an RFC 3339 time"),
+				qBool("follow", "Stream new lines as server-sent events"),
+			},
+			resp: ty[workerLogsHTTPResponse](), media: mediaSSE, events: []string{"log", "error"},
+			other: map[int]string{http.StatusNotFound: "No such machine, or it is offline"},
+		},
+	},
+
+	"/v1/projects": {
+		"get": {summary: "List projects", resp: ty[[]httpProjectSummary]()},
+		"post": {
+			summary: "Register a project, or create its repository, from a repo (mode=register by default; SSE when it also builds a template)",
+			query:   []apiParam{streamParam}, body: ty[projectCreateHTTPRequest](),
+			status: http.StatusCreated, resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent](),
+		},
+		"delete": {summary: "Delete a project (admin)", query: []apiParam{q("id", "The project; or id in the body")}, body: ty[projectDeleteHTTPRequest](), resp: ty[projectDeletedHTTPResponse]()},
+	},
+	"/v1/projects/repos": {
+		"get": {summary: "List the connected GitHub account's repositories", query: []apiParam{q("q", "Filter by name")}, resp: ty[httpGitReposResp]()},
+	},
+	"/v1/projects/detail": {
+		"get": {summary: "One project with its templates and boxes", query: []apiParam{q("id", "The project")}, resp: ty[httpProjectDetailResp]()},
+	},
+	"/v1/projects/template-box": {
+		"post": {summary: "Start a box to prepare a project's template", query: []apiParam{streamParam}, body: ty[projectTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
+	},
+	"/v1/projects/template-build": {
+		"post": {summary: "Build a project's template", query: []apiParam{streamParam}, body: ty[projectTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
+	},
+	"/v1/projects/template-snapshot": {
+		"post": {summary: "Snapshot a prepared template box as the project's template", query: []apiParam{streamParam}, body: ty[projectTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
+	},
+	"/v1/projects/doctor": {
+		"post": {summary: "Check a project's template (admin)", query: []apiParam{streamParam}, body: ty[projectTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
+	},
+	"/v1/projects/secrets": {
+		"get": {summary: "List a project's secret files, without their values (admin)", query: []apiParam{q("id", "The project")}, resp: ty[api.Secrets]()},
+		"put": {summary: "Replace a project's secret files (admin)", body: ty[projectSecretsPutHTTPRequest](), resp: ty[api.Secrets]()},
+	},
+	"/v1/projects/secrets/file": {
+		"post":   {summary: "Add or replace one project secret file (admin)", body: ty[projectSecretFileHTTPRequest](), resp: ty[api.Secrets]()},
+		"delete": {summary: "Remove one project secret file (admin)", query: []apiParam{q("id", "The project"), q("path", "The secret file's path")}, resp: ty[api.Secrets]()},
+	},
+
+	"/v1/agents": {
+		"get": {summary: "List the agent adapters boxes can run", resp: ty[[]agentInfo]()},
+	},
+	"/v1/snapshots": {
+		"get": {summary: "List snapshots of the boxes the token can see", query: []apiParam{q("box", "Only this box's"), q("project", "Only this project's boxes'"), q("kind", "Only this kind")}, resp: ty[[]api.Snapshot]()},
+	},
+	"/v1/snapshots/{sid}/fork": {
+		"post": {summary: "Fork a new box from a snapshot", idempotent: true, body: ty[forkHTTPRequest](), status: http.StatusCreated, resp: ty[api.Box]()},
+	},
+	"/v1/snapshots/{sid}/restore": {
+		"post": {summary: "Restore a snapshot into a new box or, with mode=in_place, over its source box", body: ty[restoreSnapshotHTTPRequest](), resp: ty[api.Box]()},
+	},
+
+	"/v1/boxes": {
+		"get": {summary: "List boxes", resp: ty[[]api.Box]()},
+		"post": {
+			summary:    "Create or fork a box, optionally starting a terminal in it (thread) or returning its plan (dry_run)",
+			idempotent: true,
+			body:       ty[createBoxHTTPRequest](),
+			status:     http.StatusCreated, resp: ty[createBoxHTTPResponse](),
+			alt: map[int]reflect.Type{http.StatusOK: ty[boxPlanHTTPResponse]()},
+		},
+	},
+	"/v1/boxes/{id}": {
+		"get": {summary: "Get a box by ID", resp: ty[api.Box]()},
+		"delete": {
+			summary: "Delete a box",
+			query:   []apiParam{qBool("force", "Delete it even if it has uncommitted files or unpushed commits")},
+			resp:    ty[deletedHTTPResponse](),
+			other:   map[int]string{http.StatusConflict: "The box has uncommitted files or unpushed commits and force is not set"},
+		},
+	},
+	"/v1/boxes/{id}/wake": {
+		"post": {summary: "Wake a sleeping box", resp: ty[api.Box]()},
+	},
+	"/v1/boxes/{id}/sleep": {
+		"post": {summary: "Put a box to sleep", resp: ty[api.Box]()},
+	},
+	"/v1/boxes/{id}/fork": {
+		"post": {summary: "Fork a box: copy its disk and, if it is running, its memory into a new box", idempotent: true, body: ty[forkHTTPRequest](), status: http.StatusCreated, resp: ty[api.Box]()},
+	},
+	"/v1/boxes/{id}/snapshot": {
+		"post": {summary: "Snapshot a running box now (an asleep box is already its latest snapshot)", status: http.StatusCreated, resp: ty[api.Snapshot]()},
+	},
+	"/v1/boxes/{id}/network": {
+		"get":   {summary: "Read a box's egress policy, allowed domains and inbound preview setting", resp: ty[networkHTTPResponse]()},
+		"patch": {summary: "Change a box's egress, domains or inbound setting", body: ty[networkPatchHTTPRequest](), resp: ty[networkHTTPResponse]()},
+	},
+	"/v1/boxes/{id}/resize": {
+		"post": {summary: "Change a box's vCPUs, memory or disk; snapshots and reboots an awake box", query: []apiParam{streamParam}, body: ty[resizeHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
+	},
+	"/v1/boxes/{id}/move": {
+		"post": {summary: "Move a box to another machine, warm or cold", query: []apiParam{streamParam}, body: ty[moveHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
+	},
+	"/v1/boxes/{id}/pr": {
+		"post": {summary: "Push the box's branch and open a pull request with gh (hutch pr)", query: withWake(), body: ty[prHTTPRequest](), resp: ty[prHTTPResponse](), other: map[int]string{http.StatusUnprocessableEntity: "Refused or gh failed: Error with exit_code, stdout and stderr"}},
+	},
+
+	"/v1/boxes/{id}/exec": {
+		"post": {
+			summary:     "Execute a command in a box",
+			description: "Runs command (through sh -lc) or argv. The command is killed, process group and all, after timeout seconds (default 300, at most 3600) and the response has timed_out true and exit_code 124. env and stdin reach the command and are never stored or logged. With detach the call returns 202 and a command at once; read it with GET /v1/boxes/{id}/commands/{cid}.",
+			query:       withWake(), body: ty[execHTTPRequest](),
+			resp: ty[execHTTPResponse](),
+			alt:  map[int]reflect.Type{http.StatusAccepted: ty[api.Command]()},
+		},
+	},
+	"/v1/run": {
+		"post": {
+			summary:     "Run a command in a new box, then remove the box",
+			description: "Creates a box (from the base image, or from or image), writes archive and then files into /workspace, runs command (through sh -lc) or argv in dir under /workspace, and removes the box when the command ends, times out or the caller disconnects, unless keep. Needs the boxes:write and exec scopes. The timeout is exec's (default 300, at most 3600 seconds). The whole request is at most 16 MiB of JSON, so the base64 archive is at most about 12 MiB.",
+			body:        ty[runOnceHTTPRequest](), resp: ty[runOnceHTTPResponse](),
+		},
+	},
+	"/v1/boxes/{id}/commands/{cid}": {
+		"get": {
+			summary:     "Read a detached command: status, exit code and output",
+			description: "status is running, exited, timed_out or failed (error says why). Each output stream keeps its first 1 MiB and truncated says when more was dropped. The command stays readable after it ends, until hutchd restarts or newer commands push it out (the newest 256 are kept).",
+			resp:        ty[api.Command](),
+			other:       map[int]string{http.StatusNotFound: "No such command in this box"},
+		},
+	},
+	"/v1/boxes/{id}/run": {
+		"post": {summary: "Run an agent headlessly: the result as JSON, or its events as they happen over SSE", query: withWake(streamParam), body: ty[runHTTPRequest](), resp: ty[runHTTPResponse](), media: mediaSSE, events: headlessEvents, event: ty[headless.Event]()},
+	},
+	"/v1/boxes/{id}/files": {
+		"get": {summary: "Read a file or list a directory in a box", query: withWake(q("path", "The file or directory")), resp: ty[mcpserver.FileContent]()},
+		"put": {
+			summary: "Write a file in a box: JSON {path, content} for text, or raw bytes with Content-Type application/octet-stream and the path in the path query parameter (up to 32 MiB)",
+			query:   withWake(q("path", "The file, for a raw upload")), body: ty[writeFileHTTPRequest](), rawBody: true,
+			resp: ty[writeFileHTTPResponse](), other: map[int]string{http.StatusRequestEntityTooLarge: "Raw upload over 32 MiB"},
+		},
+	},
+	"/v1/boxes/{id}/diff": {
+		"get": {summary: "Get git branch, status, and diff for /workspace", query: withWake(), resp: ty[mcpserver.GitDiffResult]()},
+	},
+	"/v1/boxes/{id}/threads": {
+		"get":  {summary: "List threads in a box", resp: ty[[]api.Thread]()},
+		"post": {summary: "Create a new thread in a box", body: ty[api.ThreadParams](), status: http.StatusCreated, resp: ty[api.Thread]()},
+	},
+	"/v1/boxes/{id}/threads/{n}": {
+		"patch":  {summary: "Rename a thread", query: withWake(), body: ty[threadRenameHTTPRequest](), resp: ty[threadRenamedHTTPResponse]()},
+		"delete": {summary: "Delete a thread", query: withWake(), resp: ty[deletedHTTPResponse]()},
+	},
+	"/v1/boxes/{id}/threads/{n}/send": {
+		"post": {summary: "Type a message into a box's terminal (hutch send)", query: withWake(), body: ty[threadSendHTTPRequest](), resp: ty[threadSendHTTPResponse]()},
+	},
+	"/v1/boxes/{id}/threads/{n}/resume": {
+		"post": {summary: "Start an exited agent thread again in its own session", query: withWake(), resp: ty[threadResumeHTTPResponse]()},
+	},
+	"/v1/boxes/{id}/console": {
+		"get": {summary: "Read a box's serial console log", resp: ty[boxConsoleHTTPResponse]()},
+	},
+	"/v1/boxes/{id}/status": {
+		"get": {summary: "Read live guest status (listening ports, sessions, threads) without waking asleep boxes", oneOf: []reflect.Type{ty[guestproto.Status](), ty[asleepBoxStatus]()}},
+	},
+	"/v1/boxes/{id}/attach": {
+		"get": {
+			summary: "Attach to a box PTY thread or shell over WebSocket",
+			query:   withWake(q("token", "A token, for browsers that can't set a header"), qInt("thread", "The thread to attach to"), qBool("shell", "A new shell instead"), qInt("cols", "Terminal width"), qInt("rows", "Terminal height")),
+			status:  http.StatusSwitchingProtocols, media: mediaWS,
+		},
+	},
+	"/v1/boxes/{id}/serial": {
+		"get": {summary: "Interactive serial console over WebSocket (admin; never wakes the box)", query: []apiParam{q("token", "A token, for browsers"), qInt("cols", "Terminal width"), qInt("rows", "Terminal height")}, status: http.StatusSwitchingProtocols, media: mediaWS},
+	},
+	"/v1/boxes/{id}/ports/{port}": {
+		"get": {summary: "Reverse-proxy HTTP and WebSocket traffic to a port inside a box (auto-wakes asleep boxes)", query: withWake(q("token", "A token, for browsers")), media: mediaAny},
+	},
+	"/v1/boxes/{id}/ports/{port}/{rest}": {
+		"get": {summary: "Reverse-proxy to a path under a port inside a box (any method, as /v1/boxes/{id}/ports/{port})", query: withWake(q("token", "A token, for browsers")), media: mediaAny},
+	},
+	"/v1/boxes/{id}/ports/{port}/link": {
+		"get": {summary: "Get a link that opens a box port on the preview origin", query: withWake(), resp: ty[previewLinkHTTPResponse]()},
+	},
+
+	"/v1/boxes/{id}/workspace/list": {
+		"get": {summary: "List a directory under /workspace", query: withWake(pathParam), resp: ty[workspaceListing]()},
+	},
+	"/v1/boxes/{id}/workspace/file": {
+		"get": {summary: "Read a /workspace file with its revision", query: withWake(pathParam), resp: ty[workspaceFile]()},
+		"put": {
+			summary: "Save a /workspace file atomically if its revision is unchanged: JSON {path, content, base_revision, overwrite} for text, or raw bytes with Content-Type application/octet-stream and path, base_revision and overwrite as query parameters (up to 32 MiB)",
+			query:   withWake(pathParam, q("base_revision", "The revision it was opened at, for a raw upload"), qBool("overwrite", "Save whatever changed, for a raw upload")),
+			body:    ty[workspaceWriteRequest](), rawBody: true, resp: ty[workspaceSavedHTTPResponse](),
+			other: map[int]string{http.StatusConflict: "Changed since it was opened", http.StatusRequestEntityTooLarge: "Raw upload over 32 MiB"},
+		},
+		"delete": {summary: "Delete a /workspace file, or a folder with recursive=1", query: withWake(pathParam, q("base_revision", "Refuse if the file changed since this revision"), qBool("recursive", "Delete a folder and what's in it")), resp: ty[workspaceDeletedHTTPResponse]()},
+	},
+	"/v1/boxes/{id}/workspace/stat": {
+		"get": {summary: "Read a /workspace file's size and revision without its content", query: withWake(pathParam), resp: ty[workspaceStat]()},
+	},
+	"/v1/boxes/{id}/workspace/download": {
+		"get": {summary: "Download a /workspace file as an attachment", query: withWake(pathParam), media: mediaBinary},
+	},
+	"/v1/boxes/{id}/workspace/mkdir": {
+		"post": {summary: "Create a /workspace folder", query: withWake(), body: ty[workspacePathRequest](), resp: ty[workspacePathHTTPResponse]()},
+	},
+	"/v1/boxes/{id}/workspace/rename": {
+		"post": {summary: "Rename or move a /workspace entry", query: withWake(), body: ty[workspacePathRequest](), resp: ty[workspaceRenamedHTTPResponse]()},
+	},
+
+	"/v1/boxes/{id}/git/status": {
+		"get": {summary: "Branch, upstream, ahead/behind and staged, unstaged, untracked and conflicted files in /workspace", query: gitQuery(), resp: ty[gitStatus]()},
+	},
+	"/v1/boxes/{id}/git/diff": {
+		"get": {summary: "One file's diff (mode=staged, unstaged or untracked), or mode=all against HEAD", query: gitQuery(q("mode", "staged, unstaged, untracked or all"), q("path", "The file; not for all")), resp: ty[gitDiffHTTPResponse]()},
+	},
+	"/v1/boxes/{id}/git/branches": {
+		"get": {summary: "Local branches with their upstreams", query: gitQuery(), resp: ty[[]gitBranch]()},
+	},
+	"/v1/boxes/{id}/git/pr-draft": {
+		"get": {summary: "Draft a pull request title and body from the branch's commits against a base", query: gitQuery(q("base", "The base branch")), resp: ty[prDraft]()},
+	},
+	"/v1/boxes/{id}/git/log": {
+		"get": {summary: "Commit log of the current branch", query: gitQuery(q("ref", "Another branch or commit's log"), q("path", "Only commits that change this path"), qInt("limit", "How many"), qInt("skip", "How many to skip, to page")), resp: ty[gitLogHTTPResponse]()},
+	},
+	"/v1/boxes/{id}/git/pr": {
+		"get": {summary: "The pull request for the current branch (needs gh)", query: gitQuery(q("branch", "Another branch's"), qBool("cached", "The last answer, without asking GitHub")), resp: ty[prAnswer]()},
+	},
+	"/v1/boxes/{id}/git/stashes": {
+		"get": {summary: "List stashes", query: gitQuery(), resp: ty[[]gitStash]()},
+	},
+	"/v1/boxes/{id}/git/stashes/{n}": {
+		"get": {summary: "One stash's diff", query: gitQuery(), resp: ty[gitDiffHTTPResponse]()},
+	},
+	"/v1/boxes/{id}/git/blob": {
+		"get": {summary: "An image file as one version of the repository has it", query: gitQuery(q("path", "The file"), q("rev", "A commit, index or worktree")), media: "image/*"},
+	},
+	"/v1/boxes/{id}/git/blame": {
+		"get": {summary: "Blame for a file", query: gitQuery(q("path", "The file"), q("rev", "A commit or HEAD; none for the file as it is now")), resp: ty[gitBlameHTTPResponse]()},
+	},
+	"/v1/boxes/{id}/git/text": {
+		"get": {summary: "A text file as one version of the repository has it", query: gitQuery(q("path", "The file"), q("rev", "A commit, index or worktree")), resp: ty[gitTextHTTPResponse]()},
+	},
+	"/v1/boxes/{id}/git/compare": {
+		"get": {summary: "The diff between two commits (from, to)", query: gitQuery(q("from", "The older commit"), q("to", "The newer commit")), resp: ty[gitDiffHTTPResponse]()},
+	},
+	"/v1/boxes/{id}/git/commits/{sha}": {
+		"get": {summary: "One commit's message and diff, or one file's change in it with path", query: gitQuery(q("path", "Only this file's change")), resp: ty[gitCommitDetail]()},
+	},
+	"/v1/boxes/{id}/git/apply": {
+		"post": {summary: "Stage, unstage or discard part of a file from a patch of the hunks or lines picked", query: gitQuery(), body: ty[gitApplyRequest](), resp: ty[gitApplyHTTPResponse]()},
+	},
+	"/v1/boxes/{id}/git/worktrees": {
+		"get":  {summary: "List git worktrees in /workspace", query: gitQuery(), resp: ty[[]gitWorktree]()},
+		"post": {summary: "Add a git worktree", query: gitQuery(), body: ty[worktreeAddRequest](), resp: ty[gitWorktreeAddHTTPResponse]()},
+	},
+	"/v1/boxes/{id}/git/worktrees/remove": {
+		"post": {summary: "Remove a git worktree (force discards uncommitted changes)", query: gitQuery(), body: ty[worktreeRemoveRequest](), resp: ty[gitWorktreesHTTPResponse]()},
+	},
+	"/v1/boxes/{id}/git/{op}": {
+		"post": {
+			summary: "stage, unstage, discard, commit, branch, switch, fetch, pull (fast-forward only) or push (never forced)",
+			query:   gitQuery(), body: ty[gitActionRequest](), resp: ty[gitActionHTTPResponse](),
+			other: map[int]string{http.StatusUnprocessableEntity: "Git refused; its message"},
+		},
+	},
+
+	"/v1/events": {
+		"get": {summary: "Subscribe to live box/worker/thread events over SSE", media: mediaSSE, events: apiEvents, event: ty[api.Event]()},
+	},
+	"/v1/config": {
+		"get": {summary: "Read machine and user configuration documents", resp: ty[api.Configs]()},
+		"put": {summary: "Validate and save a configuration document", body: ty[api.ConfigPutParams](), resp: ty[api.ConfigDoc](), other: map[int]string{http.StatusConflict: "Changed since it was read"}},
+	},
+	"/v1/config/validate": {
+		"post": {summary: "Validate a configuration document without saving it (admin)", body: ty[configValidateHTTPRequest](), resp: ty[configValidateHTTPResponse]()},
+	},
+	"/v1/auth": {
+		"post":   {summary: "Seal an API key, or a custom provider with its key, on hutchd; the key is never returned (admin)", body: ty[api.AuthSetParams](), resp: ty[api.AuthEntry]()},
+		"delete": {summary: "Remove a login, sealed key or provider, and revoke it on every machine (admin)", query: []apiParam{q("name", "The login, key or provider"), q("kind", "api_key, provider, or empty for a login")}, resp: ty[authRemovedHTTPResponse]()},
+	},
+	"/v1/auth/status": {
+		"get": {summary: "Inspect Auth v2 provider health and expiration (no secrets returned)", resp: ty[api.AuthStatusResult]()},
+	},
+	"/v1/auth/usage": {
+		"get": {summary: "Agent subscription usage per login (admin)", resp: ty[api.AuthUsageResult]()},
+	},
+	"/v1/auth/oauth": {
+		"get":  {summary: "List adapters for the OAuth login wizard (admin)", resp: ty[[]oauthAdapter]()},
+		"post": {summary: "Start a host-side OAuth login, device flow or PKCE (admin)", body: ty[api.AuthOAuthStartParams](), resp: ty[api.AuthOAuthStartResult]()},
+	},
+	"/v1/auth/oauth/{id}": {
+		"get":    {summary: "Poll an OAuth login; a finished one is reported once (admin)", resp: ty[oauthStatus]()},
+		"delete": {summary: "Cancel an OAuth login (admin)", resp: ty[oauthCancelHTTPResponse]()},
+	},
+	"/v1/auth/oauth/{id}/complete": {
+		"post": {summary: "Finish a PKCE login with the pasted redirect URL or code (admin)", body: ty[oauthCompleteHTTPRequest](), resp: ty[api.AuthEntry]()},
+	},
+	"/v1/user": {
+		"get": {summary: "Read the user layer: agent adapters, skills, MCP servers and git identity (admin)", resp: ty[userView]()},
+	},
+	"/v1/user/file": {
+		"get":    {summary: "Read one user-layer config file's text; sealed values are not in it (admin)", query: []apiParam{q("adapter", "The agent adapter"), q("path", "The file")}, resp: ty[userFileHTTPResponse]()},
+		"put":    {summary: "Save one user-layer config file (admin)", body: ty[userFilePutHTTPRequest](), resp: ty[userFileSavedHTTPResponse]()},
+		"delete": {summary: "Delete one user-layer config file (admin)", query: []apiParam{q("adapter", "The agent adapter"), q("path", "The file"), qInt("base_version", "The user layer's version it was read at")}, resp: ty[userVersionHTTPResponse]()},
+	},
+	"/v1/user/mcp": {
+		"put":    {summary: "Add or replace an MCP server in the user layer (admin)", body: ty[userMCPPutHTTPRequest](), resp: ty[userVersionHTTPResponse]()},
+		"delete": {summary: "Remove an MCP server from the user layer (admin)", query: []apiParam{q("adapter", "The agent adapter"), q("name", "The MCP server"), qInt("base_version", "The user layer's version it was read at")}, resp: ty[userVersionHTTPResponse]()},
+	},
+	"/v1/user/identity": {
+		"put": {summary: "Set the git identity and user-setup.sh every box gets (admin)", body: ty[userIdentityPutHTTPRequest](), resp: ty[userVersionHTTPResponse]()},
+	},
+	"/v1/tokens": {
+		"get":  {summary: "List API tokens", query: []apiParam{q("box", "Only tokens that can reach this box")}, resp: ty[[]api.APIToken]()},
+		"post": {summary: "Create a scoped API token", body: ty[api.TokenCreateParams](), status: http.StatusCreated, resp: ty[api.TokenCreateResult]()},
+	},
+	"/v1/tokens/{id}": {
+		"delete": {summary: "Revoke an API token", resp: ty[deletedHTTPResponse]()},
+	},
+
+	"/mcp": {
+		"post":   {summary: "MCP Streamable HTTP JSON-RPC 2.0 endpoint", body: ty[map[string]any](), resp: ty[map[string]any]()},
+		"get":    {summary: "MCP Streamable HTTP GET endpoint", status: http.StatusMethodNotAllowed},
+		"delete": {summary: "MCP Streamable HTTP session termination", status: http.StatusNoContent},
+	},
+}
+
+var pathParamRE = regexp.MustCompile(`\{([^}]+)\}`)
+
+// openAPISpec builds /v1/openapi.json from apiOps, its schemas in s.
+func openAPISpec(s *schemaSet) map[string]any {
+	paths := slices.Sorted(maps.Keys(apiOps))
+	built := map[string]map[string]map[string]any{}
+	// Responses first, so a type also used as a request names that schema Input.
+	for _, p := range paths {
+		built[p] = map[string]map[string]any{}
+		for m, op := range apiOps[p] {
+			built[p][m] = op.operation(s, p)
+		}
+	}
+	s.request = true
+	for _, p := range paths {
+		for m, op := range apiOps[p] {
+			if op.body == nil {
+				continue
+			}
+			content := map[string]any{"application/json": map[string]any{"schema": s.schema(op.body)}}
+			if op.rawBody {
+				content[mediaBinary] = map[string]any{"schema": map[string]any{"type": "string", "format": "binary"}}
+			}
+			built[p][m]["requestBody"] = map[string]any{"content": content}
+		}
+	}
+	s.components["Error"] = map[string]any{
+		"type":     "object",
+		"required": []string{"error", "code"},
+		"properties": map[string]any{
+			"error": map[string]any{"type": "string"},
+			"code":  map[string]any{"type": "string", "description": "invalid, unauthorized, forbidden, not_found, conflict, too_large, rate_limited, unavailable, internal, or a more specific code such as box_asleep or git_failed"},
+		},
+	}
+	pathsOut := map[string]any{}
+	for p, ops := range built {
+		m := map[string]any{}
+		for k, v := range ops {
+			m[k] = v
+		}
+		pathsOut[p] = m
+	}
+	return map[string]any{
+		"openapi": "3.1.0",
+		"info": map[string]any{
+			"title":   "Hutch Control Plane API",
+			"version": version.String(),
+		},
+		"components": map[string]any{
+			"schemas": s.components,
+			"securitySchemes": map[string]any{
+				"bearerAuth": map[string]any{"type": "http", "scheme": "bearer"},
+			},
+		},
+		"security": []map[string]any{{"bearerAuth": []string{}}},
+		"paths":    pathsOut,
+	}
+}
+
+// operation is op as an OpenAPI operation object, without its request body.
+func (op apiOp) operation(s *schemaSet, path string) map[string]any {
+	o := map[string]any{"summary": op.summary}
+	if op.description != "" {
+		o["description"] = op.description
+	}
+	if op.public {
+		o["security"] = []any{}
+	}
+	var params []any
+	for _, m := range pathParamRE.FindAllStringSubmatch(path, -1) {
+		params = append(params, map[string]any{"name": m[1], "in": "path", "required": true, "schema": map[string]any{"type": "string"}})
+	}
+	if op.idempotent {
+		params = append(params, idempotencyKeyParam)
+	}
+	for _, p := range op.query {
+		params = append(params, map[string]any{"name": p.name, "in": "query", "schema": map[string]any{"type": p.typ}, "description": p.doc})
+	}
+	if len(params) > 0 {
+		o["parameters"] = params
+	}
+
+	status := op.status
+	if status == 0 {
+		status = http.StatusOK
+	}
+	content := map[string]any{}
+	switch {
+	case op.resp != nil:
+		content["application/json"] = map[string]any{"schema": s.schema(op.resp)}
+	case op.oneOf != nil:
+		var alts []any
+		for _, t := range op.oneOf {
+			alts = append(alts, s.schema(t))
+		}
+		content["application/json"] = map[string]any{"schema": map[string]any{"oneOf": alts}}
+	}
+	desc := http.StatusText(status)
+	switch op.media {
+	case "", mediaWS:
+		if op.media == mediaWS {
+			desc = "WebSocket stream"
+		}
+	case mediaSSE:
+		schema := map[string]any{"type": "string", "description": "Server-sent events"}
+		if op.event != nil {
+			schema["x-event-data"] = s.schema(op.event)
+		}
+		if len(op.events) > 0 {
+			schema["x-events"] = op.events
+		}
+		content[mediaSSE] = map[string]any{"schema": schema}
+	default:
+		content[op.media] = map[string]any{"schema": map[string]any{"type": "string", "format": "binary"}}
+	}
+	resp := map[string]any{"description": desc}
+	if len(content) > 0 {
+		resp["content"] = content
+	}
+	responses := map[string]any{
+		strconv.Itoa(status): resp,
+		"default": map[string]any{
+			"description": "Error",
+			"content":     map[string]any{"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/Error"}}},
+		},
+	}
+	for code, t := range op.alt {
+		responses[strconv.Itoa(code)] = map[string]any{
+			"description": http.StatusText(code),
+			"content":     map[string]any{"application/json": map[string]any{"schema": s.schema(t)}},
+		}
+	}
+	if op.idempotent {
+		responses[strconv.Itoa(http.StatusUnprocessableEntity)] = map[string]any{"description": "The Idempotency-Key was used with a different body"}
+	}
+	for code, d := range op.other {
+		responses[strconv.Itoa(code)] = map[string]any{"description": d}
+	}
+	o["responses"] = responses
+	return o
+}
+
+var openAPIJSON = sync.OnceValue(func() []byte {
+	b, err := json.Marshal(openAPISpec(newSchemaSet()))
+	if err != nil {
+		panic(err)
+	}
+	return b
+})
+
+func (s *Server) httpOpenAPI(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(openAPIJSON())
+}

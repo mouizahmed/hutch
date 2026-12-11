@@ -45,7 +45,7 @@ Scopes: `admin`, `boxes:read`, `boxes:write`, `exec`, `run`, `events`. Add `--bo
 ### Key Endpoints
 
 - `GET /v1/health` — liveness & version (unauthenticated)
-- `GET /v1/openapi.json` — OpenAPI 3.1 specification (unauthenticated); lists every `/v1` route, and a test fails if a route is registered without an entry
+- `GET /v1/openapi.json` — OpenAPI 3.1 specification (unauthenticated); lists every `/v1` route with its query parameters, request body and response schemas, and a test fails if a route is registered without an entry. The schemas are generated from the Go types the handlers read and write, so SDK generators such as `openapi-typescript` and `openapi-python-client` can build typed clients from it. Server-sent event responses name their event types in `x-events` and the data's schema in `x-event-data`
 - `GET /v1/workers`, `GET /v1/projects`
 - `GET /v1/boxes`, `POST /v1/boxes`, `GET /v1/boxes/{id}`, `DELETE /v1/boxes/{id}` (409 if the box has uncommitted files or unpushed commits; `?force=true` removes it anyway)
 - `POST /v1/boxes` takes an optional `ttl` (a duration like `"1h"` or `"2d"`, as for a token's `--ttl`). The lead removes the box when it passes, running or asleep, with its snapshots, as `DELETE /v1/boxes/{id}?force=true` would, so work not pushed is lost. The box's `expires` (an RFC 3339 time) says when; it survives a lead restart and handover. `hutch_create_box` takes the same `ttl`. The fork endpoints (`POST /v1/boxes/{id}/fork`, `POST /v1/snapshots/{sid}/fork`) and `hutch_fork_box` take `ttl` too, for the new box; a fork never takes its source's.
