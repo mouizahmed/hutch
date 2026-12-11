@@ -991,7 +991,7 @@ hutch setup <ssh-host> [flags]
 
 ### hutch ssh-config
 
-Add `<box>.hutch` hosts to ~/.ssh/config, for ssh, VS Code, and JetBrains.
+Add `<box>.hutch` hosts to ~/.ssh/config, for ssh and SSH editors (VS Code, Cursor, Zed).
 
 ```text
 hutch ssh-config [flags]

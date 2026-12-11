@@ -125,7 +125,7 @@ func forwardCommands() []*cobra.Command {
 	var printOnly, yes bool
 	sshConfig := &cobra.Command{
 		Use:     "ssh-config",
-		Short:   "Add <box>.hutch hosts to ~/.ssh/config, for ssh, VS Code, and JetBrains",
+		Short:   "Add <box>.hutch hosts to ~/.ssh/config, for ssh and SSH editors (VS Code, Cursor, Zed)",
 		GroupID: "setup",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -170,7 +170,7 @@ func forwardCommands() []*cobra.Command {
 			if err := os.WriteFile(path, []byte(next), 0o600); err != nil {
 				return err
 			}
-			fmt.Println("Written. ssh <box>.hutch, or connect to <box>.hutch in VS Code or JetBrains.")
+			fmt.Println("Written. ssh <box>.hutch, or connect to <box>.hutch in VS Code, Cursor or Zed.")
 			return nil
 		},
 	}

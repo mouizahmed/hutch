@@ -41,9 +41,9 @@ Then `ssh <box>.hutch` opens a shell in the box as `dev`, waking it if it sleeps
 
 ## Editors
 
-Editors that connect over SSH use the same entry: in VS Code's or Cursor's Remote-SSH, Zed's remote projects, or JetBrains Gateway, connect to `<box>.hutch` and open `/workspace`. The editor's server runs inside the box, on its CPU and memory; the box downloads it on the first connection (VS Code's is about 570 MB, in `~/.vscode-server`). An open editor keeps the box awake. Once you close it, the box sleeps about one idle timeout later, even though VS Code's and Cursor's servers stay running inside it; opening the editor again wakes the box.
+Editors that connect over SSH use the same entry: in VS Code's or Cursor's Remote-SSH or Zed's remote projects, connect to `<box>.hutch` and open `/workspace`. The editor's server runs inside the box, on its CPU and memory; the box downloads it on the first connection (VS Code's is about 570 MB, in `~/.vscode-server`). An open editor keeps the box awake. Once you close it, the box sleeps about one idle timeout later, even though VS Code's and Cursor's servers stay running inside it; opening the editor again wakes the box.
 
-Checked against a box: VS Code 1.150 with Remote-SSH 0.128, Cursor 3.33 with its Remote SSH 1.1, and Zed 1.32 each open `/workspace`, keep the box awake while connected, and let it sleep about one idle timeout after closing (2 minutes 21 seconds with a 2-minute timeout). A bare `ssh -N <box>.hutch` held open past the timeout does the same, so a connection with no traffic keeps the box awake. JetBrains Gateway hasn't been checked.
+Checked against a box: VS Code 1.150 with Remote-SSH 0.128, Cursor 3.33 with its Remote SSH 1.1, and Zed 1.32 each open `/workspace`, keep the box awake while connected, and let it sleep about one idle timeout after closing (2 minutes 21 seconds with a 2-minute timeout). A bare `ssh -N <box>.hutch` held open past the timeout does the same, so a connection with no traffic keeps the box awake.
 
 ## What a box can reach
 
