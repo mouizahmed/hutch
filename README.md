@@ -6,7 +6,7 @@
 
 Every coding agent gets its own computer, on a Linux machine you rent or own. Hutch clones boxes from snapshots of your project's environment, keeps terminals running when you disconnect, and sleeps idle boxes. Machines with KVM run boxes as Firecracker microVMs; others use gVisor sandboxes.
 
-<p align="center"><img src="docs/assets/console.png" alt="The Hutch console: the Boxes page, listing three boxes with their terminals." width="100%"></p>
+<p align="center"><img src="docs/assets/console.png" alt="The Boxes page in the Hutch console, showing a box and its terminal." width="100%"></p>
 
 - **A box per task.** Each box has its own files, processes, services, and Git branch, copied in seconds from your project's template.
 - **Work that keeps going.** Agents carry on with your computer closed; attach again from anywhere and see where they are.
