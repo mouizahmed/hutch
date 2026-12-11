@@ -142,6 +142,9 @@ type workerConn struct {
 	usage []keys.Usage
 	// Its memory and how much is available, in MiB, as last reported.
 	memTotal, memAvailable int
+	// unstored holds the boxes asleep on it that backUnstored has tried to give
+	// a place in the bucket, until they next wake.
+	unstored sync.Map
 }
 
 func New(cfg Config) (*Server, error) {
@@ -402,8 +405,8 @@ func (s *Server) attach(ctx context.Context, id, name string, conn net.Conn, lin
 		log.Printf("worker %s: sync boxes: %v", id, err)
 	}
 	for _, b := range info.Boxes {
-		if m, err := s.store.meta(b.ID); err == nil && m.project != "" {
-			w.projects[m.project] = true
+		if m, err := s.store.meta(b.ID); err == nil && storageNS(m.project, m.uid) != "" {
+			w.projects[storageNS(m.project, m.uid)] = true
 		}
 	}
 	s.sendWorkerSettings(ctx, w)
@@ -575,6 +578,13 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 					if st, serr := s.storeOf(prev); serr == nil && prev.Kind == api.BoxWork {
 						go s.recordSnapshot(context.WithoutCancel(ctx), st, prev.Owner, br.Box.Uploaded)
 					}
+				}
+				if w != nil && err == nil && needsStore(prev, br.Box) {
+					if _, tried := w.unstored.LoadOrStore(prev.ID, true); !tried {
+						go s.backUnstored(context.WithoutCancel(ctx), w, prev)
+					}
+				} else if w != nil {
+					w.unstored.Delete(br.Box.ID)
 				}
 				s.mu.Lock()
 				alerts, verify := s.applyThreads(br.Box.ID, br.Box.State == api.BoxRunning, br.Threads)

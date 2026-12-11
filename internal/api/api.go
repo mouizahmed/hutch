@@ -44,7 +44,9 @@ const (
 	BoxConsole  = "box.console"
 	BoxSerial   = "box.serial"
 	BoxRename   = "box.rename" // hutchd only
-	BoxFiles    = "box.files"  // hutchd only
+	// BoxSetStore gives a sleeping box that has none a place in the bucket.
+	BoxSetStore = "box.set_store" // hutchd only
+	BoxFiles    = "box.files"     // hutchd only
 	// BoxGuestVersion is the protocol version a running box's hutch-guest speaks.
 	BoxGuestVersion = "box.guest_version" // hutchd only
 	BoxRestore      = "box.restore"       // hutchd only
@@ -754,6 +756,12 @@ type RenameParams struct {
 	ID    string `json:"id"`
 	NewID string `json:"new_id"`
 	Store *Store `json:"store,omitempty"`
+}
+
+// SetStoreParams gives box ID, asleep and without one, its place in the bucket.
+type SetStoreParams struct {
+	ID    string `json:"id"`
+	Store Store  `json:"store"`
 }
 
 // Thread is one agent session: a tmux window in the box's "hutch" session.

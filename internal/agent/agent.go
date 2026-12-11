@@ -269,6 +269,9 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 		api.BoxRename: boxHandler(w, m, u, func(_ context.Context, p api.RenameParams) (*worker.Box, error) {
 			return w.Rename(p.ID, p.NewID, toStore(p.Store))
 		}),
+		api.BoxSetStore: boxHandler(w, m, u, func(_ context.Context, p api.SetStoreParams) (*worker.Box, error) {
+			return w.SetStore(p.ID, toStore(&p.Store))
+		}),
 		api.BoxRestore: boxHandler(w, m, u, func(ctx context.Context, p api.RestoreParams) (*worker.Box, error) {
 			s, k, ok := u.store(p.ID, toStore(&p.Store))
 			if !ok {

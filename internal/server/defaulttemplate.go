@@ -156,12 +156,19 @@ func (s *Server) forkDefault(ctx context.Context, p api.BootParams, creds []stri
 		release()
 		return api.Box{}, err
 	}
-	b, err := s.callForBox(ctx, w, api.BoxFork, api.ForkParams{Source: tid, ID: p.ID, Idle: p.Idle, Allow: p.Allow, Egress: p.Egress, Domains: p.Domains})
+	// Outside a project, a box has a place in the bucket of its own.
+	uid := "b-" + randomHex(8)
+	store := s.boxStore("", uid, "")
+	s.hostProject(ctx, w, store.Project)
+	b, err := s.callForBox(ctx, w, api.BoxFork, api.ForkParams{Source: tid, ID: p.ID, Idle: p.Idle, Allow: p.Allow, Egress: p.Egress, Domains: p.Domains, Store: store})
 	release()
 	if err != nil {
 		return api.Box{}, err
 	}
 	err = s.finish(ctx, b.ID, api.BoxBoot, func() error {
+		if err := s.store.putMeta(b.ID, boxMeta{uid: uid}); err != nil {
+			return err
+		}
 		if err := s.applyUserLayer(ctx, w, b.ID, creds); err != nil {
 			return err
 		}

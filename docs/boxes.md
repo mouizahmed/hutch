@@ -28,6 +28,8 @@ Outside a project, or with `--image base`, a box boots from an image instead of 
 hutch new --image base --cpus 1 --mem 1024 --cmd bash --name scratch
 ```
 
+A box outside a project is backed up, moved and restored like any other. Its snapshots are sealed with a key of its own instead of a project's, so a machine hosting it can't read another box's. Boxes made by an older Hutch are given their place in the bucket the next time they sleep; until then they can't move, and are lost with their machine.
+
 If the machines are full, or `limits.awake_boxes` (8) boxes are already awake, a new box queues and starts when there's room. `hutch ls` shows why it's waiting.
 
 ## Terminals
