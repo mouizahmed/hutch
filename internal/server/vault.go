@@ -96,13 +96,42 @@ func (s *Server) bucketStore() (*durable.Store, error) {
 
 func (s *Server) projectPrefix(project string) string { return s.master.ProjectPrefix(project) }
 
-// boxStore is where a project box's snapshots go, by its bucket ID and ownership
-// number; boxes outside projects aren't stored.
+// boxNSPrefix starts the storage namespace of a box outside a project. A project
+// ID never has it, so a namespace can't collide with a project.
+const boxNSPrefix = "box:"
+
+// storageNS is the namespace a box's snapshots are sealed and stored under: its
+// project, or for a box outside a project a namespace of its own, so a worker
+// hosting it can't read other boxes' snapshots. It's empty for a box that has
+// neither, which isn't stored yet.
+func storageNS(project, uid string) string {
+	switch {
+	case project != "":
+		return project
+	case uid != "":
+		return boxNSPrefix + uid
+	}
+	return ""
+}
+
+// userProject maps a worker-reported Project, which is the box's storage
+// namespace, back to its project: empty for a box outside a project.
+func userProject(ns string) string {
+	if strings.HasPrefix(ns, boxNSPrefix) {
+		return ""
+	}
+	return ns
+}
+
+// boxStore is where a work box's snapshots go, by its project (or, outside one,
+// its own namespace), its bucket ID and its ownership number. It is nil for a box
+// with neither a project nor a bucket ID.
 func (s *Server) boxStore(project, uid, owner string) *api.Store {
-	if project == "" {
+	ns := storageNS(project, uid)
+	if ns == "" {
 		return nil
 	}
-	return &api.Store{Project: project, Prefix: s.projectPrefix(project) + "/boxes/" + uid, Owner: owner}
+	return &api.Store{Project: ns, Prefix: s.projectPrefix(ns) + "/boxes/" + uid, Owner: owner}
 }
 
 func (s *Server) versionStore(project, class string, version int) *api.Store {
@@ -605,6 +634,28 @@ func (s *Server) deletePrefix(ctx context.Context, prefix string) {
 		if err := v.bucket.Delete(ctx, o.Key); err != nil {
 			log.Printf("delete %s: %v", o.Key, err)
 		}
+	}
+}
+
+// forgetNamespace drops what a removed box's own namespace left behind: the keys
+// workers were given, and its record in the bucket, unless a snapshot is still
+// there for garbage collection to need it for.
+func (s *Server) forgetNamespace(ctx context.Context, store *api.Store) {
+	s.mu.Lock()
+	for _, w := range s.workers {
+		delete(w.projects, store.Project)
+	}
+	s.mu.Unlock()
+	s.recorded.Delete(store.Project)
+	v := s.vault.Load()
+	if v == nil {
+		return
+	}
+	if left, err := v.bucket.List(ctx, store.Prefix+"/"); err != nil || len(left) > 0 {
+		return
+	}
+	if err := v.bucket.Delete(ctx, s.projectPrefix(store.Project)+"/id"); err != nil {
+		log.Printf("delete the record of %s: %v", store.Project, err)
 	}
 }
 

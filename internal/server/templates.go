@@ -711,6 +711,9 @@ func (s *Server) removeBox(ctx context.Context, id string) error {
 			}
 		}
 		s.deletePrefix(ctx, store.Prefix)
+		if strings.HasPrefix(store.Project, boxNSPrefix) {
+			s.forgetNamespace(ctx, store)
+		}
 	}
 	s.mu.Lock()
 	delete(s.threadStates, id)

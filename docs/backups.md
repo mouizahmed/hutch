@@ -31,7 +31,7 @@ Hutch also saves the bucket's details on this computer, sealed with the passphra
 | The lead's state: projects, boxes, logins, settings | Every `backup.interval` (1 minute), when it changed | `retention.backups` (30 days), thinning to one per hour, then one per day |
 | Template versions | When they're made | As long as the version |
 
-Snapshots are split into chunks, so unchanged data is uploaded once. The most work that losing a machine can lose is the time since a box's last checkpoint. `hutch doctor` warns when the lead's changes have waited more than `backup.warn_after` (5 minutes) to be backed up.
+A box's snapshots are sealed with its project's key; a box outside a project has a key of its own. Snapshots are split into chunks, so unchanged data is uploaded once. The most work that losing a machine can lose is the time since a box's last checkpoint. `hutch doctor` warns when the lead's changes have waited more than `backup.warn_after` (5 minutes) to be backed up.
 
 ### Garbage collection
 

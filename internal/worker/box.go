@@ -150,6 +150,35 @@ func (w *Worker) Rename(id, newID string, store *Store) (*Box, error) {
 	return b, nil
 }
 
+// SetStore gives a sleeping box that has no place in the bucket one, so its
+// newest generation is uploaded. A box that has one keeps it: moving a box's
+// snapshots to another place is a rename.
+func (w *Worker) SetStore(id string, store *Store) (*Box, error) {
+	if store == nil {
+		return nil, errors.New("no store given")
+	}
+	unlock, err := w.lock(id)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	b, err := w.load(id)
+	if err != nil {
+		return nil, err
+	}
+	if b.State != Asleep && b.State != Archived {
+		return nil, fmt.Errorf("box %q must be asleep to give it a store", id)
+	}
+	if b.Store != nil {
+		return nil, fmt.Errorf("box %q is already stored at %s", id, b.Store.Prefix)
+	}
+	b.Store, b.Uploaded = store, 0
+	if err := w.save(b); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
 // Fork creates a box from a sleeping box's snapshot or a running box's newest
 // checkpoint: the disk is reflinked and the memory file is shared copy-on-write
 // until the new box writes to it.

@@ -107,20 +107,26 @@ func (s *Server) storeOf(b api.Box) (*api.Store, error) {
 			return s.versionStore(project, class, version), nil
 		}
 	}
-	if b.Kind != api.BoxWork || b.Project == "" {
+	if b.Kind != api.BoxWork {
 		return nil, fmt.Errorf("%s isn't stored in the bucket", b.ID)
 	}
 	uid := b.UID
 	if uid == "" {
+		if b.Project == "" {
+			// Made before boxes outside projects were stored: it gets its
+			// place the next time it's asleep (backUnstored).
+			return nil, fmt.Errorf("%s isn't stored in the bucket yet", b.ID)
+		}
 		uid = b.ID
 	}
 	return s.boxStore(b.Project, uid, b.Owner), nil
 }
 
 // backedUpIn reports whether the bucket holds a snapshot of the box with this
-// bucket ID under the project, readable with the project's key.
-func (s *Server) backedUpIn(ctx context.Context, project, uid string) bool {
-	store := s.boxStore(project, uid, "")
+// bucket ID under the namespace (a project, or a box outside one's own),
+// readable with its key.
+func (s *Server) backedUpIn(ctx context.Context, ns, uid string) bool {
+	store := s.boxStore(ns, uid, "")
 	if store == nil || uid == "" {
 		return false
 	}
@@ -132,8 +138,37 @@ func (s *Server) backedUpIn(ctx context.Context, project, uid string) bool {
 	if err != nil {
 		return false
 	}
-	_, err = st.GetManifest(ctx, s.master.ProjectKey(project), durable.ManifestName(store.Prefix, owner, gen))
+	_, err = st.GetManifest(ctx, s.master.ProjectKey(ns), durable.ManifestName(store.Prefix, owner, gen))
 	return err == nil
+}
+
+// needsStore reports whether a box, as the lead has it and as its worker
+// reports it, is an asleep box outside a project that was made before such
+// boxes were stored: neither has a place for it in the bucket.
+func needsStore(known, reported api.Box) bool {
+	return known.Kind == api.BoxWork && known.Project == "" && known.UID == "" && reported.UID == "" && reported.State.Sleeping()
+}
+
+// backUnstored gives such a box a place in the bucket of its own, which its
+// worker then uploads its newest generation to. A worker too old to take it is
+// logged and skipped, and tried again after the box next wakes and sleeps.
+func (s *Server) backUnstored(ctx context.Context, w *workerConn, b api.Box) {
+	if !s.gate.enter() {
+		return
+	}
+	defer s.gate.leave()
+	uid := "b-" + randomHex(8)
+	store := s.boxStore("", uid, "")
+	s.hostProject(ctx, w, store.Project)
+	if _, err := s.callForBox(ctx, w, api.BoxSetStore, api.SetStoreParams{ID: b.ID, Store: *store}); err != nil {
+		log.Printf("worker %s: give %s a place in the bucket: %v", w.id, b.ID, err)
+		return
+	}
+	m, _ := s.store.meta(b.ID)
+	m.uid = uid
+	if err := s.store.putMeta(b.ID, m); err != nil {
+		log.Printf("worker %s: record %s's place in the bucket: %v", w.id, b.ID, err)
+	}
 }
 
 // reconcile compares a reconnecting worker's boxes with what the lead knows, by
@@ -145,6 +180,10 @@ func (s *Server) backedUpIn(ctx context.Context, project, uid string) bool {
 // separately the template versions the worker holds copies of.
 func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) (keep []api.Box, copies []string) {
 	for _, b := range boxes {
+		// A worker reports a box's storage namespace as its project; for a box
+		// outside a project that's a namespace of its own, which isn't one.
+		ns := b.Project
+		b.Project = userProject(ns)
 		known, err := s.store.box(b.ID)
 		if err == nil && known.Worker != w.id && known.Kind == api.BoxVersion {
 			copies = append(copies, b.ID)
@@ -156,16 +195,20 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 		}
 		switch {
 		case err != nil && !deleted && !s.store.removed(b.ID):
-			// The project is the worker's word, and it decides which keys and
+			// The namespace is the worker's word, and it decides which keys and
 			// logins the worker is sent: keep it only when the bucket has this
-			// box's snapshot sealed under that project's key, which a worker
-			// can't make without having held the key.
-			if b.Project != "" && !s.backedUpIn(ctx, b.Project, b.UID) {
-				log.Printf("worker %s: adopting %s without its claimed project %s: no snapshot of it there", w.id, b.ID, b.Project)
-				s.store.event(b.ID, "adopted", fmt.Sprintf("without the project %s it claimed: no snapshot of it in that project", b.Project))
-				b.Project = ""
+			// box's snapshot sealed under that namespace's key, which a worker
+			// can't make without having held the key. A box outside a project
+			// can only claim its own namespace.
+			if b.Project == "" && ns != "" && ns != storageNS("", b.UID) {
+				ns = "" // another box's, or no uid
 			}
-			if b.Project != "" {
+			if ns != "" && !s.backedUpIn(ctx, ns, b.UID) {
+				log.Printf("worker %s: adopting %s without its claimed project %s: no snapshot of it there", w.id, b.ID, ns)
+				s.store.event(b.ID, "adopted", fmt.Sprintf("without the project %s it claimed: no snapshot of it in that project", ns))
+				b.Project, ns = "", ""
+			}
+			if ns != "" {
 				b.Worker = w.id
 				if err := s.store.putBox(b); err != nil {
 					log.Printf("worker %s: adopt %s: %v", w.id, b.ID, err)
@@ -228,24 +271,18 @@ func (s *Server) returned(ctx context.Context, w *workerConn, b api.Box) (api.Bo
 		}
 		name = fmt.Sprintf("%s-returned-%d", b.ID, i)
 	}
-	p := api.RenameParams{ID: b.ID, NewID: name}
-	uid := ""
-	if b.Project != "" {
-		uid = "b-" + randomHex(8)
-		p.Store = s.boxStore(b.Project, uid, "")
-	}
+	uid := "b-" + randomHex(8)
+	p := api.RenameParams{ID: b.ID, NewID: name, Store: s.boxStore(b.Project, uid, "")}
 	var nb api.Box
 	if err := rpc.Call(ctx, w.sess, api.BoxRename, p, &nb); err != nil {
 		return b, err
 	}
-	nb.Worker = w.id
+	nb.Worker, nb.Project = w.id, userProject(nb.Project)
 	if err := s.store.putBox(nb); err != nil {
 		return nb, err
 	}
-	if b.Project != "" {
-		if err := s.store.putMeta(name, boxMeta{project: b.Project, uid: uid}); err != nil {
-			return nb, err
-		}
+	if err := s.store.putMeta(name, boxMeta{project: b.Project, uid: uid}); err != nil {
+		return nb, err
 	}
 	return nb, nil
 }

@@ -170,7 +170,7 @@ func (s *Server) callForBox(ctx context.Context, w *workerConn, method string, p
 	if err := rpc.Call(ctx, w.sess, method, params, &b); err != nil {
 		return b, err
 	}
-	b.Worker = w.id
+	b.Worker, b.Project = w.id, userProject(b.Project)
 	if err := s.store.putBox(b); err != nil {
 		return b, err
 	}
@@ -268,13 +268,23 @@ func (s *Server) bootBox(ctx context.Context, params json.RawMessage, out *rpc.O
 		return nil, err
 	}
 	defer release()
+	// A box outside a project has a place in the bucket of its own.
+	uid := "b-" + randomHex(8)
+	p.Store = s.boxStore("", uid, "")
+	s.hostProject(ctx, w, p.Store.Project)
 	b, err := s.callForBox(ctx, w, api.BoxBoot, p)
 	if err != nil {
 		return nil, s.bootFailed(w, p, err)
 	}
 	// Like a fork, a box booted from an image gets the user layer: agent
 	// config and its granted logins, as placeholders.
-	if err := s.finish(ctx, b.ID, api.BoxBoot, func() error { return s.applyUserLayer(ctx, w, b.ID, creds) }); err != nil {
+	err = s.finish(ctx, b.ID, api.BoxBoot, func() error {
+		if err := s.store.putMeta(b.ID, boxMeta{uid: uid}); err != nil {
+			return err
+		}
+		return s.applyUserLayer(ctx, w, b.ID, creds)
+	})
+	if err != nil {
 		return nil, err
 	}
 	// An image of your own has no template with the agents in it: they're
@@ -326,12 +336,19 @@ func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.O
 		_, stderr := out.Writers()
 		return s.forkProjectBox(ctx, w, src, p, stderr)
 	}
+	// A fork outside a project has a place in the bucket of its own.
+	uid := "b-" + randomHex(8)
+	p.Store = s.boxStore("", uid, "")
+	s.hostProject(ctx, w, p.Store.Project)
 	b, err := s.callForBox(ctx, w, api.BoxFork, p)
 	if err != nil {
 		return nil, err
 	}
 	_, stderr := out.Writers()
 	err = s.finish(ctx, b.ID, api.BoxFork, func() error {
+		if err := s.store.putMeta(b.ID, boxMeta{uid: uid}); err != nil {
+			return err
+		}
 		if err := s.linkPath(ctx, w, b.ID, p.Path, stderr); err != nil {
 			return err
 		}

@@ -804,7 +804,7 @@ func (s *Server) httpSnapshotBox(w http.ResponseWriter, r *http.Request, _ *api.
 		writeErr(w, err)
 		return
 	}
-	updated.Worker = wk.id
+	updated.Worker, updated.Project = wk.id, userProject(updated.Project)
 	_ = s.store.putBox(updated)
 	writeJSON(w, http.StatusCreated, boxSnapshotView(updated))
 }
