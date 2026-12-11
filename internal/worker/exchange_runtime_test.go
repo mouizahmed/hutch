@@ -257,12 +257,41 @@ func TestSnapshotImport(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			warm := w.restoresWarm(m.Box)
+			if warm && m.Box.GVisor == "" {
+				// A memory snapshot Firecracker refuses still wakes, cold, from
+				// the disk taken with it (HUTCH-155). Garbling the local vmstate
+				// makes the load fail as a CPU mismatch does.
+				const refusedID = "exchange-refused"
+				r, err := w.Restore(t.Context(), refusedID, &f.Store, f.Gen, s, f.Key)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = w.Remove(refusedID) })
+				vmstate := filepath.Join(w.genDir(refusedID, r.Generation), "vmstate")
+				if err := os.Remove(vmstate); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(vmstate, []byte("not a vmstate"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if r, err = w.Wake(t.Context(), refusedID); err != nil {
+					t.Fatalf("refused snapshot did not fall back to a cold boot: %v", err)
+				}
+				if r.State != Running || r.Generation != f.Gen+1 ||
+					exchangeExec(t, w, refusedID, "cat /workspace/exchange-marker") != "snapshot-exchange" ||
+					exchangeExec(t, w, refusedID, "if ss -ltn | grep -q ':19557'; then echo warm; else echo cold; fi") != "cold" {
+					t.Fatalf("refused snapshot: %s at generation %d; want running cold at %d with its disk", r.State, r.Generation, f.Gen+1)
+				}
+				if err := w.Remove(refusedID); err != nil {
+					t.Fatal(err)
+				}
+			}
 			b, err := w.Restore(t.Context(), id, &f.Store, f.Gen, s, f.Key)
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = w.Remove(id) })
-			warm := w.restoresWarm(m.Box)
 			if (b.State == Asleep) != warm || (b.State == Archived) == warm {
 				t.Fatalf("incorrect warm/cold state for %s -> %s: %s", f.Class, w.Class(), b.State)
 			}
@@ -278,6 +307,12 @@ func TestSnapshotImport(t *testing.T) {
 			}
 			if exchangeExec(t, w, id, "cat /workspace/exchange-marker") != "snapshot-exchange" {
 				t.Fatal("cross-machine restore lost disk state")
+			}
+			if warm && b.Generation != f.Gen {
+				// Same class, but this runner's CPU refused the source's
+				// snapshot (HUTCH-165): the wake fell back to a cold boot.
+				t.Logf("%s -> %s: memory snapshot refused, woke cold", f.Class, b.Class)
+				warm = false
 			}
 			if warm {
 				if exchangeExec(t, w, id, `node -e 'let s=require("net").connect(19557,"127.0.0.1",()=>s.write("ping"));s.on("data",b=>process.stdout.write(b))'`) != "2" {

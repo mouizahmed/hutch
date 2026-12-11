@@ -66,9 +66,21 @@ func (c *Client) do(ctx context.Context, method, path string, body any) error {
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		msg, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("firecracker %s %s: %s: %s", method, path, resp.Status, bytes.TrimSpace(msg))
+		return &APIError{Method: method, Path: path, Status: resp.StatusCode, StatusText: resp.Status, Message: string(bytes.TrimSpace(msg))}
 	}
 	return nil
+}
+
+// APIError is a request Firecracker answered with an error status.
+type APIError struct {
+	Method, Path string
+	Status       int
+	StatusText   string
+	Message      string
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("firecracker %s %s: %s: %s", e.Method, e.Path, e.StatusText, e.Message)
 }
 
 type MachineConfig struct {

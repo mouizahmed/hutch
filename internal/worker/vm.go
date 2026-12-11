@@ -169,8 +169,17 @@ func (m *vm) coldBoot(ctx context.Context, vendor string) error {
 	return nil
 }
 
+// errSnapshotRefused is a memory snapshot Firecracker would not load on this
+// host, though its class matched: KVM can refuse the source CPU's MSRs or CPUID
+// (HUTCH-155). The box's disk is untouched, so it can still cold boot.
+var errSnapshotRefused = errors.New("this machine refused the memory snapshot")
+
 func (m *vm) restore(ctx context.Context) error {
-	return m.api.LoadSnapshot(ctx, jailState, jailMem)
+	err := m.api.LoadSnapshot(ctx, jailState, jailMem)
+	if apiErr := (*firecracker.APIError)(nil); errors.As(err, &apiErr) && apiErr.Status == http.StatusBadRequest {
+		return fmt.Errorf("%w: %w", errSnapshotRefused, err)
+	}
+	return err
 }
 
 // snapshot pauses the VM and writes a snapshot into the jail, returning host paths.

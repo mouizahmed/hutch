@@ -271,21 +271,30 @@ func (w *Worker) Archive(id string) (*Box, error) {
 	if b.State != Asleep {
 		return nil, fmt.Errorf("box %q is %s", id, b.State)
 	}
-	gen := w.genDir(id, b.Generation+1)
-	if err := os.MkdirAll(gen, 0o755); err != nil {
+	if err := w.archive(b); err != nil {
 		return nil, err
 	}
-	if err := clone(filepath.Join(w.boxDir(id), "rootfs.ext4"), filepath.Join(gen, "rootfs.ext4")); err != nil {
+	return b, nil
+}
+
+// archive makes a sleeping box's disk a new generation of its own and drops
+// the old one with its memory. The caller holds the box's lock.
+func (w *Worker) archive(b *Box) error {
+	gen := w.genDir(b.ID, b.Generation+1)
+	if err := os.MkdirAll(gen, 0o755); err != nil {
+		return err
+	}
+	if err := clone(filepath.Join(w.boxDir(b.ID), "rootfs.ext4"), filepath.Join(gen, "rootfs.ext4")); err != nil {
 		os.RemoveAll(gen)
-		return nil, err
+		return err
 	}
 	prev := b.Generation
 	b.State, b.Generation = Archived, prev+1
 	if err := w.save(b); err != nil {
-		return nil, err
+		return err
 	}
-	os.RemoveAll(w.genDir(id, prev))
-	return b, nil
+	os.RemoveAll(w.genDir(b.ID, prev))
+	return nil
 }
 
 // coldWake boots an archived box from its disk. Its processes start fresh.
