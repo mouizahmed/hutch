@@ -127,7 +127,7 @@ func execBoxServer(t *testing.T) (*Server, *execBox, string, string) {
 func pollCommand(t *testing.T, url, token string) api.Command {
 	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		c := decodeBody[api.Command](t, doHTTPJSON(t, http.MethodGet, url, token, nil))
+		c := readBody[api.Command](t, doHTTPJSON(t, http.MethodGet, url, token, nil))
 		if c.Status != api.CommandRunning {
 			return c
 		}
@@ -138,7 +138,7 @@ func pollCommand(t *testing.T, url, token string) api.Command {
 
 func TestExecTimeoutKillsAndReports(t *testing.T) {
 	_, eb, url, token := execBoxServer(t)
-	res := decodeBody[execHTTPResponse](t, doHTTPJSON(t, http.MethodPost, url+"/v1/boxes/b1/exec", token,
+	res := readBody[execHTTPResponse](t, doHTTPJSON(t, http.MethodPost, url+"/v1/boxes/b1/exec", token,
 		map[string]any{"command": "echo partial; exec sleep 30", "timeout": 1}))
 	if !res.TimedOut || res.ExitCode != 124 || res.Stdout != "" && res.Stdout != "partial\n" {
 		t.Fatalf("timed out exec = %+v", res)
@@ -153,7 +153,7 @@ func TestExecTimeoutKillsAndReports(t *testing.T) {
 		wantStatus(t, doHTTPJSON(t, http.MethodPost, url+"/v1/boxes/b1/exec", token,
 			map[string]any{"command": "true", "timeout": bad}), http.StatusBadRequest, "timeout out of range")
 	}
-	ok := decodeBody[execHTTPResponse](t, doHTTPJSON(t, http.MethodPost, url+"/v1/boxes/b1/exec", token, map[string]any{"command": "true"}))
+	ok := readBody[execHTTPResponse](t, doHTTPJSON(t, http.MethodPost, url+"/v1/boxes/b1/exec", token, map[string]any{"command": "true"}))
 	if ok.TimedOut || ok.ExitCode != 0 {
 		t.Fatalf("a command inside its timeout = %+v", ok)
 	}
@@ -169,7 +169,7 @@ func TestExecEnvAndStdinReachTheCommandAndAreNeverLogged(t *testing.T) {
 	check := `test "$TOKEN" = ` + secretEnv + ` && test "$(cat)" = ` + secretIn + ` && echo ok`
 	body := map[string]any{"command": check, "env": map[string]string{"TOKEN": secretEnv}, "stdin": secretIn}
 
-	res := decodeBody[execHTTPResponse](t, doHTTPJSON(t, http.MethodPost, url+"/v1/boxes/b1/exec", token, body))
+	res := readBody[execHTTPResponse](t, doHTTPJSON(t, http.MethodPost, url+"/v1/boxes/b1/exec", token, body))
 	if res.ExitCode != 0 || res.Stdout != "ok\n" {
 		t.Fatalf("env and stdin did not reach the command: %+v", res)
 	}
@@ -180,7 +180,7 @@ func TestExecEnvAndStdinReachTheCommandAndAreNeverLogged(t *testing.T) {
 	// A detached command is kept; env and stdin are not part of it.
 	body["detach"] = true
 	resp := doHTTPJSON(t, http.MethodPost, url+"/v1/boxes/b1/exec", token, body)
-	started := decodeBody[api.Command](t, resp)
+	started := readBody[api.Command](t, resp)
 	if resp.StatusCode != http.StatusAccepted || started.ID == "" || started.Status != api.CommandRunning {
 		t.Fatalf("detach = %d %+v", resp.StatusCode, started)
 	}
@@ -212,7 +212,7 @@ func TestDetachedCommandIsReadableAfterItEnds(t *testing.T) {
 	s, _, url, token := execBoxServer(t)
 	start := func(body map[string]any) api.Command {
 		body["detach"] = true
-		return decodeBody[api.Command](t, doHTTPJSON(t, http.MethodPost, url+"/v1/boxes/b1/exec", token, body))
+		return readBody[api.Command](t, doHTTPJSON(t, http.MethodPost, url+"/v1/boxes/b1/exec", token, body))
 	}
 
 	c := start(map[string]any{"command": "echo out; echo err >&2; exit 3"})

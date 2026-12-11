@@ -185,13 +185,6 @@ type FileContent struct {
 	Entries []string `json:"entries,omitempty"`
 }
 
-// GitDiffResult is returned by GET /v1/boxes/{id}/diff.
-type GitDiffResult struct {
-	Branch string `json:"branch,omitempty"`
-	Status string `json:"status"`
-	Diff   string `json:"diff"`
-}
-
 // SSEEvent represents a single Server-Sent Event frame from GET /v1/events.
 type SSEEvent struct {
 	Event string          `json:"event,omitempty"`
@@ -361,13 +354,6 @@ func (c *Client) WriteFile(ctx context.Context, boxID, path, content string) err
 		Content: content,
 	}
 	return c.doJSON(ctx, http.MethodPut, "/v1/boxes/"+url.PathEscape(boxID)+"/files", true, payload, nil)
-}
-
-// GitDiff calls GET /v1/boxes/{id}/diff.
-func (c *Client) GitDiff(ctx context.Context, boxID string) (GitDiffResult, error) {
-	var out GitDiffResult
-	err := c.doJSON(ctx, http.MethodGet, "/v1/boxes/"+url.PathEscape(boxID)+"/diff", true, nil, &out)
-	return out, err
 }
 
 // Events subscribes to GET /v1/events over SSE and invokes onEvent for each event.

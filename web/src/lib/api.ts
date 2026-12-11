@@ -462,12 +462,6 @@ export interface Snapshot {
   mem_mib?: number;
 }
 
-export interface BoxDiff {
-  branch?: string;
-  status: string;
-  diff: string;
-}
-
 export interface BoxPort {
   port: number;
   loopback?: boolean;
@@ -1024,9 +1018,6 @@ export class HutchAPI {
       method: "POST",
       body: JSON.stringify(body),
     });
-  }
-  diffBox(id: string, wake = false) {
-    return this.request<BoxDiff>(`/v1/boxes/${encodeURIComponent(id)}/diff${wake ? "?wake=1" : ""}`);
   }
   consoleBox(id: string) {
     return this.request<{ id: string; console: string }>(`/v1/boxes/${encodeURIComponent(id)}/console`);

@@ -192,13 +192,6 @@ func TestBoxExecFilesDiffAndTokens(t *testing.T) {
 				"bytes": len(req.Content),
 			})
 
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/boxes/box-1/diff":
-			_ = json.NewEncoder(w).Encode(GitDiffResult{
-				Branch: "main",
-				Status: " M file.go",
-				Diff:   "diff --git a/file.go b/file.go",
-			})
-
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/tokens":
 			_ = json.NewEncoder(w).Encode([]Token{
 				{ID: "tok-1", Name: "ci", Scopes: []string{"boxes:read"}, Created: "2026-01-01T00:00:00Z"},
@@ -291,12 +284,6 @@ func TestBoxExecFilesDiffAndTokens(t *testing.T) {
 	// WriteFile
 	if err := c.WriteFile(ctx, "box-1", weirdPath, "package main\n"); err != nil {
 		t.Fatalf("WriteFile: %v", err)
-	}
-
-	// GitDiff
-	diff, err := c.GitDiff(ctx, "box-1")
-	if err != nil || diff.Branch != "main" || !strings.Contains(diff.Diff, "file.go") {
-		t.Fatalf("GitDiff: %+v, err=%v", diff, err)
 	}
 
 	// Tokens CRUD

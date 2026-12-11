@@ -400,8 +400,8 @@ func (s *Server) httpConfigGet(w http.ResponseWriter, r *http.Request, _ *api.AP
 }
 
 func (s *Server) httpConfigPut(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	var p api.ConfigPutParams
-	if err := decodeJSONBody(r, &p, false); err != nil {
+	p, err := decodeBody[api.ConfigPutParams](r, false)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}

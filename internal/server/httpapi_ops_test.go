@@ -113,7 +113,7 @@ func (l *localBoxExec) mux() (rpc.Mux, rpc.Streams) {
 	return mux, streams
 }
 
-func decodeBody[T any](t *testing.T, resp *http.Response) T {
+func readBody[T any](t *testing.T, resp *http.Response) T {
 	t.Helper()
 	defer resp.Body.Close()
 	var v T
@@ -180,7 +180,7 @@ func testWorkspaceFiles(t *testing.T, noFind bool) {
 	}
 
 	// Listing: folders first, symlinks report what they point at.
-	l := decodeBody[workspaceListing](t, do(http.MethodGet, "/list", nil))
+	l := readBody[workspaceListing](t, do(http.MethodGet, "/list", nil))
 	var names []string
 	types := map[string]string{}
 	for _, e := range l.Entries {
@@ -193,7 +193,7 @@ func testWorkspaceFiles(t *testing.T, noFind bool) {
 	if types["escape"] != "symlink/dir" || types["link.txt"] != "symlink/file" || types["sub"] != "dir/" {
 		t.Fatalf("listing types = %v", types)
 	}
-	sub := decodeBody[workspaceListing](t, do(http.MethodGet, "/list?path=sub", nil))
+	sub := readBody[workspaceListing](t, do(http.MethodGet, "/list?path=sub", nil))
 	if len(sub.Entries) != 1 || sub.Entries[0].Path != "sub/deep" {
 		t.Fatalf("sub listing = %+v", sub)
 	}
@@ -211,35 +211,35 @@ func testWorkspaceFiles(t *testing.T, noFind bool) {
 	}
 
 	// Reads: text with a revision, binary flagged, an inside symlink followed.
-	f := decodeBody[workspaceFile](t, do(http.MethodGet, "/file?path=hello.txt", nil))
+	f := readBody[workspaceFile](t, do(http.MethodGet, "/file?path=hello.txt", nil))
 	if f.Content != "hi\n" || f.Revision != revision([]byte("hi\n")) || f.Mode != "640" || f.Binary {
 		t.Fatalf("read hello.txt = %+v", f)
 	}
-	if f := decodeBody[workspaceFile](t, do(http.MethodGet, "/file?path=link.txt", nil)); f.Content != "hi\n" {
+	if f := readBody[workspaceFile](t, do(http.MethodGet, "/file?path=link.txt", nil)); f.Content != "hi\n" {
 		t.Fatalf("read link.txt = %+v", f)
 	}
-	if f := decodeBody[workspaceFile](t, do(http.MethodGet, "/file?path=bin.dat", nil)); !f.Binary || f.Content != "" || f.Size != 3 {
+	if f := readBody[workspaceFile](t, do(http.MethodGet, "/file?path=bin.dat", nil)); !f.Binary || f.Content != "" || f.Size != 3 {
 		t.Fatalf("read bin.dat = %+v", f)
 	}
-	if f := decodeBody[workspaceFile](t, do(http.MethodGet, "/file?path=-dash%20name.txt", nil)); f.Content != "dash\n" {
+	if f := readBody[workspaceFile](t, do(http.MethodGet, "/file?path=-dash%20name.txt", nil)); f.Content != "dash\n" {
 		t.Fatalf("read dash name = %+v", f)
 	}
 	wantStatus(t, do(http.MethodGet, "/file?path=missing.txt", nil), http.StatusNotFound, "read missing")
 	wantStatus(t, do(http.MethodGet, "/file?path=sub", nil), http.StatusBadRequest, "read a folder")
 
 	// Stat: the revision a read gives, without the content; what the editor polls.
-	if st := decodeBody[workspaceStat](t, do(http.MethodGet, "/stat?path=hello.txt", nil)); st.Revision != f.Revision || st.Size != 3 || st.TooLarge {
+	if st := readBody[workspaceStat](t, do(http.MethodGet, "/stat?path=hello.txt", nil)); st.Revision != f.Revision || st.Size != 3 || st.TooLarge {
 		t.Fatalf("stat hello.txt = %+v", st)
 	}
 	must(os.WriteFile(filepath.Join(root, "agent.txt"), []byte("one\n"), 0o644))
-	before := decodeBody[workspaceStat](t, do(http.MethodGet, "/stat?path=agent.txt", nil))
+	before := readBody[workspaceStat](t, do(http.MethodGet, "/stat?path=agent.txt", nil))
 	must(os.WriteFile(filepath.Join(root, "agent.txt"), []byte("two\n"), 0o644))
-	after := decodeBody[workspaceStat](t, do(http.MethodGet, "/stat?path=agent.txt", nil))
+	after := readBody[workspaceStat](t, do(http.MethodGet, "/stat?path=agent.txt", nil))
 	if before.Revision != revision([]byte("one\n")) || after.Revision != revision([]byte("two\n")) {
 		t.Fatalf("stat across an edit = %+v, %+v", before, after)
 	}
 	must(os.WriteFile(filepath.Join(root, "big.txt"), bytes.Repeat([]byte("x"), maxEditorFileBytes+1), 0o644))
-	if st := decodeBody[workspaceStat](t, do(http.MethodGet, "/stat?path=big.txt", nil)); !st.TooLarge || st.Revision != "" || st.Size != maxEditorFileBytes+1 {
+	if st := readBody[workspaceStat](t, do(http.MethodGet, "/stat?path=big.txt", nil)); !st.TooLarge || st.Revision != "" || st.Size != maxEditorFileBytes+1 {
 		t.Fatalf("stat big.txt = %+v", st)
 	}
 	must(os.Remove(filepath.Join(root, "agent.txt")))
@@ -251,11 +251,11 @@ func testWorkspaceFiles(t *testing.T, noFind bool) {
 
 	// Saves check the revision the edit started from.
 	stale := do(http.MethodPut, "/file", map[string]any{"path": "hello.txt", "content": "mine\n", "base_revision": revision([]byte("old"))})
-	conflict := decodeBody[map[string]any](t, stale)
+	conflict := readBody[map[string]any](t, stale)
 	if stale.StatusCode != http.StatusConflict || conflict["code"] != "conflict" || conflict["current_revision"] != f.Revision {
 		t.Fatalf("stale save = %d %v", stale.StatusCode, conflict)
 	}
-	saved := decodeBody[map[string]any](t, do(http.MethodPut, "/file", map[string]any{"path": "hello.txt", "content": "mine\n", "base_revision": f.Revision}))
+	saved := readBody[map[string]any](t, do(http.MethodPut, "/file", map[string]any{"path": "hello.txt", "content": "mine\n", "base_revision": f.Revision}))
 	if saved["revision"] != revision([]byte("mine\n")) {
 		t.Fatalf("save = %v", saved)
 	}
@@ -526,7 +526,7 @@ func TestHTTPBoxOperations(t *testing.T) {
 	if prResp.StatusCode != http.StatusOK {
 		t.Fatalf("pr: %s", wantStatus(t, prResp, http.StatusOK, "pr"))
 	}
-	pr := decodeBody[prHTTPResponse](t, prResp)
+	pr := readBody[prHTTPResponse](t, prResp)
 	if pr.URL != "https://github.com/o/r/pull/7" {
 		t.Fatalf("pr = %+v", pr)
 	}
@@ -554,7 +554,7 @@ func TestHTTPBoxOperations(t *testing.T) {
 
 	// Resize an asleep box: no wake, just the new size.
 	rs := post("/v1/boxes/zz/resize", map[string]any{"vcpus": 4, "mem_mib": 4096})
-	done := decodeBody[map[string]any](t, rs)
+	done := readBody[map[string]any](t, rs)
 	if rs.StatusCode != http.StatusOK || resized.VCPUs != 4 || resized.MemMiB != 4096 {
 		t.Fatalf("resize = %d %v %+v", rs.StatusCode, done, resized)
 	}
@@ -585,7 +585,7 @@ func TestHTTPBoxOperations(t *testing.T) {
 	wantStatus(t, post("/v1/boxes", map[string]any{"image": "base", "dry_run": true}), http.StatusBadRequest, "dry run without a project")
 	wantStatus(t, post("/v1/boxes", map[string]any{"image": "base", "thread": map[string]any{"cmd": "bash", "agent": "claude"}}), http.StatusBadRequest, "cmd with agent")
 	created := post("/v1/boxes", map[string]any{"id": "nb", "image": "base", "thread": map[string]any{"cmd": "htop"}})
-	cb := decodeBody[createBoxHTTPResponse](t, created)
+	cb := readBody[createBoxHTTPResponse](t, created)
 	if created.StatusCode != http.StatusCreated || cb.ID != "nb" || cb.Thread == nil || cb.ThreadError != "" || len(cb.Threads) != 1 {
 		t.Fatalf("create with thread = %d %+v", created.StatusCode, cb)
 	}

@@ -149,13 +149,13 @@ func TestOperationOutlivesItsRequest(t *testing.T) {
 	}
 
 	get := doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/operations/"+first.ID, tok.Secret, nil)
-	if got := decodeBody[api.Operation](t, get); got.State != api.OperationDone || got.Ended == nil {
+	if got := readBody[api.Operation](t, get); got.State != api.OperationDone || got.Ended == nil {
 		t.Fatalf("GET operation = %+v", got)
 	}
-	if running := decodeBody[[]api.Operation](t, doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/operations", tok.Secret, nil)); len(running) != 0 {
+	if running := readBody[[]api.Operation](t, doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/operations", tok.Secret, nil)); len(running) != 0 {
 		t.Fatalf("running = %+v, want none", running)
 	}
-	if all := decodeBody[[]api.Operation](t, doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/operations?all=1", tok.Secret, nil)); len(all) != 1 || all[0].ID != first.ID {
+	if all := readBody[[]api.Operation](t, doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/operations?all=1", tok.Secret, nil)); len(all) != 1 || all[0].ID != first.ID {
 		t.Fatalf("all = %+v, want the resize", all)
 	}
 }
@@ -406,10 +406,10 @@ func TestCancelOperation(t *testing.T) {
 
 	wantStatus(t, doHTTPJSON(t, http.MethodPost, ts.URL+path, reader.Secret, nil), http.StatusForbidden, "cancel without boxes:write")
 	wantStatus(t, doHTTPJSON(t, http.MethodPost, ts.URL+path, other.Secret, nil), http.StatusNotFound, "cancel on a box the token can't see")
-	if ops := decodeBody[[]api.Operation](t, doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/operations", other.Secret, nil)); len(ops) != 0 {
+	if ops := readBody[[]api.Operation](t, doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/operations", other.Secret, nil)); len(ops) != 0 {
 		t.Fatalf("a token limited to other boxes lists %+v", ops)
 	}
-	got := decodeBody[api.Operation](t, doHTTPJSON(t, http.MethodPost, ts.URL+path, admin.Secret, nil))
+	got := readBody[api.Operation](t, doHTTPJSON(t, http.MethodPost, ts.URL+path, admin.Secret, nil))
 	if got.State != api.OperationCanceled {
 		t.Fatalf("cancel answered %+v, want canceled", got)
 	}

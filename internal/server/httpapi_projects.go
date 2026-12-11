@@ -159,6 +159,21 @@ func wantsSSE(r *http.Request) bool {
 	return q == "1" || strings.EqualFold(q, "true")
 }
 
+// startSSE starts a Server-Sent Events response: its headers, a 200 and a
+// flush. It returns the flush for each event after.
+func startSSE(w http.ResponseWriter) (flush func()) {
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-cache")
+	h.Set("Connection", "keep-alive")
+	h.Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	rc := http.NewResponseController(w)
+	flush = func() { _ = rc.Flush() }
+	flush()
+	return flush
+}
+
 // sseOpStream bridges an rpc.Out writer to Server-Sent Events when the caller
 // requests text/event-stream, or buffers output for standard JSON responses.
 type sseOpStream struct {
@@ -177,12 +192,7 @@ func newSSEOpStream(w http.ResponseWriter, r *http.Request) *sseOpStream {
 		sse: wantsSSE(r),
 	}
 	if s.sse {
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Cache-Control", "no-cache")
-		w.Header().Set("Connection", "keep-alive")
-		w.Header().Set("X-Accel-Buffering", "no")
-		w.WriteHeader(http.StatusOK)
-		_ = s.rc.Flush()
+		startSSE(w)
 	}
 	return s
 }
@@ -438,8 +448,8 @@ func (s *Server) httpProjectDetail(w http.ResponseWriter, r *http.Request, tok *
 }
 
 func (s *Server) httpProjectCreate(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	var req projectCreateHTTPRequest
-	if err := decodeJSONBody(r, &req, false); err != nil {
+	req, err := decodeBody[projectCreateHTTPRequest](r, false)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -532,8 +542,8 @@ type projectDeletedHTTPResponse struct {
 func (s *Server) httpProjectDelete(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := strings.TrimSpace(r.URL.Query().Get("id"))
 	if id == "" {
-		var body projectDeleteHTTPRequest
-		if err := decodeJSONBody(r, &body, true); err != nil {
+		body, err := decodeBody[projectDeleteHTTPRequest](r, true)
+		if err != nil {
 			writeJSONError(w, http.StatusBadRequest, err.Error())
 			return
 		}
@@ -552,8 +562,8 @@ func (s *Server) httpProjectDelete(w http.ResponseWriter, r *http.Request, _ *ap
 }
 
 func (s *Server) httpProjectTemplateBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	var req projectTemplateHTTPRequest
-	if err := decodeJSONBody(r, &req, false); err != nil {
+	req, err := decodeBody[projectTemplateHTTPRequest](r, false)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -610,8 +620,8 @@ func (s *Server) startSetupAgent(ctx context.Context, proj api.Project, box stri
 }
 
 func (s *Server) httpProjectTemplateBuild(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	var req projectTemplateHTTPRequest
-	if err := decodeJSONBody(r, &req, false); err != nil {
+	req, err := decodeBody[projectTemplateHTTPRequest](r, false)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -636,8 +646,8 @@ func (s *Server) httpProjectTemplateBuild(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) httpProjectTemplateSnapshot(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	var req projectTemplateHTTPRequest
-	if err := decodeJSONBody(r, &req, false); err != nil {
+	req, err := decodeBody[projectTemplateHTTPRequest](r, false)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -662,8 +672,8 @@ func (s *Server) httpProjectTemplateSnapshot(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) httpProjectDoctor(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	var req projectTemplateHTTPRequest
-	if err := decodeJSONBody(r, &req, false); err != nil {
+	req, err := decodeBody[projectTemplateHTTPRequest](r, false)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -737,8 +747,8 @@ func decodeSecretFilePayload(req projectSecretFileHTTPRequest) (guestproto.File,
 }
 
 func (s *Server) httpProjectSecretsPut(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	var req projectSecretsPutHTTPRequest
-	if err := decodeJSONBody(r, &req, false); err != nil {
+	req, err := decodeBody[projectSecretsPutHTTPRequest](r, false)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -766,8 +776,8 @@ func (s *Server) httpProjectSecretsPut(w http.ResponseWriter, r *http.Request, _
 }
 
 func (s *Server) httpProjectSecretUpsert(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	var req projectSecretFileHTTPRequest
-	if err := decodeJSONBody(r, &req, false); err != nil {
+	req, err := decodeBody[projectSecretFileHTTPRequest](r, false)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}

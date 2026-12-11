@@ -705,14 +705,14 @@ func TestHTTPWebConsoleSessionPreviewNetworkForkSnapshot(t *testing.T) {
 		t.Fatalf("POST fork = %d %s", rFork.StatusCode, forkBody)
 	}
 
-	// 6. Sleep fox-1 -> cookie request to /diff without ?wake=1 gets 409 box_asleep!
+	// 6. Sleep fox-1 -> cookie request to /git/diff without ?wake=1 gets 409 box_asleep!
 	rSleep, _ := cookieJSON(http.MethodPost, "/v1/boxes/fox-1/sleep", "")
 	if rSleep.StatusCode != http.StatusOK {
 		t.Fatalf("POST sleep = %d", rSleep.StatusCode)
 	}
-	rDiffAsleep, diffAsleepBody := cookieJSON(http.MethodGet, "/v1/boxes/fox-1/diff", "")
+	rDiffAsleep, diffAsleepBody := cookieJSON(http.MethodGet, "/v1/boxes/fox-1/git/diff", "")
 	if rDiffAsleep.StatusCode != http.StatusConflict || !strings.Contains(diffAsleepBody, `"box_asleep"`) {
-		t.Fatalf("GET /diff on asleep box via cookie = %d %s, want 409 box_asleep", rDiffAsleep.StatusCode, diffAsleepBody)
+		t.Fatalf("GET /git/diff on asleep box via cookie = %d %s, want 409 box_asleep", rDiffAsleep.StatusCode, diffAsleepBody)
 	}
 
 	// 7. Agents, config validate, drain/undrain, and sign-out DELETE /v1/session.

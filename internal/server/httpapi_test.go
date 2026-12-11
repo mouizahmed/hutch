@@ -618,20 +618,6 @@ func TestHTTPBoxesExecFilesDiffAndRun(t *testing.T) {
 		t.Fatalf("unexpected dir listing: %+v", dirFC)
 	}
 
-	// GET /v1/boxes/dev-1/diff
-	resp = doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/boxes/dev-1/diff", admin.Secret, nil)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET diff status = %d", resp.StatusCode)
-	}
-	var diffRes mcpserver.GitDiffResult
-	if err := json.NewDecoder(resp.Body).Decode(&diffRes); err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if diffRes.Branch != "main" || !strings.Contains(diffRes.Status, "hello.txt") || !strings.Contains(diffRes.Diff, "diff --git") {
-		t.Fatalf("unexpected diff result: %+v", diffRes)
-	}
-
 	// POST /v1/boxes/dev-1/run (JSON collected mode)
 	resp = doHTTPJSON(t, http.MethodPost, ts.URL+"/v1/boxes/dev-1/run", admin.Secret, map[string]any{
 		"prompt": "inspect workspace",

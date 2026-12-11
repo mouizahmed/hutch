@@ -457,8 +457,8 @@ type userVersionHTTPResponse struct {
 }
 
 func (s *Server) httpUserPutFile(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	var body userFilePutHTTPRequest
-	if err := decodeJSONBody(r, &body, false); err != nil {
+	body, err := decodeBody[userFilePutHTTPRequest](r, false)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -548,8 +548,8 @@ type userMCPPutHTTPRequest struct {
 }
 
 func (s *Server) httpUserPutMCP(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	var body userMCPPutHTTPRequest
-	if err := decodeJSONBody(r, &body, false); err != nil {
+	body, err := decodeBody[userMCPPutHTTPRequest](r, false)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -589,8 +589,8 @@ type userIdentityPutHTTPRequest struct {
 
 // httpUserPutIdentity sets the git identity and user-setup.sh every box gets.
 func (s *Server) httpUserPutIdentity(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	var body userIdentityPutHTTPRequest
-	if err := decodeJSONBody(r, &body, false); err != nil {
+	body, err := decodeBody[userIdentityPutHTTPRequest](r, false)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}

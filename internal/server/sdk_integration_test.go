@@ -285,7 +285,7 @@ func TestSDKAgainstRealHTTPServer(t *testing.T) {
 		t.Fatalf("WakeBox state = %q, want running", woken.State)
 	}
 
-	// 4. Exec, WriteFile, ReadFile, GitDiff.
+	// 4. Exec, WriteFile, ReadFile.
 	execRes, err := client.Exec(ctx, "sdk-box-1", apiclient.ExecRequest{
 		Command: "echo hello",
 		Dir:     "/workspace",
@@ -306,14 +306,6 @@ func TestSDKAgainstRealHTTPServer(t *testing.T) {
 	}
 	if fc.IsDir || fc.Path != "/workspace/notes.txt" || fc.Content != "sdk-content\n" {
 		t.Fatalf("unexpected FileContent: %+v", fc)
-	}
-
-	diffRes, err := client.GitDiff(ctx, "sdk-box-1")
-	if err != nil {
-		t.Fatalf("GitDiff: %v", err)
-	}
-	if diffRes.Branch != "main" || !strings.Contains(diffRes.Status, "hello.txt") || !strings.Contains(diffRes.Diff, "diff --git") {
-		t.Fatalf("unexpected GitDiffResult: %+v", diffRes)
 	}
 
 	// 5. Run (JSON collected mode).

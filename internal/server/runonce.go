@@ -185,8 +185,8 @@ func (s *Server) runOnce(ctx context.Context, tok *api.APIToken, req runOnceHTTP
 }
 
 func (s *Server) httpRunOnce(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-	var req runOnceHTTPRequest
-	if err := decodeJSONBody(r, &req, false); err != nil {
+	req, err := decodeBody[runOnceHTTPRequest](r, false)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}

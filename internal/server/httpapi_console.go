@@ -96,6 +96,16 @@ func (s *Server) checkNoWake(w http.ResponseWriter, r *http.Request, id string) 
 	return true
 }
 
+// withRunningBox runs fn for the box in the path only once checkNoWake lets it:
+// the box is running, or the caller may wake it.
+func (s *Server) withRunningBox(fn authedHandler) authedHandler {
+	return func(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+		if s.checkNoWake(w, r, r.PathValue("id")) {
+			fn(w, r, tok)
+		}
+	}
+}
+
 // enrichBox attaches lead-side cached network policy without waking the box.
 func (s *Server) enrichBox(b api.Box) api.Box {
 	egress, domains, inbound := s.store.boxNetwork(b.ID)
@@ -189,8 +199,8 @@ func (s *Server) httpSessionCreate(w http.ResponseWriter, r *http.Request) {
 		writeJSONErrorCode(w, http.StatusForbidden, "origin_forbidden", "cross-origin session creation is not allowed")
 		return
 	}
-	var req sessionHTTPRequest
-	if err := decodeJSONBody(r, &req, false); err != nil {
+	req, err := decodeBody[sessionHTTPRequest](r, false)
+	if err != nil {
 		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
 		return
 	}
@@ -548,8 +558,8 @@ func (s *Server) httpBoxNetworkPatch(w http.ResponseWriter, r *http.Request, _ *
 		return
 	}
 	curEgress, curDomains, curInbound := s.store.boxNetwork(id)
-	var req networkPatchHTTPRequest
-	if err := decodeJSONBody(r, &req, false); err != nil {
+	req, err := decodeBody[networkPatchHTTPRequest](r, false)
+	if err != nil {
 		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
 		return
 	}
@@ -626,8 +636,8 @@ type forkHTTPRequest struct {
 }
 
 func (s *Server) httpForkBox(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-	var req forkHTTPRequest
-	if err := decodeJSONBody(r, &req, true); err != nil {
+	req, err := decodeBody[forkHTTPRequest](r, true)
+	if err != nil {
 		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
 		return
 	}
@@ -878,8 +888,8 @@ func (s *Server) httpRestoreSnapshot(w http.ResponseWriter, r *http.Request, tok
 		writeJSONErrorCode(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
-	var req restoreSnapshotHTTPRequest
-	if err := decodeJSONBody(r, &req, true); err != nil {
+	req, err := decodeBody[restoreSnapshotHTTPRequest](r, true)
+	if err != nil {
 		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
 		return
 	}
@@ -940,8 +950,8 @@ func (s *Server) httpRenameThread(w http.ResponseWriter, r *http.Request, _ *api
 		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", "invalid thread number")
 		return
 	}
-	var req threadRenameHTTPRequest
-	if err := decodeJSONBody(r, &req, false); err != nil {
+	req, err := decodeBody[threadRenameHTTPRequest](r, false)
+	if err != nil {
 		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
 		return
 	}
@@ -1015,14 +1025,7 @@ func (s *Server) httpWorkerLogs(w http.ResponseWriter, r *http.Request, _ *api.A
 		writeJSON(w, http.StatusOK, workerLogsHTTPResponse{ID: p.ID, Logs: stdout.String()})
 		return
 	}
-	flusher, _ := w.(http.Flusher)
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.WriteHeader(http.StatusOK)
-	if flusher != nil {
-		flusher.Flush()
-	}
+	flush := startSSE(w)
 	err = rpc.Stream(r.Context(), wk.sess, api.MachineLogs, p, func(f rpc.Frame) error {
 		if f.Type != rpc.FrameStdout {
 			return nil
@@ -1032,9 +1035,7 @@ func (s *Server) httpWorkerLogs(w http.ResponseWriter, r *http.Request, _ *api.A
 				return err
 			}
 		}
-		if flusher != nil {
-			flusher.Flush()
-		}
+		flush()
 		return nil
 	})
 	if err != nil && r.Context().Err() == nil {
@@ -1060,8 +1061,8 @@ type enrollHTTPResponse struct {
 }
 
 func (s *Server) httpWorkerEnroll(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	var req enrollHTTPRequest
-	if err := decodeJSONBody(r, &req, true); err != nil {
+	req, err := decodeBody[enrollHTTPRequest](r, true)
+	if err != nil {
 		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
 		return
 	}
@@ -1129,8 +1130,8 @@ func (s *Server) httpAuthUsage(w http.ResponseWriter, r *http.Request, _ *api.AP
 // httpAuthSet seals an API key, or a custom provider with its key, on hutchd.
 // The key is never sent back: the answer is the login's status.
 func (s *Server) httpAuthSet(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	var p api.AuthSetParams
-	if err := decodeJSONBody(r, &p, false); err != nil {
+	p, err := decodeBody[api.AuthSetParams](r, false)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -1259,8 +1260,8 @@ type configError struct {
 }
 
 func (s *Server) httpConfigValidate(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	var req configValidateHTTPRequest
-	if err := decodeJSONBody(r, &req, false); err != nil {
+	req, err := decodeBody[configValidateHTTPRequest](r, false)
+	if err != nil {
 		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
 		return
 	}
@@ -1320,8 +1321,8 @@ func (s *Server) httpOAuthAdapters(w http.ResponseWriter, r *http.Request, _ *ap
 // GET /v1/auth/oauth/{id} for the outcome. A PKCE login finishes with
 // POST /v1/auth/oauth/{id}/complete.
 func (s *Server) httpOAuthStart(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	var p api.AuthOAuthStartParams
-	if err := decodeJSONBody(r, &p, false); err != nil {
+	p, err := decodeBody[api.AuthOAuthStartParams](r, false)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -1427,8 +1428,8 @@ type oauthCompleteHTTPRequest struct {
 // code. A malformed paste or a state mismatch keeps the login open to retry.
 func (s *Server) httpOAuthComplete(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	var body oauthCompleteHTTPRequest
-	if err := decodeJSONBody(r, &body, false); err != nil {
+	body, err := decodeBody[oauthCompleteHTTPRequest](r, false)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}

@@ -57,7 +57,6 @@ Scopes: `admin`, `boxes:read`, `boxes:write`, `exec`, `run`, `events`. Add `--bo
 - `POST /v1/boxes/{id}/run` — headless structured agent run (JSON summary, or SSE stream with `"stream": true` / `Accept: text/event-stream`; `"provider"` names a custom provider, as `hutch run --provider`)
 - `GET /v1/boxes/{id}/files?path=...`, `PUT /v1/boxes/{id}/files` — read/list/write files in `/workspace`; see [Uploading files](#uploading-files)
 - `GET /v1/boxes/{id}/workspace/download?path=...` — download a `/workspace` file as `application/octet-stream` (up to 32 MiB)
-- `GET /v1/boxes/{id}/diff` — git branch, short status, and diff
 - `GET /v1/boxes/{id}/threads`, `POST /v1/boxes/{id}/threads`
 - `GET /v1/boxes/{id}/attach` — WebSocket PTY attach (native v4 thread or `?shell=true`, binary stdin/stdout frames + JSON `resize`/`visibility`/`exit` control frames; supports `Authorization: Bearer` or `?token=` for browsers)
 - `ANY /v1/boxes/{id}/ports/{port}/{rest...}` — HTTP & WebSocket reverse-proxy to a port inside the box (auto-wakes asleep boxes; strips Hutch auth tokens before forwarding; sets `X-Forwarded-Prefix`)

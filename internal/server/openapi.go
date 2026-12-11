@@ -261,9 +261,6 @@ var apiOps = map[string]map[string]apiOp{
 			resp: ty[writeFileHTTPResponse](), other: map[int]string{http.StatusRequestEntityTooLarge: "Raw upload over 32 MiB"},
 		},
 	},
-	"/v1/boxes/{id}/diff": {
-		"get": {summary: "Get git branch, status, and diff for /workspace", query: withWake(), resp: ty[mcpserver.GitDiffResult]()},
-	},
 	"/v1/boxes/{id}/threads": {
 		"get":  {summary: "List threads in a box", resp: ty[[]api.Thread]()},
 		"post": {summary: "Create a new thread in a box", body: ty[api.ThreadParams](), status: http.StatusCreated, resp: ty[api.Thread]()},
