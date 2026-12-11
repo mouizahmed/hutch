@@ -89,9 +89,13 @@ var Keys = []*Key{
 		Doc: "branch new boxes start from; empty means the repo's default branch"},
 
 	{Path: "verify.attempts", Kind: Int, Default: int64(3), Min: "0", Max: "20", Layers: userProject,
-		Doc: "when an agent finishes a turn unwatched, .hutch/verify.sh runs and a failure goes back to the agent, this many times before you're told; 0 turns it off"},
+		Doc: "when an agent finishes a turn unwatched, a failure of .hutch/verify.sh or of its pull request's checks goes back to the agent, this many times in all before you're told; 0 turns it off"},
 	{Path: "verify.timeout", Kind: Duration, Default: "10m", Min: "10s", Max: "2h", Layers: userProject,
 		Doc: "how long verify.sh may run after an agent's turn before it counts as failed"},
+	{Path: "verify.ci", Kind: Bool, Default: true, Layers: userProject,
+		Doc: "after verify.sh, wait for the checks of the branch's open pull request (through gh in the box) and send a failure back to the agent, from the same verify.attempts"},
+	{Path: "verify.ci_timeout", Kind: Duration, Default: "30m", Min: "1m", Max: "6h", Layers: userProject,
+		Doc: "how long a round waits for a pull request's checks to finish before telling you they're still running"},
 
 	{Path: "autonomy", Kind: Enum, Enum: []string{"ask", "full"}, Default: "full", Layers: userProject, Request: true,
 		Doc: "full: agents run without asking for permission; ask: they ask"},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -157,5 +158,193 @@ func TestVerifyLoop(t *testing.T) {
 		if b.ID == "vb" && (b.Threads[0].State != api.ThreadVerifying || b.Threads[0].Unread) {
 			t.Fatalf("thread = %+v", b.Threads[0])
 		}
+	}
+}
+
+func TestVerifyCI(t *testing.T) {
+	s, err := New(Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.ciPoll = time.Millisecond
+	var (
+		mu     sync.Mutex
+		head   = "sha1"
+		pr     = true
+		checks []string // bucket per poll; the last repeats
+		polls  int
+		sent   []string
+		onPoll func()
+	)
+	serveWorker(t, s, "worker", api.Worker{Name: "fixture"}, rpc.Mux{
+		api.BoxExec: func(_ context.Context, raw json.RawMessage, out *rpc.Out) (any, error) {
+			var p api.ExecParams
+			_ = json.Unmarshal(raw, &p)
+			cmd := strings.Join(p.Argv, " ")
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case strings.Contains(cmd, "hutch.toml"):
+				_ = out.Stdout([]byte("[verify]\nattempts = 2\n"))
+			case strings.Contains(cmd, "sha256sum"):
+				return rpc.ExitCode(3), nil // no verify.sh
+			case strings.HasPrefix(cmd, "gh pr view"):
+				if !pr {
+					_ = out.Stderr([]byte("no pull requests found for branch \"fix\"\n"))
+					return rpc.ExitCode(1), nil
+				}
+				_ = out.Stdout([]byte(`{"number":7,"state":"OPEN","url":"https://github.com/o/r/pull/7","headRefOid":"` + head + `"}`))
+			case strings.HasPrefix(cmd, "gh pr checks 7"):
+				polls++
+				if onPoll != nil {
+					mu.Unlock()
+					onPoll()
+					mu.Lock()
+				}
+				b := checks[0]
+				if len(checks) > 1 {
+					checks = checks[1:]
+				}
+				_ = out.Stdout([]byte(`[{"name":"test","workflow":"ci","bucket":"` + b + `","link":"https://github.com/o/r/actions/runs/1/job/42"}]`))
+				if b != "pass" {
+					return rpc.ExitCode(8), nil
+				}
+			case strings.HasPrefix(cmd, "gh run view --job 42 --log-failed"):
+				_ = out.Stdout([]byte("test\tRun go test\t--- FAIL: TestCI\n"))
+			default:
+				t.Errorf("unexpected exec %q", cmd)
+			}
+			return rpc.ExitCode(0), nil
+		},
+		api.BoxThreadOp: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.ThreadOpParams
+			_ = json.Unmarshal(raw, &p)
+			if p.Op.Op == "send" {
+				mu.Lock()
+				sent = append(sent, p.Op.Message)
+				mu.Unlock()
+			}
+			return &guestproto.ThreadStatus{N: p.Op.N}, nil
+		},
+	})
+	if err := s.store.putBox(api.Box{ID: "cb", Worker: "worker", State: "running", Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	events, _ := s.events.subscribe()
+	alerts := func() (n int) {
+		for {
+			select {
+			case e := <-events:
+				if e.Type == api.EventAlert {
+					n++
+				}
+			default:
+				return n
+			}
+		}
+	}
+	th := api.ThreadState{N: 1, Agent: "claude", Autonomy: "full", State: api.ThreadWaiting, Dir: "/workspace", Created: time.Now()}
+	report := func(st api.ThreadState) []api.Thread {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		_, v := s.applyThreads("cb", true, []api.ThreadState{st})
+		return v
+	}
+	round := func() {
+		t.Helper()
+		th.State, th.LastOutput = api.ThreadWorking, th.LastOutput.Add(time.Second)
+		report(th)
+		th.State, th.Bell = api.ThreadWaiting, th.LastOutput.Add(time.Second)
+		v := report(th)
+		if len(v) != 1 {
+			t.Fatalf("no round started")
+		}
+		s.runVerify(v[0])
+	}
+	set := func(h string, c ...string) {
+		mu.Lock()
+		head, checks, polls = h, c, 0
+		mu.Unlock()
+	}
+	report(th)
+	alerts()
+
+	// A failing check: its log goes to the agent once the checks finish, and you aren't told.
+	set("sha1", "pending", "pending", "fail")
+	round()
+	if len(sent) != 1 || !strings.Contains(sent[0], "pull/7") || !strings.Contains(sent[0], "fix 1 of 2") ||
+		!strings.Contains(sent[0], "--- FAIL: TestCI") || !strings.Contains(sent[0], "ci / test") || polls != 3 {
+		t.Fatalf("polls=%d sent=%q", polls, sent)
+	}
+	if a := alerts(); a != 0 {
+		t.Fatalf("told about a turn still being fixed (%d alerts)", a)
+	}
+	// The agent's fix turns it green: told once.
+	set("sha2", "pending", "pass")
+	round()
+	if len(sent) != 1 || alerts() != 1 {
+		t.Fatalf("green: sent=%d", len(sent))
+	}
+	// Nothing new since those checks passed: no wait, and the turn's own alert goes out.
+	set("sha2", "fail")
+	round()
+	if polls != 0 || alerts() != 1 || len(sent) != 1 {
+		t.Fatalf("passed checks read again (polls=%d)", polls)
+	}
+
+	// Fails and isn't pushed: the agent is told to push, then you're told once when attempts run out.
+	set("sha3", "fail")
+	round()
+	round()
+	if len(sent) != 3 || !strings.Contains(sent[2], "still sha3") || !strings.Contains(sent[2], "fix 2 of 2") {
+		t.Fatalf("sent = %q", sent)
+	}
+	if a := alerts(); a != 0 {
+		t.Fatalf("alerts = %d", a)
+	}
+	round()
+	if len(sent) != 3 || alerts() != 1 {
+		t.Fatalf("giving up: sent=%d", len(sent))
+	}
+
+	// A message you send while it waits ends the round without a verdict.
+	set("sha4", "pending")
+	mu.Lock()
+	onPoll = func() {
+		if polls == 2 {
+			s.resetVerify("cb", 1)
+		}
+	}
+	mu.Unlock()
+	round()
+	mu.Lock()
+	onPoll = nil
+	mu.Unlock()
+	if polls != 2 || alerts() != 0 || len(sent) != 3 {
+		t.Fatalf("stop: polls=%d", polls)
+	}
+	s.mu.Lock()
+	running := s.verifies[verifyKey("cb", 1)].running
+	s.mu.Unlock()
+	if running {
+		t.Fatal("still verifying after the round ended")
+	}
+
+	// No pull request: nothing to wait for; the turn's own alert goes out.
+	mu.Lock()
+	pr = false
+	mu.Unlock()
+	round()
+	if alerts() != 1 || len(sent) != 3 {
+		t.Fatal("no pull request")
+	}
+}
+
+func TestCILog(t *testing.T) {
+	in := "test\tUNKNOWN STEP\t2026-12-11T06:02:09.8000000Z \x1b[31m--- FAIL: TestCI\x1b[0m\n" +
+		"test\tUNKNOWN STEP\t2026-12-11T06:02:09.8236148Z ##[error]Process completed with exit code 1.\n" +
+		"test\tUNKNOWN STEP\t2026-12-11T06:02:09.9018997Z Post job cleanup.\n"
+	if got, want := ciLog(in), "--- FAIL: TestCI\n##[error]Process completed with exit code 1."; got != want {
+		t.Fatalf("ciLog = %q, want %q", got, want)
 	}
 }

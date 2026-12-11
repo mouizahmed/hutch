@@ -17,9 +17,10 @@ import (
 )
 
 // The verification loop: when an agent finishes a turn unwatched, hutchd runs
-// the project's .hutch/verify.sh in its box. A failure goes back to the agent
-// as its next message, up to verify.attempts times; you hear about the turn
-// once, when verify passes or the attempts run out, not at every stop.
+// the project's .hutch/verify.sh in its box, then waits for the checks of the
+// branch's open pull request. A failure of either goes back to the agent as its
+// next message, up to verify.attempts times in all; you hear about the turn
+// once, when both pass or the attempts run out, not at every stop.
 
 // verifyOutputMax is how much of verify.sh's output, from the end, goes back to
 // the agent.
@@ -34,6 +35,9 @@ type verifyRun struct {
 	fails  int         // failures sent back to the agent this round
 	held   *api.Thread // the last alert held this round
 	green  string      // fingerprint of the last code that passed
+	// ciGreen and ciFailed are the pull request heads whose checks last passed,
+	// and last failed and went back to the agent.
+	ciGreen, ciFailed string
 }
 
 func verifyKey(box string, n int) string { return fmt.Sprintf("%s/%d", box, n) }
@@ -130,24 +134,15 @@ func verifyDir(t api.Thread) string {
 const fingerprintScript = `test -f .hutch/verify.sh || exit 3
 { git rev-parse HEAD; git status --porcelain=v1 -uall; git diff HEAD; } 2>/dev/null | sha256sum | cut -c1-64`
 
-// runVerify runs one round's check after a thread's turn ended.
+// runVerify runs one round's check after a thread's turn ended: verify.sh,
+// then the checks of the branch's pull request (verify_ci.go).
 func (s *Server) runVerify(t api.Thread) {
 	k := verifyKey(t.Box, t.N)
 	s.changed() // shows the thread as verifying
-	outcome := func(f func(v *verifyRun)) {
-		s.mu.Lock()
-		v := s.verifies[k]
-		if v != nil {
-			v.running = false
-			f(v)
-		}
-		s.mu.Unlock()
-		s.changed()
-	}
 	// release ends the round without a verdict: the held alert, if any, goes out.
 	release := func() {
 		var held *api.Thread
-		outcome(func(v *verifyRun) { held, v.active, v.fails, v.held = v.held, false, 0, nil })
+		s.verifyOutcome(k, func(v *verifyRun) { held, v.active, v.fails, v.held = v.held, false, 0, nil })
 		if held != nil {
 			s.alert(*held)
 		}
@@ -179,59 +174,135 @@ func (s *Server) runVerify(t api.Thread) {
 		green = v.green
 	}
 	s.mu.Unlock()
-	if err != nil || code != 0 || print == "" || print == green {
-		// No verify.sh, or nothing changed since it last passed.
+	if err != nil || (code != 0 && code != 3) || (code == 0 && print == "") {
 		release()
 		return
 	}
-
-	vctx, vcancel := context.WithTimeout(context.Background(), timeout)
-	defer vcancel()
-	tail := &tailBuffer{max: verifyOutputMax}
-	start := time.Now()
-	code, err = rpc.Exec(vctx, w.sess, api.BoxExec, api.ExecParams{ID: t.Box, Dir: dir,
-		Argv: []string{"bash", "-eo", "pipefail", ".hutch/verify.sh"}}, tail, tail)
-	took := time.Since(start).Round(time.Second)
-	if err == nil && code == 0 {
+	// ran: verify.sh ran and passed this round; with no verify.sh, or nothing
+	// changed since it last passed, the round goes straight to CI.
+	ran := false
+	if code == 0 && print != green {
+		vctx, vcancel := context.WithTimeout(context.Background(), timeout)
+		tail := &tailBuffer{max: verifyOutputMax}
+		start := time.Now()
+		code, err = rpc.Exec(vctx, w.sess, api.BoxExec, api.ExecParams{ID: t.Box, Dir: dir,
+			Argv: []string{"bash", "-eo", "pipefail", ".hutch/verify.sh"}}, tail, tail)
+		took := time.Since(start).Round(time.Second)
+		timedOut := vctx.Err() != nil
+		vcancel()
+		if err != nil || code != 0 {
+			why := fmt.Sprintf("exit %d", code)
+			if timedOut {
+				why = "timed out after " + timeout.String()
+			} else if err != nil {
+				why = err.Error()
+			}
+			s.verifyFailed(t, w, attempts, verifyFailure{
+				what: "verify.sh", why: why,
+				msg: func(n, of int) string {
+					return fmt.Sprintf(".hutch/verify.sh failed (%s) after your changes; this is fix %d of %d. "+
+						"Fix what it reports, then stop. Its output:\n\n%s", why, n, of, strings.TrimSpace(tail.String()))
+				},
+			})
+			return
+		}
 		s.store.event(t.Box, "verify", fmt.Sprintf("%d passed in %s", t.N, took))
-		outcome(func(v *verifyRun) { v.green, v.active, v.fails, v.held = print, false, 0, nil })
+		s.verifyOutcome(k, func(v *verifyRun) { v.green, v.running = print, true })
+		ran = true
+	}
+
+	ci := ciResult{}
+	if cfg.Bool("verify.ci") {
+		ci = s.watchCI(t, dir, cfg.Duration("verify.ci_timeout"))
+	}
+	switch {
+	case ci.stopped:
+		// You came back to it, or sent it a message: the round is over.
+		s.verifyOutcome(k, func(*verifyRun) {})
+	case ci.failed != "":
+		s.verifyFailed(t, w, attempts, verifyFailure{what: "CI", why: ci.failed, msg: ci.msg, head: ci.head})
+	case ci.pending:
+		s.store.event(t.Box, "verify", fmt.Sprintf("%d: CI still running after %s", t.N, cfg.Duration("verify.ci_timeout")))
+		s.verifyOutcome(k, func(v *verifyRun) { v.active, v.fails, v.held = false, 0, nil })
+		s.verifyAlert(t, "ci_pending", "CI still running",
+			fmt.Sprintf("%s/%d: %s's checks are still running after %s (%s)", t.Box, t.N, ci.url, cfg.Duration("verify.ci_timeout"), t.Title))
+	case ci.passed && (ran || !ci.cached):
+		s.store.event(t.Box, "verify", fmt.Sprintf("%d: CI passed on %s", t.N, ci.url))
+		s.verifyOutcome(k, func(v *verifyRun) { v.ciGreen, v.active, v.fails, v.held = ci.head, false, 0, nil })
+		what := "CI passed"
+		if ran {
+			what = "verify.sh and CI passed"
+		}
+		s.verifyAlert(t, "verified", "Verified", fmt.Sprintf("%s/%d: %s (%s)", t.Box, t.N, what, t.Title))
+	case ran:
+		s.verifyOutcome(k, func(v *verifyRun) { v.active, v.fails, v.held = false, 0, nil })
 		s.verifyAlert(t, "verified", "Verified", fmt.Sprintf("%s/%d: verify.sh passed (%s)", t.Box, t.N, t.Title))
-		return
+	default:
+		// Nothing to check: no verify.sh or nothing new, and no pull request
+		// or checks that already passed.
+		release()
 	}
-	why := fmt.Sprintf("exit %d", code)
-	if vctx.Err() != nil {
-		why = "timed out after " + timeout.String()
-	} else if err != nil {
-		why = err.Error()
-	}
-	var fails int
+}
+
+// verifyOutcome records how a round's check went: it's no longer running.
+func (s *Server) verifyOutcome(k string, f func(v *verifyRun)) {
 	s.mu.Lock()
 	if v := s.verifies[k]; v != nil {
-		fails = v.fails
+		v.running = false
+		f(v)
+	}
+	s.mu.Unlock()
+	s.changed()
+}
+
+// verifyFailure is a failed check: verify.sh or CI.
+type verifyFailure struct {
+	what, why string
+	// msg is what goes to the agent, given the fix's number and the attempts.
+	msg  func(n, of int) string
+	head string // CI: the pull request's head commit the checks failed on
+}
+
+// verifyFailed sends a failure back to the agent, or gives up when the round's
+// attempts are spent.
+func (s *Server) verifyFailed(t api.Thread, w *workerConn, attempts int, f verifyFailure) {
+	k := verifyKey(t.Box, t.N)
+	var fails int
+	var lastHead string
+	s.mu.Lock()
+	if v := s.verifies[k]; v != nil {
+		fails, lastHead = v.fails, v.ciFailed
 	}
 	s.mu.Unlock()
 	if fails >= attempts {
-		s.store.event(t.Box, "verify", fmt.Sprintf("%d failed (%s); gave up after %d fixes", t.N, why, attempts))
-		outcome(func(v *verifyRun) { v.active, v.fails, v.held = false, 0, nil })
-		s.verifyAlert(t, "verify_failed", "Verify still fails",
-			fmt.Sprintf("%s/%d: verify.sh still fails after %d fixes (%s)", t.Box, t.N, attempts, why))
+		s.store.event(t.Box, "verify", fmt.Sprintf("%d: %s failed (%s); gave up after %d fixes", t.N, f.what, f.why, attempts))
+		s.verifyOutcome(k, func(v *verifyRun) { v.active, v.fails, v.held = false, 0, nil })
+		s.verifyAlert(t, "verify_failed", f.what+" still fails",
+			fmt.Sprintf("%s/%d: %s still fails after %d fixes (%s)", t.Box, t.N, f.what, attempts, f.why))
 		return
 	}
-	s.store.event(t.Box, "verify", fmt.Sprintf("%d failed (%s); fix %d of %d", t.N, why, fails+1, attempts))
-	msg := fmt.Sprintf(".hutch/verify.sh failed (%s) after your changes; this is fix %d of %d. "+
-		"Fix what it reports, then stop. Its output:\n\n%s", why, fails+1, attempts, strings.TrimSpace(tail.String()))
+	s.store.event(t.Box, "verify", fmt.Sprintf("%d: %s failed (%s); fix %d of %d", t.N, f.what, f.why, fails+1, attempts))
+	msg := f.msg(fails+1, attempts)
+	if f.head != "" && f.head == lastHead {
+		msg = fmt.Sprintf("The pull request's head is still %.12s, the commit that failed last time: commit and push your fix.\n\n", f.head) + msg
+	}
 	sctx, scancel := context.WithTimeout(context.Background(), 30*time.Second)
-	_, err = s.threadOp(sctx, w, t.Box, guestproto.ThreadOp{Op: guestproto.ThreadSend, N: t.N, Message: msg})
+	_, err := s.threadOp(sctx, w, t.Box, guestproto.ThreadOp{Op: guestproto.ThreadSend, N: t.N, Message: msg})
 	scancel()
 	if err != nil {
 		log.Printf("verify %s: sending the failure back: %v", k, err)
-		outcome(func(v *verifyRun) { v.active, v.fails, v.held = false, 0, nil })
-		s.verifyAlert(t, "verify_failed", "Verify failed",
-			fmt.Sprintf("%s/%d: verify.sh failed (%s), and the agent couldn't be told", t.Box, t.N, why))
+		s.verifyOutcome(k, func(v *verifyRun) { v.active, v.fails, v.held = false, 0, nil })
+		s.verifyAlert(t, "verify_failed", f.what+" failed",
+			fmt.Sprintf("%s/%d: %s failed (%s), and the agent couldn't be told", t.Box, t.N, f.what, f.why))
 		return
 	}
 	// The agent works on it; its next turn's end starts the next check.
-	outcome(func(v *verifyRun) { v.fails++ })
+	s.verifyOutcome(k, func(v *verifyRun) {
+		v.fails++
+		if f.head != "" {
+			v.ciFailed = f.head
+		}
+	})
 }
 
 // verifyAlert ends a round with its verdict: the agent wants you now.

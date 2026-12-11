@@ -113,6 +113,8 @@ type Server struct {
 	threadStates map[string]map[int]api.ThreadState
 	// verifies holds each thread's verification loop (verify.go), by box/n.
 	verifies map[string]*verifyRun
+	// ciPoll is how often a round re-reads a pull request's checks; 0 means ciPollEvery.
+	ciPoll time.Duration
 	// gitStates holds each box's latest git status.
 	gitStates     map[string]guestproto.GitStatus
 	httpListen    string

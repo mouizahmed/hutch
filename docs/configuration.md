@@ -68,7 +68,7 @@ hutch config grants <project> --revoke
 
 ## Notifications
 
-`notify.command` runs on the machine when something needs you. `HUTCH_EVENT` says what: `bell` (an agent wants you), `exited` (an agent exited), `crashed` (a box was lost, or rolled back to its last snapshot), `queued`, `force-slept` (a box slept for memory or `limits.box_max_awake`), `moved`, `returned` (a machine came back with an old copy of a box, kept aside), `unreachable` (a machine), `lead` (a machine stopped leading), or `login` (a login needs signing in again). It also gets `HUTCH_BOX`, `HUTCH_TITLE`, and `HUTCH_MESSAGE`. For example, with [ntfy](https://ntfy.sh):
+`notify.command` runs on the machine when something needs you. `HUTCH_EVENT` says what: `bell` (an agent wants you), `verified` (an agent's turn passed `verify.sh` and its pull request's checks), `verify_failed` (they still fail after `verify.attempts` fixes), `ci_pending` (its pull request's checks were still running at `verify.ci_timeout`), `exited` (an agent exited), `crashed` (a box was lost, or rolled back to its last snapshot), `queued`, `force-slept` (a box slept for memory or `limits.box_max_awake`), `moved`, `returned` (a machine came back with an old copy of a box, kept aside), `unreachable` (a machine), `lead` (a machine stopped leading), or `login` (a login needs signing in again). It also gets `HUTCH_BOX`, `HUTCH_TITLE`, and `HUTCH_MESSAGE`. For example, with [ntfy](https://ntfy.sh):
 
 ```sh
 hutch config set notify.command 'curl -s -d "$HUTCH_TITLE: $HUTCH_MESSAGE" ntfy.sh/my-hutch-topic'
