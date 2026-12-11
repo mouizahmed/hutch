@@ -36,7 +36,18 @@ export interface ActiveOperation {
   doneMessage?: string | null | undefined;
   checks?: DoctorCheck[] | undefined;
   resultBox?: Box | undefined;
+  /** hutchd's ID for it, once it has started; Cancel needs it. */
+  opId?: string | undefined;
+  /** The stream dropped and the console is following the operation again. */
+  reconnecting?: boolean | undefined;
+  /** Where the box is after hutchd restarted mid-operation. */
+  boxNote?: string | null | undefined;
+  /** Cancels the operation on hutchd. */
   onCancel?: (() => void) | undefined;
+  /** Stops following it; the operation goes on. */
+  onDetach?: (() => void) | undefined;
+  /** Runs the same request again. */
+  onRetry?: (() => void) | undefined;
 }
 
 export function OperationLogDrawer({
@@ -82,14 +93,14 @@ export function OperationLogDrawer({
                 onClick={op.onCancel}
                 className="h-11 rounded-[2px] border border-err-line bg-err-bg px-4 text-[14px] text-err hover:opacity-90"
               >
-                Stop
+                Cancel
               </button>
             )}
             <button
               type="button"
               onClick={onClose}
               className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] border border-line text-ink-2 hover:border-line-strong hover:text-ink"
-              title="Close"
+              title={op.running ? "Close. The operation continues on the machine." : "Close"}
             >
               <X className="h-4 w-4" />
             </button>
@@ -113,6 +124,13 @@ export function OperationLogDrawer({
             )}
             <div ref={endRef} />
           </div>
+
+          {op.running && (
+            <div className="mt-3 text-[12.5px] text-ink-3">
+              {op.reconnecting && <div className="text-warn">Connection to hutchd lost; reconnecting…</div>}
+              <div>Closing this only stops following. The operation continues on the machine.</div>
+            </div>
+          )}
 
           {op.checks && op.checks.length > 0 && (
             <div className="mt-4 rounded-[2px] border border-line bg-surface">
@@ -149,7 +167,19 @@ export function OperationLogDrawer({
           {op.error && (
             <div className="mt-4 flex items-start gap-2.5 rounded-[2px] border border-err-line bg-err-bg px-4 py-3 text-[13px] text-err">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-              <div className="whitespace-pre-wrap break-words">{op.error}</div>
+              <div className="min-w-0 flex-1">
+                <div className="whitespace-pre-wrap break-words">{op.error}</div>
+                {op.boxNote && <div className="mt-1 whitespace-pre-wrap break-words text-ink-2">{op.boxNote}</div>}
+              </div>
+              {op.onRetry && (
+                <button
+                  type="button"
+                  onClick={op.onRetry}
+                  className="inline-flex h-11 shrink-0 items-center rounded-[2px] border border-line-strong bg-bg px-4 text-[14px] text-ink hover:bg-surface-2"
+                >
+                  Retry
+                </button>
+              )}
             </div>
           )}
 

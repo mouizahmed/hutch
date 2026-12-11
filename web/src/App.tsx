@@ -19,8 +19,10 @@ import {
 } from "./components/PixelIcons";
 import {
   api,
+  APIError,
   type AgentInfo,
   type Box,
+  type OperationInfo,
   type OpStreamEvent,
   type Project,
   type SessionInfo,
@@ -174,6 +176,18 @@ function HutchWordmark({ className = "h-7 w-auto" }: { className?: string | unde
   );
 }
 
+/** What the dialog says when an operation is done. */
+function doneMessage(ev: OpStreamEvent): string {
+  if (ev.template) return `Snapshotted template v${ev.template.version} (${ev.template.box})`;
+  if (ev.checks) {
+    const fails = ev.checks.filter((c) => c.status === "fail").length;
+    return fails > 0 ? `Doctor finished with ${fails} failure(s).` : "Template doctor checks passed.";
+  }
+  if (ev.result) return `Moved ${ev.result.kind} from ${ev.result.from} to ${ev.result.to}.`;
+  if (ev.box) return `Ready: ${ev.box.id}`;
+  return "Completed.";
+}
+
 export function App() {
   const [theme, setTheme] = useState<Theme>(() => loadTheme());
   const [session, setSession] = useState<SessionInfo | null>(null);
@@ -299,89 +313,168 @@ export function App() {
       body: Record<string, unknown>,
       opts?: { onDone?: ((ev: OpStreamEvent) => void) | undefined},
     ) => {
-      const controller = new AbortController();
-      setActiveOp({
-        title,
-        subtitle,
-        running: true,
-        logs: [],
-        error: null,
-        doneMessage: null,
-        onCancel: () => controller.abort(),
-      });
-      void (async () => {
-        try {
-          const finalEv = await api.streamOperation(endpoint, body, {
-            signal: controller.signal,
-            onEvent: (ev) => {
-              if (ev.type === "log" && ev.text) {
-                const text = ev.text;
-                setActiveOp((prev) =>
-                  prev
-                    ? {
-                        ...prev,
-                        logs: [...prev.logs, { stream: ev.stream === "stderr" ? "stderr" : "stdout", text }],
-                      }
-                    : prev,
-                );
-              } else if (ev.type === "error") {
-                setActiveOp((prev) =>
-                  prev
-                    ? {
-                        ...prev,
-                        running: false,
-                        error: ev.error || "Operation failed",
-                      }
-                    : prev,
-                );
-              } else if (ev.type === "done") {
-                let doneMessage = "Completed.";
-                if (ev.template) {
-                  doneMessage = `Snapshotted template v${ev.template.version} (${ev.template.box})`;
-                } else if (ev.checks) {
-                  const fails = ev.checks.filter((c) => c.status === "fail").length;
-                  doneMessage = fails > 0 ? `Doctor finished with ${fails} failure(s).` : "Template doctor checks passed.";
-                } else if (ev.result) {
-                  doneMessage = `Moved ${ev.result.kind} from ${ev.result.from} to ${ev.result.to}.`;
-                } else if (ev.box) {
-                  doneMessage = `Ready: ${ev.box.id}`;
-                }
-                setActiveOp((prev) =>
-                  prev
-                    ? {
-                        ...prev,
-                        running: false,
-                        doneMessage,
-                        checks: ev.checks,
-                        resultBox: ev.box,
-                      }
-                    : prev,
-                );
-              }
-            },
-          });
-          await loadFleet();
-          setProjectRefreshSeq((n) => n + 1);
-          if (finalEv?.type === "done") {
-            opts?.onDone?.(finalEv);
-          } else if (!finalEv) {
-            setActiveOp((prev) => (prev && prev.running ? { ...prev, running: false, doneMessage: "Completed." } : prev));
+      function run() {
+        const controller = new AbortController();
+        const { signal } = controller;
+        const stopped = () => signal.aborted;
+        let opId = "";
+        let settled = false as boolean;
+        let following = false; // reattached: the stream replays the kept output from its start
+        const update = (patch: Partial<ActiveOperation>) => setActiveOp((prev) => (prev ? { ...prev, ...patch } : prev));
+        const addLog = (stream: "stdout" | "stderr", text: string) =>
+          setActiveOp((prev) => (prev ? { ...prev, logs: [...prev.logs, { stream, text }] } : prev));
+
+        // Cancel stops the operation on hutchd; closing the dialog only stops following.
+        const cancel = async () => {
+          update({ onCancel: undefined });
+          try {
+            await api.cancelOperation(opId);
+          } catch (e) {
+            if (!(e instanceof APIError && e.status === 409)) addLog("stderr", `Cancel failed: ${errText(e)}\n`);
           }
-        } catch (e) {
-          const aborted = controller.signal.aborted;
-          setActiveOp((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  running: false,
-                  error: aborted ? "Stopped by user." : errText(e),
-                }
-              : prev,
-          );
+          const info = await api.getOperation(opId).catch(() => null);
+          if (settled) return;
+          if (info && info.state !== "running") {
+            controller.abort();
+            await settle(info.state === "done" ? { type: "done", ...info.result } : { type: "error", error: info.error || info.state }, info);
+          } else {
+            update({ onCancel: () => void cancel() });
+          }
+        };
+
+        const onEvent = (ev: OpStreamEvent) => {
+          if (ev.type === "operation" && ev.id) {
+            opId = ev.id;
+            setActiveOp((prev) =>
+              prev
+                ? { ...prev, opId, reconnecting: false, logs: following ? [] : prev.logs, onCancel: () => void cancel() }
+                : prev,
+            );
+          } else if (ev.type === "log" && ev.text) {
+            addLog(ev.stream === "stderr" ? "stderr" : "stdout", ev.text);
+          }
+        };
+
+        // The stream ended without a result: follow the operation again until it has one.
+        const reattach = async (): Promise<OpStreamEvent | null> => {
+          const giveUp = 10 * 60_000;
+          let deadline = Date.now() + giveUp;
+          update({ reconnecting: true });
+          for (let attempt = 0; ; ) {
+            await new Promise<void>((resolve) => {
+              const t = setTimeout(resolve, Math.min(10_000, 1000 * 2 ** attempt));
+              signal.addEventListener("abort", () => { clearTimeout(t); resolve(); }, { once: true });
+            });
+            if (signal.aborted) return null;
+            let connected = false as boolean;
+            try {
+              following = true;
+              const ev = await api.followOperation(opId, {
+                signal,
+                onEvent: (e) => {
+                  connected = true;
+                  onEvent(e);
+                },
+              });
+              if (ev) return ev;
+            } catch (e) {
+              if (stopped()) return null;
+              // The operation is unknown or the token is refused: retrying won't help.
+              if (e instanceof APIError && e.status < 500 && e.status !== 408 && e.status !== 429) {
+                return { type: "error", error: e.message };
+              }
+            }
+            update({ reconnecting: true });
+            if (connected) {
+              attempt = 0;
+              deadline = Date.now() + giveUp;
+            } else {
+              attempt++;
+            }
+            if (Date.now() > deadline) {
+              return {
+                type: "error",
+                error: "Could not reach hutchd for 10 minutes. The operation may still be running on the machine; check its box before trying again.",
+              };
+            }
+          }
+        };
+
+        const settle = async (ev: OpStreamEvent, known?: OperationInfo) => {
+          if (settled) return;
+          settled = true;
+          if (ev.type === "done") {
+            update({
+              running: false,
+              reconnecting: false,
+              onCancel: undefined,
+              doneMessage: doneMessage(ev),
+              checks: ev.checks,
+              resultBox: ev.box,
+            });
+          } else {
+            const info = known ?? (opId ? await api.getOperation(opId).catch(() => null) : null);
+            if (info?.state === "interrupted") {
+              const box = info.box ? await api.getBox(info.box).catch(() => null) : null;
+              update({
+                running: false,
+                reconnecting: false,
+                onCancel: undefined,
+                error: "hutchd restarted before this finished.",
+                boxNote: box ? `${box.id} is ${box.state}${box.machine || box.worker ? ` on ${box.machine || box.worker}` : ""}.` : null,
+                onRetry: run,
+              });
+            } else {
+              update({ running: false, reconnecting: false, onCancel: undefined, error: ev.error || info?.error || "Operation failed" });
+            }
+          }
           await loadFleet();
           setProjectRefreshSeq((n) => n + 1);
-        }
-      })();
+          if (ev.type === "done") opts?.onDone?.(ev);
+        };
+
+        setActiveOp({
+          title,
+          subtitle,
+          running: true,
+          logs: [],
+          error: null,
+          doneMessage: null,
+          onDetach: () => controller.abort(),
+        });
+        void (async () => {
+          try {
+            let ev: OpStreamEvent | null = null;
+            try {
+              ev = await api.streamOperation(endpoint, body, { signal, onEvent });
+            } catch (e) {
+              // A refusal (hutchd restarting, bad request) is the answer; a dropped connection is not.
+              if (signal.aborted || e instanceof APIError) throw e;
+            }
+            if (!ev && !signal.aborted) {
+              if (!opId) throw new Error("Connection to hutchd lost before the operation started. Check the box before trying again.");
+              ev = await reattach();
+            }
+            if (ev) await settle(ev);
+          } catch (e) {
+            if (!signal.aborted && !settled) {
+              settled = true;
+              update({
+                running: false,
+                reconnecting: false,
+                onCancel: undefined,
+                error: errText(e),
+                onRetry: e instanceof APIError && (e.code === "unavailable" || e.status === 503) ? run : undefined,
+              });
+            }
+          }
+          if (!settled) {
+            await loadFleet();
+            setProjectRefreshSeq((n) => n + 1);
+          }
+        })();
+      }
+      run();
     },
     [loadFleet],
   );
@@ -1047,7 +1140,7 @@ export function App() {
         <OperationLogDrawer
           op={activeOp}
           onClose={() => {
-            if (activeOp.running && activeOp.onCancel) activeOp.onCancel();
+            if (activeOp.running) activeOp.onDetach?.();
             setActiveOp(null);
           }}
           onOpenBoxConsole={(b) => {

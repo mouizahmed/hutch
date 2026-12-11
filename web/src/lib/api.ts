@@ -153,7 +153,9 @@ export interface GitHubReposResponse {
 }
 
 export interface OpStreamEvent {
-  type: "log" | "done" | "error";
+  type: "operation" | "log" | "done" | "error";
+  /** The operation's ID, on the first event (type operation). */
+  id?: string;
   stream?: "stdout" | "stderr";
   text?: string;
   error?: string;
@@ -163,6 +165,21 @@ export interface OpStreamEvent {
   commit?: string;
   checks?: DoctorCheck[];
   result?: { from: string; to: string; kind: string };
+}
+
+export type OperationState = "running" | "done" | "failed" | "canceled" | "interrupted";
+
+/** A long box operation hutchd runs on its own; GET /v1/operations/{id}. */
+export interface OperationInfo {
+  id: string;
+  kind: string;
+  box?: string;
+  state: OperationState;
+  started: string;
+  ended?: string;
+  error?: string;
+  /** What the endpoint that started it answered with, once it is done. */
+  result?: Omit<OpStreamEvent, "type">;
 }
 
 export interface CreateThreadOptions {
@@ -688,6 +705,43 @@ function apiError(resp: Response, text: string): APIError {
     // not JSON: the text is the message
   }
   return new APIError(msg, resp.status, code);
+}
+
+async function readOpStream(resp: Response, onEvent: (ev: OpStreamEvent) => void): Promise<OpStreamEvent | null> {
+  if (!resp.ok || !resp.body) throw apiError(resp, await resp.text());
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  let terminal: OpStreamEvent | null = null;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let sep: number;
+    while ((sep = buf.indexOf("\n\n")) !== -1) {
+      const block = buf.slice(0, sep);
+      buf = buf.slice(sep + 2);
+      const dataLines: string[] = [];
+      for (const rawLine of block.split("\n")) {
+        const line = rawLine.replace(/\r$/, "");
+        if (line.startsWith("data:")) {
+          dataLines.push(line.slice(5).trimStart());
+        }
+      }
+      if (dataLines.length > 0) {
+        try {
+          const ev = JSON.parse(dataLines.join("\n")) as OpStreamEvent;
+          if (ev.type === "done" || ev.type === "error") {
+            terminal = ev;
+          }
+          onEvent(ev);
+        } catch {
+          // Ignore malformed SSE event.
+        }
+      }
+    }
+  }
+  return terminal;
 }
 
 export class HutchAPI {
@@ -1250,6 +1304,9 @@ export class HutchAPI {
   }
 
   // Stream a long-running POST operation that emits SSE OpStreamEvent messages.
+  // The first event (type operation) carries the operation's ID; hutchd goes on
+  // with the operation if the stream ends, so null (no done or error) means the
+  // connection was lost, not that the operation failed.
   async streamOperation(
     path: string,
     body: Record<string, unknown>,
@@ -1265,40 +1322,28 @@ export class HutchAPI {
       body: JSON.stringify(body),
       signal: opts.signal ?? null,
     });
-    if (!resp.ok || !resp.body) throw apiError(resp, await resp.text());
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder();
-    let buf = "";
-    let terminal: OpStreamEvent | null = null;
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += decoder.decode(value, { stream: true });
-      let sep: number;
-      while ((sep = buf.indexOf("\n\n")) !== -1) {
-        const block = buf.slice(0, sep);
-        buf = buf.slice(sep + 2);
-        const dataLines: string[] = [];
-        for (const rawLine of block.split("\n")) {
-          const line = rawLine.replace(/\r$/, "");
-          if (line.startsWith("data:")) {
-            dataLines.push(line.slice(5).trimStart());
-          }
-        }
-        if (dataLines.length > 0) {
-          try {
-            const ev = JSON.parse(dataLines.join("\n")) as OpStreamEvent;
-            if (ev.type === "done" || ev.type === "error") {
-              terminal = ev;
-            }
-            opts.onEvent(ev);
-          } catch {
-            // Ignore malformed SSE event.
-          }
-        }
-      }
-    }
-    return terminal;
+    return readOpStream(resp, opts.onEvent);
+  }
+
+  // Follow an operation again: the same events as its stream, replaying the
+  // output hutchd kept from the start.
+  async followOperation(
+    id: string,
+    opts: { signal?: AbortSignal | undefined; onEvent: (ev: OpStreamEvent) => void },
+  ): Promise<OpStreamEvent | null> {
+    const resp = await fetch(`/v1/operations/${encodeURIComponent(id)}`, {
+      credentials: "same-origin",
+      headers: { Accept: "text/event-stream" },
+      signal: opts.signal ?? null,
+    });
+    return readOpStream(resp, opts.onEvent);
+  }
+
+  getOperation(id: string) {
+    return this.request<OperationInfo>(`/v1/operations/${encodeURIComponent(id)}`);
+  }
+  cancelOperation(id: string) {
+    return this.request<OperationInfo>(`/v1/operations/${encodeURIComponent(id)}/cancel`, { method: "POST" });
   }
 
   subscribeEvents(onEvent: (ev: SSEEvent) => void, onStatus: (connected: boolean) => void): () => void {
