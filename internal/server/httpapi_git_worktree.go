@@ -201,9 +201,6 @@ func mainCheckout(ctx context.Context) context.Context {
 
 func (s *Server) httpGitWorktrees(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	if !s.checkNoWake(w, r, id) {
-		return
-	}
 	list, err := s.gitWorktrees(mainCheckout(r.Context()), id)
 	if err != nil {
 		writeGitErr(w, err)
@@ -250,11 +247,8 @@ type worktreeAddRequest struct {
 
 func (s *Server) httpGitWorktreeAdd(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	if !s.checkNoWake(w, r, id) {
-		return
-	}
-	var req worktreeAddRequest
-	if err := decodeJSONBody(r, &req, false); err != nil {
+	req, err := decodeBody[worktreeAddRequest](r, false)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -294,11 +288,8 @@ type worktreeRemoveRequest struct {
 
 func (s *Server) httpGitWorktreeRemove(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	if !s.checkNoWake(w, r, id) {
-		return
-	}
-	var req worktreeRemoveRequest
-	if err := decodeJSONBody(r, &req, false); err != nil {
+	req, err := decodeBody[worktreeRemoveRequest](r, false)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}

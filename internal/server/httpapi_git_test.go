@@ -122,13 +122,13 @@ func TestHTTPGitPanel(t *testing.T) {
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("%s: %s", op, wantStatus(t, resp, http.StatusOK, op))
 		}
-		return decodeBody[struct {
+		return readBody[struct {
 			Status gitStatus `json:"status"`
 		}](t, resp).Status
 	}
 	status := func() gitStatus {
 		t.Helper()
-		return decodeBody[gitStatus](t, doHTTPJSON(t, http.MethodGet, base+"/status", admin.Secret, nil))
+		return readBody[gitStatus](t, doHTTPJSON(t, http.MethodGet, base+"/status", admin.Secret, nil))
 	}
 	byPath := func(st gitStatus) map[string]gitFile {
 		m := map[string]gitFile{}
@@ -151,11 +151,11 @@ func TestHTTPGitPanel(t *testing.T) {
 	}
 
 	// Per-file diffs.
-	d := decodeBody[map[string]any](t, doHTTPJSON(t, http.MethodGet, base+"/diff?path=a.txt", admin.Secret, nil))
+	d := readBody[map[string]any](t, doHTTPJSON(t, http.MethodGet, base+"/diff?path=a.txt", admin.Secret, nil))
 	if !strings.Contains(d["diff"].(string), "+two") {
 		t.Fatalf("unstaged diff = %v", d)
 	}
-	d = decodeBody[map[string]any](t, doHTTPJSON(t, http.MethodGet, base+"/diff?mode=untracked&path=--force", admin.Secret, nil))
+	d = readBody[map[string]any](t, doHTTPJSON(t, http.MethodGet, base+"/diff?mode=untracked&path=--force", admin.Secret, nil))
 	if !strings.Contains(d["diff"].(string), "+x") {
 		t.Fatalf("untracked diff = %v", d)
 	}
@@ -165,7 +165,7 @@ func TestHTTPGitPanel(t *testing.T) {
 	if files["a.txt"].Index != "M" || files["a.txt"].Worktree != "." || files["--force"].Kind != "untracked" {
 		t.Fatalf("after stage = %+v", files)
 	}
-	d = decodeBody[map[string]any](t, doHTTPJSON(t, http.MethodGet, base+"/diff?mode=staged&path=a.txt", admin.Secret, nil))
+	d = readBody[map[string]any](t, doHTTPJSON(t, http.MethodGet, base+"/diff?mode=staged&path=a.txt", admin.Secret, nil))
 	if !strings.Contains(d["diff"].(string), "+two") {
 		t.Fatalf("staged diff = %v", d)
 	}
@@ -189,7 +189,7 @@ func TestHTTPGitPanel(t *testing.T) {
 	type logResp0 struct {
 		Commits []gitCommit `json:"commits"`
 	}
-	if lg := decodeBody[logResp0](t, doHTTPJSON(t, http.MethodGet, base+"/log", admin.Secret, nil)); len(lg.Commits) != 2 || !lg.Commits[0].Unpushed || lg.Commits[1].Unpushed {
+	if lg := readBody[logResp0](t, doHTTPJSON(t, http.MethodGet, base+"/log", admin.Secret, nil)); len(lg.Commits) != 2 || !lg.Commits[0].Unpushed || lg.Commits[1].Unpushed {
 		t.Fatalf("unpushed marks = %+v", lg.Commits)
 	}
 	resp := doHTTPJSON(t, http.MethodPost, base+"/commit", admin.Secret, map[string]any{"message": "nothing staged"})
@@ -212,7 +212,7 @@ func TestHTTPGitPanel(t *testing.T) {
 		t.Fatalf("after branch = %+v", st)
 	}
 	// The pull request draft: the one commit origin/main lacks.
-	draft := decodeBody[prDraft](t, doHTTPJSON(t, http.MethodGet, base+"/pr-draft?base=main", admin.Secret, nil))
+	draft := readBody[prDraft](t, doHTTPJSON(t, http.MethodGet, base+"/pr-draft?base=main", admin.Secret, nil))
 	if draft.Title != "Change a.txt" || draft.Body != "with a body" || len(draft.Commits) != 1 {
 		t.Fatalf("pr draft = %+v", draft)
 	}
@@ -220,7 +220,7 @@ func TestHTTPGitPanel(t *testing.T) {
 	wantStatus(t, doHTTPJSON(t, http.MethodPost, base+"/branch", admin.Secret, map[string]any{"branch": "bad..name"}), http.StatusUnprocessableEntity, "bad branch name")
 	wantStatus(t, doHTTPJSON(t, http.MethodPost, base+"/branch", admin.Secret, map[string]any{"branch": "-f"}), http.StatusBadRequest, "option as a branch")
 	wantStatus(t, doHTTPJSON(t, http.MethodPost, base+"/switch", admin.Secret, map[string]any{"branch": "nope"}), http.StatusUnprocessableEntity, "switch to a missing branch")
-	branches := decodeBody[[]gitBranch](t, doHTTPJSON(t, http.MethodGet, base+"/branches", admin.Secret, nil))
+	branches := readBody[[]gitBranch](t, doHTTPJSON(t, http.MethodGet, base+"/branches", admin.Secret, nil))
 	if len(branches) != 2 {
 		t.Fatalf("branches = %+v", branches)
 	}
@@ -237,7 +237,7 @@ func TestHTTPGitPanel(t *testing.T) {
 		Commits []gitCommit `json:"commits"`
 		More    bool        `json:"more"`
 	}
-	lg := decodeBody[logResp](t, doHTTPJSON(t, http.MethodGet, base+"/log?limit=1", admin.Secret, nil))
+	lg := readBody[logResp](t, doHTTPJSON(t, http.MethodGet, base+"/log?limit=1", admin.Secret, nil))
 	if len(lg.Commits) != 1 || !lg.More || lg.Commits[0].Subject != "Change a.txt" || lg.Commits[0].Author != "dev" {
 		t.Fatalf("log = %+v", lg)
 	}
@@ -245,12 +245,12 @@ func TestHTTPGitPanel(t *testing.T) {
 	if lg.Commits[0].Unpushed {
 		t.Fatalf("commit on origin/feature/x counted as unpushed: %+v", lg.Commits[0])
 	}
-	lg = decodeBody[logResp](t, doHTTPJSON(t, http.MethodGet, base+"/log?skip=1", admin.Secret, nil))
+	lg = readBody[logResp](t, doHTTPJSON(t, http.MethodGet, base+"/log?skip=1", admin.Secret, nil))
 	if len(lg.Commits) != 1 || lg.Commits[0].Subject != "init" || lg.More || len(lg.Commits[0].Refs) == 0 {
 		t.Fatalf("log skip = %+v", lg)
 	}
 	sha := gitIn(t, root, "rev-parse", "HEAD")
-	cd := decodeBody[gitCommitDetail](t, doHTTPJSON(t, http.MethodGet, base+"/commits/"+sha[:7], admin.Secret, nil))
+	cd := readBody[gitCommitDetail](t, doHTTPJSON(t, http.MethodGet, base+"/commits/"+sha[:7], admin.Secret, nil))
 	if cd.SHA != sha || cd.Message != "Change a.txt\n\nwith a body" || !strings.Contains(cd.Diff, "+two") || len(cd.Parents) != 1 {
 		t.Fatalf("commit detail = %+v", cd)
 	}
@@ -351,7 +351,7 @@ func (g gitBox) act(t *testing.T, op string, body any, want int) gitActResp {
 		resp.Body.Close()
 		return gitActResp{}
 	}
-	return decodeBody[gitActResp](t, resp)
+	return readBody[gitActResp](t, resp)
 }
 
 func (g gitBox) commit(t *testing.T, file, content, msg string) gitStatus {
@@ -433,7 +433,7 @@ func TestHTTPGitUndoAmendUpdateConflicts(t *testing.T) {
 	g.act(t, "update", map[string]any{"strategy": "merge"}, http.StatusUnprocessableEntity)
 
 	// No GitHub remote here: the PR lookup says so instead of failing.
-	pr := decodeBody[map[string]any](t, doHTTPJSON(t, http.MethodGet, g.url+"/pr", g.token, nil))
+	pr := readBody[map[string]any](t, doHTTPJSON(t, http.MethodGet, g.url+"/pr", g.token, nil))
 	if pr["pr"] != nil {
 		t.Fatalf("pr = %+v", pr)
 	}
@@ -456,7 +456,7 @@ func TestHTTPGitBranchesAndStash(t *testing.T) {
 	g := newGitBox(t, "feature")
 	branches := func() []gitBranch {
 		t.Helper()
-		return decodeBody[[]gitBranch](t, doHTTPJSON(t, http.MethodGet, g.url+"/branches", g.token, nil))
+		return readBody[[]gitBranch](t, doHTTPJSON(t, http.MethodGet, g.url+"/branches", g.token, nil))
 	}
 
 	// A branch only on origin is listed as remote and checked out as a tracking branch.
@@ -501,11 +501,11 @@ func TestHTTPGitBranchesAndStash(t *testing.T) {
 	if st := g.act(t, "stash", map[string]any{"message": "wip one"}, http.StatusOK).Status; len(st.Files) != 0 {
 		t.Fatalf("after stash = %+v", st.Files)
 	}
-	stashes := decodeBody[[]gitStash](t, doHTTPJSON(t, http.MethodGet, g.url+"/stashes", g.token, nil))
+	stashes := readBody[[]gitStash](t, doHTTPJSON(t, http.MethodGet, g.url+"/stashes", g.token, nil))
 	if len(stashes) != 1 || stashes[0].Index != 0 || !strings.Contains(stashes[0].Message, "wip one") {
 		t.Fatalf("stashes = %+v", stashes)
 	}
-	show := decodeBody[map[string]any](t, doHTTPJSON(t, http.MethodGet, g.url+"/stashes/0", g.token, nil))
+	show := readBody[map[string]any](t, doHTTPJSON(t, http.MethodGet, g.url+"/stashes/0", g.token, nil))
 	if d := show["diff"].(string); !strings.Contains(d, "+stashed") {
 		t.Fatalf("stash diff = %q", d)
 	}
@@ -516,7 +516,7 @@ func TestHTTPGitBranchesAndStash(t *testing.T) {
 	if st := g.act(t, "stash-pop", map[string]any{"index": 0}, http.StatusOK).Status; len(st.Files) != 2 {
 		t.Fatalf("after pop = %+v", st.Files)
 	}
-	if left := decodeBody[[]gitStash](t, doHTTPJSON(t, http.MethodGet, g.url+"/stashes", g.token, nil)); len(left) != 0 {
+	if left := readBody[[]gitStash](t, doHTTPJSON(t, http.MethodGet, g.url+"/stashes", g.token, nil)); len(left) != 0 {
 		t.Fatalf("stashes after pop = %+v", left)
 	}
 
@@ -526,7 +526,7 @@ func TestHTTPGitBranchesAndStash(t *testing.T) {
 	if pop := g.act(t, "stash-pop", map[string]any{"index": 0}, http.StatusOK); !pop.Conflicts || !hasConflicts(pop.Status) {
 		t.Fatalf("conflicting pop = %+v", pop)
 	}
-	if left := decodeBody[[]gitStash](t, doHTTPJSON(t, http.MethodGet, g.url+"/stashes", g.token, nil)); len(left) != 1 {
+	if left := readBody[[]gitStash](t, doHTTPJSON(t, http.MethodGet, g.url+"/stashes", g.token, nil)); len(left) != 1 {
 		t.Fatalf("stash lost on a conflicting pop: %+v", left)
 	}
 	g.act(t, "stash-drop", map[string]any{"index": 0}, http.StatusOK)
@@ -606,7 +606,7 @@ func TestHTTPGitBlameAndFileHistory(t *testing.T) {
 		Lines   []blameLine            `json:"lines"`
 		Commits map[string]blameCommit `json:"commits"`
 	}
-	bl := decodeBody[blameResp](t, doHTTPJSON(t, http.MethodGet, g.url+"/blame?path=b.txt", g.token, nil))
+	bl := readBody[blameResp](t, doHTTPJSON(t, http.MethodGet, g.url+"/blame?path=b.txt", g.token, nil))
 	if len(bl.Lines) != 3 || bl.Lines[0].Text != "one" || bl.Lines[2].Line != 3 {
 		t.Fatalf("blame lines = %+v", bl.Lines)
 	}
@@ -619,7 +619,7 @@ func TestHTTPGitBlameAndFileHistory(t *testing.T) {
 	if !strings.HasPrefix(bl.Lines[2].SHA, "0000000") {
 		t.Fatalf("uncommitted line 3 blamed on %s", bl.Lines[2].SHA)
 	}
-	head := decodeBody[blameResp](t, doHTTPJSON(t, http.MethodGet, g.url+"/blame?path=b.txt&rev=HEAD", g.token, nil))
+	head := readBody[blameResp](t, doHTTPJSON(t, http.MethodGet, g.url+"/blame?path=b.txt&rev=HEAD", g.token, nil))
 	if len(head.Lines) != 2 {
 		t.Fatalf("blame at HEAD = %+v", head.Lines)
 	}
@@ -630,7 +630,7 @@ func TestHTTPGitBlameAndFileHistory(t *testing.T) {
 	type logResp struct {
 		Commits []gitCommit `json:"commits"`
 	}
-	lg := decodeBody[logResp](t, doHTTPJSON(t, http.MethodGet, g.url+"/log?path=b.txt", g.token, nil))
+	lg := readBody[logResp](t, doHTTPJSON(t, http.MethodGet, g.url+"/log?path=b.txt", g.token, nil))
 	var subjects []string
 	for _, c := range lg.Commits {
 		subjects = append(subjects, c.Subject)
@@ -639,7 +639,7 @@ func TestHTTPGitBlameAndFileHistory(t *testing.T) {
 		t.Fatalf("file history = %s", got)
 	}
 	// One commit, one file.
-	cd := decodeBody[gitCommitDetail](t, doHTTPJSON(t, http.MethodGet, g.url+"/commits/"+lg.Commits[1].SHA+"?path=a.txt", g.token, nil))
+	cd := readBody[gitCommitDetail](t, doHTTPJSON(t, http.MethodGet, g.url+"/commits/"+lg.Commits[1].SHA+"?path=a.txt", g.token, nil))
 	if !strings.Contains(cd.Diff, "+two") || strings.Contains(cd.Diff, "other.txt") || strings.Contains(cd.Diff, "file changed") {
 		t.Fatalf("per-file commit diff = %q", cd.Diff)
 	}
@@ -667,7 +667,7 @@ func TestHTTPGitApplyPartial(t *testing.T) {
 	edited[27] = "line 28 changed" // hunk 3
 	_ = os.WriteFile(filepath.Join(g.root, "f.txt"), []byte(strings.Join(edited, "\n")+"\n"), 0o644)
 
-	diff := decodeBody[map[string]any](t, doHTTPJSON(t, http.MethodGet, g.url+"/diff?path=f.txt", g.token, nil))["diff"].(string)
+	diff := readBody[map[string]any](t, doHTTPJSON(t, http.MethodGet, g.url+"/diff?path=f.txt", g.token, nil))["diff"].(string)
 	// The patch for hunk 2 only: the file header and that hunk.
 	header, rest, _ := strings.Cut(diff, "@@")
 	hunks := strings.Split("@@"+rest, "\n@@")
@@ -703,11 +703,11 @@ func TestHTTPGitApplyPartial(t *testing.T) {
 	apply("diff --git a/n.txt b/n.txt\nnew file mode 100644\n--- /dev/null\n+++ b/n.txt\n@@ -0,0 +1 @@\n+x\n", "index", false, http.StatusBadRequest)
 
 	// Whole file versions for colouring.
-	txt := decodeBody[map[string]any](t, doHTTPJSON(t, http.MethodGet, g.url+"/text?rev=HEAD&path=f.txt", g.token, nil))
+	txt := readBody[map[string]any](t, doHTTPJSON(t, http.MethodGet, g.url+"/text?rev=HEAD&path=f.txt", g.token, nil))
 	if c, _ := txt["content"].(string); !strings.HasPrefix(c, "line 1\nline 2\n") {
 		t.Fatalf("text at HEAD = %v", txt)
 	}
-	txt = decodeBody[map[string]any](t, doHTTPJSON(t, http.MethodGet, g.url+"/text?rev=worktree&path=f.txt", g.token, nil))
+	txt = readBody[map[string]any](t, doHTTPJSON(t, http.MethodGet, g.url+"/text?rev=worktree&path=f.txt", g.token, nil))
 	if c, _ := txt["content"].(string); !strings.Contains(c, "line 2 changed") {
 		t.Fatalf("text in worktree = %v", txt)
 	}
@@ -748,7 +748,7 @@ func TestHTTPGitHistoryActions(t *testing.T) {
 	g.act(t, "branch", map[string]any{"branch": "x", "commit": "main"}, http.StatusBadRequest)
 
 	// Compare two commits.
-	cmp := decodeBody[map[string]any](t, doHTTPJSON(t, http.MethodGet, g.url+"/compare?from="+first+"&to="+second, g.token, nil))
+	cmp := readBody[map[string]any](t, doHTTPJSON(t, http.MethodGet, g.url+"/compare?from="+first+"&to="+second, g.token, nil))
 	if d := cmp["diff"].(string); !strings.Contains(d, "+b") || !strings.Contains(d, "b.txt") || strings.Contains(d, "a.txt") {
 		t.Fatalf("compare = %q", d)
 	}
@@ -769,10 +769,10 @@ func TestHTTPGitCherryPick(t *testing.T) {
 	type logResp struct {
 		Commits []gitCommit `json:"commits"`
 	}
-	if lg := decodeBody[logResp](t, doHTTPJSON(t, http.MethodGet, g.url+"/log?ref=feature", g.token, nil)); len(lg.Commits) != 3 || lg.Commits[1].SHA != fix {
+	if lg := readBody[logResp](t, doHTTPJSON(t, http.MethodGet, g.url+"/log?ref=feature", g.token, nil)); len(lg.Commits) != 3 || lg.Commits[1].SHA != fix {
 		t.Fatalf("feature's history from release = %+v", lg.Commits)
 	}
-	if lg := decodeBody[logResp](t, doHTTPJSON(t, http.MethodGet, g.url+"/log?ref=origin/main", g.token, nil)); len(lg.Commits) != 1 {
+	if lg := readBody[logResp](t, doHTTPJSON(t, http.MethodGet, g.url+"/log?ref=origin/main", g.token, nil)); len(lg.Commits) != 1 {
 		t.Fatalf("origin/main history = %+v", lg.Commits)
 	}
 	wantStatus(t, doHTTPJSON(t, http.MethodGet, g.url+"/log?ref=--all", g.token, nil), http.StatusBadRequest, "ref as option")
@@ -786,7 +786,7 @@ func TestHTTPGitCherryPick(t *testing.T) {
 	}
 	// Picking it again has nothing to apply: git refuses and nothing is left in progress.
 	g.act(t, "cherry-pick", map[string]any{"commit": fix}, http.StatusUnprocessableEntity)
-	if st := decodeBody[gitStatus](t, doHTTPJSON(t, http.MethodGet, g.url+"/status", g.token, nil)); st.Operation != "" {
+	if st := readBody[gitStatus](t, doHTTPJSON(t, http.MethodGet, g.url+"/status", g.token, nil)); st.Operation != "" {
 		t.Fatalf("an empty cherry-pick was left in progress: %+v", st)
 	}
 
@@ -820,7 +820,7 @@ func TestHTTPGitPRCache(t *testing.T) {
 	g := newGitBox(t, "feature")
 	get := func(q string) prAnswer {
 		t.Helper()
-		return decodeBody[prAnswer](t, doHTTPJSON(t, http.MethodGet, g.url+"/pr?"+q, g.token, nil))
+		return readBody[prAnswer](t, doHTTPJSON(t, http.MethodGet, g.url+"/pr?"+q, g.token, nil))
 	}
 
 	if a := get("cached=1&branch=feature"); a.PR == nil || a.PR.Number != 7 || a.Cached || a.PR.Checks.Passed != 1 || runs() != 1 {
@@ -848,14 +848,14 @@ func TestHTTPGitWorktrees(t *testing.T) {
 	g := newGitBox(t, "feature")
 	list := func() []gitWorktree {
 		t.Helper()
-		return decodeBody[[]gitWorktree](t, doHTTPJSON(t, http.MethodGet, g.url+"/worktrees", g.token, nil))
+		return readBody[[]gitWorktree](t, doHTTPJSON(t, http.MethodGet, g.url+"/worktrees", g.token, nil))
 	}
 	if l := list(); len(l) != 1 || !l[0].Main || l[0].Branch != "feature" || l[0].Changes != 0 {
 		t.Fatalf("worktrees = %+v", l)
 	}
 
 	// A new branch from main in its own worktree, kept out of the main checkout's status.
-	added := decodeBody[struct {
+	added := readBody[struct {
 		Path      string        `json:"path"`
 		Worktrees []gitWorktree `json:"worktrees"`
 	}](t, doHTTPJSON(t, http.MethodPost, g.url+"/worktrees", g.token, map[string]any{"branch": "feat/two", "create": true, "from": "main"}))
@@ -863,14 +863,14 @@ func TestHTTPGitWorktrees(t *testing.T) {
 	if added.Path != wt || len(added.Worktrees) != 2 || added.Worktrees[1].Path != wt || added.Worktrees[1].Branch != "feat/two" || added.Worktrees[1].Outside {
 		t.Fatalf("added = %+v", added)
 	}
-	if st := decodeBody[gitStatus](t, doHTTPJSON(t, http.MethodGet, g.url+"/status", g.token, nil)); len(st.Files) != 0 {
+	if st := readBody[gitStatus](t, doHTTPJSON(t, http.MethodGet, g.url+"/status", g.token, nil)); len(st.Files) != 0 {
 		t.Fatalf("main status lists the worktree: %+v", st.Files)
 	}
 
 	// Every route works in it with ?wt=.
 	q := "?wt=" + wt
 	_ = os.WriteFile(filepath.Join(g.root, wt, "b.txt"), []byte("two\n"), 0o644)
-	st := decodeBody[gitStatus](t, doHTTPJSON(t, http.MethodGet, g.url+"/status"+q, g.token, nil))
+	st := readBody[gitStatus](t, doHTTPJSON(t, http.MethodGet, g.url+"/status"+q, g.token, nil))
 	if st.Branch != "feat/two" || len(st.Files) != 1 || st.Files[0].Path != "b.txt" {
 		t.Fatalf("worktree status = %+v", st)
 	}
@@ -884,13 +884,13 @@ func TestHTTPGitWorktrees(t *testing.T) {
 	if got := gitIn(t, g.root, "log", "-1", "--format=%s", "feature"); got != "init" {
 		t.Fatalf("main checkout's branch moved: %q", got)
 	}
-	log := decodeBody[struct{ Commits []gitCommit }](t, doHTTPJSON(t, http.MethodGet, g.url+"/log"+q, g.token, nil))
+	log := readBody[struct{ Commits []gitCommit }](t, doHTTPJSON(t, http.MethodGet, g.url+"/log"+q, g.token, nil))
 	if len(log.Commits) == 0 || log.Commits[0].Subject != "two" {
 		t.Fatalf("worktree log = %+v", log)
 	}
 
 	// Branches say where they're checked out; git refuses a second checkout.
-	for _, b := range decodeBody[[]gitBranch](t, doHTTPJSON(t, http.MethodGet, g.url+"/branches", g.token, nil)) {
+	for _, b := range readBody[[]gitBranch](t, doHTTPJSON(t, http.MethodGet, g.url+"/branches", g.token, nil)) {
 		if b.Name == "feat/two" && !strings.HasSuffix(b.Worktree, "/"+wt) {
 			t.Fatalf("feat/two checked out in %q", b.Worktree)
 		}
@@ -899,14 +899,14 @@ func TestHTTPGitWorktrees(t *testing.T) {
 
 	// An existing branch, one only on origin, and names already taken.
 	gitIn(t, g.root, "branch", "side", "main")
-	if p := decodeBody[map[string]any](t, doHTTPJSON(t, http.MethodPost, g.url+"/worktrees", g.token, map[string]any{"branch": "side"}))["path"]; p != ".hutch/worktrees/side" {
+	if p := readBody[map[string]any](t, doHTTPJSON(t, http.MethodPost, g.url+"/worktrees", g.token, map[string]any{"branch": "side"}))["path"]; p != ".hutch/worktrees/side" {
 		t.Fatalf("existing branch at %v", p)
 	}
 	g.upstream(t, "c.txt", "c\n", "c")
 	other := filepath.Join(g.tmp, "other")
 	gitIn(t, other, "push", "-q", "origin", "main:only-remote")
 	g.act(t, "fetch", nil, http.StatusOK)
-	if p := decodeBody[map[string]any](t, doHTTPJSON(t, http.MethodPost, g.url+"/worktrees", g.token, map[string]any{"branch": "only-remote"}))["path"]; p != ".hutch/worktrees/only-remote" {
+	if p := readBody[map[string]any](t, doHTTPJSON(t, http.MethodPost, g.url+"/worktrees", g.token, map[string]any{"branch": "only-remote"}))["path"]; p != ".hutch/worktrees/only-remote" {
 		t.Fatalf("remote branch at %v", p)
 	}
 	if up := gitIn(t, g.root, "rev-parse", "--abbrev-ref", "only-remote@{upstream}"); up != "origin/only-remote" {

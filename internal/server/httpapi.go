@@ -103,12 +103,11 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("PATCH /v1/boxes/{id}/network", s.withBoxAuth("boxes:write", s.httpBoxNetworkPatch))
 
 	// Execution, headless agent runs, files, git diff, threads.
-	mux.HandleFunc("POST /v1/boxes/{id}/exec", s.withBoxAuth("exec", s.httpExecBox))
+	mux.HandleFunc("POST /v1/boxes/{id}/exec", s.withBoxAuth("exec", s.withRunningBox(s.httpExecBox)))
 	mux.HandleFunc("GET /v1/boxes/{id}/commands/{cid}", s.withBoxAuth("exec", s.httpGetCommand))
-	mux.HandleFunc("POST /v1/boxes/{id}/run", s.withBoxAuth("run", s.httpRunBox))
-	mux.HandleFunc("GET /v1/boxes/{id}/files", s.withBoxAuth("boxes:read", s.httpReadFile))
-	mux.HandleFunc("PUT /v1/boxes/{id}/files", s.withBoxAuth("boxes:write", s.httpWriteFile))
-	mux.HandleFunc("GET /v1/boxes/{id}/diff", s.withBoxAuth("boxes:read", s.httpDiffBox))
+	mux.HandleFunc("POST /v1/boxes/{id}/run", s.withBoxAuth("run", s.withRunningBox(s.httpRunBox)))
+	mux.HandleFunc("GET /v1/boxes/{id}/files", s.withBoxAuth("boxes:read", s.withRunningBox(s.httpReadFile)))
+	mux.HandleFunc("PUT /v1/boxes/{id}/files", s.withBoxAuth("boxes:write", s.withRunningBox(s.httpWriteFile)))
 	mux.HandleFunc("GET /v1/boxes/{id}/threads", s.withBoxAuth("boxes:read", s.httpListThreads))
 	mux.HandleFunc("POST /v1/boxes/{id}/threads", s.withBoxAuth("boxes:write", s.httpCreateThread))
 	mux.HandleFunc("PATCH /v1/boxes/{id}/threads/{n}", s.withBoxAuth("boxes:write", s.httpRenameThread))
@@ -292,23 +291,27 @@ func writeErr(w http.ResponseWriter, err error) {
 	writeJSONErrorCode(w, status, string(kind), err.Error())
 }
 
-func decodeJSONBody(r *http.Request, dst any, allowEmpty bool) error {
+// decodeBody reads a request's JSON body into a T. An empty body is the zero T
+// when allowEmpty, else an error.
+func decodeBody[T any](r *http.Request, allowEmpty bool) (T, error) {
+	var v T
 	defer r.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxHTTPJSONBodyBytes+1))
 	if err != nil {
-		return fmt.Errorf("read body: %w", err)
+		return v, fmt.Errorf("read body: %w", err)
 	}
 	if len(body) > maxHTTPJSONBodyBytes {
-		return fmt.Errorf("request body exceeds limit")
+		return v, fmt.Errorf("request body exceeds limit")
 	}
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 {
 		if allowEmpty {
-			return nil
+			return v, nil
 		}
-		return fmt.Errorf("empty request body")
+		return v, fmt.Errorf("empty request body")
 	}
-	return json.Unmarshal(trimmed, dst)
+	err = json.Unmarshal(trimmed, &v)
+	return v, err
 }
 
 func bearerSecret(r *http.Request) string {
@@ -586,8 +589,8 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 }
 
 func (s *Server) httpCreateBox(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-	var req createBoxHTTPRequest
-	if err := decodeJSONBody(r, &req, true); err != nil {
+	req, err := decodeBody[createBoxHTTPRequest](r, true)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -831,11 +834,8 @@ func (s *Server) execInBox(ctx context.Context, id string, req execHTTPRequest) 
 }
 
 func (s *Server) httpExecBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	if !s.checkNoWake(w, r, r.PathValue("id")) {
-		return
-	}
-	var req execHTTPRequest
-	if err := decodeJSONBody(r, &req, false); err != nil {
+	req, err := decodeBody[execHTTPRequest](r, false)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -962,11 +962,8 @@ func (s *Server) collectHeadlessRun(ctx context.Context, p api.RunParams) (runHT
 }
 
 func (s *Server) httpRunBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	if !s.checkNoWake(w, r, r.PathValue("id")) {
-		return
-	}
-	var req runHTTPRequest
-	if err := decodeJSONBody(r, &req, false); err != nil {
+	req, err := decodeBody[runHTTPRequest](r, false)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -1001,14 +998,7 @@ func (s *Server) httpRunBox(w http.ResponseWriter, r *http.Request, _ *api.APITo
 		return
 	}
 
-	flusher, _ := w.(http.Flusher)
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.WriteHeader(http.StatusOK)
-	if flusher != nil {
-		flusher.Flush()
-	}
+	flush := startSSE(w)
 
 	var emittedErr bool
 	writeSSE := func(ev headless.Event) error {
@@ -1022,9 +1012,7 @@ func (s *Server) httpRunBox(w http.ResponseWriter, r *http.Request, _ *api.APITo
 		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, b); err != nil {
 			return err
 		}
-		if flusher != nil {
-			flusher.Flush()
-		}
+		flush()
 		return nil
 	}
 
@@ -1107,9 +1095,6 @@ func (s *Server) readBoxFile(ctx context.Context, id, rawPath string) (mcpserver
 }
 
 func (s *Server) httpReadFile(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	if !s.checkNoWake(w, r, r.PathValue("id")) {
-		return
-	}
 	fc, status, err := s.readBoxFile(r.Context(), r.PathValue("id"), r.URL.Query().Get("path"))
 	if err != nil {
 		if status != 0 {
@@ -1201,9 +1186,6 @@ func (s *Server) writeBoxFile(ctx context.Context, id, rawPath, content string) 
 }
 
 func (s *Server) httpWriteFile(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	if !s.checkNoWake(w, r, r.PathValue("id")) {
-		return
-	}
 	var req writeFileHTTPRequest
 	if isRawUpload(r) {
 		data, ok := readRawUpload(w, r)
@@ -1211,9 +1193,12 @@ func (s *Server) httpWriteFile(w http.ResponseWriter, r *http.Request, _ *api.AP
 			return
 		}
 		req.Content = string(data)
-	} else if err := decodeJSONBody(r, &req, false); err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-		return
+	} else {
+		var err error
+		if req, err = decodeBody[writeFileHTTPRequest](r, false); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	if strings.TrimSpace(req.Path) == "" {
 		req.Path = r.URL.Query().Get("path")
@@ -1265,18 +1250,6 @@ func (s *Server) gitDiffBox(ctx context.Context, id string) (mcpserver.GitDiffRe
 	}, nil
 }
 
-func (s *Server) httpDiffBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	if !s.checkNoWake(w, r, r.PathValue("id")) {
-		return
-	}
-	res, err := s.gitDiffBox(r.Context(), r.PathValue("id"))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, res)
-}
-
 func (s *Server) httpListThreads(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	box, err := s.getBoxByID(r.Context(), r.PathValue("id"))
 	if err != nil {
@@ -1291,8 +1264,8 @@ func (s *Server) httpListThreads(w http.ResponseWriter, r *http.Request, _ *api.
 }
 
 func (s *Server) httpCreateThread(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	var p api.ThreadParams
-	if err := decodeJSONBody(r, &p, true); err != nil {
+	p, err := decodeBody[api.ThreadParams](r, true)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -1340,11 +1313,7 @@ func (s *Server) httpEvents(w http.ResponseWriter, r *http.Request, tok *api.API
 		s.changed()
 	}
 
-	flusher, _ := w.(http.Flusher)
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.WriteHeader(http.StatusOK)
+	flush := startSSE(w)
 
 	writeEvent := func(e api.Event) error {
 		if !eventAllowedForToken(e, tok) {
@@ -1357,9 +1326,7 @@ func (s *Server) httpEvents(w http.ResponseWriter, r *http.Request, tok *api.API
 		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e.Type, b); err != nil {
 			return err
 		}
-		if flusher != nil {
-			flusher.Flush()
-		}
+		flush()
 		return nil
 	}
 
@@ -1368,9 +1335,7 @@ func (s *Server) httpEvents(w http.ResponseWriter, r *http.Request, tok *api.API
 			return
 		}
 	}
-	if flusher != nil {
-		flusher.Flush()
-	}
+	flush()
 
 	keepalive := time.NewTicker(15 * time.Second)
 	defer keepalive.Stop()
@@ -1388,9 +1353,7 @@ func (s *Server) httpEvents(w http.ResponseWriter, r *http.Request, tok *api.API
 			if _, err := io.WriteString(w, ": keepalive\n\n"); err != nil {
 				return
 			}
-			if flusher != nil {
-				flusher.Flush()
-			}
+			flush()
 		case <-r.Context().Done():
 			return
 		}
@@ -1422,8 +1385,8 @@ func (s *Server) httpListTokens(w http.ResponseWriter, r *http.Request, _ *api.A
 }
 
 func (s *Server) httpCreateToken(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	var p api.TokenCreateParams
-	if err := decodeJSONBody(r, &p, false); err != nil {
+	p, err := decodeBody[api.TokenCreateParams](r, false)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}

@@ -180,14 +180,14 @@ else
 fi`
 
 func (s *Server) registerWorkspaceRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/boxes/{id}/workspace/list", s.withBoxAuth("boxes:read", s.httpWorkspaceList))
-	mux.HandleFunc("GET /v1/boxes/{id}/workspace/file", s.withBoxAuth("boxes:read", s.httpWorkspaceRead))
-	mux.HandleFunc("GET /v1/boxes/{id}/workspace/stat", s.withBoxAuth("boxes:read", s.httpWorkspaceStat))
-	mux.HandleFunc("GET /v1/boxes/{id}/workspace/download", s.withBoxAuth("boxes:read", s.httpWorkspaceDownload))
-	mux.HandleFunc("PUT /v1/boxes/{id}/workspace/file", s.withBoxAuth("boxes:write", s.httpWorkspaceWrite))
-	mux.HandleFunc("DELETE /v1/boxes/{id}/workspace/file", s.withBoxAuth("boxes:write", s.httpWorkspaceDelete))
-	mux.HandleFunc("POST /v1/boxes/{id}/workspace/mkdir", s.withBoxAuth("boxes:write", s.httpWorkspaceMkdir))
-	mux.HandleFunc("POST /v1/boxes/{id}/workspace/rename", s.withBoxAuth("boxes:write", s.httpWorkspaceRename))
+	mux.HandleFunc("GET /v1/boxes/{id}/workspace/list", s.withBoxAuth("boxes:read", s.withRunningBox(s.httpWorkspaceList)))
+	mux.HandleFunc("GET /v1/boxes/{id}/workspace/file", s.withBoxAuth("boxes:read", s.withRunningBox(s.httpWorkspaceRead)))
+	mux.HandleFunc("GET /v1/boxes/{id}/workspace/stat", s.withBoxAuth("boxes:read", s.withRunningBox(s.httpWorkspaceStat)))
+	mux.HandleFunc("GET /v1/boxes/{id}/workspace/download", s.withBoxAuth("boxes:read", s.withRunningBox(s.httpWorkspaceDownload)))
+	mux.HandleFunc("PUT /v1/boxes/{id}/workspace/file", s.withBoxAuth("boxes:write", s.withRunningBox(s.httpWorkspaceWrite)))
+	mux.HandleFunc("DELETE /v1/boxes/{id}/workspace/file", s.withBoxAuth("boxes:write", s.withRunningBox(s.httpWorkspaceDelete)))
+	mux.HandleFunc("POST /v1/boxes/{id}/workspace/mkdir", s.withBoxAuth("boxes:write", s.withRunningBox(s.httpWorkspaceMkdir)))
+	mux.HandleFunc("POST /v1/boxes/{id}/workspace/rename", s.withBoxAuth("boxes:write", s.withRunningBox(s.httpWorkspaceRename)))
 }
 
 // workspacePath turns a path relative to /workspace into the absolute path in the
@@ -354,9 +354,6 @@ func parseWorkspaceListing(rel string, out string) workspaceListing {
 
 func (s *Server) httpWorkspaceList(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	if !s.checkNoWake(w, r, id) {
-		return
-	}
 	abs, rel, err := workspacePath(r.URL.Query().Get("path"))
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
@@ -424,9 +421,6 @@ func (s *Server) readWorkspaceFile(ctx context.Context, id, abs, rel string, lim
 
 func (s *Server) httpWorkspaceRead(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	if !s.checkNoWake(w, r, id) {
-		return
-	}
 	abs, rel, err := workspacePath(r.URL.Query().Get("path"))
 	if err != nil || rel == "" {
 		writeJSONError(w, http.StatusBadRequest, cmpErr(err, "path is required"))
@@ -458,9 +452,6 @@ type workspaceStat struct {
 // saves against) without its content, so an open file can be checked cheaply.
 func (s *Server) httpWorkspaceStat(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	if !s.checkNoWake(w, r, id) {
-		return
-	}
 	abs, rel, err := workspacePath(r.URL.Query().Get("path"))
 	if err != nil || rel == "" {
 		writeJSONError(w, http.StatusBadRequest, cmpErr(err, "path is required"))
@@ -496,9 +487,6 @@ func cmpErr(err error, fallback string) string {
 
 func (s *Server) httpWorkspaceDownload(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	if !s.checkNoWake(w, r, id) {
-		return
-	}
 	abs, rel, err := workspacePath(r.URL.Query().Get("path"))
 	if err != nil || rel == "" {
 		writeJSONError(w, http.StatusBadRequest, cmpErr(err, "path is required"))
@@ -589,9 +577,6 @@ func execInWithStdin(ctx context.Context, wk *workerConn, p api.ExecParams, data
 
 func (s *Server) httpWorkspaceWrite(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	if !s.checkNoWake(w, r, id) {
-		return
-	}
 	var req workspaceWriteRequest
 	var data []byte
 	if isRawUpload(r) {
@@ -604,7 +589,8 @@ func (s *Server) httpWorkspaceWrite(w http.ResponseWriter, r *http.Request, _ *a
 			return
 		}
 	} else {
-		if err := decodeJSONBody(r, &req, false); err != nil {
+		var err error
+		if req, err = decodeBody[workspaceWriteRequest](r, false); err != nil {
 			writeJSONError(w, http.StatusBadRequest, err.Error())
 			return
 		}
@@ -649,9 +635,6 @@ type workspaceDeletedHTTPResponse struct {
 
 func (s *Server) httpWorkspaceDelete(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	if !s.checkNoWake(w, r, id) {
-		return
-	}
 	q := r.URL.Query()
 	abs, rel, err := workspacePath(q.Get("path"))
 	if err != nil || rel == "" {
@@ -692,11 +675,8 @@ type workspaceRenamedHTTPResponse struct {
 
 func (s *Server) httpWorkspaceMkdir(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	if !s.checkNoWake(w, r, id) {
-		return
-	}
-	var req workspacePathRequest
-	if err := decodeJSONBody(r, &req, false); err != nil {
+	req, err := decodeBody[workspacePathRequest](r, false)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -719,11 +699,8 @@ func (s *Server) httpWorkspaceMkdir(w http.ResponseWriter, r *http.Request, _ *a
 
 func (s *Server) httpWorkspaceRename(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	if !s.checkNoWake(w, r, id) {
-		return
-	}
-	var req workspacePathRequest
-	if err := decodeJSONBody(r, &req, false); err != nil {
+	req, err := decodeBody[workspacePathRequest](r, false)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}

@@ -145,24 +145,24 @@ exec git log --reverse --format='%s%x1f%b%x1e' "$ref..HEAD"`
 )
 
 func (s *Server) registerGitRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/boxes/{id}/git/status", s.gitAuth("boxes:read", s.httpGitStatus))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/diff", s.gitAuth("boxes:read", s.httpGitDiff))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/branches", s.gitAuth("boxes:read", s.httpGitBranches))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/pr-draft", s.gitAuth("boxes:read", s.httpGitPRDraft))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/log", s.gitAuth("boxes:read", s.httpGitLog))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/status", s.gitAuth("boxes:read", s.withRunningBox(s.httpGitStatus)))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/diff", s.gitAuth("boxes:read", s.withRunningBox(s.httpGitDiff)))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/branches", s.gitAuth("boxes:read", s.withRunningBox(s.httpGitBranches)))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/pr-draft", s.gitAuth("boxes:read", s.withRunningBox(s.httpGitPRDraft)))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/log", s.gitAuth("boxes:read", s.withRunningBox(s.httpGitLog)))
 	mux.HandleFunc("GET /v1/boxes/{id}/git/pr", s.gitAuth("boxes:read", s.httpGitPR))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/stashes", s.gitAuth("boxes:read", s.httpGitStashes))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/blob", s.gitAuth("boxes:read", s.httpGitBlob))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/blame", s.gitAuth("boxes:read", s.httpGitBlame))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/text", s.gitAuth("boxes:read", s.httpGitText))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/compare", s.gitAuth("boxes:read", s.httpGitCompare))
-	mux.HandleFunc("POST /v1/boxes/{id}/git/apply", s.gitAuth("exec", s.httpGitApply))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/stashes/{n}", s.gitAuth("boxes:read", s.httpGitStashShow))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/commits/{sha}", s.gitAuth("boxes:read", s.httpGitShow))
-	mux.HandleFunc("GET /v1/boxes/{id}/git/worktrees", s.gitAuth("boxes:read", s.httpGitWorktrees))
-	mux.HandleFunc("POST /v1/boxes/{id}/git/worktrees", s.gitAuth("exec", s.httpGitWorktreeAdd))
-	mux.HandleFunc("POST /v1/boxes/{id}/git/worktrees/remove", s.gitAuth("exec", s.httpGitWorktreeRemove))
-	mux.HandleFunc("POST /v1/boxes/{id}/git/{op}", s.gitAuth("exec", s.httpGitAction))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/stashes", s.gitAuth("boxes:read", s.withRunningBox(s.httpGitStashes)))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/blob", s.gitAuth("boxes:read", s.withRunningBox(s.httpGitBlob)))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/blame", s.gitAuth("boxes:read", s.withRunningBox(s.httpGitBlame)))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/text", s.gitAuth("boxes:read", s.withRunningBox(s.httpGitText)))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/compare", s.gitAuth("boxes:read", s.withRunningBox(s.httpGitCompare)))
+	mux.HandleFunc("POST /v1/boxes/{id}/git/apply", s.gitAuth("exec", s.withRunningBox(s.httpGitApply)))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/stashes/{n}", s.gitAuth("boxes:read", s.withRunningBox(s.httpGitStashShow)))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/commits/{sha}", s.gitAuth("boxes:read", s.withRunningBox(s.httpGitShow)))
+	mux.HandleFunc("GET /v1/boxes/{id}/git/worktrees", s.gitAuth("boxes:read", s.withRunningBox(s.httpGitWorktrees)))
+	mux.HandleFunc("POST /v1/boxes/{id}/git/worktrees", s.gitAuth("exec", s.withRunningBox(s.httpGitWorktreeAdd)))
+	mux.HandleFunc("POST /v1/boxes/{id}/git/worktrees/remove", s.gitAuth("exec", s.withRunningBox(s.httpGitWorktreeRemove)))
+	mux.HandleFunc("POST /v1/boxes/{id}/git/{op}", s.gitAuth("exec", s.withRunningBox(s.httpGitAction)))
 }
 
 type gitFile struct {
@@ -363,9 +363,6 @@ func (s *Server) gitStatusOf(ctx context.Context, id string) (gitStatus, error) 
 
 func (s *Server) httpGitStatus(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	if !s.checkNoWake(w, r, id) {
-		return
-	}
 	st, err := s.gitStatusOf(r.Context(), id)
 	if err != nil {
 		writeGitErr(w, err)
@@ -376,9 +373,6 @@ func (s *Server) httpGitStatus(w http.ResponseWriter, r *http.Request, _ *api.AP
 
 func (s *Server) httpGitDiff(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	if !s.checkNoWake(w, r, id) {
-		return
-	}
 	q := r.URL.Query()
 	mode := q.Get("mode") // staged, unstaged, untracked, all
 	switch mode {
@@ -424,9 +418,6 @@ type gitBranch struct {
 
 func (s *Server) httpGitBranches(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	if !s.checkNoWake(w, r, id) {
-		return
-	}
 	res, err := s.runGit(r.Context(), id, gitBranchesScript, nil)
 	if err != nil {
 		writeGitErr(w, err)
@@ -527,11 +518,8 @@ var gitStops = map[string]bool{"cherry-pick": true, "revert": true, "update": tr
 
 func (s *Server) httpGitAction(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id, op := r.PathValue("id"), r.PathValue("op")
-	if !s.checkNoWake(w, r, id) {
-		return
-	}
-	var req gitActionRequest
-	if err := decodeJSONBody(r, &req, true); err != nil {
+	req, err := decodeBody[gitActionRequest](r, true)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -785,9 +773,6 @@ func draftPR(log string) prDraft {
 
 func (s *Server) httpGitPRDraft(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	if !s.checkNoWake(w, r, id) {
-		return
-	}
 	base := strings.TrimSpace(r.URL.Query().Get("base"))
 	if base == "" {
 		if b, err := s.store.box(id); err == nil {
@@ -850,9 +835,6 @@ func parseGitLog(out string) []gitCommit {
 
 func (s *Server) httpGitLog(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	if !s.checkNoWake(w, r, id) {
-		return
-	}
 	q := r.URL.Query()
 	limit := parseClampedInt(q.Get("limit"), 50, 1, 200)
 	skip := parseClampedInt(q.Get("skip"), 0, 0, 1_000_000)
@@ -897,9 +879,6 @@ type gitCommitDetail struct {
 
 func (s *Server) httpGitShow(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	if !s.checkNoWake(w, r, id) {
-		return
-	}
 	sha := r.PathValue("sha")
 	if len(sha) < 4 || len(sha) > 64 || strings.Trim(sha, "0123456789abcdef") != "" {
 		writeJSONError(w, http.StatusBadRequest, "a commit is 4 to 64 lowercase hex digits")
@@ -1174,9 +1153,6 @@ func parseStashes(out string) []gitStash {
 
 func (s *Server) httpGitStashes(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	if !s.checkNoWake(w, r, id) {
-		return
-	}
 	res, err := s.runGit(r.Context(), id, gitStashListScript, nil)
 	if err != nil {
 		writeGitErr(w, err)
@@ -1187,9 +1163,6 @@ func (s *Server) httpGitStashes(w http.ResponseWriter, r *http.Request, _ *api.A
 
 func (s *Server) httpGitStashShow(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	if !s.checkNoWake(w, r, id) {
-		return
-	}
 	n, err := strconv.Atoi(r.PathValue("n"))
 	if err != nil || n < 0 {
 		writeJSONError(w, http.StatusBadRequest, "invalid stash index")
@@ -1239,9 +1212,6 @@ func blobRev(rev string) bool {
 // previews in diffs. Only image types; served so an SVG can't script the console.
 func (s *Server) httpGitBlob(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	if !s.checkNoWake(w, r, id) {
-		return
-	}
 	q := r.URL.Query()
 	rev := q.Get("rev")
 	p, err := gitPath(q.Get("path"))
@@ -1352,9 +1322,6 @@ func parseBlame(out string) ([]blameLine, map[string]blameCommit) {
 
 func (s *Server) httpGitBlame(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	if !s.checkNoWake(w, r, id) {
-		return
-	}
 	q := r.URL.Query()
 	p, err := gitPath(q.Get("path"))
 	if err != nil {
@@ -1390,9 +1357,6 @@ const maxTextVersion = 1 << 20
 // diff viewer can colour whole files (comments and strings across lines).
 func (s *Server) httpGitText(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	if !s.checkNoWake(w, r, id) {
-		return
-	}
 	q := r.URL.Query()
 	rev := q.Get("rev")
 	p, err := gitPath(q.Get("path"))
@@ -1464,11 +1428,8 @@ const gitApplyScript = gitPrefix + `exec git apply $1 $2 --recount --whitespace=
 // the browser picked, as a patch built from the diff it showed.
 func (s *Server) httpGitApply(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	if !s.checkNoWake(w, r, id) {
-		return
-	}
-	var req gitApplyRequest
-	if err := decodeJSONBody(r, &req, false); err != nil {
+	req, err := decodeBody[gitApplyRequest](r, false)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -1534,9 +1495,6 @@ func isCommitHash(s string) bool {
 // httpGitCompare is the diff between two commits, from (older) to to.
 func (s *Server) httpGitCompare(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	if !s.checkNoWake(w, r, id) {
-		return
-	}
 	from, to := r.URL.Query().Get("from"), r.URL.Query().Get("to")
 	if !isCommitHash(from) || !isCommitHash(to) {
 		writeJSONError(w, http.StatusBadRequest, "from and to are commits (4 to 64 lowercase hex digits)")

@@ -27,7 +27,7 @@ func (s *Server) registerBoxOpRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/boxes/{id}/threads/{n}/resume", s.withBoxAuth("exec", s.httpThreadResume))
 	mux.HandleFunc("POST /v1/boxes/{id}/resize", s.withBoxAuth("boxes:write", s.httpResizeBox))
 	mux.HandleFunc("POST /v1/boxes/{id}/move", s.withBoxAuth("boxes:write", s.httpMoveBox))
-	mux.HandleFunc("POST /v1/boxes/{id}/pr", s.gitAuth("exec", s.httpBoxPR))
+	mux.HandleFunc("POST /v1/boxes/{id}/pr", s.gitAuth("exec", s.withRunningBox(s.httpBoxPR)))
 	// The serial console is a root shell beside the guest agent, so it needs admin.
 	mux.HandleFunc("GET /v1/boxes/{id}/serial", s.withBoxAuthQuery("admin", s.httpSerialBox))
 }
@@ -52,8 +52,8 @@ func (s *Server) httpThreadSend(w http.ResponseWriter, r *http.Request, _ *api.A
 	if !s.checkNoWake(w, r, id) {
 		return
 	}
-	var req threadSendHTTPRequest
-	if err := decodeJSONBody(r, &req, false); err != nil {
+	req, err := decodeBody[threadSendHTTPRequest](r, false)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -104,8 +104,8 @@ type resizeHTTPRequest struct {
 // No checkNoWake: resizing a sleeping box leaves it asleep (boxResize wakes only a box that was awake).
 func (s *Server) httpResizeBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	var req resizeHTTPRequest
-	if err := decodeJSONBody(r, &req, false); err != nil {
+	req, err := decodeBody[resizeHTTPRequest](r, false)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -139,8 +139,8 @@ type moveHTTPRequest struct {
 // No checkNoWake: moving a sleeping box leaves it asleep (move wakes only a box that was awake).
 func (s *Server) httpMoveBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	var req moveHTTPRequest
-	if err := decodeJSONBody(r, &req, true); err != nil {
+	req, err := decodeBody[moveHTTPRequest](r, true)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -218,11 +218,8 @@ func prURL(stdout string) string {
 
 func (s *Server) httpBoxPR(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
-	if !s.checkNoWake(w, r, id) {
-		return
-	}
-	var req prHTTPRequest
-	if err := decodeJSONBody(r, &req, true); err != nil {
+	req, err := decodeBody[prHTTPRequest](r, true)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}

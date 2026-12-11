@@ -157,7 +157,7 @@ func TestRunOnceRunsAndRemovesTheBox(t *testing.T) {
 		b, _ := io.ReadAll(resp.Body)
 		t.Fatalf("status %d: %s", resp.StatusCode, b)
 	}
-	res := decodeBody[runOnceHTTPResponse](t, resp)
+	res := readBody[runOnceHTTPResponse](t, resp)
 	if res.ExitCode != 3 || res.Stderr != "warn" || res.Kept || res.Box == "" {
 		t.Fatalf("result %+v", res)
 	}
@@ -188,7 +188,7 @@ func TestRunOnceRunsAndRemovesTheBox(t *testing.T) {
 func TestRunOnceKeep(t *testing.T) {
 	wk := &runOnceWorker{pushed: map[string]string{}}
 	s, url, token := runOnceServer(t, wk)
-	res := decodeBody[runOnceHTTPResponse](t, doHTTPJSON(t, http.MethodPost, url+"/v1/run", token, map[string]any{
+	res := readBody[runOnceHTTPResponse](t, doHTTPJSON(t, http.MethodPost, url+"/v1/run", token, map[string]any{
 		"command": "true", "image": "custom", "vcpus": 2, "mem_mib": 2048, "keep": true,
 	}))
 	if !res.Kept {
