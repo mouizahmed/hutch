@@ -623,10 +623,18 @@ func (s *Server) httpCreateBox(w http.ResponseWriter, r *http.Request, tok *api.
 	writeJSON(w, http.StatusCreated, resp)
 }
 
-// createBoxIdempotent is createBoxWithThread run once per idempotency key.
+// createBoxIdempotent is createBoxWithThread run once per idempotency key, as
+// an operation: a caller that goes away leaves it running, and a retry with the
+// key gets its result.
 func (s *Server) createBoxIdempotent(ctx context.Context, tok *api.APIToken, key string, req createBoxHTTPRequest) (createBoxHTTPResponse, int, bool, error) {
-	return idempotent(s, tok, idemCreateBox, key, req, func() (createBoxHTTPResponse, int, error) {
-		return s.createBoxWithThread(ctx, tok, req)
+	kind := api.OpBoot
+	if req.Project != "" || req.From != "" {
+		kind = api.OpFork
+	}
+	return idempotentOp(ctx, s, kind, strings.TrimSpace(req.ID), func(ctx context.Context) (createBoxHTTPResponse, int, bool, error) {
+		return idempotent(s, tok, idemCreateBox, key, req, func() (createBoxHTTPResponse, int, error) {
+			return s.createBoxWithThread(ctx, tok, req)
+		})
 	})
 }
 

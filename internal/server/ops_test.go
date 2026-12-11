@@ -480,3 +480,45 @@ func TestFinishedOperationsArePruned(t *testing.T) {
 		t.Fatalf("pruned operation: %v", err)
 	}
 }
+
+// A create through POST /v1/boxes or MCP runs as an operation: a caller that
+// goes away gets its context's error and the create goes on, and an error keeps
+// the HTTP status it came with.
+func TestIdempotentOpOutlivesItsCaller(t *testing.T) {
+	s := newOpsServer(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	ctx, hangUp := context.WithCancel(t.Context())
+	errc := make(chan error, 1)
+	go func() {
+		_, _, _, err := idempotentOp(ctx, s, api.OpBoot, "nb", func(ctx context.Context) (string, int, bool, error) {
+			close(entered)
+			select {
+			case <-release:
+				return "made", http.StatusCreated, false, nil
+			case <-ctx.Done():
+				return "", 0, false, ctx.Err()
+			}
+		})
+		errc <- err
+	}()
+	<-entered
+	hangUp()
+	if err := <-errc; !errors.Is(err, context.Canceled) {
+		t.Fatalf("caller got %v, want its context's error", err)
+	}
+	running, err := s.listOps(false)
+	if err != nil || len(running) != 1 || running[0].Kind != api.OpBoot || running[0].Box != "nb" {
+		t.Fatalf("running = %+v, %v; want the create still running", running, err)
+	}
+	close(release)
+	op, _, _ := s.findOp(running[0].ID)
+	waitState(t, op, api.OperationDone)
+
+	denied := errors.New("forbidden")
+	_, status, _, err := idempotentOp(t.Context(), s, api.OpFork, "x", func(context.Context) (string, int, bool, error) {
+		return "", http.StatusForbidden, false, denied
+	})
+	if status != http.StatusForbidden || !errors.Is(err, denied) {
+		t.Fatalf("got %d, %v; want 403 and the error", status, err)
+	}
+}

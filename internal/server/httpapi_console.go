@@ -656,8 +656,10 @@ func (s *Server) forkBoxIdempotent(ctx context.Context, tok *api.APIToken, key, 
 		Source string          `json:"source"`
 		Req    forkHTTPRequest `json:"req"`
 	}{srcID, req}
-	return idempotent(s, tok, idemForkBox, key, fingerprint, func() (api.Box, int, error) {
-		return s.forkBoxFromReq(ctx, tok, srcID, req)
+	return idempotentOp(ctx, s, api.OpFork, strings.TrimSpace(req.Name), func(ctx context.Context) (api.Box, int, bool, error) {
+		return idempotent(s, tok, idemForkBox, key, fingerprint, func() (api.Box, int, error) {
+			return s.forkBoxFromReq(ctx, tok, srcID, req)
+		})
 	})
 }
 
