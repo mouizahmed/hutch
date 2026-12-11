@@ -63,9 +63,9 @@ type Server struct {
 	backedUp   int64
 	started    time.Time // when this hutchd started, which no backup can predate
 	gcMu       sync.Mutex
-	moving     sync.Map // box ID → *sync.Mutex, held while a box moves off a lost worker
-	claiming   sync.Map // claim key → true, while a move of this process holds the claim
-	copying    sync.Map // "<version>@<worker>" → *sync.Mutex, held while a template copies there
+	moving     keyedMutex // box ID, held while a box moves off a lost worker
+	claiming   sync.Map   // claim key → true, while a move of this process holds the claim
+	copying    keyedMutex // "<version>@<worker>", held while a template copies there
 	// pending is memory held on each worker for boxes being placed, and starting
 	// the boxes being placed or woken; guarded by mu.
 	pending  map[string]int
