@@ -209,6 +209,14 @@ func TestHTTPHealthAndOpenAPI(t *testing.T) {
 			t.Errorf("openapi spec missing path %q", p)
 		}
 	}
+	// Create and fork take an Idempotency-Key header.
+	for _, p := range []string{"/v1/boxes", "/v1/boxes/{id}/fork", "/v1/snapshots/{sid}/fork"} {
+		op, _ := spec.Paths[p].(map[string]any)["post"].(map[string]any)
+		params, _ := json.Marshal(op["parameters"])
+		if !strings.Contains(string(params), `"in":"header"`) || !strings.Contains(string(params), `"name":"Idempotency-Key"`) {
+			t.Errorf("POST %s parameters %s: want the Idempotency-Key header", p, params)
+		}
+	}
 
 	// api.info RPC.
 	infoRes, err := s.apiInfo(t.Context(), nil, nil)

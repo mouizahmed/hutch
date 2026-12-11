@@ -172,6 +172,17 @@ CREATE TABLE IF NOT EXISTS api_tokens (
 	expires   TIMESTAMP,
 	last_used TIMESTAMP
 );
+-- A create or fork's idempotency key, per token and operation: the request's
+-- fingerprint and the result to return to a repeat of it.
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+	token       TEXT NOT NULL,
+	op          TEXT NOT NULL,
+	key         TEXT NOT NULL,
+	fingerprint TEXT NOT NULL,
+	result      TEXT NOT NULL,
+	created     TIMESTAMP NOT NULL,
+	PRIMARY KEY (token, op, key)
+);
 CREATE INDEX IF NOT EXISTS events_box_id ON events(box_id, id DESC);
 CREATE INDEX IF NOT EXISTS boxes_worker_id ON boxes(worker_id);
 CREATE INDEX IF NOT EXISTS box_meta_project_id ON box_meta(project_id);

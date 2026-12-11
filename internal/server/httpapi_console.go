@@ -627,17 +627,34 @@ func (s *Server) httpForkBox(w http.ResponseWriter, r *http.Request, tok *api.AP
 		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
 		return
 	}
-	forked, status, err := s.forkBoxFromReq(r.Context(), tok, r.PathValue("id"), req)
+	forked, status, replayed, err := s.forkBoxIdempotent(r.Context(), tok, idempotencyKeyFromHeader(r), r.PathValue("id"), req)
 	switch {
 	case err == nil:
+		if replayed {
+			w.Header().Set(idempotentReplayHeader, "true")
+		}
 		writeJSON(w, http.StatusCreated, s.enrichBox(forked))
 	case status == http.StatusForbidden:
 		writeJSONErrorCode(w, status, "forbidden", err.Error())
 	case status == http.StatusBadRequest:
 		writeJSONErrorCode(w, status, "invalid", err.Error())
+	case errors.Is(err, errIdempotencyMismatch):
+		writeJSONErrorCode(w, status, "idempotency_mismatch", err.Error())
 	default:
 		writeErr(w, err)
 	}
+}
+
+// forkBoxIdempotent is forkBoxFromReq run once per idempotency key; the source
+// box is part of the request the key is checked against.
+func (s *Server) forkBoxIdempotent(ctx context.Context, tok *api.APIToken, key, srcID string, req forkHTTPRequest) (api.Box, int, bool, error) {
+	fingerprint := struct {
+		Source string          `json:"source"`
+		Req    forkHTTPRequest `json:"req"`
+	}{srcID, req}
+	return idempotent(s, tok, idemForkBox, key, fingerprint, func() (api.Box, int, error) {
+		return s.forkBoxFromReq(ctx, tok, srcID, req)
+	})
 }
 
 // forkBoxFromReq forks box srcID; an error comes with its HTTP status when it

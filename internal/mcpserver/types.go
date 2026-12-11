@@ -55,6 +55,9 @@ type CreateBoxRequest struct {
 	Thread    *CreateBoxThread `json:"thread,omitempty"`
 	DryRun    bool             `json:"dry_run,omitempty"`
 	TTL       string           `json:"ttl,omitempty"`
+	// IdempotencyKey makes a retried call return the first call's box instead
+	// of making another; see POST /v1/boxes's Idempotency-Key header.
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
 
 // CreateBoxThread is the terminal to start once the box exists: an agent
@@ -152,6 +155,8 @@ type ForkBoxRequest struct {
 	Name   string `json:"name,omitempty"`
 	Branch string `json:"branch,omitempty"`
 	Worker string `json:"worker,omitempty"`
+	// IdempotencyKey is CreateBoxRequest's, for a fork.
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
 
 // ThreadInfo is one of a box's threads: an agent (or, with no agent, a
