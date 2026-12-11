@@ -3,6 +3,7 @@
 package guest
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -270,57 +271,19 @@ func (m *ptyManager) newThread(op guestproto.ThreadOp) (*guestproto.ThreadStatus
 }
 
 func (m *ptyManager) startProcess(t *managedThread, argv []string, userName, dir string, extraEnv []string, rows, cols int) error {
-	var (
-		u        *user.User
-		homeDir  string
-		username string
-		dropCred bool
-	)
+	var u *user.User
+	var err error
 	if os.Geteuid() == 0 {
 		if userName == "" {
 			userName = "dev"
 		}
-		var err error
-		u, err = user.Lookup(userName)
-		if err != nil {
+		if u, err = user.Lookup(userName); err != nil {
 			return err
 		}
-		homeDir, username, dropCred = u.HomeDir, u.Username, true
-	} else {
-		var err error
-		u, err = user.Current()
-		if err == nil {
-			homeDir, username = u.HomeDir, u.Username
-		} else {
-			homeDir, _ = os.UserHomeDir()
-		}
+	} else if u, err = user.Current(); err != nil {
+		u = nil // not root, as in tests: run in the guest's own environment
 	}
-
-	bin := argv[0]
-	if homeDir != "" {
-		bin = lookPath(bin, homeDir)
-	}
-	cmd := exec.Command(bin, argv[1:]...)
-	if dir != "" {
-		cmd.Dir = dir
-	} else if homeDir != "" {
-		cmd.Dir = homeDir
-	}
-	env := []string{
-		userPath(homeDir),
-		"HOME=" + homeDir,
-		"USER=" + username,
-		"LOGNAME=" + username,
-		"SHELL=/bin/bash",
-		"TERM=xterm-256color",
-		"LANG=C.UTF-8",
-	}
-	env = append(env, machineEnv()...)
-	env = append(env, extraEnv...)
-	cmd.Env = env
-	if dropCred {
-		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: credential(u)}
-	}
+	cmd := proc{argv: argv, user: u, dir: dir, term: "xterm-256color", env: extraEnv}.cmd(context.Background())
 
 	tty, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: uint16(rows), Cols: uint16(cols)})
 	if err != nil {
