@@ -87,10 +87,10 @@ A warm wake brings back memory too, so programs carry on mid-command; a cold one
 ## Fork a box
 
 ```sh
-hutch fork <box> [--name <name>] [--branch <branch>] [--on <machine>]
+hutch fork <box> [--name <name>] [--branch <branch>] [--on <machine>] [--ttl <duration>]
 ```
 
-A running box is checkpointed and forked with its memory as it is now, so the copy starts running mid-command and the original runs on. A sleeping box is forked from its snapshot. The copy is made on the machine the box is on, and gets the same logins and network policy. In a project it starts a new branch, `hutch/<name>` unless `--branch` names one. `--json` prints the new box. `POST /v1/boxes/{id}/fork` and the MCP `hutch_fork_box` tool do the same; `hutch new --from <box>` forks a sleeping box and starts an agent in the copy.
+A running box is checkpointed and forked with its memory as it is now, so the copy starts running mid-command and the original runs on. A sleeping box is forked from its snapshot. The copy is made on the machine the box is on, and gets the same logins and network policy. In a project it starts a new branch, `hutch/<name>` unless `--branch` names one. `--ttl 2h` removes the copy after that long, as for `hutch new --ttl`; a copy never takes its box's ttl. `--json` prints the new box. `POST /v1/boxes/{id}/fork` and the MCP `hutch_fork_box` tool do the same; `hutch new --from <box>` forks a sleeping box and starts an agent in the copy.
 
 ## Move and resize
 

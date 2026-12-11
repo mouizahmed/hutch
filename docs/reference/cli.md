@@ -126,6 +126,7 @@ hutch fork <box> [flags]
 | `--json` | print as JSON |
 | `--name <string>` | the copy's name (default: the box's name plus -fork- and four hex digits) |
 | `--on <string>` | the machine to make it on; only the one the box is on |
+| `--ttl <string>` | remove the copy after this long, running or asleep, with its snapshots (like 1h or 2d); it never takes the box's |
 
 ### hutch forward
 

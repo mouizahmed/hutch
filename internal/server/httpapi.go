@@ -1728,7 +1728,7 @@ func (b *tokenMCPBackend) ForkBox(ctx context.Context, req mcpserver.ForkBoxRequ
 	if err := b.checkBox("boxes:write", req.Box); err != nil {
 		return mcpserver.BoxInfo{}, err
 	}
-	box, _, _, err := b.s.forkBoxIdempotent(ctx, b.tok, strings.TrimSpace(req.IdempotencyKey), req.Box, forkHTTPRequest{Name: req.Name, Branch: req.Branch, Worker: req.Worker})
+	box, _, _, err := b.s.forkBoxIdempotent(ctx, b.tok, strings.TrimSpace(req.IdempotencyKey), req.Box, forkHTTPRequest{Name: req.Name, Branch: req.Branch, Worker: req.Worker, TTL: req.TTL})
 	if err != nil {
 		return mcpserver.BoxInfo{}, err
 	}
@@ -2140,7 +2140,7 @@ func (s *Server) httpOpenAPI(w http.ResponseWriter, _ *http.Request) {
 				},
 			},
 			"/v1/boxes/{id}/fork": map[string]any{
-				"post": map[string]any{"summary": "Fork a box: copy its disk and, if it is running, its memory into a new box", "parameters": []any{idempotencyKeyParam}, "responses": map[string]any{"201": map[string]any{"description": "Forked box"}, "422": map[string]any{"description": "The Idempotency-Key was used with a different body"}}},
+				"post": map[string]any{"summary": "Fork a box: copy its disk and, if it is running, its memory into a new box", "requestBody": forkRequestBody, "parameters": []any{idempotencyKeyParam}, "responses": map[string]any{"201": map[string]any{"description": "Forked box"}, "422": map[string]any{"description": "The Idempotency-Key was used with a different body"}}},
 			},
 			"/v1/boxes/{id}/snapshot": map[string]any{
 				"post": map[string]any{"summary": "Snapshot a running box now (an asleep box is already its latest snapshot)", "responses": map[string]any{"201": map[string]any{"description": "Snapshot"}}},
@@ -2149,7 +2149,7 @@ func (s *Server) httpOpenAPI(w http.ResponseWriter, _ *http.Request) {
 				"get": map[string]any{"summary": "List snapshots of the boxes the token can see", "responses": map[string]any{"200": map[string]any{"description": "List of snapshots"}}},
 			},
 			"/v1/snapshots/{sid}/fork": map[string]any{
-				"post": map[string]any{"summary": "Fork a new box from a snapshot", "parameters": []any{idempotencyKeyParam}, "responses": map[string]any{"201": map[string]any{"description": "Forked box"}, "422": map[string]any{"description": "The Idempotency-Key was used with a different body"}}},
+				"post": map[string]any{"summary": "Fork a new box from a snapshot", "requestBody": forkRequestBody, "parameters": []any{idempotencyKeyParam}, "responses": map[string]any{"201": map[string]any{"description": "Forked box"}, "422": map[string]any{"description": "The Idempotency-Key was used with a different body"}}},
 			},
 			"/v1/snapshots/{sid}/restore": map[string]any{
 				"post": map[string]any{"summary": "Restore a snapshot into a new box or, with mode=in_place, over its source box", "responses": map[string]any{"200": map[string]any{"description": "Restored box"}}},

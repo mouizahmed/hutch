@@ -609,7 +609,7 @@ func (s *Server) httpBoxNetworkPatch(w http.ResponseWriter, r *http.Request, _ *
 
 // forkHTTPRequest is a fork's options: its name, branch and machine, whether
 // a running source is checkpointed first ("now", the default) or forked from
-// its last snapshot, its size, and its network if not the source's.
+// its last snapshot, its size, its network if not the source's, and its ttl.
 type forkHTTPRequest struct {
 	Name    string   `json:"name"`
 	Branch  string   `json:"branch"`
@@ -619,7 +619,27 @@ type forkHTTPRequest struct {
 	MemMiB  int      `json:"mem_mib"`
 	Egress  string   `json:"egress"`
 	Domains []string `json:"domains"`
+	// TTL, like "1h", is how long the fork lives before the lead removes it. A
+	// fork never takes its source's.
+	TTL string `json:"ttl"`
 }
+
+// forkRequestBody documents forkHTTPRequest in /v1/openapi.json.
+var forkRequestBody = map[string]any{"content": map[string]any{"application/json": map[string]any{"schema": map[string]any{
+	"type": "object",
+	"properties": map[string]any{
+		"name":    map[string]any{"type": "string"},
+		"branch":  map[string]any{"type": "string"},
+		"worker":  map[string]any{"type": "string"},
+		"from":    map[string]any{"type": "string", "enum": []string{"now", "snapshot"}},
+		"vcpus":   map[string]any{"type": "integer"},
+		"mem_mib": map[string]any{"type": "integer"},
+		"egress":  map[string]any{"type": "string"},
+		"domains": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		"ttl": map[string]any{"type": "string", "description": "How long the fork lives, like 1h or 2d. The lead removes it, running or asleep, with its snapshots, " +
+			"when that passes; the box's expires field says when. A fork never takes its source's ttl."},
+	},
+}}}}
 
 func (s *Server) httpForkBox(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
 	var req forkHTTPRequest
@@ -667,6 +687,10 @@ func (s *Server) forkBoxFromReq(ctx context.Context, tok *api.APIToken, srcID st
 	if err != nil {
 		return api.Box{}, 0, err
 	}
+	// A bad ttl is refused before a running source is checkpointed.
+	if _, err := parseTokenTTL(req.TTL); err != nil {
+		return api.Box{}, http.StatusBadRequest, err
+	}
 	newID := strings.TrimSpace(req.Name)
 	if newID == "" {
 		newID = srcID + "-fork-" + randomHex(2)
@@ -710,6 +734,7 @@ func (s *Server) forkBoxFromReq(ctx context.Context, tok *api.APIToken, srcID st
 		Credentials: []string{"*"},
 		Egress:      egressMode,
 		Domains:     domains,
+		TTL:         req.TTL,
 	})
 	if err != nil {
 		return api.Box{}, 0, err
@@ -728,6 +753,7 @@ func (s *Server) forkBoxFromReq(ctx context.Context, tok *api.APIToken, srcID st
 		rraw, _ := json.Marshal(api.ResizeParams{ID: forked.ID, VCPUs: req.VCPUs, MemMiB: req.MemMiB})
 		if rres, rerr := s.boxResize(ctx, rraw, nil); rerr == nil {
 			if rb, ok := rres.(api.Box); ok {
+				rb.Expires = forked.Expires
 				forked = rb
 			}
 		}
