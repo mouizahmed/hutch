@@ -202,11 +202,12 @@ func (s *Server) ciFailure(box, dir string, pr ciPR, failed []ciCheck) (why stri
 }
 
 // ciLogLine is the start of a line of gh run view --log: the job, the step,
-// and the runner's timestamp.
-var ciLogLine = regexp.MustCompile(`(?m)^[^\t\n]*\t[^\t\n]*\t\d{4}-\d\d-\d\dT[\d:.]+Z ?`)
+// and the runner's timestamp, after a byte order mark on a step's first line.
+var ciLogLine = regexp.MustCompile(`(?m)^[^\t\n]*\t[^\t\n]*\t\x{feff}?\d{4}-\d\d-\d\dT[\d:.]+Z ?`)
 
-// ciANSI matches the colors in a runner's log.
-var ciANSI = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+// ciANSI matches the colors in a runner's log, which gh writes as ^[ when
+// its output isn't a terminal.
+var ciANSI = regexp.MustCompile(`(?:\x1b|\^\[)\[[0-9;]*m`)
 
 // ciLog trims a job's failed steps' log to what explains the failure: it ends
 // at the last error the runner marked, before the job's cleanup, without each
