@@ -83,7 +83,7 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 		return r, err
 	}
 	s.hostProject(ctx, w, store.Project)
-	claimed, err := s.claim(ctx, store, store.Owner, b.Generation)
+	claimed, err := s.claim(ctx, id, store, store.Owner, b.Generation, w.id)
 	if err != nil {
 		return r, err
 	}
@@ -93,7 +93,7 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 		s.unclaim(context.WithoutCancel(ctx), claimed, b.Generation)
 		return r, fmt.Errorf("restore on %s: %w (the box is still on %s)", w.info.Name, err, src.info.Name)
 	}
-	if err := s.store.setOwner(id, claimed.Owner); err != nil {
+	if err := s.commitClaim(id, claimed); err != nil {
 		return r, err
 	}
 	if err := rpc.Call(ctx, src.sess, api.BoxRm, api.IDParams{ID: id}, nil); err != nil {
@@ -178,6 +178,7 @@ func (s *Server) workerRm(ctx context.Context, params json.RawMessage, out *rpc.
 			return nil, err
 		}
 	}
+	s.resolveClaims(context.WithoutCancel(ctx), "")
 	s.store.event("", "worker removed", w.Name)
 	s.mu.Lock()
 	if c := s.workers[w.ID]; c != nil {

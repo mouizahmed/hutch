@@ -72,7 +72,7 @@ func (s *Server) boxWorker(ctx context.Context, b api.Box) (*workerConn, api.Box
 	}
 	defer release()
 	s.hostProject(ctx, w, store.Project)
-	claimed, err := s.claim(ctx, store, owner, gen)
+	claimed, err := s.claim(ctx, b.ID, store, owner, gen, w.id)
 	if err != nil {
 		return nil, b, err
 	}
@@ -81,7 +81,7 @@ func (s *Server) boxWorker(ctx context.Context, b api.Box) (*workerConn, api.Box
 		s.unclaim(context.WithoutCancel(ctx), claimed, gen)
 		return nil, b, fmt.Errorf("restore %s on %s: %w", b.ID, w.id, err)
 	}
-	if err := s.store.setOwner(b.ID, claimed.Owner); err != nil {
+	if err := s.commitClaim(b.ID, claimed); err != nil {
 		return nil, b, err
 	}
 	msg := fmt.Sprintf("restored on %s from snapshot %d after worker %s was lost", w.id, gen, b.Worker)

@@ -144,7 +144,7 @@ func TestClaimAfterRestoreHasATerm(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := storedBox(t, s, mem, "x", "w-a", 4)
-	claimed, err := s.claim(ctx, store, "", 4)
+	claimed, err := s.claim(ctx, "x", store, "", 4, "w-a")
 	if err != nil {
 		t.Fatal(err)
 	}

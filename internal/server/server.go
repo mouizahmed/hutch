@@ -64,6 +64,7 @@ type Server struct {
 	started    time.Time // when this hutchd started, which no backup can predate
 	gcMu       sync.Mutex
 	moving     sync.Map // box ID → *sync.Mutex, held while a box moves off a lost worker
+	claiming   sync.Map // claim key → true, while a move of this process holds the claim
 	copying    sync.Map // "<version>@<worker>" → *sync.Mutex, held while a template copies there
 	// pending is memory held on each worker for boxes being placed, and starting
 	// the boxes being placed or woken; guarded by mu.
@@ -234,6 +235,7 @@ func (s *Server) Run(ctx context.Context) error {
 	if s.vault.Load() == nil {
 		log.Printf("no bucket: nothing is backed up until hutch machine bucket")
 	}
+	go s.resolveClaims(ctx, "")
 	go s.backupLoop(ctx)
 	go s.gcLoop(ctx)
 	go s.renewBucketURLs(ctx)
@@ -417,6 +419,7 @@ func (s *Server) attach(ctx context.Context, id, name string, conn net.Conn, lin
 	s.changed()
 	log.Printf("worker %s (%s) connected: %s, %d boxes", id, info.Name, info.Class, len(info.Boxes))
 	go s.pruneAll(ctx)
+	go s.resolveClaims(ctx, id)
 	if s.running.Load() && !info.Draining {
 		go s.warmDefaultTemplate(ctx, w)
 	}

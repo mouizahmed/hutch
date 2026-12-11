@@ -44,8 +44,15 @@ func TestOwnersNeverCollide(t *testing.T) {
 		t.Fatalf("v0.1 names: got %q %d", owner, gen)
 	}
 
-	claimed, err := s.claim(ctx, store, "", 5)
+	claimed, err := s.claim(ctx, "web", store, "", 5, "w1")
 	if err != nil {
+		t.Fatal(err)
+	}
+	// Until its restore is recorded, a claim's copy isn't a snapshot.
+	if owner, gen := latest(); owner != "" || gen != 5 {
+		t.Fatalf("during the claim: got %q %d, want the box's own snapshot", owner, gen)
+	}
+	if err := s.commitClaim("web", claimed); err != nil {
 		t.Fatal(err)
 	}
 	if claimed.Owner == "" {
@@ -68,7 +75,7 @@ func TestOwnersNeverCollide(t *testing.T) {
 	}
 
 	// A later term's numbers beat every number of an earlier one.
-	again, err := s.claim(ctx, claimed, claimed.Owner, 6)
+	again, err := s.claim(ctx, "web", claimed, claimed.Owner, 6, "w1")
 	if err != nil {
 		t.Fatal(err)
 	}
