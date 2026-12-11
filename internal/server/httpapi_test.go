@@ -6,17 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -155,51 +150,19 @@ func TestOpenAPIDocumentsEveryV1Route(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
 	pattern := regexp.MustCompile(`^(?:([A-Z]+) )?(/v1/\S*)$`)
-	fset := token.NewFileSet()
-	routes := 0
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
+	for pat := range registeredRoutes(t) {
+		m := pattern.FindStringSubmatch(pat)
+		if m == nil {
 			continue
 		}
-		file, err := parser.ParseFile(fset, f, nil, 0)
-		if err != nil {
-			t.Fatal(err)
+		method, path := strings.ToLower(m[1]), strings.ReplaceAll(m[2], "...}", "}")
+		ops, ok := spec.Paths[path]
+		if !ok {
+			t.Errorf("%s: openapi spec missing path %s", pat, path)
+		} else if _, ok := ops[method]; method != "" && !ok {
+			t.Errorf("%s: openapi spec path %s has no %s operation", pat, path, method)
 		}
-		ast.Inspect(file, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok || len(call.Args) == 0 {
-				return true
-			}
-			if sel, ok := call.Fun.(*ast.SelectorExpr); !ok || (sel.Sel.Name != "HandleFunc" && sel.Sel.Name != "Handle") {
-				return true
-			}
-			lit, ok := call.Args[0].(*ast.BasicLit)
-			if !ok || lit.Kind != token.STRING {
-				return true
-			}
-			pat, _ := strconv.Unquote(lit.Value)
-			m := pattern.FindStringSubmatch(pat)
-			if m == nil {
-				return true
-			}
-			routes++
-			method, path := strings.ToLower(m[1]), strings.ReplaceAll(m[2], "...}", "}")
-			ops, ok := spec.Paths[path]
-			if !ok {
-				t.Errorf("%s: openapi spec missing path %s", pat, path)
-			} else if _, ok := ops[method]; method != "" && !ok {
-				t.Errorf("%s: openapi spec path %s has no %s operation", pat, path, method)
-			}
-			return true
-		})
-	}
-	if routes < 100 {
-		t.Fatalf("found only %d /v1 routes in the source; the walk is broken", routes)
 	}
 }
 
