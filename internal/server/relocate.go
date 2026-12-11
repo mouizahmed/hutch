@@ -6,7 +6,6 @@ import (
 	"io"
 	"log"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
@@ -40,9 +39,7 @@ func (s *Server) boxWorker(ctx context.Context, b api.Box) (*workerConn, api.Box
 	if w, err := s.worker(b.Worker); err == nil {
 		return w, b, nil
 	}
-	mu, _ := s.moving.LoadOrStore(b.ID, &sync.Mutex{})
-	mu.(*sync.Mutex).Lock()
-	defer mu.(*sync.Mutex).Unlock()
+	defer s.moving.lock(b.ID)()
 	// Another call may have moved it meanwhile.
 	b, err := s.store.box(b.ID)
 	if err != nil {

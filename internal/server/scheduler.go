@@ -10,7 +10,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/config"
@@ -386,9 +385,7 @@ func (s *Server) versionWorker(ctx context.Context, v api.Template, requested, b
 // copyVersion makes sure a worker has a template build, copying it from the bucket.
 func (s *Server) copyVersion(ctx context.Context, w *workerConn, v api.Template, buildBox string) error {
 	// Boxes forked at once onto a new worker copy the build there once.
-	mu, _ := s.copying.LoadOrStore(buildBox+"@"+w.id, &sync.Mutex{})
-	mu.(*sync.Mutex).Lock()
-	defer mu.(*sync.Mutex).Unlock()
+	defer s.copying.lock(buildBox + "@" + w.id)()
 	have, err := s.store.versionWorkers(buildBox)
 	if err != nil {
 		return err

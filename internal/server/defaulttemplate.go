@@ -10,7 +10,6 @@ import (
 	"log"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
@@ -40,7 +39,7 @@ func (s *Server) defaultTemplateSize() need {
 
 // defaultTemplateLocks keeps two callers from building one machine's default
 // template at once.
-var defaultTemplateLocks sync.Map // worker id → *sync.Mutex
+var defaultTemplateLocks keyedMutex // worker id
 
 func defaultTemplateID(w *workerConn) string {
 	return "hutch-default-" + strings.TrimPrefix(w.id, "w-")
@@ -72,9 +71,7 @@ func (s *Server) defaultTemplateKey() (string, error) {
 // ensureDefaultTemplate returns w's default template, building it first when
 // there's none or it's out of date. Building takes a minute or two.
 func (s *Server) ensureDefaultTemplate(ctx context.Context, w *workerConn, out io.Writer) (string, error) {
-	mu, _ := defaultTemplateLocks.LoadOrStore(w.id, &sync.Mutex{})
-	mu.(*sync.Mutex).Lock()
-	defer mu.(*sync.Mutex).Unlock()
+	defer defaultTemplateLocks.lock(w.id)()
 
 	id := defaultTemplateID(w)
 	key, err := s.defaultTemplateKey()
