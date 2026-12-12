@@ -561,6 +561,10 @@ func TestForkFreshGuest(t *testing.T) {
 			if b.GuestProto != tc.wantProto {
 				t.Fatalf("fork's guest protocol = %d, want %d", b.GuestProto, tc.wantProto)
 			}
+			// The server refreshes the version on it (HUTCH-202).
+			if b.StaleGuest != tc.cold {
+				t.Fatalf("fork's StaleGuest = %v, want %v", b.StaleGuest, tc.cold)
+			}
 		})
 	}
 }

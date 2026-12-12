@@ -83,7 +83,7 @@ It upgrades the lead, then every worker. Running boxes keep running.
 A box runs the `hutch-guest` (its init) it started with, so a guest fix reaches a box only when it starts without its memory:
 
 - A new box from the default template gets the machine's guest, since the upgrade rebuilds that template.
-- A new box from a project template gets it when the template's snapshot holds an older guest protocol than the machine's. It cold boots from the template's disk instead of restoring its memory, which takes longer, and its `.hutch/services` start fresh. Once the template is snapshotted again (`hutch template snapshot`), its boxes start warm. A guest fix that keeps the protocol reaches them only then.
+- A new box from a project template gets it when the template's snapshot holds an older guest protocol than the machine's. It cold boots from the template's disk instead of restoring its memory, which takes longer, and its `.hutch/services` start fresh. The first such box also starts Hutch re-snapshotting the template in the background: a box forked from the newest version, with the machine's guest and its services up, becomes the next version, with the same commit and secrets (`hutch template versions` lists it). Boxes after that start warm. The template box, and any changes in it, are left alone. A guest fix that keeps the protocol reaches project boxes only after `hutch template snapshot`.
 - Any other box gets it at its next cold boot: when it's archived and woken, or resized. Waking from a memory snapshot, or forking a box that isn't a template, keeps its processes and its guest.
 
 ## Building from source

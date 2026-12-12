@@ -156,7 +156,7 @@ func toAPI(w *worker.Worker, b *worker.Box) api.Box {
 		state = api.BoxCrashed
 	}
 	ab := api.Box{ID: b.ID, State: state, Image: b.Image, VCPUs: b.VCPUs, MemMiB: b.MemMiB,
-		Generation: b.Generation, Uploaded: b.Uploaded, Class: b.Class, ReachIP: b.ReachIP(), Created: b.Created}
+		Generation: b.Generation, Uploaded: b.Uploaded, Class: b.Class, ReachIP: b.ReachIP(), Created: b.Created, StaleGuest: b.StaleGuest}
 	if b.Store != nil {
 		ab.Owner, ab.Project, ab.UID = b.Store.Owner, b.Store.Project, path.Base(b.Store.Prefix)
 	}
