@@ -71,6 +71,7 @@ Scopes: `admin`, `boxes:read`, `boxes:write`, `exec`, `run`, `events`. Add `--bo
 - `GET /v1/events` — SSE stream of box/thread/worker updates, an `operation` event each time a long operation starts or ends, and a `finished` event each time an agent's task ends: it ended a turn and the verify loop, if it checked the turn, settled, or it exited. `finished` carries the `thread` and `finished: {"verify": "passed" | "failed" | "pending" | "none", "attempts": n}`, where `pending` is CI still running at `verify.ci_timeout`, `none` is nothing checked, and `attempts` counts the times the checks ran
 - `GET /v1/operations`, `GET /v1/operations/{id}`, `POST /v1/operations/{id}/cancel` — long box operations; see [Long operations](#long-operations)
 - `GET/POST /v1/tokens`, `DELETE /v1/tokens/{id}` (`admin` scope)
+- `GET/POST /v1/webhooks`, `DELETE /v1/webhooks/{id}`, `POST /v1/webhooks/{id}/test` — endpoints the lead sends events to; see [Webhooks](#webhooks)
 - `POST /mcp` — authenticated Streamable HTTP MCP endpoint (enforces token scopes & box allowlists)
 
 ### Long operations
@@ -137,6 +138,49 @@ curl -X PUT -H "Authorization: Bearer $HUTCH_API_TOKEN" -H "Content-Type: applic
 ```
 
 A relative path is under `/workspace`; missing folders are created and an existing file is replaced. `PUT /v1/boxes/{id}/workspace/file` (the console's editor route) takes the same raw body, with `path`, `base_revision` and `overwrite` as query parameters; without `overwrite=1` it refuses to replace an existing file (`409`). A raw upload may be up to 32 MiB, the same as a download; a larger body is refused with `413` (`too_large`) and nothing is written. The JSON form stops at 16 MiB, and the workspace route's JSON form at 8 MiB. `hutch cp` has no limit.
+
+### Webhooks
+
+A webhook sends box events to a URL, for a service that can't hold `/v1/events` open. Each delivery is a `POST` whose body is one line of `hutch events --json` (`"v": 1`), with these headers:
+
+- `Hutch-Event`: the event it is: `created`, `asleep`, `awake`, `removed` (a box), `failed` (a box failed or crashed), `attention` or `finished`; `test` from a test.
+- `Hutch-Delivery`: an ID, the same on each retry of a delivery.
+- `Hutch-Signature`: `t=<unix time>,v1=<hex HMAC-SHA256 of t + "." + body>`, keyed with the endpoint's secret.
+
+`POST /v1/webhooks` takes `url`, `events` (default: all) and `secret` (default: a new one), and returns the endpoint with its `secret`, the only time it's shown; the lead keeps it sealed. `GET /v1/webhooks` lists the endpoints with their last delivery attempt (`last_at`, `last_status`, `last_error`); `POST /v1/webhooks/{id}/test` sends a `test` event now, once, and returns how it went. These routes need an `admin` token without a box allowlist, since an endpoint gets every box's events. The CLI is `hutch webhook add|ls|rm|test`, and the console's API keys page lists them. MCP doesn't manage webhooks: like tokens, they're the operator's setup, not an agent's tool.
+
+Deliveries are sent as events happen and never hold them up. One that doesn't get a `2xx` answer within 10 seconds is tried again, 5 times in all over about 7 minutes, then given up on. They're queued in memory: a `hutchd` restart drops those still waiting, and events while it's down aren't sent. Deliveries can arrive out of order; use `time`.
+
+Check the signature against the raw body, and refuse old timestamps so a captured delivery can't be replayed. A receiver in Python:
+
+```python
+import hashlib, hmac, os, time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+SECRET = os.environ["HUTCH_WEBHOOK_SECRET"].encode()
+
+def verify(header: str, body: bytes, tolerance: int = 300) -> bool:
+    parts = dict(p.split("=", 1) for p in header.split(",") if "=" in p)
+    t, sig = parts.get("t", ""), parts.get("v1", "")
+    if not t.isdigit() or abs(time.time() - int(t)) > tolerance:
+        return False
+    want = hmac.new(SECRET, t.encode() + b"." + body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(want, sig)
+
+class Receiver(BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        ok = verify(self.headers.get("Hutch-Signature", ""), body)
+        print(self.headers.get("Hutch-Event"), "verified" if ok else "REJECTED", body.decode(), flush=True)
+        self.send_response(204 if ok else 401)
+        self.end_headers()
+
+HTTPServer(("0.0.0.0", 8080), Receiver).serve_forever()
+```
+
+```bash
+hutch webhook add http://receiver.example:8080/ --events created,removed,finished
+```
 
 ### Errors
 
