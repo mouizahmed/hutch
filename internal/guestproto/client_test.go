@@ -3,6 +3,7 @@ package guestproto
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"testing"
@@ -57,6 +58,49 @@ func TestDialClearsDeadline(t *testing.T) {
 	}
 	if string(buf) != "ping" {
 		t.Fatalf("got %q, want ping", buf)
+	}
+}
+
+func TestDialCancelsHandshake(t *testing.T) {
+	ln, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	if err := ln.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		c := &Client{Addr: ln.Addr().String(), Token: "tok"}
+		conn, err := c.Dial(ctx)
+		if conn != nil {
+			conn.Close()
+		}
+		result <- err
+	}()
+	peer, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	if err := peer.SetReadDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadLine(peer); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Dial error = %v, want context canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("canceled Dial still waiting for the handshake reply")
 	}
 }
 
