@@ -1156,6 +1156,9 @@ type ExecParams struct {
 	User string   `json:"user,omitempty"`
 	Dir  string   `json:"dir,omitempty"`
 	Env  []string `json:"env,omitempty"`
+	// Setup is set by the lead for an on-create hook. It excludes snapshots
+	// while the hook is using the guest connection.
+	Setup bool `json:"setup,omitempty"`
 }
 
 // DetachParams starts a command that keeps running after the call returns.

@@ -26,6 +26,9 @@ import (
 // The repository lives at /workspace in every box; the recipe is .hutch/ in it.
 const workspace = "/workspace"
 
+// Give a project hook the same default time budget as a template build.
+const onCreateTimeout = time.Hour
+
 var errNoTemplate = errors.New("this project has no template yet: hutch template snapshot, or hutch new --image base for a bare box without the checkout")
 
 func (s *Server) projectInit(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
@@ -564,11 +567,14 @@ func (s *Server) forkProject(ctx context.Context, p api.ForkParams, liveSource a
 	if err := s.finish(ctx, b.ID, api.BoxFork, func() error { return s.finishFork(ctx, w, &b, p, v, uid, work, liveSource.Base, stdout, stderr) }); err != nil {
 		return api.Box{}, err
 	}
-	if s.run(ctx, w, b.ID, api.ExecParams{Dir: workspace, Argv: []string{"test", "-f", ".hutch/on-create.sh"}}, io.Discard, io.Discard) == nil {
-		step(stdout, "on-create.sh")
-		if err := s.run(ctx, w, b.ID, api.ExecParams{Dir: workspace, Argv: []string{"bash", "-eo", "pipefail", ".hutch/on-create.sh"}}, stdout, stderr); err != nil {
-			fmt.Fprintf(stderr, "warning: on-create.sh failed (%v); the box is created anyway\n", err)
-		}
+	hookCtx, cancel := context.WithTimeout(ctx, onCreateTimeout)
+	defer cancel()
+	hook := api.ExecParams{Dir: workspace, Setup: true, Argv: []string{"bash", "-c", `if [[ -f "$1" ]]; then
+	printf '\n==> on-create.sh\n'
+	exec bash -eo pipefail "$1"
+fi`, "bash", ".hutch/on-create.sh"}}
+	if err := s.run(hookCtx, w, b.ID, hook, stdout, stderr); err != nil {
+		fmt.Fprintf(stderr, "warning: on-create.sh failed (%v); the box is created anyway\n", err)
 	}
 	return b, nil
 }

@@ -249,6 +249,10 @@ func (w *Worker) save(b *Box) error {
 
 // lock serializes operations on one box (or on slot allocation, with id "").
 func (w *Worker) lock(id string) (func(), error) {
+	return w.lockBox(id, syscall.LOCK_EX)
+}
+
+func (w *Worker) lockBox(id string, how int) (func(), error) {
 	name := filepath.Join(w.Root, "boxes", ".slots.lock")
 	if id != "" {
 		if !validID.MatchString(id) {
@@ -261,7 +265,7 @@ func (w *Worker) lock(id string) (func(), error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		if err := syscall.Flock(int(f.Fd()), how); err != nil {
 			f.Close()
 			if errors.Is(err, syscall.EINTR) {
 				continue

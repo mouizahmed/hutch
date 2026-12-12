@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -16,7 +17,11 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
+	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/rpc"
+	"github.com/mouizahmed/hutch/internal/wire"
 )
 
 // A box can't be made from an image the machine lacks: the refusal lists the
@@ -96,6 +101,76 @@ func TestLockStabilityAcrossConcurrentRemove(t *testing.T) {
 	wg.Wait()
 	if overlap.Load() {
 		t.Fatal("mutual exclusion violated across concurrent lock/unlink")
+	}
+}
+
+func TestSetupExecCheckpoint(t *testing.T) {
+	for _, interrupted := range []bool{false, true} {
+		name := "exit"
+		if interrupted {
+			name = "disconnect"
+		}
+		t.Run(name, func(t *testing.T) {
+			const id = "b"
+			w := &Worker{Root: t.TempDir()}
+			for _, dir := range []string{w.boxDir(id), w.jailRoot(id)} {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := w.save(&Box{ID: id, State: Running}); err != nil {
+				t.Fatal(err)
+			}
+			ln, err := net.Listen("unix", w.vsockPath(id))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			result := make(chan error, 1)
+			go func() {
+				_, err := w.ExecSetup(ctx, id, guestproto.Exec{Argv: []string{"true"}}, io.Discard, io.Discard)
+				result <- err
+			}()
+			if err := ln.(*net.UnixListener).SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			conn, err := ln.Accept()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			if _, err := guestproto.ReadLine(conn); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := io.WriteString(conn, "OK 1\n"); err != nil {
+				t.Fatal(err)
+			}
+			var req guestproto.Request
+			if err := wire.Read(conn, &req); err != nil {
+				t.Fatal(err)
+			}
+			if b, err := w.TryCheckpoint(ctx, id); b != nil || err != nil {
+				t.Fatalf("checkpoint during setup = %+v, %v, want skipped", b, err)
+			}
+			if !interrupted {
+				if err := wire.Write(conn, guestproto.Response{Type: guestproto.RespExit}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			conn.Close()
+			err = <-result
+			if interrupted && !errors.Is(err, io.EOF) || !interrupted && err != nil {
+				t.Fatalf("setup exec error = %v", err)
+			}
+			unlock, err := w.lockBox(id, unix.LOCK_EX|unix.LOCK_NB)
+			if err != nil {
+				t.Fatalf("box still locked after setup exec: %v", err)
+			}
+			unlock()
+		})
 	}
 }
 

@@ -27,7 +27,13 @@ func (c *Client) Dial(ctx context.Context) (net.Conn, error) {
 	deadline := time.Now().Add(time.Second)
 	for {
 		conn, err := c.dialOnce(ctx)
-		if err == nil || ctx.Err() != nil || time.Now().After(deadline) {
+		if err == nil {
+			return conn, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if time.Now().After(deadline) {
 			return conn, err
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -44,6 +50,10 @@ func (c *Client) dialOnce(ctx context.Context) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
+	// DialContext covers connecting the socket. The guest may still stop
+	// responding before sending its handshake reply.
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
 	if dl, ok := ctx.Deadline(); ok {
 		conn.SetDeadline(dl)
 	}
@@ -63,6 +73,10 @@ func (c *Client) dialOnce(ctx context.Context) (net.Conn, error) {
 	if err := conn.SetDeadline(time.Time{}); err != nil {
 		conn.Close()
 		return nil, err
+	}
+	if !stop() {
+		conn.Close()
+		return nil, ctx.Err()
 	}
 	return conn, nil
 }

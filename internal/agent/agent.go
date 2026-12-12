@@ -320,7 +320,11 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 			// is: polling it (the verification loop's wait for CI) keeps it awake.
 			m.dial(p.ID, 1)
 			defer m.dial(p.ID, -1)
-			code, err := w.Exec(ctx, p.ID, guestproto.Exec{Argv: p.Argv, User: p.User, Dir: p.Dir, Env: p.Env}, stdout, stderr)
+			exec := w.Exec
+			if p.Setup {
+				exec = w.ExecSetup
+			}
+			code, err := exec(ctx, p.ID, guestproto.Exec{Argv: p.Argv, User: p.User, Dir: p.Dir, Env: p.Env}, stdout, stderr)
 			if err != nil {
 				return nil, err
 			}
