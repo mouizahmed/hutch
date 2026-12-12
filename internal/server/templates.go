@@ -352,59 +352,172 @@ func (s *Server) templateSnapshot(ctx context.Context, params json.RawMessage, o
 	if err != nil {
 		return nil, err
 	}
+	return s.publishVersion(ctx, w, proj, id, p, 0, stdout)
+}
 
+var errSuperseded = errors.New("a newer template version was published meanwhile")
+
+// publishVersion snapshots box id, a build of the project at p.Commit with its
+// services up, as the project's next template version. With after set, it
+// publishes only while v<after> is still the newest version (errSuperseded).
+func (s *Server) publishVersion(ctx context.Context, w *workerConn, proj api.Project, id string, p api.TemplateParams, after int, stdout io.Writer) (api.Template, error) {
 	step(stdout, "wait for services")
 	if err := s.waitQuiet(ctx, w, id, p.QuietTimeout); err != nil {
-		return nil, err
+		return api.Template{}, err
 	}
 	s.run(ctx, w, id, api.ExecParams{User: "root", Argv: []string{"sh", "-c", "sync; echo 3 > /proc/sys/vm/drop_caches"}}, io.Discard, io.Discard)
 
 	step(stdout, "snapshot")
 	if _, err := s.callForBox(ctx, w, api.BoxSleep, api.IDParams{ID: id}); err != nil {
-		return nil, err
+		return api.Template{}, err
 	}
+	t, err := s.numberVersion(ctx, w, proj, id, p, after)
+	if err != nil {
+		return t, err
+	}
+	fmt.Fprintf(stdout, "\nTemplate v%d = recipe @ %.12s\n", t.Version, p.Commit)
+	s.pruneVersions(ctx, proj.ID)
+	return t, nil
+}
+
+// numberVersion renames the snapshotted box id to the project's next version.
+func (s *Server) numberVersion(ctx context.Context, w *workerConn, proj api.Project, id string, p api.TemplateParams, after int) (api.Template, error) {
+	defer s.templateNumber.lock(proj.ID)()
 	versions, err := s.store.templates(proj.ID)
 	if err != nil {
-		return nil, err
+		return api.Template{}, err
 	}
 	n := 1
 	if len(versions) > 0 {
 		n = versions[0].Version + 1
 	}
+	if after > 0 && n != after+1 {
+		return api.Template{}, errSuperseded
+	}
 	vid := fmt.Sprintf("%s-v%d", proj.Slug, n)
 	// Read before the box's row goes: its meta goes with it.
 	built, err := s.store.meta(id)
 	if err != nil {
-		return nil, err
+		return api.Template{}, err
 	}
 	s.hostProject(ctx, w, proj.ID)
 	vb, err := s.callForBox(ctx, w, api.BoxRename, api.RenameParams{ID: id, NewID: vid, Store: s.versionStore(proj.ID, w.info.Class, n)})
 	if err != nil {
-		return nil, err
+		return api.Template{}, err
 	}
 	logins, err := s.store.boxCredentials(id)
 	if err != nil {
-		return nil, err
+		return api.Template{}, err
 	}
 	if err := s.store.setBoxCredentials(vid, logins); err != nil {
-		return nil, err
+		return api.Template{}, err
 	}
 	if err := s.store.deleteBox(id, "snapshotted as "+vid); err != nil {
-		return nil, err
+		return api.Template{}, err
 	}
 	if err := s.store.putMeta(vid, boxMeta{project: proj.ID, kind: api.BoxVersion, commit: p.Commit, secrets: built.secrets}); err != nil {
-		return nil, err
+		return api.Template{}, err
 	}
 	t := api.Template{Project: proj.ID, Version: n, Commit: p.Commit, Box: vid, VCPUs: vb.VCPUs, MemMiB: vb.MemMiB, Created: time.Now().UTC(), Secrets: built.secrets, Image: built.image}
 	if err := s.store.addTemplate(t); err != nil {
-		return nil, err
+		return api.Template{}, err
 	}
 	if params, err := json.Marshal(p); err == nil {
 		s.store.setTemplateParams(proj.ID, n, string(params))
 	}
-	fmt.Fprintf(stdout, "\nTemplate v%d = recipe @ %.12s\n", n, p.Commit)
-	s.pruneVersions(ctx, proj.ID)
 	return t, nil
+}
+
+// refreshTemplate starts making a fresh version of a project's template v<version>,
+// whose snapshot holds an older guest than this machine's, so its forks stop
+// cold booting. At most one runs per project; forks never wait on it.
+func (s *Server) refreshTemplate(ctx context.Context, project string, version int) {
+	if _, busy := s.refreshing.LoadOrStore(project, true); busy {
+		return
+	}
+	go func() {
+		defer s.refreshing.Delete(project)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Hour)
+		defer cancel()
+		t, err := s.refreshVersion(ctx, project, version)
+		if err != nil {
+			log.Printf("refresh template %s v%d: %v", project, version, err)
+			return
+		}
+		log.Printf("refreshed template %s v%d as v%d, with this machine's guest", project, version, t.Version)
+	}()
+}
+
+// refreshVersion snapshots a box forked from v<version>, the newest version, as
+// the next one, with v<version>'s commit, secrets, image, logins and build
+// settings. The fork cold boots with this machine's guest. It never touches the
+// template box, which may hold work. With no room it gives up: the next stale
+// fork tries again.
+func (s *Server) refreshVersion(ctx context.Context, project string, version int) (api.Template, error) {
+	if !s.gate.enter() {
+		return api.Template{}, errors.New("this machine is handing the lead to another")
+	}
+	defer s.gate.leave()
+	proj, err := s.store.project(project)
+	if err != nil {
+		return api.Template{}, err
+	}
+	v, unpin, err := s.selectTemplate(project)
+	if err != nil {
+		return api.Template{}, err
+	}
+	defer unpin()
+	if v.Version != version {
+		return api.Template{}, errSuperseded
+	}
+	raw, err := s.store.templateParams(project, v.Version)
+	if err != nil || raw == "" {
+		return api.Template{}, fmt.Errorf("v%d predates stored build settings; hutch template snapshot makes a fresh version", v.Version)
+	}
+	var p api.TemplateParams
+	if err := json.Unmarshal([]byte(raw), &p); err != nil {
+		return api.Template{}, err
+	}
+	logins, err := s.store.boxCredentials(v.Box)
+	if err != nil {
+		return api.Template{}, err
+	}
+	id := fmt.Sprintf("%s-v%d-refresh", proj.Slug, v.Version)
+	// Left by a refresh hutchd stopped in.
+	if _, err := s.store.box(id); err == nil {
+		if err := s.removeBox(ctx, id); err != nil {
+			return api.Template{}, err
+		}
+	}
+	// A refresh doesn't queue for room.
+	_, release, err := s.place(need{memMiB: v.MemMiB, vcpus: v.VCPUs}, "")
+	if err != nil {
+		return api.Template{}, err
+	}
+	release()
+	w, release, source, err := s.versionWorker(ctx, v, "", id, io.Discard)
+	if err != nil {
+		return api.Template{}, err
+	}
+	defer release()
+	if _, err := s.callForBox(ctx, w, api.BoxFork, api.ForkParams{Source: source, ID: id, Idle: p.Idle, Allow: p.Allow, Egress: p.Egress, Domains: p.Domains, FreshGuest: true}); err != nil {
+		return api.Template{}, err
+	}
+	var t api.Template
+	err = s.finish(ctx, id, api.BoxFork, func() error {
+		if err := s.store.putMeta(id, boxMeta{project: project, kind: api.BoxTemplate, commit: v.Commit, version: v.Version, verified: true, secrets: v.Secrets}); err != nil {
+			return err
+		}
+		if err := s.store.setImage(id, v.Image); err != nil {
+			return err
+		}
+		if err := s.store.setBoxCredentials(id, logins); err != nil {
+			return err
+		}
+		t, err = s.publishVersion(ctx, w, proj, id, p, v.Version, io.Discard)
+		return err
+	})
+	return t, err
 }
 
 // waitQuiet waits until every service init runs has been up a few seconds: the
@@ -555,6 +668,10 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 	if err != nil {
 		return nil, err
 	}
+	if b.StaleGuest {
+		b.StaleGuest = false
+		s.refreshTemplate(ctx, proj.ID, v.Version)
+	}
 	if err := s.store.putMeta(id, boxMeta{project: proj.ID, kind: api.BoxTemplate, commit: v.Commit, version: v.Version}); err != nil {
 		return nil, err
 	}
@@ -598,6 +715,10 @@ func (s *Server) forkProject(ctx context.Context, p api.ForkParams, liveSource a
 	b, err := s.callForBox(ctx, w, api.BoxFork, p)
 	if err != nil {
 		return b, err
+	}
+	if b.StaleGuest {
+		b.StaleGuest = false
+		s.refreshTemplate(ctx, p.Project, v.Version)
 	}
 	// Until it's on its branch, a box is no use.
 	if err := s.finish(ctx, b.ID, api.BoxFork, func() error { return s.finishFork(ctx, w, &b, p, v, uid, work, liveSource.Base, stdout, stderr) }); err != nil {

@@ -243,6 +243,7 @@ func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []
 		}
 		if cold {
 			log.Printf("fork %s: %s's snapshot holds guest protocol %d, this machine's is %d; cold booting its disk", id, srcID, b.GuestProto, guestproto.Version)
+			b.StaleGuest = true
 			err = w.coldStart(ctx, b)
 		} else {
 			err = w.runtime(b).startFork(ctx, b)

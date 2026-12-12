@@ -479,7 +479,10 @@ func templateWork(ctx context.Context, sess *yamux.Session, project, root string
 	if err != nil {
 		return nil, err
 	}
-	i := slices.IndexFunc(boxes, func(b api.Box) bool { return b.Kind == api.BoxTemplate && b.Project == project })
+	// Not a box hutchd builds a version in (<slug>-v<n>-refresh, <slug>-v<n>-<class>-build).
+	i := slices.IndexFunc(boxes, func(b api.Box) bool {
+		return b.Kind == api.BoxTemplate && b.Project == project && strings.HasSuffix(b.ID, "-template")
+	})
 	// A failed one never ran or died before a snapshot: there's nothing to read,
 	// and the build replaces it.
 	if i < 0 || boxes[i].State == api.BoxFailed {

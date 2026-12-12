@@ -1,0 +1,339 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/rpc"
+)
+
+const refreshProject = "github.com/me/app"
+
+// refreshWorker is a worker on which every fork of app-v1 is stale. It records
+// the boxes each call touched; hold, when set, is called with a call's method
+// and box before it runs.
+type refreshWorker struct {
+	mu      sync.Mutex
+	touched map[string][]string // box → methods
+	forks   []api.ForkParams
+}
+
+func (rw *refreshWorker) touch(box, method string) {
+	rw.mu.Lock()
+	defer rw.mu.Unlock()
+	rw.touched[box] = append(rw.touched[box], method)
+}
+
+func (rw *refreshWorker) refreshForks() int {
+	rw.mu.Lock()
+	defer rw.mu.Unlock()
+	n := 0
+	for _, p := range rw.forks {
+		if p.ID == "app-v1-refresh" {
+			n++
+		}
+	}
+	return n
+}
+
+func serveRefreshWorker(t *testing.T, s *Server, memMiB int, hold func(method, box string)) *refreshWorker {
+	t.Helper()
+	rw := &refreshWorker{touched: map[string][]string{}}
+	if hold == nil {
+		hold = func(string, string) {}
+	}
+	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "worker", Class: "c1", Online: true, CPUs: 8, MemMiB: memMiB}, rpc.Mux{
+		api.BoxFork: rpc.Typed(func(_ context.Context, p api.ForkParams, _ *rpc.Out) (any, error) {
+			rw.touch(p.ID, api.BoxFork)
+			rw.mu.Lock()
+			rw.forks = append(rw.forks, p)
+			rw.mu.Unlock()
+			hold(api.BoxFork, p.ID)
+			src, _ := s.store.box(p.Source)
+			return api.Box{ID: p.ID, State: api.BoxRunning, VCPUs: src.VCPUs, MemMiB: src.MemMiB, Created: time.Now().UTC(),
+				StaleGuest: p.FreshGuest && p.Source == "app-v1"}, nil
+		}),
+		api.BoxExec: rpc.Typed(func(_ context.Context, p api.ExecParams, out *rpc.Out) (any, error) {
+			rw.touch(p.ID, api.BoxExec)
+			if len(p.Argv) == 2 && p.Argv[0] == "cat" && p.Argv[1] == guestproto.InitStatusPath {
+				return rpc.ExitCode(0), out.Stdout([]byte("[]"))
+			}
+			return rpc.ExitCode(0), nil
+		}),
+		api.BoxSleep: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
+			rw.touch(p.ID, api.BoxSleep)
+			hold(api.BoxSleep, p.ID)
+			b, _ := s.store.box(p.ID)
+			b.State, b.Generation = api.BoxAsleep, b.Generation+1
+			return b, nil
+		}),
+		api.BoxRename: rpc.Typed(func(_ context.Context, p api.RenameParams, _ *rpc.Out) (any, error) {
+			rw.touch(p.ID, api.BoxRename)
+			b, _ := s.store.box(p.ID)
+			b.ID, b.State = p.NewID, api.BoxAsleep
+			return b, nil
+		}),
+		api.BoxRm: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
+			rw.touch(p.ID, api.BoxRm)
+			return nil, nil
+		}),
+	}, nil)
+	return rw
+}
+
+// setupStaleTemplate gives the project v1, built at c1 with secrets d1 and the
+// claude login, and a template box holding hand changes.
+func setupStaleTemplate(t *testing.T, s *Server) api.TemplateParams {
+	t.Helper()
+	if _, err := s.store.addProject(refreshProject, "app"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.putBox(api.Box{ID: "app-v1", Worker: "w1", State: api.BoxAsleep, VCPUs: 1, MemMiB: 1024, Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.putMeta("app-v1", boxMeta{project: refreshProject, kind: api.BoxVersion, commit: "c1", secrets: "d1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.setBoxCredentials("app-v1", []string{"claude"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.addTemplate(api.Template{Project: refreshProject, Version: 1, Commit: "c1", Box: "app-v1", VCPUs: 1, MemMiB: 1024, Created: time.Now(), Secrets: "d1", Image: "ubuntu@sha256:1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.addTemplateBuild(refreshProject, 1, "c1", "app-v1"); err != nil {
+		t.Fatal(err)
+	}
+	p := api.TemplateParams{Project: refreshProject, Commit: "c1", QuietTimeout: time.Second, Credentials: []string{"claude"}}
+	raw, _ := json.Marshal(p)
+	if err := s.store.setTemplateParams(refreshProject, 1, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.putBox(api.Box{ID: "app-template", Worker: "w1", State: api.BoxRunning, VCPUs: 1, MemMiB: 1024, Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.putMeta("app-template", boxMeta{project: refreshProject, kind: api.BoxTemplate, commit: "c2", verified: true}); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func forkStale(ctx context.Context, s *Server, id string) error {
+	b, err := s.forkProject(ctx, api.ForkParams{ID: id, Project: refreshProject, Credentials: []string{"*"}}, api.Box{}, io.Discard, io.Discard)
+	if err == nil && b.StaleGuest {
+		return fmt.Errorf("%s: the fork result still says stale_guest", id)
+	}
+	return err
+}
+
+func waitRefreshed(t *testing.T, s *Server) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, busy := s.refreshing.Load(refreshProject); !busy {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the refresh did not end")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// Concurrent stale forks start exactly one refresh, which publishes v2 with v1's
+// commit, secrets, image, logins and settings, without touching the template box,
+// and the forks don't wait for it.
+func TestStaleForkRefreshesTemplateOnce(t *testing.T) {
+	s := newTestServer(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	release := make(chan struct{})
+	rw := serveRefreshWorker(t, s, 64<<10, func(method, box string) {
+		if method == api.BoxFork && box == "app-v1-refresh" {
+			<-release
+		}
+	})
+	p := setupStaleTemplate(t, s)
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 3)
+	for i := range 3 {
+		wg.Go(func() { errs <- forkStale(ctx, s, fmt.Sprintf("work%d", i)) })
+	}
+	wg.Wait() // with the refresh still held in its fork
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	close(release)
+	waitRefreshed(t, s)
+
+	if n := rw.refreshForks(); n != 1 {
+		t.Fatalf("refresh forks = %d, want 1", n)
+	}
+	versions, err := s.store.templates(refreshProject)
+	if err != nil || len(versions) != 2 {
+		t.Fatalf("versions = %+v, %v", versions, err)
+	}
+	v2 := versions[0]
+	if v2.Version != 2 || v2.Box != "app-v2" || v2.Commit != "c1" || v2.Secrets != "d1" || v2.Image != "ubuntu@sha256:1" {
+		t.Fatalf("v2 = %+v", v2)
+	}
+	if raw, _ := s.store.templateParams(refreshProject, 2); raw != func() string { b, _ := json.Marshal(p); return string(b) }() {
+		t.Errorf("v2 params = %s", raw)
+	}
+	if logins, _ := s.store.boxCredentials("app-v2"); !slices.Equal(logins, []string{"claude"}) {
+		t.Errorf("v2 logins = %v", logins)
+	}
+	if m, err := s.store.meta("app-v2"); err != nil || m.kind != api.BoxVersion || m.commit != "c1" || m.secrets != "d1" {
+		t.Errorf("v2 meta = %+v, %v", m, err)
+	}
+	if _, err := s.store.box("app-v1-refresh"); err == nil {
+		t.Error("the refresh box is still there")
+	}
+	rw.mu.Lock()
+	templateCalls := rw.touched["app-template"]
+	rw.mu.Unlock()
+	if calls := templateCalls; len(calls) > 0 {
+		t.Errorf("the template box was touched: %v", calls)
+	}
+	if b, err := s.store.box("app-template"); err != nil || b.State != api.BoxRunning {
+		t.Errorf("template box = %+v, %v", b, err)
+	}
+	for _, f := range rw.forks {
+		if f.ID == "app-v1-refresh" && (!f.FreshGuest || f.Source != "app-v1") {
+			t.Errorf("refresh fork = %+v", f)
+		}
+	}
+	if pins := s.forksInFlight(); len(pins) != 0 {
+		t.Errorf("fork pins leaked: %v", pins)
+	}
+}
+
+// A refresh and a template snapshot finishing in either order get distinct
+// version numbers; a refresh that finds a newer version published gives way.
+func TestRefreshRacesSnapshot(t *testing.T) {
+	for _, snapshotFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("snapshotFirst=%t", snapshotFirst), func(t *testing.T) {
+			s := newTestServer(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			second := "app-v1-refresh" // held at its snapshot until the other has published
+			if !snapshotFirst {
+				second = "app-template"
+			}
+			published, refreshForked := make(chan struct{}), make(chan struct{})
+			rw := serveRefreshWorker(t, s, 64<<10, func(method, box string) {
+				switch {
+				case method == api.BoxFork && box == "app-v1-refresh":
+					close(refreshForked)
+				case method == api.BoxSleep && box == "app-template":
+					<-refreshForked // both race to publish
+				}
+				if method == api.BoxSleep && box == second {
+					<-published
+				}
+			})
+			setupStaleTemplate(t, s)
+
+			snap := make(chan error, 1)
+			go func() {
+				raw, _ := json.Marshal(api.TemplateParams{Project: refreshProject, Commit: "c2", QuietTimeout: time.Second})
+				_, err := s.templateSnapshot(ctx, raw, rpc.NewOutWriters(io.Discard, io.Discard))
+				snap <- err
+			}()
+			if err := forkStale(ctx, s, "work"); err != nil {
+				t.Fatal(err)
+			}
+			// Let the second through once the first has published v2.
+			for {
+				if vs, _ := s.store.templates(refreshProject); len(vs) == 2 {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					t.Fatal("nothing published v2")
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			close(published)
+			if err := <-snap; err != nil {
+				t.Fatal(err)
+			}
+			waitRefreshed(t, s)
+
+			versions, err := s.store.templates(refreshProject)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, v := range versions {
+				got = append(got, fmt.Sprintf("v%d@%s", v.Version, v.Commit))
+			}
+			want := []string{"v3@c2", "v2@c1", "v1@c1"} // the refresh first, then the snapshot
+			if snapshotFirst {
+				want = []string{"v2@c2", "v1@c1"} // the refresh of v1 gave way
+				rw.mu.Lock()
+				calls := rw.touched["app-v1-refresh"]
+				rw.mu.Unlock()
+				if !slices.Contains(calls, api.BoxRm) {
+					t.Errorf("the superseded refresh box wasn't removed: %v", calls)
+				}
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("versions = %v, want %v", got, want)
+			}
+			if _, err := s.store.box("app-v1-refresh"); err == nil {
+				t.Error("the refresh box is still there")
+			}
+		})
+	}
+}
+
+// A refresh with no room gives up at once, without holding up the fork; the next
+// stale fork, with room, tries again.
+func TestRefreshWithoutRoomGivesUp(t *testing.T) {
+	s := newTestServer(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	// Room for two 1 GB boxes: the template box and one fork, not a refresh too.
+	rw := serveRefreshWorker(t, s, 3584, nil)
+	setupStaleTemplate(t, s)
+
+	if err := forkStale(ctx, s, "work1"); err != nil {
+		t.Fatal(err)
+	}
+	waitRefreshed(t, s)
+	if n := rw.refreshForks(); n != 0 {
+		t.Fatalf("refresh forks without room = %d", n)
+	}
+	if vs, _ := s.store.templates(refreshProject); len(vs) != 1 {
+		t.Fatalf("versions = %+v", vs)
+	}
+
+	if err := s.store.deleteBox("work1", "removed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.deleteBox("app-template", "removed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := forkStale(ctx, s, "work2"); err != nil {
+		t.Fatal(err)
+	}
+	waitRefreshed(t, s)
+	if n := rw.refreshForks(); n != 1 {
+		t.Fatalf("refresh forks with room = %d", n)
+	}
+	if vs, _ := s.store.templates(refreshProject); len(vs) != 2 {
+		t.Fatalf("versions after the retry = %+v", vs)
+	}
+}

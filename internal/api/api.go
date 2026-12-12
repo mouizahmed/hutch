@@ -534,6 +534,10 @@ type Box struct {
 	// Expires is when the lead removes the box, running or asleep, with its
 	// snapshots (set by a ttl at creation).
 	Expires *time.Time `json:"expires,omitempty"`
+	// StaleGuest, from a worker, says a fork cold booted because its template
+	// version's snapshot holds an older guest. The lead refreshes the version on
+	// it and clears it: it's never stored or shown.
+	StaleGuest bool `json:"stale_guest,omitempty"`
 }
 
 // BoxUsage is one login's proxied requests and tokens from one box.

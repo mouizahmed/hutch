@@ -70,6 +70,8 @@ type Server struct {
 	copying    keyedMutex // "<version>@<worker>", held while a template copies there
 
 	templateRemoval keyedMutex     // project ID, held while template versions are selected or removed
+	templateNumber  keyedMutex     // project ID, held while a new template version is numbered and published
+	refreshing      sync.Map       // project ID → true while a stale template version is refreshed
 	templateForks   map[string]int // version box ID → in-flight forks; guarded by mu
 
 	// pending is memory held on each worker for boxes being placed, and starting

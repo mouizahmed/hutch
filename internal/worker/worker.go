@@ -114,6 +114,9 @@ type Box struct {
 	// it said at its last start; 0 when unknown (boxes from before it was kept).
 	// Like Token, it goes wherever the box's snapshot goes.
 	GuestProto int `json:"guest_proto,omitempty"`
+	// StaleGuest is set on the box Fork returns when it cold booted because its
+	// source's snapshot held an older guest; never saved.
+	StaleGuest bool `json:"-"`
 	// Uploaded is the generation the bucket last stored.
 	Uploaded int `json:"uploaded,omitempty"`
 	// Checkpointed is when the box's state was last captured: a snapshot, or the start
