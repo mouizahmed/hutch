@@ -843,6 +843,10 @@ func clone(src, dst string) error {
 // coldStart boots a box from its disk alone, on this worker's backend, with the
 // machine's hutch-guest: no process needs the one on the disk.
 func (w *Worker) coldStart(ctx context.Context, b *Box) error {
+	// A sandbox left by a hutchd that stopped may still have the disk mounted.
+	if err := w.unmountDisk(b.ID); err != nil {
+		return err
+	}
 	if err := w.installGuest(filepath.Join(w.boxDir(b.ID), "rootfs.ext4")); err != nil {
 		return err
 	}
