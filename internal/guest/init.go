@@ -64,6 +64,9 @@ func Init(listen, backend string) error {
 	}
 	fixed := []*service{serve}
 	if _, err := os.Stat("/usr/sbin/sshd"); err == nil {
+		if err := sshEnvPAM(sshdPAMPath, sshPathConf); err != nil {
+			log.Printf("ssh environment: %v", err)
+		}
 		fixed = append(fixed, &service{name: "sshd", argv: []string{"/bin/sh", "-c", sshdScript}, log: "/var/log/hutch/sshd.log"})
 	}
 	if p := dockerd(); p != "" {
