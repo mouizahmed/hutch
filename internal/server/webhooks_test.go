@@ -97,7 +97,7 @@ func TestWebhookDeliveriesSignedAndFiltered(t *testing.T) {
 	if !strings.HasPrefix(a.Secret, "whsec_") {
 		t.Fatalf("made-up secret: %q", a.Secret)
 	}
-	b, err := s.addWebhook(api.WebhookAddParams{URL: removed.URL, Events: []string{"removed"}, Secret: "mine"})
+	b, err := s.addWebhook(api.WebhookAddParams{URL: removed.URL, Events: []string{"finished", "removed"}, Secret: "mine"})
 	if err != nil || b.Secret != "mine" {
 		t.Fatalf("given secret: %+v %v", b, err)
 	}
@@ -119,12 +119,12 @@ func TestWebhookDeliveriesSignedAndFiltered(t *testing.T) {
 	waitFor(t, "asleep", func() bool { return len(allHits()) == 2 })
 	s.events.send(api.Event{Type: api.EventAlert, Thread: &api.Thread{Box: "new", N: 1, Agent: "claude", State: api.ThreadWaiting}})
 	s.events.send(api.Event{Type: api.EventFinished, Thread: &api.Thread{Box: "new", N: 1, Agent: "claude"}, Finished: &api.Finished{Verify: api.VerifyNone}})
-	waitFor(t, "attention", func() bool { return len(allHits()) == 3 })
+	waitFor(t, "attention and finished", func() bool { return len(allHits()) == 3 && len(removedHits()) == 1 })
 	if err := s.store.deleteBox("new", "test"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "removed", func() bool { return len(allHits()) == 4 && len(removedHits()) == 1 })
-	time.Sleep(100 * time.Millisecond) // nothing else arrives: not finished, nor old's state
+	waitFor(t, "removed", func() bool { return len(allHits()) == 4 && len(removedHits()) == 2 })
+	time.Sleep(100 * time.Millisecond) // nothing else arrives: finished not to all, nor old's state
 
 	got := allHits()
 	if len(got) != 4 {
@@ -144,9 +144,11 @@ func TestWebhookDeliveriesSignedAndFiltered(t *testing.T) {
 		}
 	}
 	rh := removedHits()
-	checkSignature(t, "mine", rh[0])
-	if rh[0].event != "removed" {
-		t.Fatalf("removed-only endpoint got %q", rh[0].event)
+	for i, want := range []string{"finished", "removed"} {
+		checkSignature(t, "mine", rh[i])
+		if rh[i].event != want {
+			t.Fatalf("finished and removed endpoint got %q, want %q", rh[i].event, want)
+		}
 	}
 
 	hooks, err := s.webhookList(t.Context(), nil, nil)
