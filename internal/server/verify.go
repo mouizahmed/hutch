@@ -92,9 +92,11 @@ func (s *Server) showVerifying(b *api.Box) {
 	}
 }
 
-// resetVerify starts a thread's next round afresh: you sent it a message.
+// resetVerify starts a thread's next round afresh: you sent it a message, a
+// new task, so its last finish is gone too.
 func (s *Server) resetVerify(box string, n int) {
 	s.mu.Lock()
+	delete(s.finishes[box], n)
 	if v := s.verifies[verifyKey(box, n)]; v != nil {
 		v.active, v.fails, v.held = false, 0, nil
 	}
@@ -142,7 +144,7 @@ func (s *Server) runVerify(t api.Thread) {
 	// release ends the round without a verdict: the held alert, if any, goes out.
 	release := func() {
 		var held *api.Thread
-		s.verifyOutcome(k, func(v *verifyRun) { held, v.active, v.fails, v.held = v.held, false, 0, nil })
+		s.endRound(t, api.VerifyNone, false, func(v *verifyRun) { held = v.held })
 		if held != nil {
 			s.alert(*held)
 		}
@@ -223,25 +225,86 @@ func (s *Server) runVerify(t api.Thread) {
 		s.verifyFailed(t, w, attempts, verifyFailure{what: "CI", why: ci.failed, msg: ci.msg, head: ci.head})
 	case ci.pending:
 		s.store.event(t.Box, "verify", fmt.Sprintf("%d: CI still running after %s", t.N, cfg.Duration("verify.ci_timeout")))
-		s.verifyOutcome(k, func(v *verifyRun) { v.active, v.fails, v.held = false, 0, nil })
+		s.endRound(t, api.VerifyPending, true, nil)
 		s.verifyAlert(t, "ci_pending", "CI still running",
 			fmt.Sprintf("%s/%d: %s's checks are still running after %s (%s)", t.Box, t.N, ci.url, cfg.Duration("verify.ci_timeout"), t.Title))
 	case ci.passed && (ran || !ci.cached):
 		s.store.event(t.Box, "verify", fmt.Sprintf("%d: CI passed on %s", t.N, ci.url))
-		s.verifyOutcome(k, func(v *verifyRun) { v.ciGreen, v.active, v.fails, v.held = ci.head, false, 0, nil })
+		s.endRound(t, api.VerifyPassed, true, func(v *verifyRun) { v.ciGreen = ci.head })
 		what := "CI passed"
 		if ran {
 			what = "verify.sh and CI passed"
 		}
 		s.verifyAlert(t, "verified", "Verified", fmt.Sprintf("%s/%d: %s (%s)", t.Box, t.N, what, t.Title))
 	case ran:
-		s.verifyOutcome(k, func(v *verifyRun) { v.active, v.fails, v.held = false, 0, nil })
+		s.endRound(t, api.VerifyPassed, true, nil)
 		s.verifyAlert(t, "verified", "Verified", fmt.Sprintf("%s/%d: verify.sh passed (%s)", t.Box, t.N, t.Title))
+	case code == 0 && print == green || ci.passed:
+		// Nothing changed since verify.sh passed, or the pull request's checks
+		// already passed on this head: the turn's code is verified, with
+		// nothing run.
+		var held *api.Thread
+		s.endRound(t, api.VerifyPassed, false, func(v *verifyRun) { held = v.held })
+		if held != nil {
+			s.alert(*held)
+		}
 	default:
-		// Nothing to check: no verify.sh or nothing new, and no pull request
-		// or checks that already passed.
+		// Nothing to check: no verify.sh, and no pull request or checks that
+		// already passed.
 		release()
 	}
+}
+
+// endRound ends a thread's round with its verdict, verify: also, if given,
+// records more on its state first. When the round was still on (nobody took
+// the thread over meanwhile), a finished event goes out, counting the check
+// that just ran when checked.
+func (s *Server) endRound(t api.Thread, verify string, checked bool, also func(v *verifyRun)) {
+	var on bool
+	var attempts int
+	s.verifyOutcome(verifyKey(t.Box, t.N), func(v *verifyRun) {
+		on, attempts = v.active, v.fails
+		if checked {
+			attempts++
+		}
+		if also != nil {
+			also(v)
+		}
+		v.active, v.fails, v.held = false, 0, nil
+	})
+	if on {
+		s.finished(t, api.Finished{Verify: verify, Attempts: attempts})
+	}
+}
+
+// finished tells clients an agent's task ended, and keeps how as the thread's
+// last finish until a new task starts.
+func (s *Server) finished(t api.Thread, f api.Finished) {
+	s.mu.Lock()
+	s.noteFinish(t.Box, t.N, f)
+	s.mu.Unlock()
+	// The thread's state as it ended, no longer verifying, goes out first.
+	_ = s.refreshEvents()
+	s.events.send(api.Event{Type: api.EventFinished, Thread: &t, Finished: &f})
+}
+
+// noteFinish keeps a thread's last finish, with s.mu held.
+func (s *Server) noteFinish(box string, n int, f api.Finished) {
+	if s.finishes == nil {
+		s.finishes = map[string]map[int]api.Finished{}
+	}
+	if s.finishes[box] == nil {
+		s.finishes[box] = map[int]api.Finished{}
+	}
+	s.finishes[box][n] = f
+}
+
+// lastFinish is how a thread's task last ended, if it hasn't worked since.
+func (s *Server) lastFinish(box string, n int) (api.Finished, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f, ok := s.finishes[box][n]
+	return f, ok
 }
 
 // verifyOutcome records how a round's check went: it's no longer running.
@@ -276,7 +339,7 @@ func (s *Server) verifyFailed(t api.Thread, w *workerConn, attempts int, f verif
 	s.mu.Unlock()
 	if fails >= attempts {
 		s.store.event(t.Box, "verify", fmt.Sprintf("%d: %s failed (%s); gave up after %d fixes", t.N, f.what, f.why, attempts))
-		s.verifyOutcome(k, func(v *verifyRun) { v.active, v.fails, v.held = false, 0, nil })
+		s.endRound(t, api.VerifyFailed, true, nil)
 		s.verifyAlert(t, "verify_failed", f.what+" still fails",
 			fmt.Sprintf("%s/%d: %s still fails after %d fixes (%s)", t.Box, t.N, f.what, attempts, f.why))
 		return
@@ -291,7 +354,7 @@ func (s *Server) verifyFailed(t api.Thread, w *workerConn, attempts int, f verif
 	scancel()
 	if err != nil {
 		log.Printf("verify %s: sending the failure back: %v", k, err)
-		s.verifyOutcome(k, func(v *verifyRun) { v.active, v.fails, v.held = false, 0, nil })
+		s.endRound(t, api.VerifyFailed, true, nil)
 		s.verifyAlert(t, "verify_failed", f.what+" failed",
 			fmt.Sprintf("%s/%d: %s failed (%s), and the agent couldn't be told", t.Box, t.N, f.what, f.why))
 		return

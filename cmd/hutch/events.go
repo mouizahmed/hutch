@@ -32,8 +32,11 @@ existing ones keep their meaning while "v" is 1.
 The types: box, a box appeared or changed state ("state", "machine"); thread, a
 terminal appeared or changed state ("n", "agent", empty for a command, "title",
 and "state": working, verifying, waiting or exited); idle, an agent finished its
-turn and waits for you ("n", "agent"); finished, an agent exited ("n", "agent");
-attention, an agent wants you: it rang the bell, a verify round ended, or it
+turn and waits for you ("n", "agent"); finished, an agent's task ended, from the
+machine: it ended a turn and the verify loop, if it checked the turn, settled, or
+it exited ("n", "agent", "verify": passed, failed, pending when CI was still
+running at verify.ci_timeout, or none when nothing was checked, and "attempts",
+how many times the checks ran); attention, an agent wants you: it rang the bell, a verify round ended, or it
 exited while nobody was looking ("n", "agent", and "reason": waiting or exited);
 usage, a box's model requests through the keys proxy came to new totals for one
 login ("login", "requests", "errors", "input_tokens", "output_tokens"; at most
@@ -84,6 +87,9 @@ type stableEvent struct {
 	Agent   string `json:"agent,omitempty"`
 	Title   string `json:"title,omitempty"`
 	Reason  string `json:"reason,omitempty"`
+	// A finished event's: how verify went, and how many times the checks ran.
+	Verify   string `json:"verify,omitempty"`
+	Attempts *int   `json:"attempts,omitempty"`
 	// A usage event's: one login's totals from the box.
 	Login        string `json:"login,omitempty"`
 	Requests     int64  `json:"requests,omitempty"`
@@ -123,6 +129,15 @@ func (e stableEvent) line() string {
 		return fmt.Sprintf("%s  %s %s %s", t, what, who, state)
 	case "attention":
 		return fmt.Sprintf("%s  %s %s wants you (%s)", t, what, who, e.Reason)
+	case "finished":
+		how := "nothing to verify"
+		if e.Verify != api.VerifyNone {
+			how = "verify " + e.Verify
+			if e.Attempts != nil && *e.Attempts > 0 {
+				how += ", " + plural(fmt.Sprint(*e.Attempts), "attempt")
+			}
+		}
+		return fmt.Sprintf("%s  %s %s finished (%s)", t, what, who, how)
 	case "usage":
 		return fmt.Sprintf("%s  %s used %s: %s, %d in / %d out tokens", t, what, e.Login,
 			plural(fmt.Sprint(e.Requests), "request"), e.InputTokens, e.OutputTokens)
@@ -132,7 +147,7 @@ func (e stableEvent) line() string {
 
 // eventTranslator turns the machine's state diffs into stable events: it
 // remembers each box's and terminal's last state, to report only changes and
-// to tell when an agent went idle or finished.
+// to tell when an agent went idle.
 type eventTranslator struct {
 	boxes   map[string]string // box -> state
 	threads map[string]api.Thread
@@ -211,18 +226,11 @@ func (tr *eventTranslator) translate(e api.Event, now time.Time) []stableEvent {
 		out := ev("thread", t.Box)
 		out.N, out.Agent, out.Title, out.State = t.N, t.Agent, t.Title, string(t.State)
 		events := []stableEvent{out}
-		if had && t.Agent != "" {
-			was := prev.State == api.ThreadWorking || prev.State == api.ThreadVerifying
-			switch {
-			case t.State == api.ThreadExited:
-				f := ev("finished", t.Box)
-				f.N, f.Agent = t.N, t.Agent
-				events = append(events, f)
-			case was && t.State == api.ThreadWaiting:
-				i := ev("idle", t.Box)
-				i.N, i.Agent = t.N, t.Agent
-				events = append(events, i)
-			}
+		was := prev.State == api.ThreadWorking || prev.State == api.ThreadVerifying
+		if had && t.Agent != "" && was && t.State == api.ThreadWaiting {
+			i := ev("idle", t.Box)
+			i.N, i.Agent = t.N, t.Agent
+			events = append(events, i)
 		}
 		return events
 	case api.EventThreadRemoved:
@@ -239,6 +247,14 @@ func (tr *eventTranslator) translate(e api.Event, now time.Time) []stableEvent {
 		if e.Thread.State == api.ThreadExited {
 			out.Reason = "exited"
 		}
+		return []stableEvent{out}
+	case api.EventFinished:
+		if e.Thread == nil || e.Finished == nil {
+			return nil
+		}
+		out := ev("finished", e.Thread.Box)
+		attempts := e.Finished.Attempts
+		out.N, out.Agent, out.Verify, out.Attempts = e.Thread.N, e.Thread.Agent, e.Finished.Verify, &attempts
 		return []stableEvent{out}
 	case api.EventWorker, api.EventWorkerRemoved, api.EventOperation:
 		// Machines and operations aren't part of the stable stream; --raw has them.

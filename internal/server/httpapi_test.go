@@ -1349,3 +1349,14 @@ func TestMCPMachinePlacementAndDrain(t *testing.T) {
 	call(admin.Secret, "hutch_undrain_machine", id, false)
 	checkDraining(false)
 }
+
+// A finished event goes only to tokens for its box.
+func TestFinishedEventScope(t *testing.T) {
+	e := api.Event{Type: api.EventFinished, Thread: &api.Thread{Box: "a", N: 1}, Finished: &api.Finished{Verify: api.VerifyPassed, Attempts: 1}}
+	if !eventAllowedForToken(e, &api.APIToken{Scopes: []string{"events"}, Boxes: []string{"a"}}) {
+		t.Fatal("a token for the box didn't get its finished event")
+	}
+	if eventAllowedForToken(e, &api.APIToken{Scopes: []string{"events"}, Boxes: []string{"b"}}) {
+		t.Fatal("a token for another box got the finished event")
+	}
+}

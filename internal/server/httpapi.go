@@ -1295,6 +1295,8 @@ func eventAllowedForToken(e api.Event, tok *api.APIToken) bool {
 		return tok.AllowsBox(e.ID)
 	case api.EventAlert:
 		return e.Thread == nil || tok.AllowsBox(e.Thread.Box)
+	case api.EventFinished:
+		return e.Thread != nil && tok.AllowsBox(e.Thread.Box)
 	case api.EventOperation:
 		return e.Operation != nil && opVisible(tok, *e.Operation)
 	default:
@@ -1752,7 +1754,14 @@ func (b *tokenMCPBackend) ForkBox(ctx context.Context, req mcpserver.ForkBoxRequ
 	return boxToMCPInfo(box), nil
 }
 
-// Watch follows the box in the events hub, the stream the web console shows.
+func threadInfoEqual(a, b mcpserver.ThreadInfo) bool {
+	af, bf := a.Finished, b.Finished
+	a.Finished, b.Finished = nil, nil
+	return a == b && (af == nil) == (bf == nil) && (af == nil || *af == *bf)
+}
+
+// Watch follows the box in the events hub, the stream the web console shows,
+// with each thread's last finish: a finished event wakes it too.
 func (b *tokenMCPBackend) Watch(ctx context.Context, id string, state func(mcpserver.BoxInfo, []mcpserver.ThreadInfo) bool) error {
 	if err := b.checkBox("boxes:read", id); err != nil {
 		return err
@@ -1762,6 +1771,7 @@ func (b *tokenMCPBackend) Watch(ctx context.Context, id string, state func(mcpse
 	}
 	s := b.s
 	var last api.Box
+	var lastThreads []mcpserver.ThreadInfo
 	seen := false
 	for {
 		if s.events.isDirty() {
@@ -1773,16 +1783,22 @@ func (b *tokenMCPBackend) Watch(ctx context.Context, id string, state func(mcpse
 		}
 		for open := true; open; {
 			box, ok := s.events.box(id)
+			var threads []mcpserver.ThreadInfo
+			if ok {
+				threads = make([]mcpserver.ThreadInfo, len(box.Threads))
+				for i, t := range box.Threads {
+					threads[i] = mcpserver.ThreadInfo{N: t.N, Agent: t.Agent, Title: t.Title, State: string(t.State), Unread: t.Unread}
+					if f, ok := s.lastFinish(id, t.N); ok {
+						threads[i].Finished = &mcpserver.FinishedInfo{Verify: f.Verify, Attempts: f.Attempts}
+					}
+				}
+			}
 			switch {
 			case !ok && seen:
 				s.events.unsubscribe(ch)
 				return rpc.Errorf(rpc.NotFound, "box %s was removed", id)
-			case ok && (!seen || !boxEqual(last, box) || !slices.EqualFunc(last.Threads, box.Threads, threadEqual)):
-				seen, last = true, box
-				threads := make([]mcpserver.ThreadInfo, len(box.Threads))
-				for i, t := range box.Threads {
-					threads[i] = mcpserver.ThreadInfo{N: t.N, Agent: t.Agent, Title: t.Title, State: string(t.State), Unread: t.Unread}
-				}
+			case ok && (!seen || !boxEqual(last, box) || !slices.EqualFunc(lastThreads, threads, threadInfoEqual)):
+				seen, last, lastThreads = true, box, threads
 				if state(boxToMCPInfo(box), threads) {
 					s.events.unsubscribe(ch)
 					return nil

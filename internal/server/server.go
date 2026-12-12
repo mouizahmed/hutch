@@ -21,6 +21,7 @@ import (
 
 	"github.com/hashicorp/yamux"
 
+	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/durable"
 	"github.com/mouizahmed/hutch/internal/guestproto"
@@ -114,6 +115,11 @@ type Server struct {
 	threadStates map[string]map[int]api.ThreadState
 	// verifies holds each thread's verification loop (verify.go), by box/n.
 	verifies map[string]*verifyRun
+	// finishes holds how each thread's task last ended, by box and number, until
+	// a message is sent to the thread or someone works in its terminal: a wait
+	// that starts after the finished event sees it. Working alone doesn't clear
+	// it: an agent can go busy for a moment after its turn, like Codex does.
+	finishes map[string]map[int]api.Finished
 	// ciPoll is how often a round re-reads a pull request's checks; 0 means ciPollEvery.
 	ciPoll time.Duration
 	// gitStates holds each box's latest git status.
@@ -596,7 +602,7 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 					w.unstored.Delete(br.Box.ID)
 				}
 				s.mu.Lock()
-				alerts, verify := s.applyThreads(br.Box.ID, br.Box.State == api.BoxRunning, br.Threads)
+				alerts, verify, finished := s.applyThreads(br.Box.ID, br.Box.State == api.BoxRunning, br.Threads)
 				if g := br.Git; g != nil {
 					if s.gitStates[br.Box.ID] != *g {
 						if serr := s.store.setGitStatus(br.Box.ID, *g); serr != nil {
@@ -609,12 +615,7 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 					}
 				}
 				s.mu.Unlock()
-				for _, t := range alerts {
-					s.alert(t)
-				}
-				for _, t := range verify {
-					go s.runVerify(t)
-				}
+				s.afterThreads(alerts, verify, finished)
 			}
 			for _, c := range r.Crashed {
 				go s.recoverCrash(workerID, c)
@@ -631,17 +632,29 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 				return nil, nil
 			}
 			s.mu.Lock()
-			alerts, verify := s.applyThreads(p.Box, true, p.Threads)
+			alerts, verify, finished := s.applyThreads(p.Box, true, p.Threads)
 			s.mu.Unlock()
-			for _, t := range alerts {
-				s.alert(t)
-			}
-			for _, t := range verify {
-				go s.runVerify(t)
-			}
+			s.afterThreads(alerts, verify, finished)
 			s.changed()
 			return nil, nil
 		},
+	}
+}
+
+// afterThreads acts on what a report of threads brought, with s.mu released.
+func (s *Server) afterThreads(alerts, verify, finished []api.Thread) {
+	for _, t := range alerts {
+		s.alert(t)
+	}
+	if len(finished) > 0 {
+		_ = s.refreshEvents() // the threads' states as they ended go out first
+	}
+	for _, t := range finished {
+		f := api.Finished{Verify: api.VerifyNone}
+		s.events.send(api.Event{Type: api.EventFinished, Thread: &t, Finished: &f})
+	}
+	for _, t := range verify {
+		go s.runVerify(t)
 	}
 }
 
@@ -650,7 +663,9 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 // listed, and forgets their states, so the first report after a wake, whose redraw
 // is output, is only a baseline. It returns the agents that want you: a new bell,
 // or an exit, while no one looked. Output alone never alerts: an idle app redraws.
-func (s *Server) applyThreads(box string, running bool, threads []api.ThreadState) (alerts, verify []api.Thread) {
+// And it returns the agents whose task ended with nothing to check: they exited,
+// or ended a turn the verify loop doesn't check; their finishes are noted.
+func (s *Server) applyThreads(box string, running bool, threads []api.ThreadState) (alerts, verify, finished []api.Thread) {
 	states := map[int]api.ThreadState{}
 	for _, t := range threads {
 		states[t.N] = t
@@ -658,12 +673,17 @@ func (s *Server) applyThreads(box string, running bool, threads []api.ThreadStat
 	prevStates := s.threadStates[box]
 	if !running {
 		delete(s.threadStates, box)
-		return nil, nil
+		return nil, nil, nil
 	}
 	s.threadStates[box] = states
+	for n := range s.finishes[box] {
+		if st, ok := states[n]; !ok || st.Viewed && st.State == api.ThreadWorking {
+			delete(s.finishes[box], n) // someone works in it, or it's gone
+		}
+	}
 	b, err := s.store.box(box)
 	if err != nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	unread := map[int]bool{}
 	for _, t := range b.Threads {
@@ -698,9 +718,17 @@ func (s *Server) applyThreads(box string, running bool, threads []api.ThreadStat
 				alerts = append(alerts, th)
 			}
 		}
+		// The task ended: it exited, or ended a turn. An agent that asks before
+		// acting rings for its permission prompts too, so only its exit counts.
+		ended := t.State == api.ThreadExited && prev.State != api.ThreadExited ||
+			t.Autonomy != agents.AutonomyAsk && t.State == api.ThreadWaiting && t.Bell.After(prev.Bell)
+		if known && t.Agent != "" && ended && !hold {
+			s.noteFinish(box, t.N, api.Finished{Verify: api.VerifyNone})
+			finished = append(finished, th)
+		}
 	}
 	s.store.setThreads(box, out)
-	return alerts, verify
+	return alerts, verify, finished
 }
 
 // threadTitle is your name for a thread, else the title its program gives its

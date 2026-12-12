@@ -88,7 +88,7 @@ var headlessEvents = []string{
 
 var apiEvents = []string{
 	string(api.EventBox), string(api.EventBoxRemoved), string(api.EventThread), string(api.EventThreadRemoved),
-	string(api.EventWorker), string(api.EventWorkerRemoved), string(api.EventAlert), string(api.EventSynced), string(api.EventUsage), string(api.EventOperation),
+	string(api.EventWorker), string(api.EventWorkerRemoved), string(api.EventAlert), string(api.EventFinished), string(api.EventSynced), string(api.EventUsage), string(api.EventOperation),
 }
 
 var apiOps = map[string]map[string]apiOp{

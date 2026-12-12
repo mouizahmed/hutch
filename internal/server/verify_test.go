@@ -61,25 +61,42 @@ func TestVerifyLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	events, _ := s.events.subscribe()
+	var finishes []api.Finished // finished events, from the stream
 	alerts := func() (n int) {
 		for {
 			select {
 			case e := <-events:
-				if e.Type == api.EventAlert {
+				switch e.Type {
+				case api.EventAlert:
 					n++
+				case api.EventFinished:
+					if e.Thread == nil || e.Thread.Box != "vb" || e.Thread.N != 1 || e.Finished == nil {
+						t.Fatalf("finished event = %+v", e)
+					}
+					finishes = append(finishes, *e.Finished)
+				default:
 				}
 			default:
 				return n
 			}
 		}
 	}
+	// finished takes the finished events since it was last called.
+	finished := func() []api.Finished {
+		alerts()
+		f := finishes
+		finishes = nil
+		return f
+	}
+	unchecked := 0 // turns that ended with nothing for verify to check
 
 	now := time.Now()
 	th := api.ThreadState{N: 1, Agent: "claude", Autonomy: "full", State: api.ThreadWaiting, Dir: "/workspace/.hutch/worktrees/fix", Created: now}
 	report := func(st api.ThreadState) (int, []api.Thread) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		a, v := s.applyThreads("vb", true, []api.ThreadState{st})
+		a, v, f := s.applyThreads("vb", true, []api.ThreadState{st})
+		unchecked += len(f)
 		return len(a), v
 	}
 	// A turn: working, then waiting with a bell, as Claude Code ends one.
@@ -90,7 +107,7 @@ func TestVerifyLoop(t *testing.T) {
 		return report(th)
 	}
 	report(th) // baseline
-	alerts()
+	finished()
 
 	// Quiet between tool calls, without a bell, isn't the end of a turn.
 	th.State, th.LastOutput = api.ThreadWorking, now.Add(time.Second)
@@ -114,37 +131,76 @@ func TestVerifyLoop(t *testing.T) {
 		if a := alerts(); a != 0 {
 			t.Fatalf("told about a turn still being fixed (%d alerts)", a)
 		}
+		if f := finished(); len(f) != 0 || unchecked != 0 {
+			t.Fatalf("a turn still being fixed finished: %+v, %d unchecked", f, unchecked)
+		}
 	}
-	// Out of attempts: told once, nothing more sent.
+	// Out of attempts: told once, nothing more sent, and one finished event
+	// with the verdict and the three checks the round ran.
 	_, verify := turn()
 	s.runVerify(verify[0])
 	if len(sent) != 2 || alerts() != 1 {
 		t.Fatalf("giving up: sent=%d", len(sent))
 	}
+	if f := finished(); len(f) != 1 || f[0] != (api.Finished{Verify: api.VerifyFailed, Attempts: 3}) {
+		t.Fatalf("giving up finished %+v", f)
+	}
+	if f, ok := s.lastFinish("vb", 1); !ok || f.Verify != api.VerifyFailed {
+		t.Fatalf("last finish = %+v, %v", f, ok)
+	}
 
-	// The next round passes: told once.
+	// The next round passes: told once, finished once.
 	results, print = []int{0}, "fp-2"
+	s.resetVerify("vb", 1) // as a message to it does
+	if _, ok := s.lastFinish("vb", 1); ok {
+		t.Fatal("a thread sent a message kept its last finish")
+	}
 	_, verify = turn()
 	s.runVerify(verify[0])
 	if alerts() != 1 || len(sent) != 2 || verifyRuns != 4 {
 		t.Fatalf("pass: runs=%d sent=%d", verifyRuns, len(sent))
 	}
-	// Nothing changed since it passed: no run, and the turn's own alert goes out.
+	if f := finished(); len(f) != 1 || f[0] != (api.Finished{Verify: api.VerifyPassed, Attempts: 1}) {
+		t.Fatalf("passing finished %+v", f)
+	}
+	if f, ok := s.lastFinish("vb", 1); !ok || f.Verify != api.VerifyPassed {
+		t.Fatalf("last finish = %+v, %v", f, ok)
+	}
+	// Nothing changed since it passed: no run, and the turn's own alert goes
+	// out; the code is the code that passed.
 	_, verify = turn()
 	s.runVerify(verify[0])
 	if verifyRuns != 4 || alerts() != 1 {
 		t.Fatalf("unchanged code ran verify again (runs=%d)", verifyRuns)
 	}
+	if f := finished(); len(f) != 1 || f[0] != (api.Finished{Verify: api.VerifyPassed}) {
+		t.Fatalf("unchanged finished %+v", f)
+	}
 
-	// Watched, or asking before acting: no verify, alerts as before.
+	// Watched, or asking before acting: no verify, alerts as before. A watched
+	// turn still finishes, unchecked; an asking agent's bell may be a
+	// permission prompt, so it doesn't.
 	th.Viewed = true
 	if _, verify := turn(); len(verify) != 0 {
 		t.Fatal("verify started on a watched terminal")
+	}
+	if unchecked != 1 {
+		t.Fatalf("a watched turn's end: %d unchecked finishes", unchecked)
 	}
 	th.Viewed, th.Autonomy = false, "ask"
 	if n, verify := turn(); len(verify) != 0 || n != 1 {
 		t.Fatalf("ask mode: verify=%d alerts=%d", len(verify), n)
 	}
+	if unchecked != 1 {
+		t.Fatalf("an asking agent's bell finished (%d unchecked)", unchecked)
+	}
+	// It exits: finished, unchecked.
+	th.State = api.ThreadExited
+	report(th)
+	if unchecked != 2 {
+		t.Fatalf("an exit: %d unchecked finishes", unchecked)
+	}
+	th.State = api.ThreadWaiting
 
 	// While verify.sh runs, the thread reads as busy, not as wanting you.
 	s.mu.Lock()
@@ -231,12 +287,17 @@ func TestVerifyCI(t *testing.T) {
 		t.Fatal(err)
 	}
 	events, _ := s.events.subscribe()
+	var finishes []api.Finished
 	alerts := func() (n int) {
 		for {
 			select {
 			case e := <-events:
-				if e.Type == api.EventAlert {
+				switch e.Type {
+				case api.EventAlert:
 					n++
+				case api.EventFinished:
+					finishes = append(finishes, *e.Finished)
+				default:
 				}
 			default:
 				return n
@@ -247,7 +308,7 @@ func TestVerifyCI(t *testing.T) {
 	report := func(st api.ThreadState) []api.Thread {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		_, v := s.applyThreads("cb", true, []api.ThreadState{st})
+		_, v, _ := s.applyThreads("cb", true, []api.ThreadState{st})
 		return v
 	}
 	round := func() {
@@ -265,6 +326,12 @@ func TestVerifyCI(t *testing.T) {
 		mu.Lock()
 		head, checks, polls = h, c, 0
 		mu.Unlock()
+	}
+	finished := func() []api.Finished {
+		alerts()
+		f := finishes
+		finishes = nil
+		return f
 	}
 	report(th)
 	alerts()
@@ -285,11 +352,17 @@ func TestVerifyCI(t *testing.T) {
 	if len(sent) != 1 || alerts() != 1 {
 		t.Fatalf("green: sent=%d", len(sent))
 	}
+	if f := finished(); len(f) != 1 || f[0] != (api.Finished{Verify: api.VerifyPassed, Attempts: 2}) {
+		t.Fatalf("green finished %+v", f)
+	}
 	// Nothing new since those checks passed: no wait, and the turn's own alert goes out.
 	set("sha2", "fail")
 	round()
 	if polls != 0 || alerts() != 1 || len(sent) != 1 {
 		t.Fatalf("passed checks read again (polls=%d)", polls)
+	}
+	if f := finished(); len(f) != 1 || f[0] != (api.Finished{Verify: api.VerifyPassed}) {
+		t.Fatalf("already green finished %+v", f)
 	}
 
 	// Fails and isn't pushed: the agent is told to push, then you're told once when attempts run out.
@@ -305,6 +378,9 @@ func TestVerifyCI(t *testing.T) {
 	round()
 	if len(sent) != 3 || alerts() != 1 {
 		t.Fatalf("giving up: sent=%d", len(sent))
+	}
+	if f := finished(); len(f) != 1 || f[0] != (api.Finished{Verify: api.VerifyFailed, Attempts: 3}) {
+		t.Fatalf("giving up finished %+v", f)
 	}
 
 	// A message you send while it waits ends the round without a verdict.
@@ -323,6 +399,9 @@ func TestVerifyCI(t *testing.T) {
 	if polls != 2 || alerts() != 0 || len(sent) != 3 {
 		t.Fatalf("stop: polls=%d", polls)
 	}
+	if f := finished(); len(f) != 0 {
+		t.Fatalf("a round you took over finished: %+v", f)
+	}
 	s.mu.Lock()
 	running := s.verifies[verifyKey("cb", 1)].running
 	s.mu.Unlock()
@@ -337,6 +416,9 @@ func TestVerifyCI(t *testing.T) {
 	round()
 	if alerts() != 1 || len(sent) != 3 {
 		t.Fatal("no pull request")
+	}
+	if f := finished(); len(f) != 1 || f[0] != (api.Finished{Verify: api.VerifyNone}) {
+		t.Fatalf("nothing to check finished %+v", f)
 	}
 }
 

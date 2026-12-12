@@ -11,7 +11,7 @@ import (
 )
 
 // hutch events --json reports changes, not every resend of the state, and turns
-// an agent's state changes into idle and finished.
+// an agent's state changes into idle, and passes the machine's finished on.
 func TestEventTranslator(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	var tr eventTranslator
@@ -46,7 +46,8 @@ func TestEventTranslator(t *testing.T) {
 		{thread(1, "claude", api.ThreadWaiting), "thread,idle"},
 		{thread(2, "", api.ThreadWaiting), "thread"}, // a command isn't an agent
 		{api.Event{Type: api.EventAlert, Thread: &api.Thread{Box: "b", N: 1, Agent: "claude", State: api.ThreadWaiting}}, "attention"},
-		{thread(1, "claude", api.ThreadExited), "thread,finished"},
+		{thread(1, "claude", api.ThreadExited), "thread"}, // finished comes from the machine
+		{api.Event{Type: api.EventFinished, Thread: &api.Thread{Box: "b", N: 1, Agent: "claude"}, Finished: &api.Finished{Verify: api.VerifyNone}}, "finished"},
 		{api.Event{Type: api.EventThreadRemoved, ID: "b", N: 2}, "removed"},
 		{box(api.BoxAsleep), "box"},
 		{api.Event{Type: api.EventSynced}, ""},
@@ -65,6 +66,36 @@ func TestEventTranslator(t *testing.T) {
 	}
 	if line := es[0].line(); !strings.HasSuffix(line, "b/3 codex wants you (exited)") {
 		t.Fatalf("line: %q", line)
+	}
+
+	fin := func(verify string, attempts int) stableEvent {
+		es := tr.translate(api.Event{Type: api.EventFinished, Thread: &api.Thread{Box: "b", N: 3, Agent: "codex", State: api.ThreadWaiting},
+			Finished: &api.Finished{Verify: verify, Attempts: attempts}}, now)
+		if len(es) != 1 {
+			t.Fatalf("finished: %+v", es)
+		}
+		return es[0]
+	}
+	b, _ = json.Marshal(fin(api.VerifyPassed, 2))
+	if string(b) != `{"v":1,"type":"finished","time":"2026-12-10T12:00:00Z","box":"b","n":3,"agent":"codex","verify":"passed","attempts":2}` {
+		t.Fatalf("finished as JSON: %s", b)
+	}
+	b, _ = json.Marshal(fin(api.VerifyNone, 0))
+	if string(b) != `{"v":1,"type":"finished","time":"2026-12-10T12:00:00Z","box":"b","n":3,"agent":"codex","verify":"none","attempts":0}` {
+		t.Fatalf("unchecked finished as JSON: %s", b)
+	}
+	for _, c := range []struct {
+		e    stableEvent
+		want string
+	}{
+		{fin(api.VerifyPassed, 2), "b/3 codex finished (verify passed, 2 attempts)"},
+		{fin(api.VerifyFailed, 1), "b/3 codex finished (verify failed, 1 attempt)"},
+		{fin(api.VerifyPassed, 0), "b/3 codex finished (verify passed)"},
+		{fin(api.VerifyNone, 0), "b/3 codex finished (nothing to verify)"},
+	} {
+		if line := c.e.line(); !strings.HasSuffix(line, c.want) {
+			t.Fatalf("line: %q, want %q", line, c.want)
+		}
 	}
 }
 

@@ -1228,6 +1228,11 @@ func mustTool(t *testing.T, srv *Server, name, args string) toolCallResult {
 
 func TestWaitMet(t *testing.T) {
 	agent := func(n int, state string) ThreadInfo { return ThreadInfo{N: n, Agent: "claude", State: state} }
+	done := func(n int) ThreadInfo {
+		t := agent(n, ThreadWaiting)
+		t.Finished = &FinishedInfo{Verify: "passed", Attempts: 1}
+		return t
+	}
 	for _, c := range []struct {
 		r       WaitRequest
 		state   string
@@ -1243,6 +1248,10 @@ func TestWaitMet(t *testing.T) {
 		{WaitRequest{Until: UntilIdle, Thread: 2}, "running", []ThreadInfo{agent(1, ThreadWorking), {N: 2, State: ThreadWaiting}}, true},
 		{WaitRequest{Until: UntilExited}, "running", []ThreadInfo{agent(1, ThreadWaiting)}, false},
 		{WaitRequest{Until: UntilExited}, "running", []ThreadInfo{agent(1, ThreadExited)}, true},
+		{WaitRequest{Until: UntilFinished}, "running", []ThreadInfo{agent(1, ThreadWaiting)}, false},
+		{WaitRequest{Until: UntilFinished}, "running", []ThreadInfo{done(1), agent(2, ThreadWaiting)}, false},
+		{WaitRequest{Until: UntilFinished}, "running", []ThreadInfo{done(1), done(2), {N: 3, State: ThreadWorking}}, true},
+		{WaitRequest{Until: UntilFinished, Thread: 2}, "running", []ThreadInfo{agent(1, ThreadWorking), done(2)}, true},
 		{WaitRequest{Until: UntilAsleep}, "running", nil, false},
 		{WaitRequest{Until: UntilAsleep}, "asleep", nil, true},
 		{WaitRequest{Until: UntilAsleep}, "archived", nil, true},
