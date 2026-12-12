@@ -110,6 +110,10 @@ type Box struct {
 	// Token is what hutchd presents to a gVisor box's hutch-guest. It lives in the
 	// box's memory, so it goes wherever the box goes: forks, the bucket, a new machine.
 	Token string `json:"token,omitempty"`
+	// GuestProto is the guest protocol of the hutch-guest in the box's memory, as
+	// it said at its last start; 0 when unknown (boxes from before it was kept).
+	// Like Token, it goes wherever the box's snapshot goes.
+	GuestProto int `json:"guest_proto,omitempty"`
 	// Uploaded is the generation the bucket last stored.
 	Uploaded int `json:"uploaded,omitempty"`
 	// Checkpointed is when the box's state was last captured: a snapshot, or the start

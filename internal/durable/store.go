@@ -90,6 +90,8 @@ type BoxInfo struct {
 	GVisorFeatures []string `json:"gvisor_features,omitempty"`
 	// GuestToken is a gVisor box's hutch-guest token, held in its memory snapshot.
 	GuestToken string `json:"guest_token,omitempty"`
+	// GuestProto is the guest protocol of the hutch-guest in the snapshot's memory.
+	GuestProto int    `json:"guest_proto,omitempty"`
 	Class      string `json:"snapshot_class"`
 	// Archived boxes keep only their disk; waking them is a cold boot.
 	Archived bool `json:"archived,omitempty"`

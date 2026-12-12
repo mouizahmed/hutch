@@ -52,7 +52,7 @@ func TestSandboxIDsAndTemplateRename(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(w.Root, "boxes", "template"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	b := &Box{ID: "template", State: Asleep, RunscID: sandboxID("template")}
+	b := &Box{ID: "template", State: Asleep, RunscID: sandboxID("template"), GuestProto: 4}
 	if err := w.save(b); err != nil {
 		t.Fatal(err)
 	}
@@ -65,6 +65,9 @@ func TestSandboxIDsAndTemplateRename(t *testing.T) {
 	}
 	if version.RunscID != "" {
 		t.Fatal("renamed version retained the runtime ID of the next template box")
+	}
+	if version.GuestProto != 4 {
+		t.Fatalf("renamed version's guest protocol = %d, want its snapshot's 4", version.GuestProto)
 	}
 	if legacy := (&Box{ID: "legacy"}).sandboxID(); legacy != "legacy" {
 		t.Fatal("an existing running legacy sandbox no longer addresses its old OCI ID")

@@ -513,7 +513,7 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 		return nil, err
 	}
 	defer release()
-	b, err := s.callForBox(ctx, w, api.BoxFork, api.ForkParams{Source: source, ID: id, Idle: p.Idle, Allow: p.Allow, Egress: p.Egress, Domains: p.Domains})
+	b, err := s.callForBox(ctx, w, api.BoxFork, api.ForkParams{Source: source, ID: id, Idle: p.Idle, Allow: p.Allow, Egress: p.Egress, Domains: p.Domains, FreshGuest: true})
 	if err != nil {
 		return nil, err
 	}
@@ -558,7 +558,7 @@ func (s *Server) forkProject(ctx context.Context, p api.ForkParams, liveSource a
 	defer release()
 	s.hostProject(ctx, w, p.Project)
 	uid := "b-" + randomHex(8)
-	p.FromBox, p.Source, p.Store = "", source, s.boxStore(p.Project, uid, "")
+	p.FromBox, p.Source, p.Store, p.FreshGuest = "", source, s.boxStore(p.Project, uid, ""), true
 	b, err := s.callForBox(ctx, w, api.BoxFork, p)
 	if err != nil {
 		return b, err

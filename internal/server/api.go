@@ -344,6 +344,7 @@ func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
+	p.FreshGuest = false // the server's to set
 	if _, err := s.store.box(p.ID); err == nil {
 		return nil, rpc.Errorf(rpc.Conflict, "box %q already exists", p.ID)
 	}

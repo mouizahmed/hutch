@@ -190,8 +190,10 @@ func (w *Worker) SetStore(id string, store *Store) (*Box, error) {
 
 // Fork creates a box from a sleeping box's snapshot or a running box's newest
 // checkpoint: the disk is reflinked and the memory file is shared copy-on-write
-// until the new box writes to it.
-func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []string, store *Store, egress ...keys.EgressPolicy) (*Box, error) {
+// until the new box writes to it. With freshGuest, a snapshot whose guest is
+// older than this machine's is not restored: the fork cold boots its disk with
+// the machine's guest, which loses nothing in a box that has never run.
+func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []string, store *Store, freshGuest bool, egress ...keys.EgressPolicy) (*Box, error) {
 	if !validID.MatchString(srcID) {
 		return nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", srcID)
 	}
@@ -228,14 +230,23 @@ func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []
 		}
 		return nil, err
 	}
-	b, err := w.copyFromSnapshot(srcID, id)
+	cold := false
+	b, err := w.copyFromSnapshot(srcID, id, func(src *Box) bool {
+		cold = freshGuest && src.GuestProto < guestproto.Version
+		return !cold
+	})
 	unlockSrc()
 	if err == nil {
 		b.Idle, b.Allow, b.Store = idle, allow, store
 		if len(egress) > 0 {
 			b.Egress, b.Domains = egress[0].Mode, egress[0].Domains
 		}
-		err = w.runtime(b).startFork(ctx, b)
+		if cold {
+			log.Printf("fork %s: %s's snapshot holds guest protocol %d, this machine's is %d; cold booting its disk", id, srcID, b.GuestProto, guestproto.Version)
+			err = w.coldStart(ctx, b)
+		} else {
+			err = w.runtime(b).startFork(ctx, b)
+		}
 	}
 	if err != nil {
 		os.RemoveAll(w.boxDir(id))
@@ -244,10 +255,11 @@ func (w *Worker) Fork(ctx context.Context, srcID, id string, idle Idle, allow []
 	return b, nil
 }
 
-// copyFromSnapshot copies (reflinks) and links the source box's snapshot files.
-// Caller must hold both srcID and id locks (in canonical order) and release srcID
-// once this returns, so many forks of one box can start in parallel.
-func (w *Worker) copyFromSnapshot(srcID, id string) (*Box, error) {
+// copyFromSnapshot copies (reflinks) the source box's disk and, when warm says
+// so, links its memory. Caller must hold both srcID and id locks (in canonical
+// order) and release srcID once this returns, so many forks of one box can
+// start in parallel.
+func (w *Worker) copyFromSnapshot(srcID, id string, warm func(src *Box) bool) (*Box, error) {
 	src, err := w.load(srcID)
 	if err != nil {
 		return nil, err
@@ -273,7 +285,10 @@ func (w *Worker) copyFromSnapshot(srcID, id string) (*Box, error) {
 		}
 	}
 	b := &Box{ID: id, Image: src.Image, VCPUs: src.VCPUs, MemMiB: src.MemMiB, FCVersion: src.FCVersion, GVisor: src.GVisor, GVisorFeatures: append([]string(nil), src.GVisorFeatures...), Class: src.Class,
-		Token: src.Token, Created: time.Now().UTC()}
+		Token: src.Token, GuestProto: src.GuestProto, Created: time.Now().UTC()}
+	if !warm(src) {
+		return b, nil
+	}
 	if err := w.runtime(b).linkBase(b, gen, dir); err != nil {
 		return nil, err
 	}
@@ -362,9 +377,10 @@ func (w *Worker) guestRestore(ctx context.Context, b *Box, timeout time.Duration
 	c := w.guest(b)
 	for {
 		attempt, cancelAttempt := context.WithTimeout(ctx, 2*time.Second)
-		_, err := c.Hello(attempt)
+		hello, err := c.Hello(attempt)
 		cancelAttempt()
 		if err == nil {
+			b.GuestProto = hello.Version
 			break
 		}
 		select {
@@ -824,11 +840,50 @@ func clone(src, dst string) error {
 	return out.Close()
 }
 
-// coldStart boots a box from its disk alone, on this worker's backend.
+// coldStart boots a box from its disk alone, on this worker's backend, with the
+// machine's hutch-guest: no process needs the one on the disk.
 func (w *Worker) coldStart(ctx context.Context, b *Box) error {
+	if err := w.installGuest(filepath.Join(w.boxDir(b.ID), "rootfs.ext4")); err != nil {
+		return err
+	}
 	b.BaseMem, b.Class, b.FCVersion, b.GVisor = "", w.Class(), w.FCVersion, w.GVisor
 	b.GVisorFeatures = nil
 	return w.runtime(b).coldStart(ctx, b)
+}
+
+// guestPath is where a box's disk holds the hutch-guest it boots as init.
+const guestPath = "/usr/local/bin/hutch-guest"
+
+// installGuest writes the machine's hutch-guest (its layer's) into a box disk
+// that nothing has mounted.
+func (w *Worker) installGuest(disk string) error {
+	guest := filepath.Join(w.Root, "layer", "hutch-guest")
+	fi, err := os.Stat(guest)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil // a worker in tests, with no layer
+	} else if err != nil {
+		return err
+	}
+	// A snapshot's disk was never unmounted: its journal is replayed first, so
+	// the boot's replay can't undo the write. Exit 1 is errors corrected.
+	if out, err := exec.Command("e2fsck", "-p", disk).CombinedOutput(); err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() >= 4 {
+			return fmt.Errorf("e2fsck %s: %w: %s", disk, err, out)
+		}
+	}
+	// debugfs exits 0 whatever its commands do, so the result is checked after.
+	script := fmt.Sprintf("rm %[2]s\nwrite %[1]q %[2]s\nsif %[2]s mode 0100755\nsif %[2]s uid 0\nsif %[2]s gid 0\n", guest, guestPath)
+	cmd := exec.Command("debugfs", "-w", "-f", "-", disk)
+	cmd.Stdin = strings.NewReader(script)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("debugfs %s: %w: %s", disk, err, out)
+	}
+	out, err := exec.Command("debugfs", "-R", "stat "+guestPath, disk).CombinedOutput()
+	if err != nil || !strings.Contains(string(out), fmt.Sprintf("Size: %d\n", fi.Size())) {
+		return fmt.Errorf("writing hutch-guest into %s failed: %v: %s", disk, err, out)
+	}
+	return nil
 }
 
 // resetDisk replaces a box's disk with a reflink of a snapshot's.

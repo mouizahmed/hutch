@@ -188,7 +188,7 @@ func placeholderedBy(files []guestproto.File, swaps map[string]string) ([]guestp
 func (s *Server) proxied(ctx context.Context, w *workerConn, box string) bool {
 	var v int
 	if err := rpc.Call(ctx, w.sess, api.BoxGuestVersion, api.IDParams{ID: box}, &v); err != nil || v < 3 {
-		log.Printf("keys: %s's hutch-guest predates the keys proxy, so it gets no logins; a box from a rebuilt template does", box)
+		log.Printf("keys: %s's hutch-guest predates the keys proxy, so it gets no logins; a new box, or this one after a cold boot, runs the machine's guest", box)
 		return false
 	}
 	return true
