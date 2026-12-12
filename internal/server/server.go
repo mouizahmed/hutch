@@ -55,7 +55,8 @@ type Server struct {
 	vault    atomic.Pointer[vault]
 	recorded sync.Map // projects whose ID record is in the bucket
 	chunks   chunkGuard
-	prCache  sync.Map // box + branch → cachedPR: the last pull request lookup
+	removals removalGate // boxes being removed, which the lead writes nothing for
+	prCache  sync.Map    // box + branch → cachedPR: the last pull request lookup
 	cmds     commandTable
 	idem     idemLocks // held while a create or fork with an idempotency key runs
 	backupMu sync.Mutex

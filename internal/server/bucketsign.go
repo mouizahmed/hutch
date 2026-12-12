@@ -210,6 +210,10 @@ func (s *Server) bucketPut(ctx context.Context, workerID string, p api.BucketPut
 	if err != nil {
 		return err
 	}
+	if !s.removals.enter(st.Prefix) {
+		return fmt.Errorf("box %s is being removed", p.Box)
+	}
+	defer s.removals.leave(st.Prefix)
 	k := s.master.ProjectKey(st.Project)
 	if id, ok := strings.CutPrefix(p.Key, "chunks/"); ok {
 		if !durable.ValidChunkID(id) {
@@ -245,6 +249,65 @@ func (s *Server) bucketPut(ctx context.Context, workerID string, p api.BucketPut
 	}
 	s.chunks.written(st.Prefix, ids)
 	return s.recordSnapshot(ctx, st, owner, gen)
+}
+
+// removalGate keeps the lead from writing a box's manifests for its worker while
+// the box is being removed: one written after the box's place in the bucket is
+// deleted would be left there, under a namespace whose record may be gone too.
+type removalGate struct {
+	mu       sync.Mutex
+	idle     *sync.Cond
+	removing map[string]int // prefixes of boxes being removed
+	writing  map[string]int // writes in flight, by prefix
+}
+
+// enter begins a write under prefix, unless its box is being removed.
+func (g *removalGate) enter(prefix string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.removing[prefix] > 0 {
+		return false
+	}
+	if g.writing == nil {
+		g.writing = map[string]int{}
+	}
+	g.writing[prefix]++
+	return true
+}
+
+func (g *removalGate) leave(prefix string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.writing[prefix]--; g.writing[prefix] <= 0 {
+		delete(g.writing, prefix)
+		if g.idle != nil {
+			g.idle.Broadcast()
+		}
+	}
+}
+
+// close refuses writes under prefix from now on and waits for those in flight.
+// The returned func lets them begin again.
+func (g *removalGate) close(prefix string) func() {
+	g.mu.Lock()
+	if g.idle == nil {
+		g.idle = sync.NewCond(&g.mu)
+	}
+	if g.removing == nil {
+		g.removing = map[string]int{}
+	}
+	g.removing[prefix]++
+	for g.writing[prefix] > 0 {
+		g.idle.Wait()
+	}
+	g.mu.Unlock()
+	return func() {
+		g.mu.Lock()
+		if g.removing[prefix]--; g.removing[prefix] <= 0 {
+			delete(g.removing, prefix)
+		}
+		g.mu.Unlock()
+	}
 }
 
 // chunkGuard keeps garbage collection from deleting a chunk a manifest the lead

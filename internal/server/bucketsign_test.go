@@ -194,6 +194,15 @@ func TestBucketPut(t *testing.T) {
 			}
 		}
 	}
+	// Nothing is written for a box being removed (HUTCH-183).
+	reopen := s.removals.close(web.Prefix)
+	if err := s.bucketPut(ctx, "w-a", api.BucketPutParams{Box: "web", Store: *web, Key: name, Data: good}); err == nil || !strings.Contains(err.Error(), "being removed") {
+		t.Fatalf("a manifest of a box being removed: %v", err)
+	}
+	if _, err := fake.Head(ctx, name); err == nil {
+		t.Fatal("the manifest of a box being removed is in the bucket")
+	}
+	reopen()
 	if err := s.bucketPut(ctx, "w-a", api.BucketPutParams{Box: "web", Store: *web, Key: name, Data: good}); err != nil {
 		t.Fatal(err)
 	}
@@ -407,4 +416,39 @@ func TestGCUnrecordedManifest(t *testing.T) {
 	if r.Manifests != 1 || r.Deleted != 1 {
 		t.Fatalf("gc read %d manifests and deleted %d chunks, want 1 and 1", r.Manifests, r.Deleted)
 	}
+}
+
+// Removing a box waits for the writes the lead has in flight for it, and
+// refuses new ones until it's done (HUTCH-183).
+func TestRemovalGate(t *testing.T) {
+	var g removalGate
+	if !g.enter("a") {
+		t.Fatal("a write was refused")
+	}
+	closed := make(chan func(), 1)
+	go func() { closed <- g.close("a") }()
+	select {
+	case <-closed:
+		t.Fatal("close returned with a write in flight")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if !g.enter("b") {
+		t.Fatal("a write under another prefix was refused")
+	}
+	g.leave("b")
+	g.leave("a")
+	var reopen func()
+	select {
+	case reopen = <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("close didn't return once the write did")
+	}
+	if g.enter("a") {
+		t.Fatal("a write began while the box was being removed")
+	}
+	reopen()
+	if !g.enter("a") {
+		t.Fatal("writes stayed refused after the removal")
+	}
+	g.leave("a")
 }
