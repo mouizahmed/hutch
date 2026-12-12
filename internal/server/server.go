@@ -644,6 +644,9 @@ func (s *Server) afterThreads(alerts, verify, finished []api.Thread) {
 	for _, t := range alerts {
 		s.alert(t)
 	}
+	if len(finished) > 0 {
+		_ = s.refreshEvents() // the threads' states as they ended go out first
+	}
 	for _, t := range finished {
 		f := api.Finished{Verify: api.VerifyNone}
 		s.events.send(api.Event{Type: api.EventFinished, Thread: &t, Finished: &f})

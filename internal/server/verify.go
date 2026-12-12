@@ -281,6 +281,8 @@ func (s *Server) finished(t api.Thread, f api.Finished) {
 	s.mu.Lock()
 	s.noteFinish(t.Box, t.N, f)
 	s.mu.Unlock()
+	// The thread's state as it ended, no longer verifying, goes out first.
+	_ = s.refreshEvents()
 	s.events.send(api.Event{Type: api.EventFinished, Thread: &t, Finished: &f})
 }
 
