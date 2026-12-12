@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -85,9 +86,25 @@ func TestMCPCreateBoxThreadAndEgress(t *testing.T) {
 	if created.ID != "mb" || created.Thread == nil || created.ThreadError != "" {
 		t.Fatalf("created = %+v", created)
 	}
+	// credentials [] makes a box with no logins; omitting it grants all.
+	for _, tt := range []struct {
+		args, id string
+		want     []string
+	}{
+		{`{"id":"mb-none","image":"ubuntu","credentials":[]}`, "mb-none", []string{}},
+		{`{"id":"mb-gh","image":"ubuntu","credentials":["gh"]}`, "mb-gh", []string{"gh"}},
+		{`{"id":"mb-all","image":"ubuntu"}`, "mb-all", []string{"*"}},
+	} {
+		if res, ok := call(tt.args); !ok || res.IsError {
+			t.Fatalf("%s: %+v", tt.args, res)
+		}
+		if got, _ := s.store.boxCredentials(tt.id); got == nil || !slices.Equal(got, tt.want) {
+			t.Fatalf("%s: grants = %#v, want %#v", tt.id, got, tt.want)
+		}
+	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(boots) != 1 || boots[0].Egress != "deny" {
+	if len(boots) < 1 || boots[0].Egress != "deny" {
 		t.Fatalf("boots = %+v", boots)
 	}
 	if len(ops) != 1 || ops[0].Op.Op != "new" || ops[0].Op.Agent != "codex" || ops[0].Op.Prompt != "fix the tests" {

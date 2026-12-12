@@ -63,14 +63,16 @@ type CreateBoxRequest struct {
 	MemMiB  int    `json:"mem_mib,omitempty"`
 	// DiskBytes, From, FromBox, Egress, Domains, Thread and DryRun are POST /v1/boxes's
 	// fields of the same names.
-	DiskBytes int64            `json:"disk_bytes,omitempty"`
-	From      string           `json:"from,omitempty"`
-	FromBox   string           `json:"from_box,omitempty"`
-	Egress    string           `json:"egress,omitempty"`
-	Domains   []string         `json:"domains,omitempty"`
-	Thread    *CreateBoxThread `json:"thread,omitempty"`
-	DryRun    bool             `json:"dry_run,omitempty"`
-	TTL       string           `json:"ttl,omitempty"`
+	DiskBytes int64    `json:"disk_bytes,omitempty"`
+	From      string   `json:"from,omitempty"`
+	FromBox   string   `json:"from_box,omitempty"`
+	Egress    string   `json:"egress,omitempty"`
+	Domains   []string `json:"domains,omitempty"`
+	// Credentials are the logins to grant: unset all (a fork keeps its source's), [] none.
+	Credentials []string         `json:"credentials"`
+	Thread      *CreateBoxThread `json:"thread,omitempty"`
+	DryRun      bool             `json:"dry_run,omitempty"`
+	TTL         string           `json:"ttl,omitempty"`
 	// IdempotencyKey makes a retried call return the first call's box instead
 	// of making another; see POST /v1/boxes's Idempotency-Key header.
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
@@ -161,6 +163,10 @@ type RunOnceRequest struct {
 	Keep    bool              `json:"keep,omitempty"`
 	From    string            `json:"from,omitempty"`
 	Image   string            `json:"image,omitempty"`
+	Egress  string            `json:"egress,omitempty"`
+	Domains []string          `json:"domains,omitempty"`
+	// Credentials are the logins to grant: unset all (a fork keeps its source's), [] none.
+	Credentials []string `json:"credentials"`
 }
 
 // RunOnceResult is the command's result and the box it ran in.
@@ -197,6 +203,8 @@ type ForkBoxRequest struct {
 	Worker string `json:"worker,omitempty"`
 	// TTL is CreateBoxRequest's, for the fork; it never takes its source's.
 	TTL string `json:"ttl,omitempty"`
+	// Credentials is CreateBoxRequest's, for the fork: unset keeps its source's.
+	Credentials []string `json:"credentials"`
 	// IdempotencyKey is CreateBoxRequest's, for a fork.
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }

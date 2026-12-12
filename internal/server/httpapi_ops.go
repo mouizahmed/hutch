@@ -415,7 +415,11 @@ func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req crea
 	if err := req.Thread.validate(); err != nil {
 		return boxPlanHTTPResponse{}, http.StatusBadRequest, err
 	}
-	raw, _ := json.Marshal(api.ForkParams{Project: req.Project, Base: req.Branch, Worker: req.Worker, Credentials: []string{"*"}, Egress: egressMode, Domains: domains})
+	logins, err := s.requestLogins(req.Credentials, req.forkSource(s))
+	if err != nil {
+		return boxPlanHTTPResponse{}, http.StatusBadRequest, err
+	}
+	raw, _ := json.Marshal(api.ForkParams{Project: req.Project, Base: req.Branch, Worker: req.Worker, Credentials: logins, Egress: egressMode, Domains: domains})
 	res, err := s.boxPlan(ctx, raw, nil)
 	if err != nil {
 		if errors.Is(err, errNoTemplate) {
@@ -423,7 +427,7 @@ func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req crea
 		}
 		return boxPlanHTTPResponse{}, 0, err
 	}
-	out := boxPlanHTTPResponse{Project: req.Project, Branch: req.Branch, Logins: []string{"*"}, Egress: egressMode, Domains: domains}
+	out := boxPlanHTTPResponse{Project: req.Project, Branch: req.Branch, Logins: logins, Egress: egressMode, Domains: domains}
 	out.Plan = res.(api.Plan)
 	if out.Egress == "" {
 		out.Egress = keys.EgressOpen

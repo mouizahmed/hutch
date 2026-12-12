@@ -461,6 +461,9 @@ type createBoxHTTPRequest struct {
 	FromBox   string   `json:"from_box,omitempty" doc:"Start from a running project box's branch, commits, and uncommitted Git work. Selects the project template and branch."`
 	Egress    string   `json:"egress"`
 	Domains   []string `json:"domains"`
+	// Credentials are the logins the box is granted. Unset grants all of the
+	// machine's logins to a new box and a fork's source's to a fork; [] grants none.
+	Credentials []string `json:"credentials" doc:"Logins the box is granted, like [\"gh\"]. Unset grants every login on the machine (a fork keeps its source's); [] grants none, so egress deny then reaches nothing. A fork can't be granted a login its source lacks."`
 	// TTL, like "1h", is how long the box lives before the lead removes it.
 	TTL string `json:"ttl" doc:"How long the box lives, like 1h or 2d. The lead removes it, running or asleep, with its snapshots, when that passes; the box's expires field says when."`
 	// Thread starts a terminal (an agent or a command) once the box exists.
@@ -516,6 +519,60 @@ func (req createBoxHTTPRequest) authorizeFromBox(tok *api.APIToken) (int, error)
 	return 0, nil
 }
 
+// forkSource is the box whose grants a fork starts from: the named source, or
+// the project's newest template version. Empty when there is none to check.
+func (req createBoxHTTPRequest) forkSource(s *Server) string {
+	if req.From != "" {
+		return req.From
+	}
+	project := req.Project
+	if req.FromBox != "" {
+		if b, err := s.liveBoxSource(req.FromBox); err == nil {
+			project = b.Project
+		}
+	}
+	if project == "" {
+		return ""
+	}
+	if versions, err := s.store.templates(project); err == nil && len(versions) > 0 {
+		return versions[0].Box
+	}
+	return ""
+}
+
+// requestLogins resolves a /v1 request's credentials: unset is every login for
+// a new box and the source's grants for a fork, [] is none. A fork can't be
+// granted a login its source lacks; narrowing is left to forkLogins.
+func (s *Server) requestLogins(requested []string, source string) ([]string, error) {
+	if source == "" {
+		if requested == nil {
+			return []string{"*"}, nil
+		}
+		return requested, nil
+	}
+	had, err := s.store.boxCredentials(source)
+	if err != nil {
+		return nil, err
+	}
+	if requested == nil {
+		if had == nil {
+			return []string{"*"}, nil // its history is unknown, so all
+		}
+		return had, nil
+	}
+	if had != nil {
+		for _, c := range requested {
+			if !granted(had, c) {
+				return nil, fmt.Errorf("credentials: a fork of %s can't be granted %q, which its source lacks", source, c)
+			}
+		}
+	}
+	if err := s.forkLogins(source, requested); err != nil {
+		return nil, fmt.Errorf("credentials: %w", err)
+	}
+	return requested, nil
+}
+
 func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req createBoxHTTPRequest) (api.Box, int, error) {
 	id := strings.TrimSpace(req.ID)
 	if id == "" {
@@ -543,6 +600,10 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 		return api.Box{}, http.StatusBadRequest, err
 	}
 	if req.Project != "" || req.From != "" || req.FromBox != "" {
+		logins, err := s.requestLogins(req.Credentials, req.forkSource(s))
+		if err != nil {
+			return api.Box{}, http.StatusBadRequest, err
+		}
 		raw, err := json.Marshal(api.ForkParams{
 			ID:          id,
 			Project:     req.Project,
@@ -550,7 +611,7 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 			FromBox:     req.FromBox,
 			Base:        req.Branch,
 			Worker:      req.Worker,
-			Credentials: []string{"*"},
+			Credentials: logins,
 			Egress:      egressMode,
 			Domains:     domains,
 			TTL:         req.TTL,
@@ -583,6 +644,10 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 			mem = 2048
 		}
 	}
+	logins, err := s.requestLogins(req.Credentials, "")
+	if err != nil {
+		return api.Box{}, http.StatusBadRequest, err
+	}
 	raw, err := json.Marshal(api.BootParams{
 		ID:          id,
 		Image:       image,
@@ -592,7 +657,7 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 		Worker:      req.Worker,
 		Egress:      egressMode,
 		Domains:     domains,
-		Credentials: []string{"*"},
+		Credentials: logins,
 		Agents:      true,
 		TTL:         req.TTL,
 	})
@@ -1592,20 +1657,21 @@ func (b *tokenMCPBackend) CreateBox(ctx context.Context, req mcpserver.CreateBox
 		return nil, err
 	}
 	hreq := createBoxHTTPRequest{
-		ID:        req.ID,
-		Project:   req.Project,
-		Image:     req.Image,
-		Branch:    req.Branch,
-		Worker:    req.Worker,
-		VCPUs:     req.VCPUs,
-		MemMiB:    req.MemMiB,
-		DiskBytes: req.DiskBytes,
-		From:      req.From,
-		FromBox:   req.FromBox,
-		Egress:    req.Egress,
-		Domains:   req.Domains,
-		DryRun:    req.DryRun,
-		TTL:       req.TTL,
+		ID:          req.ID,
+		Project:     req.Project,
+		Image:       req.Image,
+		Branch:      req.Branch,
+		Worker:      req.Worker,
+		VCPUs:       req.VCPUs,
+		MemMiB:      req.MemMiB,
+		DiskBytes:   req.DiskBytes,
+		From:        req.From,
+		FromBox:     req.FromBox,
+		Egress:      req.Egress,
+		Domains:     req.Domains,
+		Credentials: req.Credentials,
+		DryRun:      req.DryRun,
+		TTL:         req.TTL,
 	}
 	if t := req.Thread; t != nil {
 		hreq.Thread = &createThreadOpts{Agent: t.Agent, Cmd: t.Cmd, Model: t.Model, Provider: t.Provider, Prompt: t.Prompt}
@@ -1780,7 +1846,7 @@ func (b *tokenMCPBackend) ForkBox(ctx context.Context, req mcpserver.ForkBoxRequ
 	if err := b.checkBox("boxes:write", req.Box); err != nil {
 		return mcpserver.BoxInfo{}, err
 	}
-	box, _, _, err := b.s.forkBoxIdempotent(ctx, b.tok, strings.TrimSpace(req.IdempotencyKey), req.Box, forkHTTPRequest{Name: req.Name, Branch: req.Branch, Worker: req.Worker, TTL: req.TTL})
+	box, _, _, err := b.s.forkBoxIdempotent(ctx, b.tok, strings.TrimSpace(req.IdempotencyKey), req.Box, forkHTTPRequest{Name: req.Name, Branch: req.Branch, Worker: req.Worker, TTL: req.TTL, Credentials: req.Credentials})
 	if err != nil {
 		return mcpserver.BoxInfo{}, err
 	}

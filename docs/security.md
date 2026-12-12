@@ -8,7 +8,7 @@ The Linux machine and `hutchd` are trusted. Access to its SSH account, the API s
 
 Firecracker boxes use KVM and a jailer. Machines without KVM use gVisor, which has a different isolation boundary and does not support every VM workload. Root inside a box controls that box; it should not provide access to the machine or another box. Terminals within one box intentionally share its files and processes.
 
-Outbound public internet access is enabled. Private networks are blocked apart from explicitly granted `network.allow` targets. The keys proxy refuses machine addresses, loopback, metadata/link-local addresses, and the box slot networks even when named as allowed targets. With `network.egress = "allowlist"`, direct outbound traffic is dropped and the HTTPS proxy allows only `network.domains`, granted login hosts, and `network.allow`; `deny` allows only the last two. Open egress, the default, allows exfiltration of data the box can read.
+Outbound public internet access is enabled. Private networks are blocked apart from explicitly granted `network.allow` targets. The keys proxy refuses machine addresses, loopback, metadata/link-local addresses, and the box slot networks even when named as allowed targets. With `network.egress = "allowlist"`, direct outbound traffic is dropped and the HTTPS proxy allows only `network.domains`, granted login hosts, and `network.allow`; `deny` allows only the last two. "Granted login hosts" are those of the logins granted to that box; a box created with `credentials: []` has none. Open egress, the default, allows exfiltration of data the box can read.
 
 The machine exposes SSH. Forwarding a box service uses a listener on your own computer and that SSH connection. No public token-protected port service is included in this phase.
 
@@ -24,6 +24,10 @@ Important exceptions:
 - Old guest protocols and templates may retain real credentials. Rebuild templates and replace affected boxes; upgrading the daemon alone does not scrub old snapshots.
 - MCP key substitution depends on declared secret fields, recognized token values, known destination hosts, and HTTPS header use. Unsupported credentials remain real in boxes.
 - Project secret uploads, such as development `.env` files, remain real in boxes and their snapshots.
+
+## Running untrusted code
+
+A box made through `/v1` or MCP is granted every login on the machine unless the request says otherwise, and `egress: "deny"` still lets it reach the hosts of the logins it is granted: code in it can call GitHub, Anthropic or OpenAI as the account. To run code you don't trust, create the box with `"credentials": []` as well as `"egress": "deny"` (the same fields on `POST /v1/run` and `hutch_run_once`). The box then has no logins, the proxy has nothing to exchange, and `deny` reaches no host. `examples/code-runner/` does this. Any token with `boxes:write` can still grant a box any login, so give such a token only to services you trust with those accounts; a fork can't be granted a login its source lacks.
 
 Forks cannot reduce the credential grants of their source snapshot: raw credentials may still be inherited in its files or process memory. Build and publish a template with the intended grants first. This is deliberately conservative even for a snapshot believed to hold only placeholders; the current snapshot metadata does not establish that all real credentials are absent.
 
