@@ -476,6 +476,13 @@ func (s *Server) boxPlan(ctx context.Context, params json.RawMessage, _ *rpc.Out
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
+	if p.FromBox != "" {
+		source, err := s.liveBoxSource(p.FromBox)
+		if err != nil {
+			return nil, err
+		}
+		p.Project = source.Project
+	}
 	versions, err := s.store.templates(p.Project)
 	if err != nil {
 		return nil, err

@@ -88,11 +88,13 @@ export function CreateBoxModal({
   onCreated: (box: CreatedBox) => void;
 }) {
   const forkable = boxes.filter((b) => !b.kind);
-  const [sourceType, setSourceType] = useState<"project" | "box" | "image">(
+  const liveSources = forkable.filter((b) => b.state === "running" && b.project);
+  const [sourceType, setSourceType] = useState<"project" | "box" | "live" | "image">(
     initialProject || projects.length > 0 ? "project" : "image",
   );
   const [project, setProject] = useState(initialProject ?? projects.at(0)?.id ?? "");
   const [fromBox, setFromBox] = useState(forkable.find((b) => b.state !== "running")?.id ?? forkable.at(0)?.id ?? "");
+  const [liveBox, setLiveBox] = useState(liveSources.at(0)?.id ?? "");
   const [image, setImage] = useState("base");
   const [name, setName] = useState("");
   const [ttl, setTtl] = useState("");
@@ -111,6 +113,13 @@ export function CreateBoxModal({
   const [planning, setPlanning] = useState(false);
   const [plan, setPlan] = useState<BoxPlan | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const selectSource = (source: typeof sourceType) => {
+    setSourceType(source);
+    setPlan(null);
+  };
+  const liveBoxAvailable = liveSources.some((b) => b.id === liveBox);
+  const canPlan = sourceType === "project" || (sourceType === "live" && liveBoxAvailable);
 
   const buildRequest = (): CreateBoxRequest => {
     const domains = domainsRaw
@@ -132,6 +141,7 @@ export function CreateBoxModal({
       id: name.trim() || undefined,
       project: sourceType === "project" && project ? project : undefined,
       from: sourceType === "box" && fromBox ? fromBox : undefined,
+      from_box: sourceType === "live" && liveBoxAvailable ? liveBox : undefined,
       image: sourceType === "image" ? image.trim() || "base" : undefined,
       branch: sourceType === "project" ? branch.trim() || undefined : undefined,
       vcpus: sourceType === "image" ? Number.parseInt(vcpus, 10) || undefined : undefined,
@@ -189,14 +199,17 @@ export function CreateBoxModal({
 
         <div>
           <label className={label}>Source</label>
-          <div className="grid grid-cols-3 gap-2">
-            <button type="button" disabled={projects.length === 0} onClick={() => setSourceType("project")} className={seg(sourceType === "project")}>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <button type="button" disabled={projects.length === 0} onClick={() => selectSource("project")} className={seg(sourceType === "project")}>
               Project template
             </button>
-            <button type="button" disabled={forkable.length === 0} onClick={() => setSourceType("box")} className={seg(sourceType === "box")}>
+            <button type="button" disabled={forkable.length === 0} onClick={() => selectSource("box")} className={seg(sourceType === "box")}>
               Fork a box
             </button>
-            <button type="button" onClick={() => setSourceType("image")} className={seg(sourceType === "image")}>
+            <button type="button" disabled={liveSources.length === 0} onClick={() => selectSource("live")} className={seg(sourceType === "live")}>
+              Copy Git work
+            </button>
+            <button type="button" onClick={() => selectSource("image")} className={seg(sourceType === "image")}>
               Base image
             </button>
           </div>
@@ -234,6 +247,22 @@ export function CreateBoxModal({
               options={forkable.map((b) => ({ value: b.id, label: `${b.id} · ${b.state}${b.project ? ` · ${b.project}` : ""}` }))}
             />
             <p className="mt-1.5 text-[11.5px] text-ink-3">The copy starts from the box's latest snapshot. Put an awake box to sleep first to include its recent work.</p>
+          </div>
+        )}
+        {sourceType === "live" && (
+          <div>
+            <label className={label}>Running project box</label>
+            <PixelSelect
+              ariaLabel="Running project box"
+              value={liveBox}
+              onChange={(v) => {
+                setLiveBox(v);
+                setPlan(null);
+              }}
+              icon={<BoxIcon />}
+              options={liveSources.map((b) => ({ value: b.id, label: `${b.id} · ${b.project}` }))}
+            />
+            <p className="mt-1.5 text-[11.5px] text-ink-3">Starts from the project template with this box’s branch and uncommitted Git work. The source keeps running.</p>
           </div>
         )}
         {sourceType === "image" && (
@@ -373,8 +402,8 @@ export function CreateBoxModal({
           <button
             type="button"
             onClick={() => void handlePlan()}
-            disabled={sourceType !== "project" || planning}
-            title={sourceType !== "project" ? "Plans are for project boxes" : "hutch new --dry-run"}
+            disabled={!canPlan || planning}
+            title={!canPlan ? "Plans are for project boxes" : "hutch new --dry-run"}
             className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink-2 hover:border-line-strong hover:text-ink disabled:opacity-40"
           >
             {planning ? "Planning..." : "Dry run"}
@@ -389,7 +418,7 @@ export function CreateBoxModal({
             </button>
             <button
               type="submit"
-              disabled={submitting || (sourceType === "box" && !fromBox)}
+              disabled={submitting || (sourceType === "box" && !fromBox) || (sourceType === "live" && !liveBoxAvailable)}
               className="h-11 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
             >
               {submitting ? "Creating..." : "Create box"}

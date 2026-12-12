@@ -529,7 +529,7 @@ func (s *Server) execWithStdin(ctx context.Context, id string, argv []string, da
 		return execHTTPResponse{}, err
 	}
 	var stdout, stderr strings.Builder
-	code, err := execInWithStdin(ctx, wk, api.ExecParams{ID: id, Argv: argv, User: "dev"}, data, &stdout, &stderr)
+	code, err := execInWithStdin(ctx, wk, api.ExecParams{ID: id, Argv: argv, User: "dev"}, bytes.NewReader(data), &stdout, &stderr)
 	if err != nil {
 		return execHTTPResponse{}, err
 	}
@@ -537,7 +537,7 @@ func (s *Server) execWithStdin(ctx context.Context, id string, argv []string, da
 }
 
 // execInWithStdin runs p in the box wk is on with data on its stdin.
-func execInWithStdin(ctx context.Context, wk *workerConn, p api.ExecParams, data []byte, stdout, stderr io.Writer) (int, error) {
+func execInWithStdin(ctx context.Context, wk *workerConn, p api.ExecParams, data io.Reader, stdout, stderr io.Writer) (int, error) {
 	wc, err := rpc.OpenStream(ctx, wk.sess, api.BoxExecIn, p)
 	if err != nil {
 		return 0, err
@@ -545,9 +545,18 @@ func execInWithStdin(ctx context.Context, wk *workerConn, p api.ExecParams, data
 	defer wc.Close()
 	stop := context.AfterFunc(ctx, func() { _ = wc.Close() })
 	defer stop()
-	for off := 0; off < len(data); off += stdinChunkBytes {
-		end := min(off+stdinChunkBytes, len(data))
-		if err := wire.Write(wc, guestproto.Input{Type: guestproto.InputStdin, Data: data[off:end]}); err != nil {
+	buf := make([]byte, stdinChunkBytes)
+	for {
+		n, err := data.Read(buf)
+		if n > 0 {
+			if err := wire.Write(wc, guestproto.Input{Type: guestproto.InputStdin, Data: buf[:n]}); err != nil {
+				return 0, err
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
 			return 0, err
 		}
 	}

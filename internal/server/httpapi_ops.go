@@ -394,7 +394,17 @@ type boxPlanHTTPResponse struct {
 	Domains  []string        `json:"domains,omitempty"`
 }
 
-func (s *Server) planBoxFromReq(ctx context.Context, req createBoxHTTPRequest) (boxPlanHTTPResponse, int, error) {
+func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req createBoxHTTPRequest) (boxPlanHTTPResponse, int, error) {
+	if req.FromBox != "" {
+		if status, err := req.authorizeFromBox(tok); err != nil {
+			return boxPlanHTTPResponse{}, status, err
+		}
+		source, err := s.liveBoxSource(req.FromBox)
+		if err != nil {
+			return boxPlanHTTPResponse{}, 0, err
+		}
+		req.Project = source.Project
+	}
 	if strings.TrimSpace(req.Project) == "" {
 		return boxPlanHTTPResponse{}, http.StatusBadRequest, errors.New("a dry run needs a project: forks and image boots start where the source box or image is")
 	}

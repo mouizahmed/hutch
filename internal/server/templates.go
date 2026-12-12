@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -525,7 +526,7 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 
 // forkProject creates a box from the project's newest template version and checks
 // out its branch. A failing on-create.sh is reported, not fatal: the box is usable.
-func (s *Server) forkProject(ctx context.Context, p api.ForkParams, stdout, stderr io.Writer) (api.Box, error) {
+func (s *Server) forkProject(ctx context.Context, p api.ForkParams, liveSource api.Box, stdout, stderr io.Writer) (api.Box, error) {
 	versions, err := s.store.templates(p.Project)
 	if err != nil {
 		return api.Box{}, err
@@ -537,6 +538,16 @@ func (s *Server) forkProject(ctx context.Context, p api.ForkParams, stdout, stde
 	if err := s.forkLogins(v.Box, p.Credentials); err != nil {
 		return api.Box{}, err
 	}
+	var work *os.File
+	if liveSource.ID != "" {
+		step(stdout, "read Git work from %s", liveSource.ID)
+		work, err = s.captureBoxWork(ctx, liveSource, v.Commit)
+		if err != nil {
+			return api.Box{}, err
+		}
+		defer os.Remove(work.Name())
+		defer work.Close()
+	}
 	w, release, source, err := s.versionWorker(ctx, v, p.Worker, p.ID, stderr)
 	if err != nil {
 		return api.Box{}, err
@@ -544,13 +555,13 @@ func (s *Server) forkProject(ctx context.Context, p api.ForkParams, stdout, stde
 	defer release()
 	s.hostProject(ctx, w, p.Project)
 	uid := "b-" + randomHex(8)
-	p.Source, p.Store = source, s.boxStore(p.Project, uid, "")
+	p.FromBox, p.Source, p.Store = "", source, s.boxStore(p.Project, uid, "")
 	b, err := s.callForBox(ctx, w, api.BoxFork, p)
 	if err != nil {
 		return b, err
 	}
 	// Until it's on its branch, a box is no use.
-	if err := s.finish(ctx, b.ID, api.BoxFork, func() error { return s.finishFork(ctx, w, &b, p, v, uid, stdout, stderr) }); err != nil {
+	if err := s.finish(ctx, b.ID, api.BoxFork, func() error { return s.finishFork(ctx, w, &b, p, v, uid, work, liveSource.Base, stdout, stderr) }); err != nil {
 		return api.Box{}, err
 	}
 	if s.run(ctx, w, b.ID, api.ExecParams{Dir: workspace, Argv: []string{"test", "-f", ".hutch/on-create.sh"}}, io.Discard, io.Discard) == nil {
@@ -562,7 +573,7 @@ func (s *Server) forkProject(ctx context.Context, p api.ForkParams, stdout, stde
 	return b, nil
 }
 
-func (s *Server) finishFork(ctx context.Context, w *workerConn, b *api.Box, p api.ForkParams, v api.Template, uid string, stdout, stderr io.Writer) error {
+func (s *Server) finishFork(ctx context.Context, w *workerConn, b *api.Box, p api.ForkParams, v api.Template, uid string, work *os.File, liveBase string, stdout, stderr io.Writer) error {
 	if err := s.store.putMeta(b.ID, boxMeta{project: p.Project, commit: v.Commit, version: v.Version, uid: uid}); err != nil {
 		return err
 	}
@@ -573,7 +584,9 @@ func (s *Server) finishFork(ctx context.Context, w *workerConn, b *api.Box, p ap
 		return err
 	}
 	var err error
-	if p.Branch != "" {
+	if work != nil {
+		b.Branch, b.Base, err = s.applyBoxWork(ctx, w, b.ID, liveBase, work)
+	} else if p.Branch != "" {
 		step(stdout, "your changes")
 		b.Branch, b.Base, err = s.takeOverBranch(ctx, w, b.ID, p, stderr)
 	} else {

@@ -159,6 +159,10 @@ func toolDefinitions() []toolDefinition {
 						"type":        "string",
 						"description": "Optional box ID to copy into the new box.",
 					},
+					"from_box": map[string]any{
+						"type":        "string",
+						"description": "Optional running project box ID. Use its project template and copy its current branch, commits, and uncommitted Git work.",
+					},
 					"egress": map[string]any{
 						"type":        "string",
 						"enum":        []string{"open", "allowlist", "deny"},

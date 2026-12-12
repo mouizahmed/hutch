@@ -98,13 +98,19 @@ func listBoxes(ctx context.Context, sess *yamux.Session) ([]api.Box, error) {
 }
 
 func boxCommands() []*cobra.Command {
-	var name, from, image, on, ttl string
+	var name, from, fromBox, image, on, ttl string
 	var cpus, memMiB int
 	var dryRun bool
 	var agent agentFlags
 	newCmd := &cobra.Command{
-		Use:     `new ["<prompt>"]`,
-		Short:   "Create a box and start an agent in it",
+		Use:   `new ["<prompt>"]`,
+		Short: "Create a box and start an agent in it",
+		Long: `Create a box and start an agent in it.
+
+With --from-box, start from the running source box's project template. The new
+box gets the source's checked-out branch, commits, staged and unstaged changes,
+and untracked files that Git doesn't ignore. The source stays running and its
+checkout is unchanged.`,
 		GroupID: "boxes",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
@@ -129,10 +135,10 @@ func boxCommands() []*cobra.Command {
 			if err != nil {
 				return err
 			}
-			if dryRun && (image != "" || from != "" || repo == nil) {
-				return fmt.Errorf("--dry-run plans a box from this project's template: run it in a checkout, without --from or --image")
+			if dryRun && (image != "" || from != "" || (repo == nil && fromBox == "")) {
+				return fmt.Errorf("--dry-run needs a project checkout or --from-box and cannot be used with --from or --image")
 			}
-			if image == "" && from == "" && repo == nil {
+			if image == "" && from == "" && fromBox == "" && repo == nil {
 				image = api.DefaultImage
 			}
 			if image != "" {
@@ -158,9 +164,12 @@ func boxCommands() []*cobra.Command {
 					}
 					return err
 				}
-			} else if from == "" && repo != nil {
-				p := api.ForkParams{Project: repo.ID, Path: laptopPath(repo.Root), Base: cfg.String("base"), ID: name, Idle: idle, Credentials: cfg.List("credentials"),
+			} else if from == "" {
+				p := api.ForkParams{FromBox: fromBox, ID: name, Idle: idle, Credentials: cfg.List("credentials"),
 					Allow: cfg.List("network.allow"), Egress: keys.EgressMode(cfg.String("network.egress")), Domains: cfg.List("network.domains"), Worker: on, TTL: ttl}
+				if fromBox == "" && repo != nil {
+					p.Project, p.Path, p.Base = repo.ID, laptopPath(repo.Root), cfg.String("base")
+				}
 				if err := checkAllow(p.Allow); err != nil {
 					return err
 				}
@@ -187,12 +196,13 @@ func boxCommands() []*cobra.Command {
 	agent.register(newCmd)
 	newCmd.Flags().StringVar(&name, "name", "", "box name (default: generated, like quiet-fox)")
 	newCmd.Flags().StringVar(&from, "from", "", "sleeping box to fork from (default: this project's template; outside a project, the base image)")
+	newCmd.Flags().StringVar(&fromBox, "from-box", "", "running project box whose branch and uncommitted Git work the new box starts with")
 	newCmd.Flags().StringVar(&image, "image", "", "cold boot from this image on the machine instead of forking")
 	newCmd.Flags().IntVar(&cpus, "cpus", 0, "vCPUs (with --image; default: size.cpu)")
 	newCmd.Flags().IntVar(&memMiB, "mem", 0, "memory in MiB (with --image; default: size.memory)")
 	newCmd.Flags().StringVar(&on, "on", "", "the machine to start it on (hutch machine lists them); it queues there while that machine is full")
 	newCmd.Flags().StringVar(&ttl, "ttl", "", "remove the box after this long, running or asleep, with its snapshots (like 1h or 2d)")
-	newCmd.MarkFlagsMutuallyExclusive("from", "image")
+	newCmd.MarkFlagsMutuallyExclusive("from", "from-box", "image")
 	newCmd.Flags().BoolVar(&dryRun, "dry-run", false, "print what would happen (template, logins, network) and start nothing")
 
 	var forkName, forkBranch, forkOn, forkTTL string
@@ -791,6 +801,9 @@ func printPlan(ctx context.Context, sess *yamux.Session, cfg *config.Config, p a
 		{"Logins", strings.Join(p.Credentials, ", ")},
 		{"Egress", egress},
 		{"Private targets", allow},
+	}
+	if p.FromBox != "" {
+		rows = append(rows, [2]string{"Git work from", p.FromBox})
 	}
 	writeTable("", func(tw io.Writer) {
 		for _, r := range rows {
