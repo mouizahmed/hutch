@@ -4,7 +4,7 @@ Hutch exposes three layered integration surfaces so external ADEs, coding agents
 
 1. **HTTP/JSON + SSE Control Plane (`/v1/...`)** with scoped bearer tokens and OpenAPI 3.1.
 2. **Headless Structured Agent Runner (`hutch run`, `POST /v1/boxes/{id}/run`)** normalizing Claude Code, Codex, and OpenCode JSON streams.
-3. **MCP Server (`hutch mcp` stdio and `POST /mcp` Streamable HTTP)** exposing 17 sandbox, machine and agent tools.
+3. **MCP Server (`hutch mcp` stdio and `POST /mcp` Streamable HTTP)** exposing sandbox, machine and agent tools.
 
 ---
 
