@@ -87,5 +87,5 @@ echo
 echo "==> $review: REVIEW.md"
 hutch exec "$review" -- cat /workspace/REVIEW.md
 echo
-echo "Boxes: $spec, $code (asleep) and $review. Remove them with:"
+echo "Boxes: $spec and $code (both asleep), and $review. Remove them with:"
 echo "  hutch rm -f $spec; hutch rm -f $code; hutch rm -f $review"
