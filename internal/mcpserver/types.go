@@ -273,6 +273,7 @@ type Backend interface {
 	WakeBox(ctx context.Context, id string) (BoxInfo, error)
 	SleepBox(ctx context.Context, id string) (BoxInfo, error)
 	RemoveBox(ctx context.Context, id string, force bool) error
+	RemoveTemplateVersion(ctx context.Context, project string, version int, force bool) error
 	Exec(ctx context.Context, req ExecRequest) (ExecResult, error)
 	StartCommand(ctx context.Context, req ExecRequest) (CommandInfo, error)
 	GetCommand(ctx context.Context, box, id string) (CommandInfo, error)

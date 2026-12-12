@@ -4,7 +4,7 @@ Hutch exposes three layered integration surfaces so external ADEs, coding agents
 
 1. **HTTP/JSON + SSE Control Plane (`/v1/...`)** with scoped bearer tokens and OpenAPI 3.1.
 2. **Headless Structured Agent Runner (`hutch run`, `POST /v1/boxes/{id}/run`)** normalizing Claude Code, Codex, and OpenCode JSON streams.
-3. **MCP Server (`hutch mcp` stdio and `POST /mcp` Streamable HTTP)** exposing sandbox, machine and agent tools.
+3. **MCP Server (`hutch mcp` stdio and `POST /mcp` Streamable HTTP)** exposing sandbox, template, machine and agent tools.
 
 ---
 
@@ -64,6 +64,7 @@ Scopes: `admin`, `boxes:read`, `boxes:write`, `exec`, `run`, `events`. Add `--bo
 - `GET /v1/boxes/{id}/git/{status,diff,branches,log,stashes,...}`, `POST /v1/boxes/{id}/git/{op}`, `POST /v1/boxes/{id}/git/apply` — read a box's git state and stage, commit, branch, fetch, pull (fast-forward only) and push (never forced); also `git/worktrees`, `git/blame`, `git/compare`, `git/commits/{sha}`, `git/pr` and `git/pr-draft`
 - `GET/PATCH /v1/boxes/{id}/network`, `GET /v1/boxes/{id}/ports/{port}/link`, `PATCH/DELETE /v1/boxes/{id}/threads/{n}`, `POST /v1/boxes/{id}/threads/{n}/resume`, `GET /v1/boxes/{id}/workspace/stat` — egress and inbound settings, preview links, thread rename/delete/resume, and a file's size and revision
 - `/v1/projects/*` — create, delete, detail, GitHub repos, template build/snapshot/doctor (SSE) and secret files
+- `DELETE /v1/projects/templates/{version}?project=…` — remove a project template version. Requires `boxes:write` and a token without a box allowlist. The newest version is protected. Use `force=true` to remove a base version that boxes still use.
 - `/v1/user*`, `/v1/auth*`, `GET /v1/agents`, `/v1/session` — user layer (config files, MCP servers, git identity), logins and OAuth, agent adapters, and the console's session cookie (all but `/v1/agents` and `/v1/session` need `admin`)
 - `/v1/workers/*`, `POST /v1/config/validate` — enroll, drain, undrain and remove machines; check a config document (`admin`)
 - `GET /v1/events` — SSE stream of box/thread/worker updates, an `operation` event each time a long operation starts or ends, and a `finished` event each time an agent's task ends: it ended a turn and the verify loop, if it checked the turn, settled, or it exited. `finished` carries the `thread` and `finished: {"verify": "passed" | "failed" | "pending" | "none", "attempts": n}`, where `pending` is CI still running at `verify.ci_timeout`, `none` is nothing checked, and `attempts` counts the times the checks ran
@@ -174,7 +175,7 @@ Normalized event types: `session`, `text`, `thinking`, `tool_use`, `tool_result`
 
 ## 3. MCP Server (`hutch mcp`)
 
-`hutch mcp` runs a standard JSON-RPC 2.0 MCP server (`protocolVersion: 2025-03-26`) exposing 20 tools (`hutch_list_machines`, `hutch_drain_machine`, `hutch_undrain_machine`, `hutch_list_boxes`, `hutch_get_box`, `hutch_list_operations`, `hutch_get_operation`, `hutch_create_box`, `hutch_exec`, `hutch_run_once`, `hutch_get_command`, `hutch_run_agent`, `hutch_read_file`, `hutch_write_file`, `hutch_git_diff`, `hutch_wake_box`, `hutch_sleep_box`, `hutch_remove_box`, `hutch_fork_box`, `hutch_wait`) and resources (`hutch://boxes`, `hutch://boxes/{id}`).
+`hutch mcp` runs a standard JSON-RPC 2.0 MCP server (`protocolVersion: 2025-03-26`) exposing 21 tools (`hutch_list_machines`, `hutch_drain_machine`, `hutch_undrain_machine`, `hutch_list_boxes`, `hutch_get_box`, `hutch_list_operations`, `hutch_get_operation`, `hutch_create_box`, `hutch_exec`, `hutch_run_once`, `hutch_get_command`, `hutch_run_agent`, `hutch_read_file`, `hutch_write_file`, `hutch_git_diff`, `hutch_wake_box`, `hutch_sleep_box`, `hutch_remove_box`, `hutch_remove_template_version`, `hutch_fork_box`, `hutch_wait`) and resources (`hutch://boxes`, `hutch://boxes/{id}`).
 
 - `hutch_list_machines` requires `boxes:read` and excludes removed machines. Each entry gives the ID, name, online, lead and draining flags, runtime, CPU count, free memory in MiB and free disk in bytes. Free memory estimates capacity from awake boxes' reservations, using reported usage for gVisor when available. Placement also applies the machine’s configured limits. Pass the name of an online, non-draining machine with a compatible runtime and sufficient capacity as `worker` to `hutch_fork_box`.
 - `hutch_drain_machine` and `hutch_undrain_machine` require `admin` and take a machine `id`. Draining stops new placements. Undraining allows them again.

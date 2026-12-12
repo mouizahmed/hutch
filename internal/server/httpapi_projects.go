@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +23,8 @@ import (
 )
 
 const maxWebRecipeBytes = 8 << 20
+
+const templateRemovalBoxScopeError = "forbidden: removing a template version requires a token without a box allowlist"
 
 var githubAPIBase = "https://api.github.com"
 
@@ -669,6 +672,37 @@ func (s *Server) httpProjectTemplateSnapshot(w http.ResponseWriter, r *http.Requ
 		t := res.(api.Template)
 		return opDoneHTTPResponse{Template: &t}, nil
 	})
+}
+
+func (s *Server) httpRemoveTemplateVersion(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	if len(tok.Boxes) > 0 {
+		writeJSONError(w, http.StatusForbidden, templateRemovalBoxScopeError)
+		return
+	}
+	query := r.URL.Query()
+	project := strings.TrimSpace(query.Get("project"))
+	if project == "" {
+		writeJSONError(w, http.StatusBadRequest, "project query parameter is required")
+		return
+	}
+	version, err := strconv.Atoi(strings.TrimPrefix(r.PathValue("version"), "v"))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "version must be a positive number, like v2")
+		return
+	}
+	var force bool
+	if query.Has("force") {
+		force, err = strconv.ParseBool(query.Get("force"))
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, "force must be a boolean")
+			return
+		}
+	}
+	if err := s.removeTemplateVersion(r.Context(), api.TemplateRmParams{Project: project, Version: version, Force: force}); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, deletedHTTPResponse{Deleted: true})
 }
 
 func (s *Server) httpProjectDoctor(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {

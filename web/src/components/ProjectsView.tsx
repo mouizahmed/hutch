@@ -16,6 +16,7 @@ import {
   PixelTrash as Trash2,
   PixelWarning as AlertTriangle,
 } from "./PixelIcons";
+import { ModalFrame } from "./Modals";
 import {
   api,
   type Box,
@@ -804,6 +805,7 @@ export function ProjectDetailPage({
   const [customRef, setCustomRef] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [versionToRemove, setVersionToRemove] = useState<number | null>(null);
 
   // Secret form state
   const [showAddSecret, setShowAddSecret] = useState(false);
@@ -1205,12 +1207,13 @@ export function ProjectDetailPage({
                 <th className="px-5 py-3">Image</th>
                 <th className="px-5 py-3">Secrets</th>
                 <th className="px-5 py-3 text-right">Created</th>
+                <th className="px-5 py-3"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line text-[13.5px]">
               {detail.templates.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-5 py-6 text-center text-ink-3">
+                  <td colSpan={7} className="px-5 py-6 text-center text-ink-3">
                     No template snapshots yet. Click <span className="text-ink-2">Snapshot</span>{" "}
                     above to build and freeze v1.
                   </td>
@@ -1245,6 +1248,18 @@ export function ProjectDetailPage({
                         hour: "2-digit",
                         minute: "2-digit",
                       })}
+                    </td>
+                    <td className="px-5 py-3.5 text-right">
+                      {i > 0 && (
+                        <button
+                          type="button"
+                          aria-label={`Remove template v${t.version}`}
+                          onClick={() => setVersionToRemove(t.version)}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] text-ink-3 hover:bg-err-bg hover:text-err"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))
@@ -1430,6 +1445,18 @@ export function ProjectDetailPage({
         )}
       </div>
 
+      {versionToRemove !== null && (
+        <RemoveTemplateVersionModal
+          project={projectId}
+          version={versionToRemove}
+          onClose={() => setVersionToRemove(null)}
+          onRemoved={() => {
+            onNotify(`Removed template v${versionToRemove}`);
+            void load();
+          }}
+        />
+      )}
+
       {/* Delete Project Confirmation Modal */}
       {confirmDelete && (
         <div
@@ -1472,5 +1499,78 @@ export function ProjectDetailPage({
         </div>
       )}
     </div>
+  );
+}
+
+function RemoveTemplateVersionModal({
+  project,
+  version,
+  onClose,
+  onRemoved,
+}: {
+  project: string;
+  version: number;
+  onClose: () => void;
+  onRemoved: () => void;
+}) {
+  const [force, setForce] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const remove = async (event: React.SubmitEvent) => {
+    event.preventDefault();
+    setSubmitting(true);
+    setError(null);
+    try {
+      await api.removeTemplateVersion(project, version, force);
+      onRemoved();
+      onClose();
+    } catch (err) {
+      setError(errText(err, "Failed to remove template version"));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const close = () => {
+    if (!submitting) onClose();
+  };
+
+  return (
+    <ModalFrame title={`Remove template v${version}?`} onClose={close}>
+      <form className="space-y-4 text-[13.5px] text-ink-2" onSubmit={(event) => void remove(event)}>
+        <p>This permanently removes the version and all its builds.</p>
+        <label className="flex items-start gap-2">
+          <input
+            type="checkbox"
+            className="mt-1"
+            checked={force}
+            disabled={submitting}
+            onChange={(event) => setForce(event.target.checked)}
+          />
+          <span>
+            Remove even if boxes were forked from this version. Moving or handing off those boxes later may fail.
+          </span>
+        </label>
+        {error && <p role="alert" className="text-err">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={onClose}
+            className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] hover:text-ink"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={submitting}
+            className="h-11 rounded-[2px] border border-err-line bg-err-bg px-4 text-[14px] font-medium text-err hover:opacity-90 disabled:opacity-40"
+          >
+            {submitting ? "Removing..." : "Remove version"}
+          </button>
+        </div>
+      </form>
+    </ModalFrame>
   );
 }

@@ -1102,6 +1102,13 @@ export class HutchAPI {
       method: "DELETE",
     });
   }
+  removeTemplateVersion(project: string, version: number, force: boolean) {
+    const query = new URLSearchParams({ project });
+    if (force) query.set("force", "true");
+    return this.request<{ deleted: boolean }>(`/v1/projects/templates/${version}?${query}`, {
+      method: "DELETE",
+    });
+  }
   upsertProjectSecret(body: {
     project: string;
     path: string;
