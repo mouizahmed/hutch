@@ -234,3 +234,22 @@ func TestOpenCodeStartPrompt(t *testing.T) {
 		t.Errorf("HeadlessArgv = %q, want %q", got, want)
 	}
 }
+
+func TestSeedForGuest(t *testing.T) {
+	for _, c := range []struct {
+		seed  Seed
+		guest int
+		want  bool
+	}{
+		{Seed{}, 0, true},
+		{Seed{MinGuest: 5}, 4, false},
+		{Seed{MinGuest: 5}, 5, true},
+		{Seed{BelowGuest: 5}, 4, true},
+		{Seed{BelowGuest: 5}, 5, false},
+		{Seed{BelowGuest: 5}, 0, true}, // a guest that can't say
+	} {
+		if got := c.seed.For(c.guest); got != c.want {
+			t.Errorf("%+v.For(%d) = %v, want %v", c.seed, c.guest, got, c.want)
+		}
+	}
+}

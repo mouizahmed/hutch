@@ -287,6 +287,16 @@ type MCPFields struct {
 type Seed struct {
 	File  string         `toml:"file"`
 	Merge map[string]any `toml:"merge"`
+	// MinGuest and BelowGuest limit it to boxes whose hutch-guest speaks at
+	// least, or less than, that protocol version (guestproto.Version): a box
+	// keeps the guest its template was built with. Zero is no limit.
+	MinGuest   int `toml:"min_guest"`
+	BelowGuest int `toml:"below_guest"`
+}
+
+// For reports whether the seed applies to a box whose hutch-guest speaks guest.
+func (s Seed) For(guest int) bool {
+	return guest >= s.MinGuest && (s.BelowGuest == 0 || guest < s.BelowGuest)
 }
 
 // Agent reports whether the adapter starts threads; some only log in (gh).

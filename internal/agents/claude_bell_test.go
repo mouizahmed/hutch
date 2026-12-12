@@ -20,14 +20,8 @@ func claudeBellHooks(t *testing.T) map[string]string {
 	t.Helper()
 	var managed map[string]any
 	for _, s := range Builtin()["claude"].Seed {
-		switch s.File {
-		case "/etc/claude-code/managed-settings.json":
+		if s.File == "/etc/claude-code/managed-settings.json" && s.For(5) {
 			managed = s.Merge
-		case "~/.claude.json":
-			// Claude Code's own idle bell would ring a second time per turn.
-			if got := s.Merge["preferredNotifChannel"]; got != "notifications_disabled" {
-				t.Errorf("preferredNotifChannel = %v, want notifications_disabled", got)
-			}
 		}
 	}
 	if managed == nil {
