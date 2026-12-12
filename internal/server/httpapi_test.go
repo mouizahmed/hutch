@@ -1438,3 +1438,54 @@ func TestDefaultBoxResizeWaitsForRoom(t *testing.T) {
 		t.Fatalf("small = %+v (%v)", b, err)
 	}
 }
+
+func TestHTTPPinnedBoxTooLarge(t *testing.T) {
+	s := newTestServer(t)
+	for _, w := range []api.Worker{
+		{ID: "w-big", Name: "big", CPUs: 8, MemMiB: 16384},
+		{ID: "w-small", Name: "small", CPUs: 2, MemMiB: 4096},
+	} {
+		serveWorkerWithStreams(t, s, w.ID, w, rpc.Mux{}, nil)
+	}
+	admin, err := s.createToken(api.TokenCreateParams{Name: "admin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(s.HTTPHandler())
+	defer ts.Close()
+	resp := doHTTPJSON(t, http.MethodPost, ts.URL+"/v1/boxes", admin.Secret, map[string]any{
+		"id": "too-big", "image": "base", "vcpus": 1, "mem_mib": 4096, "worker": "small",
+	})
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "small: 2 vCPUs") || !strings.Contains(string(body), "for boxes") {
+		t.Fatalf("status %d: %s", resp.StatusCode, body)
+	}
+}
+
+// A resize that cannot wake on its own machine must fail even if a larger,
+// currently full machine elsewhere in the fleet could eventually take it.
+func TestBoxResizeTooLargeForOwnMachine(t *testing.T) {
+	s := newTestServer(t)
+	for _, w := range []api.Worker{
+		{ID: "w-big", Name: "big", CPUs: 8, MemMiB: 16384},
+		{ID: "w-small", Name: "small", CPUs: 2, MemMiB: 4096},
+	} {
+		serveWorkerWithStreams(t, s, w.ID, w, rpc.Mux{}, nil)
+	}
+	for _, b := range []api.Box{
+		{ID: "busy", Worker: "w-big", State: api.BoxRunning, VCPUs: 1, MemMiB: 14000},
+		{ID: "resizing", Worker: "w-small", State: api.BoxRunning, Kind: api.BoxWork, VCPUs: 1, MemMiB: 1024},
+	} {
+		if err := s.store.putBox(b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, _ := json.Marshal(api.ResizeParams{ID: "resizing", MemMiB: 4096})
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	_, err := s.boxResize(ctx, raw, nil)
+	if rpc.KindOf(err) != rpc.Invalid || !strings.Contains(err.Error(), "small: 2 vCPUs") {
+		t.Fatalf("resize: %v", err)
+	}
+}

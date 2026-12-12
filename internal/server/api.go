@@ -292,7 +292,7 @@ func (s *Server) bootBox(ctx context.Context, params json.RawMessage, out *rpc.O
 		return s.forkDefault(ctx, p, creds, out)
 	}
 	n := need{memMiB: p.MemMiB, vcpus: p.VCPUs}
-	if err := s.checkFits(n); err != nil {
+	if err := s.checkFits(n, p.Worker); err != nil {
 		return nil, err
 	}
 	_, stderr := out.Writers()

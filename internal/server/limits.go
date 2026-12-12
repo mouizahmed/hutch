@@ -59,6 +59,11 @@ func (s *Server) limitInt(key string) (int64, error) {
 // placeWait places a box, waiting (queued, with a notification) while a limit is
 // reached or the workers (or the one requested) are full. It returns when the box can start, or ctx ends.
 func (s *Server) placeWait(ctx context.Context, n need, requested, box string, out io.Writer) (*workerConn, func(), error) {
+	if requested != "" {
+		if err := s.checkFits(n, requested); err != nil {
+			return nil, nil, err
+		}
+	}
 	reason := ""
 	for {
 		w, release, err := s.place(n, requested)
