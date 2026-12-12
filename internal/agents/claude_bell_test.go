@@ -1,3 +1,5 @@
+//go:build linux
+
 package agents
 
 import (
@@ -6,7 +8,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"runtime"
 	"testing"
 	"time"
 
@@ -17,9 +18,6 @@ import (
 // event.
 func claudeBellHooks(t *testing.T) map[string]string {
 	t.Helper()
-	if runtime.GOOS != "linux" {
-		t.Skip("the hooks run in a box: Linux")
-	}
 	var managed map[string]any
 	for _, s := range Builtin()["claude"].Seed {
 		switch s.File {

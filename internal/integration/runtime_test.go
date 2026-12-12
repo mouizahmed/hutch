@@ -213,6 +213,17 @@ func TestRuntime(t *testing.T) {
 	}
 	t.Log("cold boot, warm sleep/wake, fork memory, separate disks, and identity passed")
 
+	// A terminal is its user's, so a process of theirs with no terminal (a
+	// Claude Code hook, in its own session) can ring the bell on it by path.
+	var term api.Thread
+	mustCall(t, api.ThreadNew, api.ThreadParams{Box: parent, Cmd: `stat -c %U "$(tty)" > /tmp/tty-owner
+setsid -w sh -c 'printf "\a" > "$(readlink /proc/$PPID/fd/1)"' && echo rang > /tmp/tty-rang
+sleep 600`}, &term)
+	if got := inBox(t, parent, `for i in $(seq 50); do test -s /tmp/tty-rang && break; sleep 0.2; done; cat /tmp/tty-owner /tmp/tty-rang`); got != "dev\nrang" {
+		t.Fatalf("terminal owner and bell by path: %q", got)
+	}
+	t.Log("a terminal belongs to its user, who can ring its bell without one")
+
 	sentinel := filepath.Join("/tmp", parent+"-host-only")
 	remote(t, "touch", sentinel)
 	t.Cleanup(func() { exec.Command("ssh", os.Getenv("HUTCH_MACHINE"), "sudo", "rm", "-f", sentinel).Run() })

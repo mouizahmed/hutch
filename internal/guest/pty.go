@@ -36,7 +36,7 @@ func runPTY(conn net.Conn, p guestproto.PTY) error {
 
 	cmd := proc{argv: p.Argv, user: u, dir: p.Dir, term: term, env: p.Env}.cmd(context.Background())
 
-	tty, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: uint16(p.Rows), Cols: uint16(p.Cols)})
+	tty, err := startTerminal(cmd, u, &pty.Winsize{Rows: uint16(p.Rows), Cols: uint16(p.Cols)})
 	if err != nil {
 		return err
 	}
