@@ -192,9 +192,9 @@ func (m *monitor) check(ctx context.Context, server *atomic.Pointer[yamux.Sessio
 					m.uploads.kick()
 				}
 			} else if m.dueCheckpoint(b) {
-				if cp, err := m.w.Checkpoint(ctx, b.ID); err != nil {
+				if cp, err := m.w.TryCheckpoint(ctx, b.ID); err != nil {
 					log.Printf("checkpoint %s: %v", b.ID, err)
-				} else {
+				} else if cp != nil {
 					r.Box = toAPI(m.w, cp)
 					m.uploads.kick()
 				}

@@ -404,6 +404,24 @@ func (w *Worker) Checkpoint(ctx context.Context, id string) (*Box, error) {
 		return nil, err
 	}
 	defer unlock()
+	return w.checkpointLocked(ctx, id)
+}
+
+// TryCheckpoint leaves a busy box alone. The background monitor will try again
+// on its next pass.
+func (w *Worker) TryCheckpoint(ctx context.Context, id string) (*Box, error) {
+	unlock, err := w.lockBox(id, unix.LOCK_EX|unix.LOCK_NB)
+	if errors.Is(err, unix.EWOULDBLOCK) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	return w.checkpointLocked(ctx, id)
+}
+
+func (w *Worker) checkpointLocked(ctx context.Context, id string) (*Box, error) {
 	b, err := w.loadRunning(id)
 	if err != nil {
 		return nil, err
@@ -626,6 +644,20 @@ func (w *Worker) Exec(ctx context.Context, id string, e guestproto.Exec, stdout,
 	}
 	c := w.guest(b)
 	return c.Exec(ctx, e, stdout, stderr)
+}
+
+// ExecSetup keeps a snapshot from resetting the hook's vsock connection. A
+// normal exec can run concurrently with the hook.
+func (w *Worker) ExecSetup(ctx context.Context, id string, e guestproto.Exec, stdout, stderr io.Writer) (int, error) {
+	unlock, err := w.lock(id)
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	return w.Exec(ctx, id, e, stdout, stderr)
 }
 
 // WriteFiles writes files into a running box and adds watch to the files its

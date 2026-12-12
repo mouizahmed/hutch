@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -14,6 +15,77 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
+
+func TestForkProjectOnCreate(t *testing.T) {
+	const project = "github.com/me/app"
+	for _, tc := range []struct {
+		name string
+		code rpc.ExitCode
+		err  error
+		warn string
+	}{
+		{name: "success"},
+		{name: "nonzero", code: 7, warn: "exited 7"},
+		{name: "disconnected", err: io.ErrUnexpectedEOF, warn: "unexpected EOF"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestServer(t)
+			hook := make(chan api.ExecParams, 1)
+			serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "worker", Class: "c1", Online: true, CPUs: 4, MemMiB: 8192}, rpc.Mux{
+				api.BoxExec: rpc.Typed(func(_ context.Context, p api.ExecParams, out *rpc.Out) (any, error) {
+					if slices.Contains(p.Argv, ".hutch/on-create.sh") {
+						hook <- p
+						if tc.err != nil {
+							return nil, tc.err
+						}
+						return tc.code, out.Stdout([]byte("hook output\n"))
+					}
+					if slices.ContainsFunc(p.Argv, func(arg string) bool { return strings.Contains(arg, "git switch") }) {
+						return rpc.ExitCode(0), out.Stdout([]byte("main\n"))
+					}
+					return rpc.ExitCode(0), nil
+				}),
+			}, nil)
+			if _, err := s.store.addProject(project, "app"); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.store.putBox(api.Box{ID: "app-v1", Worker: "w1", State: api.BoxAsleep, Created: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.store.addTemplate(api.Template{Project: project, Version: 1, Box: "app-v1", VCPUs: 1, MemMiB: 1024, Created: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.store.addTemplateBuild(project, 1, "c1", "app-v1"); err != nil {
+				t.Fatal(err)
+			}
+			var stdout, stderr bytes.Buffer
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			b, err := s.forkProject(ctx, api.ForkParams{ID: "work", Project: project, Credentials: []string{"*"}}, api.Box{}, &stdout, &stderr)
+			if err != nil || b.ID != "work" || b.State != api.BoxRunning {
+				t.Fatalf("fork = %+v, %v", b, err)
+			}
+			select {
+			case p := <-hook:
+				if !p.Setup || p.Dir != workspace {
+					t.Errorf("hook request = %+v", p)
+				}
+			default:
+				t.Fatal("hook did not run")
+			}
+			if tc.err == nil && !strings.Contains(stdout.String(), "hook output\n") {
+				t.Errorf("stdout = %q", stdout.String())
+			}
+			if tc.warn == "" {
+				if stderr.Len() > 0 {
+					t.Errorf("unexpected stderr = %q", stderr.String())
+				}
+			} else if !strings.Contains(stderr.String(), "warning: on-create.sh failed") || !strings.Contains(stderr.String(), tc.warn) {
+				t.Errorf("stderr = %q, want on-create warning with %q", stderr.String(), tc.warn)
+			}
+		})
+	}
+}
 
 // A fork of a project box is a project box: stored under its own uid, on its
 // own branch, with the source's base (MOU-91).
