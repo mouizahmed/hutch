@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +21,12 @@ import (
 const boxIDFile = "/var/lib/hutch-guest/box-id"
 
 func restore(r guestproto.Restore) error {
+	// A box snapshotted before ssh sessions read the machine's environment.
+	if _, err := os.Stat("/usr/sbin/sshd"); err == nil {
+		if err := sshEnvPAM(sshdPAMPath, sshPathConf); err != nil {
+			log.Printf("ssh environment: %v", err)
+		}
+	}
 	if err := setClock(r.UnixNano); err != nil {
 		return fmt.Errorf("set clock: %w", err)
 	}

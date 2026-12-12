@@ -57,7 +57,9 @@ Every T3 agent can now use Hutch's tools, as in [Claude Code](#claude-code). T3 
 
 T3 connects through Hutch, installs its own server in the box under `~/.t3` the first time (about 25 seconds), starts it, and reaches it over an SSH tunnel. It starts that server each time it connects, since it isn't one of the box's `services`. While T3 is connected, its tunnel keeps the box awake, as any open SSH connection does. Threads you start in that environment run in the box, on its files.
 
-SSH environments exist only in T3's desktop app, not in its web or mobile app.
+SSH environments exist only in T3's desktop app, not in its web or mobile app. On Linux, the desktop app saves SSH environments in the system's Secret Service (gnome-keyring, or KWallet with a wallet). Without one it reports "Desktop secure storage is unavailable".
+
+Agents T3 starts in the box have the machine's logins, as agents in a Hutch terminal do. Every SSH session in a box, login or `ssh <box>.hutch <command>`, gets the keys proxy's environment (`HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS` and the rest) from `/etc/hutch/env`, so `claude` and `codex` send the box's placeholders through the proxy, which swaps in the real values. A change to the machine's logins reaches new SSH sessions, not ones already open.
 
 **Limits:**
 
@@ -70,3 +72,5 @@ SSH environments exist only in T3's desktop app, not in its web or mobile app.
 Run `hutch ssh-config`, then connect to `<box>.hutch` and open `/workspace` in VS Code or Cursor (Remote-SSH) or in Zed (remote projects). The editor's server runs in the box, and an open editor keeps the box awake. About one idle timeout after you close it, the box sleeps. [Editors](networking.md#editors) lists the versions this was checked against and what the first connection downloads.
 
 **Limits:** JetBrains Gateway isn't supported. Each editor downloads its own server into each box the first time it connects (about 570 MB for VS Code).
+
+The editor's terminals and tasks, and any agent started from them, get the machine's logins the same way as in [T3 Code](#open-a-box-as-an-ssh-environment): SSH sessions read the keys proxy's environment from `/etc/hutch/env`. A box created before this was added gets it the next time it boots or wakes from a snapshot.
