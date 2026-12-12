@@ -285,7 +285,7 @@ func (m *ptyManager) startProcess(t *managedThread, argv []string, userName, dir
 	}
 	cmd := proc{argv: argv, user: u, dir: dir, term: "xterm-256color", env: extraEnv}.cmd(context.Background())
 
-	tty, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: uint16(rows), Cols: uint16(cols)})
+	tty, err := startTerminal(cmd, u, &pty.Winsize{Rows: uint16(rows), Cols: uint16(cols)})
 	if err != nil {
 		return err
 	}

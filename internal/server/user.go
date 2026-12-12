@@ -241,8 +241,17 @@ func (s *Server) applyUserLayer(ctx context.Context, w *workerConn, box string, 
 	if b, err := s.store.box(box); err == nil && b.Path != "" {
 		dirs = append(dirs, b.Path)
 	}
+	// Some seeds depend on what the box's hutch-guest can do; one that can't
+	// say speaks no version.
+	var guest int
+	if err := rpc.Call(ctx, w.sess, api.BoxGuestVersion, api.IDParams{ID: box}, &guest); err != nil {
+		guest = 0
+	}
 	for _, a := range set.Sorted() {
 		for _, seed := range a.Seed {
+			if !seed.For(guest) {
+				continue
+			}
 			data, err := seedData(seed, dirs)
 			if err != nil {
 				return fmt.Errorf("adapter %s: seed %s: %w", a.Name, seed.File, err)

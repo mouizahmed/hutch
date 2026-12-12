@@ -38,13 +38,37 @@ config = [
 mcp        = { file = "~/.claude.json", key = "mcpServers", format = "claude", secrets = ["env", "headers"], raw_secrets = ["oauth.clientSecret"], scoped = "projects", project = ".mcp.json", fields = { headers = "headers", type = "type" } }
 transcript = "claude"
 
-# First-run prompts a box would otherwise stop at, and the bell Hutch alerts on,
-# rung a second after a turn ends rather than Claude Code's default minute: it
-# is how hutchd knows a turn ended, to run verify.sh.
+# First-run prompts a box would otherwise stop at.
 [[seed]]
 file  = "~/.claude.json"
-merge = { hasCompletedOnboarding = true, preferredNotifChannel = "terminal_bell", messageIdleNotifThresholdMs = 1000, projects = { "{workspace}" = { hasTrustDialogAccepted = true } } }
+merge = { hasCompletedOnboarding = true, projects = { "{workspace}" = { hasTrustDialogAccepted = true } } }
+
+# The bell Hutch alerts on, which is how hutchd knows a turn ended, to run
+# verify.sh. Claude Code's own idle bell doesn't ring on its first start in a
+# box, so with a hutch-guest that gives a terminal to its user (5), hooks ring
+# instead and Claude Code's is off. An older guest's terminal is root's, which
+# hooks can't write to, so there Claude Code rings its own a second after a turn
+# ends, rather than its default minute.
+[[seed]]
+file       = "~/.claude.json"
+min_guest  = 5
+merge      = { preferredNotifChannel = "notifications_disabled" }
+
+[[seed]]
+file        = "~/.claude.json"
+below_guest = 5
+merge       = { preferredNotifChannel = "terminal_bell", messageIdleNotifThresholdMs = 1000 }
 
 [[seed]]
 file  = "~/.claude/settings.json"
 merge = { skipDangerousModePermissionPrompt = true }
+
+# The hooks ring Claude Code's terminal a second after a turn ends (once it has
+# drawn its last frame), and at a permission prompt. Hooks run in their own
+# session, so the bell goes to Claude Code's own terminal; a headless run, whose
+# output is a pipe, gets none. Managed settings, because hooks there run beside
+# the user's own, which a seed in settings.json would replace.
+[[seed]]
+file      = "/etc/claude-code/managed-settings.json"
+min_guest = 5
+merge     = { hooks = { Stop = [{ hooks = [{ type = "command", command = '''t=$(readlink /proc/$PPID/fd/1); case "$t" in /dev/pts/*) (sleep 1; printf '\a' >"$t") </dev/null >/dev/null 2>&1 & ;; esac''' }] }], Notification = [{ matcher = "permission_prompt", hooks = [{ type = "command", command = '''t=$(readlink /proc/$PPID/fd/1); case "$t" in /dev/pts/*) (sleep 1; printf '\a' >"$t") </dev/null >/dev/null 2>&1 & ;; esac''' }] }] } }
