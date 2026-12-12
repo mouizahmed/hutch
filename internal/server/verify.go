@@ -96,7 +96,7 @@ func (s *Server) showVerifying(b *api.Box) {
 // new task, so its last finish is gone too.
 func (s *Server) resetVerify(box string, n int) {
 	s.mu.Lock()
-	delete(s.finishes[box], n)
+	s.clearFinish(box, n)
 	if v := s.verifies[verifyKey(box, n)]; v != nil {
 		v.active, v.fails, v.held = false, 0, nil
 	}
@@ -296,7 +296,18 @@ func (s *Server) noteFinish(box string, n int, f api.Finished) {
 	if s.finishes[box] == nil {
 		s.finishes[box] = map[int]api.Finished{}
 	}
+	if err := s.store.putFinish(box, n, f); err != nil {
+		log.Printf("finish %s/%d: %v", box, n, err)
+	}
 	s.finishes[box][n] = f
+}
+
+// clearFinish forgets a thread's last finish, with s.mu held.
+func (s *Server) clearFinish(box string, n int) {
+	if err := s.store.deleteFinish(box, n); err != nil {
+		log.Printf("clear finish %s/%d: %v", box, n, err)
+	}
+	delete(s.finishes[box], n)
 }
 
 // lastFinish is how a thread's task last ended, if it hasn't worked since.

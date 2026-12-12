@@ -83,7 +83,8 @@ func TestMCPWatch(t *testing.T) {
 // agent goes busy for a moment after its turn, and a message sent to the
 // thread clears it.
 func TestMCPWatchFinished(t *testing.T) {
-	s, err := New(Config{Dir: t.TempDir()})
+	cfg := Config{Dir: t.TempDir()}
+	s, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,6 +137,21 @@ func TestMCPWatchFinished(t *testing.T) {
 		t.Fatalf("a wait after the finish: %v", err)
 	}
 
+	// A new daemon reads the stored finish before any worker report or event.
+	restarted, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.s = restarted
+	ctxRestart, cancelRestart := context.WithTimeout(context.Background(), time.Second)
+	defer cancelRestart()
+	if err := b.Watch(ctxRestart, "fb", func(bi mcpserver.BoxInfo, threads []mcpserver.ThreadInfo) bool {
+		return finished(bi, threads) && *threads[0].Finished == *seen
+	}); err != nil {
+		t.Fatalf("a wait after daemon restart: %v", err)
+	}
+	b.s = s
+
 	// Busy for a moment after its turn, as Codex is: still finished.
 	s.mu.Lock()
 	s.applyThreads("fb", true, []api.ThreadState{{N: 1, Agent: "claude", State: api.ThreadWorking}})
@@ -150,5 +166,54 @@ func TestMCPWatchFinished(t *testing.T) {
 	defer cancel2()
 	if err := b.Watch(ctx2, "fb", finished); err == nil {
 		t.Fatal("a thread sent a new message still read as finished")
+	}
+}
+
+func TestStoredFinishCleared(t *testing.T) {
+	for _, reason := range []string{"message", "viewed working", "thread removed", "box removed"} {
+		t.Run(reason, func(t *testing.T) {
+			cfg := Config{Dir: t.TempDir()}
+			s, err := New(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.store.ensureWorker("w", "fixture"); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.store.putBox(api.Box{ID: "fb", Worker: "w", Created: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			s.mu.Lock()
+			s.noteFinish("fb", 1, api.Finished{Verify: api.VerifyPassed, Attempts: 2})
+			s.noteFinish("fb", 2, api.Finished{Verify: api.VerifyPending, Attempts: 1})
+			s.mu.Unlock()
+			switch reason {
+			case "message":
+				s.resetVerify("fb", 1)
+			case "viewed working", "thread removed":
+				threads := []api.ThreadState{{N: 2, State: api.ThreadWaiting}}
+				if reason == "viewed working" {
+					threads = append(threads, api.ThreadState{N: 1, State: api.ThreadWorking, Viewed: true})
+				}
+				s.mu.Lock()
+				s.applyThreads("fb", true, threads)
+				s.mu.Unlock()
+			case "box removed":
+				if err := s.store.deleteBox("fb", "test"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			restarted, err := New(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f, ok := restarted.lastFinish("fb", 1); ok {
+				t.Fatalf("cleared finish returned after restart: %+v", f)
+			}
+			_, kept := restarted.lastFinish("fb", 2)
+			if kept != (reason != "box removed") {
+				t.Fatalf("other thread finish kept=%v", kept)
+			}
+		})
 	}
 }

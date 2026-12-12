@@ -129,6 +129,13 @@ CREATE TABLE IF NOT EXISTS box_git (
 	branch TEXT NOT NULL,
 	base   TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS thread_finishes (
+	box_id   TEXT NOT NULL REFERENCES boxes(id) ON DELETE CASCADE,
+	n        INTEGER NOT NULL,
+	verdict  TEXT NOT NULL,
+	attempts INTEGER NOT NULL,
+	PRIMARY KEY (box_id, n)
+);
 CREATE TABLE IF NOT EXISTS box_network (
 	box_id  TEXT PRIMARY KEY REFERENCES boxes(id) ON DELETE CASCADE,
 	egress  TEXT NOT NULL DEFAULT '',
@@ -1268,5 +1275,39 @@ func (s *store) anchor(prefix string) (owner string, gen int, ok bool, err error
 // box's, or a removed project's.
 func (s *store) dropAnchors(prefix string) error {
 	_, err := s.exec(`DELETE FROM box_anchor WHERE prefix = ? OR substr(prefix, 1, ?) = ?`, prefix, len(prefix)+1, prefix+"/")
+	return err
+}
+
+// threadFinishes restores the last finish of each thread for late waits.
+func (s *store) threadFinishes() (map[string]map[int]api.Finished, error) {
+	rows, err := s.db.Query(`SELECT box_id, n, verdict, attempts FROM thread_finishes`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]map[int]api.Finished{}
+	for rows.Next() {
+		var box string
+		var n int
+		var f api.Finished
+		if err := rows.Scan(&box, &n, &f.Verify, &f.Attempts); err != nil {
+			return nil, err
+		}
+		if out[box] == nil {
+			out[box] = map[int]api.Finished{}
+		}
+		out[box][n] = f
+	}
+	return out, rows.Err()
+}
+
+func (s *store) putFinish(box string, n int, f api.Finished) error {
+	_, err := s.exec(`INSERT INTO thread_finishes (box_id, n, verdict, attempts) VALUES (?, ?, ?, ?)
+		ON CONFLICT(box_id, n) DO UPDATE SET verdict = excluded.verdict, attempts = excluded.attempts`, box, n, f.Verify, f.Attempts)
+	return err
+}
+
+func (s *store) deleteFinish(box string, n int) error {
+	_, err := s.exec(`DELETE FROM thread_finishes WHERE box_id = ? AND n = ?`, box, n)
 	return err
 }
