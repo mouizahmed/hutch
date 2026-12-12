@@ -2,6 +2,8 @@
 
 Question: can Hutch link a box to T3 Code as an environment without the user confirming each link, hand a thread to it and back, and survive the client disconnecting and the box sleeping?
 
+> **Since this spike:** HUTCH-13 was cancelled on 2026-12-11. Hutch doesn't link boxes to T3 Code automatically or drive T3's handoff. T3 Code reaches boxes through Hutch's MCP server and SSH environments added by hand: see [T3 Code](../integrations.md#t3-code).
+
 **Result: go for HUTCH-13, with the hand-back route still to design.** Linking can be automated: T3's server-to-server link takes a pairing code, and Hutch can mint that code inside the box. Thread moves both ways kept the conversation and uncommitted work. A linked box sleeps on its idle timeout and wakes on T3's next request.
 
 Tested 2026-12-10 with T3 Code `v0.1.16-nightly.20261209.5980` (desktop app and the release archive in the box), against homelab's hutchd `v0.2.6-0.20261210124513-b07fde1b2ca6`, with a 2-minute box idle timeout.

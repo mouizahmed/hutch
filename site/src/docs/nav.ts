@@ -20,6 +20,7 @@ export const nav: { title: string; pages: { id: string; label: string }[] }[] = 
       { id: 'git', label: 'Review and deliver' },
       { id: 'networking', label: 'Ports, SSH, editors' },
       { id: 'agents', label: 'Agents, logins, MCPs' },
+      { id: 'integrations', label: 'Claude Code, Codex, T3, editors' },
     ],
   },
   {
