@@ -56,6 +56,9 @@ func (s *Server) limitInt(key string) (int64, error) {
 	return v.(int64), nil
 }
 
+// roomPoll is how often a box waiting for room tries again.
+var roomPoll = 10 * time.Second
+
 // placeWait places a box, waiting (queued, with a notification) while a limit is
 // reached or the workers (or the one requested) are full. It returns when the box can start, or ctx ends.
 func (s *Server) placeWait(ctx context.Context, n need, requested, box string, out io.Writer) (*workerConn, func(), error) {
@@ -65,6 +68,11 @@ func (s *Server) placeWait(ctx context.Context, n need, requested, box string, o
 		}
 	}
 	reason := ""
+	defer func() {
+		if reason != "" {
+			s.queued.Add(-1)
+		}
+	}()
 	for {
 		w, release, err := s.place(n, requested)
 		if err == nil {
@@ -76,6 +84,7 @@ func (s *Server) placeWait(ctx context.Context, n need, requested, box string, o
 		}
 		if err.Error() != reason {
 			if reason == "" {
+				s.queued.Add(1)
 				s.notify("queued", box, "Box queued", fmt.Sprintf("%s is queued: %v", box, err))
 			}
 			reason = err.Error()
@@ -85,7 +94,7 @@ func (s *Server) placeWait(ctx context.Context, n need, requested, box string, o
 		select {
 		case <-ctx.Done():
 			return nil, nil, ctx.Err()
-		case <-time.After(10 * time.Second):
+		case <-time.After(roomPoll):
 		}
 	}
 }

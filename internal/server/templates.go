@@ -430,7 +430,8 @@ func (s *Server) numberVersion(ctx context.Context, w *workerConn, proj api.Proj
 
 // refreshTemplate starts making a fresh version of a project's template v<version>,
 // whose snapshot holds an older guest than this machine's, so its forks stop
-// cold booting. At most one runs per project; forks never wait on it.
+// cold booting. At most one runs per project; forks never wait on it. It waits
+// in the background for room, up to an hour.
 func (s *Server) refreshTemplate(ctx context.Context, project string, version int) {
 	if _, busy := s.refreshing.LoadOrStore(project, true); busy {
 		return
@@ -451,9 +452,11 @@ func (s *Server) refreshTemplate(ctx context.Context, project string, version in
 // refreshVersion snapshots a box forked from v<version>, the newest version, as
 // the next one, with v<version>'s commit, secrets, image, logins and build
 // settings. The fork cold boots with this machine's guest. It never touches the
-// template box, which may hold work. With no room it gives up: the next stale
-// fork tries again.
+// template box, which may hold work. It waits for room first, outside the gate.
 func (s *Server) refreshVersion(ctx context.Context, project string, version int) (api.Template, error) {
+	if err := s.waitRefreshRoom(ctx, project, version); err != nil {
+		return api.Template{}, err
+	}
 	if !s.gate.enter() {
 		return api.Template{}, errors.New("this machine is handing the lead to another")
 	}
@@ -489,12 +492,6 @@ func (s *Server) refreshVersion(ctx context.Context, project string, version int
 			return api.Template{}, err
 		}
 	}
-	// A refresh doesn't queue for room.
-	_, release, err := s.place(need{memMiB: v.MemMiB, vcpus: v.VCPUs}, "")
-	if err != nil {
-		return api.Template{}, err
-	}
-	release()
 	w, release, source, err := s.versionWorker(ctx, v, "", id, io.Discard)
 	if err != nil {
 		return api.Template{}, err
@@ -518,6 +515,38 @@ func (s *Server) refreshVersion(ctx context.Context, project string, version int
 		return err
 	})
 	return t, err
+}
+
+// waitRefreshRoom waits until a box of v<version>'s size fits and no user box is
+// queued for room, which goes first. Unlike a box's create it sends no
+// notification, and it gives up when v<version> is no longer the newest version.
+func (s *Server) waitRefreshRoom(ctx context.Context, project string, version int) error {
+	for {
+		v, unpin, err := s.selectTemplate(project)
+		if err != nil {
+			return err
+		}
+		unpin()
+		if v.Version != version {
+			return errSuperseded
+		}
+		if s.queued.Load() == 0 {
+			_, release, err := s.place(need{memMiB: v.MemMiB, vcpus: v.VCPUs}, "")
+			if err == nil {
+				release()
+				return nil
+			}
+			var lim *limitError
+			if !errors.Is(err, errNoRoom) && !errors.As(err, &lim) {
+				return err
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(roomPoll):
+		}
+	}
 }
 
 // waitQuiet waits until every service init runs has been up a few seconds: the
