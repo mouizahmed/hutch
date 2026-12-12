@@ -3,6 +3,10 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -13,10 +17,12 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-func TestTemplateRm(t *testing.T) {
+const templateRmProject = "github.com/acme/demo"
+
+func newTemplateRmFixture(t *testing.T, removeErr func(string) error) (*Server, func() []string) {
+	t.Helper()
 	s := newTestServer(t)
-	ctx := context.Background()
-	const proj = "github.com/acme/demo"
+	const proj = templateRmProject
 
 	var mu sync.Mutex
 	var removed []string
@@ -27,8 +33,13 @@ func TestTemplateRm(t *testing.T) {
 				return nil, err
 			}
 			mu.Lock()
+			defer mu.Unlock()
+			if removeErr != nil {
+				if err := removeErr(p.ID); err != nil {
+					return nil, err
+				}
+			}
 			removed = append(removed, p.ID)
-			mu.Unlock()
 			return nil, nil
 		},
 	})
@@ -62,14 +73,23 @@ func TestTemplateRm(t *testing.T) {
 	box("box-from-v2", boxMeta{kind: api.BoxWork, version: 2})
 	box("box-from-c3", boxMeta{kind: api.BoxWork, commit: "c3"})
 
+	return s, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(removed)
+	}
+}
+
+func TestTemplateRm(t *testing.T) {
+	s, removed := newTemplateRmFixture(t, nil)
 	rm := func(p api.TemplateRmParams) error {
-		p.Project = proj
+		p.Project = templateRmProject
 		raw, _ := json.Marshal(p)
-		_, err := s.templateRm(ctx, raw, nil)
+		_, err := s.templateRm(t.Context(), raw, nil)
 		return err
 	}
 	versions := func() []int {
-		ts, err := s.store.templates(proj)
+		ts, err := s.store.templates(templateRmProject)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -111,9 +131,7 @@ func TestTemplateRm(t *testing.T) {
 	if got := versions(); !slices.Equal(got, []int{4, 3, 2}) {
 		t.Fatalf("versions after rm v1 = %v", got)
 	}
-	mu.Lock()
-	got := slices.Clone(removed)
-	mu.Unlock()
+	got := removed()
 	if !slices.Equal(got, []string{"demo-v1-large", "demo-v1"}) {
 		t.Fatalf("boxes removed on the worker = %v, want [demo-v1-large demo-v1]", got)
 	}
@@ -133,4 +151,111 @@ func TestTemplateRm(t *testing.T) {
 	if _, err := s.store.box("box-from-v2"); err != nil {
 		t.Fatalf("box-from-v2 went with v2: %v", err)
 	}
+}
+
+func TestHTTPRemoveTemplateVersion(t *testing.T) {
+	failOriginal := true
+	s, removed := newTemplateRmFixture(t, func(id string) error {
+		if id == "demo-v1" && failOriginal {
+			failOriginal = false
+			return errors.New("worker could not remove original build")
+		}
+		return nil
+	})
+	ts := httptest.NewServer(s.HTTPHandler())
+	defer ts.Close()
+
+	token := func(name, scope string, boxes ...string) string {
+		t.Helper()
+		result, err := s.createToken(api.TokenCreateParams{Name: name, Scopes: []string{scope}, Boxes: boxes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.Secret
+	}
+	reader := token("reader", "boxes:read")
+	writer := token("writer", "boxes:write")
+	restricted := token("restricted", "boxes:write", "demo-v1")
+	force := "&force=true"
+	project := url.QueryEscape(templateRmProject)
+	query := "?project=" + project
+	path := ts.URL + "/v1/projects/templates/"
+	remove := func(token, target string, status int) []byte {
+		t.Helper()
+		return wantStatus(t, doHTTPJSON(t, http.MethodDelete, path+target, token, nil), status, target)
+	}
+
+	remove("", "1"+query, http.StatusUnauthorized)
+	remove(reader, "1"+query, http.StatusForbidden)
+	remove(restricted, "1"+query, http.StatusForbidden)
+	remove(writer, "1", http.StatusBadRequest)
+	remove(writer, "banana"+query, http.StatusBadRequest)
+	remove(writer, "0"+query, http.StatusBadRequest)
+	remove(writer, "2"+query+"&force=maybe", http.StatusBadRequest)
+	remove(writer, "9"+query, http.StatusNotFound)
+	latest := remove(writer, "4"+query+force, http.StatusConflict)
+	if !strings.Contains(string(latest), "newest") {
+		t.Fatalf("latest conflict = %s", latest)
+	}
+	inUse := remove(writer, "v2"+query+"&force=false", http.StatusConflict)
+	if !strings.Contains(string(inUse), "box-from-v2") {
+		t.Fatalf("in-use conflict = %s", inUse)
+	}
+	if got := removed(); len(got) != 0 {
+		t.Fatalf("refused removals reached the worker: %v", got)
+	}
+
+	remove(writer, "v1"+query, http.StatusInternalServerError)
+	if got := removed(); !slices.Equal(got, []string{"demo-v1-large"}) {
+		t.Fatalf("partly removed version left worker removals %v", got)
+	}
+	body := remove(writer, "v1"+query, http.StatusOK)
+	var result deletedHTTPResponse
+	if err := json.Unmarshal(body, &result); err != nil || !result.Deleted {
+		t.Fatalf("remove response = %s", body)
+	}
+	remove(writer, "2"+query+force, http.StatusOK)
+	resp := doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/projects/detail?id="+project, reader, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("project detail: %s", wantStatus(t, resp, http.StatusOK, "project detail"))
+	}
+	detail := readBody[httpProjectDetailResp](t, resp)
+	if len(detail.Templates) != 2 || detail.Templates[0].Version != 4 || detail.Templates[1].Version != 3 {
+		t.Fatalf("templates after deletion = %+v", detail.Templates)
+	}
+	if _, err := s.store.box("box-from-v2"); err != nil {
+		t.Fatalf("forced removal deleted the dependent box: %v", err)
+	}
+
+	mcpRemove := func(token string, force bool, wantError string) {
+		t.Helper()
+		payload := map[string]any{
+			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{
+				"name": "hutch_remove_template_version",
+				"arguments": api.TemplateRmParams{
+					Project: templateRmProject, Version: 3, Force: force,
+				},
+			},
+		}
+		resp := doHTTPJSON(t, http.MethodPost, ts.URL+"/mcp", token, payload)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("MCP HTTP status: %s", wantStatus(t, resp, http.StatusOK, "MCP delete"))
+		}
+		result := readBody[struct {
+			Result struct {
+				IsError bool
+				Content []struct{ Text string }
+			}
+		}](t, resp).Result
+		if len(result.Content) != 1 || result.IsError != (wantError != "") ||
+			!strings.Contains(result.Content[0].Text, wantError) {
+			t.Fatalf("MCP remove response = %+v, expected error %q", result, wantError)
+		}
+	}
+	mcpRemove(reader, true, "boxes:write")
+	mcpRemove(restricted, true, "box allowlist")
+	mcpRemove(writer, false, "box-from-c3")
+	mcpRemove(writer, true, "")
+	remove(writer, "3"+query, http.StatusNotFound)
 }

@@ -67,6 +67,7 @@ var rpcV1Coverage = map[string]rpcCoverage{
 	api.TemplateBox:       viaRoute("POST /v1/projects/template-box"),
 	api.TemplateBuild:     viaRoute("POST /v1/projects/template-build"),
 	api.TemplateList:      viaRoute("GET /v1/projects/detail"), // the project's template versions
+	api.TemplateRm:        viaRoute("DELETE /v1/projects/templates/{version}"),
 	api.TemplateSnapshot:  viaRoute("POST /v1/projects/template-snapshot"),
 	api.ThreadNew:         viaRoute("POST /v1/boxes/{id}/threads"),
 	api.ThreadRename:      viaRoute("PATCH /v1/boxes/{id}/threads/{n}"),
@@ -105,7 +106,6 @@ var rpcV1Coverage = map[string]rpcCoverage{
 	api.MachineLead:  noRoute("gap: HUTCH-48"),
 	api.NotifyTest:   noRoute("gap: HUTCH-55"),
 	api.ServerGC:     noRoute("gap: HUTCH-47"),
-	api.TemplateRm:   noRoute("gap: HUTCH-166"),
 }
 
 // registeredRoutes returns every pattern registered with HandleFunc or Handle in

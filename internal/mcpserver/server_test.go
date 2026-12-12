@@ -182,6 +182,12 @@ func (f *fakeBackend) RemoveBox(_ context.Context, id string, force bool) error 
 	return nil
 }
 
+func (f *fakeBackend) RemoveTemplateVersion(_ context.Context, _ string, _ int, _ bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.checkErrLocked("RemoveTemplateVersion")
+}
+
 func (f *fakeBackend) StartCommand(_ context.Context, req ExecRequest) (CommandInfo, error) {
 	return CommandInfo{ID: "cmd_1", Box: req.Box, Status: "running"}, nil
 }
@@ -493,6 +499,7 @@ func TestToolsListSchemas(t *testing.T) {
 		"hutch_wake_box",
 		"hutch_sleep_box",
 		"hutch_remove_box",
+		"hutch_remove_template_version",
 		"hutch_fork_box",
 		"hutch_wait",
 	}
@@ -784,6 +791,21 @@ func TestToolsCallAllTools(t *testing.T) {
 				}
 				if out["ok"] != true || out["id"] != "box-2" {
 					t.Fatalf("unexpected remove result: %+v", out)
+				}
+			},
+		},
+		{
+			name:        "hutch_remove_template_version",
+			op:          "RemoveTemplateVersion",
+			validArgs:   `{"project":"github.com/acme/demo","version":2,"force":true}`,
+			invalidArgs: `{"project":"github.com/acme/demo","version":0}`,
+			check: func(t *testing.T, res toolCallResult) {
+				var out map[string]any
+				if err := json.Unmarshal([]byte(res.Content[0].Text), &out); err != nil {
+					t.Fatalf("unmarshal remove version result: %v", err)
+				}
+				if out["ok"] != true || out["project"] != "github.com/acme/demo" || out["version"] != float64(2) {
+					t.Fatalf("unexpected remove version result: %+v", out)
 				}
 			},
 		},

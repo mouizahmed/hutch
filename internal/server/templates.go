@@ -796,6 +796,8 @@ func (s *Server) samplePeaks(ctx context.Context, w *workerConn, box string) api
 // nothing with a version that removing it would break (their files are reflinks
 // and hard links), but moves and handoffs later build on it.
 func (s *Server) pruneVersions(ctx context.Context, project string) {
+	defer s.templateRemoval.lock(project)()
+
 	cfg, err := s.settings()
 	if err != nil {
 		log.Printf("prune %s: %v", project, err)
@@ -825,7 +827,7 @@ func (s *Server) pruneVersions(ctx context.Context, project string) {
 }
 
 // removeVersion removes a template version: each class's build, then its own
-// box, then its record. Pruning and hutch template rm both remove this way.
+// box, then its record. A retry can skip boxes removed on the previous attempt.
 func (s *Server) removeVersion(ctx context.Context, v api.Template) error {
 	builds, err := s.store.templateBuilds(v.Project, v.Version)
 	if err != nil {
@@ -833,12 +835,12 @@ func (s *Server) removeVersion(ctx context.Context, v api.Template) error {
 	}
 	for _, b := range builds {
 		if b.box != v.Box {
-			if err := s.removeBox(ctx, b.box); err != nil {
+			if err := s.removeBox(ctx, b.box); err != nil && rpc.KindOf(err) != rpc.NotFound {
 				return fmt.Errorf("%s: %w", b.box, err)
 			}
 		}
 	}
-	if err := s.removeBox(ctx, v.Box); err != nil {
+	if err := s.removeBox(ctx, v.Box); err != nil && rpc.KindOf(err) != rpc.NotFound {
 		return err
 	}
 	if err := s.store.deleteTemplate(v.Project, v.Version); err != nil {
@@ -854,25 +856,35 @@ func (s *Server) templateRm(ctx context.Context, params json.RawMessage, _ *rpc.
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
+	return nil, s.removeTemplateVersion(ctx, p)
+}
+
+func (s *Server) removeTemplateVersion(ctx context.Context, p api.TemplateRmParams) error {
 	if p.Version <= 0 {
-		return nil, rpc.Errorf(rpc.Invalid, "version must be a positive number, like v2")
+		return rpc.Errorf(rpc.Invalid, "version must be a positive number, like v2")
 	}
+	if !s.gate.enter() {
+		return rpc.Errorf(rpc.Unavailable, "this machine is handing the lead to another: try again in a minute")
+	}
+	defer s.gate.leave()
+	defer s.templateRemoval.lock(p.Project)()
+
 	versions, err := s.store.templates(p.Project)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	i := slices.IndexFunc(versions, func(t api.Template) bool { return t.Version == p.Version })
 	if i < 0 {
-		return nil, rpc.Errorf(rpc.NotFound, "%s has no template v%d", p.Project, p.Version)
+		return rpc.Errorf(rpc.NotFound, "%s has no template v%d", p.Project, p.Version)
 	}
 	v := versions[i]
 	if i == 0 {
-		return nil, rpc.Errorf(rpc.Conflict, "v%d is the newest template version, which new boxes start from; snapshot a newer one first", v.Version)
+		return rpc.Errorf(rpc.Conflict, "v%d is the newest template version, which new boxes start from; snapshot a newer one first", v.Version)
 	}
 	if !p.Force {
 		inUse, commits, err := s.store.versionsInUse(p.Project)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		boxes := slices.Concat(inUse[v.Version], commits[v.Commit])
 		if len(boxes) > 0 {
@@ -880,15 +892,15 @@ func (s *Server) templateRm(ctx context.Context, params json.RawMessage, _ *rpc.
 			if len(boxes) == 1 {
 				noun = "box"
 			}
-			return nil, rpc.Errorf(rpc.Conflict, "v%d is the base of %d %s (%s); moving or handing them off later builds on v%d: --force removes it anyway",
+			return rpc.Errorf(rpc.Conflict, "v%d is the base of %d %s (%s); moving or handing them off later builds on v%d: --force removes it anyway",
 				v.Version, len(boxes), noun, strings.Join(boxes, ", "), v.Version)
 		}
 	}
 	if err := s.removeVersion(ctx, v); err != nil {
-		return nil, fmt.Errorf("remove v%d: %w", v.Version, err)
+		return fmt.Errorf("remove v%d: %w", v.Version, err)
 	}
 	log.Printf("removed template %s v%d", p.Project, v.Version)
-	return nil, nil
+	return nil
 }
 
 // pruneAll applies template retention to every project, as workers connect.
@@ -909,6 +921,8 @@ func (s *Server) projectRm(ctx context.Context, params json.RawMessage, _ *rpc.O
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
+	defer s.templateRemoval.lock(p.Project)()
+
 	proj, err := s.store.project(p.Project)
 	if err != nil {
 		return nil, err

@@ -68,6 +68,9 @@ type Server struct {
 	moving     keyedMutex // box ID, held while a box moves off a lost worker
 	claiming   sync.Map   // claim key → true, while a move of this process holds the claim
 	copying    keyedMutex // "<version>@<worker>", held while a template copies there
+
+	templateRemoval keyedMutex // project ID, held while template versions are removed
+
 	// pending is memory held on each worker for boxes being placed, and starting
 	// the boxes being placed or woken; guarded by mu.
 	pending  map[string]int

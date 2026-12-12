@@ -532,6 +532,23 @@ func toolDefinitions() []toolDefinition {
 				"additionalProperties": false,
 			},
 		},
+		{
+			Name:        "hutch_remove_template_version",
+			Description: "Remove a project's template version. The newest version is protected. The tool refuses a version used by boxes unless force is true.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"project": map[string]any{"type": "string", "description": "Project ID, such as github.com/owner/repo."},
+					"version": map[string]any{"type": "integer", "minimum": 1, "description": "Template version number."},
+					"force": map[string]any{
+						"type":        "boolean",
+						"description": "Remove a version in use. Moving or handing off boxes based on it later may fail.",
+					},
+				},
+				"required":             []string{"project", "version"},
+				"additionalProperties": false,
+			},
+		},
 	}
 }
 
@@ -587,6 +604,8 @@ func (s *Server) handleToolCall(ctx context.Context, rawParams json.RawMessage) 
 		return s.toolSleepBox(ctx, args)
 	case "hutch_remove_box":
 		return s.toolRemoveBox(ctx, args)
+	case "hutch_remove_template_version":
+		return s.toolRemoveTemplateVersion(ctx, args)
 	case "hutch_fork_box":
 		return s.toolForkBox(ctx, args)
 	case "hutch_wait":
@@ -1010,6 +1029,29 @@ func (s *Server) toolRemoveBox(ctx context.Context, raw json.RawMessage) (*toolC
 		"ok": true,
 		"id": args.ID,
 	}
+	return toolJSONResult(out, out, false), nil
+}
+
+func (s *Server) toolRemoveTemplateVersion(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var args struct {
+		Project string `json:"project"`
+		Version int    `json:"version"`
+		Force   bool   `json:"force"`
+	}
+	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
+		return nil, rpcErr
+	}
+	args.Project = strings.TrimSpace(args.Project)
+	if args.Project == "" || args.Version <= 0 {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "project and a positive version number are required"}
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	if err := s.backend.RemoveTemplateVersion(ctx, args.Project, args.Version, args.Force); err != nil {
+		return toolErrorResult(err), nil
+	}
+	out := map[string]any{"ok": true, "project": args.Project, "version": args.Version}
 	return toolJSONResult(out, out, false), nil
 }
 

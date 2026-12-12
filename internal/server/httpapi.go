@@ -79,6 +79,7 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("POST /v1/projects/template-box", s.withAuth("boxes:write", s.httpProjectTemplateBox))
 	mux.HandleFunc("POST /v1/projects/template-build", s.withAuth("boxes:write", s.httpProjectTemplateBuild))
 	mux.HandleFunc("POST /v1/projects/template-snapshot", s.withAuth("boxes:write", s.httpProjectTemplateSnapshot))
+	mux.HandleFunc("DELETE /v1/projects/templates/{version}", s.withAuth("boxes:write", s.httpRemoveTemplateVersion))
 	mux.HandleFunc("POST /v1/projects/doctor", s.withAuth("admin", s.httpProjectDoctor))
 	mux.HandleFunc("GET /v1/projects/secrets", s.withAuth("admin", s.httpProjectSecretsGet))
 	mux.HandleFunc("PUT /v1/projects/secrets", s.withAuth("admin", s.httpProjectSecretsPut))
@@ -1656,6 +1657,16 @@ func (b *tokenMCPBackend) RemoveBox(ctx context.Context, id string, force bool) 
 	raw, _ := json.Marshal(api.RmParams{ID: id, Force: force})
 	_, err := b.s.boxRm(ctx, raw, nil)
 	return err
+}
+
+func (b *tokenMCPBackend) RemoveTemplateVersion(ctx context.Context, project string, version int, force bool) error {
+	if err := b.checkScope("boxes:write"); err != nil {
+		return err
+	}
+	if len(b.tok.Boxes) > 0 {
+		return errors.New(templateRemovalBoxScopeError)
+	}
+	return b.s.removeTemplateVersion(ctx, api.TemplateRmParams{Project: project, Version: version, Force: force})
 }
 
 func mcpExecRequest(req mcpserver.ExecRequest) (execHTTPRequest, error) {

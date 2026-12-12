@@ -41,6 +41,7 @@ type apiOp struct {
 
 type apiParam struct {
 	name, typ, doc string
+	required       bool
 }
 
 const (
@@ -52,9 +53,9 @@ const (
 
 func ty[T any]() reflect.Type { return reflect.TypeFor[T]() }
 
-func q(name, doc string) apiParam     { return apiParam{name, "string", doc} }
-func qBool(name, doc string) apiParam { return apiParam{name, "boolean", doc} }
-func qInt(name, doc string) apiParam  { return apiParam{name, "integer", doc} }
+func q(name, doc string) apiParam     { return apiParam{name: name, typ: "string", doc: doc} }
+func qBool(name, doc string) apiParam { return apiParam{name: name, typ: "boolean", doc: doc} }
+func qInt(name, doc string) apiParam  { return apiParam{name: name, typ: "integer", doc: doc} }
 
 var (
 	wakeParam   = q("wake", "1 wakes an asleep box; 0 answers 409 box_asleep instead. Token callers wake by default, browser sessions don't")
@@ -155,6 +156,23 @@ var apiOps = map[string]map[string]apiOp{
 	},
 	"/v1/projects/template-snapshot": {
 		"post": {summary: "Snapshot a prepared template box as the project's template", query: []apiParam{streamParam}, body: ty[projectTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
+	},
+	"/v1/projects/templates/{version}": {
+		"delete": {
+			summary:     "Remove a project template version",
+			description: "Accepts a positive version number such as 2 or v2. Requires boxes:write and a token without a box allowlist. The newest version cannot be removed.",
+			query: []apiParam{
+				{name: "project", typ: "string", doc: "The project ID", required: true},
+				qBool("force", "Remove the version even if boxes were forked from it. Moving or handing off those boxes later may fail."),
+			},
+			resp: ty[deletedHTTPResponse](),
+			other: map[int]string{
+				http.StatusBadRequest: "Missing project or invalid version or force",
+				http.StatusForbidden:  "The token lacks boxes:write or has a box allowlist",
+				http.StatusNotFound:   "No such template version",
+				http.StatusConflict:   "The version is the newest, or boxes were forked from it and force is false",
+			},
+		},
 	},
 	"/v1/projects/doctor": {
 		"post": {summary: "Check a project's template (admin)", query: []apiParam{streamParam}, body: ty[projectTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
@@ -544,7 +562,11 @@ func (op apiOp) operation(s *schemaSet, path string) map[string]any {
 		params = append(params, idempotencyKeyParam)
 	}
 	for _, p := range op.query {
-		params = append(params, map[string]any{"name": p.name, "in": "query", "schema": map[string]any{"type": p.typ}, "description": p.doc})
+		param := map[string]any{"name": p.name, "in": "query", "schema": map[string]any{"type": p.typ}, "description": p.doc}
+		if p.required {
+			param["required"] = true
+		}
+		params = append(params, param)
 	}
 	if len(params) > 0 {
 		o["parameters"] = params
