@@ -119,7 +119,7 @@ type Server struct {
 	threadStates map[string]map[int]api.ThreadState
 	// verifies holds each thread's verification loop (verify.go), by box/n.
 	verifies map[string]*verifyRun
-	// finishes holds how each thread's task last ended, by box and number, until
+	// finishes caches the stored last finish of each thread, by box and number, until
 	// a message is sent to the thread or someone works in its terminal: a wait
 	// that starts after the finished event sees it. Working alone doesn't clear
 	// it: an agent can go busy for a moment after its turn, like Codex does.
@@ -176,12 +176,16 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	finishes, err := st.threadFinishes()
+	if err != nil {
+		return nil, err
+	}
 	// Operations still running belong to a hutchd that stopped.
 	if err := st.interruptOps(time.Now().UTC()); err != nil {
 		return nil, err
 	}
 	s := &Server{authHTTPClient: publicHTTPClient(), started: time.Now(), cfg: cfg, store: st, master: master, workers: map[string]*workerConn{}, linkWake: make(chan struct{}, 1), backupNow: make(chan struct{}, 1), pending: map[string]int{}, placing: map[string]int{}, wakes: map[string]*wakeCall{}, peaks: map[string]int{}, relieving: map[string]bool{}, threadStates: map[string]map[int]api.ThreadState{},
-		gitStates: gitStates, events: newHub(), ops: newOpRegistry(), local: cfg.Local}
+		finishes: finishes, gitStates: gitStates, events: newHub(), ops: newOpRegistry(), local: cfg.Local}
 	s.keyProxy = keys.NewProxy()
 	s.keyProxy.Refreshed = func(ctx context.Context, login string, changes []keys.Change) error {
 		return s.keysRefreshed(ctx, api.KeysRefreshedParams{Adapter: login, Changes: changes})
@@ -684,7 +688,7 @@ func (s *Server) applyThreads(box string, running bool, threads []api.ThreadStat
 	s.threadStates[box] = states
 	for n := range s.finishes[box] {
 		if st, ok := states[n]; !ok || st.Viewed && st.State == api.ThreadWorking {
-			delete(s.finishes[box], n) // someone works in it, or it's gone
+			s.clearFinish(box, n) // someone works in it, or it's gone
 		}
 	}
 	b, err := s.store.box(box)

@@ -241,7 +241,7 @@ func TestVerifyCI(t *testing.T) {
 			defer mu.Unlock()
 			switch {
 			case strings.Contains(cmd, "hutch.toml"):
-				_ = out.Stdout([]byte("[verify]\nattempts = 2\n"))
+				_ = out.Stdout([]byte("[verify]\nattempts = 2\nci_timeout = \"1m\"\n"))
 			case strings.Contains(cmd, "sha256sum"):
 				return rpc.ExitCode(3), nil // no verify.sh
 			case strings.HasPrefix(cmd, "gh pr view"):
@@ -407,6 +407,28 @@ func TestVerifyCI(t *testing.T) {
 	s.mu.Unlock()
 	if running {
 		t.Fatal("still verifying after the round ended")
+	}
+
+	// Checks still pending at the timeout end the round once, without a fix.
+	s.ciPoll = time.Minute
+	set("sha5", "pending")
+	round()
+	if polls != 1 || alerts() != 1 || len(sent) != 3 {
+		t.Fatalf("pending: polls=%d sent=%d", polls, len(sent))
+	}
+	want := api.Finished{Verify: api.VerifyPending, Attempts: 1}
+	if f := finished(); len(f) != 1 || f[0] != want {
+		t.Fatalf("pending finished %+v", f)
+	}
+	if f, ok := s.lastFinish("cb", 1); !ok || f != want {
+		t.Fatalf("pending last finish %+v, present=%v", f, ok)
+	}
+	s.mu.Lock()
+	active := s.verifies[verifyKey("cb", 1)].active
+	running = s.verifies[verifyKey("cb", 1)].running
+	s.mu.Unlock()
+	if active || running {
+		t.Fatal("still verifying after CI timed out")
 	}
 
 	// No pull request: nothing to wait for; the turn's own alert goes out.

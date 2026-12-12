@@ -509,6 +509,7 @@ func toolDefinitions() []toolDefinition {
 			Description: "Wait until a Hutch sandbox or one of its threads reaches a state: idle (an agent stopped working), " +
 				"finished (an agent's task ended: its turn ended, after the verify loop settled, or it exited), exited, asleep or awake. " +
 				"Returns the sandbox and its threads, each finished thread with how its verify went (passed, failed, pending or none) and the attempts; " +
+				"A thread's last finish survives a hutchd restart and is cleared when a new task starts. " +
 				"met is false and timed_out true if the timeout passed first.",
 			InputSchema: map[string]any{
 				"type": "object",
