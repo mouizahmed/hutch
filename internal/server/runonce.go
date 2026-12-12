@@ -43,7 +43,7 @@ type runOnceHTTPRequest struct {
 	Egress    string   `json:"egress"`
 	Domains   []string `json:"domains"`
 	// Credentials are the logins the box is granted; [] grants none.
-	Credentials []string `json:"credentials" doc:"Logins the box is granted. Unset grants every login on the machine (a fork keeps its source's); [] grants none, so egress deny then reaches nothing."`
+	Credentials []string `json:"credentials" doc:"Logins the box is granted. Unset grants none for non-admin tokens; explicit grants (including *) require logins scope. Admins and console sessions default to all (a fork keeps its source's); [] grants none, so egress deny then reaches nothing."`
 }
 
 type runOnceHTTPResponse struct {

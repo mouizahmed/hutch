@@ -176,7 +176,7 @@ func toolDefinitions() []toolDefinition {
 					"credentials": map[string]any{
 						"type":        "array",
 						"items":       map[string]any{"type": "string"},
-						"description": "Logins the box is granted, like [\"gh\"]. Omit to grant every login on the machine (a fork keeps its source's); [] grants none, so with egress deny the box reaches nothing, which is what to use for untrusted code. A fork can't be granted a login its source lacks.",
+						"description": "Logins the box is granted, like [\"gh\"]. Omit to grant none for non-admin tokens; explicit grants (including *) require logins scope. Admins and direct CLI default to all (a fork keeps its source's); [] grants none, so with egress deny the box reaches nothing, which is what to use for untrusted code. A fork can't be granted a login its source lacks.",
 					},
 					"thread": map[string]any{
 						"type":        "object",
@@ -313,7 +313,7 @@ func toolDefinitions() []toolDefinition {
 					"credentials": map[string]any{
 						"type":        "array",
 						"items":       map[string]any{"type": "string"},
-						"description": "Logins the box is granted, like [\"gh\"]. Omit to grant every login on the machine (a fork keeps its source's); [] grants none, so with egress deny the box reaches nothing, which is what to use for untrusted code. A fork can't be granted a login its source lacks.",
+						"description": "Logins the box is granted, like [\"gh\"]. Omit to grant none for non-admin tokens; explicit grants (including *) require logins scope. Admins and direct CLI default to all (a fork keeps its source's); [] grants none, so with egress deny the box reaches nothing, which is what to use for untrusted code. A fork can't be granted a login its source lacks.",
 					},
 				},
 				"additionalProperties": false,
@@ -488,7 +488,7 @@ func toolDefinitions() []toolDefinition {
 					"credentials": map[string]any{
 						"type":        "array",
 						"items":       map[string]any{"type": "string"},
-						"description": "Logins the fork is granted. Omit to keep its source's. A fork can't be granted a login its source lacks, and can't have fewer than its source (its snapshot may hold them): to run untrusted code with no logins, fork a box that was made with credentials [].",
+						"description": "Logins the fork is granted. Omit to grant none for non-admin tokens, or keep the source's for admins and direct CLI. Explicit grants require logins scope. A fork can't be granted a login its source lacks, and can't have fewer than its source (its snapshot may hold them): to run untrusted code with no logins, fork a box that was made with credentials [].",
 					},
 					"idempotency_key": map[string]any{
 						"type":        "string",

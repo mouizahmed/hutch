@@ -21,6 +21,7 @@ var validTokenScopes = []string{
 	"exec",
 	"run",
 	"events",
+	"logins",
 }
 
 var (

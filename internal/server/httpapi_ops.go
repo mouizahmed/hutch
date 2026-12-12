@@ -415,9 +415,9 @@ func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req crea
 	if err := req.Thread.validate(); err != nil {
 		return boxPlanHTTPResponse{}, http.StatusBadRequest, err
 	}
-	logins, err := s.requestLogins(req.Credentials, req.forkSource(s))
+	logins, status, err := s.requestLogins(tok, req.Credentials, req.forkSource(s))
 	if err != nil {
-		return boxPlanHTTPResponse{}, http.StatusBadRequest, err
+		return boxPlanHTTPResponse{}, status, err
 	}
 	raw, _ := json.Marshal(api.ForkParams{Project: req.Project, Base: req.Branch, Worker: req.Worker, Credentials: logins, Egress: egressMode, Domains: domains})
 	res, err := s.boxPlan(ctx, raw, nil)

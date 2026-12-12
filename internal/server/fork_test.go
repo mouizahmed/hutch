@@ -208,7 +208,7 @@ func TestForkProjectBox(t *testing.T) {
 	if err := s.store.putMeta("live", boxMeta{project: "p1", commit: "abc", version: 3, uid: "b-live"}); err != nil {
 		t.Fatal(err)
 	}
-	f4, _, err := s.forkBoxFromReq(t.Context(), &api.APIToken{}, "live", forkHTTPRequest{Name: "f4"})
+	f4, _, err := s.forkBoxFromReq(t.Context(), &api.APIToken{Scopes: []string{"admin"}}, "live", forkHTTPRequest{Name: "f4"})
 	if err != nil || f4.ID != "f4" || f4.Project != "p1" {
 		t.Fatalf("fork of a running project box = %+v, %v", f4, err)
 	}

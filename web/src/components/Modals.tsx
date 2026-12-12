@@ -763,7 +763,7 @@ export function DeleteBoxModal({
   );
 }
 
-const SCOPES = ["boxes:read", "boxes:write", "exec", "run", "events", "admin"] as const;
+const SCOPES = ["boxes:read", "boxes:write", "exec", "run", "events", "logins", "admin"] as const;
 
 export function CreateKeyModal({
   lockedBox,
