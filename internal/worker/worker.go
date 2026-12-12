@@ -48,6 +48,9 @@ type Worker struct {
 	// fake replaces the runtime a box would use, in tests.
 	fake boxRuntime
 
+	// diskPaused is the boxes PauseForDisk froze, by id.
+	diskPaused sync.Map
+
 	// uploadMu guards uploads, the uploads in flight by box, and removing, the
 	// boxes being removed, which start none.
 	uploadMu sync.Mutex

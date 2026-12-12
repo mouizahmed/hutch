@@ -134,7 +134,7 @@ var Keys = []*Key{
 	{Path: "machine.peak_window", Kind: Duration, Default: "1h", Min: "5m", Max: "7d", Layers: machine,
 		Doc: "with overcommit: a box counts at its highest measured memory use over this window"},
 	{Path: "machine.disk_reserve", Kind: Percent, Default: "10%", Min: "0%", Max: "50%", Layers: machine,
-		Doc: "free disk below which the machine takes no new boxes"},
+		Doc: "free disk below which the machine takes no new boxes; below half of it, running boxes are paused until it is back above it"},
 	{Path: "machine.sandbox_start", Kind: Size, Default: "1G", Min: "128M", Max: "64G", Layers: machine,
 		Doc: "on a gVisor machine, where boxes are admitted by the memory they use, what a starting box counts for until its use shows"},
 	{Path: "machine.max_boxes", Kind: Int, Default: int64(0), Min: "0", Max: "10000", Layers: machine,

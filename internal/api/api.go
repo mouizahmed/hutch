@@ -449,6 +449,9 @@ type WorkerSettingsParams struct {
 	MemoryHigh     float64       `json:"memory_high,omitempty"`
 	MemoryCritical float64       `json:"memory_critical,omitempty"`
 	PeakWindow     time.Duration `json:"peak_window,omitempty"`
+	// DiskReserve is machine.disk_reserve in percent: boxes are frozen when free
+	// disk falls below half of it, and run again once it is back above it.
+	DiskReserve float64 `json:"disk_reserve,omitempty"`
 	// PressureStall: memory stalls this long within a second trigger a check at once.
 	PressureStall time.Duration `json:"pressure_stall,omitempty"`
 	// ReconnectMax is the longest wait between a linked worker's reconnects.
@@ -462,7 +465,7 @@ func NewWorkerSettings(c *config.Config) WorkerSettingsParams {
 	return WorkerSettingsParams{IdleInterval: c.Duration("idle.check_interval"), ThreadInterval: c.Duration("threads.check_interval"), WorkingWindow: c.Duration("threads.working_window"), RedrawWindow: c.Duration("threads.redraw_window"), EchoWindow: c.Duration("threads.echo_window"),
 		Checkpoint: c.Duration("checkpoint.interval"), FirstCheckpoint: c.Duration("checkpoint.first_after"), ChunkCache: c.Percent("machine.chunk_cache"), Refresh: c.Duration("gc.grace") / 2,
 		Overcommit: c.Float("machine.overcommit"), MemoryHigh: c.Percent("machine.memory_high"), MemoryCritical: c.Percent("machine.memory_critical"),
-		PeakWindow: c.Duration("machine.peak_window"), PressureStall: c.Duration("machine.pressure_stall"), ReconnectMax: c.Duration("machines.reconnect_max"),
+		PeakWindow: c.Duration("machine.peak_window"), PressureStall: c.Duration("machine.pressure_stall"), DiskReserve: c.Percent("machine.disk_reserve"), ReconnectMax: c.Duration("machines.reconnect_max"),
 		LeadCheck: c.Duration("machines.lead_check")}
 }
 
@@ -866,7 +869,11 @@ type Report struct {
 	MemAvailable int      `json:"mem_available,omitempty"`
 	Pressure     string   `json:"pressure,omitempty"`
 	ForceSlept   []string `json:"force_slept,omitempty"`
-	Crashed      []Crash  `json:"crashed,omitempty"`
+	// DiskPaused and DiskResumed are the boxes the worker froze, and let run
+	// again, since its last report, as its disk filled and emptied.
+	DiskPaused  []string `json:"disk_paused,omitempty"`
+	DiskResumed []string `json:"disk_resumed,omitempty"`
+	Crashed     []Crash  `json:"crashed,omitempty"`
 	// Usage is what the worker's keys proxy counted for its boxes since it
 	// started; the lead shows it in hutch auth usage.
 	Usage []keys.Usage `json:"usage,omitempty"`

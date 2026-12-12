@@ -61,6 +61,12 @@ type monitor struct {
 	dialMu sync.Mutex
 	dials  map[string]int
 	dialed map[string]time.Time
+
+	// diskFrozen: the worker's boxes are frozen for a nearly full disk;
+	// diskPaused and diskResumed are the changes the next report carries.
+	diskMu                  sync.Mutex
+	diskFrozen              bool
+	diskPaused, diskResumed []string
 }
 
 // dial records a forwarded connection to box opening (+1) or closing (-1).
@@ -169,6 +175,11 @@ func (m *monitor) check(ctx context.Context, server *atomic.Pointer[yamux.Sessio
 			continue
 		}
 		running[b.ID] = true
+		if m.w.DiskPaused(b.ID) {
+			// Frozen for a full disk: it can't answer, and a sleep or checkpoint
+			// would write to the disk that has no room.
+			continue
+		}
 		b := b
 		g.Go(func() error {
 			r, idle := m.checkBox(ctx, b)
@@ -213,6 +224,7 @@ func (m *monitor) check(ctx context.Context, server *atomic.Pointer[yamux.Sessio
 	}
 	m.relieve(ctx, boxes, &report)
 	report.Disk = diskUsage(m.w.Root)
+	m.takeDisk(&report)
 	if kp, ok := m.w.Keys.(interface{ Usage() []keys.Usage }); ok {
 		report.Usage = kp.Usage()
 	}
@@ -289,7 +301,7 @@ func (m *monitor) checkThreads(ctx context.Context, server *atomic.Pointer[yamux
 	var g errgroup.Group
 	g.SetLimit(8)
 	for _, b := range boxes {
-		if !m.w.Alive(b) {
+		if !m.w.Alive(b) || m.w.DiskPaused(b.ID) {
 			continue
 		}
 		b := b
