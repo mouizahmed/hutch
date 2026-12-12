@@ -197,6 +197,7 @@ export interface CreateBoxRequest {
   project?: string | undefined;
   image?: string | undefined;
   from?: string | undefined;
+  from_box?: string | undefined;
   branch?: string | undefined;
   worker?: string | undefined;
   vcpus?: number | undefined;

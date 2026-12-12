@@ -61,10 +61,11 @@ type CreateBoxRequest struct {
 	Worker  string `json:"worker,omitempty"`
 	VCPUs   int    `json:"vcpus,omitempty"`
 	MemMiB  int    `json:"mem_mib,omitempty"`
-	// DiskBytes, From, Egress, Domains, Thread and DryRun are POST /v1/boxes's
+	// DiskBytes, From, FromBox, Egress, Domains, Thread and DryRun are POST /v1/boxes's
 	// fields of the same names.
 	DiskBytes int64            `json:"disk_bytes,omitempty"`
 	From      string           `json:"from,omitempty"`
+	FromBox   string           `json:"from_box,omitempty"`
 	Egress    string           `json:"egress,omitempty"`
 	Domains   []string         `json:"domains,omitempty"`
 	Thread    *CreateBoxThread `json:"thread,omitempty"`

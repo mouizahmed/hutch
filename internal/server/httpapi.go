@@ -457,6 +457,7 @@ type createBoxHTTPRequest struct {
 	MemMiB    int      `json:"mem_mib"`
 	DiskBytes int64    `json:"disk_bytes"`
 	From      string   `json:"from"`
+	FromBox   string   `json:"from_box,omitempty" doc:"Start from a running project box's branch, commits, and uncommitted Git work. Selects the project template and branch."`
 	Egress    string   `json:"egress"`
 	Domains   []string `json:"domains"`
 	// TTL, like "1h", is how long the box lives before the lead removes it.
@@ -500,6 +501,20 @@ func validateEgressRequest(egress string, domains []string) (keys.EgressMode, []
 	return mode, norm, nil
 }
 
+// authorizeFromBox runs before looking up the source, including for dry runs.
+func (req createBoxHTTPRequest) authorizeFromBox(tok *api.APIToken) (int, error) {
+	if !tok.HasScope("boxes:read") || !tok.AllowsBox(req.FromBox) {
+		return http.StatusForbidden, fmt.Errorf("forbidden: this token can't reach %s", req.FromBox)
+	}
+	if len(tok.Boxes) > 0 {
+		return http.StatusForbidden, errors.New("forbidden: a token limited to some boxes can't start project boxes, which hold the project's secrets")
+	}
+	if req.Project != "" || req.Branch != "" || req.Image != "" || req.From != "" {
+		return http.StatusBadRequest, errors.New("from_box selects the project and branch and can't be combined with project, branch, image, or from")
+	}
+	return 0, nil
+}
+
 func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req createBoxHTTPRequest) (api.Box, int, error) {
 	id := strings.TrimSpace(req.ID)
 	if id == "" {
@@ -514,6 +529,11 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 	if req.From != "" && !tok.AllowsBox(req.From) {
 		return api.Box{}, http.StatusForbidden, fmt.Errorf("forbidden: this token can't reach %s", req.From)
 	}
+	if req.FromBox != "" {
+		if status, err := req.authorizeFromBox(tok); err != nil {
+			return api.Box{}, status, err
+		}
+	}
 	if req.Project != "" && len(tok.Boxes) > 0 {
 		return api.Box{}, http.StatusForbidden, errors.New("forbidden: a token limited to some boxes can't start project boxes, which hold the project's secrets")
 	}
@@ -521,11 +541,12 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 	if err != nil {
 		return api.Box{}, http.StatusBadRequest, err
 	}
-	if req.Project != "" || req.From != "" {
+	if req.Project != "" || req.From != "" || req.FromBox != "" {
 		raw, err := json.Marshal(api.ForkParams{
 			ID:          id,
 			Project:     req.Project,
 			Source:      req.From,
+			FromBox:     req.FromBox,
 			Base:        req.Branch,
 			Worker:      req.Worker,
 			Credentials: []string{"*"},
@@ -595,7 +616,7 @@ func (s *Server) httpCreateBox(w http.ResponseWriter, r *http.Request, tok *api.
 		return
 	}
 	if req.DryRun {
-		plan, status, err := s.planBoxFromReq(r.Context(), req)
+		plan, status, err := s.planBoxFromReq(r.Context(), tok, req)
 		if err != nil {
 			if status != 0 {
 				writeJSONError(w, status, err.Error())
@@ -631,7 +652,7 @@ func (s *Server) httpCreateBox(w http.ResponseWriter, r *http.Request, tok *api.
 // key gets its result.
 func (s *Server) createBoxIdempotent(ctx context.Context, tok *api.APIToken, key string, req createBoxHTTPRequest) (createBoxHTTPResponse, int, bool, error) {
 	kind := api.OpBoot
-	if req.Project != "" || req.From != "" {
+	if req.Project != "" || req.From != "" || req.FromBox != "" {
 		kind = api.OpFork
 	}
 	return idempotentOp(ctx, s, kind, strings.TrimSpace(req.ID), func(ctx context.Context) (createBoxHTTPResponse, int, bool, error) {
@@ -805,7 +826,7 @@ func (s *Server) runExec(ctx context.Context, p api.ExecParams, stdin []byte, ti
 		defer cancel()
 	}
 	if len(stdin) > 0 {
-		code, err = execInWithStdin(ctx, w, p, stdin, stdout, stderr)
+		code, err = execInWithStdin(ctx, w, p, bytes.NewReader(stdin), stdout, stderr)
 	} else {
 		code, err = rpc.Exec(ctx, w.sess, api.BoxExec, p, stdout, stderr)
 	}
@@ -1579,6 +1600,7 @@ func (b *tokenMCPBackend) CreateBox(ctx context.Context, req mcpserver.CreateBox
 		MemMiB:    req.MemMiB,
 		DiskBytes: req.DiskBytes,
 		From:      req.From,
+		FromBox:   req.FromBox,
 		Egress:    req.Egress,
 		Domains:   req.Domains,
 		DryRun:    req.DryRun,
@@ -1588,7 +1610,7 @@ func (b *tokenMCPBackend) CreateBox(ctx context.Context, req mcpserver.CreateBox
 		hreq.Thread = &createThreadOpts{Agent: t.Agent, Cmd: t.Cmd, Model: t.Model, Provider: t.Provider, Prompt: t.Prompt}
 	}
 	if hreq.DryRun {
-		plan, _, err := b.s.planBoxFromReq(ctx, hreq)
+		plan, _, err := b.s.planBoxFromReq(ctx, b.tok, hreq)
 		if err != nil {
 			return nil, err
 		}

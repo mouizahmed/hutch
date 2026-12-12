@@ -172,6 +172,8 @@ hutch move <box> [flags]
 
 Create a box and start an agent in it.
 
+With `--from-box`, start from the running source box's project template. The new box gets the source's checked-out branch, commits, staged and unstaged changes, and untracked files that Git doesn't ignore. The source stays running and its checkout is unchanged.
+
 ```text
 hutch new ["<prompt>"] [flags]
 ```
@@ -183,6 +185,7 @@ hutch new ["<prompt>"] [flags]
 | `--cpus <int>` | vCPUs (with `--image`; default: size.cpu) |
 | `--dry-run` | print what would happen (template, logins, network) and start nothing |
 | `--from <string>` | sleeping box to fork from (default: this project's template; outside a project, the base image) |
+| `--from-box <string>` | running project box whose branch and uncommitted Git work the new box starts with |
 | `--image <string>` | cold boot from this image on the machine instead of forking |
 | `--mem <int>` | memory in MiB (with `--image`; default: size.memory) |
 | `--model <string>` | the agent's model, like opus or gpt-6.1-sol (default: the agent's own) |

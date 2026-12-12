@@ -1097,6 +1097,8 @@ type BootParams struct {
 // ForkParams forks Source, or with Project the project's newest template version,
 // then checks out Base (empty: the repo's default branch) on branch hutch/<id>.
 type ForkParams struct {
+	// FromBox uses the running box's project template and copies its Git work.
+	FromBox string `json:"from_box,omitempty"`
 	Source  string `json:"source,omitempty"`
 	Project string `json:"project,omitempty"`
 	Base    string `json:"base,omitempty"`

@@ -317,9 +317,21 @@ func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	if _, err := s.store.box(p.ID); err == nil {
 		return nil, rpc.Errorf(rpc.Conflict, "box %q already exists", p.ID)
 	}
+	var liveSource api.Box
+	if p.FromBox != "" {
+		if p.Project != "" || p.Source != "" || p.Base != "" || p.Branch != "" || p.Commit != "" || p.Delta != nil {
+			return nil, rpc.Errorf(rpc.Invalid, "from_box selects the project and branch")
+		}
+		var err error
+		liveSource, err = s.liveBoxSource(p.FromBox)
+		if err != nil {
+			return nil, err
+		}
+		p.Project = liveSource.Project
+	}
 	if p.Project != "" {
 		stdout, stderr := out.Writers()
-		return s.forkProject(ctx, p, stdout, stderr)
+		return s.forkProject(ctx, p, liveSource, stdout, stderr)
 	}
 	src, err := s.store.box(p.Source)
 	if err != nil {
