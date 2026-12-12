@@ -1371,3 +1371,70 @@ func TestFinishedEventScope(t *testing.T) {
 		t.Fatal("a token for another box got the finished event")
 	}
 }
+
+// TestDefaultBoxResizeWaitsForRoom: a default-image box asked at a small size
+// forks at the template's size, then sleeps and wakes small. If another box
+// takes the room in between, the wake queues on its own machine, visibly, and
+// finishes when room appears; it never sits in boot unannounced.
+func TestDefaultBoxResizeWaitsForRoom(t *testing.T) {
+	s := newTestServer(t)
+	rival := func() api.Box {
+		return api.Box{ID: "rival", Worker: "w1", State: "running", VCPUs: 1, MemMiB: 1536, Created: time.Now()}
+	}
+	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "m1", Online: true, CPUs: 4, MemMiB: 4096}, rpc.Mux{
+		api.BoxBoot: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.BootParams
+			_ = json.Unmarshal(raw, &p)
+			return api.Box{ID: p.ID, State: "running", Image: p.Image, VCPUs: p.VCPUs, MemMiB: p.MemMiB, Created: time.Now().UTC()}, nil
+		},
+		api.BoxSleep: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.IDParams
+			_ = json.Unmarshal(raw, &p)
+			b, _ := s.store.box(p.ID)
+			b.State, b.Generation = "asleep", b.Generation+1
+			if p.ID == "small" {
+				// Another box takes the room while this one is asleep.
+				_ = s.store.putBox(rival())
+				_ = s.store.putBox(api.Box{ID: "rival2", Worker: "w1", State: "running", VCPUs: 1, MemMiB: 1536, Created: time.Now()})
+			}
+			return b, nil
+		},
+	}, nil)
+	done := make(chan error, 1)
+	go func() {
+		raw, _ := json.Marshal(api.BootParams{ID: "small", VCPUs: 1, MemMiB: 1024, Agents: true})
+		_, err := s.boxBoot(t.Context(), raw, nil)
+		done <- err
+	}()
+	queued := func() int {
+		var n int
+		_ = s.store.db.QueryRow(`SELECT count(*) FROM events WHERE box_id = 'small' AND kind = 'queued'`).Scan(&n)
+		return n
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for queued() == 0 {
+		select {
+		case err := <-done:
+			t.Fatalf("finished with no room (err %v)", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no queued event while the box waits for room")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := s.store.deleteBox("rival2", "test"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("still waiting after room appeared")
+	}
+	if b, err := s.store.box("small"); err != nil || b.State != api.BoxRunning || b.MemMiB != 1024 {
+		t.Fatalf("small = %+v (%v)", b, err)
+	}
+}

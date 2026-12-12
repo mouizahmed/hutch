@@ -309,12 +309,26 @@ func (s *Server) boxResize(ctx context.Context, params json.RawMessage, out *rpc
 	// It wakes where it fits: its own worker if there's room, else another.
 	if _, release, err := s.place(n, w.id); err == nil {
 		release()
-	} else {
+	} else if other := (need{memMiB: n.memMiB, vcpus: n.vcpus, avoid: w.id}); func() bool {
+		_, release, err := s.place(other, "")
+		if err == nil {
+			release()
+		}
+		return err == nil
+	}() {
 		fmt.Fprintf(stdout, "It no longer fits %s; moving it.\n", w.info.Name)
 		if _, err := s.move(ctx, p.ID, moveOpts{mode: moveQueuedWake}, stdout, stderr); err != nil {
 			return nil, err
 		}
 		return s.store.box(p.ID)
+	} else {
+		// No other machine has room either: wait here, visibly, for room on
+		// its own machine (a move would avoid it and never find any).
+		_, release, err := s.placeWait(ctx, n, w.id, p.ID, stderr)
+		if err != nil {
+			return nil, err
+		}
+		release()
 	}
 	fmt.Fprintf(stdout, "Booting %s with its new size...\n", p.ID)
 	if _, err := s.awake(ctx, p.ID); err != nil {
