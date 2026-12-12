@@ -208,6 +208,16 @@ type ThreadInfo struct {
 	Title  string `json:"title,omitempty"`
 	State  string `json:"state,omitempty"`
 	Unread bool   `json:"unread,omitempty"`
+	// Finished is how the agent's task last ended, until it works again.
+	Finished *FinishedInfo `json:"finished,omitempty"`
+}
+
+// FinishedInfo is how an agent's task ended: verify passed, failed, pending
+// (CI still running at verify.ci_timeout) or none (nothing checked), and how
+// many times the checks ran.
+type FinishedInfo struct {
+	Verify   string `json:"verify"`
+	Attempts int    `json:"attempts"`
 }
 
 // Thread states, as hutchd reports them.
@@ -222,8 +232,11 @@ const (
 const (
 	UntilIdle   = "idle"   // the thread, or every agent thread, has stopped working
 	UntilExited = "exited" // the thread, or every agent thread, has exited
-	UntilAsleep = "asleep"
-	UntilAwake  = "awake"
+	// UntilFinished: the thread's task, or every agent thread's, has ended
+	// since it last worked, the verify loop settled.
+	UntilFinished = "finished"
+	UntilAsleep   = "asleep"
+	UntilAwake    = "awake"
 )
 
 // WaitRequest blocks until a box or one of its threads reaches Until, or

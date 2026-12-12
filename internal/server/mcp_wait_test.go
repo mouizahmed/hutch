@@ -77,3 +77,71 @@ func TestMCPWatch(t *testing.T) {
 		t.Fatal("a read-only token forked a box")
 	}
 }
+
+// hutch_wait until finished: a finished event wakes the wait with how the
+// verify went, a wait that starts after the event still sees it, and the
+// thread working again clears it.
+func TestMCPWatchFinished(t *testing.T) {
+	s, err := New(Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveWorkerWithStreams(t, s, "w1", api.Worker{Name: "host1"}, rpc.Mux{}, rpc.Streams{})
+	th := api.Thread{Box: "fb", N: 1, Agent: "claude", State: api.ThreadWaiting}
+	box := api.Box{ID: "fb", Worker: "w1", State: api.BoxRunning, Created: time.Now(), Threads: []api.Thread{th}}
+	if err := s.store.putBox(box); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.setThreads("fb", box.Threads); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.refreshEvents(); err != nil {
+		t.Fatal(err)
+	}
+	b := &tokenMCPBackend{s: s, tok: &api.APIToken{Scopes: []string{"admin"}}}
+	finished := func(_ mcpserver.BoxInfo, threads []mcpserver.ThreadInfo) bool {
+		return len(threads) == 1 && threads[0].Finished != nil
+	}
+
+	got := make(chan error, 1)
+	var seen *mcpserver.FinishedInfo
+	go func() {
+		got <- b.Watch(context.Background(), "fb", func(bi mcpserver.BoxInfo, threads []mcpserver.ThreadInfo) bool {
+			if finished(bi, threads) {
+				seen = threads[0].Finished
+				return true
+			}
+			return false
+		})
+	}()
+	time.Sleep(50 * time.Millisecond)
+	s.mu.Lock()
+	s.verifies = map[string]*verifyRun{verifyKey("fb", 1): {active: true, fails: 1}}
+	s.mu.Unlock()
+	s.endRound(th, api.VerifyPassed, true, nil)
+	select {
+	case err := <-got:
+		if err != nil || seen == nil || *seen != (mcpserver.FinishedInfo{Verify: api.VerifyPassed, Attempts: 2}) {
+			t.Fatalf("err=%v finished=%+v", err, seen)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the wait didn't see the task finish")
+	}
+
+	// Started after the event: met at once.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := b.Watch(ctx, "fb", finished); err != nil {
+		t.Fatalf("a wait after the finish: %v", err)
+	}
+
+	// It works again: a new wait waits for the next finish.
+	s.mu.Lock()
+	s.applyThreads("fb", true, []api.ThreadState{{N: 1, Agent: "claude", State: api.ThreadWorking}})
+	s.mu.Unlock()
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel2()
+	if err := b.Watch(ctx2, "fb", finished); err == nil {
+		t.Fatal("a thread working again still read as finished")
+	}
+}

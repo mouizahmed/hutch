@@ -71,7 +71,7 @@ hutch diff <box>                  # its changes against its base, committed or n
 hutch console <box>               # its serial console, even when the box is broken
 ```
 
-`hutch ls` shows each terminal's state: working, waiting for you, or exited. `hutch events` follows the same as things change. With `--json` it prints a stable JSON line per event for scripts: box and terminal state changes, `idle` when an agent finishes its turn, `finished` when it exits, and `attention` when it wants you, and `usage` when the box's model requests reach new totals (`hutch events --help` lists the fields).
+`hutch ls` shows each terminal's state: working, waiting for you, or exited. `hutch events` follows the same as things change. With `--json` it prints a stable JSON line per event for scripts: box and terminal state changes, `idle` when an agent finishes its turn, `finished` when its task ends (its turn ended and the verify loop settled, or it exited) with how verify went, and `attention` when it wants you, and `usage` when the box's model requests reach new totals (`hutch events --help` lists the fields).
 
 Model requests from a box go through the keys proxy, which counts them per box and per login. `hutch status <box>` shows the counts, and `hutch status <box> --json` has them as `usage`: one entry per login with `requests`, `errors`, `input_tokens`, `output_tokens` and `last_used`. They count from when the machine started. `hutch auth usage` lists every box's.
 

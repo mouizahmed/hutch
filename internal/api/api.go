@@ -922,6 +922,8 @@ type Event struct {
 	Worker *Worker   `json:"worker,omitempty"`
 	// Operation is a long operation's new state.
 	Operation *Operation `json:"operation,omitempty"`
+	// Finished is how a finished event's task ended, with Thread the thread.
+	Finished *Finished `json:"finished,omitempty"`
 	// ID and N name what was removed; ID and Usage, whose usage changed.
 	ID    string     `json:"id,omitempty"`
 	N     int        `json:"n,omitempty"`
@@ -941,6 +943,10 @@ const (
 	// EventAlert is an agent wanting you: it rang the bell or exited while no
 	// one looked. Sent once, never part of the state.
 	EventAlert EventType = "alert"
+	// EventFinished is an agent's task ending (Thread, Finished): it exited, or
+	// its turn ended and the verify loop, if it checked the turn, settled. Sent
+	// once, never part of the state.
+	EventFinished EventType = "finished"
 	// EventSynced follows the current state when a stream starts.
 	EventSynced EventType = "synced"
 	// EventUsage is a box's new usage (ID, Usage), at most every UsageEvery.
@@ -948,6 +954,22 @@ const (
 	// EventOperation is a long operation as it is now, sent as it starts and
 	// when it ends; a stream also starts with the running ones.
 	EventOperation EventType = "operation"
+)
+
+// Finished is how a task ended: Verify is passed, failed, pending (CI still
+// running when verify.ci_timeout passed) or none (nothing was checked), and
+// Attempts how many times the checks ran in the round.
+type Finished struct {
+	Verify   string `json:"verify"`
+	Attempts int    `json:"attempts"`
+}
+
+// A finished event's Verify.
+const (
+	VerifyPassed  = "passed"
+	VerifyFailed  = "failed"
+	VerifyPending = "pending"
+	VerifyNone    = "none"
 )
 
 // UsageEvery is how often a busy box's usage events come at most.

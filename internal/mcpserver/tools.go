@@ -477,8 +477,10 @@ func toolDefinitions() []toolDefinition {
 		},
 		{
 			Name: "hutch_wait",
-			Description: "Wait until a Hutch sandbox or one of its threads reaches a state: idle (an agent finished its turn), exited, asleep or awake. " +
-				"Returns the sandbox and its threads, with met false and timed_out true if the timeout passed first.",
+			Description: "Wait until a Hutch sandbox or one of its threads reaches a state: idle (an agent stopped working), " +
+				"finished (an agent's task ended: its turn ended, after the verify loop settled, or it exited), exited, asleep or awake. " +
+				"Returns the sandbox and its threads, each finished thread with how its verify went (passed, failed, pending or none) and the attempts; " +
+				"met is false and timed_out true if the timeout passed first.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -489,11 +491,11 @@ func toolDefinitions() []toolDefinition {
 					"thread": map[string]any{
 						"type":        "integer",
 						"minimum":     1,
-						"description": "Optional thread number; without it, idle and exited mean every agent thread.",
+						"description": "Optional thread number; without it, idle, finished and exited mean every agent thread.",
 					},
 					"until": map[string]any{
 						"type":        "string",
-						"enum":        []string{UntilIdle, UntilExited, UntilAsleep, UntilAwake},
+						"enum":        []string{UntilIdle, UntilFinished, UntilExited, UntilAsleep, UntilAwake},
 						"description": "State to wait for (default idle).",
 					},
 					"timeout_seconds": map[string]any{
@@ -1044,9 +1046,9 @@ func (s *Server) toolWait(ctx context.Context, raw json.RawMessage) (*toolCallRe
 	switch req.Until {
 	case "":
 		req.Until = UntilIdle
-	case UntilIdle, UntilExited, UntilAsleep, UntilAwake:
+	case UntilIdle, UntilFinished, UntilExited, UntilAsleep, UntilAwake:
 	default:
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: fmt.Sprintf("until must be %s, %s, %s or %s", UntilIdle, UntilExited, UntilAsleep, UntilAwake)}
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: fmt.Sprintf("until must be %s, %s, %s, %s or %s", UntilIdle, UntilFinished, UntilExited, UntilAsleep, UntilAwake)}
 	}
 	if req.TimeoutSeconds < 0 || req.TimeoutSeconds > maxWaitSeconds {
 		return nil, &rpcError{Code: errCodeInvalidParams, Message: fmt.Sprintf("timeout_seconds must be between 1 and %d", maxWaitSeconds)}
@@ -1088,8 +1090,11 @@ func (r WaitRequest) met(box BoxInfo, threads []ThreadInfo) bool {
 		return box.State == "running"
 	}
 	done := func(t ThreadInfo) bool {
-		if r.Until == UntilExited {
+		switch r.Until {
+		case UntilExited:
 			return t.State == ThreadExited
+		case UntilFinished:
+			return t.Finished != nil
 		}
 		return t.State != ThreadWorking && t.State != ThreadVerifying
 	}

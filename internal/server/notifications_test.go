@@ -29,7 +29,7 @@ func TestThreadNotificationsRequireNewAgentEvents(t *testing.T) {
 	thread := api.ThreadState{N: 1, Agent: "claude", Autonomy: "ask", State: api.ThreadWaiting, Bell: now, Created: now}
 	report := func(want int) {
 		t.Helper()
-		if alerts, _ := s.applyThreads("box", true, []api.ThreadState{thread}); len(alerts) != want {
+		if alerts, _, _ := s.applyThreads("box", true, []api.ThreadState{thread}); len(alerts) != want {
 			t.Fatalf("alerts=%d; want %d for %+v", len(alerts), want, thread)
 		}
 	}
