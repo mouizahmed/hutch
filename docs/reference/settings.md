@@ -51,6 +51,17 @@ What happens when an agent finishes a turn: `.hutch/verify.sh`, then the checks 
 | `verify.ci` | `true` | user, project | After verify.sh, wait for the checks of the branch's open pull request (through gh in the box) and send a failure back to the agent, from the same verify.attempts. *true or false.* |
 | `verify.ci_timeout` | `30m` | user, project | How long a round waits for a pull request's checks to finish before telling you they're still running. *duration, 1m to 6h.* |
 
+## Scheduled tasks
+
+Tasks the lead starts on a schedule; see [scheduled tasks](../configuration.md#scheduled-tasks).
+
+| Setting | Default | Layers | |
+| --- | --- | --- | --- |
+| `schedules.*.cron` | none | user | When the lead starts this scheduled task: a five-field cron expression (minute hour day-of-month month day-of-week) or a macro like @daily, in the lead's local time. *cron expression.* |
+| `schedules.*.project` | none | user | The project a scheduled task's box starts from, as hutch project lists it, like github.com/me/repo. *text.* |
+| `schedules.*.agent` | none | user | The agent a scheduled task runs (default: default_agent). *text.* |
+| `schedules.*.prompt` | none | user | What a scheduled task's agent is asked to do. *text.* |
+
 ## Templates
 
 | Setting | Default | Layers | |
