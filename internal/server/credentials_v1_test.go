@@ -209,7 +209,7 @@ func TestScopedRequestLogins(t *testing.T) {
 		}
 		// Omission must not inherit the source's grants, including for a token
 		// that could have explicitly requested them.
-		if _, status, err := s.requestLogins(tok, nil, "gh"); err == nil || status != http.StatusBadRequest {
+		if _, status, err := s.requestLogins(tok, nil, "gh"); err == nil || status != http.StatusForbidden || !strings.Contains(err.Error(), "holds logins (gh)") {
 			t.Fatalf("scopes=%v inherited gh: status=%d err=%v", scopes, status, err)
 		}
 		for _, creds := range [][]string{{"gh"}, {"*"}} {

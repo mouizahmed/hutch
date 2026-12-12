@@ -544,7 +544,8 @@ func (req createBoxHTTPRequest) forkSource(s *Server) string {
 // scope for explicit grants. Admins keep all logins (the source's for a fork).
 // A fork cannot widen or narrow its source's grants.
 func (s *Server) requestLogins(tok *api.APIToken, requested []string, source string) ([]string, int, error) {
-	if !tok.HasScope("admin") && requested == nil {
+	omitted := !tok.HasScope("admin") && requested == nil
+	if omitted {
 		requested = []string{}
 	}
 	if len(requested) > 0 && !tok.HasScope("logins") {
@@ -574,6 +575,9 @@ func (s *Server) requestLogins(tok *api.APIToken, requested []string, source str
 		}
 	}
 	if err := s.forkLogins(source, requested); err != nil {
+		if omitted && had != nil {
+			return nil, http.StatusForbidden, fmt.Errorf("forbidden: %s holds logins (%s); a token without admin needs the logins scope and credentials naming them", source, strings.Join(had, ", "))
+		}
 		return nil, http.StatusBadRequest, fmt.Errorf("credentials: %w", err)
 	}
 	return requested, 0, nil
