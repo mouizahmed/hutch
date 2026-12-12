@@ -184,7 +184,7 @@ func dispatch(ctx context.Context, root, fcVersion, socket string, args []string
 		if len(rest) != 2 {
 			return fmt.Errorf("usage: hutchd box fork <src> <id>")
 		}
-		return done(w.Fork(ctx, rest[0], rest[1], worker.Idle{}, nil, nil))
+		return done(w.Fork(ctx, rest[0], rest[1], worker.Idle{}, nil, nil, false))
 	case "sleep":
 		id, err := oneArg(flag.NewFlagSet("sleep", flag.ExitOnError), rest, "box sleep <id>")
 		if err != nil {

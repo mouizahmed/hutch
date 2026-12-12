@@ -244,7 +244,7 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 			return w.Boot(ctx, p.ID, p.Image, p.VCPUs, p.MemMiB, p.DiskBytes, worker.Idle(p.Idle), p.Allow, toStore(p.Store), keys.EgressPolicy{Mode: p.Egress, Domains: p.Domains})
 		}),
 		api.BoxFork: boxHandler(w, m, u, func(ctx context.Context, p api.ForkParams) (*worker.Box, error) {
-			return w.Fork(ctx, p.Source, p.ID, worker.Idle(p.Idle), p.Allow, toStore(p.Store), keys.EgressPolicy{Mode: p.Egress, Domains: p.Domains})
+			return w.Fork(ctx, p.Source, p.ID, worker.Idle(p.Idle), p.Allow, toStore(p.Store), p.FreshGuest, keys.EgressPolicy{Mode: p.Egress, Domains: p.Domains})
 		}),
 		api.WorkerSettings: rpc.Typed(func(ctx context.Context, p api.WorkerSettingsParams, _ *rpc.Out) (any, error) {
 			m.settings.Store(&p)

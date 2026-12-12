@@ -1119,6 +1119,10 @@ type ForkParams struct {
 	Store       *Store          `json:"store,omitempty"`   // set by the server
 	Path        string          `json:"path,omitempty"`
 	Worker      string          `json:"worker,omitempty"` // the machine to place it on (hutch new --on)
+	// FreshGuest, set by the server for a fork of a template version, makes the
+	// worker cold boot the fork with its own hutch-guest when the version's
+	// snapshot holds an older guest protocol.
+	FreshGuest bool `json:"fresh_guest,omitempty"`
 	// With Project, Branch makes the box take over an existing branch at Commit
 	// instead of starting hutch/<id> (hutch cloud), with Delta applied. With a
 	// Source in a project, it names the fork's new branch (default hutch/<id>).

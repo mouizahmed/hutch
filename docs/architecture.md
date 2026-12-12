@@ -34,7 +34,7 @@ Three binaries:
 
 **Lead to workers.** A worker dials the lead on `machine.link_port` with mutual TLS, from a certificate it got by enrolling with a one-time token (`internal/link`, `internal/pki`). The same RPC runs over that link, in both directions.
 
-**Worker to box.** With Firecracker, the worker reaches `hutch-guest` over vsock; with gVisor, over TCP inside the sandbox's network namespace, with a token (`internal/guestproto`). Frames from a guest are untrusted and bounded.
+**Worker to box.** With Firecracker, the worker reaches `hutch-guest` over vsock; with gVisor, over TCP inside the sandbox's network namespace, with a token (`internal/guestproto`). Frames from a guest are untrusted and bounded. A box's worker records the guest protocol (`guestproto.Version`) its guest gives at each start. A fork of a project template version whose snapshot holds an older one cold boots with the machine's guest, as every cold start does, so bump `guestproto.Version` when a guest change must reach boxes forked from existing templates.
 
 **Box to the internet.** A box's traffic leaves through its own network namespace. HTTPS goes through the **keys proxy** on the box's machine (`internal/keys`, started by each machine's agent), which swaps login placeholders for real credentials toward each agent's declared hosts and adds box identity headers. Signing certificates and identity tokens, and refreshing logins, happen on the lead, which every proxy asks. Private addresses are blocked except granted `network.allow` targets.
 

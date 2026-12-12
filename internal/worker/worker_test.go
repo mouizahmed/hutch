@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -417,7 +418,7 @@ func TestForkCopiesRunningBoxCheckpoint(t *testing.T) {
 				if err := w.save(src); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := w.copyFromSnapshot("src", "fork"); err != nil {
+				if _, err := w.copyFromSnapshot("src", "fork", func(*Box) bool { return true }); err != nil {
 					t.Fatalf("fork of a running box: %v", err)
 				}
 				want := append(base, "rootfs.ext4")
@@ -434,5 +435,172 @@ func TestForkCopiesRunningBoxCheckpoint(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A cold start's disk gets the machine's hutch-guest in place of its own, as an
+// executable owned by root, whether or not the disk had one (HUTCH-201).
+func TestInstallGuest(t *testing.T) {
+	for _, tool := range []string{"mkfs.ext4", "e2fsck", "debugfs"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("needs e2fsprogs: %v", err)
+		}
+	}
+	for _, had := range []bool{true, false} {
+		t.Run(map[bool]string{true: "replaced", false: "added"}[had], func(t *testing.T) {
+			w := &Worker{Root: t.TempDir()}
+			tree := filepath.Join(w.Root, "tree", "usr", "local", "bin")
+			if err := os.MkdirAll(tree, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if had {
+				if err := os.WriteFile(filepath.Join(tree, "hutch-guest"), []byte("old guest"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			disk := filepath.Join(w.Root, "rootfs.ext4")
+			if out, err := exec.Command("mkfs.ext4", "-q", "-d", filepath.Join(w.Root, "tree"), disk, "16M").CombinedOutput(); err != nil {
+				t.Fatalf("mkfs.ext4: %v: %s", err, out)
+			}
+			if err := w.installGuest(disk); err != nil {
+				t.Fatalf("no layer: %v, want the disk left alone", err)
+			}
+			guest := make([]byte, 200<<10)
+			for i := range guest {
+				guest[i] = byte(i * 7)
+			}
+			if err := os.MkdirAll(filepath.Join(w.Root, "layer"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(w.Root, "layer", "hutch-guest"), guest, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.installGuest(disk); err != nil {
+				t.Fatal(err)
+			}
+			got, err := exec.Command("debugfs", "-R", "cat "+guestPath, disk).Output()
+			if err != nil || string(got) != string(guest) {
+				t.Fatalf("disk's hutch-guest is %d bytes (%v), want the layer's %d", len(got), err, len(guest))
+			}
+			stat, _ := exec.Command("debugfs", "-R", "stat "+guestPath, disk).Output()
+			if !strings.Contains(string(stat), "Mode:  0755") || !strings.Contains(string(stat), "User:     0   Group:     0") {
+				t.Fatalf("disk's hutch-guest isn't root's and executable:\n%s", stat)
+			}
+			if out, err := exec.Command("e2fsck", "-fn", disk).CombinedOutput(); err != nil {
+				t.Fatalf("disk not clean after the write: %v: %s", err, out)
+			}
+		})
+	}
+}
+
+// guestRuntime counts how a fork starts.
+type guestRuntime struct {
+	boxRuntime
+	w             *Worker
+	colds, warms  int
+	linkedBaseMem bool
+}
+
+func (r *guestRuntime) linkBase(b *Box, _, _ string) error {
+	r.linkedBaseMem = true
+	b.BaseMem = "base.mem"
+	return nil
+}
+func (r *guestRuntime) startFork(context.Context, *Box) error { r.warms++; return nil }
+func (r *guestRuntime) coldStart(_ context.Context, b *Box) error {
+	r.colds++
+	b.GuestProto = guestproto.Version // what the machine's guest says at its start
+	return nil
+}
+
+// A fork of a template version whose snapshot holds an older guest protocol,
+// or one not recorded, cold boots with the machine's guest; a current one, or
+// any fork the server didn't mark, restores its memory (HUTCH-201).
+func TestForkFreshGuest(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		fresh     bool
+		proto     int
+		cold      bool
+		wantProto int
+	}{
+		{"stale version", true, guestproto.Version - 1, true, guestproto.Version},
+		{"unrecorded version", true, 0, true, guestproto.Version},
+		{"current version", true, guestproto.Version, false, guestproto.Version},
+		{"user box", false, 0, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := &Worker{Root: t.TempDir(), FCVersion: "v1.17.0", vendor: "amd"}
+			gen, bin := w.genDir("src", 1), w.fcBin("", "firecracker")
+			for f, data := range map[string]string{filepath.Join(gen, "rootfs.ext4"): "disk", bin: ""} {
+				if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(f, []byte(data), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := clone(filepath.Join(gen, "rootfs.ext4"), filepath.Join(w.Root, "probe")); err != nil {
+				t.Skipf("needs a filesystem with reflink (run with TMPDIR on XFS or btrfs): %v", err)
+			}
+			if err := w.save(&Box{ID: "src", State: Asleep, Generation: 1, FCVersion: w.FCVersion, Class: w.Class(), GuestProto: tc.proto}); err != nil {
+				t.Fatal(err)
+			}
+			rt := &guestRuntime{w: w}
+			w.fake = rt
+			b, err := w.Fork(t.Context(), "src", "fork", Idle{}, nil, nil, tc.fresh)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cold := rt.colds == 1 && rt.warms == 0; cold != tc.cold || rt.colds+rt.warms != 1 {
+				t.Fatalf("colds %d, warms %d; want cold = %v", rt.colds, rt.warms, tc.cold)
+			}
+			if rt.linkedBaseMem == tc.cold || (b.BaseMem == "") != tc.cold {
+				t.Fatalf("linked memory %v, base %q; a cold fork takes only the disk", rt.linkedBaseMem, b.BaseMem)
+			}
+			if b.GuestProto != tc.wantProto {
+				t.Fatalf("fork's guest protocol = %d, want %d", b.GuestProto, tc.wantProto)
+			}
+		})
+	}
+}
+
+// The guest protocol a box's guest gives at its start is kept on the box, so
+// its snapshot, and every fork and rename of it, carries it (HUTCH-201).
+func TestGuestRestoreRecordsProtocol(t *testing.T) {
+	w := &Worker{Root: t.TempDir()}
+	if err := os.MkdirAll(w.jailRoot("b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", w.vsockPath("b"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			guestproto.ReadLine(conn)
+			io.WriteString(conn, "OK 1\n")
+			var req guestproto.Request
+			if wire.Read(conn, &req) == nil {
+				resp := guestproto.Response{Type: guestproto.RespOK}
+				if req.Type == guestproto.TypeHello {
+					resp = guestproto.Response{Type: guestproto.RespHello, Version: 3}
+				}
+				wire.Write(conn, resp)
+			}
+			conn.Close()
+		}
+	}()
+	b := &Box{ID: "b", GuestProto: 9}
+	if err := w.guestRestore(t.Context(), b, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if b.GuestProto != 3 {
+		t.Fatalf("guest protocol = %d, want the guest's 3", b.GuestProto)
 	}
 }

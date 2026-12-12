@@ -31,7 +31,12 @@ func TestForkProjectOnCreate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newTestServer(t)
 			hook := make(chan api.ExecParams, 1)
+			forked := make(chan api.ForkParams, 1)
 			serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "worker", Class: "c1", Online: true, CPUs: 4, MemMiB: 8192}, rpc.Mux{
+				api.BoxFork: rpc.Typed(func(_ context.Context, p api.ForkParams, _ *rpc.Out) (any, error) {
+					forked <- p
+					return api.Box{ID: p.ID, State: api.BoxRunning, Created: time.Now().UTC()}, nil
+				}),
 				api.BoxExec: rpc.Typed(func(_ context.Context, p api.ExecParams, out *rpc.Out) (any, error) {
 					if slices.Contains(p.Argv, ".hutch/on-create.sh") {
 						hook <- p
@@ -64,6 +69,10 @@ func TestForkProjectOnCreate(t *testing.T) {
 			b, err := s.forkProject(ctx, api.ForkParams{ID: "work", Project: project, Credentials: []string{"*"}}, api.Box{}, &stdout, &stderr)
 			if err != nil || b.ID != "work" || b.State != api.BoxRunning {
 				t.Fatalf("fork = %+v, %v", b, err)
+			}
+			// A template version's fork may cold boot with the machine's guest (HUTCH-201).
+			if p := <-forked; !p.FreshGuest || p.Source != "app-v1" {
+				t.Errorf("worker got fork %+v, want app-v1 with fresh_guest", p)
 			}
 			select {
 			case p := <-hook:
@@ -150,7 +159,8 @@ func TestForkProjectBox(t *testing.T) {
 		return res.(api.Box)
 	}
 	all := []string{"*"}
-	named := fork(api.ForkParams{Source: "src", ID: "f1", Branch: "feature-x", Credentials: all})
+	// fresh_guest is the server's to set: a fork of a user box keeps its memory.
+	named := fork(api.ForkParams{Source: "src", ID: "f1", Branch: "feature-x", Credentials: all, FreshGuest: true})
 	plain := fork(api.ForkParams{Source: "src", ID: "f2", Credentials: all})
 
 	for _, c := range []struct {
@@ -174,8 +184,8 @@ func TestForkProjectBox(t *testing.T) {
 	}
 	mu.Lock()
 	for _, p := range forks {
-		if p.Store == nil || p.Store.Project != "p1" || p.Branch != "" {
-			t.Errorf("worker got fork %s with store %+v, branch %q", p.ID, p.Store, p.Branch)
+		if p.Store == nil || p.Store.Project != "p1" || p.Branch != "" || p.FreshGuest {
+			t.Errorf("worker got fork %s with store %+v, branch %q, fresh guest %v", p.ID, p.Store, p.Branch, p.FreshGuest)
 		}
 	}
 	if !slices.ContainsFunc(execs, func(a []string) bool { return len(a) > 4 && a[4] == "feature-x" }) {

@@ -13,6 +13,10 @@ import (
 // machine's environment (EnvPath), which points it at the keys proxy; 4 adds
 // native persistent PTY thread management in hutch-guest (replacing tmux); 5
 // gives a terminal to its user, so their processes without one can write to it.
+//
+// Bump it too when a guest change must reach boxes forked from existing project
+// templates: a fork of a template version whose snapshot holds an older protocol
+// cold boots with the machine's guest instead of restoring the old one.
 const (
 	Version = 5
 	Port    = 1024

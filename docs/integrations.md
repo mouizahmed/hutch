@@ -73,4 +73,4 @@ Run `hutch ssh-config`, then connect to `<box>.hutch` and open `/workspace` in V
 
 **Limits:** JetBrains Gateway isn't supported. Each editor downloads its own server into each box the first time it connects (about 570 MB for VS Code).
 
-The editor's terminals and tasks, and any agent started from them, get the machine's logins the same way as in [T3 Code](#open-a-box-as-an-ssh-environment): SSH sessions read the keys proxy's environment from `/etc/hutch/env`. A box created before this was added gets it the next time it boots or wakes from a snapshot.
+The editor's terminals and tasks, and any agent started from them, get the machine's logins the same way as in [T3 Code](#open-a-box-as-an-ssh-environment): SSH sessions read the keys proxy's environment from `/etc/hutch/env`. A box whose `hutch-guest` predates this gets it as [a guest fix](install.md#upgrading) does.
