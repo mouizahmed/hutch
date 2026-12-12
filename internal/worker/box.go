@@ -880,8 +880,11 @@ func (w *Worker) installGuest(disk string) error {
 		return fmt.Errorf("debugfs %s: %w: %s", disk, err, out)
 	}
 	out, err := exec.Command("debugfs", "-R", "stat "+guestPath, disk).CombinedOutput()
-	if err != nil || !strings.Contains(string(out), fmt.Sprintf("Size: %d\n", fi.Size())) {
-		return fmt.Errorf("writing hutch-guest into %s failed: %v: %s", disk, err, out)
+	if err != nil {
+		return fmt.Errorf("debugfs %s: %w: %s", disk, err, out)
+	}
+	if !strings.Contains(string(out), fmt.Sprintf("Size: %d\n", fi.Size())) {
+		return fmt.Errorf("writing hutch-guest into %s failed: %s", disk, out)
 	}
 	return nil
 }
