@@ -33,6 +33,8 @@ type boxRuntime interface {
 	snapshot(ctx context.Context, b *Box, leaveRunning bool) (cleanup func(), err error)
 	// resume runs b again after a pause a stopped hutchd left behind.
 	resume(ctx context.Context, b *Box)
+	// pause freezes b's guest, so it writes nothing more to its disk.
+	pause(ctx context.Context, b *Box) error
 	stop(b *Box)
 	// beforeRemove readies b's directory to be deleted.
 	beforeRemove(id string) error
@@ -56,7 +58,10 @@ func (w *Worker) runtime(b *Box) boxRuntime {
 func (w *Worker) guest(b *Box) *guestproto.Client { return w.runtime(b).guest(b) }
 
 // stop ends a box's VM or sandbox.
-func (w *Worker) stop(b *Box) { w.runtime(b).stop(b) }
+func (w *Worker) stop(b *Box) {
+	w.diskPaused.Delete(b.ID)
+	w.runtime(b).stop(b)
+}
 
 // CPUTime returns the total CPU time a running box has used.
 func (w *Worker) CPUTime(b *Box) (time.Duration, error) { return w.runtime(b).cpuTime(b) }
@@ -130,8 +135,11 @@ func (r microVM) snapshot(ctx context.Context, b *Box, leaveRunning bool) (func(
 }
 
 func (r microVM) resume(ctx context.Context, b *Box) { r.w.running(b).api.Resume(ctx) }
-func (r microVM) stop(b *Box)                        { r.w.killFirecracker(b) }
-func (r microVM) beforeRemove(string) error          { return nil }
+func (r microVM) pause(ctx context.Context, b *Box) error {
+	return r.w.running(b).api.Pause(ctx)
+}
+func (r microVM) stop(b *Box)               { r.w.killFirecracker(b) }
+func (r microVM) beforeRemove(string) error { return nil }
 
 // guest is the box's hutch-guest over vsock.
 func (r microVM) guest(b *Box) *guestproto.Client {
@@ -234,7 +242,11 @@ func (r sandbox) snapshot(ctx context.Context, b *Box, leaveRunning bool) (func(
 }
 
 func (r sandbox) resume(_ context.Context, b *Box) { r.w.runsc(b.GVisor, "resume", b.sandboxID()) }
-func (r sandbox) stop(b *Box)                      { r.w.killSandbox(b) }
+func (r sandbox) pause(_ context.Context, b *Box) error {
+	_, err := r.w.runsc(b.GVisor, "pause", b.sandboxID())
+	return err
+}
+func (r sandbox) stop(b *Box) { r.w.killSandbox(b) }
 
 // beforeRemove unmounts the sandbox's disk: deleting must never descend into
 // its mounted filesystem.

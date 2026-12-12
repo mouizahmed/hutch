@@ -626,7 +626,65 @@ func (w *Worker) loadRunning(id string) (*Box, error) {
 	if b.State != Running {
 		return nil, NotRunningError{ID: id, State: b.State}
 	}
+	if w.DiskPaused(id) {
+		return nil, DiskPausedError{ID: id}
+	}
 	return b, nil
+}
+
+// DiskPausedError: a box that had to be running is frozen because the machine's
+// disk is nearly full.
+type DiskPausedError struct{ ID string }
+
+func (e DiskPausedError) Error() string {
+	return fmt.Sprintf("box %q is paused: the machine's disk is nearly full (machine.disk_reserve); it runs again once space is freed (hutch machine gc, or remove boxes there)", e.ID)
+}
+
+// DiskPaused reports whether PauseForDisk froze the box and it hasn't resumed.
+func (w *Worker) DiskPaused(id string) bool {
+	_, ok := w.diskPaused.Load(id)
+	return ok
+}
+
+// PauseForDisk freezes a running box so it writes nothing more to a disk that
+// is filling up. A pause writes nothing, unlike a sleep, which needs room for a
+// snapshot. It reports whether the box was frozen now.
+func (w *Worker) PauseForDisk(ctx context.Context, id string) (bool, error) {
+	unlock, err := w.lock(id)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	b, err := w.load(id)
+	if err != nil {
+		return false, err
+	}
+	if b.State != Running || !w.Alive(b) || w.DiskPaused(id) {
+		return false, nil
+	}
+	if err := w.runtime(b).pause(ctx, b); err != nil {
+		return false, err
+	}
+	w.diskPaused.Store(id, true)
+	return true, nil
+}
+
+// ResumeFromDisk runs a box PauseForDisk froze. It reports whether it was frozen.
+func (w *Worker) ResumeFromDisk(ctx context.Context, id string) (bool, error) {
+	unlock, err := w.lock(id)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	if !w.DiskPaused(id) {
+		return false, nil
+	}
+	b, err := w.load(id)
+	if err == nil && b.State == Running && w.Alive(b) {
+		w.runtime(b).resume(ctx, b)
+	}
+	w.diskPaused.Delete(id)
+	return true, nil
 }
 
 // NotRunningError: a box that had to be running wasn't.

@@ -84,7 +84,7 @@ Memory, disk, and placement on each machine.
 | `machine.memory_critical` | `90%` | machine | With overcommit: past this, with nowhere to move, the least recently active working box sleeps and you're notified. *percentage, 60% to 98%.* |
 | `machine.pressure_stall` | `50ms` | machine | With overcommit: when tasks on the machine stall on memory this long within a second, it handles pressure at once instead of at the next check. *duration, 10ms to 1s.* |
 | `machine.peak_window` | `1h` | machine | With overcommit: a box counts at its highest measured memory use over this window. *duration, 5m to 7d.* |
-| `machine.disk_reserve` | `10%` | machine | Free disk below which the machine takes no new boxes. *percentage, 0% to 50%.* |
+| `machine.disk_reserve` | `10%` | machine | Free disk below which the machine takes no new boxes. Below half of it, running boxes are paused (and you are notified with `disk-paused`) until free disk is back above it. *percentage, 0% to 50%.* |
 | `machine.sandbox_start` | `1G` | machine | On a gVisor machine, where boxes are admitted by the memory they use, what a starting box counts for until its use shows. *size, 128M to 64G.* |
 | `machine.max_boxes` | `0` | machine | Most awake boxes on the machine; 0 means only its memory, CPUs, and disk limit it. *whole number, 0 to 10000.* |
 | `machine.run_boxes` | `true` | machine | False makes a machine coordinate only: no new boxes are placed or moved there, and doctor skips its box checks. *true or false.* |

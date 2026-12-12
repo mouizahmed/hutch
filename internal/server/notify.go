@@ -44,6 +44,32 @@ func runNotify(cmd, event, box, title, message string) error {
 	return nil
 }
 
+// diskEvents records, and notifies about, the boxes a worker froze because its
+// disk is nearly full, and the ones it let run again.
+func (s *Server) diskEvents(w *workerConn, workerID string, r api.Report) {
+	if len(r.DiskPaused)+len(r.DiskResumed) == 0 {
+		return
+	}
+	machine := workerID
+	if w != nil {
+		machine = w.info.Name
+	}
+	free := "no disk reading"
+	if r.Disk.Total > 0 {
+		free = fmt.Sprintf("%.1f%% (%.1f GB) free", 100*float64(r.Disk.Free)/float64(r.Disk.Total), float64(r.Disk.Free)/1e9)
+	}
+	for _, id := range r.DiskPaused {
+		msg := fmt.Sprintf("%s was paused: %s's disk is nearly full, %s, below half of machine.disk_reserve; it runs again once space is freed (hutch machine gc, or remove boxes there)", id, machine, free)
+		s.store.event(id, "disk-paused", msg)
+		s.notify("disk-paused", id, "Box paused: disk full", msg)
+	}
+	for _, id := range r.DiskResumed {
+		msg := fmt.Sprintf("%s runs again: %s's disk has space, %s", id, machine, free)
+		s.store.event(id, "disk-resumed", msg)
+		s.notify("disk-resumed", id, "Box running again", msg)
+	}
+}
+
 // notifyTest runs notify.command now and reports how it went.
 func (s *Server) notifyTest(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
 	cfg, err := s.settings()

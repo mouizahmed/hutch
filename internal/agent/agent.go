@@ -66,6 +66,7 @@ func Start(ctx context.Context, w *worker.Worker, name string, dir link.Dir) *Ag
 	w.OpenKeys()
 	go m.run(ctx, &a.server)
 	go m.watchPressure(ctx)
+	go m.watchDisk(ctx)
 	go u.run(ctx)
 	a.mux, a.streams = handlers(w, name, m, u, kp, &image.Builder{Root: w.Root}, dir), streamHandlers(w, m)
 	if dir != "" {
