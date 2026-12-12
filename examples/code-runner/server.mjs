@@ -18,6 +18,7 @@ if (!api || !token) {
 // The isolation settings for one run.
 const box = {
   egress: 'deny', // no direct outbound traffic; the proxy allows no domains
+  credentials: [], // no logins, so the code can't act as the operator's accounts
   ttl: '10m', // the lead removes the box even if this service dies mid-run
   // No size: a fork of the default template starts warm. Another size
   // reserves the template's size anyway and adds a cold boot to resize.

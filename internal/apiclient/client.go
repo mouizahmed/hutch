@@ -100,6 +100,9 @@ type CreateBoxRequest struct {
 	FromBox   string   `json:"from_box,omitempty"`
 	Egress    string   `json:"egress,omitempty"`
 	Domains   []string `json:"domains,omitempty"`
+	// Credentials are the logins to grant: nil grants all (a fork keeps its
+	// source's), an empty list none.
+	Credentials []string `json:"credentials"`
 }
 
 // AttachOptions configures a WebSocket PTY attach connection.
@@ -143,6 +146,11 @@ type RunOnceRequest struct {
 	Image  string `json:"image,omitempty"`
 	VCPUs  int    `json:"vcpus,omitempty"`
 	MemMiB int    `json:"mem_mib,omitempty"`
+	// Egress is open, allowlist or deny; Domains are the allowlist's.
+	Egress  string   `json:"egress,omitempty"`
+	Domains []string `json:"domains,omitempty"`
+	// Credentials are the logins to grant: nil grants all, an empty list none.
+	Credentials []string `json:"credentials"`
 }
 
 // RunOnceResult is returned by POST /v1/run.

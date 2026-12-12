@@ -630,6 +630,9 @@ type forkHTTPRequest struct {
 	MemMiB  int      `json:"mem_mib"`
 	Egress  string   `json:"egress"`
 	Domains []string `json:"domains"`
+	// Credentials are the logins the fork is granted: unset keeps its source's, and a
+	// fork can't be granted one its source lacks.
+	Credentials []string `json:"credentials" doc:"Logins the fork is granted. Unset keeps its source's; [] grants none, which only a source with no logins allows. A fork can't be granted a login its source lacks."`
 	// TTL, like "1h", is how long the fork lives before the lead removes it. A
 	// fork never takes its source's.
 	TTL string `json:"ttl" doc:"How long the fork lives, like 1h or 2d. The lead removes it, running or asleep, with its snapshots, when that passes; the box's expires field says when. A fork never takes its source's ttl."`
@@ -722,12 +725,16 @@ func (s *Server) forkBoxFromReq(ctx context.Context, tok *api.APIToken, srcID st
 		}
 	}
 
+	logins, err := s.requestLogins(req.Credentials, srcID)
+	if err != nil {
+		return api.Box{}, http.StatusBadRequest, err
+	}
 	raw, err := json.Marshal(api.ForkParams{
 		ID:          newID,
 		Source:      srcID,
 		Branch:      strings.TrimSpace(req.Branch),
 		Worker:      strings.TrimSpace(req.Worker),
-		Credentials: []string{"*"},
+		Credentials: logins,
 		Egress:      egressMode,
 		Domains:     domains,
 		TTL:         req.TTL,
@@ -900,7 +907,12 @@ func (s *Server) httpRestoreSnapshot(w http.ResponseWriter, r *http.Request, tok
 			writeJSONErrorCode(w, http.StatusForbidden, "forbidden", "forbidden")
 			return
 		}
-		raw, _ := json.Marshal(api.ForkParams{ID: id, Source: boxID, Credentials: []string{"*"}})
+		logins, err := s.requestLogins(nil, boxID)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		raw, _ := json.Marshal(api.ForkParams{ID: id, Source: boxID, Credentials: logins})
 		res, err := s.boxFork(r.Context(), raw, nil)
 		if err != nil {
 			writeErr(w, err)

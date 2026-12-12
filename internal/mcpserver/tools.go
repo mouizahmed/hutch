@@ -173,6 +173,11 @@ func toolDefinitions() []toolDefinition {
 						"items":       map[string]any{"type": "string"},
 						"description": "Domains the box may reach when egress is allowlist.",
 					},
+					"credentials": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "Logins the box is granted, like [\"gh\"]. Omit to grant every login on the machine (a fork keeps its source's); [] grants none, so with egress deny the box reaches nothing, which is what to use for untrusted code. A fork can't be granted a login its source lacks.",
+					},
 					"thread": map[string]any{
 						"type":        "object",
 						"description": "Optional terminal to start once the box exists: an agent or a command (cmd cannot be combined with the others).",
@@ -294,6 +299,21 @@ func toolDefinitions() []toolDefinition {
 					"keep": map[string]any{
 						"type":        "boolean",
 						"description": "Leave the sandbox when the command ends; the result names it.",
+					},
+					"egress": map[string]any{
+						"type":        "string",
+						"enum":        []string{"open", "allowlist", "deny"},
+						"description": "Optional network egress policy for the sandbox.",
+					},
+					"domains": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "Domains the sandbox may reach when egress is allowlist.",
+					},
+					"credentials": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "Logins the box is granted, like [\"gh\"]. Omit to grant every login on the machine (a fork keeps its source's); [] grants none, so with egress deny the box reaches nothing, which is what to use for untrusted code. A fork can't be granted a login its source lacks.",
 					},
 				},
 				"additionalProperties": false,
@@ -464,6 +484,11 @@ func toolDefinitions() []toolDefinition {
 					"ttl": map[string]any{
 						"type":        "string",
 						"description": "Optional lifetime for the new sandbox, like 1h or 2d. The lead removes it, running or asleep, with its snapshots, when it passes. A fork never takes its source's.",
+					},
+					"credentials": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "Logins the fork is granted. Omit to keep its source's. A fork can't be granted a login its source lacks, and can't have fewer than its source (its snapshot may hold them): to run untrusted code with no logins, fork a box that was made with credentials [].",
 					},
 					"idempotency_key": map[string]any{
 						"type":        "string",
