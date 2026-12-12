@@ -76,8 +76,10 @@ func TestClaudeBellHooksRingTheTerminal(t *testing.T) {
 			}
 			defer ptmx.Close()
 			// sh stands in for Claude Code: the hook is its child, as Claude
-			// Code runs hooks, and its output is the terminal.
-			cmd := exec.Command("sh", "-c", `sh -c "$HOOK" </dev/null >/dev/null 2>&1; sleep 3`)
+			// Code runs hooks, and its output is the terminal. The hook's own
+			// output is a pipe, as Claude Code gives it; a redirect instead
+			// would, in dash, point the parent's own output elsewhere meanwhile.
+			cmd := exec.Command("sh", "-c", `sh -c "$HOOK" </dev/null 2>&1 | cat >/dev/null; sleep 3`)
 			cmd.Env = append(os.Environ(), "HOOK="+command)
 			cmd.Stdout = tty
 			start := time.Now()
@@ -104,7 +106,7 @@ func TestClaudeBellHooksRingTheTerminal(t *testing.T) {
 func TestClaudeBellHooksSkipAPipe(t *testing.T) {
 	for event, command := range claudeBellHooks(t) {
 		t.Run(event, func(t *testing.T) {
-			cmd := exec.Command("sh", "-c", `sh -c "$HOOK" </dev/null >/dev/null 2>&1; sleep 2`)
+			cmd := exec.Command("sh", "-c", `sh -c "$HOOK" </dev/null 2>&1 | cat >/dev/null; sleep 2`)
 			cmd.Env = append(os.Environ(), "HOOK="+command)
 			out, err := cmd.StdoutPipe()
 			if err != nil {
