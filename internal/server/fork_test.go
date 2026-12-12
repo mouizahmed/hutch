@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -298,5 +300,150 @@ func TestForkNow(t *testing.T) {
 	defer mu.Unlock()
 	if len(forks) != nForks || len(snaps) != 1 {
 		t.Errorf("a refused fork reached the worker: %d forks, snapshots %v", len(forks)-nForks, snaps)
+	}
+}
+
+// A fork has selected v1 and reached the worker, but the lead has not recorded
+// its base yet. Publishing newer versions must not make v1 removable in this gap.
+func TestTemplateForkProtectsVersion(t *testing.T) {
+	const project = "github.com/me/app"
+	for _, template := range []bool{false, true} {
+		for _, fail := range []bool{false, true} {
+			t.Run(fmt.Sprintf("template=%t/fail=%t", template, fail), func(t *testing.T) {
+				s := newTestServer(t)
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+				defer cancel()
+				selected := make(chan api.ForkParams, 2)
+				resume := make(chan struct{})
+				firstResume := make(chan struct{})
+				serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "worker", Class: "c1", Online: true, CPUs: 4, MemMiB: 8192}, rpc.Mux{
+					api.BoxFork: rpc.Typed(func(ctx context.Context, p api.ForkParams, _ *rpc.Out) (any, error) {
+						selected <- p
+						wait := resume
+						if p.ID == "first" {
+							wait = firstResume
+						}
+						select {
+						case <-wait:
+						case <-ctx.Done():
+							return nil, ctx.Err()
+						}
+						if fail || p.ID == "first" {
+							return nil, errors.New("fork failed")
+						}
+						return api.Box{ID: p.ID, State: api.BoxRunning, Created: time.Now()}, nil
+					}),
+					api.BoxRm: rpc.Typed(func(context.Context, api.IDParams, *rpc.Out) (any, error) { return nil, nil }),
+				}, nil)
+				if _, err := s.store.addProject(project, "app"); err != nil {
+					t.Fatal(err)
+				}
+				publish := func(n int) {
+					t.Helper()
+					id := fmt.Sprintf("app-v%d", n)
+					if err := s.store.putBox(api.Box{ID: id, Worker: "w1", State: api.BoxAsleep, Created: time.Now()}); err != nil {
+						t.Fatal(err)
+					}
+					if err := s.store.putMeta(id, boxMeta{project: project, kind: api.BoxVersion}); err != nil {
+						t.Fatal(err)
+					}
+					if err := s.store.addTemplate(api.Template{Project: project, Version: n, Commit: fmt.Sprintf("c%d", n), Box: id, VCPUs: 1, MemMiB: 1024, Created: time.Now()}); err != nil {
+						t.Fatal(err)
+					}
+					if err := s.store.addTemplateBuild(project, n, "c1", id); err != nil {
+						t.Fatal(err)
+					}
+				}
+				publish(1)
+				fork := func(id string, done chan<- error) {
+					var err error
+					if template {
+						raw, _ := json.Marshal(api.TemplateParams{Project: project, Credentials: []string{"*"}})
+						_, err = s.templateBox(ctx, raw, nil)
+					} else {
+						_, err = s.forkProject(ctx, api.ForkParams{ID: id, Project: project, Credentials: []string{"*"}}, api.Box{}, io.Discard, io.Discard)
+					}
+					done <- err
+				}
+				waitSelected := func() {
+					t.Helper()
+					select {
+					case p := <-selected:
+						if p.Source != "app-v1" {
+							t.Fatalf("fork source = %s", p.Source)
+						}
+					case <-ctx.Done():
+						t.Fatal(ctx.Err())
+					}
+				}
+				waitDone := func(done <-chan error, wantFailure bool) {
+					t.Helper()
+					select {
+					case err := <-done:
+						if (err != nil) != wantFailure {
+							t.Fatalf("fork error = %v, want failure %t", err, wantFailure)
+						}
+					case <-ctx.Done():
+						t.Fatal(ctx.Err())
+					}
+				}
+				first := make(chan error, 1)
+				if !template {
+					go fork("first", first)
+					waitSelected()
+				}
+				done := make(chan error, 1)
+				go fork("work", done)
+				waitSelected()
+				publish(2)
+				publish(3) // v1 is now beyond the default retention of two.
+				protected := func() {
+					t.Helper()
+					err := s.removeTemplateVersion(ctx, api.TemplateRmParams{Project: project, Version: 1})
+					if rpc.KindOf(err) != rpc.Conflict {
+						t.Fatalf("remove v1 = %v, want conflict", err)
+					}
+					s.pruneVersions(ctx, project)
+					versions, err := s.store.templates(project)
+					if err != nil || len(versions) != 3 {
+						t.Fatalf("versions after prune = %+v, %v", versions, err)
+					}
+					if _, err := s.store.box("app-v1"); err != nil {
+						t.Fatalf("v1 box disappeared: %v", err)
+					}
+				}
+				protected()
+				if !template {
+					close(firstResume)
+					waitDone(first, true)
+					protected() // One failed fork must not release the other's pin.
+				}
+				close(resume)
+				waitDone(done, fail)
+				if pins := s.forksInFlight(); len(pins) != 0 {
+					t.Fatalf("fork pins leaked: %v", pins)
+				}
+				if fail {
+					s.pruneVersions(ctx, project)
+					versions, err := s.store.templates(project)
+					if err != nil || len(versions) != 2 {
+						t.Fatalf("versions after failed fork = %+v, %v", versions, err)
+					}
+				} else {
+					id := "work"
+					if template {
+						id = "app-template"
+					}
+					meta, err := s.store.meta(id)
+					if err != nil || meta.version != 1 {
+						t.Fatalf("fork base = %+v, %v", meta, err)
+					}
+					protected() // Persisted metadata takes over after the pin is gone.
+					if err := s.removeTemplateVersion(ctx, api.TemplateRmParams{Project: project, Version: 1, Force: true}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			})
+		}
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"os"
 	"path"
 	"regexp"
@@ -16,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
@@ -471,6 +473,42 @@ func (s *Server) projectList(ctx context.Context, _ json.RawMessage, _ *rpc.Out)
 	return out, nil
 }
 
+// selectTemplate pins the newest version before removal can see it as unused.
+// The caller releases it after recording the fork's base, or on failure.
+func (s *Server) selectTemplate(project string) (api.Template, func(), error) {
+	defer s.templateRemoval.lock(project)()
+	versions, err := s.store.templates(project)
+	if err != nil {
+		return api.Template{}, nil, err
+	}
+	if len(versions) == 0 {
+		return api.Template{}, nil, errNoTemplate
+	}
+	v := versions[0]
+	s.mu.Lock()
+	if s.templateForks == nil {
+		s.templateForks = make(map[string]int)
+	}
+	s.templateForks[v.Box]++
+	s.mu.Unlock()
+	return v, sync.OnceFunc(func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.templateForks[v.Box]--
+		if s.templateForks[v.Box] == 0 {
+			delete(s.templateForks, v.Box)
+		}
+	}), nil
+}
+
+// Read pins before persisted users: a fork can release its pin only after its
+// base is recorded. The caller holds templateRemoval, so no new pin can appear.
+func (s *Server) forksInFlight() map[string]int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return maps.Clone(s.templateForks)
+}
+
 // templateBox returns the project's template box, starting one when there is none:
 // a fork of the newest version, or before the first version a fresh VM with the
 // repository cloned.
@@ -487,12 +525,12 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 	if b, err := s.store.box(id); err == nil {
 		return b, nil
 	}
-	versions, err := s.store.templates(proj.ID)
-	if err != nil {
+	v, unpin, err := s.selectTemplate(proj.ID)
+	if err != nil && !errors.Is(err, errNoTemplate) {
 		return nil, err
 	}
 	stdout, stderr := out.Writers()
-	if len(versions) == 0 {
+	if errors.Is(err, errNoTemplate) {
 		b, w, err := s.bootTemplateBuild(ctx, proj, p, id, stdout, stderr, false)
 		if err != nil {
 			return b, err
@@ -504,7 +542,7 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 		b.Branch, b.Base, err = s.checkoutBranch(ctx, w, id, "hutch/template", "", stderr)
 		return b, err
 	}
-	v := versions[0]
+	defer unpin()
 	if err := s.forkLogins(v.Box, p.Credentials); err != nil {
 		return nil, err
 	}
@@ -520,6 +558,7 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 	if err := s.store.putMeta(id, boxMeta{project: proj.ID, kind: api.BoxTemplate, commit: v.Commit, version: v.Version}); err != nil {
 		return nil, err
 	}
+	unpin()
 	if err := s.applyUserLayer(ctx, w, id, p.Credentials); err != nil {
 		return nil, err
 	}
@@ -530,14 +569,11 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 // forkProject creates a box from the project's newest template version and checks
 // out its branch. A failing on-create.sh is reported, not fatal: the box is usable.
 func (s *Server) forkProject(ctx context.Context, p api.ForkParams, liveSource api.Box, stdout, stderr io.Writer) (api.Box, error) {
-	versions, err := s.store.templates(p.Project)
+	v, unpin, err := s.selectTemplate(p.Project)
 	if err != nil {
 		return api.Box{}, err
 	}
-	if len(versions) == 0 {
-		return api.Box{}, errNoTemplate
-	}
-	v := versions[0]
+	defer unpin()
 	if err := s.forkLogins(v.Box, p.Credentials); err != nil {
 		return api.Box{}, err
 	}
@@ -567,6 +603,7 @@ func (s *Server) forkProject(ctx context.Context, p api.ForkParams, liveSource a
 	if err := s.finish(ctx, b.ID, api.BoxFork, func() error { return s.finishFork(ctx, w, &b, p, v, uid, work, liveSource.Base, stdout, stderr) }); err != nil {
 		return api.Box{}, err
 	}
+	unpin()
 	hookCtx, cancel := context.WithTimeout(ctx, onCreateTimeout)
 	defer cancel()
 	hook := api.ExecParams{Dir: workspace, Setup: true, Argv: []string{"bash", "-c", `if [[ -f "$1" ]]; then
@@ -808,6 +845,7 @@ func (s *Server) pruneVersions(ctx context.Context, project string) {
 		log.Printf("prune %s: %v", project, err)
 		return
 	}
+	forks := s.forksInFlight()
 	inUse, commits, err := s.store.versionsInUse(project)
 	if err != nil {
 		log.Printf("prune %s: %v", project, err)
@@ -815,7 +853,7 @@ func (s *Server) pruneVersions(ctx context.Context, project string) {
 	}
 	keep := int(cfg.Int("retention.template_versions"))
 	for i, v := range versions {
-		if i < keep || len(inUse[v.Version]) > 0 || len(commits[v.Commit]) > 0 {
+		if i < keep || forks[v.Box] > 0 || len(inUse[v.Version]) > 0 || len(commits[v.Commit]) > 0 {
 			continue
 		}
 		if err := s.removeVersion(ctx, v); err != nil {
@@ -882,6 +920,10 @@ func (s *Server) removeTemplateVersion(ctx context.Context, p api.TemplateRmPara
 		return rpc.Errorf(rpc.Conflict, "v%d is the newest template version, which new boxes start from; snapshot a newer one first", v.Version)
 	}
 	if !p.Force {
+		forks := s.forksInFlight()
+		if n := forks[v.Box]; n > 0 {
+			return rpc.Errorf(rpc.Conflict, "v%d has %d forks in progress; moving or handing them off later builds on v%d: --force removes it anyway", v.Version, n, v.Version)
+		}
 		inUse, commits, err := s.store.versionsInUse(p.Project)
 		if err != nil {
 			return err
