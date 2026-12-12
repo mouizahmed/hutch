@@ -742,7 +742,7 @@ func (w *Worker) DialPort(ctx context.Context, id string, port int) (net.Conn, e
 
 // GuestVersion returns the protocol version a running box's hutch-guest speaks.
 func (w *Worker) GuestVersion(ctx context.Context, id string) (int, error) {
-	b, err := w.load(id)
+	b, err := w.loadRunning(id)
 	if err != nil {
 		return 0, err
 	}
