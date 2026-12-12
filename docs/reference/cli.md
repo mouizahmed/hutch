@@ -1070,3 +1070,55 @@ Print a one-time signed-in URL for the Hutch Web Console.
 ```text
 hutch web
 ```
+
+### hutch webhook
+
+Send box events to URLs: each delivery is a POST of one hutch events `--json` line, with the headers Hutch-Event (the event below it matched), Hutch-Delivery (the same on each retry) and Hutch-Signature: "t=`<unix time>`,v1=<hex HMAC-SHA256 of the time, a dot and the body, keyed with the endpoint's secret>".
+
+The events: created, asleep, awake, removed (a box), failed (a box failed or crashed), attention and finished. A delivery that doesn't get a 2xx answer is tried 5 times over about 7 minutes; a hutchd restart drops the ones still waiting.
+
+### hutch webhook add
+
+Add an endpoint, and print its secret once.
+
+```text
+hutch webhook add <url> [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--events <stringSlice>` | comma-separated events to send: created, asleep, awake, removed, failed, attention, finished (default: all) |
+| `--json` | print as JSON |
+| `--secret <string>` | the secret to sign with (default: a new one) |
+
+### hutch webhook ls
+
+List endpoints and their last delivery.
+
+```text
+hutch webhook ls [flags]
+```
+
+Also: `list`.
+
+| Flag | |
+| --- | --- |
+| `--json` | print as JSON |
+
+### hutch webhook rm
+
+Remove an endpoint.
+
+```text
+hutch webhook rm <id>
+```
+
+Also: `delete`.
+
+### hutch webhook test
+
+Send an endpoint a "test" event now, once.
+
+```text
+hutch webhook test <id>
+```
