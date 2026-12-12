@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"github.com/BurntSushi/toml"
+	"github.com/mouizahmed/hutch/internal/cron"
 	"math"
 	"slices"
 	"strconv"
@@ -37,6 +38,7 @@ const (
 	Enum
 	List
 	Float
+	Cron
 )
 
 // Key is one setting in the schema. Values are kept as TOML decodes them (string,
@@ -228,6 +230,14 @@ var Keys = []*Key{
 		Doc: "boxes awake at once; past it, boxes queue (the machine's value caps yours)"},
 	{Path: "limits.box_max_awake", Kind: Duration, Default: "8h", Min: "1m", Max: "365d", Layers: machineUser,
 		Doc: "a box awake this long without a break is put to sleep, even mid-task (the machine's value caps yours)"},
+	{Path: "schedules.*.cron", Kind: Cron, Layers: user,
+		Doc: "when the lead starts this scheduled task: a five-field cron expression (minute hour day-of-month month day-of-week) or a macro like @daily, in the lead's local time"},
+	{Path: "schedules.*.project", Kind: String, Layers: user,
+		Doc: "the project a scheduled task's box starts from, as hutch project lists it, like github.com/me/repo"},
+	{Path: "schedules.*.agent", Kind: String, Layers: user,
+		Doc: "the agent a scheduled task runs (default: default_agent)"},
+	{Path: "schedules.*.prompt", Kind: String, Layers: user,
+		Doc: "what a scheduled task's agent is asked to do"},
 	{Path: "notify.command", Kind: String, Layers: user,
 		Doc: "command the machine runs on events, with HUTCH_EVENT, HUTCH_BOX, HUTCH_TITLE, HUTCH_MESSAGE set"},
 
@@ -402,6 +412,13 @@ var kinds = [...]kind{
 			return items, nil
 		},
 	},
+	// Cron is kept as written, once it parses.
+	Cron: {parse: stringThen(func(s string) (any, error) {
+		if _, err := cron.Parse(s); err != nil {
+			return nil, err
+		}
+		return s, nil
+	}), fromString: rawString},
 	Float: {
 		parse: func(_ *Key, raw any) (any, error) {
 			switch n := raw.(type) {

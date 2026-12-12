@@ -66,9 +66,31 @@ hutch config grants                    # what you've granted each project
 hutch config grants <project> --revoke
 ```
 
+## Scheduled tasks
+
+The lead can start tasks on a schedule, such as a nightly dependency bump. Each one is a table under `schedules.<name>` in your config:
+
+```toml
+[schedules.nightly-deps]
+cron = "0 2 * * *"              # 02:00 every day, in the lead's local time
+project = "github.com/me/app"   # as hutch project lists it
+agent = "codex"                 # optional; default_agent otherwise
+prompt = "Update the dependencies, run the tests, and open a pull request."
+```
+
+`cron` takes five fields (minute, hour, day of month, month, day of week) with `*`, lists, ranges, steps and names (`30 9 * * mon-fri`, `*/15 * * * *`), or one of `@hourly`, `@daily`, `@weekly`, `@monthly` and `@yearly`. As in cron, when both day fields are set, a day that matches either one counts. Set it with `hutch config edit`, or one key at a time:
+
+```sh
+hutch config set schedules.nightly-deps.cron '0 2 * * *'
+```
+
+At each tick the lead starts a box from the project's template, named after the task and the tick (`nightly-deps-1211-0200`), and starts the agent in it with the prompt, as `POST /v1/boxes` does with a terminal. From there it's like any other task. The [verification loop](reference/settings.md#verification) checks each turn, and you're notified once, with `verified` or `verify_failed`. A tick that can't start its box sends `schedule_failed` instead. Each tick starts a new box, even while the previous one is still working.
+
+The lead keeps each schedule's next tick only in memory. Ticks missed while it was down, or more than a minute late, are skipped, not replayed. A schedule without a `project` or `prompt` doesn't run, and `hutchd` logs why.
+
 ## Notifications
 
-`notify.command` runs on the machine when something needs you. `HUTCH_EVENT` says what: `bell` (an agent wants you), `verified` (an agent's turn passed `verify.sh` and its pull request's checks), `verify_failed` (they still fail after `verify.attempts` fixes), `ci_pending` (its pull request's checks were still running at `verify.ci_timeout`), `exited` (an agent exited), `crashed` (a box was lost, or rolled back to its last snapshot), `queued`, `force-slept` (a box slept for memory or `limits.box_max_awake`), `moved`, `returned` (a machine came back with an old copy of a box, kept aside), `unreachable` (a machine), `lead` (a machine stopped leading), or `login` (a login needs signing in again). It also gets `HUTCH_BOX`, `HUTCH_TITLE`, and `HUTCH_MESSAGE`. For example, with [ntfy](https://ntfy.sh):
+`notify.command` runs on the machine when something needs you. `HUTCH_EVENT` says what: `bell` (an agent wants you), `verified` (an agent's turn passed `verify.sh` and its pull request's checks), `verify_failed` (they still fail after `verify.attempts` fixes), `ci_pending` (its pull request's checks were still running at `verify.ci_timeout`), `exited` (an agent exited), `crashed` (a box was lost, or rolled back to its last snapshot), `queued`, `force-slept` (a box slept for memory or `limits.box_max_awake`), `moved`, `returned` (a machine came back with an old copy of a box, kept aside), `unreachable` (a machine), `lead` (a machine stopped leading), `login` (a login needs signing in again), or `schedule_failed` (a [scheduled task](#scheduled-tasks) couldn't start its box). It also gets `HUTCH_BOX`, `HUTCH_TITLE`, and `HUTCH_MESSAGE`. For example, with [ntfy](https://ntfy.sh):
 
 ```sh
 hutch config set notify.command 'curl -s -d "$HUTCH_TITLE: $HUTCH_MESSAGE" ntfy.sh/my-hutch-topic'

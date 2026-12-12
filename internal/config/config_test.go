@@ -26,6 +26,8 @@ func TestParseRejects(t *testing.T) {
 		{Project, "idle.cpu_threshold = \"NaN%\"", "invalid percentage"},
 		{Project, "size = { cpu = \"4\" }", "size.cpu: want a whole number"},
 		{User, "version = 2", "version 2 is not supported"},
+		{User, "schedules.nightly.cron = \"0 25 * * *\"", "schedules.nightly.cron: hour: 25 is outside 0-23"},
+		{Project, "schedules.nightly.cron = \"@daily\"", "can't be set in the project config"},
 	} {
 		_, err := Parse(tc.layer, "f", []byte(tc.text))
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -260,5 +262,27 @@ func TestParseSizeAndDurationLimits(t *testing.T) {
 	}
 	if got := Lookup([]string{"size.cpu"}); got != nil {
 		t.Errorf("Lookup single dotted segment returned %v, want nil", got)
+	}
+}
+
+// Named keys a three-segment wildcard by its middle segment.
+func TestNamedSchedules(t *testing.T) {
+	c := New(mustParse(t, User, `
+[schedules.nightly]
+cron = "0 2 * * *"
+project = "github.com/me/repo"
+
+[schedules.hourly]
+cron = "@hourly"
+`))
+	got := c.Named("schedules.*.cron")
+	if len(got) != 2 || got["nightly"].Value != "0 2 * * *" || got["hourly"].Value != "@hourly" {
+		t.Fatalf("Named = %v", got)
+	}
+	if p := c.Named("schedules.*.project"); len(p) != 1 || p["nightly"].Value != "github.com/me/repo" {
+		t.Fatalf("Named project = %v", p)
+	}
+	if v := c.String("schedules.hourly.prompt"); v != "" {
+		t.Fatalf("unset prompt = %q", v)
 	}
 }

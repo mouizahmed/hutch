@@ -312,19 +312,21 @@ func (c *Config) names(k *Key) []string {
 	return names
 }
 
-// Named resolves each name a wildcard key has a value at, keyed by the name's
-// last segment, like the KEY of secret_hosts.KEY.
+// Named resolves each name a wildcard key has a value at, keyed by the segment
+// the key's * stands for, like the KEY of secret_hosts.KEY or the NAME of
+// schedules.NAME.cron.
 func (c *Config) Named(pattern string) map[string]Setting {
 	out := map[string]Setting{}
 	for _, k := range Keys {
 		if k.Path != pattern {
 			continue
 		}
+		star := slices.Index(k.segs, "*")
 		for _, name := range c.names(k) {
 			s, err := c.Get(name)
 			p, perr := SplitPath(name)
-			if err == nil && perr == nil && s.Value != nil {
-				out[p[len(p)-1]] = s
+			if err == nil && perr == nil && s.Value != nil && star >= 0 && star < len(p) {
+				out[p[star]] = s
 			}
 		}
 	}

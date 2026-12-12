@@ -257,6 +257,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.archiveLoop(ctx)
 	go s.maxAwakeLoop(ctx)
 	go s.expiryLoop(ctx)
+	go s.scheduleLoop(ctx)
 	go s.linkLoop(ctx)
 	go s.leadLoop(ctx)
 	go s.authRefreshLoop(ctx)

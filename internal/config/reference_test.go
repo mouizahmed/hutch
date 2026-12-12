@@ -30,7 +30,7 @@ func TestSettingsReference(t *testing.T) {
 }
 
 var kindNames = map[Kind]string{String: "text", Bool: "true or false", Int: "whole number", Duration: "duration", Size: "size",
-	Percent: "percentage", Enum: "one of", List: "list", Float: "number"}
+	Percent: "percentage", Enum: "one of", List: "list", Float: "number", Cron: "cron expression"}
 
 // referenceGroups orders the keys under headings by their first path segment.
 var referenceGroups = []struct {
@@ -40,6 +40,7 @@ var referenceGroups = []struct {
 	{"Boxes", "Each box's size, and when it sleeps.", []string{"default_agent", "agents", "size", "disk", "idle_timeout", "idle", "base", "limits"}},
 	{"Access", "What boxes may use. A project can only request these: see [grants](../configuration.md#grants).", []string{"autonomy", "credentials", "network", "mcp_hosts", "keys"}},
 	{"Verification", "What happens when an agent finishes a turn: `.hutch/verify.sh`, then the checks of its branch's pull request.", []string{"verify"}},
+	{"Scheduled tasks", "Tasks the lead starts on a schedule; see [scheduled tasks](../configuration.md#scheduled-tasks).", []string{"schedules"}},
 	{"Templates", "", []string{"template", "image", "retention.template_versions"}},
 	{"The machine", "Memory, disk, and placement on each machine.", []string{"machine", "placement"}},
 	{"HTTP API", "Control plane HTTP/JSON API and MCP server.", []string{"api"}},
