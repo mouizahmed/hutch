@@ -79,8 +79,9 @@ func TestMCPWatch(t *testing.T) {
 }
 
 // hutch_wait until finished: a finished event wakes the wait with how the
-// verify went, a wait that starts after the event still sees it, and the
-// thread working again clears it.
+// verify went, a wait that starts after the event still sees it, even when the
+// agent goes busy for a moment after its turn, and a message sent to the
+// thread clears it.
 func TestMCPWatchFinished(t *testing.T) {
 	s, err := New(Config{Dir: t.TempDir()})
 	if err != nil {
@@ -135,13 +136,19 @@ func TestMCPWatchFinished(t *testing.T) {
 		t.Fatalf("a wait after the finish: %v", err)
 	}
 
-	// It works again: a new wait waits for the next finish.
+	// Busy for a moment after its turn, as Codex is: still finished.
 	s.mu.Lock()
 	s.applyThreads("fb", true, []api.ThreadState{{N: 1, Agent: "claude", State: api.ThreadWorking}})
 	s.mu.Unlock()
+	if _, ok := s.lastFinish("fb", 1); !ok {
+		t.Fatal("going busy after the turn cleared its finish")
+	}
+
+	// A message starts a new task: a new wait waits for the next finish.
+	s.resetVerify("fb", 1)
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel2()
 	if err := b.Watch(ctx2, "fb", finished); err == nil {
-		t.Fatal("a thread working again still read as finished")
+		t.Fatal("a thread sent a new message still read as finished")
 	}
 }

@@ -92,9 +92,11 @@ func (s *Server) showVerifying(b *api.Box) {
 	}
 }
 
-// resetVerify starts a thread's next round afresh: you sent it a message.
+// resetVerify starts a thread's next round afresh: you sent it a message, a
+// new task, so its last finish is gone too.
 func (s *Server) resetVerify(box string, n int) {
 	s.mu.Lock()
+	delete(s.finishes[box], n)
 	if v := s.verifies[verifyKey(box, n)]; v != nil {
 		v.active, v.fails, v.held = false, 0, nil
 	}
@@ -276,7 +278,7 @@ func (s *Server) endRound(t api.Thread, verify string, checked bool, also func(v
 }
 
 // finished tells clients an agent's task ended, and keeps how as the thread's
-// last finish until it works again.
+// last finish until a new task starts.
 func (s *Server) finished(t api.Thread, f api.Finished) {
 	s.mu.Lock()
 	s.noteFinish(t.Box, t.N, f)

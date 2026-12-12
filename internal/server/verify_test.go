@@ -151,10 +151,11 @@ func TestVerifyLoop(t *testing.T) {
 
 	// The next round passes: told once, finished once.
 	results, print = []int{0}, "fp-2"
-	_, verify = turn()
+	s.resetVerify("vb", 1) // as a message to it does
 	if _, ok := s.lastFinish("vb", 1); ok {
-		t.Fatal("a thread that worked again kept its last finish")
+		t.Fatal("a thread sent a message kept its last finish")
 	}
+	_, verify = turn()
 	s.runVerify(verify[0])
 	if alerts() != 1 || len(sent) != 2 || verifyRuns != 4 {
 		t.Fatalf("pass: runs=%d sent=%d", verifyRuns, len(sent))

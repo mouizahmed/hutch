@@ -208,7 +208,8 @@ type ThreadInfo struct {
 	Title  string `json:"title,omitempty"`
 	State  string `json:"state,omitempty"`
 	Unread bool   `json:"unread,omitempty"`
-	// Finished is how the agent's task last ended, until it works again.
+	// Finished is how the agent's task last ended, until a message is sent
+	// to it or someone works in its terminal.
 	Finished *FinishedInfo `json:"finished,omitempty"`
 }
 
@@ -232,8 +233,8 @@ const (
 const (
 	UntilIdle   = "idle"   // the thread, or every agent thread, has stopped working
 	UntilExited = "exited" // the thread, or every agent thread, has exited
-	// UntilFinished: the thread's task, or every agent thread's, has ended
-	// since it last worked, the verify loop settled.
+	// UntilFinished: the thread's task, or every agent thread's, has ended,
+	// the verify loop settled, since a message was last sent to it.
 	UntilFinished = "finished"
 	UntilAsleep   = "asleep"
 	UntilAwake    = "awake"

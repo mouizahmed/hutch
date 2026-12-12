@@ -115,8 +115,10 @@ type Server struct {
 	threadStates map[string]map[int]api.ThreadState
 	// verifies holds each thread's verification loop (verify.go), by box/n.
 	verifies map[string]*verifyRun
-	// finishes holds how each thread's task last ended, by box and number, until the
-	// thread works again: a wait that starts after the finished event sees it.
+	// finishes holds how each thread's task last ended, by box and number, until
+	// a message is sent to the thread or someone works in its terminal: a wait
+	// that starts after the finished event sees it. Working alone doesn't clear
+	// it: an agent can go busy for a moment after its turn, like Codex does.
 	finishes map[string]map[int]api.Finished
 	// ciPoll is how often a round re-reads a pull request's checks; 0 means ciPollEvery.
 	ciPoll time.Duration
@@ -675,8 +677,8 @@ func (s *Server) applyThreads(box string, running bool, threads []api.ThreadStat
 	}
 	s.threadStates[box] = states
 	for n := range s.finishes[box] {
-		if st, ok := states[n]; !ok || st.State == api.ThreadWorking {
-			delete(s.finishes[box], n) // it works again, or is gone
+		if st, ok := states[n]; !ok || st.Viewed && st.State == api.ThreadWorking {
+			delete(s.finishes[box], n) // someone works in it, or it's gone
 		}
 	}
 	b, err := s.store.box(box)
