@@ -3,6 +3,7 @@
 package worker
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"sync"
 	"syscall"
 	"time"
 
@@ -45,6 +47,19 @@ type Worker struct {
 	vendor string
 	// fake replaces the runtime a box would use, in tests.
 	fake boxRuntime
+
+	// uploadMu guards uploads, the uploads in flight by box, and removing, the
+	// boxes being removed, which start none.
+	uploadMu sync.Mutex
+	uploads  map[string]*upload
+	removing map[string]int
+}
+
+// upload is one box's upload in flight: cancel stops it, and done is closed
+// once it has returned.
+type upload struct {
+	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 // State is api.BoxState; a worker never records BoxCrashed.
