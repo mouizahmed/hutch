@@ -41,6 +41,15 @@ func (w *Worker) Boot(ctx context.Context, id, image string, vcpus, memMiB int, 
 		return nil, err
 	}
 	defer unlock()
+	// An interrupted disk copy or resize can leave a directory before the
+	// first box record is saved. No boot can still own it under this lock.
+	if _, err := w.load(id); rpc.KindOf(err) == rpc.NotFound {
+		if err := os.RemoveAll(w.boxDir(id)); err != nil {
+			return nil, err
+		}
+	} else if err != nil {
+		return nil, err
+	}
 	if err := os.Mkdir(w.boxDir(id), 0o755); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return nil, rpc.Errorf(rpc.Conflict, "box %q already exists", id)

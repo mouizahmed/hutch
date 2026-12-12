@@ -46,6 +46,59 @@ func TestBootMissingImage(t *testing.T) {
 	}
 }
 
+// Both default and project templates must recover a disk left by a boot that
+// stopped before saving box.json. Recorded boxes and corrupt records stay put.
+func TestBootInterruptedDisk(t *testing.T) {
+	for _, record := range []string{"", `{"id":"probe","state":"asleep"}`, "broken"} {
+		t.Run("record="+record, func(t *testing.T) {
+			w := &Worker{Root: t.TempDir()}
+			for _, dir := range []string{w.imageDir("base"), w.boxDir("probe")} {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			image := filepath.Join(w.imageDir("base"), "rootfs.ext4")
+			disk := filepath.Join(w.boxDir("probe"), "rootfs.ext4")
+			for path, data := range map[string]string{image: "base image", disk: "partial disk"} {
+				if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if record != "" {
+				if err := os.WriteFile(filepath.Join(w.boxDir("probe"), "box.json"), []byte(record), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rt := &wakeRuntime{w: w}
+			w.fake = rt
+			if record == "" {
+				if err := clone(image, filepath.Join(w.Root, "reflink-probe")); err != nil {
+					t.Skipf("needs a filesystem with reflink: %v", err)
+				}
+			}
+			b, err := w.Boot(t.Context(), "probe", "base", 1, 1024, 0, Idle{}, nil, nil)
+			if record == "" {
+				if err != nil || b == nil || b.State != Running || rt.colds != 1 || rt.coldDisk != "base image" {
+					t.Fatalf("rebuild = %v, %v; starts %d, disk %q", b, err, rt.colds, rt.coldDisk)
+				}
+				if _, err := w.Get("probe"); err != nil {
+					t.Fatalf("rebuilt box not recorded: %v", err)
+				}
+				return
+			}
+			if err == nil || rt.colds != 0 {
+				t.Fatalf("existing record: error %v, starts %d", err, rt.colds)
+			}
+			if record != "broken" && rpc.KindOf(err) != rpc.Conflict {
+				t.Fatalf("recorded box: want conflict, got %v", err)
+			}
+			if data, err := os.ReadFile(disk); err != nil || string(data) != "partial disk" {
+				t.Fatalf("existing disk changed: %q, %v", data, err)
+			}
+		})
+	}
+}
+
 // TestLockStabilityAcrossConcurrentRemove verifies that lock() re-acquires the
 // current path inode when another goroutine unlinks the lock file (as Remove or
 // Rename does), maintaining strict mutual exclusion.
