@@ -137,10 +137,18 @@ func (s *Server) buildDefaultTemplate(ctx context.Context, w *workerConn, id, ke
 
 // forkDefault starts a box that isn't from a project: a fork of its machine's
 // default template, given the user layer and its logins, then resized when
-// it asked for a size other than the template's.
+// it asked for a size other than the template's. The template's memory
+// snapshot only restores at its own size, so another size costs a cold boot
+// after the fork; the box is placed, and holds room, at the size it asked for.
 func (s *Server) forkDefault(ctx context.Context, p api.BootParams, creds []string, out *rpc.Out) (api.Box, error) {
 	stdout, stderr := out.Writers()
 	n := s.defaultTemplateSize()
+	if p.VCPUs > 0 {
+		n.vcpus = p.VCPUs
+	}
+	if p.MemMiB > 0 {
+		n.memMiB = p.MemMiB
+	}
 	if err := s.checkFits(n); err != nil {
 		return api.Box{}, err
 	}

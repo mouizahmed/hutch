@@ -1032,6 +1032,7 @@ func TestDefaultTemplate(t *testing.T) {
 		boots, forks, rms   int
 		stale               = true // the machine has a template this lead doesn't know
 		bootImages, sources []string
+		heldAtFork          = map[string]int{} // memory placement held on w1 while each box forked
 	)
 	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "m1", CPUs: 32, MemMiB: 65536}, rpc.Mux{
 		api.BoxBoot: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
@@ -1052,9 +1053,13 @@ func TestDefaultTemplate(t *testing.T) {
 			var p api.ForkParams
 			_ = json.Unmarshal(raw, &p)
 			src, _ := s.store.box(p.Source)
+			s.mu.Lock()
+			held := s.pending["w1"]
+			s.mu.Unlock()
 			mu.Lock()
 			forks++
 			sources = append(sources, p.Source)
+			heldAtFork[p.ID] = held
 			mu.Unlock()
 			return api.Box{ID: p.ID, State: "running", Image: src.Image, VCPUs: src.VCPUs, MemMiB: src.MemMiB, Created: time.Now().UTC()}, nil
 		},
@@ -1114,6 +1119,12 @@ func TestDefaultTemplate(t *testing.T) {
 	if c := boot(api.BootParams{ID: "c", VCPUs: 1, MemMiB: 1024, Agents: true}); c.VCPUs != 1 || c.MemMiB != 1024 {
 		t.Fatalf("resized fork = %+v", c)
 	}
+	// It was placed at the size it asked for, not the template's.
+	mu.Lock()
+	if heldAtFork["c"] != 1024 || heldAtFork["b"] != 4096 {
+		t.Fatalf("memory held while forking: c %d MiB, b %d MiB; want 1024 and 4096", heldAtFork["c"], heldAtFork["b"])
+	}
+	mu.Unlock()
 
 	// What it holds changed (user-setup.sh): rebuilt before the next fork.
 	l, v, _ := s.userLayer()

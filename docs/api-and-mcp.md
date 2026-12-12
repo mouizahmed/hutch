@@ -114,7 +114,7 @@ curl -s $HUTCH_API_URL/v1/boxes/misty-owl/commands/cmd_9f2c... -H "Authorization
 - `archive`: a tar or gzipped tar, base64 in the JSON, unpacked into `/workspace`.
 - `files`: text files by path under `/workspace`, written after the archive.
 - `keep`: `true` leaves the box; the response names it either way.
-- The box to make, as `POST /v1/boxes` takes it: `from` (fork a sleeping box) or `image`, `vcpus`, `mem_mib`, `disk_bytes`, `worker`, `egress` and `domains`. Without `from` or `image` it is a fork of the machine's default template.
+- The box to make, as `POST /v1/boxes` takes it: `from` (fork a sleeping box) or `image`, `vcpus`, `mem_mib`, `disk_bytes`, `worker`, `egress` and `domains`. Without `from` or `image` it is a fork of the machine's default template. The template is 2 vCPU and 4 GB (smaller on a small machine); a box asked at another size is placed, and reserves memory, at that size, but the template's snapshot only restores at its own size, so it forks, then sleeps and cold boots at the size you asked for. That adds a boot's time to the first start; ask for the template's size to skip it.
 
 The response is `{box, kept, exit_code, stdout, stderr, timed_out}`. The box is removed when the command ends, times out or the caller disconnects. As a backstop it is created with a `ttl` of the timeout plus 15 minutes, so the lead removes it even if hutchd restarts mid-run. The request is at most 16 MiB of JSON, so keep the archive under about 12 MiB; for a bigger folder use `hutch run --push`, which streams.
 
