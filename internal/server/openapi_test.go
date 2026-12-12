@@ -95,6 +95,7 @@ var postsWithoutBody = map[string]bool{
 	"/v1/workers/{id}/drain":            true,
 	"/v1/workers/{id}/undrain":          true,
 	"/v1/operations/{id}/cancel":        true,
+	"/v1/webhooks/{id}/test":            true,
 }
 
 // Every operation says what its success response holds, and every POST, PUT

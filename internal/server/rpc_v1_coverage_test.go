@@ -77,6 +77,10 @@ var rpcV1Coverage = map[string]rpcCoverage{
 	api.TokenCreate:       viaRoute("POST /v1/tokens"),
 	api.TokenList:         viaRoute("GET /v1/tokens"),
 	api.TokenRm:           viaRoute("DELETE /v1/tokens/{id}"),
+	api.WebhookAdd:        viaRoute("POST /v1/webhooks"),
+	api.WebhookList:       viaRoute("GET /v1/webhooks"),
+	api.WebhookRm:         viaRoute("DELETE /v1/webhooks/{id}"),
+	api.WebhookTest:       viaRoute("POST /v1/webhooks/{id}/test"),
 	api.UserGet:           viaRoute("GET /v1/user"),
 	api.UserPutConfig:     viaRoute("PUT /v1/user/identity"), // /v1 splits the user layer across PUT /v1/user/file, /mcp and /identity, all through putUserLayer
 	api.WorkerDrain:       viaRoute("POST /v1/workers/{id}/drain"),

@@ -478,6 +478,16 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/tokens/{id}": {
 		"delete": {summary: "Revoke an API token", resp: ty[deletedHTTPResponse]()},
 	},
+	"/v1/webhooks": {
+		"get":  {summary: "List webhook endpoints and their last delivery (admin, every box)", resp: ty[[]api.Webhook]()},
+		"post": {summary: "Add a webhook endpoint; its secret is returned only here (admin, every box)", body: ty[api.WebhookAddParams](), status: http.StatusCreated, resp: ty[api.WebhookAddResult]()},
+	},
+	"/v1/webhooks/{id}": {
+		"delete": {summary: "Remove a webhook endpoint (admin, every box)", resp: ty[deletedHTTPResponse]()},
+	},
+	"/v1/webhooks/{id}/test": {
+		"post": {summary: "Send a webhook endpoint a test event now, once (admin, every box)", resp: ty[api.Webhook]()},
+	},
 
 	"/mcp": {
 		"post":   {summary: "MCP Streamable HTTP JSON-RPC 2.0 endpoint", body: ty[map[string]any](), resp: ty[map[string]any]()},

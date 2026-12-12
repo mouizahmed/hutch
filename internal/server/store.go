@@ -191,6 +191,18 @@ CREATE TABLE IF NOT EXISTS api_tokens (
 	expires   TIMESTAMP,
 	last_used TIMESTAMP
 );
+-- Webhook endpoints (webhooks.go): the secret sealed with the store's key,
+-- and the last delivery attempt.
+CREATE TABLE IF NOT EXISTS webhooks (
+	id          TEXT PRIMARY KEY,
+	url         TEXT NOT NULL,
+	events      TEXT NOT NULL DEFAULT '[]',
+	secret      BLOB NOT NULL,
+	created     TIMESTAMP NOT NULL,
+	last_at     TIMESTAMP,
+	last_status INTEGER NOT NULL DEFAULT 0,
+	last_error  TEXT NOT NULL DEFAULT ''
+);
 -- A create or fork's idempotency key, per token and operation: the request's
 -- fingerprint and the result to return to a repeat of it.
 CREATE TABLE IF NOT EXISTS idempotency_keys (
