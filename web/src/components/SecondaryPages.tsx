@@ -20,9 +20,12 @@ import {
   type Box,
   type Configs,
   type Snapshot,
+  type Webhook,
   type Worker,
+  WEBHOOK_EVENTS,
   errText,
 } from "../lib/api";
+import { copyText } from "../lib/clipboard";
 import { useLoad } from "../lib/hooks";
 
 export interface EventRow {
@@ -512,6 +515,169 @@ export function APIKeysPage({
       <p className="mt-3 font-mono text-[11.5px] text-ink-3">
         Scopes: boxes:read · boxes:write · exec · run · events · admin (admin implies all).
       </p>
+      <WebhooksSection onNotify={onNotify} />
+    </div>
+  );
+}
+
+function lastDelivery(h: Webhook): string {
+  if (!h.last_at) return "never";
+  const at = new Date(h.last_at).toLocaleString();
+  return h.last_error ? `failed ${at}: ${h.last_error}` : `${String(h.last_status ?? "")} ${at}`;
+}
+
+/** Webhook endpoints: the box events hutchd posts, signed, and how the last one went. */
+function WebhooksSection({ onNotify }: { onNotify: (msg: string) => void }) {
+  const [load, reload] = useLoad(() => api.listWebhooks(), [], "Failed to load webhooks");
+  const hooks = load.data ?? [];
+  const [url, setUrl] = useState("");
+  const [events, setEvents] = useState<string[]>([]);
+  const [secret, setSecret] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const act = async (id: string, what: () => Promise<string>) => {
+    setBusy(id);
+    try {
+      onNotify(await what());
+      void reload();
+    } catch (err) {
+      onNotify(errText(err, "Webhook request failed"));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const add = () =>
+    act("add", async () => {
+      const res = await api.addWebhook({ url: url.trim(), events });
+      setSecret(res.secret);
+      setUrl("");
+      setEvents([]);
+      return `Added webhook ${res.webhook.id}`;
+    });
+  const test = (h: Webhook) =>
+    act(h.id, async () => {
+      const res = await api.testWebhook(h.id);
+      return res.last_error ? `Test failed: ${res.last_error}` : `Test delivered (${String(res.last_status ?? "")})`;
+    });
+  const remove = (h: Webhook) => {
+    if (!window.confirm(`Remove the webhook to ${h.url}?`)) return;
+    void act(h.id, async () => {
+      await api.deleteWebhook(h.id);
+      return `Removed webhook ${h.id}`;
+    });
+  };
+
+  return (
+    <div className="mt-10">
+      <h2 className="text-[20px] font-medium tracking-[-0.01em]">Webhooks</h2>
+      <p className="mt-1 text-[14.5px] text-ink-2">
+        hutchd posts each box event to these URLs as a <span className="font-mono">hutch events --json</span> line, signed with the
+        endpoint&apos;s secret in <span className="font-mono">Hutch-Signature</span>. Failed deliveries are retried for about 7 minutes.
+      </p>
+
+      <div className="mt-4 rounded-[2px] border border-line bg-surface p-4">
+        <div className="flex flex-wrap gap-2">
+          <input
+            type="url"
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            placeholder="https://example.com/hutch"
+            aria-label="Webhook URL"
+            className="h-11 min-w-[240px] flex-1 rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink placeholder-ink-3"
+          />
+          <button
+            type="button"
+            disabled={!url.trim() || busy === "add"}
+            onClick={() => void add()}
+            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[14.5px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-50"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add webhook
+          </button>
+        </div>
+        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-[13px] text-ink-2">
+          {WEBHOOK_EVENTS.map((ev) => (
+            <label key={ev} className="inline-flex items-center gap-1.5 font-mono">
+              <input
+                type="checkbox"
+                checked={events.includes(ev)}
+                onChange={(e) => setEvents(e.target.checked ? [...events, ev] : events.filter((x) => x !== ev))}
+              />
+              {ev}
+            </label>
+          ))}
+          <span className="text-ink-3">(none checked: all)</span>
+        </div>
+        {secret && (
+          <div className="mt-3 rounded-[2px] border border-line-2 bg-bg p-3 text-[13px]">
+            <div className="text-ink-2">Secret, shown once:</div>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <code className="break-all font-mono text-ink">{secret}</code>
+              <button
+                type="button"
+                onClick={() => void copyText(secret).then(() => onNotify("Copied webhook secret"))}
+                className="h-9 rounded-[2px] border border-line-2 px-3 text-[13px] text-ink-2 hover:bg-surface-2"
+              >
+                Copy
+              </button>
+              <button type="button" onClick={() => setSecret(null)} className="h-9 px-2 text-[13px] text-ink-3">
+                Done
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="mt-4 overflow-x-auto rounded-[2px] border border-line bg-surface">
+        <table className="w-full border-collapse text-left">
+          <thead>
+            <tr className="border-b border-line text-[12px] font-medium text-ink-3">
+              <th className="px-5 py-3.5">URL</th>
+              <th className="px-5 py-3.5">Events</th>
+              <th className="px-5 py-3.5">Last delivery</th>
+              <th className="px-5 py-3.5 text-right"></th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line text-[14.5px]">
+            {hooks.length === 0 ? (
+              <tr>
+                <td colSpan={4} className="px-4 py-6 text-center text-ink-3">
+                  {load.status === "loading" ? "Loading webhooks..." : load.status === "error" ? load.error : "No webhooks yet."}
+                </td>
+              </tr>
+            ) : (
+              hooks.map((h) => (
+                <tr key={h.id} className="hover:bg-surface-2">
+                  <td className="px-5 py-4">
+                    <div className="break-all font-mono text-[14px] text-ink">{h.url}</div>
+                    <div className="font-mono text-[11px] text-ink-3">{h.id}</div>
+                  </td>
+                  <td className="px-5 py-4 font-mono text-[12px] text-ink-2">{h.events.length > 0 ? h.events.join(", ") : "all"}</td>
+                  <td className={`px-5 py-4 text-[12.5px] ${h.last_error ? "text-err" : "text-ink-2"}`}>{lastDelivery(h)}</td>
+                  <td className="whitespace-nowrap px-5 py-4 text-right">
+                    <button
+                      type="button"
+                      disabled={busy === h.id}
+                      onClick={() => void test(h)}
+                      className="mr-2 h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink-2 hover:bg-surface-2 disabled:opacity-50"
+                    >
+                      Test
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy === h.id}
+                      onClick={() => remove(h)}
+                      className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-err hover:border-err-line hover:bg-err-bg disabled:opacity-50"
+                    >
+                      Remove
+                    </button>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

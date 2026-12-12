@@ -609,6 +609,19 @@ export interface APIToken {
   last_used?: string;
 }
 
+/** A webhook endpoint and its last delivery attempt (api.Webhook). */
+export interface Webhook {
+  id: string;
+  url: string;
+  events: string[];
+  created: string;
+  last_at?: string;
+  last_status?: number;
+  last_error?: string;
+}
+
+export const WEBHOOK_EVENTS = ["created", "asleep", "awake", "removed", "failed", "attention", "finished"];
+
 export interface SessionInfo {
   authenticated: boolean;
   token?: APIToken;
@@ -1226,6 +1239,22 @@ export class HutchAPI {
   }
   deleteToken(id: string) {
     return this.request<{ deleted: boolean }>(`/v1/tokens/${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+
+  listWebhooks() {
+    return this.request<Webhook[]>("/v1/webhooks");
+  }
+  addWebhook(body: { url: string; events: string[] }) {
+    return this.request<{ webhook: Webhook; secret: string }>("/v1/webhooks", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+  deleteWebhook(id: string) {
+    return this.request<{ deleted: boolean }>(`/v1/webhooks/${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+  testWebhook(id: string) {
+    return this.request<Webhook>(`/v1/webhooks/${encodeURIComponent(id)}/test`, { method: "POST" });
   }
 
   // Cookie-authenticated WS URL (no ?token= in URL or browser history!).
