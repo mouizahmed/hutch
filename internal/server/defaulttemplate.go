@@ -30,7 +30,7 @@ import (
 func (s *Server) defaultTemplateSize() need {
 	sizes := []need{{memMiB: 4096, vcpus: 2}, {memMiB: 2048, vcpus: 2}, {memMiB: 1024, vcpus: 1}}
 	for _, n := range sizes {
-		if s.checkFits(n) == nil {
+		if s.checkFits(n, "") == nil {
 			return n
 		}
 	}
@@ -149,7 +149,7 @@ func (s *Server) forkDefault(ctx context.Context, p api.BootParams, creds []stri
 	if p.MemMiB > 0 {
 		n.memMiB = p.MemMiB
 	}
-	if err := s.checkFits(n); err != nil {
+	if err := s.checkFits(n, p.Worker); err != nil {
 		return api.Box{}, err
 	}
 	w, release, err := s.placeWait(ctx, n, p.Worker, p.ID, stderr)

@@ -1,9 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"slices"
 	"strings"
@@ -230,7 +232,7 @@ func TestRunNoBoxes(t *testing.T) {
 	if err := s.store.workerSeen("w-lead", api.Worker{Name: "lead", CPUs: 2, MemMiB: 2048}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.checkFits(need{memMiB: 1024, vcpus: 1}); err == nil || !strings.Contains(err.Error(), "hutch machine add") {
+	if err := s.checkFits(need{memMiB: 1024, vcpus: 1}, ""); err == nil || !strings.Contains(err.Error(), "hutch machine add") {
 		t.Fatalf("a box with no machine that runs boxes: %v", err)
 	}
 }
@@ -266,5 +268,58 @@ func TestNoBoxesFromHello(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("machine.run_boxes wasn't set false for a machine with no box runtime")
 		}
+	}
+}
+
+// A pinned size is checked against that machine, even when the fleet has room.
+// Reservations and disk pressure don't reduce what it could eventually admit.
+func TestPinnedPlacementCapacity(t *testing.T) {
+	s := newTestServer(t)
+	for _, w := range []api.Worker{
+		{ID: "w-big", Name: "big", CPUs: 8, MemMiB: 16384},
+		{ID: "w-small", Name: "small", CPUs: 2, MemMiB: 4096, Disk: api.Disk{Total: 100, Free: 1}},
+	} {
+		serveWorkerWithStreams(t, s, w.ID, w, rpc.Mux{}, nil)
+	}
+	d, _ := s.store.config(machineDoc("w-small"))
+	if _, _, err := s.store.putConfig(machineDoc("w-small"), d.Version, "machine.memory_margin = \"25%\"\n"); err != nil {
+		t.Fatal(err)
+	}
+	for _, requested := range []string{"small", "w-small"} {
+		for _, n := range []need{{memMiB: 4096, vcpus: 1}, {memMiB: 1024, vcpus: 3}} {
+			if err := s.checkFits(n, ""); err != nil {
+				t.Fatalf("fits fleet: %v", err)
+			}
+			var out bytes.Buffer
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			_, _, err := s.placeWait(ctx, n, requested, "too-big", &out)
+			cancel()
+			if rpc.KindOf(err) != rpc.Invalid || !strings.Contains(err.Error(), "small: 2 vCPUs, 3 GB for boxes") || out.Len() != 0 {
+				t.Fatalf("on %s: %v, output %q", requested, err, out.String())
+			}
+		}
+	}
+	if err := s.store.putBox(api.Box{ID: "busy", Worker: "w-small", State: api.BoxRunning, MemMiB: 3072}); err != nil {
+		t.Fatal(err)
+	}
+	n := need{memMiB: 3072, vcpus: 2}
+	if err := s.checkFits(n, "small"); err != nil {
+		t.Fatalf("temporary pressure: %v", err)
+	}
+	var out bytes.Buffer
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	defer cancel()
+	if _, _, err := s.placeWait(ctx, n, "small", "waiting", &out); !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(out.String(), "Queued:") {
+		t.Fatalf("temporary pressure: %v, output %q", err, out.String())
+	}
+	// gVisor caps round up to whole GB, rather than applying the host margin.
+	if err := s.store.workerSeen("w-small", api.Worker{Name: "small", Class: "x86_64/gvisor-1", CPUs: 2, MemMiB: 3514}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.checkFits(need{memMiB: 4096, vcpus: 2}, "small"); err != nil {
+		t.Fatalf("gVisor cap: %v", err)
+	}
+	if _, _, err := s.placeWait(t.Context(), need{memMiB: 5120, vcpus: 2}, "small", "too-big", io.Discard); rpc.KindOf(err) != rpc.Invalid {
+		t.Fatalf("gVisor oversized cap: %v", err)
 	}
 }

@@ -296,8 +296,9 @@ func (s *Server) place(n need, requested string) (*workerConn, func(), error) {
 }
 
 // checkFits refuses a box size no worker could ever hold, so it fails at once
-// instead of waiting for room that never comes.
-func (s *Server) checkFits(n need) error {
+// instead of waiting for room that never comes. With requested, only that
+// machine counts; current reservations and disk pressure do not reduce capacity.
+func (s *Server) checkFits(n need, requested string) error {
 	ws, err := s.store.workers()
 	if err != nil {
 		return err
@@ -320,7 +321,7 @@ func (s *Server) checkFits(n need) error {
 		return usable >= n.memMiB && cpus >= n.vcpus
 	}
 	for _, w := range ws {
-		if !w.Gone && w.MemMiB > 0 && fits(w.ID, w.Name, w.Class, w.CPUs, w.MemMiB) {
+		if !w.Gone && w.MemMiB > 0 && (requested == "" || requested == w.ID || requested == w.Name) && fits(w.ID, w.Name, w.Class, w.CPUs, w.MemMiB) {
 			return nil
 		}
 	}
@@ -328,7 +329,13 @@ func (s *Server) checkFits(n need) error {
 		return nil // nothing to judge by until a worker connects
 	}
 	if len(candidates) == 0 {
+		if requested != "" {
+			return nil // place reports why the requested machine cannot run boxes
+		}
 		return errors.New("no machine runs boxes (machine.run_boxes = false on every one): add one with hutch machine add <ssh-host>")
+	}
+	if requested != "" {
+		return rpc.Errorf(rpc.Invalid, "a %s box doesn't fit the requested machine (%s); choose a smaller size or another machine", n, strings.Join(candidates, "; "))
 	}
 	return rpc.Errorf(rpc.Invalid, "a %s box doesn't fit any machine (%s); choose a smaller size, or add a bigger machine",
 		n, strings.Join(candidates, "; "))
@@ -343,7 +350,7 @@ func (s *Server) checkFits(n need) error {
 // release frees the fork's reservation.
 func (s *Server) versionWorker(ctx context.Context, v api.Template, requested, box string, out io.Writer) (*workerConn, func(), string, error) {
 	n := need{memMiB: v.MemMiB, vcpus: v.VCPUs}
-	if err := s.checkFits(n); err != nil {
+	if err := s.checkFits(n, requested); err != nil {
 		return nil, nil, "", err
 	}
 	for attempt := 0; attempt < 2; attempt++ {
@@ -497,7 +504,7 @@ func (s *Server) boxPlan(ctx context.Context, params json.RawMessage, _ *rpc.Out
 	}
 	n := need{memMiB: v.MemMiB, vcpus: v.VCPUs, class: src.Class, strict: true, version: v.Box}
 	plan := api.Plan{Template: fmt.Sprintf("v%d (recipe @ %.12s)", v.Version, v.Commit), Size: n.String(), Class: src.Class}
-	if err := s.checkFits(n); err != nil {
+	if err := s.checkFits(n, p.Worker); err != nil {
 		return nil, err
 	}
 	plan.Warnings = s.fitWarnings(n)
