@@ -99,6 +99,10 @@ const (
 	TokenCreate = "token.create"
 	TokenList   = "token.list"
 	TokenRm     = "token.rm"
+	WebhookAdd  = "webhook.add"
+	WebhookList = "webhook.list"
+	WebhookRm   = "webhook.rm"
+	WebhookTest = "webhook.test"
 	APIInfo     = "api.info"
 	WebLogin    = "web.login"
 	// MCPMessage is one MCP JSON-RPC message for hutchd's MCP server, with all
@@ -1295,6 +1299,35 @@ type TokenCreateParams struct {
 type TokenCreateResult struct {
 	Token  APIToken `json:"token"`
 	Secret string   `json:"secret"`
+}
+
+// WebhookEvents are the events a webhook can ask for; one with none gets all.
+var WebhookEvents = []string{"created", "asleep", "awake", "removed", "failed", "attention", "finished"}
+
+// Webhook is an endpoint the lead sends events to, signed with a secret that
+// is shown only when it's added.
+type Webhook struct {
+	ID      string    `json:"id"`
+	URL     string    `json:"url"`
+	Events  []string  `json:"events"`
+	Created time.Time `json:"created"`
+	// The last delivery attempt: when, the endpoint's HTTP status (0 when it
+	// didn't answer), and its error, empty when it succeeded.
+	LastAt     *time.Time `json:"last_at,omitempty"`
+	LastStatus int        `json:"last_status,omitempty"`
+	LastError  string     `json:"last_error,omitempty"`
+}
+
+type WebhookAddParams struct {
+	URL    string   `json:"url"`
+	Events []string `json:"events,omitempty"`
+	// Secret signs deliveries; empty for one made up and returned once.
+	Secret string `json:"secret,omitempty"`
+}
+
+type WebhookAddResult struct {
+	Webhook Webhook `json:"webhook"`
+	Secret  string  `json:"secret"`
 }
 
 type APIInfoResult struct {
