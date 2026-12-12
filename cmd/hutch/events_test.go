@@ -14,14 +14,14 @@ import (
 // an agent's state changes into idle, and passes the machine's finished on.
 func TestEventTranslator(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
-	var tr eventTranslator
+	var tr api.EventTranslator
 	box := func(state api.BoxState) api.Event {
 		return api.Event{Type: api.EventBox, Box: &api.Box{ID: "b", State: state, Machine: "home"}}
 	}
 	thread := func(n int, agent string, state api.ThreadStatus) api.Event {
 		return api.Event{Type: api.EventThread, Thread: &api.Thread{Box: "b", N: n, Agent: agent, Title: "t", State: state}}
 	}
-	types := func(es []stableEvent) string {
+	types := func(es []api.StableEvent) string {
 		var ts []string
 		for _, e := range es {
 			if e.V != 1 || e.Time != "2026-12-10T12:00:00Z" {
@@ -54,22 +54,22 @@ func TestEventTranslator(t *testing.T) {
 		{api.Event{Type: api.EventBoxRemoved, ID: "b"}, "removed"},
 		{thread(1, "claude", api.ThreadWaiting), "thread"}, // a new box's terminal: no idle
 	} {
-		if got := types(tr.translate(step.e, now)); got != step.want {
+		if got := types(tr.Translate(step.e, now)); got != step.want {
 			t.Fatalf("%s %+v: got %q, want %q", step.e.Type, step.e, got, step.want)
 		}
 	}
 
-	es := tr.translate(api.Event{Type: api.EventAlert, Thread: &api.Thread{Box: "b", N: 3, Agent: "codex", State: api.ThreadExited}}, now)
+	es := tr.Translate(api.Event{Type: api.EventAlert, Thread: &api.Thread{Box: "b", N: 3, Agent: "codex", State: api.ThreadExited}}, now)
 	b, _ := json.Marshal(es[0])
 	if string(b) != `{"v":1,"type":"attention","time":"2026-12-10T12:00:00Z","box":"b","n":3,"agent":"codex","reason":"exited"}` {
 		t.Fatalf("attention as JSON: %s", b)
 	}
-	if line := es[0].line(); !strings.HasSuffix(line, "b/3 codex wants you (exited)") {
+	if line := eventLine(es[0]); !strings.HasSuffix(line, "b/3 codex wants you (exited)") {
 		t.Fatalf("line: %q", line)
 	}
 
-	fin := func(verify string, attempts int) stableEvent {
-		es := tr.translate(api.Event{Type: api.EventFinished, Thread: &api.Thread{Box: "b", N: 3, Agent: "codex", State: api.ThreadWaiting},
+	fin := func(verify string, attempts int) api.StableEvent {
+		es := tr.Translate(api.Event{Type: api.EventFinished, Thread: &api.Thread{Box: "b", N: 3, Agent: "codex", State: api.ThreadWaiting},
 			Finished: &api.Finished{Verify: verify, Attempts: attempts}}, now)
 		if len(es) != 1 {
 			t.Fatalf("finished: %+v", es)
@@ -85,7 +85,7 @@ func TestEventTranslator(t *testing.T) {
 		t.Fatalf("unchecked finished as JSON: %s", b)
 	}
 	for _, c := range []struct {
-		e    stableEvent
+		e    api.StableEvent
 		want string
 	}{
 		{fin(api.VerifyPassed, 2), "b/3 codex finished (verify passed, 2 attempts)"},
@@ -93,7 +93,7 @@ func TestEventTranslator(t *testing.T) {
 		{fin(api.VerifyPassed, 0), "b/3 codex finished (verify passed)"},
 		{fin(api.VerifyNone, 0), "b/3 codex finished (nothing to verify)"},
 	} {
-		if line := c.e.line(); !strings.HasSuffix(line, c.want) {
+		if line := eventLine(c.e); !strings.HasSuffix(line, c.want) {
 			t.Fatalf("line: %q, want %q", line, c.want)
 		}
 	}
@@ -135,18 +135,18 @@ func TestSettingJSON(t *testing.T) {
 // from box events and the machine's usage events.
 func TestEventTranslatorUsage(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
-	var tr eventTranslator
+	var tr api.EventTranslator
 	u := func(login string, req, in, out int64) api.BoxUsage {
 		return api.BoxUsage{Login: login, Requests: req, InputTokens: in, OutputTokens: out}
 	}
-	es := tr.translate(api.Event{Type: api.EventBox, Box: &api.Box{ID: "b", State: api.BoxRunning, Usage: []api.BoxUsage{u("claude", 1, 10, 2)}}}, now)
+	es := tr.Translate(api.Event{Type: api.EventBox, Box: &api.Box{ID: "b", State: api.BoxRunning, Usage: []api.BoxUsage{u("claude", 1, 10, 2)}}}, now)
 	if len(es) != 2 || es[0].Type != "box" || es[1].Type != "usage" || es[1].Login != "claude" || es[1].Requests != 1 {
 		t.Fatalf("box with usage: %+v", es)
 	}
-	if es := tr.translate(api.Event{Type: api.EventUsage, ID: "b", Usage: []api.BoxUsage{u("claude", 1, 10, 2)}}, now); len(es) != 0 {
+	if es := tr.Translate(api.Event{Type: api.EventUsage, ID: "b", Usage: []api.BoxUsage{u("claude", 1, 10, 2)}}, now); len(es) != 0 {
 		t.Fatalf("unchanged usage: %+v", es)
 	}
-	es = tr.translate(api.Event{Type: api.EventUsage, ID: "b", Usage: []api.BoxUsage{u("claude", 3, 40, 9), u("provider/vercel", 1, 5, 1)}}, now)
+	es = tr.Translate(api.Event{Type: api.EventUsage, ID: "b", Usage: []api.BoxUsage{u("claude", 3, 40, 9), u("provider/vercel", 1, 5, 1)}}, now)
 	if len(es) != 2 || es[0].Requests != 3 || es[1].Login != "provider/vercel" {
 		t.Fatalf("changed usage: %+v", es)
 	}
@@ -154,7 +154,7 @@ func TestEventTranslatorUsage(t *testing.T) {
 	if string(b) != `{"v":1,"type":"usage","time":"2026-12-10T12:00:00Z","box":"b","login":"claude","requests":3,"input_tokens":40,"output_tokens":9}` {
 		t.Fatalf("usage as JSON: %s", b)
 	}
-	if line := es[0].line(); !strings.HasSuffix(line, "b used claude: 3 requests, 40 in / 9 out tokens") {
+	if line := eventLine(es[0]); !strings.HasSuffix(line, "b used claude: 3 requests, 40 in / 9 out tokens") {
 		t.Fatalf("line: %q", line)
 	}
 }
