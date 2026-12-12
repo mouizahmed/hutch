@@ -114,6 +114,16 @@ func (s *Server) extractFiles(ctx context.Context, w *workerConn, box string, d 
 	return s.run(ctx, w, box, api.ExecParams{Dir: workspace, Argv: []string{"sh", "-ec", `tar -xf "$1/files" && rm -rf "$1"`, "sh", deltaDir}}, io.Discard, stderr)
 }
 
+// mkdirOwnedScript creates directory $p and its missing parents owned by dev, so a
+// tool in the box that makes one of them for dev itself (Claude Code's
+// /tmp/claude-<uid>) accepts it. Parents that already exist keep their owner.
+// Paths never hold newlines, so the list of missing directories is newline-separated.
+const mkdirOwnedScript = `missing=
+d=$p
+while [ ! -e "$d" ]; do missing="$d
+$missing"; d=$(dirname "$d"); done
+printf '%s' "$missing" | while IFS= read -r m; do mkdir "$m"; chown dev:dev "$m"; done`
+
 // linkPath makes /workspace also appear at the laptop directory it came from (a bind
 // mount, so programs see that path as their working directory), and records it for
 // threads to start in. Agents key their sessions and history by that path, so they
@@ -130,7 +140,7 @@ func (s *Server) linkPath(ctx context.Context, w *workerConn, box, path string, 
 	err := s.run(ctx, w, box, api.ExecParams{User: "root", Argv: []string{"sh", "-ec", `p=$1
 if mountpoint -q "$p"; then exit 0; fi
 if [ -e "$p" ] && { [ ! -d "$p" ] || [ -n "$(ls -A "$p")" ]; }; then echo "$p is already in use in the box" >&2; exit 3; fi
-mkdir -p "$p"
+` + mkdirOwnedScript + `
 mount --bind ` + workspace + ` "$p"
 grep -qF "` + workspace + ` $2 " /etc/fstab || echo "` + workspace + ` $2 none bind 0 0" >> /etc/fstab`, "sh", path, fstab}}, io.Discard, &msg)
 	if err != nil {
