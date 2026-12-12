@@ -174,7 +174,16 @@ func (s *Server) callForBox(ctx context.Context, w *workerConn, method string, p
 		return b, err
 	}
 	b.Worker, b.Project = w.id, userProject(b.Project)
-	if err := s.store.putBox(b); err != nil {
+	// A box made with a ttl has its expiry from the moment it exists, not
+	// after its setup: a caller that listed or lost it meanwhile finds it with
+	// one, and a lead that stops mid-setup leaves none without.
+	var err error
+	if pe, ok := ctx.Value(pendingExpiryKey{}).(pendingExpiry); ok && pe.id == b.ID {
+		err = s.store.putBoxExpiring(b, time.Now().UTC().Add(pe.ttl))
+	} else {
+		err = s.store.putBox(b)
+	}
+	if err != nil {
 		return b, err
 	}
 	s.store.event(b.ID, method, string(b.State))
@@ -209,18 +218,39 @@ func (s *Server) finish(ctx context.Context, id, method string, setup func() err
 	return err
 }
 
-// withExpiry runs create, then records the new box's expiry when ttl is set. A
-// bad ttl is refused before anything is created.
-func (s *Server) withExpiry(ctx context.Context, ttl string, create func() (any, error)) (any, error) {
+// pendingExpiry is the ttl a create asked for, carried in its context to
+// callForBox, which starts it when the box named id first exists, not when the
+// create began (it may wait for room).
+type pendingExpiry struct {
+	id  string
+	ttl time.Duration
+}
+
+type pendingExpiryKey struct{}
+
+// withExpiry runs create, which records the new box's expiry as the box
+// appears when id is known, and here otherwise, when ttl is set. A bad ttl is
+// refused before anything is created.
+func (s *Server) withExpiry(ctx context.Context, id, ttl string, create func(context.Context) (any, error)) (any, error) {
 	d, err := parseTokenTTL(ttl)
 	if err != nil {
 		return nil, err
 	}
-	res, err := create()
+	cctx := ctx
+	if d > 0 && id != "" {
+		cctx = context.WithValue(ctx, pendingExpiryKey{}, pendingExpiry{id, d})
+	}
+	res, err := create(cctx)
 	if err != nil || d == 0 {
 		return res, err
 	}
 	b := res.(api.Box)
+	if cctx != ctx && b.ID == id {
+		if stored, err := s.store.box(b.ID); err == nil && stored.Expires != nil {
+			b.Expires = stored.Expires
+			return b, nil
+		}
+	}
 	exp := time.Now().UTC().Add(d)
 	if err := s.store.setBoxExpiry(b.ID, exp); err != nil {
 		rm, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
@@ -237,7 +267,7 @@ func (s *Server) boxBoot(ctx context.Context, params json.RawMessage, out *rpc.O
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	return s.withExpiry(ctx, p.TTL, func() (any, error) { return s.bootBox(ctx, params, out) })
+	return s.withExpiry(ctx, p.ID, p.TTL, func(ctx context.Context) (any, error) { return s.bootBox(ctx, params, out) })
 }
 
 func (s *Server) bootBox(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
@@ -306,7 +336,7 @@ func (s *Server) boxFork(ctx context.Context, params json.RawMessage, out *rpc.O
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	return s.withExpiry(ctx, p.TTL, func() (any, error) { return s.forkBox(ctx, params, out) })
+	return s.withExpiry(ctx, p.ID, p.TTL, func(ctx context.Context) (any, error) { return s.forkBox(ctx, params, out) })
 }
 
 func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {

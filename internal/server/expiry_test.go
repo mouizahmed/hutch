@@ -267,3 +267,100 @@ func TestForkTTL(t *testing.T) {
 		}
 	}
 }
+
+// A create with a ttl whose caller gives up while it waits for room still
+// finishes on hutchd's lifetime, and the box it makes carries the expiry.
+func TestCreateTTLSurvivesCallerLeaving(t *testing.T) {
+	s := newTestServer(t)
+	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "m1", CPUs: 32, MemMiB: 65536}, rpc.Mux{
+		api.BoxBoot: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.BootParams
+			_ = json.Unmarshal(raw, &p)
+			return api.Box{ID: p.ID, State: api.BoxRunning, Image: p.Image, VCPUs: p.VCPUs, MemMiB: p.MemMiB, Created: time.Now().UTC()}, nil
+		},
+		api.BoxFork: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.ForkParams
+			_ = json.Unmarshal(raw, &p)
+			src, _ := s.store.box(p.Source)
+			return api.Box{ID: p.ID, State: api.BoxRunning, Image: src.Image, VCPUs: src.VCPUs, MemMiB: src.MemMiB, Created: time.Now().UTC()}, nil
+		},
+		api.BoxRm: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil },
+	}, nil)
+	// The machine's default template exists already, so the create only waits
+	// for room.
+	raw, _ := json.Marshal(api.BootParams{ID: "warm", Agents: true})
+	if _, err := s.boxBoot(t.Context(), raw, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.putBox(api.Box{ID: "hog", Worker: "w1", State: api.BoxRunning, VCPUs: 2, MemMiB: 65536, Created: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+
+	caller, leave := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		_, _, _, err := s.createBoxIdempotent(caller, &api.APIToken{Scopes: []string{"admin"}}, "", createBoxHTTPRequest{ID: "late", TTL: "10m"})
+		done <- err
+	}()
+	// The create is queued for room; its caller loses patience.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var n int
+		_ = s.store.db.QueryRow(`SELECT COUNT(*) FROM events WHERE box_id = ? AND kind = 'queued'`, "late").Scan(&n)
+		if n > 0 {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatal("the create never queued")
+		}
+	}
+	leave()
+	if err := <-done; err == nil {
+		t.Fatal("the caller that left got an answer")
+	}
+	// Room frees up; the create finishes without its caller.
+	if err := s.store.putBox(api.Box{ID: "hog", Worker: "w1", State: api.BoxAsleep, VCPUs: 2, MemMiB: 65536, Created: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if b, err := s.store.box("late"); err == nil {
+			if b.Expires == nil {
+				t.Fatalf("box %s finished without the expiry its create asked for", b.ID)
+			}
+			return
+		} else if time.Now().After(deadline) {
+			t.Fatalf("no box and no failure: %v", err)
+		}
+	}
+}
+
+// A box made with a ttl has its expiry from the moment it exists, counted from
+// then and not from when the create began, so the setup after it, and a lead
+// that stops during it, never leave it without one.
+func TestCreatedBoxHasExpiryAtOnce(t *testing.T) {
+	s := newTestServer(t)
+	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "m1", CPUs: 8, MemMiB: 16384}, rpc.Mux{
+		api.BoxBoot: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.BootParams
+			_ = json.Unmarshal(raw, &p)
+			return api.Box{ID: p.ID, State: api.BoxRunning, Image: "base", Created: time.Now().UTC()}, nil
+		},
+	}, nil)
+	s.mu.Lock()
+	w := s.workers["w1"]
+	s.mu.Unlock()
+	ctx := context.WithValue(t.Context(), pendingExpiryKey{}, pendingExpiry{"mine", time.Hour})
+	for _, id := range []string{"other", "mine"} {
+		if _, err := s.callForBox(ctx, w, api.BoxBoot, api.BootParams{ID: id, Image: "base"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if b, _ := s.store.box("other"); b.Expires != nil {
+		t.Fatalf("a box the create didn't ask for got an expiry: %v", b.Expires)
+	}
+	b, err := s.store.box("mine")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Expires == nil || time.Until(*b.Expires) < 59*time.Minute || time.Until(*b.Expires) > time.Hour {
+		t.Fatalf("expires = %v, want an hour from now", b.Expires)
+	}
+}

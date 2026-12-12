@@ -382,6 +382,29 @@ func (s *store) putBox(b api.Box) error {
 	return err
 }
 
+// putBoxExpiring is putBox and setBoxExpiry in one write, so the box is never
+// seen without the expiry it was made with.
+func (s *store) putBoxExpiring(b api.Box, expires time.Time) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := time.Now().UTC()
+	if _, err := tx.Exec(putBoxSQL,
+		b.ID, b.Worker, b.State, b.Image, b.VCPUs, b.MemMiB, b.Generation, b.Class, b.ReachIP, b.Created, now, now); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT OR REPLACE INTO box_expiry (box_id, expires) VALUES (?, ?)`, b.ID, expires.UTC()); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.changed()
+	return nil
+}
+
 // removed reports whether a box's last event is its removal.
 func (s *store) removed(id string) bool {
 	var kind string
