@@ -79,6 +79,8 @@ type Server struct {
 	pending  map[string]int
 	placing  map[string]int // boxes being placed on each worker
 	starting int
+	// queued counts boxes waiting in placeWait for room.
+	queued atomic.Int32
 	// wakes holds each box's wake in progress, which every caller waits on; parked
 	// counts forwarded connections waiting for one. Guarded by mu.
 	wakes  map[string]*wakeCall

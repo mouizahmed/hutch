@@ -299,41 +299,125 @@ func TestRefreshRacesSnapshot(t *testing.T) {
 	}
 }
 
-// A refresh with no room gives up at once, without holding up the fork; the next
-// stale fork, with room, tries again.
-func TestRefreshWithoutRoomGivesUp(t *testing.T) {
+// waitForVersions waits until the project has n template versions.
+func waitForVersions(t *testing.T, s *Server, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if vs, _ := s.store.templates(refreshProject); len(vs) == n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the project never had %d versions", n)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func fastRoomPoll(t *testing.T) {
+	old := roomPoll
+	roomPoll = 20 * time.Millisecond
+	t.Cleanup(func() { roomPoll = old })
+}
+
+// On a machine that fits one template-sized box, the fork that triggered the
+// refresh holds the room. The refresh waits, without holding up the fork, and
+// runs once that box is gone.
+func TestRefreshWaitsForRoom(t *testing.T) {
+	fastRoomPoll(t)
 	s := newTestServer(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	// Room for two 1 GB boxes: the template box and one fork, not a refresh too.
-	rw := serveRefreshWorker(t, s, 3584, nil)
+	rw := serveRefreshWorker(t, s, 2560, nil)
 	setupStaleTemplate(t, s)
 
 	if err := forkStale(ctx, s, "work1"); err != nil {
 		t.Fatal(err)
 	}
-	waitRefreshed(t, s)
+	time.Sleep(200 * time.Millisecond)
 	if n := rw.refreshForks(); n != 0 {
 		t.Fatalf("refresh forks without room = %d", n)
 	}
-	if vs, _ := s.store.templates(refreshProject); len(vs) != 1 {
-		t.Fatalf("versions = %+v", vs)
+	if _, busy := s.refreshing.Load(refreshProject); !busy {
+		t.Fatal("the refresh gave up instead of waiting")
+	}
+	var queued int
+	_ = s.store.db.QueryRow(`SELECT COUNT(*) FROM events WHERE box_id = ? AND kind = 'queued'`, "app-v1-refresh").Scan(&queued)
+	if queued != 0 {
+		t.Errorf("the refresh sent %d queued events", queued)
 	}
 
 	if err := s.store.deleteBox("work1", "removed"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.deleteBox("app-template", "removed"); err != nil {
-		t.Fatal(err)
-	}
-	if err := forkStale(ctx, s, "work2"); err != nil {
-		t.Fatal(err)
-	}
+	waitForVersions(t, s, 2)
 	waitRefreshed(t, s)
 	if n := rw.refreshForks(); n != 1 {
 		t.Fatalf("refresh forks with room = %d", n)
 	}
-	if vs, _ := s.store.templates(refreshProject); len(vs) != 2 {
-		t.Fatalf("versions after the retry = %+v", vs)
+}
+
+// A user box queued for the room goes before a waiting refresh, which takes only
+// what that box leaves.
+func TestRefreshYieldsToQueuedBox(t *testing.T) {
+	fastRoomPoll(t)
+	s := newTestServer(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	rw := serveRefreshWorker(t, s, 2560, nil)
+	setupStaleTemplate(t, s)
+	if err := forkStale(ctx, s, "work1"); err != nil {
+		t.Fatal(err)
+	}
+
+	got := make(chan error, 1)
+	refreshedWhileHeld := make(chan int, 1)
+	go func() {
+		_, release, err := s.placeWait(ctx, need{memMiB: 1024, vcpus: 1}, "", "user", io.Discard)
+		if err == nil {
+			// The box holds the room; the refresh has had its chance.
+			time.Sleep(300 * time.Millisecond)
+			refreshedWhileHeld <- rw.refreshForks()
+			release()
+		}
+		got <- err
+	}()
+	for s.queued.Load() == 0 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err := s.store.deleteBox("work1", "removed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-got; err != nil {
+		t.Fatal(err)
+	}
+	if <-refreshedWhileHeld != 0 {
+		t.Fatal("the refresh took the room a queued box was waiting for")
+	}
+	waitForVersions(t, s, 2)
+}
+
+// A waiting refresh gives up when a newer version is published meanwhile.
+func TestWaitingRefreshGivesWayToNewerVersion(t *testing.T) {
+	fastRoomPoll(t)
+	s := newTestServer(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	rw := serveRefreshWorker(t, s, 2560, nil)
+	setupStaleTemplate(t, s)
+	if err := forkStale(ctx, s, "work1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.addTemplate(api.Template{Project: refreshProject, Version: 2, Commit: "c2", Box: "app-v2", VCPUs: 1, MemMiB: 1024, Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	waitRefreshed(t, s)
+	if err := s.store.deleteBox("work1", "removed"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if n := rw.refreshForks(); n != 0 {
+		t.Fatalf("refresh forks after a newer version = %d", n)
 	}
 }
