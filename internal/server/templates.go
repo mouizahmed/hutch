@@ -695,6 +695,9 @@ func (s *Server) removeBox(ctx context.Context, id string) error {
 		return err
 	}
 	store, _ := s.storeOf(b)
+	if store != nil {
+		defer s.removals.close(store.Prefix)()
+	}
 	if b.Kind == api.BoxVersion {
 		holders, _ := s.store.versionWorkers(id)
 		for _, wid := range holders {

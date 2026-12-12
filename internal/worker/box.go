@@ -571,7 +571,9 @@ func (w *Worker) ForceStop(id string) error {
 	return w.rollBackStopped(b)
 }
 
+// Remove deletes a box, once its upload in flight, if any, has stopped.
 func (w *Worker) Remove(id string) error {
+	defer w.stopUploads(id)()
 	unlock, err := w.lock(id)
 	if err != nil {
 		return err

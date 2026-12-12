@@ -52,10 +52,14 @@ func (b *Box) Pending() bool { return b.Store != nil && b.Uploaded < b.Generatio
 func (w *Worker) Upload(ctx context.Context, id string, s *durable.Store, k durable.Key) (map[string]durable.Stats, error) {
 	st := map[string]durable.Stats{}
 	work := filepath.Join(w.boxDir(id), "upload")
-	b, err := w.prepareUpload(id, work)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	up := &upload{cancel: cancel, done: make(chan struct{})}
+	b, err := w.prepareUpload(id, work, up)
 	if err != nil || b == nil {
 		return st, err
 	}
+	defer w.endUpload(id, up)
 	defer os.RemoveAll(work)
 
 	var ref *durable.Manifest
@@ -103,7 +107,9 @@ func (w *Worker) Upload(ctx context.Context, id string, s *durable.Store, k dura
 
 // prepareUpload reflinks the latest generation into work under the box's lock, so
 // the upload reads files nothing changes. It returns nil when there's nothing to do.
-func (w *Worker) prepareUpload(id, work string) (*Box, error) {
+// It registers up as the box's upload in flight, and does nothing for a box
+// being removed.
+func (w *Worker) prepareUpload(id, work string, up *upload) (*Box, error) {
 	unlock, err := w.lock(id)
 	if err != nil {
 		return nil, err
@@ -113,12 +119,65 @@ func (w *Worker) prepareUpload(id, work string) (*Box, error) {
 	if err != nil || !b.Pending() {
 		return nil, err
 	}
+	if !w.beginUpload(id, up) {
+		return nil, nil
+	}
 	os.RemoveAll(work)
 	if err := cloneDir(w.genDir(id, b.Generation), work); err != nil {
 		os.RemoveAll(work)
+		w.endUpload(id, up)
 		return nil, err
 	}
 	return b, nil
+}
+
+// beginUpload records up as box id's upload in flight, unless the box is being
+// removed.
+func (w *Worker) beginUpload(id string, up *upload) bool {
+	w.uploadMu.Lock()
+	defer w.uploadMu.Unlock()
+	if w.removing[id] > 0 {
+		return false
+	}
+	if w.uploads == nil {
+		w.uploads = map[string]*upload{}
+	}
+	w.uploads[id] = up
+	return true
+}
+
+func (w *Worker) endUpload(id string, up *upload) {
+	w.uploadMu.Lock()
+	if w.uploads[id] == up {
+		delete(w.uploads, id)
+	}
+	w.uploadMu.Unlock()
+	close(up.done)
+}
+
+// stopUploads keeps box id from starting an upload, and stops and waits for the
+// one in flight, so none writes to the bucket once the box is removed: its
+// manifest would land after the lead deleted the box's place there. The
+// returned func lets uploads start again.
+func (w *Worker) stopUploads(id string) func() {
+	w.uploadMu.Lock()
+	if w.removing == nil {
+		w.removing = map[string]int{}
+	}
+	w.removing[id]++
+	up := w.uploads[id]
+	w.uploadMu.Unlock()
+	if up != nil {
+		up.cancel()
+		<-up.done
+	}
+	return func() {
+		w.uploadMu.Lock()
+		if w.removing[id]--; w.removing[id] <= 0 {
+			delete(w.removing, id)
+		}
+		w.uploadMu.Unlock()
+	}
 }
 
 // finishUpload makes the uploaded files the new reference, unless the box was

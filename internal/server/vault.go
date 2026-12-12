@@ -560,6 +560,9 @@ func (s *Server) gc(ctx context.Context) (api.GCResult, error) {
 			return k, true, nil
 		}
 		id, err := st.GetObject(ctx, s.master.ServerKey(), "projects/"+parts[1]+"/id")
+		if errors.Is(err, bucket.ErrNotFound) {
+			return s.unrecorded(ctx, st, name, parts[1], keys)
+		}
 		if err != nil {
 			return durable.Key{}, false, fmt.Errorf("project record: %w", err)
 		}
@@ -572,6 +575,54 @@ func (s *Server) gc(ctx context.Context) (api.GCResult, error) {
 	gs, err := st.GCWith(ctx, keyFor, cfg.Duration("gc.grace"), s.chunks.condemn)
 	r.Manifests, r.Chunks, r.Deleted, r.Bytes = gs.Manifests, gs.Chunks, gs.Deleted, gs.Bytes
 	return r, err
+}
+
+// unrecorded handles a manifest under a prefix with no project record. If a
+// namespace the lead still has is stored there, the manifest is opened with its
+// key and the record is written again. Otherwise nothing can open it, nor
+// restore from it: a write that landed after its box or project was removed. It
+// is deleted, and its chunks are collected with the rest.
+func (s *Server) unrecorded(ctx context.Context, st *durable.Store, name, hash string, keys map[string]durable.Key) (durable.Key, bool, error) {
+	nss, err := s.namespaces()
+	if err != nil {
+		return durable.Key{}, false, err
+	}
+	for _, ns := range nss {
+		if strings.TrimPrefix(s.projectPrefix(ns), "projects/") != hash {
+			continue
+		}
+		log.Printf("gc: %s has no record of %s: writing it again", s.projectPrefix(ns), ns)
+		if err := st.PutObject(ctx, s.master.ServerKey(), s.projectPrefix(ns)+"/id", []byte(ns)); err != nil {
+			log.Printf("project record %s: %v", ns, err)
+		}
+		k := s.master.ProjectKey(ns)
+		keys[hash] = k
+		return k, true, nil
+	}
+	log.Printf("gc: deleting %s: its project's record is gone, and no project or box is stored there", name)
+	if err := st.Bucket.Delete(ctx, name); err != nil {
+		return durable.Key{}, false, fmt.Errorf("deleting %s, whose project's record is gone: %w", name, err)
+	}
+	return durable.Key{}, false, nil
+}
+
+// namespaces lists the storage namespaces the lead has: its projects, and those
+// its boxes are stored under, a box outside a project's being its own.
+func (s *Server) namespaces() ([]string, error) {
+	nss, err := s.store.projects()
+	if err != nil {
+		return nil, err
+	}
+	boxes, err := s.store.boxes()
+	if err != nil {
+		return nil, err
+	}
+	for _, b := range boxes {
+		if ns := storageNS(b.Project, b.UID); ns != "" {
+			nss = append(nss, ns)
+		}
+	}
+	return nss, nil
 }
 
 // pruneBoxSnapshots keeps the newest keep snapshots of every box. A box's newest is
