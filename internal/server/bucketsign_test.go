@@ -356,3 +356,55 @@ func TestBucketChecks(t *testing.T) {
 		}
 	}
 }
+
+// A manifest under a prefix with no project record doesn't stop GC. One no
+// project or box of the lead's is stored under is deleted and its chunks
+// collected; one of a namespace the lead still has is kept, and its record
+// written again (HUTCH-183).
+func TestGCUnrecordedManifest(t *testing.T) {
+	s, fake := bucketServer(t)
+	ctx := t.Context()
+	st := &durable.Store{Bucket: fake}
+	put := func(ns, uid, data string) (name, chunk string) {
+		t.Helper()
+		k := s.master.ProjectKey(ns)
+		fake.Now = func() time.Time { return time.Now().Add(-72 * time.Hour) }
+		f, _, err := st.PutFile(ctx, k, bytes.NewReader([]byte(data)), int64(len(data)), nil, nil)
+		fake.Now = nil
+		if err != nil {
+			t.Fatal(err)
+		}
+		name = durable.ManifestName(s.projectPrefix(ns)+"/boxes/"+uid, "1.1", 1)
+		if err := st.PutManifest(ctx, k, name, &durable.Manifest{Files: map[string]*durable.File{"rootfs.ext4": f}}); err != nil {
+			t.Fatal(err)
+		}
+		return name, durable.ChunkKey(f.Chunks[0])
+	}
+	// Left behind by a box outside a project, removed while it uploaded.
+	gone, goneChunk := put(storageNS("", "b-gone"), "b-gone", "removed box")
+	// Box web's project, whose record is missing.
+	live, liveChunk := put("p", "b-web", "live box")
+
+	r, err := s.gc(ctx)
+	if err != nil {
+		t.Fatalf("gc: %v", err)
+	}
+	if _, err := fake.Head(ctx, gone); !errors.Is(err, bucket.ErrNotFound) {
+		t.Fatalf("gc kept the manifest no project or box is stored under: %v", err)
+	}
+	if _, err := fake.Head(ctx, goneChunk); !errors.Is(err, bucket.ErrNotFound) {
+		t.Fatalf("gc kept the removed box's chunk: %v", err)
+	}
+	if _, err := fake.Head(ctx, live); err != nil {
+		t.Fatalf("gc deleted a live box's manifest: %v", err)
+	}
+	if _, err := fake.Head(ctx, liveChunk); err != nil {
+		t.Fatalf("gc deleted a live box's chunk: %v", err)
+	}
+	if id, err := st.GetObject(ctx, s.master.ServerKey(), s.projectPrefix("p")+"/id"); err != nil || string(id) != "p" {
+		t.Fatalf("project record not written again: %q %v", id, err)
+	}
+	if r.Manifests != 1 || r.Deleted != 1 {
+		t.Fatalf("gc read %d manifests and deleted %d chunks, want 1 and 1", r.Manifests, r.Deleted)
+	}
+}
