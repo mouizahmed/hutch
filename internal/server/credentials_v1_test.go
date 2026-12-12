@@ -3,17 +3,23 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// A /v1 caller picks a box's logins: unset is all for a new box and the
+// An admin /v1 caller picks a box's logins: unset is all for a new box and the
 // source's for a fork, [] is none, and a fork is never granted more than its
 // source had or less than its snapshot may hold.
 func TestRequestLogins(t *testing.T) {
@@ -51,7 +57,7 @@ func TestRequestLogins(t *testing.T) {
 		{"fork same", []string{"gh"}, "gh", []string{"gh"}, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := s.requestLogins(tt.requested, tt.source)
+			got, _, err := s.requestLogins(&api.APIToken{Scopes: []string{"admin"}}, tt.requested, tt.source)
 			if (err == nil) != tt.ok {
 				t.Fatalf("err = %v, want ok=%v", err, tt.ok)
 			}
@@ -97,10 +103,10 @@ func TestV1CredentialsReachBoxes(t *testing.T) {
 		api.BoxFiles:        func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil },
 		api.BoxRm:           func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil },
 	}, nil)
-	tok := &api.APIToken{Scopes: []string{"boxes:write", "exec"}}
+	tok := &api.APIToken{Scopes: []string{"boxes:write", "exec", "logins"}}
 	ctx := t.Context()
 
-	// create: [] is none, unset is all.
+	// Non-admin omission grants none even with the logins scope.
 	for _, tt := range []struct {
 		id    string
 		creds []string
@@ -108,7 +114,8 @@ func TestV1CredentialsReachBoxes(t *testing.T) {
 	}{
 		{"c-none", []string{}, []string{}},
 		{"c-gh", []string{"gh"}, []string{"gh"}},
-		{"c-all", nil, []string{"*"}},
+		{"c-default", nil, []string{}},
+		{"c-all", []string{"*"}, []string{"*"}},
 	} {
 		if _, status, err := s.createBoxFromReq(ctx, tok, createBoxHTTPRequest{ID: tt.id, Image: "ubuntu", Egress: "deny", Credentials: tt.creds}); err != nil {
 			t.Fatalf("%s: %d %v", tt.id, status, err)
@@ -120,7 +127,7 @@ func TestV1CredentialsReachBoxes(t *testing.T) {
 
 	// run: its box takes the same field.
 	// The test worker serves no exec stream, so the command fails after the box exists.
-	_, _, _ = s.runOnce(ctx, tok, runOnceHTTPRequest{Command: "true", Image: "ubuntu", Egress: "deny", Credentials: []string{}, Keep: true})
+	_, _, _ = s.runOnce(ctx, tok, runOnceHTTPRequest{Command: "true", Image: "ubuntu", Egress: "deny", Keep: true})
 	mu.Lock()
 	var runBoots int
 	for id, p := range boots {
@@ -176,5 +183,153 @@ func TestV1CredentialsReachBoxes(t *testing.T) {
 	}
 	if got := forks["from-none"].Credentials; len(got) != 0 {
 		t.Fatalf("create from a no-login box granted %v by default", got)
+	}
+}
+
+func TestScopedRequestLogins(t *testing.T) {
+	s := newTestServer(t)
+	if err := s.store.ensureWorker("w1", "host"); err != nil {
+		t.Fatal(err)
+	}
+	for id, creds := range map[string][]string{"none": {}, "gh": {"gh"}} {
+		if err := s.store.putBox(api.Box{ID: id, Worker: "w1", Created: time.Now().UTC()}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.store.setBoxCredentials(id, creds); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, scopes := range [][]string{{"boxes:write"}, {"run"}, {"boxes:write", "logins"}} {
+		tok := &api.APIToken{Scopes: scopes}
+		for _, source := range []string{"", "none"} {
+			got, _, err := s.requestLogins(tok, nil, source)
+			if err != nil || got == nil || len(got) != 0 {
+				t.Fatalf("scopes=%v source=%q: got=%#v err=%v; want []", scopes, source, got, err)
+			}
+		}
+		// Omission must not inherit the source's grants, including for a token
+		// that could have explicitly requested them.
+		if _, status, err := s.requestLogins(tok, nil, "gh"); err == nil || status != http.StatusBadRequest {
+			t.Fatalf("scopes=%v inherited gh: status=%d err=%v", scopes, status, err)
+		}
+		for _, creds := range [][]string{{"gh"}, {"*"}} {
+			got, status, err := s.requestLogins(tok, creds, "")
+			if tok.HasScope("logins") {
+				if err != nil || !slices.Equal(got, creds) {
+					t.Fatalf("scopes=%v credentials=%v: got=%v err=%v", scopes, creds, got, err)
+				}
+			} else if status != http.StatusForbidden || err == nil || err.Error() != "forbidden: token lacks logins scope" {
+				t.Fatalf("scopes=%v credentials=%v: status=%d err=%v", scopes, creds, status, err)
+			}
+		}
+	}
+}
+
+func TestHTTPLoginScope(t *testing.T) {
+	s := newTestServer(t)
+	// Synthetic machine logins exercise placeholder distribution and the keys
+	// table without requiring a user's GitHub or Claude account.
+	for name, data := range map[string]string{
+		"gh":     "github.com:\n  oauth_token: synthetic-github-token\n",
+		"claude": `{"claudeAiOauth":{"accessToken":"synthetic-claude-token"}}`,
+	} {
+		a := agents.Builtin()[name]
+		files := []guestproto.File{{Path: a.Credentials[0].File, Data: []byte(data)}}
+		raw, _ := json.Marshal(files)
+		if _, _, err := s.store.putLayerPart(credentialsPrefix+name, 0, raw); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.syncSecrets(a, files); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "host", Online: true, CPUs: 8, MemMiB: 16384}, rpc.Mux{
+		api.BoxBoot: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.BootParams
+			_ = json.Unmarshal(raw, &p)
+			return api.Box{ID: p.ID, State: api.BoxRunning, Image: p.Image, Created: time.Now().UTC()}, nil
+		},
+	}, nil)
+	if err := s.store.putBox(api.Box{ID: "source", Worker: "w1", State: api.BoxRunning, Created: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(s.HTTPHandler())
+	defer ts.Close()
+	narrow, err := s.createToken(api.TokenCreateParams{Name: "narrow", Scopes: []string{"boxes:write", "exec"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"boxes", "run", "boxes/source/fork"} {
+		resp := doHTTPJSON(t, http.MethodPost, ts.URL+"/v1/"+path, narrow.Secret,
+			map[string]any{"image": "ubuntu", "command": "true", "credentials": []string{"gh"}})
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), "token lacks logins scope") || !strings.Contains(string(body), `"code":"forbidden"`) {
+			t.Fatalf("%s: status=%d body=%s", path, resp.StatusCode, body)
+		}
+	}
+	admin, err := s.createToken(api.TokenCreateParams{Name: "admin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The public token endpoint grants logins and the resulting token can use it.
+	resp := doHTTPJSON(t, http.MethodPost, ts.URL+"/v1/tokens", admin.Secret,
+		api.TokenCreateParams{Name: "grantor", Scopes: []string{"boxes:write", "logins"}})
+	var grantor api.TokenCreateResult
+	if err := json.NewDecoder(resp.Body).Decode(&grantor); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated || !grantor.Token.HasScope("logins") {
+		t.Fatalf("create grantor: status=%d token=%+v", resp.StatusCode, grantor.Token)
+	}
+	session, err := s.createSessionToken("console", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id, secret  string
+		credentials []string
+		want        []string
+	}{
+		{"narrow", narrow.Secret, nil, []string{}},
+		{"grantor-default", grantor.Secret, nil, []string{}},
+		{"gh-only", grantor.Secret, []string{"gh"}, []string{"gh"}},
+		{"admin", admin.Secret, nil, []string{"*"}},
+		{"console", session.Secret, nil, []string{"*"}},
+	} {
+		body := map[string]any{"id": tc.id, "image": "ubuntu"}
+		if tc.credentials != nil {
+			body["credentials"] = tc.credentials
+		}
+		resp := doHTTPJSON(t, http.MethodPost, ts.URL+"/v1/boxes", tc.secret, body)
+		data, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("%s: status=%d body=%s", tc.id, resp.StatusCode, data)
+		}
+		if got, _ := s.store.boxCredentials(tc.id); got == nil || !slices.Equal(got, tc.want) {
+			t.Fatalf("%s: grants=%#v want=%#v", tc.id, got, tc.want)
+		}
+		table, err := s.keysTable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, login := range []string{"gh", "claude"} {
+			if keys.Granted(table.Grants[tc.id], login) != keys.Granted(tc.want, login) {
+				t.Fatalf("%s proxy grants %s incorrectly: %v", tc.id, login, table.Grants[tc.id])
+			}
+		}
+		files, err := s.boxFiles(table.Grants[tc.id])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(tc.want) == 0 && len(files) != 0 {
+			t.Fatalf("%s received login files: %v", tc.id, files)
+		}
+		if tc.id == "gh-only" && (len(files) != 1 || files[0].Path != agents.Builtin()["gh"].Credentials[0].File || strings.Contains(string(files[0].Data), "synthetic-github-token")) {
+			t.Fatalf("gh-only placeholder files = %v", files)
+		}
 	}
 }

@@ -94,7 +94,7 @@ func apiCommands() *cobra.Command {
 			return nil
 		}),
 	}
-	tokenCreateCmd.Flags().StringSliceVar(&createScopes, "scopes", []string{"admin"}, "comma-separated scopes: admin, boxes:read, boxes:write, exec, run, events")
+	tokenCreateCmd.Flags().StringSliceVar(&createScopes, "scopes", []string{"admin"}, "comma-separated scopes: admin, boxes:read, boxes:write, exec, run, events, logins")
 	tokenCreateCmd.Flags().StringSliceVar(&createBoxes, "boxes", nil, "optional box ID allowlist (default: all boxes)")
 	tokenCreateCmd.Flags().StringVar(&createTTL, "ttl", "", "optional expiration duration, like 24h or 720h")
 	tokenCreateCmd.Flags().BoolVar(&createJSON, "json", false, "print as JSON")

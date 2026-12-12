@@ -462,9 +462,8 @@ type createBoxHTTPRequest struct {
 	FromBox   string   `json:"from_box,omitempty" doc:"Start from a running project box's branch, commits, and uncommitted Git work. Selects the project template and branch."`
 	Egress    string   `json:"egress"`
 	Domains   []string `json:"domains"`
-	// Credentials are the logins the box is granted. Unset grants all of the
-	// machine's logins to a new box and a fork's source's to a fork; [] grants none.
-	Credentials []string `json:"credentials" doc:"Logins the box is granted, like [\"gh\"]. Unset grants every login on the machine (a fork keeps its source's); [] grants none, so egress deny then reaches nothing. A fork can't be granted a login its source lacks."`
+	// Credentials are the logins the box is granted; defaults depend on the token.
+	Credentials []string `json:"credentials" doc:"Logins the box is granted, like [\"gh\"]. Unset grants none for non-admin tokens; explicit grants (including *) require logins scope. Admins and console sessions default to all (a fork keeps its source's); [] grants none, so egress deny then reaches nothing. A fork can't be granted a login its source lacks."`
 	// TTL, like "1h", is how long the box lives before the lead removes it.
 	TTL string `json:"ttl" doc:"How long the box lives, like 1h or 2d. The lead removes it, running or asleep, with its snapshots, when that passes; the box's expires field says when."`
 	// Thread starts a terminal (an agent or a command) once the box exists.
@@ -541,37 +540,43 @@ func (req createBoxHTTPRequest) forkSource(s *Server) string {
 	return ""
 }
 
-// requestLogins resolves a /v1 request's credentials: unset is every login for
-// a new box and the source's grants for a fork, [] is none. A fork can't be
-// granted a login its source lacks; narrowing is left to forkLogins.
-func (s *Server) requestLogins(requested []string, source string) ([]string, error) {
+// requestLogins defaults non-admin tokens to no logins, and requires logins
+// scope for explicit grants. Admins keep all logins (the source's for a fork).
+// A fork cannot widen or narrow its source's grants.
+func (s *Server) requestLogins(tok *api.APIToken, requested []string, source string) ([]string, int, error) {
+	if !tok.HasScope("admin") && requested == nil {
+		requested = []string{}
+	}
+	if len(requested) > 0 && !tok.HasScope("logins") {
+		return nil, http.StatusForbidden, errors.New("forbidden: token lacks logins scope")
+	}
 	if source == "" {
 		if requested == nil {
-			return []string{"*"}, nil
+			return []string{"*"}, 0, nil
 		}
-		return requested, nil
+		return requested, 0, nil
 	}
 	had, err := s.store.boxCredentials(source)
 	if err != nil {
-		return nil, err
+		return nil, http.StatusBadRequest, err
 	}
 	if requested == nil {
 		if had == nil {
-			return []string{"*"}, nil // its history is unknown, so all
+			return []string{"*"}, 0, nil // its history is unknown, so all
 		}
-		return had, nil
+		return had, 0, nil
 	}
 	if had != nil {
 		for _, c := range requested {
 			if !granted(had, c) {
-				return nil, fmt.Errorf("credentials: a fork of %s can't be granted %q, which its source lacks", source, c)
+				return nil, http.StatusBadRequest, fmt.Errorf("credentials: a fork of %s can't be granted %q, which its source lacks", source, c)
 			}
 		}
 	}
 	if err := s.forkLogins(source, requested); err != nil {
-		return nil, fmt.Errorf("credentials: %w", err)
+		return nil, http.StatusBadRequest, fmt.Errorf("credentials: %w", err)
 	}
-	return requested, nil
+	return requested, 0, nil
 }
 
 func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req createBoxHTTPRequest) (api.Box, int, error) {
@@ -601,9 +606,9 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 		return api.Box{}, http.StatusBadRequest, err
 	}
 	if req.Project != "" || req.From != "" || req.FromBox != "" {
-		logins, err := s.requestLogins(req.Credentials, req.forkSource(s))
+		logins, status, err := s.requestLogins(tok, req.Credentials, req.forkSource(s))
 		if err != nil {
-			return api.Box{}, http.StatusBadRequest, err
+			return api.Box{}, status, err
 		}
 		raw, err := json.Marshal(api.ForkParams{
 			ID:          id,
@@ -645,9 +650,9 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 			mem = 2048
 		}
 	}
-	logins, err := s.requestLogins(req.Credentials, "")
+	logins, status, err := s.requestLogins(tok, req.Credentials, "")
 	if err != nil {
-		return api.Box{}, http.StatusBadRequest, err
+		return api.Box{}, status, err
 	}
 	raw, err := json.Marshal(api.BootParams{
 		ID:          id,

@@ -1291,7 +1291,7 @@ func (t *APIToken) AllowsBox(boxID string) bool {
 
 type TokenCreateParams struct {
 	Name   string   `json:"name"`
-	Scopes []string `json:"scopes,omitempty"`
+	Scopes []string `json:"scopes,omitempty" doc:"Token scopes: admin (implies all), boxes:read, boxes:write, exec, run, events, logins. Without admin, granting box logins requires logins and an explicit credentials list."`
 	Boxes  []string `json:"boxes,omitempty"`
 	TTL    string   `json:"ttl,omitempty"`
 }

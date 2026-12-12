@@ -513,7 +513,7 @@ export function APIKeysPage({
         </table>
       </div>
       <p className="mt-3 font-mono text-[11.5px] text-ink-3">
-        Scopes: boxes:read · boxes:write · exec · run · events · admin (admin implies all).
+        Scopes: boxes:read · boxes:write · exec · run · events · logins · admin (admin implies all).
       </p>
       <WebhooksSection onNotify={onNotify} />
     </div>

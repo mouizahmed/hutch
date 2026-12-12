@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -590,6 +591,15 @@ func TestHTTPWebConsoleSessionPreviewNetworkForkSnapshot(t *testing.T) {
 	rCreate, _ := cookieJSON(http.MethodPost, "/v1/boxes", `{"id":"fox-1"}`)
 	if rCreate.StatusCode != http.StatusCreated {
 		t.Fatalf("POST /v1/boxes = %d", rCreate.StatusCode)
+	}
+
+	if got, _ := s.store.boxCredentials("fox-1"); !slices.Equal(got, []string{"*"}) {
+		t.Fatalf("console default grants = %#v, want all", got)
+	}
+	rToken, tokenBody := cookieJSON(http.MethodPost, "/v1/tokens", `{"name":"console-grantor","scopes":["boxes:write","logins"]}`)
+	var token api.TokenCreateResult
+	if err := json.Unmarshal([]byte(tokenBody), &token); err != nil || rToken.StatusCode != http.StatusCreated || !token.Token.HasScope("logins") {
+		t.Fatalf("console token create: status=%d body=%s err=%v", rToken.StatusCode, tokenBody, err)
 	}
 
 	rBadDeny, _ := cookieJSON(http.MethodPatch, "/v1/boxes/fox-1/network", `{"egress":"deny","domains":["github.com"]}`)

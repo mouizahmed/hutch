@@ -145,6 +145,9 @@ func TestIdempotentFork(t *testing.T) {
 		if err := s.store.putBox(api.Box{ID: id, Worker: "w1", State: api.BoxAsleep, Generation: 1, Created: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
+		if err := s.store.setBoxCredentials(id, []string{}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	tok := &api.APIToken{ID: "t1", Scopes: []string{"boxes:write"}}
 	fork := func(src, key string) idemReply {

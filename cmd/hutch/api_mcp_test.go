@@ -53,6 +53,15 @@ func TestCLICommandRegistration(t *testing.T) {
 			t.Errorf("hutch api token create missing flag --%s", flag)
 		}
 	}
+	if err := tokCreate.ParseFlags([]string{"--scopes", "boxes:write,logins"}); err != nil {
+		t.Fatal(err)
+	}
+	if scopes, err := tokCreate.Flags().GetStringSlice("scopes"); err != nil || strings.Join(scopes, ",") != "boxes:write,logins" {
+		t.Fatalf("token scopes = %v, err = %v", scopes, err)
+	}
+	if !strings.Contains(tokCreate.Flags().Lookup("scopes").Usage, "logins") {
+		t.Fatal("token scope help omits logins")
+	}
 	tokLs := findSubcommand(t, root, "api", "token", "ls")
 	if tokLs.Flags().Lookup("json") == nil {
 		t.Errorf("hutch api token ls missing flag --json")
