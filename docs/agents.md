@@ -41,7 +41,7 @@ Sync copies your agent config from this computer to the machine, and every new b
 
 Paths under your home directory are rewritten to the box's. Sync warns about anything that can't work in a box, such as a macOS path in a config file. It leaves out an agent's gateway settings when the gateway is on this computer's loopback, like `ANTHROPIC_BASE_URL=http://127.0.0.1:8317`, and boxes use their own login instead. A remote HTTPS gateway's token, API key and credential headers (`ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`, `ANTHROPIC_CUSTOM_HEADERS`) stay on the machine: boxes get placeholders, which the keys proxy swaps for the real values only toward that gateway's host. A gateway over plain `http://` is left out, since the proxy can't protect it. Other secrets in the settings' `env`, named like `*_TOKEN`, `*_KEY`, `*_SECRET` or `*_PASSWORD`, are left out of boxes with a warning; use `hutch auth set` for those.
 
-For tools of your own in every box, put a script at `~/.config/hutch/user-setup.sh`. It travels with sync and runs as `dev` in every template build, after the agents are installed.
+For tools of your own in every box, put a script at `~/.config/hutch/user-setup.sh`. It travels with sync and runs as `dev` in every template build, after the agents are installed. A project template built before an agent was added, or after its install command or `user-setup.sh` changed, gets the current ones in the background: the next box from it starts as before, and the template is re-snapshotted with the agents installed, so the boxes after that have them.
 
 ## MCP servers
 
