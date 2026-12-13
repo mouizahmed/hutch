@@ -344,11 +344,18 @@ type Handshake struct {
 	LeadDown string `json:"lead_down,omitempty"`
 }
 
-// BucketInfo names the machine's bucket, if it has one; never its credentials.
+// BucketInfo describes the machine's backup bucket and its health, if it has one; never its credentials.
 type BucketInfo struct {
-	Name     string `json:"name,omitempty"`
-	Endpoint string `json:"endpoint,omitempty"`
-	Region   string `json:"region,omitempty"`
+	Configured bool       `json:"configured" doc:"Whether a backup bucket is configured"`
+	Name       string     `json:"name,omitempty" doc:"Bucket name"`
+	Provider   string     `json:"provider,omitempty" doc:"Inferred storage provider (AWS S3, Cloudflare R2, Backblaze B2, Hetzner Object Storage, or S3-compatible)"`
+	Endpoint   string     `json:"endpoint,omitempty" doc:"Custom S3-compatible endpoint URL, if any"`
+	Region     string     `json:"region,omitempty" doc:"Bucket region"`
+	Versioning string     `json:"versioning,omitempty" doc:"enabled, suspended, off, or unknown"`
+	ObjectLock bool       `json:"object_lock" doc:"Whether S3 Object Lock is enabled"`
+	LastUpload *time.Time `json:"last_upload,omitempty" doc:"Time of the last successful backup or snapshot upload"`
+	Healthy    bool       `json:"healthy" doc:"Whether the bucket is configured and reachable"`
+	Warning    string     `json:"warning,omitempty" doc:"Warning when unconfigured, unreachable, or protection is off"`
 }
 
 // BucketKeyParams gives the lead a new access key for the bucket it has.

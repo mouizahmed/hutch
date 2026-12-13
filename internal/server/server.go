@@ -62,8 +62,9 @@ type Server struct {
 	cmds     commandTable
 	idem     idemLocks // held while a create or fork with an idempotency key runs
 	backupMu sync.Mutex
-	// The last backup's time and the changes it covered; guarded by backupMu.
+	// The last backup's time, last upload time, and the changes covered; guarded by backupMu.
 	lastBackup time.Time
+	lastUpload time.Time
 	backedUp   int64
 	started    time.Time // when this hutchd started, which no backup can predate
 	gcMu       sync.Mutex

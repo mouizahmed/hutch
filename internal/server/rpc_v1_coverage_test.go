@@ -105,8 +105,8 @@ var rpcV1Coverage = map[string]rpcCoverage{
 	api.WebLogin:       noRoute("mints the console's login code over SSH; the /v1 side is POST /v1/session, which redeems it"),
 
 	api.BoxPlan:      noRoute("gap: HUTCH-50"),
-	api.BucketGet:    noRoute("gap: HUTCH-51"),
-	api.BucketKey:    noRoute("gap: HUTCH-51"),
+	api.BucketGet:    viaRoute("GET /v1/bucket"),
+	api.BucketKey:    noRoute("CLI-only: rotating the bucket key requires the recovery passphrase and updates the local recovery file"),
 	api.Doctor:       noRoute("gap: HUTCH-46"),
 	api.KeysIdentity: noRoute("gap: HUTCH-52"),
 	api.MachineLead:  noRoute("gap: HUTCH-48"),

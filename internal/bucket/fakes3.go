@@ -23,6 +23,8 @@ type FakeS3 struct {
 	Keys map[string]string
 	// Versioning is the status it reports, "" for never enabled.
 	Versioning string
+	// ObjectLock reports ObjectLockEnabled when true.
+	ObjectLock bool
 	// NoCreates makes it ignore If-None-Match on presigned PUTs, as a provider
 	// that doesn't enforce presigned creates does.
 	NoCreates bool
@@ -73,7 +75,11 @@ func (f *FakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && key == "" && r.URL.Query().Has("versioning"):
 		fmt.Fprintf(w, "<VersioningConfiguration><Status>%s</Status></VersioningConfiguration>", f.Versioning)
 	case r.Method == http.MethodGet && key == "" && r.URL.Query().Has("object-lock"):
-		http.Error(w, "<Error><Code>ObjectLockConfigurationNotFoundError</Code></Error>", http.StatusNotFound)
+		if f.ObjectLock {
+			_, _ = w.Write([]byte("<ObjectLockConfiguration><ObjectLockEnabled>Enabled</ObjectLockEnabled></ObjectLockConfiguration>"))
+		} else {
+			http.Error(w, "<Error><Code>ObjectLockConfigurationNotFoundError</Code></Error>", http.StatusNotFound)
+		}
 	case r.Method == http.MethodGet && key == "" && r.URL.Query().Get("list-type") == "2":
 		objs, _ := f.List(ctx, r.URL.Query().Get("prefix"))
 		type content struct {

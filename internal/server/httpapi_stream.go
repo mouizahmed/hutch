@@ -390,6 +390,15 @@ func sameOriginAllowed(r *http.Request) bool {
 	return strings.EqualFold(u.Host, r.Host)
 }
 
+func (s *Server) httpBucketGet(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	res, err := s.bucketGet(r.Context(), nil, nil)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 func (s *Server) httpConfigGet(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	res, err := s.configGet(r.Context(), nil, nil)
 	if err != nil {

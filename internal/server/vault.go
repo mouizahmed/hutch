@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -291,6 +292,9 @@ func (s *Server) backup(ctx context.Context) error {
 		return err
 	}
 	s.lastBackup, s.backedUp = now, changes
+	if now.After(s.lastUpload) {
+		s.lastUpload = now
+	}
 	cfg, err := s.settings()
 	if err != nil {
 		return err
@@ -437,11 +441,132 @@ func restoreFromBucket(ctx context.Context, dir string, cfg bucket.Config, passp
 	return m.Created, nil
 }
 
-func (s *Server) bucketGet(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
-	var info api.BucketInfo
-	if v := s.vault.Load(); v != nil {
-		info.Name, info.Endpoint, info.Region = v.cfg.Name, v.cfg.Endpoint, v.cfg.Region
+func (s *Server) recordUpload(at time.Time) {
+	if at.IsZero() {
+		return
 	}
+	s.backupMu.Lock()
+	if at.After(s.lastUpload) {
+		s.lastUpload = at
+	}
+	s.backupMu.Unlock()
+}
+
+func bucketProvider(endpoint string) string {
+	if strings.TrimSpace(endpoint) == "" {
+		return "AWS S3"
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return "S3-compatible"
+	}
+	host := strings.ToLower(u.Hostname())
+	switch {
+	case strings.HasSuffix(host, ".r2.cloudflarestorage.com"):
+		return "Cloudflare R2"
+	case strings.HasSuffix(host, ".backblazeb2.com"):
+		return "Backblaze B2"
+	case strings.HasSuffix(host, ".your-objectstorage.com"):
+		return "Hetzner Object Storage"
+	case host == "s3.amazonaws.com" || strings.HasSuffix(host, ".amazonaws.com"):
+		return "AWS S3"
+	default:
+		return "S3-compatible"
+	}
+}
+
+func (s *Server) bucketGet(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
+	v := s.vault.Load()
+	if v == nil {
+		return api.BucketInfo{
+			Configured: false,
+			Healthy:    false,
+			Warning:    "No backup bucket configured: losing this machine loses its boxes. Run hutch machine bucket.",
+		}, nil
+	}
+	info := api.BucketInfo{
+		Configured: true,
+		Name:       v.cfg.Name,
+		Provider:   bucketProvider(v.cfg.Endpoint),
+		Endpoint:   v.cfg.Endpoint,
+		Region:     v.cfg.Region,
+		Healthy:    true,
+	}
+
+	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	s.backupMu.Lock()
+	lastUpload := s.lastUpload
+	backedUp, lastBackup := s.backedUp, s.lastBackup
+	s.backupMu.Unlock()
+
+	var listErr error
+	if lastUpload.IsZero() {
+		var objs []bucket.Object
+		objs, listErr = v.bucket.List(probeCtx, "server/backups/")
+		if listErr == nil && len(objs) > 0 {
+			sort.Slice(objs, func(i, j int) bool { return newerBackup(objs[i].Key, objs[j].Key) })
+			if _, at, ok := parseBackup(objs[0].Key); ok {
+				lastUpload = at.UTC()
+			} else if !objs[0].Modified.IsZero() {
+				lastUpload = objs[0].Modified.UTC()
+			}
+			s.recordUpload(lastUpload)
+		}
+	}
+	if !lastUpload.IsZero() {
+		t := lastUpload.UTC()
+		info.LastUpload = &t
+	}
+
+	var protErr error
+	if p, ok := v.bucket.(interface {
+		Protection(context.Context) (bucket.Protection, error)
+	}); ok {
+		var prot bucket.Protection
+		prot, protErr = p.Protection(probeCtx)
+		if protErr == nil {
+			info.ObjectLock = prot.ObjectLock
+			switch prot.Versioning {
+			case "Enabled":
+				info.Versioning = "enabled"
+			case "Suspended":
+				info.Versioning = "suspended"
+			default:
+				info.Versioning = "off"
+			}
+		} else {
+			info.Versioning = "unknown"
+		}
+	}
+
+	var bWarn string
+	if n, err := s.store.changes(); err == nil {
+		warnAfter := 5 * time.Minute
+		if cfg, err := s.settings(); err == nil {
+			warnAfter = cfg.Duration("backup.warn_after")
+		}
+		bWarn = backupWarning(n, backedUp, lastBackup, s.started, time.Now(), warnAfter)
+	}
+
+	switch {
+	case listErr != nil:
+		info.Healthy = false
+		info.Warning = "Bucket unreachable: " + listErr.Error()
+	case protErr != nil:
+		if _, err := v.bucket.Head(probeCtx, "server/master"); err != nil && !errors.Is(err, bucket.ErrNotFound) {
+			info.Healthy = false
+			info.Warning = "Bucket unreachable: " + err.Error()
+		} else {
+			info.Warning = "Cannot read bucket versioning or Object Lock status: " + protErr.Error()
+		}
+	case bWarn != "":
+		info.Warning = bWarn
+	case !info.ObjectLock && info.Versioning != "" && info.Versioning != "enabled":
+		info.Warning = "Versioning and Object Lock are off: objects replaced or deleted from the bucket cannot be recovered."
+	}
+
 	return info, nil
 }
 

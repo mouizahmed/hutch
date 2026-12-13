@@ -958,6 +958,8 @@ export function App() {
 
           {route.page === "snapshots" && (
             <SnapshotsPage
+              isAdmin={session.token?.scopes.includes("admin") ?? false}
+              onNotify={notify}
               onFork={(snap) => {
                 const match = boxes.find((b) => b.id === snap.box);
                 if (match) {

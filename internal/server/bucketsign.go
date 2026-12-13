@@ -247,6 +247,7 @@ func (s *Server) bucketPut(ctx context.Context, workerID string, p api.BucketPut
 	if err := v.bucket.Put(ctx, p.Key, p.Data, true); err != nil && !errors.Is(err, bucket.ErrExists) {
 		return err
 	}
+	s.recordUpload(time.Now().UTC())
 	s.chunks.written(st.Prefix, ids)
 	return s.recordSnapshot(ctx, st, owner, gen)
 }

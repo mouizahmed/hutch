@@ -48,8 +48,12 @@ func (v *vault) locker(ctx context.Context) bucket.Locker {
 // lead's database, and in a locked head when the bucket has Object Lock.
 func (s *Server) recordSnapshot(ctx context.Context, st *api.Store, owner string, gen int) error {
 	raised, err := s.store.raiseAnchor(st.Prefix, owner, gen)
-	if err != nil || !raised || st.Project == "" {
+	if err != nil || !raised {
 		return err
+	}
+	s.recordUpload(time.Now().UTC())
+	if st.Project == "" {
+		return nil
 	}
 	v := s.vault.Load()
 	if v == nil {
