@@ -33,6 +33,8 @@ hutch config set --machine api.hosts homelab.tailnet.ts.net
 
 Any other name is refused (`host_forbidden`). This stops a web page whose own name resolves to your machine (DNS rebinding) from reaching the API from your browser.
 
+A lead behind NAT doesn't need Tailscale installed to be reached from your tailnet: `hutch machine tailnet up` makes it join as its own node and serve `/v1`, the console and previews there too. Its MagicDNS name is allowed automatically. See [Reach the lead over your tailnet](networking.md#reach-the-lead-over-your-tailnet).
+
 Check status and mint a scoped token:
 
 ```bash
@@ -69,6 +71,7 @@ Scopes: `admin`, `boxes:read`, `boxes:write`, `exec`, `run`, `events`, `logins`.
 - `DELETE /v1/projects/templates/{version}?project=…` — remove a project template version. Requires `boxes:write` and a token without a box allowlist. The newest version is protected. Use `force=true` to remove a base version that boxes still use.
 - `/v1/user*`, `/v1/auth*`, `GET /v1/agents`, `/v1/session` — user layer (config files, MCP servers, git identity), logins and OAuth, agent adapters, and the console's session cookie (all but `/v1/agents` and `/v1/session` need `admin`)
 - `/v1/workers/*`, `POST /v1/config/validate` — enroll, drain, undrain and remove machines; check a config document (`admin`)
+- `GET/POST/DELETE /v1/tailnet` — the lead's own Tailscale node: its state and console URL, joining (with `auth_key`, or without one by approving the returned `auth_url`; `control_url` for Headscale), and leaving (`admin`, never project-scoped). The auth key is stored sealed and never returned
 - `GET /v1/events` — SSE stream of box/thread/worker updates, an `operation` event each time a long operation starts or ends, and a `finished` event each time an agent's task ends: it ended a turn and the verify loop, if it checked the turn, settled, or it exited. `finished` carries the `thread` and `finished: {"verify": "passed" | "failed" | "pending" | "none", "attempts": n}`, where `pending` is CI still running at `verify.ci_timeout`, `none` is nothing checked, and `attempts` counts the times the checks ran
 - `GET /v1/operations`, `GET /v1/operations/{id}`, `POST /v1/operations/{id}/cancel` — long box operations; see [Long operations](#long-operations)
 - `GET/POST /v1/tokens`, `DELETE /v1/tokens/{id}` (`admin` scope)

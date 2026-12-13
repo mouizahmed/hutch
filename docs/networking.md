@@ -49,6 +49,29 @@ How a share is kept safe:
 
 Anyone holding the link can open the port, so share it as you would a password. Shares have no per-person identity; that waits for multi-user support.
 
+## Reach the lead over your tailnet
+
+A lead behind home NAT or CGNAT can join your tailnet itself, without `tailscaled` installed: `hutchd` runs an embedded Tailscale node. The console, `/v1` and box previews are then reachable from any device on the tailnet, your phone included. They are also still served on `api.listen`.
+
+```sh
+hutch machine tailnet up                   # prints a link to approve the node in your browser
+hutch machine tailnet up --auth-key -      # or join with an auth key, read from stdin
+hutch machine tailnet up --control-url https://headscale.example.com --auth-key -   # Headscale
+hutch machine tailnet                      # its state, MagicDNS name, addresses and console URL
+hutch web                                  # a sign-in link, including one on the tailnet
+```
+
+The Machines page of the console does the same for admins: connect by approval link or auth key, see the state and the URL to open on a phone, and disconnect.
+
+- **Name.** The node joins as `hutch-<machine>`. The console is at `http://hutch-<machine>.<tailnet>.ts.net:7420/` (the port of `api.listen`, 7420 when it isn't set). Previews are on the next port, as on `api.listen`. The node's MagicDNS name and short name pass the host check without adding them to `api.hosts`.
+- **Still signed in.** Reaching the node doesn't sign you in. The console needs a `hutch web` code or a token, and the Origin and CSRF checks for cookie requests stay on. Your tailnet's ACLs decide which devices reach the node at all.
+- **Secrets.** The auth key and the node's own keys are kept sealed in the lead's database. No API, CLI or log prints them. `hutchd` sends no logs to Tailscale.
+- **Handover.** The node's state moves with the database in `hutch machine lead` (and `--from-backup`), so the new lead comes up as the same node under the same name and address.
+- **Off.** `hutch machine tailnet down` logs the node out, so it leaves the tailnet, closes its listeners, and deletes its state and key. A disconnect requested over the tailnet itself is answered first, since it cuts that connection.
+- **Doctor.** `hutch doctor` reports the node's state under `machine / tailnet`, with the approval link when it's waiting for one.
+
+The CLI keeps reaching machines over SSH. Tailscale Funnel (public exposure) isn't supported.
+
 ## SSH
 
 ```sh

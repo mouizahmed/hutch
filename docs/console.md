@@ -10,6 +10,8 @@ hutch web
 
 This prints a one-time sign-in link that expires in two minutes. When the machine is reached over SSH and the console listens only on its loopback, it also prints the `ssh -N -L …` command that forwards the console's port, and its preview port, to your computer. Open the link after the tunnel is up. Signing in sets a browser session; running `hutch web` again gives a new link.
 
+If the lead is on your tailnet (`hutch machine tailnet up`, or the Tailscale panel on the Machines page), `hutch web` also prints a link on its tailnet name, which works from your phone with no tunnel. See [Reach the lead over your tailnet](networking.md#reach-the-lead-over-your-tailnet).
+
 ## Boxes
 
 The Boxes page lists every box by project, with its state and what its terminals are doing; boxes with an agent waiting for you are grouped at the top. Opening a box shows:
@@ -31,7 +33,7 @@ The Projects page registers repositories and shows each one's template: the temp
 ## Everything else
 
 - **Snapshots:** checkpoints, durable backups, and template versions. See [backups and recovery](backups.md).
-- **Machines:** each machine's role, state, and room. See [several machines](machines.md).
+- **Machines:** each machine's role, state, and room, and for admins the doctor, upgrades, and the lead's Tailscale node. See [several machines](machines.md).
 - **Agents & Proxying:** agent logins and the model gateway. See [agents, logins, and MCPs](agents.md).
 - **Agent config, Config, API keys, and Events:** the user layer, settings, API tokens, and the machine's event log.
 
