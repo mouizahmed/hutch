@@ -202,15 +202,15 @@ func TestAuthProviderProtocolValidationAndThreadEnv(t *testing.T) {
 	set := agents.Builtin()
 
 	// Incompatible protocol must be refused.
-	if _, err := s.threadProvider(ctx, "b1", "claude", "openrouter", set); err == nil || !strings.Contains(err.Error(), "incompatible") {
+	if _, err := s.threadProvider(ctx, "b1", "claude", "openrouter", "", set); err == nil || !strings.Contains(err.Error(), "incompatible") {
 		t.Fatalf("expected protocol mismatch for claude+openrouter, got %v", err)
 	}
-	if _, err := s.threadProvider(ctx, "b1", "codex", "vercel", set); err == nil || !strings.Contains(err.Error(), "incompatible") {
+	if _, err := s.threadProvider(ctx, "b1", "codex", "vercel", "", set); err == nil || !strings.Contains(err.Error(), "incompatible") {
 		t.Fatalf("expected protocol mismatch for codex+vercel, got %v", err)
 	}
 
 	// Compatible combinations succeed with placeholder only and auto-grant provider to box.
-	launch, err := s.threadProvider(ctx, "b1", "claude", "vercel", set)
+	launch, err := s.threadProvider(ctx, "b1", "claude", "vercel", "", set)
 	if err != nil || len(launch.args) != 0 {
 		t.Fatalf("claude+vercel: %v", err)
 	}
@@ -227,7 +227,7 @@ func TestAuthProviderProtocolValidationAndThreadEnv(t *testing.T) {
 
 	// Codex takes the provider from its config: arguments name it, with its base
 	// URL; the key stays a placeholder in OPENAI_API_KEY.
-	launch, err = s.threadProvider(ctx, "b1", "codex", "openrouter", set)
+	launch, err = s.threadProvider(ctx, "b1", "codex", "openrouter", "", set)
 	if err != nil {
 		t.Fatalf("codex+openrouter: %v", err)
 	}
@@ -237,17 +237,17 @@ func TestAuthProviderProtocolValidationAndThreadEnv(t *testing.T) {
 	}
 
 	// OpenCode speaks both anthropic and openai.
-	if _, err := s.threadProvider(ctx, "b1", "opencode", "openrouter", set); err != nil {
+	if _, err := s.threadProvider(ctx, "b1", "opencode", "openrouter", "", set); err != nil {
 		t.Fatalf("opencode+openrouter: %v", err)
 	}
-	if _, err := s.threadProvider(ctx, "b1", "opencode", "vercel", set); err != nil {
+	if _, err := s.threadProvider(ctx, "b1", "opencode", "vercel", "", set); err != nil {
 		t.Fatalf("opencode+vercel: %v", err)
 	}
 	// An adapter can leave its protocol list empty and accept either provider.
 	custom := *set["opencode"]
 	custom.Protocols = nil
 	set["custom"] = &custom
-	if _, err := s.threadProvider(ctx, "b1", "custom", "openrouter", set); err != nil {
+	if _, err := s.threadProvider(ctx, "b1", "custom", "openrouter", "", set); err != nil {
 		t.Fatalf("unrestricted custom adapter: %v", err)
 	}
 }
@@ -1198,7 +1198,12 @@ func TestHeadlessArgvProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	set := agents.Builtin()
-	argv, err := s.headlessArgv(ctx, api.RunParams{ID: "b1", Agent: "codex", Prompt: "hi", Autonomy: agents.AutonomyFull, Model: "openai/gpt-4o-mini", Provider: "openrouter"}, set)
+	p := api.RunParams{ID: "b1", Agent: "codex", Prompt: "hi", Autonomy: agents.AutonomyFull, Model: "openai/gpt-4o-mini", Provider: "openrouter"}
+	launch, err := s.threadProvider(ctx, p.ID, p.Agent, p.Provider, p.Model, set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	argv, err := s.headlessArgv(p, set, launch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1208,47 +1213,57 @@ func TestHeadlessArgvProvider(t *testing.T) {
 		!strings.HasSuffix(a, " hi") || strings.Contains(a, "realsecret") {
 		t.Fatalf("argv %q", argv)
 	}
-	plain, err := s.headlessArgv(ctx, api.RunParams{ID: "b1", Agent: "opencode", Prompt: "hi", Autonomy: agents.AutonomyFull}, set)
+	plain, err := s.headlessArgv(api.RunParams{ID: "b1", Agent: "opencode", Prompt: "hi", Autonomy: agents.AutonomyFull}, set, providerLaunch{})
 	if err != nil || plain[0] != "opencode" {
 		t.Fatalf("opencode keeps its own key, no env wrapper: %q %v", plain, err)
 	}
 }
 
-func TestAgyCustomProviderRefusedBeforeBoxStarts(t *testing.T) {
-	s := newTestServer(t)
-	ctx := t.Context()
-	raw := json.RawMessage(`{"box":"test","agent":"agy","provider":"openrouter"}`)
-	assertRefused := func(err error) {
-		t.Helper()
-		if err == nil || !strings.Contains(err.Error(), "agy can't use a custom provider because it talks only to Google") {
-			t.Fatalf("expected agy provider refusal, got %v", err)
-		}
-	}
-	preflight := s.apiMux()[api.CheckProvider]
-	_, err := preflight(ctx, raw, nil)
-	assertRefused(err)
+func TestCustomProviderRefusedBeforeBoxStarts(t *testing.T) {
+	for _, tt := range []struct{ agent, message string }{
+		{"agy", "agent agy can't use a custom provider"},
+		{"pi", "pi requires --model with --provider; use a model ID in the provider's format"},
+	} {
+		t.Run(tt.agent, func(t *testing.T) {
+			s := newTestServer(t)
+			ctx := t.Context()
+			raw, err := json.Marshal(api.ThreadParams{Box: "test", Agent: tt.agent, Provider: "openrouter"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertRefused := func(err error) {
+				t.Helper()
+				if err == nil || !strings.Contains(err.Error(), tt.message) {
+					t.Fatalf("expected %s provider refusal, got %v", tt.agent, err)
+				}
+			}
+			preflight := s.apiMux()[api.CheckProvider]
+			_, err = preflight(ctx, raw, nil)
+			assertRefused(err)
 
-	_, status, err := s.createBoxWithThread(ctx, nil, createBoxHTTPRequest{
-		Thread: &createThreadOpts{Agent: "agy", Provider: "openrouter"},
-	})
-	assertRefused(err)
-	if status != http.StatusBadRequest {
-		t.Fatalf("create status = %d", status)
-	}
+			_, status, err := s.createBoxWithThread(ctx, nil, createBoxHTTPRequest{
+				Thread: &createThreadOpts{Agent: tt.agent, Provider: "openrouter"},
+			})
+			assertRefused(err)
+			if status != http.StatusBadRequest {
+				t.Fatalf("create status = %d", status)
+			}
 
-	mcp := &tokenMCPBackend{s: s, tok: &api.APIToken{Scopes: []string{"boxes:write", "run"}}}
-	_, err = mcp.CreateBox(ctx, mcpserver.CreateBoxRequest{
-		ID: "agy-rejected", Thread: &mcpserver.CreateBoxThread{Agent: "agy", Provider: "openrouter"},
-	})
-	assertRefused(err)
-	if err := s.store.ensureWorker("w1", "w1"); err != nil {
-		t.Fatal(err)
+			mcp := &tokenMCPBackend{s: s, tok: &api.APIToken{Scopes: []string{"boxes:write", "run"}}}
+			_, err = mcp.CreateBox(ctx, mcpserver.CreateBoxRequest{
+				ID: "rejected", Thread: &mcpserver.CreateBoxThread{Agent: tt.agent, Provider: "openrouter"},
+			})
+			assertRefused(err)
+			if err := s.store.ensureWorker("w1", "w1"); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.store.putBox(api.Box{ID: "test", Worker: "w1", State: api.BoxAsleep}); err != nil {
+				t.Fatal(err)
+			}
+			_, err = s.threadNew(ctx, raw, nil)
+			assertRefused(err)
+			_, err = mcp.RunAgent(ctx, mcpserver.RunAgentRequest{Box: "test", Agent: tt.agent, Provider: "openrouter", Prompt: "hi"})
+			assertRefused(err)
+		})
 	}
-	if err := s.store.putBox(api.Box{ID: "test", Worker: "w1", State: api.BoxAsleep}); err != nil {
-		t.Fatal(err)
-	}
-	_, err = s.threadNew(ctx, raw, nil)
-	assertRefused(err)
-	_, err = mcp.RunAgent(ctx, mcpserver.RunAgentRequest{Box: "test", Agent: "agy", Provider: "openrouter", Prompt: "hi"})
-	assertRefused(err)
 }

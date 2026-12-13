@@ -50,7 +50,11 @@ func (s *Server) runHeadless(ctx context.Context, p api.RunParams, emit func(hea
 	if err != nil {
 		return err
 	}
-	argv, err := s.headlessArgv(ctx, p, set)
+	launch, err := s.threadProvider(ctx, p.ID, p.Agent, p.Provider, p.Model, set)
+	if err != nil {
+		return err
+	}
+	argv, err := s.headlessArgv(p, set, launch)
 	if err != nil {
 		return err
 	}
@@ -59,6 +63,10 @@ func (s *Server) runHeadless(ctx context.Context, p api.RunParams, emit func(hea
 	w, err := s.awake(ctx, p.ID)
 	if err != nil {
 		return err
+	}
+
+	if err := s.writeFiles(ctx, w, p.ID, launch.files); err != nil {
+		return fmt.Errorf("provider files: %w", err)
 	}
 
 	if dir != "" {
@@ -157,12 +165,8 @@ func (s *Server) boxRunStream(ctx context.Context, params json.RawMessage, conn 
 // headlessArgv is a headless run's command: the agent's headless command, with a
 // custom provider's arguments and environment when the run names one, and
 // without other agents' API-key variables, as a thread's.
-func (s *Server) headlessArgv(ctx context.Context, p api.RunParams, set agents.Set) ([]string, error) {
-	launch, err := s.threadProvider(ctx, p.ID, p.Agent, p.Provider, set)
-	if err != nil {
-		return nil, err
-	}
-	argv, err := set.HeadlessArgv(p.Agent, p.Prompt, p.Autonomy, launch.model(p.Model), p.SessionID, launch.args...)
+func (s *Server) headlessArgv(p api.RunParams, set agents.Set, launch providerLaunch) ([]string, error) {
+	argv, err := set.HeadlessArgv(p.Agent, p.Prompt, p.Autonomy, launch.model, p.SessionID, launch.args...)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +181,6 @@ func (s *Server) headlessArgv(ctx context.Context, p api.RunParams, set agents.S
 	if err != nil {
 		return nil, err
 	}
-	argv = launch.wrap(argv, p.Model, false)
 	if len(launch.env) == 0 && len(unset) == 0 {
 		return argv, nil
 	}

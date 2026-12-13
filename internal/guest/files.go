@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/BurntSushi/toml"
 
@@ -20,7 +21,13 @@ import (
 	"github.com/mouizahmed/hutch/internal/wire"
 )
 
+// Serialize the read, merge and rename so simultaneous file patches are not lost.
+var filesMu sync.Mutex
+
 func writeFiles(req guestproto.Files) error {
+	filesMu.Lock()
+	defer filesMu.Unlock()
+
 	name := req.User
 	if name == "" {
 		name = "dev"
