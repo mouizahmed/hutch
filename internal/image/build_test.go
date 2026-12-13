@@ -3,11 +3,20 @@
 package image
 
 import (
+	"bytes"
 	"io"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/BurntSushi/toml"
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/config"
 )
 
 func TestDiagnosticImageCleanup(t *testing.T) {
@@ -74,5 +83,140 @@ func TestFirewallRulesRaw(t *testing.T) {
 	}
 	if n != len(blocked) {
 		t.Errorf("%d raw drops, want %d", n, len(blocked))
+	}
+}
+
+func TestRegistryMirrorsConfig(t *testing.T) {
+	b := &Builder{Root: t.TempDir(), CacheBytes: 20 << 30}
+	original, err := b.buildkitConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(original, []byte("registry")) {
+		t.Fatalf("default has a registry override: %s", original)
+	}
+	for _, hosts := range [][]string{{"mirror.gcr.io"}, {"mirror.example:5000", "other.example/project"}, {`mirror.example/"quoted"`}, nil} {
+		if err := b.SetRegistryMirrors(hosts); err != nil {
+			t.Fatal(err)
+		}
+		data, err := b.buildkitConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var parsed struct {
+			Registry map[string]struct{ Mirrors []string }
+			Worker   struct {
+				OCI struct {
+					ReservedSpace string
+					MaxUsedSpace  string
+				}
+			}
+		}
+		if _, err := toml.Decode(string(data), &parsed); err != nil {
+			t.Fatalf("invalid TOML: %v: %s", err, data)
+		}
+		if !reflect.DeepEqual(parsed.Registry["docker.io"].Mirrors, hosts) {
+			t.Fatalf("mirrors = %v, want %v", parsed.Registry, hosts)
+		}
+		if parsed.Worker.OCI.ReservedSpace != "20480MB" || parsed.Worker.OCI.MaxUsedSpace != "20480MB" {
+			t.Fatalf("cache config changed: %+v", parsed.Worker)
+		}
+		if len(hosts) == 0 && !bytes.Equal(data, original) {
+			t.Fatalf("unset did not restore original config: %s", data)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(b.Root, "buildkit", "registry-mirrors")); !os.IsNotExist(err) {
+		t.Fatalf("unset did not remove file: %v", err)
+	}
+	for _, hosts := range [][]string{{""}, {"mirror.example\ninjected.example"}, {" mirror.example"}} {
+		if err := b.SetRegistryMirrors(hosts); err == nil {
+			t.Fatalf("accepted invalid mirror %q", hosts)
+		}
+	}
+	// CI seeds this file before hutchd or its config database exists.
+	if err := os.WriteFile(filepath.Join(b.Root, "buildkit", "registry-mirrors"), []byte("mirror.gcr.io\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	standalone := &Builder{Root: b.Root}
+	data, err := standalone.buildkitConfig()
+	if err != nil || !bytes.Contains(data, []byte("mirror.gcr.io")) {
+		t.Fatalf("standalone build ignored seeded mirrors: %s, %v", data, err)
+	}
+}
+
+// A standalone upgrade can encounter a builder owned by the running daemon.
+// Signal the socket's actual peer and wait for exit before starting a replacement.
+func TestStopBuildkit(t *testing.T) {
+	if socket := os.Getenv("HUTCH_IMAGE_TEST_SOCKET"); socket != "" {
+		listener, err := net.Listen("unix", socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer listener.Close()
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn.Close()
+		}
+	}
+	socket := filepath.Join(t.TempDir(), "buildkit.sock")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestStopBuildkit$")
+	cmd.Env = append(os.Environ(), "HUTCH_IMAGE_TEST_SOCKET="+socket)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		conn, err := net.Dial("unix", socket)
+		if err == nil {
+			defer conn.Close()
+			if err := stopBuildkit(conn.(*net.UnixConn)); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("test daemon did not listen")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestRegistryMirrorsWorkerSettings(t *testing.T) {
+	shared, err := config.Parse(config.Machine, "machine", []byte("[machine]\nregistry_mirrors = [\"mirror.gcr.io\"]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := config.Parse(config.Machine, "on worker", []byte("[machine]\nregistry_mirrors = [\"local.example\"]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &Builder{Root: t.TempDir()}
+	for _, tc := range []struct {
+		cfg  *config.Config
+		want string
+	}{
+		{config.New(shared), "mirror.gcr.io"},
+		{config.New(config.Overlay(shared, own)), "local.example"},
+		{config.New(), ""},
+	} {
+		settings := api.NewWorkerSettings(tc.cfg)
+		if err := b.SetRegistryMirrors(settings.RegistryMirrors); err != nil {
+			t.Fatal(err)
+		}
+		data, err := b.buildkitConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.want == "" {
+			if bytes.Contains(data, []byte("registry")) {
+				t.Fatalf("default config retained mirrors: %s", data)
+			}
+		} else if !bytes.Contains(data, []byte(tc.want)) {
+			t.Fatalf("worker config ignored mirror %q: %s", tc.want, data)
+		}
 	}
 }

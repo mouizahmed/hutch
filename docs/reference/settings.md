@@ -91,6 +91,7 @@ Memory, disk, and placement on each machine.
 | `placement.order` | `fill` | machine | Among machines a new box fits: fill the fullest, keeping others free, or spread to the emptiest. *one of `fill`, `spread`.* |
 | `placement.move_queued_after` | `10m` | machine | A box waking on a machine at machine.max_boxes moves to another of its class with room after this; 0s keeps it queued. *duration, 0s to 7d.* |
 | `machine.build_cache` | `20G` | machine | Disk the image builder keeps for cached layers. *size, 1G to 16T.* |
+| `machine.registry_mirrors` | none | machine | Docker Hub mirror hosts tried before Docker Hub; empty uses Docker Hub directly. *list.* |
 | `machine.address` | none | machine | The address other machines dial when this machine leads (default: the SSH host the CLI reaches it by). *text.* |
 | `machine.link_port` | `7443` | machine | The worker link's port on the lead; open only once a second machine is added. *whole number, 1 to 65535.* |
 | `machine.chunk_cache` | `30%` | machine | Share of the machine's disk for chunks downloaded from the bucket. *percentage, 0% to 90%.* |

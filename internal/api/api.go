@@ -425,7 +425,7 @@ type KeysRefreshedParams struct {
 }
 
 // WorkerSettingsParams carries the server-layer keys hutchd uses, and the bucket
-// with the keys of the projects it hosts. hutchd keeps them in memory only.
+// with the keys of the projects it hosts.
 // Only the lead's own worker gets the bucket's key (Bucket); the others get
 // BucketURLs and reach the rest of the bucket through the lead.
 type WorkerSettingsParams struct {
@@ -462,6 +462,8 @@ type WorkerSettingsParams struct {
 	ReconnectMax time.Duration `json:"reconnect_max,omitempty"`
 	// LeadCheck is how often a worker without its lead reads the lead record.
 	LeadCheck time.Duration `json:"lead_check,omitempty"`
+	// RegistryMirrors are persisted for standalone image builds during setup and upgrade.
+	RegistryMirrors []string `json:"registry_mirrors,omitempty"`
 }
 
 // NewWorkerSettings is the part of the worker's settings that comes from config.
@@ -470,7 +472,7 @@ func NewWorkerSettings(c *config.Config) WorkerSettingsParams {
 		Checkpoint: c.Duration("checkpoint.interval"), FirstCheckpoint: c.Duration("checkpoint.first_after"), ChunkCache: c.Percent("machine.chunk_cache"), Refresh: c.Duration("gc.grace") / 2,
 		Overcommit: c.Float("machine.overcommit"), MemoryHigh: c.Percent("machine.memory_high"), MemoryCritical: c.Percent("machine.memory_critical"),
 		PeakWindow: c.Duration("machine.peak_window"), PressureStall: c.Duration("machine.pressure_stall"), DiskReserve: c.Percent("machine.disk_reserve"), ReconnectMax: c.Duration("machines.reconnect_max"),
-		LeadCheck: c.Duration("machines.lead_check")}
+		LeadCheck: c.Duration("machines.lead_check"), RegistryMirrors: c.List("machine.registry_mirrors")}
 }
 
 // Store places a box's snapshots in the bucket (see worker.Store).

@@ -27,6 +27,9 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/BurntSushi/toml"
+	"golang.org/x/sys/unix"
+
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
 )
@@ -232,6 +235,19 @@ func layoutDigest(layout string) (string, error) {
 }
 
 func (b *Builder) build(ctx context.Context, name string, files map[string][]byte, out io.Writer, extra ...string) (Info, error) {
+	if err := os.MkdirAll(filepath.Join(b.Root, "buildkit"), 0o755); err != nil {
+		return Info{}, err
+	}
+	lock, err := os.OpenFile(filepath.Join(b.Root, "buildkit", "build.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return Info{}, err
+	}
+	defer lock.Close()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
+		return Info{}, err
+	}
+	defer unix.Flock(int(lock.Fd()), unix.LOCK_UN)
+
 	if err := b.ensure(); err != nil {
 		return Info{}, fmt.Errorf("start buildkit: %w", err)
 	}
@@ -415,14 +431,111 @@ exec %s --overlay2=none --network=host "$@"
 // buildNet is BuildKit's bridge network; build steps reach the internet only.
 const buildNet = "10.10.0.0/16"
 
-// ensure starts buildkitd unless it's answering.
+// SetRegistryMirrors persists the resolved machine setting for daemon and standalone builds.
+func (b *Builder) SetRegistryMirrors(hosts []string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	path := filepath.Join(b.Root, "buildkit", "registry-mirrors")
+	if len(hosts) == 0 {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	for _, host := range hosts {
+		if strings.ContainsFunc(host, unicode.IsSpace) || host == "" {
+			return fmt.Errorf("invalid registry mirror %q", host)
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path+".tmp", []byte(strings.Join(hosts, "\n")+"\n"), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
+}
+
+func (b *Builder) buildkitConfig() ([]byte, error) {
+	data, err := os.ReadFile(filepath.Join(b.Root, "buildkit", "registry-mirrors"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	cache := b.CacheBytes >> 20
+	var conf bytes.Buffer
+	fmt.Fprintf(&conf, "[dns]\n  nameservers = [\"1.1.1.1\", \"8.8.8.8\"]\n\n[worker.oci]\n  gc = true\n  reservedSpace = \"%dMB\"\n  maxUsedSpace = \"%dMB\"\n", cache, cache)
+	if hosts := strings.Fields(string(data)); len(hosts) > 0 {
+		if err := toml.NewEncoder(&conf).Encode(map[string]any{"registry": map[string]any{"docker.io": map[string]any{"mirrors": hosts}}}); err != nil {
+			return nil, err
+		}
+	}
+	return conf.Bytes(), nil
+}
+
+// stopBuildkit signals the daemon owning the socket, including one started by
+// another hutchd process (setup and upgrade build images outside the daemon).
+func stopBuildkit(c *net.UnixConn) error {
+	raw, err := c.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var cred *unix.Ucred
+	var socketErr error
+	if err := raw.Control(func(fd uintptr) {
+		cred, socketErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
+	}); err != nil {
+		return err
+	}
+	if socketErr != nil {
+		return socketErr
+	}
+	fd, err := unix.PidfdOpen(int(cred.Pid), 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	if err := unix.PidfdSendSignal(fd, unix.SIGTERM, nil, 0); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		n, err := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, max(0, int(time.Until(deadline).Milliseconds())))
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return errors.New("buildkitd did not stop after its configuration changed")
+		}
+		return nil
+	}
+}
+
+// ensure starts buildkitd, restarting it when its generated configuration changes.
 func (b *Builder) ensure() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if c, err := net.Dial("unix", Socket); err == nil {
-		c.Close()
-		return firewall()
+	config, err := b.buildkitConfig()
+	if err != nil {
+		return err
 	}
+	state := filepath.Join(b.Root, "buildkit", "state")
+	conf := filepath.Join(state, "buildkitd.toml")
+	if c, err := net.Dial("unix", Socket); err == nil {
+		current, err := os.ReadFile(conf)
+		if err == nil && bytes.Equal(current, config) {
+			c.Close()
+			return firewall()
+		}
+		err = stopBuildkit(c.(*net.UnixConn))
+		c.Close()
+		if err != nil {
+			return err
+		}
+	}
+
 	runsc, err := Runsc(b.Root)
 	if err != nil {
 		return err
@@ -431,7 +544,6 @@ func (b *Builder) ensure() error {
 	if err != nil {
 		return err
 	}
-	state := filepath.Join(b.Root, "buildkit", "state")
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		return err
 	}
@@ -439,10 +551,7 @@ func (b *Builder) ensure() error {
 	if err := os.WriteFile(shimPath, []byte(fmt.Sprintf(shim, runsc)), 0o755); err != nil {
 		return err
 	}
-	conf := filepath.Join(state, "buildkitd.toml")
-	cache := b.CacheBytes >> 20
-	toml := fmt.Sprintf("[dns]\n  nameservers = [\"1.1.1.1\", \"8.8.8.8\"]\n\n[worker.oci]\n  gc = true\n  reservedSpace = \"%dMB\"\n  maxUsedSpace = \"%dMB\"\n", cache, cache)
-	if err := os.WriteFile(conf, []byte(toml), 0o644); err != nil {
+	if err := os.WriteFile(conf, config, 0o644); err != nil {
 		return err
 	}
 	logf, err := os.OpenFile(filepath.Join(b.Root, "buildkit", "buildkitd.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)

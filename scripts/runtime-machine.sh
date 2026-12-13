@@ -24,7 +24,7 @@ sudo rm -rf /usr/local/lib/android
 # every apt-get update on the machine, including setup's; Hutch needs nothing from it.
 sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
 sudo apt-get update -qq
-sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openssh-server iproute2 iptables xfsprogs zstd e2fsprogs >/dev/null
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openssh-server iproute2 iptables xfsprogs zstd e2fsprogs tcpdump >/dev/null
 sudo systemctl start ssh
 ci_ssh_dir="$RUNNER_TEMP/hutch-ssh"
 mkdir -p "$ci_ssh_dir" "$HOME/.ssh"
@@ -50,5 +50,22 @@ if [[ ${HUTCH_TEST_PREVIOUS:-} == 1 ]]; then
   chmod +x dist/runtime/hutchd-previous
   ci_daemon="$PWD/dist/runtime/hutchd-previous"
 fi
+# Mount before seeding: setup would otherwise hide the file under its XFS mount.
+sudo truncate -s 32G /var/lib/hutch.img
+sudo mkfs.xfs -q -m reflink=1 /var/lib/hutch.img
+sudo mkdir -p /var/lib/hutch
+sudo mount -o loop /var/lib/hutch.img /var/lib/hutch
+sudo mkdir -p /var/lib/hutch/buildkit
+printf '%s\n' mirror.gcr.io | sudo tee /var/lib/hutch/buildkit/registry-mirrors >/dev/null
+
+# DNS evidence distinguishes an actual mirror request from config alone.
+sudo timeout 20m tcpdump -l -nn -i any 'udp port 53' >"$RUNNER_TEMP/hutch-build-dns.log" 2>&1 &
+ci_dns_pid=$!
+trap 'sudo kill "$ci_dns_pid" 2>/dev/null || true; wait "$ci_dns_pid" 2>/dev/null || true; grep -E "mirror.gcr.io|registry-1.docker.io" "$RUNNER_TEMP/hutch-build-dns.log" || true' EXIT
+
 dist/runtime/hutch setup hutch-ci --yes --no-bucket --disk none --image-size 32 \
   --hutchd "$ci_daemon" --images "$PWD/dist/runtime"
+
+if [[ ${HUTCH_TEST_PREVIOUS:-} != 1 ]]; then
+  dist/runtime/hutch config set --machine machine.registry_mirrors '["mirror.gcr.io"]'
+fi
