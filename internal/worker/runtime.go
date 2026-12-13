@@ -77,6 +77,12 @@ func (w *Worker) Reclaim(ctx context.Context, b *Box, headroomMiB int) (int, err
 
 func (w *Worker) Release(ctx context.Context, b *Box) error { return w.runtime(b).release(ctx, b) }
 
+// restoreGuestTimeout is how long a restored box's hutch-guest has to answer
+// Hello and finish Restore (including ssh-keygen on a cold disk). A 4 GB host
+// with a cold page cache can take >6 s even without prefetch contention
+// (HUTCH-213).
+const restoreGuestTimeout = 30 * time.Second
+
 // microVM runs boxes as Firecracker microVMs.
 type microVM struct{ w *Worker }
 
@@ -100,15 +106,22 @@ func (r microVM) linkBase(b *Box, gen, dir string) error {
 }
 
 func (r microVM) startFork(ctx context.Context, b *Box) error {
-	// A template version not forked lately is as cold as a sleeping box.
+	if err := r.restore(ctx, b, filepath.Join(r.w.boxDir(b.ID), "base.vmstate")); err != nil {
+		return err
+	}
+	// Prefetch only after restore succeeds so a large cold memory file does not
+	// saturate the disk while guestRestore is racing its timeout (HUTCH-213).
 	prefetchFile(b.BaseMem)
-	return r.restore(ctx, b, filepath.Join(r.w.boxDir(b.ID), "base.vmstate"))
+	return nil
 }
 
 func (r microVM) wake(ctx context.Context, b *Box, gen string) error {
 	b.BaseMem = filepath.Join(gen, "mem")
+	if err := r.restore(ctx, b, filepath.Join(gen, "vmstate")); err != nil {
+		return err
+	}
 	prefetchFile(b.BaseMem)
-	return r.restore(ctx, b, filepath.Join(gen, "vmstate"))
+	return nil
 }
 
 // restore starts b from the VM state at state, with b.BaseMem its memory.
@@ -117,7 +130,7 @@ func (r microVM) restore(ctx context.Context, b *Box, state string) error {
 		jailRootfs: filepath.Join(r.w.boxDir(b.ID), "rootfs.ext4"),
 		jailState:  state,
 		jailMem:    b.BaseMem,
-	}, func(m *vm) error { return m.restore(ctx) }, 10*time.Second)
+	}, func(m *vm) error { return m.restore(ctx) }, restoreGuestTimeout)
 }
 
 func (r microVM) snapshot(ctx context.Context, b *Box, leaveRunning bool) (func(), error) {
@@ -229,12 +242,15 @@ func (r sandbox) linkBase(_ *Box, gen, dir string) error {
 }
 
 func (r sandbox) startFork(ctx context.Context, b *Box) error {
-	return r.w.startSandbox(ctx, b, filepath.Join(r.w.boxDir(b.ID), "base"), 10*time.Second)
+	return r.w.startSandbox(ctx, b, filepath.Join(r.w.boxDir(b.ID), "base"), restoreGuestTimeout)
 }
 
 func (r sandbox) wake(ctx context.Context, b *Box, gen string) error {
+	if err := r.w.startSandbox(ctx, b, gen, restoreGuestTimeout); err != nil {
+		return err
+	}
 	prefetchFile(filepath.Join(gen, "pages.img"))
-	return r.w.startSandbox(ctx, b, gen, 10*time.Second)
+	return nil
 }
 
 func (r sandbox) snapshot(ctx context.Context, b *Box, leaveRunning bool) (func(), error) {
