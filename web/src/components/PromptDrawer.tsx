@@ -182,7 +182,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
               value={agent}
               onChange={setAgent}
               icon={<AgentIcon agent={agent} />}
-              options={["claude", "codex", "opencode", "pi"].map((a) => ({ value: a, label: a }))}
+              options={["agy", "claude", "codex", "opencode", "pi"].map((a) => ({ value: a, label: a }))}
             />
             <PixelSelect
               ariaLabel="Autonomy"
