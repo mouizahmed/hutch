@@ -498,6 +498,9 @@ func streamHandlers(w *worker.Worker, m *monitor) rpc.Streams {
 				return wire.Write(conn, guestproto.Response{Type: guestproto.RespStdout, Data: b})
 			})
 		},
+		api.WorkerUpgrade: func(ctx context.Context, params json.RawMessage, conn net.Conn) error {
+			return handleWorkerUpgrade(ctx, w, params, conn, nil)
+		},
 	}
 }
 

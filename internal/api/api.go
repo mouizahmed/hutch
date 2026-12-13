@@ -141,6 +141,7 @@ const (
 	DoctorTemplate = "doctor.template" // two diagnostic builds of a committed recipe
 	KeysIdentity   = "keys.identity"   // public box identity verification keys
 	WorkerDoctor   = "worker.doctor"   // hutchd only
+	WorkerUpgrade  = "worker.upgrade"  // stream a release bundle to a worker, checkpoint, install, and restart
 	MachineToken   = "machine.token"   // a one-time token for hutch machine add
 	MachineLead    = "machine.lead"    // hand the lead to another machine
 	MachineLogs    = "machine.logs"    // a machine's hutchd log, streamed; also served by hutchd
@@ -177,13 +178,14 @@ const (
 	OpTemplateSnapshot = "template_snapshot"
 	OpTemplateDoctor   = "template_doctor"
 	OpProjectCreate    = "project_create"
+	OpUpgrade          = "upgrade"
 )
 
 // An Operation is a long box operation hutchd runs on its own, whoever started
 // it: a caller that goes away stops following it, and it carries on.
 type Operation struct {
 	ID      string         `json:"id"`
-	Kind    string         `json:"kind" doc:"move, resize, fork, boot, template_box, template_build, template_snapshot, template_doctor or project_create"`
+	Kind    string         `json:"kind" doc:"move, resize, fork, boot, template_box, template_build, template_snapshot, template_doctor, project_create or upgrade"`
 	Box     string         `json:"box,omitempty" doc:"The box it works on, when it has one"`
 	State   OperationState `json:"state" doc:"running, done, failed, canceled or interrupted"`
 	Started time.Time      `json:"started"`
@@ -980,6 +982,8 @@ type Event struct {
 	Operation *Operation `json:"operation,omitempty"`
 	// Finished is how a finished event's task ended, with Thread the thread.
 	Finished *Finished `json:"finished,omitempty"`
+	// Upgrade is a machine-upgrade progress or skipped event.
+	Upgrade *UpgradeEvent `json:"upgrade,omitempty"`
 	// ID and N name what was removed; ID and Usage, whose usage changed.
 	ID    string     `json:"id,omitempty"`
 	N     int        `json:"n,omitempty"`
@@ -1010,7 +1014,50 @@ const (
 	// EventOperation is a long operation as it is now, sent as it starts and
 	// when it ends; a stream also starts with the running ones.
 	EventOperation EventType = "operation"
+	// EventUpgrade reports progress and skipped machines during a fleet upgrade.
+	EventUpgrade EventType = "upgrade"
 )
+
+// UpgradeEvent describes one step of a fleet upgrade on /v1/events.
+type UpgradeEvent struct {
+	Operation string `json:"operation,omitempty"`
+	Version   string `json:"version"`
+	Machine   string `json:"machine,omitempty"`
+	WorkerID  string `json:"worker_id,omitempty"`
+	Status    string `json:"status"` // started, checkpointing, upgrading, upgraded, skipped, done, error
+	Detail    string `json:"detail,omitempty"`
+}
+
+// WorkerUpgradeParams is sent by the lead on a WorkerUpgrade stream before the
+// .tar.gz bundle bytes.
+type WorkerUpgradeParams struct {
+	Version string `json:"version"`
+	SHA256  string `json:"sha256"`
+	Size    int64  `json:"size"`
+}
+
+// WorkerUpgradeResult is written back on the WorkerUpgrade stream before the
+// worker restarts itself.
+type WorkerUpgradeResult struct {
+	Version      string `json:"version,omitempty"`
+	GuestChanged bool   `json:"guest_changed,omitempty"`
+	Error        string `json:"error,omitempty"`
+}
+
+// UpgradeSkipped names an unreachable or un-upgraded worker and why.
+type UpgradeSkipped struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+}
+
+// UpgradeResult is the outcome of POST /v1/upgrade.
+type UpgradeResult struct {
+	Version        string           `json:"version"`
+	Upgraded       []string         `json:"upgraded"`
+	Skipped        []UpgradeSkipped `json:"skipped,omitempty"`
+	LeadRestarting bool             `json:"lead_restarting"`
+}
 
 // Finished is how a task ended: Verify is passed, failed, pending (CI still
 // running when verify.ci_timeout passed) or none (nothing was checked), and

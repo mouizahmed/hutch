@@ -49,9 +49,14 @@ func NewClient() *Client {
 			sums[arch] = strings.ToLower(sum)
 		}
 	}
-	return &Client{BaseURL: BaseURL, Sums: sums, HTTP: &http.Client{Timeout: 15 * time.Minute,
+	base := BaseURL
+	if env := strings.TrimSpace(os.Getenv("HUTCH_RELEASE_URL")); env != "" {
+		base = env
+	}
+	allowHTTP := strings.HasPrefix(base, "http://")
+	return &Client{BaseURL: base, Sums: sums, HTTP: &http.Client{Timeout: 15 * time.Minute,
 		CheckRedirect: func(r *http.Request, via []*http.Request) error {
-			if r.URL.Scheme != "https" || len(via) >= 10 {
+			if (!allowHTTP && r.URL.Scheme != "https") || len(via) >= 10 {
 				return fmt.Errorf("refusing insecure or excessive release redirects")
 			}
 			return nil
@@ -75,18 +80,144 @@ func (c *Client) get(ctx context.Context, url string) (io.ReadCloser, error) {
 	return resp.Body, nil
 }
 
+// Checksum fetches checksums.txt for version and returns the SHA-256 hex
+// digest for asset.
+func (c *Client) Checksum(ctx context.Context, version, asset string) (string, error) {
+	if !IsVersion(version) {
+		return "", fmt.Errorf("no release checksums for %q", version)
+	}
+	base := strings.TrimRight(c.BaseURL, "/") + "/" + version + "/"
+	body, err := c.get(ctx, base+"checksums.txt")
+	if err != nil {
+		return "", err
+	}
+	defer body.Close()
+	data, err := io.ReadAll(io.LimitReader(body, 1<<20))
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[1] == asset {
+			sum := strings.ToLower(fields[0])
+			if b, err := hex.DecodeString(sum); err == nil && len(b) == sha256.Size {
+				return sum, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("checksums.txt for %s has no entry for %s", version, asset)
+}
+
 // Machine downloads and verifies a bundle before extracting it into a private
 // temporary directory. The caller removes the returned directory after upload.
-// Only the five known regular files are accepted; links and extra paths fail.
+// Only the four known regular files are accepted; links and extra paths fail.
 func (c *Client) Machine(ctx context.Context, version, arch string) (dir string, err error) {
 	if !IsVersion(version) || arch != "amd64" {
 		return "", fmt.Errorf("no machine release for %q, %q", version, arch)
 	}
 	asset := "hutch-machine_" + version + "_linux_" + arch + ".tar.gz"
-	base := strings.TrimRight(c.BaseURL, "/") + "/" + version + "/"
 	sum := c.Sums[arch]
 	if b, err := hex.DecodeString(sum); err != nil || len(b) != sha256.Size {
 		return "", fmt.Errorf("this hutch has no checksum built in for %s; install hutch from a release, or pass --hutchd and --images from a build", asset)
+	}
+	return c.downloadAndExtract(ctx, version, asset, sum)
+}
+
+// FetchBundle downloads and verifies a machine release bundle for version and
+// arch, using c.Sums[arch] if present or checksums.txt otherwise. It returns the
+// path to the verified .tar.gz file and its SHA-256 hex digest; the caller
+// removes the file when done.
+func (c *Client) FetchBundle(ctx context.Context, version, arch string) (bundlePath, sum string, err error) {
+	if !IsVersion(version) || arch != "amd64" {
+		return "", "", fmt.Errorf("no machine release for %q, %q", version, arch)
+	}
+	asset := "hutch-machine_" + version + "_linux_" + arch + ".tar.gz"
+	sum = c.Sums[arch]
+	if b, err := hex.DecodeString(sum); err != nil || len(b) != sha256.Size {
+		sum, err = c.Checksum(ctx, version, asset)
+		if err != nil {
+			return "", "", err
+		}
+	}
+	f, err := os.CreateTemp("", "hutch-bundle-*.tar.gz")
+	if err != nil {
+		return "", "", err
+	}
+	bundlePath = f.Name()
+	defer func() {
+		f.Close()
+		if err != nil {
+			os.Remove(bundlePath)
+			bundlePath = ""
+		}
+	}()
+	base := strings.TrimRight(c.BaseURL, "/") + "/" + version + "/"
+	body, err := c.get(ctx, base+asset)
+	if err != nil {
+		return "", "", err
+	}
+	hash := sha256.New()
+	const maxBundle = 1 << 30
+	n, err := io.Copy(io.MultiWriter(f, hash), io.LimitReader(body, maxBundle+1))
+	body.Close()
+	if err != nil {
+		return "", "", err
+	}
+	if n > maxBundle || hex.EncodeToString(hash.Sum(nil)) != sum {
+		return "", "", fmt.Errorf("%s: checksum mismatch or bundle too large", asset)
+	}
+	return bundlePath, sum, nil
+}
+
+func (c *Client) downloadAndExtract(ctx context.Context, version, asset, sum string) (dir string, err error) {
+	f, err := os.CreateTemp("", "hutch-bundle-*.tar.gz")
+	if err != nil {
+		return "", err
+	}
+	bundlePath := f.Name()
+	defer os.Remove(bundlePath)
+	base := strings.TrimRight(c.BaseURL, "/") + "/" + version + "/"
+	body, err := c.get(ctx, base+asset)
+	if err != nil {
+		f.Close()
+		return "", err
+	}
+	hash := sha256.New()
+	const maxBundle = 1 << 30
+	n, err := io.Copy(io.MultiWriter(f, hash), io.LimitReader(body, maxBundle+1))
+	body.Close()
+	if err != nil {
+		f.Close()
+		return "", err
+	}
+	if cerr := f.Close(); cerr != nil {
+		return "", cerr
+	}
+	if n > maxBundle || hex.EncodeToString(hash.Sum(nil)) != sum {
+		return "", fmt.Errorf("%s: checksum mismatch or bundle too large", asset)
+	}
+	return ExtractBundle(bundlePath, sum, asset)
+}
+
+// ExtractBundle verifies bundlePath's SHA-256 against sum and extracts the
+// four known machine files into a private temporary directory.
+func ExtractBundle(bundlePath, sum, asset string) (dir string, err error) {
+	f, err := os.Open(bundlePath)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	hash := sha256.New()
+	const maxBundle = 1 << 30
+	n, err := io.Copy(hash, io.LimitReader(f, maxBundle+1))
+	if err != nil {
+		return "", err
+	}
+	if n > maxBundle || hex.EncodeToString(hash.Sum(nil)) != strings.ToLower(sum) {
+		return "", fmt.Errorf("%s: checksum mismatch or bundle too large", asset)
+	}
+	if _, err = f.Seek(0, io.SeekStart); err != nil {
+		return "", err
 	}
 	dir, err = os.MkdirTemp("", "hutch-release-*")
 	if err != nil {
@@ -98,32 +229,6 @@ func (c *Client) Machine(ctx context.Context, version, arch string) (dir string,
 			dir = ""
 		}
 	}()
-	bundlePath := filepath.Join(dir, "bundle.tar.gz")
-	f, err := os.Create(bundlePath)
-	if err != nil {
-		return dir, err
-	}
-	defer func() {
-		f.Close()
-		os.Remove(bundlePath)
-	}()
-	body, err := c.get(ctx, base+asset)
-	if err != nil {
-		return dir, err
-	}
-	hash := sha256.New()
-	const maxBundle = 1 << 30
-	n, err := io.Copy(io.MultiWriter(f, hash), io.LimitReader(body, maxBundle+1))
-	body.Close()
-	if err != nil {
-		return dir, err
-	}
-	if n > maxBundle || hex.EncodeToString(hash.Sum(nil)) != sum {
-		return dir, fmt.Errorf("%s: checksum mismatch or bundle too large", asset)
-	}
-	if _, err = f.Seek(0, io.SeekStart); err != nil {
-		return dir, err
-	}
 	gz, err := gzip.NewReader(f)
 	if err != nil {
 		return dir, err

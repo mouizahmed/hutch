@@ -204,19 +204,7 @@ func dispatch(ctx context.Context, root, fcVersion, socket string, args []string
 		if rest[0] != "--running" {
 			return done(w.Checkpoint(ctx, rest[0]))
 		}
-		boxes, err := w.List()
-		if err != nil {
-			return err
-		}
-		for _, b := range boxes {
-			if b.State == worker.Running && w.Alive(b) {
-				// A box that went to sleep since the list has its snapshot already.
-				if err := done(w.Checkpoint(ctx, b.ID)); err != nil && !errors.As(err, new(worker.NotRunningError)) {
-					return fmt.Errorf("checkpoint %s: %w", b.ID, err)
-				}
-			}
-		}
-		return nil
+		return w.CheckpointRunning(ctx)
 	case "archive":
 		id, err := oneArg(flag.NewFlagSet("archive", flag.ExitOnError), rest, "box archive <id>")
 		if err != nil {

@@ -119,6 +119,15 @@ function doneMessage(ev: OpStreamEvent): string {
     return fails > 0 ? `Doctor finished with ${fails} failure(s).` : "Template doctor checks passed.";
   }
   if (ev.result) return `Moved ${ev.result.kind} from ${ev.result.from} to ${ev.result.to}.`;
+  if (ev.upgrade) {
+    const up = ev.upgrade.upgraded.length;
+    const skipped = ev.upgrade.skipped ?? [];
+    const parts = [`Upgraded ${up} machine${up === 1 ? "" : "s"} to ${ev.upgrade.version}`];
+    if (skipped.length > 0) {
+      parts.push(`skipped ${skipped.map((s) => s.name).join(", ")}`);
+    }
+    return parts.join("; ") + (ev.upgrade.lead_restarting ? " (lead restarting)." : ".");
+  }
   if (ev.box) return `Ready: ${ev.box.id}`;
   return "Completed.";
 }
@@ -967,6 +976,15 @@ export function App() {
               boxes={boxes}
               canLogs={session.token?.scopes.includes("admin") ?? false}
               onAddMachine={() => setOverlay({ kind: "addMachine" })}
+              onUpgrade={(targetVersion) =>
+                runStreamingOp(
+                  targetVersion ? `Upgrading machines to ${targetVersion}` : "Upgrading machines",
+                  "Checkpointing running boxes before upgrading each machine.",
+                  "/v1/upgrade",
+                  targetVersion ? { version: targetVersion } : {},
+                  { onDone: () => void loadFleet() },
+                )
+              }
               onReload={() => void loadFleet()}
               onNotify={notify}
             />

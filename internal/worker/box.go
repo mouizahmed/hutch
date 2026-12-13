@@ -449,6 +449,23 @@ func (w *Worker) Checkpoint(ctx context.Context, id string) (*Box, error) {
 	return w.checkpointLocked(ctx, id)
 }
 
+// CheckpointRunning checkpoints every alive running box on this worker,
+// skipping any box that went to sleep since it was listed.
+func (w *Worker) CheckpointRunning(ctx context.Context) error {
+	boxes, err := w.List()
+	if err != nil {
+		return err
+	}
+	for _, b := range boxes {
+		if b.State == Running && w.Alive(b) {
+			if _, err := w.Checkpoint(ctx, b.ID); err != nil && !errors.As(err, new(NotRunningError)) {
+				return fmt.Errorf("checkpoint %s: %w", b.ID, err)
+			}
+		}
+	}
+	return nil
+}
+
 // TryCheckpoint leaves a busy box alone. The background monitor will try again
 // on its next pass.
 func (w *Worker) TryCheckpoint(ctx context.Context, id string) (*Box, error) {

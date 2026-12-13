@@ -89,7 +89,7 @@ var headlessEvents = []string{
 
 var apiEvents = []string{
 	string(api.EventBox), string(api.EventBoxRemoved), string(api.EventThread), string(api.EventThreadRemoved),
-	string(api.EventWorker), string(api.EventWorkerRemoved), string(api.EventAlert), string(api.EventFinished), string(api.EventSynced), string(api.EventUsage), string(api.EventOperation),
+	string(api.EventWorker), string(api.EventWorkerRemoved), string(api.EventAlert), string(api.EventFinished), string(api.EventSynced), string(api.EventUsage), string(api.EventOperation), string(api.EventUpgrade),
 }
 
 var apiOps = map[string]map[string]apiOp{
@@ -130,6 +130,17 @@ var apiOps = map[string]map[string]apiOp{
 			},
 			resp: ty[workerLogsHTTPResponse](), media: mediaSSE, events: []string{"log", "error"},
 			other: map[int]string{http.StatusNotFound: "No such machine, or it is offline"},
+		},
+	},
+	"/v1/upgrade": {
+		"post": {
+			summary:     "Upgrade the lead and connected workers to a release version (admin)",
+			description: "Fetches the release bundle, checkpoints running boxes on each machine first, upgrades connected workers over their link connections (skipping unreachable ones), then upgrades and restarts the lead.",
+			query:       []apiParam{streamParam},
+			body:        ty[upgradeHTTPRequest](),
+			resp:        ty[opDoneHTTPResponse](),
+			media:       mediaSSE,
+			events:      opEvents,
 		},
 	},
 

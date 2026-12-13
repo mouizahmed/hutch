@@ -21,12 +21,14 @@ import (
 
 	"github.com/hashicorp/yamux"
 
+	"github.com/mouizahmed/hutch/internal/agent"
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/durable"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/link"
+	"github.com/mouizahmed/hutch/internal/release"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -105,10 +107,13 @@ type Server struct {
 	keyProxy *keys.Proxy
 	// revoked are the logins you were told need hutch login; dropped, each
 	// worker's last connection that ended; guarded by mu.
-	revoked        map[string]bool
-	dropped        map[string]*workerConn
-	oauthSessions  map[string]*oauthSession
-	authHTTPClient *http.Client
+	revoked            map[string]bool
+	dropped            map[string]*workerConn
+	oauthSessions      map[string]*oauthSession
+	authHTTPClient     *http.Client
+	releaseClient      *release.Client
+	upgradeHooks       *agent.UpgradeHooks
+	upgradeWaitTimeout time.Duration
 	// models caches the providers' model lists (models.go).
 	models modelsCache
 
