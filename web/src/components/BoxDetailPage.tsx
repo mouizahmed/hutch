@@ -5,6 +5,7 @@ import {
   PixelCamera as Camera,
   PixelCheck as Check,
   PixelChevronRight as ChevronRight,
+  PixelCopy as Copy,
   PixelExternalLink as ExternalLink,
   PixelFileDiff as FileDiff,
   PixelFolder as Folder,
@@ -110,12 +111,18 @@ export function BoxDetailPage({
     return () => clearInterval(timer);
   }, [box.id, isRunning, loadMeta, keyRefreshSeq]);
 
-  const copySsh = async () => {
-    const cmd = `ssh ${box.id}.hutch`;
-    await copyText(cmd);
-    setCopiedSsh(true);
-    onNotify(`Copied ${cmd}`);
-    setTimeout(() => setCopiedSsh(false), 1800);
+  const sshCommand = `ssh ${box.id}.hutch`;
+  const copyCommand = async (command: string) => {
+    try {
+      await copyText(command);
+      onNotify(`Copied ${command}`);
+      if (command === sshCommand) {
+        setCopiedSsh(true);
+        setTimeout(() => setCopiedSsh(false), 1800);
+      }
+    } catch (err) {
+      onNotify(errText(err, "Failed to copy command"));
+    }
   };
 
   const handleOpenPreview = async (port: number) => {
@@ -187,9 +194,9 @@ export function BoxDetailPage({
         <ActionButton
           icon={copiedSsh ? <Check className="h-5 w-5 text-ok" /> : <Terminal className="h-5 w-5" />}
           label={copiedSsh ? "Copied SSH" : "Copy SSH"}
-          onClick={() => void copySsh()}
+          onClick={() => void copyCommand(sshCommand)}
         />
-        <OpenInEditor host={`${box.id}.hutch`} />
+        <OpenInEditor host={`${box.id}.hutch`} onCopySshConfig={() => void copyCommand("hutch ssh-config")} />
         <ActionButton
           icon={<Terminal className="h-5 w-5" />}
           label="Console"
@@ -207,6 +214,12 @@ export function BoxDetailPage({
           label="Git"
           badge={(box.changes ?? 0) > 0 ? String(box.changes) : undefined}
           onClick={onOpenGit}
+        />
+        <ActionButton
+          icon={<Copy className="h-5 w-5" />}
+          label="Copy hutch local"
+          title="Bring this box's branch and agent sessions into a workstation checkout and put the box to sleep"
+          onClick={() => void copyCommand(`hutch local ${box.id}`)}
         />
         {isRunning ? (
           <ActionButton
@@ -318,8 +331,8 @@ export function BoxDetailPage({
             )}
           </MetaItem>
           <MetaItem label="SSH" mono>
-            <button type="button" onClick={() => void copySsh()} className="truncate hover:underline">
-              ssh {box.id}.hutch
+            <button type="button" onClick={() => void copyCommand(sshCommand)} className="truncate hover:underline">
+              {sshCommand}
             </button>
           </MetaItem>
           <MetaItem label="Threads">
@@ -483,15 +496,26 @@ export function BoxDetailPage({
                       {p.loopback ? "127.0.0.1 · loopback" : "0.0.0.0"}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    disabled={box.inbound === "locked"}
-                    onClick={() => void handleOpenPreview(p.port)}
-                    className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-40"
-                  >
-                    <ExternalLink className="h-3 w-3" />
-                    Preview
-                  </button>
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <button
+                      type="button"
+                      aria-label={`Copy forward command for port ${p.port}`}
+                      onClick={() => void copyCommand(`hutch forward ${box.id} ${p.port}`)}
+                      className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      Copy forward
+                    </button>
+                    <button
+                      type="button"
+                      disabled={box.inbound === "locked"}
+                      onClick={() => void handleOpenPreview(p.port)}
+                      className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-40"
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                      Preview
+                    </button>
+                  </div>
                 </div>
               ))
             )}
@@ -577,7 +601,7 @@ const editors = [
   { name: "Zed", url: (h: string) => `zed://ssh/${h}/workspace` },
 ];
 
-function OpenInEditor({ host }: { host: string }) {
+function OpenInEditor({ host, onCopySshConfig }: { host: string; onCopySshConfig: () => void }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -616,9 +640,15 @@ function OpenInEditor({ host }: { host: string }) {
               {e.name}
             </a>
           ))}
-          <div className="border-t border-line px-4 pt-2 pb-1.5 font-mono text-[11.5px] text-ink-3">
-            needs <span className="text-ink-2">hutch ssh-config</span>
-          </div>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={onCopySshConfig}
+            className="flex min-h-11 w-full items-center gap-1.5 border-t border-line px-4 text-left font-mono text-[11.5px] text-ink-2 hover:bg-surface-2"
+          >
+            <Copy className="h-3.5 w-3.5" />
+            Copy hutch ssh-config
+          </button>
         </div>
       )}
     </div>
