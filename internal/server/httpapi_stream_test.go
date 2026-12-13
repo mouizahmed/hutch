@@ -133,6 +133,10 @@ func TestHTTPAttachWebSocketAndPortPreviewProxy(t *testing.T) {
 			if err != nil {
 				return err
 			}
+			// As the worker's agent does: an OK, then the port's bytes.
+			if err := wire.Write(conn, guestproto.Response{Type: guestproto.RespOK}); err != nil {
+				return err
+			}
 			rpc.Splice(conn, up)
 			return nil
 		},
@@ -505,6 +509,10 @@ func TestHTTPWebConsoleSessionPreviewNetworkForkSnapshot(t *testing.T) {
 		api.BoxDial: func(_ context.Context, raw json.RawMessage, conn net.Conn) error {
 			up, err := net.Dial("tcp", guestApp.Listener.Addr().String())
 			if err != nil {
+				return err
+			}
+			// As the worker's agent does: an OK, then the port's bytes.
+			if err := wire.Write(conn, guestproto.Response{Type: guestproto.RespOK}); err != nil {
 				return err
 			}
 			rpc.Splice(conn, up)

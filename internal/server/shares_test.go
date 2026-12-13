@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/rpc"
+	"github.com/mouizahmed/hutch/internal/wire"
 )
 
 // shareEnv is a lead with two boxes in two projects, their ports served by one
@@ -66,6 +68,10 @@ func newShareEnv(t *testing.T, dir string) *shareEnv {
 		api.BoxDial: func(_ context.Context, _ json.RawMessage, conn net.Conn) error {
 			up, err := net.Dial("tcp", guestApp.Listener.Addr().String())
 			if err != nil {
+				return err
+			}
+			// As the worker's agent does: an OK, then the port's bytes.
+			if err := wire.Write(conn, guestproto.Response{Type: guestproto.RespOK}); err != nil {
 				return err
 			}
 			rpc.Splice(conn, up)
