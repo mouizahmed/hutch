@@ -327,7 +327,11 @@ func (s *Server) authRecordFor(p *api.AuthSetParams) (authRecord, error) {
 			rec.Header = cmp.Or(rec.Header, a.APIKey.Header)
 		}
 		if len(hosts) == 0 {
-			hosts = append(hosts, a.EffectiveHosts()...)
+			if a.APIKey != nil && len(a.APIKey.Hosts) > 0 {
+				hosts = append(hosts, a.APIKey.Hosts...)
+			} else {
+				hosts = append(hosts, a.Hosts...)
+			}
 		}
 		if rec.Env == "" {
 			return authRecord{}, fmt.Errorf("adapter %q does not declare [api_key].env; pass --env", adapterName)
