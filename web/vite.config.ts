@@ -4,6 +4,11 @@ import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  resolve: {
+    alias: [
+      { find: /^@xterm\/xterm$/, replacement: "@xterm/xterm/lib/xterm.js" },
+    ],
+  },
   build: {
     outDir: "../internal/webui/dist",
     emptyOutDir: true,
