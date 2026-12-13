@@ -76,7 +76,7 @@ func TestCredentialIsolation(t *testing.T) {
 	state := put(before.Version, first)
 	var source api.Box
 	mustCall(t, api.TemplateBuild, api.TemplateParams{Project: project, CloneURL: "https://github.com/mouizahmed/hutch.git",
-		Commit: "375eb5dd625f53879edd83facc0280ccf5ce5705", VCPUs: 1, MemMiB: 1024, Credentials: []string{}, BuildTimeout: 3 * time.Minute}, &source)
+		Commit: "375eb5dd625f53879edd83facc0280ccf5ce5705", VCPUs: 1, MemMiB: 2048, Credentials: []string{}, BuildTimeout: 3 * time.Minute}, &source)
 	mustCall(t, api.BoxSleep, api.IDParams{ID: source.ID}, nil)
 	plain, granted := fmt.Sprintf("credential-none-%d", time.Now().Unix()), fmt.Sprintf("credential-granted-%d", time.Now().Unix())
 	for _, id := range []string{plain, granted} {
