@@ -205,6 +205,7 @@ func moveToBox(ctx context.Context, sess *yamux.Session, dir string, o cloudOpts
 		err := importOpenCode(ctx, sess, b.ID, openCodeExport, dir, dir)
 		if errors.Is(err, agents.ErrOpenCodeVersions) {
 			fmt.Fprintf(out, "Session:  %v, so the box starts a new one\n", err)
+			fmt.Fprint(out, openCodeUpgrade(home))
 			tp.Resume = ""
 		} else if err != nil {
 			return res, fmt.Errorf("box %s has your work, but its OpenCode session didn't go in: %w", b.ID, err)
@@ -231,6 +232,15 @@ func moveToBox(ctx context.Context, sess *yamux.Session, dir string, o cloudOpts
 	}
 	fmt.Fprintln(out, "You can close your laptop.")
 	return res, nil
+}
+
+// openCodeUpgrade is the hint after a session that couldn't move between
+// OpenCode 1 and 2, when this computer has 1: boxes run OpenCode 2.
+func openCodeUpgrade(home string) string {
+	if v, err := agents.RunOpenCode(home, nil, "version"); err == nil && agents.OpenCodeVersion(v) == 1 {
+		return "          Upgrade OpenCode here to keep sessions: curl -fsSL https://opencode.ai/v2/install | bash\n"
+	}
+	return ""
 }
 
 // broughtBack is what hutch local checked out, and how to continue each agent's
@@ -319,7 +329,8 @@ func bringBack(ctx context.Context, sess *yamux.Session, id, dir string, out io.
 	if err != nil {
 		return res, err
 	}
-	openCodeHere := 0 // OpenCode's major version here, once a session needs it
+	openCodeHere := 0     // OpenCode's major version here, once a session needs it
+	upgradeShown := false // the OpenCode upgrade hint, printed once
 	for _, f := range sessions {
 		if f.transcript == "opencode" {
 			if openCodeHere == 0 {
@@ -339,6 +350,10 @@ func bringBack(ctx context.Context, sess *yamux.Session, id, dir string, out io.
 			}
 			if err != nil {
 				fmt.Fprintf(out, "warning: OpenCode session %s didn't come back: %v\n", sid, err)
+				if errors.Is(err, agents.ErrOpenCodeVersions) && !upgradeShown {
+					upgradeShown = true
+					fmt.Fprint(out, openCodeUpgrade(home))
+				}
 			}
 			continue
 		}
