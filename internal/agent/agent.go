@@ -17,7 +17,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -195,25 +194,22 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 			return op(ctx, p.ID)
 		})
 	}
-	// A config change must wait for the current build before restarting BuildKit.
-	var imageBuild sync.Mutex
 	return rpc.Mux{
 		api.ImageBuild: rpc.Typed(func(ctx context.Context, p api.ImageBuildParams, out *rpc.Out) (any, error) {
-			imageBuild.Lock()
-			defer imageBuild.Unlock()
 			info, err := images.Get(p.Name)
 			if err != nil || !p.Reuse || p.NoCache || info.Layer != images.LayerID() {
 				stdout, _ := out.Writers()
-				images.CacheBytes = p.CacheBytes
+				// Each build keeps its own settings while other projects build concurrently.
+				builder := &image.Builder{Root: images.Root, CacheBytes: p.CacheBytes}
 				switch {
 				case p.Ref != "":
-					info, err = images.FromRef(ctx, p.Name, p.Ref, p.Pins, stdout, p.NoCache)
+					info, err = builder.FromRef(ctx, p.Name, p.Ref, p.Pins, stdout, p.NoCache)
 				case p.Files != nil:
-					info, err = images.Build(ctx, p.Name, p.Files, p.Pins, stdout, p.NoCache)
+					info, err = builder.Build(ctx, p.Name, p.Files, p.Pins, stdout, p.NoCache)
 				case p.NoCache:
-					info, err = images.BuildDefaultDiagnostic(ctx, p.Name, stdout)
+					info, err = builder.BuildDefaultDiagnostic(ctx, p.Name, stdout)
 				default:
-					info, err = images.BuildDefault(ctx, stdout)
+					info, err = builder.BuildDefault(ctx, stdout)
 				}
 				if err != nil {
 					return nil, err
