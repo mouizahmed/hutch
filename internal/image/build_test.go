@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -228,4 +229,122 @@ func TestRegistryMirrorsWorkerSettings(t *testing.T) {
 			t.Fatalf("worker config ignored mirror %q: %s", tc.want, data)
 		}
 	}
+}
+
+func TestBuildkitConcurrentBuilds(t *testing.T) {
+	root := t.TempDir()
+	ready := func() (bool, error) { return true, nil }
+	ensure := func() error { t.Error("unchanged config restarted BuildKit"); return nil }
+	first, err := lockBuildkit(root, ready, ensure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	// Keep the first build active until the second has acquired its build lock.
+	second := make(chan *os.File, 1)
+	go func() {
+		lock, err := lockBuildkit(root, ready, ensure)
+		if err != nil {
+			t.Error(err)
+		}
+		second <- lock
+	}()
+	select {
+	case lock := <-second:
+		if lock == nil {
+			t.Fatal("second build failed")
+		}
+		lock.Close()
+	case <-time.After(3 * time.Second):
+		first.Close()
+		if lock := <-second; lock != nil {
+			lock.Close()
+		}
+		t.Fatal("second build waited for the first despite unchanged config")
+	}
+}
+
+func TestBuildkitReconfigureWaitsForBuild(t *testing.T) {
+	root := t.TempDir()
+	var current atomic.Bool
+	current.Store(true)
+	checked := make(chan struct{}, 1)
+	ready := func() (bool, error) {
+		ok := current.Load()
+		if !ok {
+			select {
+			case checked <- struct{}{}:
+			default:
+			}
+		}
+		return ok, nil
+	}
+	first, err := lockBuildkit(root, ready, func() error { t.Error("unexpected restart"); return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	current.Store(false)
+	restarted := make(chan struct{})
+	second := make(chan *os.File, 1)
+	go func() {
+		lock, err := lockBuildkit(root, ready, func() error {
+			current.Store(true)
+			close(restarted)
+			return nil
+		})
+		if err != nil {
+			t.Error(err)
+		}
+		second <- lock
+	}()
+	<-checked
+	select {
+	case <-restarted:
+		t.Error("configuration restart interrupted an active build")
+	case <-time.After(100 * time.Millisecond):
+	}
+	first.Close()
+	select {
+	case lock := <-second:
+		if lock == nil {
+			t.Fatal("reconfigured build failed")
+		}
+		defer lock.Close()
+		select {
+		case <-restarted:
+		default:
+			t.Fatal("build did not apply changed config")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("reconfiguration did not proceed after the active build finished")
+	}
+}
+
+func TestBuildkitLockRechecksConfig(t *testing.T) {
+	// Change the config after the initial check but before the shared lock's
+	// check. The build must release SH, then restart under EX without upgrading.
+	root := t.TempDir()
+	checks, restarts := 0, 0
+	ready := func() (bool, error) {
+		checks++
+		return checks == 1 || restarts > 0, nil
+	}
+	lock, err := lockBuildkit(root, ready, func() error { restarts++; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if restarts != 1 || checks != 5 {
+		t.Fatalf("checks=%d restarts=%d; want 5 checks and one restart", checks, restarts)
+	}
+
+	// A different builder can finish the restart while this build waits for
+	// EX. Rechecking there must avoid another restart.
+	checks = 0
+	lock2, err := lockBuildkit(t.TempDir(), func() (bool, error) { checks++; return checks > 1, nil }, func() error { t.Error("redundant restart"); return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock2.Close()
 }

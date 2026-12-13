@@ -235,21 +235,13 @@ func layoutDigest(layout string) (string, error) {
 }
 
 func (b *Builder) build(ctx context.Context, name string, files map[string][]byte, out io.Writer, extra ...string) (Info, error) {
-	if err := os.MkdirAll(filepath.Join(b.Root, "buildkit"), 0o755); err != nil {
-		return Info{}, err
-	}
-	lock, err := os.OpenFile(filepath.Join(b.Root, "buildkit", "build.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := lockBuildkit(b.Root, b.buildkitReady, b.ensure)
 	if err != nil {
-		return Info{}, err
+		return Info{}, fmt.Errorf("start buildkit: %w", err)
 	}
 	defer lock.Close()
-	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
+	if err := firewall(); err != nil {
 		return Info{}, err
-	}
-	defer unix.Flock(int(lock.Fd()), unix.LOCK_UN)
-
-	if err := b.ensure(); err != nil {
-		return Info{}, fmt.Errorf("start buildkit: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Join(b.Root, "tmp"), 0o755); err != nil {
 		return Info{}, err
@@ -518,10 +510,84 @@ func stopBuildkit(c *net.UnixConn) error {
 	}
 }
 
-// ensure starts buildkitd, restarting it when its generated configuration changes.
+// lockBuildkit holds a shared lock for an active build. Configuration changes
+// take an exclusive lock before restarting, so they wait for existing builds.
+// Never upgrade a shared lock: release it and recheck under the exclusive lock.
+func lockBuildkit(root string, ready func() (bool, error), ensure func() error) (*os.File, error) {
+	if err := os.MkdirAll(filepath.Join(root, "buildkit"), 0o755); err != nil {
+		return nil, err
+	}
+	lock, err := os.OpenFile(filepath.Join(root, "buildkit", "build.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		ok, err := ready()
+		if err != nil {
+			lock.Close()
+			return nil, err
+		}
+		if !ok {
+			if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
+				lock.Close()
+				return nil, err
+			}
+			// Another builder may have applied the config while we waited.
+			ok, err = ready()
+			if err == nil && !ok {
+				err = ensure()
+			}
+			_ = unix.Flock(int(lock.Fd()), unix.LOCK_UN)
+			if err != nil {
+				lock.Close()
+				return nil, err
+			}
+		}
+		if err := unix.Flock(int(lock.Fd()), unix.LOCK_SH); err != nil {
+			lock.Close()
+			return nil, err
+		}
+		// Settings may have changed between releasing EX and taking SH.
+		ok, err = ready()
+		if err != nil {
+			lock.Close()
+			return nil, err
+		}
+		if ok {
+			return lock, nil
+		}
+		if err := unix.Flock(int(lock.Fd()), unix.LOCK_UN); err != nil {
+			lock.Close()
+			return nil, err
+		}
+	}
+}
+
+func (b *Builder) buildkitReady() (bool, error) {
+	want, err := b.buildkitConfig()
+	if err != nil {
+		return false, err
+	}
+	current, err := os.ReadFile(filepath.Join(b.Root, "buildkit", "state", "buildkitd.toml"))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !bytes.Equal(current, want) {
+		return false, nil
+	}
+	c, err := net.Dial("unix", Socket)
+	if err != nil {
+		return false, nil
+	}
+	c.Close()
+	return true, nil
+}
+
+// ensure starts or reconfigures buildkitd while lockBuildkit holds LOCK_EX.
 func (b *Builder) ensure() error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
 	config, err := b.buildkitConfig()
 	if err != nil {
 		return err
