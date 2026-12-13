@@ -1489,3 +1489,67 @@ func TestBoxResizeTooLargeForOwnMachine(t *testing.T) {
 		t.Fatalf("resize: %v", err)
 	}
 }
+
+func TestHTTPDoctor(t *testing.T) {
+	s := newTestServer(t)
+	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "vps1", Online: true, CPUs: 4, MemMiB: 8192}, rpc.Mux{
+		api.WorkerDoctor: func(_ context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
+			return []api.Check{
+				{Name: "backend", Status: "ok", Detail: "Firecracker (KVM)"},
+				{Name: "kernel", Status: "warn", Detail: "custom check", Fix: "run test fix"},
+			}, nil
+		},
+	}, nil)
+
+	token := func(scopes ...string) string {
+		res, err := s.createToken(api.TokenCreateParams{Name: strings.Join(scopes, ","), Scopes: scopes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Secret
+	}
+	admin := token("admin")
+	ts := httptest.NewServer(s.HTTPHandler())
+	defer ts.Close()
+
+	// Unauthenticated requests are 401.
+	resp := doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/doctor", "", nil)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("GET /v1/doctor unauthenticated = %d, want 401", resp.StatusCode)
+	}
+
+	// Non-admin tokens are refused with 403.
+	for _, scope := range []string{"boxes:read", "boxes:write", "exec", "run", "events", "logins"} {
+		resp := doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/doctor", token(scope), nil)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("GET /v1/doctor (%s) = %d, want 403", scope, resp.StatusCode)
+		}
+	}
+
+	// Admin token receives the same DoctorResult as the doctor RPC.
+	rpcRes, err := s.doctor(t.Context(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := rpcRes.(api.DoctorResult)
+
+	resp = doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/doctor", admin, nil)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/doctor = %d, want 200", resp.StatusCode)
+	}
+	var got api.DoctorResult
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Version != want.Version || len(got.Checks) != len(want.Checks) {
+		t.Fatalf("GET /v1/doctor = %+v, want %+v", got, want)
+	}
+	for i := range want.Checks {
+		if got.Checks[i] != want.Checks[i] {
+			t.Fatalf("check[%d] = %+v, want %+v", i, got.Checks[i], want.Checks[i])
+		}
+	}
+}

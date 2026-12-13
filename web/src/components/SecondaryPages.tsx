@@ -23,6 +23,8 @@ import {
   type BucketInfo,
   type ConfigDoc,
   type Configs,
+  type DoctorCheck,
+  type DoctorResult,
   type NotifyTestResult,
   type PublicIdentity,
   type Snapshot,
@@ -32,7 +34,7 @@ import {
   errText,
 } from "../lib/api";
 import { copyText } from "../lib/clipboard";
-import { useLoad } from "../lib/hooks";
+import { useLoad, type Load } from "../lib/hooks";
 import { normalizeIdentityHost, parseIdentityHosts, setIdentityHosts } from "../lib/identityConfig";
 
 export interface EventRow {
@@ -404,6 +406,133 @@ function isBehindLead(w: Worker, lead?: Worker): boolean {
   return a[3] < b[3];
 }
 
+function groupChecksByArea(checks: DoctorCheck[]): Array<{ area: string; checks: DoctorCheck[] }> {
+  const groups: Array<{ area: string; checks: DoctorCheck[] }> = [];
+  const byArea = new Map<string, DoctorCheck[]>();
+  for (const c of checks) {
+    const area = c.area || "general";
+    let list = byArea.get(area);
+    if (!list) {
+      list = [];
+      byArea.set(area, list);
+      groups.push({ area, checks: list });
+    }
+    list.push(c);
+  }
+  return groups;
+}
+
+function DoctorStatusBadge({ status }: { status: DoctorCheck["status"] }) {
+  const style =
+    status === "ok"
+      ? "border-line-2 text-ok"
+      : status === "warn"
+        ? "border-warn text-warn"
+        : "border-err-line bg-err-bg text-err";
+  return (
+    <span className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[11px] uppercase ${style}`}>
+      {status}
+    </span>
+  );
+}
+
+function MachineDoctorPanel({
+  load,
+  onRerun,
+  panelRef,
+}: {
+  load: Load<DoctorResult | null>;
+  onRerun: () => void;
+  panelRef: React.RefObject<HTMLElement | null>;
+}) {
+  const doctor = load.data ?? null;
+  const loading = load.status === "loading";
+  const checks = doctor?.checks ?? [];
+  const okCount = checks.filter((c) => c.status === "ok").length;
+  const warnCount = checks.filter((c) => c.status === "warn").length;
+  const failCount = checks.filter((c) => c.status === "fail").length;
+  const groups = groupChecksByArea(checks);
+
+  return (
+    <section ref={panelRef} id="machine-doctor" className="mt-10">
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h2 className="text-[20px] font-medium tracking-[-0.01em]">Doctor</h2>
+          <p className="mt-1 text-[14px] text-ink-2">
+            Checks config, logins, bucket, machines, and box placement.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          {doctor && (
+            <div className="flex flex-wrap items-center gap-2 font-mono text-[12px] text-ink-3">
+              <span className="text-ok">{okCount} ok</span>
+              <span>·</span>
+              <span className={warnCount > 0 ? "text-warn" : ""}>{warnCount} warn</span>
+              <span>·</span>
+              <span className={failCount > 0 ? "text-err" : ""}>{failCount} fail</span>
+              {doctor.version && (
+                <>
+                  <span>·</span>
+                  <span>hutchd {doctor.version}</span>
+                </>
+              )}
+            </div>
+          )}
+          <button
+            type="button"
+            disabled={loading}
+            onClick={onRerun}
+            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            {loading ? "Running..." : "Re-run"}
+          </button>
+        </div>
+      </div>
+
+      {load.status === "error" && (
+        <div className="mb-4 rounded-[2px] border border-err-line bg-err-bg px-4 py-3 text-[13px] text-err">
+          {load.error}
+        </div>
+      )}
+
+      {!doctor ? (
+        loading && (
+          <div className="rounded-[2px] border border-line bg-surface p-8 text-center text-[14px] text-ink-3">
+            Running machine doctor...
+          </div>
+        )
+      ) : groups.length === 0 ? (
+        <div className="rounded-[2px] border border-line bg-surface p-8 text-center text-[14px] text-ink-3">
+          No checks returned.
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {groups.map((g) => (
+            <div key={g.area} className="rounded-[2px] border border-line bg-surface">
+              <div className="border-b border-line px-5 py-2.5 font-mono text-[12px] font-medium text-ink-3">
+                {g.area}
+              </div>
+              <div className="divide-y divide-line">
+                {g.checks.map((c, idx) => (
+                  <div key={`${g.area}-${c.name}-${idx}`} className="px-5 py-3.5 text-[13.5px]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <DoctorStatusBadge status={c.status} />
+                      <span className="font-mono font-medium text-ink">{c.name}</span>
+                    </div>
+                    {c.detail && <div className="mt-1 break-words text-ink-2">{c.detail}</div>}
+                    {c.fix && <div className="mt-1 break-words font-mono text-[12px] text-ink-3">Fix: {c.fix}</div>}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function MachinesPage({
   workers,
   boxes,
@@ -415,7 +544,7 @@ export function MachinesPage({
 }: {
   workers: Worker[];
   boxes: Box[];
-  /** The token may read hutchd's log and upgrade machines (admin). */
+  /** The token may read hutchd's log, upgrade machines, and run machine doctor (admin, non-project). */
   canLogs: boolean;
   onAddMachine: () => void;
   onUpgrade: (version?: string) => void;
@@ -435,6 +564,12 @@ export function MachinesPage({
   const behindCount = workers.filter((w) => isBehindLead(w, lead)).length;
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [upgradeVersion, setUpgradeVersion] = useState("");
+  const doctorRef = useRef<HTMLElement | null>(null);
+  const [doctorLoad, reloadDoctor] = useLoad(
+    () => (canLogs ? api.doctor() : Promise.resolve<DoctorResult | null>(null)),
+    [canLogs],
+    "Failed to run machine doctor",
+  );
 
   const toggleDrain = async (w: Worker) => {
     setBusyId(w.id);
@@ -477,18 +612,31 @@ export function MachinesPage({
         <div className="flex items-center gap-3">
           <span className="font-mono text-[12px] text-ink-3">{workers.length} total</span>
           {canLogs && (
-            <button
-              type="button"
-              onClick={() => {
-                if (!upgradeOpen && behindCount > 0 && lead?.version) {
-                  setUpgradeVersion(lead.version);
-                }
-                setUpgradeOpen((v) => !v);
-              }}
-              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14.5px] font-medium text-ink hover:border-line-strong hover:bg-surface-2"
-            >
-              Upgrade
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  doctorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  void reloadDoctor();
+                }}
+                className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                Doctor
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!upgradeOpen && behindCount > 0 && lead?.version) {
+                    setUpgradeVersion(lead.version);
+                  }
+                  setUpgradeOpen((v) => !v);
+                }}
+                className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14.5px] font-medium text-ink hover:border-line-strong hover:bg-surface-2"
+              >
+                Upgrade
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -743,6 +891,7 @@ export function MachinesPage({
           })
         )}
       </div>
+      {canLogs && <MachineDoctorPanel load={doctorLoad} onRerun={() => void reloadDoctor()} panelRef={doctorRef} />}
     </div>
   );
 }

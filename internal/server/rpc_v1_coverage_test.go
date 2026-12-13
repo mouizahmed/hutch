@@ -54,6 +54,7 @@ var rpcV1Coverage = map[string]rpcCoverage{
 	api.BoxWake:           viaRoute("POST /v1/boxes/{id}/wake"),
 	api.ConfigGet:         viaRoute("GET /v1/config"),
 	api.ConfigPut:         viaRoute("PUT /v1/config"),
+	api.Doctor:            viaRoute("GET /v1/doctor"),
 	api.DoctorTemplate:    viaRoute("POST /v1/projects/doctor"),
 	api.KeysIdentity:      viaRoute("GET /v1/keys/identity"),
 	api.MCPMessage:        viaRoute("POST /mcp"), // the MCP endpoint, outside /v1
@@ -112,7 +113,6 @@ var rpcV1Coverage = map[string]rpcCoverage{
 
 	api.BucketGet:   viaRoute("GET /v1/bucket"),
 	api.BucketKey:   noRoute("CLI-only: rotating the bucket key requires the recovery passphrase and updates the local recovery file"),
-	api.Doctor:      noRoute("gap: HUTCH-46"),
 	api.MachineLead: noRoute("gap: HUTCH-48"),
 	api.NotifyTest:  viaRoute("POST /v1/notify/test"),
 	api.ServerGC:    noRoute("gap: HUTCH-47"),

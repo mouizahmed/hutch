@@ -976,7 +976,7 @@ export function App() {
             <MachinesPage
               workers={workers}
               boxes={boxes}
-              canLogs={session.token?.scopes.includes("admin") ?? false}
+              canLogs={(session.token?.scopes.includes("admin") ?? false) && !session.token?.project}
               onAddMachine={() => setOverlay({ kind: "addMachine" })}
               onUpgrade={(targetVersion) =>
                 runStreamingOp(

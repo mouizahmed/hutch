@@ -142,6 +142,11 @@ export interface DoctorCheck {
   fix?: string;
 }
 
+export interface DoctorResult {
+  version: string;
+  checks: DoctorCheck[];
+}
+
 export interface GitHubRepo {
   id: string;
   full_name: string;
@@ -673,6 +678,7 @@ export interface APIToken {
   name: string;
   scopes: string[];
   boxes?: string[];
+  project?: string;
   session?: boolean;
   created: string;
   expires?: string;
@@ -1178,6 +1184,9 @@ export class HutchAPI {
   }
   listWorkers() {
     return this.request<Worker[]>("/v1/workers");
+  }
+  doctor() {
+    return this.request<DoctorResult>("/v1/doctor");
   }
   enrollWorker(body: { name?: string | undefined; address?: string | undefined; ssh?: string | undefined }) {
     return this.request<{ lead: string; token: string; name: string; join_cmd: string; cli_cmd: string }>(

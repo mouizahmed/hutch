@@ -316,6 +316,7 @@ func TestProjectTokenRefusedOnMachineAndOtherProjectEndpoints(t *testing.T) {
 		{http.MethodPost, "/v1/workers/w1/undrain", nil},
 		{http.MethodDelete, "/v1/workers/w1", nil},
 		{http.MethodGet, "/v1/workers/w1/logs", nil},
+		{http.MethodGet, "/v1/doctor", nil},
 		{http.MethodGet, "/v1/projects/repos", nil},
 		{http.MethodPost, "/v1/projects", map[string]any{"repo": "github.com/acme/gamma"}},
 		{http.MethodDelete, "/v1/projects?id=github.com/acme/alpha", nil},
