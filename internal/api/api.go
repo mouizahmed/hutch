@@ -111,6 +111,7 @@ const (
 	// of the caller's authority; its result is the reply, or null.
 	MCPMessage = "mcp.message"
 
+	SizesList      = "sizes.list"
 	WorkerList     = "worker.list"
 	WorkerHello    = "worker.hello"
 	WorkerSettings = "worker.settings"

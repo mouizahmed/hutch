@@ -309,6 +309,7 @@ func TestProjectTokenRefusedOnMachineAndOtherProjectEndpoints(t *testing.T) {
 		path   string
 		body   any
 	}{
+		{http.MethodGet, "/v1/sizes", nil},
 		{http.MethodGet, "/v1/workers", nil},
 		{http.MethodPost, "/v1/workers/enroll", map[string]any{}},
 		{http.MethodPost, "/v1/workers/w1/drain", nil},

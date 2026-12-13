@@ -65,6 +65,7 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("DELETE /v1/session", s.httpSessionDelete)
 
 	// Workers, projects, snapshots, agents.
+	mux.HandleFunc("GET /v1/sizes", s.withMachineAuth("boxes:read", s.httpSizes))
 	mux.HandleFunc("GET /v1/workers", s.withMachineAuth("boxes:read", s.httpWorkers))
 	mux.HandleFunc("POST /v1/workers/enroll", s.withMachineAuth("admin", s.httpWorkerEnroll))
 	mux.HandleFunc("POST /v1/workers/{id}/drain", s.withMachineAuth("admin", s.httpWorkerDrain(true)))

@@ -45,6 +45,7 @@ var rpcV1Coverage = map[string]rpcCoverage{
 	api.BoxFork:           viaRoute("POST /v1/boxes/{id}/fork"),
 	api.BoxForkNow:        viaRoute("POST /v1/boxes/{id}/fork"),
 	api.BoxList:           viaRoute("GET /v1/boxes"),
+	api.BoxPlan:           viaRoute("POST /v1/boxes"), // with "dry_run": true
 	api.BoxMove:           viaRoute("POST /v1/boxes/{id}/move"),
 	api.BoxResize:         viaRoute("POST /v1/boxes/{id}/resize"),
 	api.BoxRm:             viaRoute("DELETE /v1/boxes/{id}"),
@@ -86,6 +87,7 @@ var rpcV1Coverage = map[string]rpcCoverage{
 	api.UserGet:           viaRoute("GET /v1/user"),
 	api.UserPutConfig:     viaRoute("PUT /v1/user/identity"), // /v1 splits the user layer across PUT /v1/user/file, /mcp and /identity, all through putUserLayer
 	api.WorkerDrain:       viaRoute("POST /v1/workers/{id}/drain"),
+	api.SizesList:         viaRoute("GET /v1/sizes"),
 	api.WorkerList:        viaRoute("GET /v1/workers"),
 	api.WorkerRm:          viaRoute("DELETE /v1/workers/{id}"),
 
@@ -105,7 +107,6 @@ var rpcV1Coverage = map[string]rpcCoverage{
 	api.ServerInit:     noRoute("setup-only, before /v1 exists: gives a new machine its bucket and recovery passphrase"),
 	api.WebLogin:       noRoute("mints the console's login code over SSH; the /v1 side is POST /v1/session, which redeems it"),
 
-	api.BoxPlan:     noRoute("gap: HUTCH-50"),
 	api.BucketGet:   viaRoute("GET /v1/bucket"),
 	api.BucketKey:   noRoute("CLI-only: rotating the bucket key requires the recovery passphrase and updates the local recovery file"),
 	api.Doctor:      noRoute("gap: HUTCH-46"),

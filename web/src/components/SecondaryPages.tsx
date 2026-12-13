@@ -422,6 +422,13 @@ export function MachinesPage({
   onReload: () => void;
   onNotify: (msg: string) => void;
 }) {
+  const [customSize, setCustomSize] = useState<{ cpu: number; memMiB: number }>();
+  const [capacity, reloadCapacity] = useLoad(() => api.listSizes(customSize), [customSize], "Failed to load box sizes");
+  useEffect(() => {
+    const timer = window.setInterval(() => void reloadCapacity(), 10_000);
+    return () => window.clearInterval(timer);
+  }, [reloadCapacity]);
+
   const [busyId, setBusyId] = useState<string | null>(null);
   const [logsId, setLogsId] = useState<string | null>(null);
   const lead = workers.find((w) => w.lead);
@@ -435,6 +442,7 @@ export function MachinesPage({
       await api.drainWorker(w.id, !w.draining);
       onNotify(w.draining ? `Resumed placement on ${w.name}` : `Draining ${w.name} — no new boxes will be placed there`);
       onReload();
+      void reloadCapacity();
     } catch (err) {
       onNotify(errText(err, "Failed to update machine state"));
     } finally {
@@ -449,6 +457,7 @@ export function MachinesPage({
       await api.removeWorker(w.id, !w.online);
       onNotify(`Removed machine ${w.name}`);
       onReload();
+      void reloadCapacity();
     } catch (err) {
       onNotify(errText(err, "Failed to remove machine"));
     } finally {
@@ -530,6 +539,40 @@ export function MachinesPage({
             </button>
           </div>
         </form>
+      )}
+
+      {workers.length > 0 && (
+        <details className="mb-4 text-[13.5px]">
+          <summary className="w-fit cursor-pointer text-ink-2">Check a custom box size</summary>
+          <form
+            className="mt-2 flex flex-wrap items-end gap-2.5"
+            onSubmit={(ev) => {
+              ev.preventDefault();
+              const form = new FormData(ev.currentTarget);
+              setCustomSize({ cpu: Number(form.get("cpu")), memMiB: Number(form.get("memory")) });
+            }}
+            onReset={() => setCustomSize(undefined)}
+          >
+            <label className="grid gap-1 text-ink-2">
+              vCPUs
+              <input name="cpu" type="number" min="1" max="64" required className="h-10 w-24 rounded-[2px] border border-line-2 bg-bg px-2 text-ink" />
+            </label>
+            <label className="grid gap-1 text-ink-2">
+              Memory (MiB)
+              <input name="memory" type="number" min="1" max="524288" required className="h-10 w-32 rounded-[2px] border border-line-2 bg-bg px-2 text-ink" />
+            </label>
+            <button type="submit" className="h-10 rounded-[2px] border border-line-2 px-3 hover:bg-surface-2">Check size</button>
+            {customSize && (
+              <button type="reset" className="h-10 rounded-[2px] border border-line-2 px-3 hover:bg-surface-2">Clear</button>
+            )}
+          </form>
+        </details>
+      )}
+
+      {capacity.status === "error" && (
+        <p role="alert" className="mb-4 text-[13.5px] text-err">
+          Box capacity unavailable. {capacity.error}
+        </p>
       )}
 
       <div className="space-y-4">
@@ -665,6 +708,35 @@ export function MachinesPage({
                     )}
                   </div>
                 </div>
+                <section aria-label={`Box capacity on ${w.name}`} className="border-t border-line px-5 py-4">
+                  <h2 className="text-[14px] font-medium text-ink">Box sizes</h2>
+                  {!w.online || !w.mem_mib ? (
+                    <p className="mt-2 text-[13px] text-ink-3">{w.online ? "No capacity reported" : "Machine offline"}</p>
+                  ) : capacity.status !== "error" && !capacity.data ? (
+                    <p className="mt-2 text-[13px] text-ink-3">Loading capacity…</p>
+                  ) : capacity.status !== "error" && capacity.data && (
+                    <>
+                      <p className="mt-1 text-[13px] text-ink-3">
+                        Estimated additional boxes at full memory use.
+                        {capacity.data.some((size) => size.caps?.includes(w.name)) &&
+                          " gVisor may fit more when boxes use less than their caps."}
+                      </p>
+                      <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                        {capacity.data.map((size) => {
+                          const count = size.fits[w.name];
+                          return (
+                            <li key={`${size.cpu}/${size.memory}`} className="rounded-[2px] border border-line p-2.5 text-[13px]">
+                              <div className="font-mono text-ink">{size.cpu} vCPU, {size.memory}</div>
+                              <div className={count ? "text-ink" : "text-ink-3"}>
+                                {typeof count === "number" ? `${count} fit` : "Unavailable"}
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </>
+                  )}
+                </section>
                 {logsId === w.id && <MachineLogs id={w.id} />}
               </div>
             );
