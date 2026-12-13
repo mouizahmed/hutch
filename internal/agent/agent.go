@@ -242,10 +242,18 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 			return info, nil
 		}),
 		api.BoxBoot: boxHandler(w, m, u, func(ctx context.Context, p api.BootParams) (*worker.Box, error) {
-			return w.Boot(ctx, p.ID, p.Image, p.VCPUs, p.MemMiB, p.DiskBytes, worker.Idle(p.Idle), p.Allow, toStore(p.Store), keys.EgressPolicy{Mode: p.Egress, Domains: p.Domains})
+			b, err := w.Boot(ctx, p.ID, p.Image, p.VCPUs, p.MemMiB, p.DiskBytes, worker.Idle(p.Idle), p.Allow, toStore(p.Store), keys.EgressPolicy{Mode: p.Egress, Domains: p.Domains})
+			if err != nil {
+				log.Printf("boot %s (image %s): kind=%q: %v", p.ID, p.Image, rpc.KindOf(err), err)
+			}
+			return b, err
 		}),
 		api.BoxFork: boxHandler(w, m, u, func(ctx context.Context, p api.ForkParams) (*worker.Box, error) {
-			return w.Fork(ctx, p.Source, p.ID, worker.Idle(p.Idle), p.Allow, toStore(p.Store), p.FreshGuest, keys.EgressPolicy{Mode: p.Egress, Domains: p.Domains})
+			b, err := w.Fork(ctx, p.Source, p.ID, worker.Idle(p.Idle), p.Allow, toStore(p.Store), p.FreshGuest, keys.EgressPolicy{Mode: p.Egress, Domains: p.Domains})
+			if err != nil {
+				log.Printf("fork %s from %s: kind=%q: %v", p.ID, p.Source, rpc.KindOf(err), err)
+			}
+			return b, err
 		}),
 		api.WorkerSettings: rpc.Typed(func(ctx context.Context, p api.WorkerSettingsParams, _ *rpc.Out) (any, error) {
 			if err := images.SetRegistryMirrors(p.RegistryMirrors); err != nil {

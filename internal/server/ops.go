@@ -177,6 +177,7 @@ func (s *Server) finishOp(o *operation, ctx context.Context, res any, err error)
 	default:
 		o.info.State = api.OperationFailed
 		o.info.Error = err.Error()
+		log.Printf("operation %s (%s %s): failed (kind=%q): %v", o.info.ID, o.info.Kind, o.info.Box, rpc.KindOf(err), err)
 	}
 	info := o.info
 	if perr := s.store.putOp(info); perr != nil {
