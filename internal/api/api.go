@@ -70,6 +70,7 @@ const (
 	AuthStatus        = "auth.status"
 	AuthOAuthStart    = "auth.oauth_start"
 	AuthOAuthComplete = "auth.oauth_complete"
+	CheckProvider     = "auth.check_provider"
 	AuthUsage         = "auth.usage"
 
 	ImageBuild            = "image.build"             // hutchd only

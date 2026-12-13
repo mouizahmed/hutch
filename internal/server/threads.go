@@ -44,21 +44,18 @@ func (s *Server) threadNew(ctx context.Context, params json.RawMessage, _ *rpc.O
 	if err != nil {
 		return nil, err
 	}
-	var providerEnv, providerArgs []string
-	if p.Provider != "" {
-		if p.Cmd != "" {
-			return nil, fmt.Errorf("--provider cannot be combined with --cmd")
-		}
-		providerEnv, providerArgs, err = s.threadProvider(ctx, p.Box, p.Agent, p.Provider, set)
-		if err != nil {
-			return nil, err
-		}
+	if p.Provider != "" && p.Cmd != "" {
+		return nil, fmt.Errorf("--provider cannot be combined with --cmd")
+	}
+	launch, err := s.threadProvider(ctx, p.Box, p.Agent, p.Provider, set)
+	if err != nil {
+		return nil, err
 	}
 	var argv []string
 	if p.Resume != "" {
 		argv, err = set.ResumeArgv(p.Agent, p.Autonomy, p.Resume)
 	} else {
-		argv, err = set.Argv(p.Agent, p.Cmd, p.Prompt, p.Autonomy, p.Model, providerArgs...)
+		argv, err = set.Argv(p.Agent, p.Cmd, p.Prompt, p.Autonomy, launch.model(p.Model), launch.args...)
 	}
 	if err != nil {
 		return nil, err
@@ -92,12 +89,13 @@ func (s *Server) threadNew(ctx context.Context, params json.RawMessage, _ *rpc.O
 			return nil, err
 		}
 	}
-	if len(providerEnv) > 0 || len(unset) > 0 {
+	argv = launch.wrap(argv, p.Model, p.Resume != "")
+	if len(launch.env) > 0 || len(unset) > 0 {
 		pre := []string{"env"}
 		for _, n := range unset {
 			pre = append(pre, "-u", n)
 		}
-		argv = append(append(pre, providerEnv...), argv...)
+		argv = append(append(pre, launch.env...), argv...)
 	}
 	prompt := agents.Title(p.Agent, p.Cmd, p.Prompt)
 	if p.Resume != "" {

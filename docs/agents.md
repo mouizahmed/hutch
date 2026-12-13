@@ -22,6 +22,10 @@ To sign in again, for a different account or after a provider revokes the login,
 
 Sign in with a Google account using `hutch login agy`, or seal a Gemini API key with `hutch auth set agy`. With a Google account, boxes get `~/.gemini/antigravity-cli/antigravity-oauth-token` with placeholders for both tokens, the proxy swaps the real access token only toward Antigravity's Google hosts (`daily-cloudcode-pa.googleapis.com`, `cloudcode-pa.googleapis.com`, and `oauth2.googleapis.com` for its refresh), and the machine refreshes the login. With an API key, boxes get a placeholder in `GEMINI_API_KEY` (swapped only toward `generativelanguage.googleapis.com`) and `modelProvider = "gemini"` in `settings.json`. Antigravity keeps conversations in SQLite databases, so they stay in the box: `hutch cloud` and `hutch local` don't move them. `agy models` lists the IDs `--model` takes.
 
+### Custom providers
+
+Pi uses the selected provider's URL and a keys-proxy placeholder in `~/.pi/agent/models.json`. With `--provider`, pass `--model` an ID as the provider expects it, such as `openai/gpt-4o-mini` for OpenRouter. Pi defaults to `gpt-4o-mini` for OpenAI-compatible providers and `claude-sonnet-4-6` for Anthropic-compatible providers. Antigravity talks only to Google and refuses custom providers before creating a box or starting a terminal.
+
 ### Which boxes get which logins
 
 `credentials` decides which logins a project's boxes get; `["*"]`, the default, means all of them. A project can ask for less in its `hutch.toml`; it can't grant itself more than your own config allows. See [configuration](configuration.md#grants).
@@ -85,6 +89,7 @@ autonomy = { full = ["--yes"], ask = [] }     # flags for each autonomy setting
 model   = "--model {model}"
 pick    = "myagent sessions"                  # its own picker, for a terminal whose agent exited
 login   = "myagent login"
+no_custom_providers = true                   # refuse --provider. Otherwise, omitted protocols allow any custom provider.
 
 # Where its login lives, and which fields are secret: boxes get placeholders.
 credentials = [{ file = "~/.myagent/auth.json", secrets = ["access_token", "refresh_token"] }]

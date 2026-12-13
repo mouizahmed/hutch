@@ -18,6 +18,7 @@ token_url   = "https://oauth2.googleapis.com/token"
 # redirects to antigravity.google/oauth-callback, which shows a code to paste back.
 oauth       = { flow = "pkce", client_id = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com", client_secret = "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", auth_url = "https://accounts.google.com/o/oauth2/auth", token_url = "https://oauth2.googleapis.com/token", redirect_uri = "https://antigravity.google/oauth-callback", scope = "https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/cclog https://www.googleapis.com/auth/experimentsandconfigs https://www.googleapis.com/auth/aicode openid", params = { access_type = "offline", prompt = "consent" } }
 # The native Gemini API doesn't speak either Hutch custom-provider protocol.
+no_custom_providers = true
 api_key     = { env = "GEMINI_API_KEY", hosts = ["generativelanguage.googleapis.com"], base_url_env = "GOOGLE_GEMINI_BASE_URL", header = "X-Goog-Api-Key" }
 config = [
   { file = "~/.gemini/antigravity-cli/settings.json", keys = ["theme", "model", "effort"] },

@@ -564,64 +564,101 @@ func (s *Server) pushAuthEnv(ctx context.Context, authID string) {
 	}
 }
 
-// threadProvider validates a named custom provider against agent's declared
-// protocols and returns env assignments (with placeholder key only) and the
-// agent's provider arguments for the thread.
-func (s *Server) threadProvider(ctx context.Context, box, agentName, provider string, set agents.Set) (env, args []string, err error) {
-	env, rec, err := s.threadProviderEnv(ctx, box, agentName, provider, set)
-	if err != nil {
-		return nil, nil, err
-	}
-	return env, set[agentName].ProviderFlags(rec.Protocol, strings.TrimPrefix(rec.ID, "provider/"), rec.BaseURL), nil
+func (s *Server) checkThreadProvider(_ context.Context, p api.ThreadParams, _ *rpc.Out) (any, error) {
+	return nil, s.validateThreadProvider(p)
 }
 
-func (s *Server) threadProviderEnv(ctx context.Context, box, agentName, provider string, set agents.Set) ([]string, *authRecord, error) {
+// validateThreadProvider is the creation preflight, before a box exists.
+func (s *Server) validateThreadProvider(p api.ThreadParams) error {
+	if p.Provider == "" {
+		return nil
+	}
+	set, err := s.adapters()
+	if err != nil {
+		return err
+	}
+	_, _, err = s.checkProvider(cmp.Or(p.Agent, "claude"), p.Provider, set)
+	return err
+}
+
+func (s *Server) checkProvider(agentName, provider string, set agents.Set) (*authRecord, string, error) {
+	a := set[agentName]
+	if a == nil {
+		return nil, "", rpc.Errorf(rpc.Invalid, "unknown agent %q", agentName)
+	}
+	if a.NoCustomProviders {
+		if agentName == "agy" {
+			return nil, "", rpc.Errorf(rpc.Invalid, "agy can't use a custom provider because it talks only to Google")
+		}
+		return nil, "", rpc.Errorf(rpc.Invalid, "agent %s can't use a custom provider", agentName)
+	}
 	name := strings.TrimPrefix(strings.TrimSpace(provider), "provider/")
 	if !validAuthToken(name) {
-		return nil, nil, fmt.Errorf("invalid provider name %q", provider)
+		return nil, "", rpc.Errorf(rpc.Invalid, "invalid provider name %q", provider)
 	}
 	id := "provider/" + name
 	s.keysMu.Lock()
+	defer s.keysMu.Unlock()
 	rec, err := s.authRecord(id)
 	var secs []keys.Secret
 	if err == nil && rec != nil {
 		secs, err = s.authSecrets(id)
 	}
-	s.keysMu.Unlock()
 	if err != nil {
-		return nil, nil, err
+		return nil, "", err
 	}
 	if rec == nil || rec.Kind != "provider" || len(secs) == 0 || len(secs[0].Placeholders) == 0 {
-		return nil, nil, fmt.Errorf("no provider %q configured: hutch auth provider add %s --base-url ... --protocol anthropic|openai", name, name)
-	}
-	a := set[agentName]
-	if a == nil {
-		return nil, nil, fmt.Errorf("unknown agent %q", agentName)
+		return nil, "", rpc.Errorf(rpc.Invalid, "no provider %q configured: hutch auth provider add %s --base-url ... --protocol anthropic|openai", name, name)
 	}
 	if len(a.Protocols) > 0 && !slices.Contains(a.Protocols, rec.Protocol) {
-		return nil, nil, fmt.Errorf("agent %s speaks %s, which is incompatible with provider %s (%s)",
+		return nil, "", rpc.Errorf(rpc.Invalid, "agent %s speaks %s, which is incompatible with provider %s (%s)",
 			agentName, strings.Join(a.Protocols, "/"), name, rec.Protocol)
 	}
+	return rec, secs[0].Placeholders[0], nil
+}
+
+type providerLaunch struct {
+	env, args []string
+	pi        *piProvider
+}
+
+// threadProvider validates the selection, grants it to the box, and prepares the
+// launch with the placeholder as its only provider credential.
+func (s *Server) threadProvider(ctx context.Context, box, agentName, provider string, set agents.Set) (providerLaunch, error) {
+	if provider == "" {
+		return providerLaunch{}, nil
+	}
+	rec, ph, err := s.checkProvider(agentName, provider, set)
+	if err != nil {
+		return providerLaunch{}, err
+	}
+	id := rec.ID
+	name := strings.TrimPrefix(id, "provider/")
+	a := set[agentName]
 	// Ensure the box is granted this provider in keys.Table.
 	creds, err := s.store.boxCredentials(box)
 	if err != nil {
-		return nil, nil, err
+		return providerLaunch{}, err
 	}
 	if !keys.Granted(creds, id) {
 		updated := append(slices.Clone(creds), id)
 		if err := s.store.setBoxCredentials(box, updated); err != nil {
-			return nil, nil, err
+			return providerLaunch{}, err
 		}
 		s.pushKeys(ctx, nil)
 	}
-	ph := secs[0].Placeholders[0]
+	launch := providerLaunch{args: a.ProviderFlags(rec.Protocol, name, rec.BaseURL)}
+	if agentName == "pi" {
+		launch.pi = &piProvider{name: name, protocol: rec.Protocol, baseURL: rec.BaseURL, placeholder: ph}
+	}
 	var envVars []string
 	if tmpl := a.ProviderEnv[rec.Protocol]; tmpl != "" {
 		r := strings.NewReplacer("{base_url}", rec.BaseURL, "{key}", ph)
 		for _, f := range strings.Fields(tmpl) {
 			envVars = append(envVars, r.Replace(f))
 		}
-		return envVars, rec, nil
+		launch.env = envVars
+		return launch, nil
 	}
 	switch rec.Protocol {
 	case "anthropic":
@@ -636,7 +673,8 @@ func (s *Server) threadProviderEnv(ctx context.Context, box, agentName, provider
 			envVars = append(envVars, rec.Env+"="+ph)
 		}
 	}
-	return envVars, rec, nil
+	launch.env = envVars
+	return launch, nil
 }
 
 // --- Zero-leak remote gateway secret sealing ---

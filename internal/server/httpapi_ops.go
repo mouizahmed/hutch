@@ -342,7 +342,7 @@ type createThreadOpts struct {
 	Cols     int    `json:"cols"`
 }
 
-func (o *createThreadOpts) validate() error {
+func (s *Server) validateCreateThread(o *createThreadOpts) error {
 	if o == nil {
 		return nil
 	}
@@ -351,7 +351,10 @@ func (o *createThreadOpts) validate() error {
 	if o.Cmd != "" && (o.Agent != "" || o.Model != "" || o.Provider != "") {
 		return errors.New("thread.cmd cannot be combined with thread.agent, thread.model or thread.provider")
 	}
-	return nil
+	if o.Provider == "" {
+		return nil
+	}
+	return s.validateThreadProvider(s.createThreadParams("", *o))
 }
 
 // threadParams fills in the configured default agent and autonomy, as the CLI does.
@@ -412,7 +415,7 @@ func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req crea
 	if err != nil {
 		return boxPlanHTTPResponse{}, http.StatusBadRequest, err
 	}
-	if err := req.Thread.validate(); err != nil {
+	if err := s.validateCreateThread(req.Thread); err != nil {
 		return boxPlanHTTPResponse{}, http.StatusBadRequest, err
 	}
 	logins, status, err := s.requestLogins(tok, req.Credentials, req.forkSource(s))

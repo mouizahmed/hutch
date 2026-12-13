@@ -741,7 +741,7 @@ func (s *Server) createBoxIdempotent(ctx context.Context, tok *api.APIToken, key
 // createBoxWithThread creates the box and starts the requested terminal in it,
 // for POST /v1/boxes and hutch_create_box alike.
 func (s *Server) createBoxWithThread(ctx context.Context, tok *api.APIToken, req createBoxHTTPRequest) (createBoxHTTPResponse, int, error) {
-	if err := req.Thread.validate(); err != nil {
+	if err := s.validateCreateThread(req.Thread); err != nil {
 		return createBoxHTTPResponse{}, http.StatusBadRequest, err
 	}
 	box, status, err := s.createBoxFromReq(ctx, tok, req)
@@ -1813,6 +1813,7 @@ func (b *tokenMCPBackend) RunAgent(ctx context.Context, req mcpserver.RunAgentRe
 		Prompt:    req.Prompt,
 		Autonomy:  agents.Autonomy(req.Autonomy),
 		Model:     req.Model,
+		Provider:  req.Provider,
 		SessionID: req.SessionID,
 		Dir:       req.Dir,
 	})

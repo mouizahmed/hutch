@@ -84,6 +84,9 @@ type Adapter struct {
 	MCP        *MCP     `toml:"mcp"`
 	Transcript string   `toml:"transcript"`
 	Seed       []Seed   `toml:"seed"`
+
+	// NoCustomProviders opts out of --provider. Empty Protocols alone allows any protocol.
+	NoCustomProviders bool `toml:"no_custom_providers"`
 }
 
 // APIKeySpec declares env-var API key auth for an adapter, keeping real keys

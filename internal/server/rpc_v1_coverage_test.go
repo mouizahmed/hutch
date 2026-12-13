@@ -97,6 +97,7 @@ var rpcV1Coverage = map[string]rpcCoverage{
 	api.BoxExecIn: noRoute("exec with live stdin over SSH; POST /v1/boxes/{id}/exec takes stdin in the request body"),
 	api.BoxPTY:    noRoute("terminal streaming over SSH; GET /v1/boxes/{id}/attach covers a thread's terminal"),
 
+	api.CheckProvider:  noRoute("CLI preflight for split box and thread creation; POST /v1/boxes validates the requested thread before creating the box"),
 	api.Hello:          noRoute("CLI-to-hutchd protocol handshake; /v1 is versioned by path and GET /v1/health reports the version"),
 	api.ProjectConfirm: noRoute("CLI setup-form bookkeeping: remembers which settings the user already confirmed"),
 	api.ServerInit:     noRoute("setup-only, before /v1 exists: gives a new machine its bucket and recovery passphrase"),

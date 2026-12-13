@@ -136,6 +136,7 @@ type RunAgentRequest struct {
 	Prompt    string `json:"prompt"`
 	Agent     string `json:"agent,omitempty"`
 	Model     string `json:"model,omitempty"`
+	Provider  string `json:"provider,omitempty"`
 	Autonomy  string `json:"autonomy,omitempty"`
 	SessionID string `json:"session_id,omitempty"`
 	Dir       string `json:"dir,omitempty"`
