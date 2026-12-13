@@ -24,6 +24,8 @@ type refreshWorker struct {
 	mu      sync.Mutex
 	touched map[string][]string // box → methods
 	forks   []api.ForkParams
+	execs   []api.ExecParams // on the refresh box
+	current bool             // v1's guest is current: no fork of it is stale
 }
 
 func (rw *refreshWorker) touch(box, method string) {
@@ -59,10 +61,15 @@ func serveRefreshWorker(t *testing.T, s *Server, memMiB int, hold func(method, b
 			hold(api.BoxFork, p.ID)
 			src, _ := s.store.box(p.Source)
 			return api.Box{ID: p.ID, State: api.BoxRunning, VCPUs: src.VCPUs, MemMiB: src.MemMiB, Created: time.Now().UTC(),
-				StaleGuest: p.FreshGuest && p.Source == "app-v1"}, nil
+				StaleGuest: p.FreshGuest && p.Source == "app-v1" && !rw.current}, nil
 		}),
 		api.BoxExec: rpc.Typed(func(_ context.Context, p api.ExecParams, out *rpc.Out) (any, error) {
 			rw.touch(p.ID, api.BoxExec)
+			if p.ID == "app-v1-refresh" {
+				rw.mu.Lock()
+				rw.execs = append(rw.execs, p)
+				rw.mu.Unlock()
+			}
 			if len(p.Argv) == 2 && p.Argv[0] == "cat" && p.Argv[1] == guestproto.InitStatusPath {
 				return rpc.ExitCode(0), out.Stdout([]byte("[]"))
 			}
@@ -105,7 +112,11 @@ func setupStaleTemplate(t *testing.T, s *Server) api.TemplateParams {
 	if err := s.store.setBoxCredentials("app-v1", []string{"claude"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.addTemplate(api.Template{Project: refreshProject, Version: 1, Commit: "c1", Box: "app-v1", VCPUs: 1, MemMiB: 1024, Created: time.Now(), Secrets: "d1", Image: "ubuntu@sha256:1"}); err != nil {
+	agents, err := s.agentSetKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.addTemplate(api.Template{Project: refreshProject, Version: 1, Commit: "c1", Box: "app-v1", VCPUs: 1, MemMiB: 1024, Created: time.Now(), Secrets: "d1", Image: "ubuntu@sha256:1", Agents: agents}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.store.addTemplateBuild(refreshProject, 1, "c1", "app-v1"); err != nil {
@@ -419,5 +430,68 @@ func TestWaitingRefreshGivesWayToNewerVersion(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if n := rw.refreshForks(); n != 0 {
 		t.Fatalf("refresh forks after a newer version = %d", n)
+	}
+}
+
+// A version installed with other agents than there are now (or before that was
+// recorded) is refreshed by the next fork, which installs the current agents in
+// the refresh box; a version with the current agents isn't refreshed.
+func TestOutdatedAgentsRefreshTemplate(t *testing.T) {
+	s := newTestServer(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	rw := serveRefreshWorker(t, s, 64<<10, nil)
+	rw.current = true
+	setupStaleTemplate(t, s)
+	key, err := s.agentSetKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := forkStale(ctx, s, "work1"); err != nil {
+		t.Fatal(err)
+	}
+	waitRefreshed(t, s)
+	if n := rw.refreshForks(); n != 0 {
+		t.Fatalf("a version with the current agents was refreshed (%d forks)", n)
+	}
+
+	for _, old := range []string{"", "other"} { // built before this was recorded, or with other agents
+		if _, err := s.store.db.Exec(`UPDATE templates SET agents = ? WHERE project_id = ? AND version = 1`, old, refreshProject); err != nil {
+			t.Fatal(err)
+		}
+		rw.mu.Lock()
+		rw.execs, rw.forks = nil, nil
+		rw.mu.Unlock()
+		if err := forkStale(ctx, s, "work-"+old); err != nil {
+			t.Fatal(err)
+		}
+		waitRefreshed(t, s)
+		versions, _ := s.store.templates(refreshProject)
+		if n := rw.refreshForks(); n != 1 || versions[0].Agents != key {
+			t.Fatalf("agents %q: refresh forks = %d, newest = %+v", old, n, versions[0])
+		}
+		installed := false
+		for _, e := range rw.execs {
+			installed = installed || len(e.Argv) == 3 && e.Argv[0] == "sh" && e.Argv[1] == "-ec" // the agent tools, installed last
+		}
+		if !installed {
+			t.Errorf("agents %q: the refresh box didn't install agents: %+v", old, rw.execs)
+		}
+		// The new newest version is current: its fork doesn't refresh again.
+		rw.mu.Lock()
+		rw.forks = nil
+		rw.mu.Unlock()
+		if err := forkStale(ctx, s, "after-"+old); err != nil {
+			t.Fatal(err)
+		}
+		waitRefreshed(t, s)
+		if n := rw.refreshForks(); n != 0 {
+			t.Fatalf("agents %q: the refreshed version refreshed again", old)
+		}
+		// Reset to v1 as newest for the next round.
+		for _, v := range versions[:len(versions)-1] {
+			s.store.db.Exec(`DELETE FROM templates WHERE project_id = ? AND version = ?`, refreshProject, v.Version)
+		}
 	}
 }

@@ -49,6 +49,18 @@ func defaultTemplateID(w *workerConn) string {
 // a new hutchd (whose upgrade may bring a new base image), the agents to
 // install, user-setup.sh, or the default box size.
 func (s *Server) defaultTemplateKey() (string, error) {
+	agents, err := s.agentSetKey()
+	if err != nil {
+		return "", err
+	}
+	n := s.defaultTemplateSize()
+	sum := sha256.Sum256([]byte(strings.Join([]string{version.String(), agents, fmt.Sprintf("%d/%d", n.vcpus, n.memMiB)}, "\x01")))
+	return "default:" + hex.EncodeToString(sum[:8]), nil
+}
+
+// agentSetKey changes whenever installAgents would install something else: the
+// agents to install, their install commands, or user-setup.sh.
+func (s *Server) agentSetKey() (string, error) {
 	set, err := s.adapters()
 	if err != nil {
 		return "", err
@@ -58,14 +70,13 @@ func (s *Server) defaultTemplateKey() (string, error) {
 		return "", err
 	}
 	install, _ := s.agentsToInstall(set)
-	n := s.defaultTemplateSize()
-	parts := []string{version.String(), l.UserSetup, fmt.Sprintf("%d/%d", n.vcpus, n.memMiB)}
+	parts := make([]string, 0, len(install))
 	for _, a := range install {
 		parts = append(parts, a.Name+"\x00"+a.Install)
 	}
-	sort.Strings(parts[3:])
-	sum := sha256.Sum256([]byte(strings.Join(parts, "\x01")))
-	return "default:" + hex.EncodeToString(sum[:8]), nil
+	sort.Strings(parts)
+	sum := sha256.Sum256([]byte(strings.Join(append([]string{l.UserSetup}, parts...), "\x01")))
+	return hex.EncodeToString(sum[:8]), nil
 }
 
 // ensureDefaultTemplate returns w's default template, building it first when
