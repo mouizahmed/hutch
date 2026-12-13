@@ -409,7 +409,7 @@ func (p *Proxy) intercept(conn net.Conn, box, host, hostport string, allow []str
 		current, reuse := p.logins(box)
 		var logins []Login
 		for _, l := range current {
-			if l.ForTarget(host, port) {
+			if l.ForRequest(host, port, r.URL.EscapedPath()) {
 				logins = append(logins, l)
 			}
 		}

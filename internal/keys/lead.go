@@ -115,10 +115,7 @@ func (t Table) Intercepts(host string) bool {
 	}
 	for _, l := range t.Logins {
 		for _, target := range l.Hosts {
-			h, _, err := net.SplitHostPort(target)
-			if err != nil {
-				h = target
-			}
+			h, _, _ := splitTarget(target)
 			if matchesHost(host, h) {
 				return true
 			}

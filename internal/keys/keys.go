@@ -141,19 +141,54 @@ func matchesHost(host, allowed string) bool {
 	return host == allowed || strings.HasSuffix(host, "."+allowed)
 }
 
+// splitTarget splits a hosts entry: host, then an optional :port (443 if none),
+// then an optional path prefix, as in www.googleapis.com/oauth2/.
+func splitTarget(target string) (host, port, prefix string) {
+	if i := strings.IndexByte(target, '/'); i >= 0 {
+		target, prefix = target[:i], target[i:]
+	}
+	host, port, err := net.SplitHostPort(target)
+	if err != nil {
+		host, port = target, "443"
+	}
+	return host, port, prefix
+}
+
 // ForTarget includes the HTTPS port in a login's boundary. Bare host declarations
-// mean 443; a nonstandard port must be explicitly declared as host:port.
+// mean 443; a nonstandard port must be explicitly declared as host:port. A
+// connection is for the login if any of its entries names the host, with or
+// without a path; ForRequest then decides each request.
 func (l Login) ForTarget(host, port string) bool {
 	for _, target := range l.Hosts {
-		allowed, wantPort, err := net.SplitHostPort(target)
-		if err != nil {
-			allowed, wantPort = target, "443"
-		}
+		allowed, wantPort, _ := splitTarget(target)
 		if port == wantPort && matchesHost(host, allowed) {
 			return true
 		}
 	}
 	return false
+}
+
+// ForRequest reports whether a request to host:port for path gets the login's
+// secrets: an entry with a path prefix covers only paths under it, so a token
+// for one API on a shared host doesn't reach the others. path is the request's
+// escaped path; one with escapes, dot segments or doubled slashes matches no
+// prefix, so it can't step out of one.
+func (l Login) ForRequest(host, port, path string) bool {
+	for _, target := range l.Hosts {
+		allowed, wantPort, prefix := splitTarget(target)
+		if port != wantPort || !matchesHost(host, allowed) {
+			continue
+		}
+		if prefix == "" || (plainPath(path) && strings.HasPrefix(path, prefix)) {
+			return true
+		}
+	}
+	return false
+}
+
+func plainPath(p string) bool {
+	return strings.HasPrefix(p, "/") && !strings.ContainsAny(p, "%\\") && !strings.Contains(p, "//") &&
+		!strings.Contains(p+"/", "/./") && !strings.Contains(p+"/", "/../")
 }
 
 // Granted reports whether grants include adapter. Wildcard "*" grants default
