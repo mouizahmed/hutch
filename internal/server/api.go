@@ -311,7 +311,9 @@ func (s *Server) bootBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	s.hostProject(ctx, w, p.Store.Project)
 	b, err := s.callForBox(ctx, w, api.BoxBoot, p)
 	if err != nil {
-		s.forgetNamespace(ctx, p.Store)
+		if rpc.KindOf(err) != "" {
+			s.forgetNamespace(ctx, p.Store)
+		}
 		return nil, s.bootFailed(w, p, err)
 	}
 	// Like a fork, a box booted from an image gets the user layer: agent
@@ -393,7 +395,9 @@ func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	s.hostProject(ctx, w, p.Store.Project)
 	b, err := s.callForBox(ctx, w, api.BoxFork, p)
 	if err != nil {
-		s.forgetNamespace(ctx, p.Store)
+		if rpc.KindOf(err) != "" {
+			s.forgetNamespace(ctx, p.Store)
+		}
 		return nil, err
 	}
 	_, stderr := out.Writers()

@@ -483,12 +483,14 @@ func TestRemoveBoxOutsideProject(t *testing.T) {
 	}
 }
 
-// Granting a fresh namespace happens before boot or fork. A refused create
-// must undo that grant and its bucket record, including when its context ended.
-func TestFailedCreateForgetsNamespace(t *testing.T) {
+// A typed refusal undoes the namespace granted before boot or fork. An untyped
+// failure may mean the worker made the box but its reply was lost: keep its
+// namespace so later backups still have their record.
+func TestFailedCreateNamespace(t *testing.T) {
 	for _, kind := range []string{"boot", "default", "fork"} {
 		for _, failure := range []string{"refused", "canceled", "failed boot"} {
 			t.Run(kind+"/"+failure, func(t *testing.T) {
+				wantRecord := failure != "refused"
 				s := newTestServer(t)
 				mem := bucket.NewMem()
 				s.vault.Store(&vault{bucket: mem})
@@ -532,26 +534,34 @@ func TestFailedCreateForgetsNamespace(t *testing.T) {
 				if err == nil || store == nil {
 					t.Fatalf("create = %v, store = %+v; want a failed worker call", err, store)
 				}
-				if _, err := mem.Head(t.Context(), s.projectPrefix(store.Project)+"/id"); !errors.Is(err, bucket.ErrNotFound) {
-					t.Errorf("failed create left its id record: %v", err)
+				if !wantRecord && rpc.KindOf(err) != rpc.NotFound {
+					t.Fatalf("no box error lost its kind: %v", err)
 				}
-				if _, cached := s.recorded.Load(store.Project); cached {
-					t.Error("failed create left its record cached")
+				checkRecord := func() {
+					t.Helper()
+					_, err := mem.Head(t.Context(), s.projectPrefix(store.Project)+"/id")
+					if wantRecord && err != nil {
+						t.Errorf("uncertain create lost its id record: %v", err)
+					} else if !wantRecord && !errors.Is(err, bucket.ErrNotFound) {
+						t.Errorf("refused create left its id record: %v", err)
+					}
+				}
+				checkRecord()
+				if _, cached := s.recorded.Load(store.Project); cached != wantRecord {
+					t.Errorf("record cached = %v, want %v", cached, wantRecord)
 				}
 				w, _ := s.worker("w1")
 				s.mu.Lock()
 				hosted := w.projects[store.Project]
 				s.mu.Unlock()
-				if hosted {
-					t.Error("failed create left its namespace granted")
+				if hosted != wantRecord {
+					t.Errorf("namespace granted = %v, want %v", hosted, wantRecord)
 				}
-				// Refreshing settings must not resurrect the failed create's record.
+				// A settings refresh preserves the same decision about the record.
 				if _, err := s.workerSettings(t.Context(), w); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := mem.Head(t.Context(), s.projectPrefix(store.Project)+"/id"); !errors.Is(err, bucket.ErrNotFound) {
-					t.Errorf("settings recreated the failed create's record: %v", err)
-				}
+				checkRecord()
 			})
 		}
 	}
