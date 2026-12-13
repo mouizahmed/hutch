@@ -1299,6 +1299,7 @@ type APIToken struct {
 	Name     string     `json:"name"`
 	Scopes   []string   `json:"scopes"`
 	Boxes    []string   `json:"boxes,omitempty"`
+	Project  string     `json:"project,omitempty"`
 	Session  bool       `json:"session,omitempty"`
 	Created  time.Time  `json:"created"`
 	Expires  *time.Time `json:"expires,omitempty"`
@@ -1334,11 +1335,23 @@ func (t *APIToken) AllowsBox(boxID string) bool {
 	return false
 }
 
+// AllowsProject reports whether the token may access project (empty Project allows all).
+func (t *APIToken) AllowsProject(project string) bool {
+	if t == nil {
+		return false
+	}
+	if t.Project == "" {
+		return true
+	}
+	return project != "" && t.Project == project
+}
+
 type TokenCreateParams struct {
-	Name   string   `json:"name"`
-	Scopes []string `json:"scopes,omitempty" doc:"Token scopes: admin (implies all), boxes:read, boxes:write, exec, run, events, logins. Without admin, granting box logins requires logins and an explicit credentials list."`
-	Boxes  []string `json:"boxes,omitempty"`
-	TTL    string   `json:"ttl,omitempty"`
+	Name    string   `json:"name"`
+	Scopes  []string `json:"scopes,omitempty" doc:"Token scopes: admin (implies all), boxes:read, boxes:write, exec, run, events, logins. Without admin, granting box logins requires logins and an explicit credentials list."`
+	Boxes   []string `json:"boxes,omitempty"`
+	Project string   `json:"project,omitempty" doc:"Optional project slug or canonical repo (host/owner/repo); restricts the token to that project's boxes, snapshots, and events."`
+	TTL     string   `json:"ttl,omitempty"`
 }
 
 type TokenCreateResult struct {

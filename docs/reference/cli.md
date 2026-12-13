@@ -514,6 +514,7 @@ hutch api token create <name> [flags]
 | --- | --- |
 | `--boxes <stringSlice>` | optional box ID allowlist (default: all boxes) |
 | `--json` | print as JSON |
+| `--project <string>` | optional project slug or repo (default: all projects) |
 | `--scopes <stringSlice>` | comma-separated scopes: admin, boxes:read, boxes:write, exec, run, events, logins (default `[admin]`) |
 | `--ttl <string>` | optional expiration duration, like 24h or 720h |
 

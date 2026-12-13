@@ -841,7 +841,7 @@ func (s *Server) httpListSnapshots(w http.ResponseWriter, r *http.Request, tok *
 	boxes := res.([]api.Box)
 	out := make([]api.Snapshot, 0)
 	for _, b := range boxes {
-		if !tok.AllowsBox(b.ID) {
+		if !tok.AllowsBox(b.ID) || !tok.AllowsProject(b.Project) {
 			continue
 		}
 		if b.Kind == api.BoxTemplate || b.Kind == api.BoxDefault {
@@ -879,6 +879,12 @@ func (s *Server) httpForkSnapshot(w http.ResponseWriter, r *http.Request, tok *a
 		writeJSONErrorCode(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
+	if tok.Project != "" {
+		if b, err := s.store.box(boxID); err == nil && !tok.AllowsProject(b.Project) {
+			writeJSONErrorCode(w, http.StatusForbidden, "forbidden", "forbidden")
+			return
+		}
+	}
 	r.SetPathValue("id", boxID)
 	s.httpForkBox(w, r, tok)
 }
@@ -894,6 +900,12 @@ func (s *Server) httpRestoreSnapshot(w http.ResponseWriter, r *http.Request, tok
 	if !tok.AllowsBox(boxID) {
 		writeJSONErrorCode(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
+	}
+	if tok.Project != "" {
+		if b, err := s.store.box(boxID); err == nil && !tok.AllowsProject(b.Project) {
+			writeJSONErrorCode(w, http.StatusForbidden, "forbidden", "forbidden")
+			return
+		}
 	}
 	req, err := decodeBody[restoreSnapshotHTTPRequest](r, true)
 	if err != nil {

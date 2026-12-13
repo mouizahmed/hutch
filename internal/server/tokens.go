@@ -86,6 +86,40 @@ func parseTokenTTL(ttl string) (time.Duration, error) {
 	return d, nil
 }
 
+func (s *Server) normalizeTokenProject(raw string) (string, error) {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return "", nil
+	}
+	if proj, err := s.store.project(p); err == nil {
+		return proj.ID, nil
+	}
+	if proj, err := s.store.projectBySlug(p); err == nil {
+		return proj.ID, nil
+	}
+	if norm, err := normalizeProjectRepo(p); err == nil {
+		return norm, nil
+	}
+	return "", rpc.Errorf(rpc.Invalid, "unknown project %q (pass a registered project slug or host/owner/repo)", p)
+}
+
+func (s *Server) resolveProjectRef(raw string) string {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return ""
+	}
+	if proj, err := s.store.project(p); err == nil {
+		return proj.ID
+	}
+	if proj, err := s.store.projectBySlug(p); err == nil {
+		return proj.ID
+	}
+	if norm, err := normalizeProjectRepo(p); err == nil {
+		return norm
+	}
+	return p
+}
+
 func (s *Server) createToken(p api.TokenCreateParams) (api.TokenCreateResult, error) {
 	name := strings.TrimSpace(p.Name)
 	if name == "" {
@@ -96,6 +130,10 @@ func (s *Server) createToken(p api.TokenCreateParams) (api.TokenCreateResult, er
 		return api.TokenCreateResult{}, err
 	}
 	boxes := normalizeTokenBoxes(p.Boxes)
+	project, err := s.normalizeTokenProject(p.Project)
+	if err != nil {
+		return api.TokenCreateResult{}, err
+	}
 	ttl, err := parseTokenTTL(p.TTL)
 	if err != nil {
 		return api.TokenCreateResult{}, err
@@ -107,6 +145,7 @@ func (s *Server) createToken(p api.TokenCreateParams) (api.TokenCreateResult, er
 		Name:    name,
 		Scopes:  scopes,
 		Boxes:   boxes,
+		Project: project,
 		Created: now,
 	}
 	if ttl > 0 {
@@ -211,8 +250,8 @@ func (s *store) createAPIToken(tok api.APIToken, hash string) error {
 		sessInt = 1
 	}
 	_, err = s.exec(
-		`INSERT INTO api_tokens (id, name, hash, scopes, boxes, created, expires, session) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		tok.ID, tok.Name, hash, string(scopesJSON), string(boxesJSON), tok.Created.UTC(), expires, sessInt,
+		`INSERT INTO api_tokens (id, name, hash, scopes, boxes, project, created, expires, session) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		tok.ID, tok.Name, hash, string(scopesJSON), string(boxesJSON), tok.Project, tok.Created.UTC(), expires, sessInt,
 	)
 	return err
 }
@@ -222,7 +261,7 @@ func scanAPIToken(row rowScanner) (api.APIToken, error) {
 	var scopesRaw, boxesRaw string
 	var expires, lastUsed sql.NullTime
 	var sessInt int
-	if err := row.Scan(&tok.ID, &tok.Name, &scopesRaw, &boxesRaw, &tok.Created, &expires, &lastUsed, &sessInt); err != nil {
+	if err := row.Scan(&tok.ID, &tok.Name, &scopesRaw, &boxesRaw, &tok.Project, &tok.Created, &expires, &lastUsed, &sessInt); err != nil {
 		return tok, err
 	}
 	tok.Session = sessInt != 0
@@ -247,7 +286,7 @@ func scanAPIToken(row rowScanner) (api.APIToken, error) {
 }
 
 func (s *store) listAPITokens() ([]api.APIToken, error) {
-	return queryAll(s.db, `SELECT id, name, scopes, boxes, created, expires, last_used, session FROM api_tokens ORDER BY created, id`,
+	return queryAll(s.db, `SELECT id, name, scopes, boxes, project, created, expires, last_used, session FROM api_tokens ORDER BY created, id`,
 		func(rows *sql.Rows) (api.APIToken, error) {
 			return scanAPIToken(rows)
 		})
@@ -266,7 +305,7 @@ func (s *store) deleteAPIToken(id string) error {
 
 func (s *store) lookupAPITokenByHash(hash string) (*api.APIToken, error) {
 	tok, err := scanAPIToken(s.db.QueryRow(
-		`SELECT id, name, scopes, boxes, created, expires, last_used, session FROM api_tokens WHERE hash = ?`, hash,
+		`SELECT id, name, scopes, boxes, project, created, expires, last_used, session FROM api_tokens WHERE hash = ?`, hash,
 	))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errTokenInvalid
