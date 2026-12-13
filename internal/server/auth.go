@@ -573,20 +573,20 @@ func (s *Server) validateThreadProvider(p api.ThreadParams) error {
 	if err != nil {
 		return err
 	}
-	_, _, err = s.checkProvider(cmp.Or(p.Agent, "claude"), p.Provider, set)
+	_, _, err = s.checkProvider(cmp.Or(p.Agent, "claude"), p.Provider, p.Model, set)
 	return err
 }
 
-func (s *Server) checkProvider(agentName, provider string, set agents.Set) (*authRecord, string, error) {
+func (s *Server) checkProvider(agentName, provider, model string, set agents.Set) (*authRecord, string, error) {
 	a := set[agentName]
 	if a == nil {
 		return nil, "", rpc.Errorf(rpc.Invalid, "unknown agent %q", agentName)
 	}
 	if a.NoCustomProviders {
-		if agentName == "agy" {
-			return nil, "", rpc.Errorf(rpc.Invalid, "agy can't use a custom provider because it talks only to Google")
-		}
 		return nil, "", rpc.Errorf(rpc.Invalid, "agent %s can't use a custom provider", agentName)
+	}
+	if agentName == "pi" && strings.TrimSpace(model) == "" {
+		return nil, "", rpc.Errorf(rpc.Invalid, "pi requires --model with --provider; use a model ID in the provider's format")
 	}
 	name := strings.TrimPrefix(strings.TrimSpace(provider), "provider/")
 	if !validAuthToken(name) {
@@ -615,16 +615,17 @@ func (s *Server) checkProvider(agentName, provider string, set agents.Set) (*aut
 
 type providerLaunch struct {
 	env, args []string
-	pi        *piProvider
+	files     []guestproto.File
+	model     string
 }
 
 // threadProvider validates the selection, grants it to the box, and prepares the
 // launch with the placeholder as its only provider credential.
-func (s *Server) threadProvider(ctx context.Context, box, agentName, provider string, set agents.Set) (providerLaunch, error) {
+func (s *Server) threadProvider(ctx context.Context, box, agentName, provider, model string, set agents.Set) (providerLaunch, error) {
 	if provider == "" {
-		return providerLaunch{}, nil
+		return providerLaunch{model: model}, nil
 	}
-	rec, ph, err := s.checkProvider(agentName, provider, set)
+	rec, ph, err := s.checkProvider(agentName, provider, model, set)
 	if err != nil {
 		return providerLaunch{}, err
 	}
@@ -643,10 +644,10 @@ func (s *Server) threadProvider(ctx context.Context, box, agentName, provider st
 		}
 		s.pushKeys(ctx, nil)
 	}
-	launch := providerLaunch{args: a.ProviderFlags(rec.Protocol, name, rec.BaseURL)}
 	if agentName == "pi" {
-		launch.pi = &piProvider{name: name, protocol: rec.Protocol, baseURL: rec.BaseURL, placeholder: ph}
+		return piProviderLaunch(name, strings.TrimSpace(model), rec, ph)
 	}
+	launch := providerLaunch{model: model, args: a.ProviderFlags(rec.Protocol, name, rec.BaseURL)}
 	var envVars []string
 	if tmpl := a.ProviderEnv[rec.Protocol]; tmpl != "" {
 		r := strings.NewReplacer("{base_url}", rec.BaseURL, "{key}", ph)

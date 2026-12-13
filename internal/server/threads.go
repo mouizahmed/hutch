@@ -47,15 +47,18 @@ func (s *Server) threadNew(ctx context.Context, params json.RawMessage, _ *rpc.O
 	if p.Provider != "" && p.Cmd != "" {
 		return nil, fmt.Errorf("--provider cannot be combined with --cmd")
 	}
-	launch, err := s.threadProvider(ctx, p.Box, p.Agent, p.Provider, set)
+	launch, err := s.threadProvider(ctx, p.Box, p.Agent, p.Provider, p.Model, set)
 	if err != nil {
 		return nil, err
 	}
 	var argv []string
 	if p.Resume != "" {
 		argv, err = set.ResumeArgv(p.Agent, p.Autonomy, p.Resume)
+		if len(launch.files) > 0 {
+			argv = append(argv, launch.args...)
+		}
 	} else {
-		argv, err = set.Argv(p.Agent, p.Cmd, p.Prompt, p.Autonomy, launch.model(p.Model), launch.args...)
+		argv, err = set.Argv(p.Agent, p.Cmd, p.Prompt, p.Autonomy, launch.model, launch.args...)
 	}
 	if err != nil {
 		return nil, err
@@ -79,6 +82,9 @@ func (s *Server) threadNew(ctx context.Context, params json.RawMessage, _ *rpc.O
 	if err := s.writeFiles(ctx, w, p.Box, p.Files); err != nil {
 		return nil, fmt.Errorf("session files: %w", err)
 	}
+	if err := s.writeFiles(ctx, w, p.Box, launch.files); err != nil {
+		return nil, fmt.Errorf("provider files: %w", err)
+	}
 	var unset []string
 	if agent != "" {
 		creds, err := s.store.boxCredentials(p.Box)
@@ -89,7 +95,6 @@ func (s *Server) threadNew(ctx context.Context, params json.RawMessage, _ *rpc.O
 			return nil, err
 		}
 	}
-	argv = launch.wrap(argv, p.Model, p.Resume != "")
 	if len(launch.env) > 0 || len(unset) > 0 {
 		pre := []string{"env"}
 		for _, n := range unset {

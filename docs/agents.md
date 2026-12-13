@@ -24,7 +24,7 @@ Antigravity signs in with a Gemini API key: `hutch auth set agy`. The box gets a
 
 ### Custom providers
 
-Pi uses the selected provider's URL and a keys-proxy placeholder in `~/.pi/agent/models.json`. With `--provider`, pass `--model` an ID as the provider expects it, such as `openai/gpt-4o-mini` for OpenRouter. Pi defaults to `gpt-4o-mini` for OpenAI-compatible providers and `claude-sonnet-4-6` for Anthropic-compatible providers. Antigravity talks only to Google and refuses custom providers before creating a box or starting a terminal.
+With `--provider`, Pi requires `--model` with an ID in the provider's format, such as `openai/gpt-4o-mini` for OpenRouter. Hutch adds a `hutch-<name>` entry to `~/.pi/agent/models.json` with the provider URL, selected model, and a keys-proxy placeholder. Pi's built-in provider settings stay intact. Antigravity talks only to Google and refuses custom providers before creating a box or starting a terminal.
 
 ### Which boxes get which logins
 
