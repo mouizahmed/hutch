@@ -679,6 +679,16 @@ export interface APIToken {
   last_used?: string;
 }
 
+/** A revocable link to one box port on the preview origin (api.PortShare). */
+export interface PortShare {
+  id: string;
+  box: string;
+  port: number;
+  created: string;
+  expires: string;
+  last_used?: string;
+}
+
 /** A webhook endpoint and its last delivery attempt (api.Webhook). */
 export interface Webhook {
   id: string;
@@ -1120,6 +1130,21 @@ export class HutchAPI {
   }
   statusBox(id: string) {
     return this.request<BoxStatus>(`/v1/boxes/${encodeURIComponent(id)}/status`);
+  }
+  listShares(id: string) {
+    return this.request<PortShare[]>(`/v1/boxes/${encodeURIComponent(id)}/shares`);
+  }
+  createShare(id: string, port: number, expiresIn: string) {
+    return this.request<{ share: PortShare; url: string; path: string }>(
+      `/v1/boxes/${encodeURIComponent(id)}/ports/${port}/shares`,
+      { method: "POST", body: JSON.stringify({ expires_in: expiresIn }) },
+    );
+  }
+  deleteShare(id: string, share: string) {
+    return this.request<{ deleted: boolean }>(
+      `/v1/boxes/${encodeURIComponent(id)}/shares/${encodeURIComponent(share)}`,
+      { method: "DELETE" },
+    );
   }
   portPreviewLink(id: string, port: number) {
     return this.request<{ url: string; preview_origin?: string; separate_origin: boolean }>(
