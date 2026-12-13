@@ -366,19 +366,7 @@ func (s *Server) httpPortPreviewLink(w http.ResponseWriter, r *http.Request, _ *
 	s.previewCodes[code] = previewCodeEntry{box: id, port: port, expires: now.Add(previewCodeTTL)}
 	s.mu.Unlock()
 
-	// Derive the browser-reachable host for the preview listener: keep the
-	// request's hostname (e.g. Tailscale MagicDNS name or localhost) and swap in
-	// the preview listener's port.
-	_, previewPort, _ := net.SplitHostPort(previewListen)
-	reqHost := r.Host
-	if h, _, err := net.SplitHostPort(r.Host); err == nil {
-		reqHost = h
-	}
-	scheme := "http"
-	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-		scheme = "https"
-	}
-	previewOrigin := fmt.Sprintf("%s://%s", scheme, net.JoinHostPort(reqHost, previewPort))
+	previewOrigin := requestOrigin(r)(previewListen)
 	nextPath := fmt.Sprintf("/%s/%d/", url.PathEscape(id), port)
 	link := fmt.Sprintf("%s/_hutch_preview?code=%s&next=%s", previewOrigin, url.QueryEscape(code), url.QueryEscape(nextPath))
 	writeJSON(w, http.StatusOK, previewLinkHTTPResponse{URL: link, PreviewOrigin: previewOrigin, SeparateOrigin: true})
@@ -390,6 +378,7 @@ func (s *Server) httpPortPreviewLink(w http.ResponseWriter, r *http.Request, _ *
 func (s *Server) PreviewHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /_hutch_preview", s.httpPreviewExchange)
+	mux.HandleFunc("GET /_hutch_share", s.httpShareExchange)
 	mux.HandleFunc("/{id}/{port}", s.httpIsolatedPreviewPort)
 	mux.HandleFunc("/{id}/{port}/{rest...}", s.httpIsolatedPreviewPort)
 	return s.hostCheck(mux)
@@ -451,8 +440,18 @@ func (s *Server) httpPreviewExchange(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) httpIsolatedPreviewPort(w http.ResponseWriter, r *http.Request) {
+	// A share link's grant opens its own box port, and wakes the box.
+	shared, hadShare := s.shareGranted(r)
+	if shared {
+		s.proxyBoxPortRequest(w, r, fmt.Sprintf("/%s/%s", r.PathValue("id"), r.PathValue("port")), false, true)
+		return
+	}
 	c, err := r.Cookie(previewCookieName)
 	if err != nil || strings.TrimSpace(c.Value) == "" {
+		if hadShare {
+			shareRefused(w, http.StatusUnauthorized, "this share link was revoked or has expired; ask for a new one")
+			return
+		}
 		http.Error(w, "unauthorized preview session; open preview from Hutch Console", http.StatusUnauthorized)
 		return
 	}
@@ -468,7 +467,7 @@ func (s *Server) httpIsolatedPreviewPort(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "no preview link for this port; open it from Hutch Console", http.StatusForbidden)
 		return
 	}
-	s.proxyBoxPortRequest(w, r, fmt.Sprintf("/%s/%s", r.PathValue("id"), r.PathValue("port")), false)
+	s.proxyBoxPortRequest(w, r, fmt.Sprintf("/%s/%s", r.PathValue("id"), r.PathValue("port")), false, false)
 }
 
 // ── Live 3-way Network Policy (`GET/PATCH /v1/boxes/{id}/network`) ──────────

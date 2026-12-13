@@ -62,6 +62,7 @@ func newRoot() *cobra.Command {
 	root.AddCommand(gitCommands()...)
 	root.AddCommand(handoffCommands()...)
 	root.AddCommand(forwardCommands()...)
+	root.AddCommand(shareCommand())
 	root.AddCommand(statusCommand(), eventsCommand())
 	root.AddCommand(setupCommands()...)
 	root.AddCommand(moveCommand(), resizeCommand(), operationsCommand(), doctorCommand())

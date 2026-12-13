@@ -287,6 +287,45 @@ Type a message into an agent's terminal.
 hutch send <box>/<terminal> "<message>"
 ```
 
+### hutch share
+
+Share a box's port: print a link on the preview listener (api.preview_listen) that opens that one port, and nothing else, for whoever has it: no console, no /v1, no other port or box. A request through it wakes the box if it sleeps.
+
+The link is shown only now. It works until `--expires` passes (at most 30d) or hutch share rm revokes it, which also ends every browser it was opened in. Shares are refused while the box's inbound is locked. Making the preview listener reachable from outside your network is up to you; see docs/networking.md.
+
+```text
+hutch share <box> <port> [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--expires <string>` | how long the link works, such as 1h, 24h or 7d (at most 30d) (default `24h`) |
+| `--json` | print as JSON |
+
+### hutch share ls
+
+List a box's share links.
+
+```text
+hutch share ls <box> [flags]
+```
+
+Also: `list`.
+
+| Flag | |
+| --- | --- |
+| `--json` | print as JSON |
+
+### hutch share rm
+
+Revoke a share link, and end every browser it was opened in.
+
+```text
+hutch share rm <box> <share>
+```
+
+Also: `revoke`.
+
 ### hutch shell
 
 Open a terminal running bash in a box, and attach to it.

@@ -105,6 +105,9 @@ const (
 	WebhookList = "webhook.list"
 	WebhookRm   = "webhook.rm"
 	WebhookTest = "webhook.test"
+	ShareCreate = "share.create"
+	ShareList   = "share.list"
+	ShareRm     = "share.rm"
 	APIInfo     = "api.info"
 	WebLogin    = "web.login"
 	// MCPMessage is one MCP JSON-RPC message for hutchd's MCP server, with all
@@ -1441,6 +1444,41 @@ type WebhookAddParams struct {
 type WebhookAddResult struct {
 	Webhook Webhook `json:"webhook"`
 	Secret  string  `json:"secret"`
+}
+
+// PortShare is a revocable link to one box port on the preview listener. Its
+// key is returned only when it's created.
+type PortShare struct {
+	ID       string     `json:"id"`
+	Box      string     `json:"box"`
+	Port     int        `json:"port"`
+	Created  time.Time  `json:"created"`
+	Expires  time.Time  `json:"expires"`
+	LastUsed *time.Time `json:"last_used,omitempty"`
+}
+
+type ShareCreateParams struct {
+	Box  string `json:"box"`
+	Port int    `json:"port"`
+	// ExpiresIn is a duration such as 24h or 7d: 24h when empty, at most 30d.
+	ExpiresIn string `json:"expires_in,omitempty" doc:"How long the link works, such as 1h, 24h or 7d (default 24h, at most 30d)"`
+}
+
+type ShareCreateResult struct {
+	Share PortShare `json:"share"`
+	// URL opens the port for anyone who has it; Path is the same link without
+	// its origin, for a caller that reaches the preview listener by another name.
+	URL  string `json:"url" doc:"The share link on the preview listener; shown only now"`
+	Path string `json:"path" doc:"The share link's path and query, for building it on another origin"`
+}
+
+type ShareListParams struct {
+	Box string `json:"box"`
+}
+
+type ShareRmParams struct {
+	Box string `json:"box"`
+	ID  string `json:"id"`
 }
 
 type APIInfoResult struct {
