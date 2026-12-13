@@ -150,7 +150,7 @@ func setupCommands() []*cobra.Command {
 			return enc.Encode(public)
 		}),
 	}
-	machineCmd.AddCommand(machineAddCommand(), machineRmCommand(), machineDrainCommand(true), machineDrainCommand(false), machineLogsCommand(), machineResetCommand(), machineLeadCommand(), forgetStaleCommand(), bucketCmd, gc, upgradeCommand(), restoreCommand(), addComputerCommand(), joinCommand(), identity)
+	machineCmd.AddCommand(machineAddCommand(), machineRmCommand(), machineDrainCommand(true), machineDrainCommand(false), machineLogsCommand(), machineResetCommand(), machineLeadCommand(), forgetStaleCommand(), bucketCmd, gc, upgradeCommand(), restoreCommand(), addComputerCommand(), joinCommand(), machineTailnetCommand(), identity)
 	return []*cobra.Command{setupCommand(), machineCmd}
 }
 

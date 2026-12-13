@@ -1008,6 +1008,44 @@ hutch machine rm <name> [flags]
 | `--down` | with `--lost`: go on when the machine can't be fenced over SSH, as it's off |
 | `--lost` | the machine is gone: bring its boxes back elsewhere from the bucket |
 
+### hutch machine tailnet
+
+The lead can join your tailnet itself, as an embedded Tailscale node named `hutch-<machine>`, with no tailscaled installed: the console, /v1 and box previews are then reachable from your laptop or phone on the tailnet, alongside api.listen. You still sign in to the console (hutch web prints a link).
+
+hutch machine tailnet its state and URL hutch machine tailnet up join, approving the node in a browser hutch machine tailnet up `--auth-key` - join with an auth key read from stdin hutch machine tailnet down leave: the node logs out and its listeners close.
+
+The node's state stays in the lead's database, so after hutch machine lead the new lead is the same node, under the same name.
+
+```text
+hutch machine tailnet [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--json` | print as JSON |
+
+### hutch machine tailnet down
+
+Leave the tailnet: the node logs out, its listeners close, and its state is deleted.
+
+```text
+hutch machine tailnet down
+```
+
+### hutch machine tailnet up
+
+Join the lead to your tailnet, with an auth key or by approving it in a browser.
+
+```text
+hutch machine tailnet up [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--auth-key <string>` | a Tailscale or Headscale auth key, or - to read it from stdin; stored sealed on the lead |
+| `--control-url <string>` | the coordination server, for Headscale (default: Tailscale's) |
+| `--wait <duration>` | how long to wait for the node to join, or for you to approve it (default `5m0s`) |
+
 ### hutch machine undrain
 
 Let a draining machine take new boxes again.
