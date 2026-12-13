@@ -881,10 +881,18 @@ type Report struct {
 	// again, since its last report, as its disk filled and emptied.
 	DiskPaused  []string `json:"disk_paused,omitempty"`
 	DiskResumed []string `json:"disk_resumed,omitempty"`
-	Crashed     []Crash  `json:"crashed,omitempty"`
+	// WokeCold records successful cold wakes after the machine refused a memory snapshot.
+	WokeCold []ColdWake `json:"woke_cold,omitempty"`
+	Crashed  []Crash    `json:"crashed,omitempty"`
 	// Usage is what the worker's keys proxy counted for its boxes since it
 	// started; the lead shows it in hutch auth usage.
 	Usage []keys.Usage `json:"usage,omitempty"`
+}
+
+// ColdWake names a box whose processes restarted, and why its snapshot was refused.
+type ColdWake struct {
+	Box    string `json:"box"`
+	Reason string `json:"reason"`
 }
 
 // Crash is a box whose VM died and was rolled back to its snapshot from Since

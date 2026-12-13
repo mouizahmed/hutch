@@ -252,4 +252,51 @@ test "$status" = 502 || { echo "expected proxy refusal, got $status" >&2; exit 1
 		t.Fatal("cold boot changed this box's identity")
 	}
 	t.Log("archive and cold boot preserved files and box identity")
+
+	t.Run("refused snapshot notifies", func(t *testing.T) {
+		if os.Getenv("HUTCH_TEST_BACKEND") != "firecracker" {
+			t.Skip("Firecracker snapshot refusal")
+		}
+		out := "/tmp/" + child + "-cold-wake"
+		var before api.Configs
+		mustCall(t, api.ConfigGet, struct{}{}, &before)
+		var written api.ConfigPutResult
+		mustCall(t, api.ConfigPut, api.ConfigPutParams{Name: "user", BaseVersion: before.User.Version,
+			Content: "version = 1\nnotify.command = 'echo \"$HUTCH_EVENT $HUTCH_BOX $HUTCH_MESSAGE\" >> " + out + "'\n"}, &written)
+		if written.Conflict {
+			t.Fatal("notify config conflict")
+		}
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			if err := call(ctx, api.ConfigPut, api.ConfigPutParams{Name: "user", BaseVersion: written.Doc.Version, Content: before.User.Content}, nil); err != nil {
+				t.Errorf("restore notify config: %v", err)
+			}
+			remote(t, "rm", "-f", out)
+		})
+		// A real Firecracker 400 exercises Worker.Wake, the agent's next Report,
+		// and the lead's notify.command, including wakes triggered by a stream.
+		mustCall(t, api.BoxSleep, api.IDParams{ID: child}, &clone)
+		vmstate := fmt.Sprintf("/var/lib/hutch/boxes/%s/snapshots/%d/vmstate", child, clone.Generation)
+		remote(t, "sh", "-c", "'printf refused > "+vmstate+"'")
+		if got := inBox(t, child, "cat /workspace/marker"); got != "child" {
+			t.Fatalf("refused snapshot lost its disk: %q", got)
+		}
+		deadline := time.Now().Add(45 * time.Second)
+		for {
+			line := remote(t, "sh", "-c", "'cat "+out+" 2>/dev/null || true'")
+			if strings.Contains(line, "woke-cold "+child+" ") {
+				if strings.Count(line, "woke-cold ") != 1 || !strings.Contains(line, "processes restarted from its disk") ||
+					!strings.Contains(line, "firecracker PUT /snapshot/load: 400") {
+					t.Fatalf("cold wake notification: %q", line)
+				}
+				t.Log(line)
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("no cold wake notification: %q", line)
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+	})
 }

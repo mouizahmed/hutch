@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/firecracker"
 )
 
@@ -20,14 +21,24 @@ type wakeRuntime struct {
 	boxRuntime
 	w        *Worker
 	wakeErr  error
+	coldErr  error
 	coldDisk string
 	colds    int
 }
 
-func (r *wakeRuntime) wake(context.Context, *Box, string) error { return r.wakeErr }
+func (r *wakeRuntime) wake(_ context.Context, b *Box, _ string) error {
+	if r.wakeErr != nil {
+		return r.wakeErr
+	}
+	b.State = Running
+	return r.w.save(b)
+}
 
 func (r *wakeRuntime) coldStart(_ context.Context, b *Box) error {
 	r.colds++
+	if r.coldErr != nil {
+		return r.coldErr
+	}
 	disk, err := os.ReadFile(filepath.Join(r.w.boxDir(b.ID), "rootfs.ext4"))
 	r.coldDisk = string(disk)
 	b.State = Running
@@ -39,12 +50,17 @@ func (r *wakeRuntime) coldStart(_ context.Context, b *Box) error {
 // Any other wake failure leaves the box asleep with its snapshot.
 func TestWakeColdWhenSnapshotRefused(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		wakeErr error
-		cold    bool
+		name     string
+		wakeErr  error
+		cold     bool
+		archived bool
+		coldErr  error
 	}{
-		{"refused", fmt.Errorf("%w: firecracker PUT /snapshot/load: 400 Bad Request: Failed to set all KVM MSRs", errSnapshotRefused), true},
-		{"other", errors.New("guest: no answer from hutch-guest"), false},
+		{name: "refused", wakeErr: fmt.Errorf("%w: firecracker PUT /snapshot/load: 400 Bad Request: Failed to set all KVM MSRs", errSnapshotRefused), cold: true},
+		{name: "other", wakeErr: errors.New("guest: no answer from hutch-guest")},
+		{name: "warm"},
+		{name: "archived", cold: true, archived: true},
+		{name: "cold boot failed", wakeErr: errSnapshotRefused, cold: true, coldErr: errors.New("cold boot failed")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := &Worker{Root: t.TempDir(), FCVersion: "v1.17.0", vendor: "intel"}
@@ -70,16 +86,43 @@ func TestWakeColdWhenSnapshotRefused(t *testing.T) {
 			if err := clone(filepath.Join(gen, "mem"), filepath.Join(w.Root, "probe")); err != nil {
 				t.Skipf("needs a filesystem with reflink (run with TMPDIR on XFS or btrfs): %v", err)
 			}
-			if err := w.save(&Box{ID: "b", State: Asleep, Generation: 3, FCVersion: w.FCVersion, Class: w.Class()}); err != nil {
+			state := Asleep
+			if tc.archived {
+				state = Archived
+			}
+			if err := w.save(&Box{ID: "b", State: state, Generation: 3, FCVersion: w.FCVersion, Class: w.Class()}); err != nil {
 				t.Fatal(err)
 			}
-			rt := &wakeRuntime{w: w, wakeErr: tc.wakeErr}
+			rt := &wakeRuntime{w: w, wakeErr: tc.wakeErr, coldErr: tc.coldErr}
 			w.fake = rt
 
 			b, err := w.Wake(t.Context(), "b")
+			report := api.Report{WokeCold: w.TakeColdWakes()}
+			if tc.cold && !tc.archived && tc.coldErr == nil {
+				if len(report.WokeCold) != 1 || report.WokeCold[0].Box != "b" || report.WokeCold[0].Reason != tc.wakeErr.Error() {
+					t.Fatalf("report = %+v; want the refused snapshot's box and reason", report.WokeCold)
+				}
+			} else if len(report.WokeCold) != 0 {
+				t.Fatalf("wake without a successful refused-snapshot fallback reported %+v", report.WokeCold)
+			}
+			if next := w.TakeColdWakes(); len(next) != 0 {
+				t.Fatalf("next report repeated cold wakes: %+v", next)
+			}
 			saved, loadErr := w.load("b")
 			if loadErr != nil {
 				t.Fatal(loadErr)
+			}
+			if tc.coldErr != nil {
+				if !errors.Is(err, tc.coldErr) || saved.State != Archived {
+					t.Fatalf("failed cold boot = %v, saved %s; want cold boot error and archived", err, saved.State)
+				}
+				return
+			}
+			if tc.archived || tc.wakeErr == nil {
+				if err != nil || b.State != Running || (rt.colds == 1) != tc.cold {
+					t.Fatalf("Wake = %+v, %v, cold starts %d", b, err, rt.colds)
+				}
+				return
 			}
 			if !tc.cold {
 				if err == nil || rt.colds != 0 || saved.State != Asleep || saved.Generation != 3 {
