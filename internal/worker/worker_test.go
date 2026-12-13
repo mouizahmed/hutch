@@ -608,3 +608,9 @@ func TestGuestRestoreRecordsProtocol(t *testing.T) {
 		t.Fatalf("guest protocol = %d, want the guest's 3", b.GuestProto)
 	}
 }
+
+func TestRestoreGuestTimeout(t *testing.T) {
+	if restoreGuestTimeout < 30*time.Second {
+		t.Fatalf("restoreGuestTimeout = %v, want at least 30s for cold-cache restores on 4 GB hosts (HUTCH-213)", restoreGuestTimeout)
+	}
+}
