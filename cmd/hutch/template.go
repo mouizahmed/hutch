@@ -206,6 +206,18 @@ func convertSetup(dir string) (bool, error) {
 	return true, os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte(convertedDockerfile), 0o644)
 }
 
+// projectIDFor maps a slug from hutch project ls to its project ID. An ID, or
+// anything unknown, comes back as it is.
+func projectIDFor(ps []api.Project, ref string) string {
+	if slices.ContainsFunc(ps, func(p api.Project) bool { return p.ID == ref }) {
+		return ref
+	}
+	if i := slices.IndexFunc(ps, func(p api.Project) bool { return p.Slug == ref }); i >= 0 {
+		return ps[i].ID
+	}
+	return ref
+}
+
 func projectCommands() *cobra.Command {
 	proj := &cobra.Command{Use: "project", Short: "Manage projects on the machine", GroupID: "projects"}
 	var yes bool
@@ -228,7 +240,12 @@ func projectCommands() *cobra.Command {
 			if !yes && !(term.IsTerminal(int(os.Stdin.Fd())) && confirm("Remove "+id+" and all its template versions from the machine?")) {
 				return errors.New("not removed (pass --yes to skip the question)")
 			}
-			if err := rpc.Call(ctx, sess, api.ProjectRm, api.ProjectParams{Project: id}, nil); err != nil {
+			// ls shows slugs, so take one as well as the ID.
+			var ps []api.Project
+			if err := rpc.Call(ctx, sess, api.ProjectList, struct{}{}, &ps); err != nil {
+				return err
+			}
+			if err := rpc.Call(ctx, sess, api.ProjectRm, api.ProjectParams{Project: projectIDFor(ps, id)}, nil); err != nil {
 				return err
 			}
 			fmt.Println(id, "removed")
