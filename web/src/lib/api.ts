@@ -589,6 +589,17 @@ export interface UserLayerFile {
   sealed?: string[];
 }
 
+/** The models one login or provider offers (GET /v1/models). */
+export interface ModelList {
+  name: string;
+  kind: "oauth" | "api_key" | "provider" | "agent";
+  protocol?: string;
+  agents: string[];
+  source: "agent" | "provider" | "adapter";
+  note?: string;
+  models: Array<{ id: string; agents: string[] }>;
+}
+
 export interface AgentInfo {
   name: string;
   builtin: boolean;
@@ -1142,6 +1153,9 @@ export class HutchAPI {
   }
   listAgents() {
     return this.request<AgentInfo[]>("/v1/agents");
+  }
+  listModels() {
+    return this.request<{ lists: ModelList[] }>("/v1/models");
   }
 
   getConfig() {

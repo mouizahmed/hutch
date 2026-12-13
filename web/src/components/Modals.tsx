@@ -16,6 +16,7 @@ import {
   type CreateBoxRequest,
   type CreateThreadOptions,
   type CreatedBox,
+  type ModelList,
   type Project,
   type Snapshot,
   type Worker,
@@ -107,12 +108,32 @@ export function CreateBoxModal({
   const [agent, setAgent] = useState(agents[0] ?? "");
   const [model, setModel] = useState("");
   const [provider, setProvider] = useState("");
+  const [modelLists, setModelLists] = useState<ModelList[]>([]);
   const [cmd, setCmd] = useState("bash");
   const [prompt, setPrompt] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [planning, setPlanning] = useState(false);
   const [plan, setPlan] = useState<BoxPlan | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.listModels().then(
+      (res) => setModelLists(res.lists),
+      () => setModelLists([]),
+    );
+  }, []);
+  // The models the chosen agent runs: from the chosen provider, or else its logins.
+  const providerName = provider.trim().replace(/^provider\//, "");
+  const modelOptions = [
+    ...new Set(
+      modelLists
+        .filter((l) => (providerName ? l.name === `provider/${providerName}` : l.kind !== "provider"))
+        .flatMap((l) => l.models.filter((m) => m.agents.includes(agent)).map((m) => m.id)),
+    ),
+  ];
+  const providerOptions = modelLists
+    .filter((l) => l.kind === "provider" && l.agents.includes(agent))
+    .map((l) => l.name.replace(/^provider\//, ""));
 
   const selectSource = (source: typeof sourceType) => {
     setSourceType(source);
@@ -321,11 +342,33 @@ export function CreateBoxModal({
               </div>
               <div>
                 <label className={label}>Model</label>
-                <input value={model} onChange={(e) => setModel(e.target.value)} placeholder="agent default" className={field} />
+                <input
+                  value={model}
+                  onChange={(e) => setModel(e.target.value)}
+                  placeholder="agent default"
+                  list="new-box-models"
+                  className={field}
+                />
+                <datalist id="new-box-models">
+                  {modelOptions.map((id) => (
+                    <option key={id} value={id} />
+                  ))}
+                </datalist>
               </div>
               <div>
                 <label className={label}>Provider</label>
-                <input value={provider} onChange={(e) => setProvider(e.target.value)} placeholder="none" className={field} />
+                <input
+                  value={provider}
+                  onChange={(e) => setProvider(e.target.value)}
+                  placeholder="none"
+                  list="new-box-providers"
+                  className={field}
+                />
+                <datalist id="new-box-providers">
+                  {providerOptions.map((name) => (
+                    <option key={name} value={name} />
+                  ))}
+                </datalist>
               </div>
             </div>
             <div>
