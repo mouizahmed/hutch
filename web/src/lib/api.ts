@@ -634,6 +634,14 @@ export interface Webhook {
 
 export const WEBHOOK_EVENTS = ["created", "asleep", "awake", "removed", "failed", "attention", "finished"];
 
+export interface NotifyTestResult {
+  ok: boolean;
+  exit_code: number;
+  stdout: string;
+  stderr: string;
+  error?: string;
+}
+
 export interface SessionInfo {
   authenticated: boolean;
   token?: APIToken;
@@ -1270,6 +1278,9 @@ export class HutchAPI {
   }
   testWebhook(id: string) {
     return this.request<Webhook>(`/v1/webhooks/${encodeURIComponent(id)}/test`, { method: "POST" });
+  }
+  testNotify() {
+    return this.request<NotifyTestResult>("/v1/notify/test", { method: "POST" });
   }
 
   // Cookie-authenticated WS URL (no ?token= in URL or browser history!).

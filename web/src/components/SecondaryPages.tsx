@@ -20,6 +20,7 @@ import {
   type AuthEntry,
   type Box,
   type Configs,
+  type NotifyTestResult,
   type Snapshot,
   type Webhook,
   type Worker,
@@ -1037,6 +1038,9 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
   const [valErrors, setValErrors] = useState<Array<{ line: number; message: string }>>([]);
   const [valOk, setValOk] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [testingNotify, setTestingNotify] = useState(false);
+  const [notifyResult, setNotifyResult] = useState<NotifyTestResult | null>(null);
+  const [notifyError, setNotifyError] = useState<string | null>(null);
 
   const readDoc = (c: Configs, t: ConfigTarget) => {
     if (t.kind === "user") return c.user;
@@ -1107,6 +1111,21 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
       setError(errText(err, "Failed to save configuration"));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleTestNotify = async () => {
+    setTestingNotify(true);
+    setNotifyError(null);
+    setNotifyResult(null);
+    try {
+      const res = await api.testNotify();
+      setNotifyResult(res);
+      onNotify(res.ok ? "Test notification sent" : `notify.command exited with status ${res.exit_code}`);
+    } catch (err) {
+      setNotifyError(errText(err, "Failed to send test notification"));
+    } finally {
+      setTestingNotify(false);
     }
   };
 
@@ -1234,6 +1253,56 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
           placeholder={loading ? "Loading..." : "# Hutch TOML config"}
           className="min-h-[420px] w-full resize-y bg-surface p-4 font-mono text-[12.5px] leading-6 text-ink placeholder-ink-3"
         />
+      </div>
+
+      <div className="mt-6 rounded-[2px] border border-line bg-surface p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-[16px] font-medium">Notifications</h2>
+            <p className="mt-0.5 text-[13px] text-ink-2">
+              Run <code className="font-mono text-ink">notify.command</code> from{" "}
+              <code className="font-mono text-ink">user.toml</code> with a test event.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={testingNotify}
+            onClick={() => void handleTestNotify()}
+            className="h-10 rounded-[2px] border border-line-2 px-4 text-[13.5px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-40"
+          >
+            {testingNotify ? "Sending..." : "Send test"}
+          </button>
+        </div>
+
+        {notifyError && (
+          <div className="mt-3 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12.5px] text-err">
+            {notifyError}
+          </div>
+        )}
+
+        {notifyResult && (
+          <div className="mt-3 space-y-2 rounded-[2px] border border-line-2 bg-surface-2 p-3 font-mono text-[12px]">
+            <div className={notifyResult.ok ? "text-ok" : "text-err"}>
+              Exit status: {notifyResult.exit_code}
+              {notifyResult.exit_code < 0 && notifyResult.error ? ` (${notifyResult.error})` : ""}
+            </div>
+            {notifyResult.stdout && (
+              <div>
+                <div className="text-ink-3">stdout</div>
+                <pre className="mt-0.5 whitespace-pre-wrap break-words text-ink">{notifyResult.stdout}</pre>
+              </div>
+            )}
+            {notifyResult.stderr && (
+              <div>
+                <div className="text-ink-3">stderr</div>
+                <pre className="mt-0.5 whitespace-pre-wrap break-words text-err">{notifyResult.stderr}</pre>
+              </div>
+            )}
+            {!notifyResult.stdout && !notifyResult.stderr && (
+              <div className="text-ink-3">(no output)</div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

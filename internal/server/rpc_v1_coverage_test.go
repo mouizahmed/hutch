@@ -110,7 +110,7 @@ var rpcV1Coverage = map[string]rpcCoverage{
 	api.Doctor:       noRoute("gap: HUTCH-46"),
 	api.KeysIdentity: noRoute("gap: HUTCH-52"),
 	api.MachineLead:  noRoute("gap: HUTCH-48"),
-	api.NotifyTest:   noRoute("gap: HUTCH-55"),
+	api.NotifyTest:   viaRoute("POST /v1/notify/test"),
 	api.ServerGC:     noRoute("gap: HUTCH-47"),
 }
 

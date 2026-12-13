@@ -1020,6 +1020,22 @@ hutch models [flags]
 | --- | --- |
 | `--json` | print as JSON |
 
+### hutch notify
+
+Test desktop or phone notifications.
+
+### hutch notify test
+
+Run notify.command with a test event now, once.
+
+```text
+hutch notify test [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--json` | print as JSON |
+
 ### hutch setup
 
 Set up a machine you reach over SSH to run your boxes. It checks the machine, installs what's missing (packages, Firecracker, gVisor, BuildKit, hutchd as a service, the default image), makes it your machine, offers a bucket, and ends with hutch doctor. Run it again to update hutchd; boxes and state are kept.
