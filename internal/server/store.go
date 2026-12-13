@@ -300,6 +300,7 @@ var migrations = []string{
 	// A box's last git report (guestproto.GitStatus as JSON), so a sleeping box's
 	// unpushed work is still known after hutchd restarts.
 	`ALTER TABLE box_git ADD COLUMN status TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE boxes ADD COLUMN uploaded INTEGER NOT NULL DEFAULT 0`,
 }
 
 func openStore(path string, userKey durable.Key) (*store, error) {
@@ -391,17 +392,17 @@ func (s *store) workers() ([]api.Worker, error) {
 }
 
 const putBoxSQL = `
-	INSERT INTO boxes (id, worker_id, state, image, vcpus, mem_mib, generation, class, reach_ip, created, updated, state_since)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	INSERT INTO boxes (id, worker_id, state, image, vcpus, mem_mib, generation, uploaded, class, reach_ip, created, updated, state_since)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(id) DO UPDATE SET worker_id = excluded.worker_id, state = excluded.state, generation = excluded.generation,
-		vcpus = excluded.vcpus, mem_mib = excluded.mem_mib,
+		uploaded = excluded.uploaded, vcpus = excluded.vcpus, mem_mib = excluded.mem_mib,
 		class = excluded.class, reach_ip = excluded.reach_ip, updated = excluded.updated,
 		state_since = CASE WHEN boxes.state = excluded.state THEN boxes.state_since ELSE excluded.updated END`
 
 func (s *store) putBox(b api.Box) error {
 	now := time.Now().UTC()
 	_, err := s.exec(putBoxSQL,
-		b.ID, b.Worker, b.State, b.Image, b.VCPUs, b.MemMiB, b.Generation, b.Class, b.ReachIP, b.Created, now, now)
+		b.ID, b.Worker, b.State, b.Image, b.VCPUs, b.MemMiB, b.Generation, b.Uploaded, b.Class, b.ReachIP, b.Created, now, now)
 	return err
 }
 
@@ -415,7 +416,7 @@ func (s *store) putBoxExpiring(b api.Box, expires time.Time) error {
 	defer tx.Rollback()
 	now := time.Now().UTC()
 	if _, err := tx.Exec(putBoxSQL,
-		b.ID, b.Worker, b.State, b.Image, b.VCPUs, b.MemMiB, b.Generation, b.Class, b.ReachIP, b.Created, now, now); err != nil {
+		b.ID, b.Worker, b.State, b.Image, b.VCPUs, b.MemMiB, b.Generation, b.Uploaded, b.Class, b.ReachIP, b.Created, now, now); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`INSERT OR REPLACE INTO box_expiry (box_id, expires) VALUES (?, ?)`, b.ID, expires.UTC()); err != nil {
@@ -505,7 +506,7 @@ func (s *store) deleteBox(id, why string) error {
 	return nil
 }
 
-const boxSelect = `SELECT id, worker_id, state, boxes.image, vcpus, mem_mib, generation, class, reach_ip, created,
+const boxSelect = `SELECT id, worker_id, state, boxes.image, vcpus, mem_mib, generation, uploaded, class, reach_ip, created,
 	COALESCE(m.project_id, ''), COALESCE(m.kind, ''), COALESCE(g.branch, ''), COALESCE(g.base, ''), path, threads,
 	COALESCE(m.uid, ''), COALESCE(m.owner, ''), x.expires
 	FROM boxes LEFT JOIN box_meta m ON m.box_id = boxes.id LEFT JOIN box_git g ON g.box_id = boxes.id
@@ -518,7 +519,7 @@ type rowScanner interface {
 func scanBox(s rowScanner) (api.Box, error) {
 	var b api.Box
 	var expires sql.NullTime
-	err := s.Scan(&b.ID, &b.Worker, &b.State, &b.Image, &b.VCPUs, &b.MemMiB, &b.Generation, &b.Class, &b.ReachIP, &b.Created, &b.Project, &b.Kind, &b.Branch, &b.Base, &b.Path, threadsJSON{&b.Threads}, &b.UID, &b.Owner, &expires)
+	err := s.Scan(&b.ID, &b.Worker, &b.State, &b.Image, &b.VCPUs, &b.MemMiB, &b.Generation, &b.Uploaded, &b.Class, &b.ReachIP, &b.Created, &b.Project, &b.Kind, &b.Branch, &b.Base, &b.Path, threadsJSON{&b.Threads}, &b.UID, &b.Owner, &expires)
 	if expires.Valid {
 		t := expires.Time.UTC()
 		b.Expires = &t
@@ -586,7 +587,7 @@ func (s *store) syncWorkerBoxes(workerID string, boxes []api.Box, copies []strin
 		defer stmt.Close()
 		now := time.Now().UTC()
 		for _, b := range boxes {
-			if _, err := stmt.Exec(b.ID, workerID, b.State, b.Image, b.VCPUs, b.MemMiB, b.Generation, b.Class, b.ReachIP, b.Created, now, now); err != nil {
+			if _, err := stmt.Exec(b.ID, workerID, b.State, b.Image, b.VCPUs, b.MemMiB, b.Generation, b.Uploaded, b.Class, b.ReachIP, b.Created, now, now); err != nil {
 				return err
 			}
 		}

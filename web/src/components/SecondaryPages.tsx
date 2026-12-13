@@ -105,7 +105,7 @@ function BucketPanel({
           <div>
             <div className="text-[14.5px] font-medium text-ink">No backup bucket configured</div>
             <p className="mt-1 text-[13px] text-ink-2">
-              {bucket.warning || "Losing this machine loses its boxes and templates."} Set up a bucket from the CLI:{" "}
+              Losing this machine loses its boxes and templates. Set up a bucket from the CLI:{" "}
               <code className="font-mono text-ink">hutch machine bucket</code>
             </p>
           </div>

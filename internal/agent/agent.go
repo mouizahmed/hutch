@@ -60,6 +60,7 @@ func Start(ctx context.Context, w *worker.Worker, name string, dir link.Dir) *Ag
 	w.Recover(ctx)
 	u := newUploader(w)
 	m := newMonitor(w, u)
+	u.onUpload = m.kick
 	a := &Agent{w: w, m: m, dir: dir}
 	kp.Lead = leadKeys{a}
 	u.lead = leadKeys{a}.call

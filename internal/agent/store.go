@@ -36,7 +36,8 @@ type uploader struct {
 	vault atomic.Pointer[vault]
 	kicks chan struct{}
 	// lead calls the lead, for a worker without the bucket's key.
-	lead func(ctx context.Context, method string, params, out any) error
+	lead     func(ctx context.Context, method string, params, out any) error
+	onUpload func()
 }
 
 func newUploader(w *worker.Worker) *uploader {
@@ -129,6 +130,9 @@ func (u *uploader) run(ctx context.Context) {
 				continue
 			}
 			delete(failed, b.ID)
+			if u.onUpload != nil {
+				u.onUpload()
+			}
 			var parts []string
 			for _, name := range []string{"rootfs.ext4", "mem", "vmstate"} {
 				if f, ok := st[name]; ok {

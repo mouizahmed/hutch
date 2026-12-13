@@ -53,8 +53,9 @@ type monitor struct {
 	settings atomic.Pointer[api.WorkerSettingsParams] // from the server
 	defaults worker.Idle                              // for boxes created without a policy
 	kicks    chan struct{}
-	mu       sync.Mutex
-	seen     map[string]*boxActivity
+	mu               sync.Mutex
+	seen             map[string]*boxActivity
+	reportedUploaded map[string]int
 
 	// dials counts each box's open forwarded connections; dialed is when its last
 	// one opened or closed. A box serving them is in use.
@@ -88,7 +89,7 @@ func (m *monitor) dialing(box string) (int, time.Time) {
 
 func newMonitor(w *worker.Worker, u *uploader) *monitor {
 	d := config.New()
-	m := &monitor{w: w, uploads: u, kicks: make(chan struct{}, 1), seen: map[string]*boxActivity{}, dials: map[string]int{}, dialed: map[string]time.Time{},
+	m := &monitor{w: w, uploads: u, kicks: make(chan struct{}, 1), seen: map[string]*boxActivity{}, reportedUploaded: map[string]int{}, dials: map[string]int{}, dialed: map[string]time.Time{},
 		defaults: worker.Idle{Timeout: d.Duration("idle_timeout"), CPUThreshold: d.Percent("idle.cpu_threshold")}}
 	// Defaults until the server sends its settings, which may never come if the
 	// server can't resolve its config.
@@ -172,6 +173,16 @@ func (m *monitor) check(ctx context.Context, server *atomic.Pointer[yamux.Sessio
 			continue
 		}
 		if !m.w.Alive(b) {
+			if b.Uploaded > 0 {
+				m.mu.Lock()
+				already := m.reportedUploaded[b.ID] == b.Uploaded
+				m.mu.Unlock()
+				if !already {
+					reportMu.Lock()
+					report.Boxes = append(report.Boxes, api.BoxReport{Box: toAPI(m.w, b)})
+					reportMu.Unlock()
+				}
+			}
 			continue
 		}
 		running[b.ID] = true
@@ -238,6 +249,23 @@ func (m *monitor) check(ctx context.Context, server *atomic.Pointer[yamux.Sessio
 		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		if err := rpc.Call(rctx, sess, api.WorkerReport, report, nil); err != nil {
 			log.Printf("idle: report: %v", err)
+		} else {
+			live := map[string]bool{}
+			for _, b := range boxes {
+				live[b.ID] = true
+			}
+			m.mu.Lock()
+			for id := range m.reportedUploaded {
+				if !live[id] {
+					delete(m.reportedUploaded, id)
+				}
+			}
+			for _, br := range report.Boxes {
+				if br.Box.Uploaded > 0 {
+					m.reportedUploaded[br.Box.ID] = br.Box.Uploaded
+				}
+			}
+			m.mu.Unlock()
 		}
 		cancel()
 	}
