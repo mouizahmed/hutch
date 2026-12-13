@@ -13,6 +13,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/headless"
+	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/mcpserver"
 	"github.com/mouizahmed/hutch/internal/version"
 )
@@ -461,6 +462,9 @@ var apiOps = map[string]map[string]apiOp{
 	},
 	"/v1/auth/usage": {
 		"get": {summary: "Agent subscription usage per login (admin)", resp: ty[api.AuthUsageResult]()},
+	},
+	"/v1/keys/identity": {
+		"get": {summary: "Read the machine's issuer and public JSON Web Key Set for verifying box identities (admin)", resp: ty[keys.PublicIdentity]()},
 	},
 	"/v1/auth/oauth": {
 		"get":  {summary: "List adapters for the OAuth login wizard (admin)", resp: ty[[]oauthAdapter]()},

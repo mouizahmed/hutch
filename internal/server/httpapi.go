@@ -139,6 +139,7 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("POST /v1/config/validate", s.withMachineAuth("admin", s.httpConfigValidate))
 	mux.HandleFunc("GET /v1/auth/status", s.withMachineAuth("admin", s.httpAuthStatus))
 	mux.HandleFunc("GET /v1/auth/usage", s.withMachineAuth("admin", s.httpAuthUsage))
+	mux.HandleFunc("GET /v1/keys/identity", s.withMachineAuth("admin", s.httpKeysIdentity))
 	mux.HandleFunc("POST /v1/auth", s.withMachineAuth("admin", s.httpAuthSet))
 	mux.HandleFunc("DELETE /v1/auth", s.withMachineAuth("admin", s.httpAuthRm))
 	mux.HandleFunc("GET /v1/auth/oauth", s.withMachineAuth("admin", s.httpOAuthAdapters))
