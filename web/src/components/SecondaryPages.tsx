@@ -697,11 +697,12 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
         api.oauthAdapters().catch(() => []),
       ]);
       return {
-        entries: authRes.entries as AuthEntry[],
-        agents: agentList as AgentInfo[],
-        usage: usageRes.usage as Array<{ adapter: string; requests: number; last?: string | undefined }>,
+        // An empty list can arrive as null.
+        entries: (authRes.entries ?? []) as AuthEntry[],
+        agents: (agentList ?? []) as AgentInfo[],
+        usage: (usageRes.usage ?? []) as Array<{ box: string; login: string; requests: number }>,
         // Adapters hutchd can sign in to, so a row can offer "Log in".
-        oauthReady: new Set(oauthList.filter((a) => a.flow).map((a) => a.name)),
+        oauthReady: new Set((oauthList ?? []).filter((a) => a.flow).map((a) => a.name)),
       };
     },
     [],
@@ -829,7 +830,8 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
               </tr>
             ) : (
               entries.map((e) => {
-                const u = usage.find((x) => x.adapter === e.name);
+                // Usage comes per box and login (an API key's as auth/<name>); a row shows its total.
+                const requests = usage.filter((x) => x.login === e.name || x.login === `auth/${e.name}`).reduce((n, x) => n + x.requests, 0);
                 const good = e.health === "valid" || e.health === "api_key";
                 return (
                   <tr key={e.name} className="hover:bg-surface-2">
@@ -841,7 +843,7 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
                     </td>
                     <td className="px-5 py-4 font-mono text-[12px] text-ink-2">{e.kind || "—"}</td>
                     <td className="px-5 py-4 font-mono text-[12px] text-ink-2">{e.protocol || "—"}</td>
-                    <td className="px-5 py-4 font-mono text-[12px] text-ink-2">{u ? u.requests : 0}</td>
+                    <td className="px-5 py-4 font-mono text-[12px] text-ink-2">{requests}</td>
                     <td className="px-5 py-4">
                       <span className="inline-flex items-center gap-1.5 font-mono text-[12px]">
                         <span

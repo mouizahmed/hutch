@@ -1258,7 +1258,7 @@ func (s *Server) usage() []keys.Usage {
 	s.mu.Unlock()
 	type key struct{ box, login string }
 	at := map[key]int{}
-	var out []keys.Usage
+	out := []keys.Usage{} // [] in JSON, not null
 	for _, u := range all {
 		k := key{u.Box, u.Login}
 		i, ok := at[k]

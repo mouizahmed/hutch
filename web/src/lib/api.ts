@@ -1224,7 +1224,7 @@ export class HutchAPI {
     });
   }
   authUsage() {
-    return this.request<{ usage: Array<{ adapter: string; requests: number; last?: string }> }>("/v1/auth/usage");
+    return this.request<{ usage: Array<{ box: string; login: string; requests: number }> | null }>("/v1/auth/usage");
   }
 
   listTokens(box?: string) {
