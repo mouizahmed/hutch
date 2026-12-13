@@ -381,12 +381,14 @@ type ServerInitParams struct {
 	Address string `json:"address,omitempty"`
 }
 
+// GCResult counts the snapshot manifests and chunks removed (or eligible in a preview).
 type GCResult struct {
-	Manifests int   `json:"manifests"`
-	Pruned    int   `json:"pruned"` // manifests removed by retention
-	Chunks    int   `json:"chunks"`
-	Deleted   int   `json:"deleted"`
-	Bytes     int64 `json:"bytes"`
+	Manifests   int   `json:"manifests"`
+	Pruned      int   `json:"pruned"` // manifests removed by retention or with no project record
+	PrunedBytes int64 `json:"pruned_bytes"`
+	Chunks      int   `json:"chunks"`
+	Deleted     int   `json:"deleted"`
+	Bytes       int64 `json:"bytes"` // chunk bytes
 }
 
 // Config documents the machine keeps: "machine" (the machine layer) and "user"

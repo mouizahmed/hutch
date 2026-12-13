@@ -115,7 +115,7 @@ var rpcV1Coverage = map[string]rpcCoverage{
 	api.BucketKey:   noRoute("CLI-only: rotating the bucket key requires the recovery passphrase and updates the local recovery file"),
 	api.MachineLead: noRoute("gap: HUTCH-48"),
 	api.NotifyTest:  viaRoute("POST /v1/notify/test"),
-	api.ServerGC:    noRoute("gap: HUTCH-47"),
+	api.ServerGC:    viaRoute("POST /v1/gc"),
 }
 
 // registeredRoutes returns every pattern registered with HandleFunc or Handle in

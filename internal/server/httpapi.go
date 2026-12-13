@@ -134,8 +134,9 @@ func (s *Server) HTTPHandler() http.Handler {
 	// Live SSE event stream.
 	mux.HandleFunc("GET /v1/events", s.withAuth("events", s.httpEvents))
 
-	// Config, bucket, auth health, and token management (admin only, never project-scoped).
+	// Config, bucket, garbage collection, auth health, and token management (admin only, never project-scoped).
 	mux.HandleFunc("GET /v1/bucket", s.withMachineAuth("admin", s.httpBucketGet))
+	mux.HandleFunc("POST /v1/gc", s.withMachineAuth("admin", s.httpGC))
 	mux.HandleFunc("GET /v1/config", s.withMachineAuth("admin", s.httpConfigGet))
 	mux.HandleFunc("PUT /v1/config", s.withMachineAuth("admin", s.httpConfigPut))
 	mux.HandleFunc("POST /v1/config/validate", s.withMachineAuth("admin", s.httpConfigValidate))

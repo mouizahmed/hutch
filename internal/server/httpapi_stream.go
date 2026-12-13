@@ -420,6 +420,28 @@ func (s *Server) httpBucketGet(w http.ResponseWriter, r *http.Request, _ *api.AP
 	writeJSON(w, http.StatusOK, res)
 }
 
+type gcHTTPRequest struct {
+	DryRun *bool `json:"dry_run"`
+}
+
+func (s *Server) httpGC(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	req, err := decodeBody[gcHTTPRequest](r, false)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.DryRun == nil {
+		writeJSONError(w, http.StatusBadRequest, "dry_run is required")
+		return
+	}
+	res, err := s.collectGarbage(r.Context(), *req.DryRun)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 func (s *Server) httpConfigGet(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	res, err := s.configGet(r.Context(), nil, nil)
 	if err != nil {

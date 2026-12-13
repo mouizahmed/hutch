@@ -646,10 +646,18 @@ func (s *Server) serverGC(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (a
 
 // gc applies box snapshot retention, then deletes the chunks nothing uses.
 func (s *Server) gc(ctx context.Context) (api.GCResult, error) {
+	return s.collectGarbage(ctx, false)
+}
+
+func (s *Server) collectGarbage(ctx context.Context, dryRun bool) (api.GCResult, error) {
 	s.gcMu.Lock()
 	defer s.gcMu.Unlock()
 	var r api.GCResult
-	if err := s.checkLead(ctx); err != nil {
+	if dryRun {
+		if lead := s.superseded.Load(); lead != nil {
+			return r, notLead(lead)
+		}
+	} else if err := s.checkLead(ctx); err != nil {
 		return r, err
 	}
 	st, err := s.bucketStore()
@@ -660,14 +668,27 @@ func (s *Server) gc(ctx context.Context) (api.GCResult, error) {
 	if err != nil {
 		return r, err
 	}
-	if r.Pruned, err = pruneBoxSnapshots(ctx, st.Bucket, int(cfg.Int("retention.box_checkpoints"))); err != nil {
+	pruned, err := pruneBoxSnapshots(ctx, st.Bucket, int(cfg.Int("retention.box_checkpoints")), dryRun)
+	skipped := make(map[string]bool, len(pruned))
+	for _, obj := range pruned {
+		r.Pruned++
+		r.PrunedBytes += obj.Size
+		if dryRun {
+			skipped[obj.Key] = true
+		}
+	}
+	if err != nil {
 		return r, err
 	}
-	s.pruneHeads(ctx)
-	var mu sync.Mutex
+	if !dryRun {
+		s.pruneHeads(ctx)
+	}
 	keys := map[string]durable.Key{}
-	keyFor := func(ctx context.Context, name string) (durable.Key, bool, error) {
-		parts := strings.Split(name, "/")
+	keyFor := func(ctx context.Context, obj bucket.Object) (durable.Key, bool, error) {
+		if skipped[obj.Key] {
+			return durable.Key{}, false, nil
+		}
+		parts := strings.Split(obj.Key, "/")
 		switch {
 		case len(parts) == 3 && parts[0] == "server" && parts[1] == "backups":
 			return s.master.ServerKey(), true, nil
@@ -679,14 +700,12 @@ func (s *Server) gc(ctx context.Context) (api.GCResult, error) {
 			}
 			return durable.Key{}, false, fmt.Errorf("unexpected object")
 		}
-		mu.Lock()
-		defer mu.Unlock()
 		if k, ok := keys[parts[1]]; ok {
 			return k, true, nil
 		}
 		id, err := st.GetObject(ctx, s.master.ServerKey(), "projects/"+parts[1]+"/id")
 		if errors.Is(err, bucket.ErrNotFound) {
-			return s.unrecorded(ctx, st, name, parts[1], keys)
+			return s.unrecorded(ctx, st, obj, parts[1], keys, dryRun, &r)
 		}
 		if err != nil {
 			return durable.Key{}, false, fmt.Errorf("project record: %w", err)
@@ -695,9 +714,11 @@ func (s *Server) gc(ctx context.Context) (api.GCResult, error) {
 		keys[parts[1]] = k
 		return k, true, nil
 	}
-	s.chunks.start()
-	defer s.chunks.stop()
-	gs, err := st.GCWith(ctx, keyFor, cfg.Duration("gc.grace"), s.chunks.condemn)
+	if !dryRun {
+		s.chunks.start()
+		defer s.chunks.stop()
+	}
+	gs, err := st.GCWith(ctx, keyFor, cfg.Duration("gc.grace"), s.chunks.condemn, dryRun)
 	r.Manifests, r.Chunks, r.Deleted, r.Bytes = gs.Manifests, gs.Chunks, gs.Deleted, gs.Bytes
 	return r, err
 }
@@ -707,7 +728,7 @@ func (s *Server) gc(ctx context.Context) (api.GCResult, error) {
 // key and the record is written again. Otherwise nothing can open it, nor
 // restore from it: a write that landed after its box or project was removed. It
 // is deleted, and its chunks are collected with the rest.
-func (s *Server) unrecorded(ctx context.Context, st *durable.Store, name, hash string, keys map[string]durable.Key) (durable.Key, bool, error) {
+func (s *Server) unrecorded(ctx context.Context, st *durable.Store, obj bucket.Object, hash string, keys map[string]durable.Key, dryRun bool, result *api.GCResult) (durable.Key, bool, error) {
 	nss, err := s.namespaces()
 	if err != nil {
 		return durable.Key{}, false, err
@@ -716,18 +737,24 @@ func (s *Server) unrecorded(ctx context.Context, st *durable.Store, name, hash s
 		if strings.TrimPrefix(s.projectPrefix(ns), "projects/") != hash {
 			continue
 		}
-		log.Printf("gc: %s has no record of %s: writing it again", s.projectPrefix(ns), ns)
-		if err := st.PutObject(ctx, s.master.ServerKey(), s.projectPrefix(ns)+"/id", []byte(ns)); err != nil {
-			log.Printf("project record %s: %v", ns, err)
+		if !dryRun {
+			log.Printf("gc: %s has no record of %s: writing it again", s.projectPrefix(ns), ns)
+			if err := st.PutObject(ctx, s.master.ServerKey(), s.projectPrefix(ns)+"/id", []byte(ns)); err != nil {
+				log.Printf("project record %s: %v", ns, err)
+			}
 		}
 		k := s.master.ProjectKey(ns)
 		keys[hash] = k
 		return k, true, nil
 	}
-	log.Printf("gc: deleting %s: its project's record is gone, and no project or box is stored there", name)
-	if err := st.Bucket.Delete(ctx, name); err != nil {
-		return durable.Key{}, false, fmt.Errorf("deleting %s, whose project's record is gone: %w", name, err)
+	if !dryRun {
+		log.Printf("gc: deleting %s: its project's record is gone, and no project or box is stored there", obj.Key)
+		if err := st.Bucket.Delete(ctx, obj.Key); err != nil {
+			return durable.Key{}, false, fmt.Errorf("deleting %s, whose project's record is gone: %w", obj.Key, err)
+		}
 	}
+	result.Pruned++
+	result.PrunedBytes += obj.Size
 	return durable.Key{}, false, nil
 }
 
@@ -752,14 +779,15 @@ func (s *Server) namespaces() ([]string, error) {
 
 // pruneBoxSnapshots keeps the newest keep snapshots of every box. A box's newest is
 // the one it restores from, and earlier ones are fallbacks.
-func pruneBoxSnapshots(ctx context.Context, b bucket.Bucket, keep int) (int, error) {
+func pruneBoxSnapshots(ctx context.Context, b bucket.Bucket, keep int, dryRun bool) ([]bucket.Object, error) {
 	objs, err := b.List(ctx, "projects/")
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	type snapshot struct {
-		name, owner string
-		gen         int
+		object bucket.Object
+		owner  string
+		gen    int
 	}
 	byBox := map[string][]snapshot{}
 	for _, o := range objs {
@@ -769,20 +797,21 @@ func pruneBoxSnapshots(ctx context.Context, b bucket.Bucket, keep int) (int, err
 				continue
 			}
 			dir := strings.Join(parts[:4], "/")
-			byBox[dir] = append(byBox[dir], snapshot{o.Key, owner, gen})
+			byBox[dir] = append(byBox[dir], snapshot{o, owner, gen})
 		}
 	}
-	pruned := 0
+	var pruned []bucket.Object
 	for _, snaps := range byBox {
 		sort.Slice(snaps, func(i, j int) bool {
 			return durable.Newer(snaps[i].owner, snaps[i].gen, snaps[j].owner, snaps[j].gen)
 		})
 		for _, sn := range snaps[min(keep, len(snaps)):] {
-			n := sn.name
-			if err := b.Delete(ctx, n); err != nil {
-				return pruned, err
+			if !dryRun {
+				if err := b.Delete(ctx, sn.object.Key); err != nil {
+					return pruned, err
+				}
 			}
-			pruned++
+			pruned = append(pruned, sn.object)
 		}
 	}
 	return pruned, nil
