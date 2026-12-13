@@ -186,3 +186,32 @@ func TestLooksSecret(t *testing.T) {
 		}
 	}
 }
+
+// A host entry with a path covers only requests under it, so agy's Google token
+// reaches www.googleapis.com/oauth2/ and none of the other APIs on that host
+// (HUTCH-208).
+func TestForRequestPathPrefix(t *testing.T) {
+	l := Login{Hosts: []string{"cloudcode-pa.googleapis.com", "www.googleapis.com/oauth2/"}}
+	if !l.ForTarget("www.googleapis.com", "443") {
+		t.Fatal("the connection must be intercepted to see the path")
+	}
+	for _, c := range []struct {
+		host, path string
+		want       bool
+	}{
+		{"cloudcode-pa.googleapis.com", "/v1internal:loadCodeAssist", true},
+		{"www.googleapis.com", "/oauth2/v2/userinfo", true},
+		{"www.googleapis.com", "/oauth2/v3/tokeninfo", true},
+		{"www.googleapis.com", "/storage/v1/b", false},
+		{"www.googleapis.com", "/oauth2/../storage/v1/b", false},
+		{"www.googleapis.com", "/oauth2/./../storage/v1/b", false},
+		{"www.googleapis.com", "/oauth2/%2e%2e/storage/v1/b", false},
+		{"www.googleapis.com", "/oauth2//storage", false},
+		{"www.googleapis.com", "/oauth2", false},
+		{"evil.com", "/oauth2/v2/userinfo", false},
+	} {
+		if got := l.ForRequest(c.host, "443", c.path); got != c.want {
+			t.Errorf("ForRequest(%s, %s) = %v, want %v", c.host, c.path, got, c.want)
+		}
+	}
+}
