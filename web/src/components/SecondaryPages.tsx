@@ -697,12 +697,12 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
         api.oauthAdapters().catch(() => []),
       ]);
       return {
-        // An empty list can arrive as null.
-        entries: (authRes.entries ?? []) as AuthEntry[],
-        agents: (agentList ?? []) as AgentInfo[],
-        usage: (usageRes.usage ?? []) as Array<{ box: string; login: string; requests: number }>,
+        entries: authRes.entries as AuthEntry[],
+        agents: agentList as AgentInfo[],
+        // null from a hutchd older than HUTCH-209 that hasn't counted any yet.
+        usage: usageRes.usage ?? [],
         // Adapters hutchd can sign in to, so a row can offer "Log in".
-        oauthReady: new Set((oauthList ?? []).filter((a) => a.flow).map((a) => a.name)),
+        oauthReady: new Set(oauthList.filter((a) => a.flow).map((a) => a.name)),
       };
     },
     [],
