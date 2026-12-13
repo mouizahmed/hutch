@@ -850,7 +850,9 @@ hutch machine bucket [flags]
 
 | Flag | |
 | --- | --- |
+| `--json` | print the bucket status as JSON |
 | `--key` | give the machine a new access key for its bucket, then revoke the old one at your provider |
+| `--status` | show the machine's backup bucket status |
 
 ### hutch machine drain
 

@@ -12,6 +12,7 @@ import {
   PixelRefresh as RefreshCw,
   PixelShield as ShieldCheck,
   PixelTrash as Trash2,
+  PixelWarning as Warning,
 } from "./PixelIcons";
 import {
   api,
@@ -19,6 +20,7 @@ import {
   type APIToken,
   type AuthEntry,
   type Box,
+  type BucketInfo,
   type Configs,
   type NotifyTestResult,
   type Snapshot,
@@ -46,23 +48,177 @@ function formatBytesGiB(bytes?: number): string {
   return `${(bytes / 1024 ** 3).toFixed(0)} GiB`;
 }
 
+function formatUploadTime(iso?: string): string {
+  if (!iso) return "None yet";
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return iso;
+  const secs = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  const rel =
+    secs < 60
+      ? "just now"
+      : secs < 3600
+        ? `${Math.floor(secs / 60)}m ago`
+        : secs < 86400
+          ? `${Math.floor(secs / 3600)}h ago`
+          : `${Math.floor(secs / 86400)}d ago`;
+  return `${rel} · ${new Date(ts).toLocaleString()}`;
+}
+
+function BucketPanel({
+  bucket,
+  loading,
+  error,
+  onNotify,
+}: {
+  bucket: BucketInfo | null;
+  loading: boolean;
+  error: string | null;
+  onNotify: (msg: string) => void;
+}) {
+  const copySetup = () =>
+    void copyText("hutch machine bucket").then(
+      () => onNotify("Copied hutch machine bucket"),
+      (err: unknown) => onNotify(errText(err, "Failed to copy command")),
+    );
+
+  if (loading && !bucket) {
+    return (
+      <div className="mb-6 rounded-[2px] border border-line bg-surface px-5 py-4 text-[14px] text-ink-3">
+        Checking backup bucket...
+      </div>
+    );
+  }
+  if (error) {
+    return (
+      <div className="mb-6 rounded-[2px] border border-err-line bg-err-bg px-5 py-4 text-[13.5px] text-err">
+        {error}
+      </div>
+    );
+  }
+  if (!bucket) return null;
+
+  if (!bucket.configured) {
+    return (
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-[2px] border border-warn bg-surface-2 px-5 py-4">
+        <div className="flex items-start gap-3">
+          <Warning className="mt-0.5 h-4 w-4 shrink-0 text-warn" />
+          <div>
+            <div className="text-[14.5px] font-medium text-ink">No backup bucket configured</div>
+            <p className="mt-1 text-[13px] text-ink-2">
+              {bucket.warning || "Losing this machine loses its boxes and templates."} Set up a bucket from the CLI:{" "}
+              <code className="font-mono text-ink">hutch machine bucket</code>
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={copySetup}
+          className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 bg-bg px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
+        >
+          <Copy className="h-3.5 w-3.5" />
+          Copy command
+        </button>
+      </div>
+    );
+  }
+
+  const dotClass = !bucket.healthy ? "bg-err" : bucket.warning ? "bg-warn-dot" : "bg-ok-dot";
+  const versioningLabel = bucket.versioning || "unknown";
+
+  return (
+    <div className="mb-6 rounded-[2px] border border-line bg-surface">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+        <div className="flex items-center gap-2.5">
+          <span className={`h-2 w-2 rounded-full ${dotClass}`} />
+          <span className="text-[14px] font-medium text-ink">Backup bucket</span>
+          <span className="font-mono text-[13.5px] font-semibold text-ink">{bucket.name}</span>
+        </div>
+        <span className="font-mono text-[12px] text-ink-3">
+          CLI: hutch machine bucket
+        </span>
+      </div>
+      <div className="grid grid-cols-2 gap-5 p-5 sm:grid-cols-3 lg:grid-cols-5">
+        <div>
+          <div className="text-[12px] text-ink-3">Provider</div>
+          <div className="mt-1 text-[14px] text-ink">{bucket.provider || "S3-compatible"}</div>
+          {(bucket.endpoint || bucket.region) && (
+            <div className="mt-0.5 truncate font-mono text-[11.5px] text-ink-3" title={bucket.endpoint || bucket.region}>
+              {[bucket.region, bucket.endpoint].filter(Boolean).join(" · ")}
+            </div>
+          )}
+        </div>
+        <div>
+          <div className="text-[12px] text-ink-3">Bucket</div>
+          <div className="mt-1 font-mono text-[14px] text-ink">{bucket.name}</div>
+        </div>
+        <div>
+          <div className="text-[12px] text-ink-3">Versioning</div>
+          <div className="mt-1 inline-flex items-center gap-1.5 font-mono text-[14px] text-ink">
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                versioningLabel === "enabled" ? "bg-ok-dot" : versioningLabel === "unknown" ? "bg-ink-3" : "bg-warn-dot"
+              }`}
+            />
+            {versioningLabel}
+          </div>
+        </div>
+        <div>
+          <div className="text-[12px] text-ink-3">Object Lock</div>
+          <div className="mt-1 inline-flex items-center gap-1.5 font-mono text-[14px] text-ink">
+            <span className={`h-1.5 w-1.5 rounded-full ${bucket.object_lock ? "bg-ok-dot" : "bg-ink-3"}`} />
+            {bucket.object_lock ? "enabled" : "off"}
+          </div>
+        </div>
+        <div>
+          <div className="text-[12px] text-ink-3">Last successful upload</div>
+          <div className="mt-1 font-mono text-[13px] text-ink">{formatUploadTime(bucket.last_upload)}</div>
+        </div>
+      </div>
+      {bucket.warning && (
+        <div
+          className={`flex items-center gap-2 border-t border-line px-5 py-3 text-[13px] ${
+            bucket.healthy ? "bg-surface-2 text-warn" : "bg-err-bg text-err"
+          }`}
+        >
+          <Warning className="h-4 w-4 shrink-0" />
+          <span>{bucket.warning}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function SnapshotsPage({
+  isAdmin,
+  onNotify,
   onFork,
   onRestore,
 }: {
+  isAdmin: boolean;
+  onNotify: (msg: string) => void;
   onFork: (snap: Snapshot) => void;
   onRestore: (snap: Snapshot) => void;
 }) {
   const [filter, setFilter] = useState<"all" | "box" | "template">("all");
   const [load, reload] = useLoad(() => api.listSnapshots(), [], "Failed to load snapshots");
+  const [bucketLoad, reloadBucket] = useLoad(
+    () => (isAdmin ? api.getBucket() : Promise.resolve(null)),
+    [isAdmin],
+    "Failed to load backup bucket",
+  );
   const snapshots = load.data ?? [];
-  const loading = load.status === "loading";
+  const loading = load.status === "loading" || (isAdmin && bucketLoad.status === "loading");
 
   const visible = snapshots.filter((s) => {
     if (filter === "template") return s.kind === "template";
     if (filter === "box") return s.kind !== "template";
     return true;
   });
+
+  const handleRefresh = () => {
+    void reload();
+    if (isAdmin) void reloadBucket();
+  };
 
   return (
     <div className="w-full">
@@ -75,13 +231,22 @@ export function SnapshotsPage({
         </div>
         <button
           type="button"
-          onClick={() => void reload()}
+          onClick={handleRefresh}
           className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
           Refresh
         </button>
       </div>
+
+      {isAdmin && (
+        <BucketPanel
+          bucket={bucketLoad.data ?? null}
+          loading={bucketLoad.status === "loading"}
+          error={bucketLoad.status === "error" ? bucketLoad.error : null}
+          onNotify={onNotify}
+        />
+      )}
 
       <div className="mb-4 inline-flex overflow-hidden rounded-[2px] border border-line-2">
         {(

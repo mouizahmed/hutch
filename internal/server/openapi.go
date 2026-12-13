@@ -442,6 +442,9 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/events": {
 		"get": {summary: "Subscribe to live box/worker/thread events over SSE", media: mediaSSE, events: apiEvents, event: ty[api.Event]()},
 	},
+	"/v1/bucket": {
+		"get": {summary: "Read backup bucket status and protection settings without credentials (admin)", resp: ty[api.BucketInfo]()},
+	},
 	"/v1/config": {
 		"get": {summary: "Read machine and user configuration documents", resp: ty[api.Configs]()},
 		"put": {summary: "Validate and save a configuration document", body: ty[api.ConfigPutParams](), resp: ty[api.ConfigDoc](), other: map[int]string{http.StatusConflict: "Changed since it was read"}},

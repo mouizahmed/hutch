@@ -471,6 +471,19 @@ export interface PullRequestStatus {
   checks: { passed: number; failed: number; pending: number; failing?: string[] };
 }
 
+export interface BucketInfo {
+  configured: boolean;
+  name?: string;
+  provider?: string;
+  endpoint?: string;
+  region?: string;
+  versioning?: "enabled" | "suspended" | "off" | "unknown";
+  object_lock: boolean;
+  last_upload?: string;
+  healthy: boolean;
+  warning?: string;
+}
+
 export interface Snapshot {
   id: string;
   kind: "sleep" | "checkpoint" | "template";
@@ -1275,6 +1288,9 @@ export class HutchAPI {
   }
   authUsage() {
     return this.request<{ usage: Array<{ box: string; login: string; requests: number }> | null }>("/v1/auth/usage");
+  }
+  getBucket() {
+    return this.request<BucketInfo>("/v1/bucket");
   }
 
   listTokens(box?: string) {

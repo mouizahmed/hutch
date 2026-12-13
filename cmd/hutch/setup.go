@@ -118,7 +118,7 @@ func setupCommands() []*cobra.Command {
 	machineCmd.Flags().BoolVar(&machineJSON, "json", false, "print as JSON")
 
 	var bucketCmd *cobra.Command
-	var replaceKey bool
+	var replaceKey, bucketStatus, bucketJSON bool
 	bucketCmd = &cobra.Command{
 		Use:   "bucket",
 		Short: "Back the machine up to a bucket, and set the recovery passphrase",
@@ -128,11 +128,21 @@ func setupCommands() []*cobra.Command {
 			if err := rpc.Call(ctx, sess, api.BucketGet, struct{}{}, &info); err != nil {
 				return err
 			}
+			if bucketJSON {
+				enc := json.NewEncoder(os.Stdout)
+				enc.SetIndent("", "  ")
+				return enc.Encode(info)
+			}
+			if bucketStatus {
+				printBucketStatus(info)
+				return nil
+			}
 			if replaceKey {
 				return replaceBucketKey(ctx, sess, info)
 			}
 			if info.Name != "" {
-				fmt.Printf("The machine already backs up to %s. Enter its details to save them on this computer, for restoring onto a new machine.\n", info.Name)
+				printBucketStatus(info)
+				fmt.Printf("\nThe machine already backs up to %s. Enter its details to save them on this computer, for restoring onto a new machine.\n", info.Name)
 				return saveExistingBucket(bucketCmd, info.Name)
 			}
 			cfg, pass, err := bucketForm(true)
@@ -153,6 +163,8 @@ func setupCommands() []*cobra.Command {
 	}
 
 	bucketCmd.Flags().BoolVar(&replaceKey, "key", false, "give the machine a new access key for its bucket, then revoke the old one at your provider")
+	bucketCmd.Flags().BoolVar(&bucketStatus, "status", false, "show the machine's backup bucket status")
+	bucketCmd.Flags().BoolVar(&bucketJSON, "json", false, "print the bucket status as JSON")
 
 	gc := &cobra.Command{
 		Use:   "gc",
@@ -182,6 +194,53 @@ func setupCommands() []*cobra.Command {
 	}
 	machineCmd.AddCommand(machineAddCommand(), machineRmCommand(), machineDrainCommand(true), machineDrainCommand(false), machineLogsCommand(), machineResetCommand(), machineLeadCommand(), forgetStaleCommand(), bucketCmd, gc, upgradeCommand(), restoreCommand(), addComputerCommand(), joinCommand(), identity)
 	return []*cobra.Command{setupCommand(), machineCmd}
+}
+
+func printBucketStatus(info api.BucketInfo) {
+	if !info.Configured && info.Name == "" {
+		writeTable("", func(tw io.Writer) {
+			fmt.Fprintf(tw, "Bucket\tnone\n")
+			if info.Warning != "" {
+				fmt.Fprintf(tw, "Warning\t%s\n", info.Warning)
+			}
+		})
+		return
+	}
+	lock := "off"
+	if info.ObjectLock {
+		lock = "enabled"
+	}
+	lastUpload := "none"
+	if info.LastUpload != nil && !info.LastUpload.IsZero() {
+		lastUpload = fmt.Sprintf("%s (%s)", ago(*info.LastUpload), info.LastUpload.Local().Format(time.DateTime))
+	}
+	health := "ok"
+	if !info.Healthy {
+		health = "unhealthy"
+	} else if info.Warning != "" {
+		health = "warning"
+	}
+	writeTable("", func(tw io.Writer) {
+		fmt.Fprintf(tw, "Bucket\t%s\n", info.Name)
+		if info.Provider != "" {
+			fmt.Fprintf(tw, "Provider\t%s\n", info.Provider)
+		}
+		if info.Endpoint != "" {
+			fmt.Fprintf(tw, "Endpoint\t%s\n", info.Endpoint)
+		}
+		if info.Region != "" {
+			fmt.Fprintf(tw, "Region\t%s\n", info.Region)
+		}
+		if info.Versioning != "" {
+			fmt.Fprintf(tw, "Versioning\t%s\n", info.Versioning)
+		}
+		fmt.Fprintf(tw, "Object Lock\t%s\n", lock)
+		fmt.Fprintf(tw, "Last upload\t%s\n", lastUpload)
+		fmt.Fprintf(tw, "Health\t%s\n", health)
+		if info.Warning != "" {
+			fmt.Fprintf(tw, "Warning\t%s\n", info.Warning)
+		}
+	})
 }
 
 func ago(t time.Time) string {
