@@ -343,6 +343,22 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/boxes/{id}/ports/{port}/link": {
 		"get": {summary: "Get a link that opens a box port on the preview origin", query: withWake(), resp: ty[previewLinkHTTPResponse]()},
 	},
+	"/v1/boxes/{id}/ports/{port}/shares": {
+		"post": {
+			summary:     "Share a box port: a revocable link on the preview origin that opens only this port, for anyone who has it, until it expires",
+			description: "The link's key is returned only here. Opening the link gives the browser a cookie for this box port alone, with no access to /v1 or the console; a request through it wakes an asleep box. Refused (403 inbound_locked) while the box's inbound is locked.",
+			body:        ty[shareCreateHTTPRequest](),
+			status:      http.StatusCreated,
+			resp:        ty[api.ShareCreateResult](),
+			other:       map[int]string{http.StatusForbidden: "The box's inbound is locked"},
+		},
+	},
+	"/v1/boxes/{id}/shares": {
+		"get": {summary: "List a box's live share links (never their keys)", resp: ty[[]api.PortShare]()},
+	},
+	"/v1/boxes/{id}/shares/{share}": {
+		"delete": {summary: "Revoke a share link and every browser grant it made", resp: ty[deletedHTTPResponse]()},
+	},
 
 	"/v1/boxes/{id}/workspace/list": {
 		"get": {summary: "List a directory under /workspace", query: withWake(pathParam), resp: ty[workspaceListing]()},

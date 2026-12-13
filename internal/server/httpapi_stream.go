@@ -281,13 +281,14 @@ func (s *Server) httpProxyPort(w http.ResponseWriter, r *http.Request, _ *api.AP
 		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", fmt.Sprintf("invalid port %q", portStr))
 		return
 	}
-	s.proxyBoxPortRequest(w, r, fmt.Sprintf("/v1/boxes/%s/ports/%d", id, port), true)
+	s.proxyBoxPortRequest(w, r, fmt.Sprintf("/v1/boxes/%s/ports/%d", id, port), true, false)
 }
 
 // proxyBoxPortRequest proxies to a box port. consoleOrigin: the response is
 // served on the console's own origin, so it's sandboxed into an opaque origin,
-// where it can't call /v1 with the console's session.
-func (s *Server) proxyBoxPortRequest(w http.ResponseWriter, r *http.Request, prefix string, consoleOrigin bool) {
+// where it can't call /v1 with the console's session. wake: an asleep box is
+// woken even for a browser with a console session, which checkNoWake refuses.
+func (s *Server) proxyBoxPortRequest(w http.ResponseWriter, r *http.Request, prefix string, consoleOrigin, wake bool) {
 	id := r.PathValue("id")
 	portStr := r.PathValue("port")
 	port, err := strconv.Atoi(portStr)
@@ -300,7 +301,7 @@ func (s *Server) proxyBoxPortRequest(w http.ResponseWriter, r *http.Request, pre
 		writeJSONErrorCode(w, http.StatusForbidden, "inbound_locked", "inbound port previews are locked for this box")
 		return
 	}
-	if !s.checkNoWake(w, r, id) {
+	if !wake && !s.checkNoWake(w, r, id) {
 		return
 	}
 	rest := r.PathValue("rest")

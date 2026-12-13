@@ -204,6 +204,22 @@ CREATE TABLE IF NOT EXISTS webhooks (
 	last_status INTEGER NOT NULL DEFAULT 0,
 	last_error  TEXT NOT NULL DEFAULT ''
 );
+-- Revocable links to one box port on the preview listener (shares.go): the
+-- link's key and each browser grant it made are kept only as SHA-256 hashes.
+CREATE TABLE IF NOT EXISTS port_shares (
+	id        TEXT PRIMARY KEY,
+	box_id    TEXT NOT NULL REFERENCES boxes(id) ON DELETE CASCADE,
+	port      INTEGER NOT NULL,
+	hash      TEXT NOT NULL UNIQUE,
+	created   TIMESTAMP NOT NULL,
+	expires   TIMESTAMP NOT NULL,
+	last_used TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS share_grants (
+	hash     TEXT PRIMARY KEY,
+	share_id TEXT NOT NULL REFERENCES port_shares(id) ON DELETE CASCADE,
+	created  TIMESTAMP NOT NULL
+);
 -- A create or fork's idempotency key, per token and operation: the request's
 -- fingerprint and the result to return to a repeat of it.
 CREATE TABLE IF NOT EXISTS idempotency_keys (
@@ -230,6 +246,8 @@ CREATE INDEX IF NOT EXISTS events_box_id ON events(box_id, id DESC);
 CREATE INDEX IF NOT EXISTS boxes_worker_id ON boxes(worker_id);
 CREATE INDEX IF NOT EXISTS box_meta_project_id ON box_meta(project_id);
 CREATE INDEX IF NOT EXISTS template_builds_box_id ON template_builds(box_id);
+CREATE INDEX IF NOT EXISTS port_shares_box_id ON port_shares(box_id);
+CREATE INDEX IF NOT EXISTS share_grants_share_id ON share_grants(share_id);
 `
 
 const (
