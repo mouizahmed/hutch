@@ -25,6 +25,7 @@ import {
   type Configs,
   type DoctorCheck,
   type DoctorResult,
+  type GCResult,
   type NotifyTestResult,
   type PublicIdentity,
   type Snapshot,
@@ -69,16 +70,77 @@ function formatUploadTime(iso?: string): string {
   return `${rel} · ${new Date(ts).toLocaleString()}`;
 }
 
+function BucketGC({ onCollected }: { onCollected: () => void }) {
+  const [report, setReport] = useState<{ dryRun: boolean; result: GCResult } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function collect(dryRun: boolean) {
+    setBusy(true);
+    setError(null);
+    setReport(null);
+    try {
+      const result = await api.collectGarbage(dryRun);
+      setReport({ dryRun, result });
+      if (!dryRun) onCollected();
+    } catch (err) {
+      setError(errText(err, dryRun ? "Failed to preview garbage collection" : "Garbage collection failed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const preview = report?.dryRun && report.result.pruned + report.result.deleted > 0;
+  const button = "inline-flex h-11 items-center gap-1.5 rounded-[2px] border px-4 text-[14px] disabled:opacity-60";
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3">
+      <div>
+        <div className="text-[14px] font-medium text-ink">Garbage collection</div>
+        <div role="status" className="text-[13px] text-ink-2">
+          {report && (
+            <>
+              {report.dryRun ? "Would delete" : "Deleted"}{" "}
+              {report.result.pruned} snapshot manifests and {report.result.deleted} chunks{" "}
+              ({(report.result.pruned_bytes + report.result.bytes).toLocaleString()} bytes).
+            </>
+          )}
+          {busy && "Checking the bucket…"}
+        </div>
+        {error && <div role="alert" className="text-[13px] text-err">{error}</div>}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {preview ? (
+          <>
+            <button type="button" className={`${button} border-line-2 hover:bg-surface-2`} onClick={() => setReport(null)}>
+              Cancel
+            </button>
+            <button type="button" className={`${button} border-err-line bg-err-bg text-err`} onClick={() => void collect(false)}>
+              Confirm deletion
+            </button>
+          </>
+        ) : (
+          <button type="button" className={`${button} border-line-2 hover:bg-surface-2`} disabled={busy} onClick={() => void collect(true)}>
+            Preview cleanup
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function BucketPanel({
   bucket,
   loading,
   error,
   onNotify,
+  onCollected,
 }: {
   bucket: BucketInfo | null;
   loading: boolean;
   error: string | null;
   onNotify: (msg: string) => void;
+  onCollected: () => void;
 }) {
   const copySetup = () =>
     void copyText("hutch machine bucket").then(
@@ -179,6 +241,7 @@ function BucketPanel({
           <div className="mt-1 font-mono text-[13px] text-ink">{formatUploadTime(bucket.last_upload)}</div>
         </div>
       </div>
+      <BucketGC onCollected={onCollected} />
       {bucket.warning && (
         <div
           className={`flex items-center gap-2 border-t border-line px-5 py-3 text-[13px] ${
@@ -250,6 +313,7 @@ export function SnapshotsPage({
           loading={bucketLoad.status === "loading"}
           error={bucketLoad.status === "error" ? bucketLoad.error : null}
           onNotify={onNotify}
+          onCollected={handleRefresh}
         />
       )}
 

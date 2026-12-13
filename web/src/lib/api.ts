@@ -484,6 +484,13 @@ export interface PullRequestStatus {
   checks: { passed: number; failed: number; pending: number; failing?: string[] };
 }
 
+export interface GCResult {
+  pruned: number;
+  pruned_bytes: number;
+  deleted: number;
+  bytes: number;
+}
+
 export interface BucketInfo {
   configured: boolean;
   name?: string;
@@ -1352,6 +1359,13 @@ export class HutchAPI {
   authUsage() {
     return this.request<{ usage: Array<{ box: string; login: string; requests: number }> | null }>("/v1/auth/usage");
   }
+  collectGarbage(dryRun: boolean) {
+    return this.request<GCResult>("/v1/gc", {
+      method: "POST",
+      body: JSON.stringify({ dry_run: dryRun }),
+    });
+  }
+
   getBucket() {
     return this.request<BucketInfo>("/v1/bucket");
   }
