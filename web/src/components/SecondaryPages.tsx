@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { removalOf, SealAuthModal } from "./AuthForms";
 import { OAuthLoginModal } from "./OAuthWizard";
+import { TailnetPanel } from "./TailnetPanel";
 import {
   AgentIcon,
   PixelCheck as Check,
@@ -649,7 +650,7 @@ export function MachinesPage({
 }: {
   workers: Worker[];
   boxes: Box[];
-  /** The token may read hutchd's log, upgrade machines, and run machine doctor (admin, non-project). */
+  /** The token may read hutchd's log, upgrade machines, run machine doctor, and manage the tailnet (admin, non-project). */
   canLogs: boolean;
   onAddMachine: () => void;
   onUpgrade: (version?: string) => void;
@@ -1117,6 +1118,7 @@ export function MachinesPage({
           })
         )}
       </div>
+      {canLogs && <TailnetPanel onNotify={onNotify} />}
       {canLogs && <MachineDoctorPanel load={doctorLoad} onRerun={() => void reloadDoctor()} panelRef={doctorRef} />}
     </div>
   );

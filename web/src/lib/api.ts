@@ -191,6 +191,28 @@ export interface DoctorResult {
   checks: DoctorCheck[];
 }
 
+export type TailnetState =
+  | "off"
+  | "starting"
+  | "needs_login"
+  | "needs_machine_auth"
+  | "running"
+  | "stopped"
+  | "error";
+
+/** The lead's embedded Tailscale node (GET /v1/tailnet). Never carries the auth key. */
+export interface TailnetStatus {
+  state: TailnetState;
+  hostname?: string;
+  dns_name?: string;
+  ips?: string[];
+  url?: string;
+  auth_url?: string;
+  control_url?: string;
+  auth_key_stored: boolean;
+  error?: string;
+}
+
 export interface GitHubRepo {
   id: string;
   full_name: string;
@@ -1242,6 +1264,15 @@ export class HutchAPI {
   }
   doctor() {
     return this.request<DoctorResult>("/v1/doctor");
+  }
+  tailnet() {
+    return this.request<TailnetStatus>("/v1/tailnet");
+  }
+  tailnetUp(body: { auth_key?: string; control_url?: string }) {
+    return this.request<TailnetStatus>("/v1/tailnet", { method: "POST", body: JSON.stringify(body) });
+  }
+  tailnetDown() {
+    return this.request<TailnetStatus>("/v1/tailnet", { method: "DELETE" });
   }
   getWorkerMetrics(id: string) {
     return this.request<WorkerMetricsResponse>(`/v1/workers/${encodeURIComponent(id)}/metrics`);
