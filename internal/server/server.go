@@ -590,6 +590,7 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 				s.notify("force-slept", id, "Box put to sleep", msg)
 			}
 			s.diskEvents(w, workerID, r)
+			s.coldWakeEvents(w, workerID, r)
 			for _, br := range r.Boxes {
 				prev, err := s.store.box(br.Box.ID)
 				if err == nil && prev.Worker != workerID {

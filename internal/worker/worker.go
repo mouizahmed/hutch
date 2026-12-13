@@ -51,6 +51,10 @@ type Worker struct {
 	// diskPaused is the boxes PauseForDisk froze, by id.
 	diskPaused sync.Map
 
+	// coldWakes are refused-snapshot fallbacks waiting for the agent's next report.
+	coldWakeMu sync.Mutex
+	coldWakes  []api.ColdWake
+
 	// uploadMu guards uploads, the uploads in flight by box, and removing, the
 	// boxes being removed, which start none.
 	uploadMu sync.Mutex

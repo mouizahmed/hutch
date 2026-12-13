@@ -70,6 +70,19 @@ func (s *Server) diskEvents(w *workerConn, workerID string, r api.Report) {
 	}
 }
 
+// coldWakeEvents tells the user why a wake lost its running processes.
+func (s *Server) coldWakeEvents(w *workerConn, workerID string, r api.Report) {
+	machine := workerID
+	if w != nil {
+		machine = w.info.Name
+	}
+	for _, wake := range r.WokeCold {
+		msg := fmt.Sprintf("%s's processes restarted from its disk on %s because this machine refused its memory snapshot: %s", wake.Box, machine, wake.Reason)
+		s.store.event(wake.Box, "woke-cold", msg)
+		s.notify("woke-cold", wake.Box, "Box woke cold", msg)
+	}
+}
+
 // notifyTest runs notify.command now and reports how it went.
 func (s *Server) notifyTest(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
 	cfg, err := s.settings()

@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/firecracker"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
@@ -335,9 +336,24 @@ func (w *Worker) Wake(ctx context.Context, id string) (*Box, error) {
 			w.save(b)
 			return nil, err
 		}
-		return w.coldWake(ctx, b)
+		cold, coldErr := w.coldWake(ctx, b)
+		if coldErr == nil {
+			w.coldWakeMu.Lock()
+			w.coldWakes = append(w.coldWakes, api.ColdWake{Box: id, Reason: err.Error()})
+			w.coldWakeMu.Unlock()
+		}
+		return cold, coldErr
 	}
 	return b, nil
+}
+
+// TakeColdWakes drains the refused-snapshot wakes since the previous report.
+func (w *Worker) TakeColdWakes() []api.ColdWake {
+	w.coldWakeMu.Lock()
+	defer w.coldWakeMu.Unlock()
+	events := w.coldWakes
+	w.coldWakes = nil
+	return events
 }
 
 // start sets up the network and jail, runs boot (cold boot or restore), then sends
