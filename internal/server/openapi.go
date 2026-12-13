@@ -475,6 +475,13 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/bucket": {
 		"get": {summary: "Read backup bucket status and protection settings without credentials (admin)", resp: ty[api.BucketInfo]()},
 	},
+	"/v1/gc": {
+		"post": {
+			summary:     "Preview or run backup bucket garbage collection (admin)",
+			description: "Set dry_run to true to preview without modifying the bucket, or false to recalculate and delete eligible snapshot manifests and unreferenced chunks. Chunk deletion honors gc.grace. Pruned and pruned_bytes count manifests, and deleted and bytes count chunks. Counts exclude internal maintenance of versioned snapshot head records.",
+			body:        ty[gcHTTPRequest](), resp: ty[api.GCResult](),
+		},
+	},
 	"/v1/config": {
 		"get": {summary: "Read machine and user configuration documents", resp: ty[api.Configs]()},
 		"put": {summary: "Validate and save a configuration document", body: ty[api.ConfigPutParams](), resp: ty[api.ConfigDoc](), other: map[int]string{http.StatusConflict: "Changed since it was read"}},

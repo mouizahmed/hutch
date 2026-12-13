@@ -91,7 +91,7 @@ func TestOwnersNeverCollide(t *testing.T) {
 	}
 
 	// Retention keeps the newest by owner, then generation.
-	if _, err := pruneBoxSnapshots(ctx, mem, 2); err != nil {
+	if _, err := pruneBoxSnapshots(ctx, mem, 2, false); err != nil {
 		t.Fatal(err)
 	}
 	objs, _ := mem.List(ctx, store.Prefix+"/")

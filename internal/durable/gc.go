@@ -31,16 +31,21 @@ type ManifestKey func(ctx context.Context, name string) (Key, bool, error)
 // its chunks can't be told apart. Deletes match the listed ETag so a concurrent
 // upload that refreshes an old chunk protects it from this sweep.
 func (s *Store) GC(ctx context.Context, keyFor ManifestKey, grace time.Duration) (GCStats, error) {
-	return s.GCWith(ctx, keyFor, grace, nil)
+	return s.GCWith(ctx, func(ctx context.Context, obj bucket.Object) (Key, bool, error) {
+		return keyFor(ctx, obj.Key)
+	}, grace, nil, false)
 }
 
 // GCWith is GC that, before deleting, passes the chunks it would delete to
 // condemn and deletes only those it returns: the lead spares the chunks of
 // manifests it wrote for workers while the sweep ran, which the sweep didn't read.
-func (s *Store) GCWith(ctx context.Context, keyFor ManifestKey, grace time.Duration, condemn func(ids []string) []string) (GCStats, error) {
+// With dryRun it counts eligible chunks without probing or changing the bucket.
+func (s *Store) GCWith(ctx context.Context, keyFor func(context.Context, bucket.Object) (Key, bool, error), grace time.Duration, condemn func(ids []string) []string, dryRun bool) (GCStats, error) {
 	var st GCStats
-	if err := bucket.CheckConditionalDelete(ctx, s.Bucket); err != nil {
-		return st, err
+	if !dryRun {
+		if err := bucket.CheckConditionalDelete(ctx, s.Bucket); err != nil {
+			return st, err
+		}
 	}
 	cutoff := time.Now().Add(-grace)
 	objs, err := s.Bucket.List(ctx, "")
@@ -58,7 +63,7 @@ func (s *Store) GCWith(ctx context.Context, keyFor ManifestKey, grace time.Durat
 			st.Chunks++
 			continue
 		}
-		k, ok, err := keyFor(ctx, o.Key)
+		k, ok, err := keyFor(ctx, o)
 		if err != nil {
 			cancel()
 			_ = g.Wait()
@@ -92,6 +97,13 @@ func (s *Store) GCWith(ctx context.Context, keyFor ManifestKey, grace time.Durat
 			doomed = append(doomed, o)
 			ids = append(ids, id)
 		}
+	}
+	if dryRun {
+		st.Deleted = len(doomed)
+		for _, o := range doomed {
+			st.Bytes += o.Size
+		}
+		return st, nil
 	}
 	if condemn != nil {
 		allowed := map[string]bool{}
