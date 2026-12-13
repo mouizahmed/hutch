@@ -108,12 +108,13 @@ const (
 // OAuthSpec declares native host-side OAuth 2.0/2.1 parameters (device or pkce)
 // executed directly on hutchd without booting a scratch login VM.
 type OAuthSpec struct {
-	Flow      OAuthFlow `toml:"flow"`
-	ClientID  string    `toml:"client_id"`
-	DeviceURL string    `toml:"device_url"`
-	AuthURL   string    `toml:"auth_url"`
-	TokenURL  string    `toml:"token_url"`
-	Scope     string    `toml:"scope"`
+	Flow         OAuthFlow `toml:"flow"`
+	ClientID     string    `toml:"client_id"`
+	ClientSecret string    `toml:"client_secret"`
+	DeviceURL    string    `toml:"device_url"`
+	AuthURL      string    `toml:"auth_url"`
+	TokenURL     string    `toml:"token_url"`
+	Scope        string    `toml:"scope"`
 	// RedirectURI is where a PKCE sign-in ends; a provider page that shows the
 	// code to paste back works without a listener.
 	RedirectURI string `toml:"redirect_uri"`

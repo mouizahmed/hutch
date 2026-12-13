@@ -56,10 +56,11 @@ func (r authRecord) grantKey() string {
 }
 
 type authMeta struct {
-	ExpiresAt time.Time        `json:"expires_at,omitempty"`
-	ClientID  string           `json:"client_id,omitempty"`
-	Flow      agents.OAuthFlow `json:"flow,omitempty"`
-	Updated   time.Time        `json:"updated,omitempty"`
+	ExpiresAt    time.Time        `json:"expires_at,omitempty"`
+	ClientID     string           `json:"client_id,omitempty"`
+	ClientSecret string           `json:"client_secret,omitempty"`
+	Flow         agents.OAuthFlow `json:"flow,omitempty"`
+	Updated      time.Time        `json:"updated,omitempty"`
 }
 
 type oauthSession struct {
@@ -389,8 +390,8 @@ func (s *Server) storeAuth(ctx context.Context, rec authRecord, apiKey string) (
 	}
 	s.loginWorks(id)
 	s.pushKeys(ctx, nil)
-	if id == "gh" {
-		s.pushLogin(ctx, "gh")
+	if id == "gh" || id == "agy" {
+		s.pushLogin(ctx, id)
 	}
 	s.pushAuthEnv(ctx, id)
 	return api.AuthEntry{
@@ -439,6 +440,9 @@ func (s *Server) authRm(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 	s.keysMu.Unlock()
 	s.loginWorks(id)
 	s.pushKeys(ctx, nil)
+	if id == "agy" {
+		s.pushLogin(ctx, "agy")
+	}
 	s.pushAuthEnv(ctx, id)
 	return nil, nil
 }
@@ -839,6 +843,7 @@ func (s *Server) startOAuth(ctx context.Context, p api.AuthOAuthStartParams) (*o
 	}
 	flow := agents.OAuthFlow(strings.ToLower(strings.TrimSpace(string(p.Flow))))
 	clientID := strings.TrimSpace(p.ClientID)
+	clientSecret := ""
 	deviceURL := strings.TrimSpace(p.DeviceURL)
 	authURL := strings.TrimSpace(p.AuthURL)
 	tokenURL := strings.TrimSpace(p.TokenURL)
@@ -851,6 +856,7 @@ func (s *Server) startOAuth(ctx context.Context, p api.AuthOAuthStartParams) (*o
 		device = *a.OAuth
 		flow = cmp.Or(flow, a.OAuth.Flow)
 		clientID = cmp.Or(clientID, a.OAuth.ClientID)
+		clientSecret = a.OAuth.ClientSecret
 		deviceURL = cmp.Or(deviceURL, a.OAuth.DeviceURL)
 		authURL = cmp.Or(authURL, a.OAuth.AuthURL)
 		tokenURL = cmp.Or(tokenURL, a.OAuth.TokenURL)
@@ -902,14 +908,15 @@ func (s *Server) startOAuth(ctx context.Context, p api.AuthOAuthStartParams) (*o
 		res.ExpiresAt = ds.ExpiresAt
 	case agents.OAuthPKCE:
 		cfg := auth.PKCEConfig{
-			ClientID:    clientID,
-			AuthURL:     authURL,
-			TokenURL:    tokenURL,
-			RedirectURI: redirectURI,
-			Scope:       scope,
-			ExtraParams: params,
-			JSONBody:    jsonBody,
-			HTTPClient:  s.authHTTPClient,
+			ClientID:     clientID,
+			ClientSecret: clientSecret,
+			AuthURL:      authURL,
+			TokenURL:     tokenURL,
+			RedirectURI:  redirectURI,
+			Scope:        scope,
+			ExtraParams:  params,
+			JSONBody:     jsonBody,
+			HTTPClient:   s.authHTTPClient,
 		}
 		ps, err := auth.StartPKCE(cfg)
 		if err != nil {
@@ -926,6 +933,10 @@ func (s *Server) startOAuth(ctx context.Context, p api.AuthOAuthStartParams) (*o
 
 func (sess *oauthSession) clientID() string {
 	return cmp.Or(sess.deviceCfg.ClientID, sess.pkceCfg.ClientID)
+}
+
+func (sess *oauthSession) clientSecret() string {
+	return sess.pkceCfg.ClientSecret
 }
 
 var errTooManyOAuth = errors.New("too many in-flight OAuth sessions; try again shortly")
@@ -1006,12 +1017,16 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 	}
 	now := time.Now().UTC()
 
-	// For gh, Claude and Codex, hutchd writes the login files the tool's own
-	// login would leave, so boxes use them exactly like a captured login.
+	// For gh, agy, Claude and Codex, hutchd writes the login files the tool's
+	// own login would leave, so boxes use them exactly like a captured login.
 	var files []guestproto.File
 	switch id {
 	case "gh":
 		files = synthesizeGHFiles(tok.AccessToken)
+	case "agy":
+		if files, err = agyLoginFiles(tok); err != nil {
+			return api.AuthEntry{}, err
+		}
 	case "claude":
 		if files, err = s.claudeLoginFiles(ctx, tok); err != nil {
 			return api.AuthEntry{}, err
@@ -1073,7 +1088,7 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 			return api.AuthEntry{}, err
 		}
 	}
-	_ = s.putAuthMeta(id, authMeta{ExpiresAt: tok.ExpiresAt, ClientID: sess.clientID(), Flow: sess.flow})
+	_ = s.putAuthMeta(id, authMeta{ExpiresAt: tok.ExpiresAt, ClientID: sess.clientID(), ClientSecret: sess.clientSecret(), Flow: sess.flow})
 	s.keysMu.Unlock()
 
 	s.loginWorks(id)
@@ -1322,10 +1337,12 @@ func (s *Server) checkProactiveRefreshes(ctx context.Context) {
 			continue
 		}
 		clientID := meta.ClientID
-		if clientID == "" && a.OAuth != nil {
-			clientID = a.OAuth.ClientID
+		clientSecret := meta.ClientSecret
+		if a.OAuth != nil {
+			clientID = cmp.Or(clientID, a.OAuth.ClientID)
+			clientSecret = cmp.Or(clientSecret, a.OAuth.ClientSecret)
 		}
-		newExp, err := s.keyProxy.ProactiveRefresh(ctx, a.Name, clientID, nil)
+		newExp, err := s.keyProxy.ProactiveRefresh(ctx, a.Name, clientID, clientSecret, nil)
 		if err != nil {
 			log.Printf("auth: proactive refresh %s: %v", a.Name, err)
 			continue

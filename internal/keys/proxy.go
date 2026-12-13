@@ -823,7 +823,7 @@ func (p *Proxy) refreshed(ctx context.Context, box, hostport string, l Login, r 
 // ProactiveRefresh refreshes loginName's OAuth token ahead of expiry on the
 // lead, sharing the same per-login single-flight lock as reactive box refreshes
 // so a proactive refresh can never race a rotating refresh token.
-func (p *Proxy) ProactiveRefresh(ctx context.Context, loginName string, clientID string, transport http.RoundTripper) (time.Time, error) {
+func (p *Proxy) ProactiveRefresh(ctx context.Context, loginName, clientID, clientSecret string, transport http.RoundTripper) (time.Time, error) {
 	if p.Lead != nil {
 		return time.Time{}, errors.New("proactive refresh runs on the lead only")
 	}
@@ -871,6 +871,9 @@ func (p *Proxy) ProactiveRefresh(ctx context.Context, loginName string, clientID
 	}
 	if clientID != "" {
 		form.Set("client_id", clientID)
+	}
+	if clientSecret != "" {
+		form.Set("client_secret", clientSecret)
 	}
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), p.refreshTimeout())
 	defer cancel()

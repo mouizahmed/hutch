@@ -22,6 +22,11 @@ func TestEscapedCredentialFileSubstitution(t *testing.T) {
 	if json.Unmarshal(got, &doc) != nil || string(doc["access_token"]) != `"placeholder"` || string(doc["number"]) != "9007199254740993" {
 		t.Fatal("escaped token was retained or credential metadata was changed")
 	}
+	// Extensionless JSON credential files (like agy's antigravity-oauth-token) use JSON substitution too.
+	gotExt, err := ReplaceFile("~/.gemini/antigravity-cli/antigravity-oauth-token", data, map[string]string{real: "placeholder"})
+	if err != nil || json.Unmarshal(gotExt, &doc) != nil || string(doc["access_token"]) != `"placeholder"` || string(doc["number"]) != "9007199254740993" {
+		t.Fatalf("extensionless JSON substitution failed: %s err=%v", gotExt, err)
+	}
 	// TOML basic strings have escaping too; literal strings retain backslashes.
 	for _, data := range []string{
 		"access_token = \"synthetic-\\\"quoted\\\\token<value>\"\nnumber = 9007199254740993\n",
@@ -66,9 +71,10 @@ func TestPlaceholder(t *testing.T) {
 
 func TestFind(t *testing.T) {
 	for path, data := range map[string]string{
-		"~/.claude/.credentials.json": `{"claudeAiOauth":{"accessToken":"AAA","refreshToken":"RRR","scopes":["x"]}}`,
-		"~/.codex/config.toml":        "[tokens]\naccess_token = \"AAA\"\nrefresh_token = \"RRR\"\n",
-		"~/.config/gh/hosts.yml":      "github.com:\n    users:\n        me:\n            access_token: AAA\n    refresh_token: RRR\n    user: me\n",
+		"~/.claude/.credentials.json":                       `{"claudeAiOauth":{"accessToken":"AAA","refreshToken":"RRR","scopes":["x"]}}`,
+		"~/.gemini/antigravity-cli/antigravity-oauth-token": `{"token":{"access_token":"AAA","refresh_token":"RRR"},"auth_method":"consumer"}`,
+		"~/.codex/config.toml":                              "[tokens]\naccess_token = \"AAA\"\nrefresh_token = \"RRR\"\n",
+		"~/.config/gh/hosts.yml":                            "github.com:\n    users:\n        me:\n            access_token: AAA\n    refresh_token: RRR\n    user: me\n",
 	} {
 		got := Find(path, []byte(data), []string{"access_token", "refreshToken"})
 		if got["AAA"] != "accesstoken" || got["RRR"] != "refreshtoken" || len(got) != 2 {

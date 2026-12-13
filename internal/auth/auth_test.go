@@ -94,11 +94,12 @@ func TestDeviceFlowDenied(t *testing.T) {
 }
 
 func TestPKCEFlowAndStateValidation(t *testing.T) {
-	var gotVerifier, gotCode string
+	var gotVerifier, gotCode, gotSecret string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.ParseForm()
 		gotVerifier = r.FormValue("code_verifier")
 		gotCode = r.FormValue("code")
+		gotSecret = r.FormValue("client_secret")
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
 			"access_token":  "at_pkce_secret",
@@ -109,12 +110,13 @@ func TestPKCEFlowAndStateValidation(t *testing.T) {
 	defer srv.Close()
 
 	cfg := PKCEConfig{
-		ClientID:    "cid",
-		AuthURL:     "https://auth.example.test/authorize",
-		TokenURL:    srv.URL + "/token",
-		RedirectURI: "http://127.0.0.1:8888/callback",
-		Scope:       "openid profile",
-		HTTPClient:  srv.Client(),
+		ClientID:     "cid",
+		ClientSecret: "csec",
+		AuthURL:      "https://auth.example.test/authorize",
+		TokenURL:     srv.URL + "/token",
+		RedirectURI:  "http://127.0.0.1:8888/callback",
+		Scope:        "openid profile",
+		HTTPClient:   srv.Client(),
 	}
 	sess, err := StartPKCE(cfg)
 	if err != nil {
@@ -151,8 +153,8 @@ func TestPKCEFlowAndStateValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExchangePKCE: %v", err)
 	}
-	if gotCode != "authcode123" || gotVerifier != sess.Verifier || tok.AccessToken != "at_pkce_secret" {
-		t.Fatalf("unexpected exchange: code=%q tok=%+v", gotCode, tok)
+	if gotCode != "authcode123" || gotVerifier != sess.Verifier || gotSecret != "csec" || tok.AccessToken != "at_pkce_secret" {
+		t.Fatalf("unexpected exchange: code=%q secret=%q tok=%+v", gotCode, gotSecret, tok)
 	}
 }
 

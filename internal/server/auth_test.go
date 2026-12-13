@@ -983,6 +983,142 @@ func TestCodexHostLogin(t *testing.T) {
 	}
 }
 
+// TestAgyHostLogin logs agy in from hutchd with Google PKCE + client_secret,
+// verifies the stored ~/.gemini/antigravity-cli/antigravity-oauth-token file,
+// checks that boxes get placeholders only and clear modelProvider, and confirms
+// switching back to an API key sets modelProvider = "gemini" and GEMINI_API_KEY.
+func TestAgyHostLogin(t *testing.T) {
+	idToken := fakeJWT(map[string]any{"email": "ada@example.com", "exp": time.Now().Add(time.Hour).Unix()})
+	var got map[string]string
+	prov := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != "/token" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		got = tokenRequest(r)
+		got["content-type"] = r.Header.Get("Content-Type")
+		json.NewEncoder(w).Encode(map[string]any{
+			"access_token":  "ya29.realaccess1234567890abcdef",
+			"refresh_token": "1//realrefresh1234567890abcdef",
+			"id_token":      idToken,
+			"token_type":    "Bearer",
+			"expires_in":    3599,
+		})
+	}))
+	defer prov.Close()
+
+	s := newTestServer(t)
+	s.authHTTPClient = prov.Client()
+
+	// Start with an API key: boxes get GEMINI_API_KEY placeholder and modelProvider = "gemini".
+	raw, _ := json.Marshal(api.AuthSetParams{Name: "agy", APIKey: "AIzaSyRealKey1234567890abcdef"})
+	if _, err := s.authSet(t.Context(), raw, nil); err != nil {
+		t.Fatal(err)
+	}
+	apiBoxFiles, err := s.boxFiles([]string{"agy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotSettings map[string]any
+	for _, f := range apiBoxFiles {
+		if f.Path == "~/.gemini/antigravity-cli/settings.json" && f.Merge {
+			json.Unmarshal(f.Data, &gotSettings)
+		}
+	}
+	if gotSettings["modelProvider"] != "gemini" {
+		t.Fatalf("API key mode settings = %v, want modelProvider=gemini", gotSettings)
+	}
+	apiEnv, err := s.authEnvForBox([]string{"agy"})
+	if err != nil || len(apiEnv) != 1 || !strings.HasPrefix(apiEnv[0], "GEMINI_API_KEY=") || strings.Contains(apiEnv[0], "AIzaSyRealKey") {
+		t.Fatalf("API key env = %v err=%v", apiEnv, err)
+	}
+
+	// Now sign in with Google OAuth (only token_url overridden for the test server).
+	sess, start, err := s.startOAuth(t.Context(), api.AuthOAuthStartParams{Adapter: "agy", TokenURL: prov.URL + "/token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.addOAuthSession(sess); err != nil {
+		t.Fatal(err)
+	}
+	link, _ := url.Parse(start.AuthorizeURL)
+	q := link.Query()
+	if start.Flow != "pkce" || link.Host != "accounts.google.com" || link.Path != "/o/oauth2/auth" ||
+		q.Get("client_id") != "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com" ||
+		q.Get("redirect_uri") != "https://antigravity.google/oauth-callback" ||
+		!strings.Contains(q.Get("scope"), "https://www.googleapis.com/auth/aicode") ||
+		!strings.Contains(q.Get("scope"), "openid") ||
+		q.Get("access_type") != "offline" || q.Get("prompt") != "consent" ||
+		q.Get("code_challenge_method") != "S256" || q.Get("state") == "" {
+		t.Fatalf("sign-in link = %s", start.AuthorizeURL)
+	}
+
+	raw, _ = json.Marshal(api.AuthOAuthCompleteParams{SessionID: start.SessionID, CallbackURL: "https://antigravity.google/oauth-callback?code=the-google-code&state=" + q.Get("state")})
+	entryAny, err := s.authOAuthComplete(t.Context(), raw, nil)
+	if err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+	if !strings.Contains(got["content-type"], "form") || got["grant_type"] != "authorization_code" ||
+		got["code"] != "the-google-code" || got["code_verifier"] == "" ||
+		got["client_id"] != "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com" ||
+		got["client_secret"] != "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" ||
+		got["redirect_uri"] != "https://antigravity.google/oauth-callback" {
+		t.Fatalf("token request = %v", got)
+	}
+	if e := entryAny.(api.AuthEntry); e.Name != "agy" || e.Kind != "oauth" {
+		t.Fatalf("entry = %+v", e)
+	}
+
+	// Stored login is agy's antigravity-oauth-token file with real tokens.
+	p, err := s.store.layerPart(credentialsPrefix + "agy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files []guestproto.File
+	json.Unmarshal(p.content, &files)
+	if len(files) != 1 || files[0].Path != "~/.gemini/antigravity-cli/antigravity-oauth-token" || files[0].Mode != 0o600 {
+		t.Fatalf("files = %+v", files)
+	}
+	var stored map[string]any
+	json.Unmarshal(files[0].Data, &stored)
+	tokObj, _ := stored["token"].(map[string]any)
+	if stored["auth_method"] != "consumer" || stored["id_token_email"] != "ada@example.com" ||
+		tokObj["access_token"] != "ya29.realaccess1234567890abcdef" || tokObj["refresh_token"] != "1//realrefresh1234567890abcdef" ||
+		tokObj["token_type"] != "Bearer" || tokObj["expiry"] == nil {
+		t.Fatalf("stored token = %s", files[0].Data)
+	}
+
+	// Boxes get placeholders only and settings.json clears modelProvider.
+	boxFiles, err := s.boxFiles([]string{"agy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var boxedTok map[string]any
+	gotSettings = nil
+	for _, f := range boxFiles {
+		switch f.Path {
+		case "~/.gemini/antigravity-cli/antigravity-oauth-token":
+			json.Unmarshal(f.Data, &boxedTok)
+		case "~/.gemini/antigravity-cli/settings.json":
+			json.Unmarshal(f.Data, &gotSettings)
+		}
+	}
+	bt, _ := boxedTok["token"].(map[string]any)
+	if bt == nil || boxedTok["auth_method"] != "consumer" ||
+		strings.Contains(fmt.Sprint(boxedTok), "realaccess") || strings.Contains(fmt.Sprint(boxedTok), "realrefresh") ||
+		bt["access_token"] == "" || bt["refresh_token"] == "" {
+		t.Fatalf("box token = %v", boxedTok)
+	}
+	if gotSettings["modelProvider"] != "" {
+		t.Fatalf("OAuth mode settings = %v, want empty modelProvider", gotSettings)
+	}
+	// API key record was superseded by OAuth login.
+	if envAfter, _ := s.authEnvForBox([]string{"agy"}); len(envAfter) != 0 {
+		t.Fatalf("expected API key env cleared after OAuth login, got %v", envAfter)
+	}
+}
+
 // Sign-in endpoints a request names are reached only on public addresses, so
 // the OAuth routes can't probe the machine or its network (audit 2026-12-09 S13).
 func TestOAuthEndpointsPublicOnly(t *testing.T) {
