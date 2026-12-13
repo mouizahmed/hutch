@@ -20,7 +20,7 @@ To sign in again, for a different account or after a provider revokes the login,
 
 ### Antigravity CLI
 
-Sign in with a Google account using `hutch login agy`, or seal a Gemini API key with `hutch auth set agy`. With a Google account, boxes get `~/.gemini/antigravity-cli/antigravity-oauth-token` with placeholders for both tokens, the proxy swaps the real access token only toward Antigravity's Google hosts (`daily-cloudcode-pa.googleapis.com`, `cloudcode-pa.googleapis.com`, `oauth2.googleapis.com`, `www.googleapis.com`), and the machine refreshes the login. With an API key, boxes get a placeholder in `GEMINI_API_KEY` (swapped only toward `generativelanguage.googleapis.com`) and `modelProvider = "gemini"` in `settings.json`. Antigravity keeps conversations in SQLite databases, so they stay in the box: `hutch cloud` and `hutch local` don't move them. `agy models` lists the IDs `--model` takes.
+Sign in with a Google account using `hutch login agy`, or seal a Gemini API key with `hutch auth set agy`. With a Google account, boxes get `~/.gemini/antigravity-cli/antigravity-oauth-token` with placeholders for both tokens, the proxy swaps the real access token only toward Antigravity's Google hosts (`daily-cloudcode-pa.googleapis.com`, `cloudcode-pa.googleapis.com`, and `oauth2.googleapis.com` for its refresh), and the machine refreshes the login. With an API key, boxes get a placeholder in `GEMINI_API_KEY` (swapped only toward `generativelanguage.googleapis.com`) and `modelProvider = "gemini"` in `settings.json`. Antigravity keeps conversations in SQLite databases, so they stay in the box: `hutch cloud` and `hutch local` don't move them. `agy models` lists the IDs `--model` takes.
 
 ### Which boxes get which logins
 
