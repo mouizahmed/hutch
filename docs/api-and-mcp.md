@@ -213,6 +213,7 @@ Built-in adapters declare `headless`, `headless_resume`, and `headless_format`:
 - **Claude Code:** `claude -p --output-format stream-json --verbose` (`claude-stream-json`)
 - **Codex:** `codex exec --json` (`codex-jsonl`)
 - **OpenCode:** `opencode run --format json` (`opencode-json`)
+- **pi:** `pi --mode json` (`pi-json`)
 
 Normalized event types: `session`, `text`, `thinking`, `tool_use`, `tool_result`, `result`, `error`, `stderr`, `exit`.
 
