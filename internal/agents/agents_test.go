@@ -87,6 +87,9 @@ func TestSourceRejectsNonArray(t *testing.T) {
 func TestHeadlessArgvAndFormat(t *testing.T) {
 	s := Builtin()
 
+	if got := s.HeadlessFormat("agy"); got != "agy-json" {
+		t.Errorf("agy HeadlessFormat = %q, want agy-json", got)
+	}
 	if got := s.HeadlessFormat("claude"); got != "claude-stream-json" {
 		t.Errorf("claude HeadlessFormat = %q, want claude-stream-json", got)
 	}
@@ -183,6 +186,27 @@ func TestHeadlessArgvAndFormat(t *testing.T) {
 				"pi", "--mode", "json", "--session", "01a26029", "--model", "anthropic/claude-sonnet-5-5", "next step",
 			},
 		},
+		{
+			name:     "agy new full model",
+			agent:    "agy",
+			prompt:   "summarize",
+			autonomy: "full",
+			model:    "gemini-4-neon-high",
+			want: []string{
+				"agy", "--output-format", "json",
+				"--dangerously-skip-permissions", "--model", "gemini-4-neon-high", "--print=summarize",
+			},
+		},
+		{
+			name:      "agy resume ask",
+			agent:     "agy",
+			prompt:    "next step",
+			autonomy:  "ask",
+			sessionID: "conv-123",
+			want: []string{
+				"agy", "--conversation", "conv-123", "--output-format", "json", "--print=next step",
+			},
+		},
 	}
 
 	for _, tc := range cases {
@@ -243,6 +267,21 @@ func TestOpenCodeStartPrompt(t *testing.T) {
 	got, _ = s.HeadlessArgv("opencode", "say hi", AutonomyFull, "openai/gpt-5", "")
 	if want := []string{"opencode", "run", "--format", "json", "--model", "openai/gpt-5", "say hi"}; !slices.Equal(got, want) {
 		t.Errorf("HeadlessArgv = %q, want %q", got, want)
+	}
+}
+
+func TestAgyStartPrompt(t *testing.T) {
+	s := Builtin()
+	got, err := s.Argv("agy", "", "say hi", AutonomyFull, "gemini-4-neon-high")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"agy", "--dangerously-skip-permissions", "--model", "gemini-4-neon-high", "--prompt-interactive=say hi"}; !slices.Equal(got, want) {
+		t.Errorf("StartArgv = %q, want %q", got, want)
+	}
+	got, _ = s.Argv("agy", "", "", AutonomyAsk, "")
+	if want := []string{"agy"}; !slices.Equal(got, want) {
+		t.Errorf("StartArgv without a prompt = %q, want %q", got, want)
 	}
 }
 
