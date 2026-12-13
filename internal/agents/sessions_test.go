@@ -41,7 +41,7 @@ func TestSessionHandoff(t *testing.T) {
 	if p == nil || p.ID != "01a26029-a9d3" || len(p.Files) != 1 {
 		t.Fatalf("pi: %+v", p)
 	}
-	if rel, _ := Relocate("pi", p.Files[0], nil, "/home/me/app", "/workspace"); rel != ".pi/agent/sessions/--workspace--/2026-12-10T13-34-32-916Z_01a26029-a9d3.jsonl" {
+	if rel, _ := Relocate("pi", filepath.ToSlash(p.Files[0]), nil, "/home/me/app", "/workspace"); rel != ".pi/agent/sessions/--workspace--/2026-12-10T13-34-32-916Z_01a26029-a9d3.jsonl" {
 		t.Errorf("pi rel %s", rel)
 	}
 
