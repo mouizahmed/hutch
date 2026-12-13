@@ -163,6 +163,61 @@ func TestAuthSetAPIKeyProfilesAndEnv(t *testing.T) {
 	}
 }
 
+func TestAuthAPIKeyHostScope(t *testing.T) {
+	for _, a := range agents.Builtin().Sorted() {
+		t.Run(a.Name, func(t *testing.T) {
+			s := newTestServer(t)
+			want := a.APIKey.Hosts
+			raw, _ := json.Marshal(api.AuthSetParams{Name: a.Name, APIKey: "sk-fake-test-key-12345678"})
+			result, err := s.authSet(context.Background(), raw, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := result.(api.AuthEntry).Hosts; !slices.Equal(got, want) {
+				t.Fatalf("sealed hosts = %v, want %v", got, want)
+			}
+			table, err := s.keysTable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			idx := slices.IndexFunc(table.Logins, func(l keys.Login) bool { return l.Name == "auth/"+a.Name })
+			if idx < 0 || !slices.Equal(table.Logins[idx].Hosts, want) {
+				t.Fatalf("keys table does not scope %s to %v", a.Name, want)
+			}
+			// Explicit hosts survive; re-sealing with defaults narrows old broad records
+			// without changing the placeholder already installed in running boxes.
+			before, err := s.authSecrets(a.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			broad := a.EffectiveHosts()
+			raw, _ = json.Marshal(api.AuthSetParams{Name: a.Name, APIKey: "sk-fake-test-key-12345678", Hosts: broad})
+			result, err = s.authSet(context.Background(), raw, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(result.(api.AuthEntry).Hosts, broad) {
+				t.Fatal("explicit hosts changed")
+			}
+			raw, _ = json.Marshal(api.AuthSetParams{Name: a.Name, APIKey: "sk-fake-rotated-key-12345678"})
+			if _, err := s.authSet(context.Background(), raw, nil); err != nil {
+				t.Fatal(err)
+			}
+			rec, err := s.authRecord(a.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			after, err := s.authSecrets(a.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(rec.Hosts, want) || !slices.Equal(before[0].Placeholders, after[0].Placeholders) {
+				t.Fatal("re-seal did not narrow hosts while preserving placeholders")
+			}
+		})
+	}
+}
+
 func TestAuthProviderProtocolValidationAndThreadEnv(t *testing.T) {
 	s := newTestServer(t)
 	ctx := context.Background()
