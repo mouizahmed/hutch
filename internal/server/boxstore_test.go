@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"path"
 	"strings"
@@ -479,5 +480,79 @@ func TestRemoveBoxOutsideProject(t *testing.T) {
 	}
 	if owner, ok := s.store.deleted("b-x"); !ok || owner != "1.4" {
 		t.Errorf("the removed box's bucket ID and ownership number were kept as %q, %v", owner, ok)
+	}
+}
+
+// Granting a fresh namespace happens before boot or fork. A refused create
+// must undo that grant and its bucket record, including when its context ended.
+func TestFailedCreateForgetsNamespace(t *testing.T) {
+	for _, kind := range []string{"boot", "default", "fork"} {
+		for _, failure := range []string{"refused", "canceled", "failed boot"} {
+			t.Run(kind+"/"+failure, func(t *testing.T) {
+				s := newTestServer(t)
+				mem := bucket.NewMem()
+				s.vault.Store(&vault{bucket: mem})
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				var store *api.Store
+				fail := func(st *api.Store) (any, error) {
+					store = st
+					if _, err := mem.Head(t.Context(), s.projectPrefix(st.Project)+"/id"); err != nil {
+						t.Errorf("no record before worker refused create: %v", err)
+					}
+					if failure == "canceled" {
+						cancel()
+						return nil, context.Canceled
+					}
+					if failure == "failed boot" {
+						return nil, errors.New("guest failed to start")
+					}
+					return nil, rpc.Errorf(rpc.NotFound, "no box %q", "probe")
+				}
+				serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", CPUs: 4, MemMiB: 8192}, rpc.Mux{
+					api.BoxBoot: rpc.Typed(func(_ context.Context, p api.BootParams, _ *rpc.Out) (any, error) {
+						if p.ID == "probe" {
+							return fail(p.Store)
+						}
+						return api.Box{ID: p.ID, State: api.BoxRunning, Created: time.Now()}, nil
+					}),
+					api.BoxFork: rpc.Typed(func(_ context.Context, p api.ForkParams, _ *rpc.Out) (any, error) {
+						return fail(p.Store)
+					}),
+				}, nil)
+				var err error
+				if kind == "fork" {
+					if err := s.store.putBox(api.Box{ID: "source", Worker: "w1", State: api.BoxAsleep, Created: time.Now()}); err != nil {
+						t.Fatal(err)
+					}
+					_, err = s.forkBox(ctx, mustJSON(api.ForkParams{ID: "probe", Source: "source", Credentials: []string{"*"}}), nil)
+				} else {
+					_, err = s.bootBox(ctx, mustJSON(api.BootParams{ID: "probe", Agents: kind == "default", VCPUs: 1, MemMiB: 1024}), nil)
+				}
+				if err == nil || store == nil {
+					t.Fatalf("create = %v, store = %+v; want a failed worker call", err, store)
+				}
+				if _, err := mem.Head(t.Context(), s.projectPrefix(store.Project)+"/id"); !errors.Is(err, bucket.ErrNotFound) {
+					t.Errorf("failed create left its id record: %v", err)
+				}
+				if _, cached := s.recorded.Load(store.Project); cached {
+					t.Error("failed create left its record cached")
+				}
+				w, _ := s.worker("w1")
+				s.mu.Lock()
+				hosted := w.projects[store.Project]
+				s.mu.Unlock()
+				if hosted {
+					t.Error("failed create left its namespace granted")
+				}
+				// Refreshing settings must not resurrect the failed create's record.
+				if _, err := s.workerSettings(t.Context(), w); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := mem.Head(t.Context(), s.projectPrefix(store.Project)+"/id"); !errors.Is(err, bucket.ErrNotFound) {
+					t.Errorf("settings recreated the failed create's record: %v", err)
+				}
+			})
+		}
 	}
 }
