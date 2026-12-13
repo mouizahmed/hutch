@@ -40,6 +40,18 @@ func TestHTTPBucket(t *testing.T) {
 			t.Fatalf("%s token GET /v1/bucket = %d, want 403", scope, resp.StatusCode)
 		}
 	}
+	if _, err := s.store.addProject("github.com/acme/alpha", "alpha"); err != nil {
+		t.Fatal(err)
+	}
+	projTok, err := s.createToken(api.TokenCreateParams{Name: "proj", Scopes: []string{"boxes:read", "boxes:write"}, Project: "alpha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp = doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/bucket", projTok.Secret, nil)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("project-scoped token GET /v1/bucket = %d, want 403", resp.StatusCode)
+	}
 
 	// Without a bucket configured, the response reports unconfigured with a warning.
 	resp = doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/bucket", admin, nil)
