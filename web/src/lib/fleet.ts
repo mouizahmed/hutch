@@ -32,6 +32,7 @@ export function applyBoxEvent(boxes: Box[], ev: SSEEvent): Box[] {
     case "worker":
     case "worker_removed":
     case "alert":
+    case "upgrade":
     case "synced":
       return boxes;
   }
@@ -58,6 +59,7 @@ export function applyWorkerEvent(workers: Worker[], ev: SSEEvent): Worker[] {
     case "thread":
     case "thread_removed":
     case "alert":
+    case "upgrade":
     case "synced":
       return workers;
   }
@@ -77,6 +79,12 @@ export function describeEvent(ev: SSEEvent): { type: string; subject: string; de
       };
     case "worker":
       return { type: ev.type, subject: ev.worker.name, detail: `${ev.worker.name} online=${ev.worker.online}` };
+    case "upgrade":
+      return {
+        type: ev.type,
+        subject: ev.upgrade.machine || "fleet",
+        detail: `${ev.upgrade.status} ${ev.upgrade.version}${ev.upgrade.detail ? `: ${ev.upgrade.detail}` : ""}`,
+      };
     case "box_removed":
     case "thread_removed":
     case "worker_removed":

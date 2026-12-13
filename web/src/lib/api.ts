@@ -153,6 +153,28 @@ export interface GitHubReposResponse {
   error?: string;
 }
 
+export interface UpgradeSkipped {
+  id: string;
+  name: string;
+  reason: string;
+}
+
+export interface UpgradeResult {
+  version: string;
+  upgraded: string[];
+  skipped?: UpgradeSkipped[];
+  lead_restarting: boolean;
+}
+
+export interface UpgradeEvent {
+  operation?: string;
+  version: string;
+  machine?: string;
+  worker_id?: string;
+  status: string;
+  detail?: string;
+}
+
 export interface OpStreamEvent {
   type: "operation" | "log" | "done" | "error";
   /** The operation's ID, on the first event (type operation). */
@@ -166,6 +188,7 @@ export interface OpStreamEvent {
   commit?: string;
   checks?: DoctorCheck[];
   result?: { from: string; to: string; kind: string };
+  upgrade?: UpgradeResult;
 }
 
 export type OperationState = "running" | "done" | "failed" | "canceled" | "interrupted";
@@ -658,6 +681,8 @@ export type SSEEvent =
   | { type: "worker_removed"; id: string }
   /** An agent wants you; never part of the state. */
   | { type: "alert"; thread: Thread }
+  /** Machine-upgrade progress or skipped machine. */
+  | { type: "upgrade"; upgrade: UpgradeEvent }
   /** The current state has been sent. */
   | { type: "synced" };
 
@@ -675,6 +700,8 @@ export function parseSSE(data: string): SSEEvent | null {
       return has("thread") ? (ev as SSEEvent) : null;
     case "worker":
       return has("worker") ? (ev as SSEEvent) : null;
+    case "upgrade":
+      return has("upgrade") ? (ev as SSEEvent) : null;
     case "box_removed":
     case "worker_removed":
       return id ? (ev as SSEEvent) : null;
@@ -1424,6 +1451,6 @@ export class HutchAPI {
 }
 
 /** The event names /v1/events sends (internal/api's Event* constants). */
-const sseEventTypes: SSEEvent["type"][] = ["box", "box_removed", "thread", "thread_removed", "worker", "worker_removed", "alert", "synced"];
+const sseEventTypes: SSEEvent["type"][] = ["box", "box_removed", "thread", "thread_removed", "worker", "worker_removed", "alert", "upgrade", "synced"];
 
 export const api = new HutchAPI();

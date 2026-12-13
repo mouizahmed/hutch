@@ -142,8 +142,8 @@ func (tr *EventTranslator) Translate(e Event, now time.Time) []StableEvent {
 		attempts := e.Finished.Attempts
 		out.N, out.Agent, out.Verify, out.Attempts = e.Thread.N, e.Thread.Agent, e.Finished.Verify, &attempts
 		return []StableEvent{out}
-	case EventWorker, EventWorkerRemoved, EventOperation:
-		// Machines and operations aren't part of the stable stream; --raw has them.
+	case EventWorker, EventWorkerRemoved, EventOperation, EventUpgrade:
+		// Machines, operations and upgrades aren't part of the stable stream; --raw has them.
 	}
 	return nil
 }

@@ -117,3 +117,43 @@ func TestVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestFetchBundleWithChecksums(t *testing.T) {
+	files := []string{"hutchd", "hutch-guest", "vmlinux-x86_64", "terminfo.tar"}
+	data := bundle(t, files, false)
+	sum := fmt.Sprintf("%x", sha256.Sum256(data))
+	checksums := fmt.Sprintf("%s  hutch-machine_v0.3.0_linux_amd64.tar.gz\n", sum)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v0.3.0/checksums.txt":
+			_, _ = w.Write([]byte(checksums))
+		case "/v0.3.0/hutch-machine_v0.3.0_linux_amd64.tar.gz":
+			_, _ = w.Write(data)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	t.Setenv("HUTCH_RELEASE_URL", server.URL)
+	c := NewClient()
+	bundlePath, gotSum, err := c.FetchBundle(context.Background(), "v0.3.0", "amd64")
+	if err != nil {
+		t.Fatalf("FetchBundle: %v", err)
+	}
+	defer os.Remove(bundlePath)
+	if gotSum != sum {
+		t.Fatalf("sum = %s, want %s", gotSum, sum)
+	}
+	dir, err := ExtractBundle(bundlePath, gotSum, "hutch-machine_v0.3.0_linux_amd64.tar.gz")
+	if err != nil {
+		t.Fatalf("ExtractBundle: %v", err)
+	}
+	defer os.RemoveAll(dir)
+	for _, name := range files {
+		if b, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(b) != name {
+			t.Fatalf("%s: %q, %v", name, b, err)
+		}
+	}
+}

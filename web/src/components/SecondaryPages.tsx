@@ -216,24 +216,50 @@ function MachineLogs({ id }: { id: string }) {
   );
 }
 
+function parseSemver(v: string): [number, number, number, string] | null {
+  const m = /^v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(v.trim());
+  if (!m) return null;
+  return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] ?? ""];
+}
+
+function isBehindLead(w: Worker, lead?: Worker): boolean {
+  if (!lead || w.lead || !w.version || !lead.version) return false;
+  const a = parseSemver(w.version);
+  const b = parseSemver(lead.version);
+  if (!a || !b) return false;
+  for (let i = 0; i < 3; i++) {
+    if (a[i] !== b[i]) return (a[i] as number) < (b[i] as number);
+  }
+  if (a[3] === b[3]) return false;
+  if (a[3] === "") return false;
+  if (b[3] === "") return true;
+  return a[3] < b[3];
+}
+
 export function MachinesPage({
   workers,
   boxes,
   canLogs,
   onAddMachine,
+  onUpgrade,
   onReload,
   onNotify,
 }: {
   workers: Worker[];
   boxes: Box[];
-  /** The token may read hutchd's log (admin). */
+  /** The token may read hutchd's log and upgrade machines (admin). */
   canLogs: boolean;
   onAddMachine: () => void;
+  onUpgrade: (version?: string) => void;
   onReload: () => void;
   onNotify: (msg: string) => void;
 }) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [logsId, setLogsId] = useState<string | null>(null);
+  const lead = workers.find((w) => w.lead);
+  const behindCount = workers.filter((w) => isBehindLead(w, lead)).length;
+  const [upgradeOpen, setUpgradeOpen] = useState(false);
+  const [upgradeVersion, setUpgradeVersion] = useState("");
 
   const toggleDrain = async (w: Worker) => {
     setBusyId(w.id);
@@ -273,6 +299,20 @@ export function MachinesPage({
         </div>
         <div className="flex items-center gap-3">
           <span className="font-mono text-[12px] text-ink-3">{workers.length} total</span>
+          {canLogs && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!upgradeOpen && behindCount > 0 && lead?.version) {
+                  setUpgradeVersion(lead.version);
+                }
+                setUpgradeOpen((v) => !v);
+              }}
+              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14.5px] font-medium text-ink hover:border-line-strong hover:bg-surface-2"
+            >
+              Upgrade
+            </button>
+          )}
           <button
             type="button"
             onClick={onAddMachine}
@@ -283,6 +323,46 @@ export function MachinesPage({
           </button>
         </div>
       </div>
+
+      {canLogs && upgradeOpen && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            setUpgradeOpen(false);
+            onUpgrade(upgradeVersion.trim() || undefined);
+          }}
+          className="mb-5 flex flex-wrap items-end justify-between gap-3 rounded-[2px] border border-line bg-surface p-4"
+        >
+          <div className="min-w-[240px] flex-1">
+            <label htmlFor="upgrade-version" className="block text-[12px] font-medium text-ink-2">
+              Target release version
+            </label>
+            <input
+              id="upgrade-version"
+              type="text"
+              value={upgradeVersion}
+              onChange={(e) => setUpgradeVersion(e.target.value)}
+              placeholder={lead?.version || "v0.3.0"}
+              className="mt-1.5 h-10 w-full rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[13.5px] text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none"
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setUpgradeOpen(false)}
+              className="h-10 rounded-[2px] border border-line-2 px-3.5 text-[13.5px] text-ink hover:border-line-strong hover:bg-surface-2"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="h-10 rounded-[2px] bg-cta px-4 text-[13.5px] font-medium text-cta-ink hover:bg-cta-hover"
+            >
+              Start upgrade
+            </button>
+          </div>
+        </form>
+      )}
 
       <div className="space-y-4">
         {workers.length === 0 ? (
@@ -321,11 +401,25 @@ export function MachinesPage({
                         draining
                       </span>
                     )}
+                    {isBehindLead(w, lead) && (
+                      <span className="rounded-[2px] border border-warn px-1.5 py-0.5 font-mono text-[11px] text-warn">
+                        behind lead
+                      </span>
+                    )}
                     <span className="font-mono text-[12px] text-ink-3">
                       {w.class || w.arch || "linux"} · {w.version || "dev"}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
+                    {canLogs && isBehindLead(w, lead) && (
+                      <button
+                        type="button"
+                        onClick={() => onUpgrade(lead?.version)}
+                        className="h-11 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover"
+                      >
+                        Upgrade
+                      </button>
+                    )}
                     <button
                       type="button"
                       aria-label={`Copy SSH for ${w.name}`}

@@ -71,6 +71,7 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("POST /v1/workers/{id}/undrain", s.withMachineAuth("admin", s.httpWorkerDrain(false)))
 	mux.HandleFunc("DELETE /v1/workers/{id}", s.withMachineAuth("admin", s.httpWorkerRemove))
 	mux.HandleFunc("GET /v1/workers/{id}/logs", s.withMachineAuth("admin", s.httpWorkerLogs))
+	mux.HandleFunc("POST /v1/upgrade", s.withMachineAuth("admin", s.httpUpgrade))
 	mux.HandleFunc("GET /v1/projects", s.withAuth("boxes:read", s.httpProjects))
 	mux.HandleFunc("GET /v1/projects/repos", s.withMachineAuth("boxes:read", s.httpProjectRepos))
 	mux.HandleFunc("POST /v1/projects", s.withMachineAuth("boxes:write", s.httpProjectCreate))
@@ -1487,6 +1488,8 @@ func eventAllowedForToken(e api.Event, tok *api.APIToken) bool {
 		return e.Thread != nil && tok.AllowsBox(e.Thread.Box)
 	case api.EventOperation:
 		return e.Operation != nil && opVisible(tok, *e.Operation)
+	case api.EventUpgrade:
+		return tok.HasScope("admin")
 	default:
 		return true
 	}
