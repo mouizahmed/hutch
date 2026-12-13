@@ -20,7 +20,17 @@ To sign in again, for a different account or after a provider revokes the login,
 
 ### Antigravity CLI
 
-Sign in with a Google account using `hutch login agy`, or seal a Gemini API key with `hutch auth set agy`. With a Google account, boxes get `~/.gemini/antigravity-cli/antigravity-oauth-token` with placeholders for both tokens, the proxy swaps the real access token only toward Antigravity's Google hosts (`daily-cloudcode-pa.googleapis.com`, `cloudcode-pa.googleapis.com`, `oauth2.googleapis.com` for its refresh, and only `/oauth2/` on `www.googleapis.com` for its account lookup), and the machine refreshes the login. With an API key, boxes get a placeholder in `GEMINI_API_KEY` (swapped only toward `generativelanguage.googleapis.com`) and `modelProvider = "gemini"` in `settings.json`. Antigravity keeps conversations in SQLite databases, so they stay in the box: `hutch cloud` and `hutch local` don't move them. `agy models` lists the IDs `--model` takes.
+Sign in with a Google account using `hutch login agy`, or seal a Gemini API key with `hutch auth set agy`. With a Google account, boxes get `~/.gemini/antigravity-cli/antigravity-oauth-token` with placeholders for both tokens, the proxy swaps the real access token only toward Antigravity's Google hosts (`daily-cloudcode-pa.googleapis.com`, `cloudcode-pa.googleapis.com`, `oauth2.googleapis.com` for its refresh, and only `/oauth2/` on `www.googleapis.com` for its account lookup), and the machine refreshes the login. With an API key, boxes get a placeholder in `GEMINI_API_KEY` (swapped only toward `generativelanguage.googleapis.com`) and `modelProvider = "gemini"` in `settings.json`. Antigravity keeps conversations in SQLite databases, so they stay in the box: `hutch cloud` and `hutch local` don't move them. `hutch models` lists the IDs `--model` takes.
+
+### Which models
+
+`hutch models` lists the models each login and custom provider offers, and which agents can run each; `--json` prints them as `GET /v1/models` and the `hutch_list_models` MCP tool return them. The console's new-box form offers the same. Each list says where it came from:
+
+- `agent`: the agent's own list (`agy models`, `codex debug models`, `opencode models`, `pi --list-models`), run in the machine's default template when it's built.
+- `provider`: the provider's model list, which the machine fetches with the sealed key, for Claude Code and custom providers. Only model IDs come back, kept for five minutes.
+- `adapter`: the adapter's `models`, when neither is there; a note says why. Claude Code's aliases, like `opus`, are listed after its provider's models.
+
+A custom provider's list is its own model IDs. OpenCode and pi name a model with its protocol in front, like `anthropic/claude-opus-5-5`.
 
 ### Custom providers
 
@@ -87,6 +97,8 @@ install = "npm install -g myagent@1.4.0"     # runs as dev in template builds
 start   = "myagent {prompt}"                  # split on spaces; use a wrapper script for shell syntax. "--prompt={prompt}" passes it as a flag, left out with no prompt
 autonomy = { full = ["--yes"], ask = [] }     # flags for each autonomy setting
 model   = "--model {model}"
+models  = ["fast", "smart"]                   # offered when it has no list of its own; and its own aliases
+list_models = "myagent models --plain"        # its own list, one ID a line, run in default template builds with no login
 pick    = "myagent sessions"                  # its own picker, for a terminal whose agent exited
 login   = "myagent login"
 no_custom_providers = true                   # refuse --provider. Otherwise, omitted protocols allow any custom provider.
