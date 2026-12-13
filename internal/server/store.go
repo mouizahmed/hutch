@@ -242,6 +242,20 @@ CREATE TABLE IF NOT EXISTS operations (
 	error   TEXT NOT NULL DEFAULT '',
 	result  TEXT NOT NULL DEFAULT ''
 );
+-- The lead's embedded Tailscale node (tailnet.go): a row means it's on. The
+-- auth key and the node's own state (its keys) are sealed with the store's
+-- key; both move with the database in a handover, so the new lead is the same
+-- node under the same name.
+CREATE TABLE IF NOT EXISTS tailnet (
+	id          INTEGER PRIMARY KEY CHECK (id = 1),
+	hostname    TEXT NOT NULL,
+	control_url TEXT NOT NULL DEFAULT '',
+	auth_key    BLOB
+);
+CREATE TABLE IF NOT EXISTS tailnet_state (
+	key   TEXT PRIMARY KEY,
+	value BLOB NOT NULL
+);
 CREATE INDEX IF NOT EXISTS events_box_id ON events(box_id, id DESC);
 CREATE INDEX IF NOT EXISTS boxes_worker_id ON boxes(worker_id);
 CREATE INDEX IF NOT EXISTS box_meta_project_id ON box_meta(project_id);

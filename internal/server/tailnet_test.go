@@ -1,0 +1,319 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"tailscale.com/ipn"
+	"tailscale.com/ipn/store/mem"
+	"tailscale.com/net/netns"
+	"tailscale.com/tailcfg"
+	"tailscale.com/tsnet"
+	"tailscale.com/tstest/integration"
+	"tailscale.com/tstest/integration/testcontrol"
+	"tailscale.com/types/logger"
+
+	"github.com/mouizahmed/hutch/internal/api"
+)
+
+func TestTailnetHostname(t *testing.T) {
+	for in, want := range map[string]string{
+		"homelab":               "hutch-homelab",
+		"Hutch VPS_2":           "hutch-hutch-vps-2",
+		"":                      "hutch",
+		"--":                    "hutch",
+		"a.b.example":           "hutch-a-b-example",
+		strings.Repeat("x", 80): "hutch-" + strings.Repeat("x", 57),
+	} {
+		if got := tailnetHostname(in); got != want {
+			t.Errorf("tailnetHostname(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestTailnetStateIsSealed(t *testing.T) {
+	s := newTestServer(t)
+	ts := tailnetStore{s.store}
+	if _, err := ts.ReadState("_machinekey"); !errors.Is(err, ipn.ErrStateNotExist) {
+		t.Fatalf("read missing = %v, want ErrStateNotExist", err)
+	}
+	secret := []byte("privkey:0123456789abcdef")
+	if err := ts.WriteState("_machinekey", secret); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ts.ReadState("_machinekey")
+	if err != nil || !bytes.Equal(got, secret) {
+		t.Fatalf("read = %q, %v", got, err)
+	}
+	var raw []byte
+	if err := s.store.db.QueryRow(`SELECT value FROM tailnet_state WHERE key = '_machinekey'`).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, secret) {
+		t.Fatal("tailnet state is stored in the clear")
+	}
+	if err := ts.WriteState("_machinekey", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ts.ReadState("_machinekey"); !errors.Is(err, ipn.ErrStateNotExist) {
+		t.Fatalf("read deleted = %v, want ErrStateNotExist", err)
+	}
+}
+
+func TestHTTPTailnetAdminOnly(t *testing.T) {
+	s := newTestServer(t)
+	ts := httptest.NewServer(s.HTTPHandler())
+	defer ts.Close()
+	token := func(scopes ...string) string {
+		res, err := s.createToken(api.TokenCreateParams{Name: strings.Join(scopes, ","), Scopes: scopes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Secret
+	}
+	reqs := []struct {
+		method string
+		body   any
+	}{{http.MethodGet, nil}, {http.MethodPost, map[string]any{"auth_key": "tskey-x"}}, {http.MethodDelete, nil}}
+	for _, rq := range reqs {
+		resp := doHTTPJSON(t, rq.method, ts.URL+"/v1/tailnet", "", rq.body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("%s /v1/tailnet unauthenticated = %d, want 401", rq.method, resp.StatusCode)
+		}
+		for _, scope := range []string{"boxes:read", "boxes:write", "exec", "run", "events", "logins"} {
+			resp := doHTTPJSON(t, rq.method, ts.URL+"/v1/tailnet", token(scope), rq.body)
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusForbidden {
+				t.Fatalf("%s /v1/tailnet (%s) = %d, want 403", rq.method, scope, resp.StatusCode)
+			}
+		}
+	}
+	admin := token("admin")
+
+	resp := doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/tailnet", admin, nil)
+	var st api.TailnetStatus
+	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil || resp.StatusCode != http.StatusOK || st.State != api.TailnetOff {
+		t.Fatalf("GET /v1/tailnet = %d %+v %v, want off", resp.StatusCode, st, err)
+	}
+	resp.Body.Close()
+
+	resp = doHTTPJSON(t, http.MethodPost, ts.URL+"/v1/tailnet", admin, map[string]any{"control_url": "ftp://example.com"})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("POST /v1/tailnet bad control_url = %d, want 400", resp.StatusCode)
+	}
+
+	// A stored key is never returned, only that there is one.
+	const key = "tskey-auth-kSECRETSECRET-0123456789"
+	if err := s.store.putTailnet(tailnetConfig{hostname: "hutch-x", authKey: s.store.userKey.Seal("tailnet/auth-key", []byte(key))}); err != nil {
+		t.Fatal(err)
+	}
+	resp = doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/tailnet", admin, nil)
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if strings.Contains(string(body), key) || strings.Contains(string(body), "kSECRET") {
+		t.Fatalf("GET /v1/tailnet leaks the auth key: %s", body)
+	}
+	if err := json.Unmarshal(body, &st); err != nil || !st.AuthKeyStored || st.Hostname != "hutch-x" {
+		t.Fatalf("GET /v1/tailnet = %s", body)
+	}
+	var raw []byte
+	if err := s.store.db.QueryRow(`SELECT auth_key FROM tailnet`).Scan(&raw); err != nil || bytes.Contains(raw, []byte(key)) {
+		t.Fatalf("auth key stored in the clear (%v)", err)
+	}
+	resp = doHTTPJSON(t, http.MethodDelete, ts.URL+"/v1/tailnet", admin, nil)
+	resp.Body.Close()
+	if c, _ := s.store.tailnet(); resp.StatusCode != http.StatusOK || c != nil {
+		t.Fatalf("DELETE /v1/tailnet = %d, row %+v", resp.StatusCode, c)
+	}
+}
+
+// startTestControl runs Tailscale's test coordination server and a DERP relay.
+func startTestControl(t *testing.T) string {
+	netns.SetEnabled(false)
+	t.Cleanup(func() { netns.SetEnabled(true) })
+	control := &testcontrol.Server{
+		DERPMap:        integration.RunDERPAndSTUN(t, logger.Discard, "127.0.0.1"),
+		DNSConfig:      &tailcfg.DNSConfig{Proxied: true},
+		MagicDNSDomain: "tail-scale.ts.net",
+		Logf:           logger.Discard,
+	}
+	control.HTTPTestServer = httptest.NewUnstartedServer(control)
+	control.HTTPTestServer.Start()
+	t.Cleanup(control.HTTPTestServer.Close)
+	return control.HTTPTestServer.URL
+}
+
+func waitTailnet(t *testing.T, s *Server, state string) api.TailnetStatus {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		st, err := s.tailnetStatusNow(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.State == state && (state != api.TailnetRunning || st.DNSName != "") {
+			return st
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("tailnet state %+v, want %s", st, state)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// TestTailnetServesConsoleAndMovesWithTheDatabase joins a lead to a test
+// tailnet, reaches its console and API from another node by MagicDNS name with
+// the host, Origin and sign-in checks still on, carries the node to a copy of
+// the database as a handover does, and leaves.
+func TestTailnetServesConsoleAndMovesWithTheDatabase(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts tailnet nodes")
+	}
+	controlURL := startTestControl(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+
+	s := newTestServer(t)
+	s.local = "w1"
+	if err := s.store.ensureWorker("w1", "homelab"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.stopTailnet)
+	res, err := s.tailnetUp(ctx, api.TailnetUpParams{AuthKey: "tskey-test", ControlURL: controlURL}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := res.(api.TailnetStatus); st.Hostname != "hutch-homelab" || !st.AuthKeyStored {
+		t.Fatalf("up = %+v", st)
+	}
+	st := waitTailnet(t, s, api.TailnetRunning)
+	if !strings.HasPrefix(st.DNSName, "hutch-homelab.") || len(st.IPs) == 0 || st.URL != "http://"+net.JoinHostPort(st.DNSName, "7420")+"/" {
+		t.Fatalf("running = %+v", st)
+	}
+
+	peer := &tsnet.Server{Dir: t.TempDir(), ControlURL: controlURL, Hostname: "phone", Store: new(mem.Store), Ephemeral: true, Logf: logger.Discard, UserLogf: logger.Discard}
+	t.Cleanup(func() { peer.Close() })
+	if _, err := peer.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	client := peer.HTTPClient()
+	client.Timeout = 20 * time.Second
+	admin, err := s.createToken(api.TokenCreateParams{Name: "admin", Scopes: []string{"admin"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	do := func(method, host, path string, hdr map[string]string) *http.Response {
+		t.Helper()
+		_, port, _ := net.SplitHostPort(host)
+		req, _ := http.NewRequestWithContext(ctx, method, "http://"+net.JoinHostPort(st.IPs[0], port)+path, nil)
+		req.Host = host
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		var resp *http.Response
+		// The first packets wait for the peers to find each other.
+		for range 20 {
+			if resp, err = client.Do(req); err == nil {
+				return resp
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
+		t.Fatalf("%s %s over the tailnet: %v", method, path, err)
+		return nil
+	}
+	tsHost := net.JoinHostPort(st.DNSName, "7420")
+	expect := func(resp *http.Response, code int, what string) {
+		t.Helper()
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != code {
+			t.Fatalf("%s = %d %s, want %d", what, resp.StatusCode, body, code)
+		}
+	}
+	expect(do(http.MethodGet, tsHost, "/v1/health", nil), http.StatusOK, "health by MagicDNS name")
+	expect(do(http.MethodGet, tsHost, "/", nil), http.StatusOK, "console by MagicDNS name")
+	// Previews have their own origin on the node too.
+	expect(do(http.MethodGet, net.JoinHostPort(st.DNSName, "7421"), "/_hutch_preview?code=pv_bad", nil), http.StatusUnauthorized, "preview exchange by MagicDNS name")
+	short, _, _ := strings.Cut(st.DNSName, ".")
+	expect(do(http.MethodGet, net.JoinHostPort(short, "7420"), "/v1/health", nil), http.StatusOK, "health by short name")
+	expect(do(http.MethodGet, "rebound.example.com:7420", "/v1/health", nil), http.StatusForbidden, "health by another name")
+	expect(do(http.MethodGet, tsHost, "/v1/tailnet", nil), http.StatusUnauthorized, "status without signing in")
+	cookie := map[string]string{"Cookie": sessionCookieName + "=" + admin.Secret}
+	expect(do(http.MethodGet, tsHost, "/v1/tailnet", cookie), http.StatusOK, "status with a session")
+	expect(do(http.MethodPost, tsHost, "/v1/tailnet", map[string]string{"Cookie": cookie["Cookie"], "Origin": "http://evil.example.com"}), http.StatusForbidden, "cross-origin cookie POST")
+	// The same origin gets past the checks, to the handler: already on the tailnet.
+	expect(do(http.MethodPost, tsHost, "/v1/tailnet", map[string]string{"Cookie": cookie["Cookie"], "Origin": "http://" + tsHost}), http.StatusConflict, "same-origin cookie POST")
+
+	if c := s.doctorTailnet(ctx); c.Status != "ok" || !strings.Contains(c.Detail, st.DNSName) {
+		t.Fatalf("doctor = %+v", c)
+	}
+	wl, err := s.webLogin(ctx, nil, nil)
+	if err != nil || wl.(api.WebLoginResult).TailnetURL != st.URL {
+		t.Fatalf("web login = %+v, %v", wl, err)
+	}
+
+	// A handover: the database and master key go to another machine, and this
+	// one's node stops. There the same node comes up under the same name.
+	copyDir := t.TempDir()
+	if _, err := s.store.db.ExecContext(ctx, `VACUUM INTO ?`, filepath.Join(copyDir, "hutch.db")); err != nil {
+		t.Fatal(err)
+	}
+	mk, err := os.ReadFile(filepath.Join(s.cfg.Dir, "master.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(copyDir, "master.key"), mk, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.stopTailnet()
+	s2, err := New(Config{Dir: copyDir, Local: "w2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s2.stopTailnet(); s2.keyProxy.Shutdown(); s2.store.db.Close() })
+	if err := s2.store.ensureWorker("w2", "vps2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s2.startTailnet(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st2 := waitTailnet(t, s2, api.TailnetRunning)
+	if st2.DNSName != st.DNSName || st2.IPs[0] != st.IPs[0] || st2.Hostname != "hutch-homelab" {
+		t.Fatalf("after handover %+v, want %s at %s", st2, st.DNSName, st.IPs[0])
+	}
+	expect(do(http.MethodGet, tsHost, "/v1/health", nil), http.StatusOK, "health after handover")
+
+	// Leaving removes the node, its listener and its state.
+	if _, err := s2.tailnetDown(ctx, struct{}{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if st := waitTailnet(t, s2, api.TailnetOff); st.Hostname != "" {
+		t.Fatalf("after leaving %+v", st)
+	}
+	var n int
+	if err := s2.store.db.QueryRow(`SELECT (SELECT COUNT(*) FROM tailnet) + (SELECT COUNT(*) FROM tailnet_state)`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("tailnet rows left: %d (%v)", n, err)
+	}
+	dctx, dcancel := context.WithTimeout(ctx, 3*time.Second)
+	defer dcancel()
+	if c, err := peer.Dial(dctx, "tcp", net.JoinHostPort(st.IPs[0], "7420")); err == nil {
+		c.Close()
+		t.Fatal("the node's API port still answers after leaving")
+	}
+	if s2.isTailnetHost(st.DNSName) {
+		t.Fatal("the host check still takes the tailnet name after leaving")
+	}
+}
