@@ -153,6 +153,10 @@ func (s *Server) buildBox(ctx context.Context, proj api.Project, p api.TemplateP
 	go func() { peaks <- s.samplePeaks(sampleCtx, w, id) }()
 	defer stopSampling()
 
+	agents, err := s.agentSetKey()
+	if err != nil {
+		return fail(err)
+	}
 	if err := s.installAgents(ctx, w, id, stdout, stderr); err != nil {
 		return fail(err)
 	}
@@ -194,6 +198,9 @@ func (s *Server) buildBox(ctx context.Context, proj api.Project, p api.TemplateP
 		kind = ""
 	}
 	if err := s.store.putMeta(id, boxMeta{project: proj.ID, kind: kind, commit: p.Commit, verified: true, secrets: digest}); err != nil {
+		return b, err
+	}
+	if err := s.store.setAgents(id, agents); err != nil {
 		return b, err
 	}
 	if verify {
@@ -418,7 +425,7 @@ func (s *Server) numberVersion(ctx context.Context, w *workerConn, proj api.Proj
 	if err := s.store.putMeta(vid, boxMeta{project: proj.ID, kind: api.BoxVersion, commit: p.Commit, secrets: built.secrets}); err != nil {
 		return api.Template{}, err
 	}
-	t := api.Template{Project: proj.ID, Version: n, Commit: p.Commit, Box: vid, VCPUs: vb.VCPUs, MemMiB: vb.MemMiB, Created: time.Now().UTC(), Secrets: built.secrets, Image: built.image}
+	t := api.Template{Project: proj.ID, Version: n, Commit: p.Commit, Box: vid, VCPUs: vb.VCPUs, MemMiB: vb.MemMiB, Created: time.Now().UTC(), Secrets: built.secrets, Image: built.image, Agents: built.agents}
 	if err := s.store.addTemplate(t); err != nil {
 		return api.Template{}, err
 	}
@@ -447,6 +454,13 @@ func (s *Server) refreshTemplate(ctx context.Context, project string, version in
 		}
 		log.Printf("refreshed template %s v%d as v%d, with this machine's guest", project, version, t.Version)
 	}()
+}
+
+// agentsOutdated says v was installed with other agents than there are now (a
+// version from before this was recorded counts, once): its forks lack some.
+func (s *Server) agentsOutdated(v api.Template) bool {
+	key, err := s.agentSetKey()
+	return err == nil && key != v.Agents
 }
 
 // refreshVersion snapshots a box forked from v<version>, the newest version, as
@@ -485,6 +499,10 @@ func (s *Server) refreshVersion(ctx context.Context, project string, version int
 	if err != nil {
 		return api.Template{}, err
 	}
+	agents, err := s.agentSetKey()
+	if err != nil {
+		return api.Template{}, err
+	}
 	id := fmt.Sprintf("%s-v%d-refresh", proj.Slug, v.Version)
 	// Left by a refresh hutchd stopped in.
 	if _, err := s.store.box(id); err == nil {
@@ -509,6 +527,15 @@ func (s *Server) refreshVersion(ctx context.Context, project string, version int
 			return err
 		}
 		if err := s.store.setBoxCredentials(id, logins); err != nil {
+			return err
+		}
+		// A version built with other agents gets the current ones first.
+		if agents != v.Agents {
+			if err := s.installAgents(ctx, w, id, io.Discard, io.Discard); err != nil {
+				return err
+			}
+		}
+		if err := s.store.setAgents(id, agents); err != nil {
 			return err
 		}
 		t, err = s.publishVersion(ctx, w, proj, id, p, v.Version, io.Discard)
@@ -697,7 +724,7 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 	if err != nil {
 		return nil, err
 	}
-	if b.StaleGuest {
+	if b.StaleGuest || s.agentsOutdated(v) {
 		b.StaleGuest = false
 		s.refreshTemplate(ctx, proj.ID, v.Version)
 	}
@@ -745,7 +772,7 @@ func (s *Server) forkProject(ctx context.Context, p api.ForkParams, liveSource a
 	if err != nil {
 		return b, err
 	}
-	if b.StaleGuest {
+	if b.StaleGuest || s.agentsOutdated(v) {
 		b.StaleGuest = false
 		s.refreshTemplate(ctx, p.Project, v.Version)
 	}

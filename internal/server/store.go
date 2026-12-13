@@ -287,6 +287,8 @@ var migrations = []string{
 	`UPDATE configs SET name = 'machine' WHERE name = 'server'`,
 	`ALTER TABLE box_meta ADD COLUMN image TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE templates ADD COLUMN image TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE box_meta ADD COLUMN agents TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE templates ADD COLUMN agents TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE workers ADD COLUMN linked INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE box_meta ADD COLUMN uid TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE box_meta ADD COLUMN owner TEXT NOT NULL DEFAULT ''`,
@@ -702,6 +704,7 @@ type boxMeta struct {
 	secrets         string // digest of the project secrets a template box was built with
 	version         int    // the template version a box was forked from
 	image           string // a template box's image: what it was built from, pinned
+	agents          string // a template box's agent set key: what it was installed with
 }
 
 func (s *store) putMeta(box string, m boxMeta) error {
@@ -818,10 +821,16 @@ func (s *store) setImage(box, image string) error {
 	return err
 }
 
+// setAgents records the agent set a template box was installed with.
+func (s *store) setAgents(box, key string) error {
+	_, err := s.exec(`UPDATE box_meta SET agents = ? WHERE box_id = ?`, key, box)
+	return err
+}
+
 func (s *store) meta(box string) (boxMeta, error) {
 	var m boxMeta
-	err := s.db.QueryRow(`SELECT project_id, kind, commit_sha, verified, secrets, image, uid, version FROM box_meta WHERE box_id = ?`, box).
-		Scan(&m.project, &m.kind, &m.commit, &m.verified, &m.secrets, &m.image, &m.uid, &m.version)
+	err := s.db.QueryRow(`SELECT project_id, kind, commit_sha, verified, secrets, image, agents, uid, version FROM box_meta WHERE box_id = ?`, box).
+		Scan(&m.project, &m.kind, &m.commit, &m.verified, &m.secrets, &m.image, &m.agents, &m.uid, &m.version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, nil
 	}
@@ -875,17 +884,17 @@ func (s *store) addProject(id, base string) (api.Project, error) {
 }
 
 func (s *store) addTemplate(t api.Template) error {
-	_, err := s.exec(`INSERT INTO templates (project_id, version, commit_sha, box_id, vcpus, mem_mib, created, secrets, image) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		t.Project, t.Version, t.Commit, t.Box, t.VCPUs, t.MemMiB, t.Created, t.Secrets, t.Image)
+	_, err := s.exec(`INSERT INTO templates (project_id, version, commit_sha, box_id, vcpus, mem_mib, created, secrets, image, agents) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		t.Project, t.Version, t.Commit, t.Box, t.VCPUs, t.MemMiB, t.Created, t.Secrets, t.Image, t.Agents)
 	return err
 }
 
 // templates lists a project's versions, newest first.
 func (s *store) templates(project string) ([]api.Template, error) {
-	return queryAll(s.db, `SELECT version, commit_sha, box_id, vcpus, mem_mib, created, secrets, image FROM templates WHERE project_id = ? ORDER BY version DESC`,
+	return queryAll(s.db, `SELECT version, commit_sha, box_id, vcpus, mem_mib, created, secrets, image, agents FROM templates WHERE project_id = ? ORDER BY version DESC`,
 		func(rows *sql.Rows) (api.Template, error) {
 			t := api.Template{Project: project}
-			err := rows.Scan(&t.Version, &t.Commit, &t.Box, &t.VCPUs, &t.MemMiB, &t.Created, &t.Secrets, &t.Image)
+			err := rows.Scan(&t.Version, &t.Commit, &t.Box, &t.VCPUs, &t.MemMiB, &t.Created, &t.Secrets, &t.Image, &t.Agents)
 			return t, err
 		}, project)
 }

@@ -640,6 +640,9 @@ type Template struct {
 	Secrets string    `json:"secrets,omitempty"` // digest of the project secrets it was built with
 	// Image is what its image was built from: the base images, pinned by digest.
 	Image string `json:"image,omitempty"`
+	// Agents is the agent set it was installed with (Server.agentSetKey); the
+	// server compares it, so it never leaves it.
+	Agents string `json:"-"`
 }
 
 // Secrets are a project's uploads.txt files; Digest identifies their contents.
