@@ -159,38 +159,34 @@ func TestParseModelIDs(t *testing.T) {
 	}
 }
 
-func TestModelListsClaudeSignIn(t *testing.T) {
-	const token = "sk-ant-oat01-realaccess1234567890"
-	prov := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "Bearer "+token || r.Header.Get("Anthropic-Beta") != "oauth-2025-04-20" {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		json.NewEncoder(w).Encode(map[string]any{"data": []map[string]string{{"id": "claude-opus-5-5"}}})
-	}))
+// A subscription sign-in isn't used to call the provider: hutchd never sends it
+// anywhere itself, so Claude's list is its adapter's.
+func TestModelListsClaudeSignInNotCalled(t *testing.T) {
+	called := false
+	prov := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true }))
 	defer prov.Close()
 	s := newTestServer(t)
-	// The sign-in's requests go to Anthropic; here, to prov.
 	s.authHTTPClient = &http.Client{Transport: &http.Transport{
-		TLSClientConfig: prov.Client().Transport.(*http.Transport).TLSClientConfig,
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, network, prov.Listener.Addr().String())
 		},
 	}}
-	s.authHTTPClient.Transport.(*http.Transport).TLSClientConfig.InsecureSkipVerify = true
 	if _, _, err := s.store.putLayerPart(credentialsPrefix+"claude", -1, []byte(`[]`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.putLoginSecrets("claude", []keys.Secret{{Key: keys.Norm("accessToken"), Real: token, Placeholders: []string{"sk-ant-oat01-hutch"}}}); err != nil {
+	if err := s.putLoginSecrets("claude", []keys.Secret{{Key: keys.Norm("accessToken"), Real: "sk-ant-oat01-realaccess1234567890", Placeholders: []string{"sk-ant-oat01-hutch"}}}); err != nil {
 		t.Fatal(err)
 	}
 	res, err := s.modelLists(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
+	if called {
+		t.Fatal("hutchd called the provider with a subscription sign-in")
+	}
 	for _, l := range res.Lists {
 		if l.Name == "claude" {
-			if l.Kind != "oauth" || l.Source != "provider" || l.Models[0].ID != "claude-opus-5-5" {
+			if l.Kind != "oauth" || l.Source != "adapter" || len(l.Models) == 0 {
 				t.Fatalf("claude = %+v", l)
 			}
 			return
