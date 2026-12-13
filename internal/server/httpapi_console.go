@@ -880,7 +880,7 @@ func (s *Server) httpForkSnapshot(w http.ResponseWriter, r *http.Request, tok *a
 		return
 	}
 	if tok.Project != "" {
-		if b, err := s.store.box(boxID); err == nil && !tok.AllowsProject(b.Project) {
+		if b, err := s.store.box(boxID); err != nil || !tok.AllowsProject(b.Project) {
 			writeJSONErrorCode(w, http.StatusForbidden, "forbidden", "forbidden")
 			return
 		}
@@ -902,7 +902,7 @@ func (s *Server) httpRestoreSnapshot(w http.ResponseWriter, r *http.Request, tok
 		return
 	}
 	if tok.Project != "" {
-		if b, err := s.store.box(boxID); err == nil && !tok.AllowsProject(b.Project) {
+		if b, err := s.store.box(boxID); err != nil || !tok.AllowsProject(b.Project) {
 			writeJSONErrorCode(w, http.StatusForbidden, "forbidden", "forbidden")
 			return
 		}

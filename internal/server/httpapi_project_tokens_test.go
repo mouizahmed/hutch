@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -249,6 +250,21 @@ func TestProjectTokenListsAndBoxAccess(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("POST /v1/run (beta source) status = %d, want 403", resp.StatusCode)
+	}
+
+	// A box the token's project can't be checked for, because it doesn't exist,
+	// is refused rather than let through to the handler.
+	for _, path := range []string{"/v1/boxes/no-such-box", "/v1/boxes/no-such-box/exec"} {
+		method := http.MethodGet
+		var body any
+		if strings.HasSuffix(path, "/exec") {
+			method, body = http.MethodPost, map[string]any{"command": []string{"true"}}
+		}
+		resp := doHTTPJSON(t, method, ts.URL+path, alphaTok.Secret, body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("%s %s status = %d, want 403", method, path, resp.StatusCode)
+		}
 	}
 
 	// Dry-run and create in own project are allowed (both canonical ID and slug).
