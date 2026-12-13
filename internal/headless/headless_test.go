@@ -311,11 +311,14 @@ func TestParsePiJSON(t *testing.T) {
 		t.Fatalf("events = %+v", got)
 	}
 
-	// pi exits 0 when the provider refuses; only the final attempt is the outcome.
-	retry := ParseLine("pi-json", []byte(`{"type":"agent_end","messages":[{"role":"assistant","content":[],"stopReason":"error","errorMessage":"529 overloaded"}],"willRetry":true}`))
-	failed := ParseLine("pi-json", []byte(`{"type":"agent_end","messages":[{"role":"assistant","content":[],"stopReason":"error","errorMessage":"401 invalid x-api-key"}],"willRetry":false}`))
-	if len(retry) != 0 || len(failed) != 2 || failed[0].Type != EventError || failed[0].Text != "401 invalid x-api-key" ||
+	// pi 1.10+ emits system messages with string content (not a block array),
+	// and exits 0 when the provider refuses; only the final attempt is the outcome.
+	sysStart := ParseLine("pi-json", []byte(`{"type":"message_start","message":{"role":"system","content":""}}`))
+	sysEnd := ParseLine("pi-json", []byte(`{"type":"message_end","message":{"role":"system","content":""}}`))
+	retry := ParseLine("pi-json", []byte(`{"type":"agent_end","messages":[{"role":"system","content":""},{"role":"assistant","content":[],"stopReason":"error","errorMessage":"529 overloaded"}],"willRetry":true}`))
+	failed := ParseLine("pi-json", []byte(`{"type":"agent_end","messages":[{"role":"system","content":""},{"role":"assistant","content":[],"stopReason":"error","errorMessage":"401 invalid x-api-key"}],"willRetry":false}`))
+	if len(sysStart) != 0 || len(sysEnd) != 0 || len(retry) != 0 || len(failed) != 2 || failed[0].Type != EventError || failed[0].Text != "401 invalid x-api-key" ||
 		failed[1].Type != EventResult || !failed[1].IsError {
-		t.Fatalf("retry = %+v, failed = %+v", retry, failed)
+		t.Fatalf("sysStart = %+v, sysEnd = %+v, retry = %+v, failed = %+v", sysStart, sysEnd, retry, failed)
 	}
 }
