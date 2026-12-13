@@ -1007,6 +1007,18 @@ hutch mcp [flags]
 | `--token <string>` | Hutch HTTP API bearer token (default: HUTCH_API_TOKEN) |
 | `--url <string>` | Hutch HTTP API base URL (default: HUTCH_API_URL; if empty, uses local/SSH RPC) |
 
+### hutch models
+
+List the models each login and provider offers, and the agents that can run them.
+
+```text
+hutch models [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--json` | print as JSON |
+
 ### hutch setup
 
 Set up a machine you reach over SSH to run your boxes. It checks the machine, installs what's missing (packages, Firecracker, gVisor, BuildKit, hutchd as a service, the default image), makes it your machine, offers a bucket, and ends with hutch doctor. Run it again to update hutchd; boxes and state are kept.

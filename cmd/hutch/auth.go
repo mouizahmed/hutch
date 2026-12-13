@@ -22,6 +22,43 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
+// modelsCommand lists the models each login and provider offers.
+func modelsCommand() *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:     "models",
+		Short:   "List the models each login and provider offers, and the agents that can run them",
+		GroupID: "setup",
+		Args:    cobra.NoArgs,
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
+			var res api.ModelsResult
+			if err := rpc.Call(ctx, sess, api.ModelsList, struct{}{}, &res); err != nil {
+				return err
+			}
+			if asJSON {
+				return writeJSON(os.Stdout, res)
+			}
+			if err := writeTable("LOGIN\tFROM\tMODEL\tAGENTS", func(w io.Writer) {
+				for _, l := range res.Lists {
+					for _, m := range l.Models {
+						fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", l.Name, l.Source, m.ID, strings.Join(m.Agents, ","))
+					}
+				}
+			}); err != nil {
+				return err
+			}
+			for _, l := range res.Lists {
+				if l.Note != "" {
+					fmt.Fprintf(os.Stderr, "%s: %s\n", l.Name, l.Note)
+				}
+			}
+			return nil
+		}),
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print as JSON")
+	return cmd
+}
+
 func authCommands() *cobra.Command {
 	authCmd := &cobra.Command{
 		Use:     "auth",

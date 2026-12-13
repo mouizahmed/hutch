@@ -37,6 +37,7 @@ var rpcV1Coverage = map[string]rpcCoverage{
 	api.AuthStatus:        viaRoute("GET /v1/auth/status"),
 	api.AuthUsage:         viaRoute("GET /v1/auth/usage"),
 	api.BoxBoot:           viaRoute("POST /v1/boxes"),
+	api.ModelsList:        viaRoute("GET /v1/models"),
 	api.BoxCommand:        viaRoute("GET /v1/boxes/{id}/commands/{cid}"),
 	api.BoxConsole:        viaRoute("GET /v1/boxes/{id}/console"),
 	api.BoxExec:           viaRoute("POST /v1/boxes/{id}/exec"),

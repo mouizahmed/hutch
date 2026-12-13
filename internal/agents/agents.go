@@ -43,10 +43,13 @@ type Adapter struct {
 	Install  string                `toml:"install"` // shell, as dev, at template build and in login boxes
 	Start    string                `toml:"start"`   // command; {prompt} is filled in
 	Autonomy map[Autonomy][]string `toml:"autonomy"`
-	// Model is the arguments that choose a model, with {model}; Models are
-	// suggestions to pick from.
-	Model  string   `toml:"model"`
-	Models []string `toml:"models"`
+	// Model is the arguments that choose a model, with {model}. Models are the
+	// model list when the agent has none of its own, and the aliases it defines
+	// itself (Claude Code's opus). ListModels is the agent's own list: shell, as
+	// dev, run in default template builds with no login, printing one model ID a line.
+	Model      string   `toml:"model"`
+	Models     []string `toml:"models"`
+	ListModels string   `toml:"list_models"`
 	// ModelEnv, when set, chooses the model of an interactive start instead of
 	// Model: one NAME=value environment variable with {model}, for an agent whose
 	// interactive command takes no model argument (OpenCode 2).

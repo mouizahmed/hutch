@@ -109,6 +109,8 @@ type Server struct {
 	dropped        map[string]*workerConn
 	oauthSessions  map[string]*oauthSession
 	authHTTPClient *http.Client
+	// models caches the providers' model lists (models.go).
+	models modelsCache
 
 	// linkWake re-checks whether the link port should listen; backupNow backs up
 	// without waiting for backup.interval.

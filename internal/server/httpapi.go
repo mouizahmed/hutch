@@ -86,6 +86,7 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("POST /v1/projects/secrets/file", s.withAuth("admin", s.httpProjectSecretUpsert))
 	mux.HandleFunc("DELETE /v1/projects/secrets/file", s.withAuth("admin", s.httpProjectSecretDelete))
 	mux.HandleFunc("GET /v1/agents", s.withAuth("boxes:read", s.httpListAgents))
+	mux.HandleFunc("GET /v1/models", s.withAuth("boxes:read", s.httpListModels))
 	mux.HandleFunc("GET /v1/snapshots", s.withAuth("boxes:read", s.httpListSnapshots))
 	mux.HandleFunc("POST /v1/snapshots/{sid}/fork", s.withAuth("boxes:write", s.httpForkSnapshot))
 	mux.HandleFunc("POST /v1/snapshots/{sid}/restore", s.withAuth("boxes:write", s.httpRestoreSnapshot))
@@ -1563,6 +1564,13 @@ func (b *tokenMCPBackend) checkBox(scope, id string) error {
 		return fmt.Errorf("forbidden: token is not allowed to access box %q", id)
 	}
 	return nil
+}
+
+func (b *tokenMCPBackend) ListModels(ctx context.Context) (any, error) {
+	if err := b.checkScope("boxes:read"); err != nil {
+		return nil, err
+	}
+	return b.s.modelLists(ctx)
 }
 
 func (b *tokenMCPBackend) ListMachines(ctx context.Context) ([]mcpserver.MachineInfo, error) {

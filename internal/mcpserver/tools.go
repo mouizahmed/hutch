@@ -53,6 +53,15 @@ func toolDefinitions() []toolDefinition {
 			},
 		},
 		{
+			Name:        "hutch_list_models",
+			Description: "List the models each configured login and custom provider offers, and which agents can run each, for the model and provider of hutch_create_box's thread or hutch_run_agent. source says where a list came from: the agent's own list, the provider's, or the adapter's models when neither was available (note says why).",
+			InputSchema: map[string]any{
+				"type":                 "object",
+				"properties":           map[string]any{},
+				"additionalProperties": false,
+			},
+		},
+		{
 			Name:        "hutch_drain_machine",
 			Description: "Stop placing new boxes on a machine. Requires admin scope.",
 			InputSchema: machineID,
@@ -602,6 +611,8 @@ func (s *Server) handleToolCall(ctx context.Context, rawParams json.RawMessage) 
 	switch params.Name {
 	case "hutch_list_machines":
 		return s.toolListMachines(ctx, args)
+	case "hutch_list_models":
+		return s.toolListModels(ctx, args)
 	case "hutch_drain_machine", "hutch_undrain_machine":
 		return s.toolSetMachineDraining(ctx, args, params.Name == "hutch_drain_machine")
 	case "hutch_list_boxes":
@@ -696,6 +707,20 @@ func (s *Server) toolListMachines(ctx context.Context, raw json.RawMessage) (*to
 		return toolErrorResult(err), nil
 	}
 	return toolJSONResult(machines, map[string]any{"machines": machines}, false), nil
+}
+
+func (s *Server) toolListModels(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	if rpcErr := decodeToolArgs(raw, &struct{}{}); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	res, err := s.backend.ListModels(ctx)
+	if err != nil {
+		return toolErrorResult(err), nil
+	}
+	return toolJSONResult(res, res, false), nil
 }
 
 func (s *Server) toolSetMachineDraining(ctx context.Context, raw json.RawMessage, draining bool) (*toolCallResult, *rpcError) {

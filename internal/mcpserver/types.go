@@ -271,6 +271,8 @@ type WaitResult struct {
 // Backend abstracts Hutch operations exposed by the MCP server.
 type Backend interface {
 	ListMachines(ctx context.Context) ([]MachineInfo, error)
+	// ListModels is what GET /v1/models returns.
+	ListModels(ctx context.Context) (any, error)
 	SetMachineDraining(ctx context.Context, id string, draining bool) error
 	ListBoxes(ctx context.Context) ([]BoxInfo, error)
 	GetBox(ctx context.Context, id string) (BoxInfo, error)

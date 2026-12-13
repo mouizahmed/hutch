@@ -140,6 +140,7 @@ func (s *Server) buildDefaultTemplate(ctx context.Context, w *workerConn, id, ke
 	if err := s.installAgents(ctx, w, id, out, out); err != nil {
 		return err
 	}
+	s.recordAgentModels(ctx, w, id, out)
 	s.run(ctx, w, id, api.ExecParams{User: "root", Argv: []string{"sh", "-c", stopLeftovers}}, io.Discard, io.Discard)
 	s.run(ctx, w, id, api.ExecParams{User: "root", Argv: []string{"sh", "-c", "sync; echo 3 > /proc/sys/vm/drop_caches"}}, io.Discard, io.Discard)
 	_, err = s.callForBox(ctx, w, api.BoxSleep, api.IDParams{ID: id})

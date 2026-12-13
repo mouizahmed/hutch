@@ -1139,6 +1139,15 @@ func (s *Server) httpAuthUsage(w http.ResponseWriter, r *http.Request, _ *api.AP
 	writeJSON(w, http.StatusOK, res)
 }
 
+func (s *Server) httpListModels(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	res, err := s.modelLists(r.Context())
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 // httpAuthSet seals an API key, or a custom provider with its key, on hutchd.
 // The key is never sent back: the answer is the login's status.
 func (s *Server) httpAuthSet(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
