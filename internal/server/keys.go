@@ -230,6 +230,7 @@ func (s *Server) storedBoxFiles(creds []string) ([]guestproto.File, bool, error)
 		return nil, false, err
 	}
 	var files []guestproto.File
+	agyOAuth := false
 	for _, c := range stored {
 		a, sub, _ := strings.Cut(c.Part, "/")
 		if !granted(creds, a) || set[a] == nil {
@@ -281,7 +282,20 @@ func (s *Server) storedBoxFiles(creds []string) ([]guestproto.File, bool, error)
 		if err != nil {
 			return nil, false, err
 		}
+		if a == "agy" && len(part) > 0 {
+			agyOAuth = true
+		}
 		files = append(files, part...)
+	}
+	// Antigravity switches between Gemini API key mode and Google OAuth based
+	// on modelProvider in settings.json: set it to "gemini" only when an API
+	// key is active, and clear it when OAuth is active.
+	if granted(creds, "agy") {
+		if rec, err := s.authRecord("agy"); err == nil && rec != nil && rec.Kind == "api_key" {
+			files = append(files, guestproto.File{Path: "~/.gemini/antigravity-cli/settings.json", Mode: 0o600, Data: []byte(`{"modelProvider":"gemini"}`), Merge: true})
+		} else if agyOAuth {
+			files = append(files, guestproto.File{Path: "~/.gemini/antigravity-cli/settings.json", Mode: 0o600, Data: []byte(`{"modelProvider":""}`), Merge: true})
+		}
 	}
 	return files, changed, nil
 }

@@ -490,6 +490,7 @@ func detectLocalCredentials(home string, getenv func(string) string, readGH func
 		for _, rot := range []struct{ adapter, rel string }{
 			{"claude", ".claude/.credentials.json"},
 			{"codex", ".codex/auth.json"},
+			{"agy", ".gemini/antigravity-cli/antigravity-oauth-token"},
 		} {
 			if _, err := os.Stat(filepath.Join(home, rot.rel)); err == nil {
 				warnings = append(warnings, fmt.Sprintf("~/%s contains a rotating OAuth session and is NOT imported (sharing refresh tokens logs one side out); use `hutch login %s` or `hutch auth set %s`", rot.rel, rot.adapter, rot.adapter))

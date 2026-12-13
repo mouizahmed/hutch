@@ -250,7 +250,7 @@ func Find(path string, data []byte, keys []string) map[string]string {
 	}
 	var doc any
 	switch {
-	case strings.HasSuffix(path, ".json") && json.Unmarshal(data, &doc) == nil:
+	case (strings.HasSuffix(path, ".json") || isJSONObject(data)) && json.Unmarshal(data, &doc) == nil:
 		walk(doc)
 	case strings.HasSuffix(path, ".toml"):
 		var m map[string]any
@@ -290,15 +290,21 @@ func Replace(data []byte, swaps map[string]string) []byte {
 	return []byte(strings.NewReplacer(pairs...).Replace(string(data)))
 }
 
+func isJSONObject(data []byte) bool {
+	trimmed := bytes.TrimSpace(data)
+	return len(trimmed) > 0 && trimmed[0] == '{' && json.Valid(trimmed)
+}
+
 // ReplaceFile substitutes decoded string values so escaped JSON/TOML tokens
 // cannot escape replacement. Numbers and unrelated metadata retain their types.
 func ReplaceFile(path string, data []byte, swaps map[string]string) ([]byte, error) {
 	if len(swaps) == 0 {
 		return bytes.Clone(data), nil
 	}
+	isJSON := strings.HasSuffix(path, ".json") || (!strings.HasSuffix(path, ".toml") && isJSONObject(data))
 	var doc any
 	switch {
-	case strings.HasSuffix(path, ".json"):
+	case isJSON:
 		if !json.Valid(data) {
 			return nil, fmt.Errorf("invalid JSON credential file")
 		}
@@ -337,7 +343,7 @@ func ReplaceFile(path string, data []byte, swaps map[string]string) ([]byte, err
 		return value
 	}
 	doc = walk(doc)
-	if strings.HasSuffix(path, ".json") {
+	if isJSON {
 		return json.Marshal(doc)
 	}
 	var out bytes.Buffer

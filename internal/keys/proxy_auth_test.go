@@ -74,8 +74,11 @@ func TestUsageTapReaderJSONAndSSE(t *testing.T) {
 func TestProactiveRefreshAndRevocation(t *testing.T) {
 	var mu sync.Mutex
 	mode := "ok"
+	var gotClientID, gotClientSecret string
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.ParseForm()
+		gotClientID = r.FormValue("client_id")
+		gotClientSecret = r.FormValue("client_secret")
 		mu.Lock()
 		m := mode
 		mu.Unlock()
@@ -129,9 +132,12 @@ func TestProactiveRefreshAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	exp, err := p.ProactiveRefresh(context.Background(), "claude", "", srv.Client().Transport)
+	exp, err := p.ProactiveRefresh(context.Background(), "claude", "cid-1", "csec-1", srv.Client().Transport)
 	if err != nil {
 		t.Fatalf("ProactiveRefresh: %v", err)
+	}
+	if gotClientID != "cid-1" || gotClientSecret != "csec-1" {
+		t.Fatalf("client credentials = (%q, %q), want (cid-1, csec-1)", gotClientID, gotClientSecret)
 	}
 	if exp.Before(time.Now().Add(30 * time.Minute)) {
 		t.Fatalf("unexpected expiry: %v", exp)
@@ -144,7 +150,7 @@ func TestProactiveRefreshAndRevocation(t *testing.T) {
 	mu.Lock()
 	mode = "revoked"
 	mu.Unlock()
-	if _, err := p.ProactiveRefresh(context.Background(), "claude", "", srv.Client().Transport); err == nil {
+	if _, err := p.ProactiveRefresh(context.Background(), "claude", "cid-1", "csec-1", srv.Client().Transport); err == nil {
 		t.Fatal("expected error on revoked refresh")
 	}
 	if revokedLogin != "claude" {

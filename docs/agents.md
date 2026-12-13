@@ -8,7 +8,7 @@ Hutch runs each agent's own CLI in a box, as you would on your computer. This pa
 hutch login claude gh      # or codex, or any of them
 ```
 
-The machine signs in to each provider itself, with the tool's own sign-in: GitHub and Codex show a code to enter on their site, and Claude gives you a link, then takes the code it shows, pasted back. No box is involved. Hutch keeps the login on the machine, encrypted, and writes the tool's own login files into boxes. With no names, `hutch login` signs in whatever isn't signed in yet. The web console's Agents & Proxying page does the same.
+The machine signs in to each provider itself, with the tool's own sign-in: GitHub and Codex show a code to enter on their site, and Claude and Antigravity (`agy`) give you a link, then take the code it shows, pasted back. No box is involved. Hutch keeps the login on the machine, encrypted, and writes the tool's own login files into boxes. With no names, `hutch login` signs in whatever isn't signed in yet. The web console's Agents & Proxying page does the same.
 
 An agent without a sign-in Hutch knows, such as OpenCode, pi, or one you add, uses an API key instead: `hutch auth set <agent>`.
 
@@ -20,7 +20,7 @@ To sign in again, for a different account or after a provider revokes the login,
 
 ### Antigravity CLI
 
-Antigravity signs in with a Gemini API key: `hutch auth set agy`. The box gets a placeholder in `GEMINI_API_KEY`, and the proxy swaps in the real key only toward `generativelanguage.googleapis.com`. Google account sign-in (`agy login`) isn't supported in boxes. Antigravity keeps conversations in SQLite databases, so they stay in the box: `hutch cloud` and `hutch local` don't move them. `agy models` lists the IDs `--model` takes.
+Sign in with a Google account using `hutch login agy`, or seal a Gemini API key with `hutch auth set agy`. With a Google account, boxes get `~/.gemini/antigravity-cli/antigravity-oauth-token` with placeholders for both tokens, the proxy swaps the real access token only toward Antigravity's Google hosts (`daily-cloudcode-pa.googleapis.com`, `cloudcode-pa.googleapis.com`, `oauth2.googleapis.com`, `www.googleapis.com`), and the machine refreshes the login. With an API key, boxes get a placeholder in `GEMINI_API_KEY` (swapped only toward `generativelanguage.googleapis.com`) and `modelProvider = "gemini"` in `settings.json`. Antigravity keeps conversations in SQLite databases, so they stay in the box: `hutch cloud` and `hutch local` don't move them. `agy models` lists the IDs `--model` takes.
 
 ### Which boxes get which logins
 

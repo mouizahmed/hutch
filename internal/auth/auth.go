@@ -67,12 +67,13 @@ type DeviceSession struct {
 
 // PKCEConfig configures an RFC 7636 Authorization Code + PKCE flow.
 type PKCEConfig struct {
-	ClientID    string
-	AuthURL     string
-	TokenURL    string
-	RedirectURI string
-	Scope       string
-	ExtraParams map[string]string
+	ClientID     string
+	ClientSecret string
+	AuthURL      string
+	TokenURL     string
+	RedirectURI  string
+	Scope        string
+	ExtraParams  map[string]string
 	// JSONBody sends the code exchange as JSON, with the state, as some
 	// providers (Anthropic) expect, instead of a form.
 	JSONBody   bool
@@ -395,6 +396,9 @@ func ExchangePKCE(ctx context.Context, cfg PKCEConfig, sess *PKCESession, code s
 	}
 	if sess.RedirectURI != "" {
 		form.Set("redirect_uri", sess.RedirectURI)
+	}
+	if cfg.ClientSecret != "" {
+		form.Set("client_secret", cfg.ClientSecret)
 	}
 	reqBody, contentType := form.Encode(), "application/x-www-form-urlencoded"
 	if cfg.JSONBody {
