@@ -127,6 +127,12 @@ checkout is unchanged.`,
 			if cfg, err = applyGrants(ctx, sess, cfg); err != nil {
 				return err
 			}
+			if agent.provider != "" {
+				p := threadParams(cfg, "", agent, args)
+				if err := rpc.Call(ctx, sess, api.CheckProvider, p, nil); err != nil {
+					return err
+				}
+			}
 			ensureGitIdentity(ctx, sess)
 			idle := api.Idle{Timeout: cfg.Duration("idle_timeout"), CPUThreshold: cfg.Percent("idle.cpu_threshold")}
 			start := time.Now()
@@ -549,7 +555,7 @@ func (a *agentFlags) register(c *cobra.Command) {
 	c.MarkFlagsMutuallyExclusive("provider", "cmd")
 }
 
-func startThread(ctx context.Context, sess *yamux.Session, cfg *config.Config, box string, a agentFlags, args []string) (api.Thread, error) {
+func threadParams(cfg *config.Config, box string, a agentFlags, args []string) api.ThreadParams {
 	p := api.ThreadParams{Box: box, Agent: a.agent, Cmd: a.cmd, Model: a.model, Provider: a.provider, Autonomy: agents.Autonomy(cfg.String("autonomy"))}
 	if len(args) > 0 {
 		p.Prompt = args[0]
@@ -557,8 +563,12 @@ func startThread(ctx context.Context, sess *yamux.Session, cfg *config.Config, b
 	if p.Agent == "" && p.Cmd == "" {
 		p.Agent = cfg.String("default_agent")
 	}
+	return p
+}
+
+func startThread(ctx context.Context, sess *yamux.Session, cfg *config.Config, box string, a agentFlags, args []string) (api.Thread, error) {
 	var t api.Thread
-	return t, rpc.Call(ctx, sess, api.ThreadNew, p, &t)
+	return t, rpc.Call(ctx, sess, api.ThreadNew, threadParams(cfg, box, a, args), &t)
 }
 
 // parseTarget splits "box" or "box/3".

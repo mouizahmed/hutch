@@ -158,14 +158,11 @@ func (s *Server) boxRunStream(ctx context.Context, params json.RawMessage, conn 
 // custom provider's arguments and environment when the run names one, and
 // without other agents' API-key variables, as a thread's.
 func (s *Server) headlessArgv(ctx context.Context, p api.RunParams, set agents.Set) ([]string, error) {
-	var env, args []string
-	if p.Provider != "" {
-		var err error
-		if env, args, err = s.threadProvider(ctx, p.ID, p.Agent, p.Provider, set); err != nil {
-			return nil, err
-		}
+	launch, err := s.threadProvider(ctx, p.ID, p.Agent, p.Provider, set)
+	if err != nil {
+		return nil, err
 	}
-	argv, err := set.HeadlessArgv(p.Agent, p.Prompt, p.Autonomy, p.Model, p.SessionID, args...)
+	argv, err := set.HeadlessArgv(p.Agent, p.Prompt, p.Autonomy, launch.model(p.Model), p.SessionID, launch.args...)
 	if err != nil {
 		return nil, err
 	}
@@ -180,12 +177,13 @@ func (s *Server) headlessArgv(ctx context.Context, p api.RunParams, set agents.S
 	if err != nil {
 		return nil, err
 	}
-	if len(env) == 0 && len(unset) == 0 {
+	argv = launch.wrap(argv, p.Model, false)
+	if len(launch.env) == 0 && len(unset) == 0 {
 		return argv, nil
 	}
 	pre := []string{"env"}
 	for _, n := range unset {
 		pre = append(pre, "-u", n)
 	}
-	return append(append(pre, env...), argv...), nil
+	return append(append(pre, launch.env...), argv...), nil
 }

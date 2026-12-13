@@ -354,6 +354,10 @@ func toolDefinitions() []toolDefinition {
 						"type":        "string",
 						"description": "Optional model identifier.",
 					},
+					"provider": map[string]any{
+						"type":        "string",
+						"description": "Optional custom provider name.",
+					},
 					"autonomy": map[string]any{
 						"type":        "string",
 						"description": "Optional autonomy level.",

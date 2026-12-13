@@ -21,6 +21,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/auth"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
+	"github.com/mouizahmed/hutch/internal/mcpserver"
 )
 
 // tokenRequest reads a token request's fields, sent as a form or as JSON.
@@ -201,19 +202,19 @@ func TestAuthProviderProtocolValidationAndThreadEnv(t *testing.T) {
 	set := agents.Builtin()
 
 	// Incompatible protocol must be refused.
-	if _, _, err := s.threadProvider(ctx, "b1", "claude", "openrouter", set); err == nil || !strings.Contains(err.Error(), "incompatible") {
+	if _, err := s.threadProvider(ctx, "b1", "claude", "openrouter", set); err == nil || !strings.Contains(err.Error(), "incompatible") {
 		t.Fatalf("expected protocol mismatch for claude+openrouter, got %v", err)
 	}
-	if _, _, err := s.threadProvider(ctx, "b1", "codex", "vercel", set); err == nil || !strings.Contains(err.Error(), "incompatible") {
+	if _, err := s.threadProvider(ctx, "b1", "codex", "vercel", set); err == nil || !strings.Contains(err.Error(), "incompatible") {
 		t.Fatalf("expected protocol mismatch for codex+vercel, got %v", err)
 	}
 
 	// Compatible combinations succeed with placeholder only and auto-grant provider to box.
-	env, args, err := s.threadProvider(ctx, "b1", "claude", "vercel", set)
-	if err != nil || len(args) != 0 {
+	launch, err := s.threadProvider(ctx, "b1", "claude", "vercel", set)
+	if err != nil || len(launch.args) != 0 {
 		t.Fatalf("claude+vercel: %v", err)
 	}
-	joined := strings.Join(env, "\n")
+	joined := strings.Join(launch.env, "\n")
 	if !strings.Contains(joined, "ANTHROPIC_BASE_URL=https://ai-gateway.vercel.sh/v1") ||
 		!strings.Contains(joined, "ANTHROPIC_AUTH_TOKEN=vck_hutch") || strings.Contains(joined, "ANTHROPIC_API_KEY") ||
 		strings.Contains(joined, "realsecret") {
@@ -226,21 +227,28 @@ func TestAuthProviderProtocolValidationAndThreadEnv(t *testing.T) {
 
 	// Codex takes the provider from its config: arguments name it, with its base
 	// URL; the key stays a placeholder in OPENAI_API_KEY.
-	env, args, err = s.threadProvider(ctx, "b1", "codex", "openrouter", set)
+	launch, err = s.threadProvider(ctx, "b1", "codex", "openrouter", set)
 	if err != nil {
 		t.Fatalf("codex+openrouter: %v", err)
 	}
-	if a := strings.Join(args, " "); !strings.Contains(a, `-c model_provider="hutch"`) || !strings.Contains(a, `model_providers.hutch.base_url="https://openrouter.ai/api/v1"`) ||
-		!strings.Contains(a, `model_providers.hutch.name="openrouter"`) || !strings.Contains(strings.Join(env, " "), "OPENAI_API_KEY=") || strings.Contains(a+strings.Join(env, " "), "realsecret") {
-		t.Fatalf("codex+openrouter args %q env %q", args, env)
+	if a := strings.Join(launch.args, " "); !strings.Contains(a, `-c model_provider="hutch"`) || !strings.Contains(a, `model_providers.hutch.base_url="https://openrouter.ai/api/v1"`) ||
+		!strings.Contains(a, `model_providers.hutch.name="openrouter"`) || !strings.Contains(strings.Join(launch.env, " "), "OPENAI_API_KEY=") || strings.Contains(a+strings.Join(launch.env, " "), "realsecret") {
+		t.Fatalf("codex+openrouter args %q env %q", launch.args, launch.env)
 	}
 
 	// OpenCode speaks both anthropic and openai.
-	if _, _, err := s.threadProvider(ctx, "b1", "opencode", "openrouter", set); err != nil {
+	if _, err := s.threadProvider(ctx, "b1", "opencode", "openrouter", set); err != nil {
 		t.Fatalf("opencode+openrouter: %v", err)
 	}
-	if _, _, err := s.threadProvider(ctx, "b1", "opencode", "vercel", set); err != nil {
+	if _, err := s.threadProvider(ctx, "b1", "opencode", "vercel", set); err != nil {
 		t.Fatalf("opencode+vercel: %v", err)
+	}
+	// An adapter can leave its protocol list empty and accept either provider.
+	custom := *set["opencode"]
+	custom.Protocols = nil
+	set["custom"] = &custom
+	if _, err := s.threadProvider(ctx, "b1", "custom", "openrouter", set); err != nil {
+		t.Fatalf("unrestricted custom adapter: %v", err)
 	}
 }
 
@@ -1068,4 +1076,43 @@ func TestHeadlessArgvProvider(t *testing.T) {
 	if err != nil || plain[0] != "opencode" {
 		t.Fatalf("opencode keeps its own key, no env wrapper: %q %v", plain, err)
 	}
+}
+
+func TestAgyCustomProviderRefusedBeforeBoxStarts(t *testing.T) {
+	s := newTestServer(t)
+	ctx := t.Context()
+	raw := json.RawMessage(`{"box":"test","agent":"agy","provider":"openrouter"}`)
+	assertRefused := func(err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "agy can't use a custom provider because it talks only to Google") {
+			t.Fatalf("expected agy provider refusal, got %v", err)
+		}
+	}
+	preflight := s.apiMux()[api.CheckProvider]
+	_, err := preflight(ctx, raw, nil)
+	assertRefused(err)
+
+	_, status, err := s.createBoxWithThread(ctx, nil, createBoxHTTPRequest{
+		Thread: &createThreadOpts{Agent: "agy", Provider: "openrouter"},
+	})
+	assertRefused(err)
+	if status != http.StatusBadRequest {
+		t.Fatalf("create status = %d", status)
+	}
+
+	mcp := &tokenMCPBackend{s: s, tok: &api.APIToken{Scopes: []string{"boxes:write", "run"}}}
+	_, err = mcp.CreateBox(ctx, mcpserver.CreateBoxRequest{
+		ID: "agy-rejected", Thread: &mcpserver.CreateBoxThread{Agent: "agy", Provider: "openrouter"},
+	})
+	assertRefused(err)
+	if err := s.store.ensureWorker("w1", "w1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.putBox(api.Box{ID: "test", Worker: "w1", State: api.BoxAsleep}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.threadNew(ctx, raw, nil)
+	assertRefused(err)
+	_, err = mcp.RunAgent(ctx, mcpserver.RunAgentRequest{Box: "test", Agent: "agy", Provider: "openrouter", Prompt: "hi"})
+	assertRefused(err)
 }

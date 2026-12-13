@@ -54,6 +54,7 @@ func (s *Server) apiMux() rpc.Mux {
 		api.AuthOAuthStart:    s.authOAuthStart,
 		api.AuthOAuthComplete: s.authOAuthComplete,
 		api.AuthUsage:         s.authUsage,
+		api.CheckProvider:     rpc.Typed(s.checkThreadProvider),
 		api.ProjectInit:       s.projectInit,
 		api.TemplateBuild:     s.asOp(api.OpTemplateBuild, s.templateBoxParam, s.templateBuild),
 		api.TemplateSnapshot:  s.asOp(api.OpTemplateSnapshot, s.templateBoxParam, s.templateSnapshot),

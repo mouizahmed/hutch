@@ -10,6 +10,7 @@ headless_format = "agy-json"
 model       = "--model {model}"
 models      = ["gemini-4-neon-high", "gemini-4-carbon-medium", "gemini-4-hydrogen-low"]
 # The native Gemini API doesn't speak either Hutch custom-provider protocol.
+no_custom_providers = true
 api_key     = { env = "GEMINI_API_KEY", hosts = ["generativelanguage.googleapis.com"], base_url_env = "GOOGLE_GEMINI_BASE_URL", header = "X-Goog-Api-Key" }
 config = [
   { file = "~/.gemini/antigravity-cli/settings.json", keys = ["theme", "model", "effort"] },
