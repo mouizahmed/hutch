@@ -140,7 +140,7 @@ func projectForm(ctx context.Context, sess *yamux.Session, cfg *config.Config, t
 		return ""
 	}
 
-	cur := boxSize{int(cfg.Int("size.cpu")), int(cfg.Size("size.memory") >> 20)}
+	cur := api.BoxSize{CPU: int(cfg.Int("size.cpu")), MemMiB: int(cfg.Size("size.memory") >> 20)}
 	propose := cur
 	// Nobody chose a size yet: propose one that suits this machine.
 	if c, _ := cfg.Get("size.cpu"); c.Layer == config.Default {
@@ -148,21 +148,17 @@ func projectForm(ctx context.Context, sess *yamux.Session, cfg *config.Config, t
 			propose = suggestSize(targets, margin, cur)
 		}
 	}
-	sizeOpts := sizes
-	if !slices.Contains(sizeOpts, cur) {
-		sizeOpts = append(slices.Clone(sizeOpts), cur)
-	}
 	var sizeChoices []huh.Option[string]
 	unfit := map[string]bool{}
-	for _, sz := range sizeOpts {
+	for _, sz := range api.BoxSizes(cur) {
 		var fits []string
 		for _, t := range targets {
 			if n := t.perWorker(sz, margin); n > 0 {
 				fits = append(fits, fmt.Sprintf("%d on %s", n, t.name))
 			}
 		}
-		label := fmt.Sprintf("%d vCPU, %s", sz.cpu, mib(sz.memMiB))
-		value := fmt.Sprintf("%d/%d", sz.cpu, sz.memMiB)
+		label := fmt.Sprintf("%d vCPU, %s", sz.CPU, mib(sz.MemMiB))
+		value := fmt.Sprintf("%d/%d", sz.CPU, sz.MemMiB)
 		switch {
 		case len(fits) > 0:
 			label += "   fits " + strings.Join(fits, ", ")
@@ -185,7 +181,7 @@ func projectForm(ctx context.Context, sess *yamux.Session, cfg *config.Config, t
 		sizeDesc = append(sizeDesc, fmt.Sprintf("The last build peaked at %.1f GB and %.1f vCPUs (in %d vCPU, %s).",
 			float64(pk.MemMiB)/1024, pk.CPUs, pk.OfVCPUs, mib(pk.OfMiB)))
 	}
-	size := fmt.Sprintf("%d/%d", propose.cpu, propose.memMiB)
+	size := fmt.Sprintf("%d/%d", propose.CPU, propose.MemMiB)
 
 	diskCur, _ := cfg.Get("disk.size")
 	diskVal := diskCur.String()
@@ -227,14 +223,14 @@ func projectForm(ctx context.Context, sess *yamux.Session, cfg *config.Config, t
 
 	changes := map[string]any{}
 	// The proposal counts as a change: it's not what the defaults say.
-	if propose != cur && size == fmt.Sprintf("%d/%d", propose.cpu, propose.memMiB) {
-		cur = boxSize{}
+	if propose != cur && size == fmt.Sprintf("%d/%d", propose.CPU, propose.MemMiB) {
+		cur = api.BoxSize{}
 	}
 	cpu, mem, _ := strings.Cut(size, "/")
-	if n, _ := strconv.Atoi(cpu); n != cur.cpu {
+	if n, _ := strconv.Atoi(cpu); n != cur.CPU {
 		changes["size.cpu"] = int64(n)
 	}
-	if n, _ := strconv.Atoi(mem); n != cur.memMiB {
+	if n, _ := strconv.Atoi(mem); n != cur.MemMiB {
 		changes["size.memory"] = sizeValue(n)
 	}
 	if diskVal != diskCur.String() {
@@ -337,33 +333,25 @@ func fitTargets(ctx context.Context, sess *yamux.Session) ([]fitTarget, error) {
 // perWorker is how many boxes of a size fit on a target, after the host's margin.
 // On gVisor a size is a cap, so any size up to the machine fits, as one box at
 // its full size.
-func (t fitTarget) perWorker(sz boxSize, margin float64) int {
-	if sz.cpu > t.cpus {
-		return 0
-	}
-	if t.gvisor {
-		if sz.memMiB <= (t.memMiB+1023)/1024*1024 {
-			return max(1, int(float64(t.memMiB)*(1-margin)/float64(sz.memMiB)))
-		}
-		return 0
-	}
-	return int(float64(t.memMiB) * (1 - margin) / float64(sz.memMiB))
+func (t fitTarget) perWorker(sz api.BoxSize, margin float64) int {
+	return sz.CountFits(t.cpus, t.memMiB, 0, margin, t.gvisor)
 }
 
 // suggestSize proposes the largest standard size of which at least three boxes fit
 // every machine (VMs reserve their size), or on gVisor, where a size is a cap, the
 // largest using at most half the machine's memory and all its vCPUs. With no
 // machine to judge by, the default stays.
-func suggestSize(targets []fitTarget, margin float64, def boxSize) boxSize {
+func suggestSize(targets []fitTarget, margin float64, def api.BoxSize) api.BoxSize {
 	if len(targets) == 0 {
 		return def
 	}
+	sizes := api.BoxSizes(api.BoxSize{})
 	best := sizes[0]
 	for _, sz := range sizes {
 		ok := true
 		for _, t := range targets {
 			if t.gvisor {
-				ok = ok && sz.cpu <= t.cpus && sz.memMiB <= t.memMiB/2
+				ok = ok && sz.CPU <= t.cpus && sz.MemMiB <= t.memMiB/2
 			} else {
 				ok = ok && t.perWorker(sz, margin) >= 3
 			}

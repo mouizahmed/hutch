@@ -106,6 +106,16 @@ var apiOps = map[string]map[string]apiOp{
 		"delete": {summary: "End the session and clear its cookie (unauthenticated)", public: true, resp: ty[signedOutHTTPResponse]()},
 	},
 
+	"/v1/sizes": {
+		"get": {
+			summary: "Estimate how many more boxes of each size fit per machine (fleet-wide boxes:read)",
+			query: []apiParam{
+				qInt("cpu", "Configured size in vCPUs, with mem_mib. Defaults to the server's configured size"),
+				qInt("mem_mib", "Configured size in MiB, with cpu. Defaults to the server's configured size"),
+			},
+			resp: ty[[]api.SizeFit](),
+		},
+	},
 	"/v1/workers": {
 		"get": {summary: "List workers", resp: ty[[]api.Worker]()},
 	},

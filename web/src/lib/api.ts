@@ -59,6 +59,14 @@ export interface Box {
   threads?: Thread[];
 }
 
+export interface SizeFit {
+  cpu: number;
+  memory: string;
+  current?: boolean;
+  fits: Record<string, number>;
+  caps?: string[];
+}
+
 export interface Worker {
   id: string;
   name: string;
@@ -1139,6 +1147,10 @@ export class HutchAPI {
     });
   }
 
+  listSizes(size?: { cpu: number; memMiB: number }) {
+    const query = size ? `?cpu=${size.cpu}&mem_mib=${size.memMiB}` : "";
+    return this.request<SizeFit[]>(`/v1/sizes${query}`);
+  }
   listWorkers() {
     return this.request<Worker[]>("/v1/workers");
   }

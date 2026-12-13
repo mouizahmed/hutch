@@ -82,6 +82,7 @@ func (s *Server) apiMux() rpc.Mux {
 		api.Doctor:            s.doctor,
 		api.DoctorTemplate:    s.asOp(api.OpTemplateDoctor, s.templateBoxParam, s.doctorTemplate),
 		api.KeysIdentity:      s.keysIdentity,
+		api.SizesList:         rpc.Typed(s.sizesList),
 		api.WorkerList:        s.workerList,
 		api.MachineToken:      s.machineToken,
 		api.MachineLogs:       s.machineLogs,

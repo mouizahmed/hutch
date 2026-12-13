@@ -727,16 +727,11 @@ func checkAllow(allow []string) error {
 	return nil
 }
 
-type boxSize struct{ cpu, memMiB int }
-
-// Box sizes offered to projects.
-var sizes = []boxSize{{2, 4096}, {4, 8192}, {8, 16384}, {16, 32768}}
-
 func sizesCommand() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:     "sizes",
-		Short:   "Box size options and how many fit on your machine",
+		Short:   "Box size options and how many more fit on each machine",
 		GroupID: "projects",
 		Args:    cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
@@ -744,35 +739,10 @@ func sizesCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			targets, err := fitTargets(ctx, sess)
-			if err != nil {
+			current := api.BoxSize{CPU: int(cfg.Int("size.cpu")), MemMiB: int(cfg.Size("size.memory") >> 20)}
+			var opts []api.SizeFit
+			if err := rpc.Call(ctx, sess, api.SizesList, current, &opts); err != nil {
 				return err
-			}
-			margin := cfg.Percent("machine.memory_margin") / 100
-			type option struct {
-				CPU     int            `json:"cpu"`
-				Memory  string         `json:"memory"`
-				Current bool           `json:"current,omitempty"`
-				Fits    map[string]int `json:"fits"` // boxes of this size per worker, by name
-				// Caps names the gVisor machines, where a size is a cap: Fits boxes
-				// at full use, and more when they use less (idle ones about 100 MB).
-				Caps []string `json:"caps,omitempty"`
-			}
-			var opts []option
-			project := boxSize{int(cfg.Int("size.cpu")), int(cfg.Size("size.memory") >> 20)}
-			options := sizes
-			if !slices.Contains(options, project) {
-				options = append(slices.Clone(options), project)
-			}
-			for _, sz := range options {
-				o := option{CPU: sz.cpu, Memory: mib(sz.memMiB), Fits: map[string]int{}, Current: sz == project}
-				for _, t := range targets {
-					o.Fits[t.name] = t.perWorker(sz, margin)
-					if t.gvisor {
-						o.Caps = append(o.Caps, t.name)
-					}
-				}
-				opts = append(opts, o)
 			}
 			if asJSON {
 				enc := json.NewEncoder(os.Stdout)

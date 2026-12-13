@@ -400,7 +400,7 @@ hutch project rm [<project>] [flags]
 
 ### hutch sizes
 
-Box size options and how many fit on your machine.
+Box size options and how many more fit on each machine.
 
 ```text
 hutch sizes [flags]
