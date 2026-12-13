@@ -284,6 +284,26 @@ func (s *Server) httpProxyPort(w http.ResponseWriter, r *http.Request, _ *api.AP
 	s.proxyBoxPortRequest(w, r, fmt.Sprintf("/v1/boxes/%s/ports/%d", id, port), true, false)
 }
 
+// dialBoxPortHTTP connects to a box port for the HTTP proxy, reading the
+// worker's answer (an OK, or why it couldn't connect) that precedes the
+// port's bytes, as the CLI's forward does.
+func (s *Server) dialBoxPortHTTP(ctx context.Context, id string, port int) (net.Conn, error) {
+	c, err := s.dialBoxPort(ctx, id, port)
+	if err != nil {
+		return nil, err
+	}
+	var r guestproto.Response
+	if err := wire.Read(c, &r); err != nil {
+		c.Close()
+		return nil, err
+	}
+	if r.Type != guestproto.RespOK {
+		c.Close()
+		return nil, fmt.Errorf("%s:%d: %s", id, port, r.Error)
+	}
+	return c, nil
+}
+
 // proxyBoxPortRequest proxies to a box port. consoleOrigin: the response is
 // served on the console's own origin, so it's sandboxed into an opaque origin,
 // where it can't call /v1 with the console's session. wake: an asleep box is
@@ -316,7 +336,7 @@ func (s *Server) proxyBoxPortRequest(w http.ResponseWriter, r *http.Request, pre
 
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return s.dialBoxPort(ctx, id, port)
+			return s.dialBoxPortHTTP(ctx, id, port)
 		},
 		DisableKeepAlives:     true,
 		ResponseHeaderTimeout: 60 * time.Second,
