@@ -65,16 +65,16 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("DELETE /v1/session", s.httpSessionDelete)
 
 	// Workers, projects, snapshots, agents.
-	mux.HandleFunc("GET /v1/workers", s.withAuth("boxes:read", s.httpWorkers))
-	mux.HandleFunc("POST /v1/workers/enroll", s.withAuth("admin", s.httpWorkerEnroll))
-	mux.HandleFunc("POST /v1/workers/{id}/drain", s.withAuth("admin", s.httpWorkerDrain(true)))
-	mux.HandleFunc("POST /v1/workers/{id}/undrain", s.withAuth("admin", s.httpWorkerDrain(false)))
-	mux.HandleFunc("DELETE /v1/workers/{id}", s.withAuth("admin", s.httpWorkerRemove))
-	mux.HandleFunc("GET /v1/workers/{id}/logs", s.withAuth("admin", s.httpWorkerLogs))
+	mux.HandleFunc("GET /v1/workers", s.withMachineAuth("boxes:read", s.httpWorkers))
+	mux.HandleFunc("POST /v1/workers/enroll", s.withMachineAuth("admin", s.httpWorkerEnroll))
+	mux.HandleFunc("POST /v1/workers/{id}/drain", s.withMachineAuth("admin", s.httpWorkerDrain(true)))
+	mux.HandleFunc("POST /v1/workers/{id}/undrain", s.withMachineAuth("admin", s.httpWorkerDrain(false)))
+	mux.HandleFunc("DELETE /v1/workers/{id}", s.withMachineAuth("admin", s.httpWorkerRemove))
+	mux.HandleFunc("GET /v1/workers/{id}/logs", s.withMachineAuth("admin", s.httpWorkerLogs))
 	mux.HandleFunc("GET /v1/projects", s.withAuth("boxes:read", s.httpProjects))
-	mux.HandleFunc("GET /v1/projects/repos", s.withAuth("boxes:read", s.httpProjectRepos))
-	mux.HandleFunc("POST /v1/projects", s.withAuth("boxes:write", s.httpProjectCreate))
-	mux.HandleFunc("DELETE /v1/projects", s.withAuth("admin", s.httpProjectDelete))
+	mux.HandleFunc("GET /v1/projects/repos", s.withMachineAuth("boxes:read", s.httpProjectRepos))
+	mux.HandleFunc("POST /v1/projects", s.withMachineAuth("boxes:write", s.httpProjectCreate))
+	mux.HandleFunc("DELETE /v1/projects", s.withMachineAuth("admin", s.httpProjectDelete))
 	mux.HandleFunc("GET /v1/projects/detail", s.withAuth("boxes:read", s.httpProjectDetail))
 	mux.HandleFunc("POST /v1/projects/template-box", s.withAuth("boxes:write", s.httpProjectTemplateBox))
 	mux.HandleFunc("POST /v1/projects/template-build", s.withAuth("boxes:write", s.httpProjectTemplateBuild))
@@ -85,8 +85,8 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("PUT /v1/projects/secrets", s.withAuth("admin", s.httpProjectSecretsPut))
 	mux.HandleFunc("POST /v1/projects/secrets/file", s.withAuth("admin", s.httpProjectSecretUpsert))
 	mux.HandleFunc("DELETE /v1/projects/secrets/file", s.withAuth("admin", s.httpProjectSecretDelete))
-	mux.HandleFunc("GET /v1/agents", s.withAuth("boxes:read", s.httpListAgents))
-	mux.HandleFunc("GET /v1/models", s.withAuth("boxes:read", s.httpListModels))
+	mux.HandleFunc("GET /v1/agents", s.withMachineAuth("boxes:read", s.httpListAgents))
+	mux.HandleFunc("GET /v1/models", s.withMachineAuth("boxes:read", s.httpListModels))
 	mux.HandleFunc("GET /v1/snapshots", s.withAuth("boxes:read", s.httpListSnapshots))
 	mux.HandleFunc("POST /v1/snapshots/{sid}/fork", s.withAuth("boxes:write", s.httpForkSnapshot))
 	mux.HandleFunc("POST /v1/snapshots/{sid}/restore", s.withAuth("boxes:write", s.httpRestoreSnapshot))
@@ -131,29 +131,29 @@ func (s *Server) HTTPHandler() http.Handler {
 	// Live SSE event stream.
 	mux.HandleFunc("GET /v1/events", s.withAuth("events", s.httpEvents))
 
-	// Config, auth health, and token management (admin only).
-	mux.HandleFunc("GET /v1/config", s.withAuth("admin", s.httpConfigGet))
-	mux.HandleFunc("PUT /v1/config", s.withAuth("admin", s.httpConfigPut))
-	mux.HandleFunc("POST /v1/config/validate", s.withAuth("admin", s.httpConfigValidate))
-	mux.HandleFunc("GET /v1/auth/status", s.withAuth("admin", s.httpAuthStatus))
-	mux.HandleFunc("GET /v1/auth/usage", s.withAuth("admin", s.httpAuthUsage))
-	mux.HandleFunc("POST /v1/auth", s.withAuth("admin", s.httpAuthSet))
-	mux.HandleFunc("DELETE /v1/auth", s.withAuth("admin", s.httpAuthRm))
-	mux.HandleFunc("GET /v1/auth/oauth", s.withAuth("admin", s.httpOAuthAdapters))
-	mux.HandleFunc("POST /v1/auth/oauth", s.withAuth("admin", s.httpOAuthStart))
-	mux.HandleFunc("GET /v1/auth/oauth/{id}", s.withAuth("admin", s.httpOAuthStatus))
-	mux.HandleFunc("POST /v1/auth/oauth/{id}/complete", s.withAuth("admin", s.httpOAuthComplete))
-	mux.HandleFunc("DELETE /v1/auth/oauth/{id}", s.withAuth("admin", s.httpOAuthCancel))
-	mux.HandleFunc("GET /v1/user", s.withAuth("admin", s.httpUserGet))
-	mux.HandleFunc("GET /v1/user/file", s.withAuth("admin", s.httpUserFile))
-	mux.HandleFunc("PUT /v1/user/file", s.withAuth("admin", s.httpUserPutFile))
-	mux.HandleFunc("DELETE /v1/user/file", s.withAuth("admin", s.httpUserDeleteFile))
-	mux.HandleFunc("PUT /v1/user/mcp", s.withAuth("admin", s.httpUserPutMCP))
-	mux.HandleFunc("DELETE /v1/user/mcp", s.withAuth("admin", s.httpUserDeleteMCP))
-	mux.HandleFunc("PUT /v1/user/identity", s.withAuth("admin", s.httpUserPutIdentity))
-	mux.HandleFunc("GET /v1/tokens", s.withAuth("admin", s.httpListTokens))
-	mux.HandleFunc("POST /v1/tokens", s.withAuth("admin", s.httpCreateToken))
-	mux.HandleFunc("DELETE /v1/tokens/{id}", s.withAuth("admin", s.httpDeleteToken))
+	// Config, auth health, and token management (admin only, never project-scoped).
+	mux.HandleFunc("GET /v1/config", s.withMachineAuth("admin", s.httpConfigGet))
+	mux.HandleFunc("PUT /v1/config", s.withMachineAuth("admin", s.httpConfigPut))
+	mux.HandleFunc("POST /v1/config/validate", s.withMachineAuth("admin", s.httpConfigValidate))
+	mux.HandleFunc("GET /v1/auth/status", s.withMachineAuth("admin", s.httpAuthStatus))
+	mux.HandleFunc("GET /v1/auth/usage", s.withMachineAuth("admin", s.httpAuthUsage))
+	mux.HandleFunc("POST /v1/auth", s.withMachineAuth("admin", s.httpAuthSet))
+	mux.HandleFunc("DELETE /v1/auth", s.withMachineAuth("admin", s.httpAuthRm))
+	mux.HandleFunc("GET /v1/auth/oauth", s.withMachineAuth("admin", s.httpOAuthAdapters))
+	mux.HandleFunc("POST /v1/auth/oauth", s.withMachineAuth("admin", s.httpOAuthStart))
+	mux.HandleFunc("GET /v1/auth/oauth/{id}", s.withMachineAuth("admin", s.httpOAuthStatus))
+	mux.HandleFunc("POST /v1/auth/oauth/{id}/complete", s.withMachineAuth("admin", s.httpOAuthComplete))
+	mux.HandleFunc("DELETE /v1/auth/oauth/{id}", s.withMachineAuth("admin", s.httpOAuthCancel))
+	mux.HandleFunc("GET /v1/user", s.withMachineAuth("admin", s.httpUserGet))
+	mux.HandleFunc("GET /v1/user/file", s.withMachineAuth("admin", s.httpUserFile))
+	mux.HandleFunc("PUT /v1/user/file", s.withMachineAuth("admin", s.httpUserPutFile))
+	mux.HandleFunc("DELETE /v1/user/file", s.withMachineAuth("admin", s.httpUserDeleteFile))
+	mux.HandleFunc("PUT /v1/user/mcp", s.withMachineAuth("admin", s.httpUserPutMCP))
+	mux.HandleFunc("DELETE /v1/user/mcp", s.withMachineAuth("admin", s.httpUserDeleteMCP))
+	mux.HandleFunc("PUT /v1/user/identity", s.withMachineAuth("admin", s.httpUserPutIdentity))
+	mux.HandleFunc("GET /v1/tokens", s.withMachineAuth("admin", s.httpListTokens))
+	mux.HandleFunc("POST /v1/tokens", s.withMachineAuth("admin", s.httpCreateToken))
+	mux.HandleFunc("DELETE /v1/tokens/{id}", s.withMachineAuth("admin", s.httpDeleteToken))
 	s.registerWebhookRoutes(mux)
 
 	// Mounted MCP Streamable HTTP endpoint (token-scoped backend).
@@ -356,22 +356,46 @@ func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request, query bool)
 type authedHandler func(w http.ResponseWriter, r *http.Request, tok *api.APIToken)
 
 // auth wraps fn with requireAuth and a scope check; with box, the token must
-// also allow the {id} box.
+// also allow the {id} box (and its project when project-scoped).
 func (s *Server) auth(scope string, box, query bool, fn authedHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tok := s.requireAuth(w, r, query)
-		switch {
-		case tok == nil:
-		case scope != "" && !tok.HasScope(scope), box && (r.PathValue("id") == "" || !tok.AllowsBox(r.PathValue("id"))):
-			writeJSONError(w, http.StatusForbidden, "forbidden")
-		default:
-			fn(w, r, tok)
+		if tok == nil {
+			return
 		}
+		if scope != "" && !tok.HasScope(scope) {
+			writeJSONError(w, http.StatusForbidden, "forbidden")
+			return
+		}
+		if box {
+			id := r.PathValue("id")
+			if id == "" || !tok.AllowsBox(id) {
+				writeJSONError(w, http.StatusForbidden, "forbidden")
+				return
+			}
+			if tok.Project != "" {
+				if b, err := s.store.box(id); err == nil && !tok.AllowsProject(b.Project) {
+					writeJSONError(w, http.StatusForbidden, "forbidden")
+					return
+				}
+			}
+		}
+		fn(w, r, tok)
 	}
 }
 
 func (s *Server) withAuth(scope string, fn authedHandler) http.HandlerFunc {
 	return s.auth(scope, false, false, fn)
+}
+
+func (s *Server) withMachineAuth(scope string, fn authedHandler) http.HandlerFunc {
+	return s.auth(scope, false, false, func(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+		if tok.Project != "" {
+			writeJSONError(w, http.StatusForbidden, "forbidden: project-scoped tokens cannot access machine endpoints")
+			return
+		}
+		fn(w, r, tok)
+	})
 }
 
 func (s *Server) withBoxAuth(scope string, fn authedHandler) http.HandlerFunc {
@@ -418,7 +442,7 @@ func (s *Server) listBoxesForToken(ctx context.Context, tok *api.APIToken) ([]ap
 		if b.Kind == api.BoxVersion {
 			continue
 		}
-		if tok.AllowsBox(b.ID) {
+		if tok.AllowsBox(b.ID) && tok.AllowsProject(b.Project) {
 			out = append(out, b)
 		}
 	}
@@ -507,9 +531,14 @@ func validateEgressRequest(egress string, domains []string) (keys.EgressMode, []
 }
 
 // authorizeFromBox runs before looking up the source, including for dry runs.
-func (req createBoxHTTPRequest) authorizeFromBox(tok *api.APIToken) (int, error) {
+func (s *Server) authorizeFromBox(tok *api.APIToken, req createBoxHTTPRequest) (int, error) {
 	if !tok.HasScope("boxes:read") || !tok.AllowsBox(req.FromBox) {
 		return http.StatusForbidden, fmt.Errorf("forbidden: this token can't reach %s", req.FromBox)
+	}
+	if tok.Project != "" {
+		if src, err := s.liveBoxSource(req.FromBox); err == nil && !tok.AllowsProject(src.Project) {
+			return http.StatusForbidden, fmt.Errorf("forbidden: %s belongs to another project", req.FromBox)
+		}
 	}
 	if len(tok.Boxes) > 0 {
 		return http.StatusForbidden, errors.New("forbidden: a token limited to some boxes can't start project boxes, which hold the project's secrets")
@@ -595,12 +624,30 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 	// A fork copies its source's files and logins, so the token must reach the
 	// source too. A project box carries the project's secret files, which only
 	// a token for every box (as admin's are) may read.
-	if req.From != "" && !tok.AllowsBox(req.From) {
-		return api.Box{}, http.StatusForbidden, fmt.Errorf("forbidden: this token can't reach %s", req.From)
+	if req.From != "" {
+		if !tok.AllowsBox(req.From) {
+			return api.Box{}, http.StatusForbidden, fmt.Errorf("forbidden: this token can't reach %s", req.From)
+		}
+		if tok.Project != "" {
+			if src, err := s.store.box(req.From); err == nil && !tok.AllowsProject(src.Project) {
+				return api.Box{}, http.StatusForbidden, fmt.Errorf("forbidden: %s belongs to another project", req.From)
+			}
+		}
 	}
 	if req.FromBox != "" {
-		if status, err := req.authorizeFromBox(tok); err != nil {
+		if status, err := s.authorizeFromBox(tok, req); err != nil {
 			return api.Box{}, status, err
+		}
+	}
+	if tok.Project != "" {
+		if req.Project != "" {
+			proj := s.resolveProjectRef(req.Project)
+			if !tok.AllowsProject(proj) {
+				return api.Box{}, http.StatusForbidden, fmt.Errorf("forbidden: token is scoped to project %s", tok.Project)
+			}
+			req.Project = proj
+		} else if req.FromBox == "" && req.From == "" {
+			return api.Box{}, http.StatusForbidden, fmt.Errorf("forbidden: token is scoped to project %s", tok.Project)
 		}
 	}
 	if req.Project != "" && len(tok.Boxes) > 0 {
@@ -1381,6 +1428,48 @@ func (s *Server) httpCreateThread(w http.ResponseWriter, r *http.Request, _ *api
 	writeJSON(w, http.StatusCreated, res)
 }
 
+func (s *Server) boxProjectAllowed(tok *api.APIToken, boxID string) bool {
+	if tok.Project == "" {
+		return true
+	}
+	if b, err := s.store.box(boxID); err == nil {
+		return tok.AllowsProject(b.Project)
+	}
+	if proj, ok := s.events.boxProject(boxID); ok {
+		return tok.AllowsProject(proj)
+	}
+	return false
+}
+
+func (s *Server) eventAllowed(e api.Event, tok *api.APIToken) bool {
+	if !eventAllowedForToken(e, tok) {
+		return false
+	}
+	if tok.Project == "" {
+		return true
+	}
+	switch e.Type {
+	case api.EventBox:
+		return e.Box != nil && tok.AllowsProject(e.Box.Project)
+	case api.EventBoxRemoved:
+		return s.boxProjectAllowed(tok, e.ID)
+	case api.EventThread:
+		return e.Thread != nil && s.boxProjectAllowed(tok, e.Thread.Box)
+	case api.EventThreadRemoved:
+		return s.boxProjectAllowed(tok, e.ID)
+	case api.EventAlert:
+		return e.Thread != nil && s.boxProjectAllowed(tok, e.Thread.Box)
+	case api.EventFinished:
+		return e.Thread != nil && s.boxProjectAllowed(tok, e.Thread.Box)
+	case api.EventUsage:
+		return s.boxProjectAllowed(tok, e.ID)
+	case api.EventOperation:
+		return e.Operation != nil && s.opVisibleForToken(tok, *e.Operation)
+	default:
+		return false
+	}
+}
+
 func eventAllowedForToken(e api.Event, tok *api.APIToken) bool {
 	switch e.Type {
 	case api.EventBox:
@@ -1416,7 +1505,7 @@ func (s *Server) httpEvents(w http.ResponseWriter, r *http.Request, tok *api.API
 	flush := startSSE(w)
 
 	writeEvent := func(e api.Event) error {
-		if !eventAllowedForToken(e, tok) {
+		if !s.eventAllowed(e, tok) {
 			return nil
 		}
 		b, err := json.Marshal(e)
@@ -1563,6 +1652,18 @@ func (b *tokenMCPBackend) checkBox(scope, id string) error {
 	if !b.tok.AllowsBox(id) {
 		return fmt.Errorf("forbidden: token is not allowed to access box %q", id)
 	}
+	if b.tok.Project != "" {
+		if box, err := b.s.store.box(id); err == nil && !b.tok.AllowsProject(box.Project) {
+			return fmt.Errorf("forbidden: token is not allowed to access box %q", id)
+		}
+	}
+	return nil
+}
+
+func (b *tokenMCPBackend) checkMachine() error {
+	if b.tok.Project != "" {
+		return errors.New("forbidden: project-scoped tokens cannot access machine endpoints")
+	}
 	return nil
 }
 
@@ -1570,11 +1671,17 @@ func (b *tokenMCPBackend) ListModels(ctx context.Context) (any, error) {
 	if err := b.checkScope("boxes:read"); err != nil {
 		return nil, err
 	}
+	if err := b.checkMachine(); err != nil {
+		return nil, err
+	}
 	return b.s.modelLists(ctx)
 }
 
 func (b *tokenMCPBackend) ListMachines(ctx context.Context) ([]mcpserver.MachineInfo, error) {
 	if err := b.checkScope("boxes:read"); err != nil {
+		return nil, err
+	}
+	if err := b.checkMachine(); err != nil {
 		return nil, err
 	}
 	res, err := b.s.workerList(ctx, nil, nil)
@@ -1612,6 +1719,9 @@ func (b *tokenMCPBackend) SetMachineDraining(ctx context.Context, id string, dra
 	if err := b.checkScope("admin"); err != nil {
 		return err
 	}
+	if err := b.checkMachine(); err != nil {
+		return err
+	}
 	return b.s.store.setDraining(id, draining)
 }
 
@@ -1644,7 +1754,7 @@ func (b *tokenMCPBackend) ListOperations(_ context.Context, all bool) ([]mcpserv
 	}
 	out := make([]mcpserver.OperationInfo, 0, len(ops))
 	for _, o := range ops {
-		if opVisible(b.tok, o) {
+		if b.s.opVisibleForToken(b.tok, o) {
 			out = append(out, opToMCPInfo(o))
 		}
 	}
@@ -1749,6 +1859,13 @@ func (b *tokenMCPBackend) RemoveTemplateVersion(ctx context.Context, project str
 	}
 	if len(b.tok.Boxes) > 0 {
 		return errors.New(templateRemovalBoxScopeError)
+	}
+	if b.tok.Project != "" {
+		proj := b.s.resolveProjectRef(project)
+		if !b.tok.AllowsProject(proj) {
+			return fmt.Errorf("forbidden: token is not allowed to access project %q", project)
+		}
+		project = proj
 	}
 	return b.s.removeTemplateVersion(ctx, api.TemplateRmParams{Project: project, Version: version, Force: force})
 }

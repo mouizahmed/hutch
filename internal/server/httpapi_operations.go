@@ -24,10 +24,23 @@ func opVisible(tok *api.APIToken, o api.Operation) bool {
 	return len(tok.Boxes) == 0
 }
 
+func (s *Server) opVisibleForToken(tok *api.APIToken, o api.Operation) bool {
+	if !opVisible(tok, o) {
+		return false
+	}
+	if tok.Project == "" {
+		return true
+	}
+	if o.Box != "" {
+		return s.boxProjectAllowed(tok, o.Box)
+	}
+	return false
+}
+
 // visibleOp is operation id as the token may see it; one it may not is as good as none.
 func (s *Server) visibleOp(tok *api.APIToken, id string) (*operation, api.Operation, error) {
 	op, info, err := s.findOp(id)
-	if err == nil && !opVisible(tok, info) {
+	if err == nil && !s.opVisibleForToken(tok, info) {
 		err = rpc.Errorf(rpc.NotFound, "no operation %q", id)
 	}
 	return op, info, err
@@ -42,7 +55,7 @@ func (s *Server) httpOperations(w http.ResponseWriter, r *http.Request, tok *api
 	}
 	out := make([]api.Operation, 0, len(ops))
 	for _, o := range ops {
-		if opVisible(tok, o) {
+		if s.opVisibleForToken(tok, o) {
 			out = append(out, o)
 		}
 	}

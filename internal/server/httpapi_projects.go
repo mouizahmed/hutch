@@ -344,6 +344,19 @@ func (s *Server) runOp(w http.ResponseWriter, r *http.Request, kind, box string,
 	stream.Done(status, done)
 }
 
+func (s *Server) authorizeProject(w http.ResponseWriter, tok *api.APIToken, raw string) (string, bool) {
+	id := strings.TrimSpace(raw)
+	if tok.Project == "" {
+		return id, true
+	}
+	resolved := s.resolveProjectRef(id)
+	if !tok.AllowsProject(resolved) {
+		writeJSONError(w, http.StatusForbidden, "forbidden")
+		return "", false
+	}
+	return resolved, true
+}
+
 func (s *Server) httpProjects(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
 	res, err := s.projectList(r.Context(), nil, nil)
 	if err != nil {
@@ -359,6 +372,9 @@ func (s *Server) httpProjects(w http.ResponseWriter, r *http.Request, tok *api.A
 
 	out := make([]httpProjectSummary, 0, len(projects))
 	for _, p := range projects {
+		if !tok.AllowsProject(p.ID) {
+			continue
+		}
 		summary := httpProjectSummary{
 			ID:    p.ID,
 			Slug:  p.Slug,
@@ -395,6 +411,10 @@ func (s *Server) httpProjectDetail(w http.ResponseWriter, r *http.Request, tok *
 	id := strings.TrimSpace(r.URL.Query().Get("id"))
 	if id == "" {
 		writeJSONError(w, http.StatusBadRequest, "id query parameter is required")
+		return
+	}
+	id, ok := s.authorizeProject(w, tok, id)
+	if !ok {
 		return
 	}
 	proj, err := s.store.project(id)
@@ -564,13 +584,17 @@ func (s *Server) httpProjectDelete(w http.ResponseWriter, r *http.Request, _ *ap
 	writeJSON(w, http.StatusOK, projectDeletedHTTPResponse{Deleted: id})
 }
 
-func (s *Server) httpProjectTemplateBox(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+func (s *Server) httpProjectTemplateBox(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
 	req, err := decodeBody[projectTemplateHTTPRequest](r, false)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	proj, err := s.store.project(strings.TrimSpace(req.ID))
+	id, ok := s.authorizeProject(w, tok, req.ID)
+	if !ok {
+		return
+	}
+	proj, err := s.store.project(id)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -622,13 +646,17 @@ func (s *Server) startSetupAgent(ctx context.Context, proj api.Project, box stri
 	}
 }
 
-func (s *Server) httpProjectTemplateBuild(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+func (s *Server) httpProjectTemplateBuild(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
 	req, err := decodeBody[projectTemplateHTTPRequest](r, false)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	proj, err := s.store.project(strings.TrimSpace(req.ID))
+	id, ok := s.authorizeProject(w, tok, req.ID)
+	if !ok {
+		return
+	}
+	proj, err := s.store.project(id)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -648,13 +676,17 @@ func (s *Server) httpProjectTemplateBuild(w http.ResponseWriter, r *http.Request
 	})
 }
 
-func (s *Server) httpProjectTemplateSnapshot(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+func (s *Server) httpProjectTemplateSnapshot(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
 	req, err := decodeBody[projectTemplateHTTPRequest](r, false)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	proj, err := s.store.project(strings.TrimSpace(req.ID))
+	id, ok := s.authorizeProject(w, tok, req.ID)
+	if !ok {
+		return
+	}
+	proj, err := s.store.project(id)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -685,6 +717,10 @@ func (s *Server) httpRemoveTemplateVersion(w http.ResponseWriter, r *http.Reques
 		writeJSONError(w, http.StatusBadRequest, "project query parameter is required")
 		return
 	}
+	project, ok := s.authorizeProject(w, tok, project)
+	if !ok {
+		return
+	}
 	version, err := strconv.Atoi(strings.TrimPrefix(r.PathValue("version"), "v"))
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "version must be a positive number, like v2")
@@ -705,13 +741,17 @@ func (s *Server) httpRemoveTemplateVersion(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, deletedHTTPResponse{Deleted: true})
 }
 
-func (s *Server) httpProjectDoctor(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+func (s *Server) httpProjectDoctor(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
 	req, err := decodeBody[projectTemplateHTTPRequest](r, false)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	proj, err := s.store.project(strings.TrimSpace(req.ID))
+	id, ok := s.authorizeProject(w, tok, req.ID)
+	if !ok {
+		return
+	}
+	proj, err := s.store.project(id)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -731,10 +771,14 @@ func (s *Server) httpProjectDoctor(w http.ResponseWriter, r *http.Request, _ *ap
 	})
 }
 
-func (s *Server) httpProjectSecretsGet(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+func (s *Server) httpProjectSecretsGet(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
 	id := strings.TrimSpace(r.URL.Query().Get("id"))
 	if id == "" {
 		writeJSONError(w, http.StatusBadRequest, "id query parameter is required")
+		return
+	}
+	id, ok := s.authorizeProject(w, tok, id)
+	if !ok {
 		return
 	}
 	if _, err := s.store.project(id); err != nil {
@@ -780,7 +824,7 @@ func decodeSecretFilePayload(req projectSecretFileHTTPRequest) (guestproto.File,
 	}, nil
 }
 
-func (s *Server) httpProjectSecretsPut(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+func (s *Server) httpProjectSecretsPut(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
 	req, err := decodeBody[projectSecretsPutHTTPRequest](r, false)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
@@ -789,6 +833,10 @@ func (s *Server) httpProjectSecretsPut(w http.ResponseWriter, r *http.Request, _
 	id := strings.TrimSpace(req.Project)
 	if id == "" {
 		writeJSONError(w, http.StatusBadRequest, "project is required")
+		return
+	}
+	id, ok := s.authorizeProject(w, tok, id)
+	if !ok {
 		return
 	}
 	files := make([]guestproto.File, 0, len(req.Files))
@@ -809,7 +857,7 @@ func (s *Server) httpProjectSecretsPut(w http.ResponseWriter, r *http.Request, _
 	writeJSON(w, http.StatusOK, res)
 }
 
-func (s *Server) httpProjectSecretUpsert(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+func (s *Server) httpProjectSecretUpsert(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
 	req, err := decodeBody[projectSecretFileHTTPRequest](r, false)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
@@ -818,6 +866,10 @@ func (s *Server) httpProjectSecretUpsert(w http.ResponseWriter, r *http.Request,
 	id := strings.TrimSpace(req.Project)
 	if id == "" {
 		writeJSONError(w, http.StatusBadRequest, "project is required")
+		return
+	}
+	id, ok := s.authorizeProject(w, tok, id)
+	if !ok {
 		return
 	}
 	if _, err := s.store.project(id); err != nil {
@@ -863,11 +915,15 @@ func (s *Server) httpProjectSecretUpsert(w http.ResponseWriter, r *http.Request,
 	writeJSON(w, http.StatusOK, sec)
 }
 
-func (s *Server) httpProjectSecretDelete(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+func (s *Server) httpProjectSecretDelete(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
 	id := strings.TrimSpace(r.URL.Query().Get("id"))
 	rawPath := strings.TrimSpace(r.URL.Query().Get("path"))
 	if id == "" || rawPath == "" {
 		writeJSONError(w, http.StatusBadRequest, "id and path query parameters are required")
+		return
+	}
+	id, ok := s.authorizeProject(w, tok, id)
+	if !ok {
 		return
 	}
 	if _, err := s.store.project(id); err != nil {

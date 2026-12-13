@@ -355,7 +355,7 @@ func (s *store) webhookTried(h api.Webhook, status int, err error) api.Webhook {
 // adminForAllBoxes is the auth of the webhook routes: an admin token that
 // isn't limited to boxes, since an endpoint gets every box's events.
 func (s *Server) adminForAllBoxes(fn authedHandler) http.HandlerFunc {
-	return s.withAuth("admin", func(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	return s.withMachineAuth("admin", func(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
 		if len(tok.Boxes) > 0 {
 			writeJSONError(w, http.StatusForbidden, "a token limited to boxes can't manage webhooks")
 			return

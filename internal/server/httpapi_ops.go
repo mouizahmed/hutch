@@ -399,7 +399,7 @@ type boxPlanHTTPResponse struct {
 
 func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req createBoxHTTPRequest) (boxPlanHTTPResponse, int, error) {
 	if req.FromBox != "" {
-		if status, err := req.authorizeFromBox(tok); err != nil {
+		if status, err := s.authorizeFromBox(tok, req); err != nil {
 			return boxPlanHTTPResponse{}, status, err
 		}
 		source, err := s.liveBoxSource(req.FromBox)
@@ -409,7 +409,17 @@ func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req crea
 		req.Project = source.Project
 	}
 	if strings.TrimSpace(req.Project) == "" {
+		if tok.Project != "" {
+			return boxPlanHTTPResponse{}, http.StatusForbidden, fmt.Errorf("forbidden: token is scoped to project %s", tok.Project)
+		}
 		return boxPlanHTTPResponse{}, http.StatusBadRequest, errors.New("a dry run needs a project: forks and image boots start where the source box or image is")
+	}
+	if tok.Project != "" {
+		proj := s.resolveProjectRef(req.Project)
+		if !tok.AllowsProject(proj) {
+			return boxPlanHTTPResponse{}, http.StatusForbidden, fmt.Errorf("forbidden: token is scoped to project %s", tok.Project)
+		}
+		req.Project = proj
 	}
 	egressMode, domains, err := validateEgressRequest(req.Egress, req.Domains)
 	if err != nil {

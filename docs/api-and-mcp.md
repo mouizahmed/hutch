@@ -40,7 +40,7 @@ hutch api status
 hutch api token create ci-runner --scopes boxes:read,boxes:write,exec,run,events --ttl 720h
 ```
 
-Scopes: `admin`, `boxes:read`, `boxes:write`, `exec`, `run`, `events`, `logins`. `admin` implies every scope. A token without `admin` must have `logins` and explicitly list `credentials` to grant box logins; `logins` alone does not change the default. Add `--boxes <id1>,<id2>` to restrict a token to specific boxes.
+Scopes: `admin`, `boxes:read`, `boxes:write`, `exec`, `run`, `events`, `logins`. `admin` implies every scope. A token without `admin` must have `logins` and explicitly list `credentials` to grant box logins; `logins` alone does not change the default. Add `--boxes <id1>,<id2>` to restrict a token to specific boxes, or `--project <p>` (a registered project slug or `host/owner/repo`, `project` on `POST /v1/tokens`) to restrict a token to one project's boxes, snapshots, and events; a project-scoped token cannot create boxes outside that project, reach other projects' or scratch boxes, or call machine endpoints (`/v1/workers`, `/v1/config`, `/v1/auth`, `/v1/models`, `/v1/agents`, `/v1/user`, `/v1/tokens`, `/v1/webhooks`).
 
 ### Key Endpoints
 

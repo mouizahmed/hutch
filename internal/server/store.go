@@ -187,6 +187,7 @@ CREATE TABLE IF NOT EXISTS api_tokens (
 	hash      TEXT NOT NULL UNIQUE,
 	scopes    TEXT NOT NULL DEFAULT '[]',
 	boxes     TEXT NOT NULL DEFAULT '[]',
+	project   TEXT NOT NULL DEFAULT '',
 	created   TIMESTAMP NOT NULL,
 	expires   TIMESTAMP,
 	last_used TIMESTAMP
@@ -295,6 +296,7 @@ var migrations = []string{
 	`ALTER TABLE link_tokens ADD COLUMN ssh TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE workers ADD COLUMN ssh TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE api_tokens ADD COLUMN session INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE api_tokens ADD COLUMN project TEXT NOT NULL DEFAULT ''`,
 	// A box's last git report (guestproto.GitStatus as JSON), so a sleeping box's
 	// unpushed work is still known after hutchd restarts.
 	`ALTER TABLE box_git ADD COLUMN status TEXT NOT NULL DEFAULT ''`,
@@ -843,6 +845,20 @@ func (s *store) project(id string) (api.Project, error) {
 	err := s.db.QueryRow(`SELECT slug, peaks, confirmed FROM projects WHERE id = ?`, id).Scan(&p.Slug, &peaks, &p.Confirmed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, rpc.Errorf(rpc.NotFound, "no project %s on the machine (run hutch init)", id)
+	}
+	if err == nil && peaks != "" {
+		p.Peaks = &api.Peaks{}
+		err = json.Unmarshal([]byte(peaks), p.Peaks)
+	}
+	return p, err
+}
+
+func (s *store) projectBySlug(slug string) (api.Project, error) {
+	p := api.Project{Slug: slug}
+	var peaks string
+	err := s.db.QueryRow(`SELECT id, peaks, confirmed FROM projects WHERE slug = ?`, slug).Scan(&p.ID, &peaks, &p.Confirmed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return p, rpc.Errorf(rpc.NotFound, "no project %q on the machine (run hutch init)", slug)
 	}
 	if err == nil && peaks != "" {
 		p.Peaks = &api.Peaks{}

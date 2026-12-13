@@ -134,7 +134,7 @@ var apiOps = map[string]map[string]apiOp{
 	},
 
 	"/v1/projects": {
-		"get": {summary: "List projects", resp: ty[[]httpProjectSummary]()},
+		"get": {summary: "List projects (project-scoped tokens see only their project)", resp: ty[[]httpProjectSummary]()},
 		"post": {
 			summary: "Register a project, or create its repository, from a repo (mode=register by default; SSE when it also builds a template)",
 			query:   []apiParam{streamParam}, body: ty[projectCreateHTTPRequest](),
@@ -476,7 +476,7 @@ var apiOps = map[string]map[string]apiOp{
 	},
 	"/v1/tokens": {
 		"get":  {summary: "List API tokens", query: []apiParam{q("box", "Only tokens that can reach this box")}, resp: ty[[]api.APIToken]()},
-		"post": {summary: "Create a scoped API token", body: ty[api.TokenCreateParams](), status: http.StatusCreated, resp: ty[api.TokenCreateResult]()},
+		"post": {summary: "Create a scoped API token (optionally restricted to boxes or a project)", body: ty[api.TokenCreateParams](), status: http.StatusCreated, resp: ty[api.TokenCreateResult]()},
 	},
 	"/v1/tokens/{id}": {
 		"delete": {summary: "Revoke an API token", resp: ty[deletedHTTPResponse]()},
