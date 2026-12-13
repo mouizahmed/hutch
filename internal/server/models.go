@@ -16,7 +16,6 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
-	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -54,7 +53,6 @@ type modelSource struct {
 	baseURL  string
 	header   string // the header the key goes in; empty means a bearer token
 	key      string
-	oauth    bool
 }
 
 func (s *Server) modelsList(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
@@ -145,20 +143,11 @@ func (s *Server) modelListsLocked(set agents.Set) ([]api.ModelList, []*modelSour
 		}
 		logins := 0
 		if _, ok := recByID[a.Name]; !ok {
-			if c, ok := oauthLogins[a.Name]; ok {
+			if _, ok := oauthLogins[a.Name]; ok {
 				logins++
-				l := base(a.Name, "oauth")
-				var src *modelSource
-				// Claude Code's sign-in is an Anthropic API token; Codex's isn't an
-				// OpenAI API key, so it has no list here but its own.
-				if len(own) == 0 && a.APIKey != nil && slices.Contains(a.APIKey.Hosts, "api.anthropic.com") {
-					secs, _ := s.loginSecrets(a.Name)
-					if tok := secretValue(secs, "accessToken"); tok != "" {
-						l.Protocol = "anthropic"
-						src = &modelSource{cacheKey: a.Name + "@" + c.Updated.String(), protocol: "anthropic", key: tok, oauth: true}
-					}
-				}
-				add(l, src)
+				// A subscription sign-in is the agent's own: hutchd doesn't call the
+				// provider with it, so the list is the agent's or the adapter's.
+				add(base(a.Name, "oauth"), nil)
 			}
 		}
 		for _, r := range recs {
@@ -222,15 +211,6 @@ func (s *Server) recordModelSource(r authRecord, a *agents.Adapter) *modelSource
 		}
 	}
 	return src
-}
-
-func secretValue(secs []keys.Secret, key string) string {
-	for _, sec := range secs {
-		if sec.Key == keys.Norm(key) {
-			return sec.Real
-		}
-	}
-	return ""
 }
 
 // agentModels is a's own list, from the default template, or why there's none.
@@ -387,9 +367,6 @@ func (s *Server) providerModels(ctx context.Context, src *modelSource) ([]string
 			return nil, err
 		}
 		switch {
-		case src.oauth:
-			req.Header.Set("Authorization", "Bearer "+src.key)
-			req.Header.Set("Anthropic-Beta", "oauth-2025-04-20")
 		case src.header != "":
 			req.Header.Set(src.header, src.key)
 		default:
