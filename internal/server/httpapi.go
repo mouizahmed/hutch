@@ -73,6 +73,7 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("DELETE /v1/workers/{id}", s.withMachineAuth("admin", s.httpWorkerRemove))
 	mux.HandleFunc("GET /v1/workers/{id}/logs", s.withMachineAuth("admin", s.httpWorkerLogs))
 	mux.HandleFunc("POST /v1/upgrade", s.withMachineAuth("admin", s.httpUpgrade))
+	mux.HandleFunc("GET /v1/doctor", s.withMachineAuth("admin", s.httpDoctor))
 	mux.HandleFunc("GET /v1/projects", s.withAuth("boxes:read", s.httpProjects))
 	mux.HandleFunc("GET /v1/projects/repos", s.withMachineAuth("boxes:read", s.httpProjectRepos))
 	mux.HandleFunc("POST /v1/projects", s.withMachineAuth("boxes:write", s.httpProjectCreate))
@@ -435,6 +436,19 @@ func (s *Server) httpWorkers(w http.ResponseWriter, r *http.Request, _ *api.APIT
 		workers = []api.Worker{}
 	}
 	writeJSON(w, http.StatusOK, workers)
+}
+
+func (s *Server) httpDoctor(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	res, err := s.doctor(r.Context(), nil, nil)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	dr := res.(api.DoctorResult)
+	if dr.Checks == nil {
+		dr.Checks = []api.Check{}
+	}
+	writeJSON(w, http.StatusOK, dr)
 }
 
 func (s *Server) listBoxesForToken(ctx context.Context, tok *api.APIToken) ([]api.Box, error) {

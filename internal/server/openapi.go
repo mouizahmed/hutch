@@ -154,6 +154,9 @@ var apiOps = map[string]map[string]apiOp{
 			events:      opEvents,
 		},
 	},
+	"/v1/doctor": {
+		"get": {summary: "Run machine, bucket, box and config diagnostics (admin)", resp: ty[api.DoctorResult]()},
+	},
 
 	"/v1/projects": {
 		"get": {summary: "List projects (project-scoped tokens see only their project)", resp: ty[[]httpProjectSummary]()},
