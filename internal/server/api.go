@@ -214,6 +214,7 @@ func (s *Server) finish(ctx context.Context, id, method string, setup func() err
 		return nil
 	}
 	s.store.event(id, method, "failed: "+err.Error())
+	log.Printf("setup %s (%s): kind=%q: %v", id, method, rpc.KindOf(err), err)
 	rm, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
 	if rerr := s.removeBox(rm, id); rerr != nil {
@@ -311,6 +312,7 @@ func (s *Server) bootBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	s.hostProject(ctx, w, p.Store.Project)
 	b, err := s.callForBox(ctx, w, api.BoxBoot, p)
 	if err != nil {
+		log.Printf("create %s on %s (%s image %s): kind=%q: %v", p.ID, w.id, api.BoxBoot, p.Image, rpc.KindOf(err), err)
 		if rpc.KindOf(err) != "" {
 			s.forgetNamespace(ctx, p.Store)
 		}
@@ -395,6 +397,7 @@ func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	s.hostProject(ctx, w, p.Store.Project)
 	b, err := s.callForBox(ctx, w, api.BoxFork, p)
 	if err != nil {
+		log.Printf("create %s on %s (%s from %s): kind=%q: %v", p.ID, w.id, api.BoxFork, p.Source, rpc.KindOf(err), err)
 		if rpc.KindOf(err) != "" {
 			s.forgetNamespace(ctx, p.Store)
 		}

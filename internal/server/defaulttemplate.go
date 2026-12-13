@@ -168,6 +168,7 @@ func (s *Server) forkDefault(ctx context.Context, p api.BootParams, creds []stri
 	b, err := s.callForBox(ctx, w, api.BoxFork, api.ForkParams{Source: tid, ID: p.ID, Idle: p.Idle, Allow: p.Allow, Egress: p.Egress, Domains: p.Domains, Store: store})
 	release()
 	if err != nil {
+		log.Printf("create %s on %s (%s from %s): kind=%q: %v", p.ID, w.id, api.BoxFork, tid, rpc.KindOf(err), err)
 		if rpc.KindOf(err) != "" {
 			s.forgetNamespace(ctx, store)
 		}
