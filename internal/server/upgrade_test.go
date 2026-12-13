@@ -89,9 +89,8 @@ func TestHTTPUpgradeCheckpointFirstAndUnreachableSkip(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.upgradeHooks = &agent.UpgradeHooks{
-		BinaryPath:  binPath,
-		HasKVM:      func() bool { return false },
-		RebuildBase: func(context.Context, string) error { return nil },
+		BinaryPath: binPath,
+		HasKVM:     func() bool { return false },
 	}
 
 	bundleBytes, sum := testReleaseBundle(t, map[string]string{
