@@ -23,13 +23,12 @@ import (
 // DefaultDaemonPath is where hutchd is installed on a machine.
 const DefaultDaemonPath = "/usr/local/bin/hutchd"
 
-// UpgradeHooks lets tests override the host binary path, KVM check, base-image
-// rebuild, and systemd restart without touching /usr/local/bin or systemd.
+// UpgradeHooks lets tests override the host binary path, KVM check, and
+// systemd restart without touching /usr/local/bin or systemd.
 type UpgradeHooks struct {
-	BinaryPath  string
-	HasKVM      func() bool
-	RebuildBase func(context.Context, string) error
-	Restart     func() error
+	BinaryPath string
+	HasKVM     func() bool
+	Restart    func() error
 }
 
 func defaultUpgradeHooks() UpgradeHooks {
@@ -39,13 +38,6 @@ func defaultUpgradeHooks() UpgradeHooks {
 			_, err := os.Stat("/dev/kvm")
 			return err == nil
 		},
-		RebuildBase: func(ctx context.Context, bin string) error {
-			out, err := exec.CommandContext(ctx, bin, "image", "build", "base").CombinedOutput()
-			if err != nil {
-				return fmt.Errorf("default image: %w: %s", err, string(out))
-			}
-			return nil
-		},
 		Restart: func() error {
 			return exec.Command("systemctl", "restart", "--no-block", "hutchd").Run()
 		},
@@ -53,9 +45,8 @@ func defaultUpgradeHooks() UpgradeHooks {
 }
 
 // InstallUpgradeBundle verifies bundlePath against sum, checkpoints running
-// boxes via checkpoint before replacing the hutchd binary, installs the
-// extracted machine files atomically, and rebuilds the base image if
-// hutch-guest changed.
+// boxes via checkpoint before replacing the hutchd binary, and installs the
+// extracted machine files atomically.
 func InstallUpgradeBundle(ctx context.Context, root, bundlePath, sum, version string, checkpoint func(context.Context) error, hooks *UpgradeHooks) (bool, error) {
 	h := defaultUpgradeHooks()
 	if hooks != nil {
@@ -64,9 +55,6 @@ func InstallUpgradeBundle(ctx context.Context, root, bundlePath, sum, version st
 		}
 		if hooks.HasKVM != nil {
 			h.HasKVM = hooks.HasKVM
-		}
-		if hooks.RebuildBase != nil {
-			h.RebuildBase = hooks.RebuildBase
 		}
 		if hooks.Restart != nil {
 			h.Restart = hooks.Restart
@@ -118,12 +106,6 @@ func InstallUpgradeBundle(ctx context.Context, root, bundlePath, sum, version st
 
 	if err := installFileAtomic(filepath.Join(dir, "hutchd"), h.BinaryPath, 0o755); err != nil {
 		return false, err
-	}
-
-	if guestChanged && !worker.NoBoxes(root) {
-		if err := h.RebuildBase(ctx, h.BinaryPath); err != nil {
-			return true, err
-		}
 	}
 	return guestChanged, nil
 }

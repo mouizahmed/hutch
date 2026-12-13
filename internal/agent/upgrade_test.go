@@ -56,9 +56,8 @@ func TestInstallUpgradeBundleCheckpointFirst(t *testing.T) {
 
 	// Failure in checkpoint must abort before replacing the binary or layers.
 	hooks := &UpgradeHooks{
-		BinaryPath:  binPath,
-		HasKVM:      func() bool { return true },
-		RebuildBase: func(context.Context, string) error { return nil },
+		BinaryPath: binPath,
+		HasKVM:     func() bool { return true },
 	}
 	_, err := InstallUpgradeBundle(t.Context(), root, bundlePath, sum, "v0.3.0", func(context.Context) error {
 		return errors.New("checkpoint boom")
@@ -73,31 +72,20 @@ func TestInstallUpgradeBundleCheckpointFirst(t *testing.T) {
 		t.Fatalf("hutch-guest written despite checkpoint failure: %v", err)
 	}
 
-	// On success, checkpoint runs before binary replacement, and RebuildBase runs
-	// when hutch-guest changes.
-	var order []string
-	hooks.RebuildBase = func(_ context.Context, bin string) error {
-		if bin != binPath {
-			t.Fatalf("RebuildBase bin = %q, want %q", bin, binPath)
-		}
-		order = append(order, "rebuild")
-		return nil
-	}
+	// On success, checkpoint runs before binary replacement.
+	var checkpointed bool
 	guestChanged, err := InstallUpgradeBundle(t.Context(), root, bundlePath, sum, "v0.3.0", func(context.Context) error {
 		if got, _ := os.ReadFile(binPath); string(got) != "old-hutchd" {
 			t.Fatalf("binary already replaced before checkpoint: %q", got)
 		}
-		order = append(order, "checkpoint")
+		checkpointed = true
 		return nil
 	}, hooks)
 	if err != nil {
 		t.Fatalf("InstallUpgradeBundle: %v", err)
 	}
-	if !guestChanged {
-		t.Fatal("expected guestChanged=true")
-	}
-	if len(order) != 2 || order[0] != "checkpoint" || order[1] != "rebuild" {
-		t.Fatalf("order = %v, want [checkpoint rebuild]", order)
+	if !guestChanged || !checkpointed {
+		t.Fatalf("guestChanged=%v checkpointed=%v, want true, true", guestChanged, checkpointed)
 	}
 	if got, _ := os.ReadFile(binPath); string(got) != "new-hutchd" {
 		t.Fatalf("binary = %q, want new-hutchd", got)
