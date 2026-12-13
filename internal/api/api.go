@@ -110,6 +110,10 @@ const (
 	ShareRm     = "share.rm"
 	APIInfo     = "api.info"
 	WebLogin    = "web.login"
+	// The lead's embedded Tailscale node: read, join, and leave.
+	TailnetGet  = "tailnet.status"
+	TailnetUp   = "tailnet.up"
+	TailnetDown = "tailnet.down"
 	// MCPMessage is one MCP JSON-RPC message for hutchd's MCP server, with all
 	// of the caller's authority; its result is the reply, or null.
 	MCPMessage = "mcp.message"
@@ -1560,6 +1564,40 @@ type WebLoginResult struct {
 	Listen        string    `json:"listen"`
 	PreviewListen string    `json:"preview_listen,omitempty"`
 	ExpiresAt     time.Time `json:"expires_at"`
+	// TailnetURL is the console on the lead's tailnet node, when it's running.
+	TailnetURL string `json:"tailnet_url,omitempty"`
+}
+
+// Tailnet states.
+const (
+	TailnetOff          = "off"
+	TailnetStarting     = "starting"
+	TailnetNeedsLogin   = "needs_login"
+	TailnetNeedsApprove = "needs_machine_auth"
+	TailnetRunning      = "running"
+	TailnetStopped      = "stopped"
+	TailnetError        = "error"
+)
+
+// TailnetStatus is the lead's embedded Tailscale node. It never carries the
+// auth key, only whether one is stored.
+type TailnetStatus struct {
+	State         string   `json:"state" doc:"off, starting, needs_login (open auth_url to approve), needs_machine_auth (approve the device in the tailnet's admin console), running, stopped or error"`
+	Hostname      string   `json:"hostname,omitempty" doc:"The node's name on the tailnet, kept across lead handovers"`
+	DNSName       string   `json:"dns_name,omitempty" doc:"The node's MagicDNS name, like hutch-homelab.tail1234.ts.net"`
+	IPs           []string `json:"ips,omitempty" doc:"The node's tailnet addresses"`
+	URL           string   `json:"url,omitempty" doc:"The Hutch Console on the tailnet, when running"`
+	AuthURL       string   `json:"auth_url,omitempty" doc:"Where to approve this node, while it needs a login"`
+	ControlURL    string   `json:"control_url,omitempty" doc:"The coordination server, when not Tailscale's (Headscale)"`
+	AuthKeyStored bool     `json:"auth_key_stored" doc:"Whether an auth key is stored, sealed; the key itself is never returned"`
+	Error         string   `json:"error,omitempty" doc:"Why the node isn't running, if it failed"`
+}
+
+// TailnetUpParams joins the lead to a tailnet: with an auth key, or without one
+// by approving the node at the returned auth_url.
+type TailnetUpParams struct {
+	AuthKey    string `json:"auth_key,omitempty" doc:"A Tailscale or Headscale auth key; stored sealed, never returned. Omit to approve the node in a browser"`
+	ControlURL string `json:"control_url,omitempty" doc:"The coordination server, like https://headscale.example.com; empty for Tailscale's"`
 }
 
 type NetworkParams struct {

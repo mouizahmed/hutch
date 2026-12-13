@@ -29,7 +29,7 @@ var changing = []string{api.BoxBoot, api.BoxFork, api.BoxForkNow, api.BoxRm, api
 	api.AuthSet, api.AuthRm, api.AuthOAuthComplete,
 	api.ProjectInit, api.ProjectConfirm, api.ProjectRm, api.TemplateBuild,
 	api.TemplateSnapshot, api.TemplateBox, api.SecretsPut, api.ConfigPut, api.ServerInit, api.ServerGC,
-	api.WorkerRm, api.WorkerDrain, api.MachineToken}
+	api.WorkerRm, api.WorkerDrain, api.MachineToken, api.TailnetUp, api.TailnetDown}
 
 // gate counts the changing calls under way; once closed it refuses new ones.
 type gate struct {
@@ -204,6 +204,9 @@ func (s *Server) machineLead(ctx context.Context, params json.RawMessage, out *r
 	// From here the other machine leads; this one doesn't go back. Its record
 	// goes in now, so no worker follows the old one back here.
 	done = true
+	// The tailnet node runs on the new lead now, from the database it was
+	// given: the same node, under the same name.
+	s.stopTailnet()
 	rec := link.Record{Term: term, Address: addr, WorkerID: w.id}
 	s.superseded.Store(&rec)
 	if err := link.PutRecord(ctx, v.bucket, l.ca, rec, false); err != nil {

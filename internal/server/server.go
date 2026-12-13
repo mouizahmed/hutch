@@ -158,6 +158,14 @@ type Server struct {
 	// webhookBackoff is the wait before a delivery's second try, 0 for the default.
 	webhooksChanged chan struct{}
 	webhookBackoff  time.Duration
+
+	// life is Run's context, which the tailnet node runs on.
+	life atomic.Pointer[context.Context]
+	// tailnetNode is the lead's embedded Tailscale node while it runs, and
+	// tailnetErr why it failed to start; guarded by tailnetMu (tailnet.go).
+	tailnetMu   sync.Mutex
+	tailnetNode *tailnetNode
+	tailnetErr  string
 }
 
 type workerConn struct {
@@ -251,6 +259,7 @@ func publicHTTPClient() *http.Client {
 
 func (s *Server) Run(ctx context.Context) error {
 	s.running.Store(true)
+	s.life.Store(&ctx)
 	errc := make(chan error, 3)
 	go func() { errc <- s.listenAPI(ctx) }()
 	// The HTTP API and previews are optional: failing to listen is logged and
@@ -276,6 +285,16 @@ func (s *Server) Run(ctx context.Context) error {
 			}
 		}()
 	}
+	if err := s.startTailnet(ctx); err != nil {
+		log.Printf("tailnet: %v", err)
+		s.tailnetMu.Lock()
+		s.tailnetErr = err.Error()
+		s.tailnetMu.Unlock()
+	}
+	go func() {
+		<-ctx.Done()
+		s.stopTailnet()
+	}()
 	if s.vault.Load() == nil {
 		log.Printf("no bucket: nothing is backed up until hutch machine bucket")
 	}
@@ -297,6 +316,14 @@ func (s *Server) Run(ctx context.Context) error {
 	case err := <-errc:
 		return err
 	}
+}
+
+// runCtx is Run's context, or the background before Run (in tests).
+func (s *Server) runCtx() context.Context {
+	if c := s.life.Load(); c != nil {
+		return *c
+	}
+	return context.Background()
 }
 
 func (s *Server) resolveHTTPListen() string {

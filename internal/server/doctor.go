@@ -69,6 +69,7 @@ func (s *Server) doctor(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 	for _, n := range notes {
 		warn("machine", "http api", n.detail, fmt.Sprintf("hutch config set --on %s %s <an address it has>, then restart hutchd", name, n.key))
 	}
+	r.Checks = append(r.Checks, s.doctorTailnet(ctx))
 	if v := s.vault.Load(); v == nil {
 		warn("machine", "bucket", "none: losing the machine loses its boxes", "hutch machine bucket")
 	} else {

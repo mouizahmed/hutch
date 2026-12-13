@@ -164,6 +164,22 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/doctor": {
 		"get": {summary: "Run machine, bucket, box and config diagnostics (admin)", resp: ty[api.DoctorResult]()},
 	},
+	"/v1/tailnet": {
+		"get": {summary: "Read the lead's embedded Tailscale node: its state, name, addresses and console URL (admin)", resp: ty[api.TailnetStatus]()},
+		"post": {
+			summary:     "Join the lead to a tailnet (admin)",
+			description: "Starts an embedded Tailscale node in hutchd that serves /v1, the console and previews on the tailnet, alongside api.listen. With auth_key it joins with that key, stored sealed and never returned; without one the answer's auth_url is where to approve the node. control_url points it at Headscale. Waits up to 15 seconds for the node to run or to have an approval link, then answers with its state.",
+			body:        ty[api.TailnetUpParams](),
+			resp:        ty[api.TailnetStatus](),
+			other:       map[int]string{http.StatusConflict: "The lead is already on a tailnet"},
+		},
+		"delete": {
+			summary:     "Leave the tailnet (admin)",
+			description: "Logs the node out, closes its listeners, and deletes its state and auth key. Asked over the tailnet itself, it answers 202 first, since leaving cuts that connection.",
+			resp:        ty[api.TailnetStatus](),
+			alt:         map[int]reflect.Type{http.StatusAccepted: ty[api.TailnetStatus]()},
+		},
+	},
 
 	"/v1/projects": {
 		"get": {summary: "List projects (project-scoped tokens see only their project)", resp: ty[[]httpProjectSummary]()},

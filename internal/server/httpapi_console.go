@@ -123,10 +123,17 @@ func (s *Server) enrichBox(b api.Box) api.Box {
 
 // ── Browser session & one-time `hutch web` login code ───────────────────────
 
-func (s *Server) webLogin(_ context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
+func (s *Server) webLogin(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
 	listen, active := s.httpAPIStatus()
-	if !active || listen == "" {
-		return nil, fmt.Errorf("HTTP API is disabled; enable it with: hutch config set --machine api.listen 127.0.0.1:7420 (then restart hutchd)")
+	var tailnetURL string
+	if st, err := s.tailnetStatusNow(ctx); err == nil && st.State == api.TailnetRunning {
+		tailnetURL = st.URL
+	}
+	if !active {
+		listen = ""
+	}
+	if listen == "" && tailnetURL == "" {
+		return nil, fmt.Errorf("HTTP API is disabled; enable it with: hutch config set --machine api.listen 127.0.0.1:7420 (then restart hutchd), or join a tailnet with hutch machine tailnet up")
 	}
 	code := "wl_" + randomHex(16)
 	exp := time.Now().UTC().Add(webCodeTTL)
@@ -148,6 +155,7 @@ func (s *Server) webLogin(_ context.Context, _ json.RawMessage, _ *rpc.Out) (any
 		Listen:        listen,
 		PreviewListen: previewListen,
 		ExpiresAt:     exp,
+		TailnetURL:    tailnetURL,
 	}, nil
 }
 
@@ -348,6 +356,9 @@ func (s *Server) httpPortPreviewLink(w http.ResponseWriter, r *http.Request, _ *
 		return
 	}
 	previewListen := s.resolvePreviewListen()
+	if p := s.tailnetPreviewPort(); previewListen == "" && p != "" && viaTailnet(r) {
+		previewListen = net.JoinHostPort("", p)
+	}
 	if previewListen == "" {
 		writeJSON(w, http.StatusOK, previewLinkHTTPResponse{URL: fmt.Sprintf("/v1/boxes/%s/ports/%d/", url.PathEscape(id), port)})
 		return

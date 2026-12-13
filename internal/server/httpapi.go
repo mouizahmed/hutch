@@ -75,6 +75,9 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("GET /v1/workers/{id}/metrics", s.withMachineAuth("boxes:read", s.httpWorkerMetrics))
 	mux.HandleFunc("POST /v1/upgrade", s.withMachineAuth("admin", s.httpUpgrade))
 	mux.HandleFunc("GET /v1/doctor", s.withMachineAuth("admin", s.httpDoctor))
+	mux.HandleFunc("GET /v1/tailnet", s.withMachineAuth("admin", s.httpTailnetGet))
+	mux.HandleFunc("POST /v1/tailnet", s.withMachineAuth("admin", s.httpTailnetUp))
+	mux.HandleFunc("DELETE /v1/tailnet", s.withMachineAuth("admin", s.httpTailnetDown))
 	mux.HandleFunc("GET /v1/projects", s.withAuth("boxes:read", s.httpProjects))
 	mux.HandleFunc("GET /v1/projects/repos", s.withMachineAuth("boxes:read", s.httpProjectRepos))
 	mux.HandleFunc("POST /v1/projects", s.withMachineAuth("boxes:write", s.httpProjectCreate))
@@ -184,7 +187,7 @@ func (s *Server) HTTPHandler() http.Handler {
 }
 
 // hostCheck refuses a request whose Host header doesn't name this machine: an
-// IP address, localhost, or a name in api.hosts. A name nobody configured is
+// IP address, localhost, the tailnet node's name, or a name in api.hosts. A name nobody configured is
 // how a DNS-rebinding page, which can point its own name at this machine,
 // would reach the API from your browser.
 func (s *Server) hostCheck(next http.Handler) http.Handler {
@@ -204,7 +207,7 @@ func (s *Server) hostAllowed(hostport string) bool {
 		host = h
 	}
 	host = strings.ToLower(strings.TrimSuffix(strings.Trim(host, "[]"), "."))
-	if net.ParseIP(host) != nil || host == "localhost" || strings.HasSuffix(host, ".localhost") {
+	if net.ParseIP(host) != nil || host == "localhost" || strings.HasSuffix(host, ".localhost") || s.isTailnetHost(host) {
 		return true
 	}
 	cfg, err := s.settings()
