@@ -44,6 +44,23 @@ func TestAuthUsageFromWorkers(t *testing.T) {
 	}
 }
 
+// With nothing counted yet, as after a restart, usage is [] in JSON, not null,
+// which the console's logins page can't read (HUTCH-209).
+func TestAuthUsageEmptyIsList(t *testing.T) {
+	s, err := New(Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.authUsage(t.Context(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(res)
+	if !strings.Contains(string(raw), `"usage":[]`) {
+		t.Fatalf("usage = %s", raw)
+	}
+}
+
 // A box carries its usage, and the event stream sends a box's new usage at most
 // every api.UsageEvery, its latest once that has passed (MOU-20).
 func TestBoxUsage(t *testing.T) {
