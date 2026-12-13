@@ -650,6 +650,16 @@ func threadSubcommands() []*cobra.Command {
 	return []*cobra.Command{rm, rename}
 }
 
+// boxSummary is status's first line. The server names the machine only when
+// there is more than one, so a single machine gets no location.
+func boxSummary(b api.Box) string {
+	line := fmt.Sprintf("%s  %s, %d vCPU, %s", b.ID, b.State, b.VCPUs, mib(b.MemMiB))
+	if b.Machine != "" {
+		line += ", on " + b.Machine
+	}
+	return line
+}
+
 func statusCommand() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
@@ -672,7 +682,7 @@ box's model requests through the keys proxy came to since the machine started:
 				enc.SetIndent("", "  ")
 				return enc.Encode(b)
 			}
-			fmt.Printf("%s  %s, %d vCPU, %s, on %s\n", b.ID, b.State, b.VCPUs, mib(b.MemMiB), b.Worker)
+			fmt.Println(boxSummary(b))
 			if b.Base != "" {
 				fmt.Printf("branch %s (compared with %s)", b.Branch, b.Base)
 				if b.Unpushed > 0 || b.Changes > 0 {
