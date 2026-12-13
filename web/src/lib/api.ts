@@ -534,6 +534,20 @@ export interface Configs {
   on?: Record<string, ConfigDoc>;
 }
 
+export interface IdentityJWK {
+  kty: string;
+  crv: string;
+  alg: string;
+  use: string;
+  kid: string;
+  x: string;
+}
+
+export interface PublicIdentity {
+  issuer: string;
+  keys: IdentityJWK[];
+}
+
 export interface AuthEntry {
   name: string;
   adapter?: string;
@@ -1225,6 +1239,9 @@ export class HutchAPI {
 
   authStatus() {
     return this.request<{ entries: AuthEntry[] }>("/v1/auth/status");
+  }
+  keysIdentity() {
+    return this.request<PublicIdentity>("/v1/keys/identity");
   }
   sealAuth(body: AuthSetBody) {
     return this.request<AuthEntry>("/v1/auth", { method: "POST", body: JSON.stringify(body) });

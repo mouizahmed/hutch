@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { removalOf, SealAuthModal } from "./AuthForms";
 import { OAuthLoginModal } from "./OAuthWizard";
 import {
@@ -21,8 +21,10 @@ import {
   type AuthEntry,
   type Box,
   type BucketInfo,
+  type ConfigDoc,
   type Configs,
   type NotifyTestResult,
+  type PublicIdentity,
   type Snapshot,
   type Webhook,
   type Worker,
@@ -31,6 +33,7 @@ import {
 } from "../lib/api";
 import { copyText } from "../lib/clipboard";
 import { useLoad } from "../lib/hooks";
+import { normalizeIdentityHost, parseIdentityHosts, setIdentityHosts } from "../lib/identityConfig";
 
 export interface EventRow {
   ts: string;
@@ -965,11 +968,13 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
   // Each part fails alone (to empty), so the page always loads.
   const [state, load] = useLoad(
     async () => {
-      const [authRes, agentList, usageRes, oauthList] = await Promise.all([
+      const [authRes, agentList, usageRes, oauthList, identity, configs] = await Promise.all([
         api.authStatus().catch(() => ({ entries: [] })),
         api.listAgents().catch(() => []),
         api.authUsage().catch(() => ({ usage: [] })),
         api.oauthAdapters().catch(() => []),
+        api.keysIdentity().catch(() => null),
+        api.getConfig().catch(() => null),
       ]);
       return {
         entries: authRes.entries as AuthEntry[],
@@ -978,13 +983,22 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
         usage: usageRes.usage ?? [],
         // Adapters hutchd can sign in to, so a row can offer "Log in".
         oauthReady: new Set(oauthList.filter((a) => a.flow).map((a) => a.name)),
+        identity,
+        userConfig: configs?.user ?? null,
       };
     },
     [],
     "Failed to load logins",
   );
   const loading = state.status === "loading";
-  const { entries = [], agents = [], usage = [], oauthReady = new Set<string>() } = state.data ?? {};
+  const {
+    entries = [],
+    agents = [],
+    usage = [],
+    oauthReady = new Set<string>(),
+    identity = null,
+    userConfig = null,
+  } = state.data ?? {};
 
   const remove = async (e: AuthEntry) => {
     const how = removalOf(e);
@@ -1194,6 +1208,182 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
             ))}
           </tbody>
         </table>
+      </div>
+
+      <BoxIdentityPanel identity={identity} initialUserConfig={userConfig} loading={loading} onNotify={onNotify} />
+    </div>
+  );
+}
+
+function BoxIdentityPanel({
+  identity,
+  initialUserConfig,
+  loading,
+  onNotify,
+}: {
+  identity: PublicIdentity | null;
+  initialUserConfig: ConfigDoc | null;
+  loading: boolean;
+  onNotify: (msg: string) => void;
+}) {
+  const [userConfig, setUserConfig] = useState<ConfigDoc | null>(initialUserConfig);
+  const [hostInput, setHostInput] = useState("");
+  const [savingHost, setSavingHost] = useState(false);
+  const [hostError, setHostError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setUserConfig(initialUserConfig);
+  }, [initialUserConfig]);
+
+  const identityJSON = identity ? JSON.stringify(identity, null, 2) : "";
+  const hosts = userConfig ? parseIdentityHosts(userConfig.content) : [];
+
+  const updateHosts = async (nextHosts: string[], successMessage: string) => {
+    setSavingHost(true);
+    setHostError(null);
+    try {
+      const latest = userConfig ?? (await api.getConfig()).user;
+      const nextContent = setIdentityHosts(latest.content, nextHosts);
+      const updated = await api.putConfig("user", nextContent, latest.version);
+      setUserConfig(updated);
+      onNotify(successMessage);
+      return true;
+    } catch (err) {
+      setHostError(errText(err, "Failed to update identity hosts"));
+      return false;
+    } finally {
+      setSavingHost(false);
+    }
+  };
+
+  const handleAddHost = async (e: SyntheticEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const { host, error } = normalizeIdentityHost(hostInput);
+    if (error || !host) {
+      setHostError(error ?? "Invalid host");
+      return;
+    }
+    if (hosts.some((h) => h.toLowerCase() === host)) {
+      setHostError(`${host} is already in keys.identity_hosts`);
+      return;
+    }
+    if (await updateHosts([...hosts, host], `Added identity host ${host}`)) {
+      setHostInput("");
+    }
+  };
+
+  const handleRemoveHost = async (host: string) => {
+    const next = hosts.filter((h) => h !== host);
+    await updateHosts(next, `Removed identity host ${host}`);
+  };
+
+  return (
+    <div className="rounded-[2px] border border-line bg-surface">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
+        <div>
+          <span className="text-[13.5px] font-medium">Box identity</span>
+          <p className="mt-0.5 text-[12.5px] text-ink-2">
+            Signed <code>X-Hutch-Identity</code> JWTs attached by the proxy for listed HTTPS hosts.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="https://github.com/mouizahmed/hutch/tree/main/examples/identity"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex h-9 items-center rounded-[2px] border border-line-2 px-3 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+          >
+            Verifier example
+          </a>
+          <button
+            type="button"
+            disabled={!identity}
+            onClick={() =>
+              void copyText(identityJSON).then(
+                () => onNotify("Copied box identity keys"),
+                (err: unknown) => onNotify(errText(err, "Failed to copy box identity keys")),
+              )
+            }
+            className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
+          >
+            <Copy className="h-3.5 w-3.5" />
+            Copy keys
+          </button>
+        </div>
+      </div>
+
+      <div className="grid gap-6 p-5 lg:grid-cols-2">
+        <div className="space-y-3">
+          <div className="text-[12px] font-medium text-ink-3">Issuer &amp; public keys (JWKS)</div>
+          {identity ? (
+            <>
+              <div className="rounded-[2px] border border-line bg-surface-2 px-3 py-2 text-[12.5px]">
+                <span className="text-ink-3">Issuer: </span>
+                <code className="break-all font-mono text-ink">{identity.issuer}</code>
+              </div>
+              <pre className="max-h-56 overflow-auto rounded-[2px] border border-line bg-surface-2 p-3 font-mono text-[12px] leading-relaxed text-ink-2">
+                {identityJSON}
+              </pre>
+            </>
+          ) : (
+            <div className="rounded-[2px] border border-line bg-surface-2 px-4 py-6 text-center text-[13.5px] text-ink-3">
+              {loading ? "Loading box identity keys..." : "Box identity keys unavailable."}
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-3">
+          <div className="text-[12px] font-medium text-ink-3">
+            Identity hosts (<code>keys.identity_hosts</code>)
+          </div>
+          <form onSubmit={(e) => void handleAddHost(e)} className="flex gap-2">
+            <input
+              type="text"
+              value={hostInput}
+              onChange={(e) => {
+                setHostInput(e.target.value);
+                if (hostError) setHostError(null);
+              }}
+              placeholder="service.example.com"
+              aria-label="Identity host"
+              disabled={savingHost}
+              className="h-9 min-w-0 flex-1 rounded-[2px] border border-line-2 bg-surface px-3 font-mono text-[13px] text-ink placeholder:text-ink-3 focus:border-line-strong focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={savingHost}
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {savingHost ? "Saving..." : "Add host"}
+            </button>
+          </form>
+          {hostError && <p className="text-[12.5px] text-err">{hostError}</p>}
+
+          <div className="divide-y divide-line rounded-[2px] border border-line">
+            {hosts.length === 0 ? (
+              <div className="px-4 py-5 text-center text-[13.5px] text-ink-3">
+                {loading && !userConfig ? "Loading identity hosts..." : "No identity hosts configured."}
+              </div>
+            ) : (
+              hosts.map((host) => (
+                <div key={host} className="flex items-center justify-between gap-3 px-4 py-2.5">
+                  <span className="truncate font-mono text-[13px] text-ink">{host}</span>
+                  <button
+                    type="button"
+                    disabled={savingHost}
+                    onClick={() => void handleRemoveHost(host)}
+                    aria-label={`Remove ${host}`}
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[2px] border border-line-2 px-2.5 text-[12.5px] text-err hover:border-err-line hover:bg-err-bg disabled:opacity-45"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Remove
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
       </div>
     </div>
   );

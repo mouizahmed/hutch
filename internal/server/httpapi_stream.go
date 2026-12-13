@@ -444,6 +444,15 @@ func (s *Server) httpAuthStatus(w http.ResponseWriter, r *http.Request, _ *api.A
 	writeJSON(w, http.StatusOK, res)
 }
 
+func (s *Server) httpKeysIdentity(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	res, err := s.keysIdentity(r.Context(), nil, nil)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 type boxConsoleHTTPResponse struct {
 	ID      string `json:"id"`
 	Console string `json:"console"`

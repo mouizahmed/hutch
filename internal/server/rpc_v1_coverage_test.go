@@ -54,6 +54,7 @@ var rpcV1Coverage = map[string]rpcCoverage{
 	api.ConfigGet:         viaRoute("GET /v1/config"),
 	api.ConfigPut:         viaRoute("PUT /v1/config"),
 	api.DoctorTemplate:    viaRoute("POST /v1/projects/doctor"),
+	api.KeysIdentity:      viaRoute("GET /v1/keys/identity"),
 	api.MCPMessage:        viaRoute("POST /mcp"), // the MCP endpoint, outside /v1
 	api.MachineLogs:       viaRoute("GET /v1/workers/{id}/logs"),
 	api.MachineToken:      viaRoute("POST /v1/workers/enroll"),
@@ -104,14 +105,13 @@ var rpcV1Coverage = map[string]rpcCoverage{
 	api.ServerInit:     noRoute("setup-only, before /v1 exists: gives a new machine its bucket and recovery passphrase"),
 	api.WebLogin:       noRoute("mints the console's login code over SSH; the /v1 side is POST /v1/session, which redeems it"),
 
-	api.BoxPlan:      noRoute("gap: HUTCH-50"),
-	api.BucketGet:    viaRoute("GET /v1/bucket"),
-	api.BucketKey:    noRoute("CLI-only: rotating the bucket key requires the recovery passphrase and updates the local recovery file"),
-	api.Doctor:       noRoute("gap: HUTCH-46"),
-	api.KeysIdentity: noRoute("gap: HUTCH-52"),
-	api.MachineLead:  noRoute("gap: HUTCH-48"),
-	api.NotifyTest:   viaRoute("POST /v1/notify/test"),
-	api.ServerGC:     noRoute("gap: HUTCH-47"),
+	api.BoxPlan:     noRoute("gap: HUTCH-50"),
+	api.BucketGet:   viaRoute("GET /v1/bucket"),
+	api.BucketKey:   noRoute("CLI-only: rotating the bucket key requires the recovery passphrase and updates the local recovery file"),
+	api.Doctor:      noRoute("gap: HUTCH-46"),
+	api.MachineLead: noRoute("gap: HUTCH-48"),
+	api.NotifyTest:  viaRoute("POST /v1/notify/test"),
+	api.ServerGC:    noRoute("gap: HUTCH-47"),
 }
 
 // registeredRoutes returns every pattern registered with HandleFunc or Handle in
