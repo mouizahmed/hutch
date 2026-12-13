@@ -317,6 +317,7 @@ func TestProjectTokenRefusedOnMachineAndOtherProjectEndpoints(t *testing.T) {
 		{http.MethodDelete, "/v1/workers/w1", nil},
 		{http.MethodGet, "/v1/workers/w1/logs", nil},
 		{http.MethodGet, "/v1/doctor", nil},
+		{http.MethodGet, "/v1/workers/w1/metrics", nil},
 		{http.MethodGet, "/v1/projects/repos", nil},
 		{http.MethodPost, "/v1/projects", map[string]any{"repo": "github.com/acme/gamma"}},
 		{http.MethodDelete, "/v1/projects?id=github.com/acme/alpha", nil},
@@ -392,6 +393,9 @@ func TestProjectTokenEventsAndMCPFiltering(t *testing.T) {
 	}
 	if s.eventAllowed(api.Event{Type: api.EventAlert}, &alphaTok.Token) {
 		t.Fatal("expected machine alert event (nil Thread) to be filtered")
+	}
+	if s.eventAllowed(api.Event{Type: api.EventMachineThreshold, MachineThreshold: &api.MachineThresholdEvent{WorkerID: "w1", Resource: "memory_pressure", State: "high"}}, &alphaTok.Token) {
+		t.Fatal("expected machine threshold event to be filtered")
 	}
 	if !s.eventAllowed(api.Event{Type: api.EventThread, Thread: &api.Thread{Box: "alpha-box", N: 1}}, &alphaTok.Token) {
 		t.Fatal("expected alpha thread event to be allowed")

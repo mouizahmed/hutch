@@ -119,6 +119,7 @@ const (
 	WorkerHello    = "worker.hello"
 	WorkerSettings = "worker.settings"
 	WorkerReport   = "worker.report"
+	WorkerMetrics  = "worker.metrics" // periodic host load, pressure, memory and disk sample
 	WorkerThreads  = "worker.threads" // a box's threads changed state, between reports
 	WorkerKeys     = "worker.keys"    // the keys proxy's table, to the worker
 	// A worker's keys proxy asks the lead for a certificate, a box's identity
@@ -149,6 +150,7 @@ const (
 	MachineToken   = "machine.token"   // a one-time token for hutch machine add
 	MachineLead    = "machine.lead"    // hand the lead to another machine
 	MachineLogs    = "machine.logs"    // a machine's hutchd log, streamed; also served by hutchd
+	MachineMetrics = "machine.metrics" // a machine's last hour of host metric samples
 	// The lead hands another machine the lead, and tells the rest where it is.
 	WorkerTakeLead = "worker.take_lead"
 	WorkerLead     = "worker.lead"
@@ -921,10 +923,12 @@ type Report struct {
 	Uploading int `json:"uploading"`
 	// The worker's memory in MiB, and, under overcommit, "high" when it asks the
 	// server to move a working box off it, and the boxes it slept at critical.
-	MemTotal     int      `json:"mem_total,omitempty"`
-	MemAvailable int      `json:"mem_available,omitempty"`
-	Pressure     string   `json:"pressure,omitempty"`
-	ForceSlept   []string `json:"force_slept,omitempty"`
+	MemTotal     int             `json:"mem_total,omitempty"`
+	MemAvailable int             `json:"mem_available,omitempty"`
+	Load         *LoadAvg        `json:"load,omitempty"`
+	MemPressure  *MemoryPressure `json:"mem_pressure,omitempty"`
+	Pressure     string          `json:"pressure,omitempty"`
+	ForceSlept   []string        `json:"force_slept,omitempty"`
 	// DiskPaused and DiskResumed are the boxes the worker froze, and let run
 	// again, since its last report, as its disk filled and emptied.
 	DiskPaused  []string `json:"disk_paused,omitempty"`
@@ -997,6 +1001,8 @@ type Event struct {
 	Finished *Finished `json:"finished,omitempty"`
 	// Upgrade is a machine-upgrade progress or skipped event.
 	Upgrade *UpgradeEvent `json:"upgrade,omitempty"`
+	// MachineThreshold is a machine crossing or recovering from a pressure or disk threshold.
+	MachineThreshold *MachineThresholdEvent `json:"machine_threshold,omitempty"`
 	// ID and N name what was removed; ID and Usage, whose usage changed.
 	ID    string     `json:"id,omitempty"`
 	N     int        `json:"n,omitempty"`
@@ -1029,7 +1035,20 @@ const (
 	EventOperation EventType = "operation"
 	// EventUpgrade reports progress and skipped machines during a fleet upgrade.
 	EventUpgrade EventType = "upgrade"
+	// EventMachineThreshold reports a machine crossing or recovering from a memory pressure or disk threshold.
+	EventMachineThreshold EventType = "machine_threshold"
 )
+
+// MachineThresholdEvent describes a machine crossing or recovering from a pressure or disk threshold.
+type MachineThresholdEvent struct {
+	WorkerID  string  `json:"worker_id"`
+	Machine   string  `json:"machine"`
+	Resource  string  `json:"resource"`  // "memory_pressure" or "disk"
+	State     string  `json:"state"`     // "high" or "recovered"
+	Value     float64 `json:"value"`     // current PSI some_avg10 or disk used %
+	Threshold float64 `json:"threshold"` // trigger threshold (%)
+	Detail    string  `json:"detail"`
+}
 
 // UpgradeEvent describes one step of a fleet upgrade on /v1/events.
 type UpgradeEvent struct {
@@ -1144,12 +1163,57 @@ type Worker struct {
 	// NoBoxes: set up to only coordinate (hutch setup --no-boxes); it has no
 	// box runtime.
 	NoBoxes bool `json:"no_boxes,omitempty"`
+	// Load is the machine's CPU load averages from /proc/loadavg.
+	Load *LoadAvg `json:"load,omitempty"`
+	// MemPressure is the machine's Linux PSI memory stall percentages from /proc/pressure/memory.
+	MemPressure *MemoryPressure `json:"mem_pressure,omitempty"`
+}
+
+// LoadAvg is a machine's 1-, 5-, and 15-minute CPU load averages.
+type LoadAvg struct {
+	Load1  float64 `json:"load1"`
+	Load5  float64 `json:"load5"`
+	Load15 float64 `json:"load15"`
+}
+
+// MemoryPressure is Linux PSI memory stall percentages (0-100).
+type MemoryPressure struct {
+	SomeAvg10 float64 `json:"some_avg10"`
+	FullAvg10 float64 `json:"full_avg10"`
+}
+
+// WorkerMetricsParams carries a periodic host metric sample from worker to lead.
+type WorkerMetricsParams struct {
+	At           time.Time       `json:"at"`
+	Disk         Disk            `json:"disk"`
+	MemTotal     int             `json:"mem_total,omitempty"`
+	MemAvailable int             `json:"mem_available,omitempty"`
+	Load         *LoadAvg        `json:"load,omitempty"`
+	MemPressure  *MemoryPressure `json:"mem_pressure,omitempty"`
+}
+
+// WorkerMetricSample is one historical telemetry reading for a machine.
+type WorkerMetricSample struct {
+	At          time.Time       `json:"at"`
+	Load        *LoadAvg        `json:"load,omitempty"`
+	MemPressure *MemoryPressure `json:"mem_pressure,omitempty"`
+	MemTotalMiB int             `json:"mem_total_mib,omitempty"`
+	MemUsedMiB  int             `json:"mem_used_mib,omitempty"`
+	Disk        Disk            `json:"disk"`
+}
+
+// WorkerMetricsResponse is returned by GET /v1/workers/{id}/metrics.
+type WorkerMetricsResponse struct {
+	WorkerID string               `json:"worker_id"`
+	Samples  []WorkerMetricSample `json:"samples"`
 }
 
 // Disk is a worker's data volume, in bytes.
 type Disk struct {
-	Total int64 `json:"total,omitempty"`
-	Free  int64 `json:"free,omitempty"`
+	Total   int64   `json:"total,omitempty"`
+	Free    int64   `json:"free,omitempty"`
+	Used    int64   `json:"used,omitempty"`
+	UsedPct float64 `json:"used_pct,omitempty"`
 }
 
 // GVisorClass reports whether a snapshot class is gVisor's: such a machine's boxes

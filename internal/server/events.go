@@ -345,5 +345,21 @@ func workerEqual(a, b api.Worker) bool {
 		a.Lead == b.Lead &&
 		a.Link == b.Link &&
 		a.SSH == b.SSH &&
-		a.NoBoxes == b.NoBoxes
+		a.NoBoxes == b.NoBoxes &&
+		loadEqual(a.Load, b.Load) &&
+		pressureEqual(a.MemPressure, b.MemPressure)
+}
+
+func loadEqual(a, b *api.LoadAvg) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func pressureEqual(a, b *api.MemoryPressure) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }

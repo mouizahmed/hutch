@@ -124,6 +124,8 @@ type Server struct {
 
 	mu      sync.Mutex
 	workers map[string]*workerConn
+	// workerMetrics keeps a bounded ~1h ring buffer of host telemetry per worker.
+	workerMetrics map[string]*metricHistory
 	// local is the worker on this machine; enrolledAt, the last enrollment
 	// attempt, which limits them to one a second.
 	local      string
@@ -170,8 +172,10 @@ type workerConn struct {
 	uploading int
 	// usage is the latest of what this worker's keys proxy counted.
 	usage []keys.Usage
-	// Its memory and how much is available, in MiB, as last reported.
+	// Its memory and how much is available, in MiB, as last reported, plus live CPU load and PSI.
 	memTotal, memAvailable int
+	load                   *api.LoadAvg
+	memPressure            *api.MemoryPressure
 	// unstored holds the boxes asleep on it that backUnstored has tried to give
 	// a place in the bucket, until they next wake.
 	unstored sync.Map
@@ -439,7 +443,8 @@ func (s *Server) attach(ctx context.Context, id, name string, conn net.Conn, lin
 	}
 	go rpc.Serve(ctx, sess, s.workerMux(id), nil)
 	// Busy until its first report says what it has left to upload.
-	w := &workerConn{id: id, sess: sess, info: info, projects: map[string]bool{}, uploading: 1}
+	w := &workerConn{id: id, sess: sess, info: info, projects: map[string]bool{}, uploading: 1,
+		load: cloneLoad(info.Load), memPressure: clonePressure(info.MemPressure)}
 	var copies []string
 	info.Boxes, copies = s.reconcile(ctx, w, info.Boxes)
 	if err := s.store.syncWorkerBoxes(id, info.Boxes, copies); err != nil {
@@ -568,12 +573,8 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 			s.mu.Lock()
 			w := s.workers[workerID]
 			if w != nil {
-				if r.Disk.Total > 0 {
-					w.info.Disk = r.Disk
-				}
 				w.uploading = r.Uploading
 				w.usage = r.Usage
-				w.memTotal, w.memAvailable = r.MemTotal, r.MemAvailable
 			}
 			for _, br := range r.Boxes {
 				if br.PeakMiB > 0 && br.Box.State == api.BoxRunning {
@@ -583,6 +584,7 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 				}
 			}
 			s.mu.Unlock()
+			s.recordWorkerMetrics(workerID, time.Now().UTC(), r.Disk, r.MemTotal, r.MemAvailable, r.Load, r.MemPressure)
 			if w != nil {
 				if r.Pressure == "high" {
 					go s.relieve(w)
@@ -649,6 +651,15 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 			for _, c := range r.Crashed {
 				go s.recoverCrash(workerID, c)
 			}
+			s.changed()
+			return nil, nil
+		},
+		api.WorkerMetrics: func(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.WorkerMetricsParams
+			if err := rpc.Decode(params, &p); err != nil {
+				return nil, err
+			}
+			s.recordWorkerMetrics(workerID, p.At, p.Disk, p.MemTotal, p.MemAvailable, p.Load, p.MemPressure)
 			s.changed()
 			return nil, nil
 		},

@@ -59,6 +59,7 @@ var rpcV1Coverage = map[string]rpcCoverage{
 	api.KeysIdentity:      viaRoute("GET /v1/keys/identity"),
 	api.MCPMessage:        viaRoute("POST /mcp"), // the MCP endpoint, outside /v1
 	api.MachineLogs:       viaRoute("GET /v1/workers/{id}/logs"),
+	api.MachineMetrics:    viaRoute("GET /v1/workers/{id}/metrics"),
 	api.MachineToken:      viaRoute("POST /v1/workers/enroll"),
 	api.OperationCancel:   viaRoute("POST /v1/operations/{id}/cancel"),
 	api.OperationGet:      viaRoute("GET /v1/operations/{id}"),

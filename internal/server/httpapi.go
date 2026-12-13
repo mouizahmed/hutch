@@ -72,6 +72,7 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("POST /v1/workers/{id}/undrain", s.withMachineAuth("admin", s.httpWorkerDrain(false)))
 	mux.HandleFunc("DELETE /v1/workers/{id}", s.withMachineAuth("admin", s.httpWorkerRemove))
 	mux.HandleFunc("GET /v1/workers/{id}/logs", s.withMachineAuth("admin", s.httpWorkerLogs))
+	mux.HandleFunc("GET /v1/workers/{id}/metrics", s.withMachineAuth("boxes:read", s.httpWorkerMetrics))
 	mux.HandleFunc("POST /v1/upgrade", s.withMachineAuth("admin", s.httpUpgrade))
 	mux.HandleFunc("GET /v1/doctor", s.withMachineAuth("admin", s.httpDoctor))
 	mux.HandleFunc("GET /v1/projects", s.withAuth("boxes:read", s.httpProjects))
@@ -1486,6 +1487,8 @@ func (s *Server) eventAllowed(e api.Event, tok *api.APIToken) bool {
 		return s.boxProjectAllowed(tok, e.ID)
 	case api.EventOperation:
 		return e.Operation != nil && s.opVisibleForToken(tok, *e.Operation)
+	case api.EventMachineThreshold:
+		return false
 	default:
 		return false
 	}
@@ -1509,6 +1512,8 @@ func eventAllowedForToken(e api.Event, tok *api.APIToken) bool {
 		return e.Operation != nil && opVisible(tok, *e.Operation)
 	case api.EventUpgrade:
 		return tok.HasScope("admin")
+	case api.EventMachineThreshold:
+		return true
 	default:
 		return true
 	}
@@ -1730,10 +1735,19 @@ func (b *tokenMCPBackend) ListMachines(ctx context.Context) ([]mcpserver.Machine
 		case api.FirecrackerClass(w.Class):
 			runtime = "firecracker"
 		}
-		machines = append(machines, mcpserver.MachineInfo{
+		mi := mcpserver.MachineInfo{
 			ID: w.ID, Name: w.Name, Online: w.Online, Lead: w.Lead, Draining: w.Draining,
 			Runtime: runtime, CPUs: w.CPUs, MemFreeMiB: max(0, w.MemMiB-used), DiskFreeBytes: w.Disk.Free,
-		})
+		}
+		if w.Load != nil {
+			v := w.Load.Load1
+			mi.Load1 = &v
+		}
+		if w.MemPressure != nil {
+			v := w.MemPressure.SomeAvg10
+			mi.MemPressureSome10 = &v
+		}
+		machines = append(machines, mi)
 	}
 	return machines, nil
 }

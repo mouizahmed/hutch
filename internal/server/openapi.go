@@ -90,7 +90,7 @@ var headlessEvents = []string{
 
 var apiEvents = []string{
 	string(api.EventBox), string(api.EventBoxRemoved), string(api.EventThread), string(api.EventThreadRemoved),
-	string(api.EventWorker), string(api.EventWorkerRemoved), string(api.EventAlert), string(api.EventFinished), string(api.EventSynced), string(api.EventUsage), string(api.EventOperation), string(api.EventUpgrade),
+	string(api.EventWorker), string(api.EventWorkerRemoved), string(api.EventAlert), string(api.EventFinished), string(api.EventSynced), string(api.EventUsage), string(api.EventOperation), string(api.EventUpgrade), string(api.EventMachineThreshold),
 }
 
 var apiOps = map[string]map[string]apiOp{
@@ -141,6 +141,13 @@ var apiOps = map[string]map[string]apiOp{
 			},
 			resp: ty[workerLogsHTTPResponse](), media: mediaSSE, events: []string{"log", "error"},
 			other: map[int]string{http.StatusNotFound: "No such machine, or it is offline"},
+		},
+	},
+	"/v1/workers/{id}/metrics": {
+		"get": {
+			summary: "Read a machine's last hour of host load, memory pressure, memory, and disk samples",
+			resp:    ty[api.WorkerMetricsResponse](),
+			other:   map[int]string{http.StatusNotFound: "No such machine"},
 		},
 	},
 	"/v1/upgrade": {

@@ -197,6 +197,7 @@ func (s *Server) workerRm(ctx context.Context, params json.RawMessage, out *rpc.
 	if c := s.workers[w.ID]; c != nil {
 		c.sess.Close()
 	}
+	delete(s.workerMetrics, w.ID)
 	s.mu.Unlock()
 	s.wakeLink()
 	return nil, nil
