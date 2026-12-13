@@ -210,6 +210,7 @@ hutch run misty-owl "now open a PR" --resume <session-id>
 ```
 
 Built-in adapters declare `headless`, `headless_resume`, and `headless_format`:
+- **Antigravity CLI:** `agy --output-format json --print=<prompt>` (`agy-json`)
 - **Claude Code:** `claude -p --output-format stream-json --verbose` (`claude-stream-json`)
 - **Codex:** `codex exec --json` (`codex-jsonl`)
 - **OpenCode:** `opencode run --format json` (`opencode-json`)
