@@ -494,6 +494,11 @@ func stopBuildkit(c *net.UnixConn) error {
 		return err
 	}
 	defer unix.Close(fd)
+	// BuildKit's graceful gRPC shutdown waits for open connections, including
+	// this probe, even though it has never sent a request.
+	if err := c.Close(); err != nil {
+		return err
+	}
 	if err := unix.PidfdSendSignal(fd, unix.SIGTERM, nil, 0); err != nil {
 		return err
 	}

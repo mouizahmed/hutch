@@ -4,13 +4,16 @@ package image
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -153,13 +156,19 @@ func TestStopBuildkit(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer listener.Close()
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				t.Fatal(err)
-			}
-			conn.Close()
+		signals := make(chan os.Signal, 1)
+		signal.Notify(signals, syscall.SIGTERM)
+		conn, err := listener.Accept()
+		if err != nil {
+			t.Fatal(err)
 		}
+		defer conn.Close()
+		<-signals
+		// Like gRPC GracefulStop, wait for the probe connection to close.
+		if _, err := conn.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+			t.Fatalf("probe still open: %v", err)
+		}
+		return
 	}
 	socket := filepath.Join(t.TempDir(), "buildkit.sock")
 	cmd := exec.Command(os.Args[0], "-test.run=^TestStopBuildkit$")
