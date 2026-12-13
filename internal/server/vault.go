@@ -688,10 +688,12 @@ func (s *Server) deletePrefix(ctx context.Context, prefix string) {
 	}
 }
 
-// forgetNamespace drops what a removed box's own namespace left behind: the keys
+// forgetNamespace drops what a removed or uncreated box's own namespace left behind: the keys
 // workers were given, and its record in the bucket, unless a snapshot is still
 // there for garbage collection to need it for.
 func (s *Server) forgetNamespace(ctx context.Context, store *api.Store) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
 	s.mu.Lock()
 	for _, w := range s.workers {
 		delete(w.projects, store.Project)

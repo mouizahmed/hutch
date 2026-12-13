@@ -168,6 +168,7 @@ func (s *Server) forkDefault(ctx context.Context, p api.BootParams, creds []stri
 	b, err := s.callForBox(ctx, w, api.BoxFork, api.ForkParams{Source: tid, ID: p.ID, Idle: p.Idle, Allow: p.Allow, Egress: p.Egress, Domains: p.Domains, Store: store})
 	release()
 	if err != nil {
+		s.forgetNamespace(ctx, store)
 		return api.Box{}, err
 	}
 	err = s.finish(ctx, b.ID, api.BoxBoot, func() error {
