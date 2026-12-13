@@ -1,0 +1,439 @@
+package server
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/mouizahmed/hutch/internal/agents"
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/keys"
+	"github.com/mouizahmed/hutch/internal/rpc"
+)
+
+// Model lists (models.list, GET /v1/models, hutch models, hutch_list_models):
+// for each agent's logins and each custom provider, the models it offers and
+// which agents can run them. They come from, in order: the agent's own list
+// command, run in the default template when it's built; the provider's model
+// list, fetched here with the sealed key, of which only the IDs come back; and
+// the adapter's models, when neither is there, and for the agent's own aliases.
+
+const (
+	// agentModelsPrefix holds each agent's own list, by agent name.
+	agentModelsPrefix = "models/"
+	// A provider's list is reused this long, so a page asking for it doesn't
+	// wait on the provider each time; a failure, for less.
+	modelsTTL     = 5 * time.Minute
+	modelsFailTTL = time.Minute
+)
+
+type modelsCache struct {
+	mu sync.Mutex
+	m  map[string]cachedModels
+}
+
+type cachedModels struct {
+	at  time.Time
+	ids []string
+	err error
+}
+
+// modelSource is a login or provider whose list the machine can fetch.
+type modelSource struct {
+	cacheKey string
+	protocol string // anthropic, openai or gemini
+	baseURL  string
+	header   string // the header the key goes in; empty means a bearer token
+	key      string
+	oauth    bool
+}
+
+func (s *Server) modelsList(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
+	return s.modelLists(ctx)
+}
+
+func (s *Server) modelLists(ctx context.Context) (api.ModelsResult, error) {
+	set, err := s.adapters()
+	if err != nil {
+		return api.ModelsResult{}, err
+	}
+	s.keysMu.Lock()
+	lists, sources, err := s.modelListsLocked(set)
+	s.keysMu.Unlock()
+	if err != nil {
+		return api.ModelsResult{}, err
+	}
+	var wg sync.WaitGroup
+	for i, src := range sources {
+		if src == nil {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ids, err := s.cachedProviderModels(ctx, src)
+			l := &lists[i]
+			if err != nil {
+				l.Source, l.Note = "adapter", src.protocol+" model list unavailable: "+err.Error()
+				return
+			}
+			l.Source, l.Note = "provider", ""
+			if l.Kind == "provider" {
+				// The adapters' models are agents' own names, not a gateway's.
+				l.Models = tagModels(ids, l.Agents)
+				return
+			}
+			// After a login's list come the aliases its agent defines.
+			l.Models = append(tagModels(ids, l.Agents), l.Models...)
+		}()
+	}
+	wg.Wait()
+	for i := range lists {
+		lists[i].Models = dedupModels(lists[i].Models)
+	}
+	return api.ModelsResult{Lists: lists}, nil
+}
+
+// modelListsLocked builds every list from what's stored, with the adapter's
+// models in it, and the provider each one still needs fetching from. The
+// caller holds keysMu.
+func (s *Server) modelListsLocked(set agents.Set) ([]api.ModelList, []*modelSource, error) {
+	recs, err := s.authRecords()
+	if err != nil {
+		return nil, nil, err
+	}
+	stored, err := s.credentials()
+	if err != nil {
+		return nil, nil, err
+	}
+	oauthLogins := map[string]api.Credentials{}
+	for _, c := range stored {
+		oauthLogins[c.Part] = c
+	}
+	recByID := map[string]authRecord{}
+	for _, r := range recs {
+		recByID[r.ID] = r
+	}
+
+	lists := []api.ModelList{}
+	var sources []*modelSource
+	add := func(l api.ModelList, src *modelSource) {
+		lists = append(lists, l)
+		sources = append(sources, src)
+	}
+	for _, a := range set.Sorted() {
+		if !a.Agent() {
+			continue
+		}
+		own, note := s.agentModels(a)
+		base := func(name, kind string) api.ModelList {
+			l := api.ModelList{Name: name, Kind: kind, Agents: []string{a.Name}, Source: "adapter", Note: note, Models: tagModels(a.Models, []string{a.Name})}
+			if len(own) > 0 {
+				l.Source, l.Note = "agent", ""
+				l.Models = append(tagModels(own, l.Agents), l.Models...)
+			}
+			return l
+		}
+		logins := 0
+		if _, ok := recByID[a.Name]; !ok {
+			if c, ok := oauthLogins[a.Name]; ok {
+				logins++
+				l := base(a.Name, "oauth")
+				var src *modelSource
+				// Claude Code's sign-in is an Anthropic API token; Codex's isn't an
+				// OpenAI API key, so it has no list here but its own.
+				if len(own) == 0 && a.APIKey != nil && slices.Contains(a.APIKey.Hosts, "api.anthropic.com") {
+					secs, _ := s.loginSecrets(a.Name)
+					if tok := secretValue(secs, "accessToken"); tok != "" {
+						l.Protocol = "anthropic"
+						src = &modelSource{cacheKey: a.Name + "@" + c.Updated.String(), protocol: "anthropic", key: tok, oauth: true}
+					}
+				}
+				add(l, src)
+			}
+		}
+		for _, r := range recs {
+			if r.Kind != "api_key" || r.Adapter != a.Name {
+				continue
+			}
+			logins++
+			l := base(r.ID, r.Kind)
+			var src *modelSource
+			if len(own) == 0 {
+				src = s.recordModelSource(r, a)
+				if src != nil {
+					l.Protocol = src.protocol
+				}
+			}
+			add(l, src)
+		}
+		if logins == 0 {
+			add(base(a.Name, "agent"), nil)
+		}
+	}
+	for _, r := range recs {
+		if r.Kind != "provider" {
+			continue
+		}
+		l := api.ModelList{Name: r.ID, Kind: r.Kind, Protocol: r.Protocol, Agents: []string{}, Source: "adapter", Models: []api.Model{}}
+		for _, a := range set.Sorted() {
+			if a.Agent() && slices.Contains(a.Protocols, r.Protocol) {
+				l.Agents = append(l.Agents, a.Name)
+				l.Models = append(l.Models, tagModels(a.Models, []string{a.Name})...)
+			}
+		}
+		add(l, s.recordModelSource(r, nil))
+	}
+	return lists, sources, nil
+}
+
+// recordModelSource is where an API-key login of a, or a provider (a nil),
+// lists its models, with its sealed key; nil when Hutch doesn't know.
+func (s *Server) recordModelSource(r authRecord, a *agents.Adapter) *modelSource {
+	secs, err := s.authSecrets(r.ID)
+	if err != nil || len(secs) == 0 || secs[0].Real == "" {
+		return nil
+	}
+	src := &modelSource{cacheKey: r.ID + "@" + r.Updated.String(), protocol: r.Protocol, baseURL: r.BaseURL, header: r.Header, key: secs[0].Real}
+	if r.Kind == "api_key" {
+		if a == nil || a.APIKey == nil || len(a.APIKey.Hosts) == 0 {
+			return nil
+		}
+		host := a.APIKey.Hosts[0]
+		src.baseURL = cmp.Or(r.BaseURL, "https://"+host)
+		switch {
+		case strings.HasSuffix(host, "anthropic.com"):
+			src.protocol = "anthropic"
+		case strings.HasSuffix(host, "openai.com"):
+			src.protocol = "openai"
+		case host == "generativelanguage.googleapis.com":
+			src.protocol = "gemini"
+		default:
+			return nil
+		}
+	}
+	return src
+}
+
+func secretValue(secs []keys.Secret, key string) string {
+	for _, sec := range secs {
+		if sec.Key == keys.Norm(key) {
+			return sec.Real
+		}
+	}
+	return ""
+}
+
+// agentModels is a's own list, from the default template, or why there's none.
+func (s *Server) agentModels(a *agents.Adapter) ([]string, string) {
+	if a.ListModels == "" {
+		return nil, "the agent has no list of its own"
+	}
+	p, err := s.store.layerPart(agentModelsPrefix + a.Name)
+	if err == nil && len(p.content) > 0 {
+		var ids []string
+		if json.Unmarshal(p.content, &ids) == nil && len(ids) > 0 {
+			return ids, ""
+		}
+	}
+	return nil, "the agent's own list comes from the default template, which hasn't listed it yet"
+}
+
+// recordAgentModels runs each installed agent's own list command in the
+// default template box and keeps what it prints. A failure only leaves that
+// agent on its adapter's models.
+func (s *Server) recordAgentModels(ctx context.Context, w *workerConn, box string, out io.Writer) {
+	set, err := s.adapters()
+	if err != nil {
+		return
+	}
+	install, _ := s.agentsToInstall(set)
+	for _, a := range install {
+		if a.ListModels == "" {
+			continue
+		}
+		ids, err := s.runModelList(ctx, w, box, a.ListModels)
+		if err == nil && len(ids) == 0 {
+			err = fmt.Errorf("it listed none")
+		}
+		if err != nil {
+			fmt.Fprintf(out, "%s: no model list: %v\n", a.Name, err)
+			log.Printf("default template: %s model list: %v", a.Name, err)
+			continue
+		}
+		data, _ := json.Marshal(ids)
+		if _, _, err := s.store.putLayerPart(agentModelsPrefix+a.Name, -1, data); err != nil {
+			log.Printf("default template: store %s models: %v", a.Name, err)
+		}
+	}
+}
+
+func (s *Server) runModelList(ctx context.Context, w *workerConn, box, cmd string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	stdout := boundedBuffer{limit: 1 << 20}
+	if err := s.run(ctx, w, box, api.ExecParams{Argv: []string{"bash", "-o", "pipefail", "-c", cmd}}, &stdout, io.Discard); err != nil {
+		return nil, err
+	}
+	return parseModelIDs(stdout.String()), nil
+}
+
+// parseModelIDs reads one model ID a line; a line with spaces is a message,
+// not an ID.
+func parseModelIDs(out string) []string {
+	ids := []string{}
+	for line := range strings.Lines(out) {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.ContainsAny(line, " \t") && !slices.Contains(ids, line) {
+			ids = append(ids, line)
+		}
+	}
+	return ids
+}
+
+func tagModels(ids, agents []string) []api.Model {
+	out := make([]api.Model, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, api.Model{ID: id, Agents: agents})
+	}
+	return out
+}
+
+// dedupModels keeps each ID once, run by every agent any of its entries names.
+func dedupModels(ms []api.Model) []api.Model {
+	out := []api.Model{}
+	at := map[string]int{}
+	for _, m := range ms {
+		i, ok := at[m.ID]
+		if !ok {
+			at[m.ID] = len(out)
+			out = append(out, api.Model{ID: m.ID, Agents: slices.Clone(m.Agents)})
+			continue
+		}
+		for _, a := range m.Agents {
+			if !slices.Contains(out[i].Agents, a) {
+				out[i].Agents = append(out[i].Agents, a)
+			}
+		}
+	}
+	return out
+}
+
+func (s *Server) cachedProviderModels(ctx context.Context, src *modelSource) ([]string, error) {
+	s.models.mu.Lock()
+	c, ok := s.models.m[src.cacheKey]
+	s.models.mu.Unlock()
+	ttl := modelsTTL
+	if c.err != nil {
+		ttl = modelsFailTTL
+	}
+	if ok && time.Since(c.at) < ttl {
+		return c.ids, c.err
+	}
+	ids, err := s.providerModels(ctx, src)
+	s.models.mu.Lock()
+	if s.models.m == nil {
+		s.models.m = map[string]cachedModels{}
+	}
+	s.models.m[src.cacheKey] = cachedModels{at: time.Now(), ids: ids, err: err}
+	s.models.mu.Unlock()
+	return ids, err
+}
+
+// providerModels fetches the model IDs src offers. Its errors name the status,
+// never the response, which could repeat what was sent.
+func (s *Server) providerModels(ctx context.Context, src *modelSource) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	base := strings.TrimSuffix(src.baseURL, "/")
+	var next string
+	ids := []string{}
+	for range 20 { // pages
+		var u string
+		q := url.Values{}
+		switch src.protocol {
+		case "anthropic":
+			u = cmp.Or(base, "https://api.anthropic.com") + "/v1/models"
+			q.Set("limit", "1000")
+			if next != "" {
+				q.Set("after_id", next)
+			}
+		case "openai":
+			u = cmp.Or(base, "https://api.openai.com/v1") + "/models"
+		case "gemini":
+			u = cmp.Or(base, "https://generativelanguage.googleapis.com") + "/v1beta/models"
+			q.Set("pageSize", "1000")
+			if next != "" {
+				q.Set("pageToken", next)
+			}
+		default:
+			return nil, fmt.Errorf("unknown protocol %q", src.protocol)
+		}
+		if len(q) > 0 {
+			u += "?" + q.Encode()
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case src.oauth:
+			req.Header.Set("Authorization", "Bearer "+src.key)
+			req.Header.Set("Anthropic-Beta", "oauth-2025-04-20")
+		case src.header != "":
+			req.Header.Set(src.header, src.key)
+		default:
+			req.Header.Set("Authorization", "Bearer "+src.key)
+		}
+		if src.protocol == "anthropic" {
+			req.Header.Set("Anthropic-Version", "2023-06-01")
+		}
+		resp, err := s.authHTTPClient.Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("%s unreachable", req.URL.Host)
+		}
+		var page struct {
+			Data []struct {
+				ID string `json:"id"`
+			} `json:"data"`
+			HasMore bool   `json:"has_more"`
+			LastID  string `json:"last_id"`
+			Models  []struct {
+				Name string `json:"name"`
+			} `json:"models"`
+			NextPageToken string `json:"nextPageToken"`
+		}
+		err = json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&page)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("%s answered %s", req.URL.Host, resp.Status)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s sent a list Hutch can't read", req.URL.Host)
+		}
+		for _, m := range page.Data {
+			ids = append(ids, m.ID)
+		}
+		for _, m := range page.Models {
+			ids = append(ids, strings.TrimPrefix(m.Name, "models/"))
+		}
+		switch {
+		case src.protocol == "anthropic" && page.HasMore && page.LastID != "":
+			next = page.LastID
+		case src.protocol == "gemini" && page.NextPageToken != "":
+			next = page.NextPageToken
+		default:
+			return ids, nil
+		}
+	}
+	return ids, nil
+}

@@ -189,6 +189,9 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/agents": {
 		"get": {summary: "List the agent adapters boxes can run", resp: ty[[]agentInfo]()},
 	},
+	"/v1/models": {
+		"get": {summary: "List the models each login and provider offers, and the agents that can run them", resp: ty[api.ModelsResult]()},
+	},
 	"/v1/snapshots": {
 		"get": {summary: "List snapshots of the boxes the token can see", query: []apiParam{q("box", "Only this box's"), q("project", "Only this project's boxes'"), q("kind", "Only this kind")}, resp: ty[[]api.Snapshot]()},
 	},

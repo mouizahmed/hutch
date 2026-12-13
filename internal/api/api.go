@@ -72,6 +72,7 @@ const (
 	AuthOAuthComplete = "auth.oauth_complete"
 	CheckProvider     = "auth.check_provider"
 	AuthUsage         = "auth.usage"
+	ModelsList        = "models.list"
 
 	ImageBuild            = "image.build"             // hutchd only
 	ImageRemoveDiagnostic = "image.remove_diagnostic" // hutchd only; temporary doctor images
@@ -795,6 +796,32 @@ type AuthOAuthCompleteParams struct {
 
 type AuthUsageResult struct {
 	Usage []keys.Usage `json:"usage"`
+}
+
+// ModelList is the models one login or custom provider offers, or with kind
+// "agent", an agent with no login yet.
+type ModelList struct {
+	Name     string `json:"name"` // the login ("claude", "codex:work"), provider ("provider/openrouter") or agent
+	Kind     string `json:"kind"` // oauth, api_key, provider or agent
+	Protocol string `json:"protocol,omitempty"`
+	// Agents are the agents that can use this login or provider.
+	Agents []string `json:"agents"`
+	// Source is where the list came from: "agent" (the agent's own list
+	// command), "provider" (the provider's model list) or "adapter" (the
+	// adapter's models, when neither is available; Note says why).
+	Source string  `json:"source"`
+	Note   string  `json:"note,omitempty"`
+	Models []Model `json:"models"`
+}
+
+// Model is a model ID as --model takes it, and the agents that can run it.
+type Model struct {
+	ID     string   `json:"id"`
+	Agents []string `json:"agents"`
+}
+
+type ModelsResult struct {
+	Lists []ModelList `json:"lists"`
 }
 
 type FilesParams struct {
