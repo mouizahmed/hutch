@@ -193,8 +193,13 @@ func webCommand() *cobra.Command {
 				listen = "127.0.0.1" + listen
 			}
 			fmt.Println("Hutch Web Console (one-time login link, expires in 2m)")
-			fmt.Printf("  URL: http://%s/#/login?code=%s\n", listen, res.Code)
-			if res.PreviewListen != "" {
+			if listen != "" {
+				fmt.Printf("  URL: http://%s/#/login?code=%s\n", listen, res.Code)
+			}
+			if res.TailnetURL != "" {
+				fmt.Printf("  Tailnet URL: %s#/login?code=%s\n", res.TailnetURL, res.Code)
+			}
+			if listen != "" && res.PreviewListen != "" {
 				fmt.Printf("  Preview origin: http://%s\n", res.PreviewListen)
 			}
 			if target := machineTarget(); target != "" && (strings.HasPrefix(listen, "127.0.0.1:") || strings.HasPrefix(listen, "localhost:")) {
