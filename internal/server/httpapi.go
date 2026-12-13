@@ -374,7 +374,7 @@ func (s *Server) auth(scope string, box, query bool, fn authedHandler) http.Hand
 				return
 			}
 			if tok.Project != "" {
-				if b, err := s.store.box(id); err == nil && !tok.AllowsProject(b.Project) {
+				if b, err := s.store.box(id); err != nil || !tok.AllowsProject(b.Project) {
 					writeJSONError(w, http.StatusForbidden, "forbidden")
 					return
 				}
@@ -536,7 +536,7 @@ func (s *Server) authorizeFromBox(tok *api.APIToken, req createBoxHTTPRequest) (
 		return http.StatusForbidden, fmt.Errorf("forbidden: this token can't reach %s", req.FromBox)
 	}
 	if tok.Project != "" {
-		if src, err := s.liveBoxSource(req.FromBox); err == nil && !tok.AllowsProject(src.Project) {
+		if src, err := s.liveBoxSource(req.FromBox); err != nil || !tok.AllowsProject(src.Project) {
 			return http.StatusForbidden, fmt.Errorf("forbidden: %s belongs to another project", req.FromBox)
 		}
 	}
@@ -629,7 +629,7 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 			return api.Box{}, http.StatusForbidden, fmt.Errorf("forbidden: this token can't reach %s", req.From)
 		}
 		if tok.Project != "" {
-			if src, err := s.store.box(req.From); err == nil && !tok.AllowsProject(src.Project) {
+			if src, err := s.store.box(req.From); err != nil || !tok.AllowsProject(src.Project) {
 				return api.Box{}, http.StatusForbidden, fmt.Errorf("forbidden: %s belongs to another project", req.From)
 			}
 		}
@@ -1653,7 +1653,7 @@ func (b *tokenMCPBackend) checkBox(scope, id string) error {
 		return fmt.Errorf("forbidden: token is not allowed to access box %q", id)
 	}
 	if b.tok.Project != "" {
-		if box, err := b.s.store.box(id); err == nil && !b.tok.AllowsProject(box.Project) {
+		if box, err := b.s.store.box(id); err != nil || !b.tok.AllowsProject(box.Project) {
 			return fmt.Errorf("forbidden: token is not allowed to access box %q", id)
 		}
 	}
