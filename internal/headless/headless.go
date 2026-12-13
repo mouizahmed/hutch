@@ -708,10 +708,10 @@ type piLine struct {
 }
 
 type piMessage struct {
-	Role         string    `json:"role"`
-	Content      []piBlock `json:"content"`
-	StopReason   string    `json:"stopReason"`
-	ErrorMessage string    `json:"errorMessage"`
+	Role         string          `json:"role"`
+	Content      json.RawMessage `json:"content"`
+	StopReason   string          `json:"stopReason"`
+	ErrorMessage string          `json:"errorMessage"`
 	Usage        *struct {
 		Input     int64 `json:"input"`
 		Output    int64 `json:"output"`
@@ -751,8 +751,15 @@ func parsePiLine(trimmed []byte) []Event {
 		if msg.Message == nil || msg.Message.Role != "assistant" {
 			return nil
 		}
+		var blocks []piBlock
+		if err := json.Unmarshal(msg.Message.Content, &blocks); err != nil {
+			if s := stringifyContent(msg.Message.Content); s != "" {
+				return []Event{{Type: EventText, Text: s}}
+			}
+			return nil
+		}
 		var events []Event
-		for _, b := range msg.Message.Content {
+		for _, b := range blocks {
 			switch b.Type {
 			case "text":
 				events = append(events, Event{Type: EventText, Text: b.Text})
