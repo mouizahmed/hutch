@@ -339,7 +339,8 @@ func (s *Server) cachedProviderModels(ctx context.Context, src *modelSource) ([]
 	if ok && time.Since(c.at) < ttl {
 		return c.ids, c.err
 	}
-	ids, err := s.providerModels(ctx, src)
+	// A caller that goes away doesn't leave a failure cached for the next.
+	ids, err := s.providerModels(context.WithoutCancel(ctx), src)
 	s.models.mu.Lock()
 	if s.models.m == nil {
 		s.models.m = map[string]cachedModels{}
