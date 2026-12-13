@@ -72,11 +72,11 @@ function formatUploadTime(iso?: string): string {
 
 function BucketGC({ onCollected }: { onCollected: () => void }) {
   const [report, setReport] = useState<{ dryRun: boolean; result: GCResult } | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"preview" | "delete" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function collect(dryRun: boolean) {
-    setBusy(true);
+    setBusy(dryRun ? "preview" : "delete");
     setError(null);
     setReport(null);
     try {
@@ -86,7 +86,7 @@ function BucketGC({ onCollected }: { onCollected: () => void }) {
     } catch (err) {
       setError(errText(err, dryRun ? "Failed to preview garbage collection" : "Garbage collection failed"));
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
@@ -101,11 +101,13 @@ function BucketGC({ onCollected }: { onCollected: () => void }) {
           {report && (
             <>
               {report.dryRun ? "Would delete" : "Deleted"}{" "}
-              {report.result.pruned} snapshot manifests and {report.result.deleted} chunks{" "}
+              {report.result.pruned} snapshot {report.result.pruned === 1 ? "manifest" : "manifests"} and{" "}
+              {report.result.deleted} {report.result.deleted === 1 ? "chunk" : "chunks"}{" "}
               ({(report.result.pruned_bytes + report.result.bytes).toLocaleString()} bytes).
             </>
           )}
-          {busy && "Checking the bucket…"}
+          {busy === "preview" && "Checking the bucket…"}
+          {busy === "delete" && "Deleting eligible objects…"}
         </div>
         {error && <div role="alert" className="text-[13px] text-err">{error}</div>}
       </div>
@@ -120,7 +122,7 @@ function BucketGC({ onCollected }: { onCollected: () => void }) {
             </button>
           </>
         ) : (
-          <button type="button" className={`${button} border-line-2 hover:bg-surface-2`} disabled={busy} onClick={() => void collect(true)}>
+          <button type="button" className={`${button} border-line-2 hover:bg-surface-2`} disabled={busy !== null} onClick={() => void collect(true)}>
             Preview cleanup
           </button>
         )}
