@@ -89,6 +89,7 @@ func (s *Server) apiMux() rpc.Mux {
 		api.WorkerList:        s.workerList,
 		api.MachineToken:      s.machineToken,
 		api.MachineLogs:       s.machineLogs,
+		api.MachineMetrics:    s.machineMetricsRPC,
 		api.OperationList:     s.operationList,
 		api.OperationGet:      s.operationGet,
 		api.OperationCancel:   s.operationCancel,
@@ -171,6 +172,8 @@ func (s *Server) workerList(ctx context.Context, _ json.RawMessage, _ *rpc.Out) 
 			if w.memTotal > 0 {
 				ws[i].UsedMiB = w.memTotal - w.memAvailable
 			}
+			ws[i].Load = cloneLoad(w.load)
+			ws[i].MemPressure = clonePressure(w.memPressure)
 		}
 	}
 	s.mu.Unlock()

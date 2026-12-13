@@ -106,15 +106,18 @@ func (m *monitor) kick() {
 	}
 }
 
-// run checks boxes fully every idle.check_interval, and their threads every
-// threads.check_interval in between.
+// run checks boxes fully every idle.check_interval, and reports host metrics
+// every metricsInterval and thread states every threads.check_interval in between.
 func (m *monitor) run(ctx context.Context, server *atomic.Pointer[yamux.Session]) {
-	var full time.Time
+	var full, metricsAt, threadsAt time.Time
 	for {
 		st := m.settings.Load()
 		every := st.ThreadInterval
 		if every <= 0 || every > st.IdleInterval {
 			every = st.IdleInterval
+		}
+		if every <= 0 || every > metricsInterval {
+			every = metricsInterval
 		}
 		t := time.NewTimer(every)
 		kicked := false
@@ -127,11 +130,20 @@ func (m *monitor) run(ctx context.Context, server *atomic.Pointer[yamux.Session]
 			t.Stop()
 			kicked = true
 		}
-		if kicked || time.Since(full) >= st.IdleInterval {
+		now := time.Now()
+		if kicked || now.Sub(full) >= st.IdleInterval {
 			m.check(ctx, server)
-			full = time.Now()
-		} else {
+			now = time.Now()
+			full, metricsAt, threadsAt = now, now, now
+			continue
+		}
+		if now.Sub(metricsAt) >= metricsInterval {
+			m.reportMetrics(ctx, server)
+			metricsAt = time.Now()
+		}
+		if st.ThreadInterval <= 0 || now.Sub(threadsAt) >= st.ThreadInterval {
 			m.checkThreads(ctx, server)
+			threadsAt = time.Now()
 		}
 	}
 }
@@ -235,6 +247,8 @@ func (m *monitor) check(ctx context.Context, server *atomic.Pointer[yamux.Sessio
 	}
 	m.relieve(ctx, boxes, &report)
 	report.Disk = diskUsage(m.w.Root)
+	report.Load = sampleLoadAvg()
+	report.MemPressure = sampleMemoryPressure()
 	m.takeDisk(&report)
 	if kp, ok := m.w.Keys.(interface{ Usage() []keys.Usage }); ok {
 		report.Usage = kp.Usage()

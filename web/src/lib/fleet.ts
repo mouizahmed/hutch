@@ -33,6 +33,7 @@ export function applyBoxEvent(boxes: Box[], ev: SSEEvent): Box[] {
     case "worker_removed":
     case "alert":
     case "upgrade":
+    case "machine_threshold":
     case "synced":
       return boxes;
   }
@@ -60,6 +61,7 @@ export function applyWorkerEvent(workers: Worker[], ev: SSEEvent): Worker[] {
     case "thread_removed":
     case "alert":
     case "upgrade":
+    case "machine_threshold":
     case "synced":
       return workers;
   }
@@ -84,6 +86,12 @@ export function describeEvent(ev: SSEEvent): { type: string; subject: string; de
         type: ev.type,
         subject: ev.upgrade.machine || "fleet",
         detail: `${ev.upgrade.status} ${ev.upgrade.version}${ev.upgrade.detail ? `: ${ev.upgrade.detail}` : ""}`,
+      };
+    case "machine_threshold":
+      return {
+        type: ev.type,
+        subject: ev.machine_threshold.machine || ev.machine_threshold.worker_id,
+        detail: ev.machine_threshold.detail,
       };
     case "box_removed":
     case "thread_removed":

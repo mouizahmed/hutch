@@ -236,7 +236,8 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 				return nil, err
 			}
 			info := api.Worker{Name: name, Class: w.Class(), Classes: w.Classes(), Version: version.String(), CPUs: runtime.NumCPU(), MemMiB: hostMemMiB(),
-				Arch: runtime.GOARCH, Disk: diskUsage(w.Root), Link: api.LinkProtocol, NoBoxes: worker.NoBoxes(w.Root)}
+				Arch: runtime.GOARCH, Disk: diskUsage(w.Root), Link: api.LinkProtocol, NoBoxes: worker.NoBoxes(w.Root),
+				Load: sampleLoadAvg(), MemPressure: sampleMemoryPressure()}
 			for _, b := range boxes {
 				info.Boxes = append(info.Boxes, toAPI(w, b))
 			}
@@ -352,7 +353,14 @@ func diskUsage(root string) api.Disk {
 	if syscall.Statfs(root, &st) != nil {
 		return api.Disk{}
 	}
-	return api.Disk{Total: int64(st.Blocks) * st.Bsize, Free: int64(st.Bavail) * st.Bsize}
+	total := int64(st.Blocks) * st.Bsize
+	free := int64(st.Bavail) * st.Bsize
+	used := max(int64(0), total-free)
+	var usedPct float64
+	if total > 0 {
+		usedPct = 100 * float64(used) / float64(total)
+	}
+	return api.Disk{Total: total, Free: free, Used: used, UsedPct: usedPct}
 }
 
 func hostMemMiB() int {

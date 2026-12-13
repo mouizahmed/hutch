@@ -67,6 +67,24 @@ export interface SizeFit {
   caps?: string[];
 }
 
+export interface LoadAvg {
+  load1: number;
+  load5: number;
+  load15: number;
+}
+
+export interface MemoryPressure {
+  some_avg10: number;
+  full_avg10: number;
+}
+
+export interface WorkerDisk {
+  free?: number;
+  total?: number;
+  used?: number;
+  used_pct?: number;
+}
+
 export interface Worker {
   id: string;
   name: string;
@@ -84,7 +102,33 @@ export interface Worker {
   lead?: boolean;
   ssh?: string;
   draining?: boolean;
-  disk?: { free?: number; total?: number };
+  disk?: WorkerDisk;
+  load?: LoadAvg;
+  mem_pressure?: MemoryPressure;
+}
+
+export interface WorkerMetricSample {
+  at: string;
+  load?: LoadAvg;
+  mem_pressure?: MemoryPressure;
+  mem_total_mib?: number;
+  mem_used_mib?: number;
+  disk?: WorkerDisk;
+}
+
+export interface WorkerMetricsResponse {
+  worker_id: string;
+  samples: WorkerMetricSample[];
+}
+
+export interface MachineThresholdEvent {
+  worker_id: string;
+  machine: string;
+  resource: string;
+  state: string;
+  value: number;
+  threshold: number;
+  detail: string;
 }
 
 export interface ProjectPeaks {
@@ -741,6 +785,8 @@ export type SSEEvent =
   | { type: "alert"; thread: Thread }
   /** Machine-upgrade progress or skipped machine. */
   | { type: "upgrade"; upgrade: UpgradeEvent }
+  /** Machine crossed or recovered from a memory pressure or disk threshold. */
+  | { type: "machine_threshold"; machine_threshold: MachineThresholdEvent }
   /** The current state has been sent. */
   | { type: "synced" };
 
@@ -760,6 +806,8 @@ export function parseSSE(data: string): SSEEvent | null {
       return has("worker") ? (ev as SSEEvent) : null;
     case "upgrade":
       return has("upgrade") ? (ev as SSEEvent) : null;
+    case "machine_threshold":
+      return has("machine_threshold") ? (ev as SSEEvent) : null;
     case "box_removed":
     case "worker_removed":
       return id ? (ev as SSEEvent) : null;
@@ -1195,6 +1243,9 @@ export class HutchAPI {
   doctor() {
     return this.request<DoctorResult>("/v1/doctor");
   }
+  getWorkerMetrics(id: string) {
+    return this.request<WorkerMetricsResponse>(`/v1/workers/${encodeURIComponent(id)}/metrics`);
+  }
   enrollWorker(body: { name?: string | undefined; address?: string | undefined; ssh?: string | undefined }) {
     return this.request<{ lead: string; token: string; name: string; join_cmd: string; cli_cmd: string }>(
       "/v1/workers/enroll",
@@ -1544,6 +1595,6 @@ export class HutchAPI {
 }
 
 /** The event names /v1/events sends (internal/api's Event* constants). */
-const sseEventTypes: SSEEvent["type"][] = ["box", "box_removed", "thread", "thread_removed", "worker", "worker_removed", "alert", "upgrade", "synced"];
+const sseEventTypes: SSEEvent["type"][] = ["box", "box_removed", "thread", "thread_removed", "worker", "worker_removed", "alert", "upgrade", "machine_threshold", "synced"];
 
 export const api = new HutchAPI();

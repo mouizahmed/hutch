@@ -31,12 +31,14 @@ import {
   type Snapshot,
   type Webhook,
   type Worker,
+  type WorkerMetricSample,
   WEBHOOK_EVENTS,
   errText,
 } from "../lib/api";
 import { copyText } from "../lib/clipboard";
 import { useLoad, type Load } from "../lib/hooks";
 import { normalizeIdentityHost, parseIdentityHosts, setIdentityHosts } from "../lib/identityConfig";
+import { appendWorkerSample, diskUsedPercent, sparklinePoints, trimMetricWindow } from "../lib/machineMetrics";
 
 export interface EventRow {
   ts: string;
@@ -599,6 +601,43 @@ function MachineDoctorPanel({
   );
 }
 
+function Sparkline({
+  values,
+  stroke,
+  maxFloor = 1,
+  label,
+}: {
+  values: number[];
+  stroke: string;
+  maxFloor?: number;
+  label: string;
+}) {
+  const pts = sparklinePoints(values, 140, 24, maxFloor);
+  return (
+    <svg
+      viewBox="0 0 140 24"
+      preserveAspectRatio="none"
+      role="img"
+      aria-label={label}
+      className="mt-1.5 h-6 w-full rounded-[1px] border border-line bg-surface-2"
+    >
+      {pts && (
+        <polyline
+          fill="none"
+          stroke={stroke}
+          strokeWidth="1.5"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          points={pts}
+        />
+      )}
+    </svg>
+  );
+}
+
+function workerTelemetryKey(w: Worker): string {
+  return JSON.stringify([w.online, w.used_mib ?? 0, w.load ?? null, w.mem_pressure ?? null, w.disk ?? null]);
+}
 export function MachinesPage({
   workers,
   boxes,
@@ -626,6 +665,9 @@ export function MachinesPage({
 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [logsId, setLogsId] = useState<string | null>(null);
+  const [metricsByWorker, setMetricsByWorker] = useState<Record<string, WorkerMetricSample[]>>({});
+  const lastSampleKeyRef = useRef<Record<string, string>>({});
+  const workerIdsKey = workers.map((w) => w.id).sort().join(",");
   const lead = workers.find((w) => w.lead);
   const behindCount = workers.filter((w) => isBehindLead(w, lead)).length;
   const [upgradeOpen, setUpgradeOpen] = useState(false);
@@ -636,6 +678,58 @@ export function MachinesPage({
     [canLogs],
     "Failed to run machine doctor",
   );
+
+  useEffect(() => {
+    if (!workerIdsKey) return;
+    let cancelled = false;
+    const ids = workerIdsKey.split(",");
+    void Promise.all(
+      ids.map(async (id) => {
+        try {
+          const res = await api.getWorkerMetrics(id);
+          return [id, trimMetricWindow(res.samples)] as const;
+        } catch {
+          return null;
+        }
+      }),
+    ).then((results) => {
+      if (cancelled) return;
+      setMetricsByWorker((prev) => {
+        const next = { ...prev };
+        for (const r of results) {
+          if (r) next[r[0]] = r[1];
+        }
+        return next;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [workerIdsKey]);
+
+  useEffect(() => {
+    const changed: Worker[] = [];
+    for (const w of workers) {
+      const key = workerTelemetryKey(w);
+      if (lastSampleKeyRef.current[w.id] === undefined) {
+        lastSampleKeyRef.current[w.id] = key;
+        continue;
+      }
+      if (lastSampleKeyRef.current[w.id] !== key) {
+        lastSampleKeyRef.current[w.id] = key;
+        changed.push(w);
+      }
+    }
+    if (changed.length === 0) return;
+    const now = Date.now();
+    setMetricsByWorker((prev) => {
+      const next = { ...prev };
+      for (const w of changed) {
+        next[w.id] = appendWorkerSample(prev[w.id] ?? [], w, now);
+      }
+      return next;
+    });
+  }, [workers]);
 
   const toggleDrain = async (w: Worker) => {
     setBusyId(w.id);
@@ -807,8 +901,14 @@ export function MachinesPage({
             const resPct = Math.min(100, Math.round(((w.reserved_mib ?? 0) / totalMem) * 100));
             const diskTotal = w.disk?.total ?? 0;
             const diskFree = w.disk?.free ?? 0;
-            const diskUsedPct =
-              diskTotal > 0 ? Math.min(100, Math.round(((diskTotal - diskFree) / diskTotal) * 100)) : 0;
+            const diskUsedPct = diskUsedPercent(w.disk);
+            const samples = metricsByWorker[w.id] ?? [];
+            const loadSeries = samples.map((s) => s.load?.load1 ?? 0);
+            const psiSeries = samples.map((s) => s.mem_pressure?.some_avg10 ?? 0);
+            const diskSeries = samples.map((s) => diskUsedPercent(s.disk));
+            const loadPeak = loadSeries.length > 0 ? Math.max(...loadSeries) : (w.load?.load1 ?? 0);
+            const psiPeak = psiSeries.length > 0 ? Math.max(...psiSeries) : (w.mem_pressure?.some_avg10 ?? 0);
+            const psiSome = w.mem_pressure?.some_avg10;
 
             return (
               <div key={w.id} className="rounded-[2px] border border-line bg-surface">
@@ -892,6 +992,11 @@ export function MachinesPage({
                     <div className="mt-1 font-mono text-[14.5px] text-ink">
                       {w.cpus} cores · {running} running / {hosted.length} total
                     </div>
+                    <div className="mt-1.5 font-mono text-[12px] text-ink-2">
+                      {w.load
+                        ? `load ${w.load.load1.toFixed(2)} / ${w.load.load5.toFixed(2)} / ${w.load.load15.toFixed(2)}`
+                        : "load —"}
+                    </div>
                   </div>
                   <div>
                     <div className="flex items-center justify-between text-[12px] text-ink-3">
@@ -904,24 +1009,79 @@ export function MachinesPage({
                       <div className="absolute inset-y-0 left-0 bg-accent-line/40" style={{ width: `${resPct}%` }} />
                       <div className="absolute inset-y-0 left-0 bg-accent" style={{ width: `${usedPct}%` }} />
                     </div>
+                    <div
+                      className={`mt-1.5 font-mono text-[12px] ${
+                        psiSome !== undefined && psiSome >= 10
+                          ? "text-err"
+                          : psiSome !== undefined && psiSome >= 5
+                            ? "text-warn"
+                            : "text-ink-3"
+                      }`}
+                    >
+                      {w.mem_pressure
+                        ? `PSI some ${w.mem_pressure.some_avg10.toFixed(2)}% · full ${w.mem_pressure.full_avg10.toFixed(2)}%`
+                        : "PSI unavailable"}
+                    </div>
                   </div>
                   <div>
                     <div className="flex items-center justify-between text-[12px] text-ink-3">
                       <span>Disk</span>
                       <span className="font-mono text-ink-2">
-                        {diskTotal > 0 ? `${formatBytesGiB(diskFree)} free / ${formatBytesGiB(diskTotal)}` : "—"}
+                        {diskTotal > 0
+                          ? `${diskUsedPct.toFixed(0)}% used · ${formatBytesGiB(diskFree)} free / ${formatBytesGiB(diskTotal)}`
+                          : "—"}
                       </span>
                     </div>
                     {diskTotal > 0 && (
                       <div className="mt-2 h-1.5 overflow-hidden rounded-[1px] border border-line bg-surface-2">
                         <div
-                          className={`h-full ${diskUsedPct > 85 ? "bg-err" : "bg-ok-dot"}`}
-                          style={{ width: `${diskUsedPct}%` }}
+                          className={`h-full ${diskUsedPct >= 90 ? "bg-err" : diskUsedPct >= 80 ? "bg-warn-dot" : "bg-ok-dot"}`}
+                          style={{ width: `${Math.min(100, Math.round(diskUsedPct))}%` }}
                         />
                       </div>
                     )}
                   </div>
                 </div>
+                {samples.length > 0 && (
+                  <div className="grid grid-cols-1 gap-4 border-t border-line px-5 py-3.5 sm:grid-cols-3">
+                    <div>
+                      <div className="flex items-center justify-between font-mono text-[11px] text-ink-3">
+                        <span>Load 1m (1h)</span>
+                        <span>peak {loadPeak.toFixed(2)}</span>
+                      </div>
+                      <Sparkline
+                        values={loadSeries}
+                        stroke="var(--accent)"
+                        maxFloor={Math.max(1, w.cpus)}
+                        label={`${w.name} 1h CPU load history`}
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between font-mono text-[11px] text-ink-3">
+                        <span>Memory PSI some10 (1h)</span>
+                        <span>peak {psiPeak.toFixed(2)}%</span>
+                      </div>
+                      <Sparkline
+                        values={psiSeries}
+                        stroke={psiPeak >= 10 ? "var(--err)" : psiPeak >= 5 ? "var(--warn)" : "var(--accent)"}
+                        maxFloor={10}
+                        label={`${w.name} 1h memory pressure history`}
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between font-mono text-[11px] text-ink-3">
+                        <span>Disk used % (1h)</span>
+                        <span>{diskUsedPct.toFixed(0)}%</span>
+                      </div>
+                      <Sparkline
+                        values={diskSeries}
+                        stroke={diskUsedPct >= 90 ? "var(--err)" : diskUsedPct >= 80 ? "var(--warn)" : "var(--ok-dot)"}
+                        maxFloor={100}
+                        label={`${w.name} 1h disk use history`}
+                      />
+                    </div>
+                  </div>
+                )}
                 <section aria-label={`Box capacity on ${w.name}`} className="border-t border-line px-5 py-4">
                   <h2 className="text-[14px] font-medium text-ink">Box sizes</h2>
                   {!w.online || !w.mem_mib ? (

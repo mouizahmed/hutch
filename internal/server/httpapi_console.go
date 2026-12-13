@@ -1067,6 +1067,27 @@ func (s *Server) httpWorkerLogs(w http.ResponseWriter, r *http.Request, _ *api.A
 	}
 }
 
+func (s *Server) machineMetricsRPC(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+	var p api.IDParams
+	if err := rpc.Decode(params, &p); err != nil {
+		return nil, err
+	}
+	res, err := s.machineMetrics(p.ID)
+	if err != nil {
+		return nil, rpc.Errorf(rpc.NotFound, "%v", err)
+	}
+	return res, nil
+}
+
+func (s *Server) httpWorkerMetrics(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	res, err := s.machineMetrics(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, rpc.Errorf(rpc.NotFound, "%v", err))
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 type enrollHTTPRequest struct {
 	Name    string `json:"name"`
 	Address string `json:"address"`

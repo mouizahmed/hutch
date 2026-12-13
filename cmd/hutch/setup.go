@@ -63,51 +63,9 @@ func setupCommands() []*cobra.Command {
 					fmt.Println()
 				}
 				first = false
-				awake, total := 0, 0
-				for _, b := range boxes {
-					if b.Worker == w.ID && b.Kind != api.BoxVersion {
-						total++
-						if b.State == api.BoxRunning {
-							awake++
-						}
-					}
-				}
-				state, disk := "offline since "+w.LastSeen.Local().Format(time.DateTime), "-"
-				if w.Online {
-					state = "online"
-					if w.Disk.Total > 0 {
-						disk = fmt.Sprintf("%d%% free of %d GB", 100*w.Disk.Free/w.Disk.Total, w.Disk.Total>>30)
-					}
-				}
-				label := w.Name
-				if w.Lead || several == 1 {
-					target := machineTarget()
-					if target == "" {
-						target = "this computer"
-					}
-					label += " (" + target + ")"
-				}
-				if w.Draining {
-					state += ", draining: takes no new boxes"
-				}
-				rows := [][2]string{{"Machine", label}}
-				if several > 1 {
-					role := "worker"
-					if w.Lead {
-						role = "lead"
-					}
-					rows = append(rows, [2]string{"Role", role})
-				}
+				rows := machineRows(w, boxes, several, machineTarget())
 				writeTable("", func(tw io.Writer) {
-					for _, r := range append(rows, [][2]string{
-						{"State", state},
-						{"hutchd", w.Version},
-						{"Class", w.Class},
-						{"CPUs", fmt.Sprint(w.CPUs)},
-						{"Memory", fmt.Sprintf("%.1f of %.1f GB reserved by awake boxes", float64(w.ReservedMiB)/1024, float64(w.MemMiB)/1024)},
-						{"Disk", disk},
-						{"Boxes", fmt.Sprintf("%d, %d awake", total, awake)},
-					}...) {
+					for _, r := range rows {
 						fmt.Fprintf(tw, "%s\t%s\n", r[0], r[1])
 					}
 				})

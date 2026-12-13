@@ -430,8 +430,17 @@ export function App() {
   // Live SSE event stream (cookie-authenticated).
   useEffect(() => {
     if (!session?.authenticated) return;
+    const workerStates = new Map<string, string>();
     return api.subscribeEvents((ev: SSEEvent) => {
-      if (!eventsPausedRef.current && ev.type !== "synced") {
+      let logEvent = !eventsPausedRef.current && ev.type !== "synced";
+      if (logEvent && ev.type === "worker") {
+        const key = `${ev.worker.online}:${ev.worker.draining ?? false}:${ev.worker.lead ?? false}:${ev.worker.version ?? ""}`;
+        if (workerStates.get(ev.worker.id) === key) {
+          logEvent = false;
+        }
+        workerStates.set(ev.worker.id, key);
+      }
+      if (logEvent) {
         const ts = new Date().toLocaleTimeString([], { hour12: false });
         setEventLog((prev) => [{ ts, ...describeEvent(ev) }, ...prev].slice(0, 200));
       }

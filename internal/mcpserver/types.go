@@ -11,15 +11,17 @@ const ProtocolVersion = "2025-03-26"
 
 // MachineInfo describes a placement target and its last known capacity.
 type MachineInfo struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	Online        bool   `json:"online"`
-	Lead          bool   `json:"lead"`
-	Draining      bool   `json:"draining"`
-	Runtime       string `json:"runtime"`
-	CPUs          int    `json:"cpus"`
-	MemFreeMiB    int    `json:"mem_free_mib"`
-	DiskFreeBytes int64  `json:"disk_free_bytes"`
+	ID                string   `json:"id"`
+	Name              string   `json:"name"`
+	Online            bool     `json:"online"`
+	Lead              bool     `json:"lead"`
+	Draining          bool     `json:"draining"`
+	Runtime           string   `json:"runtime"`
+	CPUs              int      `json:"cpus"`
+	MemFreeMiB        int      `json:"mem_free_mib"`
+	DiskFreeBytes     int64    `json:"disk_free_bytes"`
+	Load1             *float64 `json:"load_1m,omitempty"`
+	MemPressureSome10 *float64 `json:"mem_pressure_some10,omitempty"`
 }
 
 // BoxInfo describes a Hutch sandbox.
