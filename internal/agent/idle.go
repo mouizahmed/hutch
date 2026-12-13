@@ -48,11 +48,11 @@ type boxActivity struct {
 // monitor checks running boxes, puts idle ones to sleep, and reports to the server
 // when connected. It decides locally, so boxes still sleep while the server is down.
 type monitor struct {
-	w        *worker.Worker
-	uploads  *uploader
-	settings atomic.Pointer[api.WorkerSettingsParams] // from the server
-	defaults worker.Idle                              // for boxes created without a policy
-	kicks    chan struct{}
+	w                *worker.Worker
+	uploads          *uploader
+	settings         atomic.Pointer[api.WorkerSettingsParams] // from the server
+	defaults         worker.Idle                              // for boxes created without a policy
+	kicks            chan struct{}
 	mu               sync.Mutex
 	seen             map[string]*boxActivity
 	reportedUploaded map[string]int
