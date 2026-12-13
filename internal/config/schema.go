@@ -147,6 +147,8 @@ var Keys = []*Key{
 		Doc: "a box waking on a machine at machine.max_boxes moves to another of its class with room after this; 0s keeps it queued"},
 	{Path: "machine.build_cache", Kind: Size, Default: "20G", Min: "1G", Max: "16T", Layers: machine,
 		Doc: "disk the image builder keeps for cached layers"},
+	{Path: "machine.registry_mirrors", Kind: List, Layers: machine,
+		Doc: "Docker Hub mirror hosts tried before Docker Hub; empty uses Docker Hub directly"},
 	{Path: "machine.address", Kind: String, Layers: machine,
 		Doc: "the address other machines dial when this machine leads (default: the SSH host the CLI reaches it by)"},
 	{Path: "machine.link_port", Kind: Int, Default: int64(7443), Min: "1", Max: "65535", Layers: machine,

@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -194,8 +195,12 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 			return op(ctx, p.ID)
 		})
 	}
+	// A config change must wait for the current build before restarting BuildKit.
+	var imageBuild sync.Mutex
 	return rpc.Mux{
 		api.ImageBuild: rpc.Typed(func(ctx context.Context, p api.ImageBuildParams, out *rpc.Out) (any, error) {
+			imageBuild.Lock()
+			defer imageBuild.Unlock()
 			info, err := images.Get(p.Name)
 			if err != nil || !p.Reuse || p.NoCache || info.Layer != images.LayerID() {
 				stdout, _ := out.Writers()
@@ -247,6 +252,9 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 			return w.Fork(ctx, p.Source, p.ID, worker.Idle(p.Idle), p.Allow, toStore(p.Store), p.FreshGuest, keys.EgressPolicy{Mode: p.Egress, Domains: p.Domains})
 		}),
 		api.WorkerSettings: rpc.Typed(func(ctx context.Context, p api.WorkerSettingsParams, _ *rpc.Out) (any, error) {
+			if err := images.SetRegistryMirrors(p.RegistryMirrors); err != nil {
+				return nil, err
+			}
 			m.settings.Store(&p)
 			if dir != "" && p.BucketURLs != nil {
 				if err := dir.SaveBucketURLs(p.BucketURLs); err != nil {

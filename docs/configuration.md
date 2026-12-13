@@ -40,9 +40,12 @@ hutch config validate                  # check every layer against the schema
 | `network.allow` | project request | none | Private `host:port` targets boxes may reach |
 | `network.egress` | user, project request | `open` | `open`: any public address; `allowlist`: only `network.domains`, granted login hosts and `network.allow`, through the proxy; `deny`: only granted login hosts and `network.allow` |
 | `limits.awake_boxes` | machine, user | `8` | Boxes awake at once; more queue |
+| `machine.registry_mirrors` | machine | none | Docker Hub mirror hosts tried before Docker Hub |
 | `notify.command` | user | none | A command run on events, like an agent waiting for you |
 
 The [settings reference](reference/settings.md) has the rest, including the machine's memory, placement, and backup settings.
+
+Use `hutch config set --machine machine.registry_mirrors '["mirror.gcr.io"]'` on shared IPs that hit Docker Hub's anonymous pull limit. BuildKit tries the mirrors first and falls back to Docker Hub on a miss; the default is unchanged. Images pinned with `@sha256:` must still match that digest, so a mirror cannot change a pinned image. The agent writes the resolved hosts, one per line, to `/var/lib/hutch/buildkit/registry-mirrors` (or removes it when unset); both daemon and standalone setup/upgrade builds read that file, and BuildKit restarts before the next build if its configuration changed.
 
 ## Your config on several computers
 
