@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/setupprompt"
 )
 
@@ -25,5 +26,22 @@ func TestWriteSetupPromptMatchesServerRender(t *testing.T) {
 	}
 	if string(got) != want {
 		t.Fatalf("init's file differs from the rendered prompt:\n%s", got)
+	}
+}
+
+func TestProjectIDForTakesSlugOrID(t *testing.T) {
+	ps := []api.Project{{ID: "github.com/acme/app", Slug: "app"}, {ID: "app", Slug: "app-2"}}
+	for ref, want := range map[string]string{
+		"app":                 "app", // an ID wins over another project's slug
+		"app-2":               "app",
+		"github.com/acme/app": "github.com/acme/app",
+		"nope":                "nope",
+	} {
+		if got := projectIDFor(ps, ref); got != want {
+			t.Errorf("projectIDFor(%q) = %q, want %q", ref, got, want)
+		}
+	}
+	if got := projectIDFor(ps[:1], "app"); got != "github.com/acme/app" {
+		t.Errorf("slug: got %q", got)
 	}
 }
