@@ -1425,6 +1425,15 @@ type Snapshot struct {
 	MemMiB     int       `json:"mem_mib,omitempty"`
 }
 
+// NotifyTestResult is the outcome of running notify.command for a test event.
+type NotifyTestResult struct {
+	OK       bool   `json:"ok"`
+	ExitCode int    `json:"exit_code"`
+	Stdout   string `json:"stdout"`
+	Stderr   string `json:"stderr"`
+	Error    string `json:"error,omitempty"`
+}
+
 // SecretsDigest identifies a set of secret files by their paths and contents.
 func SecretsDigest(files []guestproto.File) string {
 	sorted := append([]guestproto.File(nil), files...)

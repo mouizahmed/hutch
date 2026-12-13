@@ -1,11 +1,13 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"os/exec"
 	"strings"
@@ -85,15 +87,56 @@ func (s *Server) coldWakeEvents(w *workerConn, workerID string, r api.Report) {
 
 // notifyTest runs notify.command now and reports how it went.
 func (s *Server) notifyTest(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
+	return s.testNotify(ctx)
+}
+
+func (s *Server) testNotify(ctx context.Context) (api.NotifyTestResult, error) {
 	cfg, err := s.settings()
 	if err != nil {
-		return nil, err
+		return api.NotifyTestResult{}, err
 	}
 	cmd := cfg.String("notify.command")
 	if cmd == "" {
-		return nil, errors.New("notify.command is empty")
+		return api.NotifyTestResult{}, rpc.Errorf(rpc.Invalid, "notify.command is empty")
 	}
-	return nil, runNotify(cmd, "test", "", "Hutch", "Notifications from your machine work.")
+	runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	c := exec.CommandContext(runCtx, "sh", "-c", cmd)
+	c.WaitDelay = 5 * time.Second
+	c.Env = append(os.Environ(),
+		"HUTCH_EVENT=test",
+		"HUTCH_BOX=",
+		"HUTCH_TITLE=Hutch",
+		"HUTCH_MESSAGE=Notifications from your machine work.",
+	)
+	var stdout, stderr bytes.Buffer
+	c.Stdout = &stdout
+	c.Stderr = &stderr
+	err = c.Run()
+	res := api.NotifyTestResult{
+		OK:     err == nil,
+		Stdout: stdout.String(),
+		Stderr: stderr.String(),
+	}
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			res.ExitCode = exitErr.ExitCode()
+		} else {
+			res.ExitCode = -1
+		}
+		res.Error = err.Error()
+	}
+	return res, nil
+}
+
+func (s *Server) httpNotifyTest(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	res, err := s.testNotify(r.Context())
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 // alert tells you an agent wants you: the user's notify command, and the event stream.

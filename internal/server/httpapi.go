@@ -154,6 +154,7 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("GET /v1/tokens", s.withMachineAuth("admin", s.httpListTokens))
 	mux.HandleFunc("POST /v1/tokens", s.withMachineAuth("admin", s.httpCreateToken))
 	mux.HandleFunc("DELETE /v1/tokens/{id}", s.withMachineAuth("admin", s.httpDeleteToken))
+	mux.HandleFunc("POST /v1/notify/test", s.withMachineAuth("admin", s.httpNotifyTest))
 	s.registerWebhookRoutes(mux)
 
 	// Mounted MCP Streamable HTTP endpoint (token-scoped backend).

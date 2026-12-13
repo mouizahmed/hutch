@@ -2,6 +2,9 @@ package server
 
 import (
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,5 +54,92 @@ func TestReportColdWakeNotifies(t *testing.T) {
 				t.Fatalf("notification = %q, %v; want one notification with reason and machine", b, err)
 			}
 		})
+	}
+}
+
+func TestHTTPNotifyTest(t *testing.T) {
+	s := newTestServer(t)
+	token := func(scopes ...string) string {
+		raw, _ := json.Marshal(api.TokenCreateParams{Name: strings.Join(scopes, "-"), Scopes: scopes})
+		res, err := s.tokenCreate(t.Context(), raw, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.(api.TokenCreateResult).Secret
+	}
+	admin, reader := token("admin"), token("boxes:read")
+	ts := httptest.NewServer(s.HTTPHandler())
+	defer ts.Close()
+
+	post := func(secret string) (int, []byte) {
+		t.Helper()
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+"/v1/notify/test", nil)
+		req.Header.Set("Authorization", "Bearer "+secret)
+		r, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Body.Close()
+		b, _ := io.ReadAll(r.Body)
+		return r.StatusCode, b
+	}
+
+	// Non-admin token is refused.
+	if status, _ := post(reader); status != http.StatusForbidden {
+		t.Fatalf("non-admin POST /v1/notify/test status = %d; want 403", status)
+	}
+
+	// Unset notify.command returns 400 Bad Request and an rpc.Invalid error.
+	if status, body := post(admin); status != http.StatusBadRequest {
+		t.Fatalf("unset notify.command status = %d (%s); want 400", status, body)
+	}
+	if _, err := s.notifyTest(t.Context(), nil, nil); rpc.KindOf(err) != rpc.Invalid {
+		t.Fatalf("unset notifyTest RPC err kind = %q (%v); want %q", rpc.KindOf(err), err, rpc.Invalid)
+	}
+
+	// Passing command runs once and returns stdout + exit_code 0.
+	out := filepath.Join(t.TempDir(), "count")
+	if _, _, err := s.store.putConfig("user", 0, "version = 1\nnotify.command = 'printf \"%s|%s|%s\" \"$HUTCH_EVENT\" \"$HUTCH_TITLE\" \"$HUTCH_MESSAGE\"; echo ran >> "+out+"'\n"); err != nil {
+		t.Fatal(err)
+	}
+	status, body := post(admin)
+	if status != http.StatusOK {
+		t.Fatalf("passing POST /v1/notify/test status = %d (%s); want 200", status, body)
+	}
+	var passRes api.NotifyTestResult
+	if err := json.Unmarshal(body, &passRes); err != nil {
+		t.Fatal(err)
+	}
+	if !passRes.OK || passRes.ExitCode != 0 || passRes.Stdout != "test|Hutch|Notifications from your machine work." || passRes.Stderr != "" {
+		t.Fatalf("passRes = %+v", passRes)
+	}
+	if b, err := os.ReadFile(out); err != nil || strings.TrimSpace(string(b)) != "ran" {
+		t.Fatalf("count file = %q, %v; want single execution", b, err)
+	}
+
+	// Failing command returns exit_code, stdout, and stderr.
+	if _, _, err := s.store.putConfig("user", 1, "version = 1\nnotify.command = 'echo out-line; echo err-line >&2; exit 7'\n"); err != nil {
+		t.Fatal(err)
+	}
+	status, body = post(admin)
+	if status != http.StatusOK {
+		t.Fatalf("failing POST /v1/notify/test status = %d (%s); want 200", status, body)
+	}
+	var failRes api.NotifyTestResult
+	if err := json.Unmarshal(body, &failRes); err != nil {
+		t.Fatal(err)
+	}
+	if failRes.OK || failRes.ExitCode != 7 || strings.TrimSpace(failRes.Stdout) != "out-line" || strings.TrimSpace(failRes.Stderr) != "err-line" || failRes.Error == "" {
+		t.Fatalf("failRes = %+v", failRes)
+	}
+
+	// RPC returns the same structured result.
+	rpcRaw, err := s.notifyTest(t.Context(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rpcRes := rpcRaw.(api.NotifyTestResult)
+	if rpcRes.OK || rpcRes.ExitCode != 7 || strings.TrimSpace(rpcRes.Stderr) != "err-line" {
+		t.Fatalf("rpcRes = %+v", rpcRes)
 	}
 }

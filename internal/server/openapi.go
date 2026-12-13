@@ -481,6 +481,9 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/tokens/{id}": {
 		"delete": {summary: "Revoke an API token", resp: ty[deletedHTTPResponse]()},
 	},
+	"/v1/notify/test": {
+		"post": {summary: "Run notify.command with a test event now, once (admin)", resp: ty[api.NotifyTestResult](), other: map[int]string{http.StatusBadRequest: "notify.command is empty"}},
+	},
 	"/v1/webhooks": {
 		"get":  {summary: "List webhook endpoints and their last delivery (admin, every box)", resp: ty[[]api.Webhook]()},
 		"post": {summary: "Add a webhook endpoint; its secret is returned only here (admin, every box)", body: ty[api.WebhookAddParams](), status: http.StatusCreated, resp: ty[api.WebhookAddResult]()},
