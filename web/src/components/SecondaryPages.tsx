@@ -4,6 +4,7 @@ import { OAuthLoginModal } from "./OAuthWizard";
 import {
   AgentIcon,
   PixelCheck as Check,
+  PixelCopy as Copy,
   PixelPause as Pause,
   PixelPlay as Play,
   PixelKey as KeyRound,
@@ -289,6 +290,10 @@ export function MachinesPage({
           </div>
         ) : (
           workers.map((w) => {
+            const sshHost = w.ssh || w.name;
+            const sshCommand = /^[\w@.:][\w@.:/-]*$/.test(sshHost)
+              ? `ssh ${sshHost}`
+              : `ssh -- '${sshHost.replaceAll("'", "'\\''")}'`;
             const hosted = boxes.filter((b) => b.machine === w.name || b.worker === w.id);
             const running = hosted.filter((b) => b.state === "running").length;
             const totalMem = Math.max(1, w.mem_mib);
@@ -319,7 +324,17 @@ export function MachinesPage({
                       {w.class || w.arch || "linux"} · {w.version || "dev"}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      aria-label={`Copy SSH for ${w.name}`}
+                      onClick={() => void copyText(sshCommand).then(() => onNotify(`Copied ${sshCommand}`),
+                        (err: unknown) => onNotify(errText(err, "Failed to copy command")))}
+                      className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      Copy SSH
+                    </button>
                     {canLogs && w.online && (
                       <button
                         type="button"
@@ -1096,6 +1111,10 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
   };
 
   const perMachine = Object.keys(configs?.on ?? {}).sort();
+  const apiURL = window.location.origin;
+  const mcpConfig = JSON.stringify({
+    mcpServers: { hutch: { command: "hutch", args: ["mcp", "--url", apiURL] } },
+  }, null, 2);
 
   return (
     <div className="w-full">
@@ -1124,6 +1143,24 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
             {saving ? "Saving..." : "Save"}
           </button>
         </div>
+      </div>
+
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[2px] border border-line bg-surface px-5 py-3">
+        <div>
+          <h2 className="text-[14px] font-medium">MCP client</h2>
+          <p className="mt-1 text-[12.5px] text-ink-2">
+            Use <code>hutch mcp --url {apiURL}</code> with <code>HUTCH_API_TOKEN</code> set in the client environment.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void copyText(mcpConfig).then(() => onNotify("Copied MCP client config"),
+            (err: unknown) => onNotify(errText(err, "Failed to copy MCP client config")))}
+          className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
+        >
+          <Copy className="h-3.5 w-3.5" />
+          Copy MCP config
+        </button>
       </div>
 
       <div className="mb-4 flex flex-wrap gap-1.5">

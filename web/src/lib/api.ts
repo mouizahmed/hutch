@@ -74,6 +74,7 @@ export interface Worker {
   /** Removed (`hutch machine rm`); its boxes restore elsewhere. Not a live machine. */
   gone?: boolean;
   lead?: boolean;
+  ssh?: string;
   draining?: boolean;
   disk?: { free?: number; total?: number };
 }
