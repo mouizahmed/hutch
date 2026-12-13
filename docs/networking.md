@@ -14,13 +14,40 @@ hutch forward <box>               # every port it listens on, as each one starts
 
 Each forward is a listener on your computer's loopback, and lasts until you press Ctrl-C. If a local port is taken, that forward fails; give another with `<port>:<local port>`. With no ports, Hutch watches the box and forwards each new port at the same number, trying again when a local port frees up.
 
-The web console's Network card lists what the box listens on, with a preview link for each port.
+The web console's Listening ports card lists what the box listens on, with a preview link for each port, and a share link for someone else (see [Share a port](#share-a-port)).
 
 ### Sleeping boxes
 
 A forward to a named port keeps working while the box sleeps. The first connection wakes it, and waits up to `ports.wake_wait` (30 seconds) for it. An open connection keeps the box awake.
 
 After a warm wake, the service is still running. After a cold boot, it starts again only if it's in the project's [`.hutch/services`](templates.md#the-recipe); a dev server you started by hand needs starting again, and your client may need to retry while it comes up.
+
+## Share a port
+
+To let someone else open what a box serves, such as a reviewer looking at a running app, give them a share link:
+
+```sh
+hutch share <box> 3000                 # a link that works for 24 hours
+hutch share <box> 3000 --expires 7d    # up to 30d
+hutch share ls <box>                   # the box's live links: port, created, expires, last used
+hutch share rm <box> <share>           # revoke one
+```
+
+In the console, it's the Share button beside each port in the Listening ports card, with the box's live links and a Revoke button for each listed under it. Over the API, it's `POST /v1/boxes/{id}/ports/{port}/shares`, `GET /v1/boxes/{id}/shares` and `DELETE /v1/boxes/{id}/shares/{share}`. MCP has no share tool: handing a port to outside people is your decision, not an agent's.
+
+The link is on the preview listener (`api.preview_listen`, by default the port after `api.listen`), so whoever opens it has to be able to reach that address. Making it reachable from outside your network is up to you: a public lead, Tailscale Funnel or Cloudflare Tunnel in front of the preview port. A request through a link wakes the box if it sleeps, as a forward to a named port does.
+
+How a share is kept safe:
+
+- **One box port, nothing else.** Opening the link gives that browser a grant: an `HttpOnly` cookie scoped to `/<box>/<port>` on the preview listener. It opens that port and no other, on no other box. The preview listener serves no `/v1` and no console, and neither accepts the grant or the link's key as a session or token.
+- **Secrets are shown once and kept hashed.** The link's key is returned only when the share is created. The lead's database keeps a SHA-256 hash of it, and of each grant, never the secrets themselves.
+- **Revoking is immediate.** `hutch share rm`, or the link expiring, refuses the link and every grant it made, on the next request. Removing the box removes its shares.
+- **Shares survive restarts.** They're in the lead's database, so they last through a `hutchd` restart and a lead handover.
+- **Locked boxes can't be shared.** While a box's inbound is `locked`, a share can't be made, and existing links and grants are refused until it's set back to `proxy`.
+- **The box can't reach the visitor's cookies.** The preview listener sends the box no cookies and drops any cookie the box tries to set.
+- **Bounded.** A share lasts at most 30 days, and one link keeps at most its newest 100 browser grants.
+
+Anyone holding the link can open the port, so share it as you would a password. Shares have no per-person identity; that waits for multi-user support.
 
 ## SSH
 

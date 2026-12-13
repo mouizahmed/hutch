@@ -278,7 +278,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
             </button>
           </div>
           <p className="mt-2 text-[12px] text-ink-3">
-            Listening ports open via hutchd's isolated preview origin to holders of this console session or a box-scoped key.
+            Listening ports open via hutchd's isolated preview origin to holders of this console session, a box-scoped key, or a share link. Locked also refuses share links.
           </p>
         </div>
 

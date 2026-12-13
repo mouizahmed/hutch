@@ -23,8 +23,9 @@ import {
 } from "./PixelIcons";
 import { copyText } from "../lib/clipboard";
 import { boxStateDot, threadStateDot } from "../lib/states";
-import { api, type APIToken, type Box, type BoxPort, type Thread, errText } from "../lib/api";
+import { api, type APIToken, type Box, type BoxPort, type PortShare, type Thread, errText } from "../lib/api";
 import { NetworkCard } from "./NetworkCard";
+import { PortShareForm, ShareList } from "./PortShares";
 import { ThreadReply } from "./BoxOps";
 
 interface BoxDetailPageProps {
@@ -76,6 +77,8 @@ export function BoxDetailPage({
 }: BoxDetailPageProps) {
   const [ports, setPorts] = useState<BoxPort[]>([]);
   const [boxKeys, setBoxKeys] = useState<APIToken[]>([]);
+  const [shares, setShares] = useState<PortShare[]>([]);
+  const [sharing, setSharing] = useState<number | null>(null);
   const [cachedConsole, setCachedConsole] = useState("");
   const [copiedSsh, setCopiedSsh] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -83,12 +86,14 @@ export function BoxDetailPage({
   const isRunning = box.state === "running";
 
   const loadMeta = useCallback(async () => {
-    const [stRes, keysRes] = await Promise.all([
+    const [stRes, keysRes, sharesRes] = await Promise.all([
       api.statusBox(box.id).catch(() => null),
       api.listTokens(box.id).catch(() => []),
+      api.listShares(box.id).catch(() => []),
     ]);
     if (stRes) setPorts(stRes.ports ?? []);
     setBoxKeys(keysRes);
+    setShares(sharesRes);
     if (!isRunning) {
       api
         .consoleBox(box.id)
@@ -489,37 +494,65 @@ export function BoxDetailPage({
               </div>
             ) : (
               ports.map((p) => (
-                <div key={p.port} className="flex items-center justify-between gap-2 px-5 py-3">
-                  <div>
-                    <span className="font-mono text-[13.5px] font-medium text-ink">:{p.port}</span>
-                    <span className="ml-2 font-mono text-[12px] text-ink-3">
-                      {p.loopback ? "127.0.0.1 · loopback" : "0.0.0.0"}
-                    </span>
+                <div key={p.port}>
+                  <div className="flex items-center justify-between gap-2 px-5 py-3">
+                    <div>
+                      <span className="font-mono text-[13.5px] font-medium text-ink">:{p.port}</span>
+                      <span className="ml-2 font-mono text-[12px] text-ink-3">
+                        {p.loopback ? "127.0.0.1 · loopback" : "0.0.0.0"}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap justify-end gap-2">
+                      <button
+                        type="button"
+                        aria-label={`Copy forward command for port ${p.port}`}
+                        onClick={() => void copyCommand(`hutch forward ${box.id} ${p.port}`)}
+                        className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                        Copy forward
+                      </button>
+                      <button
+                        type="button"
+                        disabled={box.inbound === "locked"}
+                        onClick={() => void handleOpenPreview(p.port)}
+                        className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-40"
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                        Preview
+                      </button>
+                      <button
+                        type="button"
+                        disabled={box.inbound === "locked" || !previewListen}
+                        title={box.inbound === "locked" ? "Inbound is locked" : undefined}
+                        aria-label={`Share port ${p.port}`}
+                        onClick={() => setSharing(sharing === p.port ? null : p.port)}
+                        className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-40"
+                      >
+                        <Send className="h-3 w-3" />
+                        Share
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex flex-wrap justify-end gap-2">
-                    <button
-                      type="button"
-                      aria-label={`Copy forward command for port ${p.port}`}
-                      onClick={() => void copyCommand(`hutch forward ${box.id} ${p.port}`)}
-                      className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
-                    >
-                      <Copy className="h-3.5 w-3.5" />
-                      Copy forward
-                    </button>
-                    <button
-                      type="button"
-                      disabled={box.inbound === "locked"}
-                      onClick={() => void handleOpenPreview(p.port)}
-                      className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-40"
-                    >
-                      <ExternalLink className="h-3 w-3" />
-                      Preview
-                    </button>
-                  </div>
+                  {sharing === p.port && (
+                    <PortShareForm
+                      boxId={box.id}
+                      port={p.port}
+                      onCreated={(sh) => setShares((prev) => [...prev, sh])}
+                      onClose={() => setSharing(null)}
+                      onNotify={onNotify}
+                    />
+                  )}
                 </div>
               ))
             )}
           </div>
+          <ShareList
+            boxId={box.id}
+            shares={shares}
+            onRevoked={(id) => setShares((prev) => prev.filter((sh) => sh.id !== id))}
+            onNotify={onNotify}
+          />
           <div className="border-t border-line px-5 py-2.5 text-[11.5px] text-ink-3">
             {previewListen
               ? `Previews open on isolated origin (${previewListen}) so box apps cannot call /v1 with your session.`
