@@ -256,6 +256,22 @@ CREATE TABLE IF NOT EXISTS tailnet_state (
 	key   TEXT PRIMARY KEY,
 	value BLOB NOT NULL
 );
+-- Web Push (push.go): the machine's VAPID private key, and each subscribed
+-- device's subscription (endpoint and keys), both sealed with the store's key
+-- so they move with the database in a handover.
+CREATE TABLE IF NOT EXISTS push_vapid (
+	id  INTEGER PRIMARY KEY CHECK (id = 1),
+	key BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS push_devices (
+	id         TEXT PRIMARY KEY,
+	name       TEXT NOT NULL,
+	service    TEXT NOT NULL,
+	sub        BLOB NOT NULL,
+	created    TIMESTAMP NOT NULL,
+	last_at    TIMESTAMP,
+	last_error TEXT NOT NULL DEFAULT ''
+);
 CREATE INDEX IF NOT EXISTS events_box_id ON events(box_id, id DESC);
 CREATE INDEX IF NOT EXISTS boxes_worker_id ON boxes(worker_id);
 CREATE INDEX IF NOT EXISTS box_meta_project_id ON box_meta(project_id);

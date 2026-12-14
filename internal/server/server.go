@@ -167,6 +167,8 @@ type Server struct {
 	tailnetMu   sync.Mutex
 	tailnetNode *tailnetNode
 	tailnetErr  string
+	// pushClient sends Web Push; nil is pushHTTPClient. Tests set their own.
+	pushClient *http.Client
 	// whoIsFn stands in for Tailscale's WhoIs in tests (tailscale_auth.go).
 	whoIsFn whoIsFunc
 }
