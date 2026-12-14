@@ -370,3 +370,60 @@ func TestPreviewOriginSchemeOverTailnetHTTPS(t *testing.T) {
 		}
 	}
 }
+
+// Signing in over HTTPS sets a Secure __Host- cookie of its own, and over HTTP
+// the plain one, so a browser that signed in on the node's HTTPS URL can
+// still sign in on its HTTP port: it won't let HTTP replace a Secure cookie.
+// Each scheme reads only its own cookie.
+func TestSessionCookiePerScheme(t *testing.T) {
+	s := newTestServer(t)
+	admin, err := s.createToken(api.TokenCreateParams{Name: "admin", Scopes: []string{"admin"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signIn := func(ts *httptest.Server) *http.Cookie {
+		t.Helper()
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+"/v1/session", strings.NewReader(`{"token":"`+admin.Secret+`"}`))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if cs := resp.Cookies(); resp.StatusCode != http.StatusOK || len(cs) != 1 {
+			t.Fatalf("sign in = %d, cookies %+v", resp.StatusCode, cs)
+		}
+		return resp.Cookies()[0]
+	}
+	session := func(ts *httptest.Server, c *http.Cookie) int {
+		t.Helper()
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/v1/session", nil)
+		req.AddCookie(c)
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	plain := httptest.NewServer(s.HTTPHandler())
+	defer plain.Close()
+	secure := httptest.NewTLSServer(s.HTTPHandler())
+	defer secure.Close()
+
+	sc := signIn(secure)
+	if sc.Name != secureSessionCookieName || !sc.Secure || !sc.HttpOnly || sc.Path != "/" || sc.SameSite != http.SameSiteStrictMode {
+		t.Fatalf("HTTPS session cookie = %+v", sc)
+	}
+	pc := signIn(plain)
+	if pc.Name != sessionCookieName || pc.Secure {
+		t.Fatalf("HTTP session cookie = %+v", pc)
+	}
+	if session(secure, sc) != http.StatusOK || session(plain, pc) != http.StatusOK {
+		t.Fatal("a session doesn't work on the scheme that set it")
+	}
+	// A cookie under the other scheme's name isn't read.
+	if code := session(secure, &http.Cookie{Name: sessionCookieName, Value: pc.Value}); code != http.StatusUnauthorized {
+		t.Fatalf("HTTP cookie over HTTPS = %d; want 401", code)
+	}
+}
