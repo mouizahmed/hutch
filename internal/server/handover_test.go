@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"io"
+	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,7 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hashicorp/yamux"
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/bucket"
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/version"
 )
@@ -317,4 +321,175 @@ func TestWriteJSONNowEndsTheAnswer(t *testing.T) {
 	if b, err := io.ReadAll(resp.Body); err != nil || len(b) != 0 {
 		t.Fatalf("the body didn't end while the handler ran: %q %v", b, err)
 	}
+}
+
+func TestHelloRecordsLeadSSH(t *testing.T) {
+	s, err := New(Config{Dir: t.TempDir(), Local: "w0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.ensureWorker("w0", "lead220"); err != nil {
+		t.Fatal(err)
+	}
+	callHello := func(srv *Server, ssh string) {
+		t.Helper()
+		raw, _ := json.Marshal(api.Handshake{Protocol: api.Protocol, Version: version.String(), SSH: ssh})
+		if _, err := srv.hello(t.Context(), raw, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	workerSSH := func(srv *Server, id string) string {
+		t.Helper()
+		ws, err := srv.store.workers()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range ws {
+			if w.ID == id {
+				return w.SSH
+			}
+		}
+		t.Fatalf("worker %q not found", id)
+		return ""
+	}
+
+	// Local/non-SSH handshake leaves workers.ssh empty.
+	callHello(s, "")
+	if got := workerSSH(s, "w0"); got != "" {
+		t.Fatalf("local hello set ssh = %q, want empty", got)
+	}
+
+	// First SSH handshake records/backfills workers.ssh.
+	callHello(s, "ubuntu@203.0.113.7")
+	if got := workerSSH(s, "w0"); got != "ubuntu@203.0.113.7" {
+		t.Fatalf("first SSH hello: ssh = %q, want ubuntu@203.0.113.7", got)
+	}
+
+	// Subsequent SSH handshakes do not overwrite a non-empty workers.ssh.
+	callHello(s, "other@198.51.100.9")
+	if got := workerSSH(s, "w0"); got != "ubuntu@203.0.113.7" {
+		t.Fatalf("second SSH hello overwrote ssh: got %q, want ubuntu@203.0.113.7", got)
+	}
+
+	// If hello arrives during setup before AttachWorker inserts the row, attach applies it.
+	s2, err := New(Config{Dir: t.TempDir(), Local: "w0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	callHello(s2, "ubuntu@203.0.113.10")
+	a, b := net.Pipe()
+	cfg := yamux.DefaultConfig()
+	cfg.LogOutput = nil
+	cfg.Logger = log.New(io.Discard, "", 0)
+	ws, err := yamux.Server(a, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	go rpc.Serve(t.Context(), ws, rpc.Mux{
+		api.WorkerHello: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
+			return api.Worker{ID: "w0", Name: "lead220", Version: version.String()}, nil
+		},
+	}, nil)
+	done := make(chan struct{})
+	go func() {
+		s2.AttachWorker(t.Context(), "w0", "lead220", b)
+		close(done)
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if ws, err := s2.store.workers(); err == nil && len(ws) == 1 && ws[0].SSH == "ubuntu@203.0.113.10" {
+			_ = b.Close()
+			<-done
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("attach after hello did not record workers.ssh: %+v", func() []api.Worker { ws, _ := s2.store.workers(); return ws }())
+}
+
+// After a /v1 handover (POST /v1/workers/{id}/lead), the old lead's workers.ssh
+// recorded at setup or on CLI connection survives into the new lead's store so
+// upgrade and other SSH commands use user@<ip> rather than its hostname.
+func TestWorkerSSHSurvivesV1Handover(t *testing.T) {
+	oldDir := filepath.Join(t.TempDir(), "state")
+	s, err := New(Config{Dir: oldDir, Local: "w0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.vault.Store(&vault{bucket: bucket.NewMem()})
+	if _, err := s.store.ensureLink("203.0.113.7"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.ensureWorker("w0", "lead220"); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(api.Handshake{Protocol: api.Protocol, Version: version.String(), SSH: "ubuntu@203.0.113.7"})
+	if _, err := s.hello(t.Context(), raw, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	var taken api.TakeLeadParams
+	serveWorker(t, s, "w1", api.Worker{ID: "w1", Name: "worker220", Online: true, Version: version.String()}, rpc.Mux{
+		api.WorkerTakeLead: func(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+			if err := rpc.Decode(params, &taken); err != nil {
+				return nil, err
+			}
+			return nil, nil
+		},
+	})
+	if _, err := s.store.exec(`UPDATE workers SET ssh = ? WHERE id = 'w1'`, "ubuntu@203.0.113.8"); err != nil {
+		t.Fatal(err)
+	}
+
+	admin, err := s.createToken(api.TokenCreateParams{Name: "admin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(s.HTTPHandler())
+	defer ts.Close()
+	resp := doHTTPJSON(t, http.MethodPost, ts.URL+"/v1/workers/w1/lead", admin.Secret, nil)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("POST /v1/workers/w1/lead = %d: %s", resp.StatusCode, b)
+	}
+	if len(taken.DB) == 0 {
+		t.Fatal("new lead did not receive database")
+	}
+
+	newDir := filepath.Join(t.TempDir(), "state")
+	if err := os.MkdirAll(newDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFile(filepath.Join(newDir, "master.key"), taken.Master); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFile(filepath.Join(newDir, "hutch.db"), taken.DB); err != nil {
+		t.Fatal(err)
+	}
+	next, err := New(Config{Dir: newDir, Local: "w1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate the old lead reconnecting as a worker to the new lead.
+	if err := next.store.ensureWorker("w0", "lead220"); err != nil {
+		t.Fatal(err)
+	}
+	wsAny, err := next.workerList(t.Context(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range wsAny.([]api.Worker) {
+		if w.ID == "w0" {
+			if w.Lead {
+				t.Fatal("old lead w0 still marked Lead after handover")
+			}
+			if w.SSH != "ubuntu@203.0.113.7" {
+				t.Fatalf("old lead w0.SSH = %q, want ubuntu@203.0.113.7", w.SSH)
+			}
+			return
+		}
+	}
+	t.Fatalf("old lead w0 missing from new lead worker list: %+v", wsAny)
 }

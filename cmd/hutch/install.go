@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"debug/buildinfo"
@@ -848,7 +847,7 @@ waiting and restarts nothing.`,
 				if w.Gone || w.Lead {
 					continue
 				}
-				target := cmp.Or(w.SSH, w.Name)
+				target := sshTarget(w)
 				fmt.Printf("\n%s (%s)\n", w.Name, target)
 				// A worker refuses the CLI while its lead is up: the lead says
 				// what it runs.
@@ -1107,7 +1106,7 @@ func adoptMachine(cmd *cobra.Command, host string) error {
 		return err
 	}
 	defer sess.Close()
-	if err := checkVersion(cmd.Context(), sess); err != nil {
+	if err := checkVersion(cmd.Context(), sess, host); err != nil {
 		return err
 	}
 	if err := syncUserConfig(cmd.Context(), sess, host, "theirs"); err != nil {

@@ -349,6 +349,8 @@ type MachineTokenResult struct {
 type Handshake struct {
 	Protocol int    `json:"protocol"`
 	Version  string `json:"version"`
+	// SSH is the SSH target the CLI reached the lead at, recorded if empty.
+	SSH string `json:"ssh,omitempty"`
 	// LeadDown is set by a worker serving its own boxes while its lead is
 	// unreachable, saying so.
 	LeadDown string `json:"lead_down,omitempty"`

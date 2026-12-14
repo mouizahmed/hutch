@@ -124,10 +124,11 @@ func dialTargetWith(target string, fresh bool) (*yamux.Session, error) {
 }
 
 // checkVersion refuses a machine whose hutchd is older than this CLI speaks;
-// hutchd refuses a CLI that is too old for it.
-func checkVersion(ctx context.Context, sess *yamux.Session) error {
+// hutchd refuses a CLI that is too old for it. When target is non-empty (an SSH
+// connection), the lead records it as its own SSH target if it has none yet.
+func checkVersion(ctx context.Context, sess *yamux.Session, target string) error {
 	var h api.Handshake
-	err := rpc.Call(ctx, sess, api.Hello, api.Handshake{Protocol: api.Protocol, Version: version.String()}, &h)
+	err := rpc.Call(ctx, sess, api.Hello, api.Handshake{Protocol: api.Protocol, Version: version.String(), SSH: target}, &h)
 	switch {
 	case err != nil && strings.Contains(err.Error(), "unknown method"):
 		return fmt.Errorf("the machine's hutchd is older than hutch %s on this computer: hutch machine upgrade", version.String())
@@ -186,7 +187,7 @@ func connectTargetWith(ctx context.Context, target string, fresh bool) (*yamux.S
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if err := checkVersion(ctx, sess); err != nil {
+	if err := checkVersion(ctx, sess, target); err != nil {
 		sess.Close()
 		return nil, err
 	}
