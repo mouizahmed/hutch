@@ -228,6 +228,25 @@ body,
   letter-spacing: 0.04em;
 }
 
+/* Skeletons: shapes that pulse immediately while something loads so the
+   layout holds its place without hollow frames or jumps. */
+@keyframes hutch-skeleton {
+  0%, 100% { background-color: var(--surface-3); }
+  50% { background-color: var(--line-2); }
+}
+.skeleton {
+  background-color: var(--surface-3);
+  animation: hutch-skeleton 1.6s ease-in-out infinite;
+}
+.skeleton-appear {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+  }
+}
+
 @keyframes hutch-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.35; }

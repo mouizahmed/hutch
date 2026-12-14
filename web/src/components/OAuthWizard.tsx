@@ -14,6 +14,7 @@ import {
   type OAuthStartBody,
   errText,
 } from "../lib/api";
+import { SkeletonLine, Spinner } from "./Loading";
 
 const field =
   "h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3";
@@ -260,7 +261,7 @@ export function OAuthLoginModal({
             </p>
           )}
           <p className="flex items-center gap-2 text-[12.5px] text-ink-3">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-ok-dot" />
+            <Spinner className="text-ok-dot" />
             Waiting for approval · expires{" "}
             {new Date(start.expires_at).toLocaleTimeString([], {
               hour: "2-digit",
@@ -369,8 +370,8 @@ export function OAuthLoginModal({
                 }))}
               />
             ) : (
-              <div className={`${field} flex items-center text-ink-3`}>
-                Loading...
+              <div className={`${field} flex items-center`}>
+                <SkeletonLine width="40%" className="skeleton-appear" />
               </div>
             )}
           </div>

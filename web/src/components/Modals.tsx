@@ -27,6 +27,7 @@ import {
 import { useAction } from "../lib/hooks";
 import { consoleAfterHandover } from "../lib/fleet";
 import { modalKeyDown, openModal } from "../lib/modals";
+import { Spinner } from "./Loading";
 
 // One listener for every modal, ahead of the page's own (capture), so Escape
 // closes the newest modal and nothing underneath.
@@ -1045,7 +1046,7 @@ export function AddMachineModal({
             </div>
           ) : (
             <div className="flex items-center gap-2.5 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2.5 text-[12px] text-ink-2">
-              <span className="h-2 w-2 rounded-full bg-warn-dot animate-working" />
+              <Spinner className="text-warn-dot" />
               <span>
                 Waiting for <span className="font-mono text-ink">{result.name}</span> to dial{" "}
                 <span className="font-mono text-ink">{result.lead}</span>...
@@ -1331,7 +1332,11 @@ export function MakeLeadModal({
       {(busy || phase.step === "moving") && (
         <div role="status" className="space-y-3 text-[12.5px] text-ink-2">
           <div className="flex items-center gap-2.5 text-ink">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-warn-dot" />
+            {phase.step === "moving" && phase.unreachable ? (
+              <span className="h-2 w-2 rounded-full bg-err" />
+            ) : (
+              <Spinner className="text-warn-dot" />
+            )}
             {phase.step === "handing" && <>Pausing changes and handing the lead to {target.name}...</>}
             {phase.step === "reconnecting" && <>{target.name} leads. Reconnecting while it starts...</>}
             {phase.step === "moving" && !phase.unreachable && <>{target.name} leads. Waiting for its console...</>}

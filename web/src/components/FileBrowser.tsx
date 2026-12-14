@@ -14,6 +14,7 @@ import {
 import { ModalFrame } from "./Modals";
 import { copyText } from "../lib/clipboard";
 import { api, APIError, type Box, type WorkspaceEntry, type WorkspaceFile, errText } from "../lib/api";
+import { Loading, Spinner } from "./Loading";
 
 interface DirState {
   entries: WorkspaceEntry[];
@@ -478,7 +479,7 @@ export function FileBrowser({
             })()}
             className="mt-4 inline-flex h-11 items-center gap-2 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-50"
           >
-            <Play className="h-3.5 w-3.5" />
+            {waking ? <Spinner className="text-current" /> : <Play className="h-3.5 w-3.5" />}
             {waking ? "Waking..." : "Wake to open files"}
           </button>
         </div>
@@ -710,8 +711,8 @@ function TreeLevel({
   const pad = { paddingLeft: `${10 + depth * 14}px` };
   if (!d || (d.loading && d.entries.length === 0)) {
     return (
-      <div style={pad} className="py-1 text-[11.5px] text-ink-3">
-        Loading...
+      <div style={pad} className="py-1">
+        <Loading inline />
       </div>
     );
   }

@@ -16,6 +16,7 @@ import {
   errText,
 } from "../lib/api";
 import { useAction } from "../lib/hooks";
+import { SkeletonLine, SkeletonText } from "./Loading";
 
 const field =
   "h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3";
@@ -175,6 +176,48 @@ export function UserLayerPage({
       </div>
 
       <ErrorBox error={error} />
+
+      {!view && loading && (
+        <div role="status" aria-label="Loading agent config" className="space-y-6">
+          <div className="rounded-[2px] border border-line bg-surface">
+            <div className="border-b border-line px-5 py-3">
+              <SkeletonLine width="110px" className="h-[13px]" />
+            </div>
+            <div className="grid gap-4 p-5 sm:grid-cols-2">
+              <div className="space-y-2">
+                <SkeletonLine width="70px" className="h-[11px] opacity-60" />
+                <SkeletonLine width="100%" className="h-11" />
+              </div>
+              <div className="space-y-2">
+                <SkeletonLine width="80px" className="h-[11px] opacity-60" />
+                <SkeletonLine width="100%" className="h-11" />
+              </div>
+            </div>
+          </div>
+          {[0, 1].map((i) => (
+            <div key={i} className="rounded-[2px] border border-line bg-surface">
+              <div className="flex items-center justify-between border-b border-line px-5 py-3">
+                <SkeletonLine width={i === 0 ? "76px" : "62px"} className="h-[13px]" />
+                <div className="flex gap-2">
+                  <SkeletonLine width="96px" className="h-9" />
+                  <SkeletonLine width="64px" className="h-9" />
+                </div>
+              </div>
+              <div className="divide-y divide-line">
+                {[0, 1].map((j) => (
+                  <div key={j} className="flex items-center justify-between gap-3 px-5 py-3.5">
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <SkeletonLine width={j === 0 ? "180px" : "140px"} className="h-[12px]" />
+                      <SkeletonLine width={j === 0 ? "260px" : "210px"} className="h-[11px] opacity-60" />
+                    </div>
+                    <SkeletonLine width="60px" className="h-9" />
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {view && (
         <>
@@ -584,15 +627,17 @@ function FileEditor({
               <span className="font-mono">{sealed.join(", ")}</span>
             </p>
           )}
-          <textarea
-            value={content}
-            onChange={(e) => setContent(e.target.value)}
-            disabled={loading}
-            spellCheck={false}
-            aria-label="File content"
-            className={`${area} min-h-0 flex-1 resize-none`}
-            placeholder={loading ? "Loading..." : ""}
-          />
+          <div className="relative flex min-h-0 flex-1 flex-col">
+            {loading && <SkeletonText lines={8} className="pointer-events-none absolute inset-x-4 top-4 font-mono" />}
+            <textarea
+              value={content}
+              onChange={(e) => setContent(e.target.value)}
+              disabled={loading}
+              spellCheck={false}
+              aria-label="File content"
+              className={`${area} min-h-0 flex-1 resize-none`}
+            />
+          </div>
           <ErrorBox error={error} />
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3">

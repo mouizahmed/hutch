@@ -3,6 +3,7 @@ import { PixelClose as X } from "./PixelIcons";
 import { DiffViewer } from "./DiffViewer";
 import { api, type GitBlame, type GitCommit, type GitRepo, errText } from "../lib/api";
 import { highlightLines, langFor, TOKEN_CLASS, type Token } from "../lib/highlight";
+import { SkeletonList, SkeletonText } from "./Loading";
 
 export type InspectView = "blame" | "history";
 
@@ -202,7 +203,7 @@ function FileHistory({ repo, path, onOpenCommit }: { repo: GitRepo; path: string
   }, [repo, open, path]);
 
   if (error) return <div className="p-6 text-[12.5px] text-err">{error}</div>;
-  if (!commits) return <div className="p-6 text-[12.5px] text-ink-3">Loading history...</div>;
+  if (!commits) return <SkeletonList rows={5} />;
   if (commits.length === 0) return <div className="p-6 text-[12.5px] text-ink-3">No commits touch this file yet.</div>;
 
   return (
@@ -242,7 +243,7 @@ function FileHistory({ repo, path, onOpenCommit }: { repo: GitRepo; path: string
                     })}
                   />
                 ) : (
-                  <div className="p-4 text-[12px] text-ink-3">Loading the change...</div>
+                  <SkeletonText lines={6} className="p-4 font-mono" />
                 )}
               </div>
             )}

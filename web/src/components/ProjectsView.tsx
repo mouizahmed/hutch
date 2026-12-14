@@ -27,6 +27,7 @@ import {
   type ProjectDetail,
   errText,
 } from "../lib/api";
+import { SkeletonLine, SkeletonList, SkeletonRows, Spinner } from "./Loading";
 
 export interface ActiveOperation {
   title: string;
@@ -72,15 +73,13 @@ export function OperationLogDrawer({
         <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2.5">
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  op.running
-                    ? "animate-pulse bg-accent"
-                    : op.error
-                      ? "bg-err"
-                      : "bg-ok-dot"
-                }`}
-              />
+              {op.running ? (
+                <Spinner className="text-accent" />
+              ) : (
+                <span
+                  className={`h-2 w-2 rounded-full ${op.error ? "bg-err" : "bg-ok-dot"}`}
+                />
+              )}
               <h2 className="truncate text-[15px] font-medium text-ink">{op.title}</h2>
             </div>
             {op.subtitle && (
@@ -111,8 +110,15 @@ export function OperationLogDrawer({
         <div className="flex-1 overflow-y-auto p-5">
           <div className="min-h-[260px] rounded-[2px] border border-line bg-surface p-4 font-mono text-[12px] leading-relaxed text-ink">
             {op.logs.length === 0 ? (
-              <div className="text-ink-3">
-                {op.running ? "Starting operation..." : "No log output."}
+              <div className="flex items-center gap-2.5 text-ink-3">
+                {op.running ? (
+                  <>
+                    <Spinner />
+                    <span>Starting operation...</span>
+                  </>
+                ) : (
+                  "No log output."
+                )}
               </div>
             ) : (
               <pre className="whitespace-pre-wrap break-words">
@@ -373,8 +379,8 @@ export function AddProjectModal({
           {sourceTab === "github" ? (
             <div>
               {ghLoading ? (
-                <div className="rounded-[2px] border border-line bg-bg px-4 py-8 text-center text-[12.5px] text-ink-3">
-                  Loading your GitHub repositories...
+                <div className="rounded-[2px] border border-line bg-bg">
+                  <SkeletonList rows={4} />
                 </div>
               ) : !ghConnected ? (
                 <div className="rounded-[2px] border border-line bg-bg p-4 text-[12.5px] text-ink-2">
@@ -642,12 +648,15 @@ export function AddProjectModal({
 }
 
 export function ProjectsPage({
+  loaded,
   projects,
   boxes,
   onAddProject,
   onOpenProject,
   onNewBoxForProject,
 }: {
+  /** The first fleet load has come back; until then the list is a skeleton. */
+  loaded: boolean;
   projects: Project[];
   boxes: Box[];
   onAddProject: () => void;
@@ -686,7 +695,9 @@ export function ProjectsPage({
             </tr>
           </thead>
           <tbody className="divide-y divide-line text-[13.5px]">
-            {projects.length === 0 ? (
+            {!loaded ? (
+              <SkeletonRows cols={6} rows={3} rowHeightClass="h-11" />
+            ) : projects.length === 0 ? (
               <tr>
                 <td colSpan={6} className="px-5 py-10 text-center text-ink-3">
                   No projects registered yet. Click{" "}
@@ -964,17 +975,42 @@ export function ProjectDetailPage({
 
   if (loading && !detail) {
     return (
-      <div className="w-full">
-        <button
-          type="button"
-          onClick={onBack}
-          className="mb-4 inline-flex items-center gap-1.5 text-[12.5px] text-ink-2 hover:text-ink"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          Projects
-        </button>
-        <div className="rounded-[2px] border border-line bg-surface p-8 text-center text-[13px] text-ink-3">
-          Loading project...
+      <div className="w-full space-y-6">
+        <div>
+          <button
+            type="button"
+            onClick={onBack}
+            className="mb-3 inline-flex items-center gap-1.5 text-[12.5px] text-ink-2 hover:text-ink"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Projects
+          </button>
+          <div role="status" aria-label="Loading project" className="flex flex-wrap items-start justify-between gap-4">
+            <div className="min-w-0 flex-1">
+              <div className="flex h-[30px] items-center gap-2.5">
+                <SkeletonLine width="260px" className="h-[18px]" />
+                <SkeletonLine width="64px" className="h-[20px] opacity-60" />
+              </div>
+              <div className="mt-1 flex h-[19px] items-center">
+                <SkeletonLine width="320px" className="h-[12px] opacity-70" />
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <SkeletonLine width="96px" className="h-11" />
+              <SkeletonLine width="128px" className="h-11" />
+              <SkeletonLine width="80px" className="h-11" />
+            </div>
+          </div>
+        </div>
+        <div className="rounded-[2px] border border-line bg-surface p-5 space-y-3">
+          <SkeletonLine width="140px" className="h-[13px]" />
+          <SkeletonLine width="70%" className="h-[11px] opacity-70" />
+          <SkeletonLine width="52%" className="h-[11px] opacity-70" />
+        </div>
+        <div className="rounded-[2px] border border-line bg-surface p-5 space-y-3">
+          <SkeletonLine width="120px" className="h-[13px]" />
+          <SkeletonLine width="62%" className="h-[11px] opacity-70" />
+          <SkeletonLine width="44%" className="h-[11px] opacity-70" />
         </div>
       </div>
     );
