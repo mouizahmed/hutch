@@ -128,9 +128,11 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
   // Comparing two commits: picking the second, then the pair (older, newer).
   const [compareBase, setCompareBase] = useState<string | null>(null);
   const [compare, setCompare] = useState<{ from: string; to: string } | null>(null);
-  // A file's blame or history, opened from a diff or from Files (#/…/git?file=path).
+  // A file's blame or history, opened from a diff or from Files (/…/git?file=path).
   const [inspect, setInspect] = useState<{ path: string; view: InspectView } | null>(() => {
-    const file = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("file");
+    const file =
+      new URLSearchParams(window.location.search).get("file") ??
+      new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("file");
     return file ? { path: file, view: "history" } : null;
   });
   const openCommit = (sha: string) => {

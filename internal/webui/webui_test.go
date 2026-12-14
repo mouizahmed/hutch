@@ -62,3 +62,27 @@ func TestPWAFiles(t *testing.T) {
 		t.Error("index.html doesn't link the manifest and the Apple touch icon")
 	}
 }
+
+func TestSPAPathFallback(t *testing.T) {
+	h := Handler()
+	for _, p := range []string{"/machines", "/boxes/dev-1", "/boxes/dev-1/git?file=README.md", "/projects/github.com%2Fme%2Frepo"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+		if rec.Code != http.StatusOK {
+			t.Errorf("GET %s = %d; want 200", p, rec.Code)
+		}
+		if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "text/html") {
+			t.Errorf("GET %s Content-Type = %q; want text/html", p, ct)
+		}
+		if !strings.Contains(rec.Body.String(), `<div id="root">`) {
+			t.Errorf("GET %s did not return index.html", p)
+		}
+	}
+	for _, p := range []string{"/v1/boxes", "/v1", "/mcp"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s = %d; want 404", p, rec.Code)
+		}
+	}
+}
