@@ -54,7 +54,7 @@ The Projects page registers repositories and shows each one's template: the temp
 ## Everything else
 
 - **Snapshots:** checkpoints, durable backups, and template versions. See [backups and recovery](backups.md).
-- **Machines:** each machine's role, state, and room, and for admins the doctor, upgrades, and the lead's Tailscale node. See [several machines](machines.md).
+- **Machines:** each machine's role, state, and room, and for admins the doctor, upgrades, handing the lead to another machine (**Make lead**), and the lead's Tailscale node. See [several machines](machines.md) and [changing the lead](machines.md#changing-the-lead).
 - **Agents & Proxying:** agent logins and the model gateway. See [agents, logins, and MCPs](agents.md).
 - **Agent config, Config, API keys, and Events:** the user layer, effective settings by layer (filterable by project and machine) with fleet, user, and per-machine TOML editors, API tokens, and the machine's event log.
 
