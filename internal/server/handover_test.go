@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -291,5 +292,29 @@ func TestNextConsoleURL(t *testing.T) {
 	r = r.WithContext(context.WithValue(r.Context(), viaTailnetKey{}, true))
 	if got := s.nextConsoleURL(r, "w1", "10.0.0.5"); got != "http://hutch.tail1234.ts.net:7420/" {
 		t.Errorf("over the tailnet: %q", got)
+	}
+}
+
+// The handover's answer is whole before its handler returns, which is after
+// the tailnet node it went out on has stopped.
+func TestWriteJSONNowEndsTheAnswer(t *testing.T) {
+	release := make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSONNow(w, workerLeadHTTPResponse{ID: "w1", Name: "desktop"})
+		<-release
+	}))
+	defer ts.Close()
+	defer close(release)
+	resp, err := http.Get(ts.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var got workerLeadHTTPResponse
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil || got.Name != "desktop" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if b, err := io.ReadAll(resp.Body); err != nil || len(b) != 0 {
+		t.Fatalf("the body didn't end while the handler ran: %q %v", b, err)
 	}
 }
