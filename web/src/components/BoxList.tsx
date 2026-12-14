@@ -36,7 +36,7 @@ const groups: { key: BoxGroup; label: string }[] = [
 export function BoxList({ boxes, onOpen }: { boxes: Box[]; onOpen: (id: string) => void }) {
   if (boxes.length === 0) {
     return (
-      <div className="rounded-[2px] border border-line bg-surface px-5 py-10 text-center text-[14.5px] text-ink-3">
+      <div className="rounded-[2px] border border-line bg-surface px-5 py-10 text-center text-[13.5px] text-ink-3">
         No boxes match. Click <strong className="text-ink">New</strong> to boot one.
       </div>
     );
@@ -48,7 +48,7 @@ export function BoxList({ boxes, onOpen }: { boxes: Box[]; onOpen: (id: string) 
         if (list.length === 0) return null;
         return (
           <section key={key} aria-label={label}>
-            <h2 className="mb-2.5 flex items-center gap-2 text-[13px] font-medium tracking-[0.02em] text-ink-2 uppercase">
+            <h2 className="mb-2.5 flex items-center gap-2 text-[12.5px] font-medium tracking-[0.02em] text-ink-2 uppercase">
               {key === "needs" && <span className="h-2 w-2 rounded-full bg-accent" />}
               {label}
               <span className="font-mono text-ink-3">{list.length}</span>
@@ -94,15 +94,15 @@ function BoxRow({ box: b, onOpen }: { box: Box; onOpen: () => void }) {
       <span className={`h-2 w-2 shrink-0 self-start rounded-full ${boxStateDot(b.state)} mt-[7px]`} aria-hidden />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-          <span className="font-mono text-[14.5px] font-medium text-ink">{b.id}</span>
-          {b.project && <span className="font-mono text-[12.5px] text-ink-3">{b.project}</span>}
+          <span className="font-mono text-[13.5px] font-medium text-ink">{b.id}</span>
+          {b.project && <span className="font-mono text-[12px] text-ink-3">{b.project}</span>}
           {b.state !== "running" && (
-            <span className={`font-mono text-[12.5px] ${bad ? "text-err" : "text-sleep"}`}>{b.state}</span>
+            <span className={`font-mono text-[12px] ${bad ? "text-err" : "text-sleep"}`}>{b.state}</span>
           )}
         </div>
 
         {urgent.map((t) => (
-          <div key={t.n} className="mt-1.5 flex min-w-0 items-center gap-2 text-[13.5px]">
+          <div key={t.n} className="mt-1.5 flex min-w-0 items-center gap-2 text-[12.5px]">
             {t.agent ? (
               <AgentIcon agent={t.agent} className="h-4 w-4 shrink-0 text-ink-2" />
             ) : (
@@ -117,7 +117,7 @@ function BoxRow({ box: b, onOpen }: { box: Box; onOpen: () => void }) {
           </div>
         ))}
 
-        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[12.5px] text-ink-3">
+        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[12px] text-ink-3">
           <span>
             {b.branch || "main"}
             {(b.changes ?? 0) > 0 && ` · ${b.changes} chg`}

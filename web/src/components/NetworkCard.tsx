@@ -117,17 +117,17 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
   return (
     <div className="rounded-[2px] border border-line bg-surface">
       <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
-        <div className="flex items-center gap-2 text-[14px] font-medium text-ink">
+        <div className="flex items-center gap-2 text-[13px] font-medium text-ink">
           <Globe className="h-4 w-4 text-ink-2" />
           Network
         </div>
-        <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-line-2 px-2.5 py-1 text-[12px] text-ink-2">
+        <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-line-2 px-2.5 py-1 text-[11.5px] text-ink-2">
           {badgeLabel}
         </span>
       </div>
 
       <div className="space-y-5 p-5">
-        <div className="flex items-center gap-2.5 rounded-[2px] border border-line bg-surface-2 px-3.5 py-2.5 text-[12.5px] text-ink-2">
+        <div className="flex items-center gap-2.5 rounded-[2px] border border-line bg-surface-2 px-3.5 py-2.5 text-[12px] text-ink-2">
           <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-ink-3" />
           <span>
             {net?.source?.egress === "box"
@@ -139,7 +139,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
 
         {/* Outbound 3-way selector */}
         <div>
-          <div className="mb-2 text-[12px] text-ink-2">
+          <div className="mb-2 text-[11.5px] text-ink-2">
             Outbound <span className="text-ink-3">· what this box can connect to</span>
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -149,7 +149,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
                 setEgress("open");
                 setDomainErr(null);
               }}
-              className={`flex h-12 items-center justify-center gap-2.5 rounded-[2px] border text-[14.5px] transition ${
+              className={`flex h-12 items-center justify-center gap-2.5 rounded-[2px] border text-[13.5px] transition ${
                 egress === "open"
                   ? "border-accent-line bg-accent-bg font-medium text-ink"
                   : "border-line-2 bg-surface text-ink-2 hover:border-line-strong hover:text-ink"
@@ -164,7 +164,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
                 setEgress("deny");
                 setDomainErr(null);
               }}
-              className={`flex h-12 items-center justify-center gap-2.5 rounded-[2px] border text-[14.5px] transition ${
+              className={`flex h-12 items-center justify-center gap-2.5 rounded-[2px] border text-[13.5px] transition ${
                 egress === "deny"
                   ? "border-accent-line bg-accent-bg font-medium text-ink"
                   : "border-line-2 bg-surface text-ink-2 hover:border-line-strong hover:text-ink"
@@ -176,7 +176,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
             <button
               type="button"
               onClick={() => setEgress("allowlist")}
-              className={`flex h-12 items-center justify-center gap-2.5 rounded-[2px] border text-[14.5px] transition ${
+              className={`flex h-12 items-center justify-center gap-2.5 rounded-[2px] border text-[13.5px] transition ${
                 egress === "allowlist"
                   ? "border-accent-line bg-accent-bg font-medium text-ink"
                   : "border-line-2 bg-surface text-ink-2 hover:border-line-strong hover:text-ink"
@@ -188,7 +188,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
           </div>
 
           {egress === "deny" && (
-            <p className="mt-2 text-[12px] text-ink-3">
+            <p className="mt-2 text-[11.5px] text-ink-3">
               Only granted Auth v2 login hosts
               {net?.logins_hosts && net.logins_hosts.length > 0
                 ? ` (${net.logins_hosts.join(", ")})`
@@ -203,7 +203,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
                 {domains.map((d) => (
                   <span
                     key={d}
-                    className="inline-flex items-center gap-1.5 rounded-[2px] border border-line-2 bg-surface-2 px-2 py-0.5 font-mono text-[12px] text-ink"
+                    className="inline-flex items-center gap-1.5 rounded-[2px] border border-line-2 bg-surface-2 px-2 py-0.5 font-mono text-[11.5px] text-ink"
                   >
                     {d}
                     <button
@@ -235,10 +235,10 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
                     if (domainInput.trim()) addDomainsFromRaw(domainInput);
                   }}
                   placeholder="Add domain (e.g. github.com, *.npmjs.org)"
-                  className="min-w-[200px] flex-1 bg-transparent px-1 py-0.5 font-mono text-[12.5px] text-ink placeholder-ink-3"
+                  className="min-w-[200px] flex-1 bg-transparent px-1 py-0.5 font-mono text-[12px] text-ink placeholder-ink-3"
                 />
               </div>
-              {domainErr && <div className="mt-1.5 text-[12px] text-err">{domainErr}</div>}
+              {domainErr && <div className="mt-1.5 text-[11.5px] text-err">{domainErr}</div>}
               <p className="mt-2 text-[11.5px] text-ink-3">
                 Press Enter or comma to add. <span className="font-mono">*.example.com</span> matches subdomains. Granted login hosts always pass.
               </p>
@@ -248,14 +248,14 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
 
         {/* Inbound 2-way selector */}
         <div>
-          <div className="mb-2 text-[12px] text-ink-2">
+          <div className="mb-2 text-[11.5px] text-ink-2">
             Inbound <span className="text-ink-3">· who can reach this box's listening ports</span>
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <button
               type="button"
               onClick={() => setInbound("proxy")}
-              className={`flex h-12 items-center justify-center gap-2.5 rounded-[2px] border text-[14.5px] transition ${
+              className={`flex h-12 items-center justify-center gap-2.5 rounded-[2px] border text-[13.5px] transition ${
                 inbound === "proxy"
                   ? "border-accent-line bg-accent-bg font-medium text-ink"
                   : "border-line-2 bg-surface text-ink-2 hover:border-line-strong hover:text-ink"
@@ -267,7 +267,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
             <button
               type="button"
               onClick={() => setInbound("locked")}
-              className={`flex h-12 items-center justify-center gap-2.5 rounded-[2px] border text-[14.5px] transition ${
+              className={`flex h-12 items-center justify-center gap-2.5 rounded-[2px] border text-[13.5px] transition ${
                 inbound === "locked"
                   ? "border-accent-line bg-accent-bg font-medium text-ink"
                   : "border-line-2 bg-surface text-ink-2 hover:border-line-strong hover:text-ink"
@@ -277,13 +277,13 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
               Locked (SSH &amp; Console only)
             </button>
           </div>
-          <p className="mt-2 text-[12px] text-ink-3">
+          <p className="mt-2 text-[11.5px] text-ink-3">
             Listening ports open via hutchd's isolated preview origin to holders of this console session, a box-scoped key, or a share link. Locked also refuses share links.
           </p>
         </div>
 
         {error && (
-          <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-[12.5px] text-err">
+          <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-[12px] text-err">
             {error}
           </div>
         )}
@@ -293,7 +293,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
             type="button"
             disabled={!dirty || saving}
             onClick={() => void handleApply()}
-            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:border disabled:border-line-2 disabled:bg-surface disabled:text-ink-3 disabled:opacity-50"
+            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:border disabled:border-line-2 disabled:bg-surface disabled:text-ink-3 disabled:opacity-50"
           >
             <Check className="h-3.5 w-3.5" />
             {saving ? "Applying..." : "Apply"}
@@ -302,7 +302,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
             <button
               type="button"
               onClick={handleDiscard}
-              className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink-2 hover:border-line-strong hover:text-ink"
+              className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
             >
               Discard
             </button>

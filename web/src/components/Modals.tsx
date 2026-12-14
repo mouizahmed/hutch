@@ -55,7 +55,7 @@ export function ModalFrame({
     >
       <div className="max-h-[92%] w-full overflow-auto rounded-t-[2px] border border-line-2 bg-surface text-ink sm:max-w-[520px] sm:rounded-[2px]">
         <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
-          <h2 className="text-[14px] font-semibold">{title}</h2>
+          <h2 className="text-[13px] font-semibold">{title}</h2>
           <button
             type="button"
             aria-label="Close"
@@ -206,17 +206,17 @@ export function CreateBoxModal({
   };
 
   const seg = (on: boolean) =>
-    `h-11 rounded-[2px] border text-[14px] ${
+    `h-11 rounded-[2px] border text-[13px] ${
       on ? "border-accent-line bg-accent-bg font-medium text-ink" : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
     } disabled:opacity-40`;
-  const field = "h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink placeholder-ink-3";
-  const label = "mb-1.5 block text-[12px] font-medium text-ink-2";
+  const field = "h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3";
+  const label = "mb-1.5 block text-[11.5px] font-medium text-ink-2";
 
   return (
     <ModalFrame title="New box" footerHint="POST /v1/boxes" onClose={onClose}>
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
         {error && (
-          <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-[12.5px] text-err">
+          <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-[12px] text-err">
             {error}
           </div>
         )}
@@ -381,7 +381,7 @@ export function CreateBoxModal({
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
                 placeholder="What should the agent do?"
-                className="w-full rounded-[2px] border border-line-2 bg-bg p-2.5 text-[13px] text-ink placeholder-ink-3"
+                className="w-full rounded-[2px] border border-line-2 bg-bg p-2.5 text-[12.5px] text-ink placeholder-ink-3"
               />
             </div>
           </div>
@@ -412,15 +412,15 @@ export function CreateBoxModal({
               value={domainsRaw}
               onChange={(e) => setDomainsRaw(e.target.value)}
               placeholder="github.com, *.npmjs.org, proxy.golang.org"
-              className="w-full rounded-[2px] border border-line-2 bg-bg p-2.5 font-mono text-[12px] text-ink placeholder-ink-3"
+              className="w-full rounded-[2px] border border-line-2 bg-bg p-2.5 font-mono text-[11.5px] text-ink placeholder-ink-3"
             />
           </div>
         )}
 
         {plan && (
           <div className="rounded-[2px] border border-line bg-surface-2">
-            <div className="border-b border-line px-3 py-2 text-[12px] font-medium text-ink-2">Plan (nothing started)</div>
-            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 px-3 py-2.5 font-mono text-[12px]">
+            <div className="border-b border-line px-3 py-2 text-[11.5px] font-medium text-ink-2">Plan (nothing started)</div>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 px-3 py-2.5 font-mono text-[11.5px]">
               {[
                 ["Machine", plan.worker || "-"],
                 ["Why", plan.why],
@@ -439,7 +439,7 @@ export function CreateBoxModal({
               ))}
             </dl>
             {plan.warnings && plan.warnings.length > 0 && (
-              <div className="border-t border-line px-3 py-2 text-[12px] text-warn">{plan.warnings.join("; ")}</div>
+              <div className="border-t border-line px-3 py-2 text-[11.5px] text-warn">{plan.warnings.join("; ")}</div>
             )}
           </div>
         )}
@@ -450,7 +450,7 @@ export function CreateBoxModal({
             onClick={() => void handlePlan()}
             disabled={!canPlan || planning}
             title={!canPlan ? "Plans are for project boxes" : "hutch new --dry-run"}
-            className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink-2 hover:border-line-strong hover:text-ink disabled:opacity-40"
+            className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink disabled:opacity-40"
           >
             {planning ? "Planning..." : "Dry run"}
           </button>
@@ -458,14 +458,14 @@ export function CreateBoxModal({
             <button
               type="button"
               onClick={onClose}
-              className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink-2 hover:border-line-strong hover:text-ink"
+              className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={submitting || (sourceType === "box" && !fromBox) || (sourceType === "live" && !liveBoxAvailable)}
-              className="h-11 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+              className="h-11 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
             >
               {submitting ? "Creating..." : "Create box"}
             </button>
@@ -516,19 +516,19 @@ export function ForkModal({
     >
       <form onSubmit={(e) => void handleFork(e)} className="space-y-4">
         {error && (
-          <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-[12.5px] text-err">
+          <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-[12px] text-err">
             {error}
           </div>
         )}
 
         <div>
-          <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Source state</label>
+          <label className="mb-1.5 block text-[11.5px] font-medium text-ink-2">Source state</label>
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               disabled={box.state !== "running"}
               onClick={() => setFrom("now")}
-              className={`h-11 rounded-[2px] border text-[14px] ${
+              className={`h-11 rounded-[2px] border text-[13px] ${
                 from === "now"
                   ? "border-accent-line bg-accent-bg font-medium text-ink"
                   : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
@@ -539,7 +539,7 @@ export function ForkModal({
             <button
               type="button"
               onClick={() => setFrom("snapshot")}
-              className={`h-11 rounded-[2px] border text-[14px] ${
+              className={`h-11 rounded-[2px] border text-[13px] ${
                 from === "snapshot"
                   ? "border-accent-line bg-accent-bg font-medium text-ink"
                   : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
@@ -552,23 +552,23 @@ export function ForkModal({
 
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">New box name</label>
+            <label className="mb-1.5 block text-[11.5px] font-medium text-ink-2">New box name</label>
             <input
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink"
+              className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink"
             />
           </div>
           {box.project && (
             <div>
-              <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Branch</label>
+              <label className="mb-1.5 block text-[11.5px] font-medium text-ink-2">Branch</label>
               <input
                 type="text"
                 value={branch}
                 onChange={(e) => setBranch(e.target.value)}
                 placeholder={`hutch/${name.trim() || "<name>"}`}
-                className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink"
+                className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink"
               />
             </div>
           )}
@@ -576,30 +576,30 @@ export function ForkModal({
 
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">vCPUs</label>
+            <label className="mb-1.5 block text-[11.5px] font-medium text-ink-2">vCPUs</label>
             <input
               type="number"
               min={1}
               max={64}
               value={vcpus}
               onChange={(e) => setVcpus(e.target.value)}
-              className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink"
+              className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink"
             />
           </div>
           <div>
-            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">RAM (MiB)</label>
+            <label className="mb-1.5 block text-[11.5px] font-medium text-ink-2">RAM (MiB)</label>
             <input
               type="number"
               min={512}
               step={512}
               value={memMib}
               onChange={(e) => setMemMib(e.target.value)}
-              className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink"
+              className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink"
             />
           </div>
         </div>
 
-        <p className="text-[12px] text-ink-3">
+        <p className="text-[11.5px] text-ink-3">
           Made on {box.machine || "the source's machine"}, copy-on-write. Inherits network policy ({box.egress || "open"}) and login grants.
           {box.project && " The fork is backed up on its own and opens PRs against the same base."}
         </p>
@@ -608,14 +608,14 @@ export function ForkModal({
           <button
             type="button"
             onClick={onClose}
-            className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink-2 hover:border-line-strong hover:text-ink"
+            className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={submitting}
-            className="h-11 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+            className="h-11 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
           >
             {submitting ? "Forking..." : "Fork box"}
           </button>
@@ -658,7 +658,7 @@ export function RestoreSnapshotModal({
     >
       <form onSubmit={(e) => void handleRestore(e)} className="space-y-4">
         {error && (
-          <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-[12.5px] text-err">
+          <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-[12px] text-err">
             {error}
           </div>
         )}
@@ -666,7 +666,7 @@ export function RestoreSnapshotModal({
           <button
             type="button"
             onClick={() => setMode("new_box")}
-            className={`h-11 rounded-[2px] border text-[14px] ${
+            className={`h-11 rounded-[2px] border text-[13px] ${
               mode === "new_box"
                 ? "border-accent-line bg-accent-bg font-medium text-ink"
                 : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
@@ -678,7 +678,7 @@ export function RestoreSnapshotModal({
             type="button"
             disabled={snapshot.kind === "template"}
             onClick={() => setMode("in_place")}
-            className={`h-11 rounded-[2px] border text-[14px] ${
+            className={`h-11 rounded-[2px] border text-[13px] ${
               mode === "in_place"
                 ? "border-accent-line bg-accent-bg font-medium text-ink"
                 : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
@@ -690,12 +690,12 @@ export function RestoreSnapshotModal({
 
         {mode === "new_box" && (
           <div>
-            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">New box name</label>
+            <label className="mb-1.5 block text-[11.5px] font-medium text-ink-2">New box name</label>
             <input
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink"
+              className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink"
             />
           </div>
         )}
@@ -704,14 +704,14 @@ export function RestoreSnapshotModal({
           <button
             type="button"
             onClick={onClose}
-            className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink-2 hover:border-line-strong hover:text-ink"
+            className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={submitting}
-            className="h-11 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+            className="h-11 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
           >
             {submitting ? "Restoring..." : "Restore"}
           </button>
@@ -759,7 +759,7 @@ export function DeleteBoxModal({
       onClose={onClose}
     >
       <form onSubmit={(e) => void handleDelete(e)} className="space-y-4">
-        <div className="flex items-start gap-2.5 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-3 text-[12.5px] text-err">
+        <div className="flex items-start gap-2.5 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-3 text-[12px] text-err">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <div>
             Deletes box <span className="font-mono font-medium">{box.id}</span> and its local disk snapshot on{" "}
@@ -772,10 +772,10 @@ export function DeleteBoxModal({
           </div>
         </div>
 
-        {error && <div className="text-[12.5px] text-err">{error}</div>}
+        {error && <div className="text-[12px] text-err">{error}</div>}
 
         <div>
-          <label className="mb-1.5 block text-[12px] text-ink-2">
+          <label className="mb-1.5 block text-[11.5px] text-ink-2">
             Type <span className="font-mono text-ink">{box.id}</span> to confirm
           </label>
           <input
@@ -784,7 +784,7 @@ export function DeleteBoxModal({
             value={typed}
             onChange={(e) => setTyped(e.target.value)}
             placeholder={box.id}
-            className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink placeholder-ink-3"
+            className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3"
           />
         </div>
 
@@ -792,14 +792,14 @@ export function DeleteBoxModal({
           <button
             type="button"
             onClick={onClose}
-            className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink-2 hover:border-line-strong hover:text-ink"
+            className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={!confirmed || submitting}
-            className="h-11 rounded-[2px] border border-err-line bg-err px-4 text-[14px] font-medium text-white disabled:opacity-40"
+            className="h-11 rounded-[2px] border border-err-line bg-err px-4 text-[13px] font-medium text-white disabled:opacity-40"
           >
             {submitting ? "Deleting..." : "Delete permanently"}
           </button>
@@ -869,15 +869,15 @@ export function CreateKeyModal({
     >
       {minted ? (
         <div className="space-y-4">
-          <div className="rounded-[2px] border border-line-2 bg-surface-2 p-3.5 text-[12.5px] text-ink-2">
+          <div className="rounded-[2px] border border-line-2 bg-surface-2 p-3.5 text-[12px] text-ink-2">
             Key <span className="font-medium text-ink">{minted.token.name}</span> created. Copy this secret now — hutchd stores only its SHA-256 hash.
           </div>
           <div className="flex items-center gap-2 rounded-[2px] border border-line-2 bg-bg p-2.5">
-            <code className="flex-1 overflow-x-auto font-mono text-[12px] text-ink">{minted.secret}</code>
+            <code className="flex-1 overflow-x-auto font-mono text-[11.5px] text-ink">{minted.secret}</code>
             <button
               type="button"
               onClick={() => void copySecret()}
-              className="inline-flex h-11 items-center gap-1 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong"
+              className="inline-flex h-11 items-center gap-1 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong"
             >
               {copied ? <Check className="h-3.5 w-3.5 text-ok" /> : <Copy className="h-3.5 w-3.5" />}
               {copied ? "Copied" : "Copy"}
@@ -887,7 +887,7 @@ export function CreateKeyModal({
             <button
               type="button"
               onClick={onClose}
-              className="h-11 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover"
+              className="h-11 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover"
             >
               Done
             </button>
@@ -896,13 +896,13 @@ export function CreateKeyModal({
       ) : (
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           {error && (
-            <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-[12.5px] text-err">
+            <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-[12px] text-err">
               {error}
             </div>
           )}
 
           <div>
-            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Name</label>
+            <label className="mb-1.5 block text-[11.5px] font-medium text-ink-2">Name</label>
             <input
               type="text"
               required
@@ -910,12 +910,12 @@ export function CreateKeyModal({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="ci-runner"
-              className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 text-[14px] text-ink placeholder-ink-3"
+              className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 text-[13px] text-ink placeholder-ink-3"
             />
           </div>
 
           <div>
-            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Scopes</label>
+            <label className="mb-1.5 block text-[11.5px] font-medium text-ink-2">Scopes</label>
             <div className="flex flex-wrap gap-1.5">
               {SCOPES.map((s) => {
                 const disabled = Boolean(lockedBox && s === "admin");
@@ -926,7 +926,7 @@ export function CreateKeyModal({
                     type="button"
                     disabled={disabled}
                     onClick={() => toggleScope(s)}
-                    className={`rounded-[2px] border px-2.5 py-1 font-mono text-[12px] ${
+                    className={`rounded-[2px] border px-2.5 py-1 font-mono text-[11.5px] ${
                       on
                         ? "border-accent-line bg-accent-bg text-ink"
                         : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
@@ -941,24 +941,24 @@ export function CreateKeyModal({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Boxes</label>
+              <label className="mb-1.5 block text-[11.5px] font-medium text-ink-2">Boxes</label>
               <input
                 type="text"
                 disabled={Boolean(lockedBox)}
                 value={boxesRaw}
                 onChange={(e) => setBoxesRaw(e.target.value)}
                 placeholder="all boxes"
-                className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink placeholder-ink-3 disabled:opacity-60"
+                className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3 disabled:opacity-60"
               />
             </div>
             <div>
-              <label className="mb-1.5 block text-[12px] font-medium text-ink-2">TTL (optional)</label>
+              <label className="mb-1.5 block text-[11.5px] font-medium text-ink-2">TTL (optional)</label>
               <input
                 type="text"
                 value={ttl}
                 onChange={(e) => setTtl(e.target.value)}
                 placeholder="720h"
-                className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink placeholder-ink-3"
+                className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3"
               />
             </div>
           </div>
@@ -967,14 +967,14 @@ export function CreateKeyModal({
             <button
               type="button"
               onClick={onClose}
-              className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink-2 hover:border-line-strong hover:text-ink"
+              className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={submitting || !name.trim() || scopes.length === 0}
-              className="h-11 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+              className="h-11 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
             >
               {submitting ? "Creating..." : "Create key"}
             </button>
@@ -1036,7 +1036,7 @@ export function AddMachineModal({
       {result ? (
         <div className="space-y-4">
           {connectedWorker ? (
-            <div className="flex items-center gap-2 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2.5 text-[13px] text-ok">
+            <div className="flex items-center gap-2 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2.5 text-[12.5px] text-ok">
               <Check className="h-4 w-4" />
               <span>
                 Machine <span className="font-mono font-medium">{connectedWorker.name}</span> connected (
@@ -1044,7 +1044,7 @@ export function AddMachineModal({
               </span>
             </div>
           ) : (
-            <div className="flex items-center gap-2.5 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2.5 text-[12.5px] text-ink-2">
+            <div className="flex items-center gap-2.5 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2.5 text-[12px] text-ink-2">
               <span className="h-2 w-2 rounded-full bg-warn-dot animate-working" />
               <span>
                 Waiting for <span className="font-mono text-ink">{result.name}</span> to dial{" "}
@@ -1054,7 +1054,7 @@ export function AddMachineModal({
           )}
 
           <div>
-            <div className="mb-1.5 flex items-center justify-between text-[12px] font-medium text-ink-2">
+            <div className="mb-1.5 flex items-center justify-between text-[11.5px] font-medium text-ink-2">
               <span>Run on the new Linux host (if hutchd is installed)</span>
               <button
                 type="button"
@@ -1071,7 +1071,7 @@ export function AddMachineModal({
           </div>
 
           <div>
-            <div className="mb-1.5 flex items-center justify-between text-[12px] font-medium text-ink-2">
+            <div className="mb-1.5 flex items-center justify-between text-[11.5px] font-medium text-ink-2">
               <span>Or full install + join from your laptop over SSH</span>
               <button
                 type="button"
@@ -1091,7 +1091,7 @@ export function AddMachineModal({
             <button
               type="button"
               onClick={onClose}
-              className="h-11 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover"
+              className="h-11 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover"
             >
               Done
             </button>
@@ -1099,18 +1099,18 @@ export function AddMachineModal({
         </div>
       ) : (
         <form onSubmit={(e) => void handleMint(e)} className="space-y-4">
-          <p className="text-[12.5px] text-ink-2">
+          <p className="text-[12px] text-ink-2">
             Mint a one-time 15-minute enrollment token so another Linux host can join this fleet as a worker. Multi-machine fleets require an S3/R2 bucket (<span className="font-mono text-ink">hutch machine bucket</span>).
           </p>
 
           {error && (
-            <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-[12.5px] text-err">
+            <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-[12px] text-err">
               {error}
             </div>
           )}
 
           <div>
-            <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Machine name</label>
+            <label className="mb-1.5 block text-[11.5px] font-medium text-ink-2">Machine name</label>
             <input
               type="text"
               required
@@ -1118,29 +1118,29 @@ export function AddMachineModal({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="worker-02"
-              className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink"
+              className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink"
             />
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1.5 block text-[12px] font-medium text-ink-2">SSH host (optional)</label>
+              <label className="mb-1.5 block text-[11.5px] font-medium text-ink-2">SSH host (optional)</label>
               <input
                 type="text"
                 value={sshHost}
                 onChange={(e) => setSshHost(e.target.value)}
                 placeholder="ubuntu@worker-02"
-                className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink placeholder-ink-3"
+                className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3"
               />
             </div>
             <div>
-              <label className="mb-1.5 block text-[12px] font-medium text-ink-2">Lead address (optional)</label>
+              <label className="mb-1.5 block text-[11.5px] font-medium text-ink-2">Lead address (optional)</label>
               <input
                 type="text"
                 value={leadAddr}
                 onChange={(e) => setLeadAddr(e.target.value)}
                 placeholder="auto from browser host"
-                className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink placeholder-ink-3"
+                className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3"
               />
             </div>
           </div>
@@ -1149,14 +1149,14 @@ export function AddMachineModal({
             <button
               type="button"
               onClick={onClose}
-              className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink-2 hover:border-line-strong hover:text-ink"
+              className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={submitting || !name.trim()}
-              className="h-11 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+              className="h-11 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
             >
               {submitting ? "Generating..." : "Generate join command"}
             </button>
@@ -1190,7 +1190,7 @@ export function ShortcutsModal({ onClose }: { onClose: () => void }) {
     <ModalFrame title="Keyboard shortcuts" onClose={onClose}>
       <div className="divide-y divide-line">
         {rows.map(([keys, desc]) => (
-          <div key={keys} className="flex items-center justify-between py-2 text-[13px]">
+          <div key={keys} className="flex items-center justify-between py-2 text-[12.5px]">
             <span className="text-ink-2">{desc}</span>
             <kbd className="rounded-[2px] border border-line-2 bg-surface-2 px-2 py-0.5 font-mono text-[11.5px] text-ink">
               {keys}
@@ -1290,7 +1290,7 @@ export function MakeLeadModal({
     if (alive.current) setPhase({ step: "lost", to });
   };
 
-  const button = "h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink-2 hover:border-line-strong hover:text-ink";
+  const button = "h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink";
   return (
     <ModalFrame
       title={`Make ${target.name} the lead`}
@@ -1300,7 +1300,7 @@ export function MakeLeadModal({
       }}
     >
       {phase.step === "confirm" && (
-        <div className="space-y-4 text-[13.5px] text-ink-2">
+        <div className="space-y-4 text-[12.5px] text-ink-2">
           <ul className="list-disc space-y-1.5 pl-5">
             <li>
               Changes stop for a few seconds while {from} hands <span className="font-mono text-ink">{target.name}</span> the
@@ -1321,7 +1321,7 @@ export function MakeLeadModal({
               type="button"
               autoFocus
               onClick={() => void start()}
-              className="h-11 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover"
+              className="h-11 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover"
             >
               Make lead
             </button>
@@ -1329,7 +1329,7 @@ export function MakeLeadModal({
         </div>
       )}
       {(busy || phase.step === "moving") && (
-        <div role="status" className="space-y-3 text-[13.5px] text-ink-2">
+        <div role="status" className="space-y-3 text-[12.5px] text-ink-2">
           <div className="flex items-center gap-2.5 text-ink">
             <span className="h-2 w-2 animate-pulse rounded-full bg-warn-dot" />
             {phase.step === "handing" && <>Pausing changes and handing the lead to {target.name}...</>}
@@ -1360,7 +1360,7 @@ export function MakeLeadModal({
         </div>
       )}
       {phase.step === "done" && (
-        <div className="space-y-4 text-[13.5px] text-ink-2">
+        <div className="space-y-4 text-[12.5px] text-ink-2">
           <div className="flex items-center gap-2.5 text-ink">
             <Check className="h-4 w-4 text-ok" />
             {phase.to.name} leads. The console is connected to it.
@@ -1373,7 +1373,7 @@ export function MakeLeadModal({
         </div>
       )}
       {(phase.step === "no-console" || phase.step === "lost") && (
-        <div className="space-y-3 text-[13.5px] text-ink-2">
+        <div className="space-y-3 text-[12.5px] text-ink-2">
           <div className="text-ink">{phase.step === "no-console" ? `${phase.to.name} leads.` : `No answer from ${phase.to.name} as the lead yet.`}</div>
           {phase.step === "no-console" ? (
             <div>
@@ -1392,7 +1392,7 @@ export function MakeLeadModal({
       )}
       {phase.step === "error" && (
         <div className="space-y-4">
-          <div className="flex items-start gap-2.5 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-3 text-[12.5px] text-err">
+          <div className="flex items-start gap-2.5 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-3 text-[12px] text-err">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <div>{phase.error}</div>
           </div>

@@ -42,6 +42,7 @@ import {
 } from "../lib/api";
 import { copyText } from "../lib/clipboard";
 import { useLoad, type Load } from "../lib/hooks";
+import { isBehindLead } from "../lib/fleet";
 import {
   filterEffectiveSettings,
   formatWithheldValue,
@@ -106,13 +107,13 @@ function BucketGC({ onCollected }: { onCollected: () => void }) {
   }
 
   const preview = report?.dryRun && report.result.pruned + report.result.deleted > 0;
-  const button = "inline-flex h-11 items-center gap-1.5 rounded-[2px] border px-4 text-[14px] disabled:opacity-60";
+  const button = "inline-flex h-11 items-center gap-1.5 rounded-[2px] border px-4 text-[13px] disabled:opacity-60";
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3">
       <div>
-        <div className="text-[14px] font-medium text-ink">Garbage collection</div>
-        <div role="status" className="text-[13px] text-ink-2">
+        <div className="text-[13px] font-medium text-ink">Garbage collection</div>
+        <div role="status" className="text-[12.5px] text-ink-2">
           {report && (
             <>
               {report.dryRun ? "Would delete" : "Deleted"}{" "}
@@ -124,7 +125,7 @@ function BucketGC({ onCollected }: { onCollected: () => void }) {
           {busy === "preview" && "Checking the bucket…"}
           {busy === "delete" && "Deleting eligible objects…"}
         </div>
-        {error && <div role="alert" className="text-[13px] text-err">{error}</div>}
+        {error && <div role="alert" className="text-[12.5px] text-err">{error}</div>}
       </div>
       <div className="flex flex-wrap gap-2">
         {preview ? (
@@ -167,14 +168,14 @@ function BucketPanel({
 
   if (loading && !bucket) {
     return (
-      <div className="mb-6 rounded-[2px] border border-line bg-surface px-5 py-4 text-[14px] text-ink-3">
+      <div className="mb-6 rounded-[2px] border border-line bg-surface px-5 py-4 text-[13px] text-ink-3">
         Checking backup bucket...
       </div>
     );
   }
   if (error) {
     return (
-      <div className="mb-6 rounded-[2px] border border-err-line bg-err-bg px-5 py-4 text-[13.5px] text-err">
+      <div className="mb-6 rounded-[2px] border border-err-line bg-err-bg px-5 py-4 text-[12.5px] text-err">
         {error}
       </div>
     );
@@ -187,8 +188,8 @@ function BucketPanel({
         <div className="flex items-start gap-3">
           <Warning className="mt-0.5 h-4 w-4 shrink-0 text-warn" />
           <div>
-            <div className="text-[14.5px] font-medium text-ink">No backup bucket configured</div>
-            <p className="mt-1 text-[13px] text-ink-2">
+            <div className="text-[13.5px] font-medium text-ink">No backup bucket configured</div>
+            <p className="mt-1 text-[12.5px] text-ink-2">
               Losing this machine loses its boxes and templates. Set up a bucket from the CLI:{" "}
               <code className="font-mono text-ink">hutch machine bucket</code>
             </p>
@@ -197,7 +198,7 @@ function BucketPanel({
         <button
           type="button"
           onClick={copySetup}
-          className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 bg-bg px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
+          className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 bg-bg px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
         >
           <Copy className="h-3.5 w-3.5" />
           Copy command
@@ -214,17 +215,17 @@ function BucketPanel({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
         <div className="flex items-center gap-2.5">
           <span className={`h-2 w-2 rounded-full ${dotClass}`} />
-          <span className="text-[14px] font-medium text-ink">Backup bucket</span>
-          <span className="font-mono text-[13.5px] font-semibold text-ink">{bucket.name}</span>
+          <span className="text-[13px] font-medium text-ink">Backup bucket</span>
+          <span className="font-mono text-[12.5px] font-semibold text-ink">{bucket.name}</span>
         </div>
-        <span className="font-mono text-[12px] text-ink-3">
+        <span className="font-mono text-[11.5px] text-ink-3">
           CLI: hutch machine bucket
         </span>
       </div>
       <div className="grid grid-cols-2 gap-5 p-5 sm:grid-cols-3 lg:grid-cols-5">
         <div>
-          <div className="text-[12px] text-ink-3">Provider</div>
-          <div className="mt-1 text-[14px] text-ink">{bucket.provider || "S3-compatible"}</div>
+          <div className="text-[11.5px] text-ink-3">Provider</div>
+          <div className="mt-1 text-[13px] text-ink">{bucket.provider || "S3-compatible"}</div>
           {(bucket.endpoint || bucket.region) && (
             <div className="mt-0.5 truncate font-mono text-[11.5px] text-ink-3" title={bucket.endpoint || bucket.region}>
               {[bucket.region, bucket.endpoint].filter(Boolean).join(" · ")}
@@ -232,12 +233,12 @@ function BucketPanel({
           )}
         </div>
         <div>
-          <div className="text-[12px] text-ink-3">Bucket</div>
-          <div className="mt-1 font-mono text-[14px] text-ink">{bucket.name}</div>
+          <div className="text-[11.5px] text-ink-3">Bucket</div>
+          <div className="mt-1 font-mono text-[13px] text-ink">{bucket.name}</div>
         </div>
         <div>
-          <div className="text-[12px] text-ink-3">Versioning</div>
-          <div className="mt-1 inline-flex items-center gap-1.5 font-mono text-[14px] text-ink">
+          <div className="text-[11.5px] text-ink-3">Versioning</div>
+          <div className="mt-1 inline-flex items-center gap-1.5 font-mono text-[13px] text-ink">
             <span
               className={`h-1.5 w-1.5 rounded-full ${
                 versioningLabel === "enabled" ? "bg-ok-dot" : versioningLabel === "unknown" ? "bg-ink-3" : "bg-warn-dot"
@@ -247,21 +248,21 @@ function BucketPanel({
           </div>
         </div>
         <div>
-          <div className="text-[12px] text-ink-3">Object Lock</div>
-          <div className="mt-1 inline-flex items-center gap-1.5 font-mono text-[14px] text-ink">
+          <div className="text-[11.5px] text-ink-3">Object Lock</div>
+          <div className="mt-1 inline-flex items-center gap-1.5 font-mono text-[13px] text-ink">
             <span className={`h-1.5 w-1.5 rounded-full ${bucket.object_lock ? "bg-ok-dot" : "bg-ink-3"}`} />
             {bucket.object_lock ? "enabled" : "off"}
           </div>
         </div>
         <div>
-          <div className="text-[12px] text-ink-3">Last successful upload</div>
-          <div className="mt-1 font-mono text-[13px] text-ink">{formatUploadTime(bucket.last_upload)}</div>
+          <div className="text-[11.5px] text-ink-3">Last successful upload</div>
+          <div className="mt-1 font-mono text-[12.5px] text-ink">{formatUploadTime(bucket.last_upload)}</div>
         </div>
       </div>
       <BucketGC onCollected={onCollected} />
       {bucket.warning && (
         <div
-          className={`flex items-center gap-2 border-t border-line px-5 py-3 text-[13px] ${
+          className={`flex items-center gap-2 border-t border-line px-5 py-3 text-[12.5px] ${
             bucket.healthy ? "bg-surface-2 text-warn" : "bg-err-bg text-err"
           }`}
         >
@@ -309,15 +310,15 @@ export function SnapshotsPage({
     <div className="w-full">
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-[28px] font-medium tracking-[-0.02em]">Snapshots</h1>
-          <p className="mt-1 text-[14.5px] text-ink-2">
+          <h1 className="text-[18px] font-medium tracking-[-0.01em]">Snapshots</h1>
+          <p className="mt-1 text-[13.5px] text-ink-2">
             Local Firecracker checkpoints, durable S3 backups, and template versions.
           </p>
         </div>
         <button
           type="button"
           onClick={handleRefresh}
-          className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
+          className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
           Refresh
@@ -346,7 +347,7 @@ export function SnapshotsPage({
             key={k}
             type="button"
             onClick={() => setFilter(k)}
-            className={`h-11 border-r border-line px-4 text-[14px] last:border-r-0 ${
+            className={`h-11 border-r border-line px-4 text-[13px] last:border-r-0 ${
               filter === k ? "bg-accent-bg font-medium text-ink" : "text-ink-2 hover:bg-surface-2 hover:text-ink"
             }`}
           >
@@ -358,7 +359,7 @@ export function SnapshotsPage({
       <div className="overflow-x-auto rounded-[2px] border border-line bg-surface">
         <table className="w-full border-collapse text-left">
           <thead>
-            <tr className="border-b border-line text-[12px] font-medium text-ink-3">
+            <tr className="border-b border-line text-[11.5px] font-medium text-ink-3">
               <th className="px-5 py-3.5">Snapshot</th>
               <th className="px-5 py-3.5">Kind</th>
               <th className="px-5 py-3.5">Storage</th>
@@ -367,7 +368,7 @@ export function SnapshotsPage({
               <th className="px-5 py-3.5 text-right">Actions</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-line text-[14.5px]">
+          <tbody className="divide-y divide-line text-[13.5px]">
             {visible.length === 0 ? (
               <tr>
                 <td colSpan={6} className="px-4 py-6 text-center text-ink-3">
@@ -383,11 +384,11 @@ export function SnapshotsPage({
                       {s.kind}
                     </span>
                   </td>
-                  <td className="px-5 py-4 font-mono text-[12px] text-ink-2">
+                  <td className="px-5 py-4 font-mono text-[11.5px] text-ink-2">
                     {s.local ? "local" : "remote"} · bucket: {s.bucket}
                   </td>
-                  <td className="px-5 py-4 font-mono text-[12px] text-ink-2">{s.worker || "—"}</td>
-                  <td className="px-5 py-4 font-mono text-[12px] text-ink-2">
+                  <td className="px-5 py-4 font-mono text-[11.5px] text-ink-2">{s.worker || "—"}</td>
+                  <td className="px-5 py-4 font-mono text-[11.5px] text-ink-2">
                     {s.vcpus ? `${s.vcpus} vCPU / ${(s.mem_mib ?? 0) / 1024} GB` : "—"}
                   </td>
                   <td className="px-5 py-4 text-right">
@@ -395,14 +396,14 @@ export function SnapshotsPage({
                       <button
                         type="button"
                         onClick={() => onFork(s)}
-                        className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
+                        className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
                       >
                         Fork
                       </button>
                       <button
                         type="button"
                         onClick={() => onRestore(s)}
-                        className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
+                        className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
                       >
                         Restore
                       </button>
@@ -456,35 +457,15 @@ function MachineLogs({ id }: { id: string }) {
 
   return (
     <div className="border-t border-line p-5">
-      {error && <div className="mb-2 text-[13px] text-err">{error}</div>}
+      {error && <div className="mb-2 text-[12.5px] text-err">{error}</div>}
       <pre
         ref={box}
-        className="h-72 overflow-auto rounded-[2px] border border-line bg-surface-2 p-3 font-mono text-[12px] leading-[1.5] whitespace-pre-wrap text-ink-2"
+        className="h-72 overflow-auto rounded-[2px] border border-line bg-surface-2 p-3 font-mono text-[11.5px] leading-[1.5] whitespace-pre-wrap text-ink-2"
       >
         {lines.length > 0 ? lines.join("\n") : "Waiting for hutchd's log…"}
       </pre>
     </div>
   );
-}
-
-function parseSemver(v: string): [number, number, number, string] | null {
-  const m = /^v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(v.trim());
-  if (!m) return null;
-  return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] ?? ""];
-}
-
-function isBehindLead(w: Worker, lead?: Worker): boolean {
-  if (!lead || w.lead || !w.version || !lead.version) return false;
-  const a = parseSemver(w.version);
-  const b = parseSemver(lead.version);
-  if (!a || !b) return false;
-  for (let i = 0; i < 3; i++) {
-    if (a[i] !== b[i]) return (a[i] as number) < (b[i] as number);
-  }
-  if (a[3] === b[3]) return false;
-  if (a[3] === "") return false;
-  if (b[3] === "") return true;
-  return a[3] < b[3];
 }
 
 function groupChecksByArea(checks: DoctorCheck[]): Array<{ area: string; checks: DoctorCheck[] }> {
@@ -538,14 +519,14 @@ function MachineDoctorPanel({
     <section ref={panelRef} id="machine-doctor" className="mt-10">
       <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h2 className="text-[20px] font-medium tracking-[-0.01em]">Doctor</h2>
-          <p className="mt-1 text-[14px] text-ink-2">
+          <h2 className="text-[18px] font-medium tracking-[-0.01em]">Doctor</h2>
+          <p className="mt-1 text-[13px] text-ink-2">
             Checks config, logins, bucket, machines, and box placement.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           {doctor && (
-            <div className="flex flex-wrap items-center gap-2 font-mono text-[12px] text-ink-3">
+            <div className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-ink-3">
               <span className="text-ok">{okCount} ok</span>
               <span>·</span>
               <span className={warnCount > 0 ? "text-warn" : ""}>{warnCount} warn</span>
@@ -563,7 +544,7 @@ function MachineDoctorPanel({
             type="button"
             disabled={loading}
             onClick={onRerun}
-            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
+            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
             {loading ? "Running..." : "Re-run"}
@@ -572,37 +553,37 @@ function MachineDoctorPanel({
       </div>
 
       {load.status === "error" && (
-        <div className="mb-4 rounded-[2px] border border-err-line bg-err-bg px-4 py-3 text-[13px] text-err">
+        <div className="mb-4 rounded-[2px] border border-err-line bg-err-bg px-4 py-3 text-[12.5px] text-err">
           {load.error}
         </div>
       )}
 
       {!doctor ? (
         loading && (
-          <div className="rounded-[2px] border border-line bg-surface p-8 text-center text-[14px] text-ink-3">
+          <div className="rounded-[2px] border border-line bg-surface p-8 text-center text-[13px] text-ink-3">
             Running machine doctor...
           </div>
         )
       ) : groups.length === 0 ? (
-        <div className="rounded-[2px] border border-line bg-surface p-8 text-center text-[14px] text-ink-3">
+        <div className="rounded-[2px] border border-line bg-surface p-8 text-center text-[13px] text-ink-3">
           No checks returned.
         </div>
       ) : (
         <div className="space-y-4">
           {groups.map((g) => (
             <div key={g.area} className="rounded-[2px] border border-line bg-surface">
-              <div className="border-b border-line px-5 py-2.5 font-mono text-[12px] font-medium text-ink-3">
+              <div className="border-b border-line px-5 py-2.5 font-mono text-[11.5px] font-medium text-ink-3">
                 {g.area}
               </div>
               <div className="divide-y divide-line">
                 {g.checks.map((c, idx) => (
-                  <div key={`${g.area}-${c.name}-${idx}`} className="px-5 py-3.5 text-[13.5px]">
+                  <div key={`${g.area}-${c.name}-${idx}`} className="px-5 py-3.5 text-[12.5px]">
                     <div className="flex flex-wrap items-center gap-2">
                       <DoctorStatusBadge status={c.status} />
                       <span className="font-mono font-medium text-ink">{c.name}</span>
                     </div>
                     {c.detail && <div className="mt-1 break-words text-ink-2">{c.detail}</div>}
-                    {c.fix && <div className="mt-1 break-words font-mono text-[12px] text-ink-3">Fix: {c.fix}</div>}
+                    {c.fix && <div className="mt-1 break-words font-mono text-[11.5px] text-ink-3">Fix: {c.fix}</div>}
                   </div>
                 ))}
               </div>
@@ -781,13 +762,13 @@ export function MachinesPage({
     <div className="w-full">
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-[28px] font-medium tracking-[-0.02em]">Machines</h1>
-          <p className="mt-1 text-[14.5px] text-ink-2">
+          <h1 className="text-[18px] font-medium tracking-[-0.01em]">Machines</h1>
+          <p className="mt-1 text-[13.5px] text-ink-2">
             Self-hosted worker nodes, memory reservations, and disk pools.
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <span className="font-mono text-[12px] text-ink-3">{workers.length} total</span>
+          <span className="font-mono text-[11.5px] text-ink-3">{workers.length} total</span>
           {canLogs && (
             <>
               <button
@@ -796,7 +777,7 @@ export function MachinesPage({
                   doctorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
                   void reloadDoctor();
                 }}
-                className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
+                className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
               >
                 <ShieldCheck className="h-3.5 w-3.5" />
                 Doctor
@@ -809,7 +790,7 @@ export function MachinesPage({
                   }
                   setUpgradeOpen((v) => !v);
                 }}
-                className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14.5px] font-medium text-ink hover:border-line-strong hover:bg-surface-2"
+                className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13.5px] font-medium text-ink hover:border-line-strong hover:bg-surface-2"
               >
                 Upgrade
               </button>
@@ -818,7 +799,7 @@ export function MachinesPage({
           <button
             type="button"
             onClick={onAddMachine}
-            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[14.5px] font-medium text-cta-ink hover:bg-cta-hover"
+            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[13.5px] font-medium text-cta-ink hover:bg-cta-hover"
           >
             <Plus className="h-3.5 w-3.5" />
             Add machine
@@ -836,7 +817,7 @@ export function MachinesPage({
           className="mb-5 flex flex-wrap items-end justify-between gap-3 rounded-[2px] border border-line bg-surface p-4"
         >
           <div className="min-w-[240px] flex-1">
-            <label htmlFor="upgrade-version" className="block text-[12px] font-medium text-ink-2">
+            <label htmlFor="upgrade-version" className="block text-[11.5px] font-medium text-ink-2">
               Target release version
             </label>
             <input
@@ -845,20 +826,20 @@ export function MachinesPage({
               value={upgradeVersion}
               onChange={(e) => setUpgradeVersion(e.target.value)}
               placeholder={lead?.version || "v0.3.0"}
-              className="mt-1.5 h-10 w-full rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[13.5px] text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none"
+              className="mt-1.5 h-10 w-full rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none"
             />
           </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setUpgradeOpen(false)}
-              className="h-10 rounded-[2px] border border-line-2 px-3.5 text-[13.5px] text-ink hover:border-line-strong hover:bg-surface-2"
+              className="h-10 rounded-[2px] border border-line-2 px-3.5 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="h-10 rounded-[2px] bg-cta px-4 text-[13.5px] font-medium text-cta-ink hover:bg-cta-hover"
+              className="h-10 rounded-[2px] bg-cta px-4 text-[12.5px] font-medium text-cta-ink hover:bg-cta-hover"
             >
               Start upgrade
             </button>
@@ -867,7 +848,7 @@ export function MachinesPage({
       )}
 
       {workers.length > 0 && (
-        <details className="mb-4 text-[13.5px]">
+        <details className="mb-4 text-[12.5px]">
           <summary className="w-fit cursor-pointer text-ink-2">Check a custom box size</summary>
           <form
             className="mt-2 flex flex-wrap items-end gap-2.5"
@@ -895,14 +876,14 @@ export function MachinesPage({
       )}
 
       {capacity.status === "error" && (
-        <p role="alert" className="mb-4 text-[13.5px] text-err">
+        <p role="alert" className="mb-4 text-[12.5px] text-err">
           Box capacity unavailable. {capacity.error}
         </p>
       )}
 
       <div className="space-y-4">
         {workers.length === 0 ? (
-          <div className="rounded-[2px] border border-line bg-surface p-8 text-center text-[14.5px] text-ink-3">
+          <div className="rounded-[2px] border border-line bg-surface p-8 text-center text-[13.5px] text-ink-3">
             No worker machines connected.
           </div>
         ) : (
@@ -932,7 +913,7 @@ export function MachinesPage({
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
                   <div className="flex items-center gap-2.5">
                     <span className={`h-2 w-2 rounded-full ${w.online ? "bg-ok-dot" : "bg-err"}`} />
-                    <span className="font-mono text-[14px] font-semibold text-ink">{w.name}</span>
+                    <span className="font-mono text-[13px] font-semibold text-ink">{w.name}</span>
                     {w.lead && (
                       <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-[11px] text-ink-2">
                         lead
@@ -948,7 +929,7 @@ export function MachinesPage({
                         behind lead
                       </span>
                     )}
-                    <span className="font-mono text-[12px] text-ink-3">
+                    <span className="font-mono text-[11.5px] text-ink-3">
                       {w.class || w.arch || "linux"} · {w.version || "dev"}
                     </span>
                   </div>
@@ -957,7 +938,7 @@ export function MachinesPage({
                       <button
                         type="button"
                         onClick={() => onUpgrade(lead?.version)}
-                        className="h-11 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover"
+                        className="h-11 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover"
                       >
                         Upgrade
                       </button>
@@ -967,7 +948,7 @@ export function MachinesPage({
                       aria-label={`Copy SSH for ${w.name}`}
                       onClick={() => void copyText(sshCommand).then(() => onNotify(`Copied ${sshCommand}`),
                         (err: unknown) => onNotify(errText(err, "Failed to copy command")))}
-                      className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
+                      className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
                     >
                       <Copy className="h-3.5 w-3.5" />
                       Copy SSH
@@ -976,7 +957,7 @@ export function MachinesPage({
                       <button
                         type="button"
                         onClick={() => setLogsId(logsId === w.id ? null : w.id)}
-                        className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
+                        className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
                       >
                         {logsId === w.id ? "Hide logs" : "Logs"}
                       </button>
@@ -987,7 +968,7 @@ export function MachinesPage({
                         disabled={!!lead && w.version !== lead.version}
                         title={lead && w.version !== lead.version ? `Upgrade ${w.name} to ${lead.version ?? "the lead's version"} first` : undefined}
                         onClick={() => setLeadTarget(w)}
-                        className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
+                        className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
                       >
                         Make lead
                       </button>
@@ -996,7 +977,7 @@ export function MachinesPage({
                       type="button"
                       disabled={busyId === w.id}
                       onClick={() => void toggleDrain(w)}
-                      className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
+                      className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
                     >
                       {w.draining ? "Undrain" : "Drain"}
                     </button>
@@ -1005,7 +986,7 @@ export function MachinesPage({
                         type="button"
                         disabled={busyId === w.id}
                         onClick={() => void handleRemove(w)}
-                        className="inline-flex h-11 items-center gap-1 rounded-[2px] border border-line-2 px-4 text-[14px] text-err hover:border-err-line hover:bg-err-bg disabled:opacity-45"
+                        className="inline-flex h-11 items-center gap-1 rounded-[2px] border border-line-2 px-4 text-[13px] text-err hover:border-err-line hover:bg-err-bg disabled:opacity-45"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                         Remove
@@ -1016,18 +997,18 @@ export function MachinesPage({
 
                 <div className="grid grid-cols-1 gap-5 p-5 sm:grid-cols-3">
                   <div>
-                    <div className="text-[12px] text-ink-3">CPU &amp; boxes</div>
-                    <div className="mt-1 font-mono text-[14.5px] text-ink">
+                    <div className="text-[11.5px] text-ink-3">CPU &amp; boxes</div>
+                    <div className="mt-1 font-mono text-[13.5px] text-ink">
                       {w.cpus} cores · {running} running / {hosted.length} total
                     </div>
-                    <div className="mt-1.5 font-mono text-[12px] text-ink-2">
+                    <div className="mt-1.5 font-mono text-[11.5px] text-ink-2">
                       {w.load
                         ? `load ${w.load.load1.toFixed(2)} / ${w.load.load5.toFixed(2)} / ${w.load.load15.toFixed(2)}`
                         : "load —"}
                     </div>
                   </div>
                   <div>
-                    <div className="flex items-center justify-between text-[12px] text-ink-3">
+                    <div className="flex items-center justify-between text-[11.5px] text-ink-3">
                       <span>Memory</span>
                       <span className="font-mono text-ink-2">
                         {formatGiB(w.used_mib ?? 0)} / {formatGiB(w.reserved_mib ?? 0)} res / {formatGiB(w.mem_mib)}
@@ -1038,7 +1019,7 @@ export function MachinesPage({
                       <div className="absolute inset-y-0 left-0 bg-accent" style={{ width: `${usedPct}%` }} />
                     </div>
                     <div
-                      className={`mt-1.5 font-mono text-[12px] ${
+                      className={`mt-1.5 font-mono text-[11.5px] ${
                         psiSome !== undefined && psiSome >= 10
                           ? "text-err"
                           : psiSome !== undefined && psiSome >= 5
@@ -1052,7 +1033,7 @@ export function MachinesPage({
                     </div>
                   </div>
                   <div>
-                    <div className="flex items-center justify-between text-[12px] text-ink-3">
+                    <div className="flex items-center justify-between text-[11.5px] text-ink-3">
                       <span>Disk</span>
                       <span className="font-mono text-ink-2">
                         {diskTotal > 0
@@ -1111,14 +1092,14 @@ export function MachinesPage({
                   </div>
                 )}
                 <section aria-label={`Box capacity on ${w.name}`} className="border-t border-line px-5 py-4">
-                  <h2 className="text-[14px] font-medium text-ink">Box sizes</h2>
+                  <h2 className="text-[13px] font-medium text-ink">Box sizes</h2>
                   {!w.online || !w.mem_mib ? (
-                    <p className="mt-2 text-[13px] text-ink-3">{w.online ? "No capacity reported" : "Machine offline"}</p>
+                    <p className="mt-2 text-[12.5px] text-ink-3">{w.online ? "No capacity reported" : "Machine offline"}</p>
                   ) : capacity.status !== "error" && !capacity.data ? (
-                    <p className="mt-2 text-[13px] text-ink-3">Loading capacity…</p>
+                    <p className="mt-2 text-[12.5px] text-ink-3">Loading capacity…</p>
                   ) : capacity.status !== "error" && capacity.data && (
                     <>
-                      <p className="mt-1 text-[13px] text-ink-3">
+                      <p className="mt-1 text-[12.5px] text-ink-3">
                         Estimated additional boxes at full memory use.
                         {capacity.data.some((size) => size.caps?.includes(w.name)) &&
                           " gVisor may fit more when boxes use less than their caps."}
@@ -1127,7 +1108,7 @@ export function MachinesPage({
                         {capacity.data.map((size) => {
                           const count = size.fits[w.name];
                           return (
-                            <li key={`${size.cpu}/${size.memory}`} className="rounded-[2px] border border-line p-2.5 text-[13px]">
+                            <li key={`${size.cpu}/${size.memory}`} className="rounded-[2px] border border-line p-2.5 text-[12.5px]">
                               <div className="font-mono text-ink">{size.cpu} vCPU, {size.memory}</div>
                               <div className={count ? "text-ink" : "text-ink-3"}>
                                 {typeof count === "number" ? `${count} fit` : "Unavailable"}
@@ -1181,15 +1162,15 @@ export function APIKeysPage({
     <div className="w-full">
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-[28px] font-medium tracking-[-0.02em]">API keys</h1>
-          <p className="mt-1 text-[14.5px] text-ink-2">
+          <h1 className="text-[18px] font-medium tracking-[-0.01em]">API keys</h1>
+          <p className="mt-1 text-[13.5px] text-ink-2">
             Bearer tokens for <span className="font-mono">/v1</span> and <span className="font-mono">/mcp</span>. Secrets show once; hutchd stores only a hash.
           </p>
         </div>
         <button
           type="button"
           onClick={onCreateKey}
-          className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[14.5px] font-medium text-cta-ink hover:bg-cta-hover"
+          className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[13.5px] font-medium text-cta-ink hover:bg-cta-hover"
         >
           <Plus className="h-3.5 w-3.5" />
           Create key
@@ -1199,7 +1180,7 @@ export function APIKeysPage({
       <div className="overflow-x-auto rounded-[2px] border border-line bg-surface">
         <table className="w-full border-collapse text-left">
           <thead>
-            <tr className="border-b border-line text-[12px] font-medium text-ink-3">
+            <tr className="border-b border-line text-[11.5px] font-medium text-ink-3">
               <th className="px-5 py-3.5">Name</th>
               <th className="px-5 py-3.5">Scopes</th>
               <th className="px-5 py-3.5">Boxes</th>
@@ -1208,7 +1189,7 @@ export function APIKeysPage({
               <th className="px-5 py-3.5 text-right"></th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-line text-[14.5px]">
+          <tbody className="divide-y divide-line text-[13.5px]">
             {tokens.length === 0 ? (
               <tr>
                 <td colSpan={6} className="px-4 py-6 text-center text-ink-3">
@@ -1221,7 +1202,7 @@ export function APIKeysPage({
                 return (
                   <tr key={tok.id} className="hover:bg-surface-2">
                     <td className="px-5 py-4">
-                      <div className="font-mono text-[14.5px] font-medium text-ink">{tok.name}</div>
+                      <div className="font-mono text-[13.5px] font-medium text-ink">{tok.name}</div>
                       <div className="font-mono text-[11px] text-ink-3">
                         {tok.id} · created {new Date(tok.created).toLocaleDateString()}
                       </div>
@@ -1238,13 +1219,13 @@ export function APIKeysPage({
                         ))}
                       </div>
                     </td>
-                    <td className="px-5 py-4 font-mono text-[12px] text-ink-2">
+                    <td className="px-5 py-4 font-mono text-[11.5px] text-ink-2">
                       {tok.boxes && tok.boxes.length > 0 ? tok.boxes.join(", ") : "all"}
                     </td>
-                    <td className="px-5 py-4 text-[12.5px] text-ink-2">
+                    <td className="px-5 py-4 text-[12px] text-ink-2">
                       {tok.last_used ? new Date(tok.last_used).toLocaleString() : "never"}
                     </td>
-                    <td className="px-5 py-4 text-[12.5px] text-ink-2">
+                    <td className="px-5 py-4 text-[12px] text-ink-2">
                       {tok.expires ? new Date(tok.expires).toLocaleDateString() : "never"}
                     </td>
                     <td className="px-5 py-4 text-right">
@@ -1256,7 +1237,7 @@ export function APIKeysPage({
                         <button
                           type="button"
                           onClick={() => void handleRevoke(tok)}
-                          className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-err hover:border-err-line hover:bg-err-bg"
+                          className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-err hover:border-err-line hover:bg-err-bg"
                         >
                           Revoke
                         </button>
@@ -1326,8 +1307,8 @@ function WebhooksSection({ onNotify }: { onNotify: (msg: string) => void }) {
 
   return (
     <div className="mt-10">
-      <h2 className="text-[20px] font-medium tracking-[-0.01em]">Webhooks</h2>
-      <p className="mt-1 text-[14.5px] text-ink-2">
+      <h2 className="text-[18px] font-medium tracking-[-0.01em]">Webhooks</h2>
+      <p className="mt-1 text-[13.5px] text-ink-2">
         hutchd posts each box event to these URLs as a <span className="font-mono">hutch events --json</span> line, signed with the
         endpoint&apos;s secret in <span className="font-mono">Hutch-Signature</span>. Failed deliveries are retried for about 7 minutes.
       </p>
@@ -1340,19 +1321,19 @@ function WebhooksSection({ onNotify }: { onNotify: (msg: string) => void }) {
             onChange={(e) => setUrl(e.target.value)}
             placeholder="https://example.com/hutch"
             aria-label="Webhook URL"
-            className="h-11 min-w-[240px] flex-1 rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink placeholder-ink-3"
+            className="h-11 min-w-[240px] flex-1 rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3"
           />
           <button
             type="button"
             disabled={!url.trim() || busy === "add"}
             onClick={() => void add()}
-            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[14.5px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-50"
+            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[13.5px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-50"
           >
             <Plus className="h-3.5 w-3.5" />
             Add webhook
           </button>
         </div>
-        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-[13px] text-ink-2">
+        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-[12.5px] text-ink-2">
           {WEBHOOK_EVENTS.map((ev) => (
             <label key={ev} className="inline-flex items-center gap-1.5 font-mono">
               <input
@@ -1366,18 +1347,18 @@ function WebhooksSection({ onNotify }: { onNotify: (msg: string) => void }) {
           <span className="text-ink-3">(none checked: all)</span>
         </div>
         {secret && (
-          <div className="mt-3 rounded-[2px] border border-line-2 bg-bg p-3 text-[13px]">
+          <div className="mt-3 rounded-[2px] border border-line-2 bg-bg p-3 text-[12.5px]">
             <div className="text-ink-2">Secret, shown once:</div>
             <div className="mt-1 flex flex-wrap items-center gap-2">
               <code className="break-all font-mono text-ink">{secret}</code>
               <button
                 type="button"
                 onClick={() => void copyText(secret).then(() => onNotify("Copied webhook secret"))}
-                className="h-9 rounded-[2px] border border-line-2 px-3 text-[13px] text-ink-2 hover:bg-surface-2"
+                className="h-9 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink-2 hover:bg-surface-2"
               >
                 Copy
               </button>
-              <button type="button" onClick={() => setSecret(null)} className="h-9 px-2 text-[13px] text-ink-3">
+              <button type="button" onClick={() => setSecret(null)} className="h-9 px-2 text-[12.5px] text-ink-3">
                 Done
               </button>
             </div>
@@ -1388,14 +1369,14 @@ function WebhooksSection({ onNotify }: { onNotify: (msg: string) => void }) {
       <div className="mt-4 overflow-x-auto rounded-[2px] border border-line bg-surface">
         <table className="w-full border-collapse text-left">
           <thead>
-            <tr className="border-b border-line text-[12px] font-medium text-ink-3">
+            <tr className="border-b border-line text-[11.5px] font-medium text-ink-3">
               <th className="px-5 py-3.5">URL</th>
               <th className="px-5 py-3.5">Events</th>
               <th className="px-5 py-3.5">Last delivery</th>
               <th className="px-5 py-3.5 text-right"></th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-line text-[14.5px]">
+          <tbody className="divide-y divide-line text-[13.5px]">
             {hooks.length === 0 ? (
               <tr>
                 <td colSpan={4} className="px-4 py-6 text-center text-ink-3">
@@ -1406,17 +1387,17 @@ function WebhooksSection({ onNotify }: { onNotify: (msg: string) => void }) {
               hooks.map((h) => (
                 <tr key={h.id} className="hover:bg-surface-2">
                   <td className="px-5 py-4">
-                    <div className="break-all font-mono text-[14px] text-ink">{h.url}</div>
+                    <div className="break-all font-mono text-[13px] text-ink">{h.url}</div>
                     <div className="font-mono text-[11px] text-ink-3">{h.id}</div>
                   </td>
-                  <td className="px-5 py-4 font-mono text-[12px] text-ink-2">{h.events.length > 0 ? h.events.join(", ") : "all"}</td>
-                  <td className={`px-5 py-4 text-[12.5px] ${h.last_error ? "text-err" : "text-ink-2"}`}>{lastDelivery(h)}</td>
+                  <td className="px-5 py-4 font-mono text-[11.5px] text-ink-2">{h.events.length > 0 ? h.events.join(", ") : "all"}</td>
+                  <td className={`px-5 py-4 text-[12px] ${h.last_error ? "text-err" : "text-ink-2"}`}>{lastDelivery(h)}</td>
                   <td className="whitespace-nowrap px-5 py-4 text-right">
                     <button
                       type="button"
                       disabled={busy === h.id}
                       onClick={() => void test(h)}
-                      className="mr-2 h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink-2 hover:bg-surface-2 disabled:opacity-50"
+                      className="mr-2 h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:bg-surface-2 disabled:opacity-50"
                     >
                       Test
                     </button>
@@ -1424,7 +1405,7 @@ function WebhooksSection({ onNotify }: { onNotify: (msg: string) => void }) {
                       type="button"
                       disabled={busy === h.id}
                       onClick={() => remove(h)}
-                      className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-err hover:border-err-line hover:bg-err-bg disabled:opacity-50"
+                      className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-err hover:border-err-line hover:bg-err-bg disabled:opacity-50"
                     >
                       Remove
                     </button>
@@ -1521,22 +1502,22 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
       )}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-[28px] font-medium tracking-[-0.02em]">Agents &amp; Proxying</h1>
-          <p className="mt-1 text-[14.5px] text-ink-2">
+          <h1 className="text-[18px] font-medium tracking-[-0.01em]">Agents &amp; Proxying</h1>
+          <p className="mt-1 text-[13.5px] text-ink-2">
             Auth v2 zero-secret broker and coding agent adapters with synced skills.
           </p>
         </div>
         <button
           type="button"
           onClick={() => void load()}
-          className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
+          className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
           Refresh
         </button>
       </div>
 
-      <div className="flex items-center gap-2.5 rounded-[2px] border border-line bg-surface-2 px-5 py-4 text-[14.5px] text-ink-2">
+      <div className="flex items-center gap-2.5 rounded-[2px] border border-line bg-surface-2 px-5 py-4 text-[13.5px] text-ink-2">
         <ShieldCheck className="h-4 w-4 shrink-0 text-ok-dot" />
         <span>
           <strong className="font-medium text-ink">0 secrets in boxes.</strong> OAuth tokens and API keys remain sealed on hutchd and are injected on the wire by the per-box HTTPS proxy.
@@ -1545,12 +1526,12 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
 
       <div className="overflow-x-auto rounded-[2px] border border-line bg-surface">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
-          <span className="text-[13.5px] font-medium">Auth broker logins</span>
+          <span className="text-[12.5px] font-medium">Auth broker logins</span>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
               onClick={() => setLoggingIn("")}
-              className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+              className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
             >
               <KeyRound className="h-3.5 w-3.5" />
               Log in
@@ -1558,7 +1539,7 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
             <button
               type="button"
               onClick={() => setSealing("api_key")}
-              className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+              className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
             >
               <Plus className="h-3.5 w-3.5" />
               API key
@@ -1566,7 +1547,7 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
             <button
               type="button"
               onClick={() => setSealing("provider")}
-              className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+              className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
             >
               <Plus className="h-3.5 w-3.5" />
               Provider
@@ -1575,7 +1556,7 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
         </div>
         <table className="w-full border-collapse text-left">
           <thead>
-            <tr className="border-b border-line text-[12px] font-medium text-ink-3">
+            <tr className="border-b border-line text-[11.5px] font-medium text-ink-3">
               <th className="px-5 py-3.5">Provider</th>
               <th className="px-5 py-3.5">Kind</th>
               <th className="px-5 py-3.5">Protocol</th>
@@ -1584,7 +1565,7 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
               <th className="px-5 py-3.5 text-right"></th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-line text-[14.5px]">
+          <tbody className="divide-y divide-line text-[13.5px]">
             {entries.length === 0 ? (
               <tr>
                 <td colSpan={6} className="px-4 py-6 text-center text-ink-3">
@@ -1609,11 +1590,11 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
                         {e.name}
                       </span>
                     </td>
-                    <td className="px-5 py-4 font-mono text-[12px] text-ink-2">{e.kind || "—"}</td>
-                    <td className="px-5 py-4 font-mono text-[12px] text-ink-2">{e.protocol || "—"}</td>
-                    <td className="px-5 py-4 font-mono text-[12px] text-ink-2">{requests}</td>
+                    <td className="px-5 py-4 font-mono text-[11.5px] text-ink-2">{e.kind || "—"}</td>
+                    <td className="px-5 py-4 font-mono text-[11.5px] text-ink-2">{e.protocol || "—"}</td>
+                    <td className="px-5 py-4 font-mono text-[11.5px] text-ink-2">{requests}</td>
                     <td className="px-5 py-4">
-                      <span className="inline-flex items-center gap-1.5 font-mono text-[12px]">
+                      <span className="inline-flex items-center gap-1.5 font-mono text-[11.5px]">
                         <span
                           className={`h-1.5 w-1.5 rounded-full ${
                             good ? "bg-ok-dot" : e.health === "expiring" ? "bg-warn-dot" : "bg-err"
@@ -1629,7 +1610,7 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
                         <button
                           type="button"
                           onClick={() => setLoggingIn(e.adapter || (e.name.split(":")[0] ?? e.name))}
-                          className="mr-2 inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+                          className="mr-2 inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
                         >
                           <KeyRound className="h-3.5 w-3.5" />
                           Log in
@@ -1641,7 +1622,7 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
                           disabled={removing === e.name}
                           onClick={() => void remove(e)}
                           title={e.kind === "oauth" ? "Log out" : "Remove"}
-                          className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[13px] text-err hover:border-err-line hover:bg-err-bg disabled:opacity-45"
+                          className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-err hover:border-err-line hover:bg-err-bg disabled:opacity-45"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                           {e.kind === "oauth" ? "Log out" : "Remove"}
@@ -1657,17 +1638,17 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
       </div>
 
       <div className="overflow-x-auto rounded-[2px] border border-line bg-surface">
-        <div className="border-b border-line px-5 py-4 text-[13.5px] font-medium">Agent adapters &amp; synced skills</div>
+        <div className="border-b border-line px-5 py-4 text-[12.5px] font-medium">Agent adapters &amp; synced skills</div>
         <table className="w-full border-collapse text-left">
           <thead>
-            <tr className="border-b border-line text-[12px] font-medium text-ink-3">
+            <tr className="border-b border-line text-[11.5px] font-medium text-ink-3">
               <th className="px-5 py-3.5">Agent</th>
               <th className="px-5 py-3.5">Synced paths</th>
               <th className="px-5 py-3.5">Proxy hosts</th>
               <th className="px-5 py-3.5 text-right">Active threads</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-line text-[14.5px]">
+          <tbody className="divide-y divide-line text-[13.5px]">
             {agents.map((a) => (
               <tr key={a.name} className="hover:bg-surface-2">
                 <td className="px-5 py-4 font-mono font-medium text-ink">
@@ -1676,13 +1657,13 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
                     {a.name}
                   </span>
                 </td>
-                <td className="px-5 py-4 font-mono text-[12px] text-ink-2">
+                <td className="px-5 py-4 font-mono text-[11.5px] text-ink-2">
                   {(a.sync_paths ?? []).join(", ") || "—"}
                 </td>
-                <td className="px-5 py-4 font-mono text-[12px] text-ink-2">
+                <td className="px-5 py-4 font-mono text-[11.5px] text-ink-2">
                   {(a.hosts ?? []).join(", ") || "—"}
                 </td>
-                <td className="px-5 py-4 text-right font-mono text-[12.5px] text-ink-2">{a.threads}</td>
+                <td className="px-5 py-4 text-right font-mono text-[12px] text-ink-2">{a.threads}</td>
               </tr>
             ))}
           </tbody>
@@ -1760,8 +1741,8 @@ function BoxIdentityPanel({
     <div className="rounded-[2px] border border-line bg-surface">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
         <div>
-          <span className="text-[13.5px] font-medium">Box identity</span>
-          <p className="mt-0.5 text-[12.5px] text-ink-2">
+          <span className="text-[12.5px] font-medium">Box identity</span>
+          <p className="mt-0.5 text-[12px] text-ink-2">
             Signed <code>X-Hutch-Identity</code> JWTs attached by the proxy for listed HTTPS hosts.
           </p>
         </div>
@@ -1770,7 +1751,7 @@ function BoxIdentityPanel({
             href="https://github.com/mouizahmed/hutch/tree/main/examples/identity"
             target="_blank"
             rel="noreferrer"
-            className="inline-flex h-9 items-center rounded-[2px] border border-line-2 px-3 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+            className="inline-flex h-9 items-center rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
           >
             Verifier example
           </a>
@@ -1783,7 +1764,7 @@ function BoxIdentityPanel({
                 (err: unknown) => onNotify(errText(err, "Failed to copy box identity keys")),
               )
             }
-            className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
+            className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
           >
             <Copy className="h-3.5 w-3.5" />
             Copy keys
@@ -1793,26 +1774,26 @@ function BoxIdentityPanel({
 
       <div className="grid gap-6 p-5 lg:grid-cols-2">
         <div className="space-y-3">
-          <div className="text-[12px] font-medium text-ink-3">Issuer &amp; public keys (JWKS)</div>
+          <div className="text-[11.5px] font-medium text-ink-3">Issuer &amp; public keys (JWKS)</div>
           {identity ? (
             <>
-              <div className="rounded-[2px] border border-line bg-surface-2 px-3 py-2 text-[12.5px]">
+              <div className="rounded-[2px] border border-line bg-surface-2 px-3 py-2 text-[12px]">
                 <span className="text-ink-3">Issuer: </span>
                 <code className="break-all font-mono text-ink">{identity.issuer}</code>
               </div>
-              <pre className="max-h-56 overflow-auto rounded-[2px] border border-line bg-surface-2 p-3 font-mono text-[12px] leading-relaxed text-ink-2">
+              <pre className="max-h-56 overflow-auto rounded-[2px] border border-line bg-surface-2 p-3 font-mono text-[11.5px] leading-relaxed text-ink-2">
                 {identityJSON}
               </pre>
             </>
           ) : (
-            <div className="rounded-[2px] border border-line bg-surface-2 px-4 py-6 text-center text-[13.5px] text-ink-3">
+            <div className="rounded-[2px] border border-line bg-surface-2 px-4 py-6 text-center text-[12.5px] text-ink-3">
               {loading ? "Loading box identity keys..." : "Box identity keys unavailable."}
             </div>
           )}
         </div>
 
         <div className="space-y-3">
-          <div className="text-[12px] font-medium text-ink-3">
+          <div className="text-[11.5px] font-medium text-ink-3">
             Identity hosts (<code>keys.identity_hosts</code>)
           </div>
           <form onSubmit={(e) => void handleAddHost(e)} className="flex gap-2">
@@ -1826,34 +1807,34 @@ function BoxIdentityPanel({
               placeholder="service.example.com"
               aria-label="Identity host"
               disabled={savingHost}
-              className="h-9 min-w-0 flex-1 rounded-[2px] border border-line-2 bg-surface px-3 font-mono text-[13px] text-ink placeholder:text-ink-3 focus:border-line-strong focus:outline-none"
+              className="h-9 min-w-0 flex-1 rounded-[2px] border border-line-2 bg-surface px-3 font-mono text-[12.5px] text-ink placeholder:text-ink-3 focus:border-line-strong focus:outline-none"
             />
             <button
               type="submit"
               disabled={savingHost}
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
             >
               <Plus className="h-3.5 w-3.5" />
               {savingHost ? "Saving..." : "Add host"}
             </button>
           </form>
-          {hostError && <p className="text-[12.5px] text-err">{hostError}</p>}
+          {hostError && <p className="text-[12px] text-err">{hostError}</p>}
 
           <div className="divide-y divide-line rounded-[2px] border border-line">
             {hosts.length === 0 ? (
-              <div className="px-4 py-5 text-center text-[13.5px] text-ink-3">
+              <div className="px-4 py-5 text-center text-[12.5px] text-ink-3">
                 {loading && !userConfig ? "Loading identity hosts..." : "No identity hosts configured."}
               </div>
             ) : (
               hosts.map((host) => (
                 <div key={host} className="flex items-center justify-between gap-3 px-4 py-2.5">
-                  <span className="truncate font-mono text-[13px] text-ink">{host}</span>
+                  <span className="truncate font-mono text-[12.5px] text-ink">{host}</span>
                   <button
                     type="button"
                     disabled={savingHost}
                     onClick={() => void handleRemoveHost(host)}
                     aria-label={`Remove ${host}`}
-                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[2px] border border-line-2 px-2.5 text-[12.5px] text-err hover:border-err-line hover:bg-err-bg disabled:opacity-45"
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[2px] border border-line-2 px-2.5 text-[12px] text-err hover:border-err-line hover:bg-err-bg disabled:opacity-45"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     Remove
@@ -1892,8 +1873,8 @@ export function EventsPage({
     <div className="w-full">
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-[28px] font-medium tracking-[-0.02em]">Events</h1>
-          <p className="mt-1 flex items-center gap-2 text-[14.5px] text-ink-2">
+          <h1 className="text-[18px] font-medium tracking-[-0.01em]">Events</h1>
+          <p className="mt-1 flex items-center gap-2 text-[13.5px] text-ink-2">
             <span className={`h-2 w-2 rounded-full ${live ? "bg-ok-dot" : "bg-warn-dot"}`} />
             {live ? "Streaming /v1/events via SSE" : "Reconnecting to /v1/events"}
           </p>
@@ -1904,12 +1885,12 @@ export function EventsPage({
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             placeholder="Filter events..."
-            className="h-11 w-48 rounded-[2px] border border-line-2 bg-bg px-3.5 text-[14px] text-ink placeholder-ink-3"
+            className="h-11 w-48 rounded-[2px] border border-line-2 bg-bg px-3.5 text-[13px] text-ink placeholder-ink-3"
           />
           <button
             type="button"
             onClick={onTogglePause}
-            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
+            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
           >
             {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
             {paused ? "Resume" : "Pause"}
@@ -1920,14 +1901,14 @@ export function EventsPage({
       <div className="overflow-x-auto rounded-[2px] border border-line bg-surface">
         <table className="w-full border-collapse text-left">
           <thead>
-            <tr className="border-b border-line text-[12px] font-medium text-ink-3">
+            <tr className="border-b border-line text-[11.5px] font-medium text-ink-3">
               <th className="px-5 py-3.5">Time</th>
               <th className="px-5 py-3.5">Type</th>
               <th className="px-5 py-3.5">Subject</th>
               <th className="px-5 py-3.5">Detail</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-line text-[14.5px]">
+          <tbody className="divide-y divide-line text-[13.5px]">
             {filtered.length === 0 ? (
               <tr>
                 <td colSpan={4} className="px-4 py-6 text-center text-ink-3">
@@ -1937,14 +1918,14 @@ export function EventsPage({
             ) : (
               filtered.map((ev, i) => (
                 <tr key={i} className="hover:bg-surface-2">
-                  <td className="px-5 py-3.5 font-mono text-[12px] text-ink-3">{ev.ts}</td>
+                  <td className="px-5 py-3.5 font-mono text-[11.5px] text-ink-3">{ev.ts}</td>
                   <td className="px-5 py-3.5">
                     <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-[11px] text-ink-2">
                       {ev.type}
                     </span>
                   </td>
-                  <td className="px-5 py-3.5 font-mono text-[12.5px] text-ink">{ev.subject}</td>
-                  <td className="px-5 py-3.5 text-[12.5px] text-ink-2">{ev.detail}</td>
+                  <td className="px-5 py-3.5 font-mono text-[12px] text-ink">{ev.subject}</td>
+                  <td className="px-5 py-3.5 text-[12px] text-ink-2">{ev.detail}</td>
                 </tr>
               ))
             )}
@@ -2139,8 +2120,8 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
     <div className="w-full">
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-[28px] font-medium tracking-[-0.02em]">Config</h1>
-          <p className="mt-1 text-[14.5px] text-ink-2">
+          <h1 className="text-[18px] font-medium tracking-[-0.01em]">Config</h1>
+          <p className="mt-1 text-[13.5px] text-ink-2">
             Effective settings by layer, plus fleet, user, and per-machine TOML documents.
           </p>
         </div>
@@ -2149,7 +2130,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
             <button
               type="button"
               onClick={() => void handleValidate()}
-              className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
+              className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
             >
               Validate
             </button>
@@ -2157,7 +2138,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
               type="button"
               disabled={!dirty || saving}
               onClick={() => void handleSave()}
-              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-40"
+              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-40"
             >
               <Check className="h-3.5 w-3.5" />
               {saving ? "Saving..." : "Save"}
@@ -2168,8 +2149,8 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[2px] border border-line bg-surface px-5 py-3">
         <div>
-          <h2 className="text-[14px] font-medium">MCP client</h2>
-          <p className="mt-1 text-[12.5px] text-ink-2">
+          <h2 className="text-[13px] font-medium">MCP client</h2>
+          <p className="mt-1 text-[12px] text-ink-2">
             Use <code>hutch mcp --url {apiURL}</code> with <code>HUTCH_API_TOKEN</code> set in the client environment.
           </p>
         </div>
@@ -2177,7 +2158,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
           type="button"
           onClick={() => void copyText(mcpConfig).then(() => onNotify("Copied MCP client config"),
             (err: unknown) => onNotify(errText(err, "Failed to copy MCP client config")))}
-          className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
+          className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
         >
           <Copy className="h-3.5 w-3.5" />
           Copy MCP config
@@ -2188,7 +2169,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
         <button
           type="button"
           onClick={() => switchTarget({ kind: "effective" })}
-          className={`h-11 rounded-[2px] border px-4 font-mono text-[14px] ${
+          className={`h-11 rounded-[2px] border px-4 font-mono text-[13px] ${
             target.kind === "effective"
               ? "border-accent-line bg-accent-bg text-ink"
               : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
@@ -2199,7 +2180,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
         <button
           type="button"
           onClick={() => switchTarget({ kind: "machine" })}
-          className={`h-11 rounded-[2px] border px-4 font-mono text-[14px] ${
+          className={`h-11 rounded-[2px] border px-4 font-mono text-[13px] ${
             target.kind === "machine"
               ? "border-accent-line bg-accent-bg text-ink"
               : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
@@ -2210,7 +2191,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
         <button
           type="button"
           onClick={() => switchTarget({ kind: "user" })}
-          className={`h-11 rounded-[2px] border px-4 font-mono text-[14px] ${
+          className={`h-11 rounded-[2px] border px-4 font-mono text-[13px] ${
             target.kind === "user"
               ? "border-accent-line bg-accent-bg text-ink"
               : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
@@ -2223,7 +2204,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
             key={m}
             type="button"
             onClick={() => switchTarget({ kind: "on", machine: m })}
-            className={`h-11 rounded-[2px] border px-4 font-mono text-[14px] ${
+            className={`h-11 rounded-[2px] border px-4 font-mono text-[13px] ${
               target.kind === "on" && target.machine === m
                 ? "border-accent-line bg-accent-bg text-ink"
                 : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
@@ -2237,7 +2218,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
             aria-label="Add machine override"
             value=""
             onChange={(e) => startMachineOverride(e.target.value)}
-            className="h-11 rounded-[2px] border border-dashed border-line-2 bg-surface px-3 font-mono text-[13.5px] text-ink-2 hover:border-line-strong hover:text-ink"
+            className="h-11 rounded-[2px] border border-dashed border-line-2 bg-surface px-3 font-mono text-[12.5px] text-ink-2 hover:border-line-strong hover:text-ink"
           >
             <option value="">+ Add machine override...</option>
             {withoutOverride.map((m) => (
@@ -2250,7 +2231,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
       </div>
 
       {shownError && (
-        <div className="mb-3 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12.5px] text-err">
+        <div className="mb-3 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12px] text-err">
           {shownError}
         </div>
       )}
@@ -2258,13 +2239,13 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
       {target.kind === "effective" ? (
         <div className="space-y-3">
           <div className="flex flex-wrap items-end gap-3 rounded-[2px] border border-line bg-surface p-4">
-            <label className="grid min-w-[200px] flex-1 gap-1 text-[12px] text-ink-2">
+            <label className="grid min-w-[200px] flex-1 gap-1 text-[11.5px] text-ink-2">
               Project
               <select
                 aria-label="Filter by project"
                 value={effectiveProject}
                 onChange={(e) => setEffectiveProject(e.target.value)}
-                className="h-10 rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[13px] text-ink focus:border-accent focus:outline-none"
+                className="h-10 rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink focus:border-accent focus:outline-none"
               >
                 <option value="">All (no project)</option>
                 {projects.map((p) => (
@@ -2274,13 +2255,13 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
                 ))}
               </select>
             </label>
-            <label className="grid min-w-[180px] flex-1 gap-1 text-[12px] text-ink-2">
+            <label className="grid min-w-[180px] flex-1 gap-1 text-[11.5px] text-ink-2">
               Machine
               <select
                 aria-label="Filter by machine"
                 value={effectiveMachine}
                 onChange={(e) => setEffectiveMachine(e.target.value)}
-                className="h-10 rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[13px] text-ink focus:border-accent focus:outline-none"
+                className="h-10 rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink focus:border-accent focus:outline-none"
               >
                 <option value="">Fleet default (no override)</option>
                 {allMachines.map((m) => (
@@ -2290,13 +2271,13 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
                 ))}
               </select>
             </label>
-            <label className="grid min-w-[150px] gap-1 text-[12px] text-ink-2">
+            <label className="grid min-w-[150px] gap-1 text-[11.5px] text-ink-2">
               Layer
               <select
                 aria-label="Filter by layer"
                 value={effectiveLayer}
                 onChange={(e) => setEffectiveLayer(e.target.value as EffectiveLayerFilter)}
-                className="h-10 rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[13px] text-ink focus:border-accent focus:outline-none"
+                className="h-10 rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink focus:border-accent focus:outline-none"
               >
                 <option value="all">All layers</option>
                 <option value="non-default">Non-default</option>
@@ -2307,7 +2288,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
                 <option value="default">default</option>
               </select>
             </label>
-            <label className="grid min-w-[200px] flex-1 gap-1 text-[12px] text-ink-2">
+            <label className="grid min-w-[200px] flex-1 gap-1 text-[11.5px] text-ink-2">
               Search
               <input
                 aria-label="Filter settings"
@@ -2315,13 +2296,13 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
                 value={effectiveQuery}
                 onChange={(e) => setEffectiveQuery(e.target.value)}
                 placeholder="Key, value, or source..."
-                className="h-10 rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[13px] text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none"
+                className="h-10 rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none"
               />
             </label>
             <button
               type="button"
               onClick={() => void reloadExplain()}
-              className="inline-flex h-10 items-center gap-1.5 rounded-[2px] border border-line-2 px-3.5 text-[13.5px] text-ink hover:border-line-strong hover:bg-surface-2"
+              className="inline-flex h-10 items-center gap-1.5 rounded-[2px] border border-line-2 px-3.5 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${explainState.status === "loading" ? "animate-spin" : ""}`} />
               Refresh
@@ -2329,32 +2310,32 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
           </div>
 
           {explainState.status === "error" && (
-            <div role="alert" className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12.5px] text-err">
+            <div role="alert" className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12px] text-err">
               {explainState.error}
             </div>
           )}
 
           <div className="overflow-x-auto rounded-[2px] border border-line bg-surface">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5 text-[12.5px] text-ink-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5 text-[12px] text-ink-2">
               <span>
                 Showing <span className="font-mono text-ink">{filteredSettings.length}</span> of{" "}
                 <span className="font-mono text-ink">{allEffectiveSettings.length}</span> settings
               </span>
-              <div className="flex flex-wrap items-center gap-3 font-mono text-[12px] text-ink-3">
+              <div className="flex flex-wrap items-center gap-3 font-mono text-[11.5px] text-ink-3">
                 {explainState.data?.project && <span>project: {explainState.data.project}</span>}
                 {explainState.data?.machine && <span>machine: {explainState.data.machine}</span>}
               </div>
             </div>
             <table className="w-full border-collapse text-left">
               <thead>
-                <tr className="border-b border-line text-[12px] font-medium text-ink-3">
+                <tr className="border-b border-line text-[11.5px] font-medium text-ink-3">
                   <th className="px-4 py-3">Key</th>
                   <th className="px-4 py-3">Value</th>
                   <th className="px-4 py-3">Layer</th>
                   <th className="px-4 py-3">Source</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-line text-[13.5px]">
+              <tbody className="divide-y divide-line text-[12.5px]">
                 {explainState.status === "loading" && allEffectiveSettings.length === 0 ? (
                   <tr>
                     <td colSpan={4} className="px-4 py-6 text-center text-ink-3">
@@ -2373,10 +2354,10 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
                     const withheld = formatWithheldValue(st.withheld);
                     return (
                       <tr key={st.key} className="hover:bg-surface-2">
-                        <td className="px-4 py-2.5 font-mono text-[12.5px] font-medium text-ink">
+                        <td className="px-4 py-2.5 font-mono text-[12px] font-medium text-ink">
                           {st.key}
                         </td>
-                        <td className="px-4 py-2.5 font-mono text-[12.5px] text-ink">
+                        <td className="px-4 py-2.5 font-mono text-[12px] text-ink">
                           <span>{st.display}</span>
                           {withheld && (
                             <span className="ml-2 rounded-[2px] border border-warn/50 px-1.5 py-0.5 text-[11px] text-warn">
@@ -2391,7 +2372,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
                             {settingLayerLabel(st)}
                           </span>
                         </td>
-                        <td className="px-4 py-2.5 font-mono text-[12px] text-ink-2">
+                        <td className="px-4 py-2.5 font-mono text-[11.5px] text-ink-2">
                           {st.source || st.layer}
                         </td>
                       </tr>
@@ -2405,7 +2386,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
       ) : (
         <>
           {valErrors.length > 0 && (
-            <div className="mb-3 space-y-1 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 font-mono text-[12px] text-err">
+            <div className="mb-3 space-y-1 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 font-mono text-[11.5px] text-err">
               {valErrors.map((e, i) => (
                 <div key={i}>
                   line {e.line}: {e.message}
@@ -2414,7 +2395,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
             </div>
           )}
           {valOk && valErrors.length === 0 && (
-            <div className="mb-3 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2 text-[12.5px] text-ok">
+            <div className="mb-3 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2 text-[12px] text-ok">
               Valid TOML and schema.
             </div>
           )}
@@ -2435,7 +2416,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
                     ? `# Per-machine overrides for ${target.machine} (machine.*, api.listen, api.preview_listen, api.hosts)`
                     : "# Hutch TOML config"
               }
-              className="min-h-[420px] w-full resize-y bg-surface p-4 font-mono text-[12.5px] leading-6 text-ink placeholder-ink-3"
+              className="min-h-[420px] w-full resize-y bg-surface p-4 font-mono text-[12px] leading-6 text-ink placeholder-ink-3"
             />
           </div>
         </>
@@ -2444,8 +2425,8 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
       <div className="mt-6 rounded-[2px] border border-line bg-surface p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-[16px] font-medium">Notifications</h2>
-            <p className="mt-0.5 text-[13px] text-ink-2">
+            <h2 className="text-[15px] font-medium">Notifications</h2>
+            <p className="mt-0.5 text-[12.5px] text-ink-2">
               Send a test event through <code className="font-mono text-ink">notify.command</code> from{" "}
               <code className="font-mono text-ink">user.toml</code>, when it&apos;s set, and to every device below.
             </p>
@@ -2454,20 +2435,20 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
             type="button"
             disabled={testingNotify}
             onClick={() => void handleTestNotify()}
-            className="h-10 rounded-[2px] border border-line-2 px-4 text-[13.5px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-40"
+            className="h-10 rounded-[2px] border border-line-2 px-4 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-40"
           >
             {testingNotify ? "Sending..." : "Send test"}
           </button>
         </div>
 
         {notifyError && (
-          <div className="mt-3 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12.5px] text-err">
+          <div className="mt-3 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12px] text-err">
             {notifyError}
           </div>
         )}
 
         {notifyResult && (
-          <div className="mt-3 space-y-2 rounded-[2px] border border-line-2 bg-surface-2 p-3 font-mono text-[12px]">
+          <div className="mt-3 space-y-2 rounded-[2px] border border-line-2 bg-surface-2 p-3 font-mono text-[11.5px]">
             {notifyResult.command ? (
               <div className={notifyResult.exit_code === 0 ? "text-ok" : "text-err"}>
                 notify.command exit status: {notifyResult.exit_code}

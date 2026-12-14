@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Button, Popover, PreviewTrigger } from "react-aria-components";
 import {
   PixelBox,
   PixelCamera as Camera,
@@ -11,7 +12,6 @@ import {
   PixelPlug as Plug,
   PixelPlus as Plus,
   PixelSearch as Search,
-  PixelServer as Server,
   PixelSignal as Activity,
   PixelSliders as SlidersHorizontal,
   PixelSparkles as Sparkles,
@@ -39,6 +39,7 @@ import { UserLayerPage } from "./components/UserLayerPage";
 import { BoxDetailPage } from "./components/BoxDetailPage";
 import { BoxList } from "./components/BoxList";
 import { ConsoleDrawer } from "./components/ConsoleDrawer";
+import { FleetMenu } from "./components/FleetMenu";
 import { ExecDrawer, MoveModal, ResizeModal } from "./components/BoxOps";
 import { FileBrowser } from "./components/FileBrowser";
 import { GitView } from "./components/GitView";
@@ -138,6 +139,8 @@ export function App() {
   const [version, setVersion] = useState("");
   const [boxes, setBoxes] = useState<Box[]>([]);
   const [workers, setWorkers] = useState<Worker[]>([]);
+  // The fleet list has come back once, so an empty one means no machines.
+  const [workersLoaded, setWorkersLoaded] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [sseLive, setSseLive] = useState(false);
@@ -250,6 +253,7 @@ export function App() {
       ]);
       setBoxes(boxList.filter((b) => b.kind !== "version" && b.kind !== "template"));
       setWorkers(liveWorkers(workerList));
+      setWorkersLoaded(true);
       setProjects(projectList);
       setAgents(agentList);
     } catch {
@@ -561,6 +565,7 @@ export function App() {
     setSession(null);
     setBoxes([]);
     setWorkers([]);
+    setWorkersLoaded(false);
   };
 
   const handleWake = async (box: Box) => {
@@ -634,7 +639,7 @@ export function App() {
   // Sign-in Gate (pure black / pure white)
   if (authChecking) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-bg text-[13px] text-ink-3">
+      <div className="flex min-h-dvh items-center justify-center bg-bg text-[12.5px] text-ink-3">
         Checking session...
       </div>
     );
@@ -647,17 +652,17 @@ export function App() {
           <div className="mb-6 flex items-center text-ink">
             <HutchWordmark className="h-10 w-auto" />
           </div>
-          <p className="mb-4 text-[13px] text-ink-2">
+          <p className="mb-4 text-[12.5px] text-ink-2">
             Run <code className="font-mono text-ink">hutch web</code> for a one-time login link, or paste an API key below to start an HttpOnly browser session.
           </p>
           {authError && (
-            <div className="mb-4 rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-[12.5px] text-err">
+            <div className="mb-4 rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-[12px] text-err">
               {authError}
             </div>
           )}
           <form onSubmit={(e) => void handleTokenLogin(e)} className="space-y-3">
             <div>
-              <label htmlFor="hutch-token" className="mb-1.5 block text-[12px] font-medium text-ink-2">
+              <label htmlFor="hutch-token" className="mb-1.5 block text-[11.5px] font-medium text-ink-2">
                 API key
               </label>
               <input
@@ -667,12 +672,12 @@ export function App() {
                 value={tokenInput}
                 onChange={(e) => setTokenInput(e.target.value)}
                 placeholder="ht_..."
-                className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink placeholder-ink-3"
+                className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3"
               />
             </div>
             <button
               type="submit"
-              className="h-11 w-full rounded-[2px] bg-cta text-[14px] font-medium text-cta-ink hover:bg-cta-hover"
+              className="h-11 w-full rounded-[2px] bg-cta text-[13px] font-medium text-cta-ink hover:bg-cta-hover"
             >
               Sign in
             </button>
@@ -683,7 +688,6 @@ export function App() {
   }
 
   const runningCount = boxes.filter((b) => b.state === "running").length;
-  const leadWorker = workers.find((w) => w.lead) ?? workers.at(0);
   // hutchd names a box's machine only when there are several; pages that show
   // it anyway look the name up rather than show the worker's ID.
   const withMachine = (b: Box): Box => {
@@ -706,21 +710,23 @@ export function App() {
       <button
         type="button"
         onClick={() => navigate({ page: "boxes" })}
-        className="mb-6 block w-full text-left text-ink"
+        className="mb-5 block w-full px-4 text-left text-ink"
       >
         <HutchWordmark className="h-auto w-full" />
       </button>
 
-      {/* Fleet chip */}
-      <div className="mb-4 rounded-[2px] border border-line-2 bg-surface px-3.5 py-2.5">
-        <div className="font-mono text-[14.5px] font-medium text-ink">{leadWorker?.name || "homelab"}</div>
-        <div className="mt-0.5 font-mono text-[12px] text-ink-3">
-          lead · {workers.length} {workers.length === 1 ? "machine" : "machines"}
-        </div>
-      </div>
+      <FleetMenu
+        workers={workers}
+        loaded={workersLoaded}
+        onManage={() => navigate({ page: "machines" })}
+        onAddMachine={() => {
+          setMobileNavOpen(false);
+          setOverlay({ kind: "addMachine" });
+        }}
+      />
 
       {/* Navigation */}
-      <nav className="flex flex-1 flex-col gap-1 border-t border-line pt-4">
+      <nav className="flex flex-1 flex-col pt-2">
         <NavItem
           active={route.page === "boxes" || route.page === "box" || route.page === "git" || route.page === "files"}
           onClick={() => navigate({ page: "boxes" })}
@@ -733,13 +739,6 @@ export function App() {
           onClick={() => navigate({ page: "snapshots" })}
           icon={<Camera className="h-5 w-5" />}
           label="Snapshots"
-        />
-        <NavItem
-          active={route.page === "machines"}
-          onClick={() => navigate({ page: "machines" })}
-          icon={<Server className="h-5 w-5" />}
-          label="Machines"
-          right={workers.length > 0 ? String(workers.length) : undefined}
         />
         <NavItem
           active={route.page === "projects" || route.page === "project"}
@@ -781,67 +780,77 @@ export function App() {
         />
       </nav>
 
-      {/* Pinned bottom Light | Dark switch + full-width red Sign out + version */}
-      <div className="mt-6 space-y-2 pt-3">
-        <div className="grid grid-cols-2 overflow-hidden rounded-[2px] border border-line-2">
-          <button
-            type="button"
-            onClick={() => setTheme("light")}
-            className={`flex h-11 items-center justify-center gap-2 border-r border-line text-[14px] ${
-              theme === "light" ? "bg-accent-bg font-medium text-ink" : "text-ink-2 hover:text-ink"
-            }`}
-          >
-            <Sun className="h-4.5 w-4.5" />
-            Light
-          </button>
-          <button
-            type="button"
-            onClick={() => setTheme("dark")}
-            className={`flex h-11 items-center justify-center gap-2 text-[14px] ${
-              theme === "dark" ? "bg-accent-bg font-medium text-ink" : "text-ink-2 hover:text-ink"
-            }`}
-          >
-            <Moon className="h-4.5 w-4.5" />
-            Dark
-          </button>
-        </div>
-
+      {/* Pinned bottom: who is signed in, then version, shortcuts and theme */}
+      <div className="mt-6 border-t border-line">
         {session.auth_method === "tailscale" && session.tailscale ? (
-          <div className="rounded-[2px] border border-line-2 px-3 py-2 text-[12.5px] text-ink-2" role="status">
-            <div className="font-medium text-ink">Signed in via Tailscale</div>
-            <div className="truncate font-mono text-[12px]" title={tailscaleName(session.tailscale)}>
-              {tailscaleName(session.tailscale)}
-            </div>
-            <div className="mt-1 text-[11.5px] text-ink-3">
+          <PreviewTrigger delay={150}>
+            <Button className="inset-focus block w-full cursor-default px-4 py-2.5 text-left data-hovered:bg-surface-2">
+              <span className="block text-[11px] tracking-[0.06em] text-ink-3 uppercase">Tailscale</span>
+              <span className="block truncate text-[12px] text-ink">{tailscaleName(session.tailscale)}</span>
+            </Button>
+            <Popover
+              placement="top"
+              offset={4}
+              containerPadding={8}
+              className="w-[calc(var(--trigger-width)-24px)] rounded-[2px] border border-line-2 bg-bg px-3 py-2 text-[11.5px] text-ink-2 shadow-lg outline-none"
+            >
               api.tailscale_allow lets this device in, so there's no session to sign out of.
-            </div>
-          </div>
+            </Popover>
+          </PreviewTrigger>
         ) : (
-          <button
-            type="button"
-            onClick={() => void handleSignOut()}
-            title={session.tailscale ? `Tailscale signs you back in as ${tailscaleName(session.tailscale)}` : undefined}
-            className="flex h-11 w-full items-center justify-center gap-2 rounded-[2px] border border-err-line bg-err-bg text-[14px] font-medium text-err transition hover:bg-err hover:text-white"
-          >
-            <LogOut className="h-4.5 w-4.5" />
-            Sign out
-          </button>
+          <div className="flex items-center gap-2 py-2.5 pr-2 pl-4">
+            <span className="min-w-0 flex-1">
+              <span className="block text-[11px] tracking-[0.06em] text-ink-3 uppercase">Signed in</span>
+              <span className="block truncate text-[12px] text-ink">{session.token?.name || "API key"}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              aria-label="Sign out"
+              title={session.tailscale ? `Sign out; Tailscale signs you back in as ${tailscaleName(session.tailscale)}` : "Sign out"}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[2px] text-ink-3 hover:bg-err-bg hover:text-err"
+            >
+              <LogOut className="h-4.5 w-4.5" />
+            </button>
+          </div>
         )}
 
-        <div className="flex items-center justify-between px-1 pt-1 font-mono text-[11.5px] text-ink-3">
-          <span>{version ? `hutchd ${version.split("-")[0]}` : "hutchd"}</span>
-          <button type="button" onClick={() => setOverlay({ kind: "shortcuts" })} className="hover:text-ink">
-            ? shortcuts
+        <div className="flex h-11 items-center gap-3 border-t border-line pr-2 pl-4 text-[11.5px] text-ink-3">
+          <span className="truncate">{version ? `hutchd ${version.split("-")[0]}` : "hutchd"}</span>
+          <button type="button" onClick={() => setOverlay({ kind: "shortcuts" })} className="ml-auto hover:text-ink">
+            ? keys
           </button>
+          <div className="flex" role="group" aria-label="Theme">
+            {(
+              [
+                ["light", "Light theme", <Sun key="sun" className="h-4 w-4" />],
+                ["dark", "Dark theme", <Moon key="moon" className="h-4 w-4" />],
+              ] as const
+            ).map(([t, label, icon]) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setTheme(t)}
+                aria-label={label}
+                aria-pressed={theme === t}
+                title={label}
+                className={`flex h-8 w-8 items-center justify-center rounded-[2px] ${
+                  theme === t ? "bg-surface-3 text-ink" : "text-ink-3 hover:text-ink"
+                }`}
+              >
+                {icon}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
     </div>
   );
 
   return (
-    <div className="grid min-h-dvh grid-cols-1 bg-bg text-ink md:grid-cols-[264px_minmax(0,1fr)]">
+    <div className="grid min-h-dvh grid-cols-1 bg-bg text-ink md:grid-cols-[248px_minmax(0,1fr)]">
       {/* Desktop full-height sticky sidebar */}
-      <aside className="sticky top-0 hidden h-dvh overflow-y-auto border-r border-line bg-side px-4 py-6 md:block">
+      <aside className="sticky top-0 hidden h-dvh overflow-y-auto border-r border-line bg-side pt-6 md:block">
         {sidebarContent}
       </aside>
 
@@ -853,7 +862,7 @@ export function App() {
             if (e.target === e.currentTarget) setMobileNavOpen(false);
           }}
         >
-          <aside className="h-full w-[264px] overflow-y-auto border-r border-line bg-side px-3.5 py-5">
+          <aside className="h-full w-[248px] overflow-y-auto border-r border-line bg-side pt-5">
             {sidebarContent}
           </aside>
         </div>
@@ -878,7 +887,7 @@ export function App() {
             onClick={() => {
               setOverlay({ kind: "createBox" });
             }}
-            className="inline-flex h-11 items-center gap-1 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink"
+            className="inline-flex h-11 items-center gap-1 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink"
           >
             <Plus className="h-3.5 w-3.5" />
             New box
@@ -890,13 +899,13 @@ export function App() {
           {route.page === "boxes" && (
             <div className="w-full">
               <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
-                <h1 className="text-[28px] font-medium tracking-[-0.02em] text-ink">Boxes</h1>
+                <h1 className="text-[18px] font-medium tracking-[-0.01em] text-ink">Boxes</h1>
                 <button
                   type="button"
                   onClick={() => {
                     setOverlay({ kind: "createBox" });
                   }}
-                  className="hidden h-11 items-center gap-2 rounded-[2px] bg-cta px-5 text-[15px] font-medium text-cta-ink hover:bg-cta-hover md:inline-flex"
+                  className="hidden h-11 items-center gap-2 rounded-[2px] bg-cta px-5 text-[14px] font-medium text-cta-ink hover:bg-cta-hover md:inline-flex"
                 >
                   <Plus className="h-5 w-5" />
                   New
@@ -911,7 +920,7 @@ export function App() {
                     value={boxFilter}
                     onChange={(e) => setBoxFilter(e.target.value)}
                     placeholder="Search name, branch, machine..."
-                    className="h-11 w-full rounded-[2px] border border-line-2 bg-bg pr-3.5 pl-10 text-[14.5px] text-ink placeholder-ink-3"
+                    className="h-11 w-full rounded-[2px] border border-line-2 bg-bg pr-3.5 pl-10 text-[13.5px] text-ink placeholder-ink-3"
                   />
                 </div>
 
@@ -954,11 +963,11 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => navigate({ page: "boxes" })}
-                  className="mb-4 text-[13px] text-ink-2 hover:text-ink"
+                  className="mb-4 text-[12.5px] text-ink-2 hover:text-ink"
                 >
                   ‹ Boxes
                 </button>
-                <div className="rounded-[2px] border border-line bg-surface p-8 text-center text-[13px] text-ink-3">
+                <div className="rounded-[2px] border border-line bg-surface p-8 text-center text-[12.5px] text-ink-3">
                   Box <span className="font-mono text-ink">{route.id}</span> not found.
                 </div>
               </div>
@@ -1280,7 +1289,7 @@ export function App() {
 
       {/* Toast */}
       {toast && (
-        <div className="fixed right-5 bottom-5 z-50 rounded-[2px] border border-accent-line bg-accent-bg px-3.5 py-2 text-[12.5px] text-ink">
+        <div className="fixed right-5 bottom-5 z-50 rounded-[2px] border border-accent-line bg-accent-bg px-3.5 py-2 text-[12px] text-ink">
           {toast}
         </div>
       )}
@@ -1307,15 +1316,15 @@ function NavItem({
     <button
       type="button"
       onClick={onClick}
-      className={`flex h-11 w-full items-center gap-3 rounded-[2px] border px-3.5 text-left text-[15px] transition ${
+      className={`inset-focus flex h-11 w-full items-center gap-3 border-l-2 pr-4 pl-[calc(1rem+1px)] text-left text-[14px] transition ${
         active
-          ? "border-accent-line bg-accent-bg font-medium text-ink"
+          ? "border-accent bg-accent-bg font-medium text-ink"
           : "border-transparent text-ink-2 hover:bg-surface-2 hover:text-ink"
       }`}
     >
       <span className={active ? "text-ink" : "text-ink-2"}>{icon}</span>
       <span className="truncate">{label}</span>
-      {right && <span className="ml-auto font-mono text-[12px] text-ink-3">{right}</span>}
+      {right && <span className="ml-auto font-mono text-[11.5px] text-ink-3">{right}</span>}
       {liveDot !== undefined && (
         <span className={`ml-auto h-2 w-2 rounded-full ${liveDot ? "bg-ok-dot" : "bg-ink-3"}`} />
       )}

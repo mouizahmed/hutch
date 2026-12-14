@@ -5,8 +5,8 @@ import { api, type AuthEntry } from "../lib/api";
 import { useAction } from "../lib/hooks";
 
 const field =
-  "h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink placeholder-ink-3";
-const label = "mb-1.5 block text-[12px] font-medium text-ink-2";
+  "h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3";
+const label = "mb-1.5 block text-[11.5px] font-medium text-ink-2";
 
 /**
  * Seals an agent's API key, or a custom provider with its key, on hutchd. Boxes
@@ -71,7 +71,7 @@ export function SealAuthModal({
       onClose={onClose}
     >
       <form onSubmit={(e) => void submit(e)} className="space-y-4" autoComplete="off">
-        <p className="text-[13px] text-ink-2">
+        <p className="text-[12.5px] text-ink-2">
           {provider
             ? "An OpenAI- or Anthropic-compatible endpoint, such as OpenRouter or a LiteLLM gateway. Start an agent on it with --provider."
             : "Used instead of a login for this agent. A profile keeps it apart from the default, for a second account."}{" "}
@@ -176,7 +176,7 @@ export function SealAuthModal({
           </div>
         )}
         {error && (
-          <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[13px] text-err">
+          <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12.5px] text-err">
             {error}
           </div>
         )}
@@ -184,14 +184,14 @@ export function SealAuthModal({
           <button
             type="button"
             onClick={onClose}
-            className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink-2 hover:border-line-strong hover:text-ink"
+            className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={!ready || submitting}
-            className="h-11 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+            className="h-11 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
           >
             {submitting ? "Sealing..." : provider ? "Add provider" : "Seal key"}
           </button>

@@ -43,7 +43,7 @@ export function PixelSelect<T extends string>({
           const o = options.find((o) => o.value === e.target.value);
           if (o) onChange(o.value);
         }}
-        className={`h-11 w-full cursor-pointer appearance-none truncate rounded-[2px] text-[14px] border border-line-2 bg-bg pr-9 text-ink hover:border-line-strong focus:border-accent-line focus:outline-none ${
+        className={`h-11 w-full cursor-pointer appearance-none truncate rounded-[2px] text-[13px] border border-line-2 bg-bg pr-9 text-ink hover:border-line-strong focus:border-accent-line focus:outline-none ${
           icon ? "pl-9" : "pl-3"
         } ${mono ? "font-mono" : ""}`}
       >

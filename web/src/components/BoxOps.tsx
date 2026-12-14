@@ -14,17 +14,17 @@ import { api, APIError, type Box, type DetachedCommand, type ExecResult, type Gi
 import { useAction } from "../lib/hooks";
 
 const inputCls =
-  "h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink placeholder-ink-3";
-const labelCls = "mb-1.5 block text-[12px] font-medium text-ink-2";
+  "h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3";
+const labelCls = "mb-1.5 block text-[11.5px] font-medium text-ink-2";
 const primaryBtn =
-  "h-11 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45";
+  "h-11 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45";
 const secondaryBtn =
-  "h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink-2 hover:border-line-strong hover:text-ink";
+  "h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink";
 
 function ErrorNote({ msg }: { msg: string | null }) {
   if (!msg) return null;
   return (
-    <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-[12.5px] whitespace-pre-wrap break-words text-err">
+    <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-[12px] whitespace-pre-wrap break-words text-err">
       {msg}
     </div>
   );
@@ -35,7 +35,7 @@ function ErrorNote({ msg }: { msg: string | null }) {
 function WakeNote({ box }: { box: Box }) {
   if (box.state === "running") return null;
   return (
-    <div className="rounded-[2px] border border-line-2 bg-sleep-bg px-3 py-2 text-[12.5px] text-ink-2">
+    <div className="rounded-[2px] border border-line-2 bg-sleep-bg px-3 py-2 text-[12px] text-ink-2">
       <span className="font-mono text-ink">{box.id}</span> is {box.state}; this wakes it.
     </div>
   );
@@ -102,7 +102,7 @@ export function ResizeModal({
             />
           </div>
         </div>
-        <p className="text-[12.5px] text-ink-2">
+        <p className="text-[12px] text-ink-2">
           {box.state === "running"
             ? "An awake box is snapshotted, resized and booted again: its processes stop. Agents resume their sessions when you open them; shells and commands don't come back. If it no longer fits its machine, it moves."
             : "The box stays asleep and wakes with the new size."}{" "}
@@ -146,7 +146,7 @@ export function MoveModal({
         }}
         className="space-y-4"
       >
-        <div className="text-[13px] text-ink-2">
+        <div className="text-[12.5px] text-ink-2">
           Now on <span className="font-mono text-ink">{box.machine || box.worker || "this machine"}</span>.
         </div>
         <div>
@@ -166,12 +166,12 @@ export function MoveModal({
             ]}
           />
         </div>
-        <p className="text-[12.5px] text-ink-2">
+        <p className="text-[12px] text-ink-2">
           Same snapshot class: a warm move, processes and all. Another class: a cold move; the disk moves, agents resume
           their sessions when you open them, and shells and commands don't come back. A move waits while no machine has room.
         </p>
         {others.length === 0 && (
-          <div className="flex items-center gap-2 rounded-[2px] border border-line-2 px-3 py-2 text-[12.5px] text-ink-2">
+          <div className="flex items-center gap-2 rounded-[2px] border border-line-2 px-3 py-2 text-[12px] text-ink-2">
             <AlertTriangle className="h-4 w-4 text-warn" />
             There is no other machine. Add one under Machines first.
           </div>
@@ -277,7 +277,7 @@ export function OpenPRModal({
             href={url}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex items-center gap-2 break-all font-mono text-[13px] text-accent-ink hover:underline"
+            className="flex items-center gap-2 break-all font-mono text-[12.5px] text-accent-ink hover:underline"
           >
             <ExternalLink className="h-4 w-4 shrink-0" />
             {url}
@@ -306,7 +306,7 @@ export function OpenPRModal({
         <ErrorNote msg={error} />
         <WakeNote box={box} />
         {(dirty > 0 || onDefault || git?.detached) && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[2px] border border-line-2 bg-surface-2 px-3 py-2 text-[12.5px] text-ink">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[2px] border border-line-2 bg-surface-2 px-3 py-2 text-[12px] text-ink">
             <span>
               {git?.detached
                 ? "HEAD is detached; create a branch first."
@@ -315,17 +315,17 @@ export function OpenPRModal({
                   : `${dirty} uncommitted file${dirty === 1 ? "" : "s"}; commit them (or discard) first.`}
             </span>
             {onOpenChanges ? (
-              <button type="button" onClick={onOpenChanges} className="h-11 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover">
+              <button type="button" onClick={onOpenChanges} className="h-11 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover">
                 Review changes
               </button>
             ) : (
-              <button type="button" onClick={onClose} className="h-11 rounded-[2px] border border-line-2 bg-bg px-4 text-[14px] text-ink hover:border-line-strong">
+              <button type="button" onClick={onClose} className="h-11 rounded-[2px] border border-line-2 bg-bg px-4 text-[13px] text-ink hover:border-line-strong">
                 Back to Git
               </button>
             )}
           </div>
         )}
-        <div className="text-[12.5px] text-ink-2">
+        <div className="text-[12px] text-ink-2">
           Pushes <span className="font-mono text-ink">{git?.branch || box.branch || "the box's branch"}</span> (never forced) and runs{" "}
           <span className="font-mono">gh pr create</span> in the box.
         </div>
@@ -340,7 +340,7 @@ export function OpenPRModal({
               className={inputCls}
             />
           </div>
-          <label className="flex h-11 items-center gap-2 text-[14px] text-ink-2">
+          <label className="flex h-11 items-center gap-2 text-[13px] text-ink-2">
             <input type="checkbox" checked={draft} onChange={(e) => setDraft(e.target.checked)} />
             Draft
           </label>
@@ -367,7 +367,7 @@ export function OpenPRModal({
               setBody(e.target.value);
             }}
             placeholder="Markdown"
-            className="w-full resize-y rounded-[2px] border border-line-2 bg-bg p-2.5 font-mono text-[12.5px] text-ink placeholder-ink-3"
+            className="w-full resize-y rounded-[2px] border border-line-2 bg-bg p-2.5 font-mono text-[12px] text-ink placeholder-ink-3"
           />
           {commits && (
             <div className="mt-1 text-[11.5px] text-ink-3">
@@ -581,8 +581,8 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
       <div className="flex h-full w-full flex-col border-l border-line bg-bg md:w-[min(920px,80vw)]">
         <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
           <div className="min-w-0">
-            <h2 className="text-[14px] font-semibold text-ink">Run a command</h2>
-            <div className="font-mono text-[12px] text-ink-3">
+            <h2 className="text-[13px] font-semibold text-ink">Run a command</h2>
+            <div className="font-mono text-[11.5px] text-ink-3">
               {box.id} · one-shot, no TTY · POST /v1/boxes/{"{id}"}/exec
             </div>
           </div>
@@ -597,7 +597,7 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
         </div>
         <div className="flex-1 space-y-4 overflow-y-auto p-5">
           {runs.length === 0 && !error && (
-            <div className="text-[13px] text-ink-3">
+            <div className="text-[12.5px] text-ink-3">
               Runs with <span className="font-mono">sh -lc</span>; stdout, stderr and the exit code come back when it
               finishes. A command is killed after its timeout (default 300 s, at most 3600). A detached run returns at
               once and keeps its output, which you can read again here later. Environment values are sent with the
@@ -606,7 +606,7 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
           )}
           {runs.map((r, i) => (
             <div key={i} className="rounded-[2px] border border-line bg-surface">
-              <div className="flex items-center justify-between gap-3 border-b border-line px-3.5 py-2 font-mono text-[12px]">
+              <div className="flex items-center justify-between gap-3 border-b border-line px-3.5 py-2 font-mono text-[11.5px]">
                 <span className="min-w-0 truncate text-ink">
                   <span className="text-ink-3">{r.dir || "~"} $</span> {r.command}
                 </span>
@@ -614,7 +614,7 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
                   {runLabel(r)}
                 </span>
               </div>
-              <pre className="max-h-[50vh] overflow-auto p-3.5 font-mono text-[12px] leading-5 whitespace-pre-wrap break-words">
+              <pre className="max-h-[50vh] overflow-auto p-3.5 font-mono text-[11.5px] leading-5 whitespace-pre-wrap break-words">
                 {r.stdout && <span className="text-ink">{r.stdout}</span>}
                 {r.stderr && <span className="text-warn">{r.stderr}</span>}
                 {!r.stdout && !r.stderr && !r.note && <span className="text-ink-3">(no output)</span>}
@@ -632,9 +632,9 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
               value={dir}
               onChange={(e) => setDir(e.target.value)}
               aria-label="Working directory"
-              className="h-11 w-[180px] rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink"
+              className="h-11 w-[180px] rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink"
             />
-            <label className="flex items-center gap-1.5 text-[12.5px] text-ink-2">
+            <label className="flex items-center gap-1.5 text-[12px] text-ink-2">
               <input type="checkbox" checked={asRoot} onChange={(e) => setAsRoot(e.target.checked)} />
               root
             </label>
@@ -644,9 +644,9 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
               inputMode="numeric"
               placeholder="timeout s"
               aria-label="Timeout in seconds"
-              className="h-11 w-[110px] rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink placeholder-ink-3"
+              className="h-11 w-[110px] rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3"
             />
-            <label className="flex items-center gap-1.5 text-[12.5px] text-ink-2">
+            <label className="flex items-center gap-1.5 text-[12px] text-ink-2">
               <input type="checkbox" checked={detach} onChange={(e) => setDetach(e.target.checked)} />
               detach
             </label>
@@ -660,7 +660,7 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
             autoCapitalize="off"
             autoCorrect="off"
             spellCheck={false}
-            className="w-full rounded-[2px] border border-line-2 bg-bg px-3.5 py-2 font-mono text-[13px] text-ink placeholder-ink-3"
+            className="w-full rounded-[2px] border border-line-2 bg-bg px-3.5 py-2 font-mono text-[12.5px] text-ink placeholder-ink-3"
           />
           <div className="flex gap-2">
             <input
@@ -672,7 +672,7 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
               autoCapitalize="off"
               autoCorrect="off"
               spellCheck={false}
-              className="h-11 flex-1 rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink placeholder-ink-3"
+              className="h-11 flex-1 rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3"
             />
             <button type="submit" disabled={busy || !command.trim()} className={primaryBtn}>
               {busy ? "Running..." : "Run"}
@@ -739,13 +739,13 @@ export function ThreadReply({
             }
           }}
           placeholder={`Message #${thread.n} ${thread.title || thread.agent || ""} (Enter sends, Shift+Enter for a new line)`}
-          className="min-h-[44px] flex-1 resize-y rounded-[2px] border border-line-2 bg-bg p-2.5 text-[13px] text-ink placeholder-ink-3"
+          className="min-h-[44px] flex-1 resize-y rounded-[2px] border border-line-2 bg-bg p-2.5 text-[12.5px] text-ink placeholder-ink-3"
         />
         <button
           type="button"
           disabled={busy || !msg.trim()}
           onClick={() => void send()}
-          className="inline-flex items-center gap-1.5 self-end rounded-[2px] bg-cta px-3 py-2 text-[12.5px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+          className="inline-flex items-center gap-1.5 self-end rounded-[2px] bg-cta px-3 py-2 text-[12px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
         >
           <Send className="h-3.5 w-3.5" />
           {busy ? "Sending" : "Send"}

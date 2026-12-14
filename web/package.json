@@ -16,6 +16,7 @@
     "@xterm/xterm": "^6.0.0",
     "pixelarticons": "^2.4.2",
     "react": "^19.1.0",
+    "react-aria-components": "^1.23.0",
     "react-dom": "^19.1.0"
   },
   "devDependencies": {

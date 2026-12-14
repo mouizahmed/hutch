@@ -36,7 +36,7 @@ export function FileInspector({
   return (
     <div className="flex max-h-[75vh] min-w-0 flex-col overflow-hidden rounded-[2px] border border-line bg-surface lg:max-h-none lg:min-h-0">
       <div className="flex shrink-0 items-center gap-3 border-b border-line px-3.5 py-2">
-        <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-ink">{path}</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink">{path}</span>
         <div role="tablist" className="inline-flex shrink-0 overflow-hidden rounded-[2px] border border-line-2">
           {(["blame", "history"] as const).map((v) => (
             <button
@@ -45,7 +45,7 @@ export function FileInspector({
               role="tab"
               aria-selected={view === v}
               onClick={() => onView(v)}
-              className={`h-7 px-2.5 text-[12px] ${view === v ? "bg-accent-bg text-ink" : "text-ink-2 hover:text-ink"}`}
+              className={`h-7 px-2.5 text-[11.5px] ${view === v ? "bg-accent-bg text-ink" : "text-ink-2 hover:text-ink"}`}
             >
               {v === "blame" ? "Blame" : "History"}
             </button>
@@ -89,14 +89,14 @@ function BlameView({ repo, path, onOpenCommit }: { repo: GitRepo; path: string; 
     };
   }, [repo, path]);
 
-  if (error) return <div className="p-6 text-[13px] text-err">{error}</div>;
-  if (!blame) return <div className="p-6 text-[13px] text-ink-3">Reading blame...</div>;
-  if (blame.lines.length === 0) return <div className="p-6 text-[13px] text-ink-3">Empty file.</div>;
+  if (error) return <div className="p-6 text-[12.5px] text-err">{error}</div>;
+  if (!blame) return <div className="p-6 text-[12.5px] text-ink-3">Reading blame...</div>;
+  if (blame.lines.length === 0) return <div className="p-6 text-[12.5px] text-ink-3">Empty file.</div>;
 
   // Runs of consecutive lines from the same commit share one label and a band.
   let band = 0;
   return (
-    <div className="min-h-0 flex-1 overflow-auto font-mono text-[12px] leading-5">
+    <div className="min-h-0 flex-1 overflow-auto font-mono text-[11.5px] leading-5">
       <div className="w-max min-w-full">
         {blame.lines.map((l, i) => {
           const first = i === 0 || blame.lines[i - 1]?.sha !== l.sha;
@@ -201,9 +201,9 @@ function FileHistory({ repo, path, onOpenCommit }: { repo: GitRepo; path: string
     };
   }, [repo, open, path]);
 
-  if (error) return <div className="p-6 text-[13px] text-err">{error}</div>;
-  if (!commits) return <div className="p-6 text-[13px] text-ink-3">Loading history...</div>;
-  if (commits.length === 0) return <div className="p-6 text-[13px] text-ink-3">No commits touch this file yet.</div>;
+  if (error) return <div className="p-6 text-[12.5px] text-err">{error}</div>;
+  if (!commits) return <div className="p-6 text-[12.5px] text-ink-3">Loading history...</div>;
+  if (commits.length === 0) return <div className="p-6 text-[12.5px] text-ink-3">No commits touch this file yet.</div>;
 
   return (
     <div className="min-h-0 flex-1 overflow-auto">
@@ -213,7 +213,7 @@ function FileHistory({ repo, path, onOpenCommit }: { repo: GitRepo; path: string
           <div key={c.sha} className="border-b border-line last:border-b-0">
             <div className={`flex items-center gap-2 px-3.5 py-2 ${isOpen ? "bg-accent-bg" : "hover:bg-surface-2"}`}>
               <button type="button" onClick={() => setOpen(isOpen ? null : c.sha)} className="min-w-0 flex-1 text-left">
-                <div className="truncate text-[13px] text-ink">{c.subject}</div>
+                <div className="truncate text-[12.5px] text-ink">{c.subject}</div>
                 <div className="mt-0.5 flex gap-2 font-mono text-[11px] text-ink-3">
                   <span className="text-ink-2">{c.short}</span>
                   <span className="truncate">{c.author}</span>
@@ -242,7 +242,7 @@ function FileHistory({ repo, path, onOpenCommit }: { repo: GitRepo; path: string
                     })}
                   />
                 ) : (
-                  <div className="p-4 text-[12.5px] text-ink-3">Loading the change...</div>
+                  <div className="p-4 text-[12px] text-ink-3">Loading the change...</div>
                 )}
               </div>
             )}
@@ -257,7 +257,7 @@ function FileHistory({ repo, path, onOpenCommit }: { repo: GitRepo; path: string
             setCommits([...commits, ...r.commits]);
             setMore(r.more);
           })()}
-          className="block w-full px-3.5 py-2.5 text-center text-[12.5px] text-ink-2 hover:bg-surface-2 hover:text-ink"
+          className="block w-full px-3.5 py-2.5 text-center text-[12px] text-ink-2 hover:bg-surface-2 hover:text-ink"
         >
           Load older commits
         </button>

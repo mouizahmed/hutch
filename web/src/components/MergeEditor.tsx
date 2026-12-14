@@ -85,17 +85,17 @@ export function MergeEditor({
   };
 
   const frame = "flex max-h-[75vh] min-w-0 flex-col overflow-hidden rounded-[2px] border border-line bg-surface lg:max-h-none lg:min-h-0";
-  if (error && !file) return <div className={`${frame} p-6 text-[13px] text-err`}>{error}</div>;
-  if (!file) return <div className={`${frame} p-6 text-[13px] text-ink-3`}>Reading {path}...</div>;
+  if (error && !file) return <div className={`${frame} p-6 text-[12.5px] text-err`}>{error}</div>;
+  if (!file) return <div className={`${frame} p-6 text-[12.5px] text-ink-3`}>Reading {path}...</div>;
   if (blocks.length === 0) {
     return (
-      <div className={`${frame} p-6 text-[13px] text-ink-2`}>
+      <div className={`${frame} p-6 text-[12.5px] text-ink-2`}>
         No conflict markers left in {path}. If it's ready, mark it resolved.
         <div className="mt-3">
           <button
             type="button"
             onClick={() => void onResolved(path)}
-            className="h-11 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover"
+            className="h-11 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover"
           >
             Mark resolved
           </button>
@@ -108,25 +108,25 @@ export function MergeEditor({
   return (
     <div className={frame}>
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line px-3.5 py-2">
-        <span className="min-w-0 truncate font-mono text-[12.5px] text-ink">
+        <span className="min-w-0 truncate font-mono text-[12px] text-ink">
           {path} · {decided}/{blocks.length} conflict{blocks.length === 1 ? "" : "s"} decided
         </span>
         <span className="flex gap-2">
-          <button type="button" onClick={load} className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink-2 hover:text-ink">
+          <button type="button" onClick={load} className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:text-ink">
             Reload
           </button>
           <button
             type="button"
             disabled={result === null || saving}
             onClick={() => void save()}
-            className="h-11 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+            className="h-11 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
           >
             {saving ? "Saving..." : "Save and mark resolved"}
           </button>
         </span>
       </div>
-      {error && <div className="shrink-0 border-b border-err-line bg-err-bg px-3.5 py-2 text-[12.5px] text-err">{error}</div>}
-      <div className="min-h-0 flex-1 overflow-auto font-mono text-[12px] leading-5">
+      {error && <div className="shrink-0 border-b border-err-line bg-err-bg px-3.5 py-2 text-[12px] text-err">{error}</div>}
+      <div className="min-h-0 flex-1 overflow-auto font-mono text-[11.5px] leading-5">
         {segments.map((s, si) => {
           if (s.kind === "text") {
             // Unchanged text between conflicts, folded to its edges.
@@ -204,14 +204,14 @@ function ConflictView({
   return (
     <div className="border-y border-warn">
       <div className="flex flex-wrap items-center gap-1.5 bg-surface-2 px-3 py-1.5 font-sans">
-        <span className="mr-1 text-[12px] text-ink">Conflict {index + 1}</span>
+        <span className="mr-1 text-[11.5px] text-ink">Conflict {index + 1}</span>
         {OPTIONS.map((o) => (
           <button
             key={o.take}
             type="button"
             aria-pressed={take === o.take}
             onClick={() => onChoose({ take: o.take })}
-            className={`h-7 rounded-[2px] border px-2 text-[12px] ${
+            className={`h-7 rounded-[2px] border px-2 text-[11.5px] ${
               take === o.take ? "border-accent-line bg-accent-bg text-ink" : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
             }`}
           >
@@ -222,7 +222,7 @@ function ConflictView({
           type="button"
           aria-pressed={take === "edit"}
           onClick={() => onChoose({ take: "edit", text: resolved(block, choice && choice.take !== "edit" ? choice : { take: "ours-theirs" }).join("\n") })}
-          className={`h-7 rounded-[2px] border px-2 text-[12px] ${
+          className={`h-7 rounded-[2px] border px-2 text-[11.5px] ${
             take === "edit" ? "border-accent-line bg-accent-bg text-ink" : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
           }`}
         >
@@ -241,7 +241,7 @@ function ConflictView({
       {block.base && block.base.length > 0 && (
         <details className="border-t border-line px-3 py-1 font-sans text-[11.5px] text-ink-3">
           <summary className="cursor-pointer">Common ancestor ({block.base.length} lines)</summary>
-          <pre className="mt-1 font-mono text-[12px] whitespace-pre-wrap text-ink-2">{block.base.join("\n")}</pre>
+          <pre className="mt-1 font-mono text-[11.5px] whitespace-pre-wrap text-ink-2">{block.base.join("\n")}</pre>
         </details>
       )}
       {choice?.take === "edit" ? (
@@ -251,7 +251,7 @@ function ConflictView({
           rows={Math.min(16, Math.max(3, choice.text.split("\n").length + 1))}
           spellCheck={false}
           aria-label={`Resolution for conflict ${index + 1}`}
-          className="block w-full border-t border-line bg-bg p-3 font-mono text-[12px] leading-5 text-ink outline-none"
+          className="block w-full border-t border-line bg-bg p-3 font-mono text-[11.5px] leading-5 text-ink outline-none"
         />
       ) : (
         choice && (
