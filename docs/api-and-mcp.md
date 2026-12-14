@@ -10,6 +10,8 @@ Hutch exposes three layered integration surfaces so external ADEs, coding agents
 
 ## 1. HTTP API & Scoped Tokens
 
+See [Sandbox benchmarks and soak](sandbox-benchmarks.md) for create-to-first-exec timings, placement density, and lifecycle leak checks.
+
 The HTTP API is disabled by default. Enable it on loopback (or a Tailscale/WireGuard interface):
 
 ```bash

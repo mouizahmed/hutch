@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -42,7 +43,7 @@ func (s *Server) doctor(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 			return nil, err
 		}
 	}
-	r := api.DoctorResult{Version: version.String()}
+	r := api.DoctorResult{Version: version.String(), Goroutines: runtime.NumGoroutine()}
 	check := func(area, name string, err error, detail, fix string) {
 		c := api.Check{Area: area, Name: name, Status: "ok", Detail: detail}
 		if err != nil {

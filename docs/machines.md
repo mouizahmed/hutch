@@ -1,5 +1,7 @@
 # Several machines
 
+See [Sandbox benchmarks and soak](sandbox-benchmarks.md) for create-to-first-exec timings, placement density, and lifecycle leak checks.
+
 One machine leads: it keeps the state, places boxes, backs up, and answers the CLI. Other machines run boxes as its workers. Every machine runs `hutchd`; your computer talks only to the lead, over SSH.
 
 ## Add a machine
