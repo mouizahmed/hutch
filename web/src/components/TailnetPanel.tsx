@@ -149,6 +149,12 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
                   >
                     <Copy className="h-3.5 w-3.5" />
                   </button>
+                  {url.startsWith("http:") && (
+                    <span className="basis-full text-[12.5px] text-ink-3">
+                      Phone notifications need HTTPS: turn on MagicDNS and HTTPS certificates in your tailnet&apos;s
+                      admin console, and the console is also served at https://{st.dns_name || "<name>"}/.
+                    </span>
+                  )}
                 </dd>
               </>
             )}

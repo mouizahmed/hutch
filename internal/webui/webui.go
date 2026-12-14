@@ -14,6 +14,7 @@ var distFS embed.FS
 
 func init() {
 	_ = mime.AddExtensionType(".wasm", "application/wasm")
+	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
 }
 
 // Handler serves the embedded Hutch Web Console SPA with strict CSP headers
@@ -47,9 +48,14 @@ func Handler() http.Handler {
 			clean = "index.html"
 		}
 		if info, statErr := fs.Stat(sub, clean); statErr == nil && !info.IsDir() {
-			if strings.HasPrefix(clean, "assets/") {
+			switch {
+			case strings.HasPrefix(clean, "assets/"):
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-			} else {
+			case clean == "sw.js":
+				// The browser checks the service worker for updates with
+				// every navigation; it must come back here to do so.
+				w.Header().Set("Cache-Control", "no-cache")
+			default:
 				w.Header().Set("Cache-Control", "no-store")
 			}
 			fileServer.ServeHTTP(w, r)

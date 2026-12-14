@@ -807,10 +807,38 @@ export const WEBHOOK_EVENTS = ["created", "asleep", "awake", "removed", "failed"
 
 export interface NotifyTestResult {
   ok: boolean;
+  /** Whether notify.command is set and ran. */
+  command: boolean;
   exit_code: number;
   stdout: string;
   stderr: string;
   error?: string;
+  push: NotifyPushResult;
+}
+
+export interface NotifyPushResult {
+  devices: number;
+  sent: number;
+  /** Devices dropped because their subscription expired. */
+  dropped: number;
+  errors?: string[];
+}
+
+/** A browser subscribed to Web Push; its keys and endpoint are never returned. */
+export interface PushDevice {
+  id: string;
+  name: string;
+  /** The push service's host. */
+  service: string;
+  created: string;
+  last_at?: string;
+  last_error?: string;
+}
+
+export interface PushInfo {
+  /** The VAPID public key, base64url: pushManager.subscribe's applicationServerKey. */
+  public_key: string;
+  devices: PushDevice[];
 }
 
 /** Who Tailscale says is calling, when api.tailscale_allow checked it. */
@@ -1529,6 +1557,15 @@ export class HutchAPI {
   }
   testNotify() {
     return this.request<NotifyTestResult>("/v1/notify/test", { method: "POST" });
+  }
+  getPush() {
+    return this.request<PushInfo>("/v1/push");
+  }
+  subscribePush(body: { name: string; endpoint: string; keys: { p256dh: string; auth: string } }) {
+    return this.request<PushDevice>("/v1/push/devices", { method: "POST", body: JSON.stringify(body) });
+  }
+  unsubscribePush(id: string) {
+    return this.request<{ deleted: boolean }>(`/v1/push/devices/${encodeURIComponent(id)}`, { method: "DELETE" });
   }
 
   // Cookie-authenticated WS URL (no ?token= in URL or browser history!).
