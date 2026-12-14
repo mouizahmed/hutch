@@ -353,7 +353,7 @@ func bearerSecret(r *http.Request) string {
 // origin only. It answers the request itself and returns nil when there's none.
 func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request, query bool) *api.APIToken {
 	secret, fromCookie := bearerSecret(r), false
-	if c, err := r.Cookie(sessionCookieName); secret == "" && err == nil {
+	if c, err := sessionCookie(r); secret == "" && err == nil {
 		secret, fromCookie = strings.TrimSpace(c.Value), true
 	}
 	if secret == "" && query {

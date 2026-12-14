@@ -28,11 +28,16 @@ import (
 
 const (
 	sessionCookieName = "hutch_session"
-	previewCookieName = "hutch_preview"
-	sessionTokenTTL   = 12 * time.Hour
-	webCodeTTL        = 2 * time.Minute
-	previewCodeTTL    = 2 * time.Minute
-	previewGrantTTL   = 12 * time.Hour
+	// secureSessionCookieName is the session cookie over HTTPS. It has a name
+	// of its own because a browser won't let an HTTP page on the same host
+	// replace a Secure cookie, so signing in on the tailnet node's HTTP port
+	// would fail after signing in on its HTTPS one.
+	secureSessionCookieName = "__Host-hutch_session"
+	previewCookieName       = "hutch_preview"
+	sessionTokenTTL         = 12 * time.Hour
+	webCodeTTL              = 2 * time.Minute
+	previewCodeTTL          = 2 * time.Minute
+	previewGrantTTL         = 12 * time.Hour
 )
 
 type webCodeEntry struct {
@@ -65,8 +70,20 @@ func isCookieAuth(r *http.Request) bool {
 	if tailscaleCaller(r) != nil && r.URL.Query().Get("token") == "" {
 		return true
 	}
-	c, err := r.Cookie(sessionCookieName)
+	c, err := sessionCookie(r)
 	return err == nil && strings.TrimSpace(c.Value) != ""
+}
+
+func secureRequest(r *http.Request) bool {
+	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
+// sessionCookie is the console's session cookie for the request's scheme.
+func sessionCookie(r *http.Request) (*http.Cookie, error) {
+	if secureRequest(r) {
+		return r.Cookie(secureSessionCookieName)
+	}
+	return r.Cookie(sessionCookieName)
 }
 
 // checkNoWake prevents accidental box wakes from browser views. When a box is
@@ -180,13 +197,17 @@ func (s *Server) consumeWebCode(code string) bool {
 }
 
 func setSessionCookie(w http.ResponseWriter, r *http.Request, secret string, maxAge int) {
+	name := sessionCookieName
+	if secureRequest(r) {
+		name = secureSessionCookieName
+	}
 	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookieName,
+		Name:     name,
 		Value:    secret,
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
-		Secure:   r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
+		Secure:   secureRequest(r),
 		MaxAge:   maxAge,
 	})
 }
@@ -263,7 +284,7 @@ func (s *Server) httpSessionDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSONErrorCode(w, http.StatusForbidden, "origin_forbidden", "cross-origin sign-out is not allowed")
 		return
 	}
-	if c, err := r.Cookie(sessionCookieName); err == nil && strings.TrimSpace(c.Value) != "" {
+	if c, err := sessionCookie(r); err == nil && strings.TrimSpace(c.Value) != "" {
 		if tok, err := s.authenticateToken(c.Value); err == nil && tok.Session {
 			_ = s.store.deleteAPIToken(tok.ID)
 		}
