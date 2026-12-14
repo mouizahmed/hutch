@@ -225,7 +225,7 @@ type Check struct {
 type DoctorResult struct {
 	Version    string  `json:"version"`
 	Checks     []Check `json:"checks"`
-	Goroutines int     `json:"goroutines" doc:"Number of goroutines in the lead hutchd process"`
+	Goroutines int     `json:"goroutines,omitempty" doc:"Number of goroutines in the lead hutchd process"`
 }
 
 // Plan is what hutch new would do, without doing it.
