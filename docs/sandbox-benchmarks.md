@@ -44,6 +44,15 @@ Azure ran the same `hutchd` build (`485851459f39`, based on `dd91ec3165a0`) in b
 
 Azure used the Hello-World fixture above. Homelab used `github.com/caioeverest/bench-test` at `004277ca2f9e06a314f769bfbfed7ac34be40615` so its template and checkout boxes carried a benchmark prefix. Both were small public repositories with no Hutch build or runtime hooks. The existing homelab box was asleep at the start of the run. Latency includes the Git fetch and can vary with network round trips to GitHub.
 
+## Create-to-first-exec and density
+
+Each row uses 20 latency samples. Boxes used 1 vCPU, an 8 GiB virtual disk, and the memory size shown in the table. Density counts simultaneously running benchmark boxes.
+
+| Machine and runtime | Box RAM | Min (ms) | p50 (ms) | p95 (ms) | Max (ms) | Awake boxes | Placement limit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Azure, Firecracker | 1 GiB | 802.056 | 828.532 | 963.505 | 979.513 | 6 | 993 MiB of placement RAM left |
+| homelab, Firecracker | 1 GiB | 2373.790 | 2541.044 | 3015.894 | 3040.810 | 8 | Default `limits.awake_boxes = 8` |
+
 ## Azure Firecracker soak
 
 All 100 cycles completed with zero failures. The soak used the machine's default 2 vCPU, 4 GiB checkpoint. The after sample matched the baseline for three consecutive readings. There were no remaining boxes with the run's prefix.
