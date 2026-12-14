@@ -476,7 +476,7 @@ func (s *Server) tailnetUp(ctx context.Context, p api.TailnetUpParams, _ *rpc.Ou
 	if err != nil {
 		return nil, err
 	}
-	hostname := ""
+	var hostname string
 	if c != nil {
 		hostname = c.hostname
 	} else {
