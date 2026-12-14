@@ -56,7 +56,7 @@ A lead behind home NAT or CGNAT can join your tailnet itself, without `tailscale
 ```sh
 hutch machine tailnet up                   # prints a link to approve the node in your browser
 hutch machine tailnet up --auth-key -      # or join with an auth key, read from stdin
-hutch machine tailnet up --control-url https://headscale.example.com --auth-key -   # Headscale
+hutch machine tailnet up --control-url https://headscale.example.com   # Headscale (checked with 0.29)
 hutch machine tailnet                      # its state, MagicDNS name, addresses and console URL
 hutch web                                  # a sign-in link, including one on the tailnet
 ```
