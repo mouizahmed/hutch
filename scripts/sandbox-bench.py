@@ -108,6 +108,12 @@ class Run:
         for path in proc.glob("[0-9]*/comm"):
             try:
                 name = path.read_text().strip()
+                if name == "gvisor_sentry":
+                    name = "runsc"
+                if name == "exe":
+                    argv0 = path.with_name("cmdline").read_bytes().split(b"\0", 1)[0]
+                    if argv0 == b"runsc-gofer":
+                        name = "runsc"
             except (FileNotFoundError, ProcessLookupError):
                 continue
             if name in processes:
@@ -174,8 +180,11 @@ class Run:
             plan = self.plan()
             if plan.get("worker") != self.worker["name"]:
                 reason = plan["why"]
-                placement_limit = bool(re.match(r"^queued(?:: limits\.| until there is room: no room for )", reason))
-                if not placement_limit or ("snapshot class" in reason or "vCPUs)" in reason):
+                placement_limit = reason.startswith("queued: limits.") or (
+                    reason.startswith("queued until there is room: no room for ")
+                    and re.search(r" (?:free|reached|disk below machine\.disk_reserve)\)$", reason) is not None
+                )
+                if not placement_limit:
                     raise RuntimeError(f"unexpected placement result: {plan}")
                 break
             available = int(re.search(r"^MemAvailable:\s+(\d+)", Path("/proc/meminfo").read_text(),
