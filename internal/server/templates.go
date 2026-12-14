@@ -468,9 +468,24 @@ func (s *Server) agentsOutdated(v api.Template) bool {
 // settings. The fork cold boots with this machine's guest. It never touches the
 // template box, which may hold work. It waits for room first, outside the gate.
 func (s *Server) refreshVersion(ctx context.Context, project string, version int) (api.Template, error) {
-	if err := s.waitRefreshRoom(ctx, project, version); err != nil {
-		return api.Template{}, err
+	for {
+		if err := s.waitRefreshRoom(ctx, project, version); err != nil {
+			return api.Template{}, err
+		}
+		t, err := s.tryRefreshVersion(ctx, project, version)
+		var lim *limitError
+		if !errors.Is(err, errNoRoom) && !errors.As(err, &lim) {
+			return t, err
+		}
+		select {
+		case <-ctx.Done():
+			return api.Template{}, ctx.Err()
+		case <-time.After(roomPoll):
+		}
 	}
+}
+
+func (s *Server) tryRefreshVersion(ctx context.Context, project string, version int) (api.Template, error) {
 	if !s.gate.enter() {
 		return api.Template{}, errors.New("this machine is handing the lead to another")
 	}
@@ -510,7 +525,7 @@ func (s *Server) refreshVersion(ctx context.Context, project string, version int
 			return api.Template{}, err
 		}
 	}
-	w, release, source, err := s.versionWorker(ctx, v, "", id, io.Discard)
+	w, release, source, err := s.placeVersionWorker(ctx, v, "", id, io.Discard, true)
 	if err != nil {
 		return api.Template{}, err
 	}
@@ -557,16 +572,14 @@ func (s *Server) waitRefreshRoom(ctx context.Context, project string, version in
 		if v.Version != version {
 			return errSuperseded
 		}
-		if s.queued.Load() == 0 {
-			_, release, err := s.place(need{memMiB: v.MemMiB, vcpus: v.VCPUs}, "")
-			if err == nil {
-				release()
-				return nil
-			}
-			var lim *limitError
-			if !errors.Is(err, errNoRoom) && !errors.As(err, &lim) {
-				return err
-			}
+		_, release, err := s.place(need{memMiB: v.MemMiB, vcpus: v.VCPUs, yield: true}, "")
+		if err == nil {
+			release()
+			return nil
+		}
+		var lim *limitError
+		if !errors.Is(err, errNoRoom) && !errors.As(err, &lim) {
+			return err
 		}
 		select {
 		case <-ctx.Done():

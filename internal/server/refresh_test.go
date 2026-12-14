@@ -395,7 +395,11 @@ func TestRefreshYieldsToQueuedBox(t *testing.T) {
 		got <- err
 	}()
 	for s.queued.Load() == 0 {
-		time.Sleep(5 * time.Millisecond)
+		select {
+		case err := <-got:
+			t.Fatalf("placeWait exited before queueing: %v", err)
+		case <-time.After(5 * time.Millisecond):
+		}
 	}
 	if err := s.store.deleteBox("work1", "removed"); err != nil {
 		t.Fatal(err)
@@ -407,6 +411,33 @@ func TestRefreshYieldsToQueuedBox(t *testing.T) {
 		t.Fatal("the refresh took the room a queued box was waiting for")
 	}
 	waitForVersions(t, s, 2)
+	waitRefreshed(t, s)
+	var queued int
+	_ = s.store.db.QueryRow(`SELECT COUNT(*) FROM events WHERE box_id = ? AND kind = 'queued'`, "app-v1-refresh").Scan(&queued)
+	if queued != 0 {
+		t.Errorf("the refresh sent %d queued events", queued)
+	}
+}
+
+// A yielding placement refuses room while a box is queued even when capacity is
+// free, avoiding the TOCTOU race between checking s.queued and reserving room.
+func TestYieldingPlaceRefusesQueuedBox(t *testing.T) {
+	s := newTestServer(t)
+	serveRefreshWorker(t, s, 8192, nil)
+	s.queued.Add(1)
+	defer s.queued.Add(-1)
+
+	if _, _, err := s.place(need{memMiB: 1024, vcpus: 1, yield: true}, ""); err == nil {
+		t.Fatal("place with yield=true succeeded while a box was queued")
+	}
+	w, release, err := s.place(need{memMiB: 1024, vcpus: 1}, "")
+	if err != nil {
+		t.Fatalf("place without yield failed: %v", err)
+	}
+	release()
+	if w == nil {
+		t.Fatal("expected worker")
+	}
 }
 
 // A waiting refresh gives up when a newer version is published meanwhile.
