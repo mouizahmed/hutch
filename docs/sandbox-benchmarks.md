@@ -4,7 +4,15 @@ The benchmark times create through the first successful exec and measures how ma
 
 ## Run the measurements
 
-Use a quiet Linux worker and a small project with no recipe hooks, services or secrets. Build a fresh [template version](templates.md#build-and-snapshot) on the worker with the size you want to measure. The measured workload uses 1 vCPU, 1 GiB RAM and an 8 GiB virtual disk. Use the same checkout and size across runtimes.
+Use a quiet Linux worker and a small project with no recipe hooks, services or secrets. Build a fresh [template version](templates.md#build-and-snapshot) on the worker with the size you want to measure. The measured workload uses 1 vCPU, 1 GiB RAM, an 8 GiB virtual disk and a 45-minute idle timeout. Use the same checkout and size across runtimes.
+
+For a disposable project, clone `https://github.com/octocat/Hello-World.git` at `7fd1a60b01f91b314f59955a4e4d4e80d8edf11d`. In the clone, set `credentials = []`, `size = { cpu = 1, memory = "1G" }`, and `disk.size = "8G"` in `.hutch/hutch.toml`, then register and build the checkpoint.
+
+```sh
+hutch init
+rm .hutch/SETUP_PROMPT.md
+hutch template snapshot --yes --cpu 1 --memory 1G --disk 8G --idle 45m
+```
 
 Run the script on the worker so the density guard reads that worker's available memory. For the soak, run as root on a standalone lead to inspect its process file descriptors and network namespaces. Set `HUTCH_API_URL` to the [API origin](api-and-mcp.md#1-http-api--scoped-tokens) and `HUTCH_API_TOKEN` to a short-lived token. Benchmarking requires `boxes:read,boxes:write,exec` with no box or project restriction. The soak also requires `admin` for `GET /v1/doctor`. Revoke the token after use.
 

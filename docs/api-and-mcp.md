@@ -49,6 +49,7 @@ Scopes: `admin`, `boxes:read`, `boxes:write`, `exec`, `run`, `events`, `logins`.
 ### Key Endpoints
 
 - `GET /v1/health` — liveness & version (unauthenticated)
+- `GET /v1/doctor` — machine and box diagnostics, including the lead daemon's goroutine count (admin)
 - `GET /v1/openapi.json` — OpenAPI 3.1 specification (unauthenticated); lists every `/v1` route with its query parameters, request body and response schemas, and a test fails if a route is registered without an entry. The schemas are generated from the Go types the handlers read and write, so SDK generators such as `openapi-typescript` and `openapi-python-client` can build typed clients from it. Server-sent event responses name their event types in `x-events` and the data's schema in `x-event-data`
 - `GET /v1/workers`, `GET /v1/projects`
 - `GET /v1/boxes`, `POST /v1/boxes`, `GET /v1/boxes/{id}`, `DELETE /v1/boxes/{id}` (409 if the box has uncommitted files or unpushed commits; `?force=true` removes it anyway)
