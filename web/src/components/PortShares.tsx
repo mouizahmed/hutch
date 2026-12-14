@@ -61,7 +61,7 @@ export function PortShareForm({
     <div className="border-t border-line bg-surface-2 px-5 py-3">
       {link ? (
         <>
-          <div className="mb-2 text-[12px] text-ink-2">
+          <div className="mb-2 text-[11.5px] text-ink-2">
             Anyone with this link can open <span className="font-mono">:{port}</span>, and nothing else, until it
             expires or you revoke it. It's shown only now.
           </div>
@@ -71,12 +71,12 @@ export function PortShareForm({
               aria-label={`Share link for port ${port}`}
               value={link}
               onFocus={(e) => e.currentTarget.select()}
-              className="h-11 min-w-0 flex-1 rounded-[2px] border border-line-2 bg-surface px-2.5 font-mono text-[12px] text-ink"
+              className="h-11 min-w-0 flex-1 rounded-[2px] border border-line-2 bg-surface px-2.5 font-mono text-[11.5px] text-ink"
             />
             <button
               type="button"
               onClick={() => void copy()}
-              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface"
+              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface"
             >
               <Copy className="h-3.5 w-3.5" />
               Copy
@@ -93,7 +93,7 @@ export function PortShareForm({
         </>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[12.5px] text-ink-2">
+          <span className="text-[12px] text-ink-2">
             Share <span className="font-mono">:{port}</span> for
           </span>
           <div className="w-36">
@@ -103,18 +103,18 @@ export function PortShareForm({
             type="button"
             disabled={busy}
             onClick={() => void create()}
-            className="h-11 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-50"
+            className="h-11 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-50"
           >
             {busy ? "Creating..." : "Create link"}
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink-2 hover:border-line-strong hover:text-ink"
+            className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
           >
             Cancel
           </button>
-          {error && <div className="w-full text-[12px] text-err">{error}</div>}
+          {error && <div className="w-full text-[11.5px] text-err">{error}</div>}
         </div>
       )}
     </div>
@@ -145,12 +145,12 @@ export function ShareList({
   };
   return (
     <div className="border-t border-line">
-      <div className="px-5 pt-3 text-[12px] text-ink-2">Share links</div>
+      <div className="px-5 pt-3 text-[11.5px] text-ink-2">Share links</div>
       <div className="divide-y divide-line">
         {shares.map((sh) => (
           <div key={sh.id} className="flex items-center justify-between gap-2 px-5 py-2.5">
             <div className="min-w-0">
-              <span className="font-mono text-[13px] font-medium text-ink">:{sh.port}</span>
+              <span className="font-mono text-[12.5px] font-medium text-ink">:{sh.port}</span>
               <span className="ml-2 font-mono text-[11.5px] text-ink-3">{sh.id}</span>
               <div className="text-[11.5px] text-ink-3">
                 expires {new Date(sh.expires).toLocaleString()} · last used{" "}
@@ -161,7 +161,7 @@ export function ShareList({
               type="button"
               aria-label={`Revoke share link ${sh.id}`}
               onClick={() => void revoke(sh)}
-              className="h-11 shrink-0 rounded-[2px] border border-line-2 px-4 text-[14px] text-err hover:border-err-line hover:bg-err-bg"
+              className="h-11 shrink-0 rounded-[2px] border border-line-2 px-4 text-[13px] text-err hover:border-err-line hover:bg-err-bg"
             >
               Revoke
             </button>

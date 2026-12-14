@@ -3,7 +3,7 @@
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
 :root {
-  --font-ui: "Inter", "Adwaita Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", "Cantarell", "Liberation Sans", sans-serif;
+  --font-ui: var(--font-mono);
   --font-mono: "JetBrains Mono", "Adwaita Mono", "Liberation Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* Light — pure #ffffff white, crisp #000000 ink, hairline borders */
@@ -21,9 +21,9 @@
   --text-3: #737373;
   --text-inv: #ffffff;
 
-  /* Crisp inverted monochrome primary CTA + navy selection wash */
-  --cta-bg: #000000;
-  --cta-hover: #1f1f1f;
+  /* Primary CTA in the accent blue, so actions and selection share one colour */
+  --cta-bg: #2d4fe0;
+  --cta-hover: #2442c4;
   --cta-text: #ffffff;
 
   --accent: #2d4fe0;
@@ -78,10 +78,10 @@
   --text-3: #737373;
   --text-inv: #000000;
 
-  /* Crisp inverted monochrome primary CTA + muted navy selection wash */
-  --cta-bg: #ffffff;
-  --cta-hover: #e5e5e5;
-  --cta-text: #000000;
+  /* Primary CTA in the accent blue, so actions and selection share one colour */
+  --cta-bg: #4a67e8;
+  --cta-hover: #5a7bff;
+  --cta-text: #ffffff;
 
   --accent: #5a7bff;
   --accent-bg: #0d142b;
@@ -148,6 +148,8 @@
   --color-sleep: var(--sleep);
   --color-sleep-bg: var(--sleep-bg);
   --font-sans: var(--font-ui);
+  /* Dense layout: every p-, m-, gap- and h- step is this many px (Tailwind's default is 4). */
+  --spacing: 3.5px;
   --font-mono: var(--font-mono);
 }
 
@@ -171,11 +173,16 @@ body,
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-ui);
-  font-size: 15px;
-  line-height: 1.5;
+  font-size: 13.5px;
+  line-height: 1.45;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   font-feature-settings: "cv11", "ss01", "tnum";
+}
+
+/* react-aria-components portals its popovers into <body>; this keeps them above the app. */
+#root {
+  isolation: isolate;
 }
 
 /* Focus ring strictly for keyboard navigation, never lingering after mouse click */
@@ -186,6 +193,19 @@ body,
   outline: 2px solid var(--accent);
   outline-offset: 2px;
   border-radius: 2px;
+}
+
+/* Full-width rows draw the ring inside themselves, not past the sidebar's edges. */
+.inset-focus:focus-visible {
+  outline-offset: -2px;
+}
+
+/* react-aria-components focuses its popovers and menus when they open; their
+   items show focus with a highlight, so the container needs no ring. */
+[data-rac][role="menu"]:focus-visible,
+[data-rac][role="menuitem"]:focus-visible,
+[data-rac][role="dialog"]:focus-visible {
+  outline: none;
 }
 
 @layer base {
@@ -200,6 +220,12 @@ body,
   input:disabled {
     cursor: not-allowed;
   }
+}
+
+/* Primary buttons are short uppercase labels. */
+.bg-cta {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
 }
 
 @keyframes hutch-pulse {

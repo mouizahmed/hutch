@@ -16,12 +16,12 @@ import {
 } from "../lib/api";
 
 const field =
-  "h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[14px] text-ink placeholder-ink-3";
-const label = "mb-1.5 block text-[12px] font-medium text-ink-2";
+  "h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3";
+const label = "mb-1.5 block text-[11.5px] font-medium text-ink-2";
 const secondaryBtn =
-  "inline-flex h-11 items-center justify-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink-2 hover:border-line-strong hover:text-ink";
+  "inline-flex h-11 items-center justify-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink";
 const primaryBtn =
-  "inline-flex h-11 items-center justify-center gap-1.5 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45";
+  "inline-flex h-11 items-center justify-center gap-1.5 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45";
 
 /** Links from a provider are shown only when they are plain web links. */
 function webLink(raw?: string): string | null {
@@ -198,7 +198,7 @@ export function OAuthLoginModal({
 
   const target = profile.trim() ? `${adapter}:${profile.trim()}` : adapter;
   const errorBox = error && (
-    <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[13px] text-err">
+    <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12.5px] text-err">
       {error}
     </div>
   );
@@ -215,7 +215,7 @@ export function OAuthLoginModal({
         onClose={onClose}
       >
         <div className="space-y-4">
-          <p className="text-[13px] text-ink-2">
+          <p className="text-[12.5px] text-ink-2">
             Open the page below, sign in, and enter this code. hutchd waits for
             the approval and seals the login; this dialog closes by itself.
           </p>
@@ -234,7 +234,7 @@ export function OAuthLoginModal({
                   window.setTimeout(() => setCopied(false), 1500);
                 })
               }
-              className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
+              className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink-2 hover:border-line-strong hover:text-ink"
             >
               <Copy className="h-3.5 w-3.5" />
               {copied ? "Copied" : "Copy"}
@@ -255,11 +255,11 @@ export function OAuthLoginModal({
                 : "the sign-in page"}
             </a>
           ) : (
-            <p className="text-[13px] text-err">
+            <p className="text-[12.5px] text-err">
               The provider sent no usable sign-in link.
             </p>
           )}
-          <p className="flex items-center gap-2 text-[13px] text-ink-3">
+          <p className="flex items-center gap-2 text-[12.5px] text-ink-3">
             <span className="h-2 w-2 animate-pulse rounded-full bg-ok-dot" />
             Waiting for approval · expires{" "}
             {new Date(start.expires_at).toLocaleTimeString([], {
@@ -287,7 +287,7 @@ export function OAuthLoginModal({
         onClose={onClose}
       >
         <form onSubmit={(e) => void finish(e)} className="space-y-4" autoComplete="off">
-          <p className="text-[13px] text-ink-2">
+          <p className="text-[12.5px] text-ink-2">
             Sign in on the provider's page, then paste the code it shows you
             here. If it sends you to an address that doesn't load instead, paste
             that whole address from the address bar.
@@ -303,7 +303,7 @@ export function OAuthLoginModal({
               Open {new URL(link).host}
             </a>
           ) : (
-            <p className="text-[13px] text-err">
+            <p className="text-[12.5px] text-err">
               The provider sent no usable sign-in link.
             </p>
           )}
@@ -346,7 +346,7 @@ export function OAuthLoginModal({
       onClose={onClose}
     >
       <form onSubmit={(e) => void begin(e)} className="space-y-4" autoComplete="off">
-        <p className="text-[13px] text-ink-2">
+        <p className="text-[12.5px] text-ink-2">
           hutchd signs in to the provider itself and seals the token; boxes only
           ever get a placeholder.
         </p>
@@ -388,7 +388,7 @@ export function OAuthLoginModal({
           </div>
         </div>
         {needsSettings && (
-          <p className="text-[13px] text-ink-2">
+          <p className="text-[12.5px] text-ink-2">
             {adapter} has no OAuth settings of its own. Fill them in below, or
             add an API key for it instead.
           </p>
@@ -397,7 +397,7 @@ export function OAuthLoginModal({
           <button
             type="button"
             onClick={() => setAdvanced((v) => !v)}
-            className="text-[13px] text-ink-2 underline decoration-line-2 underline-offset-4 hover:text-ink"
+            className="text-[12.5px] text-ink-2 underline decoration-line-2 underline-offset-4 hover:text-ink"
           >
             {advanced
               ? "Use the adapter's OAuth settings"
@@ -500,7 +500,7 @@ export function OAuthLoginModal({
               />
             </div>
             {!needsSettings && (
-              <p className="text-[12px] text-ink-3">
+              <p className="text-[11.5px] text-ink-3">
                 Blank fields keep the adapter's value.
               </p>
             )}

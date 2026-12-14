@@ -117,3 +117,24 @@ export function consoleAfterHandover(consoleURL: string, origin: string): Consol
   }
   return u.origin === origin ? { where: "here" } : { where: "away", url: u.href };
 }
+
+function parseSemver(v: string): [number, number, number, string] | null {
+  const m = /^v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(v.trim());
+  if (!m) return null;
+  return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] ?? ""];
+}
+
+/** isBehindLead is whether w runs an older hutchd than the lead machine. */
+export function isBehindLead(w: Worker, lead?: Worker): boolean {
+  if (!lead || w.lead || !w.version || !lead.version) return false;
+  const a = parseSemver(w.version);
+  const b = parseSemver(lead.version);
+  if (!a || !b) return false;
+  for (let i = 0; i < 3; i++) {
+    if (a[i] !== b[i]) return (a[i] as number) < (b[i] as number);
+  }
+  if (a[3] === b[3]) return false;
+  if (a[3] === "") return false;
+  if (b[3] === "") return true;
+  return a[3] < b[3];
+}

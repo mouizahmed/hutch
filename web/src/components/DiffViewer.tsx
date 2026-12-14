@@ -106,7 +106,7 @@ export function DiffViewer({
   const colourWhole = !!repo && !!versions && parsed.files.length <= MAX_COLOURED_FILES;
 
   return (
-    <div className="min-h-0 flex-1 overflow-auto font-mono text-[12px] leading-5">
+    <div className="min-h-0 flex-1 overflow-auto font-mono text-[11.5px] leading-5">
       <div className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-line bg-surface px-3.5 py-1.5">
         <span className="min-w-0 text-[11.5px] text-ink-3">
           {parsed.files.length} file{parsed.files.length === 1 ? "" : "s"} · <span className="text-[var(--add-text)]">+{added}</span>{" "}
@@ -122,7 +122,7 @@ export function DiffViewer({
               role="radio"
               aria-checked={layout === l}
               onClick={() => setLayout(l)}
-              className={`h-7 px-2.5 text-[12px] ${layout === l ? "bg-accent-bg text-ink" : "text-ink-2 hover:text-ink"}`}
+              className={`h-7 px-2.5 text-[11.5px] ${layout === l ? "bg-accent-bg text-ink" : "text-ink-2 hover:text-ink"}`}
             >
               {l === "unified" ? "Unified" : "Split"}
             </button>
@@ -130,7 +130,7 @@ export function DiffViewer({
         </div>
       </div>
       {autoFolded.size > 0 && (
-        <div className="border-b border-line bg-surface-2 px-3.5 py-1.5 font-sans text-[12px] text-ink-2">
+        <div className="border-b border-line bg-surface-2 px-3.5 py-1.5 font-sans text-[11.5px] text-ink-2">
           A big diff: the first files are open, the other {autoFolded.size} are folded. Click a file to open it.
         </div>
       )}
@@ -148,7 +148,7 @@ export function DiffViewer({
               className="sticky top-[41px] z-10 flex w-full items-center gap-2 border-b border-line bg-surface-2 px-3 py-1.5 text-left font-sans"
             >
               <ChevronRight className={`h-4 w-4 shrink-0 text-ink-3 transition-transform ${isCollapsed ? "" : "rotate-90"}`} />
-              <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-ink">
+              <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink">
                 {f.status === "renamed" ? `${f.oldPath} → ${f.newPath}` : f.newPath || f.oldPath}
               </span>
               {f.status !== "modified" && (
@@ -314,10 +314,10 @@ function FileBody({
   const path = file.newPath || file.oldPath;
   if (file.binary || (file.hunks.length === 0 && IMAGE.test(path))) {
     if (repo && versions && IMAGE.test(path)) return <ImageCompare file={file} repo={repo} versions={versions} />;
-    return <div className="px-4 py-3 font-sans text-[12.5px] text-ink-3">Binary file; not shown.</div>;
+    return <div className="px-4 py-3 font-sans text-[12px] text-ink-3">Binary file; not shown.</div>;
   }
   if (file.hunks.length === 0) {
-    return <div className="px-4 py-3 font-sans text-[12.5px] text-ink-3">No content changes (a rename or mode change).</div>;
+    return <div className="px-4 py-3 font-sans text-[12px] text-ink-3">No content changes (a rename or mode change).</div>;
   }
   // Partial staging works on changed lines of a file that exists on both sides.
   const canStage = !!staging && file.status === "modified";
@@ -436,7 +436,7 @@ function FileBody({
         <button
           type="button"
           onClick={() => setShowAll(true)}
-          className="sticky left-0 block w-full max-w-full border-t border-line bg-surface-2 px-4 py-2 text-left font-sans text-[12.5px] text-ink-2 hover:text-ink"
+          className="sticky left-0 block w-full max-w-full border-t border-line bg-surface-2 px-4 py-2 text-left font-sans text-[12px] text-ink-2 hover:text-ink"
         >
           Showing {FILE_LINE_CAP.toLocaleString()} of {totalLines.toLocaleString()} lines. Show all
         </button>
@@ -597,7 +597,7 @@ function ImageCompare({ file, repo, versions }: { file: DiffFile; repo: GitRepo;
           <img src={src} alt={label} className="max-h-[360px] max-w-full object-contain" />
         </div>
       ) : (
-        <div className="flex min-h-[120px] items-center justify-center rounded-[2px] border border-dashed border-line-2 font-sans text-[12px] text-ink-3">
+        <div className="flex min-h-[120px] items-center justify-center rounded-[2px] border border-dashed border-line-2 font-sans text-[11.5px] text-ink-3">
           none
         </div>
       )}
