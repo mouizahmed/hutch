@@ -69,3 +69,12 @@ func TestMachineRowsAndJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestSSHTarget(t *testing.T) {
+	if got := sshTarget(api.Worker{Name: "lead220", SSH: "ubuntu@203.0.113.7"}); got != "ubuntu@203.0.113.7" {
+		t.Errorf("with SSH target: got %q, want ubuntu@203.0.113.7", got)
+	}
+	if got := sshTarget(api.Worker{Name: "hutch-vps"}); got != "hutch-vps" {
+		t.Errorf("without SSH target: got %q, want hutch-vps", got)
+	}
+}

@@ -129,6 +129,7 @@ type Server struct {
 	// local is the worker on this machine; enrolledAt, the last enrollment
 	// attempt, which limits them to one a second.
 	local      string
+	localSSH   string
 	enrolledAt time.Time
 	// threadStates holds the latest reported state of each thread, by box and number.
 	threadStates map[string]map[int]api.ThreadState
@@ -433,6 +434,16 @@ func (s *Server) attach(ctx context.Context, id, name string, conn net.Conn, lin
 		conn.Close()
 		return
 	}
+	if !linked {
+		s.mu.Lock()
+		ssh := s.localSSH
+		s.mu.Unlock()
+		if ssh != "" {
+			if err := s.store.setWorkerSSHIfEmpty(id, ssh); err != nil {
+				log.Printf("worker %s: record ssh %q: %v", id, ssh, err)
+			}
+		}
+	}
 	cfg := yamuxConfig()
 	if linked {
 		cfg = s.linkYamux()
@@ -515,6 +526,24 @@ func (s *Server) attach(ctx context.Context, id, name string, conn net.Conn, lin
 	log.Printf("worker %s disconnected", id)
 	if linked {
 		s.notifyLost(id, info.Name, w)
+	}
+}
+
+// recordLocalSSH saves the SSH target a CLI reached this lead at if its
+// workers.ssh is still empty, caching it in case hello races with AttachWorker.
+func (s *Server) recordLocalSSH(ssh string) {
+	ssh = strings.TrimSpace(ssh)
+	local := s.localID()
+	if ssh == "" || local == "" {
+		return
+	}
+	s.mu.Lock()
+	if s.localSSH == "" {
+		s.localSSH = ssh
+	}
+	s.mu.Unlock()
+	if err := s.store.setWorkerSSHIfEmpty(local, ssh); err != nil {
+		log.Printf("worker %s: record ssh %q: %v", local, ssh, err)
 	}
 }
 

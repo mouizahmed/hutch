@@ -27,6 +27,9 @@ func (s *Server) hello(ctx context.Context, params json.RawMessage, _ *rpc.Out) 
 	if p.Protocol < api.Protocol-1 {
 		return nil, fmt.Errorf("hutch %s on this computer is too old for the machine's hutchd %s: upgrade hutch on this computer", p.Version, version.String())
 	}
+	if p.SSH != "" {
+		s.recordLocalSSH(p.SSH)
+	}
 	return api.Handshake{Protocol: api.Protocol, Version: version.String()}, nil
 }
 

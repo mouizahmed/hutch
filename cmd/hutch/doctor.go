@@ -136,7 +136,8 @@ func linkFromWorkers(ctx context.Context, sess *yamux.Session, checks []api.Chec
 			continue
 		}
 		c := api.Check{Area: "machine " + w.Name, Name: "link port from there", Status: "ok"}
-		out, err := remote{cmp.Or(w.SSH, w.Name)}.cmdWith(ctx, linkProbe, "-o", "ConnectTimeout=10").CombinedOutput()
+		target := sshTarget(w)
+		out, err := remote{target}.cmdWith(ctx, linkProbe, "-o", "ConnectTimeout=10").CombinedOutput()
 		lead := strings.TrimSpace(string(out))
 		switch {
 		case err == nil:
@@ -146,7 +147,7 @@ func linkFromWorkers(ctx context.Context, sess *yamux.Session, checks []api.Chec
 			c.Fix = "open the lead's link port (machine.link_port) to this machine in the lead's firewall or security group"
 		default:
 			c.Status, c.Detail = "warn", "couldn't test it over SSH ("+cmp.Or(lead, err.Error())+")"
-			c.Fix = "make ssh " + cmp.Or(w.SSH, w.Name) + " work, or check the machine is running"
+			c.Fix = "make ssh " + target + " work, or check the machine is running"
 		}
 		i := len(checks)
 		for j := range checks {

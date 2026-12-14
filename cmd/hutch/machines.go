@@ -135,7 +135,7 @@ keep two copies of each working.`,
 			}
 			unfenced := false
 			if lost && !w.Online {
-				host := cmp.Or(w.SSH, w.Name)
+				host := sshTarget(w)
 				fmt.Printf("Fencing %s over SSH (%s)...\n", w.Name, host)
 				out, err := fenceHost(host, "hutch machine rm --lost took its boxes")
 				switch {
@@ -182,6 +182,12 @@ its hutchd unit's journal, read by the machine itself. It reads nothing else.`,
 	}
 	c.Flags().BoolVarP(&follow, "follow", "f", false, "keep printing new lines")
 	return c
+}
+
+// sshTarget is the SSH host a machine is reached at: its recorded SSH target,
+// or its name when set up by a hostname rather than user@ip.
+func sshTarget(w api.Worker) string {
+	return cmp.Or(w.SSH, w.Name)
 }
 
 // machineName is a machine's name from the SSH host it's reached as, like
@@ -290,7 +296,7 @@ func handOver(cmd *cobra.Command, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	host := cmp.Or(w.SSH, w.Name)
+	host := sshTarget(w)
 	addr := sshHostname(host)
 	if addr == "" {
 		return "", fmt.Errorf("can't tell %s's address from its SSH host %s", w.Name, host)

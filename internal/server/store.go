@@ -374,6 +374,11 @@ func (s *store) ensureWorker(id, name string) error {
 	return err
 }
 
+func (s *store) setWorkerSSHIfEmpty(id, ssh string) error {
+	_, err := s.exec(`UPDATE workers SET ssh = ? WHERE id = ? AND ssh = ''`, ssh, id)
+	return err
+}
+
 func (s *store) setDraining(id string, on bool) error {
 	res, err := s.exec(`UPDATE workers SET draining = ? WHERE id = ?`, on, id)
 	if err != nil {
