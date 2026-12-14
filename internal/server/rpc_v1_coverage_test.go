@@ -117,7 +117,7 @@ var rpcV1Coverage = map[string]rpcCoverage{
 
 	api.BucketGet:   viaRoute("GET /v1/bucket"),
 	api.BucketKey:   noRoute("CLI-only: rotating the bucket key requires the recovery passphrase and updates the local recovery file"),
-	api.MachineLead: noRoute("gap: HUTCH-48"),
+	api.MachineLead: viaRoute("POST /v1/workers/{id}/lead"), // live handover; --from-backup promotes a dead lead's machine over SSH, CLI-only
 	api.NotifyTest:  viaRoute("POST /v1/notify/test"),
 	api.ServerGC:    viaRoute("POST /v1/gc"),
 }

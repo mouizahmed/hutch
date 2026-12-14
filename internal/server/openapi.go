@@ -131,6 +131,19 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/workers/{id}": {
 		"delete": {summary: "Remove a machine (admin)", query: []apiParam{qBool("lost", "Remove a machine that is gone for good, forgetting its boxes")}, resp: ty[deletedHTTPResponse]()},
 	},
+	"/v1/workers/{id}/lead": {
+		"post": {
+			summary:     "Hand the lead to a connected machine (admin)",
+			description: "The live handover hutch machine lead does: writes pause for seconds (calls under way get machines.handover_timeout), the machine gets the database and master key, and this lead becomes its worker. Boxes keep running. Answers once the machine has the database, before this lead leaves the tailnet and restarts; requests then go to console_url. A lead that's down is promoted from a backup with the CLI instead (hutch machine lead --from-backup).",
+			body:        ty[workerLeadHTTPRequest](),
+			resp:        ty[workerLeadHTTPResponse](),
+			other: map[int]string{
+				http.StatusConflict:           "The machine already leads, isn't connected, runs another hutchd version, or a handover is under way",
+				http.StatusBadRequest:         "No address the other machines can dial it at",
+				http.StatusServiceUnavailable: "Changes under way didn't finish within machines.handover_timeout; nothing changed",
+			},
+		},
+	},
 	"/v1/workers/{id}/logs": {
 		"get": {
 			summary: "Read a machine's hutchd log (admin only): the last lines as JSON, or with follow=true new lines over SSE (event: log, one line per data)",

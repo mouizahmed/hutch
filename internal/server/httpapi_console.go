@@ -1188,6 +1188,104 @@ func (s *Server) httpWorkerRemove(w http.ResponseWriter, r *http.Request, _ *api
 	writeJSON(w, http.StatusOK, deletedHTTPResponse{Deleted: true})
 }
 
+type workerLeadHTTPRequest struct {
+	Address string `json:"address" doc:"The host the other machines dial to reach the new lead. Its own machine.address wins; without either, its SSH host, else the address its link connection comes from"`
+}
+
+type workerLeadHTTPResponse struct {
+	ID         string `json:"id" doc:"The machine that leads now"`
+	Name       string `json:"name"`
+	Address    string `json:"address" doc:"The host the other machines dial it at"`
+	ConsoleURL string `json:"console_url" doc:"Where the console is served next: the same URL over the lead's tailnet node, which moves with the lead, else the new lead's own api.listen; empty when it has none"`
+}
+
+// httpWorkerLead hands the lead to a connected machine, like hutch machine
+// lead. It answers once that machine has the database, before this one leaves
+// the tailnet and restarts as its worker. The handover pauses writes itself,
+// so the route is outside handoverGate.
+func (s *Server) httpWorkerLead(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	req, err := decodeBody[workerLeadHTTPRequest](r, true)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	id := r.PathValue("id")
+	p := api.MachineLeadParams{ID: id, Address: strings.TrimSpace(req.Address)}
+	if p.Address == "" {
+		p.Address = s.workerHost(id)
+	}
+	answered := false
+	// A browser going away mustn't call the handover off halfway.
+	err = s.handOver(context.WithoutCancel(r.Context()), p, nil, func(lead api.Worker, address string) {
+		answered = true
+		writeJSON(w, http.StatusOK, workerLeadHTTPResponse{ID: id, Name: lead.Name, Address: address, ConsoleURL: s.nextConsoleURL(r, id, address)})
+		_ = http.NewResponseController(w).Flush()
+		if viaTailnet(r) {
+			// The answer goes back over the node this machine is about to stop.
+			time.Sleep(500 * time.Millisecond)
+		}
+	})
+	switch {
+	case err != nil && answered:
+		log.Printf("handover: %v", err)
+	case err != nil:
+		writeErr(w, err)
+	}
+}
+
+// workerHost is the host a connected machine is reached at, for a handover
+// that names none: the host of its SSH target when that resolves here, else
+// the address its link connection comes from.
+func (s *Server) workerHost(id string) string {
+	ws, _ := s.store.workers()
+	for _, w := range ws {
+		if w.ID != id || w.SSH == "" {
+			continue
+		}
+		h := strings.TrimPrefix(w.SSH, "ssh://")
+		if _, rest, ok := strings.Cut(h, "@"); ok {
+			h = rest
+		}
+		if host, _, err := net.SplitHostPort(h); err == nil {
+			h = host
+		}
+		if net.ParseIP(strings.Trim(h, "[]")) != nil {
+			return h
+		}
+		if _, err := net.DefaultResolver.LookupHost(context.Background(), h); err == nil {
+			return h
+		}
+	}
+	if c, err := s.worker(id); err == nil && c.sess != nil {
+		if host, _, err := net.SplitHostPort(c.sess.RemoteAddr().String()); err == nil {
+			return host
+		}
+	}
+	return ""
+}
+
+// nextConsoleURL is where the console is served once the machine id at
+// address leads. The tailnet node moves with the lead, under the same name and
+// addresses, so a caller that came over it stays where it is; anyone else
+// goes to the new lead's own api.listen.
+func (s *Server) nextConsoleURL(r *http.Request, id, address string) string {
+	if viaTailnet(r) {
+		return "http://" + r.Host + "/"
+	}
+	cfg, err := s.settingsOn(id)
+	if err != nil || !cfg.Bool("api.web") {
+		return ""
+	}
+	host, port, err := net.SplitHostPort(strings.TrimSpace(cfg.String("api.listen")))
+	if err != nil {
+		return ""
+	}
+	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
+		host = address
+	}
+	return "http://" + net.JoinHostPort(host, port) + "/"
+}
+
 func (s *Server) httpAuthUsage(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	res, err := s.authUsage(r.Context(), nil, nil)
 	if err != nil {

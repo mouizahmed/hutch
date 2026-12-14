@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
@@ -117,8 +118,21 @@ func (s *Server) pause(timeout time.Duration) error {
 // stop, a consistent copy of the database goes to it with the master key, and
 // this machine becomes its worker. Boxes keep running throughout.
 func (s *Server) machineLead(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
+	var p api.MachineLeadParams
+	if err := rpc.Decode(params, &p); err != nil {
+		return nil, err
+	}
+	stdout, _ := out.Writers()
+	return nil, s.handOver(ctx, p, stdout, nil)
+}
+
+// handOver is machineLead's handover. Once the new lead has the database,
+// before this machine leaves the tailnet and restarts, it calls committed with
+// the new lead and the address the other machines dial it at: an HTTP caller
+// answers there, while the connection the answer goes back on is still up.
+func (s *Server) handOver(ctx context.Context, p api.MachineLeadParams, stdout io.Writer, committed func(w api.Worker, address string)) error {
 	if !s.gate.beginHandover() {
-		return nil, errors.New("a handover is already in progress")
+		return rpc.Errorf(rpc.Conflict, "a handover is already in progress")
 	}
 	done := false
 	defer func() {
@@ -126,45 +140,43 @@ func (s *Server) machineLead(ctx context.Context, params json.RawMessage, out *r
 			s.gate.endHandover()
 		}
 	}()
-	var p api.MachineLeadParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
+	if stdout == nil {
+		stdout = io.Discard
 	}
-	stdout, _ := out.Writers()
 	s.mu.Lock()
 	local := s.local
 	s.mu.Unlock()
 	if p.ID == local {
-		return nil, errors.New("this machine already leads")
+		return rpc.Errorf(rpc.Conflict, "this machine already leads")
 	}
 	w, err := s.worker(p.ID)
 	if err != nil {
-		return nil, fmt.Errorf("%s isn't connected, so it can't take the lead: for a lead that's dead, hutch machine lead <ssh-host> --from-backup", p.ID)
+		return rpc.Errorf(rpc.Conflict, "%s isn't connected, so it can't take the lead: for a lead that's dead, hutch machine lead <ssh-host> --from-backup", p.ID)
 	}
 	if w.info.Version != version.String() {
-		return nil, fmt.Errorf("%s runs hutchd %s and this lead %s: upgrade it first", w.info.Name, w.info.Version, version.String())
+		return rpc.Errorf(rpc.Conflict, "%s runs hutchd %s and this lead %s: upgrade it first", w.info.Name, w.info.Version, version.String())
 	}
 	// The new lead's own machine.address, else the host the CLI reaches it at.
 	if own := s.ownAddress(p.ID); own != "" {
 		p.Address = own
 	}
 	if !link.Dialable(p.Address) {
-		return nil, fmt.Errorf("handover called off, nothing changed: other machines can't dial %s at %q: hutch config set --on %s machine.address <its address>", w.info.Name, p.Address, w.info.Name)
+		return rpc.Errorf(rpc.Invalid, "handover called off, nothing changed: other machines can't dial %s at %q: hutch config set --on %s machine.address <its address>", w.info.Name, p.Address, w.info.Name)
 	}
 	v := s.vault.Load()
 	l, err := s.store.link()
 	if v == nil || l == nil || err != nil {
-		return nil, fmt.Errorf("a handover needs a bucket and the worker link: %w", err)
+		return fmt.Errorf("a handover needs a bucket and the worker link: %w", err)
 	}
 	cfg, err := s.settings()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	addr := net.JoinHostPort(p.Address, strconv.FormatInt(cfg.Int("machine.link_port"), 10))
 
 	fmt.Fprintf(stdout, "Stopping changes (calls under way get %s)...\n", cfg.Duration("machines.handover_timeout"))
 	if err := s.pause(cfg.Duration("machines.handover_timeout")); err != nil {
-		return nil, fmt.Errorf("handover called off, nothing changed: %w", err)
+		return rpc.Errorf(rpc.Unavailable, "handover called off, nothing changed: %w", err)
 	}
 	defer func() {
 		if !done {
@@ -177,17 +189,17 @@ func (s *Server) machineLead(ctx context.Context, params json.RawMessage, out *r
 	err = s.keyProxy.Drain(dctx)
 	cancel()
 	if err != nil {
-		return nil, fmt.Errorf("handover called off, nothing changed: %w", err)
+		return fmt.Errorf("handover called off, nothing changed: %w", err)
 	}
 	if p.Self != "" {
 		if _, err := s.store.exec(`UPDATE workers SET ssh = ? WHERE id = ? AND ssh = ''`, p.Self, local); err != nil {
-			return nil, fmt.Errorf("handover called off, nothing changed: %w", err)
+			return fmt.Errorf("handover called off, nothing changed: %w", err)
 		}
 	}
 	// The new lead's term, above any in the bucket.
 	h, ok, err := link.HighestRecord(ctx, v.bucket, l.ca.Cert)
 	if err != nil {
-		return nil, fmt.Errorf("handover called off, nothing changed: %w", err)
+		return fmt.Errorf("handover called off, nothing changed: %w", err)
 	}
 	term := l.term + 1
 	if ok && h.Term >= term {
@@ -195,15 +207,18 @@ func (s *Server) machineLead(ctx context.Context, params json.RawMessage, out *r
 	}
 	db, err := s.handoverCopy(ctx, local, p.Address, term)
 	if err != nil {
-		return nil, fmt.Errorf("handover called off, nothing changed: %w", err)
+		return fmt.Errorf("handover called off, nothing changed: %w", err)
 	}
 	fmt.Fprintf(stdout, "Handing %s the database (%.1f MB) and the master key...\n", w.info.Name, float64(len(db))/(1<<20))
 	if err := rpc.Call(ctx, w.sess, api.WorkerTakeLead, api.TakeLeadParams{DB: db, Master: s.master[:], Bucket: v.cfg}, nil); err != nil {
-		return nil, fmt.Errorf("handover called off, nothing changed: %s: %w", w.info.Name, err)
+		return fmt.Errorf("handover called off, nothing changed: %s: %w", w.info.Name, err)
 	}
 	// From here the other machine leads; this one doesn't go back. Its record
 	// goes in now, so no worker follows the old one back here.
 	done = true
+	if committed != nil {
+		committed(w.info, p.Address)
+	}
 	// The tailnet node runs on the new lead now, from the database it was
 	// given: the same node, under the same name.
 	s.stopTailnet()
@@ -227,13 +242,13 @@ func (s *Server) machineLead(ctx context.Context, params json.RawMessage, out *r
 		}
 	}
 	if err := s.becomeWorker(l, local, addr, v.cfg); err != nil {
-		return nil, fmt.Errorf("%s leads now, but this machine couldn't become its worker: %w (hutch machine add it there)", w.info.Name, err)
+		return fmt.Errorf("%s leads now, but this machine couldn't become its worker: %w (hutch machine add it there)", w.info.Name, err)
 	}
 	fmt.Fprintf(stdout, "%s leads; this machine restarts as its worker.\n", w.info.Name)
 	if s.cfg.Restart != nil {
 		time.AfterFunc(time.Second, s.cfg.Restart)
 	}
-	return nil, nil
+	return nil
 }
 
 // handoverCopy is a consistent copy of the database for the new lead at

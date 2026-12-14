@@ -184,7 +184,12 @@ func (s *Server) HTTPHandler() http.Handler {
 		uiHandler.ServeHTTP(w, r)
 	})
 
-	return s.hostCheck(s.tailscaleGate(s.handoverGate(mux)))
+	// A handover pauses writes itself: inside the gate it would wait on its own
+	// request.
+	top := http.NewServeMux()
+	top.Handle("/", s.handoverGate(mux))
+	top.HandleFunc("POST /v1/workers/{id}/lead", s.withMachineAuth("admin", s.httpWorkerLead))
+	return s.hostCheck(s.tailscaleGate(top))
 }
 
 // hostCheck refuses a request whose Host header doesn't name this machine: an
