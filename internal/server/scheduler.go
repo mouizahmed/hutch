@@ -35,6 +35,8 @@ type need struct {
 	asleep bool
 	// admitted: a wake already counted against limits.awake_boxes.
 	admitted bool
+	// yield: a background task that gives way whenever a user box is queued.
+	yield bool
 }
 
 func (n need) String() string { return fmt.Sprintf("%d vCPU, %s", n.vcpus, mib(n.memMiB)) }
@@ -119,6 +121,9 @@ func (s *Server) place(n need, requested string) (*workerConn, func(), error) {
 	if closed, _ := s.gate.state(); closed {
 		return nil, nil, errors.New("this machine is handing the lead to another")
 	}
+	if n.yield && s.queued.Load() > 0 {
+		return nil, nil, fmt.Errorf("%w: a box is queued", errNoRoom)
+	}
 	ws, err := s.store.workers()
 	if err != nil {
 		return nil, nil, err
@@ -196,6 +201,9 @@ func (s *Server) place(n need, requested string) (*workerConn, func(), error) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if n.yield && s.queued.Load() > 0 {
+		return nil, nil, fmt.Errorf("%w: a box is queued", errNoRoom)
+	}
 	if !n.asleep && !n.admitted && int64(running+s.starting) >= awakeLimit {
 		return nil, nil, &limitError{"limits.awake_boxes", awakeLimit}
 	}
@@ -349,7 +357,11 @@ func (s *Server) checkFits(n need, requested string) error {
 // since snapshots don't cross classes. With requested, only that worker will do.
 // release frees the fork's reservation.
 func (s *Server) versionWorker(ctx context.Context, v api.Template, requested, box string, out io.Writer) (*workerConn, func(), string, error) {
-	n := need{memMiB: v.MemMiB, vcpus: v.VCPUs}
+	return s.placeVersionWorker(ctx, v, requested, box, out, false)
+}
+
+func (s *Server) placeVersionWorker(ctx context.Context, v api.Template, requested, box string, out io.Writer, yield bool) (*workerConn, func(), string, error) {
+	n := need{memMiB: v.MemMiB, vcpus: v.VCPUs, yield: yield}
 	if err := s.checkFits(n, requested); err != nil {
 		return nil, nil, "", err
 	}
@@ -369,7 +381,15 @@ func (s *Server) versionWorker(ctx context.Context, v api.Template, requested, b
 				return w, release, b.box, nil
 			}
 		}
-		w, release, err := s.placeWait(ctx, n, requested, box, out)
+		var (
+			w       *workerConn
+			release func()
+		)
+		if yield {
+			w, release, err = s.place(n, requested)
+		} else {
+			w, release, err = s.placeWait(ctx, n, requested, box, out)
+		}
 		if err != nil {
 			return nil, nil, "", err
 		}
