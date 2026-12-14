@@ -50,8 +50,10 @@ class Run:
             connection.close()
 
     def params(self):
-        return {"worker": self.args.worker, "project": self.args.project,
-                "credentials": [], "egress": "allowlist", "domains": self.args.git_domain, "ttl": "1h"}
+        params = {"worker": self.args.worker, "credentials": [], "egress": "deny", "ttl": "1h"}
+        if self.args.mode == "benchmark":
+            params.update(project=self.args.project, egress="allowlist", domains=self.args.git_domain)
+        return params
 
     def create_and_exec(self):
         self.sequence += 1
@@ -215,11 +217,14 @@ class Run:
             raise RuntimeError("soak must run on the lead that creates the boxes")
         if self.worker["version"] != command("hutchd", "version").split()[-1]:
             raise RuntimeError("run the script on the target hutchd host")
-        plan = self.plan()
-        if plan.get("worker") != self.worker["name"] or plan.get("class") != self.worker["class"]:
-            raise RuntimeError(f"prepare a checkpoint of the worker's current runtime class: {plan}")
+        template = "machine default"
+        if self.args.mode == "benchmark":
+            plan = self.plan()
+            if plan.get("worker") != self.worker["name"] or plan.get("class") != self.worker["class"]:
+                raise RuntimeError(f"prepare a checkpoint of the worker's current runtime class: {plan}")
+            template = plan["template"]
         report("target", worker=self.worker["name"], runtime_class=self.worker["class"],
-               hutchd=self.worker["version"], template=plan["template"], prefix=self.prefix)
+               hutchd=self.worker["version"], template=template, prefix=self.prefix)
         try:
             box, _ = self.create_and_exec()
             self.remove(box["id"])
@@ -262,7 +267,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("soak", "benchmark"))
     parser.add_argument("--worker", required=True, help="name or ID of the local worker")
-    parser.add_argument("--project", required=True, help="project ID with a prepared template checkpoint")
+    parser.add_argument("--project", help="benchmark project ID with a prepared template checkpoint")
     parser.add_argument("--git-domain", action="append", help="allowed Git origin hostname, defaults to the project ID host")
     parser.add_argument("--iterations", type=positive, help="defaults to 100 for soak or 20 for latency")
     parser.add_argument("--timeout", type=positive, default=180, help="HTTP timeout in seconds")
@@ -272,11 +277,16 @@ def main():
                         help="stop filling when the host has less memory available")
     args = parser.parse_args()
     args.iterations = args.iterations or (100 if args.mode == "soak" else 20)
-    if not args.git_domain:
-        host, _, repo = args.project.partition("/")
-        if "." not in host or "/" not in repo:
-            parser.error("--project must be a canonical host/owner/repo ID or include --git-domain")
-        args.git_domain = [host]
+    if args.mode == "benchmark":
+        if not args.project:
+            parser.error("benchmark requires --project")
+        if not args.git_domain:
+            host, _, repo = args.project.partition("/")
+            if "." not in host or "/" not in repo:
+                parser.error("--project must be a canonical host/owner/repo ID or include --git-domain")
+            args.git_domain = [host]
+    elif args.project or args.git_domain:
+        parser.error("soak uses the machine's default template")
     signal.signal(signal.SIGTERM, interrupted)
     try:
         Run(args).execute()
