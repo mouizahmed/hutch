@@ -53,6 +53,7 @@ import {
 } from "../lib/configEffective";
 import { normalizeIdentityHost, parseIdentityHosts, setIdentityHosts } from "../lib/identityConfig";
 import { appendWorkerSample, diskUsedPercent, sparklinePoints, trimMetricWindow } from "../lib/machineMetrics";
+import { SkeletonLine, SkeletonList, SkeletonRows, SkeletonText, Spinner } from "./Loading";
 
 export interface EventRow {
   ts: string;
@@ -122,8 +123,18 @@ function BucketGC({ onCollected }: { onCollected: () => void }) {
               ({(report.result.pruned_bytes + report.result.bytes).toLocaleString()} bytes).
             </>
           )}
-          {busy === "preview" && "Checking the bucket…"}
-          {busy === "delete" && "Deleting eligible objects…"}
+          {busy === "preview" && (
+            <span className="inline-flex items-center gap-2">
+              <Spinner />
+              Checking the bucket…
+            </span>
+          )}
+          {busy === "delete" && (
+            <span className="inline-flex items-center gap-2">
+              <Spinner />
+              Deleting eligible objects…
+            </span>
+          )}
         </div>
         {error && <div role="alert" className="text-[12.5px] text-err">{error}</div>}
       </div>
@@ -168,8 +179,27 @@ function BucketPanel({
 
   if (loading && !bucket) {
     return (
-      <div className="mb-6 rounded-[2px] border border-line bg-surface px-5 py-4 text-[13px] text-ink-3">
-        Checking backup bucket...
+      <div role="status" aria-label="Loading backup bucket" className="mb-6 rounded-[2px] border border-line bg-surface">
+        <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+          <div className="flex items-center gap-2.5">
+            <span className="skeleton h-2 w-2 rounded-full" aria-hidden />
+            <SkeletonLine width="96px" className="h-[13px]" />
+            <SkeletonLine width="120px" className="h-[13px] opacity-60" />
+          </div>
+          <SkeletonLine width="140px" className="h-[11px] opacity-50" />
+        </div>
+        <div className="grid grid-cols-2 gap-5 p-5 sm:grid-cols-3 lg:grid-cols-5">
+          {[0, 1, 2, 3, 4].map((i) => (
+            <div key={i} className="space-y-2">
+              <SkeletonLine width="56%" className="h-[11px] opacity-60" />
+              <SkeletonLine width="78%" className="h-[13px]" />
+            </div>
+          ))}
+        </div>
+        <div className="flex items-center justify-between gap-3 border-t border-line px-5 py-3">
+          <SkeletonLine width="140px" className="h-[13px]" />
+          <SkeletonLine width="124px" className="h-11" />
+        </div>
       </div>
     );
   }
@@ -369,10 +399,12 @@ export function SnapshotsPage({
             </tr>
           </thead>
           <tbody className="divide-y divide-line text-[13.5px]">
-            {visible.length === 0 ? (
+            {visible.length === 0 && loading ? (
+              <SkeletonRows cols={6} rows={3} rowHeightClass="h-11" />
+            ) : visible.length === 0 ? (
               <tr>
                 <td colSpan={6} className="px-4 py-6 text-center text-ink-3">
-                  {loading ? "Loading snapshots..." : load.status === "error" ? load.error : "No snapshots recorded yet."}
+                  {load.status === "error" ? load.error : "No snapshots recorded yet."}
                 </td>
               </tr>
             ) : (
@@ -462,7 +494,14 @@ function MachineLogs({ id }: { id: string }) {
         ref={box}
         className="h-72 overflow-auto rounded-[2px] border border-line bg-surface-2 p-3 font-mono text-[11.5px] leading-[1.5] whitespace-pre-wrap text-ink-2"
       >
-        {lines.length > 0 ? lines.join("\n") : "Waiting for hutchd's log…"}
+        {lines.length > 0 ? (
+          lines.join("\n")
+        ) : (
+          <span className="inline-flex items-center gap-2 text-ink-3">
+            <Spinner />
+            Waiting for hutchd's log…
+          </span>
+        )}
       </pre>
     </div>
   );
@@ -560,8 +599,23 @@ function MachineDoctorPanel({
 
       {!doctor ? (
         loading && (
-          <div className="rounded-[2px] border border-line bg-surface p-8 text-center text-[13px] text-ink-3">
-            Running machine doctor...
+          <div role="status" aria-label="Running machine doctor" className="space-y-4">
+            <div className="rounded-[2px] border border-line bg-surface">
+              <div className="border-b border-line px-5 py-2.5">
+                <SkeletonLine width="72px" className="h-[11px] opacity-70" />
+              </div>
+              <div className="divide-y divide-line">
+                {[0, 1, 2].map((i) => (
+                  <div key={i} className="space-y-2 px-5 py-3.5">
+                    <div className="flex items-center gap-2">
+                      <SkeletonLine width="34px" className="h-[20px]" />
+                      <SkeletonLine width={i === 0 ? "140px" : i === 1 ? "180px" : "120px"} className="h-[13px]" />
+                    </div>
+                    <SkeletonLine width={i === 0 ? "62%" : "48%"} className="h-[11px] opacity-60" />
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         )
       ) : groups.length === 0 ? (
@@ -633,6 +687,7 @@ function workerTelemetryKey(w: Worker): string {
   return JSON.stringify([w.online, w.used_mib ?? 0, w.load ?? null, w.mem_pressure ?? null, w.disk ?? null]);
 }
 export function MachinesPage({
+  loaded = true,
   workers,
   boxes,
   canLogs,
@@ -642,6 +697,7 @@ export function MachinesPage({
   onLeadMoved,
   onNotify,
 }: {
+  loaded?: boolean | undefined;
   workers: Worker[];
   boxes: Box[];
   /** The token may read hutchd's log, upgrade machines, hand the lead over, run machine doctor, and manage the tailnet (admin, non-project). */
@@ -768,7 +824,11 @@ export function MachinesPage({
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <span className="font-mono text-[11.5px] text-ink-3">{workers.length} total</span>
+          {loaded ? (
+            <span className="font-mono text-[11.5px] text-ink-3">{workers.length} total</span>
+          ) : (
+            <SkeletonLine width="48px" className="h-[11px]" />
+          )}
           {canLogs && (
             <>
               <button
@@ -882,7 +942,44 @@ export function MachinesPage({
       )}
 
       <div className="space-y-4">
-        {workers.length === 0 ? (
+        {!loaded ? (
+          <div role="status" aria-label="Loading machines" className="rounded-[2px] border border-line bg-surface">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+              <div className="flex items-center gap-2.5">
+                <span className="skeleton h-2 w-2 rounded-full" aria-hidden />
+                <SkeletonLine width="96px" className="h-[13px]" />
+                <SkeletonLine width="44px" className="h-[20px] opacity-60" />
+                <SkeletonLine width="120px" className="h-[11px] opacity-50" />
+              </div>
+              <div className="flex gap-2">
+                <SkeletonLine width="98px" className="h-11" />
+                <SkeletonLine width="64px" className="h-11" />
+                <SkeletonLine width="68px" className="h-11" />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 gap-5 p-5 sm:grid-cols-3">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="space-y-2">
+                  <SkeletonLine width="42%" className="h-[11px] opacity-60" />
+                  <SkeletonLine width="78%" className="h-[13px]" />
+                  <SkeletonLine width="60%" className="h-[11px] opacity-60" />
+                </div>
+              ))}
+            </div>
+            <div className="border-t border-line px-5 py-4">
+              <SkeletonLine width="72px" className="h-[13px]" />
+              <SkeletonLine width="260px" className="mt-2 h-[11px] opacity-60" />
+              <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className="space-y-2 rounded-[2px] border border-line p-2.5">
+                    <SkeletonLine width="70%" />
+                    <SkeletonLine width="35%" className="opacity-60" />
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : workers.length === 0 ? (
           <div className="rounded-[2px] border border-line bg-surface p-8 text-center text-[13.5px] text-ink-3">
             No worker machines connected.
           </div>
@@ -1096,7 +1193,19 @@ export function MachinesPage({
                   {!w.online || !w.mem_mib ? (
                     <p className="mt-2 text-[12.5px] text-ink-3">{w.online ? "No capacity reported" : "Machine offline"}</p>
                   ) : capacity.status !== "error" && !capacity.data ? (
-                    <p className="mt-2 text-[12.5px] text-ink-3">Loading capacity…</p>
+                    <>
+                      <div className="mt-1 flex h-[18px] items-center">
+                        <SkeletonLine width="260px" className="h-[11px] opacity-60" />
+                      </div>
+                      <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                        {[0, 1, 2, 3].map((i) => (
+                          <div key={i} className="space-y-2 rounded-[2px] border border-line p-2.5">
+                            <SkeletonLine width="70%" />
+                            <SkeletonLine width="35%" className="opacity-60" />
+                          </div>
+                        ))}
+                      </div>
+                    </>
                   ) : capacity.status !== "error" && capacity.data && (
                     <>
                       <p className="mt-1 text-[12.5px] text-ink-3">
@@ -1190,10 +1299,12 @@ export function APIKeysPage({
             </tr>
           </thead>
           <tbody className="divide-y divide-line text-[13.5px]">
-            {tokens.length === 0 ? (
+            {tokens.length === 0 && loading ? (
+              <SkeletonRows cols={6} rows={3} rowHeightClass="h-11" />
+            ) : tokens.length === 0 ? (
               <tr>
                 <td colSpan={6} className="px-4 py-6 text-center text-ink-3">
-                  {loading ? "Loading API keys..." : load.status === "error" ? load.error : "No API keys created yet."}
+                  {load.status === "error" ? load.error : "No API keys created yet."}
                 </td>
               </tr>
             ) : (
@@ -1377,10 +1488,12 @@ function WebhooksSection({ onNotify }: { onNotify: (msg: string) => void }) {
             </tr>
           </thead>
           <tbody className="divide-y divide-line text-[13.5px]">
-            {hooks.length === 0 ? (
+            {hooks.length === 0 && load.status === "loading" ? (
+              <SkeletonRows cols={4} rows={2} rowHeightClass="h-11" />
+            ) : hooks.length === 0 ? (
               <tr>
                 <td colSpan={4} className="px-4 py-6 text-center text-ink-3">
-                  {load.status === "loading" ? "Loading webhooks..." : load.status === "error" ? load.error : "No webhooks yet."}
+                  {load.status === "error" ? load.error : "No webhooks yet."}
                 </td>
               </tr>
             ) : (
@@ -1566,15 +1679,13 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
             </tr>
           </thead>
           <tbody className="divide-y divide-line text-[13.5px]">
-            {entries.length === 0 ? (
+            {entries.length === 0 && loading ? (
+              <SkeletonRows cols={6} rows={4} rowHeightClass="h-9" />
+            ) : entries.length === 0 ? (
               <tr>
                 <td colSpan={6} className="px-4 py-6 text-center text-ink-3">
-                  {loading ? "Loading logins..." : (
-                    <>
-                      Nothing sealed yet. Log in, add an API key or a provider, or run{" "}
-                      <span className="font-mono">hutch login</span>.
-                    </>
-                  )}
+                  Nothing sealed yet. Log in, add an API key or a provider, or run{" "}
+                  <span className="font-mono">hutch login</span>.
                 </td>
               </tr>
             ) : (
@@ -1649,6 +1760,7 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
             </tr>
           </thead>
           <tbody className="divide-y divide-line text-[13.5px]">
+            {agents.length === 0 && loading && <SkeletonRows cols={4} rows={4} rowHeightClass="h-6" />}
             {agents.map((a) => (
               <tr key={a.name} className="hover:bg-surface-2">
                 <td className="px-5 py-4 font-mono font-medium text-ink">
@@ -1785,9 +1897,18 @@ function BoxIdentityPanel({
                 {identityJSON}
               </pre>
             </>
+          ) : loading ? (
+            <>
+              <div className="flex h-[36px] items-center rounded-[2px] border border-line bg-surface-2 px-3">
+                <SkeletonLine width="65%" className="h-[11px]" />
+              </div>
+              <div className="h-44 rounded-[2px] border border-line bg-surface-2 p-3">
+                <SkeletonText lines={6} className="font-mono" />
+              </div>
+            </>
           ) : (
             <div className="rounded-[2px] border border-line bg-surface-2 px-4 py-6 text-center text-[12.5px] text-ink-3">
-              {loading ? "Loading box identity keys..." : "Box identity keys unavailable."}
+              Box identity keys unavailable.
             </div>
           )}
         </div>
@@ -1821,10 +1942,10 @@ function BoxIdentityPanel({
           {hostError && <p className="text-[12px] text-err">{hostError}</p>}
 
           <div className="divide-y divide-line rounded-[2px] border border-line">
-            {hosts.length === 0 ? (
-              <div className="px-4 py-5 text-center text-[12.5px] text-ink-3">
-                {loading && !userConfig ? "Loading identity hosts..." : "No identity hosts configured."}
-              </div>
+            {hosts.length === 0 && loading && !userConfig ? (
+              <SkeletonList rows={2} />
+            ) : hosts.length === 0 ? (
+              <div className="px-4 py-5 text-center text-[12.5px] text-ink-3">No identity hosts configured.</div>
             ) : (
               hosts.map((host) => (
                 <div key={host} className="flex items-center justify-between gap-3 px-4 py-2.5">
@@ -1875,7 +1996,7 @@ export function EventsPage({
         <div>
           <h1 className="text-[18px] font-medium tracking-[-0.01em]">Events</h1>
           <p className="mt-1 flex items-center gap-2 text-[13.5px] text-ink-2">
-            <span className={`h-2 w-2 rounded-full ${live ? "bg-ok-dot" : "bg-warn-dot"}`} />
+            {live ? <span className="h-2 w-2 rounded-full bg-ok-dot" /> : <Spinner className="text-warn" />}
             {live ? "Streaming /v1/events via SSE" : "Reconnecting to /v1/events"}
           </p>
         </div>
@@ -2317,10 +2438,14 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
 
           <div className="overflow-x-auto rounded-[2px] border border-line bg-surface">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5 text-[12px] text-ink-2">
-              <span>
-                Showing <span className="font-mono text-ink">{filteredSettings.length}</span> of{" "}
-                <span className="font-mono text-ink">{allEffectiveSettings.length}</span> settings
-              </span>
+              {explainState.status === "loading" && allEffectiveSettings.length === 0 ? (
+                <SkeletonLine width="148px" className="h-[12px]" />
+              ) : (
+                <span>
+                  Showing <span className="font-mono text-ink">{filteredSettings.length}</span> of{" "}
+                  <span className="font-mono text-ink">{allEffectiveSettings.length}</span> settings
+                </span>
+              )}
               <div className="flex flex-wrap items-center gap-3 font-mono text-[11.5px] text-ink-3">
                 {explainState.data?.project && <span>project: {explainState.data.project}</span>}
                 {explainState.data?.machine && <span>machine: {explainState.data.machine}</span>}
@@ -2337,11 +2462,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
               </thead>
               <tbody className="divide-y divide-line text-[12.5px]">
                 {explainState.status === "loading" && allEffectiveSettings.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="px-4 py-6 text-center text-ink-3">
-                      Resolving effective configuration...
-                    </td>
-                  </tr>
+                  <SkeletonRows cols={4} rows={8} cellClassName="px-4 py-2.5" rowHeightClass="h-5" />
                 ) : filteredSettings.length === 0 ? (
                   <tr>
                     <td colSpan={4} className="px-4 py-6 text-center text-ink-3">
@@ -2400,7 +2521,8 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
             </div>
           )}
 
-          <div className="overflow-hidden rounded-[2px] border border-line bg-surface">
+          <div className="relative overflow-hidden rounded-[2px] border border-line bg-surface">
+            {loading && !draft && <SkeletonText lines={8} className="pointer-events-none absolute inset-x-4 top-4 font-mono" />}
             <textarea
               value={draft}
               onChange={(e) => {
@@ -2411,7 +2533,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
               spellCheck={false}
               placeholder={
                 loading
-                  ? "Loading..."
+                  ? ""
                   : target.kind === "on"
                     ? `# Per-machine overrides for ${target.machine} (machine.*, api.listen, api.preview_listen, api.hosts)`
                     : "# Hutch TOML config"

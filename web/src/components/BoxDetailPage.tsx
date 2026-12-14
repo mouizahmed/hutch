@@ -27,6 +27,7 @@ import { api, type APIToken, type Box, type BoxPort, type PortShare, type Thread
 import { NetworkCard } from "./NetworkCard";
 import { PortShareForm, ShareList } from "./PortShares";
 import { ThreadReply } from "./BoxOps";
+import { Spinner } from "./Loading";
 
 interface BoxDetailPageProps {
   box: Box;
@@ -228,14 +229,14 @@ export function BoxDetailPage({
         />
         {isRunning ? (
           <ActionButton
-            icon={<Moon className="h-5 w-5" />}
+            icon={busy === "sleep" ? <Spinner className="text-current" /> : <Moon className="h-5 w-5" />}
             label={busy === "sleep" ? "Sleeping..." : "Sleep"}
             disabled={busy !== null}
             onClick={() => void runAction("sleep", onSleep)}
           />
         ) : (
           <ActionButton
-            icon={<Play className="h-5 w-5" />}
+            icon={busy === "wake" ? <Spinner className="text-current" /> : <Play className="h-5 w-5" />}
             label={busy === "wake" ? "Waking..." : "Wake"}
             disabled={busy !== null}
             onClick={() => void runAction("wake", onWake)}
@@ -289,7 +290,7 @@ export function BoxDetailPage({
             onClick={() => void runAction("wake", onWake)}
             className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
           >
-            <Play className="h-3.5 w-3.5" />
+            {busy === "wake" ? <Spinner className="text-current" /> : <Play className="h-3.5 w-3.5" />}
             {busy === "wake" ? "Waking..." : "Wake box"}
           </button>
         </div>
@@ -428,9 +429,11 @@ export function BoxDetailPage({
                 </div>
                 <div className="flex shrink-0 items-center gap-3">
                   <span className="inline-flex items-center gap-1.5 font-mono text-[11.5px] text-ink-2">
-                    <span
-                      className={`h-1.5 w-1.5 rounded-full ${threadStateDot(th.state)}`}
-                    />
+                    {th.state === "working" || th.state === "verifying" ? (
+                      <Spinner className={th.state === "verifying" ? "text-warn-dot" : "text-accent"} />
+                    ) : (
+                      <span className={`h-1.5 w-1.5 rounded-full ${threadStateDot(th.state)}`} />
+                    )}
                     {th.state || "idle"}
                   </span>
                   {th.unread && (

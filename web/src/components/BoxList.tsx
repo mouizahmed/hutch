@@ -1,5 +1,6 @@
 import type { Box, Thread } from "../lib/api";
 import { boxStateDot } from "../lib/states";
+import { SkeletonLine } from "./Loading";
 import { AgentIcon, PixelChevronRight as ChevronRight, PixelTerminal as Terminal } from "./PixelIcons";
 
 export type BoxGroup = "needs" | "working" | "asleep";
@@ -33,7 +34,38 @@ const groups: { key: BoxGroup; label: string }[] = [
   { key: "asleep", label: "Asleep" },
 ];
 
-export function BoxList({ boxes, onOpen }: { boxes: Box[]; onOpen: (id: string) => void }) {
+export function BoxList({ loaded, boxes, onOpen }: { loaded: boolean; boxes: Box[]; onOpen: (id: string) => void }) {
+  if (!loaded) {
+    return (
+      <div role="status" aria-label="Loading boxes" className="space-y-7">
+        <section>
+          <div className="mb-2.5 flex h-[18px] items-center">
+            <SkeletonLine width="88px" className="h-[11px]" />
+          </div>
+          <ul className="divide-y divide-line overflow-hidden rounded-[2px] border border-line bg-surface">
+            {[
+              ["140px", "220px"],
+              ["116px", "184px"],
+              ["164px", "205px"],
+            ].map(([titleW, metaW], i) => (
+              <li key={i} className="flex items-center gap-3 px-4 py-3.5 sm:px-5">
+                <span className="skeleton mt-[7px] h-2 w-2 shrink-0 self-start rounded-full" aria-hidden />
+                <div className="min-w-0 flex-1">
+                  <div className="flex h-[1.45em] items-center text-[13.5px]">
+                    <SkeletonLine width={titleW} />
+                  </div>
+                  <div className="mt-1 flex h-[1.45em] items-center text-[12px]">
+                    <SkeletonLine width={metaW} className="opacity-60" />
+                  </div>
+                </div>
+                <span className="skeleton h-4 w-4 shrink-0 rounded-[2px] opacity-40" aria-hidden />
+              </li>
+            ))}
+          </ul>
+        </section>
+      </div>
+    );
+  }
   if (boxes.length === 0) {
     return (
       <div className="rounded-[2px] border border-line bg-surface px-5 py-10 text-center text-[13.5px] text-ink-3">

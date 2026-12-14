@@ -39,6 +39,7 @@ import {
   type PullRequestStatus,
   errText,
 } from "../lib/api";
+import { Loading, SkeletonList, SkeletonText } from "./Loading";
 
 interface GitViewProps {
   box: Box;
@@ -1151,7 +1152,7 @@ function DiffPane({
         )}
       </div>
       {diffLoading && !diff ? (
-        <div className="p-6 text-[12.5px] text-ink-3">Loading diff...</div>
+        <SkeletonText lines={8} className="p-6 font-mono" />
       ) : diff?.text.trim() ? (
         <DiffViewer
           text={diff.text}
@@ -1455,7 +1456,7 @@ function WorktreePicker({
                   </>
                 )}
                 {branches === null ? (
-                  <div className="px-4 py-2 text-[11.5px] text-ink-3">Loading branches...</div>
+                  <Loading inline className="px-4 py-2" />
                 ) : (
                   matches.map((b) => {
                     const there = byAbs(b.worktree);
@@ -1488,7 +1489,7 @@ function WorktreePicker({
             <>
               <div role="menu" className="max-h-[320px] overflow-auto py-1">
                 {worktrees === null ? (
-                  <div className="px-4 py-2 text-[11.5px] text-ink-3">Loading worktrees...</div>
+                  <Loading inline className="px-4 py-2" />
                 ) : (
                   worktrees.map((w) => {
                     const here = w.main ? !wt : wt === w.path;
@@ -1758,7 +1759,7 @@ function BranchPicker({
           </div>
           <div role="listbox" className="max-h-[280px] overflow-auto py-1">
             {branches === null ? (
-              <div className="px-3 py-2 text-[11.5px] text-ink-3">Loading branches...</div>
+              <Loading inline className="px-3 py-2" />
             ) : items.length === 0 ? (
               <div className="px-3 py-2 text-[11.5px] text-ink-3">No branches match.</div>
             ) : (
@@ -1999,7 +2000,9 @@ function HistoryList({
     return (
       <>
         {picker}
-        <div className="rounded-[2px] border border-line bg-surface p-3.5 text-[12px] text-ink-3">Loading history...</div>
+        <div className="rounded-[2px] border border-line bg-surface">
+          <SkeletonList rows={5} rowClassName="px-3.5 py-3" />
+        </div>
       </>
     );
   if (commits.length === 0)
@@ -2073,7 +2076,7 @@ function HistoryList({
           onClick={() => void loadMore()}
           className="block w-full px-3.5 py-2.5 text-center text-[12px] text-ink-2 hover:bg-surface-2 hover:text-ink disabled:opacity-45"
         >
-          {loadingMore ? "Loading..." : "Load older commits"}
+          {loadingMore ? <Loading inline /> : "Load older commits"}
         </button>
       )}
     </div>
@@ -2129,7 +2132,12 @@ function CommitPane({
   const frame = "flex max-h-[75vh] min-w-0 flex-col overflow-hidden rounded-[2px] border border-line bg-surface lg:max-h-none lg:min-h-0";
   if (!sha) return <div className={`${frame} p-6 text-[12.5px] text-ink-3`}>Pick a commit.</div>;
   if (error) return <div className={`${frame} p-6 text-[12.5px] text-err`}>{error}</div>;
-  if (!detail) return <div className={`${frame} p-6 text-[12.5px] text-ink-3`}>Loading commit...</div>;
+  if (!detail)
+    return (
+      <div className={`${frame} p-6`}>
+        <SkeletonText lines={6} />
+      </div>
+    );
 
   const [subject = "", ...rest] = detail.message.split("\n");
   const body = rest.join("\n").trim();

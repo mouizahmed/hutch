@@ -4,6 +4,7 @@ import { api, errText, type TailnetStatus } from "../lib/api";
 import { copyText } from "../lib/clipboard";
 import { useLoad } from "../lib/hooks";
 import { tailnetSettling, viaTailnet } from "../lib/tailnet";
+import { SkeletonLine, Spinner } from "./Loading";
 
 const STATE_LABEL: Record<TailnetStatus["state"], string> = {
   off: "Off",
@@ -115,6 +116,29 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
       )}
 
       <div className="rounded-[2px] border border-line bg-surface">
+        {load.status === "loading" && !st ? (
+          <>
+            <div className="flex items-center gap-2 border-b border-line px-5 py-3">
+              <SkeletonLine width="72px" className="h-[22px]" />
+              <SkeletonLine width="160px" className="h-[13px] opacity-70" />
+            </div>
+            <div role="status" aria-label="Loading tailnet status" className="space-y-3 px-5 py-4">
+              <div className="flex items-center gap-6">
+                <SkeletonLine width="72px" className="h-[12px] opacity-60" />
+                <SkeletonLine width="240px" className="h-[12px]" />
+              </div>
+              <div className="flex items-center gap-6">
+                <SkeletonLine width="72px" className="h-[12px] opacity-60" />
+                <SkeletonLine width="180px" className="h-[12px]" />
+              </div>
+              <div className="flex items-center gap-6">
+                <SkeletonLine width="72px" className="h-[12px] opacity-60" />
+                <SkeletonLine width="140px" className="h-[12px]" />
+              </div>
+            </div>
+          </>
+        ) : (
+        <>
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
           <span
             className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[11px] uppercase ${
@@ -193,10 +217,16 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
                 >
                   Approve in Tailscale
                 </a>
-                <span className="text-ink-2">Waiting for you to approve {st.hostname}…</span>
+                <span className="inline-flex items-center gap-2 text-ink-2">
+                  <Spinner />
+                  Waiting for you to approve {st.hostname}…
+                </span>
               </>
             ) : (
-              <span className="text-ink-2">Getting an approval link…</span>
+              <span className="inline-flex items-center gap-2 text-ink-2">
+                <Spinner />
+                Getting an approval link…
+              </span>
             )}
           </div>
         )}
@@ -290,6 +320,8 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
           <div role="alert" className="border-t border-line px-5 py-3 text-[12.5px] text-err">
             {error}
           </div>
+        )}
+        </>
         )}
       </div>
     </section>

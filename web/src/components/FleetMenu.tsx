@@ -1,6 +1,7 @@
 import { Button, Menu, MenuItem, MenuTrigger, Popover, Separator } from "react-aria-components";
 import type { Worker } from "../lib/api";
 import { isBehindLead } from "../lib/fleet";
+import { SkeletonLine } from "./Loading";
 import { PixelChevronDown as ChevronDown, PixelPlus as Plus, PixelServer as Server } from "./PixelIcons";
 
 const itemClass =
@@ -38,15 +39,24 @@ export function FleetMenu({
           !lead ? "bg-ink-3" : offline > 0 ? "bg-err" : attention || draining > 0 ? "bg-warn-dot" : "bg-ok-dot"
         }`}
       />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px] font-medium text-ink">
-          {lead ? lead.name : loaded ? "No machines" : "Machines"}
+      {!lead && !loaded ? (
+        <span className="min-w-0 flex-1">
+          <span className="flex h-[1.45em] items-center text-[13px]">
+            <SkeletonLine width="55%" />
+          </span>
+          <span className="flex h-[1.45em] items-center text-[11.5px]">
+            <SkeletonLine width="80%" className="opacity-60" />
+          </span>
         </span>
-        <span className="block truncate text-[11.5px] text-ink-3">
-          {lead ? `lead · ${count}` : loaded ? "add one to run boxes" : "loading…"}
-          {attention && <span className="text-warn"> · {attention}</span>}
+      ) : (
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13px] font-medium text-ink">{lead ? lead.name : "No machines"}</span>
+          <span className="block truncate text-[11.5px] text-ink-3">
+            {lead ? `lead · ${count}` : "add one to run boxes"}
+            {attention && <span className="text-warn"> · {attention}</span>}
+          </span>
         </span>
-      </span>
+      )}
       <ChevronDown className="h-5.5 w-5.5 shrink-0 text-ink-2 transition-transform duration-200 ease-out group-aria-expanded:rotate-180" />
     </>
   );

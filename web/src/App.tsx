@@ -40,6 +40,7 @@ import { BoxDetailPage } from "./components/BoxDetailPage";
 import { BoxList } from "./components/BoxList";
 import { ConsoleDrawer } from "./components/ConsoleDrawer";
 import { FleetMenu } from "./components/FleetMenu";
+import { Loading, SkeletonLine } from "./components/Loading";
 import { ExecDrawer, MoveModal, ResizeModal } from "./components/BoxOps";
 import { FileBrowser } from "./components/FileBrowser";
 import { GitView } from "./components/GitView";
@@ -83,6 +84,41 @@ type Overlay =
   | { kind: "exec"; box: Box }
   | { kind: "resize"; box: Box }
   | { kind: "move"; box: Box };
+
+const SHELL_HINT_KEY = "hutch.shell";
+
+interface ShellHint {
+  isAdmin: boolean;
+  canLogs: boolean;
+}
+
+function readShellHint(): ShellHint | null {
+  try {
+    const raw = window.sessionStorage.getItem(SHELL_HINT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ShellHint>;
+    return { isAdmin: Boolean(parsed.isAdmin), canLogs: Boolean(parsed.canLogs) };
+  } catch {
+    return null;
+  }
+}
+
+function shellHintFromSession(s: SessionInfo | null): ShellHint | null {
+  if (!s?.authenticated) return null;
+  const isAdmin = s.token?.scopes.includes("admin") ?? false;
+  return { isAdmin, canLogs: isAdmin && !s.token?.project };
+}
+
+function writeShellHint(s: SessionInfo | null): ShellHint | null {
+  const hint = shellHintFromSession(s);
+  try {
+    if (hint) window.sessionStorage.setItem(SHELL_HINT_KEY, JSON.stringify(hint));
+    else window.sessionStorage.removeItem(SHELL_HINT_KEY);
+  } catch {
+    // Ignore storage errors (private browsing, etc.).
+  }
+  return hint;
+}
 
 function currentLocation() {
   return parseLocation(window.location);
@@ -132,6 +168,10 @@ export function App() {
   const [theme, setTheme] = useState<Theme>(() => loadTheme());
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
+  // On refresh of an authenticated tab, render the shell immediately with skeletons
+  // instead of flashing a blank screen while getSession() resolves.
+  const [shellHint, setShellHint] = useState<ShellHint | null>(() => (currentLocation().loginCode ? null : readShellHint()));
+  const optimisticShell = shellHint !== null;
   const [tokenInput, setTokenInput] = useState("");
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -139,8 +179,8 @@ export function App() {
   const [version, setVersion] = useState("");
   const [boxes, setBoxes] = useState<Box[]>([]);
   const [workers, setWorkers] = useState<Worker[]>([]);
-  // The fleet list has come back once, so an empty one means no machines.
-  const [workersLoaded, setWorkersLoaded] = useState(false);
+  // The first fleet load has come back, so an empty list means there are none.
+  const [fleetLoaded, setFleetLoaded] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [sseLive, setSseLive] = useState(false);
@@ -204,18 +244,24 @@ export function App() {
   }, []);
 
   // Bootstrap session: exchange one-time `hutch web` code if present, else check existing HttpOnly cookie.
+  // Run health() in parallel so it never blocks session checks.
   useEffect(() => {
     let cancelled = false;
+    void api
+      .health()
+      .then((h) => {
+        if (!cancelled) setVersion(h.version);
+      })
+      .catch(() => {});
+
     const init = async () => {
       try {
-        const h = await api.health().catch(() => null);
-        if (h && !cancelled) setVersion(h.version);
-
         const parsed = currentLocation();
         if (parsed.loginCode) {
           window.history.replaceState(null, "", "/boxes");
           const s = await api.loginWithCode(parsed.loginCode);
           if (!cancelled) {
+            setShellHint(writeShellHint(s));
             setSession(s);
             setAuthChecking(false);
           }
@@ -226,11 +272,13 @@ export function App() {
         }
         const s = await api.getSession();
         if (!cancelled) {
+          setShellHint(writeShellHint(s));
           setSession(s);
           setAuthChecking(false);
         }
       } catch {
         if (!cancelled) {
+          setShellHint(writeShellHint(null));
           setSession(null);
           setAuthChecking(false);
         }
@@ -242,8 +290,10 @@ export function App() {
     };
   }, []);
 
+  const canLoadFleet = Boolean(session?.authenticated) || (authChecking && optimisticShell);
+
   const loadFleet = useCallback(async () => {
-    if (!session?.authenticated) return;
+    if (!canLoadFleet) return;
     try {
       const [boxList, workerList, projectList, agentList] = await Promise.all([
         api.listBoxes(),
@@ -253,13 +303,13 @@ export function App() {
       ]);
       setBoxes(boxList.filter((b) => b.kind !== "version" && b.kind !== "template"));
       setWorkers(liveWorkers(workerList));
-      setWorkersLoaded(true);
+      setFleetLoaded(true);
       setProjects(projectList);
       setAgents(agentList);
     } catch {
       // Handled per-view if needed.
     }
-  }, [session?.authenticated]);
+  }, [canLoadFleet]);
 
   const runStreamingOp = useCallback(
     (
@@ -543,6 +593,7 @@ export function App() {
     setAuthError(null);
     try {
       const s = await api.loginWithToken(tokenInput.trim());
+      setShellHint(writeShellHint(s));
       setSession(s);
       setTokenInput("");
     } catch (err) {
@@ -559,13 +610,15 @@ export function App() {
     // On the tailnet with api.tailscale_allow, Tailscale still signs this browser in.
     const after = await api.getSession().catch(() => null);
     if (after?.authenticated) {
+      setShellHint(writeShellHint(after));
       setSession(after);
       return;
     }
+    setShellHint(writeShellHint(null));
     setSession(null);
     setBoxes([]);
     setWorkers([]);
-    setWorkersLoaded(false);
+    setFleetLoaded(false);
   };
 
   const handleWake = async (box: Box) => {
@@ -637,15 +690,15 @@ export function App() {
   };
 
   // Sign-in Gate (pure black / pure white)
-  if (authChecking) {
+  if (authChecking && !optimisticShell) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-bg text-[12.5px] text-ink-3">
-        Checking session...
+      <div className="flex min-h-dvh items-center justify-center bg-bg">
+        <Loading />
       </div>
     );
   }
 
-  if (!session?.authenticated) {
+  if (!authChecking && !session?.authenticated) {
     return (
       <div className="flex min-h-dvh items-center justify-center bg-bg p-4 text-ink">
         <div className="w-full max-w-[400px] rounded-[2px] border border-line-2 bg-surface p-6">
@@ -717,7 +770,7 @@ export function App() {
 
       <FleetMenu
         workers={workers}
-        loaded={workersLoaded}
+        loaded={fleetLoaded}
         onManage={() => navigate({ page: "machines" })}
         onAddMachine={() => {
           setMobileNavOpen(false);
@@ -732,7 +785,7 @@ export function App() {
           onClick={() => navigate({ page: "boxes" })}
           icon={<PixelBox className="h-5 w-5" />}
           label="Boxes"
-          right={`${runningCount}/${boxes.length}`}
+          right={fleetLoaded ? `${runningCount}/${boxes.length}` : <SkeletonLine width="26px" className="h-[11px]" />}
         />
         <NavItem
           active={route.page === "snapshots"}
@@ -782,7 +835,16 @@ export function App() {
 
       {/* Pinned bottom: who is signed in, then version, shortcuts and theme */}
       <div className="mt-6 border-t border-line">
-        {session.auth_method === "tailscale" && session.tailscale ? (
+        {!session ? (
+          <div className="px-4 py-2.5">
+            <span className="flex h-[1.45em] items-center text-[11px]">
+              <SkeletonLine width="42%" className="opacity-60" />
+            </span>
+            <span className="flex h-[1.45em] items-center text-[12px]">
+              <SkeletonLine width="68%" />
+            </span>
+          </div>
+        ) : session.auth_method === "tailscale" && session.tailscale ? (
           <PreviewTrigger delay={150}>
             <Button className="inset-focus block w-full cursor-default px-4 py-2.5 text-left data-hovered:bg-surface-2">
               <span className="block text-[11px] tracking-[0.06em] text-ink-3 uppercase">Tailscale</span>
@@ -926,7 +988,7 @@ export function App() {
 
               </div>
 
-              <BoxList boxes={filteredBoxes} onOpen={(id) => navigate({ page: "box", id })} />
+              <BoxList loaded={fleetLoaded} boxes={filteredBoxes} onOpen={(id) => navigate({ page: "box", id })} />
             </div>
           )}
 
@@ -935,7 +997,7 @@ export function App() {
             (activeBox ? (
               <BoxDetailPage
                 box={withMachine(activeBox)}
-                previewListen={session.preview_listen}
+                previewListen={session?.preview_listen}
                 availableAgents={agents.filter((a) => a.authenticated).map((a) => a.name)}
                 onBack={() => navigate({ page: "boxes" })}
                 onOpenConsole={(opts) => setConsoleState({ open: true, ...opts })}
@@ -959,17 +1021,48 @@ export function App() {
                 keyRefreshSeq={keyRefreshSeq}
               />
             ) : (
-              <div className="mx-auto max-w-[1040px]">
+              <div className="w-full">
                 <button
                   type="button"
                   onClick={() => navigate({ page: "boxes" })}
-                  className="mb-4 text-[12.5px] text-ink-2 hover:text-ink"
+                  className="mb-5 inline-flex items-center gap-2 text-[13px] text-ink-2 hover:text-ink"
                 >
                   ‹ Boxes
                 </button>
-                <div className="rounded-[2px] border border-line bg-surface p-8 text-center text-[12.5px] text-ink-3">
-                  Box <span className="font-mono text-ink">{route.id}</span> not found.
-                </div>
+                {fleetLoaded ? (
+                  <div className="rounded-[2px] border border-line bg-surface p-8 text-center text-[12.5px] text-ink-3">
+                    Box <span className="font-mono text-ink">{route.id}</span> not found.
+                  </div>
+                ) : (
+                  <div role="status" aria-label="Loading box" className="space-y-6">
+                    <div>
+                      <div className="flex h-[30px] items-center">
+                        <SkeletonLine width="200px" className="h-[18px]" />
+                      </div>
+                      <div className="mt-2 flex h-[18px] items-center gap-4">
+                        <SkeletonLine width="110px" className="h-[11px] opacity-70" />
+                        <SkeletonLine width="80px" className="h-[11px] opacity-70" />
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-3">
+                      {[96, 110, 88, 84, 72, 82].map((w, i) => (
+                        <SkeletonLine key={i} width={`${w}px`} className="h-9" />
+                      ))}
+                    </div>
+                    <div className="grid gap-5 lg:grid-cols-2">
+                      <div className="space-y-3 rounded-[2px] border border-line bg-surface p-5">
+                        <SkeletonLine width="30%" className="h-[13px]" />
+                        <SkeletonLine width="75%" className="h-[11px] opacity-70" />
+                        <SkeletonLine width="55%" className="h-[11px] opacity-70" />
+                      </div>
+                      <div className="space-y-3 rounded-[2px] border border-line bg-surface p-5">
+                        <SkeletonLine width="35%" className="h-[13px]" />
+                        <SkeletonLine width="65%" className="h-[11px] opacity-70" />
+                        <SkeletonLine width="45%" className="h-[11px] opacity-70" />
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             ))}
 
@@ -1003,7 +1096,7 @@ export function App() {
 
           {route.page === "snapshots" && (
             <SnapshotsPage
-              isAdmin={session.token?.scopes.includes("admin") ?? false}
+              isAdmin={session ? (session.token?.scopes.includes("admin") ?? false) : (shellHint?.isAdmin ?? false)}
               onNotify={notify}
               onFork={(snap) => {
                 const match = boxes.find((b) => b.id === snap.box);
@@ -1019,9 +1112,10 @@ export function App() {
 
           {route.page === "machines" && (
             <MachinesPage
+              loaded={fleetLoaded}
               workers={workers}
               boxes={boxes}
-              canLogs={(session.token?.scopes.includes("admin") ?? false) && !session.token?.project}
+              canLogs={session ? ((session.token?.scopes.includes("admin") ?? false) && !session.token?.project) : (shellHint?.canLogs ?? false)}
               onAddMachine={() => setOverlay({ kind: "addMachine" })}
               onUpgrade={(targetVersion) =>
                 runStreamingOp(
@@ -1046,6 +1140,7 @@ export function App() {
 
           {route.page === "projects" && (
             <ProjectsPage
+              loaded={fleetLoaded}
               projects={projects}
               boxes={boxes}
               onAddProject={() => setOverlay({ kind: "addProject" })}
@@ -1080,7 +1175,7 @@ export function App() {
           {route.page === "keys" && (
             <APIKeysPage
               key={keyRefreshSeq}
-              currentTokenId={session.token?.id}
+              currentTokenId={session?.token?.id}
               onCreateKey={() => {
                 setOverlay({ kind: "createKey" });
               }}
@@ -1117,7 +1212,7 @@ export function App() {
             theme={theme}
             availableAgents={agents.filter((a) => a.authenticated).map((a) => a.name)}
             initialThread={consoleState.thread}
-            canSerial={session.token?.scopes.includes("admin") ?? false}
+            canSerial={session?.token?.scopes.includes("admin") ?? false}
             onClose={() => setConsoleState({ open: false })}
             onWake={() => handleWake(consoleBox)}
             onNewThread={(agent, size) => handleNewThread(consoleBox, agent, size)}
@@ -1309,7 +1404,7 @@ function NavItem({
   onClick: () => void;
   icon: React.ReactNode;
   label: string;
-  right?: string | undefined;
+  right?: React.ReactNode;
   liveDot?: boolean | undefined;
 }) {
   return (
