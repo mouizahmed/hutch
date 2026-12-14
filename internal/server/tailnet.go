@@ -55,6 +55,8 @@ type tailnetNode struct {
 	// check accepts; err is why the node or a listener failed.
 	names []string
 	err   string
+	// https is set while the node serves the API on port 443 too.
+	https bool
 }
 
 func (n *tailnetNode) setErr(err error) {
@@ -251,28 +253,93 @@ func (s *Server) newTailnetNode(ctx context.Context, c *tailnetConfig) (*tailnet
 			srv.Close()
 			return nil, fmt.Errorf("tailnet: listen on port %s: %w", sv.port, err)
 		}
-		hs := &http.Server{Handler: sv.h, ReadHeaderTimeout: 10 * time.Second,
-			BaseContext: func(net.Listener) context.Context {
-				return context.WithValue(context.Background(), viaTailnetKey{}, true)
-			}}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := hs.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) && nctx.Err() == nil {
+		wg.Go(func() {
+			if err := serveTailnet(nctx, ln, sv.h); err != nil {
 				n.setErr(err)
 			}
-		}()
-		go func() {
-			<-nctx.Done()
-			sctx, c := context.WithTimeout(context.Background(), 5*time.Second)
-			defer c()
-			_ = hs.Shutdown(sctx)
-		}()
+		})
 	}
+	wg.Go(func() { s.serveTailnetHTTPS(nctx, n) })
 	go func() { wg.Wait(); close(n.done) }()
 	go s.watchTailnet(nctx, n)
 	log.Printf("tailnet: node %s started; serving the API on port %s", c.hostname, apiPort)
 	return n, nil
+}
+
+// serveTailnet serves h on a listener of the node until ctx ends.
+func serveTailnet(ctx context.Context, ln net.Listener, h http.Handler) error {
+	hs := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second,
+		BaseContext: func(net.Listener) context.Context {
+			return context.WithValue(context.Background(), viaTailnetKey{}, true)
+		}}
+	go func() {
+		<-ctx.Done()
+		sctx, c := context.WithTimeout(context.Background(), 5*time.Second)
+		defer c()
+		_ = hs.Shutdown(sctx)
+	}()
+	if err := hs.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) && ctx.Err() == nil {
+		return err
+	}
+	return nil
+}
+
+// serveTailnetHTTPS also serves the API and the console on port 443, with the
+// tailnet's certificate for the node's MagicDNS name, once the node runs on a
+// tailnet with HTTPS certificates on (MagicDNS and HTTPS in its admin
+// console). Phones need HTTPS for the console's service worker and Web Push.
+// Without certificates, as on most Headscale servers, the node serves HTTP on
+// the API port only, and this waits in case they're turned on.
+func (s *Server) serveTailnetHTTPS(ctx context.Context, n *tailnetNode) {
+	if n.apiPort == "443" || n.previewPort == "443" {
+		return
+	}
+	lc, err := n.srv.LocalClient()
+	if err != nil {
+		return
+	}
+	var domain string
+	for wait := time.Duration(0); ; {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		wait = 2 * time.Second
+		st, err := lc.StatusWithoutPeers(ctx)
+		if err != nil || st.BackendState != ipn.Running.String() {
+			continue
+		}
+		if st.CurrentTailnet != nil && st.CurrentTailnet.MagicDNSEnabled && len(st.CertDomains) > 0 {
+			domain = st.CertDomains[0]
+			break
+		}
+		wait = 30 * time.Second
+	}
+	ln, err := n.srv.ListenTLS("tcp", ":443")
+	if err != nil {
+		log.Printf("tailnet: HTTPS: %v", err)
+		return
+	}
+	// The first certificate comes from the control server, which takes
+	// seconds: get it now rather than on the first visit.
+	go func() {
+		cctx, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		if _, _, err := lc.CertPair(cctx, domain); err != nil && ctx.Err() == nil {
+			log.Printf("tailnet: HTTPS certificate for %s: %v", domain, err)
+		}
+	}()
+	n.mu.Lock()
+	n.https = true
+	n.mu.Unlock()
+	log.Printf("tailnet: serving the console at https://%s/", domain)
+	if err := serveTailnet(ctx, ln, s.HTTPHandler()); err != nil {
+		log.Printf("tailnet: HTTPS: %v", err)
+	}
+	n.mu.Lock()
+	n.https = false
+	n.mu.Unlock()
 }
 
 // watchTailnet keeps the node's names current for the host check.
@@ -397,6 +464,7 @@ func (s *Server) tailnetStatusNow(ctx context.Context) (api.TailnetStatus, error
 	}
 	n.mu.Lock()
 	st.Error = n.err
+	https := n.https
 	n.mu.Unlock()
 	lc, err := n.srv.LocalClient()
 	if err != nil {
@@ -435,7 +503,10 @@ func (s *Server) tailnetStatusNow(ctx context.Context) (api.TailnetStatus, error
 		if host == "" && len(st.IPs) > 0 {
 			host = st.IPs[0]
 		}
-		if host != "" {
+		switch {
+		case https && st.DNSName != "":
+			st.URL = "https://" + st.DNSName + "/"
+		case host != "":
 			st.URL = "http://" + net.JoinHostPort(host, n.apiPort) + "/"
 		}
 	}

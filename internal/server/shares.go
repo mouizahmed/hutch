@@ -106,8 +106,10 @@ func requestOrigin(r *http.Request) func(listen string) string {
 		if h, _, err := net.SplitHostPort(r.Host); err == nil {
 			host = h
 		}
+		// The tailnet node serves previews over HTTP only, also to a console
+		// it serves over HTTPS.
 		scheme := "http"
-		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		if (r.TLS != nil && !viaTailnet(r)) || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 			scheme = "https"
 		}
 		return fmt.Sprintf("%s://%s", scheme, net.JoinHostPort(host, port))
