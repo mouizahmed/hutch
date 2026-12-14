@@ -56,6 +56,6 @@ The Projects page registers repositories and shows each one's template: the temp
 - **Snapshots:** checkpoints, durable backups, and template versions. See [backups and recovery](backups.md).
 - **Machines:** each machine's role, state, and room, and for admins the doctor, upgrades, and the lead's Tailscale node. See [several machines](machines.md).
 - **Agents & Proxying:** agent logins and the model gateway. See [agents, logins, and MCPs](agents.md).
-- **Agent config, Config, API keys, and Events:** the user layer, settings, API tokens, and the machine's event log.
+- **Agent config, Config, API keys, and Events:** the user layer, effective settings by layer (filterable by project and machine) with fleet, user, and per-machine TOML editors, API tokens, and the machine's event log.
 
 Forwarding a box's port to your own computer's loopback is a CLI command: `hutch forward`.

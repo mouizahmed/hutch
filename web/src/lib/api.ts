@@ -620,6 +620,21 @@ export interface Configs {
   on?: Record<string, ConfigDoc>;
 }
 
+export interface ConfigSetting {
+  key: string;
+  value: unknown;
+  display: string;
+  layer: string;
+  source?: string;
+  withheld?: unknown;
+}
+
+export interface ConfigExplainResult {
+  project?: string;
+  machine?: string;
+  settings: ConfigSetting[];
+}
+
 export interface IdentityJWK {
   kty: string;
   crv: string;
@@ -1369,6 +1384,13 @@ export class HutchAPI {
 
   getConfig() {
     return this.request<Configs>("/v1/config");
+  }
+  explainConfig(opts?: { project?: string; machine?: string }) {
+    const params = new URLSearchParams();
+    if (opts?.project) params.set("project", opts.project);
+    if (opts?.machine) params.set("machine", opts.machine);
+    const qs = params.toString();
+    return this.request<ConfigExplainResult>(`/v1/config/explain${qs ? `?${qs}` : ""}`);
   }
   validateConfig(name: string, content: string, on?: string) {
     return this.request<{ ok: boolean; errors: Array<{ line: number; key?: string; message: string }> }>(
