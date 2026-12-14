@@ -23,11 +23,13 @@ import {
   type Box,
   type BucketInfo,
   type ConfigDoc,
+  type ConfigExplainResult,
   type Configs,
   type DoctorCheck,
   type DoctorResult,
   type GCResult,
   type NotifyTestResult,
+  type Project,
   type PublicIdentity,
   type Snapshot,
   type Webhook,
@@ -38,6 +40,14 @@ import {
 } from "../lib/api";
 import { copyText } from "../lib/clipboard";
 import { useLoad, type Load } from "../lib/hooks";
+import {
+  filterEffectiveSettings,
+  formatWithheldValue,
+  isMachineOverrideSetting,
+  partitionMachineOverrides,
+  settingLayerLabel,
+  type EffectiveLayerFilter,
+} from "../lib/configEffective";
 import { normalizeIdentityHost, parseIdentityHosts, setIdentityHosts } from "../lib/identityConfig";
 import { appendWorkerSample, diskUsedPercent, sparklinePoints, trimMetricWindow } from "../lib/machineMetrics";
 
@@ -1925,11 +1935,32 @@ export function EventsPage({
   );
 }
 
-type ConfigTarget = { kind: "machine" } | { kind: "user" } | { kind: "on"; machine: string };
+type ConfigTarget =
+  | { kind: "effective" }
+  | { kind: "machine" }
+  | { kind: "user" }
+  | { kind: "on"; machine: string };
+
+function layerBadgeClass(layer: string, isOverride: boolean): string {
+  if (isOverride) return "border-accent-line bg-accent-bg text-ink";
+  switch (layer) {
+    case "project":
+      return "border-ok/40 bg-surface-2 text-ok";
+    case "user":
+      return "border-line-strong bg-surface-2 text-ink";
+    case "machine":
+      return "border-warn/50 bg-surface-2 text-warn";
+    default:
+      return "border-line text-ink-3";
+  }
+}
 
 export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
   const [configs, setConfigs] = useState<Configs | null>(null);
-  const [target, setTarget] = useState<ConfigTarget>({ kind: "machine" });
+  const [workers, setWorkers] = useState<Worker[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [startedOverrides, setStartedOverrides] = useState<string[]>([]);
+  const [target, setTarget] = useState<ConfigTarget>({ kind: "effective" });
   const [draft, setDraft] = useState("");
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -1940,18 +1971,32 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
   const [notifyResult, setNotifyResult] = useState<NotifyTestResult | null>(null);
   const [notifyError, setNotifyError] = useState<string | null>(null);
 
-  const readDoc = (c: Configs, t: ConfigTarget) => {
+  const [effectiveProject, setEffectiveProject] = useState("");
+  const [effectiveMachine, setEffectiveMachine] = useState("");
+  const [effectiveQuery, setEffectiveQuery] = useState("");
+  const [effectiveLayer, setEffectiveLayer] = useState<EffectiveLayerFilter>("all");
+  const [explainSeq, setExplainSeq] = useState(0);
+
+  const readDoc = (c: Configs, t: Exclude<ConfigTarget, { kind: "effective" }>) => {
     if (t.kind === "user") return c.user;
     if (t.kind === "on") return c.on?.[t.machine];
     return c.machine;
   };
 
-  // The loaded documents seed the editor; saving updates configs in place.
+  // Load raw config docs, live machines, and registered projects together.
   const [loaded] = useLoad(
     async () => {
-      const data = await api.getConfig();
+      const [data, workerList, projectList] = await Promise.all([
+        api.getConfig(),
+        api.listWorkers().catch(() => [] as Worker[]),
+        api.listProjects().catch(() => [] as Project[]),
+      ]);
       setConfigs(data);
-      setDraft(readDoc(data, target)?.content ?? "");
+      setWorkers(workerList);
+      setProjects(projectList);
+      if (target.kind !== "effective") {
+        setDraft(readDoc(data, target)?.content ?? "");
+      }
       setDirty(false);
       setValErrors([]);
       setValOk(false);
@@ -1963,18 +2008,45 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
   const loading = loaded.status === "loading";
   const shownError = error ?? (loaded.status === "error" ? loaded.error : null);
 
-  const switchTarget = (next: ConfigTarget) => {
+  const [explainState, reloadExplain] = useLoad<ConfigExplainResult>(
+    () =>
+      api.explainConfig({
+        project: effectiveProject,
+        machine: effectiveMachine,
+      }),
+    [effectiveProject, effectiveMachine, explainSeq],
+    "Failed to resolve effective configuration",
+  );
+
+  const switchTarget = (next: ConfigTarget, initialContent?: string) => {
     setTarget(next);
     setError(null);
     setValErrors([]);
     setValOk(false);
+    if (next.kind === "effective") {
+      setDirty(false);
+      return;
+    }
+    if (initialContent !== undefined) {
+      setDraft(initialContent);
+      setDirty(false);
+      return;
+    }
     if (configs) {
       setDraft(readDoc(configs, next)?.content ?? "");
       setDirty(false);
     }
   };
 
+  const startMachineOverride = (machineName: string) => {
+    if (!machineName) return;
+    setStartedOverrides((prev) => (prev.includes(machineName) ? prev : [...prev, machineName]));
+    const existing = configs?.on?.[machineName]?.content ?? "";
+    switchTarget({ kind: "on", machine: machineName }, existing || "version = 1\n");
+  };
+
   const handleValidate = async () => {
+    if (target.kind === "effective") return;
     setError(null);
     const name = target.kind === "user" ? "user" : "machine";
     const on = target.kind === "on" ? target.machine : undefined;
@@ -1988,6 +2060,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
   };
 
   const handleSave = async () => {
+    if (target.kind === "effective") return;
     setSaving(true);
     setError(null);
     const name = target.kind === "user" ? "user" : "machine";
@@ -2004,6 +2077,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
       setDirty(false);
       setValOk(true);
       setValErrors([]);
+      setExplainSeq((n) => n + 1);
       onNotify("Configuration validated and saved");
     } catch (err) {
       setError(errText(err, "Failed to save configuration"));
@@ -2027,7 +2101,13 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
     }
   };
 
-  const perMachine = Object.keys(configs?.on ?? {}).sort();
+  const { withOverride, withoutOverride, allMachines } = partitionMachineOverrides(
+    workers,
+    configs?.on,
+    startedOverrides,
+  );
+  const allEffectiveSettings = explainState.data?.settings ?? [];
+  const filteredSettings = filterEffectiveSettings(allEffectiveSettings, effectiveQuery, effectiveLayer);
   const apiURL = window.location.origin;
   const mcpConfig = JSON.stringify({
     mcpServers: { hutch: { command: "hutch", args: ["mcp", "--url", apiURL] } },
@@ -2039,27 +2119,29 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
         <div>
           <h1 className="text-[28px] font-medium tracking-[-0.02em]">Config</h1>
           <p className="mt-1 text-[14.5px] text-ink-2">
-            Fleet and user TOML documents, validated server-side with optimistic concurrency.
+            Effective settings by layer, plus fleet, user, and per-machine TOML documents.
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void handleValidate()}
-            className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
-          >
-            Validate
-          </button>
-          <button
-            type="button"
-            disabled={!dirty || saving}
-            onClick={() => void handleSave()}
-            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-40"
-          >
-            <Check className="h-3.5 w-3.5" />
-            {saving ? "Saving..." : "Save"}
-          </button>
-        </div>
+        {target.kind !== "effective" && (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleValidate()}
+              className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2"
+            >
+              Validate
+            </button>
+            <button
+              type="button"
+              disabled={!dirty || saving}
+              onClick={() => void handleSave()}
+              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-40"
+            >
+              <Check className="h-3.5 w-3.5" />
+              {saving ? "Saving..." : "Save"}
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[2px] border border-line bg-surface px-5 py-3">
@@ -2080,7 +2162,18 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
         </button>
       </div>
 
-      <div className="mb-4 flex flex-wrap gap-1.5">
+      <div className="mb-4 flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => switchTarget({ kind: "effective" })}
+          className={`h-11 rounded-[2px] border px-4 font-mono text-[14px] ${
+            target.kind === "effective"
+              ? "border-accent-line bg-accent-bg text-ink"
+              : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
+          }`}
+        >
+          Effective
+        </button>
         <button
           type="button"
           onClick={() => switchTarget({ kind: "machine" })}
@@ -2103,7 +2196,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
         >
           user (user.toml)
         </button>
-        {perMachine.map((m) => (
+        {withOverride.map((m) => (
           <button
             key={m}
             type="button"
@@ -2117,6 +2210,21 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
             machine · {m}
           </button>
         ))}
+        {withoutOverride.length > 0 && (
+          <select
+            aria-label="Add machine override"
+            value=""
+            onChange={(e) => startMachineOverride(e.target.value)}
+            className="h-11 rounded-[2px] border border-dashed border-line-2 bg-surface px-3 font-mono text-[13.5px] text-ink-2 hover:border-line-strong hover:text-ink"
+          >
+            <option value="">+ Add machine override...</option>
+            {withoutOverride.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
 
       {shownError && (
@@ -2124,34 +2232,192 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
           {shownError}
         </div>
       )}
-      {valErrors.length > 0 && (
-        <div className="mb-3 space-y-1 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 font-mono text-[12px] text-err">
-          {valErrors.map((e, i) => (
-            <div key={i}>
-              line {e.line}: {e.message}
-            </div>
-          ))}
-        </div>
-      )}
-      {valOk && valErrors.length === 0 && (
-        <div className="mb-3 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2 text-[12.5px] text-ok">
-          Valid TOML and schema.
-        </div>
-      )}
 
-      <div className="overflow-hidden rounded-[2px] border border-line bg-surface">
-        <textarea
-          value={draft}
-          onChange={(e) => {
-            setDraft(e.target.value);
-            setDirty(true);
-            setValOk(false);
-          }}
-          spellCheck={false}
-          placeholder={loading ? "Loading..." : "# Hutch TOML config"}
-          className="min-h-[420px] w-full resize-y bg-surface p-4 font-mono text-[12.5px] leading-6 text-ink placeholder-ink-3"
-        />
-      </div>
+      {target.kind === "effective" ? (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-end gap-3 rounded-[2px] border border-line bg-surface p-4">
+            <label className="grid min-w-[200px] flex-1 gap-1 text-[12px] text-ink-2">
+              Project
+              <select
+                aria-label="Filter by project"
+                value={effectiveProject}
+                onChange={(e) => setEffectiveProject(e.target.value)}
+                className="h-10 rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[13px] text-ink focus:border-accent focus:outline-none"
+              >
+                <option value="">All (no project)</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.id}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="grid min-w-[180px] flex-1 gap-1 text-[12px] text-ink-2">
+              Machine
+              <select
+                aria-label="Filter by machine"
+                value={effectiveMachine}
+                onChange={(e) => setEffectiveMachine(e.target.value)}
+                className="h-10 rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[13px] text-ink focus:border-accent focus:outline-none"
+              >
+                <option value="">Fleet default (no override)</option>
+                {allMachines.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="grid min-w-[150px] gap-1 text-[12px] text-ink-2">
+              Layer
+              <select
+                aria-label="Filter by layer"
+                value={effectiveLayer}
+                onChange={(e) => setEffectiveLayer(e.target.value as EffectiveLayerFilter)}
+                className="h-10 rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[13px] text-ink focus:border-accent focus:outline-none"
+              >
+                <option value="all">All layers</option>
+                <option value="non-default">Non-default</option>
+                <option value="machine">machine</option>
+                <option value="machine-override">machine override</option>
+                <option value="user">user</option>
+                <option value="project">project</option>
+                <option value="default">default</option>
+              </select>
+            </label>
+            <label className="grid min-w-[200px] flex-1 gap-1 text-[12px] text-ink-2">
+              Search
+              <input
+                aria-label="Filter settings"
+                type="text"
+                value={effectiveQuery}
+                onChange={(e) => setEffectiveQuery(e.target.value)}
+                placeholder="Key, value, or source..."
+                className="h-10 rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[13px] text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => void reloadExplain()}
+              className="inline-flex h-10 items-center gap-1.5 rounded-[2px] border border-line-2 px-3.5 text-[13.5px] text-ink hover:border-line-strong hover:bg-surface-2"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${explainState.status === "loading" ? "animate-spin" : ""}`} />
+              Refresh
+            </button>
+          </div>
+
+          {explainState.status === "error" && (
+            <div role="alert" className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12.5px] text-err">
+              {explainState.error}
+            </div>
+          )}
+
+          <div className="overflow-x-auto rounded-[2px] border border-line bg-surface">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5 text-[12.5px] text-ink-2">
+              <span>
+                Showing <span className="font-mono text-ink">{filteredSettings.length}</span> of{" "}
+                <span className="font-mono text-ink">{allEffectiveSettings.length}</span> settings
+              </span>
+              <div className="flex flex-wrap items-center gap-3 font-mono text-[12px] text-ink-3">
+                {explainState.data?.project && <span>project: {explainState.data.project}</span>}
+                {explainState.data?.machine && <span>machine: {explainState.data.machine}</span>}
+              </div>
+            </div>
+            <table className="w-full border-collapse text-left">
+              <thead>
+                <tr className="border-b border-line text-[12px] font-medium text-ink-3">
+                  <th className="px-4 py-3">Key</th>
+                  <th className="px-4 py-3">Value</th>
+                  <th className="px-4 py-3">Layer</th>
+                  <th className="px-4 py-3">Source</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line text-[13.5px]">
+                {explainState.status === "loading" && allEffectiveSettings.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="px-4 py-6 text-center text-ink-3">
+                      Resolving effective configuration...
+                    </td>
+                  </tr>
+                ) : filteredSettings.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="px-4 py-6 text-center text-ink-3">
+                      No settings match the current filter.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredSettings.map((st) => {
+                    const isOverride = isMachineOverrideSetting(st);
+                    const withheld = formatWithheldValue(st.withheld);
+                    return (
+                      <tr key={st.key} className="hover:bg-surface-2">
+                        <td className="px-4 py-2.5 font-mono text-[12.5px] font-medium text-ink">
+                          {st.key}
+                        </td>
+                        <td className="px-4 py-2.5 font-mono text-[12.5px] text-ink">
+                          <span>{st.display}</span>
+                          {withheld && (
+                            <span className="ml-2 rounded-[2px] border border-warn/50 px-1.5 py-0.5 text-[11px] text-warn">
+                              withheld: {withheld}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <span
+                            className={`inline-block rounded-[2px] border px-1.5 py-0.5 font-mono text-[11px] ${layerBadgeClass(st.layer, isOverride)}`}
+                          >
+                            {settingLayerLabel(st)}
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5 font-mono text-[12px] text-ink-2">
+                          {st.source || st.layer}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
+        <>
+          {valErrors.length > 0 && (
+            <div className="mb-3 space-y-1 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 font-mono text-[12px] text-err">
+              {valErrors.map((e, i) => (
+                <div key={i}>
+                  line {e.line}: {e.message}
+                </div>
+              ))}
+            </div>
+          )}
+          {valOk && valErrors.length === 0 && (
+            <div className="mb-3 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2 text-[12.5px] text-ok">
+              Valid TOML and schema.
+            </div>
+          )}
+
+          <div className="overflow-hidden rounded-[2px] border border-line bg-surface">
+            <textarea
+              value={draft}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                setDirty(true);
+                setValOk(false);
+              }}
+              spellCheck={false}
+              placeholder={
+                loading
+                  ? "Loading..."
+                  : target.kind === "on"
+                    ? `# Per-machine overrides for ${target.machine} (machine.*, api.listen, api.preview_listen, api.hosts)`
+                    : "# Hutch TOML config"
+              }
+              className="min-h-[420px] w-full resize-y bg-surface p-4 font-mono text-[12.5px] leading-6 text-ink placeholder-ink-3"
+            />
+          </div>
+        </>
+      )}
 
       <div className="mt-6 rounded-[2px] border border-line bg-surface p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
