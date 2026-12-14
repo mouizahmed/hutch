@@ -93,7 +93,8 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
           <h2 className="text-[20px] font-medium tracking-[-0.01em]">Tailscale</h2>
           <p className="mt-1 text-[14px] text-ink-2">
             The lead joins your tailnet itself, so this console, the API and previews open on your phone or laptop
-            without installing Tailscale on it. You still sign in.
+            without installing Tailscale on it. You still sign in, unless your Tailscale login or tag is in
+            api.tailscale_allow, which opens the console with no sign-in and refuses anyone else on the tailnet.
           </p>
         </div>
         <button type="button" className={button} disabled={load.status === "loading"} onClick={() => void reload()}>

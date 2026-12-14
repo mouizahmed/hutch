@@ -1,4 +1,10 @@
-import type { TailnetState, TailnetStatus } from "./api.ts";
+import type { TailnetState, TailnetStatus, TailscaleIdentity } from "./api.ts";
+
+/** A Tailscale caller as people know it: the login, or a tagged node's name and tags. */
+export function tailscaleName(id: TailscaleIdentity): string {
+  if (id.tags?.length) return `${id.node} (${id.tags.join(", ")})`;
+  return id.login || id.node;
+}
 
 /** States the panel keeps polling through, until the node runs or stops. */
 export function tailnetSettling(state: TailnetState | undefined): boolean {

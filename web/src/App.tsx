@@ -33,6 +33,7 @@ import {
   errText,
 } from "./lib/api";
 import { applyTheme, loadTheme, type Theme } from "./lib/theme";
+import { tailscaleName } from "./lib/tailnet";
 import { applyBoxEvent, applyWorkerEvent, describeEvent, liveWorkers } from "./lib/fleet";
 import { UserLayerPage } from "./components/UserLayerPage";
 import { BoxDetailPage } from "./components/BoxDetailPage";
@@ -544,6 +545,12 @@ export function App() {
     } catch {
       // Ignore error.
     }
+    // On the tailnet with api.tailscale_allow, Tailscale still signs this browser in.
+    const after = await api.getSession().catch(() => null);
+    if (after?.authenticated) {
+      setSession(after);
+      return;
+    }
     setSession(null);
     setBoxes([]);
     setWorkers([]);
@@ -792,14 +799,27 @@ export function App() {
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void handleSignOut()}
-          className="flex h-11 w-full items-center justify-center gap-2 rounded-[2px] border border-err-line bg-err-bg text-[14px] font-medium text-err transition hover:bg-err hover:text-white"
-        >
-          <LogOut className="h-4.5 w-4.5" />
-          Sign out
-        </button>
+        {session.auth_method === "tailscale" && session.tailscale ? (
+          <div className="rounded-[2px] border border-line-2 px-3 py-2 text-[12.5px] text-ink-2" role="status">
+            <div className="font-medium text-ink">Signed in via Tailscale</div>
+            <div className="truncate font-mono text-[12px]" title={tailscaleName(session.tailscale)}>
+              {tailscaleName(session.tailscale)}
+            </div>
+            <div className="mt-1 text-[11.5px] text-ink-3">
+              api.tailscale_allow lets this device in, so there's no session to sign out of.
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => void handleSignOut()}
+            title={session.tailscale ? `Tailscale signs you back in as ${tailscaleName(session.tailscale)}` : undefined}
+            className="flex h-11 w-full items-center justify-center gap-2 rounded-[2px] border border-err-line bg-err-bg text-[14px] font-medium text-err transition hover:bg-err hover:text-white"
+          >
+            <LogOut className="h-4.5 w-4.5" />
+            Sign out
+          </button>
+        )}
 
         <div className="flex items-center justify-between px-1 pt-1 font-mono text-[11.5px] text-ink-3">
           <span>{version ? `hutchd ${version.split("-")[0]}` : "hutchd"}</span>
