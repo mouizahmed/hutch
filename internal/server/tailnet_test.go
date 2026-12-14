@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
@@ -341,5 +342,31 @@ func TestTailnetServesConsoleAndMovesWithTheDatabase(t *testing.T) {
 	}
 	if s2.isTailnetHost(st.DNSName) {
 		t.Fatal("the host check still takes the tailnet name after leaving")
+	}
+}
+
+// A console the node serves over HTTPS links previews on the node's preview
+// port over HTTP, which is all that port serves; HTTPS elsewhere stays HTTPS.
+func TestPreviewOriginSchemeOverTailnetHTTPS(t *testing.T) {
+	for _, tc := range []struct {
+		tls, tailnet bool
+		want         string
+	}{
+		{false, false, "http://host.example:7421"},
+		{true, false, "https://host.example:7421"},
+		{false, true, "http://host.example:7421"},
+		{true, true, "http://host.example:7421"},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.Host = "host.example"
+		if tc.tls {
+			r.TLS = &tls.ConnectionState{}
+		}
+		if tc.tailnet {
+			r = r.WithContext(context.WithValue(r.Context(), viaTailnetKey{}, true))
+		}
+		if got := requestOrigin(r)(":7421"); got != tc.want {
+			t.Errorf("tls=%v tailnet=%v: origin %s, want %s", tc.tls, tc.tailnet, got, tc.want)
+		}
 	}
 }
