@@ -1,0 +1,754 @@
+import { useState } from "react";
+import type { AgentInfo, AuthEntry } from "../lib/api";
+
+interface AuthUsageEntry {
+  box: string;
+  login: string;
+  requests: number;
+}
+import { removalOf, type ProviderPreset } from "./AuthForms";
+import { SkeletonLine } from "./Loading";
+import {
+  AgentIcon,
+  PixelChevronRight as ChevronRight,
+  PixelExternalLink as ExternalLink,
+  PixelLogOut as LogOut,
+  PixelPlus as Plus,
+  PixelTrash as Trash2,
+} from "./PixelIcons";
+
+interface PresetRow extends ProviderPreset {
+  label: string;
+  linkLabel: string;
+  linkHref: string;
+}
+
+interface AgentAuthSpec {
+  displayName: string;
+  mode: "single" | "multi";
+  oauth?: {
+    label: string;
+    linkLabel?: string;
+    linkHref?: string;
+  };
+  apiKey?: {
+    label: string;
+    linkLabel: string;
+    linkHref: string;
+  };
+  protocols: Array<"anthropic" | "openai">;
+  presets: PresetRow[];
+}
+
+const PRESET_OPENROUTER_ANTHROPIC: PresetRow = {
+  name: "openrouter",
+  label: "OpenRouter API key",
+  protocol: "anthropic",
+  baseURL: "https://openrouter.ai/api",
+  linkLabel: "Get a key",
+  linkHref: "https://openrouter.ai/settings/keys",
+};
+
+const PRESET_OPENROUTER_OPENAI: PresetRow = {
+  name: "openrouter",
+  label: "OpenRouter API key",
+  protocol: "openai",
+  baseURL: "https://openrouter.ai/api/v1",
+  linkLabel: "Get a key",
+  linkHref: "https://openrouter.ai/settings/keys",
+};
+
+const PRESET_VERCEL: PresetRow = {
+  name: "vercel",
+  label: "Vercel AI Gateway API key",
+  protocol: "anthropic",
+  baseURL: "https://ai-gateway.vercel.sh",
+  linkLabel: "Get a key",
+  linkHref: "https://vercel.com/dashboard",
+};
+
+const PRESET_OPENAI: PresetRow = {
+  name: "openai",
+  label: "OpenAI API key",
+  protocol: "openai",
+  baseURL: "https://api.openai.com/v1",
+  linkLabel: "Get a key",
+  linkHref: "https://platform.openai.com/api-keys",
+};
+
+const PRESET_DEEPSEEK_ANTHROPIC: PresetRow = {
+  name: "deepseek",
+  label: "DeepSeek API key",
+  protocol: "anthropic",
+  baseURL: "https://api.deepseek.com/anthropic",
+  linkLabel: "Get a key",
+  linkHref: "https://platform.deepseek.com/api_keys",
+};
+
+const PRESET_DEEPSEEK_OPENAI: PresetRow = {
+  name: "deepseek",
+  label: "DeepSeek API key",
+  protocol: "openai",
+  baseURL: "https://api.deepseek.com/v1",
+  linkLabel: "Get a key",
+  linkHref: "https://platform.deepseek.com/api_keys",
+};
+
+const AGENT_SPECS: Record<string, AgentAuthSpec> = {
+  claude: {
+    displayName: "Claude Code",
+    mode: "single",
+    oauth: {
+      label: "Claude subscription",
+      linkLabel: "Get a plan",
+      linkHref: "https://claude.ai/upgrade",
+    },
+    apiKey: {
+      label: "Anthropic API key",
+      linkLabel: "Get a key",
+      linkHref: "https://console.anthropic.com/settings/keys",
+    },
+    protocols: ["anthropic"],
+    presets: [PRESET_OPENROUTER_ANTHROPIC, PRESET_VERCEL, PRESET_DEEPSEEK_ANTHROPIC],
+  },
+  codex: {
+    displayName: "Codex",
+    mode: "single",
+    oauth: {
+      label: "ChatGPT subscription",
+      linkLabel: "Get a plan",
+      linkHref: "https://chatgpt.com/#pricing",
+    },
+    apiKey: {
+      label: "OpenAI API key",
+      linkLabel: "Get a key",
+      linkHref: "https://platform.openai.com/api-keys",
+    },
+    protocols: ["openai"],
+    presets: [PRESET_OPENROUTER_OPENAI, PRESET_DEEPSEEK_OPENAI],
+  },
+  pi: {
+    displayName: "pi",
+    mode: "multi",
+    apiKey: {
+      label: "Anthropic API key",
+      linkLabel: "Get a key",
+      linkHref: "https://console.anthropic.com/settings/keys",
+    },
+    protocols: ["anthropic", "openai"],
+    presets: [PRESET_OPENAI, PRESET_OPENROUTER_OPENAI, PRESET_VERCEL, PRESET_DEEPSEEK_OPENAI],
+  },
+  opencode: {
+    displayName: "OpenCode",
+    mode: "multi",
+    apiKey: {
+      label: "Anthropic API key",
+      linkLabel: "Get a key",
+      linkHref: "https://console.anthropic.com/settings/keys",
+    },
+    protocols: ["anthropic", "openai"],
+    presets: [PRESET_OPENAI, PRESET_OPENROUTER_OPENAI, PRESET_VERCEL, PRESET_DEEPSEEK_OPENAI],
+  },
+  agy: {
+    displayName: "Antigravity",
+    mode: "single",
+    oauth: {
+      label: "Google sign-in",
+    },
+    apiKey: {
+      label: "Gemini API key",
+      linkLabel: "Get a key",
+      linkHref: "https://aistudio.google.com/apikey",
+    },
+    protocols: [],
+    presets: [],
+  },
+};
+
+const AGENT_ORDER = ["claude", "codex", "pi", "opencode", "agy"];
+
+function specFor(agent: AgentInfo): AgentAuthSpec {
+  const known = AGENT_SPECS[agent.name.toLowerCase()];
+  if (known) return known;
+  return {
+    displayName: agent.name,
+    mode: "single",
+    apiKey: {
+      label: `${agent.name} API key`,
+      linkLabel: "Add key",
+      linkHref: "",
+    },
+    protocols: ["anthropic", "openai"],
+    presets: [],
+  };
+}
+
+function isHealthy(entry: AuthEntry): boolean {
+  return entry.health === "valid" || entry.health === "api_key" || entry.health === "expiring";
+}
+
+function healthDotClass(health: string): string {
+  if (health === "valid" || health === "api_key" || health === "expiring") return "bg-ok-dot";
+  if (health === "expired" || health === "revoked") return "bg-err";
+  return "bg-ink-3";
+}
+
+function requestCount(usage: AuthUsageEntry[], name: string): number {
+  return usage
+    .filter((x) => x.login === name || x.login === `auth/${name}`)
+    .reduce((n, x) => n + x.requests, 0);
+}
+
+function providerShortName(entry: AuthEntry): string {
+  return entry.name.replace(/^provider\//, "");
+}
+
+function ExternalLinkHint({ label, href }: { label: string; href: string }) {
+  if (!href) return null;
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className="inline-flex items-center gap-1.5 text-[12px] text-ink-3 transition-colors hover:text-ink"
+    >
+      <span>{label}</span>
+      <ExternalLink className="h-3.5 w-3.5" />
+    </a>
+  );
+}
+
+function RemoveIconButton({
+  entry,
+  removing,
+  onRemove,
+}: {
+  entry: AuthEntry;
+  removing: boolean;
+  onRemove: (entry: AuthEntry) => void;
+}) {
+  const how = removalOf(entry);
+  if (!how) return null;
+  const isOAuth = entry.kind === "oauth";
+  return (
+    <button
+      type="button"
+      disabled={removing}
+      onClick={() => onRemove(entry)}
+      title={isOAuth ? "Log out" : "Remove"}
+      aria-label={isOAuth ? `Log out ${entry.name}` : `Remove ${entry.name}`}
+      className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-err-line hover:bg-err-bg hover:text-err disabled:opacity-45"
+    >
+      {isOAuth ? <LogOut className="h-4 w-4" /> : <Trash2 className="h-4 w-4" />}
+    </button>
+  );
+}
+
+function ActiveMeta({ entry, requests }: { entry: AuthEntry; requests: number }) {
+  const showHealth = entry.health === "expired" || entry.health === "revoked";
+  return (
+    <span className="inline-flex items-center gap-2 font-mono text-[11.5px] text-ink-2">
+      {showHealth && (
+        <span className="inline-flex items-center gap-1.5 text-err">
+          <span className={`h-1.5 w-1.5 rounded-full ${healthDotClass(entry.health)}`} />
+          {entry.health}
+        </span>
+      )}
+      {entry.protocol && <span className="text-ink-3">{entry.protocol}</span>}
+      {requests > 0 && <span className="text-ink-3">{requests.toLocaleString()} req</span>}
+    </span>
+  );
+}
+
+export function AgentsAuthCards({
+  agents,
+  entries,
+  usage,
+  oauthReady,
+  loading,
+  removing,
+  onLogin,
+  onAddAPIKey,
+  onAddProvider,
+  onRemove,
+}: {
+  agents: AgentInfo[];
+  entries: AuthEntry[];
+  usage: AuthUsageEntry[];
+  oauthReady: Set<string>;
+  loading: boolean;
+  removing: string | null;
+  onLogin: (adapter: string) => void;
+  onAddAPIKey: (agent?: string) => void;
+  onAddProvider: (preset?: ProviderPreset) => void;
+  onRemove: (entry: AuthEntry) => void;
+}) {
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+
+  const toggle = (name: string) => {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  };
+
+  if (loading && agents.length === 0) {
+    return (
+      <div role="status" aria-label="Loading agents" className="space-y-2.5">
+        {[0, 1, 2, 3, 4].map((i) => (
+          <div
+            key={i}
+            className="flex h-[56px] items-center gap-3.5 rounded-[2px] border border-line bg-surface px-5"
+          >
+            <SkeletonLine width="14px" className="h-3.5 opacity-50" />
+            <SkeletonLine width="20px" className="h-5 opacity-70" />
+            <SkeletonLine width={i % 2 === 0 ? "110px" : "82px"} className="h-[13px]" />
+            <SkeletonLine width="128px" className="h-[11px] opacity-60" />
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  const sortedAgents = [...agents].sort((a, b) => {
+    const ai = AGENT_ORDER.indexOf(a.name.toLowerCase());
+    const bi = AGENT_ORDER.indexOf(b.name.toLowerCase());
+    if (ai !== -1 && bi !== -1) return ai - bi;
+    if (ai !== -1) return -1;
+    if (bi !== -1) return 1;
+    return a.name.localeCompare(b.name);
+  });
+
+  const providerEntries = entries.filter((e) => e.kind === "provider");
+  const agentNames = new Set(agents.map((a) => a.name));
+  const otherEntries = entries.filter(
+    (e) =>
+      e.kind !== "provider" &&
+      !agentNames.has(e.adapter || (e.name.split(":")[0] ?? e.name)),
+  );
+  const ghEntry = otherEntries.find((e) => e.name === "gh" || e.adapter === "gh");
+  const extraOtherEntries = otherEntries.filter((e) => e !== ghEntry);
+
+  return (
+    <div className="space-y-6">
+      <div className="space-y-2.5">
+        {sortedAgents.map((agent) => {
+          const spec = specFor(agent);
+          const isOpen = expanded.has(agent.name);
+          const agentEntries = entries.filter(
+            (e) =>
+              e.kind !== "provider" &&
+              (e.adapter === agent.name || e.name === agent.name || e.name.startsWith(`${agent.name}:`)),
+          );
+          const defaultEntry = agentEntries.find((e) => e.name === agent.name);
+          const profileEntries = agentEntries.filter((e) => e.name !== agent.name);
+          const oauthEntry = defaultEntry?.kind === "oauth" ? defaultEntry : undefined;
+          const apiKeyEntry = defaultEntry?.kind === "api_key" ? defaultEntry : undefined;
+          const canOAuth = Boolean(spec.oauth && oauthReady.has(agent.name));
+
+          const compatibleProviders = providerEntries.filter(
+            (p) =>
+              spec.protocols.length > 0 &&
+              (!p.protocol || spec.protocols.includes(p.protocol as "anthropic" | "openai")),
+          );
+          const matchedPresetProviders = new Set<string>();
+          const presetRows = spec.presets.map((preset) => {
+            const match = compatibleProviders.find(
+              (p) => providerShortName(p).toLowerCase() === preset.name.toLowerCase(),
+            );
+            if (match) matchedPresetProviders.add(match.name);
+            return { preset, entry: match };
+          });
+          const extraProviders = compatibleProviders.filter((p) => !matchedPresetProviders.has(p.name));
+
+          const totalRequests =
+            agentEntries.reduce((sum, e) => sum + requestCount(usage, e.name), 0);
+
+          // Summary text & status dot for the collapsed header row.
+          const totalMethods =
+            (canOAuth ? 1 : 0) +
+            (spec.apiKey ? 1 : 0) +
+            presetRows.length +
+            extraProviders.length;
+          const enabledMethods =
+            (oauthEntry && isHealthy(oauthEntry) ? 1 : 0) +
+            (apiKeyEntry && isHealthy(apiKeyEntry) ? 1 : 0) +
+            presetRows.filter((r) => r.entry && isHealthy(r.entry)).length +
+            extraProviders.filter((p) => isHealthy(p)).length;
+
+          let dotState = "none";
+          let summary = "no credential";
+          if (spec.mode === "multi") {
+            if (enabledMethods > 0) {
+              dotState = "valid";
+              summary = `${enabledMethods} of ${totalMethods} enabled`;
+            } else if (defaultEntry && defaultEntry.health !== "missing") {
+              dotState = defaultEntry.health;
+              summary = defaultEntry.health;
+            } else {
+              summary = `0 of ${totalMethods} enabled`;
+            }
+          } else {
+            if (oauthEntry && oauthEntry.health !== "missing") {
+              dotState = oauthEntry.health;
+              summary =
+                isHealthy(oauthEntry)
+                  ? (spec.oauth?.label ?? "OAuth")
+                  : `${spec.oauth?.label ?? "OAuth"} · ${oauthEntry.health}`;
+            } else if (apiKeyEntry && apiKeyEntry.health !== "missing") {
+              dotState = apiKeyEntry.health;
+              summary = spec.apiKey?.label ?? "API key";
+            } else if (compatibleProviders.length > 0) {
+              dotState = "valid";
+              summary = `${compatibleProviders.length} provider${compatibleProviders.length === 1 ? "" : "s"}`;
+            } else if (profileEntries.length > 0) {
+              dotState = profileEntries.some(isHealthy) ? "valid" : "expired";
+              summary = `${profileEntries.length} profile${profileEntries.length === 1 ? "" : "s"}`;
+            }
+            if (profileEntries.length > 0 && defaultEntry && defaultEntry.health !== "missing") {
+              summary += ` · +${profileEntries.length} profile${profileEntries.length === 1 ? "" : "s"}`;
+            }
+          }
+
+          return (
+            <div key={agent.name} className="overflow-hidden rounded-[2px] border border-line bg-surface">
+              <button
+                type="button"
+                aria-expanded={isOpen}
+                onClick={() => toggle(agent.name)}
+                className="inset-focus flex w-full items-center gap-3.5 px-5 py-4 text-left transition-colors hover:bg-surface-2"
+              >
+                <ChevronRight
+                  className={`h-4 w-4 shrink-0 text-ink-3 transition-transform duration-150 ${
+                    isOpen ? "rotate-90 text-ink" : ""
+                  }`}
+                />
+                <AgentIcon agent={agent.name} className="h-5 w-5 shrink-0 text-ink-2" />
+                <span className="text-[14px] font-medium text-ink">{spec.displayName}</span>
+                <span className={`h-2 w-2 shrink-0 rounded-full ${healthDotClass(dotState)}`} />
+                <span className="min-w-0 truncate text-[12.5px] text-ink-2">{summary}</span>
+                <span className="ml-auto flex shrink-0 items-center gap-3 font-mono text-[11.5px] text-ink-3">
+                  {totalRequests > 0 && <span>{totalRequests.toLocaleString()} req</span>}
+                  {agent.threads > 0 && (
+                    <span className="text-ink-2">
+                      {agent.threads} active {agent.threads === 1 ? "thread" : "threads"}
+                    </span>
+                  )}
+                </span>
+              </button>
+
+              {isOpen && (
+                <div className="border-t border-line">
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 text-[11.5px] text-ink-3">
+                    <span>{spec.mode === "multi" ? "Auth methods" : "Auth method"}</span>
+                    <span>
+                      {spec.mode === "multi"
+                        ? "any combination · custom providers use --provider"
+                        : "one at a time for default · profiles & --provider also supported"}
+                    </span>
+                  </div>
+
+                  <div className="divide-y divide-line border-t border-line">
+                    {/* OAuth subscription row */}
+                    {spec.oauth && (canOAuth || oauthEntry) && (
+                      <div
+                        className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 ${
+                          oauthEntry && isHealthy(oauthEntry) ? "bg-accent-bg" : "bg-surface"
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span className="text-[13.5px] text-ink">{spec.oauth.label}</span>
+                          {oauthEntry && oauthEntry.health !== "missing" && (
+                            <ActiveMeta entry={oauthEntry} requests={requestCount(usage, oauthEntry.name)} />
+                          )}
+                        </div>
+                        <div className="flex items-center gap-3">
+                          {(!oauthEntry || oauthEntry.health === "missing" || oauthEntry.health === "expired") &&
+                            spec.oauth.linkHref &&
+                            spec.oauth.linkLabel && (
+                              <ExternalLinkHint label={spec.oauth.linkLabel} href={spec.oauth.linkHref} />
+                            )}
+                          {(!oauthEntry || oauthEntry.health === "missing" || oauthEntry.health === "expired") &&
+                            canOAuth && (
+                              <button
+                                type="button"
+                                onClick={() => onLogin(agent.name)}
+                                className="inline-flex h-9 items-center rounded-[2px] border border-line-2 bg-bg px-3.5 text-[12.5px] font-medium text-ink hover:border-line-strong hover:bg-surface-2"
+                              >
+                                Sign in
+                              </button>
+                            )}
+                          {oauthEntry && oauthEntry.health !== "missing" && (
+                            <RemoveIconButton
+                              entry={oauthEntry}
+                              removing={removing === oauthEntry.name}
+                              onRemove={onRemove}
+                            />
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Direct API key row */}
+                    {spec.apiKey && (
+                      <div
+                        className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 ${
+                          apiKeyEntry && isHealthy(apiKeyEntry) ? "bg-accent-bg" : "bg-surface"
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span className="text-[13.5px] text-ink">{spec.apiKey.label}</span>
+                          {apiKeyEntry && (
+                            <ActiveMeta entry={apiKeyEntry} requests={requestCount(usage, apiKeyEntry.name)} />
+                          )}
+                        </div>
+                        <div className="flex items-center gap-3">
+                          {!apiKeyEntry && spec.apiKey.linkHref && (
+                            <ExternalLinkHint label={spec.apiKey.linkLabel} href={spec.apiKey.linkHref} />
+                          )}
+                          {apiKeyEntry ? (
+                            <RemoveIconButton
+                              entry={apiKeyEntry}
+                              removing={removing === apiKeyEntry.name}
+                              onRemove={onRemove}
+                            />
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onAddAPIKey(agent.name)}
+                              aria-label={`Add ${spec.apiKey.label}`}
+                              title={`Add ${spec.apiKey.label}`}
+                              className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-surface-2 hover:text-ink"
+                            >
+                              <Plus className="h-4.5 w-4.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Extra named profiles (<agent>:<profile>) */}
+                    {profileEntries.map((entry) => (
+                      <div
+                        key={entry.name}
+                        className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 ${
+                          isHealthy(entry) ? "bg-accent-bg" : "bg-surface"
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span className="font-mono text-[13px] text-ink">{entry.name}</span>
+                          <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-[10.5px] text-ink-2">
+                            {entry.kind}
+                          </span>
+                          <ActiveMeta entry={entry} requests={requestCount(usage, entry.name)} />
+                        </div>
+                        <RemoveIconButton
+                          entry={entry}
+                          removing={removing === entry.name}
+                          onRemove={onRemove}
+                        />
+                      </div>
+                    ))}
+
+                    {/* Compatible custom provider presets */}
+                    {presetRows.map(({ preset, entry }) => (
+                      <div
+                        key={preset.name}
+                        className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 ${
+                          entry && isHealthy(entry) ? "bg-accent-bg" : "bg-surface"
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span className="text-[13.5px] text-ink">{preset.label}</span>
+                          {entry && (
+                            <ActiveMeta entry={entry} requests={requestCount(usage, entry.name)} />
+                          )}
+                        </div>
+                        <div className="flex items-center gap-3">
+                          {!entry && <ExternalLinkHint label={preset.linkLabel} href={preset.linkHref} />}
+                          {entry ? (
+                            <RemoveIconButton
+                              entry={entry}
+                              removing={removing === entry.name}
+                              onRemove={onRemove}
+                            />
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onAddProvider(preset)}
+                              aria-label={`Add ${preset.label}`}
+                              title={`Add ${preset.label}`}
+                              className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-surface-2 hover:text-ink"
+                            >
+                              <Plus className="h-4.5 w-4.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+
+                    {/* Any other user-sealed custom providers compatible with this agent */}
+                    {extraProviders.map((entry) => (
+                      <div
+                        key={entry.name}
+                        className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 ${
+                          isHealthy(entry) ? "bg-accent-bg" : "bg-surface"
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span className="font-mono text-[13px] text-ink">{providerShortName(entry)}</span>
+                          {entry.base_url && (
+                            <span className="truncate font-mono text-[11.5px] text-ink-3">{entry.base_url}</span>
+                          )}
+                          <ActiveMeta entry={entry} requests={requestCount(usage, entry.name)} />
+                        </div>
+                        <RemoveIconButton
+                          entry={entry}
+                          removing={removing === entry.name}
+                          onRemove={onRemove}
+                        />
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Adapter metadata footer (replaces the old duplicate second table) */}
+                  <div className="space-y-1.5 border-t border-line bg-surface-2 px-5 py-3 font-mono text-[11.5px] text-ink-3">
+                    <div className="flex flex-wrap gap-x-2">
+                      <span className="text-ink-2">Proxy hosts:</span>
+                      <span className="break-all">{(agent.hosts ?? []).join(", ") || "—"}</span>
+                    </div>
+                    <div className="flex flex-wrap gap-x-2">
+                      <span className="text-ink-2">Synced paths:</span>
+                      <span className="break-all">{(agent.sync_paths ?? []).join(", ") || "—"}</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Shared integrations (GitHub) & custom providers */}
+      <div className="overflow-hidden rounded-[2px] border border-line bg-surface">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
+          <div>
+            <span className="text-[12.5px] font-medium text-ink">GitHub &amp; custom providers</span>
+            <span className="ml-2 text-[12px] text-ink-3">Shared across boxes</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onAddProvider()}
+            className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Custom provider
+          </button>
+        </div>
+        <div className="divide-y divide-line">
+          {/* GitHub row */}
+          <div
+            className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 ${
+              ghEntry && isHealthy(ghEntry) ? "bg-accent-bg" : "bg-surface"
+            }`}
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <AgentIcon agent="gh" className="h-5 w-5 shrink-0 text-ink-2" />
+              <span className="text-[13.5px] font-medium text-ink">GitHub</span>
+              <span
+                className={`h-2 w-2 shrink-0 rounded-full ${healthDotClass(
+                  ghEntry ? ghEntry.health : "none",
+                )}`}
+              />
+              <span className="text-[12px] text-ink-2">
+                {ghEntry && ghEntry.health !== "missing"
+                  ? ghEntry.kind === "oauth"
+                    ? "OAuth"
+                    : "Token"
+                  : "not connected"}
+              </span>
+              {ghEntry && ghEntry.health !== "missing" && (
+                <ActiveMeta entry={ghEntry} requests={requestCount(usage, ghEntry.name)} />
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              {(!ghEntry || ghEntry.health === "missing" || ghEntry.health === "expired") &&
+                oauthReady.has("gh") && (
+                  <button
+                    type="button"
+                    onClick={() => onLogin("gh")}
+                    className="inline-flex h-9 items-center rounded-[2px] border border-line-2 bg-bg px-3.5 text-[12.5px] font-medium text-ink hover:border-line-strong hover:bg-surface-2"
+                  >
+                    Sign in
+                  </button>
+                )}
+              {(!ghEntry || ghEntry.health === "missing") && (
+                <button
+                  type="button"
+                  onClick={() => onAddAPIKey("gh")}
+                  aria-label="Add GitHub token"
+                  title="Add GitHub token"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-surface-2 hover:text-ink"
+                >
+                  <Plus className="h-4.5 w-4.5" />
+                </button>
+              )}
+              {ghEntry && ghEntry.health !== "missing" && (
+                <RemoveIconButton
+                  entry={ghEntry}
+                  removing={removing === ghEntry.name}
+                  onRemove={onRemove}
+                />
+              )}
+            </div>
+          </div>
+
+          {/* All custom providers */}
+          {providerEntries.map((entry) => (
+            <div
+              key={entry.name}
+              className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 hover:bg-surface-2"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="font-mono text-[13px] font-medium text-ink">
+                  {providerShortName(entry)}
+                </span>
+                <span className={`h-2 w-2 shrink-0 rounded-full ${healthDotClass(entry.health)}`} />
+                {entry.base_url && (
+                  <span className="truncate font-mono text-[11.5px] text-ink-3">{entry.base_url}</span>
+                )}
+                <ActiveMeta entry={entry} requests={requestCount(usage, entry.name)} />
+              </div>
+              <RemoveIconButton
+                entry={entry}
+                removing={removing === entry.name}
+                onRemove={onRemove}
+              />
+            </div>
+          ))}
+
+          {/* Any other non-agent logins */}
+          {extraOtherEntries.map((entry) => (
+            <div
+              key={entry.name}
+              className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 hover:bg-surface-2"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="font-mono text-[13px] font-medium text-ink">{entry.name}</span>
+                <span className={`h-2 w-2 shrink-0 rounded-full ${healthDotClass(entry.health)}`} />
+                <ActiveMeta entry={entry} requests={requestCount(usage, entry.name)} />
+              </div>
+              <RemoveIconButton
+                entry={entry}
+                removing={removing === entry.name}
+                onRemove={onRemove}
+              />
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
