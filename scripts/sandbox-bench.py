@@ -60,7 +60,12 @@ class Run:
         box_id = f"{self.prefix}{self.sequence}"
         self.pending.add(box_id)
         started = time.monotonic_ns()
-        box = self.api("POST", "/boxes", dict(self.params(), id=box_id))
+        try:
+            box = self.api("POST", "/boxes", dict(self.params(), id=box_id))
+        except APIError as exc:
+            if exc.status == 409:
+                self.pending.remove(box_id)
+            raise
         self.pending.remove(box_id)
         self.boxes.add(box_id)
         if box["id"] != box_id or box["worker"] != self.worker["id"]:
@@ -82,15 +87,19 @@ class Run:
 
     def cleanup(self):
         # A create whose HTTP request disconnected can still be running in hutchd.
-        for op in self.api("GET", "/operations") if self.pending else ():
-            if op.get("box") in self.pending:
-                try:
-                    self.api("POST", f"/operations/{op['id']}/cancel")
-                except APIError as exc:
-                    if exc.status not in (404, 409):
-                        raise
-        self.boxes.update(self.pending)
         failures = []
+        if self.pending:
+            try:
+                for op in self.api("GET", "/operations"):
+                    if op.get("box") in self.pending:
+                        try:
+                            self.api("POST", f"/operations/{op['id']}/cancel")
+                        except APIError as exc:
+                            if exc.status not in (404, 409):
+                                failures.append(str(exc))
+            except (OSError, RuntimeError, http.client.HTTPException) as exc:
+                failures.append(str(exc))
+        self.boxes.update(self.pending)
         for box_id in sorted(self.boxes):
             try:
                 self.remove(box_id, missing_ok=True)
