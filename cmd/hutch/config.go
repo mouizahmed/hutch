@@ -451,7 +451,7 @@ func configCommands() *cobra.Command {
 				return err
 			}
 			if getJSON {
-				return printJSON(settingJSONOf(s))
+				return printJSON(api.ConfigSettingOf(s))
 			}
 			fmt.Printf("%s\t(%s)\n", s, from(s))
 			if s.Withheld != nil {
@@ -587,28 +587,28 @@ func configCommands() *cobra.Command {
 	editFlags.register(edit)
 	projectFlags.register(edit.Flags())
 
+	var explainOn string
 	var explainJSON bool
 	explain := &cobra.Command{
 		Use:   "explain",
 		Short: "Print the effective config for this project, with sources",
 		Args:  cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
-			c, err := loadConfig(ctx, sess)
+			c, err := loadConfigOn(ctx, sess, explainOn)
 			if err != nil {
 				return err
 			}
 			if explainJSON {
-				out := struct {
-					Project  string        `json:"project,omitempty"`
-					Settings []settingJSON `json:"settings"`
-				}{Project: c.ProjectID, Settings: []settingJSON{}}
-				for _, st := range c.All() {
-					out.Settings = append(out.Settings, settingJSONOf(st))
-				}
-				return printJSON(out)
+				return printJSON(api.ExplainConfig(c, explainOn))
 			}
 			if c.ProjectID != "" {
-				fmt.Printf("project %s\n\n", c.ProjectID)
+				fmt.Printf("project %s\n", c.ProjectID)
+			}
+			if explainOn != "" {
+				fmt.Printf("machine %s\n", explainOn)
+			}
+			if c.ProjectID != "" || explainOn != "" {
+				fmt.Println()
 			}
 			return writeTable("KEY\tVALUE\tFROM", func(tw io.Writer) {
 				for _, s := range c.All() {
@@ -622,6 +622,7 @@ func configCommands() *cobra.Command {
 		}),
 	}
 
+	explain.Flags().StringVar(&explainOn, "on", "", "as one machine has it")
 	explain.Flags().BoolVar(&explainJSON, "json", false, "print as JSON")
 
 	validate := &cobra.Command{
@@ -711,22 +712,6 @@ func configCommands() *cobra.Command {
 
 	cfgCmd.AddCommand(get, set, unset, edit, explain, validate, grants, syncCmd)
 	return cfgCmd
-}
-
-// settingJSON is a setting in hutch config get/explain --json: its value as
-// TOML would hold it, the layer it comes from and that layer's file, and for a
-// project's request, the part its grants withhold.
-type settingJSON struct {
-	Key      string `json:"key"`
-	Value    any    `json:"value"`
-	Display  string `json:"display"`
-	Layer    string `json:"layer"`
-	Source   string `json:"source,omitempty"`
-	Withheld any    `json:"withheld,omitempty"`
-}
-
-func settingJSONOf(s config.Setting) settingJSON {
-	return settingJSON{Key: s.Path, Value: s.Raw, Display: s.String(), Layer: s.Layer.String(), Source: s.Source, Withheld: s.Withheld}
 }
 
 func printJSON(v any) error {

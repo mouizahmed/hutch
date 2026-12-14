@@ -509,6 +509,16 @@ var apiOps = map[string]map[string]apiOp{
 		"get": {summary: "Read machine and user configuration documents", resp: ty[api.Configs]()},
 		"put": {summary: "Validate and save a configuration document", body: ty[api.ConfigPutParams](), resp: ty[api.ConfigDoc](), other: map[int]string{http.StatusConflict: "Changed since it was read"}},
 	},
+	"/v1/config/explain": {
+		"get": {
+			summary: "Resolve effective configuration values and their source layers (admin)",
+			query: []apiParam{
+				q("project", "Registered project ID or slug"),
+				q("machine", "Enrolled machine name or worker ID"),
+			},
+			resp: ty[api.ConfigExplainResult](),
+		},
+	},
 	"/v1/config/validate": {
 		"post": {summary: "Validate a configuration document without saving it (admin)", body: ty[configValidateHTTPRequest](), resp: ty[configValidateHTTPResponse]()},
 	},

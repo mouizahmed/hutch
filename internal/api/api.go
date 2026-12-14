@@ -426,6 +426,51 @@ type ConfigPutResult struct {
 	Conflict bool      `json:"conflict,omitempty"`
 }
 
+// ConfigSetting is one key's effective value and where it came from, matching
+// hutch config get/explain --json.
+type ConfigSetting struct {
+	Key      string `json:"key"`
+	Value    any    `json:"value"`
+	Display  string `json:"display"`
+	Layer    string `json:"layer"`
+	Source   string `json:"source,omitempty"`
+	Withheld any    `json:"withheld,omitempty"`
+}
+
+// ConfigExplainResult is the effective configuration for an optional project
+// and machine, matching hutch config explain --json.
+type ConfigExplainResult struct {
+	Project  string          `json:"project,omitempty"`
+	Machine  string          `json:"machine,omitempty"`
+	Settings []ConfigSetting `json:"settings"`
+}
+
+// ConfigSettingOf converts a resolved config.Setting into its wire form.
+func ConfigSettingOf(s config.Setting) ConfigSetting {
+	return ConfigSetting{
+		Key:      s.Path,
+		Value:    s.Raw,
+		Display:  s.String(),
+		Layer:    s.Layer.String(),
+		Source:   s.Source,
+		Withheld: s.Withheld,
+	}
+}
+
+// ExplainConfig converts a resolved config.Config into its wire form.
+func ExplainConfig(c *config.Config, machine string) ConfigExplainResult {
+	all := c.All()
+	out := ConfigExplainResult{
+		Project:  c.ProjectID,
+		Machine:  machine,
+		Settings: make([]ConfigSetting, 0, len(all)),
+	}
+	for _, st := range all {
+		out.Settings = append(out.Settings, ConfigSettingOf(st))
+	}
+	return out
+}
+
 // DoctorParams carries the default agent of the project doctor runs in, which
 // the machine's settings don't know.
 type DoctorParams struct {

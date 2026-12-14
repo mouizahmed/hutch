@@ -103,6 +103,72 @@ func (s *Server) configPut(ctx context.Context, params json.RawMessage, _ *rpc.O
 	return api.ConfigPutResult{Doc: doc, Conflict: conflict}, nil
 }
 
+// configExplain resolves the effective configuration across machine, optional
+// per-machine override, user, and optional project layers, using the same
+// resolution and output shape as `hutch config explain --json`.
+func (s *Server) configExplain(project, machine string) (api.ConfigExplainResult, error) {
+	mDoc, err := s.store.config("machine")
+	if err != nil {
+		return api.ConfigExplainResult{}, err
+	}
+	srv, err := config.Parse(config.Machine, "machine config", []byte(mDoc.Content))
+	if err != nil {
+		return api.ConfigExplainResult{}, err
+	}
+	machineName := ""
+	if machine != "" {
+		w, err := s.machineNamed(machine)
+		if err != nil {
+			return api.ConfigExplainResult{}, rpc.Errorf(rpc.NotFound, "%s", err.Error())
+		}
+		machineName = w.Name
+		ownDoc, err := s.store.config(machineDoc(w.ID))
+		if err != nil {
+			return api.ConfigExplainResult{}, err
+		}
+		own, err := config.Parse(config.Machine, w.Name+"'s machine config", []byte(ownDoc.Content))
+		if err != nil {
+			return api.ConfigExplainResult{}, err
+		}
+		srv = config.Overlay(srv, own)
+	}
+	uDoc, err := s.store.config("user")
+	if err != nil {
+		return api.ConfigExplainResult{}, err
+	}
+	usr, err := config.Parse(config.User, "user config", []byte(uDoc.Content))
+	if err != nil {
+		return api.ConfigExplainResult{}, err
+	}
+	docs := []*config.Doc{srv, usr}
+	projectID := ""
+	if project != "" {
+		proj, err := s.store.project(project)
+		if err != nil {
+			proj, err = s.store.projectBySlug(project)
+			if err != nil {
+				return api.ConfigExplainResult{}, err
+			}
+		}
+		projectID = proj.ID
+		if tmpls, err := s.store.templates(proj.ID); err == nil && len(tmpls) > 0 {
+			if raw, err := s.store.templateParams(proj.ID, tmpls[0].Version); err == nil && raw != "" {
+				var tp api.TemplateParams
+				if json.Unmarshal([]byte(raw), &tp) == nil && len(tp.Recipe["hutch.toml"]) > 0 {
+					pdoc, err := config.Parse(config.Project, ".hutch/hutch.toml", tp.Recipe["hutch.toml"])
+					if err != nil {
+						return api.ConfigExplainResult{}, err
+					}
+					docs = append(docs, pdoc)
+				}
+			}
+		}
+	}
+	c := config.New(docs...)
+	c.ProjectID = projectID
+	return api.ExplainConfig(c, machineName), nil
+}
+
 // localID is this machine's worker ID.
 func (s *Server) localID() string {
 	s.mu.Lock()

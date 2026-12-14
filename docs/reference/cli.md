@@ -744,6 +744,7 @@ hutch config explain [flags]
 | Flag | |
 | --- | --- |
 | `--json` | print as JSON |
+| `--on <string>` | as one machine has it |
 
 ### hutch config get
 
