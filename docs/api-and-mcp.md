@@ -76,6 +76,8 @@ Scopes: `admin`, `boxes:read`, `boxes:write`, `exec`, `run`, `events`, `logins`.
 - `GET /v1/operations`, `GET /v1/operations/{id}`, `POST /v1/operations/{id}/cancel` — long box operations; see [Long operations](#long-operations)
 - `GET/POST /v1/tokens`, `DELETE /v1/tokens/{id}` (`admin` scope)
 - `GET/POST /v1/webhooks`, `DELETE /v1/webhooks/{id}`, `POST /v1/webhooks/{id}/test` — endpoints the lead sends events to; see [Webhooks](#webhooks)
+- `POST /v1/notify/test` — send a test notification: runs `notify.command` when it's set, and sends a Web Push to every subscribed device. The result has the command's `exit_code`, `stdout` and `stderr` (`command: false` when it isn't set) and `push: {devices, sent, dropped, errors}`. Answers 400 when there's neither (`admin`, never project-scoped)
+- `GET /v1/push`, `POST /v1/push/devices`, `DELETE /v1/push/devices/{id}` — Web Push: the machine's VAPID public key and the subscribed devices, subscribing a browser's `PushSubscription` (its `toJSON()`, plus a `name`), and unsubscribing. Attention and finished alerts go to every device. A device's keys and endpoint are stored sealed and never returned. The endpoint must be a public `https` URL. A device is dropped when its push service answers 404 or 410 (`admin`, never project-scoped). See [Notifications on your phone](console.md#notifications-on-your-phone)
 - `POST /mcp` — authenticated Streamable HTTP MCP endpoint (enforces token scopes & box allowlists)
 
 ### Long operations

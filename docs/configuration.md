@@ -99,6 +99,8 @@ The lead keeps each schedule's next tick only in memory. Ticks missed while it w
 hutch config set notify.command 'curl -s -d "$HUTCH_TITLE: $HUTCH_MESSAGE" ntfy.sh/my-hutch-topic'
 ```
 
+`hutch notify test` (or **Send test** on the console's Config page) runs it once with `HUTCH_EVENT=test` and shows how it went. Without a script, the console can push an agent's `bell` and `exited` alerts to your phone and other browsers itself: see [Notifications on your phone](console.md#notifications-on-your-phone).
+
 ## Moved
 
 Agent logins, `hutch user sync`, MCP servers, and custom adapters are in [agents, logins, and MCPs](agents.md). Box identity is in the [security model](security.md#box-identity).
