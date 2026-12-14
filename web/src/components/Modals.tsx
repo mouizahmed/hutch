@@ -1267,7 +1267,7 @@ export function MakeLeadModal({
         try {
           // Another origin: an opaque answer still says it's up.
           await fetch(new URL("v1/health", next.url), { mode: "no-cors", cache: "no-store" });
-          window.location.assign(next.url + window.location.hash);
+          window.location.assign(new URL(window.location.pathname + window.location.search, next.url).href);
           return;
         } catch {
           // Not up yet.
@@ -1340,7 +1340,10 @@ export function MakeLeadModal({
           {phase.step === "moving" && (
             <div>
               The console moves to{" "}
-              <a href={phase.url + window.location.hash} className="font-mono text-ink underline">
+              <a
+                href={new URL(window.location.pathname + window.location.search, phase.url).href}
+                className="font-mono text-ink underline"
+              >
                 {phase.url}
               </a>
               . Sign in there with <span className="font-mono">hutch web</span>, an API token, or Tailscale.

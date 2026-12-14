@@ -169,5 +169,5 @@ func (s *Server) alert(t api.Thread) {
 		title, msg, event = "Agent exited", fmt.Sprintf("%s/%d exited: %s", t.Box, t.N, t.Title), "exited"
 	}
 	s.notify(event, t.Box, title, msg)
-	s.pushAlert(pushMessage{Title: title, Body: msg, Tag: fmt.Sprintf("hutch-%s-%d", t.Box, t.N), URL: "/#/boxes/" + url.PathEscape(t.Box)})
+	s.pushAlert(pushMessage{Title: title, Body: msg, Tag: fmt.Sprintf("hutch-%s-%d", t.Box, t.N), URL: "/boxes/" + url.PathEscape(t.Box)})
 }

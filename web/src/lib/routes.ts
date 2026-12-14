@@ -1,8 +1,8 @@
-/** A page of the console, as its address (#/…) names it. */
+/** A page of the console, as its path (/…) names it. */
 export type Route =
   | { page: "boxes" }
   | { page: "box"; id: string }
-  | { page: "git"; id: string; wt?: string | undefined }
+  | { page: "git"; id: string; wt?: string | undefined; file?: string | undefined }
   | { page: "files"; id: string }
   | { page: "snapshots" }
   | { page: "machines" }
@@ -15,10 +15,10 @@ export type Route =
   | { page: "config" };
 
 /** Each page's path; :id is the page's id. The query parameters a page takes. */
-const routes: Record<Route["page"], { path: string; query?: readonly "wt"[] }> = {
+const routes: Record<Route["page"], { path: string; query?: readonly ("wt" | "file")[] }> = {
   boxes: { path: "boxes" },
   box: { path: "boxes/:id" },
-  git: { path: "boxes/:id/git", query: ["wt"] },
+  git: { path: "boxes/:id/git", query: ["wt", "file"] },
   files: { path: "boxes/:id/files" },
   snapshots: { path: "snapshots" },
   machines: { path: "machines" },
@@ -31,7 +31,7 @@ const routes: Record<Route["page"], { path: string; query?: readonly "wt"[] }> =
   config: { path: "config" },
 };
 
-/** Old addresses that still open a page: #/boxes/<id>/diff was the git page's. */
+/** Old addresses that still open a page: /boxes/<id>/diff was the git page's. */
 const aliases: Record<string, Route["page"]> = { "boxes/:id/diff": "git" };
 
 const table = [
@@ -39,8 +39,8 @@ const table = [
   ...Object.entries(aliases).map(([path, page]) => ({ page, segs: path.split("/"), query: routes[page].query ?? [] })),
 ];
 
-/** routeToHash is a page's address. */
-export function routeToHash(r: Route): string {
+/** routeToPath is a page's URL path (and query, if any). */
+export function routeToPath(r: Route): string {
   const { path, query } = routes[r.page];
   const id = "id" in r ? encodeURIComponent(r.id) : "";
   const params = new URLSearchParams();
@@ -49,11 +49,11 @@ export function routeToHash(r: Route): string {
     if (v) params.set(q, v);
   }
   const qs = params.toString();
-  return `#/${path.replace(":id", id)}${qs ? `?${qs}` : ""}`;
+  return `/${path.replace(":id", id)}${qs ? `?${qs}` : ""}`;
 }
 
-/** parseRoute reads an address (without the #). The longest path it starts with
- * wins, so #/boxes/<id>/anything is the box; anything else is the box list. */
+/** parseRoute reads a path (with optional query). The longest path it starts with
+ * wins, so /boxes/<id>/anything is the box; anything else is the box list. */
 export function parseRoute(raw: string): Route {
   const [path = "", qs = ""] = raw.split("?");
   const parts = path.split("/").filter(Boolean);
@@ -72,4 +72,27 @@ export function parseRoute(raw: string): Route {
     }
   }
   return { page: "boxes" };
+}
+
+/**
+ * parseLocation reads the current browser address. `hutch web` keeps one-time
+ * login codes in the fragment (`#/login?code=…`) so the code is never sent to
+ * servers or proxies; legacy `#/…` bookmarks also resolve here so App can
+ * normalize them to clean paths.
+ */
+export function parseLocation(loc: { pathname: string; search: string; hash: string }): {
+  route: Route;
+  loginCode?: string | undefined;
+  fromHash: boolean;
+} {
+  const hash = loc.hash.replace(/^#/, "");
+  if (hash.startsWith("/")) {
+    if (hash.startsWith("/login")) {
+      const qs = hash.includes("?") ? hash.slice(hash.indexOf("?") + 1) : "";
+      const code = new URLSearchParams(qs).get("code") ?? undefined;
+      return { route: { page: "boxes" }, loginCode: code, fromHash: true };
+    }
+    return { route: parseRoute(hash), fromHash: true };
+  }
+  return { route: parseRoute(loc.pathname + loc.search), fromHash: false };
 }

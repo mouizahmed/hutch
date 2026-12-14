@@ -52,7 +52,7 @@ import {
   ShortcutsModal,
 } from "./components/Modals";
 import { PromptDrawer } from "./components/PromptDrawer";
-import { parseRoute, routeToHash, type Route } from "./lib/routes";
+import { parseLocation, routeToPath, type Route } from "./lib/routes";
 import {
   AddProjectModal,
   OperationLogDrawer,
@@ -83,14 +83,8 @@ type Overlay =
   | { kind: "resize"; box: Box }
   | { kind: "move"; box: Box };
 
-function parseHashRoute(): { route: Route; loginCode?: string | undefined } {
-  const raw = window.location.hash.replace(/^#/, "");
-  if (raw.startsWith("/login")) {
-    const qs = raw.includes("?") ? raw.slice(raw.indexOf("?") + 1) : "";
-    const code = new URLSearchParams(qs).get("code") ?? undefined;
-    return { route: { page: "boxes" }, loginCode: code };
-  }
-  return { route: parseRoute(raw) };
+function currentLocation() {
+  return parseLocation(window.location);
 }
 
 function HutchWordmark({ className = "h-7 w-auto" }: { className?: string | undefined }) {
@@ -140,7 +134,7 @@ export function App() {
   const [tokenInput, setTokenInput] = useState("");
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const [route, setRoute] = useState<Route>(() => parseHashRoute().route);
+  const [route, setRoute] = useState<Route>(() => currentLocation().route);
   const [version, setVersion] = useState("");
   const [boxes, setBoxes] = useState<Box[]>([]);
   const [workers, setWorkers] = useState<Worker[]>([]);
@@ -179,9 +173,9 @@ export function App() {
   const navigate = useCallback((next: Route) => {
     setRoute(next);
     setMobileNavOpen(false);
-    const targetHash = routeToHash(next);
-    if (window.location.hash !== targetHash) {
-      window.location.hash = targetHash;
+    const targetPath = routeToPath(next);
+    if (window.location.pathname + window.location.search !== targetPath || window.location.hash) {
+      window.history.pushState(null, "", targetPath);
     }
   }, []);
 
@@ -190,12 +184,20 @@ export function App() {
   }, [theme]);
 
   useEffect(() => {
-    const onHash = () => {
-      const parsed = parseHashRoute();
-      if (!parsed.loginCode) setRoute(parsed.route);
+    const sync = () => {
+      const parsed = currentLocation();
+      if (parsed.loginCode) return;
+      if (parsed.fromHash) {
+        window.history.replaceState(null, "", routeToPath(parsed.route));
+      }
+      setRoute(parsed.route);
     };
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
+    window.addEventListener("popstate", sync);
+    window.addEventListener("hashchange", sync);
+    return () => {
+      window.removeEventListener("popstate", sync);
+      window.removeEventListener("hashchange", sync);
+    };
   }, []);
 
   // Bootstrap session: exchange one-time `hutch web` code if present, else check existing HttpOnly cookie.
@@ -206,15 +208,18 @@ export function App() {
         const h = await api.health().catch(() => null);
         if (h && !cancelled) setVersion(h.version);
 
-        const parsed = parseHashRoute();
+        const parsed = currentLocation();
         if (parsed.loginCode) {
-          window.history.replaceState(null, "", "#/boxes");
+          window.history.replaceState(null, "", "/boxes");
           const s = await api.loginWithCode(parsed.loginCode);
           if (!cancelled) {
             setSession(s);
             setAuthChecking(false);
           }
           return;
+        }
+        if (parsed.fromHash) {
+          window.history.replaceState(null, "", routeToPath(parsed.route));
         }
         const s = await api.getSession();
         if (!cancelled) {

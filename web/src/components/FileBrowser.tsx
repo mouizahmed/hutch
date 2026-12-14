@@ -998,7 +998,13 @@ function EditorPane({
             </span>
           )}
           <a
-            href={`#/boxes/${encodeURIComponent(boxId)}/git?file=${encodeURIComponent(file.path)}`}
+            href={`/boxes/${encodeURIComponent(boxId)}/git?file=${encodeURIComponent(file.path)}`}
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              window.history.pushState(null, "", e.currentTarget.getAttribute("href") ?? `/boxes/${encodeURIComponent(boxId)}/git`);
+              window.dispatchEvent(new PopStateEvent("popstate"));
+            }}
             title="Blame and history of this file"
             className="hover:text-ink"
           >

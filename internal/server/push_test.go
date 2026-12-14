@@ -378,7 +378,7 @@ func TestPushAlertFanOutAndDrop(t *testing.T) {
 	eventually(t, "the alert on both devices", func() bool {
 		return len(f.received("/phone")) == 1 && len(f.received("/laptop")) == 1
 	})
-	want := pushMessage{Title: "Agent wants you", Body: "b1/2: claude", Tag: "hutch-b1-2", URL: "/#/boxes/b1"}
+	want := pushMessage{Title: "Agent wants you", Body: "b1/2: claude", Tag: "hutch-b1-2", URL: "/boxes/b1"}
 	if got := f.received("/phone")[0]; got != want {
 		t.Fatalf("push = %+v; want %+v", got, want)
 	}
@@ -405,7 +405,7 @@ func TestPushAlertFanOutAndDrop(t *testing.T) {
 	// A finished agent too.
 	s.alert(api.Thread{Box: "b1", N: 2, Title: "claude", State: api.ThreadExited})
 	eventually(t, "the exit alert", func() bool { return len(f.received("/phone")) == 2 })
-	if got := f.received("/phone")[1]; got.Title != "Agent exited" || got.URL != "/#/boxes/b1" {
+	if got := f.received("/phone")[1]; got.Title != "Agent exited" || got.URL != "/boxes/b1" {
 		t.Fatalf("exit push = %+v", got)
 	}
 
