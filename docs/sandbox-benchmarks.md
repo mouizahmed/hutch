@@ -4,7 +4,7 @@ The benchmark times create through the first successful exec and measures how ma
 
 ## Run the measurements
 
-Use a quiet Linux worker and a small project with no recipe hooks, services or secrets. Build a fresh [template version](templates.md#build-and-snapshot) on the worker with the size you want to measure. The benchmark workload uses 1 vCPU, 1 GiB RAM, an 8 GiB virtual disk and a 45-minute idle timeout. Use the same checkout and size across runtimes.
+Use a quiet Linux worker and a small project with no recipe hooks, services or secrets. Build a fresh [template version](templates.md#build-and-snapshot) on the worker with the size you want to measure. The benchmark uses 1 vCPU, an 8 GiB virtual disk and a 45-minute idle timeout. The checkpoint sets the box's memory limit. Use the same checkout and size across runs when comparing them directly.
 
 For a disposable project, clone `https://github.com/octocat/Hello-World.git` at `7fd1a60b01f91b314f59955a4e4d4e80d8edf11d`. In the clone, set `credentials = []`, `size = { cpu = 1, memory = "1G" }`, and `disk.size = "8G"` in `.hutch/hutch.toml`, then register and build the checkpoint.
 
@@ -48,9 +48,12 @@ Azure used the Hello-World fixture above. Homelab used `github.com/caioeverest/b
 
 Each row uses 20 latency samples. Boxes used 1 vCPU, an 8 GiB virtual disk, and the memory size shown in the table. Density counts simultaneously running benchmark boxes.
 
+The initial 1 GiB gVisor template build hit its sandbox memory limit during agent installation. The measured gVisor checkpoint was built at 2 GiB. The Azure gVisor run raised `limits.awake_boxes` to 256 so memory-based admission could determine the result. Its `machine.memory_high` remained 80%, and `machine.sandbox_start` remained 1 GiB.
+
 | Machine and runtime | Box RAM | Min (ms) | p50 (ms) | p95 (ms) | Max (ms) | Awake boxes | Placement limit |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | Azure, Firecracker | 1 GiB | 802.056 | 828.532 | 963.505 | 979.513 | 6 | 993 MiB of placement RAM left |
+| Azure, gVisor | 2 GiB | 597.810 | 647.185 | 692.996 | 741.465 | 126 | 834 MiB of placement RAM left, below the 1 GiB startup budget |
 | homelab, Firecracker | 1 GiB | 2373.790 | 2541.044 | 3015.894 | 3040.810 | 8 | Default `limits.awake_boxes = 8` |
 
 ## Azure Firecracker soak
