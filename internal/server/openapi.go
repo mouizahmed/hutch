@@ -582,7 +582,31 @@ var apiOps = map[string]map[string]apiOp{
 		"delete": {summary: "Revoke an API token", resp: ty[deletedHTTPResponse]()},
 	},
 	"/v1/notify/test": {
-		"post": {summary: "Run notify.command with a test event now, once (admin)", resp: ty[api.NotifyTestResult](), other: map[int]string{http.StatusBadRequest: "notify.command is empty"}},
+		"post": {
+			summary:     "Send a test notification now, once (admin)",
+			description: "Runs notify.command with a test event, when it's set, and sends a Web Push to every subscribed device. Expired subscriptions (404 or 410 from the push service) are dropped.",
+			resp:        ty[api.NotifyTestResult](),
+			other:       map[int]string{http.StatusBadRequest: "notify.command is empty and no device is subscribed to push"},
+		},
+	},
+	"/v1/push": {
+		"get": {
+			summary:     "Web Push setup: the VAPID public key and the subscribed devices (admin)",
+			description: "The key pair is made on first use and kept sealed in the lead's database; only the public key is returned. A device's subscription keys and endpoint are never returned.",
+			resp:        ty[api.PushInfo](),
+		},
+	},
+	"/v1/push/devices": {
+		"post": {
+			summary:     "Subscribe a device to Web Push (admin)",
+			description: "Takes a browser's PushSubscription (as its toJSON() gives it) and a name. Subscribing the same endpoint again replaces its keys and name. Attention and finished alerts, and test notifications, are pushed to every subscribed device. The endpoint must be https and public.",
+			body:        ty[api.PushSubscribeParams](),
+			resp:        ty[api.PushDevice](),
+			other:       map[int]string{http.StatusConflict: "100 devices are subscribed already"},
+		},
+	},
+	"/v1/push/devices/{id}": {
+		"delete": {summary: "Unsubscribe a device from Web Push (admin)", resp: ty[deletedHTTPResponse]()},
 	},
 	"/v1/webhooks": {
 		"get":  {summary: "List webhook endpoints and their last delivery (admin, every box)", resp: ty[[]api.Webhook]()},

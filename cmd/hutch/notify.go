@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -23,7 +24,7 @@ func notifyCommand() *cobra.Command {
 	var testJSON bool
 	testCmd := &cobra.Command{
 		Use:   "test",
-		Short: "Run notify.command with a test event now, once",
+		Short: "Send a test notification: notify.command and Web Push to subscribed devices",
 		Args:  cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			var res api.NotifyTestResult
@@ -45,13 +46,35 @@ func notifyCommand() *cobra.Command {
 					fmt.Fprintln(os.Stderr)
 				}
 			}
-			if !res.OK {
-				if res.ExitCode < 0 && res.Error != "" {
-					return fmt.Errorf("notify.command failed: %s", res.Error)
-				}
-				return fmt.Errorf("notify.command exited with status %d", res.ExitCode)
+			var failed []string
+			switch {
+			case !res.Command:
+				fmt.Println("notify.command isn't set.")
+			case res.ExitCode < 0 && res.Error != "":
+				failed = append(failed, "notify.command failed: "+res.Error)
+			case res.ExitCode != 0:
+				failed = append(failed, fmt.Sprintf("notify.command exited with status %d", res.ExitCode))
+			default:
+				fmt.Printf("notify.command exited with status %d.\n", res.ExitCode)
 			}
-			fmt.Printf("notify.command exited with status %d.\n", res.ExitCode)
+			if p := res.Push; p.Devices > 0 {
+				fmt.Printf("Web Push: sent to %d of %d device(s)", p.Sent, p.Devices)
+				if p.Dropped > 0 {
+					fmt.Printf(", dropped %d expired", p.Dropped)
+				}
+				fmt.Println(".")
+				for _, e := range p.Errors {
+					fmt.Fprintln(os.Stderr, "  "+e)
+				}
+				if len(p.Errors) > 0 {
+					failed = append(failed, fmt.Sprintf("%d push(es) failed", len(p.Errors)))
+				}
+			} else {
+				fmt.Println("Web Push: no device is subscribed (Notify this device, in the console's Config page).")
+			}
+			if len(failed) > 0 {
+				return errors.New(strings.Join(failed, "; "))
+			}
 			return nil
 		}),
 	}

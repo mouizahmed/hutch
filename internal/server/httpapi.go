@@ -166,6 +166,9 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("POST /v1/tokens", s.withMachineAuth("admin", s.httpCreateToken))
 	mux.HandleFunc("DELETE /v1/tokens/{id}", s.withMachineAuth("admin", s.httpDeleteToken))
 	mux.HandleFunc("POST /v1/notify/test", s.withMachineAuth("admin", s.httpNotifyTest))
+	mux.HandleFunc("GET /v1/push", s.withMachineAuth("admin", s.httpPushGet))
+	mux.HandleFunc("POST /v1/push/devices", s.withMachineAuth("admin", s.httpPushSubscribe))
+	mux.HandleFunc("DELETE /v1/push/devices/{id}", s.withMachineAuth("admin", s.httpPushUnsubscribe))
 	s.registerWebhookRoutes(mux)
 	s.registerShareRoutes(mux)
 

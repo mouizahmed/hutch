@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"strings"
@@ -90,15 +91,33 @@ func (s *Server) notifyTest(ctx context.Context, _ json.RawMessage, _ *rpc.Out) 
 	return s.testNotify(ctx)
 }
 
+// testNotify sends a test notification everywhere one goes: notify.command,
+// when set, and every device subscribed to Web Push.
 func (s *Server) testNotify(ctx context.Context) (api.NotifyTestResult, error) {
 	cfg, err := s.settings()
 	if err != nil {
 		return api.NotifyTestResult{}, err
 	}
 	cmd := cfg.String("notify.command")
-	if cmd == "" {
-		return api.NotifyTestResult{}, rpc.Errorf(rpc.Invalid, "notify.command is empty")
+	devs, err := s.store.pushDevices()
+	if err != nil {
+		return api.NotifyTestResult{}, err
 	}
+	if cmd == "" && len(devs) == 0 {
+		return api.NotifyTestResult{}, rpc.Errorf(rpc.Invalid, "notify.command is empty and no device is subscribed to push (Notify this device, in the console's Config page)")
+	}
+	res := api.NotifyTestResult{OK: true}
+	if cmd != "" {
+		res = runTestCommand(ctx, cmd)
+	}
+	res.Push = s.pushAll(ctx, pushMessage{Title: "Hutch", Body: "Notifications from your machine work.", Tag: "hutch-test", URL: "/"})
+	if len(res.Push.Errors) > 0 {
+		res.OK = false
+	}
+	return res, nil
+}
+
+func runTestCommand(ctx context.Context, cmd string) api.NotifyTestResult {
 	runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	c := exec.CommandContext(runCtx, "sh", "-c", cmd)
@@ -112,11 +131,12 @@ func (s *Server) testNotify(ctx context.Context) (api.NotifyTestResult, error) {
 	var stdout, stderr bytes.Buffer
 	c.Stdout = &stdout
 	c.Stderr = &stderr
-	err = c.Run()
+	err := c.Run()
 	res := api.NotifyTestResult{
-		OK:     err == nil,
-		Stdout: stdout.String(),
-		Stderr: stderr.String(),
+		OK:      err == nil,
+		Command: true,
+		Stdout:  stdout.String(),
+		Stderr:  stderr.String(),
 	}
 	if err != nil {
 		var exitErr *exec.ExitError
@@ -127,7 +147,7 @@ func (s *Server) testNotify(ctx context.Context) (api.NotifyTestResult, error) {
 		}
 		res.Error = err.Error()
 	}
-	return res, nil
+	return res
 }
 
 func (s *Server) httpNotifyTest(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -139,12 +159,15 @@ func (s *Server) httpNotifyTest(w http.ResponseWriter, r *http.Request, _ *api.A
 	writeJSON(w, http.StatusOK, res)
 }
 
-// alert tells you an agent wants you: the user's notify command, and the event stream.
+// alert tells you an agent wants you or finished: the user's notify command,
+// every device subscribed to Web Push, and the event stream.
 func (s *Server) alert(t api.Thread) {
 	s.events.send(api.Event{Type: api.EventAlert, Thread: &t})
+	title, msg := "Agent wants you", fmt.Sprintf("%s/%d: %s", t.Box, t.N, t.Title)
+	event := "bell"
 	if t.State == api.ThreadExited {
-		s.notify("exited", t.Box, "Agent exited", fmt.Sprintf("%s/%d exited: %s", t.Box, t.N, t.Title))
-	} else {
-		s.notify("bell", t.Box, "Agent wants you", fmt.Sprintf("%s/%d: %s", t.Box, t.N, t.Title))
+		title, msg, event = "Agent exited", fmt.Sprintf("%s/%d exited: %s", t.Box, t.N, t.Title), "exited"
 	}
+	s.notify(event, t.Box, title, msg)
+	s.pushAlert(pushMessage{Title: title, Body: msg, Tag: fmt.Sprintf("hutch-%s-%d", t.Box, t.N), URL: "/#/boxes/" + url.PathEscape(t.Box)})
 }

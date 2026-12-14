@@ -1633,7 +1633,7 @@ type TailnetStatus struct {
 	Hostname      string   `json:"hostname,omitempty" doc:"The node's name on the tailnet, kept across lead handovers"`
 	DNSName       string   `json:"dns_name,omitempty" doc:"The node's MagicDNS name, like hutch-homelab.tail1234.ts.net"`
 	IPs           []string `json:"ips,omitempty" doc:"The node's tailnet addresses"`
-	URL           string   `json:"url,omitempty" doc:"The Hutch Console on the tailnet, when running"`
+	URL           string   `json:"url,omitempty" doc:"The Hutch Console on the tailnet, when running: https://<name>/ when the tailnet has HTTPS certificates, else http://<name>:<port>/"`
 	AuthURL       string   `json:"auth_url,omitempty" doc:"Where to approve this node, while it needs a login"`
 	ControlURL    string   `json:"control_url,omitempty" doc:"The coordination server, when not Tailscale's (Headscale)"`
 	AuthKeyStored bool     `json:"auth_key_stored" doc:"Whether an auth key is stored, sealed; the key itself is never returned"`
@@ -1669,13 +1669,56 @@ type Snapshot struct {
 	MemMiB     int       `json:"mem_mib,omitempty"`
 }
 
-// NotifyTestResult is the outcome of running notify.command for a test event.
+// NotifyTestResult is the outcome of a test notification: notify.command, when
+// set, and a Web Push to every subscribed device.
 type NotifyTestResult struct {
-	OK       bool   `json:"ok"`
-	ExitCode int    `json:"exit_code"`
-	Stdout   string `json:"stdout"`
-	Stderr   string `json:"stderr"`
-	Error    string `json:"error,omitempty"`
+	OK       bool             `json:"ok" doc:"Whether notify.command, if it ran, exited 0 and every push was accepted or its device dropped"`
+	Command  bool             `json:"command" doc:"Whether notify.command is set and ran"`
+	ExitCode int              `json:"exit_code"`
+	Stdout   string           `json:"stdout"`
+	Stderr   string           `json:"stderr"`
+	Error    string           `json:"error,omitempty"`
+	Push     NotifyPushResult `json:"push"`
+}
+
+// NotifyPushResult is how a notification's Web Push went.
+type NotifyPushResult struct {
+	Devices int      `json:"devices" doc:"Subscribed devices it was sent to"`
+	Sent    int      `json:"sent" doc:"Pushes the push service accepted"`
+	Dropped int      `json:"dropped" doc:"Devices dropped because the push service said their subscription is gone (404 or 410)"`
+	Errors  []string `json:"errors,omitempty" doc:"Why the other pushes failed, one per device"`
+}
+
+// PushInfo is this machine's Web Push setup: the VAPID public key a browser
+// subscribes with, and the subscribed devices.
+type PushInfo struct {
+	PublicKey string       `json:"public_key" doc:"The VAPID public key (uncompressed P-256 point, base64url): a browser's pushManager.subscribe applicationServerKey"`
+	Devices   []PushDevice `json:"devices"`
+}
+
+// PushDevice is a browser subscribed to Web Push. Its subscription's keys and
+// endpoint are kept sealed and never returned.
+type PushDevice struct {
+	ID        string     `json:"id" doc:"push_ and the first 16 hex digits of the SHA-256 of the subscription's endpoint"`
+	Name      string     `json:"name"`
+	Service   string     `json:"service" doc:"The push service's host, like fcm.googleapis.com or web.push.apple.com"`
+	Created   time.Time  `json:"created"`
+	LastAt    *time.Time `json:"last_at,omitempty" doc:"When a push to it was last tried"`
+	LastError string     `json:"last_error,omitempty" doc:"Why the last push failed, if it did"`
+}
+
+// PushSubscribeParams is a browser's PushSubscription (its toJSON()) and a
+// name for the device.
+type PushSubscribeParams struct {
+	Name     string   `json:"name,omitempty" doc:"What to call the device, like iPhone; Browser when empty"`
+	Endpoint string   `json:"endpoint" doc:"The push service URL; https only"`
+	Keys     PushKeys `json:"keys"`
+}
+
+// PushKeys are a subscription's keys, base64url.
+type PushKeys struct {
+	P256DH string `json:"p256dh" doc:"The browser's P-256 public key"`
+	Auth   string `json:"auth" doc:"The 16-byte authentication secret"`
 }
 
 // SecretsDigest identifies a set of secret files by their paths and contents.

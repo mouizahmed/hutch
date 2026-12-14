@@ -342,6 +342,10 @@ func TestProjectTokenRefusedOnMachineAndOtherProjectEndpoints(t *testing.T) {
 		{http.MethodDelete, "/v1/tokens/" + adminAlpha.Token.ID, nil},
 		{http.MethodGet, "/v1/webhooks", nil},
 		{http.MethodPost, "/v1/webhooks", map[string]any{"url": "https://example.com/hook"}},
+		{http.MethodPost, "/v1/notify/test", nil},
+		{http.MethodGet, "/v1/push", nil},
+		{http.MethodPost, "/v1/push/devices", map[string]any{"endpoint": "https://push.example.com/x"}},
+		{http.MethodDelete, "/v1/push/devices/push_0123456789abcdef", nil},
 		// Other project's endpoints:
 		{http.MethodGet, "/v1/projects/detail?id=github.com/acme/beta", nil},
 		{http.MethodGet, "/v1/projects/detail?id=beta", nil},

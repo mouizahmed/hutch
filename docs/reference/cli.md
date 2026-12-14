@@ -1106,7 +1106,7 @@ Test desktop or phone notifications.
 
 ### hutch notify test
 
-Run notify.command with a test event now, once.
+Send a test notification: notify.command and Web Push to subscribed devices.
 
 ```text
 hutch notify test [flags]
