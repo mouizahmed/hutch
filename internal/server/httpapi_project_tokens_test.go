@@ -328,6 +328,7 @@ func TestProjectTokenRefusedOnMachineAndOtherProjectEndpoints(t *testing.T) {
 		{http.MethodGet, "/v1/models", nil},
 		{http.MethodGet, "/v1/config", nil},
 		{http.MethodPut, "/v1/config", map[string]any{}},
+		{http.MethodGet, "/v1/config/explain", nil},
 		{http.MethodPost, "/v1/config/validate", map[string]any{}},
 		{http.MethodGet, "/v1/auth/status", nil},
 		{http.MethodGet, "/v1/auth/usage", nil},

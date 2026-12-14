@@ -1360,7 +1360,7 @@ func (s *Server) httpConfigValidate(w http.ResponseWriter, r *http.Request, _ *a
 			return
 		}
 		for _, k := range d.Keys() {
-			if !strings.HasPrefix(k, "machine.") {
+			if !config.PerMachine(k) {
 				writeJSON(w, http.StatusOK, configValidateHTTPResponse{Errors: []configError{{Line: 1, Key: k, Message: fmt.Sprintf("%s is fleet-wide and cannot be set per machine", k)}}})
 				return
 			}

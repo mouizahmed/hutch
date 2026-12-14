@@ -451,6 +451,17 @@ func (s *Server) httpConfigGet(w http.ResponseWriter, r *http.Request, _ *api.AP
 	writeJSON(w, http.StatusOK, res)
 }
 
+func (s *Server) httpConfigExplain(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	project := strings.TrimSpace(r.URL.Query().Get("project"))
+	machine := strings.TrimSpace(r.URL.Query().Get("machine"))
+	res, err := s.configExplain(project, machine)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 func (s *Server) httpConfigPut(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	p, err := decodeBody[api.ConfigPutParams](r, false)
 	if err != nil {
