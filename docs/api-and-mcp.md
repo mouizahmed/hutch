@@ -25,7 +25,7 @@ hutch config set --on homelab api.listen 100.90.31.22:7420
 
 Set one on each machine that may lead. A machine that doesn't have its `api.listen` or `api.preview_listen` address listens on `127.0.0.1` at that port instead, and `hutch doctor` says so.
 
-Every request needs an API token or the console's session cookie. A cookie request that changes something is refused (`origin_forbidden`) unless it comes from the console's own origin. The API, console and previews answer to IP addresses and `localhost`. To reach them by a name, such as a Tailscale MagicDNS name, add it to `api.hosts`:
+Every request needs an API token or the console's session cookie. A cookie request that changes something is refused (`origin_forbidden`) unless it comes from the console's own origin. Over a tailnet, `api.tailscale_allow` lets listed Tailscale logins and tags in with no token, and refuses every other tailnet caller even with one. See [Sign in with Tailscale](console.md#sign-in-with-tailscale). The API, console and previews answer to IP addresses and `localhost`. To reach them by a name, such as a Tailscale MagicDNS name, add it to `api.hosts`:
 
 ```bash
 hutch config set --machine api.hosts homelab.tailnet.ts.net
