@@ -428,7 +428,9 @@ func (s *Server) tailnetStatusNow(ctx context.Context) (api.TailnetStatus, error
 		st.DNSName = strings.TrimSuffix(ts.Self.DNSName, ".")
 	}
 	if st.State == api.TailnetRunning {
-		st.Error = ""
+		// The control server can leave the approval link in the status after
+		// it was used.
+		st.Error, st.AuthURL = "", ""
 		host := st.DNSName
 		if host == "" && len(st.IPs) > 0 {
 			host = st.IPs[0]
