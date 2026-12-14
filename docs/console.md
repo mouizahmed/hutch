@@ -12,6 +12,27 @@ This prints a one-time sign-in link that expires in two minutes. When the machin
 
 If the lead is on your tailnet (`hutch machine tailnet up`, or the Tailscale panel on the Machines page), `hutch web` also prints a link on its tailnet name, which works from your phone with no tunnel. See [Reach the lead over your tailnet](networking.md#reach-the-lead-over-your-tailnet).
 
+## Sign in with Tailscale
+
+On a tailnet, Tailscale already knows who is calling. List the Tailscale logins and tags allowed to run this machine, and the console opens for them with no `hutch web` link or API key:
+
+```sh
+hutch config set --machine api.tailscale_allow you@example.com,tag:ops
+```
+
+This covers requests that reach the lead over the tailnet, by either of two routes: through its own node (`hutch machine tailnet up`), or through `api.listen` from a Tailscale address when the lead runs `tailscaled`. For each one, `hutchd` asks Tailscale who is calling (`WhoIs`) and checks the answer against the list:
+
+- **Allowed, with no token.** The caller is the operator, with full admin access. The console shows *Signed in via Tailscale* and the login, or the device's name and tags, where Sign out would be. There is nothing to sign out of: access lasts while the device is in the list.
+- **Allowed, with a token.** The token keeps its own scopes and project. A narrow token is not widened because it came from an allowed device. A console session cookie works as before.
+- **Not in the list.** Refused (`tailscale_forbidden`), even with a valid admin token or session. This covers the console page too.
+- **Tailscale can't say.** If `WhoIs` fails, for example because `tailscaled` isn't running, the request is refused (`tailscale_unverified`). It doesn't fall back to token checks.
+
+A login entry matches a device signed in as that user, ignoring case. A `tag:` entry matches a tagged device. A tagged device never matches a login entry, so a server tagged `tag:ci` can't pass as you.
+
+A browser on your tailnet carries your Tailscale identity on requests that any web page makes, not just the console's. So a request signed in by Tailscale alone has to come from the console's own origin. It's refused (`origin_forbidden`) when its `Origin` is another site, or when the browser marks it cross-site or same-site (`Sec-Fetch-Site`). This includes reads and terminal WebSockets. Scripts and MCP clients send no `Origin`, so they work with no token from an allowed device.
+
+Requests over loopback, such as an SSH tunnel, and from addresses outside the tailnet still need a token or session. Previews keep their own links and share links, and `api.tailscale_allow` doesn't apply to them. With the list empty, the default, Tailscale sign-in is off: reaching the lead over the tailnet still needs a token or session, as above.
+
 ## Boxes
 
 The Boxes page lists every box by project, with its state and what its terminals are doing; boxes with an agent waiting for you are grouped at the top. Opening a box shows:
