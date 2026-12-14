@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { removalOf, SealAuthModal } from "./AuthForms";
 import { OAuthLoginModal } from "./OAuthWizard";
 import { MakeLeadModal } from "./Modals";
+import { PushDevices } from "./PushDevices";
 import { TailnetPanel } from "./TailnetPanel";
 import {
   AgentIcon,
@@ -1989,6 +1990,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
   const [testingNotify, setTestingNotify] = useState(false);
   const [notifyResult, setNotifyResult] = useState<NotifyTestResult | null>(null);
   const [notifyError, setNotifyError] = useState<string | null>(null);
+  const [pushRefresh, setPushRefresh] = useState(0);
 
   const [effectiveProject, setEffectiveProject] = useState("");
   const [effectiveMachine, setEffectiveMachine] = useState("");
@@ -2112,7 +2114,8 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
     try {
       const res = await api.testNotify();
       setNotifyResult(res);
-      onNotify(res.ok ? "Test notification sent" : `notify.command exited with status ${res.exit_code}`);
+      setPushRefresh((n) => n + 1);
+      onNotify(res.ok ? "Test notification sent" : "Test notification failed; see the result below");
     } catch (err) {
       setNotifyError(errText(err, "Failed to send test notification"));
     } finally {
@@ -2443,8 +2446,8 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
           <div>
             <h2 className="text-[16px] font-medium">Notifications</h2>
             <p className="mt-0.5 text-[13px] text-ink-2">
-              Run <code className="font-mono text-ink">notify.command</code> from{" "}
-              <code className="font-mono text-ink">user.toml</code> with a test event.
+              Send a test event through <code className="font-mono text-ink">notify.command</code> from{" "}
+              <code className="font-mono text-ink">user.toml</code>, when it&apos;s set, and to every device below.
             </p>
           </div>
           <button
@@ -2465,9 +2468,24 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
 
         {notifyResult && (
           <div className="mt-3 space-y-2 rounded-[2px] border border-line-2 bg-surface-2 p-3 font-mono text-[12px]">
-            <div className={notifyResult.ok ? "text-ok" : "text-err"}>
-              Exit status: {notifyResult.exit_code}
-              {notifyResult.exit_code < 0 && notifyResult.error ? ` (${notifyResult.error})` : ""}
+            {notifyResult.command ? (
+              <div className={notifyResult.exit_code === 0 ? "text-ok" : "text-err"}>
+                notify.command exit status: {notifyResult.exit_code}
+                {notifyResult.exit_code < 0 && notifyResult.error ? ` (${notifyResult.error})` : ""}
+              </div>
+            ) : (
+              <div className="text-ink-3">notify.command isn&apos;t set.</div>
+            )}
+            <div className={(notifyResult.push.errors?.length ?? 0) > 0 ? "text-err" : "text-ink"}>
+              {notifyResult.push.devices > 0
+                ? `Web Push: sent to ${notifyResult.push.sent} of ${notifyResult.push.devices} device(s)` +
+                  (notifyResult.push.dropped > 0 ? `, dropped ${notifyResult.push.dropped} expired` : "")
+                : "Web Push: no device is subscribed."}
+              {notifyResult.push.errors?.map((e) => (
+                <div key={e} className="break-words">
+                  {e}
+                </div>
+              ))}
             </div>
             {notifyResult.stdout && (
               <div>
@@ -2481,11 +2499,13 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
                 <pre className="mt-0.5 whitespace-pre-wrap break-words text-err">{notifyResult.stderr}</pre>
               </div>
             )}
-            {!notifyResult.stdout && !notifyResult.stderr && (
+            {notifyResult.command && !notifyResult.stdout && !notifyResult.stderr && (
               <div className="text-ink-3">(no output)</div>
             )}
           </div>
         )}
+
+        <PushDevices onNotify={onNotify} refresh={pushRefresh} />
       </div>
     </div>
   );
