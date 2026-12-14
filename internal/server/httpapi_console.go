@@ -1264,7 +1264,10 @@ func (s *Server) workerHost(id string) string {
 		if net.ParseIP(strings.Trim(h, "[]")) != nil {
 			return h
 		}
-		if _, err := net.DefaultResolver.LookupHost(context.Background(), h); err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_, err := net.DefaultResolver.LookupHost(ctx, h)
+		cancel()
+		if err == nil {
 			return h
 		}
 	}
