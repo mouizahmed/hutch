@@ -51,14 +51,14 @@ class Run:
 
     def params(self):
         return {"worker": self.args.worker, "project": self.args.project,
-                "credentials": [], "egress": "deny", "ttl": "1h"}
+                "credentials": [], "egress": "allowlist", "domains": self.args.git_domain, "ttl": "1h"}
 
     def create_and_exec(self):
         self.sequence += 1
         box_id = f"{self.prefix}{self.sequence}"
         self.pending.add(box_id)
         started = time.monotonic_ns()
-        box = self.api("POST", "/boxes", dict(self.params(), id=box_id))["box"]
+        box = self.api("POST", "/boxes", dict(self.params(), id=box_id))
         self.pending.remove(box_id)
         self.boxes.add(box_id)
         if box["id"] != box_id or box["worker"] != self.worker["id"]:
@@ -135,8 +135,10 @@ class Run:
         pid = daemon_pid()
         baseline = self.settled_counters(pid)
         report("before", **baseline)
-        for _ in range(self.args.iterations):
+        for iteration in range(self.args.iterations):
             box, _ = self.create_and_exec()
+            if iteration == 0:
+                report("active", **self.counters(pid))
             self.remove(box["id"])
         report("soak", completed=self.args.iterations, failures=0)
         deadline = time.monotonic() + self.args.settle
@@ -261,6 +263,7 @@ def main():
     parser.add_argument("mode", choices=("soak", "benchmark"))
     parser.add_argument("--worker", required=True, help="name or ID of the local worker")
     parser.add_argument("--project", required=True, help="project ID with a prepared template checkpoint")
+    parser.add_argument("--git-domain", action="append", help="allowed Git origin hostname, defaults to the project ID host")
     parser.add_argument("--iterations", type=positive, help="defaults to 100 for soak or 20 for latency")
     parser.add_argument("--timeout", type=positive, default=180, help="HTTP timeout in seconds")
     parser.add_argument("--settle", type=positive, default=90, help="maximum seconds for each soak settle window")
@@ -269,6 +272,11 @@ def main():
                         help="stop filling when the host has less memory available")
     args = parser.parse_args()
     args.iterations = args.iterations or (100 if args.mode == "soak" else 20)
+    if not args.git_domain:
+        host, _, repo = args.project.partition("/")
+        if "." not in host or "/" not in repo:
+            parser.error("--project must be a canonical host/owner/repo ID or include --git-domain")
+        args.git_domain = [host]
     signal.signal(signal.SIGTERM, interrupted)
     try:
         Run(args).execute()
