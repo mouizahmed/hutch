@@ -789,10 +789,21 @@ export interface NotifyTestResult {
   error?: string;
 }
 
+/** Who Tailscale says is calling, when api.tailscale_allow checked it. */
+export interface TailscaleIdentity {
+  /** Empty for a tagged node, which belongs to no user. */
+  login?: string;
+  node: string;
+  tags?: string[];
+}
+
 export interface SessionInfo {
   authenticated: boolean;
   token?: APIToken;
   preview_listen?: string;
+  /** How the request signed in: tailscale is a caller api.tailscale_allow lets in with no token or cookie. */
+  auth_method?: "token" | "session" | "tailscale";
+  tailscale?: TailscaleIdentity;
 }
 
 /** An event on /v1/events, one per kind hutchd sends (api.EventType). */

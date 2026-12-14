@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TailnetStatus } from "./api.ts";
-import { tailnetSettling, viaTailnet } from "./tailnet.ts";
+import { tailnetSettling, tailscaleName, viaTailnet } from "./tailnet.ts";
+
+test("a Tailscale caller is named by login, or by node and tags when tagged", () => {
+  assert.equal(tailscaleName({ login: "alice@example.com", node: "alice-laptop" }), "alice@example.com");
+  assert.equal(tailscaleName({ node: "ci-runner", tags: ["tag:ops", "tag:ci"] }), "ci-runner (tag:ops, tag:ci)");
+  assert.equal(tailscaleName({ node: "phone" }), "phone");
+});
 
 const running: TailnetStatus = {
   state: "running",
