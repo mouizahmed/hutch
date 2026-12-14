@@ -36,7 +36,7 @@ check: vet lint test vuln
 
 # Builds every guest in compat/guests.txt and tests the current client against it.
 compat:
-	docker run --rm --privileged -v $(CURDIR):/src -w /src golang@sha256:972b4110ba0f47539a975c31e52c64765e1ff19f2d74469ae4a595c6676e80a5 compat/run.sh
+	docker run --rm --privileged -v $(CURDIR):/src -w /src golang@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f compat/run.sh
 
 images: kernel layer
 
