@@ -166,6 +166,8 @@ type Server struct {
 	tailnetMu   sync.Mutex
 	tailnetNode *tailnetNode
 	tailnetErr  string
+	// whoIsFn stands in for Tailscale's WhoIs in tests (tailscale_auth.go).
+	whoIsFn whoIsFunc
 }
 
 type workerConn struct {

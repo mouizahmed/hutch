@@ -183,7 +183,7 @@ func (s *Server) HTTPHandler() http.Handler {
 		uiHandler.ServeHTTP(w, r)
 	})
 
-	return s.hostCheck(s.handoverGate(mux))
+	return s.hostCheck(s.tailscaleGate(s.handoverGate(mux)))
 }
 
 // hostCheck refuses a request whose Host header doesn't name this machine: an
@@ -339,8 +339,9 @@ func bearerSecret(r *http.Request) string {
 
 // requireAuth is the request's token: a bearer token, the console's session
 // cookie (same-origin only for writes), or, with query, ?token= for browser
-// WebSockets and previews, which can't set headers. It answers the request
-// itself and returns nil when there's none.
+// WebSockets and previews, which can't set headers. A caller api.tailscale_allow
+// let in with none of those (or a stale cookie) is the operator, from this
+// origin only. It answers the request itself and returns nil when there's none.
 func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request, query bool) *api.APIToken {
 	secret, fromCookie := bearerSecret(r), false
 	if c, err := r.Cookie(sessionCookieName); secret == "" && err == nil {
@@ -349,7 +350,8 @@ func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request, query bool)
 	if secret == "" && query {
 		secret, fromCookie = strings.TrimSpace(r.URL.Query().Get("token")), false
 	}
-	if secret == "" {
+	ts := tailscaleCaller(r)
+	if secret == "" && ts == nil {
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 		return nil
 	}
@@ -357,12 +359,23 @@ func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request, query bool)
 		writeJSONErrorCode(w, http.StatusForbidden, "origin_forbidden", "cross-origin cookie request rejected")
 		return nil
 	}
-	tok, err := s.authenticateToken(secret)
-	if err != nil {
-		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+	if secret != "" {
+		tok, err := s.authenticateToken(secret)
+		if err == nil {
+			return tok
+		}
+		if !fromCookie || ts == nil {
+			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+			return nil
+		}
+	}
+	// Nothing but the network says who this is, and a browser on the tailnet
+	// would say it for any site's request too.
+	if !sameSiteBrowserRequest(r) {
+		writeJSONErrorCode(w, http.StatusForbidden, "origin_forbidden", "cross-site request signed in by Tailscale identity rejected")
 		return nil
 	}
-	return tok
+	return ts.token()
 }
 
 type authedHandler func(w http.ResponseWriter, r *http.Request, tok *api.APIToken)

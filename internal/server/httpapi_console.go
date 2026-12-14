@@ -55,11 +55,15 @@ type previewGrant struct {
 
 func previewKey(box string, port any) string { return fmt.Sprintf("%s/%v", box, port) }
 
-// isCookieAuth reports whether r authenticated via the browser session cookie
-// (rather than an explicit Authorization: Bearer header).
+// isCookieAuth reports whether r authenticated as a browser, by the session
+// cookie or by Tailscale identity, rather than an explicit Authorization:
+// Bearer header.
 func isCookieAuth(r *http.Request) bool {
 	if bearerSecret(r) != "" {
 		return false
+	}
+	if tailscaleCaller(r) != nil && r.URL.Query().Get("token") == "" {
+		return true
 	}
 	c, err := r.Cookie(sessionCookieName)
 	return err == nil && strings.TrimSpace(c.Value) != ""
@@ -196,6 +200,10 @@ type sessionHTTPResponse struct {
 	Authenticated bool          `json:"authenticated"`
 	Token         *api.APIToken `json:"token"`
 	PreviewListen string        `json:"preview_listen"`
+	AuthMethod    string        `json:"auth_method" doc:"How the request signed in: token (Authorization: Bearer), session (the console's cookie), or tailscale (a caller api.tailscale_allow lets in, with neither)"`
+	// Tailscale is set whenever the caller came over the tailnet with
+	// api.tailscale_allow set, whichever way it signed in.
+	Tailscale *tailscaleIdentity `json:"tailscale,omitempty" doc:"The caller's Tailscale identity, when api.tailscale_allow checked it"`
 }
 
 type signedOutHTTPResponse struct {
@@ -223,7 +231,7 @@ func (s *Server) httpSessionCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		setSessionCookie(w, r, res.Secret, int(sessionTokenTTL.Seconds()))
-		writeJSON(w, http.StatusOK, sessionHTTPResponse{Authenticated: true, Token: &res.Token, PreviewListen: s.resolvePreviewListen()})
+		writeJSON(w, http.StatusOK, sessionHTTPResponse{Authenticated: true, Token: &res.Token, PreviewListen: s.resolvePreviewListen(), AuthMethod: "session", Tailscale: tailscaleCaller(r)})
 		return
 	}
 	if tokSecret := strings.TrimSpace(req.Token); tokSecret != "" {
@@ -233,14 +241,21 @@ func (s *Server) httpSessionCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		setSessionCookie(w, r, tokSecret, int(sessionTokenTTL.Seconds()))
-		writeJSON(w, http.StatusOK, sessionHTTPResponse{Authenticated: true, Token: tok, PreviewListen: s.resolvePreviewListen()})
+		writeJSON(w, http.StatusOK, sessionHTTPResponse{Authenticated: true, Token: tok, PreviewListen: s.resolvePreviewListen(), AuthMethod: "session", Tailscale: tailscaleCaller(r)})
 		return
 	}
 	writeJSONErrorCode(w, http.StatusBadRequest, "invalid", "code or token is required")
 }
 
 func (s *Server) httpSessionGet(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-	writeJSON(w, http.StatusOK, sessionHTTPResponse{Authenticated: true, Token: tok, PreviewListen: s.resolvePreviewListen()})
+	method := "session"
+	switch {
+	case bearerSecret(r) != "":
+		method = "token"
+	case strings.HasPrefix(tok.ID, tailscaleTokenPrefix):
+		method = "tailscale"
+	}
+	writeJSON(w, http.StatusOK, sessionHTTPResponse{Authenticated: true, Token: tok, PreviewListen: s.resolvePreviewListen(), AuthMethod: method, Tailscale: tailscaleCaller(r)})
 }
 
 func (s *Server) httpSessionDelete(w http.ResponseWriter, r *http.Request) {

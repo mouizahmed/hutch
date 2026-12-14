@@ -55,6 +55,8 @@ type Key struct {
 	// what the user granted that project.
 	Request bool
 	Doc     string
+	// Check, when set, vets the parsed value further.
+	Check func(v any) error
 
 	segs          []string
 	defaultParsed any
@@ -159,6 +161,8 @@ var Keys = []*Key{
 		Doc: "listen address for box port previews, their own origin so a previewed app can't act as you in the console; empty: the port after api.listen"},
 	{Path: "api.hosts", Kind: List, Layers: machine,
 		Doc: "names the HTTP API, console and previews answer to, like homelab.tailnet.ts.net; IP addresses and localhost always work, and other names are refused so a DNS-rebinding page can't reach them"},
+	{Path: "api.tailscale_allow", Kind: List, Layers: machine, Check: checkTailscaleAllow,
+		Doc: "Tailscale logins (you@example.com) and tags (tag:ops) let in over the tailnet: an allowed caller opens the console with no sign-in, anyone else is refused even with a token; empty: off, tokens and sessions only"},
 	{Path: "api.web", Kind: Bool, Default: true, Layers: machine,
 		Doc: "serve the embedded Hutch Web Console on api.listen"},
 	{Path: "machines.heartbeat", Kind: Duration, Default: "10s", Min: "1s", Max: "5m", Layers: machine,
@@ -332,7 +336,41 @@ func (k *Key) Parse(raw any) (any, error) {
 	if k.Max != "" && k.compare(v, k.Max) > 0 {
 		return nil, fmt.Errorf("above the maximum %s", k.Max)
 	}
+	if k.Check != nil {
+		if err := k.Check(v); err != nil {
+			return nil, err
+		}
+	}
 	return v, nil
+}
+
+// checkTailscaleAllow vets api.tailscale_allow: each entry is a login, with no
+// spaces, or tag:<name>, a tag as Tailscale writes them.
+func checkTailscaleAllow(v any) error {
+	for _, e := range v.([]string) {
+		if tag, ok := strings.CutPrefix(e, "tag:"); ok {
+			if !validTag(tag) {
+				return fmt.Errorf("%q isn't a Tailscale tag: want tag: then a letter, then letters, digits or dashes", e)
+			}
+			continue
+		}
+		if e == "" || strings.ContainsAny(e, " \t\r\n,") {
+			return fmt.Errorf("%q isn't a Tailscale login, like you@example.com, or a tag, like tag:ops", e)
+		}
+	}
+	return nil
+}
+
+func validTag(s string) bool {
+	if s == "" || !(s[0] >= 'a' && s[0] <= 'z' || s[0] >= 'A' && s[0] <= 'Z') {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 // kind is how a Kind's values are read: parse checks a TOML-decoded value and
