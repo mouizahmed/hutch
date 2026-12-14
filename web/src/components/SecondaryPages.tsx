@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { removalOf, SealAuthModal } from "./AuthForms";
 import { OAuthLoginModal } from "./OAuthWizard";
+import { MakeLeadModal } from "./Modals";
 import { TailnetPanel } from "./TailnetPanel";
 import {
   AgentIcon,
@@ -656,15 +657,18 @@ export function MachinesPage({
   onAddMachine,
   onUpgrade,
   onReload,
+  onLeadMoved,
   onNotify,
 }: {
   workers: Worker[];
   boxes: Box[];
-  /** The token may read hutchd's log, upgrade machines, run machine doctor, and manage the tailnet (admin, non-project). */
+  /** The token may read hutchd's log, upgrade machines, hand the lead over, run machine doctor, and manage the tailnet (admin, non-project). */
   canLogs: boolean;
   onAddMachine: () => void;
   onUpgrade: (version?: string) => void;
   onReload: () => void;
+  /** The console reached the new lead after a handover: load everything from it again. */
+  onLeadMoved: () => void;
   onNotify: (msg: string) => void;
 }) {
   const [customSize, setCustomSize] = useState<{ cpu: number; memMiB: number }>();
@@ -683,6 +687,7 @@ export function MachinesPage({
   const behindCount = workers.filter((w) => isBehindLead(w, lead)).length;
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [upgradeVersion, setUpgradeVersion] = useState("");
+  const [leadTarget, setLeadTarget] = useState<Worker | null>(null);
   const doctorRef = useRef<HTMLElement | null>(null);
   const [doctorLoad, reloadDoctor] = useLoad(
     () => (canLogs ? api.doctor() : Promise.resolve<DoctorResult | null>(null)),
@@ -975,6 +980,17 @@ export function MachinesPage({
                         {logsId === w.id ? "Hide logs" : "Logs"}
                       </button>
                     )}
+                    {canLogs && !w.lead && w.online && (
+                      <button
+                        type="button"
+                        disabled={!!lead && w.version !== lead.version}
+                        title={lead && w.version !== lead.version ? `Upgrade ${w.name} to ${lead.version ?? "the lead's version"} first` : undefined}
+                        onClick={() => setLeadTarget(w)}
+                        className="h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
+                      >
+                        Make lead
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={busyId === w.id}
@@ -1128,6 +1144,9 @@ export function MachinesPage({
           })
         )}
       </div>
+      {leadTarget && (
+        <MakeLeadModal target={leadTarget} lead={lead} onClose={() => setLeadTarget(null)} onLeadMoved={onLeadMoved} />
+      )}
       {canLogs && <TailnetPanel onNotify={onNotify} />}
       {canLogs && <MachineDoctorPanel load={doctorLoad} onRerun={() => void reloadDoctor()} panelRef={doctorRef} />}
     </div>

@@ -107,6 +107,15 @@ export interface Worker {
   mem_pressure?: MemoryPressure;
 }
 
+/** POST /v1/workers/{id}/lead: the machine that leads now, and where the console is served next. */
+export interface LeadHandover {
+  id: string;
+  name: string;
+  address: string;
+  /** The same URL over the tailnet node, which moves with the lead; else the new lead's api.listen; empty when it has none. */
+  console_url: string;
+}
+
 export interface WorkerMetricSample {
   at: string;
   load?: LoadAvg;
@@ -1314,6 +1323,10 @@ export class HutchAPI {
       `/v1/workers/${encodeURIComponent(id)}/${draining ? "drain" : "undrain"}`,
       { method: "POST" },
     );
+  }
+  /** Hands the lead to a connected machine; answers once it has the database. */
+  makeLead(id: string) {
+    return this.request<LeadHandover>(`/v1/workers/${encodeURIComponent(id)}/lead`, { method: "POST" });
   }
   removeWorker(id: string, lost = false) {
     return this.request<{ deleted: boolean }>(
