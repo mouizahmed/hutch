@@ -1544,6 +1544,9 @@ func TestHTTPDoctor(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
 		t.Fatal(err)
 	}
+	if got.Goroutines <= 0 {
+		t.Fatalf("GET /v1/doctor goroutines = %d, want a positive count", got.Goroutines)
+	}
 	if got.Version != want.Version || len(got.Checks) != len(want.Checks) {
 		t.Fatalf("GET /v1/doctor = %+v, want %+v", got, want)
 	}
