@@ -33,6 +33,27 @@ A browser on your tailnet carries your Tailscale identity on requests that any w
 
 Requests over loopback, such as an SSH tunnel, and from addresses outside the tailnet still need a token or session. Previews keep their own links and share links, and `api.tailscale_allow` doesn't apply to them. With the list empty, the default, Tailscale sign-in is off: reaching the lead over the tailnet still needs a token or session, as above.
 
+## Notifications on your phone
+
+The console can push a notification to your phone, or any browser, when an agent wants you (`bell`) or finishes (`exited`). This works with the console closed, and tapping the notification opens the box. It works whether or not `notify.command` is set. Each machine has its own VAPID key for signing pushes. The key is made on first use and kept sealed in the lead's database, so it moves with the lead.
+
+Browsers allow push only on HTTPS pages, or on `localhost` (an SSH tunnel counts). A phone needs HTTPS, from either of:
+
+- **The lead's tailnet node.** Turn on MagicDNS and HTTPS certificates in your Tailscale admin console (DNS page). The node then serves the console at `https://hutch-<machine>.<tailnet>.ts.net/`; see [Reach the lead over your tailnet](networking.md#reach-the-lead-over-your-tailnet).
+- **A reverse proxy with a certificate** in front of `api.listen`. Add its name to `api.hosts`, and have it set `X-Forwarded-Proto: https`.
+
+Install the console as an app, then turn notifications on from it:
+
+- **iPhone and iPad** (iOS 16.4 or later). Open the HTTPS console in Safari, tap Share, then **Add to Home Screen**. Open Hutch from the Home Screen and sign in. iOS gives push only to the Home Screen app. The app keeps its own sign-in, separate from Safari's, and a `hutch web` link opens in Safari, not in the app. So sign the app in by pasting an API key (`hutch api token create`), or list your Tailscale login in `api.tailscale_allow` ([Sign in with Tailscale](#sign-in-with-tailscale)).
+- **Android.** Open the HTTPS console in Chrome, then use **Install app** or **Add to Home screen** in the menu. Push also works in the browser tab without installing.
+- **Desktop browsers.** Nothing to install.
+
+Then open **Config**. Under **Notifications**, tap **Notify this device** and allow notifications. **Send test** (or `hutch notify test`) runs `notify.command` if it's set, pushes a test notification to every device, and reports how many pushes the push services accepted.
+
+The list under Notifications shows every subscribed device, with its push service and its last delivery. **Stop notifying this device**, or **Remove** next to any device, unsubscribes it. A device whose subscription has expired is dropped when its push service says so (404 or 410), for example after the app is deleted or the site's data is cleared. The API is `GET /v1/push`, `POST /v1/push/devices` and `DELETE /v1/push/devices/{id}`, all admin only.
+
+A push carries the box name, the terminal number and its title, encrypted for the device. It goes through the device's push service: Apple's, Google's or Mozilla's.
+
 ## Boxes
 
 The Boxes page lists every box by project, with its state and what its terminals are doing; boxes with an agent waiting for you are grouped at the top. Opening a box shows:
