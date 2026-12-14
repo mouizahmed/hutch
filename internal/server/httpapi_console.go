@@ -1218,8 +1218,9 @@ func (s *Server) httpWorkerLead(w http.ResponseWriter, r *http.Request, _ *api.A
 	// A browser going away mustn't call the handover off halfway.
 	err = s.handOver(context.WithoutCancel(r.Context()), p, nil, func(lead api.Worker, address string) {
 		answered = true
-		writeJSON(w, http.StatusOK, workerLeadHTTPResponse{ID: id, Name: lead.Name, Address: address, ConsoleURL: s.nextConsoleURL(r, id, address)})
-		_ = http.NewResponseController(w).Flush()
+		// The handler returns after the tailnet node has gone, so the answer
+		// mustn't need its return to end.
+		writeJSONNow(w, workerLeadHTTPResponse{ID: id, Name: lead.Name, Address: address, ConsoleURL: s.nextConsoleURL(r, id, address)})
 		if viaTailnet(r) {
 			// The answer goes back over the node this machine is about to stop.
 			time.Sleep(500 * time.Millisecond)
@@ -1231,6 +1232,17 @@ func (s *Server) httpWorkerLead(w http.ResponseWriter, r *http.Request, _ *api.A
 	case err != nil:
 		writeErr(w, err)
 	}
+}
+
+// writeJSONNow answers 200 with v, sized and flushed, so the caller has the
+// whole answer while the handler goes on.
+func writeJSONNow(w http.ResponseWriter, v any) {
+	body, _ := json.Marshal(v)
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
+	_ = http.NewResponseController(w).Flush()
 }
 
 // workerHost is the host a connected machine is reached at, for a handover

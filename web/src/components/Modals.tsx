@@ -10,6 +10,7 @@ import { PixelSelect } from "./PixelSelect";
 import { copyText } from "../lib/clipboard";
 import {
   api,
+  APIError,
   type APIToken,
   type Box,
   type BoxPlan,
@@ -1245,8 +1246,13 @@ export function MakeLeadModal({
     try {
       to = await api.makeLead(target.id);
     } catch (err) {
-      if (alive.current) setPhase({ step: "error", error: errText(err, "Handover failed") });
-      return;
+      if (err instanceof APIError) {
+        if (alive.current) setPhase({ step: "error", error: errText(err, "Handover failed") });
+        return;
+      }
+      // The connection dropped: the lead may have moved and taken the tailnet
+      // node with it before the answer got here. Wait for target to lead here.
+      to = { id: target.id, name: target.name, address: "", console_url: window.location.origin + "/" };
     }
     const next = consoleAfterHandover(to.console_url, window.location.origin);
     if (next.where === "none") {
@@ -1365,14 +1371,14 @@ export function MakeLeadModal({
       )}
       {(phase.step === "no-console" || phase.step === "lost") && (
         <div className="space-y-3 text-[13.5px] text-ink-2">
-          <div className="text-ink">{phase.to.name} leads.</div>
+          <div className="text-ink">{phase.step === "no-console" ? `${phase.to.name} leads.` : `No answer from ${phase.to.name} as the lead yet.`}</div>
           {phase.step === "no-console" ? (
             <div>
               It serves no console: set its address with{" "}
               <span className="font-mono text-ink">hutch config set --on {phase.to.name} api.listen &lt;address:port&gt;</span>.
             </div>
           ) : (
-            <div>The console couldn't reach it here. Check <span className="font-mono text-ink">hutch doctor</span>, then reload.</div>
+            <div>Check <span className="font-mono text-ink">hutch machine</span> and <span className="font-mono text-ink">hutch doctor</span>, then reload.</div>
           )}
           <div className="flex justify-end pt-1">
             <button type="button" onClick={onClose} className={button}>
