@@ -32,8 +32,8 @@ import (
 // as the same node under the same name.
 
 const (
-	// tailnetAPIPort and tailnetPreviewPort are the node's ports when
-	// api.listen doesn't name one.
+	// tailnetAPIPort is the node's API port when api.listen doesn't name one;
+	// previews take the port after it.
 	tailnetAPIPort = "7420"
 	// tailnetWait is how long joining waits for the node to run, or to have an
 	// approval link, before answering with its state.
