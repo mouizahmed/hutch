@@ -11,11 +11,8 @@ For a disposable project, clone `https://github.com/octocat/Hello-World.git` at 
 ```sh
 hutch init
 rm .hutch/SETUP_PROMPT.md
-hutch exec hello-world-template -- mkdir -p /workspace/.hutch
 hutch template snapshot --yes --cpu 1 --memory 1G --disk 8G --idle 45m
 ```
-
-The empty guest recipe directory lets the CLI stage recipe changes in this fixture.
 
 Run the script on the worker so the density guard reads that worker's available memory. For the soak, run as root on a standalone lead to inspect its process file descriptors and network namespaces. Set `HUTCH_API_URL` to the [API origin](api-and-mcp.md#1-http-api--scoped-tokens) and `HUTCH_API_TOKEN` to a short-lived token. Benchmarking requires `boxes:read,boxes:write,exec` with no box or project restriction. The soak also requires `admin` for `GET /v1/doctor`. Revoke the token after use.
 

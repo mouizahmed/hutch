@@ -486,6 +486,20 @@ func templateThread(ctx context.Context, sess *yamux.Session, cfg *config.Config
 // templateBranch is the local branch a template box's work arrives on.
 const templateBranch = "hutch/template"
 
+// templateWorkCommitScript stages any recipe changes under .hutch in the template
+// box and commits them if the index differs from HEAD. Guarding git add avoids
+// a pathspec error when .hutch is neither on disk nor tracked in the index,
+// while still staging deletions when tracked recipe files were removed.
+const templateWorkCommitScript = `set -e
+if [ -e .hutch ] || [ -L .hutch ] || [ -n "$(git ls-files -- .hutch)" ]; then
+  git add -A -- .hutch
+fi
+if ! git diff --cached --quiet; then
+  if git config user.email >/dev/null; then git commit -q -m "$3"
+  else git -c "user.name=$1" -c "user.email=$2" commit -q -m "$3"; fi
+fi
+git rev-parse HEAD`
+
 // templateWork brings the project's template box's recipe work into the
 // repository at root, without touching the checkout: recipe changes left
 // uncommitted in the box are committed there, and its HEAD lands on the local
@@ -506,16 +520,9 @@ func templateWork(ctx context.Context, sess *yamux.Session, project, root string
 		return nil, nil
 	}
 	box := boxes[i].ID
-	script := `set -e
-git add -A -- .hutch
-if ! git diff --cached --quiet; then
-  if git config user.email >/dev/null; then git commit -q -m "$3"
-  else git -c "user.name=$1" -c "user.email=$2" commit -q -m "$3"; fi
-fi
-git rev-parse HEAD`
 	var out, stderr bytes.Buffer
 	code, err := rpc.Exec(ctx, sess, api.BoxExec, api.ExecParams{ID: box, Dir: "/workspace",
-		Argv: []string{"sh", "-c", script, "sh", gitGlobal("user.name"), gitGlobal("user.email"), templateCommit}}, &out, &stderr)
+		Argv: []string{"sh", "-c", templateWorkCommitScript, "sh", gitGlobal("user.name"), gitGlobal("user.email"), templateCommit}}, &out, &stderr)
 	if err == nil && code != 0 {
 		err = errors.New(strings.TrimSpace(stderr.String()))
 	}
