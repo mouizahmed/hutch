@@ -149,6 +149,8 @@ export function App() {
   const [sseLive, setSseLive] = useState(false);
   const [eventsPaused, setEventsPaused] = useState(false);
   const [eventLog, setEventLog] = useState<EventRow[]>([]);
+  // Bumped when the console reaches a new lead: the event stream starts over there.
+  const [eventsSeq, setEventsSeq] = useState(0);
 
   const [boxFilter, setBoxFilter] = useState("");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -448,7 +450,7 @@ export function App() {
       setBoxes((prev) => applyBoxEvent(prev, ev));
       setWorkers((prev) => applyWorkerEvent(prev, ev));
     }, setSseLive);
-  }, [session?.authenticated]);
+  }, [session?.authenticated, eventsSeq]);
 
   const activeBox = useMemo(() => {
     if (route.page === "box" || route.page === "git" || route.page === "files") {
@@ -1017,6 +1019,13 @@ export function App() {
                 )
               }
               onReload={() => void loadFleet()}
+              onLeadMoved={() => {
+                void api.getSession().then(setSession, () => setSession(null));
+                void api.health().then((h) => setVersion(h.version), () => {});
+                setEventsSeq((n) => n + 1);
+                setProjectRefreshSeq((n) => n + 1);
+                void loadFleet();
+              }}
               onNotify={notify}
             />
           )}

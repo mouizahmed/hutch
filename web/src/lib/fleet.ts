@@ -101,3 +101,19 @@ export function describeEvent(ev: SSEEvent): { type: string; subject: string; de
       return { type: ev.type, subject: "fleet", detail: ev.type };
   }
 }
+
+/** Where the console goes after a lead handover, from the console_url the old
+ * lead answered with: "here" when the new lead serves it at this origin (the
+ * tailnet node moves with the lead), "away" to another origin, and "none" when
+ * the new lead serves no console. */
+export type ConsoleAfterHandover = { where: "here" } | { where: "away"; url: string } | { where: "none" };
+
+export function consoleAfterHandover(consoleURL: string, origin: string): ConsoleAfterHandover {
+  let u: URL;
+  try {
+    u = new URL(consoleURL);
+  } catch {
+    return { where: "none" };
+  }
+  return u.origin === origin ? { where: "here" } : { where: "away", url: u.href };
+}

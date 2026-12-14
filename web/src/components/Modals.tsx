@@ -16,6 +16,7 @@ import {
   type CreateBoxRequest,
   type CreateThreadOptions,
   type CreatedBox,
+  type LeadHandover,
   type ModelList,
   type Project,
   type Snapshot,
@@ -23,6 +24,7 @@ import {
   errText,
 } from "../lib/api";
 import { useAction } from "../lib/hooks";
+import { consoleAfterHandover } from "../lib/fleet";
 import { modalKeyDown, openModal } from "../lib/modals";
 
 // One listener for every modal, ahead of the page's own (capture), so Escape
@@ -1195,6 +1197,203 @@ export function ShortcutsModal({ onClose }: { onClose: () => void }) {
           </div>
         ))}
       </div>
+    </ModalFrame>
+  );
+}
+
+type LeadPhase =
+  | { step: "confirm" }
+  | { step: "handing" }
+  | { step: "reconnecting"; to: LeadHandover }
+  | { step: "moving"; to: LeadHandover; url: string; unreachable: boolean }
+  | { step: "done"; to: LeadHandover }
+  | { step: "no-console"; to: LeadHandover }
+  | { step: "lost"; to: LeadHandover }
+  | { step: "error"; error: string };
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const reconnectFor = 3 * 60_000;
+
+/** MakeLeadModal hands the lead to target after a confirmation, then follows
+ * the console to the new lead: at this origin it waits until target leads, and
+ * elsewhere it opens the new lead's console once that answers. */
+export function MakeLeadModal({
+  target,
+  lead,
+  onClose,
+  onLeadMoved,
+}: {
+  target: Worker;
+  lead?: Worker | undefined;
+  onClose: () => void;
+  onLeadMoved: () => void;
+}) {
+  const [phase, setPhase] = useState<LeadPhase>({ step: "confirm" });
+  const alive = useRef(true);
+  useEffect(
+    () => () => {
+      alive.current = false;
+    },
+    [],
+  );
+  const from = lead?.name ?? "The lead";
+  const busy = phase.step === "handing" || phase.step === "reconnecting" || (phase.step === "moving" && !phase.unreachable);
+
+  const start = async () => {
+    setPhase({ step: "handing" });
+    let to: LeadHandover;
+    try {
+      to = await api.makeLead(target.id);
+    } catch (err) {
+      if (alive.current) setPhase({ step: "error", error: errText(err, "Handover failed") });
+      return;
+    }
+    const next = consoleAfterHandover(to.console_url, window.location.origin);
+    if (next.where === "none") {
+      setPhase({ step: "no-console", to });
+      return;
+    }
+    if (next.where === "away") {
+      setPhase({ step: "moving", to, url: next.url, unreachable: false });
+      const deadline = Date.now() + 60_000;
+      while (alive.current && Date.now() < deadline) {
+        await sleep(2000);
+        try {
+          // Another origin: an opaque answer still says it's up.
+          await fetch(new URL("v1/health", next.url), { mode: "no-cors", cache: "no-store" });
+          window.location.assign(next.url + window.location.hash);
+          return;
+        } catch {
+          // Not up yet.
+        }
+      }
+      if (alive.current) setPhase({ step: "moving", to, url: next.url, unreachable: true });
+      return;
+    }
+    setPhase({ step: "reconnecting", to });
+    const deadline = Date.now() + reconnectFor;
+    while (alive.current && Date.now() < deadline) {
+      await sleep(1500);
+      const ws = await api.listWorkers().catch(() => null);
+      if (ws?.some((w) => w.id === to.id && w.lead)) {
+        onLeadMoved();
+        setPhase({ step: "done", to });
+        return;
+      }
+    }
+    if (alive.current) setPhase({ step: "lost", to });
+  };
+
+  const button = "h-11 rounded-[2px] border border-line-2 px-4 text-[14px] text-ink-2 hover:border-line-strong hover:text-ink";
+  return (
+    <ModalFrame
+      title={`Make ${target.name} the lead`}
+      footerHint={`POST /v1/workers/${target.id}/lead · CLI: hutch machine lead ${target.name}`}
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+    >
+      {phase.step === "confirm" && (
+        <div className="space-y-4 text-[13.5px] text-ink-2">
+          <ul className="list-disc space-y-1.5 pl-5">
+            <li>
+              Changes stop for a few seconds while {from} hands <span className="font-mono text-ink">{target.name}</span> the
+              database and master key. Calls under way get <span className="font-mono">machines.handover_timeout</span> to
+              finish; if they don't, the handover is called off and nothing changes.
+            </li>
+            <li>Boxes keep running throughout.</li>
+            <li>
+              {from} restarts as a worker of <span className="font-mono text-ink">{target.name}</span>, which serves the
+              console from then on. This page reconnects to it.
+            </li>
+          </ul>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={onClose} className={button}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              autoFocus
+              onClick={() => void start()}
+              className="h-11 rounded-[2px] bg-cta px-4 text-[14px] font-medium text-cta-ink hover:bg-cta-hover"
+            >
+              Make lead
+            </button>
+          </div>
+        </div>
+      )}
+      {(busy || phase.step === "moving") && (
+        <div role="status" className="space-y-3 text-[13.5px] text-ink-2">
+          <div className="flex items-center gap-2.5 text-ink">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-warn-dot" />
+            {phase.step === "handing" && <>Pausing changes and handing the lead to {target.name}...</>}
+            {phase.step === "reconnecting" && <>{target.name} leads. Reconnecting while it starts...</>}
+            {phase.step === "moving" && !phase.unreachable && <>{target.name} leads. Waiting for its console...</>}
+            {phase.step === "moving" && phase.unreachable && <>{target.name} leads, but its console didn't answer.</>}
+          </div>
+          {phase.step === "moving" && (
+            <div>
+              The console moves to{" "}
+              <a href={phase.url + window.location.hash} className="font-mono text-ink underline">
+                {phase.url}
+              </a>
+              . Sign in there with <span className="font-mono">hutch web</span>, an API token, or Tailscale.
+              {phase.unreachable && " If you reach the console through an SSH tunnel, run hutch web again."}
+            </div>
+          )}
+          {phase.step === "moving" && phase.unreachable && (
+            <div className="flex justify-end pt-1">
+              <button type="button" onClick={onClose} className={button}>
+                Close
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      {phase.step === "done" && (
+        <div className="space-y-4 text-[13.5px] text-ink-2">
+          <div className="flex items-center gap-2.5 text-ink">
+            <Check className="h-4 w-4 text-ok" />
+            {phase.to.name} leads. The console is connected to it.
+          </div>
+          <div className="flex justify-end">
+            <button type="button" autoFocus onClick={onClose} className={button}>
+              Close
+            </button>
+          </div>
+        </div>
+      )}
+      {(phase.step === "no-console" || phase.step === "lost") && (
+        <div className="space-y-3 text-[13.5px] text-ink-2">
+          <div className="text-ink">{phase.to.name} leads.</div>
+          {phase.step === "no-console" ? (
+            <div>
+              It serves no console: set its address with{" "}
+              <span className="font-mono text-ink">hutch config set --on {phase.to.name} api.listen &lt;address:port&gt;</span>.
+            </div>
+          ) : (
+            <div>The console couldn't reach it here. Check <span className="font-mono text-ink">hutch doctor</span>, then reload.</div>
+          )}
+          <div className="flex justify-end pt-1">
+            <button type="button" onClick={onClose} className={button}>
+              Close
+            </button>
+          </div>
+        </div>
+      )}
+      {phase.step === "error" && (
+        <div className="space-y-4">
+          <div className="flex items-start gap-2.5 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-3 text-[12.5px] text-err">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <div>{phase.error}</div>
+          </div>
+          <div className="flex justify-end">
+            <button type="button" onClick={onClose} className={button}>
+              Close
+            </button>
+          </div>
+        </div>
+      )}
     </ModalFrame>
   );
 }
