@@ -102,7 +102,7 @@ var apiOps = map[string]map[string]apiOp{
 	},
 	"/v1/session": {
 		"post":   {summary: "Exchange a console code or API token for a session cookie (unauthenticated; same-origin only)", public: true, body: ty[sessionHTTPRequest](), resp: ty[sessionHTTPResponse]()},
-		"get":    {summary: "Read the calling token and the preview origin", resp: ty[sessionHTTPResponse]()},
+		"get":    {summary: "Read the calling token, how it signed in (with its Tailscale identity), and the preview origin", resp: ty[sessionHTTPResponse]()},
 		"delete": {summary: "End the session and clear its cookie (unauthenticated)", public: true, resp: ty[signedOutHTTPResponse]()},
 	},
 

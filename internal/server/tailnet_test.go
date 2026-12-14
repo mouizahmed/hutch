@@ -257,6 +257,32 @@ func TestTailnetServesConsoleAndMovesWithTheDatabase(t *testing.T) {
 	// The same origin gets past the checks, to the handler: already on the tailnet.
 	expect(do(http.MethodPost, tsHost, "/v1/tailnet", map[string]string{"Cookie": cookie["Cookie"], "Origin": "http://" + tsHost}), http.StatusConflict, "same-origin cookie POST")
 
+	// api.tailscale_allow, checked with the node's real WhoIs: the peer's
+	// login signs in with no token, and anyone else is refused with one.
+	plc, err := peer.LocalClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pst, err := plc.StatusWithoutPeers(ctx)
+	if err != nil || pst.Self == nil {
+		t.Fatalf("peer status: %v", err)
+	}
+	login := pst.User[pst.Self.UserID].LoginName
+	if login == "" {
+		t.Fatal("the test tailnet gave the peer no login")
+	}
+	setTailscaleAllow(t, s, `["`+strings.ToUpper(login)+`"]`)
+	resp := do(http.MethodGet, tsHost, "/v1/session", nil)
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"auth_method":"tailscale"`) || !strings.Contains(string(body), `"login":"`+login+`"`) {
+		t.Fatalf("session as an allowed Tailscale user = %d %s", resp.StatusCode, body)
+	}
+	expect(do(http.MethodPost, tsHost, "/v1/tailnet", map[string]string{"Origin": "https://evil.example"}), http.StatusForbidden, "cross-origin POST signed in by Tailscale")
+	setTailscaleAllow(t, s, `["someone-else@example.com"]`)
+	expect(do(http.MethodGet, tsHost, "/v1/tailnet", map[string]string{"Authorization": "Bearer " + admin.Secret}), http.StatusForbidden, "admin token from outside api.tailscale_allow")
+	setTailscaleAllow(t, s, `[]`)
+
 	if c := s.doctorTailnet(ctx); c.Status != "ok" || !strings.Contains(c.Detail, st.DNSName) {
 		t.Fatalf("doctor = %+v", c)
 	}

@@ -28,11 +28,24 @@ func TestParseRejects(t *testing.T) {
 		{User, "version = 2", "version 2 is not supported"},
 		{User, "schedules.nightly.cron = \"0 25 * * *\"", "schedules.nightly.cron: hour: 25 is outside 0-23"},
 		{Project, "schedules.nightly.cron = \"@daily\"", "can't be set in the project config"},
+		{Machine, "api.tailscale_allow = [\"tag:\"]", "isn't a Tailscale tag"},
+		{Machine, "api.tailscale_allow = [\"tag:9ops\"]", "isn't a Tailscale tag"},
+		{Machine, "api.tailscale_allow = [\"tag:ops_x\"]", "isn't a Tailscale tag"},
+		{Machine, "api.tailscale_allow = [\"\"]", "isn't a Tailscale login"},
+		{Machine, "api.tailscale_allow = [\"me @example.com\"]", "isn't a Tailscale login"},
+		{User, "api.tailscale_allow = [\"me@example.com\"]", "can't be set in the user config"},
 	} {
 		_, err := Parse(tc.layer, "f", []byte(tc.text))
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%q: got %v, want %q", tc.text, err, tc.want)
 		}
+	}
+}
+
+func TestTailscaleAllowAccepts(t *testing.T) {
+	d := mustParse(t, Machine, "api.tailscale_allow = [\"Me@Example.com\", \"tag:ops-1\", \"alice@github\"]")
+	if got := New(d).List("api.tailscale_allow"); len(got) != 3 {
+		t.Fatalf("api.tailscale_allow = %v", got)
 	}
 }
 
