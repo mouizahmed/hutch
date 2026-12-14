@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type SyntheticEvent } from "react";
-import { removalOf, SealAuthModal } from "./AuthForms";
+import { removalOf, SealAuthModal, type ProviderPreset } from "./AuthForms";
+import { AgentsAuthCards } from "./AgentsAuthCards";
 import { OAuthLoginModal } from "./OAuthWizard";
 import { MakeLeadModal } from "./Modals";
 import { PushDevices } from "./PushDevices";
 import { TailnetPanel } from "./TailnetPanel";
 import {
-  AgentIcon,
   PixelCheck as Check,
   PixelCopy as Copy,
   PixelPause as Pause,
@@ -1534,7 +1534,11 @@ function WebhooksSection({ onNotify }: { onNotify: (msg: string) => void }) {
 }
 
 export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
-  const [sealing, setSealing] = useState<"api_key" | "provider" | null>(null);
+  const [sealing, setSealing] = useState<
+    | { mode: "api_key"; agent?: string | undefined }
+    | { mode: "provider"; preset?: ProviderPreset | undefined }
+    | null
+  >(null);
   const [removing, setRemoving] = useState<string | null>(null);
   // The OAuth wizard: open with an adapter preselected, or "" for the default.
   const [loggingIn, setLoggingIn] = useState<string | null>(null);
@@ -1592,8 +1596,10 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
     <div className="w-full space-y-6">
       {sealing && (
         <SealAuthModal
-          mode={sealing}
-          agents={agents.map((a) => a.name)}
+          mode={sealing.mode}
+          agents={[...agents.map((a) => a.name), "gh"]}
+          initialAgent={sealing.mode === "api_key" ? sealing.agent : undefined}
+          initialProvider={sealing.mode === "provider" ? sealing.preset : undefined}
           onClose={() => setSealing(null)}
           onSealed={(entry) => {
             setSealing(null);
@@ -1620,14 +1626,32 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
             Auth v2 zero-secret broker and coding agent adapters with synced skills.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void load()}
-          className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-          Refresh
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setLoggingIn("")}
+            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            Log in
+          </button>
+          <button
+            type="button"
+            onClick={() => setSealing({ mode: "api_key" })}
+            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            API key
+          </button>
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            Refresh
+          </button>
+        </div>
       </div>
 
       <div className="flex items-center gap-2.5 rounded-[2px] border border-line bg-surface-2 px-5 py-4 text-[13.5px] text-ink-2">
@@ -1637,150 +1661,18 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
         </span>
       </div>
 
-      <div className="overflow-x-auto rounded-[2px] border border-line bg-surface">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
-          <span className="text-[12.5px] font-medium">Auth broker logins</span>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => setLoggingIn("")}
-              className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
-            >
-              <KeyRound className="h-3.5 w-3.5" />
-              Log in
-            </button>
-            <button
-              type="button"
-              onClick={() => setSealing("api_key")}
-              className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              API key
-            </button>
-            <button
-              type="button"
-              onClick={() => setSealing("provider")}
-              className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Provider
-            </button>
-          </div>
-        </div>
-        <table className="w-full border-collapse text-left">
-          <thead>
-            <tr className="border-b border-line text-[11.5px] font-medium text-ink-3">
-              <th className="px-5 py-3.5">Provider</th>
-              <th className="px-5 py-3.5">Kind</th>
-              <th className="px-5 py-3.5">Protocol</th>
-              <th className="px-5 py-3.5">Requests</th>
-              <th className="px-5 py-3.5">Health</th>
-              <th className="px-5 py-3.5 text-right"></th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-line text-[13.5px]">
-            {entries.length === 0 && loading ? (
-              <SkeletonRows cols={6} rows={4} rowHeightClass="h-9" />
-            ) : entries.length === 0 ? (
-              <tr>
-                <td colSpan={6} className="px-4 py-6 text-center text-ink-3">
-                  Nothing sealed yet. Log in, add an API key or a provider, or run{" "}
-                  <span className="font-mono">hutch login</span>.
-                </td>
-              </tr>
-            ) : (
-              entries.map((e) => {
-                // Usage comes per box and login (an API key's as auth/<name>); a row shows its total.
-                const requests = usage.filter((x) => x.login === e.name || x.login === `auth/${e.name}`).reduce((n, x) => n + x.requests, 0);
-                const good = e.health === "valid" || e.health === "api_key";
-                return (
-                  <tr key={e.name} className="hover:bg-surface-2">
-                    <td className="px-5 py-4 font-mono font-medium text-ink">
-                      <span className="inline-flex items-center gap-2.5">
-                        <AgentIcon agent={e.name} className="h-6 w-6 text-ink-2" />
-                        {e.name}
-                      </span>
-                    </td>
-                    <td className="px-5 py-4 font-mono text-[11.5px] text-ink-2">{e.kind || "—"}</td>
-                    <td className="px-5 py-4 font-mono text-[11.5px] text-ink-2">{e.protocol || "—"}</td>
-                    <td className="px-5 py-4 font-mono text-[11.5px] text-ink-2">{requests}</td>
-                    <td className="px-5 py-4">
-                      <span className="inline-flex items-center gap-1.5 font-mono text-[11.5px]">
-                        <span
-                          className={`h-1.5 w-1.5 rounded-full ${
-                            good ? "bg-ok-dot" : e.health === "expiring" ? "bg-warn-dot" : "bg-err"
-                          }`}
-                        />
-                        {e.health}
-                      </span>
-                    </td>
-                    <td className="px-5 py-3 text-right">
-                      {e.kind === "oauth" &&
-                        (e.health === "missing" || e.health === "expired") &&
-                        oauthReady.has(e.adapter || (e.name.split(":")[0] ?? e.name)) && (
-                        <button
-                          type="button"
-                          onClick={() => setLoggingIn(e.adapter || (e.name.split(":")[0] ?? e.name))}
-                          className="mr-2 inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
-                        >
-                          <KeyRound className="h-3.5 w-3.5" />
-                          Log in
-                        </button>
-                      )}
-                      {removalOf(e) && (
-                        <button
-                          type="button"
-                          disabled={removing === e.name}
-                          onClick={() => void remove(e)}
-                          title={e.kind === "oauth" ? "Log out" : "Remove"}
-                          className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-err hover:border-err-line hover:bg-err-bg disabled:opacity-45"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          {e.kind === "oauth" ? "Log out" : "Remove"}
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      <div className="overflow-x-auto rounded-[2px] border border-line bg-surface">
-        <div className="border-b border-line px-5 py-4 text-[12.5px] font-medium">Agent adapters &amp; synced skills</div>
-        <table className="w-full border-collapse text-left">
-          <thead>
-            <tr className="border-b border-line text-[11.5px] font-medium text-ink-3">
-              <th className="px-5 py-3.5">Agent</th>
-              <th className="px-5 py-3.5">Synced paths</th>
-              <th className="px-5 py-3.5">Proxy hosts</th>
-              <th className="px-5 py-3.5 text-right">Active threads</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-line text-[13.5px]">
-            {agents.length === 0 && loading && <SkeletonRows cols={4} rows={4} rowHeightClass="h-6" />}
-            {agents.map((a) => (
-              <tr key={a.name} className="hover:bg-surface-2">
-                <td className="px-5 py-4 font-mono font-medium text-ink">
-                  <span className="inline-flex items-center gap-2.5">
-                    <AgentIcon agent={a.name} className="h-6 w-6 text-ink-2" />
-                    {a.name}
-                  </span>
-                </td>
-                <td className="px-5 py-4 font-mono text-[11.5px] text-ink-2">
-                  {(a.sync_paths ?? []).join(", ") || "—"}
-                </td>
-                <td className="px-5 py-4 font-mono text-[11.5px] text-ink-2">
-                  {(a.hosts ?? []).join(", ") || "—"}
-                </td>
-                <td className="px-5 py-4 text-right font-mono text-[12px] text-ink-2">{a.threads}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <AgentsAuthCards
+        agents={agents}
+        entries={entries}
+        usage={usage}
+        oauthReady={oauthReady}
+        loading={loading}
+        removing={removing}
+        onLogin={(adapter) => setLoggingIn(adapter)}
+        onAddAPIKey={(agent) => setSealing({ mode: "api_key", agent })}
+        onAddProvider={(preset) => setSealing({ mode: "provider", preset })}
+        onRemove={(entry) => void remove(entry)}
+      />
 
       <BoxIdentityPanel identity={identity} initialUserConfig={userConfig} loading={loading} onNotify={onNotify} />
     </div>
