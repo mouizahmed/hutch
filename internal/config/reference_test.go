@@ -37,7 +37,7 @@ var referenceGroups = []struct {
 	title, intro string
 	prefixes     []string
 }{
-	{"Boxes", "Each box's size, and when it sleeps.", []string{"default_agent", "agents", "size", "disk", "idle_timeout", "idle", "base", "limits"}},
+	{"Boxes", "Each box's size, and when it sleeps.", []string{"default_agent", "agents", "models", "size", "disk", "idle_timeout", "idle", "base", "limits"}},
 	{"Access", "What boxes may use. A project can only request these: see [grants](../configuration.md#grants).", []string{"autonomy", "credentials", "network", "mcp_hosts", "keys"}},
 	{"Verification", "What happens when an agent finishes a turn: `.hutch/verify.sh`, then the checks of its branch's pull request.", []string{"verify"}},
 	{"Scheduled tasks", "Tasks the lead starts on a schedule; see [scheduled tasks](../configuration.md#scheduled-tasks).", []string{"schedules"}},

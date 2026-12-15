@@ -360,6 +360,21 @@ func (c *Config) String(path string) string {
 	return v
 }
 
+// AgentModel is the model agent runs when a thread or run gives none
+// (models.<agent>), or "" for the agent's own default. A name that can't be a
+// key segment has none.
+func (c *Config) AgentModel(agent string) string {
+	if agent == "" {
+		return ""
+	}
+	s, err := c.Get("models." + agent)
+	if err != nil {
+		return ""
+	}
+	v, _ := s.Value.(string)
+	return strings.TrimSpace(v)
+}
+
 func (c *Config) Int(path string) int64 { return c.must(path).(int64) }
 
 func (c *Config) Bool(path string) bool { return c.must(path).(bool) }

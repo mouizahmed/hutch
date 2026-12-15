@@ -17,6 +17,24 @@ import (
 	"github.com/mouizahmed/hutch/internal/wire"
 )
 
+// defaultModel is model, or when it's empty and no custom provider is named, the
+// model the user configured for agent (models.<agent>). A custom provider's
+// models are named its own way, so a provider run keeps the agent's own default;
+// an adapter that can't choose a model ignores the setting rather than fail.
+func (s *Server) defaultModel(agent, provider, model string) string {
+	if model != "" || provider != "" {
+		return model
+	}
+	if set, err := s.adapters(); err != nil || set[agent] == nil || set[agent].Model == "" {
+		return ""
+	}
+	cfg, err := s.settings()
+	if err != nil {
+		return ""
+	}
+	return cfg.AgentModel(agent)
+}
+
 func (s *Server) runHeadless(ctx context.Context, p api.RunParams, emit func(headless.Event) error) error {
 	p.ID = strings.TrimSpace(p.ID)
 	if p.ID == "" {
@@ -32,6 +50,9 @@ func (s *Server) runHeadless(ctx context.Context, p api.RunParams, emit func(hea
 		if p.Agent == "" {
 			p.Agent = "claude"
 		}
+	}
+	if p.SessionID == "" {
+		p.Model = s.defaultModel(p.Agent, p.Provider, p.Model)
 	}
 	var err error
 	if p.Autonomy, err = agents.ParseAutonomy(p.Autonomy); err != nil {

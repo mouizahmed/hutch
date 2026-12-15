@@ -775,6 +775,10 @@ export interface AgentInfo {
   sync_paths?: string[];
   api_keys?: AgentAPIKeySlot[];
   threads: number;
+  /** models.<name> from your config: its model when a thread or run gives none. */
+  default_model?: string;
+  /** The agent default_agent names, which runs when none is given. */
+  default?: boolean;
 }
 
 export interface APIToken {
@@ -1445,6 +1449,17 @@ export class HutchAPI {
       "/v1/config/validate",
       { method: "POST", body: JSON.stringify({ name, content, on }) },
     );
+  }
+  /** Sets one key of your config, as hutch config set does. */
+  setUserConfig(key: string, value: string) {
+    return this.request<ConfigDoc>(`/v1/config/user/${encodeURIComponent(key)}`, {
+      method: "PUT",
+      body: JSON.stringify({ value }),
+    });
+  }
+  /** Removes one key from your config, so the layers below it apply. */
+  unsetUserConfig(key: string) {
+    return this.request<ConfigDoc>(`/v1/config/user/${encodeURIComponent(key)}`, { method: "DELETE" });
   }
   putConfig(name: string, content: string, baseVersion: number, on?: string) {
     return this.request<ConfigDoc>("/v1/config", {

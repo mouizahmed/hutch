@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { Button, Menu, MenuItem, MenuTrigger, Popover, Separator } from "react-aria-components";
-import type { AgentInfo, AuthEntry } from "../lib/api";
+import type { AgentInfo, AuthEntry, ModelList } from "../lib/api";
+import { PixelSelect } from "./PixelSelect";
 import { removalOf, type ProviderPreset } from "./AuthForms";
 import { SkeletonLine } from "./Loading";
 import {
   AgentIcon,
+  PixelCheck as Check,
   PixelChevronDown as ChevronDown,
   PixelChevronRight as ChevronRight,
   PixelExternalLink as ExternalLink,
@@ -352,6 +354,76 @@ function ProfileMenu({
   );
 }
 
+/**
+ * AgentDefaults sets what runs when a thread or run names no agent or model:
+ * this agent as default_agent, and its models.<agent>. The model choices are
+ * the models this agent's logins list (not a custom provider's, which a default
+ * never applies to), plus the current value if they don't list it.
+ */
+function AgentDefaults({
+  agent,
+  modelLists,
+  onSetDefaultAgent,
+  onSetDefaultModel,
+}: {
+  agent: AgentInfo;
+  modelLists: ModelList[] | null;
+  onSetDefaultAgent: (agent: string) => Promise<void>;
+  onSetDefaultModel: (agent: string, model: string) => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const current = agent.default_model ?? "";
+  const listed = [
+    ...new Set(
+      (modelLists ?? [])
+        .filter((l) => l.kind !== "provider")
+        .flatMap((l) => l.models.filter((m) => m.agents.includes(agent.name)).map((m) => m.id)),
+    ),
+  ].sort();
+  const choices = current && !listed.includes(current) ? [current, ...listed] : listed;
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await fn();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5 border-t border-line px-5 py-3">
+      <span className="text-[11.5px] text-ink-3">Defaults</span>
+      {agent.default ? (
+        <span className="inline-flex items-center gap-1.5 text-[12px] text-ink">
+          <Check className="h-4 w-4 text-accent" />
+          Default agent
+        </span>
+      ) : (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void run(() => onSetDefaultAgent(agent.name))}
+          className="inline-flex h-8 items-center rounded-[2px] border border-line-2 px-3 text-[12px] text-ink-2 hover:border-line-strong hover:text-ink disabled:opacity-50"
+        >
+          Make default agent
+        </button>
+      )}
+      <label className="flex min-w-[260px] flex-1 items-center gap-2.5 text-[12px] text-ink-2 sm:max-w-[420px]">
+        <span className="shrink-0">Model</span>
+        <PixelSelect
+          ariaLabel={`Default model for ${agent.name}`}
+          value={current}
+          onChange={(v) => void run(() => onSetDefaultModel(agent.name, v))}
+          options={[
+            { value: "", label: modelLists === null ? "Loading models…" : "The agent's own default" },
+            ...choices.map((id) => ({ value: id, label: id })),
+          ]}
+          className={busy ? "opacity-60" : ""}
+        />
+      </label>
+    </div>
+  );
+}
+
 function ActiveMeta({ entry, requests }: { entry: AuthEntry; requests: number }) {
   const showHealth = entry.health === "expired" || entry.health === "revoked";
   return (
@@ -379,6 +451,9 @@ export function AgentsAuthCards({
   onAddAPIKey,
   onAddProvider,
   onRemove,
+  modelLists,
+  onSetDefaultAgent,
+  onSetDefaultModel,
 }: {
   agents: AgentInfo[];
   entries: AuthEntry[];
@@ -390,6 +465,10 @@ export function AgentsAuthCards({
   onAddAPIKey: (agent?: string, profile?: string) => void;
   onAddProvider: (preset?: ProviderPreset) => void;
   onRemove: (entry: AuthEntry) => void;
+  /** The models each login lists (GET /v1/models); null while they load. */
+  modelLists: ModelList[] | null;
+  onSetDefaultAgent: (agent: string) => Promise<void>;
+  onSetDefaultModel: (agent: string, model: string) => Promise<void>;
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
 
@@ -554,6 +633,9 @@ export function AgentsAuthCards({
                 />
                 <AgentIcon agent={agent.name} className="h-5 w-5 shrink-0 text-ink-2" />
                 <span className="text-[14px] font-medium text-ink">{spec.displayName}</span>
+                {agent.default && (
+                  <span className="rounded-[2px] border border-line-2 px-1.5 font-mono text-[10.5px] text-ink-2">default</span>
+                )}
                 <span className={`h-2 w-2 shrink-0 rounded-full ${healthDotClass(dotState)}`} />
                 <span className="min-w-0 truncate text-[12.5px] text-ink-2">{summary}</span>
                 <span className="ml-auto flex shrink-0 items-center gap-3 font-mono text-[11.5px] text-ink-3">
@@ -794,6 +876,13 @@ export function AgentsAuthCards({
                       </div>
                     ))}
                   </div>
+
+                  <AgentDefaults
+                    agent={agent}
+                    modelLists={modelLists}
+                    onSetDefaultAgent={onSetDefaultAgent}
+                    onSetDefaultModel={onSetDefaultModel}
+                  />
 
                   {/* Adapter metadata footer (replaces the old duplicate second table) */}
                   <div className="space-y-1.5 border-t border-line bg-surface-2 px-5 py-3 font-mono text-[11.5px] text-ink-3">

@@ -489,6 +489,35 @@ func (s *Server) httpConfigPut(w http.ResponseWriter, r *http.Request, _ *api.AP
 	writeJSON(w, http.StatusOK, res)
 }
 
+type configSetHTTPRequest struct {
+	Value string `json:"value"`
+}
+
+// httpConfigSetUser sets one key of your config: PUT /v1/config/user/{key}.
+func (s *Server) httpConfigSetUser(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	p, err := decodeBody[configSetHTTPRequest](r, false)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	doc, err := s.configSetUser(r.Context(), r.PathValue("key"), &p.Value)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, doc)
+}
+
+// httpConfigUnsetUser removes one key from your config: DELETE /v1/config/user/{key}.
+func (s *Server) httpConfigUnsetUser(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	doc, err := s.configSetUser(r.Context(), r.PathValue("key"), nil)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, doc)
+}
+
 func (s *Server) httpAuthStatus(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	res, err := s.authStatus(r.Context(), nil, nil)
 	if err != nil {

@@ -15,7 +15,7 @@ The box is a copy of the newest template version, on a new branch `hutch/<box>` 
 | Flag | |
 | --- | --- |
 | `--agent codex` | Run this agent instead of `default_agent`. |
-| `--model opus` | The agent's model, in the agent's own names. |
+| `--model opus` | The agent's model, in the agent's own names, instead of `models.<agent>`. |
 | `--cmd bash` | Run any command instead of an agent. |
 | `--on <machine>` | Start it on this machine; it waits there while that machine is full. |
 | `--from <box>` | Copy a sleeping box instead of the template: its files and checkout as they are, on its machine. |

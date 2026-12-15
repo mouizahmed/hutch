@@ -31,6 +31,7 @@ hutch config validate                  # check every layer against the schema
 | Key | Layer | Default | |
 | --- | --- | --- | --- |
 | `default_agent` | user, project | `claude` | Agent for new terminals |
+| `models.<agent>` | user, project | the agent's own | Model an agent runs when none is given, like `models.codex = "gpt-6.1-sol"`; not used with `--provider` |
 | `size.cpu`, `size.memory` | project | `4`, `8G` | Each box's vCPUs and memory |
 | `disk.size` | project | `50G` | Each box's disk, allocated as it's used |
 | `idle_timeout` | project | `10m` | A box sleeps after this long without activity |

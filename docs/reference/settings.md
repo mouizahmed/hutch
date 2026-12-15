@@ -12,6 +12,7 @@ Each box's size, and when it sleeps.
 | --- | --- | --- | --- |
 | `default_agent` | `claude` | user, project | Agent for new threads without `--agent` or `--cmd`. *text.* |
 | `agents` | none | user, project | Agents to install into templates (empty: every agent, built-in and custom). *list.* |
+| `models.*` | none | user, project | An agent's model when a thread or run gives none and names no custom provider, by agent, like models.codex = "gpt-6.1-sol" (empty: the agent's own default). *text.* |
 | `size.cpu` | `4` | project | vCPUs of every new box. *whole number, 1 to 64.* |
 | `size.memory` | `8G` | project | Memory of every new box. *size, 1G to 512G.* |
 | `disk.size` | `50G` | project | Disk of every new box (sparse). *size, 8G to 16T.* |

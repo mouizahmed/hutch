@@ -28,6 +28,7 @@ import {
   type Configs,
   type DoctorCheck,
   type DoctorResult,
+  type ModelList,
   type GCResult,
   type NotifyTestResult,
   type Project,
@@ -1542,6 +1543,19 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
   // The OAuth wizard: open with an adapter preselected, or "" for the default.
   const [loggingIn, setLoggingIn] = useState<string | null>(null);
   // Each part fails alone (to empty), so the page always loads.
+  // Loaded apart from the page: listing models can take a while, and only the
+  // default-model menus need them. null while loading; [] when it fails.
+  const [modelLists, setModelLists] = useState<ModelList[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.listModels().then(
+      (res) => live && setModelLists(res.lists),
+      () => live && setModelLists([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
   const [state, load] = useLoad(
     async () => {
       const [authRes, agentList, usageRes, oauthList, identity, configs] = await Promise.all([
@@ -1575,6 +1589,26 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
     identity = null,
     userConfig = null,
   } = state.data ?? {};
+
+  const setDefaultAgent = async (name: string) => {
+    try {
+      await api.setUserConfig("default_agent", name);
+      onNotify(`${name} is now the default agent`);
+      await load();
+    } catch (err) {
+      onNotify(errText(err, "Failed to set the default agent"));
+    }
+  };
+  const setDefaultModel = async (name: string, model: string) => {
+    try {
+      if (model) await api.setUserConfig(`models.${name}`, model);
+      else await api.unsetUserConfig(`models.${name}`);
+      onNotify(model ? `${name} now runs ${model} by default` : `${name} runs its own default model`);
+      await load();
+    } catch (err) {
+      onNotify(errText(err, "Failed to set the default model"));
+    }
+  };
 
   const remove = async (e: AuthEntry) => {
     const how = removalOf(e);
@@ -1647,6 +1681,9 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
         onAddAPIKey={(agent, profile) => setSealing({ mode: "api_key", agent, profile })}
         onAddProvider={(preset) => setSealing({ mode: "provider", preset })}
         onRemove={(entry) => void remove(entry)}
+        modelLists={modelLists}
+        onSetDefaultAgent={setDefaultAgent}
+        onSetDefaultModel={setDefaultModel}
       />
 
       <BoxIdentityPanel identity={identity} initialUserConfig={userConfig} loading={loading} onNotify={onNotify} />
