@@ -23,6 +23,7 @@ export function SealAuthModal({
   mode,
   agents,
   initialAgent,
+  initialProfile,
   initialProvider,
   onClose,
   onSealed,
@@ -30,12 +31,13 @@ export function SealAuthModal({
   mode: "api_key" | "provider";
   agents: string[];
   initialAgent?: string | undefined;
+  initialProfile?: string | undefined;
   initialProvider?: ProviderPreset | undefined;
   onClose: () => void;
   onSealed: (entry: AuthEntry) => void;
 }) {
   const [agent, setAgent] = useState(initialAgent ?? agents[0] ?? "claude");
-  const [profile, setProfile] = useState("");
+  const [profile, setProfile] = useState(initialProfile ?? "");
   const [name, setName] = useState(initialProvider?.name ?? "");
   const [protocol, setProtocol] = useState<"anthropic" | "openai">(initialProvider?.protocol ?? "openai");
   const [baseURL, setBaseURL] = useState(initialProvider?.baseURL ?? "");
