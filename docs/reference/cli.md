@@ -188,7 +188,7 @@ hutch new ["<prompt>"] [flags]
 | `--from-box <string>` | running project box whose branch and uncommitted Git work the new box starts with |
 | `--image <string>` | cold boot from this image on the machine instead of forking |
 | `--mem <int>` | memory in MiB (with `--image`; default: size.memory) |
-| `--model <string>` | the agent's model, like opus or gpt-6.1-sol (default: the agent's own) |
+| `--model <string>` | the agent's model, like opus or gpt-6.1-sol (default: `models.<agent>`, else the agent's own) |
 | `--name <string>` | box name (default: generated, like quiet-fox) |
 | `--on <string>` | the machine to start it on (hutch machine lists them); it queues there while that machine is full |
 | `--provider <string>` | custom provider configured via hutch auth provider add |
@@ -272,7 +272,7 @@ hutch run <box> "<prompt>" | run --push <dir> [flags] -- <command> [args...]
 | `--json` | emit newline-delimited JSON of each headless event on stdout |
 | `--keep` | with `--push`: leave the box when the command ends |
 | `--mem <int>` | with `--push` and `--image`: memory in MiB (default: size.memory) |
-| `--model <string>` | the agent's model (default: the agent's own) |
+| `--model <string>` | the agent's model (default: `models.<agent>`, else the agent's own) |
 | `--name <string>` | with `--push`: the box's name (default: generated) |
 | `--on <string>` | with `--push`: the machine to start the box on |
 | `--provider <string>` | custom provider configured via hutch auth provider add |
@@ -370,7 +370,7 @@ Also: `thread`.
 | --- | --- |
 | `--agent <string>` | agent to run: agy, claude, codex, opencode, pi (default: default_agent) |
 | `--cmd <string>` | run any terminal command instead of an agent |
-| `--model <string>` | the agent's model, like opus or gpt-6.1-sol (default: the agent's own) |
+| `--model <string>` | the agent's model, like opus or gpt-6.1-sol (default: `models.<agent>`, else the agent's own) |
 | `--provider <string>` | custom provider configured via hutch auth provider add |
 
 ### hutch terminal rename

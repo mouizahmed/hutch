@@ -548,7 +548,7 @@ type agentFlags struct {
 func (a *agentFlags) register(c *cobra.Command) {
 	c.Flags().StringVar(&a.agent, "agent", "", "agent to run: "+strings.Join(agents.Builtin().Names(), ", ")+" (default: default_agent)")
 	c.Flags().StringVar(&a.cmd, "cmd", "", "run any terminal command instead of an agent")
-	c.Flags().StringVar(&a.model, "model", "", "the agent's model, like opus or gpt-6.1-sol (default: the agent's own)")
+	c.Flags().StringVar(&a.model, "model", "", "the agent's model, like opus or gpt-6.1-sol (default: models.<agent>, else the agent's own)")
 	c.Flags().StringVar(&a.provider, "provider", "", "custom provider configured via hutch auth provider add")
 	c.MarkFlagsMutuallyExclusive("agent", "cmd")
 	c.MarkFlagsMutuallyExclusive("model", "cmd")
@@ -562,6 +562,11 @@ func threadParams(cfg *config.Config, box string, a agentFlags, args []string) a
 	}
 	if p.Agent == "" && p.Cmd == "" {
 		p.Agent = cfg.String("default_agent")
+	}
+	// Here, where the project's config is known; hutchd fills it in for the
+	// console and the API from yours.
+	if p.Model == "" && p.Provider == "" && p.Cmd == "" {
+		p.Model = cfg.AgentModel(p.Agent)
 	}
 	return p
 }

@@ -299,3 +299,12 @@ cron = "@hourly"
 		t.Fatalf("unset prompt = %q", v)
 	}
 }
+
+func TestAgentModel(t *testing.T) {
+	c := New(mustParse(t, User, "[models]\ncodex = \"gpt-6.1-sol\"\nclaude = \"opus\""), mustParse(t, Project, "[models]\nclaude = \" sonnet \""))
+	for agent, want := range map[string]string{"codex": "gpt-6.1-sol", "claude": "sonnet", "opencode": "", "": "", "bad name!": ""} {
+		if got := c.AgentModel(agent); got != want {
+			t.Errorf("AgentModel(%q) = %q, want %q", agent, got, want)
+		}
+	}
+}

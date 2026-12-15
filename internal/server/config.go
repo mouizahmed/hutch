@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -101,6 +102,63 @@ func (s *Server) configPut(ctx context.Context, params json.RawMessage, _ *rpc.O
 		s.pushKeys(ctx, nil)
 	}
 	return api.ConfigPutResult{Doc: doc, Conflict: conflict}, nil
+}
+
+// configSetUser sets one key of your config (the user layer hutchd keeps), or
+// with value nil removes it, as hutch config set and unset do. The console sets
+// each agent's default model and the default agent with it. A change made
+// meanwhile is read again and the edit reapplied, so it never overwrites one.
+func (s *Server) configSetUser(ctx context.Context, key string, value *string) (api.ConfigDoc, error) {
+	path, err := config.SplitPath(key)
+	if err != nil {
+		return api.ConfigDoc{}, rpc.Errorf(rpc.Invalid, "%w", err)
+	}
+	k := config.Lookup(path)
+	if k == nil {
+		return api.ConfigDoc{}, rpc.Errorf(rpc.Invalid, "unknown key %s", key)
+	}
+	if !slices.Contains(k.Layers, config.User) {
+		return api.ConfigDoc{}, rpc.Errorf(rpc.Invalid, "%s isn't set in your config", key)
+	}
+	var raw any
+	if value != nil {
+		if raw, err = k.FromString(*value); err == nil {
+			_, err = k.Parse(raw)
+		}
+		if err != nil {
+			return api.ConfigDoc{}, rpc.Errorf(rpc.Invalid, "%s: %w", key, err)
+		}
+	}
+	for range 3 {
+		doc, err := s.store.config("user")
+		if err != nil {
+			return api.ConfigDoc{}, err
+		}
+		text := []byte(doc.Content)
+		if value == nil {
+			text, err = config.Remove(text, path)
+		} else {
+			if strings.TrimSpace(string(text)) == "" {
+				text = fmt.Appendf(nil, "version = %d\n", config.Version)
+			}
+			text, err = config.Set(text, path, raw)
+		}
+		if err != nil {
+			return api.ConfigDoc{}, rpc.Errorf(rpc.Invalid, "%s: %w", key, err)
+		}
+		params, err := json.Marshal(api.ConfigPutParams{Name: "user", BaseVersion: doc.Version, Content: string(text)})
+		if err != nil {
+			return api.ConfigDoc{}, err
+		}
+		res, err := s.configPut(ctx, params, nil)
+		if err != nil {
+			return api.ConfigDoc{}, rpc.Errorf(rpc.Invalid, "%w", err)
+		}
+		if put := res.(api.ConfigPutResult); !put.Conflict {
+			return put.Doc, nil
+		}
+	}
+	return api.ConfigDoc{}, errors.New("your config kept changing; try again")
 }
 
 // configExplain resolves the effective configuration across machine, optional

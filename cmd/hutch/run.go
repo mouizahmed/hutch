@@ -85,7 +85,7 @@ the box too.
 	cmd.Flags().BoolVar(&push.keep, "keep", false, "with --push: leave the box when the command ends")
 	cmd.MarkFlagsMutuallyExclusive("from", "image")
 	cmd.Flags().StringVar(&agent, "agent", "", "agent to run: "+strings.Join(agents.Builtin().Names(), ", ")+" (default: server default_agent)")
-	cmd.Flags().StringVar(&model, "model", "", "the agent's model (default: the agent's own)")
+	cmd.Flags().StringVar(&model, "model", "", "the agent's model (default: models.<agent>, else the agent's own)")
 	cmd.Flags().StringVar(&provider, "provider", "", "custom provider configured via hutch auth provider add")
 	cmd.Flags().StringVar(&autonomy, "autonomy", "full", "agent autonomy mode: full or ask")
 	cmd.Flags().StringVar(&resume, "resume", "", "resume an existing headless agent session ID")

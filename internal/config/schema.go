@@ -78,6 +78,8 @@ var Keys = []*Key{
 		Doc: "agent for new threads without --agent or --cmd"},
 	{Path: "agents", Kind: List, Layers: userProject,
 		Doc: "agents to install into templates (empty: every agent, built-in and custom)"},
+	{Path: "models.*", Kind: String, Layers: userProject,
+		Doc: "an agent's model when a thread or run gives none and names no custom provider, by agent, like models.codex = \"gpt-6.1-sol\" (empty: the agent's own default)"},
 
 	{Path: "size.cpu", Kind: Int, Default: int64(4), Min: "1", Max: "64", Layers: project,
 		Doc: "vCPUs of every new box"},

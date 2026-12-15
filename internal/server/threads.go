@@ -25,8 +25,18 @@ func (s *Server) threadNew(ctx context.Context, params json.RawMessage, _ *rpc.O
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
+	// The API's POST /v1/boxes/{id}/threads can name no agent; the CLI and
+	// box creation name one already.
 	if p.Agent == "" && p.Cmd == "" {
-		p.Agent = "claude"
+		if cfg, err := s.settings(); err == nil {
+			p.Agent = strings.TrimSpace(cfg.String("default_agent"))
+		}
+		if p.Agent == "" {
+			p.Agent = "claude"
+		}
+	}
+	if p.Cmd == "" && p.Resume == "" {
+		p.Model = s.defaultModel(p.Agent, p.Provider, p.Model)
 	}
 	var err error
 	if p.Autonomy, err = agents.ParseAutonomy(p.Autonomy); err != nil {

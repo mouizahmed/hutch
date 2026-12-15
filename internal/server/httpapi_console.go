@@ -1408,12 +1408,21 @@ type agentInfo struct {
 	SyncPaths     []string          `json:"sync_paths,omitempty"`
 	APIKeys       []agentAPIKeySlot `json:"api_keys,omitempty"`
 	Threads       int               `json:"threads"`
+	// DefaultModel is models.<name> from your config: its model when a thread or
+	// run gives none. Empty for the agent's own default.
+	DefaultModel string `json:"default_model,omitempty"`
+	// Default marks the agent default_agent names, which runs when none is given.
+	Default bool `json:"default,omitempty"`
 }
 
 func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	set, err := s.adapters()
 	if err != nil {
 		set = agents.Builtin()
+	}
+	cfg, err := s.settings()
+	if err != nil {
+		cfg = nil
 	}
 	authed := map[string]bool{}
 	if res, err := s.authStatus(r.Context(), nil, nil); err == nil {
@@ -1458,7 +1467,7 @@ func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.A
 				Hosts: spec.Hosts,
 			})
 		}
-		out = append(out, agentInfo{
+		info := agentInfo{
 			Name:          a.Name,
 			Builtin:       agents.Builtin()[a.Name] != nil,
 			Authenticated: authed[a.Name],
@@ -1466,7 +1475,14 @@ func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.A
 			SyncPaths:     paths,
 			APIKeys:       slots,
 			Threads:       threadCounts[a.Name],
-		})
+		}
+		if cfg != nil && a.Agent() {
+			info.Default = strings.TrimSpace(cfg.String("default_agent")) == a.Name
+			if a.Model != "" {
+				info.DefaultModel = cfg.AgentModel(a.Name)
+			}
+		}
+		out = append(out, info)
 	}
 	writeJSON(w, http.StatusOK, out)
 }

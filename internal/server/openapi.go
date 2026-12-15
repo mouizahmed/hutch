@@ -532,6 +532,10 @@ var apiOps = map[string]map[string]apiOp{
 			resp: ty[api.ConfigExplainResult](),
 		},
 	},
+	"/v1/config/user/{key}": {
+		"put":    {summary: "Set one key of your config, as hutch config set does, like models.codex or default_agent (admin)", body: ty[configSetHTTPRequest](), resp: ty[api.ConfigDoc]()},
+		"delete": {summary: "Remove one key from your config, so the layers below it apply (admin)", resp: ty[api.ConfigDoc]()},
+	},
 	"/v1/config/validate": {
 		"post": {summary: "Validate a configuration document without saving it (admin)", body: ty[configValidateHTTPRequest](), resp: ty[configValidateHTTPResponse]()},
 	},
