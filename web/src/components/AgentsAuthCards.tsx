@@ -179,6 +179,11 @@ const AGENT_SPECS: Record<string, AgentAuthSpec> = {
   opencode: {
     displayName: "OpenCode",
     mode: "multi",
+    oauth: {
+      label: "ChatGPT subscription",
+      linkLabel: "Get a plan",
+      linkHref: "https://chatgpt.com/#pricing",
+    },
     keySlots: MULTI_PROVIDER_SLOTS,
     protocols: ["anthropic", "openai"],
     presets: [PRESET_VERCEL, PRESET_DEEPSEEK_OPENAI],
@@ -535,12 +540,17 @@ export function AgentsAuthCards({
               e.kind !== "provider" &&
               (e.adapter === agent.name || e.name === agent.name || e.name.startsWith(`${agent.name}:`)),
           );
-          const defaultEntry = agentEntries.find((e) => e.name === agent.name);
+          // A multi-provider agent can have both a login and a key under its own
+          // name (OpenCode's ChatGPT login and its Anthropic key), told apart by kind.
+          const oauthEntry = agentEntries.find((e) => e.name === agent.name && e.kind === "oauth");
+          const apiKeyEntry = agentEntries.find((e) => e.name === agent.name && e.kind === "api_key");
+          const defaultEntry =
+            (oauthEntry && oauthEntry.health !== "missing" ? oauthEntry : undefined) ??
+            apiKeyEntry ??
+            agentEntries.find((e) => e.name === agent.name);
           const profileEntries = agentEntries.filter((e) => e.name !== agent.name);
           const oauthProfiles = profileEntries.filter((e) => e.kind === "oauth");
           const apiKeyProfiles = profileEntries.filter((e) => e.kind === "api_key");
-          const oauthEntry = defaultEntry?.kind === "oauth" ? defaultEntry : undefined;
-          const apiKeyEntry = defaultEntry?.kind === "api_key" ? defaultEntry : undefined;
           const slotRows = (spec.keySlots ?? []).map((row) => {
             // Backwards-compatible: legacy default `<agent>` key satisfies the `anthropic` slot.
             const match =

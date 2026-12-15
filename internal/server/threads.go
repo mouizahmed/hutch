@@ -95,6 +95,9 @@ func (s *Server) threadNew(ctx context.Context, params json.RawMessage, _ *rpc.O
 	if err := s.writeFiles(ctx, w, p.Box, launch.files); err != nil {
 		return nil, fmt.Errorf("provider files: %w", err)
 	}
+	if agent == "opencode" {
+		s.importOpenCodeLogin(ctx, w, p.Box)
+	}
 	var unset, own []string
 	if agent != "" {
 		creds, err := s.store.boxCredentials(p.Box)
