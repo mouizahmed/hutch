@@ -114,9 +114,18 @@ func authCommands() *cobra.Command {
 		baseURLEnv  string
 	)
 	setCmd := &cobra.Command{
-		Use:   "set <adapter>[:<profile>]",
+		Use:   "set <adapter>[:<slot|profile>]",
 		Short: "Seal an API key on hutchd; boxes receive a placeholder only",
-		Args:  cobra.ExactArgs(1),
+		Long: "Seal an API key on hutchd; boxes receive a placeholder only.\n\n" +
+			"Multi-provider agents (opencode, pi) declare named provider slots that are injected simultaneously into boxes:\n" +
+			"  hutch auth set opencode:anthropic\n" +
+			"  hutch auth set opencode:openai\n" +
+			"  hutch auth set opencode:openrouter\n" +
+			"  hutch auth set opencode:gemini\n" +
+			"  hutch auth set opencode:xai\n" +
+			"  hutch auth set opencode:mistral\n\n" +
+			"Any other <adapter>:<profile> name creates an isolated named profile (granted only with --login).",
+		Args: cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			secret, err := readSecretInput(ctx, "API key for "+args[0]+": ", apiKeyStdin)
 			if err != nil {

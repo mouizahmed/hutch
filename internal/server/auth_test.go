@@ -1322,3 +1322,135 @@ func TestCustomProviderRefusedBeforeBoxStarts(t *testing.T) {
 		})
 	}
 }
+
+func TestMultiProviderSimultaneousAPIKeys(t *testing.T) {
+	ctx := t.Context()
+	s, err := New(Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Seal multiple provider slots for opencode and one for pi, plus an isolated named profile on claude.
+	seals := []struct {
+		name   string
+		key    string
+		env    string
+		host   string
+		header string
+	}{
+		{"opencode:anthropic", "sk-ant-real-oc-11111111", "ANTHROPIC_API_KEY", "api.anthropic.com", "X-Api-Key"},
+		{"opencode:openai", "sk-proj-real-oc-22222222", "OPENAI_API_KEY", "api.openai.com", ""},
+		{"opencode:openrouter", "sk-or-real-oc-33333333", "OPENROUTER_API_KEY", "openrouter.ai", ""},
+		{"opencode:gemini", "AIzaSy-real-oc-44444444", "GEMINI_API_KEY", "generativelanguage.googleapis.com", "X-Goog-Api-Key"},
+		{"pi:xai", "xai-real-pi-55555555", "XAI_API_KEY", "api.x.ai", ""},
+		{"claude:work", "sk-ant-real-work-66666666", "ANTHROPIC_API_KEY", "api.anthropic.com", "X-Api-Key"},
+	}
+	for _, tc := range seals {
+		raw, _ := json.Marshal(api.AuthSetParams{Name: tc.name, Kind: "api_key", APIKey: tc.key})
+		res, err := s.authSet(ctx, raw, nil)
+		if err != nil {
+			t.Fatalf("authSet %s: %v", tc.name, err)
+		}
+		entry := res.(api.AuthEntry)
+		if entry.Env != tc.env || !slices.Equal(entry.Hosts, []string{tc.host}) {
+			t.Fatalf("%s entry = env:%q hosts:%v, want env:%q hosts:[%s]", tc.name, entry.Env, entry.Hosts, tc.env, tc.host)
+		}
+	}
+
+	// Default wildcard grant "*" injects ALL enabled opencode & pi slots simultaneously,
+	// while keeping claude:work isolated.
+	wildEnv, err := s.authEnvForBox([]string{"*"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joinedWild := strings.Join(wildEnv, "\n")
+	for _, wantVar := range []string{"ANTHROPIC_API_KEY=", "OPENAI_API_KEY=", "OPENROUTER_API_KEY=", "GEMINI_API_KEY=", "XAI_API_KEY="} {
+		if !strings.Contains(joinedWild, wantVar) {
+			t.Errorf("wildcard box env missing %s:\n%s", wantVar, joinedWild)
+		}
+	}
+	for _, secretTail := range []string{"11111111", "22222222", "33333333", "44444444", "55555555", "66666666"} {
+		if strings.Contains(joinedWild, secretTail) {
+			t.Fatalf("real key leaked into box env: %s", joinedWild)
+		}
+	}
+
+	// Scoped grant ["opencode"] gets only opencode's 4 slots, not pi:xai or claude:work.
+	ocEnv, err := s.authEnvForBox([]string{"opencode"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ocEnv) != 4 {
+		t.Fatalf("opencode-granted env = %v, want 4 entries", ocEnv)
+	}
+	if claudeEnv, err := s.authEnvForBox([]string{"claude"}); err != nil || len(claudeEnv) != 0 {
+		t.Fatalf("claude-granted env = %v (err=%v), want empty", claudeEnv, err)
+	}
+
+	// Each slot is registered in authLogins with its own isolated host (HUTCH-212).
+	logins, err := s.authLogins()
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]keys.Login{}
+	for _, l := range logins {
+		byName[l.Name] = l
+	}
+	for _, tc := range seals {
+		l, ok := byName["auth/"+tc.name]
+		if !ok {
+			t.Fatalf("missing keys.Login for auth/%s", tc.name)
+		}
+		if !slices.Equal(l.Hosts, []string{tc.host}) {
+			t.Errorf("login %s hosts = %v, want [%s]", l.Name, l.Hosts, tc.host)
+		}
+		wantAdapter := strings.Split(tc.name, ":")[0]
+		if tc.name == "claude:work" {
+			wantAdapter = "claude:work"
+		}
+		if l.Adapter != wantAdapter {
+			t.Errorf("login %s adapter = %q, want %q", l.Name, l.Adapter, wantAdapter)
+		}
+	}
+
+	// foreignAuthEnv keeps all opencode slots for opencode, and strips them for claude.
+	set, _ := s.adapters()
+	ocForeign, err := s.foreignAuthEnv([]string{"*"}, "opencode", set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ownVar := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "GEMINI_API_KEY"} {
+		if slices.Contains(ocForeign, ownVar) {
+			t.Errorf("opencode foreignAuthEnv stripped own var %s: %v", ownVar, ocForeign)
+		}
+	}
+	claudeForeign, err := s.foreignAuthEnv([]string{"*"}, "claude", set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, foreignVar := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "GEMINI_API_KEY", "XAI_API_KEY"} {
+		if !slices.Contains(claudeForeign, foreignVar) {
+			t.Errorf("claude foreignAuthEnv missed %s: %v", foreignVar, claudeForeign)
+		}
+	}
+
+	// /v1/agents exposes declared api_keys slots for opencode and pi.
+	rec := httptest.NewRecorder()
+	s.httpListAgents(rec, httptest.NewRequest(http.MethodGet, "/v1/agents", nil), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /v1/agents = %d %s", rec.Code, rec.Body.String())
+	}
+	var gotAgents []agentInfo
+	if err := json.Unmarshal(rec.Body.Bytes(), &gotAgents); err != nil {
+		t.Fatal(err)
+	}
+	var ocInfo *agentInfo
+	for i := range gotAgents {
+		if gotAgents[i].Name == "opencode" {
+			ocInfo = &gotAgents[i]
+		}
+	}
+	if ocInfo == nil || !ocInfo.Authenticated || len(ocInfo.APIKeys) != 6 {
+		t.Fatalf("opencode agentInfo = %+v, want authenticated with 6 api_keys slots", ocInfo)
+	}
+}

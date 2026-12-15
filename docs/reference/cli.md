@@ -672,8 +672,12 @@ hutch auth rm <name> [flags]
 
 Seal an API key on hutchd; boxes receive a placeholder only.
 
+Multi-provider agents (opencode, pi) declare named provider slots that are injected simultaneously into boxes: hutch auth set opencode:anthropic hutch auth set opencode:openai hutch auth set opencode:openrouter hutch auth set opencode:gemini hutch auth set opencode:xai hutch auth set opencode:mistral.
+
+Any other `<adapter>`:`<profile>` name creates an isolated named profile (granted only with `--login`).
+
 ```text
-hutch auth set <adapter>[:<profile>] [flags]
+hutch auth set <adapter>[:<slot|profile>] [flags]
 ```
 
 | Flag | |

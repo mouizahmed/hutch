@@ -79,6 +79,9 @@ type Adapter struct {
 	TokenURL string `toml:"token_url"`
 	// APIKey declares first-class API-key / env-var auth for this adapter.
 	APIKey *APIKeySpec `toml:"api_key"`
+	// APIKeys declares named provider API-key slots (e.g. openai, openrouter, gemini)
+	// for multi-provider agents that can hold several provider keys simultaneously.
+	APIKeys map[string]APIKeySpec `toml:"api_keys"`
 	// OAuth declares native host-side OAuth (device or pkce) on hutchd.
 	OAuth *OAuthSpec `toml:"oauth"`
 	// Protocols names the LLM wire protocols this agent speaks ("anthropic", "openai").
@@ -353,8 +356,8 @@ func Parse(source string, data []byte) (*Adapter, error) {
 	if a.Name == "" {
 		return nil, fmt.Errorf("%s: name is required", source)
 	}
-	if a.Start == "" && a.APIKey == nil && a.OAuth == nil {
-		return nil, fmt.Errorf("%s: needs start (an agent), api_key, or oauth", source)
+	if a.Start == "" && a.APIKey == nil && len(a.APIKeys) == 0 && a.OAuth == nil {
+		return nil, fmt.Errorf("%s: needs start (an agent), api_key, api_keys, or oauth", source)
 	}
 	if a.Model != "" && !strings.Contains(a.Model, "{model}") {
 		return nil, fmt.Errorf("%s: model needs {model}, like \"--model {model}\"", source)
@@ -366,14 +369,16 @@ func Parse(source string, data []byte) (*Adapter, error) {
 		return nil, fmt.Errorf("%s: models needs model, the arguments that choose one", source)
 	}
 	if a.APIKey != nil {
-		if !validEnvName(a.APIKey.Env) {
-			return nil, fmt.Errorf("%s: api_key.env %q must be a valid environment variable name", source, a.APIKey.Env)
+		if err := validateAPIKeySpec(source, "api_key", *a.APIKey); err != nil {
+			return nil, err
 		}
-		if a.APIKey.BaseURLEnv != "" && !validEnvName(a.APIKey.BaseURLEnv) {
-			return nil, fmt.Errorf("%s: api_key.base_url_env %q must be a valid environment variable name", source, a.APIKey.BaseURLEnv)
+	}
+	for slot, spec := range a.APIKeys {
+		if !validSlotName(slot) {
+			return nil, fmt.Errorf("%s: api_keys slot %q must be a lowercase identifier (not default)", source, slot)
 		}
-		if len(a.APIKey.Hosts) == 0 {
-			return nil, fmt.Errorf("%s: api_key requires at least one host", source)
+		if err := validateAPIKeySpec(source, "api_keys."+slot, spec); err != nil {
+			return nil, err
 		}
 	}
 	if a.OAuth != nil {
@@ -442,6 +447,33 @@ func Parse(source string, data []byte) (*Adapter, error) {
 	return &a, nil
 }
 
+func validateAPIKeySpec(source, field string, spec APIKeySpec) error {
+	if !validEnvName(spec.Env) {
+		return fmt.Errorf("%s: %s.env %q must be a valid environment variable name", source, field, spec.Env)
+	}
+	if spec.BaseURLEnv != "" && !validEnvName(spec.BaseURLEnv) {
+		return fmt.Errorf("%s: %s.base_url_env %q must be a valid environment variable name", source, field, spec.BaseURLEnv)
+	}
+	if len(spec.Hosts) == 0 {
+		return fmt.Errorf("%s: %s requires at least one host", source, field)
+	}
+	return nil
+}
+
+func validSlotName(s string) bool {
+	if s == "" || s == "default" || len(s) > 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (i > 0 && (c == '-' || c == '_'))
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
 func validEnvName(name string) bool {
 	if name == "" {
 		return false
@@ -457,23 +489,37 @@ func validEnvName(name string) bool {
 	return true
 }
 
-// EffectiveHosts returns all allowed hosts declared by the adapter (hosts + api_key.hosts).
+// SortedAPIKeySlots returns the adapter's declared multi-provider key slot names in sorted order.
+func (a *Adapter) SortedAPIKeySlots() []string {
+	if len(a.APIKeys) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(a.APIKeys))
+	for name := range a.APIKeys {
+		out = append(out, name)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// EffectiveHosts returns all allowed hosts declared by the adapter (hosts + api_key.hosts + api_keys.*.hosts).
 func (a *Adapter) EffectiveHosts() []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, h := range a.Hosts {
-		if h != "" && !seen[h] {
-			seen[h] = true
-			out = append(out, h)
-		}
-	}
-	if a.APIKey != nil {
-		for _, h := range a.APIKey.Hosts {
+	add := func(hosts []string) {
+		for _, h := range hosts {
 			if h != "" && !seen[h] {
 				seen[h] = true
 				out = append(out, h)
 			}
 		}
+	}
+	add(a.Hosts)
+	if a.APIKey != nil {
+		add(a.APIKey.Hosts)
+	}
+	for _, slot := range a.SortedAPIKeySlots() {
+		add(a.APIKeys[slot].Hosts)
 	}
 	return out
 }
