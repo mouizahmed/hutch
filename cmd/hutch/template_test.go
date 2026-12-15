@@ -68,6 +68,17 @@ func runGitTest(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
+// quietGitMaintenance stops git from starting background maintenance (auto
+// gc, repacks, commit-graph writes) in a test repo after a fetch or commit. A
+// detached one can still be writing .git when the test ends, and then
+// t.TempDir's cleanup fails with "directory not empty".
+func quietGitMaintenance(t *testing.T, repo string) {
+	t.Helper()
+	for _, kv := range [][2]string{{"maintenance.auto", "false"}, {"gc.auto", "0"}, {"gc.autoDetach", "false"}, {"fetch.writeCommitGraph", "false"}} {
+		runGitTest(t, repo, "config", kv[0], kv[1])
+	}
+}
+
 func initTemplateTestRepos(t *testing.T, initialFiles map[string]string) (remote, local, box string) {
 	t.Helper()
 	remote = filepath.Join(t.TempDir(), "remote.git")
@@ -76,6 +87,7 @@ func initTemplateTestRepos(t *testing.T, initialFiles map[string]string) (remote
 	local = filepath.Join(t.TempDir(), "local")
 	runGitTest(t, ".", "clone", "-q", remote, local)
 	runGitTest(t, local, "config", "user.name", "Test User")
+	quietGitMaintenance(t, local)
 	runGitTest(t, local, "config", "user.email", "test@example.com")
 	for rel, content := range initialFiles {
 		p := filepath.Join(local, rel)
@@ -93,6 +105,7 @@ func initTemplateTestRepos(t *testing.T, initialFiles map[string]string) (remote
 	box = filepath.Join(t.TempDir(), "box")
 	runGitTest(t, ".", "clone", "-q", remote, box)
 	runGitTest(t, box, "config", "user.name", "Box User")
+	quietGitMaintenance(t, box)
 	runGitTest(t, box, "config", "user.email", "box@example.com")
 	return remote, local, box
 }
