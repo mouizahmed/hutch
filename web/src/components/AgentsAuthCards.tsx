@@ -1,15 +1,11 @@
 import { useState } from "react";
+import { Button, Menu, MenuItem, MenuTrigger, Popover, Separator } from "react-aria-components";
 import type { AgentInfo, AuthEntry } from "../lib/api";
-
-interface AuthUsageEntry {
-  box: string;
-  login: string;
-  requests: number;
-}
 import { removalOf, type ProviderPreset } from "./AuthForms";
 import { SkeletonLine } from "./Loading";
 import {
   AgentIcon,
+  PixelChevronDown as ChevronDown,
   PixelChevronRight as ChevronRight,
   PixelExternalLink as ExternalLink,
   PixelLogOut as LogOut,
@@ -17,7 +13,20 @@ import {
   PixelTrash as Trash2,
 } from "./PixelIcons";
 
+interface AuthUsageEntry {
+  box: string;
+  login: string;
+  requests: number;
+}
+
 interface PresetRow extends ProviderPreset {
+  label: string;
+  linkLabel: string;
+  linkHref: string;
+}
+
+interface KeySlotRow {
+  slot: string;
   label: string;
   linkLabel: string;
   linkHref: string;
@@ -36,9 +45,49 @@ interface AgentAuthSpec {
     linkLabel: string;
     linkHref: string;
   };
+  keySlots?: KeySlotRow[];
   protocols: Array<"anthropic" | "openai">;
   presets: PresetRow[];
 }
+
+const MULTI_PROVIDER_SLOTS: KeySlotRow[] = [
+  {
+    slot: "anthropic",
+    label: "Anthropic API key",
+    linkLabel: "Get a key",
+    linkHref: "https://console.anthropic.com/settings/keys",
+  },
+  {
+    slot: "openai",
+    label: "OpenAI API key",
+    linkLabel: "Get a key",
+    linkHref: "https://platform.openai.com/api-keys",
+  },
+  {
+    slot: "openrouter",
+    label: "OpenRouter API key",
+    linkLabel: "Get a key",
+    linkHref: "https://openrouter.ai/settings/keys",
+  },
+  {
+    slot: "gemini",
+    label: "Google AI Studio API key",
+    linkLabel: "Get a key",
+    linkHref: "https://aistudio.google.com/apikey",
+  },
+  {
+    slot: "xai",
+    label: "xAI API key",
+    linkLabel: "Get a key",
+    linkHref: "https://console.x.ai/",
+  },
+  {
+    slot: "mistral",
+    label: "Mistral API key",
+    linkLabel: "Get a key",
+    linkHref: "https://console.mistral.ai/api-keys",
+  },
+];
 
 const PRESET_OPENROUTER_ANTHROPIC: PresetRow = {
   name: "openrouter",
@@ -65,15 +114,6 @@ const PRESET_VERCEL: PresetRow = {
   baseURL: "https://ai-gateway.vercel.sh",
   linkLabel: "Get a key",
   linkHref: "https://vercel.com/dashboard",
-};
-
-const PRESET_OPENAI: PresetRow = {
-  name: "openai",
-  label: "OpenAI API key",
-  protocol: "openai",
-  baseURL: "https://api.openai.com/v1",
-  linkLabel: "Get a key",
-  linkHref: "https://platform.openai.com/api-keys",
 };
 
 const PRESET_DEEPSEEK_ANTHROPIC: PresetRow = {
@@ -130,24 +170,16 @@ const AGENT_SPECS: Record<string, AgentAuthSpec> = {
   pi: {
     displayName: "pi",
     mode: "multi",
-    apiKey: {
-      label: "Anthropic API key",
-      linkLabel: "Get a key",
-      linkHref: "https://console.anthropic.com/settings/keys",
-    },
+    keySlots: MULTI_PROVIDER_SLOTS,
     protocols: ["anthropic", "openai"],
-    presets: [PRESET_OPENAI, PRESET_OPENROUTER_OPENAI, PRESET_VERCEL, PRESET_DEEPSEEK_OPENAI],
+    presets: [PRESET_VERCEL, PRESET_DEEPSEEK_OPENAI],
   },
   opencode: {
     displayName: "OpenCode",
     mode: "multi",
-    apiKey: {
-      label: "Anthropic API key",
-      linkLabel: "Get a key",
-      linkHref: "https://console.anthropic.com/settings/keys",
-    },
+    keySlots: MULTI_PROVIDER_SLOTS,
     protocols: ["anthropic", "openai"],
-    presets: [PRESET_OPENAI, PRESET_OPENROUTER_OPENAI, PRESET_VERCEL, PRESET_DEEPSEEK_OPENAI],
+    presets: [PRESET_VERCEL, PRESET_DEEPSEEK_OPENAI],
   },
   agy: {
     displayName: "Antigravity",
@@ -167,12 +199,13 @@ const AGENT_SPECS: Record<string, AgentAuthSpec> = {
 
 const AGENT_ORDER = ["claude", "codex", "pi", "opencode", "agy"];
 
-function specFor(agent: AgentInfo): AgentAuthSpec {
+function specFor(agent: AgentInfo, hasOAuth: boolean): AgentAuthSpec {
   const known = AGENT_SPECS[agent.name.toLowerCase()];
   if (known) return known;
   return {
     displayName: agent.name,
     mode: "single",
+    ...(hasOAuth ? { oauth: { label: "OAuth sign-in" } } : {}),
     apiKey: {
       label: `${agent.name} API key`,
       linkLabel: "Add key",
@@ -244,6 +277,81 @@ function RemoveIconButton({
   );
 }
 
+const profileItemClass =
+  "flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2 text-left text-[12.5px] text-ink outline-none select-none transition-colors duration-100 data-focused:bg-surface-3 data-hovered:bg-surface-3";
+
+function ProfileMenu({
+  title,
+  entry,
+  profiles,
+  onAddProfile,
+  onRemove,
+}: {
+  title: string;
+  entry: AuthEntry;
+  profiles: AuthEntry[];
+  onAddProfile: () => void;
+  onRemove: (entry: AuthEntry) => void;
+}) {
+  const isOAuth = entry.kind === "oauth";
+  const label = profiles.length > 0 ? `default (+${profiles.length})` : "default";
+  return (
+    <MenuTrigger>
+      <Button className="group inline-flex h-9 cursor-pointer items-center gap-2 rounded-[2px] border border-transparent px-2.5 font-mono text-[12px] text-ink-2 transition-colors data-hovered:border-line-2 data-hovered:bg-surface-2 data-hovered:text-ink aria-expanded:border-line-2 aria-expanded:bg-surface-2 aria-expanded:text-ink">
+        <span>{label}</span>
+        <ChevronDown className="h-4 w-4 shrink-0 text-ink-3 transition-transform duration-150 group-aria-expanded:rotate-180" />
+      </Button>
+      <Popover
+        placement="bottom end"
+        offset={4}
+        className="min-w-[230px] border border-line-2 bg-surface text-ink shadow-lg outline-none"
+      >
+        <div className="border-b border-line px-3.5 py-2 text-[11.5px] text-ink-3">{title}</div>
+        <div className="divide-y divide-line border-b border-line">
+          <div className="flex items-center justify-between gap-3 px-3.5 py-2 font-mono text-[12px]">
+            <span className="truncate text-ink">{entry.name}</span>
+            <span className="shrink-0 text-[11px] text-ink-3">default</span>
+          </div>
+          {profiles.map((p) => (
+            <div key={p.name} className="flex items-center justify-between gap-3 px-3.5 py-2 font-mono text-[12px]">
+              <span className="truncate text-ink-2">{p.name}</span>
+              <button
+                type="button"
+                onClick={() => onRemove(p)}
+                title={`Remove ${p.name}`}
+                aria-label={`Remove ${p.name}`}
+                className="inline-flex h-6 w-6 items-center justify-center rounded-[2px] text-ink-3 hover:bg-err-bg hover:text-err"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+        <Menu className="py-1 outline-none">
+          <MenuItem id="add-profile" textValue="Add profile" onAction={onAddProfile} className={profileItemClass}>
+            <Plus className="h-4 w-4 text-ink-2" />
+            Add profile
+          </MenuItem>
+          {removalOf(entry) && (
+            <>
+              <Separator className="my-1 h-px bg-line" />
+              <MenuItem
+                id="remove-default"
+                textValue={isOAuth ? "Log out" : "Remove key"}
+                onAction={() => onRemove(entry)}
+                className={`${profileItemClass} text-err data-focused:bg-err-bg data-hovered:bg-err-bg`}
+              >
+                {isOAuth ? <LogOut className="h-4 w-4" /> : <Trash2 className="h-4 w-4" />}
+                {isOAuth ? "Log out" : "Remove key"}
+              </MenuItem>
+            </>
+          )}
+        </Menu>
+      </Popover>
+    </MenuTrigger>
+  );
+}
+
 function ActiveMeta({ entry, requests }: { entry: AuthEntry; requests: number }) {
   const showHealth = entry.health === "expired" || entry.health === "revoked";
   return (
@@ -279,7 +387,7 @@ export function AgentsAuthCards({
   loading: boolean;
   removing: string | null;
   onLogin: (adapter: string) => void;
-  onAddAPIKey: (agent?: string) => void;
+  onAddAPIKey: (agent?: string, profile?: string) => void;
   onAddProvider: (preset?: ProviderPreset) => void;
   onRemove: (entry: AuthEntry) => void;
 }) {
@@ -328,14 +436,15 @@ export function AgentsAuthCards({
       e.kind !== "provider" &&
       !agentNames.has(e.adapter || (e.name.split(":")[0] ?? e.name)),
   );
-  const ghEntry = otherEntries.find((e) => e.name === "gh" || e.adapter === "gh");
-  const extraOtherEntries = otherEntries.filter((e) => e !== ghEntry);
+  const ghEntry = otherEntries.find((e) => e.name === "gh");
+  const ghProfiles = otherEntries.filter((e) => e !== ghEntry && (e.adapter === "gh" || e.name.startsWith("gh:")));
+  const extraOtherEntries = otherEntries.filter((e) => e !== ghEntry && !ghProfiles.includes(e));
 
   return (
     <div className="space-y-6">
       <div className="space-y-2.5">
         {sortedAgents.map((agent) => {
-          const spec = specFor(agent);
+          const spec = specFor(agent, oauthReady.has(agent.name));
           const isOpen = expanded.has(agent.name);
           const agentEntries = entries.filter(
             (e) =>
@@ -344,8 +453,24 @@ export function AgentsAuthCards({
           );
           const defaultEntry = agentEntries.find((e) => e.name === agent.name);
           const profileEntries = agentEntries.filter((e) => e.name !== agent.name);
+          const oauthProfiles = profileEntries.filter((e) => e.kind === "oauth");
+          const apiKeyProfiles = profileEntries.filter((e) => e.kind === "api_key");
           const oauthEntry = defaultEntry?.kind === "oauth" ? defaultEntry : undefined;
           const apiKeyEntry = defaultEntry?.kind === "api_key" ? defaultEntry : undefined;
+          const slotRows = (spec.keySlots ?? []).map((row) => {
+            // Backwards-compatible: legacy default `<agent>` key satisfies the `anthropic` slot.
+            const match =
+              profileEntries.find((e) => e.profile === row.slot || e.name === `${agent.name}:${row.slot}`) ??
+              (row.slot === "anthropic" ? apiKeyEntry : undefined);
+            return { row, entry: match };
+          });
+          const slotMatchedNames = new Set(slotRows.flatMap((r) => (r.entry ? [r.entry.name] : [])));
+          const standaloneProfiles = profileEntries.filter(
+            (e) =>
+              !slotMatchedNames.has(e.name) &&
+              !(e.kind === "oauth" && oauthEntry && oauthEntry.health !== "missing") &&
+              !(e.kind === "api_key" && apiKeyEntry && !spec.keySlots),
+          );
           const canOAuth = Boolean(spec.oauth && oauthReady.has(agent.name));
 
           const compatibleProviders = providerEntries.filter(
@@ -370,11 +495,13 @@ export function AgentsAuthCards({
           const totalMethods =
             (canOAuth ? 1 : 0) +
             (spec.apiKey ? 1 : 0) +
+            slotRows.length +
             presetRows.length +
             extraProviders.length;
           const enabledMethods =
             (oauthEntry && isHealthy(oauthEntry) ? 1 : 0) +
-            (apiKeyEntry && isHealthy(apiKeyEntry) ? 1 : 0) +
+            (spec.apiKey && apiKeyEntry && isHealthy(apiKeyEntry) ? 1 : 0) +
+            slotRows.filter((r) => r.entry && isHealthy(r.entry)).length +
             presetRows.filter((r) => r.entry && isHealthy(r.entry)).length +
             extraProviders.filter((p) => isHealthy(p)).length;
 
@@ -421,7 +548,7 @@ export function AgentsAuthCards({
                 className="inset-focus flex w-full items-center gap-3.5 px-5 py-4 text-left transition-colors hover:bg-surface-2"
               >
                 <ChevronRight
-                  className={`h-4 w-4 shrink-0 text-ink-3 transition-transform duration-150 ${
+                  className={`h-5.5 w-5.5 shrink-0 text-ink-2 transition-transform duration-200 ease-out ${
                     isOpen ? "rotate-90 text-ink" : ""
                   }`}
                 />
@@ -445,7 +572,7 @@ export function AgentsAuthCards({
                     <span>{spec.mode === "multi" ? "Auth methods" : "Auth method"}</span>
                     <span>
                       {spec.mode === "multi"
-                        ? "any combination · custom providers use --provider"
+                        ? "any combination · each one unlocks its models"
                         : "one at a time for default · profiles & --provider also supported"}
                     </span>
                   </div>
@@ -481,17 +608,63 @@ export function AgentsAuthCards({
                               </button>
                             )}
                           {oauthEntry && oauthEntry.health !== "missing" && (
-                            <RemoveIconButton
-                              entry={oauthEntry}
-                              removing={removing === oauthEntry.name}
-                              onRemove={onRemove}
-                            />
+                            <>
+                              <ProfileMenu
+                                title={spec.oauth.label}
+                                entry={oauthEntry}
+                                profiles={oauthProfiles}
+                                onAddProfile={() => onLogin(agent.name)}
+                                onRemove={onRemove}
+                              />
+                              <RemoveIconButton
+                                entry={oauthEntry}
+                                removing={removing === oauthEntry.name}
+                                onRemove={onRemove}
+                              />
+                            </>
                           )}
                         </div>
                       </div>
                     )}
 
-                    {/* Direct API key row */}
+                    {/* Multi-provider simultaneous API key slots (opencode, pi) */}
+                    {slotRows.map(({ row, entry }) => (
+                      <div
+                        key={row.slot}
+                        className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 ${
+                          entry && isHealthy(entry) ? "bg-accent-bg" : "bg-surface"
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span className="text-[13.5px] text-ink">{row.label}</span>
+                          {entry && (
+                            <ActiveMeta entry={entry} requests={requestCount(usage, entry.name)} />
+                          )}
+                        </div>
+                        <div className="flex items-center gap-3">
+                          {!entry && <ExternalLinkHint label={row.linkLabel} href={row.linkHref} />}
+                          {entry ? (
+                            <RemoveIconButton
+                              entry={entry}
+                              removing={removing === entry.name}
+                              onRemove={onRemove}
+                            />
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onAddAPIKey(agent.name, row.slot)}
+                              aria-label={`Add ${row.label}`}
+                              title={`Add ${row.label}`}
+                              className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-surface-2 hover:text-ink"
+                            >
+                              <Plus className="h-4.5 w-4.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+
+                    {/* Direct API key row (single-provider agents) */}
                     {spec.apiKey && (
                       <div
                         className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 ${
@@ -509,11 +682,20 @@ export function AgentsAuthCards({
                             <ExternalLinkHint label={spec.apiKey.linkLabel} href={spec.apiKey.linkHref} />
                           )}
                           {apiKeyEntry ? (
-                            <RemoveIconButton
-                              entry={apiKeyEntry}
-                              removing={removing === apiKeyEntry.name}
-                              onRemove={onRemove}
-                            />
+                            <>
+                              <ProfileMenu
+                                title={spec.apiKey.label}
+                                entry={apiKeyEntry}
+                                profiles={apiKeyProfiles}
+                                onAddProfile={() => onAddAPIKey(agent.name)}
+                                onRemove={onRemove}
+                              />
+                              <RemoveIconButton
+                                entry={apiKeyEntry}
+                                removing={removing === apiKeyEntry.name}
+                                onRemove={onRemove}
+                              />
+                            </>
                           ) : (
                             <button
                               type="button"
@@ -529,8 +711,8 @@ export function AgentsAuthCards({
                       </div>
                     )}
 
-                    {/* Extra named profiles (<agent>:<profile>) */}
-                    {profileEntries.map((entry) => (
+                    {/* Extra named profiles (<agent>:<profile>) when their kind has no active default row */}
+                    {standaloneProfiles.map((entry) => (
                       <div
                         key={entry.name}
                         className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 ${
@@ -696,11 +878,20 @@ export function AgentsAuthCards({
                 </button>
               )}
               {ghEntry && ghEntry.health !== "missing" && (
-                <RemoveIconButton
-                  entry={ghEntry}
-                  removing={removing === ghEntry.name}
-                  onRemove={onRemove}
-                />
+                <>
+                  <ProfileMenu
+                    title="GitHub"
+                    entry={ghEntry}
+                    profiles={ghProfiles}
+                    onAddProfile={() => (ghEntry.kind === "oauth" ? onLogin("gh") : onAddAPIKey("gh"))}
+                    onRemove={onRemove}
+                  />
+                  <RemoveIconButton
+                    entry={ghEntry}
+                    removing={removing === ghEntry.name}
+                    onRemove={onRemove}
+                  />
+                </>
               )}
             </div>
           </div>

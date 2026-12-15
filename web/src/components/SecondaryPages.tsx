@@ -10,7 +10,6 @@ import {
   PixelCopy as Copy,
   PixelPause as Pause,
   PixelPlay as Play,
-  PixelKey as KeyRound,
   PixelPlus as Plus,
   PixelRefresh as RefreshCw,
   PixelShield as ShieldCheck,
@@ -1535,7 +1534,7 @@ function WebhooksSection({ onNotify }: { onNotify: (msg: string) => void }) {
 
 export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
   const [sealing, setSealing] = useState<
-    | { mode: "api_key"; agent?: string | undefined }
+    | { mode: "api_key"; agent?: string | undefined; profile?: string | undefined }
     | { mode: "provider"; preset?: ProviderPreset | undefined }
     | null
   >(null);
@@ -1599,6 +1598,7 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
           mode={sealing.mode}
           agents={[...agents.map((a) => a.name), "gh"]}
           initialAgent={sealing.mode === "api_key" ? sealing.agent : undefined}
+          initialProfile={sealing.mode === "api_key" ? sealing.profile : undefined}
           initialProvider={sealing.mode === "provider" ? sealing.preset : undefined}
           onClose={() => setSealing(null)}
           onSealed={(entry) => {
@@ -1623,42 +1623,17 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
         <div>
           <h1 className="text-[18px] font-medium tracking-[-0.01em]">Agents &amp; Proxying</h1>
           <p className="mt-1 text-[13.5px] text-ink-2">
-            Auth v2 zero-secret broker and coding agent adapters with synced skills.
+            OAuth tokens and API keys stay sealed on hutchd; the proxy injects them on the wire.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setLoggingIn("")}
-            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
-          >
-            <KeyRound className="h-3.5 w-3.5" />
-            Log in
-          </button>
-          <button
-            type="button"
-            onClick={() => setSealing({ mode: "api_key" })}
-            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            API key
-          </button>
-          <button
-            type="button"
-            onClick={() => void load()}
-            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            Refresh
-          </button>
-        </div>
-      </div>
-
-      <div className="flex items-center gap-2.5 rounded-[2px] border border-line bg-surface-2 px-5 py-4 text-[13.5px] text-ink-2">
-        <ShieldCheck className="h-4 w-4 shrink-0 text-ok-dot" />
-        <span>
-          <strong className="font-medium text-ink">0 secrets in boxes.</strong> OAuth tokens and API keys remain sealed on hutchd and are injected on the wire by the per-box HTTPS proxy.
-        </span>
+        <button
+          type="button"
+          onClick={() => void load()}
+          className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+          Refresh
+        </button>
       </div>
 
       <AgentsAuthCards
@@ -1669,7 +1644,7 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
         loading={loading}
         removing={removing}
         onLogin={(adapter) => setLoggingIn(adapter)}
-        onAddAPIKey={(agent) => setSealing({ mode: "api_key", agent })}
+        onAddAPIKey={(agent, profile) => setSealing({ mode: "api_key", agent, profile })}
         onAddProvider={(preset) => setSealing({ mode: "provider", preset })}
         onRemove={(entry) => void remove(entry)}
       />
