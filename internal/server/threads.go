@@ -85,7 +85,7 @@ func (s *Server) threadNew(ctx context.Context, params json.RawMessage, _ *rpc.O
 	if err := s.writeFiles(ctx, w, p.Box, launch.files); err != nil {
 		return nil, fmt.Errorf("provider files: %w", err)
 	}
-	var unset []string
+	var unset, own []string
 	if agent != "" {
 		creds, err := s.store.boxCredentials(p.Box)
 		if err != nil {
@@ -94,13 +94,17 @@ func (s *Server) threadNew(ctx context.Context, params json.RawMessage, _ *rpc.O
 		if unset, err = s.foreignAuthEnv(creds, agent, set); err != nil {
 			return nil, err
 		}
+		if own, err = s.ownAuthEnv(creds, agent); err != nil {
+			return nil, err
+		}
 	}
-	if len(launch.env) > 0 || len(unset) > 0 {
+	if len(launch.env) > 0 || len(unset) > 0 || len(own) > 0 {
 		pre := []string{"env"}
 		for _, n := range unset {
 			pre = append(pre, "-u", n)
 		}
-		argv = append(append(pre, launch.env...), argv...)
+		// The agent's own keys, then the provider's: a custom provider still wins.
+		argv = append(append(append(pre, own...), launch.env...), argv...)
 	}
 	prompt := agents.Title(p.Agent, p.Cmd, p.Prompt)
 	if p.Resume != "" {

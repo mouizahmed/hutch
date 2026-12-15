@@ -1454,3 +1454,59 @@ func TestMultiProviderSimultaneousAPIKeys(t *testing.T) {
 		t.Fatalf("opencode agentInfo = %+v, want authenticated with 6 api_keys slots", ocInfo)
 	}
 }
+
+// Two agents' keys can share a variable (Codex's OPENAI_API_KEY and OpenCode's
+// openai slot), and /etc/hutch/env is box-wide with the last line winning; a
+// thread's launch sets its own agent's value, so each runs on its own key.
+func TestOwnAuthEnvKeepsEachAgentOnItsOwnKey(t *testing.T) {
+	ctx := t.Context()
+	s, err := New(Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	placeholder := map[string]string{}
+	for _, name := range []string{"codex", "opencode", "opencode:anthropic", "opencode:openai", "pi:openai", "agy", "opencode:gemini"} {
+		raw, _ := json.Marshal(api.AuthSetParams{Name: name, Kind: "api_key", APIKey: "sk-real-" + strings.ReplaceAll(name, ":", "-") + "-00000000"})
+		if _, err := s.authSet(ctx, raw, nil); err != nil {
+			t.Fatalf("authSet %s: %v", name, err)
+		}
+		secs, err := s.authSecrets(name)
+		if err != nil || len(secs) == 0 || len(secs[0].Placeholders) == 0 {
+			t.Fatalf("authSecrets %s = %v, %v", name, secs, err)
+		}
+		placeholder[name] = secs[0].Placeholders[0]
+	}
+	box, err := s.authEnvForBox([]string{"*"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// resolve is what a launched agent sees: the box's env, then its launch's
+	// own lines, the later of each name winning.
+	resolve := func(agent string) map[string]string {
+		own, err := s.ownAuthEnv([]string{"*"}, agent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		env := map[string]string{}
+		for _, l := range append(slices.Clone(box), own...) {
+			k, v, _ := strings.Cut(l, "=")
+			env[k] = v
+		}
+		return env
+	}
+	for _, tc := range []struct{ agent, env, login string }{
+		{"codex", "OPENAI_API_KEY", "codex"},
+		{"opencode", "OPENAI_API_KEY", "opencode:openai"},
+		{"pi", "OPENAI_API_KEY", "pi:openai"},
+		{"agy", "GEMINI_API_KEY", "agy"},
+		{"opencode", "GEMINI_API_KEY", "opencode:gemini"},
+		{"opencode", "ANTHROPIC_API_KEY", "opencode:anthropic"}, // a declared slot beats the default key
+	} {
+		if got := resolve(tc.agent)[tc.env]; got != placeholder[tc.login] {
+			t.Errorf("%s's %s = %q, want %s's %q", tc.agent, tc.env, got, tc.login, placeholder[tc.login])
+		}
+	}
+	if own, _ := s.ownAuthEnv([]string{"opencode"}, "codex"); len(own) != 0 {
+		t.Errorf("codex not granted, own env = %v, want none", own)
+	}
+}

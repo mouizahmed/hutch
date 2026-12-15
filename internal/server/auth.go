@@ -565,6 +565,48 @@ func (s *Server) foreignAuthEnv(creds []string, agent string, set agents.Set) ([
 	return slices.DeleteFunc(foreign, func(n string) bool { return own[n] }), nil
 }
 
+// ownAuthEnv is KEY=VALUE lines (placeholders only) for a launch of agent: the
+// variables its own API-key logins granted to creds set, where /etc/hutch/env
+// would give it another login's value. The file is box-wide and its last line
+// wins, and two agents can use the same variable: Codex's OPENAI_API_KEY and
+// OpenCode's openai slot, Antigravity's GEMINI_API_KEY and the gemini slots.
+// Without this a Codex thread would run on OpenCode's key. Among one agent's
+// logins the later ID wins, as in the file, so a declared slot
+// (opencode:anthropic) beats the agent's default key.
+func (s *Server) ownAuthEnv(creds []string, agent string) ([]string, error) {
+	recs, err := s.authRecords()
+	if err != nil {
+		return nil, err
+	}
+	file, own := map[string]string{}, map[string]string{}
+	for _, r := range recs {
+		if r.Kind != "api_key" || r.Env == "" || !keys.Granted(creds, r.grantKey()) {
+			continue
+		}
+		secs, err := s.authSecrets(r.ID)
+		if err != nil || len(secs) == 0 || len(secs[0].Placeholders) == 0 {
+			continue
+		}
+		vars := map[string]string{r.Env: secs[0].Placeholders[0]}
+		if r.BaseURL != "" && r.BaseURLEnv != "" {
+			vars[r.BaseURLEnv] = r.BaseURL
+		}
+		for k, v := range vars {
+			file[k] = v
+			if r.Adapter == agent {
+				own[k] = v
+			}
+		}
+	}
+	var lines []string
+	for _, k := range slices.Sorted(maps.Keys(own)) {
+		if file[k] != own[k] {
+			lines = append(lines, k+"="+own[k])
+		}
+	}
+	return lines, nil
+}
+
 // pushAuthEnv updates /etc/hutch/env on running boxes granted authID.
 func (s *Server) pushAuthEnv(ctx context.Context, authID string) {
 	boxes, err := s.store.boxes()
