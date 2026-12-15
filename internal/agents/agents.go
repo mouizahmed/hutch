@@ -50,6 +50,10 @@ type Adapter struct {
 	Model      string   `toml:"model"`
 	Models     []string `toml:"models"`
 	ListModels string   `toml:"list_models"`
+	// ModelsFrom, for an agent with no list command, takes its list from other
+	// agents' own lists: the IDs every one of them that has a list names under
+	// Prefix, without it (Claude Code's from pi's and OpenCode's anthropic/...).
+	ModelsFrom *ModelsFrom `toml:"models_from"`
 	// ModelEnv, when set, chooses the model of an interactive start instead of
 	// Model: one NAME=value environment variable with {model}, for an agent whose
 	// interactive command takes no model argument (OpenCode 2).
@@ -93,6 +97,13 @@ type Adapter struct {
 
 	// NoCustomProviders opts out of --provider. Empty Protocols alone allows any protocol.
 	NoCustomProviders bool `toml:"no_custom_providers"`
+}
+
+// ModelsFrom names the agents whose own model lists another agent's comes from,
+// and the prefix those lists give its models.
+type ModelsFrom struct {
+	Agents []string `toml:"agents"`
+	Prefix string   `toml:"prefix"`
 }
 
 // APIKeySpec declares env-var API key auth for an adapter, keeping real keys
@@ -364,6 +375,9 @@ func Parse(source string, data []byte) (*Adapter, error) {
 	}
 	if name, _, ok := strings.Cut(a.ModelEnv, "="); a.ModelEnv != "" && (!ok || !validEnvName(name) || !strings.Contains(a.ModelEnv, "{model}") || a.Model == "") {
 		return nil, fmt.Errorf("%s: model_env needs NAME=value with {model}, and model for headless runs", source)
+	}
+	if m := a.ModelsFrom; m != nil && (len(m.Agents) == 0 || m.Prefix == "" || a.ListModels != "" || a.Model == "") {
+		return nil, fmt.Errorf("%s: models_from needs agents and prefix, and model; not with list_models", source)
 	}
 	if len(a.Models) > 0 && a.Model == "" {
 		return nil, fmt.Errorf("%s: models needs model, the arguments that choose one", source)

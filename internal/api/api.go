@@ -879,8 +879,9 @@ type ModelList struct {
 	// Agents are the agents that can use this login or provider.
 	Agents []string `json:"agents"`
 	// Source is where the list came from: "agent" (the agent's own list
-	// command), "provider" (the provider's model list) or "adapter" (the
-	// adapter's models, when neither is available; Note says why).
+	// command), "catalog" (other agents' own lists, for an agent with none, like
+	// Claude Code), "provider" (the provider's model list) or "adapter" (the
+	// adapter's models, when none is available; Note says why).
 	Source string  `json:"source"`
 	Note   string  `json:"note,omitempty"`
 	Models []Model `json:"models"`

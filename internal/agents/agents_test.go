@@ -336,3 +336,19 @@ func TestMultiProviderAPIKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestModelsFrom(t *testing.T) {
+	if m := Builtin()["claude"].ModelsFrom; m == nil || m.Prefix != "anthropic/" || len(m.Agents) == 0 {
+		t.Fatalf("claude models_from = %+v", m)
+	}
+	for _, bad := range []struct{ name, toml string }{
+		{"no prefix", `name = "x"` + "\n" + `start = "x"` + "\n" + `model = "-m {model}"` + "\n" + `models_from = { agents = ["pi"] }`},
+		{"no agents", `name = "x"` + "\n" + `start = "x"` + "\n" + `model = "-m {model}"` + "\n" + `models_from = { prefix = "a/" }`},
+		{"no model", `name = "x"` + "\n" + `start = "x"` + "\n" + `models_from = { agents = ["pi"], prefix = "a/" }`},
+		{"with list_models", `name = "x"` + "\n" + `start = "x"` + "\n" + `model = "-m {model}"` + "\n" + `list_models = "x models"` + "\n" + `models_from = { agents = ["pi"], prefix = "a/" }`},
+	} {
+		if _, err := Parse(bad.name, []byte(bad.toml)); err == nil {
+			t.Errorf("Parse(%s) succeeded, want error", bad.name)
+		}
+	}
+}

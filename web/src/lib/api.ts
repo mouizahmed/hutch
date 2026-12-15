@@ -758,7 +758,7 @@ export interface ModelList {
   kind: "oauth" | "api_key" | "provider" | "agent";
   protocol?: string;
   agents: string[];
-  source: "agent" | "provider" | "adapter";
+  source: "agent" | "catalog" | "provider" | "adapter";
   note?: string;
   models: Array<{ id: string; agents: string[] }>;
 }
