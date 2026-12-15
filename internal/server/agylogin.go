@@ -60,9 +60,16 @@ func jwtEmail(idToken string) string {
 	}
 	var claims struct {
 		Email string `json:"email"`
+		// OpenAI's ID tokens may carry it in their profile claim instead.
+		Profile struct {
+			Email string `json:"email"`
+		} `json:"https://api.openai.com/profile"`
 	}
 	if json.Unmarshal(payload, &claims) != nil {
 		return ""
 	}
-	return claims.Email
+	if claims.Email != "" {
+		return claims.Email
+	}
+	return claims.Profile.Email
 }

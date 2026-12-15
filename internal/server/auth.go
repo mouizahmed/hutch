@@ -67,7 +67,10 @@ type authMeta struct {
 	ClientID     string           `json:"client_id,omitempty"`
 	ClientSecret string           `json:"client_secret,omitempty"`
 	Flow         agents.OAuthFlow `json:"flow,omitempty"`
-	Updated      time.Time        `json:"updated,omitempty"`
+	// Account is who the login is for (an email or username), when the login
+	// keeps no files that say so.
+	Account string    `json:"account,omitempty"`
+	Updated time.Time `json:"updated,omitempty"`
 }
 
 type oauthSession struct {
@@ -370,6 +373,11 @@ func (s *Server) authRecordFor(p *api.AuthSetParams) (authRecord, error) {
 // storeAuth seals the key for rec and pushes it to the proxies and boxes.
 func (s *Server) storeAuth(ctx context.Context, rec authRecord, apiKey string) (api.AuthEntry, error) {
 	id := rec.ID
+	// Asked before taking the lock: GitHub can take a while to answer.
+	ghUser := ""
+	if id == "gh" {
+		ghUser = githubLogin(ctx, apiKey)
+	}
 
 	s.keysMu.Lock()
 	if prev, _ := s.authRecord(id); prev != nil && !prev.Created.IsZero() {
@@ -398,7 +406,7 @@ func (s *Server) storeAuth(ctx context.Context, rec authRecord, apiKey string) (
 	// If this is GitHub's default login, also synthesize ~/.config/gh/hosts.yml so
 	// both `gh` and `git push` work seamlessly using only the placeholder in boxes.
 	if id == "gh" {
-		ghFiles := synthesizeGHFiles(apiKey)
+		ghFiles := synthesizeGHFiles(apiKey, ghUser)
 		ghData, _ := json.Marshal(ghFiles)
 		ghSecBytes, _ := json.Marshal([]keys.Secret{{Key: keys.Norm("oauth_token"), Real: apiKey, Placeholders: sec.Placeholders}})
 		updates[credentialsPrefix+"gh"] = ghData
@@ -429,8 +437,13 @@ func (s *Server) storeAuth(ctx context.Context, rec authRecord, apiKey string) (
 	}, nil
 }
 
-func synthesizeGHFiles(token string) []guestproto.File {
+// synthesizeGHFiles is gh's hosts.yml for a token, naming user when it's known,
+// as gh's own login does.
+func synthesizeGHFiles(token, user string) []guestproto.File {
 	yml := fmt.Sprintf("github.com:\n    oauth_token: %s\n    git_protocol: https\n", token)
+	if user != "" {
+		yml += fmt.Sprintf("    user: %s\n", user)
+	}
 	return []guestproto.File{{Path: "~/.config/gh/hosts.yml", Mode: 0o600, Data: []byte(yml)}}
 }
 
@@ -1128,7 +1141,7 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 	var files []guestproto.File
 	switch id {
 	case "gh":
-		files = synthesizeGHFiles(tok.AccessToken)
+		files = synthesizeGHFiles(tok.AccessToken, githubLogin(ctx, tok.AccessToken))
 	case "agy":
 		if files, err = agyLoginFiles(tok); err != nil {
 			return api.AuthEntry{}, err
@@ -1194,7 +1207,11 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 			return api.AuthEntry{}, err
 		}
 	}
-	_ = s.putAuthMeta(id, authMeta{ExpiresAt: tok.ExpiresAt, ClientID: sess.clientID(), ClientSecret: sess.clientSecret(), Flow: sess.flow})
+	account := loginAccount(files)
+	if account == "" {
+		account = jwtEmail(tok.IDToken)
+	}
+	_ = s.putAuthMeta(id, authMeta{ExpiresAt: tok.ExpiresAt, ClientID: sess.clientID(), ClientSecret: sess.clientSecret(), Flow: sess.flow, Account: account})
 	s.keysMu.Unlock()
 
 	s.loginWorks(id)
@@ -1225,6 +1242,35 @@ func (s *Server) authStatus(_ context.Context, _ json.RawMessage, _ *rpc.Out) (a
 		return nil, err
 	}
 	return api.AuthStatusResult{Entries: entries}, nil
+}
+
+// recordAccount is who a login with an auth record is for: an OAuth login's
+// account as signed in, or for gh's API key the user its hosts.yml names.
+// API keys and providers have none.
+func (s *Server) recordAccount(r authRecord, credByPart map[string]api.Credentials) string {
+	if r.ID == "gh" {
+		if c, ok := credByPart["gh"]; ok {
+			return s.filesAccount("gh", c.Files)
+		}
+	}
+	if r.Kind != "oauth" {
+		return ""
+	}
+	m, _ := s.authMeta(r.ID)
+	return m.Account
+}
+
+// filesAccount is who a login kept as files is for: what its files say, or for
+// a gh login from before hutchd recorded users, the user it looked up since.
+func (s *Server) filesAccount(name string, files []guestproto.File) string {
+	if account := loginAccount(files); account != "" {
+		return account
+	}
+	if name == "gh" {
+		s.backfillGHAccount()
+	}
+	m, _ := s.authMeta(name)
+	return m.Account
 }
 
 func (s *Server) collectAuthStatus() ([]api.AuthEntry, error) {
@@ -1280,6 +1326,7 @@ func (s *Server) collectAuthStatus() ([]api.AuthEntry, error) {
 				Hosts:     rec.Hosts,
 				ExpiresAt: exp,
 				Updated:   rec.Updated,
+				Account:   s.recordAccount(rec, credByPart),
 			})
 			continue
 		}
@@ -1294,6 +1341,7 @@ func (s *Server) collectAuthStatus() ([]api.AuthEntry, error) {
 				Hosts:     a.EffectiveHosts(),
 				ExpiresAt: exp,
 				Updated:   c.Updated,
+				Account:   s.filesAccount(a.Name, c.Files),
 			})
 			continue
 		}
@@ -1330,6 +1378,7 @@ func (s *Server) collectAuthStatus() ([]api.AuthEntry, error) {
 			Hosts:     r.Hosts,
 			ExpiresAt: exp,
 			Updated:   r.Updated,
+			Account:   s.recordAccount(r, credByPart),
 		})
 	}
 

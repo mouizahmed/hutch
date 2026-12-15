@@ -95,6 +95,8 @@ type Server struct {
 
 	// keysMu orders changes to the keys proxy's state and the pushes of its table.
 	keysMu sync.Mutex
+	// ghAccountOnce asks GitHub once per run for the user of a gh login that names none.
+	ghAccountOnce sync.Once
 	// superseded is the lead record of a higher term, once one replaced this
 	// machine's; leadMu orders reading and writing the record.
 	superseded atomic.Pointer[link.Record]

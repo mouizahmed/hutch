@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -83,7 +84,7 @@ func authCommands() *cobra.Command {
 				fmt.Println("No auth entries configured.")
 				return nil
 			}
-			writeTable("NAME\tMODE\tHEALTH\tEXPIRES\tTARGET", func(w io.Writer) {
+			writeTable("NAME\tMODE\tHEALTH\tACCOUNT\tEXPIRES\tTARGET", func(w io.Writer) {
 				for _, e := range res.Entries {
 					exp := "-"
 					if !e.ExpiresAt.IsZero() {
@@ -97,7 +98,8 @@ func authCommands() *cobra.Command {
 					if e.BaseURL != "" {
 						target = e.BaseURL
 					}
-					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", e.Name, e.Kind, e.Health, exp, target)
+					account := cmp.Or(e.Account, "-")
+					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", e.Name, e.Kind, e.Health, account, exp, target)
 				}
 			})
 			return nil
