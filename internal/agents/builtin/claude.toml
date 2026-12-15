@@ -9,6 +9,9 @@ headless_resume = "claude -p --resume {session_id} --output-format stream-json -
 headless_format = "claude-stream-json"
 model       = "--model {model}"
 models      = ["fable", "opus", "sonnet", "haiku"]
+# Claude Code can't list its models, and a subscription sign-in is never sent to
+# Anthropic by hutchd: the IDs come from pi's and OpenCode's own lists.
+models_from = { agents = ["pi", "opencode"], prefix = "anthropic/" }
 sessions    = "~/.claude/projects/**/*.jsonl"
 credentials = [
   { file = "~/.claude/.credentials.json", keys = ["claudeAiOauth"], secrets = ["accessToken", "refreshToken"] },

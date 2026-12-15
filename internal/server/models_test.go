@@ -194,3 +194,87 @@ func TestModelListsClaudeSignInNotCalled(t *testing.T) {
 	}
 	t.Fatal("no claude list")
 }
+
+// Claude Code's IDs come from pi's and OpenCode's own lists, the ones both
+// name under anthropic/, so a subscription sign-in still goes nowhere; an API
+// key's own list replaces them.
+func TestModelListsClaudeCatalog(t *testing.T) {
+	var calls atomic.Int32
+	prov := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Header.Get("X-Api-Key") != "sk-ant-api03-realclaudekey1234567890" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"data": []map[string]string{{"id": "claude-opus-5-5"}}})
+	}))
+	defer prov.Close()
+	s := newTestServer(t)
+	s.authHTTPClient = prov.Client()
+	for name, ids := range map[string][]string{
+		"pi":       {"anthropic/claude-opus-5-5", "anthropic/claude-opus-4-5", "anthropic/claude-sonnet-5-5", "openai/gpt-6.1-sol"},
+		"opencode": {"anthropic/claude-sonnet-5-5", "anthropic/claude-opus-5-5", "anthropic/claude-opus-5-5-fast"},
+	} {
+		data, _ := json.Marshal(ids)
+		if _, _, err := s.store.putLayerPart(agentModelsPrefix+name, -1, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claude := func() api.ModelList {
+		t.Helper()
+		res, err := s.modelLists(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range res.Lists {
+			if l.Name == "claude" {
+				return l
+			}
+		}
+		t.Fatal("no claude list")
+		return api.ModelList{}
+	}
+	ids := func(l api.ModelList) []string {
+		var out []string
+		for _, m := range l.Models {
+			out = append(out, m.ID)
+		}
+		return out
+	}
+
+	if _, _, err := s.store.putLayerPart(credentialsPrefix+"claude", -1, []byte(`[]`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.putLoginSecrets("claude", []keys.Secret{{Key: keys.Norm("accessToken"), Real: "sk-ant-oat01-realaccess1234567890", Placeholders: []string{"sk-ant-oat01-hutch"}}}); err != nil {
+		t.Fatal(err)
+	}
+	l := claude()
+	want := []string{"claude-opus-5-5", "claude-sonnet-5-5", "fable", "opus", "sonnet", "haiku"}
+	if l.Kind != "oauth" || l.Source != "catalog" || l.Note != "" || !slices.Equal(ids(l), want) {
+		t.Fatalf("subscription: claude = %+v", l)
+	}
+	if calls.Load() != 0 {
+		t.Fatal("hutchd called the provider with a subscription sign-in")
+	}
+
+	// An API key lists its own models; a failing one keeps the catalog's.
+	if err := s.store.deleteLayerPart(credentialsPrefix + "claude"); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"sk-ant-api03-realclaudekey1234567890", "sk-ant-api03-wrongclaudekey123456789"} {
+		raw, _ := json.Marshal(api.AuthSetParams{Name: "claude", APIKey: key, BaseURL: prov.URL})
+		if _, err := s.authSet(t.Context(), raw, nil); err != nil {
+			t.Fatal(err)
+		}
+		l = claude()
+		if strings.Contains(key, "wrong") {
+			if l.Source != "catalog" || l.Note == "" || !slices.Equal(ids(l), want) {
+				t.Fatalf("failing key: claude = %+v", l)
+			}
+			continue
+		}
+		if l.Kind != "api_key" || l.Source != "provider" || !slices.Equal(ids(l), []string{"claude-opus-5-5", "fable", "opus", "sonnet", "haiku"}) {
+			t.Fatalf("key: claude = %+v", l)
+		}
+	}
+}

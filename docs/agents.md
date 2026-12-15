@@ -31,8 +31,9 @@ Sign in with a Google account using `hutch login agy`, or seal a Gemini API key 
 `hutch models` lists the models each login and custom provider offers, and which agents can run each; `--json` prints them as `GET /v1/models` and the `hutch_list_models` MCP tool return them. The console's new-box form offers the same. Each list says where it came from:
 
 - `agent`: the agent's own list (`agy models`, `codex debug models`, `opencode models`, `pi --list-models`), run in the machine's default template when it's built.
-- `provider`: the provider's model list, which the machine fetches with the sealed key, for Claude Code and custom providers. Only model IDs come back, kept for five minutes.
-- `adapter`: the adapter's `models`, when neither is there; a note says why. Claude Code's aliases, like `opus`, are listed after its provider's models.
+- `catalog`: for Claude Code, which can't list its models, the `anthropic/` IDs that both pi's and OpenCode's own lists name, without the prefix. hutchd never sends a subscription sign-in to Anthropic itself, so this is a Claude subscription's list. It isn't limited to what your plan offers, and it's only as new as the last default template build.
+- `provider`: the provider's model list, which the machine fetches with the sealed key, for a Claude Code API key and custom providers. Only model IDs come back, kept for five minutes. If the fetch fails, Claude Code keeps its `catalog` list, with a note.
+- `adapter`: the adapter's `models`, when none of these is there; a note says why. Claude Code's aliases, like `opus`, are listed after its other models.
 
 A custom provider's list is its own model IDs. OpenCode and pi name a model with its protocol in front, like `anthropic/claude-opus-5-5`.
 
@@ -103,6 +104,7 @@ autonomy = { full = ["--yes"], ask = [] }     # flags for each autonomy setting
 model   = "--model {model}"
 models  = ["fast", "smart"]                   # offered when it has no list of its own; and its own aliases
 list_models = "myagent models --plain"        # its own list, one ID a line, run in default template builds with no login
+# models_from = { agents = ["pi"], prefix = "myagent/" }   # instead of list_models: the IDs these agents' own lists give under prefix
 pick    = "myagent sessions"                  # its own picker, for a terminal whose agent exited
 login   = "myagent login"
 no_custom_providers = true                   # refuse --provider. Otherwise, omitted protocols allow any custom provider.

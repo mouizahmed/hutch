@@ -53,6 +53,9 @@ type modelSource struct {
 	baseURL  string
 	header   string // the header the key goes in; empty means a bearer token
 	key      string
+	// then, when set, follows the provider's models in place of the list's
+	// fallback: an agent's aliases without the catalog's models.
+	then []api.Model
 }
 
 func (s *Server) modelsList(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
@@ -81,7 +84,10 @@ func (s *Server) modelLists(ctx context.Context) (api.ModelsResult, error) {
 			ids, err := s.cachedProviderModels(ctx, src)
 			l := &lists[i]
 			if err != nil {
-				l.Source, l.Note = "adapter", src.protocol+" model list unavailable: "+err.Error()
+				if l.Source != "catalog" {
+					l.Source = "adapter"
+				}
+				l.Note = src.protocol + " model list unavailable: " + err.Error()
 				return
 			}
 			l.Source, l.Note = "provider", ""
@@ -91,7 +97,11 @@ func (s *Server) modelLists(ctx context.Context) (api.ModelsResult, error) {
 				return
 			}
 			// After a login's list come the aliases its agent defines.
-			l.Models = append(tagModels(ids, l.Agents), l.Models...)
+			then := l.Models
+			if src.then != nil {
+				then = src.then
+			}
+			l.Models = append(tagModels(ids, l.Agents), then...)
 		}()
 	}
 	wg.Wait()
@@ -133,10 +143,15 @@ func (s *Server) modelListsLocked(set agents.Set) ([]api.ModelList, []*modelSour
 			continue
 		}
 		own, note := s.agentModels(a)
+		source := "agent"
+		if a.ModelsFrom != nil {
+			own, note = s.catalogModels(set, a)
+			source = "catalog"
+		}
 		base := func(name, kind string) api.ModelList {
 			l := api.ModelList{Name: name, Kind: kind, Agents: []string{a.Name}, Source: "adapter", Note: note, Models: tagModels(a.Models, []string{a.Name})}
 			if len(own) > 0 {
-				l.Source, l.Note = "agent", ""
+				l.Source, l.Note = source, ""
 				l.Models = append(tagModels(own, l.Agents), l.Models...)
 			}
 			return l
@@ -157,10 +172,14 @@ func (s *Server) modelListsLocked(set agents.Set) ([]api.ModelList, []*modelSour
 			logins++
 			l := base(r.ID, r.Kind)
 			var src *modelSource
-			if len(own) == 0 {
+			if len(own) == 0 || source == "catalog" {
 				src = s.recordModelSource(r, a)
 				if src != nil {
 					l.Protocol = src.protocol
+					if len(own) > 0 {
+						// The key's own list replaces the catalog's.
+						src.then = tagModels(a.Models, l.Agents)
+					}
 				}
 			}
 			add(l, src)
@@ -226,6 +245,40 @@ func (s *Server) agentModels(a *agents.Adapter) ([]string, string) {
 		}
 	}
 	return nil, "the agent's own list comes from the default template, which hasn't listed it yet"
+}
+
+// catalogModels is a's list from other agents' own lists (models_from): the
+// IDs under its prefix that every one of them with a list names, in the first
+// one's order, or why there's none.
+func (s *Server) catalogModels(set agents.Set, a *agents.Adapter) ([]string, string) {
+	var ids []string
+	lists := 0
+	for _, name := range a.ModelsFrom.Agents {
+		from := set[name]
+		if from == nil {
+			continue
+		}
+		own, _ := s.agentModels(from)
+		if len(own) == 0 {
+			continue
+		}
+		var named []string
+		for _, id := range own {
+			if rest, ok := strings.CutPrefix(id, a.ModelsFrom.Prefix); ok && rest != "" {
+				named = append(named, rest)
+			}
+		}
+		if lists == 0 {
+			ids = named
+		} else {
+			ids = slices.DeleteFunc(ids, func(id string) bool { return !slices.Contains(named, id) })
+		}
+		lists++
+	}
+	if len(ids) == 0 {
+		return nil, "its list comes from " + strings.Join(a.ModelsFrom.Agents, " and ") + ", which the default template hasn't listed yet"
+	}
+	return ids, ""
 }
 
 // recordAgentModels runs each installed agent's own list command in the
