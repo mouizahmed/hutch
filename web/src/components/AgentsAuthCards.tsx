@@ -434,6 +434,11 @@ function ActiveMeta({ entry, requests }: { entry: AuthEntry; requests: number })
           {entry.health}
         </span>
       )}
+      {entry.account && (
+        <span className="max-w-[260px] truncate text-ink" title={entry.account}>
+          {entry.account}
+        </span>
+      )}
       {entry.protocol && <span className="text-ink-3">{entry.protocol}</span>}
       {requests > 0 && <span className="text-ink-3">{requests.toLocaleString()} req</span>}
     </span>

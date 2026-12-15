@@ -830,6 +830,9 @@ type AuthEntry struct {
 	ExpiresAt time.Time `json:"expires_at,omitempty"`
 	Updated   time.Time `json:"updated,omitempty"`
 	Detail    string    `json:"detail,omitempty"`
+	// Account is who an OAuth login is for, an email or a username, when it
+	// says. Not a secret.
+	Account string `json:"account,omitempty"`
 }
 
 type AuthStatusResult struct {

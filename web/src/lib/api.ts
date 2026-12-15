@@ -671,6 +671,8 @@ export interface AuthEntry {
   expires_at?: string;
   updated?: string;
   detail?: string;
+  /** Who an OAuth login is for, an email or a username, when it says. */
+  account?: string;
 }
 
 /** What to seal on hutchd. The key goes in and never comes back out. */
