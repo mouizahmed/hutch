@@ -23,3 +23,29 @@ transcript  = "pi"
 [[seed]]
 file  = "~/.pi/agent/trust.json"
 merge = { "{workspace}" = true }
+
+[api_keys.anthropic]
+env    = "ANTHROPIC_API_KEY"
+hosts  = ["api.anthropic.com"]
+header = "X-Api-Key"
+
+[api_keys.openai]
+env   = "OPENAI_API_KEY"
+hosts = ["api.openai.com"]
+
+[api_keys.openrouter]
+env   = "OPENROUTER_API_KEY"
+hosts = ["openrouter.ai"]
+
+[api_keys.gemini]
+env    = "GEMINI_API_KEY"
+hosts  = ["generativelanguage.googleapis.com"]
+header = "X-Goog-Api-Key"
+
+[api_keys.xai]
+env   = "XAI_API_KEY"
+hosts = ["api.x.ai"]
+
+[api_keys.mistral]
+env   = "MISTRAL_API_KEY"
+hosts = ["api.mistral.ai"]

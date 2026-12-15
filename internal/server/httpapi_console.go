@@ -1394,13 +1394,20 @@ func (s *Server) httpAuthRm(w http.ResponseWriter, r *http.Request, _ *api.APITo
 	writeJSON(w, http.StatusOK, authRemovedHTTPResponse{Removed: p.Name})
 }
 
+type agentAPIKeySlot struct {
+	Name  string   `json:"name"`
+	Env   string   `json:"env"`
+	Hosts []string `json:"hosts"`
+}
+
 type agentInfo struct {
-	Name          string   `json:"name"`
-	Builtin       bool     `json:"builtin"`
-	Authenticated bool     `json:"authenticated"`
-	Hosts         []string `json:"hosts,omitempty"`
-	SyncPaths     []string `json:"sync_paths,omitempty"`
-	Threads       int      `json:"threads"`
+	Name          string            `json:"name"`
+	Builtin       bool              `json:"builtin"`
+	Authenticated bool              `json:"authenticated"`
+	Hosts         []string          `json:"hosts,omitempty"`
+	SyncPaths     []string          `json:"sync_paths,omitempty"`
+	APIKeys       []agentAPIKeySlot `json:"api_keys,omitempty"`
+	Threads       int               `json:"threads"`
 }
 
 func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -1442,12 +1449,22 @@ func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.A
 				paths = append(paths, src.File)
 			}
 		}
+		var slots []agentAPIKeySlot
+		for _, slot := range a.SortedAPIKeySlots() {
+			spec := a.APIKeys[slot]
+			slots = append(slots, agentAPIKeySlot{
+				Name:  slot,
+				Env:   spec.Env,
+				Hosts: spec.Hosts,
+			})
+		}
 		out = append(out, agentInfo{
 			Name:          a.Name,
 			Builtin:       agents.Builtin()[a.Name] != nil,
 			Authenticated: authed[a.Name],
 			Hosts:         a.EffectiveHosts(),
 			SyncPaths:     paths,
+			APIKeys:       slots,
 			Threads:       threadCounts[a.Name],
 		})
 	}

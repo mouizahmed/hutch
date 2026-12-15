@@ -761,12 +761,19 @@ export interface ModelList {
   models: Array<{ id: string; agents: string[] }>;
 }
 
+export interface AgentAPIKeySlot {
+  name: string;
+  env: string;
+  hosts: string[];
+}
+
 export interface AgentInfo {
   name: string;
   builtin: boolean;
   authenticated?: boolean;
   hosts?: string[];
   sync_paths?: string[];
+  api_keys?: AgentAPIKeySlot[];
   threads: number;
 }
 

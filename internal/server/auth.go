@@ -36,10 +36,14 @@ const (
 )
 
 type authRecord struct {
-	ID         string    `json:"id"` // "<adapter>", "<adapter>:<profile>", or "provider/<name>"
-	Kind       string    `json:"kind"`
-	Adapter    string    `json:"adapter,omitempty"`
-	Profile    string    `json:"profile,omitempty"`
+	ID      string `json:"id"` // "<adapter>", "<adapter>:<profile>", or "provider/<name>"
+	Kind    string `json:"kind"`
+	Adapter string `json:"adapter,omitempty"`
+	Profile string `json:"profile,omitempty"`
+	// Slot marks a declared multi-provider key slot (from adapter.APIKeys, e.g.
+	// opencode:openai) so boxes granted the adapter (or "*") receive it alongside
+	// the adapter's other enabled slots, unlike isolated named profiles.
+	Slot       bool      `json:"slot,omitempty"`
 	Protocol   string    `json:"protocol,omitempty"`
 	Env        string    `json:"env,omitempty"`
 	BaseURL    string    `json:"base_url,omitempty"`
@@ -52,6 +56,9 @@ type authRecord struct {
 }
 
 func (r authRecord) grantKey() string {
+	if r.Slot && r.Adapter != "" {
+		return r.Adapter
+	}
 	return r.ID
 }
 
@@ -321,14 +328,24 @@ func (s *Server) authRecordFor(p *api.AuthSetParams) (authRecord, error) {
 		if a == nil {
 			return authRecord{}, fmt.Errorf("unknown adapter %q", adapterName)
 		}
-		if a.APIKey != nil {
-			rec.Env = cmp.Or(rec.Env, a.APIKey.Env)
-			rec.BaseURLEnv = cmp.Or(rec.BaseURLEnv, a.APIKey.BaseURLEnv)
-			rec.Header = cmp.Or(rec.Header, a.APIKey.Header)
+		var spec *agents.APIKeySpec
+		if profile != "" {
+			if s, ok := a.APIKeys[profile]; ok {
+				rec.Slot = true
+				spec = &s
+			}
+		}
+		if spec == nil {
+			spec = a.APIKey
+		}
+		if spec != nil {
+			rec.Env = cmp.Or(rec.Env, spec.Env)
+			rec.BaseURLEnv = cmp.Or(rec.BaseURLEnv, spec.BaseURLEnv)
+			rec.Header = cmp.Or(rec.Header, spec.Header)
 		}
 		if len(hosts) == 0 {
-			if a.APIKey != nil && len(a.APIKey.Hosts) > 0 {
-				hosts = append(hosts, a.APIKey.Hosts...)
+			if spec != nil && len(spec.Hosts) > 0 {
+				hosts = append(hosts, spec.Hosts...)
 			} else {
 				hosts = append(hosts, a.Hosts...)
 			}
@@ -397,7 +414,7 @@ func (s *Server) storeAuth(ctx context.Context, rec authRecord, apiKey string) (
 	if id == "gh" || id == "agy" {
 		s.pushLogin(ctx, id)
 	}
-	s.pushAuthEnv(ctx, id)
+	s.pushAuthEnv(ctx, rec.grantKey())
 	return api.AuthEntry{
 		Name:     rec.ID,
 		Adapter:  rec.Adapter,
@@ -427,6 +444,10 @@ func (s *Server) authRm(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 		return nil, err
 	}
 	s.keysMu.Lock()
+	grant := id
+	if prev, _ := s.authRecord(id); prev != nil {
+		grant = prev.grantKey()
+	}
 	keysToDelete := []string{
 		authRecordPrefix + id,
 		authKeysPrefix + id,
@@ -447,7 +468,7 @@ func (s *Server) authRm(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 	if id == "agy" {
 		s.pushLogin(ctx, "agy")
 	}
-	s.pushAuthEnv(ctx, id)
+	s.pushAuthEnv(ctx, grant)
 	return nil, nil
 }
 
