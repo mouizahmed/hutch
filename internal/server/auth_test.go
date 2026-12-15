@@ -715,7 +715,7 @@ func TestHTTPOAuthWizard(t *testing.T) {
 	for name, body := range map[string]string{
 		"empty":    ``,
 		"adapter":  `{"adapter":"nosuch"}`,
-		"no oauth": `{"adapter":"opencode"}`,
+		"no oauth": `{"adapter":"pi"}`,
 		"profile":  `{"adapter":"gh","profile":"../x"}`,
 		"flow":     `{"adapter":"gh","flow":"implicit"}`,
 		"pkce url": `{"adapter":"claude","flow":"pkce","client_id":"c","auth_url":"http://evil.example/a","token_url":"https://x/t"}`,

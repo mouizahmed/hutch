@@ -1154,6 +1154,10 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		if files, err = codexLoginFiles(tok, sess.clientID()); err != nil {
 			return api.AuthEntry{}, err
 		}
+	case "opencode":
+		if files, err = openCodeLoginFiles(tok); err != nil {
+			return api.AuthEntry{}, err
+		}
 	}
 
 	s.keysMu.Lock()
@@ -1167,7 +1171,9 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 			s.keysMu.Unlock()
 			return api.AuthEntry{}, err
 		}
-		if id != "gh" {
+		// A multi-provider agent's login is one more way in: OpenCode's ChatGPT
+		// login and its Anthropic key both stay.
+		if id != "gh" && len(a.APIKeys) == 0 {
 			// As with a captured login, a new login supersedes a sealed API
 			// key for the same adapter, so the key doesn't shadow it.
 			_ = s.store.deleteLayerPart(authRecordPrefix + a.Name)
@@ -1328,6 +1334,22 @@ func (s *Server) collectAuthStatus() ([]api.AuthEntry, error) {
 				Updated:   rec.Updated,
 				Account:   s.recordAccount(rec, credByPart),
 			})
+			// A multi-provider agent can have a login beside its key, like
+			// OpenCode's ChatGPT login and its Anthropic key: both show.
+			if c, ok := credByPart[a.Name]; ok && rec.Kind != "oauth" && len(a.APIKeys) > 0 {
+				secs, _ := s.loginSecrets(a.Name)
+				exp := s.inferExpiry(a.Name, secs)
+				entries = append(entries, api.AuthEntry{
+					Name:      a.Name,
+					Adapter:   a.Name,
+					Kind:      "oauth",
+					Health:    auth.EvaluateHealth("oauth", exp, revoked[a.Name], now, authExpiringLead),
+					Hosts:     a.Hosts,
+					ExpiresAt: exp,
+					Updated:   c.Updated,
+					Account:   s.filesAccount(a.Name, c.Files),
+				})
+			}
 			continue
 		}
 		if c, ok := credByPart[a.Name]; ok {
@@ -1338,7 +1360,7 @@ func (s *Server) collectAuthStatus() ([]api.AuthEntry, error) {
 				Adapter:   a.Name,
 				Kind:      "oauth",
 				Health:    auth.EvaluateHealth("oauth", exp, revoked[a.Name], now, authExpiringLead),
-				Hosts:     a.EffectiveHosts(),
+				Hosts:     a.Hosts, // where the proxy swaps the login in, not its keys' hosts
 				ExpiresAt: exp,
 				Updated:   c.Updated,
 				Account:   s.filesAccount(a.Name, c.Files),

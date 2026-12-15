@@ -12,8 +12,15 @@ model_env   = 'OPENCODE_CONFIG_CONTENT={"model":"{model}"}'
 models      = ["anthropic/claude-sonnet-5-5", "anthropic/claude-opus-5-5", "openai/gpt-6.1-sol"]
 list_models = "ANTHROPIC_API_KEY=none OPENAI_API_KEY=none opencode models"
 protocols   = ["anthropic", "openai"]
-hosts       = ["api.anthropic.com", "api.openai.com"]
+# Where the ChatGPT login is swapped in; each API key and slot below names its own.
+hosts       = ["chatgpt.com", "openai.com"]
 api_key     = { env = "ANTHROPIC_API_KEY", hosts = ["api.anthropic.com"], base_url_env = "ANTHROPIC_BASE_URL", header = "X-Api-Key" }
+# A ChatGPT subscription, signed in on hutchd with Codex's device sign-in (as
+# OpenCode's own "chatgpt-headless" method does). OpenCode keeps logins in its
+# database, so boxes get this file and import it when an OpenCode thread starts.
+credentials = [{ file = "~/.config/hutch/opencode-auth.json", secrets = ["access", "refresh"] }]
+token_url   = "https://auth.openai.com/oauth/token"
+oauth       = { flow = "device", device_api = "openai", client_id = "app_EMoamEEZ73f0CkXaXp7hrann", device_url = "https://auth.openai.com/api/accounts/deviceauth/usercode", poll_url = "https://auth.openai.com/api/accounts/deviceauth/token", verification_uri = "https://auth.openai.com/codex/device", token_url = "https://auth.openai.com/oauth/token", redirect_uri = "https://auth.openai.com/deviceauth/callback" }
 config      = ["~/.config/opencode/opencode.json", "~/.config/opencode/skills/"]
 # Sessions live in this database; hutch cloud and hutch local move them with
 # OpenCode's own export and import (agents.OpenCodeScript), not as files.

@@ -8,9 +8,13 @@ Hutch runs each agent's own CLI in a box, as you would on your computer. This pa
 hutch login claude gh      # or codex, or any of them
 ```
 
-The machine signs in to each provider itself, with the tool's own sign-in: GitHub and Codex show a code to enter on their site, and Claude and Antigravity (`agy`) give you a link, then take the code it shows, pasted back. No box is involved. Hutch keeps the login on the machine, encrypted, and writes the tool's own login files into boxes. With no names, `hutch login` signs in whatever isn't signed in yet. The web console's Agents & Proxying page does the same.
+The machine signs in to each provider itself, with the tool's own sign-in: GitHub, Codex and OpenCode show a code to enter on their site, and Claude and Antigravity (`agy`) give you a link, then take the code it shows, pasted back. No box is involved. Hutch keeps the login on the machine, encrypted, and writes the tool's own login files into boxes. With no names, `hutch login` signs in whatever isn't signed in yet. The web console's Agents & Proxying page does the same.
 
-An agent without a sign-in Hutch knows, such as OpenCode, pi, or one you add, uses an API key instead: `hutch auth set <agent>`.
+`hutch login opencode` signs OpenCode in with a ChatGPT subscription, through the same OpenAI sign-in as Codex. OpenCode keeps logins in its database, so a box imports the login (as `hutch-openai`, its active OpenAI login) when an OpenCode terminal or run starts. OpenCode's API keys stay beside it.
+
+An agent without a sign-in Hutch knows, such as pi or one you add, uses an API key instead: `hutch auth set <agent>`.
+
+`hutch auth status` shows who each login is for, an email or a GitHub username, in its ACCOUNT column, and the console shows it on the login's row.
 
 Every box gets the logins, but never the real tokens. A box holds placeholders, and a proxy on the machine swaps them for the real credentials only in requests to that agent's own hosts, such as `anthropic.com` for Claude. Refreshes happen on the machine, so one box refreshing a login doesn't sign the others out. See the [security model](security.md#credentials) for what this protects and what it doesn't.
 
