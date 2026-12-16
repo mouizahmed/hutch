@@ -57,7 +57,7 @@ export function FleetMenu({
           </span>
         </span>
       )}
-      <ChevronDown className="h-5.5 w-5.5 shrink-0 text-ink-2 transition-transform duration-200 ease-out group-aria-expanded:rotate-180" />
+      <ChevronDown className="h-5 w-5 shrink-0 text-ink-2 transition-transform duration-200 ease-out group-aria-expanded:rotate-180" />
     </>
   );
   return (
@@ -98,11 +98,11 @@ export function FleetMenu({
           ))}
           {workers.length > 1 && <Separator className="my-1.5 h-px bg-line-2" />}
           <MenuItem id="manage" textValue="Manage machines" onAction={onManage} className={`${itemClass} py-2.5 text-[13px]`}>
-            <Server className="h-4.5 w-4.5 text-ink-2" />
+            <Server className="h-5 w-5 text-ink-2" />
             Manage machines
           </MenuItem>
           <MenuItem id="add" textValue="Add machine" onAction={onAddMachine} className={`${itemClass} py-2.5 text-[13px]`}>
-            <Plus className="h-4.5 w-4.5 text-ink-2" />
+            <Plus className="h-5 w-5 text-ink-2" />
             Add machine
           </MenuItem>
         </Menu>

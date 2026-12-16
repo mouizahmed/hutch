@@ -112,7 +112,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
             onClick={onClose}
             className="inline-flex h-11 items-center gap-1 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-5 w-5" />
             Close
           </button>
         </div>
@@ -248,7 +248,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
                   onClick={stopRun}
                   className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-err-line bg-err-bg px-4 text-[13px] font-medium text-err"
                 >
-                  <Square className="h-3 w-3" />
+                  <Square className="h-5 w-5" />
                   Stop
                 </button>
               ) : (
@@ -258,7 +258,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
                   onClick={() => void handleRun(asleep)}
                   className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-40"
                 >
-                  <Play className="h-3 w-3" />
+                  <Play className="h-5 w-5" />
                   {asleep ? "Wake & run" : "Run"}
                 </button>
               )}

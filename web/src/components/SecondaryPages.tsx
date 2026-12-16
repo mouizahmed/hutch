@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { removalOf, SealAuthModal, type ProviderPreset } from "./AuthForms";
-import { AgentsAuthCards } from "./AgentsAuthCards";
+import { AgentsAuthCards, AgentsTabs } from "./AgentsAuthCards";
 import { OAuthLoginModal } from "./OAuthWizard";
 import { MakeLeadModal } from "./Modals";
+import { PixelSelect } from "./PixelSelect";
+import { Button as AriaButton, Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
 import { PushDevices } from "./PushDevices";
 import { TailnetPanel } from "./TailnetPanel";
 import {
@@ -216,7 +218,7 @@ function BucketPanel({
     return (
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-[2px] border border-warn bg-surface-2 px-5 py-4">
         <div className="flex items-start gap-3">
-          <Warning className="mt-0.5 h-4 w-4 shrink-0 text-warn" />
+          <Warning className="mt-0.5 h-5 w-5 shrink-0 text-warn" />
           <div>
             <div className="text-[13.5px] font-medium text-ink">No backup bucket configured</div>
             <p className="mt-1 text-[12.5px] text-ink-2">
@@ -230,7 +232,7 @@ function BucketPanel({
           onClick={copySetup}
           className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 bg-bg px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
         >
-          <Copy className="h-3.5 w-3.5" />
+          <Copy className="h-5 w-5" />
           Copy command
         </button>
       </div>
@@ -296,7 +298,7 @@ function BucketPanel({
             bucket.healthy ? "bg-surface-2 text-warn" : "bg-err-bg text-err"
           }`}
         >
-          <Warning className="h-4 w-4 shrink-0" />
+          <Warning className="h-5 w-5 shrink-0" />
           <span>{bucket.warning}</span>
         </div>
       )}
@@ -338,19 +340,16 @@ export function SnapshotsPage({
 
   return (
     <div className="w-full">
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-[18px] font-medium tracking-[-0.01em]">Snapshots</h1>
-          <p className="mt-1 text-[13.5px] text-ink-2">
-            Local Firecracker checkpoints, durable S3 backups, and template versions.
-          </p>
         </div>
         <button
           type="button"
           onClick={handleRefresh}
           className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
         >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+          <RefreshCw className={`h-5 w-5 ${loading ? "animate-spin" : ""}`} />
           Refresh
         </button>
       </div>
@@ -585,7 +584,7 @@ function MachineDoctorPanel({
             onClick={onRerun}
             className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            <RefreshCw className={`h-5 w-5 ${loading ? "animate-spin" : ""}`} />
             {loading ? "Running..." : "Re-run"}
           </button>
         </div>
@@ -816,12 +815,9 @@ export function MachinesPage({
 
   return (
     <div className="w-full">
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-[18px] font-medium tracking-[-0.01em]">Machines</h1>
-          <p className="mt-1 text-[13.5px] text-ink-2">
-            Self-hosted worker nodes, memory reservations, and disk pools.
-          </p>
         </div>
         <div className="flex items-center gap-3">
           {loaded ? (
@@ -839,7 +835,7 @@ export function MachinesPage({
                 }}
                 className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
               >
-                <ShieldCheck className="h-3.5 w-3.5" />
+                <ShieldCheck className="h-5 w-5" />
                 Doctor
               </button>
               <button
@@ -861,7 +857,7 @@ export function MachinesPage({
             onClick={onAddMachine}
             className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[13.5px] font-medium text-cta-ink hover:bg-cta-hover"
           >
-            <Plus className="h-3.5 w-3.5" />
+            <Plus className="h-5 w-5" />
             Add machine
           </button>
         </div>
@@ -1047,7 +1043,7 @@ export function MachinesPage({
                         (err: unknown) => onNotify(errText(err, "Failed to copy command")))}
                       className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
                     >
-                      <Copy className="h-3.5 w-3.5" />
+                      <Copy className="h-5 w-5" />
                       Copy SSH
                     </button>
                     {canLogs && w.online && (
@@ -1085,7 +1081,7 @@ export function MachinesPage({
                         onClick={() => void handleRemove(w)}
                         className="inline-flex h-11 items-center gap-1 rounded-[2px] border border-line-2 px-4 text-[13px] text-err hover:border-err-line hover:bg-err-bg disabled:opacity-45"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Trash2 className="h-5 w-5" />
                         Remove
                       </button>
                     )}
@@ -1267,24 +1263,44 @@ export function APIKeysPage({
     }
   };
 
+  // An MCP client reaches this hutchd through hutch mcp, with one of these keys.
+  const apiURL = window.location.origin;
+  const mcpConfig = JSON.stringify({ mcpServers: { hutch: { command: "hutch", args: ["mcp", "--url", apiURL] } } }, null, 2);
+
   return (
     <div className="w-full">
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-[18px] font-medium tracking-[-0.01em]">API keys</h1>
-          <p className="mt-1 text-[13.5px] text-ink-2">
-            Bearer tokens for <span className="font-mono">/v1</span> and <span className="font-mono">/mcp</span>. Secrets show once; hutchd stores only a hash.
-          </p>
+          <h1 className="text-[18px] font-medium tracking-[-0.01em]">API Keys &amp; MCP</h1>
         </div>
         <button
           type="button"
           onClick={onCreateKey}
           className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[13.5px] font-medium text-cta-ink hover:bg-cta-hover"
         >
-          <Plus className="h-3.5 w-3.5" />
+          <Plus className="h-5 w-5" />
           Create key
         </button>
       </div>
+
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[2px] border border-line bg-surface px-5 py-3">
+        <div>
+          <h2 className="text-[13px] font-medium">MCP client</h2>
+          <p className="mt-1 text-[12px] text-ink-2">
+            Use <code>hutch mcp --url {apiURL}</code> with <code>HUTCH_API_TOKEN</code> set in the client environment.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void copyText(mcpConfig).then(() => onNotify("Copied MCP client config"),
+            (err: unknown) => onNotify(errText(err, "Failed to copy MCP client config")))}
+          className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+        >
+          <Copy className="h-5 w-5" />
+          Copy MCP config
+        </button>
+      </div>
+
 
       <div className="overflow-x-auto rounded-[2px] border border-line bg-surface">
         <table className="w-full border-collapse text-left">
@@ -1364,10 +1380,19 @@ export function APIKeysPage({
       <p className="mt-3 font-mono text-[11.5px] text-ink-3">
         Scopes: boxes:read · boxes:write · exec · run · events · logins · admin (admin implies all).
       </p>
-      <WebhooksSection onNotify={onNotify} />
     </div>
   );
 }
+
+const webhookEventHelp: Partial<Record<string, string>> = {
+  created: "A box is created",
+  asleep: "A box goes to sleep",
+  awake: "A box wakes up",
+  removed: "A box is deleted",
+  failed: "A box fails or crashes",
+  attention: "An agent is waiting for you",
+  finished: "An agent's task ends",
+};
 
 function lastDelivery(h: Webhook): string {
   if (!h.last_at) return "never";
@@ -1376,7 +1401,7 @@ function lastDelivery(h: Webhook): string {
 }
 
 /** Webhook endpoints: the box events hutchd posts, signed, and how the last one went. */
-function WebhooksSection({ onNotify }: { onNotify: (msg: string) => void }) {
+export function WebhooksPage({ onNotify }: { onNotify: (msg: string) => void }) {
   const [load, reload] = useLoad(() => api.listWebhooks(), [], "Failed to load webhooks");
   const hooks = load.data ?? [];
   const [url, setUrl] = useState("");
@@ -1417,14 +1442,12 @@ function WebhooksSection({ onNotify }: { onNotify: (msg: string) => void }) {
   };
 
   return (
-    <div className="mt-10">
-      <h2 className="text-[18px] font-medium tracking-[-0.01em]">Webhooks</h2>
-      <p className="mt-1 text-[13.5px] text-ink-2">
-        hutchd posts each box event to these URLs as a <span className="font-mono">hutch events --json</span> line, signed with the
-        endpoint&apos;s secret in <span className="font-mono">Hutch-Signature</span>. Failed deliveries are retried for about 7 minutes.
-      </p>
+    <div className="w-full">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+        <h1 className="text-[18px] font-medium tracking-[-0.01em]">Webhooks</h1>
+      </div>
 
-      <div className="mt-4 rounded-[2px] border border-line bg-surface p-4">
+      <div className="rounded-[2px] border border-line bg-surface p-4">
         <div className="flex flex-wrap gap-2">
           <input
             type="url"
@@ -1440,22 +1463,50 @@ function WebhooksSection({ onNotify }: { onNotify: (msg: string) => void }) {
             onClick={() => void add()}
             className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[13.5px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-50"
           >
-            <Plus className="h-3.5 w-3.5" />
+            <Plus className="h-5 w-5" />
             Add webhook
           </button>
         </div>
-        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-[12.5px] text-ink-2">
-          {WEBHOOK_EVENTS.map((ev) => (
-            <label key={ev} className="inline-flex items-center gap-1.5 font-mono">
-              <input
-                type="checkbox"
-                checked={events.includes(ev)}
-                onChange={(e) => setEvents(e.target.checked ? [...events, ev] : events.filter((x) => x !== ev))}
-              />
-              {ev}
-            </label>
-          ))}
-          <span className="text-ink-3">(none checked: all)</span>
+        <div className="mt-4 text-[11.5px] font-medium text-ink-3">Events</div>
+        <div className="mt-2 grid grid-cols-1 gap-px overflow-hidden rounded-[2px] border border-line bg-line sm:grid-cols-2 lg:grid-cols-4">
+          <label
+            className={`flex cursor-pointer items-start gap-2.5 px-3.5 py-3 transition-colors ${
+              events.length === 0 ? "bg-accent-bg" : "bg-surface hover:bg-surface-2"
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={events.length === 0}
+              onChange={() => setEvents([])}
+              className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-accent"
+            />
+            <span className="min-w-0">
+              <span className="block font-mono text-[13px] font-medium text-ink">all</span>
+              <span className="mt-0.5 block text-[12px] leading-snug text-ink-3">Every box event</span>
+            </span>
+          </label>
+          {WEBHOOK_EVENTS.map((ev) => {
+            const checked = events.includes(ev);
+            return (
+              <label
+                key={ev}
+                className={`flex cursor-pointer items-start gap-2.5 px-3.5 py-3 transition-colors ${
+                  checked ? "bg-accent-bg" : "bg-surface hover:bg-surface-2"
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={(e) => setEvents(e.target.checked ? [...events, ev] : events.filter((x) => x !== ev))}
+                  className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-accent"
+                />
+                <span className="min-w-0">
+                  <span className="block font-mono text-[13px] font-medium text-ink">{ev}</span>
+                  <span className="mt-0.5 block text-[12px] leading-snug text-ink-3">{webhookEventHelp[ev]}</span>
+                </span>
+              </label>
+            );
+          })}
         </div>
         {secret && (
           <div className="mt-3 rounded-[2px] border border-line-2 bg-bg p-3 text-[12.5px]">
@@ -1529,11 +1580,21 @@ function WebhooksSection({ onNotify }: { onNotify: (msg: string) => void }) {
           </tbody>
         </table>
       </div>
+      <p className="mt-3 font-mono text-[11.5px] text-ink-3">
+        Each box event is posted as a <span className="text-ink-2">hutch events --json</span> line, signed with the endpoint&apos;s
+        secret in <span className="text-ink-2">Hutch-Signature</span>; failed deliveries retry for about 7 minutes.
+      </p>
     </div>
   );
 }
 
-export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
+export function AgentsPage({
+  onNotify,
+  onTabChange,
+}: {
+  onNotify: (msg: string) => void;
+  onTabChange?: (tab: "credentials" | "config") => void;
+}) {
   const [sealing, setSealing] = useState<
     | { mode: "api_key"; agent?: string | undefined; profile?: string | undefined }
     | { mode: "provider"; preset?: ProviderPreset | undefined }
@@ -1558,13 +1619,11 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
   }, []);
   const [state, load] = useLoad(
     async () => {
-      const [authRes, agentList, usageRes, oauthList, identity, configs] = await Promise.all([
+      const [authRes, agentList, usageRes, oauthList] = await Promise.all([
         api.authStatus().catch(() => ({ entries: [] })),
         api.listAgents().catch(() => []),
         api.authUsage().catch(() => ({ usage: [] })),
         api.oauthAdapters().catch(() => []),
-        api.keysIdentity().catch(() => null),
-        api.getConfig().catch(() => null),
       ]);
       return {
         entries: authRes.entries as AuthEntry[],
@@ -1573,8 +1632,6 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
         usage: usageRes.usage ?? [],
         // Adapters hutchd can sign in to, so a row can offer "Log in".
         oauthReady: new Set(oauthList.filter((a) => a.flow).map((a) => a.name)),
-        identity,
-        userConfig: configs?.user ?? null,
       };
     },
     [],
@@ -1586,8 +1643,6 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
     agents = [],
     usage = [],
     oauthReady = new Set<string>(),
-    identity = null,
-    userConfig = null,
   } = state.data ?? {};
 
   const setDefaultAgent = async (name: string) => {
@@ -1653,22 +1708,13 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
           }}
         />
       )}
-      <div className="flex flex-wrap items-end justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-[18px] font-medium tracking-[-0.01em]">Agents &amp; Proxying</h1>
-          <p className="mt-1 text-[13.5px] text-ink-2">
-            OAuth tokens and API keys stay sealed on hutchd; the proxy injects them on the wire.
-          </p>
+          <h1 className="text-[18px] font-medium tracking-[-0.01em]">Agents</h1>
         </div>
-        <button
-          type="button"
-          onClick={() => void load()}
-          className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-          Refresh
-        </button>
       </div>
+
+      {onTabChange && <AgentsTabs active="credentials" onChange={onTabChange} />}
 
       <AgentsAuthCards
         agents={agents}
@@ -1685,8 +1731,6 @@ export function AgentsPage({ onNotify }: { onNotify: (msg: string) => void }) {
         onSetDefaultAgent={setDefaultAgent}
         onSetDefaultModel={setDefaultModel}
       />
-
-      <BoxIdentityPanel identity={identity} initialUserConfig={userConfig} loading={loading} onNotify={onNotify} />
     </div>
   );
 }
@@ -1695,11 +1739,13 @@ function BoxIdentityPanel({
   identity,
   initialUserConfig,
   loading,
+  onUserConfigUpdated,
   onNotify,
 }: {
   identity: PublicIdentity | null;
   initialUserConfig: ConfigDoc | null;
   loading: boolean;
+  onUserConfigUpdated?: ((updated: ConfigDoc) => void) | undefined;
   onNotify: (msg: string) => void;
 }) {
   const [userConfig, setUserConfig] = useState<ConfigDoc | null>(initialUserConfig);
@@ -1722,6 +1768,7 @@ function BoxIdentityPanel({
       const nextContent = setIdentityHosts(latest.content, nextHosts);
       const updated = await api.putConfig("user", nextContent, latest.version);
       setUserConfig(updated);
+      onUserConfigUpdated?.(updated);
       onNotify(successMessage);
       return true;
     } catch (err) {
@@ -1782,7 +1829,7 @@ function BoxIdentityPanel({
             }
             className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
           >
-            <Copy className="h-3.5 w-3.5" />
+            <Copy className="h-5 w-5" />
             Copy keys
           </button>
         </div>
@@ -1839,7 +1886,7 @@ function BoxIdentityPanel({
               disabled={savingHost}
               className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="h-5 w-5" />
               {savingHost ? "Saving..." : "Add host"}
             </button>
           </form>
@@ -1861,7 +1908,7 @@ function BoxIdentityPanel({
                     aria-label={`Remove ${host}`}
                     className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[2px] border border-line-2 px-2.5 text-[12px] text-err hover:border-err-line hover:bg-err-bg disabled:opacity-45"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    <Trash2 className="h-5 w-5" />
                     Remove
                   </button>
                 </div>
@@ -1917,7 +1964,7 @@ export function EventsPage({
             onClick={onTogglePause}
             className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
           >
-            {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+            {paused ? <Play className="h-5 w-5" /> : <Pause className="h-5 w-5" />}
             {paused ? "Resume" : "Pause"}
           </button>
         </div>
@@ -1983,6 +2030,7 @@ function layerBadgeClass(layer: string, isOverride: boolean): string {
 
 export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
   const [configs, setConfigs] = useState<Configs | null>(null);
+  const [identity, setIdentity] = useState<PublicIdentity | null>(null);
   const [workers, setWorkers] = useState<Worker[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [startedOverrides, setStartedOverrides] = useState<string[]>([]);
@@ -2010,15 +2058,17 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
     return c.machine;
   };
 
-  // Load raw config docs, live machines, and registered projects together.
+  // Load raw config docs, live machines, registered projects, and box identity keys together.
   const [loaded] = useLoad(
     async () => {
-      const [data, workerList, projectList] = await Promise.all([
+      const [data, workerList, projectList, idInfo] = await Promise.all([
         api.getConfig(),
         api.listWorkers().catch(() => [] as Worker[]),
         api.listProjects().catch(() => [] as Project[]),
+        api.keysIdentity().catch(() => null),
       ]);
       setConfigs(data);
+      setIdentity(idInfo);
       setWorkers(workerList);
       setProjects(projectList);
       if (target.kind !== "effective") {
@@ -2136,19 +2186,11 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
   );
   const allEffectiveSettings = explainState.data?.settings ?? [];
   const filteredSettings = filterEffectiveSettings(allEffectiveSettings, effectiveQuery, effectiveLayer);
-  const apiURL = window.location.origin;
-  const mcpConfig = JSON.stringify({
-    mcpServers: { hutch: { command: "hutch", args: ["mcp", "--url", apiURL] } },
-  }, null, 2);
-
   return (
     <div className="w-full">
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-[18px] font-medium tracking-[-0.01em]">Config</h1>
-          <p className="mt-1 text-[13.5px] text-ink-2">
-            Effective settings by layer, plus fleet, user, and per-machine TOML documents.
-          </p>
         </div>
         {target.kind !== "effective" && (
           <div className="flex items-center gap-2">
@@ -2165,29 +2207,11 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
               onClick={() => void handleSave()}
               className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-40"
             >
-              <Check className="h-3.5 w-3.5" />
+              <Check className="h-5 w-5" />
               {saving ? "Saving..." : "Save"}
             </button>
           </div>
         )}
-      </div>
-
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[2px] border border-line bg-surface px-5 py-3">
-        <div>
-          <h2 className="text-[13px] font-medium">MCP client</h2>
-          <p className="mt-1 text-[12px] text-ink-2">
-            Use <code>hutch mcp --url {apiURL}</code> with <code>HUTCH_API_TOKEN</code> set in the client environment.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => void copyText(mcpConfig).then(() => onNotify("Copied MCP client config"),
-            (err: unknown) => onNotify(errText(err, "Failed to copy MCP client config")))}
-          className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
-        >
-          <Copy className="h-3.5 w-3.5" />
-          Copy MCP config
-        </button>
       </div>
 
       <div className="mb-4 flex flex-wrap items-center gap-1.5">
@@ -2239,19 +2263,28 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
           </button>
         ))}
         {withoutOverride.length > 0 && (
-          <select
-            aria-label="Add machine override"
-            value=""
-            onChange={(e) => startMachineOverride(e.target.value)}
-            className="h-11 rounded-[2px] border border-dashed border-line-2 bg-surface px-3 font-mono text-[12.5px] text-ink-2 hover:border-line-strong hover:text-ink"
-          >
-            <option value="">+ Add machine override...</option>
-            {withoutOverride.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </select>
+          <MenuTrigger>
+            <AriaButton className="h-11 cursor-pointer rounded-[2px] border border-dashed border-line-2 bg-surface px-3 font-mono text-[12.5px] text-ink-2 outline-none hover:border-line-strong hover:text-ink data-focus-visible:border-accent-line aria-expanded:border-line-strong aria-expanded:text-ink">
+              + Add machine override
+            </AriaButton>
+            <Popover placement="bottom start" offset={4} className="min-w-(--trigger-width) border border-line-2 bg-surface text-ink shadow-lg outline-none">
+              <Menu
+                aria-label="Add machine override"
+                onAction={(key) => startMachineOverride(String(key))}
+                className="max-h-[320px] overflow-y-auto py-1.5 outline-none"
+              >
+                {withoutOverride.map((m) => (
+                  <MenuItem
+                    key={m}
+                    id={m}
+                    className="cursor-pointer px-3 py-2 font-mono text-[12.5px] text-ink-2 outline-none select-none data-focused:bg-surface-3 data-focused:text-ink data-hovered:bg-surface-3"
+                  >
+                    {m}
+                  </MenuItem>
+                ))}
+              </Menu>
+            </Popover>
+          </MenuTrigger>
         )}
       </div>
 
@@ -2266,52 +2299,38 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
           <div className="flex flex-wrap items-end gap-3 rounded-[2px] border border-line bg-surface p-4">
             <label className="grid min-w-[200px] flex-1 gap-1 text-[11.5px] text-ink-2">
               Project
-              <select
-                aria-label="Filter by project"
+              <PixelSelect
+                ariaLabel="Filter by project"
                 value={effectiveProject}
-                onChange={(e) => setEffectiveProject(e.target.value)}
-                className="h-10 rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink focus:border-accent focus:outline-none"
-              >
-                <option value="">All (no project)</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.id}
-                  </option>
-                ))}
-              </select>
+                onChange={setEffectiveProject}
+                options={[{ value: "", label: "All (no project)" }, ...projects.map((p) => ({ value: p.id, label: p.id }))]}
+              />
             </label>
             <label className="grid min-w-[180px] flex-1 gap-1 text-[11.5px] text-ink-2">
               Machine
-              <select
-                aria-label="Filter by machine"
+              <PixelSelect
+                ariaLabel="Filter by machine"
                 value={effectiveMachine}
-                onChange={(e) => setEffectiveMachine(e.target.value)}
-                className="h-10 rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink focus:border-accent focus:outline-none"
-              >
-                <option value="">Fleet default (no override)</option>
-                {allMachines.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
+                onChange={setEffectiveMachine}
+                options={[{ value: "", label: "Fleet default (no override)" }, ...allMachines.map((m) => ({ value: m, label: m }))]}
+              />
             </label>
             <label className="grid min-w-[150px] gap-1 text-[11.5px] text-ink-2">
               Layer
-              <select
-                aria-label="Filter by layer"
+              <PixelSelect<EffectiveLayerFilter>
+                ariaLabel="Filter by layer"
                 value={effectiveLayer}
-                onChange={(e) => setEffectiveLayer(e.target.value as EffectiveLayerFilter)}
-                className="h-10 rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink focus:border-accent focus:outline-none"
-              >
-                <option value="all">All layers</option>
-                <option value="non-default">Non-default</option>
-                <option value="machine">machine</option>
-                <option value="machine-override">machine override</option>
-                <option value="user">user</option>
-                <option value="project">project</option>
-                <option value="default">default</option>
-              </select>
+                onChange={setEffectiveLayer}
+                options={[
+                  { value: "all", label: "All layers" },
+                  { value: "non-default", label: "Non-default" },
+                  { value: "machine", label: "machine" },
+                  { value: "machine-override", label: "machine override" },
+                  { value: "user", label: "user" },
+                  { value: "project", label: "project" },
+                  { value: "default", label: "default" },
+                ]}
+              />
             </label>
             <label className="grid min-w-[200px] flex-1 gap-1 text-[11.5px] text-ink-2">
               Search
@@ -2321,15 +2340,15 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
                 value={effectiveQuery}
                 onChange={(e) => setEffectiveQuery(e.target.value)}
                 placeholder="Key, value, or source..."
-                className="h-10 rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none"
+                className="h-11 rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none"
               />
             </label>
             <button
               type="button"
               onClick={() => void reloadExplain()}
-              className="inline-flex h-10 items-center gap-1.5 rounded-[2px] border border-line-2 px-3.5 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
+              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-3.5 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${explainState.status === "loading" ? "animate-spin" : ""}`} />
+              <RefreshCw className={`h-5 w-5 ${explainState.status === "loading" ? "animate-spin" : ""}`} />
               Refresh
             </button>
           </div>
@@ -2513,6 +2532,20 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
         )}
 
         <PushDevices onNotify={onNotify} refresh={pushRefresh} />
+      </div>
+
+      <div className="mt-6">
+        <BoxIdentityPanel
+          identity={identity}
+          initialUserConfig={configs?.user ?? null}
+          loading={loading}
+          onUserConfigUpdated={(updated) => {
+            setConfigs((prev) => (prev ? { ...prev, user: updated } : prev));
+            if (target.kind === "user" && !dirty) setDraft(updated.content);
+            setExplainSeq((n) => n + 1);
+          }}
+          onNotify={onNotify}
+        />
       </div>
     </div>
   );

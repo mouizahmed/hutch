@@ -479,7 +479,7 @@ export function FileBrowser({
             })()}
             className="mt-4 inline-flex h-11 items-center gap-2 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-50"
           >
-            {waking ? <Spinner className="text-current" /> : <Play className="h-3.5 w-3.5" />}
+            {waking ? <Spinner className="text-current" /> : <Play className="h-5 w-5" />}
             {waking ? "Waking..." : "Wake to open files"}
           </button>
         </div>
@@ -495,7 +495,7 @@ export function FileBrowser({
           onClick={() => setTreeOpen((v) => !v)}
           className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:bg-surface-2 md:hidden"
         >
-          <ListIcon className="h-4 w-4" />
+          <ListIcon className="h-5 w-5" />
           {treeOpen ? "Editor" : "Files"}
         </button>
       </Header>
@@ -524,10 +524,10 @@ export function FileBrowser({
             <span className="truncate font-mono text-[11.5px] text-ink-3">/workspace/{selectedDir}</span>
             <div className="flex shrink-0 items-center gap-0.5">
               <IconBtn title="New file" onClick={() => setDialog({ kind: "new-file", dir: selectedDir })}>
-                <Plus className="h-4 w-4" />
+                <Plus className="h-5 w-5" />
               </IconBtn>
               <IconBtn title="New folder" onClick={() => setDialog({ kind: "new-folder", dir: selectedDir })}>
-                <Folder className="h-4 w-4" />
+                <Folder className="h-5 w-5" />
               </IconBtn>
               <input
                 ref={uploadInput}
@@ -553,7 +553,7 @@ export function FileBrowser({
                   for (const p of expanded) void loadDir(p);
                 }}
               >
-                <RefreshCw className="h-4 w-4" />
+                <RefreshCw className="h-5 w-5" />
               </IconBtn>
             </div>
           </div>
@@ -604,7 +604,7 @@ export function FileBrowser({
                     }}
                     className="inline-flex h-5 w-5 items-center justify-center rounded-[2px] text-ink-3 hover:bg-surface-3 hover:text-ink"
                   >
-                    <X className="h-3 w-3" />
+                    <X className="h-5 w-5" />
                   </button>
                 </div>
               );
@@ -657,7 +657,7 @@ function Header({ box, onBack, children }: { box: Box; onBack: () => void; child
     <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
       <div className="flex min-w-0 items-center gap-3">
         <button type="button" onClick={onBack} className="inline-flex items-center gap-1.5 text-[12.5px] text-ink-2 hover:text-ink">
-          <ArrowLeft className="h-4 w-4" />
+          <ArrowLeft className="h-5 w-5" />
           {box.id}
         </button>
         <span className="text-[14px] font-semibold text-ink">Files</span>
@@ -754,11 +754,11 @@ function TreeLevel({
                 title={e.type === "symlink" ? `${e.path} (symlink → ${e.target})` : e.path}
               >
                 {dirLike ? (
-                  <ChevronRight className={`h-3.5 w-3.5 shrink-0 text-ink-3 transition-transform ${open ? "rotate-90" : ""}`} />
+                  <ChevronRight className={`h-5 w-5 shrink-0 text-ink-3 transition-transform ${open ? "rotate-90" : ""}`} />
                 ) : (
                   <span className="w-3.5 shrink-0" />
                 )}
-                {dirLike ? <Folder className="h-4 w-4 shrink-0 text-ink-2" /> : <FileIcon className="h-4 w-4 shrink-0 text-ink-3" />}
+                {dirLike ? <Folder className="h-5 w-5 shrink-0 text-ink-2" /> : <FileIcon className="h-5 w-5 shrink-0 text-ink-3" />}
                 <span className={`truncate font-mono ${e.type === "symlink" ? "italic" : ""}`}>{e.name}</span>
               </button>
               {!dirLike && e.type === "file" && <span className="shrink-0 font-mono text-[10.5px] text-ink-3 group-hover:hidden">{fmtSize(e.size)}</span>}
@@ -788,7 +788,7 @@ function TreeLevel({
                     onClick={() => onDelete(e)}
                     className="inline-flex h-6 w-6 items-center justify-center rounded-[2px] text-ink-2 hover:bg-err-bg hover:text-err"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    <Trash2 className="h-5 w-5" />
                   </button>
                 </span>
               )}

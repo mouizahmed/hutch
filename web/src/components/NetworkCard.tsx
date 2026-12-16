@@ -118,7 +118,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
     <div className="rounded-[2px] border border-line bg-surface">
       <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
         <div className="flex items-center gap-2 text-[13px] font-medium text-ink">
-          <Globe className="h-4 w-4 text-ink-2" />
+          <Globe className="h-5 w-5 text-ink-2" />
           Network
         </div>
         <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-line-2 px-2.5 py-1 text-[11.5px] text-ink-2">
@@ -128,7 +128,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
 
       <div className="space-y-5 p-5">
         <div className="flex items-center gap-2.5 rounded-[2px] border border-line bg-surface-2 px-3.5 py-2.5 text-[12px] text-ink-2">
-          <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-ink-3" />
+          <SlidersHorizontal className="h-5 w-5 shrink-0 text-ink-3" />
           <span>
             {net?.source?.egress === "box"
               ? "Custom policy set on this box."
@@ -212,7 +212,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
                       onClick={() => setDomains((prev) => prev.filter((x) => x !== d))}
                       className="text-ink-3 hover:text-err"
                     >
-                      <X className="h-3 w-3" />
+                      <X className="h-5 w-5" />
                     </button>
                   </span>
                 ))}
@@ -295,7 +295,7 @@ export function NetworkCard({ box, onNotify, onUpdated }: NetworkCardProps) {
             onClick={() => void handleApply()}
             className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:border disabled:border-line-2 disabled:bg-surface disabled:text-ink-3 disabled:opacity-50"
           >
-            <Check className="h-3.5 w-3.5" />
+            <Check className="h-5 w-5" />
             {saving ? "Applying..." : "Apply"}
           </button>
           {dirty && (

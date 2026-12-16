@@ -12,6 +12,7 @@ export type Route =
   | { page: "agents" }
   | { page: "user-layer" }
   | { page: "events" }
+  | { page: "webhooks" }
   | { page: "config" };
 
 /** Each page's path; :id is the page's id. The query parameters a page takes. */
@@ -28,6 +29,7 @@ const routes: Record<Route["page"], { path: string; query?: readonly ("wt" | "fi
   agents: { path: "agents" },
   "user-layer": { path: "user-layer" },
   events: { path: "events" },
+  webhooks: { path: "webhooks" },
   config: { path: "config" },
 };
 

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Tab, TabList, Tabs } from "react-aria-components";
 import {
   PixelArrowLeft as ArrowLeft,
   PixelCheck as Check,
@@ -274,7 +275,7 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
   return (
     <div className="flex w-full flex-col lg:h-[calc(100dvh-4rem)]">
       <button type="button" onClick={onBack} className="mb-5 inline-flex shrink-0 self-start items-center gap-2 text-[13px] text-ink-2 hover:text-ink">
-        <ArrowLeft className="h-4.5 w-4.5" />
+        <ArrowLeft className="h-5 w-5" />
         {box.id}
       </button>
 
@@ -362,7 +363,7 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
                 aria-busy="true"
                 className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-3"
               >
-                <GitHub className="h-3.5 w-3.5" />
+                <GitHub className="h-5 w-5" />
                 Pull request…
               </span>
             ) : pr && pr.state === "OPEN" ? (
@@ -372,7 +373,7 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
                 rel="noopener noreferrer"
                 className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover"
               >
-                <GitHub className="h-3.5 w-3.5" />
+                <GitHub className="h-5 w-5" />
                 View PR #{pr.number}
               </a>
             ) : (
@@ -383,7 +384,7 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
                 onClick={() => setPrOpen(true)}
                 className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
               >
-                <GitHub className="h-3.5 w-3.5" />
+                <GitHub className="h-5 w-5" />
                 Open PR
               </button>
             ))}
@@ -396,7 +397,7 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
             }}
             className={btn}
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            <RefreshCw className={`h-5 w-5 ${loading ? "animate-spin" : ""}`} />
             Refresh
           </button>
         </div>
@@ -463,20 +464,19 @@ export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, on
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-[340px_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]">
           <div className="flex min-w-0 flex-col gap-4 lg:min-h-0">
-            <div role="tablist" className="grid shrink-0 grid-cols-2 rounded-[2px] border border-line bg-surface p-1">
-              {(["changes", "history"] as const).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === t}
-                  onClick={() => setTab(t)}
-                  className={`h-11 rounded-[2px] text-[13px] ${tab === t ? "bg-accent-bg font-medium text-ink" : "text-ink-2 hover:text-ink"}`}
-                >
-                  {t === "changes" ? `Changes${files.length ? ` ${files.length}${status?.truncated ? "+" : ""}` : ""}` : "History"}
-                </button>
-              ))}
-            </div>
+            <Tabs selectedKey={tab} onSelectionChange={(k) => setTab(k === "history" ? "history" : "changes")}>
+              <TabList aria-label="Git view" className="grid shrink-0 grid-cols-2 rounded-[2px] border border-line bg-surface p-1">
+                {(["changes", "history"] as const).map((t) => (
+                  <Tab
+                    key={t}
+                    id={t}
+                    className="inline-flex h-11 cursor-pointer items-center justify-center rounded-[2px] text-[13px] text-ink-2 outline-none data-focus-visible:bg-surface-2 data-hovered:text-ink data-selected:bg-accent-bg data-selected:font-medium data-selected:text-ink"
+                  >
+                    {t === "changes" ? `Changes${files.length ? ` ${files.length}${status?.truncated ? "+" : ""}` : ""}` : "History"}
+                  </Tab>
+                ))}
+              </TabList>
+            </Tabs>
             {tab === "history" ? (
               <HistoryList
                 repo={repo}
@@ -855,7 +855,7 @@ function UpdateMenu({
         className={className}
       >
         {busy === "update" ? "Updating..." : `Update from ${base}${behind ? ` ↓${behind}` : ""}`}
-        <ChevronDown className="h-4 w-4 text-ink-2" />
+        <ChevronDown className="h-5 w-5 text-ink-2" />
       </button>
       {open && (
         <div role="menu" className="absolute top-full right-0 z-30 mt-1 w-[300px] rounded-[2px] border border-line-2 bg-bg py-1 shadow-lg">
@@ -911,7 +911,7 @@ function WakeGate({ box, onWake }: { box: Box; onWake: () => Promise<void> }) {
         }
         className="mt-4 inline-flex h-11 items-center gap-2 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-50"
       >
-        <Play className="h-3.5 w-3.5" />
+        <Play className="h-5 w-5" />
         {waking ? "Waking..." : "Wake & load changes"}
       </button>
     </div>
@@ -996,7 +996,7 @@ function StashList({
                 }}
                 className="inline-flex h-6 w-6 items-center justify-center rounded-[2px] text-ink-2 hover:bg-err-bg hover:text-err disabled:opacity-45"
               >
-                <Trash className="h-3.5 w-3.5" />
+                <Trash className="h-5 w-5" />
               </button>
             </span>
           </div>
@@ -1146,7 +1146,7 @@ function DiffPane({
         </span>
         {diff?.text && (
           <button type="button" onClick={() => void copyPatch()} className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] text-ink-2 hover:text-ink">
-            {copied ? <Check className="h-3.5 w-3.5 text-ok" /> : <Copy className="h-3.5 w-3.5" />}
+            {copied ? <Check className="h-5 w-5 text-ok" /> : <Copy className="h-5 w-5" />}
             {copied ? "Copied" : "Copy patch"}
           </button>
         )}
@@ -1408,10 +1408,10 @@ function WorktreePicker({
           open ? "border-accent-line" : wt ? "border-accent-line bg-accent-bg" : "border-line-2"
         }`}
       >
-        <Folder className="h-4 w-4 text-ink-2" />
+        <Folder className="h-5 w-5 text-ink-2" />
         <span className="max-w-[200px] truncate">{wt ? folderName(wt) : "main checkout"}</span>
         {!wt && extra > 0 && <span className="font-mono text-[11px] text-ink-3">+{extra}</span>}
-        <ChevronDown className="h-4.5 w-4.5 text-ink-2" />
+        <ChevronDown className="h-5 w-5 text-ink-2" />
       </button>
       {open && (
         <div className="absolute top-full left-0 z-30 mt-1 w-[min(380px,calc(100vw-32px))] rounded-[2px] border border-line-2 bg-bg font-sans shadow-lg">
@@ -1444,7 +1444,7 @@ function WorktreePicker({
                       .filter((f, i, all): f is string => !!f && all.indexOf(f) === i)
                       .map((from) => (
                         <button key={from} type="button" disabled={working} onClick={() => void add(q, true, from)} className={`${row} items-start py-2 hover:bg-surface-2`}>
-                          <Plus className="mt-0.5 h-4 w-4 shrink-0 text-ink-2" />
+                          <Plus className="mt-0.5 h-5 w-5 shrink-0 text-ink-2" />
                           <span className="min-w-0">
                             <span className="block truncate text-[12px] text-ink">
                               Create <span className="font-mono">{q}</span>
@@ -1469,7 +1469,7 @@ function WorktreePicker({
                         onClick={() => (there ? openWorktree(there) : void add(b.remote ? b.name.replace(/^[^/]+\//, "") : b.name, false))}
                         className={`${row} h-11 hover:bg-surface-2`}
                       >
-                        <Branch className="h-4 w-4 shrink-0 text-ink-3" />
+                        <Branch className="h-5 w-5 shrink-0 text-ink-3" />
                         <span className={`min-w-0 flex-1 truncate font-mono text-[12px] ${b.remote ? "text-ink-2" : "text-ink"}`}>{b.name}</span>
                         <span className="shrink-0 text-[11px] text-ink-3">
                           {there ? `in ${there.main ? "main checkout" : folderName(there.path)}` : b.remote ? "on origin" : ""}
@@ -1504,7 +1504,7 @@ function WorktreePicker({
                           onClick={() => openWorktree(w)}
                           className="flex min-w-0 flex-1 items-center gap-2 py-2 pl-4 text-left disabled:opacity-60"
                         >
-                          {here ? <Check className="h-4 w-4 shrink-0 text-accent-ink" /> : <span className="w-4 shrink-0" />}
+                          {here ? <Check className="h-5 w-5 shrink-0 text-accent-ink" /> : <span className="w-4 shrink-0" />}
                           <span className="min-w-0 flex-1">
                             <span className="block truncate text-[12.5px] text-ink">{w.main ? "Main checkout" : w.outside ? w.abs : folderName(w.path)}</span>
                             <span className="block truncate font-mono text-[11.5px] text-ink-3">
@@ -1524,7 +1524,7 @@ function WorktreePicker({
                               here ? "" : "sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
                             }`}
                           >
-                            <Trash className="h-3.5 w-3.5" />
+                            <Trash className="h-5 w-5" />
                           </button>
                         )}
                       </div>
@@ -1538,7 +1538,7 @@ function WorktreePicker({
                 onClick={() => setAdding(true)}
                 className={`${row} h-11 border-t border-line hover:bg-surface-2`}
               >
-                <Plus className="h-4 w-4 text-ink-2" />
+                <Plus className="h-5 w-5 text-ink-2" />
                 <span className="text-[12.5px] text-ink">New worktree…</span>
               </button>
             </>
@@ -1573,20 +1573,20 @@ function AgentHere({ agents, onStart }: { agents: string[]; onStart: (agent: str
         onClick={() => setOpen((v) => !v)}
         className="inline-flex h-11 items-center gap-2 rounded-[2px] border border-line-2 px-4 font-sans text-[13px] text-ink hover:border-line-strong"
       >
-        <Terminal className="h-4 w-4 text-ink-2" />
+        <Terminal className="h-5 w-5 text-ink-2" />
         {starting ? "Starting..." : "Start here"}
-        <ChevronDown className="h-4.5 w-4.5 text-ink-2" />
+        <ChevronDown className="h-5 w-5 text-ink-2" />
       </button>
       {open && (
         <div role="menu" className="absolute top-full left-0 z-30 mt-1 w-[220px] rounded-[2px] border border-line-2 bg-bg py-1 font-sans shadow-lg">
           {agents.map((a) => (
             <button key={a} type="button" role="menuitem" disabled={starting} onClick={() => void start(a)} className="flex h-11 w-full items-center gap-2.5 px-4 text-left text-[13px] text-ink hover:bg-surface-2 disabled:opacity-45">
-              <AgentIcon agent={a} className="h-4.5 w-4.5" />
+              <AgentIcon agent={a} className="h-5 w-5" />
               {agentLabel(a)}
             </button>
           ))}
           <button type="button" role="menuitem" disabled={starting} onClick={() => void start(undefined)} className="flex h-11 w-full items-center gap-2.5 px-4 text-left text-[13px] text-ink hover:bg-surface-2 disabled:opacity-45">
-            <Terminal className="h-4.5 w-4.5" />
+            <Terminal className="h-5 w-5" />
             Shell
           </button>
         </div>
@@ -1720,14 +1720,14 @@ function BranchPicker({
           open ? "border-accent-line" : "border-line-2"
         }`}
       >
-        <Branch className="h-4 w-4 text-ink-2" />
+        <Branch className="h-5 w-5 text-ink-2" />
         <span className="max-w-[260px] truncate">{label}</span>
-        <ChevronDown className="h-4.5 w-4.5 text-ink-2" />
+        <ChevronDown className="h-5 w-5 text-ink-2" />
       </button>
       {open && (
         <div className="absolute top-full left-0 z-30 mt-1 w-[min(340px,calc(100vw-32px))] rounded-[2px] border border-line-2 bg-bg font-sans shadow-lg">
           <div className="relative border-b border-line p-2">
-            <Search className="pointer-events-none absolute top-1/2 left-4.5 h-4 w-4 -translate-y-1/2 text-ink-3" />
+            <Search className="pointer-events-none absolute top-1/2 left-4.5 h-5 w-5 -translate-y-1/2 text-ink-3" />
             <input
               autoFocus
               value={query}
@@ -1777,7 +1777,7 @@ function BranchPicker({
                       onClick={() => void choose(item)}
                       className={`flex w-full items-start gap-2 border-t border-line px-3 py-2 text-left disabled:opacity-45 ${hot ? "bg-surface-2" : ""}`}
                     >
-                      <Plus className="mt-0.5 h-4 w-4 text-ink-2" />
+                      <Plus className="mt-0.5 h-5 w-5 text-ink-2" />
                       <span className="min-w-0">
                         <span className="block truncate text-[12px] text-ink">
                           Create branch <span className="font-mono">{item.name}</span>
@@ -1828,7 +1828,7 @@ function BranchPicker({
                         onClick={() => void choose(item)}
                         className="flex min-w-0 flex-1 items-center gap-2 text-left disabled:opacity-45"
                       >
-                        {isCurrent ? <Check className="h-4 w-4 text-accent-ink" /> : <span className="w-4 shrink-0" />}
+                        {isCurrent ? <Check className="h-5 w-5 text-accent-ink" /> : <span className="w-4 shrink-0" />}
                         <span className={`min-w-0 flex-1 truncate font-mono text-[12px] ${isCurrent ? "font-medium text-ink" : b.remote ? "text-ink-2" : "text-ink"}`}>
                           {b.name}
                         </span>
@@ -1864,7 +1864,7 @@ function BranchPicker({
                               }
                               className="inline-flex h-7 w-7 items-center justify-center rounded-[2px] text-ink-2 hover:bg-err-bg hover:text-err"
                             >
-                              <Trash className="h-3.5 w-3.5" />
+                              <Trash className="h-5 w-5" />
                             </button>
                           )}
                         </span>
@@ -2153,7 +2153,7 @@ function CommitPane({
             onClick={() => void copyText(detail.sha).then(() => onNotify("Copied commit hash"))}
             className="inline-flex items-center gap-1 text-ink-2 hover:text-ink"
           >
-            <Copy className="h-3 w-3" />
+            <Copy className="h-5 w-5" />
             {detail.sha.slice(0, 12)}
           </button>
           <span title={detail.email}>{detail.author}</span>

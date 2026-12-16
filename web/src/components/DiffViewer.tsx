@@ -147,7 +147,7 @@ export function DiffViewer({
               onClick={() => setCollapsed((c) => ({ ...c, [key]: !(c[key] ?? autoFolded.has(idx)) }))}
               className="sticky top-[41px] z-10 flex w-full items-center gap-2 border-b border-line bg-surface-2 px-3 py-1.5 text-left font-sans"
             >
-              <ChevronRight className={`h-4 w-4 shrink-0 text-ink-3 transition-transform ${isCollapsed ? "" : "rotate-90"}`} />
+              <ChevronRight className={`h-5 w-5 shrink-0 text-ink-3 transition-transform ${isCollapsed ? "" : "rotate-90"}`} />
               <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink">
                 {f.status === "renamed" ? `${f.oldPath} → ${f.newPath}` : f.newPath || f.oldPath}
               </span>

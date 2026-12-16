@@ -99,7 +99,7 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
           </p>
         </div>
         <button type="button" className={button} disabled={load.status === "loading"} onClick={() => void reload()}>
-          <RefreshCw className={`h-3.5 w-3.5 ${load.status === "loading" ? "animate-spin" : ""}`} />
+          <RefreshCw className={`h-5 w-5 ${load.status === "loading" ? "animate-spin" : ""}`} />
           Refresh
         </button>
       </div>
@@ -171,7 +171,7 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
                     className="inline-flex h-7 items-center rounded-[2px] border border-line-2 px-2 text-ink-2 hover:bg-surface-2"
                     onClick={() => void copyText(url).then(() => onNotify("Copied the tailnet URL"))}
                   >
-                    <Copy className="h-3.5 w-3.5" />
+                    <Copy className="h-5 w-5" />
                   </button>
                   {url.startsWith("http:") && (
                     <span className="basis-full text-[12px] text-ink-3">
@@ -299,7 +299,7 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3">
             {viaTailnet(window.location.hostname, st) ? (
               <span className="inline-flex items-center gap-1.5 text-[12.5px] text-warn">
-                <Warning className="h-3.5 w-3.5" />
+                <Warning className="h-5 w-5" />
                 You're on this page over the tailnet.
               </span>
             ) : (

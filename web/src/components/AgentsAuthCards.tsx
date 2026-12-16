@@ -1,17 +1,18 @@
 import { useState } from "react";
-import { Button, Menu, MenuItem, MenuTrigger, Popover, Separator } from "react-aria-components";
+import { Button, Menu, MenuItem, MenuTrigger, Popover, Separator, Tab, TabList, Tabs } from "react-aria-components";
 import type { AgentInfo, AuthEntry, ModelList } from "../lib/api";
 import { PixelSelect } from "./PixelSelect";
 import { removalOf, type ProviderPreset } from "./AuthForms";
 import { SkeletonLine } from "./Loading";
 import {
   AgentIcon,
-  PixelCheck as Check,
   PixelChevronDown as ChevronDown,
   PixelChevronRight as ChevronRight,
   PixelExternalLink as ExternalLink,
   PixelLogOut as LogOut,
   PixelPlus as Plus,
+  PixelStar as Star,
+  PixelStarFilled as StarFilled,
   PixelTrash as Trash2,
 } from "./PixelIcons";
 
@@ -253,7 +254,7 @@ function ExternalLinkHint({ label, href }: { label: string; href: string }) {
       className="inline-flex items-center gap-1.5 text-[12px] text-ink-3 transition-colors hover:text-ink"
     >
       <span>{label}</span>
-      <ExternalLink className="h-3.5 w-3.5" />
+      <ExternalLink className="h-5 w-5" />
     </a>
   );
 }
@@ -277,9 +278,9 @@ function RemoveIconButton({
       onClick={() => onRemove(entry)}
       title={isOAuth ? "Log out" : "Remove"}
       aria-label={isOAuth ? `Log out ${entry.name}` : `Remove ${entry.name}`}
-      className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-err-line hover:bg-err-bg hover:text-err disabled:opacity-45"
+      className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-err-line hover:bg-err-bg hover:text-err disabled:opacity-45"
     >
-      {isOAuth ? <LogOut className="h-4 w-4" /> : <Trash2 className="h-4 w-4" />}
+      {isOAuth ? <LogOut className="h-5 w-5" /> : <Trash2 className="h-5 w-5" />}
     </button>
   );
 }
@@ -304,9 +305,9 @@ function ProfileMenu({
   const label = profiles.length > 0 ? `default (+${profiles.length})` : "default";
   return (
     <MenuTrigger>
-      <Button className="group inline-flex h-9 cursor-pointer items-center gap-2 rounded-[2px] border border-transparent px-2.5 font-mono text-[12px] text-ink-2 transition-colors data-hovered:border-line-2 data-hovered:bg-surface-2 data-hovered:text-ink aria-expanded:border-line-2 aria-expanded:bg-surface-2 aria-expanded:text-ink">
+      <Button className="group inline-flex h-8 cursor-pointer items-center gap-2 rounded-[2px] border border-transparent px-2.5 font-mono text-[12px] text-ink-2 transition-colors data-hovered:border-line-2 data-hovered:bg-surface-2 data-hovered:text-ink aria-expanded:border-line-2 aria-expanded:bg-surface-2 aria-expanded:text-ink">
         <span>{label}</span>
-        <ChevronDown className="h-4 w-4 shrink-0 text-ink-3 transition-transform duration-150 group-aria-expanded:rotate-180" />
+        <ChevronDown className="h-5 w-5 shrink-0 text-ink-3 transition-transform duration-150 group-aria-expanded:rotate-180" />
       </Button>
       <Popover
         placement="bottom end"
@@ -329,14 +330,14 @@ function ProfileMenu({
                 aria-label={`Remove ${p.name}`}
                 className="inline-flex h-6 w-6 items-center justify-center rounded-[2px] text-ink-3 hover:bg-err-bg hover:text-err"
               >
-                <Trash2 className="h-3.5 w-3.5" />
+                <Trash2 className="h-5 w-5" />
               </button>
             </div>
           ))}
         </div>
         <Menu className="py-1 outline-none">
           <MenuItem id="add-profile" textValue="Add profile" onAction={onAddProfile} className={profileItemClass}>
-            <Plus className="h-4 w-4 text-ink-2" />
+            <Plus className="h-5 w-5 text-ink-2" />
             Add profile
           </MenuItem>
           {removalOf(entry) && (
@@ -348,7 +349,7 @@ function ProfileMenu({
                 onAction={() => onRemove(entry)}
                 className={`${profileItemClass} text-err data-focused:bg-err-bg data-hovered:bg-err-bg`}
               >
-                {isOAuth ? <LogOut className="h-4 w-4" /> : <Trash2 className="h-4 w-4" />}
+                {isOAuth ? <LogOut className="h-5 w-5" /> : <Trash2 className="h-5 w-5" />}
                 {isOAuth ? "Log out" : "Remove key"}
               </MenuItem>
             </>
@@ -360,20 +361,54 @@ function ProfileMenu({
 }
 
 /**
- * AgentDefaults sets what runs when a thread or run names no agent or model:
- * this agent as default_agent, and its models.<agent>. The model choices are
+ * DefaultStar marks the default agent (default_agent): the one a thread or run
+ * gets when it names none. Starring another agent moves the default; the
+ * starred one can't be unstarred, since some agent is always the default.
+ */
+function DefaultStar({
+  agent,
+  onSetDefaultAgent,
+}: {
+  agent: AgentInfo;
+  onSetDefaultAgent: (agent: string) => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const label = agent.default ? "Default agent" : "Make default agent";
+  return (
+    <button
+      type="button"
+      aria-pressed={agent.default ?? false}
+      aria-label={label}
+      title={label}
+      disabled={busy || agent.default}
+      onClick={() => {
+        setBusy(true);
+        void onSetDefaultAgent(agent.name).finally(() => setBusy(false));
+      }}
+      className={`mr-5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-transparent transition-colors ${
+        agent.default
+          ? "cursor-default text-accent"
+          : "cursor-pointer text-ink-3 hover:border-line-2 hover:bg-surface hover:text-ink disabled:opacity-50"
+      }`}
+    >
+      {agent.default ? <StarFilled className="h-5 w-5" /> : <Star className="h-5 w-5" />}
+    </button>
+  );
+}
+
+/**
+ * AgentDefaults sets the model a thread or run of this agent gets when it
+ * names none: models.<agent>. The model choices are
  * the models this agent's logins list (not a custom provider's, which a default
  * never applies to), plus the current value if they don't list it.
  */
 function AgentDefaults({
   agent,
   modelLists,
-  onSetDefaultAgent,
   onSetDefaultModel,
 }: {
   agent: AgentInfo;
   modelLists: ModelList[] | null;
-  onSetDefaultAgent: (agent: string) => Promise<void>;
   onSetDefaultModel: (agent: string, model: string) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
@@ -395,25 +430,9 @@ function AgentDefaults({
     }
   };
   return (
-    <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5 border-t border-line px-5 py-3">
-      <span className="text-[11.5px] text-ink-3">Defaults</span>
-      {agent.default ? (
-        <span className="inline-flex items-center gap-1.5 text-[12px] text-ink">
-          <Check className="h-4 w-4 text-accent" />
-          Default agent
-        </span>
-      ) : (
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void run(() => onSetDefaultAgent(agent.name))}
-          className="inline-flex h-8 items-center rounded-[2px] border border-line-2 px-3 text-[12px] text-ink-2 hover:border-line-strong hover:text-ink disabled:opacity-50"
-        >
-          Make default agent
-        </button>
-      )}
-      <label className="flex min-w-[260px] flex-1 items-center gap-2.5 text-[12px] text-ink-2 sm:max-w-[420px]">
-        <span className="shrink-0">Model</span>
+    <div className="border-t border-line px-5 py-3">
+      <label className="block space-y-2 text-[12px]">
+        <span className="block text-ink-3">Default model</span>
         <PixelSelect
           ariaLabel={`Default model for ${agent.name}`}
           value={current}
@@ -447,6 +466,34 @@ function ActiveMeta({ entry, requests }: { entry: AuthEntry; requests: number })
       {entry.protocol && <span className="text-ink-3">{entry.protocol}</span>}
       {requests > 0 && <span className="text-ink-3">{requests.toLocaleString()} req</span>}
     </span>
+  );
+}
+
+export function AgentsTabs({
+  active,
+  onChange,
+}: {
+  active: "credentials" | "config";
+  onChange: (tab: "credentials" | "config") => void;
+}) {
+  const tabs = [
+    { id: "credentials", label: "Credentials" },
+    { id: "config", label: "Config" },
+  ] as const;
+  return (
+    <Tabs selectedKey={active} onSelectionChange={(k) => onChange(k === "config" ? "config" : "credentials")}>
+      <TabList aria-label="Agents sections" className="flex items-center gap-6 border-b border-line">
+        {tabs.map((tab) => (
+          <Tab
+            key={tab.id}
+            id={tab.id}
+            className="-mb-px cursor-pointer border-b-2 border-transparent pb-2.5 text-[13px] font-medium text-ink-2 outline-none transition-colors data-focus-visible:text-ink data-hovered:text-ink data-selected:border-accent data-selected:text-ink"
+          >
+            {tab.label}
+          </Tab>
+        ))}
+      </TabList>
+    </Tabs>
   );
 }
 
@@ -635,33 +682,33 @@ export function AgentsAuthCards({
 
           return (
             <div key={agent.name} className="overflow-hidden rounded-[2px] border border-line bg-surface">
-              <button
-                type="button"
-                aria-expanded={isOpen}
-                onClick={() => toggle(agent.name)}
-                className="inset-focus flex w-full items-center gap-3.5 px-5 py-4 text-left transition-colors hover:bg-surface-2"
-              >
-                <ChevronRight
-                  className={`h-5.5 w-5.5 shrink-0 text-ink-2 transition-transform duration-200 ease-out ${
-                    isOpen ? "rotate-90 text-ink" : ""
-                  }`}
-                />
-                <AgentIcon agent={agent.name} className="h-5 w-5 shrink-0 text-ink-2" />
-                <span className="text-[14px] font-medium text-ink">{spec.displayName}</span>
-                {agent.default && (
-                  <span className="rounded-[2px] border border-line-2 px-1.5 font-mono text-[10.5px] text-ink-2">default</span>
-                )}
-                <span className={`h-2 w-2 shrink-0 rounded-full ${healthDotClass(dotState)}`} />
-                <span className="min-w-0 truncate text-[12.5px] text-ink-2">{summary}</span>
-                <span className="ml-auto flex shrink-0 items-center gap-3 font-mono text-[11.5px] text-ink-3">
-                  {totalRequests > 0 && <span>{totalRequests.toLocaleString()} req</span>}
-                  {agent.threads > 0 && (
-                    <span className="text-ink-2">
-                      {agent.threads} active {agent.threads === 1 ? "thread" : "threads"}
-                    </span>
-                  )}
-                </span>
-              </button>
+              <div className="flex items-center transition-colors hover:bg-surface-2">
+                <button
+                  type="button"
+                  aria-expanded={isOpen}
+                  onClick={() => toggle(agent.name)}
+                  className="inset-focus flex min-w-0 flex-1 items-center gap-3.5 py-3.5 pl-5 pr-2 text-left"
+                >
+                  <ChevronRight
+                    className={`h-5 w-5 shrink-0 text-ink-2 transition-transform duration-200 ease-out ${
+                      isOpen ? "rotate-90 text-ink" : ""
+                    }`}
+                  />
+                  <AgentIcon agent={agent.name} className="h-5 w-5 shrink-0 text-ink-2" />
+                  <span className="text-[14px] font-medium text-ink">{spec.displayName}</span>
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${healthDotClass(dotState)}`} />
+                  <span className="min-w-0 truncate text-[12.5px] text-ink-2">{summary}</span>
+                  <span className="ml-auto flex shrink-0 items-center gap-3 font-mono text-[11.5px] text-ink-3">
+                    {totalRequests > 0 && <span>{totalRequests.toLocaleString()} req</span>}
+                    {agent.threads > 0 && (
+                      <span className="text-ink-2">
+                        {agent.threads} active {agent.threads === 1 ? "thread" : "threads"}
+                      </span>
+                    )}
+                  </span>
+                </button>
+                <DefaultStar agent={agent} onSetDefaultAgent={onSetDefaultAgent} />
+              </div>
 
               {isOpen && (
                 <div className="border-t border-line">
@@ -678,7 +725,7 @@ export function AgentsAuthCards({
                     {/* OAuth subscription row */}
                     {spec.oauth && (canOAuth || oauthEntry) && (
                       <div
-                        className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 ${
+                        className={`flex flex-wrap items-center justify-between gap-3 px-5 py-2 ${
                           oauthEntry && isHealthy(oauthEntry) ? "bg-accent-bg" : "bg-surface"
                         }`}
                       >
@@ -699,7 +746,7 @@ export function AgentsAuthCards({
                               <button
                                 type="button"
                                 onClick={() => onLogin(agent.name)}
-                                className="inline-flex h-9 items-center rounded-[2px] border border-line-2 bg-bg px-3.5 text-[12.5px] font-medium text-ink hover:border-line-strong hover:bg-surface-2"
+                                className="inline-flex h-8 items-center rounded-[2px] border border-line-2 bg-bg px-3.5 text-[12.5px] font-medium text-ink hover:border-line-strong hover:bg-surface-2"
                               >
                                 Sign in
                               </button>
@@ -728,7 +775,7 @@ export function AgentsAuthCards({
                     {slotRows.map(({ row, entry }) => (
                       <div
                         key={row.slot}
-                        className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 ${
+                        className={`flex flex-wrap items-center justify-between gap-3 px-5 py-2 ${
                           entry && isHealthy(entry) ? "bg-accent-bg" : "bg-surface"
                         }`}
                       >
@@ -752,9 +799,9 @@ export function AgentsAuthCards({
                               onClick={() => onAddAPIKey(agent.name, row.slot)}
                               aria-label={`Add ${row.label}`}
                               title={`Add ${row.label}`}
-                              className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-surface-2 hover:text-ink"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-surface-2 hover:text-ink"
                             >
-                              <Plus className="h-4.5 w-4.5" />
+                              <Plus className="h-5 w-5" />
                             </button>
                           )}
                         </div>
@@ -764,7 +811,7 @@ export function AgentsAuthCards({
                     {/* Direct API key row (single-provider agents) */}
                     {spec.apiKey && (
                       <div
-                        className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 ${
+                        className={`flex flex-wrap items-center justify-between gap-3 px-5 py-2 ${
                           apiKeyEntry && isHealthy(apiKeyEntry) ? "bg-accent-bg" : "bg-surface"
                         }`}
                       >
@@ -799,9 +846,9 @@ export function AgentsAuthCards({
                               onClick={() => onAddAPIKey(agent.name)}
                               aria-label={`Add ${spec.apiKey.label}`}
                               title={`Add ${spec.apiKey.label}`}
-                              className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-surface-2 hover:text-ink"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-surface-2 hover:text-ink"
                             >
-                              <Plus className="h-4.5 w-4.5" />
+                              <Plus className="h-5 w-5" />
                             </button>
                           )}
                         </div>
@@ -812,7 +859,7 @@ export function AgentsAuthCards({
                     {standaloneProfiles.map((entry) => (
                       <div
                         key={entry.name}
-                        className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 ${
+                        className={`flex flex-wrap items-center justify-between gap-3 px-5 py-2 ${
                           isHealthy(entry) ? "bg-accent-bg" : "bg-surface"
                         }`}
                       >
@@ -835,7 +882,7 @@ export function AgentsAuthCards({
                     {presetRows.map(({ preset, entry }) => (
                       <div
                         key={preset.name}
-                        className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 ${
+                        className={`flex flex-wrap items-center justify-between gap-3 px-5 py-2 ${
                           entry && isHealthy(entry) ? "bg-accent-bg" : "bg-surface"
                         }`}
                       >
@@ -859,9 +906,9 @@ export function AgentsAuthCards({
                               onClick={() => onAddProvider(preset)}
                               aria-label={`Add ${preset.label}`}
                               title={`Add ${preset.label}`}
-                              className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-surface-2 hover:text-ink"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-surface-2 hover:text-ink"
                             >
-                              <Plus className="h-4.5 w-4.5" />
+                              <Plus className="h-5 w-5" />
                             </button>
                           )}
                         </div>
@@ -872,7 +919,7 @@ export function AgentsAuthCards({
                     {extraProviders.map((entry) => (
                       <div
                         key={entry.name}
-                        className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 ${
+                        className={`flex flex-wrap items-center justify-between gap-3 px-5 py-2 ${
                           isHealthy(entry) ? "bg-accent-bg" : "bg-surface"
                         }`}
                       >
@@ -895,21 +942,8 @@ export function AgentsAuthCards({
                   <AgentDefaults
                     agent={agent}
                     modelLists={modelLists}
-                    onSetDefaultAgent={onSetDefaultAgent}
                     onSetDefaultModel={onSetDefaultModel}
                   />
-
-                  {/* Adapter metadata footer (replaces the old duplicate second table) */}
-                  <div className="space-y-1.5 border-t border-line bg-surface-2 px-5 py-3 font-mono text-[11.5px] text-ink-3">
-                    <div className="flex flex-wrap gap-x-2">
-                      <span className="text-ink-2">Proxy hosts:</span>
-                      <span className="break-all">{(agent.hosts ?? []).join(", ") || "—"}</span>
-                    </div>
-                    <div className="flex flex-wrap gap-x-2">
-                      <span className="text-ink-2">Synced paths:</span>
-                      <span className="break-all">{(agent.sync_paths ?? []).join(", ") || "—"}</span>
-                    </div>
-                  </div>
                 </div>
               )}
             </div>
@@ -917,26 +951,18 @@ export function AgentsAuthCards({
         })}
       </div>
 
-      {/* Shared integrations (GitHub) & custom providers */}
+      {/* Shared integrations (GitHub) */}
       <div className="overflow-hidden rounded-[2px] border border-line bg-surface">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-2.5">
           <div>
-            <span className="text-[12.5px] font-medium text-ink">GitHub &amp; custom providers</span>
+            <span className="text-[12.5px] font-medium text-ink">Integrations</span>
             <span className="ml-2 text-[12px] text-ink-3">Shared across boxes</span>
           </div>
-          <button
-            type="button"
-            onClick={() => onAddProvider()}
-            className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Custom provider
-          </button>
         </div>
         <div className="divide-y divide-line">
           {/* GitHub row */}
           <div
-            className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 ${
+            className={`flex flex-wrap items-center justify-between gap-3 px-5 py-2 ${
               ghEntry && isHealthy(ghEntry) ? "bg-accent-bg" : "bg-surface"
             }`}
           >
@@ -965,7 +991,7 @@ export function AgentsAuthCards({
                   <button
                     type="button"
                     onClick={() => onLogin("gh")}
-                    className="inline-flex h-9 items-center rounded-[2px] border border-line-2 bg-bg px-3.5 text-[12.5px] font-medium text-ink hover:border-line-strong hover:bg-surface-2"
+                    className="inline-flex h-8 items-center rounded-[2px] border border-line-2 bg-bg px-3.5 text-[12.5px] font-medium text-ink hover:border-line-strong hover:bg-surface-2"
                   >
                     Sign in
                   </button>
@@ -976,9 +1002,9 @@ export function AgentsAuthCards({
                   onClick={() => onAddAPIKey("gh")}
                   aria-label="Add GitHub token"
                   title="Add GitHub token"
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-surface-2 hover:text-ink"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-surface-2 hover:text-ink"
                 >
-                  <Plus className="h-4.5 w-4.5" />
+                  <Plus className="h-5 w-5" />
                 </button>
               )}
               {ghEntry && ghEntry.health !== "missing" && (
@@ -1000,35 +1026,11 @@ export function AgentsAuthCards({
             </div>
           </div>
 
-          {/* All custom providers */}
-          {providerEntries.map((entry) => (
-            <div
-              key={entry.name}
-              className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 hover:bg-surface-2"
-            >
-              <div className="flex min-w-0 items-center gap-2.5">
-                <span className="font-mono text-[13px] font-medium text-ink">
-                  {providerShortName(entry)}
-                </span>
-                <span className={`h-2 w-2 shrink-0 rounded-full ${healthDotClass(entry.health)}`} />
-                {entry.base_url && (
-                  <span className="truncate font-mono text-[11.5px] text-ink-3">{entry.base_url}</span>
-                )}
-                <ActiveMeta entry={entry} requests={requestCount(usage, entry.name)} />
-              </div>
-              <RemoveIconButton
-                entry={entry}
-                removing={removing === entry.name}
-                onRemove={onRemove}
-              />
-            </div>
-          ))}
-
           {/* Any other non-agent logins */}
           {extraOtherEntries.map((entry) => (
             <div
               key={entry.name}
-              className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 hover:bg-surface-2"
+              className="flex flex-wrap items-center justify-between gap-3 px-5 py-2 hover:bg-surface-2"
             >
               <div className="flex min-w-0 items-center gap-2.5">
                 <span className="font-mono text-[13px] font-medium text-ink">{entry.name}</span>
@@ -1042,6 +1044,52 @@ export function AgentsAuthCards({
               />
             </div>
           ))}
+        </div>
+      </div>
+
+      {/* Custom providers */}
+      <div className="overflow-hidden rounded-[2px] border border-line bg-surface">
+        <div className="flex min-h-[48px] flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-2">
+          <div>
+            <span className="text-[12.5px] font-medium text-ink">Custom providers</span>
+            <span className="ml-2 text-[12px] text-ink-3">Extra model endpoints</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onAddProvider()}
+            className="inline-flex h-8 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
+          >
+            <Plus className="h-5 w-5" />
+            Custom provider
+          </button>
+        </div>
+        <div className="divide-y divide-line">
+          {providerEntries.length === 0 ? (
+            <div className="px-5 py-2 text-[12.5px] text-ink-3">No custom providers configured.</div>
+          ) : (
+            providerEntries.map((entry) => (
+              <div
+                key={entry.name}
+                className="flex flex-wrap items-center justify-between gap-3 px-5 py-2 hover:bg-surface-2"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="font-mono text-[13px] font-medium text-ink">
+                    {providerShortName(entry)}
+                  </span>
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${healthDotClass(entry.health)}`} />
+                  {entry.base_url && (
+                    <span className="truncate font-mono text-[11.5px] text-ink-3">{entry.base_url}</span>
+                  )}
+                  <ActiveMeta entry={entry} requests={requestCount(usage, entry.name)} />
+                </div>
+                <RemoveIconButton
+                  entry={entry}
+                  removing={removing === entry.name}
+                  onRemove={onRemove}
+                />
+              </div>
+            ))
+          )}
         </div>
       </div>
     </div>

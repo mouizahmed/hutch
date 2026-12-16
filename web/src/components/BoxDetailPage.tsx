@@ -169,7 +169,7 @@ export function BoxDetailPage({
         onClick={onBack}
         className="mb-5 inline-flex items-center gap-2 text-[13px] text-ink-2 hover:text-ink"
       >
-        <ArrowLeft className="h-4.5 w-4.5" />
+        <ArrowLeft className="h-5 w-5" />
         Boxes
       </button>
 
@@ -290,7 +290,7 @@ export function BoxDetailPage({
             onClick={() => void runAction("wake", onWake)}
             className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
           >
-            {busy === "wake" ? <Spinner className="text-current" /> : <Play className="h-3.5 w-3.5" />}
+            {busy === "wake" ? <Spinner className="text-current" /> : <Play className="h-5 w-5" />}
             {busy === "wake" ? "Waking..." : "Wake box"}
           </button>
         </div>
@@ -358,7 +358,7 @@ export function BoxDetailPage({
       <div className="mb-5 rounded-[2px] border border-line bg-surface">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
           <div className="flex items-center gap-2 text-[13px] font-medium">
-            <Terminal className="h-4 w-4 text-ink-2" />
+            <Terminal className="h-5 w-5 text-ink-2" />
             Threads
           </div>
           <div className="flex items-center gap-1.5">
@@ -372,7 +372,7 @@ export function BoxDetailPage({
                 })()}
                 className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
               >
-                <AgentIcon agent={ag} className="h-4 w-4 text-ink-2" />
+                <AgentIcon agent={ag} className="h-5 w-5 text-ink-2" />
                 {ag === "claude" ? "Claude" : ag === "codex" ? "Codex" : ag === "opencode" ? "OpenCode" : ag}
               </button>
             ))}
@@ -384,7 +384,7 @@ export function BoxDetailPage({
               })()}
               className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
             >
-              <Terminal className="h-4 w-4 text-ink-2" />
+              <Terminal className="h-5 w-5 text-ink-2" />
               Shell
             </button>
           </div>
@@ -443,7 +443,7 @@ export function BoxDetailPage({
                   )}
                   <span className="inline-flex items-center gap-1 text-[12px] font-medium text-ink">
                     Attach
-                    <ChevronRight className="h-3.5 w-3.5 text-ink-3" />
+                    <ChevronRight className="h-5 w-5 text-ink-3" />
                   </span>
                 </div>
               </button>
@@ -459,7 +459,7 @@ export function BoxDetailPage({
                       : "border-line-2 text-ink hover:border-line-strong"
                   }`}
                 >
-                  <Send className="h-3.5 w-3.5 text-ink-2" />
+                  <Send className="h-5 w-5 text-ink-2" />
                   Reply
                 </button>
               )}
@@ -483,7 +483,7 @@ export function BoxDetailPage({
         <div className="flex flex-col rounded-[2px] border border-line bg-surface">
           <div className="flex items-center justify-between border-b border-line px-5 py-3">
             <div className="flex items-center gap-2 text-[13px] font-medium">
-              <Plug className="h-4 w-4 text-ink-2" />
+              <Plug className="h-5 w-5 text-ink-2" />
               Listening ports
             </div>
             <span className="font-mono text-[11.5px] text-ink-3">
@@ -512,7 +512,7 @@ export function BoxDetailPage({
                         onClick={() => void copyCommand(`hutch forward ${box.id} ${p.port}`)}
                         className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
                       >
-                        <Copy className="h-3.5 w-3.5" />
+                        <Copy className="h-5 w-5" />
                         Copy forward
                       </button>
                       <button
@@ -521,7 +521,7 @@ export function BoxDetailPage({
                         onClick={() => void handleOpenPreview(p.port)}
                         className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-40"
                       >
-                        <ExternalLink className="h-3 w-3" />
+                        <ExternalLink className="h-5 w-5" />
                         Preview
                       </button>
                       <button
@@ -532,7 +532,7 @@ export function BoxDetailPage({
                         onClick={() => setSharing(sharing === p.port ? null : p.port)}
                         className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-40"
                       >
-                        <Send className="h-3 w-3" />
+                        <Send className="h-5 w-5" />
                         Share
                       </button>
                     </div>
@@ -566,7 +566,7 @@ export function BoxDetailPage({
         <div className="flex flex-col rounded-[2px] border border-line bg-surface">
           <div className="flex items-center justify-between border-b border-line px-5 py-3">
             <div className="flex items-center gap-2 text-[13px] font-medium">
-              <KeyRound className="h-4 w-4 text-ink-2" />
+              <KeyRound className="h-5 w-5 text-ink-2" />
               API keys for this box
             </div>
             <button
@@ -574,7 +574,7 @@ export function BoxDetailPage({
               onClick={onOpenCreateKey}
               className="inline-flex h-11 items-center gap-1 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
             >
-              <Plus className="h-3 w-3" />
+              <Plus className="h-5 w-5" />
               Create
             </button>
           </div>
@@ -682,7 +682,7 @@ function OpenInEditor({ host, onCopySshConfig }: { host: string; onCopySshConfig
             onClick={onCopySshConfig}
             className="flex min-h-11 w-full items-center gap-1.5 border-t border-line px-4 text-left font-mono text-[11.5px] text-ink-2 hover:bg-surface-2"
           >
-            <Copy className="h-3.5 w-3.5" />
+            <Copy className="h-5 w-5" />
             Copy hutch ssh-config
           </button>
         </div>

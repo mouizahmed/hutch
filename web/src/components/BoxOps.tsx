@@ -173,7 +173,7 @@ export function MoveModal({
         </p>
         {others.length === 0 && (
           <div className="flex items-center gap-2 rounded-[2px] border border-line-2 px-3 py-2 text-[12px] text-ink-2">
-            <AlertTriangle className="h-4 w-4 text-warn" />
+            <AlertTriangle className="h-5 w-5 text-warn" />
             There is no other machine. Add one under Machines first.
           </div>
         )}
@@ -280,7 +280,7 @@ export function OpenPRModal({
             rel="noopener noreferrer"
             className="flex items-center gap-2 break-all font-mono text-[12.5px] text-accent-ink hover:underline"
           >
-            <ExternalLink className="h-4 w-4 shrink-0" />
+            <ExternalLink className="h-5 w-5 shrink-0" />
             {url}
           </a>
           <div className="flex justify-end gap-2">
@@ -289,7 +289,7 @@ export function OpenPRModal({
               onClick={() => void copyText(url).then(() => onNotify("Copied pull request URL"))}
               className={`${secondaryBtn} inline-flex items-center gap-1.5`}
             >
-              <Copy className="h-3.5 w-3.5" />
+              <Copy className="h-5 w-5" />
               Copy
             </button>
             <button type="button" onClick={onClose} className={primaryBtn}>
@@ -593,7 +593,7 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
             onClick={onClose}
             className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] text-ink-2 hover:bg-surface-2 hover:text-ink"
           >
-            <X className="h-4 w-4" />
+            <X className="h-5 w-5" />
           </button>
         </div>
         <div className="flex-1 space-y-4 overflow-y-auto p-5">
@@ -753,7 +753,7 @@ export function ThreadReply({
           onClick={() => void send()}
           className="inline-flex items-center gap-1.5 self-end rounded-[2px] bg-cta px-3 py-2 text-[12px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
         >
-          <Send className="h-3.5 w-3.5" />
+          <Send className="h-5 w-5" />
           {busy ? "Sending" : "Send"}
         </button>
       </div>

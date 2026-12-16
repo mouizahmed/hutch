@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import {
   PixelCheck as Check,
   PixelClose as X,
@@ -46,34 +47,44 @@ export function ModalFrame({
 }) {
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  // Escape goes through the shared modal stack (closing only the newest, ahead
+  // of drawers and page shortcuts); react-aria traps focus, makes the page
+  // underneath inert, and closes on a click outside.
   useEffect(() => openModal(() => closeRef.current()), []);
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-[var(--scrim)] p-0 sm:items-center sm:p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+    <ModalOverlay
+      isOpen
+      isDismissable
+      isKeyboardDismissDisabled
+      onOpenChange={(open) => {
+        if (!open) onClose();
       }}
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[var(--scrim)] p-0 sm:items-center sm:p-4"
     >
-      <div className="max-h-[92%] w-full overflow-auto rounded-t-[2px] border border-line-2 bg-surface text-ink sm:max-w-[520px] sm:rounded-[2px]">
-        <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
-          <h2 className="text-[13px] font-semibold">{title}</h2>
-          <button
-            type="button"
-            aria-label="Close"
-            onClick={onClose}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-[2px] text-ink-2 hover:bg-surface-2 hover:text-ink"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-        <div className="p-5">{children}</div>
-        {footerHint && (
-          <div className="border-t border-line bg-surface-2 px-5 py-2.5 font-mono text-[11px] text-ink-3">
-            {footerHint}
+      <Modal className="max-h-[92%] w-full overflow-auto rounded-t-[2px] border border-line-2 bg-surface text-ink outline-none sm:max-w-[520px] sm:rounded-[2px]">
+        <Dialog className="outline-none">
+          <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
+            <Heading slot="title" className="text-[13px] font-semibold">
+              {title}
+            </Heading>
+            <button
+              type="button"
+              aria-label="Close"
+              onClick={onClose}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-[2px] text-ink-2 hover:bg-surface-2 hover:text-ink"
+            >
+              <X className="h-5 w-5" />
+            </button>
           </div>
-        )}
-      </div>
-    </div>
+          <div className="p-5">{children}</div>
+          {footerHint && (
+            <div className="border-t border-line bg-surface-2 px-5 py-2.5 font-mono text-[11px] text-ink-3">
+              {footerHint}
+            </div>
+          )}
+        </Dialog>
+      </Modal>
+    </ModalOverlay>
   );
 }
 
@@ -761,7 +772,7 @@ export function DeleteBoxModal({
     >
       <form onSubmit={(e) => void handleDelete(e)} className="space-y-4">
         <div className="flex items-start gap-2.5 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-3 text-[12px] text-err">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
           <div>
             Deletes box <span className="font-mono font-medium">{box.id}</span> and its local disk snapshot on{" "}
             <span className="font-mono">{box.machine || "host"}</span>.
@@ -880,7 +891,7 @@ export function CreateKeyModal({
               onClick={() => void copySecret()}
               className="inline-flex h-11 items-center gap-1 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong"
             >
-              {copied ? <Check className="h-3.5 w-3.5 text-ok" /> : <Copy className="h-3.5 w-3.5" />}
+              {copied ? <Check className="h-5 w-5 text-ok" /> : <Copy className="h-5 w-5" />}
               {copied ? "Copied" : "Copy"}
             </button>
           </div>
@@ -1038,7 +1049,7 @@ export function AddMachineModal({
         <div className="space-y-4">
           {connectedWorker ? (
             <div className="flex items-center gap-2 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2.5 text-[12.5px] text-ok">
-              <Check className="h-4 w-4" />
+              <Check className="h-5 w-5" />
               <span>
                 Machine <span className="font-mono font-medium">{connectedWorker.name}</span> connected (
                 {connectedWorker.cpus} cores · {(connectedWorker.mem_mib / 1024).toFixed(0)} GB).
@@ -1062,7 +1073,7 @@ export function AddMachineModal({
                 onClick={() => void copyCmd("join", result.join_cmd)}
                 className="inline-flex items-center gap-1 text-ink hover:underline"
               >
-                {copiedKey === "join" ? <Check className="h-3.5 w-3.5 text-ok" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedKey === "join" ? <Check className="h-5 w-5 text-ok" /> : <Copy className="h-5 w-5" />}
                 {copiedKey === "join" ? "Copied" : "Copy"}
               </button>
             </div>
@@ -1079,7 +1090,7 @@ export function AddMachineModal({
                 onClick={() => void copyCmd("cli", result.cli_cmd)}
                 className="inline-flex items-center gap-1 text-ink hover:underline"
               >
-                {copiedKey === "cli" ? <Check className="h-3.5 w-3.5 text-ok" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedKey === "cli" ? <Check className="h-5 w-5 text-ok" /> : <Copy className="h-5 w-5" />}
                 {copiedKey === "cli" ? "Copied" : "Copy"}
               </button>
             </div>
@@ -1174,10 +1185,11 @@ export function ShortcutsModal({ onClose }: { onClose: () => void }) {
     ["g s", "Go to Snapshots"],
     ["g m", "Go to Machines"],
     ["g p", "Go to Projects"],
-    ["g k", "Go to API keys"],
-    ["g a", "Go to Agents & Proxying"],
-    ["g l", "Go to Agent config"],
+    ["g k", "Go to API Keys & MCP"],
+    ["g a", "Go to Agents"],
+    ["g l", "Go to Agents · Config"],
     ["g e", "Go to Events"],
+    ["g w", "Go to Webhooks"],
     ["g c", "Go to Config"],
     ["c  or  `", "Open Ghostty Console (on a box)"],
     ["p", "Open Headless Prompt runner (on a box)"],
@@ -1367,7 +1379,7 @@ export function MakeLeadModal({
       {phase.step === "done" && (
         <div className="space-y-4 text-[12.5px] text-ink-2">
           <div className="flex items-center gap-2.5 text-ink">
-            <Check className="h-4 w-4 text-ok" />
+            <Check className="h-5 w-5 text-ok" />
             {phase.to.name} leads. The console is connected to it.
           </div>
           <div className="flex justify-end">
@@ -1398,7 +1410,7 @@ export function MakeLeadModal({
       {phase.step === "error" && (
         <div className="space-y-4">
           <div className="flex items-start gap-2.5 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-3 text-[12px] text-err">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
             <div>{phase.error}</div>
           </div>
           <div className="flex justify-end">

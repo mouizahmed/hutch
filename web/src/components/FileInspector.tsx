@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Tab, TabList, Tabs } from "react-aria-components";
 import { PixelClose as X } from "./PixelIcons";
 import { DiffViewer } from "./DiffViewer";
 import { api, type GitBlame, type GitCommit, type GitRepo, errText } from "../lib/api";
@@ -38,27 +39,26 @@ export function FileInspector({
     <div className="flex max-h-[75vh] min-w-0 flex-col overflow-hidden rounded-[2px] border border-line bg-surface lg:max-h-none lg:min-h-0">
       <div className="flex shrink-0 items-center gap-3 border-b border-line px-3.5 py-2">
         <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink">{path}</span>
-        <div role="tablist" className="inline-flex shrink-0 overflow-hidden rounded-[2px] border border-line-2">
-          {(["blame", "history"] as const).map((v) => (
-            <button
-              key={v}
-              type="button"
-              role="tab"
-              aria-selected={view === v}
-              onClick={() => onView(v)}
-              className={`h-7 px-2.5 text-[11.5px] ${view === v ? "bg-accent-bg text-ink" : "text-ink-2 hover:text-ink"}`}
-            >
-              {v === "blame" ? "Blame" : "History"}
-            </button>
-          ))}
-        </div>
+        <Tabs selectedKey={view} onSelectionChange={(k) => onView(k === "history" ? "history" : "blame")}>
+          <TabList aria-label="File view" className="inline-flex shrink-0 overflow-hidden rounded-[2px] border border-line-2">
+            {(["blame", "history"] as const).map((v) => (
+              <Tab
+                key={v}
+                id={v}
+                className="inline-flex h-7 cursor-pointer items-center px-2.5 text-[11.5px] text-ink-2 outline-none data-focus-visible:bg-surface-2 data-hovered:text-ink data-selected:bg-accent-bg data-selected:text-ink"
+              >
+                {v === "blame" ? "Blame" : "History"}
+              </Tab>
+            ))}
+          </TabList>
+        </Tabs>
         <button
           type="button"
           aria-label="Close"
           onClick={onClose}
           className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[2px] text-ink-2 hover:bg-surface-2 hover:text-ink"
         >
-          <X className="h-4 w-4" />
+          <X className="h-5 w-5" />
         </button>
       </div>
       {view === "blame" ? (
