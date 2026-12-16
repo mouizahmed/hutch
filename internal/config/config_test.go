@@ -73,8 +73,8 @@ func TestAllowlistSupported(t *testing.T) {
 }
 
 func TestPrecedence(t *testing.T) {
-	c := New(mustParse(t, User, `default_agent = "codex"`), mustParse(t, Project, "idle_timeout = \"30m\"\n[size]\ncpu = 8"))
-	if s, _ := c.Get("default_agent"); s.Value != "codex" || s.Layer != User {
+	c := New(mustParse(t, User, `autonomy = "ask"`), mustParse(t, Project, "default_agent = \"codex\"\nidle_timeout = \"30m\"\n[size]\ncpu = 8"))
+	if s, _ := c.Get("default_agent"); s.Value != "codex" || s.Layer != Project {
 		t.Errorf("default_agent = %v from %s", s.Value, s.Layer)
 	}
 	c.SetFlag("default_agent", "claude")
@@ -239,6 +239,19 @@ func TestRemovedTUISettingsAreIgnored(t *testing.T) {
 	mustParse(t, User, "version = 1\n\n[tui]\nlist_width = 44\n")
 }
 
+// Each agent's default model and your default agent are a credential
+// profile's now; the old settings are ignored, not refused.
+func TestRemovedAgentDefaultsAreIgnored(t *testing.T) {
+	c := New(mustParse(t, User, "version = 1\ndefault_agent = \"codex\"\n\n[models]\ncodex = \"gpt-6.1-sol\"\n"))
+	if got := c.String("default_agent"); got != "" {
+		t.Fatalf("default_agent = %q, want unset", got)
+	}
+	c = New(mustParse(t, Project, "version = 1\ndefault_agent = \"codex\"\n"))
+	if got := c.String("default_agent"); got != "codex" {
+		t.Fatalf("project default_agent = %q", got)
+	}
+}
+
 func TestEditLiteralStrings(t *testing.T) {
 	text := []byte("version = 1\ndefault_agent = 'a[b'\n\n[tui]\nlist_width = 44\n")
 	out, err := Set(text, []string{"tui", "list_width"}, int64(50))
@@ -297,14 +310,5 @@ cron = "@hourly"
 	}
 	if v := c.String("schedules.hourly.prompt"); v != "" {
 		t.Fatalf("unset prompt = %q", v)
-	}
-}
-
-func TestAgentModel(t *testing.T) {
-	c := New(mustParse(t, User, "[models]\ncodex = \"gpt-6.1-sol\"\nclaude = \"opus\""), mustParse(t, Project, "[models]\nclaude = \" sonnet \""))
-	for agent, want := range map[string]string{"codex": "gpt-6.1-sol", "claude": "sonnet", "opencode": "", "": "", "bad name!": ""} {
-		if got := c.AgentModel(agent); got != want {
-			t.Errorf("AgentModel(%q) = %q, want %q", agent, got, want)
-		}
 	}
 }

@@ -88,15 +88,16 @@ func TestOpenAPIComponentsMatchTheirStructs(t *testing.T) {
 
 // postsWithoutBody are the POST operations whose handlers read no body.
 var postsWithoutBody = map[string]bool{
-	"/v1/boxes/{id}/wake":               true,
-	"/v1/boxes/{id}/sleep":              true,
-	"/v1/boxes/{id}/snapshot":           true,
-	"/v1/boxes/{id}/threads/{n}/resume": true,
-	"/v1/workers/{id}/drain":            true,
-	"/v1/workers/{id}/undrain":          true,
-	"/v1/operations/{id}/cancel":        true,
-	"/v1/notify/test":                   true,
-	"/v1/webhooks/{id}/test":            true,
+	"/v1/boxes/{id}/wake":                    true,
+	"/v1/boxes/{id}/sleep":                   true,
+	"/v1/boxes/{id}/snapshot":                true,
+	"/v1/boxes/{id}/threads/{n}/resume":      true,
+	"/v1/workers/{id}/drain":                 true,
+	"/v1/workers/{id}/undrain":               true,
+	"/v1/credential-profiles/{name}/default": true,
+	"/v1/operations/{id}/cancel":             true,
+	"/v1/notify/test":                        true,
+	"/v1/webhooks/{id}/test":                 true,
 }
 
 // Every operation says what its success response holds, and every POST, PUT

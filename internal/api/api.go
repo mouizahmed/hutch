@@ -72,7 +72,14 @@ const (
 	AuthOAuthComplete = "auth.oauth_complete"
 	CheckProvider     = "auth.check_provider"
 	AuthUsage         = "auth.usage"
-	ModelsList        = "models.list"
+	// Credential profiles: each holds a whole set of logins, API keys and
+	// custom providers, and a box or project takes one.
+	ProfileList    = "auth.profile_list"
+	ProfileCreate  = "auth.profile_create"
+	ProfileUpdate  = "auth.profile_update"
+	ProfileRm      = "auth.profile_rm"
+	ProfileDefault = "auth.profile_default"
+	ModelsList     = "models.list"
 
 	ImageBuild            = "image.build"             // hutchd only
 	ImageRemoveDiagnostic = "image.remove_diagnostic" // hutchd only; temporary doctor images
@@ -581,9 +588,12 @@ type Box struct {
 	Created    time.Time `json:"created"`
 	Threads    []Thread  `json:"threads,omitempty"`
 	Project    string    `json:"project,omitempty"`
-	Kind       BoxKind   `json:"kind,omitempty"`
-	Branch     string    `json:"branch,omitempty"`
-	Base       string    `json:"base,omitempty"`
+	// Profile is the credential profile its logins come from; empty for a box
+	// granted none.
+	Profile string  `json:"profile,omitempty"`
+	Kind    BoxKind `json:"kind,omitempty"`
+	Branch  string  `json:"branch,omitempty"`
+	Base    string  `json:"base,omitempty"`
 	// Changes and Unpushed are uncommitted files and commits on no remote, from the
 	// box's latest report; Added and Removed are that work's lines.
 	Changes  int `json:"changes,omitempty"`
@@ -682,6 +692,9 @@ type Project struct {
 	Peaks *Peaks `json:"peaks,omitempty"` // measured in the latest template build
 	// Confirmed identifies the project settings last confirmed in the project form.
 	Confirmed string `json:"confirmed,omitempty"`
+	// Profile is the credential profile its boxes take, unless a box names
+	// another; empty is the default profile.
+	Profile string `json:"profile,omitempty"`
 }
 
 type ConfirmParams struct {
@@ -733,6 +746,7 @@ type TemplateParams struct {
 	DiskBytes    int64           `json:"disk_bytes"`
 	Idle         Idle            `json:"idle"`
 	Credentials  []string        `json:"credentials,omitempty"`
+	Profile      string          `json:"profile,omitempty"`
 	Allow        []string        `json:"allow,omitempty"`
 	Egress       keys.EgressMode `json:"egress,omitempty"`
 	Domains      []string        `json:"domains,omitempty"`
@@ -750,6 +764,8 @@ type TemplateParams struct {
 
 type ProjectParams struct {
 	Project string `json:"project"`
+	// Profile, for project.init, is the credential profile its boxes take.
+	Profile string `json:"profile,omitempty"`
 }
 
 // TemplateRmParams names a template version to remove. Force removes one that
@@ -799,7 +815,8 @@ type UserPutConfigParams struct {
 
 // AuthSetParams stores a sealed API key or custom provider on hutchd.
 type AuthSetParams struct {
-	Name       string   `json:"name"`               // adapter, adapter:profile, or provider name
+	Name       string   `json:"name"`               // adapter, adapter:slot, or provider name
+	Profile    string   `json:"profile,omitempty"`  // credential profile; "" is the default profile
 	Kind       string   `json:"kind,omitempty"`     // "api_key" (default) or "provider"
 	APIKey     string   `json:"api_key"`            // real secret; sealed on hutchd, never returned
 	BaseURL    string   `json:"base_url,omitempty"` // optional HTTPS gateway/provider URL
@@ -811,15 +828,58 @@ type AuthSetParams struct {
 }
 
 type AuthRmParams struct {
-	Name string `json:"name"`
-	Kind string `json:"kind,omitempty"` // "provider" or "" (adapter / adapter:profile)
+	Name    string `json:"name"`
+	Kind    string `json:"kind,omitempty"`    // "provider", "api_key" (only the key), or "" (the login and key)
+	Profile string `json:"profile,omitempty"` // credential profile; "" is the default profile
+}
+
+// AuthStatusParams names the credential profile to report; "" is the default.
+type AuthStatusParams struct {
+	Profile string `json:"profile,omitempty"`
+}
+
+// CredentialProfile is a named set of logins, API keys and custom providers.
+// A box or project takes exactly one. GitName and GitEmail, when set, replace
+// the user layer's Git identity in its boxes.
+type CredentialProfile struct {
+	Name     string `json:"name"`
+	Default  bool   `json:"default,omitempty"`
+	GitName  string `json:"git_name,omitempty"`
+	GitEmail string `json:"git_email,omitempty"`
+	// DefaultAgent runs in its boxes when a thread or run names none (empty:
+	// claude); Models is each agent's model when one names none, by agent.
+	DefaultAgent string            `json:"default_agent,omitempty"`
+	Models       map[string]string `json:"models,omitempty"`
+	Created      time.Time         `json:"created"`
+}
+
+type CredentialProfilesResult struct {
+	Default  string              `json:"default"`
+	Profiles []CredentialProfile `json:"profiles"`
+}
+
+// ProfileParams names a profile for create, update, rm and default. Create
+// takes CopyFrom (its API keys, custom providers, default agent and models,
+// never OAuth logins); create and update take the Git identity and defaults,
+// where nil leaves a field as it is and "" clears it, and update takes Rename.
+// Models changes only the agents it names; "" removes one's model.
+type ProfileParams struct {
+	Name         string            `json:"name"`
+	CopyFrom     string            `json:"copy_from,omitempty"`
+	Rename       string            `json:"rename,omitempty"`
+	GitName      *string           `json:"git_name,omitempty"`
+	GitEmail     *string           `json:"git_email,omitempty"`
+	DefaultAgent *string           `json:"default_agent,omitempty"`
+	Models       map[string]string `json:"models,omitempty"`
 }
 
 // AuthEntry reports the non-secret status and health of one stored login,
-// profile, custom provider, or synced remote gateway credential.
+// API key, custom provider, or synced remote gateway credential.
 type AuthEntry struct {
-	Name      string    `json:"name"`
-	Adapter   string    `json:"adapter,omitempty"`
+	Name    string `json:"name"`
+	Adapter string `json:"adapter,omitempty"`
+	// Profile is the credential profile it's in; empty for a gateway
+	// credential, which comes from the user layer and goes with every profile.
 	Profile   string    `json:"profile,omitempty"`
 	Kind      string    `json:"kind"`   // "oauth", "api_key", "provider", "gateway"
 	Health    string    `json:"health"` // "valid", "expiring", "expired", "revoked", "api_key", "missing"
@@ -836,6 +896,7 @@ type AuthEntry struct {
 }
 
 type AuthStatusResult struct {
+	Profile string      `json:"profile"`
 	Entries []AuthEntry `json:"entries"`
 }
 
@@ -1174,6 +1235,9 @@ type ThreadParams struct {
 	Autonomy agents.Autonomy `json:"autonomy,omitempty"`
 	Model    string          `json:"model,omitempty"`    // passed through the adapter's model setting; empty for its default
 	Provider string          `json:"provider,omitempty"` // named custom provider configured via hutch auth provider add
+	// Profile is the credential profile whose provider and defaults a check
+	// before the box exists uses; a box's own profile wins once it does.
+	Profile string `json:"profile,omitempty"`
 	// Resume continues this agent session, from Files written first (hutch cloud).
 	Resume string            `json:"resume,omitempty"`
 	Files  []guestproto.File `json:"files,omitempty"`
@@ -1322,6 +1386,9 @@ type BootParams struct {
 	// Credentials are the logins the box is granted, as for a fork. Unset (null)
 	// grants all of them; an empty list grants none.
 	Credentials []string `json:"credentials"`
+	// Profile is the credential profile the grants are in; empty is the
+	// default profile.
+	Profile string `json:"profile,omitempty"`
 	// Agents makes it a box to work in, with every agent: of the default image,
 	// a fork of the machine's default template; of another, installed at boot.
 	// Without it, a boot is just the image (and the user layer).
@@ -1341,13 +1408,16 @@ type ForkParams struct {
 	ID      string `json:"id"`
 	Idle    Idle   `json:"idle"`
 	// Logins the box gets ("*": all), resolved from the project's grants.
-	Credentials []string        `json:"credentials,omitempty"`
-	Allow       []string        `json:"allow,omitempty"`
-	Egress      keys.EgressMode `json:"egress,omitempty"`
-	Domains     []string        `json:"domains,omitempty"` // allowed DNS domains when Egress is allowlist
-	Store       *Store          `json:"store,omitempty"`   // set by the server
-	Path        string          `json:"path,omitempty"`
-	Worker      string          `json:"worker,omitempty"` // the machine to place it on (hutch new --on)
+	Credentials []string `json:"credentials,omitempty"`
+	// Profile is the credential profile they're in: empty keeps a fork's
+	// source's, or takes the project's, or the default profile.
+	Profile string          `json:"profile,omitempty"`
+	Allow   []string        `json:"allow,omitempty"`
+	Egress  keys.EgressMode `json:"egress,omitempty"`
+	Domains []string        `json:"domains,omitempty"` // allowed DNS domains when Egress is allowlist
+	Store   *Store          `json:"store,omitempty"`   // set by the server
+	Path    string          `json:"path,omitempty"`
+	Worker  string          `json:"worker,omitempty"` // the machine to place it on (hutch new --on)
 	// FreshGuest, set by the server for a fork of a template version, makes the
 	// worker cold boot the fork with its own hutch-guest when the version's
 	// snapshot holds an older guest protocol.

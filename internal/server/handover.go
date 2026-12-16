@@ -27,7 +27,7 @@ import (
 // those under way and refuses new ones; the rest (reads, sessions in boxes,
 // sleep and wake, which workers' reports carry over) go on.
 var changing = []string{api.BoxBoot, api.BoxFork, api.BoxForkNow, api.BoxRm, api.BoxMove, api.BoxResize, api.UserPutConfig,
-	api.AuthSet, api.AuthRm, api.AuthOAuthComplete,
+	api.AuthSet, api.AuthRm, api.AuthOAuthComplete, api.ProfileCreate, api.ProfileUpdate, api.ProfileRm, api.ProfileDefault,
 	api.ProjectInit, api.ProjectConfirm, api.ProjectRm, api.TemplateBuild,
 	api.TemplateSnapshot, api.TemplateBox, api.SecretsPut, api.ConfigPut, api.ServerInit, api.ServerGC,
 	api.WorkerRm, api.WorkerDrain, api.MachineToken, api.TailnetUp, api.TailnetDown}

@@ -113,9 +113,9 @@ func TestV1CredentialsReachBoxes(t *testing.T) {
 		want  []string
 	}{
 		{"c-none", []string{}, []string{}},
-		{"c-gh", []string{"gh"}, []string{"gh"}},
+		{"c-gh", []string{"gh"}, []string{"default:gh"}},
 		{"c-default", nil, []string{}},
-		{"c-all", []string{"*"}, []string{"*"}},
+		{"c-all", []string{"*"}, []string{"default:*"}},
 	} {
 		if _, status, err := s.createBoxFromReq(ctx, tok, createBoxHTTPRequest{ID: tt.id, Image: "ubuntu", Egress: "deny", Credentials: tt.creds}); err != nil {
 			t.Fatalf("%s: %d %v", tt.id, status, err)
@@ -236,10 +236,10 @@ func TestHTTPLoginScope(t *testing.T) {
 		a := agents.Builtin()[name]
 		files := []guestproto.File{{Path: a.Credentials[0].File, Data: []byte(data)}}
 		raw, _ := json.Marshal(files)
-		if _, _, err := s.store.putLayerPart(credentialsPrefix+name, 0, raw); err != nil {
+		if _, _, err := s.store.putLayerPart(loginFilesPart(defaultProfile, name), 0, raw); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.syncSecrets(a, files); err != nil {
+		if err := s.syncSecrets(defaultProfile, a, files); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -295,9 +295,9 @@ func TestHTTPLoginScope(t *testing.T) {
 	}{
 		{"narrow", narrow.Secret, nil, []string{}},
 		{"grantor-default", grantor.Secret, nil, []string{}},
-		{"gh-only", grantor.Secret, []string{"gh"}, []string{"gh"}},
-		{"admin", admin.Secret, nil, []string{"*"}},
-		{"console", session.Secret, nil, []string{"*"}},
+		{"gh-only", grantor.Secret, []string{"gh"}, []string{"default:gh"}},
+		{"admin", admin.Secret, nil, []string{"default:*"}},
+		{"console", session.Secret, nil, []string{"default:*"}},
 	} {
 		body := map[string]any{"id": tc.id, "image": "ubuntu"}
 		if tc.credentials != nil {
@@ -316,7 +316,7 @@ func TestHTTPLoginScope(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, login := range []string{"gh", "claude"} {
+		for _, login := range []string{"default:gh", "default:claude"} {
 			if keys.Granted(table.Grants[tc.id], login) != keys.Granted(tc.want, login) {
 				t.Fatalf("%s proxy grants %s incorrectly: %v", tc.id, login, table.Grants[tc.id])
 			}

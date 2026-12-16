@@ -18,21 +18,30 @@ import (
 )
 
 // defaultModel is model, or when it's empty and no custom provider is named, the
-// model the user configured for agent (models.<agent>). A custom provider's
-// models are named its own way, so a provider run keeps the agent's own default;
-// an adapter that can't choose a model ignores the setting rather than fail.
-func (s *Server) defaultModel(agent, provider, model string) string {
+// model the box's credential profile gives agent. A custom provider's models
+// are named its own way, so a provider run keeps the agent's own default; an
+// adapter that can't choose a model ignores the setting rather than fail.
+func (s *Server) defaultModel(box, agent, provider, model string) string {
 	if model != "" || provider != "" {
 		return model
 	}
 	if set, err := s.adapters(); err != nil || set[agent] == nil || set[agent].Model == "" {
 		return ""
 	}
-	cfg, err := s.settings()
+	prof, err := s.resolveProfile(s.boxProfile(box))
 	if err != nil {
 		return ""
 	}
-	return cfg.AgentModel(agent)
+	return s.profileModel(prof, agent)
+}
+
+// defaultAgent is the agent a box's credential profile runs when none is named.
+func (s *Server) defaultAgent(box string) string {
+	prof, err := s.resolveProfile(s.boxProfile(box))
+	if err != nil {
+		return "claude"
+	}
+	return s.profileDefaultAgent(prof)
 }
 
 func (s *Server) runHeadless(ctx context.Context, p api.RunParams, emit func(headless.Event) error) error {
@@ -44,15 +53,10 @@ func (s *Server) runHeadless(ctx context.Context, p api.RunParams, emit func(hea
 		return rpc.Errorf(rpc.Invalid, "prompt is required")
 	}
 	if p.Agent == "" {
-		if cfg, err := s.settings(); err == nil {
-			p.Agent = strings.TrimSpace(cfg.String("default_agent"))
-		}
-		if p.Agent == "" {
-			p.Agent = "claude"
-		}
+		p.Agent = s.defaultAgent(p.ID)
 	}
 	if p.SessionID == "" {
-		p.Model = s.defaultModel(p.Agent, p.Provider, p.Model)
+		p.Model = s.defaultModel(p.ID, p.Agent, p.Provider, p.Model)
 	}
 	var err error
 	if p.Autonomy, err = agents.ParseAutonomy(p.Autonomy); err != nil {

@@ -94,7 +94,7 @@ func TestMCPCreateBoxThreadAndEgress(t *testing.T) {
 		want     []string
 	}{
 		{`{"id":"mb-none","image":"ubuntu","credentials":[]}`, "mb-none", []string{}},
-		{`{"id":"mb-gh","image":"ubuntu","credentials":["gh"]}`, "mb-gh", []string{"gh"}},
+		{`{"id":"mb-gh","image":"ubuntu","credentials":["gh"]}`, "mb-gh", []string{"default:gh"}},
 		{`{"id":"mb-default","image":"ubuntu"}`, "mb-default", []string{}},
 	} {
 		if res, ok := call(tt.args); !ok || res.IsError {

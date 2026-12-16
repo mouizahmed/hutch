@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -66,6 +67,16 @@ func (s *Server) userGet(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (an
 	creds, err := s.credentials()
 	if err != nil {
 		return nil, err
+	}
+	// The default profile's logins, by agent, as a part named for the agent.
+	if prof, err := s.resolveProfile(""); err == nil {
+		logins, err := s.profileLogins(prof)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range slices.Sorted(maps.Keys(logins)) {
+			creds = append(creds, logins[a])
+		}
 	}
 	for i := range creds {
 		if strings.HasSuffix(creds[i].Part, "/mcp") || strings.HasSuffix(creds[i].Part, "/gateway") {
@@ -182,7 +193,11 @@ func (s *Server) forkLogins(source string, creds []string) error {
 	return nil
 }
 
+// inheritedLogins compares grants without their profiles: a fork may take
+// another profile than its source, since its source's files hold only
+// placeholders for logins the fork isn't granted.
 func inheritedLogins(had, creds []string) error {
+	had, creds = unqualifiedGrants(had), unqualifiedGrants(creds)
 	if granted(creds, "*") {
 		return nil
 	}
@@ -232,11 +247,21 @@ func (s *Server) applyUserLayer(ctx context.Context, w *workerConn, box string, 
 		}
 		files = append(files, logins...)
 	}
-	ghLogin, err := s.loginSecrets("gh")
-	if err != nil {
-		return err
+	// GitHub is the box's profile's own login: a profile without one gets no
+	// token, so gh and git push fail plainly rather than act as another.
+	prof := keys.GrantProfile(creds)
+	hasGH := false
+	if prof != "" && granted(creds, profLogin(prof, "gh")) {
+		ghLogin, err := s.loginSecrets(prof, "gh")
+		if err != nil {
+			return err
+		}
+		hasGH = len(ghLogin) > 0
 	}
-	hasGH := granted(creds, "gh") && len(ghLogin) > 0
+	gitName, gitEmail := l.GitName, l.GitEmail
+	if prof != "" {
+		gitName, gitEmail = s.profileGitIdentity(prof, gitName, gitEmail)
+	}
 	dirs := []string{workspace}
 	if b, err := s.store.box(box); err == nil && b.Path != "" {
 		dirs = append(dirs, b.Path)
@@ -278,10 +303,10 @@ func (s *Server) applyUserLayer(ctx context.Context, w *workerConn, box string, 
 		files = files[n:]
 	}
 	var script []string
-	if l.GitName != "" {
+	if gitName != "" {
 		script = append(script, `git config --global user.name "$1"`)
 	}
-	if l.GitEmail != "" {
+	if gitEmail != "" {
 		script = append(script, `git config --global user.email "$2"`)
 	}
 	if hasGH {
@@ -293,7 +318,7 @@ fi`)
 	if len(script) == 0 {
 		return nil
 	}
-	return s.run(ctx, w, box, api.ExecParams{Argv: []string{"sh", "-ec", strings.Join(script, "\n"), "sh", l.GitName, l.GitEmail}}, io.Discard, io.Discard)
+	return s.run(ctx, w, box, api.ExecParams{Argv: []string{"sh", "-ec", strings.Join(script, "\n"), "sh", gitName, gitEmail}}, io.Discard, io.Discard)
 }
 
 // seedData encodes a seed for merging: JSON or TOML by the file's extension. A
@@ -393,8 +418,9 @@ func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, s
 	return nil
 }
 
-// pushLogin writes adapter's login into every running box granted it.
-func (s *Server) pushLogin(ctx context.Context, adapter string) {
+// pushLogin writes adapter's login in profile into every running box granted it.
+func (s *Server) pushLogin(ctx context.Context, profile, adapter string) {
+	login := profLogin(profile, adapter)
 	boxes, err := s.store.boxes()
 	if err != nil {
 		log.Printf("credentials: %v", err)
@@ -405,7 +431,7 @@ func (s *Server) pushLogin(ctx context.Context, adapter string) {
 			continue
 		}
 		creds, err := s.store.boxCredentials(b.ID)
-		if err != nil || !granted(creds, adapter) {
+		if err != nil || !granted(creds, login) {
 			continue
 		}
 		w, err := s.worker(b.Worker)
@@ -415,7 +441,7 @@ func (s *Server) pushLogin(ctx context.Context, adapter string) {
 		if !s.proxied(ctx, w, b.ID) {
 			continue
 		}
-		files, err := s.boxFiles([]string{adapter})
+		files, err := s.boxFiles([]string{login})
 		if err != nil || len(files) == 0 {
 			continue
 		}

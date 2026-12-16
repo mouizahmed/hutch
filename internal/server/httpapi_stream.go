@@ -518,15 +518,6 @@ func (s *Server) httpConfigUnsetUser(w http.ResponseWriter, r *http.Request, _ *
 	writeJSON(w, http.StatusOK, doc)
 }
 
-func (s *Server) httpAuthStatus(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	res, err := s.authStatus(r.Context(), nil, nil)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, res)
-}
-
 func (s *Server) httpKeysIdentity(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	res, err := s.keysIdentity(r.Context(), nil, nil)
 	if err != nil {

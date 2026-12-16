@@ -63,8 +63,8 @@ func (s *Server) keyCA() (cert, key []byte, err error) {
 	return c.Cert, c.Key, nil
 }
 
-func (s *Server) loginSecrets(adapter string) ([]keys.Secret, error) {
-	p, err := s.store.layerPart(keysPrefix + adapter)
+func (s *Server) loginSecrets(profile, adapter string) ([]keys.Secret, error) {
+	p, err := s.store.layerPart(loginKeysPart(profile, adapter))
 	if err != nil || len(p.content) == 0 {
 		return nil, err
 	}
@@ -75,9 +75,9 @@ func (s *Server) loginSecrets(adapter string) ([]keys.Secret, error) {
 	return out, nil
 }
 
-func (s *Server) putLoginSecrets(adapter string, secrets []keys.Secret) error {
+func (s *Server) putLoginSecrets(profile, adapter string, secrets []keys.Secret) error {
 	data, _ := json.Marshal(secrets)
-	_, _, err := s.store.putLayerPart(keysPrefix+adapter, -1, data)
+	_, _, err := s.store.putLayerPart(loginKeysPart(profile, adapter), -1, data)
 	return err
 }
 
@@ -126,9 +126,9 @@ func loginValues(a *agents.Adapter, files []guestproto.File) (map[string]string,
 // syncSecrets finds a login's secrets in its captured files. A secret that
 // changed (a new login) keeps its placeholders, so the copies boxes have stay
 // valid; a JWT gets a new first one, carrying its new claims.
-func (s *Server) syncSecrets(a *agents.Adapter, files []guestproto.File) error {
-	s.loginWorks(a.Name)
-	old, err := s.loginSecrets(a.Name)
+func (s *Server) syncSecrets(profile string, a *agents.Adapter, files []guestproto.File) error {
+	s.loginWorks(profLogin(profile, a.Name))
+	old, err := s.loginSecrets(profile, a.Name)
 	if err != nil {
 		return err
 	}
@@ -155,7 +155,7 @@ func (s *Server) syncSecrets(a *agents.Adapter, files []guestproto.File) error {
 		}
 		out = append(out, sec)
 	}
-	return s.putLoginSecrets(a.Name, out)
+	return s.putLoginSecrets(profile, a.Name, out)
 }
 
 // placeholdered is a login's files as boxes get them: each secret replaced by its
@@ -230,17 +230,10 @@ func (s *Server) storedBoxFiles(creds []string) ([]guestproto.File, bool, error)
 		return nil, false, err
 	}
 	var files []guestproto.File
-	agyOAuth := false
 	for _, c := range stored {
 		a, sub, _ := strings.Cut(c.Part, "/")
 		if !granted(creds, a) || set[a] == nil {
 			continue
-		}
-		if sub == "" {
-			c.Files, err = loginFiles(set[a], c.Files)
-			if err != nil {
-				return nil, false, err
-			}
 		}
 		switch sub {
 		case "mcp":
@@ -249,7 +242,6 @@ func (s *Server) storedBoxFiles(creds []string) ([]guestproto.File, bool, error)
 				return nil, false, err
 			}
 			files = append(files, part...)
-			continue
 		case "gateway":
 			gw, err := s.gatewayState(a)
 			if err != nil {
@@ -263,22 +255,37 @@ func (s *Server) storedBoxFiles(creds []string) ([]guestproto.File, bool, error)
 				return nil, false, err
 			}
 			files = append(files, part...)
+		}
+	}
+	// The logins of the box's profile.
+	prof := keys.GrantProfile(creds)
+	if prof == "" {
+		return files, changed, nil
+	}
+	logins, err := s.profileLogins(prof)
+	if err != nil {
+		return nil, false, err
+	}
+	agyOAuth := false
+	for _, a := range slices.Sorted(maps.Keys(logins)) {
+		if !granted(creds, profLogin(prof, a)) || set[a] == nil {
 			continue
 		}
-		if sub != "" {
-			continue
+		lf, err := loginFiles(set[a], logins[a].Files)
+		if err != nil {
+			return nil, false, err
 		}
-		secrets, err := s.loginSecrets(a)
+		secrets, err := s.loginSecrets(prof, a)
 		if err != nil {
 			return nil, false, err
 		}
 		if len(secrets) == 0 {
 			// Placeholders come with the proxy's next table; until then the login
 			// isn't written into boxes.
-			log.Printf("keys: %s's login has no placeholders yet", a)
+			log.Printf("keys: %s's login in %s has no placeholders yet", a, prof)
 			continue
 		}
-		part, err := placeholdered(c.Files, secrets)
+		part, err := placeholdered(lf, secrets)
 		if err != nil {
 			return nil, false, err
 		}
@@ -290,8 +297,8 @@ func (s *Server) storedBoxFiles(creds []string) ([]guestproto.File, bool, error)
 	// Antigravity switches between Gemini API key mode and Google OAuth based
 	// on modelProvider in settings.json: set it to "gemini" only when an API
 	// key is active, and clear it when OAuth is active.
-	if granted(creds, "agy") {
-		if rec, err := s.authRecord("agy"); err == nil && rec != nil && rec.Kind == "api_key" {
+	if granted(creds, profLogin(prof, "agy")) {
+		if rec, err := s.authRecord(prof, "agy"); err == nil && rec != nil && rec.Kind == "api_key" {
 			files = append(files, guestproto.File{Path: "~/.gemini/antigravity-cli/settings.json", Mode: 0o600, Data: []byte(`{"modelProvider":"gemini"}`), Merge: true})
 		} else if agyOAuth {
 			files = append(files, guestproto.File{Path: "~/.gemini/antigravity-cli/settings.json", Mode: 0o600, Data: []byte(`{"modelProvider":""}`), Merge: true})
@@ -317,10 +324,6 @@ func (s *Server) keysTable() (keys.Table, error) {
 	if err != nil {
 		return keys.Table{}, err
 	}
-	stored, err := s.credentials()
-	if err != nil {
-		return keys.Table{}, err
-	}
 	t := keys.Table{Grants: grants, CACert: cert, CAKey: key, Reuse: c.Duration("keys.refresh_reuse"),
 		RefreshTimeout: c.Duration("keys.refresh_timeout"), IdentityHosts: c.List("keys.identity_hosts")}
 	t.IdentitySeed, t.IdentityRenew = s.identitySeed(), c.Duration("keys.identity_renew")
@@ -332,27 +335,26 @@ func (s *Server) keysTable() (keys.Table, error) {
 	for _, b := range boxes {
 		t.Projects[b.ID] = b.Project
 	}
-	for _, a := range set.Sorted() {
-		secrets, err := s.loginSecrets(a.Name)
+	profiles, err := s.profileNames()
+	if err != nil {
+		return t, err
+	}
+	for _, prof := range profiles {
+		logins, err := s.profileLogins(prof)
 		if err != nil {
 			return t, err
 		}
-		// A login captured before the keys proxy gets its placeholders now.
-		if i := slices.IndexFunc(stored, func(c api.Credentials) bool { return c.Part == a.Name }); len(secrets) == 0 && i >= 0 {
-			if err := s.syncSecrets(a, stored[i].Files); err != nil {
-				return t, err
-			}
-			if secrets, err = s.loginSecrets(a.Name); err != nil {
-				return t, err
-			}
-		}
-		if len(secrets) > 0 {
-			// A legacy table may contain tokens outside the declared login scope.
-			i := slices.IndexFunc(stored, func(c api.Credentials) bool { return c.Part == a.Name })
-			if i < 0 {
+		for _, a := range set.Sorted() {
+			c, ok := logins[a.Name]
+			if !ok {
 				continue
 			}
-			found, err := loginValues(a, stored[i].Files)
+			secrets, err := s.loginSecrets(prof, a.Name)
+			if err != nil {
+				return t, err
+			}
+			// Only the secrets the adapter declares in its login's files.
+			found, err := loginValues(a, c.Files)
 			if err != nil {
 				return t, err
 			}
@@ -360,9 +362,10 @@ func (s *Server) keysTable() (keys.Table, error) {
 				key, ok := found[sec.Real]
 				return !ok || key != keys.Norm(sec.Key)
 			})
-		}
-		if len(secrets) > 0 {
-			t.Logins = append(t.Logins, keys.Login{Name: a.Name, Adapter: a.Name, Hosts: a.Hosts, TokenURL: a.TokenURL, Secrets: secrets})
+			if len(secrets) > 0 {
+				name := profLogin(prof, a.Name)
+				t.Logins = append(t.Logins, keys.Login{Name: name, Adapter: name, Hosts: a.Hosts, TokenURL: a.TokenURL, Secrets: secrets})
+			}
 		}
 	}
 	if _, err := s.resyncMCP(set); err != nil {
@@ -466,7 +469,7 @@ func workerTable(t keys.Table, boxes []api.Box, w *workerConn) keys.Table {
 // keysRefreshed stores a login's new real values after the lead's proxy
 // refreshed it.
 func (s *Server) keysRefreshed(ctx context.Context, p api.KeysRefreshedParams) error {
-	if strings.Contains(p.Adapter, "/") {
+	if prof, _ := splitProfLogin(p.Adapter); prof == "" || strings.Contains(p.Adapter, "/") {
 		return fmt.Errorf("%s doesn't refresh", p.Adapter)
 	}
 	if err := s.storeRefresh(p); err != nil {
@@ -483,7 +486,8 @@ func (s *Server) keysRefreshed(ctx context.Context, p api.KeysRefreshedParams) e
 func (s *Server) storeRefresh(p api.KeysRefreshedParams) error {
 	s.keysMu.Lock()
 	defer s.keysMu.Unlock()
-	secrets, err := s.loginSecrets(p.Adapter)
+	prof, adapter := splitProfLogin(p.Adapter)
+	secrets, err := s.loginSecrets(prof, adapter)
 	if err != nil {
 		return err
 	}
@@ -503,7 +507,7 @@ func (s *Server) storeRefresh(p api.KeysRefreshedParams) error {
 	for i := range secrets {
 		secrets[i].Placeholders = secrets[i].Placeholders[:min(len(secrets[i].Placeholders), keep)]
 	}
-	part := credentialsPrefix + p.Adapter
+	part := loginFilesPart(prof, adapter)
 	cur, err := s.store.layerPart(part)
 	if err != nil {
 		return err
@@ -520,7 +524,7 @@ func (s *Server) storeRefresh(p api.KeysRefreshedParams) error {
 	}
 	data, _ := json.Marshal(files)
 	secretData, _ := json.Marshal(secrets)
-	return s.store.putLayerParts(map[string][]byte{part: data, keysPrefix + p.Adapter: secretData})
+	return s.store.putLayerParts(map[string][]byte{part: data, loginKeysPart(prof, adapter): secretData})
 }
 
 // boxKeys points a box at its keys proxy: the machine's CA in its trust store,
@@ -568,7 +572,8 @@ func (s *Server) loginRevoked(login string) {
 	if told {
 		return
 	}
-	msg := fmt.Sprintf("%s's provider refused to refresh its login (invalid_grant): sign in again with hutch login %s", login, login)
+	prof, name := splitProfLogin(login)
+	msg := fmt.Sprintf("%s's provider refused to refresh its login in profile %s (invalid_grant): sign in again with hutch login %s --profile %s", name, prof, name, prof)
 	s.store.event("", "login", msg)
 	s.notify("login", "", "Login needs signing in again", msg)
 }

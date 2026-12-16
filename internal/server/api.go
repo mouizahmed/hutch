@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -57,6 +58,11 @@ func (s *Server) apiMux() rpc.Mux {
 		api.AuthOAuthStart:    s.authOAuthStart,
 		api.AuthOAuthComplete: s.authOAuthComplete,
 		api.AuthUsage:         s.authUsage,
+		api.ProfileList:       s.profileList,
+		api.ProfileCreate:     s.profileCreate,
+		api.ProfileUpdate:     s.profileUpdate,
+		api.ProfileRm:         s.profileRm,
+		api.ProfileDefault:    s.profileDefault,
 		api.CheckProvider:     rpc.Typed(s.checkThreadProvider),
 		api.ModelsList:        s.modelsList,
 		api.ProjectInit:       s.projectInit,
@@ -108,8 +114,13 @@ func (s *Server) boxList(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (an
 	}
 	// A machine's default template isn't anyone's box.
 	boxes := all[:0]
+	grants, err := s.store.allBoxCredentials()
+	if err != nil {
+		return nil, err
+	}
 	for _, b := range all {
 		if b.Kind != api.BoxDefault {
+			b.Profile = keys.GrantProfile(grants[b.ID])
 			boxes = append(boxes, b)
 		}
 	}
@@ -299,7 +310,11 @@ func (s *Server) bootBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	if creds == nil {
 		creds = []string{"*"}
 	}
-	p.Credentials = nil // the worker doesn't take them
+	creds, err := s.grantsFor(creds, p.Profile, "", "")
+	if err != nil {
+		return nil, err
+	}
+	p.Credentials, p.Profile = nil, "" // the worker doesn't take them
 	agents := p.Agents
 	p.Agents = false
 	if p.Image == "" {
@@ -381,6 +396,12 @@ func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.O
 		}
 		p.Project = liveSource.Project
 	}
+	// The grants go in the profile the box takes.
+	var err error
+	if p.Credentials, err = s.grantsFor(p.Credentials, p.Profile, cmp.Or(p.FromBox, p.Source), p.Project); err != nil {
+		return nil, err
+	}
+	p.Profile = ""
 	if p.Project != "" {
 		stdout, stderr := out.Writers()
 		return s.forkProject(ctx, p, liveSource, stdout, stderr)

@@ -189,7 +189,7 @@ func TestHTTPUserLayerEditor(t *testing.T) {
 	// reaches boxes; the box gets a placeholder the proxy swaps at the gateway.
 	ok("PUT", "/v1/user/file", map[string]any{"base_version": view.Version, "adapter": "claude", "path": "~/.claude/settings.json",
 		"content": `{"env":{"ANTHROPIC_BASE_URL":"https://gw.example.com","ANTHROPIC_AUTH_TOKEN":"gw-tiny","AWS_BEARER_TOKEN_BEDROCK":"bedrock-real"}}`})
-	boxed, err := s.boxFiles([]string{"claude"})
+	boxed, err := s.boxFiles([]string{"default:claude"})
 	if err != nil {
 		t.Fatal(err)
 	}

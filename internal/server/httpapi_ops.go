@@ -342,7 +342,8 @@ type createThreadOpts struct {
 	Cols     int    `json:"cols"`
 }
 
-func (s *Server) validateCreateThread(o *createThreadOpts) error {
+// validateCreateThread checks a thread for a box about to be made in profile.
+func (s *Server) validateCreateThread(o *createThreadOpts, profile string) error {
 	if o == nil {
 		return nil
 	}
@@ -354,16 +355,16 @@ func (s *Server) validateCreateThread(o *createThreadOpts) error {
 	if o.Provider == "" {
 		return nil
 	}
-	return s.validateThreadProvider(s.createThreadParams("", *o))
+	p := s.createThreadParams("", *o)
+	p.Profile = profile
+	return s.validateThreadProvider(p)
 }
 
-// threadParams fills in the configured default agent and autonomy, as the CLI does.
+// createThreadParams fills in the configured autonomy, as the CLI does; the
+// box's credential profile gives the default agent and model.
 func (s *Server) createThreadParams(box string, o createThreadOpts) api.ThreadParams {
 	p := api.ThreadParams{Box: box, Agent: o.Agent, Cmd: o.Cmd, Model: o.Model, Provider: o.Provider, Prompt: o.Prompt, Rows: o.Rows, Cols: o.Cols}
 	if cfg, err := s.settings(); err == nil {
-		if p.Agent == "" && p.Cmd == "" {
-			p.Agent = strings.TrimSpace(cfg.String("default_agent"))
-		}
 		p.Autonomy = agents.Autonomy(strings.TrimSpace(cfg.String("autonomy")))
 	}
 	return p
@@ -393,6 +394,7 @@ type boxPlanHTTPResponse struct {
 	Provider string          `json:"provider,omitempty"`
 	Autonomy agents.Autonomy `json:"autonomy,omitempty"`
 	Logins   []string        `json:"logins"`
+	Profile  string          `json:"profile"`
 	Egress   keys.EgressMode `json:"egress"`
 	Domains  []string        `json:"domains,omitempty"`
 }
@@ -425,12 +427,15 @@ func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req crea
 	if err != nil {
 		return boxPlanHTTPResponse{}, http.StatusBadRequest, err
 	}
-	if err := s.validateCreateThread(req.Thread); err != nil {
+	if err := s.validateCreateThread(req.Thread, s.requestProfile(req)); err != nil {
 		return boxPlanHTTPResponse{}, http.StatusBadRequest, err
 	}
 	logins, status, err := s.requestLogins(tok, req.Credentials, req.forkSource(s))
 	if err != nil {
 		return boxPlanHTTPResponse{}, status, err
+	}
+	if logins, err = s.grantsFor(logins, req.Profile, req.forkSource(s), req.Project); err != nil {
+		return boxPlanHTTPResponse{}, 0, err
 	}
 	raw, _ := json.Marshal(api.ForkParams{Project: req.Project, Base: req.Branch, Worker: req.Worker, Credentials: logins, Egress: egressMode, Domains: domains})
 	res, err := s.boxPlan(ctx, raw, nil)
@@ -440,7 +445,7 @@ func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req crea
 		}
 		return boxPlanHTTPResponse{}, 0, err
 	}
-	out := boxPlanHTTPResponse{Project: req.Project, Branch: req.Branch, Logins: logins, Egress: egressMode, Domains: domains}
+	out := boxPlanHTTPResponse{Project: req.Project, Branch: req.Branch, Logins: unqualifiedGrants(logins), Profile: keys.GrantProfile(logins), Egress: egressMode, Domains: domains}
 	out.Plan = res.(api.Plan)
 	if out.Egress == "" {
 		out.Egress = keys.EgressOpen
@@ -450,6 +455,12 @@ func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req crea
 	}
 	if req.Thread != nil {
 		tp := s.createThreadParams("", *req.Thread)
+		if tp.Agent == "" && tp.Cmd == "" {
+			tp.Agent = s.profileDefaultAgent(out.Profile)
+		}
+		if tp.Cmd == "" && tp.Model == "" && tp.Provider == "" {
+			tp.Model = s.profileModel(out.Profile, tp.Agent)
+		}
 		out.Agent, out.Cmd, out.Model, out.Provider, out.Autonomy = tp.Agent, tp.Cmd, tp.Model, tp.Provider, tp.Autonomy
 		if out.Autonomy == "" {
 			out.Autonomy = agents.AutonomyFull

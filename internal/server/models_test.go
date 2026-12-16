@@ -57,7 +57,7 @@ func TestModelLists(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res, err := s.modelLists(ctx)
+	res, err := s.modelLists(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestModelLists(t *testing.T) {
 
 	// The provider's answers are reused, failures included.
 	n := calls.Load()
-	if _, err := s.modelLists(ctx); err != nil {
+	if _, err := s.modelLists(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 	if calls.Load() != n {
@@ -131,7 +131,7 @@ func TestModelListsClaudeLoginLive(t *testing.T) {
 	if _, err := s.authSet(t.Context(), raw, nil); err != nil {
 		t.Fatal(err)
 	}
-	res, err := s.modelLists(t.Context())
+	res, err := s.modelLists(t.Context(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,13 +171,13 @@ func TestModelListsClaudeSignInNotCalled(t *testing.T) {
 			return (&net.Dialer{}).DialContext(ctx, network, prov.Listener.Addr().String())
 		},
 	}}
-	if _, _, err := s.store.putLayerPart(credentialsPrefix+"claude", -1, []byte(`[]`)); err != nil {
+	if _, _, err := s.store.putLayerPart(loginFilesPart(defaultProfile, "claude"), -1, []byte(`[]`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.putLoginSecrets("claude", []keys.Secret{{Key: keys.Norm("accessToken"), Real: "sk-ant-oat01-realaccess1234567890", Placeholders: []string{"sk-ant-oat01-hutch"}}}); err != nil {
+	if err := s.putLoginSecrets(defaultProfile, "claude", []keys.Secret{{Key: keys.Norm("accessToken"), Real: "sk-ant-oat01-realaccess1234567890", Placeholders: []string{"sk-ant-oat01-hutch"}}}); err != nil {
 		t.Fatal(err)
 	}
-	res, err := s.modelLists(t.Context())
+	res, err := s.modelLists(t.Context(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestModelListsClaudeCatalog(t *testing.T) {
 	}
 	claude := func() api.ModelList {
 		t.Helper()
-		res, err := s.modelLists(t.Context())
+		res, err := s.modelLists(t.Context(), "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -242,10 +242,10 @@ func TestModelListsClaudeCatalog(t *testing.T) {
 		return out
 	}
 
-	if _, _, err := s.store.putLayerPart(credentialsPrefix+"claude", -1, []byte(`[]`)); err != nil {
+	if _, _, err := s.store.putLayerPart(loginFilesPart(defaultProfile, "claude"), -1, []byte(`[]`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.putLoginSecrets("claude", []keys.Secret{{Key: keys.Norm("accessToken"), Real: "sk-ant-oat01-realaccess1234567890", Placeholders: []string{"sk-ant-oat01-hutch"}}}); err != nil {
+	if err := s.putLoginSecrets(defaultProfile, "claude", []keys.Secret{{Key: keys.Norm("accessToken"), Real: "sk-ant-oat01-realaccess1234567890", Placeholders: []string{"sk-ant-oat01-hutch"}}}); err != nil {
 		t.Fatal(err)
 	}
 	l := claude()
@@ -258,7 +258,7 @@ func TestModelListsClaudeCatalog(t *testing.T) {
 	}
 
 	// An API key lists its own models; a failing one keeps the catalog's.
-	if err := s.store.deleteLayerPart(credentialsPrefix + "claude"); err != nil {
+	if err := s.store.deleteLayerPart(loginFilesPart(defaultProfile, "claude")); err != nil {
 		t.Fatal(err)
 	}
 	for _, key := range []string{"sk-ant-api03-realclaudekey1234567890", "sk-ant-api03-wrongclaudekey123456789"} {

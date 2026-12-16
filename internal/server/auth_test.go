@@ -22,6 +22,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/mcpserver"
+	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 // tokenRequest reads a token request's fields, sent as a form or as JSON.
@@ -69,13 +70,21 @@ func TestAuthSetAPIKeyProfilesAndEnv(t *testing.T) {
 	if _, err := s.authSet(ctx, raw, nil); err != nil {
 		t.Fatalf("authSet claude: %v", err)
 	}
-	// Set named profile claude:work with its own key.
-	rawWork, _ := json.Marshal(api.AuthSetParams{
-		Name:   "claude:work",
-		APIKey: "sk-ant-api03-real-work-secret-67890",
-	})
+	// A key for claude in the work profile, which must exist first.
+	rawWork, _ := json.Marshal(api.AuthSetParams{Name: "claude", Profile: "work", APIKey: "sk-ant-api03-real-work-secret-67890"})
+	if _, err := s.authSet(ctx, rawWork, nil); rpc.KindOf(err) != rpc.NotFound {
+		t.Fatalf("authSet into a missing profile = %v, want not found", err)
+	}
+	if _, err := s.createProfile(ctx, api.ProfileParams{Name: "work"}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.authSet(ctx, rawWork, nil); err != nil {
-		t.Fatalf("authSet claude:work: %v", err)
+		t.Fatalf("authSet claude in work: %v", err)
+	}
+	// The old <adapter>:<profile> naming is refused.
+	rawOld, _ := json.Marshal(api.AuthSetParams{Name: "claude:work", APIKey: "sk-ant-api03-real-work-secret-67890"})
+	if _, err := s.authSet(ctx, rawOld, nil); err == nil {
+		t.Fatal("authSet claude:work: want an error, claude has no key slots")
 	}
 	// Set gh API key (should also synthesize placeholdered hosts.yml).
 	rawGH, _ := json.Marshal(api.AuthSetParams{
@@ -86,10 +95,11 @@ func TestAuthSetAPIKeyProfilesAndEnv(t *testing.T) {
 		t.Fatalf("authSet gh: %v", err)
 	}
 
-	// Wildcard box gets claude + gh placeholders, NOT claude:work, and NEVER real values.
-	envWild, err := s.authEnvForBox([]string{"*"})
+	// A box in the default profile gets its claude + gh placeholders, not
+	// work's, and NEVER real values.
+	envWild, err := s.authEnvForBox([]string{"default:*"})
 	if err != nil {
-		t.Fatalf("authEnvForBox(*): %v", err)
+		t.Fatalf("authEnvForBox(default:*): %v", err)
 	}
 	joinedWild := strings.Join(envWild, "\n")
 	if !strings.Contains(joinedWild, "ANTHROPIC_API_KEY=sk-ant-api03-hutch") {
@@ -102,19 +112,23 @@ func TestAuthSetAPIKeyProfilesAndEnv(t *testing.T) {
 		t.Fatalf("REAL SECRET LEAKED into /etc/hutch/env: %s", joinedWild)
 	}
 	if strings.Count(joinedWild, "ANTHROPIC_API_KEY=") != 1 {
-		t.Fatalf("wildcard env must not include named profile claude:work: %s", joinedWild)
+		t.Fatalf("default env must not include work's claude: %s", joinedWild)
 	}
 
-	// Explicit claude:work grant gets ONLY claude:work placeholder (different from default).
-	envWork, err := s.authEnvForBox([]string{"claude:work"})
+	// A box in work gets only work's claude, with its own placeholder, and no
+	// GitHub: work has no gh login and doesn't fall back to default's.
+	envWork, err := s.authEnvForBox([]string{"work:*"})
 	if err != nil {
-		t.Fatalf("authEnvForBox(claude:work): %v", err)
+		t.Fatalf("authEnvForBox(work:*): %v", err)
 	}
 	if len(envWork) != 1 || !strings.HasPrefix(envWork[0], "ANTHROPIC_API_KEY=sk-ant-api03-hutch") {
 		t.Fatalf("unexpected work env: %v", envWork)
 	}
 	if strings.Contains(joinedWild, envWork[0]) {
 		t.Fatalf("work profile must have distinct placeholder from default")
+	}
+	if files, err := s.boxFiles([]string{"work:*"}); err != nil || len(files) != 0 {
+		t.Fatalf("work box files = %v, %v; want no gh login", files, err)
 	}
 
 	// Rotating default claude key preserves existing placeholder so running boxes keep working.
@@ -131,13 +145,13 @@ func TestAuthSetAPIKeyProfilesAndEnv(t *testing.T) {
 	if _, err := s.authSet(ctx, rawRot, nil); err != nil {
 		t.Fatalf("rotate claude: %v", err)
 	}
-	envAfter, _ := s.authEnvForBox([]string{"claude"})
+	envAfter, _ := s.authEnvForBox([]string{"default:claude"})
 	if len(envAfter) != 1 || envAfter[0] != defaultPH {
 		t.Fatalf("placeholder changed on rotation: got %v want %q", envAfter, defaultPH)
 	}
 
 	// gh boxFiles must hold placeholder, never the real token.
-	ghFiles, err := s.boxFiles([]string{"gh"})
+	ghFiles, err := s.boxFiles([]string{"default:gh"})
 	if err != nil || len(ghFiles) == 0 {
 		t.Fatalf("boxFiles(gh): %v %v", ghFiles, err)
 	}
@@ -145,13 +159,16 @@ func TestAuthSetAPIKeyProfilesAndEnv(t *testing.T) {
 		t.Fatalf("gh hosts.yml leaked or missing placeholder: %s", ghFiles[0].Data)
 	}
 
-	// Removing claude:work removes it from keysTable and authEnvForBox immediately.
-	rmRaw, _ := json.Marshal(api.AuthRmParams{Name: "claude:work"})
+	// Removing work's claude removes it from keysTable and authEnvForBox immediately.
+	rmRaw, _ := json.Marshal(api.AuthRmParams{Name: "claude", Profile: "work"})
 	if _, err := s.authRm(ctx, rmRaw, nil); err != nil {
 		t.Fatalf("authRm: %v", err)
 	}
-	if envRemoved, _ := s.authEnvForBox([]string{"claude:work"}); len(envRemoved) != 0 {
+	if envRemoved, _ := s.authEnvForBox([]string{"work:*"}); len(envRemoved) != 0 {
 		t.Fatalf("expected empty env after rm, got %v", envRemoved)
+	}
+	if envDefault, _ := s.authEnvForBox([]string{"default:claude"}); len(envDefault) != 1 {
+		t.Fatalf("rm in work touched default's claude: %v", envDefault)
 	}
 
 	// Reject short or control-character keys that could corrupt binary streams.
@@ -180,13 +197,13 @@ func TestAuthAPIKeyHostScope(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			idx := slices.IndexFunc(table.Logins, func(l keys.Login) bool { return l.Name == "auth/"+a.Name })
+			idx := slices.IndexFunc(table.Logins, func(l keys.Login) bool { return l.Name == "default:auth/"+a.Name })
 			if idx < 0 || !slices.Equal(table.Logins[idx].Hosts, want) {
 				t.Fatalf("keys table does not scope %s to %v", a.Name, want)
 			}
 			// Explicit hosts survive; re-sealing with defaults narrows old broad records
 			// without changing the placeholder already installed in running boxes.
-			before, err := s.authSecrets(a.Name)
+			before, err := s.authSecrets(defaultProfile, a.Name)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -203,11 +220,11 @@ func TestAuthAPIKeyHostScope(t *testing.T) {
 			if _, err := s.authSet(context.Background(), raw, nil); err != nil {
 				t.Fatal(err)
 			}
-			rec, err := s.authRecord(a.Name)
+			rec, err := s.authRecord(defaultProfile, a.Name)
 			if err != nil {
 				t.Fatal(err)
 			}
-			after, err := s.authSecrets(a.Name)
+			after, err := s.authSecrets(defaultProfile, a.Name)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -251,7 +268,7 @@ func TestAuthProviderProtocolValidationAndThreadEnv(t *testing.T) {
 	if err := s.store.putBox(api.Box{ID: "b1", Worker: "w1", State: "running"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.setBoxCredentials("b1", []string{"claude"}); err != nil {
+	if err := s.store.setBoxCredentials("b1", []string{"default:claude"}); err != nil {
 		t.Fatal(err)
 	}
 	set := agents.Builtin()
@@ -333,7 +350,7 @@ func TestRemoteGatewaySecretsSealedAndPlaceholdered(t *testing.T) {
 	}
 
 	// Box files must contain placeholders, NEVER real gateway tokens.
-	files, err := s.boxFiles([]string{"claude"})
+	files, err := s.boxFiles([]string{"default:claude"})
 	if err != nil || len(files) != 1 {
 		t.Fatalf("boxFiles: %v, %v", files, err)
 	}
@@ -433,12 +450,15 @@ func TestHostOAuthDeviceAndPKCEFlowEndToEnd(t *testing.T) {
 	if _, err := s.authOAuthComplete(ctx, compRaw, nil); err != nil {
 		t.Fatalf("authOAuthComplete device: %v", err)
 	}
-	ghFiles, err := s.boxFiles([]string{"gh"})
+	ghFiles, err := s.boxFiles([]string{"default:gh"})
 	if err != nil || len(ghFiles) == 0 || strings.Contains(string(ghFiles[0].Data), "realdevicetoken") || !strings.Contains(string(ghFiles[0].Data), "gho_hutch") {
 		t.Fatalf("gh host oauth files unsafe: %+v %v", ghFiles, err)
 	}
 
-	// 2. PKCE flow for claude:work with state validation.
+	// 2. PKCE flow for claude in the work profile, with state validation.
+	if _, err := s.createProfile(ctx, api.ProfileParams{Name: "work"}); err != nil {
+		t.Fatal(err)
+	}
 	pkceStartRaw, _ := json.Marshal(api.AuthOAuthStartParams{
 		Adapter:     "claude",
 		Profile:     "work",
@@ -465,16 +485,22 @@ func TestHostOAuthDeviceAndPKCEFlowEndToEnd(t *testing.T) {
 		t.Fatalf("authOAuthComplete pkce: %v", err)
 	}
 	entry := entryAny.(api.AuthEntry)
-	if entry.Name != "claude:work" || entry.Health != auth.HealthValid || entry.ExpiresAt.Before(time.Now().Add(time.Hour)) {
+	if entry.Name != "claude" || entry.Profile != "work" || entry.Health != auth.HealthValid || entry.ExpiresAt.Before(time.Now().Add(time.Hour)) {
 		t.Fatalf("unexpected pkce auth entry: %+v", entry)
 	}
 
 	// Verify authStatus never leaks any real secret values.
-	stAny, err := s.authStatus(ctx, nil, nil)
+	workRaw, _ := json.Marshal(api.AuthStatusParams{Profile: "work"})
+	stAny, err := s.authStatus(ctx, workRaw, nil)
 	if err != nil {
 		t.Fatalf("authStatus: %v", err)
 	}
 	stJSON, _ := json.Marshal(stAny)
+	if st := stAny.(api.AuthStatusResult); st.Profile != "work" || !slices.ContainsFunc(st.Entries, func(e api.AuthEntry) bool {
+		return e.Name == "claude" && e.Health == auth.HealthValid
+	}) || slices.ContainsFunc(st.Entries, func(e api.AuthEntry) bool { return e.Name == "gh" && e.Health != auth.HealthMissing }) {
+		t.Fatalf("work's status = %s, want its claude login and no gh", stJSON)
+	}
 	for _, secret := range []string{"realdevicetoken", "pkce_real_access", "pkce_real_refresh"} {
 		if strings.Contains(string(stJSON), secret) {
 			t.Fatalf("authStatus leaked secret %q: %s", secret, stJSON)
@@ -582,7 +608,7 @@ func TestHTTPAuthSetAndRemove(t *testing.T) {
 	}
 	var or *keys.Login
 	for i := range logins {
-		if logins[i].Name == "provider/openrouter" {
+		if logins[i].Name == "default:provider/openrouter" {
 			or = &logins[i]
 		}
 	}
@@ -771,7 +797,11 @@ func TestHTTPOAuthWizard(t *testing.T) {
 		t.Fatalf("status after cancel = %d, want 404", code)
 	}
 
-	// PKCE: a wrong state is refused and the login stays open for a retry.
+	// PKCE into the work profile: a wrong state is refused and the login stays
+	// open for a retry.
+	if code, b := do(admin, "POST", "/v1/credential-profiles", `{"name":"work","git_email":"me@work.example"}`); code != http.StatusCreated {
+		t.Fatalf("create work = %d %s", code, b)
+	}
 	begin(`{"adapter":"claude","profile":"work","flow":"pkce","client_id":"cid","auth_url":"` + prov.URL + `/authorize","token_url":"` + prov.URL + `/token","redirect_uri":"http://127.0.0.1:9999/cb"}`)
 	if start.Flow != "pkce" || !strings.HasPrefix(start.AuthorizeURL, prov.URL+"/authorize?") {
 		t.Fatalf("pkce start = %+v", start)
@@ -783,16 +813,29 @@ func TestHTTPOAuthWizard(t *testing.T) {
 		t.Fatalf("forged state = %d %s, want 400", code, b)
 	}
 	code, b := do(admin, "POST", "/v1/auth/oauth/"+start.SessionID+"/complete", `{"callback_url":"http://127.0.0.1:9999/cb?code=abc123&state=`+state+`"}`)
-	if code != http.StatusOK || !strings.Contains(b, `"claude:work"`) {
+	if code != http.StatusOK || !strings.Contains(b, `"profile":"work"`) {
 		t.Fatalf("pkce complete = %d %s", code, b)
 	}
 	if code, _ := do(admin, "POST", "/v1/auth/oauth/"+start.SessionID+"/complete", `{"callback_url":"abc123"}`); code != http.StatusNotFound {
 		t.Fatalf("second complete = %d, want 404", code)
 	}
 
+	var def, work api.AuthStatusResult
 	_, status := do(admin, "GET", "/v1/auth/status", "")
-	if !strings.Contains(status, `"claude:work"`) || !strings.Contains(status, `"gh"`) {
-		t.Fatalf("status missing the new logins: %s", status)
+	json.Unmarshal([]byte(status), &def)
+	_, workStatus := do(admin, "GET", "/v1/credential-profiles/work/auth/status", "")
+	json.Unmarshal([]byte(workStatus), &work)
+	health := func(st api.AuthStatusResult, name string) string {
+		for _, e := range st.Entries {
+			if e.Name == name {
+				return e.Health
+			}
+		}
+		return ""
+	}
+	if def.Profile != "default" || health(def, "gh") != auth.HealthValid || health(def, "claude") != auth.HealthMissing ||
+		work.Profile != "work" || health(work, "claude") != auth.HealthValid || health(work, "gh") != auth.HealthMissing {
+		t.Fatalf("status: default %s, work %s", status, workStatus)
 	}
 	for _, secret := range []string{"realdevicetoken", "pkce_real_access", "pkce_real_refresh"} {
 		if strings.Contains(seen.String(), secret) {
@@ -876,7 +919,7 @@ func TestClaudeHostLogin(t *testing.T) {
 	}
 
 	// The stored login is Claude Code's own files.
-	p, err := s.store.layerPart(credentialsPrefix + "claude")
+	p, err := s.store.layerPart(loginFilesPart(defaultProfile, "claude"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -904,7 +947,7 @@ func TestClaudeHostLogin(t *testing.T) {
 	}
 
 	// Boxes get placeholders; the sealed API key is gone.
-	boxFiles, err := s.boxFiles([]string{"claude"})
+	boxFiles, err := s.boxFiles([]string{"default:claude"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1002,7 +1045,7 @@ func TestCodexHostLogin(t *testing.T) {
 		t.Fatalf("polls = %d, token request = %v", polls, got)
 	}
 
-	p, err := s.store.layerPart(credentialsPrefix + "codex")
+	p, err := s.store.layerPart(loginFilesPart(defaultProfile, "codex"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1028,7 +1071,7 @@ func TestCodexHostLogin(t *testing.T) {
 	}
 
 	// Boxes get placeholders; the ID token's placeholder keeps the claims Codex reads.
-	boxFiles, err := s.boxFiles([]string{"codex"})
+	boxFiles, err := s.boxFiles([]string{"default:codex"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1079,7 +1122,7 @@ func TestAgyHostLogin(t *testing.T) {
 	if _, err := s.authSet(t.Context(), raw, nil); err != nil {
 		t.Fatal(err)
 	}
-	apiBoxFiles, err := s.boxFiles([]string{"agy"})
+	apiBoxFiles, err := s.boxFiles([]string{"default:agy"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1092,7 +1135,7 @@ func TestAgyHostLogin(t *testing.T) {
 	if gotSettings["modelProvider"] != "gemini" {
 		t.Fatalf("API key mode settings = %v, want modelProvider=gemini", gotSettings)
 	}
-	apiEnv, err := s.authEnvForBox([]string{"agy"})
+	apiEnv, err := s.authEnvForBox([]string{"default:agy"})
 	if err != nil || len(apiEnv) != 1 || !strings.HasPrefix(apiEnv[0], "GEMINI_API_KEY=") || strings.Contains(apiEnv[0], "AIzaSyRealKey") {
 		t.Fatalf("API key env = %v err=%v", apiEnv, err)
 	}
@@ -1134,7 +1177,7 @@ func TestAgyHostLogin(t *testing.T) {
 	}
 
 	// Stored login is agy's antigravity-oauth-token file with real tokens.
-	p, err := s.store.layerPart(credentialsPrefix + "agy")
+	p, err := s.store.layerPart(loginFilesPart(defaultProfile, "agy"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1153,7 +1196,7 @@ func TestAgyHostLogin(t *testing.T) {
 	}
 
 	// Boxes get placeholders only and settings.json clears modelProvider.
-	boxFiles, err := s.boxFiles([]string{"agy"})
+	boxFiles, err := s.boxFiles([]string{"default:agy"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1177,7 +1220,7 @@ func TestAgyHostLogin(t *testing.T) {
 		t.Fatalf("OAuth mode settings = %v, want empty modelProvider", gotSettings)
 	}
 	// API key record was superseded by OAuth login.
-	if envAfter, _ := s.authEnvForBox([]string{"agy"}); len(envAfter) != 0 {
+	if envAfter, _ := s.authEnvForBox([]string{"default:agy"}); len(envAfter) != 0 {
 		t.Fatalf("expected API key env cleared after OAuth login, got %v", envAfter)
 	}
 }
@@ -1213,7 +1256,7 @@ func TestForeignAuthEnv(t *testing.T) {
 		}
 	}
 	set := agents.Builtin()
-	all := []string{"*"}
+	all := []string{"default:*"}
 	if got, err := s.foreignAuthEnv(all, "claude", set); err != nil || !slices.Equal(got, []string{"ANTHROPIC_API_KEY"}) {
 		t.Fatalf("claude: %q %v", got, err)
 	}
@@ -1249,7 +1292,7 @@ func TestHeadlessArgvProvider(t *testing.T) {
 	if err := s.store.putBox(api.Box{ID: "b1", Worker: "w1", State: "running"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.setBoxCredentials("b1", []string{"*"}); err != nil {
+	if err := s.store.setBoxCredentials("b1", []string{"default:*"}); err != nil {
 		t.Fatal(err)
 	}
 	set := agents.Builtin()
@@ -1330,7 +1373,7 @@ func TestMultiProviderSimultaneousAPIKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Seal multiple provider slots for opencode and one for pi, plus an isolated named profile on claude.
+	// Seal multiple provider slots for opencode and one for pi.
 	seals := []struct {
 		name   string
 		key    string
@@ -1343,7 +1386,6 @@ func TestMultiProviderSimultaneousAPIKeys(t *testing.T) {
 		{"opencode:openrouter", "sk-or-real-oc-33333333", "OPENROUTER_API_KEY", "openrouter.ai", ""},
 		{"opencode:gemini", "AIzaSy-real-oc-44444444", "GEMINI_API_KEY", "generativelanguage.googleapis.com", "X-Goog-Api-Key"},
 		{"pi:xai", "xai-real-pi-55555555", "XAI_API_KEY", "api.x.ai", ""},
-		{"claude:work", "sk-ant-real-work-66666666", "ANTHROPIC_API_KEY", "api.anthropic.com", "X-Api-Key"},
 	}
 	for _, tc := range seals {
 		raw, _ := json.Marshal(api.AuthSetParams{Name: tc.name, Kind: "api_key", APIKey: tc.key})
@@ -1357,9 +1399,8 @@ func TestMultiProviderSimultaneousAPIKeys(t *testing.T) {
 		}
 	}
 
-	// Default wildcard grant "*" injects ALL enabled opencode & pi slots simultaneously,
-	// while keeping claude:work isolated.
-	wildEnv, err := s.authEnvForBox([]string{"*"})
+	// The wildcard grant "default:*" injects ALL enabled opencode & pi slots simultaneously.
+	wildEnv, err := s.authEnvForBox([]string{"default:*"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1369,21 +1410,21 @@ func TestMultiProviderSimultaneousAPIKeys(t *testing.T) {
 			t.Errorf("wildcard box env missing %s:\n%s", wantVar, joinedWild)
 		}
 	}
-	for _, secretTail := range []string{"11111111", "22222222", "33333333", "44444444", "55555555", "66666666"} {
+	for _, secretTail := range []string{"11111111", "22222222", "33333333", "44444444", "55555555"} {
 		if strings.Contains(joinedWild, secretTail) {
 			t.Fatalf("real key leaked into box env: %s", joinedWild)
 		}
 	}
 
-	// Scoped grant ["opencode"] gets only opencode's 4 slots, not pi:xai or claude:work.
-	ocEnv, err := s.authEnvForBox([]string{"opencode"})
+	// Scoped grant ["default:opencode"] gets only opencode's 4 slots, not pi:xai.
+	ocEnv, err := s.authEnvForBox([]string{"default:opencode"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(ocEnv) != 4 {
 		t.Fatalf("opencode-granted env = %v, want 4 entries", ocEnv)
 	}
-	if claudeEnv, err := s.authEnvForBox([]string{"claude"}); err != nil || len(claudeEnv) != 0 {
+	if claudeEnv, err := s.authEnvForBox([]string{"default:claude"}); err != nil || len(claudeEnv) != 0 {
 		t.Fatalf("claude-granted env = %v (err=%v), want empty", claudeEnv, err)
 	}
 
@@ -1397,17 +1438,14 @@ func TestMultiProviderSimultaneousAPIKeys(t *testing.T) {
 		byName[l.Name] = l
 	}
 	for _, tc := range seals {
-		l, ok := byName["auth/"+tc.name]
+		l, ok := byName["default:auth/"+tc.name]
 		if !ok {
 			t.Fatalf("missing keys.Login for auth/%s", tc.name)
 		}
 		if !slices.Equal(l.Hosts, []string{tc.host}) {
 			t.Errorf("login %s hosts = %v, want [%s]", l.Name, l.Hosts, tc.host)
 		}
-		wantAdapter := strings.Split(tc.name, ":")[0]
-		if tc.name == "claude:work" {
-			wantAdapter = "claude:work"
-		}
+		wantAdapter := "default:" + strings.Split(tc.name, ":")[0]
 		if l.Adapter != wantAdapter {
 			t.Errorf("login %s adapter = %q, want %q", l.Name, l.Adapter, wantAdapter)
 		}
@@ -1415,7 +1453,7 @@ func TestMultiProviderSimultaneousAPIKeys(t *testing.T) {
 
 	// foreignAuthEnv keeps all opencode slots for opencode, and strips them for claude.
 	set, _ := s.adapters()
-	ocForeign, err := s.foreignAuthEnv([]string{"*"}, "opencode", set)
+	ocForeign, err := s.foreignAuthEnv([]string{"default:*"}, "opencode", set)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1424,7 +1462,7 @@ func TestMultiProviderSimultaneousAPIKeys(t *testing.T) {
 			t.Errorf("opencode foreignAuthEnv stripped own var %s: %v", ownVar, ocForeign)
 		}
 	}
-	claudeForeign, err := s.foreignAuthEnv([]string{"*"}, "claude", set)
+	claudeForeign, err := s.foreignAuthEnv([]string{"default:*"}, "claude", set)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1470,20 +1508,20 @@ func TestOwnAuthEnvKeepsEachAgentOnItsOwnKey(t *testing.T) {
 		if _, err := s.authSet(ctx, raw, nil); err != nil {
 			t.Fatalf("authSet %s: %v", name, err)
 		}
-		secs, err := s.authSecrets(name)
+		secs, err := s.authSecrets(defaultProfile, name)
 		if err != nil || len(secs) == 0 || len(secs[0].Placeholders) == 0 {
 			t.Fatalf("authSecrets %s = %v, %v", name, secs, err)
 		}
 		placeholder[name] = secs[0].Placeholders[0]
 	}
-	box, err := s.authEnvForBox([]string{"*"})
+	box, err := s.authEnvForBox([]string{"default:*"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	// resolve is what a launched agent sees: the box's env, then its launch's
 	// own lines, the later of each name winning.
 	resolve := func(agent string) map[string]string {
-		own, err := s.ownAuthEnv([]string{"*"}, agent)
+		own, err := s.ownAuthEnv([]string{"default:*"}, agent)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1506,7 +1544,7 @@ func TestOwnAuthEnvKeepsEachAgentOnItsOwnKey(t *testing.T) {
 			t.Errorf("%s's %s = %q, want %s's %q", tc.agent, tc.env, got, tc.login, placeholder[tc.login])
 		}
 	}
-	if own, _ := s.ownAuthEnv([]string{"opencode"}, "codex"); len(own) != 0 {
+	if own, _ := s.ownAuthEnv([]string{"default:opencode"}, "codex"); len(own) != 0 {
 		t.Errorf("codex not granted, own env = %v, want none", own)
 	}
 }

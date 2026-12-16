@@ -44,10 +44,10 @@ func TestWorkerKeysScoped(t *testing.T) {
 		"codex":  `{"tokens":{"access_token":"real-codex"}}`,
 	} {
 		data, _ := json.Marshal([]guestproto.File{{Path: set[name].Credentials[0].File, Data: []byte(file)}})
-		if _, _, err := s.store.putLayerPart(credentialsPrefix+name, 0, data); err != nil {
+		if _, _, err := s.store.putLayerPart(loginFilesPart(defaultProfile, name), 0, data); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.syncSecrets(set[name], []guestproto.File{{Path: set[name].Credentials[0].File, Data: []byte(file)}}); err != nil {
+		if err := s.syncSecrets(defaultProfile, set[name], []guestproto.File{{Path: set[name].Credentials[0].File, Data: []byte(file)}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -83,7 +83,7 @@ func TestWorkerKeysScoped(t *testing.T) {
 		s.workers[id] = &workerConn{id: id, sess: client, projects: map[string]bool{}}
 		s.mu.Unlock()
 	}
-	for _, b := range []struct{ id, worker, project, login string }{{"a1", "w-a", "p-a", "claude"}, {"b1", "w-b", "p-b", "codex"}} {
+	for _, b := range []struct{ id, worker, project, login string }{{"a1", "w-a", "p-a", "default:claude"}, {"b1", "w-b", "p-b", "default:codex"}} {
 		if err := s.store.putBox(api.Box{ID: b.id, Worker: b.worker, Project: b.project, State: "running", Created: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
@@ -102,7 +102,7 @@ func TestWorkerKeysScoped(t *testing.T) {
 	if len(a.CAKey) != 0 || len(a.IdentitySeed) != 0 || len(a.CACert) == 0 {
 		t.Fatal("a worker got the CA's key or the identity seed")
 	}
-	if len(a.Logins) != 1 || a.Logins[0].Name != "claude" || len(a.Grants) != 1 || a.Projects["a1"] != "p-a" || len(a.Projects) != 1 {
+	if len(a.Logins) != 1 || a.Logins[0].Name != "default:claude" || len(a.Grants) != 1 || a.Projects["a1"] != "p-a" || len(a.Projects) != 1 {
 		t.Fatalf("w-a got logins %v, grants %v, boxes %v; want claude for a1 only", a.Logins, a.Grants, a.Projects)
 	}
 	// Hosting p-b's project brings its boxes' logins.
@@ -147,7 +147,7 @@ func TestWorkerKeysScoped(t *testing.T) {
 	if err := call("w-b", api.WorkerKeysIdentity, api.KeysIdentityParams{Box: "b1", Host: "id.example"}, &tok); err != nil || strings.Count(tok.Token, ".") != 2 {
 		t.Fatalf("b1's identity: %q %v", tok.Token, err)
 	}
-	if err := call("w-b", api.WorkerKeysRefresh, keys.RefreshCall{Box: "a1", Login: "claude", HostPort: "x:443"}, nil); err == nil || !strings.Contains(err.Error(), "isn't on this machine") {
+	if err := call("w-b", api.WorkerKeysRefresh, keys.RefreshCall{Box: "a1", Login: "default:claude", HostPort: "x:443"}, nil); err == nil || !strings.Contains(err.Error(), "isn't on this machine") {
 		t.Fatalf("a refresh for a box on another machine: %v", err)
 	}
 }

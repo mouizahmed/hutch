@@ -204,7 +204,10 @@ var apiOps = map[string]map[string]apiOp{
 		"delete": {summary: "Delete a project (admin)", query: []apiParam{q("id", "The project; or id in the body")}, body: ty[projectDeleteHTTPRequest](), resp: ty[projectDeletedHTTPResponse]()},
 	},
 	"/v1/projects/repos": {
-		"get": {summary: "List the connected GitHub account's repositories", query: []apiParam{q("q", "Filter by name")}, resp: ty[httpGitReposResp]()},
+		"get": {summary: "List the repositories of a credential profile's GitHub login", query: []apiParam{q("q", "Filter by name"), q("profile", "Credential profile; empty is the default profile")}, resp: ty[httpGitReposResp]()},
+	},
+	"/v1/projects/profile": {
+		"put": {summary: "Set the credential profile a project's boxes take (admin)", body: ty[projectProfileHTTPRequest](), resp: ty[api.Project]()},
 	},
 	"/v1/projects/detail": {
 		"get": {summary: "One project with its templates and boxes", query: []apiParam{q("id", "The project")}, resp: ty[httpProjectDetailResp]()},
@@ -248,10 +251,10 @@ var apiOps = map[string]map[string]apiOp{
 	},
 
 	"/v1/agents": {
-		"get": {summary: "List the agent adapters boxes can run", resp: ty[[]agentInfo]()},
+		"get": {summary: "List the agent adapters boxes can run, with a credential profile's default agent and models", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[[]agentInfo]()},
 	},
 	"/v1/models": {
-		"get": {summary: "List the models each login and provider offers, and the agents that can run them", resp: ty[api.ModelsResult]()},
+		"get": {summary: "List the models each login and provider of a credential profile offers, and the agents that can run them", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[api.ModelsResult]()},
 	},
 	"/v1/snapshots": {
 		"get": {summary: "List snapshots of the boxes the token can see", query: []apiParam{q("box", "Only this box's"), q("project", "Only this project's boxes'"), q("kind", "Only this kind")}, resp: ty[[]api.Snapshot]()},
@@ -533,7 +536,7 @@ var apiOps = map[string]map[string]apiOp{
 		},
 	},
 	"/v1/config/user/{key}": {
-		"put":    {summary: "Set one key of your config, as hutch config set does, like models.codex or default_agent (admin)", body: ty[configSetHTTPRequest](), resp: ty[api.ConfigDoc]()},
+		"put":    {summary: "Set one key of your config, as hutch config set does, like autonomy (admin)", body: ty[configSetHTTPRequest](), resp: ty[api.ConfigDoc]()},
 		"delete": {summary: "Remove one key from your config, so the layers below it apply (admin)", resp: ty[api.ConfigDoc]()},
 	},
 	"/v1/config/validate": {
@@ -541,10 +544,31 @@ var apiOps = map[string]map[string]apiOp{
 	},
 	"/v1/auth": {
 		"post":   {summary: "Seal an API key, or a custom provider with its key, on hutchd; the key is never returned (admin)", body: ty[api.AuthSetParams](), resp: ty[api.AuthEntry]()},
-		"delete": {summary: "Remove a login, sealed key or provider, and revoke it on every machine (admin)", query: []apiParam{q("name", "The login, key or provider"), q("kind", "api_key, provider, or empty for a login")}, resp: ty[authRemovedHTTPResponse]()},
+		"delete": {summary: "Remove a login, sealed key or provider, and revoke it on every machine (admin)", query: []apiParam{q("name", "The login, key or provider"), q("kind", "api_key, provider, or empty for a login"), q("profile", "Credential profile; empty is the default profile")}, resp: ty[authRemovedHTTPResponse]()},
 	},
 	"/v1/auth/status": {
-		"get": {summary: "Inspect Auth v2 provider health and expiration (no secrets returned)", resp: ty[api.AuthStatusResult]()},
+		"get": {summary: "Inspect a credential profile's logins: health and expiry (no secrets returned)", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[api.AuthStatusResult]()},
+	},
+	"/v1/credential-profiles": {
+		"get":  {summary: "List credential profiles and which is the default (admin)", resp: ty[api.CredentialProfilesResult]()},
+		"post": {summary: "Create a credential profile, optionally copying another's API keys, providers and defaults; OAuth logins are never copied (admin)", body: ty[api.ProfileParams](), resp: ty[api.CredentialProfile]()},
+	},
+	"/v1/credential-profiles/{name}": {
+		"patch":  {summary: "Rename a credential profile or set its Git identity, default agent and models (admin)", body: ty[profileUpdateHTTPRequest](), resp: ty[api.CredentialProfile]()},
+		"delete": {summary: "Delete a credential profile and its logins; not the default, nor one boxes or projects take (admin)", resp: ty[profileRemovedHTTPResponse]()},
+	},
+	"/v1/credential-profiles/{name}/default": {
+		"post": {summary: "Make a credential profile the default (admin)", resp: ty[api.CredentialProfilesResult]()},
+	},
+	"/v1/credential-profiles/{name}/auth": {
+		"post":   {summary: "Seal an API key or custom provider in a credential profile (admin)", body: ty[api.AuthSetParams](), resp: ty[api.AuthEntry]()},
+		"delete": {summary: "Remove a login, key or provider from a credential profile (admin)", query: []apiParam{q("name", "The login, key or provider"), q("kind", "api_key, provider, or empty for a login")}, resp: ty[authRemovedHTTPResponse]()},
+	},
+	"/v1/credential-profiles/{name}/auth/status": {
+		"get": {summary: "Inspect a credential profile's logins (no secrets returned) (admin)", resp: ty[api.AuthStatusResult]()},
+	},
+	"/v1/credential-profiles/{name}/auth/oauth": {
+		"post": {summary: "Start a host-side OAuth login into a credential profile (admin)", body: ty[api.AuthOAuthStartParams](), resp: ty[api.AuthOAuthStartResult]()},
 	},
 	"/v1/auth/usage": {
 		"get": {summary: "Agent subscription usage per login (admin)", resp: ty[api.AuthUsageResult]()},

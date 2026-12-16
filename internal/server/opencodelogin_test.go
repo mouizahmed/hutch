@@ -31,7 +31,7 @@ func TestOpenCodeChatGPTLogin(t *testing.T) {
 	}
 
 	// Both keys survive the sign-in, and auth status shows the login beside them.
-	entries, err := s.collectAuthStatus()
+	entries, err := s.collectAuthStatus(defaultProfile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestOpenCodeChatGPTLogin(t *testing.T) {
 	}
 
 	// Boxes get the login in OpenCode's import format, with placeholders only.
-	files, err := s.boxFiles([]string{"*"})
+	files, err := s.boxFiles([]string{"default:*"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestOpenCodeChatGPTLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, l := range table.Logins {
-		if l.Name != "opencode" {
+		if l.Name != "default:opencode" {
 			continue
 		}
 		if l.TokenURL != "https://auth.openai.com/oauth/token" || !slices.Equal(l.Hosts, []string{"chatgpt.com", "openai.com"}) {
