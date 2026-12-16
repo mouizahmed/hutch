@@ -237,7 +237,7 @@ export function OAuthLoginModal({
               }
               className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink-2 hover:border-line-strong hover:text-ink"
             >
-              <Copy className="h-3.5 w-3.5" />
+              <Copy className="h-5 w-5" />
               {copied ? "Copied" : "Copy"}
             </button>
           </div>
@@ -248,7 +248,7 @@ export function OAuthLoginModal({
               rel="noopener noreferrer"
               className={`${primaryBtn} w-full`}
             >
-              <ExternalLink className="h-3.5 w-3.5" />
+              <ExternalLink className="h-5 w-5" />
               Open{" "}
               {shown
                 ? new URL(shown).host +
@@ -300,7 +300,7 @@ export function OAuthLoginModal({
               rel="noopener noreferrer"
               className={`${primaryBtn} w-full`}
             >
-              <ExternalLink className="h-3.5 w-3.5" />
+              <ExternalLink className="h-5 w-5" />
               Open {new URL(link).host}
             </a>
           ) : (

@@ -5,7 +5,6 @@ import {
   PixelLock as Lock,
   PixelPlug as Plug,
   PixelPlus as Plus,
-  PixelRefresh as RefreshCw,
   PixelTrash as Trash2,
 } from "./PixelIcons";
 import {
@@ -17,6 +16,7 @@ import {
 } from "../lib/api";
 import { useAction } from "../lib/hooks";
 import { SkeletonLine, SkeletonText } from "./Loading";
+import { AgentsTabs } from "./AgentsAuthCards";
 
 const field =
   "h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3";
@@ -67,8 +67,10 @@ function serverSummary(cfg: Record<string, unknown>) {
  */
 export function UserLayerPage({
   onNotify,
+  onTabChange,
 }: {
   onNotify: (msg: string) => void;
+  onTabChange?: (tab: "credentials" | "config") => void;
 }) {
   const [view, setView] = useState<UserLayerView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -146,27 +148,15 @@ export function UserLayerPage({
           }}
         />
       )}
-      <div className="flex flex-wrap items-end justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-[18px] font-medium tracking-[-0.01em]">
-            Agent config
+            {onTabChange ? "Agents" : "Agent config"}
           </h1>
-          <p className="mt-1 text-[13.5px] text-ink-2">
-            What every new box gets: agent config files, MCP servers, and your
-            git identity.
-          </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void load()}
-          className={secondaryBtn}
-        >
-          <RefreshCw
-            className={`mr-1.5 h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
-          />
-          Refresh
-        </button>
       </div>
+
+      {onTabChange && <AgentsTabs active="config" onChange={onTabChange} />}
 
       <div className="rounded-[2px] border border-line bg-surface-2 px-5 py-4 text-[13px] text-ink-2">
         <strong className="font-medium text-ink">hutch user sync</strong> on
@@ -240,7 +230,7 @@ export function UserLayerPage({
                         onClick={() => setMCPEdit({ adapter: a })}
                         className={smallBtn}
                       >
-                        <Plus className="h-3.5 w-3.5" />
+                        <Plus className="h-5 w-5" />
                         MCP server
                       </button>
                     )}
@@ -250,7 +240,7 @@ export function UserLayerPage({
                         onClick={() => setEditing({ adapter: a })}
                         className={smallBtn}
                       >
-                        <Plus className="h-3.5 w-3.5" />
+                        <Plus className="h-5 w-5" />
                         File
                       </button>
                     )}
@@ -263,7 +253,7 @@ export function UserLayerPage({
                         key={s.name}
                         className="flex flex-wrap items-center gap-3 px-5 py-3"
                       >
-                        <Plug className="h-4 w-4 shrink-0 text-ink-3" />
+                        <Plug className="h-5 w-5 shrink-0 text-ink-3" />
                         <div className="min-w-0 flex-1">
                           <div className="font-mono text-[12.5px] text-ink">
                             {s.name}
@@ -273,7 +263,7 @@ export function UserLayerPage({
                           </div>
                           {s.sealed && s.sealed.length > 0 && (
                             <div className="mt-0.5 inline-flex items-center gap-1 font-mono text-[11.5px] text-ink-2">
-                              <Lock className="h-3 w-3" />
+                              <Lock className="h-5 w-5" />
                               {s.sealed.join(", ")} sealed
                             </div>
                           )}
@@ -294,7 +284,7 @@ export function UserLayerPage({
                             className={dangerBtn}
                             title="Remove"
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
+                            <Trash2 className="h-5 w-5" />
                           </button>
                         </div>
                       </li>
@@ -595,7 +585,7 @@ function FileEditor({
             aria-label="Close"
             className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] text-ink-2 hover:bg-surface-2 hover:text-ink"
           >
-            <X className="h-4 w-4" />
+            <X className="h-5 w-5" />
           </button>
         </div>
         <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 py-3">
@@ -622,7 +612,7 @@ function FileEditor({
           )}
           {sealed.length > 0 && (
             <p className="flex items-center gap-1.5 text-[12px] text-ink-2">
-              <Lock className="h-3 w-3 shrink-0" />
+              <Lock className="h-5 w-5 shrink-0" />
               Sealed on hutchd and kept unless you set them here:{" "}
               <span className="font-mono">{sealed.join(", ")}</span>
             </p>
@@ -649,7 +639,7 @@ function FileEditor({
                 disabled={busy}
                 className={dangerBtn}
               >
-                <Trash2 className="h-3.5 w-3.5" />
+                <Trash2 className="h-5 w-5" />
                 Remove file
               </button>
             )}

@@ -136,9 +136,9 @@ function BoxRow({ box: b, onOpen }: { box: Box; onOpen: () => void }) {
         {urgent.map((t) => (
           <div key={t.n} className="mt-1.5 flex min-w-0 items-center gap-2 text-[12.5px]">
             {t.agent ? (
-              <AgentIcon agent={t.agent} className="h-4 w-4 shrink-0 text-ink-2" />
+              <AgentIcon agent={t.agent} className="h-5 w-5 shrink-0 text-ink-2" />
             ) : (
-              <Terminal className="h-4 w-4 shrink-0 text-ink-3" />
+              <Terminal className="h-5 w-5 shrink-0 text-ink-3" />
             )}
             <span className="shrink-0 font-medium text-accent-ink">
               {t.state === "waiting" ? "waiting on you" : "finished"}
@@ -162,7 +162,7 @@ function BoxRow({ box: b, onOpen }: { box: Box; onOpen: () => void }) {
           </span>
         </div>
       </div>
-      <ChevronRight className="h-4.5 w-4.5 shrink-0 text-ink-3" />
+      <ChevronRight className="h-5 w-5 shrink-0 text-ink-3" />
     </button>
   );
 }

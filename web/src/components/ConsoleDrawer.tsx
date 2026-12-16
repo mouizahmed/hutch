@@ -510,7 +510,7 @@ function TerminalPane({
               onClick={() => setLocalReconnect((n) => n + 1)}
               className="mt-4 inline-flex h-8.5 items-center gap-1.5 rounded-[2px] bg-cta px-3.5 text-[12px] font-medium text-cta-ink hover:bg-cta-hover"
             >
-              <RefreshCw className="h-3.5 w-3.5" />
+              <RefreshCw className="h-5 w-5" />
               Reconnect
             </button>
           </div>
@@ -790,7 +790,7 @@ export function ConsoleDrawer({
                         : "text-ink-3 opacity-60 group-hover:opacity-100 hover:bg-err-bg hover:text-err"
                     }`}
                   >
-                    <X className="h-3 w-3" />
+                    <X className="h-5 w-5" />
                   </button>
                 </div>
               );
@@ -841,7 +841,7 @@ export function ConsoleDrawer({
                       : "text-ink-2 hover:bg-surface-2 hover:text-ink"
                   }`}
                 >
-                  <Plus className="h-4 w-4" />
+                  <Plus className="h-5 w-5" />
                 </button>
                 {newMenuOpen && (
                   <div
@@ -897,7 +897,7 @@ export function ConsoleDrawer({
                   : "text-ink-2 hover:bg-surface-2 hover:text-ink"
               }`}
             >
-              <Keyboard className="h-4 w-4" />
+              <Keyboard className="h-5 w-5" />
             </button>
             {isRunning && activeKey && (
               <button
@@ -908,7 +908,7 @@ export function ConsoleDrawer({
                 title="Reconnect active terminal"
                 className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] text-ink-2 transition hover:bg-surface-2 hover:text-ink"
               >
-                <RefreshCw className="h-4 w-4" />
+                <RefreshCw className="h-5 w-5" />
               </button>
             )}
             <button
@@ -917,7 +917,7 @@ export function ConsoleDrawer({
               title="Full screen (Alt+Enter)"
               className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] text-ink-2 transition hover:bg-surface-2 hover:text-ink"
             >
-              {fullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+              {fullscreen ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />}
             </button>
             <button
               type="button"
@@ -925,7 +925,7 @@ export function ConsoleDrawer({
               title="Detach & close (Ctrl+])"
               className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] text-ink-2 transition hover:bg-err-bg hover:text-err"
             >
-              <X className="h-4 w-4" />
+              <X className="h-5 w-5" />
             </button>
           </div>
         </div>
@@ -948,7 +948,7 @@ export function ConsoleDrawer({
                   onClick={() => void handleWakeAttach()}
                   className="inline-flex h-9 items-center justify-center gap-2 rounded-[2px] bg-cta px-4 text-[12.5px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-50"
                 >
-                  {waking ? <Spinner className="text-current" /> : <Play className="h-3.5 w-3.5" />}
+                  {waking ? <Spinner className="text-current" /> : <Play className="h-5 w-5" />}
                   {waking ? "Waking..." : "Wake & attach"}
                 </button>
               </div>
@@ -970,7 +970,7 @@ export function ConsoleDrawer({
                     onClick={() => void handleCreate(ag)}
                     className="inline-flex h-9 items-center gap-1.5 rounded-[2px] bg-cta px-3.5 text-[12.5px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
                   >
-                    <AgentIcon agent={ag} className="h-4.5 w-4.5" />
+                    <AgentIcon agent={ag} className="h-5 w-5" />
                     {agentLabel(ag)}
                   </button>
                 ))}
@@ -980,7 +980,7 @@ export function ConsoleDrawer({
                   onClick={() => void handleCreate()}
                   className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3.5 text-[12.5px] text-ink hover:bg-surface-2 disabled:opacity-45"
                 >
-                  <TerminalIcon className="h-4.5 w-4.5" />
+                  <TerminalIcon className="h-5 w-5" />
                   Shell
                 </button>
               </div>
@@ -1047,7 +1047,7 @@ export function ConsoleDrawer({
                 type="submit"
                 className="inline-flex h-8 items-center gap-1 rounded-[2px] bg-cta px-3 text-[11.5px] font-medium text-cta-ink hover:bg-cta-hover"
               >
-                <Send className="h-3.5 w-3.5" />
+                <Send className="h-5 w-5" />
                 Send
               </button>
             </form>

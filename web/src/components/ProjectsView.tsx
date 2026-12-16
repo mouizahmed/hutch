@@ -5,7 +5,6 @@ import {
   PixelCheck as Check,
   PixelClose as X,
   PixelExternalLink as ExternalLink,
-  PixelKey as KeyRound,
   PixelLock as Lock,
   PixelPlay as Play,
   PixelPlus as Plus,
@@ -102,7 +101,7 @@ export function OperationLogDrawer({
               className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] border border-line text-ink-2 hover:border-line-strong hover:text-ink"
               title={op.running ? "Close. The operation continues on the machine." : "Close"}
             >
-              <X className="h-4 w-4" />
+              <X className="h-5 w-5" />
             </button>
           </div>
         </div>
@@ -173,7 +172,7 @@ export function OperationLogDrawer({
 
           {op.error && (
             <div className="mt-4 flex items-start gap-2.5 rounded-[2px] border border-err-line bg-err-bg px-4 py-3 text-[12.5px] text-err">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
               <div className="min-w-0 flex-1">
                 <div className="whitespace-pre-wrap break-words">{op.error}</div>
                 {op.boxNote && <div className="mt-1 whitespace-pre-wrap break-words text-ink-2">{op.boxNote}</div>}
@@ -193,7 +192,7 @@ export function OperationLogDrawer({
           {!op.running && !op.error && op.doneMessage && (
             <div className="mt-4 flex items-center justify-between gap-3 rounded-[2px] border border-ok-line bg-ok-bg px-4 py-3 text-[12.5px] text-ok">
               <div className="flex items-center gap-2">
-                <Check className="h-4 w-4 shrink-0" />
+                <Check className="h-5 w-5 shrink-0" />
                 <span>{op.doneMessage}</span>
               </div>
               {op.resultBox && onOpenBoxConsole && (
@@ -204,7 +203,7 @@ export function OperationLogDrawer({
                   }}
                   className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-strong bg-bg px-4 text-[13px] text-ink hover:bg-surface-2"
                 >
-                  <Terminal className="h-3.5 w-3.5" />
+                  <Terminal className="h-5 w-5" />
                   Open Console
                 </button>
               )}
@@ -345,7 +344,7 @@ export function AddProjectModal({
             onClick={onClose}
             className="text-ink-3 hover:text-ink disabled:opacity-40"
           >
-            <X className="h-4 w-4" />
+            <X className="h-5 w-5" />
           </button>
         </div>
 
@@ -392,7 +391,7 @@ export function AddProjectModal({
                 <div className="space-y-2.5">
                   <div className="flex items-center gap-2">
                     <div className="relative flex-1">
-                      <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-ink-3" />
+                      <Search className="pointer-events-none absolute top-1/2 left-3 h-5 w-5 -translate-y-1/2 text-ink-3" />
                       <input
                         type="text"
                         autoFocus
@@ -408,7 +407,7 @@ export function AddProjectModal({
                       className="inline-flex h-9.5 w-9.5 items-center justify-center rounded-[2px] border border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
                       title="Refresh GitHub repos"
                     >
-                      <RefreshCw className="h-3.5 w-3.5" />
+                      <RefreshCw className="h-5 w-5" />
                     </button>
                   </div>
 
@@ -442,7 +441,7 @@ export function AddProjectModal({
                           >
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-1.5 font-mono text-[12.5px] font-medium text-ink">
-                                {r.private && <Lock className="h-3 w-3 shrink-0 text-ink-3" />}
+                                {r.private && <Lock className="h-5 w-5 shrink-0 text-ink-3" />}
                                 <span className="truncate">{r.full_name}</span>
                               </div>
                               {r.description && (
@@ -458,7 +457,7 @@ export function AddProjectModal({
                                   added
                                 </span>
                               ) : selected ? (
-                                <Check className="h-3.5 w-3.5 text-ink" />
+                                <Check className="h-5 w-5 text-ink" />
                               ) : null}
                             </div>
                           </button>
@@ -668,16 +667,13 @@ export function ProjectsPage({
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-[18px] font-medium tracking-[-0.01em]">Projects</h1>
-          <p className="mt-1 text-[13.5px] text-ink-2">
-            Registered repositories, template versions, and sealed secrets.
-          </p>
         </div>
         <button
           type="button"
           onClick={onAddProject}
           className="inline-flex h-11 items-center gap-2 rounded-[2px] border border-cta bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover"
         >
-          <Plus className="h-4 w-4" />
+          <Plus className="h-5 w-5" />
           Add project
         </button>
       </div>
@@ -757,7 +753,7 @@ export function ProjectsPage({
                             onClick={() => onNewBoxForProject(p.id)}
                             className="inline-flex h-11 items-center gap-1 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
                           >
-                            <Plus className="h-3.5 w-3.5" />
+                            <Plus className="h-5 w-5" />
                             Box
                           </button>
                         ) : (
@@ -982,7 +978,7 @@ export function ProjectDetailPage({
             onClick={onBack}
             className="mb-3 inline-flex items-center gap-1.5 text-[12.5px] text-ink-2 hover:text-ink"
           >
-            <ArrowLeft className="h-3.5 w-3.5" />
+            <ArrowLeft className="h-5 w-5" />
             Projects
           </button>
           <div role="status" aria-label="Loading project" className="flex flex-wrap items-start justify-between gap-4">
@@ -1024,7 +1020,7 @@ export function ProjectDetailPage({
           onClick={onBack}
           className="mb-4 inline-flex items-center gap-1.5 text-[12.5px] text-ink-2 hover:text-ink"
         >
-          <ArrowLeft className="h-3.5 w-3.5" />
+          <ArrowLeft className="h-5 w-5" />
           Projects
         </button>
         <div className="rounded-[2px] border border-err-line bg-err-bg p-6 text-[13px] text-err">
@@ -1045,14 +1041,14 @@ export function ProjectDetailPage({
           onClick={onBack}
           className="mb-3 inline-flex items-center gap-1.5 text-[12.5px] text-ink-2 hover:text-ink"
         >
-          <ArrowLeft className="h-3.5 w-3.5" />
+          <ArrowLeft className="h-5 w-5" />
           Projects
         </button>
 
-        <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="break-all font-mono text-[21px] font-medium tracking-[-0.02em] text-ink">
+              <h1 className="break-all font-mono text-[21px] font-medium leading-none tracking-[-0.02em] text-ink">
                 {detail.project.id}
               </h1>
               <span className="rounded-[2px] border border-line-2 px-2 py-0.5 font-mono text-[11.5px] text-ink-2">
@@ -1065,14 +1061,9 @@ export function ProjectDetailPage({
                 className="inline-flex items-center gap-1 text-[12px] text-ink-3 hover:text-ink"
                 title="Open repository"
               >
-                <ExternalLink className="h-3.5 w-3.5" />
+                <ExternalLink className="h-5 w-5" />
               </a>
             </div>
-            <p className="mt-1 text-[13px] text-ink-2">
-              {latest
-                ? `Latest template v${latest.version} (${latest.commit ? latest.commit.slice(0, 12) : "no commit"}) · ${latest.vcpus} vCPU / ${(latest.mem_mib / 1024).toFixed(0)} GB`
-                : "No template snapshot yet — build & snapshot to enable + New box."}
-            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -1081,57 +1072,49 @@ export function ProjectDetailPage({
               disabled={!latest}
               onClick={() => onNewBoxForProject(projectId)}
               title={!latest ? "Snapshot a template version first" : "Create a new box from this project"}
-              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-cta bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-40"
+              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-cta bg-cta pl-3.5 pr-4 text-[13px] font-medium leading-none text-cta-ink hover:bg-cta-hover disabled:opacity-40"
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="h-5 w-5 shrink-0" />
               New box
             </button>
             <button
               type="button"
               onClick={handleOpenTemplateShell}
-              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] leading-none text-ink hover:border-line-strong hover:bg-surface-2"
             >
-              <Terminal className="h-3.5 w-3.5" />
+              <Terminal className="h-5 w-5 shrink-0" />
               Template shell
             </button>
             <button
               type="button"
               onClick={handleBuild}
-              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] leading-none text-ink hover:border-line-strong hover:bg-surface-2"
             >
-              <Play className="h-3.5 w-3.5" />
+              <Play className="h-5 w-5 shrink-0" />
               Build
             </button>
             <button
               type="button"
               onClick={handleSnapshot}
-              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] leading-none text-ink hover:border-line-strong hover:bg-surface-2"
             >
-              <Camera className="h-3.5 w-3.5" />
+              <Camera className="h-5 w-5 shrink-0" />
               Snapshot
             </button>
             <button
               type="button"
               onClick={handleDoctor}
-              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] leading-none text-ink hover:border-line-strong hover:bg-surface-2"
             >
-              <Shield className="h-3.5 w-3.5" />
+              <Shield className="h-5 w-5 shrink-0" />
               Doctor
             </button>
             <button
               type="button"
-              onClick={() => void load()}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] border border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
-              title="Refresh"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
               onClick={() => setConfirmDelete(true)}
-              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-err-line bg-err-bg px-4 text-[13px] text-err hover:opacity-90"
+              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-err-line bg-err-bg px-4 text-[13px] leading-none text-err hover:opacity-90"
             >
-              <Trash2 className="h-3.5 w-3.5" />
+              <Trash2 className="h-5 w-5 shrink-0" />
               Remove
             </button>
           </div>
@@ -1139,25 +1122,25 @@ export function ProjectDetailPage({
       </div>
 
       {/* Build source selector & status strip */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <div className="rounded-[2px] border border-line bg-surface p-4">
+      <div className="grid grid-cols-1 divide-y divide-line rounded-[2px] border border-line bg-surface lg:grid-cols-3 lg:divide-x lg:divide-y-0">
+        <div className="px-5 py-3.5">
           <div className="text-[11.5px] text-ink-3">Build source ref</div>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
+          <div className="mt-2 grid w-full grid-cols-3 divide-x divide-line rounded-[2px] border border-line bg-bg">
             {(
               [
                 { id: "remote", label: "origin/HEAD" },
                 { id: "head", label: "Template HEAD" },
-                { id: "custom", label: "Custom ref" },
+                { id: "custom", label: "Custom" },
               ] as const
             ).map((opt) => (
               <button
                 key={opt.id}
                 type="button"
                 onClick={() => setRefTarget(opt.id)}
-                className={`h-11 rounded-[2px] border px-4 font-mono text-[13px] ${
+                className={`h-9.5 px-2 font-mono text-[12.5px] transition-colors ${
                   refTarget === opt.id
-                    ? "border-accent-line bg-accent-bg text-ink"
-                    : "border-line text-ink-2 hover:border-line-2 hover:text-ink"
+                    ? "bg-accent-bg font-medium text-ink"
+                    : "text-ink-2 hover:bg-surface-2 hover:text-ink"
                 }`}
               >
                 {opt.label}
@@ -1170,46 +1153,42 @@ export function ProjectDetailPage({
               value={customRef}
               onChange={(e) => setCustomRef(e.target.value)}
               placeholder="branch, tag, or commit SHA"
-              className="mt-2.5 h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink outline-none focus:border-line-strong"
+              className="mt-2 h-9 w-full rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink outline-none focus:border-line-strong"
             />
           )}
         </div>
 
-        <div className="rounded-[2px] border border-line bg-surface p-4">
+        <div className="px-5 py-3.5">
           <div className="text-[11.5px] text-ink-3">Template box</div>
           {detail.template_box ? (
-            <div className="mt-2 flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 font-mono text-[12.5px] text-ink">
-                  <span
-                    className={`h-2 w-2 rounded-full ${
-                      detail.template_box.state === "running" ? "bg-ok-dot" : "bg-ink-3"
-                    }`}
-                  />
-                  {detail.template_box.id}
-                </div>
-                <div className="mt-0.5 font-mono text-[11.5px] text-ink-3">
-                  {detail.template_box.state} · {detail.template_box.vcpus} vCPU /{" "}
-                  {(detail.template_box.mem_mib / 1024).toFixed(0)} GB
-                </div>
+            <div className="mt-2 min-w-0">
+              <div className="flex items-center gap-2 font-mono text-[13px] text-ink">
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    detail.template_box.state === "running" ? "bg-ok-dot" : "bg-ink-3"
+                  }`}
+                />
+                {detail.template_box.id}
               </div>
-              <button
-                type="button"
-                onClick={handleOpenTemplateShell}
-                className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
-              >
-                Shell
-              </button>
+              <div className="mt-0.5 font-mono text-[11.5px] text-ink-3">
+                {detail.template_box.state} · {detail.template_box.vcpus} vCPU /{" "}
+                {(detail.template_box.mem_mib / 1024).toFixed(0)} GB
+              </div>
             </div>
           ) : (
-            <div className="mt-2 text-[12.5px] text-ink-3">
-              None active. Click <span className="text-ink-2">Template shell</span> or{" "}
-              <span className="text-ink-2">Build</span> to boot one.
+            <div className="mt-2">
+              <div className="flex items-center gap-2 font-mono text-[13px] text-ink-2">
+                <span className="h-2 w-2 rounded-full bg-line-2" />
+                none
+              </div>
+              <div className="mt-0.5 font-mono text-[11.5px] text-ink-3">
+                boots on Template shell or Build
+              </div>
             </div>
           )}
         </div>
 
-        <div className="rounded-[2px] border border-line bg-surface p-4">
+        <div className="px-5 py-3.5">
           <div className="text-[11.5px] text-ink-3">Last build peak usage</div>
           {peaks && (peaks.mem_mib || peaks.cpus) ? (
             <div className="mt-2">
@@ -1222,7 +1201,12 @@ export function ProjectDetailPage({
               </div>
             </div>
           ) : (
-            <div className="mt-2 text-[12.5px] text-ink-3">No verified build recorded yet.</div>
+            <div className="mt-2">
+              <div className="font-mono text-[13px] text-ink-2">none</div>
+              <div className="mt-0.5 font-mono text-[11.5px] text-ink-3">
+                no verified build yet
+              </div>
+            </div>
           )}
         </div>
       </div>
@@ -1293,7 +1277,7 @@ export function ProjectDetailPage({
                           onClick={() => setVersionToRemove(t.version)}
                           className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] text-ink-3 hover:bg-err-bg hover:text-err"
                         >
-                          <Trash2 className="h-4 w-4" />
+                          <Trash2 className="h-5 w-5" />
                         </button>
                       )}
                     </td>
@@ -1306,27 +1290,19 @@ export function ProjectDetailPage({
       </div>
 
       {/* Sealed Project Secrets */}
-      <div className="rounded-[2px] border border-line bg-surface">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
-          <div>
-            <h2 className="flex items-center gap-2 text-[14px] font-medium text-ink">
-              <KeyRound className="h-4 w-4 text-ink-2" />
-              Project secrets
-            </h2>
-            <p className="mt-0.5 text-[12px] text-ink-3">
-              Sealed write-only files injected into <span className="font-mono">/workspace</span>{" "}
-              during template builds. Values are never read back to the browser.
-            </p>
+      <div>
+        <div className="rounded-[2px] border border-line bg-surface">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-2.5">
+            <h2 className="text-[14px] font-medium text-ink">Project secrets</h2>
+            <button
+              type="button"
+              onClick={() => setShowAddSecret((v) => !v)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
+            >
+              <Plus className="h-5 w-5" />
+              {showAddSecret ? "Cancel" : "Add / update file"}
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowAddSecret((v) => !v)}
-            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            {showAddSecret ? "Cancel" : "Add / update file"}
-          </button>
-        </div>
 
         {showAddSecret && (
           <div className="space-y-3 border-b border-line bg-bg p-5">
@@ -1420,7 +1396,7 @@ export function ProjectDetailPage({
             </div>
           ) : (
             detail.secrets_files.map((f) => (
-              <div key={f.path} className="flex items-center justify-between gap-3 px-5 py-3">
+              <div key={f.path} className="flex items-center justify-between gap-3 px-5 py-2.5">
                 <div className="flex items-center gap-3">
                   <span className="font-mono text-[12.5px] text-ink">{f.path}</span>
                   <span className="rounded-[2px] border border-line px-1.5 py-0.5 font-mono text-[11px] text-ink-3">
@@ -1430,15 +1406,19 @@ export function ProjectDetailPage({
                 <button
                   type="button"
                   onClick={() => void handleDeleteSecret(f.path)}
-                  className="inline-flex h-11 items-center gap-1 rounded-[2px] border border-line-2 px-4 text-[13px] text-err hover:border-err-line hover:bg-err-bg"
+                  className="inline-flex h-8 items-center gap-1 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-err hover:border-err-line hover:bg-err-bg"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
+                  <Trash2 className="h-5 w-5" />
                   Remove
                 </button>
               </div>
             ))
           )}
         </div>
+        </div>
+        <p className="mt-2 font-mono text-[11.5px] text-ink-3">
+          Sealed write-only files injected into /workspace during template builds. Values are never read back to the browser.
+        </p>
       </div>
 
       {/* Active Boxes for this project */}

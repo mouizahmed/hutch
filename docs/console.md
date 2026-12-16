@@ -76,7 +76,7 @@ The Projects page registers repositories and shows each one's template: the temp
 
 - **Snapshots:** checkpoints, durable backups, and template versions. See [backups and recovery](backups.md).
 - **Machines:** each machine's role, state, and room, and for admins the doctor, upgrades, handing the lead to another machine (**Make lead**), and the lead's Tailscale node. See [several machines](machines.md) and [changing the lead](machines.md#changing-the-lead).
-- **Agents & Proxying:** agent logins and the model gateway, and each agent's defaults: make it the default agent, or pick the model it runs when none is given (`default_agent` and `models.<agent>` in your config). See [agents, logins, and MCPs](agents.md).
-- **Agent config, Config, API keys, and Events:** the user layer, effective settings by layer (filterable by project and machine) with fleet, user, and per-machine TOML editors, API tokens, and the machine's event log.
+- **Agents:** agent logins and the model gateway, and each agent's defaults: make it the default agent, or pick the model it runs when none is given (`default_agent` and `models.<agent>` in your config). See [agents, logins, and MCPs](agents.md).
+- **Agent config, Config, API Keys & MCP, Events, and Webhooks:** the user layer, effective settings by layer (filterable by project and machine) with fleet, user, and per-machine TOML editors, API tokens and an MCP client config to copy, the machine's event log, and the endpoints hutchd posts box events to.
 
 Forwarding a box's port to your own computer's loopback is a CLI command: `hutch forward`.

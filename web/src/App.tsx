@@ -9,9 +9,9 @@ import {
   PixelLogOut as LogOut,
   PixelMenu as Menu,
   PixelMoon as Moon,
-  PixelPlug as Plug,
   PixelPlus as Plus,
   PixelSearch as Search,
+  PixelSend as Send,
   PixelSignal as Activity,
   PixelSliders as SlidersHorizontal,
   PixelSparkles as Sparkles,
@@ -67,6 +67,7 @@ import {
   APIKeysPage,
   ConfigPage,
   EventsPage,
+  WebhooksPage,
   MachinesPage,
   SnapshotsPage,
   type EventRow,
@@ -551,6 +552,7 @@ export function App() {
           a: { page: "agents" },
           l: { page: "user-layer" },
           e: { page: "events" },
+          w: { page: "webhooks" },
           c: { page: "config" },
         };
         const target = map[e.key];
@@ -809,19 +811,13 @@ export function App() {
           active={route.page === "keys"}
           onClick={() => navigate({ page: "keys" })}
           icon={<KeyRound className="h-5 w-5" />}
-          label="API keys"
+          label="API Keys & MCP"
         />
         <NavItem
-          active={route.page === "agents"}
+          active={route.page === "agents" || route.page === "user-layer"}
           onClick={() => navigate({ page: "agents" })}
           icon={<Sparkles className="h-5 w-5" />}
-          label="Agents & Proxying"
-        />
-        <NavItem
-          active={route.page === "user-layer"}
-          onClick={() => navigate({ page: "user-layer" })}
-          icon={<Plug className="h-5 w-5" />}
-          label="Agent config"
+          label="Agents"
         />
         <NavItem
           active={route.page === "events"}
@@ -829,6 +825,12 @@ export function App() {
           icon={<Activity className="h-5 w-5" />}
           label="Events"
           liveDot={sseLive}
+        />
+        <NavItem
+          active={route.page === "webhooks"}
+          onClick={() => navigate({ page: "webhooks" })}
+          icon={<Send className="h-5 w-5" />}
+          label="Webhooks"
         />
         <NavItem
           active={route.page === "config"}
@@ -877,7 +879,7 @@ export function App() {
               title={session.tailscale ? `Sign out; Tailscale signs you back in as ${tailscaleName(session.tailscale)}` : "Sign out"}
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[2px] text-ink-3 hover:bg-err-bg hover:text-err"
             >
-              <LogOut className="h-4.5 w-4.5" />
+              <LogOut className="h-5 w-5" />
             </button>
           </div>
         )}
@@ -890,8 +892,8 @@ export function App() {
           <div className="flex" role="group" aria-label="Theme">
             {(
               [
-                ["light", "Light theme", <Sun key="sun" className="h-4 w-4" />],
-                ["dark", "Dark theme", <Moon key="moon" className="h-4 w-4" />],
+                ["light", "Light theme", <Sun key="sun" className="h-5 w-5" />],
+                ["dark", "Dark theme", <Moon key="moon" className="h-5 w-5" />],
               ] as const
             ).map(([t, label, icon]) => (
               <button
@@ -945,7 +947,7 @@ export function App() {
               onClick={() => setMobileNavOpen((v) => !v)}
               className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] border border-line-2 text-ink"
             >
-              {mobileNavOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+              {mobileNavOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
             </button>
             <HutchWordmark className="h-5.5 w-auto text-ink" />
           </div>
@@ -956,7 +958,7 @@ export function App() {
             }}
             className="inline-flex h-11 items-center gap-1 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink"
           >
-            <Plus className="h-3.5 w-3.5" />
+            <Plus className="h-5 w-5" />
             New box
           </button>
         </header>
@@ -981,7 +983,7 @@ export function App() {
 
               <div className="mb-5 flex flex-wrap items-center gap-2.5">
                 <div className="relative w-full sm:w-80">
-                  <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4.5 w-4.5 -translate-y-1/2 text-ink-3" />
+                  <Search className="pointer-events-none absolute top-1/2 left-3.5 h-5 w-5 -translate-y-1/2 text-ink-3" />
                   <input
                     type="text"
                     value={boxFilter}
@@ -1188,8 +1190,19 @@ export function App() {
             />
           )}
 
-          {route.page === "agents" && <AgentsPage onNotify={notify} />}
-          {route.page === "user-layer" && <UserLayerPage onNotify={notify} />}
+          {route.page === "agents" && (
+            <AgentsPage
+              onNotify={notify}
+              onTabChange={(tab) => navigate({ page: tab === "config" ? "user-layer" : "agents" })}
+            />
+          )}
+          {route.page === "user-layer" && (
+            <UserLayerPage
+              onNotify={notify}
+              onTabChange={(tab) => navigate({ page: tab === "config" ? "user-layer" : "agents" })}
+            />
+          )}
+          {route.page === "webhooks" && <WebhooksPage onNotify={notify} />}
 
           {route.page === "events" && (
             <EventsPage

@@ -19,6 +19,7 @@ test("every route round-trips through its path", () => {
     { page: "agents" },
     { page: "user-layer" },
     { page: "events" },
+    { page: "webhooks" },
     { page: "config" },
   ];
   for (const r of all) {

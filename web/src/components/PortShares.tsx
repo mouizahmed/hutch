@@ -78,7 +78,7 @@ export function PortShareForm({
               onClick={() => void copy()}
               className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface"
             >
-              <Copy className="h-3.5 w-3.5" />
+              <Copy className="h-5 w-5" />
               Copy
             </button>
             <button
@@ -87,7 +87,7 @@ export function PortShareForm({
               onClick={onClose}
               className="inline-flex h-11 items-center rounded-[2px] border border-line-2 px-3 text-ink-2 hover:border-line-strong hover:text-ink"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-5 w-5" />
             </button>
           </div>
         </>

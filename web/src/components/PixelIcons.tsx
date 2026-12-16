@@ -32,6 +32,7 @@ import shield from "pixelarticons/svg/shield-sharp.svg?raw";
 import signal from "pixelarticons/svg/signal.svg?raw";
 import sliders from "pixelarticons/svg/sliders-horizontal.svg?raw";
 import sparkles from "pixelarticons/svg/sparkles.svg?raw";
+import star from "pixelarticons/svg/star.svg?raw";
 import stop from "pixelarticons/svg/stop.svg?raw";
 import sun from "pixelarticons/svg/sun.svg?raw";
 import terminal from "pixelarticons/svg/terminal-sharp.svg?raw";
@@ -47,7 +48,7 @@ function extractInner(svg: string): string {
 
 function makePixelIcon(raw: string) {
   const inner = extractInner(raw);
-  return function PixelIcon({ className = "h-4 w-4" }: { className?: string | undefined }) {
+  return function PixelIcon({ className = "h-5 w-5" }: { className?: string | undefined }) {
     return (
       <svg
         viewBox="0 0 24 24"
@@ -94,6 +95,11 @@ export const PixelShield = makePixelIcon(shield);
 export const PixelSignal = makePixelIcon(signal);
 export const PixelSliders = makePixelIcon(sliders);
 export const PixelSparkles = makePixelIcon(sparkles);
+export const PixelStar = makePixelIcon(star);
+// pixelarticons has only the outlined star; this fills the same outline.
+export const PixelStarFilled = makePixelIcon(
+  '<svg><path d="M11 1H13V3H15V7H23V11H21V13H19V16H21V22H16V20H14V18H10V20H8V22H3V16H5V13H3V11H1V7H9V3H11Z"/></svg>',
+);
 export const PixelStop = makePixelIcon(stop);
 export const PixelSun = makePixelIcon(sun);
 export const PixelTerminal = makePixelIcon(terminal);

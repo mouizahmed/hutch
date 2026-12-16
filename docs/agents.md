@@ -8,7 +8,7 @@ Hutch runs each agent's own CLI in a box, as you would on your computer. This pa
 hutch login claude gh      # or codex, or any of them
 ```
 
-The machine signs in to each provider itself, with the tool's own sign-in: GitHub, Codex and OpenCode show a code to enter on their site, and Claude and Antigravity (`agy`) give you a link, then take the code it shows, pasted back. No box is involved. Hutch keeps the login on the machine, encrypted, and writes the tool's own login files into boxes. With no names, `hutch login` signs in whatever isn't signed in yet. The web console's Agents & Proxying page does the same.
+The machine signs in to each provider itself, with the tool's own sign-in: GitHub, Codex and OpenCode show a code to enter on their site, and Claude and Antigravity (`agy`) give you a link, then take the code it shows, pasted back. No box is involved. Hutch keeps the login on the machine, encrypted, and writes the tool's own login files into boxes. With no names, `hutch login` signs in whatever isn't signed in yet. The web console's Agents page does the same.
 
 `hutch login opencode` signs OpenCode in with a ChatGPT subscription, through the same OpenAI sign-in as Codex. OpenCode keeps logins in its database, so a box imports the login (as `hutch-openai`, its active OpenAI login) when an OpenCode terminal or run starts. OpenCode's API keys stay beside it.
 
