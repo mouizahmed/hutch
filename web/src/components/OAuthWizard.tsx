@@ -44,17 +44,19 @@ function webLink(raw?: string): string | null {
  */
 export function OAuthLoginModal({
   initialAdapter,
+  profile,
   onClose,
   onDone,
 }: {
   initialAdapter?: string | undefined;
+  /** The credential profile the login goes in. */
+  profile: string;
   onClose: () => void;
-  /** The login saved, by name (adapter or adapter:profile). */
+  /** The login saved, by adapter. */
   onDone: (name: string) => void;
 }) {
   const [adapters, setAdapters] = useState<OAuthAdapter[] | null>(null);
   const [adapter, setAdapter] = useState(initialAdapter ?? "");
-  const [profile, setProfile] = useState("");
   const [advanced, setAdvanced] = useState(false);
   const [flow, setFlow] = useState<"device" | "pkce">("device");
   const [clientID, setClientID] = useState("");
@@ -143,7 +145,7 @@ export function OAuthLoginModal({
     setError(null);
     const body: OAuthStartBody = {
       adapter,
-      profile: profile.trim() || undefined,
+      profile,
     };
     if (showSettings) {
       const opt = (v: string) => v.trim() || undefined;
@@ -197,7 +199,7 @@ export function OAuthLoginModal({
     setError(null);
   };
 
-  const target = profile.trim() ? `${adapter}:${profile.trim()}` : adapter;
+  const target = `${adapter} in ${profile}`;
   const errorBox = error && (
     <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12.5px] text-err">
       {error}
@@ -376,16 +378,8 @@ export function OAuthLoginModal({
             )}
           </div>
           <div>
-            <label className={label} htmlFor="oauth-profile">
-              Profile (optional)
-            </label>
-            <input
-              id="oauth-profile"
-              value={profile}
-              onChange={(e) => setProfile(e.target.value)}
-              placeholder="default"
-              className={field}
-            />
+            <span className={label}>Profile</span>
+            <div className={`${field} flex items-center text-ink-2`}>{profile}</div>
           </div>
         </div>
         {needsSettings && (

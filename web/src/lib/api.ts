@@ -34,6 +34,8 @@ export interface Thread {
 export interface Box {
   id: string;
   uid?: string;
+  /** The credential profile its logins come from. */
+  profile?: string;
   state: BoxState;
   machine?: string;
   worker?: string;
@@ -159,6 +161,8 @@ export interface Project {
   template_box_state?: string;
   secrets_count?: number;
   active_boxes?: number;
+  /** The credential profile its boxes take; empty is the default profile. */
+  profile?: string;
 }
 
 export interface ProjectTemplate {
@@ -317,6 +321,8 @@ export interface CreateBoxRequest {
   egress?: EgressMode | undefined;
   domains?: string[] | undefined;
   ttl?: string | undefined;
+  /** The credential profile the box's logins come from. */
+  profile?: string | undefined;
   thread?: CreateThreadOptions | undefined;
 }
 
@@ -340,6 +346,8 @@ export interface BoxPlan {
   provider?: string;
   autonomy?: Autonomy;
   logins: string[];
+  /** The credential profile the logins are in. */
+  profile?: string;
   egress: EgressMode;
   domains?: string[];
 }
@@ -678,6 +686,8 @@ export interface AuthEntry {
 /** What to seal on hutchd. The key goes in and never comes back out. */
 export interface AuthSetBody {
   name: string;
+  /** The credential profile to seal it in; empty is the default. */
+  profile?: string | undefined;
   kind: "api_key" | "provider";
   api_key: string;
   base_url?: string | undefined;
@@ -752,6 +762,26 @@ export interface UserLayerFile {
   sealed?: string[];
 }
 
+/** A named set of logins, API keys and providers; a box takes exactly one. */
+export interface CredentialProfile {
+  name: string;
+  default?: boolean;
+  git_name?: string;
+  git_email?: string;
+  default_agent?: string;
+  models?: Record<string, string>;
+  created: string;
+}
+
+/** A change to a profile: fields left out stay; "" clears one, and a model's "" removes it. */
+export interface CredentialProfileUpdate {
+  rename?: string | undefined;
+  git_name?: string | undefined;
+  git_email?: string | undefined;
+  default_agent?: string | undefined;
+  models?: Record<string, string> | undefined;
+}
+
 /** The models one login or provider offers (GET /v1/models). */
 export interface ModelList {
   name: string;
@@ -777,9 +807,9 @@ export interface AgentInfo {
   sync_paths?: string[];
   api_keys?: AgentAPIKeySlot[];
   threads: number;
-  /** models.<name> from your config: its model when a thread or run gives none. */
+  /** The credential profile's model for it when a thread or run gives none. */
   default_model?: string;
-  /** The agent default_agent names, which runs when none is given. */
+  /** The credential profile's default agent, which runs when none is given. */
   default?: boolean;
 }
 
@@ -1378,9 +1408,19 @@ export class HutchAPI {
   listProjects() {
     return this.request<Project[]>("/v1/projects");
   }
-  listGitHubRepos(q?: string) {
-    const qs = q ? `?q=${encodeURIComponent(q)}` : "";
-    return this.request<GitHubReposResponse>(`/v1/projects/repos${qs}`);
+  /** The repositories of a credential profile's GitHub login. */
+  listGitHubRepos(q?: string, profile?: string) {
+    const params = new URLSearchParams();
+    if (q) params.set("q", q);
+    if (profile) params.set("profile", profile);
+    const qs = params.toString();
+    return this.request<GitHubReposResponse>(`/v1/projects/repos${qs ? `?${qs}` : ""}`);
+  }
+  setProjectProfile(project: string, profile: string) {
+    return this.request<Project>("/v1/projects/profile", {
+      method: "PUT",
+      body: JSON.stringify({ project, profile }),
+    });
   }
   getProjectDetail(id: string) {
     return this.request<ProjectDetail>(`/v1/projects/detail?id=${encodeURIComponent(id)}`);
@@ -1393,6 +1433,7 @@ export class HutchAPI {
     mem_mib?: number | undefined;
     disk_gb?: number | undefined;
     image?: string | undefined;
+    profile?: string | undefined;
   }) {
     return this.request<{ project: Project; box?: Box; template?: ProjectTemplate }>("/v1/projects", {
       method: "POST",
@@ -1429,11 +1470,37 @@ export class HutchAPI {
       { method: "DELETE" },
     );
   }
-  listAgents() {
-    return this.request<AgentInfo[]>("/v1/agents");
+  /** The agents, with a credential profile's default agent and models. */
+  listAgents(profile?: string) {
+    return this.request<AgentInfo[]>(`/v1/agents${profileQuery(profile)}`);
   }
-  listModels() {
-    return this.request<{ lists: ModelList[] }>("/v1/models");
+  listModels(profile?: string) {
+    return this.request<{ lists: ModelList[] }>(`/v1/models${profileQuery(profile)}`);
+  }
+
+  listProfiles() {
+    return this.request<{ default: string; profiles: CredentialProfile[] }>("/v1/credential-profiles");
+  }
+  /** copy_from copies another profile's API keys, providers, default agent and models (never OAuth logins). */
+  createProfile(body: { name: string; copy_from?: string | undefined } & Omit<CredentialProfileUpdate, "rename">) {
+    return this.request<CredentialProfile>("/v1/credential-profiles", { method: "POST", body: JSON.stringify(body) });
+  }
+  updateProfile(name: string, body: CredentialProfileUpdate) {
+    return this.request<CredentialProfile>(`/v1/credential-profiles/${encodeURIComponent(name)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+  }
+  deleteProfile(name: string) {
+    return this.request<{ removed: string }>(`/v1/credential-profiles/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+    });
+  }
+  setDefaultProfile(name: string) {
+    return this.request<{ default: string; profiles: CredentialProfile[] }>(
+      `/v1/credential-profiles/${encodeURIComponent(name)}/default`,
+      { method: "POST" },
+    );
   }
 
   getConfig() {
@@ -1470,8 +1537,8 @@ export class HutchAPI {
     });
   }
 
-  authStatus() {
-    return this.request<{ entries: AuthEntry[] }>("/v1/auth/status");
+  authStatus(profile?: string) {
+    return this.request<{ profile: string; entries: AuthEntry[] }>(`/v1/auth/status${profileQuery(profile)}`);
   }
   keysIdentity() {
     return this.request<PublicIdentity>("/v1/keys/identity");
@@ -1480,9 +1547,10 @@ export class HutchAPI {
     return this.request<AuthEntry>("/v1/auth", { method: "POST", body: JSON.stringify(body) });
   }
   /** kind: "api_key" removes only a sealed key, "provider" a provider, "" a captured login. */
-  removeAuth(name: string, kind: "" | "api_key" | "provider") {
+  removeAuth(name: string, kind: "" | "api_key" | "provider", profile?: string) {
     const qs = new URLSearchParams({ name });
     if (kind) qs.set("kind", kind);
+    if (profile) qs.set("profile", profile);
     return this.request<{ removed: string }>(`/v1/auth?${qs}`, { method: "DELETE" });
   }
   oauthAdapters() {
@@ -1736,3 +1804,7 @@ export class HutchAPI {
 const sseEventTypes: SSEEvent["type"][] = ["box", "box_removed", "thread", "thread_removed", "worker", "worker_removed", "alert", "upgrade", "machine_threshold", "synced"];
 
 export const api = new HutchAPI();
+
+function profileQuery(profile?: string) {
+  return profile ? `?${new URLSearchParams({ profile })}` : "";
+}

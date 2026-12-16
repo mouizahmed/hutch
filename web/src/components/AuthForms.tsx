@@ -3,6 +3,7 @@ import { ModalFrame } from "./Modals";
 import { PixelSelect } from "./PixelSelect";
 import { api, type AuthEntry } from "../lib/api";
 import { useAction } from "../lib/hooks";
+import { PixelCheck as Check, PixelClose as Close, PixelPlus as Plus } from "./PixelIcons";
 
 const field =
   "h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3";
@@ -16,63 +17,46 @@ export interface ProviderPreset {
 }
 
 /**
- * Seals an agent's API key, or a custom provider with its key, on hutchd. Boxes
- * only ever get a placeholder; the proxy swaps the real key in on the way out.
+ * Adds a custom provider with its key, in a credential profile, on hutchd.
+ * Boxes only ever get a placeholder; the proxy swaps the real key in on the way
+ * out. Known keys (an agent's, a preset provider's, GitHub's) are typed inline
+ * on their row instead (InlineKeyInput), since their target is fixed.
  */
 export function SealAuthModal({
-  mode,
-  agents,
-  initialAgent,
-  initialProfile,
+  profile,
   initialProvider,
   onClose,
   onSealed,
 }: {
-  mode: "api_key" | "provider";
-  agents: string[];
-  initialAgent?: string | undefined;
-  initialProfile?: string | undefined;
+  profile: string;
   initialProvider?: ProviderPreset | undefined;
   onClose: () => void;
   onSealed: (entry: AuthEntry) => void;
 }) {
-  const [agent, setAgent] = useState(initialAgent ?? agents[0] ?? "claude");
-  const [profile, setProfile] = useState(initialProfile ?? "");
   const [name, setName] = useState(initialProvider?.name ?? "");
   const [protocol, setProtocol] = useState<"anthropic" | "openai">(initialProvider?.protocol ?? "openai");
   const [baseURL, setBaseURL] = useState(initialProvider?.baseURL ?? "");
   const [header, setHeader] = useState(initialProvider?.header ?? "");
   const [key, setKey] = useState("");
   const { busy: submitting, error, run } = useAction();
-  const focusKey = Boolean(initialAgent || initialProvider);
+  const focusKey = Boolean(initialProvider);
 
-  const provider = mode === "provider";
-  const target = provider
-    ? name.trim()
-    : profile.trim()
-      ? `${agent}:${profile.trim()}`
-      : agent;
-  const ready =
-    !!target &&
-    key.trim().length > 0 &&
-    (!provider || baseURL.trim().length > 0);
+  const target = name.trim();
+  const ready = !!target && key.trim().length > 0 && baseURL.trim().length > 0;
 
   const submit = async (e: React.SubmitEvent) => {
     e.preventDefault();
     if (!ready || submitting) return;
     await run("Failed to seal the key", async () => {
-      const entry = await api.sealAuth(
-        provider
-          ? {
-              name: target,
-              kind: "provider",
-              api_key: key.trim(),
-              base_url: baseURL.trim(),
-              protocol,
-              header: header.trim() || undefined,
-            }
-          : { name: target, kind: "api_key", api_key: key.trim() },
-      );
+      const entry = await api.sealAuth({
+        name: target,
+        profile,
+        kind: "provider",
+        api_key: key.trim(),
+        base_url: baseURL.trim(),
+        protocol,
+        header: header.trim() || undefined,
+      });
       setKey("");
       onSealed(entry);
     });
@@ -80,87 +64,57 @@ export function SealAuthModal({
 
   return (
     <ModalFrame
-      title={provider ? "Add a custom provider" : "Add an API key"}
-      footerHint={provider ? "hutch auth provider add" : "hutch auth set"}
+      title={`Add a custom provider to ${profile}`}
+      footerHint={`hutch auth provider add --profile ${profile}`}
       onClose={onClose}
     >
       <form onSubmit={(e) => void submit(e)} className="space-y-4" autoComplete="off">
         <p className="text-[12.5px] text-ink-2">
-          {provider
-            ? "An OpenAI- or Anthropic-compatible endpoint, such as OpenRouter or a LiteLLM gateway. Start an agent on it with --provider."
-            : "Used instead of a login for this agent. A profile keeps it apart from the default, for a second account."}{" "}
-          The key is sealed on hutchd and never shown again; boxes get a
-          placeholder, and the proxy swaps the real key in only for{" "}
-          {provider ? "the base URL's host" : "the agent's own hosts"}.
+          An OpenAI- or Anthropic-compatible endpoint, such as OpenRouter or a
+          LiteLLM gateway. Start an agent on it with --provider. The key is
+          sealed on hutchd and never shown again; boxes get a placeholder, and
+          the proxy swaps the real key in only for the base URL&apos;s host.
         </p>
-        {provider ? (
-          <>
-            <div>
-              <label className={label} htmlFor="auth-name">
-                Name
-              </label>
-              <input
-                id="auth-name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="openrouter"
-                className={field}
-                autoFocus={!focusKey}
-              />
-            </div>
-            <div className="grid gap-4 sm:grid-cols-[160px_minmax(0,1fr)]">
-              <div>
-                <label className={label}>Protocol</label>
-                <PixelSelect
-                  value={protocol}
-                  onChange={setProtocol}
-                  ariaLabel="Protocol"
-                  options={[
-                    { value: "openai", label: "openai" },
-                    { value: "anthropic", label: "anthropic" },
-                  ]}
-                />
-              </div>
-              <div>
-                <label className={label} htmlFor="auth-url">
-                  Base URL
-                </label>
-                <input
-                  id="auth-url"
-                  value={baseURL}
-                  onChange={(e) => setBaseURL(e.target.value)}
-                  placeholder="https://openrouter.ai/api/v1"
-                  className={field}
-                  inputMode="url"
-                />
-              </div>
-            </div>
-          </>
-        ) : (
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label className={label}>Agent</label>
-              <PixelSelect
-                value={agent}
-                onChange={setAgent}
-                ariaLabel="Agent"
-                options={agents.map((a) => ({ value: a, label: a }))}
-              />
-            </div>
-            <div>
-              <label className={label} htmlFor="auth-profile">
-                Profile (optional)
-              </label>
-              <input
-                id="auth-profile"
-                value={profile}
-                onChange={(e) => setProfile(e.target.value)}
-                placeholder="default"
-                className={field}
-              />
-            </div>
+        <div>
+          <label className={label} htmlFor="auth-name">
+            Name
+          </label>
+          <input
+            id="auth-name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="openrouter"
+            className={field}
+            autoFocus={!focusKey}
+          />
+        </div>
+        <div className="grid gap-4 sm:grid-cols-[160px_minmax(0,1fr)]">
+          <div>
+            <label className={label}>Protocol</label>
+            <PixelSelect
+              value={protocol}
+              onChange={setProtocol}
+              ariaLabel="Protocol"
+              options={[
+                { value: "openai", label: "openai" },
+                { value: "anthropic", label: "anthropic" },
+              ]}
+            />
           </div>
-        )}
+          <div>
+            <label className={label} htmlFor="auth-url">
+              Base URL
+            </label>
+            <input
+              id="auth-url"
+              value={baseURL}
+              onChange={(e) => setBaseURL(e.target.value)}
+              placeholder="https://openrouter.ai/api/v1"
+              className={field}
+              inputMode="url"
+            />
+          </div>
+        </div>
         <div>
           <label className={label} htmlFor="auth-key">
             API key
@@ -176,20 +130,18 @@ export function SealAuthModal({
             spellCheck={false}
           />
         </div>
-        {provider && (
-          <div>
-            <label className={label} htmlFor="auth-header">
-              Extra auth header (optional)
-            </label>
-            <input
-              id="auth-header"
-              value={header}
-              onChange={(e) => setHeader(e.target.value)}
-              placeholder="X-Api-Key"
-              className={field}
-            />
-          </div>
-        )}
+        <div>
+          <label className={label} htmlFor="auth-header">
+            Extra auth header (optional)
+          </label>
+          <input
+            id="auth-header"
+            value={header}
+            onChange={(e) => setHeader(e.target.value)}
+            placeholder="X-Api-Key"
+            className={field}
+          />
+        </div>
         {error && (
           <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12.5px] text-err">
             {error}
@@ -208,11 +160,86 @@ export function SealAuthModal({
             disabled={!ready || submitting}
             className="h-11 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
           >
-            {submitting ? "Sealing..." : provider ? "Add provider" : "Seal key"}
+            {submitting ? "Sealing..." : "Add provider"}
           </button>
         </div>
       </form>
     </ModalFrame>
+  );
+}
+
+/**
+ * InlineKeyInput is a row's "+": a password field with ✓ and ✕, for a key
+ * whose target the row already fixes (an agent's key or key slot, a preset
+ * provider, a GitHub token) in the profile being configured. seal sends it.
+ */
+export function InlineKeyInput({
+  label: what,
+  seal,
+  onSealed,
+}: {
+  /** What the key is for, for the field's label. */
+  label: string;
+  seal: (key: string) => Promise<AuthEntry>;
+  onSealed: (entry: AuthEntry) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [key, setKey] = useState("");
+  const { busy, error, run } = useAction();
+  const close = () => {
+    setOpen(false);
+    setKey("");
+  };
+  if (!open) {
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-label={`Add ${what}`}
+        title={`Add ${what}`}
+        className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-surface-2 hover:text-ink"
+      >
+        <Plus className="h-5 w-5" />
+      </button>
+    );
+  }
+  const submit = async (e: React.SubmitEvent) => {
+    e.preventDefault();
+    if (!key.trim() || busy) return;
+    await run(`Failed to seal ${what}`, async () => {
+      const entry = await seal(key.trim());
+      close();
+      onSealed(entry);
+    });
+  };
+  const iconButton =
+    "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-surface-2 hover:text-ink disabled:opacity-45";
+  return (
+    <form onSubmit={(e) => void submit(e)} className="flex flex-col items-end gap-1" autoComplete="off">
+      <div className="flex items-center gap-1.5">
+        <input
+          type="password"
+          value={key}
+          onChange={(e) => setKey(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") close();
+          }}
+          aria-label={what}
+          placeholder={what}
+          autoComplete="new-password"
+          autoFocus
+          spellCheck={false}
+          className="h-8 w-[220px] rounded-[2px] border border-line-2 bg-bg px-2.5 font-mono text-[12px] text-ink placeholder-ink-3"
+        />
+        <button type="submit" disabled={!key.trim() || busy} aria-label={`Seal ${what}`} title="Seal" className={iconButton}>
+          <Check className="h-5 w-5" />
+        </button>
+        <button type="button" onClick={close} aria-label="Cancel" title="Cancel" className={iconButton}>
+          <Close className="h-5 w-5" />
+        </button>
+      </div>
+      {error && <span className="max-w-[300px] text-right text-[11.5px] text-err">{error}</span>}
+    </form>
   );
 }
 
@@ -229,13 +256,13 @@ export function removalOf(
   if (e.kind === "api_key") {
     return {
       kind: "api_key",
-      confirm: `Remove the sealed API key for ${e.name}? A login captured for it is kept.`,
+      confirm: `Remove the sealed API key for ${e.name}${e.profile ? ` from ${e.profile}` : ""}? A login for it is kept.`,
     };
   }
   if (e.kind === "oauth" && e.health !== "missing") {
     return {
       kind: "",
-      confirm: `Log ${e.name} out? Boxes lose its login at once; log in again to restore it.`,
+      confirm: `Log ${e.name} out${e.profile ? ` of ${e.profile}` : ""}? Boxes lose its login at once; log in again to restore it.`,
     };
   }
   return null;

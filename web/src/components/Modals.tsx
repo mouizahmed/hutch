@@ -16,6 +16,7 @@ import {
   type Box,
   type BoxPlan,
   type CreateBoxRequest,
+  type CredentialProfile,
   type CreateThreadOptions,
   type CreatedBox,
   type LeadHandover,
@@ -130,13 +131,27 @@ export function CreateBoxModal({
   const [planning, setPlanning] = useState(false);
   const [plan, setPlan] = useState<BoxPlan | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The credential profile the box takes; "" lets hutchd pick: a fork's
+  // source's, the project's, or the default.
+  const [profile, setProfile] = useState("");
+  const [profiles, setProfiles] = useState<CredentialProfile[]>([]);
 
   useEffect(() => {
-    api.listModels().then(
+    api.listProfiles().then(
+      (res) => setProfiles(res.profiles),
+      () => setProfiles([]),
+    );
+  }, []);
+  // The profile whose models the menus list: the chosen one, else the
+  // project's, else the default (a fork's source's isn't known here).
+  const projectProfile = sourceType === "project" ? projects.find((p) => p.id === project)?.profile : undefined;
+  const listProfile = profile || projectProfile || "";
+  useEffect(() => {
+    api.listModels(listProfile || undefined).then(
       (res) => setModelLists(res.lists),
       () => setModelLists([]),
     );
-  }, []);
+  }, [listProfile]);
   // The models the chosen agent runs: from the chosen provider, or else its logins.
   const providerName = provider.trim().replace(/^provider\//, "");
   const modelOptions = [
@@ -185,6 +200,7 @@ export function CreateBoxModal({
       egress,
       domains: egress === "allowlist" && domains.length > 0 ? domains : undefined,
       ttl: ttl.trim() || undefined,
+      profile: profile || undefined,
       thread,
     };
   };
@@ -323,6 +339,35 @@ export function CreateBoxModal({
           <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="auto-generated" className={field} />
         </div>
 
+        {profiles.length > 1 && (
+          <div>
+            <label className={label}>Credential profile (hutch new --profile)</label>
+            <PixelSelect
+              ariaLabel="Credential profile"
+              value={profile}
+              onChange={(v) => {
+                setProfile(v);
+                setPlan(null);
+              }}
+              options={[
+                {
+                  value: "",
+                  label:
+                    sourceType === "box" || sourceType === "live"
+                      ? "The source box's"
+                      : projectProfile
+                        ? `The project's (${projectProfile})`
+                        : `The default (${profiles.find((p) => p.default)?.name ?? "default"})`,
+                },
+                ...profiles.map((p) => ({ value: p.name, label: p.default ? `${p.name} ★` : p.name })),
+              ]}
+            />
+            <p className="mt-1.5 text-[11.5px] text-ink-3">
+              The box gets this profile&apos;s logins, keys and providers, and its default agent and models; never another&apos;s.
+            </p>
+          </div>
+        )}
+
         <div>
           <label className={label}>Remove after (optional)</label>
           <input type="text" value={ttl} onChange={(e) => setTtl(e.target.value)} placeholder="never; like 1h or 2d" className={field} />
@@ -442,6 +487,7 @@ export function CreateBoxModal({
                 ["Terminal", plan.cmd ? `command: ${plan.cmd}` : plan.agent ? `${plan.agent}${plan.model ? ` · ${plan.model}` : ""}${plan.provider ? ` · ${plan.provider}` : ""}` : "none"],
                 ["Autonomy", plan.autonomy || "-"],
                 ["Logins", plan.logins.join(", ")],
+                ["Profile", plan.profile || "-"],
                 ["Egress", plan.egress + (plan.domains?.length ? ` (${plan.domains.join(", ")})` : "")],
               ].map(([k, v]) => (
                 <div key={k} className="contents">
