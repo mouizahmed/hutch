@@ -128,7 +128,8 @@ func recipeAt(root, commit string) (map[string][]byte, error) {
 }
 
 func initCommand() *cobra.Command {
-	return &cobra.Command{
+	var profile string
+	cmd := &cobra.Command{
 		Use:     "init",
 		Short:   "Set up this repository: a template box and a prompt for your agent",
 		GroupID: "projects",
@@ -143,7 +144,7 @@ func initCommand() *cobra.Command {
 				return err
 			}
 			var proj api.Project
-			if err := rpc.Call(ctx, sess, api.ProjectInit, api.ProjectParams{Project: repo.ID}, &proj); err != nil {
+			if err := rpc.Call(ctx, sess, api.ProjectInit, api.ProjectParams{Project: repo.ID, Profile: profile}, &proj); err != nil {
 				return err
 			}
 			var b api.Box
@@ -175,6 +176,8 @@ func initCommand() *cobra.Command {
 			return nil
 		}),
 	}
+	cmd.Flags().StringVar(&profile, "profile", "", "credential profile the project's boxes take (default: the default profile; unchanged for a project already set up)")
+	return cmd
 }
 
 // writeSetupPrompt writes the setup prompt into a checkout's .hutch/.

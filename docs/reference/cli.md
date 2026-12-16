@@ -126,6 +126,7 @@ hutch fork <box> [flags]
 | `--json` | print as JSON |
 | `--name <string>` | the copy's name (default: the box's name plus -fork- and four hex digits) |
 | `--on <string>` | the machine to make it on; only the one the box is on |
+| `--profile <string>` | credential profile the copy's logins come from (default: the box's) |
 | `--ttl <string>` | remove the copy after this long, running or asleep, with its snapshots (like 1h or 2d); it never takes the box's |
 
 ### hutch forward
@@ -180,7 +181,7 @@ hutch new ["<prompt>"] [flags]
 
 | Flag | |
 | --- | --- |
-| `--agent <string>` | agent to run: agy, claude, codex, opencode, pi (default: default_agent) |
+| `--agent <string>` | agent to run: agy, claude, codex, opencode, pi (default: the project's default_agent, else the credential profile's) |
 | `--cmd <string>` | run any terminal command instead of an agent |
 | `--cpus <int>` | vCPUs (with `--image`; default: size.cpu) |
 | `--dry-run` | print what would happen (template, logins, network) and start nothing |
@@ -188,9 +189,10 @@ hutch new ["<prompt>"] [flags]
 | `--from-box <string>` | running project box whose branch and uncommitted Git work the new box starts with |
 | `--image <string>` | cold boot from this image on the machine instead of forking |
 | `--mem <int>` | memory in MiB (with `--image`; default: size.memory) |
-| `--model <string>` | the agent's model, like opus or gpt-6.1-sol (default: `models.<agent>`, else the agent's own) |
+| `--model <string>` | the agent's model, like opus or gpt-6.1-sol (default: the credential profile's for the agent, else the agent's own) |
 | `--name <string>` | box name (default: generated, like quiet-fox) |
 | `--on <string>` | the machine to start it on (hutch machine lists them); it queues there while that machine is full |
+| `--profile <string>` | credential profile the box's logins, default agent and model come from (default: a fork's source's, else the project's, else the default profile) |
 | `--provider <string>` | custom provider configured via hutch auth provider add |
 | `--ttl <string>` | remove the box after this long, running or asleep, with its snapshots (like 1h or 2d) |
 
@@ -263,7 +265,7 @@ hutch run <box> "<prompt>" | run --push <dir> [flags] -- <command> [args...]
 
 | Flag | |
 | --- | --- |
-| `--agent <string>` | agent to run: agy, claude, codex, opencode, pi (default: server default_agent) |
+| `--agent <string>` | agent to run: agy, claude, codex, opencode, pi (default: the box's credential profile's default agent) |
 | `--autonomy <string>` | agent autonomy mode: full or ask (default `full`) |
 | `--cpus <int>` | with `--push` and `--image`: vCPUs (default: size.cpu) |
 | `--dir <string>` | subdirectory inside /workspace to run in (with `--push`, of the copied folder) |
@@ -272,9 +274,10 @@ hutch run <box> "<prompt>" | run --push <dir> [flags] -- <command> [args...]
 | `--json` | emit newline-delimited JSON of each headless event on stdout |
 | `--keep` | with `--push`: leave the box when the command ends |
 | `--mem <int>` | with `--push` and `--image`: memory in MiB (default: size.memory) |
-| `--model <string>` | the agent's model (default: `models.<agent>`, else the agent's own) |
+| `--model <string>` | the agent's model (default: the box's credential profile's for the agent, else the agent's own) |
 | `--name <string>` | with `--push`: the box's name (default: generated) |
 | `--on <string>` | with `--push`: the machine to start the box on |
+| `--profile <string>` | with `--push`: credential profile the box's logins come from (default: the default profile) |
 | `--provider <string>` | custom provider configured via hutch auth provider add |
 | `--push <string>` | run the command after -- in a new box with this folder copied into /workspace, then remove the box |
 | `--resume <string>` | resume an existing headless agent session ID |
@@ -368,9 +371,9 @@ Also: `thread`.
 
 | Flag | |
 | --- | --- |
-| `--agent <string>` | agent to run: agy, claude, codex, opencode, pi (default: default_agent) |
+| `--agent <string>` | agent to run: agy, claude, codex, opencode, pi (default: the project's default_agent, else the credential profile's) |
 | `--cmd <string>` | run any terminal command instead of an agent |
-| `--model <string>` | the agent's model, like opus or gpt-6.1-sol (default: `models.<agent>`, else the agent's own) |
+| `--model <string>` | the agent's model, like opus or gpt-6.1-sol (default: the credential profile's for the agent, else the agent's own) |
 | `--provider <string>` | custom provider configured via hutch auth provider add |
 
 ### hutch terminal rename
@@ -404,8 +407,12 @@ hutch wake <box>
 Set up this repository: a template box and a prompt for your agent.
 
 ```text
-hutch init
+hutch init [flags]
 ```
+
+| Flag | |
+| --- | --- |
+| `--profile <string>` | credential profile the project's boxes take (default: the default profile; unchanged for a project already set up) |
 
 ### hutch project
 
@@ -583,7 +590,13 @@ Also: `delete`.
 
 ### hutch auth
 
-Manage sealed API keys, host-side OAuth logins, custom providers, and usage.
+Manage credential profiles and the logins in them.
+
+A credential profile (default, work, ci, ...) holds a whole set of agent logins, API keys and custom providers, with its own default agent, models and Git identity. A box or project takes one profile's logins, never a mix: hutch new `--profile` work. `--profile` here picks the profile to change or show; without it, the default profile.
+
+| Flag | |
+| --- | --- |
+| `--profile <string>` | credential profile (default: the default profile) |
 
 ### hutch auth import
 
@@ -611,10 +624,84 @@ hutch auth login <adapter> [flags]
 | `--client-id <string>` | override OAuth client_id |
 | `--device-url <string>` | override device authorization URL |
 | `--flow <string>` | OAuth flow: device or pkce (default: adapter's [oauth].flow) |
-| `--profile <string>` | named profile (e.g. work, oss) |
 | `--redirect-uri <string>` | override PKCE redirect URI |
 | `--scope <string>` | override OAuth scopes |
 | `--token-url <string>` | override OAuth token URL |
+
+### hutch auth profile
+
+Manage credential profiles.
+
+Each profile holds its own agent logins, API keys and custom providers, and optionally a Git identity, default agent and models. A box or project takes exactly one profile (hutch new `--profile` work); the starred one is the default. A profile without its own GitHub login gives its boxes none.
+
+### hutch auth profile default
+
+Make a credential profile the default, for boxes and projects that name none.
+
+```text
+hutch auth profile default <name>
+```
+
+### hutch auth profile list
+
+List credential profiles; * marks the default.
+
+```text
+hutch auth profile list [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--json` | print as JSON |
+
+### hutch auth profile new
+
+Create a credential profile.
+
+`--copy-from` copies another profile's API keys, custom providers, default agent and models. OAuth logins are never copied, so two profiles don't share a refresh token: sign in to them with hutch login `<agent>` `--profile` `<name>`.
+
+```text
+hutch auth profile new <name> [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--copy-from <string>` | copy this profile's API keys, custom providers, default agent and models (not its OAuth logins) |
+| `--default-agent <string>` | agent its boxes run when a thread names none (empty: claude) |
+| `--git-email <string>` | Git author email in its boxes (empty: your global Git identity) |
+| `--git-name <string>` | Git author name in its boxes (empty: your global Git identity) |
+| `--model <stringArray>` | an agent's model when a thread names none, as agent=model; agent= removes it (repeatable) |
+
+### hutch auth profile rename
+
+Rename a credential profile; boxes and projects that take it move with it.
+
+```text
+hutch auth profile rename <name> <new-name>
+```
+
+### hutch auth profile rm
+
+Delete a credential profile and every login in it. The default profile, and one boxes or projects still take, can't be deleted.
+
+```text
+hutch auth profile rm <name>
+```
+
+### hutch auth profile set
+
+Set a credential profile's Git identity, default agent or models.
+
+```text
+hutch auth profile set <name> [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--default-agent <string>` | agent its boxes run when a thread names none (empty: claude) |
+| `--git-email <string>` | Git author email in its boxes (empty: your global Git identity) |
+| `--git-name <string>` | Git author name in its boxes (empty: your global Git identity) |
+| `--model <stringArray>` | an agent's model when a thread names none, as agent=model; agent= removes it (repeatable) |
 
 ### hutch auth provider
 
@@ -657,7 +744,7 @@ hutch auth provider rm <name>
 
 ### hutch auth rm
 
-Remove a stored login, profile, or provider and revoke it across workers.
+Remove a stored login, key, or provider from a profile and revoke it across workers.
 
 ```text
 hutch auth rm <name> [flags]
@@ -674,10 +761,10 @@ Seal an API key on hutchd; boxes receive a placeholder only.
 
 Multi-provider agents (opencode, pi) declare named provider slots that are injected simultaneously into boxes: hutch auth set opencode:anthropic hutch auth set opencode:openai hutch auth set opencode:openrouter hutch auth set opencode:gemini hutch auth set opencode:xai hutch auth set opencode:mistral.
 
-Any other `<adapter>`:`<profile>` name creates an isolated named profile (granted only with `--login`).
+`--profile` seals it in a credential profile other than the default: hutch auth set claude `--profile` work.
 
 ```text
-hutch auth set <adapter>[:<slot|profile>] [flags]
+hutch auth set <adapter>[:<slot>] [flags]
 ```
 
 | Flag | |
@@ -691,7 +778,7 @@ hutch auth set <adapter>[:<slot|profile>] [flags]
 
 ### hutch auth status
 
-Show auth health, expiry, profiles, providers, and gateway keys.
+Show a profile's auth health, expiry, providers, and gateway keys.
 
 ```text
 hutch auth status [flags]
@@ -1103,6 +1190,7 @@ hutch models [flags]
 | Flag | |
 | --- | --- |
 | `--json` | print as JSON |
+| `--profile <string>` | credential profile whose logins and providers to list (default: the default profile) |
 
 ### hutch notify
 

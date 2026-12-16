@@ -26,6 +26,7 @@ import (
 // modelsCommand lists the models each login and provider offers.
 func modelsCommand() *cobra.Command {
 	var asJSON bool
+	var profile string
 	cmd := &cobra.Command{
 		Use:     "models",
 		Short:   "List the models each login and provider offers, and the agents that can run them",
@@ -33,7 +34,7 @@ func modelsCommand() *cobra.Command {
 		Args:    cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			var res api.ModelsResult
-			if err := rpc.Call(ctx, sess, api.ModelsList, struct{}{}, &res); err != nil {
+			if err := rpc.Call(ctx, sess, api.ModelsList, api.AuthStatusParams{Profile: profile}, &res); err != nil {
 				return err
 			}
 			if asJSON {
@@ -57,33 +58,44 @@ func modelsCommand() *cobra.Command {
 		}),
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print as JSON")
+	cmd.Flags().StringVar(&profile, "profile", "", "credential profile whose logins and providers to list (default: the default profile)")
 	return cmd
 }
 
 func authCommands() *cobra.Command {
 	authCmd := &cobra.Command{
-		Use:     "auth",
-		Short:   "Manage sealed API keys, host-side OAuth logins, custom providers, and usage",
+		Use:   "auth",
+		Short: "Manage credential profiles and their sealed API keys, host-side OAuth logins, custom providers, and usage",
+		Long: `Manage credential profiles and the logins in them.
+
+A credential profile (default, work, ci, ...) holds a whole set of agent
+logins, API keys and custom providers, with its own default agent, models and
+Git identity. A box or project takes one profile's logins, never a mix:
+hutch new --profile work. --profile here picks the profile to change or show;
+without it, the default profile.`,
 		GroupID: "setup",
 	}
+	var profile string
+	authCmd.PersistentFlags().StringVar(&profile, "profile", "", "credential profile (default: the default profile)")
 
 	var statusJSON bool
 	statusCmd := &cobra.Command{
 		Use:   "status",
-		Short: "Show auth health, expiry, profiles, providers, and gateway keys",
+		Short: "Show a profile's auth health, expiry, providers, and gateway keys",
 		Args:  cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			var res api.AuthStatusResult
-			if err := rpc.Call(ctx, sess, api.AuthStatus, struct{}{}, &res); err != nil {
+			if err := rpc.Call(ctx, sess, api.AuthStatus, api.AuthStatusParams{Profile: profile}, &res); err != nil {
 				return err
 			}
 			if statusJSON {
 				return writeJSON(os.Stdout, res)
 			}
 			if len(res.Entries) == 0 {
-				fmt.Println("No auth entries configured.")
+				fmt.Printf("No auth entries in profile %s.\n", res.Profile)
 				return nil
 			}
+			fmt.Printf("Profile %s\n", res.Profile)
 			writeTable("NAME\tMODE\tHEALTH\tACCOUNT\tEXPIRES\tTARGET", func(w io.Writer) {
 				for _, e := range res.Entries {
 					exp := "-"
@@ -116,7 +128,7 @@ func authCommands() *cobra.Command {
 		baseURLEnv  string
 	)
 	setCmd := &cobra.Command{
-		Use:   "set <adapter>[:<slot|profile>]",
+		Use:   "set <adapter>[:<slot>]",
 		Short: "Seal an API key on hutchd; boxes receive a placeholder only",
 		Long: "Seal an API key on hutchd; boxes receive a placeholder only.\n\n" +
 			"Multi-provider agents (opencode, pi) declare named provider slots that are injected simultaneously into boxes:\n" +
@@ -126,7 +138,8 @@ func authCommands() *cobra.Command {
 			"  hutch auth set opencode:gemini\n" +
 			"  hutch auth set opencode:xai\n" +
 			"  hutch auth set opencode:mistral\n\n" +
-			"Any other <adapter>:<profile> name creates an isolated named profile (granted only with --login).",
+			"--profile seals it in a credential profile other than the default:\n" +
+			"  hutch auth set claude --profile work",
 		Args: cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			secret, err := readSecretInput(ctx, "API key for "+args[0]+": ", apiKeyStdin)
@@ -142,6 +155,7 @@ func authCommands() *cobra.Command {
 			var entry api.AuthEntry
 			err = rpc.Call(ctx, sess, api.AuthSet, api.AuthSetParams{
 				Name:       args[0],
+				Profile:    profile,
 				Kind:       "api_key",
 				APIKey:     secret,
 				BaseURL:    baseURL,
@@ -153,8 +167,8 @@ func authCommands() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Printf("Sealed API key for %s (%s → %s); boxes receive a placeholder only.\n",
-				entry.Name, entry.Env, strings.Join(entry.Hosts, ", "))
+			fmt.Printf("Sealed API key for %s in profile %s (%s → %s); boxes receive a placeholder only.\n",
+				entry.Name, entry.Profile, entry.Env, strings.Join(entry.Hosts, ", "))
 			return nil
 		}),
 	}
@@ -168,7 +182,7 @@ func authCommands() *cobra.Command {
 	var rmProvider, rmAPIKey bool
 	rmCmd := &cobra.Command{
 		Use:   "rm <name>",
-		Short: "Remove a stored login, profile, or provider and revoke it across workers",
+		Short: "Remove a stored login, key, or provider from a profile and revoke it across workers",
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			kind := ""
@@ -177,7 +191,7 @@ func authCommands() *cobra.Command {
 			} else if rmAPIKey {
 				kind = "api_key"
 			}
-			if err := rpc.Call(ctx, sess, api.AuthRm, api.AuthRmParams{Name: args[0], Kind: kind}, nil); err != nil {
+			if err := rpc.Call(ctx, sess, api.AuthRm, api.AuthRmParams{Name: args[0], Kind: kind, Profile: profile}, nil); err != nil {
 				return err
 			}
 			fmt.Printf("Removed auth for %s.\n", args[0])
@@ -188,7 +202,6 @@ func authCommands() *cobra.Command {
 	rmCmd.Flags().BoolVar(&rmAPIKey, "api-key", false, "remove only the sealed API key override (keep any captured OAuth login)")
 
 	var (
-		oauthProfile  string
 		oauthFlow     string
 		oauthClientID string
 		oauthDevURL   string
@@ -204,7 +217,7 @@ func authCommands() *cobra.Command {
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			return runHostOAuth(ctx, sess, api.AuthOAuthStartParams{
 				Adapter:     args[0],
-				Profile:     oauthProfile,
+				Profile:     profile,
 				Flow:        agents.OAuthFlow(oauthFlow),
 				ClientID:    oauthClientID,
 				DeviceURL:   oauthDevURL,
@@ -215,7 +228,6 @@ func authCommands() *cobra.Command {
 			})
 		}),
 	}
-	oauthLoginCmd.Flags().StringVar(&oauthProfile, "profile", "", "named profile (e.g. work, oss)")
 	oauthLoginCmd.Flags().StringVar(&oauthFlow, "flow", "", "OAuth flow: device or pkce (default: adapter's [oauth].flow)")
 	oauthLoginCmd.Flags().StringVar(&oauthClientID, "client-id", "", "override OAuth client_id")
 	oauthLoginCmd.Flags().StringVar(&oauthDevURL, "device-url", "", "override device authorization URL")
@@ -254,9 +266,10 @@ func authCommands() *cobra.Command {
 			for _, item := range found {
 				var entry api.AuthEntry
 				if err := rpc.Call(ctx, sess, api.AuthSet, api.AuthSetParams{
-					Name:   item.adapter,
-					Kind:   "api_key",
-					APIKey: item.value,
+					Name:    item.adapter,
+					Profile: profile,
+					Kind:    "api_key",
+					APIKey:  item.value,
 				}, &entry); err != nil {
 					return fmt.Errorf("import %s: %w", item.adapter, err)
 				}
@@ -323,6 +336,7 @@ func authCommands() *cobra.Command {
 			var entry api.AuthEntry
 			err = rpc.Call(ctx, sess, api.AuthSet, api.AuthSetParams{
 				Name:     args[0],
+				Profile:  profile,
 				Kind:     "provider",
 				APIKey:   secret,
 				BaseURL:  provBaseURL,
@@ -349,7 +363,7 @@ func authCommands() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			var res api.AuthStatusResult
-			if err := rpc.Call(ctx, sess, api.AuthStatus, struct{}{}, &res); err != nil {
+			if err := rpc.Call(ctx, sess, api.AuthStatus, api.AuthStatusParams{Profile: profile}, &res); err != nil {
 				return err
 			}
 			var providers []api.AuthEntry
@@ -380,7 +394,7 @@ func authCommands() *cobra.Command {
 		Short: "Remove a custom provider",
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			if err := rpc.Call(ctx, sess, api.AuthRm, api.AuthRmParams{Name: args[0], Kind: "provider"}, nil); err != nil {
+			if err := rpc.Call(ctx, sess, api.AuthRm, api.AuthRmParams{Name: args[0], Kind: "provider", Profile: profile}, nil); err != nil {
 				return err
 			}
 			fmt.Printf("Removed provider %s.\n", args[0])
@@ -389,7 +403,7 @@ func authCommands() *cobra.Command {
 	}
 
 	providerCmd.AddCommand(provAddCmd, provListCmd, provRmCmd)
-	authCmd.AddCommand(statusCmd, setCmd, rmCmd, oauthLoginCmd, importCmd, usageCmd, providerCmd)
+	authCmd.AddCommand(statusCmd, setCmd, rmCmd, oauthLoginCmd, importCmd, usageCmd, providerCmd, profileCommand())
 	return authCmd
 }
 
@@ -429,7 +443,7 @@ func runHostOAuth(ctx context.Context, sess *yamux.Session, params api.AuthOAuth
 	}, &entry); err != nil {
 		return err
 	}
-	fmt.Printf("Sealed %s login on hutchd (%s); new and running boxes receive placeholders only.\n", entry.Name, entry.Health)
+	fmt.Printf("Sealed %s login in profile %s on hutchd (%s); new and running boxes receive placeholders only.\n", entry.Name, entry.Profile, entry.Health)
 	return nil
 }
 

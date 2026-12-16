@@ -679,6 +679,7 @@ type forkHTTPRequest struct {
 	Domains []string `json:"domains"`
 	// Credentials are the logins the fork is granted; defaults depend on the token.
 	Credentials []string `json:"credentials" doc:"Logins the fork is granted. Unset grants none for non-admin tokens, or keeps the source's for admins and console sessions. Explicit grants require logins scope; [] grants none, which only a source with no logins allows. A fork can't be granted a login its source lacks."`
+	Profile     string   `json:"profile,omitempty" doc:"Credential profile the fork's logins come from; empty keeps its source's"`
 	// TTL, like "1h", is how long the fork lives before the lead removes it. A
 	// fork never takes its source's.
 	TTL string `json:"ttl" doc:"How long the fork lives, like 1h or 2d. The lead removes it, running or asleep, with its snapshots, when that passes; the box's expires field says when. A fork never takes its source's ttl."`
@@ -782,6 +783,7 @@ func (s *Server) forkBoxFromReq(ctx context.Context, tok *api.APIToken, srcID st
 		Branch:      strings.TrimSpace(req.Branch),
 		Worker:      strings.TrimSpace(req.Worker),
 		Credentials: logins,
+		Profile:     req.Profile,
 		Egress:      egressMode,
 		Domains:     domains,
 		TTL:         req.TTL,
