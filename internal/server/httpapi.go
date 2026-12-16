@@ -1727,14 +1727,14 @@ func (b *tokenMCPBackend) checkMachine() error {
 	return nil
 }
 
-func (b *tokenMCPBackend) ListModels(ctx context.Context) (any, error) {
+func (b *tokenMCPBackend) ListModels(ctx context.Context, profile string) (any, error) {
 	if err := b.checkScope("boxes:read"); err != nil {
 		return nil, err
 	}
 	if err := b.checkMachine(); err != nil {
 		return nil, err
 	}
-	return b.s.modelLists(ctx, "")
+	return b.s.modelLists(ctx, profile)
 }
 
 func (b *tokenMCPBackend) ListMachines(ctx context.Context) ([]mcpserver.MachineInfo, error) {
@@ -1867,6 +1867,7 @@ func (b *tokenMCPBackend) CreateBox(ctx context.Context, req mcpserver.CreateBox
 		Egress:      req.Egress,
 		Domains:     req.Domains,
 		Credentials: req.Credentials,
+		Profile:     req.Profile,
 		DryRun:      req.DryRun,
 		TTL:         req.TTL,
 	}
@@ -2051,7 +2052,7 @@ func (b *tokenMCPBackend) ForkBox(ctx context.Context, req mcpserver.ForkBoxRequ
 	if err := b.checkBox("boxes:write", req.Box); err != nil {
 		return mcpserver.BoxInfo{}, err
 	}
-	box, _, _, err := b.s.forkBoxIdempotent(ctx, b.tok, strings.TrimSpace(req.IdempotencyKey), req.Box, forkHTTPRequest{Name: req.Name, Branch: req.Branch, Worker: req.Worker, TTL: req.TTL, Credentials: req.Credentials})
+	box, _, _, err := b.s.forkBoxIdempotent(ctx, b.tok, strings.TrimSpace(req.IdempotencyKey), req.Box, forkHTTPRequest{Name: req.Name, Branch: req.Branch, Worker: req.Worker, TTL: req.TTL, Credentials: req.Credentials, Profile: req.Profile})
 	if err != nil {
 		return mcpserver.BoxInfo{}, err
 	}

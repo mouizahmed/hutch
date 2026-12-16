@@ -84,6 +84,8 @@ type Box struct {
 	MemMiB   int    `json:"mem_mib,omitempty"`
 	Changes  int    `json:"changes,omitempty"`
 	Unpushed int    `json:"unpushed,omitempty"`
+	// Profile is the credential profile its logins come from.
+	Profile string `json:"profile,omitempty"`
 }
 
 // CreateBoxRequest specifies parameters for POST /v1/boxes.
@@ -103,6 +105,9 @@ type CreateBoxRequest struct {
 	// Credentials are the logins to grant: nil grants all (a fork keeps its
 	// source's), an empty list none.
 	Credentials []string `json:"credentials"`
+	// Profile is the credential profile they come from: empty keeps a fork
+	// source's, else takes the project's, else the default profile.
+	Profile string `json:"profile,omitempty"`
 }
 
 // AttachOptions configures a WebSocket PTY attach connection.
@@ -151,6 +156,8 @@ type RunOnceRequest struct {
 	Domains []string `json:"domains,omitempty"`
 	// Credentials are the logins to grant: nil grants all, an empty list none.
 	Credentials []string `json:"credentials"`
+	// Profile is the credential profile they come from; empty is the default.
+	Profile string `json:"profile,omitempty"`
 }
 
 // RunOnceResult is returned by POST /v1/run.
