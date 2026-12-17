@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Tab, TabList, Tabs } from "react-aria-components";
 import { api, type AgentInfo, type AuthEntry, type ModelList } from "../lib/api";
 import { PixelSelect } from "./PixelSelect";
@@ -6,6 +6,7 @@ import { InlineKeyInput, removalOf, type ProviderPreset } from "./AuthForms";
 import { SkeletonLine } from "./Loading";
 import {
   AgentIcon,
+  PixelChevronDown as ChevronDown,
   PixelChevronRight as ChevronRight,
   PixelExternalLink as ExternalLink,
   PixelLogOut as LogOut,
@@ -421,6 +422,121 @@ export function AgentsTabs({
   );
 }
 
+/**
+ * AccountMenu lists an agent's sign-ins, one per account: pick one to use it,
+ * sign in to another, or sign out of one. Only one is in use at a time.
+ */
+function AccountMenu({
+  agent,
+  label,
+  accounts,
+  disabled,
+  removing,
+  onUse,
+  onAdd,
+  onRemove,
+}: {
+  agent: string;
+  label: string;
+  accounts: AuthEntry[];
+  disabled: boolean;
+  removing: string | null;
+  onUse: (account: string) => void;
+  onAdd: () => void;
+  onRemove: (entry: AuthEntry) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  // Claude switches running boxes live; the others rewrite their login files.
+  const hint =
+    agent === "claude"
+      ? "Out of usage? Pick another account. Every box on this profile switches at once, with no restart."
+      : "Out of usage? Pick another account. Boxes on this profile switch, and their running terminals for it restart.";
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`${label} accounts`}
+        onClick={() => setOpen((v) => !v)}
+        className={`inline-flex h-8 items-center gap-1.5 rounded-[2px] border bg-bg px-2.5 text-[12.5px] font-medium text-ink hover:border-line-strong hover:bg-surface-2 ${
+          open ? "border-accent-line" : "border-line-2"
+        }`}
+      >
+        {accounts.length > 1 && (
+          <span className="rounded-[2px] bg-surface-2 px-1.5 font-mono text-[11px] text-ink-2">{accounts.length}</span>
+        )}
+        {accounts.length > 1 ? "Accounts" : "Account"}
+        <ChevronDown className="h-4 w-4 text-ink-2" />
+      </button>
+      {open && (
+        <div className="absolute top-full right-0 z-30 mt-1 w-[min(340px,calc(100vw-32px))] rounded-[2px] border border-line-2 bg-bg shadow-lg">
+          <div className="px-3.5 pt-2.5 pb-1 text-[11.5px] text-ink-3">{label}</div>
+          <div role="menu" className="pb-1">
+            {accounts.map((entry) => (
+              <div key={entry.account ?? ""} className="group flex items-center hover:bg-surface-2">
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={entry.active}
+                  disabled={disabled || entry.active || !entry.account}
+                  onClick={() => {
+                    setOpen(false);
+                    if (entry.account) onUse(entry.account);
+                  }}
+                  className="flex min-w-0 flex-1 items-center gap-2 px-3.5 py-2 text-left disabled:cursor-default"
+                >
+                  <span className="truncate text-[13px] text-ink" title={entry.account}>
+                    {entry.account || "unknown account"}
+                  </span>
+                  {entry.active && <span className="shrink-0 text-[11.5px] text-ink-3">in use</span>}
+                  {(entry.health === "expired" || entry.health === "revoked") && (
+                    <span className="shrink-0 text-[11.5px] text-err">{entry.health}</span>
+                  )}
+                </button>
+                <span className="pr-2">
+                  <RemoveIconButton entry={entry} removing={removing === entry.name} onRemove={onRemove} />
+                </span>
+              </div>
+            ))}
+          </div>
+          <div className="border-t border-line py-1">
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onAdd();
+              }}
+              className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-[13px] text-ink hover:bg-surface-2"
+            >
+              <Plus className="h-4 w-4" />
+              Add another account
+            </button>
+          </div>
+          <p className="border-t border-line px-3.5 py-2.5 text-[11.5px] leading-snug text-ink-3">{hint}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function UseCredentialButton({ entry, disabled, onUse, label }: {
   entry: AuthEntry;
   disabled: boolean;
@@ -578,6 +694,9 @@ export function AgentsAuthCards({
             return { row, entry: match };
           });
           const canOAuth = Boolean(spec.oauth && oauthReady.has(agent.name));
+          // An agent with one sign-in per account lists them in a menu on its sign-in row.
+          const accountMenu =
+            spec.mode === "single" && canOAuth && Boolean(oauthEntry) && oauthEntry?.health !== "missing";
 
           const compatibleProviders = providerEntries.filter(
             (p) =>
@@ -710,17 +829,6 @@ export function AgentsAuthCards({
                                 Sign in
                               </button>
                             )}
-                          {spec.mode === "single" && canOAuth && oauthEntry && oauthEntry.health !== "missing" && oauthEntry.health !== "expired" && (
-                            <button
-                              type="button"
-                              onClick={() => onLogin(agent.name)}
-                              title="Sign in to another account; it's kept beside this one"
-                              className="inline-flex h-8 items-center gap-1.5 rounded-[2px] border border-line-2 bg-bg px-3 text-[12.5px] font-medium text-ink hover:border-line-strong hover:bg-surface-2"
-                            >
-                              <Plus className="h-4 w-4" />
-                              Account
-                            </button>
-                          )}
                           {canSwitch && oauthEntry && oauthEntry.health !== "missing" && (
                             <UseCredentialButton
                               entry={oauthEntry}
@@ -728,12 +836,26 @@ export function AgentsAuthCards({
                               onUse={() => void switchAuth(agent.name, "sign-in")}
                             />
                           )}
-                          {oauthEntry && oauthEntry.health !== "missing" && (
-                            <RemoveIconButton
-                              entry={oauthEntry}
-                              removing={removing === oauthEntry.name}
+                          {accountMenu && oauthEntry ? (
+                            <AccountMenu
+                              agent={agent.name}
+                              label={spec.oauth.label}
+                              accounts={[oauthEntry, ...otherSignIns]}
+                              disabled={switching}
+                              removing={removing}
+                              onUse={(account) => void switchAuth(agent.name, "sign-in", account)}
+                              onAdd={() => onLogin(agent.name)}
                               onRemove={onRemove}
                             />
+                          ) : (
+                            oauthEntry &&
+                            oauthEntry.health !== "missing" && (
+                              <RemoveIconButton
+                                entry={oauthEntry}
+                                removing={removing === oauthEntry.name}
+                                onRemove={onRemove}
+                              />
+                            )
                           )}
                         </div>
                       </div>
@@ -741,6 +863,7 @@ export function AgentsAuthCards({
 
                     {/* Sign-ins to the agent's other accounts */}
                     {spec.oauth &&
+                      !accountMenu &&
                       otherSignIns.map((entry) => (
                         <div
                           key={`account:${entry.account ?? ""}`}
