@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -99,8 +100,24 @@ func anyList(l []string) []any {
 	return out
 }
 
-// Unsupported reports settings boxes can't start with.
+// Unsupported reports settings boxes can't start with: credentials that name a
+// credential profile. A repository's config could then choose whose logins its
+// boxes get; only you do, with the project's profile or --profile.
 func (c *Config) Unsupported() error {
+	logins := c.List("credentials")
+	for _, s := range c.Withheld() {
+		if s.Key.Path == "credentials" {
+			withheld, _ := s.Withheld.([]any)
+			for _, v := range withheld {
+				logins = append(logins, fmt.Sprint(v))
+			}
+		}
+	}
+	for _, l := range logins {
+		if prof, login, ok := strings.Cut(l, ":"); ok {
+			return fmt.Errorf("credentials: %q names a credential profile; list only the login (%q), and choose the profile with hutch project profile %s, or --profile for one box", l, login, prof)
+		}
+	}
 	return nil
 }
 

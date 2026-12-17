@@ -15,8 +15,8 @@ import (
 	"github.com/mouizahmed/hutch/internal/userlayer"
 )
 
-// doctorUser checks the default credential profile's logins and the user
-// layer without waking boxes, starting an agent, or contacting a provider. Its
+// doctorUser checks every credential profile's logins, the default one's agent,
+// and the user layer without waking boxes, starting an agent, or contacting a provider. Its
 // output never includes credential values.
 func (s *Server) doctorUser(defaultAgent string) []api.Check {
 	prof, err := s.resolveProfile("")
@@ -49,96 +49,21 @@ func (s *Server) doctorUser(defaultAgent string) []api.Check {
 	} else {
 		add("default agent", "ok", defaultAgent, "")
 	}
-	stored, err := s.profileLogins(prof)
-	if err != nil {
-		add("logins", "fail", "stored logins could not be read", "sign in again with hutch login <agent>")
-		return checks
-	}
-	logins := map[string][]guestproto.File{}
-	for _, c := range stored {
-		if set[c.Part] == nil {
-			add("login "+c.Part, "warn", "captured login has no matching adapter", "restore its custom adapter and run hutch user sync")
-			continue
-		}
-		logins[c.Part] = c.Files
-	}
-	s.mu.Lock()
-	revoked := map[string]bool{}
-	for k, v := range s.revoked {
-		if p, l := splitProfLogin(k); p == prof {
-			revoked[l] = v
-		}
-	}
-	s.mu.Unlock()
-	recs, _ := s.authRecords(prof)
-	recByID := map[string]authRecord{}
-	providers := 0
-	for _, r := range recs {
-		recByID[r.ID] = r
-		if r.Kind == "provider" {
-			providers++
-		}
-	}
-	now := time.Now().UTC()
-	for _, a := range set.Sorted() {
-		files, exists := logins[a.Name]
-		rec, hasRec := recByID[a.Name]
-		if !exists && !hasRec && a.Name != defaultAgent {
-			continue // Other built-in agents and GitHub are optional.
-		}
-		if hasRec {
-			secs, err := s.authSecrets(prof, a.Name)
-			if err != nil || len(secs) == 0 || len(secs[0].Placeholders) == 0 {
-				add("login "+a.Name, "fail", "stored API key placeholder is missing", "hutch auth set "+a.Name)
-			} else if rec.Kind == "api_key" {
-				add("login "+a.Name, "ok", fmt.Sprintf("sealed API key (%s → %s)", rec.Env, strings.Join(rec.Hosts, ", ")), "")
-			} else {
-				exp := rec.ExpiresAt
-				if exp.IsZero() {
-					exp = s.inferExpiry(prof, a.Name, secs)
+	checks = append(checks, s.doctorLogins(set, prof, defaultAgent)...)
+	// Other profiles need no login of their own, but one they have should work.
+	if names, err := s.profileNames(); err == nil {
+		for _, other := range names {
+			if other == prof {
+				continue
+			}
+			for _, c := range s.doctorLogins(set, other, "") {
+				c.Name += " in " + other
+				if strings.HasPrefix(c.Fix, "hutch login ") || strings.HasPrefix(c.Fix, "hutch auth ") {
+					c.Fix += " --profile " + other
 				}
-				switch auth.EvaluateHealth(rec.Kind, exp, revoked[a.Name], now, authExpiringLead) {
-				case auth.HealthRevoked:
-					add("login "+a.Name, "fail", "OAuth login was revoked by provider", "hutch auth login "+a.Name)
-				case auth.HealthExpired:
-					add("login "+a.Name, "fail", "OAuth token expired", "hutch auth login "+a.Name)
-				case auth.HealthExpiring:
-					add("login "+a.Name, "warn", "OAuth token expires within 15m (proactive refresh pending)", "hutch auth status")
-				default:
-					add("login "+a.Name, "ok", "host-side OAuth login sealed with placeholders", "")
-				}
-			}
-			continue
-		}
-		if !exists {
-			if len(a.Credentials) == 0 && a.APIKey == nil {
-				add("login "+a.Name, "ok", "adapter does not declare a Hutch-managed login", "")
-			} else {
-				add("login "+a.Name, "warn", "no login captured for the default agent", "hutch login "+a.Name+" or hutch auth set "+a.Name)
-			}
-			continue
-		}
-		secrets, err := s.loginSecrets(prof, a.Name)
-		if err != nil {
-			add("login "+a.Name, "fail", "stored proxy credentials could not be read", "hutch login "+a.Name)
-			continue
-		}
-		c := capturedLoginCheck(a, files, secrets)
-		if c.Status == "ok" {
-			exp := s.inferExpiry(prof, a.Name, secrets)
-			switch auth.EvaluateHealth("oauth", exp, revoked[a.Name], now, authExpiringLead) {
-			case auth.HealthRevoked:
-				c.Status, c.Detail, c.Fix = "fail", "OAuth refresh was refused by provider (invalid_grant)", "hutch login "+a.Name
-			case auth.HealthExpired:
-				c.Status, c.Detail, c.Fix = "warn", "access token expired (will refresh on next use or proactively)", "hutch login "+a.Name
-			case auth.HealthExpiring:
-				c.Status, c.Detail = "ok", "captured token fields and proxy placeholders match (token expiring soon; refresh queued)"
+				checks = append(checks, c)
 			}
 		}
-		checks = append(checks, c)
-	}
-	if providers > 0 {
-		add("providers", "ok", fmt.Sprintf("%d sealed custom provider(s) configured", providers), "")
 	}
 	// Check that no synced remote gateway config file leaks plaintext secrets.
 	var leakyGateways []string
@@ -198,6 +123,107 @@ func (s *Server) doctorUser(defaultAgent string) []api.Check {
 				return checks
 			}
 		}
+	}
+	return checks
+}
+
+// doctorLogins checks one profile's logins. A missing one counts only for
+// defaultAgent, when it's given. Needs keysMu.
+func (s *Server) doctorLogins(set agents.Set, prof, defaultAgent string) []api.Check {
+	var checks []api.Check
+	add := func(name, status, detail, fix string) {
+		checks = append(checks, api.Check{Area: "user", Name: name, Status: status, Detail: detail, Fix: fix})
+	}
+	stored, err := s.profileLogins(prof)
+	if err != nil {
+		add("logins", "fail", "stored logins could not be read", "hutch login <agent>")
+		return checks
+	}
+	logins := map[string][]guestproto.File{}
+	for _, c := range stored {
+		if set[c.Part] == nil {
+			add("login "+c.Part, "warn", "captured login has no matching adapter", "restore its custom adapter and run hutch user sync")
+			continue
+		}
+		logins[c.Part] = c.Files
+	}
+	s.mu.Lock()
+	revoked := map[string]bool{}
+	for k, v := range s.revoked {
+		if p, l := splitProfLogin(k); p == prof {
+			revoked[l] = v
+		}
+	}
+	s.mu.Unlock()
+	recs, _ := s.authRecords(prof)
+	recByID := map[string]authRecord{}
+	providers := 0
+	for _, r := range recs {
+		recByID[r.ID] = r
+		if r.Kind == "provider" {
+			providers++
+		}
+	}
+	now := time.Now().UTC()
+	for _, a := range set.Sorted() {
+		files, exists := logins[a.Name]
+		rec, hasRec := recByID[a.Name]
+		if !exists && !hasRec && a.Name != defaultAgent {
+			continue // Other built-in agents and GitHub are optional.
+		}
+		if hasRec {
+			secs, err := s.authSecrets(prof, a.Name)
+			if err != nil || len(secs) == 0 || len(secs[0].Placeholders) == 0 {
+				add("login "+a.Name, "fail", "stored API key placeholder is missing", "hutch auth set "+a.Name)
+			} else if rec.Kind == "api_key" {
+				add("login "+a.Name, "ok", fmt.Sprintf("sealed API key (%s → %s)", rec.Env, strings.Join(rec.Hosts, ", ")), "")
+			} else {
+				exp := rec.ExpiresAt
+				if exp.IsZero() {
+					exp = s.inferExpiry(prof, a.Name, secs)
+				}
+				switch auth.EvaluateHealth(rec.Kind, exp, revoked[a.Name], now, authExpiringLead) {
+				case auth.HealthRevoked:
+					add("login "+a.Name, "fail", "OAuth login was revoked by provider", "hutch login "+a.Name)
+				case auth.HealthExpired:
+					add("login "+a.Name, "fail", "OAuth token expired", "hutch login "+a.Name)
+				case auth.HealthExpiring:
+					add("login "+a.Name, "warn", "OAuth token expires within 15m (proactive refresh pending)", "hutch auth status")
+				default:
+					add("login "+a.Name, "ok", "host-side OAuth login sealed with placeholders", "")
+				}
+			}
+			continue
+		}
+		if !exists {
+			if len(a.Credentials) == 0 && a.APIKey == nil {
+				add("login "+a.Name, "ok", "adapter does not declare a Hutch-managed login", "")
+			} else {
+				add("login "+a.Name, "warn", "no login captured for the default agent", "hutch login "+a.Name+" or hutch auth set "+a.Name)
+			}
+			continue
+		}
+		secrets, err := s.loginSecrets(prof, a.Name)
+		if err != nil {
+			add("login "+a.Name, "fail", "stored proxy credentials could not be read", "hutch login "+a.Name)
+			continue
+		}
+		c := capturedLoginCheck(a, files, secrets)
+		if c.Status == "ok" {
+			exp := s.inferExpiry(prof, a.Name, secrets)
+			switch auth.EvaluateHealth("oauth", exp, revoked[a.Name], now, authExpiringLead) {
+			case auth.HealthRevoked:
+				c.Status, c.Detail, c.Fix = "fail", "OAuth refresh was refused by provider (invalid_grant)", "hutch login "+a.Name
+			case auth.HealthExpired:
+				c.Status, c.Detail, c.Fix = "warn", "access token expired (will refresh on next use or proactively)", "hutch login "+a.Name
+			case auth.HealthExpiring:
+				c.Status, c.Detail = "ok", "captured token fields and proxy placeholders match (token expiring soon; refresh queued)"
+			}
+		}
+		checks = append(checks, c)
+	}
+	if providers > 0 {
+		add("providers", "ok", fmt.Sprintf("%d sealed custom provider(s) configured", providers), "")
 	}
 	return checks
 }

@@ -60,7 +60,7 @@ func (s *Server) doctor(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 	if err != nil {
 		return r, nil
 	}
-	check("config", "egress", cfg.Unsupported(), cfg.String("network.egress"), `hutch config set network.egress open (in the layer that sets it)`)
+	check("config", "box settings", cfg.Unsupported(), "egress "+cfg.String("network.egress"), "hutch config edit")
 	r.Checks = append(r.Checks, s.doctorUser(cmp.Or(p.DefaultAgent, cfg.String("default_agent")))...)
 
 	s.mu.Lock()

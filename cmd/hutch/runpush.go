@@ -67,6 +67,9 @@ func runPushed(ctx context.Context, sess *yamux.Session, o pushOpts, argv []stri
 	if err != nil {
 		return err
 	}
+	if err := cfg.Unsupported(); err != nil {
+		return err
+	}
 
 	// From here the box may exist, so it is removed however the run ends. The
 	// removal gets its own context: Ctrl-C has cancelled ctx.

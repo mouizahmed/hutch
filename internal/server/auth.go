@@ -393,7 +393,7 @@ func (s *Server) authRecordFor(p *api.AuthSetParams) (authRecord, error) {
 // storeAuth seals the key for rec, in its profile, and pushes it to the
 // proxies and boxes.
 func (s *Server) storeAuth(ctx context.Context, rec authRecord, apiKey string) (api.AuthEntry, error) {
-	id, prof := rec.ID, rec.Profile
+	id := rec.ID
 	// Asked before taking the lock: GitHub can take a while to answer.
 	ghUser := ""
 	if id == "gh" {
@@ -401,6 +401,12 @@ func (s *Server) storeAuth(ctx context.Context, rec authRecord, apiKey string) (
 	}
 
 	s.keysMu.Lock()
+	prof, err := s.resolveProfile(s.currentProfile(rec.Profile))
+	if err != nil {
+		s.keysMu.Unlock()
+		return api.AuthEntry{}, err
+	}
+	rec.Profile = prof
 	if prev, _ := s.authRecord(prof, id); prev != nil && !prev.Created.IsZero() {
 		rec.Created = prev.Created
 	}
@@ -501,7 +507,7 @@ func (s *Server) authRm(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 			loginKeysPart(prof, id),
 		)
 	}
-	err = s.store.moveLayerParts(nil, keysToDelete)
+	err = s.store.deleteLayerParts(keysToDelete)
 	s.keysMu.Unlock()
 	if err != nil {
 		return nil, err
@@ -775,8 +781,7 @@ func (s *Server) threadProvider(ctx context.Context, box, agentName, provider, m
 	a := set[agentName]
 	// Ensure the box is granted this provider in keys.Table.
 	if login := rec.grantLogin(); !keys.Granted(creds, login) {
-		updated := append(slices.Clone(creds), login)
-		if err := s.store.setBoxCredentials(box, updated); err != nil {
+		if err := s.grantBox(box, append(slices.Clone(creds), login)); err != nil {
 			return providerLaunch{}, err
 		}
 		s.pushKeys(ctx, nil)
@@ -1181,10 +1186,6 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		return api.AuthEntry{}, fmt.Errorf("unknown adapter %q", sess.adapter)
 	}
 	id := a.Name
-	prof, err := s.resolveProfile(sess.profile)
-	if err != nil {
-		return api.AuthEntry{}, err
-	}
 	now := time.Now().UTC()
 
 	// For gh, agy, Claude and Codex, hutchd writes the login files the tool's
@@ -1212,6 +1213,12 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 	}
 
 	s.keysMu.Lock()
+	// The profile may have been renamed or deleted during the sign-in.
+	prof, err := s.resolveProfile(s.currentProfile(sess.profile))
+	if err != nil {
+		s.keysMu.Unlock()
+		return api.AuthEntry{}, err
+	}
 	if files != nil {
 		data, _ := json.Marshal(files)
 		if _, _, err := s.store.putLayerPart(loginFilesPart(prof, a.Name), -1, data); err != nil {
@@ -1227,7 +1234,7 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		if id != "gh" && len(a.APIKeys) == 0 {
 			// As with a captured login, a new login supersedes a sealed API
 			// key for the same adapter, so the key doesn't shadow it.
-			_ = s.store.moveLayerParts(nil, []string{authRecordPart(prof, a.Name), authKeysPart(prof, a.Name)})
+			_ = s.store.deleteLayerParts([]string{authRecordPart(prof, a.Name), authKeysPart(prof, a.Name)})
 		}
 	} else {
 		var secs []keys.Secret
@@ -1590,7 +1597,10 @@ func (s *Server) checkProactiveRefreshes(ctx context.Context) {
 			if !newExp.IsZero() {
 				s.keysMu.Lock()
 				meta.ExpiresAt = newExp
-				_ = s.putAuthMeta(prof, a.Name, meta)
+				// Not for a profile deleted during the refresh.
+				if now, err := s.resolveProfile(s.currentProfile(prof)); err == nil {
+					_ = s.putAuthMeta(now, a.Name, meta)
+				}
 				s.keysMu.Unlock()
 			}
 		}

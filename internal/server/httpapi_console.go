@@ -941,6 +941,8 @@ func (s *Server) httpForkSnapshot(w http.ResponseWriter, r *http.Request, tok *a
 type restoreSnapshotHTTPRequest struct {
 	Mode string `json:"mode" doc:"new_box (the default) or in_place"`
 	Name string `json:"name" doc:"The new box's ID, for new_box"`
+	// Profile is the credential profile the new box takes.
+	Profile string `json:"profile,omitempty" doc:"Credential profile the new box's logins come from, for new_box; empty keeps the snapshot's box's"`
 }
 
 func (s *Server) httpRestoreSnapshot(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
@@ -973,7 +975,7 @@ func (s *Server) httpRestoreSnapshot(w http.ResponseWriter, r *http.Request, tok
 			writeJSONError(w, status, err.Error())
 			return
 		}
-		raw, _ := json.Marshal(api.ForkParams{ID: id, Source: boxID, Credentials: logins})
+		raw, _ := json.Marshal(api.ForkParams{ID: id, Source: boxID, Credentials: logins, Profile: req.Profile})
 		res, err := s.boxFork(r.Context(), raw, nil)
 		if err != nil {
 			writeErr(w, err)

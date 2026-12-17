@@ -241,7 +241,7 @@ var Keys = []*Key{
 	{Path: "schedules.*.project", Kind: String, Layers: user,
 		Doc: "the project a scheduled task's box starts from, as hutch project lists it, like github.com/me/repo"},
 	{Path: "schedules.*.agent", Kind: String, Layers: user,
-		Doc: "the agent a scheduled task runs (default: the project's default_agent, else the default credential profile's)"},
+		Doc: "the agent a scheduled task runs (default: the default agent of the project's credential profile)"},
 	{Path: "schedules.*.prompt", Kind: String, Layers: user,
 		Doc: "what a scheduled task's agent is asked to do"},
 	{Path: "notify.command", Kind: String, Layers: user,

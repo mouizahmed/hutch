@@ -183,6 +183,7 @@ func handoffTools(c *mcpConn) []mcpserver.LocalTool {
 					"dir":        str("Directory in the checkout (default: where hutch mcp runs)."),
 					"name":       str("Optional ID for the new sandbox."),
 					"agent":      str("Only hand over this agent's session."),
+					"profile":    str("Credential profile the sandbox's logins, default agent and model come from, as hutch_list_profiles names them. Omit for the project's, else the default profile."),
 					"no_session": map[string]any{"type": "boolean", "description": "Move only the code; the sandbox starts a new agent."},
 				},
 				"additionalProperties": false,
@@ -192,6 +193,7 @@ func handoffTools(c *mcpConn) []mcpserver.LocalTool {
 					Dir       string `json:"dir"`
 					Name      string `json:"name"`
 					Agent     string `json:"agent"`
+					Profile   string `json:"profile"`
 					NoSession bool   `json:"no_session"`
 				}
 				if err := decode(raw, &args); err != nil {
@@ -210,7 +212,7 @@ func handoffTools(c *mcpConn) []mcpserver.LocalTool {
 					return nil, err
 				}
 				var log bytes.Buffer
-				res, err := moveToBox(ctx, sess, args.Dir, cloudOpts{name: args.Name, agent: args.Agent, noSession: args.NoSession}, &log)
+				res, err := moveToBox(ctx, sess, args.Dir, cloudOpts{name: args.Name, agent: args.Agent, profile: args.Profile, noSession: args.NoSession}, &log)
 				if err != nil {
 					return nil, fmt.Errorf("%w\n%s", err, log.String())
 				}

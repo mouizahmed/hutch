@@ -22,6 +22,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/auth"
 	"github.com/mouizahmed/hutch/internal/config"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
@@ -500,26 +501,28 @@ func loginState(a *agents.Adapter, logins map[string]api.Credentials) string {
 	return ""
 }
 
-// missingLogins lists the adapters hutchd can sign in to that aren't logged in.
-func missingLogins(st api.UserState) ([]string, error) {
-	set, err := agents.Load(st.Layer.Adapters)
-	if err != nil {
-		return nil, err
-	}
-	logins := map[string]api.Credentials{}
-	for _, c := range st.Credentials {
-		logins[c.Part] = c
+// missingLogins is the adapters hutchd can sign in to that aren't logged in, or
+// whose provider refuses the login. An expired one refreshes by itself.
+func missingLogins(set agents.Set, entries []api.AuthEntry) []string {
+	works := map[string]bool{}
+	for _, e := range entries {
+		switch e.Health {
+		case auth.HealthMissing, auth.HealthRevoked:
+		default:
+			works[e.Name] = true
+		}
 	}
 	var missing []string
 	for _, a := range set.Sorted() {
-		if a.OAuth != nil && loginState(a, logins) != "" {
+		if a.OAuth != nil && !works[a.Name] {
 			missing = append(missing, a.Name)
 		}
 	}
-	return missing, nil
+	return missing
 }
 
 func loginCommand() *cobra.Command {
+	var profile string
 	cmd := &cobra.Command{
 		Use:     "login [<agent>...]",
 		Short:   "Log in to agents and GitHub: hutchd signs in to each one itself",
@@ -537,10 +540,11 @@ func loginCommand() *cobra.Command {
 			// With no names, only what isn't logged in yet.
 			names := args
 			if len(names) == 0 {
-				if names, err = missingLogins(st); err != nil {
+				var status api.AuthStatusResult
+				if err := rpc.Call(ctx, sess, api.AuthStatus, api.AuthStatusParams{Profile: profile}, &status); err != nil {
 					return err
 				}
-				if len(names) == 0 {
+				if names = missingLogins(set, status.Entries); len(names) == 0 {
 					fmt.Println("Everything is logged in. hutch login <agent> logs in to one again.")
 					return nil
 				}
@@ -555,13 +559,14 @@ func loginCommand() *cobra.Command {
 				}
 			}
 			for _, n := range names {
-				if err := runHostOAuth(ctx, sess, api.AuthOAuthStartParams{Adapter: n}); err != nil {
+				if err := runHostOAuth(ctx, sess, api.AuthOAuthStartParams{Adapter: n, Profile: profile}); err != nil {
 					return fmt.Errorf("%s: %w", n, err)
 				}
 			}
 			return nil
 		}),
 	}
+	cmd.Flags().StringVar(&profile, "profile", "", "credential profile to sign in to (default: the default profile)")
 	return cmd
 }
 

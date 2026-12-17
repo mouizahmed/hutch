@@ -62,7 +62,7 @@ hutch config sync --theirs   # the machine's copy wins
 
 ## Grants
 
-A repository is code you may not have written, so its `hutch.toml` can only *request* the settings that give boxes access: `autonomy`, `credentials`, `network.allow`, and `network.egress`. A project gets what it asks for up to your own value, plus whatever you've granted that project.
+A repository is code you may not have written, so its `hutch.toml` can only *request* the settings that give boxes access: `autonomy`, `credentials`, `network.allow`, and `network.egress`. A project gets what it asks for up to your own value, plus whatever you've granted that project. `credentials` lists logins (`gh`, `claude`), never a [credential profile](agents.md#credential-profiles): which profile a project takes is yours to choose, with `hutch project profile`.
 
 When a project asks for more, Hutch shows the difference before making a box, and asks whether to grant it. A grant is written to your user config, under `grants.<project>`, and applies to that project only. Without one, the box is made with what's already granted.
 
@@ -79,7 +79,7 @@ The lead can start tasks on a schedule, such as a nightly dependency bump. Each 
 [schedules.nightly-deps]
 cron = "0 2 * * *"              # 02:00 every day, in the lead's local time
 project = "github.com/me/app"   # as hutch project lists it
-agent = "codex"                 # optional; the default profile's default agent otherwise
+agent = "codex"                 # optional; otherwise the default agent of the project's credential profile
 prompt = "Update the dependencies, run the tests, and open a pull request."
 ```
 

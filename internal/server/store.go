@@ -940,10 +940,19 @@ func (s *store) setProjectProfile(id, profile string) error {
 	return nil
 }
 
-// renameProjectProfile moves the projects that take profile from to profile to.
-func (s *store) renameProjectProfile(from, to string) error {
-	_, err := s.exec(`UPDATE projects SET profile = ? WHERE profile = ?`, to, from)
-	return err
+// renameProfile moves a profile's parts (put and del), the grants of its boxes
+// and its projects to its new name, all or nothing.
+func (s *store) renameProfile(from, to string, put map[string][]byte, del []string, grants map[string][]string) error {
+	return s.moveLayerParts(put, del, func(tx *sql.Tx) error {
+		for box, creds := range grants {
+			data, _ := json.Marshal(creds)
+			if _, err := tx.Exec(`UPDATE box_credentials SET credentials = ? WHERE box_id = ?`, string(data), box); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(`UPDATE projects SET profile = ? WHERE profile = ?`, to, from)
+		return err
+	})
 }
 
 // projectsWithProfile lists the projects that take profile.
@@ -1096,9 +1105,14 @@ func (s *store) loginChanged(parts ...string) {
 	}
 }
 
-// moveLayerParts writes put and deletes del in one transaction: a credential
-// profile's rename moves all its parts or none.
-func (s *store) moveLayerParts(put map[string][]byte, del []string) error {
+// deleteLayerParts deletes parts together.
+func (s *store) deleteLayerParts(parts []string) error {
+	return s.moveLayerParts(nil, parts, nil)
+}
+
+// moveLayerParts writes and deletes parts, and makes any more changes, in one
+// transaction.
+func (s *store) moveLayerParts(put map[string][]byte, del []string, more func(*sql.Tx) error) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -1114,6 +1128,11 @@ func (s *store) moveLayerParts(put map[string][]byte, del []string) error {
 		if _, err := tx.Exec(`INSERT INTO user_layer (part, version, content, updated) VALUES (?, 1, ?, ?)
 			ON CONFLICT(part) DO UPDATE SET version = user_layer.version + 1, content = excluded.content, updated = excluded.updated`,
 			part, s.userKey.Seal("user/"+part, content), now); err != nil {
+			return err
+		}
+	}
+	if more != nil {
+		if err := more(tx); err != nil {
 			return err
 		}
 	}

@@ -25,6 +25,7 @@ hutch cloud [<dir>] [flags]
 | `--agent <string>` | only hand over this agent's session |
 | `--name <string>` | box name (default: generated) |
 | `--no-session` | move only the code; start a new agent |
+| `--profile <string>` | credential profile the box's logins, default agent and model come from (default: the project's, else the default profile) |
 
 ### hutch command
 
@@ -945,8 +946,12 @@ hutch doctor [flags]
 Log in to agents and GitHub: hutchd signs in to each one itself.
 
 ```text
-hutch login [<agent>...]
+hutch login [<agent>...] [flags]
 ```
+
+| Flag | |
+| --- | --- |
+| `--profile <string>` | credential profile to sign in to (default: the default profile) |
 
 ### hutch machine
 

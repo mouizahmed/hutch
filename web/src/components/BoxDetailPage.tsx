@@ -24,6 +24,7 @@ import {
 import { copyText } from "../lib/clipboard";
 import { boxStateDot, threadStateDot } from "../lib/states";
 import { api, type APIToken, type Box, type BoxPort, type PortShare, type Thread, errText } from "../lib/api";
+import { useProfileAgents } from "../lib/hooks";
 import { NetworkCard } from "./NetworkCard";
 import { PortShareForm, ShareList } from "./PortShares";
 import { ThreadReply } from "./BoxOps";
@@ -32,7 +33,6 @@ import { Spinner } from "./Loading";
 interface BoxDetailPageProps {
   box: Box;
   previewListen?: string | undefined;
-  availableAgents?: string[] | undefined;
   onBack: () => void;
   onOpenConsole: (opts?: { thread?: number | undefined; shell?: boolean | undefined }) => void;
   onOpenPrompt: () => void;
@@ -56,7 +56,6 @@ interface BoxDetailPageProps {
 export function BoxDetailPage({
   box,
   previewListen,
-  availableAgents = [],
   onBack,
   onOpenConsole,
   onOpenPrompt,
@@ -76,6 +75,8 @@ export function BoxDetailPage({
   onRefresh,
   keyRefreshSeq,
 }: BoxDetailPageProps) {
+  // What its credential profile is signed in to.
+  const availableAgents = useProfileAgents(box.profile);
   const [ports, setPorts] = useState<BoxPort[]>([]);
   const [boxKeys, setBoxKeys] = useState<APIToken[]>([]);
   const [shares, setShares] = useState<PortShare[]>([]);
@@ -326,6 +327,11 @@ export function BoxDetailPage({
           <MetaItem label="Machine" mono>
             {box.machine || box.worker || "local"}
           </MetaItem>
+          {box.profile && (
+            <MetaItem label="Profile" mono>
+              {box.profile}
+            </MetaItem>
+          )}
           <MetaItem label="Workspace" mono>
             {(box.added || box.removed) ? (
               <span>

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -434,7 +435,7 @@ func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req crea
 	if err != nil {
 		return boxPlanHTTPResponse{}, status, err
 	}
-	if logins, err = s.grantsFor(logins, req.Profile, req.forkSource(s), req.Project); err != nil {
+	if logins, err = s.grantsFor(logins, req.Profile, cmp.Or(req.FromBox, req.From), req.Project); err != nil {
 		return boxPlanHTTPResponse{}, 0, err
 	}
 	raw, _ := json.Marshal(api.ForkParams{Project: req.Project, Base: req.Branch, Worker: req.Worker, Credentials: logins, Egress: egressMode, Domains: domains})

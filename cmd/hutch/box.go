@@ -278,7 +278,20 @@ name). The copy is made on the machine the box is on.`,
 				return ""
 			}
 			expiring := slices.ContainsFunc(boxes, func(b api.Box) bool { return b.Expires != nil })
-			header := "BOX / TERMINAL\tAGENT\tSTATE\t" + col("MACHINE") + "SIZE\tCREATED"
+			// Which profile each box takes matters once they differ.
+			profiles := map[string]bool{}
+			for _, b := range boxes {
+				if b.Kind != api.BoxVersion && b.Profile != "" {
+					profiles[b.Profile] = true
+				}
+			}
+			prof := func(s string) string {
+				if len(profiles) > 1 {
+					return s + "\t"
+				}
+				return ""
+			}
+			header := "BOX / TERMINAL\tAGENT\tSTATE\t" + col("MACHINE") + prof("PROFILE") + "SIZE\tCREATED"
 			if expiring {
 				header += "\tEXPIRES"
 			}
@@ -295,9 +308,9 @@ name). The copy is made on the machine the box is on.`,
 					if expiring {
 						expires = "\t" + until(b.Expires)
 					}
-					fmt.Fprintf(tw, "%s\t\t%s\t%s%d vCPU, %s\t%s%s\n", name, b.State, col(b.Machine), b.VCPUs, mib(b.MemMiB), ago(b.Created), expires)
+					fmt.Fprintf(tw, "%s\t\t%s\t%s%s%d vCPU, %s\t%s%s\n", name, b.State, col(b.Machine), prof(cmp.Or(b.Profile, "-")), b.VCPUs, mib(b.MemMiB), ago(b.Created), expires)
 					for _, t := range b.Threads {
-						fmt.Fprintf(tw, "  %d  %s\t%s\t%s\t%s\t%s\n", t.N, t.Title, threadAgent(t), threadState(b, t), col(""), ago(t.Created))
+						fmt.Fprintf(tw, "  %d  %s\t%s\t%s\t%s\t%s\n", t.N, t.Title, threadAgent(t), threadState(b, t), col("")+prof(""), ago(t.Created))
 					}
 				}
 			})
@@ -673,6 +686,9 @@ func boxSummary(b api.Box) string {
 	line := fmt.Sprintf("%s  %s, %d vCPU, %s", b.ID, b.State, b.VCPUs, mib(b.MemMiB))
 	if b.Machine != "" {
 		line += ", on " + b.Machine
+	}
+	if b.Profile != "" {
+		line += ", profile " + b.Profile
 	}
 	return line
 }

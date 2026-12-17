@@ -229,7 +229,7 @@ func (s *Server) applyUserLayer(ctx context.Context, w *workerConn, box string, 
 	if creds == nil {
 		creds = []string{}
 	}
-	if err := s.store.setBoxCredentials(box, creds); err != nil {
+	if err := s.grantBox(box, creds); err != nil {
 		return err
 	}
 	s.pushKeys(ctx, nil)
@@ -310,15 +310,42 @@ func (s *Server) applyUserLayer(ctx context.Context, w *workerConn, box string, 
 		script = append(script, `git config --global user.email "$2"`)
 	}
 	if hasGH {
-		// Images without gh still get git over HTTPS, from the token in its login.
-		script = append(script, `if command -v gh >/dev/null; then gh auth setup-git; else
-git config --global credential.https://github.com.helper '!f() { echo username=x-access-token; echo "password=$(sed -n "s/^ *oauth_token: *//p" ~/.config/gh/hosts.yml | head -1)"; }; f'
-fi`)
+		script = append(script, gitHubHelper)
 	}
 	if len(script) == 0 {
 		return nil
 	}
 	return s.run(ctx, w, box, api.ExecParams{Argv: []string{"sh", "-ec", strings.Join(script, "\n"), "sh", gitName, gitEmail}}, io.Discard, io.Discard)
+}
+
+// gitHubHelper signs git in to GitHub over HTTPS with the box's gh login. Images
+// without gh get it from the token in that login.
+const gitHubHelper = `if command -v gh >/dev/null; then gh auth setup-git; else
+git config --global credential.https://github.com.helper '!f() { echo username=x-access-token; echo "password=$(sed -n "s/^ *oauth_token: *//p" ~/.config/gh/hosts.yml | head -1)"; }; f'
+fi`
+
+// ensureGitHubHelper sets git up in a box whose profile signed in to GitHub
+// only after the box was made.
+func (s *Server) ensureGitHubHelper(ctx context.Context, w *workerConn, box string) {
+	script := `command -v git >/dev/null || exit 0
+git config --global --get-all credential.https://github.com.helper >/dev/null && exit 0
+` + gitHubHelper
+	if err := s.run(ctx, w, box, api.ExecParams{Argv: []string{"sh", "-ec", script}}, io.Discard, io.Discard); err != nil {
+		log.Printf("credentials: set up git for GitHub in %s: %v", box, err)
+	}
+}
+
+// grantBox records a box's grants, unless their profile was deleted or renamed
+// while the box was being made.
+func (s *Server) grantBox(box string, creds []string) error {
+	s.keysMu.Lock()
+	defer s.keysMu.Unlock()
+	if prof := keys.GrantProfile(creds); prof != "" {
+		if _, err := s.resolveProfile(prof); err != nil {
+			return err
+		}
+	}
+	return s.store.setBoxCredentials(box, creds)
 }
 
 // seedData encodes a seed for merging: JSON or TOML by the file's extension. A
@@ -447,6 +474,8 @@ func (s *Server) pushLogin(ctx context.Context, profile, adapter string) {
 		}
 		if err := rpc.Call(ctx, w.sess, api.BoxFiles, api.FilesParams{ID: b.ID, Files: guestproto.Files{Files: files}}, nil); err != nil {
 			log.Printf("credentials: push %s to %s: %v", adapter, b.ID, err)
+		} else if adapter == "gh" {
+			s.ensureGitHubHelper(ctx, w, b.ID)
 		}
 	}
 }
@@ -470,6 +499,10 @@ func (s *Server) refreshCredentials(ctx context.Context, w *workerConn, box stri
 	}
 	if err := rpc.Call(ctx, w.sess, api.BoxFiles, api.FilesParams{ID: box, Files: guestproto.Files{Files: files}}, nil); err != nil {
 		log.Printf("credentials: refresh %s after wake: %v", box, err)
+		return
+	}
+	if slices.ContainsFunc(files, func(f guestproto.File) bool { return f.Path == "~/.config/gh/hosts.yml" }) {
+		s.ensureGitHubHelper(ctx, w, box)
 	}
 }
 

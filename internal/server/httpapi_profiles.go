@@ -129,6 +129,9 @@ func (s *Server) projectProfile(_ context.Context, p api.ProjectParams, _ *rpc.O
 // setProjectProfile sets the profile a project's boxes take: "" is the
 // default profile, whichever that is when a box is made.
 func (s *Server) setProjectProfile(project, profile string) (api.Project, error) {
+	// So the profile can't be deleted in between.
+	s.keysMu.Lock()
+	defer s.keysMu.Unlock()
 	profile = strings.TrimSpace(profile)
 	if profile != "" {
 		if _, err := s.resolveProfile(profile); err != nil {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"maps"
 	"slices"
 	"strings"
@@ -139,10 +140,37 @@ func (s *Server) profileCatalog() (profileCatalog, error) {
 }
 
 func (s *Server) putProfileCatalog(c profileCatalog) error {
+	_, _, err := s.store.putLayerPart(profilesPart, -1, c.encode())
+	return err
+}
+
+func (c profileCatalog) encode() []byte {
 	slices.SortFunc(c.Profiles, func(a, b api.CredentialProfile) int { return strings.Compare(a.Name, b.Name) })
 	data, _ := json.Marshal(c)
-	_, _, err := s.store.putLayerPart(profilesPart, -1, data)
-	return err
+	return data
+}
+
+// currentProfile is the name a profile goes by now. A sign-in or a token
+// refresh that was under way when its profile was renamed ends with the old
+// name, and must not lose what it brings back.
+func (s *Server) currentProfile(name string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for range s.renamedProfiles {
+		to, ok := s.renamedProfiles[name]
+		if !ok {
+			break
+		}
+		name = to
+	}
+	return name
+}
+
+// reuseProfileName forgets that name was renamed, for a new profile to take it.
+func (s *Server) reuseProfileName(name string) {
+	s.mu.Lock()
+	delete(s.renamedProfiles, name)
+	s.mu.Unlock()
 }
 
 // resolveProfile is the profile name means: "" is the default profile. One
@@ -181,7 +209,11 @@ func (s *Server) boxProfile(box string) string {
 	if err != nil {
 		return ""
 	}
-	return keys.GrantProfile(creds)
+	prof := keys.GrantProfile(creds)
+	if c, err := s.profileCatalog(); err != nil || c.find(prof) < 0 {
+		return ""
+	}
+	return prof
 }
 
 // grantsFor qualifies requested grants with the profile a box takes: the one
@@ -359,7 +391,9 @@ func (s *Server) createProfile(ctx context.Context, p api.ProfileParams) (api.Cr
 		return api.CredentialProfile{}, err
 	}
 	c.Profiles = append(c.Profiles, prof)
-	err = s.putProfileCatalog(c)
+	if err = s.putProfileCatalog(c); err == nil {
+		s.reuseProfileName(name)
+	}
 	// API keys and custom providers are copied; OAuth logins aren't, so two
 	// profiles never share, and race to rotate, one refresh token.
 	var copies []authRecord
@@ -385,6 +419,10 @@ func (s *Server) createProfile(ctx context.Context, p api.ProfileParams) (api.Cr
 	for i, r := range copies {
 		r.Profile = name
 		if _, err := s.storeAuth(ctx, r, reals[i]); err != nil {
+			// Not half a profile: the next try starts over.
+			if rerr := s.removeProfile(context.WithoutCancel(ctx), name); rerr != nil {
+				log.Printf("profiles: remove %s after a failed copy: %v", name, rerr)
+			}
 			return api.CredentialProfile{}, fmt.Errorf("copy %s from %s: %w", r.ID, from, err)
 		}
 	}
@@ -430,25 +468,15 @@ func (s *Server) updateProfile(ctx context.Context, p api.ProfileParams) (api.Cr
 			s.keysMu.Unlock()
 			return api.CredentialProfile{}, rpc.Errorf(rpc.Conflict, "credential profile %q already exists", to)
 		}
-		if err := s.moveProfileParts(name, to); err != nil {
-			s.keysMu.Unlock()
-			return api.CredentialProfile{}, err
-		}
 		if c.Default == name {
 			c.Default = to
 		}
 		prof.Name = to
 	}
 	c.Profiles[i] = prof
-	if err := s.putProfileCatalog(c); err != nil {
-		s.keysMu.Unlock()
-		return api.CredentialProfile{}, err
-	}
-	if renamed {
-		err = s.renameBoxProfiles(name, to)
-		if err == nil {
-			err = s.store.renameProjectProfile(name, to)
-		}
+	if !renamed {
+		err = s.putProfileCatalog(c)
+	} else if err = s.moveProfile(c, name, to); err == nil {
 		s.mu.Lock()
 		for k := range s.revoked {
 			if p, l := splitProfLogin(k); p == name {
@@ -456,6 +484,11 @@ func (s *Server) updateProfile(ctx context.Context, p api.ProfileParams) (api.Cr
 				s.revoked[profLogin(to, l)] = true
 			}
 		}
+		if s.renamedProfiles == nil {
+			s.renamedProfiles = map[string]string{}
+		}
+		delete(s.renamedProfiles, to)
+		s.renamedProfiles[name] = to
 		s.mu.Unlock()
 	}
 	s.keysMu.Unlock()
@@ -469,16 +502,18 @@ func (s *Server) updateProfile(ctx context.Context, p api.ProfileParams) (api.Cr
 	return prof, nil
 }
 
-// moveProfileParts moves every part of profile from to to. Called with keysMu.
-func (s *Server) moveProfileParts(from, to string) error {
+// moveProfile renames profile from to to, with the catalog c that says so: its
+// logins, the grants of the boxes and template versions that take it, and its
+// projects move together or not at all. Called with keysMu.
+func (s *Server) moveProfile(c profileCatalog, from, to string) error {
 	parts, err := s.store.layerParts(profileParts(from))
 	if err != nil {
 		return err
 	}
-	put := map[string][]byte{}
+	put := map[string][]byte{profilesPart: c.encode()}
 	var del []string
 	for name, p := range parts {
-		var content []byte = p.content
+		content := p.content
 		if strings.HasSuffix(name, "/record") {
 			var r authRecord
 			if err := json.Unmarshal(content, &r); err != nil {
@@ -490,15 +525,11 @@ func (s *Server) moveProfileParts(from, to string) error {
 		put[profileParts(to)+strings.TrimPrefix(name, profileParts(from))] = content
 		del = append(del, name)
 	}
-	return s.store.moveLayerParts(put, del)
-}
-
-// renameBoxProfiles moves the boxes that take profile from to profile to.
-func (s *Server) renameBoxProfiles(from, to string) error {
 	all, err := s.store.allBoxCredentials()
 	if err != nil {
 		return err
 	}
+	grants := map[string][]string{}
 	for box, creds := range all {
 		if keys.GrantProfile(creds) != from {
 			continue
@@ -510,11 +541,9 @@ func (s *Server) renameBoxProfiles(from, to string) error {
 			}
 			out[i] = g
 		}
-		if err := s.store.setBoxCredentials(box, out); err != nil {
-			return err
-		}
+		grants[box] = out
 	}
-	return nil
+	return s.store.renameProfile(from, to, put, del, grants)
 }
 
 func (s *Server) profileRm(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
@@ -546,7 +575,7 @@ func (s *Server) removeProfile(ctx context.Context, name string) error {
 	}
 	if users := s.profileUsers(name); len(users) > 0 {
 		s.keysMu.Unlock()
-		return rpc.Errorf(rpc.Conflict, "credential profile %s is in use by %s; remove those or move them to another profile first", name, strings.Join(users, ", "))
+		return rpc.Errorf(rpc.Conflict, "credential profile %s is in use by %s; remove those boxes, and give those projects another profile (hutch project profile), first", name, strings.Join(users, ", "))
 	}
 	parts, err := s.store.layerParts(profileParts(name))
 	if err != nil {
@@ -557,7 +586,7 @@ func (s *Server) removeProfile(ctx context.Context, name string) error {
 	for part := range parts {
 		del = append(del, part)
 	}
-	err = s.store.moveLayerParts(nil, del)
+	err = s.store.deleteLayerParts(del)
 	if err == nil {
 		c.Profiles = slices.Delete(c.Profiles, i, i+1)
 		err = s.putProfileCatalog(c)
@@ -571,10 +600,15 @@ func (s *Server) removeProfile(ctx context.Context, name string) error {
 }
 
 // profileUsers names the boxes and projects that take a profile, at most a few.
+// A template version built in one doesn't count: its boxes take their project's
+// profile, and it couldn't be moved to another.
 func (s *Server) profileUsers(name string) []string {
 	var users []string
 	if all, err := s.store.allBoxCredentials(); err == nil {
 		for _, box := range slices.Sorted(maps.Keys(all)) {
+			if b, err := s.store.box(box); err == nil && b.Kind == api.BoxVersion {
+				continue
+			}
 			if keys.GrantProfile(all[box]) == name {
 				users = append(users, "box "+box)
 			}
@@ -661,7 +695,7 @@ func (s *Server) dropLegacyLogins() error {
 	if len(del) == 0 {
 		return nil
 	}
-	return s.store.moveLayerParts(nil, del)
+	return s.store.deleteLayerParts(del)
 }
 
 // qualifyLegacyGrants puts the grants of boxes made before credential profiles
