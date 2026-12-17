@@ -162,6 +162,32 @@ func TestRefreshOfReplacedLoginKeepsExpiry(t *testing.T) {
 	}
 }
 
+// Google's refresh answer carries an id_token that the login keeps but the
+// proxy's copy of it leaves out, so after a restart the proxy reports it with no
+// old value. The refresh is still the current login's, and its expiry is kept.
+func TestRefreshWithUntrackedTokenKeepsExpiry(t *testing.T) {
+	s, st := newRefreshStore(t)
+	secrets, err := s.loginSecrets(defaultProfile, "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets = append(secrets, keys.Secret{Key: "idtoken", Real: "id-a", Placeholders: []string{"id-ph-a"}})
+	data, _ := json.Marshal(secrets)
+	if _, _, err := st.putLayerPart(loginKeysPart(defaultProfile, "codex"), -1, data); err != nil {
+		t.Fatal(err)
+	}
+	expiresAt := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	if err := s.storeRefresh(&api.KeysRefreshedParams{Adapter: "default:codex", Changes: []keys.Change{
+		{Key: "accesstoken", Old: "access-a", New: "access-b", Placeholder: "access-ph"},
+		{Key: "idtoken", New: "id-b", Placeholder: "id-ph-b"},
+	}, ExpiresAt: expiresAt}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.authMeta(defaultProfile, "codex"); err != nil || !got.ExpiresAt.Equal(expiresAt) {
+		t.Errorf("expiry = %v, err=%v; want %v", got.ExpiresAt, err, expiresAt)
+	}
+}
+
 type rtFunc func(*http.Request) (*http.Response, error)
 
 func (f rtFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
