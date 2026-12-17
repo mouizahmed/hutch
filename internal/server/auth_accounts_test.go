@@ -114,9 +114,8 @@ func TestSeveralClaudeSignIns(t *testing.T) {
 		t.Fatalf("after updating: proxy swaps in %q", got)
 	}
 
-	// Switching is live: the running box keeps its files and terminals, and
-	// its next request carries the other account's token.
-	before := m.read("b1", ".claude/.credentials.json") + m.read("b1", ".claude.json")
+	// Switching is live: the running box keeps its terminals, its next request
+	// carries the other account's token, and its files name the other account.
 	raw, _ := json.Marshal(api.AuthUseParams{Name: "claude", Profile: "work", Account: "second@example.com"})
 	res, err := m.s.authUse(ctx, raw, nil)
 	if err != nil {
@@ -125,8 +124,11 @@ func TestSeveralClaudeSignIns(t *testing.T) {
 	if r := res.(api.AuthUseResult); len(r.Restart) != 0 {
 		t.Fatalf("restart = %+v", r.Restart)
 	}
-	if after := m.read("b1", ".claude/.credentials.json") + m.read("b1", ".claude.json"); after != before {
-		t.Fatalf("box files changed:\n%s\n%s", before, after)
+	if got := proxiedReal(t, m.s, "work", boxAccessToken(t, m, "b1")); got != "sk-ant-oat01-second-access-02" {
+		t.Fatalf("after switching: the box's rewritten placeholder swaps in %q", got)
+	}
+	if got := m.read("b1", ".claude.json"); !strings.Contains(got, "second@example.com") || strings.Contains(got, "me@acme.example") {
+		t.Fatalf("after switching: .claude.json = %s", got)
 	}
 	if got := proxiedReal(t, m.s, "work", ph); got != "sk-ant-oat01-second-access-02" {
 		t.Fatalf("after switching: proxy swaps in %q", got)
@@ -166,6 +168,9 @@ func TestSeveralClaudeSignIns(t *testing.T) {
 	}
 	if got := proxiedReal(t, m.s, "work", ph); got != "sk-ant-oat01-work-access-0003" {
 		t.Fatalf("after removing: proxy swaps in %q", got)
+	}
+	if got := m.read("b1", ".claude.json"); !strings.Contains(got, "me@acme.example") || proxiedReal(t, m.s, "work", boxAccessToken(t, m, "b1")) != "sk-ant-oat01-work-access-0003" {
+		t.Fatalf("after removing: .claude.json = %s", got)
 	}
 	raw, _ = json.Marshal(api.AuthUseParams{Name: "claude", Profile: "work", Account: "nobody@example.com"})
 	if _, err := m.s.authUse(ctx, raw, nil); rpc.KindOf(err) != rpc.NotFound {

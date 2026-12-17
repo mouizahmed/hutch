@@ -501,9 +501,7 @@ func (s *Server) authRm(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 			}
 			s.loginWorks(profLogin(prof, id))
 			s.pushKeys(ctx, nil)
-			if !liveSwitch(id) {
-				s.pushSelectedAuth(ctx, prof, id)
-			}
+			s.pushSelectedAuth(ctx, prof, id)
 			return nil, nil
 		}
 		p.Kind = "oauth" // it's the only sign-in
