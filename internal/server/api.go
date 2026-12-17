@@ -445,6 +445,9 @@ func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.O
 		if err := s.linkPath(ctx, w, b.ID, p.Path, stderr); err != nil {
 			return err
 		}
+		if err := s.dropSourceProfile(ctx, w, b.ID, src.ID, p.Credentials); err != nil {
+			return err
+		}
 		if err := s.applyUserLayer(ctx, w, b.ID, p.Credentials); err != nil {
 			return err
 		}

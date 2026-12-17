@@ -48,6 +48,7 @@ func handoffCommands() []*cobra.Command {
 	}
 	cloud.Flags().StringVar(&o.name, "name", "", "box name (default: generated)")
 	cloud.Flags().StringVar(&o.agent, "agent", "", "only hand over this agent's session")
+	cloud.Flags().StringVar(&o.profile, "profile", "", "credential profile the box's logins, default agent and model come from (default: the project's, else the default profile)")
 	cloud.Flags().BoolVar(&o.noSession, "no-session", false, "move only the code; start a new agent")
 	cloud.MarkFlagsMutuallyExclusive("agent", "no-session")
 
@@ -64,11 +65,11 @@ func handoffCommands() []*cobra.Command {
 	return []*cobra.Command{cloud, local}
 }
 
-// cloudOpts are hutch cloud's flags: the box's name, and which agent's session
-// goes with the work (agent), or none.
+// cloudOpts are hutch cloud's flags: the box's name and credential profile, and
+// which agent's session goes with the work (agent), or none.
 type cloudOpts struct {
-	name, agent string
-	noSession   bool
+	name, agent, profile string
+	noSession            bool
 }
 
 // movedToBox is where hutch cloud put the work: the box, and the thread running
@@ -109,7 +110,7 @@ func moveToBox(ctx context.Context, sess *yamux.Session, dir string, o cloudOpts
 		}
 	}
 	p := api.ForkParams{ID: name, Idle: api.Idle{Timeout: cfg.Duration("idle_timeout"), CPUThreshold: cfg.Percent("idle.cpu_threshold")},
-		Credentials: cfg.List("credentials"), Allow: cfg.List("network.allow")}
+		Credentials: cfg.List("credentials"), Profile: o.profile, Allow: cfg.List("network.allow")}
 	if err := checkAllow(p.Allow); err != nil {
 		return res, err
 	}

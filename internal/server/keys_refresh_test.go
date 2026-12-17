@@ -36,7 +36,7 @@ func TestRefreshStoreAtomicAndReplayable(t *testing.T) {
 	if _, err := st.db.Exec(`CREATE TRIGGER fail_refresh BEFORE UPDATE ON user_layer WHEN NEW.part = '` + loginKeysPart(defaultProfile, "codex") + `' BEGIN SELECT RAISE(ABORT, 'synthetic interrupted write'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.storeRefresh(p); err == nil {
+	if err := s.storeRefresh(&p); err == nil {
 		t.Fatal("injected write failure was ignored")
 	}
 	unchanged, err := st.layerPart(loginFilesPart(defaultProfile, "codex"))
@@ -47,7 +47,7 @@ func TestRefreshStoreAtomicAndReplayable(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if err := s.storeRefresh(p); err != nil {
+		if err := s.storeRefresh(&p); err != nil {
 			t.Fatal(err)
 		}
 	}

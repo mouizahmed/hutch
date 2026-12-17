@@ -64,6 +64,11 @@ func toolDefinitions() []toolDefinition {
 			},
 		},
 		{
+			Name:        "hutch_list_profiles",
+			Description: "List the credential profiles a sandbox can take, for the profile of hutch_create_box, hutch_run_once and hutch_fork_box: each one's name, whether it's the default, and the agent and models it runs when none is named.",
+			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
+		},
+		{
 			Name:        "hutch_drain_machine",
 			Description: "Stop placing new boxes on a machine. Requires admin scope.",
 			InputSchema: machineID,
@@ -191,7 +196,7 @@ func toolDefinitions() []toolDefinition {
 					},
 					"profile": map[string]any{
 						"type":        "string",
-						"description": "Credential profile the box's logins, API keys, providers, default agent and model come from, as hutch auth profile list names them. Omit for a fork source's, else the project's, else the default profile. A box takes one profile's logins, never a mix.",
+						"description": "Credential profile the box's logins, API keys, providers, default agent and model come from, as hutch_list_profiles names them. Omit for a fork source's, else the project's, else the default profile. A box takes one profile's logins, never a mix.",
 					},
 					"thread": map[string]any{
 						"type":        "object",
@@ -332,7 +337,7 @@ func toolDefinitions() []toolDefinition {
 					},
 					"profile": map[string]any{
 						"type":        "string",
-						"description": "Credential profile the box's logins, API keys, providers, default agent and model come from, as hutch auth profile list names them. Omit for a fork source's, else the project's, else the default profile. A box takes one profile's logins, never a mix.",
+						"description": "Credential profile the box's logins, API keys, providers, default agent and model come from, as hutch_list_profiles names them. Omit for a fork source's, else the project's, else the default profile. A box takes one profile's logins, never a mix.",
 					},
 				},
 				"additionalProperties": false,
@@ -627,6 +632,8 @@ func (s *Server) handleToolCall(ctx context.Context, rawParams json.RawMessage) 
 		return s.toolListMachines(ctx, args)
 	case "hutch_list_models":
 		return s.toolListModels(ctx, args)
+	case "hutch_list_profiles":
+		return s.toolListProfiles(ctx, args)
 	case "hutch_drain_machine", "hutch_undrain_machine":
 		return s.toolSetMachineDraining(ctx, args, params.Name == "hutch_drain_machine")
 	case "hutch_list_boxes":
@@ -738,6 +745,20 @@ func (s *Server) toolListModels(ctx context.Context, raw json.RawMessage) (*tool
 		return toolErrorResult(err), nil
 	}
 	return toolJSONResult(res, res, false), nil
+}
+
+func (s *Server) toolListProfiles(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	if rpcErr := decodeToolArgs(raw, &struct{}{}); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	profiles, err := s.backend.ListProfiles(ctx)
+	if err != nil {
+		return toolErrorResult(err), nil
+	}
+	return toolJSONResult(profiles, map[string]any{"profiles": profiles}, false), nil
 }
 
 func (s *Server) toolSetMachineDraining(ctx context.Context, raw json.RawMessage, draining bool) (*toolCallResult, *rpcError) {

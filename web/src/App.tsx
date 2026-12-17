@@ -20,7 +20,6 @@ import {
 import {
   api,
   APIError,
-  type AgentInfo,
   type Box,
   type OperationInfo,
   type OpStreamEvent,
@@ -183,7 +182,6 @@ export function App() {
   // The first fleet load has come back, so an empty list means there are none.
   const [fleetLoaded, setFleetLoaded] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
-  const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [sseLive, setSseLive] = useState(false);
   const [eventsPaused, setEventsPaused] = useState(false);
   const [eventLog, setEventLog] = useState<EventRow[]>([]);
@@ -296,17 +294,15 @@ export function App() {
   const loadFleet = useCallback(async () => {
     if (!canLoadFleet) return;
     try {
-      const [boxList, workerList, projectList, agentList] = await Promise.all([
+      const [boxList, workerList, projectList] = await Promise.all([
         api.listBoxes(),
         api.listWorkers().catch(() => [] as Worker[]),
         api.listProjects().catch(() => [] as Project[]),
-        api.listAgents().catch(() => [] as AgentInfo[]),
       ]);
       setBoxes(boxList.filter((b) => b.kind !== "version" && b.kind !== "template"));
       setWorkers(liveWorkers(workerList));
       setFleetLoaded(true);
       setProjects(projectList);
-      setAgents(agentList);
     } catch {
       // Handled per-view if needed.
     }
@@ -743,11 +739,6 @@ export function App() {
   }
 
   const runningCount = boxes.filter((b) => b.state === "running").length;
-  // Logged-in agents a new thread can start, the default agent first so pickers start on it.
-  const startableAgents = agents
-    .filter((a) => a.authenticated)
-    .sort((a, b) => Number(!!b.default) - Number(!!a.default))
-    .map((a) => a.name);
   // hutchd names a box's machine only when there are several; pages that show
   // it anyway look the name up rather than show the worker's ID.
   const withMachine = (b: Box): Box => {
@@ -1005,7 +996,6 @@ export function App() {
               <BoxDetailPage
                 box={withMachine(activeBox)}
                 previewListen={session?.preview_listen}
-                availableAgents={agents.filter((a) => a.authenticated).map((a) => a.name)}
                 onBack={() => navigate({ page: "boxes" })}
                 onOpenConsole={(opts) => setConsoleState({ open: true, ...opts })}
                 onOpenPrompt={() => setPromptOpen(true)}
@@ -1080,7 +1070,6 @@ export function App() {
               box={activeBox}
               wt={route.wt}
               onWorktree={(wt) => navigate({ page: "git", id: activeBox.id, wt })}
-              agents={startableAgents}
               onStartThread={async (agent, dir) => {
                 const th = await handleNewThread(activeBox, agent, undefined, dir);
                 if (th) setConsoleState({ open: true, box: { ...activeBox, threads: [...(activeBox.threads ?? []), th] }, thread: th.n });
@@ -1229,7 +1218,6 @@ export function App() {
           <ConsoleDrawer
             box={consoleBox}
             theme={theme}
-            availableAgents={agents.filter((a) => a.authenticated).map((a) => a.name)}
             initialThread={consoleState.thread}
             canSerial={session?.token?.scopes.includes("admin") ?? false}
             onClose={() => setConsoleState({ open: false })}
@@ -1313,7 +1301,6 @@ export function App() {
         <CreateBoxModal
           projects={projects}
           boxes={boxes}
-          agents={startableAgents}
           initialProject={overlay.project}
           onClose={close}
           onCreated={(box) => {

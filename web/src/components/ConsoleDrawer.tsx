@@ -12,12 +12,12 @@ import {
   PixelTerminal as TerminalIcon,
 } from "./PixelIcons";
 import { api, type Box, type Thread, errText } from "../lib/api";
+import { useProfileAgents } from "../lib/hooks";
 import { Spinner } from "./Loading";
 
 interface ConsoleDrawerProps {
   box: Box;
   theme: "light" | "dark";
-  availableAgents?: string[] | undefined;
   initialThread?: number | undefined;
   /** The token may open the serial console (admin); adds a pinned Serial tab. */
   canSerial?: boolean | undefined;
@@ -530,7 +530,6 @@ function isTarget(n: number | null): n is number {
 export function ConsoleDrawer({
   box,
   theme,
-  availableAgents = [],
   initialThread,
   canSerial = false,
   onClose,
@@ -538,6 +537,8 @@ export function ConsoleDrawer({
   onNewThread,
   onDeleteThread,
 }: ConsoleDrawerProps) {
+  // What its credential profile is signed in to.
+  const availableAgents = useProfileAgents(box.profile);
   const threads = useMemo(() => box.threads ?? [], [box.threads]);
   const isRunning = box.state === "running";
 

@@ -647,7 +647,9 @@ func (s *Server) requestLogins(tok *api.APIToken, requested []string, source str
 		if had == nil {
 			return []string{"*"}, 0, nil // its history is unknown, so all
 		}
-		return had, 0, nil
+		// Without its profile: the box takes the one asked for, its source
+		// box's or its project's (grantsFor), not the one a template was built in.
+		return unqualifiedGrants(had), 0, nil
 	}
 	if had != nil {
 		for _, c := range requested {
@@ -1737,6 +1739,24 @@ func (b *tokenMCPBackend) ListModels(ctx context.Context, profile string) (any, 
 		return nil, err
 	}
 	return b.s.modelLists(ctx, profile)
+}
+
+func (b *tokenMCPBackend) ListProfiles(context.Context) ([]mcpserver.ProfileInfo, error) {
+	if err := b.checkScope("boxes:read"); err != nil {
+		return nil, err
+	}
+	if err := b.checkMachine(); err != nil {
+		return nil, err
+	}
+	res, err := b.s.credentialProfiles()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]mcpserver.ProfileInfo, 0, len(res.Profiles))
+	for _, p := range res.Profiles {
+		out = append(out, mcpserver.ProfileInfo{Name: p.Name, Default: p.Default, DefaultAgent: b.s.profileDefaultAgent(p.Name), Models: p.Models})
+	}
+	return out, nil
 }
 
 func (b *tokenMCPBackend) ListMachines(ctx context.Context) ([]mcpserver.MachineInfo, error) {

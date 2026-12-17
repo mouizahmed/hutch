@@ -26,7 +26,7 @@ import {
   type Worker,
   errText,
 } from "../lib/api";
-import { useAction } from "../lib/hooks";
+import { useAction, useProfileAgents } from "../lib/hooks";
 import { consoleAfterHandover } from "../lib/fleet";
 import { modalKeyDown, openModal } from "../lib/modals";
 import { Spinner } from "./Loading";
@@ -92,14 +92,12 @@ export function ModalFrame({
 export function CreateBoxModal({
   projects,
   boxes = [],
-  agents = [],
   initialProject,
   onClose,
   onCreated,
 }: {
   projects: Project[];
   boxes?: Box[] | undefined;
-  agents?: string[] | undefined;
   initialProject?: string | undefined;
   onClose: () => void;
   onCreated: (box: CreatedBox) => void;
@@ -120,8 +118,8 @@ export function CreateBoxModal({
   const [memMib, setMemMib] = useState("4096");
   const [egress, setEgress] = useState<"open" | "deny" | "allowlist">("open");
   const [domainsRaw, setDomainsRaw] = useState("");
-  const [start, setStart] = useState<"none" | "agent" | "cmd">(agents.length > 0 ? "agent" : "none");
-  const [agent, setAgent] = useState(agents[0] ?? "");
+  const [startChoice, setStart] = useState<"none" | "agent" | "cmd">("agent");
+  const [agentChoice, setAgent] = useState("");
   const [model, setModel] = useState("");
   const [provider, setProvider] = useState("");
   const [modelLists, setModelLists] = useState<ModelList[]>([]);
@@ -142,10 +140,15 @@ export function CreateBoxModal({
       () => setProfiles([]),
     );
   }, []);
-  // The profile whose models the menus list: the chosen one, else the
-  // project's, else the default (a fork's source's isn't known here).
+  // The profile whose agents and models the menus list: the chosen one, else
+  // the source box's or the project's, else the default.
   const projectProfile = sourceType === "project" ? projects.find((p) => p.id === project)?.profile : undefined;
-  const listProfile = profile || projectProfile || "";
+  const sourceBox = sourceType === "box" ? fromBox : sourceType === "live" ? liveBox : "";
+  const sourceProfile = sourceBox ? boxes.find((b) => b.id === sourceBox)?.profile : undefined;
+  const listProfile = profile || sourceProfile || projectProfile || "";
+  const agents = useProfileAgents(listProfile);
+  const agent = agents.includes(agentChoice) ? agentChoice : (agents[0] ?? "");
+  const start = startChoice === "agent" && agents.length === 0 ? "none" : startChoice;
   useEffect(() => {
     api.listModels(listProfile || undefined).then(
       (res) => setModelLists(res.lists),
@@ -347,6 +350,9 @@ export function CreateBoxModal({
               value={profile}
               onChange={(v) => {
                 setProfile(v);
+                // Models and custom providers are the profile's own.
+                setModel("");
+                setProvider("");
                 setPlan(null);
               }}
               options={[
@@ -354,7 +360,7 @@ export function CreateBoxModal({
                   value: "",
                   label:
                     sourceType === "box" || sourceType === "live"
-                      ? "The source box's"
+                      ? `The source box's${sourceProfile ? ` (${sourceProfile})` : ""}`
                       : projectProfile
                         ? `The project's (${projectProfile})`
                         : `The default (${profiles.find((p) => p.default)?.name ?? "default"})`,
@@ -534,6 +540,32 @@ export function CreateBoxModal({
   );
 }
 
+/** ForkProfileField picks the credential profile a fork takes; it's hidden while there's only one. */
+function ForkProfileField({ value, onChange, source }: { value: string; onChange: (v: string) => void; source: string }) {
+  const [profiles, setProfiles] = useState<CredentialProfile[]>([]);
+  useEffect(() => {
+    api.listProfiles().then(
+      (res) => setProfiles(res.profiles),
+      () => setProfiles([]),
+    );
+  }, []);
+  if (profiles.length <= 1) return null;
+  return (
+    <div>
+      <div className="mb-1.5 text-[11.5px] font-medium text-ink-2">Credential profile</div>
+      <PixelSelect
+        ariaLabel="Credential profile"
+        value={value}
+        onChange={onChange}
+        options={[
+          { value: "", label: source },
+          ...profiles.map((p) => ({ value: p.name, label: p.default ? `${p.name} ★` : p.name })),
+        ]}
+      />
+    </div>
+  );
+}
+
 export function ForkModal({
   box,
   onClose,
@@ -549,6 +581,7 @@ export function ForkModal({
   const [branch, setBranch] = useState(box.project && box.branch ? `${box.branch}-fork` : "");
   const [vcpus, setVcpus] = useState(String(box.vcpus || 4));
   const [memMib, setMemMib] = useState(String(box.mem_mib || 4096));
+  const [profile, setProfile] = useState("");
   const { busy: submitting, error, run } = useAction();
 
   const handleFork = async (e: React.SubmitEvent) => {
@@ -560,6 +593,7 @@ export function ForkModal({
         from,
         vcpus: Number.parseInt(vcpus, 10) || undefined,
         mem_mib: Number.parseInt(memMib, 10) || undefined,
+        profile: profile || undefined,
       });
       onForked(res);
       onClose();
@@ -657,6 +691,12 @@ export function ForkModal({
           </div>
         </div>
 
+        <ForkProfileField
+          value={profile}
+          onChange={setProfile}
+          source={box.profile ? `The source box's (${box.profile})` : "The source box's"}
+        />
+
         <p className="text-[11.5px] text-ink-3">
           Made on {box.machine || "the source's machine"}, copy-on-write. Inherits network policy ({box.egress || "open"}) and login grants.
           {box.project && " The fork is backed up on its own and opens PRs against the same base."}
@@ -694,6 +734,7 @@ export function RestoreSnapshotModal({
 }) {
   const [mode, setMode] = useState<"new_box" | "in_place">("new_box");
   const [name, setName] = useState(`${snapshot.box || "box"}-restored`);
+  const [profile, setProfile] = useState("");
   const { busy: submitting, error, run } = useAction();
 
   const handleRestore = async (e: React.SubmitEvent) => {
@@ -702,6 +743,7 @@ export function RestoreSnapshotModal({
       const box = await api.restoreSnapshot(snapshot.id, {
         mode,
         name: mode === "new_box" ? name.trim() || undefined : undefined,
+        profile: mode === "new_box" ? profile || undefined : undefined,
       });
       onRestored(box);
       onClose();
@@ -757,6 +799,8 @@ export function RestoreSnapshotModal({
             />
           </div>
         )}
+
+        {mode === "new_box" && <ForkProfileField value={profile} onChange={setProfile} source="The snapshot's box's" />}
 
         <div className="flex justify-end gap-2 pt-2">
           <button

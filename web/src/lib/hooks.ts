@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type DependencyList } from "react";
-import { errText } from "./api";
+import { api, errText } from "./api";
 
 /** Load is data being fetched: loading (keeping what a reload replaces),
  * failed (likewise), or ready. */
@@ -30,6 +30,31 @@ export function useLoad<T>(fetch: () => Promise<T>, deps: DependencyList, fallba
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
   return [load, reload];
+}
+
+/** useProfileAgents is the agents signed in to in a credential profile (the
+ * default one when unset), its default agent first: what a box in it can start. */
+export function useProfileAgents(profile?: string): string[] {
+  const [state, setState] = useState<{ profile: string; agents: string[] }>({ profile: "", agents: [] });
+  const key = profile ?? "";
+  useEffect(() => {
+    let live = true;
+    api.listAgents(key || undefined).then(
+      (list) => {
+        const agents = list
+          .filter((a) => a.authenticated)
+          .sort((a, b) => Number(!!b.default) - Number(!!a.default))
+          .map((a) => a.name);
+        if (live) setState({ profile: key, agents });
+      },
+      () => live && setState({ profile: key, agents: [] }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [key]);
+  // Never another profile's while this one's load.
+  return state.profile === key ? state.agents : [];
 }
 
 /** useAction runs an action that can fail: busy while it runs, and its error

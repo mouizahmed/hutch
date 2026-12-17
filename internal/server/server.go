@@ -111,6 +111,7 @@ type Server struct {
 	revoked            map[string]bool
 	dropped            map[string]*workerConn
 	oauthSessions      map[string]*oauthSession
+	renamedProfiles    map[string]string // old name to new, since hutchd started; guarded by mu
 	authHTTPClient     *http.Client
 	releaseClient      *release.Client
 	upgradeHooks       *agent.UpgradeHooks

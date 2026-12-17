@@ -42,6 +42,15 @@ type BoxInfo struct {
 	Expires *time.Time `json:"expires,omitempty"`
 }
 
+// ProfileInfo is a credential profile: what a box that takes it runs when a
+// thread names no agent or model. Its logins aren't listed.
+type ProfileInfo struct {
+	Name         string            `json:"name"`
+	Default      bool              `json:"default,omitempty"`
+	DefaultAgent string            `json:"default_agent"`
+	Models       map[string]string `json:"models,omitempty"`
+}
+
 // OperationInfo is a long box operation hutchd runs on its own: a move, a
 // resize, a template build. Its state is running, done, failed, canceled, or
 // interrupted (hutchd stopped before it finished).
@@ -284,6 +293,8 @@ type Backend interface {
 	// ListModels is what GET /v1/models returns, for a credential profile
 	// ("" is the default).
 	ListModels(ctx context.Context, profile string) (any, error)
+	// ListProfiles is the credential profiles a box can take.
+	ListProfiles(ctx context.Context) ([]ProfileInfo, error)
 	SetMachineDraining(ctx context.Context, id string, draining bool) error
 	ListBoxes(ctx context.Context) ([]BoxInfo, error)
 	GetBox(ctx context.Context, id string) (BoxInfo, error)

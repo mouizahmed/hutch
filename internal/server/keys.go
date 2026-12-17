@@ -472,7 +472,7 @@ func (s *Server) keysRefreshed(ctx context.Context, p api.KeysRefreshedParams) e
 	if prof, _ := splitProfLogin(p.Adapter); prof == "" || strings.Contains(p.Adapter, "/") {
 		return fmt.Errorf("%s doesn't refresh", p.Adapter)
 	}
-	if err := s.storeRefresh(p); err != nil {
+	if err := s.storeRefresh(&p); err != nil {
 		return err
 	}
 	s.loginWorks(p.Adapter)
@@ -483,10 +483,13 @@ func (s *Server) keysRefreshed(ctx context.Context, p api.KeysRefreshedParams) e
 	return nil
 }
 
-func (s *Server) storeRefresh(p api.KeysRefreshedParams) error {
+// storeRefresh stores a refresh, under the name its login goes by now.
+func (s *Server) storeRefresh(p *api.KeysRefreshedParams) error {
 	s.keysMu.Lock()
 	defer s.keysMu.Unlock()
 	prof, adapter := splitProfLogin(p.Adapter)
+	prof = s.currentProfile(prof)
+	p.Adapter = profLogin(prof, adapter)
 	secrets, err := s.loginSecrets(prof, adapter)
 	if err != nil {
 		return err
@@ -562,6 +565,9 @@ printf '%s' "$2" > "$4"; chmod 644 "$4"`
 // refused its refresh: a lead restored from a backup taken before a rotation
 // has a dead refresh token, and so does a login revoked elsewhere.
 func (s *Server) loginRevoked(login string) {
+	prof, name := splitProfLogin(login)
+	prof = s.currentProfile(prof)
+	login = profLogin(prof, name)
 	s.mu.Lock()
 	if s.revoked == nil {
 		s.revoked = map[string]bool{}
@@ -572,7 +578,6 @@ func (s *Server) loginRevoked(login string) {
 	if told {
 		return
 	}
-	prof, name := splitProfLogin(login)
 	msg := fmt.Sprintf("%s's provider refused to refresh its login in profile %s (invalid_grant): sign in again with hutch login %s --profile %s", name, prof, name, prof)
 	s.store.event("", "login", msg)
 	s.notify("login", "", "Login needs signing in again", msg)

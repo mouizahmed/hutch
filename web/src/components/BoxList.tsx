@@ -157,6 +157,7 @@ function BoxRow({ box: b, onOpen }: { box: Box; onOpen: () => void }) {
           </span>
           {summary && <span>{summary}</span>}
           {b.machine && <span>{b.machine}</span>}
+          {b.profile && <span>profile {b.profile}</span>}
           <span>
             {b.vcpus} vCPU / {Math.round(b.mem_mib / 1024)} GB
           </span>

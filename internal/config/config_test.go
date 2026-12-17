@@ -312,3 +312,29 @@ cron = "@hourly"
 		t.Fatalf("unset prompt = %q", v)
 	}
 }
+
+// Which profile a project's boxes take is yours to say, not its repository's.
+func TestCredentialsCannotNameAProfile(t *testing.T) {
+	for _, tc := range []struct {
+		user, project string
+		ok            bool
+	}{
+		{``, ``, true},
+		{``, `credentials = ["gh", "claude"]`, true},
+		{``, `credentials = ["work:gh"]`, false},
+		{`credentials = ["gh"]`, `credentials = ["work:*"]`, false}, // withheld, and not offered
+		{`credentials = ["work:*"]`, ``, false},
+	} {
+		u, err := Parse(User, "user config", []byte(tc.user))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := Parse(Project, "hutch.toml", []byte(tc.project))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := New(u, p).Unsupported(); (err == nil) != tc.ok {
+			t.Errorf("user %q, project %q: %v, want ok=%v", tc.user, tc.project, err, tc.ok)
+		}
+	}
+}

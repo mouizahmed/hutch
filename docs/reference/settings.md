@@ -59,7 +59,7 @@ Tasks the lead starts on a schedule; see [scheduled tasks](../configuration.md#s
 | --- | --- | --- | --- |
 | `schedules.*.cron` | none | user | When the lead starts this scheduled task: a five-field cron expression (minute hour day-of-month month day-of-week) or a macro like @daily, in the lead's local time. *cron expression.* |
 | `schedules.*.project` | none | user | The project a scheduled task's box starts from, as hutch project lists it, like github.com/me/repo. *text.* |
-| `schedules.*.agent` | none | user | The agent a scheduled task runs (default: the project's default_agent, else the default credential profile's). *text.* |
+| `schedules.*.agent` | none | user | The agent a scheduled task runs (default: the default agent of the project's credential profile). *text.* |
 | `schedules.*.prompt` | none | user | What a scheduled task's agent is asked to do. *text.* |
 
 ## Templates

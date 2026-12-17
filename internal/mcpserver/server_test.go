@@ -86,6 +86,10 @@ func (f *fakeBackend) checkErrLocked(op string) error {
 func (f *fakeBackend) ListMachines(context.Context) ([]MachineInfo, error) {
 	return []MachineInfo{}, nil
 }
+func (f *fakeBackend) ListProfiles(context.Context) ([]ProfileInfo, error) {
+	return []ProfileInfo{{Name: "default", Default: true, DefaultAgent: "claude"}, {Name: "work", DefaultAgent: "codex"}}, nil
+}
+
 func (f *fakeBackend) ListModels(context.Context, string) (any, error) {
 	return map[string]any{"lists": []any{}}, nil
 }
@@ -486,6 +490,7 @@ func TestToolsListSchemas(t *testing.T) {
 	wantNames := []string{
 		"hutch_list_machines",
 		"hutch_list_models",
+		"hutch_list_profiles",
 		"hutch_drain_machine",
 		"hutch_undrain_machine",
 		"hutch_list_boxes",

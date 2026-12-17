@@ -40,6 +40,7 @@ import {
   type PullRequestStatus,
   errText,
 } from "../lib/api";
+import { useProfileAgents } from "../lib/hooks";
 import { Loading, SkeletonList, SkeletonText } from "./Loading";
 
 interface GitViewProps {
@@ -47,8 +48,6 @@ interface GitViewProps {
   /** The worktree folder (relative to /workspace) shown; the main checkout when unset. */
   wt?: string | undefined;
   onWorktree: (wt: string | undefined) => void;
-  /** Agents signed in, for starting one in a worktree. */
-  agents: string[];
   /** Start a thread (an agent, or a shell when unset) in a folder and show it. */
   onStartThread: (agent: string | undefined, dir: string) => Promise<void>;
   onBack: () => void;
@@ -102,7 +101,9 @@ function letterColor(c: string): string {
 }
 
 
-export function GitView({ box, wt, onWorktree, agents, onStartThread, onBack, onWake, onNotify }: GitViewProps) {
+export function GitView({ box, wt, onWorktree, onStartThread, onBack, onWake, onNotify }: GitViewProps) {
+  // What its credential profile is signed in to.
+  const agents = useProfileAgents(box.profile);
   // Every git call goes to this checkout: the box's main one, or a worktree.
   const repo = useMemo<GitRepo>(() => (wt ? { box: box.id, wt } : box.id), [box.id, wt]);
   const [worktrees, setWorktrees] = useState<GitWorktree[] | null>(null);

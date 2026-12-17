@@ -1107,6 +1107,7 @@ export class HutchAPI {
       from?: "now" | "snapshot" | undefined;
       vcpus?: number | undefined;
       mem_mib?: number | undefined;
+      profile?: string | undefined;
     },
   ) {
     return this.request<Box>(`/v1/boxes/${encodeURIComponent(id)}/fork`, {
@@ -1354,7 +1355,7 @@ export class HutchAPI {
       body: JSON.stringify(body),
     });
   }
-  restoreSnapshot(sid: string, body: { mode: "in_place" | "new_box"; name?: string | undefined }) {
+  restoreSnapshot(sid: string, body: { mode: "in_place" | "new_box"; name?: string | undefined; profile?: string | undefined }) {
     return this.request<Box>(`/v1/snapshots/${encodeURIComponent(sid)}/restore`, {
       method: "POST",
       body: JSON.stringify(body),
