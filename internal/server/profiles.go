@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
@@ -661,6 +662,47 @@ func (s *Server) dropLegacyLogins() error {
 		return nil
 	}
 	return s.store.moveLayerParts(nil, del)
+}
+
+// qualifyLegacyGrants puts the grants of boxes made before credential profiles
+// in the default profile, so they get its logins once it's signed in to. A
+// grant of a per-agent profile ("claude:work"), whose login is gone, is dropped.
+func (s *Server) qualifyLegacyGrants() error {
+	all, err := s.store.allBoxCredentials()
+	if err != nil {
+		return err
+	}
+	c, err := s.profileCatalog()
+	if err != nil {
+		return err
+	}
+	set, err := s.adapters()
+	if err != nil {
+		set = agents.Builtin()
+	}
+	for box, creds := range all {
+		var out []string
+		for _, g := range creds {
+			p, _, ok := strings.Cut(g, ":")
+			switch {
+			case !ok:
+				g = profLogin(c.Default, g)
+			case c.find(p) < 0 && set[p] != nil:
+				continue
+			}
+			out = append(out, g)
+		}
+		if slices.Equal(out, creds) {
+			continue
+		}
+		if out == nil {
+			out = []string{} // none, rather than an unknown history
+		}
+		if err := s.store.setBoxCredentials(box, out); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // unqualified is a grant without its profile.

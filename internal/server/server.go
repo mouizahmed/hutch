@@ -236,6 +236,9 @@ func New(cfg Config) (*Server, error) {
 	if err := s.dropLegacyLogins(); err != nil {
 		return nil, err
 	}
+	if err := s.qualifyLegacyGrants(); err != nil {
+		return nil, err
+	}
 	go s.publish()
 	s.changed()
 	b, bcfg, err := loadBucket(cfg.Dir)

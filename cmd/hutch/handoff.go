@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -190,7 +191,7 @@ func moveToBox(ctx context.Context, sess *yamux.Session, dir string, o cloudOpts
 			fmt.Fprintf(out, "          If %s is still running here, quit it: what it does from now on stays on this laptop.\n", found.Agent)
 		}
 	} else if !noSession {
-		fmt.Fprintf(out, "Session:  none found for %s; starting a new %s\n", dir, tp.Agent)
+		fmt.Fprintf(out, "Session:  none found for %s; starting a new %s\n", dir, cmp.Or(tp.Agent, "session of the credential profile's default agent"))
 	}
 
 	start := time.Now()

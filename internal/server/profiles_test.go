@@ -261,3 +261,40 @@ func TestDropLegacyLogins(t *testing.T) {
 		}
 	}
 }
+
+// Boxes from before profiles take the default profile, so signing in again
+// gives them logins; grants already in a profile stay.
+func TestQualifyLegacyGrants(t *testing.T) {
+	s := newTestServer(t)
+	if _, err := s.createProfile(t.Context(), api.ProfileParams{Name: "work"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.ensureWorker("w1", "host"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		box       string
+		had, want []string
+	}{
+		{"all", []string{"*"}, []string{"default:*"}},
+		{"some", []string{"gh", "claude:work"}, []string{"default:gh"}},
+		{"gone", []string{"claude:work"}, []string{}},
+		{"none", []string{}, []string{}},
+		{"new", []string{"work:*"}, []string{"work:*"}},
+	} {
+		if err := s.store.putBox(api.Box{ID: tc.box, Worker: "w1", Created: time.Now().UTC()}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.store.setBoxCredentials(tc.box, tc.had); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 { // every start runs it
+			if err := s.qualifyLegacyGrants(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, err := s.store.boxCredentials(tc.box); err != nil || got == nil || !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v became %v (%v), want %v", tc.box, tc.had, got, err, tc.want)
+		}
+	}
+}
