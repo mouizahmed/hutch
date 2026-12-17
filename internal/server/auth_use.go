@@ -117,11 +117,9 @@ func (s *Server) authUse(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (
 	used := cmp.Or(p.Account, p.Method)
 	if live {
 		// Boxes' placeholders now stand for the other account's tokens. An
-		// inactive sign-in wasn't refreshed, so it may be due. Running
-		// Claude Code re-reads its files, so rewriting them shows the other
-		// account in /status with nothing restarted.
+		// inactive sign-in wasn't refreshed, so it may be due.
 		s.checkProactiveRefreshes(ctx)
-		s.pushSelectedAuth(ctx, profile, p.Name)
+		s.pushLiveSwitch(ctx, profile, p.Name)
 		return api.AuthUseResult{Profile: profile, Restart: []api.Thread{}}, nil
 	}
 	threads, err := s.rewriteAuthBoxes(ctx, profile, p.Name)
@@ -133,11 +131,26 @@ func (s *Server) authUse(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (
 
 // liveSwitch is whether switching between agent's sign-ins needs no restart:
 // the keys proxy's new table switches requests. Claude Code sends only its
-// tokens; its oauthAccount is for display, and it re-reads its files. Codex sends its auth.json's account ID with
-// each request, and its background server holds the login; Antigravity's
-// token file names its account. Their boxes get the other account's files,
-// and their terminals restart.
-func liveSwitch(agent string) bool { return agent == "claude" }
+// tokens; its oauthAccount is for display, and it re-reads its files. Codex
+// sends its ChatGPT account ID beside its token, which the proxy sets to the
+// active sign-in's (accountHeaders). Antigravity's token file names its
+// account, so its boxes get the other account's files, and their terminals
+// restart.
+func liveSwitch(agent string) bool { return agent == "claude" || agent == "codex" }
+
+// pushLiveSwitch updates running boxes after a live switch between agent's
+// sign-ins. Claude Code re-reads its files, so rewriting them shows the other
+// account in /status. Codex keeps its sign-in in memory and, when it refreshes,
+// saves the new tokens only over the auth.json it loaded, and loads one from
+// disk only for its own account: rewriting the file under it would fail its
+// next refresh. Its boxes keep their files, whose placeholders the keys proxy
+// now answers for the active account, and get the active one's when they next
+// wake.
+func (s *Server) pushLiveSwitch(ctx context.Context, profile, agent string) {
+	if agent == "claude" {
+		s.pushSelectedAuth(ctx, profile, agent)
+	}
+}
 
 // selectAuth saves the selection, and reports whether it was a switch between
 // sign-ins that running boxes take without restarting (see liveSwitch).

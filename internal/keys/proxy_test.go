@@ -356,3 +356,44 @@ func TestWebSocketThroughProxy(t *testing.T) {
 		t.Fatalf("a plain request went upstream as %s; want HTTP/2.0", normalProto)
 	}
 }
+
+// A login's SetHeaders replace what the box sent on a request its placeholder
+// was swapped in, and only there: Codex's ChatGPT account ID follows the
+// active sign-in, whichever account the box's files name.
+func TestSetHeaders(t *testing.T) {
+	// Upstream's view comes back aside: the proxy scrubs an echo of a header it
+	// changed back to what the box sent.
+	var mu sync.Mutex
+	var seen string
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = r.Header.Get("Chatgpt-Account-Id")
+		mu.Unlock()
+	}))
+	defer upstream.Close()
+	l := refreshLogin("https://auth.example/oauth/token")
+	l.SetHeaders = map[string]string{"chatgpt-account-id": "acct-active"}
+	_, client := proxied(t, Table{Grants: map[string][]string{"box": {"agent"}}, Logins: []Login{l}}, upstream, "auth.example")
+	for _, c := range []struct{ auth, sent, want string }{
+		{"Bearer at-hutch-access", "acct-other", "acct-active"},
+		{"Bearer at-hutch-access", "", ""},
+		{"Bearer not-a-placeholder", "acct-other", "acct-other"},
+	} {
+		r, _ := http.NewRequest(http.MethodGet, "https://auth.example/backend-api/codex/responses", nil)
+		r.Header.Set("Authorization", c.auth)
+		if c.sent != "" {
+			r.Header.Set("chatgpt-account-id", c.sent)
+		}
+		resp, err := client.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		mu.Lock()
+		got := seen
+		mu.Unlock()
+		if got != c.want {
+			t.Errorf("%s with %q: upstream got account %q, want %q", c.auth, c.sent, got, c.want)
+		}
+	}
+}

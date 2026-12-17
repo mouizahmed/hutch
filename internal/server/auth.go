@@ -501,7 +501,11 @@ func (s *Server) authRm(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 			}
 			s.loginWorks(profLogin(prof, id))
 			s.pushKeys(ctx, nil)
-			s.pushSelectedAuth(ctx, prof, id)
+			if liveSwitch(id) {
+				s.pushLiveSwitch(ctx, prof, id)
+			} else {
+				s.pushSelectedAuth(ctx, prof, id)
+			}
 			return nil, nil
 		}
 		p.Kind = "oauth" // it's the only sign-in
@@ -1276,6 +1280,9 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		return api.AuthEntry{}, err
 	}
 	selects := files != nil && selectsAuthMethod(a)
+	// Whether the sign-in is to another account than the active one's, which
+	// it takes over from as a switch between sign-ins does.
+	otherAccount := false
 	account := loginAccount(files)
 	if account == "" {
 		account = jwtEmail(tok.IDToken)
@@ -1296,6 +1303,7 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 				s.keysMu.Unlock()
 				return api.AuthEntry{}, err
 			}
+			otherAccount = len(updates) > 0
 			updates[activeAuthPart(prof, id)] = []byte(signInMethod)
 		}
 		updates[loginFilesPart(prof, id)] = fileBytes
@@ -1343,7 +1351,9 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 
 	s.loginWorks(profLogin(prof, id))
 	s.pushKeys(ctx, nil)
-	if selects {
+	if selects && otherAccount && liveSwitch(id) {
+		s.pushLiveSwitch(ctx, prof, id)
+	} else if selects {
 		s.pushSelectedAuth(ctx, prof, id)
 	} else if files != nil {
 		s.pushLogin(ctx, prof, a.Name)

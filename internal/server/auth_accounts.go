@@ -281,3 +281,28 @@ func claudeLoginID(files []guestproto.File) string {
 	}
 	return ""
 }
+
+// accountHeaders are the request headers the keys proxy sets for agent's
+// active sign-in, from its files. Codex sends its ChatGPT account ID beside its
+// token, from the auth.json it started with, and won't load another account's
+// while it runs; the proxy sends the active one's, so a switch between
+// sign-ins reaches running Codex too.
+func accountHeaders(agent string, files []guestproto.File) map[string]string {
+	if agent != "codex" {
+		return nil
+	}
+	for _, f := range files {
+		if f.Path != "~/.codex/auth.json" {
+			continue
+		}
+		var d struct {
+			Tokens struct {
+				AccountID string `json:"account_id"`
+			} `json:"tokens"`
+		}
+		if json.Unmarshal(f.Data, &d) == nil && d.Tokens.AccountID != "" {
+			return map[string]string{"chatgpt-account-id": d.Tokens.AccountID}
+		}
+	}
+	return nil
+}

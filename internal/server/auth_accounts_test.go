@@ -202,9 +202,11 @@ func TestSeveralClaudeSignIns(t *testing.T) {
 	}
 }
 
-// Codex sends its auth.json's account ID with each request, so a switch
-// between its sign-ins rewrites boxes' files and restarts its terminals.
-func TestSwitchingCodexSignInsRestarts(t *testing.T) {
+// Codex sends its auth.json's ChatGPT account ID beside its token and won't
+// load another account's while it runs, so a switch between its sign-ins
+// leaves running boxes' files and terminals alone: the keys proxy answers
+// their placeholders with the active sign-in's tokens and account ID.
+func TestSwitchingCodexSignInsLive(t *testing.T) {
 	m := newMoveBoxes(t)
 	ctx := t.Context()
 	signIn := func(email, account string) {
@@ -215,28 +217,74 @@ func TestSwitchingCodexSignInsRestarts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	codexLogin := func() keys.Login {
+		t.Helper()
+		tbl, err := m.s.keysTable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range tbl.Logins {
+			if l.Name == profLogin("work", "codex") {
+				return l
+			}
+		}
+		t.Fatal("no Codex login in the keys table")
+		return keys.Login{}
+	}
+	swaps := func(l keys.Login, placeholder string) string {
+		for _, sec := range l.Secrets {
+			if slices.Contains(sec.Placeholders, placeholder) {
+				return sec.Real
+			}
+		}
+		return ""
+	}
+	var box struct {
+		Tokens struct {
+			Access    string `json:"access_token"`
+			AccountID string `json:"account_id"`
+		} `json:"tokens"`
+	}
+
 	signIn("one@example.com", "acct-one")
-	signIn("two@example.com", "acct-two")
 	m.box(t, "b1", "work:codex")
 	if err := m.s.store.setThreads("b1", []api.Thread{{Box: "b1", N: 1, Agent: "codex", State: api.ThreadWorking}}); err != nil {
 		t.Fatal(err)
 	}
-	if got := m.read("b1", ".codex/auth.json"); !strings.Contains(got, "acct-two") {
-		t.Fatalf("before: auth.json = %s", got)
+	before, env := m.read("b1", ".codex/auth.json"), m.env["b1"]
+	if err := json.Unmarshal([]byte(before), &box); err != nil || box.Tokens.AccountID != "acct-one" {
+		t.Fatalf("before: auth.json = %s (%v)", before, err)
 	}
+	if l := codexLogin(); swaps(l, box.Tokens.Access) != "made-up-access-acct-one" || l.SetHeaders["chatgpt-account-id"] != "acct-one" {
+		t.Fatalf("before: login = %+v", l)
+	}
+
+	// Signing in to another account switches to it the same way.
+	signIn("two@example.com", "acct-two")
+	if l := codexLogin(); swaps(l, box.Tokens.Access) != "made-up-access-acct-two" || l.SetHeaders["chatgpt-account-id"] != "acct-two" {
+		t.Fatalf("after adding: login = %+v", l)
+	}
+	if got := m.read("b1", ".codex/auth.json"); got != before || m.env["b1"] != env {
+		t.Fatalf("after adding: box changed: %s\n%s", got, m.env["b1"])
+	}
+
 	raw, _ := json.Marshal(api.AuthUseParams{Name: "codex", Profile: "work", Account: "one@example.com"})
 	res, err := m.s.authUse(ctx, raw, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := res.(api.AuthUseResult); len(r.Restart) != 1 || r.Restart[0].N != 1 {
+	if r := res.(api.AuthUseResult); len(r.Restart) != 0 {
 		t.Fatalf("restart = %+v", r.Restart)
 	}
-	if got := m.read("b1", ".codex/auth.json"); !strings.Contains(got, "acct-one") {
-		t.Fatalf("after: auth.json = %s", got)
+	if got := m.read("b1", ".codex/auth.json"); got != before || m.env["b1"] != env {
+		t.Fatalf("after switching: box changed: %s\n%s", got, m.env["b1"])
 	}
-	// Its background server, started with the other account, is stopped.
-	if !strings.Contains(m.env["b1"], "HUTCH_CODEX_AUTH=login/"+accountSlot("one@example.com")+"\n") {
-		t.Fatalf("env = %s", m.env["b1"])
+	if l := codexLogin(); swaps(l, box.Tokens.Access) != "made-up-access-acct-one" || l.SetHeaders["chatgpt-account-id"] != "acct-one" {
+		t.Fatalf("after switching: login = %+v", l)
+	}
+	// A new box gets the active sign-in's files.
+	m.box(t, "b2", "work:codex")
+	if got := m.read("b2", ".codex/auth.json"); !strings.Contains(got, `"account_id":"acct-one"`) && !strings.Contains(got, `"account_id": "acct-one"`) {
+		t.Fatalf("new box: auth.json = %s", got)
 	}
 }
