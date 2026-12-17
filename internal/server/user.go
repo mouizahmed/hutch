@@ -444,14 +444,24 @@ func (s *Server) pushLogin(ctx context.Context, profile, adapter string) {
 		if !s.proxied(ctx, w, b.ID) {
 			continue
 		}
-		files, err := s.boxFiles([]string{login})
-		if err != nil || len(files) == 0 {
-			continue
-		}
-		if err := rpc.Call(ctx, w.sess, api.BoxFiles, api.FilesParams{ID: b.ID, Files: guestproto.Files{Files: files}}, nil); err != nil {
+		if err := s.pushLoginTo(ctx, w, b.ID, login); err != nil {
 			log.Printf("credentials: push %s to %s: %v", adapter, b.ID, err)
 		}
 	}
+}
+
+// pushLoginTo writes one login into a box, unless it has left the login's
+// profile since.
+func (s *Server) pushLoginTo(ctx context.Context, w *workerConn, box, login string) error {
+	defer s.loginWrites.lock(box)()
+	if creds, err := s.store.boxCredentials(box); err != nil || !granted(creds, login) {
+		return err
+	}
+	files, err := s.boxFiles([]string{login})
+	if err != nil || len(files) == 0 {
+		return err
+	}
+	return rpc.Call(ctx, w.sess, api.BoxFiles, api.FilesParams{ID: box, Files: guestproto.Files{Files: files}}, nil)
 }
 
 // refreshCredentials points a box that just woke at its keys proxy and writes its
@@ -464,23 +474,38 @@ func (s *Server) refreshCredentials(ctx context.Context, w *workerConn, box stri
 }
 
 // refreshLogins does refreshCredentials' part but GitHub's, and reports whether
-// the box can use its keys proxy.
+// the box can use its keys proxy. The box may have changed profile in its sleep.
 func (s *Server) refreshLogins(ctx context.Context, w *workerConn, box string) (proxied bool) {
 	creds, err := s.store.boxCredentials(box)
 	if err != nil || len(creds) == 0 || !s.proxied(ctx, w, box) {
 		return false
 	}
-	if err := s.boxKeys(ctx, w, box); err != nil {
-		log.Printf("keys: %s after wake: %v", box, err)
-	}
-	files, err := s.boxFiles(creds)
-	if err != nil || len(files) == 0 {
-		return true
-	}
-	if err := rpc.Call(ctx, w.sess, api.BoxFiles, api.FilesParams{ID: box, Files: guestproto.Files{Files: files}}, nil); err != nil {
+	if err := s.writeLogins(ctx, w, box); err != nil {
 		log.Printf("credentials: refresh %s after wake: %v", box, err)
 	}
 	return true
+}
+
+// writeLogins points a box at its keys proxy and makes its login files those of
+// the profile it's in. Writes to one box are ordered, so the last one has its
+// latest profile.
+func (s *Server) writeLogins(ctx context.Context, w *workerConn, box string) error {
+	if err := s.boxKeys(ctx, w, box); err != nil {
+		return fmt.Errorf("point it at its keys proxy: %w", err)
+	}
+	defer s.loginWrites.lock(box)()
+	creds, err := s.store.boxCredentials(box)
+	if err != nil {
+		return err
+	}
+	if err := s.dropOtherLogins(ctx, w, box, creds); err != nil {
+		return err
+	}
+	files, err := s.boxFiles(creds)
+	if err != nil || len(files) == 0 {
+		return err
+	}
+	return rpc.Call(ctx, w.sess, api.BoxFiles, api.FilesParams{ID: box, Files: guestproto.Files{Files: files}}, nil)
 }
 
 // hasCommand reports whether a box has the program a command line starts with.

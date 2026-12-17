@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,12 +26,17 @@ func (s *Server) threadNew(ctx context.Context, params json.RawMessage, _ *rpc.O
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
+	return s.startThread(ctx, p, false)
+}
+
+// startThread opens a thread, on the agent's conversation picker with pick.
+func (s *Server) startThread(ctx context.Context, p api.ThreadParams, pick bool) (any, error) {
 	// The API's POST /v1/boxes/{id}/threads can name no agent; the CLI and
 	// box creation name one already.
 	if p.Agent == "" && p.Cmd == "" {
 		p.Agent = s.defaultAgent(p.Box)
 	}
-	if p.Cmd == "" && p.Resume == "" {
+	if p.Cmd == "" && p.Resume == "" && !pick {
 		p.Model = s.defaultModel(p.Box, p.Agent, p.Provider, p.Model)
 	}
 	var err error
@@ -57,7 +63,9 @@ func (s *Server) threadNew(ctx context.Context, params json.RawMessage, _ *rpc.O
 		return nil, err
 	}
 	var argv []string
-	if p.Resume != "" {
+	if pick {
+		argv, err = set.PickArgv(p.Agent, p.Autonomy)
+	} else if p.Resume != "" {
 		argv, err = set.ResumeArgv(p.Agent, p.Autonomy, p.Resume)
 		if len(launch.files) > 0 {
 			argv = append(argv, launch.args...)
@@ -90,29 +98,8 @@ func (s *Server) threadNew(ctx context.Context, params json.RawMessage, _ *rpc.O
 	if err := s.writeFiles(ctx, w, p.Box, launch.files); err != nil {
 		return nil, fmt.Errorf("provider files: %w", err)
 	}
-	if agent == "opencode" {
-		s.importOpenCodeLogin(ctx, w, p.Box)
-	}
-	var unset, own []string
-	if agent != "" {
-		creds, err := s.store.boxCredentials(p.Box)
-		if err != nil {
-			return nil, err
-		}
-		if unset, err = s.foreignAuthEnv(creds, agent, set); err != nil {
-			return nil, err
-		}
-		if own, err = s.ownAuthEnv(creds, agent); err != nil {
-			return nil, err
-		}
-	}
-	if len(launch.env) > 0 || len(unset) > 0 || len(own) > 0 {
-		pre := []string{"env"}
-		for _, n := range unset {
-			pre = append(pre, "-u", n)
-		}
-		// The agent's own keys, then the provider's: a custom provider still wins.
-		argv = append(append(append(pre, own...), launch.env...), argv...)
+	if argv, err = s.withLogin(ctx, w, p.Box, agent, set, launch.env, argv); err != nil {
+		return nil, err
 	}
 	prompt := agents.Title(p.Agent, p.Cmd, p.Prompt)
 	if p.Resume != "" {
@@ -160,6 +147,35 @@ func (s *Server) threadNew(ctx context.Context, params json.RawMessage, _ *rpc.O
 	}
 	s.store.event(p.Box, api.ThreadNew, fmt.Sprintf("%d %s", n, prompt))
 	return th, nil
+}
+
+// withLogin readies a box's login for agent, "" for a command, and returns argv
+// with the environment that gives the agent its own API keys, not another
+// agent's, and then env.
+func (s *Server) withLogin(ctx context.Context, w *workerConn, box, agent string, set agents.Set, env, argv []string) ([]string, error) {
+	s.readyAgent(ctx, w, box, agent)
+	var unset, own []string
+	if agent != "" {
+		creds, err := s.store.boxCredentials(box)
+		if err != nil {
+			return nil, err
+		}
+		if unset, err = s.foreignAuthEnv(creds, agent, set); err != nil {
+			return nil, err
+		}
+		if own, err = s.ownAuthEnv(creds, agent); err != nil {
+			return nil, err
+		}
+	}
+	if len(env) == 0 && len(unset) == 0 && len(own) == 0 {
+		return argv, nil
+	}
+	pre := []string{"env"}
+	for _, n := range unset {
+		pre = append(pre, "-u", n)
+	}
+	// The agent's own keys, then the provider's: a custom provider still wins.
+	return slices.Concat(pre, own, env, argv), nil
 }
 
 // thread is a box's thread as it last reported it.
@@ -227,7 +243,9 @@ func (s *Server) threadRename(ctx context.Context, params json.RawMessage, _ *rp
 	return nil, err
 }
 
-// threadResume runs the agent's picker in a thread whose agent exited.
+// threadResume runs the agent's picker in a thread whose agent exited. With
+// p.Restart one still running is restarted on it too, which takes a new thread:
+// a box's hutch-guest resumes only an agent that exited.
 func (s *Server) threadResume(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
 	var p api.ThreadTarget
 	if err := rpc.Decode(params, &p); err != nil {
@@ -257,6 +275,23 @@ func (s *Server) threadResume(ctx context.Context, params json.RawMessage, _ *rp
 	dir, err := threadDir(b, t.Dir)
 	if err != nil {
 		dir, _ = threadDir(b, "")
+	}
+	if p.Restart && t.State != api.ThreadExited {
+		nt, err := s.startThread(ctx, api.ThreadParams{Box: p.Box, Agent: t.Agent, Autonomy: t.Autonomy, Prompt: t.Title, Dir: dir}, true)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := s.threadOp(ctx, w, p.Box, guestproto.ThreadOp{Op: guestproto.ThreadRm, N: p.N}); err != nil {
+			return nil, fmt.Errorf("%s/%d is open, but %s/%d couldn't be closed: %w", p.Box, nt.(api.Thread).N, p.Box, p.N, err)
+		}
+		s.store.event(p.Box, api.ThreadRm, strconv.Itoa(p.N))
+		if b, err := s.store.box(p.Box); err == nil {
+			s.dropThread(b, p.N)
+		}
+		return nt, nil
+	}
+	if argv, err = s.withLogin(ctx, w, p.Box, t.Agent, set, nil, argv); err != nil {
+		return nil, err
 	}
 	if _, err := s.threadOp(ctx, w, p.Box, guestproto.ThreadOp{
 		Op:   guestproto.ThreadResume,

@@ -1191,10 +1191,23 @@ export class HutchAPI {
     );
   }
   /** Starts an exited agent thread again in its own session (hutch attach does this first). */
-  resumeThread(boxId: string, n: number, wake = false) {
-    return this.request<{ resumed: boolean }>(
-      `/v1/boxes/${encodeURIComponent(boxId)}/threads/${n}/resume${wake ? "?wake=1" : ""}`,
+  resumeThread(boxId: string, n: number) {
+    return this.request<{ resumed: boolean }>(`/v1/boxes/${encodeURIComponent(boxId)}/threads/${n}/resume`, {
+      method: "POST",
+    });
+  }
+  /** Restarts a running agent on its conversation picker, waking the box; n is the new thread that replaces its own. */
+  restartThread(boxId: string, n: number) {
+    return this.request<{ n: number }>(
+      `/v1/boxes/${encodeURIComponent(boxId)}/threads/${n}/resume?restart=1&wake=1`,
       { method: "POST" },
+    );
+  }
+  /** Moves a box to another credential profile; restart is the threads whose agents hold the login they started with. */
+  setBoxProfile(boxId: string, profile: string) {
+    return this.request<{ profile: string; asleep?: boolean; restart: Thread[] }>(
+      `/v1/boxes/${encodeURIComponent(boxId)}/profile`,
+      { method: "PUT", body: JSON.stringify({ profile }) },
     );
   }
   execBox(boxId: string, body: ExecBody, wake = false) {

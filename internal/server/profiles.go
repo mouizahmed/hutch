@@ -638,7 +638,7 @@ func (s *Server) removeProfile(ctx context.Context, name string) error {
 	}
 	if users := s.profileUsers(name); len(users) > 0 {
 		s.keysMu.Unlock()
-		return rpc.Errorf(rpc.Conflict, "credential profile %s is in use by %s; remove those boxes, and give those projects (hutch project profile) and GitHub accounts (hutch github set --profile) another profile, first", name, strings.Join(users, ", "))
+		return rpc.Errorf(rpc.Conflict, "credential profile %s is in use by %s; move those boxes (hutch profile) or remove them, and give those projects (hutch project profile) and GitHub accounts (hutch github set --profile) another profile, first", name, strings.Join(users, ", "))
 	}
 	parts, err := s.store.layerParts(profileParts(name))
 	if err != nil {

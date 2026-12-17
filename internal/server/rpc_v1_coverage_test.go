@@ -52,6 +52,7 @@ var rpcV1Coverage = map[string]rpcCoverage{
 	api.BoxList:           viaRoute("GET /v1/boxes"),
 	api.BoxPlan:           viaRoute("POST /v1/boxes"), // with "dry_run": true
 	api.BoxMove:           viaRoute("POST /v1/boxes/{id}/move"),
+	api.BoxProfile:        viaRoute("PUT /v1/boxes/{id}/profile"),
 	api.BoxResize:         viaRoute("POST /v1/boxes/{id}/resize"),
 	api.BoxRm:             viaRoute("DELETE /v1/boxes/{id}"),
 	api.BoxSleep:          viaRoute("POST /v1/boxes/{id}/sleep"),

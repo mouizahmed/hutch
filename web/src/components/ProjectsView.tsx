@@ -20,7 +20,6 @@ import { PixelSelect } from "./PixelSelect";
 import {
   api,
   type Box,
-  type CredentialProfile,
   type DoctorCheck,
   type ProjectGitHubAccount,
   type GitHubRepo,
@@ -30,6 +29,7 @@ import {
   errText,
 } from "../lib/api";
 import { SkeletonLine, SkeletonList, SkeletonRows, Spinner } from "./Loading";
+import { useProfiles } from "../lib/hooks";
 
 export interface ActiveOperation {
   title: string;
@@ -696,22 +696,6 @@ export function AddProjectModal({
       </div>
     </div>
   );
-}
-
-/** The credential profiles, or none while loading or when the caller can't list them. */
-function useProfiles(refreshSeq?: number): CredentialProfile[] {
-  const [profiles, setProfiles] = useState<CredentialProfile[]>([]);
-  useEffect(() => {
-    let live = true;
-    api.listProfiles().then(
-      (res) => live && setProfiles(res.profiles),
-      () => live && setProfiles([]),
-    );
-    return () => {
-      live = false;
-    };
-  }, [refreshSeq]);
-  return profiles;
 }
 
 export function ProjectsPage({

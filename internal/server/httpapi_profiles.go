@@ -25,6 +25,7 @@ func (s *Server) registerProfileRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /v1/credential-profiles/{name}/auth", s.withMachineAuth("admin", s.httpAuthRm))
 	mux.HandleFunc("POST /v1/credential-profiles/{name}/auth/oauth", s.withMachineAuth("admin", s.httpOAuthStart))
 	mux.HandleFunc("PUT /v1/projects/profile", s.withMachineAuth("admin", s.httpProjectProfile))
+	mux.HandleFunc("PUT /v1/boxes/{id}/profile", s.withMachineAuth("admin", s.httpBoxProfile))
 }
 
 // pathProfile is the profile a request names: in its path, else its query.
@@ -122,6 +123,25 @@ func (s *Server) httpProjectProfile(w http.ResponseWriter, r *http.Request, _ *a
 // projectProfile sets a project's credential profile; an empty one clears it.
 func (s *Server) projectProfile(_ context.Context, p api.ProjectParams, _ *rpc.Out) (any, error) {
 	return s.setProjectProfile(s.resolveProjectRef(p.Project), p.Profile)
+}
+
+type boxProfileHTTPRequest struct {
+	Profile string `json:"profile"`
+}
+
+// No checkNoWake: a sleeping box changes profile without waking.
+func (s *Server) httpBoxProfile(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	req, err := decodeBody[boxProfileHTTPRequest](r, false)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	res, err := s.setBoxProfile(r.Context(), api.BoxProfileParams{ID: r.PathValue("id"), Profile: req.Profile}, nil)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 // setProjectProfile sets the profile a project's boxes take: "" is its GitHub

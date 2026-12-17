@@ -52,6 +52,7 @@ const (
 	BoxGuestVersion = "box.guest_version" // hutchd only
 	BoxRestore      = "box.restore"       // hutchd only
 	BoxResize       = "box.resize"
+	BoxProfile      = "box.profile"
 	BoxPlan         = "box.plan"
 	BoxArchive      = "box.archive" // hutchd only
 	BoxStatus       = "box.status"
@@ -1083,6 +1084,26 @@ type ThreadTarget struct {
 	Box   string `json:"box"`
 	N     int    `json:"n"`
 	Title string `json:"title,omitempty"`
+	// Restart has a resume restart an agent that's still running, in a new
+	// terminal that replaces its own.
+	Restart bool `json:"restart,omitempty"`
+}
+
+// BoxProfileParams moves a box to another credential profile.
+type BoxProfileParams struct {
+	ID      string `json:"id"`
+	Profile string `json:"profile"`
+}
+
+// BoxProfileResult is a box moved to a credential profile. One that's asleep
+// gets the profile's logins when it wakes.
+type BoxProfileResult struct {
+	Box     string `json:"box"`
+	Profile string `json:"profile"`
+	Asleep  bool   `json:"asleep,omitempty"`
+	// Restart is the terminals whose agents are running, with the login they
+	// started with in memory until they're restarted (a resume with restart).
+	Restart []Thread `json:"restart"`
 }
 
 // ThreadStatus is what a thread is doing.

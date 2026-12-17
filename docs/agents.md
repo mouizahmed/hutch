@@ -58,9 +58,22 @@ hutch new --profile work "Fix the flaky login test"
 
 Every `hutch login` and `hutch auth` command takes `--profile`; without it, they use the default profile (`hutch auth profile default <name>` changes which). A box takes exactly one profile's logins, never a mix: a box in `work` gets work's Claude login, and none at all if work has none, rather than another profile's. When one combination of logins is needed often, make it a profile of its own.
 
-A box takes the profile `--profile` names, else its fork source's, else its project's (`hutch init --profile`, `hutch project profile work`, or the Projects page), else its GitHub account's (`hutch github set octocat --profile work`), else the default. A box without a project goes by the main GitHub account. `hutch project ls` says which profile a project takes and where it comes from. The profile a project's template was built in doesn't matter. `hutch project profile --unset` clears a project's own; changing a project's profile leaves its existing boxes on theirs. With no `--agent` or `--model`, it runs its profile's default agent and that agent's model.
+A box takes the profile `--profile` names, else its fork source's, else its project's (`hutch init --profile`, `hutch project profile work`, or the Projects page), else its GitHub account's (`hutch github set octocat --profile work`), else the default. A box without a project goes by the main GitHub account. `hutch project ls` says which profile a project takes and where it comes from. The profile a project's template was built in doesn't matter. `hutch project profile --unset` clears a project's own; changing a project's profile leaves its existing boxes on theirs (see [below](#move-a-box-to-another-profile)). With no `--agent` or `--model`, it runs its profile's default agent and that agent's model.
 
 `--copy-from` never copies OAuth sign-ins, so two profiles don't share, and race to rotate, one refresh token. A box forked into another profile loses the login files of the first. `hutch auth profile rename` moves a profile's logins, boxes, projects and GitHub accounts together; `hutch auth profile rm` deletes a profile and its logins, but not the default one or one that boxes, projects or GitHub accounts still take.
+
+#### Move a box to another profile
+
+```sh
+hutch profile misty-owl          # the profile it's in
+hutch profile misty-owl work     # move it
+```
+
+The box keeps its name, files, branch and snapshots, and which logins it was granted; they now come from `work`. The first profile's logins stop working in it at once and their files are removed, so an agent `work` has no login for is signed out. A login you made by hand inside the box stays, until its new profile has one for that agent. A sleeping box isn't woken: it gets the new logins when it wakes. Its GitHub account is its project's and doesn't change. The box page in the console has the same choice, next to **Profile**.
+
+An agent that's already running keeps the login it started with, and its requests fail from then on. Hutch names those terminals and offers to restart each one; it never restarts one unasked. A restarted agent opens its conversation picker in a new terminal, which replaces the old one, so the conversation goes on with the new login. `--restart` restarts them all. Codex and OpenCode each share one background server between their terminals in a box, so starting or restarting one terminal after a move restarts that agent's server for the others too. A shell that was open keeps the API keys in its environment too: open a new one.
+
+If the move fails after the box has changed profile, nothing of the first profile works in it; run the command again, or let the box sleep and wake, to write its logins. A box made without logins has no profile to change. A project's template box can't be moved: it takes its project's profile when it's built.
 
 Logins from before credential profiles, including `<agent>:<name>` ones like `claude:work`, aren't kept: sign in again into a profile. Neither are GitHub logins and Git identities that were part of a profile: run `hutch login gh`, and existing projects are linked as above.
 

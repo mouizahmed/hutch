@@ -226,6 +226,22 @@ Push a box's branch and open a pull request from it.
 hutch pr <box> [-- <gh pr create flags>]
 ```
 
+### hutch profile
+
+Show a box's credential profile, or move the box to another.
+
+The box keeps its name, files, branch and snapshots. The first profile's logins stop working in it at once, and it gets the new one's; a sleeping box isn't woken, and gets them when it wakes. Its GitHub account is its project's, so that doesn't change.
+
+An agent that's already running keeps the login it started with, which no longer works, until it's restarted. Those terminals are listed, and you're asked whether to restart each one on its agent's conversation picker. `--restart` restarts them all without asking, waking a sleeping box.
+
+```text
+hutch profile <box> [<profile>] [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--restart` | restart the agents running in the box without asking |
+
 ### hutch resize
 
 Change one box's size. It applies with a cold boot: running processes restart, and each agent's thread waits at its exit, a key from its conversation picker. CPU and memory can go up or down; the disk only grows. If the box no longer fits its worker, it moves to one that fits.
@@ -452,7 +468,7 @@ Also: `list`.
 
 Show or set the credential profile a project's boxes take (default: this repository).
 
-New boxes and template builds use the change; existing boxes keep the profile they were made with. `--unset` makes the project follow its GitHub account's profile, else the default one, whichever that is.
+New boxes and template builds use the change; existing boxes keep the profile they have (hutch profile moves one). `--unset` makes the project follow its GitHub account's profile, else the default one, whichever that is.
 
 ```text
 hutch project profile [<profile>] [flags]

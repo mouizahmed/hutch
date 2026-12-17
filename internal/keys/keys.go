@@ -259,6 +259,9 @@ func Placeholder(real string) string {
 	return prefix + "hutch" + random(max(len(real)-len(prefix)-5, 16))
 }
 
+// IsPlaceholder reports whether a login's value is a [Placeholder].
+func IsPlaceholder(v string) bool { return strings.Contains(v, "hutch") }
+
 // IsJWT reports whether a value is a JWT, whose placeholder carries its claims.
 func IsJWT(s string) bool {
 	p := strings.Split(s, ".")

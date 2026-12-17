@@ -276,8 +276,8 @@ func projectProfileCommand() *cobra.Command {
 		Short: "Show or set the credential profile a project's boxes take (default: this repository)",
 		Long: "Show or set the credential profile a project's boxes take (default: this repository).\n\n" +
 			"New boxes and template builds use the change; existing boxes keep the profile they\n" +
-			"were made with. --unset makes the project follow its GitHub account's profile, else the\n" +
-			"default one, whichever that is.",
+			"have (hutch profile moves one). --unset makes the project follow its GitHub account's\n" +
+			"profile, else the default one, whichever that is.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			if unset && len(args) > 0 {
