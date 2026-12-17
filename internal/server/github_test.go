@@ -364,6 +364,13 @@ func TestGitHubGrants(t *testing.T) {
 			}
 		}
 	}
+	// Nor can a box ask for an account by its grant.
+	for _, profile := range []string{"", "default"} {
+		got, err := s.grantsFor([]string{"github/Bob-Work:gh"}, profile, "", "github.com/acme/a")
+		if profile == "" && err == nil || slices.Contains(got, "github/Bob-Work:gh") {
+			t.Errorf("asking for bob's account with profile %q = %v, %v", profile, got, err)
+		}
+	}
 	// Nothing about an account goes in a box's environment.
 	if env, err := s.authEnvForBox([]string{"default:*"}); err != nil || len(env) != 0 {
 		t.Fatalf("env = %v, %v", env, err)

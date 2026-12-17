@@ -821,7 +821,7 @@ export function ProjectsPage({
                   >
                     <td className="px-5 py-4 font-mono font-medium text-ink">{p.id}</td>
                     <td className="px-5 py-4 font-mono text-[12.5px] text-ink-2">{p.slug}</td>
-                    <td className="px-5 py-4 font-mono text-[12.5px] text-ink-2">{p.github || "—"}</td>
+                    <td className="px-5 py-4 font-mono text-[12.5px] whitespace-nowrap text-ink-2">{p.github || "—"}</td>
                     {showProfiles && (
                       <td className="px-5 py-4 font-mono text-[12px]">
                         <span className="rounded-[2px] border border-line-2 px-2 py-0.5 text-ink-2">
@@ -1012,7 +1012,7 @@ function ProjectProfileCard({
           value={project.profile ?? ""}
           onChange={(v) => void change(v)}
           options={[
-            { value: "", label: "Its GitHub account's, else the default" },
+            { value: "", label: "None of its own" },
             ...profiles.map((p) => ({ value: p.name, label: p.name })),
           ]}
         />

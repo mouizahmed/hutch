@@ -210,7 +210,7 @@ function AccountRow({
           </div>
           {(profiles.length > 1 || account.profile) && (
             <div className="max-w-[320px] space-y-1 text-[11.5px] text-ink-3">
-              <span>Credential profile of its projects that name none</span>
+              <span>Default credential profile for its projects</span>
               <PixelSelect
                 ariaLabel={`Credential profile of ${account.login}'s projects`}
                 value={account.profile ?? ""}
