@@ -116,7 +116,7 @@ func TestRefresh(t *testing.T) {
 		Logins: []Login{refreshLogin("https://auth.example/oauth/token")}}, upstream, "auth.example")
 	var stored [][]Change
 	fails := 1
-	p.Refreshed = func(ctx context.Context, login string, changes []Change) error {
+	p.Refreshed = func(ctx context.Context, login string, changes []Change, expiresAt time.Time) error {
 		mu.Lock()
 		defer mu.Unlock()
 		if fails > 0 {
@@ -171,6 +171,57 @@ func TestRefresh(t *testing.T) {
 			t.Fatal("the refresh was never stored")
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// A box's refresh passes the provider's expires_in to the server as an expiry;
+// a response without one passes zero so no stale expiry stays stored.
+func TestRefreshReportsExpiry(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		response map[string]any
+		wantExp  bool
+	}{
+		{"with expires_in", map[string]any{"access_token": "at-REAL-new-access-token-value-01234", "refresh_token": "rt-REAL-new-refresh-token-value-01234", "expires_in": 900}, true},
+		{"without expires_in", map[string]any{"access_token": "at-REAL-new-access-token-value-01234", "refresh_token": "rt-REAL-new-refresh-token-value-01234"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(tc.response)
+			}))
+			defer upstream.Close()
+			p, client := proxied(t, Table{Grants: map[string][]string{"box": {"agent"}},
+				Logins: []Login{refreshLogin("https://auth.example/oauth/token")}}, upstream, "auth.example")
+			t.Cleanup(p.Shutdown)
+			got := make(chan time.Time, 1)
+			p.Refreshed = func(_ context.Context, _ string, _ []Change, expiresAt time.Time) error {
+				got <- expiresAt
+				return nil
+			}
+			r, _ := http.NewRequest(http.MethodPost, "https://auth.example/oauth/token", strings.NewReader(`{"grant_type":"refresh_token","refresh_token":"rt-hutch-refresh"}`))
+			r.Header.Set("Content-Type", "application/json")
+			resp, err := client.Do(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			select {
+			case expiresAt := <-got:
+				if !tc.wantExp {
+					if !expiresAt.IsZero() {
+						t.Fatalf("response without expires_in stored expiry %v", expiresAt)
+					}
+					return
+				}
+				left := time.Until(expiresAt)
+				if expiresAt.IsZero() || left < 14*time.Minute || left > 16*time.Minute {
+					t.Fatalf("stored expiry %v (%s from now), want about 15m", expiresAt, left)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the refresh was never stored")
+			}
+		})
 	}
 }
 

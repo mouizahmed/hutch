@@ -491,7 +491,14 @@ func (s *Server) storeRefresh(p *api.KeysRefreshedParams) error {
 	s.keysMu.Lock()
 	defer s.keysMu.Unlock()
 	prof, adapter := splitProfLogin(p.Adapter)
-	prof = s.currentProfile(prof)
+	// The profile may have been renamed or deleted during the refresh.
+	prof, err := s.resolveProfile(s.currentProfile(prof))
+	if err != nil {
+		if rpc.KindOf(err) == rpc.NotFound {
+			return nil
+		}
+		return err
+	}
 	p.Adapter = profLogin(prof, adapter)
 	secrets, err := s.loginSecrets(prof, adapter)
 	if err != nil {
@@ -518,6 +525,10 @@ func (s *Server) storeRefresh(p *api.KeysRefreshedParams) error {
 	if err != nil {
 		return err
 	}
+	if len(cur.content) == 0 {
+		// The login was removed during the refresh; don't recreate it.
+		return nil
+	}
 	var files []guestproto.File
 	if err := json.Unmarshal(cur.content, &files); err != nil {
 		return fmt.Errorf("%s's stored login: %w", p.Adapter, err)
@@ -528,9 +539,20 @@ func (s *Server) storeRefresh(p *api.KeysRefreshedParams) error {
 			return fmt.Errorf("invalid stored credential format in %s", files[i].Path)
 		}
 	}
+	meta, err := s.authMeta(prof, adapter)
+	if err != nil {
+		return err
+	}
+	meta.ExpiresAt = p.ExpiresAt
+	meta.Updated = time.Now().UTC()
 	data, _ := json.Marshal(files)
 	secretData, _ := json.Marshal(secrets)
-	return s.store.putLayerParts(map[string][]byte{part: data, loginKeysPart(prof, adapter): secretData})
+	metaData, _ := json.Marshal(meta)
+	return s.store.putLayerParts(map[string][]byte{
+		part:                         data,
+		loginKeysPart(prof, adapter): secretData,
+		authMetaPart(prof, adapter):  metaData,
+	})
 }
 
 // boxKeys points a box at its keys proxy: the machine's CA in its trust store,

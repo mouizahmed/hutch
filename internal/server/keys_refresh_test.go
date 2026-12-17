@@ -3,21 +3,27 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"io"
+	"net/http"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/auth"
 	"github.com/mouizahmed/hutch/internal/durable"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
 )
 
-func TestRefreshStoreAtomicAndReplayable(t *testing.T) {
+func newRefreshStore(t *testing.T) (*Server, *store) {
+	t.Helper()
 	st, err := openStore(filepath.Join(t.TempDir(), "refresh.db"), durable.NewKey())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.db.Close()
+	t.Cleanup(func() { st.db.Close() })
 	s := &Server{store: st}
 	files, _ := json.Marshal([]guestproto.File{{Path: "~/.codex/auth.json", Data: []byte(`{"tokens":{"access_token":"access-a","refresh_token":"refresh-a"}}`)}})
 	if _, _, err := st.putLayerPart(loginFilesPart(defaultProfile, "codex"), 0, files); err != nil {
@@ -29,10 +35,31 @@ func TestRefreshStoreAtomicAndReplayable(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	return s, st
+}
+
+func TestRefreshStoreAtomicAndReplayable(t *testing.T) {
+	s, st := newRefreshStore(t)
+	files, err := st.layerPart(loginFilesPart(defaultProfile, "codex"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldUpdated := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	oldMeta, _ := json.Marshal(authMeta{
+		ExpiresAt: time.Now().Add(time.Hour).UTC().Truncate(time.Second),
+		ClientID:  "client-made-up",
+		Flow:      agents.OAuthDevice,
+		Account:   "ada@example.com",
+		Updated:   oldUpdated,
+	})
+	if _, _, err := st.putLayerPart(authMetaPart(defaultProfile, "codex"), 0, oldMeta); err != nil {
+		t.Fatal(err)
+	}
+	expiresAt := time.Now().Add(15 * time.Minute).UTC().Truncate(time.Second)
 	p := api.KeysRefreshedParams{Adapter: "default:codex", Changes: []keys.Change{
 		{Key: "accesstoken", Old: "access-a", New: "access-b", Placeholder: "access-ph"},
 		{Key: "refreshtoken", Old: "refresh-a", New: "refresh-b", Placeholder: "refresh-ph"},
-	}}
+	}, ExpiresAt: expiresAt}
 	if _, err := st.db.Exec(`CREATE TRIGGER fail_refresh BEFORE UPDATE ON user_layer WHEN NEW.part = '` + loginKeysPart(defaultProfile, "codex") + `' BEGIN SELECT RAISE(ABORT, 'synthetic interrupted write'); END`); err != nil {
 		t.Fatal(err)
 	}
@@ -40,8 +67,16 @@ func TestRefreshStoreAtomicAndReplayable(t *testing.T) {
 		t.Fatal("injected write failure was ignored")
 	}
 	unchanged, err := st.layerPart(loginFilesPart(defaultProfile, "codex"))
-	if err != nil || unchanged.version != 1 || !bytes.Equal(unchanged.content, files) {
+	if err != nil || unchanged.version != 1 || !bytes.Equal(unchanged.content, files.content) {
 		t.Fatalf("failed refresh partially changed stored credentials: version=%d err=%v", unchanged.version, err)
+	}
+	unchangedKeys, err := st.layerPart(loginKeysPart(defaultProfile, "codex"))
+	if err != nil || unchangedKeys.version != 1 {
+		t.Fatalf("failed refresh partially changed stored keys: version=%d err=%v", unchangedKeys.version, err)
+	}
+	unchangedMeta, err := st.layerPart(authMetaPart(defaultProfile, "codex"))
+	if err != nil || unchangedMeta.version != 1 || !bytes.Equal(unchangedMeta.content, oldMeta) {
+		t.Fatalf("failed refresh partially changed stored expiry: version=%d err=%v", unchangedMeta.version, err)
 	}
 	if _, err := st.db.Exec(`DROP TRIGGER fail_refresh`); err != nil {
 		t.Fatal(err)
@@ -58,5 +93,121 @@ func TestRefreshStoreAtomicAndReplayable(t *testing.T) {
 	stored, err := st.layerPart(loginFilesPart(defaultProfile, "codex"))
 	if err != nil || bytes.Contains(stored.content, []byte("access-a")) || bytes.Contains(stored.content, []byte("refresh-a")) {
 		t.Fatal("successful refresh left the old login in the credential files")
+	}
+	meta, err := s.authMeta(defaultProfile, "codex")
+	if err != nil || !meta.ExpiresAt.Equal(expiresAt) || meta.ClientID != "client-made-up" ||
+		meta.Flow != agents.OAuthDevice || meta.Account != "ada@example.com" || !meta.Updated.After(oldUpdated) {
+		t.Fatalf("stored meta after refresh = %+v, err=%v; want expiry %v and preserved fields", meta, err, expiresAt)
+	}
+	for name, part := range map[string]string{
+		"files": loginFilesPart(defaultProfile, "codex"),
+		"keys":  loginKeysPart(defaultProfile, "codex"),
+		"meta":  authMetaPart(defaultProfile, "codex"),
+	} {
+		p, err := st.layerPart(part)
+		if err != nil || p.version != stored.version {
+			t.Fatalf("%s version = %d, err=%v; want all three parts written together at version %d", name, p.version, err, stored.version)
+		}
+	}
+}
+
+func TestRefreshClearsStaleExpiryWithoutExpiresIn(t *testing.T) {
+	s, st := newRefreshStore(t)
+	oldMeta, _ := json.Marshal(authMeta{
+		ExpiresAt: time.Now().Add(time.Hour).UTC().Truncate(time.Second),
+		ClientID:  "client-made-up",
+		Account:   "ada@example.com",
+	})
+	if _, _, err := st.putLayerPart(authMetaPart(defaultProfile, "codex"), 0, oldMeta); err != nil {
+		t.Fatal(err)
+	}
+	p := api.KeysRefreshedParams{Adapter: "default:codex", Changes: []keys.Change{
+		{Key: "accesstoken", Old: "access-a", New: "access-b", Placeholder: "access-ph"},
+		{Key: "refreshtoken", Old: "refresh-a", New: "refresh-b", Placeholder: "refresh-ph"},
+	}}
+	if err := s.storeRefresh(&p); err != nil {
+		t.Fatal(err)
+	}
+	meta, err := s.authMeta(defaultProfile, "codex")
+	if err != nil || !meta.ExpiresAt.IsZero() || meta.ClientID != "client-made-up" || meta.Account != "ada@example.com" {
+		t.Fatalf("refresh without expires_in stored meta = %+v, err=%v; want cleared expiry with other fields kept", meta, err)
+	}
+}
+
+type rtFunc func(*http.Request) (*http.Response, error)
+
+func (f rtFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A refresh reported to the server by the proxy updates the stored expiry from
+// expires_in, and clears a stale expiry when the provider sends none.
+func TestProxyRefreshStoresAndClearsExpiry(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		response string
+		wantExp  bool
+	}{
+		{"with expires_in", `{"access_token":"access-two-made-up","refresh_token":"refresh-two-made-up","expires_in":1800}`, true},
+		{"without expires_in", `{"access_token":"access-two-made-up","refresh_token":"refresh-two-made-up"}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestServer(t)
+			ctx := t.Context()
+			idToken := fakeJWT(map[string]any{"email": "ada@example.com", "exp": time.Now().Add(time.Hour).Unix()})
+			oldExp := time.Now().Add(2 * time.Hour).UTC().Truncate(time.Second)
+			sess := &oauthSession{adapter: "codex", profile: defaultProfile, flow: agents.OAuthDevice,
+				deviceCfg: auth.DeviceConfig{ClientID: "client-made-up"}}
+			if _, err := s.storeHostOAuthToken(ctx, sess, &auth.Token{
+				AccessToken: "access-one-made-up", RefreshToken: "refresh-one-made-up", IDToken: idToken, ExpiresAt: oldExp,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			before, err := s.authMeta(defaultProfile, "codex")
+			if err != nil || before.ClientID != "client-made-up" || !before.ExpiresAt.Equal(oldExp) {
+				t.Fatalf("initial meta = %+v, err=%v", before, err)
+			}
+			transport := rtFunc(func(r *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusOK, Status: "200 OK",
+					Header: http.Header{"Content-Type": {"application/json"}},
+					Body:   io.NopCloser(bytes.NewReader([]byte(tc.response))), Request: r}, nil
+			})
+			exp, err := s.keyProxy.ProactiveRefresh(ctx, "default:codex", before.ClientID, before.ClientSecret, transport)
+			if err != nil {
+				t.Fatalf("refresh: %v", err)
+			}
+			after, err := s.authMeta(defaultProfile, "codex")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after.ClientID != before.ClientID || after.ClientSecret != before.ClientSecret ||
+				after.Flow != before.Flow || after.Account != before.Account {
+				t.Fatalf("refresh lost meta fields: before %+v, after %+v", before, after)
+			}
+			if tc.wantExp {
+				if left := time.Until(exp); exp.IsZero() || left < 29*time.Minute || left > 31*time.Minute {
+					t.Fatalf("refresh expiry = %v (%s from now), want about 30m", exp, left)
+				}
+				if !after.ExpiresAt.Equal(exp) {
+					t.Fatalf("stored expiry = %v, want %v", after.ExpiresAt, exp)
+				}
+			} else {
+				if !exp.IsZero() {
+					t.Fatalf("refresh without expires_in returned expiry %v", exp)
+				}
+				if !after.ExpiresAt.IsZero() {
+					t.Fatalf("refresh without expires_in left stored expiry %v", after.ExpiresAt)
+				}
+			}
+			secrets, err := s.loginSecrets(defaultProfile, "codex")
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := map[string]string{}
+			for _, sec := range secrets {
+				found[sec.Key] = sec.Real
+			}
+			if found[keys.Norm("access_token")] != "access-two-made-up" || found[keys.Norm("refresh_token")] != "refresh-two-made-up" {
+				t.Fatalf("stored secrets after refresh = %+v", found)
+			}
+		})
 	}
 }

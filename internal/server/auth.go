@@ -1574,19 +1574,9 @@ func (s *Server) checkProactiveRefreshes(ctx context.Context) {
 				clientID = cmp.Or(clientID, a.OAuth.ClientID)
 				clientSecret = cmp.Or(clientSecret, a.OAuth.ClientSecret)
 			}
-			newExp, err := s.keyProxy.ProactiveRefresh(ctx, login, clientID, clientSecret, nil)
-			if err != nil {
+			if _, err := s.keyProxy.ProactiveRefresh(ctx, login, clientID, clientSecret, nil); err != nil {
 				log.Printf("auth: proactive refresh %s: %v", login, err)
 				continue
-			}
-			if !newExp.IsZero() {
-				s.keysMu.Lock()
-				meta.ExpiresAt = newExp
-				// Not for a profile deleted during the refresh.
-				if now, err := s.resolveProfile(s.currentProfile(prof)); err == nil {
-					_ = s.putAuthMeta(now, a.Name, meta)
-				}
-				s.keysMu.Unlock()
 			}
 		}
 	}

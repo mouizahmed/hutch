@@ -66,9 +66,10 @@ func NewCA() (cert, key []byte, err error) {
 
 // Proxy serves every box's HTTPS_PROXY.
 type Proxy struct {
-	// Refreshed stores a refresh's new real values and placeholders. Writes are
-	// retried in refresh order; the server pushes the new table with Set.
-	Refreshed func(ctx context.Context, login string, changes []Change) error
+	// Refreshed stores a refresh's new real values and placeholders, and the
+	// expiry the provider gave them (zero if it gave none). Writes are retried
+	// in refresh order; the server pushes the new table with Set.
+	Refreshed func(ctx context.Context, login string, changes []Change, expiresAt time.Time) error
 	// Lead, on a worker, signs and refreshes for it.
 	Lead Lead
 	// Revoked is told of a login whose refresh the provider refused outright
@@ -105,7 +106,13 @@ type refreshState struct {
 	answer  RefreshAnswer
 	refresh string // the real refresh token it left current
 	storeMu sync.Mutex
-	queue   [][]Change
+	queue   []storeCall
+}
+
+// storeCall is one refresh's store, kept in order until the server has it.
+type storeCall struct {
+	changes   []Change
+	expiresAt time.Time
 }
 
 func NewProxy() *Proxy {
@@ -795,13 +802,14 @@ func (p *Proxy) refreshed(ctx context.Context, box, hostport string, l Login, r 
 		scrub.header(h)
 		return RefreshAnswer{Status: resp.StatusCode, Header: h, Body: scrub.bytes(data)}, nil
 	}
+	expiresAt, hasExpiry := responseExpiry(m)
 	changes := Placeholdered(m, l)
-	if len(changes) > 0 {
+	if len(changes) > 0 || hasExpiry {
 		p.mu.Lock()
 		p.pending[l.Name] = append(p.pending[l.Name], changes...)
 		p.applyPending()
 		p.mu.Unlock()
-		p.queueStore(st, l.Name, changes)
+		p.queueStore(st, l.Name, changes, expiresAt)
 		queued = true
 	}
 	log.Printf("keys proxy: refreshed %s's login for %s", l.Name, box)
@@ -912,23 +920,20 @@ func (p *Proxy) ProactiveRefresh(ctx context.Context, loginName, clientID, clien
 		}
 		return time.Time{}, fmt.Errorf("upstream refresh returned %d", resp.StatusCode)
 	}
-	var expiresAt time.Time
-	if v, ok := m["expires_in"].(float64); ok && v > 0 {
-		expiresAt = time.Now().UTC().Add(time.Duration(v) * time.Second)
-	}
+	expiresAt, hasExpiry := responseExpiry(m)
 	changes := Placeholdered(m, l)
-	if len(changes) > 0 {
+	if len(changes) > 0 || hasExpiry {
 		p.mu.Lock()
 		p.pending[l.Name] = append(p.pending[l.Name], changes...)
 		p.applyPending()
 		p.mu.Unlock()
 		if p.Refreshed != nil {
-			if err := p.Refreshed(rctx, l.Name, changes); err != nil {
+			if err := p.Refreshed(rctx, l.Name, changes, expiresAt); err != nil {
 				// Fall back to ordered retry queue so the rotated token is never lost.
 				p.mu.Lock()
 				p.busy++
 				p.mu.Unlock()
-				p.queueStore(st, l.Name, changes)
+				p.queueStore(st, l.Name, changes, expiresAt)
 			}
 		}
 	}
@@ -941,25 +946,39 @@ func (p *Proxy) ProactiveRefresh(ctx context.Context, loginName, clientID, clien
 	return expiresAt, nil
 }
 
+// responseExpiry reads an OAuth token response's expires_in, and reports
+// whether the response named an expiry at all.
+func responseExpiry(m map[string]any) (time.Time, bool) {
+	v, ok := m["expires_in"]
+	if !ok {
+		return time.Time{}, false
+	}
+	secs, ok := v.(float64)
+	if !ok || secs <= 0 {
+		return time.Time{}, true
+	}
+	return time.Now().UTC().Add(time.Duration(secs) * time.Second), true
+}
+
 // queueStore preserves refresh order while allowing the box to use the new
 // tokens immediately. An unavailable store must not let a later refresh overtake
 // the one whose tokens it used.
-func (p *Proxy) queueStore(st *refreshState, name string, changes []Change) {
+func (p *Proxy) queueStore(st *refreshState, name string, changes []Change, expiresAt time.Time) {
 	st.storeMu.Lock()
 	defer st.storeMu.Unlock()
-	st.queue = append(st.queue, changes)
+	st.queue = append(st.queue, storeCall{changes: changes, expiresAt: expiresAt})
 	if len(st.queue) != 1 {
 		return
 	}
 	go func() {
 		for {
 			st.storeMu.Lock()
-			changes := st.queue[0]
+			call := st.queue[0]
 			st.storeMu.Unlock()
-			p.store(name, changes)
+			p.store(name, call)
 			p.done()
 			st.storeMu.Lock()
-			st.queue[0] = nil
+			st.queue[0] = storeCall{}
 			st.queue = st.queue[1:]
 			done := len(st.queue) == 0
 			st.storeMu.Unlock()
@@ -972,7 +991,7 @@ func (p *Proxy) queueStore(st *refreshState, name string, changes []Change) {
 
 // store has the server keep a refresh, retrying until it does: the proxy holds
 // the new values meanwhile, and they're the only working ones.
-func (p *Proxy) store(name string, changes []Change) {
+func (p *Proxy) store(name string, call storeCall) {
 	for wait := time.Second; ; wait = min(2*wait, time.Minute) {
 		select {
 		case <-p.stopCh:
@@ -991,7 +1010,7 @@ func (p *Proxy) store(name string, changes []Change) {
 				}
 			}()
 		}
-		err := p.Refreshed(ctx, name, changes)
+		err := p.Refreshed(ctx, name, call.changes, call.expiresAt)
 		if stopDone != nil {
 			close(stopDone)
 		}

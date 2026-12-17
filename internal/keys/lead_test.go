@@ -65,7 +65,7 @@ func TestRefreshThroughLead(t *testing.T) {
 		}
 		n++
 		refresh, access = fmt.Sprintf("rt-REAL-rotated-%d-0123456789012345", n), fmt.Sprintf("at-REAL-access-%d-0123456789012345", n)
-		json.NewEncoder(w).Encode(map[string]any{"access_token": access, "refresh_token": refresh})
+		json.NewEncoder(w).Encode(map[string]any{"access_token": access, "refresh_token": refresh, "expires_in": 1800})
 	}))
 	defer upstream.Close()
 	upTLS := upstream.Client().Transport.(*http.Transport).TLSClientConfig
@@ -90,7 +90,9 @@ func TestRefreshThroughLead(t *testing.T) {
 		wb.Set(Table{CACert: cert, Grants: map[string][]string{"box-b": {"agent"}}, Logins: l})
 	}
 	// The server stores a refresh and pushes the new table to every machine.
-	lead.Refreshed = func(_ context.Context, _ string, changes []Change) error {
+	storedExpiries := make(chan time.Time, 4)
+	lead.Refreshed = func(_ context.Context, _ string, changes []Change, expiresAt time.Time) error {
+		storedExpiries <- expiresAt
 		mu.Lock()
 		logins = []Login{logins[0]}
 		logins[0].Secrets = ApplyChanges(logins[0].Secrets, changes)
@@ -148,8 +150,23 @@ func TestRefreshThroughLead(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	checkExpiry := func(what string) {
+		t.Helper()
+		select {
+		case exp := <-storedExpiries:
+			left := time.Until(exp)
+			if exp.IsZero() || left < 29*time.Minute || left > 31*time.Minute {
+				t.Fatalf("%s stored expiry %v (%s from now), want about 30m", what, exp, left)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s was never stored", what)
+		}
+	}
+	// A worker's refresh is stored by the lead with the expiry the provider sent.
+	checkExpiry("the worker's refresh")
 	api(b)
 	refreshOn(b)
+	checkExpiry("the second worker's refresh")
 	mu.Lock()
 	defer mu.Unlock()
 	if n != 2 {
@@ -173,7 +190,7 @@ func TestDrainAndRevoked(t *testing.T) {
 	p, client := proxied(t, Table{Grants: map[string][]string{"box": {"agent"}},
 		Logins: []Login{refreshLogin("https://auth.example/oauth/token")}}, upstream, "auth.example")
 	release := make(chan struct{})
-	p.Refreshed = func(context.Context, string, []Change) error {
+	p.Refreshed = func(context.Context, string, []Change, time.Time) error {
 		<-release
 		return nil
 	}

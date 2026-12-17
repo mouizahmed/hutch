@@ -241,6 +241,78 @@ func TestProfileChangedDuringLogin(t *testing.T) {
 	}
 }
 
+// A refresh's expiry is kept with the login it now belongs to after a profile
+// rename, and nothing is stored for a profile deleted during the refresh.
+func TestProfileChangedDuringRefresh(t *testing.T) {
+	t.Run("renamed", func(t *testing.T) {
+		s := newTestServer(t)
+		ctx := t.Context()
+		if _, err := s.createProfile(ctx, api.ProfileParams{Name: "alpha"}); err != nil {
+			t.Fatal(err)
+		}
+		sess := &oauthSession{adapter: "opencode", profile: "alpha", flow: agents.OAuthDevice}
+		if _, err := s.storeHostOAuthToken(ctx, sess, &auth.Token{
+			AccessToken: "access-alpha-made-up", RefreshToken: "refresh-alpha-made-up", ExpiresAt: time.Now().Add(time.Hour),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.updateProfile(ctx, api.ProfileParams{Name: "alpha", Rename: "moved"}); err != nil {
+			t.Fatal(err)
+		}
+		renamedExp := time.Now().Add(2 * time.Hour).UTC().Truncate(time.Second)
+		if err := s.keysRefreshed(ctx, api.KeysRefreshedParams{Adapter: "alpha:opencode", Changes: []keys.Change{
+			{Key: keys.Norm("refresh"), Old: "refresh-alpha-made-up", New: "refresh-alpha-new-made-up"},
+		}, ExpiresAt: renamedExp}); err != nil {
+			t.Fatal(err)
+		}
+		secs, err := s.loginSecrets("moved", "opencode")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		for _, sec := range secs {
+			if sec.Key == keys.Norm("refresh") {
+				got = sec.Real
+			}
+		}
+		if got != "refresh-alpha-new-made-up" {
+			t.Fatalf("refresh token under renamed profile = %q", got)
+		}
+		meta, err := s.authMeta("moved", "opencode")
+		if err != nil || !meta.ExpiresAt.Equal(renamedExp) || meta.Flow != agents.OAuthDevice {
+			t.Fatalf("renamed profile meta = %+v, err=%v; want expiry %v", meta, err, renamedExp)
+		}
+		if parts, _ := s.store.layerParts(profileParts("alpha")); len(parts) != 0 {
+			t.Fatalf("old profile name still has %v", parts)
+		}
+	})
+
+	t.Run("deleted", func(t *testing.T) {
+		s := newTestServer(t)
+		ctx := t.Context()
+		if _, err := s.createProfile(ctx, api.ProfileParams{Name: "beta"}); err != nil {
+			t.Fatal(err)
+		}
+		sess := &oauthSession{adapter: "opencode", profile: "beta", flow: agents.OAuthDevice}
+		if _, err := s.storeHostOAuthToken(ctx, sess, &auth.Token{
+			AccessToken: "access-beta-made-up", RefreshToken: "refresh-beta-made-up", ExpiresAt: time.Now().Add(time.Hour),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.removeProfile(ctx, "beta"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.keysRefreshed(ctx, api.KeysRefreshedParams{Adapter: "beta:opencode", Changes: []keys.Change{
+			{Key: keys.Norm("refresh"), Old: "refresh-beta-made-up", New: "refresh-beta-new-made-up"},
+		}, ExpiresAt: time.Now().Add(2 * time.Hour)}); err != nil {
+			t.Fatalf("refresh for deleted profile = %v", err)
+		}
+		if parts, _ := s.store.layerParts(profileParts("beta")); len(parts) != 0 {
+			t.Fatalf("deleted profile has %v", parts)
+		}
+	})
+}
+
 // A rename back and forth ends at the current name.
 func TestRenameProfileBack(t *testing.T) {
 	s := profileProject(t)
