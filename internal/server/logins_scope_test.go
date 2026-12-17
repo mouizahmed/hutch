@@ -207,3 +207,26 @@ func TestNoGrantNeedsNoLoginsScope(t *testing.T) {
 		})
 	}
 }
+
+// Recording a provider's login checks the token again, like grantBox.
+func TestAddGrantNeedsLoginsScope(t *testing.T) {
+	s := newScopeServer(t)
+	for _, tc := range []struct {
+		scopes []string
+		ok     bool
+	}{
+		{[]string{"boxes:read", "boxes:write", "run"}, false},
+		{[]string{"boxes:read", "boxes:write", "run", "logins"}, true},
+	} {
+		tok := s.token(t, nil, tc.scopes...)
+		ctx := limitLogins(t.Context(), &tok.Token)
+		err := s.addGrant(ctx, "bare", "default:provider/gw")
+		if tc.ok != (err == nil) || (!tc.ok && err.Error() != refusedLogins) {
+			t.Errorf("scopes %v: %v", tc.scopes, err)
+		}
+		got, _ := s.store.boxCredentials("bare")
+		if (len(got) > 0) != tc.ok {
+			t.Errorf("scopes %v: grants = %v", tc.scopes, got)
+		}
+	}
+}

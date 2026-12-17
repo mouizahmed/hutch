@@ -100,7 +100,7 @@ func (s *Server) moveGrants(box, profile string) (from, to string, err error) {
 }
 
 // addGrant grants a box one more login, of the profile it's in, unless ctx's
-// token may not use that.
+// token may not grant it.
 func (s *Server) addGrant(ctx context.Context, box, login string) error {
 	s.keysMu.Lock()
 	defer s.keysMu.Unlock()
@@ -109,7 +109,7 @@ func (s *Server) addGrant(ctx context.Context, box, login string) error {
 		return err
 	}
 	prof, _ := splitProfLogin(login)
-	if err := s.allowProfile(ctx, prof); err != nil {
+	if err := s.allowGrant(ctx, prof); err != nil {
 		return err
 	}
 	if now := keys.GrantProfile(creds); now != "" && now != prof {
