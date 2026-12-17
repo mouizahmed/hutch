@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/config"
@@ -26,8 +25,6 @@ const maxWebRecipeBytes = 8 << 20
 
 const templateRemovalBoxScopeError = "forbidden: removing a template version requires a token without a box allowlist"
 
-var githubAPIBase = "https://api.github.com"
-
 type httpGitRepo struct {
 	ID            string `json:"id"`
 	FullName      string `json:"full_name"`
@@ -39,26 +36,30 @@ type httpGitRepo struct {
 	Language      string `json:"language,omitempty"`
 	PushedAt      string `json:"pushed_at,omitempty"`
 	Registered    bool   `json:"registered"`
+	Account       string `json:"account" doc:"The GitHub account that lists it"`
 }
 
 type httpGitReposResp struct {
 	Connected bool          `json:"connected"`
 	Repos     []httpGitRepo `json:"repos"`
-	Error     string        `json:"error,omitempty"`
+	Error     string        `json:"error,omitempty" doc:"Accounts whose repositories couldn't be listed, and why"`
 }
 
 type httpProjectSummary struct {
-	ID               string       `json:"id"`
-	Slug             string       `json:"slug"`
-	Peaks            *api.Peaks   `json:"peaks,omitempty"`
-	LatestVersion    int          `json:"latest_version"`
-	LatestCommit     string       `json:"latest_commit,omitempty"`
-	VersionsCount    int          `json:"versions_count"`
-	TemplateBox      string       `json:"template_box,omitempty"`
-	TemplateBoxState api.BoxState `json:"template_box_state,omitempty"`
-	SecretsCount     int          `json:"secrets_count"`
-	ActiveBoxes      int          `json:"active_boxes"`
-	Profile          string       `json:"profile,omitempty"`
+	ID               string            `json:"id"`
+	Slug             string            `json:"slug"`
+	Peaks            *api.Peaks        `json:"peaks,omitempty"`
+	LatestVersion    int               `json:"latest_version"`
+	LatestCommit     string            `json:"latest_commit,omitempty"`
+	VersionsCount    int               `json:"versions_count"`
+	TemplateBox      string            `json:"template_box,omitempty"`
+	TemplateBoxState api.BoxState      `json:"template_box_state,omitempty"`
+	SecretsCount     int               `json:"secrets_count"`
+	ActiveBoxes      int               `json:"active_boxes"`
+	Profile          string            `json:"profile,omitempty"`
+	BoxProfile       string            `json:"box_profile"`
+	ProfileFrom      api.ProfileSource `json:"profile_from"`
+	GitHub           string            `json:"github,omitempty"`
 }
 
 type httpProjectDetailResp struct {
@@ -79,7 +80,9 @@ type projectCreateHTTPRequest struct {
 	DiskGB int    `json:"disk_gb,omitempty"`
 	Image  string `json:"image,omitempty"`
 	// Profile is the credential profile the project's boxes take.
-	Profile string `json:"profile,omitempty" doc:"Credential profile the project's boxes and template builds take; empty is the default profile"`
+	Profile string `json:"profile,omitempty" doc:"Credential profile the project's boxes and template builds take; empty is its GitHub account's, else the default profile"`
+	// GitHub is the account its boxes use.
+	GitHub string `json:"github,omitempty" doc:"Username of the GitHub account its boxes and template builds use; empty links one that can push to the repository, the main one first, and github_note says which"`
 }
 
 type projectTemplateHTTPRequest struct {
@@ -380,10 +383,13 @@ func (s *Server) httpProjects(w http.ResponseWriter, r *http.Request, tok *api.A
 			continue
 		}
 		summary := httpProjectSummary{
-			ID:      p.ID,
-			Slug:    p.Slug,
-			Peaks:   p.Peaks,
-			Profile: p.Profile,
+			ID:          p.ID,
+			Slug:        p.Slug,
+			Peaks:       p.Peaks,
+			Profile:     p.Profile,
+			BoxProfile:  p.BoxProfile,
+			ProfileFrom: p.ProfileFrom,
+			GitHub:      p.GitHub,
 		}
 		if tmpls, err := s.store.templates(p.ID); err == nil {
 			summary.VersionsCount = len(tmpls)
@@ -422,7 +428,7 @@ func (s *Server) httpProjectDetail(w http.ResponseWriter, r *http.Request, tok *
 	if !ok {
 		return
 	}
-	proj, err := s.store.project(id)
+	proj, err := s.project(id)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -507,8 +513,20 @@ func (s *Server) httpProjectCreate(w http.ResponseWriter, r *http.Request, _ *ap
 		}
 	}
 
+	if req.GitHub = strings.TrimSpace(req.GitHub); req.GitHub != "" {
+		c, err := s.githubAccounts()
+		if err == nil {
+			_, err = c.named(req.GitHub)
+		}
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
+	add := api.ProjectParams{Project: repoID, Profile: req.Profile, GitHub: req.GitHub}
+
 	if mode == "register" {
-		proj, err := s.addProjectWithProfile(repoID, req.Profile)
+		proj, err := s.addProject(r.Context(), add)
 		if err != nil {
 			writeErr(w, err)
 			return
@@ -519,11 +537,14 @@ func (s *Server) httpProjectCreate(w http.ResponseWriter, r *http.Request, _ *ap
 
 	s.runOp(w, r, api.OpProjectCreate, "", http.StatusCreated, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
 		stdout, _ := out.Writers()
-		proj, err := s.addProjectWithProfile(repoID, req.Profile)
+		proj, err := s.addProject(ctx, add)
 		if err != nil {
 			return opDoneHTTPResponse{}, err
 		}
 		fmt.Fprintf(stdout, "==> Registered %s (slug %s)\n", proj.ID, proj.Slug)
+		if proj.GitHubNote != "" {
+			fmt.Fprintln(stdout, proj.ID, proj.GitHubNote)
+		}
 
 		tplReq := projectTemplateHTTPRequest{
 			ID:     proj.ID,
@@ -1203,148 +1224,4 @@ func (s *Server) readRecipeInBox(ctx context.Context, w *workerConn, id, commit 
 		recipe[strings.TrimPrefix(p, ".hutch/")] = fileBuf.Bytes()
 	}
 	return recipe, nil
-}
-
-// githubToken is the GitHub token of a credential profile's gh login (its
-// OAuth login or API key), or "" when it has none. There's no falling back to
-// another profile's: hutchd acts on GitHub as the profile it acts for.
-func (s *Server) githubToken(profile string) string {
-	s.keysMu.Lock()
-	defer s.keysMu.Unlock()
-	for _, read := range []func(string, string) ([]keys.Secret, error){s.authSecrets, s.loginSecrets} {
-		if secs, err := read(profile, "gh"); err == nil {
-			for _, sec := range secs {
-				if tok := strings.TrimSpace(sec.Real); tok != "" {
-					return tok
-				}
-			}
-		}
-	}
-	return ""
-}
-
-func (s *Server) httpProjectRepos(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	prof, err := s.resolveProfile(r.URL.Query().Get("profile"))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	token := s.githubToken(prof)
-	if token == "" {
-		writeJSON(w, http.StatusOK, httpGitReposResp{
-			Connected: false,
-			Repos:     []httpGitRepo{},
-		})
-		return
-	}
-
-	existing := map[string]bool{}
-	if ids, err := s.store.projects(); err == nil {
-		for _, id := range ids {
-			existing[strings.ToLower(id)] = true
-		}
-	}
-
-	qFilter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
-	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
-	defer cancel()
-
-	client := &http.Client{Timeout: 10 * time.Second}
-	var rawRepos []struct {
-		FullName      string `json:"full_name"`
-		Name          string `json:"name"`
-		Private       bool   `json:"private"`
-		Description   string `json:"description"`
-		DefaultBranch string `json:"default_branch"`
-		Language      string `json:"language"`
-		PushedAt      string `json:"pushed_at"`
-		Owner         struct {
-			Login string `json:"login"`
-		} `json:"owner"`
-	}
-
-	base := strings.TrimRight(githubAPIBase, "/")
-	for page := 1; page <= 2; page++ {
-		u := fmt.Sprintf("%s/user/repos?sort=pushed&direction=desc&per_page=100&affiliation=owner,collaborator,organization_member&page=%d", base, page)
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-		if err != nil {
-			writeJSON(w, http.StatusOK, httpGitReposResp{Connected: true, Repos: []httpGitRepo{}, Error: err.Error()})
-			return
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
-		req.Header.Set("Accept", "application/vnd.github+json")
-		req.Header.Set("User-Agent", "hutchd")
-
-		resp, err := client.Do(req)
-		if err != nil {
-			writeJSON(w, http.StatusOK, httpGitReposResp{Connected: true, Repos: []httpGitRepo{}, Error: fmt.Sprintf("GitHub API unreachable: %v", err)})
-			return
-		}
-		if resp.StatusCode != http.StatusOK {
-			var errBody struct {
-				Message string `json:"message"`
-			}
-			_ = json.NewDecoder(resp.Body).Decode(&errBody)
-			resp.Body.Close()
-			msg := errBody.Message
-			if msg == "" {
-				msg = resp.Status
-			}
-			writeJSON(w, http.StatusOK, httpGitReposResp{
-				Connected: resp.StatusCode != http.StatusUnauthorized,
-				Repos:     []httpGitRepo{},
-				Error:     fmt.Sprintf("GitHub API: %s", msg),
-			})
-			return
-		}
-		var pageRepos []struct {
-			FullName      string `json:"full_name"`
-			Name          string `json:"name"`
-			Private       bool   `json:"private"`
-			Description   string `json:"description"`
-			DefaultBranch string `json:"default_branch"`
-			Language      string `json:"language"`
-			PushedAt      string `json:"pushed_at"`
-			Owner         struct {
-				Login string `json:"login"`
-			} `json:"owner"`
-		}
-		err = json.NewDecoder(resp.Body).Decode(&pageRepos)
-		resp.Body.Close()
-		if err != nil {
-			writeJSON(w, http.StatusOK, httpGitReposResp{Connected: true, Repos: []httpGitRepo{}, Error: fmt.Sprintf("decode GitHub repos: %v", err)})
-			return
-		}
-		rawRepos = append(rawRepos, pageRepos...)
-		if len(pageRepos) < 100 {
-			break
-		}
-	}
-
-	out := make([]httpGitRepo, 0, len(rawRepos))
-	for _, rr := range rawRepos {
-		if rr.FullName == "" {
-			continue
-		}
-		if qFilter != "" && !strings.Contains(strings.ToLower(rr.FullName), qFilter) && !strings.Contains(strings.ToLower(rr.Description), qFilter) {
-			continue
-		}
-		id := "github.com/" + rr.FullName
-		out = append(out, httpGitRepo{
-			ID:            id,
-			FullName:      rr.FullName,
-			Name:          rr.Name,
-			Owner:         rr.Owner.Login,
-			Private:       rr.Private,
-			Description:   rr.Description,
-			DefaultBranch: rr.DefaultBranch,
-			Language:      rr.Language,
-			PushedAt:      rr.PushedAt,
-			Registered:    existing[strings.ToLower(id)],
-		})
-	}
-	writeJSON(w, http.StatusOK, httpGitReposResp{
-		Connected: true,
-		Repos:     out,
-	})
 }

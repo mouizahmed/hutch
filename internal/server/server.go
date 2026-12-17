@@ -95,6 +95,10 @@ type Server struct {
 
 	// keysMu orders changes to the keys proxy's state and the pushes of its table.
 	keysMu sync.Mutex
+	// githubWrites is held while a box's GitHub account is written into it;
+	// githubMissed are the running boxes that couldn't be reached for one.
+	githubWrites keyedMutex // box ID
+	githubMissed sync.Map   // box ID -> true
 	// superseded is the lead record of a higher term, once one replaced this
 	// machine's; leadMu orders reading and writing the record.
 	superseded atomic.Pointer[link.Record]
@@ -233,7 +237,7 @@ func New(cfg Config) (*Server, error) {
 		default:
 		}
 	}
-	// Logins kept before credential profiles aren't moved into one.
+	// Logins kept before credential profiles and GitHub accounts aren't moved.
 	if err := s.dropLegacyLogins(); err != nil {
 		return nil, err
 	}
@@ -517,6 +521,7 @@ func (s *Server) attach(ctx context.Context, id, name string, conn net.Conn, lin
 	log.Printf("worker %s (%s) connected: %s, %d boxes", id, info.Name, info.Class, len(info.Boxes))
 	go s.pruneAll(ctx)
 	go s.resolveClaims(ctx, id)
+	go s.pushMissedGitHub(ctx, id)
 	if s.running.Load() && !info.Draining {
 		go s.warmDefaultTemplate(ctx, w)
 	}

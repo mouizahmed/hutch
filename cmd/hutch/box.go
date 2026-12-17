@@ -210,7 +210,7 @@ checkout is unchanged.`,
 	newCmd.Flags().IntVar(&memMiB, "mem", 0, "memory in MiB (with --image; default: size.memory)")
 	newCmd.Flags().StringVar(&on, "on", "", "the machine to start it on (hutch machine lists them); it queues there while that machine is full")
 	newCmd.Flags().StringVar(&ttl, "ttl", "", "remove the box after this long, running or asleep, with its snapshots (like 1h or 2d)")
-	newCmd.Flags().StringVar(&profile, "profile", "", "credential profile the box's logins, default agent and model come from (default: a fork's source's, else the project's, else the default profile)")
+	newCmd.Flags().StringVar(&profile, "profile", "", "credential profile the box's logins, default agent and model come from (default: a fork's source's, else the project's, else its GitHub account's, else the default profile)")
 	newCmd.MarkFlagsMutuallyExclusive("from", "from-box", "image")
 	newCmd.Flags().BoolVar(&dryRun, "dry-run", false, "print what would happen (template, logins, network) and start nothing")
 
@@ -690,6 +690,9 @@ func boxSummary(b api.Box) string {
 	if b.Profile != "" {
 		line += ", profile " + b.Profile
 	}
+	if b.GitHub != "" {
+		line += ", GitHub " + b.GitHub
+	}
 	return line
 }
 
@@ -822,7 +825,6 @@ func printPlan(ctx context.Context, sess *yamux.Session, cfg *config.Config, p a
 	if agentName == "" && agent.cmd == "" {
 		agentName = cmp.Or(cfg.String("default_agent"), "the profile's default")
 	}
-	profile := cmp.Or(p.Profile, "the project's, else the default")
 	if agent.cmd != "" {
 		agentName = "command: " + agent.cmd
 	}
@@ -843,7 +845,8 @@ func printPlan(ctx context.Context, sess *yamux.Session, cfg *config.Config, p a
 		{"Agent", agentName},
 		{"Autonomy", cfg.String("autonomy")},
 		{"Logins", strings.Join(p.Credentials, ", ")},
-		{"Profile", profile},
+		{"Profile", cmp.Or(plan.Profile, "none")},
+		{"GitHub", cmp.Or(plan.GitHub, "none")},
 		{"Egress", egress},
 		{"Private targets", allow},
 	}

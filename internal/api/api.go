@@ -80,6 +80,12 @@ const (
 	ProfileRm      = "auth.profile_rm"
 	ProfileDefault = "auth.profile_default"
 	ModelsList     = "models.list"
+	// GitHub accounts: a project is linked to one, and its boxes use it.
+	GitHubList   = "github.list"
+	GitHubAdd    = "github.add"
+	GitHubUpdate = "github.update"
+	GitHubRm     = "github.rm"
+	GitHubMain   = "github.main"
 
 	ImageBuild            = "image.build"             // hutchd only
 	ImageRemoveDiagnostic = "image.remove_diagnostic" // hutchd only; temporary doctor images
@@ -93,6 +99,7 @@ const (
 	ProjectConfirm   = "project.confirm"
 	ProjectRm        = "project.rm"
 	ProjectProfile   = "project.profile"
+	ProjectGitHub    = "project.github"
 	ProjectList      = "project.list"
 	SecretsGet       = "secrets.get"
 	SecretsPut       = "secrets.put"
@@ -244,6 +251,10 @@ type Plan struct {
 	Why      string   `json:"why"`
 	Class    string   `json:"class,omitempty"`
 	Warnings []string `json:"warnings,omitempty"`
+	// Profile is the credential profile the box would take, and GitHub the
+	// account it would use.
+	Profile string `json:"profile"`
+	GitHub  string `json:"github,omitempty"`
 }
 
 // ResizeParams changes a box's size; zero values keep what it has.
@@ -591,10 +602,13 @@ type Box struct {
 	Project    string    `json:"project,omitempty"`
 	// Profile is the credential profile its logins come from; empty for a box
 	// granted none.
-	Profile string  `json:"profile,omitempty"`
-	Kind    BoxKind `json:"kind,omitempty"`
-	Branch  string  `json:"branch,omitempty"`
-	Base    string  `json:"base,omitempty"`
+	Profile string `json:"profile,omitempty"`
+	// GitHub is the account it uses, its project's or the main one without a
+	// project; empty for a box without GitHub.
+	GitHub string  `json:"github,omitempty"`
+	Kind   BoxKind `json:"kind,omitempty"`
+	Branch string  `json:"branch,omitempty"`
+	Base   string  `json:"base,omitempty"`
 	// Changes and Unpushed are uncommitted files and commits on no remote, from the
 	// box's latest report; Added and Removed are that work's lines.
 	Changes  int `json:"changes,omitempty"`
@@ -693,10 +707,27 @@ type Project struct {
 	Peaks *Peaks `json:"peaks,omitempty"` // measured in the latest template build
 	// Confirmed identifies the project settings last confirmed in the project form.
 	Confirmed string `json:"confirmed,omitempty"`
-	// Profile is the credential profile its boxes take, unless a box names
-	// another; empty is the default profile.
-	Profile string `json:"profile,omitempty"`
+	// Profile is the credential profile set on the project; empty takes its
+	// GitHub account's, else the default one. BoxProfile is the one that comes
+	// to, which new boxes take unless they name another, and ProfileFrom where
+	// it's from.
+	Profile     string        `json:"profile,omitempty"`
+	BoxProfile  string        `json:"box_profile,omitempty"`
+	ProfileFrom ProfileSource `json:"profile_from,omitempty"`
+	// GitHub is the account its boxes use, by username; empty is none.
+	GitHub string `json:"github,omitempty"`
+	// GitHubNote says how its account was chosen, when it was just added.
+	GitHubNote string `json:"github_note,omitempty"`
 }
+
+// ProfileSource is where a project's credential profile comes from.
+type ProfileSource string
+
+const (
+	ProfileFromProject ProfileSource = "project"
+	ProfileFromGitHub  ProfileSource = "github"
+	ProfileFromDefault ProfileSource = "default"
+)
 
 type ConfirmParams struct {
 	Project  string `json:"project"`
@@ -766,8 +797,11 @@ type TemplateParams struct {
 type ProjectParams struct {
 	Project string `json:"project"`
 	// Profile is the credential profile its boxes take. Empty leaves it as it
-	// is for project.init, and follows the default profile for project.profile.
+	// is for project.init, and clears it for project.profile.
 	Profile string `json:"profile,omitempty"`
+	// GitHub is the account its boxes use. Empty lets project.init pick one that
+	// can push, for a new project, and is none for project.github.
+	GitHub string `json:"github,omitempty"`
 }
 
 // TemplateRmParams names a template version to remove. Force removes one that
@@ -841,13 +875,10 @@ type AuthStatusParams struct {
 }
 
 // CredentialProfile is a named set of logins, API keys and custom providers.
-// A box or project takes exactly one. GitName and GitEmail, when set, replace
-// the user layer's Git identity in its boxes.
+// A box takes exactly one. GitHub is apart from them (GitHubAccount).
 type CredentialProfile struct {
-	Name     string `json:"name"`
-	Default  bool   `json:"default,omitempty"`
-	GitName  string `json:"git_name,omitempty"`
-	GitEmail string `json:"git_email,omitempty"`
+	Name    string `json:"name"`
+	Default bool   `json:"default,omitempty"`
 	// DefaultAgent runs in its boxes when a thread or run names none (empty:
 	// claude); Models is each agent's model when one names none, by agent.
 	DefaultAgent string            `json:"default_agent,omitempty"`
@@ -862,17 +893,51 @@ type CredentialProfilesResult struct {
 
 // ProfileParams names a profile for create, update, rm and default. Create
 // takes CopyFrom (its API keys, custom providers, default agent and models,
-// never OAuth logins); create and update take the Git identity and defaults,
+// never OAuth logins); create and update take the defaults,
 // where nil leaves a field as it is and "" clears it, and update takes Rename.
 // Models changes only the agents it names; "" removes one's model.
 type ProfileParams struct {
 	Name         string            `json:"name"`
 	CopyFrom     string            `json:"copy_from,omitempty"`
 	Rename       string            `json:"rename,omitempty"`
-	GitName      *string           `json:"git_name,omitempty"`
-	GitEmail     *string           `json:"git_email,omitempty"`
 	DefaultAgent *string           `json:"default_agent,omitempty"`
 	Models       map[string]string `json:"models,omitempty"`
+}
+
+// GitHubAccount is a GitHub account hutchd is signed in to, known by its
+// username. GitName and GitEmail are its boxes' commit identity, and Profile,
+// when set, the credential profile its projects take.
+type GitHubAccount struct {
+	Login    string    `json:"login"`
+	Main     bool      `json:"main,omitempty"`
+	GitName  string    `json:"git_name"`
+	GitEmail string    `json:"git_email"`
+	Profile  string    `json:"profile,omitempty"`
+	Created  time.Time `json:"created"`
+	Updated  time.Time `json:"updated"` // its last sign-in
+}
+
+// GitHubAccounts is every account; boxes without a project use Main.
+type GitHubAccounts struct {
+	Main     string          `json:"main"`
+	Accounts []GitHubAccount `json:"accounts"`
+}
+
+// GitHubSignIn is the account a sign-in was for, and the projects without an
+// account that it linked.
+type GitHubSignIn struct {
+	GitHubAccount
+	Linked []string `json:"linked"`
+}
+
+// GitHubParams names an account for update, rm and main; update sets the fields
+// that aren't nil. Add takes only Token.
+type GitHubParams struct {
+	Login    string  `json:"login,omitempty"`
+	Token    string  `json:"token,omitempty"`
+	GitName  *string `json:"git_name,omitempty"`
+	GitEmail *string `json:"git_email,omitempty"`
+	Profile  *string `json:"profile,omitempty"`
 }
 
 // AuthEntry reports the non-secret status and health of one stored login,
@@ -895,6 +960,8 @@ type AuthEntry struct {
 	// Account is who an OAuth login is for, an email or a username, when it
 	// says. Not a secret.
 	Account string `json:"account,omitempty"`
+	// Linked is the projects a sign-in to GitHub (gh) linked to the account.
+	Linked []string `json:"linked,omitempty"`
 }
 
 type AuthStatusResult struct {
@@ -1388,8 +1455,8 @@ type BootParams struct {
 	// Credentials are the logins the box is granted, as for a fork. Unset (null)
 	// grants all of them; an empty list grants none.
 	Credentials []string `json:"credentials"`
-	// Profile is the credential profile the grants are in; empty is the
-	// default profile.
+	// Profile is the credential profile the grants are in; empty is the main
+	// GitHub account's, else the default profile.
 	Profile string `json:"profile,omitempty"`
 	// Agents makes it a box to work in, with every agent: of the default image,
 	// a fork of the machine's default template; of another, installed at boot.
@@ -1412,7 +1479,7 @@ type ForkParams struct {
 	// Logins the box gets ("*": all), resolved from the project's grants.
 	Credentials []string `json:"credentials,omitempty"`
 	// Profile is the credential profile they're in: empty keeps a fork's
-	// source's, or takes the project's, or the default profile.
+	// source's, or takes the project's, its GitHub account's, or the default.
 	Profile string          `json:"profile,omitempty"`
 	Allow   []string        `json:"allow,omitempty"`
 	Egress  keys.EgressMode `json:"egress,omitempty"`

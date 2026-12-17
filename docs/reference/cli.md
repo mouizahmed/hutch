@@ -25,7 +25,7 @@ hutch cloud [<dir>] [flags]
 | `--agent <string>` | only hand over this agent's session |
 | `--name <string>` | box name (default: generated) |
 | `--no-session` | move only the code; start a new agent |
-| `--profile <string>` | credential profile the box's logins, default agent and model come from (default: the project's, else the default profile) |
+| `--profile <string>` | credential profile the box's logins, default agent and model come from (default: the project's, else its GitHub account's, else the default profile) |
 
 ### hutch command
 
@@ -193,7 +193,7 @@ hutch new ["<prompt>"] [flags]
 | `--model <string>` | the agent's model, like opus or gpt-6.1-sol (default: the credential profile's for the agent, else the agent's own) |
 | `--name <string>` | box name (default: generated, like quiet-fox) |
 | `--on <string>` | the machine to start it on (hutch machine lists them); it queues there while that machine is full |
-| `--profile <string>` | credential profile the box's logins, default agent and model come from (default: a fork's source's, else the project's, else the default profile) |
+| `--profile <string>` | credential profile the box's logins, default agent and model come from (default: a fork's source's, else the project's, else its GitHub account's, else the default profile) |
 | `--provider <string>` | custom provider configured via hutch auth provider add |
 | `--ttl <string>` | remove the box after this long, running or asleep, with its snapshots (like 1h or 2d) |
 
@@ -278,7 +278,7 @@ hutch run <box> "<prompt>" | run --push <dir> [flags] -- <command> [args...]
 | `--model <string>` | the agent's model (default: the box's credential profile's for the agent, else the agent's own) |
 | `--name <string>` | with `--push`: the box's name (default: generated) |
 | `--on <string>` | with `--push`: the machine to start the box on |
-| `--profile <string>` | with `--push`: credential profile the box's logins come from (default: the default profile) |
+| `--profile <string>` | with `--push`: credential profile the box's logins come from (default: the main GitHub account's, else the default profile) |
 | `--provider <string>` | custom provider configured via hutch auth provider add |
 | `--push <string>` | run the command after -- in a new box with this folder copied into /workspace, then remove the box |
 | `--resume <string>` | resume an existing headless agent session ID |
@@ -413,11 +413,26 @@ hutch init [flags]
 
 | Flag | |
 | --- | --- |
-| `--profile <string>` | credential profile the project's boxes take (default: the default profile; unchanged for a project already set up) |
+| `--profile <string>` | credential profile the project's boxes take (default: its GitHub account's, else the default profile; unchanged for a project already set up) |
 
 ### hutch project
 
 Manage projects on the machine.
+
+### hutch project github
+
+Show or set the GitHub account a project's boxes use (default: this repository).
+
+They clone, push, run gh and commit as that account. Running boxes switch at once, and sleeping ones when they wake. `--unset` leaves the project without one.
+
+```text
+hutch project github [<account>] [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--project <string>` | project ID or slug (default: this repository) |
+| `--unset` | leave the project without a GitHub account |
 
 ### hutch project ls
 
@@ -437,7 +452,7 @@ Also: `list`.
 
 Show or set the credential profile a project's boxes take (default: this repository).
 
-New boxes and template builds use the change; existing boxes keep the profile they were made with. `--unset` makes the project follow the default profile, whichever that is.
+New boxes and template builds use the change; existing boxes keep the profile they were made with. `--unset` makes the project follow its GitHub account's profile, else the default one, whichever that is.
 
 ```text
 hutch project profile [<profile>] [flags]
@@ -446,7 +461,7 @@ hutch project profile [<profile>] [flags]
 | Flag | |
 | --- | --- |
 | `--project <string>` | project ID or slug (default: this repository) |
-| `--unset` | follow the default profile |
+| `--unset` | follow its GitHub account's profile, else the default one |
 
 ### hutch project rm
 
@@ -608,7 +623,7 @@ Also: `delete`.
 
 Manage credential profiles and the logins in them.
 
-A credential profile (default, work, ci, ...) holds a whole set of agent logins, API keys and custom providers, with its own default agent, models and Git identity. A box or project takes one profile's logins, never a mix: hutch new `--profile` work. `--profile` here picks the profile to change or show; without it, the default profile.
+A credential profile (default, work, ci, ...) holds a whole set of agent logins, API keys and custom providers, with its own default agent and models. A box takes one profile's logins, never a mix: hutch new `--profile` work. `--profile` here picks the profile to change or show; without it, the default profile. GitHub accounts are apart from profiles: see hutch github.
 
 | Flag | |
 | --- | --- |
@@ -648,7 +663,7 @@ hutch auth login <adapter> [flags]
 
 Manage credential profiles.
 
-Each profile holds its own agent logins, API keys and custom providers, and optionally a Git identity, default agent and models. A box or project takes exactly one profile (hutch new `--profile` work); the starred one is the default. A profile without its own GitHub login gives its boxes none.
+Each profile holds its own agent logins, API keys and custom providers, and optionally a default agent and models. A box takes exactly one profile (hutch new `--profile` work); the starred one is the default. GitHub is apart from them: see hutch github.
 
 ### hutch auth profile default
 
@@ -684,13 +699,11 @@ hutch auth profile new <name> [flags]
 | --- | --- |
 | `--copy-from <string>` | copy this profile's API keys, custom providers, default agent and models (not its OAuth logins) |
 | `--default-agent <string>` | agent its boxes run when a thread names none (empty: claude) |
-| `--git-email <string>` | Git author email in its boxes (empty: your global Git identity) |
-| `--git-name <string>` | Git author name in its boxes (empty: your global Git identity) |
 | `--model <stringArray>` | an agent's model when a thread names none, as agent=model; agent= removes it (repeatable) |
 
 ### hutch auth profile rename
 
-Rename a credential profile; boxes and projects that take it move with it.
+Rename a credential profile; boxes, projects and GitHub accounts that take it move with it.
 
 ```text
 hutch auth profile rename <name> <new-name>
@@ -698,7 +711,7 @@ hutch auth profile rename <name> <new-name>
 
 ### hutch auth profile rm
 
-Delete a credential profile and every login in it. The default profile, and one boxes or projects still take, can't be deleted.
+Delete a credential profile and every login in it. The default profile, and one boxes, projects or GitHub accounts still take, can't be deleted.
 
 ```text
 hutch auth profile rm <name>
@@ -706,7 +719,7 @@ hutch auth profile rm <name>
 
 ### hutch auth profile set
 
-Set a credential profile's Git identity, default agent or models.
+Set a credential profile's default agent or models.
 
 ```text
 hutch auth profile set <name> [flags]
@@ -715,8 +728,6 @@ hutch auth profile set <name> [flags]
 | Flag | |
 | --- | --- |
 | `--default-agent <string>` | agent its boxes run when a thread names none (empty: claude) |
-| `--git-email <string>` | Git author email in its boxes (empty: your global Git identity) |
-| `--git-name <string>` | Git author name in its boxes (empty: your global Git identity) |
 | `--model <stringArray>` | an agent's model when a thread names none, as agent=model; agent= removes it (repeatable) |
 
 ### hutch auth provider
@@ -941,9 +952,75 @@ hutch doctor [flags]
 | --- | --- |
 | `--template` | build the committed project twice in temporary boxes, compare fingerprints, and check declared MCP servers |
 
+### hutch github
+
+Manage the GitHub accounts your projects use.
+
+Each account is known by its GitHub username, and holds a login and the name and email its commits carry. A project is linked to one account (hutch project github), and its boxes clone, push, run gh and commit as that account. Boxes without a project use the main account, starred in the list.
+
+### hutch github login
+
+Sign in to a GitHub account, or replace its login (same as hutch login gh).
+
+It opens GitHub's own sign-in, so sign in there as the account you want first. Projects without an account are linked to this one if it can push to them.
+
+```text
+hutch github login [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--token-stdin` | read a GitHub token from stdin instead of signing in with a code |
+
+### hutch github ls
+
+List GitHub accounts; * marks the main one.
+
+```text
+hutch github ls [flags]
+```
+
+Also: `list`.
+
+| Flag | |
+| --- | --- |
+| `--json` | print as JSON |
+
+### hutch github main
+
+Make an account the main one, which boxes without a project use.
+
+```text
+hutch github main <account>
+```
+
+### hutch github rm
+
+Sign out of a GitHub account. One that projects use can't be removed, nor the main one while there are others.
+
+```text
+hutch github rm <account>
+```
+
+### hutch github set
+
+Set the name and email of an account's commits, or the credential profile its projects take.
+
+```text
+hutch github set <account> [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--git-email <string>` | author email of commits in its boxes |
+| `--git-name <string>` | author name of commits in its boxes |
+| `--profile <string>` | credential profile its projects take when they name none (empty: the default profile) |
+
 ### hutch login
 
 Log in to agents and GitHub: hutchd signs in to each one itself.
+
+gh signs in to a GitHub account, and again to another one (hutch github lists them).
 
 ```text
 hutch login [<agent>...] [flags]
@@ -951,7 +1028,7 @@ hutch login [<agent>...] [flags]
 
 | Flag | |
 | --- | --- |
-| `--profile <string>` | credential profile to sign in to (default: the default profile) |
+| `--profile <string>` | credential profile to sign in to agents in (default: the default profile) |
 
 ### hutch machine
 

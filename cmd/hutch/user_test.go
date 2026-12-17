@@ -111,7 +111,6 @@ func TestMissingLogins(t *testing.T) {
 	got := missingLogins(set, []api.AuthEntry{
 		{Name: "claude", Health: auth.HealthExpired}, // it refreshes by itself
 		{Name: "codex", Health: auth.HealthRevoked},
-		{Name: "gh", Health: auth.HealthAPIKey},
 		{Name: "agy", Health: auth.HealthMissing},
 	})
 	for name, want := range map[string]bool{"claude": false, "gh": false, "codex": true, "agy": true, "opencode": true} {

@@ -17,11 +17,11 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// Credential profiles. Each holds a whole set of logins, API keys and custom
-// providers, kept as profile → login (an agent, "provider/<name>", or an
+// Credential profiles. Each holds a whole set of agent logins, API keys and
+// custom providers, kept as profile → login (an agent, "provider/<name>", or an
 // agent's key slot) → account. There is one account per login for now
 // (primaryAccount); the account level is there so a login can hold more
-// without another change to how they're kept.
+// without another change to how they're kept. GitHub is apart (github.go).
 //
 // A box takes exactly one profile: its grants are qualified with it
 // ("work:*", "work:claude"), and so are the logins in the keys proxy's table
@@ -216,36 +216,63 @@ func (s *Server) boxProfile(box string) string {
 	return prof
 }
 
-// grantsFor qualifies requested grants with the profile a box takes: the one
-// it asks for, else its fork source's, else its project's, else the default.
+// projectBoxProfile is the profile a project's boxes take and where it comes
+// from: the project's own, else its GitHub account's, else the default one. A
+// box without a project ("") goes by the main account.
+func (s *Server) projectBoxProfile(project string) (string, api.ProfileSource, error) {
+	if project != "" {
+		// A project that isn't there is refused where the box is made.
+		if p, err := s.store.project(project); err == nil && p.Profile != "" {
+			return p.Profile, api.ProfileFromProject, nil
+		}
+	}
+	a, err := s.projectAccount(project)
+	if err != nil {
+		return "", "", err
+	}
+	if a != nil && a.Profile != "" {
+		return a.Profile, api.ProfileFromGitHub, nil
+	}
+	def, err := s.resolveProfile("")
+	return def, api.ProfileFromDefault, err
+}
+
+// pickProfile is the profile a box takes: the one it asks for, else its fork
+// source's, else its project's, else its GitHub account's, else the default.
+func (s *Server) pickProfile(asked, source, project string) (string, api.ProfileSource, error) {
+	if asked = strings.TrimSpace(asked); asked != "" {
+		p, err := s.resolveProfile(asked)
+		return p, "", err
+	}
+	if source != "" {
+		if p := s.boxProfile(source); p != "" {
+			return p, "", nil
+		}
+		if b, err := s.store.box(source); err == nil && project == "" {
+			project = b.Project
+		}
+	}
+	return s.projectBoxProfile(project)
+}
+
+// grantsFor qualifies requested grants with the profile a box takes (pickProfile).
 func (s *Server) grantsFor(creds []string, profile, source, project string) ([]string, error) {
 	if creds == nil {
 		return nil, nil
 	}
+	p, from, err := s.pickProfile(profile, source, project)
+	if err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(profile) != "" {
 		// A profile asked for by name takes the grants, whichever profile a
 		// fork source's were in.
-		p, err := s.resolveProfile(profile)
-		if err != nil {
+		creds = unqualifiedGrants(creds)
+	} else if named := keys.GrantProfile(creds); named != "" && (from == api.ProfileFromGitHub || from == api.ProfileFromDefault) {
+		// Grants that already name a profile keep it.
+		if p, err = s.resolveProfile(named); err != nil {
 			return nil, err
 		}
-		return qualifyGrants(unqualifiedGrants(creds), p)
-	}
-	if source != "" {
-		profile = s.boxProfile(source)
-	}
-	if profile == "" && project != "" {
-		if p, err := s.store.project(project); err == nil {
-			profile = p.Profile
-		}
-	}
-	if profile == "" {
-		// Grants that already name a profile keep it.
-		profile = keys.GrantProfile(creds)
-	}
-	p, err := s.resolveProfile(profile)
-	if err != nil {
-		return nil, err
 	}
 	return qualifyGrants(creds, p)
 }
@@ -267,18 +294,8 @@ func (s *Server) credentialProfiles() (api.CredentialProfilesResult, error) {
 	return out, nil
 }
 
-// applyProfileFields sets what p changes of prof: its Git identity, default
-// agent and models.
+// applyProfileFields sets what p changes of prof: its default agent and models.
 func (s *Server) applyProfileFields(prof *api.CredentialProfile, p api.ProfileParams) error {
-	if err := validGitIdentity(p.GitName, p.GitEmail); err != nil {
-		return err
-	}
-	if p.GitName != nil {
-		prof.GitName = strings.TrimSpace(*p.GitName)
-	}
-	if p.GitEmail != nil {
-		prof.GitEmail = strings.TrimSpace(*p.GitEmail)
-	}
 	if p.DefaultAgent == nil && len(p.Models) == 0 {
 		return nil
 	}
@@ -382,7 +399,6 @@ func (s *Server) createProfile(ctx context.Context, p api.ProfileParams) (api.Cr
 	}
 	prof := api.CredentialProfile{Name: name, Created: time.Now().UTC()}
 	if from != "" {
-		// Its defaults come along; the Git identity is the new profile's own.
 		src := c.Profiles[c.find(from)]
 		prof.DefaultAgent, prof.Models = src.DefaultAgent, maps.Clone(src.Models)
 	}
@@ -437,8 +453,8 @@ func (s *Server) profileUpdate(ctx context.Context, params json.RawMessage, _ *r
 	return s.updateProfile(ctx, p)
 }
 
-// updateProfile renames a profile, moving its logins, the boxes and projects
-// that take it, and sets its Git identity.
+// updateProfile renames a profile, moving its logins and the boxes, projects
+// and GitHub accounts that take it, and sets its defaults.
 func (s *Server) updateProfile(ctx context.Context, p api.ProfileParams) (api.CredentialProfile, error) {
 	name := strings.TrimSpace(p.Name)
 	to := strings.TrimSpace(p.Rename)
@@ -504,13 +520,23 @@ func (s *Server) updateProfile(ctx context.Context, p api.ProfileParams) (api.Cr
 
 // moveProfile renames profile from to to, with the catalog c that says so: its
 // logins, the grants of the boxes and template versions that take it, and its
-// projects move together or not at all. Called with keysMu.
+// projects and GitHub accounts move together or not at all. Called with keysMu.
 func (s *Server) moveProfile(c profileCatalog, from, to string) error {
 	parts, err := s.store.layerParts(profileParts(from))
 	if err != nil {
 		return err
 	}
 	put := map[string][]byte{profilesPart: c.encode()}
+	gh, err := s.githubAccounts()
+	if err != nil {
+		return err
+	}
+	for i := range gh.Accounts {
+		if gh.Accounts[i].Profile == from {
+			gh.Accounts[i].Profile = to
+			put[githubPart] = gh.encode()
+		}
+	}
 	var del []string
 	for name, p := range parts {
 		content := p.content
@@ -555,7 +581,7 @@ func (s *Server) profileRm(ctx context.Context, params json.RawMessage, _ *rpc.O
 }
 
 // removeProfile deletes a profile and every login in it. The default profile,
-// and one boxes or projects still take, stay.
+// and one boxes, projects or GitHub accounts still take, stay.
 func (s *Server) removeProfile(ctx context.Context, name string) error {
 	name = strings.TrimSpace(name)
 	s.keysMu.Lock()
@@ -575,7 +601,7 @@ func (s *Server) removeProfile(ctx context.Context, name string) error {
 	}
 	if users := s.profileUsers(name); len(users) > 0 {
 		s.keysMu.Unlock()
-		return rpc.Errorf(rpc.Conflict, "credential profile %s is in use by %s; remove those boxes, and give those projects another profile (hutch project profile), first", name, strings.Join(users, ", "))
+		return rpc.Errorf(rpc.Conflict, "credential profile %s is in use by %s; remove those boxes, and give those projects (hutch project profile) and GitHub accounts (hutch github set --profile) another profile, first", name, strings.Join(users, ", "))
 	}
 	parts, err := s.store.layerParts(profileParts(name))
 	if err != nil {
@@ -599,9 +625,9 @@ func (s *Server) removeProfile(ctx context.Context, name string) error {
 	return nil
 }
 
-// profileUsers names the boxes and projects that take a profile, at most a few.
-// A template version built in one doesn't count: its boxes take their project's
-// profile, and it couldn't be moved to another.
+// profileUsers names the boxes, projects and GitHub accounts that take a
+// profile, at most a few. A template version built in one doesn't count: its
+// boxes take their project's profile, and it couldn't be moved to another.
 func (s *Server) profileUsers(name string) []string {
 	var users []string
 	if all, err := s.store.allBoxCredentials(); err == nil {
@@ -617,6 +643,13 @@ func (s *Server) profileUsers(name string) []string {
 	if projects, err := s.store.projectsWithProfile(name); err == nil {
 		for _, p := range projects {
 			users = append(users, "project "+p)
+		}
+	}
+	if c, err := s.githubAccounts(); err == nil {
+		for _, a := range c.Accounts {
+			if a.Profile == name {
+				users = append(users, "GitHub account "+a.Login)
+			}
 		}
 	}
 	if len(users) > 5 {
@@ -652,28 +685,21 @@ func (s *Server) setDefaultProfile(name string) (api.CredentialProfilesResult, e
 	return s.credentialProfiles()
 }
 
-// profileGitIdentity is the Git name and email a profile's boxes commit as,
-// each falling back to the user layer's.
-func (s *Server) profileGitIdentity(profile, name, email string) (string, string) {
-	c, err := s.profileCatalog()
-	if err != nil {
-		return name, email
-	}
-	if i := c.find(profile); i >= 0 {
-		if c.Profiles[i].GitName != "" {
-			name = c.Profiles[i].GitName
-		}
-		if c.Profiles[i].GitEmail != "" {
-			email = c.Profiles[i].GitEmail
-		}
-	}
-	return name, email
-}
-
-// dropLegacyLogins deletes the logins kept before credential profiles: they
-// aren't moved into one, so they're signed in to again under a profile.
+// dropLegacyLogins deletes the logins kept before credential profiles, and the
+// GitHub logins kept in them before GitHub accounts: they aren't moved, so
+// they're signed in to again.
 func (s *Server) dropLegacyLogins() error {
 	var del []string
+	profiles, err := s.store.layerParts(profilePrefix)
+	if err != nil {
+		return err
+	}
+	for name := range profiles {
+		// profile/<profile>/<login, auth or meta>/gh/...
+		if f := strings.Split(name, "/"); len(f) > 3 && f[3] == githubAdapter {
+			del = append(del, name)
+		}
+	}
 	for _, prefix := range []string{credentialsPrefix, keysPrefix, "auth/"} {
 		parts, err := s.store.layerParts(prefix)
 		if err != nil {
@@ -710,7 +736,7 @@ func (s *Server) qualifyLegacyGrants() error {
 	if err != nil {
 		return err
 	}
-	set, err := s.adapters()
+	set, err := s.allAdapters()
 	if err != nil {
 		set = agents.Builtin()
 	}
@@ -748,16 +774,13 @@ func unqualified(g string) string {
 // requestProfile is the profile a box asked for would take, for checks made
 // before it exists.
 func (s *Server) requestProfile(req createBoxHTTPRequest) string {
-	if req.Profile != "" {
-		return req.Profile
+	project := req.Project
+	if project != "" {
+		project = s.resolveProjectRef(project)
 	}
-	if src := cmp.Or(req.FromBox, req.From); src != "" {
-		return s.boxProfile(src)
+	p, _, err := s.pickProfile(req.Profile, cmp.Or(req.FromBox, req.From), project)
+	if err != nil {
+		return req.Profile // refused where it's used, with its name
 	}
-	if req.Project != "" {
-		if p, err := s.store.project(s.resolveProjectRef(req.Project)); err == nil {
-			return p.Profile
-		}
-	}
-	return ""
+	return p
 }

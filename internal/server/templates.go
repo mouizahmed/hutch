@@ -38,17 +38,50 @@ func (s *Server) projectInit(ctx context.Context, params json.RawMessage, _ *rpc
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	return s.addProjectWithProfile(p.Project, p.Profile)
+	return s.addProject(ctx, p)
 }
 
-// addProjectWithProfile registers a project, taking profile ("" leaves an
-// existing project's as it is).
-func (s *Server) addProjectWithProfile(id, profile string) (api.Project, error) {
-	proj, err := s.store.addProject(id, slugFor(id))
-	if err != nil || strings.TrimSpace(profile) == "" {
+// addProject registers a project with its credential profile and GitHub
+// account. Unnamed, both stay as they are for one already there, and a new one
+// is linked to the account that can push to its repository.
+func (s *Server) addProject(ctx context.Context, p api.ProjectParams) (api.Project, error) {
+	account, note := "", ""
+	if _, err := s.store.project(p.Project); rpc.KindOf(err) == rpc.NotFound && strings.TrimSpace(p.GitHub) == "" {
+		if account, note, err = s.accountForRepo(ctx, p.Project); err != nil {
+			return api.Project{}, err
+		}
+	}
+	proj, err := s.store.addProject(p.Project, slugFor(p.Project))
+	if err != nil {
 		return proj, err
 	}
-	return s.setProjectProfile(proj.ID, profile)
+	if account != "" {
+		if _, err := s.linkProject(proj.ID, account); err != nil {
+			return proj, err
+		}
+	}
+	if strings.TrimSpace(p.GitHub) != "" {
+		if _, err := s.setProjectGitHub(ctx, proj.ID, p.GitHub); err != nil {
+			return proj, err
+		}
+	}
+	if strings.TrimSpace(p.Profile) != "" {
+		if _, err := s.setProjectProfile(proj.ID, p.Profile); err != nil {
+			return proj, err
+		}
+	}
+	proj, err = s.project(proj.ID)
+	proj.GitHubNote = note
+	return proj, err
+}
+
+// project is a project with the credential profile its boxes take.
+func (s *Server) project(id string) (api.Project, error) {
+	p, err := s.store.project(id)
+	if err == nil {
+		p.BoxProfile, p.ProfileFrom, err = s.projectBoxProfile(p.ID)
+	}
+	return p, err
 }
 
 func (s *Server) projectConfirm(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
@@ -228,7 +261,7 @@ for p in $(pgrep -u dev); do s=$(ps -o sid= -p $p | tr -d ' '); case "$keep" in 
 // bootTemplateBuild cold boots the project's template box from its image (built
 // first when the recipe changed) with the repository cloned at /workspace.
 func (s *Server) bootTemplateBuild(ctx context.Context, proj api.Project, p api.TemplateParams, id string, stdout, stderr io.Writer, diagnostic bool) (api.Box, *workerConn, error) {
-	// A build takes the project's credential profile, as its boxes do.
+	// A build takes the credential profile the project's boxes do.
 	var err error
 	if p.Credentials, err = s.grantsFor(p.Credentials, p.Profile, "", proj.ID); err != nil {
 		return api.Box{}, nil, err
@@ -275,8 +308,13 @@ func (s *Server) bootTemplateBuild(ctx context.Context, proj api.Project, p api.
 	step(stdout, "clone %s", p.CloneURL)
 	var msg bytes.Buffer
 	if err := s.run(ctx, w, id, api.ExecParams{Argv: []string{"git", "clone", "-q", p.CloneURL, workspace}}, stdout, io.MultiWriter(stderr, &msg)); err != nil {
-		if strings.Contains(msg.String(), "could not read Username") {
-			err = fmt.Errorf("%w; a private repository needs a GitHub login: hutch login gh", err)
+		if _, ok := githubRepo(proj.ID); ok {
+			// The account may have changed since the build began.
+			if acct, _, aerr := s.boxGitHub(id); aerr == nil && acct != nil {
+				err = fmt.Errorf("%w; the project's GitHub account is %s: if that one can't see the repository, hutch project github <account>", err, acct.Login)
+			} else if aerr == nil {
+				err = fmt.Errorf("%w; the project has no GitHub account, which a private repository needs: hutch login gh, then hutch project github <account>", err)
+			}
 		}
 		return b, w, fmt.Errorf("clone: %w", err)
 	}
@@ -661,7 +699,7 @@ func (s *Server) projectList(ctx context.Context, _ json.RawMessage, _ *rpc.Out)
 	}
 	out := []api.Project{}
 	for _, id := range ids {
-		p, err := s.store.project(id)
+		p, err := s.project(id)
 		if err != nil {
 			return nil, err
 		}

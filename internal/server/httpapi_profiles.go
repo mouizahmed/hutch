@@ -57,9 +57,7 @@ func (s *Server) httpProfileCreate(w http.ResponseWriter, r *http.Request, _ *ap
 
 // profileUpdateHTTPRequest is a PATCH of a profile: the fields it names change.
 type profileUpdateHTTPRequest struct {
-	Rename       string            `json:"rename,omitempty" doc:"A new name; boxes and projects that take the profile move with it"`
-	GitName      *string           `json:"git_name,omitempty" doc:"Git author name in its boxes; empty uses the user layer's"`
-	GitEmail     *string           `json:"git_email,omitempty" doc:"Git author email in its boxes; empty uses the user layer's"`
+	Rename       string            `json:"rename,omitempty" doc:"A new name; boxes, projects and GitHub accounts that take the profile move with it"`
 	DefaultAgent *string           `json:"default_agent,omitempty" doc:"Agent its boxes run when a thread names none; empty is claude"`
 	Models       map[string]string `json:"models,omitempty" doc:"Each named agent's model when a thread names none; an empty value removes it"`
 }
@@ -71,7 +69,7 @@ func (s *Server) httpProfileUpdate(w http.ResponseWriter, r *http.Request, _ *ap
 		return
 	}
 	prof, err := s.updateProfile(r.Context(), api.ProfileParams{Name: r.PathValue("name"), Rename: body.Rename,
-		GitName: body.GitName, GitEmail: body.GitEmail, DefaultAgent: body.DefaultAgent, Models: body.Models})
+		DefaultAgent: body.DefaultAgent, Models: body.Models})
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -103,7 +101,7 @@ func (s *Server) httpProfileDefault(w http.ResponseWriter, r *http.Request, _ *a
 
 type projectProfileHTTPRequest struct {
 	Project string `json:"project" doc:"Project ID or slug"`
-	Profile string `json:"profile" doc:"Credential profile its boxes take; empty is the default profile"`
+	Profile string `json:"profile" doc:"Credential profile its boxes take; empty is its GitHub account's, else the default profile"`
 }
 
 // httpProjectProfile sets the credential profile a project's boxes take.
@@ -126,8 +124,8 @@ func (s *Server) projectProfile(_ context.Context, p api.ProjectParams, _ *rpc.O
 	return s.setProjectProfile(s.resolveProjectRef(p.Project), p.Profile)
 }
 
-// setProjectProfile sets the profile a project's boxes take: "" is the
-// default profile, whichever that is when a box is made.
+// setProjectProfile sets the profile a project's boxes take: "" is its GitHub
+// account's, else the default one, whichever that is when a box is made.
 func (s *Server) setProjectProfile(project, profile string) (api.Project, error) {
 	// So the profile can't be deleted in between.
 	s.keysMu.Lock()
@@ -141,7 +139,7 @@ func (s *Server) setProjectProfile(project, profile string) (api.Project, error)
 	if err := s.store.setProjectProfile(project, profile); err != nil {
 		return api.Project{}, err
 	}
-	return s.store.project(project)
+	return s.project(project)
 }
 
 // profileBody sets a request body's profile from its path, so the scoped

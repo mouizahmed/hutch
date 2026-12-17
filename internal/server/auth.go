@@ -143,6 +143,9 @@ func validEnvVarName(s string) bool {
 // of the name; it's chosen with --profile.
 func parseAuthTarget(raw, kind string) (id, adapter, slot string, err error) {
 	raw = strings.TrimSpace(raw)
+	if raw == githubAdapter && kind != "provider" {
+		return "", "", "", rpc.Errorf(rpc.Invalid, "GitHub isn't in credential profiles: sign in to an account with hutch login gh, and sign out with hutch github rm")
+	}
 	if kind == "provider" || strings.HasPrefix(raw, "provider/") {
 		name := strings.TrimPrefix(raw, "provider/")
 		if !validAuthToken(name) {
@@ -394,12 +397,6 @@ func (s *Server) authRecordFor(p *api.AuthSetParams) (authRecord, error) {
 // proxies and boxes.
 func (s *Server) storeAuth(ctx context.Context, rec authRecord, apiKey string) (api.AuthEntry, error) {
 	id := rec.ID
-	// Asked before taking the lock: GitHub can take a while to answer.
-	ghUser := ""
-	if id == "gh" {
-		ghUser = githubLogin(ctx, apiKey)
-	}
-
 	s.keysMu.Lock()
 	prof, err := s.resolveProfile(s.currentProfile(rec.Profile))
 	if err != nil {
@@ -430,19 +427,6 @@ func (s *Server) storeAuth(ctx context.Context, rec authRecord, apiKey string) (
 		authRecordPart(prof, id): recBytes,
 		authKeysPart(prof, id):   secBytes,
 	}
-	// If this is GitHub's default login, also synthesize ~/.config/gh/hosts.yml so
-	// both `gh` and `git push` work seamlessly using only the placeholder in boxes.
-	if id == "gh" {
-		ghFiles := synthesizeGHFiles(apiKey, ghUser)
-		ghData, _ := json.Marshal(ghFiles)
-		ghSecBytes, _ := json.Marshal([]keys.Secret{{Key: keys.Norm("oauth_token"), Real: apiKey, Placeholders: sec.Placeholders}})
-		updates[loginFilesPart(prof, "gh")] = ghData
-		updates[loginKeysPart(prof, "gh")] = ghSecBytes
-		if ghUser != "" {
-			meta, _ := json.Marshal(authMeta{Account: ghUser, Updated: time.Now().UTC()})
-			updates[authMetaPart(prof, "gh")] = meta
-		}
-	}
 	err = s.store.putLayerParts(updates)
 	s.keysMu.Unlock()
 	if err != nil {
@@ -450,7 +434,7 @@ func (s *Server) storeAuth(ctx context.Context, rec authRecord, apiKey string) (
 	}
 	s.loginWorks(profLogin(prof, id))
 	s.pushKeys(ctx, nil)
-	if id == "gh" || id == "agy" {
+	if id == "agy" {
 		s.pushLogin(ctx, prof, id)
 	}
 	s.pushAuthEnv(ctx, rec.grantLogin())
@@ -466,16 +450,6 @@ func (s *Server) storeAuth(ctx context.Context, rec authRecord, apiKey string) (
 		Hosts:    rec.Hosts,
 		Updated:  rec.Updated,
 	}, nil
-}
-
-// synthesizeGHFiles is gh's hosts.yml for a token, naming user when it's known,
-// as gh's own login does.
-func synthesizeGHFiles(token, user string) []guestproto.File {
-	yml := fmt.Sprintf("github.com:\n    oauth_token: %s\n    git_protocol: https\n", token)
-	if user != "" {
-		yml += fmt.Sprintf("    user: %s\n", user)
-	}
-	return []guestproto.File{{Path: "~/.config/gh/hosts.yml", Mode: 0o600, Data: []byte(yml)}}
 }
 
 func (s *Server) authRm(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
@@ -584,7 +558,7 @@ func (s *Server) authEnvForBox(creds []string) ([]string, error) {
 // logins of agents other than agent, which agent's thread mustn't see: OpenCode's
 // ANTHROPIC_API_KEY would otherwise stop Claude Code at "use this API key?" and
 // take over from its own login. A variable agent's own login sets stays, and so
-// do tools' logins, like gh's GH_TOKEN.
+// do logins of adapters that aren't agents.
 func (s *Server) foreignAuthEnv(creds []string, agent string, set agents.Set) ([]string, error) {
 	recs, err := s.grantedRecords(creds)
 	if err != nil {
@@ -1008,6 +982,14 @@ func (s *Server) startOAuth(ctx context.Context, p api.AuthOAuthStartParams) (*o
 		return nil, res, err
 	}
 	a := set[p.Adapter]
+	if p.Adapter == githubAdapter {
+		if p.Profile != "" {
+			return nil, res, oauthInputError{errors.New("GitHub isn't in credential profiles: sign in to it without one")}
+		}
+		if a, err = s.githubOAuth(); err != nil {
+			return nil, res, err
+		}
+	}
 	if a == nil {
 		return nil, res, oauthInputError{fmt.Errorf("unknown adapter %q", p.Adapter)}
 	}
@@ -1177,6 +1159,14 @@ func (s *Server) authOAuthComplete(ctx context.Context, params json.RawMessage, 
 }
 
 func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, tok *auth.Token) (api.AuthEntry, error) {
+	if sess.adapter == githubAdapter {
+		in, err := s.addGitHubAccount(ctx, tok.AccessToken)
+		if err != nil {
+			return api.AuthEntry{}, err
+		}
+		return api.AuthEntry{Name: githubAdapter, Adapter: githubAdapter, Kind: "oauth", Health: auth.HealthValid,
+			Updated: in.Updated, Account: in.Login, Linked: in.Linked}, nil
+	}
 	set, err := s.adapters()
 	if err != nil {
 		return api.AuthEntry{}, err
@@ -1188,12 +1178,10 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 	id := a.Name
 	now := time.Now().UTC()
 
-	// For gh, agy, Claude and Codex, hutchd writes the login files the tool's
+	// For agy, Claude and Codex, hutchd writes the login files the tool's
 	// own login would leave, so boxes use them exactly like a captured login.
 	var files []guestproto.File
 	switch id {
-	case "gh":
-		files = synthesizeGHFiles(tok.AccessToken, githubLogin(ctx, tok.AccessToken))
 	case "agy":
 		if files, err = agyLoginFiles(tok); err != nil {
 			return api.AuthEntry{}, err
@@ -1231,7 +1219,7 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		}
 		// A multi-provider agent's login is one more way in: OpenCode's ChatGPT
 		// login and its Anthropic key both stay.
-		if id != "gh" && len(a.APIKeys) == 0 {
+		if len(a.APIKeys) == 0 {
 			// As with a captured login, a new login supersedes a sealed API
 			// key for the same adapter, so the key doesn't shadow it.
 			_ = s.store.deleteLayerParts([]string{authRecordPart(prof, a.Name), authKeysPart(prof, a.Name)})
@@ -1281,9 +1269,7 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 	s.pushKeys(ctx, nil)
 	if files != nil {
 		s.pushLogin(ctx, prof, a.Name)
-		if id != "gh" {
-			s.pushAuthEnv(ctx, profLogin(prof, a.Name))
-		}
+		s.pushAuthEnv(ctx, profLogin(prof, a.Name))
 	}
 	return api.AuthEntry{
 		Name:      id,
@@ -1318,14 +1304,8 @@ func (s *Server) authStatus(_ context.Context, params json.RawMessage, _ *rpc.Ou
 }
 
 // recordAccount is who a login with an auth record is for: an OAuth login's
-// account as signed in, or for gh's API key the user its hosts.yml names.
-// API keys and providers have none.
-func (s *Server) recordAccount(r authRecord, credByPart map[string]api.Credentials) string {
-	if r.ID == "gh" {
-		if c, ok := credByPart["gh"]; ok {
-			return s.filesAccount(r.Profile, "gh", c.Files)
-		}
-	}
+// account as signed in. API keys and providers have none.
+func (s *Server) recordAccount(r authRecord) string {
 	if r.Kind != "oauth" {
 		return ""
 	}
@@ -1430,7 +1410,7 @@ func (s *Server) collectAuthStatus(prof string) ([]api.AuthEntry, error) {
 			Hosts:     r.Hosts,
 			ExpiresAt: exp,
 			Updated:   r.Updated,
-			Account:   s.recordAccount(r, credByPart),
+			Account:   s.recordAccount(r),
 		}
 	}
 

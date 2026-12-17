@@ -19,7 +19,6 @@ import (
 
 	"github.com/hashicorp/yamux"
 	"github.com/mouizahmed/hutch/internal/api"
-	"github.com/mouizahmed/hutch/internal/auth"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/headless"
 	"github.com/mouizahmed/hutch/internal/mcpserver"
@@ -953,7 +952,7 @@ func TestImageBootGetsUserLayer(t *testing.T) {
 		mu    sync.Mutex
 		wrote = map[string][]string{}
 	)
-	ok := func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return rpc.ExitCode(0), nil }
+	homes := newBoxHomes(t)
 	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "m1", CPUs: 32, MemMiB: 65536}, rpc.Mux{
 		api.BoxBoot: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
 			var p api.BootParams
@@ -961,7 +960,7 @@ func TestImageBootGetsUserLayer(t *testing.T) {
 			return api.Box{ID: p.ID, State: "running", Image: p.Image, VCPUs: p.VCPUs, MemMiB: p.MemMiB, Created: time.Now().UTC()}, nil
 		},
 		api.BoxGuestVersion: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return 4, nil },
-		api.BoxExec:         ok,
+		api.BoxExec:         homes.exec,
 		api.BoxFiles: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
 			var p api.FilesParams
 			_ = json.Unmarshal(raw, &p)
@@ -974,19 +973,9 @@ func TestImageBootGetsUserLayer(t *testing.T) {
 		},
 	}, nil)
 	// A gh login, as hutchd's own sign-in leaves it.
-	if _, err := s.storeHostOAuthToken(t.Context(), &oauthSession{adapter: "gh"}, &auth.Token{AccessToken: "gho_realtoken1234567890abcdef"}); err != nil {
-		t.Fatal(err)
-	}
-	ghLogin := func(id string) string {
-		mu.Lock()
-		defer mu.Unlock()
-		for _, f := range wrote[id] {
-			if strings.HasPrefix(f, "~/.config/gh/hosts.yml=") {
-				return f
-			}
-		}
-		return ""
-	}
+	newFakeGitHub(t)
+	signIn(t, s, aliceToken)
+	ghLogin := homes.hosts
 
 	raw, _ := json.Marshal(api.TokenCreateParams{Name: "admin", Scopes: []string{"admin"}})
 	res, err := s.tokenCreate(t.Context(), raw, nil)
@@ -1000,7 +989,7 @@ func TestImageBootGetsUserLayer(t *testing.T) {
 	if r.StatusCode != http.StatusCreated {
 		t.Fatalf("POST /v1/boxes = %d", r.StatusCode)
 	}
-	if f := ghLogin("api-box"); !strings.Contains(f, "gho_hutch") || strings.Contains(f, "realtoken") {
+	if f := ghLogin("api-box"); !strings.Contains(f, "gho_hutch") || strings.Contains(f, "real") {
 		t.Fatalf("API box's gh login = %q, want a placeholder", f)
 	}
 

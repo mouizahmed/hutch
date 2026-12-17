@@ -36,7 +36,7 @@ hutch config validate                  # check every layer against the schema
 | `idle_timeout` | project | `10m` | A box sleeps after this long without activity |
 | `base` | project | the default branch | Branch new boxes start from |
 | `autonomy` | user, project request | `full` | `full`: agents run without asking permission; `ask`: they ask |
-| `credentials` | user, project request | `["*"]` | Which of its credential profile's logins a box gets |
+| `credentials` | user, project request | `["*"]` | Which of its credential profile's logins a box gets, and with `gh`, its GitHub account's |
 
 Each agent's default model and your default agent are a [credential profile](agents.md#credential-profiles)'s: `hutch auth profile set <name> --default-agent codex --model codex=gpt-6.1-sol`. The `models.<agent>` setting and `default_agent` in your own config, from before profiles, are ignored.
 | `network.allow` | project request | none | Private `host:port` targets boxes may reach |
@@ -62,7 +62,7 @@ hutch config sync --theirs   # the machine's copy wins
 
 ## Grants
 
-A repository is code you may not have written, so its `hutch.toml` can only *request* the settings that give boxes access: `autonomy`, `credentials`, `network.allow`, and `network.egress`. A project gets what it asks for up to your own value, plus whatever you've granted that project. `credentials` lists logins (`gh`, `claude`), never a [credential profile](agents.md#credential-profiles): which profile a project takes is yours to choose, with `hutch project profile`.
+A repository is code you may not have written, so its `hutch.toml` can only *request* the settings that give boxes access: `autonomy`, `credentials`, `network.allow`, and `network.egress`. A project gets what it asks for up to your own value, plus whatever you've granted that project. `credentials` lists logins (`gh`, `claude`), never a [credential profile](agents.md#credential-profiles): which profile a project takes is yours to choose, with `hutch project profile`, and so is its GitHub account, with `hutch project github`.
 
 When a project asks for more, Hutch shows the difference before making a box, and asks whether to grant it. A grant is written to your user config, under `grants.<project>`, and applies to that project only. Without one, the box is made with what's already granted.
 

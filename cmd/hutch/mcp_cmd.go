@@ -183,7 +183,7 @@ func handoffTools(c *mcpConn) []mcpserver.LocalTool {
 					"dir":        str("Directory in the checkout (default: where hutch mcp runs)."),
 					"name":       str("Optional ID for the new sandbox."),
 					"agent":      str("Only hand over this agent's session."),
-					"profile":    str("Credential profile the sandbox's logins, default agent and model come from, as hutch_list_profiles names them. Omit for the project's, else the default profile."),
+					"profile":    str("Credential profile the sandbox's logins, default agent and model come from, as hutch_list_profiles names them. Omit for the project's, else its GitHub account's, else the default profile."),
 					"no_session": map[string]any{"type": "boolean", "description": "Move only the code; the sandbox starts a new agent."},
 				},
 				"additionalProperties": false,

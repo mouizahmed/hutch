@@ -137,15 +137,13 @@ func TestDoctorChecksEveryProfile(t *testing.T) {
 }
 
 func TestLoginSources(t *testing.T) {
-	set, err := agents.Load(nil)
+	set, err := newTestServer(t).adapters()
 	if err != nil {
 		t.Fatal(err)
 	}
 	whole, shared := loginSources(set)
-	for _, f := range []string{"~/.config/gh/hosts.yml", "~/.codex/auth.json"} {
-		if !slices.Contains(whole, f) {
-			t.Errorf("%s isn't removed whole: %v", f, whole)
-		}
+	if !slices.Contains(whole, "~/.codex/auth.json") || slices.Contains(whole, "~/.config/gh/hosts.yml") {
+		t.Errorf("want Codex's login removed whole, and GitHub's left to its account: %v", whole)
 	}
 	// Claude Code keeps its settings in the same file as the account.
 	if slices.Contains(whole, "~/.claude.json") || !slices.ContainsFunc(shared, func(s agents.Source) bool { return s.File == "~/.claude.json" }) {

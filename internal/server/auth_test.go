@@ -86,16 +86,7 @@ func TestAuthSetAPIKeyProfilesAndEnv(t *testing.T) {
 	if _, err := s.authSet(ctx, rawOld, nil); err == nil {
 		t.Fatal("authSet claude:work: want an error, claude has no key slots")
 	}
-	// Set gh API key (should also synthesize placeholdered hosts.yml).
-	rawGH, _ := json.Marshal(api.AuthSetParams{
-		Name:   "gh",
-		APIKey: "ghp_realgithubtoken1234567890",
-	})
-	if _, err := s.authSet(ctx, rawGH, nil); err != nil {
-		t.Fatalf("authSet gh: %v", err)
-	}
-
-	// A box in the default profile gets its claude + gh placeholders, not
+	// A box in the default profile gets its claude placeholder, not
 	// work's, and NEVER real values.
 	envWild, err := s.authEnvForBox([]string{"default:*"})
 	if err != nil {
@@ -105,18 +96,14 @@ func TestAuthSetAPIKeyProfilesAndEnv(t *testing.T) {
 	if !strings.Contains(joinedWild, "ANTHROPIC_API_KEY=sk-ant-api03-hutch") {
 		t.Fatalf("missing claude placeholder in wildcard env: %s", joinedWild)
 	}
-	if !strings.Contains(joinedWild, "GH_TOKEN=ghp_hutch") {
-		t.Fatalf("missing gh placeholder in wildcard env: %s", joinedWild)
-	}
-	if strings.Contains(joinedWild, "real-default") || strings.Contains(joinedWild, "real-work") || strings.Contains(joinedWild, "realgithubtoken") {
+	if strings.Contains(joinedWild, "real-default") || strings.Contains(joinedWild, "real-work") {
 		t.Fatalf("REAL SECRET LEAKED into /etc/hutch/env: %s", joinedWild)
 	}
 	if strings.Count(joinedWild, "ANTHROPIC_API_KEY=") != 1 {
 		t.Fatalf("default env must not include work's claude: %s", joinedWild)
 	}
 
-	// A box in work gets only work's claude, with its own placeholder, and no
-	// GitHub: work has no gh login and doesn't fall back to default's.
+	// A box in work gets only work's claude, with its own placeholder.
 	envWork, err := s.authEnvForBox([]string{"work:*"})
 	if err != nil {
 		t.Fatalf("authEnvForBox(work:*): %v", err)
@@ -128,7 +115,7 @@ func TestAuthSetAPIKeyProfilesAndEnv(t *testing.T) {
 		t.Fatalf("work profile must have distinct placeholder from default")
 	}
 	if files, err := s.boxFiles([]string{"work:*"}); err != nil || len(files) != 0 {
-		t.Fatalf("work box files = %v, %v; want no gh login", files, err)
+		t.Fatalf("work box files = %v, %v; want none", files, err)
 	}
 
 	// Rotating default claude key preserves existing placeholder so running boxes keep working.
@@ -148,15 +135,6 @@ func TestAuthSetAPIKeyProfilesAndEnv(t *testing.T) {
 	envAfter, _ := s.authEnvForBox([]string{"default:claude"})
 	if len(envAfter) != 1 || envAfter[0] != defaultPH {
 		t.Fatalf("placeholder changed on rotation: got %v want %q", envAfter, defaultPH)
-	}
-
-	// gh boxFiles must hold placeholder, never the real token.
-	ghFiles, err := s.boxFiles([]string{"default:gh"})
-	if err != nil || len(ghFiles) == 0 {
-		t.Fatalf("boxFiles(gh): %v %v", ghFiles, err)
-	}
-	if strings.Contains(string(ghFiles[0].Data), "realgithubtoken") || !strings.Contains(string(ghFiles[0].Data), "ghp_hutch") {
-		t.Fatalf("gh hosts.yml leaked or missing placeholder: %s", ghFiles[0].Data)
 	}
 
 	// Removing work's claude removes it from keysTable and authEnvForBox immediately.
@@ -182,6 +160,9 @@ func TestAuthSetAPIKeyProfilesAndEnv(t *testing.T) {
 
 func TestAuthAPIKeyHostScope(t *testing.T) {
 	for _, a := range agents.Builtin().Sorted() {
+		if a.Name == githubAdapter {
+			continue // an account, not a profile's key
+		}
 		t.Run(a.Name, func(t *testing.T) {
 			s := newTestServer(t)
 			want := a.APIKey.Hosts
@@ -447,12 +428,12 @@ func TestHostOAuthDeviceAndPKCEFlowEndToEnd(t *testing.T) {
 		t.Fatalf("unexpected user code: %+v", startRes)
 	}
 	compRaw, _ := json.Marshal(api.AuthOAuthCompleteParams{SessionID: startRes.SessionID})
+	newFakeGitHub(t).users["gho_realdevicetoken1234567890"] = `{"id":11,"login":"alice"}`
 	if _, err := s.authOAuthComplete(ctx, compRaw, nil); err != nil {
 		t.Fatalf("authOAuthComplete device: %v", err)
 	}
-	ghFiles, err := s.boxFiles([]string{"default:gh"})
-	if err != nil || len(ghFiles) == 0 || strings.Contains(string(ghFiles[0].Data), "realdevicetoken") || !strings.Contains(string(ghFiles[0].Data), "gho_hutch") {
-		t.Fatalf("gh host oauth files unsafe: %+v %v", ghFiles, err)
+	if a, err := s.githubAccounts(); err != nil || a.find("alice") == nil || a.find("alice").Secret.Real != "gho_realdevicetoken1234567890" {
+		t.Fatalf("GitHub accounts after the sign-in = %+v %v", a, err)
 	}
 
 	// 2. PKCE flow for claude in the work profile, with state validation.
@@ -498,7 +479,7 @@ func TestHostOAuthDeviceAndPKCEFlowEndToEnd(t *testing.T) {
 	stJSON, _ := json.Marshal(stAny)
 	if st := stAny.(api.AuthStatusResult); st.Profile != "work" || !slices.ContainsFunc(st.Entries, func(e api.AuthEntry) bool {
 		return e.Name == "claude" && e.Health == auth.HealthValid
-	}) || slices.ContainsFunc(st.Entries, func(e api.AuthEntry) bool { return e.Name == "gh" && e.Health != auth.HealthMissing }) {
+	}) || slices.ContainsFunc(st.Entries, func(e api.AuthEntry) bool { return e.Name == "gh" }) {
 		t.Fatalf("work's status = %s, want its claude login and no gh", stJSON)
 	}
 	for _, secret := range []string{"realdevicetoken", "pkce_real_access", "pkce_real_refresh"} {
@@ -739,12 +720,13 @@ func TestHTTPOAuthWizard(t *testing.T) {
 		t.Fatalf("cross-origin cookie start = %d %s", code, b)
 	}
 	for name, body := range map[string]string{
-		"empty":    ``,
-		"adapter":  `{"adapter":"nosuch"}`,
-		"no oauth": `{"adapter":"pi"}`,
-		"profile":  `{"adapter":"gh","profile":"../x"}`,
-		"flow":     `{"adapter":"gh","flow":"implicit"}`,
-		"pkce url": `{"adapter":"claude","flow":"pkce","client_id":"c","auth_url":"http://evil.example/a","token_url":"https://x/t"}`,
+		"empty":     ``,
+		"adapter":   `{"adapter":"nosuch"}`,
+		"no oauth":  `{"adapter":"pi"}`,
+		"profile":   `{"adapter":"claude","profile":"../x"}`,
+		"gh in one": `{"adapter":"gh","profile":"default"}`,
+		"flow":      `{"adapter":"gh","flow":"implicit"}`,
+		"pkce url":  `{"adapter":"claude","flow":"pkce","client_id":"c","auth_url":"http://evil.example/a","token_url":"https://x/t"}`,
 	} {
 		if code, b := do(admin, "POST", "/v1/auth/oauth", body); code != http.StatusBadRequest {
 			t.Errorf("%s: start = %d %s, want 400", name, code, b)
@@ -766,6 +748,7 @@ func TestHTTPOAuthWizard(t *testing.T) {
 	if code, b := do(admin, "GET", "/v1/auth/oauth/"+start.SessionID, ""); code != http.StatusOK || !strings.Contains(b, `"pending"`) {
 		t.Fatalf("status before approval = %d %s", code, b)
 	}
+	newFakeGitHub(t).users["gho_realdevicetoken1234567890"] = `{"id":11,"login":"alice"}`
 	approved.Store(true)
 	var st oauthStatus
 	for deadline := time.Now().Add(10 * time.Second); ; {
@@ -780,7 +763,7 @@ func TestHTTPOAuthWizard(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	if st.State != "done" || st.Entry == nil || st.Entry.Name != "gh" || st.Entry.Kind != "oauth" {
+	if st.State != "done" || st.Entry == nil || st.Entry.Name != "gh" || st.Entry.Account != "alice" || st.Entry.Profile != "" {
 		t.Fatalf("device outcome = %+v", st)
 	}
 	if code, _ := do(admin, "GET", "/v1/auth/oauth/"+start.SessionID, ""); code != http.StatusNotFound {
@@ -799,7 +782,7 @@ func TestHTTPOAuthWizard(t *testing.T) {
 
 	// PKCE into the work profile: a wrong state is refused and the login stays
 	// open for a retry.
-	if code, b := do(admin, "POST", "/v1/credential-profiles", `{"name":"work","git_email":"me@work.example"}`); code != http.StatusCreated {
+	if code, b := do(admin, "POST", "/v1/credential-profiles", `{"name":"work"}`); code != http.StatusCreated {
 		t.Fatalf("create work = %d %s", code, b)
 	}
 	begin(`{"adapter":"claude","profile":"work","flow":"pkce","client_id":"cid","auth_url":"` + prov.URL + `/authorize","token_url":"` + prov.URL + `/token","redirect_uri":"http://127.0.0.1:9999/cb"}`)
@@ -833,8 +816,8 @@ func TestHTTPOAuthWizard(t *testing.T) {
 		}
 		return ""
 	}
-	if def.Profile != "default" || health(def, "gh") != auth.HealthValid || health(def, "claude") != auth.HealthMissing ||
-		work.Profile != "work" || health(work, "claude") != auth.HealthValid || health(work, "gh") != auth.HealthMissing {
+	if def.Profile != "default" || health(def, "gh") != "" || health(def, "claude") != auth.HealthMissing ||
+		work.Profile != "work" || health(work, "claude") != auth.HealthValid || health(work, "gh") != "" {
 		t.Fatalf("status: default %s, work %s", status, workStatus)
 	}
 	for _, secret := range []string{"realdevicetoken", "pkce_real_access", "pkce_real_refresh"} {
@@ -1245,11 +1228,11 @@ func TestOAuthEndpointsPublicOnly(t *testing.T) {
 
 // An agent's thread doesn't see another agent's API-key variables from
 // /etc/hutch/env (OpenCode's ANTHROPIC_API_KEY would stop Claude Code at "use
-// this key?"), but keeps its own and tools' like GH_TOKEN (MOU-103).
+// this key?"), but keeps its own (MOU-103).
 func TestForeignAuthEnv(t *testing.T) {
 	s := newTestServer(t)
 	ctx := context.Background()
-	for _, p := range []api.AuthSetParams{{Name: "opencode", APIKey: "sk-ant-api03-real-opencode-secret-1"}, {Name: "gh", APIKey: "ghp_realgithubtoken1234567890"}} {
+	for _, p := range []api.AuthSetParams{{Name: "opencode", APIKey: "sk-ant-api03-real-opencode-secret-1"}} {
 		raw, _ := json.Marshal(p)
 		if _, err := s.authSet(ctx, raw, nil); err != nil {
 			t.Fatalf("authSet %s: %v", p.Name, err)

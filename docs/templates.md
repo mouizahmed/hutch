@@ -4,7 +4,7 @@ Every box in a project starts from the project's template: a snapshot of a VM wh
 
 ## Set up a project
 
-A project is a Git repository with an `origin` remote that the machine can clone. For a private GitHub repository, `hutch login gh` gives boxes access. In your checkout:
+A project is a Git repository with an `origin` remote that the machine can clone. For a private GitHub repository, sign in to an account that can push to it with `hutch login gh`; `hutch init` links the project to that [account](agents.md#github-accounts). In your checkout:
 
 ```sh
 hutch init
@@ -69,7 +69,7 @@ When the agent's branch has an open pull request, the round goes on after `verif
 - **How long it waits** is `verify.ci_timeout`, 30 minutes by default. Checks still running then end the round with a `ci_pending` notification instead of a verdict. A pull request with no checks after 90 seconds is taken to have no CI. Checks that already passed on the same head aren't waited on again. The box counts as in use while the round waits, so it doesn't sleep under it.
 - **`verify.sh` gates the wait, not the push.** Hutch can't stop an agent's `git push`; it only waits for CI once `verify.sh` has passed, so a turn that breaks `verify.sh` goes back to the agent without anyone waiting on CI. Have your agent run `verify.sh` before it pushes if a failed CI run costs you something.
 
-There's nothing to wait for, and the round ends as before, without an open pull request, or without `gh` logged in to GitHub in the box (`hutch login gh`). `verify.ci = false` turns this part off and keeps `verify.sh`. A message you send, or attaching to the terminal, ends the wait.
+There's nothing to wait for, and the round ends as before, without an open pull request, or when the project has no [GitHub account](agents.md#github-accounts). `verify.ci = false` turns this part off and keeps `verify.sh`. A message you send, or attaching to the terminal, ends the wait.
 
 `snapshot` builds first when needed, waits for the services to be up, and saves the next version. Building and snapshotting the same commit again reuses the build. New boxes start from the newest version; boxes that exist already keep their own environment.
 

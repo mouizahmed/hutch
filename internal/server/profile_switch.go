@@ -17,9 +17,8 @@ import (
 
 // dropSourceProfile removes what a fork's source got from another credential
 // profile, before the fork's own user layer is written: its login files, whose
-// placeholders the keys proxy won't swap for this box, and its Git identity.
-// Left there, an agent or gh would take itself for signed in and fail, and
-// commits could be by the other profile's author. Nothing is removed when both
+// placeholders the keys proxy won't swap for this box. Left there, an agent
+// would take itself for signed in and fail. GitHub's is writeGitHub's. Nothing is removed when both
 // take the same profile, so a login made by hand in a box stays in its forks.
 func (s *Server) dropSourceProfile(ctx context.Context, w *workerConn, box, source string, creds []string) error {
 	had, err := s.store.boxCredentials(source)
@@ -39,10 +38,7 @@ func (s *Server) dropSourceProfile(ctx context.Context, w *workerConn, box, sour
 	if err := s.run(ctx, w, box, api.ExecParams{Argv: append([]string{"sh", "-c", `for p; do
   case "$p" in "~/"*) p="$HOME/${p#"~/"}";; esac
   rm -f -- "$p"
-done
-git config --global --unset-all user.name
-git config --global --unset-all user.email
-exit 0`, "sh"}, whole...)}, io.Discard, io.Discard); err != nil {
+done`, "sh"}, whole...)}, io.Discard, io.Discard); err != nil {
 		return fmt.Errorf("remove the logins of profile %s: %w", from, err)
 	}
 	for _, src := range shared {

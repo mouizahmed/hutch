@@ -65,6 +65,13 @@ func (s *Server) doctorUser(defaultAgent string) []api.Check {
 			}
 		}
 	}
+	if c, err := s.githubAccounts(); err != nil {
+		add("GitHub accounts", "fail", "stored accounts could not be read", "hutch login gh")
+	} else {
+		for _, a := range c.Accounts {
+			add("GitHub account "+a.Login, "ok", "signed in; its boxes get a placeholder", "")
+		}
+	}
 	// Check that no synced remote gateway config file leaks plaintext secrets.
 	var leakyGateways []string
 	var sealedGateways int

@@ -33,8 +33,16 @@ func (s *Server) userLayer() (api.UserLayer, int64, error) {
 	return l, p.version, json.Unmarshal(p.content, &l)
 }
 
-// adapters is the built-in adapters overridden by the user's own.
+// adapters is the adapters whose logins credential profiles hold: every one but
+// GitHub's, which has accounts (github.go).
 func (s *Server) adapters() (agents.Set, error) {
+	set, err := s.allAdapters()
+	delete(set, githubAdapter)
+	return set, err
+}
+
+// allAdapters is the built-in adapters overridden by the user's own.
+func (s *Server) allAdapters() (agents.Set, error) {
 	l, _, err := s.userLayer()
 	if err != nil {
 		return nil, err
@@ -213,8 +221,8 @@ func inheritedLogins(had, creds []string) error {
 }
 
 // applyUserLayer writes the user layer into a running box: its keys proxy, config,
-// the granted logins (as placeholders), then each agent's first-run seeds, then git
-// identity and gh's git credential helper.
+// the granted logins (as placeholders), then each agent's first-run seeds, then its
+// GitHub account's login and commit identity.
 func (s *Server) applyUserLayer(ctx context.Context, w *workerConn, box string, creds []string) error {
 	l, _, err := s.userLayer()
 	if err != nil {
@@ -237,7 +245,8 @@ func (s *Server) applyUserLayer(ctx context.Context, w *workerConn, box string, 
 	for _, a := range set.Sorted() {
 		files = append(files, l.Files[a.Name]...)
 	}
-	if s.proxied(ctx, w, box) {
+	proxied := s.proxied(ctx, w, box)
+	if proxied {
 		if err := s.boxKeys(ctx, w, box); err != nil {
 			return fmt.Errorf("point %s at its keys proxy: %w", box, err)
 		}
@@ -246,21 +255,6 @@ func (s *Server) applyUserLayer(ctx context.Context, w *workerConn, box string, 
 			return err
 		}
 		files = append(files, logins...)
-	}
-	// GitHub is the box's profile's own login: a profile without one gets no
-	// token, so gh and git push fail plainly rather than act as another.
-	prof := keys.GrantProfile(creds)
-	hasGH := false
-	if prof != "" && granted(creds, profLogin(prof, "gh")) {
-		ghLogin, err := s.loginSecrets(prof, "gh")
-		if err != nil {
-			return err
-		}
-		hasGH = len(ghLogin) > 0
-	}
-	gitName, gitEmail := l.GitName, l.GitEmail
-	if prof != "" {
-		gitName, gitEmail = s.profileGitIdentity(prof, gitName, gitEmail)
 	}
 	dirs := []string{workspace}
 	if b, err := s.store.box(box); err == nil && b.Path != "" {
@@ -302,20 +296,10 @@ func (s *Server) applyUserLayer(ctx context.Context, w *workerConn, box string, 
 		}
 		files = files[n:]
 	}
-	var script []string
-	if gitName != "" {
-		script = append(script, `git config --global user.name "$1"`)
+	if err := s.writeGitHub(ctx, w, box, true, proxied); err != nil {
+		return fmt.Errorf("write the GitHub account of %s: %w", box, err)
 	}
-	if gitEmail != "" {
-		script = append(script, `git config --global user.email "$2"`)
-	}
-	if hasGH {
-		script = append(script, gitHubHelper)
-	}
-	if len(script) == 0 {
-		return nil
-	}
-	return s.run(ctx, w, box, api.ExecParams{Argv: []string{"sh", "-ec", strings.Join(script, "\n"), "sh", gitName, gitEmail}}, io.Discard, io.Discard)
+	return nil
 }
 
 // gitHubHelper signs git in to GitHub over HTTPS with the box's gh login. Images
@@ -323,17 +307,6 @@ func (s *Server) applyUserLayer(ctx context.Context, w *workerConn, box string, 
 const gitHubHelper = `if command -v gh >/dev/null; then gh auth setup-git; else
 git config --global credential.https://github.com.helper '!f() { echo username=x-access-token; echo "password=$(sed -n "s/^ *oauth_token: *//p" ~/.config/gh/hosts.yml | head -1)"; }; f'
 fi`
-
-// ensureGitHubHelper sets git up in a box whose profile signed in to GitHub
-// only after the box was made.
-func (s *Server) ensureGitHubHelper(ctx context.Context, w *workerConn, box string) {
-	script := `command -v git >/dev/null || exit 0
-git config --global --get-all credential.https://github.com.helper >/dev/null && exit 0
-` + gitHubHelper
-	if err := s.run(ctx, w, box, api.ExecParams{Argv: []string{"sh", "-ec", script}}, io.Discard, io.Discard); err != nil {
-		log.Printf("credentials: set up git for GitHub in %s: %v", box, err)
-	}
-}
 
 // grantBox records a box's grants, unless their profile was deleted or renamed
 // while the box was being made.
@@ -474,36 +447,37 @@ func (s *Server) pushLogin(ctx context.Context, profile, adapter string) {
 		}
 		if err := rpc.Call(ctx, w.sess, api.BoxFiles, api.FilesParams{ID: b.ID, Files: guestproto.Files{Files: files}}, nil); err != nil {
 			log.Printf("credentials: push %s to %s: %v", adapter, b.ID, err)
-		} else if adapter == "gh" {
-			s.ensureGitHubHelper(ctx, w, b.ID)
 		}
 	}
 }
 
 // refreshCredentials points a box that just woke at its keys proxy and writes its
-// granted logins: a snapshot from before either may lack them.
+// granted logins and its GitHub account, which may have changed while it slept.
 func (s *Server) refreshCredentials(ctx context.Context, w *workerConn, box string) {
-	creds, err := s.store.boxCredentials(box)
-	if err != nil || len(creds) == 0 {
-		return
+	proxied := s.refreshLogins(ctx, w, box)
+	if err := s.writeGitHub(ctx, w, box, false, proxied); err != nil {
+		log.Printf("github: update %s after wake: %v", box, err)
 	}
-	if !s.proxied(ctx, w, box) {
-		return
+}
+
+// refreshLogins does refreshCredentials' part but GitHub's, and reports whether
+// the box can use its keys proxy.
+func (s *Server) refreshLogins(ctx context.Context, w *workerConn, box string) (proxied bool) {
+	creds, err := s.store.boxCredentials(box)
+	if err != nil || len(creds) == 0 || !s.proxied(ctx, w, box) {
+		return false
 	}
 	if err := s.boxKeys(ctx, w, box); err != nil {
 		log.Printf("keys: %s after wake: %v", box, err)
 	}
 	files, err := s.boxFiles(creds)
 	if err != nil || len(files) == 0 {
-		return
+		return true
 	}
 	if err := rpc.Call(ctx, w.sess, api.BoxFiles, api.FilesParams{ID: box, Files: guestproto.Files{Files: files}}, nil); err != nil {
 		log.Printf("credentials: refresh %s after wake: %v", box, err)
-		return
 	}
-	if slices.ContainsFunc(files, func(f guestproto.File) bool { return f.Path == "~/.config/gh/hosts.yml" }) {
-		s.ensureGitHubHelper(ctx, w, box)
-	}
+	return true
 }
 
 // hasCommand reports whether a box has the program a command line starts with.

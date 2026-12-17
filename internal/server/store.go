@@ -320,6 +320,7 @@ var migrations = []string{
 	`ALTER TABLE projects ADD COLUMN peaks TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE projects ADD COLUMN confirmed TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE projects ADD COLUMN profile TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE projects ADD COLUMN github TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE box_meta ADD COLUMN version INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE boxes ADD COLUMN state_since TIMESTAMP`,
 	`UPDATE boxes SET state_since = updated WHERE state_since IS NULL`,
@@ -897,7 +898,7 @@ func (s *store) meta(box string) (boxMeta, error) {
 func (s *store) project(id string) (api.Project, error) {
 	p := api.Project{ID: id}
 	var peaks string
-	err := s.db.QueryRow(`SELECT slug, peaks, confirmed, profile FROM projects WHERE id = ?`, id).Scan(&p.Slug, &peaks, &p.Confirmed, &p.Profile)
+	err := s.db.QueryRow(`SELECT slug, peaks, confirmed, profile, github FROM projects WHERE id = ?`, id).Scan(&p.Slug, &peaks, &p.Confirmed, &p.Profile, &p.GitHub)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, rpc.Errorf(rpc.NotFound, "no project %s on the machine (run hutch init)", id)
 	}
@@ -911,7 +912,7 @@ func (s *store) project(id string) (api.Project, error) {
 func (s *store) projectBySlug(slug string) (api.Project, error) {
 	p := api.Project{Slug: slug}
 	var peaks string
-	err := s.db.QueryRow(`SELECT id, peaks, confirmed, profile FROM projects WHERE slug = ?`, slug).Scan(&p.ID, &peaks, &p.Confirmed, &p.Profile)
+	err := s.db.QueryRow(`SELECT id, peaks, confirmed, profile, github FROM projects WHERE slug = ?`, slug).Scan(&p.ID, &peaks, &p.Confirmed, &p.Profile, &p.GitHub)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, rpc.Errorf(rpc.NotFound, "no project %q on the machine (run hutch init)", slug)
 	}
@@ -928,9 +929,18 @@ func (s *store) setConfirmed(id, settings string) error {
 }
 
 // setProjectProfile sets the credential profile a project's boxes take; ""
-// is the default profile.
+// is its GitHub account's, else the default profile.
 func (s *store) setProjectProfile(id, profile string) error {
-	res, err := s.exec(`UPDATE projects SET profile = ? WHERE id = ?`, profile, id)
+	return s.setProject(id, `UPDATE projects SET profile = ? WHERE id = ?`, profile)
+}
+
+// setProjectGitHub sets the GitHub account a project's boxes use; "" is none.
+func (s *store) setProjectGitHub(id, login string) error {
+	return s.setProject(id, `UPDATE projects SET github = ? WHERE id = ?`, login)
+}
+
+func (s *store) setProject(id, query, value string) error {
+	res, err := s.exec(query, value, id)
 	if err != nil {
 		return err
 	}
@@ -938,6 +948,34 @@ func (s *store) setProjectProfile(id, profile string) error {
 		return rpc.Errorf(rpc.NotFound, "no project %s on the machine (run hutch init)", id)
 	}
 	return nil
+}
+
+// linkProject links a project to a GitHub account unless it has one.
+func (s *store) linkProject(id, login string) (bool, error) {
+	res, err := s.exec(`UPDATE projects SET github = ? WHERE id = ? AND github = ''`, login, id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// projectAccounts is every project's GitHub account, "" for none.
+func (s *store) projectAccounts() (map[string]string, error) {
+	rows, err := s.db.Query(`SELECT id, github FROM projects`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var id, login string
+		if err := rows.Scan(&id, &login); err != nil {
+			return nil, err
+		}
+		out[id] = login
+	}
+	return out, rows.Err()
 }
 
 // renameProfile moves a profile's parts (put and del), the grants of its boxes
@@ -1098,7 +1136,7 @@ func (s *store) putLayerPart(part string, base int64, content []byte) (int64, bo
 // a backup from before the change would bring back a dead login.
 func (s *store) loginChanged(parts ...string) {
 	for _, p := range parts {
-		if (strings.HasPrefix(p, credentialsPrefix) || strings.HasPrefix(p, keysPrefix) || strings.HasPrefix(p, profilePrefix)) && s.onLogin != nil {
+		if (strings.HasPrefix(p, credentialsPrefix) || strings.HasPrefix(p, keysPrefix) || strings.HasPrefix(p, profilePrefix) || p == githubPart) && s.onLogin != nil {
 			s.onLogin()
 			return
 		}

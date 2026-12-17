@@ -196,7 +196,7 @@ func toolDefinitions() []toolDefinition {
 					},
 					"profile": map[string]any{
 						"type":        "string",
-						"description": "Credential profile the box's logins, API keys, providers, default agent and model come from, as hutch_list_profiles names them. Omit for a fork source's, else the project's, else the default profile. A box takes one profile's logins, never a mix.",
+						"description": "Credential profile the box's logins, API keys, providers, default agent and model come from, as hutch_list_profiles names them. Omit for a fork source's, else the project's, else its GitHub account's (the main one's without a project), else the default profile. A box takes one profile's logins, never a mix.",
 					},
 					"thread": map[string]any{
 						"type":        "object",
@@ -337,7 +337,7 @@ func toolDefinitions() []toolDefinition {
 					},
 					"profile": map[string]any{
 						"type":        "string",
-						"description": "Credential profile the box's logins, API keys, providers, default agent and model come from, as hutch_list_profiles names them. Omit for a fork source's, else the project's, else the default profile. A box takes one profile's logins, never a mix.",
+						"description": "Credential profile the box's logins, API keys, providers, default agent and model come from, as hutch_list_profiles names them. Omit for a fork source's, else the project's, else its GitHub account's (the main one's without a project), else the default profile. A box takes one profile's logins, never a mix.",
 					},
 				},
 				"additionalProperties": false,

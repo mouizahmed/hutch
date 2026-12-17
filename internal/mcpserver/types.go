@@ -33,6 +33,7 @@ type BoxInfo struct {
 	Image    string `json:"image,omitempty"`
 	Project  string `json:"project,omitempty"`
 	Profile  string `json:"profile,omitempty"` // the credential profile its logins come from
+	GitHub   string `json:"github,omitempty"`  // the GitHub account it uses
 	Branch   string `json:"branch,omitempty"`
 	VCPUs    int    `json:"vcpus,omitempty"`
 	MemMiB   int    `json:"mem_mib,omitempty"`

@@ -13,6 +13,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/config"
+	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -523,7 +524,14 @@ func (s *Server) boxPlan(ctx context.Context, params json.RawMessage, _ *rpc.Out
 		return nil, err
 	}
 	n := need{memMiB: v.MemMiB, vcpus: v.VCPUs, class: src.Class, strict: true, version: v.Box}
-	plan := api.Plan{Template: fmt.Sprintf("v%d (recipe @ %.12s)", v.Version, v.Commit), Size: n.String(), Class: src.Class}
+	creds, err := s.grantsFor(p.Credentials, p.Profile, p.FromBox, p.Project)
+	if err != nil {
+		return nil, err
+	}
+	plan := api.Plan{Profile: keys.GrantProfile(creds), Template: fmt.Sprintf("v%d (recipe @ %.12s)", v.Version, v.Commit), Size: n.String(), Class: src.Class}
+	if plan.GitHub, err = s.projectLogin(p.Project, creds); err != nil {
+		return nil, err
+	}
 	if err := s.checkFits(n, p.Worker); err != nil {
 		return nil, err
 	}

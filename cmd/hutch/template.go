@@ -148,6 +148,7 @@ func initCommand() *cobra.Command {
 			if err := rpc.Call(ctx, sess, api.ProjectInit, api.ProjectParams{Project: repo.ID, Profile: profile}, &proj); err != nil {
 				return err
 			}
+			printGitHubNote(proj)
 			var b api.Box
 			boxErr := callOperation(ctx, sess, api.TemplateBox, p, &b, os.Stdout, os.Stderr)
 
@@ -177,8 +178,15 @@ func initCommand() *cobra.Command {
 			return nil
 		}),
 	}
-	cmd.Flags().StringVar(&profile, "profile", "", "credential profile the project's boxes take (default: the default profile; unchanged for a project already set up)")
+	cmd.Flags().StringVar(&profile, "profile", "", "credential profile the project's boxes take (default: its GitHub account's, else the default profile; unchanged for a project already set up)")
 	return cmd
+}
+
+// printGitHubNote says which GitHub account a project just added was linked to.
+func printGitHubNote(p api.Project) {
+	if p.GitHubNote != "" {
+		fmt.Println(p.ID, p.GitHubNote)
+	}
 }
 
 // writeSetupPrompt writes the setup prompt into a checkout's .hutch/.
@@ -222,6 +230,42 @@ func projectIDFor(ps []api.Project, ref string) string {
 	return ref
 }
 
+// projectFor is the project ref names, or this repository's without one.
+func projectFor(ctx context.Context, sess *yamux.Session, ref string) (api.Project, error) {
+	if ref == "" {
+		repo, err := config.FindRepo(".")
+		if err != nil {
+			return api.Project{}, err
+		}
+		if repo == nil {
+			return api.Project{}, errors.New("which project? pass --project <project>")
+		}
+		ref = repo.ID
+	}
+	var ps []api.Project
+	if err := rpc.Call(ctx, sess, api.ProjectList, struct{}{}, &ps); err != nil {
+		return api.Project{}, err
+	}
+	id := projectIDFor(ps, ref)
+	i := slices.IndexFunc(ps, func(p api.Project) bool { return p.ID == id })
+	if i < 0 {
+		return api.Project{}, fmt.Errorf("no project %s on the machine (run hutch init)", ref)
+	}
+	return ps[i], nil
+}
+
+// profileSource says where a project's credential profile comes from.
+func profileSource(p api.Project) string {
+	switch p.ProfileFrom {
+	case api.ProfileFromGitHub:
+		return "from its GitHub account"
+	case api.ProfileFromDefault:
+		return "the default"
+	case api.ProfileFromProject:
+	}
+	return "its own"
+}
+
 // projectProfileCommand shows, sets or clears the credential profile a
 // project's boxes take.
 func projectProfileCommand() *cobra.Command {
@@ -232,37 +276,22 @@ func projectProfileCommand() *cobra.Command {
 		Short: "Show or set the credential profile a project's boxes take (default: this repository)",
 		Long: "Show or set the credential profile a project's boxes take (default: this repository).\n\n" +
 			"New boxes and template builds use the change; existing boxes keep the profile they\n" +
-			"were made with. --unset makes the project follow the default profile, whichever that is.",
+			"were made with. --unset makes the project follow its GitHub account's profile, else the\n" +
+			"default one, whichever that is.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			if unset && len(args) > 0 {
 				return errors.New("pass a profile or --unset, not both")
 			}
 			if len(args) == 1 && strings.TrimSpace(args[0]) == "" {
-				return errors.New("the profile is empty; --unset follows the default profile")
+				return errors.New("the profile is empty; --unset clears the project's own")
 			}
-			if ref == "" {
-				repo, err := config.FindRepo(".")
-				if err != nil {
-					return err
-				}
-				if repo == nil {
-					return errors.New("which project? pass --project <project>")
-				}
-				ref = repo.ID
-			}
-			var ps []api.Project
-			if err := rpc.Call(ctx, sess, api.ProjectList, struct{}{}, &ps); err != nil {
+			p, err := projectFor(ctx, sess, ref)
+			if err != nil {
 				return err
 			}
-			id := projectIDFor(ps, ref)
-			i := slices.IndexFunc(ps, func(p api.Project) bool { return p.ID == id })
-			if i < 0 {
-				return fmt.Errorf("no project %s on the machine (run hutch init)", ref)
-			}
-			p := ps[i]
 			if unset || len(args) == 1 {
-				params := api.ProjectParams{Project: id}
+				params := api.ProjectParams{Project: p.ID}
 				if !unset {
 					params.Profile = args[0]
 				}
@@ -270,16 +299,12 @@ func projectProfileCommand() *cobra.Command {
 					return err
 				}
 			}
-			if p.Profile == "" {
-				fmt.Println(id, "follows the default profile")
-			} else {
-				fmt.Println(id, "takes the profile", p.Profile)
-			}
+			fmt.Printf("%s takes the profile %s (%s)\n", p.ID, p.BoxProfile, profileSource(p))
 			return nil
 		}),
 	}
 	cmd.Flags().StringVar(&ref, "project", "", "project ID or slug (default: this repository)")
-	cmd.Flags().BoolVar(&unset, "unset", false, "follow the default profile")
+	cmd.Flags().BoolVar(&unset, "unset", false, "follow its GitHub account's profile, else the default one")
 	return cmd
 }
 
@@ -341,15 +366,15 @@ func projectCommands() *cobra.Command {
 				fmt.Println("No projects yet. Run `hutch init` in a repository.")
 				return nil
 			}
-			return writeTable("PROJECT\tSLUG\tPROFILE", func(tw io.Writer) {
+			return writeTable("PROJECT\tSLUG\tGITHUB\tPROFILE", func(tw io.Writer) {
 				for _, p := range ps {
-					fmt.Fprintf(tw, "%s\t%s\t%s\n", p.ID, p.Slug, cmp.Or(p.Profile, "(default profile)"))
+					fmt.Fprintf(tw, "%s\t%s\t%s\t%s (%s)\n", p.ID, p.Slug, cmp.Or(p.GitHub, "-"), p.BoxProfile, profileSource(p))
 				}
 			})
 		}),
 	}
 	ls.Flags().BoolVar(&lsJSON, "json", false, "print as JSON")
-	proj.AddCommand(ls, rm, projectProfileCommand())
+	proj.AddCommand(ls, rm, projectProfileCommand(), projectGitHubCommand())
 	return proj
 }
 

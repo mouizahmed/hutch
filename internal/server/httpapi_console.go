@@ -140,6 +140,9 @@ func (s *Server) enrichBox(b api.Box) api.Box {
 	}
 	b.Inbound = inbound
 	b.Profile = s.boxProfile(b.ID)
+	if a, login, err := s.boxGitHub(b.ID); err == nil && a != nil && login {
+		b.GitHub = a.Login
+	}
 	return b
 }
 
@@ -1556,7 +1559,7 @@ type oauthAdapter struct {
 // httpOAuthAdapters lists every adapter for the OAuth wizard; Flow is set on
 // those that declare host-side OAuth, so the wizard needs nothing more.
 func (s *Server) httpOAuthAdapters(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	set, err := s.adapters()
+	set, err := s.allAdapters()
 	if err != nil {
 		writeErr(w, err)
 		return
