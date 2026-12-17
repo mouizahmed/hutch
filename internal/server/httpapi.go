@@ -1689,6 +1689,8 @@ func boxToMCPInfo(b api.Box) mcpserver.BoxInfo {
 		Machine:  b.Machine,
 		Worker:   b.Worker,
 		Image:    b.Image,
+		Project:  b.Project,
+		Profile:  b.Profile,
 		Branch:   b.Branch,
 		VCPUs:    b.VCPUs,
 		MemMiB:   b.MemMiB,

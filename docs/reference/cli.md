@@ -432,6 +432,21 @@ Also: `list`.
 | --- | --- |
 | `--json` | print as JSON |
 
+### hutch project profile
+
+Show or set the credential profile a project's boxes take (default: this repository).
+
+New boxes and template builds use the change; existing boxes keep the profile they were made with. `--unset` makes the project follow the default profile, whichever that is.
+
+```text
+hutch project profile [<profile>] [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--project <string>` | project ID or slug (default: this repository) |
+| `--unset` | follow the default profile |
+
 ### hutch project rm
 
 Remove a project's templates and secrets from the machine (default: this repository).

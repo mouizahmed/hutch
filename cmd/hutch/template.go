@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -221,6 +222,67 @@ func projectIDFor(ps []api.Project, ref string) string {
 	return ref
 }
 
+// projectProfileCommand shows, sets or clears the credential profile a
+// project's boxes take.
+func projectProfileCommand() *cobra.Command {
+	var ref string
+	var unset bool
+	cmd := &cobra.Command{
+		Use:   "profile [<profile>]",
+		Short: "Show or set the credential profile a project's boxes take (default: this repository)",
+		Long: "Show or set the credential profile a project's boxes take (default: this repository).\n\n" +
+			"New boxes and template builds use the change; existing boxes keep the profile they\n" +
+			"were made with. --unset makes the project follow the default profile, whichever that is.",
+		Args: cobra.MaximumNArgs(1),
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
+			if unset && len(args) > 0 {
+				return errors.New("pass a profile or --unset, not both")
+			}
+			if len(args) == 1 && strings.TrimSpace(args[0]) == "" {
+				return errors.New("the profile is empty; --unset follows the default profile")
+			}
+			if ref == "" {
+				repo, err := config.FindRepo(".")
+				if err != nil {
+					return err
+				}
+				if repo == nil {
+					return errors.New("which project? pass --project <project>")
+				}
+				ref = repo.ID
+			}
+			var ps []api.Project
+			if err := rpc.Call(ctx, sess, api.ProjectList, struct{}{}, &ps); err != nil {
+				return err
+			}
+			id := projectIDFor(ps, ref)
+			i := slices.IndexFunc(ps, func(p api.Project) bool { return p.ID == id })
+			if i < 0 {
+				return fmt.Errorf("no project %s on the machine (run hutch init)", ref)
+			}
+			p := ps[i]
+			if unset || len(args) == 1 {
+				params := api.ProjectParams{Project: id}
+				if !unset {
+					params.Profile = args[0]
+				}
+				if err := rpc.Call(ctx, sess, api.ProjectProfile, params, &p); err != nil {
+					return err
+				}
+			}
+			if p.Profile == "" {
+				fmt.Println(id, "follows the default profile")
+			} else {
+				fmt.Println(id, "takes the profile", p.Profile)
+			}
+			return nil
+		}),
+	}
+	cmd.Flags().StringVar(&ref, "project", "", "project ID or slug (default: this repository)")
+	cmd.Flags().BoolVar(&unset, "unset", false, "follow the default profile")
+	return cmd
+}
+
 func projectCommands() *cobra.Command {
 	proj := &cobra.Command{Use: "project", Short: "Manage projects on the machine", GroupID: "projects"}
 	var yes bool
@@ -279,15 +341,15 @@ func projectCommands() *cobra.Command {
 				fmt.Println("No projects yet. Run `hutch init` in a repository.")
 				return nil
 			}
-			return writeTable("PROJECT\tSLUG", func(tw io.Writer) {
+			return writeTable("PROJECT\tSLUG\tPROFILE", func(tw io.Writer) {
 				for _, p := range ps {
-					fmt.Fprintf(tw, "%s\t%s\n", p.ID, p.Slug)
+					fmt.Fprintf(tw, "%s\t%s\t%s\n", p.ID, p.Slug, cmp.Or(p.Profile, "(default profile)"))
 				}
 			})
 		}),
 	}
 	ls.Flags().BoolVar(&lsJSON, "json", false, "print as JSON")
-	proj.AddCommand(ls, rm)
+	proj.AddCommand(ls, rm, projectProfileCommand())
 	return proj
 }
 

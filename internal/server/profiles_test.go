@@ -171,8 +171,8 @@ func TestProfileRenameAndRemove(t *testing.T) {
 	if err := s.store.setBoxCredentials("b1", []string{"default:*"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.setProjectProfile("github.com/me/app", ""); err != nil {
-		t.Fatal(err)
+	if p, err := s.projectProfile(ctx, api.ProjectParams{Project: "app"}, nil); err != nil || p.(api.Project).Profile != "" {
+		t.Fatalf("clear the project's profile by slug = %+v, %v", p, err)
 	}
 	if err := s.removeProfile(ctx, "job"); err != nil {
 		t.Fatal(err)

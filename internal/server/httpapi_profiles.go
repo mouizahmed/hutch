@@ -2,11 +2,13 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 // registerProfileRoutes serves credential profiles, and the auth endpoints
@@ -111,12 +113,17 @@ func (s *Server) httpProjectProfile(w http.ResponseWriter, r *http.Request, _ *a
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	proj, err := s.setProjectProfile(s.resolveProjectRef(p.Project), p.Profile)
+	proj, err := s.projectProfile(r.Context(), api.ProjectParams{Project: p.Project, Profile: p.Profile}, nil)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, proj)
+}
+
+// projectProfile sets a project's credential profile; an empty one clears it.
+func (s *Server) projectProfile(_ context.Context, p api.ProjectParams, _ *rpc.Out) (any, error) {
+	return s.setProjectProfile(s.resolveProjectRef(p.Project), p.Profile)
 }
 
 // setProjectProfile sets the profile a project's boxes take: "" is the

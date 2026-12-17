@@ -678,6 +678,22 @@ export function AddProjectModal({
   );
 }
 
+/** The credential profiles, or none while loading or when the caller can't list them. */
+function useProfiles(refreshSeq?: number): CredentialProfile[] {
+  const [profiles, setProfiles] = useState<CredentialProfile[]>([]);
+  useEffect(() => {
+    let live = true;
+    api.listProfiles().then(
+      (res) => live && setProfiles(res.profiles),
+      () => live && setProfiles([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, [refreshSeq]);
+  return profiles;
+}
+
 export function ProjectsPage({
   loaded,
   projects,
@@ -694,20 +710,44 @@ export function ProjectsPage({
   onOpenProject: (projectId: string) => void;
   onNewBoxForProject: (projectId: string) => void;
 }) {
+  const profiles = useProfiles();
+  const [profileFilter, setProfileFilter] = useState("");
+  const defaultProfile = profiles.find((p) => p.default)?.name ?? "";
+  // With one profile there's nothing to tell apart.
+  const showProfiles = profiles.length > 1;
+  const cols = showProfiles ? 7 : 6;
+  // A filter whose profile was deleted or renamed shows everything.
+  const filter = showProfiles && profiles.some((p) => p.name === profileFilter) ? profileFilter : "";
+  const shown = filter ? projects.filter((p) => (p.profile || defaultProfile) === filter) : projects;
   return (
     <div className="w-full">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-[18px] font-medium tracking-[-0.01em]">Projects</h1>
         </div>
-        <button
-          type="button"
-          onClick={onAddProject}
-          className="inline-flex h-11 items-center gap-2 rounded-[2px] border border-cta bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover"
-        >
-          <Plus className="h-5 w-5" />
-          Add project
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {showProfiles && (
+            <div className="w-[200px]">
+              <PixelSelect
+                ariaLabel="Filter by credential profile"
+                value={filter}
+                onChange={setProfileFilter}
+                options={[
+                  { value: "", label: "All profiles" },
+                  ...profiles.map((p) => ({ value: p.name, label: p.default ? `${p.name} ★` : p.name })),
+                ]}
+              />
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={onAddProject}
+            className="inline-flex h-11 items-center gap-2 rounded-[2px] border border-cta bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover"
+          >
+            <Plus className="h-5 w-5" />
+            Add project
+          </button>
+        </div>
       </div>
 
       <div className="overflow-x-auto rounded-[2px] border border-line bg-surface">
@@ -716,6 +756,7 @@ export function ProjectsPage({
             <tr className="border-b border-line text-[11.5px] font-medium text-ink-3">
               <th className="px-5 py-3.5">Project</th>
               <th className="px-5 py-3.5">Slug</th>
+              {showProfiles && <th className="px-5 py-3.5">Profile</th>}
               <th className="px-5 py-3.5">Template</th>
               <th className="px-5 py-3.5">Secrets</th>
               <th className="px-5 py-3.5">Active boxes</th>
@@ -724,10 +765,10 @@ export function ProjectsPage({
           </thead>
           <tbody className="divide-y divide-line text-[13.5px]">
             {!loaded ? (
-              <SkeletonRows cols={6} rows={3} rowHeightClass="h-11" />
+              <SkeletonRows cols={cols} rows={3} rowHeightClass="h-11" />
             ) : projects.length === 0 ? (
               <tr>
-                <td colSpan={6} className="px-5 py-10 text-center text-ink-3">
+                <td colSpan={cols} className="px-5 py-10 text-center text-ink-3">
                   No projects registered yet. Click{" "}
                   <button
                     type="button"
@@ -739,8 +780,14 @@ export function ProjectsPage({
                   or run <span className="font-mono">hutch init</span> inside a repo.
                 </td>
               </tr>
+            ) : shown.length === 0 ? (
+              <tr>
+                <td colSpan={cols} className="px-5 py-10 text-center text-ink-3">
+                  No projects take the profile <span className="font-mono">{filter}</span>.
+                </td>
+              </tr>
             ) : (
-              projects.map((p) => {
+              shown.map((p) => {
                 const count =
                   p.active_boxes ??
                   boxes.filter((b) => b.project === p.id && b.kind !== "version" && b.kind !== "template")
@@ -754,6 +801,14 @@ export function ProjectsPage({
                   >
                     <td className="px-5 py-4 font-mono font-medium text-ink">{p.id}</td>
                     <td className="px-5 py-4 font-mono text-[12.5px] text-ink-2">{p.slug}</td>
+                    {showProfiles && (
+                      <td className="px-5 py-4 font-mono text-[12px]">
+                        <span className="rounded-[2px] border border-line-2 px-2 py-0.5 text-ink-2">
+                          {p.profile || defaultProfile}
+                        </span>
+                        {!p.profile && <div className="mt-1 whitespace-nowrap text-ink-3">follows default</div>}
+                      </td>
+                    )}
                     <td className="px-5 py-4 font-mono text-[12px]">
                       {hasTemplate ? (
                         <span className="inline-flex items-center gap-1.5 text-ink">
@@ -810,6 +865,87 @@ export function ProjectsPage({
   );
 }
 
+/**
+ * ProjectProfileCard shows and changes the credential profile a project's
+ * boxes take. It's hidden while there is only one profile to take.
+ */
+function ProjectProfileCard({
+  project,
+  refreshSeq,
+  onChanged,
+  onNotify,
+}: {
+  project: Project;
+  refreshSeq: number;
+  onChanged: () => Promise<void>;
+  onNotify: (msg: string) => void;
+}) {
+  const profiles = useProfiles(refreshSeq);
+  const [saving, setSaving] = useState(false);
+  // The profile found to have no GitHub login, so a stale answer never shows.
+  const [noGitHub, setNoGitHub] = useState("");
+  const defaultProfile = profiles.find((p) => p.default)?.name ?? "";
+  const effective = project.profile || defaultProfile;
+
+  useEffect(() => {
+    if (!effective) return;
+    let live = true;
+    api.authStatus(effective).then(
+      (res) => {
+        const signedIn = res.entries.some((e) => (e.adapter || e.name) === "gh" && e.health !== "missing");
+        if (live) setNoGitHub(signedIn ? "" : effective);
+      },
+      () => live && setNoGitHub(""),
+    );
+    return () => {
+      live = false;
+    };
+  }, [effective, refreshSeq]);
+
+  if (profiles.length <= 1) return null;
+
+  const change = async (next: string) => {
+    if (saving || next === (project.profile ?? "")) return;
+    setSaving(true);
+    try {
+      await api.setProjectProfile(project.id, next);
+      onNotify(next ? `${project.slug} takes the profile ${next}` : `${project.slug} follows the default profile`);
+      await onChanged();
+    } catch (e) {
+      onNotify(errText(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-4 rounded-[2px] border border-line bg-surface px-5 py-3.5">
+      <div className="min-w-0 flex-1">
+        <h2 className="text-[14px] font-medium text-ink">Credential profile</h2>
+        <p className="mt-1 text-[12px] text-ink-3">
+          New boxes and template builds take this profile&apos;s logins. Existing boxes keep theirs.
+        </p>
+        {noGitHub !== "" && noGitHub === effective && (
+          <p className="mt-1 text-[12px] text-warn">
+            {effective} has no GitHub login: its boxes can&apos;t push or clone private repositories.
+          </p>
+        )}
+      </div>
+      <div className="w-[280px] max-w-full">
+        <PixelSelect
+          ariaLabel="Credential profile"
+          value={project.profile ?? ""}
+          onChange={(v) => void change(v)}
+          options={[
+            { value: "", label: `Follow default (${defaultProfile})` },
+            ...profiles.map((p) => ({ value: p.name, label: p.name })),
+          ]}
+        />
+      </div>
+    </div>
+  );
+}
+
 export function ProjectDetailPage({
   projectId,
   onBack,
@@ -818,6 +954,7 @@ export function ProjectDetailPage({
   onNewBoxForProject,
   onRunOperation,
   onDeleted,
+  onProjectChanged,
   onNotify,
   refreshSeq,
 }: {
@@ -834,6 +971,8 @@ export function ProjectDetailPage({
     opts?: { onDone?: ((ev: OpStreamEvent) => void) | undefined},
   ) => void;
   onDeleted: () => void;
+  /** The project's settings changed: reload the projects list. */
+  onProjectChanged: () => void;
   onNotify: (msg: string) => void;
   refreshSeq: number;
 }) {
@@ -1242,6 +1381,16 @@ export function ProjectDetailPage({
           )}
         </div>
       </div>
+
+      <ProjectProfileCard
+        project={detail.project}
+        refreshSeq={refreshSeq}
+        onChanged={async () => {
+          onProjectChanged();
+          await load();
+        }}
+        onNotify={onNotify}
+      />
 
       {/* Template Versions */}
       <div className="rounded-[2px] border border-line bg-surface">

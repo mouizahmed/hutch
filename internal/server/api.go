@@ -74,6 +74,7 @@ func (s *Server) apiMux() rpc.Mux {
 		api.MCPMessage:        s.mcpMessage,
 		api.ProjectConfirm:    s.projectConfirm,
 		api.ProjectRm:         s.projectRm,
+		api.ProjectProfile:    rpc.Typed(s.projectProfile),
 		api.SecretsGet:        s.secretsGet,
 		api.SecretsPut:        s.secretsPut,
 		api.ConfigPut:         s.configPut,

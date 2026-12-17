@@ -75,6 +75,7 @@ var rpcV1Coverage = map[string]rpcCoverage{
 	api.ProjectInit:       viaRoute("POST /v1/projects"),
 	api.ProjectList:       viaRoute("GET /v1/projects"),
 	api.ProjectRm:         viaRoute("DELETE /v1/projects"),
+	api.ProjectProfile:    viaRoute("PUT /v1/projects/profile"),
 	api.SecretsGet:        viaRoute("GET /v1/projects/secrets"),
 	api.SecretsPut:        viaRoute("PUT /v1/projects/secrets"),
 	api.TemplateBox:       viaRoute("POST /v1/projects/template-box"),

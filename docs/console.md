@@ -70,7 +70,7 @@ New boxes start from a project's latest template version, with a prompt for the 
 
 ## Projects and templates
 
-The Projects page registers repositories and shows each one's template: the template box and its state, the peak use of the last build, and the versions. From there you can boot the template box, build, snapshot, and run the template doctor. Setting up a new project's `.hutch/` recipe still starts with `hutch init` in your checkout, which writes the setup prompt for your agent. See [projects and templates](templates.md).
+The Projects page registers repositories and shows each one's template: the template box and its state, the peak use of the last build, and the versions. With more than one [credential profile](agents.md#credential-profiles), the list shows and filters by the profile each project takes, and a project's page changes it. From there you can boot the template box, build, snapshot, and run the template doctor. Setting up a new project's `.hutch/` recipe still starts with `hutch init` in your checkout, which writes the setup prompt for your agent. See [projects and templates](templates.md).
 
 ## Everything else
 
