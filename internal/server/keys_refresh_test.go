@@ -134,6 +134,34 @@ func TestRefreshClearsStaleExpiryWithoutExpiresIn(t *testing.T) {
 	}
 }
 
+// Signing in again during a refresh leaves the new login's tokens and expiry.
+func TestRefreshOfReplacedLoginKeepsExpiry(t *testing.T) {
+	s, st := newRefreshStore(t)
+	newExp := time.Now().Add(8 * time.Hour).UTC().Truncate(time.Second)
+	meta, _ := json.Marshal(authMeta{ExpiresAt: newExp, Account: "ada@example.com"})
+	if _, _, err := st.putLayerPart(authMetaPart(defaultProfile, "codex"), 0, meta); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.storeRefresh(&api.KeysRefreshedParams{Adapter: "default:codex", Changes: []keys.Change{
+		{Key: "accesstoken", Old: "access-old", New: "access-old-2", Placeholder: "access-ph"},
+		{Key: "refreshtoken", Old: "refresh-old", New: "refresh-old-2", Placeholder: "refresh-ph"},
+	}, ExpiresAt: time.Now().Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	secrets, err := s.loginSecrets(defaultProfile, "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sec := range secrets {
+		if sec.Real != "access-a" && sec.Real != "refresh-a" {
+			t.Errorf("the old login's refresh replaced %s with %q", sec.Key, sec.Real)
+		}
+	}
+	if got, err := s.authMeta(defaultProfile, "codex"); err != nil || !got.ExpiresAt.Equal(newExp) {
+		t.Errorf("expiry = %v, err=%v; want the new login's, %v", got.ExpiresAt, err, newExp)
+	}
+}
+
 type rtFunc func(*http.Request) (*http.Response, error)
 
 func (f rtFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

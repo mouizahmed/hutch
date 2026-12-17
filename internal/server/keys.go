@@ -543,8 +543,15 @@ func (s *Server) storeRefresh(p *api.KeysRefreshedParams) error {
 	if err != nil {
 		return err
 	}
-	meta.ExpiresAt = p.ExpiresAt
-	meta.Updated = time.Now().UTC()
+	// Someone who signed in again during the refresh has a newer login, whose
+	// tokens ApplyChanges kept: it keeps its own expiry too.
+	superseded := slices.ContainsFunc(p.Changes, func(c keys.Change) bool {
+		return !slices.ContainsFunc(secrets, func(x keys.Secret) bool { return x.Key == c.Key && x.Real == c.New })
+	})
+	if !superseded {
+		meta.ExpiresAt = p.ExpiresAt
+		meta.Updated = time.Now().UTC()
+	}
 	data, _ := json.Marshal(files)
 	secretData, _ := json.Marshal(secrets)
 	metaData, _ := json.Marshal(meta)
