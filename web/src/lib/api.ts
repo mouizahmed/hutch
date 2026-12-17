@@ -263,6 +263,13 @@ export interface GitHubAccount {
 }
 
 /** A sign-in's account, and the projects without one that it linked. */
+export interface ProjectGitHubAccount {
+  login: string;
+  main?: boolean;
+  /** none: it can't see the repository; unknown: GitHub couldn't be asked. */
+  access: "push" | "read" | "none" | "unknown";
+}
+
 export interface GitHubSignIn extends GitHubAccount {
   linked: string[];
 }
@@ -1466,6 +1473,10 @@ export class HutchAPI {
       `/v1/github/accounts/${encodeURIComponent(login)}/main`,
       { method: "POST" },
     );
+  }
+  /** Every GitHub account, with what it can do with a project's repository. */
+  projectGitHubAccounts(project: string) {
+    return this.request<{ accounts: ProjectGitHubAccount[] }>(`/v1/projects/github?${new URLSearchParams({ id: project })}`);
   }
   /** Links a project to a GitHub account ("" for none); its running boxes switch at once. */
   setProjectGitHub(project: string, github: string) {

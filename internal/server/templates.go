@@ -45,6 +45,9 @@ func (s *Server) projectInit(ctx context.Context, params json.RawMessage, _ *rpc
 // account. Unnamed, both stay as they are for one already there, and a new one
 // is linked to the account that can push to its repository.
 func (s *Server) addProject(ctx context.Context, p api.ProjectParams) (api.Project, error) {
+	if err := s.accountSees(ctx, p.Project, p.GitHub); err != nil {
+		return api.Project{}, err
+	}
 	account, note := "", ""
 	if _, err := s.store.project(p.Project); rpc.KindOf(err) == rpc.NotFound && strings.TrimSpace(p.GitHub) == "" {
 		if account, note, err = s.accountForRepo(ctx, p.Project); err != nil {
@@ -61,7 +64,7 @@ func (s *Server) addProject(ctx context.Context, p api.ProjectParams) (api.Proje
 		}
 	}
 	if strings.TrimSpace(p.GitHub) != "" {
-		if _, err := s.setProjectGitHub(ctx, proj.ID, p.GitHub); err != nil {
+		if _, err := s.useGitHub(ctx, proj.ID, p.GitHub); err != nil {
 			return proj, err
 		}
 	}

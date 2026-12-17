@@ -282,6 +282,7 @@ func TestGitHubAccounts(t *testing.T) {
 	if _, err := s.setProjectGitHub(ctx, "github.com/acme/app", "nope"); rpc.KindOf(err) != rpc.NotFound {
 		t.Fatalf("a missing account = %v", err)
 	}
+	g.allow("acme/app", aliceToken, "push")
 	if p, err := s.setProjectGitHub(ctx, "github.com/acme/app", "ALICE"); err != nil || p.GitHub != "alice" {
 		t.Fatalf("project = %+v, %v", p, err)
 	}
@@ -391,7 +392,9 @@ func TestGitHubGrants(t *testing.T) {
 // Changing a project's account switches its running boxes at once and sleeping
 // ones when they wake, and leaves nothing of the first one.
 func TestGitHubAccountChangeReachesBoxes(t *testing.T) {
-	s, _, h := githubServer(t)
+	s, g, h := githubServer(t)
+	g.allow("acme/app", aliceToken, "push")
+	g.allow("acme/app", bobToken, "push")
 	ctx := t.Context()
 	signIn(t, s, aliceToken)
 	signIn(t, s, bobToken)
@@ -558,6 +561,7 @@ func TestGitHubLinksProjects(t *testing.T) {
 	}
 	// The one asked for wins, and adding a project again changes nothing.
 	g.allow("acme/picked", aliceToken, "push")
+	g.allow("acme/picked", bobToken, "pull")
 	if p := add("acme/picked", "bob-work"); p.GitHub != "Bob-Work" || p.GitHubNote != "" {
 		t.Fatalf("picked = %+v", p)
 	}
@@ -657,10 +661,13 @@ func TestCloneUsesOnlyTheProjectsAccount(t *testing.T) {
 	}, nil)
 	signIn(t, s, aliceToken)
 	signIn(t, s, bobToken)
+	// Bob could see it when it was added, and no longer can.
+	g.allow("acme/secret", bobToken, "pull")
 	proj, err := s.addProject(t.Context(), api.ProjectParams{Project: "github.com/acme/secret", GitHub: "Bob-Work"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	g.allow("acme/secret", bobToken, "")
 	clone := func(id string) error {
 		_, _, err := s.bootTemplateBuild(t.Context(), proj, api.TemplateParams{Project: proj.ID, CloneURL: "https://github.com/acme/secret.git", VCPUs: 1, MemMiB: 1024, Credentials: []string{"*"}, Commit: "abc", BuildTimeout: time.Minute, QuietTimeout: time.Minute}, id, io.Discard, io.Discard, true)
 		return err
@@ -682,9 +689,10 @@ func TestCloneUsesOnlyTheProjectsAccount(t *testing.T) {
 // The whole order, for everything that says which profile a box takes.
 func TestBoxProfileOrder(t *testing.T) {
 	s := profileProject(t)
-	newFakeGitHub(t)
+	g := newFakeGitHub(t)
 	ctx := t.Context()
 	const project = "github.com/me/app"
+	g.allow("me/app", bobToken, "pull")
 	for _, p := range []string{"fork", "account", "main"} {
 		if _, err := s.createProfile(ctx, api.ProfileParams{Name: p}); err != nil {
 			t.Fatal(err)
@@ -852,6 +860,7 @@ func TestHTTPGitHub(t *testing.T) {
 		t.Fatalf("change without admin = %d", code)
 	}
 	var proj api.Project
+	g.allow("acme/a", bobToken, "pull")
 	if code := do(admin.Secret, "PUT", "/v1/projects/github", map[string]any{"project": "a", "github": "bob-work"}, &proj); code != http.StatusOK || proj.GitHub != "Bob-Work" {
 		t.Fatalf("change = %d %+v", code, proj)
 	}
@@ -950,5 +959,83 @@ func TestUpgradeToGitHubAccounts(t *testing.T) {
 	g.allow("acme/app", aliceToken, "push")
 	if in := signIn(t, s, aliceToken); !slices.Equal(in.Linked, []string{project}) {
 		t.Fatalf("signing in again linked %v", in.Linked)
+	}
+}
+
+// A project is offered, and takes, only an account that can see its repository.
+// One GitHub can't be asked about is let through.
+func TestProjectGitHubAccess(t *testing.T) {
+	s := newTestServer(t)
+	g := newFakeGitHub(t)
+	admin, err := s.createToken(api.TokenCreateParams{Name: "admin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(s.HTTPHandler())
+	defer ts.Close()
+	g.allow("acme/app", aliceToken, "push")
+	signIn(t, s, aliceToken)
+	signIn(t, s, bobToken)
+	if p, err := s.addProject(t.Context(), api.ProjectParams{Project: "github.com/acme/app"}); err != nil || p.GitHub != "alice" {
+		t.Fatalf("added = %+v, %v", p, err)
+	}
+	accounts := func() string {
+		t.Helper()
+		resp := doHTTPJSON(t, "GET", ts.URL+"/v1/projects/github?id=app", admin.Secret, nil)
+		defer resp.Body.Close()
+		var out projectGitHubHTTPResponse
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("list = %d, %v", resp.StatusCode, err)
+		}
+		var got []string
+		for _, a := range out.Accounts {
+			got = append(got, fmt.Sprintf("%s %s %v", a.Login, a.Access, a.Main))
+		}
+		return strings.Join(got, ", ")
+	}
+	set := func(login string) (int, string) {
+		t.Helper()
+		resp := doHTTPJSON(t, "PUT", ts.URL+"/v1/projects/github", admin.Secret, map[string]any{"project": "app", "github": login})
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(body)
+	}
+
+	if got := accounts(); got != "alice push true, Bob-Work none false" {
+		t.Fatalf("accounts = %s", got)
+	}
+	if code, body := set("bob-work"); code != http.StatusBadRequest || !strings.Contains(body, "Bob-Work can't see github.com/acme/app") {
+		t.Fatalf("an account that can't see it = %d %s", code, body)
+	}
+	if p, _ := s.store.project("github.com/acme/app"); p.GitHub != "alice" {
+		t.Fatalf("after the refusal it uses %q", p.GitHub)
+	}
+	// Nor is a project added with one.
+	if _, err := s.addProject(t.Context(), api.ProjectParams{Project: "github.com/acme/new", GitHub: "Bob-Work"}); rpc.KindOf(err) != rpc.Invalid {
+		t.Fatalf("add = %v", err)
+	}
+	if _, err := s.store.project("github.com/acme/new"); rpc.KindOf(err) != rpc.NotFound {
+		t.Fatalf("a refused project was added: %v", err)
+	}
+	// Reading is enough, as for a public repository.
+	g.allow("acme/app", bobToken, "pull")
+	if got := accounts(); got != "alice push true, Bob-Work read false" {
+		t.Fatalf("accounts = %s", got)
+	}
+	if code, body := set("Bob-Work"); code != http.StatusOK {
+		t.Fatalf("one that can read = %d %s", code, body)
+	}
+	if code, _ := set(""); code != http.StatusOK {
+		t.Fatalf("none = %d", code)
+	}
+
+	old := githubAPIBase
+	githubAPIBase = "http://127.0.0.1:1"
+	defer func() { githubAPIBase = old }()
+	if got := accounts(); got != "alice unknown true, Bob-Work unknown false" {
+		t.Fatalf("with GitHub away, accounts = %s", got)
+	}
+	if code, body := set("Bob-Work"); code != http.StatusOK {
+		t.Fatalf("with GitHub away = %d %s", code, body)
 	}
 }
