@@ -309,6 +309,13 @@ func (s *Server) storedBoxFiles(creds []string) ([]guestproto.File, bool, error)
 			agyOAuth = true
 		}
 		files = append(files, part...)
+		if a == "claude" {
+			moves, err := s.claudeAccountMoves(prof)
+			if err != nil {
+				return nil, false, err
+			}
+			files = append(files, moves...)
+		}
 	}
 	// Antigravity switches between Gemini API key mode and Google OAuth based
 	// on modelProvider in settings.json: set it to "gemini" only when an API

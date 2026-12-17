@@ -226,3 +226,58 @@ func (s *Server) rmSignIn(prof, agent, label string) (bool, error) {
 	}
 	return true, s.store.deleteLayerParts(signInPartNames(prof, agent, in.slot))
 }
+
+// claudeAccountMoves approves, for Claude Code, going on with a conversation
+// started under any of prof's Claude sign-ins under any other. Claude Code
+// notices the account in ~/.claude.json change and, on the next message, asks
+// whether the session may move to it. A switch between sign-ins is meant to
+// carry running conversations over, so boxes hold the answer already.
+func (s *Server) claudeAccountMoves(prof string) ([]guestproto.File, error) {
+	cur, err := s.loadSignIn(prof, "claude", primaryAccount)
+	if err != nil || cur == nil {
+		return nil, err
+	}
+	others, err := s.otherSignIns(prof, "claude")
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, in := range append([]*storedLogin{cur}, others...) {
+		if id := claudeLoginID(in.files); id != "" && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	moves := map[string]bool{}
+	for _, from := range ids {
+		for _, to := range ids {
+			if from != to {
+				moves[from+">"+to] = true
+			}
+		}
+	}
+	if len(moves) == 0 {
+		return nil, nil
+	}
+	data, _ := json.Marshal(map[string]any{"approvedAccountMoves": moves})
+	return []guestproto.File{{Path: "~/.claude.json", Mode: 0o600, Data: data, Merge: true}}, nil
+}
+
+// claudeLoginID is how Claude Code names a sign-in's account in
+// approvedAccountMoves, from the sign-in's ~/.claude.json, or "".
+func claudeLoginID(files []guestproto.File) string {
+	for _, f := range files {
+		if f.Path != "~/.claude.json" {
+			continue
+		}
+		var d struct {
+			OAuthAccount struct {
+				Account string `json:"accountUuid"`
+				Org     string `json:"organizationUuid"`
+			} `json:"oauthAccount"`
+		}
+		if json.Unmarshal(f.Data, &d) == nil && d.OAuthAccount.Account != "" && d.OAuthAccount.Org != "" {
+			return "login:" + d.OAuthAccount.Account + ":" + d.OAuthAccount.Org
+		}
+	}
+	return ""
+}
