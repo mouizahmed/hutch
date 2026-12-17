@@ -22,7 +22,7 @@ func (rtErr) RoundTrip(*http.Request) (*http.Response, error) { return nil, erro
 // signInClaude signs in to Claude in profile as email, as hutch login does.
 func signInClaude(t *testing.T, s *Server, profile, email, access, refresh string) api.AuthEntry {
 	t.Helper()
-	raw, _ := json.Marshal(map[string]any{"account": map[string]any{"uuid": "uuid-" + email, "email_address": email}})
+	raw, _ := json.Marshal(map[string]any{"account": map[string]any{"uuid": "uuid-" + email, "email_address": email}, "organization": map[string]any{"uuid": "org-" + email}})
 	tok := &auth.Token{AccessToken: access, RefreshToken: refresh, Raw: raw}
 	e, err := s.storeHostOAuthToken(t.Context(), &oauthSession{adapter: "claude", profile: profile, flow: agents.OAuthPKCE}, tok)
 	if err != nil {
@@ -127,8 +127,23 @@ func TestSeveralClaudeSignIns(t *testing.T) {
 	if got := proxiedReal(t, m.s, "work", boxAccessToken(t, m, "b1")); got != "sk-ant-oat01-second-access-02" {
 		t.Fatalf("after switching: the box's rewritten placeholder swaps in %q", got)
 	}
-	if got := m.read("b1", ".claude.json"); !strings.Contains(got, "second@example.com") || strings.Contains(got, "me@acme.example") {
-		t.Fatalf("after switching: .claude.json = %s", got)
+	// Claude Code asks before a conversation moves to another account; the
+	// box has approved moves between the profile's sign-ins both ways.
+	var cfg struct {
+		Account struct {
+			Email string `json:"emailAddress"`
+		} `json:"oauthAccount"`
+		Moves map[string]bool `json:"approvedAccountMoves"`
+	}
+	if err := json.Unmarshal([]byte(m.read("b1", ".claude.json")), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Account.Email != "second@example.com" {
+		t.Fatalf("after switching: .claude.json names %q", cfg.Account.Email)
+	}
+	me, second := "login:uuid-me@acme.example:org-me@acme.example", "login:uuid-second@example.com:org-second@example.com"
+	if len(cfg.Moves) != 2 || !cfg.Moves[me+">"+second] || !cfg.Moves[second+">"+me] {
+		t.Fatalf("approvedAccountMoves = %v", cfg.Moves)
 	}
 	if got := proxiedReal(t, m.s, "work", ph); got != "sk-ant-oat01-second-access-02" {
 		t.Fatalf("after switching: proxy swaps in %q", got)
