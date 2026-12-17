@@ -1,0 +1,228 @@
+package server
+
+import (
+	"cmp"
+	"encoding/json"
+	"maps"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/keys"
+	"github.com/mouizahmed/hutch/internal/rpc"
+)
+
+// An agent keeps one sign-in per account in a profile, told apart by the
+// account its provider names (an email, login or account ID). The active one
+// is primaryAccount, the one boxes, the keys proxy and refreshes use. Each
+// other is kept under accountSlot with its files, keys and meta, and isn't
+// refreshed. Making one active swaps them, and the newly active sign-in takes
+// over the active one's placeholders: the copies boxes hold then stand for its
+// tokens, so running agents use it on their next request.
+const accountSlotPrefix = "account:"
+
+func accountSlot(label string) string { return accountSlotPrefix + url.PathEscape(label) }
+
+type storedLogin struct {
+	label   string
+	slot    string
+	files   []guestproto.File
+	secrets []keys.Secret
+	meta    authMeta
+	updated time.Time
+}
+
+// loadSignIn is the sign-in kept in slot, or nil.
+func (s *Server) loadSignIn(prof, agent, slot string) (*storedLogin, error) {
+	fp, err := s.store.layerPart(loginPart(prof, agent, slot, "files"))
+	if err != nil || len(fp.content) == 0 {
+		return nil, err
+	}
+	in := &storedLogin{slot: slot, updated: fp.updated}
+	if err := json.Unmarshal(fp.content, &in.files); err != nil {
+		return nil, err
+	}
+	kp, err := s.store.layerPart(loginPart(prof, agent, slot, "keys"))
+	if err != nil {
+		return nil, err
+	}
+	if len(kp.content) > 0 {
+		if err := json.Unmarshal(kp.content, &in.secrets); err != nil {
+			return nil, err
+		}
+	}
+	if in.meta, err = s.accountMeta(prof, agent, slot); err != nil {
+		return nil, err
+	}
+	in.label = cmp.Or(loginAccount(in.files), in.meta.Account)
+	return in, nil
+}
+
+// otherSignIns is an agent's sign-ins besides the active one, by label.
+func (s *Server) otherSignIns(prof, agent string) ([]*storedLogin, error) {
+	prefix := profileParts(prof) + "login/" + agent + "/"
+	parts, err := s.store.layerParts(prefix + accountSlotPrefix)
+	if err != nil {
+		return nil, err
+	}
+	var out []*storedLogin
+	for name := range parts {
+		slot, ok := strings.CutSuffix(strings.TrimPrefix(name, prefix), "/files")
+		if !ok {
+			continue
+		}
+		in, err := s.loadSignIn(prof, agent, slot)
+		if err != nil {
+			return nil, err
+		}
+		if in != nil {
+			out = append(out, in)
+		}
+	}
+	slices.SortFunc(out, func(a, b *storedLogin) int { return strings.Compare(a.label, b.label) })
+	return out, nil
+}
+
+func signInParts(prof, agent, slot string, in *storedLogin) map[string][]byte {
+	files, _ := json.Marshal(in.files)
+	secrets, _ := json.Marshal(in.secrets)
+	meta, _ := json.Marshal(in.meta)
+	return map[string][]byte{
+		loginPart(prof, agent, slot, "files"): files,
+		loginPart(prof, agent, slot, "keys"):  secrets,
+		accountMetaPart(prof, agent, slot):    meta,
+	}
+}
+
+func signInPartNames(prof, agent, slot string) []string {
+	return []string{loginPart(prof, agent, slot, "files"), loginPart(prof, agent, slot, "keys"), accountMetaPart(prof, agent, slot)}
+}
+
+// keepOtherSignIn makes way for a new sign-in to label as the active one: the
+// active sign-in to another account moves beside it, and a stored one to label
+// gives way to it. Without both labels to tell them apart, the new sign-in
+// replaces the active one, as when there was one sign-in per agent.
+func (s *Server) keepOtherSignIn(prof, agent, label string) (map[string][]byte, []string, error) {
+	put := map[string][]byte{}
+	if label == "" {
+		return put, nil, nil
+	}
+	cur, err := s.loadSignIn(prof, agent, primaryAccount)
+	if err != nil {
+		return nil, nil, err
+	}
+	if cur != nil && cur.label != "" && cur.label != label {
+		maps.Copy(put, signInParts(prof, agent, accountSlot(cur.label), cur))
+	}
+	return put, signInPartNames(prof, agent, accountSlot(label)), nil
+}
+
+// storedSignIn is the stored sign-in to label besides the active one.
+func (s *Server) storedSignIn(prof, agent, label string) (*storedLogin, error) {
+	others, err := s.otherSignIns(prof, agent)
+	if err != nil {
+		return nil, err
+	}
+	if i := slices.IndexFunc(others, func(in *storedLogin) bool { return in.label == label }); i >= 0 {
+		return others[i], nil
+	}
+	return nil, rpc.Errorf(rpc.NotFound, "%s has no sign-in to %s in %s", agent, label, prof)
+}
+
+// activateSignIn makes next, a stored sign-in, the active one, keeping the
+// active one beside it unless drop. Called with keysMu held.
+func (s *Server) activateSignIn(prof, agent string, next *storedLogin, drop bool) error {
+	cur, err := s.loadSignIn(prof, agent, primaryAccount)
+	if err != nil {
+		return err
+	}
+	put := map[string][]byte{}
+	if cur != nil {
+		keep := 20
+		if cfg, err := s.settings(); err == nil {
+			keep = int(cfg.Int("keys.placeholders_kept"))
+		}
+		next.secrets = takePlaceholders(next.secrets, cur.secrets, keep)
+		if !drop {
+			put = signInParts(prof, agent, accountSlot(cur.label), cur)
+		}
+	}
+	maps.Copy(put, signInParts(prof, agent, primaryAccount, next))
+	return s.store.moveLayerParts(put, signInPartNames(prof, agent, next.slot), nil)
+}
+
+// takePlaceholders gives each of next's secrets the placeholders of from's
+// secret of the same key, after its own newest, which carries its own claims
+// when it's a JWT: boxes are written that one from now on.
+func takePlaceholders(next, from []keys.Secret, keep int) []keys.Secret {
+	out := slices.Clone(next)
+	for i, sec := range out {
+		j := slices.IndexFunc(from, func(f keys.Secret) bool { return f.Key == sec.Key })
+		if j < 0 || len(sec.Placeholders) == 0 {
+			continue
+		}
+		ph := []string{sec.Placeholders[0]}
+		for _, p := range append(slices.Clone(from[j].Placeholders), sec.Placeholders[1:]...) {
+			if !slices.Contains(ph, p) {
+				ph = append(ph, p)
+			}
+		}
+		out[i].Placeholders = ph[:min(len(ph), max(keep, 1))]
+	}
+	return out
+}
+
+// refreshes reports whether a refresh's changes are to secrets: one of them
+// had the old value, or has the new one already (a retried store).
+func refreshes(secrets []keys.Secret, changes []keys.Change) bool {
+	return slices.ContainsFunc(changes, func(c keys.Change) bool {
+		return c.Old != "" && slices.ContainsFunc(secrets, func(x keys.Secret) bool {
+			return x.Key == c.Key && (x.Real == c.Old || x.Real == c.New)
+		})
+	})
+}
+
+// codexAuthMarker tells Codex's background servers which login they were
+// started with (stopServersScript): the method, and the account once Codex
+// has more than one sign-in. Called with keysMu held.
+func (s *Server) codexAuthMarker(prof string, method authMethod) (string, error) {
+	if method != signInMethod {
+		return string(method), nil
+	}
+	others, err := s.otherSignIns(prof, "codex")
+	if err != nil || len(others) == 0 {
+		return string(method), err
+	}
+	cur, err := s.loadSignIn(prof, "codex", primaryAccount)
+	if err != nil || cur == nil {
+		return string(method), err
+	}
+	return "login/" + accountSlot(cur.label), nil
+}
+
+// rmSignIn removes an agent's sign-in to label, or the active one without a
+// label; removing the active one makes another active. It reports false, and
+// does nothing, when that's the agent's only sign-in. Called with keysMu held.
+func (s *Server) rmSignIn(prof, agent, label string) (bool, error) {
+	cur, err := s.loadSignIn(prof, agent, primaryAccount)
+	if err != nil {
+		return false, err
+	}
+	others, err := s.otherSignIns(prof, agent)
+	if err != nil {
+		return false, err
+	}
+	if label == "" || cur != nil && cur.label == label {
+		if len(others) == 0 {
+			return false, nil
+		}
+		return true, s.activateSignIn(prof, agent, others[0], true)
+	}
+	in, err := s.storedSignIn(prof, agent, label)
+	if err != nil {
+		return false, err
+	}
+	return true, s.store.deleteLayerParts(signInPartNames(prof, agent, in.slot))
+}

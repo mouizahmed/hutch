@@ -1693,12 +1693,12 @@ export function AgentsPage({
     }
   };
 
-  const switchAuth = async (name: string, method: "sign-in" | "api-key") => {
+  const switchAuth = async (name: string, method: "sign-in" | "api-key", account?: string) => {
     try {
-      const result = await api.useAuth(name, method, profile);
+      const result = await api.useAuth(name, method, profile, account);
       const terminals = result.restart.map((thread) => `${thread.box}/${thread.n}`);
       const restart = terminals.length ? ` Restart ${terminals.join(", ")} to use it there.` : "";
-      onNotify(`${name} in ${profile} now uses ${method}.${restart}`);
+      onNotify(`${name} in ${profile} now uses ${account ?? method}.${restart}`);
     } catch (err) {
       onNotify(errText(err, "Failed to switch credentials"));
     }
@@ -1710,7 +1710,9 @@ export function AgentsPage({
     if (!how || !window.confirm(how.confirm)) return;
     setRemoving(e.name);
     try {
-      await api.removeAuth(e.name, how.kind, profile);
+      // With several sign-ins, remove only this one; another becomes active.
+      const signIns = entries.filter((x) => x.name === e.name && x.kind === "oauth").length;
+      await api.removeAuth(e.name, how.kind, profile, how.kind === "oauth" && signIns > 1 ? e.account : undefined);
       onNotify(`Removed ${e.name} from ${profile}`);
       await load();
     } catch (err) {

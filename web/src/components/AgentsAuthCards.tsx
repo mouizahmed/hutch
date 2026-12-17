@@ -421,10 +421,11 @@ export function AgentsTabs({
   );
 }
 
-function UseCredentialButton({ entry, disabled, onUse }: {
+function UseCredentialButton({ entry, disabled, onUse, label }: {
   entry: AuthEntry;
   disabled: boolean;
   onUse: () => void;
+  label?: string;
 }) {
   if (entry.active) return <span className="text-[12.5px] font-medium text-ink">Active</span>;
   return (
@@ -434,7 +435,7 @@ function UseCredentialButton({ entry, disabled, onUse }: {
       onClick={onUse}
       className="inline-flex h-8 items-center rounded-[2px] border border-line-2 bg-bg px-3.5 text-[12.5px] font-medium text-ink hover:bg-surface-2 disabled:opacity-50"
     >
-      {entry.kind === "api_key" ? "Use API key" : "Use sign-in"}
+      {label ?? (entry.kind === "api_key" ? "Use API key" : "Use sign-in")}
     </button>
   );
 }
@@ -470,17 +471,17 @@ export function AgentsAuthCards({
   /** Opens the custom provider form. */
   onAddProvider: () => void;
   onRemove: (entry: AuthEntry) => void;
-  onUseAuth: (agent: string, method: "sign-in" | "api-key") => Promise<void>;
+  onUseAuth: (agent: string, method: "sign-in" | "api-key", account?: string) => Promise<void>;
   /** The models each login lists (GET /v1/models); null while they load. */
   modelLists: ModelList[] | null;
   onSetDefaultAgent: (agent: string) => Promise<void>;
   onSetDefaultModel: (agent: string, model: string) => Promise<void>;
 }) {
   const [switching, setSwitching] = useState(false);
-  const switchAuth = async (agent: string, method: "sign-in" | "api-key") => {
+  const switchAuth = async (agent: string, method: "sign-in" | "api-key", account?: string) => {
     setSwitching(true);
     try {
-      await onUseAuth(agent, method);
+      await onUseAuth(agent, method, account);
     } finally {
       setSwitching(false);
     }
@@ -558,6 +559,10 @@ export function AgentsAuthCards({
           // name (OpenCode's ChatGPT login and its Anthropic key), told apart by kind.
           const oauthEntry = agentEntries.find((e) => e.name === agent.name && e.kind === "oauth");
           const apiKeyEntry = agentEntries.find((e) => e.name === agent.name && e.kind === "api_key");
+          // Sign-ins to the agent's other accounts, after the active one's.
+          const otherSignIns = agentEntries.filter(
+            (e) => e.name === agent.name && e.kind === "oauth" && e !== oauthEntry,
+          );
           const canSwitch = spec.mode === "single" && Boolean(oauthEntry?.active || apiKeyEntry?.active);
           const defaultEntry =
             (oauthEntry && oauthEntry.health !== "missing" ? oauthEntry : undefined) ??
@@ -705,6 +710,17 @@ export function AgentsAuthCards({
                                 Sign in
                               </button>
                             )}
+                          {spec.mode === "single" && canOAuth && oauthEntry && oauthEntry.health !== "missing" && oauthEntry.health !== "expired" && (
+                            <button
+                              type="button"
+                              onClick={() => onLogin(agent.name)}
+                              title="Sign in to another account; it's kept beside this one"
+                              className="inline-flex h-8 items-center gap-1.5 rounded-[2px] border border-line-2 bg-bg px-3 text-[12.5px] font-medium text-ink hover:border-line-strong hover:bg-surface-2"
+                            >
+                              <Plus className="h-4 w-4" />
+                              Account
+                            </button>
+                          )}
                           {canSwitch && oauthEntry && oauthEntry.health !== "missing" && (
                             <UseCredentialButton
                               entry={oauthEntry}
@@ -722,6 +738,31 @@ export function AgentsAuthCards({
                         </div>
                       </div>
                     )}
+
+                    {/* Sign-ins to the agent's other accounts */}
+                    {spec.oauth &&
+                      otherSignIns.map((entry) => (
+                        <div
+                          key={`account:${entry.account ?? ""}`}
+                          className="flex flex-wrap items-center justify-between gap-3 bg-surface px-5 py-2"
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <span className="text-[13.5px] text-ink">{spec.oauth?.label}</span>
+                            <ActiveMeta entry={entry} requests={0} />
+                          </div>
+                          <div className="flex items-center gap-3">
+                            {entry.account && (
+                              <UseCredentialButton
+                                entry={entry}
+                                label="Use this account"
+                                disabled={switching}
+                                onUse={() => void switchAuth(agent.name, "sign-in", entry.account)}
+                              />
+                            )}
+                            <RemoveIconButton entry={entry} removing={removing === entry.name} onRemove={onRemove} />
+                          </div>
+                        </div>
+                      ))}
 
                     {/* Multi-provider simultaneous API key slots (opencode, pi) */}
                     {slotRows.map(({ row, entry }) => (

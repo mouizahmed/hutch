@@ -19,9 +19,9 @@ import (
 
 // Credential profiles. Each holds a whole set of agent logins, API keys and
 // custom providers, kept as profile → login (an agent, "provider/<name>", or an
-// agent's key slot) → account. There is one account per login for now
-// (primaryAccount); the account level is there so a login can hold more
-// without another change to how they're kept. GitHub is apart (github.go).
+// agent's key slot) → account. The account in use is primaryAccount; an agent's
+// other sign-ins are kept beside it (accountSlot, auth_accounts.go). GitHub is
+// apart (github.go).
 //
 // A box takes exactly one profile: its grants are qualified with it
 // ("work:*", "work:claude"), and so are the logins in the keys proxy's table
@@ -46,13 +46,14 @@ func (c profileCatalog) find(name string) int {
 func profileParts(p string) string { return profilePrefix + p + "/" }
 
 // loginFilesPart is an OAuth login's files, as the agent's own login leaves them.
-func loginFilesPart(p, adapter string) string {
-	return profileParts(p) + "login/" + adapter + "/" + primaryAccount + "/files"
-}
+func loginFilesPart(p, adapter string) string { return loginPart(p, adapter, primaryAccount, "files") }
 
 // loginKeysPart is the secrets in an OAuth login's files, with their placeholders.
-func loginKeysPart(p, adapter string) string {
-	return profileParts(p) + "login/" + adapter + "/" + primaryAccount + "/keys"
+func loginKeysPart(p, adapter string) string { return loginPart(p, adapter, primaryAccount, "keys") }
+
+// loginPart is one of an account's login parts: its files or keys.
+func loginPart(p, adapter, account, leaf string) string {
+	return profileParts(p) + "login/" + adapter + "/" + account + "/" + leaf
 }
 
 // authRecordPart is an API key's, provider's or file-less OAuth login's record.
@@ -66,8 +67,10 @@ func authKeysPart(p, id string) string {
 
 // authMetaPart is what hutchd knows about a login besides its secrets: its
 // OAuth client, expiry and account.
-func authMetaPart(p, id string) string {
-	return profileParts(p) + "meta/" + id + "/" + primaryAccount
+func authMetaPart(p, id string) string { return accountMetaPart(p, id, primaryAccount) }
+
+func accountMetaPart(p, id, account string) string {
+	return profileParts(p) + "meta/" + id + "/" + account
 }
 
 // profLogin is a login's name in the keys proxy's table and in grants.

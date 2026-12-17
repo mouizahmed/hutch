@@ -1628,17 +1628,20 @@ export class HutchAPI {
     return this.request<AuthEntry>("/v1/auth", { method: "POST", body: JSON.stringify(body) });
   }
   /** kind: "api_key" removes only a sealed key, "provider" a provider, "" a captured login. */
-  useAuth(name: string, method: "sign-in" | "api-key", profile: string) {
+  /** account picks one of the agent's sign-ins by its account label. */
+  useAuth(name: string, method: "sign-in" | "api-key", profile: string, account?: string) {
     return this.request<{ profile: string; restart: Thread[] }>("/v1/auth/use", {
       method: "PUT",
-      body: JSON.stringify({ name, method, profile }),
+      body: JSON.stringify({ name, method, profile, account }),
     });
   }
 
-  removeAuth(name: string, kind: "" | "api_key" | "oauth" | "provider", profile?: string) {
+  /** account removes only the sign-in to that account. */
+  removeAuth(name: string, kind: "" | "api_key" | "oauth" | "provider", profile?: string, account?: string) {
     const qs = new URLSearchParams({ name });
     if (kind) qs.set("kind", kind);
     if (profile) qs.set("profile", profile);
+    if (account) qs.set("account", account);
     return this.request<{ removed: string }>(`/v1/auth?${qs}`, { method: "DELETE" });
   }
   oauthAdapters() {

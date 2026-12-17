@@ -242,7 +242,11 @@ func (s *Server) authSecrets(profile, id string) ([]keys.Secret, error) {
 }
 
 func (s *Server) authMeta(profile, name string) (authMeta, error) {
-	p, err := s.store.layerPart(authMetaPart(profile, name))
+	return s.accountMeta(profile, name, primaryAccount)
+}
+
+func (s *Server) accountMeta(profile, name, account string) (authMeta, error) {
+	p, err := s.store.layerPart(accountMetaPart(profile, name, account))
 	if err != nil || len(p.content) == 0 {
 		return authMeta{}, err
 	}
@@ -484,6 +488,26 @@ func (s *Server) authRm(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 		s.keysMu.Unlock()
 		return nil, err
 	}
+	if p.Account != "" && !selects {
+		s.keysMu.Unlock()
+		return nil, rpc.Errorf(rpc.Invalid, "%s keeps one sign-in", id)
+	}
+	if selects && (p.Account != "" || p.Kind == "oauth") {
+		done, err := s.rmSignIn(prof, id, p.Account)
+		if err != nil || done {
+			s.keysMu.Unlock()
+			if err != nil {
+				return nil, err
+			}
+			s.loginWorks(profLogin(prof, id))
+			s.pushKeys(ctx, nil)
+			if !liveSwitch(id) {
+				s.pushSelectedAuth(ctx, prof, id)
+			}
+			return nil, nil
+		}
+		p.Kind = "oauth" // it's the only sign-in
+	}
 	grant := profLogin(prof, id)
 	prev, err := s.authRecord(prof, id)
 	if err != nil {
@@ -503,6 +527,16 @@ func (s *Server) authRm(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 	// At most one method remains, so it becomes active by default.
 	if selects {
 		keysToDelete = append(keysToDelete, activeAuthPart(prof, id))
+	}
+	if selects && p.Kind == "" {
+		others, err := s.otherSignIns(prof, id)
+		if err != nil {
+			s.keysMu.Unlock()
+			return nil, err
+		}
+		for _, in := range others {
+			keysToDelete = append(keysToDelete, signInPartNames(prof, id, in.slot)...)
+		}
 	}
 	err = s.store.deleteLayerParts(keysToDelete)
 	s.keysMu.Unlock()
@@ -1244,6 +1278,10 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		return api.AuthEntry{}, err
 	}
 	selects := files != nil && selectsAuthMethod(a)
+	account := loginAccount(files)
+	if account == "" {
+		account = jwtEmail(tok.IDToken)
+	}
 	if files != nil {
 		secrets, err := s.secretsForLogin(prof, a, files)
 		if err != nil {
@@ -1252,14 +1290,19 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		}
 		fileBytes, _ := json.Marshal(files)
 		secretBytes, _ := json.Marshal(secrets)
-		updates := map[string][]byte{
-			loginFilesPart(prof, id): fileBytes,
-			loginKeysPart(prof, id):  secretBytes,
-		}
+		updates := map[string][]byte{}
+		var del []string
 		if selects {
+			// A sign-in to another account is kept beside this one.
+			if updates, del, err = s.keepOtherSignIn(prof, id, account); err != nil {
+				s.keysMu.Unlock()
+				return api.AuthEntry{}, err
+			}
 			updates[activeAuthPart(prof, id)] = []byte(signInMethod)
 		}
-		if err := s.store.putLayerParts(updates); err != nil {
+		updates[loginFilesPart(prof, id)] = fileBytes
+		updates[loginKeysPart(prof, id)] = secretBytes
+		if err := s.store.moveLayerParts(updates, del, nil); err != nil {
 			s.keysMu.Unlock()
 			return api.AuthEntry{}, err
 		}
@@ -1296,10 +1339,6 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 			s.keysMu.Unlock()
 			return api.AuthEntry{}, err
 		}
-	}
-	account := loginAccount(files)
-	if account == "" {
-		account = jwtEmail(tok.IDToken)
 	}
 	_ = s.putAuthMeta(prof, id, authMeta{ExpiresAt: tok.ExpiresAt, ClientID: sess.clientID(), ClientSecret: sess.clientSecret(), Flow: sess.flow, Account: account})
 	s.keysMu.Unlock()
@@ -1483,6 +1522,17 @@ func (s *Server) collectAuthStatus(prof string) ([]api.AuthEntry, error) {
 			entry := fileLogin(a, c)
 			entry.Active = active == signInMethod
 			entries = append(entries, entry)
+		}
+		if hasFiles && selectsAuthMethod(a) {
+			others, err := s.otherSignIns(prof, a.Name)
+			if err != nil {
+				return nil, err
+			}
+			for _, in := range others {
+				entries = append(entries, api.AuthEntry{Name: a.Name, Adapter: a.Name, Profile: prof, Kind: "oauth",
+					Health: auth.EvaluateHealth("oauth", in.meta.ExpiresAt, false, now, authExpiringLead),
+					Hosts:  a.Hosts, ExpiresAt: in.meta.ExpiresAt, Updated: in.updated, Account: in.label})
+			}
 		}
 		if hasRecord || hasFiles {
 			continue
