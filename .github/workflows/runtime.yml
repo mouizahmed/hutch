@@ -124,6 +124,7 @@ jobs:
         env:
           HUTCH_TEST_BACKEND: ${{ matrix.backend }}
           HUTCH_TEST_PREVIOUS: ${{ matrix.exercise == 'upgrade' && '1' || '' }}
+          HUTCH_TEST_FULL_DISK: ${{ matrix.exercise == 'lifecycle' && '1' || '' }}
         run: scripts/runtime-machine.sh
       - name: Image builder configuration and bootstrap log
         if: always()
