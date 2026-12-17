@@ -50,11 +50,19 @@ if [[ ${HUTCH_TEST_PREVIOUS:-} == 1 ]]; then
   chmod +x dist/runtime/hutchd-previous
   ci_daemon="$PWD/dist/runtime/hutchd-previous"
 fi
-# Mount before seeding: setup would otherwise hide the file under its XFS mount.
+# Mount before seeding: setup would otherwise hide the files under its XFS mount.
 sudo truncate -s 32G /var/lib/hutch.img
 sudo mkfs.xfs -q -m reflink=1 /var/lib/hutch.img
 sudo mkdir -p /var/lib/hutch
 sudo mount -o loop /var/lib/hutch.img /var/lib/hutch
+if [[ -f dist/runtime/base.tar.zst ]]; then
+  # Setup reuses the installed base when the installed guest matches. Seed both
+  # layer files from the same artifacts used to build and cache the image.
+  sudo tar --zstd -xf dist/runtime/base.tar.zst -C /var/lib/hutch
+  sudo install -D -m 755 dist/runtime/hutch-guest /var/lib/hutch/layer/hutch-guest
+  sudo install -D -m 755 dist/runtime/terminfo.tar /var/lib/hutch/layer/terminfo.tar
+  echo 'Reusing the default image from runtime-files'
+fi
 sudo mkdir -p /var/lib/hutch/buildkit
 printf '%s\n' mirror.gcr.io | sudo tee /var/lib/hutch/buildkit/registry-mirrors >/dev/null
 

@@ -63,8 +63,27 @@ jobs:
       - name: Pack machine files
         run: |
           mkdir -p dist/runtime
-          cp bin/hutch bin/linux-amd64/hutchd bin/linux-amd64/hutch-guest dist/runtime/
+          cp bin/hutch bin/linux-amd64/hutchd dist/runtime/
+          # Keep the guest layer cacheable across revisions with identical guest code.
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath \
+            -ldflags '-s -w' -o dist/runtime/hutch-guest ./cmd/hutch-guest
           cp dist/images/* dist/runtime/
+      # Use normal SSH setup to build the default image on a miss. The recipe pins
+      # the base digest, install.go pins BuildKit, and the disk embeds Hutch's layer.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: base
+        with:
+          path: dist/runtime/base.tar.zst
+          key: runtime-base-${{ runner.arch }}-${{ hashFiles('internal/image/default.Dockerfile', 'internal/agents/tools.sh', 'cmd/hutch/install.go', 'internal/image/build.go', 'internal/image/layer.go', 'dist/runtime/hutch-guest', 'dist/runtime/terminfo.tar') }}
+      - name: Build and pack the default image
+        if: steps.base.outputs.cache-hit != 'true'
+        env:
+          HUTCH_TEST_BACKEND: gvisor
+        shell: bash
+        run: |
+          scripts/runtime-machine.sh
+          sudo tar --sparse -C /var/lib/hutch -cf - images/base/{image.json,rootfs.ext4,oci} \
+            | zstd -T0 -1 -o dist/runtime/base.tar.zst
       - name: Build a previous daemon for upgrade recovery
         run: |
           previous_ref=v0.1.0
@@ -79,6 +98,7 @@ jobs:
         with:
           name: runtime-files
           path: dist/runtime/*
+          compression-level: 0
           if-no-files-found: error
 
   boxes:
