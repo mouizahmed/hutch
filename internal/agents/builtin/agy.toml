@@ -13,7 +13,9 @@ list_models = '''GEMINI_API_KEY=none agy --settings '{"modelProvider":"gemini"}'
 credentials = [{ file = "~/.gemini/antigravity-cli/antigravity-oauth-token", secrets = ["access_token", "refresh_token"] }]
 # On www.googleapis.com only /oauth2/ (agy's userinfo and tokeninfo): that host
 # serves many Google APIs, and the token's cloud-platform scope would reach them.
-hosts       = ["daily-cloudcode-pa.googleapis.com", "cloudcode-pa.googleapis.com", "oauth2.googleapis.com", "www.googleapis.com/oauth2/"]
+# aicode.googleapis.com serves agy's config: refused there, agy refreshes its
+# token every minute.
+hosts       = ["daily-cloudcode-pa.googleapis.com", "cloudcode-pa.googleapis.com", "aicode.googleapis.com", "oauth2.googleapis.com", "www.googleapis.com/oauth2/"]
 token_url   = "https://oauth2.googleapis.com/token"
 # Antigravity CLI's own Google sign-in (consumerOAuth), run by hutchd: Google
 # redirects to antigravity.google/oauth-callback, which shows a code to paste back.
