@@ -18,8 +18,9 @@ case ${HUTCH_TEST_BACKEND:?} in
   *) exit 1 ;;
 esac
 
-# The runner's unused Android SDK occupies the space setup needs for XFS.
-sudo rm -rf /usr/local/lib/android
+# Free space for XFS while the packages and SSH connection are set up.
+sudo rm -rf /usr/local/lib/android &
+ci_cleanup_pid=$!
 # The runner's preinstalled Microsoft repository sometimes answers 403, which fails
 # every apt-get update on the machine, including setup's; Hutch needs nothing from it.
 sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
@@ -50,6 +51,7 @@ if [[ ${HUTCH_TEST_PREVIOUS:-} == 1 ]]; then
   chmod +x dist/runtime/hutchd-previous
   ci_daemon="$PWD/dist/runtime/hutchd-previous"
 fi
+wait "$ci_cleanup_pid"
 # Mount before seeding: setup would otherwise hide the files under its XFS mount.
 sudo truncate -s 32G /var/lib/hutch.img
 sudo mkfs.xfs -q -m reflink=1 /var/lib/hutch.img
