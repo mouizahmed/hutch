@@ -22,6 +22,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -411,6 +412,16 @@ func (s *Server) templateSnapshot(ctx context.Context, params json.RawMessage, o
 		return nil, err
 	}
 	if m.verified && m.commit == p.Commit && m.secrets == digest && b.State == api.BoxRunning {
+		// The version takes the box's logins.
+		logins, err := s.store.boxCredentials(id)
+		if err != nil {
+			return nil, err
+		}
+		if prof := keys.GrantProfile(logins); prof != "" {
+			if err := s.allowGrant(ctx, prof); err != nil {
+				return nil, err
+			}
+		}
 		fmt.Fprintf(stdout, "Using the build of %.12s in %s.\n", p.Commit, id)
 	} else if _, err := s.buildBox(ctx, proj, p, id, stdout, stderr, false); err != nil {
 		return nil, err

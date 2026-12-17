@@ -420,7 +420,7 @@ func (s *Server) auth(scope string, box, query bool, fn authedHandler) http.Hand
 				}
 			}
 		}
-		fn(w, r.WithContext(limitProfiles(r.Context(), tok)), tok)
+		fn(w, r.WithContext(limitLogins(r.Context(), tok)), tok)
 	}
 }
 
@@ -634,7 +634,7 @@ func (s *Server) requestLogins(tok *api.APIToken, requested []string, source str
 		requested = []string{}
 	}
 	if len(requested) > 0 && !tok.HasScope("logins") {
-		return nil, http.StatusForbidden, errors.New("forbidden: token lacks logins scope")
+		return nil, http.StatusForbidden, errNoLoginsScope
 	}
 	if source == "" {
 		if requested == nil {
@@ -1667,7 +1667,7 @@ func (s *Server) httpMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	backend := &tokenMCPBackend{s: s, tok: tok}
-	mcpserver.New(backend, version.String()).HTTPHandler().ServeHTTP(w, r.WithContext(limitProfiles(r.Context(), tok)))
+	mcpserver.New(backend, version.String()).HTTPHandler().ServeHTTP(w, r.WithContext(limitLogins(r.Context(), tok)))
 }
 
 // mcpMessage answers one MCP message from the CLI (hutch mcp), which acts

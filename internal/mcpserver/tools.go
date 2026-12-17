@@ -206,7 +206,7 @@ func toolDefinitions() []toolDefinition {
 							"prompt":   map[string]any{"type": "string", "description": "Prompt to start the agent with."},
 							"cmd":      map[string]any{"type": "string", "description": "Command to run instead of an agent."},
 							"model":    map[string]any{"type": "string", "description": "Optional model for the agent."},
-							"provider": map[string]any{"type": "string", "description": "Optional custom provider for the agent."},
+							"provider": map[string]any{"type": "string", "description": "Optional custom provider for the agent. The box is granted it, which requires logins scope."},
 						},
 						"additionalProperties": false,
 					},
@@ -380,7 +380,7 @@ func toolDefinitions() []toolDefinition {
 					},
 					"provider": map[string]any{
 						"type":        "string",
-						"description": "Optional custom provider name.",
+						"description": "Optional custom provider name. One the box isn't granted yet requires logins scope.",
 					},
 					"autonomy": map[string]any{
 						"type":        "string",

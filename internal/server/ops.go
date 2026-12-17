@@ -288,7 +288,7 @@ func idempotentOp[T any](ctx context.Context, s *Server, kind, box string, do fu
 	}
 	var zero T
 	op, err := s.startOp(kind, box, func(opCtx context.Context, _ *rpc.Out) (any, error) {
-		res, status, replayed, err := do(keepProfileLimit(opCtx, ctx))
+		res, status, replayed, err := do(keepLoginLimit(opCtx, ctx))
 		if err != nil {
 			return nil, statusError{status, err}
 		}

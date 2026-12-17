@@ -332,7 +332,7 @@ func (s *sseOpStream) Error(err error) {
 // The request ending stops the answer, not the operation.
 func (s *Server) runOp(w http.ResponseWriter, r *http.Request, kind, box string, status int, fn func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error)) {
 	op, err := s.startOp(kind, box, func(ctx context.Context, out *rpc.Out) (any, error) {
-		return fn(keepProfileLimit(ctx, r.Context()), out)
+		return fn(keepLoginLimit(ctx, r.Context()), out)
 	})
 	if err != nil {
 		writeErr(w, err)
@@ -538,6 +538,17 @@ func (s *Server) httpProjectCreate(w http.ResponseWriter, r *http.Request, _ *ap
 			return
 		}
 		writeJSON(w, http.StatusCreated, opDoneHTTPResponse{Project: &proj})
+		return
+	}
+
+	// A template box the token may not give logins is refused before the project
+	// is there. The repository's own credentials setting can only ask for fewer.
+	tp, err := s.baseWebTemplateParams(api.Project{ID: repoID}, projectTemplateHTTPRequest{}, nil)
+	if err == nil && len(tp.Credentials) > 0 {
+		err = needLogins(r.Context())
+	}
+	if err != nil {
+		writeErr(w, err)
 		return
 	}
 

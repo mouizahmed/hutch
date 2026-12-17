@@ -1,0 +1,232 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/mouizahmed/hutch/internal/api"
+)
+
+const refusedLogins = "forbidden: token lacks logins scope"
+
+// newScopeServer is a limitServer with a custom provider, "gw".
+func newScopeServer(t *testing.T) *limitServer {
+	t.Helper()
+	s := newLimitServer(t)
+	raw, _ := json.Marshal(api.AuthSetParams{Name: "gw", Kind: "provider", Protocol: "anthropic", BaseURL: "https://gw.example.com", APIKey: "sk-made-up-1234567890"})
+	if _, err := s.authSet(t.Context(), raw, nil); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// builtTemplateBox makes the template box a running build of limitCommit.
+func (s *limitServer) builtTemplateBox(t *testing.T, creds []string) {
+	t.Helper()
+	b, err := s.store.box("app-template")
+	if err == nil {
+		b.State = api.BoxRunning
+		err = s.store.putBox(b)
+	}
+	if err == nil {
+		err = s.store.putMeta(b.ID, boxMeta{project: limitProject, kind: api.BoxTemplate, commit: limitCommit, verified: true})
+	}
+	if err == nil {
+		err = s.store.setBoxCredentials(b.ID, creds)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (s *limitServer) noTemplateBox(t *testing.T) {
+	t.Helper()
+	if err := s.store.deleteBox("app-template", "test"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Every request that would give a box a login needs the logins scope, over /v1
+// and MCP. Without it nothing is made, replaced, registered or granted.
+func TestGrantsNeedLoginsScope(t *testing.T) {
+	type m = map[string]any
+	gw, all := []string{"default:provider/gw"}, []string{"default:*"}
+	noBox := func(t *testing.T, s *limitServer) { s.noTemplateBox(t) }
+	built := func(t *testing.T, s *limitServer) { s.builtTemplateBox(t, all) }
+	thread := m{"agent": "claude", "provider": "gw"}
+	for _, tc := range []struct {
+		name  string
+		setup func(*testing.T, *limitServer)
+		path  string // /v1 path, or the MCP tool's name
+		body  m
+		box   string   // the box the request gives logins
+		want  []string // its grants once it's allowed
+	}{
+		{"thread", nil, "/v1/boxes/bare/threads", thread, "bare", gw},
+		{"run", nil, "/v1/boxes/bare/run", m{"agent": "claude", "provider": "gw", "prompt": "hi"}, "bare", gw},
+		{"run tool", nil, "hutch_run_agent", m{"box": "bare", "agent": "claude", "provider": "gw", "prompt": "hi"}, "bare", gw},
+		{"create with a thread", nil, "/v1/boxes", m{"id": "n1", "image": "ubuntu", "thread": thread}, "n1", gw},
+		{"create with a thread, tool", nil, "hutch_create_box", m{"id": "n1", "image": "ubuntu", "thread": thread}, "n1", gw},
+		{"create", nil, "/v1/boxes", m{"id": "n1", "image": "ubuntu", "credentials": []string{"*"}}, "n1", all},
+		{"create tool", nil, "hutch_create_box", m{"id": "n1", "image": "ubuntu", "credentials": []string{"*"}}, "n1", all},
+		{"run once", nil, "/v1/run", m{"image": "ubuntu", "command": "true", "credentials": []string{"*"}}, "", nil},
+		{"run once tool", nil, "hutch_run_once", m{"image": "ubuntu", "command": "true", "credentials": []string{"*"}}, "", nil},
+		{"fork", nil, "/v1/boxes/on-default/fork", m{"name": "n1", "credentials": []string{"*"}}, "n1", all},
+		{"fork a snapshot", nil, "/v1/snapshots/on-default@1/fork", m{"name": "n1", "credentials": []string{"*"}}, "n1", all},
+		{"fork tool", nil, "hutch_fork_box", m{"box": "on-default", "name": "n1", "credentials": []string{"*"}}, "n1", all},
+		{"template box", noBox, "/v1/projects/template-box", m{"id": limitProject}, "app-template", all},
+		{"first template build", noBox, "/v1/projects/template-build", m{"id": limitProject}, "app-template", all},
+		{"template build", nil, "/v1/projects/template-build", m{"id": limitProject}, "app-template", all},
+		{"template snapshot", nil, "/v1/projects/template-snapshot", m{"id": limitProject}, "app-v2", all},
+		{"template snapshot of a build", built, "/v1/projects/template-snapshot", m{"id": limitProject}, "app-v2", all},
+		{"project with a template box", nil, "/v1/projects", m{"repo": "github.com/acme/new", "mode": "template_box"}, "new-template", all},
+		{"project with a template", nil, "/v1/projects", m{"repo": "github.com/acme/new", "mode": "build_snapshot"}, "new-v1", all},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newScopeServer(t)
+			if tc.setup != nil {
+				tc.setup(t, s)
+			}
+			s.key = "k1"
+			send := func(secret string) (string, bool) {
+				if strings.HasPrefix(tc.path, "hutch_") {
+					return s.tool(t, secret, tc.path, tc.body)
+				}
+				status, body := s.post(t, secret, tc.path, tc.body)
+				if status >= 300 && (status != http.StatusForbidden || !strings.Contains(body, `"code":"forbidden"`)) {
+					t.Errorf("%s = %d %s", tc.path, status, body)
+				}
+				return body, status >= 300
+			}
+			before := s.grants(t)
+			without := s.token(t, nil, "boxes:read", "boxes:write", "exec", "run").Secret
+			// Twice with one key: a refusal isn't kept as the key's result.
+			for range 2 {
+				if text, failed := send(without); !failed || !strings.Contains(text, refusedLogins) {
+					t.Fatalf("without logins: %s", text)
+				}
+			}
+			if len(s.made) > 0 || s.grants(t) != before {
+				t.Errorf("a refused request touched %v; grants %s, were %s", s.made, s.grants(t), before)
+			}
+			if _, err := s.store.project("github.com/acme/new"); err == nil {
+				t.Error("a refused request registered the project")
+			}
+
+			if text, failed := send(s.token(t, nil, "boxes:read", "boxes:write", "exec", "run", "logins").Secret); failed || strings.Contains(text, "thread_error") {
+				t.Fatalf("with logins: %s", text)
+			}
+			if tc.box != "" {
+				if got, err := s.store.boxCredentials(tc.box); err != nil || !slices.Equal(got, tc.want) {
+					t.Errorf("with logins, %s's grants = %v, %v; want %v", tc.box, got, err, tc.want)
+				}
+			}
+		})
+	}
+}
+
+// grants is every box's grants, to compare.
+func (s *limitServer) grants(t *testing.T) string {
+	t.Helper()
+	all, err := s.store.allBoxCredentials()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(all)
+	return string(data)
+}
+
+// What gives a box no login it doesn't have needs no logins scope.
+func TestNoGrantNeedsNoLoginsScope(t *testing.T) {
+	type m = map[string]any
+	// The machine's credentials setting leaves out every login.
+	none := func(t *testing.T, s *limitServer) {
+		if _, _, err := s.store.putConfig("user", 0, "version = 1\ncredentials = []\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	noneNoBox := func(t *testing.T, s *limitServer) {
+		none(t, s)
+		s.noTemplateBox(t)
+		if err := s.store.setBoxCredentials("app-v1", []string{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The repository's does.
+	recipe := func(_ *testing.T, s *limitServer) { s.recipe = ".hutch/hutch.toml\n" }
+	provider := func(t *testing.T, s *limitServer) {
+		if err := s.store.setBoxCredentials("bare", []string{"default:provider/gw"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		setup func(*testing.T, *limitServer)
+		path  string
+		body  m
+		box   string
+		want  []string
+	}{
+		{"thread with a provider it has", provider, "/v1/boxes/bare/threads", m{"agent": "claude", "provider": "gw"}, "bare", []string{"default:provider/gw"}},
+		{"run with a provider it has", provider, "/v1/boxes/bare/run", m{"agent": "claude", "provider": "gw", "prompt": "hi"}, "bare", []string{"default:provider/gw"}},
+		{"run tool with a provider it has", provider, "hutch_run_agent", m{"box": "bare", "agent": "claude", "provider": "gw", "prompt": "hi"}, "bare", []string{"default:provider/gw"}},
+		{"thread without a provider", nil, "/v1/boxes/bare/threads", m{"agent": "claude"}, "bare", []string{}},
+		{"create", nil, "/v1/boxes", m{"id": "n1", "image": "ubuntu"}, "n1", []string{}},
+		{"template box that's there", nil, "/v1/projects/template-box", m{"id": limitProject}, "app-template", []string{"default:*"}},
+		{"first template build", noneNoBox, "/v1/projects/template-build", m{"id": limitProject}, "app-template", []string{}},
+		{"template build", recipe, "/v1/projects/template-build", m{"id": limitProject}, "app-template", []string{}},
+		{"template snapshot", recipe, "/v1/projects/template-snapshot", m{"id": limitProject}, "app-v2", []string{}},
+		{"template snapshot of a build", func(t *testing.T, s *limitServer) { s.builtTemplateBox(t, []string{}) },
+			"/v1/projects/template-snapshot", m{"id": limitProject}, "app-v2", []string{}},
+		{"project", nil, "/v1/projects", m{"repo": "github.com/acme/new"}, "", nil},
+		{"project with a template box", none, "/v1/projects", m{"repo": "github.com/acme/new", "mode": "template_box"}, "new-template", []string{}},
+		{"project with a template", none, "/v1/projects", m{"repo": "github.com/acme/new", "mode": "build_snapshot"}, "new-v1", []string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newScopeServer(t)
+			if tc.setup != nil {
+				tc.setup(t, s)
+			}
+			tok := s.token(t, nil, "boxes:read", "boxes:write", "exec", "run").Secret
+			if strings.HasPrefix(tc.path, "hutch_") {
+				if text, failed := s.tool(t, tok, tc.path, tc.body); failed {
+					t.Fatal(text)
+				}
+			} else if status, body := s.post(t, tok, tc.path, tc.body); status >= 300 || strings.Contains(body, "thread_error") {
+				t.Fatalf("%d %s", status, body)
+			}
+			if tc.box == "" {
+				return
+			}
+			if got, err := s.store.boxCredentials(tc.box); err != nil || got == nil || !slices.Equal(got, tc.want) {
+				t.Errorf("%s's grants = %#v, %v; want %#v", tc.box, got, err, tc.want)
+			}
+		})
+	}
+}
+
+// Recording a provider's login checks the token again, like grantBox.
+func TestAddGrantNeedsLoginsScope(t *testing.T) {
+	s := newScopeServer(t)
+	for _, tc := range []struct {
+		scopes []string
+		ok     bool
+	}{
+		{[]string{"boxes:read", "boxes:write", "run"}, false},
+		{[]string{"boxes:read", "boxes:write", "run", "logins"}, true},
+	} {
+		tok := s.token(t, nil, tc.scopes...)
+		ctx := limitLogins(t.Context(), &tok.Token)
+		err := s.addGrant(ctx, "bare", "default:provider/gw")
+		if tc.ok != (err == nil) || (!tc.ok && err.Error() != refusedLogins) {
+			t.Errorf("scopes %v: %v", tc.scopes, err)
+		}
+		got, _ := s.store.boxCredentials("bare")
+		if (len(got) > 0) != tc.ok {
+			t.Errorf("scopes %v: grants = %v", tc.scopes, got)
+		}
+	}
+}

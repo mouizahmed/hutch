@@ -747,7 +747,7 @@ func (s *Server) threadProvider(ctx context.Context, box, agentName, provider, m
 		return providerLaunch{}, err
 	}
 	if !keys.Granted(creds, profLogin(prof, "provider/"+strings.TrimPrefix(strings.TrimSpace(provider), "provider/"))) {
-		if err := s.allowProfile(ctx, prof); err != nil {
+		if err := s.allowGrant(ctx, prof); err != nil {
 			return providerLaunch{}, err
 		}
 	}

@@ -309,7 +309,7 @@ git config --global credential.https://github.com.helper '!f() { echo username=x
 fi`
 
 // grantBox records a box's grants, unless their profile was deleted or renamed
-// while the box was being made, or isn't one the request's token may use now.
+// while the box was being made, or the request's token may not grant them now.
 func (s *Server) grantBox(ctx context.Context, box string, creds []string) error {
 	s.keysMu.Lock()
 	defer s.keysMu.Unlock()
@@ -317,7 +317,7 @@ func (s *Server) grantBox(ctx context.Context, box string, creds []string) error
 		if _, err := s.resolveProfile(prof); err != nil {
 			return err
 		}
-		if err := s.allowProfile(ctx, prof); err != nil {
+		if err := s.allowGrant(ctx, prof); err != nil {
 			return err
 		}
 	}
