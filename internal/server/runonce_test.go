@@ -70,6 +70,9 @@ func (wk *runOnceWorker) serve(t *testing.T, s *Server) {
 				<-ctx.Done()
 				return nil, ctx.Err()
 			}
+			if slices.Contains(p.Argv, githubScript) {
+				return rpc.ExitCode(0), nil
+			}
 			_ = out.Stdout([]byte(strings.Join(p.Argv, " ")))
 			_ = out.Stderr([]byte("warn"))
 			return rpc.ExitCode(3), nil

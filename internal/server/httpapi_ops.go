@@ -395,7 +395,6 @@ type boxPlanHTTPResponse struct {
 	Provider string          `json:"provider,omitempty"`
 	Autonomy agents.Autonomy `json:"autonomy,omitempty"`
 	Logins   []string        `json:"logins"`
-	Profile  string          `json:"profile"`
 	Egress   keys.EgressMode `json:"egress"`
 	Domains  []string        `json:"domains,omitempty"`
 }
@@ -438,7 +437,7 @@ func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req crea
 	if logins, err = s.grantsFor(logins, req.Profile, cmp.Or(req.FromBox, req.From), req.Project); err != nil {
 		return boxPlanHTTPResponse{}, 0, err
 	}
-	raw, _ := json.Marshal(api.ForkParams{Project: req.Project, Base: req.Branch, Worker: req.Worker, Credentials: logins, Egress: egressMode, Domains: domains})
+	raw, _ := json.Marshal(api.ForkParams{Project: req.Project, Base: req.Branch, Worker: req.Worker, Credentials: logins, Profile: keys.GrantProfile(logins), Egress: egressMode, Domains: domains})
 	res, err := s.boxPlan(ctx, raw, nil)
 	if err != nil {
 		if errors.Is(err, errNoTemplate) {
@@ -446,7 +445,7 @@ func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req crea
 		}
 		return boxPlanHTTPResponse{}, 0, err
 	}
-	out := boxPlanHTTPResponse{Project: req.Project, Branch: req.Branch, Logins: unqualifiedGrants(logins), Profile: keys.GrantProfile(logins), Egress: egressMode, Domains: domains}
+	out := boxPlanHTTPResponse{Project: req.Project, Branch: req.Branch, Logins: unqualifiedGrants(logins), Egress: egressMode, Domains: domains}
 	out.Plan = res.(api.Plan)
 	if out.Egress == "" {
 		out.Egress = keys.EgressOpen

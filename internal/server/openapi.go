@@ -204,10 +204,13 @@ var apiOps = map[string]map[string]apiOp{
 		"delete": {summary: "Delete a project (admin)", query: []apiParam{q("id", "The project; or id in the body")}, body: ty[projectDeleteHTTPRequest](), resp: ty[projectDeletedHTTPResponse]()},
 	},
 	"/v1/projects/repos": {
-		"get": {summary: "List the repositories of a credential profile's GitHub login", query: []apiParam{q("q", "Filter by name"), q("profile", "Credential profile; empty is the default profile")}, resp: ty[httpGitReposResp]()},
+		"get": {summary: "List every GitHub account's repositories in one list", query: []apiParam{q("q", "Filter by name")}, resp: ty[httpGitReposResp]()},
 	},
 	"/v1/projects/profile": {
 		"put": {summary: "Set the credential profile a project's boxes take (admin)", body: ty[projectProfileHTTPRequest](), resp: ty[api.Project]()},
+	},
+	"/v1/projects/github": {
+		"put": {summary: "Set the GitHub account a project's boxes use; running boxes switch at once, sleeping ones when they wake (admin)", body: ty[projectGitHubHTTPRequest](), resp: ty[api.Project]()},
 	},
 	"/v1/projects/detail": {
 		"get": {summary: "One project with its templates and boxes", query: []apiParam{q("id", "The project")}, resp: ty[httpProjectDetailResp]()},
@@ -549,13 +552,24 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/auth/status": {
 		"get": {summary: "Inspect a credential profile's logins: health and expiry (no secrets returned)", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[api.AuthStatusResult]()},
 	},
+	"/v1/github/accounts": {
+		"get":  {summary: "List GitHub accounts and which is the main one (no secrets returned) (admin)", resp: ty[api.GitHubAccounts]()},
+		"post": {summary: "Sign in to a GitHub account with a token, or replace its login; POST /v1/auth/oauth with the adapter gh uses a code instead (admin)", body: ty[githubAddHTTPRequest](), status: http.StatusCreated, resp: ty[api.GitHubSignIn]()},
+	},
+	"/v1/github/accounts/{login}": {
+		"patch":  {summary: "Set a GitHub account's commit name and email, or the credential profile its projects take (admin)", body: ty[githubUpdateHTTPRequest](), resp: ty[api.GitHubAccount]()},
+		"delete": {summary: "Sign out of a GitHub account; not one projects use, nor the main one while there are others (admin)", resp: ty[githubRemovedHTTPResponse]()},
+	},
+	"/v1/github/accounts/{login}/main": {
+		"post": {summary: "Make a GitHub account the main one, which boxes without a project use (admin)", resp: ty[api.GitHubAccounts]()},
+	},
 	"/v1/credential-profiles": {
 		"get":  {summary: "List credential profiles and which is the default (admin)", resp: ty[api.CredentialProfilesResult]()},
 		"post": {summary: "Create a credential profile, optionally copying another's API keys, providers and defaults; OAuth logins are never copied (admin)", body: ty[api.ProfileParams](), resp: ty[api.CredentialProfile]()},
 	},
 	"/v1/credential-profiles/{name}": {
-		"patch":  {summary: "Rename a credential profile or set its Git identity, default agent and models (admin)", body: ty[profileUpdateHTTPRequest](), resp: ty[api.CredentialProfile]()},
-		"delete": {summary: "Delete a credential profile and its logins; not the default, nor one boxes or projects take (admin)", resp: ty[profileRemovedHTTPResponse]()},
+		"patch":  {summary: "Rename a credential profile or set its default agent and models (admin)", body: ty[profileUpdateHTTPRequest](), resp: ty[api.CredentialProfile]()},
+		"delete": {summary: "Delete a credential profile and its logins; not the default, nor one boxes, projects or GitHub accounts take (admin)", resp: ty[profileRemovedHTTPResponse]()},
 	},
 	"/v1/credential-profiles/{name}/default": {
 		"post": {summary: "Make a credential profile the default (admin)", resp: ty[api.CredentialProfilesResult]()},

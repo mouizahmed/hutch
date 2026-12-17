@@ -171,17 +171,17 @@ export function SealAuthModal({
 /**
  * InlineKeyInput is a row's "+": a password field with ✓ and ✕, for a key
  * whose target the row already fixes (an agent's key or key slot, a preset
- * provider, a GitHub token) in the profile being configured. seal sends it.
+ * provider, a GitHub token). seal sends it.
  */
-export function InlineKeyInput({
+export function InlineKeyInput<T = AuthEntry>({
   label: what,
   seal,
   onSealed,
 }: {
   /** What the key is for, for the field's label. */
   label: string;
-  seal: (key: string) => Promise<AuthEntry>;
-  onSealed: (entry: AuthEntry) => void;
+  seal: (key: string) => Promise<T>;
+  onSealed: (sealed: T) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [key, setKey] = useState("");

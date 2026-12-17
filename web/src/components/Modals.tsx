@@ -130,19 +130,26 @@ export function CreateBoxModal({
   const [plan, setPlan] = useState<BoxPlan | null>(null);
   const [error, setError] = useState<string | null>(null);
   // The credential profile the box takes; "" lets hutchd pick: a fork's
-  // source's, the project's, or the default.
+  // source's, the project's, its GitHub account's, or the default.
   const [profile, setProfile] = useState("");
   const [profiles, setProfiles] = useState<CredentialProfile[]>([]);
+  const [mainProfile, setMainProfile] = useState("");
 
   useEffect(() => {
     api.listProfiles().then(
       (res) => setProfiles(res.profiles),
       () => setProfiles([]),
     );
+    // A box without a project goes by the main GitHub account.
+    api.listGitHubAccounts().then(
+      (res) => setMainProfile(res.accounts.find((a) => a.main)?.profile ?? ""),
+      () => setMainProfile(""),
+    );
   }, []);
   // The profile whose agents and models the menus list: the chosen one, else
-  // the source box's or the project's, else the default.
-  const projectProfile = sourceType === "project" ? projects.find((p) => p.id === project)?.profile : undefined;
+  // the source box's, else the project's or the main GitHub account's, else the
+  // default.
+  const projectProfile = sourceType === "project" ? projects.find((p) => p.id === project)?.box_profile : mainProfile;
   const sourceBox = sourceType === "box" ? fromBox : sourceType === "live" ? liveBox : "";
   const sourceProfile = sourceBox ? boxes.find((b) => b.id === sourceBox)?.profile : undefined;
   const listProfile = profile || sourceProfile || projectProfile || "";
@@ -362,7 +369,7 @@ export function CreateBoxModal({
                     sourceType === "box" || sourceType === "live"
                       ? `The source box's${sourceProfile ? ` (${sourceProfile})` : ""}`
                       : projectProfile
-                        ? `The project's (${projectProfile})`
+                        ? `The ${sourceType === "project" ? "project" : "main GitHub account"}'s (${projectProfile})`
                         : `The default (${profiles.find((p) => p.default)?.name ?? "default"})`,
                 },
                 ...profiles.map((p) => ({ value: p.name, label: p.default ? `${p.name} ★` : p.name })),
@@ -494,6 +501,7 @@ export function CreateBoxModal({
                 ["Autonomy", plan.autonomy || "-"],
                 ["Logins", plan.logins.join(", ")],
                 ["Profile", plan.profile || "-"],
+                ["GitHub", plan.github || "-"],
                 ["Egress", plan.egress + (plan.domains?.length ? ` (${plan.domains.join(", ")})` : "")],
               ].map(([k, v]) => (
                 <div key={k} className="contents">

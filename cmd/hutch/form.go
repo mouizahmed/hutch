@@ -78,6 +78,7 @@ func confirmSettings(ctx context.Context, sess *yamux.Session, repo *config.Repo
 	if err := rpc.Call(ctx, sess, api.ProjectInit, api.ProjectParams{Project: repo.ID}, &proj); err != nil {
 		return nil, err
 	}
+	printGitHubNote(proj)
 	path := repo.ConfigPath()
 	text, err := readOptional(path)
 	if err != nil {

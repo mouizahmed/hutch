@@ -332,6 +332,11 @@ export function BoxDetailPage({
               {box.profile}
             </MetaItem>
           )}
+          {box.github && (
+            <MetaItem label="GitHub" mono>
+              {box.github}
+            </MetaItem>
+          )}
           <MetaItem label="Workspace" mono>
             {(box.added || box.removed) ? (
               <span>

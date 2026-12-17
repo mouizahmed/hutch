@@ -323,6 +323,7 @@ func TestCredentialsCannotNameAProfile(t *testing.T) {
 		{``, `credentials = ["gh", "claude"]`, true},
 		{``, `credentials = ["work:gh"]`, false},
 		{`credentials = ["gh"]`, `credentials = ["work:*"]`, false}, // withheld, and not offered
+		{``, `credentials = ["github/octocat:gh"]`, false},          // nor a GitHub account
 		{`credentials = ["work:*"]`, ``, false},
 	} {
 		u, err := Parse(User, "user config", []byte(tc.user))

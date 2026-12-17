@@ -22,6 +22,7 @@ import {
   type Box,
   type CredentialProfile,
   type DoctorCheck,
+  type GitHubAccount,
   type GitHubRepo,
   type OpStreamEvent,
   type Project,
@@ -256,22 +257,17 @@ export function AddProjectModal({
     disk_gb?: number | undefined;
     image?: string | undefined;
     profile?: string | undefined;
+    github?: string | undefined;
   }) => Promise<void>;
 }) {
   const [repo, setRepo] = useState("");
-  // The credential profile the project's boxes take; its GitHub login lists
-  // the repositories and clones the project. "" until the list loads.
+  // The GitHub account the repository was picked from; "" for a pasted URL,
+  // which hutchd links to one that can push.
+  const [account, setAccount] = useState("");
+  // The project's own credential profile; "" takes its GitHub account's, else
+  // the default one.
   const [profile, setProfile] = useState("");
-  const [profiles, setProfiles] = useState<CredentialProfile[]>([]);
-  useEffect(() => {
-    api.listProfiles().then(
-      (res) => {
-        setProfiles(res.profiles);
-        setProfile((cur) => cur || res.default);
-      },
-      () => setProfiles([]),
-    );
-  }, []);
+  const profiles = useProfiles();
   const [sourceTab, setSourceTab] = useState<"github" | "url">("github");
   const [ghLoading, setGhLoading] = useState(true);
   const [ghConnected, setGhConnected] = useState(false);
@@ -292,7 +288,7 @@ export function AddProjectModal({
     setGhLoading(true);
     setGhError(null);
     try {
-      const res = await api.listGitHubRepos(undefined, profile || undefined);
+      const res = await api.listGitHubRepos();
       setGhConnected(res.connected);
       setGhRepos(res.repos);
       if (res.error) setGhError(res.error);
@@ -302,7 +298,7 @@ export function AddProjectModal({
     } finally {
       setGhLoading(false);
     }
-  }, [profile]);
+  }, []);
 
   useEffect(() => {
     void loadGitHubRepos();
@@ -315,9 +311,11 @@ export function AddProjectModal({
       (r) =>
         r.full_name.toLowerCase().includes(q) ||
         (r.description ?? "").toLowerCase().includes(q) ||
+        r.account.toLowerCase().includes(q) ||
         (r.language ?? "").toLowerCase().includes(q),
     );
   }, [ghRepos, ghSearch]);
+  const severalAccounts = new Set(ghRepos.map((r) => r.account)).size > 1;
 
   const normalized = useMemo(() => previewNormalizedRepo(repo), [repo]);
 
@@ -338,6 +336,7 @@ export function AddProjectModal({
         disk_gb: diskNum > 0 ? diskNum : undefined,
         image: image.trim() || undefined,
         profile: profile || undefined,
+        github: account || undefined,
       });
     } catch (e) {
       setErr(errText(e));
@@ -401,7 +400,8 @@ export function AddProjectModal({
               ) : !ghConnected ? (
                 <div className="rounded-[2px] border border-line bg-bg p-4 text-[12.5px] text-ink-2">
                   GitHub is not connected on <span className="font-mono text-ink">hutchd</span> yet.
-                  Run <span className="font-mono text-ink">hutch login gh</span> to browse your
+                  Sign in on the Agents page, or run{" "}
+                  <span className="font-mono text-ink">hutch login gh</span>, to browse your
                   repositories here, or switch to <span className="text-ink">Custom Git URL</span>.
                 </div>
               ) : (
@@ -441,13 +441,16 @@ export function AddProjectModal({
                       </div>
                     ) : (
                       filteredRepos.map((r) => {
-                        const selected = normalized.toLowerCase() === r.id.toLowerCase();
+                        const selected = account === r.account && normalized.toLowerCase() === r.id.toLowerCase();
                         return (
                           <button
-                            key={r.id}
+                            key={`${r.account} ${r.id}`}
                             type="button"
                             disabled={r.registered}
-                            onClick={() => setRepo(r.id)}
+                            onClick={() => {
+                              setRepo(r.id);
+                              setAccount(r.account);
+                            }}
                             className={`flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition ${
                               r.registered
                                 ? "cursor-not-allowed opacity-45"
@@ -469,6 +472,7 @@ export function AddProjectModal({
                             </div>
                             <div className="flex shrink-0 items-center gap-2 font-mono text-[11.5px] text-ink-3">
                               {r.language && <span>{r.language}</span>}
+                              {severalAccounts && <span className="text-ink-2">{r.account}</span>}
                               {r.registered ? (
                                 <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 text-[10.5px] text-ink-2">
                                   added
@@ -487,6 +491,11 @@ export function AddProjectModal({
               {normalized && (
                 <div className="mt-2 font-mono text-[11.5px] text-ink-3">
                   Selected: <span className="text-ink">{normalized}</span>
+                  {account && (
+                    <>
+                      , as <span className="text-ink">{account}</span>
+                    </>
+                  )}
                 </div>
               )}
             </div>
@@ -499,7 +508,10 @@ export function AddProjectModal({
                 type="text"
                 autoFocus
                 value={repo}
-                onChange={(e) => setRepo(e.target.value)}
+                onChange={(e) => {
+                  setRepo(e.target.value);
+                  setAccount("");
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !busy && repo.trim()) void submit();
                 }}
@@ -511,6 +523,11 @@ export function AddProjectModal({
                   Project ID: <span className="text-ink-2">{normalized}</span>
                 </div>
               )}
+              {ghConnected && !account && (
+                <p className="mt-1.5 text-[11.5px] text-ink-3">
+                  It&apos;s linked to the GitHub account that can push to it, the main one first.
+                </p>
+              )}
             </div>
           )}
 
@@ -521,10 +538,13 @@ export function AddProjectModal({
                 ariaLabel="Credential profile"
                 value={profile}
                 onChange={setProfile}
-                options={profiles.map((p) => ({ value: p.name, label: p.default ? `${p.name} ★` : p.name }))}
+                options={[
+                  { value: "", label: "Its GitHub account's, else the default" },
+                  ...profiles.map((p) => ({ value: p.name, label: p.default ? `${p.name} ★` : p.name })),
+                ]}
               />
               <p className="mt-1.5 text-[11.5px] text-ink-3">
-                Its boxes and template builds take this profile&apos;s logins; its GitHub login lists the repositories above.
+                Its boxes and template builds take this profile&apos;s agent logins.
               </p>
             </div>
           )}
@@ -712,13 +732,12 @@ export function ProjectsPage({
 }) {
   const profiles = useProfiles();
   const [profileFilter, setProfileFilter] = useState("");
-  const defaultProfile = profiles.find((p) => p.default)?.name ?? "";
   // With one profile there's nothing to tell apart.
   const showProfiles = profiles.length > 1;
-  const cols = showProfiles ? 7 : 6;
+  const cols = showProfiles ? 8 : 7;
   // A filter whose profile was deleted or renamed shows everything.
   const filter = showProfiles && profiles.some((p) => p.name === profileFilter) ? profileFilter : "";
-  const shown = filter ? projects.filter((p) => (p.profile || defaultProfile) === filter) : projects;
+  const shown = filter ? projects.filter((p) => p.box_profile === filter) : projects;
   return (
     <div className="w-full">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
@@ -756,6 +775,7 @@ export function ProjectsPage({
             <tr className="border-b border-line text-[11.5px] font-medium text-ink-3">
               <th className="px-5 py-3.5">Project</th>
               <th className="px-5 py-3.5">Slug</th>
+              <th className="px-5 py-3.5">GitHub</th>
               {showProfiles && <th className="px-5 py-3.5">Profile</th>}
               <th className="px-5 py-3.5">Template</th>
               <th className="px-5 py-3.5">Secrets</th>
@@ -801,12 +821,17 @@ export function ProjectsPage({
                   >
                     <td className="px-5 py-4 font-mono font-medium text-ink">{p.id}</td>
                     <td className="px-5 py-4 font-mono text-[12.5px] text-ink-2">{p.slug}</td>
+                    <td className="px-5 py-4 font-mono text-[12.5px] whitespace-nowrap text-ink-2">{p.github || "—"}</td>
                     {showProfiles && (
                       <td className="px-5 py-4 font-mono text-[12px]">
                         <span className="rounded-[2px] border border-line-2 px-2 py-0.5 text-ink-2">
-                          {p.profile || defaultProfile}
+                          {p.box_profile}
                         </span>
-                        {!p.profile && <div className="mt-1 whitespace-nowrap text-ink-3">follows default</div>}
+                        {!p.profile && (
+                          <div className="mt-1 whitespace-nowrap text-ink-3">
+                            {p.profile_from === "github" ? `follows ${p.github}` : "follows default"}
+                          </div>
+                        )}
                       </td>
                     )}
                     <td className="px-5 py-4 font-mono text-[12px]">
@@ -866,6 +891,75 @@ export function ProjectsPage({
 }
 
 /**
+ * ProjectGitHubCard shows and changes the GitHub account a project's boxes use.
+ */
+function ProjectGitHubCard({
+  project,
+  refreshSeq,
+  onChanged,
+  onNotify,
+}: {
+  project: Project;
+  refreshSeq: number;
+  onChanged: () => Promise<void>;
+  onNotify: (msg: string) => void;
+}) {
+  const [accounts, setAccounts] = useState<GitHubAccount[]>([]);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    let live = true;
+    api.listGitHubAccounts().then(
+      (res) => live && setAccounts(res.accounts),
+      () => live && setAccounts([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, [refreshSeq]);
+
+  const change = async (next: string) => {
+    if (saving || next === (project.github ?? "")) return;
+    setSaving(true);
+    try {
+      await api.setProjectGitHub(project.id, next);
+      onNotify(next ? `${project.slug} uses the GitHub account ${next}` : `${project.slug} has no GitHub account`);
+      await onChanged();
+    } catch (e) {
+      onNotify(errText(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-4 rounded-[2px] border border-line bg-surface px-5 py-3.5">
+      <div className="min-w-0 flex-1">
+        <h2 className="text-[14px] font-medium text-ink">GitHub account</h2>
+        <p className="mt-1 text-[12px] text-ink-3">
+          Its boxes clone, push and commit as this account. Running boxes switch at once, sleeping ones when they wake.
+        </p>
+        {!project.github && (
+          <p className="mt-1 text-[12px] text-warn">
+            Without one, its boxes can&apos;t push or clone private repositories.
+          </p>
+        )}
+      </div>
+      <div className="w-[280px] max-w-full">
+        <PixelSelect
+          ariaLabel="GitHub account"
+          value={project.github ?? ""}
+          onChange={(v) => void change(v)}
+          options={[
+            { value: "", label: accounts.length > 0 ? "None" : "None signed in" },
+            ...accounts.map((a) => ({ value: a.login, label: a.main ? `${a.login} ★` : a.login })),
+          ]}
+        />
+      </div>
+    </div>
+  );
+}
+
+/**
  * ProjectProfileCard shows and changes the credential profile a project's
  * boxes take. It's hidden while there is only one profile to take.
  */
@@ -882,26 +976,6 @@ function ProjectProfileCard({
 }) {
   const profiles = useProfiles(refreshSeq);
   const [saving, setSaving] = useState(false);
-  // The profile found to have no GitHub login, so a stale answer never shows.
-  const [noGitHub, setNoGitHub] = useState("");
-  const defaultProfile = profiles.find((p) => p.default)?.name ?? "";
-  const effective = project.profile || defaultProfile;
-
-  useEffect(() => {
-    if (!effective) return;
-    let live = true;
-    api.authStatus(effective).then(
-      (res) => {
-        const signedIn = res.entries.some((e) => (e.adapter || e.name) === "gh" && e.health !== "missing");
-        if (live) setNoGitHub(signedIn ? "" : effective);
-      },
-      () => live && setNoGitHub(""),
-    );
-    return () => {
-      live = false;
-    };
-  }, [effective, refreshSeq]);
-
   if (profiles.length <= 1) return null;
 
   const change = async (next: string) => {
@@ -909,7 +983,7 @@ function ProjectProfileCard({
     setSaving(true);
     try {
       await api.setProjectProfile(project.id, next);
-      onNotify(next ? `${project.slug} takes the profile ${next}` : `${project.slug} follows the default profile`);
+      onNotify(next ? `${project.slug} takes the profile ${next}` : `${project.slug} has no profile of its own`);
       await onChanged();
     } catch (e) {
       onNotify(errText(e));
@@ -925,9 +999,10 @@ function ProjectProfileCard({
         <p className="mt-1 text-[12px] text-ink-3">
           New boxes and template builds take this profile&apos;s logins. Existing boxes keep theirs.
         </p>
-        {noGitHub !== "" && noGitHub === effective && (
-          <p className="mt-1 text-[12px] text-warn">
-            {effective} has no GitHub login: its boxes can&apos;t push or clone private repositories.
+        {!project.profile && (
+          <p className="mt-1 text-[12px] text-ink-3">
+            They take {project.box_profile},{" "}
+            {project.profile_from === "github" ? `from its GitHub account ${project.github}` : "the default"}.
           </p>
         )}
       </div>
@@ -937,7 +1012,7 @@ function ProjectProfileCard({
           value={project.profile ?? ""}
           onChange={(v) => void change(v)}
           options={[
-            { value: "", label: `Follow default (${defaultProfile})` },
+            { value: "", label: "None of its own" },
             ...profiles.map((p) => ({ value: p.name, label: p.name })),
           ]}
         />
@@ -1382,6 +1457,15 @@ export function ProjectDetailPage({
         </div>
       </div>
 
+      <ProjectGitHubCard
+        project={detail.project}
+        refreshSeq={refreshSeq}
+        onChanged={async () => {
+          onProjectChanged();
+          await load();
+        }}
+        onNotify={onNotify}
+      />
       <ProjectProfileCard
         project={detail.project}
         refreshSeq={refreshSeq}

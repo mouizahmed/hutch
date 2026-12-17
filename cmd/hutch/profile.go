@@ -17,28 +17,20 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// profileFields are the flags create and set share: a profile's Git identity,
-// default agent and models.
+// profileFields are the flags create and set share: a profile's default agent
+// and models.
 type profileFields struct {
-	gitName, gitEmail, defaultAgent string
-	models                          []string
+	defaultAgent string
+	models       []string
 }
 
 func (f *profileFields) register(c *cobra.Command) {
-	c.Flags().StringVar(&f.gitName, "git-name", "", "Git author name in its boxes (empty: your global Git identity)")
-	c.Flags().StringVar(&f.gitEmail, "git-email", "", "Git author email in its boxes (empty: your global Git identity)")
 	c.Flags().StringVar(&f.defaultAgent, "default-agent", "", "agent its boxes run when a thread names none (empty: claude)")
 	c.Flags().StringArrayVar(&f.models, "model", nil, "an agent's model when a thread names none, as agent=model; agent= removes it (repeatable)")
 }
 
 // apply sets the fields whose flags were given on p.
 func (f *profileFields) apply(c *cobra.Command, p *api.ProfileParams) error {
-	if c.Flags().Changed("git-name") {
-		p.GitName = &f.gitName
-	}
-	if c.Flags().Changed("git-email") {
-		p.GitEmail = &f.gitEmail
-	}
 	if c.Flags().Changed("default-agent") {
 		p.DefaultAgent = &f.defaultAgent
 	}
@@ -62,9 +54,9 @@ func profileCommand() *cobra.Command {
 		Long: `Manage credential profiles.
 
 Each profile holds its own agent logins, API keys and custom providers, and
-optionally a Git identity, default agent and models. A box or project takes
-exactly one profile (hutch new --profile work); the starred one is the default.
-A profile without its own GitHub login gives its boxes none.`,
+optionally a default agent and models. A box takes exactly one profile (hutch
+new --profile work); the starred one is the default. GitHub is apart from them:
+see hutch github.`,
 	}
 
 	var listJSON bool
@@ -80,7 +72,7 @@ A profile without its own GitHub login gives its boxes none.`,
 			if listJSON {
 				return writeJSON(os.Stdout, res)
 			}
-			return writeTable("\tPROFILE\tDEFAULT AGENT\tMODELS\tGIT IDENTITY", func(w io.Writer) {
+			return writeTable("\tPROFILE\tDEFAULT AGENT\tMODELS", func(w io.Writer) {
 				for _, p := range res.Profiles {
 					star := ""
 					if p.Default {
@@ -90,7 +82,7 @@ A profile without its own GitHub login gives its boxes none.`,
 					for _, a := range slices.Sorted(maps.Keys(p.Models)) {
 						models = append(models, a+"="+p.Models[a])
 					}
-					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", star, p.Name, cmp.Or(p.DefaultAgent, "claude"), cmp.Or(strings.Join(models, ", "), "-"), cmp.Or(gitIdentity(p), "global"))
+					fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", star, p.Name, cmp.Or(p.DefaultAgent, "claude"), cmp.Or(strings.Join(models, ", "), "-"))
 				}
 			})
 		}),
@@ -129,15 +121,15 @@ refresh token: sign in to them with hutch login <agent> --profile <name>.`,
 	var setCmd *cobra.Command
 	setCmd = &cobra.Command{
 		Use:   "set <name>",
-		Short: "Set a credential profile's Git identity, default agent or models",
+		Short: "Set a credential profile's default agent or models",
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			p := api.ProfileParams{Name: args[0]}
 			if err := setFields.apply(setCmd, &p); err != nil {
 				return err
 			}
-			if p.GitName == nil && p.GitEmail == nil && p.DefaultAgent == nil && p.Models == nil {
-				return fmt.Errorf("nothing to set: pass --git-name, --git-email, --default-agent or --model")
+			if p.DefaultAgent == nil && p.Models == nil {
+				return fmt.Errorf("nothing to set: pass --default-agent or --model")
 			}
 			return rpc.Call(ctx, sess, api.ProfileUpdate, p, nil)
 		}),
@@ -146,7 +138,7 @@ refresh token: sign in to them with hutch login <agent> --profile <name>.`,
 
 	renameCmd := &cobra.Command{
 		Use:   "rename <name> <new-name>",
-		Short: "Rename a credential profile; boxes and projects that take it move with it",
+		Short: "Rename a credential profile; boxes, projects and GitHub accounts that take it move with it",
 		Args:  cobra.ExactArgs(2),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			if err := rpc.Call(ctx, sess, api.ProfileUpdate, api.ProfileParams{Name: args[0], Rename: args[1]}, nil); err != nil {
@@ -160,7 +152,7 @@ refresh token: sign in to them with hutch login <agent> --profile <name>.`,
 	rmCmd := &cobra.Command{
 		Use:   "rm <name>",
 		Short: "Delete a credential profile and every login in it",
-		Long:  "Delete a credential profile and every login in it. The default profile, and one boxes or projects still take, can't be deleted.",
+		Long:  "Delete a credential profile and every login in it. The default profile, and one boxes, projects or GitHub accounts still take, can't be deleted.",
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			if err := rpc.Call(ctx, sess, api.ProfileRm, api.ProfileParams{Name: args[0]}, nil); err != nil {
@@ -186,14 +178,4 @@ refresh token: sign in to them with hutch login <agent> --profile <name>.`,
 
 	cmd.AddCommand(listCmd, newCmd, setCmd, renameCmd, rmCmd, defaultCmd)
 	return cmd
-}
-
-func gitIdentity(p api.CredentialProfile) string {
-	switch {
-	case p.GitName != "" && p.GitEmail != "":
-		return p.GitName + " <" + p.GitEmail + ">"
-	case p.GitEmail != "":
-		return "<" + p.GitEmail + ">"
-	}
-	return p.GitName
 }

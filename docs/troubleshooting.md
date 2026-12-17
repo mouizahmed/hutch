@@ -43,7 +43,7 @@ Each section below gives a symptom, what usually causes it, and what to do.
 
 ## Projects and templates
 
-**A box can't clone the repository.** The machine clones from `origin`. For a private GitHub repository, run `hutch login gh`. For other hosts, the repository must be reachable from the machine.
+**A box can't clone the repository.** The machine clones from `origin`. A private GitHub repository needs the project's [GitHub account](agents.md#github-accounts) to see it: `hutch project github` shows the account, `hutch project github <account>` changes it, and `hutch login gh` signs in to one. For other hosts, the repository must be reachable from the machine.
 
 **`commit … is not on the remote (push it first)`.** A build clones the commit at your `HEAD` from `origin`. Push it, or let the build do it: it offers when it sees unpushed commits, and `--commit` does it without asking.
 

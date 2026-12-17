@@ -83,7 +83,7 @@ the box too.
 	cmd.Flags().IntVar(&push.memMiB, "mem", 0, "with --push and --image: memory in MiB (default: size.memory)")
 	cmd.Flags().StringVar(&push.on, "on", "", "with --push: the machine to start the box on")
 	cmd.Flags().BoolVar(&push.keep, "keep", false, "with --push: leave the box when the command ends")
-	cmd.Flags().StringVar(&push.profile, "profile", "", "with --push: credential profile the box's logins come from (default: the default profile)")
+	cmd.Flags().StringVar(&push.profile, "profile", "", "with --push: credential profile the box's logins come from (default: the main GitHub account's, else the default profile)")
 	cmd.MarkFlagsMutuallyExclusive("from", "image")
 	cmd.Flags().StringVar(&agent, "agent", "", "agent to run: "+strings.Join(agents.Builtin().Names(), ", ")+" (default: the box's credential profile's default agent)")
 	cmd.Flags().StringVar(&model, "model", "", "the agent's model (default: the box's credential profile's for the agent, else the agent's own)")

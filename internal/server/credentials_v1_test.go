@@ -228,9 +228,9 @@ func TestScopedRequestLogins(t *testing.T) {
 func TestHTTPLoginScope(t *testing.T) {
 	s := newTestServer(t)
 	// Synthetic machine logins exercise placeholder distribution and the keys
-	// table without requiring a user's GitHub or Claude account.
+	// table without requiring a user's Codex or Claude account.
 	for name, data := range map[string]string{
-		"gh":     "github.com:\n  oauth_token: synthetic-github-token\n",
+		"codex":  `{"tokens":{"access_token":"synthetic-codex-token"}}`,
 		"claude": `{"claudeAiOauth":{"accessToken":"synthetic-claude-token"}}`,
 	} {
 		a := agents.Builtin()[name]
@@ -295,7 +295,7 @@ func TestHTTPLoginScope(t *testing.T) {
 	}{
 		{"narrow", narrow.Secret, nil, []string{}},
 		{"grantor-default", grantor.Secret, nil, []string{}},
-		{"gh-only", grantor.Secret, []string{"gh"}, []string{"default:gh"}},
+		{"codex-only", grantor.Secret, []string{"codex"}, []string{"default:codex"}},
 		{"admin", admin.Secret, nil, []string{"default:*"}},
 		{"console", session.Secret, nil, []string{"default:*"}},
 	} {
@@ -316,7 +316,7 @@ func TestHTTPLoginScope(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, login := range []string{"default:gh", "default:claude"} {
+		for _, login := range []string{"default:codex", "default:claude"} {
 			if keys.Granted(table.Grants[tc.id], login) != keys.Granted(tc.want, login) {
 				t.Fatalf("%s proxy grants %s incorrectly: %v", tc.id, login, table.Grants[tc.id])
 			}
@@ -328,8 +328,8 @@ func TestHTTPLoginScope(t *testing.T) {
 		if len(tc.want) == 0 && len(files) != 0 {
 			t.Fatalf("%s received login files: %v", tc.id, files)
 		}
-		if tc.id == "gh-only" && (len(files) != 1 || files[0].Path != agents.Builtin()["gh"].Credentials[0].File || strings.Contains(string(files[0].Data), "synthetic-github-token")) {
-			t.Fatalf("gh-only placeholder files = %v", files)
+		if tc.id == "codex-only" && (len(files) != 1 || files[0].Path != agents.Builtin()["codex"].Credentials[0].File || strings.Contains(string(files[0].Data), "synthetic-codex-token")) {
+			t.Fatalf("codex-only placeholder files = %v", files)
 		}
 	}
 }

@@ -324,7 +324,11 @@ func TestHTTPProjectGitHubRepos(t *testing.T) {
 	githubAPIBase = ghMock.URL
 	t.Cleanup(func() { githubAPIBase = oldBase })
 
-	if err := s.putLoginSecrets(defaultProfile, "gh", []keys.Secret{{Key: keys.Norm("oauth_token"), Real: "gho_test_secret_123"}}); err != nil {
+	gh := githubAccount{GitHubAccount: api.GitHubAccount{Login: "octocat"}, Secret: keys.Secret{Key: keys.Norm("oauth_token"), Real: "gho_test_secret_123", Placeholders: []string{"gho_hutch"}}}
+	if err := s.changeGitHub(func(c *githubAccounts) error {
+		c.Main, c.Accounts = "octocat", []githubAccount{gh}
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 

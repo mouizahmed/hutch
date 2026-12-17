@@ -1267,7 +1267,7 @@ export function App() {
               const res = await api.createProject(req);
               close();
               await loadFleet();
-              notify(`Registered ${res.project.id}`);
+              notify(`Registered ${res.project.id}${res.project.github_note ? `: ${res.project.github_note}` : ""}`);
               navigate({ page: "project", id: res.project.id });
               return;
             }

@@ -4,7 +4,7 @@ An agent's work stays in its box until you decide where it goes: a pull request,
 
 ## The box's branch
 
-Every box in a project works on its own branch, `hutch/<box>`, checked out at `/workspace`. It starts from the project's **base**: the repository's default branch, or `base` in `hutch.toml`. Agents commit as they go, with your Git name and email from `hutch user sync`.
+Every box in a project works on its own branch, `hutch/<box>`, checked out at `/workspace`. It starts from the project's **base**: the repository's default branch, or `base` in `hutch.toml`. Agents commit as they go, with the name and email of the project's [GitHub account](agents.md#github-accounts), or without one, yours from `hutch user sync`.
 
 Nothing leaves the box on its own. Pushing, fetching, and opening pull requests are each something you do; looking at the work never contacts a remote.
 
@@ -31,7 +31,7 @@ hutch pr <box>
 hutch pr <box> -- --draft --title "Fix the flaky login test"
 ```
 
-This pushes the box's branch to `origin` and runs `gh pr create` inside the box, against the base, with the commits' messages as the description. Arguments after `--` go to `gh pr create`. It needs the GitHub login (`hutch login gh`).
+This pushes the box's branch to `origin` and runs `gh pr create` inside the box, against the base, with the commits' messages as the description. Arguments after `--` go to `gh pr create`. It needs the project's [GitHub account](agents.md#github-accounts).
 
 It's refused, with the reason, if the box has uncommitted changes (commit them, or ask the agent to), if its `HEAD` is detached, or if it's on the base branch itself. Uncommitted work would otherwise be left out without a word.
 

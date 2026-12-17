@@ -14,34 +14,55 @@ The machine signs in to each provider itself, with the tool's own sign-in: GitHu
 
 An agent without a sign-in Hutch knows, such as pi or one you add, uses an API key instead: `hutch auth set <agent>`.
 
-`hutch auth status` shows who each login is for, an email or a GitHub username, in its ACCOUNT column, and the console shows it on the login's row.
+`hutch auth status` shows who each login is for in its ACCOUNT column, and the console shows it on the login's row.
 
 Every box gets the logins, but never the real tokens. A box holds placeholders, and a proxy on the machine swaps them for the real credentials only in requests to that agent's own hosts, such as `anthropic.com` for Claude. Refreshes happen on the machine, so one box refreshing a login doesn't sign the others out. See the [security model](security.md#credentials) for what this protects and what it doesn't.
 
-`gh` gives boxes Git access to your GitHub repositories, which private projects need, and the `gh` command.
+`gh` signs in to a [GitHub account](#github-accounts), which gives boxes Git access to your repositories, as private projects need, and the `gh` command.
 
 To sign in again, for a different account or after a provider revokes the login, run `hutch login <agent>` again.
 
-### Credential profiles
+### GitHub accounts
 
-A credential profile is a whole set of logins: agent sign-ins, API keys, custom providers, and optionally a Git identity, a default agent, and each agent's default model. A machine starts with one, `default`. Make others for work and personal accounts, or for CI:
+You can sign in to several GitHub accounts. Each is known by its GitHub username, and each project is linked to the one its repository comes from:
 
 ```sh
-hutch auth profile new work --git-email me@work.example   # --copy-from default copies its API keys, providers and defaults
-hutch login claude gh --profile work
+hutch login gh                          # again for each account; or hutch github login --token-stdin
+hutch github ls                         # * marks the main account
+hutch github set octocat --git-name "Octo Cat" --git-email octo@work.example
+hutch project github octocat            # the account this repository's project uses
+```
+
+GitHub signs you in as whichever account your browser is signed in to, so switch there before adding another. Signing in to the same account again replaces its login. The first account is the main one, until `hutch github main <account>` chooses another.
+
+A project's boxes clone, build templates, push, run `gh` and commit as its account. Boxes without a project use the main account. The name and email for commits start as your global Git identity for the first account, and as the account's GitHub name and no-reply address for others; `hutch github set` changes them.
+
+Adding a project links its account. In the console, it's the account whose repository you pick. For a pasted URL or `hutch init`, Hutch links the account that can push to the repository, the main one first if several can, and says which. If none can, the project has no account, and its boxes get no GitHub login until you choose one. Signing in to an account links it to every project that has none and that it can push to. `hutch project ls` shows each project's account.
+
+`hutch project github <account>`, or the project's page in the console, changes it. Running boxes switch at once and sleeping ones when they wake, and the first account's login stops working in them. Hutch never changes a project's account by itself or tries another when it fails. A repository's `hutch.toml` can't choose the account. `hutch github rm` signs out of an account, unless projects still use it.
+
+To give a box no GitHub at all, leave `gh` out of the [`credentials` setting](configuration.md).
+
+### Credential profiles
+
+A credential profile is a whole set of agent logins: sign-ins, API keys, custom providers, and optionally a default agent and each agent's default model. GitHub is apart from them, so a project's profile and its GitHub account change independently. A machine starts with one, `default`. Make others for work and personal accounts, or for CI:
+
+```sh
+hutch auth profile new work                                # --copy-from default copies its API keys, providers and defaults
+hutch login claude --profile work
 hutch auth set codex --profile work
 hutch auth profile set work --default-agent codex --model codex=gpt-6.1-sol
 hutch auth profile list                                    # * marks the default profile
 hutch new --profile work "Fix the flaky login test"
 ```
 
-Every `hutch login` and `hutch auth` command takes `--profile`; without it, they use the default profile (`hutch auth profile default <name>` changes which). A box takes exactly one profile's logins, never a mix: a box in `work` gets work's Claude login and work's GitHub, and a profile with no GitHub login gives its boxes no GitHub token at all rather than another profile's. When one combination of logins is needed often, make it a profile of its own.
+Every `hutch login` and `hutch auth` command takes `--profile`; without it, they use the default profile (`hutch auth profile default <name>` changes which). A box takes exactly one profile's logins, never a mix: a box in `work` gets work's Claude login, and none at all if work has none, rather than another profile's. When one combination of logins is needed often, make it a profile of its own.
 
-A box takes the profile `--profile` names, else its fork source's, else its project's (`hutch init --profile`, `hutch project profile work`, or the Projects page), else the default. The profile a project's template was built in doesn't matter. `hutch project profile --unset` makes a project follow the default again; changing a project's profile leaves its existing boxes on theirs. With no `--agent` or `--model`, it runs its profile's default agent and that agent's model. Its commits use the profile's Git name and email where set, and your global Git identity otherwise; a change to them reaches new boxes only.
+A box takes the profile `--profile` names, else its fork source's, else its project's (`hutch init --profile`, `hutch project profile work`, or the Projects page), else its GitHub account's (`hutch github set octocat --profile work`), else the default. A box without a project goes by the main GitHub account. `hutch project ls` says which profile a project takes and where it comes from. The profile a project's template was built in doesn't matter. `hutch project profile --unset` clears a project's own; changing a project's profile leaves its existing boxes on theirs. With no `--agent` or `--model`, it runs its profile's default agent and that agent's model.
 
-`--copy-from` never copies OAuth sign-ins, so two profiles don't share, and race to rotate, one refresh token. A box forked into another profile loses the login files and Git identity of the first. `hutch auth profile rename` moves a profile's logins, boxes and projects together; `hutch auth profile rm` deletes a profile and its logins, but not the default one or one boxes or projects still take.
+`--copy-from` never copies OAuth sign-ins, so two profiles don't share, and race to rotate, one refresh token. A box forked into another profile loses the login files of the first. `hutch auth profile rename` moves a profile's logins, boxes, projects and GitHub accounts together; `hutch auth profile rm` deletes a profile and its logins, but not the default one or one that boxes, projects or GitHub accounts still take.
 
-Logins from before credential profiles, including `<agent>:<name>` ones like `claude:work`, aren't kept: sign in again into a profile.
+Logins from before credential profiles, including `<agent>:<name>` ones like `claude:work`, aren't kept: sign in again into a profile. Neither are GitHub logins and Git identities that were part of a profile: run `hutch login gh`, and existing projects are linked as above.
 
 ### Antigravity CLI
 

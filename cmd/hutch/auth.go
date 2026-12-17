@@ -69,10 +69,10 @@ func authCommands() *cobra.Command {
 		Long: `Manage credential profiles and the logins in them.
 
 A credential profile (default, work, ci, ...) holds a whole set of agent
-logins, API keys and custom providers, with its own default agent, models and
-Git identity. A box or project takes one profile's logins, never a mix:
-hutch new --profile work. --profile here picks the profile to change or show;
-without it, the default profile.`,
+logins, API keys and custom providers, with its own default agent and models. A
+box takes one profile's logins, never a mix: hutch new --profile work. --profile
+here picks the profile to change or show; without it, the default profile.
+GitHub accounts are apart from profiles: see hutch github.`,
 		GroupID: "setup",
 	}
 	var profile string
@@ -264,6 +264,12 @@ without it, the default profile.`,
 				}
 			}
 			for _, item := range found {
+				if item.adapter == "gh" {
+					if err := addGitHubToken(ctx, sess, item.value); err != nil {
+						return fmt.Errorf("import gh: %w", err)
+					}
+					continue
+				}
 				var entry api.AuthEntry
 				if err := rpc.Call(ctx, sess, api.AuthSet, api.AuthSetParams{
 					Name:    item.adapter,
@@ -442,6 +448,10 @@ func runHostOAuth(ctx context.Context, sess *yamux.Session, params api.AuthOAuth
 		CallbackURL: cb,
 	}, &entry); err != nil {
 		return err
+	}
+	if params.Adapter == "gh" {
+		printGitHubSignIn(entry.Account, entry.Linked)
+		return nil
 	}
 	fmt.Printf("Sealed %s login in profile %s on hutchd (%s); new and running boxes receive placeholders only.\n", entry.Name, entry.Profile, entry.Health)
 	return nil

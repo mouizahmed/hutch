@@ -61,8 +61,6 @@ func TestProfileDefaultsValidation(t *testing.T) {
 		"unknown agent":       {Name: "default", DefaultAgent: ptr("nobody")},
 		"model for gh":        {Name: "default", Models: map[string]string{"gh": "x"}},
 		"model with a space":  {Name: "default", Models: map[string]string{"codex": "gpt 5"}},
-		"email without an @":  {Name: "default", GitEmail: ptr("me")},
-		"two-line git name":   {Name: "default", GitName: ptr("a\nb")},
 		"missing profile":     {Name: "nope", DefaultAgent: ptr("codex")},
 		"rename to a bad one": {Name: "default", Rename: "Bad Name"},
 	} {

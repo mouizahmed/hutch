@@ -23,7 +23,7 @@ func TestProfileCatalog(t *testing.T) {
 			t.Errorf("create %q: want an error", bad)
 		}
 	}
-	if _, err := s.createProfile(ctx, api.ProfileParams{Name: "work", GitName: ptr("Work Me"), GitEmail: ptr("me@work.example")}); err != nil {
+	if _, err := s.createProfile(ctx, api.ProfileParams{Name: "work"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.createProfile(ctx, api.ProfileParams{Name: "work"}); rpc.KindOf(err) != rpc.Conflict {
@@ -41,12 +41,6 @@ func TestProfileCatalog(t *testing.T) {
 	if _, err := s.setDefaultProfile("nope"); rpc.KindOf(err) != rpc.NotFound {
 		t.Fatalf("default nope = %v", err)
 	}
-	if name, email := s.profileGitIdentity("work", "Me", "me@home.example"); name != "Work Me" || email != "me@work.example" {
-		t.Fatalf("work's git identity = %q %q", name, email)
-	}
-	if name, email := s.profileGitIdentity("default", "Me", "me@home.example"); name != "Me" || email != "me@home.example" {
-		t.Fatalf("default's git identity = %q %q, want the user layer's", name, email)
-	}
 }
 
 // --copy-from brings API keys, providers and defaults; OAuth logins stay,
@@ -63,7 +57,7 @@ func TestProfileCopyFrom(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.storeHostOAuthToken(ctx, &oauthSession{adapter: "gh"}, &auth.Token{AccessToken: "gho_realtoken1234567890abcdef"}); err != nil {
+	if _, err := s.storeHostOAuthToken(ctx, &oauthSession{adapter: "opencode"}, &auth.Token{AccessToken: "access-made-up", RefreshToken: "refresh-made-up"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.updateProfile(ctx, api.ProfileParams{Name: "default", DefaultAgent: ptr("codex"), Models: map[string]string{"codex": "gpt-5"}}); err != nil {
@@ -95,13 +89,6 @@ func TestProfileCopyFrom(t *testing.T) {
 	dst, _ := s.authSecrets("ci", "claude")
 	if len(src) != 1 || len(dst) != 1 || src[0].Real != dst[0].Real || src[0].Placeholders[0] == dst[0].Placeholders[0] {
 		t.Fatalf("copied key: %+v / %+v", src, dst)
-	}
-	// GitHub is the profile's own: ci has no gh login and gets no token.
-	if tok := s.githubToken("default"); tok != "gho_realtoken1234567890abcdef" {
-		t.Fatalf("default's GitHub token = %q", tok)
-	}
-	if tok := s.githubToken("ci"); tok != "" {
-		t.Fatalf("ci's GitHub token = %q, want none: no falling back to default's", tok)
 	}
 	if _, err := s.createProfile(ctx, api.ProfileParams{Name: "x", CopyFrom: "nope"}); rpc.KindOf(err) != rpc.NotFound {
 		t.Fatalf("copy from nope = %v", err)
@@ -239,7 +226,8 @@ func TestGrantsFor(t *testing.T) {
 func TestDropLegacyLogins(t *testing.T) {
 	s := newTestServer(t)
 	keep := []string{credentialsPrefix + "claude/mcp", credentialsPrefix + "claude/gateway", keysPrefix + "claude/mcp", keysPrefix + "claude/gateway", keysPrefix + "ca", loginFilesPart("default", "codex")}
-	drop := []string{credentialsPrefix + "claude", keysPrefix + "claude", keysPrefix + "auth/claude:work", "auth/record/claude:work", "auth/meta/gh"}
+	drop := []string{credentialsPrefix + "claude", keysPrefix + "claude", keysPrefix + "auth/claude:work", "auth/record/claude:work", "auth/meta/gh",
+		loginFilesPart("default", "gh"), loginKeysPart("work", "gh"), authRecordPart("work", "gh"), authKeysPart("work", "gh"), authMetaPart("work", "gh")}
 	put := map[string][]byte{}
 	for _, p := range append(slices.Clone(keep), drop...) {
 		put[p] = []byte("[]")

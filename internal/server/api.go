@@ -75,6 +75,12 @@ func (s *Server) apiMux() rpc.Mux {
 		api.ProjectConfirm:    s.projectConfirm,
 		api.ProjectRm:         s.projectRm,
 		api.ProjectProfile:    rpc.Typed(s.projectProfile),
+		api.ProjectGitHub:     rpc.Typed(s.projectGitHub),
+		api.GitHubList:        rpc.Typed(s.githubList),
+		api.GitHubAdd:         rpc.Typed(s.githubAdd),
+		api.GitHubUpdate:      rpc.Typed(s.githubUpdate),
+		api.GitHubRm:          rpc.Typed(s.githubRm),
+		api.GitHubMain:        rpc.Typed(s.githubMain),
 		api.SecretsGet:        s.secretsGet,
 		api.SecretsPut:        s.secretsPut,
 		api.ConfigPut:         s.configPut,
@@ -119,9 +125,20 @@ func (s *Server) boxList(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (an
 	if err != nil {
 		return nil, err
 	}
+	accounts, err := s.githubAccounts()
+	if err != nil {
+		return nil, err
+	}
+	links, err := s.store.projectAccounts()
+	if err != nil {
+		return nil, err
+	}
 	for _, b := range all {
 		if b.Kind != api.BoxDefault {
 			b.Profile = keys.GrantProfile(grants[b.ID])
+			if a := accounts.forBox(b.Project, links); a != nil && grantsGitHub(grants[b.ID]) {
+				b.GitHub = a.Login
+			}
 			boxes = append(boxes, b)
 		}
 	}

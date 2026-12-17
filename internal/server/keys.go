@@ -368,6 +368,9 @@ func (s *Server) keysTable() (keys.Table, error) {
 			}
 		}
 	}
+	if err := s.githubLogins(&t, boxes); err != nil {
+		return t, err
+	}
 	if _, err := s.resyncMCP(set); err != nil {
 		return t, err
 	}

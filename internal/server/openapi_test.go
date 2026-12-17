@@ -95,6 +95,7 @@ var postsWithoutBody = map[string]bool{
 	"/v1/workers/{id}/drain":                 true,
 	"/v1/workers/{id}/undrain":               true,
 	"/v1/credential-profiles/{name}/default": true,
+	"/v1/github/accounts/{login}/main":       true,
 	"/v1/operations/{id}/cancel":             true,
 	"/v1/notify/test":                        true,
 	"/v1/webhooks/{id}/test":                 true,

@@ -48,7 +48,7 @@ func handoffCommands() []*cobra.Command {
 	}
 	cloud.Flags().StringVar(&o.name, "name", "", "box name (default: generated)")
 	cloud.Flags().StringVar(&o.agent, "agent", "", "only hand over this agent's session")
-	cloud.Flags().StringVar(&o.profile, "profile", "", "credential profile the box's logins, default agent and model come from (default: the project's, else the default profile)")
+	cloud.Flags().StringVar(&o.profile, "profile", "", "credential profile the box's logins, default agent and model come from (default: the project's, else its GitHub account's, else the default profile)")
 	cloud.Flags().BoolVar(&o.noSession, "no-session", false, "move only the code; start a new agent")
 	cloud.MarkFlagsMutuallyExclusive("agent", "no-session")
 
