@@ -66,6 +66,12 @@ type Login struct {
 	// Headers are the request headers its placeholders are swapped in, besides
 	// AuthHeaders: an MCP server's own key headers.
 	Headers []string `json:"headers,omitempty"`
+	// SetHeaders are set, on a request its placeholders were swapped in, in
+	// place of the values the box sent: account details that go with its
+	// tokens, like the ChatGPT account ID Codex sends beside its token. A box
+	// holding another sign-in's files then still reaches the active one's
+	// account.
+	SetHeaders map[string]string `json:"set_headers,omitempty"`
 }
 
 // AuthHeaders are the headers every login's placeholders are swapped in.

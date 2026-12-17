@@ -462,9 +462,9 @@ function AccountMenu({
       window.removeEventListener("keydown", onKey);
     };
   }, [open]);
-  // Claude switches running boxes live; the others rewrite their login files.
+  // Claude and Codex switch running boxes live; Antigravity rewrites their login files.
   const hint =
-    agent === "claude"
+    agent === "claude" || agent === "codex"
       ? "Out of usage? Pick another account. Every box on this profile switches at once, with no restart."
       : "Out of usage? Pick another account. Boxes on this profile switch, and their running terminals for it restart.";
   return (

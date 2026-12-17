@@ -446,7 +446,7 @@ func (s *Server) keysTable() (keys.Table, error) {
 			})
 			if len(secrets) > 0 {
 				name := profLogin(prof, a.Name)
-				t.Logins = append(t.Logins, keys.Login{Name: name, Adapter: name, Hosts: a.Hosts, TokenURL: a.TokenURL, Secrets: secrets})
+				t.Logins = append(t.Logins, keys.Login{Name: name, Adapter: name, Hosts: a.Hosts, TokenURL: a.TokenURL, Secrets: secrets, SetHeaders: accountHeaders(a.Name, c.Files)})
 			}
 		}
 	}

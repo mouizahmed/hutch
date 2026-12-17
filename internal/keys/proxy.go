@@ -439,6 +439,7 @@ func (p *Proxy) intercept(conn net.Conn, box, host, hostport string, allow []str
 		}
 		before := r.Header.Clone()
 		matchedLogin := swapHeaders(r.Header, logins)
+		setLoginHeaders(r.Header, logins, matchedLogin)
 		scrub := scrubberOf(logins)
 		scrub.sentHeaders(before, r.Header)
 		reqCtx := context.WithValue(r.Context(), responseScrubberKey{}, scrub)
@@ -634,6 +635,25 @@ func swapHeaders(h http.Header, logins []Login) string {
 		}
 	}
 	return matched
+}
+
+// setLoginHeaders sets the SetHeaders of the login named name on h, where h
+// already has them.
+func setLoginHeaders(h http.Header, logins []Login, name string) {
+	if name == "" {
+		return
+	}
+	for _, l := range logins {
+		if l.Name != name {
+			continue
+		}
+		for k, v := range l.SetHeaders {
+			if h.Get(k) != "" {
+				h.Set(k, v)
+			}
+		}
+		return
+	}
 }
 
 // refreshRequest recognises an OAuth 2 refresh (grant_type=refresh_token) to a
