@@ -1693,7 +1693,7 @@ export function AgentsPage({
     }
   };
 
-  const useAuth = async (name: string, method: "sign-in" | "api-key") => {
+  const switchAuth = async (name: string, method: "sign-in" | "api-key") => {
     try {
       const result = await api.useAuth(name, method, profile);
       const terminals = result.restart.map((thread) => `${thread.box}/${thread.n}`);
@@ -1783,7 +1783,7 @@ export function AgentsPage({
         }}
         onAddProvider={() => setAddingProvider(true)}
         onRemove={(entry) => void remove(entry)}
-        onUseAuth={useAuth}
+        onUseAuth={switchAuth}
         modelLists={modelLists}
         onSetDefaultAgent={setDefaultAgent}
         onSetDefaultModel={setDefaultModel}

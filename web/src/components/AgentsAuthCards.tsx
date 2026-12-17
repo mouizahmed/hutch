@@ -477,7 +477,7 @@ export function AgentsAuthCards({
   onSetDefaultModel: (agent: string, model: string) => Promise<void>;
 }) {
   const [switching, setSwitching] = useState(false);
-  const useAuth = async (agent: string, method: "sign-in" | "api-key") => {
+  const switchAuth = async (agent: string, method: "sign-in" | "api-key") => {
     setSwitching(true);
     try {
       await onUseAuth(agent, method);
@@ -709,7 +709,7 @@ export function AgentsAuthCards({
                             <UseCredentialButton
                               entry={oauthEntry}
                               disabled={switching}
-                              onUse={() => void useAuth(agent.name, "sign-in")}
+                              onUse={() => void switchAuth(agent.name, "sign-in")}
                             />
                           )}
                           {oauthEntry && oauthEntry.health !== "missing" && (
@@ -774,7 +774,7 @@ export function AgentsAuthCards({
                             <UseCredentialButton
                               entry={apiKeyEntry}
                               disabled={switching}
-                              onUse={() => void useAuth(agent.name, "api-key")}
+                              onUse={() => void switchAuth(agent.name, "api-key")}
                             />
                           )}
                           {!apiKeyEntry && spec.apiKey.linkHref && (
