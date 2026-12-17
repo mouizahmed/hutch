@@ -23,6 +23,24 @@ import (
 	"github.com/mouizahmed/hutch/internal/config"
 )
 
+func TestTransientProvenanceError(t *testing.T) {
+	const failure = "error: failed to solve: failed to capture provenance: failed to read /sys/fs/cgroup/buildkit/worker/memory.stat: no such device"
+	for _, tc := range []struct {
+		log   string
+		retry bool
+	}{
+		{"#1 DONE 0.1s\n" + failure + "\n", true},
+		{"#1 0.123 " + failure, false},
+		{strings.Replace(failure, "/memory.stat:", "/cpu.stat:", 1), false},
+		{strings.Replace(failure, "/buildkit/", "/other/", 1), false},
+		{"error: failed to solve: failed to capture provenance: invalid attestation", false},
+	} {
+		if got := transientProvenanceError(tc.log); got != tc.retry {
+			t.Errorf("transientProvenanceError(%q) = %v, want %v", tc.log, got, tc.retry)
+		}
+	}
+}
+
 func TestDiagnosticImageCleanup(t *testing.T) {
 	b := &Builder{Root: t.TempDir()}
 	for _, name := range []string{Default, "project-image", "doctor-../base", "../doctor-escape", "doctor-/../../base"} {

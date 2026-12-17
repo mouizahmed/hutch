@@ -131,12 +131,33 @@ func (b *Builder) BuildDefaultDiagnostic(ctx context.Context, name string, out i
 // images built FROM it.
 func (b *Builder) BuildDefault(ctx context.Context, out io.Writer) (Info, error) {
 	layout := filepath.Join(b.Dir(Default), "oci")
-	os.RemoveAll(layout)
-	if err := os.MkdirAll(b.Dir(Default), 0o755); err != nil {
-		return Info{}, err
+	files := map[string][]byte{"Dockerfile": defaultDockerfile, "tools.sh": agents.Tools}
+	build := func(out io.Writer) (Info, error) {
+		if err := os.RemoveAll(layout); err != nil {
+			return Info{}, err
+		}
+		if err := os.MkdirAll(b.Dir(Default), 0o755); err != nil {
+			return Info{}, err
+		}
+		return b.build(ctx, Default, files, out, "--output", "type=oci,tar=false,dest="+layout)
 	}
-	return b.build(ctx, Default, map[string][]byte{"Dockerfile": defaultDockerfile, "tools.sh": agents.Tools}, out,
-		"--output", "type=oci,tar=false,dest="+layout)
+	var log bytes.Buffer
+	info, err := build(io.MultiWriter(out, &log))
+	if err != nil && ctx.Err() == nil && transientProvenanceError(log.String()) {
+		fmt.Fprintln(out, "Retrying after BuildKit failed to read cgroup memory.stat for provenance")
+		return build(out)
+	}
+	return info, err
+}
+
+func transientProvenanceError(log string) bool {
+	for line := range strings.SplitSeq(log, "\n") {
+		if path, ok := strings.CutPrefix(line, "error: failed to solve: failed to capture provenance: failed to read /sys/fs/cgroup/buildkit/"); ok &&
+			strings.Contains(path, "/memory.stat:") {
+			return true
+		}
+	}
+	return false
 }
 
 // FromRef builds an image that is a published image plus Hutch's layer.

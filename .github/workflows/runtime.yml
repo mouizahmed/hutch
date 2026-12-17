@@ -63,8 +63,27 @@ jobs:
       - name: Pack machine files
         run: |
           mkdir -p dist/runtime
-          cp bin/hutch bin/linux-amd64/hutchd bin/linux-amd64/hutch-guest dist/runtime/
+          cp bin/hutch bin/linux-amd64/hutchd dist/runtime/
+          # Keep the guest layer cacheable across revisions with identical guest code.
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath \
+            -ldflags '-s -w' -o dist/runtime/hutch-guest ./cmd/hutch-guest
           cp dist/images/* dist/runtime/
+      # Use normal SSH setup to build the default image on a miss. The recipe pins
+      # the base digest, install.go pins BuildKit, and the disk embeds Hutch's layer.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: base
+        with:
+          path: dist/runtime/base.tar.zst
+          key: runtime-base-${{ runner.arch }}-${{ hashFiles('internal/image/default.Dockerfile', 'internal/agents/tools.sh', 'cmd/hutch/install.go', 'internal/image/build.go', 'internal/image/layer.go', 'dist/runtime/hutch-guest', 'dist/runtime/terminfo.tar') }}
+      - name: Build and pack the default image
+        if: steps.base.outputs.cache-hit != 'true'
+        env:
+          HUTCH_TEST_BACKEND: gvisor
+        shell: bash
+        run: |
+          scripts/runtime-machine.sh
+          sudo tar --sparse -C /var/lib/hutch -cf - images/base/{image.json,rootfs.ext4,oci} \
+            | zstd -T0 -1 -o dist/runtime/base.tar.zst
       - name: Build a previous daemon for upgrade recovery
         run: |
           previous_ref=v0.1.0
@@ -79,7 +98,32 @@ jobs:
         with:
           name: runtime-files
           path: dist/runtime/*
+          compression-level: 0
           if-no-files-found: error
+
+  # Every other job reuses the cached default image, so this one always builds
+  # it on the machine, as hutch setup does for users. It runs beside them.
+  default-image:
+    needs: files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: runtime-files
+          path: dist/runtime
+      - name: Build the default image on a disposable machine
+        env:
+          HUTCH_TEST_BACKEND: gvisor
+        run: |
+          rm -f dist/runtime/base.tar.zst
+          scripts/runtime-machine.sh
+      - name: Image builder configuration and bootstrap log
+        if: always()
+        run: |
+          sudo cat /var/lib/hutch/buildkit/state/buildkitd.toml || true
+          sudo tail -n 100 /var/lib/hutch/buildkit/buildkitd.log || true
 
   boxes:
     needs: files
@@ -104,6 +148,7 @@ jobs:
         env:
           HUTCH_TEST_BACKEND: ${{ matrix.backend }}
           HUTCH_TEST_PREVIOUS: ${{ matrix.exercise == 'upgrade' && '1' || '' }}
+          HUTCH_TEST_FULL_DISK: ${{ matrix.exercise == 'lifecycle' && '1' || '' }}
         run: scripts/runtime-machine.sh
       - name: Image builder configuration and bootstrap log
         if: always()
@@ -233,7 +278,7 @@ jobs:
 
   runtime:
     if: always()
-    needs: [changes, files, boxes, snapshot-export, snapshot-import]
+    needs: [changes, files, default-image, boxes, snapshot-export, snapshot-import]
     runs-on: ubuntu-latest
     steps:
       - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
