@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -121,6 +122,33 @@ func TestPendingRepeatedRefreshes(t *testing.T) {
 	}
 	if len(p.pending) != 0 || len(p.allLogins()[0].Secrets) != 2 {
 		t.Errorf("confirmed refreshes left a stale overlay or duplicates: pending=%v secrets=%v", p.pending, p.allLogins()[0].Secrets)
+	}
+}
+
+// A refresh's token that the server's table doesn't carry, such as Google's
+// id_token, doesn't keep the refresh pending once the rest is confirmed.
+func TestPendingUntrackedToken(t *testing.T) {
+	p := NewProxy()
+	cert, key, err := NewCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := Table{CACert: cert, CAKey: key, Logins: []Login{refreshLogin("")}}
+	if err := p.Set(table); err != nil {
+		t.Fatal(err)
+	}
+	access := Change{Key: "accesstoken", Old: "at-REAL-access-token-value-0123456789", New: "access-b", Placeholder: "at-hutch-access"}
+	for i := range 3 {
+		id := Change{Key: "idtoken", New: fmt.Sprintf("id-%d", i), Placeholder: fmt.Sprintf("id-ph-%d", i)}
+		p.pending["agent"] = append(p.pending["agent"], access, id)
+		table.Logins = []Login{refreshLogin("")}
+		table.Logins[0].Secrets = ApplyChanges(table.Logins[0].Secrets, []Change{access})
+		if err := p.Set(table); err != nil {
+			t.Fatal(err)
+		}
+		if len(p.pending) != 0 {
+			t.Fatalf("refresh %d: pending = %v", i, p.pending)
+		}
 	}
 }
 
