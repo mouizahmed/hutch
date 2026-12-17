@@ -36,6 +36,8 @@ export interface Box {
   uid?: string;
   /** The credential profile its logins come from. */
   profile?: string;
+  /** The GitHub account it uses: its project's, or the main one without a project. */
+  github?: string;
   state: BoxState;
   machine?: string;
   worker?: string;
@@ -161,8 +163,15 @@ export interface Project {
   template_box_state?: string;
   secrets_count?: number;
   active_boxes?: number;
-  /** The credential profile its boxes take; empty is the default profile. */
+  /** The credential profile set on it; empty takes its GitHub account's, else the default. */
   profile?: string;
+  /** The profile that comes to, which its boxes take, and where it's from. */
+  box_profile?: string;
+  profile_from?: "project" | "github" | "default";
+  /** The GitHub account its boxes use; empty is none. */
+  github?: string;
+  /** How that account was chosen, when the project was just added. */
+  github_note?: string;
 }
 
 export interface ProjectTemplate {
@@ -237,6 +246,25 @@ export interface GitHubRepo {
   language?: string;
   pushed_at?: string;
   registered: boolean;
+  /** The GitHub account that lists it; a repository two can see is there twice. */
+  account: string;
+}
+
+/** A GitHub account hutchd is signed in to, apart from credential profiles. */
+export interface GitHubAccount {
+  login: string;
+  main?: boolean;
+  git_name: string;
+  git_email: string;
+  /** The credential profile its projects take when they name none. */
+  profile?: string;
+  created: string;
+  updated: string;
+}
+
+/** A sign-in's account, and the projects without one that it linked. */
+export interface GitHubSignIn extends GitHubAccount {
+  linked: string[];
 }
 
 export interface GitHubReposResponse {
@@ -348,6 +376,7 @@ export interface BoxPlan {
   logins: string[];
   /** The credential profile the logins are in. */
   profile?: string;
+  github?: string;
   egress: EgressMode;
   domains?: string[];
 }
@@ -681,6 +710,8 @@ export interface AuthEntry {
   detail?: string;
   /** Who an OAuth login is for, an email or a username, when it says. */
   account?: string;
+  /** The projects a GitHub sign-in linked to its account. */
+  linked?: string[];
 }
 
 /** What to seal on hutchd. The key goes in and never comes back out. */
@@ -766,8 +797,6 @@ export interface UserLayerFile {
 export interface CredentialProfile {
   name: string;
   default?: boolean;
-  git_name?: string;
-  git_email?: string;
   default_agent?: string;
   models?: Record<string, string>;
   created: string;
@@ -776,8 +805,6 @@ export interface CredentialProfile {
 /** A change to a profile: fields left out stay; "" clears one, and a model's "" removes it. */
 export interface CredentialProfileUpdate {
   rename?: string | undefined;
-  git_name?: string | undefined;
-  git_email?: string | undefined;
   default_agent?: string | undefined;
   models?: Record<string, string> | undefined;
 }
@@ -1409,13 +1436,38 @@ export class HutchAPI {
   listProjects() {
     return this.request<Project[]>("/v1/projects");
   }
-  /** The repositories of a credential profile's GitHub login. */
-  listGitHubRepos(q?: string, profile?: string) {
-    const params = new URLSearchParams();
-    if (q) params.set("q", q);
-    if (profile) params.set("profile", profile);
-    const qs = params.toString();
-    return this.request<GitHubReposResponse>(`/v1/projects/repos${qs ? `?${qs}` : ""}`);
+  /** Every GitHub account's repositories, in one list. */
+  listGitHubRepos() {
+    return this.request<GitHubReposResponse>("/v1/projects/repos");
+  }
+  listGitHubAccounts() {
+    return this.request<{ main: string; accounts: GitHubAccount[] }>("/v1/github/accounts");
+  }
+  /** Signs in to the account a token belongs to, or replaces its login. */
+  addGitHubAccount(token: string) {
+    return this.request<GitHubSignIn>("/v1/github/accounts", { method: "POST", body: JSON.stringify({ token }) });
+  }
+  updateGitHubAccount(
+    login: string,
+    body: { git_name?: string | undefined; git_email?: string | undefined; profile?: string | undefined },
+  ) {
+    return this.request<GitHubAccount>(`/v1/github/accounts/${encodeURIComponent(login)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+  }
+  removeGitHubAccount(login: string) {
+    return this.request<{ removed: string }>(`/v1/github/accounts/${encodeURIComponent(login)}`, { method: "DELETE" });
+  }
+  setMainGitHubAccount(login: string) {
+    return this.request<{ main: string; accounts: GitHubAccount[] }>(
+      `/v1/github/accounts/${encodeURIComponent(login)}/main`,
+      { method: "POST" },
+    );
+  }
+  /** Links a project to a GitHub account ("" for none); its running boxes switch at once. */
+  setProjectGitHub(project: string, github: string) {
+    return this.request<Project>("/v1/projects/github", { method: "PUT", body: JSON.stringify({ project, github }) });
   }
   setProjectProfile(project: string, profile: string) {
     return this.request<Project>("/v1/projects/profile", {
@@ -1435,6 +1487,7 @@ export class HutchAPI {
     disk_gb?: number | undefined;
     image?: string | undefined;
     profile?: string | undefined;
+    github?: string | undefined;
   }) {
     return this.request<{ project: Project; box?: Box; template?: ProjectTemplate }>("/v1/projects", {
       method: "POST",

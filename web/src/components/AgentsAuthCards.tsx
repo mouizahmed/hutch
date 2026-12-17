@@ -501,8 +501,6 @@ export function AgentsAuthCards({
       e.kind !== "provider" &&
       !agentNames.has(e.adapter || (e.name.split(":")[0] ?? e.name)),
   );
-  const ghEntry = otherEntries.find((e) => e.name === "gh");
-  const extraOtherEntries = otherEntries.filter((e) => e !== ghEntry);
   // A known key's row seals it in the profile being configured.
   const sealKey = (name: string) => (key: string) => api.sealAuth({ name, profile, kind: "api_key", api_key: key });
   const sealPreset = (preset: ProviderPreset) => (key: string) =>
@@ -816,66 +814,10 @@ export function AgentsAuthCards({
         })}
       </div>
 
-      {/* Shared integrations (GitHub) */}
-      <div className="overflow-hidden rounded-[2px] border border-line bg-surface">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-2.5">
-          <div>
-            <span className="text-[12.5px] font-medium text-ink">Integrations</span>
-            <span className="ml-2 text-[12px] text-ink-3">This profile&apos;s own; no other profile&apos;s is used</span>
-          </div>
-        </div>
-        <div className="divide-y divide-line">
-          {/* GitHub row */}
-          <div
-            className={`flex flex-wrap items-center justify-between gap-3 px-5 py-2 ${
-              ghEntry && isHealthy(ghEntry) ? "bg-accent-bg" : "bg-surface"
-            }`}
-          >
-            <div className="flex min-w-0 items-center gap-2.5">
-              <AgentIcon agent="gh" className="h-5 w-5 shrink-0 text-ink-2" />
-              <span className="text-[13.5px] font-medium text-ink">GitHub</span>
-              <span
-                className={`h-2 w-2 shrink-0 rounded-full ${healthDotClass(
-                  ghEntry ? ghEntry.health : "none",
-                )}`}
-              />
-              <span className="text-[12px] text-ink-2">
-                {ghEntry && ghEntry.health !== "missing"
-                  ? ghEntry.kind === "oauth"
-                    ? "OAuth"
-                    : "Token"
-                  : "not connected"}
-              </span>
-              {ghEntry && ghEntry.health !== "missing" && (
-                <ActiveMeta entry={ghEntry} requests={requestCount(usage, ghEntry.name)} />
-              )}
-            </div>
-            <div className="flex items-center gap-2">
-              {(!ghEntry || ghEntry.health === "missing" || ghEntry.health === "expired") &&
-                oauthReady.has("gh") && (
-                  <button
-                    type="button"
-                    onClick={() => onLogin("gh")}
-                    className="inline-flex h-8 items-center rounded-[2px] border border-line-2 bg-bg px-3.5 text-[12.5px] font-medium text-ink hover:border-line-strong hover:bg-surface-2"
-                  >
-                    Sign in
-                  </button>
-                )}
-              {(!ghEntry || ghEntry.health === "missing") && (
-                <InlineKeyInput label="GitHub token" seal={sealKey("gh")} onSealed={onSealed} />
-              )}
-              {ghEntry && ghEntry.health !== "missing" && (
-                <RemoveIconButton
-                  entry={ghEntry}
-                  removing={removing === ghEntry.name}
-                  onRemove={onRemove}
-                />
-              )}
-            </div>
-          </div>
-
-          {/* Any other non-agent logins */}
-          {extraOtherEntries.map((entry) => (
+      {/* Logins that aren't an agent's */}
+      {otherEntries.length > 0 && (
+        <div className="divide-y divide-line overflow-hidden rounded-[2px] border border-line bg-surface">
+          {otherEntries.map((entry) => (
             <div
               key={entry.name}
               className="flex flex-wrap items-center justify-between gap-3 px-5 py-2 hover:bg-surface-2"
@@ -893,7 +835,7 @@ export function AgentsAuthCards({
             </div>
           ))}
         </div>
-      </div>
+      )}
 
       {/* Custom providers */}
       <div className="overflow-hidden rounded-[2px] border border-line bg-surface">

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { removalOf, SealAuthModal } from "./AuthForms";
+import { GitHubAccounts } from "./GitHubAccounts";
 import { ProfileBar } from "./ProfileBar";
 import { AgentsAuthCards, AgentsTabs } from "./AgentsAuthCards";
 import { OAuthLoginModal } from "./OAuthWizard";
@@ -1605,14 +1606,11 @@ export function AgentsPage({
   const [loggingIn, setLoggingIn] = useState<string | null>(null);
   const [profilesState, loadProfiles] = useLoad(
     async () => {
-      const [list, layer] = await Promise.all([
-        api.listProfiles(),
-        api.getUserLayer().catch(() => null),
-      ]);
-      return { ...list, globalGit: { name: layer?.git_name ?? "", email: layer?.git_email ?? "" } };
+      const [list, github] = await Promise.all([api.listProfiles(), api.listGitHubAccounts()]);
+      return { ...list, accounts: github.accounts };
     },
     [],
-    "Failed to load credential profiles",
+    "Failed to load credential profiles and GitHub accounts",
   );
   const profiles = profilesState.data?.profiles ?? [];
   useEffect(() => {
@@ -1724,9 +1722,9 @@ export function AgentsPage({
           initialAdapter={loggingIn || undefined}
           profile={profile}
           onClose={() => setLoggingIn(null)}
-          onDone={(name) => {
+          onDone={(entry) => {
             setLoggingIn(null);
-            onNotify(`Logged in ${name} in ${profile}`);
+            onNotify(`Logged in ${entry.name} in ${profile}`);
             void load();
           }}
         />
@@ -1743,7 +1741,6 @@ export function AgentsPage({
         <ProfileBar
           profiles={profiles}
           selected={profile}
-          globalGit={profilesState.data?.globalGit ?? { name: "", email: "" }}
           onSelect={setProfile}
           onChanged={reloadProfiles}
           onNotify={onNotify}
@@ -1774,6 +1771,15 @@ export function AgentsPage({
         onSetDefaultAgent={setDefaultAgent}
         onSetDefaultModel={setDefaultModel}
       />
+
+      {profilesState.data && (
+        <GitHubAccounts
+          accounts={profilesState.data.accounts}
+          profiles={profiles}
+          onChanged={reloadProfiles}
+          onNotify={onNotify}
+        />
+      )}
     </div>
   );
 }

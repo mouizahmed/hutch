@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { api, type CredentialProfile } from "../lib/api";
 import { useAction } from "../lib/hooks";
 import { PixelSelect } from "./PixelSelect";
@@ -19,21 +19,17 @@ const field =
 /**
  * ProfileBar is the Agents page's credential profile switcher: which profile's
  * logins, keys, providers and defaults the page below configures. It adds (+),
- * renames, deletes and stars (makes default) profiles, and sets the selected
- * one's Git name and email, which fall back to the global Git identity.
+ * renames, deletes and stars (makes default) profiles.
  */
 export function ProfileBar({
   profiles,
   selected,
-  globalGit,
   onSelect,
   onChanged,
   onNotify,
 }: {
   profiles: CredentialProfile[];
   selected: string;
-  /** The user layer's Git identity, which a profile without its own uses. */
-  globalGit: { name: string; email: string };
   onSelect: (name: string) => void;
   /** The profiles changed: reload them, then select name when given. */
   onChanged: (select?: string) => Promise<void>;
@@ -187,74 +183,6 @@ export function ProfileBar({
       {error && (
         <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2 text-[12.5px] text-err">{error}</div>
       )}
-      {current && <ProfileGitIdentity key={current.name} profile={current} globalGit={globalGit} onNotify={onNotify} />}
     </div>
-  );
-}
-
-/** A profile's Git author, each field falling back to the global identity. */
-function ProfileGitIdentity({
-  profile,
-  globalGit,
-  onNotify,
-}: {
-  profile: CredentialProfile;
-  globalGit: { name: string; email: string };
-  onNotify: (msg: string) => void;
-}) {
-  const [name, setName] = useState(profile.git_name ?? "");
-  const [email, setEmail] = useState(profile.git_email ?? "");
-  const [saved, setSaved] = useState({ name: profile.git_name ?? "", email: profile.git_email ?? "" });
-  const { busy, error, run } = useAction();
-  useEffect(() => {
-    setName(profile.git_name ?? "");
-    setEmail(profile.git_email ?? "");
-    setSaved({ name: profile.git_name ?? "", email: profile.git_email ?? "" });
-  }, [profile.git_name, profile.git_email]);
-  const dirty = name.trim() !== saved.name || email.trim() !== saved.email;
-  const fallback = (v: string) => (v ? `using global: ${v}` : "not set");
-  const save = async (e: React.SubmitEvent) => {
-    e.preventDefault();
-    if (!dirty || busy) return;
-    await run("Failed to save the Git identity", async () => {
-      const p = await api.updateProfile(profile.name, { git_name: name.trim(), git_email: email.trim() });
-      setSaved({ name: p.git_name ?? "", email: p.git_email ?? "" });
-      onNotify(`Saved ${profile.name}'s Git identity`);
-    });
-  };
-  return (
-    <form onSubmit={(e) => void save(e)} className="space-y-1.5" autoComplete="off">
-      <div className="grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
-        <label className="block space-y-1 text-[11.5px] text-ink-3">
-          <span>Git name</span>
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder={fallback(globalGit.name)}
-            className={field}
-            spellCheck={false}
-          />
-        </label>
-        <label className="block space-y-1 text-[11.5px] text-ink-3">
-          <span>Git email</span>
-          <input
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder={fallback(globalGit.email)}
-            className={field}
-            inputMode="email"
-            spellCheck={false}
-          />
-        </label>
-        <button
-          type="submit"
-          disabled={!dirty || busy}
-          className="h-9 rounded-[2px] border border-line-2 px-3.5 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
-        >
-          {busy ? "Saving..." : "Save"}
-        </button>
-      </div>
-      {error && <div className="text-[12px] text-err">{error}</div>}
-    </form>
   );
 }

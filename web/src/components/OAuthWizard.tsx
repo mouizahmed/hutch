@@ -9,6 +9,7 @@ import { copyText } from "../lib/clipboard";
 import {
   api,
   APIError,
+  type AuthEntry,
   type OAuthAdapter,
   type OAuthStart,
   type OAuthStartBody,
@@ -49,11 +50,11 @@ export function OAuthLoginModal({
   onDone,
 }: {
   initialAdapter?: string | undefined;
-  /** The credential profile the login goes in. */
-  profile: string;
+  /** The credential profile the login goes in; none for a GitHub account. */
+  profile?: string | undefined;
   onClose: () => void;
-  /** The login saved, by adapter. */
-  onDone: (name: string) => void;
+  /** The login saved. */
+  onDone: (entry: AuthEntry) => void;
 }) {
   const [adapters, setAdapters] = useState<OAuthAdapter[] | null>(null);
   const [adapter, setAdapter] = useState(initialAdapter ?? "");
@@ -81,6 +82,9 @@ export function OAuthLoginModal({
       .oauthAdapters()
       .then((list) => {
         if (!live) return;
+        // GitHub signs in to an account, from its own list, and the rest
+        // into a profile.
+        list = list.filter((a) => (a.name === "gh") === (initialAdapter === "gh"));
         setAdapters(list);
         setAdapter((cur) => {
           if (cur && list.some((a) => a.name === cur)) return cur;
@@ -95,7 +99,7 @@ export function OAuthLoginModal({
       if (pending.current)
         void api.cancelOAuth(pending.current).catch(() => {});
     };
-  }, []);
+  }, [initialAdapter]);
 
   const info = adapters?.find((a) => a.name === adapter);
   const declared = info?.flow;
@@ -117,7 +121,7 @@ export function OAuthLoginModal({
         const st = await api.oauthStatus(start.session_id);
         if (!live || st.state === "pending") return;
         pending.current = null;
-        if (st.state === "done" && st.entry) doneRef.current(st.entry.name);
+        if (st.state === "done" && st.entry) doneRef.current(st.entry);
         else {
           setError(st.error ?? "The login failed");
           setStart(null);
@@ -179,7 +183,7 @@ export function OAuthLoginModal({
     try {
       const entry = await api.completeOAuth(start.session_id, callback.trim());
       pending.current = null;
-      onDone(entry.name);
+      onDone(entry);
     } catch (err) {
       setError(errText(err, "Failed to finish the login"));
       if (err instanceof APIError && err.status !== 400) {
@@ -199,7 +203,7 @@ export function OAuthLoginModal({
     setError(null);
   };
 
-  const target = `${adapter} in ${profile}`;
+  const target = profile ? `${adapter} in ${profile}` : "to a GitHub account";
   const errorBox = error && (
     <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12.5px] text-err">
       {error}
@@ -221,6 +225,7 @@ export function OAuthLoginModal({
           <p className="text-[12.5px] text-ink-2">
             Open the page below, sign in, and enter this code. hutchd waits for
             the approval and seals the login; this dialog closes by itself.
+            {!profile && " GitHub uses the account your browser is signed in to: switch there first to add another."}
           </p>
           <div className="flex items-center justify-between gap-3 rounded-[2px] border border-line-2 bg-bg px-4 py-3">
             <span
@@ -377,10 +382,12 @@ export function OAuthLoginModal({
               </div>
             )}
           </div>
-          <div>
-            <span className={label}>Profile</span>
-            <div className={`${field} flex items-center text-ink-2`}>{profile}</div>
-          </div>
+          {profile && (
+            <div>
+              <span className={label}>Profile</span>
+              <div className={`${field} flex items-center text-ink-2`}>{profile}</div>
+            </div>
+          )}
         </div>
         {needsSettings && (
           <p className="text-[12.5px] text-ink-2">
