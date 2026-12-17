@@ -324,7 +324,55 @@ func (s *Server) storedBoxFiles(creds []string) ([]guestproto.File, bool, error)
 			files = append(files, guestproto.File{Path: "~/.gemini/antigravity-cli/settings.json", Mode: 0o600, Data: []byte(`{"modelProvider":""}`), Merge: true})
 		}
 	}
+	// Claude Code asks before using ANTHROPIC_API_KEY, and Codex asks to sign in
+	// unless it has an auth.json: with the key active, approve the box's
+	// placeholder for Claude Code and give Codex a key-mode auth.json holding it.
+	for _, a := range []string{"claude", "codex"} {
+		if !granted(creds, profLogin(prof, a)) {
+			continue
+		}
+		ph, err := s.activeKeyPlaceholder(creds, a)
+		if err != nil {
+			return nil, false, err
+		}
+		if a == "claude" {
+			// Claude Code records the last 20 characters of an approved key.
+			approved := []string{}
+			if ph != "" {
+				approved = append(approved, ph[max(len(ph)-20, 0):])
+			} else if methods, _, err := s.authMethods(prof, set[a]); err != nil {
+				return nil, false, err
+			} else if len(methods) < 2 {
+				continue // no key to have approved
+			}
+			data, _ := json.Marshal(map[string]any{"customApiKeyResponses": map[string]any{"approved": approved}})
+			files = append(files, guestproto.File{Path: "~/.claude.json", Mode: 0o600, Data: data, Merge: true})
+		} else if ph != "" {
+			data, _ := json.Marshal(map[string]string{"auth_mode": "apikey", "OPENAI_API_KEY": ph})
+			files = append(files, guestproto.File{Path: "~/.codex/auth.json", Mode: 0o600, Data: data})
+		}
+	}
 	return files, changed, nil
+}
+
+// activeKeyPlaceholder is the placeholder of agent's API key in creds' profile
+// when the key is the active credential, and "" otherwise.
+func (s *Server) activeKeyPlaceholder(creds []string, agent string) (string, error) {
+	recs, err := s.grantedRecords(creds)
+	if err != nil {
+		return "", err
+	}
+	for _, r := range recs {
+		if r.Kind != "api_key" || r.Adapter != agent {
+			continue
+		}
+		secs, err := s.authSecrets(r.Profile, r.ID)
+		if err != nil || len(secs) == 0 || len(secs[0].Placeholders) == 0 {
+			return "", err
+		}
+		return secs[0].Placeholders[0], nil
+	}
+	return "", nil
 }
 
 func (s *Server) keysTable() (keys.Table, error) {

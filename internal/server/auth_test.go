@@ -114,8 +114,9 @@ func TestAuthSetAPIKeyProfilesAndEnv(t *testing.T) {
 	if strings.Contains(joinedWild, envWork[0]) {
 		t.Fatalf("work profile must have distinct placeholder from default")
 	}
-	if files, err := s.boxFiles([]string{"work:*"}); err != nil || len(files) != 0 {
-		t.Fatalf("work box files = %v, %v; want none", files, err)
+	// Its key is no login file: the box gets only Claude Code's approval of the placeholder.
+	if files, err := s.boxFiles([]string{"work:*"}); err != nil || len(files) != 1 || files[0].Path != "~/.claude.json" || !strings.Contains(string(files[0].Data), "customApiKeyResponses") {
+		t.Fatalf("work box files = %v, %v; want only the key's approval", files, err)
 	}
 
 	// Rotating default claude key preserves existing placeholder so running boxes keep working.
