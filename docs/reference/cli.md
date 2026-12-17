@@ -796,7 +796,7 @@ hutch auth rm <name> [flags]
 
 | Flag | |
 | --- | --- |
-| `--api-key` | remove only the sealed API key override (keep any captured OAuth login) |
+| `--api-key` | remove only the sealed API key and keep the sign-in |
 | `--provider` | remove a custom provider |
 
 ### hutch auth set
@@ -843,6 +843,18 @@ hutch auth usage [flags]
 | Flag | |
 | --- | --- |
 | `--json` | print as JSON |
+
+### hutch auth use
+
+Switch the active credential for an agent.
+
+```text
+hutch auth use <agent> <sign-in|api-key> [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--restart` | restart running terminals for this agent |
 
 ### hutch config
 

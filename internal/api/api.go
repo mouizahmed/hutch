@@ -67,6 +67,7 @@ const (
 	UserPutConfig = "user.put_config"
 
 	AuthSet           = "auth.set"
+	AuthUse           = "auth.use"
 	AuthRm            = "auth.rm"
 	AuthStatus        = "auth.status"
 	AuthOAuthStart    = "auth.oauth_start"
@@ -867,8 +868,19 @@ type AuthSetParams struct {
 
 type AuthRmParams struct {
 	Name    string `json:"name"`
-	Kind    string `json:"kind,omitempty"`    // "provider", "api_key" (only the key), or "" (the login and key)
+	Kind    string `json:"kind,omitempty"`    // "provider", "api_key", "oauth", or "" (the login and key)
 	Profile string `json:"profile,omitempty"` // credential profile; "" is the default profile
+}
+
+type AuthUseParams struct {
+	Name    string `json:"name"`
+	Profile string `json:"profile,omitempty"`
+	Method  string `json:"method"` // "sign-in" or "api-key"
+}
+
+type AuthUseResult struct {
+	Profile string   `json:"profile"`
+	Restart []Thread `json:"restart"`
 }
 
 // AuthStatusParams names the credential profile to report; "" is the default.
@@ -951,6 +963,7 @@ type AuthEntry struct {
 	// credential, which comes from the user layer and goes with every profile.
 	Profile   string    `json:"profile,omitempty"`
 	Kind      string    `json:"kind"`   // "oauth", "api_key", "provider", "gateway"
+	Active    bool      `json:"active"` // selected for agents that use one credential at a time
 	Health    string    `json:"health"` // "valid", "expiring", "expired", "revoked", "api_key", "missing"
 	Protocol  string    `json:"protocol,omitempty"`
 	Env       string    `json:"env,omitempty"`
@@ -959,8 +972,7 @@ type AuthEntry struct {
 	ExpiresAt time.Time `json:"expires_at,omitempty"`
 	Updated   time.Time `json:"updated,omitempty"`
 	Detail    string    `json:"detail,omitempty"`
-	// Account is who an OAuth login is for, an email or a username, when it
-	// says. Not a secret.
+	// Account is the sign-in's account label or the API key's masked suffix.
 	Account string `json:"account,omitempty"`
 	// Linked is the projects a sign-in to GitHub (gh) linked to the account.
 	Linked []string `json:"linked,omitempty"`

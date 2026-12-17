@@ -89,7 +89,8 @@ all without asking, waking a sleeping box.`,
 				when = "; it's asleep, and gets that profile's logins when it wakes"
 			}
 			fmt.Printf("%s takes the profile %s%s.\n", res.Box, res.Profile, when)
-			return restartAgents(ctx, sess, res, restart)
+			ask := !res.Asleep && term.IsTerminal(int(os.Stdin.Fd()))
+			return restartAgents(ctx, sess, res.Restart, restart, ask, fmt.Sprintf("hutch profile %s %s --restart", res.Box, res.Profile))
 		}),
 	}
 	cmd.Flags().BoolVar(&restart, "restart", false, "restart the agents running in the box without asking")
@@ -98,21 +99,20 @@ all without asking, waking a sleeping box.`,
 
 // restartAgents names the terminals whose agents hold a login from before the
 // box's profile changed, and restarts the ones you say, or all of them.
-func restartAgents(ctx context.Context, sess *yamux.Session, res api.BoxProfileResult, all bool) error {
-	if len(res.Restart) == 0 {
+func restartAgents(ctx context.Context, sess *yamux.Session, threads []api.Thread, all, ask bool, command string) error {
+	if len(threads) == 0 {
 		return nil
 	}
 	fmt.Println("These terminals' agents keep the login they started with until they're restarted:")
-	for _, t := range res.Restart {
+	for _, t := range threads {
 		fmt.Printf("  %s/%d  %s  %s\n", t.Box, t.N, t.Agent, t.Title)
 	}
-	// A sleeping box isn't woken by a question about its terminals.
-	ask := !all && !res.Asleep && term.IsTerminal(int(os.Stdin.Fd()))
+	ask = !all && ask
 	if !all && !ask {
-		fmt.Printf("Restart them with hutch profile %s %s --restart.\n", res.Box, res.Profile)
+		fmt.Printf("Restart them with %s.\n", command)
 		return nil
 	}
-	for _, t := range res.Restart {
+	for _, t := range threads {
 		if ask && !confirm(fmt.Sprintf("Restart %s in %s/%d and choose its conversation again?", t.Agent, t.Box, t.N)) {
 			continue
 		}

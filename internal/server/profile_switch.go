@@ -119,8 +119,8 @@ func (s *Server) addGrant(ctx context.Context, box, login string) error {
 }
 
 // dropOtherLogins removes the agent logins Hutch wrote into a box that creds
-// don't give it: another credential profile's, from before the box moved to this
-// one, or from its fork's source. An agent would take itself for signed in and
+// don't give it: another credential profile's, from before a move or fork,
+// or an inactive sign-in. An agent would take itself for signed in and
 // fail, since the keys proxy won't swap their placeholders. Those placeholders
 // are how they're found, so it holds for a disk older than the box's grants (a
 // snapshot), and a login made by hand in the box stays. What's left of a login
@@ -155,10 +155,20 @@ done`, "sh"}
 			break
 		}
 		var ours []string
-		if login := profLogin(keys.GrantProfile(creds), of[i].Name); granted(creds, login) {
-			secrets, err := s.loginSecrets(keys.GrantProfile(creds), of[i].Name)
+		profile := keys.GrantProfile(creds)
+		if login := profLogin(profile, of[i].Name); granted(creds, login) {
+			s.keysMu.Lock()
+			_, active, err := s.authMethods(profile, of[i])
+			secrets, secretErr := s.loginSecrets(profile, of[i].Name)
+			s.keysMu.Unlock()
 			if err != nil {
 				return err
+			}
+			if secretErr != nil {
+				return secretErr
+			}
+			if active == apiKeyMethod {
+				secrets = nil
 			}
 			for _, sec := range secrets {
 				ours = append(ours, sec.Placeholders...)
@@ -223,8 +233,8 @@ func (s *Server) profileIDEnv(creds []string) string {
 }
 
 // stopServersScript stops the background servers that Codex's and OpenCode's
-// terminals share when they were started in another profile: they outlive the
-// terminals, and hold their login in memory. One from before boxes had the
+// terminals share when they were started with another profile or Codex login
+// method. They outlive the terminals and hold their login in memory. One from before boxes had the
 // variable is left, unless it has a key's placeholder the box no longer gets.
 const stopServersScript = `env=/etc/hutch/env
 [ -f "$env" ] || exit 0
@@ -234,6 +244,15 @@ for d in /proc/[0-9]*; do
   had=$(tr '\0' '\n' 2>/dev/null <"$d/environ" | grep -E '^HUTCH_PROFILE_ID=|_API_KEY=.*hutch') || continue
   id=$(echo "$had" | grep '^HUTCH_PROFILE_ID=') || id=$had
   stale=
+  if [ "${1##*/} $2" = "codex app-server" ]; then
+    old=$(tr '\0' '\n' 2>/dev/null <"$d/environ" | grep '^HUTCH_CODEX_AUTH=')
+    want=$(grep '^HUTCH_CODEX_AUTH=' "$env")
+    # Before this marker, Codex's key was identifiable by its placeholder.
+    if [ -z "$old" ] && [ -n "$want" ]; then
+      case "$had" in *OPENAI_API_KEY=*) old=HUTCH_CODEX_AUTH=auth/primary;; *) old=HUTCH_CODEX_AUTH=login/primary;; esac
+    fi
+    [ "$old" = "$want" ] || stale=1
+  fi
   for v in $id; do grep -qxF -- "$v" "$env" || stale=1; done
   [ -n "$stale" ] || continue
   kill "${d#/proc/}"

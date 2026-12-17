@@ -34,6 +34,7 @@ var rpcV1Coverage = map[string]rpcCoverage{
 	api.AuthOAuthStart:    viaRoute("POST /v1/auth/oauth"),
 	api.AuthRm:            viaRoute("DELETE /v1/auth"),
 	api.AuthSet:           viaRoute("POST /v1/auth"),
+	api.AuthUse:           viaRoute("PUT /v1/auth/use"),
 	api.AuthStatus:        viaRoute("GET /v1/auth/status"),
 	api.AuthUsage:         viaRoute("GET /v1/auth/usage"),
 	api.ProfileList:       viaRoute("GET /v1/credential-profiles"),

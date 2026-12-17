@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -128,13 +129,21 @@ func loginValues(a *agents.Adapter, files []guestproto.File) (map[string]string,
 // valid; a JWT gets a new first one, carrying its new claims.
 func (s *Server) syncSecrets(profile string, a *agents.Adapter, files []guestproto.File) error {
 	s.loginWorks(profLogin(profile, a.Name))
-	old, err := s.loginSecrets(profile, a.Name)
+	secrets, err := s.secretsForLogin(profile, a, files)
 	if err != nil {
 		return err
 	}
+	return s.putLoginSecrets(profile, a.Name, secrets)
+}
+
+func (s *Server) secretsForLogin(profile string, a *agents.Adapter, files []guestproto.File) ([]keys.Secret, error) {
+	old, err := s.loginSecrets(profile, a.Name)
+	if err != nil {
+		return nil, err
+	}
 	found, err := loginValues(a, files)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	reals := slices.SortedFunc(maps.Keys(found), func(x, y string) int { return cmp.Or(cmp.Compare(found[x], found[y]), cmp.Compare(x, y)) })
 	taken := map[int]bool{}
@@ -155,7 +164,7 @@ func (s *Server) syncSecrets(profile string, a *agents.Adapter, files []guestpro
 		}
 		out = append(out, sec)
 	}
-	return s.putLoginSecrets(profile, a.Name, out)
+	return out, nil
 }
 
 // placeholdered is a login's files as boxes get them: each secret replaced by its
@@ -271,6 +280,13 @@ func (s *Server) storedBoxFiles(creds []string) ([]guestproto.File, bool, error)
 		if !granted(creds, profLogin(prof, a)) || set[a] == nil {
 			continue
 		}
+		_, active, err := s.authMethods(prof, set[a])
+		if err != nil {
+			return nil, false, err
+		}
+		if active == apiKeyMethod {
+			continue
+		}
 		lf, err := loginFiles(set[a], logins[a].Files)
 		if err != nil {
 			return nil, false, err
@@ -298,7 +314,11 @@ func (s *Server) storedBoxFiles(creds []string) ([]guestproto.File, bool, error)
 	// on modelProvider in settings.json: set it to "gemini" only when an API
 	// key is active, and clear it when OAuth is active.
 	if granted(creds, profLogin(prof, "agy")) {
-		if rec, err := s.authRecord(prof, "agy"); err == nil && rec != nil && rec.Kind == "api_key" {
+		_, active, err := s.authMethods(prof, set["agy"])
+		if err != nil {
+			return nil, false, err
+		}
+		if active == apiKeyMethod {
 			files = append(files, guestproto.File{Path: "~/.gemini/antigravity-cli/settings.json", Mode: 0o600, Data: []byte(`{"modelProvider":"gemini"}`), Merge: true})
 		} else if agyOAuth {
 			files = append(files, guestproto.File{Path: "~/.gemini/antigravity-cli/settings.json", Mode: 0o600, Data: []byte(`{"modelProvider":""}`), Merge: true})
@@ -347,6 +367,13 @@ func (s *Server) keysTable() (keys.Table, error) {
 		for _, a := range set.Sorted() {
 			c, ok := logins[a.Name]
 			if !ok {
+				continue
+			}
+			_, active, err := s.authMethods(prof, a)
+			if err != nil {
+				return t, err
+			}
+			if active == apiKeyMethod {
 				continue
 			}
 			secrets, err := s.loginSecrets(prof, a.Name)
@@ -583,9 +610,17 @@ func (s *Server) boxKeys(ctx context.Context, w *workerConn, box string) error {
 		"SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt", "REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt"}
 	if creds, err := s.store.boxCredentials(box); err == nil && len(creds) > 0 {
 		s.keysMu.Lock()
-		extra, _ := s.authEnvForBox(creds)
+		extra, err := s.authEnvForBox(creds)
+		set, adapterErr := s.adapters()
+		_, codex, methodErr := s.authMethods(keys.GrantProfile(creds), set["codex"])
 		s.keysMu.Unlock()
+		if err := errors.Join(err, adapterErr, methodErr); err != nil {
+			return err
+		}
 		envLines = append(append(envLines, s.profileIDEnv(creds)), extra...)
+		if granted(creds, profLogin(keys.GrantProfile(creds), "codex")) && codex != "" {
+			envLines = append(envLines, "HUTCH_CODEX_AUTH="+string(codex))
+		}
 	}
 	env := strings.Join(envLines, "\n") + "\n"
 	script := `set -e

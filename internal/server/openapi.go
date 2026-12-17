@@ -554,6 +554,9 @@ var apiOps = map[string]map[string]apiOp{
 		"post":   {summary: "Seal an API key, or a custom provider with its key, on hutchd; the key is never returned (admin)", body: ty[api.AuthSetParams](), resp: ty[api.AuthEntry]()},
 		"delete": {summary: "Remove a login, sealed key or provider, and revoke it on every machine (admin)", query: []apiParam{q("name", "The login, key or provider"), q("kind", "api_key, provider, or empty for a login"), q("profile", "Credential profile; empty is the default profile")}, resp: ty[authRemovedHTTPResponse]()},
 	},
+	"/v1/auth/use": {
+		"put": {summary: "Select a single-key agent's active credential (admin)", body: ty[api.AuthUseParams](), resp: ty[api.AuthUseResult]()},
+	},
 	"/v1/auth/status": {
 		"get": {summary: "Inspect a credential profile's logins: health and expiry (no secrets returned)", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[api.AuthStatusResult]()},
 	},

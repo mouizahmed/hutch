@@ -707,6 +707,7 @@ export interface AuthEntry {
   adapter?: string;
   profile?: string;
   kind?: string;
+  active?: boolean;
   health: string;
   protocol?: string;
   env?: string;
@@ -715,7 +716,7 @@ export interface AuthEntry {
   expires_at?: string;
   updated?: string;
   detail?: string;
-  /** Who an OAuth login is for, an email or a username, when it says. */
+  /** The sign-in's account label or the API key's masked suffix. */
   account?: string;
   /** The projects a GitHub sign-in linked to its account. */
   linked?: string[];
@@ -1627,7 +1628,14 @@ export class HutchAPI {
     return this.request<AuthEntry>("/v1/auth", { method: "POST", body: JSON.stringify(body) });
   }
   /** kind: "api_key" removes only a sealed key, "provider" a provider, "" a captured login. */
-  removeAuth(name: string, kind: "" | "api_key" | "provider", profile?: string) {
+  useAuth(name: string, method: "sign-in" | "api-key", profile: string) {
+    return this.request<{ profile: string; restart: Thread[] }>("/v1/auth/use", {
+      method: "PUT",
+      body: JSON.stringify({ name, method, profile }),
+    });
+  }
+
+  removeAuth(name: string, kind: "" | "api_key" | "oauth" | "provider", profile?: string) {
     const qs = new URLSearchParams({ name });
     if (kind) qs.set("kind", kind);
     if (profile) qs.set("profile", profile);

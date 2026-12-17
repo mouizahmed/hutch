@@ -1,0 +1,195 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"slices"
+	"time"
+
+	"github.com/mouizahmed/hutch/internal/agents"
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/rpc"
+)
+
+// The selection points to a stored account by storage kind and account ID.
+// The CLI selectors are aliases for the accounts available today.
+type authMethod string
+
+const (
+	signInMethod authMethod = "login/" + primaryAccount
+	apiKeyMethod authMethod = "auth/" + primaryAccount
+)
+
+func activeAuthPart(profile, agent string) string {
+	return profileParts(profile) + "active/" + agent
+}
+
+func selectsAuthMethod(a *agents.Adapter) bool {
+	return a != nil && a.Agent() && a.APIKey != nil && len(a.APIKeys) == 0
+}
+
+func (s *Server) authMethods(profile string, a *agents.Adapter) ([]authMethod, authMethod, error) {
+	if !selectsAuthMethod(a) {
+		return nil, "", nil
+	}
+	rec, err := s.authRecord(profile, a.Name)
+	if err != nil {
+		return nil, "", err
+	}
+	files, err := s.store.layerPart(loginFilesPart(profile, a.Name))
+	if err != nil {
+		return nil, "", err
+	}
+	// Before selections were stored, a key could coexist with a sign-in
+	// only if it was set afterward.
+	var methods []authMethod
+	if rec != nil && rec.Kind == "api_key" {
+		methods = append(methods, apiKeyMethod)
+	}
+	if files.version != 0 {
+		methods = append(methods, signInMethod)
+	}
+	switch len(methods) {
+	case 0:
+		return nil, "", nil
+	case 1:
+		return methods, methods[0], nil
+	}
+	p, err := s.store.layerPart(activeAuthPart(profile, a.Name))
+	if err != nil {
+		return nil, "", err
+	}
+	active := authMethod(p.content)
+	if !slices.Contains(methods, active) {
+		active = methods[0]
+	}
+	return methods, active, nil
+}
+
+// activeAuthRecords keeps all simultaneous credentials and only the active
+// records for agents whose credentials are selected one at a time.
+func (s *Server) activeAuthRecords(recs []authRecord) ([]authRecord, error) {
+	set, err := s.adapters()
+	if err != nil {
+		return nil, err
+	}
+	out := recs[:0]
+	for _, r := range recs {
+		if r.Kind == "api_key" && !r.Slot {
+			_, active, err := s.authMethods(r.Profile, set[r.Adapter])
+			if err != nil {
+				return nil, err
+			}
+			if active == signInMethod {
+				continue
+			}
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func (s *Server) authUse(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+	var p api.AuthUseParams
+	if err := rpc.Decode(raw, &p); err != nil {
+		return nil, err
+	}
+	methods := map[string]authMethod{"sign-in": signInMethod, "api-key": apiKeyMethod}
+	method, ok := methods[p.Method]
+	if !ok {
+		return nil, rpc.Errorf(rpc.Invalid, "method must be sign-in or api-key")
+	}
+	profile, err := s.selectAuth(p, method)
+	if err != nil {
+		return nil, err
+	}
+	// The selection is saved. Finish updating boxes if the caller disconnects.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	s.pushKeys(ctx, nil)
+	threads, err := s.rewriteAuthBoxes(ctx, profile, p.Name)
+	if err != nil {
+		return nil, fmt.Errorf("%s in %s now uses %s, but some boxes couldn't be updated (%w); try again or let the boxes sleep and wake", p.Name, profile, p.Method, err)
+	}
+	return api.AuthUseResult{Profile: profile, Restart: threads}, nil
+}
+
+func (s *Server) selectAuth(p api.AuthUseParams, method authMethod) (string, error) {
+	s.keysMu.Lock()
+	defer s.keysMu.Unlock()
+	profile, err := s.resolveProfile(p.Profile)
+	if err != nil {
+		return "", err
+	}
+	set, err := s.adapters()
+	if err != nil {
+		return "", err
+	}
+	a := set[p.Name]
+	if !selectsAuthMethod(a) {
+		return "", rpc.Errorf(rpc.Invalid, "%s does not support switching sign-in and API key", p.Name)
+	}
+	methods, active, err := s.authMethods(profile, a)
+	if err != nil {
+		return "", err
+	}
+	if !slices.Contains(methods, method) {
+		return "", rpc.Errorf(rpc.NotFound, "%s has no %s in %s", p.Name, p.Method, profile)
+	}
+	if active == method {
+		return profile, nil
+	}
+	_, _, err = s.store.putLayerPart(activeAuthPart(profile, p.Name), -1, []byte(method))
+	return profile, err
+}
+
+// rewriteAuthBoxes applies the selected login like a profile move. Sleeping
+// boxes get it on wake. Repeating a selection retries the writes and returns
+// the terminals again so they can be restarted later.
+func (s *Server) rewriteAuthBoxes(ctx context.Context, profile, agent string) ([]api.Thread, error) {
+	boxes, err := s.store.boxes()
+	if err != nil {
+		return nil, err
+	}
+	restart := []api.Thread{}
+	var failures []error
+	for _, b := range boxes {
+		if b.State != api.BoxRunning {
+			continue
+		}
+		creds, err := s.store.boxCredentials(b.ID)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", b.ID, err))
+			continue
+		}
+		if !granted(creds, profLogin(profile, agent)) {
+			continue
+		}
+		w, err := s.worker(b.Worker)
+		if err == nil && !s.proxied(ctx, w, b.ID) {
+			continue
+		}
+		if err == nil {
+			err = s.writeLogins(ctx, w, b.ID)
+		}
+		if err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", b.ID, err))
+			continue
+		}
+		for _, t := range b.Threads {
+			if t.Agent == agent && t.State != api.ThreadExited {
+				restart = append(restart, t)
+			}
+		}
+	}
+	return restart, errors.Join(failures...)
+}
+
+func (s *Server) pushSelectedAuth(ctx context.Context, profile, agent string) {
+	if _, err := s.rewriteAuthBoxes(ctx, profile, agent); err != nil {
+		log.Printf("auth: update boxes for %s in %s: %v", agent, profile, err)
+	}
+}

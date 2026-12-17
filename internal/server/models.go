@@ -134,6 +134,10 @@ func (s *Server) modelListsLocked(prof string, set agents.Set) ([]api.ModelList,
 	if err != nil {
 		return nil, nil, err
 	}
+	recs, err = s.activeAuthRecords(recs)
+	if err != nil {
+		return nil, nil, err
+	}
 	oauthLogins, err := s.profileLogins(prof)
 	if err != nil {
 		return nil, nil, err
