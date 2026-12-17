@@ -39,7 +39,7 @@ A project's boxes clone, build templates, push, run `gh` and commit as its accou
 
 Adding a project links its account. In the console, it's the account whose repository you pick. For a pasted URL or `hutch init`, Hutch links the account that can push to the repository, the main one first if several can, and says which. If none can, the project has no account, and its boxes get no GitHub login until you choose one. Signing in to an account links it to every project that has none and that it can push to. `hutch project ls` shows each project's account.
 
-`hutch project github <account>`, or the project's page in the console, changes it. Running boxes switch at once and sleeping ones when they wake, and the first account's login stops working in them. Hutch never changes a project's account by itself or tries another when it fails. A repository's `hutch.toml` can't choose the account. `hutch github rm` signs out of an account, unless projects still use it.
+`hutch project github <account>`, or the project's page in the console, changes it to another that can see the repository. Running boxes switch at once and sleeping ones when they wake, and the first account's login stops working in them. Hutch never changes a project's account by itself or tries another when it fails. A repository's `hutch.toml` can't choose the account. `hutch github rm` signs out of an account, unless projects still use it.
 
 To give a box no GitHub at all, leave `gh` out of the [`credentials` setting](configuration.md).
 

@@ -210,7 +210,8 @@ var apiOps = map[string]map[string]apiOp{
 		"put": {summary: "Set the credential profile a project's boxes take (admin)", body: ty[projectProfileHTTPRequest](), resp: ty[api.Project]()},
 	},
 	"/v1/projects/github": {
-		"put": {summary: "Set the GitHub account a project's boxes use; running boxes switch at once, sleeping ones when they wake (admin)", body: ty[projectGitHubHTTPRequest](), resp: ty[api.Project]()},
+		"get": {summary: "List the GitHub accounts and what each can do with a project's repository (admin)", query: []apiParam{q("id", "The project's ID or slug")}, resp: ty[projectGitHubHTTPResponse]()},
+		"put": {summary: "Set the GitHub account a project's boxes use, one that can see its repository; running boxes switch at once, sleeping ones when they wake (admin)", body: ty[projectGitHubHTTPRequest](), resp: ty[api.Project]()},
 	},
 	"/v1/projects/detail": {
 		"get": {summary: "One project with its templates and boxes", query: []apiParam{q("id", "The project")}, resp: ty[httpProjectDetailResp]()},

@@ -22,7 +22,7 @@ import {
   type Box,
   type CredentialProfile,
   type DoctorCheck,
-  type GitHubAccount,
+  type ProjectGitHubAccount,
   type GitHubRepo,
   type OpStreamEvent,
   type Project,
@@ -904,18 +904,21 @@ function ProjectGitHubCard({
   onChanged: () => Promise<void>;
   onNotify: (msg: string) => void;
 }) {
-  const [accounts, setAccounts] = useState<GitHubAccount[]>([]);
+  const [accounts, setAccounts] = useState<ProjectGitHubAccount[] | null>(null);
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     let live = true;
-    api.listGitHubAccounts().then(
+    api.projectGitHubAccounts(project.id).then(
       (res) => live && setAccounts(res.accounts),
       () => live && setAccounts([]),
     );
     return () => {
       live = false;
     };
-  }, [refreshSeq]);
+  }, [project.id, refreshSeq]);
+  // Those that can see the repository, and the one it has.
+  const usable = (accounts ?? []).filter((a) => a.access !== "none" || a.login === project.github);
+  const current = accounts?.find((a) => a.login === project.github);
 
   const change = async (next: string) => {
     if (saving || next === (project.github ?? "")) return;
@@ -943,6 +946,11 @@ function ProjectGitHubCard({
             Without one, its boxes can&apos;t push or clone private repositories.
           </p>
         )}
+        {(current?.access === "none" || current?.access === "read") && (
+          <p className="mt-1 text-[12px] text-warn">
+            {current.login} {current.access === "none" ? "can't see this repository" : "can read this repository but not push to it"}.
+          </p>
+        )}
       </div>
       <div className="w-[280px] max-w-full">
         <PixelSelect
@@ -950,8 +958,13 @@ function ProjectGitHubCard({
           value={project.github ?? ""}
           onChange={(v) => void change(v)}
           options={[
-            { value: "", label: accounts.length > 0 ? "None" : "None signed in" },
-            ...accounts.map((a) => ({ value: a.login, label: a.main ? `${a.login} ★` : a.login })),
+            { value: "", label: accounts?.length === 0 ? "None signed in" : "None" },
+            // Until they load, the one it has.
+            ...(accounts === null && project.github ? [{ value: project.github, label: project.github }] : []),
+            ...usable.map((a) => ({
+              value: a.login,
+              label: `${a.login}${a.main ? " ★" : ""}${a.access === "read" ? " (read only)" : ""}`,
+            })),
           ]}
         />
       </div>

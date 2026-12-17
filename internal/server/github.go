@@ -347,6 +347,8 @@ const (
 	accessPush repoAccess = "push"
 	accessRead repoAccess = "read"
 	accessNone repoAccess = "none"
+	// accessUnknown is when GitHub couldn't be asked.
+	accessUnknown repoAccess = "unknown"
 )
 
 // githubRepoAccess is what a token's account can do with owner/name on GitHub.
@@ -555,9 +557,38 @@ func (s *Server) linkProject(project, login string) (bool, error) {
 	return s.store.linkProject(project, login)
 }
 
-// setProjectGitHub links a project to an account ("" for none) and switches its
-// running boxes to it.
+// accountSees refuses an account ("" for none) that can't see a project's
+// repository. One GitHub can't be asked about is let through.
+func (s *Server) accountSees(ctx context.Context, project, login string) error {
+	repo, ok := githubRepo(project)
+	if strings.TrimSpace(login) == "" || !ok {
+		return nil
+	}
+	c, err := s.githubAccounts()
+	if err != nil {
+		return err
+	}
+	a, err := c.named(login)
+	if err != nil {
+		return err
+	}
+	if access, err := githubRepoAccess(ctx, a.Secret.Real, repo); err == nil && access == accessNone {
+		return rpc.Errorf(rpc.Invalid, "the GitHub account %s can't see %s", a.Login, project)
+	}
+	return nil
+}
+
+// setProjectGitHub links a project to an account that can see its repository
+// ("" for none) and switches its running boxes to it.
 func (s *Server) setProjectGitHub(ctx context.Context, project, login string) (api.Project, error) {
+	if err := s.accountSees(ctx, project, login); err != nil {
+		return api.Project{}, err
+	}
+	return s.useGitHub(ctx, project, login)
+}
+
+// useGitHub is setProjectGitHub for an account already checked.
+func (s *Server) useGitHub(ctx context.Context, project, login string) (api.Project, error) {
 	err := func() error {
 		// So the account can't be removed in between.
 		s.keysMu.Lock()
@@ -721,6 +752,7 @@ func (s *Server) registerGitHubRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /v1/github/accounts/{login}", s.withMachineAuth("admin", s.httpGitHubUpdate))
 	mux.HandleFunc("DELETE /v1/github/accounts/{login}", s.withMachineAuth("admin", s.httpGitHubRm))
 	mux.HandleFunc("POST /v1/github/accounts/{login}/main", s.withMachineAuth("admin", s.httpGitHubMain))
+	mux.HandleFunc("GET /v1/projects/github", s.withMachineAuth("admin", s.httpProjectGitHubList))
 	mux.HandleFunc("PUT /v1/projects/github", s.withMachineAuth("admin", s.httpProjectGitHub))
 }
 
@@ -778,6 +810,47 @@ func (s *Server) httpGitHubMain(w http.ResponseWriter, r *http.Request, _ *api.A
 type projectGitHubHTTPRequest struct {
 	Project string `json:"project" doc:"Project ID or slug"`
 	GitHub  string `json:"github" doc:"Username of the GitHub account its boxes use; empty is none"`
+}
+
+type projectGitHubAccount struct {
+	Login  string     `json:"login"`
+	Main   bool       `json:"main,omitempty"`
+	Access repoAccess `json:"access" doc:"What it can do with the project's repository: push, read, none (it can't see it), or unknown (GitHub couldn't be asked)"`
+}
+
+type projectGitHubHTTPResponse struct {
+	Accounts []projectGitHubAccount `json:"accounts"`
+}
+
+// httpProjectGitHubList lists every account with what it can do with a
+// project's repository, so a client offers only those that can see it.
+func (s *Server) httpProjectGitHubList(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	proj, err := s.store.project(s.resolveProjectRef(r.URL.Query().Get("id")))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	c, err := s.githubAccounts()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	out := projectGitHubHTTPResponse{Accounts: make([]projectGitHubAccount, len(c.Accounts))}
+	repo, ok := githubRepo(proj.ID)
+	var wg sync.WaitGroup
+	for i, a := range c.Accounts {
+		out.Accounts[i] = projectGitHubAccount{Login: a.Login, Main: a.Login == c.Main, Access: accessUnknown}
+		if !ok {
+			continue
+		}
+		wg.Go(func() {
+			if access, err := githubRepoAccess(r.Context(), a.Secret.Real, repo); err == nil {
+				out.Accounts[i].Access = access
+			}
+		})
+	}
+	wg.Wait()
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) httpProjectGitHub(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
