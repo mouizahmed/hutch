@@ -117,8 +117,11 @@ func (s *Server) authUse(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (
 	used := cmp.Or(p.Account, p.Method)
 	if live {
 		// Boxes' placeholders now stand for the other account's tokens. An
-		// inactive sign-in wasn't refreshed, so it may be due.
+		// inactive sign-in wasn't refreshed, so it may be due. Running
+		// Claude Code re-reads its files, so rewriting them shows the other
+		// account in /status with nothing restarted.
 		s.checkProactiveRefreshes(ctx)
+		s.pushSelectedAuth(ctx, profile, p.Name)
 		return api.AuthUseResult{Profile: profile, Restart: []api.Thread{}}, nil
 	}
 	threads, err := s.rewriteAuthBoxes(ctx, profile, p.Name)
@@ -128,16 +131,16 @@ func (s *Server) authUse(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (
 	return api.AuthUseResult{Profile: profile, Restart: threads}, nil
 }
 
-// liveSwitch is whether switching between agent's sign-ins needs nothing of
-// boxes but the keys proxy's new table. Claude Code sends only its tokens; its
-// oauthAccount is for display. Codex sends its auth.json's account ID with
+// liveSwitch is whether switching between agent's sign-ins needs no restart:
+// the keys proxy's new table switches requests. Claude Code sends only its
+// tokens; its oauthAccount is for display, and it re-reads its files. Codex sends its auth.json's account ID with
 // each request, and its background server holds the login; Antigravity's
 // token file names its account. Their boxes get the other account's files,
 // and their terminals restart.
 func liveSwitch(agent string) bool { return agent == "claude" }
 
 // selectAuth saves the selection, and reports whether it was a switch between
-// sign-ins that running boxes take without changing (see liveSwitch).
+// sign-ins that running boxes take without restarting (see liveSwitch).
 func (s *Server) selectAuth(p api.AuthUseParams, method authMethod) (string, bool, error) {
 	s.keysMu.Lock()
 	defer s.keysMu.Unlock()
