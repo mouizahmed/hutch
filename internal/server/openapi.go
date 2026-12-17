@@ -217,13 +217,13 @@ var apiOps = map[string]map[string]apiOp{
 		"get": {summary: "One project with its templates and boxes", query: []apiParam{q("id", "The project")}, resp: ty[httpProjectDetailResp]()},
 	},
 	"/v1/projects/template-box": {
-		"post": {summary: "Start a box to prepare a project's template", query: []apiParam{streamParam}, body: ty[projectTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
+		"post": {summary: "Start a box to prepare a project's template", description: "A template box that gets logins, which is all of them unless the credentials setting says otherwise, needs the logins scope.", query: []apiParam{streamParam}, body: ty[projectTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
 	},
 	"/v1/projects/template-build": {
-		"post": {summary: "Build a project's template", query: []apiParam{streamParam}, body: ty[projectTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
+		"post": {summary: "Build a project's template", description: "A template box that gets logins, which is all of them unless the credentials setting says otherwise, needs the logins scope.", query: []apiParam{streamParam}, body: ty[projectTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
 	},
 	"/v1/projects/template-snapshot": {
-		"post": {summary: "Snapshot a prepared template box as the project's template", query: []apiParam{streamParam}, body: ty[projectTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
+		"post": {summary: "Snapshot a prepared template box as the project's template", description: "A template box that gets logins, which is all of them unless the credentials setting says otherwise, needs the logins scope.", query: []apiParam{streamParam}, body: ty[projectTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
 	},
 	"/v1/projects/templates/{version}": {
 		"delete": {
@@ -344,7 +344,7 @@ var apiOps = map[string]map[string]apiOp{
 		},
 	},
 	"/v1/boxes/{id}/run": {
-		"post": {summary: "Run an agent headlessly: the result as JSON, or its events as they happen over SSE", query: withWake(streamParam), body: ty[runHTTPRequest](), resp: ty[runHTTPResponse](), media: mediaSSE, events: headlessEvents, event: ty[headless.Event]()},
+		"post": {summary: "Run an agent headlessly: the result as JSON, or its events as they happen over SSE", description: "A provider the box isn't granted yet needs the logins scope.", query: withWake(streamParam), body: ty[runHTTPRequest](), resp: ty[runHTTPResponse](), media: mediaSSE, events: headlessEvents, event: ty[headless.Event]()},
 	},
 	"/v1/boxes/{id}/files": {
 		"get": {summary: "Read a file or list a directory in a box", query: withWake(q("path", "The file or directory")), resp: ty[mcpserver.FileContent]()},
@@ -356,7 +356,7 @@ var apiOps = map[string]map[string]apiOp{
 	},
 	"/v1/boxes/{id}/threads": {
 		"get":  {summary: "List threads in a box", resp: ty[[]api.Thread]()},
-		"post": {summary: "Create a new thread in a box", body: ty[api.ThreadParams](), status: http.StatusCreated, resp: ty[api.Thread]()},
+		"post": {summary: "Create a new thread in a box", description: "A provider the box isn't granted yet needs the logins scope.", body: ty[api.ThreadParams](), status: http.StatusCreated, resp: ty[api.Thread]()},
 	},
 	"/v1/boxes/{id}/threads/{n}": {
 		"patch":  {summary: "Rename a thread", query: withWake(), body: ty[threadRenameHTTPRequest](), resp: ty[threadRenamedHTTPResponse]()},

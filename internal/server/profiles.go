@@ -256,7 +256,7 @@ func (s *Server) pickProfile(asked, source, project string) (string, api.Profile
 }
 
 // grantsFor qualifies requested grants with the profile a box takes
-// (pickProfile), and refuses one the request's token may not use.
+// (pickProfile), and refuses what the request's token may not grant.
 func (s *Server) grantsFor(ctx context.Context, creds []string, profile, source, project string) ([]string, error) {
 	if creds == nil {
 		return nil, nil
@@ -278,24 +278,51 @@ func (s *Server) grantsFor(ctx context.Context, creds []string, profile, source,
 	if creds, err = qualifyGrants(creds, p); err != nil || len(creds) == 0 {
 		return creds, err
 	}
-	return creds, s.allowProfile(ctx, p)
+	return creds, s.allowGrant(ctx, p)
 }
+
+// noLoginsKey marks a request whose API token lacks the logins scope.
+type noLoginsKey struct{}
 
 // profileLimitKey holds the ID of the API token a request came with, when the
 // token is limited to certain credential profiles.
 type profileLimitKey struct{}
 
-// limitProfiles makes what's done with ctx keep to tok's credential profiles.
-func limitProfiles(ctx context.Context, tok *api.APIToken) context.Context {
+// limitLogins makes what's done with ctx keep to the logins tok may grant: none
+// without the logins scope, and only its credential profiles' with it.
+func limitLogins(ctx context.Context, tok *api.APIToken) context.Context {
+	if !tok.HasScope("logins") {
+		ctx = context.WithValue(ctx, noLoginsKey{}, true)
+	}
 	if tok.Profiles == nil {
 		return ctx
 	}
 	return context.WithValue(ctx, profileLimitKey{}, tok.ID)
 }
 
-// keepProfileLimit gives an operation's ctx the limit of the request it's for.
-func keepProfileLimit(ctx, request context.Context) context.Context {
+// keepLoginLimit gives an operation's ctx the limits of the request it's for.
+func keepLoginLimit(ctx, request context.Context) context.Context {
+	ctx = context.WithValue(ctx, noLoginsKey{}, request.Value(noLoginsKey{}))
 	return context.WithValue(ctx, profileLimitKey{}, request.Value(profileLimitKey{}))
+}
+
+// needLogins refuses a request whose token lacks the logins scope.
+func needLogins(ctx context.Context) error {
+	if lacks, _ := ctx.Value(noLoginsKey{}).(bool); lacks {
+		return errNoLoginsScope
+	}
+	return nil
+}
+
+var errNoLoginsScope = rpc.Errorf(rpc.Forbidden, "forbidden: token lacks logins scope")
+
+// allowGrant refuses to give a box a login in profile that ctx's token may not
+// grant. Every grant to a box goes through it.
+func (s *Server) allowGrant(ctx context.Context, profile string) error {
+	if err := needLogins(ctx); err != nil {
+		return err
+	}
+	return s.allowProfile(ctx, profile)
 }
 
 // allowProfile refuses a credential profile ctx's token may not use. The list

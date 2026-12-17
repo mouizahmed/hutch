@@ -15,11 +15,15 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/mcpserver"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-const limitProject = "github.com/acme/app"
+const (
+	limitProject = "github.com/acme/app"
+	limitCommit  = "0123456789abcdef0123456789abcdef01234567" // origin's HEAD
+)
 
 // limitServer is a machine with the credential profiles default and work, a
 // project with a template version, and for each of the two a box and a project
@@ -31,6 +35,7 @@ type limitServer struct {
 	mu     sync.Mutex
 	made   []string // boxes booted, forked, checkpointed or removed
 	onBoot func()
+	recipe string // the .hutch files at limitCommit; hutch.toml says credentials = []
 }
 
 func newLimitServer(t *testing.T) *limitServer {
@@ -58,7 +63,32 @@ func newLimitServer(t *testing.T) *limitServer {
 		api.BoxRm:           box,
 		api.BoxGuestVersion: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return 4, nil },
 		api.BoxFiles:        func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil },
-		api.BoxExec:         func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return rpc.ExitCode(0), nil },
+		api.BoxSleep:        box,
+		api.ImageBuild:      func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return api.Image{Name: "img"}, nil },
+		api.BoxRename: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.RenameParams
+			_ = json.Unmarshal(raw, &p)
+			return api.Box{ID: p.NewID, State: api.BoxAsleep, Created: time.Now().UTC()}, nil
+		},
+		api.BoxThreadOp: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
+			return &guestproto.ThreadStatus{N: 1}, nil
+		},
+		api.BoxExec: func(_ context.Context, raw json.RawMessage, out *rpc.Out) (any, error) {
+			var p api.ExecParams
+			_ = json.Unmarshal(raw, &p)
+			stdout, _ := out.Writers()
+			switch argv := strings.Join(p.Argv, " "); {
+			case strings.Contains(argv, "refs/remotes/origin/HEAD"):
+				_, _ = io.WriteString(stdout, limitCommit)
+			case strings.HasPrefix(argv, "git ls-tree"):
+				_, _ = io.WriteString(stdout, s.recipe)
+			case strings.HasPrefix(argv, "git show"):
+				_, _ = io.WriteString(stdout, "credentials = []\n")
+			case strings.HasSuffix(argv, guestproto.InitStatusPath):
+				_, _ = io.WriteString(stdout, "[]")
+			}
+			return rpc.ExitCode(0), nil
+		},
 	}, rpc.Streams{api.BoxExecIn: func(_ context.Context, _ json.RawMessage, conn net.Conn) error { return conn.Close() }})
 
 	if _, err := s.createProfile(t.Context(), api.ProfileParams{Name: "work"}); err != nil {
@@ -291,7 +321,7 @@ func TestTokenProfileLimitKeepsTemplateBox(t *testing.T) {
 		t.Fatal(err)
 	}
 	tok := s.token(t, []string{"default"}).Token
-	ctx := limitProfiles(t.Context(), &tok)
+	ctx := limitLogins(t.Context(), &tok)
 	raw, _ := json.Marshal(api.TemplateParams{Project: limitProject, Credentials: []string{"*"}, BuildTimeout: time.Minute})
 	if _, err := s.templateBuild(ctx, raw, nil); rpc.KindOf(err) != rpc.Forbidden {
 		t.Fatalf("build = %v", err)
@@ -494,7 +524,7 @@ func TestTokensFromBeforeProfileLists(t *testing.T) {
 	if err != nil || got.Profiles != nil {
 		t.Fatalf("token = %+v, %v; want no list", got, err)
 	}
-	if err := s.allowProfile(limitProfiles(t.Context(), got), "default"); err != nil {
+	if err := s.allowProfile(limitLogins(t.Context(), got), "default"); err != nil {
 		t.Fatal(err)
 	}
 }

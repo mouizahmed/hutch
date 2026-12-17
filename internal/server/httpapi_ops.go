@@ -359,7 +359,7 @@ func (s *Server) validateCreateThread(ctx context.Context, o *createThreadOpts, 
 		return 0, nil
 	}
 	// The box is granted the provider, from this profile.
-	if err := s.allowProfile(ctx, profile); err != nil {
+	if err := s.allowGrant(ctx, profile); err != nil {
 		return http.StatusForbidden, err
 	}
 	p := s.createThreadParams("", *o)
