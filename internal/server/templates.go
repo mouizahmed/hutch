@@ -149,6 +149,10 @@ func (s *Server) templateBuild(ctx context.Context, params json.RawMessage, out 
 func (s *Server) buildBox(ctx context.Context, proj api.Project, p api.TemplateParams, id string, stdout, stderr io.Writer, diagnostic bool) (api.Box, error) {
 	ctx, cancel := context.WithTimeout(ctx, p.BuildTimeout)
 	defer cancel()
+	// A build the token may not make leaves the template box there was.
+	if _, err := s.grantsFor(ctx, p.Credentials, p.Profile, "", proj.ID); err != nil {
+		return api.Box{}, err
+	}
 	if existing, err := s.store.box(id); err == nil {
 		if diagnostic {
 			return api.Box{}, rpc.Errorf(rpc.Conflict, "diagnostic box %s already exists", id)
@@ -263,7 +267,7 @@ for p in $(pgrep -u dev); do s=$(ps -o sid= -p $p | tr -d ' '); case "$keep" in 
 func (s *Server) bootTemplateBuild(ctx context.Context, proj api.Project, p api.TemplateParams, id string, stdout, stderr io.Writer, diagnostic bool) (api.Box, *workerConn, error) {
 	// A build takes the credential profile the project's boxes do.
 	var err error
-	if p.Credentials, err = s.grantsFor(p.Credentials, p.Profile, "", proj.ID); err != nil {
+	if p.Credentials, err = s.grantsFor(ctx, p.Credentials, p.Profile, "", proj.ID); err != nil {
 		return api.Box{}, nil, err
 	}
 	n := need{memMiB: p.MemMiB, vcpus: p.VCPUs}
@@ -778,7 +782,7 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 		return b, err
 	}
 	defer unpin()
-	if p.Credentials, err = s.grantsFor(p.Credentials, p.Profile, "", proj.ID); err != nil {
+	if p.Credentials, err = s.grantsFor(ctx, p.Credentials, p.Profile, "", proj.ID); err != nil {
 		return nil, err
 	}
 	if err := s.forkLogins(v.Box, p.Credentials); err != nil {

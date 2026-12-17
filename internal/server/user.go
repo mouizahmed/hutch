@@ -237,7 +237,7 @@ func (s *Server) applyUserLayer(ctx context.Context, w *workerConn, box string, 
 	if creds == nil {
 		creds = []string{}
 	}
-	if err := s.grantBox(box, creds); err != nil {
+	if err := s.grantBox(ctx, box, creds); err != nil {
 		return err
 	}
 	s.pushKeys(ctx, nil)
@@ -309,12 +309,15 @@ git config --global credential.https://github.com.helper '!f() { echo username=x
 fi`
 
 // grantBox records a box's grants, unless their profile was deleted or renamed
-// while the box was being made.
-func (s *Server) grantBox(box string, creds []string) error {
+// while the box was being made, or isn't one the request's token may use now.
+func (s *Server) grantBox(ctx context.Context, box string, creds []string) error {
 	s.keysMu.Lock()
 	defer s.keysMu.Unlock()
 	if prof := keys.GrantProfile(creds); prof != "" {
 		if _, err := s.resolveProfile(prof); err != nil {
+			return err
+		}
+		if err := s.allowProfile(ctx, prof); err != nil {
 			return err
 		}
 	}

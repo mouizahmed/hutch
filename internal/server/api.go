@@ -328,7 +328,7 @@ func (s *Server) bootBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	if creds == nil {
 		creds = []string{"*"}
 	}
-	creds, err := s.grantsFor(creds, p.Profile, "", "")
+	creds, err := s.grantsFor(ctx, creds, p.Profile, "", "")
 	if err != nil {
 		return nil, err
 	}
@@ -416,7 +416,7 @@ func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	}
 	// The grants go in the profile the box takes.
 	var err error
-	if p.Credentials, err = s.grantsFor(p.Credentials, p.Profile, cmp.Or(p.FromBox, p.Source), p.Project); err != nil {
+	if p.Credentials, err = s.grantsFor(ctx, p.Credentials, p.Profile, cmp.Or(p.FromBox, p.Source), p.Project); err != nil {
 		return nil, err
 	}
 	p.Profile = ""

@@ -366,7 +366,7 @@ func TestGitHubGrants(t *testing.T) {
 	}
 	// Nor can a box ask for an account by its grant.
 	for _, profile := range []string{"", "default"} {
-		got, err := s.grantsFor([]string{"github/Bob-Work:gh"}, profile, "", "github.com/acme/a")
+		got, err := s.grantsFor(t.Context(), []string{"github/Bob-Work:gh"}, profile, "", "github.com/acme/a")
 		if profile == "" && err == nil || slices.Contains(got, "github/Bob-Work:gh") {
 			t.Errorf("asking for bob's account with profile %q = %v, %v", profile, got, err)
 		}
@@ -735,7 +735,7 @@ func TestBoxProfileOrder(t *testing.T) {
 		if source == "" {
 			source = req.FromBox
 		}
-		if got, err := s.grantsFor([]string{"*"}, req.Profile, source, req.Project); err != nil || !slices.Equal(got, []string{want + ":*"}) {
+		if got, err := s.grantsFor(t.Context(), []string{"*"}, req.Profile, source, req.Project); err != nil || !slices.Equal(got, []string{want + ":*"}) {
 			t.Errorf("%s: the box gets %v, %v; want %s", step, got, err, want)
 		}
 		if got := s.requestProfile(req); got != want {

@@ -343,22 +343,27 @@ type createThreadOpts struct {
 	Cols     int    `json:"cols"`
 }
 
-// validateCreateThread checks a thread for a box about to be made in profile.
-func (s *Server) validateCreateThread(o *createThreadOpts, profile string) error {
+// validateCreateThread checks a thread for a box about to be made in profile;
+// an error comes with its HTTP status.
+func (s *Server) validateCreateThread(ctx context.Context, o *createThreadOpts, profile string) (int, error) {
 	if o == nil {
-		return nil
+		return 0, nil
 	}
 	o.Agent, o.Cmd = strings.TrimSpace(o.Agent), strings.TrimSpace(o.Cmd)
 	o.Model, o.Provider = strings.TrimSpace(o.Model), strings.TrimSpace(o.Provider)
 	if o.Cmd != "" && (o.Agent != "" || o.Model != "" || o.Provider != "") {
-		return errors.New("thread.cmd cannot be combined with thread.agent, thread.model or thread.provider")
+		return http.StatusBadRequest, errors.New("thread.cmd cannot be combined with thread.agent, thread.model or thread.provider")
 	}
 	if o.Provider == "" {
-		return nil
+		return 0, nil
+	}
+	// The box is granted the provider, from this profile.
+	if err := s.allowProfile(ctx, profile); err != nil {
+		return http.StatusForbidden, err
 	}
 	p := s.createThreadParams("", *o)
 	p.Profile = profile
-	return s.validateThreadProvider(p)
+	return http.StatusBadRequest, s.validateThreadProvider(p)
 }
 
 // createThreadParams fills in the configured autonomy, as the CLI does; the
@@ -427,14 +432,14 @@ func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req crea
 	if err != nil {
 		return boxPlanHTTPResponse{}, http.StatusBadRequest, err
 	}
-	if err := s.validateCreateThread(req.Thread, s.requestProfile(req)); err != nil {
-		return boxPlanHTTPResponse{}, http.StatusBadRequest, err
+	if status, err := s.validateCreateThread(ctx, req.Thread, s.requestProfile(req)); err != nil {
+		return boxPlanHTTPResponse{}, status, err
 	}
 	logins, status, err := s.requestLogins(tok, req.Credentials, req.forkSource(s))
 	if err != nil {
 		return boxPlanHTTPResponse{}, status, err
 	}
-	if logins, err = s.grantsFor(logins, req.Profile, cmp.Or(req.FromBox, req.From), req.Project); err != nil {
+	if logins, err = s.grantsFor(ctx, logins, req.Profile, cmp.Or(req.FromBox, req.From), req.Project); err != nil {
 		return boxPlanHTTPResponse{}, 0, err
 	}
 	raw, _ := json.Marshal(api.ForkParams{Project: req.Project, Base: req.Branch, Worker: req.Worker, Credentials: logins, Profile: keys.GrantProfile(logins), Egress: egressMode, Domains: domains})

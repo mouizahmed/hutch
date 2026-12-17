@@ -1619,6 +1619,7 @@ type APIToken struct {
 	Scopes   []string   `json:"scopes"`
 	Boxes    []string   `json:"boxes,omitempty"`
 	Project  string     `json:"project,omitempty"`
+	Profiles []string   `json:"profiles,omitzero" doc:"Credential profiles whose logins the token may give boxes. Absent: every profile. Empty: none."`
 	Session  bool       `json:"session,omitempty"`
 	Created  time.Time  `json:"created"`
 	Expires  *time.Time `json:"expires,omitempty"`
@@ -1670,7 +1671,9 @@ type TokenCreateParams struct {
 	Scopes  []string `json:"scopes,omitempty" doc:"Token scopes: admin (implies all), boxes:read, boxes:write, exec, run, events, logins. Without admin, granting box logins requires logins and an explicit credentials list."`
 	Boxes   []string `json:"boxes,omitempty"`
 	Project string   `json:"project,omitempty" doc:"Optional project slug or canonical repo (host/owner/repo); restricts the token to that project's boxes, snapshots, and events."`
-	TTL     string   `json:"ttl,omitempty"`
+	// Profiles: nil allows every credential profile, and empty none.
+	Profiles []string `json:"profiles,omitzero" doc:"Optional credential profiles whose logins the token may give boxes; unset allows every profile, and [] none. Not for admin tokens."`
+	TTL      string   `json:"ttl,omitempty"`
 }
 
 type TokenCreateResult struct {

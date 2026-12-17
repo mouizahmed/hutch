@@ -76,6 +76,9 @@ func (s *Server) modelLists(ctx context.Context, profile string) (api.ModelsResu
 		return api.ModelsResult{}, err
 	}
 	prof, err := s.resolveProfile(profile)
+	if err == nil {
+		err = s.allowProfile(ctx, prof)
+	}
 	if err != nil {
 		return api.ModelsResult{}, err
 	}

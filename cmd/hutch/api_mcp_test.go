@@ -62,6 +62,14 @@ func TestCLICommandRegistration(t *testing.T) {
 	if !strings.Contains(tokCreate.Flags().Lookup("scopes").Usage, "logins") {
 		t.Fatal("token scope help omits logins")
 	}
+	if profiles, err := tokCreate.Flags().GetStringSlice("profiles"); err != nil || len(profiles) != 0 {
+		t.Fatalf("token profiles = %v, err = %v", profiles, err)
+	}
+	for want, profiles := range map[string][]string{"all": nil, "none": {}, "default, work": {"default", "work"}} {
+		if got := tokenProfiles(profiles, "all", ", "); got != want {
+			t.Errorf("profiles %#v shown as %q, want %q", profiles, got, want)
+		}
+	}
 	tokLs := findSubcommand(t, root, "api", "token", "ls")
 	if tokLs.Flags().Lookup("json") == nil {
 		t.Errorf("hutch api token ls missing flag --json")

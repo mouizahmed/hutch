@@ -1311,6 +1311,7 @@ export function APIKeysPage({
               <th className="px-5 py-3.5">Name</th>
               <th className="px-5 py-3.5">Scopes</th>
               <th className="px-5 py-3.5">Boxes</th>
+              <th className="px-5 py-3.5">Profiles</th>
               <th className="px-5 py-3.5">Last used</th>
               <th className="px-5 py-3.5">Expires</th>
               <th className="px-5 py-3.5 text-right"></th>
@@ -1318,10 +1319,10 @@ export function APIKeysPage({
           </thead>
           <tbody className="divide-y divide-line text-[13.5px]">
             {tokens.length === 0 && loading ? (
-              <SkeletonRows cols={6} rows={3} rowHeightClass="h-11" />
+              <SkeletonRows cols={7} rows={3} rowHeightClass="h-11" />
             ) : tokens.length === 0 ? (
               <tr>
-                <td colSpan={6} className="px-4 py-6 text-center text-ink-3">
+                <td colSpan={7} className="px-4 py-6 text-center text-ink-3">
                   {load.status === "error" ? load.error : "No API keys created yet."}
                 </td>
               </tr>
@@ -1350,6 +1351,9 @@ export function APIKeysPage({
                     </td>
                     <td className="px-5 py-4 font-mono text-[11.5px] text-ink-2">
                       {tok.boxes && tok.boxes.length > 0 ? tok.boxes.join(", ") : "all"}
+                    </td>
+                    <td className="px-5 py-4 font-mono text-[11.5px] text-ink-2">
+                      {tok.profiles ? tok.profiles.join(", ") || "none" : "all"}
                     </td>
                     <td className="px-5 py-4 text-[12px] text-ink-2">
                       {tok.last_used ? new Date(tok.last_used).toLocaleString() : "never"}

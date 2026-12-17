@@ -13,6 +13,8 @@ const (
 	NotFound Kind = "not_found"
 	Conflict Kind = "conflict"
 	Invalid  Kind = "invalid"
+	// Forbidden: the API token may not do this.
+	Forbidden Kind = "forbidden"
 	// ThreadExited: a terminal whose program exited was asked for input.
 	ThreadExited Kind = "thread_exited"
 	// NotAnAgent: an agent-only operation on a terminal that runs a command.
