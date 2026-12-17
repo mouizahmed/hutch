@@ -30,6 +30,7 @@ type pushOpts struct {
 	cpus    int
 	memMiB  int
 	keep    bool
+	profile string
 }
 
 // pushCleanupTimeout bounds removing the box once the run is over or cancelled.
@@ -98,7 +99,7 @@ func runPushed(ctx context.Context, sess *yamux.Session, o pushOpts, argv []stri
 	start := time.Now()
 	var b api.Box
 	if o.from != "" {
-		err = callOperationOrCancel(ctx, sess, api.BoxFork, api.ForkParams{Source: o.from, ID: name, Idle: idle, Credentials: cfg.List("credentials"),
+		err = callOperationOrCancel(ctx, sess, api.BoxFork, api.ForkParams{Source: o.from, ID: name, Idle: idle, Credentials: cfg.List("credentials"), Profile: o.profile,
 			Allow: allow, Egress: egress, Domains: domains, Worker: o.on}, &b, stderr, stderr)
 	} else {
 		image, cpus, mem := o.image, o.cpus, o.memMiB
@@ -115,7 +116,7 @@ func runPushed(ctx context.Context, sess *yamux.Session, o pushOpts, argv []stri
 		}
 		err = callOperationOrCancel(ctx, sess, api.BoxBoot, api.BootParams{ID: name, Image: image, VCPUs: cpus, MemMiB: mem, DiskBytes: cfg.Size("disk.size"),
 			Idle: idle, Allow: allow, Egress: egress, Domains: domains, Worker: o.on,
-			Credentials: append([]string{}, cfg.List("credentials")...), Agents: true}, &b, stderr, stderr)
+			Credentials: append([]string{}, cfg.List("credentials")...), Profile: o.profile, Agents: true}, &b, stderr, stderr)
 	}
 	if err != nil {
 		return err

@@ -9,7 +9,7 @@ Hutch's settings live in TOML files at a few layers, and each setting resolves f
 | Defaults | built in | A value for every setting |
 | Machine | on the machine; `hutch config set --machine` | Settings for every machine, like `placement.order` |
 | One machine | on the machine; `--on <machine>` | One machine's own value, over every machine's |
-| User | `~/.config/hutch/config.toml` | Yours, like `default_agent`, on every computer you use |
+| User | `~/.config/hutch/config.toml` | Yours, like `autonomy`, on every computer you use |
 | Project | `.hutch/hutch.toml` in the repository | The project's box size, idle timeout, and requests |
 | Flags | the command line | One command's value, like `hutch new --agent codex` |
 
@@ -20,8 +20,8 @@ Each file starts with `version = 1`. The schema rejects unknown keys, a setting 
 ```sh
 hutch config explain                   # every setting for this project, and where it comes from
 hutch config get idle_timeout
-hutch config set default_agent codex   # your config; --project, --machine, or --on <machine> for others
-hutch config unset default_agent       # back to the layers below
+hutch config set autonomy ask          # your config; --project, --machine, or --on <machine> for others
+hutch config unset autonomy            # back to the layers below
 hutch config edit                      # your config in $EDITOR; --project opens the project form
 hutch config validate                  # check every layer against the schema
 ```
@@ -30,14 +30,15 @@ hutch config validate                  # check every layer against the schema
 
 | Key | Layer | Default | |
 | --- | --- | --- | --- |
-| `default_agent` | user, project | `claude` | Agent for new terminals |
-| `models.<agent>` | user, project | the agent's own | Model an agent runs when none is given, like `models.codex = "gpt-6.1-sol"`; not used with `--provider` |
+| `default_agent` | project | the credential profile's | Agent for the project's new terminals |
 | `size.cpu`, `size.memory` | project | `4`, `8G` | Each box's vCPUs and memory |
 | `disk.size` | project | `50G` | Each box's disk, allocated as it's used |
 | `idle_timeout` | project | `10m` | A box sleeps after this long without activity |
 | `base` | project | the default branch | Branch new boxes start from |
 | `autonomy` | user, project request | `full` | `full`: agents run without asking permission; `ask`: they ask |
-| `credentials` | user, project request | `["*"]` | Logins boxes get |
+| `credentials` | user, project request | `["*"]` | Which of its credential profile's logins a box gets |
+
+Each agent's default model and your default agent are a [credential profile](agents.md#credential-profiles)'s: `hutch auth profile set <name> --default-agent codex --model codex=gpt-6.1-sol`. The `models.<agent>` setting and `default_agent` in your own config, from before profiles, are ignored.
 | `network.allow` | project request | none | Private `host:port` targets boxes may reach |
 | `network.egress` | user, project request | `open` | `open`: any public address; `allowlist`: only `network.domains`, granted login hosts and `network.allow`, through the proxy; `deny`: only granted login hosts and `network.allow` |
 | `limits.awake_boxes` | machine, user | `8` | Boxes awake at once; more queue |
@@ -78,7 +79,7 @@ The lead can start tasks on a schedule, such as a nightly dependency bump. Each 
 [schedules.nightly-deps]
 cron = "0 2 * * *"              # 02:00 every day, in the lead's local time
 project = "github.com/me/app"   # as hutch project lists it
-agent = "codex"                 # optional; default_agent otherwise
+agent = "codex"                 # optional; the default profile's default agent otherwise
 prompt = "Update the dependencies, run the tests, and open a pull request."
 ```
 

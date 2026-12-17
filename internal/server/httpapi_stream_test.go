@@ -601,7 +601,7 @@ func TestHTTPWebConsoleSessionPreviewNetworkForkSnapshot(t *testing.T) {
 		t.Fatalf("POST /v1/boxes = %d", rCreate.StatusCode)
 	}
 
-	if got, _ := s.store.boxCredentials("fox-1"); !slices.Equal(got, []string{"*"}) {
+	if got, _ := s.store.boxCredentials("fox-1"); !slices.Equal(got, []string{"default:*"}) {
 		t.Fatalf("console default grants = %#v, want all", got)
 	}
 	rToken, tokenBody := cookieJSON(http.MethodPost, "/v1/tokens", `{"name":"console-grantor","scopes":["boxes:write","logins"]}`)

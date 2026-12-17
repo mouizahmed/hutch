@@ -44,6 +44,7 @@ type runOnceHTTPRequest struct {
 	Domains   []string `json:"domains"`
 	// Credentials are the logins the box is granted; [] grants none.
 	Credentials []string `json:"credentials" doc:"Logins the box is granted. Unset grants none for non-admin tokens; explicit grants (including *) require logins scope. Admins and console sessions default to all (a fork keeps its source's); [] grants none, so egress deny then reaches nothing."`
+	Profile     string   `json:"profile,omitempty" doc:"Credential profile the box's logins come from; empty keeps a fork source's, else the default profile"`
 }
 
 type runOnceHTTPResponse struct {
@@ -145,7 +146,7 @@ func (s *Server) runOnce(ctx context.Context, tok *api.APIToken, req runOnceHTTP
 		return runOnceHTTPResponse{}, 0, err
 	}
 	create := createBoxHTTPRequest{From: req.From, Image: req.Image, VCPUs: req.VCPUs, MemMiB: req.MemMiB, DiskBytes: req.DiskBytes,
-		Worker: req.Worker, Egress: req.Egress, Domains: req.Domains, Credentials: req.Credentials}
+		Worker: req.Worker, Egress: req.Egress, Domains: req.Domains, Credentials: req.Credentials, Profile: req.Profile}
 	if !req.Keep {
 		create.TTL = (time.Duration(cmd.Timeout)*time.Second + runOnceGrace).String()
 	}
@@ -212,7 +213,7 @@ func (b *tokenMCPBackend) RunOnce(ctx context.Context, req mcpserver.RunOnceRequ
 	res, _, err := b.s.runOnce(ctx, b.tok, runOnceHTTPRequest{
 		Command: req.Command, Argv: req.Argv, Dir: req.Dir, Env: req.Env, Timeout: req.Timeout,
 		Files: req.Files, Keep: req.Keep, From: req.From, Image: req.Image,
-		Egress: req.Egress, Domains: req.Domains, Credentials: req.Credentials,
+		Egress: req.Egress, Domains: req.Domains, Credentials: req.Credentials, Profile: req.Profile,
 	})
 	if err != nil {
 		return mcpserver.RunOnceResult{}, err

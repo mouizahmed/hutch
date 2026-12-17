@@ -14,20 +14,33 @@ import (
 )
 
 func TestGrantedProfileIsolation(t *testing.T) {
-	if !Granted([]string{"*"}, "claude") {
-		t.Fatal("wildcard should grant default claude login")
+	for _, tc := range []struct {
+		grants []string
+		login  string
+		want   bool
+	}{
+		{[]string{"work:*"}, "work:claude", true},
+		{[]string{"work:*"}, "work:provider/openrouter", true},
+		{[]string{"work:*"}, "default:claude", false},
+		{[]string{"work:claude"}, "work:claude", true},
+		{[]string{"work:claude"}, "work:gh", false},
+		{[]string{"work:claude"}, "default:claude", false},
+		// User-layer logins (MCP keys, gateways) go with the adapter in any profile.
+		{[]string{"work:*"}, "claude", true},
+		{[]string{"work:claude"}, "claude", true},
+		{[]string{"work:gh"}, "claude", false},
+		// A grant from before profiles reaches no profiled login.
+		{[]string{"*"}, "default:claude", false},
+		{[]string{"*"}, "claude", true},
+		{[]string{"claude"}, "claude", true},
+		{nil, "claude", false},
+	} {
+		if got := Granted(tc.grants, tc.login); got != tc.want {
+			t.Errorf("Granted(%v, %q) = %v, want %v", tc.grants, tc.login, got, tc.want)
+		}
 	}
-	if !Granted([]string{"*"}, "provider/openrouter") {
-		t.Fatal("wildcard should grant provider login")
-	}
-	if Granted([]string{"*"}, "claude:work") {
-		t.Fatal("wildcard must NOT grant named profile claude:work")
-	}
-	if !Granted([]string{"claude:work"}, "claude:work") {
-		t.Fatal("explicit profile grant should match")
-	}
-	if Granted([]string{"claude:work"}, "claude") {
-		t.Fatal("named profile grant must not implicitly grant default claude")
+	if p := GrantProfile([]string{"work:claude", "work:gh"}); p != "work" {
+		t.Fatalf("GrantProfile = %q", p)
 	}
 }
 

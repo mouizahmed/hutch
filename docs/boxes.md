@@ -14,8 +14,9 @@ The box is a copy of the newest template version, on a new branch `hutch/<box>` 
 
 | Flag | |
 | --- | --- |
-| `--agent codex` | Run this agent instead of `default_agent`. |
-| `--model opus` | The agent's model, in the agent's own names, instead of `models.<agent>`. |
+| `--agent codex` | Run this agent instead of the project's `default_agent` or the credential profile's default agent. |
+| `--model opus` | The agent's model, in the agent's own names, instead of the credential profile's for that agent. |
+| `--profile work` | Take this [credential profile](agents.md#credential-profiles)'s logins, default agent and model, instead of the project's or the default one. |
 | `--cmd bash` | Run any command instead of an agent. |
 | `--on <machine>` | Start it on this machine; it waits there while that machine is full. |
 | `--from <box>` | Copy a sleeping box instead of the template: its files and checkout as they are, on its machine. |

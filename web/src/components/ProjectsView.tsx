@@ -16,9 +16,11 @@ import {
   PixelWarning as AlertTriangle,
 } from "./PixelIcons";
 import { ModalFrame } from "./Modals";
+import { PixelSelect } from "./PixelSelect";
 import {
   api,
   type Box,
+  type CredentialProfile,
   type DoctorCheck,
   type GitHubRepo,
   type OpStreamEvent,
@@ -253,9 +255,23 @@ export function AddProjectModal({
     mem_mib?: number | undefined;
     disk_gb?: number | undefined;
     image?: string | undefined;
+    profile?: string | undefined;
   }) => Promise<void>;
 }) {
   const [repo, setRepo] = useState("");
+  // The credential profile the project's boxes take; its GitHub login lists
+  // the repositories and clones the project. "" until the list loads.
+  const [profile, setProfile] = useState("");
+  const [profiles, setProfiles] = useState<CredentialProfile[]>([]);
+  useEffect(() => {
+    api.listProfiles().then(
+      (res) => {
+        setProfiles(res.profiles);
+        setProfile((cur) => cur || res.default);
+      },
+      () => setProfiles([]),
+    );
+  }, []);
   const [sourceTab, setSourceTab] = useState<"github" | "url">("github");
   const [ghLoading, setGhLoading] = useState(true);
   const [ghConnected, setGhConnected] = useState(false);
@@ -276,7 +292,7 @@ export function AddProjectModal({
     setGhLoading(true);
     setGhError(null);
     try {
-      const res = await api.listGitHubRepos();
+      const res = await api.listGitHubRepos(undefined, profile || undefined);
       setGhConnected(res.connected);
       setGhRepos(res.repos);
       if (res.error) setGhError(res.error);
@@ -286,7 +302,7 @@ export function AddProjectModal({
     } finally {
       setGhLoading(false);
     }
-  }, []);
+  }, [profile]);
 
   useEffect(() => {
     void loadGitHubRepos();
@@ -321,6 +337,7 @@ export function AddProjectModal({
         mem_mib: memNum > 0 ? memNum * 1024 : undefined,
         disk_gb: diskNum > 0 ? diskNum : undefined,
         image: image.trim() || undefined,
+        profile: profile || undefined,
       });
     } catch (e) {
       setErr(errText(e));
@@ -494,6 +511,21 @@ export function AddProjectModal({
                   Project ID: <span className="text-ink-2">{normalized}</span>
                 </div>
               )}
+            </div>
+          )}
+
+          {profiles.length > 1 && (
+            <div>
+              <div className="mb-1.5 text-[12px] font-medium text-ink-2">Credential profile</div>
+              <PixelSelect
+                ariaLabel="Credential profile"
+                value={profile}
+                onChange={setProfile}
+                options={profiles.map((p) => ({ value: p.name, label: p.default ? `${p.name} ★` : p.name }))}
+              />
+              <p className="mt-1.5 text-[11.5px] text-ink-3">
+                Its boxes and template builds take this profile&apos;s logins; its GitHub login lists the repositories above.
+              </p>
             </div>
           )}
 

@@ -147,6 +147,7 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("POST /v1/config/validate", s.withMachineAuth("admin", s.httpConfigValidate))
 	mux.HandleFunc("PUT /v1/config/user/{key}", s.withMachineAuth("admin", s.httpConfigSetUser))
 	mux.HandleFunc("DELETE /v1/config/user/{key}", s.withMachineAuth("admin", s.httpConfigUnsetUser))
+	s.registerProfileRoutes(mux)
 	mux.HandleFunc("GET /v1/auth/status", s.withMachineAuth("admin", s.httpAuthStatus))
 	mux.HandleFunc("GET /v1/auth/usage", s.withMachineAuth("admin", s.httpAuthUsage))
 	mux.HandleFunc("GET /v1/keys/identity", s.withMachineAuth("admin", s.httpKeysIdentity))
@@ -538,6 +539,8 @@ type createBoxHTTPRequest struct {
 	Domains   []string `json:"domains"`
 	// Credentials are the logins the box is granted; defaults depend on the token.
 	Credentials []string `json:"credentials" doc:"Logins the box is granted, like [\"gh\"]. Unset grants none for non-admin tokens; explicit grants (including *) require logins scope. Admins and console sessions default to all (a fork keeps its source's); [] grants none, so egress deny then reaches nothing. A fork can't be granted a login its source lacks."`
+	// Profile is the credential profile the logins come from.
+	Profile string `json:"profile,omitempty" doc:"Credential profile the box's logins, API keys, providers, default agent and model come from. Empty keeps a fork's source's, else takes the project's, else the default profile. A box takes one profile's logins, never a mix."`
 	// TTL, like "1h", is how long the box lives before the lead removes it.
 	TTL string `json:"ttl" doc:"How long the box lives, like 1h or 2d. The lead removes it, running or asleep, with its snapshots, when that passes; the box's expires field says when."`
 	// Thread starts a terminal (an agent or a command) once the box exists.
@@ -648,14 +651,14 @@ func (s *Server) requestLogins(tok *api.APIToken, requested []string, source str
 	}
 	if had != nil {
 		for _, c := range requested {
-			if !granted(had, c) {
+			if !granted(unqualifiedGrants(had), unqualified(c)) {
 				return nil, http.StatusBadRequest, fmt.Errorf("credentials: a fork of %s can't be granted %q, which its source lacks", source, c)
 			}
 		}
 	}
 	if err := s.forkLogins(source, requested); err != nil {
 		if omitted && had != nil {
-			return nil, http.StatusForbidden, fmt.Errorf("forbidden: %s holds logins (%s); a token without admin needs the logins scope and credentials naming them", source, strings.Join(had, ", "))
+			return nil, http.StatusForbidden, fmt.Errorf("forbidden: %s holds logins (%s); a token without admin needs the logins scope and credentials naming them", source, strings.Join(unqualifiedGrants(had), ", "))
 		}
 		return nil, http.StatusBadRequest, fmt.Errorf("credentials: %w", err)
 	}
@@ -719,6 +722,7 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 			Base:        req.Branch,
 			Worker:      req.Worker,
 			Credentials: logins,
+			Profile:     req.Profile,
 			Egress:      egressMode,
 			Domains:     domains,
 			TTL:         req.TTL,
@@ -765,6 +769,7 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 		Egress:      egressMode,
 		Domains:     domains,
 		Credentials: logins,
+		Profile:     req.Profile,
 		Agents:      true,
 		TTL:         req.TTL,
 	})
@@ -838,7 +843,7 @@ func (s *Server) createBoxIdempotent(ctx context.Context, tok *api.APIToken, key
 // createBoxWithThread creates the box and starts the requested terminal in it,
 // for POST /v1/boxes and hutch_create_box alike.
 func (s *Server) createBoxWithThread(ctx context.Context, tok *api.APIToken, req createBoxHTTPRequest) (createBoxHTTPResponse, int, error) {
-	if err := s.validateCreateThread(req.Thread); err != nil {
+	if err := s.validateCreateThread(req.Thread, s.requestProfile(req)); err != nil {
 		return createBoxHTTPResponse{}, http.StatusBadRequest, err
 	}
 	box, status, err := s.createBoxFromReq(ctx, tok, req)
@@ -1722,14 +1727,14 @@ func (b *tokenMCPBackend) checkMachine() error {
 	return nil
 }
 
-func (b *tokenMCPBackend) ListModels(ctx context.Context) (any, error) {
+func (b *tokenMCPBackend) ListModels(ctx context.Context, profile string) (any, error) {
 	if err := b.checkScope("boxes:read"); err != nil {
 		return nil, err
 	}
 	if err := b.checkMachine(); err != nil {
 		return nil, err
 	}
-	return b.s.modelLists(ctx)
+	return b.s.modelLists(ctx, profile)
 }
 
 func (b *tokenMCPBackend) ListMachines(ctx context.Context) ([]mcpserver.MachineInfo, error) {
@@ -1862,6 +1867,7 @@ func (b *tokenMCPBackend) CreateBox(ctx context.Context, req mcpserver.CreateBox
 		Egress:      req.Egress,
 		Domains:     req.Domains,
 		Credentials: req.Credentials,
+		Profile:     req.Profile,
 		DryRun:      req.DryRun,
 		TTL:         req.TTL,
 	}
@@ -2046,7 +2052,7 @@ func (b *tokenMCPBackend) ForkBox(ctx context.Context, req mcpserver.ForkBoxRequ
 	if err := b.checkBox("boxes:write", req.Box); err != nil {
 		return mcpserver.BoxInfo{}, err
 	}
-	box, _, _, err := b.s.forkBoxIdempotent(ctx, b.tok, strings.TrimSpace(req.IdempotencyKey), req.Box, forkHTTPRequest{Name: req.Name, Branch: req.Branch, Worker: req.Worker, TTL: req.TTL, Credentials: req.Credentials})
+	box, _, _, err := b.s.forkBoxIdempotent(ctx, b.tok, strings.TrimSpace(req.IdempotencyKey), req.Box, forkHTTPRequest{Name: req.Name, Branch: req.Branch, Worker: req.Worker, TTL: req.TTL, Credentials: req.Credentials, Profile: req.Profile})
 	if err != nil {
 		return mcpserver.BoxInfo{}, err
 	}

@@ -139,6 +139,7 @@ func (s *Server) enrichBox(b api.Box) api.Box {
 		b.Domains = domains
 	}
 	b.Inbound = inbound
+	b.Profile = s.boxProfile(b.ID)
 	return b
 }
 
@@ -678,6 +679,7 @@ type forkHTTPRequest struct {
 	Domains []string `json:"domains"`
 	// Credentials are the logins the fork is granted; defaults depend on the token.
 	Credentials []string `json:"credentials" doc:"Logins the fork is granted. Unset grants none for non-admin tokens, or keeps the source's for admins and console sessions. Explicit grants require logins scope; [] grants none, which only a source with no logins allows. A fork can't be granted a login its source lacks."`
+	Profile     string   `json:"profile,omitempty" doc:"Credential profile the fork's logins come from; empty keeps its source's"`
 	// TTL, like "1h", is how long the fork lives before the lead removes it. A
 	// fork never takes its source's.
 	TTL string `json:"ttl" doc:"How long the fork lives, like 1h or 2d. The lead removes it, running or asleep, with its snapshots, when that passes; the box's expires field says when. A fork never takes its source's ttl."`
@@ -781,6 +783,7 @@ func (s *Server) forkBoxFromReq(ctx context.Context, tok *api.APIToken, srcID st
 		Branch:      strings.TrimSpace(req.Branch),
 		Worker:      strings.TrimSpace(req.Worker),
 		Credentials: logins,
+		Profile:     req.Profile,
 		Egress:      egressMode,
 		Domains:     domains,
 		TTL:         req.TTL,
@@ -1332,7 +1335,7 @@ func (s *Server) httpAuthUsage(w http.ResponseWriter, r *http.Request, _ *api.AP
 }
 
 func (s *Server) httpListModels(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	res, err := s.modelLists(r.Context())
+	res, err := s.modelLists(r.Context(), r.URL.Query().Get("profile"))
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -1343,7 +1346,7 @@ func (s *Server) httpListModels(w http.ResponseWriter, r *http.Request, _ *api.A
 // httpAuthSet seals an API key, or a custom provider with its key, on hutchd.
 // The key is never sent back: the answer is the login's status.
 func (s *Server) httpAuthSet(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	p, err := decodeBody[api.AuthSetParams](r, false)
+	p, err := profileBody(r, func(p *api.AuthSetParams, name string) { p.Profile = name })
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
@@ -1354,6 +1357,10 @@ func (s *Server) httpAuthSet(w http.ResponseWriter, r *http.Request, _ *api.APIT
 	rec, err := s.authRecordFor(&p)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if rec.Profile, err = s.resolveProfile(p.Profile); err != nil {
+		writeErr(w, err)
 		return
 	}
 	entry, err := s.storeAuth(r.Context(), rec, p.APIKey)
@@ -1373,7 +1380,7 @@ type authRemovedHTTPResponse struct {
 // a captured login; kind=provider names a provider.
 func (s *Server) httpAuthRm(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	q := r.URL.Query()
-	p := api.AuthRmParams{Name: strings.TrimSpace(q.Get("name")), Kind: q.Get("kind")}
+	p := api.AuthRmParams{Name: strings.TrimSpace(q.Get("name")), Kind: q.Get("kind"), Profile: pathProfile(r)}
 	if p.Name == "" {
 		writeJSONError(w, http.StatusBadRequest, "name is required")
 		return
@@ -1408,10 +1415,10 @@ type agentInfo struct {
 	SyncPaths     []string          `json:"sync_paths,omitempty"`
 	APIKeys       []agentAPIKeySlot `json:"api_keys,omitempty"`
 	Threads       int               `json:"threads"`
-	// DefaultModel is models.<name> from your config: its model when a thread or
-	// run gives none. Empty for the agent's own default.
+	// DefaultModel is the credential profile's model for the agent when a
+	// thread or run gives none. Empty for the agent's own default.
 	DefaultModel string `json:"default_model,omitempty"`
-	// Default marks the agent default_agent names, which runs when none is given.
+	// Default marks the profile's default agent, which runs when none is given.
 	Default bool `json:"default,omitempty"`
 }
 
@@ -1420,12 +1427,15 @@ func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.A
 	if err != nil {
 		set = agents.Builtin()
 	}
-	cfg, err := s.settings()
+	prof, err := s.resolveProfile(r.URL.Query().Get("profile"))
 	if err != nil {
-		cfg = nil
+		writeErr(w, err)
+		return
 	}
+	defaultAgent := s.profileDefaultAgent(prof)
 	authed := map[string]bool{}
-	if res, err := s.authStatus(r.Context(), nil, nil); err == nil {
+	raw, _ := json.Marshal(api.AuthStatusParams{Profile: prof})
+	if res, err := s.authStatus(r.Context(), raw, nil); err == nil {
 		if st, ok := res.(api.AuthStatusResult); ok {
 			for _, e := range st.Entries {
 				if e.Health != "" && e.Health != "missing" {
@@ -1476,11 +1486,9 @@ func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.A
 			APIKeys:       slots,
 			Threads:       threadCounts[a.Name],
 		}
-		if cfg != nil && a.Agent() {
-			info.Default = strings.TrimSpace(cfg.String("default_agent")) == a.Name
-			if a.Model != "" {
-				info.DefaultModel = cfg.AgentModel(a.Name)
-			}
+		info.Default = defaultAgent == a.Name
+		if a.Model != "" {
+			info.DefaultModel = s.profileModel(prof, a.Name)
 		}
 		out = append(out, info)
 	}
@@ -1567,7 +1575,7 @@ func (s *Server) httpOAuthAdapters(w http.ResponseWriter, r *http.Request, _ *ap
 // GET /v1/auth/oauth/{id} for the outcome. A PKCE login finishes with
 // POST /v1/auth/oauth/{id}/complete.
 func (s *Server) httpOAuthStart(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	p, err := decodeBody[api.AuthOAuthStartParams](r, false)
+	p, err := profileBody(r, func(p *api.AuthOAuthStartParams, name string) { p.Profile = name })
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return

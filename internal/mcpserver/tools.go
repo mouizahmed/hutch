@@ -54,10 +54,12 @@ func toolDefinitions() []toolDefinition {
 		},
 		{
 			Name:        "hutch_list_models",
-			Description: "List the models each configured login and custom provider offers, and which agents can run each, for the model and provider of hutch_create_box's thread or hutch_run_agent. source says where a list came from: the agent's own list, the provider's, or the adapter's models when neither was available (note says why).",
+			Description: "List the models each login and custom provider of a credential profile offers, and which agents can run each, for the model and provider of hutch_create_box's thread or hutch_run_agent. source says where a list came from: the agent's own list, the provider's, or the adapter's models when neither was available (note says why).",
 			InputSchema: map[string]any{
-				"type":                 "object",
-				"properties":           map[string]any{},
+				"type": "object",
+				"properties": map[string]any{
+					"profile": map[string]any{"type": "string", "description": "Credential profile; omit for the default profile."},
+				},
 				"additionalProperties": false,
 			},
 		},
@@ -187,11 +189,15 @@ func toolDefinitions() []toolDefinition {
 						"items":       map[string]any{"type": "string"},
 						"description": "Logins the box is granted, like [\"gh\"]. Omit to grant none for non-admin tokens; explicit grants (including *) require logins scope. Admins and direct CLI default to all (a fork keeps its source's); [] grants none, so with egress deny the box reaches nothing, which is what to use for untrusted code. A fork can't be granted a login its source lacks.",
 					},
+					"profile": map[string]any{
+						"type":        "string",
+						"description": "Credential profile the box's logins, API keys, providers, default agent and model come from, as hutch auth profile list names them. Omit for a fork source's, else the project's, else the default profile. A box takes one profile's logins, never a mix.",
+					},
 					"thread": map[string]any{
 						"type":        "object",
 						"description": "Optional terminal to start once the box exists: an agent or a command (cmd cannot be combined with the others).",
 						"properties": map[string]any{
-							"agent":    map[string]any{"type": "string", "description": "Agent to run, such as claude or codex. Defaults to the configured default agent."},
+							"agent":    map[string]any{"type": "string", "description": "Agent to run, such as claude or codex. Defaults to the credential profile's default agent."},
 							"prompt":   map[string]any{"type": "string", "description": "Prompt to start the agent with."},
 							"cmd":      map[string]any{"type": "string", "description": "Command to run instead of an agent."},
 							"model":    map[string]any{"type": "string", "description": "Optional model for the agent."},
@@ -323,6 +329,10 @@ func toolDefinitions() []toolDefinition {
 						"type":        "array",
 						"items":       map[string]any{"type": "string"},
 						"description": "Logins the box is granted, like [\"gh\"]. Omit to grant none for non-admin tokens; explicit grants (including *) require logins scope. Admins and direct CLI default to all (a fork keeps its source's); [] grants none, so with egress deny the box reaches nothing, which is what to use for untrusted code. A fork can't be granted a login its source lacks.",
+					},
+					"profile": map[string]any{
+						"type":        "string",
+						"description": "Credential profile the box's logins, API keys, providers, default agent and model come from, as hutch auth profile list names them. Omit for a fork source's, else the project's, else the default profile. A box takes one profile's logins, never a mix.",
 					},
 				},
 				"additionalProperties": false,
@@ -502,6 +512,10 @@ func toolDefinitions() []toolDefinition {
 						"type":        "array",
 						"items":       map[string]any{"type": "string"},
 						"description": "Logins the fork is granted. Omit to grant none for non-admin tokens, or keep the source's for admins and direct CLI. Explicit grants require logins scope. A fork can't be granted a login its source lacks, and can't have fewer than its source (its snapshot may hold them): to run untrusted code with no logins, fork a box that was made with credentials [].",
+					},
+					"profile": map[string]any{
+						"type":        "string",
+						"description": "Credential profile the fork's logins come from. Omit to keep its source's.",
 					},
 					"idempotency_key": map[string]any{
 						"type":        "string",
@@ -710,13 +724,16 @@ func (s *Server) toolListMachines(ctx context.Context, raw json.RawMessage) (*to
 }
 
 func (s *Server) toolListModels(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
-	if rpcErr := decodeToolArgs(raw, &struct{}{}); rpcErr != nil {
+	var args struct {
+		Profile string `json:"profile"`
+	}
+	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
 		return nil, rpcErr
 	}
 	if errRes := s.ensureBackend(); errRes != nil {
 		return errRes, nil
 	}
-	res, err := s.backend.ListModels(ctx)
+	res, err := s.backend.ListModels(ctx, args.Profile)
 	if err != nil {
 		return toolErrorResult(err), nil
 	}

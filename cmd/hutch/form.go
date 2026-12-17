@@ -272,6 +272,9 @@ func options(values []string, current string) []huh.Option[string] {
 	var out []huh.Option[string]
 	for _, v := range values {
 		label := v
+		if v == "" {
+			label = "not set"
+		}
 		if v == current {
 			label += "   (current)"
 		}

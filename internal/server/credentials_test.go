@@ -52,17 +52,17 @@ func TestLegacyClaudeCaptureScopesLoginAndProxy(t *testing.T) {
 	const mcp = "synthetic-native-mcp-access-token"
 	files := []guestproto.File{{Path: a.Credentials[0].File, Data: []byte(`{"claudeAiOauth":{"accessToken":"` + login + `"},"mcpOAuth":{"fixture":{"accessToken":"` + mcp + `"}}}`)}}
 	data, _ := json.Marshal(files)
-	if _, _, err := st.putLayerPart(credentialsPrefix+a.Name, 0, data); err != nil {
+	if _, _, err := st.putLayerPart(loginFilesPart(defaultProfile, a.Name), 0, data); err != nil {
 		t.Fatal(err)
 	}
 	// Model a pre-upgrade proxy table, which also discovered the native MCP token.
-	if err := s.putLoginSecrets(a.Name, []keys.Secret{
+	if err := s.putLoginSecrets(defaultProfile, a.Name, []keys.Secret{
 		{Key: "accesstoken", Real: login, Placeholders: []string{"agent-placeholder"}},
 		{Key: "accesstoken", Real: mcp, Placeholders: []string{"mcp-placeholder"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.boxFiles([]string{a.Name})
+	got, err := s.boxFiles([]string{"default:" + a.Name})
 	if err != nil || len(got) != 1 {
 		t.Fatalf("login files: %v, %v", got, err)
 	}
@@ -76,10 +76,10 @@ func TestLegacyClaudeCaptureScopesLoginAndProxy(t *testing.T) {
 	if len(table.Logins) != 1 || len(table.Logins[0].Secrets) != 1 || table.Logins[0].Secrets[0].Real != login {
 		t.Fatal("native MCP token was exposed to the agent provider's proxy targets")
 	}
-	if err := s.syncSecrets(a, files); err != nil {
+	if err := s.syncSecrets(defaultProfile, a, files); err != nil {
 		t.Fatal(err)
 	}
-	secrets, err := s.loginSecrets(a.Name)
+	secrets, err := s.loginSecrets(defaultProfile, a.Name)
 	if err != nil || len(secrets) != 1 || secrets[0].Real != login {
 		t.Fatal("new login capture included native MCP credentials")
 	}

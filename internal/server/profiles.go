@@ -1,0 +1,729 @@
+package server
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/mouizahmed/hutch/internal/agents"
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/keys"
+	"github.com/mouizahmed/hutch/internal/rpc"
+)
+
+// Credential profiles. Each holds a whole set of logins, API keys and custom
+// providers, kept as profile → login (an agent, "provider/<name>", or an
+// agent's key slot) → account. There is one account per login for now
+// (primaryAccount); the account level is there so a login can hold more
+// without another change to how they're kept.
+//
+// A box takes exactly one profile: its grants are qualified with it
+// ("work:*", "work:claude"), and so are the logins in the keys proxy's table
+// ("work:claude"), so a box never mixes two profiles' logins.
+const (
+	profilesPart   = "profiles"
+	profilePrefix  = "profile/"
+	defaultProfile = "default"
+	primaryAccount = "primary"
+)
+
+type profileCatalog struct {
+	Default  string                  `json:"default"`
+	Profiles []api.CredentialProfile `json:"profiles"`
+}
+
+func (c profileCatalog) find(name string) int {
+	return slices.IndexFunc(c.Profiles, func(p api.CredentialProfile) bool { return p.Name == name })
+}
+
+// Where a profile's parts are kept in the user layer.
+func profileParts(p string) string { return profilePrefix + p + "/" }
+
+// loginFilesPart is an OAuth login's files, as the agent's own login leaves them.
+func loginFilesPart(p, adapter string) string {
+	return profileParts(p) + "login/" + adapter + "/" + primaryAccount + "/files"
+}
+
+// loginKeysPart is the secrets in an OAuth login's files, with their placeholders.
+func loginKeysPart(p, adapter string) string {
+	return profileParts(p) + "login/" + adapter + "/" + primaryAccount + "/keys"
+}
+
+// authRecordPart is an API key's, provider's or file-less OAuth login's record.
+func authRecordPart(p, id string) string {
+	return profileParts(p) + "auth/" + id + "/" + primaryAccount + "/record"
+}
+
+func authKeysPart(p, id string) string {
+	return profileParts(p) + "auth/" + id + "/" + primaryAccount + "/keys"
+}
+
+// authMetaPart is what hutchd knows about a login besides its secrets: its
+// OAuth client, expiry and account.
+func authMetaPart(p, id string) string {
+	return profileParts(p) + "meta/" + id + "/" + primaryAccount
+}
+
+// profLogin is a login's name in the keys proxy's table and in grants.
+func profLogin(profile, name string) string { return profile + ":" + name }
+
+// splitProfLogin undoes profLogin; a login from the user layer has no profile.
+func splitProfLogin(name string) (profile, login string) {
+	if p, l, ok := strings.Cut(name, ":"); ok {
+		return p, l
+	}
+	return "", name
+}
+
+// qualifyGrants puts unqualified grants in profile. A grant that already names
+// a profile keeps it; grants in two profiles are refused.
+func qualifyGrants(creds []string, profile string) ([]string, error) {
+	if creds == nil {
+		return nil, nil
+	}
+	out := make([]string, 0, len(creds))
+	for _, g := range creds {
+		g = strings.TrimSpace(g)
+		if g == "" {
+			continue
+		}
+		p, _, ok := strings.Cut(g, ":")
+		if !ok {
+			g = profLogin(profile, g)
+		} else if p != profile {
+			return nil, rpc.Errorf(rpc.Invalid, "credentials: %q is in profile %s, not %s; a box takes one profile's logins", g, p, profile)
+		}
+		if !slices.Contains(out, g) {
+			out = append(out, g)
+		}
+	}
+	return out, nil
+}
+
+// unqualifiedGrants is grants without their profile.
+func unqualifiedGrants(creds []string) []string {
+	if creds == nil {
+		return nil
+	}
+	out := make([]string, 0, len(creds))
+	for _, g := range creds {
+		_, l := splitProfLogin(g)
+		out = append(out, l)
+	}
+	return out
+}
+
+func (s *Server) profileCatalog() (profileCatalog, error) {
+	var c profileCatalog
+	p, err := s.store.layerPart(profilesPart)
+	if err != nil {
+		return c, err
+	}
+	if len(p.content) > 0 {
+		if err := json.Unmarshal(p.content, &c); err != nil {
+			return c, err
+		}
+	}
+	if c.find(defaultProfile) < 0 && len(c.Profiles) == 0 {
+		c.Profiles = []api.CredentialProfile{{Name: defaultProfile}}
+	}
+	if c.Default == "" || c.find(c.Default) < 0 {
+		c.Default = c.Profiles[0].Name
+	}
+	return c, nil
+}
+
+func (s *Server) putProfileCatalog(c profileCatalog) error {
+	slices.SortFunc(c.Profiles, func(a, b api.CredentialProfile) int { return strings.Compare(a.Name, b.Name) })
+	data, _ := json.Marshal(c)
+	_, _, err := s.store.putLayerPart(profilesPart, -1, data)
+	return err
+}
+
+// resolveProfile is the profile name means: "" is the default profile. One
+// that doesn't exist is an error.
+func (s *Server) resolveProfile(name string) (string, error) {
+	c, err := s.profileCatalog()
+	if err != nil {
+		return "", err
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return c.Default, nil
+	}
+	if c.find(name) < 0 {
+		return "", rpc.Errorf(rpc.NotFound, "no credential profile %q (hutch auth profile list)", name)
+	}
+	return name, nil
+}
+
+// profileNames is every profile's name.
+func (s *Server) profileNames() ([]string, error) {
+	c, err := s.profileCatalog()
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, p := range c.Profiles {
+		out = append(out, p.Name)
+	}
+	return out, nil
+}
+
+// boxProfile is the profile a box's grants are in, or "" for a box with none.
+func (s *Server) boxProfile(box string) string {
+	creds, err := s.store.boxCredentials(box)
+	if err != nil {
+		return ""
+	}
+	return keys.GrantProfile(creds)
+}
+
+// grantsFor qualifies requested grants with the profile a box takes: the one
+// it asks for, else its fork source's, else its project's, else the default.
+func (s *Server) grantsFor(creds []string, profile, source, project string) ([]string, error) {
+	if creds == nil {
+		return nil, nil
+	}
+	if strings.TrimSpace(profile) != "" {
+		// A profile asked for by name takes the grants, whichever profile a
+		// fork source's were in.
+		p, err := s.resolveProfile(profile)
+		if err != nil {
+			return nil, err
+		}
+		return qualifyGrants(unqualifiedGrants(creds), p)
+	}
+	if source != "" {
+		profile = s.boxProfile(source)
+	}
+	if profile == "" && project != "" {
+		if p, err := s.store.project(project); err == nil {
+			profile = p.Profile
+		}
+	}
+	if profile == "" {
+		// Grants that already name a profile keep it.
+		profile = keys.GrantProfile(creds)
+	}
+	p, err := s.resolveProfile(profile)
+	if err != nil {
+		return nil, err
+	}
+	return qualifyGrants(creds, p)
+}
+
+func (s *Server) profileList(_ context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
+	return s.credentialProfiles()
+}
+
+func (s *Server) credentialProfiles() (api.CredentialProfilesResult, error) {
+	c, err := s.profileCatalog()
+	if err != nil {
+		return api.CredentialProfilesResult{}, err
+	}
+	out := api.CredentialProfilesResult{Default: c.Default, Profiles: []api.CredentialProfile{}}
+	for _, p := range c.Profiles {
+		p.Default = p.Name == c.Default
+		out.Profiles = append(out.Profiles, p)
+	}
+	return out, nil
+}
+
+// applyProfileFields sets what p changes of prof: its Git identity, default
+// agent and models.
+func (s *Server) applyProfileFields(prof *api.CredentialProfile, p api.ProfileParams) error {
+	if err := validGitIdentity(p.GitName, p.GitEmail); err != nil {
+		return err
+	}
+	if p.GitName != nil {
+		prof.GitName = strings.TrimSpace(*p.GitName)
+	}
+	if p.GitEmail != nil {
+		prof.GitEmail = strings.TrimSpace(*p.GitEmail)
+	}
+	if p.DefaultAgent == nil && len(p.Models) == 0 {
+		return nil
+	}
+	set, err := s.adapters()
+	if err != nil {
+		return err
+	}
+	if p.DefaultAgent != nil {
+		a := strings.TrimSpace(*p.DefaultAgent)
+		if a != "" && (set[a] == nil || !set[a].Agent()) {
+			return rpc.Errorf(rpc.Invalid, "default agent %q isn't an agent (hutch agents lists them)", a)
+		}
+		prof.DefaultAgent = a
+	}
+	for agent, model := range p.Models {
+		agent, model = strings.TrimSpace(agent), strings.TrimSpace(model)
+		if model == "" {
+			delete(prof.Models, agent)
+			continue
+		}
+		a := set[agent]
+		if a == nil || !a.Agent() {
+			return rpc.Errorf(rpc.Invalid, "models: %q isn't an agent", agent)
+		}
+		if a.Model == "" {
+			return rpc.Errorf(rpc.Invalid, "models: %s can't be given a model", agent)
+		}
+		if strings.ContainsAny(model, " \t\n") {
+			return rpc.Errorf(rpc.Invalid, "models: %q isn't a model ID", model)
+		}
+		if prof.Models == nil {
+			prof.Models = map[string]string{}
+		}
+		prof.Models[agent] = model
+	}
+	if len(prof.Models) == 0 {
+		prof.Models = nil
+	}
+	return nil
+}
+
+// profileDefaultAgent is the agent a profile's boxes run when none is named.
+func (s *Server) profileDefaultAgent(profile string) string {
+	if c, err := s.profileCatalog(); err == nil {
+		if i := c.find(profile); i >= 0 && c.Profiles[i].DefaultAgent != "" {
+			return c.Profiles[i].DefaultAgent
+		}
+	}
+	return "claude"
+}
+
+// profileModel is the model a profile gives agent when none is named, or "".
+func (s *Server) profileModel(profile, agent string) string {
+	if c, err := s.profileCatalog(); err == nil {
+		if i := c.find(profile); i >= 0 {
+			return c.Profiles[i].Models[agent]
+		}
+	}
+	return ""
+}
+
+func validGitIdentity(name, email *string) error {
+	for _, v := range []*string{name, email} {
+		if v != nil && strings.ContainsAny(*v, "\n\r\x00") {
+			return rpc.Errorf(rpc.Invalid, "git name and email are one line each")
+		}
+	}
+	if email != nil && *email != "" && !strings.Contains(*email, "@") {
+		return rpc.Errorf(rpc.Invalid, "git email %q has no @", *email)
+	}
+	return nil
+}
+
+func (s *Server) profileCreate(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+	var p api.ProfileParams
+	if err := rpc.Decode(params, &p); err != nil {
+		return nil, err
+	}
+	return s.createProfile(ctx, p)
+}
+
+func (s *Server) createProfile(ctx context.Context, p api.ProfileParams) (api.CredentialProfile, error) {
+	name := strings.TrimSpace(p.Name)
+	if !validAuthToken(name) {
+		return api.CredentialProfile{}, rpc.Errorf(rpc.Invalid, "invalid profile name %q: lower-case letters, digits, - _ and .", p.Name)
+	}
+	s.keysMu.Lock()
+	c, err := s.profileCatalog()
+	if err != nil {
+		s.keysMu.Unlock()
+		return api.CredentialProfile{}, err
+	}
+	if c.find(name) >= 0 {
+		s.keysMu.Unlock()
+		return api.CredentialProfile{}, rpc.Errorf(rpc.Conflict, "credential profile %q already exists", name)
+	}
+	from := strings.TrimSpace(p.CopyFrom)
+	if from != "" && c.find(from) < 0 {
+		s.keysMu.Unlock()
+		return api.CredentialProfile{}, rpc.Errorf(rpc.NotFound, "no credential profile %q to copy from", from)
+	}
+	prof := api.CredentialProfile{Name: name, Created: time.Now().UTC()}
+	if from != "" {
+		// Its defaults come along; the Git identity is the new profile's own.
+		src := c.Profiles[c.find(from)]
+		prof.DefaultAgent, prof.Models = src.DefaultAgent, maps.Clone(src.Models)
+	}
+	if err := s.applyProfileFields(&prof, p); err != nil {
+		s.keysMu.Unlock()
+		return api.CredentialProfile{}, err
+	}
+	c.Profiles = append(c.Profiles, prof)
+	err = s.putProfileCatalog(c)
+	// API keys and custom providers are copied; OAuth logins aren't, so two
+	// profiles never share, and race to rotate, one refresh token.
+	var copies []authRecord
+	var reals []string
+	if err == nil && from != "" {
+		recs, rerr := s.authRecords(from)
+		for _, r := range recs {
+			if rerr != nil || (r.Kind != "api_key" && r.Kind != "provider") {
+				continue
+			}
+			secs, serr := s.authSecrets(from, r.ID)
+			if serr != nil || len(secs) == 0 {
+				continue
+			}
+			copies, reals = append(copies, r), append(reals, secs[0].Real)
+		}
+		err = rerr
+	}
+	s.keysMu.Unlock()
+	if err != nil {
+		return api.CredentialProfile{}, err
+	}
+	for i, r := range copies {
+		r.Profile = name
+		if _, err := s.storeAuth(ctx, r, reals[i]); err != nil {
+			return api.CredentialProfile{}, fmt.Errorf("copy %s from %s: %w", r.ID, from, err)
+		}
+	}
+	return prof, nil
+}
+
+func (s *Server) profileUpdate(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+	var p api.ProfileParams
+	if err := rpc.Decode(params, &p); err != nil {
+		return nil, err
+	}
+	return s.updateProfile(ctx, p)
+}
+
+// updateProfile renames a profile, moving its logins, the boxes and projects
+// that take it, and sets its Git identity.
+func (s *Server) updateProfile(ctx context.Context, p api.ProfileParams) (api.CredentialProfile, error) {
+	name := strings.TrimSpace(p.Name)
+	to := strings.TrimSpace(p.Rename)
+	if to != "" && !validAuthToken(to) {
+		return api.CredentialProfile{}, rpc.Errorf(rpc.Invalid, "invalid profile name %q: lower-case letters, digits, - _ and .", p.Rename)
+	}
+	s.keysMu.Lock()
+	c, err := s.profileCatalog()
+	if err != nil {
+		s.keysMu.Unlock()
+		return api.CredentialProfile{}, err
+	}
+	i := c.find(name)
+	if i < 0 {
+		s.keysMu.Unlock()
+		return api.CredentialProfile{}, rpc.Errorf(rpc.NotFound, "no credential profile %q", name)
+	}
+	prof := c.Profiles[i]
+	prof.Models = maps.Clone(prof.Models)
+	if err := s.applyProfileFields(&prof, p); err != nil {
+		s.keysMu.Unlock()
+		return api.CredentialProfile{}, err
+	}
+	renamed := to != "" && to != name
+	if renamed {
+		if c.find(to) >= 0 {
+			s.keysMu.Unlock()
+			return api.CredentialProfile{}, rpc.Errorf(rpc.Conflict, "credential profile %q already exists", to)
+		}
+		if err := s.moveProfileParts(name, to); err != nil {
+			s.keysMu.Unlock()
+			return api.CredentialProfile{}, err
+		}
+		if c.Default == name {
+			c.Default = to
+		}
+		prof.Name = to
+	}
+	c.Profiles[i] = prof
+	if err := s.putProfileCatalog(c); err != nil {
+		s.keysMu.Unlock()
+		return api.CredentialProfile{}, err
+	}
+	if renamed {
+		err = s.renameBoxProfiles(name, to)
+		if err == nil {
+			err = s.store.renameProjectProfile(name, to)
+		}
+		s.mu.Lock()
+		for k := range s.revoked {
+			if p, l := splitProfLogin(k); p == name {
+				delete(s.revoked, k)
+				s.revoked[profLogin(to, l)] = true
+			}
+		}
+		s.mu.Unlock()
+	}
+	s.keysMu.Unlock()
+	if err != nil {
+		return api.CredentialProfile{}, err
+	}
+	if renamed {
+		s.pushKeys(ctx, nil)
+	}
+	prof.Default = c.Default == prof.Name
+	return prof, nil
+}
+
+// moveProfileParts moves every part of profile from to to. Called with keysMu.
+func (s *Server) moveProfileParts(from, to string) error {
+	parts, err := s.store.layerParts(profileParts(from))
+	if err != nil {
+		return err
+	}
+	put := map[string][]byte{}
+	var del []string
+	for name, p := range parts {
+		var content []byte = p.content
+		if strings.HasSuffix(name, "/record") {
+			var r authRecord
+			if err := json.Unmarshal(content, &r); err != nil {
+				return err
+			}
+			r.Profile = to
+			content, _ = json.Marshal(r)
+		}
+		put[profileParts(to)+strings.TrimPrefix(name, profileParts(from))] = content
+		del = append(del, name)
+	}
+	return s.store.moveLayerParts(put, del)
+}
+
+// renameBoxProfiles moves the boxes that take profile from to profile to.
+func (s *Server) renameBoxProfiles(from, to string) error {
+	all, err := s.store.allBoxCredentials()
+	if err != nil {
+		return err
+	}
+	for box, creds := range all {
+		if keys.GrantProfile(creds) != from {
+			continue
+		}
+		out := make([]string, len(creds))
+		for i, g := range creds {
+			if p, l := splitProfLogin(g); p == from {
+				g = profLogin(to, l)
+			}
+			out[i] = g
+		}
+		if err := s.store.setBoxCredentials(box, out); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Server) profileRm(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+	var p api.ProfileParams
+	if err := rpc.Decode(params, &p); err != nil {
+		return nil, err
+	}
+	return nil, s.removeProfile(ctx, p.Name)
+}
+
+// removeProfile deletes a profile and every login in it. The default profile,
+// and one boxes or projects still take, stay.
+func (s *Server) removeProfile(ctx context.Context, name string) error {
+	name = strings.TrimSpace(name)
+	s.keysMu.Lock()
+	c, err := s.profileCatalog()
+	if err != nil {
+		s.keysMu.Unlock()
+		return err
+	}
+	i := c.find(name)
+	if i < 0 {
+		s.keysMu.Unlock()
+		return rpc.Errorf(rpc.NotFound, "no credential profile %q", name)
+	}
+	if c.Default == name {
+		s.keysMu.Unlock()
+		return rpc.Errorf(rpc.Conflict, "%s is the default profile; make another the default first (hutch auth profile default <name>)", name)
+	}
+	if users := s.profileUsers(name); len(users) > 0 {
+		s.keysMu.Unlock()
+		return rpc.Errorf(rpc.Conflict, "credential profile %s is in use by %s; remove those or move them to another profile first", name, strings.Join(users, ", "))
+	}
+	parts, err := s.store.layerParts(profileParts(name))
+	if err != nil {
+		s.keysMu.Unlock()
+		return err
+	}
+	var del []string
+	for part := range parts {
+		del = append(del, part)
+	}
+	err = s.store.moveLayerParts(nil, del)
+	if err == nil {
+		c.Profiles = slices.Delete(c.Profiles, i, i+1)
+		err = s.putProfileCatalog(c)
+	}
+	s.keysMu.Unlock()
+	if err != nil {
+		return err
+	}
+	s.pushKeys(ctx, nil)
+	return nil
+}
+
+// profileUsers names the boxes and projects that take a profile, at most a few.
+func (s *Server) profileUsers(name string) []string {
+	var users []string
+	if all, err := s.store.allBoxCredentials(); err == nil {
+		for _, box := range slices.Sorted(maps.Keys(all)) {
+			if keys.GrantProfile(all[box]) == name {
+				users = append(users, "box "+box)
+			}
+		}
+	}
+	if projects, err := s.store.projectsWithProfile(name); err == nil {
+		for _, p := range projects {
+			users = append(users, "project "+p)
+		}
+	}
+	if len(users) > 5 {
+		users = append(users[:5], fmt.Sprintf("%d more", len(users)-5))
+	}
+	return users
+}
+
+func (s *Server) profileDefault(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+	var p api.ProfileParams
+	if err := rpc.Decode(params, &p); err != nil {
+		return nil, err
+	}
+	return s.setDefaultProfile(p.Name)
+}
+
+func (s *Server) setDefaultProfile(name string) (api.CredentialProfilesResult, error) {
+	name = strings.TrimSpace(name)
+	s.keysMu.Lock()
+	c, err := s.profileCatalog()
+	if err == nil {
+		if c.find(name) < 0 {
+			err = rpc.Errorf(rpc.NotFound, "no credential profile %q", name)
+		} else {
+			c.Default = name
+			err = s.putProfileCatalog(c)
+		}
+	}
+	s.keysMu.Unlock()
+	if err != nil {
+		return api.CredentialProfilesResult{}, err
+	}
+	return s.credentialProfiles()
+}
+
+// profileGitIdentity is the Git name and email a profile's boxes commit as,
+// each falling back to the user layer's.
+func (s *Server) profileGitIdentity(profile, name, email string) (string, string) {
+	c, err := s.profileCatalog()
+	if err != nil {
+		return name, email
+	}
+	if i := c.find(profile); i >= 0 {
+		if c.Profiles[i].GitName != "" {
+			name = c.Profiles[i].GitName
+		}
+		if c.Profiles[i].GitEmail != "" {
+			email = c.Profiles[i].GitEmail
+		}
+	}
+	return name, email
+}
+
+// dropLegacyLogins deletes the logins kept before credential profiles: they
+// aren't moved into one, so they're signed in to again under a profile.
+func (s *Server) dropLegacyLogins() error {
+	var del []string
+	for _, prefix := range []string{credentialsPrefix, keysPrefix, "auth/"} {
+		parts, err := s.store.layerParts(prefix)
+		if err != nil {
+			return err
+		}
+		for name := range parts {
+			rest := strings.TrimPrefix(name, prefix)
+			switch {
+			case prefix == "auth/":
+				// auth/record/<id> and auth/meta/<id>
+			case prefix == keysPrefix && strings.HasPrefix(rest, "auth/"):
+			case strings.Contains(rest, "/") || rest == "ca":
+				// The user layer's MCP and gateway secrets, and the CA, stay.
+				continue
+			}
+			del = append(del, name)
+		}
+	}
+	if len(del) == 0 {
+		return nil
+	}
+	return s.store.moveLayerParts(nil, del)
+}
+
+// qualifyLegacyGrants puts the grants of boxes made before credential profiles
+// in the default profile, so they get its logins once it's signed in to. A
+// grant of a per-agent profile ("claude:work"), whose login is gone, is dropped.
+func (s *Server) qualifyLegacyGrants() error {
+	all, err := s.store.allBoxCredentials()
+	if err != nil {
+		return err
+	}
+	c, err := s.profileCatalog()
+	if err != nil {
+		return err
+	}
+	set, err := s.adapters()
+	if err != nil {
+		set = agents.Builtin()
+	}
+	for box, creds := range all {
+		var out []string
+		for _, g := range creds {
+			p, _, ok := strings.Cut(g, ":")
+			switch {
+			case !ok:
+				g = profLogin(c.Default, g)
+			case c.find(p) < 0 && set[p] != nil:
+				continue
+			}
+			out = append(out, g)
+		}
+		if slices.Equal(out, creds) {
+			continue
+		}
+		if out == nil {
+			out = []string{} // none, rather than an unknown history
+		}
+		if err := s.store.setBoxCredentials(box, out); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// unqualified is a grant without its profile.
+func unqualified(g string) string {
+	_, l := splitProfLogin(g)
+	return l
+}
+
+// requestProfile is the profile a box asked for would take, for checks made
+// before it exists.
+func (s *Server) requestProfile(req createBoxHTTPRequest) string {
+	if req.Profile != "" {
+		return req.Profile
+	}
+	if src := cmp.Or(req.FromBox, req.From); src != "" {
+		return s.boxProfile(src)
+	}
+	if req.Project != "" {
+		if p, err := s.store.project(s.resolveProjectRef(req.Project)); err == nil {
+			return p.Profile
+		}
+	}
+	return ""
+}

@@ -109,7 +109,7 @@ func setupStaleTemplate(t *testing.T, s *Server) api.TemplateParams {
 	if err := s.store.putMeta("app-v1", boxMeta{project: refreshProject, kind: api.BoxVersion, commit: "c1", secrets: "d1"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.setBoxCredentials("app-v1", []string{"claude"}); err != nil {
+	if err := s.store.setBoxCredentials("app-v1", []string{"default:claude"}); err != nil {
 		t.Fatal(err)
 	}
 	agents, err := s.agentSetKey()
@@ -202,7 +202,7 @@ func TestStaleForkRefreshesTemplateOnce(t *testing.T) {
 	if raw, _ := s.store.templateParams(refreshProject, 2); raw != func() string { b, _ := json.Marshal(p); return string(b) }() {
 		t.Errorf("v2 params = %s", raw)
 	}
-	if logins, _ := s.store.boxCredentials("app-v2"); !slices.Equal(logins, []string{"claude"}) {
+	if logins, _ := s.store.boxCredentials("app-v2"); !slices.Equal(logins, []string{"default:claude"}) {
 		t.Errorf("v2 logins = %v", logins)
 	}
 	if m, err := s.store.meta("app-v2"); err != nil || m.kind != api.BoxVersion || m.commit != "c1" || m.secrets != "d1" {

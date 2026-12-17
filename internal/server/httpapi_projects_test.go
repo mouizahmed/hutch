@@ -324,7 +324,7 @@ func TestHTTPProjectGitHubRepos(t *testing.T) {
 	githubAPIBase = ghMock.URL
 	t.Cleanup(func() { githubAPIBase = oldBase })
 
-	if err := s.putLoginSecrets("gh", []keys.Secret{{Key: keys.Norm("oauth_token"), Real: "gho_test_secret_123"}}); err != nil {
+	if err := s.putLoginSecrets(defaultProfile, "gh", []keys.Secret{{Key: keys.Norm("oauth_token"), Real: "gho_test_secret_123"}}); err != nil {
 		t.Fatal(err)
 	}
 

@@ -66,6 +66,10 @@ func Parse(layer Layer, source string, text []byte) (*Doc, error) {
 		k := Lookup(path)
 		switch {
 		case k == nil && path[0] == "tui": // the TUI's settings, from before it was removed
+		case k == nil && path[0] == "models":
+			// Each agent's default model, from before credential profiles took it.
+		case k != nil && name == "default_agent" && layer == User:
+			// Your default agent, from before credential profiles took it.
 		case k == nil:
 			errs = append(errs, fmt.Sprintf("unknown key %s", name))
 		case !k.allowed(layer):
@@ -358,21 +362,6 @@ func (c *Config) must(path string) any {
 func (c *Config) String(path string) string {
 	v, _ := c.must(path).(string)
 	return v
-}
-
-// AgentModel is the model agent runs when a thread or run gives none
-// (models.<agent>), or "" for the agent's own default. A name that can't be a
-// key segment has none.
-func (c *Config) AgentModel(agent string) string {
-	if agent == "" {
-		return ""
-	}
-	s, err := c.Get("models." + agent)
-	if err != nil {
-		return ""
-	}
-	v, _ := s.Value.(string)
-	return strings.TrimSpace(v)
 }
 
 func (c *Config) Int(path string) int64 { return c.must(path).(int64) }

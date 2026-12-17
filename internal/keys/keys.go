@@ -191,19 +191,46 @@ func plainPath(p string) bool {
 		!strings.Contains(p+"/", "/./") && !strings.Contains(p+"/", "/../")
 }
 
-// Granted reports whether grants include adapter. Wildcard "*" grants default
-// logins and providers, while named profiles ("adapter:profile") require an
-// explicit grant so work/personal accounts stay isolated.
+// Granted reports whether grants include a login's adapter. A box's grants
+// name one credential profile: "work:claude" or "work:*" (every login in work).
+// A login stored in a profile has its profile in Adapter ("work:claude",
+// "work:provider/openrouter"); a login from the user layer, like an MCP
+// server's key, has none and goes with the adapter in any profile.
 func Granted(grants []string, adapter string) bool {
+	ap, aname, profiled := strings.Cut(adapter, ":")
 	for _, g := range grants {
 		if g == adapter {
 			return true
 		}
-		if g == "*" && !strings.Contains(adapter, ":") {
+		gp, gname, ok := strings.Cut(g, ":")
+		if !ok {
+			// An unqualified grant reaches only unprofiled logins.
+			if !profiled && g == "*" {
+				return true
+			}
+			continue
+		}
+		if profiled {
+			if gp == ap && (gname == "*" || gname == aname) {
+				return true
+			}
+			continue
+		}
+		if gname == "*" || gname == adapter {
 			return true
 		}
 	}
 	return false
+}
+
+// GrantProfile is the credential profile grants name, or "" for none.
+func GrantProfile(grants []string) string {
+	for _, g := range grants {
+		if p, _, ok := strings.Cut(g, ":"); ok {
+			return p
+		}
+	}
+	return ""
 }
 
 const alnum = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"

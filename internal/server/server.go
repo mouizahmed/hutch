@@ -95,8 +95,6 @@ type Server struct {
 
 	// keysMu orders changes to the keys proxy's state and the pushes of its table.
 	keysMu sync.Mutex
-	// ghAccountOnce asks GitHub once per run for the user of a gh login that names none.
-	ghAccountOnce sync.Once
 	// superseded is the lead record of a higher term, once one replaced this
 	// machine's; leadMu orders reading and writing the record.
 	superseded atomic.Pointer[link.Record]
@@ -233,6 +231,13 @@ func New(cfg Config) (*Server, error) {
 		case s.backupNow <- struct{}{}:
 		default:
 		}
+	}
+	// Logins kept before credential profiles aren't moved into one.
+	if err := s.dropLegacyLogins(); err != nil {
+		return nil, err
+	}
+	if err := s.qualifyLegacyGrants(); err != nil {
+		return nil, err
 	}
 	go s.publish()
 	s.changed()

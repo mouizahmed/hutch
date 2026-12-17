@@ -118,7 +118,7 @@ func TestLoginChangeBacksUp(t *testing.T) {
 		t.Fatal("a config change asked for a backup at once")
 	default:
 	}
-	if _, _, err := s.store.putLayerPart(credentialsPrefix+"claude", -1, []byte("x")); err != nil {
+	if _, _, err := s.store.putLayerPart(loginFilesPart(defaultProfile, "claude"), -1, []byte("x")); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -126,7 +126,7 @@ func TestLoginChangeBacksUp(t *testing.T) {
 	default:
 		t.Fatal("a stored login didn't ask for a backup")
 	}
-	if err := s.store.putLayerParts(map[string][]byte{keysPrefix + "codex": []byte("x")}); err != nil {
+	if err := s.store.putLayerParts(map[string][]byte{loginKeysPart(defaultProfile, "codex"): []byte("x")}); err != nil {
 		t.Fatal(err)
 	}
 	select {

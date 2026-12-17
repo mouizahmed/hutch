@@ -58,6 +58,7 @@ type httpProjectSummary struct {
 	TemplateBoxState api.BoxState `json:"template_box_state,omitempty"`
 	SecretsCount     int          `json:"secrets_count"`
 	ActiveBoxes      int          `json:"active_boxes"`
+	Profile          string       `json:"profile,omitempty"`
 }
 
 type httpProjectDetailResp struct {
@@ -77,6 +78,8 @@ type projectCreateHTTPRequest struct {
 	MemMiB int    `json:"mem_mib,omitempty"`
 	DiskGB int    `json:"disk_gb,omitempty"`
 	Image  string `json:"image,omitempty"`
+	// Profile is the credential profile the project's boxes take.
+	Profile string `json:"profile,omitempty" doc:"Credential profile the project's boxes and template builds take; empty is the default profile"`
 }
 
 type projectTemplateHTTPRequest struct {
@@ -377,9 +380,10 @@ func (s *Server) httpProjects(w http.ResponseWriter, r *http.Request, tok *api.A
 			continue
 		}
 		summary := httpProjectSummary{
-			ID:    p.ID,
-			Slug:  p.Slug,
-			Peaks: p.Peaks,
+			ID:      p.ID,
+			Slug:    p.Slug,
+			Peaks:   p.Peaks,
+			Profile: p.Profile,
 		}
 		if tmpls, err := s.store.templates(p.ID); err == nil {
 			summary.VersionsCount = len(tmpls)
@@ -496,9 +500,15 @@ func (s *Server) httpProjectCreate(w http.ResponseWriter, r *http.Request, _ *ap
 		writeJSONError(w, http.StatusConflict, fmt.Sprintf("project %s already exists", repoID))
 		return
 	}
+	if req.Profile = strings.TrimSpace(req.Profile); req.Profile != "" {
+		if _, err := s.resolveProfile(req.Profile); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
 
 	if mode == "register" {
-		proj, err := s.store.addProject(repoID, slugFor(repoID))
+		proj, err := s.addProjectWithProfile(repoID, req.Profile)
 		if err != nil {
 			writeErr(w, err)
 			return
@@ -509,7 +519,7 @@ func (s *Server) httpProjectCreate(w http.ResponseWriter, r *http.Request, _ *ap
 
 	s.runOp(w, r, api.OpProjectCreate, "", http.StatusCreated, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
 		stdout, _ := out.Writers()
-		proj, err := s.store.addProject(repoID, slugFor(repoID))
+		proj, err := s.addProjectWithProfile(repoID, req.Profile)
 		if err != nil {
 			return opDoneHTTPResponse{}, err
 		}
@@ -1195,35 +1205,17 @@ func (s *Server) readRecipeInBox(ctx context.Context, w *workerConn, id, commit 
 	return recipe, nil
 }
 
-// githubToken returns the stored GitHub OAuth or API token on hutchd, if any.
-func (s *Server) githubToken() string {
-	if secs, err := s.authSecrets("gh"); err == nil {
-		for _, sec := range secs {
-			if tok := strings.TrimSpace(sec.Real); tok != "" {
-				return tok
-			}
-		}
-	}
-	if secs, err := s.loginSecrets("gh"); err == nil {
-		for _, sec := range secs {
-			if tok := strings.TrimSpace(sec.Real); tok != "" {
-				return tok
-			}
-		}
-	}
-	if part, err := s.store.layerPart(credentialsPrefix + "gh"); err == nil && len(part.content) > 0 {
-		var files []guestproto.File
-		if err := json.Unmarshal(part.content, &files); err == nil {
-			for _, f := range files {
-				for _, line := range strings.Split(string(f.Data), "\n") {
-					trimmed := strings.TrimSpace(line)
-					if strings.HasPrefix(trimmed, "oauth_token:") {
-						tok := strings.TrimSpace(strings.TrimPrefix(trimmed, "oauth_token:"))
-						tok = strings.Trim(tok, `"'`)
-						if tok != "" && !strings.HasPrefix(tok, "hutch_") {
-							return tok
-						}
-					}
+// githubToken is the GitHub token of a credential profile's gh login (its
+// OAuth login or API key), or "" when it has none. There's no falling back to
+// another profile's: hutchd acts on GitHub as the profile it acts for.
+func (s *Server) githubToken(profile string) string {
+	s.keysMu.Lock()
+	defer s.keysMu.Unlock()
+	for _, read := range []func(string, string) ([]keys.Secret, error){s.authSecrets, s.loginSecrets} {
+		if secs, err := read(profile, "gh"); err == nil {
+			for _, sec := range secs {
+				if tok := strings.TrimSpace(sec.Real); tok != "" {
+					return tok
 				}
 			}
 		}
@@ -1232,7 +1224,12 @@ func (s *Server) githubToken() string {
 }
 
 func (s *Server) httpProjectRepos(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	token := s.githubToken()
+	prof, err := s.resolveProfile(r.URL.Query().Get("profile"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	token := s.githubToken(prof)
 	if token == "" {
 		writeJSON(w, http.StatusOK, httpGitReposResp{
 			Connected: false,

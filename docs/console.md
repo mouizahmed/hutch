@@ -76,7 +76,7 @@ The Projects page registers repositories and shows each one's template: the temp
 
 - **Snapshots:** checkpoints, durable backups, and template versions. See [backups and recovery](backups.md).
 - **Machines:** each machine's role, state, and room, and for admins the doctor, upgrades, handing the lead to another machine (**Make lead**), and the lead's Tailscale node. See [several machines](machines.md) and [changing the lead](machines.md#changing-the-lead).
-- **Agents:** agent logins and the model gateway, and each agent's defaults: make it the default agent, or pick the model it runs when none is given (`default_agent` and `models.<agent>` in your config). See [agents, logins, and MCPs](agents.md).
+- **Agents:** credential profiles and their logins. The switcher at the top picks the profile you're changing: add one (+), rename or delete it, star it as the default, and set its Git name and email. Below it are that profile's agent logins, API keys and custom providers, its default agent (starred) and each agent's default model. The new-box and new-project forms pick a profile. See [credential profiles](agents.md#credential-profiles).
 - **Agent config, Config, API Keys & MCP, Events, and Webhooks:** the user layer, effective settings by layer (filterable by project and machine) with fleet, user, and per-machine TOML editors, API tokens and an MCP client config to copy, the machine's event log, and the endpoints hutchd posts box events to.
 
 Forwarding a box's port to your own computer's loopback is a CLI command: `hutch forward`.

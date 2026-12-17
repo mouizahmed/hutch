@@ -22,6 +22,27 @@ Every box gets the logins, but never the real tokens. A box holds placeholders, 
 
 To sign in again, for a different account or after a provider revokes the login, run `hutch login <agent>` again.
 
+### Credential profiles
+
+A credential profile is a whole set of logins: agent sign-ins, API keys, custom providers, and optionally a Git identity, a default agent, and each agent's default model. A machine starts with one, `default`. Make others for work and personal accounts, or for CI:
+
+```sh
+hutch auth profile new work --git-email me@work.example   # --copy-from default copies its API keys, providers and defaults
+hutch login claude gh --profile work
+hutch auth set codex --profile work
+hutch auth profile set work --default-agent codex --model codex=gpt-6.1-sol
+hutch auth profile list                                    # * marks the default profile
+hutch new --profile work "Fix the flaky login test"
+```
+
+Every `hutch login` and `hutch auth` command takes `--profile`; without it, they use the default profile (`hutch auth profile default <name>` changes which). A box takes exactly one profile's logins, never a mix: a box in `work` gets work's Claude login and work's GitHub, and a profile with no GitHub login gives its boxes no GitHub token at all rather than another profile's. When one combination of logins is needed often, make it a profile of its own.
+
+A box takes the profile `--profile` names, else its fork source's, else its project's (`hutch init --profile`, or the Projects page), else the default. With no `--agent` or `--model`, it runs its profile's default agent and that agent's model. Its commits use the profile's Git name and email where set, and your global Git identity otherwise.
+
+`--copy-from` never copies OAuth sign-ins, so two profiles don't share, and race to rotate, one refresh token. `hutch auth profile rename` moves a profile's logins, boxes and projects together; `hutch auth profile rm` deletes a profile and its logins, but not the default one or one boxes or projects still take.
+
+Logins from before credential profiles, including `<agent>:<name>` ones like `claude:work`, aren't kept: sign in again into a profile.
+
 ### Antigravity CLI
 
 Sign in with a Google account using `hutch login agy`, or seal a Gemini API key with `hutch auth set agy`. With a Google account, boxes get `~/.gemini/antigravity-cli/antigravity-oauth-token` with placeholders for both tokens, the proxy swaps the real access token only toward Antigravity's Google hosts (`daily-cloudcode-pa.googleapis.com`, `cloudcode-pa.googleapis.com`, `oauth2.googleapis.com` for its refresh, and only `/oauth2/` on `www.googleapis.com` for its account lookup), and the machine refreshes the login. With an API key, boxes get a placeholder in `GEMINI_API_KEY` (swapped only toward `generativelanguage.googleapis.com`) and `modelProvider = "gemini"` in `settings.json`. Antigravity keeps conversations in SQLite databases, so they stay in the box: `hutch cloud` and `hutch local` don't move them. `hutch models` lists the IDs `--model` takes.
@@ -43,7 +64,7 @@ With `--provider`, Pi requires `--model` with an ID in the provider's format, su
 
 ### Which boxes get which logins
 
-`credentials` decides which logins a project's boxes get; `["*"]`, the default, means all of them. A project can ask for less in its `hutch.toml`; it can't grant itself more than your own config allows. See [configuration](configuration.md#grants).
+`credentials` decides which of its profile's logins a project's boxes get; `["*"]`, the default, means all of them. A project can ask for less in its `hutch.toml`; it can't grant itself more than your own config allows. See [configuration](configuration.md#grants).
 
 ## Bring your config
 

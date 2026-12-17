@@ -423,7 +423,7 @@ func TestProjectTokenEventsAndMCPFiltering(t *testing.T) {
 
 	// MCP backend enforces project scope.
 	mcp := &tokenMCPBackend{s: s, tok: &alphaTok.Token}
-	if _, err := mcp.ListModels(t.Context()); err == nil {
+	if _, err := mcp.ListModels(t.Context(), ""); err == nil {
 		t.Fatal("expected MCP ListModels to fail for project token")
 	}
 	if _, err := mcp.ListMachines(t.Context()); err == nil {

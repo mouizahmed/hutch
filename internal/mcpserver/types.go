@@ -71,10 +71,12 @@ type CreateBoxRequest struct {
 	Egress    string   `json:"egress,omitempty"`
 	Domains   []string `json:"domains,omitempty"`
 	// Credentials are the logins to grant: unset all (a fork keeps its source's), [] none.
-	Credentials []string         `json:"credentials"`
-	Thread      *CreateBoxThread `json:"thread,omitempty"`
-	DryRun      bool             `json:"dry_run,omitempty"`
-	TTL         string           `json:"ttl,omitempty"`
+	Credentials []string `json:"credentials"`
+	// Profile is the credential profile they come from.
+	Profile string           `json:"profile,omitempty"`
+	Thread  *CreateBoxThread `json:"thread,omitempty"`
+	DryRun  bool             `json:"dry_run,omitempty"`
+	TTL     string           `json:"ttl,omitempty"`
 	// IdempotencyKey makes a retried call return the first call's box instead
 	// of making another; see POST /v1/boxes's Idempotency-Key header.
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
@@ -170,6 +172,8 @@ type RunOnceRequest struct {
 	Domains []string          `json:"domains,omitempty"`
 	// Credentials are the logins to grant: unset all (a fork keeps its source's), [] none.
 	Credentials []string `json:"credentials"`
+	// Profile is the credential profile they come from.
+	Profile string `json:"profile,omitempty"`
 }
 
 // RunOnceResult is the command's result and the box it ran in.
@@ -208,6 +212,8 @@ type ForkBoxRequest struct {
 	TTL string `json:"ttl,omitempty"`
 	// Credentials is CreateBoxRequest's, for the fork: unset keeps its source's.
 	Credentials []string `json:"credentials"`
+	// Profile is the credential profile the fork takes: unset keeps its source's.
+	Profile string `json:"profile,omitempty"`
 	// IdempotencyKey is CreateBoxRequest's, for a fork.
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
@@ -273,8 +279,9 @@ type WaitResult struct {
 // Backend abstracts Hutch operations exposed by the MCP server.
 type Backend interface {
 	ListMachines(ctx context.Context) ([]MachineInfo, error)
-	// ListModels is what GET /v1/models returns.
-	ListModels(ctx context.Context) (any, error)
+	// ListModels is what GET /v1/models returns, for a credential profile
+	// ("" is the default).
+	ListModels(ctx context.Context, profile string) (any, error)
 	SetMachineDraining(ctx context.Context, id string, draining bool) error
 	ListBoxes(ctx context.Context) ([]BoxInfo, error)
 	GetBox(ctx context.Context, id string) (BoxInfo, error)

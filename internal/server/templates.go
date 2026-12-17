@@ -38,7 +38,17 @@ func (s *Server) projectInit(ctx context.Context, params json.RawMessage, _ *rpc
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	return s.store.addProject(p.Project, slugFor(p.Project))
+	return s.addProjectWithProfile(p.Project, p.Profile)
+}
+
+// addProjectWithProfile registers a project, taking profile ("" leaves an
+// existing project's as it is).
+func (s *Server) addProjectWithProfile(id, profile string) (api.Project, error) {
+	proj, err := s.store.addProject(id, slugFor(id))
+	if err != nil || strings.TrimSpace(profile) == "" {
+		return proj, err
+	}
+	return s.setProjectProfile(proj.ID, profile)
 }
 
 func (s *Server) projectConfirm(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
@@ -218,6 +228,11 @@ for p in $(pgrep -u dev); do s=$(ps -o sid= -p $p | tr -d ' '); case "$keep" in 
 // bootTemplateBuild cold boots the project's template box from its image (built
 // first when the recipe changed) with the repository cloned at /workspace.
 func (s *Server) bootTemplateBuild(ctx context.Context, proj api.Project, p api.TemplateParams, id string, stdout, stderr io.Writer, diagnostic bool) (api.Box, *workerConn, error) {
+	// A build takes the project's credential profile, as its boxes do.
+	var err error
+	if p.Credentials, err = s.grantsFor(p.Credentials, p.Profile, "", proj.ID); err != nil {
+		return api.Box{}, nil, err
+	}
 	n := need{memMiB: p.MemMiB, vcpus: p.VCPUs}
 	if err := s.checkFits(n, p.Worker); err != nil {
 		return api.Box{}, nil, err
@@ -725,6 +740,9 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 		return b, err
 	}
 	defer unpin()
+	if p.Credentials, err = s.grantsFor(p.Credentials, p.Profile, "", proj.ID); err != nil {
+		return nil, err
+	}
 	if err := s.forkLogins(v.Box, p.Credentials); err != nil {
 		return nil, err
 	}

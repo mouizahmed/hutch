@@ -58,17 +58,29 @@ type modelSource struct {
 	then []api.Model
 }
 
-func (s *Server) modelsList(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
-	return s.modelLists(ctx)
+func (s *Server) modelsList(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+	var p api.AuthStatusParams
+	if len(params) > 0 && string(params) != "null" {
+		if err := rpc.Decode(params, &p); err != nil {
+			return nil, err
+		}
+	}
+	return s.modelLists(ctx, p.Profile)
 }
 
-func (s *Server) modelLists(ctx context.Context) (api.ModelsResult, error) {
+// modelLists is the models of a credential profile's logins and providers
+// ("" is the default profile).
+func (s *Server) modelLists(ctx context.Context, profile string) (api.ModelsResult, error) {
 	set, err := s.adapters()
 	if err != nil {
 		return api.ModelsResult{}, err
 	}
+	prof, err := s.resolveProfile(profile)
+	if err != nil {
+		return api.ModelsResult{}, err
+	}
 	s.keysMu.Lock()
-	lists, sources, err := s.modelListsLocked(set)
+	lists, sources, err := s.modelListsLocked(prof, set)
 	s.keysMu.Unlock()
 	if err != nil {
 		return api.ModelsResult{}, err
@@ -114,18 +126,14 @@ func (s *Server) modelLists(ctx context.Context) (api.ModelsResult, error) {
 // modelListsLocked builds every list from what's stored, with the adapter's
 // models in it, and the provider each one still needs fetching from. The
 // caller holds keysMu.
-func (s *Server) modelListsLocked(set agents.Set) ([]api.ModelList, []*modelSource, error) {
-	recs, err := s.authRecords()
+func (s *Server) modelListsLocked(prof string, set agents.Set) ([]api.ModelList, []*modelSource, error) {
+	recs, err := s.authRecords(prof)
 	if err != nil {
 		return nil, nil, err
 	}
-	stored, err := s.credentials()
+	oauthLogins, err := s.profileLogins(prof)
 	if err != nil {
 		return nil, nil, err
-	}
-	oauthLogins := map[string]api.Credentials{}
-	for _, c := range stored {
-		oauthLogins[c.Part] = c
 	}
 	recByID := map[string]authRecord{}
 	for _, r := range recs {
@@ -207,11 +215,11 @@ func (s *Server) modelListsLocked(set agents.Set) ([]api.ModelList, []*modelSour
 // recordModelSource is where an API-key login of a, or a provider (a nil),
 // lists its models, with its sealed key; nil when Hutch doesn't know.
 func (s *Server) recordModelSource(r authRecord, a *agents.Adapter) *modelSource {
-	secs, err := s.authSecrets(r.ID)
+	secs, err := s.authSecrets(r.Profile, r.ID)
 	if err != nil || len(secs) == 0 || secs[0].Real == "" {
 		return nil
 	}
-	src := &modelSource{cacheKey: r.ID + "@" + r.Updated.String(), protocol: r.Protocol, baseURL: r.BaseURL, header: r.Header, key: secs[0].Real}
+	src := &modelSource{cacheKey: r.Profile + ":" + r.ID + "@" + r.Updated.String(), protocol: r.Protocol, baseURL: r.BaseURL, header: r.Header, key: secs[0].Real}
 	if r.Kind == "api_key" {
 		if a == nil || a.APIKey == nil || len(a.APIKey.Hosts) == 0 {
 			return nil

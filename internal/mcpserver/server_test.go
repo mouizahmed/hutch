@@ -86,7 +86,7 @@ func (f *fakeBackend) checkErrLocked(op string) error {
 func (f *fakeBackend) ListMachines(context.Context) ([]MachineInfo, error) {
 	return []MachineInfo{}, nil
 }
-func (f *fakeBackend) ListModels(context.Context) (any, error) {
+func (f *fakeBackend) ListModels(context.Context, string) (any, error) {
 	return map[string]any{"lists": []any{}}, nil
 }
 func (f *fakeBackend) SetMachineDraining(context.Context, string, bool) error { return nil }

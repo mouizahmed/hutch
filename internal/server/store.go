@@ -319,6 +319,7 @@ var migrations = []string{
 	`ALTER TABLE templates ADD COLUMN secrets TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE projects ADD COLUMN peaks TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE projects ADD COLUMN confirmed TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE projects ADD COLUMN profile TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE box_meta ADD COLUMN version INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE boxes ADD COLUMN state_since TIMESTAMP`,
 	`UPDATE boxes SET state_since = updated WHERE state_since IS NULL`,
@@ -896,7 +897,7 @@ func (s *store) meta(box string) (boxMeta, error) {
 func (s *store) project(id string) (api.Project, error) {
 	p := api.Project{ID: id}
 	var peaks string
-	err := s.db.QueryRow(`SELECT slug, peaks, confirmed FROM projects WHERE id = ?`, id).Scan(&p.Slug, &peaks, &p.Confirmed)
+	err := s.db.QueryRow(`SELECT slug, peaks, confirmed, profile FROM projects WHERE id = ?`, id).Scan(&p.Slug, &peaks, &p.Confirmed, &p.Profile)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, rpc.Errorf(rpc.NotFound, "no project %s on the machine (run hutch init)", id)
 	}
@@ -910,7 +911,7 @@ func (s *store) project(id string) (api.Project, error) {
 func (s *store) projectBySlug(slug string) (api.Project, error) {
 	p := api.Project{Slug: slug}
 	var peaks string
-	err := s.db.QueryRow(`SELECT id, peaks, confirmed FROM projects WHERE slug = ?`, slug).Scan(&p.ID, &peaks, &p.Confirmed)
+	err := s.db.QueryRow(`SELECT id, peaks, confirmed, profile FROM projects WHERE slug = ?`, slug).Scan(&p.ID, &peaks, &p.Confirmed, &p.Profile)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, rpc.Errorf(rpc.NotFound, "no project %q on the machine (run hutch init)", slug)
 	}
@@ -924,6 +925,33 @@ func (s *store) projectBySlug(slug string) (api.Project, error) {
 func (s *store) setConfirmed(id, settings string) error {
 	_, err := s.exec(`UPDATE projects SET confirmed = ? WHERE id = ?`, settings, id)
 	return err
+}
+
+// setProjectProfile sets the credential profile a project's boxes take; ""
+// is the default profile.
+func (s *store) setProjectProfile(id, profile string) error {
+	res, err := s.exec(`UPDATE projects SET profile = ? WHERE id = ?`, profile, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return rpc.Errorf(rpc.NotFound, "no project %s on the machine (run hutch init)", id)
+	}
+	return nil
+}
+
+// renameProjectProfile moves the projects that take profile from to profile to.
+func (s *store) renameProjectProfile(from, to string) error {
+	_, err := s.exec(`UPDATE projects SET profile = ? WHERE profile = ?`, to, from)
+	return err
+}
+
+// projectsWithProfile lists the projects that take profile.
+func (s *store) projectsWithProfile(profile string) ([]string, error) {
+	return queryAll(s.db, `SELECT id FROM projects WHERE profile = ?`, func(rows *sql.Rows) (string, error) {
+		var id string
+		return id, rows.Scan(&id)
+	}, profile)
 }
 
 func (s *store) setPeaks(id string, p api.Peaks) error {
@@ -1061,11 +1089,40 @@ func (s *store) putLayerPart(part string, base int64, content []byte) (int64, bo
 // a backup from before the change would bring back a dead login.
 func (s *store) loginChanged(parts ...string) {
 	for _, p := range parts {
-		if (strings.HasPrefix(p, credentialsPrefix) || strings.HasPrefix(p, keysPrefix)) && s.onLogin != nil {
+		if (strings.HasPrefix(p, credentialsPrefix) || strings.HasPrefix(p, keysPrefix) || strings.HasPrefix(p, profilePrefix)) && s.onLogin != nil {
 			s.onLogin()
 			return
 		}
 	}
+}
+
+// moveLayerParts writes put and deletes del in one transaction: a credential
+// profile's rename moves all its parts or none.
+func (s *store) moveLayerParts(put map[string][]byte, del []string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := time.Now().UTC()
+	for _, part := range del {
+		if _, err := tx.Exec(`DELETE FROM user_layer WHERE part = ?`, part); err != nil {
+			return err
+		}
+	}
+	for part, content := range put {
+		if _, err := tx.Exec(`INSERT INTO user_layer (part, version, content, updated) VALUES (?, 1, ?, ?)
+			ON CONFLICT(part) DO UPDATE SET version = user_layer.version + 1, content = excluded.content, updated = excluded.updated`,
+			part, s.userKey.Seal("user/"+part, content), now); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.changed()
+	s.loginChanged(append(slices.Collect(maps.Keys(put)), del...)...)
+	return nil
 }
 
 func (s *store) deleteLayerPart(part string) error {

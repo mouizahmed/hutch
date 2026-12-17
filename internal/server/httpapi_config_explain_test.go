@@ -79,7 +79,7 @@ func TestHTTPConfigExplain(t *testing.T) {
 	for _, p := range []api.ConfigPutParams{
 		{Name: "machine", Content: "version = 1\nplacement.order = \"spread\"\nmachine.memory_margin = \"15%\"\n"},
 		{Name: "machine", On: "alpha", Content: "version = 1\nmachine.memory_margin = \"25%\"\n"},
-		{Name: "user", Content: "version = 1\ndefault_agent = \"codex\"\nautonomy = \"ask\"\n"},
+		{Name: "user", Content: "version = 1\nautonomy = \"ask\"\n"},
 	} {
 		resp := doHTTPJSON(t, http.MethodPut, ts.URL+"/v1/config", admin.Secret, p)
 		resp.Body.Close()
@@ -122,8 +122,8 @@ func TestHTTPConfigExplain(t *testing.T) {
 	if st := baseMap["machine.memory_margin"]; st.Display != "15%" || st.Layer != "machine" || st.Source != "machine config" {
 		t.Fatalf("machine.memory_margin = %+v", st)
 	}
-	if st := baseMap["default_agent"]; st.Display != "codex" || st.Layer != "user" || st.Source != "user config" {
-		t.Fatalf("default_agent = %+v", st)
+	if st := baseMap["autonomy"]; st.Display != "ask" || st.Layer != "user" || st.Source != "user config" {
+		t.Fatalf("autonomy = %+v", st)
 	}
 	if st := baseMap["size.cpu"]; st.Display != "4" || st.Layer != "default" || st.Source != "default" {
 		t.Fatalf("size.cpu = %+v", st)

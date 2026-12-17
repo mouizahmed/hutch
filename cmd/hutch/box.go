@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -98,7 +99,7 @@ func listBoxes(ctx context.Context, sess *yamux.Session) ([]api.Box, error) {
 }
 
 func boxCommands() []*cobra.Command {
-	var name, from, fromBox, image, on, ttl string
+	var name, from, fromBox, image, on, ttl, profile string
 	var cpus, memMiB int
 	var dryRun bool
 	var agent agentFlags
@@ -129,6 +130,7 @@ checkout is unchanged.`,
 			}
 			if agent.provider != "" {
 				p := threadParams(cfg, "", agent, args)
+				p.Profile = profile
 				if err := rpc.Call(ctx, sess, api.CheckProvider, p, nil); err != nil {
 					return err
 				}
@@ -160,7 +162,7 @@ checkout is unchanged.`,
 				}
 				p := api.BootParams{ID: name, Image: image, VCPUs: cpus, MemMiB: memMiB, DiskBytes: cfg.Size("disk.size"), Idle: idle, Allow: cfg.List("network.allow"), Egress: keys.EgressMode(cfg.String("network.egress")), Domains: cfg.List("network.domains"), Worker: on,
 					Credentials: append([]string{}, cfg.List("credentials")...), // never null: an empty list grants none
-					Agents:      true, TTL: ttl}
+					Profile:     profile, Agents: true, TTL: ttl}
 				// Shows building the machine's default template, when a box waits for it.
 				if err := callOperation(ctx, sess, api.BoxBoot, p, &b, os.Stdout, os.Stderr); err != nil {
 					// A box that failed to boot is kept, so its console can be read.
@@ -171,7 +173,7 @@ checkout is unchanged.`,
 					return err
 				}
 			} else if from == "" {
-				p := api.ForkParams{FromBox: fromBox, ID: name, Idle: idle, Credentials: cfg.List("credentials"),
+				p := api.ForkParams{FromBox: fromBox, ID: name, Idle: idle, Credentials: cfg.List("credentials"), Profile: profile,
 					Allow: cfg.List("network.allow"), Egress: keys.EgressMode(cfg.String("network.egress")), Domains: cfg.List("network.domains"), Worker: on, TTL: ttl}
 				if fromBox == "" && repo != nil {
 					p.Project, p.Path, p.Base = repo.ID, laptopPath(repo.Root), cfg.String("base")
@@ -186,7 +188,7 @@ checkout is unchanged.`,
 					return err
 				}
 			} else {
-				if err := callOperation(ctx, sess, api.BoxFork, api.ForkParams{Source: from, ID: name, Idle: idle, Credentials: cfg.List("credentials"), Allow: cfg.List("network.allow"), Egress: keys.EgressMode(cfg.String("network.egress")), Domains: cfg.List("network.domains"), Worker: on, TTL: ttl}, &b, io.Discard, io.Discard); err != nil {
+				if err := callOperation(ctx, sess, api.BoxFork, api.ForkParams{Source: from, ID: name, Idle: idle, Credentials: cfg.List("credentials"), Profile: profile, Allow: cfg.List("network.allow"), Egress: keys.EgressMode(cfg.String("network.egress")), Domains: cfg.List("network.domains"), Worker: on, TTL: ttl}, &b, io.Discard, io.Discard); err != nil {
 					return err
 				}
 			}
@@ -208,10 +210,11 @@ checkout is unchanged.`,
 	newCmd.Flags().IntVar(&memMiB, "mem", 0, "memory in MiB (with --image; default: size.memory)")
 	newCmd.Flags().StringVar(&on, "on", "", "the machine to start it on (hutch machine lists them); it queues there while that machine is full")
 	newCmd.Flags().StringVar(&ttl, "ttl", "", "remove the box after this long, running or asleep, with its snapshots (like 1h or 2d)")
+	newCmd.Flags().StringVar(&profile, "profile", "", "credential profile the box's logins, default agent and model come from (default: a fork's source's, else the project's, else the default profile)")
 	newCmd.MarkFlagsMutuallyExclusive("from", "from-box", "image")
 	newCmd.Flags().BoolVar(&dryRun, "dry-run", false, "print what would happen (template, logins, network) and start nothing")
 
-	var forkName, forkBranch, forkOn, forkTTL string
+	var forkName, forkBranch, forkOn, forkTTL, forkProfile string
 	var forkJSON bool
 	forkCmd := &cobra.Command{
 		Use:   "fork <box>",
@@ -226,7 +229,7 @@ name). The copy is made on the machine the box is on.`,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			start := time.Now()
 			var b api.Box
-			if err := callOperation(ctx, sess, api.BoxForkNow, api.ForkParams{Source: args[0], ID: forkName, Branch: forkBranch, Worker: forkOn, TTL: forkTTL}, &b, io.Discard, io.Discard); err != nil {
+			if err := callOperation(ctx, sess, api.BoxForkNow, api.ForkParams{Source: args[0], ID: forkName, Branch: forkBranch, Worker: forkOn, TTL: forkTTL, Profile: forkProfile}, &b, io.Discard, io.Discard); err != nil {
 				return err
 			}
 			if forkJSON {
@@ -243,6 +246,7 @@ name). The copy is made on the machine the box is on.`,
 	forkCmd.Flags().StringVar(&forkOn, "on", "", "the machine to make it on; only the one the box is on")
 	forkCmd.Flags().StringVar(&forkTTL, "ttl", "", "remove the copy after this long, running or asleep, with its snapshots (like 1h or 2d); it never takes the box's")
 	forkCmd.Flags().BoolVar(&forkJSON, "json", false, "print as JSON")
+	forkCmd.Flags().StringVar(&forkProfile, "profile", "", "credential profile the copy's logins come from (default: the box's)")
 
 	var lsJSON bool
 	ls := &cobra.Command{
@@ -546,15 +550,18 @@ type agentFlags struct {
 }
 
 func (a *agentFlags) register(c *cobra.Command) {
-	c.Flags().StringVar(&a.agent, "agent", "", "agent to run: "+strings.Join(agents.Builtin().Names(), ", ")+" (default: default_agent)")
+	c.Flags().StringVar(&a.agent, "agent", "", "agent to run: "+strings.Join(agents.Builtin().Names(), ", ")+" (default: the project's default_agent, else the credential profile's)")
 	c.Flags().StringVar(&a.cmd, "cmd", "", "run any terminal command instead of an agent")
-	c.Flags().StringVar(&a.model, "model", "", "the agent's model, like opus or gpt-6.1-sol (default: models.<agent>, else the agent's own)")
+	c.Flags().StringVar(&a.model, "model", "", "the agent's model, like opus or gpt-6.1-sol (default: the credential profile's for the agent, else the agent's own)")
 	c.Flags().StringVar(&a.provider, "provider", "", "custom provider configured via hutch auth provider add")
 	c.MarkFlagsMutuallyExclusive("agent", "cmd")
 	c.MarkFlagsMutuallyExclusive("model", "cmd")
 	c.MarkFlagsMutuallyExclusive("provider", "cmd")
 }
 
+// threadParams is a thread as the flags and config ask for it. With no
+// --agent, a project's default_agent; else hutchd uses the box's credential
+// profile's default agent, and its model for the agent when --model is unset.
 func threadParams(cfg *config.Config, box string, a agentFlags, args []string) api.ThreadParams {
 	p := api.ThreadParams{Box: box, Agent: a.agent, Cmd: a.cmd, Model: a.model, Provider: a.provider, Autonomy: agents.Autonomy(cfg.String("autonomy"))}
 	if len(args) > 0 {
@@ -562,11 +569,6 @@ func threadParams(cfg *config.Config, box string, a agentFlags, args []string) a
 	}
 	if p.Agent == "" && p.Cmd == "" {
 		p.Agent = cfg.String("default_agent")
-	}
-	// Here, where the project's config is known; hutchd fills it in for the
-	// console and the API from yours.
-	if p.Model == "" && p.Provider == "" && p.Cmd == "" {
-		p.Model = cfg.AgentModel(p.Agent)
 	}
 	return p
 }
@@ -802,8 +804,9 @@ func printPlan(ctx context.Context, sess *yamux.Session, cfg *config.Config, p a
 	}
 	agentName := agent.agent
 	if agentName == "" && agent.cmd == "" {
-		agentName = cfg.String("default_agent")
+		agentName = cmp.Or(cfg.String("default_agent"), "the profile's default")
 	}
+	profile := cmp.Or(p.Profile, "the project's, else the default")
 	if agent.cmd != "" {
 		agentName = "command: " + agent.cmd
 	}
@@ -824,6 +827,7 @@ func printPlan(ctx context.Context, sess *yamux.Session, cfg *config.Config, p a
 		{"Agent", agentName},
 		{"Autonomy", cfg.String("autonomy")},
 		{"Logins", strings.Join(p.Credentials, ", ")},
+		{"Profile", profile},
 		{"Egress", egress},
 		{"Private targets", allow},
 	}

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type SyntheticEvent } from "react";
-import { removalOf, SealAuthModal, type ProviderPreset } from "./AuthForms";
+import { removalOf, SealAuthModal } from "./AuthForms";
+import { ProfileBar } from "./ProfileBar";
 import { AgentsAuthCards, AgentsTabs } from "./AgentsAuthCards";
 import { OAuthLoginModal } from "./OAuthWizard";
 import { MakeLeadModal } from "./Modals";
@@ -1595,33 +1596,56 @@ export function AgentsPage({
   onNotify: (msg: string) => void;
   onTabChange?: (tab: "credentials" | "config") => void;
 }) {
-  const [sealing, setSealing] = useState<
-    | { mode: "api_key"; agent?: string | undefined; profile?: string | undefined }
-    | { mode: "provider"; preset?: ProviderPreset | undefined }
-    | null
-  >(null);
+  // The credential profile the page configures; "" until the list loads, then
+  // the default profile.
+  const [profile, setProfile] = useState("");
+  const [addingProvider, setAddingProvider] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
   // The OAuth wizard: open with an adapter preselected, or "" for the default.
   const [loggingIn, setLoggingIn] = useState<string | null>(null);
-  // Each part fails alone (to empty), so the page always loads.
+  const [profilesState, loadProfiles] = useLoad(
+    async () => {
+      const [list, layer] = await Promise.all([
+        api.listProfiles(),
+        api.getUserLayer().catch(() => null),
+      ]);
+      return { ...list, globalGit: { name: layer?.git_name ?? "", email: layer?.git_email ?? "" } };
+    },
+    [],
+    "Failed to load credential profiles",
+  );
+  const profiles = profilesState.data?.profiles ?? [];
+  useEffect(() => {
+    const data = profilesState.data;
+    if (!data) return;
+    setProfile((cur) => (cur && data.profiles.some((p) => p.name === cur) ? cur : data.default));
+  }, [profilesState.data]);
+  const reloadProfiles = async (select?: string) => {
+    await loadProfiles();
+    if (select) setProfile(select);
+  };
   // Loaded apart from the page: listing models can take a while, and only the
   // default-model menus need them. null while loading; [] when it fails.
   const [modelLists, setModelLists] = useState<ModelList[] | null>(null);
   useEffect(() => {
+    if (!profile) return;
     let live = true;
-    api.listModels().then(
+    setModelLists(null);
+    api.listModels(profile).then(
       (res) => live && setModelLists(res.lists),
       () => live && setModelLists([]),
     );
     return () => {
       live = false;
     };
-  }, []);
+  }, [profile]);
+  // Each part fails alone (to empty), so the page always loads.
   const [state, load] = useLoad(
     async () => {
+      if (!profile) return null;
       const [authRes, agentList, usageRes, oauthList] = await Promise.all([
-        api.authStatus().catch(() => ({ entries: [] })),
-        api.listAgents().catch(() => []),
+        api.authStatus(profile).catch(() => ({ profile, entries: [] })),
+        api.listAgents(profile).catch(() => []),
         api.authUsage().catch(() => ({ usage: [] })),
         api.oauthAdapters().catch(() => []),
       ]);
@@ -1629,15 +1653,18 @@ export function AgentsPage({
         entries: authRes.entries as AuthEntry[],
         agents: agentList as AgentInfo[],
         // null from a hutchd older than HUTCH-209 that hasn't counted any yet.
-        usage: usageRes.usage ?? [],
+        // Usage is per login in the proxy ("work:claude"); this profile's.
+        usage: (usageRes.usage ?? [])
+          .filter((u) => !u.login.includes(":") || u.login.startsWith(`${profile}:`))
+          .map((u) => ({ ...u, login: u.login.startsWith(`${profile}:`) ? u.login.slice(profile.length + 1) : u.login })),
         // Adapters hutchd can sign in to, so a row can offer "Log in".
         oauthReady: new Set(oauthList.filter((a) => a.flow).map((a) => a.name)),
       };
     },
-    [],
+    [profile],
     "Failed to load logins",
   );
-  const loading = state.status === "loading";
+  const loading = state.status === "loading" || !profile;
   const {
     entries = [],
     agents = [],
@@ -1647,8 +1674,8 @@ export function AgentsPage({
 
   const setDefaultAgent = async (name: string) => {
     try {
-      await api.setUserConfig("default_agent", name);
-      onNotify(`${name} is now the default agent`);
+      await api.updateProfile(profile, { default_agent: name });
+      onNotify(`${name} is now ${profile}'s default agent`);
       await load();
     } catch (err) {
       onNotify(errText(err, "Failed to set the default agent"));
@@ -1656,9 +1683,8 @@ export function AgentsPage({
   };
   const setDefaultModel = async (name: string, model: string) => {
     try {
-      if (model) await api.setUserConfig(`models.${name}`, model);
-      else await api.unsetUserConfig(`models.${name}`);
-      onNotify(model ? `${name} now runs ${model} by default` : `${name} runs its own default model`);
+      await api.updateProfile(profile, { models: { [name]: model } });
+      onNotify(model ? `${name} now runs ${model} by default in ${profile}` : `${name} runs its own default model in ${profile}`);
       await load();
     } catch (err) {
       onNotify(errText(err, "Failed to set the default model"));
@@ -1670,8 +1696,8 @@ export function AgentsPage({
     if (!how || !window.confirm(how.confirm)) return;
     setRemoving(e.name);
     try {
-      await api.removeAuth(e.name, how.kind);
-      onNotify(`Removed ${e.name}`);
+      await api.removeAuth(e.name, how.kind, profile);
+      onNotify(`Removed ${e.name} from ${profile}`);
       await load();
     } catch (err) {
       onNotify(errText(err, `Failed to remove ${e.name}`));
@@ -1682,17 +1708,13 @@ export function AgentsPage({
 
   return (
     <div className="w-full space-y-6">
-      {sealing && (
+      {addingProvider && (
         <SealAuthModal
-          mode={sealing.mode}
-          agents={[...agents.map((a) => a.name), "gh"]}
-          initialAgent={sealing.mode === "api_key" ? sealing.agent : undefined}
-          initialProfile={sealing.mode === "api_key" ? sealing.profile : undefined}
-          initialProvider={sealing.mode === "provider" ? sealing.preset : undefined}
-          onClose={() => setSealing(null)}
+          profile={profile}
+          onClose={() => setAddingProvider(false)}
           onSealed={(entry) => {
-            setSealing(null);
-            onNotify(`Sealed ${entry.name}`);
+            setAddingProvider(false);
+            onNotify(`Added ${entry.name} to ${profile}`);
             void load();
           }}
         />
@@ -1700,10 +1722,11 @@ export function AgentsPage({
       {loggingIn !== null && (
         <OAuthLoginModal
           initialAdapter={loggingIn || undefined}
+          profile={profile}
           onClose={() => setLoggingIn(null)}
           onDone={(name) => {
             setLoggingIn(null);
-            onNotify(`Logged in ${name}`);
+            onNotify(`Logged in ${name} in ${profile}`);
             void load();
           }}
         />
@@ -1716,6 +1739,22 @@ export function AgentsPage({
 
       {onTabChange && <AgentsTabs active="credentials" onChange={onTabChange} />}
 
+      {profile && profiles.length > 0 && (
+        <ProfileBar
+          profiles={profiles}
+          selected={profile}
+          globalGit={profilesState.data?.globalGit ?? { name: "", email: "" }}
+          onSelect={setProfile}
+          onChanged={reloadProfiles}
+          onNotify={onNotify}
+        />
+      )}
+      {profilesState.status === "error" && (
+        <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12.5px] text-err">
+          {profilesState.error}
+        </div>
+      )}
+
       <AgentsAuthCards
         agents={agents}
         entries={entries}
@@ -1723,9 +1762,13 @@ export function AgentsPage({
         oauthReady={oauthReady}
         loading={loading}
         removing={removing}
+        profile={profile}
         onLogin={(adapter) => setLoggingIn(adapter)}
-        onAddAPIKey={(agent, profile) => setSealing({ mode: "api_key", agent, profile })}
-        onAddProvider={(preset) => setSealing({ mode: "provider", preset })}
+        onSealed={(entry) => {
+          onNotify(`Sealed ${entry.name} in ${profile}`);
+          void load();
+        }}
+        onAddProvider={() => setAddingProvider(true)}
         onRemove={(entry) => void remove(entry)}
         modelLists={modelLists}
         onSetDefaultAgent={setDefaultAgent}

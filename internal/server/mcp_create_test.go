@@ -88,14 +88,18 @@ func TestMCPCreateBoxThreadAndEgress(t *testing.T) {
 	if created.ID != "mb" || created.Thread == nil || created.ThreadError != "" {
 		t.Fatalf("created = %+v", created)
 	}
+	if _, err := s.createProfile(t.Context(), api.ProfileParams{Name: "work"}); err != nil {
+		t.Fatal(err)
+	}
 	// Even with logins scope, omitting credentials grants none.
 	for _, tt := range []struct {
 		args, id string
 		want     []string
 	}{
 		{`{"id":"mb-none","image":"ubuntu","credentials":[]}`, "mb-none", []string{}},
-		{`{"id":"mb-gh","image":"ubuntu","credentials":["gh"]}`, "mb-gh", []string{"gh"}},
+		{`{"id":"mb-gh","image":"ubuntu","credentials":["gh"]}`, "mb-gh", []string{"default:gh"}},
 		{`{"id":"mb-default","image":"ubuntu"}`, "mb-default", []string{}},
+		{`{"id":"mb-work","image":"ubuntu","credentials":["gh"],"profile":"work"}`, "mb-work", []string{"work:gh"}},
 	} {
 		if res, ok := call(tt.args); !ok || res.IsError {
 			t.Fatalf("%s: %+v", tt.args, res)
