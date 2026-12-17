@@ -181,6 +181,11 @@ func (p *Proxy) applyPending() {
 			latest[c.Key] = c
 		}
 		for _, c := range latest {
+			// A token the table doesn't carry, such as Google's id_token outside
+			// agy's login file, never shows up in it, so it can't be confirmed.
+			if !slices.ContainsFunc(l.Secrets, func(s Secret) bool { return s.Key == c.Key }) {
+				continue
+			}
 			confirmed = confirmed && slices.ContainsFunc(l.Secrets, func(s Secret) bool { return s.Key == c.Key && s.Real == c.New })
 		}
 		if confirmed {

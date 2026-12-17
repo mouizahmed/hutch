@@ -544,9 +544,11 @@ func (s *Server) storeRefresh(p *api.KeysRefreshedParams) error {
 		return err
 	}
 	// Someone who signed in again during the refresh has a newer login, whose
-	// tokens ApplyChanges kept: it keeps its own expiry too.
+	// tokens ApplyChanges kept: it keeps its own expiry too. A change with no old
+	// value, such as Google's id_token that the proxy's copy of the login leaves
+	// out, says nothing about that.
 	superseded := slices.ContainsFunc(p.Changes, func(c keys.Change) bool {
-		return !slices.ContainsFunc(secrets, func(x keys.Secret) bool { return x.Key == c.Key && x.Real == c.New })
+		return c.Old != "" && !slices.ContainsFunc(secrets, func(x keys.Secret) bool { return x.Key == c.Key && x.Real == c.New })
 	})
 	if !superseded {
 		meta.ExpiresAt = p.ExpiresAt
