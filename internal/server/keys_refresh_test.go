@@ -192,6 +192,55 @@ type rtFunc func(*http.Request) (*http.Response, error)
 
 func (f rtFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+func TestAgyRefreshUpdatesBoxLoginExpiry(t *testing.T) {
+	s := newTestServer(t)
+	ctx := t.Context()
+	sess := &oauthSession{adapter: "agy", profile: defaultProfile, flow: agents.OAuthPKCE}
+	if _, err := s.storeHostOAuthToken(ctx, sess, &auth.Token{
+		AccessToken: "access-one-made-up", RefreshToken: "refresh-one-made-up",
+		IDToken:   fakeJWT(map[string]any{"email": "ada@example.com"}),
+		ExpiresAt: time.Now().Add(-time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	transport := rtFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+			Body: io.NopCloser(bytes.NewBufferString(`{"access_token":"access-two-made-up","expires_in":1800}`)), Request: r}, nil
+	})
+	exp, err := s.keyProxy.ProactiveRefresh(ctx, "default:agy", "", "", transport)
+	if err != nil || exp.IsZero() {
+		t.Fatalf("refresh returned expiry %v, err=%v", exp, err)
+	}
+	files, err := s.boxFiles([]string{"default:agy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if f.Path != "~/.gemini/antigravity-cli/antigravity-oauth-token" {
+			continue
+		}
+		var doc struct {
+			AuthMethod string `json:"auth_method"`
+			Email      string `json:"id_token_email"`
+			Token      struct {
+				Expiry    time.Time `json:"expiry"`
+				ExpiresIn int       `json:"expires_in"`
+			} `json:"token"`
+		}
+		if err := json.Unmarshal(f.Data, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if !doc.Token.Expiry.Equal(exp) || doc.Token.ExpiresIn < 1790 || doc.Token.ExpiresIn > 1800 {
+			t.Errorf("box token expiry = %v, expires_in = %d, want %v and about 1800s", doc.Token.Expiry, doc.Token.ExpiresIn, exp)
+		}
+		if doc.AuthMethod != "consumer" || doc.Email != "ada@example.com" {
+			t.Error("refresh lost agy's auth method or account email")
+		}
+		return
+	}
+	t.Fatal("agy's token file is missing from the box files")
+}
+
 // A refresh reported to the server by the proxy updates the stored expiry from
 // expires_in, and clears a stale expiry when the provider sends none.
 func TestProxyRefreshStoresAndClearsExpiry(t *testing.T) {

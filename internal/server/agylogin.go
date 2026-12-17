@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,8 @@ import (
 	"github.com/mouizahmed/hutch/internal/auth"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 )
+
+const agyTokenPath = "~/.gemini/antigravity-cli/antigravity-oauth-token"
 
 // agyLoginFiles is the ~/.gemini/antigravity-cli/antigravity-oauth-token file
 // `agy login` leaves after a Google sign-in, built from a token hutchd got
@@ -27,12 +30,7 @@ func agyLoginFiles(tok *auth.Token) ([]guestproto.File, error) {
 		"refresh_token": tok.RefreshToken,
 		"token_type":    tokenType,
 	}
-	if !tok.ExpiresAt.IsZero() {
-		tokenObj["expiry"] = tok.ExpiresAt.UTC().Format(time.RFC3339Nano)
-		if rem := int(time.Until(tok.ExpiresAt).Seconds()); rem > 0 {
-			tokenObj["expires_in"] = rem
-		}
-	}
+	setAgyTokenExpiry(tokenObj, tok.ExpiresAt)
 	doc := map[string]any{
 		"token":       tokenObj,
 		"auth_method": "consumer",
@@ -44,7 +42,33 @@ func agyLoginFiles(tok *auth.Token) ([]guestproto.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []guestproto.File{{Path: "~/.gemini/antigravity-cli/antigravity-oauth-token", Mode: 0o600, Data: data}}, nil
+	return []guestproto.File{{Path: agyTokenPath, Mode: 0o600, Data: data}}, nil
+}
+
+func refreshAgyLoginExpiry(data []byte, expiresAt time.Time) ([]byte, error) {
+	var doc map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&doc); err != nil {
+		return nil, err
+	}
+	token, ok := doc["token"].(map[string]any)
+	if !ok {
+		return data, nil
+	}
+	setAgyTokenExpiry(token, expiresAt)
+	return json.Marshal(doc)
+}
+
+func setAgyTokenExpiry(token map[string]any, expiresAt time.Time) {
+	delete(token, "expiry")
+	delete(token, "expires_in")
+	if !expiresAt.IsZero() {
+		token["expiry"] = expiresAt.UTC().Format(time.RFC3339Nano)
+		if rem := int(time.Until(expiresAt).Seconds()); rem > 0 {
+			token["expires_in"] = rem
+		}
+	}
 }
 
 // jwtEmail reads the email claim from an ID token received over TLS from the
