@@ -796,6 +796,7 @@ hutch auth rm <name> [flags]
 
 | Flag | |
 | --- | --- |
+| `--account <string>` | remove only the sign-in to this account; if it's active, another one becomes active |
 | `--api-key` | remove only the sealed API key and keep the sign-in |
 | `--provider` | remove a custom provider |
 
@@ -846,10 +847,10 @@ hutch auth usage [flags]
 
 ### hutch auth use
 
-Switch the active credential for an agent.
+Switch the active credential for an agent: one of its sign-ins, by the account hutch auth status shows, or its API key. sign-in is the active sign-in. Switching between two sign-ins is live: running agents use the other account on their next request for Claude; Codex's and Antigravity's terminals restart.
 
 ```text
-hutch auth use <agent> <sign-in|api-key> [flags]
+hutch auth use <agent> <account|sign-in|api-key> [flags]
 ```
 
 | Flag | |

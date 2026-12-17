@@ -259,6 +259,9 @@ export function removalOf(
       confirm: `Remove the sealed API key for ${e.name}${e.profile ? ` from ${e.profile}` : ""}? A login for it is kept.`,
     };
   }
+  if (e.kind === "oauth" && e.health !== "missing" && !e.active && e.account) {
+    return { kind: "oauth", confirm: `Remove ${e.name}'s sign-in to ${e.account}${e.profile ? ` from ${e.profile}` : ""}?` };
+  }
   if (e.kind === "oauth" && e.health !== "missing") {
     return {
       kind: "oauth",

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -97,12 +98,15 @@ func (s *Server) authUse(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (
 	if err := rpc.Decode(raw, &p); err != nil {
 		return nil, err
 	}
+	if p.Account != "" {
+		p.Method = cmp.Or(p.Method, "sign-in")
+	}
 	methods := map[string]authMethod{"sign-in": signInMethod, "api-key": apiKeyMethod}
 	method, ok := methods[p.Method]
-	if !ok {
-		return nil, rpc.Errorf(rpc.Invalid, "method must be sign-in or api-key")
+	if !ok || p.Account != "" && method != signInMethod {
+		return nil, rpc.Errorf(rpc.Invalid, "method must be sign-in or api-key, and an account is a sign-in's")
 	}
-	profile, err := s.selectAuth(p, method)
+	profile, live, err := s.selectAuth(p, method)
 	if err != nil {
 		return nil, err
 	}
@@ -110,40 +114,75 @@ func (s *Server) authUse(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
 	s.pushKeys(ctx, nil)
+	used := cmp.Or(p.Account, p.Method)
+	if live {
+		// Boxes' placeholders now stand for the other account's tokens. An
+		// inactive sign-in wasn't refreshed, so it may be due.
+		s.checkProactiveRefreshes(ctx)
+		return api.AuthUseResult{Profile: profile, Restart: []api.Thread{}}, nil
+	}
 	threads, err := s.rewriteAuthBoxes(ctx, profile, p.Name)
 	if err != nil {
-		return nil, fmt.Errorf("%s in %s now uses %s, but some boxes couldn't be updated (%w); try again or let the boxes sleep and wake", p.Name, profile, p.Method, err)
+		return nil, fmt.Errorf("%s in %s now uses %s, but some boxes couldn't be updated (%w); try again or let the boxes sleep and wake", p.Name, profile, used, err)
 	}
 	return api.AuthUseResult{Profile: profile, Restart: threads}, nil
 }
 
-func (s *Server) selectAuth(p api.AuthUseParams, method authMethod) (string, error) {
+// liveSwitch is whether switching between agent's sign-ins needs nothing of
+// boxes but the keys proxy's new table. Claude Code sends only its tokens; its
+// oauthAccount is for display. Codex sends its auth.json's account ID with
+// each request, and its background server holds the login; Antigravity's
+// token file names its account. Their boxes get the other account's files,
+// and their terminals restart.
+func liveSwitch(agent string) bool { return agent == "claude" }
+
+// selectAuth saves the selection, and reports whether it was a switch between
+// sign-ins that running boxes take without changing (see liveSwitch).
+func (s *Server) selectAuth(p api.AuthUseParams, method authMethod) (string, bool, error) {
 	s.keysMu.Lock()
 	defer s.keysMu.Unlock()
 	profile, err := s.resolveProfile(p.Profile)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	set, err := s.adapters()
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	a := set[p.Name]
 	if !selectsAuthMethod(a) {
-		return "", rpc.Errorf(rpc.Invalid, "%s does not support switching sign-in and API key", p.Name)
+		return "", false, rpc.Errorf(rpc.Invalid, "%s does not support switching sign-in and API key", p.Name)
 	}
 	methods, active, err := s.authMethods(profile, a)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if !slices.Contains(methods, method) {
-		return "", rpc.Errorf(rpc.NotFound, "%s has no %s in %s", p.Name, p.Method, profile)
+		return "", false, rpc.Errorf(rpc.NotFound, "%s has no %s in %s", p.Name, p.Method, profile)
+	}
+	live := false
+	if p.Account != "" {
+		cur, err := s.loadSignIn(profile, p.Name, primaryAccount)
+		if err != nil {
+			return "", false, err
+		}
+		if cur == nil || cur.label != p.Account {
+			next, err := s.storedSignIn(profile, p.Name, p.Account)
+			if err != nil {
+				return "", false, err
+			}
+			if err := s.activateSignIn(profile, p.Name, next, false); err != nil {
+				return "", false, err
+			}
+			s.loginWorks(profLogin(profile, p.Name))
+		}
+		live = active == signInMethod && liveSwitch(p.Name)
 	}
 	if active == method {
-		return profile, nil
+		return profile, live, nil
 	}
 	_, _, err = s.store.putLayerPart(activeAuthPart(profile, p.Name), -1, []byte(method))
-	return profile, err
+	return profile, live, err
 }
 
 // rewriteAuthBoxes applies the selected login like a profile move. Sleeping

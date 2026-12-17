@@ -75,6 +75,22 @@ hutch auth rm claude --api-key --profile work
 
 The Agents page in the console shows the same selection and lets you switch. New terminals use the newly active credential. Hutch lists running agents' terminals that need a restart. With `--restart`, each opens its conversation picker in a replacement terminal. Open shells retain their original environment, and sleeping boxes pick up the change when they wake. Removing the active API key activates the stored sign-in.
 
+#### Keep several sign-ins
+
+Claude, Codex, and Antigravity can keep a sign-in to each of several accounts in a profile, such as a personal and a work Claude subscription. `hutch login claude` with another account adds it beside the stored ones and makes it active; signing in again to a stored account updates that one. Accounts are told apart by what the provider says: the email, login or account ID in the ACCOUNT column of `hutch auth status`, which lists every sign-in and marks the active one.
+
+```sh
+hutch auth status --profile work
+hutch auth use claude work@example.com --profile work   # switch by account
+hutch auth rm claude --account me@example.com --profile work
+```
+
+`sign-in` in `hutch auth use` is the active sign-in. Removing the active sign-in makes another stored one active. Only the active sign-in is refreshed; another one is refreshed when it becomes active again, if it's due.
+
+Switching from one sign-in to another is live. Boxes only hold placeholders, so the keys proxy swaps in the other account's tokens: a running Claude uses the other account on its next request, with no restart and no files rewritten. Until the box next wakes, its files still describe the first account, so Claude Code's `/status` and the account it shows (`oauthAccount` in `~/.claude.json`) are the first one's while its requests are the other's. Codex sends the account ID from its `auth.json` with each request and its background server holds the login, and Antigravity's token file names its account, so for them a switch rewrites boxes' login files and lists the terminals to restart, as a switch to the API key does. Switching between a sign-in and the API key always rewrites boxes' files, as above.
+
+The Agents page in the console lists the same sign-ins, switches between them, signs in to another account, and removes one.
+
 OpenCode and pi retain simultaneous credentials for their providers.
 
 #### Move a box to another profile

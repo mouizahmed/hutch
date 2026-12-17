@@ -579,6 +579,18 @@ func (s *Server) storeRefresh(p *api.KeysRefreshedParams) error {
 	if err != nil {
 		return err
 	}
+	// A refresh that started before a switch to another of the agent's
+	// sign-ins is the one it was for: its refresh token may have rotated.
+	account := primaryAccount
+	if !refreshes(secrets, p.Changes) {
+		others, err := s.otherSignIns(prof, adapter)
+		if err != nil {
+			return err
+		}
+		if i := slices.IndexFunc(others, func(in *storedLogin) bool { return refreshes(in.secrets, p.Changes) }); i >= 0 {
+			account, secrets = others[i].slot, others[i].secrets
+		}
+	}
 	swaps := map[string]string{}
 	for _, c := range p.Changes {
 		if c.Old != "" {
@@ -595,7 +607,7 @@ func (s *Server) storeRefresh(p *api.KeysRefreshedParams) error {
 	for i := range secrets {
 		secrets[i].Placeholders = secrets[i].Placeholders[:min(len(secrets[i].Placeholders), keep)]
 	}
-	part := loginFilesPart(prof, adapter)
+	part := loginPart(prof, adapter, account, "files")
 	cur, err := s.store.layerPart(part)
 	if err != nil {
 		return err
@@ -608,7 +620,7 @@ func (s *Server) storeRefresh(p *api.KeysRefreshedParams) error {
 	if err := json.Unmarshal(cur.content, &files); err != nil {
 		return fmt.Errorf("%s's stored login: %w", p.Adapter, err)
 	}
-	meta, err := s.authMeta(prof, adapter)
+	meta, err := s.accountMeta(prof, adapter, account)
 	if err != nil {
 		return err
 	}
@@ -637,9 +649,9 @@ func (s *Server) storeRefresh(p *api.KeysRefreshedParams) error {
 	secretData, _ := json.Marshal(secrets)
 	metaData, _ := json.Marshal(meta)
 	return s.store.putLayerParts(map[string][]byte{
-		part:                         data,
-		loginKeysPart(prof, adapter): secretData,
-		authMetaPart(prof, adapter):  metaData,
+		part: data,
+		loginPart(prof, adapter, account, "keys"): secretData,
+		accountMetaPart(prof, adapter, account):   metaData,
 	})
 }
 
@@ -661,13 +673,14 @@ func (s *Server) boxKeys(ctx context.Context, w *workerConn, box string) error {
 		extra, err := s.authEnvForBox(creds)
 		set, adapterErr := s.adapters()
 		_, codex, methodErr := s.authMethods(keys.GrantProfile(creds), set["codex"])
+		marker, markerErr := s.codexAuthMarker(keys.GrantProfile(creds), codex)
 		s.keysMu.Unlock()
-		if err := errors.Join(err, adapterErr, methodErr); err != nil {
+		if err := errors.Join(err, adapterErr, methodErr, markerErr); err != nil {
 			return err
 		}
 		envLines = append(append(envLines, s.profileIDEnv(creds)), extra...)
-		if granted(creds, profLogin(keys.GrantProfile(creds), "codex")) && codex != "" {
-			envLines = append(envLines, "HUTCH_CODEX_AUTH="+string(codex))
+		if granted(creds, profLogin(keys.GrantProfile(creds), "codex")) && marker != "" {
+			envLines = append(envLines, "HUTCH_CODEX_AUTH="+marker)
 		}
 	}
 	env := strings.Join(envLines, "\n") + "\n"

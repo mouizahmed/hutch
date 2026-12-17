@@ -870,12 +870,18 @@ type AuthRmParams struct {
 	Name    string `json:"name"`
 	Kind    string `json:"kind,omitempty"`    // "provider", "api_key", "oauth", or "" (the login and key)
 	Profile string `json:"profile,omitempty"` // credential profile; "" is the default profile
+	// Account removes only the sign-in to this account. Without it, kind
+	// "oauth" removes the active sign-in. Another one becomes active.
+	Account string `json:"account,omitempty"`
 }
 
 type AuthUseParams struct {
 	Name    string `json:"name"`
 	Profile string `json:"profile,omitempty"`
 	Method  string `json:"method"` // "sign-in" or "api-key"
+	// Account picks one of the agent's sign-ins by its account label.
+	// It implies the sign-in method.
+	Account string `json:"account,omitempty"`
 }
 
 type AuthUseResult struct {

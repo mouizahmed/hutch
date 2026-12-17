@@ -125,17 +125,24 @@ GitHub accounts are apart from profiles: see hutch github.`,
 
 	var restart bool
 	useCmd := &cobra.Command{
-		Use:   "use <agent> <sign-in|api-key>",
+		Use:   "use <agent> <account|sign-in|api-key>",
 		Short: "Switch the active credential for an agent",
-		Args:  cobra.ExactArgs(2),
+		Long: `Switch the active credential for an agent: one of its sign-ins, by the
+account hutch auth status shows, or its API key. sign-in is the active sign-in.
+Switching between two sign-ins is live: running agents use the other account
+on their next request for Claude; Codex's and Antigravity's terminals restart.`,
+		Args: cobra.ExactArgs(2),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			var res api.AuthUseResult
 			p := api.AuthUseParams{Name: args[0], Method: args[1], Profile: profile}
+			if p.Method != "sign-in" && p.Method != "api-key" {
+				p.Method, p.Account = "sign-in", args[1]
+			}
 			if err := rpc.Call(ctx, sess, api.AuthUse, p, &res); err != nil {
 				return err
 			}
-			fmt.Printf("%s in %s now uses %s.\n", p.Name, res.Profile, p.Method)
-			command := fmt.Sprintf("hutch auth use %s %s --profile %s --restart", p.Name, p.Method, res.Profile)
+			fmt.Printf("%s in %s now uses %s.\n", p.Name, res.Profile, args[1])
+			command := fmt.Sprintf("hutch auth use %s %s --profile %s --restart", p.Name, args[1], res.Profile)
 			return restartAgents(ctx, sess, res.Restart, restart, false, command)
 		}),
 	}
@@ -202,6 +209,7 @@ GitHub accounts are apart from profiles: see hutch github.`,
 	setCmd.Flags().StringVar(&baseURLEnv, "base-url-env", "", "environment variable name for --base-url")
 
 	var rmProvider, rmAPIKey bool
+	var rmAccount string
 	rmCmd := &cobra.Command{
 		Use:   "rm <name>",
 		Short: "Remove a stored login, key, or provider from a profile and revoke it across workers",
@@ -213,8 +221,12 @@ GitHub accounts are apart from profiles: see hutch github.`,
 			} else if rmAPIKey {
 				kind = "api_key"
 			}
-			if err := rpc.Call(ctx, sess, api.AuthRm, api.AuthRmParams{Name: args[0], Kind: kind, Profile: profile}, nil); err != nil {
+			if err := rpc.Call(ctx, sess, api.AuthRm, api.AuthRmParams{Name: args[0], Kind: kind, Profile: profile, Account: rmAccount}, nil); err != nil {
 				return err
+			}
+			if rmAccount != "" {
+				fmt.Printf("Removed %s's sign-in to %s.\n", args[0], rmAccount)
+				return nil
 			}
 			fmt.Printf("Removed auth for %s.\n", args[0])
 			return nil
@@ -222,6 +234,7 @@ GitHub accounts are apart from profiles: see hutch github.`,
 	}
 	rmCmd.Flags().BoolVar(&rmProvider, "provider", false, "remove a custom provider")
 	rmCmd.Flags().BoolVar(&rmAPIKey, "api-key", false, "remove only the sealed API key and keep the sign-in")
+	rmCmd.Flags().StringVar(&rmAccount, "account", "", "remove only the sign-in to this account; if it's active, another one becomes active")
 
 	var (
 		oauthFlow     string

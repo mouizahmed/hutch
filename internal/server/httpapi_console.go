@@ -1404,7 +1404,7 @@ type authRemovedHTTPResponse struct {
 // a captured login; kind=provider names a provider.
 func (s *Server) httpAuthRm(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	q := r.URL.Query()
-	p := api.AuthRmParams{Name: strings.TrimSpace(q.Get("name")), Kind: q.Get("kind"), Profile: pathProfile(r)}
+	p := api.AuthRmParams{Name: strings.TrimSpace(q.Get("name")), Kind: q.Get("kind"), Profile: pathProfile(r), Account: q.Get("account")}
 	if p.Name == "" {
 		writeJSONError(w, http.StatusBadRequest, "name is required")
 		return
