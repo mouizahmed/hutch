@@ -524,7 +524,7 @@ func (s *Server) boxPlan(ctx context.Context, params json.RawMessage, _ *rpc.Out
 		return nil, err
 	}
 	n := need{memMiB: v.MemMiB, vcpus: v.VCPUs, class: src.Class, strict: true, version: v.Box}
-	creds, err := s.grantsFor(p.Credentials, p.Profile, p.FromBox, p.Project)
+	creds, err := s.grantsFor(ctx, p.Credentials, p.Profile, p.FromBox, p.Project)
 	if err != nil {
 		return nil, err
 	}

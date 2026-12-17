@@ -68,6 +68,28 @@ func normalizeTokenBoxes(raw []string) []string {
 	return out
 }
 
+// normalizeTokenProfiles checks the credential profiles a token is limited to:
+// nil is no limit, and stays apart from an empty list, which allows none.
+func (s *Server) normalizeTokenProfiles(raw, scopes []string) ([]string, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	if slices.Contains(scopes, "admin") {
+		return nil, rpc.Errorf(rpc.Invalid, "an admin token can't be limited to credential profiles, since it can change them; give it other scopes")
+	}
+	out := []string{}
+	for _, name := range raw {
+		if name = strings.TrimSpace(name); name == "" || slices.Contains(out, name) {
+			continue
+		}
+		if _, err := s.resolveProfile(name); err != nil {
+			return nil, err
+		}
+		out = append(out, name)
+	}
+	return out, nil
+}
+
 func parseTokenTTL(ttl string) (time.Duration, error) {
 	ttl = strings.TrimSpace(ttl)
 	if ttl == "" {
@@ -138,15 +160,24 @@ func (s *Server) createToken(p api.TokenCreateParams) (api.TokenCreateResult, er
 	if err != nil {
 		return api.TokenCreateResult{}, err
 	}
+	// Held until the token is stored, so a profile on its list can't be renamed
+	// or deleted in between.
+	s.keysMu.Lock()
+	defer s.keysMu.Unlock()
+	profiles, err := s.normalizeTokenProfiles(p.Profiles, scopes)
+	if err != nil {
+		return api.TokenCreateResult{}, err
+	}
 
 	now := time.Now().UTC().Truncate(time.Second)
 	tok := api.APIToken{
-		ID:      "tok_" + randomHex(6),
-		Name:    name,
-		Scopes:  scopes,
-		Boxes:   boxes,
-		Project: project,
-		Created: now,
+		ID:       "tok_" + randomHex(6),
+		Name:     name,
+		Scopes:   scopes,
+		Boxes:    boxes,
+		Project:  project,
+		Profiles: profiles,
+		Created:  now,
 	}
 	if ttl > 0 {
 		exp := now.Add(ttl)
@@ -241,6 +272,14 @@ func (s *store) createAPIToken(tok api.APIToken, hash string) error {
 	if err != nil {
 		return err
 	}
+	profiles := "" // no list
+	if tok.Profiles != nil {
+		data, err := json.Marshal(tok.Profiles)
+		if err != nil {
+			return err
+		}
+		profiles = string(data)
+	}
 	var expires sql.NullTime
 	if tok.Expires != nil {
 		expires = sql.NullTime{Time: tok.Expires.UTC(), Valid: true}
@@ -250,18 +289,18 @@ func (s *store) createAPIToken(tok api.APIToken, hash string) error {
 		sessInt = 1
 	}
 	_, err = s.exec(
-		`INSERT INTO api_tokens (id, name, hash, scopes, boxes, project, created, expires, session) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		tok.ID, tok.Name, hash, string(scopesJSON), string(boxesJSON), tok.Project, tok.Created.UTC(), expires, sessInt,
+		`INSERT INTO api_tokens (id, name, hash, scopes, boxes, project, profiles, created, expires, session) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		tok.ID, tok.Name, hash, string(scopesJSON), string(boxesJSON), tok.Project, profiles, tok.Created.UTC(), expires, sessInt,
 	)
 	return err
 }
 
 func scanAPIToken(row rowScanner) (api.APIToken, error) {
 	var tok api.APIToken
-	var scopesRaw, boxesRaw string
+	var scopesRaw, boxesRaw, profilesRaw string
 	var expires, lastUsed sql.NullTime
 	var sessInt int
-	if err := row.Scan(&tok.ID, &tok.Name, &scopesRaw, &boxesRaw, &tok.Project, &tok.Created, &expires, &lastUsed, &sessInt); err != nil {
+	if err := row.Scan(&tok.ID, &tok.Name, &scopesRaw, &boxesRaw, &tok.Project, &profilesRaw, &tok.Created, &expires, &lastUsed, &sessInt); err != nil {
 		return tok, err
 	}
 	tok.Session = sessInt != 0
@@ -273,6 +312,12 @@ func scanAPIToken(row rowScanner) (api.APIToken, error) {
 	}
 	if len(tok.Boxes) == 0 {
 		tok.Boxes = nil
+	}
+	if profilesRaw != "" {
+		// A list that can't be read must not become no limit.
+		if err := json.Unmarshal([]byte(profilesRaw), &tok.Profiles); err != nil {
+			return tok, err
+		}
 	}
 	if expires.Valid {
 		t := expires.Time.UTC()
@@ -286,7 +331,7 @@ func scanAPIToken(row rowScanner) (api.APIToken, error) {
 }
 
 func (s *store) listAPITokens() ([]api.APIToken, error) {
-	return queryAll(s.db, `SELECT id, name, scopes, boxes, project, created, expires, last_used, session FROM api_tokens ORDER BY created, id`,
+	return queryAll(s.db, `SELECT id, name, scopes, boxes, project, profiles, created, expires, last_used, session FROM api_tokens ORDER BY created, id`,
 		func(rows *sql.Rows) (api.APIToken, error) {
 			return scanAPIToken(rows)
 		})
@@ -305,7 +350,7 @@ func (s *store) deleteAPIToken(id string) error {
 
 func (s *store) lookupAPITokenByHash(hash string) (*api.APIToken, error) {
 	tok, err := scanAPIToken(s.db.QueryRow(
-		`SELECT id, name, scopes, boxes, project, created, expires, last_used, session FROM api_tokens WHERE hash = ?`, hash,
+		`SELECT id, name, scopes, boxes, project, profiles, created, expires, last_used, session FROM api_tokens WHERE hash = ?`, hash,
 	))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errTokenInvalid
@@ -314,6 +359,22 @@ func (s *store) lookupAPITokenByHash(hash string) (*api.APIToken, error) {
 		return nil, err
 	}
 	return &tok, nil
+}
+
+// tokenAllowsProfile reports whether the credential profiles a token is limited
+// to include profile now.
+func (s *store) tokenAllowsProfile(id, profile string) (bool, error) {
+	var raw string
+	err := s.db.QueryRow(`SELECT profiles FROM api_tokens WHERE id = ?`, id).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var profiles []string
+	err = json.Unmarshal([]byte(raw), &profiles)
+	return slices.Contains(profiles, profile), err
 }
 
 func (s *store) touchAPIToken(id string, at time.Time) {

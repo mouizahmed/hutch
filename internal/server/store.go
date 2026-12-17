@@ -188,6 +188,7 @@ CREATE TABLE IF NOT EXISTS api_tokens (
 	scopes    TEXT NOT NULL DEFAULT '[]',
 	boxes     TEXT NOT NULL DEFAULT '[]',
 	project   TEXT NOT NULL DEFAULT '',
+	profiles  TEXT NOT NULL DEFAULT '', -- credential profiles it may use, as JSON; '' is all, '[]' none
 	created   TIMESTAMP NOT NULL,
 	expires   TIMESTAMP,
 	last_used TIMESTAMP
@@ -347,6 +348,7 @@ var migrations = []string{
 	`ALTER TABLE workers ADD COLUMN ssh TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE api_tokens ADD COLUMN session INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE api_tokens ADD COLUMN project TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE api_tokens ADD COLUMN profiles TEXT NOT NULL DEFAULT ''`,
 	// A box's last git report (guestproto.GitStatus as JSON), so a sleeping box's
 	// unpushed work is still known after hutchd restarts.
 	`ALTER TABLE box_git ADD COLUMN status TEXT NOT NULL DEFAULT ''`,
@@ -978,8 +980,8 @@ func (s *store) projectAccounts() (map[string]string, error) {
 	return out, rows.Err()
 }
 
-// renameProfile moves a profile's parts (put and del), the grants of its boxes
-// and its projects to its new name, all or nothing.
+// renameProfile moves a profile's parts (put and del), the grants of its boxes,
+// its projects and the API tokens limited to it to its new name, all or nothing.
 func (s *store) renameProfile(from, to string, put map[string][]byte, del []string, grants map[string][]string) error {
 	return s.moveLayerParts(put, del, func(tx *sql.Tx) error {
 		for box, creds := range grants {
@@ -988,7 +990,24 @@ func (s *store) renameProfile(from, to string, put map[string][]byte, del []stri
 				return err
 			}
 		}
-		_, err := tx.Exec(`UPDATE projects SET profile = ? WHERE profile = ?`, to, from)
+		if _, err := tx.Exec(`UPDATE projects SET profile = ? WHERE profile = ?`, to, from); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE api_tokens SET profiles =
+			(SELECT json_group_array(CASE value WHEN ?1 THEN ?2 ELSE value END) FROM json_each(profiles))
+			WHERE instr(profiles, json_quote(?1))`, from, to)
+		return err
+	})
+}
+
+// removeProfile deletes a profile's parts and takes it off the API tokens
+// limited to it, with the catalog that no longer has it, all or nothing. A
+// token's list may end up empty, which allows no profile.
+func (s *store) removeProfile(name string, catalog []byte, del []string) error {
+	return s.moveLayerParts(map[string][]byte{profilesPart: catalog}, del, func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE api_tokens SET profiles =
+			(SELECT json_group_array(value) FROM json_each(profiles) WHERE value != ?1)
+			WHERE instr(profiles, json_quote(?1))`, name)
 		return err
 	})
 }

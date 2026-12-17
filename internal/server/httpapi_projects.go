@@ -331,7 +331,9 @@ func (s *sseOpStream) Error(err error) {
 // ID, its output and its result, as server-sent events or one JSON response.
 // The request ending stops the answer, not the operation.
 func (s *Server) runOp(w http.ResponseWriter, r *http.Request, kind, box string, status int, fn func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error)) {
-	op, err := s.startOp(kind, box, func(ctx context.Context, out *rpc.Out) (any, error) { return fn(ctx, out) })
+	op, err := s.startOp(kind, box, func(ctx context.Context, out *rpc.Out) (any, error) {
+		return fn(keepProfileLimit(ctx, r.Context()), out)
+	})
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -507,7 +509,11 @@ func (s *Server) httpProjectCreate(w http.ResponseWriter, r *http.Request, _ *ap
 		return
 	}
 	if req.Profile = strings.TrimSpace(req.Profile); req.Profile != "" {
-		if _, err := s.resolveProfile(req.Profile); err != nil {
+		_, err := s.resolveProfile(req.Profile)
+		if err == nil {
+			err = s.allowProfile(r.Context(), req.Profile)
+		}
+		if err != nil {
 			writeErr(w, err)
 			return
 		}

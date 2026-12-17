@@ -214,7 +214,7 @@ func TestGrantsFor(t *testing.T) {
 		{"missing profile", []string{"*"}, "nope", "", "", nil, false},
 		{"mixed profiles", []string{"work:gh", "ci:claude"}, "", "", "", nil, false},
 	} {
-		got, err := s.grantsFor(tc.creds, tc.profile, tc.source, tc.project)
+		got, err := s.grantsFor(t.Context(), tc.creds, tc.profile, tc.source, tc.project)
 		if (err == nil) != tc.ok || !slices.Equal(got, tc.want) || (got == nil) != (tc.want == nil) {
 			t.Errorf("%s: grantsFor = %#v, %v; want %#v ok=%v", tc.name, got, err, tc.want, tc.ok)
 		}

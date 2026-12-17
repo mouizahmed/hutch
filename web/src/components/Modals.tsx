@@ -921,6 +921,22 @@ export function DeleteBoxModal({
 
 const SCOPES = ["boxes:read", "boxes:write", "exec", "run", "events", "logins", "admin"] as const;
 
+function KeyChip({ label, on, disabled, onClick }: { label: string; on: boolean; disabled?: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      disabled={disabled}
+      onClick={onClick}
+      className={`rounded-[2px] border px-2.5 py-1 font-mono text-[11.5px] ${
+        on ? "border-accent-line bg-accent-bg text-ink" : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
+      } disabled:opacity-35`}
+    >
+      {label}
+    </button>
+  );
+}
+
 export function CreateKeyModal({
   lockedBox,
   onClose,
@@ -934,9 +950,20 @@ export function CreateKeyModal({
   const [scopes, setScopes] = useState<string[]>(["boxes:read", "exec"]);
   const [boxesRaw, setBoxesRaw] = useState(lockedBox ?? "");
   const [ttl, setTtl] = useState("720h");
+  // The credential profiles the key is limited to; none picked is all of them.
+  const [allProfiles, setAllProfiles] = useState<CredentialProfile[]>([]);
+  const [profiles, setProfiles] = useState<string[]>([]);
+  const grantsLogins = scopes.includes("logins") && !scopes.includes("admin");
   const { busy: submitting, error, run } = useAction();
   const [minted, setMinted] = useState<{ token: APIToken; secret: string } | null>(null);
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    api.listProfiles().then(
+      (res) => setAllProfiles(res.profiles),
+      () => setAllProfiles([]),
+    );
+  }, []);
 
   const toggleScope = (s: string) => {
     if (lockedBox && s === "admin") return;
@@ -957,6 +984,7 @@ export function CreateKeyModal({
         name: name.trim(),
         scopes,
         boxes: boxes.length > 0 ? boxes : undefined,
+        profiles: grantsLogins && profiles.length > 0 ? profiles : undefined,
         ttl: ttl.trim() || undefined,
       });
       setMinted(res);
@@ -1029,25 +1057,27 @@ export function CreateKeyModal({
             <div className="flex flex-wrap gap-1.5">
               {SCOPES.map((s) => {
                 const disabled = Boolean(lockedBox && s === "admin");
-                const on = scopes.includes(s);
-                return (
-                  <button
-                    key={s}
-                    type="button"
-                    disabled={disabled}
-                    onClick={() => toggleScope(s)}
-                    className={`rounded-[2px] border px-2.5 py-1 font-mono text-[11.5px] ${
-                      on
-                        ? "border-accent-line bg-accent-bg text-ink"
-                        : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
-                    } disabled:opacity-35`}
-                  >
-                    {s}
-                  </button>
-                );
+                return <KeyChip key={s} label={s} on={scopes.includes(s)} disabled={disabled} onClick={() => toggleScope(s)} />;
               })}
             </div>
           </div>
+
+          {grantsLogins && allProfiles.length > 0 && (
+            <div>
+              <div className="mb-1.5 text-[11.5px] font-medium text-ink-2">Credential profiles its boxes may use</div>
+              <div className="flex flex-wrap gap-1.5">
+                <KeyChip label="all" on={profiles.length === 0} onClick={() => setProfiles([])} />
+                {allProfiles.map(({ name: p }) => (
+                  <KeyChip
+                    key={p}
+                    label={p}
+                    on={profiles.includes(p)}
+                    onClick={() => setProfiles((prev) => (prev.includes(p) ? prev.filter((x) => x !== p) : [...prev, p]))}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-3">
             <div>

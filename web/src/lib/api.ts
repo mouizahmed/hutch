@@ -846,6 +846,8 @@ export interface APIToken {
   scopes: string[];
   boxes?: string[];
   project?: string;
+  /** Credential profiles whose logins it may give boxes: absent is all of them, and empty none. */
+  profiles?: string[];
   session?: boolean;
   created: string;
   expires?: string;
@@ -1676,7 +1678,7 @@ export class HutchAPI {
     const qs = box ? `?box=${encodeURIComponent(box)}` : "";
     return this.request<APIToken[]>(`/v1/tokens${qs}`);
   }
-  createToken(body: { name: string; scopes: string[]; boxes?: string[] | undefined; ttl?: string | undefined }) {
+  createToken(body: { name: string; scopes: string[]; boxes?: string[] | undefined; profiles?: string[] | undefined; ttl?: string | undefined }) {
     return this.request<{ token: APIToken; secret: string }>("/v1/tokens", {
       method: "POST",
       body: JSON.stringify(body),

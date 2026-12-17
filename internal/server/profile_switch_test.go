@@ -54,7 +54,7 @@ func TestProjectBoxIgnoresTemplateProfile(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := s.grantsFor(logins, req.Profile, "", req.Project)
+		got, err := s.grantsFor(t.Context(), logins, req.Profile, "", req.Project)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -101,7 +101,7 @@ func TestRemoveProfileOfTemplateVersion(t *testing.T) {
 		t.Fatalf("version's profile = %q after it was deleted", got)
 	}
 	for _, source := range []string{"", "app-v1"} {
-		got, err := s.grantsFor([]string{"*"}, "", source, "github.com/me/app")
+		got, err := s.grantsFor(t.Context(), []string{"*"}, "", source, "github.com/me/app")
 		if err != nil || !slices.Equal(got, []string{"default:*"}) {
 			t.Fatalf("box from %q = %v, %v", source, got, err)
 		}
@@ -236,7 +236,7 @@ func TestProfileChangedDuringLogin(t *testing.T) {
 	if parts, _ := s.store.layerParts(profileParts("job")); len(parts) != 0 {
 		t.Fatalf("deleted profile still has %v", parts)
 	}
-	if err := s.grantBox("b1", []string{"job:*"}); rpc.KindOf(err) != rpc.NotFound {
+	if err := s.grantBox(t.Context(), "b1", []string{"job:*"}); rpc.KindOf(err) != rpc.NotFound {
 		t.Fatalf("box in a deleted profile = %v", err)
 	}
 }

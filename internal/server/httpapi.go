@@ -312,6 +312,8 @@ func writeErr(w http.ResponseWriter, err error) {
 		status = http.StatusConflict
 	case rpc.Invalid:
 		status = http.StatusBadRequest
+	case rpc.Forbidden:
+		status = http.StatusForbidden
 	case rpc.Unavailable:
 		status = http.StatusServiceUnavailable
 	case "":
@@ -418,7 +420,7 @@ func (s *Server) auth(scope string, box, query bool, fn authedHandler) http.Hand
 				}
 			}
 		}
-		fn(w, r, tok)
+		fn(w, r.WithContext(limitProfiles(r.Context(), tok)), tok)
 	}
 }
 
@@ -846,8 +848,8 @@ func (s *Server) createBoxIdempotent(ctx context.Context, tok *api.APIToken, key
 // createBoxWithThread creates the box and starts the requested terminal in it,
 // for POST /v1/boxes and hutch_create_box alike.
 func (s *Server) createBoxWithThread(ctx context.Context, tok *api.APIToken, req createBoxHTTPRequest) (createBoxHTTPResponse, int, error) {
-	if err := s.validateCreateThread(req.Thread, s.requestProfile(req)); err != nil {
-		return createBoxHTTPResponse{}, http.StatusBadRequest, err
+	if status, err := s.validateCreateThread(ctx, req.Thread, s.requestProfile(req)); err != nil {
+		return createBoxHTTPResponse{}, status, err
 	}
 	box, status, err := s.createBoxFromReq(ctx, tok, req)
 	if err != nil {
@@ -1665,7 +1667,7 @@ func (s *Server) httpMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	backend := &tokenMCPBackend{s: s, tok: tok}
-	mcpserver.New(backend, version.String()).HTTPHandler().ServeHTTP(w, r)
+	mcpserver.New(backend, version.String()).HTTPHandler().ServeHTTP(w, r.WithContext(limitProfiles(r.Context(), tok)))
 }
 
 // mcpMessage answers one MCP message from the CLI (hutch mcp), which acts
@@ -1743,7 +1745,7 @@ func (b *tokenMCPBackend) ListModels(ctx context.Context, profile string) (any, 
 	return b.s.modelLists(ctx, profile)
 }
 
-func (b *tokenMCPBackend) ListProfiles(context.Context) ([]mcpserver.ProfileInfo, error) {
+func (b *tokenMCPBackend) ListProfiles(ctx context.Context) ([]mcpserver.ProfileInfo, error) {
 	if err := b.checkScope("boxes:read"); err != nil {
 		return nil, err
 	}
@@ -1756,6 +1758,9 @@ func (b *tokenMCPBackend) ListProfiles(context.Context) ([]mcpserver.ProfileInfo
 	}
 	out := make([]mcpserver.ProfileInfo, 0, len(res.Profiles))
 	for _, p := range res.Profiles {
+		if b.s.allowProfile(ctx, p.Name) != nil {
+			continue
+		}
 		out = append(out, mcpserver.ProfileInfo{Name: p.Name, Default: p.Default, DefaultAgent: b.s.profileDefaultAgent(p.Name), Models: p.Models})
 	}
 	return out, nil

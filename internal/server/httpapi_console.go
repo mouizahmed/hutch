@@ -762,6 +762,10 @@ func (s *Server) forkBoxFromReq(ctx context.Context, tok *api.APIToken, srcID st
 	if err != nil {
 		return api.Box{}, status, err
 	}
+	// Nor is it for a profile the token may not use.
+	if _, err := s.grantsFor(ctx, logins, req.Profile, srcID, ""); err != nil {
+		return api.Box{}, 0, err
+	}
 
 	// Checkpoint a running box first when from == "now" (or default for running boxes)
 	// so the CoW clone captures current disk & memory state.
@@ -1433,6 +1437,9 @@ func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.A
 		set = agents.Builtin()
 	}
 	prof, err := s.resolveProfile(r.URL.Query().Get("profile"))
+	if err == nil {
+		err = s.allowProfile(r.Context(), prof)
+	}
 	if err != nil {
 		writeErr(w, err)
 		return

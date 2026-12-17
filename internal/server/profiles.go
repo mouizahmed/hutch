@@ -255,8 +255,9 @@ func (s *Server) pickProfile(asked, source, project string) (string, api.Profile
 	return s.projectBoxProfile(project)
 }
 
-// grantsFor qualifies requested grants with the profile a box takes (pickProfile).
-func (s *Server) grantsFor(creds []string, profile, source, project string) ([]string, error) {
+// grantsFor qualifies requested grants with the profile a box takes
+// (pickProfile), and refuses one the request's token may not use.
+func (s *Server) grantsFor(ctx context.Context, creds []string, profile, source, project string) ([]string, error) {
 	if creds == nil {
 		return nil, nil
 	}
@@ -274,7 +275,42 @@ func (s *Server) grantsFor(creds []string, profile, source, project string) ([]s
 			return nil, err
 		}
 	}
-	return qualifyGrants(creds, p)
+	if creds, err = qualifyGrants(creds, p); err != nil || len(creds) == 0 {
+		return creds, err
+	}
+	return creds, s.allowProfile(ctx, p)
+}
+
+// profileLimitKey holds the ID of the API token a request came with, when the
+// token is limited to certain credential profiles.
+type profileLimitKey struct{}
+
+// limitProfiles makes what's done with ctx keep to tok's credential profiles.
+func limitProfiles(ctx context.Context, tok *api.APIToken) context.Context {
+	if tok.Profiles == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, profileLimitKey{}, tok.ID)
+}
+
+// keepProfileLimit gives an operation's ctx the limit of the request it's for.
+func keepProfileLimit(ctx, request context.Context) context.Context {
+	return context.WithValue(ctx, profileLimitKey{}, request.Value(profileLimitKey{}))
+}
+
+// allowProfile refuses a credential profile ctx's token may not use. The list
+// is read again each time, since renaming or deleting a profile changes it. A
+// token deleted meanwhile may use none.
+func (s *Server) allowProfile(ctx context.Context, profile string) error {
+	id, limited := ctx.Value(profileLimitKey{}).(string)
+	if !limited {
+		return nil
+	}
+	allowed, err := s.store.tokenAllowsProfile(id, profile)
+	if err == nil && !allowed {
+		err = rpc.Errorf(rpc.Forbidden, "forbidden: this token can't use credential profile %q", profile)
+	}
+	return err
 }
 
 func (s *Server) profileList(_ context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
@@ -453,8 +489,9 @@ func (s *Server) profileUpdate(ctx context.Context, params json.RawMessage, _ *r
 	return s.updateProfile(ctx, p)
 }
 
-// updateProfile renames a profile, moving its logins and the boxes, projects
-// and GitHub accounts that take it, and sets its defaults.
+// updateProfile renames a profile, moving its logins, the boxes, projects and
+// GitHub accounts that take it and the API tokens limited to it, and sets its
+// defaults.
 func (s *Server) updateProfile(ctx context.Context, p api.ProfileParams) (api.CredentialProfile, error) {
 	name := strings.TrimSpace(p.Name)
 	to := strings.TrimSpace(p.Rename)
@@ -612,11 +649,8 @@ func (s *Server) removeProfile(ctx context.Context, name string) error {
 	for part := range parts {
 		del = append(del, part)
 	}
-	err = s.store.deleteLayerParts(del)
-	if err == nil {
-		c.Profiles = slices.Delete(c.Profiles, i, i+1)
-		err = s.putProfileCatalog(c)
-	}
+	c.Profiles = slices.Delete(c.Profiles, i, i+1)
+	err = s.store.removeProfile(name, c.encode(), del)
 	s.keysMu.Unlock()
 	if err != nil {
 		return err

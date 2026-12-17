@@ -56,11 +56,12 @@ func apiCommands() *cobra.Command {
 	}
 
 	var (
-		createScopes  []string
-		createBoxes   []string
-		createProject string
-		createTTL     string
-		createJSON    bool
+		createScopes   []string
+		createBoxes    []string
+		createProject  string
+		createProfiles []string
+		createTTL      string
+		createJSON     bool
 	)
 	tokenCreateCmd := &cobra.Command{
 		Use:   "create <name>",
@@ -69,11 +70,12 @@ func apiCommands() *cobra.Command {
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			var res api.TokenCreateResult
 			err := rpc.Call(ctx, sess, api.TokenCreate, api.TokenCreateParams{
-				Name:    args[0],
-				Scopes:  createScopes,
-				Boxes:   createBoxes,
-				Project: createProject,
-				TTL:     createTTL,
+				Name:     args[0],
+				Scopes:   createScopes,
+				Boxes:    createBoxes,
+				Project:  createProject,
+				Profiles: createProfiles,
+				TTL:      createTTL,
 			}, &res)
 			if err != nil {
 				return err
@@ -94,6 +96,7 @@ func apiCommands() *cobra.Command {
 			} else {
 				fmt.Println("  Boxes:   all")
 			}
+			fmt.Printf("  Profiles: %s\n", tokenProfiles(res.Token.Profiles, "all", ", "))
 			if res.Token.Expires != nil && !res.Token.Expires.IsZero() {
 				fmt.Printf("  Expires: %s\n", res.Token.Expires.UTC().Format(time.RFC3339))
 			}
@@ -104,6 +107,7 @@ func apiCommands() *cobra.Command {
 	tokenCreateCmd.Flags().StringSliceVar(&createScopes, "scopes", []string{"admin"}, "comma-separated scopes: admin, boxes:read, boxes:write, exec, run, events, logins")
 	tokenCreateCmd.Flags().StringSliceVar(&createBoxes, "boxes", nil, "optional box ID allowlist (default: all boxes)")
 	tokenCreateCmd.Flags().StringVar(&createProject, "project", "", "optional project slug or repo (default: all projects)")
+	tokenCreateCmd.Flags().StringSliceVar(&createProfiles, "profiles", nil, "optional credential profiles whose logins it may give boxes; not for admin tokens (default: all profiles)")
 	tokenCreateCmd.Flags().StringVar(&createTTL, "ttl", "", "optional expiration duration, like 24h or 720h")
 	tokenCreateCmd.Flags().BoolVar(&createJSON, "json", false, "print as JSON")
 
@@ -128,7 +132,7 @@ func apiCommands() *cobra.Command {
 				fmt.Println("No API tokens configured. Create one with: hutch api token create <name>")
 				return nil
 			}
-			return writeTable("ID\tNAME\tSCOPES\tPROJECT\tBOXES\tEXPIRES\tLAST USED", func(w io.Writer) {
+			return writeTable("ID\tNAME\tSCOPES\tPROJECT\tBOXES\tPROFILES\tEXPIRES\tLAST USED", func(w io.Writer) {
 				for _, t := range tokens {
 					project := "*"
 					if t.Project != "" {
@@ -150,8 +154,8 @@ func apiCommands() *cobra.Command {
 					if t.LastUsed != nil && !t.LastUsed.IsZero() {
 						lastUsed = ago(*t.LastUsed)
 					}
-					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-						t.ID, t.Name, strings.Join(t.Scopes, ","), project, boxes, exp, lastUsed)
+					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+						t.ID, t.Name, strings.Join(t.Scopes, ","), project, boxes, tokenProfiles(t.Profiles, "*", ","), exp, lastUsed)
 				}
 			})
 		}),
@@ -175,6 +179,18 @@ func apiCommands() *cobra.Command {
 	tokenCmd.AddCommand(tokenCreateCmd, tokenListCmd, tokenRmCmd)
 	apiCmd.AddCommand(statusCmd, tokenCmd)
 	return apiCmd
+}
+
+// tokenProfiles shows the credential profiles a token may use: all without a
+// list, "none" for an empty one.
+func tokenProfiles(profiles []string, all, sep string) string {
+	switch {
+	case profiles == nil:
+		return all
+	case len(profiles) == 0:
+		return "none"
+	}
+	return strings.Join(profiles, sep)
 }
 
 func webCommand() *cobra.Command {
