@@ -421,6 +421,24 @@ export function AgentsTabs({
   );
 }
 
+function UseCredentialButton({ entry, disabled, onUse }: {
+  entry: AuthEntry;
+  disabled: boolean;
+  onUse: () => void;
+}) {
+  if (entry.active) return <span className="text-[12.5px] font-medium text-ink">Active</span>;
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onUse}
+      className="inline-flex h-8 items-center rounded-[2px] border border-line-2 bg-bg px-3.5 text-[12.5px] font-medium text-ink hover:bg-surface-2 disabled:opacity-50"
+    >
+      {entry.kind === "api_key" ? "Use API key" : "Use sign-in"}
+    </button>
+  );
+}
+
 export function AgentsAuthCards({
   agents,
   entries,
@@ -433,6 +451,7 @@ export function AgentsAuthCards({
   onSealed,
   onAddProvider,
   onRemove,
+  onUseAuth,
   modelLists,
   onSetDefaultAgent,
   onSetDefaultModel,
@@ -451,11 +470,21 @@ export function AgentsAuthCards({
   /** Opens the custom provider form. */
   onAddProvider: () => void;
   onRemove: (entry: AuthEntry) => void;
+  onUseAuth: (agent: string, method: "sign-in" | "api-key") => Promise<void>;
   /** The models each login lists (GET /v1/models); null while they load. */
   modelLists: ModelList[] | null;
   onSetDefaultAgent: (agent: string) => Promise<void>;
   onSetDefaultModel: (agent: string, model: string) => Promise<void>;
 }) {
+  const [switching, setSwitching] = useState(false);
+  const useAuth = async (agent: string, method: "sign-in" | "api-key") => {
+    setSwitching(true);
+    try {
+      await onUseAuth(agent, method);
+    } finally {
+      setSwitching(false);
+    }
+  };
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
 
   const toggle = (name: string) => {
@@ -529,6 +558,7 @@ export function AgentsAuthCards({
           // name (OpenCode's ChatGPT login and its Anthropic key), told apart by kind.
           const oauthEntry = agentEntries.find((e) => e.name === agent.name && e.kind === "oauth");
           const apiKeyEntry = agentEntries.find((e) => e.name === agent.name && e.kind === "api_key");
+          const canSwitch = spec.mode === "single" && Boolean(oauthEntry?.active || apiKeyEntry?.active);
           const defaultEntry =
             (oauthEntry && oauthEntry.health !== "missing" ? oauthEntry : undefined) ??
             apiKeyEntry ??
@@ -559,8 +589,8 @@ export function AgentsAuthCards({
           });
           const extraProviders = compatibleProviders.filter((p) => !matchedPresetProviders.has(p.name));
 
-          const totalRequests =
-            agentEntries.reduce((sum, e) => sum + requestCount(usage, e.name), 0);
+          const totalRequests = [...new Set(agentEntries.map((entry) => entry.name))]
+            .reduce((sum, name) => sum + requestCount(usage, name), 0);
 
           // Summary text & status dot for the collapsed header row.
           const totalMethods =
@@ -589,7 +619,7 @@ export function AgentsAuthCards({
               summary = `0 of ${totalMethods} enabled`;
             }
           } else {
-            if (oauthEntry && oauthEntry.health !== "missing") {
+            if (oauthEntry && oauthEntry.health !== "missing" && !apiKeyEntry?.active) {
               dotState = oauthEntry.health;
               summary =
                 isHealthy(oauthEntry)
@@ -650,7 +680,7 @@ export function AgentsAuthCards({
                     {spec.oauth && (canOAuth || oauthEntry) && (
                       <div
                         className={`flex flex-wrap items-center justify-between gap-3 px-5 py-2 ${
-                          oauthEntry && isHealthy(oauthEntry) ? "bg-accent-bg" : "bg-surface"
+                          oauthEntry && (canSwitch ? oauthEntry.active : isHealthy(oauthEntry)) ? "bg-accent-bg" : "bg-surface"
                         }`}
                       >
                         <div className="flex min-w-0 items-center gap-2.5">
@@ -675,6 +705,13 @@ export function AgentsAuthCards({
                                 Sign in
                               </button>
                             )}
+                          {canSwitch && oauthEntry && oauthEntry.health !== "missing" && (
+                            <UseCredentialButton
+                              entry={oauthEntry}
+                              disabled={switching}
+                              onUse={() => void useAuth(agent.name, "sign-in")}
+                            />
+                          )}
                           {oauthEntry && oauthEntry.health !== "missing" && (
                             <RemoveIconButton
                               entry={oauthEntry}
@@ -723,7 +760,7 @@ export function AgentsAuthCards({
                     {spec.apiKey && (
                       <div
                         className={`flex flex-wrap items-center justify-between gap-3 px-5 py-2 ${
-                          apiKeyEntry && isHealthy(apiKeyEntry) ? "bg-accent-bg" : "bg-surface"
+                          apiKeyEntry && (canSwitch ? apiKeyEntry.active : isHealthy(apiKeyEntry)) ? "bg-accent-bg" : "bg-surface"
                         }`}
                       >
                         <div className="flex min-w-0 items-center gap-2.5">
@@ -733,6 +770,13 @@ export function AgentsAuthCards({
                           )}
                         </div>
                         <div className="flex items-center gap-3">
+                          {canSwitch && apiKeyEntry && (
+                            <UseCredentialButton
+                              entry={apiKeyEntry}
+                              disabled={switching}
+                              onUse={() => void useAuth(agent.name, "api-key")}
+                            />
+                          )}
                           {!apiKeyEntry && spec.apiKey.linkHref && (
                             <ExternalLinkHint label={spec.apiKey.linkLabel} href={spec.apiKey.linkHref} />
                           )}

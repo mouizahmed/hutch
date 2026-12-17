@@ -490,9 +490,6 @@ func (s *Server) refreshLogins(ctx context.Context, w *workerConn, box string) (
 // the profile it's in. Writes to one box are ordered, so the last one has its
 // latest profile.
 func (s *Server) writeLogins(ctx context.Context, w *workerConn, box string) error {
-	if err := s.boxKeys(ctx, w, box); err != nil {
-		return fmt.Errorf("point it at its keys proxy: %w", err)
-	}
 	defer s.loginWrites.lock(box)()
 	creds, err := s.store.boxCredentials(box)
 	if err != nil {
@@ -500,6 +497,9 @@ func (s *Server) writeLogins(ctx context.Context, w *workerConn, box string) err
 	}
 	if err := s.dropOtherLogins(ctx, w, box, creds); err != nil {
 		return err
+	}
+	if err := s.boxKeys(ctx, w, box); err != nil {
+		return fmt.Errorf("point it at its keys proxy: %w", err)
 	}
 	files, err := s.boxFiles(creds)
 	if err != nil || len(files) == 0 {

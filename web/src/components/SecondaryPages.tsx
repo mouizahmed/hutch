@@ -1693,6 +1693,18 @@ export function AgentsPage({
     }
   };
 
+  const useAuth = async (name: string, method: "sign-in" | "api-key") => {
+    try {
+      const result = await api.useAuth(name, method, profile);
+      const terminals = result.restart.map((thread) => `${thread.box}/${thread.n}`);
+      const restart = terminals.length ? ` Restart ${terminals.join(", ")} to use it there.` : "";
+      onNotify(`${name} in ${profile} now uses ${method}.${restart}`);
+    } catch (err) {
+      onNotify(errText(err, "Failed to switch credentials"));
+    }
+    await load();
+  };
+
   const remove = async (e: AuthEntry) => {
     const how = removalOf(e);
     if (!how || !window.confirm(how.confirm)) return;
@@ -1771,6 +1783,7 @@ export function AgentsPage({
         }}
         onAddProvider={() => setAddingProvider(true)}
         onRemove={(entry) => void remove(entry)}
+        onUseAuth={useAuth}
         modelLists={modelLists}
         onSetDefaultAgent={setDefaultAgent}
         onSetDefaultModel={setDefaultModel}

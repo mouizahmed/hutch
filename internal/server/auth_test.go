@@ -865,7 +865,7 @@ func TestClaudeHostLogin(t *testing.T) {
 
 	s := newTestServer(t)
 	s.authHTTPClient = prov.Client()
-	// A sealed API key is superseded by the new login, as with a captured one.
+	// Sign in after sealing a key. Both credentials stay in the profile.
 	raw, _ := json.Marshal(api.AuthSetParams{Name: "claude", APIKey: "sk-ant-api03-oldkey1234567890"})
 	if _, err := s.authSet(t.Context(), raw, nil); err != nil {
 		t.Fatal(err)
@@ -929,7 +929,7 @@ func TestClaudeHostLogin(t *testing.T) {
 		t.Fatalf("oauthAccount = %v", acct)
 	}
 
-	// Boxes get placeholders; the sealed API key is gone.
+	// Boxes get the active sign-in as placeholders.
 	boxFiles, err := s.boxFiles([]string{"default:claude"})
 	if err != nil {
 		t.Fatal(err)
@@ -943,8 +943,18 @@ func TestClaudeHostLogin(t *testing.T) {
 	}
 	st, _ := s.authStatus(t.Context(), nil, nil)
 	stJSON, _ := json.Marshal(st)
-	if strings.Contains(string(stJSON), `"api_key"`) || strings.Contains(string(stJSON), "real") {
+	var claude []api.AuthEntry
+	for _, e := range st.(api.AuthStatusResult).Entries {
+		if e.Name == "claude" {
+			claude = append(claude, e)
+		}
+	}
+	if len(claude) != 2 || claude[0].Kind != "api_key" || claude[0].Active ||
+		claude[1].Kind != "oauth" || !claude[1].Active || strings.Contains(string(stJSON), "real") {
 		t.Fatalf("status after login = %s", stJSON)
+	}
+	if env, err := s.authEnvForBox([]string{"default:claude"}); err != nil || len(env) != 0 {
+		t.Fatalf("API key environment after login = %v, %v", env, err)
 	}
 }
 
@@ -1202,7 +1212,7 @@ func TestAgyHostLogin(t *testing.T) {
 	if gotSettings["modelProvider"] != "" {
 		t.Fatalf("OAuth mode settings = %v, want empty modelProvider", gotSettings)
 	}
-	// API key record was superseded by OAuth login.
+	// The stored key is inactive, so it is absent from the box environment.
 	if envAfter, _ := s.authEnvForBox([]string{"default:agy"}); len(envAfter) != 0 {
 		t.Fatalf("expected API key env cleared after OAuth login, got %v", envAfter)
 	}

@@ -397,6 +397,11 @@ func (s *Server) authRecordFor(p *api.AuthSetParams) (authRecord, error) {
 // proxies and boxes.
 func (s *Server) storeAuth(ctx context.Context, rec authRecord, apiKey string) (api.AuthEntry, error) {
 	id := rec.ID
+	set, err := s.adapters()
+	if err != nil {
+		return api.AuthEntry{}, err
+	}
+	selects := rec.Kind == "api_key" && !rec.Slot && selectsAuthMethod(set[rec.Adapter])
 	s.keysMu.Lock()
 	prof, err := s.resolveProfile(s.currentProfile(rec.Profile))
 	if err != nil {
@@ -427,22 +432,29 @@ func (s *Server) storeAuth(ctx context.Context, rec authRecord, apiKey string) (
 		authRecordPart(prof, id): recBytes,
 		authKeysPart(prof, id):   secBytes,
 	}
+	if selects {
+		updates[activeAuthPart(prof, id)] = []byte(apiKeyMethod)
+	}
 	err = s.store.putLayerParts(updates)
 	s.keysMu.Unlock()
 	if err != nil {
 		return api.AuthEntry{}, err
 	}
-	s.loginWorks(profLogin(prof, id))
-	s.pushKeys(ctx, nil)
-	if id == "agy" {
-		s.pushLogin(ctx, prof, id)
+	if !selects {
+		s.loginWorks(profLogin(prof, id))
 	}
-	s.pushAuthEnv(ctx, rec.grantLogin())
+	s.pushKeys(ctx, nil)
+	if selects {
+		s.pushSelectedAuth(ctx, prof, id)
+	} else {
+		s.pushAuthEnv(ctx, rec.grantLogin())
+	}
 	return api.AuthEntry{
 		Name:     rec.ID,
 		Adapter:  rec.Adapter,
 		Profile:  prof,
 		Kind:     rec.Kind,
+		Active:   selects,
 		Health:   auth.HealthAPIKey,
 		Protocol: rec.Protocol,
 		Env:      rec.Env,
@@ -461,37 +473,51 @@ func (s *Server) authRm(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 	if err != nil {
 		return nil, err
 	}
-	prof, err := s.resolveProfile(p.Profile)
+	set, err := s.adapters()
 	if err != nil {
 		return nil, err
 	}
+	selects := selectsAuthMethod(set[id])
 	s.keysMu.Lock()
+	prof, err := s.resolveProfile(p.Profile)
+	if err != nil {
+		s.keysMu.Unlock()
+		return nil, err
+	}
 	grant := profLogin(prof, id)
-	if prev, _ := s.authRecord(prof, id); prev != nil {
+	prev, err := s.authRecord(prof, id)
+	if err != nil {
+		s.keysMu.Unlock()
+		return nil, err
+	}
+	var keysToDelete []string
+	if prev != nil {
 		grant = prev.grantLogin()
+		if p.Kind == "" || p.Kind == prev.Kind {
+			keysToDelete = append(keysToDelete, authRecordPart(prof, id), authKeysPart(prof, id))
+		}
 	}
-	keysToDelete := []string{
-		authRecordPart(prof, id),
-		authKeysPart(prof, id),
+	if p.Kind == "" || p.Kind == "oauth" {
+		keysToDelete = append(keysToDelete, authMetaPart(prof, id), loginFilesPart(prof, id), loginKeysPart(prof, id))
 	}
-	if p.Kind != "api_key" {
-		keysToDelete = append(keysToDelete,
-			authMetaPart(prof, id),
-			loginFilesPart(prof, id),
-			loginKeysPart(prof, id),
-		)
+	// At most one method remains, so it becomes active by default.
+	if selects {
+		keysToDelete = append(keysToDelete, activeAuthPart(prof, id))
 	}
 	err = s.store.deleteLayerParts(keysToDelete)
 	s.keysMu.Unlock()
 	if err != nil {
 		return nil, err
 	}
-	s.loginWorks(profLogin(prof, id))
-	s.pushKeys(ctx, nil)
-	if id == "agy" {
-		s.pushLogin(ctx, prof, "agy")
+	if p.Kind != "api_key" {
+		s.loginWorks(profLogin(prof, id))
 	}
-	s.pushAuthEnv(ctx, grant)
+	s.pushKeys(ctx, nil)
+	if selects {
+		s.pushSelectedAuth(ctx, prof, id)
+	} else {
+		s.pushAuthEnv(ctx, grant)
+	}
 	return nil, nil
 }
 
@@ -499,6 +525,10 @@ func (s *Server) authRm(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 // file-less OAuth logins and custom providers.
 func (s *Server) authLogins() ([]keys.Login, error) {
 	recs, err := s.allAuthRecords()
+	if err != nil {
+		return nil, err
+	}
+	recs, err = s.activeAuthRecords(recs)
 	if err != nil {
 		return nil, err
 	}
@@ -637,7 +667,8 @@ func (s *Server) grantedRecords(creds []string) ([]authRecord, error) {
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(recs, func(r authRecord) bool { return !keys.Granted(creds, r.grantLogin()) }), nil
+	recs = slices.DeleteFunc(recs, func(r authRecord) bool { return !keys.Granted(creds, r.grantLogin()) })
+	return s.activeAuthRecords(recs)
 }
 
 // pushAuthEnv updates /etc/hutch/env on running boxes granted authID, a
@@ -1212,22 +1243,25 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		s.keysMu.Unlock()
 		return api.AuthEntry{}, err
 	}
+	selects := files != nil && selectsAuthMethod(a)
 	if files != nil {
-		data, _ := json.Marshal(files)
-		if _, _, err := s.store.putLayerPart(loginFilesPart(prof, a.Name), -1, data); err != nil {
+		secrets, err := s.secretsForLogin(prof, a, files)
+		if err != nil {
 			s.keysMu.Unlock()
 			return api.AuthEntry{}, err
 		}
-		if err := s.syncSecrets(prof, a, files); err != nil {
+		fileBytes, _ := json.Marshal(files)
+		secretBytes, _ := json.Marshal(secrets)
+		updates := map[string][]byte{
+			loginFilesPart(prof, id): fileBytes,
+			loginKeysPart(prof, id):  secretBytes,
+		}
+		if selects {
+			updates[activeAuthPart(prof, id)] = []byte(signInMethod)
+		}
+		if err := s.store.putLayerParts(updates); err != nil {
 			s.keysMu.Unlock()
 			return api.AuthEntry{}, err
-		}
-		// A multi-provider agent's login is one more way in: OpenCode's ChatGPT
-		// login and its Anthropic key both stay.
-		if len(a.APIKeys) == 0 {
-			// As with a captured login, a new login supersedes a sealed API
-			// key for the same adapter, so the key doesn't shadow it.
-			_ = s.store.deleteLayerParts([]string{authRecordPart(prof, a.Name), authKeysPart(prof, a.Name)})
 		}
 	} else {
 		var secs []keys.Secret
@@ -1272,7 +1306,9 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 
 	s.loginWorks(profLogin(prof, id))
 	s.pushKeys(ctx, nil)
-	if files != nil {
+	if selects {
+		s.pushSelectedAuth(ctx, prof, id)
+	} else if files != nil {
 		s.pushLogin(ctx, prof, a.Name)
 		s.pushAuthEnv(ctx, profLogin(prof, a.Name))
 	}
@@ -1281,6 +1317,8 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		Adapter:   a.Name,
 		Profile:   prof,
 		Kind:      "oauth",
+		Active:    selects,
+		Account:   account,
 		Health:    auth.EvaluateHealth("oauth", tok.ExpiresAt, false, now, authExpiringLead),
 		Hosts:     a.EffectiveHosts(),
 		ExpiresAt: tok.ExpiresAt,
@@ -1380,7 +1418,7 @@ func (s *Server) collectAuthStatus(prof string) ([]api.AuthEntry, error) {
 	entries := []api.AuthEntry{} // an empty list, not null, for API clients
 	seen := map[string]bool{}
 	expiry := func(r authRecord) time.Time {
-		if !r.ExpiresAt.IsZero() {
+		if r.Kind != "oauth" || !r.ExpiresAt.IsZero() {
 			return r.ExpiresAt
 		}
 		m, _ := s.authMeta(prof, r.ID)
@@ -1403,35 +1441,50 @@ func (s *Server) collectAuthStatus(prof string) ([]api.AuthEntry, error) {
 	}
 	recordEntry := func(r authRecord) api.AuthEntry {
 		exp := expiry(r)
+		account := s.recordAccount(r)
+		if r.Kind == "api_key" && !r.Slot && selectsAuthMethod(set[r.Adapter]) {
+			if secs, err := s.authSecrets(prof, r.ID); err == nil && len(secs) > 0 {
+				key := []rune(secs[0].Real)
+				if len(key) >= 8 {
+					account = "…" + string(key[len(key)-4:])
+				}
+			}
+		}
 		return api.AuthEntry{
 			Name:      r.ID,
 			Adapter:   r.Adapter,
 			Profile:   prof,
 			Kind:      r.Kind,
-			Health:    auth.EvaluateHealth(r.Kind, exp, isRevoked(r.ID), now, authExpiringLead),
+			Health:    auth.EvaluateHealth(r.Kind, exp, r.Kind == "oauth" && isRevoked(r.ID), now, authExpiringLead),
 			Protocol:  r.Protocol,
 			Env:       r.Env,
 			BaseURL:   r.BaseURL,
 			Hosts:     r.Hosts,
 			ExpiresAt: exp,
 			Updated:   r.Updated,
-			Account:   s.recordAccount(r),
+			Account:   account,
 		}
 	}
 
 	for _, a := range set.Sorted() {
 		seen[a.Name] = true
-		if rec, ok := recByID[a.Name]; ok {
-			entries = append(entries, recordEntry(rec))
-			// A multi-provider agent can have a login beside its key, like
-			// OpenCode's ChatGPT login and its Anthropic key: both show.
-			if c, ok := credByPart[a.Name]; ok && rec.Kind != "oauth" && len(a.APIKeys) > 0 {
-				entries = append(entries, fileLogin(a, c))
-			}
-			continue
+		_, active, err := s.authMethods(prof, a)
+		if err != nil {
+			return nil, err
 		}
-		if c, ok := credByPart[a.Name]; ok {
-			entries = append(entries, fileLogin(a, c))
+		rec, hasRecord := recByID[a.Name]
+		c, hasFiles := credByPart[a.Name]
+		if hasRecord {
+			entry := recordEntry(rec)
+			entry.Active = active == apiKeyMethod && rec.Kind == "api_key"
+			entries = append(entries, entry)
+		}
+		if hasFiles && (!hasRecord || rec.Kind != "oauth" && (active != "" || len(a.APIKeys) > 0)) {
+			entry := fileLogin(a, c)
+			entry.Active = active == signInMethod
+			entries = append(entries, entry)
+		}
+		if hasRecord || hasFiles {
 			continue
 		}
 		entries = append(entries, api.AuthEntry{
@@ -1558,6 +1611,11 @@ func (s *Server) checkProactiveRefreshes(ctx context.Context) {
 				continue
 			}
 			s.keysMu.Lock()
+			_, active, err := s.authMethods(prof, a)
+			if err != nil || active == apiKeyMethod {
+				s.keysMu.Unlock()
+				continue
+			}
 			secs, err := s.loginSecrets(prof, a.Name)
 			exp := s.inferExpiry(prof, a.Name, secs)
 			meta, _ := s.authMeta(prof, a.Name)

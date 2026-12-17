@@ -53,6 +53,7 @@ func (s *Server) apiMux() rpc.Mux {
 		api.UserGet:           s.userGet,
 		api.UserPutConfig:     s.userPutConfig,
 		api.AuthSet:           s.authSet,
+		api.AuthUse:           s.authUse,
 		api.AuthRm:            s.authRm,
 		api.AuthStatus:        s.authStatus,
 		api.AuthOAuthStart:    s.authOAuthStart,

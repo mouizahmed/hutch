@@ -62,6 +62,21 @@ A box takes the profile `--profile` names, else its fork source's, else its proj
 
 `--copy-from` never copies OAuth sign-ins, so two profiles don't share, and race to rotate, one refresh token. A box forked into another profile loses the login files of the first. `hutch auth profile rename` moves a profile's logins, boxes, projects and GitHub accounts together; `hutch auth profile rm` deletes a profile and its logins, but not the default one or one that boxes, projects or GitHub accounts still take.
 
+#### Switch between a sign-in and an API key
+
+Claude, Codex, and Antigravity can keep a sign-in and an API key in the same profile. The one you add or update last becomes active. Boxes get the active sign-in's login files or the active key's environment variable. The profile keeps both, and `hutch auth status` marks the active one with `*` in the ACTIVE column.
+
+```sh
+hutch auth status --profile work
+hutch auth use claude api-key --profile work
+hutch auth use claude sign-in --profile work --restart
+hutch auth rm claude --api-key --profile work
+```
+
+The Agents page in the console shows the same selection and lets you switch. New terminals use the newly active credential. Hutch lists running agents' terminals that need a restart. With `--restart`, each opens its conversation picker in a replacement terminal. Open shells retain their original environment, and sleeping boxes pick up the change when they wake. Removing the active API key activates the stored sign-in.
+
+OpenCode and pi retain simultaneous credentials for their providers.
+
 #### Move a box to another profile
 
 ```sh

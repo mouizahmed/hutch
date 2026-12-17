@@ -1380,6 +1380,21 @@ func (s *Server) httpAuthSet(w http.ResponseWriter, r *http.Request, _ *api.APIT
 	writeJSON(w, http.StatusOK, entry)
 }
 
+func (s *Server) httpAuthUse(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	p, err := decodeBody[api.AuthUseParams](r, false)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	raw, _ := json.Marshal(p)
+	res, err := s.authUse(r.Context(), raw, nil)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 type authRemovedHTTPResponse struct {
 	Removed string `json:"removed"`
 }
@@ -1394,8 +1409,8 @@ func (s *Server) httpAuthRm(w http.ResponseWriter, r *http.Request, _ *api.APITo
 		writeJSONError(w, http.StatusBadRequest, "name is required")
 		return
 	}
-	if p.Kind != "" && p.Kind != "api_key" && p.Kind != "provider" {
-		writeJSONError(w, http.StatusBadRequest, "kind must be api_key, provider, or empty")
+	if p.Kind != "" && p.Kind != "api_key" && p.Kind != "provider" && p.Kind != "oauth" {
+		writeJSONError(w, http.StatusBadRequest, "kind must be api_key, oauth, provider, or empty")
 		return
 	}
 	if _, _, _, err := parseAuthTarget(p.Name, p.Kind); err != nil {

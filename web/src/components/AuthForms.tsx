@@ -246,7 +246,7 @@ export function InlineKeyInput<T = AuthEntry>({
 /** How a row is removed, or null when the console can't remove it. */
 export function removalOf(
   e: AuthEntry,
-): { kind: "" | "api_key" | "provider"; confirm: string } | null {
+): { kind: "" | "api_key" | "oauth" | "provider"; confirm: string } | null {
   if (e.kind === "provider") {
     return {
       kind: "provider",
@@ -261,7 +261,7 @@ export function removalOf(
   }
   if (e.kind === "oauth" && e.health !== "missing") {
     return {
-      kind: "",
+      kind: "oauth",
       confirm: `Log ${e.name} out${e.profile ? ` of ${e.profile}` : ""}? Boxes lose its login at once; log in again to restore it.`,
     };
   }

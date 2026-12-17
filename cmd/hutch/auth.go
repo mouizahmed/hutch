@@ -96,7 +96,7 @@ GitHub accounts are apart from profiles: see hutch github.`,
 				return nil
 			}
 			fmt.Printf("Profile %s\n", res.Profile)
-			writeTable("NAME\tMODE\tHEALTH\tACCOUNT\tEXPIRES\tTARGET", func(w io.Writer) {
+			writeTable("NAME\tMODE\tACTIVE\tHEALTH\tACCOUNT\tEXPIRES\tTARGET", func(w io.Writer) {
 				for _, e := range res.Entries {
 					exp := "-"
 					if !e.ExpiresAt.IsZero() {
@@ -111,13 +111,35 @@ GitHub accounts are apart from profiles: see hutch github.`,
 						target = e.BaseURL
 					}
 					account := cmp.Or(e.Account, "-")
-					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", e.Name, e.Kind, e.Health, account, exp, target)
+					active := ""
+					if e.Active {
+						active = "*"
+					}
+					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", e.Name, e.Kind, active, e.Health, account, exp, target)
 				}
 			})
 			return nil
 		}),
 	}
 	statusCmd.Flags().BoolVar(&statusJSON, "json", false, "print as JSON")
+
+	var restart bool
+	useCmd := &cobra.Command{
+		Use:   "use <agent> <sign-in|api-key>",
+		Short: "Switch the active credential for an agent",
+		Args:  cobra.ExactArgs(2),
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
+			var res api.AuthUseResult
+			p := api.AuthUseParams{Name: args[0], Method: args[1], Profile: profile}
+			if err := rpc.Call(ctx, sess, api.AuthUse, p, &res); err != nil {
+				return err
+			}
+			fmt.Printf("%s in %s now uses %s.\n", p.Name, res.Profile, p.Method)
+			command := fmt.Sprintf("hutch auth use %s %s --profile %s --restart", p.Name, p.Method, res.Profile)
+			return restartAgents(ctx, sess, res.Restart, restart, false, command)
+		}),
+	}
+	useCmd.Flags().BoolVar(&restart, "restart", false, "restart running terminals for this agent")
 
 	var (
 		apiKeyStdin bool
@@ -199,7 +221,7 @@ GitHub accounts are apart from profiles: see hutch github.`,
 		}),
 	}
 	rmCmd.Flags().BoolVar(&rmProvider, "provider", false, "remove a custom provider")
-	rmCmd.Flags().BoolVar(&rmAPIKey, "api-key", false, "remove only the sealed API key override (keep any captured OAuth login)")
+	rmCmd.Flags().BoolVar(&rmAPIKey, "api-key", false, "remove only the sealed API key and keep the sign-in")
 
 	var (
 		oauthFlow     string
@@ -409,7 +431,7 @@ GitHub accounts are apart from profiles: see hutch github.`,
 	}
 
 	providerCmd.AddCommand(provAddCmd, provListCmd, provRmCmd)
-	authCmd.AddCommand(statusCmd, setCmd, rmCmd, oauthLoginCmd, importCmd, usageCmd, providerCmd, profileCommand())
+	authCmd.AddCommand(statusCmd, useCmd, setCmd, rmCmd, oauthLoginCmd, importCmd, usageCmd, providerCmd, profileCommand())
 	return authCmd
 }
 
