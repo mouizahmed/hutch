@@ -92,6 +92,7 @@ const (
 	TemplateRm       = "template.rm"
 	ProjectConfirm   = "project.confirm"
 	ProjectRm        = "project.rm"
+	ProjectProfile   = "project.profile"
 	ProjectList      = "project.list"
 	SecretsGet       = "secrets.get"
 	SecretsPut       = "secrets.put"
@@ -764,7 +765,8 @@ type TemplateParams struct {
 
 type ProjectParams struct {
 	Project string `json:"project"`
-	// Profile, for project.init, is the credential profile its boxes take.
+	// Profile is the credential profile its boxes take. Empty leaves it as it
+	// is for project.init, and follows the default profile for project.profile.
 	Profile string `json:"profile,omitempty"`
 }
 

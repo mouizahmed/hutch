@@ -31,6 +31,8 @@ type BoxInfo struct {
 	Machine  string `json:"machine,omitempty"`
 	Worker   string `json:"worker,omitempty"`
 	Image    string `json:"image,omitempty"`
+	Project  string `json:"project,omitempty"`
+	Profile  string `json:"profile,omitempty"` // the credential profile its logins come from
 	Branch   string `json:"branch,omitempty"`
 	VCPUs    int    `json:"vcpus,omitempty"`
 	MemMiB   int    `json:"mem_mib,omitempty"`

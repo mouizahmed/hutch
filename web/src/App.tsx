@@ -1175,6 +1175,7 @@ export function App() {
                 void loadFleet();
                 navigate({ page: "projects" });
               }}
+              onProjectChanged={() => void loadFleet()}
               onNotify={notify}
             />
           )}
