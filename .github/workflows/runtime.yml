@@ -101,6 +101,30 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  # Every other job reuses the cached default image, so this one always builds
+  # it on the machine, as hutch setup does for users. It runs beside them.
+  default-image:
+    needs: files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: runtime-files
+          path: dist/runtime
+      - name: Build the default image on a disposable machine
+        env:
+          HUTCH_TEST_BACKEND: gvisor
+        run: |
+          rm -f dist/runtime/base.tar.zst
+          scripts/runtime-machine.sh
+      - name: Image builder configuration and bootstrap log
+        if: always()
+        run: |
+          sudo cat /var/lib/hutch/buildkit/state/buildkitd.toml || true
+          sudo tail -n 100 /var/lib/hutch/buildkit/buildkitd.log || true
+
   boxes:
     needs: files
     strategy:
@@ -254,7 +278,7 @@ jobs:
 
   runtime:
     if: always()
-    needs: [changes, files, boxes, snapshot-export, snapshot-import]
+    needs: [changes, files, default-image, boxes, snapshot-export, snapshot-import]
     runs-on: ubuntu-latest
     steps:
       - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
