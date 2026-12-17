@@ -511,8 +511,9 @@ type KeysIdentityParams struct {
 }
 
 type KeysRefreshedParams struct {
-	Adapter string        `json:"adapter"`
-	Changes []keys.Change `json:"changes"`
+	Adapter   string        `json:"adapter"`
+	Changes   []keys.Change `json:"changes"`
+	ExpiresAt time.Time     `json:"expires_at,omitempty"`
 }
 
 // WorkerSettingsParams carries the server-layer keys hutchd uses, and the bucket

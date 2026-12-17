@@ -229,8 +229,8 @@ func New(cfg Config) (*Server, error) {
 	s := &Server{authHTTPClient: publicHTTPClient(), started: time.Now(), cfg: cfg, store: st, master: master, workers: map[string]*workerConn{}, linkWake: make(chan struct{}, 1), backupNow: make(chan struct{}, 1), webhooksChanged: make(chan struct{}, 1), pending: map[string]int{}, placing: map[string]int{}, wakes: map[string]*wakeCall{}, peaks: map[string]int{}, relieving: map[string]bool{}, threadStates: map[string]map[int]api.ThreadState{},
 		finishes: finishes, gitStates: gitStates, events: newHub(), ops: newOpRegistry(), local: cfg.Local}
 	s.keyProxy = keys.NewProxy()
-	s.keyProxy.Refreshed = func(ctx context.Context, login string, changes []keys.Change) error {
-		return s.keysRefreshed(ctx, api.KeysRefreshedParams{Adapter: login, Changes: changes})
+	s.keyProxy.Refreshed = func(ctx context.Context, login string, changes []keys.Change, expiresAt time.Time) error {
+		return s.keysRefreshed(ctx, api.KeysRefreshedParams{Adapter: login, Changes: changes, ExpiresAt: expiresAt})
 	}
 	s.keyProxy.Revoked = s.loginRevoked
 	st.onChange = s.changed

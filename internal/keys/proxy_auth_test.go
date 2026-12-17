@@ -114,11 +114,13 @@ func TestProactiveRefreshAndRevocation(t *testing.T) {
 	defer srv.Close()
 
 	var stored []Change
+	var storedExp time.Time
 	var revokedLogin string
 	p := NewProxy()
 	defer p.Shutdown()
-	p.Refreshed = func(_ context.Context, login string, changes []Change) error {
+	p.Refreshed = func(_ context.Context, login string, changes []Change, expiresAt time.Time) error {
 		stored = append(stored, changes...)
+		storedExp = expiresAt
 		return nil
 	}
 	p.Revoked = func(login string) {
@@ -154,6 +156,9 @@ func TestProactiveRefreshAndRevocation(t *testing.T) {
 	}
 	if exp.Before(time.Now().Add(30 * time.Minute)) {
 		t.Fatalf("unexpected expiry: %v", exp)
+	}
+	if !storedExp.Equal(exp) {
+		t.Fatalf("stored expiry = %v, want %v", storedExp, exp)
 	}
 	if len(stored) != 2 {
 		t.Fatalf("expected 2 stored changes, got %+v", stored)

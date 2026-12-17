@@ -71,7 +71,7 @@ func TestRefreshResponseExtraFields(t *testing.T) {
 	defer upstream.Close()
 	p, client := proxied(t, Table{Grants: map[string][]string{"box": {"agent"}},
 		Logins: []Login{refreshLogin("https://auth.example/oauth/token")}}, upstream, "auth.example")
-	p.Refreshed = func(context.Context, string, []Change) error { return nil }
+	p.Refreshed = func(context.Context, string, []Change, time.Time) error { return nil }
 	r, _ := http.NewRequest(http.MethodPost, "https://auth.example/oauth/token", strings.NewReader(`{"grant_type":"refresh_token","refresh_token":"rt-hutch-refresh"}`))
 	r.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(r)
@@ -125,31 +125,41 @@ func TestPendingRepeatedRefreshes(t *testing.T) {
 }
 
 // A retry after losing the store's acknowledgement must finish before the next
-// refresh is saved, even though both boxes already have their answers.
+// refresh is saved, even though both boxes already have their answers, and each
+// keeps its own expiry.
 func TestRefreshStoreOrder(t *testing.T) {
 	p := NewProxy()
 	first, second := []Change{{New: "first"}}, []Change{{New: "second"}}
+	firstExp := time.Now().Add(time.Hour).UTC()
+	secondExp := time.Now().Add(2 * time.Hour).UTC()
 	st := &refreshState{}
-	attempts := make(chan string, 4)
+	type attempt struct {
+		name string
+		exp  time.Time
+	}
+	attempts := make(chan attempt, 4)
 	calls := 0
-	p.Refreshed = func(_ context.Context, _ string, changes []Change) error {
-		attempts <- changes[0].New
+	p.Refreshed = func(_ context.Context, _ string, changes []Change, expiresAt time.Time) error {
+		attempts <- attempt{changes[0].New, expiresAt}
 		calls++
 		if calls == 1 {
 			return io.ErrUnexpectedEOF
 		}
 		return nil
 	}
-	p.queueStore(st, "agent", first)
-	if got := <-attempts; got != "first" {
-		t.Fatal(got)
+	p.queueStore(st, "agent", first, firstExp)
+	if got := <-attempts; got.name != "first" || !got.exp.Equal(firstExp) {
+		t.Fatalf("first attempt = %+v, want first with expiry %v", got, firstExp)
 	}
-	p.queueStore(st, "agent", second)
-	for _, want := range []string{"first", "second"} {
+	p.queueStore(st, "agent", second, secondExp)
+	for _, want := range []attempt{
+		{"first", firstExp},
+		{"second", secondExp},
+	} {
 		select {
 		case got := <-attempts:
-			if got != want {
-				t.Fatalf("store order: got %q, want %q", got, want)
+			if got.name != want.name || !got.exp.Equal(want.exp) {
+				t.Fatalf("store order: got %+v, want %+v", got, want)
 			}
 		case <-time.After(5 * time.Second):
 			t.Fatal("refresh queue stopped")
@@ -169,7 +179,7 @@ func TestRefreshSurvivesClientCancellation(t *testing.T) {
 	p, client := proxied(t, Table{Grants: map[string][]string{"box": {"agent"}},
 		Logins: []Login{refreshLogin("https://auth.example/oauth/token")}}, upstream, "auth.example")
 	stored := make(chan []Change, 1)
-	p.Refreshed = func(_ context.Context, _ string, changes []Change) error {
+	p.Refreshed = func(_ context.Context, _ string, changes []Change, _ time.Time) error {
 		stored <- changes
 		return nil
 	}
