@@ -536,6 +536,7 @@ func (s *Server) storeRefresh(p *api.KeysRefreshedParams) error {
 // boxKeys points a box at its keys proxy: the machine's CA in its trust store,
 // and the proxy in every process's environment (guestproto.EnvPath).
 func (s *Server) boxKeys(ctx context.Context, w *workerConn, box string) error {
+	defer s.envWrites.lock(box)()
 	cert, _, err := s.keyCA()
 	if err != nil {
 		return err
@@ -549,7 +550,7 @@ func (s *Server) boxKeys(ctx context.Context, w *workerConn, box string) error {
 		s.keysMu.Lock()
 		extra, _ := s.authEnvForBox(creds)
 		s.keysMu.Unlock()
-		envLines = append(envLines, extra...)
+		envLines = append(append(envLines, s.profileIDEnv(creds)), extra...)
 	}
 	env := strings.Join(envLines, "\n") + "\n"
 	script := `set -e

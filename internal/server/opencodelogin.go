@@ -57,14 +57,16 @@ func openCodeLoginFiles(tok *auth.Token) ([]guestproto.File, error) {
 
 // openCodeImportScript brings the login file into OpenCode when it changed
 // since the last import: OpenCode skips a login it already has, so hutchd's is
-// logged out first, then imported and made the active OpenAI login. Nothing
-// happens without the file, or without OpenCode.
+// logged out first, then imported and made the active OpenAI login. A box that
+// moved to a profile without one is only logged out. Nothing happens in a box
+// that never had the file, or without OpenCode.
 const openCodeImportScript = `f="$HOME/.config/hutch/opencode-auth.json"
-[ -f "$f" ] || exit 0
+[ -f "$f" ] || [ -f "$f.imported" ] || exit 0
 command -v opencode >/dev/null 2>&1 || exit 0
 cmp -s "$f" "$f.imported" && exit 0
 cd "$HOME"
 opencode auth logout openai ` + openCodeLoginID + ` </dev/null >/dev/null 2>&1 || true
+[ -f "$f" ] || { rm -f "$f.imported"; exit 0; }
 opencode auth import "$f" </dev/null >/dev/null
 opencode auth switch openai ` + openCodeLoginID + ` </dev/null >/dev/null
 cp "$f" "$f.imported"

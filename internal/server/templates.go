@@ -808,7 +808,7 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 		return nil, err
 	}
 	unpin()
-	if err := s.dropSourceProfile(ctx, w, id, v.Box, p.Credentials); err != nil {
+	if err := s.dropOtherLogins(ctx, w, id, p.Credentials); err != nil {
 		return nil, err
 	}
 	if err := s.applyUserLayer(ctx, w, id, p.Credentials); err != nil {
@@ -879,7 +879,7 @@ func (s *Server) finishFork(ctx context.Context, w *workerConn, b *api.Box, p ap
 	if err := s.linkPath(ctx, w, b.ID, p.Path, stderr); err != nil {
 		return err
 	}
-	if err := s.dropSourceProfile(ctx, w, b.ID, v.Box, p.Credentials); err != nil {
+	if err := s.dropOtherLogins(ctx, w, b.ID, p.Credentials); err != nil {
 		return err
 	}
 	if err := s.applyUserLayer(ctx, w, b.ID, p.Credentials); err != nil {
@@ -931,7 +931,7 @@ func (s *Server) forkProjectBox(ctx context.Context, w *workerConn, src api.Box,
 		if err := s.linkPath(ctx, w, b.ID, path, stderr); err != nil {
 			return err
 		}
-		if err := s.dropSourceProfile(ctx, w, b.ID, src.ID, p.Credentials); err != nil {
+		if err := s.dropOtherLogins(ctx, w, b.ID, p.Credentials); err != nil {
 			return err
 		}
 		if err := s.applyUserLayer(ctx, w, b.ID, p.Credentials); err != nil {

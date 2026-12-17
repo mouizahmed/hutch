@@ -87,6 +87,7 @@ func (s *Server) apiMux() rpc.Mux {
 		api.ServerInit:        s.serverInit,
 		api.ServerGC:          s.serverGC,
 		api.BoxMove:           s.asOp(api.OpMove, boxIDParam, s.boxMove),
+		api.BoxProfile:        rpc.Typed(s.setBoxProfile),
 		api.BoxResize:         s.asOp(api.OpResize, boxIDParam, s.boxResize),
 		api.BoxPlan:           s.boxPlan,
 		api.WorkerRm:          s.workerRm,
@@ -462,7 +463,7 @@ func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.O
 		if err := s.linkPath(ctx, w, b.ID, p.Path, stderr); err != nil {
 			return err
 		}
-		if err := s.dropSourceProfile(ctx, w, b.ID, src.ID, p.Credentials); err != nil {
+		if err := s.dropOtherLogins(ctx, w, b.ID, p.Credentials); err != nil {
 			return err
 		}
 		if err := s.applyUserLayer(ctx, w, b.ID, p.Credentials); err != nil {

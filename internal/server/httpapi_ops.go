@@ -77,7 +77,7 @@ type threadResumeHTTPResponse struct {
 }
 
 // httpThreadResume starts an exited agent thread again in its own session, as
-// hutch attach does before attaching to one.
+// hutch attach does before attaching to one, or with ?restart=1 one still running.
 func (s *Server) httpThreadResume(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	id := r.PathValue("id")
 	n, err := strconv.Atoi(r.PathValue("n"))
@@ -88,12 +88,13 @@ func (s *Server) httpThreadResume(w http.ResponseWriter, r *http.Request, _ *api
 	if !s.checkNoWake(w, r, id) {
 		return
 	}
-	raw, _ := json.Marshal(api.ThreadTarget{Box: id, N: n})
-	if _, err := s.threadResume(r.Context(), raw, nil); err != nil {
+	raw, _ := json.Marshal(api.ThreadTarget{Box: id, N: n, Restart: r.URL.Query().Get("restart") == "1"})
+	t, err := s.threadResume(r.Context(), raw, nil)
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, threadResumeHTTPResponse{Resumed: true, Box: id, N: n})
+	writeJSON(w, http.StatusOK, threadResumeHTTPResponse{Resumed: true, Box: id, N: t.(api.Thread).N})
 }
 
 type resizeHTTPRequest struct {

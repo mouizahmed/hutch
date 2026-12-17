@@ -24,8 +24,9 @@ import {
 import { copyText } from "../lib/clipboard";
 import { boxStateDot, threadStateDot } from "../lib/states";
 import { api, type APIToken, type Box, type BoxPort, type PortShare, type Thread, errText } from "../lib/api";
-import { useProfileAgents } from "../lib/hooks";
+import { useProfileAgents, useProfiles } from "../lib/hooks";
 import { NetworkCard } from "./NetworkCard";
+import { PixelSelect } from "./PixelSelect";
 import { PortShareForm, ShareList } from "./PortShares";
 import { ThreadReply } from "./BoxOps";
 import { Spinner } from "./Loading";
@@ -77,6 +78,9 @@ export function BoxDetailPage({
 }: BoxDetailPageProps) {
   // What its credential profile is signed in to.
   const availableAgents = useProfileAgents(box.profile);
+  const profiles = useProfiles();
+  // The threads whose agents hold the login of the profile the box left.
+  const [toRestart, setToRestart] = useState<Thread[]>([]);
   const [ports, setPorts] = useState<BoxPort[]>([]);
   const [boxKeys, setBoxKeys] = useState<APIToken[]>([]);
   const [shares, setShares] = useState<PortShare[]>([]);
@@ -159,6 +163,30 @@ export function BoxDetailPage({
       setBusy(null);
     }
   };
+
+  const changeProfile = (next: string) =>
+    runAction("profile", async () => {
+      try {
+        const res = await api.setBoxProfile(box.id, next);
+        setToRestart(res.restart);
+        onNotify(`${box.id} takes the profile ${next}${res.asleep ? ", and its logins when it wakes" : ""}`);
+      } catch (err) {
+        onNotify(errText(err, "Failed to change the profile"));
+      }
+      onRefresh();
+    });
+
+  const restartThread = (th: Thread) =>
+    runAction(`restart-${th.n}`, async () => {
+      try {
+        const res = await api.restartThread(box.id, th.n);
+        setToRestart((cur) => cur.filter((t) => t.n !== th.n));
+        onRefresh();
+        onOpenConsole({ thread: res.n, shell: false });
+      } catch (err) {
+        onNotify(errText(err, "Failed to restart the agent"));
+      }
+    });
 
   const threads = box.threads ?? [];
   const unreadCount = threads.filter((t) => t.unread).length;
@@ -329,7 +357,18 @@ export function BoxDetailPage({
           </MetaItem>
           {box.profile && (
             <MetaItem label="Profile" mono>
-              {box.profile}
+              {profiles.length > 1 && box.kind !== "template" ? (
+                <PixelSelect
+                  ariaLabel="Credential profile"
+                  value={box.profile}
+                  onChange={(v) => {
+                    if (busy === null && v !== box.profile) void changeProfile(v);
+                  }}
+                  options={profiles.map((p) => ({ value: p.name, label: p.name }))}
+                />
+              ) : (
+                box.profile
+              )}
             </MetaItem>
           )}
           {box.github && (
@@ -364,6 +403,30 @@ export function BoxDetailPage({
           </MetaItem>
         </div>
       </div>
+
+      {toRestart.length > 0 && (
+        <div className="mb-5 rounded-[2px] border border-line-2 bg-surface px-5 py-3">
+          <p className="text-[12.5px] text-ink-2">
+            These agents keep the login they started with, which no longer works, until they&apos;re restarted. Each one
+            opens its conversation picker in a new terminal{isRunning ? "" : ", waking the box"}.
+          </p>
+          {toRestart.map((th) => (
+            <div key={th.n} className="mt-2 flex items-center justify-between gap-3">
+              <span className="min-w-0 truncate text-[12.5px] text-ink">
+                <span className="font-mono text-ink-3">#{th.n}</span> {th.agent} · {th.title}
+              </span>
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() => void restartThread(th)}
+                className="inline-flex h-11 shrink-0 items-center rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong disabled:opacity-45"
+              >
+                {busy === `restart-${th.n}` ? "Restarting..." : "Restart"}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Threads card */}
       <div className="mb-5 rounded-[2px] border border-line bg-surface">

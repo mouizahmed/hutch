@@ -98,7 +98,10 @@ type Server struct {
 	// githubWrites is held while a box's GitHub account is written into it;
 	// githubMissed are the running boxes that couldn't be reached for one.
 	githubWrites keyedMutex // box ID
-	githubMissed sync.Map   // box ID -> true
+	// loginWrites is held while a box's login files are written, and envWrites
+	// its environment: whoever writes last has read its latest profile.
+	loginWrites, envWrites keyedMutex // box ID
+	githubMissed           sync.Map   // box ID -> true
 	// superseded is the lead record of a higher term, once one replaced this
 	// machine's; leadMu orders reading and writing the record.
 	superseded atomic.Pointer[link.Record]

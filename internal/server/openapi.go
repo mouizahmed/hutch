@@ -305,6 +305,10 @@ var apiOps = map[string]map[string]apiOp{
 		"get":   {summary: "Read a box's egress policy, allowed domains and inbound preview setting", resp: ty[networkHTTPResponse]()},
 		"patch": {summary: "Change a box's egress, domains or inbound setting", body: ty[networkPatchHTTPRequest](), resp: ty[networkHTTPResponse]()},
 	},
+	"/v1/boxes/{id}/profile": {
+		"put": {summary: "Move a box to another credential profile, without waking it (admin)", body: ty[boxProfileHTTPRequest](), resp: ty[api.BoxProfileResult](),
+			description: "The first profile's logins stop working in the box at once. A running box gets the new profile's logins now, a sleeping one when it wakes. restart lists the terminals whose agents hold the login they started with until they're restarted: POST /v1/boxes/{id}/threads/{n}/resume?restart=1. If it fails after the box changed profile, the same call again finishes it, and so does the box's next wake."},
+	},
 	"/v1/boxes/{id}/resize": {
 		"post": {summary: "Change a box's vCPUs, memory or disk; snapshots and reboots an awake box", query: []apiParam{streamParam}, body: ty[resizeHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
 	},
@@ -362,7 +366,7 @@ var apiOps = map[string]map[string]apiOp{
 		"post": {summary: "Type a message into a box's terminal (hutch send)", query: withWake(), body: ty[threadSendHTTPRequest](), resp: ty[threadSendHTTPResponse]()},
 	},
 	"/v1/boxes/{id}/threads/{n}/resume": {
-		"post": {summary: "Start an exited agent thread again in its own session", query: withWake(), resp: ty[threadResumeHTTPResponse]()},
+		"post": {summary: "Start an exited agent thread again in its own session", query: withWake(q("restart", "1 restarts an agent that's still running too, in a new thread that replaces its own; n in the response is its number")), resp: ty[threadResumeHTTPResponse]()},
 	},
 	"/v1/boxes/{id}/console": {
 		"get": {summary: "Read a box's serial console log", resp: ty[boxConsoleHTTPResponse]()},

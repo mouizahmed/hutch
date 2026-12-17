@@ -760,7 +760,7 @@ func (s *Server) threadProvider(ctx context.Context, box, agentName, provider, m
 	a := set[agentName]
 	// Ensure the box is granted this provider in keys.Table.
 	if login := rec.grantLogin(); !keys.Granted(creds, login) {
-		if err := s.grantBox(ctx, box, append(slices.Clone(creds), login)); err != nil {
+		if err := s.addGrant(ctx, box, login); err != nil {
 			return providerLaunch{}, err
 		}
 		s.pushKeys(ctx, nil)

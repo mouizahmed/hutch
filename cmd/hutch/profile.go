@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/hashicorp/yamux"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/rpc"
@@ -43,6 +45,82 @@ func (f *profileFields) apply(c *cobra.Command, p *api.ProfileParams) error {
 			p.Models = map[string]string{}
 		}
 		p.Models[strings.TrimSpace(agent)] = strings.TrimSpace(model)
+	}
+	return nil
+}
+
+// boxProfileCommand shows a box's credential profile or moves it to another.
+func boxProfileCommand() *cobra.Command {
+	var restart bool
+	cmd := &cobra.Command{
+		Use:   "profile <box> [<profile>]",
+		Short: "Show a box's credential profile, or move the box to another",
+		Long: `Show a box's credential profile, or move the box to another.
+
+The box keeps its name, files, branch and snapshots. The first profile's logins
+stop working in it at once, and it gets the new one's; a sleeping box isn't
+woken, and gets them when it wakes. Its GitHub account is its project's, so that
+doesn't change.
+
+An agent that's already running keeps the login it started with, which no longer
+works, until it's restarted. Those terminals are listed, and you're asked whether
+to restart each one on its agent's conversation picker. --restart restarts them
+all without asking, waking a sleeping box.`,
+		GroupID: "boxes",
+		Args:    cobra.RangeArgs(1, 2),
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
+			if len(args) == 1 {
+				if restart {
+					return errors.New("--restart goes with a profile to move to")
+				}
+				b, err := findBox(ctx, sess, args[0])
+				if err != nil {
+					return err
+				}
+				fmt.Println(cmp.Or(b.Profile, "none: the box was made without logins"))
+				return nil
+			}
+			var res api.BoxProfileResult
+			if err := rpc.Call(ctx, sess, api.BoxProfile, api.BoxProfileParams{ID: args[0], Profile: args[1]}, &res); err != nil {
+				return err
+			}
+			when := ""
+			if res.Asleep {
+				when = "; it's asleep, and gets that profile's logins when it wakes"
+			}
+			fmt.Printf("%s takes the profile %s%s.\n", res.Box, res.Profile, when)
+			return restartAgents(ctx, sess, res, restart)
+		}),
+	}
+	cmd.Flags().BoolVar(&restart, "restart", false, "restart the agents running in the box without asking")
+	return cmd
+}
+
+// restartAgents names the terminals whose agents hold a login from before the
+// box's profile changed, and restarts the ones you say, or all of them.
+func restartAgents(ctx context.Context, sess *yamux.Session, res api.BoxProfileResult, all bool) error {
+	if len(res.Restart) == 0 {
+		return nil
+	}
+	fmt.Println("These terminals' agents keep the login they started with until they're restarted:")
+	for _, t := range res.Restart {
+		fmt.Printf("  %s/%d  %s  %s\n", t.Box, t.N, t.Agent, t.Title)
+	}
+	// A sleeping box isn't woken by a question about its terminals.
+	ask := !all && !res.Asleep && term.IsTerminal(int(os.Stdin.Fd()))
+	if !all && !ask {
+		fmt.Printf("Restart them with hutch profile %s %s --restart.\n", res.Box, res.Profile)
+		return nil
+	}
+	for _, t := range res.Restart {
+		if ask && !confirm(fmt.Sprintf("Restart %s in %s/%d and choose its conversation again?", t.Agent, t.Box, t.N)) {
+			continue
+		}
+		var now api.Thread
+		if err := rpc.Call(ctx, sess, api.ThreadResume, api.ThreadTarget{Box: t.Box, N: t.N, Restart: true}, &now); err != nil {
+			return fmt.Errorf("restart %s/%d: %w", t.Box, t.N, err)
+		}
+		fmt.Printf("Restarted %s/%d: hutch attach %s/%d opens its conversations.\n", t.Box, t.N, now.Box, now.N)
 	}
 	return nil
 }

@@ -93,9 +93,7 @@ func (s *Server) runHeadless(ctx context.Context, p api.RunParams, emit func(hea
 	if err := s.writeFiles(ctx, w, p.ID, launch.files); err != nil {
 		return fmt.Errorf("provider files: %w", err)
 	}
-	if p.Agent == "opencode" {
-		s.importOpenCodeLogin(ctx, w, p.ID)
-	}
+	s.readyAgent(ctx, w, p.ID, p.Agent)
 
 	if dir != "" {
 		argv = append([]string{"sh", "-c", `cd "$1" && shift && exec "$@"`, "_", dir}, argv...)

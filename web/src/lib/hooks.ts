@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type DependencyList } from "react";
-import { api, errText } from "./api";
+import { api, errText, type CredentialProfile } from "./api";
 
 /** Load is data being fetched: loading (keeping what a reload replaces),
  * failed (likewise), or ready. */
@@ -30,6 +30,22 @@ export function useLoad<T>(fetch: () => Promise<T>, deps: DependencyList, fallba
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
   return [load, reload];
+}
+
+/** useProfiles is the credential profiles, or none while loading or when the caller can't list them. */
+export function useProfiles(refreshSeq?: number): CredentialProfile[] {
+  const [profiles, setProfiles] = useState<CredentialProfile[]>([]);
+  useEffect(() => {
+    let live = true;
+    api.listProfiles().then(
+      (res) => live && setProfiles(res.profiles),
+      () => live && setProfiles([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, [refreshSeq]);
+  return profiles;
 }
 
 /** useProfileAgents is the agents signed in to in a credential profile (the
