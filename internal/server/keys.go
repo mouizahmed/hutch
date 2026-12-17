@@ -533,12 +533,6 @@ func (s *Server) storeRefresh(p *api.KeysRefreshedParams) error {
 	if err := json.Unmarshal(cur.content, &files); err != nil {
 		return fmt.Errorf("%s's stored login: %w", p.Adapter, err)
 	}
-	for i := range files {
-		files[i].Data, err = keys.ReplaceFile(files[i].Path, files[i].Data, swaps)
-		if err != nil {
-			return fmt.Errorf("invalid stored credential format in %s", files[i].Path)
-		}
-	}
 	meta, err := s.authMeta(prof, adapter)
 	if err != nil {
 		return err
@@ -550,6 +544,16 @@ func (s *Server) storeRefresh(p *api.KeysRefreshedParams) error {
 	superseded := slices.ContainsFunc(p.Changes, func(c keys.Change) bool {
 		return c.Old != "" && !slices.ContainsFunc(secrets, func(x keys.Secret) bool { return x.Key == c.Key && x.Real == c.New })
 	})
+	for i := range files {
+		f := &files[i]
+		f.Data, err = keys.ReplaceFile(f.Path, f.Data, swaps)
+		if err == nil && !superseded && adapter == "agy" && f.Path == agyTokenPath {
+			f.Data, err = refreshAgyLoginExpiry(f.Data, p.ExpiresAt)
+		}
+		if err != nil {
+			return fmt.Errorf("invalid stored credential format in %s", f.Path)
+		}
+	}
 	if !superseded {
 		meta.ExpiresAt = p.ExpiresAt
 		meta.Updated = time.Now().UTC()
