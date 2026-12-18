@@ -1487,6 +1487,60 @@ func TestMultiProviderSimultaneousAPIKeys(t *testing.T) {
 	}
 }
 
+func TestListAgentsAPIKeySlotMetadata(t *testing.T) {
+	s, err := New(Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	layer, err := json.Marshal(api.UserLayer{Adapters: map[string]string{
+		"custom.toml": `
+name = "custom"
+start = "custom {prompt}"
+
+[api_keys.zebra]
+env = "ZEBRA_API_KEY"
+hosts = ["zebra.example.com"]
+label = "Zebra API key"
+key_url = "https://zebra.example.com/keys"
+
+[api_keys.foo]
+env = "FOO_API_KEY"
+hosts = ["foo.example.com"]
+`,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.store.putLayerPart("config", 0, layer); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	s.httpListAgents(rec, httptest.NewRequest(http.MethodGet, "/v1/agents", nil), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /v1/agents = %d %s", rec.Code, rec.Body.String())
+	}
+	type agentSlots struct {
+		Name    string                       `json:"name"`
+		APIKeys []map[string]json.RawMessage `json:"api_keys"`
+	}
+	var got []agentSlots
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(got, func(agent agentSlots) bool { return agent.Name == "custom" })
+	if i < 0 || len(got[i].APIKeys) != 2 {
+		t.Fatalf("expected two key slots for custom: %s", rec.Body.String())
+	}
+	zebra, foo := got[i].APIKeys[0], got[i].APIKeys[1]
+	if string(zebra["name"]) != `"zebra"` || string(zebra["label"]) != `"Zebra API key"` ||
+		string(zebra["key_url"]) != `"https://zebra.example.com/keys"` {
+		t.Errorf("first slot = %s, want zebra with its label and key URL", zebra)
+	}
+	if string(foo["name"]) != `"foo"` || foo["label"] != nil || foo["key_url"] != nil {
+		t.Errorf("second slot = %s, want foo with optional fields omitted", foo)
+	}
+}
+
 // Two agents' keys can share a variable (Codex's OPENAI_API_KEY and OpenCode's
 // openai slot), and /etc/hutch/env is box-wide with the last line winning; a
 // thread's launch sets its own agent's value, so each runs on its own key.

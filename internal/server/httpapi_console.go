@@ -1426,9 +1426,11 @@ func (s *Server) httpAuthRm(w http.ResponseWriter, r *http.Request, _ *api.APITo
 }
 
 type agentAPIKeySlot struct {
-	Name  string   `json:"name"`
-	Env   string   `json:"env"`
-	Hosts []string `json:"hosts"`
+	Name   string   `json:"name"`
+	Env    string   `json:"env"`
+	Hosts  []string `json:"hosts"`
+	Label  string   `json:"label,omitempty"`
+	KeyURL string   `json:"key_url,omitempty"`
 }
 
 type agentInfo struct {
@@ -1496,12 +1498,14 @@ func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.A
 			}
 		}
 		var slots []agentAPIKeySlot
-		for _, slot := range a.SortedAPIKeySlots() {
+		for _, slot := range a.APIKeySlotOrder {
 			spec := a.APIKeys[slot]
 			slots = append(slots, agentAPIKeySlot{
-				Name:  slot,
-				Env:   spec.Env,
-				Hosts: spec.Hosts,
+				Name:   slot,
+				Env:    spec.Env,
+				Hosts:  spec.Hosts,
+				Label:  spec.Label,
+				KeyURL: spec.KeyURL,
 			})
 		}
 		info := agentInfo{

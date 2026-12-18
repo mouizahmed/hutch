@@ -22,13 +22,6 @@ interface AuthUsageEntry {
   requests: number;
 }
 
-interface KeySlotRow {
-  slot: string;
-  label: string;
-  linkLabel: string;
-  linkHref: string;
-}
-
 interface AgentAuthSpec {
   displayName: string;
   mode: "single" | "multi";
@@ -42,48 +35,8 @@ interface AgentAuthSpec {
     linkLabel: string;
     linkHref: string;
   };
-  keySlots?: KeySlotRow[];
   protocols: Array<"anthropic" | "openai">;
 }
-
-const MULTI_PROVIDER_SLOTS: KeySlotRow[] = [
-  {
-    slot: "anthropic",
-    label: "Anthropic API key",
-    linkLabel: "Get a key",
-    linkHref: "https://console.anthropic.com/settings/keys",
-  },
-  {
-    slot: "openai",
-    label: "OpenAI API key",
-    linkLabel: "Get a key",
-    linkHref: "https://platform.openai.com/api-keys",
-  },
-  {
-    slot: "openrouter",
-    label: "OpenRouter API key",
-    linkLabel: "Get a key",
-    linkHref: "https://openrouter.ai/settings/keys",
-  },
-  {
-    slot: "gemini",
-    label: "Google AI Studio API key",
-    linkLabel: "Get a key",
-    linkHref: "https://aistudio.google.com/apikey",
-  },
-  {
-    slot: "xai",
-    label: "xAI API key",
-    linkLabel: "Get a key",
-    linkHref: "https://console.x.ai/",
-  },
-  {
-    slot: "mistral",
-    label: "Mistral API key",
-    linkLabel: "Get a key",
-    linkHref: "https://console.mistral.ai/api-keys",
-  },
-];
 
 const AGENT_SPECS: Record<string, AgentAuthSpec> = {
   claude: {
@@ -119,7 +72,6 @@ const AGENT_SPECS: Record<string, AgentAuthSpec> = {
   pi: {
     displayName: "pi",
     mode: "multi",
-    keySlots: MULTI_PROVIDER_SLOTS,
     protocols: ["anthropic", "openai"],
   },
   opencode: {
@@ -130,7 +82,6 @@ const AGENT_SPECS: Record<string, AgentAuthSpec> = {
       linkLabel: "Get a plan",
       linkHref: "https://chatgpt.com/#pricing",
     },
-    keySlots: MULTI_PROVIDER_SLOTS,
     protocols: ["anthropic", "openai"],
   },
   agy: {
@@ -155,7 +106,7 @@ function specFor(agent: AgentInfo, hasOAuth: boolean): AgentAuthSpec {
   if (known) return known;
   return {
     displayName: agent.name,
-    mode: "single",
+    mode: agent.api_keys?.length ? "multi" : "single",
     ...(hasOAuth ? { oauth: { label: "OAuth sign-in" } } : {}),
     apiKey: {
       label: `${agent.name} API key`,
@@ -618,12 +569,12 @@ export function AgentsAuthCards({
             agentEntries.find((e) => e.name === agent.name);
           // An agent's key slots are logins named <agent>:<slot>, like opencode:openai.
           const slotEntries = agentEntries.filter((e) => e.name !== agent.name);
-          const slotRows = (spec.keySlots ?? []).map((row) => {
-            // The agent's own key satisfies the `anthropic` slot.
+          const slotRows = (agent.api_keys ?? []).map((slot) => {
+            // pi and OpenCode also accept their direct key for the Anthropic slot.
             const match =
-              slotEntries.find((e) => e.name === `${agent.name}:${row.slot}`) ??
-              (row.slot === "anthropic" ? apiKeyEntry : undefined);
-            return { row, entry: match };
+              slotEntries.find((e) => e.name === `${agent.name}:${slot.name}`) ??
+              (!spec.apiKey && slot.name === "anthropic" ? apiKeyEntry : undefined);
+            return { slot, label: slot.label || slot.name, entry: match };
           });
           const canOAuth = Boolean(spec.oauth && oauthReady.has(agent.name));
           // An agent with one sign-in per account lists them in a menu on its sign-in row.
@@ -808,22 +759,22 @@ export function AgentsAuthCards({
                         </div>
                       ))}
 
-                    {/* Multi-provider simultaneous API key slots (opencode, pi) */}
-                    {slotRows.map(({ row, entry }) => (
+                    {/* Named API key slots */}
+                    {slotRows.map(({ slot, label, entry }) => (
                       <div
-                        key={row.slot}
+                        key={slot.name}
                         className={`flex flex-wrap items-center justify-between gap-3 px-5 py-2 ${
                           entry && isHealthy(entry) ? "bg-accent-bg" : "bg-surface"
                         }`}
                       >
                         <div className="flex min-w-0 items-center gap-2.5">
-                          <span className="text-[13.5px] text-ink">{row.label}</span>
+                          <span className="text-[13.5px] text-ink">{label}</span>
                           {entry && (
                             <ActiveMeta entry={entry} requests={requestCount(usage, entry.name)} />
                           )}
                         </div>
                         <div className="flex items-center gap-3">
-                          {!entry && <ExternalLinkHint label={row.linkLabel} href={row.linkHref} />}
+                          {!entry && slot.key_url && <ExternalLinkHint label="Get a key" href={slot.key_url} />}
                           {entry ? (
                             <RemoveIconButton
                               entry={entry}
@@ -832,8 +783,8 @@ export function AgentsAuthCards({
                             />
                           ) : (
                             <InlineKeyInput
-                              label={row.label}
-                              seal={sealKey(`${agent.name}:${row.slot}`)}
+                              label={label}
+                              seal={sealKey(`${agent.name}:${slot.name}`)}
                               onSealed={onSealed}
                             />
                           )}
