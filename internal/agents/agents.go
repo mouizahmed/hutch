@@ -58,6 +58,11 @@ type Adapter struct {
 	// Model: one NAME=value environment variable with {model}, for an agent whose
 	// interactive command takes no model argument (OpenCode 2).
 	ModelEnv string `toml:"model_env"`
+	// ModelEnvFlags go with ModelEnv on an interactive start, for an agent that
+	// would otherwise take its config from a process the variable doesn't reach:
+	// OpenCode 2's TUI joins a background server, already running in a box, that
+	// read its config before this thread's model was chosen.
+	ModelEnvFlags []string `toml:"model_env_flags"`
 	// ProviderArgs, by protocol, are the arguments that point the agent at a
 	// custom provider (hutch new --provider), with {name} and {base_url}, for an
 	// agent that doesn't take the provider's base URL from its environment.
@@ -376,6 +381,9 @@ func Parse(source string, data []byte) (*Adapter, error) {
 	if name, _, ok := strings.Cut(a.ModelEnv, "="); a.ModelEnv != "" && (!ok || !validEnvName(name) || !strings.Contains(a.ModelEnv, "{model}") || a.Model == "") {
 		return nil, fmt.Errorf("%s: model_env needs NAME=value with {model}, and model for headless runs", source)
 	}
+	if len(a.ModelEnvFlags) > 0 && a.ModelEnv == "" {
+		return nil, fmt.Errorf("%s: model_env_flags needs model_env", source)
+	}
 	if m := a.ModelsFrom; m != nil && (len(m.Agents) == 0 || m.Prefix == "" || a.ListModels != "" || a.Model == "") {
 		return nil, fmt.Errorf("%s: models_from needs agents and prefix, and model; not with list_models", source)
 	}
@@ -608,7 +616,7 @@ func (s Set) Argv(agent, cmd, prompt string, autonomy Autonomy, model string, ex
 	flags := append(slices.Clone(a.Autonomy[autonomy]), extra...)
 	if model != "" && a.ModelEnv != "" {
 		env := strings.ReplaceAll(a.ModelEnv, "{model}", model)
-		return append([]string{"env", env}, fill(a.Start, flags, prompt, "")...), nil
+		return append([]string{"env", env}, fill(a.Start, append(flags, a.ModelEnvFlags...), prompt, "")...), nil
 	}
 	if model != "" {
 		if a.Model == "" {
