@@ -243,7 +243,12 @@ func (s *Server) applyUserLayer(ctx context.Context, w *workerConn, box string, 
 	s.pushKeys(ctx, nil)
 	var files []guestproto.File
 	for _, a := range set.Sorted() {
-		files = append(files, l.Files[a.Name]...)
+		for _, f := range l.Files[a.Name] {
+			// The template holds Claude's locally generated install records.
+			if a.Name != "claude" || !claudePluginRecord(f) {
+				files = append(files, f)
+			}
+		}
 	}
 	proxied := s.proxied(ctx, w, box)
 	if proxied {
@@ -416,6 +421,12 @@ func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, s
 		step(stdout, "user-setup.sh (as dev)")
 		if err := s.run(ctx, w, box, api.ExecParams{Argv: []string{"bash", "-eo", "pipefail", "-c", l.UserSetup}}, stdout, stderr); err != nil {
 			return fmt.Errorf("user-setup.sh: %w", err)
+		}
+	}
+	for _, a := range toInstall {
+		if a.Name == "claude" {
+			s.restoreClaudePlugins(ctx, w, box, l.Files[a.Name], stdout, stderr)
+			break
 		}
 	}
 	return nil

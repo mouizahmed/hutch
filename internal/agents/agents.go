@@ -104,11 +104,15 @@ type Adapter struct {
 	// Providers maps native provider IDs to the credential kinds this agent accepts.
 	Providers map[string][]CredentialKind `toml:"providers"`
 	// Protocols names the LLM wire protocols this agent speaks ("anthropic", "openai").
-	Protocols  []string `toml:"protocols"`
-	Config     []Source `toml:"config"`
-	MCP        *MCP     `toml:"mcp"`
-	Transcript string   `toml:"transcript"`
-	Seed       []Seed   `toml:"seed"`
+	Protocols []string `toml:"protocols"`
+	Config    []Source `toml:"config"`
+	// ConfigExclude lists home-relative paths and path.Match patterns excluded
+	// from user sync, including when another adapter links to them. A /**/
+	// between a directory and a filename pattern also matches descendants.
+	ConfigExclude []string `toml:"config_exclude"`
+	MCP           *MCP     `toml:"mcp"`
+	Transcript    string   `toml:"transcript"`
+	Seed          []Seed   `toml:"seed"`
 
 	// NoCustomProviders opts out of --provider. Empty Protocols alone allows any protocol.
 	NoCustomProviders bool `toml:"no_custom_providers"`
@@ -186,6 +190,9 @@ type Source struct {
 	Keys    []string `toml:"keys"`
 	Secrets []string `toml:"secrets"`
 	Gateway []string `toml:"gateway"`
+	// CommandPaths are dotted JSON paths to shell commands whose literal home
+	// paths get copied. "*" visits each key or array item.
+	CommandPaths []string `toml:"command_paths"`
 }
 
 func (m MCP) Matches(path string) bool {
@@ -284,7 +291,7 @@ func (s *Source) UnmarshalTOML(v any) error {
 	case map[string]any:
 		f, _ := v["file"].(string)
 		s.File = f
-		for name, list := range map[string]*[]string{"keys": &s.Keys, "secrets": &s.Secrets, "gateway": &s.Gateway} {
+		for name, list := range map[string]*[]string{"keys": &s.Keys, "secrets": &s.Secrets, "gateway": &s.Gateway, "command_paths": &s.CommandPaths} {
 			raw, exists := v[name]
 			if !exists {
 				continue
@@ -302,12 +309,12 @@ func (s *Source) UnmarshalTOML(v any) error {
 			}
 		}
 		for k := range v {
-			if k != "file" && k != "keys" && k != "secrets" && k != "gateway" {
+			if k != "file" && k != "keys" && k != "secrets" && k != "gateway" && k != "command_paths" {
 				return fmt.Errorf("unknown key %q", k)
 			}
 		}
 	default:
-		return fmt.Errorf("want a path or { file, keys, secrets, gateway }, got %v", v)
+		return fmt.Errorf("want a path or { file, keys, secrets, gateway, command_paths }, got %v", v)
 	}
 	if !strings.HasPrefix(s.File, "~/") {
 		return fmt.Errorf("%q: paths must start with ~/", s.File)
@@ -518,6 +525,11 @@ func Parse(source string, data []byte) (*Adapter, error) {
 	}
 	if a.MCP != nil && len(a.MCP.Secrets) == 0 && len(a.MCP.RawSecrets) == 0 {
 		return nil, fmt.Errorf("%s: mcp needs secrets, the server fields that hold keys, like [\"env\"]", source)
+	}
+	for _, pattern := range a.ConfigExclude {
+		if _, err := path.Match(pattern, ""); err != nil || !strings.HasPrefix(pattern, "~/") {
+			return nil, fmt.Errorf("%s: invalid config_exclude pattern %q", source, pattern)
+		}
 	}
 	for mode := range a.Autonomy {
 		if mode != AutonomyFull && mode != AutonomyAsk {

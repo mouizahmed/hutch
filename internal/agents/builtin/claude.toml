@@ -30,9 +30,10 @@ protocols   = ["anthropic"]
 # ANTHROPIC_AUTH_TOKEN (sent as a bearer token), as Vercel's and OpenRouter's docs set it.
 provider_env = { anthropic = "ANTHROPIC_BASE_URL={base_url} ANTHROPIC_AUTH_TOKEN={key}" }
 api_key     = { env = "ANTHROPIC_API_KEY", hosts = ["api.anthropic.com"], base_url_env = "ANTHROPIC_BASE_URL", header = "X-Api-Key" }
+config_exclude = ["~/.claude/skills/synced", "~/.claude/plugins/cache", "~/.claude/.credentials.json", "~/.claude/history.jsonl", "~/.claude/projects", "~/.claude/sessions", "~/.claude/file-history", "~/.claude/backups"]
 config = [
   "~/.claude/CLAUDE.md",
-  { file = "~/.claude/settings.json", gateway = ["env.ANTHROPIC_BASE_URL", "env.ANTHROPIC_AUTH_TOKEN", "env.ANTHROPIC_API_KEY", "env.ANTHROPIC_CUSTOM_HEADERS", "env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] },
+  { file = "~/.claude/settings.json", command_paths = ["hooks.*.*.hooks.*.command", "statusLine.command"], gateway = ["env.ANTHROPIC_BASE_URL", "env.ANTHROPIC_AUTH_TOKEN", "env.ANTHROPIC_API_KEY", "env.ANTHROPIC_CUSTOM_HEADERS", "env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] },
   "~/.claude/skills/",
   "~/.claude/agents/",
   "~/.claude/commands/",

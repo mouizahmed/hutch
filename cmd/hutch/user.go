@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -83,17 +84,43 @@ func collectLayer() (collected, error) {
 	if err != nil {
 		return c, err
 	}
+	var excluded, protected []string
+	for _, adapters := range []agents.Set{agents.Builtin(), set} {
+		for _, a := range adapters.Sorted() {
+			excluded = append(excluded, a.ConfigExclude...)
+			for _, src := range a.Credentials {
+				excluded = append(excluded, src.File)
+			}
+			for _, src := range a.Config {
+				if len(src.Keys) > 0 || len(src.Gateway) > 0 || a.MCP != nil && a.MCP.Matches(src.File) {
+					protected = append(protected, src.File)
+				}
+			}
+		}
+	}
+	excluded = uniquePaths(excluded)
+	protected = uniquePaths(append(protected, excluded...))
 	total := 0
 	for _, a := range set.Sorted() {
 		if warning := scopedMCPWarning(home, a); warning != "" {
 			c.warnings = append(c.warnings, warning)
 		}
+		var referenced []string
+		seen := map[string]bool{}
 		for _, src := range a.Config {
-			files, err := readLocal(root, src, &c.warnings)
+			files, err := readLocal(root, src, excluded, false, &c.warnings)
 			if err != nil {
 				return c, err
 			}
 			for _, f := range files {
+				if len(src.CommandPaths) > 0 {
+					paths, warnings, err := configCommandPaths(f, src.CommandPaths, home)
+					if err != nil {
+						return c, fmt.Errorf("%s: %w", f.Path, err)
+					}
+					referenced = append(referenced, paths...)
+					c.warnings = append(c.warnings, warnings...)
+				}
 				if len(src.Gateway) > 0 {
 					var note string
 					if f, note, err = dropLocalGateway(f, src.Gateway); err != nil {
@@ -135,6 +162,25 @@ func collectLayer() (collected, error) {
 				}
 				total += len(f.Data)
 				c.layer.Files[a.Name] = append(c.layer.Files[a.Name], f)
+				seen[f.Path] = true
+			}
+		}
+		for _, name := range uniquePaths(referenced) {
+			if seen[name] {
+				continue
+			}
+			files, err := readLocal(root, agents.Source{File: name}, protected, true, &c.warnings)
+			if err != nil {
+				return c, err
+			}
+			for _, f := range files {
+				if seen[f.Path] {
+					continue
+				}
+				f.Data = bytes.ReplaceAll(f.Data, []byte(filepath.ToSlash(home)+"/"), []byte(boxHome+"/"))
+				total += len(f.Data)
+				c.layer.Files[a.Name] = append(c.layer.Files[a.Name], f)
+				seen[f.Path] = true
 			}
 		}
 	}
@@ -232,41 +278,53 @@ func realMCPKeys(c collected, cfg *config.Config) []string {
 }
 
 // skipLocal applies to both the source path and the resolved symlink target.
-func skipLocal(name string) bool {
+func skipLocal(name string, excluded []string) bool {
 	for component := range strings.SplitSeq(name, "/") {
 		if component == ".trash" || component == ".in_use" {
 			return true
 		}
 	}
-	for _, excluded := range []string{
-		".claude/skills/synced", ".claude/plugins/cache",
-		".claude/.credentials.json", ".claude/history.jsonl", ".claude/projects",
-		".claude/sessions", ".claude/file-history", ".claude/backups",
-		".codex/auth.json", ".codex/sessions", ".pi/agent/auth.json", ".pi/agent/models.json",
-		".local/share/opencode/auth.json", ".gemini/antigravity-cli/antigravity-oauth-token",
-	} {
-		if name == excluded || strings.HasPrefix(name, excluded+"/") {
-			return true
+	for current := name; current != "." && current != "/"; current = path.Dir(current) {
+		for _, pattern := range excluded {
+			pattern = strings.TrimSuffix(pattern, "/")
+			candidate := "~/" + current
+			if prefix, tail, ok := strings.Cut(pattern, "/**/"); ok {
+				if !strings.HasPrefix(candidate, prefix+"/") {
+					continue
+				}
+				pattern, candidate = tail, path.Base(candidate)
+			}
+			if matched, _ := path.Match(pattern, candidate); matched {
+				return true
+			}
 		}
 	}
-	return strings.HasPrefix(name, ".codex/") && strings.Contains(path.Base(name), ".sqlite")
+	return false
+}
+
+func uniquePaths(paths []string) []string {
+	sort.Strings(paths)
+	return slices.Compact(paths)
 }
 
 // readLocal reads an adapter source, keeping the original paths of symlinked
 // entries while copying their content from inside home.
-func readLocal(root *os.Root, src agents.Source, warnings *[]string) ([]guestproto.File, error) {
+func readLocal(root *os.Root, src agents.Source, excluded []string, referenced bool, warnings *[]string) ([]guestproto.File, error) {
 	name := path.Clean(strings.TrimPrefix(src.File, "~/"))
 	var files []guestproto.File
 	active := map[string]bool{}
 	var walk func(string) error
 	walk = func(name string) error {
-		if skipLocal(name) {
+		if skipLocal(name, excluded) {
 			return nil
 		}
 		resolved, err := filepath.EvalSymlinks(filepath.Join(root.Name(), filepath.FromSlash(name)))
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				if info, err := root.Lstat(name); err != nil || info.Mode()&os.ModeSymlink == 0 {
+					if referenced {
+						*warnings = append(*warnings, fmt.Sprintf("referenced command path ~/%s does not exist", name))
+					}
 					return nil
 				}
 			}
@@ -279,7 +337,7 @@ func readLocal(root *os.Root, src agents.Source, warnings *[]string) ([]guestpro
 			return nil
 		}
 		target := filepath.ToSlash(rel)
-		if skipLocal(target) {
+		if skipLocal(target, excluded) {
 			return nil
 		}
 		if target == "." || active[target] || strings.HasPrefix(name, target+"/") {
@@ -291,7 +349,7 @@ func readLocal(root *os.Root, src agents.Source, warnings *[]string) ([]guestpro
 			return err
 		}
 		if info.IsDir() {
-			if !src.Dir() {
+			if !src.Dir() && !referenced {
 				return fmt.Errorf("~/%s is a directory", name)
 			}
 			entries, err := fs.ReadDir(root.FS(), target)
@@ -315,7 +373,7 @@ func readLocal(root *os.Root, src agents.Source, warnings *[]string) ([]guestpro
 			return err
 		}
 		mode := uint32(0o600)
-		if src.Dir() {
+		if src.Dir() || referenced {
 			mode = uint32(info.Mode().Perm())
 		}
 		f := guestproto.File{Path: "~/" + name, Mode: mode, Data: data}
