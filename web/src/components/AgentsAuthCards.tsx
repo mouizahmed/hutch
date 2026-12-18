@@ -68,14 +68,14 @@ function AccountMenu({
     };
   }, [open]);
   return (
-    <div ref={ref} className="relative max-sm:flex-1">
+    <div ref={ref} className="relative">
       <button
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`${label} accounts`}
         onClick={() => setOpen((v) => !v)}
-        className={`inline-flex h-8 items-center gap-1.5 rounded-[2px] border bg-bg px-2.5 max-sm:w-full max-sm:justify-between text-[12.5px] font-medium text-ink hover:border-line-strong hover:bg-surface-2 ${
+        className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[2px] border bg-bg px-2.5 text-[12.5px] font-medium text-ink hover:border-line-strong hover:bg-surface-2 ${
           open ? "border-accent-line" : "border-line-2"
         }`}
       >
