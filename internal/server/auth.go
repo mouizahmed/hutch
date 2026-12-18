@@ -1029,6 +1029,17 @@ func (s *Server) gatewayLogins(set agents.Set) ([]keys.Login, error) {
 	return out, nil
 }
 
+// expiringLead is how long before its expiry a's sign-in is reported
+// expiring: never for one hutchd refreshes itself, which holds a refresh token
+// and the URL to use it at, since its expiry asks nothing of the user. Such a
+// sign-in shows expired only once a refresh failed to renew it in time.
+func expiringLead(a *agents.Adapter, secs []keys.Secret) time.Duration {
+	if a != nil && a.TokenURL != "" && slices.ContainsFunc(secs, func(s keys.Secret) bool { return keys.Norm(s.Key) == keys.Norm("refresh_token") }) {
+		return 0
+	}
+	return authExpiringLead
+}
+
 // --- Native Host-Side OAuth Broker (Device Flow + PKCE) ---
 
 func (s *Server) authOAuthStart(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
@@ -1482,7 +1493,7 @@ func (s *Server) collectAuthStatus(prof string) ([]api.AuthEntry, error) {
 			Adapter:   a.Name,
 			Profile:   prof,
 			Kind:      "oauth",
-			Health:    auth.EvaluateHealth("oauth", exp, isRevoked(a.Name), now, authExpiringLead),
+			Health:    auth.EvaluateHealth("oauth", exp, isRevoked(a.Name), now, expiringLead(a, secs)),
 			Hosts:     a.Hosts, // where the proxy swaps the login in, not its keys' hosts
 			ExpiresAt: exp,
 			Updated:   c.Updated,
@@ -1541,9 +1552,14 @@ func (s *Server) collectAuthStatus(prof string) ([]api.AuthEntry, error) {
 				return nil, err
 			}
 			for _, in := range others {
+				// One not in use isn't refreshed until it is again, which renews
+				// it then: its expiry asks nothing of the user.
+				health := auth.HealthValid
+				if expiringLead(a, in.secrets) == authExpiringLead {
+					health = auth.EvaluateHealth("oauth", in.meta.ExpiresAt, false, now, authExpiringLead)
+				}
 				entries = append(entries, api.AuthEntry{Name: a.Name, Adapter: a.Name, Profile: prof, Kind: "oauth",
-					Health: auth.EvaluateHealth("oauth", in.meta.ExpiresAt, false, now, authExpiringLead),
-					Hosts:  a.Hosts, ExpiresAt: in.meta.ExpiresAt, Updated: in.updated, Account: in.label})
+					Health: health, Hosts: a.Hosts, ExpiresAt: in.meta.ExpiresAt, Updated: in.updated, Account: in.label})
 			}
 		}
 		if hasRecord || hasFiles {
