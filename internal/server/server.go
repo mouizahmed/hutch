@@ -247,6 +247,9 @@ func New(cfg Config) (*Server, error) {
 	if err := s.qualifyLegacyGrants(); err != nil {
 		return nil, err
 	}
+	if err := s.migrateProviderCredentials(); err != nil {
+		return nil, fmt.Errorf("migrate provider credentials: %w", err)
+	}
 	go s.publish()
 	s.changed()
 	b, bcfg, err := loadBucket(cfg.Dir)

@@ -114,7 +114,7 @@ func TestPendingRepeatedRefreshes(t *testing.T) {
 	}
 	first := Change{Key: "refreshtoken", Old: realRefresh, New: "refresh-b", Placeholder: "rt-hutch-refresh"}
 	second := Change{Key: "refreshtoken", Old: first.New, New: "refresh-c", Placeholder: first.Placeholder}
-	p.pending["agent"] = []Change{first, second}
+	p.pending["agent"] = []pendingChange{{Change: first, source: "agent"}, {Change: second, source: "agent"}}
 	table.Logins = []Login{refreshLogin("")}
 	table.Logins[0].Secrets = ApplyChanges(table.Logins[0].Secrets, []Change{first, second})
 	if err := p.Set(table); err != nil {
@@ -140,7 +140,7 @@ func TestPendingUntrackedToken(t *testing.T) {
 	access := Change{Key: "accesstoken", Old: "at-REAL-access-token-value-0123456789", New: "access-b", Placeholder: "at-hutch-access"}
 	for i := range 3 {
 		id := Change{Key: "idtoken", New: fmt.Sprintf("id-%d", i), Placeholder: fmt.Sprintf("id-ph-%d", i)}
-		p.pending["agent"] = append(p.pending["agent"], access, id)
+		p.pending["agent"] = append(p.pending["agent"], pendingChange{Change: access, source: "agent"}, pendingChange{Change: id, source: "agent"})
 		table.Logins = []Login{refreshLogin("")}
 		table.Logins[0].Secrets = ApplyChanges(table.Logins[0].Secrets, []Change{access})
 		if err := p.Set(table); err != nil {

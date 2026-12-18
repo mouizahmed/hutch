@@ -25,7 +25,27 @@ const (
 )
 
 func activeAuthPart(profile, agent string) string {
-	return profileParts(profile) + "active/" + agent
+	return profileParts(profile) + "default-provider/" + agent
+}
+
+// Method remains part of the selection until boxes choose by provider.
+type authSelection struct {
+	Provider string     `json:"provider,omitempty"`
+	Method   authMethod `json:"method"`
+}
+
+func encodeAuthSelection(a *agents.Adapter, method authMethod) []byte {
+	var provider string
+	switch method {
+	case signInMethod:
+		provider = providerFor(a, nil, agents.CredentialSignIn)
+	case apiKeyMethod:
+		if a != nil {
+			provider = providerForKey(a, a.Name)
+		}
+	}
+	data, _ := json.Marshal(authSelection{Provider: provider, Method: method})
+	return data
 }
 
 // keepsSignIns is whether agent keeps a sign-in per account, one of them in
@@ -67,7 +87,13 @@ func (s *Server) authMethods(profile string, a *agents.Adapter) ([]authMethod, a
 	if err != nil {
 		return nil, "", err
 	}
-	active := authMethod(p.content)
+	var selection authSelection
+	if p.version != 0 {
+		if err := json.Unmarshal(p.content, &selection); err != nil {
+			return nil, "", err
+		}
+	}
+	active := selection.Method
 	if !slices.Contains(methods, active) {
 		active = methods[0]
 	}
@@ -222,7 +248,7 @@ func (s *Server) selectAuth(p api.AuthUseParams, method authMethod) (string, boo
 	if active == method {
 		return profile, live, nil
 	}
-	_, _, err = s.store.putLayerPart(activeAuthPart(profile, p.Name), -1, []byte(method))
+	_, _, err = s.store.putLayerPart(activeAuthPart(profile, p.Name), -1, encodeAuthSelection(a, method))
 	return profile, live, err
 }
 

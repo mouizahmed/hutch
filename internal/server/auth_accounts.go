@@ -26,17 +26,26 @@ const accountSlotPrefix = "account:"
 func accountSlot(label string) string { return accountSlotPrefix + url.PathEscape(label) }
 
 type storedLogin struct {
-	label   string
-	slot    string
-	files   []guestproto.File
-	secrets []keys.Secret
-	meta    authMeta
-	updated time.Time
+	label     string
+	accountID string
+	slot      string
+	files     []guestproto.File
+	secrets   []keys.Secret
+	meta      authMeta
+	updated   time.Time
 }
 
 // loadSignIn is the sign-in kept in slot, or nil.
 func (s *Server) loadSignIn(prof, agent, slot string) (*storedLogin, error) {
-	fp, err := s.store.layerPart(loginPart(prof, agent, slot, "files"))
+	in, err := s.loadSignInAt(prof, agent, slot, loginPrefix(prof, agent))
+	if err == nil && in != nil && in.accountID != "" {
+		err = s.readSharedSignIn(prof, agent, in)
+	}
+	return in, err
+}
+
+func (s *Server) loadSignInAt(prof, agent, slot, prefix string) (*storedLogin, error) {
+	fp, err := s.store.layerPart(prefix + slot + "/files")
 	if err != nil || len(fp.content) == 0 {
 		return nil, err
 	}
@@ -44,7 +53,7 @@ func (s *Server) loadSignIn(prof, agent, slot string) (*storedLogin, error) {
 	if err := json.Unmarshal(fp.content, &in.files); err != nil {
 		return nil, err
 	}
-	kp, err := s.store.layerPart(loginPart(prof, agent, slot, "keys"))
+	kp, err := s.store.layerPart(prefix + slot + "/keys")
 	if err != nil {
 		return nil, err
 	}
@@ -56,13 +65,18 @@ func (s *Server) loadSignIn(prof, agent, slot string) (*storedLogin, error) {
 	if in.meta, err = s.accountMeta(prof, agent, slot); err != nil {
 		return nil, err
 	}
+	ref, err := s.store.layerPart(prefix + slot + "/account")
+	if err != nil {
+		return nil, err
+	}
+	in.accountID = string(ref.content)
 	in.label = cmp.Or(loginAccount(in.files), in.meta.Account)
 	return in, nil
 }
 
 // otherSignIns is an agent's sign-ins besides the active one, by label.
 func (s *Server) otherSignIns(prof, agent string) ([]*storedLogin, error) {
-	prefix := profileParts(prof) + "login/" + agent + "/"
+	prefix := loginPrefix(prof, agent)
 	parts, err := s.store.layerParts(prefix + accountSlotPrefix)
 	if err != nil {
 		return nil, err
@@ -90,14 +104,15 @@ func signInParts(prof, agent, slot string, in *storedLogin) map[string][]byte {
 	secrets, _ := json.Marshal(in.secrets)
 	meta, _ := json.Marshal(in.meta)
 	return map[string][]byte{
-		loginPart(prof, agent, slot, "files"): files,
-		loginPart(prof, agent, slot, "keys"):  secrets,
-		accountMetaPart(prof, agent, slot):    meta,
+		loginPart(prof, agent, slot, "files"):   files,
+		loginPart(prof, agent, slot, "keys"):    secrets,
+		accountMetaPart(prof, agent, slot):      meta,
+		loginPart(prof, agent, slot, "account"): []byte(in.accountID),
 	}
 }
 
 func signInPartNames(prof, agent, slot string) []string {
-	return []string{loginPart(prof, agent, slot, "files"), loginPart(prof, agent, slot, "keys"), accountMetaPart(prof, agent, slot)}
+	return []string{loginPart(prof, agent, slot, "files"), loginPart(prof, agent, slot, "keys"), accountMetaPart(prof, agent, slot), loginPart(prof, agent, slot, "account")}
 }
 
 // keepOtherSignIn makes way for a new sign-in to label as the active one: the
@@ -114,7 +129,11 @@ func (s *Server) keepOtherSignIn(prof, agent, label string) (map[string][]byte, 
 		return nil, nil, err
 	}
 	if cur != nil && cur.label != "" && cur.label != label {
-		maps.Copy(put, signInParts(prof, agent, accountSlot(cur.label), cur))
+		projection, err := sealSignIn(cur)
+		if err != nil {
+			return nil, nil, err
+		}
+		maps.Copy(put, signInParts(prof, agent, accountSlot(cur.label), projection))
 	}
 	return put, signInPartNames(prof, agent, accountSlot(label)), nil
 }
@@ -146,11 +165,19 @@ func (s *Server) activateSignIn(prof, agent string, next *storedLogin, drop bool
 		}
 		next.secrets = takePlaceholders(next.secrets, cur.secrets, keep)
 		if !drop {
-			put = signInParts(prof, agent, accountSlot(cur.label), cur)
+			projection, err := sealSignIn(cur)
+			if err != nil {
+				return err
+			}
+			put = signInParts(prof, agent, accountSlot(cur.label), projection)
 		}
 	}
-	maps.Copy(put, signInParts(prof, agent, primaryAccount, next))
-	return s.store.moveLayerParts(put, signInPartNames(prof, agent, next.slot), nil)
+	projection, err := sealSignIn(next)
+	if err != nil {
+		return err
+	}
+	maps.Copy(put, signInParts(prof, agent, primaryAccount, projection))
+	return s.moveSignIns(prof, put, signInPartNames(prof, agent, next.slot))
 }
 
 // takePlaceholders gives each of next's secrets the placeholders of from's
@@ -224,7 +251,7 @@ func (s *Server) rmSignIn(prof, agent, label string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return true, s.store.deleteLayerParts(signInPartNames(prof, agent, in.slot))
+	return true, s.moveSignIns(prof, nil, signInPartNames(prof, agent, in.slot))
 }
 
 // claudeAccountMoves approves, for Claude Code, going on with a conversation

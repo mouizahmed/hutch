@@ -88,7 +88,7 @@ type Proxy struct {
 	transport     *http.Transport
 	// pending holds refreshes not yet in a table from the server, by login: they
 	// stay applied over whatever older table arrives until it has them.
-	pending    map[string][]Change
+	pending    map[string][]pendingChange
 	identities map[[2]string]Token // from the lead, by box and host
 	// busy counts refreshes gone upstream and not yet stored; draining refuses
 	// new ones (a handover).
@@ -100,7 +100,13 @@ type Proxy struct {
 }
 
 // refreshState is a login's last refresh, answered again within the reuse window.
+type pendingChange struct {
+	Change
+	source string
+}
+
 type refreshState struct {
+	view string
 	sync.Mutex
 	at      time.Time
 	answer  RefreshAnswer
@@ -121,7 +127,7 @@ func NewProxy() *Proxy {
 		listeners:     map[string]net.Listener{},
 		listenerBoxes: map[string]string{},
 		refreshes:     map[string]*refreshState{},
-		pending:       map[string][]Change{},
+		pending:       map[string][]pendingChange{},
 		identities:    map[[2]string]Token{},
 		stopCh:        make(chan struct{}),
 	}
@@ -169,33 +175,55 @@ func (p *Proxy) Set(t Table) error {
 // forgets those it has. Called with mu held.
 func (p *Proxy) applyPending() {
 	for name, changes := range p.pending {
-		i := slices.IndexFunc(p.table.Logins, func(l Login) bool { return l.Name == name })
-		if i < 0 {
-			delete(p.pending, name)
-			continue
-		}
-		l := p.table.Logins[i]
-		confirmed := true
 		latest := map[string]Change{}
 		for _, c := range changes {
-			latest[c.Key] = c
+			latest[c.Key] = c.Change
 		}
-		for _, c := range latest {
-			// A token the table doesn't carry, such as Google's id_token outside
-			// agy's login file, never shows up in it, so it can't be confirmed.
-			if !slices.ContainsFunc(l.Secrets, func(s Secret) bool { return s.Key == c.Key }) {
+		confirmed := true
+		for i, l := range p.table.Logins {
+			if l.refreshName() != name {
 				continue
 			}
-			confirmed = confirmed && slices.ContainsFunc(l.Secrets, func(s Secret) bool { return s.Key == c.Key && s.Real == c.New })
+			loginConfirmed := true
+			for _, c := range latest {
+				// The table may omit some tokens, such as Google's ID token.
+				if !slices.ContainsFunc(l.Secrets, func(s Secret) bool { return s.Key == c.Key }) {
+					continue
+				}
+				loginConfirmed = loginConfirmed && slices.ContainsFunc(l.Secrets, func(s Secret) bool { return s.Key == c.Key && s.Real == c.New })
+			}
+			if loginConfirmed {
+				continue
+			}
+			confirmed = false
+			for _, change := range changes {
+				c := change.Change
+				if change.source != l.Name {
+					// Other views use the new real token with their own
+					// placeholders, even if the source's account switches.
+					if !slices.ContainsFunc(l.Secrets, func(sec Secret) bool { return sec.Key == c.Key }) {
+						continue
+					}
+					c.Placeholder = ""
+				}
+				l.Secrets = ApplyChanges(l.Secrets, []Change{c})
+			}
+			p.table.Logins = slices.Clone(p.table.Logins)
+			p.table.Logins[i] = l
 		}
 		if confirmed {
 			delete(p.pending, name)
-			continue
 		}
-		l.Secrets = ApplyChanges(l.Secrets, changes)
-		p.table.Logins = slices.Clone(p.table.Logins)
-		p.table.Logins[i] = l
 	}
+}
+
+// addPending keeps refresh order across projections of an account.
+func (p *Proxy) addPending(l Login, changes []Change) {
+	name := l.refreshName()
+	for _, c := range changes {
+		p.pending[name] = append(p.pending[name], pendingChange{Change: c, source: l.Name})
+	}
+	p.applyPending()
 }
 
 // Open serves the proxy of box, whose network namespace is ns. allow lists the
@@ -717,8 +745,7 @@ func (p *Proxy) refresh(w http.ResponseWriter, r *http.Request, box, hostport st
 		cancel()
 		if err == nil && len(a.Changes) > 0 {
 			p.mu.Lock()
-			p.pending[l.Name] = append(p.pending[l.Name], a.Changes...)
-			p.applyPending()
+			p.addPending(l, a.Changes)
 			p.mu.Unlock()
 		}
 	} else {
@@ -738,10 +765,10 @@ func (p *Proxy) refresh(w http.ResponseWriter, r *http.Request, box, hostport st
 // login upstream, has the new values stored, and answers with placeholders.
 func (p *Proxy) refreshed(ctx context.Context, box, hostport string, l Login, r *http.Request, body []byte, reuse time.Duration, transport *http.Transport) (RefreshAnswer, error) {
 	p.mu.Lock()
-	st := p.refreshes[l.Name]
+	st := p.refreshes[l.refreshName()]
 	if st == nil {
 		st = &refreshState{}
-		p.refreshes[l.Name] = st
+		p.refreshes[l.refreshName()] = st
 	}
 	p.mu.Unlock()
 	st.Lock()
@@ -750,7 +777,7 @@ func (p *Proxy) refreshed(ctx context.Context, box, hostport string, l Login, r 
 	// Another box's refresh may have changed the login while this one waited.
 	found := false
 	for _, x := range p.allLogins() {
-		if x.Name == l.Name {
+		if x.Name == l.Name && x.refreshName() == l.refreshName() {
 			l = x
 			found = true
 			break
@@ -761,7 +788,7 @@ func (p *Proxy) refreshed(ctx context.Context, box, hostport string, l Login, r 
 	}
 	sec, _ := l.refreshSecret()
 	current := sec.Real
-	if st.answer.Body != nil && time.Since(st.at) < reuse && st.refresh == current {
+	if st.view == l.Name && st.answer.Body != nil && time.Since(st.at) < reuse && st.refresh == current {
 		return st.answer, nil
 	}
 	p.mu.Lock()
@@ -831,10 +858,9 @@ func (p *Proxy) refreshed(ctx context.Context, box, hostport string, l Login, r 
 	changes := Placeholdered(m, l)
 	if len(changes) > 0 || hasExpiry {
 		p.mu.Lock()
-		p.pending[l.Name] = append(p.pending[l.Name], changes...)
-		p.applyPending()
+		p.addPending(l, changes)
 		p.mu.Unlock()
-		p.queueStore(st, l.Name, changes, expiresAt)
+		p.queueStore(st, l.refreshStoreName(), changes, expiresAt)
 		queued = true
 	}
 	log.Printf("keys proxy: refreshed %s's login for %s", l.Name, box)
@@ -843,7 +869,7 @@ func (p *Proxy) refreshed(ctx context.Context, box, hostport string, l Login, r 
 	// both generations, after substituting the top-level OAuth token fields.
 	scrub := scrubberOf(append([]Login{l, {Secrets: ApplyChanges(l.Secrets, changes)}}, p.allLogins()...))
 	data, _ = ReplaceFile("refresh.json", data, scrub.reals)
-	st.at, st.refresh = time.Now(), current
+	st.at, st.refresh, st.view = time.Now(), current, l.Name
 	for _, c := range changes {
 		if c.Key == Norm("refresh_token") {
 			st.refresh = c.New
@@ -861,10 +887,16 @@ func (p *Proxy) ProactiveRefresh(ctx context.Context, loginName, clientID, clien
 		return time.Time{}, errors.New("proactive refresh runs on the lead only")
 	}
 	p.mu.Lock()
-	st := p.refreshes[loginName]
+	i := slices.IndexFunc(p.table.Logins, func(l Login) bool { return l.Name == loginName })
+	if i < 0 {
+		p.mu.Unlock()
+		return time.Time{}, fmt.Errorf("login %q not found", loginName)
+	}
+	name := p.table.Logins[i].refreshName()
+	st := p.refreshes[name]
 	if st == nil {
 		st = &refreshState{}
-		p.refreshes[loginName] = st
+		p.refreshes[name] = st
 	}
 	p.mu.Unlock()
 	st.Lock()
@@ -873,7 +905,7 @@ func (p *Proxy) ProactiveRefresh(ctx context.Context, loginName, clientID, clien
 	var l Login
 	found := false
 	for _, x := range p.allLogins() {
-		if x.Name == loginName {
+		if x.Name == loginName && x.refreshName() == name {
 			l = x
 			found = true
 			break
@@ -949,20 +981,19 @@ func (p *Proxy) ProactiveRefresh(ctx context.Context, loginName, clientID, clien
 	changes := Placeholdered(m, l)
 	if len(changes) > 0 || hasExpiry {
 		p.mu.Lock()
-		p.pending[l.Name] = append(p.pending[l.Name], changes...)
-		p.applyPending()
+		p.addPending(l, changes)
 		p.mu.Unlock()
 		if p.Refreshed != nil {
-			if err := p.Refreshed(rctx, l.Name, changes, expiresAt); err != nil {
+			if err := p.Refreshed(rctx, l.refreshStoreName(), changes, expiresAt); err != nil {
 				// Fall back to ordered retry queue so the rotated token is never lost.
 				p.mu.Lock()
 				p.busy++
 				p.mu.Unlock()
-				p.queueStore(st, l.Name, changes, expiresAt)
+				p.queueStore(st, l.refreshStoreName(), changes, expiresAt)
 			}
 		}
 	}
-	st.at, st.refresh = time.Now(), sec.Real
+	st.at, st.refresh, st.view, st.answer = time.Now(), sec.Real, l.Name, RefreshAnswer{}
 	for _, c := range changes {
 		if c.Key == Norm("refresh_token") {
 			st.refresh = c.New

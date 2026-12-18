@@ -63,6 +63,8 @@ type Login struct {
 	// TokenURL is where the login refreshes its tokens (OAuth 2); empty for one
 	// that doesn't.
 	TokenURL string `json:"token_url,omitempty"`
+	// RefreshGroup identifies projections of the same rotating OAuth tokens.
+	RefreshGroup string `json:"refresh_group,omitempty"`
 	// Headers are the request headers its placeholders are swapped in, besides
 	// AuthHeaders: an MCP server's own key headers.
 	Headers []string `json:"headers,omitempty"`
@@ -79,6 +81,22 @@ var AuthHeaders = []string{"Authorization", "X-Api-Key"}
 
 // Refreshes reports whether the login refreshes its tokens through the proxy.
 func (l Login) Refreshes() bool { return l.TokenURL != "" }
+
+func (l Login) refreshName() string {
+	if l.RefreshGroup != "" {
+		return l.RefreshGroup
+	}
+	return l.Name
+}
+
+// refreshStoreName carries the view that owns the newly issued placeholders.
+func (l Login) refreshStoreName() string {
+	if l.RefreshGroup == "" {
+		return l.Name
+	}
+	_, view, _ := strings.Cut(l.Name, ":")
+	return l.RefreshGroup + ":" + view
+}
 
 // refreshSecret is the login's refresh token, if it has one.
 func (l Login) refreshSecret() (Secret, bool) {
@@ -110,7 +128,7 @@ func ApplyChanges(secrets []Secret, changes []Change) []Secret {
 		}
 		sec := secrets[i]
 		sec.Real = c.New
-		if !slices.Contains(sec.Placeholders, c.Placeholder) {
+		if c.Placeholder != "" && !slices.Contains(sec.Placeholders, c.Placeholder) {
 			sec.Placeholders = append([]string{c.Placeholder}, sec.Placeholders...)
 		}
 		secrets[i] = sec
