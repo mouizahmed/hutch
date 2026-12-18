@@ -54,7 +54,7 @@ func toolDefinitions() []toolDefinition {
 		},
 		{
 			Name:        "hutch_list_models",
-			Description: "List the models each login and custom provider of a credential profile offers, and which agents can run each, for the model and provider of hutch_create_box's thread or hutch_run_agent. source says where a list came from: the agent's own list, the provider's, or the adapter's models when neither was available (note says why).",
+			Description: "List models grouped by provider, retaining lists by login, and which agents can run each, for the model and provider of hutch_create_box's thread or hutch_run_agent. source says where a list came from: the agent's own list, the provider's, or the adapter's models when neither was available (note says why).",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -62,6 +62,11 @@ func toolDefinitions() []toolDefinition {
 				},
 				"additionalProperties": false,
 			},
+		},
+		{
+			Name:        "hutch_list_providers",
+			Description: "List providers, credential status, and compatible agents for a credential profile. Requires admin scope.",
+			InputSchema: map[string]any{"type": "object", "properties": map[string]any{"profile": map[string]any{"type": "string", "description": "Credential profile; omit for the default profile."}}, "additionalProperties": false},
 		},
 		{
 			Name:        "hutch_list_profiles",
@@ -632,6 +637,8 @@ func (s *Server) handleToolCall(ctx context.Context, rawParams json.RawMessage) 
 		return s.toolListMachines(ctx, args)
 	case "hutch_list_models":
 		return s.toolListModels(ctx, args)
+	case "hutch_list_providers":
+		return s.toolListProviders(ctx, args)
 	case "hutch_list_profiles":
 		return s.toolListProfiles(ctx, args)
 	case "hutch_drain_machine", "hutch_undrain_machine":
@@ -741,6 +748,23 @@ func (s *Server) toolListModels(ctx context.Context, raw json.RawMessage) (*tool
 		return errRes, nil
 	}
 	res, err := s.backend.ListModels(ctx, args.Profile)
+	if err != nil {
+		return toolErrorResult(err), nil
+	}
+	return toolJSONResult(res, res, false), nil
+}
+
+func (s *Server) toolListProviders(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var args struct {
+		Profile string `json:"profile"`
+	}
+	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	res, err := s.backend.ListProviders(ctx, args.Profile)
 	if err != nil {
 		return toolErrorResult(err), nil
 	}

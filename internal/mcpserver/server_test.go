@@ -90,6 +90,10 @@ func (f *fakeBackend) ListProfiles(context.Context) ([]ProfileInfo, error) {
 	return []ProfileInfo{{Name: "default", Default: true, DefaultAgent: "claude"}, {Name: "work", DefaultAgent: "codex"}}, nil
 }
 
+func (f *fakeBackend) ListProviders(context.Context, string) (any, error) {
+	return map[string]any{"providers": []any{}}, nil
+}
+
 func (f *fakeBackend) ListModels(context.Context, string) (any, error) {
 	return map[string]any{"lists": []any{}}, nil
 }
@@ -490,6 +494,7 @@ func TestToolsListSchemas(t *testing.T) {
 	wantNames := []string{
 		"hutch_list_machines",
 		"hutch_list_models",
+		"hutch_list_providers",
 		"hutch_list_profiles",
 		"hutch_drain_machine",
 		"hutch_undrain_machine",
@@ -1442,6 +1447,20 @@ func TestWriteFileBase64(t *testing.T) {
 	} {
 		if resp := call(args); resp.Error == nil || resp.Error.Code != errCodeInvalidParams {
 			t.Fatalf("%v: want invalid params, got %+v", args, resp)
+		}
+	}
+}
+
+func TestProviderAndModelTools(t *testing.T) {
+	srv := New(newFakeBackend(), "1.0.0")
+	for _, name := range []string{"hutch_list_providers", "hutch_list_models"} {
+		result, rpcErr := toolCall(t, srv, name, `{"profile":"work"}`)
+		if rpcErr != nil || result.IsError {
+			t.Fatalf("%s: result=%+v error=%+v", name, result, rpcErr)
+		}
+		_, rpcErr = toolCall(t, srv, name, `{"unexpected":true}`)
+		if rpcErr == nil {
+			t.Fatalf("%s accepted unknown argument", name)
 		}
 	}
 }

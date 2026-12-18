@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/keys"
 )
@@ -276,5 +277,21 @@ func TestModelListsClaudeCatalog(t *testing.T) {
 		if l.Kind != "api_key" || l.Source != "provider" || !slices.Equal(ids(l), []string{"claude-opus-5-5", "fable", "opus", "sonnet", "haiku"}) {
 			t.Fatalf("key: claude = %+v", l)
 		}
+	}
+}
+
+func TestGroupModelsByProvider(t *testing.T) {
+	lists := []api.ModelList{
+		{Name: "claude", Kind: "agent", Agents: []string{"claude"}, Source: "adapter", Models: []api.Model{{ID: "sonnet"}}},
+		{Name: "pi", Kind: "agent", Agents: []string{"pi"}, Source: "agent", Models: []api.Model{{ID: "openai/gpt"}, {ID: "anthropic/sonnet"}}},
+		{Name: "provider/example", Kind: "provider", Protocol: "openai", Source: "provider", Models: []api.Model{{ID: "model"}}},
+	}
+	grouped := groupModels(lists, agents.Builtin())
+	byName := map[string]api.ModelProvider{}
+	for _, p := range grouped {
+		byName[p.Name] = p
+	}
+	if len(byName["anthropic"].Models) != 2 || len(byName["openai"].Models) != 1 || !byName["example"].Custom || len(byName["example"].Models) != 1 {
+		t.Fatalf("grouped: %+v", grouped)
 	}
 }

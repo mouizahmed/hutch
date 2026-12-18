@@ -257,8 +257,31 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/agents": {
 		"get": {summary: "List the agent adapters boxes can run, with a credential profile's default agent and models", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[[]agentInfo]()},
 	},
+	"/v1/providers": {
+		"get":  {summary: "List the built-in and custom providers of a credential profile: whether each has a key, the accounts signed in to it, which agents can use it natively or by endpoint, and which agents default to it (no secrets returned) (admin)", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[api.ProvidersResult]()},
+		"post": {summary: "Add a custom provider with its key; the key is never returned (admin)", body: ty[api.AuthSetParams](), status: http.StatusCreated, resp: ty[api.Provider]()},
+	},
+	"/v1/providers/{provider}": {
+		"delete": {summary: "Remove a custom provider and its key (admin)", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[authRemovedHTTPResponse]()},
+	},
+	"/v1/providers/{provider}/key": {
+		"put":    {summary: "Seal a provider's API key, one for every agent that uses the provider; the key is never returned (admin)", body: ty[api.ProviderKeyParams](), resp: ty[api.Provider]()},
+		"delete": {summary: "Remove a provider's API key (admin)", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[api.Provider]()},
+	},
+	"/v1/providers/{provider}/oauth": {
+		"post": {summary: "Start a sign-in to a provider through an agent that signs in to it; finish it with /v1/auth/oauth/{id} (admin)", body: ty[api.ProviderOAuthParams](), resp: ty[api.AuthOAuthStartResult]()},
+	},
+	"/v1/providers/{provider}/sign-ins": {
+		"delete": {summary: "Remove a provider sign-in for an agent (admin)", query: []apiParam{q("profile", "Credential profile"), q("agent", "Agent using the sign-in"), q("account", "Account; omit for active")}, resp: ty[authRemovedHTTPResponse]()},
+	},
+	"/v1/providers/{provider}/sign-ins/active": {
+		"put": {summary: "Select a provider sign-in account for an agent (admin)", body: ty[api.ProviderSignInParams](), resp: ty[api.AuthUseResult]()},
+	},
+	"/v1/agents/{agent}/provider": {
+		"put": {summary: "Make a provider an agent's default in a credential profile (admin)", body: ty[api.AgentProviderParams](), resp: ty[api.AuthUseResult]()},
+	},
 	"/v1/models": {
-		"get": {summary: "List the models each login and provider of a credential profile offers, and the agents that can run them", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[api.ModelsResult]()},
+		"get": {summary: "List the models of a credential profile grouped by provider, and by login, with the agents that can run each", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[api.ModelsResult]()},
 	},
 	"/v1/snapshots": {
 		"get": {summary: "List snapshots of the boxes the token can see", query: []apiParam{q("box", "Only this box's"), q("project", "Only this project's boxes'"), q("kind", "Only this kind")}, resp: ty[[]api.Snapshot]()},

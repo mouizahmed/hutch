@@ -294,6 +294,7 @@ type Backend interface {
 	// ListModels is what GET /v1/models returns, for a credential profile
 	// ("" is the default).
 	ListModels(ctx context.Context, profile string) (any, error)
+	ListProviders(ctx context.Context, profile string) (any, error)
 	// ListProfiles is the credential profiles a box can take.
 	ListProfiles(ctx context.Context) ([]ProfileInfo, error)
 	SetMachineDraining(ctx context.Context, id string, draining bool) error

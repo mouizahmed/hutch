@@ -1451,6 +1451,9 @@ type agentInfo struct {
 	DisplayOrder int                                `json:"display_order,omitempty"`
 	Providers    map[string][]agents.CredentialKind `json:"providers,omitempty"`
 	Protocols    []string                           `json:"protocols"`
+	// DefaultProvider is where its threads send requests when none names a
+	// provider, in the profile; empty for the agent's own credentials.
+	DefaultProvider string `json:"default_provider,omitempty"`
 }
 
 func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -1527,6 +1530,7 @@ func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.A
 			Threads:       threadCounts[a.Name],
 		}
 		info.Default = defaultAgent == a.Name
+		info.DefaultProvider = s.defaultProvider(prof, a.Name)
 		if a.Model != "" {
 			info.DefaultModel = s.profileModel(prof, a.Name)
 		}
@@ -1620,6 +1624,12 @@ func (s *Server) httpOAuthStart(w http.ResponseWriter, r *http.Request, _ *api.A
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.serveOAuthStart(w, r, p)
+}
+
+// serveOAuthStart starts the host-side OAuth login p asks for and answers
+// with how to finish it.
+func (s *Server) serveOAuthStart(w http.ResponseWriter, r *http.Request, p api.AuthOAuthStartParams) {
 	sess, res, err := s.startOAuth(r.Context(), p)
 	if err != nil {
 		if errors.As(err, new(oauthInputError)) {

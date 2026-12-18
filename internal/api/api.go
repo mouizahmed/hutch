@@ -1047,7 +1047,94 @@ type Model struct {
 }
 
 type ModelsResult struct {
-	Lists []ModelList `json:"lists"`
+	// Providers is the same models grouped by the provider that serves them.
+	Providers []ModelProvider `json:"providers"`
+	Lists     []ModelList     `json:"lists"`
+}
+
+// ModelProvider is the models one provider offers, built-in or custom, and
+// the agents that can run each. Source and Note are as on ModelList.
+type ModelProvider struct {
+	Name     string  `json:"name"`
+	Label    string  `json:"label,omitempty"`
+	Custom   bool    `json:"custom,omitempty"`
+	Protocol string  `json:"protocol,omitempty"`
+	Source   string  `json:"source"`
+	Note     string  `json:"note,omitempty"`
+	Models   []Model `json:"models"`
+}
+
+// Provider is where model requests go, with the status of its credentials in
+// one profile. No secret is in it, nor any part of one.
+type Provider struct {
+	Name   string `json:"name"`
+	Label  string `json:"label,omitempty"`
+	Custom bool   `json:"custom,omitempty"`
+	// KeySet is whether the profile holds an API key for the provider.
+	KeySet     bool      `json:"key_set"`
+	KeyUpdated time.Time `json:"key_updated,omitempty"`
+	KeyURL     string    `json:"key_url,omitempty"` // where to get a key (built-in)
+	KeyEnv     string    `json:"key_env,omitempty"` // the variable boxes see it in (built-in)
+	Hosts      []string  `json:"hosts,omitempty"`
+	// Protocol and BaseURL are a custom provider's.
+	Protocol string `json:"protocol,omitempty"`
+	BaseURL  string `json:"base_url,omitempty"`
+	// SignIns are the subscription accounts signed in to the provider.
+	SignIns []ProviderSignIn `json:"sign_ins"`
+	// Agents can use the provider, natively or by its endpoint.
+	Agents []ProviderAgent `json:"agents"`
+	// DefaultFor are the agents whose default provider it is.
+	DefaultFor []string `json:"default_for"`
+}
+
+// ProviderSignIn is one account signed in to a provider, and the agents that
+// use it (Codex and OpenCode share ChatGPT accounts).
+type ProviderSignIn struct {
+	Account   string    `json:"account,omitempty"`
+	Agents    []string  `json:"agents"`
+	Active    bool      `json:"active"`
+	Health    string    `json:"health"`
+	ExpiresAt time.Time `json:"expires_at,omitempty"`
+}
+
+// ProviderAgent is an agent that can use a provider. Native agents reach it
+// with the credential kinds named ("key", "sign-in"); the others are pointed
+// at its endpoint and need a key.
+type ProviderAgent struct {
+	Name        string   `json:"name"`
+	Native      bool     `json:"native"`
+	Credentials []string `json:"credentials,omitempty"`
+}
+
+type ProvidersResult struct {
+	Profile   string     `json:"profile"`
+	Providers []Provider `json:"providers"`
+}
+
+// ProviderKeyParams seals a built-in provider's API key.
+type ProviderKeyParams struct {
+	APIKey  string `json:"api_key"` // real secret; sealed on hutchd, never returned
+	Profile string `json:"profile,omitempty"`
+}
+
+// ProviderOAuthParams starts a sign-in to a provider. Agent picks which of
+// the agents that sign in to it runs the flow; empty is the first.
+type ProviderOAuthParams struct {
+	Agent   string `json:"agent,omitempty"`
+	Profile string `json:"profile,omitempty"`
+}
+
+// ProviderSignInParams selects an account for a provider's agent.
+type ProviderSignInParams struct {
+	Agent   string `json:"agent,omitempty"`
+	Account string `json:"account,omitempty"`
+	Profile string `json:"profile,omitempty"`
+}
+
+// AgentProviderParams sets an agent's default provider in a profile.
+type AgentProviderParams struct {
+	Provider string `json:"provider"`
+	Profile  string `json:"profile,omitempty"`
 }
 
 type FilesParams struct {

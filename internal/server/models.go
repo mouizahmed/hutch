@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -123,7 +124,7 @@ func (s *Server) modelLists(ctx context.Context, profile string) (api.ModelsResu
 	for i := range lists {
 		lists[i].Models = dedupModels(lists[i].Models)
 	}
-	return api.ModelsResult{Lists: lists}, nil
+	return api.ModelsResult{Providers: groupModels(lists, set), Lists: lists}, nil
 }
 
 // modelListsLocked builds every list from what's stored, with the adapter's
@@ -482,4 +483,76 @@ func (s *Server) providerModels(ctx context.Context, src *modelSource) ([]string
 		}
 	}
 	return ids, nil
+}
+
+// groupModels regroups lists by provider. A list belongs to the provider of its
+// key or custom provider, to its agent's only provider, or, for an agent that
+// works from several, to the providers its model IDs name (those with none
+// stay in the lists). Where several lists reach one provider, the one fetched
+// from the provider itself stands for its source.
+func groupModels(lists []api.ModelList, set agents.Set) []api.ModelProvider {
+	byName := map[string]*api.ModelProvider{}
+	var order []string
+	rank := map[string]int{"provider": 3, "agent": 2, "catalog": 2, "adapter": 1}
+	add := func(name, protocol string, l api.ModelList, ms []api.Model) {
+		g, ok := byName[name]
+		if !ok {
+			g = &api.ModelProvider{Name: name, Custom: l.Kind == "provider", Protocol: protocol, Source: l.Source, Note: l.Note}
+			if bp, ok := builtinProviderSpecs[name]; ok {
+				g.Label = bp.Label
+			}
+			byName[name] = g
+			order = append(order, name)
+		} else if rank[l.Source] > rank[g.Source] {
+			g.Source, g.Note = l.Source, l.Note
+		}
+		g.Models = append(g.Models, ms...)
+	}
+	for _, l := range lists {
+		if l.Kind == "provider" {
+			add(strings.TrimPrefix(l.Name, "provider/"), l.Protocol, l, l.Models)
+			continue
+		}
+		a := set[l.Agents[0]]
+		if a == nil {
+			continue
+		}
+		if id := providerForKey(a, l.Name); id != "" && l.Kind == "api_key" {
+			add(id, "", l, l.Models)
+			continue
+		}
+		if len(a.Providers) == 1 {
+			for id := range a.Providers {
+				add(id, "", l, l.Models)
+			}
+			continue
+		}
+		split := map[string][]api.Model{}
+		for _, m := range l.Models {
+			if id, _, ok := strings.Cut(m.ID, "/"); ok {
+				if _, known := builtinProviderSpecs[id]; known {
+					split[id] = append(split[id], m)
+				}
+			}
+		}
+		for _, id := range slices.Sorted(maps.Keys(split)) {
+			add(id, "", l, split[id])
+		}
+	}
+	out := make([]api.ModelProvider, 0, len(order))
+	for _, name := range order {
+		g := byName[name]
+		g.Models = dedupModels(g.Models)
+		out = append(out, *g)
+	}
+	slices.SortStableFunc(out, func(a, b api.ModelProvider) int {
+		if a.Custom != b.Custom {
+			if a.Custom {
+				return 1
+			}
+			return -1
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	return out
 }

@@ -148,6 +148,7 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("PUT /v1/config/user/{key}", s.withMachineAuth("admin", s.httpConfigSetUser))
 	mux.HandleFunc("DELETE /v1/config/user/{key}", s.withMachineAuth("admin", s.httpConfigUnsetUser))
 	s.registerProfileRoutes(mux)
+	s.registerProviderRoutes(mux)
 	s.registerGitHubRoutes(mux)
 	mux.HandleFunc("GET /v1/auth/status", s.withMachineAuth("admin", s.httpAuthStatus))
 	mux.HandleFunc("GET /v1/auth/usage", s.withMachineAuth("admin", s.httpAuthUsage))
@@ -1744,6 +1745,23 @@ func (b *tokenMCPBackend) ListModels(ctx context.Context, profile string) (any, 
 		return nil, err
 	}
 	return b.s.modelLists(ctx, profile)
+}
+
+func (b *tokenMCPBackend) ListProviders(ctx context.Context, profile string) (any, error) {
+	if err := b.checkScope("admin"); err != nil {
+		return nil, err
+	}
+	if err := b.checkMachine(); err != nil {
+		return nil, err
+	}
+	prof, err := b.s.resolveProfile(profile)
+	if err != nil {
+		return nil, err
+	}
+	if err := b.s.allowProfile(ctx, prof); err != nil {
+		return nil, err
+	}
+	return b.s.providerStatus(prof)
 }
 
 func (b *tokenMCPBackend) ListProfiles(ctx context.Context) ([]mcpserver.ProfileInfo, error) {
