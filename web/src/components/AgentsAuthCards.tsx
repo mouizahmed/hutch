@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Tab, TabList, Tabs } from "react-aria-components";
-import { api, type AgentInfo, type AuthEntry, type ModelList } from "../lib/api";
+import { api, type AgentInfo, type AuthEntry, type ModelList, type ProviderPreset } from "../lib/api";
 import { PixelSelect } from "./PixelSelect";
-import { InlineKeyInput, removalOf, type ProviderPreset } from "./AuthForms";
+import { InlineKeyInput, removalOf } from "./AuthForms";
 import { SkeletonLine } from "./Loading";
 import {
   AgentIcon,
@@ -20,12 +20,6 @@ interface AuthUsageEntry {
   box: string;
   login: string;
   requests: number;
-}
-
-interface PresetRow extends ProviderPreset {
-  label: string;
-  linkLabel: string;
-  linkHref: string;
 }
 
 interface KeySlotRow {
@@ -50,7 +44,6 @@ interface AgentAuthSpec {
   };
   keySlots?: KeySlotRow[];
   protocols: Array<"anthropic" | "openai">;
-  presets: PresetRow[];
 }
 
 const MULTI_PROVIDER_SLOTS: KeySlotRow[] = [
@@ -92,51 +85,6 @@ const MULTI_PROVIDER_SLOTS: KeySlotRow[] = [
   },
 ];
 
-const PRESET_OPENROUTER_ANTHROPIC: PresetRow = {
-  name: "openrouter",
-  label: "OpenRouter API key",
-  protocol: "anthropic",
-  baseURL: "https://openrouter.ai/api",
-  linkLabel: "Get a key",
-  linkHref: "https://openrouter.ai/settings/keys",
-};
-
-const PRESET_OPENROUTER_OPENAI: PresetRow = {
-  name: "openrouter",
-  label: "OpenRouter API key",
-  protocol: "openai",
-  baseURL: "https://openrouter.ai/api/v1",
-  linkLabel: "Get a key",
-  linkHref: "https://openrouter.ai/settings/keys",
-};
-
-const PRESET_VERCEL: PresetRow = {
-  name: "vercel",
-  label: "Vercel AI Gateway API key",
-  protocol: "anthropic",
-  baseURL: "https://ai-gateway.vercel.sh",
-  linkLabel: "Get a key",
-  linkHref: "https://vercel.com/dashboard",
-};
-
-const PRESET_DEEPSEEK_ANTHROPIC: PresetRow = {
-  name: "deepseek",
-  label: "DeepSeek API key",
-  protocol: "anthropic",
-  baseURL: "https://api.deepseek.com/anthropic",
-  linkLabel: "Get a key",
-  linkHref: "https://platform.deepseek.com/api_keys",
-};
-
-const PRESET_DEEPSEEK_OPENAI: PresetRow = {
-  name: "deepseek",
-  label: "DeepSeek API key",
-  protocol: "openai",
-  baseURL: "https://api.deepseek.com/v1",
-  linkLabel: "Get a key",
-  linkHref: "https://platform.deepseek.com/api_keys",
-};
-
 const AGENT_SPECS: Record<string, AgentAuthSpec> = {
   claude: {
     displayName: "Claude Code",
@@ -152,7 +100,6 @@ const AGENT_SPECS: Record<string, AgentAuthSpec> = {
       linkHref: "https://console.anthropic.com/settings/keys",
     },
     protocols: ["anthropic"],
-    presets: [PRESET_OPENROUTER_ANTHROPIC, PRESET_VERCEL, PRESET_DEEPSEEK_ANTHROPIC],
   },
   codex: {
     displayName: "Codex",
@@ -168,14 +115,12 @@ const AGENT_SPECS: Record<string, AgentAuthSpec> = {
       linkHref: "https://platform.openai.com/api-keys",
     },
     protocols: ["openai"],
-    presets: [PRESET_OPENROUTER_OPENAI, PRESET_DEEPSEEK_OPENAI],
   },
   pi: {
     displayName: "pi",
     mode: "multi",
     keySlots: MULTI_PROVIDER_SLOTS,
     protocols: ["anthropic", "openai"],
-    presets: [PRESET_VERCEL, PRESET_DEEPSEEK_OPENAI],
   },
   opencode: {
     displayName: "OpenCode",
@@ -187,7 +132,6 @@ const AGENT_SPECS: Record<string, AgentAuthSpec> = {
     },
     keySlots: MULTI_PROVIDER_SLOTS,
     protocols: ["anthropic", "openai"],
-    presets: [PRESET_VERCEL, PRESET_DEEPSEEK_OPENAI],
   },
   agy: {
     displayName: "Antigravity",
@@ -201,7 +145,6 @@ const AGENT_SPECS: Record<string, AgentAuthSpec> = {
       linkHref: "https://aistudio.google.com/apikey",
     },
     protocols: [],
-    presets: [],
   },
 };
 
@@ -220,7 +163,6 @@ function specFor(agent: AgentInfo, hasOAuth: boolean): AgentAuthSpec {
       linkHref: "",
     },
     protocols: ["anthropic", "openai"],
-    presets: [],
   };
 }
 
@@ -559,6 +501,7 @@ function UseCredentialButton({ entry, disabled, onUse, label }: {
 export function AgentsAuthCards({
   agents,
   entries,
+  presets,
   usage,
   oauthReady,
   loading,
@@ -577,6 +520,7 @@ export function AgentsAuthCards({
   profile: string;
   agents: AgentInfo[];
   entries: AuthEntry[];
+  presets: ProviderPreset[];
   usage: AuthUsageEntry[];
   oauthReady: Set<string>;
   loading: boolean;
@@ -655,9 +599,6 @@ export function AgentsAuthCards({
       profile,
       kind: "provider",
       api_key: key,
-      base_url: preset.baseURL,
-      protocol: preset.protocol,
-      header: preset.header,
     });
 
   return (
@@ -704,9 +645,9 @@ export function AgentsAuthCards({
               (!p.protocol || spec.protocols.includes(p.protocol as "anthropic" | "openai")),
           );
           const matchedPresetProviders = new Set<string>();
-          const presetRows = spec.presets.map((preset) => {
+          const presetRows = presets.filter((preset) => preset.agents.includes(agent.name)).map((preset) => {
             const match = compatibleProviders.find(
-              (p) => providerShortName(p).toLowerCase() === preset.name.toLowerCase(),
+              (p) => providerShortName(p) === preset.name,
             );
             if (match) matchedPresetProviders.add(match.name);
             return { preset, entry: match };
@@ -965,14 +906,16 @@ export function AgentsAuthCards({
                           entry && isHealthy(entry) ? "bg-accent-bg" : "bg-surface"
                         }`}
                       >
-                        <div className="flex min-w-0 items-center gap-2.5">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
                           <span className="text-[13.5px] text-ink">{preset.label}</span>
+                          <span className="font-mono text-[11px] text-ink-2">{preset.protocol}</span>
+                          <span className="text-[11.5px] text-ink-2">Shared in Custom providers</span>
                           {entry && (
                             <ActiveMeta entry={entry} requests={requestCount(usage, entry.name)} />
                           )}
                         </div>
                         <div className="flex items-center gap-3">
-                          {!entry && <ExternalLinkHint label={preset.linkLabel} href={preset.linkHref} />}
+                          {!entry && <ExternalLinkHint label="Get a key" href={preset.key_url} />}
                           {entry ? (
                             <RemoveIconButton
                               entry={entry}
@@ -980,7 +923,7 @@ export function AgentsAuthCards({
                               onRemove={onRemove}
                             />
                           ) : (
-                            <InlineKeyInput label={`${preset.label} key`} seal={sealPreset(preset)} onSealed={onSealed} />
+                            <InlineKeyInput label={`${preset.label} (${preset.protocol})`} seal={sealPreset(preset)} onSealed={onSealed} />
                           )}
                         </div>
                       </div>

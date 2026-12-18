@@ -125,6 +125,26 @@ A custom provider's list is its own model IDs. OpenCode and pi name a model with
 
 ### Custom providers
 
+Run `hutch auth provider presets` to list the presets served by hutchd. Add one
+by name and supply its API key when prompted. Hutch fills in the base URL and
+protocol, and accepts explicit `--base-url`, `--protocol` and `--header`
+overrides. For a provider outside the catalog, pass its HTTPS base URL and
+protocol explicitly.
+
+```sh
+hutch auth provider add openrouter-anthropic   # Claude Code
+hutch auth provider add openrouter-openai     # Codex
+hutch new --name claude-box --agent claude --provider openrouter-anthropic --model anthropic/claude-sonnet-4.5
+hutch new --name codex-box --agent codex --provider openrouter-openai --model openai/gpt-5
+```
+
+OpenRouter and DeepSeek have separate names for their Anthropic and OpenAI
+presets, so both can be sealed in the same profile. Existing `openrouter` and
+`deepseek` providers still work under their original names. In the console,
+preset rows on the Agents page and the Custom provider form configure the
+same providers shared by compatible agents in that profile. API clients can
+list presets with `GET /v1/auth/provider-presets`.
+
 With `--provider`, Pi requires `--model` with an ID in the provider's format, such as `openai/gpt-4o-mini` for OpenRouter. Hutch adds a `hutch-<name>` entry to `~/.pi/agent/models.json` with the provider URL, selected model, and a keys-proxy placeholder. Pi's built-in provider settings stay intact. Antigravity talks only to Google and refuses custom providers before creating a box or starting a terminal.
 
 ### Which boxes get which logins

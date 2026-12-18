@@ -1645,15 +1645,17 @@ export function AgentsPage({
   const [state, load] = useLoad(
     async () => {
       if (!profile) return null;
-      const [authRes, agentList, usageRes, oauthList] = await Promise.all([
+      const [authRes, agentList, usageRes, oauthList, presets] = await Promise.all([
         api.authStatus(profile).catch(() => ({ profile, entries: [] })),
         api.listAgents(profile).catch(() => []),
         api.authUsage().catch(() => ({ usage: [] })),
         api.oauthAdapters().catch(() => []),
+        api.providerPresets().catch(() => []),
       ]);
       return {
         entries: authRes.entries as AuthEntry[],
         agents: agentList as AgentInfo[],
+        presets,
         // null from a hutchd older than HUTCH-209 that hasn't counted any yet.
         // Usage is per login in the proxy ("work:claude"); this profile's.
         usage: (usageRes.usage ?? [])
@@ -1672,6 +1674,7 @@ export function AgentsPage({
     agents = [],
     usage = [],
     oauthReady = new Set<string>(),
+    presets = [],
   } = state.data ?? {};
 
   const setDefaultAgent = async (name: string) => {
@@ -1727,6 +1730,7 @@ export function AgentsPage({
       {addingProvider && (
         <SealAuthModal
           profile={profile}
+          presets={presets}
           onClose={() => setAddingProvider(false)}
           onSealed={(entry) => {
             setAddingProvider(false);
@@ -1773,6 +1777,7 @@ export function AgentsPage({
       <AgentsAuthCards
         agents={agents}
         entries={entries}
+        presets={presets}
         usage={usage}
         oauthReady={oauthReady}
         loading={loading}

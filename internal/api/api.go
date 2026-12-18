@@ -70,6 +70,7 @@ const (
 	AuthUse           = "auth.use"
 	AuthRm            = "auth.rm"
 	AuthStatus        = "auth.status"
+	ProviderPresets   = "auth.provider_presets"
 	AuthOAuthStart    = "auth.oauth_start"
 	AuthOAuthComplete = "auth.oauth_complete"
 	CheckProvider     = "auth.check_provider"
@@ -852,14 +853,25 @@ type UserPutConfigParams struct {
 	KeepSecrets bool `json:"keep_secrets,omitempty"`
 }
 
+// ProviderPreset describes the defaults for a shared custom provider.
+type ProviderPreset struct {
+	Name     string   `json:"name"`
+	Label    string   `json:"label"`
+	BaseURL  string   `json:"base_url"`
+	Protocol string   `json:"protocol"`
+	Header   string   `json:"header,omitempty"`
+	KeyURL   string   `json:"key_url"`
+	Agents   []string `json:"agents"`
+}
+
 // AuthSetParams stores a sealed API key or custom provider on hutchd.
 type AuthSetParams struct {
 	Name       string   `json:"name"`               // adapter, adapter:slot, or provider name
 	Profile    string   `json:"profile,omitempty"`  // credential profile; "" is the default profile
 	Kind       string   `json:"kind,omitempty"`     // "api_key" (default) or "provider"
 	APIKey     string   `json:"api_key"`            // real secret; sealed on hutchd, never returned
-	BaseURL    string   `json:"base_url,omitempty"` // optional HTTPS gateway/provider URL
-	Protocol   string   `json:"protocol,omitempty"` // "anthropic" or "openai" (required for provider)
+	BaseURL    string   `json:"base_url,omitempty"` // HTTPS gateway/provider URL; defaults for a provider preset
+	Protocol   string   `json:"protocol,omitempty"` // "anthropic" or "openai"; defaults for a provider preset
 	Env        string   `json:"env,omitempty"`      // override env var injected into boxes
 	BaseURLEnv string   `json:"base_url_env,omitempty"`
 	Header     string   `json:"header,omitempty"` // optional extra auth header

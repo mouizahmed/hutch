@@ -723,6 +723,16 @@ export interface AuthEntry {
 }
 
 /** What to seal on hutchd. The key goes in and never comes back out. */
+export interface ProviderPreset {
+  name: string;
+  label: string;
+  protocol: "anthropic" | "openai";
+  base_url: string;
+  header?: string;
+  key_url: string;
+  agents: string[];
+}
+
 export interface AuthSetBody {
   name: string;
   /** The credential profile to seal it in; empty is the default. */
@@ -1623,6 +1633,9 @@ export class HutchAPI {
   }
   keysIdentity() {
     return this.request<PublicIdentity>("/v1/keys/identity");
+  }
+  providerPresets() {
+    return this.request<ProviderPreset[]>("/v1/auth/provider-presets");
   }
   sealAuth(body: AuthSetBody) {
     return this.request<AuthEntry>("/v1/auth", { method: "POST", body: JSON.stringify(body) });

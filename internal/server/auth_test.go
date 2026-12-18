@@ -629,6 +629,73 @@ func TestHTTPAuthSetAndRemove(t *testing.T) {
 	}
 }
 
+func TestHTTPProviderPresets(t *testing.T) {
+	s := newTestServer(t)
+	raw, _ := json.Marshal(api.TokenCreateParams{Name: "preset-test", Scopes: []string{"admin"}})
+	result, err := s.tokenCreate(t.Context(), raw, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := result.(api.TokenCreateResult).Secret
+	handler := s.HTTPHandler()
+	request := func(method, path, body string, want int) string {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), method, "http://localhost"+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s %s: got %d, want %d: %s", method, path, rec.Code, want, rec.Body)
+		}
+		return rec.Body.String()
+	}
+
+	catalog := request(http.MethodGet, "/v1/auth/provider-presets", "", http.StatusOK)
+	rpcCatalog, err := s.apiMux()[api.ProviderPresets](t.Context(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(rpcCatalog)
+	if err != nil || strings.TrimSpace(catalog) != string(encoded) {
+		t.Fatalf("REST and RPC catalogs differ: %s vs %s (%v)", catalog, encoded, err)
+	}
+
+	set := agents.Builtin()
+	cases := []struct {
+		name, agent, overrides, protocol, baseURL, header string
+	}{
+		{"openrouter", "claude", `,"protocol":"anthropic","base_url":"https://openrouter.ai/api"`, "anthropic", "https://openrouter.ai/api", "X-Api-Key"},
+		{"deepseek", "codex", `,"protocol":"openai","base_url":"https://api.deepseek.com/v1"`, "openai", "https://api.deepseek.com/v1", ""},
+		{"openrouter-anthropic", "claude", "", "anthropic", "https://openrouter.ai/api", "X-Api-Key"},
+		{"openrouter-openai", "codex", "", "openai", "https://openrouter.ai/api/v1", ""},
+		{"deepseek-anthropic", "claude", "", "anthropic", "https://api.deepseek.com/anthropic", "X-Api-Key"},
+		{"deepseek-openai", "codex", "", "openai", "https://api.deepseek.com/v1", ""},
+		{"vercel", "codex", `,"protocol":"openai","base_url":"https://example.com/v1","header":"X-Gateway-Key"`, "openai", "https://example.com/v1", "X-Gateway-Key"},
+	}
+	const dummyKey = "dummy-provider-secret-123456"
+	for _, test := range cases {
+		body := `{"kind":"provider","name":"` + test.name + `","api_key":"` + dummyKey + `"` + test.overrides + `}`
+		response := request(http.MethodPost, "/v1/auth", body, http.StatusOK)
+		if strings.Contains(response, dummyKey) {
+			t.Fatal("sealed key leaked in response")
+		}
+	}
+	// A later seal must leave both protocol variants and legacy providers usable.
+	for _, test := range cases {
+		rec, placeholder, err := s.checkProvider("default", test.agent, test.name, "", set)
+		if err != nil {
+			t.Errorf("%s: %v", test.name, err)
+			continue
+		}
+		if rec.Protocol != test.protocol || rec.BaseURL != test.baseURL || rec.Header != test.header ||
+			!keys.IsPlaceholder(placeholder) || placeholder == dummyKey {
+			t.Errorf("%s has unexpected provider settings: %+v", test.name, rec)
+		}
+	}
+	request(http.MethodPost, "/v1/auth", `{"kind":"provider","name":"unknown","api_key":"dummy-provider-secret-123456"}`, http.StatusBadRequest)
+	request(http.MethodPost, "/v1/auth", `{"kind":"provider","name":"deepseek-openai","base_url":"http://example.com","api_key":"dummy-provider-secret-123456"}`, http.StatusBadRequest)
+}
+
 // TestHTTPOAuthWizard drives both host-side OAuth flows through the web
 // console's routes: a Device Flow that hutchd polls on its own, and a PKCE
 // login that survives a bad paste. No token ever appears in a response.

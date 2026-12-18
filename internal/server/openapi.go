@@ -557,6 +557,9 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/auth/use": {
 		"put": {summary: "Select a single-key agent's active credential (admin)", body: ty[api.AuthUseParams](), resp: ty[api.AuthUseResult]()},
 	},
+	"/v1/auth/provider-presets": {
+		"get": {summary: "List custom provider presets and their defaults (admin)", resp: ty[[]api.ProviderPreset]()},
+	},
 	"/v1/auth/status": {
 		"get": {summary: "Inspect a credential profile's logins: health and expiry (no secrets returned)", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[api.AuthStatusResult]()},
 	},

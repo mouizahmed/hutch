@@ -1352,6 +1352,10 @@ func (s *Server) httpListModels(w http.ResponseWriter, r *http.Request, _ *api.A
 	writeJSON(w, http.StatusOK, res)
 }
 
+func (s *Server) httpProviderPresets(w http.ResponseWriter, _ *http.Request, _ *api.APIToken) {
+	writeJSON(w, http.StatusOK, providerPresets)
+}
+
 // httpAuthSet seals an API key, or a custom provider with its key, on hutchd.
 // The key is never sent back: the answer is the login's status.
 func (s *Server) httpAuthSet(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {

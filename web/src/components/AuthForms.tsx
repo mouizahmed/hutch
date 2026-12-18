@@ -1,20 +1,13 @@
 import { useState } from "react";
 import { ModalFrame } from "./Modals";
 import { PixelSelect } from "./PixelSelect";
-import { api, type AuthEntry } from "../lib/api";
+import { api, type AuthEntry, type ProviderPreset } from "../lib/api";
 import { useAction } from "../lib/hooks";
 import { PixelCheck as Check, PixelClose as Close, PixelPlus as Plus } from "./PixelIcons";
 
 const field =
   "h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3";
 const label = "mb-1.5 block text-[11.5px] font-medium text-ink-2";
-
-export interface ProviderPreset {
-  name: string;
-  protocol: "anthropic" | "openai";
-  baseURL: string;
-  header?: string | undefined;
-}
 
 /**
  * Adds a custom provider with its key, in a credential profile, on hutchd.
@@ -24,22 +17,31 @@ export interface ProviderPreset {
  */
 export function SealAuthModal({
   profile,
-  initialProvider,
+  presets,
   onClose,
   onSealed,
 }: {
   profile: string;
-  initialProvider?: ProviderPreset | undefined;
+  presets: ProviderPreset[];
   onClose: () => void;
   onSealed: (entry: AuthEntry) => void;
 }) {
-  const [name, setName] = useState(initialProvider?.name ?? "");
-  const [protocol, setProtocol] = useState<"anthropic" | "openai">(initialProvider?.protocol ?? "openai");
-  const [baseURL, setBaseURL] = useState(initialProvider?.baseURL ?? "");
-  const [header, setHeader] = useState(initialProvider?.header ?? "");
+  const [presetName, setPresetName] = useState("");
+  const [name, setName] = useState("");
+  const [protocol, setProtocol] = useState<"anthropic" | "openai">("openai");
+  const [baseURL, setBaseURL] = useState("");
+  const [header, setHeader] = useState("");
   const [key, setKey] = useState("");
   const { busy: submitting, error, run } = useAction();
-  const focusKey = Boolean(initialProvider);
+  const preset = presets.find((p) => p.name === presetName);
+  const selectPreset = (value: string) => {
+    const selected = presets.find((p) => p.name === value);
+    setPresetName(value);
+    setName(selected?.name ?? "");
+    setProtocol(selected?.protocol ?? "openai");
+    setBaseURL(selected?.base_url ?? "");
+    setHeader(selected?.header ?? "");
+  };
 
   const target = name.trim();
   const ready = !!target && key.trim().length > 0 && baseURL.trim().length > 0;
@@ -75,6 +77,20 @@ export function SealAuthModal({
           sealed on hutchd and never shown again; boxes get a placeholder, and
           the proxy swaps the real key in only for the base URL&apos;s host.
         </p>
+        {presets.length > 0 && (
+          <div>
+            <span className={label}>Provider preset</span>
+            <PixelSelect
+              value={presetName}
+              onChange={selectPreset}
+              ariaLabel="Provider preset"
+              options={[
+                { value: "", label: "Custom endpoint" },
+                ...presets.map((p) => ({ value: p.name, label: `${p.label} (${p.protocol})` })),
+              ]}
+            />
+          </div>
+        )}
         <div>
           <label className={label} htmlFor="auth-name">
             Name
@@ -83,9 +99,9 @@ export function SealAuthModal({
             id="auth-name"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="openrouter"
+            placeholder="my-gateway"
             className={field}
-            autoFocus={!focusKey}
+            autoFocus
           />
         </div>
         <div className="grid gap-4 sm:grid-cols-[160px_minmax(0,1fr)]">
@@ -109,7 +125,7 @@ export function SealAuthModal({
               id="auth-url"
               value={baseURL}
               onChange={(e) => setBaseURL(e.target.value)}
-              placeholder="https://openrouter.ai/api/v1"
+              placeholder="https://gateway.example.com/v1"
               className={field}
               inputMode="url"
             />
@@ -118,6 +134,11 @@ export function SealAuthModal({
         <div>
           <label className={label} htmlFor="auth-key">
             API key
+            {preset && (
+              <a href={preset.key_url} target="_blank" rel="noreferrer" className="ml-2 text-accent hover:underline">
+                Get a key
+              </a>
+            )}
           </label>
           <input
             id="auth-key"
@@ -126,7 +147,6 @@ export function SealAuthModal({
             onChange={(e) => setKey(e.target.value)}
             className={field}
             autoComplete="new-password"
-            autoFocus={focusKey}
             spellCheck={false}
           />
         </div>

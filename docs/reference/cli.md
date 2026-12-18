@@ -753,18 +753,18 @@ Configure custom LLM providers and gateways (OpenRouter, Vercel AI Gateway, Lite
 
 ### hutch auth provider add
 
-Add a sealed custom provider for use with `--provider`.
+Add a custom provider. Run 'hutch auth provider presets' for preset names. Presets supply URL and protocol defaults that flags can override. For other names, specify `--base-url` and `--protocol`.
 
 ```text
-hutch auth provider add <name> [flags]
+hutch auth provider add <name-or-preset> [flags]
 ```
 
 | Flag | |
 | --- | --- |
 | `--api-key-stdin` | read the API key from stdin |
-| `--base-url <string>` | provider HTTPS base URL (required) |
+| `--base-url <string>` | provider HTTPS base URL (defaults from the preset) |
 | `--header <string>` | additional auth header name to substitute |
-| `--protocol <string>` | wire protocol: anthropic or openai (required) |
+| `--protocol <string>` | wire protocol: anthropic or openai (defaults from the preset) |
 
 ### hutch auth provider list
 
@@ -777,6 +777,14 @@ hutch auth provider list [flags]
 | Flag | |
 | --- | --- |
 | `--json` | print as JSON |
+
+### hutch auth provider presets
+
+List custom provider presets served by hutchd.
+
+```text
+hutch auth provider presets
+```
 
 ### hutch auth provider rm
 

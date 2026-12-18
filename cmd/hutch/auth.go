@@ -362,16 +362,11 @@ only between accounts.`,
 		provStdin    bool
 	)
 	provAddCmd := &cobra.Command{
-		Use:   "add <name>",
-		Short: "Add a sealed custom provider for use with --provider",
+		Use:   "add <name-or-preset>",
+		Short: "Add a sealed custom provider or preset for use with --provider",
+		Long:  "Add a custom provider. Run 'hutch auth provider presets' for preset names. Presets supply URL and protocol defaults that flags can override. For other names, specify --base-url and --protocol.",
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			if provBaseURL == "" {
-				return errors.New("--base-url is required (e.g. https://openrouter.ai/api/v1)")
-			}
-			if provProtocol != "anthropic" && provProtocol != "openai" {
-				return errors.New("--protocol must be anthropic or openai")
-			}
 			secret, err := readSecretInput(ctx, "API key for provider "+args[0]+": ", provStdin)
 			if err != nil {
 				return err
@@ -394,8 +389,8 @@ only between accounts.`,
 			return nil
 		}),
 	}
-	provAddCmd.Flags().StringVar(&provBaseURL, "base-url", "", "provider HTTPS base URL (required)")
-	provAddCmd.Flags().StringVar(&provProtocol, "protocol", "", "wire protocol: anthropic or openai (required)")
+	provAddCmd.Flags().StringVar(&provBaseURL, "base-url", "", "provider HTTPS base URL (defaults from the preset)")
+	provAddCmd.Flags().StringVar(&provProtocol, "protocol", "", "wire protocol: anthropic or openai (defaults from the preset)")
 	provAddCmd.Flags().StringVar(&provHeader, "header", "", "additional auth header name to substitute")
 	provAddCmd.Flags().BoolVar(&provStdin, "api-key-stdin", false, "read the API key from stdin")
 
@@ -419,7 +414,7 @@ only between accounts.`,
 				return writeJSON(os.Stdout, providers)
 			}
 			if len(providers) == 0 {
-				fmt.Println("No custom providers configured. Add one with: hutch auth provider add <name> --base-url ... --protocol openai|anthropic")
+				fmt.Println("No custom providers configured. List available presets with: hutch auth provider presets")
 				return nil
 			}
 			writeTable("PROVIDER\tPROTOCOL\tBASE URL\tHOSTS", func(w io.Writer) {
@@ -445,7 +440,24 @@ only between accounts.`,
 		}),
 	}
 
-	providerCmd.AddCommand(provAddCmd, provListCmd, provRmCmd)
+	provPresetsCmd := &cobra.Command{
+		Use:   "presets",
+		Short: "List custom provider presets served by hutchd",
+		Args:  cobra.NoArgs,
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
+			var presets []api.ProviderPreset
+			if err := rpc.Call(ctx, sess, api.ProviderPresets, struct{}{}, &presets); err != nil {
+				return err
+			}
+			return writeTable("PRESET\tPROTOCOL\tBASE URL\tAGENTS", func(w io.Writer) {
+				for _, p := range presets {
+					fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", p.Name, p.Protocol, p.BaseURL, strings.Join(p.Agents, ", "))
+				}
+			})
+		}),
+	}
+
+	providerCmd.AddCommand(provAddCmd, provListCmd, provRmCmd, provPresetsCmd)
 	authCmd.AddCommand(statusCmd, useCmd, setCmd, rmCmd, oauthLoginCmd, importCmd, usageCmd, providerCmd, profileCommand())
 	return authCmd
 }

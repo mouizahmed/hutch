@@ -276,6 +276,40 @@ func (s *Server) authSet(ctx context.Context, params json.RawMessage, _ *rpc.Out
 	return s.storeAuth(ctx, rec, p.APIKey)
 }
 
+// Each protocol variant has its own storage name. Keep legacy unsuffixed
+// OpenRouter and DeepSeek names available for existing custom providers.
+var providerPresets = []api.ProviderPreset{
+	{
+		Name: "openrouter-anthropic", Label: "OpenRouter API key",
+		BaseURL: "https://openrouter.ai/api", Protocol: "anthropic", Header: "X-Api-Key",
+		KeyURL: "https://openrouter.ai/settings/keys", Agents: []string{"claude"},
+	},
+	{
+		Name: "openrouter-openai", Label: "OpenRouter API key",
+		BaseURL: "https://openrouter.ai/api/v1", Protocol: "openai",
+		KeyURL: "https://openrouter.ai/settings/keys", Agents: []string{"codex"},
+	},
+	{
+		Name: "vercel", Label: "Vercel AI Gateway API key",
+		BaseURL: "https://ai-gateway.vercel.sh", Protocol: "anthropic", Header: "X-Api-Key",
+		KeyURL: "https://vercel.com/dashboard", Agents: []string{"claude", "pi", "opencode"},
+	},
+	{
+		Name: "deepseek-anthropic", Label: "DeepSeek API key",
+		BaseURL: "https://api.deepseek.com/anthropic", Protocol: "anthropic", Header: "X-Api-Key",
+		KeyURL: "https://platform.deepseek.com/api_keys", Agents: []string{"claude"},
+	},
+	{
+		Name: "deepseek-openai", Label: "DeepSeek API key",
+		BaseURL: "https://api.deepseek.com/v1", Protocol: "openai",
+		KeyURL: "https://platform.deepseek.com/api_keys", Agents: []string{"codex", "pi", "opencode"},
+	},
+}
+
+func authProviderPresets(context.Context, json.RawMessage, *rpc.Out) (any, error) {
+	return providerPresets, nil
+}
+
 // authRecordFor checks what to seal and says how: every error it returns is
 // the caller's to fix.
 func (s *Server) authRecordFor(p *api.AuthSetParams) (authRecord, error) {
@@ -315,6 +349,20 @@ func (s *Server) authRecordFor(p *api.AuthSetParams) (authRecord, error) {
 		Header:     strings.TrimSpace(p.Header),
 		Created:    now,
 		Updated:    now,
+	}
+
+	if kind == "provider" {
+		name := strings.TrimPrefix(id, "provider/")
+		for _, preset := range providerPresets {
+			if preset.Name == name {
+				rec.BaseURL = cmp.Or(rec.BaseURL, preset.BaseURL)
+				rec.Protocol = cmp.Or(rec.Protocol, preset.Protocol)
+				if rec.Protocol == preset.Protocol {
+					rec.Header = cmp.Or(rec.Header, preset.Header)
+				}
+				break
+			}
+		}
 	}
 
 	var hosts []string
