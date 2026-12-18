@@ -135,7 +135,7 @@ func sourceFor(a *agents.Adapter, p string) (agents.Source, bool) {
 
 func fileKind(a *agents.Adapter, src agents.Source) string {
 	switch {
-	case a.MCP != nil && a.MCP.File == src.File:
+	case a.MCP != nil && a.MCP.Matches(src.File):
 		return "mcp"
 	case len(src.Gateway) > 0:
 		return "gateway"
@@ -154,12 +154,26 @@ func sealedFields(doc map[string]any, fields []string) []string {
 	return out
 }
 
+// mcpConfigFile selects a file for the single-file MCP editor. The ordinary
+// file editor still exposes every synced config file.
+func mcpConfigFile(mcp *agents.MCP, files []guestproto.File) string {
+	if fileAt(files, mcp.File) < 0 {
+		for _, path := range mcp.AlternateFiles {
+			if fileAt(files, path) >= 0 {
+				return path
+			}
+		}
+	}
+	return mcp.File
+}
+
 func mcpServerMap(f guestproto.File, key string) map[string]any {
 	doc, err := userlayer.DecodeConfig(f)
 	if err != nil || doc == nil {
 		return nil
 	}
-	servers, _ := doc[key].(map[string]any)
+	collection, _ := agents.MCPField(doc, agents.MCPServerKey(doc, key))
+	servers, _ := collection.(map[string]any)
 	return servers
 }
 
@@ -193,12 +207,15 @@ func (s *Server) httpUserGet(w http.ResponseWriter, r *http.Request, _ *api.APIT
 			av.Files = append(av.Files, userFileView{Path: f.Path, Size: len(f.Data), Kind: fileKind(a, src), Binary: !utf8.Valid(f.Data)})
 		}
 		if a.MCP != nil {
-			mv := &userMCPView{File: a.MCP.File, Key: a.MCP.Key, SecretFields: a.MCP.SecretFields(), Servers: []mcpServerView{}}
+			path := mcpConfigFile(a.MCP, l.Files[a.Name])
+			mv := &userMCPView{File: path, Key: a.MCP.Key, SecretFields: a.MCP.SecretFields(), Servers: []mcpServerView{}}
 			var sealed map[string]any
 			if files := mcpSec[a.Name]; len(files) > 0 {
-				sealed = mcpServerMap(files[0], a.MCP.Key)
+				if i := fileAt(files, path); i >= 0 {
+					sealed = mcpServerMap(files[i], a.MCP.Key)
+				}
 			}
-			if i := fileAt(l.Files[a.Name], a.MCP.File); i >= 0 {
+			if i := fileAt(l.Files[a.Name], path); i >= 0 {
 				for name, cfg := range mcpServerMap(l.Files[a.Name][i], a.MCP.Key) {
 					sv := mcpServerView{Name: name}
 					sv.Config, _ = cfg.(map[string]any)
@@ -308,7 +325,7 @@ func (s *Server) putLayerFile(ctx context.Context, base int64, adapter, p string
 	}
 	files := append([]guestproto.File(nil), l.Files[a.Name]...)
 	i := fileAt(files, p)
-	isMCP := a.MCP != nil && a.MCP.File == p
+	isMCP := a.MCP != nil && a.MCP.Matches(p)
 	var notes []string
 
 	if data == nil {
@@ -316,8 +333,8 @@ func (s *Server) putLayerFile(ctx context.Context, base int64, adapter, p string
 			return 0, nil, userInputErrorf("%s has no %s in the user layer", a.Name, p)
 		}
 		files = append(files[:i], files[i+1:]...)
-		if isMCP {
-			delete(mcpSec, a.Name)
+		if j := fileAt(mcpSec[a.Name], p); j >= 0 {
+			mcpSec[a.Name] = append(mcpSec[a.Name][:j], mcpSec[a.Name][j+1:]...)
 		}
 		if j := fileAt(gwSec[a.Name], p); j >= 0 {
 			gwSec[a.Name] = append(gwSec[a.Name][:j], gwSec[a.Name][j+1:]...)
@@ -386,10 +403,11 @@ func (s *Server) putLayerFile(ctx context.Context, base int64, adapter, p string
 			if err != nil {
 				return 0, nil, err
 			}
-			if merged == nil {
-				delete(mcpSec, a.Name)
-			} else {
-				mcpSec[a.Name] = []guestproto.File{*merged}
+			if j := fileAt(mcpSec[a.Name], p); j >= 0 {
+				mcpSec[a.Name] = append(mcpSec[a.Name][:j], mcpSec[a.Name][j+1:]...)
+			}
+			if merged != nil {
+				mcpSec[a.Name] = append(mcpSec[a.Name], *merged)
 			}
 		}
 		if i >= 0 {
@@ -397,6 +415,9 @@ func (s *Server) putLayerFile(ctx context.Context, base int64, adapter, p string
 		} else {
 			files = append(files, f)
 		}
+	}
+	if len(mcpSec[a.Name]) == 0 {
+		delete(mcpSec, a.Name)
 	}
 	if len(gwSec[a.Name]) == 0 {
 		delete(gwSec, a.Name)
@@ -415,8 +436,8 @@ func (s *Server) putLayerFile(ctx context.Context, base int64, adapter, p string
 func mergeMCPSecrets(a *agents.Adapter, layerFile guestproto.File, fresh *guestproto.File, old []guestproto.File) (*guestproto.File, error) {
 	present := mcpServerMap(layerFile, a.MCP.Key)
 	var oldServers, newServers map[string]any
-	if len(old) > 0 {
-		oldServers = mcpServerMap(old[0], a.MCP.Key)
+	if i := fileAt(old, layerFile.Path); i >= 0 {
+		oldServers = mcpServerMap(old[i], a.MCP.Key)
 	}
 	if fresh != nil {
 		newServers = mcpServerMap(*fresh, a.MCP.Key)
@@ -432,11 +453,17 @@ func mergeMCPSecrets(a *agents.Adapter, layerFile guestproto.File, fresh *guestp
 	if len(out) == 0 {
 		return nil, nil
 	}
-	data, err := userlayer.EncodeConfig(a.MCP.File, map[string]any{a.MCP.Key: out})
+	doc, err := userlayer.DecodeConfig(layerFile)
 	if err != nil {
 		return nil, err
 	}
-	return &guestproto.File{Path: a.MCP.File, Mode: 0o600, Data: data, Merge: true}, nil
+	sealed := map[string]any{}
+	agents.SetMCPField(sealed, agents.MCPServerKey(doc, a.MCP.Key), out)
+	data, err := userlayer.EncodeConfig(layerFile.Path, sealed)
+	if err != nil {
+		return nil, err
+	}
+	return &guestproto.File{Path: layerFile.Path, Mode: 0o600, Data: data, Merge: true}, nil
 }
 
 type userFilePutHTTPRequest struct {
@@ -509,8 +536,9 @@ func (s *Server) putMCPServer(ctx context.Context, base int64, adapter, name str
 	if a == nil || a.MCP == nil {
 		return 0, userInputErrorf("%q has no MCP servers", adapter)
 	}
-	f := guestproto.File{Path: a.MCP.File}
-	if i := fileAt(l.Files[a.Name], a.MCP.File); i >= 0 {
+	path := mcpConfigFile(a.MCP, l.Files[a.Name])
+	f := guestproto.File{Path: path}
+	if i := fileAt(l.Files[a.Name], path); i >= 0 {
 		f = l.Files[a.Name][i]
 	}
 	doc := map[string]any{}
@@ -519,7 +547,12 @@ func (s *Server) putMCPServer(ctx context.Context, base int64, adapter, name str
 			return 0, err
 		}
 	}
-	servers, _ := doc[a.MCP.Key].(map[string]any)
+	key := agents.MCPServerKey(doc, a.MCP.Key)
+	collection, exists := agents.MCPField(doc, key)
+	if !exists && key == "mcp" {
+		key = "mcp.servers"
+	}
+	servers, _ := collection.(map[string]any)
 	if servers == nil {
 		servers = map[string]any{}
 	}
@@ -531,12 +564,12 @@ func (s *Server) putMCPServer(ctx context.Context, base int64, adapter, name str
 	} else {
 		servers[name] = server
 	}
-	doc[a.MCP.Key] = servers
-	data, err := userlayer.EncodeConfig(a.MCP.File, doc)
+	agents.SetMCPField(doc, key, servers)
+	data, err := userlayer.EncodeConfig(path, doc)
 	if err != nil {
 		return 0, err
 	}
-	v, _, err := s.putLayerFile(ctx, base, a.Name, a.MCP.File, data)
+	v, _, err := s.putLayerFile(ctx, base, a.Name, path, data)
 	return v, err
 }
 

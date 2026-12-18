@@ -16,6 +16,7 @@ import (
 	"sync"
 
 	"github.com/BurntSushi/toml"
+	"github.com/tailscale/hujson"
 
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/wire"
@@ -96,8 +97,15 @@ func mergeFile(path string, patch []byte) ([]byte, error) {
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
-	switch filepath.Ext(path) {
-	case ".json":
+	ext := filepath.Ext(path)
+	if ext == ".jsonc" && len(bytes.TrimSpace(cur)) > 0 {
+		cur, err = hujson.Standardize(cur)
+		if err != nil {
+			return nil, err
+		}
+	}
+	switch ext {
+	case ".json", ".jsonc":
 		base, err := decodeJSON(cur)
 		if err != nil {
 			return nil, err
@@ -119,7 +127,7 @@ func mergeFile(path string, patch []byte) ([]byte, error) {
 		err := toml.NewEncoder(&buf).Encode(merge(base, p))
 		return buf.Bytes(), err
 	}
-	return nil, fmt.Errorf("can only merge .json and .toml files")
+	return nil, fmt.Errorf("can only merge .json, .jsonc and .toml files")
 }
 
 func decodeJSON(b []byte) (map[string]any, error) {

@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -58,6 +59,15 @@ func collectLayer() (collected, error) {
 	if err != nil {
 		return c, err
 	}
+	realHome, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		return c, err
+	}
+	root, err := os.OpenRoot(realHome)
+	if err != nil {
+		return c, err
+	}
+	defer root.Close()
 	dir := filepath.Join(filepath.Dir(config.UserPath()), "agents")
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
@@ -79,7 +89,7 @@ func collectLayer() (collected, error) {
 			c.warnings = append(c.warnings, warning)
 		}
 		for _, src := range a.Config {
-			files, err := readLocal(home, src)
+			files, err := readLocal(root, src, &c.warnings)
 			if err != nil {
 				return c, err
 			}
@@ -109,7 +119,7 @@ func collectLayer() (collected, error) {
 						c.gatewaySecrets[a.Name] = append(c.gatewaySecrets[a.Name], *gwSecret)
 					}
 				}
-				if a.MCP != nil && a.MCP.File == src.File {
+				if a.MCP != nil && a.MCP.Matches(f.Path) {
 					var secret *guestproto.File
 					if f, secret, err = splitSecrets(f, a.MCP.Key, a.MCP.SecretFields()); err != nil {
 						return c, fmt.Errorf("%s: %w", src.File, err)
@@ -199,9 +209,9 @@ func realMCPKeys(c collected, cfg *config.Config) []string {
 		}
 		urls := map[string]string{}
 		for _, f := range c.layer.Files[adapter] {
-			if f.Path == a.MCP.File {
+			if a.MCP.Matches(f.Path) {
 				for name, server := range agents.MCPServers(f.Path, f.Data, a.MCP.Key) {
-					urls[name], _ = server["url"].(string)
+					urls[a.MCP.ServerID(f.Path, name)] = a.MCP.URL(server)
 				}
 			}
 		}
@@ -209,7 +219,7 @@ func realMCPKeys(c collected, cfg *config.Config) []string {
 			for name, server := range agents.MCPServers(f.Path, f.Data, a.MCP.Key) {
 				configured, _ := hosts[name].Value.([]string)
 				raw := len(agents.MCPSecretValues(server, a.MCP.RawSecrets)) > 0
-				if seen[name] || !raw && (len(keys.MCPHosts(urls[name], configured)) > 0 || len(agents.MCPSecretValues(server, a.MCP.Secrets)) == 0) {
+				if seen[name] || !raw && (len(keys.MCPHosts(urls[a.MCP.ServerID(f.Path, name)], configured)) > 0 || len(agents.MCPSecretValues(server, a.MCP.Secrets)) == 0) {
 					continue
 				}
 				seen[name] = true
@@ -221,49 +231,106 @@ func realMCPKeys(c collected, cfg *config.Config) []string {
 	return out
 }
 
-// readLocal reads one adapter source from this machine; missing paths are skipped.
-func readLocal(home string, src agents.Source) ([]guestproto.File, error) {
-	path := filepath.Join(home, strings.TrimPrefix(src.File, "~/"))
-	if src.Dir() {
-		var files []guestproto.File
-		err := filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
+// skipLocal applies to both the source path and the resolved symlink target.
+func skipLocal(name string) bool {
+	for component := range strings.SplitSeq(name, "/") {
+		if component == ".trash" || component == ".in_use" {
+			return true
+		}
+	}
+	for _, excluded := range []string{
+		".claude/skills/synced", ".claude/plugins/cache",
+		".claude/.credentials.json", ".claude/history.jsonl", ".claude/projects",
+		".claude/sessions", ".claude/file-history", ".claude/backups",
+		".codex/auth.json", ".codex/sessions", ".pi/agent/auth.json", ".pi/agent/models.json",
+		".local/share/opencode/auth.json", ".gemini/antigravity-cli/antigravity-oauth-token",
+	} {
+		if name == excluded || strings.HasPrefix(name, excluded+"/") {
+			return true
+		}
+	}
+	return strings.HasPrefix(name, ".codex/") && strings.Contains(path.Base(name), ".sqlite")
+}
+
+// readLocal reads an adapter source, keeping the original paths of symlinked
+// entries while copying their content from inside home.
+func readLocal(root *os.Root, src agents.Source, warnings *[]string) ([]guestproto.File, error) {
+	name := path.Clean(strings.TrimPrefix(src.File, "~/"))
+	var files []guestproto.File
+	active := map[string]bool{}
+	var walk func(string) error
+	walk = func(name string) error {
+		if skipLocal(name) {
+			return nil
+		}
+		resolved, err := filepath.EvalSymlinks(filepath.Join(root.Name(), filepath.FromSlash(name)))
+		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
-				return nil
+				if info, err := root.Lstat(name); err != nil || info.Mode()&os.ModeSymlink == 0 {
+					return nil
+				}
 			}
-			if err != nil || !d.Type().IsRegular() {
-				return err
+			*warnings = append(*warnings, fmt.Sprintf("skipping ~/%s: cannot resolve path (%v)", name, err))
+			return nil
+		}
+		rel, err := filepath.Rel(root.Name(), resolved)
+		if err != nil || !filepath.IsLocal(rel) {
+			*warnings = append(*warnings, fmt.Sprintf("skipping ~/%s: symlink leaves home", name))
+			return nil
+		}
+		target := filepath.ToSlash(rel)
+		if skipLocal(target) {
+			return nil
+		}
+		if active[target] {
+			*warnings = append(*warnings, fmt.Sprintf("skipping ~/%s: symlink loop", name))
+			return nil
+		}
+		info, err := root.Stat(target)
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			if !src.Dir() {
+				return fmt.Errorf("~/%s is a directory", name)
 			}
-			// Claude Code marks plugins in use by running processes here.
-			if strings.Contains(filepath.ToSlash(p), "/.in_use/") {
-				return nil
-			}
-			data, err := os.ReadFile(p)
+			entries, err := fs.ReadDir(root.FS(), target)
 			if err != nil {
 				return err
 			}
-			info, _ := d.Info()
-			rel, _ := filepath.Rel(home, p)
-			files = append(files, guestproto.File{Path: "~/" + filepath.ToSlash(rel), Mode: uint32(info.Mode().Perm()), Data: data})
+			active[target] = true
+			defer delete(active, target)
+			for _, entry := range entries {
+				if err := walk(path.Join(name, entry.Name())); err != nil {
+					return err
+				}
+			}
 			return nil
-		})
-		return files, err
-	}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	f := guestproto.File{Path: src.File, Mode: 0o600, Data: data}
-	if len(src.Keys) > 0 {
-		subset, err := agents.JSONKeys(data, src.Keys)
-		if err != nil || subset == nil {
-			return nil, err
 		}
-		f.Data, f.Merge = subset, true
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+		data, err := root.ReadFile(target)
+		if err != nil {
+			return err
+		}
+		mode := uint32(0o600)
+		if src.Dir() {
+			mode = uint32(info.Mode().Perm())
+		}
+		f := guestproto.File{Path: "~/" + name, Mode: mode, Data: data}
+		if len(src.Keys) > 0 {
+			subset, err := agents.JSONKeys(data, src.Keys)
+			if err != nil || subset == nil {
+				return err
+			}
+			f.Data, f.Merge = subset, true
+		}
+		files = append(files, f)
+		return nil
 	}
-	return []guestproto.File{f}, nil
+	err := walk(name)
+	return files, err
 }
 
 // The secret splitting is shared with hutchd's user layer editor.
@@ -280,7 +347,7 @@ func splitGatewaySecrets(f guestproto.File, fields []string) (guestproto.File, *
 }
 
 func configPaths(f guestproto.File) [][]byte {
-	if ext := filepath.Ext(f.Path); ext != ".json" && ext != ".toml" {
+	if ext := filepath.Ext(f.Path); ext != ".json" && ext != ".jsonc" && ext != ".toml" {
 		return nil
 	}
 	return notInBoxes.FindAll(f.Data, 3)

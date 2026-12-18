@@ -18,7 +18,20 @@ protocols   = ["anthropic", "openai"]
 hosts       = ["api.anthropic.com", "api.openai.com"]
 # Pi takes its base URL from models.json, not ANTHROPIC_BASE_URL.
 api_key     = { env = "ANTHROPIC_API_KEY", hosts = ["api.anthropic.com"], header = "X-Api-Key" }
-config      = ["~/.pi/agent/settings.json", "~/.pi/agent/AGENTS.md", "~/.pi/agent/skills/", "~/.pi/agent/prompts/"]
+config = [
+  "~/.pi/agent/settings.json",
+  "~/.pi/agent/AGENTS.md",
+  "~/.pi/agent/AGENTS.override.md",
+  "~/.pi/agent/SYSTEM.md",
+  "~/.pi/agent/APPEND_SYSTEM.md",
+  "~/.pi/agent/keybindings.json",
+  "~/.pi/agent/mcp.json",
+  "~/.pi/agent/skills/",
+  "~/.pi/agent/prompts/",
+  "~/.pi/agent/extensions/",
+  "~/.pi/agent/themes/",
+]
+mcp = { file = "~/.pi/agent/mcp.json", key = "mcpServers", secrets = ["env", "headers"], raw_secrets = ["oauth.clientSecret"], project = ".pi/mcp.json", fields = { headers = "headers", type = "type", enabled = "enabled" } }
 sessions    = "~/.pi/agent/sessions/**/*.jsonl"
 transcript  = "pi"
 

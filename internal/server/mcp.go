@@ -40,10 +40,11 @@ func (s *Server) syncMCP(a *agents.Adapter, files []guestproto.File) error {
 	}
 	out := map[string][]keys.Secret{}
 	for _, f := range files {
-		if f.Path != a.MCP.File {
+		if !a.MCP.Matches(f.Path) {
 			continue
 		}
 		for name, server := range agents.MCPServers(f.Path, f.Data, a.MCP.Key) {
+			id := a.MCP.ServerID(f.Path, name)
 			for k, v := range agents.MCPSecretValues(server, a.MCP.Secrets) {
 				// Every value of a declared secret field is sealed, however it
 				// looks: a short token is still a token, and a header that
@@ -52,16 +53,16 @@ func (s *Server) syncMCP(a *agents.Adapter, files []guestproto.File) error {
 					continue
 				}
 				sec := keys.Secret{Key: k, Real: v}
-				if i := slices.IndexFunc(old[name], func(o keys.Secret) bool { return o.Key == k }); i >= 0 {
-					sec.Placeholders = slices.Clone(old[name][i].Placeholders)
-					if old[name][i].Real != v && keys.IsJWT(v) {
+				if i := slices.IndexFunc(old[id], func(o keys.Secret) bool { return o.Key == k }); i >= 0 {
+					sec.Placeholders = slices.Clone(old[id][i].Placeholders)
+					if old[id][i].Real != v && keys.IsJWT(v) {
 						sec.Placeholders = append([]string{keys.Placeholder(v)}, sec.Placeholders...)
 					}
 				}
 				if len(sec.Placeholders) == 0 {
 					sec.Placeholders = []string{keys.Placeholder(v)}
 				}
-				out[name] = append(out[name], sec)
+				out[id] = append(out[id], sec)
 			}
 		}
 	}
@@ -139,7 +140,7 @@ func (s *Server) mcpLogins(set agents.Set) ([]keys.Login, map[string]bool, error
 					return nil, nil, err
 				}
 				for _, f := range files {
-					if f.Path != a.MCP.File {
+					if !a.MCP.Matches(f.Path) {
 						continue
 					}
 					for _, server := range agents.MCPServers(f.Path, f.Data, a.MCP.Key) {
@@ -156,27 +157,34 @@ func (s *Server) mcpLogins(set agents.Set) ([]keys.Login, map[string]bool, error
 		}
 		urls := map[string]string{}
 		for _, f := range l.Files[a.Name] {
-			if f.Path == a.MCP.File {
+			if a.MCP.Matches(f.Path) {
 				for name, server := range agents.MCPServers(f.Path, f.Data, a.MCP.Key) {
-					urls[name], _ = server["url"].(string)
+					urls[a.MCP.ServerID(f.Path, name)] = a.MCP.URL(server)
 				}
 			}
 		}
-		for _, name := range slices.Sorted(maps.Keys(secrets)) {
-			hosts := keys.MCPHosts(urls[name], named[name])
+		for _, id := range slices.Sorted(maps.Keys(secrets)) {
+			name := id
+			for _, path := range a.MCP.AlternateFiles {
+				if bare, ok := strings.CutPrefix(id, path+":"); ok {
+					name = bare
+					break
+				}
+			}
+			hosts := keys.MCPHosts(urls[id], named[name])
 			if len(hosts) == 0 {
-				for _, sec := range secrets[name] {
+				for _, sec := range secrets[id] {
 					real[sec.Real] = true
 				}
 				continue
 			}
 			var headers []string
-			for _, sec := range secrets[name] {
+			for _, sec := range secrets[id] {
 				if _, header, ok := strings.Cut(sec.Key, "."); ok {
 					headers = append(headers, header)
 				}
 			}
-			logins = append(logins, keys.Login{Name: a.Name + "/mcp/" + name, Adapter: a.Name, Hosts: hosts, Headers: headers, Secrets: secrets[name]})
+			logins = append(logins, keys.Login{Name: a.Name + "/mcp/" + id, Adapter: a.Name, Hosts: hosts, Headers: headers, Secrets: secrets[id]})
 		}
 	}
 	return logins, real, nil

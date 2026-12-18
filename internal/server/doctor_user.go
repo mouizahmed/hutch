@@ -125,7 +125,7 @@ func (s *Server) doctorUser(defaultAgent string) []api.Check {
 			continue
 		}
 		for _, f := range layer.Files[a.Name] {
-			if f.Path == a.MCP.File && len(agents.MCPServers(f.Path, f.Data, a.MCP.Key)) > 0 {
+			if a.MCP.Matches(f.Path) && len(agents.MCPServers(f.Path, f.Data, a.MCP.Key)) > 0 {
 				add("MCP readiness", "ok", "servers configured; hutch doctor --template starts them and checks they answer", "")
 				return checks
 			}
