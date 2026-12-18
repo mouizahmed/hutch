@@ -1,4 +1,7 @@
 name        = "codex"
+display_name = "Codex"
+display_order = 2
+providers = { openai = ["key", "sign-in"] }
 # Codex's own installer: no Node needed, and no root.
 install     = "curl -fsSL https://chatgpt.com/codex/install.sh | sh"
 start       = "codex {prompt}"

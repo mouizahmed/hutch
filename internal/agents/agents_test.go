@@ -7,6 +7,17 @@ import (
 	"testing"
 )
 
+func TestProviderCredentialKind(t *testing.T) {
+	_, err := Parse("custom.toml", []byte(`
+name = "custom"
+start = "custom {prompt}"
+providers = { openai = ["api_key"] }
+`))
+	if err == nil || !strings.Contains(err.Error(), `unsupported credential kind "api_key"`) {
+		t.Fatalf("Parse = %v, want unsupported credential kind", err)
+	}
+}
+
 // autonomy = "ask" must start an agent without its permission-skipping flags.
 func TestArgvAutonomy(t *testing.T) {
 	s := Builtin()

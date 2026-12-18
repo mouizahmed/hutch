@@ -212,6 +212,12 @@ token_url   = "https://auth.myagent.dev/oauth/token"   # where its login refresh
 config = ["~/.myagent/config.toml"]           # copied by hutch user sync
 ```
 
+Optional metadata returned by `GET /v1/agents`:
+
+- `display_name` is the agent's user-facing name. `display_order` is a positive integer, with lower numbers first. The built-ins use 1–5.
+- `providers` maps native provider IDs to supported credential kinds, for example `providers = { anthropic = ["key", "sign-in"] }`.
+- `protocols` lists the wire protocols for generic endpoints, for example `protocols = ["anthropic", "openai"]`.
+
 For an agent that accepts multiple API keys, add an `[api_keys.<slot>]` table for each key, with its `env` and `hosts`. The console shows slots in declaration order. A slot can set an optional `label` for its row and a `key_url` for the **Get a key** link. By default, the row uses the slot name and has no link.
 
 A custom agent runs and signs in like a built-in one. Moving its conversation with `hutch cloud` and `hutch local` needs a transcript format Hutch reads: Claude Code's, Codex's, OpenCode's or pi's. OpenCode keeps sessions in a database, so they move through its own export and import: that needs `curl` and the same OpenCode major version on both sides, since OpenCode 1 and 2 can't import each other's sessions. Boxes install OpenCode 2.
