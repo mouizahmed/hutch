@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -11,13 +10,10 @@ import (
 	"github.com/mouizahmed/hutch/internal/keys"
 )
 
-func setKeys(t *testing.T, s *Server, names ...string) {
+func setKeys(t *testing.T, s *Server, providers ...string) {
 	t.Helper()
-	for _, name := range names {
-		raw, _ := json.Marshal(api.AuthSetParams{Name: name, APIKey: "sk-real-" + strings.ReplaceAll(name, ":", "-") + "-00000000"})
-		if _, err := s.authSet(t.Context(), raw, nil); err != nil {
-			t.Fatalf("authSet %s: %v", name, err)
-		}
+	for _, provider := range providers {
+		sealKey(t, s, "", provider, "sk-real-"+provider+"-00000000")
 	}
 }
 
@@ -50,7 +46,7 @@ func TestResolveProvider(t *testing.T) {
 	s := newTestServer(t)
 	ctx := t.Context()
 	set := agents.Builtin()
-	setKeys(t, s, "pi:openrouter", "claude")
+	setKeys(t, s, "openrouter", "anthropic")
 	testBox(t, s, "default:claude")
 	ph := providerPlaceholder(t, s, "openrouter")
 
@@ -116,7 +112,7 @@ func TestModelPrefixImpliesProvider(t *testing.T) {
 	s := newTestServer(t)
 	ctx := t.Context()
 	set := agents.Builtin()
-	setKeys(t, s, "pi:openrouter", "claude")
+	setKeys(t, s, "openrouter", "anthropic")
 	testBox(t, s, "default:*")
 
 	launch, err := s.threadProvider(ctx, "b1", "pi", "", "openrouter/x/y", set)
@@ -144,17 +140,17 @@ func TestDefaultProvider(t *testing.T) {
 	s := newTestServer(t)
 	ctx := t.Context()
 	set := agents.Builtin()
-	setKeys(t, s, "pi:openrouter", "claude")
+	setKeys(t, s, "openrouter", "anthropic")
 	testBox(t, s, "default:claude")
 
 	launch, err := s.threadProvider(ctx, "b1", "claude", "", "", set)
 	if err != nil || len(launch.env) != 0 || len(launch.args) != 0 {
 		t.Fatalf("no default: %+v, %v", launch, err)
 	}
-	if _, err := s.authUse(ctx, mustJSON(api.AuthUseParams{Name: "claude", Provider: "google"}), nil); err == nil {
+	if _, err := s.useProvider(ctx, defaultProfile, "claude", "google", ""); err == nil {
 		t.Fatal("a default the agent can't use")
 	}
-	if _, err := s.authUse(ctx, mustJSON(api.AuthUseParams{Name: "claude", Provider: "openrouter"}), nil); err != nil {
+	if _, err := s.useProvider(ctx, defaultProfile, "claude", "openrouter", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := s.defaultProvider(defaultProfile, "claude"); got != "openrouter" {
@@ -170,7 +166,7 @@ func TestDefaultProvider(t *testing.T) {
 		t.Fatalf("--provider anthropic: %+v, %v", launch, err)
 	}
 	// Pi's default provider applies when its model names none.
-	if _, err := s.authUse(ctx, mustJSON(api.AuthUseParams{Name: "pi", Provider: "openrouter"}), nil); err != nil {
+	if _, err := s.useProvider(ctx, defaultProfile, "pi", "openrouter", ""); err != nil {
 		t.Fatal(err)
 	}
 	launch, err = s.threadProvider(ctx, "b1", "pi", "", "x/y", set)
@@ -192,13 +188,10 @@ func TestDefaultProvider(t *testing.T) {
 // its agent doesn't use.
 func TestProviderEnvAndLogins(t *testing.T) {
 	s := newTestServer(t)
-	setKeys(t, s, "codex", "opencode:openai", "pi:openai", "claude", "pi:openrouter")
+	setKeys(t, s, "openai", "anthropic", "openrouter")
 	all := []string{"default:*"}
 
-	env, err := s.authEnvForBox(all)
-	if err != nil {
-		t.Fatal(err)
-	}
+	env := boxEnv(t, s, all...)
 	vars := map[string]string{}
 	for _, l := range env {
 		k, v, _ := strings.Cut(l, "=")
@@ -222,17 +215,17 @@ func TestProviderEnvAndLogins(t *testing.T) {
 		"pi":       nil,
 		"claude":   {"OPENAI_API_KEY", "OPENROUTER_API_KEY"},
 	} {
-		got, err := s.unusedProviderEnv(all, set[agent])
+		_, got, err := s.providerEnv(all, set[agent])
 		slices.Sort(got)
 		if err != nil || !slices.Equal(got, want) {
 			t.Errorf("%s unused = %v, %v; want %v", agent, got, err, want)
 		}
 	}
 	// Granted by agent: Claude Code gets its provider alone; a name adds one.
-	if env, _ := s.authEnvForBox([]string{"default:claude"}); len(env) != 1 || !strings.HasPrefix(env[0], "ANTHROPIC_API_KEY=") {
+	if env := boxEnv(t, s, "default:claude"); len(env) != 1 || !strings.HasPrefix(env[0], "ANTHROPIC_API_KEY=") {
 		t.Fatalf("claude grant env = %v", env)
 	}
-	if env, _ := s.authEnvForBox([]string{"default:claude", "default:providers/openrouter"}); len(env) != 2 {
+	if env := boxEnv(t, s, "default:claude", "default:providers/openrouter"); len(env) != 2 {
 		t.Fatalf("named grant env = %v", env)
 	}
 
@@ -272,12 +265,9 @@ func TestProviderEnvAndLogins(t *testing.T) {
 // reaches every agent that works from the provider.
 func TestProviderPlaceholderStable(t *testing.T) {
 	s := newTestServer(t)
-	setKeys(t, s, "claude")
+	setKeys(t, s, "anthropic")
 	before := providerPlaceholder(t, s, "anthropic")
-	raw, _ := json.Marshal(api.AuthSetParams{Name: "pi:anthropic", APIKey: "sk-ant-api03-rotated-0000000000"})
-	if _, err := s.authSet(t.Context(), raw, nil); err != nil {
-		t.Fatal(err)
-	}
+	sealKey(t, s, "", "anthropic", "sk-ant-api03-rotated-0000000000")
 	if after := providerPlaceholder(t, s, "anthropic"); after != before {
 		t.Fatalf("placeholder %q became %q", before, after)
 	}
@@ -289,7 +279,7 @@ func TestProviderPlaceholderStable(t *testing.T) {
 
 func TestOpenRouterEndpointProtocol(t *testing.T) {
 	s := newTestServer(t)
-	setKeys(t, s, "pi:openrouter")
+	setKeys(t, s, "openrouter")
 	for _, agent := range []string{"opencode", "pi"} {
 		for _, tc := range []struct{ model, protocol string }{
 			{"", "anthropic"}, {"claude-sonnet", "anthropic"}, {"openrouter/anthropic/claude-opus", "anthropic"},
@@ -309,7 +299,7 @@ func TestOpenRouterEndpointProtocol(t *testing.T) {
 func TestDefaultModelFollowsProvider(t *testing.T) {
 	s := newTestServer(t)
 	ctx := t.Context()
-	setKeys(t, s, "opencode:anthropic", "opencode:openai")
+	setKeys(t, s, "anthropic", "openai")
 	models := func(m string) {
 		t.Helper()
 		if _, err := s.updateProfile(ctx, api.ProfileParams{Name: defaultProfile, Models: map[string]string{"opencode": m}}); err != nil {
@@ -320,7 +310,7 @@ func TestDefaultModelFollowsProvider(t *testing.T) {
 	if got := s.defaultProvider(defaultProfile, "opencode"); got != "anthropic" {
 		t.Fatalf("after an anthropic model, default provider = %q", got)
 	}
-	if _, err := s.useProvider(ctx, api.AuthUseParams{Name: "opencode", Provider: "openai"}); err != nil {
+	if _, err := s.useProvider(ctx, defaultProfile, "opencode", "openai", ""); err != nil {
 		t.Fatal(err)
 	}
 	s.selectionPushes.Wait()

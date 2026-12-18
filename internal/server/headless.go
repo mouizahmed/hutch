@@ -203,7 +203,7 @@ func (s *Server) headlessArgv(p api.RunParams, set agents.Set, launch providerLa
 	if err != nil {
 		return nil, err
 	}
-	unset, err := s.unusedProviderEnv(creds, set[p.Agent])
+	_, unset, err := s.providerEnv(creds, set[p.Agent])
 	if err != nil {
 		return nil, err
 	}

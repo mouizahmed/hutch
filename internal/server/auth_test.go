@@ -22,7 +22,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/mcpserver"
-	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 // tokenRequest reads a token request's fields, sent as a form or as JSON.
@@ -58,178 +57,141 @@ func newTestServer(t *testing.T) *Server {
 	return s
 }
 
-func (s *Server) authSet(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.AuthSetParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	rec, err := s.authRecordFor(&p)
+// adminAPI calls /v1 with an admin token and fails the test unless the answer
+// is want.
+func adminAPI(t *testing.T, s *Server) func(method, path, body string, want int) []byte {
+	t.Helper()
+	token, err := s.createToken(api.TokenCreateParams{Name: "admin", Scopes: []string{"admin"}})
 	if err != nil {
-		return nil, err
+		t.Fatal(err)
 	}
-	if rec.Profile, err = s.resolveProfile(p.Profile); err != nil {
-		return nil, err
+	return func(method, path, body string, want int) []byte {
+		t.Helper()
+		req := httptest.NewRequest(method, "http://localhost"+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token.Secret)
+		rec := httptest.NewRecorder()
+		s.HTTPHandler().ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s %s: %d, want %d: %s", method, path, rec.Code, want, rec.Body.String())
+		}
+		return rec.Body.Bytes()
 	}
-	if provider := providerForKey(builtinCredentialAdapters[rec.Adapter], rec.ID); rec.Kind == "api_key" && provider != "" {
-		err := s.storeProviderKey(ctx, rec.Profile, provider, p.APIKey, rec.Hosts)
-		return api.AuthEntry{Name: rec.ID, Adapter: rec.Adapter, Kind: rec.Kind, Profile: rec.Profile, Env: rec.Env, Hosts: rec.Hosts, Active: !rec.Slot}, err
-	}
-	return s.storeAuth(ctx, rec, p.APIKey)
 }
 
-func TestAuthSetAPIKeyProfilesAndEnv(t *testing.T) {
+// sealKey seals a built-in provider's key as the console does.
+func sealKey(t *testing.T, s *Server, profile, provider, key string) {
+	t.Helper()
+	body, _ := json.Marshal(api.ProviderKeyParams{Profile: profile, APIKey: key})
+	adminAPI(t, s)("PUT", "/v1/providers/"+provider+"/key", string(body), http.StatusOK)
+}
+
+// addProvider adds a custom provider as the console does.
+func addProvider(t *testing.T, s *Server, p api.ProviderAddParams) {
+	t.Helper()
+	body, _ := json.Marshal(p)
+	adminAPI(t, s)("POST", "/v1/providers", string(body), http.StatusCreated)
+}
+
+// boxEnv is the provider keys' environment creds give a box.
+func boxEnv(t *testing.T, s *Server, creds ...string) []string {
+	t.Helper()
+	lines, _, err := s.providerEnv(creds, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return lines
+}
+
+// useOAuth points a built-in adapter's sign-in at a test server for the test.
+func useOAuth(t *testing.T, adapter string, set func(*agents.OAuthSpec)) {
+	t.Helper()
+	spec := agents.Builtin()[adapter].OAuth
+	old := *spec
+	set(spec)
+	t.Cleanup(func() { *spec = old })
+}
+
+func TestProviderKeyProfilesAndEnv(t *testing.T) {
 	s := newTestServer(t)
 	ctx := context.Background()
+	call := adminAPI(t, s)
 
-	// Set default claude API key.
-	raw, _ := json.Marshal(api.AuthSetParams{
-		Name:   "claude",
-		APIKey: "sk-ant-api03-real-default-secret-12345",
-	})
-	if _, err := s.authSet(ctx, raw, nil); err != nil {
-		t.Fatalf("authSet claude: %v", err)
-	}
-	// A key for claude in the work profile, which must exist first.
-	rawWork, _ := json.Marshal(api.AuthSetParams{Name: "claude", Profile: "work", APIKey: "sk-ant-api03-real-work-secret-67890"})
-	if _, err := s.authSet(ctx, rawWork, nil); rpc.KindOf(err) != rpc.NotFound {
-		t.Fatalf("authSet into a missing profile = %v, want not found", err)
-	}
+	sealKey(t, s, "", "anthropic", "sk-ant-api03-real-default-secret-12345")
+	// A key in the work profile, which must exist first.
+	work := `{"profile":"work","api_key":"sk-ant-api03-real-work-secret-67890"}`
+	call("PUT", "/v1/providers/anthropic/key", work, http.StatusNotFound)
 	if _, err := s.createProfile(ctx, api.ProfileParams{Name: "work"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.authSet(ctx, rawWork, nil); err != nil {
-		t.Fatalf("authSet claude in work: %v", err)
-	}
-	// The old <adapter>:<profile> naming is refused.
-	rawOld, _ := json.Marshal(api.AuthSetParams{Name: "claude:work", APIKey: "sk-ant-api03-real-work-secret-67890"})
-	if _, err := s.authSet(ctx, rawOld, nil); err == nil {
-		t.Fatal("authSet claude:work: want an error, claude has no key slots")
-	}
-	// A box in the default profile gets its claude placeholder, not
-	// work's, and NEVER real values.
-	envWild, err := s.authEnvForBox([]string{"default:*"})
-	if err != nil {
-		t.Fatalf("authEnvForBox(default:*): %v", err)
-	}
+	call("PUT", "/v1/providers/anthropic/key", work, http.StatusOK)
+
+	// A box in the default profile gets its placeholder, not work's, and NEVER real values.
+	envWild := boxEnv(t, s, "default:*")
 	joinedWild := strings.Join(envWild, "\n")
-	if !strings.Contains(joinedWild, "ANTHROPIC_API_KEY=sk-ant-api03-hutch") {
-		t.Fatalf("missing claude placeholder in wildcard env: %s", joinedWild)
+	if len(envWild) != 1 || !strings.HasPrefix(envWild[0], "ANTHROPIC_API_KEY=sk-ant-api03-hutch") {
+		t.Fatalf("default env = %s, want one anthropic placeholder", joinedWild)
 	}
 	if strings.Contains(joinedWild, "real-default") || strings.Contains(joinedWild, "real-work") {
 		t.Fatalf("REAL SECRET LEAKED into /etc/hutch/env: %s", joinedWild)
 	}
-	if strings.Count(joinedWild, "ANTHROPIC_API_KEY=") != 1 {
-		t.Fatalf("default env must not include work's claude: %s", joinedWild)
-	}
 
-	// A box in work gets only work's claude, with its own placeholder.
-	envWork, err := s.authEnvForBox([]string{"work:*"})
-	if err != nil {
-		t.Fatalf("authEnvForBox(work:*): %v", err)
-	}
-	if len(envWork) != 1 || !strings.HasPrefix(envWork[0], "ANTHROPIC_API_KEY=sk-ant-api03-hutch") {
-		t.Fatalf("unexpected work env: %v", envWork)
-	}
-	if strings.Contains(joinedWild, envWork[0]) {
-		t.Fatalf("work profile must have distinct placeholder from default")
+	// A box in work gets only work's key, with its own placeholder.
+	envWork := boxEnv(t, s, "work:*")
+	if len(envWork) != 1 || !strings.HasPrefix(envWork[0], "ANTHROPIC_API_KEY=sk-ant-api03-hutch") || envWork[0] == envWild[0] {
+		t.Fatalf("work env = %v, want its own placeholder", envWork)
 	}
 	// Its key is no login file: the box gets only Claude Code's approval of the placeholder.
 	if files, err := s.boxFiles([]string{"work:*"}); err != nil || len(files) != 1 || files[0].Path != "~/.claude.json" || !strings.Contains(string(files[0].Data), "customApiKeyResponses") {
 		t.Fatalf("work box files = %v, %v; want only the key's approval", files, err)
 	}
 
-	// Rotating default claude key preserves existing placeholder so running boxes keep working.
-	defaultPH := ""
-	for _, line := range envWild {
-		if strings.HasPrefix(line, "ANTHROPIC_API_KEY=") {
-			defaultPH = line
-		}
-	}
-	rawRot, _ := json.Marshal(api.AuthSetParams{
-		Name:   "claude",
-		APIKey: "sk-ant-api03-real-rotated-secret-99999",
-	})
-	if _, err := s.authSet(ctx, rawRot, nil); err != nil {
-		t.Fatalf("rotate claude: %v", err)
-	}
-	envAfter, _ := s.authEnvForBox([]string{"default:claude"})
-	if len(envAfter) != 1 || envAfter[0] != defaultPH {
-		t.Fatalf("placeholder changed on rotation: got %v want %q", envAfter, defaultPH)
+	// Rotating the key keeps its placeholder so running boxes keep working.
+	sealKey(t, s, "", "anthropic", "sk-ant-api03-real-rotated-secret-99999")
+	if after := boxEnv(t, s, "default:claude"); !slices.Equal(after, envWild) {
+		t.Fatalf("placeholder changed on rotation: got %v want %v", after, envWild)
 	}
 
-	// Removing work's claude removes it from keysTable and authEnvForBox immediately.
+	// Removing work's key leaves default's alone.
 	if err := s.removeProviderKey(ctx, "work", "anthropic"); err != nil {
 		t.Fatalf("removeProviderKey: %v", err)
 	}
-	if envRemoved, _ := s.authEnvForBox([]string{"work:*"}); len(envRemoved) != 0 {
-		t.Fatalf("expected empty env after rm, got %v", envRemoved)
+	if env := boxEnv(t, s, "work:*"); len(env) != 0 {
+		t.Fatalf("expected empty env after rm, got %v", env)
 	}
-	if envDefault, _ := s.authEnvForBox([]string{"default:claude"}); len(envDefault) != 1 {
-		t.Fatalf("rm in work touched default's claude: %v", envDefault)
+	if env := boxEnv(t, s, "default:claude"); len(env) != 1 {
+		t.Fatalf("rm in work touched default's key: %v", env)
 	}
 
 	// Reject short or control-character keys that could corrupt binary streams.
 	for _, bad := range []string{"\x1b\x1b", "short", "sk-ant-\x1b12345678", "sk-ant-has space"} {
-		b, _ := json.Marshal(api.AuthSetParams{Name: "claude", APIKey: bad})
-		if _, err := s.authSet(ctx, b, nil); err == nil {
-			t.Errorf("expected authSet to reject %q", bad)
-		}
+		b, _ := json.Marshal(api.ProviderKeyParams{APIKey: bad})
+		call("PUT", "/v1/providers/anthropic/key", string(b), http.StatusBadRequest)
 	}
 }
 
-func TestAuthAPIKeyHostScope(t *testing.T) {
-	for _, a := range agents.Builtin().Sorted() {
-		provider := providerForKey(a, a.Name)
-		if provider == "" {
-			continue // an account, not a provider's key
-		}
-		t.Run(a.Name, func(t *testing.T) {
+// A provider's key is swapped in only toward the provider's own hosts, and
+// sealing it again keeps its placeholder.
+func TestProviderKeyHostScope(t *testing.T) {
+	for id, spec := range builtinProviderSpecs {
+		t.Run(id, func(t *testing.T) {
 			s := newTestServer(t)
-			want := a.APIKey.Hosts
-			raw, _ := json.Marshal(api.AuthSetParams{Name: a.Name, APIKey: "sk-fake-test-key-12345678"})
-			result, err := s.authSet(context.Background(), raw, nil)
+			sealKey(t, s, "", id, "sk-fake-test-key-12345678")
+			before, err := s.providerKey(defaultProfile, id)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := result.(api.AuthEntry).Hosts; !slices.Equal(got, want) {
-				t.Fatalf("sealed hosts = %v, want %v", got, want)
+			sealKey(t, s, "", id, "sk-fake-rotated-key-12345678")
+			after, err := s.providerKey(defaultProfile, id)
+			if err != nil || !slices.Equal(before.Placeholders, after.Placeholders) {
+				t.Fatalf("re-seal changed the placeholders: %v, %v", err, after.Placeholders)
 			}
 			table, err := s.keysTable()
 			if err != nil {
 				t.Fatal(err)
 			}
-			idx := slices.IndexFunc(table.Logins, func(l keys.Login) bool { return l.Name == "default:providers/"+provider })
-			if idx < 0 || !slices.Equal(table.Logins[idx].Hosts, want) {
-				t.Fatalf("keys table does not scope %s to %v", provider, want)
-			}
-			if slices.ContainsFunc(table.Logins, func(l keys.Login) bool { return l.Name == "default:auth/"+a.Name }) {
-				t.Fatalf("keys table has a login for %s's own key", a.Name)
-			}
-			// Explicit hosts survive; re-sealing with defaults narrows old broad keys
-			// without changing the placeholder already installed in running boxes.
-			before, err := s.providerKey(defaultProfile, provider)
-			if err != nil {
-				t.Fatal(err)
-			}
-			broad := a.EffectiveHosts()
-			raw, _ = json.Marshal(api.AuthSetParams{Name: a.Name, APIKey: "sk-fake-test-key-12345678", Hosts: broad})
-			result, err = s.authSet(context.Background(), raw, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !slices.Equal(result.(api.AuthEntry).Hosts, broad) {
-				t.Fatal("explicit hosts changed")
-			}
-			raw, _ = json.Marshal(api.AuthSetParams{Name: a.Name, APIKey: "sk-fake-rotated-key-12345678"})
-			if _, err := s.authSet(context.Background(), raw, nil); err != nil {
-				t.Fatal(err)
-			}
-			after, err := s.providerKey(defaultProfile, provider)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !slices.Equal(after.Hosts, want) || !slices.Equal(before.Placeholders, after.Placeholders) {
-				t.Fatal("re-seal did not narrow hosts while preserving placeholders")
+			idx := slices.IndexFunc(table.Logins, func(l keys.Login) bool { return l.Name == "default:providers/"+id })
+			if idx < 0 || !slices.Equal(table.Logins[idx].Hosts, spec.Hosts) {
+				t.Fatalf("keys table does not scope %s to %v", id, spec.Hosts)
 			}
 			if recs, _ := s.authRecords(defaultProfile); len(recs) != 0 {
 				t.Fatalf("sealing a key left records %v", recs)
@@ -238,32 +200,17 @@ func TestAuthAPIKeyHostScope(t *testing.T) {
 	}
 }
 
-func TestAuthProviderProtocolValidationAndThreadEnv(t *testing.T) {
+func TestCustomProviderProtocolValidationAndThreadEnv(t *testing.T) {
 	s := newTestServer(t)
 	ctx := context.Background()
 
 	// Reject plain http:// provider URL.
-	badRaw, _ := json.Marshal(api.AuthSetParams{
-		Name:     "insecure",
-		Kind:     "provider",
-		Protocol: "openai",
-		BaseURL:  "http://openrouter.ai/api/v1",
-		APIKey:   "sk-or-v1-secret-1234567890",
-	})
-	if _, err := s.authSet(ctx, badRaw, nil); err == nil {
-		t.Fatal("expected error for plain http:// provider")
-	}
+	bad, _ := json.Marshal(api.ProviderAddParams{Name: "insecure", Protocol: "openai", BaseURL: "http://openrouter.ai/api/v1", APIKey: "sk-or-v1-secret-1234567890"})
+	adminAPI(t, s)("POST", "/v1/providers", string(bad), http.StatusBadRequest)
 
 	// Add openai and anthropic providers.
-	for _, p := range []api.AuthSetParams{
-		{Name: "openrouter", Kind: "provider", Protocol: "openai", BaseURL: "https://openrouter.ai/api/v1", APIKey: "sk-or-v1-realsecret1234567890"},
-		{Name: "vercel", Kind: "provider", Protocol: "anthropic", BaseURL: "https://ai-gateway.vercel.sh/v1", APIKey: "vck_realsecret1234567890"},
-	} {
-		b, _ := json.Marshal(p)
-		if _, err := s.authSet(ctx, b, nil); err != nil {
-			t.Fatalf("authSet %s: %v", p.Name, err)
-		}
-	}
+	addProvider(t, s, api.ProviderAddParams{Name: "gwopenai", Protocol: "openai", BaseURL: "https://openrouter.ai/api/v1", APIKey: "sk-or-v1-realsecret1234567890"})
+	addProvider(t, s, api.ProviderAddParams{Name: "vercel", Protocol: "anthropic", BaseURL: "https://ai-gateway.vercel.sh/v1", APIKey: "vck_realsecret1234567890"})
 
 	if err := s.store.ensureWorker("w1", "w1"); err != nil {
 		t.Fatal(err)
@@ -277,8 +224,8 @@ func TestAuthProviderProtocolValidationAndThreadEnv(t *testing.T) {
 	set := agents.Builtin()
 
 	// Incompatible protocol must be refused.
-	if _, err := s.threadProvider(ctx, "b1", "claude", "openrouter", "", set); err == nil || !strings.Contains(err.Error(), "incompatible") {
-		t.Fatalf("expected protocol mismatch for claude+openrouter, got %v", err)
+	if _, err := s.threadProvider(ctx, "b1", "claude", "gwopenai", "", set); err == nil || !strings.Contains(err.Error(), "incompatible") {
+		t.Fatalf("expected protocol mismatch for claude+gwopenai, got %v", err)
 	}
 	if _, err := s.threadProvider(ctx, "b1", "codex", "vercel", "", set); err == nil || !strings.Contains(err.Error(), "incompatible") {
 		t.Fatalf("expected protocol mismatch for codex+vercel, got %v", err)
@@ -302,18 +249,18 @@ func TestAuthProviderProtocolValidationAndThreadEnv(t *testing.T) {
 
 	// Codex takes the provider from its config: arguments name it, with its base
 	// URL; the key stays a placeholder in OPENAI_API_KEY.
-	launch, err = s.threadProvider(ctx, "b1", "codex", "openrouter", "", set)
+	launch, err = s.threadProvider(ctx, "b1", "codex", "gwopenai", "", set)
 	if err != nil {
-		t.Fatalf("codex+openrouter: %v", err)
+		t.Fatalf("codex+gwopenai: %v", err)
 	}
 	if a := strings.Join(launch.args, " "); !strings.Contains(a, `-c model_provider="hutch"`) || !strings.Contains(a, `model_providers.hutch.base_url="https://openrouter.ai/api/v1"`) ||
-		!strings.Contains(a, `model_providers.hutch.name="openrouter"`) || !strings.Contains(strings.Join(launch.env, " "), "OPENAI_API_KEY=") || strings.Contains(a+strings.Join(launch.env, " "), "realsecret") {
-		t.Fatalf("codex+openrouter args %q env %q", launch.args, launch.env)
+		!strings.Contains(a, `model_providers.hutch.name="gwopenai"`) || !strings.Contains(strings.Join(launch.env, " "), "OPENAI_API_KEY=") || strings.Contains(a+strings.Join(launch.env, " "), "realsecret") {
+		t.Fatalf("codex+gwopenai args %q env %q", launch.args, launch.env)
 	}
 
 	// OpenCode speaks both anthropic and openai.
-	if _, err := s.threadProvider(ctx, "b1", "opencode", "openrouter", "openrouter/anthropic/claude-sonnet", set); err != nil {
-		t.Fatalf("opencode+openrouter: %v", err)
+	if _, err := s.threadProvider(ctx, "b1", "opencode", "gwopenai", "gwopenai/anthropic/claude-sonnet", set); err != nil {
+		t.Fatalf("opencode+gwopenai: %v", err)
 	}
 	if _, err := s.threadProvider(ctx, "b1", "opencode", "vercel", "gpt-6", set); err != nil {
 		t.Fatalf("opencode+vercel: %v", err)
@@ -322,7 +269,7 @@ func TestAuthProviderProtocolValidationAndThreadEnv(t *testing.T) {
 	custom := *set["opencode"]
 	custom.Protocols = nil
 	set["custom"] = &custom
-	if _, err := s.threadProvider(ctx, "b1", "custom", "openrouter", "", set); err != nil {
+	if _, err := s.threadProvider(ctx, "b1", "custom", "gwopenai", "gpt-6", set); err != nil {
 		t.Fatalf("unrestricted custom adapter: %v", err)
 	}
 }
@@ -434,16 +381,11 @@ func TestHostOAuthDeviceAndPKCEFlowEndToEnd(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. Device flow for gh (zero scratch VM).
-	startRaw, _ := json.Marshal(api.AuthOAuthStartParams{
-		Adapter:   "gh",
-		Flow:      "device",
-		ClientID:  "cid",
-		DeviceURL: srv.URL + "/device",
-		TokenURL:  srv.URL + "/token",
-	})
-	resAny, err := s.authOAuthStart(ctx, startRaw, nil)
+	useOAuth(t, "gh", func(o *agents.OAuthSpec) { o.DeviceURL, o.TokenURL = srv.URL+"/device", srv.URL+"/token" })
+	startRaw, _ := json.Marshal(api.AuthOAuthStartParams{Adapter: "gh"})
+	resAny, err := s.githubOAuthStartRPC(ctx, startRaw, nil)
 	if err != nil {
-		t.Fatalf("authOAuthStart device: %v", err)
+		t.Fatalf("githubOAuthStartRPC device: %v", err)
 	}
 	startRes := resAny.(api.AuthOAuthStartResult)
 	if startRes.UserCode != "WXYZ-9876" {
@@ -462,20 +404,16 @@ func TestHostOAuthDeviceAndPKCEFlowEndToEnd(t *testing.T) {
 	if _, err := s.createProfile(ctx, api.ProfileParams{Name: "work"}); err != nil {
 		t.Fatal(err)
 	}
-	pkceStartRaw, _ := json.Marshal(api.AuthOAuthStartParams{
-		Adapter:     "claude",
-		Profile:     "work",
-		Flow:        "pkce",
-		ClientID:    "cid",
-		AuthURL:     srv.URL + "/authorize",
-		TokenURL:    srv.URL + "/token",
-		RedirectURI: "http://127.0.0.1:9999/cb",
+	useOAuth(t, "claude", func(o *agents.OAuthSpec) {
+		o.ClientID, o.AuthURL, o.TokenURL, o.RedirectURI = "cid", srv.URL+"/authorize", srv.URL+"/token", "http://127.0.0.1:9999/cb"
 	})
-	pkceAny, err := s.authOAuthStart(ctx, pkceStartRaw, nil)
+	pkceSess, pkceRes, err := s.startOAuth(ctx, api.AuthOAuthStartParams{Adapter: "claude", Profile: "work"})
 	if err != nil {
-		t.Fatalf("authOAuthStart pkce: %v", err)
+		t.Fatalf("startOAuth pkce: %v", err)
 	}
-	pkceRes := pkceAny.(api.AuthOAuthStartResult)
+	if err := s.addOAuthSession(pkceSess); err != nil {
+		t.Fatal(err)
+	}
 	s.mu.Lock()
 	state := s.oauthSessions[pkceRes.SessionID].pkceSess.State
 	s.mu.Unlock()
@@ -492,21 +430,20 @@ func TestHostOAuthDeviceAndPKCEFlowEndToEnd(t *testing.T) {
 		t.Fatalf("unexpected pkce auth entry: %+v", entry)
 	}
 
-	// Verify authStatus never leaks any real secret values.
-	workRaw, _ := json.Marshal(api.AuthStatusParams{Profile: "work"})
-	stAny, err := s.authStatus(ctx, workRaw, nil)
+	// Verify the status never leaks any real secret values.
+	entries, err := s.collectAuthStatus("work")
 	if err != nil {
-		t.Fatalf("authStatus: %v", err)
+		t.Fatalf("collectAuthStatus: %v", err)
 	}
-	stJSON, _ := json.Marshal(stAny)
-	if st := stAny.(api.AuthStatusResult); st.Profile != "work" || !slices.ContainsFunc(st.Entries, func(e api.AuthEntry) bool {
+	stJSON, _ := json.Marshal(entries)
+	if !slices.ContainsFunc(entries, func(e api.AuthEntry) bool {
 		return e.Name == "claude" && e.Health == auth.HealthValid
-	}) || slices.ContainsFunc(st.Entries, func(e api.AuthEntry) bool { return e.Name == "gh" }) {
+	}) || slices.ContainsFunc(entries, func(e api.AuthEntry) bool { return e.Name == "gh" }) {
 		t.Fatalf("work's status = %s, want its claude login and no gh", stJSON)
 	}
 	for _, secret := range []string{"realdevicetoken", "pkce_real_access", "pkce_real_refresh"} {
 		if strings.Contains(string(stJSON), secret) {
-			t.Fatalf("authStatus leaked secret %q: %s", secret, stJSON)
+			t.Fatalf("the status leaked secret %q: %s", secret, stJSON)
 		}
 	}
 }
@@ -540,7 +477,7 @@ func TestAgentsToInstallIsEveryAgent(t *testing.T) {
 // The console seals keys and providers over HTTP: admin only, cross-origin
 // cookie requests refused, and the key never comes back. A provider's key is
 // swapped in only toward its own base URL's host.
-func TestHTTPAuthSetAndRemove(t *testing.T) {
+func TestHTTPProviderAddAndRemove(t *testing.T) {
 	s := newTestServer(t)
 	token := func(scopes ...string) string {
 		raw, _ := json.Marshal(api.TokenCreateParams{Name: strings.Join(scopes, "-"), Scopes: scopes})
@@ -572,7 +509,7 @@ func TestHTTPAuthSetAndRemove(t *testing.T) {
 		return r.StatusCode, b.String()
 	}
 	const orKey = "sk-or-v1-realsecret1234567890"
-	provider := `{"name":"gateway","kind":"provider","protocol":"openai","base_url":"https://openrouter.ai/api/v1","api_key":"` + orKey + `"}`
+	provider := `{"name":"gateway","protocol":"openai","base_url":"https://openrouter.ai/api/v1","api_key":"` + orKey + `"}`
 
 	if code, _ := do(reader, "POST", "/v1/providers", provider); code != http.StatusForbidden {
 		t.Fatalf("non-admin POST = %d, want 403", code)
@@ -582,11 +519,9 @@ func TestHTTPAuthSetAndRemove(t *testing.T) {
 	}
 	for name, body := range map[string]string{
 		"empty":     ``,
-		"http":      `{"name":"x","kind":"provider","protocol":"openai","base_url":"http://openrouter.ai","api_key":"sk-1234567890"}`,
-		"protocol":  `{"name":"x","kind":"provider","protocol":"grpc","base_url":"https://openrouter.ai","api_key":"sk-1234567890"}`,
-		"short key": `{"name":"claude","api_key":"short"}`,
-		"adapter":   `{"name":"nosuchagent","api_key":"sk-1234567890"}`,
-		"kind":      `{"name":"claude","kind":"oauth","api_key":"sk-1234567890"}`,
+		"http":      `{"name":"x","protocol":"openai","base_url":"http://openrouter.ai","api_key":"sk-1234567890"}`,
+		"protocol":  `{"name":"x","protocol":"grpc","base_url":"https://openrouter.ai","api_key":"sk-1234567890"}`,
+		"short key": `{"name":"x","protocol":"openai","base_url":"https://openrouter.ai","api_key":"short"}`,
 	} {
 		if code, b := do(admin, "POST", "/v1/providers", body); code != http.StatusBadRequest {
 			t.Errorf("%s: POST = %d %s, want 400", name, code, b)
@@ -875,12 +810,10 @@ func TestClaudeHostLogin(t *testing.T) {
 	s := newTestServer(t)
 	s.authHTTPClient = prov.Client()
 	// Sign in after sealing a key. Both credentials stay in the profile.
-	raw, _ := json.Marshal(api.AuthSetParams{Name: "claude", APIKey: "sk-ant-api03-oldkey1234567890"})
-	if _, err := s.authSet(t.Context(), raw, nil); err != nil {
-		t.Fatal(err)
-	}
+	sealKey(t, s, "", "anthropic", "sk-ant-api03-oldkey1234567890")
 	// Only the token endpoint is overridden: everything else is claude.toml's.
-	sess, start, err := s.startOAuth(t.Context(), api.AuthOAuthStartParams{Adapter: "claude", TokenURL: prov.URL + "/v1/oauth/token"})
+	useOAuth(t, "claude", func(o *agents.OAuthSpec) { o.TokenURL = prov.URL + "/v1/oauth/token" })
+	sess, start, err := s.startOAuth(t.Context(), api.AuthOAuthStartParams{Adapter: "claude"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -896,7 +829,7 @@ func TestClaudeHostLogin(t *testing.T) {
 		t.Fatalf("sign-in link = %s", start.AuthorizeURL)
 	}
 	// Anthropic's page shows code#state to paste back.
-	raw, _ = json.Marshal(api.AuthOAuthCompleteParams{SessionID: start.SessionID, CallbackURL: "the-code#" + q.Get("state")})
+	raw, _ := json.Marshal(api.AuthOAuthCompleteParams{SessionID: start.SessionID, CallbackURL: "the-code#" + q.Get("state")})
 	entryAny, err := s.authOAuthComplete(t.Context(), raw, nil)
 	if err != nil {
 		t.Fatalf("complete: %v", err)
@@ -939,10 +872,10 @@ func TestClaudeHostLogin(t *testing.T) {
 	}
 
 	// The existing key remains active until the sign-in is selected.
-	if _, active, err := s.authMethods(defaultProfile, builtinCredentialAdapters["claude"]); err != nil || active != apiKeyMethod {
-		t.Fatalf("after sign-in, Claude method = %s, %v", active, err)
+	if _, active, err := s.heldCredentials(defaultProfile, builtinCredentialAdapters["claude"]); err != nil || active != agents.CredentialKey {
+		t.Fatalf("after sign-in, Claude credential = %s, %v", active, err)
 	}
-	if _, err := s.useProvider(t.Context(), api.AuthUseParams{Name: "claude", Provider: "anthropic", Credential: "sign-in"}); err != nil {
+	if _, err := s.useProvider(t.Context(), defaultProfile, "claude", "anthropic", "sign-in"); err != nil {
 		t.Fatal(err)
 	}
 	s.selectionPushes.Wait()
@@ -958,10 +891,10 @@ func TestClaudeHostLogin(t *testing.T) {
 	if strings.Contains(string(all), "realaccess") || strings.Contains(string(all), "realrefresh") || !strings.Contains(string(all), "accessToken") {
 		t.Fatalf("box files = %s", all)
 	}
-	st, _ := s.authStatus(t.Context(), nil, nil)
-	stJSON, _ := json.Marshal(st)
+	entries, _ := s.collectAuthStatus(defaultProfile)
+	stJSON, _ := json.Marshal(entries)
 	var claude []api.AuthEntry
-	for _, e := range st.(api.AuthStatusResult).Entries {
+	for _, e := range entries {
 		if e.Name == "claude" {
 			claude = append(claude, e)
 		}
@@ -969,8 +902,8 @@ func TestClaudeHostLogin(t *testing.T) {
 	if len(claude) != 1 || claude[0].Kind != "oauth" || !claude[0].Active || strings.Contains(string(stJSON), "real") {
 		t.Fatalf("status after login = %s", stJSON)
 	}
-	if env, err := s.authEnvForBox([]string{"default:claude"}); err != nil || len(env) != 0 {
-		t.Fatalf("API key environment after login = %v, %v", env, err)
+	if env := boxEnv(t, s, "default:claude"); len(env) != 0 {
+		t.Fatalf("API key environment after login = %v", env)
 	}
 }
 
@@ -1126,10 +1059,7 @@ func TestAgyHostLogin(t *testing.T) {
 	s.authHTTPClient = prov.Client()
 
 	// Start with an API key: boxes get GEMINI_API_KEY placeholder and modelProvider = "gemini".
-	raw, _ := json.Marshal(api.AuthSetParams{Name: "agy", APIKey: "AIzaSyRealKey1234567890abcdef"})
-	if _, err := s.authSet(t.Context(), raw, nil); err != nil {
-		t.Fatal(err)
-	}
+	sealKey(t, s, "", "google", "AIzaSyRealKey1234567890abcdef")
 	apiBoxFiles, err := s.boxFiles([]string{"default:agy"})
 	if err != nil {
 		t.Fatal(err)
@@ -1143,13 +1073,13 @@ func TestAgyHostLogin(t *testing.T) {
 	if gotSettings["modelProvider"] != "gemini" {
 		t.Fatalf("API key mode settings = %v, want modelProvider=gemini", gotSettings)
 	}
-	apiEnv, err := s.authEnvForBox([]string{"default:agy"})
-	if err != nil || len(apiEnv) != 1 || !strings.HasPrefix(apiEnv[0], "GEMINI_API_KEY=") || strings.Contains(apiEnv[0], "AIzaSyRealKey") {
-		t.Fatalf("API key env = %v err=%v", apiEnv, err)
+	if apiEnv := boxEnv(t, s, "default:agy"); len(apiEnv) != 1 || !strings.HasPrefix(apiEnv[0], "GEMINI_API_KEY=") || strings.Contains(apiEnv[0], "AIzaSyRealKey") {
+		t.Fatalf("API key env = %v", apiEnv)
 	}
 
 	// Now sign in with Google OAuth (only token_url overridden for the test server).
-	sess, start, err := s.startOAuth(t.Context(), api.AuthOAuthStartParams{Adapter: "agy", TokenURL: prov.URL + "/token"})
+	useOAuth(t, "agy", func(o *agents.OAuthSpec) { o.TokenURL = prov.URL + "/token" })
+	sess, start, err := s.startOAuth(t.Context(), api.AuthOAuthStartParams{Adapter: "agy"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1168,7 +1098,7 @@ func TestAgyHostLogin(t *testing.T) {
 		t.Fatalf("sign-in link = %s", start.AuthorizeURL)
 	}
 
-	raw, _ = json.Marshal(api.AuthOAuthCompleteParams{SessionID: start.SessionID, CallbackURL: "https://antigravity.google/oauth-callback?code=the-google-code&state=" + q.Get("state")})
+	raw, _ := json.Marshal(api.AuthOAuthCompleteParams{SessionID: start.SessionID, CallbackURL: "https://antigravity.google/oauth-callback?code=the-google-code&state=" + q.Get("state")})
 	entryAny, err := s.authOAuthComplete(t.Context(), raw, nil)
 	if err != nil {
 		t.Fatalf("complete: %v", err)
@@ -1203,7 +1133,7 @@ func TestAgyHostLogin(t *testing.T) {
 		t.Fatalf("stored token = %s", files[0].Data)
 	}
 
-	if _, err := s.useProvider(t.Context(), api.AuthUseParams{Name: "agy", Provider: "google", Credential: "sign-in"}); err != nil {
+	if _, err := s.useProvider(t.Context(), defaultProfile, "agy", "google", "sign-in"); err != nil {
 		t.Fatal(err)
 	}
 	s.selectionPushes.Wait()
@@ -1232,7 +1162,7 @@ func TestAgyHostLogin(t *testing.T) {
 		t.Fatalf("OAuth mode settings = %v, want empty modelProvider", gotSettings)
 	}
 	// The stored key is inactive, so it is absent from the box environment.
-	if envAfter, _ := s.authEnvForBox([]string{"default:agy"}); len(envAfter) != 0 {
+	if envAfter := boxEnv(t, s, "default:agy"); len(envAfter) != 0 {
 		t.Fatalf("expected API key env cleared after OAuth login, got %v", envAfter)
 	}
 }
@@ -1248,8 +1178,8 @@ func TestOAuthEndpointsPublicOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = s.startOAuth(t.Context(), api.AuthOAuthStartParams{Adapter: "gh", Flow: "device", ClientID: "c",
-		DeviceURL: local.URL + "/device", TokenURL: local.URL + "/token"})
+	useOAuth(t, "gh", func(o *agents.OAuthSpec) { o.DeviceURL, o.TokenURL = local.URL+"/device", local.URL+"/token" })
+	_, _, err = s.startOAuth(t.Context(), api.AuthOAuthStartParams{Adapter: "gh"})
 	if err == nil || !strings.Contains(err.Error(), "not reachable") {
 		t.Fatalf("err = %v; want the loopback endpoint refused", err)
 	}
@@ -1260,15 +1190,8 @@ func TestOAuthEndpointsPublicOnly(t *testing.T) {
 func TestHeadlessArgvProvider(t *testing.T) {
 	s := newTestServer(t)
 	ctx := context.Background()
-	for _, p := range []api.AuthSetParams{
-		{Name: "openrouter", Kind: "provider", Protocol: "openai", BaseURL: "https://openrouter.ai/api/v1", APIKey: "sk-or-v1-realsecret1234567890"},
-		{Name: "opencode", APIKey: "sk-ant-api03-real-opencode-secret-1"},
-	} {
-		raw, _ := json.Marshal(p)
-		if _, err := s.authSet(ctx, raw, nil); err != nil {
-			t.Fatalf("authSet %s: %v", p.Name, err)
-		}
-	}
+	addProvider(t, s, api.ProviderAddParams{Name: "gw", Protocol: "openai", BaseURL: "https://openrouter.ai/api/v1", APIKey: "sk-or-v1-realsecret1234567890"})
+	sealKey(t, s, "", "anthropic", "sk-ant-api03-real-opencode-secret-1")
 	if err := s.store.ensureWorker("w1", "w1"); err != nil {
 		t.Fatal(err)
 	}
@@ -1279,7 +1202,7 @@ func TestHeadlessArgvProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	set := agents.Builtin()
-	p := api.RunParams{ID: "b1", Agent: "codex", Prompt: "hi", Autonomy: agents.AutonomyFull, Model: "openai/gpt-4o-mini", Provider: "openrouter"}
+	p := api.RunParams{ID: "b1", Agent: "codex", Prompt: "hi", Autonomy: agents.AutonomyFull, Model: "openai/gpt-4o-mini", Provider: "gw"}
 	launch, err := s.threadProvider(ctx, p.ID, p.Agent, p.Provider, p.Model, set)
 	if err != nil {
 		t.Fatal(err)
@@ -1310,10 +1233,7 @@ func TestCustomProviderRefusedBeforeBoxStarts(t *testing.T) {
 			s := newTestServer(t)
 			ctx := t.Context()
 			if tt.provider == "gw" {
-				gw, _ := json.Marshal(api.AuthSetParams{Name: "gw", Kind: "provider", Protocol: "openai", BaseURL: "https://gw.example/v1", APIKey: "sk-gw-realsecret1234567890"})
-				if _, err := s.authSet(ctx, gw, nil); err != nil {
-					t.Fatal(err)
-				}
+				addProvider(t, s, api.ProviderAddParams{Name: "gw", Protocol: "openai", BaseURL: "https://gw.example/v1", APIKey: "sk-gw-realsecret1234567890"})
 			}
 			raw, err := json.Marshal(api.ThreadParams{Box: "test", Agent: tt.agent, Provider: tt.provider})
 			if err != nil {
@@ -1356,166 +1276,38 @@ func TestCustomProviderRefusedBeforeBoxStarts(t *testing.T) {
 	}
 }
 
-func TestMultiProviderSimultaneousAPIKeys(t *testing.T) {
-	ctx := t.Context()
-	s, err := New(Config{Dir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
+// One key per provider, whichever agent uses it: a box gets one variable for
+// each provider key its agents work from.
+func TestProviderKeysInBoxEnv(t *testing.T) {
+	s := newTestServer(t)
+	keysByProvider := map[string]string{
+		"anthropic": "sk-ant-real-11111111", "openai": "sk-proj-real-22222222", "openrouter": "sk-or-real-33333333",
+		"google": "AIzaSy-real-44444444", "xai": "xai-real-55555555",
+	}
+	for provider, key := range keysByProvider {
+		sealKey(t, s, "", provider, key)
 	}
 
-	// Seal multiple provider slots for opencode and one for pi.
-	seals := []struct {
-		name   string
-		key    string
-		env    string
-		host   string
-		header string
-	}{
-		{"opencode:anthropic", "sk-ant-real-oc-11111111", "ANTHROPIC_API_KEY", "api.anthropic.com", "X-Api-Key"},
-		{"opencode:openai", "sk-proj-real-oc-22222222", "OPENAI_API_KEY", "api.openai.com", ""},
-		{"opencode:openrouter", "sk-or-real-oc-33333333", "OPENROUTER_API_KEY", "openrouter.ai", ""},
-		{"opencode:gemini", "AIzaSy-real-oc-44444444", "GEMINI_API_KEY", "generativelanguage.googleapis.com", "X-Goog-Api-Key"},
-		{"pi:xai", "xai-real-pi-55555555", "XAI_API_KEY", "api.x.ai", ""},
-	}
-	for _, tc := range seals {
-		raw, _ := json.Marshal(api.AuthSetParams{Name: tc.name, Kind: "api_key", APIKey: tc.key})
-		res, err := s.authSet(ctx, raw, nil)
-		if err != nil {
-			t.Fatalf("authSet %s: %v", tc.name, err)
-		}
-		entry := res.(api.AuthEntry)
-		if entry.Env != tc.env || !slices.Equal(entry.Hosts, []string{tc.host}) {
-			t.Fatalf("%s entry = env:%q hosts:%v, want env:%q hosts:[%s]", tc.name, entry.Env, entry.Hosts, tc.env, tc.host)
-		}
-	}
-
-	// The wildcard grant "default:*" injects ALL enabled opencode & pi slots simultaneously.
-	wildEnv, err := s.authEnvForBox([]string{"default:*"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	joinedWild := strings.Join(wildEnv, "\n")
+	// The wildcard grant injects every provider's placeholder.
+	wildEnv := strings.Join(boxEnv(t, s, "default:*"), "\n")
 	for _, wantVar := range []string{"ANTHROPIC_API_KEY=", "OPENAI_API_KEY=", "OPENROUTER_API_KEY=", "GEMINI_API_KEY=", "XAI_API_KEY="} {
-		if !strings.Contains(joinedWild, wantVar) {
-			t.Errorf("wildcard box env missing %s:\n%s", wantVar, joinedWild)
+		if !strings.Contains(wildEnv, wantVar) {
+			t.Errorf("wildcard box env missing %s:\n%s", wantVar, wildEnv)
 		}
 	}
-	for _, secretTail := range []string{"11111111", "22222222", "33333333", "44444444", "55555555"} {
-		if strings.Contains(joinedWild, secretTail) {
-			t.Fatalf("real key leaked into box env: %s", joinedWild)
+	for _, key := range keysByProvider {
+		if strings.Contains(wildEnv, key[len(key)-8:]) {
+			t.Fatalf("real key leaked into box env: %s", wildEnv)
 		}
 	}
-
-	// Scoped grant ["default:opencode"] gets the keys of the providers it works from.
-	ocEnv, err := s.authEnvForBox([]string{"default:opencode"})
-	if err != nil {
-		t.Fatal(err)
+	// A scoped grant gets the keys of the providers its agent works from.
+	if env := boxEnv(t, s, "default:opencode"); len(env) != 5 {
+		t.Fatalf("opencode-granted env = %v, want 5 entries", env)
 	}
-	if len(ocEnv) != 5 {
-		t.Fatalf("opencode-granted env = %v, want 5 entries", ocEnv)
+	if env := boxEnv(t, s, "default:claude"); len(env) != 1 || !strings.HasPrefix(env[0], "ANTHROPIC_API_KEY=") {
+		t.Fatalf("claude-granted env = %v, want the Anthropic key", env)
 	}
-	// A key any agent set is the provider's: Claude Code uses the Anthropic key opencode:anthropic set.
-	if claudeEnv, err := s.authEnvForBox([]string{"default:claude"}); err != nil || len(claudeEnv) != 1 || !strings.HasPrefix(claudeEnv[0], "ANTHROPIC_API_KEY=") {
-		t.Fatalf("claude-granted env = %v (err=%v), want the Anthropic key", claudeEnv, err)
-	}
-
-	// Each provider's key is registered in authLogins with its own isolated host (HUTCH-212).
-	logins, err := s.authLogins()
-	if err != nil {
-		t.Fatal(err)
-	}
-	byName := map[string]keys.Login{}
-	for _, l := range logins {
-		byName[l.Name] = l
-	}
-	for _, tc := range seals {
-		provider := providerForKey(builtinCredentialAdapters[strings.Split(tc.name, ":")[0]], tc.name)
-		l, ok := byName["default:providers/"+provider]
-		if !ok {
-			t.Fatalf("missing keys.Login for providers/%s", provider)
-		}
-		if !slices.Equal(l.Hosts, []string{tc.host}) {
-			t.Errorf("login %s hosts = %v, want [%s]", l.Name, l.Hosts, tc.host)
-		}
-		if l.Adapter != providerGrant("default", provider) {
-			t.Errorf("login %s adapter = %q, want %q", l.Name, l.Adapter, providerGrant("default", provider))
-		}
-		if _, ok := byName["default:auth/"+tc.name]; ok {
-			t.Errorf("%s has a login of its own", tc.name)
-		}
-	}
-
-	// /v1/agents exposes declared api_keys slots for opencode and pi.
-	rec := httptest.NewRecorder()
-	s.httpListAgents(rec, httptest.NewRequest(http.MethodGet, "/v1/agents", nil), nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /v1/agents = %d %s", rec.Code, rec.Body.String())
-	}
-	var gotAgents []agentInfo
-	if err := json.Unmarshal(rec.Body.Bytes(), &gotAgents); err != nil {
-		t.Fatal(err)
-	}
-	var ocInfo *agentInfo
-	for i := range gotAgents {
-		if gotAgents[i].Name == "opencode" {
-			ocInfo = &gotAgents[i]
-		}
-	}
-	if ocInfo == nil || !ocInfo.Authenticated || len(ocInfo.APIKeys) != 6 {
-		t.Fatalf("opencode agentInfo = %+v, want authenticated with 6 api_keys slots", ocInfo)
-	}
-}
-
-func TestListAgentsAPIKeySlotMetadata(t *testing.T) {
-	s, err := New(Config{Dir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	layer, err := json.Marshal(api.UserLayer{Adapters: map[string]string{
-		"custom.toml": `
-name = "custom"
-start = "custom {prompt}"
-
-[api_keys.zebra]
-env = "ZEBRA_API_KEY"
-hosts = ["zebra.example.com"]
-label = "Zebra API key"
-key_url = "https://zebra.example.com/keys"
-
-[api_keys.foo]
-env = "FOO_API_KEY"
-hosts = ["foo.example.com"]
-`,
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := s.store.putLayerPart("config", 0, layer); err != nil {
-		t.Fatal(err)
-	}
-	rec := httptest.NewRecorder()
-	s.httpListAgents(rec, httptest.NewRequest(http.MethodGet, "/v1/agents", nil), nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /v1/agents = %d %s", rec.Code, rec.Body.String())
-	}
-	type agentSlots struct {
-		Name    string                       `json:"name"`
-		APIKeys []map[string]json.RawMessage `json:"api_keys"`
-	}
-	var got []agentSlots
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
-	i := slices.IndexFunc(got, func(agent agentSlots) bool { return agent.Name == "custom" })
-	if i < 0 || len(got[i].APIKeys) != 2 {
-		t.Fatalf("expected two key slots for custom: %s", rec.Body.String())
-	}
-	zebra, foo := got[i].APIKeys[0], got[i].APIKeys[1]
-	if string(zebra["name"]) != `"zebra"` || string(zebra["label"]) != `"Zebra API key"` ||
-		string(zebra["key_url"]) != `"https://zebra.example.com/keys"` {
-		t.Errorf("first slot = %s, want zebra with its label and key URL", zebra)
-	}
-	if string(foo["name"]) != `"foo"` || foo["label"] != nil || foo["key_url"] != nil {
-		t.Errorf("second slot = %s, want foo with optional fields omitted", foo)
+	if env := boxEnv(t, s, "default:pi"); len(env) != 5 {
+		t.Fatalf("pi-granted env = %v, want 5 entries", env)
 	}
 }

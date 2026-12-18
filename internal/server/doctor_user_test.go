@@ -77,10 +77,7 @@ func TestDoctorUserMissingLoginAndMCPReadiness(t *testing.T) {
 	const real = "synthetic-MCP-token-never-print"
 	const config = `{"mcpServers":{"probe":{"command":"local-server"}}}`
 	layer := api.UserLayer{Files: map[string][]guestproto.File{"claude": {{Path: "~/.claude.json", Data: []byte(config)}}}}
-	data, _ := json.Marshal(layer)
-	if _, _, err := st.putLayerPart("config", 0, data); err != nil {
-		t.Fatal(err)
-	}
+	putLayer(t, st, layer)
 	if err := s.syncMCP(agents.Builtin()["claude"], []guestproto.File{{Path: "~/.claude.json", Data: []byte(`{"mcpServers":{"probe":{"env":{"TOKEN":"` + real + `"}}}}`)}}); err != nil {
 		t.Fatal(err)
 	}

@@ -164,7 +164,7 @@ func (s *Server) withLogin(ctx context.Context, w *workerConn, box, agent string
 		if err != nil {
 			return nil, err
 		}
-		if unset, err = s.unusedProviderEnv(creds, set[agent]); err != nil {
+		if _, unset, err = s.providerEnv(creds, set[agent]); err != nil {
 			return nil, err
 		}
 	}

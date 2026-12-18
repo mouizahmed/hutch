@@ -207,6 +207,7 @@ list_models = "myagent models --plain"        # its own list, one ID a line, run
 pick    = "myagent sessions"                  # its own picker, for a terminal whose agent exited
 login   = "myagent login"
 no_custom_providers = true                   # refuse --provider. Otherwise, omitted protocols allow any custom provider.
+provider_needs_model = true                  # --provider without --model is an error: the agent can't pick a model from the endpoint.
 
 # Where its login lives, and which fields are secret: boxes get placeholders.
 credentials = [{ file = "~/.myagent/auth.json", secrets = ["access_token", "refresh_token"] }]

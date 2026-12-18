@@ -117,13 +117,12 @@ func TestSeveralClaudeSignIns(t *testing.T) {
 
 	// Switching is live: the running box keeps its terminals, its next request
 	// carries the other account's token, and its files name the other account.
-	raw, _ := json.Marshal(api.AuthUseParams{Name: "claude", Profile: "work", Account: "second@example.com"})
-	res, err := m.s.authUse(ctx, raw, nil)
+	res, err := m.s.useAccount(ctx, "work", "claude", "second@example.com")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := res.(api.AuthUseResult); len(r.Restart) != 0 {
-		t.Fatalf("restart = %+v", r.Restart)
+	if len(res.Restart) != 0 {
+		t.Fatalf("restart = %+v", res.Restart)
 	}
 	if got := proxiedReal(t, m.s, "work", boxAccessToken(t, m, "b1")); got != "sk-ant-oat01-second-access-02" {
 		t.Fatalf("after switching: the box's rewritten placeholder swaps in %q", got)
@@ -175,7 +174,7 @@ func TestSeveralClaudeSignIns(t *testing.T) {
 	}
 
 	// Removing the active sign-in makes the other active, with the refreshed tokens.
-	if err := m.s.authRm(ctx, api.AuthRmParams{Name: "claude", Profile: "work", Account: "second@example.com"}); err != nil {
+	if err := m.s.removeSignIn(ctx, "work", "claude", "second@example.com"); err != nil {
 		t.Fatal(err)
 	}
 	if got := claudeSignIns(t, m.s, "work"); len(got) != 1 || !got["me@acme.example"] {
@@ -187,13 +186,12 @@ func TestSeveralClaudeSignIns(t *testing.T) {
 	if got := m.read("b1", ".claude.json"); !strings.Contains(got, "me@acme.example") || proxiedReal(t, m.s, "work", boxAccessToken(t, m, "b1")) != "sk-ant-oat01-work-access-0003" {
 		t.Fatalf("after removing: .claude.json = %s", got)
 	}
-	raw, _ = json.Marshal(api.AuthUseParams{Name: "claude", Profile: "work", Account: "nobody@example.com"})
-	if _, err := m.s.authUse(ctx, raw, nil); rpc.KindOf(err) != rpc.NotFound {
+	if _, err := m.s.useAccount(ctx, "work", "claude", "nobody@example.com"); rpc.KindOf(err) != rpc.NotFound {
 		t.Fatalf("unknown account: %v", err)
 	}
 
 	// Removing the last one removes the sign-in.
-	if err := m.s.authRm(ctx, api.AuthRmParams{Name: "claude", Profile: "work", Account: "me@acme.example"}); err != nil {
+	if err := m.s.removeSignIn(ctx, "work", "claude", "me@acme.example"); err != nil {
 		t.Fatal(err)
 	}
 	if got := claudeSignIns(t, m.s, "work"); len(got) != 1 || got[""] {
@@ -267,13 +265,12 @@ func TestSwitchingCodexSignInsLive(t *testing.T) {
 		t.Fatalf("after adding: box changed: %s\n%s", got, m.env["b1"])
 	}
 
-	raw, _ := json.Marshal(api.AuthUseParams{Name: "codex", Profile: "work", Account: "two@example.com"})
-	res, err := m.s.authUse(ctx, raw, nil)
+	res, err := m.s.useAccount(ctx, "work", "codex", "two@example.com")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := res.(api.AuthUseResult); len(r.Restart) != 0 {
-		t.Fatalf("restart = %+v", r.Restart)
+	if len(res.Restart) != 0 {
+		t.Fatalf("restart = %+v", res.Restart)
 	}
 	if got := m.read("b1", ".codex/auth.json"); got != before || m.env["b1"] != env {
 		t.Fatalf("after switching: box changed: %s\n%s", got, m.env["b1"])
@@ -363,13 +360,12 @@ func TestSeveralOpenCodeSignIns(t *testing.T) {
 		t.Fatalf("after adding: login = %+v", l)
 	}
 
-	raw, _ := json.Marshal(api.AuthUseParams{Name: "opencode", Profile: "work", Account: "two@example.com"})
-	res, err := m.s.authUse(ctx, raw, nil)
+	res, err := m.s.useAccount(ctx, "work", "opencode", "two@example.com")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := res.(api.AuthUseResult); len(r.Restart) != 0 {
-		t.Fatalf("restart = %+v", r.Restart)
+	if len(res.Restart) != 0 {
+		t.Fatalf("restart = %+v", res.Restart)
 	}
 	if got := accounts(); got["one@example.com"] || !got["two@example.com"] {
 		t.Fatalf("after switching: %v", got)
@@ -381,12 +377,11 @@ func TestSeveralOpenCodeSignIns(t *testing.T) {
 		t.Fatalf("after switching: the box's login changed: %s", got)
 	}
 	// It has no API key to switch to.
-	raw, _ = json.Marshal(api.AuthUseParams{Name: "opencode", Profile: "work", Method: "api-key"})
-	if _, err := m.s.authUse(ctx, raw, nil); rpc.KindOf(err) != rpc.NotFound {
-		t.Fatalf("api-key: %v", err)
+	if _, err := m.s.useProvider(ctx, "work", "opencode", "openai", "key"); rpc.KindOf(err) != rpc.Invalid {
+		t.Fatalf("switching to a missing key: %v", err)
 	}
 
-	if err := m.s.authRm(ctx, api.AuthRmParams{Name: "opencode", Profile: "work", Account: "two@example.com"}); err != nil {
+	if err := m.s.removeSignIn(ctx, "work", "opencode", "two@example.com"); err != nil {
 		t.Fatal(err)
 	}
 	if got := accounts(); len(got) != 1 || !got["one@example.com"] {

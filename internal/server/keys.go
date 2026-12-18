@@ -66,25 +66,10 @@ func (s *Server) keyCA() (cert, key []byte, err error) {
 
 func (s *Server) loginSecrets(profile, adapter string) ([]keys.Secret, error) {
 	in, err := s.loadSignIn(profile, adapter, primaryAccount)
-	if err != nil {
+	if in == nil {
 		return nil, err
 	}
-	if in != nil {
-		return in.secrets, nil
-	}
-	// Captured secrets can be written before the associated login files.
-	p, err := s.store.layerPart(loginKeysPart(profile, adapter))
-	if err != nil || p.version == 0 {
-		return nil, err
-	}
-	var out []keys.Secret
-	return out, json.Unmarshal(p.content, &out)
-}
-
-func (s *Server) putLoginSecrets(profile, adapter string, secrets []keys.Secret) error {
-	data, _ := json.Marshal(secrets)
-	_, _, err := s.store.putLayerPart(loginKeysPart(profile, adapter), -1, data)
-	return err
+	return in.secrets, err
 }
 
 // Scope even older captures to the adapter's current declarations. In
@@ -127,26 +112,6 @@ func loginValues(a *agents.Adapter, files []guestproto.File) (map[string]string,
 		}
 	}
 	return found, nil
-}
-
-// syncSecrets finds a login's secrets in its captured files. A secret that
-// changed (a new login) keeps its placeholders, so the copies boxes have stay
-// valid; a JWT gets a new first one, carrying its new claims.
-func (s *Server) syncSecrets(profile string, a *agents.Adapter, files []guestproto.File) error {
-	s.loginWorks(profLogin(profile, a.Name))
-	secrets, err := s.secretsForLogin(profile, a, files)
-	if err != nil {
-		return err
-	}
-	return s.putLoginSecrets(profile, a.Name, secrets)
-}
-
-func (s *Server) secretsForLogin(profile string, a *agents.Adapter, files []guestproto.File) ([]keys.Secret, error) {
-	old, err := s.loginSecrets(profile, a.Name)
-	if err != nil {
-		return nil, err
-	}
-	return sealLoginSecrets(a, files, old)
 }
 
 func sealLoginSecrets(a *agents.Adapter, files []guestproto.File, old []keys.Secret) ([]keys.Secret, error) {
@@ -295,11 +260,11 @@ func (s *Server) storedBoxFiles(creds []string) ([]guestproto.File, bool, error)
 		if !granted(creds, profLogin(prof, a)) || set[a] == nil {
 			continue
 		}
-		_, active, err := s.authMethods(prof, set[a])
+		_, active, err := s.heldCredentials(prof, set[a])
 		if err != nil {
 			return nil, false, err
 		}
-		if active == apiKeyMethod {
+		if active == agents.CredentialKey {
 			continue
 		}
 		lf, err := loginFiles(set[a], logins[a].Files)
@@ -336,11 +301,11 @@ func (s *Server) storedBoxFiles(creds []string) ([]guestproto.File, bool, error)
 	// on modelProvider in settings.json: set it to "gemini" only when an API
 	// key is active, and clear it when OAuth is active.
 	if granted(creds, profLogin(prof, "agy")) {
-		_, active, err := s.authMethods(prof, set["agy"])
+		_, active, err := s.heldCredentials(prof, set["agy"])
 		if err != nil {
 			return nil, false, err
 		}
-		if active == apiKeyMethod {
+		if active == agents.CredentialKey {
 			files = append(files, guestproto.File{Path: "~/.gemini/antigravity-cli/settings.json", Mode: 0o600, Data: []byte(`{"modelProvider":"gemini"}`), Merge: true})
 		} else if agyOAuth {
 			files = append(files, guestproto.File{Path: "~/.gemini/antigravity-cli/settings.json", Mode: 0o600, Data: []byte(`{"modelProvider":""}`), Merge: true})
@@ -371,9 +336,9 @@ func (s *Server) keyModeFiles(creds []string, set agents.Set) ([]guestproto.File
 			approved := []string{}
 			if ph != "" {
 				approved = append(approved, ph[max(len(ph)-20, 0):])
-			} else if methods, _, err := s.authMethods(prof, set[a]); err != nil {
+			} else if held, _, err := s.heldCredentials(prof, set[a]); err != nil {
 				return nil, err
-			} else if len(methods) < 2 {
+			} else if len(held) < 2 {
 				continue // no key to have approved
 			}
 			data, _ := json.Marshal(map[string]any{"customApiKeyResponses": map[string]any{"approved": approved}})
@@ -394,32 +359,19 @@ func (s *Server) activeKeyPlaceholder(creds []string, agent string) (string, err
 	if err != nil {
 		return "", err
 	}
-	if provider := providerForKey(set[agent], agent); provider != "" {
-		_, active, err := s.authMethods(profile, set[agent])
-		if err != nil || active != apiKeyMethod {
-			return "", err
-		}
-		key, err := s.providerKey(profile, provider)
-		if err != nil || len(key.Placeholders) == 0 {
-			return "", err
-		}
-		return key.Placeholders[0], nil
+	provider := providerForKey(set[agent], agent)
+	if provider == "" {
+		return "", nil
 	}
-	recs, err := s.grantedRecords(creds)
-	if err != nil {
+	_, active, err := s.heldCredentials(profile, set[agent])
+	if err != nil || active != agents.CredentialKey {
 		return "", err
 	}
-	for _, r := range recs {
-		if r.Kind != "api_key" || r.Adapter != agent {
-			continue
-		}
-		secs, err := s.authSecrets(r.Profile, r.ID)
-		if err != nil || len(secs) == 0 || len(secs[0].Placeholders) == 0 {
-			return "", err
-		}
-		return secs[0].Placeholders[0], nil
+	key, err := s.providerKey(profile, provider)
+	if err != nil || len(key.Placeholders) == 0 {
+		return "", err
 	}
-	return "", nil
+	return key.Placeholders[0], nil
 }
 
 func (s *Server) keysTable() (keys.Table, error) {
@@ -469,11 +421,11 @@ func (s *Server) keysTable() (keys.Table, error) {
 			if !ok {
 				continue
 			}
-			_, active, err := s.authMethods(prof, a)
+			_, active, err := s.heldCredentials(prof, a)
 			if err != nil {
 				return t, err
 			}
-			if active == apiKeyMethod {
+			if active == agents.CredentialKey {
 				continue
 			}
 			secrets, err := s.loginSecrets(prof, a.Name)
@@ -746,9 +698,9 @@ func (s *Server) boxKeys(ctx context.Context, w *workerConn, box string) error {
 		"SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt", "REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt"}
 	if creds, err := s.store.boxCredentials(box); err == nil && len(creds) > 0 {
 		s.keysMu.Lock()
-		extra, err := s.authEnvForBox(creds)
+		extra, _, err := s.providerEnv(creds, nil)
 		set, adapterErr := s.adapters()
-		_, codex, methodErr := s.authMethods(keys.GrantProfile(creds), set["codex"])
+		_, codex, methodErr := s.heldCredentials(keys.GrantProfile(creds), set["codex"])
 		marker, markerErr := s.codexAuthMarker(keys.GrantProfile(creds), codex)
 		s.keysMu.Unlock()
 		if err := errors.Join(err, adapterErr, methodErr, markerErr); err != nil {

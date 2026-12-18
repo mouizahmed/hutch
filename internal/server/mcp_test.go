@@ -73,10 +73,7 @@ func TestMCPRotationAndTransport(t *testing.T) {
 	}
 	layer := api.UserLayer{Files: map[string][]guestproto.File{a.Name: {{Path: a.MCP.File,
 		Data: []byte(`{"mcpServers":{"http":{"url":"http://localhost:3000/mcp"},"https":{"url":"https://mcp.example:8443/mcp"}}}`)}}}}
-	data, _ := json.Marshal(layer)
-	if _, _, err := st.putLayerPart("config", 0, data); err != nil {
-		t.Fatal(err)
-	}
+	putLayer(t, st, layer)
 	logins, real, err := s.mcpLogins(agents.Builtin())
 	if err != nil {
 		t.Fatal(err)
@@ -110,10 +107,7 @@ func TestOAuthClientSecretGrantAndBodySemantics(t *testing.T) {
 		t.Fatal(err)
 	}
 	layer := api.UserLayer{Files: map[string][]guestproto.File{a.Name: {{Path: a.MCP.File, Data: []byte("[mcp_servers.fixture]\nurl=\"https://mcp.example/mcp\"\n")}}}}
-	data, _ = json.Marshal(layer)
-	if _, _, err := st.putLayerPart("config", 0, data); err != nil {
-		t.Fatal(err)
-	}
+	putLayer(t, st, layer)
 	if err := s.syncMCP(a, []guestproto.File{file}); err != nil {
 		t.Fatal(err)
 	}
@@ -148,15 +142,12 @@ func TestMCPSyncCutShort(t *testing.T) {
 		return []guestproto.File{{Path: a.MCP.File, Data: []byte(`{"mcpServers":{"api":{"headers":{"Authorization":"Bearer ` + v + `"}}}}`), Merge: true}}
 	}
 	layer := api.UserLayer{Files: map[string][]guestproto.File{a.Name: {{Path: a.MCP.File, Data: []byte(`{"mcpServers":{"api":{"url":"https://mcp.example/mcp"}}}`)}}}}
-	data, _ := json.Marshal(layer)
-	if _, _, err := st.putLayerPart("config", 0, data); err != nil {
-		t.Fatal(err)
-	}
+	putLayer(t, st, layer)
 	if err := s.syncMCP(a, file("old_synthetic_key_0123456789")); err != nil {
 		t.Fatal(err)
 	}
 	// The new secret files are stored, but syncMCP never ran for them.
-	data, _ = json.Marshal(file("new_synthetic_key_0123456789"))
+	data, _ := json.Marshal(file("new_synthetic_key_0123456789"))
 	if _, _, err := st.putLayerPart(credentialsPrefix+a.Name+"/mcp", -1, data); err != nil {
 		t.Fatal(err)
 	}
@@ -194,10 +185,7 @@ func TestMCPShortSecretsSealed(t *testing.T) {
 	}
 	layer := api.UserLayer{Files: map[string][]guestproto.File{a.Name: {{Path: a.MCP.File,
 		Data: []byte(`{"mcpServers":{"api":{"url":"https://mcp.example/mcp"}}}`)}}}}
-	data, _ := json.Marshal(layer)
-	if _, _, err := st.putLayerPart("config", 0, data); err != nil {
-		t.Fatal(err)
-	}
+	putLayer(t, st, layer)
 	logins, real, err := s.mcpLogins(agents.Builtin())
 	if err != nil {
 		t.Fatal(err)
@@ -223,13 +211,7 @@ func TestOpenCodeMCPFilesKeepTheirOwnHosts(t *testing.T) {
 		{Path: a.MCP.File, Data: []byte(`{"mcp":{"servers":{"fixture":{"url":"https://first.example/mcp"}}}}`)},
 		{Path: a.MCP.AlternateFiles[0], Data: []byte(`{"mcp":{"servers":{"fixture":{"url":"https://second.example/mcp"}}}}`)},
 	}}}
-	data, err := json.Marshal(layer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := st.putLayerPart("config", 0, data); err != nil {
-		t.Fatal(err)
-	}
+	putLayer(t, st, layer)
 	sealed := []guestproto.File{
 		{Path: a.MCP.File, Data: []byte(`{"mcp":{"servers":{"fixture":{"headers":{"X-Key":"first-key"}}}}}`)},
 		{Path: a.MCP.AlternateFiles[0], Data: []byte(`{"mcp":{"servers":{"fixture":{"headers":{"X-Key":"second-key"}}}}}`)},

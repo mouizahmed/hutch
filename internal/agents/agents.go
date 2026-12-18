@@ -118,6 +118,9 @@ type Adapter struct {
 
 	// NoCustomProviders opts out of --provider. Empty Protocols alone allows any protocol.
 	NoCustomProviders bool `toml:"no_custom_providers"`
+	// ProviderNeedsModel makes --provider without --model an error, for an agent
+	// that can't pick a model from a custom provider's endpoint.
+	ProviderNeedsModel bool `toml:"provider_needs_model"`
 }
 
 // CredentialKind identifies how an agent can authenticate to a native provider.

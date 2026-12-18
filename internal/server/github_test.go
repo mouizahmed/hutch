@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
-	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
@@ -373,8 +372,8 @@ func TestGitHubGrants(t *testing.T) {
 		}
 	}
 	// Nothing about an account goes in a box's environment.
-	if env, err := s.authEnvForBox([]string{"default:*"}); err != nil || len(env) != 0 {
-		t.Fatalf("env = %v, %v", env, err)
+	if env := boxEnv(t, s, "default:*"); len(env) != 0 {
+		t.Fatalf("env = %v", env)
 	}
 	// A worker gets only the logins its boxes use, never the CA's key.
 	s.keysMu.Lock()
@@ -901,8 +900,8 @@ func TestHTTPGitHub(t *testing.T) {
 	}
 }
 
-// A database main made: a profile's GitHub login and Git name are dropped, its
-// agent logins stay, and its projects have no account until a sign-in.
+// A database main made: a profile's Git name is dropped, and its projects have
+// no account until a sign-in.
 func TestUpgradeToGitHubAccounts(t *testing.T) {
 	dir := t.TempDir()
 	s, err := New(Config{Dir: dir})
@@ -913,13 +912,8 @@ func TestUpgradeToGitHubAccounts(t *testing.T) {
 	if _, err := s.store.addProject(project, "app"); err != nil {
 		t.Fatal(err)
 	}
-	files, _ := json.Marshal([]guestproto.File{{Path: "~/.config/gh/hosts.yml", Data: []byte(ghHosts("gho_oldprofiletoken1234", "alice"))}})
 	put := map[string][]byte{
 		profilesPart: []byte(`{"default":"default","profiles":[{"name":"default"},{"name":"work","git_name":"Work Me","git_email":"me@work.example","default_agent":"codex"}]}`),
-	}
-	for _, p := range []string{"default", "work"} {
-		put[loginFilesPart(p, "gh")], put[loginKeysPart(p, "gh")], put[authMetaPart(p, "gh")] = files, []byte(`[]`), []byte(`{"account":"alice"}`)
-		put[authRecordPart(p, "gh")], put[authKeysPart(p, "gh")] = []byte(`{"id":"gh","kind":"api_key","env":"GH_TOKEN","hosts":["github.com"]}`), []byte(`[{"key":"ghtoken","real":"gho_oldprofiletoken1234","placeholders":["gho_hutchold"]}]`)
 	}
 	if err := s.store.putLayerParts(put); err != nil {
 		t.Fatal(err)
@@ -937,16 +931,7 @@ func TestUpgradeToGitHubAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.keyProxy.Shutdown(); s.store.db.Close() })
-	parts, err := s.store.layerParts(profilePrefix)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name := range parts {
-		if strings.Contains(name, "/gh/") {
-			t.Errorf("%s was kept", name)
-		}
-	}
-	if env, _ := s.authEnvForBox([]string{"work:*"}); len(env) != 1 || !strings.HasPrefix(env[0], "ANTHROPIC_API_KEY=") {
+	if env := boxEnv(t, s, "work:*"); len(env) != 1 || !strings.HasPrefix(env[0], "ANTHROPIC_API_KEY=") {
 		t.Fatalf("work's environment = %v, want its claude key and no GH_TOKEN", env)
 	}
 	if list, _ := s.credentialProfiles(); len(list.Profiles) != 2 || list.Profiles[1].DefaultAgent != "codex" {

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/auth"
 )
@@ -15,11 +16,8 @@ func TestOpenCodeChatGPTLogin(t *testing.T) {
 	s := newTestServer(t)
 	ctx := t.Context()
 	// OpenCode's Anthropic key and a provider slot, sealed before the sign-in.
-	for _, name := range []string{"opencode", "opencode:openai"} {
-		raw, _ := json.Marshal(api.AuthSetParams{Name: name, Kind: "api_key", APIKey: "sk-real-" + strings.ReplaceAll(name, ":", "-") + "-0000000000"})
-		if _, err := s.authSet(ctx, raw, nil); err != nil {
-			t.Fatal(err)
-		}
+	for _, provider := range []string{"anthropic", "openai"} {
+		sealKey(t, s, "", provider, "sk-real-opencode-"+provider+"-0000000000")
 	}
 	idToken := idTokenWith(t, map[string]any{
 		"email":                       "oc@example.com",
@@ -50,10 +48,10 @@ func TestOpenCodeChatGPTLogin(t *testing.T) {
 		t.Fatalf("OpenCode's ChatGPT login = %+v, want a valid login for oc@example.com", oauthE)
 	}
 
-	if _, active, err := s.authMethods(defaultProfile, builtinCredentialAdapters["opencode"]); err != nil || active != apiKeyMethod {
-		t.Fatalf("OpenCode method after sign-in = %s, %v", active, err)
+	if _, active, err := s.heldCredentials(defaultProfile, builtinCredentialAdapters["opencode"]); err != nil || active != agents.CredentialKey {
+		t.Fatalf("OpenCode credential after sign-in = %s, %v", active, err)
 	}
-	if _, err := s.useProvider(ctx, api.AuthUseParams{Name: "opencode", Provider: "openai", Credential: "sign-in"}); err != nil {
+	if _, err := s.useProvider(ctx, defaultProfile, "opencode", "openai", "sign-in"); err != nil {
 		t.Fatal(err)
 	}
 	s.selectionPushes.Wait()

@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json"
 	"slices"
 	"testing"
 	"time"
@@ -48,15 +47,8 @@ func TestProfileCatalog(t *testing.T) {
 func TestProfileCopyFrom(t *testing.T) {
 	s := newTestServer(t)
 	ctx := t.Context()
-	for _, p := range []api.AuthSetParams{
-		{Name: "claude", APIKey: "sk-ant-api03-real-claude-11111111"},
-		{Name: "openrouter", Kind: "provider", Protocol: "openai", BaseURL: "https://openrouter.ai/api/v1", APIKey: "sk-or-v1-real-22222222"},
-	} {
-		raw, _ := json.Marshal(p)
-		if _, err := s.authSet(ctx, raw, nil); err != nil {
-			t.Fatal(err)
-		}
-	}
+	sealKey(t, s, "", "anthropic", "sk-ant-api03-real-claude-11111111")
+	addProvider(t, s, api.ProviderAddParams{Name: "gateway", Protocol: "openai", BaseURL: "https://openrouter.ai/api/v1", APIKey: "sk-or-v1-real-22222222"})
 	if _, err := s.storeHostOAuthToken(ctx, &oauthSession{adapter: "opencode"}, &auth.Token{AccessToken: "access-made-up", RefreshToken: "refresh-made-up"}); err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +70,7 @@ func TestProfileCopyFrom(t *testing.T) {
 	for _, r := range recs {
 		ids = append(ids, r.ID)
 	}
-	if !slices.Equal(ids, []string{"provider/openrouter"}) {
+	if !slices.Equal(ids, []string{"provider/gateway"}) {
 		t.Fatalf("ci's records = %v", ids)
 	}
 	if logins, _ := s.profileLogins("ci"); len(logins) != 0 {
@@ -101,10 +93,7 @@ func TestProfileRenameAndRemove(t *testing.T) {
 	if _, err := s.createProfile(ctx, api.ProfileParams{Name: "work"}); err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := json.Marshal(api.AuthSetParams{Name: "claude", Profile: "work", APIKey: "sk-ant-api03-real-work-33333333"})
-	if _, err := s.authSet(ctx, raw, nil); err != nil {
-		t.Fatal(err)
-	}
+	sealKey(t, s, "work", "anthropic", "sk-ant-api03-real-work-33333333")
 	before, _ := s.providerKey("work", "anthropic")
 	if err := s.store.ensureWorker("w1", "host"); err != nil {
 		t.Fatal(err)
@@ -144,7 +133,7 @@ func TestProfileRenameAndRemove(t *testing.T) {
 	if p, _ := s.store.project("github.com/me/app"); p.Profile != "job" {
 		t.Fatalf("project's profile = %q, want job", p.Profile)
 	}
-	if env, _ := s.authEnvForBox([]string{"job:*"}); len(env) != 1 {
+	if env := boxEnv(t, s, "job:*"); len(env) != 1 {
 		t.Fatalf("job's env = %v", env)
 	}
 
@@ -214,72 +203,6 @@ func TestGrantsFor(t *testing.T) {
 		got, err := s.grantsFor(t.Context(), tc.creds, tc.profile, tc.source, tc.project)
 		if (err == nil) != tc.ok || !slices.Equal(got, tc.want) || (got == nil) != (tc.want == nil) {
 			t.Errorf("%s: grantsFor = %#v, %v; want %#v ok=%v", tc.name, got, err, tc.want, tc.ok)
-		}
-	}
-}
-
-// Logins kept before credential profiles are dropped, not moved; the user
-// layer's MCP and gateway secrets and the CA stay.
-func TestDropLegacyLogins(t *testing.T) {
-	s := newTestServer(t)
-	keep := []string{credentialsPrefix + "claude/mcp", credentialsPrefix + "claude/gateway", keysPrefix + "claude/mcp", keysPrefix + "claude/gateway", keysPrefix + "ca", loginFilesPart("default", "codex")}
-	drop := []string{credentialsPrefix + "claude", keysPrefix + "claude", keysPrefix + "auth/claude:work", "auth/record/claude:work", "auth/meta/gh",
-		loginFilesPart("default", "gh"), loginKeysPart("work", "gh"), authRecordPart("work", "gh"), authKeysPart("work", "gh"), authMetaPart("work", "gh")}
-	put := map[string][]byte{}
-	for _, p := range append(slices.Clone(keep), drop...) {
-		put[p] = []byte("[]")
-	}
-	if err := s.store.putLayerParts(put); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.dropLegacyLogins(); err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range keep {
-		if part, _ := s.store.layerPart(p); len(part.content) == 0 {
-			t.Errorf("%s was dropped", p)
-		}
-	}
-	for _, p := range drop {
-		if part, _ := s.store.layerPart(p); len(part.content) != 0 {
-			t.Errorf("%s was kept", p)
-		}
-	}
-}
-
-// Boxes from before profiles take the default profile, so signing in again
-// gives them logins; grants already in a profile stay.
-func TestQualifyLegacyGrants(t *testing.T) {
-	s := newTestServer(t)
-	if _, err := s.createProfile(t.Context(), api.ProfileParams{Name: "work"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.store.ensureWorker("w1", "host"); err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct {
-		box       string
-		had, want []string
-	}{
-		{"all", []string{"*"}, []string{"default:*"}},
-		{"some", []string{"gh", "claude:work"}, []string{"default:gh"}},
-		{"gone", []string{"claude:work"}, []string{}},
-		{"none", []string{}, []string{}},
-		{"new", []string{"work:*"}, []string{"work:*"}},
-	} {
-		if err := s.store.putBox(api.Box{ID: tc.box, Worker: "w1", Created: time.Now().UTC()}); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.store.setBoxCredentials(tc.box, tc.had); err != nil {
-			t.Fatal(err)
-		}
-		for range 2 { // every start runs it
-			if err := s.qualifyLegacyGrants(); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if got, err := s.store.boxCredentials(tc.box); err != nil || got == nil || !slices.Equal(got, tc.want) {
-			t.Errorf("%s: %v became %v (%v), want %v", tc.box, tc.had, got, err, tc.want)
 		}
 	}
 }

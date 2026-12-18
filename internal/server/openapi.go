@@ -259,7 +259,7 @@ var apiOps = map[string]map[string]apiOp{
 	},
 	"/v1/providers": {
 		"get":  {summary: "List the built-in and custom providers of a credential profile: whether each has a key, the accounts signed in to it, which agents can use it natively or by endpoint, and which agents default to it (no secrets returned) (admin)", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[api.ProvidersResult]()},
-		"post": {summary: "Add a custom provider with its key; the key is never returned (admin)", body: ty[api.AuthSetParams](), status: http.StatusCreated, resp: ty[api.Provider]()},
+		"post": {summary: "Add a custom provider with its key; the key is never returned (admin)", body: ty[api.ProviderAddParams](), status: http.StatusCreated, resp: ty[api.Provider]()},
 	},
 	"/v1/providers/{provider}": {
 		"delete": {summary: "Remove a custom provider and its key (admin)", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[authRemovedHTTPResponse]()},

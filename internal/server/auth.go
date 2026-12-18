@@ -31,37 +31,25 @@ const (
 	maxOAuthSessions        = 32
 )
 
+// authRecord is a custom provider, or the login of an adapter that keeps no
+// login files.
 type authRecord struct {
-	ID       string `json:"id"` // "<adapter>", "<adapter>:<slot>", or "provider/<name>"
-	Kind     string `json:"kind"`
-	Provider string `json:"provider,omitempty"`
-	Adapter  string `json:"adapter,omitempty"`
-	// Profile is the credential profile the record is in.
-	Profile string `json:"profile"`
-	// Slot marks a declared multi-provider key slot (from adapter.APIKeys, e.g.
-	// opencode:openai), granted with the adapter.
-	Slot       bool      `json:"slot,omitempty"`
-	Protocol   string    `json:"protocol,omitempty"`
-	Env        string    `json:"env,omitempty"`
-	BaseURL    string    `json:"base_url,omitempty"`
-	BaseURLEnv string    `json:"base_url_env,omitempty"`
-	Header     string    `json:"header,omitempty"`
-	Hosts      []string  `json:"hosts,omitempty"`
-	ExpiresAt  time.Time `json:"expires_at,omitempty"`
-	Created    time.Time `json:"created"`
-	Updated    time.Time `json:"updated"`
+	ID        string    `json:"id"`   // "provider/<name>", or the adapter
+	Kind      string    `json:"kind"` // "provider" or "oauth"
+	Adapter   string    `json:"adapter,omitempty"`
+	Profile   string    `json:"profile"`
+	Protocol  string    `json:"protocol,omitempty"`
+	Env       string    `json:"env,omitempty"`
+	BaseURL   string    `json:"base_url,omitempty"`
+	Header    string    `json:"header,omitempty"`
+	Hosts     []string  `json:"hosts,omitempty"`
+	ExpiresAt time.Time `json:"expires_at,omitempty"`
+	Created   time.Time `json:"created"`
+	Updated   time.Time `json:"updated"`
 }
 
-func (r authRecord) grantKey() string {
-	if r.Slot && r.Adapter != "" {
-		return r.Adapter
-	}
-	return r.ID
-}
-
-// grantLogin is the login a box is granted to get the record: its grant key
-// in its profile.
-func (r authRecord) grantLogin() string { return profLogin(r.Profile, r.grantKey()) }
+// grantLogin is the login a box is granted to get the record.
+func (r authRecord) grantLogin() string { return profLogin(r.Profile, r.ID) }
 
 type authMeta struct {
 	ExpiresAt    time.Time        `json:"expires_at,omitempty"`
@@ -122,49 +110,6 @@ func validateAPIKeyValue(k string) error {
 		}
 	}
 	return nil
-}
-
-func validEnvVarName(s string) bool {
-	if s == "" || len(s) > 64 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		letter := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'
-		digit := c >= '0' && c <= '9'
-		if (i == 0 && !letter) || (i > 0 && !letter && !digit) {
-			return false
-		}
-	}
-	return true
-}
-
-// parseAuthTarget reads a login's name: an adapter, one of its declared key
-// slots ("opencode:openai"), or a provider. A credential profile is never part
-// of the name; it's chosen with --profile.
-func parseAuthTarget(raw, kind string) (id, adapter, slot string, err error) {
-	raw = strings.TrimSpace(raw)
-	if raw == githubAdapter && kind != "provider" {
-		return "", "", "", rpc.Errorf(rpc.Invalid, "GitHub isn't in credential profiles: sign in to an account with hutch login gh, and sign out with hutch github rm")
-	}
-	if kind == "provider" || strings.HasPrefix(raw, "provider/") {
-		name := strings.TrimPrefix(raw, "provider/")
-		if !validAuthToken(name) {
-			return "", "", "", fmt.Errorf("invalid provider name %q", raw)
-		}
-		return "provider/" + name, "", "", nil
-	}
-	a, sl, hasSlot := strings.Cut(raw, ":")
-	if !validAuthToken(a) {
-		return "", "", "", fmt.Errorf("invalid adapter name %q", a)
-	}
-	if hasSlot && sl != "" && sl != "default" {
-		if !validAuthToken(sl) {
-			return "", "", "", fmt.Errorf("invalid key slot %q", sl)
-		}
-		return a + ":" + sl, a, sl, nil
-	}
-	return a, a, "", nil
 }
 
 func hostTargetFromHTTPS(raw string) (string, error) {
@@ -259,141 +204,54 @@ func (s *Server) putAuthMeta(profile, name string, m authMeta) error {
 	return err
 }
 
-// authRecordFor checks what to seal and says how: every error it returns is
-// the caller's to fix.
-func (s *Server) authRecordFor(p *api.AuthSetParams) (authRecord, error) {
-	p.APIKey = strings.TrimSpace(p.APIKey)
-	if err := validateAPIKeyValue(p.APIKey); err != nil {
+// customProviderRecord checks the custom provider to seal and says how: every
+// error it returns is the caller's to fix.
+func customProviderRecord(p api.ProviderAddParams) (authRecord, error) {
+	name := strings.TrimPrefix(strings.TrimSpace(p.Name), "provider/")
+	if err := validateAPIKeyValue(strings.TrimSpace(p.APIKey)); err != nil {
 		return authRecord{}, err
 	}
-	kind := p.Kind
-	if kind == "" {
-		if strings.HasPrefix(p.Name, "provider/") {
-			kind = "provider"
-		} else {
-			kind = "api_key"
-		}
+	if !validAuthToken(name) {
+		return authRecord{}, fmt.Errorf("invalid provider name %q", p.Name)
 	}
-	if kind != "api_key" && kind != "provider" {
-		return authRecord{}, fmt.Errorf("unsupported auth kind %q (want api_key or provider)", kind)
-	}
-	id, adapterName, slot, err := parseAuthTarget(p.Name, kind)
-	if err != nil {
-		return authRecord{}, err
-	}
-	set, err := s.adapters()
-	if err != nil {
-		return authRecord{}, err
-	}
-
 	now := time.Now().UTC()
 	rec := authRecord{
-		ID:         id,
-		Kind:       kind,
-		Adapter:    adapterName,
-		Protocol:   strings.ToLower(strings.TrimSpace(p.Protocol)),
-		Env:        strings.TrimSpace(p.Env),
-		BaseURL:    strings.TrimSpace(p.BaseURL),
-		BaseURLEnv: strings.TrimSpace(p.BaseURLEnv),
-		Header:     strings.TrimSpace(p.Header),
-		Created:    now,
-		Updated:    now,
+		ID:       "provider/" + name,
+		Kind:     "provider",
+		Protocol: strings.ToLower(strings.TrimSpace(p.Protocol)),
+		BaseURL:  strings.TrimSpace(p.BaseURL),
+		Header:   strings.TrimSpace(p.Header),
+		Created:  now,
+		Updated:  now,
 	}
-
-	var hosts []string
-	for _, h := range p.Hosts {
-		h = strings.TrimSpace(strings.ToLower(h))
-		if h != "" {
-			hosts = append(hosts, h)
-		}
+	if rec.BaseURL == "" {
+		return authRecord{}, errors.New("provider requires --base-url (https://...)")
 	}
-	if rec.BaseURL != "" {
-		bh, err := hostTargetFromHTTPS(rec.BaseURL)
-		if err != nil {
-			return authRecord{}, err
-		}
-		if !slices.Contains(hosts, bh) {
-			hosts = append(hosts, bh)
-		}
+	host, err := hostTargetFromHTTPS(rec.BaseURL)
+	if err != nil {
+		return authRecord{}, err
 	}
-
-	if kind == "provider" {
-		if rec.BaseURL == "" {
-			return authRecord{}, errors.New("provider requires --base-url (https://...)")
-		}
-		if rec.Protocol != "anthropic" && rec.Protocol != "openai" {
-			return authRecord{}, fmt.Errorf("provider requires --protocol anthropic or openai, got %q", rec.Protocol)
-		}
-		if rec.Env == "" {
-			if rec.Protocol == "anthropic" {
-				rec.Env = "ANTHROPIC_API_KEY"
-				rec.BaseURLEnv = cmp.Or(rec.BaseURLEnv, "ANTHROPIC_BASE_URL")
-				rec.Header = cmp.Or(rec.Header, "X-Api-Key")
-			} else {
-				rec.Env = "OPENAI_API_KEY"
-				rec.BaseURLEnv = cmp.Or(rec.BaseURLEnv, "OPENAI_BASE_URL")
-			}
-		}
-	} else {
-		a := set[adapterName]
-		if a == nil {
-			return authRecord{}, fmt.Errorf("unknown adapter %q", adapterName)
-		}
-		var spec *agents.APIKeySpec
-		if slot != "" {
-			s, ok := a.APIKeys[slot]
-			if !ok {
-				return authRecord{}, fmt.Errorf("%s has no key slot %q; credential profiles are chosen with --profile", adapterName, slot)
-			}
-			rec.Slot = true
-			spec = &s
-		}
-		if spec == nil {
-			spec = a.APIKey
-		}
-		if spec != nil {
-			rec.Env = cmp.Or(rec.Env, spec.Env)
-			rec.BaseURLEnv = cmp.Or(rec.BaseURLEnv, spec.BaseURLEnv)
-			rec.Header = cmp.Or(rec.Header, spec.Header)
-		}
-		if len(hosts) == 0 {
-			if spec != nil && len(spec.Hosts) > 0 {
-				hosts = append(hosts, spec.Hosts...)
-			} else {
-				hosts = append(hosts, a.Hosts...)
-			}
-		}
-		if rec.Env == "" {
-			return authRecord{}, fmt.Errorf("adapter %q does not declare [api_key].env; pass --env", adapterName)
-		}
+	rec.Hosts = []string{host}
+	switch rec.Protocol {
+	case "anthropic":
+		rec.Env, rec.Header = "ANTHROPIC_API_KEY", cmp.Or(rec.Header, "X-Api-Key")
+	case "openai":
+		rec.Env = "OPENAI_API_KEY"
+	default:
+		return authRecord{}, fmt.Errorf("provider requires --protocol anthropic or openai, got %q", rec.Protocol)
 	}
-	if !validEnvVarName(rec.Env) {
-		return authRecord{}, fmt.Errorf("invalid env variable name %q", rec.Env)
-	}
-	if rec.BaseURLEnv != "" && !validEnvVarName(rec.BaseURLEnv) {
-		return authRecord{}, fmt.Errorf("invalid base_url_env variable name %q", rec.BaseURLEnv)
-	}
-	if len(hosts) == 0 {
-		return authRecord{}, rpc.Errorf(rpc.Invalid, "at least one allowed HTTPS host is required")
-	}
-	rec.Hosts = hosts
 	return rec, nil
 }
 
-// storeAuth seals the key for rec, in its profile, and pushes it to the
-// proxies and boxes.
-func (s *Server) storeAuth(ctx context.Context, rec authRecord, apiKey string) (api.AuthEntry, error) {
+// storeProvider seals the key for rec, a custom provider, in its profile, and
+// pushes it to the proxies and boxes. Sealing again keeps the key's placeholders.
+func (s *Server) storeProvider(ctx context.Context, rec authRecord, apiKey string) error {
 	id := rec.ID
-	set, err := s.adapters()
-	if err != nil {
-		return api.AuthEntry{}, err
-	}
-	selects := rec.Kind == "api_key" && !rec.Slot && selectsAuthMethod(set[rec.Adapter])
 	s.keysMu.Lock()
 	prof, err := s.resolveProfile(s.currentProfile(rec.Profile))
 	if err != nil {
 		s.keysMu.Unlock()
-		return api.AuthEntry{}, err
+		return err
 	}
 	rec.Profile = prof
 	if prev, _ := s.authRecord(prof, id); prev != nil && !prev.Created.IsZero() {
@@ -402,7 +260,7 @@ func (s *Server) storeAuth(ctx context.Context, rec authRecord, apiKey string) (
 	oldSecrets, err := s.authSecrets(prof, id)
 	if err != nil {
 		s.keysMu.Unlock()
-		return api.AuthEntry{}, err
+		return err
 	}
 	sec := keys.Secret{Key: keys.Norm(rec.Env), Real: apiKey}
 	if len(oldSecrets) > 0 && len(oldSecrets[0].Placeholders) > 0 {
@@ -419,122 +277,74 @@ func (s *Server) storeAuth(ctx context.Context, rec authRecord, apiKey string) (
 	err = s.store.putLayerParts(updates)
 	s.keysMu.Unlock()
 	if err != nil {
-		return api.AuthEntry{}, err
+		return err
 	}
-	if !selects {
-		s.loginWorks(profLogin(prof, id))
-	}
+	s.loginWorks(rec.grantLogin())
 	s.pushKeys(ctx, nil)
-	if selects {
-		s.pushSelectedAuth(ctx, prof, id)
-	} else {
-		s.pushAuthEnv(ctx, rec.grantLogin())
-	}
-	return api.AuthEntry{
-		Name:     rec.ID,
-		Adapter:  rec.Adapter,
-		Profile:  prof,
-		Kind:     rec.Kind,
-		Active:   selects,
-		Health:   auth.HealthAPIKey,
-		Protocol: rec.Protocol,
-		Env:      rec.Env,
-		BaseURL:  rec.BaseURL,
-		Hosts:    rec.Hosts,
-		Updated:  rec.Updated,
-	}, nil
+	s.pushAuthEnv(ctx, rec.grantLogin())
+	return nil
 }
 
-func (s *Server) authRm(ctx context.Context, p api.AuthRmParams) error {
-	id, _, _, err := parseAuthTarget(p.Name, p.Kind)
-	if err != nil {
-		return err
-	}
-	set, err := s.adapters()
-	if err != nil {
-		return err
-	}
-	selects := selectsAuthMethod(set[id])
-	keeps := keepsSignIns(set[id])
+// removeProvider removes a custom provider and its key.
+func (s *Server) removeProvider(ctx context.Context, prof, name string) error {
+	id := "provider/" + name
 	s.keysMu.Lock()
-	prof, err := s.resolveProfile(p.Profile)
-	if err != nil {
-		s.keysMu.Unlock()
-		return err
-	}
-	if p.Account != "" && !keeps {
-		s.keysMu.Unlock()
-		return rpc.Errorf(rpc.Invalid, "%s keeps one sign-in", id)
-	}
-	if keeps && (p.Account != "" || p.Kind == "oauth") {
-		done, err := s.rmSignIn(prof, id, p.Account)
-		if err != nil || done {
-			s.keysMu.Unlock()
-			if err != nil {
-				return err
-			}
-			s.loginWorks(profLogin(prof, id))
-			s.pushKeys(ctx, nil)
-			if liveSwitch(id) {
-				s.pushLiveSwitch(ctx, prof, id)
-			} else {
-				s.pushSelectedAuth(ctx, prof, id)
-			}
-			return nil
-		}
-		p.Kind = "oauth" // it's the only sign-in
-	}
-	grant := profLogin(prof, id)
-	prev, err := s.authRecord(prof, id)
-	if err != nil {
-		s.keysMu.Unlock()
-		return err
-	}
-	var keysToDelete []string
-	if prev != nil {
-		grant = prev.grantLogin()
-		if p.Kind == "" || p.Kind == prev.Kind {
-			keysToDelete = append(keysToDelete, authRecordPart(prof, id), authKeysPart(prof, id))
-		}
-	}
-	if p.Kind == "" || p.Kind == "oauth" {
-		keysToDelete = append(keysToDelete, signInPartNames(prof, id, primaryAccount)...)
-	}
-	if keeps && p.Kind == "" {
-		others, err := s.otherSignIns(prof, id)
-		if err != nil {
-			s.keysMu.Unlock()
-			return err
-		}
-		for _, in := range others {
-			keysToDelete = append(keysToDelete, signInPartNames(prof, id, in.slot)...)
-		}
-	}
-	err = s.moveSignIns(prof, nil, keysToDelete)
+	err := s.store.deleteLayerParts([]string{authRecordPart(prof, id), authKeysPart(prof, id)})
 	s.keysMu.Unlock()
 	if err != nil {
 		return err
 	}
-	if p.Kind != "api_key" {
-		s.loginWorks(profLogin(prof, id))
-	}
+	s.loginWorks(profLogin(prof, id))
 	s.pushKeys(ctx, nil)
-	if selects {
-		s.pushSelectedAuth(ctx, prof, id)
+	s.pushAuthEnv(ctx, profLogin(prof, id))
+	return nil
+}
+
+// removeSignIn removes agent's sign-in to account, or the active one without an
+// account; removing the active one makes another active.
+func (s *Server) removeSignIn(ctx context.Context, prof, agent, account string) error {
+	set, err := s.adapters()
+	if err != nil {
+		return err
+	}
+	keeps := keepsSignIns(set[agent])
+	if account != "" && !keeps {
+		return rpc.Errorf(rpc.Invalid, "%s keeps one sign-in", agent)
+	}
+	s.keysMu.Lock()
+	done := false
+	if keeps {
+		done, err = s.rmSignIn(prof, agent, account)
+	}
+	if err == nil && !done {
+		// It's the only sign-in: remove it, and the record of one without files.
+		del := signInPartNames(prof, agent, primaryAccount)
+		var prev *authRecord
+		if prev, err = s.authRecord(prof, agent); err == nil {
+			if prev != nil && prev.Kind == "oauth" {
+				del = append(del, authRecordPart(prof, agent), authKeysPart(prof, agent))
+			}
+			err = s.moveSignIns(prof, nil, del)
+		}
+	}
+	s.keysMu.Unlock()
+	if err != nil {
+		return err
+	}
+	s.loginWorks(profLogin(prof, agent))
+	s.pushKeys(ctx, nil)
+	if !done || !liveSwitch(agent) {
+		s.pushSelectedAuth(ctx, prof, agent)
 	} else {
-		s.pushAuthEnv(ctx, grant)
+		s.pushLiveSwitch(ctx, prof, agent)
 	}
 	return nil
 }
 
-// authLogins builds keys.Login entries for every profile's sealed API keys,
-// file-less OAuth logins and custom providers.
+// authLogins builds keys.Login entries for every profile's file-less OAuth
+// logins and custom providers, and its built-in providers' keys.
 func (s *Server) authLogins() ([]keys.Login, error) {
 	recs, err := s.allAuthRecords()
-	if err != nil {
-		return nil, err
-	}
-	recs, err = s.activeAuthRecords(recs)
 	if err != nil {
 		return nil, err
 	}
@@ -565,48 +375,6 @@ func (s *Server) authLogins() ([]keys.Login, error) {
 	}
 	providers, err := s.providerLogins()
 	return append(out, providers...), err
-}
-
-// authEnvForBox returns KEY=VALUE lines (with PLACEHOLDERS ONLY, never real keys)
-// to append to /etc/hutch/env: one variable for each provider key creds give the
-// box, and one for each key of an adapter that declares no provider.
-func (s *Server) authEnvForBox(creds []string) ([]string, error) {
-	recs, err := s.grantedRecords(creds)
-	if err != nil {
-		return nil, err
-	}
-	lines, _, err := s.providerEnv(creds, nil)
-	if err != nil {
-		return nil, err
-	}
-	for _, r := range recs {
-		if r.Kind != "api_key" || r.Env == "" {
-			continue
-		}
-		secs, err := s.authSecrets(r.Profile, r.ID)
-		if err != nil || len(secs) == 0 || len(secs[0].Placeholders) == 0 {
-			continue
-		}
-		lines = append(lines, r.Env+"="+secs[0].Placeholders[0])
-		if r.BaseURL != "" && r.BaseURLEnv != "" {
-			lines = append(lines, r.BaseURLEnv+"="+r.BaseURL)
-		}
-	}
-	return lines, nil
-}
-
-// grantedRecords is the records of creds' profile that creds grant.
-func (s *Server) grantedRecords(creds []string) ([]authRecord, error) {
-	prof := keys.GrantProfile(creds)
-	if prof == "" {
-		return nil, nil
-	}
-	recs, err := s.authRecords(prof)
-	if err != nil {
-		return nil, err
-	}
-	recs = slices.DeleteFunc(recs, func(r authRecord) bool { return !keys.Granted(creds, r.grantLogin()) })
-	return s.activeAuthRecords(recs)
 }
 
 // pushAuthEnv updates /etc/hutch/env on running boxes granted authID, a
@@ -731,42 +499,26 @@ func (s *Server) threadProvider(ctx context.Context, box, agentName, provider, m
 	}
 	rec, ph, name := choice.rec, choice.ph, choice.id
 	model = strings.TrimSpace(strings.TrimPrefix(model, name+"/"))
+	if model == "" && a.ProviderNeedsModel {
+		return providerLaunch{}, rpc.Errorf(rpc.Invalid, "%s requires --model with an endpoint provider", agentName)
+	}
 	switch agentName {
 	case "pi":
-		if model == "" {
-			return providerLaunch{}, rpc.Errorf(rpc.Invalid, "pi requires --model with an endpoint provider")
-		}
 		return piProviderLaunch(name, model, rec, ph)
 	case "opencode":
-		if model == "" {
-			return providerLaunch{}, rpc.Errorf(rpc.Invalid, "opencode requires --model with an endpoint provider")
-		}
 		return openCodeProviderLaunch(name, model, rec, ph), nil
 	}
 	launch := providerLaunch{model: model, args: a.ProviderFlags(rec.Protocol, name, rec.BaseURL)}
-	var envVars []string
 	if tmpl := a.ProviderEnv[rec.Protocol]; tmpl != "" {
 		r := strings.NewReplacer("{base_url}", rec.BaseURL, "{key}", ph)
 		for _, f := range strings.Fields(tmpl) {
-			envVars = append(envVars, r.Replace(f))
+			launch.env = append(launch.env, r.Replace(f))
 		}
-		launch.env = envVars
-		return launch, nil
+	} else if rec.Protocol == "anthropic" {
+		launch.env = []string{"ANTHROPIC_BASE_URL=" + rec.BaseURL, "ANTHROPIC_API_KEY=" + ph, "ANTHROPIC_AUTH_TOKEN=" + ph}
+	} else {
+		launch.env = []string{"OPENAI_BASE_URL=" + rec.BaseURL, "OPENAI_API_KEY=" + ph}
 	}
-	switch rec.Protocol {
-	case "anthropic":
-		envVars = append(envVars, "ANTHROPIC_BASE_URL="+rec.BaseURL, "ANTHROPIC_API_KEY="+ph, "ANTHROPIC_AUTH_TOKEN="+ph)
-	case "openai":
-		envVars = append(envVars, "OPENAI_BASE_URL="+rec.BaseURL, "OPENAI_API_KEY="+ph)
-	default:
-		if rec.BaseURLEnv != "" && rec.BaseURL != "" {
-			envVars = append(envVars, rec.BaseURLEnv+"="+rec.BaseURL)
-		}
-		if rec.Env != "" {
-			envVars = append(envVars, rec.Env+"="+ph)
-		}
-	}
-	launch.env = envVars
 	return launch, nil
 }
 
@@ -949,21 +701,13 @@ func expiringLead(a *agents.Adapter, secs []keys.Secret) time.Duration {
 
 // --- Native Host-Side OAuth Broker (Device Flow + PKCE) ---
 
-func (s *Server) githubOAuthStartRPC(ctx context.Context, raw json.RawMessage, out *rpc.Out) (any, error) {
+func (s *Server) githubOAuthStartRPC(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
 	var p api.AuthOAuthStartParams
 	if err := rpc.Decode(raw, &p); err != nil {
 		return nil, err
 	}
 	if p.Adapter != githubAdapter {
 		return nil, rpc.Errorf(rpc.Invalid, "start agent sign-ins through their provider")
-	}
-	return s.authOAuthStart(ctx, raw, out)
-}
-
-func (s *Server) authOAuthStart(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.AuthOAuthStartParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
 	}
 	sess, res, err := s.startOAuth(ctx, p)
 	if err != nil {
@@ -999,31 +743,8 @@ func (s *Server) startOAuth(ctx context.Context, p api.AuthOAuthStartParams) (*o
 	if err != nil {
 		return nil, res, oauthInputError{err}
 	}
-	flow := agents.OAuthFlow(strings.ToLower(strings.TrimSpace(string(p.Flow))))
-	clientID := strings.TrimSpace(p.ClientID)
-	clientSecret := ""
-	deviceURL := strings.TrimSpace(p.DeviceURL)
-	authURL := strings.TrimSpace(p.AuthURL)
-	tokenURL := strings.TrimSpace(p.TokenURL)
-	scope := strings.TrimSpace(p.Scope)
-	redirectURI := strings.TrimSpace(p.RedirectURI)
-	var params map[string]string
-	var device agents.OAuthSpec
-	jsonBody := false
-	if a.OAuth != nil {
-		device = *a.OAuth
-		flow = cmp.Or(flow, a.OAuth.Flow)
-		clientID = cmp.Or(clientID, a.OAuth.ClientID)
-		clientSecret = a.OAuth.ClientSecret
-		deviceURL = cmp.Or(deviceURL, a.OAuth.DeviceURL)
-		authURL = cmp.Or(authURL, a.OAuth.AuthURL)
-		tokenURL = cmp.Or(tokenURL, a.OAuth.TokenURL)
-		scope = cmp.Or(scope, a.OAuth.Scope)
-		redirectURI = cmp.Or(redirectURI, a.OAuth.RedirectURI)
-		params = a.OAuth.Params
-		jsonBody = a.OAuth.TokenBody == "json"
-	}
-	if flow == "" {
+	spec := a.OAuth
+	if spec == nil || spec.Flow == "" {
 		return nil, res, oauthInputError{fmt.Errorf("adapter %q does not support host-side OAuth; use hutch login %s or hutch auth set %s", p.Adapter, p.Adapter, p.Adapter)}
 	}
 	rawID := make([]byte, 16)
@@ -1034,22 +755,22 @@ func (s *Server) startOAuth(ctx context.Context, p api.AuthOAuthStartParams) (*o
 		id:      sid,
 		adapter: p.Adapter,
 		profile: profile,
-		flow:    flow,
+		flow:    spec.Flow,
 	}
 	res.SessionID = sid
-	res.Flow = flow
+	res.Flow = spec.Flow
 
-	switch flow {
+	switch spec.Flow {
 	case agents.OAuthDevice:
 		cfg := auth.DeviceConfig{
-			ClientID:        clientID,
-			DeviceURL:       deviceURL,
-			TokenURL:        tokenURL,
-			Scope:           scope,
-			API:             device.DeviceAPI,
-			PollURL:         device.PollURL,
-			VerificationURI: device.VerificationURI,
-			RedirectURI:     redirectURI,
+			ClientID:        spec.ClientID,
+			DeviceURL:       spec.DeviceURL,
+			TokenURL:        spec.TokenURL,
+			Scope:           spec.Scope,
+			API:             spec.DeviceAPI,
+			PollURL:         spec.PollURL,
+			VerificationURI: spec.VerificationURI,
+			RedirectURI:     spec.RedirectURI,
 			HTTPClient:      s.authHTTPClient,
 		}
 		if cfg.ClientID == "" || cfg.DeviceURL == "" || cfg.TokenURL == "" {
@@ -1066,14 +787,14 @@ func (s *Server) startOAuth(ctx context.Context, p api.AuthOAuthStartParams) (*o
 		res.ExpiresAt = ds.ExpiresAt
 	case agents.OAuthPKCE:
 		cfg := auth.PKCEConfig{
-			ClientID:     clientID,
-			ClientSecret: clientSecret,
-			AuthURL:      authURL,
-			TokenURL:     tokenURL,
-			RedirectURI:  redirectURI,
-			Scope:        scope,
-			ExtraParams:  params,
-			JSONBody:     jsonBody,
+			ClientID:     spec.ClientID,
+			ClientSecret: spec.ClientSecret,
+			AuthURL:      spec.AuthURL,
+			TokenURL:     spec.TokenURL,
+			RedirectURI:  spec.RedirectURI,
+			Scope:        spec.Scope,
+			ExtraParams:  spec.Params,
+			JSONBody:     spec.TokenBody == "json",
 			HTTPClient:   s.authHTTPClient,
 		}
 		ps, err := auth.StartPKCE(cfg)
@@ -1084,7 +805,7 @@ func (s *Server) startOAuth(ctx context.Context, p api.AuthOAuthStartParams) (*o
 		res.AuthorizeURL = ps.AuthorizeURL
 		res.ExpiresAt = ps.ExpiresAt
 	default:
-		return nil, res, oauthInputError{fmt.Errorf("unsupported oauth flow %q (want device or pkce)", flow)}
+		return nil, res, oauthInputError{fmt.Errorf("unsupported oauth flow %q (want device or pkce)", spec.Flow)}
 	}
 	return sess, res, nil
 }
@@ -1209,8 +930,8 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		s.keysMu.Unlock()
 		return api.AuthEntry{}, err
 	}
-	selects := files != nil && selectsAuthMethod(a)
-	_, active, err := s.authMethods(prof, a)
+	selects := files != nil && signInProvider(a) != ""
+	_, active, err := s.heldCredentials(prof, a)
 	if err != nil {
 		s.keysMu.Unlock()
 		return api.AuthEntry{}, err
@@ -1246,13 +967,13 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		}
 		updates := map[string][]byte{}
 		if selects && active == "" {
-			selection, err := s.readAuthSelection(prof, id)
+			sel, err := s.readSelection(prof, id)
 			if err != nil {
 				s.keysMu.Unlock()
 				return api.AuthEntry{}, err
 			}
-			selection.Method = signInMethod
-			updates[activeAuthPart(prof, id)], _ = json.Marshal(selection)
+			sel.Credential = agents.CredentialSignIn
+			updates[selectionPart(prof, id)], _ = json.Marshal(sel)
 		}
 		in := &storedLogin{files: files, secrets: secrets, meta: meta, updated: now}
 		if isChatGPT(a) && sess.clientID() == a.OAuth.ClientID && sess.clientSecret() == "" {
@@ -1315,7 +1036,7 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		s.loginWorks(profLogin(prof, id))
 	}
 	s.pushKeys(ctx, nil)
-	if selects && active != apiKeyMethod {
+	if selects && active != agents.CredentialKey {
 		if slot == primaryAccount {
 			s.pushSelectedAuth(ctx, prof, id)
 		} else {
@@ -1330,7 +1051,7 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		Adapter:   a.Name,
 		Profile:   prof,
 		Kind:      "oauth",
-		Active:    selects && active != apiKeyMethod && slot == primaryAccount,
+		Active:    selects && active != agents.CredentialKey && slot == primaryAccount,
 		Account:   account,
 		Health:    auth.EvaluateHealth("oauth", tok.ExpiresAt, false, now, authExpiringLead),
 		Hosts:     a.EffectiveHosts(),
@@ -1340,24 +1061,6 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 }
 
 // --- Auth Status, Health & Usage ---
-
-func (s *Server) authStatus(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.AuthStatusParams
-	if len(params) > 0 && string(params) != "null" {
-		if err := rpc.Decode(params, &p); err != nil {
-			return nil, err
-		}
-	}
-	prof, err := s.resolveProfile(p.Profile)
-	if err != nil {
-		return nil, err
-	}
-	entries, err := s.collectAuthStatus(prof)
-	if err != nil {
-		return nil, err
-	}
-	return api.AuthStatusResult{Profile: prof, Entries: entries}, nil
-}
 
 // recordAccount is who a login with an auth record is for: an OAuth login's
 // account as signed in. API keys and providers have none.
@@ -1436,13 +1139,6 @@ func (s *Server) collectAuthStatus(prof string) ([]api.AuthEntry, error) {
 
 	entries := []api.AuthEntry{} // an empty list, not null, for API clients
 	seen := map[string]bool{}
-	expiry := func(r authRecord) time.Time {
-		if r.Kind != "oauth" || !r.ExpiresAt.IsZero() {
-			return r.ExpiresAt
-		}
-		m, _ := s.authMeta(prof, r.ID)
-		return m.ExpiresAt
-	}
 	fileLogin := func(a *agents.Adapter, c api.Credentials) api.AuthEntry {
 		secs, _ := s.loginSecrets(prof, a.Name)
 		exp := s.inferExpiry(prof, a.Name, secs)
@@ -1459,8 +1155,11 @@ func (s *Server) collectAuthStatus(prof string) ([]api.AuthEntry, error) {
 		}
 	}
 	recordEntry := func(r authRecord) api.AuthEntry {
-		exp := expiry(r)
-		account := s.recordAccount(r)
+		exp := r.ExpiresAt
+		if r.Kind == "oauth" && exp.IsZero() {
+			m, _ := s.authMeta(prof, r.ID)
+			exp = m.ExpiresAt
+		}
 		return api.AuthEntry{
 			Name:      r.ID,
 			Adapter:   r.Adapter,
@@ -1473,27 +1172,25 @@ func (s *Server) collectAuthStatus(prof string) ([]api.AuthEntry, error) {
 			Hosts:     r.Hosts,
 			ExpiresAt: exp,
 			Updated:   r.Updated,
-			Account:   account,
+			Account:   s.recordAccount(r),
 		}
 	}
 
 	for _, a := range set.Sorted() {
 		seen[a.Name] = true
-		_, active, err := s.authMethods(prof, a)
+		_, active, err := s.heldCredentials(prof, a)
 		if err != nil {
 			return nil, err
 		}
 		rec, hasRecord := recByID[a.Name]
 		c, hasFiles := credByPart[a.Name]
 		if hasRecord {
-			entry := recordEntry(rec)
-			entry.Active = active == apiKeyMethod && rec.Kind == "api_key"
-			entries = append(entries, entry)
+			entries = append(entries, recordEntry(rec))
 		}
-		if hasFiles && (!hasRecord || rec.Kind != "oauth" && (active != "" || len(a.APIKeys) > 0)) {
+		if hasFiles && !hasRecord {
 			entry := fileLogin(a, c)
-			// An agent without a choice of method uses its sign-in beside its keys.
-			entry.Active = active == signInMethod || !selectsAuthMethod(a) && keepsSignIns(a)
+			// An agent without a choice of credential uses its sign-in.
+			entry.Active = active == agents.CredentialSignIn || signInProvider(a) == "" && keepsSignIns(a)
 			entries = append(entries, entry)
 		}
 		if hasFiles && keepsSignIns(a) {
@@ -1525,7 +1222,7 @@ func (s *Server) collectAuthStatus(prof string) ([]api.AuthEntry, error) {
 		})
 	}
 
-	// Key slots & custom providers.
+	// Custom providers.
 	for _, r := range recs {
 		if seen[r.ID] {
 			continue
@@ -1642,8 +1339,8 @@ func (s *Server) checkProactiveRefreshes(ctx context.Context) {
 				continue
 			}
 			s.keysMu.Lock()
-			_, active, err := s.authMethods(prof, a)
-			if err != nil || active == apiKeyMethod {
+			_, active, err := s.heldCredentials(prof, a)
+			if err != nil || active == agents.CredentialKey {
 				s.keysMu.Unlock()
 				continue
 			}

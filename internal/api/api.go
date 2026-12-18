@@ -857,40 +857,14 @@ type UserPutConfigParams struct {
 	KeepSecrets bool `json:"keep_secrets,omitempty"`
 }
 
-// AuthSetParams stores a sealed API key or custom provider on hutchd.
-type AuthSetParams struct {
-	Name       string   `json:"name"`               // adapter, adapter:slot, or provider name
-	Profile    string   `json:"profile,omitempty"`  // credential profile; "" is the default profile
-	Kind       string   `json:"kind,omitempty"`     // "api_key" (default) or "provider"
-	APIKey     string   `json:"api_key"`            // real secret; sealed on hutchd, never returned
-	BaseURL    string   `json:"base_url,omitempty"` // optional HTTPS gateway/provider URL
-	Protocol   string   `json:"protocol,omitempty"` // "anthropic" or "openai" (required for provider)
-	Env        string   `json:"env,omitempty"`      // override env var injected into boxes
-	BaseURLEnv string   `json:"base_url_env,omitempty"`
-	Header     string   `json:"header,omitempty"` // optional extra auth header
-	Hosts      []string `json:"hosts,omitempty"`  // optional allowed HTTPS host[:port] list
-}
-
-type AuthRmParams struct {
-	Name    string `json:"name"`
-	Kind    string `json:"kind,omitempty"`    // "provider", "api_key", "oauth", or "" (the login and key)
-	Profile string `json:"profile,omitempty"` // credential profile; "" is the default profile
-	// Account removes only the sign-in to this account. Without it, kind
-	// "oauth" removes the active sign-in. Another one becomes active.
-	Account string `json:"account,omitempty"`
-}
-
-type AuthUseParams struct {
-	Name    string `json:"name"`
-	Profile string `json:"profile,omitempty"`
-	Method  string `json:"method,omitempty"` // "sign-in" or "api-key"
-	// Provider makes it the agent's default provider in the profile: where its
-	// threads send requests when none names a provider.
-	Provider   string `json:"provider,omitempty"`
-	Credential string `json:"credential,omitempty"`
-	// Account picks one of the agent's sign-ins by its account label.
-	// It implies the sign-in method.
-	Account string `json:"account,omitempty"`
+// ProviderAddParams adds a custom provider and seals its key on hutchd.
+type ProviderAddParams struct {
+	Name     string `json:"name"`
+	Profile  string `json:"profile,omitempty"` // credential profile; "" is the default profile
+	APIKey   string `json:"api_key"`           // real secret; sealed on hutchd, never returned
+	BaseURL  string `json:"base_url"`          // HTTPS; the only host the key is sent to
+	Protocol string `json:"protocol"`          // "anthropic" or "openai"
+	Header   string `json:"header,omitempty"`  // extra header the key goes in, besides the protocol's
 }
 
 type AuthUseResult struct {
@@ -898,8 +872,8 @@ type AuthUseResult struct {
 	Restart []Thread `json:"restart"`
 }
 
-// AuthStatusParams names the credential profile to report; "" is the default.
-type AuthStatusParams struct {
+// ModelsParams names the credential profile whose models to list; "" is the default.
+type ModelsParams struct {
 	Profile string `json:"profile,omitempty"`
 }
 
@@ -993,21 +967,9 @@ type AuthEntry struct {
 	Linked []string `json:"linked,omitempty"`
 }
 
-type AuthStatusResult struct {
-	Profile string      `json:"profile"`
-	Entries []AuthEntry `json:"entries"`
-}
-
 type AuthOAuthStartParams struct {
-	Adapter     string           `json:"adapter"`
-	Profile     string           `json:"profile,omitempty"`
-	Flow        agents.OAuthFlow `json:"flow,omitempty"` // defaults to the adapter's [oauth].flow
-	ClientID    string           `json:"client_id,omitempty"`
-	DeviceURL   string           `json:"device_url,omitempty"`
-	AuthURL     string           `json:"auth_url,omitempty"`
-	TokenURL    string           `json:"token_url,omitempty"`
-	RedirectURI string           `json:"redirect_uri,omitempty"`
-	Scope       string           `json:"scope,omitempty"`
+	Adapter string `json:"adapter"`
+	Profile string `json:"profile,omitempty"`
 }
 
 type AuthOAuthStartResult struct {

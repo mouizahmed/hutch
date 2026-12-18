@@ -165,41 +165,34 @@ func (s *Server) httpProviderList(w http.ResponseWriter, r *http.Request, _ *api
 	writeJSON(w, http.StatusOK, res)
 }
 
-// sealAuth checks and stores a key the way hutch auth set does.
-func (s *Server) sealAuth(ctx context.Context, p api.AuthSetParams) (string, error) {
-	rec, err := s.authRecordFor(&p)
-	if err != nil {
-		return "", rpc.Errorf(rpc.Invalid, "%v", err)
-	}
-	if rec.Profile, err = s.resolveProfile(p.Profile); err != nil {
-		return "", err
-	}
-	if err = s.allowProfile(ctx, rec.Profile); err != nil {
-		return "", err
-	}
-	_, err = s.storeAuth(ctx, rec, p.APIKey)
-	return rec.Profile, err
-}
-
 // httpProviderAdd adds a custom provider and seals its key.
 func (s *Server) httpProviderAdd(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	p, err := decodeBody[api.AuthSetParams](r, false)
+	p, err := decodeBody[api.ProviderAddParams](r, false)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	p.Kind = "provider"
 	p.Name = strings.TrimPrefix(strings.TrimSpace(p.Name), "provider/")
 	if _, ok := builtinProviderSpecs[p.Name]; ok {
 		writeJSONError(w, http.StatusBadRequest, p.Name+" is a built-in provider: set its key with PUT /v1/providers/"+p.Name+"/key")
 		return
 	}
-	prof, err := s.sealAuth(r.Context(), p)
+	rec, err := customProviderRecord(p)
+	if err != nil {
+		writeErr(w, rpc.Errorf(rpc.Invalid, "%v", err))
+		return
+	}
+	if rec.Profile, err = s.resolveProfile(p.Profile); err == nil {
+		err = s.allowProfile(r.Context(), rec.Profile)
+	}
+	if err == nil {
+		err = s.storeProvider(r.Context(), rec, strings.TrimSpace(p.APIKey))
+	}
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	out, err := s.providerOf(prof, p.Name)
+	out, err := s.providerOf(rec.Profile, p.Name)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -235,7 +228,7 @@ func (s *Server) httpProviderRm(w http.ResponseWriter, r *http.Request, _ *api.A
 		writeJSONError(w, http.StatusNotFound, "no custom provider "+name+" in credential profile "+prof)
 		return
 	}
-	if err := s.authRm(r.Context(), api.AuthRmParams{Name: name, Kind: "provider", Profile: prof}); err != nil {
+	if err := s.removeProvider(r.Context(), prof, name); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -277,7 +270,7 @@ func (s *Server) httpProviderKeyPut(w http.ResponseWriter, r *http.Request, _ *a
 		}
 		if err == nil {
 			rec.Updated = time.Now().UTC()
-			_, err = s.storeAuth(r.Context(), *rec, strings.TrimSpace(p.APIKey))
+			err = s.storeProvider(r.Context(), *rec, value)
 		}
 	}
 	if err != nil {
@@ -389,28 +382,9 @@ func (s *Server) httpProviderOAuth(w http.ResponseWriter, r *http.Request, _ *ap
 		return
 	}
 	p.Profile = prof
-	set, err := s.adapters()
+	agent, err := s.signInAgent(name, p.Agent)
 	if err != nil {
 		writeErr(w, err)
-		return
-	}
-	var agent string
-	var names []string
-	for _, a := range set.Sorted() {
-		if a.Agent() && slices.Contains(a.Providers[name], agents.CredentialSignIn) {
-			names = append(names, a.Name)
-		}
-	}
-	switch {
-	case len(names) == 0:
-		writeJSONError(w, http.StatusBadRequest, "provider "+name+" has no sign-in: give it an API key")
-		return
-	case p.Agent == "":
-		agent = names[0]
-	case slices.Contains(names, p.Agent):
-		agent = p.Agent
-	default:
-		writeJSONError(w, http.StatusBadRequest, p.Agent+" doesn't sign in to "+name+"; use one of: "+strings.Join(names, ", "))
 		return
 	}
 	s.serveOAuthStart(w, r, api.AuthOAuthStartParams{Adapter: agent, Profile: p.Profile})
@@ -435,7 +409,7 @@ func (s *Server) httpAgentProvider(w http.ResponseWriter, r *http.Request, _ *ap
 		writeErr(w, err)
 		return
 	}
-	res, err := s.useProvider(r.Context(), api.AuthUseParams{Name: r.PathValue("agent"), Profile: prof, Provider: p.Provider, Credential: p.Credential})
+	res, err := s.useProvider(r.Context(), prof, r.PathValue("agent"), p.Provider, p.Credential)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -482,7 +456,7 @@ func (s *Server) httpProviderSignInRemove(w http.ResponseWriter, r *http.Request
 		writeErr(w, err)
 		return
 	}
-	if err := s.authRm(r.Context(), api.AuthRmParams{Name: agent, Kind: "oauth", Profile: prof, Account: q.Get("account")}); err != nil {
+	if err := s.removeSignIn(r.Context(), prof, agent, q.Get("account")); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -508,8 +482,7 @@ func (s *Server) httpProviderSignInUse(w http.ResponseWriter, r *http.Request, _
 		writeErr(w, err)
 		return
 	}
-	raw, _ := json.Marshal(api.AuthUseParams{Name: agent, Profile: prof, Method: "sign-in", Account: p.Account})
-	res, err := s.authUse(r.Context(), raw, nil)
+	res, err := s.useAccount(r.Context(), prof, agent, p.Account)
 	if err != nil {
 		writeErr(w, err)
 		return

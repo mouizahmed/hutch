@@ -16,10 +16,7 @@ const refusedLogins = "forbidden: token lacks logins scope"
 func newScopeServer(t *testing.T) *limitServer {
 	t.Helper()
 	s := newLimitServer(t)
-	raw, _ := json.Marshal(api.AuthSetParams{Name: "gw", Kind: "provider", Protocol: "anthropic", BaseURL: "https://gw.example.com", APIKey: "sk-made-up-1234567890"})
-	if _, err := s.authSet(t.Context(), raw, nil); err != nil {
-		t.Fatal(err)
-	}
+	addProvider(t, s.Server, api.ProviderAddParams{Name: "gw", Protocol: "anthropic", BaseURL: "https://gw.example.com", APIKey: "sk-made-up-1234567890"})
 	return s
 }
 

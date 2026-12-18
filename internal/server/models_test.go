@@ -58,15 +58,8 @@ func TestModelLists(t *testing.T) {
 	s := newTestServer(t)
 	routeAnthropicTo(s, prov)
 	ctx := t.Context()
-	for _, p := range []api.AuthSetParams{
-		{Name: "claude", APIKey: claudeKey},
-		{Name: "openrouter", Kind: "provider", Protocol: "openai", BaseURL: prov.URL + "/api/v1", APIKey: providerKey},
-	} {
-		raw, _ := json.Marshal(p)
-		if _, err := s.authSet(ctx, raw, nil); err != nil {
-			t.Fatal(err)
-		}
-	}
+	sealKey(t, s, "", "anthropic", claudeKey)
+	addProvider(t, s, api.ProviderAddParams{Name: "gateway", Protocol: "openai", BaseURL: prov.URL + "/api/v1", APIKey: providerKey})
 	// agy's own list, as a default template build leaves it.
 	if _, _, err := s.store.putLayerPart(agentModelsPrefix+"agy", -1, []byte(`["gemini-4-neon-high","gemini-4-argon-low"]`)); err != nil {
 		t.Fatal(err)
@@ -92,12 +85,12 @@ func TestModelLists(t *testing.T) {
 		return out
 	}
 
-	or := byName["provider/openrouter"]
+	or := byName["provider/gateway"]
 	if or.Source != "provider" || or.Note != "" || !slices.Equal(ids(or), []string{"x-ai/grok-5", "openai/gpt-6.1-sol"}) {
-		t.Fatalf("openrouter = %+v", or)
+		t.Fatalf("gateway = %+v", or)
 	}
 	if !slices.Equal(or.Agents, []string{"codex", "opencode", "pi"}) || !slices.Equal(or.Models[0].Agents, or.Agents) {
-		t.Fatalf("openrouter agents = %v, model agents = %v", or.Agents, or.Models[0].Agents)
+		t.Fatalf("gateway agents = %v, model agents = %v", or.Agents, or.Models[0].Agents)
 	}
 
 	cl := byName["claude"]
@@ -142,10 +135,7 @@ func TestModelListsClaudeLoginLive(t *testing.T) {
 	defer prov.Close()
 	s := newTestServer(t)
 	routeAnthropicTo(s, prov)
-	raw, _ := json.Marshal(api.AuthSetParams{Name: "claude", APIKey: "sk-ant-api03-realclaudekey1234567890"})
-	if _, err := s.authSet(t.Context(), raw, nil); err != nil {
-		t.Fatal(err)
-	}
+	sealKey(t, s, "", "anthropic", "sk-ant-api03-realclaudekey1234567890")
 	res, err := s.modelLists(t.Context(), "")
 	if err != nil {
 		t.Fatal(err)
@@ -277,10 +267,7 @@ func TestModelListsClaudeCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, key := range []string{"sk-ant-api03-realclaudekey1234567890", "sk-ant-api03-wrongclaudekey123456789"} {
-		raw, _ := json.Marshal(api.AuthSetParams{Name: "claude", APIKey: key})
-		if _, err := s.authSet(t.Context(), raw, nil); err != nil {
-			t.Fatal(err)
-		}
+		sealKey(t, s, "", "anthropic", key)
 		l = claude()
 		if strings.Contains(key, "wrong") {
 			if l.Source != "catalog" || l.Note == "" || !slices.Equal(ids(l), want) {

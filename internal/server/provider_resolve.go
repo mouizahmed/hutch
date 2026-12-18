@@ -87,32 +87,6 @@ func (s *Server) pushProviderKeyBoxes(ctx context.Context, profile, provider str
 	}
 }
 
-// ensureProviderPlaceholders gives every stored provider key its placeholder.
-func (s *Server) ensureProviderPlaceholders() error {
-	names, err := s.profileNames()
-	if err != nil {
-		return err
-	}
-	put := map[string][]byte{}
-	for _, profile := range names {
-		for id := range builtinProviderSpecs {
-			key, err := s.providerKey(profile, id)
-			if err != nil {
-				return err
-			}
-			if key.Value == "" || len(key.Placeholders) > 0 {
-				continue
-			}
-			key.Placeholders = []string{keys.Placeholder(key.Value)}
-			put[providerKeyPart(profile, id)], _ = json.Marshal(key)
-		}
-	}
-	if len(put) == 0 {
-		return nil
-	}
-	return s.store.putLayerParts(put)
-}
-
 // providerLogins are the keys table's logins for every profile's built-in
 // provider keys.
 func (s *Server) providerLogins() ([]keys.Login, error) {
@@ -153,8 +127,8 @@ func (s *Server) agentUsesKey(profile string, a *agents.Adapter, provider string
 	if !a.Agent() || !slices.Contains(a.Providers[provider], agents.CredentialKey) {
 		return false, nil
 	}
-	_, active, err := s.authMethods(profile, a)
-	return active != signInMethod || !slices.Contains(a.Providers[provider], agents.CredentialSignIn), err
+	_, active, err := s.heldCredentials(profile, a)
+	return active != agents.CredentialSignIn || !slices.Contains(a.Providers[provider], agents.CredentialSignIn), err
 }
 
 // grantedProviders are the built-in providers whose keys creds give a box, in
@@ -388,8 +362,8 @@ func (s *Server) customProvider(profile string, a *agents.Adapter, name string, 
 	if a.NoCustomProviders {
 		return providerChoice{}, rpc.Errorf(rpc.Invalid, "agent %s can't use a custom provider", a.Name)
 	}
-	if a.Name == "pi" && strings.TrimSpace(model) == "" && !allowModelLater {
-		return providerChoice{}, rpc.Errorf(rpc.Invalid, "pi requires --model with --provider; use a model ID in the provider's format")
+	if a.ProviderNeedsModel && strings.TrimSpace(model) == "" && !allowModelLater {
+		return providerChoice{}, rpc.Errorf(rpc.Invalid, "%s requires --model with --provider; use a model ID in the provider's format", a.Name)
 	}
 	secs, err := s.authSecrets(profile, rec.ID)
 	if err != nil {
@@ -434,8 +408,8 @@ func (s *Server) usableProviders(profile string, a *agents.Adapter) []string {
 // defaultProvider is the provider the profile's default for agent names, or
 // "".
 func (s *Server) defaultProvider(profile, agent string) string {
-	selection, _ := s.readAuthSelection(profile, agent)
-	return selection.Provider
+	sel, _ := s.readSelection(profile, agent)
+	return sel.Provider
 }
 
 // agentCredential reports the default route. Called with keysMu held.
@@ -454,18 +428,19 @@ func (s *Server) agentCredential(profile string, a *agents.Adapter) (api.AgentCr
 			}
 		}
 	}
-	_, active, err := s.authMethods(profile, a)
+	_, active, err := s.heldCredentials(profile, a)
 	if err != nil {
 		return result, err
 	}
 	if result.Provider == "" {
-		if active == signInMethod || a.Name == "opencode" && active == apiKeyMethod {
-			result.Provider = providerFor(a, nil, agents.CredentialSignIn)
-		} else if len(a.Providers) == 1 || a.Name == "pi" {
+		switch p := signInProvider(a); {
+		case p == "":
 			result.Provider = providerForKey(a, a.Name)
+		case active != "" || len(a.Providers) == 1:
+			result.Provider = p
 		}
 	}
-	if slices.Contains(a.Providers[result.Provider], agents.CredentialSignIn) && active == signInMethod {
+	if slices.Contains(a.Providers[result.Provider], agents.CredentialSignIn) && active == agents.CredentialSignIn {
 		result.Credential = "sign-in"
 		login, err := s.loadSignIn(profile, a.Name, primaryAccount)
 		if login != nil {
@@ -519,15 +494,4 @@ func (s *Server) grantProvider(ctx context.Context, box, profile, provider strin
 	s.pushKeys(ctx, nil)
 	s.pushAuthEnv(ctx, grant)
 	return nil
-}
-
-// unusedProviderEnv names the variables in /etc/hutch/env that a thread of a
-// mustn't see: provider keys it doesn't use, which would stop Claude Code at
-// "use this API key?" and take over from its own sign-in.
-func (s *Server) unusedProviderEnv(creds []string, a *agents.Adapter) ([]string, error) {
-	if a == nil {
-		return nil, nil
-	}
-	_, unused, err := s.providerEnv(creds, a)
-	return unused, err
 }

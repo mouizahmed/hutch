@@ -61,7 +61,7 @@ type modelSource struct {
 }
 
 func (s *Server) modelsList(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.AuthStatusParams
+	var p api.ModelsParams
 	if len(params) > 0 && string(params) != "null" {
 		if err := rpc.Decode(params, &p); err != nil {
 			return nil, err
@@ -133,10 +133,6 @@ func (s *Server) modelLists(ctx context.Context, profile string) (api.ModelsResu
 // caller holds keysMu.
 func (s *Server) modelListsLocked(prof string, set agents.Set) ([]api.ModelList, []*modelSource, error) {
 	recs, err := s.authRecords(prof)
-	if err != nil {
-		return nil, nil, err
-	}
-	recs, err = s.activeAuthRecords(recs)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -258,9 +254,9 @@ func (s *Server) providerKeyRecords(prof string, a *agents.Adapter, reals map[st
 		}
 		slot := id != a.Name
 		if !slot {
-			if _, active, err := s.authMethods(prof, a); err != nil {
+			if _, active, err := s.heldCredentials(prof, a); err != nil {
 				return nil, err
-			} else if active == signInMethod {
+			} else if active == agents.CredentialSignIn {
 				continue
 			}
 		}
@@ -270,7 +266,7 @@ func (s *Server) providerKeyRecords(prof string, a *agents.Adapter, reals map[st
 			spec = &sl
 		}
 		reals[id] = key.Value
-		out = append(out, authRecord{ID: id, Kind: "api_key", Provider: provider, Adapter: a.Name, Profile: prof, Slot: slot, Header: spec.Header, Hosts: key.Hosts})
+		out = append(out, authRecord{ID: id, Kind: "api_key", Adapter: a.Name, Profile: prof, Header: spec.Header, Hosts: key.Hosts})
 	}
 	return out, nil
 }

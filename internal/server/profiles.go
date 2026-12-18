@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
@@ -47,9 +46,6 @@ func profileParts(p string) string { return profilePrefix + p + "/" }
 
 // loginFilesPart is an OAuth login's files, as the agent's own login leaves them.
 func loginFilesPart(p, adapter string) string { return loginPart(p, adapter, primaryAccount, "files") }
-
-// loginKeysPart is the secrets in an OAuth login's files, with their placeholders.
-func loginKeysPart(p, adapter string) string { return loginPart(p, adapter, primaryAccount, "keys") }
 
 // loginPart is one of an account's login parts: its files or keys.
 func loginPart(p, adapter, account, leaf string) string {
@@ -493,7 +489,7 @@ func (s *Server) createProfile(ctx context.Context, p api.ProfileParams) (api.Cr
 		}
 		recs, rerr := s.authRecords(from)
 		for _, r := range recs {
-			if rerr != nil || (r.Kind != "api_key" && r.Kind != "provider") {
+			if rerr != nil || r.Kind != "provider" {
 				continue
 			}
 			secs, serr := s.authSecrets(from, r.ID)
@@ -518,7 +514,7 @@ func (s *Server) createProfile(ctx context.Context, p api.ProfileParams) (api.Cr
 	}
 	for i, r := range copies {
 		r.Profile = name
-		if _, err := s.storeAuth(ctx, r, reals[i]); err != nil {
+		if err := s.storeProvider(ctx, r, reals[i]); err != nil {
 			// Not half a profile: the next try starts over.
 			if rerr := s.removeProfile(context.WithoutCancel(ctx), name); rerr != nil {
 				log.Printf("profiles: remove %s after a failed copy: %v", name, rerr)
@@ -796,86 +792,6 @@ func (s *Server) setDefaultProfile(name string) (api.CredentialProfilesResult, e
 		return api.CredentialProfilesResult{}, err
 	}
 	return s.credentialProfiles()
-}
-
-// dropLegacyLogins deletes the logins kept before credential profiles, and the
-// GitHub logins kept in them before GitHub accounts: they aren't moved, so
-// they're signed in to again.
-func (s *Server) dropLegacyLogins() error {
-	var del []string
-	profiles, err := s.store.layerParts(profilePrefix)
-	if err != nil {
-		return err
-	}
-	for name := range profiles {
-		// profile/<profile>/<login, auth or meta>/gh/...
-		if f := strings.Split(name, "/"); len(f) > 3 && f[3] == githubAdapter {
-			del = append(del, name)
-		}
-	}
-	for _, prefix := range []string{credentialsPrefix, keysPrefix, "auth/"} {
-		parts, err := s.store.layerParts(prefix)
-		if err != nil {
-			return err
-		}
-		for name := range parts {
-			rest := strings.TrimPrefix(name, prefix)
-			switch {
-			case prefix == "auth/":
-				// auth/record/<id> and auth/meta/<id>
-			case prefix == keysPrefix && strings.HasPrefix(rest, "auth/"):
-			case strings.Contains(rest, "/") || rest == "ca":
-				// The user layer's MCP and gateway secrets, and the CA, stay.
-				continue
-			}
-			del = append(del, name)
-		}
-	}
-	if len(del) == 0 {
-		return nil
-	}
-	return s.store.deleteLayerParts(del)
-}
-
-// qualifyLegacyGrants puts the grants of boxes made before credential profiles
-// in the default profile, so they get its logins once it's signed in to. A
-// grant of a per-agent profile ("claude:work"), whose login is gone, is dropped.
-func (s *Server) qualifyLegacyGrants() error {
-	all, err := s.store.allBoxCredentials()
-	if err != nil {
-		return err
-	}
-	c, err := s.profileCatalog()
-	if err != nil {
-		return err
-	}
-	set, err := s.allAdapters()
-	if err != nil {
-		set = agents.Builtin()
-	}
-	for box, creds := range all {
-		var out []string
-		for _, g := range creds {
-			p, _, ok := strings.Cut(g, ":")
-			switch {
-			case !ok:
-				g = profLogin(c.Default, g)
-			case c.find(p) < 0 && set[p] != nil:
-				continue
-			}
-			out = append(out, g)
-		}
-		if slices.Equal(out, creds) {
-			continue
-		}
-		if out == nil {
-			out = []string{} // none, rather than an unknown history
-		}
-		if err := s.store.setBoxCredentials(box, out); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // unqualified is a grant without its profile.

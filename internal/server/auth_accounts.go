@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
@@ -189,21 +190,25 @@ func refreshes(secrets []keys.Secret, changes []keys.Change) bool {
 }
 
 // codexAuthMarker tells Codex's background servers which login they were
-// started with (stopServersScript): the method, and the account once Codex
-// has more than one sign-in. Called with keysMu held.
-func (s *Server) codexAuthMarker(prof string, method authMethod) (string, error) {
-	if method != signInMethod {
-		return string(method), nil
+// started with (stopServersScript): the credential in use, and the account once
+// Codex has more than one sign-in. Called with keysMu held.
+func (s *Server) codexAuthMarker(prof string, active agents.CredentialKind) (string, error) {
+	switch active {
+	case agents.CredentialKey:
+		return "auth/" + primaryAccount, nil
+	case agents.CredentialSignIn:
+		marker := "login/" + primaryAccount
+		others, err := s.otherSignIns(prof, "codex")
+		if err != nil || len(others) == 0 {
+			return marker, err
+		}
+		cur, err := s.loadSignIn(prof, "codex", primaryAccount)
+		if err != nil || cur == nil {
+			return marker, err
+		}
+		return "login/" + accountSlot(cur.label), nil
 	}
-	others, err := s.otherSignIns(prof, "codex")
-	if err != nil || len(others) == 0 {
-		return string(method), err
-	}
-	cur, err := s.loadSignIn(prof, "codex", primaryAccount)
-	if err != nil || cur == nil {
-		return string(method), err
-	}
-	return "login/" + accountSlot(cur.label), nil
+	return "", nil
 }
 
 // rmSignIn removes an agent's sign-in to label, or the active one without a

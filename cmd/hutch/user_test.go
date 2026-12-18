@@ -13,7 +13,6 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
-	"github.com/mouizahmed/hutch/internal/auth"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 )
 
@@ -107,20 +106,6 @@ func TestScopedMCPWarning(t *testing.T) {
 	}
 	if warning := scopedMCPWarning(home, a); warning != "" {
 		t.Fatalf("user scope should transfer: %q", warning)
-	}
-}
-
-func TestMissingLogins(t *testing.T) {
-	set := agents.Builtin()
-	got := missingLogins(set, []api.AuthEntry{
-		{Name: "claude", Health: auth.HealthExpired}, // it refreshes by itself
-		{Name: "codex", Health: auth.HealthRevoked},
-		{Name: "agy", Health: auth.HealthMissing},
-	})
-	for name, want := range map[string]bool{"claude": false, "gh": false, "codex": true, "agy": true, "opencode": true} {
-		if slices.Contains(got, name) != want {
-			t.Errorf("%s missing = %v, want %v (%v)", name, !want, want, got)
-		}
 	}
 }
 

@@ -113,7 +113,7 @@ func (s *Server) resyncMCP(set agents.Set) (bool, error) {
 // mcpLogins returns the MCP servers whose keys the proxy swaps, as logins, and
 // the real keys that stay real in boxes: those of servers with no hosts.
 func (s *Server) mcpLogins(set agents.Set) ([]keys.Login, map[string]bool, error) {
-	mcpFiles, err := s.userMCPFiles(set)
+	mcpFiles, err := s.userMCPFiles()
 	if err != nil {
 		return nil, nil, err
 	}

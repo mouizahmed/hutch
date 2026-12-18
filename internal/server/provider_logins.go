@@ -1,10 +1,8 @@
 package server
 
 import (
-	"cmp"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"net/url"
 	"reflect"
 	"slices"
@@ -15,12 +13,10 @@ import (
 	"github.com/mouizahmed/hutch/internal/keys"
 )
 
-func legacyLoginPrefix(profile string) string { return profileParts(profile) + "login/" }
-
 func loginPrefix(profile, agent string) string {
 	provider := providerFor(builtinCredentialAdapters[agent], nil, agents.CredentialSignIn)
 	if provider == "" {
-		return legacyLoginPrefix(profile) + agent + "/"
+		return profileParts(profile) + "login/" + agent + "/"
 	}
 	return providerPart(profile, provider) + "login/" + agent + "/"
 }
@@ -135,57 +131,6 @@ func (s *Server) readSharedSignIn(profile, agent string, in *storedLogin) error 
 	in.files, err = placeholderedBy(in.files, swaps)
 	in.meta.ExpiresAt = cred.ExpiresAt
 	return err
-}
-
-func (s *Server) migrateProviderLogins(profile string) (map[string][]byte, []string, error) {
-	prefix := legacyLoginPrefix(profile)
-	parts, err := s.store.layerParts(prefix)
-	if err != nil {
-		return nil, nil, err
-	}
-	put := map[string][]byte{}
-	var del []string
-	shared := map[string]chatGPTCredential{}
-	set, err := s.adapters()
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, part := range slices.Sorted(maps.Keys(parts)) {
-		agent, rest, ok := strings.Cut(strings.TrimPrefix(part, prefix), "/")
-		dest := loginPrefix(profile, agent)
-		if !ok || dest == prefix+agent+"/" {
-			continue
-		}
-		if _, exists := put[dest+rest]; !exists {
-			put[dest+rest] = parts[part].content
-		}
-		del = append(del, part)
-		slot, files := strings.CutSuffix(rest, "/files")
-		if !files || !isChatGPT(set[agent]) {
-			continue
-		}
-		in, err := s.loadSignInAt(profile, agent, slot, prefix+agent+"/")
-		if err != nil {
-			return nil, nil, err
-		}
-		if in == nil {
-			continue
-		}
-		in.accountID = accountHeaders(agent, in.files)["chatgpt-account-id"]
-		if in.accountID == "" || len(in.secrets) == 0 ||
-			cmp.Or(in.meta.ClientID, set[agent].OAuth.ClientID) != set[agent].OAuth.ClientID || in.meta.ClientSecret != "" {
-			continue
-		}
-		shared[in.accountID], err = shareChatGPTSignIn(in, shared[in.accountID])
-		if err != nil {
-			return nil, nil, err
-		}
-		maps.Copy(put, signInParts(profile, agent, slot, in))
-	}
-	for account, cred := range shared {
-		put[chatGPTPart(profile, account)], _ = json.Marshal(cred)
-	}
-	return put, del, nil
 }
 
 // refreshSharedSignIn applies a refresh to the account both adapters project.

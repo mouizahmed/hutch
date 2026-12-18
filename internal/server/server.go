@@ -245,32 +245,6 @@ func New(cfg Config) (*Server, error) {
 		default:
 		}
 	}
-	// Logins kept before credential profiles and GitHub accounts aren't moved.
-	if err := s.dropLegacyLogins(); err != nil {
-		return nil, err
-	}
-	if err := s.qualifyLegacyGrants(); err != nil {
-		return nil, err
-	}
-	if err := s.migrateProviderCredentials(); err != nil {
-		return nil, fmt.Errorf("migrate provider credentials: %w", err)
-	}
-	if err := s.foldProviderNameClashes(); err != nil {
-		return nil, fmt.Errorf("fold provider name clashes: %w", err)
-	}
-	if err := s.splitUserLayer(); err != nil {
-		return nil, fmt.Errorf("user layer: %w", err)
-	}
-	if err := s.ensureProviderPlaceholders(); err != nil {
-		return nil, fmt.Errorf("provider key placeholders: %w", err)
-	}
-	// Selections are inferred from the alias records, which go right after.
-	if err := s.migrateAuthSelections(); err != nil {
-		return nil, fmt.Errorf("migrate credential selections: %w", err)
-	}
-	if err := s.retireProviderAliases(); err != nil {
-		return nil, fmt.Errorf("retire provider key aliases: %w", err)
-	}
 	go s.publish()
 	s.changed()
 	b, bcfg, err := loadBucket(cfg.Dir)

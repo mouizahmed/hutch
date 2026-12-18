@@ -24,7 +24,6 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
-	"github.com/mouizahmed/hutch/internal/auth"
 	"github.com/mouizahmed/hutch/internal/config"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
@@ -625,27 +624,6 @@ func loginState(a *agents.Adapter, logins map[string]api.Credentials) string {
 		}
 	}
 	return ""
-}
-
-// missingLogins is the adapters hutchd can sign in to that aren't logged in, or
-// whose provider refuses the login. An expired one refreshes by itself. GitHub
-// has accounts instead, so it's never among them.
-func missingLogins(set agents.Set, entries []api.AuthEntry) []string {
-	works := map[string]bool{}
-	for _, e := range entries {
-		switch e.Health {
-		case auth.HealthMissing, auth.HealthRevoked:
-		default:
-			works[e.Name] = true
-		}
-	}
-	var missing []string
-	for _, a := range set.Sorted() {
-		if a.OAuth != nil && a.Name != "gh" && !works[a.Name] {
-			missing = append(missing, a.Name)
-		}
-	}
-	return missing
 }
 
 func loginProvider(name string) (provider, agent string, err error) {

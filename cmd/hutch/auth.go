@@ -33,7 +33,7 @@ func modelsCommand() *cobra.Command {
 		Args:    cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			var res api.ModelsResult
-			if err := rpc.Call(ctx, sess, api.ModelsList, api.AuthStatusParams{Profile: profile}, &res); err != nil {
+			if err := rpc.Call(ctx, sess, api.ModelsList, api.ModelsParams{Profile: profile}, &res); err != nil {
 				return err
 			}
 			if asJSON {

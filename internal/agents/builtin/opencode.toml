@@ -19,6 +19,7 @@ model_env_flags = ["--standalone"]
 models      = ["anthropic/claude-sonnet-5-5", "anthropic/claude-opus-5-5", "openai/gpt-6.1-sol"]
 list_models = "ANTHROPIC_API_KEY=none OPENAI_API_KEY=none opencode models"
 protocols   = ["anthropic", "openai"]
+provider_needs_model = true
 # Where the ChatGPT login is swapped in; each API key and slot below names its own.
 hosts       = ["chatgpt.com", "openai.com"]
 api_key     = { env = "ANTHROPIC_API_KEY", hosts = ["api.anthropic.com"], base_url_env = "ANTHROPIC_BASE_URL", header = "X-Api-Key" }

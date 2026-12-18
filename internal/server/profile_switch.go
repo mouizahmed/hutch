@@ -158,7 +158,7 @@ done`, "sh"}
 		profile := keys.GrantProfile(creds)
 		if login := profLogin(profile, of[i].Name); granted(creds, login) {
 			s.keysMu.Lock()
-			_, active, err := s.authMethods(profile, of[i])
+			_, active, err := s.heldCredentials(profile, of[i])
 			secrets, secretErr := s.loginSecrets(profile, of[i].Name)
 			s.keysMu.Unlock()
 			if err != nil {
@@ -167,7 +167,7 @@ done`, "sh"}
 			if secretErr != nil {
 				return secretErr
 			}
-			if active == apiKeyMethod {
+			if active == agents.CredentialKey {
 				secrets = nil
 			}
 			for _, sec := range secrets {

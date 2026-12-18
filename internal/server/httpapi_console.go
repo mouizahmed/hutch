@@ -526,23 +526,23 @@ func (s *Server) httpIsolatedPreviewPort(w http.ResponseWriter, r *http.Request)
 func (s *Server) grantedLoginHosts(boxID string) []string {
 	var out []string
 	seen := map[string]bool{}
-	res, err := s.authStatus(context.Background(), nil, nil)
+	prof, err := s.resolveProfile("")
 	if err != nil {
 		return out
 	}
-	st, ok := res.(api.AuthStatusResult)
-	if !ok {
+	entries, err := s.collectAuthStatus(prof)
+	if err != nil {
 		return out
 	}
 	hosts := [][]string{}
-	for _, e := range st.Entries {
+	for _, e := range entries {
 		if e.Health == "missing" || e.Health == "revoked" {
 			continue
 		}
 		hosts = append(hosts, e.Hosts)
 	}
 	for id := range builtinProviderSpecs {
-		if key, err := s.providerKey(st.Profile, id); err == nil && key.Value != "" {
+		if key, err := s.providerKey(prof, id); err == nil && key.Value != "" {
 			hosts = append(hosts, key.Hosts)
 		}
 	}
@@ -1365,22 +1365,13 @@ type authRemovedHTTPResponse struct {
 	Removed string `json:"removed"`
 }
 
-type agentAPIKeySlot struct {
-	Name   string   `json:"name"`
-	Env    string   `json:"env"`
-	Hosts  []string `json:"hosts"`
-	Label  string   `json:"label,omitempty"`
-	KeyURL string   `json:"key_url,omitempty"`
-}
-
 type agentInfo struct {
-	Name          string            `json:"name"`
-	Builtin       bool              `json:"builtin"`
-	Authenticated bool              `json:"authenticated"`
-	Hosts         []string          `json:"hosts,omitempty"`
-	SyncPaths     []string          `json:"sync_paths,omitempty"`
-	APIKeys       []agentAPIKeySlot `json:"api_keys,omitempty"`
-	Threads       int               `json:"threads"`
+	Name          string   `json:"name"`
+	Builtin       bool     `json:"builtin"`
+	Authenticated bool     `json:"authenticated"`
+	Hosts         []string `json:"hosts,omitempty"`
+	SyncPaths     []string `json:"sync_paths,omitempty"`
+	Threads       int      `json:"threads"`
 	// DefaultModel is the credential profile's model for the agent when a
 	// thread or run gives none. Empty for the agent's own default.
 	DefaultModel string `json:"default_model,omitempty"`
@@ -1412,16 +1403,13 @@ func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.A
 	}
 	defaultAgent := s.profileDefaultAgent(prof)
 	authed := map[string]bool{}
-	raw, _ := json.Marshal(api.AuthStatusParams{Profile: prof})
-	if res, err := s.authStatus(r.Context(), raw, nil); err == nil {
-		if st, ok := res.(api.AuthStatusResult); ok {
-			for _, e := range st.Entries {
-				if e.Health != "" && e.Health != "missing" {
-					if e.Adapter != "" {
-						authed[e.Adapter] = true
-					}
-					authed[e.Name] = true
+	if entries, err := s.collectAuthStatus(prof); err == nil {
+		for _, e := range entries {
+			if e.Health != "" && e.Health != "missing" {
+				if e.Adapter != "" {
+					authed[e.Adapter] = true
 				}
+				authed[e.Name] = true
 			}
 		}
 	}
@@ -1446,17 +1434,6 @@ func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.A
 				paths = append(paths, src.File)
 			}
 		}
-		var slots []agentAPIKeySlot
-		for _, slot := range a.APIKeySlotOrder {
-			spec := a.APIKeys[slot]
-			slots = append(slots, agentAPIKeySlot{
-				Name:   slot,
-				Env:    spec.Env,
-				Hosts:  spec.Hosts,
-				Label:  spec.Label,
-				KeyURL: spec.KeyURL,
-			})
-		}
 		hasKey := false
 		for provider, kinds := range a.Providers {
 			if slices.Contains(kinds, agents.CredentialKey) {
@@ -1474,7 +1451,6 @@ func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.A
 			Authenticated: authed[a.Name] || hasKey,
 			Hosts:         a.EffectiveHosts(),
 			SyncPaths:     paths,
-			APIKeys:       slots,
 			Threads:       threadCounts[a.Name],
 		}
 		info.Default = defaultAgent == a.Name

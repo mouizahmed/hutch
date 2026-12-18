@@ -15,6 +15,7 @@ model       = "--model {model}"
 models      = ["anthropic/claude-sonnet-5-5", "anthropic/claude-opus-5-5", "openai/gpt-6.1-sol"]
 list_models = "ANTHROPIC_API_KEY=none OPENAI_API_KEY=none pi --list-models | awk 'NR > 1 { print $1 \"/\" $2 }'"
 protocols   = ["anthropic", "openai"]
+provider_needs_model = true
 hosts       = ["api.anthropic.com", "api.openai.com"]
 # Pi takes its base URL from models.json, not ANTHROPIC_BASE_URL.
 api_key     = { env = "ANTHROPIC_API_KEY", hosts = ["api.anthropic.com"], header = "X-Api-Key" }

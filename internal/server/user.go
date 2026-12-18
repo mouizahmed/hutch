@@ -52,14 +52,10 @@ func mcpFilesOf(l api.UserLayer, set agents.Set) map[string][]guestproto.File {
 
 // userMCPFiles is the adapters' MCP config files without reading the rest of
 // the layer's files.
-func (s *Server) userMCPFiles(set agents.Set) (map[string][]guestproto.File, error) {
+func (s *Server) userMCPFiles() (map[string][]guestproto.File, error) {
 	p, err := s.store.layerPart(userMCPPart)
-	if err != nil {
+	if err != nil || p.version == 0 {
 		return nil, err
-	}
-	if p.version == 0 { // stored before userMCPPart
-		l, _, err := s.userLayer()
-		return mcpFilesOf(l, set), err
 	}
 	var out map[string][]guestproto.File
 	return out, json.Unmarshal(p.content, &out)
@@ -68,8 +64,8 @@ func (s *Server) userMCPFiles(set agents.Set) (map[string][]guestproto.File, err
 // userLayer is the whole user layer, config files included.
 func (s *Server) userLayer() (api.UserLayer, int64, error) {
 	l, v, err := s.userLayerMeta()
-	if err != nil || v == 0 || l.Files != nil {
-		return l, v, err // l.Files: stored whole, from before userFilesPart
+	if err != nil || v == 0 {
+		return l, v, err
 	}
 	p, err := s.store.layerPart(userFilesPart)
 	if err != nil || p.version == 0 {
@@ -86,37 +82,6 @@ func (s *Server) userLayerMeta() (api.UserLayer, int64, error) {
 		return l, p.version, err
 	}
 	return l, p.version, json.Unmarshal(p.content, &l)
-}
-
-// splitUserLayer moves a user layer stored whole, from before userFilesPart,
-// into its two parts. Its version moves on, so a sync based on the old one is
-// asked to run again.
-func (s *Server) splitUserLayer() error {
-	l, v, err := s.userLayerMeta()
-	if err != nil || v == 0 {
-		return err
-	}
-	if l.Files == nil { // split already: is its MCP part there?
-		p, err := s.store.layerPart(userMCPPart)
-		if err != nil || p.version != 0 {
-			return err
-		}
-		if l, _, err = s.userLayer(); err != nil {
-			return err
-		}
-	}
-	meta, also, err := splitLayer(l)
-	if err != nil {
-		return err
-	}
-	_, conflict, err := s.store.putLayerPartWith("config", v, meta, also)
-	if err == nil && conflict {
-		err = errLayerChanged
-	}
-	if err == nil {
-		log.Printf("user layer: stored its config files apart (%d MB)", len(also[userFilesPart])>>20)
-	}
-	return err
 }
 
 // splitLayer is l's parts as stored: the layer without its files, and the

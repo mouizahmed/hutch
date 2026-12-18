@@ -62,18 +62,6 @@ func (s *Server) doctor(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 	}
 	check("config", "box settings", cfg.Unsupported(), "egress "+cfg.String("network.egress"), "hutch config edit")
 	r.Checks = append(r.Checks, s.doctorUser(cmp.Or(p.DefaultAgent, cfg.String("default_agent")))...)
-	migration, err := s.store.layerPart(providerMigrationPart)
-	var warnings []string
-	if err == nil && migration.version != 0 {
-		err = json.Unmarshal(migration.content, &warnings)
-	}
-	if err != nil {
-		check("user", "credential migration", err, "", "see journalctl -u hutchd on the machine")
-	}
-	for _, detail := range warnings {
-		warn("user", "credential migration", detail, "")
-	}
-
 	s.mu.Lock()
 	notes := slices.Clone(s.listenNotes)
 	s.mu.Unlock()
