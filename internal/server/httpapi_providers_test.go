@@ -47,6 +47,7 @@ func TestProviderHTTP(t *testing.T) {
 	}
 	call("PUT", "/v1/agents/claude/provider", `{"provider":"anthropic"}`, http.StatusOK)
 	call("POST", "/v1/providers", `{"name":"example","base_url":"https://example.com","protocol":"openai","api_key":"secret-test-value"}`, http.StatusCreated)
+	call("PUT", "/v1/agents/pi/provider", `{"provider":"example"}`, http.StatusOK)
 	call("PUT", "/v1/providers/example/key", `{"api_key":"secret-test-value"}`, http.StatusOK)
 	if err := json.Unmarshal(call("DELETE", "/v1/providers/example/key", "", http.StatusOK), &provider); err != nil {
 		t.Fatal(err)

@@ -321,7 +321,7 @@ func (s *Server) useProvider(p api.AuthUseParams) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	choice, err := s.resolveProvider(profile, a, p.Provider, "")
+	choice, err := s.resolveNamedProvider(profile, a, p.Provider, "", true)
 	if err != nil {
 		return nil, err
 	}

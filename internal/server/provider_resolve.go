@@ -214,7 +214,7 @@ func (s *Server) resolveProvider(profile string, a *agents.Adapter, provider, mo
 		if def == "" {
 			return providerChoice{}, nil
 		}
-		choice, err := s.resolveNamedProvider(profile, a, def, model)
+		choice, err := s.resolveNamedProvider(profile, a, def, model, false)
 		if err != nil {
 			return providerChoice{}, nil
 		}
@@ -224,10 +224,10 @@ func (s *Server) resolveProvider(profile string, a *agents.Adapter, provider, mo
 		}
 		return choice, nil
 	}
-	return s.resolveNamedProvider(profile, a, provider, model)
+	return s.resolveNamedProvider(profile, a, provider, model, false)
 }
 
-func (s *Server) resolveNamedProvider(profile string, a *agents.Adapter, provider, model string) (providerChoice, error) {
+func (s *Server) resolveNamedProvider(profile string, a *agents.Adapter, provider, model string, allowModelLater bool) (providerChoice, error) {
 	name := strings.TrimPrefix(provider, "provider/")
 	if !validAuthToken(name) {
 		return providerChoice{}, rpc.Errorf(rpc.Invalid, "invalid provider name %q", provider)
@@ -239,7 +239,7 @@ func (s *Server) resolveNamedProvider(profile string, a *agents.Adapter, provide
 		return providerChoice{}, err
 	}
 	if rec != nil {
-		return s.customProvider(profile, a, name, rec, model)
+		return s.customProvider(profile, a, name, rec, model, allowModelLater)
 	}
 	bp, ok := builtinProviderSpecs[name]
 	if !ok {
@@ -283,11 +283,11 @@ func (s *Server) resolveNamedProvider(profile string, a *agents.Adapter, provide
 
 // customProvider checks a user-defined provider suits the agent. Called with
 // keysMu held.
-func (s *Server) customProvider(profile string, a *agents.Adapter, name string, rec *authRecord, model string) (providerChoice, error) {
+func (s *Server) customProvider(profile string, a *agents.Adapter, name string, rec *authRecord, model string, allowModelLater bool) (providerChoice, error) {
 	if a.NoCustomProviders {
 		return providerChoice{}, rpc.Errorf(rpc.Invalid, "agent %s can't use a custom provider", a.Name)
 	}
-	if a.Name == "pi" && strings.TrimSpace(model) == "" {
+	if a.Name == "pi" && strings.TrimSpace(model) == "" && !allowModelLater {
 		return providerChoice{}, rpc.Errorf(rpc.Invalid, "pi requires --model with --provider; use a model ID in the provider's format")
 	}
 	secs, err := s.authSecrets(profile, rec.ID)
