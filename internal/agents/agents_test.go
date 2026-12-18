@@ -256,8 +256,9 @@ func TestOpenCodeStartPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// OpenCode 2's TUI takes no --model: the model goes in its config's environment.
-	if want := []string{"env", `OPENCODE_CONFIG_CONTENT={"model":"openai/gpt-5"}`, "opencode", "--prompt=say hi"}; !slices.Equal(got, want) {
+	// OpenCode 2's TUI takes no --model: the model goes in its config's
+	// environment, read by a private server rather than the box's background one.
+	if want := []string{"env", `OPENCODE_CONFIG_CONTENT={"model":"openai/gpt-5"}`, "opencode", "--standalone", "--prompt=say hi"}; !slices.Equal(got, want) {
 		t.Errorf("StartArgv = %q, want %q", got, want)
 	}
 	got, _ = s.Argv("opencode", "", "", AutonomyFull, "")
