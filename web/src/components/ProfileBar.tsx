@@ -5,6 +5,7 @@ import { PixelSelect } from "./PixelSelect";
 import {
   PixelCheck as Check,
   PixelClose as Close,
+  PixelPencil as Pencil,
   PixelPlus as Plus,
   PixelStar as Star,
   PixelStarFilled as StarFilled,
@@ -111,13 +112,24 @@ export function ProfileBar({
           </button>
           <button
             type="button"
+            aria-label="Rename profile"
+            title="Rename profile"
             onClick={() => {
               setMode("rename");
               setName(selected);
             }}
-            className="inline-flex h-9 items-center rounded-[2px] border border-transparent px-2.5 text-[12.5px] text-ink-2 hover:border-line-2 hover:bg-surface-2 hover:text-ink"
+            className={iconButton}
           >
-            Rename
+            <Pencil className="h-5 w-5" />
+          </button>
+          <button
+            type="button"
+            aria-label="New profile"
+            title="New profile"
+            onClick={() => setMode("new")}
+            className={iconButton}
+          >
+            <Plus className="h-5 w-5" />
           </button>
           <button
             type="button"
@@ -128,15 +140,6 @@ export function ProfileBar({
             className={`${iconButton} hover:border-err-line hover:bg-err-bg hover:text-err`}
           >
             <Trash2 className="h-5 w-5" />
-          </button>
-          <button
-            type="button"
-            aria-label="New profile"
-            title="New profile"
-            onClick={() => setMode("new")}
-            className={`${iconButton} ml-auto`}
-          >
-            <Plus className="h-5 w-5" />
           </button>
         </div>
       ) : (

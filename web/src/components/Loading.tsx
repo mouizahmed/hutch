@@ -5,23 +5,28 @@ import { mount, type Piece } from "ascii.rest";
 import * as spinners from "ascii.rest/pieces/spinners";
 
 /**
- * DOTS is ascii.rest's "dots" spinner on its own. The spinners piece is a
- * gallery that centres each spinner in an 11 by 3 slot; this cuts the 5 by 2
- * spinner out of the first slot, so it sits in a line of text.
+ * A spinner from ascii.rest on its own. The spinners piece is a gallery that
+ * centres each spinner in an 11 by 3 slot; this cuts the spinner out of the
+ * first slot (columns 3 to 7, rows 1 to rows), so it sits in a line of text.
  */
-const DOTS: Piece = {
-  meta: { ...spinners.meta, name: "loading", cols: 5, rows: 2, options: {} },
-  default: () => {
-    const frame = spinners.default({ names: ["dots"], labels: false });
-    return (t, env) =>
-      frame(t, env)
-        .split("\n")
-        .slice(1, 3)
-        // Its cells are block characters, one UTF-16 unit each.
-        .map((line) => line.slice(3, 8))
-        .join("\n");
-  },
-};
+function single(name: string, rows: number): Piece {
+  return {
+    meta: { ...spinners.meta, name: "loading", cols: 5, rows, options: {} },
+    default: () => {
+      const frame = spinners.default({ names: [name], labels: false });
+      return (t, env) =>
+        frame(t, env)
+          .split("\n")
+          .slice(1, 1 + rows)
+          // Its cells are block and box-drawing characters, one UTF-16 unit each.
+          .map((line) => line.slice(3, 8))
+          .join("\n");
+    },
+  };
+}
+
+const DOTS = single("dots", 2);
+const LINE = single("line", 3);
 
 /** Spinner is ascii.rest's dots spinner, sized to sit in a line of text. */
 export function Spinner({ className = "text-ink-3" }: { className?: string | undefined }) {
@@ -33,6 +38,23 @@ export function Spinner({ className = "text-ink-3" }: { className?: string | und
       role="img"
       aria-label="Loading"
       className={`m-0 inline-block shrink-0 font-mono text-[8px] leading-[1] ${className}`}
+    />
+  );
+}
+
+/**
+ * LineSpinner is ascii.rest's line spinner, a turning bar. It fills the
+ * 20px square of an icon, so a button swaps it in for its icon while it works.
+ */
+export function LineSpinner({ className = "text-current" }: { className?: string | undefined }) {
+  const ref = useRef<HTMLPreElement>(null);
+  useEffect(() => (ref.current ? mount(ref.current, LINE) : undefined), []);
+  return (
+    <pre
+      ref={ref}
+      role="img"
+      aria-label="Loading"
+      className={`m-0 flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden font-mono text-[6px] leading-[1] ${className}`}
     />
   );
 }

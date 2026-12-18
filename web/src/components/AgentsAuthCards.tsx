@@ -137,14 +137,14 @@ function providerShortName(entry: AuthEntry): string {
   return entry.name.replace(/^provider\//, "");
 }
 
-function ExternalLinkHint({ label, href }: { label: string; href: string }) {
+function ExternalLinkHint({ label, href, className = "" }: { label: string; href: string; className?: string }) {
   if (!href) return null;
   return (
     <a
       href={href}
       target="_blank"
       rel="noreferrer"
-      className="inline-flex items-center gap-1.5 text-[12px] text-ink-3 transition-colors hover:text-ink"
+      className={`items-center gap-1.5 whitespace-nowrap text-[12px] text-ink-3 transition-colors hover:text-ink ${className || "inline-flex"}`}
     >
       <span>{label}</span>
       <ExternalLink className="h-5 w-5" />
@@ -361,25 +361,22 @@ function AccountMenu({
       ? "Out of usage? Pick another account. Every box on this profile switches at once, with no restart."
       : "Out of usage? Pick another account. Boxes on this profile switch, and their running terminals for it restart.";
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="relative max-sm:flex-1">
       <button
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`${label} accounts`}
         onClick={() => setOpen((v) => !v)}
-        className={`inline-flex h-8 items-center gap-1.5 rounded-[2px] border bg-bg px-2.5 text-[12.5px] font-medium text-ink hover:border-line-strong hover:bg-surface-2 ${
+        className={`inline-flex h-8 items-center gap-1.5 rounded-[2px] border bg-bg px-2.5 max-sm:w-full max-sm:justify-between text-[12.5px] font-medium text-ink hover:border-line-strong hover:bg-surface-2 ${
           open ? "border-accent-line" : "border-line-2"
         }`}
       >
-        {accounts.length > 1 && (
-          <span className="rounded-[2px] bg-surface-2 px-1.5 font-mono text-[11px] text-ink-2">{accounts.length}</span>
-        )}
-        {accounts.length > 1 ? "Accounts" : "Account"}
+        {accounts.length > 1 ? `${accounts.length} Accounts` : "Account"}
         <ChevronDown className="h-4 w-4 text-ink-2" />
       </button>
       {open && (
-        <div className="absolute top-full right-0 z-30 mt-1 w-[min(340px,calc(100vw-32px))] rounded-[2px] border border-line-2 bg-bg shadow-lg">
+        <div className="absolute top-full right-0 z-30 mt-1 w-[340px] max-sm:fixed max-sm:inset-x-4 max-sm:top-auto max-sm:w-auto rounded-[2px] border border-line-2 bg-bg shadow-lg">
           <div className="px-3.5 pt-2.5 pb-1 text-[11.5px] text-ink-3">{label}</div>
           <div role="menu" className="pb-1">
             {accounts.map((entry) => (
@@ -662,12 +659,22 @@ export function AgentsAuthCards({
 
               {isOpen && (
                 <div className="border-t border-line">
-                  <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 text-[11.5px] text-ink-3">
-                    <span>{spec.mode === "multi" ? "Auth methods" : "Auth method"}</span>
-                    <span>
-                      {spec.mode === "multi"
-                        ? "any combination · each one unlocks its models"
-                        : "one at a time · --provider also supported"}
+                  <div className="flex items-center justify-between gap-2 px-5 py-2.5 text-[11.5px] text-ink-3">
+                    <span className="whitespace-nowrap">
+                      {spec.mode === "multi" ? "Auth methods" : "Auth method"}
+                    </span>
+                    <span className="whitespace-nowrap">
+                      {spec.mode === "multi" ? (
+                        <>
+                          <span className="sm:hidden">Any combination</span>
+                          <span className="hidden sm:inline">any combination · each one unlocks its models</span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="sm:hidden">One at a time</span>
+                          <span className="hidden sm:inline">one at a time · --provider also supported</span>
+                        </>
+                      )}
                     </span>
                   </div>
 
@@ -685,7 +692,7 @@ export function AgentsAuthCards({
                             <ActiveMeta entry={oauthEntry} requests={requestCount(usage, oauthEntry.name)} />
                           )}
                         </div>
-                        <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-3 max-sm:w-full">
                           {(!oauthEntry || oauthEntry.health === "missing" || oauthEntry.health === "expired") &&
                             spec.oauth.linkHref &&
                             spec.oauth.linkLabel && (
@@ -745,7 +752,7 @@ export function AgentsAuthCards({
                             <span className="text-[13.5px] text-ink">{spec.oauth?.label}</span>
                             <ActiveMeta entry={entry} requests={0} />
                           </div>
-                          <div className="flex items-center gap-3">
+                          <div className="flex items-center gap-3 max-sm:has-[form]:w-full">
                             {entry.account && (
                               <UseCredentialButton
                                 entry={entry}
@@ -767,14 +774,19 @@ export function AgentsAuthCards({
                           entry && isHealthy(entry) ? "bg-accent-bg" : "bg-surface"
                         }`}
                       >
-                        <div className="flex min-w-0 items-center gap-2.5">
+                        <div className="flex min-w-0 items-center gap-2.5 max-sm:flex-auto">
                           <span className="text-[13.5px] text-ink">{label}</span>
                           {entry && (
                             <ActiveMeta entry={entry} requests={requestCount(usage, entry.name)} />
                           )}
+                          {!entry && slot.key_url && (
+                            <ExternalLinkHint label="Get a key" href={slot.key_url} className="ml-auto inline-flex sm:hidden" />
+                          )}
                         </div>
-                        <div className="flex items-center gap-3">
-                          {!entry && slot.key_url && <ExternalLinkHint label="Get a key" href={slot.key_url} />}
+                        <div className="flex items-center gap-3 max-sm:has-[form]:w-full">
+                          {!entry && slot.key_url && (
+                            <ExternalLinkHint label="Get a key" href={slot.key_url} className="hidden sm:inline-flex" />
+                          )}
                           {entry ? (
                             <RemoveIconButton
                               entry={entry}
@@ -799,13 +811,16 @@ export function AgentsAuthCards({
                           apiKeyEntry && (canSwitch ? apiKeyEntry.active : isHealthy(apiKeyEntry)) ? "bg-accent-bg" : "bg-surface"
                         }`}
                       >
-                        <div className="flex min-w-0 items-center gap-2.5">
+                        <div className="flex min-w-0 items-center gap-2.5 max-sm:flex-auto">
                           <span className="text-[13.5px] text-ink">{spec.apiKey.label}</span>
                           {apiKeyEntry && (
                             <ActiveMeta entry={apiKeyEntry} requests={requestCount(usage, apiKeyEntry.name)} />
                           )}
+                          {!apiKeyEntry && spec.apiKey.linkHref && (
+                            <ExternalLinkHint label={spec.apiKey.linkLabel} href={spec.apiKey.linkHref} className="ml-auto inline-flex sm:hidden" />
+                          )}
                         </div>
-                        <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-3 max-sm:has-[form]:w-full">
                           {canSwitch && apiKeyEntry && (
                             <UseCredentialButton
                               entry={apiKeyEntry}
@@ -814,7 +829,7 @@ export function AgentsAuthCards({
                             />
                           )}
                           {!apiKeyEntry && spec.apiKey.linkHref && (
-                            <ExternalLinkHint label={spec.apiKey.linkLabel} href={spec.apiKey.linkHref} />
+                            <ExternalLinkHint label={spec.apiKey.linkLabel} href={spec.apiKey.linkHref} className="hidden sm:inline-flex" />
                           )}
                           {apiKeyEntry ? (
                             <RemoveIconButton

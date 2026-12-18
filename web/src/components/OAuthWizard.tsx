@@ -15,7 +15,7 @@ import {
   type OAuthStartBody,
   errText,
 } from "../lib/api";
-import { SkeletonLine, Spinner } from "./Loading";
+import { Spinner } from "./Loading";
 
 const field =
   "h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3";
@@ -58,7 +58,6 @@ export function OAuthLoginModal({
 }) {
   const [adapters, setAdapters] = useState<OAuthAdapter[] | null>(null);
   const [adapter, setAdapter] = useState(initialAdapter ?? "");
-  const [advanced, setAdvanced] = useState(false);
   const [flow, setFlow] = useState<"device" | "pkce">("device");
   const [clientID, setClientID] = useState("");
   const [deviceURL, setDeviceURL] = useState("");
@@ -104,7 +103,7 @@ export function OAuthLoginModal({
   const info = adapters?.find((a) => a.name === adapter);
   const declared = info?.flow;
   const needsSettings = !!adapters && !declared;
-  const showSettings = advanced || needsSettings;
+  const showSettings = needsSettings;
   const effectiveFlow = (showSettings ? flow : declared) as
     "device" | "pkce" | undefined;
 
@@ -142,8 +141,8 @@ export function OAuthLoginModal({
     };
   }, [start]);
 
-  const begin = async (e: React.SyntheticEvent) => {
-    e.preventDefault();
+  const begin = async (e?: React.SyntheticEvent) => {
+    e?.preventDefault();
     if (!adapter || busy) return;
     setBusy(true);
     setError(null);
@@ -174,6 +173,17 @@ export function OAuthLoginModal({
       setBusy(false);
     }
   };
+
+  // An adapter that declares its own OAuth has nothing to fill in: start the
+  // login as soon as the dialog opens. Cancel doesn't restart it.
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (autoStarted.current || !declared || !adapter) return;
+    autoStarted.current = true;
+    void begin();
+    // begin reads the current form state; this runs once per dialog.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [declared, adapter]);
 
   const finish = async (e: React.SyntheticEvent) => {
     e.preventDefault();
@@ -267,16 +277,21 @@ export function OAuthLoginModal({
               The provider sent no usable sign-in link.
             </p>
           )}
-          <p className="flex items-center gap-2 text-[12.5px] text-ink-3">
-            <Spinner className="text-ok-dot" />
-            Waiting for approval · expires{" "}
-            {new Date(start.expires_at).toLocaleTimeString([], {
-              hour: "2-digit",
-              minute: "2-digit",
-            })}
-          </p>
           {errorBox}
-          <div className="flex justify-end">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-[12.5px] text-ink-3">
+              <Spinner className="text-ok-dot" />
+              <div>
+                <div>Waiting for approval</div>
+                <div>
+                  Expires{" "}
+                  {new Date(start.expires_at).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </div>
+              </div>
+            </div>
             <button type="button" onClick={onClose} className={secondaryBtn}>
               Cancel
             </button>
@@ -331,8 +346,15 @@ export function OAuthLoginModal({
           </div>
           {errorBox}
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={restart} className={secondaryBtn}>
-              Back
+            <button
+              type="button"
+              onClick={() => {
+                restart();
+                if (!needsSettings) void begin();
+              }}
+              className={secondaryBtn}
+            >
+              {needsSettings ? "Back" : "Start over"}
             </button>
             <button
               type="submit"
@@ -349,63 +371,40 @@ export function OAuthLoginModal({
 
   return (
     <ModalFrame
-      title="Log in"
+      title={`Log in ${target}`}
       footerHint={`hutch login ${adapter}`}
       onClose={onClose}
     >
-      <form onSubmit={(e) => void begin(e)} className="space-y-4" autoComplete="off">
-        <p className="text-[12.5px] text-ink-2">
-          hutchd signs in to the provider itself and seals the token; boxes only
-          ever get a placeholder.
-        </p>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <label className={label}>Adapter</label>
-            {adapters ? (
-              <PixelSelect
-                value={adapter}
-                onChange={(v) => {
-                  setAdapter(v);
-                  setAdvanced(false);
-                }}
-                ariaLabel="Adapter"
-                options={adapters.map((a) => ({
-                  value: a.name,
-                  label: a.flow
-                    ? `${a.name} · ${a.flow}`
-                    : `${a.name} · settings needed`,
-                }))}
-              />
-            ) : (
-              <div className={`${field} flex items-center`}>
-                <SkeletonLine width="40%" className="skeleton-appear" />
+      {!needsSettings ? (
+        <div className="space-y-4">
+          {error ? (
+            <>
+              {errorBox}
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={onClose} className={secondaryBtn}>
+                  Cancel
+                </button>
+                <button type="button" onClick={() => void begin()} disabled={busy} className={primaryBtn}>
+                  Try again
+                </button>
               </div>
-            )}
-          </div>
-          {profile && (
-            <div>
-              <span className={label}>Profile</span>
-              <div className={`${field} flex items-center text-ink-2`}>{profile}</div>
+            </>
+          ) : (
+            <div className="flex items-center gap-2 text-[12.5px] text-ink-2">
+              Starting the login
+              <Spinner className="text-ok-dot" />
             </div>
           )}
         </div>
-        {needsSettings && (
-          <p className="text-[12.5px] text-ink-2">
-            {adapter} has no OAuth settings of its own. Fill them in below, or
-            add an API key for it instead.
-          </p>
-        )}
-        {!needsSettings && (
-          <button
-            type="button"
-            onClick={() => setAdvanced((v) => !v)}
-            className="text-[12.5px] text-ink-2 underline decoration-line-2 underline-offset-4 hover:text-ink"
-          >
-            {advanced
-              ? "Use the adapter's OAuth settings"
-              : "Override OAuth settings"}
-          </button>
-        )}
+      ) : (
+      <form onSubmit={(e) => void begin(e)} className="space-y-4" autoComplete="off">
+        <p className="text-[12.5px] text-ink-2">
+          hutchd seals the token; boxes only get a placeholder.
+        </p>
+        <p className="text-[12.5px] text-ink-2">
+          {adapter} has no OAuth settings of its own. Fill them in below, or
+          add an API key for it instead.
+        </p>
         {showSettings && (
           <div className="space-y-4 rounded-[2px] border border-line px-4 py-4">
             <div className="grid gap-4 sm:grid-cols-2">
@@ -501,11 +500,6 @@ export function OAuthLoginModal({
                 className={field}
               />
             </div>
-            {!needsSettings && (
-              <p className="text-[11.5px] text-ink-3">
-                Blank fields keep the adapter's value.
-              </p>
-            )}
           </div>
         )}
         {errorBox}
@@ -522,6 +516,7 @@ export function OAuthLoginModal({
           </button>
         </div>
       </form>
+      )}
     </ModalFrame>
   );
 }

@@ -13,7 +13,7 @@ import {
 } from "./PixelIcons";
 import { api, type Box, type Thread, errText } from "../lib/api";
 import { useProfileAgents } from "../lib/hooks";
-import { Spinner } from "./Loading";
+import { LineSpinner } from "./Loading";
 
 interface ConsoleDrawerProps {
   box: Box;
@@ -949,7 +949,7 @@ export function ConsoleDrawer({
                   onClick={() => void handleWakeAttach()}
                   className="inline-flex h-9 items-center justify-center gap-2 rounded-[2px] bg-cta px-4 text-[12.5px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-50"
                 >
-                  {waking ? <Spinner className="text-current" /> : <Play className="h-5 w-5" />}
+                  {waking ? <LineSpinner /> : <Play className="h-5 w-5" />}
                   {waking ? "Waking..." : "Wake & attach"}
                 </button>
               </div>
