@@ -462,6 +462,9 @@ func Parse(source string, data []byte) (*Adapter, error) {
 		}
 	}
 	for provider, kinds := range a.Providers {
+		if _, ok := builtinProviders[provider]; !ok {
+			return nil, fmt.Errorf("%s: unknown built-in provider %q", source, provider)
+		}
 		for _, kind := range kinds {
 			if kind != CredentialKey && kind != CredentialSignIn {
 				return nil, fmt.Errorf("%s: provider %q has unsupported credential kind %q (want key or sign-in)", source, provider, kind)
