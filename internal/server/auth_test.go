@@ -1039,12 +1039,11 @@ func TestCodexHostLogin(t *testing.T) {
 		t.Fatalf("polls = %d, token request = %v", polls, got)
 	}
 
-	p, err := s.store.layerPart(loginFilesPart(defaultProfile, "codex"))
-	if err != nil {
-		t.Fatal(err)
+	in, err := s.loadSignIn(defaultProfile, "codex", primaryAccount)
+	if err != nil || in == nil {
+		t.Fatalf("load Codex login: %v", err)
 	}
-	var files []guestproto.File
-	json.Unmarshal(p.content, &files)
+	files := in.files
 	if len(files) != 1 || files[0].Path != "~/.codex/auth.json" || files[0].Merge {
 		t.Fatalf("files = %+v", files)
 	}

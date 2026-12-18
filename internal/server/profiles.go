@@ -53,7 +53,7 @@ func loginKeysPart(p, adapter string) string { return loginPart(p, adapter, prim
 
 // loginPart is one of an account's login parts: its files or keys.
 func loginPart(p, adapter, account, leaf string) string {
-	return profileParts(p) + "login/" + adapter + "/" + account + "/" + leaf
+	return loginPrefix(p, adapter) + account + "/" + leaf
 }
 
 // authRecordPart is an API key's, provider's or file-less OAuth login's record.

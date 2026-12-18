@@ -65,15 +65,20 @@ func (s *Server) keyCA() (cert, key []byte, err error) {
 }
 
 func (s *Server) loginSecrets(profile, adapter string) ([]keys.Secret, error) {
+	in, err := s.loadSignIn(profile, adapter, primaryAccount)
+	if err != nil {
+		return nil, err
+	}
+	if in != nil {
+		return in.secrets, nil
+	}
+	// Captured secrets can be written before the associated login files.
 	p, err := s.store.layerPart(loginKeysPart(profile, adapter))
-	if err != nil || len(p.content) == 0 {
+	if err != nil || p.version == 0 {
 		return nil, err
 	}
 	var out []keys.Secret
-	if err := json.Unmarshal(p.content, &out); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return out, json.Unmarshal(p.content, &out)
 }
 
 func (s *Server) putLoginSecrets(profile, adapter string, secrets []keys.Secret) error {
@@ -150,9 +155,15 @@ func (s *Server) secretsForLogin(profile string, a *agents.Adapter, files []gues
 	var out []keys.Secret
 	for _, real := range reals {
 		sec := keys.Secret{Key: found[real], Real: real}
+		norm := func(key string) string {
+			if isChatGPT(a) {
+				return chatGPTTokenKey(key)
+			}
+			return key
+		}
 		i := slices.IndexFunc(old, func(o keys.Secret) bool { return o.Real == real })
 		if i < 0 {
-			i = slices.IndexFunc(old, func(o keys.Secret) bool { return o.Key == sec.Key && o.Real != real })
+			i = slices.IndexFunc(old, func(o keys.Secret) bool { return norm(o.Key) == norm(sec.Key) && o.Real != real })
 		}
 		changed := false
 		if i >= 0 && !taken[i] {
@@ -442,11 +453,26 @@ func (s *Server) keysTable() (keys.Table, error) {
 			}
 			secrets = slices.DeleteFunc(slices.Clone(secrets), func(sec keys.Secret) bool {
 				key, ok := found[sec.Real]
-				return !ok || key != keys.Norm(sec.Key)
+				stored := keys.Norm(sec.Key)
+				if isChatGPT(a) {
+					key, stored = chatGPTTokenKey(key), chatGPTTokenKey(stored)
+				}
+				return !ok || key != stored
 			})
 			if len(secrets) > 0 {
 				name := profLogin(prof, a.Name)
-				t.Logins = append(t.Logins, keys.Login{Name: name, Adapter: name, Hosts: a.Hosts, TokenURL: a.TokenURL, Secrets: secrets, SetHeaders: accountHeaders(a.Name, c.Files)})
+				login := keys.Login{Name: name, Adapter: name, Hosts: a.Hosts, TokenURL: a.TokenURL, Secrets: secrets, SetHeaders: accountHeaders(a.Name, c.Files)}
+				ref, err := s.store.layerPart(loginPart(prof, a.Name, primaryAccount, "account"))
+				if err != nil {
+					return t, err
+				}
+				if ref.version != 0 && len(ref.content) > 0 {
+					if !isChatGPT(a) {
+						continue // The adapter no longer has the ChatGPT login's scope.
+					}
+					login.RefreshGroup = sharedLoginName(prof, string(ref.content))
+				}
+				t.Logins = append(t.Logins, login)
 			}
 		}
 	}
@@ -560,7 +586,12 @@ func (s *Server) keysRefreshed(ctx context.Context, p api.KeysRefreshedParams) e
 	if err := s.storeRefresh(&p); err != nil {
 		return err
 	}
-	s.loginWorks(p.Adapter)
+	profile, name := splitProfLogin(p.Adapter)
+	if _, agent, shared := sharedLoginAccount(name); shared {
+		s.loginWorks(profLogin(profile, agent))
+	} else {
+		s.loginWorks(p.Adapter)
+	}
 	// The rotated token must reach every worker even if the call that brought it
 	// is cancelled. Boxes' placeholders still stand for the login, so their files
 	// aren't rewritten.
@@ -582,6 +613,9 @@ func (s *Server) storeRefresh(p *api.KeysRefreshedParams) error {
 		return err
 	}
 	p.Adapter = profLogin(prof, adapter)
+	if account, agent, ok := sharedLoginAccount(adapter); ok {
+		return s.refreshSharedSignIn(prof, account, agent, p.Changes, p.ExpiresAt)
+	}
 	secrets, err := s.loginSecrets(prof, adapter)
 	if err != nil {
 		return err
