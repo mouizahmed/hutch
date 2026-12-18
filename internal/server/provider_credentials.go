@@ -73,6 +73,71 @@ func (s *Server) providerKey(profile, provider string) (providerKey, error) {
 
 const providerMigrationPart = "migration/providers"
 
+// foldProviderNameClashes removes old custom entries that now name a built-in.
+// Conflicting keys are retained separately for recovery and reported by doctor.
+func (s *Server) foldProviderNameClashes() error {
+	names, err := s.profileNames()
+	if err != nil {
+		return err
+	}
+	put := map[string][]byte{}
+	var del []string
+	var warnings []string
+	for _, profile := range names {
+		recs, err := s.authRecords(profile)
+		if err != nil {
+			return err
+		}
+		for _, rec := range recs {
+			id := strings.TrimPrefix(rec.ID, "provider/")
+			spec, builtin := builtinProviderSpecs[id]
+			if rec.Kind != "provider" || rec.ID != "provider/"+id || !builtin {
+				continue
+			}
+			secrets, err := s.authSecrets(profile, rec.ID)
+			if err != nil {
+				return err
+			}
+			key, err := s.providerKey(profile, id)
+			if err != nil {
+				return err
+			}
+			if len(secrets) > 0 && secrets[0].Real != "" {
+				if key.Value == "" {
+					key = providerKey{Value: secrets[0].Real, Hosts: slices.Clone(spec.Hosts), Placeholders: secrets[0].Placeholders}
+					put[providerKeyPart(profile, id)], _ = json.Marshal(key)
+				} else {
+					part := profileParts(profile) + "provider-clashes/" + id
+					put[part], _ = json.Marshal(secrets)
+					warnings = append(warnings, fmt.Sprintf("profile %s, provider %s: kept built-in key; conflicting custom key retained in %s", profile, id, part))
+				}
+			}
+			del = append(del, authRecordPart(profile, rec.ID), authKeysPart(profile, rec.ID))
+			log.Printf("credentials migration: folded custom provider %s in profile %s", id, profile)
+		}
+	}
+	if len(warnings) > 0 {
+		p, err := s.store.layerPart(providerMigrationPart)
+		if err != nil {
+			return err
+		}
+		var previous []string
+		if p.version != 0 {
+			if err := json.Unmarshal(p.content, &previous); err != nil {
+				return err
+			}
+		}
+		put[providerMigrationPart], _ = json.Marshal(append(previous, warnings...))
+		for _, warning := range warnings {
+			log.Printf("credentials migration: %s", warning)
+		}
+	}
+	if len(del) == 0 {
+		return nil
+	}
+	return s.store.moveLayerParts(put, del, nil)
+}
+
 func (s *Server) migrateProviderCredentials() error {
 	done, err := s.store.layerPart(providerMigrationPart)
 	if err != nil || done.version != 0 {

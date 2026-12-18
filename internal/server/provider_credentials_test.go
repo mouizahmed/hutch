@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -15,6 +16,64 @@ import (
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
 )
+
+func TestFoldProviderNameClashes(t *testing.T) {
+	for _, conflict := range []bool{false, true} {
+		t.Run(fmt.Sprint(conflict), func(t *testing.T) {
+			s := newTestServer(t)
+			p := api.AuthSetParams{Name: "openrouter", Kind: "provider", APIKey: "custom-fixture-key", Protocol: "openai", BaseURL: "https://openrouter.ai/api/v1"}
+			r, err := s.authRecordFor(&p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			put := map[string][]byte{}
+			put[authRecordPart(defaultProfile, r.ID)], _ = json.Marshal(r)
+			put[authKeysPart(defaultProfile, r.ID)], _ = json.Marshal([]keys.Secret{{Real: p.APIKey, Placeholders: []string{"fixture-placeholder"}}})
+			if conflict {
+				put[providerKeyPart(defaultProfile, "openrouter")], _ = json.Marshal(providerKey{Value: "builtin-fixture-key"})
+			}
+			if err := s.store.putLayerParts(put); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.foldProviderNameClashes(); err != nil {
+				t.Fatal(err)
+			}
+			key, err := s.providerKey(defaultProfile, "openrouter")
+			want := p.APIKey
+			if conflict {
+				want = "builtin-fixture-key"
+			}
+			if err != nil || key.Value != want {
+				t.Fatalf("key mismatch: %v", err)
+			}
+			if rec, err := s.authRecord(defaultProfile, r.ID); err != nil || rec != nil {
+				t.Fatalf("custom record remains: %v", err)
+			}
+			before, err := s.store.layerParts("")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.foldProviderNameClashes(); err != nil {
+				t.Fatal(err)
+			}
+			after, err := s.store.layerParts("")
+			if err != nil || !reflect.DeepEqual(before, after) {
+				t.Fatalf("fold is not idempotent: %v", err)
+			}
+			if conflict {
+				res, err := s.doctor(t.Context(), nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !slices.ContainsFunc(res.(api.DoctorResult).Checks, func(c api.Check) bool {
+					return c.Name == "credential migration" && strings.Contains(c.Detail, "conflicting custom key")
+				}) {
+					t.Fatal("doctor omitted clash")
+				}
+			}
+		})
+	}
+}
 
 func TestMigrateProviderCredentials(t *testing.T) {
 	s := newTestServer(t)
