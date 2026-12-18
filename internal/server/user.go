@@ -29,6 +29,42 @@ const credentialsPrefix = "credentials/"
 // adapters, Git identity and setup script.
 const userFilesPart = "config/files"
 
+// userMCPPart holds each adapter's MCP config files, a copy of theirs in
+// userFilesPart: the keys table reads them on every push, and they're small.
+const userMCPPart = "config/mcp"
+
+// mcpFilesOf is l's MCP config files, by adapter.
+func mcpFilesOf(l api.UserLayer, set agents.Set) map[string][]guestproto.File {
+	out := map[string][]guestproto.File{}
+	for name, files := range l.Files {
+		a := set[name]
+		if a == nil || a.MCP == nil {
+			continue
+		}
+		for _, f := range files {
+			if a.MCP.Matches(f.Path) {
+				out[name] = append(out[name], f)
+			}
+		}
+	}
+	return out
+}
+
+// userMCPFiles is the adapters' MCP config files without reading the rest of
+// the layer's files.
+func (s *Server) userMCPFiles(set agents.Set) (map[string][]guestproto.File, error) {
+	p, err := s.store.layerPart(userMCPPart)
+	if err != nil {
+		return nil, err
+	}
+	if p.version == 0 { // stored before userMCPPart
+		l, _, err := s.userLayer()
+		return mcpFilesOf(l, set), err
+	}
+	var out map[string][]guestproto.File
+	return out, json.Unmarshal(p.content, &out)
+}
+
 // userLayer is the whole user layer, config files included.
 func (s *Server) userLayer() (api.UserLayer, int64, error) {
 	l, v, err := s.userLayerMeta()
@@ -57,31 +93,50 @@ func (s *Server) userLayerMeta() (api.UserLayer, int64, error) {
 // asked to run again.
 func (s *Server) splitUserLayer() error {
 	l, v, err := s.userLayerMeta()
-	if err != nil || v == 0 || l.Files == nil {
+	if err != nil || v == 0 {
 		return err
 	}
-	meta, files, err := splitLayer(l)
+	if l.Files == nil { // split already: is its MCP part there?
+		p, err := s.store.layerPart(userMCPPart)
+		if err != nil || p.version != 0 {
+			return err
+		}
+		if l, _, err = s.userLayer(); err != nil {
+			return err
+		}
+	}
+	meta, also, err := splitLayer(l)
 	if err != nil {
 		return err
 	}
-	_, conflict, err := s.store.putLayerPartWith("config", v, meta, map[string][]byte{userFilesPart: files})
+	_, conflict, err := s.store.putLayerPartWith("config", v, meta, also)
 	if err == nil && conflict {
 		err = errLayerChanged
 	}
 	if err == nil {
-		log.Printf("user layer: stored its config files apart (%d MB)", len(files)>>20)
+		log.Printf("user layer: stored its config files apart (%d MB)", len(also[userFilesPart])>>20)
 	}
 	return err
 }
 
-// splitLayer is l's parts as stored: the layer without its files, and the files.
-func splitLayer(l api.UserLayer) (meta, files []byte, err error) {
-	if files, err = json.Marshal(l.Files); err != nil {
+// splitLayer is l's parts as stored: the layer without its files, and the
+// parts beside it (its files, and their MCP config files apart).
+func splitLayer(l api.UserLayer) (meta []byte, also map[string][]byte, err error) {
+	set, err := agents.Load(l.Adapters)
+	if err != nil {
+		return nil, nil, err
+	}
+	files, err := json.Marshal(l.Files)
+	if err != nil {
+		return nil, nil, err
+	}
+	mcp, err := json.Marshal(mcpFilesOf(l, set))
+	if err != nil {
 		return nil, nil, err
 	}
 	l.Files = nil
 	meta, err = json.Marshal(l)
-	return meta, files, err
+	return meta, map[string][]byte{userFilesPart: files, userMCPPart: mcp}, err
 }
 
 // adapters is the adapters whose logins credential profiles hold: every one but
@@ -165,11 +220,11 @@ func (s *Server) putUserLayer(ctx context.Context, p api.UserPutConfigParams) (a
 	if _, err := agents.Load(p.Layer.Adapters); err != nil {
 		return api.UserState{}, err
 	}
-	meta, files, err := splitLayer(p.Layer)
+	meta, also, err := splitLayer(p.Layer)
 	if err != nil {
 		return api.UserState{}, err
 	}
-	v, conflict, err := s.store.putLayerPartWith("config", p.BaseVersion, meta, map[string][]byte{userFilesPart: files})
+	v, conflict, err := s.store.putLayerPartWith("config", p.BaseVersion, meta, also)
 	if err != nil {
 		return api.UserState{}, err
 	}

@@ -213,7 +213,7 @@ git config --global --get-all credential.https://github.com.helper >/dev/null &&
 // once. Writes to one box are ordered, so the last one has the latest account.
 func (s *Server) writeGitHub(ctx context.Context, w *workerConn, box string, fresh, proxied bool) error {
 	defer s.githubWrites.lock(box)()
-	l, _, err := s.userLayer()
+	l, _, err := s.userLayerMeta()
 	if err != nil {
 		return err
 	}
@@ -454,7 +454,7 @@ func (s *Server) addGitHubAccount(ctx context.Context, token string) (api.GitHub
 	if u.Login == "" || strings.ContainsAny(u.Login, " /:\r\n") {
 		return api.GitHubSignIn{}, errors.New("GitHub didn't say whose login this is")
 	}
-	l, _, err := s.userLayer()
+	l, _, err := s.userLayerMeta()
 	if err != nil {
 		return api.GitHubSignIn{}, err
 	}
