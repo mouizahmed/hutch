@@ -60,7 +60,7 @@ Machines of different runtimes can work together: boxes are placed on any machin
 
 Boxes never hold your real logins. When you sign in with `hutch login`, the tokens stay on the machine, encrypted, and each box gets placeholders in their place.
 
-A box's HTTPS traffic goes through the **keys proxy** on its machine. When a request goes to one of an agent's own hosts, like `anthropic.com` for Claude, the proxy swaps the placeholder for the real token. Toward any other host, the placeholder is passed on unchanged and authenticates nothing. Token refreshes happen on the lead, one at a time per login, so one box refreshing a login doesn't sign the others out.
+A box's HTTPS traffic goes through the **keys proxy** on its machine. When a request goes to a granted credential's allowed host, like `api.anthropic.com` for an Anthropic key, the proxy swaps the placeholder for the real token. Toward any other host, the placeholder is passed on unchanged and authenticates nothing. Token refreshes happen on the lead, one at a time per login, so one box refreshing a login doesn't sign the others out.
 
 This keeps a login from being copied out of a box, but a box can still use it while it runs, for whatever the account allows. See [agents, logins, and MCPs](agents.md) and the [security model](security.md#credentials).
 

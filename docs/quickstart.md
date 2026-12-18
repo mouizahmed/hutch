@@ -29,13 +29,14 @@ Setup ends with `hutch doctor`. Every line should pass, or say how to fix it.
 ## Sign in
 
 ```sh
-hutch login claude gh      # or: hutch login codex gh
+hutch login anthropic      # or: hutch login openai
+hutch login gh
 hutch user sync            # review, then apply
 ```
 
 Each login opens the tool's own sign-in. `gh` lets boxes clone private GitHub repositories and push; run it again to add another [GitHub account](agents.md#github-accounts). Sync copies your agent config, like `CLAUDE.md` and MCP servers, into every new box; read its preview before applying. See [agents, logins, and MCPs](agents.md).
 
-Check: `hutch user status` shows each login as signed in.
+Check: `hutch auth status` shows provider credentials and accounts.
 
 ## Set up your project
 

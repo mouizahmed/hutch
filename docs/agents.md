@@ -5,22 +5,25 @@ Hutch runs each agent's own CLI in a box, as you would on your computer. This pa
 ## Log in
 
 ```sh
-hutch login claude gh      # or codex, or any of them
+hutch login anthropic       # Claude subscription; openai for ChatGPT, google for Antigravity
+hutch auth set openrouter   # enter one provider API key
+hutch auth status           # providers, credentials, accounts and agents
 ```
 
-The machine signs in to each provider itself, with the tool's own sign-in: GitHub, Codex and OpenCode show a code to enter on their site, and Claude and Antigravity (`agy`) give you a link, then take the code it shows, pasted back. No box is involved. Hutch keeps the login on the machine, encrypted, and writes the tool's own login files into boxes. With no names, `hutch login` signs in whatever isn't signed in yet. The web console's Agents page does the same.
+A provider is where model requests go. Its API key is stored once per credential profile and shared by agents that can use it. Sign-ins belong to providers too: Anthropic's Claude sign-in is for Claude, OpenAI's ChatGPT sign-in is shared by Codex and OpenCode, and Google's sign-in is for Antigravity. Agent names such as `claude`, `codex`, `opencode` and `agy` are sign-in aliases. `hutch login gh` manages [GitHub accounts](#github-accounts) separately.
 
-`hutch login opencode` signs OpenCode in with a ChatGPT subscription, through the same OpenAI sign-in as Codex. OpenCode keeps logins in its database, so a box imports the login (as `hutch-openai`, its active OpenAI login) when an OpenCode terminal or run starts. OpenCode's API keys stay beside it.
+The machine performs sign-in and seals credentials. Granted boxes receive placeholders, and the keys proxy substitutes the real credentials only toward their allowed hosts. Refreshes happen on the machine. See [security](security.md#credentials) for the limits of this protection. The console's Agents page manages the same credentials under **Providers**.
 
-An agent without a sign-in Hutch knows, such as pi or one you add, uses an API key instead: `hutch auth set <agent>`.
+| Provider | Native agents | Agents using an endpoint |
+| --- | --- | --- |
+| `anthropic` | Claude, OpenCode, pi | — |
+| `openai` | Codex, OpenCode, pi | — |
+| `google` | Antigravity, OpenCode, pi | Codex |
+| `openrouter` | OpenCode, pi | Claude, Codex |
+| `xai` | OpenCode, pi | Codex |
+| `mistral` | OpenCode, pi | Codex |
 
-`hutch auth status` shows who each login is for in its ACCOUNT column, and the console shows it on the login's row.
-
-Every box gets the logins, but never the real tokens. A box holds placeholders, and a proxy on the machine swaps them for the real credentials only in requests to that agent's own hosts, such as `anthropic.com` for Claude. Refreshes happen on the machine, so one box refreshing a login doesn't sign the others out. See the [security model](security.md#credentials) for what this protects and what it doesn't.
-
-`gh` signs in to a [GitHub account](#github-accounts), which gives boxes Git access to your repositories, as private projects need, and the `gh` command.
-
-To sign in again, for a different account or after a provider revokes the login, run `hutch login <agent>` again.
+Native agents use their provider integration; endpoint agents use a compatible protocol and the provider's API key. Subscription sign-ins are restricted to the agents above, even when another agent can use the provider's endpoint.
 
 ### GitHub accounts
 
@@ -45,13 +48,13 @@ To give a box no GitHub at all, leave `gh` out of the [`credentials` setting](co
 
 ### Credential profiles
 
-A credential profile is a whole set of agent logins: sign-ins, API keys, custom providers, and optionally a default agent and each agent's default model. GitHub is apart from them, so a project's profile and its GitHub account change independently. A machine starts with one, `default`. Make others for work and personal accounts, or for CI:
+A credential profile holds provider sign-ins, API keys and custom providers, and optionally a default agent and each agent's default provider and model. GitHub is apart from them, so a project's profile and its GitHub account change independently. A machine starts with one, `default`. Make others for work and personal accounts, or for CI:
 
 ```sh
 hutch auth profile new work                                # --copy-from default copies its API keys, providers and defaults
-hutch login claude --profile work
-hutch auth set codex --profile work
-hutch auth profile set work --default-agent codex --model codex=gpt-6.1-sol
+hutch login anthropic --profile work
+hutch auth set openai --profile work
+hutch auth profile set work --default-agent codex --model codex=gpt-6.1-sol --provider codex=openai
 hutch auth profile list                                    # * marks the default profile
 hutch new --profile work "Fix the flaky login test"
 ```
@@ -62,36 +65,22 @@ A box takes the profile `--profile` names, else its fork source's, else its proj
 
 `--copy-from` never copies OAuth sign-ins, so two profiles don't share, and race to rotate, one refresh token. A box forked into another profile loses the login files of the first. `hutch auth profile rename` moves a profile's logins, boxes, projects and GitHub accounts together; `hutch auth profile rm` deletes a profile and its logins, but not the default one or one that boxes, projects or GitHub accounts still take.
 
-#### Switch between a sign-in and an API key
+#### Choose a provider and account
 
-Claude, Codex, and Antigravity can keep a sign-in and an API key in the same profile. The one you add or update last becomes active. Boxes get the active sign-in's login files or the active key's environment variable. The profile keeps both, and `hutch auth status` marks the active one with `*` in the ACTIVE column.
+Each agent has a default provider in a profile. Set it with `hutch auth profile set work --provider claude=openrouter`, or choose one for a thread or run with `--provider openrouter`. Hutch uses a native integration when the agent declares one, otherwise a compatible endpoint, and rejects unsupported combinations. For pi and OpenCode, a provider prefix in `--model` implies the provider and must agree with an explicit `--provider`. Without either choice Hutch uses the profile's agent default; if it no longer resolves, the agent uses its own credentials.
 
-```sh
-hutch auth status --profile work
-hutch auth use claude api-key --profile work
-hutch auth use claude sign-in --profile work --restart
-hutch auth rm claude --api-key --profile work
-```
+A provider may have both an API key and sign-ins. The key is shared by supported agents; subscriptions are used only by their supported agents. Adding or updating a credential can change which method an agent uses. The provider default chooses where requests go; it does not select an account. `hutch auth status` shows the credentials and active accounts.
 
-The Agents page in the console shows the same selection and lets you switch. New terminals use the newly active credential. Hutch lists running agents' terminals that need a restart. With `--restart`, each opens its conversation picker in a replacement terminal. Open shells retain their original environment, and sleeping boxes pick up the change when they wake. Removing the active API key activates the stored sign-in.
-
-#### Keep several sign-ins
-
-Claude, Codex, Antigravity, and OpenCode (its ChatGPT sign-in) can keep a sign-in to each of several accounts in a profile, such as a personal and a work Claude subscription. `hutch login claude` with another account adds it beside the stored ones and makes it active; signing in again to a stored account updates that one. Accounts are told apart by what the provider says: the email, login or account ID in the ACCOUNT column of `hutch auth status`, which lists every sign-in and marks the active one.
+Sign in again to add another account, or update an existing one. Select or remove an account by its displayed identity:
 
 ```sh
-hutch auth status --profile work
-hutch auth use claude work@example.com --profile work   # switch by account
-hutch auth rm claude --account me@example.com --profile work
+hutch login anthropic --profile work
+hutch auth use anthropic work@example.com --profile work
+hutch auth rm anthropic --account me@example.com --profile work
+hutch auth rm anthropic --api-key --profile work
 ```
 
-`sign-in` in `hutch auth use` is the active sign-in. Removing the active sign-in makes another stored one active. Only the active sign-in is refreshed; another one is refreshed when it becomes active again, if it's due.
-
-Switching from one sign-in to another is live. Boxes only hold placeholders, so the keys proxy swaps in the other account's tokens: a running Claude uses the other account on its next request, with no restart. Running boxes' login files are rewritten to name the other account, and Claude Code re-reads them, so its `/status` shows the other account too. Claude Code asks before a conversation started under one account goes on under another; boxes' `~/.claude.json` approves moves between the profile's Claude sign-ins (`approvedAccountMoves`), so it doesn't ask. Codex and OpenCode are switched live too. OpenCode's API keys stay in use beside whichever ChatGPT sign-in is active, so `hutch auth use opencode <account>` only switches accounts. Codex sends its ChatGPT account ID from `auth.json` with each request, and a running Codex never loads another account's `auth.json`, so the keys proxy sends the active sign-in's account ID in its place; OpenCode sends the one stored with its sign-in, and gets the same. Running boxes keep their Codex files, because Codex saves a token refresh only over the `auth.json` it loaded; until a box next wakes, Codex's own display there names the account it started with. Antigravity's token file names its account, so for it a switch rewrites boxes' login files and lists the terminals to restart, as a switch to the API key does. Switching between a sign-in and the API key always rewrites boxes' files, as above.
-
-The Agents page in the console lists the same sign-ins, switches between them, signs in to another account, and removes one.
-
-OpenCode and pi retain simultaneous credentials for their providers.
+Switching accounts updates running boxes. Claude, Codex and OpenCode can switch live; Antigravity may need its terminal restarted. Hutch reports affected terminals and `--restart` restarts them on their conversation picker. Open shells retain their original environment; sleeping boxes pick up changes on wake. The console's Providers section also manages accounts and keys.
 
 #### Move a box to another profile
 
@@ -110,7 +99,7 @@ Logins from before credential profiles, including `<agent>:<name>` ones like `cl
 
 ### Antigravity CLI
 
-Sign in with a Google account using `hutch login agy`, or seal a Gemini API key with `hutch auth set agy`. With a Google account, boxes get `~/.gemini/antigravity-cli/antigravity-oauth-token` with placeholders for both tokens, the proxy swaps the real access token only toward Antigravity's Google hosts (`daily-cloudcode-pa.googleapis.com`, `cloudcode-pa.googleapis.com`, `aicode.googleapis.com` for its settings, `oauth2.googleapis.com` for its refresh, and only `/oauth2/` on `www.googleapis.com` for its account lookup), and the machine refreshes the login. With an API key, boxes get a placeholder in `GEMINI_API_KEY` (swapped only toward `generativelanguage.googleapis.com`) and `modelProvider = "gemini"` in `settings.json`. Antigravity keeps conversations in SQLite databases, so they stay in the box: `hutch cloud` and `hutch local` don't move them. `hutch models` lists the IDs `--model` takes.
+Sign in with a Google account using `hutch login google`, or seal a Gemini API key with `hutch auth set google`. With a Google account, boxes get `~/.gemini/antigravity-cli/antigravity-oauth-token` with placeholders for both tokens, the proxy swaps the real access token only toward Antigravity's Google hosts (`daily-cloudcode-pa.googleapis.com`, `cloudcode-pa.googleapis.com`, `aicode.googleapis.com` for its settings, `oauth2.googleapis.com` for its refresh, and only `/oauth2/` on `www.googleapis.com` for its account lookup), and the machine refreshes the login. With an API key, boxes get a placeholder in `GEMINI_API_KEY` (swapped only toward `generativelanguage.googleapis.com`) and `modelProvider = "gemini"` in `settings.json`. Antigravity keeps conversations in SQLite databases, so they stay in the box: `hutch cloud` and `hutch local` don't move them. `hutch models` lists the IDs `--model` takes.
 
 ### Which models
 
@@ -125,20 +114,20 @@ A custom provider's list is its own model IDs. OpenCode and pi name a model with
 
 ### Custom providers
 
-In the console, open **Agents → Custom provider** and enter a name, protocol,
-HTTPS base URL, and API key. Use the base URL for the protocol your agent speaks.
+In the console, open **Agents → Providers** and add a custom provider with a name, protocol, HTTPS base URL and API key. Or use the CLI:
 
-| Gateway | Anthropic base URL | OpenAI base URL |
-| --- | --- | --- |
-| OpenRouter | `https://openrouter.ai/api` | `https://openrouter.ai/api/v1` |
-| Vercel AI Gateway | `https://ai-gateway.vercel.sh` | `https://ai-gateway.vercel.sh/v1` |
-| DeepSeek | `https://api.deepseek.com/anthropic` | `https://api.deepseek.com` |
+```sh
+hutch auth provider add gateway --protocol openai --base-url https://ai-gateway.vercel.sh/v1
+hutch auth provider ls
+hutch new --agent codex --provider gateway "Review this change"
+hutch auth provider rm gateway
+```
 
-With `--provider`, Pi requires `--model` with an ID in the provider's format, such as `openai/gpt-4o-mini` for OpenRouter. Hutch adds a `hutch-<name>` entry to `~/.pi/agent/models.json` with the provider URL, selected model, and a keys-proxy placeholder. Pi's built-in provider settings stay intact. Antigravity talks only to Google and refuses custom providers before creating a box or starting a terminal.
+Vercel AI Gateway, DeepSeek and LiteLLM can be configured as custom providers. OpenRouter is built in. Choose a base URL for a protocol the agent supports. Pi requires `--model` with a custom provider; Hutch adds a `hutch-<name>` entry to `~/.pi/agent/models.json`. Antigravity accepts only Google and refuses custom providers.
 
 ### Which boxes get which logins
 
-`credentials` decides which of its profile's logins a project's boxes get; `["*"]`, the default, means all of them. A project can ask for less in its `hutch.toml`; it can't grant itself more than your own config allows. See [configuration](configuration.md#grants).
+`credentials` decides which logins a project's boxes get; agent grants can also grant keys for their native providers, and custom providers use `provider/<name>`. Provider credentials come from the box's profile; `["*"]`, the default, means all of them. A project can ask for less in its `hutch.toml`; it can't grant itself more than your own config allows. See [configuration](configuration.md#grants).
 
 ## Bring your config
 
@@ -233,6 +222,6 @@ Optional metadata returned by `GET /v1/agents`:
 - `providers` maps built-in provider IDs to the credential kinds the agent supports natively, for example `providers = { anthropic = ["key", "sign-in"] }`.
 - `protocols` lists the wire protocols for generic endpoints, for example `protocols = ["anthropic", "openai"]`.
 
-For an agent that accepts multiple API keys, add an `[api_keys.<slot>]` table for each key, with its `env` and `hosts`. The console shows slots in declaration order. A slot can set an optional `label` for its row and a `key_url` for the **Get a key** link. By default, the row uses the slot name and has no link.
+Declare native providers in `providers` and compatible endpoint protocols in `protocols`. Hutch shares each built-in provider key across the agents that support it.
 
 A custom agent runs and signs in like a built-in one. Moving its conversation with `hutch cloud` and `hutch local` needs a transcript format Hutch reads: Claude Code's, Codex's, OpenCode's or pi's. OpenCode keeps sessions in a database, so they move through its own export and import: that needs `curl` and the same OpenCode major version on both sides, since OpenCode 1 and 2 can't import each other's sessions. Boxes install OpenCode 2.
