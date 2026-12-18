@@ -72,8 +72,8 @@ func (s *Server) agentSetKey() (string, error) {
 	install, _ := s.agentsToInstall(set)
 	parts := make([]string, 0, len(install))
 	for _, a := range install {
-		parts = append(parts, a.Name+"\x00"+a.Install)
-		if a.Name == "claude" {
+		parts = append(parts, fmt.Sprintf("%s\x00%s\x00%t", a.Name, a.Install, a.RestoreClaudePlugins))
+		if a.RestoreClaudePlugins {
 			for _, f := range l.Files[a.Name] {
 				if claudePluginRecord(f) {
 					parts = append(parts, fmt.Sprintf("%s\x00%x", f.Path, sha256.Sum256(f.Data)))

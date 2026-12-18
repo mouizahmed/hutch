@@ -424,9 +424,8 @@ func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, s
 		}
 	}
 	for _, a := range toInstall {
-		if a.Name == "claude" {
+		if a.RestoreClaudePlugins {
 			s.restoreClaudePlugins(ctx, w, box, l.Files[a.Name], stdout, stderr)
-			break
 		}
 	}
 	return nil

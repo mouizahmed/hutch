@@ -110,9 +110,11 @@ type Adapter struct {
 	// from user sync, including when another adapter links to them. A /**/
 	// between a directory and a filename pattern also matches descendants.
 	ConfigExclude []string `toml:"config_exclude"`
-	MCP           *MCP     `toml:"mcp"`
-	Transcript    string   `toml:"transcript"`
-	Seed          []Seed   `toml:"seed"`
+	// RestoreClaudePlugins restores synced Claude plugin records after installation.
+	RestoreClaudePlugins bool   `toml:"restore_claude_plugins"`
+	MCP                  *MCP   `toml:"mcp"`
+	Transcript           string `toml:"transcript"`
+	Seed                 []Seed `toml:"seed"`
 
 	// NoCustomProviders opts out of --provider. Empty Protocols alone allows any protocol.
 	NoCustomProviders bool `toml:"no_custom_providers"`
