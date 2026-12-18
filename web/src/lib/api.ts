@@ -789,6 +789,7 @@ export interface UserLayerAdapter {
     file: string;
     key: string;
     secret_fields: string[];
+    fields: { url?: string; headers?: string; bearer_env?: string; enabled?: string; type?: string };
     servers: Array<{ name: string; config: Record<string, unknown>; sealed?: string[] }>;
   };
 }

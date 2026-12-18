@@ -58,10 +58,11 @@ type mcpServerView struct {
 }
 
 type userMCPView struct {
-	File         string          `json:"file"`
-	Key          string          `json:"key"`
-	SecretFields []string        `json:"secret_fields"`
-	Servers      []mcpServerView `json:"servers"`
+	File         string           `json:"file"`
+	Key          string           `json:"key"`
+	SecretFields []string         `json:"secret_fields"`
+	Fields       agents.MCPFields `json:"fields"`
+	Servers      []mcpServerView  `json:"servers"`
 }
 
 type userAdapterView struct {
@@ -208,7 +209,7 @@ func (s *Server) httpUserGet(w http.ResponseWriter, r *http.Request, _ *api.APIT
 		}
 		if a.MCP != nil {
 			path := mcpConfigFile(a.MCP, l.Files[a.Name])
-			mv := &userMCPView{File: path, Key: a.MCP.Key, SecretFields: a.MCP.SecretFields(), Servers: []mcpServerView{}}
+			mv := &userMCPView{File: path, Key: a.MCP.Key, Fields: a.MCP.Fields, SecretFields: a.MCP.SecretFields(), Servers: []mcpServerView{}}
 			var sealed map[string]any
 			if files := mcpSec[a.Name]; len(files) > 0 {
 				if i := fileAt(files, path); i >= 0 {

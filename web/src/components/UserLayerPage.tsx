@@ -672,15 +672,11 @@ function FileEditor({
   );
 }
 
-function serverTemplate(adapter: string) {
-  return adapter === "codex"
-    ? { command: "npx", args: ["-y", "some-mcp-server"], env: { API_KEY: "" } }
-    : {
-        type: "stdio",
-        command: "npx",
-        args: ["-y", "some-mcp-server"],
-        env: { API_KEY: "" },
-      };
+function serverTemplate(adapter: UserLayerAdapter) {
+  const template: Record<string, unknown> = { command: "npx", args: ["-y", "some-mcp-server"], env: { API_KEY: "" } };
+  const typeField = adapter.mcp?.fields?.type;
+  if (typeField) template[typeField] = "stdio";
+  return template;
 }
 
 /** Adds or edits one MCP server as JSON; hutchd seals its secret fields. */
@@ -700,7 +696,7 @@ function MCPServerModal({
   const existing = adapter.mcp?.servers.find((s) => s.name === name);
   const [serverName, setServerName] = useState(name ?? "");
   const [json, setJSON] = useState(
-    JSON.stringify(existing?.config ?? serverTemplate(adapter.name), null, 2),
+    JSON.stringify(existing?.config ?? serverTemplate(adapter), null, 2),
   );
   const { busy, error, setError, run } = useAction();
   const secretFields = adapter.mcp?.secret_fields ?? [];

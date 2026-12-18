@@ -74,6 +74,10 @@ func TestHTTPUserLayerEditor(t *testing.T) {
 		t.Fatal("no claude adapter")
 		return userAdapterView{}
 	}
+	get()
+	if got := claude().MCP.Fields.Type; got != "type" {
+		t.Fatalf("MCP type field = %q, want type", got)
+	}
 	server := func(name string) *mcpServerView {
 		for _, sv := range claude().MCP.Servers {
 			if sv.Name == name {
