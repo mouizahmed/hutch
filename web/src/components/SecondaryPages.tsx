@@ -42,6 +42,8 @@ import {
   type WorkerMetricSample,
   WEBHOOK_EVENTS,
   errText,
+  type AgentInfo,
+  type Provider,
 } from "../lib/api";
 import { copyText } from "../lib/clipboard";
 import { useLoad, type Load } from "../lib/hooks";
@@ -1612,11 +1614,17 @@ export function AgentsPage({
   // Loaded apart from the page: listing models can take a while, and only the
   // default-model menus need them. null while loading; [] when it fails.
   const [modelLists, setModelLists] = useState<ModelProvider[] | null>(null);
+  // The page loads in one wave: with no profile chosen yet it asks for the
+  // default profile's, alongside the profile list, and doesn't ask again once
+  // that list names the same profile.
+  const loaded = useRef<{ profile: string; models: boolean } | null>(null);
+  const page = useRef<{ profile: string; providers: Provider[]; agents: AgentInfo[] } | null>(null);
+  const refetch = useRef(false);
   useEffect(() => {
-    if (!profile) return;
+    if (profile && loaded.current?.profile === profile && loaded.current.models) return;
     let live = true;
     setModelLists(null);
-    api.listModels(profile).then(
+    api.listModels(profile || undefined).then(
       (res) => live && setModelLists(res.providers),
       () => live && setModelLists([]),
     );
@@ -1627,28 +1635,34 @@ export function AgentsPage({
   // Each part fails alone (to empty), so the page always loads.
   const [state, load] = useLoad(
     async () => {
-      if (!profile) return null;
+      const prev = page.current;
+      if (prev && profile && prev.profile === profile && !refetch.current) return prev;
+      refetch.current = false;
       const [providerRes, agentList] = await Promise.all([
-        api.listProviders(profile), api.listAgents(profile),
+        api.listProviders(profile), api.listAgents(profile || undefined),
       ]);
-      return { providers: providerRes.providers, agents: agentList };
-
+      loaded.current = { profile: providerRes.profile, models: true };
+      page.current = { profile: providerRes.profile, providers: providerRes.providers, agents: agentList };
+      return page.current;
     },
     [profile],
     "Failed to load logins",
   );
   // Only the first load shows skeletons; a refresh after a change keeps the page.
-  const loading = (state.status === "loading" && !state.data) || !profile;
+  const loading = state.status === "loading" && !state.data;
   const { providers = [], agents = [] } = state.data ?? {};
+  // The profile the page shows: the chosen one, or the default it loaded.
+  const shown = profile || state.data?.profile || "";
   const refreshAgents = async () => {
+    refetch.current = true;
     await load();
-    api.listModels(profile).then(res => setModelLists(res.providers), () => setModelLists([]));
+    api.listModels(shown).then(res => setModelLists(res.providers), () => setModelLists([]));
   };
 
   const setDefaultAgent = async (name: string) => {
     try {
-      await api.updateProfile(profile, { default_agent: name });
-      onNotify(`${name} is now ${profile}'s default agent`);
+      await api.updateProfile(shown, { default_agent: name });
+      onNotify(`${name} is now ${shown}'s default agent`);
       await load();
     } catch (err) {
       onNotify(errText(err, "Failed to set the default agent"));
@@ -1656,8 +1670,8 @@ export function AgentsPage({
   };
   const setDefaultModel = async (name: string, model: string) => {
     try {
-      await api.updateProfile(profile, { models: { [name]: model } });
-      onNotify(model ? `${name} now runs ${model} by default in ${profile}` : `${name} runs its own default model in ${profile}`);
+      await api.updateProfile(shown, { models: { [name]: model } });
+      onNotify(model ? `${name} now runs ${model} by default in ${shown}` : `${name} runs its own default model in ${shown}`);
       await load();
     } catch (err) {
       onNotify(errText(err, "Failed to set the default model"));
@@ -1669,11 +1683,11 @@ export function AgentsPage({
     <div className="w-full space-y-6">
       {addingProvider && (
         <SealAuthModal
-          profile={profile}
+          profile={shown}
           onClose={() => setAddingProvider(false)}
           onSealed={(entry) => {
             setAddingProvider(false);
-            onNotify(`Added ${entry.name} to ${profile}`);
+            onNotify(`Added ${entry.name} to ${shown}`);
             void refreshAgents();
           }}
         />
@@ -1681,11 +1695,11 @@ export function AgentsPage({
       {loggingIn !== null && (
         <OAuthLoginModal
           initialAdapter={loggingIn || undefined}
-          profile={profile}
+          profile={shown}
           onClose={() => setLoggingIn(null)}
           onDone={(entry) => {
             setLoggingIn(null);
-            onNotify(`Logged in ${entry.name} in ${profile}`);
+            onNotify(`Logged in ${entry.name} in ${shown}`);
             void refreshAgents();
           }}
         />
@@ -1715,7 +1729,7 @@ export function AgentsPage({
 
       {state.status === "error" && <div className="text-err">{state.error}</div>}
       {!loading && <AgentsAuthCards
-        agents={agents} providers={providers} profile={profile} modelLists={modelLists}
+        agents={agents} providers={providers} profile={shown} modelLists={modelLists}
         onLogin={setLoggingIn} onAddProvider={() => setAddingProvider(true)}
         onChanged={refreshAgents} onNotify={onNotify}
         onSetDefaultAgent={setDefaultAgent} onSetDefaultModel={setDefaultModel}

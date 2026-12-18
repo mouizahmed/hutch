@@ -434,13 +434,19 @@ func (s *Server) useProvider(ctx context.Context, p api.AuthUseParams) (any, err
 	}
 	restart := []api.Thread{}
 	if rewrite {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-		defer cancel()
-		s.pushKeys(ctx, nil)
-		restart, err = s.rewriteAuthBoxes(ctx, profile, a.Name)
-		if err != nil {
-			return nil, fmt.Errorf("saved the default for %s in %s, but some boxes could not be updated: %w", a.Name, profile, err)
+		if restart, err = s.selectionThreads(profile, a.Name); err != nil {
+			return nil, err
 		}
+		// The choice is saved, and new boxes and launches read it. Running
+		// boxes are updated after answering, so the switch doesn't wait on them.
+		s.selectionPushes.Add(1)
+		go func() {
+			defer s.selectionPushes.Done()
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+			defer cancel()
+			s.pushKeys(ctx, nil)
+			s.pushSelectedAuth(ctx, profile, a.Name)
+		}()
 	}
 	return api.AuthUseResult{Profile: profile, Restart: restart}, nil
 }
@@ -474,7 +480,43 @@ func (s *Server) saveProviderSelection(profile string, a *agents.Adapter, choice
 	if !selectsAuthMethod(a) {
 		method = apiKeyMethod
 	}
+	prev, err := s.readAuthSelection(profile, a.Name)
+	if err != nil {
+		return false, err
+	}
+	if prev.Provider == choice.id && prev.Method == method {
+		return false, nil // unchanged: nothing to save or push
+	}
 	data, _ := json.Marshal(authSelection{Provider: choice.id, Method: method})
 	_, _, err = s.store.putLayerPart(activeAuthPart(profile, a.Name), -1, data)
-	return signIn && credential != "", err
+	// Boxes' files only change when the agent moves between its sign-in and its key.
+	return signIn && prev.Method != method, err
+}
+
+// selectionThreads is the running terminals of agent in boxes granted
+// profile's login for it: those a change of its credential reaches.
+func (s *Server) selectionThreads(profile, agent string) ([]api.Thread, error) {
+	boxes, err := s.store.boxes()
+	if err != nil {
+		return nil, err
+	}
+	restart := []api.Thread{}
+	for _, b := range boxes {
+		if b.State != api.BoxRunning {
+			continue
+		}
+		creds, err := s.store.boxCredentials(b.ID)
+		if err != nil {
+			return nil, err
+		}
+		if !granted(creds, profLogin(profile, agent)) {
+			continue
+		}
+		for _, t := range b.Threads {
+			if t.Agent == agent && t.State != api.ThreadExited {
+				restart = append(restart, t)
+			}
+		}
+	}
+	return restart, nil
 }

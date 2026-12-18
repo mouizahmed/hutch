@@ -65,6 +65,38 @@ func (s *Server) whoIs(ctx context.Context, viaNode bool, remoteAddr string) (*a
 	if s.whoIsFn != nil {
 		return s.whoIsFn(ctx, viaNode, remoteAddr)
 	}
+	key := fmt.Sprint(viaNode, " ", remoteAddr)
+	if ap, err := netip.ParseAddrPort(remoteAddr); err == nil {
+		key = fmt.Sprint(viaNode, " ", ap.Addr()) // the caller, not its ephemeral port
+	}
+	s.whoIsMu.Lock()
+	cached, ok := s.whoIsCache[key]
+	s.whoIsMu.Unlock()
+	if ok && time.Since(cached.at) < whoIsTTL {
+		return cached.who, nil
+	}
+	who, err := s.lookupWhoIs(ctx, viaNode, remoteAddr)
+	if err == nil {
+		s.whoIsMu.Lock()
+		if s.whoIsCache == nil || len(s.whoIsCache) > 1024 {
+			s.whoIsCache = map[string]whoIsEntry{}
+		}
+		s.whoIsCache[key] = whoIsEntry{who: who, at: time.Now()}
+		s.whoIsMu.Unlock()
+	}
+	return who, err
+}
+
+// whoIsTTL is how long a caller's Tailscale identity is reused: every console
+// request is checked, and asking tailscaled each time costs about 0.1 s.
+const whoIsTTL = 30 * time.Second
+
+type whoIsEntry struct {
+	who *apitype.WhoIsResponse
+	at  time.Time
+}
+
+func (s *Server) lookupWhoIs(ctx context.Context, viaNode bool, remoteAddr string) (*apitype.WhoIsResponse, error) {
 	lc := &local.Client{}
 	if viaNode {
 		s.tailnetMu.Lock()

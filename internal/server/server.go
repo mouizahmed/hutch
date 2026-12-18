@@ -179,6 +179,11 @@ type Server struct {
 	pushClient *http.Client
 	// whoIsFn stands in for Tailscale's WhoIs in tests (tailscale_auth.go).
 	whoIsFn whoIsFunc
+	// whoIsCache keeps callers' Tailscale identities for whoIsTTL.
+	whoIsMu    sync.Mutex
+	whoIsCache map[string]whoIsEntry
+	// selectionPushes tracks running boxes' updates after a credential switch.
+	selectionPushes sync.WaitGroup
 }
 
 type workerConn struct {

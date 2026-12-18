@@ -945,6 +945,7 @@ func TestClaudeHostLogin(t *testing.T) {
 	if _, err := s.useProvider(t.Context(), api.AuthUseParams{Name: "claude", Provider: "anthropic", Credential: "sign-in"}); err != nil {
 		t.Fatal(err)
 	}
+	s.selectionPushes.Wait()
 	// Boxes get the active sign-in as placeholders.
 	boxFiles, err := s.boxFiles([]string{"default:claude"})
 	if err != nil {
@@ -1205,6 +1206,7 @@ func TestAgyHostLogin(t *testing.T) {
 	if _, err := s.useProvider(t.Context(), api.AuthUseParams{Name: "agy", Provider: "google", Credential: "sign-in"}); err != nil {
 		t.Fatal(err)
 	}
+	s.selectionPushes.Wait()
 	// Boxes get placeholders only and settings.json clears modelProvider.
 	boxFiles, err := s.boxFiles([]string{"default:agy"})
 	if err != nil {

@@ -46,10 +46,22 @@ func TestAuthUseRewritesRunningBoxes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		m.s.selectionPushes.Wait()
 		return result.(api.AuthUseResult)
 	}
 	selectProvider("key")
 	check("b1", true)
+	// Choosing the same provider and credential again saves and pushes nothing.
+	before, err := m.s.store.layerPart(activeAuthPart("work", "claude"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := selectProvider("key"); len(got.Restart) != 0 {
+		t.Fatalf("unchanged choice asked to restart %+v", got.Restart)
+	}
+	if after, err := m.s.store.layerPart(activeAuthPart("work", "claude")); err != nil || after.version != before.version {
+		t.Fatalf("unchanged choice rewrote the selection: version %d -> %d, %v", before.version, after.version, err)
+	}
 	if got := m.read("b1", ".claude.json"); !strings.Contains(got, `"dark"`) {
 		t.Fatalf("Claude's settings were lost: %s", got)
 	}
@@ -89,6 +101,7 @@ func TestAuthUseRewritesRunningBoxes(t *testing.T) {
 		t.Fatalf("without admin: %d %s", resp.Code, resp.Body)
 	}
 	resp := request(http.MethodPut, "/v1/agents/claude/provider", use, "admin")
+	m.s.selectionPushes.Wait()
 	var switched api.AuthUseResult
 	if err := json.Unmarshal(resp.Body.Bytes(), &switched); resp.Code != http.StatusOK || err != nil {
 		t.Fatalf("switch = %d %s", resp.Code, resp.Body)
@@ -136,6 +149,7 @@ func TestActiveAPIKeyFilesForClaudeAndCodex(t *testing.T) {
 		if _, err := m.s.useProvider(ctx, api.AuthUseParams{Name: name, Profile: "work", Provider: provider, Credential: "key"}); err != nil {
 			t.Fatal(err)
 		}
+		m.s.selectionPushes.Wait()
 	}
 	m.box(t, "b1", "work:claude", "work:codex")
 	envValue := func(name string) string {

@@ -56,6 +56,7 @@ func TestOpenCodeChatGPTLogin(t *testing.T) {
 	if _, err := s.useProvider(ctx, api.AuthUseParams{Name: "opencode", Provider: "openai", Credential: "sign-in"}); err != nil {
 		t.Fatal(err)
 	}
+	s.selectionPushes.Wait()
 	// Boxes get the login in OpenCode's import format, with placeholders only.
 	files, err := s.boxFiles([]string{"default:*"})
 	if err != nil {
