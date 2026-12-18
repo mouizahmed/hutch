@@ -170,6 +170,7 @@ func TestCollectPortableConfig(t *testing.T) {
 	link(".claude/skills/linked-again", filepath.Join(home, "dotfiles/skill"))
 	link("dotfiles/skill/back", ".")
 	link(".claude/skills/cycle", "cycle")
+	link(".claude/skills/home-loop", "../..")
 	link(".claude/skills/outside", t.TempDir())
 	link(".claude/skills/credential", write(".codex/auth.json", "must not sync"))
 	link(".claude/skills/state", write(".pi/agent/models.json", "must not sync"))
@@ -184,7 +185,7 @@ func TestCollectPortableConfig(t *testing.T) {
 			if _, duplicate := got[f.Path]; duplicate {
 				t.Errorf("duplicate path %s", f.Path)
 			}
-			if strings.HasSuffix(f.Path, "/bin/run") && f.Mode != 0o700 {
+			if runtime.GOOS != "windows" && strings.HasSuffix(f.Path, "/bin/run") && f.Mode != 0o700 {
 				t.Errorf("mode of %s = %o", f.Path, f.Mode)
 			}
 			got[f.Path] = string(f.Data)
@@ -205,7 +206,7 @@ func TestCollectPortableConfig(t *testing.T) {
 		t.Errorf("synced files = %v, want %v", got, want)
 	}
 	warnings := strings.Join(c.warnings, "\n")
-	for _, expected := range []string{"linked/back: symlink loop", "cycle: cannot resolve path", "outside: symlink leaves home"} {
+	for _, expected := range []string{"linked/back: symlink loop", "home-loop: symlink loop", "cycle: cannot resolve path", "outside: symlink leaves home"} {
 		if !strings.Contains(warnings, expected) {
 			t.Errorf("missing warning %q in %q", expected, warnings)
 		}

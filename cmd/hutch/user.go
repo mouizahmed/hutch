@@ -282,7 +282,7 @@ func readLocal(root *os.Root, src agents.Source, warnings *[]string) ([]guestpro
 		if skipLocal(target) {
 			return nil
 		}
-		if active[target] {
+		if target == "." || active[target] || strings.HasPrefix(name, target+"/") {
 			*warnings = append(*warnings, fmt.Sprintf("skipping ~/%s: symlink loop", name))
 			return nil
 		}
