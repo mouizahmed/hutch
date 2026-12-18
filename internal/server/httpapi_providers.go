@@ -148,16 +148,35 @@ func (s *Server) providerOf(profile, name string) (api.Provider, error) {
 	return api.Provider{}, rpc.Errorf(rpc.NotFound, "no provider %q", name)
 }
 
-func (s *Server) httpProviderList(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	prof, err := s.resolveProfile(strings.TrimSpace(r.URL.Query().Get("profile")))
+// allowedProfile is the credential profile a request names ("" is the default),
+// when its token may use it.
+func (s *Server) allowedProfile(r *http.Request, name string) (string, error) {
+	prof, err := s.resolveProfile(strings.TrimSpace(name))
 	if err == nil {
 		err = s.allowProfile(r.Context(), prof)
+	}
+	return prof, err
+}
+
+// answerProvider answers a change to a provider with its status, or with err.
+func (s *Server) answerProvider(w http.ResponseWriter, status int, profile, name string, err error) {
+	var out api.Provider
+	if err == nil {
+		out, err = s.providerOf(profile, name)
 	}
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	res, err := s.providerStatus(prof)
+	writeJSON(w, status, out)
+}
+
+func (s *Server) httpProviderList(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	prof, err := s.allowedProfile(r, r.URL.Query().Get("profile"))
+	var res api.ProvidersResult
+	if err == nil {
+		res, err = s.providerStatus(prof)
+	}
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -182,22 +201,10 @@ func (s *Server) httpProviderAdd(w http.ResponseWriter, r *http.Request, _ *api.
 		writeErr(w, rpc.Errorf(rpc.Invalid, "%v", err))
 		return
 	}
-	if rec.Profile, err = s.resolveProfile(p.Profile); err == nil {
-		err = s.allowProfile(r.Context(), rec.Profile)
-	}
-	if err == nil {
+	if rec.Profile, err = s.allowedProfile(r, p.Profile); err == nil {
 		err = s.storeProvider(r.Context(), rec, strings.TrimSpace(p.APIKey))
 	}
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	out, err := s.providerOf(rec.Profile, p.Name)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, out)
+	s.answerProvider(w, http.StatusCreated, rec.Profile, p.Name, err)
 }
 
 // httpProviderRm removes a custom provider and its key.
@@ -207,28 +214,20 @@ func (s *Server) httpProviderRm(w http.ResponseWriter, r *http.Request, _ *api.A
 		writeJSONError(w, http.StatusBadRequest, name+" is a built-in provider: remove its key with DELETE /v1/providers/"+name+"/key")
 		return
 	}
-	profile := strings.TrimSpace(r.URL.Query().Get("profile"))
-	prof, err := s.resolveProfile(profile)
+	prof, err := s.allowedProfile(r, r.URL.Query().Get("profile"))
+	var rec *authRecord
+	if err == nil {
+		s.keysMu.Lock()
+		rec, err = s.authRecord(prof, "provider/"+name)
+		s.keysMu.Unlock()
+	}
+	if err == nil && rec == nil {
+		err = rpc.Errorf(rpc.NotFound, "no custom provider %s in credential profile %s", name, prof)
+	}
+	if err == nil {
+		err = s.removeProvider(r.Context(), prof, name)
+	}
 	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	if err = s.allowProfile(r.Context(), prof); err != nil {
-		writeErr(w, err)
-		return
-	}
-	s.keysMu.Lock()
-	rec, err := s.authRecord(prof, "provider/"+name)
-	s.keysMu.Unlock()
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	if rec == nil {
-		writeJSONError(w, http.StatusNotFound, "no custom provider "+name+" in credential profile "+prof)
-		return
-	}
-	if err := s.removeProvider(r.Context(), prof, name); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -242,101 +241,70 @@ func (s *Server) httpProviderKeyPut(w http.ResponseWriter, r *http.Request, _ *a
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	prof, err := s.resolveProfile(p.Profile)
-	if err == nil {
-		err = s.allowProfile(r.Context(), prof)
-	}
+	prof, err := s.allowedProfile(r, p.Profile)
 	value := strings.TrimSpace(p.APIKey)
 	if err == nil {
 		if e := validateAPIKeyValue(value); e != nil {
 			err = rpc.Errorf(rpc.Invalid, "%v", e)
 		}
 	}
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	if builtin, ok := builtinProviderSpecs[name]; ok {
-		err = s.storeProviderKey(r.Context(), prof, name, value, slices.Clone(builtin.Hosts))
-	} else {
-		var rec *authRecord
-		if err == nil {
+	if err == nil {
+		if builtin, ok := builtinProviderSpecs[name]; ok {
+			err = s.storeProviderKey(r.Context(), prof, name, value, slices.Clone(builtin.Hosts))
+		} else {
+			var rec *authRecord
 			s.keysMu.Lock()
 			rec, err = s.authRecord(prof, "provider/"+name)
 			s.keysMu.Unlock()
-		}
-		if err == nil && (rec == nil || rec.Kind != "provider") {
-			err = rpc.Errorf(rpc.NotFound, "no provider %q", name)
-		}
-		if err == nil {
-			rec.Updated = time.Now().UTC()
-			err = s.storeProvider(r.Context(), *rec, value)
+			if err == nil && rec == nil {
+				err = rpc.Errorf(rpc.NotFound, "no provider %q", name)
+			}
+			if err == nil {
+				rec.Updated = time.Now().UTC()
+				err = s.storeProvider(r.Context(), *rec, value)
+			}
 		}
 	}
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	out, err := s.providerOf(prof, name)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
+	s.answerProvider(w, http.StatusOK, prof, name, err)
 }
 
 // httpProviderKeyRm removes a provider's key, so no agent still has one.
 func (s *Server) httpProviderKeyRm(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	name := r.PathValue("provider")
-	prof, err := s.resolveProfile(strings.TrimSpace(r.URL.Query().Get("profile")))
+	prof, err := s.allowedProfile(r, r.URL.Query().Get("profile"))
+	if err == nil {
+		if _, builtin := builtinProviderSpecs[name]; builtin {
+			err = s.removeProviderKey(r.Context(), prof, name)
+		} else {
+			err = s.removeCustomKey(r.Context(), prof, name)
+		}
+	}
+	s.answerProvider(w, http.StatusOK, prof, name, err)
+}
+
+// removeCustomKey removes a custom provider's key, and keeps the provider.
+func (s *Server) removeCustomKey(ctx context.Context, prof, name string) error {
+	s.keysMu.Lock()
+	rec, err := s.authRecord(prof, "provider/"+name)
+	if err == nil && rec == nil {
+		err = rpc.Errorf(rpc.NotFound, "no provider %q", name)
+	}
+	if err == nil {
+		var secs []keys.Secret
+		if secs, err = s.authSecrets(prof, rec.ID); err == nil && len(secs) == 0 {
+			err = rpc.Errorf(rpc.NotFound, "no key for provider %q", name)
+		}
+	}
+	if err == nil {
+		err = s.store.deleteLayerPart(authKeysPart(prof, rec.ID))
+	}
+	s.keysMu.Unlock()
 	if err != nil {
-		writeErr(w, err)
-		return
+		return err
 	}
-	if err = s.allowProfile(r.Context(), prof); err != nil {
-		writeErr(w, err)
-		return
-	}
-	if _, builtin := builtinProviderSpecs[name]; !builtin {
-		s.keysMu.Lock()
-		rec, e := s.authRecord(prof, "provider/"+name)
-		if e == nil && rec != nil && rec.Kind == "provider" {
-			var secs []keys.Secret
-			secs, e = s.authSecrets(prof, rec.ID)
-			if e == nil && len(secs) == 0 {
-				e = rpc.Errorf(rpc.NotFound, "no key for provider %q", name)
-			}
-			if e == nil {
-				e = s.store.deleteLayerPart(authKeysPart(prof, rec.ID))
-			}
-		} else if e == nil {
-			e = rpc.Errorf(rpc.NotFound, "no provider %q", name)
-		}
-		s.keysMu.Unlock()
-		if e != nil {
-			writeErr(w, e)
-			return
-		}
-		s.pushKeys(r.Context(), nil)
-		s.pushAuthEnv(r.Context(), profLogin(prof, rec.ID))
-		out, e := s.providerOf(prof, name)
-		if e != nil {
-			writeErr(w, e)
-			return
-		}
-		writeJSON(w, http.StatusOK, out)
-		return
-	}
-	if err := s.removeProviderKey(r.Context(), prof, name); err != nil {
-		writeErr(w, err)
-		return
-	}
-	out, err := s.providerOf(prof, name)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
+	s.pushKeys(ctx, nil)
+	s.pushAuthEnv(ctx, rec.grantLogin())
+	return nil
 }
 
 // removeProviderKey removes a built-in provider's key, and its placeholders
@@ -367,27 +335,21 @@ func (s *Server) removeProviderKey(ctx context.Context, prof, name string) error
 // that signs in to it or the one named. It's finished through
 // /v1/auth/oauth/{id}.
 func (s *Server) httpProviderOAuth(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	name := r.PathValue("provider")
 	p, err := decodeBody[api.ProviderOAuthParams](r, true)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	prof, err := s.resolveProfile(p.Profile)
+	prof, err := s.allowedProfile(r, p.Profile)
+	agent := ""
 	if err == nil {
-		err = s.allowProfile(r.Context(), prof)
+		agent, err = s.signInAgent(r.PathValue("provider"), p.Agent)
 	}
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	p.Profile = prof
-	agent, err := s.signInAgent(name, p.Agent)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	s.serveOAuthStart(w, r, api.AuthOAuthStartParams{Adapter: agent, Profile: p.Profile})
+	s.serveOAuthStart(w, r, api.AuthOAuthStartParams{Adapter: agent, Profile: prof})
 }
 
 // httpAgentProvider sets the agent's default provider and credential.
@@ -401,15 +363,11 @@ func (s *Server) httpAgentProvider(w http.ResponseWriter, r *http.Request, _ *ap
 		writeJSONError(w, http.StatusBadRequest, "provider is required")
 		return
 	}
-	prof, err := s.resolveProfile(p.Profile)
+	prof, err := s.allowedProfile(r, p.Profile)
+	var res api.AuthUseResult
 	if err == nil {
-		err = s.allowProfile(r.Context(), prof)
+		res, err = s.useProvider(r.Context(), prof, r.PathValue("agent"), p.Provider, p.Credential)
 	}
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	res, err := s.useProvider(r.Context(), prof, r.PathValue("agent"), p.Provider, p.Credential)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -444,19 +402,13 @@ func (s *Server) signInAgent(provider, agent string) (string, error) {
 func (s *Server) httpProviderSignInRemove(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	q := r.URL.Query()
 	agent, err := s.signInAgent(r.PathValue("provider"), q.Get("agent"))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	prof, err := s.resolveProfile(q.Get("profile"))
 	if err == nil {
-		err = s.allowProfile(r.Context(), prof)
+		var prof string
+		if prof, err = s.allowedProfile(r, q.Get("profile")); err == nil {
+			err = s.removeSignIn(r.Context(), prof, agent, q.Get("account"))
+		}
 	}
 	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	if err := s.removeSignIn(r.Context(), prof, agent, q.Get("account")); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -470,19 +422,13 @@ func (s *Server) httpProviderSignInUse(w http.ResponseWriter, r *http.Request, _
 		return
 	}
 	agent, err := s.signInAgent(r.PathValue("provider"), p.Agent)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	prof, err := s.resolveProfile(p.Profile)
+	var res api.AuthUseResult
 	if err == nil {
-		err = s.allowProfile(r.Context(), prof)
+		var prof string
+		if prof, err = s.allowedProfile(r, p.Profile); err == nil {
+			res, err = s.useAccount(r.Context(), prof, agent, p.Account)
+		}
 	}
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	res, err := s.useAccount(r.Context(), prof, agent, p.Account)
 	if err != nil {
 		writeErr(w, err)
 		return

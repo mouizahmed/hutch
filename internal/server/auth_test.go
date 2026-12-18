@@ -22,6 +22,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/mcpserver"
+	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 // tokenRequest reads a token request's fields, sent as a form or as JSON.
@@ -149,6 +150,9 @@ func TestProviderKeyProfilesAndEnv(t *testing.T) {
 	sealKey(t, s, "", "anthropic", "sk-ant-api03-real-rotated-secret-99999")
 	if after := boxEnv(t, s, "default:claude"); !slices.Equal(after, envWild) {
 		t.Fatalf("placeholder changed on rotation: got %v want %v", after, envWild)
+	}
+	if key, err := s.providerKey(defaultProfile, "anthropic"); err != nil || key.Value != "sk-ant-api03-real-rotated-secret-99999" {
+		t.Fatalf("rotated key = %q, %v", key.Value, err)
 	}
 
 	// Removing work's key leaves default's alone.
@@ -346,32 +350,17 @@ func TestRemoteGatewaySecretsSealedAndPlaceholdered(t *testing.T) {
 	}
 }
 
-func TestHostOAuthDeviceAndPKCEFlowEndToEnd(t *testing.T) {
+// A GitHub sign-in through the RPCs the CLI uses: start, then complete once the
+// user approved.
+func TestGitHubDeviceSignInOverRPC(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/device":
-			json.NewEncoder(w).Encode(map[string]any{
-				"device_code":      "dev-1",
-				"user_code":        "WXYZ-9876",
-				"verification_uri": "https://github.com/login/device",
-				"expires_in":       60,
-				"interval":         1,
-			})
+			json.NewEncoder(w).Encode(map[string]any{"device_code": "dev-1", "user_code": "WXYZ-9876",
+				"verification_uri": "https://github.com/login/device", "expires_in": 60, "interval": 1})
 		case "/token":
-			f := tokenRequest(r)
-			if f["grant_type"] == "authorization_code" {
-				json.NewEncoder(w).Encode(map[string]any{
-					"access_token":  "pkce_real_access_1234567890",
-					"refresh_token": "pkce_real_refresh_1234567890",
-					"expires_in":    7200,
-				})
-				return
-			}
-			json.NewEncoder(w).Encode(map[string]any{
-				"access_token": "gho_realdevicetoken1234567890",
-				"token_type":   "bearer",
-			})
+			json.NewEncoder(w).Encode(map[string]any{"access_token": "gho_realdevicetoken1234567890", "token_type": "bearer"})
 		}
 	}))
 	defer srv.Close()
@@ -379,13 +368,11 @@ func TestHostOAuthDeviceAndPKCEFlowEndToEnd(t *testing.T) {
 	s := newTestServer(t)
 	s.authHTTPClient = srv.Client()
 	ctx := context.Background()
-
-	// 1. Device flow for gh (zero scratch VM).
 	useOAuth(t, "gh", func(o *agents.OAuthSpec) { o.DeviceURL, o.TokenURL = srv.URL+"/device", srv.URL+"/token" })
 	startRaw, _ := json.Marshal(api.AuthOAuthStartParams{Adapter: "gh"})
 	resAny, err := s.githubOAuthStartRPC(ctx, startRaw, nil)
 	if err != nil {
-		t.Fatalf("githubOAuthStartRPC device: %v", err)
+		t.Fatalf("githubOAuthStartRPC: %v", err)
 	}
 	startRes := resAny.(api.AuthOAuthStartResult)
 	if startRes.UserCode != "WXYZ-9876" {
@@ -394,57 +381,15 @@ func TestHostOAuthDeviceAndPKCEFlowEndToEnd(t *testing.T) {
 	compRaw, _ := json.Marshal(api.AuthOAuthCompleteParams{SessionID: startRes.SessionID})
 	newFakeGitHub(t).users["gho_realdevicetoken1234567890"] = `{"id":11,"login":"alice"}`
 	if _, err := s.authOAuthComplete(ctx, compRaw, nil); err != nil {
-		t.Fatalf("authOAuthComplete device: %v", err)
+		t.Fatalf("authOAuthComplete: %v", err)
 	}
 	if a, err := s.githubAccounts(); err != nil || a.find("alice") == nil || a.find("alice").Secret.Real != "gho_realdevicetoken1234567890" {
 		t.Fatalf("GitHub accounts after the sign-in = %+v %v", a, err)
 	}
-
-	// 2. PKCE flow for claude in the work profile, with state validation.
-	if _, err := s.createProfile(ctx, api.ProfileParams{Name: "work"}); err != nil {
-		t.Fatal(err)
-	}
-	useOAuth(t, "claude", func(o *agents.OAuthSpec) {
-		o.ClientID, o.AuthURL, o.TokenURL, o.RedirectURI = "cid", srv.URL+"/authorize", srv.URL+"/token", "http://127.0.0.1:9999/cb"
-	})
-	pkceSess, pkceRes, err := s.startOAuth(ctx, api.AuthOAuthStartParams{Adapter: "claude", Profile: "work"})
-	if err != nil {
-		t.Fatalf("startOAuth pkce: %v", err)
-	}
-	if err := s.addOAuthSession(pkceSess); err != nil {
-		t.Fatal(err)
-	}
-	s.mu.Lock()
-	state := s.oauthSessions[pkceRes.SessionID].pkceSess.State
-	s.mu.Unlock()
-	pkceCompRaw, _ := json.Marshal(api.AuthOAuthCompleteParams{
-		SessionID:   pkceRes.SessionID,
-		CallbackURL: "http://127.0.0.1:9999/cb?code=abc123&state=" + state,
-	})
-	entryAny, err := s.authOAuthComplete(ctx, pkceCompRaw, nil)
-	if err != nil {
-		t.Fatalf("authOAuthComplete pkce: %v", err)
-	}
-	entry := entryAny.(api.AuthEntry)
-	if entry.Name != "claude" || entry.Profile != "work" || entry.Health != auth.HealthValid || entry.ExpiresAt.Before(time.Now().Add(time.Hour)) {
-		t.Fatalf("unexpected pkce auth entry: %+v", entry)
-	}
-
-	// Verify the status never leaks any real secret values.
-	entries, err := s.collectAuthStatus("work")
-	if err != nil {
-		t.Fatalf("collectAuthStatus: %v", err)
-	}
-	stJSON, _ := json.Marshal(entries)
-	if !slices.ContainsFunc(entries, func(e api.AuthEntry) bool {
-		return e.Name == "claude" && e.Health == auth.HealthValid
-	}) || slices.ContainsFunc(entries, func(e api.AuthEntry) bool { return e.Name == "gh" }) {
-		t.Fatalf("work's status = %s, want its claude login and no gh", stJSON)
-	}
-	for _, secret := range []string{"realdevicetoken", "pkce_real_access", "pkce_real_refresh"} {
-		if strings.Contains(string(stJSON), secret) {
-			t.Fatalf("the status leaked secret %q: %s", secret, stJSON)
-		}
+	// Agents sign in through their provider.
+	raw, _ := json.Marshal(api.AuthOAuthStartParams{Adapter: "claude"})
+	if _, err := s.githubOAuthStartRPC(ctx, raw, nil); rpc.KindOf(err) != rpc.Invalid {
+		t.Fatalf("agent sign-in through the GitHub RPC = %v, want invalid", err)
 	}
 }
 
@@ -1273,41 +1218,5 @@ func TestCustomProviderRefusedBeforeBoxStarts(t *testing.T) {
 			_, err = mcp.RunAgent(ctx, mcpserver.RunAgentRequest{Box: "test", Agent: tt.agent, Provider: tt.provider, Prompt: "hi"})
 			assertRefused(err)
 		})
-	}
-}
-
-// One key per provider, whichever agent uses it: a box gets one variable for
-// each provider key its agents work from.
-func TestProviderKeysInBoxEnv(t *testing.T) {
-	s := newTestServer(t)
-	keysByProvider := map[string]string{
-		"anthropic": "sk-ant-real-11111111", "openai": "sk-proj-real-22222222", "openrouter": "sk-or-real-33333333",
-		"google": "AIzaSy-real-44444444", "xai": "xai-real-55555555",
-	}
-	for provider, key := range keysByProvider {
-		sealKey(t, s, "", provider, key)
-	}
-
-	// The wildcard grant injects every provider's placeholder.
-	wildEnv := strings.Join(boxEnv(t, s, "default:*"), "\n")
-	for _, wantVar := range []string{"ANTHROPIC_API_KEY=", "OPENAI_API_KEY=", "OPENROUTER_API_KEY=", "GEMINI_API_KEY=", "XAI_API_KEY="} {
-		if !strings.Contains(wildEnv, wantVar) {
-			t.Errorf("wildcard box env missing %s:\n%s", wantVar, wildEnv)
-		}
-	}
-	for _, key := range keysByProvider {
-		if strings.Contains(wildEnv, key[len(key)-8:]) {
-			t.Fatalf("real key leaked into box env: %s", wildEnv)
-		}
-	}
-	// A scoped grant gets the keys of the providers its agent works from.
-	if env := boxEnv(t, s, "default:opencode"); len(env) != 5 {
-		t.Fatalf("opencode-granted env = %v, want 5 entries", env)
-	}
-	if env := boxEnv(t, s, "default:claude"); len(env) != 1 || !strings.HasPrefix(env[0], "ANTHROPIC_API_KEY=") {
-		t.Fatalf("claude-granted env = %v, want the Anthropic key", env)
-	}
-	if env := boxEnv(t, s, "default:pi"); len(env) != 5 {
-		t.Fatalf("pi-granted env = %v, want 5 entries", env)
 	}
 }

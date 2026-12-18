@@ -66,8 +66,9 @@ func TestHTTPUserLayerEditor(t *testing.T) {
 		get()
 	}
 	claude := func() userAdapterView {
+		const name = "claude"
 		for _, a := range view.Adapters {
-			if a.Name == "claude" {
+			if a.Name == name {
 				return a
 			}
 		}

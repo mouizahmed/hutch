@@ -61,10 +61,8 @@ func authKeysPart(p, id string) string {
 	return profileParts(p) + "auth/" + id + "/" + primaryAccount + "/keys"
 }
 
-// authMetaPart is what hutchd knows about a login besides its secrets: its
+// accountMetaPart is what hutchd knows about a sign-in besides its secrets: its
 // OAuth client, expiry and account.
-func authMetaPart(p, id string) string { return accountMetaPart(p, id, primaryAccount) }
-
 func accountMetaPart(p, id, account string) string {
 	return profileParts(p) + "meta/" + id + "/" + account
 }
@@ -489,9 +487,6 @@ func (s *Server) createProfile(ctx context.Context, p api.ProfileParams) (api.Cr
 		}
 		recs, rerr := s.authRecords(from)
 		for _, r := range recs {
-			if rerr != nil || r.Kind != "provider" {
-				continue
-			}
 			secs, serr := s.authSecrets(from, r.ID)
 			if serr != nil || len(secs) == 0 {
 				continue

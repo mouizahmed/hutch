@@ -31,21 +31,20 @@ const (
 	maxOAuthSessions        = 32
 )
 
-// authRecord is a custom provider, or the login of an adapter that keeps no
-// login files.
+// authRecord is a custom provider, or a key of an agent's provider as a model
+// list names it (models.go).
 type authRecord struct {
-	ID        string    `json:"id"`   // "provider/<name>", or the adapter
-	Kind      string    `json:"kind"` // "provider" or "oauth"
-	Adapter   string    `json:"adapter,omitempty"`
-	Profile   string    `json:"profile"`
-	Protocol  string    `json:"protocol,omitempty"`
-	Env       string    `json:"env,omitempty"`
-	BaseURL   string    `json:"base_url,omitempty"`
-	Header    string    `json:"header,omitempty"`
-	Hosts     []string  `json:"hosts,omitempty"`
-	ExpiresAt time.Time `json:"expires_at,omitempty"`
-	Created   time.Time `json:"created"`
-	Updated   time.Time `json:"updated"`
+	ID       string    `json:"id"`   // "provider/<name>"
+	Kind     string    `json:"kind"` // "provider", or "api_key" in a model list
+	Adapter  string    `json:"adapter,omitempty"`
+	Profile  string    `json:"profile"`
+	Protocol string    `json:"protocol,omitempty"`
+	Env      string    `json:"env,omitempty"`
+	BaseURL  string    `json:"base_url,omitempty"`
+	Header   string    `json:"header,omitempty"`
+	Hosts    []string  `json:"hosts,omitempty"`
+	Created  time.Time `json:"created"`
+	Updated  time.Time `json:"updated"`
 }
 
 // grantLogin is the login a box is granted to get the record.
@@ -197,13 +196,6 @@ func (s *Server) accountMeta(profile, name, account string) (authMeta, error) {
 	return m, json.Unmarshal(p.content, &m)
 }
 
-func (s *Server) putAuthMeta(profile, name string, m authMeta) error {
-	m.Updated = time.Now().UTC()
-	data, _ := json.Marshal(m)
-	_, _, err := s.store.putLayerPart(authMetaPart(profile, name), -1, data)
-	return err
-}
-
 // customProviderRecord checks the custom provider to seal and says how: every
 // error it returns is the caller's to fix.
 func customProviderRecord(p api.ProviderAddParams) (authRecord, error) {
@@ -317,15 +309,8 @@ func (s *Server) removeSignIn(ctx context.Context, prof, agent, account string) 
 		done, err = s.rmSignIn(prof, agent, account)
 	}
 	if err == nil && !done {
-		// It's the only sign-in: remove it, and the record of one without files.
-		del := signInPartNames(prof, agent, primaryAccount)
-		var prev *authRecord
-		if prev, err = s.authRecord(prof, agent); err == nil {
-			if prev != nil && prev.Kind == "oauth" {
-				del = append(del, authRecordPart(prof, agent), authKeysPart(prof, agent))
-			}
-			err = s.moveSignIns(prof, nil, del)
-		}
+		// It's the only sign-in.
+		err = s.moveSignIns(prof, nil, signInPartNames(prof, agent, primaryAccount))
 	}
 	s.keysMu.Unlock()
 	if err != nil {
@@ -341,8 +326,8 @@ func (s *Server) removeSignIn(ctx context.Context, prof, agent, account string) 
 	return nil
 }
 
-// authLogins builds keys.Login entries for every profile's file-less OAuth
-// logins and custom providers, and its built-in providers' keys.
+// authLogins builds keys.Login entries for every profile's custom providers and
+// built-in provider keys.
 func (s *Server) authLogins() ([]keys.Login, error) {
 	recs, err := s.allAuthRecords()
 	if err != nil {
@@ -361,12 +346,8 @@ func (s *Server) authLogins() ([]keys.Login, error) {
 		if r.Header != "" {
 			headers = []string{r.Header}
 		}
-		name := "auth/" + r.ID
-		if r.Kind == "provider" {
-			name = r.ID
-		}
 		out = append(out, keys.Login{
-			Name:    profLogin(r.Profile, name),
+			Name:    profLogin(r.Profile, r.ID),
 			Adapter: r.grantLogin(),
 			Hosts:   r.Hosts,
 			Headers: headers,
@@ -901,8 +882,8 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 	id := a.Name
 	now := time.Now().UTC()
 
-	// For agy, Claude and Codex, hutchd writes the login files the tool's
-	// own login would leave, so boxes use them exactly like a captured login.
+	// hutchd writes the login files the tool's own login would leave, so boxes
+	// use them like a login the agent made itself.
 	var files []guestproto.File
 	switch id {
 	case "agy":
@@ -921,6 +902,8 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		if files, err = openCodeLoginFiles(tok); err != nil {
 			return api.AuthEntry{}, err
 		}
+	default:
+		return api.AuthEntry{}, fmt.Errorf("hutchd can't write %s's login files", id)
 	}
 
 	s.keysMu.Lock()
@@ -930,7 +913,7 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		s.keysMu.Unlock()
 		return api.AuthEntry{}, err
 	}
-	selects := files != nil && signInProvider(a) != ""
+	selects := signInProvider(a) != ""
 	_, active, err := s.heldCredentials(prof, a)
 	if err != nil {
 		s.keysMu.Unlock()
@@ -942,93 +925,57 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		account = jwtEmail(tok.IDToken)
 	}
 	meta := authMeta{ExpiresAt: tok.ExpiresAt, ClientID: sess.clientID(), ClientSecret: sess.clientSecret(), Flow: sess.flow, Account: account, Updated: now}
-	if files != nil {
-		current, err := s.loadSignIn(prof, id, primaryAccount)
+	current, err := s.loadSignIn(prof, id, primaryAccount)
+	if err != nil {
+		s.keysMu.Unlock()
+		return api.AuthEntry{}, err
+	}
+	if keepsSignIns(a) && current != nil && current.label != "" && account != "" && current.label != account {
+		slot = accountSlot(account)
+		current, err = s.loadSignIn(prof, id, slot)
 		if err != nil {
 			s.keysMu.Unlock()
 			return api.AuthEntry{}, err
 		}
-		if keepsSignIns(a) && current != nil && current.label != "" && account != "" && current.label != account {
-			slot = accountSlot(account)
-			current, err = s.loadSignIn(prof, id, slot)
-			if err != nil {
-				s.keysMu.Unlock()
-				return api.AuthEntry{}, err
-			}
-		}
-		var previous []keys.Secret
-		if current != nil {
-			previous = current.secrets
-		}
-		secrets, err := sealLoginSecrets(a, files, previous)
+	}
+	var previous []keys.Secret
+	if current != nil {
+		previous = current.secrets
+	}
+	secrets, err := sealLoginSecrets(a, files, previous)
+	if err != nil {
+		s.keysMu.Unlock()
+		return api.AuthEntry{}, err
+	}
+	updates := map[string][]byte{}
+	if selects && active == "" {
+		sel, err := s.readSelection(prof, id)
 		if err != nil {
 			s.keysMu.Unlock()
 			return api.AuthEntry{}, err
 		}
-		updates := map[string][]byte{}
-		if selects && active == "" {
-			sel, err := s.readSelection(prof, id)
-			if err != nil {
-				s.keysMu.Unlock()
-				return api.AuthEntry{}, err
-			}
-			sel.Credential = agents.CredentialSignIn
-			updates[selectionPart(prof, id)], _ = json.Marshal(sel)
+		sel.Credential = agents.CredentialSignIn
+		updates[selectionPart(prof, id)], _ = json.Marshal(sel)
+	}
+	in := &storedLogin{files: files, secrets: secrets, meta: meta, updated: now}
+	if isChatGPT(a) && sess.clientID() == a.OAuth.ClientID && sess.clientSecret() == "" {
+		in.accountID = accountHeaders(id, files)["chatgpt-account-id"]
+	}
+	if in.accountID != "" {
+		credential, err := s.chatGPTCredential(prof, in.accountID)
+		if err == nil {
+			credential, err = shareChatGPTSignIn(in, credential)
 		}
-		in := &storedLogin{files: files, secrets: secrets, meta: meta, updated: now}
-		if isChatGPT(a) && sess.clientID() == a.OAuth.ClientID && sess.clientSecret() == "" {
-			in.accountID = accountHeaders(id, files)["chatgpt-account-id"]
-		}
-		if in.accountID != "" {
-			credential, err := s.chatGPTCredential(prof, in.accountID)
-			if err == nil {
-				credential, err = shareChatGPTSignIn(in, credential)
-			}
-			if err != nil {
-				s.keysMu.Unlock()
-				return api.AuthEntry{}, err
-			}
-			updates[chatGPTPart(prof, in.accountID)], _ = json.Marshal(credential)
-		}
-		maps.Copy(updates, signInParts(prof, id, slot, in))
-		if err := s.moveSignIns(prof, updates, nil); err != nil {
+		if err != nil {
 			s.keysMu.Unlock()
 			return api.AuthEntry{}, err
 		}
-	} else {
-		var secs []keys.Secret
-		secs = append(secs, keys.Secret{Key: keys.Norm("access_token"), Real: tok.AccessToken, Placeholders: []string{keys.Placeholder(tok.AccessToken)}})
-		if tok.RefreshToken != "" {
-			secs = append(secs, keys.Secret{Key: keys.Norm("refresh_token"), Real: tok.RefreshToken, Placeholders: []string{keys.Placeholder(tok.RefreshToken)}})
-		}
-		if tok.IDToken != "" {
-			secs = append(secs, keys.Secret{Key: keys.Norm("id_token"), Real: tok.IDToken, Placeholders: []string{keys.Placeholder(tok.IDToken)}})
-		}
-		envName := ""
-		if a.APIKey != nil {
-			envName = a.APIKey.Env
-		}
-		rec := authRecord{
-			ID:        id,
-			Kind:      "oauth",
-			Adapter:   a.Name,
-			Profile:   prof,
-			Env:       envName,
-			Hosts:     a.EffectiveHosts(),
-			ExpiresAt: tok.ExpiresAt,
-			Created:   now,
-			Updated:   now,
-		}
-		recBytes, _ := json.Marshal(rec)
-		secBytes, _ := json.Marshal(secs)
-		if err := s.store.putLayerParts(map[string][]byte{
-			authRecordPart(prof, id): recBytes,
-			authKeysPart(prof, id):   secBytes,
-		}); err != nil {
-			s.keysMu.Unlock()
-			return api.AuthEntry{}, err
-		}
-		_ = s.putAuthMeta(prof, id, meta)
+		updates[chatGPTPart(prof, in.accountID)], _ = json.Marshal(credential)
+	}
+	maps.Copy(updates, signInParts(prof, id, slot, in))
+	if err := s.moveSignIns(prof, updates, nil); err != nil {
+		s.keysMu.Unlock()
+		return api.AuthEntry{}, err
 	}
 	s.keysMu.Unlock()
 
@@ -1042,7 +989,7 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		} else {
 			s.pushLiveSwitch(ctx, prof, id)
 		}
-	} else if files != nil && !selects {
+	} else if !selects {
 		s.pushLogin(ctx, prof, a.Name)
 		s.pushAuthEnv(ctx, profLogin(prof, a.Name))
 	}
@@ -1061,16 +1008,6 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 }
 
 // --- Auth Status, Health & Usage ---
-
-// recordAccount is who a login with an auth record is for: an OAuth login's
-// account as signed in. API keys and providers have none.
-func (s *Server) recordAccount(r authRecord) string {
-	if r.Kind != "oauth" {
-		return ""
-	}
-	m, _ := s.authMeta(r.Profile, r.ID)
-	return m.Account
-}
 
 // filesAccount is who a login kept as files is for: what its files say, or
 // what hutchd looked up when it signed in.
@@ -1132,13 +1069,7 @@ func (s *Server) collectAuthStatus(prof string) ([]api.AuthEntry, error) {
 	s.mu.Unlock()
 	isRevoked := func(name string) bool { return revoked[profLogin(prof, name)] }
 
-	recByID := map[string]authRecord{}
-	for _, r := range recs {
-		recByID[r.ID] = r
-	}
-
 	entries := []api.AuthEntry{} // an empty list, not null, for API clients
-	seen := map[string]bool{}
 	fileLogin := func(a *agents.Adapter, c api.Credentials) api.AuthEntry {
 		secs, _ := s.loginSecrets(prof, a.Name)
 		exp := s.inferExpiry(prof, a.Name, secs)
@@ -1154,46 +1085,29 @@ func (s *Server) collectAuthStatus(prof string) ([]api.AuthEntry, error) {
 			Account:   s.filesAccount(prof, a.Name, c.Files),
 		}
 	}
-	recordEntry := func(r authRecord) api.AuthEntry {
-		exp := r.ExpiresAt
-		if r.Kind == "oauth" && exp.IsZero() {
-			m, _ := s.authMeta(prof, r.ID)
-			exp = m.ExpiresAt
-		}
-		return api.AuthEntry{
-			Name:      r.ID,
-			Adapter:   r.Adapter,
-			Profile:   prof,
-			Kind:      r.Kind,
-			Health:    auth.EvaluateHealth(r.Kind, exp, r.Kind == "oauth" && isRevoked(r.ID), now, authExpiringLead),
-			Protocol:  r.Protocol,
-			Env:       r.Env,
-			BaseURL:   r.BaseURL,
-			Hosts:     r.Hosts,
-			ExpiresAt: exp,
-			Updated:   r.Updated,
-			Account:   s.recordAccount(r),
-		}
-	}
 
 	for _, a := range set.Sorted() {
-		seen[a.Name] = true
 		_, active, err := s.heldCredentials(prof, a)
 		if err != nil {
 			return nil, err
 		}
-		rec, hasRecord := recByID[a.Name]
 		c, hasFiles := credByPart[a.Name]
-		if hasRecord {
-			entries = append(entries, recordEntry(rec))
+		if !hasFiles {
+			entries = append(entries, api.AuthEntry{
+				Name:    a.Name,
+				Adapter: a.Name,
+				Profile: prof,
+				Kind:    "oauth",
+				Health:  auth.HealthMissing,
+				Hosts:   a.EffectiveHosts(),
+			})
+			continue
 		}
-		if hasFiles && !hasRecord {
-			entry := fileLogin(a, c)
-			// An agent without a choice of credential uses its sign-in.
-			entry.Active = active == agents.CredentialSignIn || signInProvider(a) == "" && keepsSignIns(a)
-			entries = append(entries, entry)
-		}
-		if hasFiles && keepsSignIns(a) {
+		entry := fileLogin(a, c)
+		// An agent without a choice of credential uses its sign-in.
+		entry.Active = active == agents.CredentialSignIn || signInProvider(a) == "" && keepsSignIns(a)
+		entries = append(entries, entry)
+		if keepsSignIns(a) {
 			others, err := s.otherSignIns(prof, a.Name)
 			if err != nil {
 				return nil, err
@@ -1209,26 +1123,21 @@ func (s *Server) collectAuthStatus(prof string) ([]api.AuthEntry, error) {
 					Health: health, Hosts: a.Hosts, ExpiresAt: in.meta.ExpiresAt, Updated: in.updated, Account: in.label})
 			}
 		}
-		if hasRecord || hasFiles {
-			continue
-		}
-		entries = append(entries, api.AuthEntry{
-			Name:    a.Name,
-			Adapter: a.Name,
-			Profile: prof,
-			Kind:    "oauth",
-			Health:  auth.HealthMissing,
-			Hosts:   a.EffectiveHosts(),
-		})
 	}
 
 	// Custom providers.
 	for _, r := range recs {
-		if seen[r.ID] {
-			continue
-		}
-		seen[r.ID] = true
-		entries = append(entries, recordEntry(r))
+		entries = append(entries, api.AuthEntry{
+			Name:     r.ID,
+			Profile:  prof,
+			Kind:     r.Kind,
+			Health:   auth.EvaluateHealth(r.Kind, time.Time{}, false, now, authExpiringLead),
+			Protocol: r.Protocol,
+			Env:      r.Env,
+			BaseURL:  r.BaseURL,
+			Hosts:    r.Hosts,
+			Updated:  r.Updated,
+		})
 	}
 
 	// Synced remote gateway logins, from the user layer: every profile has them.

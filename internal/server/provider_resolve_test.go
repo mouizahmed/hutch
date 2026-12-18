@@ -261,22 +261,6 @@ func TestProviderEnvAndLogins(t *testing.T) {
 	}
 }
 
-// A key's placeholder outlives its rotation, and rotating a key one agent set
-// reaches every agent that works from the provider.
-func TestProviderPlaceholderStable(t *testing.T) {
-	s := newTestServer(t)
-	setKeys(t, s, "anthropic")
-	before := providerPlaceholder(t, s, "anthropic")
-	sealKey(t, s, "", "anthropic", "sk-ant-api03-rotated-0000000000")
-	if after := providerPlaceholder(t, s, "anthropic"); after != before {
-		t.Fatalf("placeholder %q became %q", before, after)
-	}
-	key, _ := s.providerKey(defaultProfile, "anthropic")
-	if key.Value != "sk-ant-api03-rotated-0000000000" {
-		t.Fatalf("key = %q", key.Value)
-	}
-}
-
 func TestOpenRouterEndpointProtocol(t *testing.T) {
 	s := newTestServer(t)
 	setKeys(t, s, "openrouter")

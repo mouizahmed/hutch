@@ -52,7 +52,7 @@ func TestRefreshStoreAtomicAndReplayable(t *testing.T) {
 		Account:   "ada@example.com",
 		Updated:   oldUpdated,
 	})
-	if _, _, err := st.putLayerPart(authMetaPart(defaultProfile, "codex"), 0, oldMeta); err != nil {
+	if _, _, err := st.putLayerPart(accountMetaPart(defaultProfile, "codex", primaryAccount), 0, oldMeta); err != nil {
 		t.Fatal(err)
 	}
 	expiresAt := time.Now().Add(15 * time.Minute).UTC().Truncate(time.Second)
@@ -74,7 +74,7 @@ func TestRefreshStoreAtomicAndReplayable(t *testing.T) {
 	if err != nil || unchangedKeys.version != 1 {
 		t.Fatalf("failed refresh partially changed stored keys: version=%d err=%v", unchangedKeys.version, err)
 	}
-	unchangedMeta, err := st.layerPart(authMetaPart(defaultProfile, "codex"))
+	unchangedMeta, err := st.layerPart(accountMetaPart(defaultProfile, "codex", primaryAccount))
 	if err != nil || unchangedMeta.version != 1 || !bytes.Equal(unchangedMeta.content, oldMeta) {
 		t.Fatalf("failed refresh partially changed stored expiry: version=%d err=%v", unchangedMeta.version, err)
 	}
@@ -102,7 +102,7 @@ func TestRefreshStoreAtomicAndReplayable(t *testing.T) {
 	for name, part := range map[string]string{
 		"files": loginFilesPart(defaultProfile, "codex"),
 		"keys":  loginKeysPart(defaultProfile, "codex"),
-		"meta":  authMetaPart(defaultProfile, "codex"),
+		"meta":  accountMetaPart(defaultProfile, "codex", primaryAccount),
 	} {
 		p, err := st.layerPart(part)
 		if err != nil || p.version != stored.version {
@@ -118,7 +118,7 @@ func TestRefreshClearsStaleExpiryWithoutExpiresIn(t *testing.T) {
 		ClientID:  "client-made-up",
 		Account:   "ada@example.com",
 	})
-	if _, _, err := st.putLayerPart(authMetaPart(defaultProfile, "codex"), 0, oldMeta); err != nil {
+	if _, _, err := st.putLayerPart(accountMetaPart(defaultProfile, "codex", primaryAccount), 0, oldMeta); err != nil {
 		t.Fatal(err)
 	}
 	p := api.KeysRefreshedParams{Adapter: "default:codex", Changes: []keys.Change{
@@ -139,7 +139,7 @@ func TestRefreshOfReplacedLoginKeepsExpiry(t *testing.T) {
 	s, st := newRefreshStore(t)
 	newExp := time.Now().Add(8 * time.Hour).UTC().Truncate(time.Second)
 	meta, _ := json.Marshal(authMeta{ExpiresAt: newExp, Account: "ada@example.com"})
-	if _, _, err := st.putLayerPart(authMetaPart(defaultProfile, "codex"), 0, meta); err != nil {
+	if _, _, err := st.putLayerPart(accountMetaPart(defaultProfile, "codex", primaryAccount), 0, meta); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.storeRefresh(&api.KeysRefreshedParams{Adapter: "default:codex", Changes: []keys.Change{

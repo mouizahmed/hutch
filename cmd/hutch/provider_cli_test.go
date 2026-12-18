@@ -13,43 +13,6 @@ import (
 	"testing"
 )
 
-func TestProviderLoginNames(t *testing.T) {
-	for _, tc := range []struct{ name, provider, agent string }{
-		{"anthropic", "anthropic", ""}, {"openai", "openai", ""}, {"google", "google", ""}, {"gh", "gh", ""},
-		{"claude", "anthropic", "claude"}, {"codex", "openai", "codex"}, {"opencode", "openai", "opencode"}, {"agy", "google", "agy"},
-	} {
-		p, a, err := loginProvider(tc.name)
-		if err != nil || p != tc.provider || a != tc.agent {
-			t.Fatalf("%s: %s %s %v", tc.name, p, a, err)
-		}
-	}
-	if _, _, err := loginProvider("pi"); err == nil {
-		t.Fatal("pi is not a sign-in")
-	}
-}
-
-func TestProviderCommands(t *testing.T) {
-	root := newRoot()
-	for _, path := range [][]string{{"auth", "set"}, {"auth", "status"}, {"auth", "use"}, {"auth", "rm"}, {"auth", "provider", "add"}, {"auth", "provider", "rm"}, {"auth", "provider", "ls"}, {"auth", "profile", "set"}, {"login"}} {
-		cmd, _, err := root.Find(path)
-		if err != nil || cmd.Name() != path[len(path)-1] {
-			t.Fatalf("%v: %v", path, err)
-		}
-		if cmd.Args == nil {
-			t.Fatalf("%v has no argument validation", path)
-		}
-	}
-	for _, name := range []string{"new", "run"} {
-		cmd, _, err := root.Find([]string{name})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if f := cmd.Flags().Lookup("provider"); f == nil || !strings.Contains(f.Usage, "built-in") {
-			t.Fatalf("%s provider help", name)
-		}
-	}
-}
-
 func TestProviderCommandRPC(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

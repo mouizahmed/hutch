@@ -61,12 +61,13 @@ func TestProviderHTTP(t *testing.T) {
 			t.Fatalf("missing route %+v in providers response", want)
 		}
 	}
+	const codex = "codex"
 	var agentList []agentInfo
 	if err := json.Unmarshal(call("GET", "/v1/agents", "", http.StatusOK), &agentList); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.ContainsFunc(agentList, func(a agentInfo) bool {
-		return a.Name == "codex" && a.Credential.Protocol == "openai" && a.Credential.Credential == "key"
+		return a.Name == codex && a.Credential.Protocol == "openai" && a.Credential.Credential == "key"
 	}) {
 		t.Fatal("agent list omitted Codex's endpoint route")
 	}

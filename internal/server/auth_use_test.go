@@ -80,6 +80,7 @@ func TestAuthUseRewritesRunningBoxes(t *testing.T) {
 		m.s.HTTPHandler().ServeHTTP(resp, req)
 		return resp
 	}
+	const agent = "claude"
 	status := func(active string) {
 		t.Helper()
 		resp := request(http.MethodGet, "/v1/providers?profile=work", "", "admin")
@@ -88,7 +89,7 @@ func TestAuthUseRewritesRunningBoxes(t *testing.T) {
 			t.Fatalf("status = %d %s", resp.Code, resp.Body)
 		}
 		if !slices.ContainsFunc(out.Agents, func(a api.AgentCredential) bool {
-			return a.Name == "claude" && a.Credential == active && a.Protocol == ""
+			return a.Name == agent && a.Credential == active && a.Protocol == ""
 		}) {
 			t.Fatalf("want active %s for Claude, got %+v", active, out.Agents)
 		}

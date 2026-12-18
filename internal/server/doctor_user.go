@@ -163,24 +163,15 @@ func (s *Server) doctorLogins(set agents.Set, prof, defaultAgent string) []api.C
 	}
 	s.mu.Unlock()
 	recs, _ := s.authRecords(prof)
-	recByID := map[string]authRecord{}
-	providers := 0
-	for _, r := range recs {
-		recByID[r.ID] = r
-		if r.Kind == "provider" {
-			providers++
-		}
-	}
 	now := time.Now().UTC()
 	for _, a := range set.Sorted() {
 		files, exists := logins[a.Name]
-		rec, hasRec := recByID[a.Name]
 		var key providerKey
 		provider := providerForKey(a, a.Name)
-		if provider != "" && !hasRec {
+		if provider != "" {
 			key, _ = s.providerKey(prof, provider)
 		}
-		if !exists && !hasRec && key.Value == "" && a.Name != defaultAgent {
+		if !exists && key.Value == "" && a.Name != defaultAgent {
 			continue // Other built-in agents and GitHub are optional.
 		}
 		if key.Value != "" {
@@ -188,30 +179,6 @@ func (s *Server) doctorLogins(set agents.Set, prof, defaultAgent string) []api.C
 				add("login "+a.Name, "fail", "stored API key placeholder is missing", "hutch auth set "+provider)
 			} else {
 				add("login "+a.Name, "ok", fmt.Sprintf("sealed API key (%s → %s)", builtinProviderSpecs[provider].KeyEnv, strings.Join(key.Hosts, ", ")), "")
-			}
-			continue
-		}
-		if hasRec {
-			secs, err := s.authSecrets(prof, a.Name)
-			if err != nil || len(secs) == 0 || len(secs[0].Placeholders) == 0 {
-				add("login "+a.Name, "fail", "stored API key placeholder is missing", "hutch auth set "+a.Name)
-			} else if rec.Kind == "api_key" {
-				add("login "+a.Name, "ok", fmt.Sprintf("sealed API key (%s → %s)", rec.Env, strings.Join(rec.Hosts, ", ")), "")
-			} else {
-				exp := rec.ExpiresAt
-				if exp.IsZero() {
-					exp = s.inferExpiry(prof, a.Name, secs)
-				}
-				switch auth.EvaluateHealth(rec.Kind, exp, revoked[a.Name], now, authExpiringLead) {
-				case auth.HealthRevoked:
-					add("login "+a.Name, "fail", "OAuth login was revoked by provider", "hutch login "+a.Name)
-				case auth.HealthExpired:
-					add("login "+a.Name, "fail", "OAuth token expired", "hutch login "+a.Name)
-				case auth.HealthExpiring:
-					add("login "+a.Name, "warn", "OAuth token expires within 15m (proactive refresh pending)", "hutch auth status")
-				default:
-					add("login "+a.Name, "ok", "host-side OAuth login sealed with placeholders", "")
-				}
 			}
 			continue
 		}
@@ -242,8 +209,8 @@ func (s *Server) doctorLogins(set agents.Set, prof, defaultAgent string) []api.C
 		}
 		checks = append(checks, c)
 	}
-	if providers > 0 {
-		add("providers", "ok", fmt.Sprintf("%d sealed custom provider(s) configured", providers), "")
+	if len(recs) > 0 {
+		add("providers", "ok", fmt.Sprintf("%d sealed custom provider(s) configured", len(recs)), "")
 	}
 	return checks
 }
