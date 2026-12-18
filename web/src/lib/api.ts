@@ -749,18 +749,6 @@ export interface OAuthAdapter {
   flow?: string;
 }
 
-export interface OAuthStartBody {
-  adapter: string;
-  profile?: string | undefined;
-  flow?: "device" | "pkce" | undefined;
-  client_id?: string | undefined;
-  device_url?: string | undefined;
-  auth_url?: string | undefined;
-  token_url?: string | undefined;
-  redirect_uri?: string | undefined;
-  scope?: string | undefined;
-}
-
 export interface OAuthStart {
   session_id: string;
   flow: "device" | "pkce";
@@ -843,21 +831,12 @@ export interface ModelProvider {
   models: Array<{ id: string; agents: string[] }> | null;
 }
 
-export interface AgentAPIKeySlot {
-  name: string;
-  env: string;
-  hosts: string[];
-  label?: string;
-  key_url?: string;
-}
-
 export interface AgentInfo {
   name: string;
   builtin: boolean;
   authenticated?: boolean;
   hosts?: string[];
   sync_paths?: string[];
-  api_keys?: AgentAPIKeySlot[];
   threads: number;
   /** The credential profile's model for it when a thread or run gives none. */
   default_model?: string;

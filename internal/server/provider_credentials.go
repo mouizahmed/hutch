@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"log"
 	"slices"
-	"strings"
 
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
@@ -31,18 +30,10 @@ func providerForKey(a *agents.Adapter, id string) string {
 	if a == nil {
 		return ""
 	}
-	spec := a.APIKey
-	if _, slot, ok := strings.Cut(id, ":"); ok {
-		sl, ok := a.APIKeys[slot]
-		if !ok {
-			return ""
-		}
-		spec = &sl
-	}
-	if spec == nil {
+	if a.APIKey == nil || id != a.Name {
 		return ""
 	}
-	return providerFor(a, spec, agents.CredentialKey)
+	return providerFor(a, a.APIKey, agents.CredentialKey)
 }
 
 func providerPart(profile, provider string) string {

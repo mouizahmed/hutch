@@ -327,39 +327,6 @@ func TestSeedForGuest(t *testing.T) {
 	}
 }
 
-func TestMultiProviderAPIKeys(t *testing.T) {
-	b := Builtin()
-	wantSlots := []string{"anthropic", "gemini", "mistral", "openai", "openrouter", "xai"}
-	for _, name := range []string{"opencode", "pi"} {
-		a := b[name]
-		if a == nil {
-			t.Fatalf("missing builtin %s", name)
-		}
-		if got := a.SortedAPIKeySlots(); !slices.Equal(got, wantSlots) {
-			t.Errorf("%s slots = %v, want %v", name, got, wantSlots)
-		}
-		hosts := a.EffectiveHosts()
-		for _, h := range []string{"api.anthropic.com", "api.openai.com", "openrouter.ai", "generativelanguage.googleapis.com", "api.x.ai", "api.mistral.ai"} {
-			if !slices.Contains(hosts, h) {
-				t.Errorf("%s EffectiveHosts() = %v, missing %s", name, hosts, h)
-			}
-		}
-	}
-
-	for _, bad := range []struct {
-		name string
-		toml string
-	}{
-		{"default slot", "name = \"x\"\n[api_keys.default]\nenv = \"FOO_KEY\"\nhosts = [\"api.example.com\"]\n"},
-		{"bad env", "name = \"x\"\n[api_keys.openai]\nenv = \"1BAD\"\nhosts = [\"api.openai.com\"]\n"},
-		{"no hosts", "name = \"x\"\n[api_keys.openai]\nenv = \"OPENAI_API_KEY\"\nhosts = []\n"},
-	} {
-		if _, err := Parse(bad.name, []byte(bad.toml)); err == nil {
-			t.Errorf("Parse(%s) succeeded, want error", bad.name)
-		}
-	}
-}
-
 func TestModelsFrom(t *testing.T) {
 	if m := Builtin()["claude"].ModelsFrom; m == nil || m.Prefix != "anthropic/" || len(m.Agents) == 0 {
 		t.Fatalf("claude models_from = %+v", m)

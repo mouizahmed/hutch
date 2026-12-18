@@ -228,47 +228,23 @@ func (s *Server) modelListsLocked(prof string, set agents.Set) ([]api.ModelList,
 	return lists, sources, nil
 }
 
-// providerKeyRecords are the keys a can use that are stored as provider keys,
-// named as model lists name them (the agent, or the agent and a slot). Their
-// values go in reals. The key of an agent using its sign-in is left out.
+// providerKeyRecords is a's own API key, stored as its provider's key, named as
+// model lists name it (the agent); its value goes in reals. Nothing while the
+// agent uses its sign-in.
 func (s *Server) providerKeyRecords(prof string, a *agents.Adapter, reals map[string]string) ([]authRecord, error) {
-	ids := []string{}
-	if a.APIKey != nil {
-		ids = append(ids, a.Name)
+	provider := providerForKey(a, a.Name)
+	if provider == "" {
+		return nil, nil
 	}
-	for _, slot := range a.APIKeySlotOrder {
-		ids = append(ids, a.Name+":"+slot)
+	key, err := s.providerKey(prof, provider)
+	if err != nil || key.Value == "" {
+		return nil, err
 	}
-	var out []authRecord
-	for _, id := range ids {
-		provider := providerForKey(a, id)
-		if provider == "" {
-			continue
-		}
-		key, err := s.providerKey(prof, provider)
-		if err != nil || key.Value == "" {
-			if err != nil {
-				return nil, err
-			}
-			continue
-		}
-		slot := id != a.Name
-		if !slot {
-			if _, active, err := s.heldCredentials(prof, a); err != nil {
-				return nil, err
-			} else if active == agents.CredentialSignIn {
-				continue
-			}
-		}
-		spec := a.APIKey
-		if slot {
-			sl := a.APIKeys[strings.TrimPrefix(id, a.Name+":")]
-			spec = &sl
-		}
-		reals[id] = key.Value
-		out = append(out, authRecord{ID: id, Kind: "api_key", Adapter: a.Name, Profile: prof, Header: spec.Header, Hosts: key.Hosts})
+	if _, active, err := s.heldCredentials(prof, a); err != nil || active == agents.CredentialSignIn {
+		return nil, err
 	}
-	return out, nil
+	reals[a.Name] = key.Value
+	return []authRecord{{ID: a.Name, Kind: "api_key", Adapter: a.Name, Profile: prof, Header: a.APIKey.Header, Hosts: key.Hosts}}, nil
 }
 
 // recordModelSource is where an API-key login of a, or a provider (a nil),

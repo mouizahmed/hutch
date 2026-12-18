@@ -284,7 +284,7 @@ func TestModelListsClaudeCatalog(t *testing.T) {
 func TestGroupModelsByProvider(t *testing.T) {
 	lists := []api.ModelList{
 		{Name: "claude", Kind: "agent", Agents: []string{"claude"}, Source: "adapter", Models: []api.Model{{ID: "sonnet"}}},
-		{Name: "pi:anthropic", Kind: "api_key", Agents: []string{"pi"}, Source: "agent", Models: []api.Model{{ID: "openai/gpt"}, {ID: "anthropic/sonnet"}}},
+		{Name: "pi", Kind: "api_key", Agents: []string{"pi"}, Source: "agent", Models: []api.Model{{ID: "openai/gpt"}, {ID: "anthropic/sonnet"}}},
 		{Name: "provider/example", Kind: "provider", Protocol: "openai", Source: "provider", Models: []api.Model{{ID: "model"}}},
 	}
 	grouped := groupModels(lists, agents.Builtin())

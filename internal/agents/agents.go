@@ -8,6 +8,7 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"path"
 	"path/filepath"
@@ -94,11 +95,6 @@ type Adapter struct {
 	TokenURL string `toml:"token_url"`
 	// APIKey declares first-class API-key / env-var auth for this adapter.
 	APIKey *APIKeySpec `toml:"api_key"`
-	// APIKeys declares named provider API-key slots (e.g. openai, openrouter, gemini)
-	// for multi-provider agents that can hold several provider keys simultaneously.
-	APIKeys map[string]APIKeySpec `toml:"api_keys"`
-	// APIKeySlotOrder preserves the TOML declaration order for display.
-	APIKeySlotOrder []string `toml:"-" json:"-"`
 	// OAuth declares native host-side OAuth (device or pkce) on hutchd.
 	OAuth *OAuthSpec `toml:"oauth"`
 	// Providers maps native provider IDs to the credential kinds this agent accepts.
@@ -427,8 +423,8 @@ func Parse(source string, data []byte) (*Adapter, error) {
 	if a.Name == "" {
 		return nil, fmt.Errorf("%s: name is required", source)
 	}
-	if a.Start == "" && a.APIKey == nil && len(a.APIKeys) == 0 && a.OAuth == nil {
-		return nil, fmt.Errorf("%s: needs start (an agent), api_key, api_keys, or oauth", source)
+	if a.Start == "" && a.APIKey == nil && a.OAuth == nil {
+		return nil, fmt.Errorf("%s: needs start (an agent), api_key, or oauth", source)
 	}
 	if a.Model != "" && !strings.Contains(a.Model, "{model}") {
 		return nil, fmt.Errorf("%s: model needs {model}, like \"--model {model}\"", source)
@@ -448,19 +444,6 @@ func Parse(source string, data []byte) (*Adapter, error) {
 	if a.APIKey != nil {
 		if err := validateAPIKeySpec(source, "api_key", *a.APIKey); err != nil {
 			return nil, err
-		}
-	}
-	for slot, spec := range a.APIKeys {
-		if !validSlotName(slot) {
-			return nil, fmt.Errorf("%s: api_keys slot %q must be a lowercase identifier (not default)", source, slot)
-		}
-		if err := validateAPIKeySpec(source, "api_keys."+slot, spec); err != nil {
-			return nil, err
-		}
-	}
-	for _, key := range md.Keys() {
-		if len(key) >= 2 && key[0] == "api_keys" && !slices.Contains(a.APIKeySlotOrder, key[1]) {
-			a.APIKeySlotOrder = append(a.APIKeySlotOrder, key[1])
 		}
 	}
 	if a.OAuth != nil {
@@ -557,20 +540,6 @@ func validateAPIKeySpec(source, field string, spec APIKeySpec) error {
 	return nil
 }
 
-func validSlotName(s string) bool {
-	if s == "" || s == "default" || len(s) > 64 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		ok := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (i > 0 && (c == '-' || c == '_'))
-		if !ok {
-			return false
-		}
-	}
-	return true
-}
-
 func validEnvName(name string) bool {
 	if name == "" {
 		return false
@@ -586,20 +555,8 @@ func validEnvName(name string) bool {
 	return true
 }
 
-// SortedAPIKeySlots returns the adapter's declared multi-provider key slot names in sorted order.
-func (a *Adapter) SortedAPIKeySlots() []string {
-	if len(a.APIKeys) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(a.APIKeys))
-	for name := range a.APIKeys {
-		out = append(out, name)
-	}
-	slices.Sort(out)
-	return out
-}
-
-// EffectiveHosts returns all allowed hosts declared by the adapter (hosts + api_key.hosts + api_keys.*.hosts).
+// EffectiveHosts is every host the adapter's logins and keys are for: its own,
+// its api_key's, and those of the built-in providers it uses.
 func (a *Adapter) EffectiveHosts() []string {
 	var out []string
 	seen := map[string]bool{}
@@ -615,8 +572,9 @@ func (a *Adapter) EffectiveHosts() []string {
 	if a.APIKey != nil {
 		add(a.APIKey.Hosts)
 	}
-	for _, slot := range a.SortedAPIKeySlots() {
-		add(a.APIKeys[slot].Hosts)
+	catalog := BuiltinProviders()
+	for _, id := range slices.Sorted(maps.Keys(a.Providers)) {
+		add(catalog[id].Hosts)
 	}
 	return out
 }
