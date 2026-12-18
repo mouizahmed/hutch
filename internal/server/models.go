@@ -518,7 +518,15 @@ func groupModels(lists []api.ModelList, set agents.Set) []api.ModelProvider {
 			continue
 		}
 		if id := providerForKey(a, l.Name); id != "" && l.Kind == "api_key" {
-			add(id, "", l, l.Models)
+			models := l.Models
+			if len(a.Providers) > 1 {
+				models = slices.DeleteFunc(slices.Clone(models), func(m api.Model) bool {
+					prefix, _, ok := strings.Cut(m.ID, "/")
+					_, known := builtinProviderSpecs[prefix]
+					return ok && known && prefix != id
+				})
+			}
+			add(id, "", l, models)
 			continue
 		}
 		if len(a.Providers) == 1 {

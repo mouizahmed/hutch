@@ -283,7 +283,7 @@ func TestModelListsClaudeCatalog(t *testing.T) {
 func TestGroupModelsByProvider(t *testing.T) {
 	lists := []api.ModelList{
 		{Name: "claude", Kind: "agent", Agents: []string{"claude"}, Source: "adapter", Models: []api.Model{{ID: "sonnet"}}},
-		{Name: "pi", Kind: "agent", Agents: []string{"pi"}, Source: "agent", Models: []api.Model{{ID: "openai/gpt"}, {ID: "anthropic/sonnet"}}},
+		{Name: "pi:anthropic", Kind: "api_key", Agents: []string{"pi"}, Source: "agent", Models: []api.Model{{ID: "openai/gpt"}, {ID: "anthropic/sonnet"}}},
 		{Name: "provider/example", Kind: "provider", Protocol: "openai", Source: "provider", Models: []api.Model{{ID: "model"}}},
 	}
 	grouped := groupModels(lists, agents.Builtin())
@@ -291,7 +291,7 @@ func TestGroupModelsByProvider(t *testing.T) {
 	for _, p := range grouped {
 		byName[p.Name] = p
 	}
-	if len(byName["anthropic"].Models) != 2 || len(byName["openai"].Models) != 1 || !byName["example"].Custom || len(byName["example"].Models) != 1 {
+	if len(byName["anthropic"].Models) != 2 || len(byName["openai"].Models) != 0 || !byName["example"].Custom || len(byName["example"].Models) != 1 {
 		t.Fatalf("grouped: %+v", grouped)
 	}
 }
