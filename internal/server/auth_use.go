@@ -28,6 +28,10 @@ func activeAuthPart(profile, agent string) string {
 	return profileParts(profile) + "active/" + agent
 }
 
+// keepsSignIns is whether agent keeps a sign-in per account, one of them in
+// use: every agent hutchd signs in to itself.
+func keepsSignIns(a *agents.Adapter) bool { return a != nil && a.Agent() && a.OAuth != nil }
+
 func selectsAuthMethod(a *agents.Adapter) bool {
 	return a != nil && a.Agent() && a.APIKey != nil && len(a.APIKeys) == 0
 }
@@ -132,20 +136,44 @@ func (s *Server) authUse(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (
 // liveSwitch is whether switching between agent's sign-ins needs no restart:
 // the keys proxy's new table switches requests. Claude Code sends only its
 // tokens; its oauthAccount is for display, and it re-reads its files. Codex
-// sends its ChatGPT account ID beside its token, which the proxy sets to the
-// active sign-in's (accountHeaders). Antigravity's token file names its
+// and OpenCode send their ChatGPT account ID beside their token, which the
+// proxy sets to the active sign-in's (accountHeaders). Antigravity's token file names its
 // account, so its boxes get the other account's files, and their terminals
 // restart.
-func liveSwitch(agent string) bool { return agent == "claude" || agent == "codex" }
+func liveSwitch(agent string) bool {
+	return agent == "claude" || agent == "codex" || agent == "opencode"
+}
+
+// useSignIn makes agent's stored sign-in to account the active one. Called with
+// keysMu held.
+func (s *Server) useSignIn(profile, agent, account string) error {
+	cur, err := s.loadSignIn(profile, agent, primaryAccount)
+	if err != nil {
+		return err
+	}
+	if cur != nil && cur.label == account {
+		return nil
+	}
+	next, err := s.storedSignIn(profile, agent, account)
+	if err != nil {
+		return err
+	}
+	if err := s.activateSignIn(profile, agent, next, false); err != nil {
+		return err
+	}
+	s.loginWorks(profLogin(profile, agent))
+	return nil
+}
 
 // pushLiveSwitch updates running boxes after a live switch between agent's
 // sign-ins. Claude Code re-reads its files, so rewriting them shows the other
 // account in /status. Codex keeps its sign-in in memory and, when it refreshes,
 // saves the new tokens only over the auth.json it loaded, and loads one from
 // disk only for its own account: rewriting the file under it would fail its
-// next refresh. Its boxes keep their files, whose placeholders the keys proxy
-// now answers for the active account, and get the active one's when they next
-// wake.
+// next refresh. OpenCode imports its file into its database when a thread
+// starts there, logging out the sign-in it imported before. Their boxes keep
+// their files, whose placeholders the keys proxy now answers for the active
+// account, and get the active one's when they next wake.
 func (s *Server) pushLiveSwitch(ctx context.Context, profile, agent string) {
 	if agent == "claude" {
 		s.pushSelectedAuth(ctx, profile, agent)
@@ -167,7 +195,15 @@ func (s *Server) selectAuth(p api.AuthUseParams, method authMethod) (string, boo
 	}
 	a := set[p.Name]
 	if !selectsAuthMethod(a) {
-		return "", false, rpc.Errorf(rpc.Invalid, "%s does not support switching sign-in and API key", p.Name)
+		// An agent whose keys are in use beside its sign-in (OpenCode) only
+		// switches between its sign-ins.
+		if !keepsSignIns(a) || p.Account == "" || method != signInMethod {
+			return "", false, rpc.Errorf(rpc.Invalid, "%s does not support switching sign-in and API key", p.Name)
+		}
+		if err := s.useSignIn(profile, p.Name, p.Account); err != nil {
+			return "", false, err
+		}
+		return profile, liveSwitch(p.Name), nil
 	}
 	methods, active, err := s.authMethods(profile, a)
 	if err != nil {
@@ -178,19 +214,8 @@ func (s *Server) selectAuth(p api.AuthUseParams, method authMethod) (string, boo
 	}
 	live := false
 	if p.Account != "" {
-		cur, err := s.loadSignIn(profile, p.Name, primaryAccount)
-		if err != nil {
+		if err := s.useSignIn(profile, p.Name, p.Account); err != nil {
 			return "", false, err
-		}
-		if cur == nil || cur.label != p.Account {
-			next, err := s.storedSignIn(profile, p.Name, p.Account)
-			if err != nil {
-				return "", false, err
-			}
-			if err := s.activateSignIn(profile, p.Name, next, false); err != nil {
-				return "", false, err
-			}
-			s.loginWorks(profLogin(profile, p.Name))
 		}
 		live = active == signInMethod && liveSwitch(p.Name)
 	}

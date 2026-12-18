@@ -462,9 +462,9 @@ function AccountMenu({
       window.removeEventListener("keydown", onKey);
     };
   }, [open]);
-  // Claude and Codex switch running boxes live; Antigravity rewrites their login files.
+  // Claude, Codex and OpenCode switch running boxes live; Antigravity rewrites their login files.
   const hint =
-    agent === "claude" || agent === "codex"
+    agent === "claude" || agent === "codex" || agent === "opencode"
       ? "Out of usage? Pick another account. Every box on this profile switches at once, with no restart."
       : "Out of usage? Pick another account. Boxes on this profile switch, and their running terminals for it restart.";
   return (
@@ -696,7 +696,7 @@ export function AgentsAuthCards({
           const canOAuth = Boolean(spec.oauth && oauthReady.has(agent.name));
           // An agent with one sign-in per account lists them in a menu on its sign-in row.
           const accountMenu =
-            spec.mode === "single" && canOAuth && Boolean(oauthEntry) && oauthEntry?.health !== "missing";
+            canOAuth && Boolean(oauthEntry) && oauthEntry?.health !== "missing";
 
           const compatibleProviders = providerEntries.filter(
             (p) =>

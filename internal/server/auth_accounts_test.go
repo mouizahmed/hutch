@@ -288,3 +288,113 @@ func TestSwitchingCodexSignInsLive(t *testing.T) {
 		t.Fatalf("new box: auth.json = %s", got)
 	}
 }
+
+// OpenCode's ChatGPT sign-in sits beside its keys, which stay in use: it keeps
+// a sign-in per account, switches between them without a choice of method, and
+// sends the active one's ChatGPT account ID like Codex.
+func TestSeveralOpenCodeSignIns(t *testing.T) {
+	m := newMoveBoxes(t)
+	ctx := t.Context()
+	signIn := func(email, account string) {
+		t.Helper()
+		idToken := fakeJWT(map[string]any{"email": email, "https://api.openai.com/auth": map[string]any{"chatgpt_account_id": account}})
+		tok := &auth.Token{AccessToken: "made-up-access-" + account, RefreshToken: "made-up-refresh-" + account, IDToken: idToken}
+		if _, err := m.s.storeHostOAuthToken(ctx, &oauthSession{adapter: "opencode", profile: "work", flow: agents.OAuthDevice}, tok); err != nil {
+			t.Fatal(err)
+		}
+	}
+	login := func() keys.Login {
+		t.Helper()
+		tbl, err := m.s.keysTable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range tbl.Logins {
+			if l.Name == profLogin("work", "opencode") {
+				return l
+			}
+		}
+		t.Fatal("no OpenCode login in the keys table")
+		return keys.Login{}
+	}
+	accounts := func() map[string]bool {
+		t.Helper()
+		entries, err := m.s.collectAuthStatus("work")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]bool{}
+		for _, e := range entries {
+			if e.Name == "opencode" && e.Kind == "oauth" {
+				out[e.Account] = e.Active
+			}
+		}
+		return out
+	}
+	swaps := func(l keys.Login, placeholder string) string {
+		for _, sec := range l.Secrets {
+			if slices.Contains(sec.Placeholders, placeholder) {
+				return sec.Real
+			}
+		}
+		return ""
+	}
+
+	signIn("one@example.com", "acct-one")
+	m.box(t, "b1", "work:opencode")
+	var file []struct {
+		Value struct {
+			Access string `json:"access"`
+		} `json:"value"`
+	}
+	before := m.read("b1", ".config/hutch/opencode-auth.json")
+	if err := json.Unmarshal([]byte(before), &file); err != nil || len(file) != 1 {
+		t.Fatalf("box login = %s (%v)", before, err)
+	}
+	ph := file[0].Value.Access
+	if l := login(); swaps(l, ph) != "made-up-access-acct-one" || l.SetHeaders["chatgpt-account-id"] != "acct-one" {
+		t.Fatalf("before: login = %+v", l)
+	}
+
+	signIn("two@example.com", "acct-two")
+	if got := accounts(); len(got) != 2 || got["one@example.com"] || !got["two@example.com"] {
+		t.Fatalf("after adding: %v", got)
+	}
+	if l := login(); swaps(l, ph) != "made-up-access-acct-two" || l.SetHeaders["chatgpt-account-id"] != "acct-two" {
+		t.Fatalf("after adding: login = %+v", l)
+	}
+
+	raw, _ := json.Marshal(api.AuthUseParams{Name: "opencode", Profile: "work", Account: "one@example.com"})
+	res, err := m.s.authUse(ctx, raw, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := res.(api.AuthUseResult); len(r.Restart) != 0 {
+		t.Fatalf("restart = %+v", r.Restart)
+	}
+	if got := accounts(); !got["one@example.com"] || got["two@example.com"] {
+		t.Fatalf("after switching: %v", got)
+	}
+	if l := login(); swaps(l, ph) != "made-up-access-acct-one" || l.SetHeaders["chatgpt-account-id"] != "acct-one" {
+		t.Fatalf("after switching: login = %+v", l)
+	}
+	if got := m.read("b1", ".config/hutch/opencode-auth.json"); got != before {
+		t.Fatalf("after switching: the box's login changed: %s", got)
+	}
+	// It has no API key to switch to.
+	raw, _ = json.Marshal(api.AuthUseParams{Name: "opencode", Profile: "work", Method: "api-key"})
+	if _, err := m.s.authUse(ctx, raw, nil); rpc.KindOf(err) != rpc.Invalid {
+		t.Fatalf("api-key: %v", err)
+	}
+
+	raw, _ = json.Marshal(api.AuthRmParams{Name: "opencode", Profile: "work", Account: "one@example.com"})
+	if _, err := m.s.authRm(ctx, raw, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := accounts(); len(got) != 1 || !got["two@example.com"] {
+		t.Fatalf("after removing: %v", got)
+	}
+	if l := login(); swaps(l, ph) != "made-up-access-acct-two" || l.SetHeaders["chatgpt-account-id"] != "acct-two" {
+		t.Fatalf("after removing: login = %+v", l)
+	}
+}
