@@ -28,7 +28,19 @@ api_key     = { env = "ANTHROPIC_API_KEY", hosts = ["api.anthropic.com"], base_u
 credentials = [{ file = "~/.config/hutch/opencode-auth.json", secrets = ["access", "refresh"] }]
 token_url   = "https://auth.openai.com/oauth/token"
 oauth       = { flow = "device", device_api = "openai", client_id = "app_EMoamEEZ73f0CkXaXp7hrann", device_url = "https://auth.openai.com/api/accounts/deviceauth/usercode", poll_url = "https://auth.openai.com/api/accounts/deviceauth/token", verification_uri = "https://auth.openai.com/codex/device", token_url = "https://auth.openai.com/oauth/token", redirect_uri = "https://auth.openai.com/deviceauth/callback" }
-config      = ["~/.config/opencode/opencode.json", "~/.config/opencode/skills/"]
+config = [
+  "~/.config/opencode/opencode.json",
+  "~/.config/opencode/opencode.jsonc",
+  "~/.config/opencode/AGENTS.md",
+  "~/.config/opencode/skills/",
+  "~/.config/opencode/plugins/",
+  "~/.config/opencode/agents/",
+  "~/.config/opencode/commands/",
+  "~/.config/opencode/command/",
+  "~/.config/opencode/themes/",
+  "~/.config/opencode/cli.json",
+]
+mcp = { file = "~/.config/opencode/opencode.json", alternate_files = ["~/.config/opencode/opencode.jsonc"], key = "mcp", secrets = ["environment", "headers"], raw_secrets = ["oauth.clientSecret", "oauth.client_secret"], fields = { headers = "headers", type = "type", enabled = "enabled" } }
 # Sessions live in this database; hutch cloud and hutch local move them with
 # OpenCode's own export and import (agents.OpenCodeScript), not as files.
 sessions    = "~/.local/share/opencode/opencode.db"

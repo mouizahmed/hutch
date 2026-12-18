@@ -147,7 +147,22 @@ hutch user sync      # preview, then apply
 hutch user status    # what boxes get now
 ```
 
-Sync copies your agent config from this computer to the machine, and every new box gets it: Claude's `CLAUDE.md`, `settings.json`, skills, agents, commands, and plugins; Codex's `config.toml` and `AGENTS.md`; and your Git name and email. It shows the changes before applying them. Boxes that are already running keep what they had.
+Sync copies the following files and your Git name and email into every new box. It shows the changes before applying them. Running boxes keep their existing config.
+
+| Agent | Paths synced |
+| --- | --- |
+| Claude Code | Under `~/.claude/`, `CLAUDE.md`, `settings.json`, `keybindings.json`, `skills/`, `agents/`, `commands/`, `rules/`, `output-styles/`, `themes/`, `workflows/`, and the plugin records `plugins/installed_plugins.json` and `plugins/known_marketplaces.json`. From `~/.claude.json`, only user-scoped `mcpServers`. |
+| Codex | Under `~/.codex/`, `config.toml`, `AGENTS.md`, `AGENTS.override.md`, `hooks.json`, `rules/`, and `skills/`. |
+| OpenCode | Under `~/.config/opencode/`, `opencode.json`, `opencode.jsonc`, `cli.json`, `AGENTS.md`, `skills/`, `plugins/`, `agents/`, `commands/`, legacy `command/`, and `themes/`. |
+| Pi | Under `~/.pi/agent/`, `settings.json`, `AGENTS.md`, `AGENTS.override.md`, `SYSTEM.md`, `APPEND_SYSTEM.md`, `keybindings.json`, `mcp.json`, `skills/`, `prompts/`, `extensions/`, and `themes/`. |
+| Antigravity | `theme`, `model`, and `effort` from `~/.gemini/antigravity-cli/settings.json`. User instructions in `~/.gemini/{AGENTS,GEMINI}.md` and `~/.gemini/config/{AGENTS,GEMINI}.md`. Under `~/.gemini/config/`, `rules/`, `agents/`, `hooks.json`, `skills.json`, `skills/`, and `mcp_config.json`. Also `~/.gemini/antigravity-cli/skills/` and `~/.gemini/skills/`. |
+| Shared skills | `~/.agents/skills/` is copied once and available to agents that use it. |
+
+The ordinary configuration layer is capped at 50 MiB. Sync skips `.trash/`, Claude's downloaded `skills/synced/`, and the Claude plugin cache. The plugin records alone do not guarantee that plugins load on a fresh box. If Claude reports a missing plugin, add its marketplace if needed and run `claude plugin install <name>@<marketplace>` in the box or from `user-setup.sh`. [Claude Code's plugin loading reference](https://code.claude.com/docs/en/plugins/loading) describes when Claude can fetch missing plugins itself.
+
+Credential files and runtime state stay on this computer. That includes Claude's `.credentials.json`, `history.jsonl`, `projects/`, `sessions/`, `file-history/`, and `backups/`; Codex's `auth.json`, SQLite databases, and `sessions/`; OpenCode's authentication and session data; Pi's `auth.json` and `models.json`; and Antigravity's OAuth token and installed plugin state. Hutch generates Pi's provider settings in the box when requested.
+
+Sync copies the contents of symlinks that resolve inside your home to the link's path. It warns when it encounters a loop, a dangling link, or a link that leaves your home. Use `user-setup.sh` to install scripts referenced by hooks or Claude's status line. The command registrations sync with the agent's config, and the scripts can depend on any path, interpreter, or utility your setup installs.
 
 Paths under your home directory are rewritten to the box's. Sync warns about anything that can't work in a box, such as a macOS path in a config file. It leaves out an agent's gateway settings when the gateway is on this computer's loopback, like `ANTHROPIC_BASE_URL=http://127.0.0.1:8317`, and boxes use their own login instead. A remote HTTPS gateway's token, API key and credential headers (`ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`, `ANTHROPIC_CUSTOM_HEADERS`) stay on the machine: boxes get placeholders, which the keys proxy swaps for the real values only toward that gateway's host. A gateway over plain `http://` is left out, since the proxy can't protect it. Other secrets in the settings' `env`, named like `*_TOKEN`, `*_KEY`, `*_SECRET` or `*_PASSWORD`, are left out of boxes with a warning; use `hutch auth set` for those.
 
@@ -164,7 +179,7 @@ Claude's project-local servers in `~/.claude.json` aren't copied. Use user-scope
 
 ### Keys for MCP servers
 
-Keys in an MCP server's `env` and headers are kept with the logins, not the config, and boxes get placeholders for them. For a local server, tell Hutch which HTTPS hosts it sends its key to, so the proxy swaps the placeholder there:
+Hutch seals MCP environment values and headers with the logins. This includes OpenCode's `environment` and `headers` fields in either config file and Pi's `env` and `headers` in `mcp.json`. Boxes get placeholders for credentials the proxy can swap. For a local server, tell Hutch which HTTPS hosts it sends its key to, so the proxy swaps the placeholder there:
 
 ```sh
 hutch config set mcp_hosts.github api.github.com

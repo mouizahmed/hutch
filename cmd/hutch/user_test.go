@@ -1,15 +1,17 @@
 package main
 
 import (
-	"github.com/mouizahmed/hutch/internal/auth"
+	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/auth"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 )
 
@@ -116,6 +118,140 @@ func TestMissingLogins(t *testing.T) {
 	for name, want := range map[string]bool{"claude": false, "gh": false, "codex": true, "agy": true, "opencode": true} {
 		if slices.Contains(got, name) != want {
 			t.Errorf("%s missing = %v, want %v (%v)", name, !want, want, got)
+		}
+	}
+}
+
+func TestCollectPortableConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+
+	write := func(name, content string) string {
+		t.Helper()
+		path := filepath.Join(home, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	link := func(name, target string) {
+		t.Helper()
+		p := filepath.Join(home, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, p); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Skipf("cannot create symlinks: %v", err)
+			}
+			t.Fatalf("symlink %s: %v", name, err)
+		}
+	}
+
+	write(".claude/skills/native/SKILL.md", "native")
+	write("dotfiles/skill/SKILL.md", "linked")
+	write("dotfiles/skill/bin/run", "executable")
+	write(".agents/skills/shared/SKILL.md", "shared")
+	write(".config/opencode/plugins/fixture.ts", "plugin")
+	write(".config/opencode/command/fixture.md", "legacy command")
+	write(".pi/agent/extensions/fixture.ts", "extension")
+	for _, excluded := range []string{".claude/skills/synced/large", ".claude/plugins/cache/large", ".claude/skills/.trash/large"} {
+		if err := os.Truncate(write(excluded, ""), maxConfigBytes+1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link(".claude/skills/synced-alias", "../../.claude/skills/synced")
+	link(".claude/skills/linked", "../../dotfiles/skill")
+	link(".claude/skills/linked-again", filepath.Join(home, "dotfiles/skill"))
+	link("dotfiles/skill/back", ".")
+	link(".claude/skills/cycle", "cycle")
+	link(".claude/skills/outside", t.TempDir())
+	link(".claude/skills/credential", write(".codex/auth.json", "must not sync"))
+	link(".claude/skills/state", write(".pi/agent/models.json", "must not sync"))
+
+	c, err := collectLayer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, files := range c.layer.Files {
+		for _, f := range files {
+			if _, duplicate := got[f.Path]; duplicate {
+				t.Errorf("duplicate path %s", f.Path)
+			}
+			if strings.HasSuffix(f.Path, "/bin/run") && f.Mode != 0o700 {
+				t.Errorf("mode of %s = %o", f.Path, f.Mode)
+			}
+			got[f.Path] = string(f.Data)
+		}
+	}
+	want := map[string]string{
+		"~/.claude/skills/native/SKILL.md":       "native",
+		"~/.claude/skills/linked/SKILL.md":       "linked",
+		"~/.claude/skills/linked/bin/run":        "executable",
+		"~/.claude/skills/linked-again/SKILL.md": "linked",
+		"~/.claude/skills/linked-again/bin/run":  "executable",
+		"~/.agents/skills/shared/SKILL.md":       "shared",
+		"~/.config/opencode/plugins/fixture.ts":  "plugin",
+		"~/.config/opencode/command/fixture.md":  "legacy command",
+		"~/.pi/agent/extensions/fixture.ts":      "extension",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("synced files = %v, want %v", got, want)
+	}
+	warnings := strings.Join(c.warnings, "\n")
+	for _, expected := range []string{"linked/back: symlink loop", "cycle: cannot resolve path", "outside: symlink leaves home"} {
+		if !strings.Contains(warnings, expected) {
+			t.Errorf("missing warning %q in %q", expected, warnings)
+		}
+	}
+}
+
+func TestCollectMCPConfigSealsNewAdapters(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	for path, data := range map[string]string{
+		".config/opencode/opencode.json": `{"mcp":{"fixture":{"type":"local","command":["node","fixture"],"environment":{"TOKEN":"private-env"}}}}`,
+		".config/opencode/opencode.jsonc": `{// comment
+		    "mcp":{"servers":{"fixture":{"type":"remote","url":"https://example.com/mcp","headers":{"Authorization":"private-header"},},},},
+		  }`,
+		".pi/agent/mcp.json": `{"mcpServers":{"fixture":{"url":"https://example.com/mcp","env":{"TOKEN":"private-env"},"headers":{"Authorization":"private-header"}}}}`,
+	} {
+		p := filepath.Join(home, path)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err := collectLayer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"opencode", "pi"} {
+		a := agents.Builtin()[name]
+		files, sealed := c.layer.Files[name], c.secrets[name]
+		if len(files) == 0 || len(files) != len(sealed) {
+			t.Fatalf("%s: want one sealed part per config file", name)
+		}
+		for i, f := range files {
+			if strings.Contains(string(f.Data), "private-") || len(agents.MCPServers(f.Path, f.Data, a.MCP.Key)) != 1 {
+				t.Errorf("%s: ordinary config lost its server or contains a secret", f.Path)
+			}
+			part := sealed[i]
+			servers := agents.MCPServers(part.Path, part.Data, a.MCP.Key)
+			values := agents.MCPSecretValues(servers["fixture"], a.MCP.Secrets)
+			if part.Path != f.Path || !part.Merge || len(values) == 0 {
+				t.Errorf("%s: missing sealed values to merge", f.Path)
+			}
 		}
 	}
 }

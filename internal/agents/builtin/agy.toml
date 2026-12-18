@@ -28,8 +28,17 @@ no_custom_providers = true
 api_key     = { env = "GEMINI_API_KEY", hosts = ["generativelanguage.googleapis.com"], base_url_env = "GOOGLE_GEMINI_BASE_URL", header = "X-Goog-Api-Key" }
 config = [
   { file = "~/.gemini/antigravity-cli/settings.json", keys = ["theme", "model", "effort"] },
+  "~/.gemini/AGENTS.md",
   "~/.gemini/GEMINI.md",
+  "~/.gemini/config/AGENTS.md",
+  "~/.gemini/config/GEMINI.md",
+  "~/.gemini/config/rules/",
+  "~/.gemini/config/agents/",
+  "~/.gemini/config/hooks.json",
+  "~/.gemini/config/skills.json",
+  "~/.gemini/config/mcp_config.json",
   "~/.gemini/config/skills/",
   "~/.gemini/antigravity-cli/skills/",
   "~/.gemini/skills/",
 ]
+mcp = { file = "~/.gemini/config/mcp_config.json", key = "mcpServers", secrets = ["env", "headers"], raw_secrets = ["oauth.clientSecret"], project = ".agents/mcp_config.json", fields = { headers = "headers", url = "serverUrl" } }

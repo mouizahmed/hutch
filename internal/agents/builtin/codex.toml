@@ -26,7 +26,15 @@ token_url   = "https://auth.openai.com/oauth/token"
 oauth       = { flow = "device", device_api = "openai", client_id = "app_EMoamEEZ73f0CkXaXp7hrann", device_url = "https://auth.openai.com/api/accounts/deviceauth/usercode", poll_url = "https://auth.openai.com/api/accounts/deviceauth/token", verification_uri = "https://auth.openai.com/codex/device", token_url = "https://auth.openai.com/oauth/token", redirect_uri = "https://auth.openai.com/deviceauth/callback" }
 protocols   = ["openai"]
 api_key     = { env = "OPENAI_API_KEY", hosts = ["api.openai.com"], base_url_env = "OPENAI_BASE_URL" }
-config      = ["~/.codex/config.toml", "~/.codex/AGENTS.md", "~/.codex/skills/"]
+config = [
+  "~/.codex/config.toml",
+  "~/.codex/AGENTS.md",
+  "~/.codex/AGENTS.override.md",
+  "~/.codex/skills/",
+  "~/.codex/rules/",
+  "~/.codex/hooks.json",
+  "~/.agents/skills/",
+]
 mcp         = { file = "~/.codex/config.toml", key = "mcp_servers", format = "codex", secrets = ["env", "http_headers"], raw_secrets = ["oauth.client_secret"], fields = { headers = "http_headers", bearer_env = "bearer_token_env_var", enabled = "enabled" } }
 transcript  = "codex"
 

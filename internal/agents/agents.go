@@ -10,11 +10,13 @@ import (
 	"fmt"
 	"net/url"
 	"path"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"github.com/tailscale/hujson"
 )
 
 // Autonomy is how far an agent acts before asking you.
@@ -186,6 +188,27 @@ type Source struct {
 	Gateway []string `toml:"gateway"`
 }
 
+func (m MCP) Matches(path string) bool {
+	return path == m.File || slices.Contains(m.AlternateFiles, path)
+}
+
+// ServerID keeps same-named servers in different files from sharing keys.
+// Primary-file IDs are unchanged so existing stored placeholders stay valid.
+func (m MCP) ServerID(path, name string) string {
+	if path == m.File {
+		return name
+	}
+	return path + ":" + name
+}
+
+func (m MCP) URL(server map[string]any) string {
+	if value, _ := server[m.Fields.URL].(string); m.Fields.URL != "" && value != "" {
+		return value
+	}
+	value, _ := server["url"].(string)
+	return value
+}
+
 func (m MCP) SecretFields() []string {
 	return append(append([]string{}, m.Secrets...), m.RawSecrets...)
 }
@@ -298,10 +321,11 @@ func (s Source) Dir() bool { return strings.HasSuffix(s.File, "/") }
 // MCP is where an agent keeps its MCP servers. Secrets are the fields of a
 // server that hold keys; sync moves them into the credentials part.
 type MCP struct {
-	File    string   `toml:"file"`
-	Key     string   `toml:"key"`
-	Format  string   `toml:"format"`
-	Secrets []string `toml:"secrets"`
+	AlternateFiles []string `toml:"alternate_files"`
+	File           string   `toml:"file"`
+	Key            string   `toml:"key"`
+	Format         string   `toml:"format"`
+	Secrets        []string `toml:"secrets"`
 	// RawSecrets are credential fields used outside HTTPS headers, such as an
 	// OAuth client secret sent in a token request body. They are grant-gated but
 	// cannot be replaced by this proxy. Fields may use dotted object paths.
@@ -321,6 +345,7 @@ type MCP struct {
 // environment variable holding a bearer token, whether it's enabled, and its
 // transport type; empty when it has none.
 type MCPFields struct {
+	URL       string `toml:"url" json:"url,omitempty"`
 	Headers   string `toml:"headers" json:"headers,omitempty"`
 	BearerEnv string `toml:"bearer_env" json:"bearer_env,omitempty"`
 	Enabled   string `toml:"enabled" json:"enabled,omitempty"`
@@ -804,23 +829,53 @@ func MCPServers(path string, data []byte, key string) map[string]map[string]any 
 	return servers
 }
 
+// DecodeConfig reads an adapter config document.
+func DecodeConfig(path string, data []byte) (map[string]any, error) {
+	var doc map[string]any
+	switch filepath.Ext(path) {
+	case ".toml":
+		_, err := toml.Decode(string(data), &doc)
+		return doc, err
+	case ".jsonc":
+		var err error
+		data, err = hujson.Standardize(data)
+		if err != nil {
+			return nil, err
+		}
+	}
+	err := json.Unmarshal(data, &doc)
+	return doc, err
+}
+
+// MCPServerKey recognizes OpenCode v2's nested server map alongside the v1
+// map. A v1 server named "servers" is still an individual server.
+func MCPServerKey(doc map[string]any, key string) string {
+	if key == "mcp" {
+		if servers, _ := MCPField(doc, "mcp.servers"); servers != nil {
+			if entry, ok := servers.(map[string]any); ok {
+				if _, isServer := entry["type"].(string); !isServer {
+					return "mcp.servers"
+				}
+			}
+		}
+	}
+	return key
+}
+
 // ParseMCPServers also reports malformed config rather than treating it as an
 // empty server list, for readiness checks.
 func ParseMCPServers(path string, data []byte, key string) (map[string]map[string]any, error) {
-	var doc map[string]any
-	if strings.HasSuffix(path, ".toml") {
-		if _, err := toml.Decode(string(data), &doc); err != nil {
-			return nil, err
-		}
-	} else if err := json.Unmarshal(data, &doc); err != nil {
+	doc, err := DecodeConfig(path, data)
+	if err != nil {
 		return nil, err
 	}
 	if doc == nil {
 		return nil, fmt.Errorf("MCP config is not an object")
 	}
 	out := map[string]map[string]any{}
-	servers, _ := doc[key].(map[string]any)
-	if doc[key] != nil && servers == nil {
+	collection, _ := MCPField(doc, MCPServerKey(doc, key))
+	servers, _ := collection.(map[string]any)
+	if collection != nil && servers == nil {
 		return nil, fmt.Errorf("MCP server collection is not an object")
 	}
 	for name, v := range servers {

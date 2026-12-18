@@ -38,7 +38,11 @@ config = [
   "~/.claude/commands/",
   "~/.claude/plugins/installed_plugins.json",
   "~/.claude/plugins/known_marketplaces.json",
-  "~/.claude/plugins/cache/",
+  "~/.claude/rules/",
+  "~/.claude/output-styles/",
+  "~/.claude/themes/",
+  "~/.claude/keybindings.json",
+  "~/.claude/workflows/",
   { file = "~/.claude.json", keys = ["mcpServers"] },
 ]
 mcp        = { file = "~/.claude.json", key = "mcpServers", format = "claude", secrets = ["env", "headers"], raw_secrets = ["oauth.clientSecret"], scoped = "projects", project = ".mcp.json", fields = { headers = "headers", type = "type" } }

@@ -185,7 +185,7 @@ func (s *Server) doctorTemplate(ctx context.Context, params json.RawMessage, out
 				if a.MCP == nil {
 					continue
 				}
-				for _, file := range []string{a.MCP.File, a.MCP.Project} {
+				for _, file := range append([]string{a.MCP.File, a.MCP.Project}, a.MCP.AlternateFiles...) {
 					if file == "" {
 						continue
 					}

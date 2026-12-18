@@ -210,3 +210,54 @@ func TestMCPShortSecretsSealed(t *testing.T) {
 		t.Fatalf("a short MCP token reached the box: %s", got)
 	}
 }
+
+func TestOpenCodeMCPFilesKeepTheirOwnHosts(t *testing.T) {
+	st, err := openStore(filepath.Join(t.TempDir(), "test.db"), durable.NewKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.db.Close()
+	s := &Server{store: st}
+	a := agents.Builtin()["opencode"]
+	layer := api.UserLayer{Files: map[string][]guestproto.File{a.Name: {
+		{Path: a.MCP.File, Data: []byte(`{"mcp":{"servers":{"fixture":{"url":"https://first.example/mcp"}}}}`)},
+		{Path: a.MCP.AlternateFiles[0], Data: []byte(`{"mcp":{"servers":{"fixture":{"url":"https://second.example/mcp"}}}}`)},
+	}}}
+	data, err := json.Marshal(layer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.putLayerPart("config", 0, data); err != nil {
+		t.Fatal(err)
+	}
+	sealed := []guestproto.File{
+		{Path: a.MCP.File, Data: []byte(`{"mcp":{"servers":{"fixture":{"headers":{"X-Key":"first-key"}}}}}`)},
+		{Path: a.MCP.AlternateFiles[0], Data: []byte(`{"mcp":{"servers":{"fixture":{"headers":{"X-Key":"second-key"}}}}}`)},
+	}
+	if err := s.syncMCP(a, sealed); err != nil {
+		t.Fatal(err)
+	}
+	logins, real, err := s.mcpLogins(agents.Builtin())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(logins) != 2 || len(real) != 0 {
+		t.Fatalf("got %d credentials with hosts and %d without; want 2 with hosts", len(logins), len(real))
+	}
+	for _, login := range logins {
+		if len(login.Secrets) != 1 || !login.ForTarget(strings.TrimSuffix(login.Secrets[0].Real, "-key")+".example", "443") {
+			t.Fatalf("credentials associated with the wrong host: %+v", login)
+		}
+	}
+	boxFiles, err := mcpFiles(a.Name, sealed, logins, real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range boxFiles {
+		servers := agents.MCPServers(f.Path, f.Data, a.MCP.Key)
+		token := agents.MCPSecretValues(servers["fixture"], a.MCP.Secrets)["headers.X-Key"]
+		if token == "" || token == "first-key" || token == "second-key" {
+			t.Errorf("%s did not get a placeholder", f.Path)
+		}
+	}
+}

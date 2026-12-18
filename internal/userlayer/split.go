@@ -26,7 +26,9 @@ func SplitMCPSecrets(f guestproto.File, key string, fields []string) (guestproto
 	if err != nil {
 		return f, nil, err
 	}
-	servers, _ := doc[key].(map[string]any)
+	key = agents.MCPServerKey(doc, key)
+	collection, _ := agents.MCPField(doc, key)
+	servers, _ := collection.(map[string]any)
 	envs := map[string]any{}
 	for name, s := range servers {
 		sm, ok := s.(map[string]any)
@@ -49,7 +51,9 @@ func SplitMCPSecrets(f guestproto.File, key string, fields []string) (guestproto
 	if f.Data, err = EncodeConfig(f.Path, doc); err != nil {
 		return f, nil, err
 	}
-	data, err := EncodeConfig(f.Path, map[string]any{key: envs})
+	sealed := map[string]any{}
+	agents.SetMCPField(sealed, key, envs)
+	data, err := EncodeConfig(f.Path, sealed)
 	if err != nil {
 		return f, nil, err
 	}
@@ -57,12 +61,7 @@ func SplitMCPSecrets(f guestproto.File, key string, fields []string) (guestproto
 }
 
 func DecodeConfig(f guestproto.File) (map[string]any, error) {
-	var doc map[string]any
-	if strings.HasSuffix(f.Path, ".toml") {
-		_, err := toml.Decode(string(f.Data), &doc)
-		return doc, err
-	}
-	return doc, json.Unmarshal(f.Data, &doc)
+	return agents.DecodeConfig(f.Path, f.Data)
 }
 
 func EncodeConfig(path string, v any) ([]byte, error) {
