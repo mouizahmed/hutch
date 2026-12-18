@@ -432,6 +432,15 @@ func (s *Server) useProvider(ctx context.Context, p api.AuthUseParams) (any, err
 	if err != nil {
 		return nil, err
 	}
+	// A default model naming another provider would override this choice at
+	// launch; drop it so the agent uses the provider just chosen.
+	if model := s.profileModel(profile, a.Name); model != "" {
+		if mp := modelProvider(a, model); mp != "" && mp != choice.id {
+			if _, err := s.updateProfile(ctx, api.ProfileParams{Name: profile, Models: map[string]string{a.Name: ""}}); err != nil {
+				return nil, err
+			}
+		}
+	}
 	restart := []api.Thread{}
 	if rewrite {
 		if restart, err = s.selectionThreads(profile, a.Name); err != nil {

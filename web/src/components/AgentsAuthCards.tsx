@@ -142,6 +142,7 @@ export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogi
   const [busy, setBusy] = useState<string | null>(null);
   // The provider choice shown at once, until the saved state comes back.
   const [pendingProvider, setPendingProvider] = useState<Record<string, string>>({});
+  const [pendingModel, setPendingModel] = useState<Record<string, string>>({});
   const act = async (id: string, action: () => Promise<unknown>) => {
     setBusy(id);
     try { const result = await action(); if (result && typeof result === "object" && "restart" in result && Array.isArray(result.restart) && result.restart.length) onNotify(`Restart ${result.restart.length} running terminal(s) to apply the change.`); await onChanged(); } catch (e) { onNotify(errText(e, "Could not update provider")); } finally { setBusy(null); }
@@ -206,7 +207,11 @@ export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogi
               setPendingProvider(p => Object.fromEntries(Object.entries(p).filter(([name]) => name !== agent.name))));
           }
         }} options={[{value: "", label: "Agent default", disabled: true}, ...options]} /></label>
-        <label className="text-[12px] text-ink-3">Default model<PixelSelect ariaLabel={`Default model for ${agent.name}`} value={agent.default_model || ""} onChange={v => void onSetDefaultModel(agent.name,v)} options={[{value:"",label:modelLists === null ? "Loading models…" : "Agent default"}, ...models.map(m => ({value:m,label:m}))]} /></label></div>
+        <label className="text-[12px] text-ink-3">Default model<PixelSelect ariaLabel={`Default model for ${agent.name}`} value={pendingModel[agent.name] ?? (agent.default_model || "")} onChange={v => {
+          setPendingModel(p => ({ ...p, [agent.name]: v }));
+          void onSetDefaultModel(agent.name, v).finally(() =>
+            setPendingModel(p => Object.fromEntries(Object.entries(p).filter(([name]) => name !== agent.name))));
+        }} options={[{value:"",label:modelLists === null ? "Loading models…" : "Agent default"}, ...models.map(m => ({value:m,label:m}))]} /></label></div>
       </div>;
     })}</section>
   </div>;

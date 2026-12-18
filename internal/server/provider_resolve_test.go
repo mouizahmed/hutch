@@ -302,3 +302,36 @@ func TestOpenRouterEndpointProtocol(t *testing.T) {
 		}
 	}
 }
+
+// An agent's default model and default provider never disagree: a model that
+// names a provider moves the default there, and choosing another provider
+// drops a model that names a different one.
+func TestDefaultModelFollowsProvider(t *testing.T) {
+	s := newTestServer(t)
+	ctx := t.Context()
+	setKeys(t, s, "opencode:anthropic", "opencode:openai")
+	models := func(m string) {
+		t.Helper()
+		if _, err := s.updateProfile(ctx, api.ProfileParams{Name: defaultProfile, Models: map[string]string{"opencode": m}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	models("anthropic/claude-sonnet-5-5")
+	if got := s.defaultProvider(defaultProfile, "opencode"); got != "anthropic" {
+		t.Fatalf("after an anthropic model, default provider = %q", got)
+	}
+	if _, err := s.useProvider(ctx, api.AuthUseParams{Name: "opencode", Provider: "openai"}); err != nil {
+		t.Fatal(err)
+	}
+	s.selectionPushes.Wait()
+	if got := s.defaultProvider(defaultProfile, "opencode"); got != "openai" {
+		t.Fatalf("default provider = %q, want openai", got)
+	}
+	if got := s.profileModel(defaultProfile, "opencode"); got != "" {
+		t.Fatalf("the anthropic model stayed with openai chosen: %q", got)
+	}
+	models("openai/gpt-6.1-sol") // same provider: kept as is
+	if got := s.defaultProvider(defaultProfile, "opencode"); got != "openai" {
+		t.Fatalf("default provider = %q, want openai", got)
+	}
+}

@@ -1615,17 +1615,24 @@ export function AgentsPage({
   // default-model menus need them. null while loading; [] when it fails.
   const [modelLists, setModelLists] = useState<ModelProvider[] | null>(null);
   // The page loads in one wave: with no profile chosen yet it asks for the
-  // default profile's, alongside the profile list, and doesn't ask again once
-  // that list names the same profile.
-  const loaded = useRef<{ profile: string; models: boolean } | null>(null);
-  const page = useRef<{ profile: string; providers: Provider[]; agents: AgentInfo[] } | null>(null);
-  const refetch = useRef(false);
+  // default profile's, alongside the profile list. When that list then names
+  // the same profile, the one answer stands; every later load asks again.
+  const page = useRef<{ arg: string; profile: string; providers: Provider[]; agents: AgentInfo[] } | null>(null);
+  const models = useRef<{ arg: string; profile: string } | null>(null);
   useEffect(() => {
-    if (profile && loaded.current?.profile === profile && loaded.current.models) return;
+    const m = models.current;
+    if (m && profile && m.arg === "" && m.profile === profile) {
+      models.current = { arg: profile, profile };
+      return;
+    }
     let live = true;
     setModelLists(null);
     api.listModels(profile || undefined).then(
-      (res) => live && setModelLists(res.providers),
+      (res) => {
+        if (!live) return;
+        models.current = { arg: profile, profile: profile || (page.current?.profile ?? "") };
+        setModelLists(res.providers);
+      },
       () => live && setModelLists([]),
     );
     return () => {
@@ -1636,13 +1643,15 @@ export function AgentsPage({
   const [state, load] = useLoad(
     async () => {
       const prev = page.current;
-      if (prev && profile && prev.profile === profile && !refetch.current) return prev;
-      refetch.current = false;
+      if (prev && profile && prev.arg === "" && prev.profile === profile) {
+        page.current = { ...prev, arg: profile };
+        return page.current;
+      }
       const [providerRes, agentList] = await Promise.all([
         api.listProviders(profile), api.listAgents(profile || undefined),
       ]);
-      loaded.current = { profile: providerRes.profile, models: true };
-      page.current = { profile: providerRes.profile, providers: providerRes.providers, agents: agentList };
+      page.current = { arg: profile, profile: providerRes.profile, providers: providerRes.providers, agents: agentList };
+      if (models.current && models.current.arg === "" && !models.current.profile) models.current.profile = providerRes.profile;
       return page.current;
     },
     [profile],
@@ -1654,7 +1663,6 @@ export function AgentsPage({
   // The profile the page shows: the chosen one, or the default it loaded.
   const shown = profile || state.data?.profile || "";
   const refreshAgents = async () => {
-    refetch.current = true;
     await load();
     api.listModels(shown).then(res => setModelLists(res.providers), () => setModelLists([]));
   };

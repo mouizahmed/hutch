@@ -599,8 +599,39 @@ func (s *Server) updateProfile(ctx context.Context, p api.ProfileParams) (api.Cr
 	if renamed {
 		s.pushKeys(ctx, nil)
 	}
+	s.followModelProviders(prof.Name, p.Models)
 	prof.Default = c.Default == prof.Name
 	return prof, nil
+}
+
+// followModelProviders makes an agent's default provider the one its new
+// default model names (pi's and OpenCode's anthropic/…, openai/…), so the two
+// never disagree: the model's prefix would win at launch anyway.
+func (s *Server) followModelProviders(profile string, models map[string]string) {
+	set, err := s.adapters()
+	if err != nil {
+		return
+	}
+	for agent, model := range models {
+		a := set[strings.TrimSpace(agent)]
+		if a == nil {
+			continue
+		}
+		mp := modelProvider(a, strings.TrimSpace(model))
+		if mp == "" || s.defaultProvider(profile, a.Name) == mp {
+			continue
+		}
+		choice, err := s.resolveNamedProvider(profile, a, mp, model, true)
+		if err != nil {
+			continue // no credential for it: launches will say so
+		}
+		s.keysMu.Lock()
+		_, err = s.saveProviderSelection(profile, a, choice, "")
+		s.keysMu.Unlock()
+		if err != nil {
+			log.Printf("profiles: default provider for %s in %s: %v", a.Name, profile, err)
+		}
+	}
 }
 
 // moveProfile renames profile from to to, with the catalog c that says so: its
