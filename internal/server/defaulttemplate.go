@@ -59,7 +59,7 @@ func (s *Server) defaultTemplateKey() (string, error) {
 }
 
 // agentSetKey changes whenever installAgents would install something else: the
-// agents to install, their install commands, or user-setup.sh.
+// agents to install, their install commands, Claude plugin records, or user-setup.sh.
 func (s *Server) agentSetKey() (string, error) {
 	set, err := s.adapters()
 	if err != nil {
@@ -73,6 +73,13 @@ func (s *Server) agentSetKey() (string, error) {
 	parts := make([]string, 0, len(install))
 	for _, a := range install {
 		parts = append(parts, a.Name+"\x00"+a.Install)
+		if a.Name == "claude" {
+			for _, f := range l.Files[a.Name] {
+				if claudePluginRecord(f) {
+					parts = append(parts, fmt.Sprintf("%s\x00%x", f.Path, sha256.Sum256(f.Data)))
+				}
+			}
+		}
 	}
 	sort.Strings(parts)
 	sum := sha256.Sum256([]byte(strings.Join(append([]string{l.UserSetup}, parts...), "\x01")))

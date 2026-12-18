@@ -18,6 +18,7 @@ protocols   = ["anthropic", "openai"]
 hosts       = ["api.anthropic.com", "api.openai.com"]
 # Pi takes its base URL from models.json, not ANTHROPIC_BASE_URL.
 api_key     = { env = "ANTHROPIC_API_KEY", hosts = ["api.anthropic.com"], header = "X-Api-Key" }
+config_exclude = ["~/.pi/agent/auth.json", "~/.pi/agent/models.json"]
 config = [
   "~/.pi/agent/settings.json",
   "~/.pi/agent/AGENTS.md",

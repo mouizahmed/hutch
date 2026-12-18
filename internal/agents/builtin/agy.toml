@@ -26,6 +26,7 @@ oauth       = { flow = "pkce", client_id = "1071006060591-tmhssin2h21lcre235vtol
 # The native Gemini API doesn't speak either Hutch custom-provider protocol.
 no_custom_providers = true
 api_key     = { env = "GEMINI_API_KEY", hosts = ["generativelanguage.googleapis.com"], base_url_env = "GOOGLE_GEMINI_BASE_URL", header = "X-Goog-Api-Key" }
+config_exclude = ["~/.gemini/antigravity-cli/antigravity-oauth-token"]
 config = [
   { file = "~/.gemini/antigravity-cli/settings.json", keys = ["theme", "model", "effort"] },
   "~/.gemini/AGENTS.md",

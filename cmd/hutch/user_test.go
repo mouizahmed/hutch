@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -254,5 +256,67 @@ func TestCollectMCPConfigSealsNewAdapters(t *testing.T) {
 				t.Errorf("%s: missing sealed values to merge", f.Path)
 			}
 		}
+	}
+}
+
+func TestCollectReferencedCommandPaths(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	settings, err := json.Marshal(map[string]any{
+		"hooks": map[string]any{
+			"SessionStart": []any{map[string]any{"hooks": []any{
+				map[string]string{"type": "command", "command": `bash ~/dotfiles/hook.sh; cat "$HOME/.codex/auth.json"`},
+				map[string]string{"type": "command", "command": fmt.Sprintf("bash %q", filepath.ToSlash(filepath.Join(home, ".claude", "hooks", "absolute.sh")))},
+				map[string]string{"type": "command", "command": `ls "${HOME}/dotfiles/hooks with spaces"; bash "$HOME/missing.sh"`},
+				map[string]string{"type": "command", "command": `bash "$HOME/dotfiles/hook.sh"`},
+			}}},
+		},
+		"statusLine": map[string]string{"type": "command", "command": `bash "$HOME/.claude/hooks/status line.sh" $(echo ready)`},
+		"other":      map[string]string{"command": `bash "$HOME/dotfiles/ignored.sh"`},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		".claude/settings.json":             string(settings),
+		".codex/auth.json":                  "fixture state",
+		".claude/hooks/absolute.sh":         "absolute",
+		".claude/hooks/status line.sh":      "status",
+		"dotfiles/hook.sh":                  "hook",
+		"dotfiles/hooks with spaces/lib.sh": "lib",
+		"dotfiles/ignored.sh":               "ignore",
+	} {
+		p := filepath.Join(home, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err := collectLayer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, f := range c.layer.Files["claude"] {
+		paths = append(paths, f.Path)
+		if f.Path == "~/.claude/settings.json" {
+			if !strings.Contains(string(f.Data), "/home/dev/.claude/hooks/absolute.sh") {
+				t.Errorf("absolute command was not rewritten: %s", f.Data)
+			}
+		} else if runtime.GOOS != "windows" && f.Mode != 0o750 {
+			t.Errorf("%s mode = %o", f.Path, f.Mode)
+		}
+	}
+	slices.Sort(paths)
+	want := []string{"~/.claude/hooks/absolute.sh", "~/.claude/hooks/status line.sh", "~/.claude/settings.json", "~/dotfiles/hook.sh", "~/dotfiles/hooks with spaces/lib.sh"}
+	if !slices.Equal(paths, want) {
+		t.Errorf("synced paths = %q, want %q", paths, want)
+	}
+	if got := strings.Join(c.warnings, "\n"); !strings.Contains(got, "referenced command path ~/missing.sh does not exist") {
+		t.Errorf("missing path warning: %q", got)
 	}
 }

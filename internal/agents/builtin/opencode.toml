@@ -28,6 +28,7 @@ api_key     = { env = "ANTHROPIC_API_KEY", hosts = ["api.anthropic.com"], base_u
 credentials = [{ file = "~/.config/hutch/opencode-auth.json", secrets = ["access", "refresh"] }]
 token_url   = "https://auth.openai.com/oauth/token"
 oauth       = { flow = "device", device_api = "openai", client_id = "app_EMoamEEZ73f0CkXaXp7hrann", device_url = "https://auth.openai.com/api/accounts/deviceauth/usercode", poll_url = "https://auth.openai.com/api/accounts/deviceauth/token", verification_uri = "https://auth.openai.com/codex/device", token_url = "https://auth.openai.com/oauth/token", redirect_uri = "https://auth.openai.com/deviceauth/callback" }
+config_exclude = ["~/.local/share/opencode/auth.json"]
 config = [
   "~/.config/opencode/opencode.json",
   "~/.config/opencode/opencode.jsonc",
