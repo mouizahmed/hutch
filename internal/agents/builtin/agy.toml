@@ -1,4 +1,7 @@
 name        = "agy"
+display_name = "Antigravity"
+display_order = 5
+providers = { google = ["key", "sign-in"] }
 install     = "curl -fsSL https://antigravity.google/cli/install.sh | bash && test -x ~/.local/bin/agy"
 start       = "agy --prompt-interactive={prompt}"
 pick        = "agy --continue"

@@ -1446,6 +1446,11 @@ type agentInfo struct {
 	DefaultModel string `json:"default_model,omitempty"`
 	// Default marks the profile's default agent, which runs when none is given.
 	Default bool `json:"default,omitempty"`
+
+	DisplayName  string                             `json:"display_name,omitempty"`
+	DisplayOrder int                                `json:"display_order,omitempty"`
+	Providers    map[string][]agents.CredentialKind `json:"providers,omitempty"`
+	Protocols    []string                           `json:"protocols"`
 }
 
 func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -1510,6 +1515,10 @@ func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.A
 		}
 		info := agentInfo{
 			Name:          a.Name,
+			DisplayName:   a.DisplayName,
+			DisplayOrder:  a.DisplayOrder,
+			Providers:     a.Providers,
+			Protocols:     append([]string{}, a.Protocols...),
 			Builtin:       agents.Builtin()[a.Name] != nil,
 			Authenticated: authed[a.Name],
 			Hosts:         a.EffectiveHosts(),

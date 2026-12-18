@@ -1,4 +1,7 @@
 name        = "claude"
+display_name = "Claude Code"
+display_order = 1
+providers = { anthropic = ["key", "sign-in"] }
 install     = "curl -fsSL https://claude.ai/install.sh | bash"
 start       = "claude {prompt}"
 autonomy    = { full = ["--dangerously-skip-permissions"], ask = [] }

@@ -43,6 +43,10 @@ type Adapter struct {
 	Install  string                `toml:"install"` // shell, as dev, at template build and in login boxes
 	Start    string                `toml:"start"`   // command; {prompt} is filled in
 	Autonomy map[Autonomy][]string `toml:"autonomy"`
+
+	DisplayName  string `toml:"display_name"`
+	DisplayOrder int    `toml:"display_order"`
+
 	// Model is the arguments that choose a model, with {model}. Models are the
 	// model list when the agent has none of its own, and the aliases it defines
 	// itself (Claude Code's opus). ListModels is the agent's own list: shell, as
@@ -95,6 +99,8 @@ type Adapter struct {
 	APIKeySlotOrder []string `toml:"-" json:"-"`
 	// OAuth declares native host-side OAuth (device or pkce) on hutchd.
 	OAuth *OAuthSpec `toml:"oauth"`
+	// Providers maps native provider IDs to the credential kinds this agent accepts.
+	Providers map[string][]CredentialKind `toml:"providers"`
 	// Protocols names the LLM wire protocols this agent speaks ("anthropic", "openai").
 	Protocols  []string `toml:"protocols"`
 	Config     []Source `toml:"config"`
@@ -105,6 +111,14 @@ type Adapter struct {
 	// NoCustomProviders opts out of --provider. Empty Protocols alone allows any protocol.
 	NoCustomProviders bool `toml:"no_custom_providers"`
 }
+
+// CredentialKind identifies how an agent can authenticate to a native provider.
+type CredentialKind string
+
+const (
+	CredentialKey    CredentialKind = "key"
+	CredentialSignIn CredentialKind = "sign-in"
+)
 
 // ModelsFrom names the agents whose own model lists another agent's comes from,
 // and the prefix those lists give its models.
@@ -444,6 +458,13 @@ func Parse(source string, data []byte) (*Adapter, error) {
 			u, err := url.Parse(raw)
 			if err != nil || u.Scheme != "https" || u.Hostname() == "" {
 				return nil, fmt.Errorf("%s: oauth URL %q must be https", source, raw)
+			}
+		}
+	}
+	for provider, kinds := range a.Providers {
+		for _, kind := range kinds {
+			if kind != CredentialKey && kind != CredentialSignIn {
+				return nil, fmt.Errorf("%s: provider %q has unsupported credential kind %q (want key or sign-in)", source, provider, kind)
 			}
 		}
 	}
