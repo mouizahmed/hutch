@@ -71,7 +71,11 @@ func (s *Server) startThread(ctx context.Context, p api.ThreadParams, pick bool)
 			argv = append(argv, launch.args...)
 		}
 	} else {
-		argv, err = set.Argv(p.Agent, p.Cmd, p.Prompt, p.Autonomy, launch.model, launch.args...)
+		model, flags := launch.model, launch.args
+		if launch.interactiveModelInEnv {
+			model, flags = "", append(flags, set[p.Agent].ModelEnvFlags...)
+		}
+		argv, err = set.Argv(p.Agent, p.Cmd, p.Prompt, p.Autonomy, model, flags...)
 	}
 	if err != nil {
 		return nil, err

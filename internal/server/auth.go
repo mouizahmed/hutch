@@ -452,6 +452,12 @@ func (s *Server) storeAuth(ctx context.Context, rec authRecord, apiKey string) (
 			s.keysMu.Unlock()
 			return api.AuthEntry{}, err
 		}
+		if key.Value == "" {
+			if err := s.preserveSignInSelections(prof, rec.Provider, set, updates); err != nil {
+				s.keysMu.Unlock()
+				return api.AuthEntry{}, err
+			}
+		}
 		hosts := slices.Clone(rec.Hosts)
 		if key.Value == apiKey {
 			for _, host := range key.Hosts {
@@ -471,9 +477,7 @@ func (s *Server) storeAuth(ctx context.Context, rec authRecord, apiKey string) (
 	}
 	updates[authRecordPart(prof, id)], _ = json.Marshal(rec)
 	updates[authKeysPart(prof, id)], _ = json.Marshal([]keys.Secret{sec})
-	if selects {
-		updates[activeAuthPart(prof, id)] = encodeAuthSelection(set[rec.Adapter], apiKeyMethod)
-	}
+
 	err = s.store.putLayerParts(updates)
 	s.keysMu.Unlock()
 	if err != nil {
@@ -493,7 +497,7 @@ func (s *Server) storeAuth(ctx context.Context, rec authRecord, apiKey string) (
 		Adapter:  rec.Adapter,
 		Profile:  prof,
 		Kind:     rec.Kind,
-		Active:   selects,
+		Active:   selects && updates[activeAuthPart(prof, id)] == nil,
 		Health:   auth.HealthAPIKey,
 		Protocol: rec.Protocol,
 		Env:      rec.Env,
@@ -750,9 +754,10 @@ func (s *Server) validateThreadProvider(p api.ThreadParams) error {
 }
 
 type providerLaunch struct {
-	env, args []string
-	files     []guestproto.File
-	model     string
+	env, args             []string
+	files                 []guestproto.File
+	model                 string
+	interactiveModelInEnv bool
 }
 
 // threadProvider resolves where the thread sends its requests (see
@@ -815,8 +820,18 @@ func (s *Server) threadProvider(ctx context.Context, box, agentName, provider, m
 		return nativeLaunch(a, choice, model)
 	}
 	rec, ph, name := choice.rec, choice.ph, choice.id
-	if agentName == "pi" {
-		return piProviderLaunch(name, strings.TrimSpace(model), rec, ph)
+	model = strings.TrimSpace(strings.TrimPrefix(model, name+"/"))
+	switch agentName {
+	case "pi":
+		if model == "" {
+			return providerLaunch{}, rpc.Errorf(rpc.Invalid, "pi requires --model with an endpoint provider")
+		}
+		return piProviderLaunch(name, model, rec, ph)
+	case "opencode":
+		if model == "" {
+			return providerLaunch{}, rpc.Errorf(rpc.Invalid, "opencode requires --model with an endpoint provider")
+		}
+		return openCodeProviderLaunch(name, model, rec, ph), nil
 	}
 	launch := providerLaunch{model: model, args: a.ProviderFlags(rec.Protocol, name, rec.BaseURL)}
 	var envVars []string
@@ -1274,32 +1289,49 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		return api.AuthEntry{}, err
 	}
 	selects := files != nil && selectsAuthMethod(a)
-	// Whether the sign-in is to another account than the active one's, which
-	// it takes over from as a switch between sign-ins does.
-	otherAccount := false
+	_, active, err := s.authMethods(prof, a)
+	if err != nil {
+		s.keysMu.Unlock()
+		return api.AuthEntry{}, err
+	}
+	slot := primaryAccount
 	account := loginAccount(files)
 	if account == "" {
 		account = jwtEmail(tok.IDToken)
 	}
 	meta := authMeta{ExpiresAt: tok.ExpiresAt, ClientID: sess.clientID(), ClientSecret: sess.clientSecret(), Flow: sess.flow, Account: account, Updated: now}
 	if files != nil {
-		secrets, err := s.secretsForLogin(prof, a, files)
+		current, err := s.loadSignIn(prof, id, primaryAccount)
+		if err != nil {
+			s.keysMu.Unlock()
+			return api.AuthEntry{}, err
+		}
+		if keepsSignIns(a) && current != nil && current.label != "" && account != "" && current.label != account {
+			slot = accountSlot(account)
+			current, err = s.loadSignIn(prof, id, slot)
+			if err != nil {
+				s.keysMu.Unlock()
+				return api.AuthEntry{}, err
+			}
+		}
+		var previous []keys.Secret
+		if current != nil {
+			previous = current.secrets
+		}
+		secrets, err := sealLoginSecrets(a, files, previous)
 		if err != nil {
 			s.keysMu.Unlock()
 			return api.AuthEntry{}, err
 		}
 		updates := map[string][]byte{}
-		var del []string
-		if keepsSignIns(a) {
-			// A sign-in to another account is kept beside this one.
-			if updates, del, err = s.keepOtherSignIn(prof, id, account); err != nil {
+		if selects && active == "" {
+			selection, err := s.readAuthSelection(prof, id)
+			if err != nil {
 				s.keysMu.Unlock()
 				return api.AuthEntry{}, err
 			}
-			otherAccount = len(updates) > 0
-		}
-		if selects {
-			updates[activeAuthPart(prof, id)] = encodeAuthSelection(a, signInMethod)
+			selection.Method = signInMethod
+			updates[activeAuthPart(prof, id)], _ = json.Marshal(selection)
 		}
 		in := &storedLogin{files: files, secrets: secrets, meta: meta, updated: now}
 		if isChatGPT(a) && sess.clientID() == a.OAuth.ClientID && sess.clientSecret() == "" {
@@ -1316,8 +1348,8 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 			}
 			updates[chatGPTPart(prof, in.accountID)], _ = json.Marshal(credential)
 		}
-		maps.Copy(updates, signInParts(prof, id, primaryAccount, in))
-		if err := s.moveSignIns(prof, updates, del); err != nil {
+		maps.Copy(updates, signInParts(prof, id, slot, in))
+		if err := s.moveSignIns(prof, updates, nil); err != nil {
 			s.keysMu.Unlock()
 			return api.AuthEntry{}, err
 		}
@@ -1358,13 +1390,17 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 	}
 	s.keysMu.Unlock()
 
-	s.loginWorks(profLogin(prof, id))
+	if slot == primaryAccount {
+		s.loginWorks(profLogin(prof, id))
+	}
 	s.pushKeys(ctx, nil)
-	if files != nil && otherAccount && liveSwitch(id) {
-		s.pushLiveSwitch(ctx, prof, id)
-	} else if selects {
-		s.pushSelectedAuth(ctx, prof, id)
-	} else if files != nil {
+	if selects && active != apiKeyMethod {
+		if slot == primaryAccount {
+			s.pushSelectedAuth(ctx, prof, id)
+		} else {
+			s.pushLiveSwitch(ctx, prof, id)
+		}
+	} else if files != nil && !selects {
 		s.pushLogin(ctx, prof, a.Name)
 		s.pushAuthEnv(ctx, profLogin(prof, a.Name))
 	}
@@ -1373,7 +1409,7 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		Adapter:   a.Name,
 		Profile:   prof,
 		Kind:      "oauth",
-		Active:    selects,
+		Active:    selects && active != apiKeyMethod && slot == primaryAccount,
 		Account:   account,
 		Health:    auth.EvaluateHealth("oauth", tok.ExpiresAt, false, now, authExpiringLead),
 		Hosts:     a.EffectiveHosts(),

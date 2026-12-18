@@ -71,6 +71,17 @@ func (s *Server) providerStatus(profile string) (api.ProvidersResult, error) {
 		out = append(out, api.Provider{Name: strings.TrimPrefix(r.ID, "provider/"), Custom: true, KeySet: len(secs) > 0, KeyUpdated: r.Updated,
 			Hosts: slices.Clone(r.Hosts), Protocol: r.Protocol, BaseURL: publicProviderURL(r.BaseURL)})
 	}
+	agentCredentials := []api.AgentCredential{}
+	for _, a := range set.Sorted() {
+		if !a.Agent() {
+			continue
+		}
+		credential, err := s.agentCredential(prof, a)
+		if err != nil {
+			return api.ProvidersResult{}, err
+		}
+		agentCredentials = append(agentCredentials, credential)
+	}
 	for i := range out {
 		p := &out[i]
 		p.SignIns, p.Agents, p.DefaultFor = []api.ProviderSignIn{}, []api.ProviderAgent{}, []string{}
@@ -78,7 +89,7 @@ func (s *Server) providerStatus(profile string) (api.ProvidersResult, error) {
 			if !a.Agent() {
 				continue
 			}
-			if kinds := a.Providers[p.Name]; len(kinds) > 0 && !p.Custom {
+			if kinds := a.Providers[p.Name]; nativeProvider(a, p.Name) && !p.Custom {
 				pa := api.ProviderAgent{Name: a.Name, Native: true}
 				for _, k := range kinds {
 					pa.Credentials = append(pa.Credentials, string(k))
@@ -108,7 +119,7 @@ func (s *Server) providerStatus(profile string) (api.ProvidersResult, error) {
 			}
 		}
 	}
-	return api.ProvidersResult{Profile: prof, Providers: out}, nil
+	return api.ProvidersResult{Profile: prof, Providers: out, Agents: agentCredentials}, nil
 }
 
 // publicProviderURL excludes URL credentials and query parameters from status.
@@ -373,6 +384,13 @@ func (s *Server) httpProviderKeyRm(w http.ResponseWriter, r *http.Request, _ *ap
 		}
 		s.pushKeys(r.Context(), nil)
 	}
+	if removed {
+		for _, a := range builtinCredentialAdapters.Sorted() {
+			if slices.Contains(a.Providers[name], agents.CredentialSignIn) {
+				s.pushSelectedAuth(r.Context(), prof, a.Name)
+			}
+		}
+	}
 	if !removed {
 		writeJSONError(w, http.StatusNotFound, "no "+name+" key in credential profile "+prof)
 		return
@@ -451,7 +469,7 @@ func (s *Server) httpAgentProvider(w http.ResponseWriter, r *http.Request, _ *ap
 		writeErr(w, err)
 		return
 	}
-	raw, _ := json.Marshal(api.AuthUseParams{Name: r.PathValue("agent"), Profile: prof, Provider: p.Provider})
+	raw, _ := json.Marshal(api.AuthUseParams{Name: r.PathValue("agent"), Profile: prof, Provider: p.Provider, Credential: p.Credential})
 	res, err := s.authUse(r.Context(), raw, nil)
 	if err != nil {
 		writeErr(w, err)

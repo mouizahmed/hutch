@@ -890,7 +890,8 @@ type AuthUseParams struct {
 	Method  string `json:"method,omitempty"` // "sign-in" or "api-key"
 	// Provider makes it the agent's default provider in the profile: where its
 	// threads send requests when none names a provider.
-	Provider string `json:"provider,omitempty"`
+	Provider   string `json:"provider,omitempty"`
+	Credential string `json:"credential,omitempty"`
 	// Account picks one of the agent's sign-ins by its account label.
 	// It implies the sign-in method.
 	Account string `json:"account,omitempty"`
@@ -1115,22 +1116,33 @@ type ProviderAgent struct {
 	Credentials []string `json:"credentials,omitempty"`
 }
 
+// AgentCredential describes an agent's default route in the profile.
+type AgentCredential struct {
+	Name       string `json:"name"`
+	Provider   string `json:"provider,omitempty"`
+	Credential string `json:"credential,omitempty"` // "sign-in" or "key"
+	Account    string `json:"account,omitempty"`
+	Protocol   string `json:"protocol,omitempty"` // endpoint routes only
+}
+
 type ProvidersResult struct {
-	Profile   string     `json:"profile"`
-	Providers []Provider `json:"providers"`
+	Profile   string            `json:"profile"`
+	Providers []Provider        `json:"providers"`
+	Agents    []AgentCredential `json:"agents"`
 }
 
 // ProviderRPCParams identifies a provider operation over the CLI connection.
 type ProviderRPCParams struct {
-	Name     string `json:"name"`
-	Profile  string `json:"profile,omitempty"`
-	Agent    string `json:"agent,omitempty"`
-	Account  string `json:"account,omitempty"`
-	Provider string `json:"provider,omitempty"`
-	APIKey   string `json:"api_key,omitempty"`
-	BaseURL  string `json:"base_url,omitempty"`
-	Protocol string `json:"protocol,omitempty"`
-	Header   string `json:"header,omitempty"`
+	Credential string `json:"credential,omitempty"`
+	Name       string `json:"name"`
+	Profile    string `json:"profile,omitempty"`
+	Agent      string `json:"agent,omitempty"`
+	Account    string `json:"account,omitempty"`
+	Provider   string `json:"provider,omitempty"`
+	APIKey     string `json:"api_key,omitempty"`
+	BaseURL    string `json:"base_url,omitempty"`
+	Protocol   string `json:"protocol,omitempty"`
+	Header     string `json:"header,omitempty"`
 }
 
 // ProviderKeyParams seals a built-in provider's API key.
@@ -1155,8 +1167,9 @@ type ProviderSignInParams struct {
 
 // AgentProviderParams sets an agent's default provider in a profile.
 type AgentProviderParams struct {
-	Provider string `json:"provider"`
-	Profile  string `json:"profile,omitempty"`
+	Credential string `json:"credential,omitempty"`
+	Provider   string `json:"provider"`
+	Profile    string `json:"profile,omitempty"`
 }
 
 type FilesParams struct {

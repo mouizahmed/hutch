@@ -53,6 +53,12 @@ func TestOpenCodeChatGPTLogin(t *testing.T) {
 		t.Fatalf("OpenCode's ChatGPT login = %+v, want a valid login for oc@example.com", oauthE)
 	}
 
+	if _, active, err := s.authMethods(defaultProfile, builtinCredentialAdapters["opencode"]); err != nil || active != apiKeyMethod {
+		t.Fatalf("OpenCode method after sign-in = %s, %v", active, err)
+	}
+	if _, err := s.useProvider(ctx, api.AuthUseParams{Name: "opencode", Provider: "openai", Credential: "sign-in"}); err != nil {
+		t.Fatal(err)
+	}
 	// Boxes get the login in OpenCode's import format, with placeholders only.
 	files, err := s.boxFiles([]string{"default:*"})
 	if err != nil {

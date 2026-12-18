@@ -223,6 +223,12 @@ func TestMigrateProviderCredentials(t *testing.T) {
 		t.Fatalf("second migration changed stored records: %v", err)
 	}
 
+	if err := s.store.deleteLayerPart("migration/auth-selections"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.migrateAuthSelections(); err != nil {
+		t.Fatal(err)
+	}
 	// A refresh from Codex rotates the real token for both adapters without
 	// giving either adapter the other's placeholders.
 	change := keys.Change{Key: keys.Norm("access_token"), Old: "fixture-open-code-access",

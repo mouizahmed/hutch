@@ -146,6 +146,10 @@ func (s *Server) secretsForLogin(profile string, a *agents.Adapter, files []gues
 	if err != nil {
 		return nil, err
 	}
+	return sealLoginSecrets(a, files, old)
+}
+
+func sealLoginSecrets(a *agents.Adapter, files []guestproto.File, old []keys.Secret) ([]keys.Secret, error) {
 	found, err := loginValues(a, files)
 	if err != nil {
 		return nil, err

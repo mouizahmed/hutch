@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -87,7 +88,7 @@ GitHub accounts are apart from profiles: see hutch github.`,
 				return writeJSON(os.Stdout, res)
 			}
 			fmt.Printf("Profile %s\n", res.Profile)
-			return writeTable("PROVIDER\tKEY\tACCOUNTS\tAGENTS\tDEFAULT FOR", func(w io.Writer) {
+			if err := writeTable("PROVIDER\tKEY\tACCOUNTS\tAGENTS\tDEFAULT FOR", func(w io.Writer) {
 				for _, p := range res.Providers {
 					var accounts, names []string
 					for _, a := range p.SignIns {
@@ -109,7 +110,25 @@ GitHub accounts are apart from profiles: see hutch github.`,
 					}
 					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", p.Name, key, strings.Join(accounts, ", "), strings.Join(names, ", "), strings.Join(p.DefaultFor, ", "))
 				}
-			})
+			}); err != nil {
+				return err
+			}
+			if len(res.Agents) > 0 {
+				fmt.Println()
+				return writeTable("AGENT\tDEFAULT CREDENTIAL", func(w io.Writer) {
+					for _, a := range res.Agents {
+						label := a.Provider
+						for _, p := range res.Providers {
+							if p.Name == a.Provider {
+								label = cmp.Or(p.Label, p.Name)
+								break
+							}
+						}
+						fmt.Fprintf(w, "%s\t%s\n", a.Name, credentialLabel(a, label))
+					}
+				})
+			}
+			return nil
 		})}
 	statusCmd.Flags().BoolVar(&statusJSON, "json", false, "print as JSON")
 	var apiKeyStdin bool
@@ -511,4 +530,21 @@ func writeJSON(w io.Writer, v any) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
+}
+
+func credentialLabel(a api.AgentCredential, provider string) string {
+	parts := []string{cmp.Or(provider, "Agent default")}
+	switch a.Credential {
+	case "key":
+		parts = append(parts, "API key")
+	case "sign-in":
+		parts = append(parts, cmp.Or(a.Account, "subscription"))
+	}
+	switch a.Protocol {
+	case "anthropic":
+		parts = append(parts, "Anthropic protocol")
+	case "openai":
+		parts = append(parts, "OpenAI protocol")
+	}
+	return strings.Join(parts, " · ")
 }

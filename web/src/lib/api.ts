@@ -868,6 +868,7 @@ export interface AgentInfo {
   providers?: Record<string, string[]>;
   protocols: string[];
   default_provider?: string;
+  credential?: { provider?: string; credential?: "sign-in" | "key"; account?: string; protocol?: string };
 }
 
 export interface APIToken {
@@ -1667,8 +1668,8 @@ export class HutchAPI {
     if (agent) qs.set("agent", agent);
     return this.request(`/v1/providers/${encodeURIComponent(provider)}/sign-ins?${qs}`, { method: "DELETE" });
   }
-  setAgentProvider(agent: string, profile: string, provider: string) {
-    return this.request<{ restart: Thread[] }>(`/v1/agents/${encodeURIComponent(agent)}/provider`, { method: "PUT", body: JSON.stringify({ profile, provider }) });
+  setAgentProvider(agent: string, profile: string, provider: string, credential?: string) {
+    return this.request<{ restart: Thread[] }>(`/v1/agents/${encodeURIComponent(agent)}/provider`, { method: "PUT", body: JSON.stringify({ profile, provider, credential }) });
   }
   oauthStatus(id: string) {
     return this.request<OAuthStatus>(`/v1/auth/oauth/${encodeURIComponent(id)}`);

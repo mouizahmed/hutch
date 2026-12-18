@@ -68,6 +68,8 @@ func TestProviderCommandRPC(t *testing.T) {
 		{"remove sign-in", []string{"auth", "rm", "openai", "--account", "user@example.com", "--profile", "work"}, api.ProviderSignInRm, "", api.ProviderRPCParams{Name: "openai", Profile: "work", Account: "user@example.com"}},
 		{"use sign-in", []string{"auth", "use", "openai", "user@example.com", "--profile", "work"}, api.ProviderSignInUse, "", api.ProviderRPCParams{Name: "openai", Profile: "work", Account: "user@example.com"}},
 		{"default provider", []string{"auth", "profile", "set", "work", "--provider", "pi=gateway"}, api.AgentProvider, "", api.ProviderRPCParams{Name: "pi", Provider: "gateway", Profile: "work"}},
+		{"default credential", []string{"auth", "profile", "set", "work", "--provider", "claude=anthropic:sign-in"}, api.AgentProvider, "", api.ProviderRPCParams{Name: "claude", Provider: "anthropic", Profile: "work", Credential: "sign-in"}},
+		{"status route", []string{"auth", "status", "--profile", "work"}, api.ProviderList, "", api.ProviderRPCParams{Profile: "work"}},
 		{"login alias", []string{"login", "claude", "--profile", "work"}, api.ProviderOAuth, "", api.ProviderRPCParams{Name: "anthropic", Agent: "claude", Profile: "work"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -78,7 +80,8 @@ func TestProviderCommandRPC(t *testing.T) {
 				}
 				switch tc.method {
 				case api.ProviderList:
-					return api.ProvidersResult{Profile: "work", Providers: []api.Provider{{Name: "gateway", Custom: true}}}, nil
+					return api.ProvidersResult{Profile: "work", Providers: []api.Provider{{Name: "gateway", Custom: true}},
+						Agents: []api.AgentCredential{{Name: "claude", Provider: "gateway", Credential: "key", Protocol: "anthropic"}}}, nil
 				case api.ModelsList:
 					return api.ModelsResult{Providers: []api.ModelProvider{{Name: "gateway", Models: []api.Model{{ID: "example"}}}}}, nil
 				case api.ProviderAdd, api.ProviderKeyPut:
@@ -135,6 +138,9 @@ func TestProviderCommandRPC(t *testing.T) {
 			}
 			if strings.Contains(string(output), "fixture-secret") {
 				t.Fatal("output exposed API key")
+			}
+			if tc.name == "status route" && !strings.Contains(string(output), "gateway · API key · Anthropic protocol") {
+				t.Fatal("auth status omitted the default credential or protocol")
 			}
 			if tc.method == api.ModelsList && (!strings.Contains(string(output), "gateway") || !strings.Contains(string(output), "example")) {
 				t.Fatal("models did not show provider grouping")

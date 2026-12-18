@@ -95,18 +95,18 @@ func TestSeveralClaudeSignIns(t *testing.T) {
 		t.Fatalf("before: proxy swaps in %q", got)
 	}
 
-	// A sign-in to another account is kept beside the first and becomes active.
-	if e := signInClaude(t, m.s, "work", "second@example.com", "sk-ant-oat01-second-access-02", "sk-ant-ort01-second-refresh-02"); !e.Active || e.Account != "second@example.com" {
+	// A sign-in to another account is kept beside the first.
+	if e := signInClaude(t, m.s, "work", "second@example.com", "sk-ant-oat01-second-access-02", "sk-ant-ort01-second-refresh-02"); e.Active || e.Account != "second@example.com" {
 		t.Fatalf("second sign-in = %+v", e)
 	}
-	if got := claudeSignIns(t, m.s, "work"); len(got) != 2 || got["me@acme.example"] || !got["second@example.com"] {
+	if got := claudeSignIns(t, m.s, "work"); len(got) != 2 || !got["me@acme.example"] || got["second@example.com"] {
 		t.Fatalf("after adding: %v", got)
 	}
-	if got := proxiedReal(t, m.s, "work", ph); got != "sk-ant-oat01-second-access-02" {
+	if got := proxiedReal(t, m.s, "work", ph); got != "sk-ant-oat01-work-access-0001" {
 		t.Fatalf("after adding: proxy swaps in %q", got)
 	}
 
-	// Signing in again to a stored account updates it and makes it active.
+	// Signing in again to the active account updates its tokens.
 	signInClaude(t, m.s, "work", "me@acme.example", "sk-ant-oat01-work-access-0002", "sk-ant-ort01-work-refresh-0002")
 	if got := claudeSignIns(t, m.s, "work"); len(got) != 2 || !got["me@acme.example"] || got["second@example.com"] {
 		t.Fatalf("after updating: %v", got)
@@ -260,16 +260,16 @@ func TestSwitchingCodexSignInsLive(t *testing.T) {
 		t.Fatalf("before: login = %+v", l)
 	}
 
-	// Signing in to another account switches to it the same way.
+	// Adding another account keeps the original login in use.
 	signIn("two@example.com", "acct-two")
-	if l := codexLogin(); swaps(l, box.Tokens.Access) != "made-up-access-acct-two" || l.SetHeaders["chatgpt-account-id"] != "acct-two" {
+	if l := codexLogin(); swaps(l, box.Tokens.Access) != "made-up-access-acct-one" || l.SetHeaders["chatgpt-account-id"] != "acct-one" {
 		t.Fatalf("after adding: login = %+v", l)
 	}
 	if got := m.read("b1", ".codex/auth.json"); got != before || m.env["b1"] != env {
 		t.Fatalf("after adding: box changed: %s\n%s", got, m.env["b1"])
 	}
 
-	raw, _ := json.Marshal(api.AuthUseParams{Name: "codex", Profile: "work", Account: "one@example.com"})
+	raw, _ := json.Marshal(api.AuthUseParams{Name: "codex", Profile: "work", Account: "two@example.com"})
 	res, err := m.s.authUse(ctx, raw, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -280,12 +280,12 @@ func TestSwitchingCodexSignInsLive(t *testing.T) {
 	if got := m.read("b1", ".codex/auth.json"); got != before || m.env["b1"] != env {
 		t.Fatalf("after switching: box changed: %s\n%s", got, m.env["b1"])
 	}
-	if l := codexLogin(); swaps(l, box.Tokens.Access) != "made-up-access-acct-one" || l.SetHeaders["chatgpt-account-id"] != "acct-one" {
+	if l := codexLogin(); swaps(l, box.Tokens.Access) != "made-up-access-acct-two" || l.SetHeaders["chatgpt-account-id"] != "acct-two" {
 		t.Fatalf("after switching: login = %+v", l)
 	}
 	// A new box gets the active sign-in's files.
 	m.box(t, "b2", "work:codex")
-	if got := m.read("b2", ".codex/auth.json"); !strings.Contains(got, `"account_id":"acct-one"`) && !strings.Contains(got, `"account_id": "acct-one"`) {
+	if got := m.read("b2", ".codex/auth.json"); !strings.Contains(got, `"account_id":"acct-two"`) && !strings.Contains(got, `"account_id": "acct-two"`) {
 		t.Fatalf("new box: auth.json = %s", got)
 	}
 }
@@ -358,14 +358,14 @@ func TestSeveralOpenCodeSignIns(t *testing.T) {
 	}
 
 	signIn("two@example.com", "acct-two")
-	if got := accounts(); len(got) != 2 || got["one@example.com"] || !got["two@example.com"] {
+	if got := accounts(); len(got) != 2 || !got["one@example.com"] || got["two@example.com"] {
 		t.Fatalf("after adding: %v", got)
 	}
-	if l := login(); swaps(l, ph) != "made-up-access-acct-two" || l.SetHeaders["chatgpt-account-id"] != "acct-two" {
+	if l := login(); swaps(l, ph) != "made-up-access-acct-one" || l.SetHeaders["chatgpt-account-id"] != "acct-one" {
 		t.Fatalf("after adding: login = %+v", l)
 	}
 
-	raw, _ := json.Marshal(api.AuthUseParams{Name: "opencode", Profile: "work", Account: "one@example.com"})
+	raw, _ := json.Marshal(api.AuthUseParams{Name: "opencode", Profile: "work", Account: "two@example.com"})
 	res, err := m.s.authUse(ctx, raw, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -373,10 +373,10 @@ func TestSeveralOpenCodeSignIns(t *testing.T) {
 	if r := res.(api.AuthUseResult); len(r.Restart) != 0 {
 		t.Fatalf("restart = %+v", r.Restart)
 	}
-	if got := accounts(); !got["one@example.com"] || got["two@example.com"] {
+	if got := accounts(); got["one@example.com"] || !got["two@example.com"] {
 		t.Fatalf("after switching: %v", got)
 	}
-	if l := login(); swaps(l, ph) != "made-up-access-acct-one" || l.SetHeaders["chatgpt-account-id"] != "acct-one" {
+	if l := login(); swaps(l, ph) != "made-up-access-acct-two" || l.SetHeaders["chatgpt-account-id"] != "acct-two" {
 		t.Fatalf("after switching: login = %+v", l)
 	}
 	if got := m.read("b1", ".config/hutch/opencode-auth.json"); got != before {
@@ -384,18 +384,18 @@ func TestSeveralOpenCodeSignIns(t *testing.T) {
 	}
 	// It has no API key to switch to.
 	raw, _ = json.Marshal(api.AuthUseParams{Name: "opencode", Profile: "work", Method: "api-key"})
-	if _, err := m.s.authUse(ctx, raw, nil); rpc.KindOf(err) != rpc.Invalid {
+	if _, err := m.s.authUse(ctx, raw, nil); rpc.KindOf(err) != rpc.NotFound {
 		t.Fatalf("api-key: %v", err)
 	}
 
-	raw, _ = json.Marshal(api.AuthRmParams{Name: "opencode", Profile: "work", Account: "one@example.com"})
+	raw, _ = json.Marshal(api.AuthRmParams{Name: "opencode", Profile: "work", Account: "two@example.com"})
 	if _, err := m.s.authRm(ctx, raw, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := accounts(); len(got) != 1 || !got["two@example.com"] {
+	if got := accounts(); len(got) != 1 || !got["one@example.com"] {
 		t.Fatalf("after removing: %v", got)
 	}
-	if l := login(); swaps(l, ph) != "made-up-access-acct-two" || l.SetHeaders["chatgpt-account-id"] != "acct-two" {
+	if l := login(); swaps(l, ph) != "made-up-access-acct-one" || l.SetHeaders["chatgpt-account-id"] != "acct-one" {
 		t.Fatalf("after removing: login = %+v", l)
 	}
 }

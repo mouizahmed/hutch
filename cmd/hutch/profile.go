@@ -213,7 +213,11 @@ refresh token: sign in to them with hutch login <agent> --profile <name>.`,
 				if !ok || strings.TrimSpace(agent) == "" || strings.TrimSpace(provider) == "" {
 					return fmt.Errorf("--provider %q: want agent=provider", selection)
 				}
-				selections = append(selections, api.ProviderRPCParams{Name: strings.TrimSpace(agent), Provider: strings.TrimSpace(provider), Profile: args[0]})
+				provider, credential, explicit := strings.Cut(strings.TrimSpace(provider), ":")
+				if provider == "" || explicit && credential != "sign-in" && credential != "key" {
+					return fmt.Errorf("--provider %q: want agent=provider[:sign-in|:key]", selection)
+				}
+				selections = append(selections, api.ProviderRPCParams{Name: strings.TrimSpace(agent), Provider: provider, Credential: credential, Profile: args[0]})
 			}
 			if p.DefaultAgent == nil && p.Models == nil && len(selections) == 0 {
 				return fmt.Errorf("nothing to set: pass --default-agent, --model or --provider")
@@ -232,7 +236,7 @@ refresh token: sign in to them with hutch login <agent> --profile <name>.`,
 		}),
 	}
 	setFields.register(setCmd)
-	setCmd.Flags().StringArrayVar(&providers, "provider", nil, "an agent default provider, as agent=provider (repeatable)")
+	setCmd.Flags().StringArrayVar(&providers, "provider", nil, "an agent default provider, as agent=provider[:sign-in|:key] (repeatable)")
 
 	renameCmd := &cobra.Command{
 		Use:   "rename <name> <new-name>",

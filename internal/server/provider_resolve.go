@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"maps"
@@ -8,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/mouizahmed/hutch/internal/agents"
+	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
@@ -90,7 +92,7 @@ func (s *Server) agentUsesKey(profile string, a *agents.Adapter, provider string
 		return false, nil
 	}
 	_, active, err := s.authMethods(profile, a)
-	return active != signInMethod, err
+	return active != signInMethod || !slices.Contains(a.Providers[provider], agents.CredentialSignIn), err
 }
 
 // grantedProviders are the built-in providers whose keys creds give a box, in
@@ -208,7 +210,12 @@ func (s *Server) resolveProvider(profile string, a *agents.Adapter, provider, mo
 	provider = strings.TrimSpace(provider)
 	if provider == "" {
 		if prefix := modelProvider(a, model); prefix != "" {
-			return providerChoice{id: prefix, native: true, implied: true}, nil
+			if nativeProvider(a, prefix) {
+				return providerChoice{id: prefix, native: true, implied: true}, nil
+			}
+			choice, err := s.resolveNamedProvider(profile, a, prefix, model, false)
+			choice.implied = true
+			return choice, err
 		}
 		def := s.defaultProvider(profile, a.Name)
 		if def == "" {
@@ -228,12 +235,16 @@ func (s *Server) resolveProvider(profile string, a *agents.Adapter, provider, mo
 }
 
 func (s *Server) resolveNamedProvider(profile string, a *agents.Adapter, provider, model string, allowModelLater bool) (providerChoice, error) {
+	s.keysMu.Lock()
+	defer s.keysMu.Unlock()
+	return s.namedProvider(profile, a, provider, model, allowModelLater)
+}
+
+func (s *Server) namedProvider(profile string, a *agents.Adapter, provider, model string, allowModelLater bool) (providerChoice, error) {
 	name := strings.TrimPrefix(provider, "provider/")
 	if !validAuthToken(name) {
 		return providerChoice{}, rpc.Errorf(rpc.Invalid, "invalid provider name %q", provider)
 	}
-	s.keysMu.Lock()
-	defer s.keysMu.Unlock()
 	rec, err := s.authRecord(profile, "provider/"+name)
 	if err != nil {
 		return providerChoice{}, err
@@ -250,10 +261,10 @@ func (s *Server) resolveNamedProvider(profile string, a *agents.Adapter, provide
 	if err != nil {
 		return providerChoice{}, err
 	}
-	if len(a.Providers[name]) > 0 {
-		if prefix := modelProvider(a, model); prefix != "" && prefix != name {
-			return providerChoice{}, rpc.Errorf(rpc.Invalid, "model %s is a %s model, which disagrees with --provider %s", model, prefix, name)
-		}
+	if prefix := modelProvider(a, model); prefix != "" && prefix != name {
+		return providerChoice{}, rpc.Errorf(rpc.Invalid, "model %s is a %s model, which disagrees with --provider %s", model, prefix, name)
+	}
+	if nativeProvider(a, name) {
 		signedIn := false
 		if slices.Contains(a.Providers[name], agents.CredentialSignIn) {
 			files, err := s.store.layerPart(loginFilesPart(profile, a.Name))
@@ -267,18 +278,46 @@ func (s *Server) resolveNamedProvider(profile string, a *agents.Adapter, provide
 		}
 		return providerChoice{id: name, native: true}, nil
 	}
-	for _, protocol := range a.Protocols {
-		endpoint, ok := bp.Endpoints[protocol]
-		if !ok || a.NoCustomProviders {
-			continue
-		}
+	if protocol := endpointProtocol(a, bp, model); protocol != "" {
 		if key.Value == "" || len(key.Placeholders) == 0 {
 			return providerChoice{}, rpc.Errorf(rpc.Invalid, "no %s API key in credential profile %s: hutch auth set <agent> --profile %s", name, profile, profile)
 		}
-		rec := &authRecord{ID: "providers/" + name, Kind: "provider", Profile: profile, Protocol: protocol, BaseURL: endpoint, Env: bp.KeyEnv}
+		rec := &authRecord{ID: "providers/" + name, Kind: "provider", Profile: profile, Protocol: protocol, BaseURL: bp.Endpoints[protocol], Env: bp.KeyEnv}
 		return providerChoice{id: name, rec: rec, ph: key.Placeholders[0]}, nil
 	}
 	return providerChoice{}, rpc.Errorf(rpc.Invalid, "agent %s can't use provider %s; usable: %s", a.Name, name, strings.Join(s.usableProviders(profile, a), ", "))
+}
+
+// OpenRouter's two endpoints let multi-protocol agents match the model's wire
+// protocol while other native provider integrations keep their own routing.
+func nativeProvider(a *agents.Adapter, name string) bool {
+	return len(a.Providers[name]) != 0 && name != "openrouter"
+}
+
+func endpointProtocol(a *agents.Adapter, bp agents.BuiltinProvider, model string) string {
+	if a.NoCustomProviders {
+		return ""
+	}
+	model = strings.ToLower(strings.TrimSpace(model))
+	preferred := ""
+	if model != "" {
+		preferred = "openai"
+		if i := strings.LastIndexByte(model, '/'); i >= 0 {
+			model = model[i+1:]
+		}
+		if model == "claude" || strings.HasPrefix(model, "claude-") {
+			preferred = "anthropic"
+		}
+	}
+	if bp.Endpoints[preferred] != "" && slices.Contains(a.Protocols, preferred) {
+		return preferred
+	}
+	for _, protocol := range a.Protocols {
+		if bp.Endpoints[protocol] != "" {
+			return protocol
+		}
+	}
+	return ""
 }
 
 // customProvider checks a user-defined provider suits the agent. Called with
@@ -308,7 +347,7 @@ func (s *Server) customProvider(profile string, a *agents.Adapter, name string, 
 func (s *Server) usableProviders(profile string, a *agents.Adapter) []string {
 	var out []string
 	for id, bp := range builtinProviderSpecs {
-		if len(a.Providers[id]) > 0 {
+		if nativeProvider(a, id) {
 			out = append(out, id)
 			continue
 		}
@@ -333,15 +372,53 @@ func (s *Server) usableProviders(profile string, a *agents.Adapter) []string {
 // defaultProvider is the provider the profile's default for agent names, or
 // "".
 func (s *Server) defaultProvider(profile, agent string) string {
-	p, err := s.store.layerPart(activeAuthPart(profile, agent))
-	if err != nil || p.version == 0 {
-		return ""
-	}
-	var selection authSelection
-	if json.Unmarshal(p.content, &selection) != nil {
-		return ""
-	}
+	selection, _ := s.readAuthSelection(profile, agent)
 	return selection.Provider
+}
+
+// agentCredential reports the default route. Called with keysMu held.
+func (s *Server) agentCredential(profile string, a *agents.Adapter) (api.AgentCredential, error) {
+	result := api.AgentCredential{Name: a.Name}
+	model := s.profileModel(profile, a.Name)
+	provider := cmp.Or(modelProvider(a, model), s.defaultProvider(profile, a.Name))
+	if provider != "" {
+		choice, err := s.namedProvider(profile, a, provider, model, true)
+		if err == nil {
+			result.Provider = choice.id
+			if !choice.native {
+				result.Protocol = choice.rec.Protocol
+				result.Credential = "key"
+				return result, nil
+			}
+		}
+	}
+	_, active, err := s.authMethods(profile, a)
+	if err != nil {
+		return result, err
+	}
+	if result.Provider == "" {
+		if active == signInMethod || a.Name == "opencode" && active == apiKeyMethod {
+			result.Provider = providerFor(a, nil, agents.CredentialSignIn)
+		} else if len(a.Providers) == 1 || a.Name == "pi" {
+			result.Provider = providerForKey(a, a.Name)
+		}
+	}
+	if slices.Contains(a.Providers[result.Provider], agents.CredentialSignIn) && active == signInMethod {
+		result.Credential = "sign-in"
+		login, err := s.loadSignIn(profile, a.Name, primaryAccount)
+		if login != nil {
+			result.Account = login.label
+		}
+		return result, err
+	}
+	if result.Provider != "" {
+		key, err := s.providerKey(profile, result.Provider)
+		if key.Value != "" {
+			result.Credential = "key"
+		}
+		return result, err
+	}
+	return result, nil
 }
 
 // nativeLaunch points a multi-provider agent at provider with its own flags.

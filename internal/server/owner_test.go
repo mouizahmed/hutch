@@ -110,6 +110,11 @@ func TestLoginChangeBacksUp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Startup may queue a backup for credential migrations.
+	select {
+	case <-s.backupNow:
+	default:
+	}
 	if _, _, err := s.store.putLayerPart("config", -1, []byte("x")); err != nil {
 		t.Fatal(err)
 	}

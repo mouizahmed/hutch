@@ -256,6 +256,9 @@ func New(cfg Config) (*Server, error) {
 	if err := s.ensureProviderPlaceholders(); err != nil {
 		return nil, fmt.Errorf("provider key placeholders: %w", err)
 	}
+	if err := s.migrateAuthSelections(); err != nil {
+		return nil, fmt.Errorf("migrate credential selections: %w", err)
+	}
 	go s.publish()
 	s.changed()
 	b, bcfg, err := loadBucket(cfg.Dir)

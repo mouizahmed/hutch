@@ -171,12 +171,37 @@ export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogi
     </section>
     <section className="space-y-2"><h2 className="text-[13px] font-medium">Agents</h2>{sorted.map(agent => {
       const usable = providers.filter(p => p.agents.some(a => a.name === agent.name));
+      const route = agent.credential;
+      const provider = usable.find(p => p.name === route?.provider);
+      const routeLabel = [
+        provider?.label || route?.provider,
+        route?.credential === "key" ? "API key" : route?.credential === "sign-in" ? route.account || "subscription" : "",
+        route?.protocol === "anthropic" ? "Anthropic protocol" : route?.protocol === "openai" ? "OpenAI protocol" : "",
+      ].filter(Boolean).join(" · ");
+      const options = usable.flatMap(p => {
+        const label = p.label || p.name;
+        const credentials = p.agents.find(a => a.name === agent.name)?.credentials;
+        if (!credentials?.includes("sign-in") || !credentials.includes("key")) {
+          return [{ value: p.name, label, disabled: !p.key_set }];
+        }
+        return [
+          { value: p.name + ":sign-in", label: label + " · subscription", disabled: !p.sign_ins.some(a => a.agents.includes(agent.name)) },
+          { value: p.name + ":key", label: label + " · API key", disabled: !p.key_set },
+        ];
+      });
+      const selectedProvider = agent.default_provider || route?.provider || "";
+      const selectedCredential = options.find(o => o.value === selectedProvider + ":" + route?.credential);
       const models = [...new Set((modelLists ?? []).flatMap(l => (l.models ?? []).filter(m => m.agents.includes(agent.name)).map(m => m.id)))].sort();
       if (agent.default_model && !models.includes(agent.default_model)) models.unshift(agent.default_model);
       return <div key={agent.name} className="rounded-[2px] border border-line bg-surface p-4">
         <div className="flex items-center gap-2"><AgentIcon agent={agent.name} className="h-5 w-5" /><span className="min-w-0 flex-1 truncate text-[13px] font-medium">{agent.display_name || agent.name}</span><button type="button" disabled={agent.default} aria-label={agent.default ? "Default agent" : "Make default agent"} onClick={() => void onSetDefaultAgent(agent.name)}>{agent.default ? <StarFilled className="h-5 w-5 text-accent" /> : <Star className="h-5 w-5" />}</button></div>
-        <div className="mt-2 text-[12px] text-ink-3">Providers: {usable.map(p => p.label || p.name).join(", ") || "None"}</div>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-[12px] text-ink-3">Default provider<PixelSelect ariaLabel={`Default provider for ${agent.name}`} value={agent.default_provider || ""} onChange={v => { if (v) void act(agent.name, () => api.setAgentProvider(agent.name, profile, v)); }} options={[{value: "", label: "Agent default", disabled: true}, ...usable.map(p => ({value:p.name,label:p.label || p.name}))]} /></label>
+        <div className="mt-2 text-[12px] text-ink-3">{routeLabel || "No default credential"}</div>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-[12px] text-ink-3">Default provider<PixelSelect ariaLabel={`Default provider for ${agent.name}`} value={selectedCredential?.value || selectedProvider} onChange={v => {
+          if (v) {
+            const [provider = "", credential] = v.split(":");
+            void act(agent.name, () => api.setAgentProvider(agent.name, profile, provider, credential));
+          }
+        }} options={[{value: "", label: "Agent default", disabled: true}, ...options]} /></label>
         <label className="text-[12px] text-ink-3">Default model<PixelSelect ariaLabel={`Default model for ${agent.name}`} value={agent.default_model || ""} onChange={v => void onSetDefaultModel(agent.name,v)} options={[{value:"",label:modelLists === null ? "Loading models…" : "Agent default"}, ...models.map(m => ({value:m,label:m}))]} /></label></div>
       </div>;
     })}</section>

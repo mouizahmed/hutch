@@ -39,6 +39,16 @@ func TestAuthUseRewritesRunningBoxes(t *testing.T) {
 	if _, err := m.s.authSet(ctx, raw, nil); err != nil {
 		t.Fatal(err)
 	}
+	check("b1", false)
+	selectProvider := func(kind string) api.AuthUseResult {
+		t.Helper()
+		result, err := m.s.useProvider(ctx, api.AuthUseParams{Name: "claude", Profile: "work", Provider: "anthropic", Credential: kind})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.(api.AuthUseResult)
+	}
+	selectProvider("key")
 	check("b1", true)
 	if got := m.read("b1", ".claude.json"); !strings.Contains(got, `"dark"`) {
 		t.Fatalf("Claude's settings were lost: %s", got)
@@ -78,11 +88,11 @@ func TestAuthUseRewritesRunningBoxes(t *testing.T) {
 		}
 	}
 	status("api_key")
-	const use = `{"name":"claude","method":"sign-in","profile":"work"}`
-	if resp := request(http.MethodPut, "/v1/auth/use", use, "exec"); resp.Code != http.StatusForbidden {
+	const use = `{"provider":"anthropic","credential":"sign-in","profile":"work"}`
+	if resp := request(http.MethodPut, "/v1/agents/claude/provider", use, "exec"); resp.Code != http.StatusForbidden {
 		t.Fatalf("without admin: %d %s", resp.Code, resp.Body)
 	}
-	resp := request(http.MethodPut, "/v1/auth/use", use, "admin")
+	resp := request(http.MethodPut, "/v1/agents/claude/provider", use, "admin")
 	var switched api.AuthUseResult
 	if err := json.Unmarshal(resp.Body.Bytes(), &switched); resp.Code != http.StatusOK || err != nil {
 		t.Fatalf("switch = %d %s", resp.Code, resp.Body)
@@ -99,9 +109,9 @@ func TestAuthUseRewritesRunningBoxes(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("b1", true)
-	raw, _ = json.Marshal(api.AuthRmParams{Name: "claude", Profile: "work", Kind: "api_key"})
-	if _, err := m.s.authRm(ctx, raw, nil); err != nil {
-		t.Fatal(err)
+	resp = request(http.MethodDelete, "/v1/providers/anthropic/key?profile=work", "", "admin")
+	if resp.Code != http.StatusOK {
+		t.Fatalf("remove key: %d %s", resp.Code, resp.Body)
 	}
 	check("b1", false)
 	entries, err := m.s.collectAuthStatus("work")
@@ -124,6 +134,10 @@ func TestActiveAPIKeyFilesForClaudeAndCodex(t *testing.T) {
 	for _, name := range []string{"claude", "codex"} {
 		raw, _ := json.Marshal(api.AuthSetParams{Name: name, Profile: "work", APIKey: "made-up-" + name + "-key-0123456789"})
 		if _, err := m.s.authSet(ctx, raw, nil); err != nil {
+			t.Fatal(err)
+		}
+		provider := providerForKey(builtinCredentialAdapters[name], name)
+		if _, err := m.s.useProvider(ctx, api.AuthUseParams{Name: name, Profile: "work", Provider: provider, Credential: "key"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -162,5 +176,47 @@ func TestActiveAPIKeyFilesForClaudeAndCodex(t *testing.T) {
 	}
 	if got := m.read("b2", ".codex/auth.json"); strings.Contains(got, "OPENAI_API_KEY") || strings.Contains(got, "apikey") || !strings.Contains(got, "access_token") {
 		t.Fatalf("sign-in active: auth.json = %s", got)
+	}
+}
+
+func TestMigrateAuthSelections(t *testing.T) {
+	m := newMoveBoxes(t)
+	s := m.s
+	if err := s.store.deleteLayerPart("migration/auth-selections"); err != nil {
+		t.Fatal(err)
+	}
+	for _, agent := range []string{"codex", "agy"} {
+		if _, err := s.authSet(t.Context(), mustJSON(api.AuthSetParams{
+			Name: agent, Profile: "work", APIKey: "fixture-agent-key",
+		}), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// An old selection with two available methods favored this explicit key.
+	if _, _, err := s.store.putLayerPart(activeAuthPart("work", "codex"), -1,
+		encodeAuthSelection(builtinCredentialAdapters["codex"], apiKeyMethod)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.migrateAuthSelections(); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]authMethod{"claude": signInMethod, "codex": apiKeyMethod, "agy": apiKeyMethod, "pi": apiKeyMethod, "opencode": apiKeyMethod}
+	versions := map[string]int64{}
+	for name, method := range want {
+		p, err := s.store.layerPart(activeAuthPart("work", name))
+		var selection authSelection
+		if err != nil || json.Unmarshal(p.content, &selection) != nil || selection.Method != method {
+			t.Errorf("%s selected %s, want %s (read error: %v)", name, selection.Method, method, err)
+		}
+		versions[name] = p.version
+	}
+	if err := s.migrateAuthSelections(); err != nil {
+		t.Fatal(err)
+	}
+	for name, version := range versions {
+		p, err := s.store.layerPart(activeAuthPart("work", name))
+		if err != nil || p.version != version {
+			t.Errorf("second migration rewrote %s (read error: %v)", name, err)
+		}
 	}
 }

@@ -53,51 +53,147 @@ func encodeAuthSelection(a *agents.Adapter, method authMethod) []byte {
 func keepsSignIns(a *agents.Adapter) bool { return a != nil && a.Agent() && a.OAuth != nil }
 
 func selectsAuthMethod(a *agents.Adapter) bool {
-	return a != nil && a.Agent() && a.APIKey != nil && len(a.APIKeys) == 0
+	return keepsSignIns(a) && (providerFor(a, nil, agents.CredentialSignIn) != "" || a.APIKey != nil && len(a.APIKeys) == 0)
+}
+
+func (s *Server) readAuthSelection(profile, agent string) (authSelection, error) {
+	var selection authSelection
+	p, err := s.store.layerPart(activeAuthPart(profile, agent))
+	if err == nil && p.version != 0 {
+		err = json.Unmarshal(p.content, &selection)
+	}
+	return selection, err
 }
 
 func (s *Server) authMethods(profile string, a *agents.Adapter) ([]authMethod, authMethod, error) {
 	if !selectsAuthMethod(a) {
 		return nil, "", nil
 	}
-	rec, err := s.authRecord(profile, a.Name)
+	provider := providerFor(a, nil, agents.CredentialSignIn)
+	var hasKey bool
+	if provider != "" {
+		key, err := s.providerKey(profile, provider)
+		if err != nil {
+			return nil, "", err
+		}
+		hasKey = key.Value != ""
+	} else {
+		rec, err := s.authRecord(profile, a.Name)
+		if err != nil {
+			return nil, "", err
+		}
+		hasKey = rec != nil && rec.Kind == "api_key"
+	}
+	return s.availableAuthMethods(profile, a.Name, hasKey)
+}
+
+func (s *Server) availableAuthMethods(profile, agent string, hasKey bool) ([]authMethod, authMethod, error) {
+	files, err := s.store.layerPart(loginFilesPart(profile, agent))
 	if err != nil {
 		return nil, "", err
 	}
-	files, err := s.store.layerPart(loginFilesPart(profile, a.Name))
-	if err != nil {
-		return nil, "", err
-	}
-	// Before selections were stored, a key could coexist with a sign-in
-	// only if it was set afterward.
 	var methods []authMethod
-	if rec != nil && rec.Kind == "api_key" {
+	if hasKey {
 		methods = append(methods, apiKeyMethod)
 	}
 	if files.version != 0 {
 		methods = append(methods, signInMethod)
 	}
-	switch len(methods) {
-	case 0:
+	if len(methods) < 2 {
+		if len(methods) == 1 {
+			return methods, methods[0], nil
+		}
 		return nil, "", nil
-	case 1:
-		return methods, methods[0], nil
 	}
-	p, err := s.store.layerPart(activeAuthPart(profile, a.Name))
+	selection, err := s.readAuthSelection(profile, agent)
+	if selection.Method == signInMethod {
+		return methods, signInMethod, err
+	}
+	return methods, apiKeyMethod, err
+}
+
+// preserveSignInSelections records the effective sign-in before the first
+// key (including a replacement for a removed key) makes both kinds available.
+func (s *Server) preserveSignInSelections(profile, provider string, set agents.Set, put map[string][]byte) error {
+	for _, a := range set.Sorted() {
+		if !slices.Contains(a.Providers[provider], agents.CredentialSignIn) {
+			continue
+		}
+		_, active, err := s.authMethods(profile, a)
+		if err != nil {
+			return err
+		}
+		if active != signInMethod {
+			continue
+		}
+		selection, err := s.readAuthSelection(profile, a.Name)
+		if err != nil {
+			return err
+		}
+		selection.Method = signInMethod
+		put[activeAuthPart(profile, a.Name)], _ = json.Marshal(selection)
+	}
+	return nil
+}
+
+// migrateAuthSelections captures the old alias-based choice before aliases
+// are retired. Preserve an unset provider for agents whose own defaults apply.
+func (s *Server) migrateAuthSelections() error {
+	const marker = "migration/auth-selections"
+	done, err := s.store.layerPart(marker)
+	if err != nil || done.version != 0 {
+		return err
+	}
+	names, err := s.profileNames()
 	if err != nil {
-		return nil, "", err
+		return err
 	}
-	var selection authSelection
-	if p.version != 0 {
-		if err := json.Unmarshal(p.content, &selection); err != nil {
-			return nil, "", err
+	set, err := s.adapters()
+	if err != nil {
+		return err
+	}
+	put := map[string][]byte{marker: []byte("true")}
+	for _, profile := range names {
+		for _, a := range set.Sorted() {
+			if !a.Agent() {
+				continue
+			}
+			selection, err := s.readAuthSelection(profile, a.Name)
+			if err != nil {
+				return err
+			}
+			if a.Name == "opencode" {
+				// OpenCode used its imported ChatGPT login alongside other
+				// providers' keys. Preserve it for OpenAI when present.
+				files, err := s.store.layerPart(loginFilesPart(profile, a.Name))
+				if err != nil {
+					return err
+				}
+				if files.version != 0 {
+					selection.Method = signInMethod
+				} else {
+					selection.Method = apiKeyMethod
+				}
+			} else if selectsAuthMethod(a) {
+				rec, err := s.authRecord(profile, a.Name)
+				if err != nil {
+					return err
+				}
+				_, selection.Method, err = s.availableAuthMethods(profile, a.Name, rec != nil && rec.Kind == "api_key")
+				if err != nil {
+					return err
+				}
+			} else if len(a.Providers) != 0 {
+				selection.Method = apiKeyMethod
+			}
+			put[activeAuthPart(profile, a.Name)], _ = json.Marshal(selection)
 		}
 	}
-	active := selection.Method
-	if !slices.Contains(methods, active) {
-		active = methods[0]
+	if err := s.store.putLayerParts(put); err != nil {
+		return err
 	}
-	return methods, active, nil
+	log.Printf("credentials migration: saved default credential selections for %d profiles", len(names))
+	return nil
 }
 
 // activeAuthRecords keeps all simultaneous credentials and only the active
@@ -132,7 +228,7 @@ func (s *Server) authUse(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (
 		if p.Method != "" || p.Account != "" {
 			return nil, rpc.Errorf(rpc.Invalid, "a default provider replaces the method and account: pick one")
 		}
-		return s.useProvider(p)
+		return s.useProvider(ctx, p)
 	}
 	if p.Account != "" {
 		p.Method = cmp.Or(p.Method, "sign-in")
@@ -254,7 +350,13 @@ func (s *Server) selectAuth(p api.AuthUseParams, method authMethod) (string, boo
 	if active == method {
 		return profile, live, nil
 	}
-	_, _, err = s.store.putLayerPart(activeAuthPart(profile, p.Name), -1, encodeAuthSelection(a, method))
+	selection, err := s.readAuthSelection(profile, p.Name)
+	if err != nil {
+		return "", false, err
+	}
+	selection.Method = method
+	data, _ := json.Marshal(selection)
+	_, _, err = s.store.putLayerPart(activeAuthPart(profile, p.Name), -1, data)
 	return profile, live, err
 }
 
@@ -306,9 +408,8 @@ func (s *Server) pushSelectedAuth(ctx context.Context, profile, agent string) {
 	}
 }
 
-// useProvider makes p.Provider the default provider of agent p.Name. The
-// method that picks between its sign-in and key stays as it was.
-func (s *Server) useProvider(p api.AuthUseParams) (any, error) {
+// useProvider saves the default provider and any explicit credential choice.
+func (s *Server) useProvider(ctx context.Context, p api.AuthUseParams) (any, error) {
 	set, err := s.adapters()
 	if err != nil {
 		return nil, err
@@ -326,16 +427,54 @@ func (s *Server) useProvider(p api.AuthUseParams) (any, error) {
 		return nil, err
 	}
 	s.keysMu.Lock()
-	defer s.keysMu.Unlock()
-	var method authMethod
-	if _, active, err := s.authMethods(profile, a); err != nil {
+	rewrite, err := s.saveProviderSelection(profile, a, choice, p.Credential)
+	s.keysMu.Unlock()
+	if err != nil {
 		return nil, err
-	} else {
-		method = active
+	}
+	restart := []api.Thread{}
+	if rewrite {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		s.pushKeys(ctx, nil)
+		restart, err = s.rewriteAuthBoxes(ctx, profile, a.Name)
+		if err != nil {
+			return nil, fmt.Errorf("saved the default for %s in %s, but some boxes could not be updated: %w", a.Name, profile, err)
+		}
+	}
+	return api.AuthUseResult{Profile: profile, Restart: restart}, nil
+}
+
+// saveProviderSelection retains the native credential when choosing another
+// provider. It still applies to launches that explicitly use the native one.
+func (s *Server) saveProviderSelection(profile string, a *agents.Adapter, choice providerChoice, credential string) (bool, error) {
+	methods, active, err := s.authMethods(profile, a)
+	if err != nil {
+		return false, err
+	}
+	method := active
+	signIn := choice.native && slices.Contains(a.Providers[choice.id], agents.CredentialSignIn)
+	switch credential {
+	case "":
+	case "sign-in":
+		if !signIn || !slices.Contains(methods, signInMethod) {
+			return false, rpc.Errorf(rpc.Invalid, "%s has no %s sign-in in %s", a.Name, choice.id, profile)
+		}
+		method = signInMethod
+	case "key":
+		if signIn {
+			if !slices.Contains(methods, apiKeyMethod) {
+				return false, rpc.Errorf(rpc.Invalid, "no %s API key in %s", choice.id, profile)
+			}
+			method = apiKeyMethod
+		}
+	default:
+		return false, rpc.Errorf(rpc.Invalid, "credential must be sign-in or key")
+	}
+	if !selectsAuthMethod(a) {
+		method = apiKeyMethod
 	}
 	data, _ := json.Marshal(authSelection{Provider: choice.id, Method: method})
-	if _, _, err := s.store.putLayerPart(activeAuthPart(profile, p.Name), -1, data); err != nil {
-		return nil, err
-	}
-	return api.AuthUseResult{Profile: profile, Restart: []api.Thread{}}, nil
+	_, _, err = s.store.putLayerPart(activeAuthPart(profile, a.Name), -1, data)
+	return signIn && credential != "", err
 }

@@ -80,3 +80,23 @@ func (s *Server) importOpenCodeLogin(ctx context.Context, w *workerConn, box str
 		log.Printf("opencode: import the ChatGPT login in %s: %v", box, err)
 	}
 }
+
+// openCodeProviderLaunch gives an endpoint its own integration so OpenCode
+// uses its wire protocol and key even with a native ChatGPT login present.
+func openCodeProviderLaunch(name, model string, rec *authRecord, placeholder string) providerLaunch {
+	integration := "hutch-" + name
+	id := integration + "/" + model
+	config, _ := json.Marshal(map[string]any{
+		"model": id,
+		"providers": map[string]any{
+			integration: map[string]any{
+				"package":  "@opencode/ai/providers/" + rec.Protocol + "-compatible",
+				"settings": map[string]string{"baseURL": rec.BaseURL, "apiKey": placeholder},
+				"models":   map[string]any{model: map[string]any{}},
+			},
+		},
+	})
+	return providerLaunch{
+		model: id, env: []string{"OPENCODE_CONFIG_CONTENT=" + string(config)}, interactiveModelInEnv: true,
+	}
+}

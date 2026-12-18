@@ -74,17 +74,17 @@ func TestResolveProvider(t *testing.T) {
 		t.Fatalf("codex = %+v, %v", launch, err)
 	}
 
-	// Native path: Pi works from OpenRouter's key; OpenCode names models by provider.
+	// Pi and OpenCode use OpenRouter's endpoint with the protocol of the model.
 	launch, err = s.threadProvider(ctx, "b1", "pi", "openrouter", "x/y", set)
-	if err != nil || !slices.Equal(launch.args, []string{"--provider", "openrouter"}) || launch.model != "x/y" || len(launch.env) != 0 {
+	if err != nil || !slices.Equal(launch.args, []string{"--provider", "hutch-openrouter", "--model", "x/y"}) || !strings.Contains(string(launch.files[0].Data), "openai-completions") {
 		t.Fatalf("pi = %+v, %v", launch, err)
 	}
 	launch, err = s.threadProvider(ctx, "b1", "opencode", "openrouter", "x/y", set)
-	if err != nil || launch.model != "x/y" && launch.model != "openrouter/x/y" {
+	if err != nil || launch.model != "hutch-openrouter/x/y" || !strings.Contains(strings.Join(launch.env, " "), "openai-compatible") {
 		t.Fatalf("opencode = %+v, %v", launch, err)
 	}
 	launch, err = s.threadProvider(ctx, "b1", "opencode", "openrouter", "gpt", set)
-	if err != nil || launch.model != "openrouter/gpt" {
+	if err != nil || launch.model != "hutch-openrouter/gpt" {
 		t.Fatalf("opencode = %+v, %v", launch, err)
 	}
 	if _, err := s.threadProvider(ctx, "b1", "opencode", "openrouter", "", set); err == nil {
@@ -120,7 +120,7 @@ func TestModelPrefixImpliesProvider(t *testing.T) {
 	testBox(t, s, "default:*")
 
 	launch, err := s.threadProvider(ctx, "b1", "pi", "", "openrouter/x/y", set)
-	if err != nil || len(launch.args) != 0 || launch.model != "openrouter/x/y" {
+	if err != nil || !slices.Equal(launch.args, []string{"--provider", "hutch-openrouter", "--model", "x/y"}) {
 		t.Fatalf("prefix alone = %+v, %v", launch, err)
 	}
 	if _, err := s.threadProvider(ctx, "b1", "pi", "openrouter", "openrouter/x/y", set); err != nil {
@@ -174,7 +174,7 @@ func TestDefaultProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	launch, err = s.threadProvider(ctx, "b1", "pi", "", "x/y", set)
-	if err != nil || !slices.Equal(launch.args, []string{"--provider", "openrouter"}) {
+	if err != nil || !slices.Equal(launch.args, []string{"--provider", "hutch-openrouter", "--model", "x/y"}) {
 		t.Fatalf("pi default: %+v, %v", launch, err)
 	}
 	// The key goes: the default no longer resolves, so the agent's own applies.
@@ -285,5 +285,21 @@ func TestProviderPlaceholderStable(t *testing.T) {
 	key, _ := s.providerKey(defaultProfile, "anthropic")
 	if key.Value != "sk-ant-api03-rotated-0000000000" {
 		t.Fatalf("key = %q", key.Value)
+	}
+}
+
+func TestOpenRouterEndpointProtocol(t *testing.T) {
+	s := newTestServer(t)
+	setKeys(t, s, "pi:openrouter")
+	for _, agent := range []string{"opencode", "pi"} {
+		for _, tc := range []struct{ model, protocol string }{
+			{"", "anthropic"}, {"claude-sonnet", "anthropic"}, {"openrouter/anthropic/claude-opus", "anthropic"},
+			{"gpt-6", "openai"}, {"openrouter/google/gemini-4", "openai"},
+		} {
+			route, err := s.resolveNamedProvider(defaultProfile, builtinCredentialAdapters[agent], "openrouter", tc.model, true)
+			if err != nil || route.rec == nil || route.rec.Protocol != tc.protocol {
+				t.Errorf("%s model %q: want %s endpoint, err = %v", agent, tc.model, tc.protocol, err)
+			}
+		}
 	}
 }

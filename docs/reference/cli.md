@@ -728,7 +728,7 @@ hutch auth profile set <name> [flags]
 | --- | --- |
 | `--default-agent <string>` | agent its boxes run when a thread names none (empty: claude) |
 | `--model <stringArray>` | an agent's model when a thread names none, as agent=model; agent= removes it (repeatable) |
-| `--provider <stringArray>` | an agent default provider, as agent=provider (repeatable) |
+| `--provider <stringArray>` | an agent default provider, as agent=provider[:sign-in\|:key] (repeatable) |
 
 ### hutch auth provider
 

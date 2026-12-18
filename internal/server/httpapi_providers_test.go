@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -45,7 +46,30 @@ func TestProviderHTTP(t *testing.T) {
 	if !provider.KeySet || provider.Name != "anthropic" || len(provider.Agents) == 0 {
 		t.Fatalf("provider status: %+v", provider)
 	}
-	call("PUT", "/v1/agents/claude/provider", `{"provider":"anthropic"}`, http.StatusOK)
+	call("PUT", "/v1/agents/claude/provider", `{"provider":"anthropic","credential":"sign-in"}`, http.StatusBadRequest)
+	call("PUT", "/v1/agents/claude/provider", `{"provider":"anthropic","credential":"key"}`, http.StatusOK)
+	call("PUT", "/v1/providers/openrouter/key", `{"api_key":"secret-test-value"}`, http.StatusOK)
+	call("PUT", "/v1/agents/codex/provider", `{"provider":"openrouter","credential":"key"}`, http.StatusOK)
+	if err := json.Unmarshal(call("GET", "/v1/providers", "", http.StatusOK), &result); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []api.AgentCredential{
+		{Name: "claude", Provider: "anthropic", Credential: "key"},
+		{Name: "codex", Provider: "openrouter", Credential: "key", Protocol: "openai"},
+	} {
+		if !slices.Contains(result.Agents, want) {
+			t.Fatalf("missing route %+v in providers response", want)
+		}
+	}
+	var agentList []agentInfo
+	if err := json.Unmarshal(call("GET", "/v1/agents", "", http.StatusOK), &agentList); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(agentList, func(a agentInfo) bool {
+		return a.Name == "codex" && a.Credential.Protocol == "openai" && a.Credential.Credential == "key"
+	}) {
+		t.Fatal("agent list omitted Codex's endpoint route")
+	}
 	call("POST", "/v1/providers", `{"name":"example","base_url":"https://example.com","protocol":"openai","api_key":"secret-test-value"}`, http.StatusCreated)
 	call("PUT", "/v1/agents/pi/provider", `{"provider":"example"}`, http.StatusOK)
 	call("PUT", "/v1/providers/example/key", `{"api_key":"secret-test-value"}`, http.StatusOK)

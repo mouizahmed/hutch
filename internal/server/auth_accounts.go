@@ -115,29 +115,6 @@ func signInPartNames(prof, agent, slot string) []string {
 	return []string{loginPart(prof, agent, slot, "files"), loginPart(prof, agent, slot, "keys"), accountMetaPart(prof, agent, slot), loginPart(prof, agent, slot, "account")}
 }
 
-// keepOtherSignIn makes way for a new sign-in to label as the active one: the
-// active sign-in to another account moves beside it, and a stored one to label
-// gives way to it. Without both labels to tell them apart, the new sign-in
-// replaces the active one, as when there was one sign-in per agent.
-func (s *Server) keepOtherSignIn(prof, agent, label string) (map[string][]byte, []string, error) {
-	put := map[string][]byte{}
-	if label == "" {
-		return put, nil, nil
-	}
-	cur, err := s.loadSignIn(prof, agent, primaryAccount)
-	if err != nil {
-		return nil, nil, err
-	}
-	if cur != nil && cur.label != "" && cur.label != label {
-		projection, err := sealSignIn(cur)
-		if err != nil {
-			return nil, nil, err
-		}
-		maps.Copy(put, signInParts(prof, agent, accountSlot(cur.label), projection))
-	}
-	return put, signInPartNames(prof, agent, accountSlot(label)), nil
-}
-
 // storedSignIn is the stored sign-in to label besides the active one.
 func (s *Server) storedSignIn(prof, agent, label string) (*storedLogin, error) {
 	others, err := s.otherSignIns(prof, agent)

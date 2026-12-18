@@ -291,10 +291,10 @@ func TestAuthProviderProtocolValidationAndThreadEnv(t *testing.T) {
 	}
 
 	// OpenCode speaks both anthropic and openai.
-	if _, err := s.threadProvider(ctx, "b1", "opencode", "openrouter", "", set); err != nil {
+	if _, err := s.threadProvider(ctx, "b1", "opencode", "openrouter", "openrouter/anthropic/claude-sonnet", set); err != nil {
 		t.Fatalf("opencode+openrouter: %v", err)
 	}
-	if _, err := s.threadProvider(ctx, "b1", "opencode", "vercel", "", set); err != nil {
+	if _, err := s.threadProvider(ctx, "b1", "opencode", "vercel", "gpt-6", set); err != nil {
 		t.Fatalf("opencode+vercel: %v", err)
 	}
 	// An adapter can leave its protocol list empty and accept either provider.
@@ -933,6 +933,13 @@ func TestClaudeHostLogin(t *testing.T) {
 		t.Fatalf("oauthAccount = %v", acct)
 	}
 
+	// The existing key remains active until the sign-in is selected.
+	if _, active, err := s.authMethods(defaultProfile, builtinCredentialAdapters["claude"]); err != nil || active != apiKeyMethod {
+		t.Fatalf("after sign-in, Claude method = %s, %v", active, err)
+	}
+	if _, err := s.useProvider(t.Context(), api.AuthUseParams{Name: "claude", Provider: "anthropic", Credential: "sign-in"}); err != nil {
+		t.Fatal(err)
+	}
 	// Boxes get the active sign-in as placeholders.
 	boxFiles, err := s.boxFiles([]string{"default:claude"})
 	if err != nil {
@@ -1191,6 +1198,9 @@ func TestAgyHostLogin(t *testing.T) {
 		t.Fatalf("stored token = %s", files[0].Data)
 	}
 
+	if _, err := s.useProvider(t.Context(), api.AuthUseParams{Name: "agy", Provider: "google", Credential: "sign-in"}); err != nil {
+		t.Fatal(err)
+	}
 	// Boxes get placeholders only and settings.json clears modelProvider.
 	boxFiles, err := s.boxFiles([]string{"default:agy"})
 	if err != nil {

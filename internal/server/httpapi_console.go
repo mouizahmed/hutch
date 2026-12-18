@@ -1453,7 +1453,8 @@ type agentInfo struct {
 	Protocols    []string                           `json:"protocols"`
 	// DefaultProvider is where its threads send requests when none names a
 	// provider, in the profile; empty for the agent's own credentials.
-	DefaultProvider string `json:"default_provider,omitempty"`
+	DefaultProvider string              `json:"default_provider,omitempty"`
+	Credential      api.AgentCredential `json:"credential"`
 }
 
 func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -1531,6 +1532,13 @@ func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.A
 		}
 		info.Default = defaultAgent == a.Name
 		info.DefaultProvider = s.defaultProvider(prof, a.Name)
+		s.keysMu.Lock()
+		info.Credential, err = s.agentCredential(prof, a)
+		s.keysMu.Unlock()
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
 		if a.Model != "" {
 			info.DefaultModel = s.profileModel(prof, a.Name)
 		}
