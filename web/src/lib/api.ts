@@ -832,6 +832,8 @@ export interface AgentAPIKeySlot {
   name: string;
   env: string;
   hosts: string[];
+  label?: string;
+  key_url?: string;
 }
 
 export interface AgentInfo {

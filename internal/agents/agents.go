@@ -91,6 +91,8 @@ type Adapter struct {
 	// APIKeys declares named provider API-key slots (e.g. openai, openrouter, gemini)
 	// for multi-provider agents that can hold several provider keys simultaneously.
 	APIKeys map[string]APIKeySpec `toml:"api_keys"`
+	// APIKeySlotOrder preserves the TOML declaration order for display.
+	APIKeySlotOrder []string `toml:"-" json:"-"`
 	// OAuth declares native host-side OAuth (device or pkce) on hutchd.
 	OAuth *OAuthSpec `toml:"oauth"`
 	// Protocols names the LLM wire protocols this agent speaks ("anthropic", "openai").
@@ -118,6 +120,8 @@ type APIKeySpec struct {
 	Hosts      []string `toml:"hosts"`
 	BaseURLEnv string   `toml:"base_url_env"`
 	Header     string   `toml:"header"`
+	Label      string   `toml:"label" json:",omitempty"`
+	KeyURL     string   `toml:"key_url" json:",omitempty"`
 }
 
 // OAuthFlow is how hutchd signs in to a provider on your behalf.
@@ -401,6 +405,11 @@ func Parse(source string, data []byte) (*Adapter, error) {
 		}
 		if err := validateAPIKeySpec(source, "api_keys."+slot, spec); err != nil {
 			return nil, err
+		}
+	}
+	for _, key := range md.Keys() {
+		if len(key) >= 2 && key[0] == "api_keys" && !slices.Contains(a.APIKeySlotOrder, key[1]) {
+			a.APIKeySlotOrder = append(a.APIKeySlotOrder, key[1])
 		}
 	}
 	if a.OAuth != nil {
