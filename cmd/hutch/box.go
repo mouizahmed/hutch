@@ -32,9 +32,11 @@ import (
 )
 
 // withServer runs f with a session to the server.
+var openCommandServer = connectContext
+
 func withServer(f func(ctx context.Context, sess *yamux.Session, args []string) error) func(*cobra.Command, []string) error {
 	return func(cmd *cobra.Command, args []string) error {
-		sess, err := connectContext(cmd.Context())
+		sess, err := openCommandServer(cmd.Context())
 		if err != nil {
 			return err
 		}
@@ -566,7 +568,7 @@ func (a *agentFlags) register(c *cobra.Command) {
 	c.Flags().StringVar(&a.agent, "agent", "", "agent to run: "+strings.Join(agents.Builtin().Names(), ", ")+" (default: the project's default_agent, else the credential profile's)")
 	c.Flags().StringVar(&a.cmd, "cmd", "", "run any terminal command instead of an agent")
 	c.Flags().StringVar(&a.model, "model", "", "the agent's model, like opus or gpt-6.1-sol (default: the credential profile's for the agent, else the agent's own)")
-	c.Flags().StringVar(&a.provider, "provider", "", "custom provider configured via hutch auth provider add")
+	c.Flags().StringVar(&a.provider, "provider", "", "built-in or custom provider (see hutch auth status)")
 	c.MarkFlagsMutuallyExclusive("agent", "cmd")
 	c.MarkFlagsMutuallyExclusive("model", "cmd")
 	c.MarkFlagsMutuallyExclusive("provider", "cmd")

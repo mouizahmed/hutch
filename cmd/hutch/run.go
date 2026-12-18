@@ -87,7 +87,7 @@ the box too.
 	cmd.MarkFlagsMutuallyExclusive("from", "image")
 	cmd.Flags().StringVar(&agent, "agent", "", "agent to run: "+strings.Join(agents.Builtin().Names(), ", ")+" (default: the box's credential profile's default agent)")
 	cmd.Flags().StringVar(&model, "model", "", "the agent's model (default: the box's credential profile's for the agent, else the agent's own)")
-	cmd.Flags().StringVar(&provider, "provider", "", "custom provider configured via hutch auth provider add")
+	cmd.Flags().StringVar(&provider, "provider", "", "built-in or custom provider (see hutch auth status)")
 	cmd.Flags().StringVar(&autonomy, "autonomy", "full", "agent autonomy mode: full or ask")
 	cmd.Flags().StringVar(&resume, "resume", "", "resume an existing headless agent session ID")
 	cmd.Flags().StringVar(&dir, "dir", "", "subdirectory inside /workspace to run in (with --push, of the copied folder)")

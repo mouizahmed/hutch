@@ -648,65 +648,36 @@ func missingLogins(set agents.Set, entries []api.AuthEntry) []string {
 	return missing
 }
 
+func loginProvider(name string) (provider, agent string, err error) {
+	switch name {
+	case "anthropic", "openai", "google", "gh":
+		return name, "", nil
+	case "claude":
+		return "anthropic", name, nil
+	case "codex", "opencode":
+		return "openai", name, nil
+	case "agy":
+		return "google", name, nil
+	default:
+		return "", "", fmt.Errorf("%s has no sign-in; use anthropic, openai, google or gh", name)
+	}
+}
+
 func loginCommand() *cobra.Command {
 	var profile string
-	cmd := &cobra.Command{
-		Use:   "login [<agent>...]",
-		Short: "Log in to agents and GitHub: hutchd signs in to each one itself",
-		Long: "Log in to agents and GitHub: hutchd signs in to each one itself.\n\n" +
-			"gh signs in to a GitHub account, and again to another one (hutch github lists them).",
-		GroupID: "setup",
+	cmd := &cobra.Command{Use: "login <provider>", Short: "Sign in to anthropic, openai, google or gh", GroupID: "setup", Args: cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			ensureGitIdentity(ctx, sess)
-			var st api.UserState
-			if err := rpc.Call(ctx, sess, api.UserGet, struct{}{}, &st); err != nil {
-				return err
-			}
-			set, err := agents.Load(st.Layer.Adapters)
+			provider, agent, err := loginProvider(args[0])
 			if err != nil {
 				return err
 			}
-			// With no names, only what isn't logged in yet.
-			names := args
-			if len(names) == 0 {
-				var status api.AuthStatusResult
-				if err := rpc.Call(ctx, sess, api.AuthStatus, api.AuthStatusParams{Profile: profile}, &status); err != nil {
-					return err
-				}
-				var accounts api.GitHubAccounts
-				if err := rpc.Call(ctx, sess, api.GitHubList, api.GitHubParams{}, &accounts); err != nil {
-					return err
-				}
-				if names = missingLogins(set, status.Entries); len(accounts.Accounts) == 0 {
-					names = append(names, "gh")
-				}
-				if len(names) == 0 {
-					fmt.Println("Everything is logged in. hutch login <agent> logs in to one again.")
-					return nil
-				}
+			ensureGitIdentity(ctx, sess)
+			if provider == "gh" {
+				return runHostOAuth(ctx, sess, api.AuthOAuthStartParams{Adapter: "gh"})
 			}
-			for _, n := range names {
-				a := set[n]
-				if a == nil {
-					return fmt.Errorf("no agent %q", n)
-				}
-				if a.OAuth == nil {
-					return fmt.Errorf("%s has no sign-in through hutchd; seal an API key for it instead: hutch auth set %s", n, n)
-				}
-			}
-			for _, n := range names {
-				p := api.AuthOAuthStartParams{Adapter: n, Profile: profile}
-				if n == "gh" {
-					p.Profile = "" // an account, which no profile holds
-				}
-				if err := runHostOAuth(ctx, sess, p); err != nil {
-					return fmt.Errorf("%s: %w", n, err)
-				}
-			}
-			return nil
-		}),
-	}
-	cmd.Flags().StringVar(&profile, "profile", "", "credential profile to sign in to agents in (default: the default profile)")
+			return runOAuth(ctx, sess, api.ProviderOAuth, api.ProviderRPCParams{Name: provider, Agent: agent, Profile: profile}, provider)
+		})}
+	cmd.Flags().StringVar(&profile, "profile", "", "credential profile (default: the default profile)")
 	return cmd
 }
 

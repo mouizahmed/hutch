@@ -30,6 +30,15 @@ func noRoute(reason string) rpcCoverage { return rpcCoverage{reason: reason} }
 // until it's added here.
 var rpcV1Coverage = map[string]rpcCoverage{
 	api.APIInfo:           viaRoute("GET /v1/health"),
+	api.ProviderList:      viaRoute("GET /v1/providers"),
+	api.ProviderAdd:       viaRoute("POST /v1/providers"),
+	api.ProviderRm:        viaRoute("DELETE /v1/providers/{provider}"),
+	api.ProviderKeyPut:    viaRoute("PUT /v1/providers/{provider}/key"),
+	api.ProviderKeyRm:     viaRoute("DELETE /v1/providers/{provider}/key"),
+	api.ProviderOAuth:     viaRoute("POST /v1/providers/{provider}/oauth"),
+	api.ProviderSignInRm:  viaRoute("DELETE /v1/providers/{provider}/sign-ins"),
+	api.ProviderSignInUse: viaRoute("PUT /v1/providers/{provider}/sign-ins/active"),
+	api.AgentProvider:     viaRoute("PUT /v1/agents/{agent}/provider"),
 	api.AuthOAuthComplete: viaRoute("POST /v1/auth/oauth/{id}/complete"),
 	api.AuthOAuthStart:    viaRoute("POST /v1/auth/oauth"),
 	api.AuthRm:            viaRoute("DELETE /v1/auth"),

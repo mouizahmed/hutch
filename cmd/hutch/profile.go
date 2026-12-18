@@ -196,6 +196,7 @@ refresh token: sign in to them with hutch login <agent> --profile <name>.`,
 	newFields.register(newCmd)
 
 	var setFields profileFields
+	var providers []string
 	var setCmd *cobra.Command
 	setCmd = &cobra.Command{
 		Use:   "set <name>",
@@ -206,13 +207,32 @@ refresh token: sign in to them with hutch login <agent> --profile <name>.`,
 			if err := setFields.apply(setCmd, &p); err != nil {
 				return err
 			}
-			if p.DefaultAgent == nil && p.Models == nil {
-				return fmt.Errorf("nothing to set: pass --default-agent or --model")
+			selections := make([]api.ProviderRPCParams, 0, len(providers))
+			for _, selection := range providers {
+				agent, provider, ok := strings.Cut(selection, "=")
+				if !ok || strings.TrimSpace(agent) == "" || strings.TrimSpace(provider) == "" {
+					return fmt.Errorf("--provider %q: want agent=provider", selection)
+				}
+				selections = append(selections, api.ProviderRPCParams{Name: strings.TrimSpace(agent), Provider: strings.TrimSpace(provider), Profile: args[0]})
 			}
-			return rpc.Call(ctx, sess, api.ProfileUpdate, p, nil)
+			if p.DefaultAgent == nil && p.Models == nil && len(selections) == 0 {
+				return fmt.Errorf("nothing to set: pass --default-agent, --model or --provider")
+			}
+			if p.DefaultAgent != nil || p.Models != nil {
+				if err := rpc.Call(ctx, sess, api.ProfileUpdate, p, nil); err != nil {
+					return err
+				}
+			}
+			for _, selection := range selections {
+				if err := rpc.Call(ctx, sess, api.AgentProvider, selection, nil); err != nil {
+					return err
+				}
+			}
+			return nil
 		}),
 	}
 	setFields.register(setCmd)
+	setCmd.Flags().StringArrayVar(&providers, "provider", nil, "an agent default provider, as agent=provider (repeatable)")
 
 	renameCmd := &cobra.Command{
 		Use:   "rename <name> <new-name>",

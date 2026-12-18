@@ -66,6 +66,15 @@ const (
 	UserGet       = "user.get"
 	UserPutConfig = "user.put_config"
 
+	ProviderList      = "provider.list"
+	ProviderAdd       = "provider.add"
+	ProviderRm        = "provider.rm"
+	ProviderKeyPut    = "provider.key.put"
+	ProviderKeyRm     = "provider.key.rm"
+	ProviderOAuth     = "provider.oauth"
+	ProviderSignInRm  = "provider.signin.rm"
+	ProviderSignInUse = "provider.signin.use"
+	AgentProvider     = "agent.provider"
 	AuthSet           = "auth.set"
 	AuthUse           = "auth.use"
 	AuthRm            = "auth.rm"
@@ -1109,6 +1118,19 @@ type ProviderAgent struct {
 type ProvidersResult struct {
 	Profile   string     `json:"profile"`
 	Providers []Provider `json:"providers"`
+}
+
+// ProviderRPCParams identifies a provider operation over the CLI connection.
+type ProviderRPCParams struct {
+	Name     string `json:"name"`
+	Profile  string `json:"profile,omitempty"`
+	Agent    string `json:"agent,omitempty"`
+	Account  string `json:"account,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	APIKey   string `json:"api_key,omitempty"`
+	BaseURL  string `json:"base_url,omitempty"`
+	Protocol string `json:"protocol,omitempty"`
+	Header   string `json:"header,omitempty"`
 }
 
 // ProviderKeyParams seals a built-in provider's API key.

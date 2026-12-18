@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/hashicorp/yamux"
 	"github.com/spf13/cobra"
@@ -23,13 +21,13 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// modelsCommand lists the models each login and provider offers.
+// modelsCommand lists the models each provider offers.
 func modelsCommand() *cobra.Command {
 	var asJSON bool
 	var profile string
 	cmd := &cobra.Command{
 		Use:     "models",
-		Short:   "List the models each login and provider offers, and the agents that can run them",
+		Short:   "List models by provider and the agents that can run them",
 		GroupID: "setup",
 		Args:    cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
@@ -40,8 +38,8 @@ func modelsCommand() *cobra.Command {
 			if asJSON {
 				return writeJSON(os.Stdout, res)
 			}
-			if err := writeTable("LOGIN\tFROM\tMODEL\tAGENTS", func(w io.Writer) {
-				for _, l := range res.Lists {
+			if err := writeTable("PROVIDER\tFROM\tMODEL\tAGENTS", func(w io.Writer) {
+				for _, l := range res.Providers {
 					for _, m := range l.Models {
 						fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", l.Name, l.Source, m.ID, strings.Join(m.Agents, ","))
 					}
@@ -49,7 +47,7 @@ func modelsCommand() *cobra.Command {
 			}); err != nil {
 				return err
 			}
-			for _, l := range res.Lists {
+			for _, l := range res.Providers {
 				if l.Note != "" {
 					fmt.Fprintf(os.Stderr, "%s: %s\n", l.Name, l.Note)
 				}
@@ -58,7 +56,7 @@ func modelsCommand() *cobra.Command {
 		}),
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print as JSON")
-	cmd.Flags().StringVar(&profile, "profile", "", "credential profile whose logins and providers to list (default: the default profile)")
+	cmd.Flags().StringVar(&profile, "profile", "", "credential profile whose providers to list (default: the default profile)")
 	return cmd
 }
 
@@ -79,199 +77,87 @@ GitHub accounts are apart from profiles: see hutch github.`,
 	authCmd.PersistentFlags().StringVar(&profile, "profile", "", "credential profile (default: the default profile)")
 
 	var statusJSON bool
-	statusCmd := &cobra.Command{
-		Use:   "status",
-		Short: "Show a profile's auth health, expiry, providers, and gateway keys",
-		Args:  cobra.NoArgs,
+	statusCmd := &cobra.Command{Use: "status", Short: "Show credentials and agents by provider", Args: cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
-			var res api.AuthStatusResult
-			if err := rpc.Call(ctx, sess, api.AuthStatus, api.AuthStatusParams{Profile: profile}, &res); err != nil {
+			var res api.ProvidersResult
+			if err := rpc.Call(ctx, sess, api.ProviderList, api.ProviderRPCParams{Profile: profile}, &res); err != nil {
 				return err
 			}
 			if statusJSON {
 				return writeJSON(os.Stdout, res)
 			}
-			if len(res.Entries) == 0 {
-				fmt.Printf("No auth entries in profile %s.\n", res.Profile)
-				return nil
-			}
 			fmt.Printf("Profile %s\n", res.Profile)
-			writeTable("NAME\tMODE\tACTIVE\tHEALTH\tACCOUNT\tEXPIRES\tTARGET", func(w io.Writer) {
-				for _, e := range res.Entries {
-					exp := "-"
-					if !e.ExpiresAt.IsZero() {
-						if d := time.Until(e.ExpiresAt).Round(time.Minute); d > 0 {
-							exp = "in " + d.String()
-						} else {
-							exp = "expired"
+			return writeTable("PROVIDER\tKEY\tACCOUNTS\tAGENTS\tDEFAULT FOR", func(w io.Writer) {
+				for _, p := range res.Providers {
+					var accounts, names []string
+					for _, a := range p.SignIns {
+						label := a.Account
+						if label == "" {
+							label = "(unknown)"
 						}
+						if a.Active {
+							label += " (active)"
+						}
+						accounts = append(accounts, label+" ["+a.Health+"]")
 					}
-					target := strings.Join(e.Hosts, ", ")
-					if e.BaseURL != "" {
-						target = e.BaseURL
+					for _, a := range p.Agents {
+						names = append(names, a.Name)
 					}
-					account := cmp.Or(e.Account, "-")
-					active := ""
-					if e.Active {
-						active = "*"
+					key := "-"
+					if p.KeySet {
+						key = "set"
 					}
-					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", e.Name, e.Kind, active, e.Health, account, exp, target)
+					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", p.Name, key, strings.Join(accounts, ", "), strings.Join(names, ", "), strings.Join(p.DefaultFor, ", "))
 				}
 			})
-			return nil
-		}),
-	}
+		})}
 	statusCmd.Flags().BoolVar(&statusJSON, "json", false, "print as JSON")
-
-	var restart bool
-	useCmd := &cobra.Command{
-		Use:   "use <agent> <account|sign-in|api-key>",
-		Short: "Switch the active credential for an agent",
-		Long: `Switch the active credential for an agent: one of its sign-ins, by the
-account hutch auth status shows, or its API key. sign-in is the active sign-in.
-Switching between two sign-ins of Claude, Codex or OpenCode is live: running
-agents use the other account on their next request. Antigravity's terminals
-restart. OpenCode's API keys stay in use beside its sign-in, so it switches
-only between accounts.`,
-		Args: cobra.ExactArgs(2),
-		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			var res api.AuthUseResult
-			p := api.AuthUseParams{Name: args[0], Method: args[1], Profile: profile}
-			if p.Method != "sign-in" && p.Method != "api-key" {
-				p.Method, p.Account = "sign-in", args[1]
-			}
-			if err := rpc.Call(ctx, sess, api.AuthUse, p, &res); err != nil {
-				return err
-			}
-			fmt.Printf("%s in %s now uses %s.\n", p.Name, res.Profile, args[1])
-			command := fmt.Sprintf("hutch auth use %s %s --profile %s --restart", p.Name, args[1], res.Profile)
-			return restartAgents(ctx, sess, res.Restart, restart, false, command)
-		}),
-	}
-	useCmd.Flags().BoolVar(&restart, "restart", false, "restart running terminals for this agent")
-
-	var (
-		apiKeyStdin bool
-		baseURL     string
-		hostsFlag   string
-		headerFlag  string
-		envFlag     string
-		baseURLEnv  string
-	)
-	setCmd := &cobra.Command{
-		Use:   "set <adapter>[:<slot>]",
-		Short: "Seal an API key on hutchd; boxes receive a placeholder only",
-		Long: "Seal an API key on hutchd; boxes receive a placeholder only.\n\n" +
-			"Multi-provider agents (opencode, pi) declare named provider slots that are injected simultaneously into boxes:\n" +
-			"  hutch auth set opencode:anthropic\n" +
-			"  hutch auth set opencode:openai\n" +
-			"  hutch auth set opencode:openrouter\n" +
-			"  hutch auth set opencode:gemini\n" +
-			"  hutch auth set opencode:xai\n" +
-			"  hutch auth set opencode:mistral\n\n" +
-			"--profile seals it in a credential profile other than the default:\n" +
-			"  hutch auth set claude --profile work",
-		Args: cobra.ExactArgs(1),
+	var apiKeyStdin bool
+	setCmd := &cobra.Command{Use: "set <provider>", Short: "Seal a provider's API key on hutchd", Args: cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			secret, err := readSecretInput(ctx, "API key for "+args[0]+": ", apiKeyStdin)
 			if err != nil {
 				return err
 			}
-			var hosts []string
-			for _, h := range strings.Split(hostsFlag, ",") {
-				if h = strings.TrimSpace(h); h != "" {
-					hosts = append(hosts, h)
-				}
-			}
-			var entry api.AuthEntry
-			err = rpc.Call(ctx, sess, api.AuthSet, api.AuthSetParams{
-				Name:       args[0],
-				Profile:    profile,
-				Kind:       "api_key",
-				APIKey:     secret,
-				BaseURL:    baseURL,
-				Hosts:      hosts,
-				Header:     headerFlag,
-				Env:        envFlag,
-				BaseURLEnv: baseURLEnv,
-			}, &entry)
-			if err != nil {
+			var p api.Provider
+			if err := rpc.Call(ctx, sess, api.ProviderKeyPut, api.ProviderRPCParams{Name: args[0], Profile: profile, APIKey: secret}, &p); err != nil {
 				return err
 			}
-			fmt.Printf("Sealed API key for %s in profile %s (%s → %s); boxes receive a placeholder only.\n",
-				entry.Name, entry.Profile, entry.Env, strings.Join(entry.Hosts, ", "))
+			fmt.Printf("Sealed API key for %s; boxes receive a placeholder only.\n", p.Name)
 			return nil
-		}),
-	}
+		})}
 	setCmd.Flags().BoolVar(&apiKeyStdin, "api-key-stdin", false, "read the API key from stdin")
-	setCmd.Flags().StringVar(&baseURL, "base-url", "", "optional HTTPS gateway URL")
-	setCmd.Flags().StringVar(&hostsFlag, "hosts", "", "comma-separated allowed HTTPS hosts (overrides adapter defaults)")
-	setCmd.Flags().StringVar(&headerFlag, "header", "", "additional auth header name to substitute")
-	setCmd.Flags().StringVar(&envFlag, "env", "", "environment variable name injected into boxes")
-	setCmd.Flags().StringVar(&baseURLEnv, "base-url-env", "", "environment variable name for --base-url")
-
-	var rmProvider, rmAPIKey bool
+	var rmAPIKey bool
 	var rmAccount string
-	rmCmd := &cobra.Command{
-		Use:   "rm <name>",
-		Short: "Remove a stored login, key, or provider from a profile and revoke it across workers",
-		Args:  cobra.ExactArgs(1),
+	rmCmd := &cobra.Command{Use: "rm <provider>", Short: "Remove a provider key or sign-in", Args: cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			kind := ""
-			if rmProvider {
-				kind = "provider"
-			} else if rmAPIKey {
-				kind = "api_key"
+			method := api.ProviderSignInRm
+			if rmAPIKey {
+				method = api.ProviderKeyRm
 			}
-			if err := rpc.Call(ctx, sess, api.AuthRm, api.AuthRmParams{Name: args[0], Kind: kind, Profile: profile, Account: rmAccount}, nil); err != nil {
+			if rmAPIKey && rmAccount != "" {
+				return errors.New("--account cannot be used with --api-key")
+			}
+			if err := rpc.Call(ctx, sess, method, api.ProviderRPCParams{Name: args[0], Profile: profile, Account: rmAccount}, nil); err != nil {
 				return err
 			}
-			if rmAccount != "" {
-				fmt.Printf("Removed %s's sign-in to %s.\n", args[0], rmAccount)
-				return nil
-			}
-			fmt.Printf("Removed auth for %s.\n", args[0])
+			fmt.Printf("Removed credential for %s.\n", args[0])
 			return nil
-		}),
-	}
-	rmCmd.Flags().BoolVar(&rmProvider, "provider", false, "remove a custom provider")
-	rmCmd.Flags().BoolVar(&rmAPIKey, "api-key", false, "remove only the sealed API key and keep the sign-in")
-	rmCmd.Flags().StringVar(&rmAccount, "account", "", "remove only the sign-in to this account; if it's active, another one becomes active")
-
-	var (
-		oauthFlow     string
-		oauthClientID string
-		oauthDevURL   string
-		oauthAuthURL  string
-		oauthTokURL   string
-		oauthRedirect string
-		oauthScope    string
-	)
-	oauthLoginCmd := &cobra.Command{
-		Use:   "login <adapter>",
-		Short: "Run host-side OAuth (Device Flow or PKCE) directly on hutchd with zero VM",
-		Args:  cobra.ExactArgs(1),
+		})}
+	rmCmd.Flags().BoolVar(&rmAPIKey, "api-key", false, "remove the provider's API key")
+	rmCmd.Flags().StringVar(&rmAccount, "account", "", "remove this sign-in account")
+	var restart bool
+	useCmd := &cobra.Command{Use: "use <provider> <account>", Short: "Select a provider's active sign-in", Args: cobra.ExactArgs(2),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			return runHostOAuth(ctx, sess, api.AuthOAuthStartParams{
-				Adapter:     args[0],
-				Profile:     profile,
-				Flow:        agents.OAuthFlow(oauthFlow),
-				ClientID:    oauthClientID,
-				DeviceURL:   oauthDevURL,
-				AuthURL:     oauthAuthURL,
-				TokenURL:    oauthTokURL,
-				RedirectURI: oauthRedirect,
-				Scope:       oauthScope,
-			})
-		}),
-	}
-	oauthLoginCmd.Flags().StringVar(&oauthFlow, "flow", "", "OAuth flow: device or pkce (default: adapter's [oauth].flow)")
-	oauthLoginCmd.Flags().StringVar(&oauthClientID, "client-id", "", "override OAuth client_id")
-	oauthLoginCmd.Flags().StringVar(&oauthDevURL, "device-url", "", "override device authorization URL")
-	oauthLoginCmd.Flags().StringVar(&oauthAuthURL, "auth-url", "", "override PKCE authorization URL")
-	oauthLoginCmd.Flags().StringVar(&oauthTokURL, "token-url", "", "override OAuth token URL")
-	oauthLoginCmd.Flags().StringVar(&oauthRedirect, "redirect-uri", "", "override PKCE redirect URI")
-	oauthLoginCmd.Flags().StringVar(&oauthScope, "scope", "", "override OAuth scopes")
+			var res api.AuthUseResult
+			if err := rpc.Call(ctx, sess, api.ProviderSignInUse, api.ProviderRPCParams{Name: args[0], Account: args[1], Profile: profile}, &res); err != nil {
+				return err
+			}
+			fmt.Printf("Selected %s for %s.\n", args[1], args[0])
+			command := fmt.Sprintf("hutch auth use %s %s --profile %s --restart", args[0], args[1], res.Profile)
+			return restartAgents(ctx, sess, res.Restart, restart, false, command)
+		})}
+	useCmd.Flags().BoolVar(&restart, "restart", false, "restart affected running terminals")
 
 	var importYes bool
 	importCmd := &cobra.Command{
@@ -353,7 +239,7 @@ only between accounts.`,
 
 	providerCmd := &cobra.Command{
 		Use:   "provider",
-		Short: "Configure custom LLM providers and gateways (OpenRouter, Vercel AI Gateway, LiteLLM)",
+		Short: "Configure custom LLM providers and gateways",
 	}
 	var (
 		provBaseURL  string
@@ -376,11 +262,10 @@ only between accounts.`,
 			if err != nil {
 				return err
 			}
-			var entry api.AuthEntry
-			err = rpc.Call(ctx, sess, api.AuthSet, api.AuthSetParams{
+			var entry api.Provider
+			err = rpc.Call(ctx, sess, api.ProviderAdd, api.ProviderRPCParams{
 				Name:     args[0],
 				Profile:  profile,
-				Kind:     "provider",
 				APIKey:   secret,
 				BaseURL:  provBaseURL,
 				Protocol: provProtocol,
@@ -401,17 +286,18 @@ only between accounts.`,
 
 	var provListJSON bool
 	provListCmd := &cobra.Command{
-		Use:   "list",
-		Short: "List configured custom providers",
-		Args:  cobra.NoArgs,
+		Use:     "ls",
+		Aliases: []string{"list"},
+		Short:   "List configured custom providers",
+		Args:    cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
-			var res api.AuthStatusResult
-			if err := rpc.Call(ctx, sess, api.AuthStatus, api.AuthStatusParams{Profile: profile}, &res); err != nil {
+			var res api.ProvidersResult
+			if err := rpc.Call(ctx, sess, api.ProviderList, api.ProviderRPCParams{Profile: profile}, &res); err != nil {
 				return err
 			}
-			var providers []api.AuthEntry
-			for _, e := range res.Entries {
-				if e.Kind == "provider" {
+			var providers []api.Provider
+			for _, e := range res.Providers {
+				if e.Custom {
 					providers = append(providers, e)
 				}
 			}
@@ -437,7 +323,7 @@ only between accounts.`,
 		Short: "Remove a custom provider",
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
-			if err := rpc.Call(ctx, sess, api.AuthRm, api.AuthRmParams{Name: args[0], Kind: "provider", Profile: profile}, nil); err != nil {
+			if err := rpc.Call(ctx, sess, api.ProviderRm, api.ProviderRPCParams{Name: args[0], Profile: profile}, nil); err != nil {
 				return err
 			}
 			fmt.Printf("Removed provider %s.\n", args[0])
@@ -446,19 +332,23 @@ only between accounts.`,
 	}
 
 	providerCmd.AddCommand(provAddCmd, provListCmd, provRmCmd)
-	authCmd.AddCommand(statusCmd, useCmd, setCmd, rmCmd, oauthLoginCmd, importCmd, usageCmd, providerCmd, profileCommand())
+	authCmd.AddCommand(statusCmd, useCmd, setCmd, rmCmd, importCmd, usageCmd, providerCmd, profileCommand())
 	return authCmd
 }
 
 func runHostOAuth(ctx context.Context, sess *yamux.Session, params api.AuthOAuthStartParams) error {
+	return runOAuth(ctx, sess, api.AuthOAuthStart, params, params.Adapter)
+}
+
+func runOAuth(ctx context.Context, sess *yamux.Session, method string, params any, name string) error {
 	var start api.AuthOAuthStartResult
-	if err := rpc.Call(ctx, sess, api.AuthOAuthStart, params, &start); err != nil {
+	if err := rpc.Call(ctx, sess, method, params, &start); err != nil {
 		return err
 	}
 	var cb string
 	switch start.Flow {
 	case agents.OAuthDevice:
-		fmt.Printf("Host-side OAuth for %s (no scratch VM; real token never enters boxes):\n", params.Adapter)
+		fmt.Printf("Host-side OAuth for %s (no scratch VM; real token never enters boxes):\n", name)
 		if start.VerificationURIComplete != "" {
 			fmt.Printf("  Open: %s\n", start.VerificationURIComplete)
 		} else {
@@ -467,7 +357,7 @@ func runHostOAuth(ctx context.Context, sess *yamux.Session, params api.AuthOAuth
 		fmt.Printf("  Code: %s\n", start.UserCode)
 		fmt.Println("Waiting for approval in your browser (Ctrl-C to cancel)...")
 	case agents.OAuthPKCE:
-		fmt.Printf("Host-side PKCE OAuth for %s:\n", params.Adapter)
+		fmt.Printf("Host-side PKCE OAuth for %s:\n", name)
 		fmt.Printf("  Open: %s\n", start.AuthorizeURL)
 		fmt.Print("Paste the redirect URL or authorization code: ")
 		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
@@ -486,7 +376,7 @@ func runHostOAuth(ctx context.Context, sess *yamux.Session, params api.AuthOAuth
 	}, &entry); err != nil {
 		return err
 	}
-	if params.Adapter == "gh" {
+	if name == "gh" {
 		printGitHubSignIn(entry.Account, entry.Linked)
 		return nil
 	}

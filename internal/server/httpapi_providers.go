@@ -343,7 +343,14 @@ func (s *Server) httpProviderKeyRm(w http.ResponseWriter, r *http.Request, _ *ap
 		writeErr(w, err)
 		return
 	}
-	removed := false
+	s.keysMu.Lock()
+	key, err := s.providerKey(prof, name)
+	s.keysMu.Unlock()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	removed := key.Value != ""
 	for _, rec := range recs {
 		if rec.Kind != "api_key" || rec.Provider != name {
 			continue
@@ -354,6 +361,17 @@ func (s *Server) httpProviderKeyRm(w http.ResponseWriter, r *http.Request, _ *ap
 			return
 		}
 		removed = true
+	}
+	// A migrated custom provider can have a key without an agent alias.
+	if key.Value != "" {
+		s.keysMu.Lock()
+		err = s.store.deleteLayerPart(providerKeyPart(prof, name))
+		s.keysMu.Unlock()
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		s.pushKeys(r.Context(), nil)
 	}
 	if !removed {
 		writeJSONError(w, http.StatusNotFound, "no "+name+" key in credential profile "+prof)

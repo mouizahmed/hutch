@@ -194,7 +194,7 @@ hutch new ["<prompt>"] [flags]
 | `--name <string>` | box name (default: generated, like quiet-fox) |
 | `--on <string>` | the machine to start it on (hutch machine lists them); it queues there while that machine is full |
 | `--profile <string>` | credential profile the box's logins, default agent and model come from (default: a fork's source's, else the project's, else its GitHub account's, else the default profile) |
-| `--provider <string>` | custom provider configured via hutch auth provider add |
+| `--provider <string>` | built-in or custom provider (see hutch auth status) |
 | `--ttl <string>` | remove the box after this long, running or asleep, with its snapshots (like 1h or 2d) |
 
 ### hutch operations
@@ -295,7 +295,7 @@ hutch run <box> "<prompt>" | run --push <dir> [flags] -- <command> [args...]
 | `--name <string>` | with `--push`: the box's name (default: generated) |
 | `--on <string>` | with `--push`: the machine to start the box on |
 | `--profile <string>` | with `--push`: credential profile the box's logins come from (default: the main GitHub account's, else the default profile) |
-| `--provider <string>` | custom provider configured via hutch auth provider add |
+| `--provider <string>` | built-in or custom provider (see hutch auth status) |
 | `--push <string>` | run the command after -- in a new box with this folder copied into /workspace, then remove the box |
 | `--resume <string>` | resume an existing headless agent session ID |
 
@@ -391,7 +391,7 @@ Also: `thread`.
 | `--agent <string>` | agent to run: agy, claude, codex, opencode, pi (default: the project's default_agent, else the credential profile's) |
 | `--cmd <string>` | run any terminal command instead of an agent |
 | `--model <string>` | the agent's model, like opus or gpt-6.1-sol (default: the credential profile's for the agent, else the agent's own) |
-| `--provider <string>` | custom provider configured via hutch auth provider add |
+| `--provider <string>` | built-in or custom provider (see hutch auth status) |
 
 ### hutch terminal rename
 
@@ -658,24 +658,6 @@ hutch auth import [flags]
 | --- | --- |
 | `--yes` | import without asking |
 
-### hutch auth login
-
-Run host-side OAuth (Device Flow or PKCE) directly on hutchd with zero VM.
-
-```text
-hutch auth login <adapter> [flags]
-```
-
-| Flag | |
-| --- | --- |
-| `--auth-url <string>` | override PKCE authorization URL |
-| `--client-id <string>` | override OAuth client_id |
-| `--device-url <string>` | override device authorization URL |
-| `--flow <string>` | OAuth flow: device or pkce (default: adapter's [oauth].flow) |
-| `--redirect-uri <string>` | override PKCE redirect URI |
-| `--scope <string>` | override OAuth scopes |
-| `--token-url <string>` | override OAuth token URL |
-
 ### hutch auth profile
 
 Manage credential profiles.
@@ -746,10 +728,11 @@ hutch auth profile set <name> [flags]
 | --- | --- |
 | `--default-agent <string>` | agent its boxes run when a thread names none (empty: claude) |
 | `--model <stringArray>` | an agent's model when a thread names none, as agent=model; agent= removes it (repeatable) |
+| `--provider <stringArray>` | an agent default provider, as agent=provider (repeatable) |
 
 ### hutch auth provider
 
-Configure custom LLM providers and gateways (OpenRouter, Vercel AI Gateway, LiteLLM).
+Configure custom LLM providers and gateways.
 
 ### hutch auth provider add
 
@@ -766,13 +749,15 @@ hutch auth provider add <name> [flags]
 | `--header <string>` | additional auth header name to substitute |
 | `--protocol <string>` | wire protocol: anthropic or openai (required) |
 
-### hutch auth provider list
+### hutch auth provider ls
 
 List configured custom providers.
 
 ```text
-hutch auth provider list [flags]
+hutch auth provider ls [flags]
 ```
+
+Also: `list`.
 
 | Flag | |
 | --- | --- |
@@ -788,42 +773,32 @@ hutch auth provider rm <name>
 
 ### hutch auth rm
 
-Remove a stored login, key, or provider from a profile and revoke it across workers.
+Remove a provider key or sign-in.
 
 ```text
-hutch auth rm <name> [flags]
+hutch auth rm <provider> [flags]
 ```
 
 | Flag | |
 | --- | --- |
-| `--account <string>` | remove only the sign-in to this account; if it's active, another one becomes active |
-| `--api-key` | remove only the sealed API key and keep the sign-in |
-| `--provider` | remove a custom provider |
+| `--account <string>` | remove this sign-in account |
+| `--api-key` | remove the provider's API key |
 
 ### hutch auth set
 
-Seal an API key on hutchd; boxes receive a placeholder only.
-
-Multi-provider agents (opencode, pi) declare named provider slots that are injected simultaneously into boxes: hutch auth set opencode:anthropic hutch auth set opencode:openai hutch auth set opencode:openrouter hutch auth set opencode:gemini hutch auth set opencode:xai hutch auth set opencode:mistral.
-
-`--profile` seals it in a credential profile other than the default: hutch auth set claude `--profile` work.
+Seal a provider's API key on hutchd.
 
 ```text
-hutch auth set <adapter>[:<slot>] [flags]
+hutch auth set <provider> [flags]
 ```
 
 | Flag | |
 | --- | --- |
 | `--api-key-stdin` | read the API key from stdin |
-| `--base-url <string>` | optional HTTPS gateway URL |
-| `--base-url-env <string>` | environment variable name for `--base-url` |
-| `--env <string>` | environment variable name injected into boxes |
-| `--header <string>` | additional auth header name to substitute |
-| `--hosts <string>` | comma-separated allowed HTTPS hosts (overrides adapter defaults) |
 
 ### hutch auth status
 
-Show a profile's auth health, expiry, providers, and gateway keys.
+Show credentials and agents by provider.
 
 ```text
 hutch auth status [flags]
@@ -847,15 +822,15 @@ hutch auth usage [flags]
 
 ### hutch auth use
 
-Switch the active credential for an agent: one of its sign-ins, by the account hutch auth status shows, or its API key. sign-in is the active sign-in. Switching between two sign-ins of Claude, Codex or OpenCode is live: running agents use the other account on their next request. Antigravity's terminals restart. OpenCode's API keys stay in use beside its sign-in, so it switches only between accounts.
+Select a provider's active sign-in.
 
 ```text
-hutch auth use <agent> <account|sign-in|api-key> [flags]
+hutch auth use <provider> <account> [flags]
 ```
 
 | Flag | |
 | --- | --- |
-| `--restart` | restart running terminals for this agent |
+| `--restart` | restart affected running terminals |
 
 ### hutch config
 
@@ -1048,17 +1023,15 @@ hutch github set <account> [flags]
 
 ### hutch login
 
-Log in to agents and GitHub: hutchd signs in to each one itself.
-
-gh signs in to a GitHub account, and again to another one (hutch github lists them).
+Sign in to anthropic, openai, google or gh.
 
 ```text
-hutch login [<agent>...] [flags]
+hutch login <provider> [flags]
 ```
 
 | Flag | |
 | --- | --- |
-| `--profile <string>` | credential profile to sign in to agents in (default: the default profile) |
+| `--profile <string>` | credential profile (default: the default profile) |
 
 ### hutch machine
 
@@ -1308,7 +1281,7 @@ hutch mcp [flags]
 
 ### hutch models
 
-List the models each login and provider offers, and the agents that can run them.
+List models by provider and the agents that can run them.
 
 ```text
 hutch models [flags]
@@ -1317,7 +1290,7 @@ hutch models [flags]
 | Flag | |
 | --- | --- |
 | `--json` | print as JSON |
-| `--profile <string>` | credential profile whose logins and providers to list (default: the default profile) |
+| `--profile <string>` | credential profile whose providers to list (default: the default profile) |
 
 ### hutch notify
 
