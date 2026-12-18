@@ -38,11 +38,14 @@ window.addEventListener("keydown", modalKeyDown, true);
 export function ModalFrame({
   title,
   footerHint,
+  dismissable = true,
   onClose,
   children,
 }: {
   title: string;
   footerHint?: string | undefined;
+  /** False keeps a click outside from closing it: for a secret shown once. */
+  dismissable?: boolean;
   onClose: () => void;
   children: React.ReactNode;
 }) {
@@ -55,7 +58,7 @@ export function ModalFrame({
   return (
     <ModalOverlay
       isOpen
-      isDismissable
+      isDismissable={dismissable}
       isKeyboardDismissDisabled
       onOpenChange={(open) => {
         if (!open) onClose();

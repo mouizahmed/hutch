@@ -12,7 +12,7 @@ import { PixelSelect } from "./PixelSelect";
 import { copyText } from "../lib/clipboard";
 import { api, APIError, type Box, type DetachedCommand, type ExecResult, type GitRepo, type GitStatus, type Thread, type Worker, errText } from "../lib/api";
 import { useAction } from "../lib/hooks";
-import { Spinner } from "./Loading";
+import { LineSpinner } from "./Loading";
 
 const inputCls =
   "h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3";
@@ -680,7 +680,7 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
               disabled={busy || !command.trim()}
               className={`${primaryBtn} inline-flex items-center gap-2`}
             >
-              {busy && <Spinner className="text-current" />}
+              {busy && <LineSpinner />}
               {busy ? "Running..." : "Run"}
             </button>
           </div>

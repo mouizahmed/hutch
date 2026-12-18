@@ -716,7 +716,7 @@ export interface AuthEntry {
   expires_at?: string;
   updated?: string;
   detail?: string;
-  /** The sign-in's account label or the API key's masked suffix. */
+  /** The sign-in's account label. */
   account?: string;
   /** The projects a GitHub sign-in linked to its account. */
   linked?: string[];

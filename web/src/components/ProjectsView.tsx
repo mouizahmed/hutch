@@ -28,7 +28,8 @@ import {
   type ProjectDetail,
   errText,
 } from "../lib/api";
-import { SkeletonLine, SkeletonList, SkeletonRows, Spinner } from "./Loading";
+import { DataTable } from "./DataTable";
+import { SkeletonLine, SkeletonList, Spinner } from "./Loading";
 import { useProfiles } from "../lib/hooks";
 
 export interface ActiveOperation {
@@ -718,7 +719,6 @@ export function ProjectsPage({
   const [profileFilter, setProfileFilter] = useState("");
   // With one profile there's nothing to tell apart.
   const showProfiles = profiles.length > 1;
-  const cols = showProfiles ? 8 : 7;
   // A filter whose profile was deleted or renamed shows everything.
   const filter = showProfiles && profiles.some((p) => p.name === profileFilter) ? profileFilter : "";
   const shown = filter ? projects.filter((p) => p.box_profile === filter) : projects;
@@ -753,123 +753,110 @@ export function ProjectsPage({
         </div>
       </div>
 
-      <div className="overflow-x-auto rounded-[2px] border border-line bg-surface">
-        <table className="w-full border-collapse text-left">
-          <thead>
-            <tr className="border-b border-line text-[11.5px] font-medium text-ink-3">
-              <th className="px-5 py-3.5">Project</th>
-              <th className="px-5 py-3.5">Slug</th>
-              <th className="px-5 py-3.5">GitHub</th>
-              {showProfiles && <th className="px-5 py-3.5">Profile</th>}
-              <th className="px-5 py-3.5">Template</th>
-              <th className="px-5 py-3.5">Secrets</th>
-              <th className="px-5 py-3.5">Active boxes</th>
-              <th className="px-5 py-3.5 text-right">Action</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-line text-[13.5px]">
-            {!loaded ? (
-              <SkeletonRows cols={cols} rows={3} rowHeightClass="h-11" />
-            ) : projects.length === 0 ? (
-              <tr>
-                <td colSpan={cols} className="px-5 py-10 text-center text-ink-3">
-                  No projects registered yet. Click{" "}
-                  <button
-                    type="button"
-                    onClick={onAddProject}
-                    className="text-ink underline underline-offset-4"
-                  >
-                    Add project
-                  </button>{" "}
-                  or run <span className="font-mono">hutch init</span> inside a repo.
+      <DataTable
+        columns={[
+          { header: "Project" },
+          { header: "Slug" },
+          { header: "GitHub" },
+        ...(showProfiles ? [{ header: "Profile" }] : []),
+          { header: "Template" },
+          { header: "Secrets" },
+          { header: "Active boxes" },
+          { header: "Action", right: true },
+        ]}
+        loading={!loaded}
+        empty={
+        projects.length === 0 ? (
+        <>
+        No projects registered yet. Click{" "}
+        <button type="button" onClick={onAddProject} className="text-ink underline underline-offset-4">
+        Add project
+        </button>{" "}
+        or run <span className="font-mono">hutch init</span> inside a repo.
+        </>
+        ) : shown.length === 0 ? (
+        <>
+        No projects take the profile <span className="font-mono">{filter}</span>.
+        </>
+        ) : null
+        }
+      >
+        {shown.map((p) => {
+          const count =
+            p.active_boxes ??
+            boxes.filter((b) => b.project === p.id && b.kind !== "version" && b.kind !== "template")
+              .length;
+          const hasTemplate = (p.latest_version ?? 0) > 0;
+          return (
+            <tr
+              key={p.id}
+              onClick={() => onOpenProject(p.id)}
+              className="cursor-pointer hover:bg-surface-2"
+            >
+              <td className="font-mono font-medium text-ink">{p.id}</td>
+              <td className="font-mono text-[12.5px] text-ink-2">{p.slug}</td>
+              <td className="font-mono text-[12.5px] whitespace-nowrap text-ink-2">{p.github || "—"}</td>
+              {showProfiles && (
+                <td className="font-mono text-[12px]">
+                  <span className="rounded-[2px] border border-line-2 px-2 py-0.5 text-ink-2">
+                    {p.box_profile}
+                  </span>
+                  {!p.profile && (
+                    <div className="mt-1 whitespace-nowrap text-ink-3">
+                      {p.profile_from === "github" ? `follows ${p.github}` : "follows default"}
+                    </div>
+                  )}
                 </td>
-              </tr>
-            ) : shown.length === 0 ? (
-              <tr>
-                <td colSpan={cols} className="px-5 py-10 text-center text-ink-3">
-                  No projects take the profile <span className="font-mono">{filter}</span>.
-                </td>
-              </tr>
-            ) : (
-              shown.map((p) => {
-                const count =
-                  p.active_boxes ??
-                  boxes.filter((b) => b.project === p.id && b.kind !== "version" && b.kind !== "template")
-                    .length;
-                const hasTemplate = (p.latest_version ?? 0) > 0;
-                return (
-                  <tr
-                    key={p.id}
-                    onClick={() => onOpenProject(p.id)}
-                    className="cursor-pointer hover:bg-surface-2"
-                  >
-                    <td className="px-5 py-4 font-mono font-medium text-ink">{p.id}</td>
-                    <td className="px-5 py-4 font-mono text-[12.5px] text-ink-2">{p.slug}</td>
-                    <td className="px-5 py-4 font-mono text-[12.5px] whitespace-nowrap text-ink-2">{p.github || "—"}</td>
-                    {showProfiles && (
-                      <td className="px-5 py-4 font-mono text-[12px]">
-                        <span className="rounded-[2px] border border-line-2 px-2 py-0.5 text-ink-2">
-                          {p.box_profile}
-                        </span>
-                        {!p.profile && (
-                          <div className="mt-1 whitespace-nowrap text-ink-3">
-                            {p.profile_from === "github" ? `follows ${p.github}` : "follows default"}
-                          </div>
-                        )}
-                      </td>
+              )}
+              <td className="font-mono text-[12px]">
+                {hasTemplate ? (
+                  <span className="inline-flex items-center gap-1.5 text-ink">
+                    <span className="h-1.5 w-1.5 rounded-full bg-ok-dot" />v{p.latest_version}
+                    {p.latest_commit && (
+                      <span className="text-ink-3">· {p.latest_commit.slice(0, 7)}</span>
                     )}
-                    <td className="px-5 py-4 font-mono text-[12px]">
-                      {hasTemplate ? (
-                        <span className="inline-flex items-center gap-1.5 text-ink">
-                          <span className="h-1.5 w-1.5 rounded-full bg-ok-dot" />v{p.latest_version}
-                          {p.latest_commit && (
-                            <span className="text-ink-3">· {p.latest_commit.slice(0, 7)}</span>
-                          )}
-                        </span>
-                      ) : p.template_box ? (
-                        <span className="inline-flex items-center gap-1.5 text-warn">
-                          <span className="h-1.5 w-1.5 rounded-full bg-warn" />
-                          template box ({p.template_box_state || "open"})
-                        </span>
-                      ) : (
-                        <span className="text-ink-3">no template</span>
-                      )}
-                    </td>
-                    <td className="px-5 py-4 font-mono text-[12px] text-ink-2">
-                      {(p.secrets_count ?? 0) > 0
-                        ? `${p.secrets_count} file${p.secrets_count === 1 ? "" : "s"}`
-                        : "—"}
-                    </td>
-                    <td className="px-5 py-4 font-mono text-[12.5px] text-ink-2">{count}</td>
-                    <td className="px-5 py-4 text-right" onClick={(e) => e.stopPropagation()}>
-                      <div className="inline-flex items-center gap-2">
-                        {hasTemplate ? (
-                          <button
-                            type="button"
-                            onClick={() => onNewBoxForProject(p.id)}
-                            className="inline-flex h-11 items-center gap-1 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
-                          >
-                            <Plus className="h-5 w-5" />
-                            Box
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => onOpenProject(p.id)}
-                            className="inline-flex h-11 items-center gap-1 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
-                          >
-                            Setup
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
+                  </span>
+                ) : p.template_box ? (
+                  <span className="inline-flex items-center gap-1.5 text-warn">
+                    <span className="h-1.5 w-1.5 rounded-full bg-warn" />
+                    template box ({p.template_box_state || "open"})
+                  </span>
+                ) : (
+                  <span className="text-ink-3">no template</span>
+                )}
+              </td>
+              <td className="font-mono text-[12px] text-ink-2">
+                {(p.secrets_count ?? 0) > 0
+                  ? `${p.secrets_count} file${p.secrets_count === 1 ? "" : "s"}`
+                  : "—"}
+              </td>
+              <td className="font-mono text-[12.5px] text-ink-2">{count}</td>
+              <td className="text-right" onClick={(e) => e.stopPropagation()}>
+                <div className="inline-flex items-center gap-2">
+                  {hasTemplate ? (
+                    <button
+                      type="button"
+                      onClick={() => onNewBoxForProject(p.id)}
+                      className="inline-flex h-11 items-center gap-1 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+                    >
+                      <Plus className="h-5 w-5" />
+                      Box
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onOpenProject(p.id)}
+                      className="inline-flex h-11 items-center gap-1 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
+                    >
+                      Setup
+                    </button>
+                  )}
+                </div>
+              </td>
+            </tr>
+          );
+        })}
+      </DataTable>
     </div>
   );
 }
@@ -1475,80 +1462,75 @@ export function ProjectDetailPage({
 
       {/* Template Versions */}
       <div className="rounded-[2px] border border-line bg-surface">
-        <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-line px-4 py-3.5">
           <h2 className="text-[14px] font-medium text-ink">Template versions</h2>
           <span className="font-mono text-[11.5px] text-ink-3">{detail.templates.length} stored</span>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left">
-            <thead>
-              <tr className="border-b border-line text-[11.5px] font-medium text-ink-3">
-                <th className="px-5 py-3">Version</th>
-                <th className="px-5 py-3">Commit</th>
-                <th className="px-5 py-3">Size</th>
-                <th className="px-5 py-3">Image</th>
-                <th className="px-5 py-3">Secrets</th>
-                <th className="px-5 py-3 text-right">Created</th>
-                <th className="px-5 py-3"><span className="sr-only">Actions</span></th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line text-[12.5px]">
-              {detail.templates.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="px-5 py-6 text-center text-ink-3">
-                    No template snapshots yet. Click <span className="text-ink-2">Snapshot</span>{" "}
-                    above to build and freeze v1.
-                  </td>
-                </tr>
-              ) : (
-                detail.templates.map((t, i) => (
-                  <tr key={t.version} className="hover:bg-surface-2">
-                    <td className="px-5 py-3.5 font-mono font-medium text-ink">
-                      v{t.version}
-                      {i === 0 && (
-                        <span className="ml-2 rounded-[2px] border border-ok-line bg-ok-bg px-1.5 py-0.5 text-[11px] text-ok">
-                          latest
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-5 py-3.5 font-mono text-[12px] text-ink-2">
-                      {t.commit ? t.commit.slice(0, 12) : "—"}
-                    </td>
-                    <td className="px-5 py-3.5 font-mono text-[12px] text-ink-2">
-                      {t.vcpus} vCPU / {(t.mem_mib / 1024).toFixed(0)} GB
-                    </td>
-                    <td className="px-5 py-3.5 font-mono text-[12px] text-ink-3">
-                      {t.image || "default"}
-                    </td>
-                    <td className="px-5 py-3.5 font-mono text-[11.5px] text-ink-3">
-                      {t.secrets ? t.secrets.slice(0, 12) : "none"}
-                    </td>
-                    <td className="px-5 py-3.5 text-right font-mono text-[12px] text-ink-2">
-                      {new Date(t.created).toLocaleString(undefined, {
-                        day: "numeric",
-                        month: "short",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </td>
-                    <td className="px-5 py-3.5 text-right">
-                      {i > 0 && (
-                        <button
-                          type="button"
-                          aria-label={`Remove template v${t.version}`}
-                          onClick={() => setVersionToRemove(t.version)}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] text-ink-3 hover:bg-err-bg hover:text-err"
-                        >
-                          <Trash2 className="h-5 w-5" />
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          columns={[
+            { header: "Version" },
+            { header: "Commit" },
+            { header: "Size" },
+            { header: "Image" },
+            { header: "Secrets" },
+            { header: "Created", right: true },
+            { header: "Actions", srOnly: true },
+          ]}
+          density="compact"
+          bordered={false}
+          empty={
+          detail.templates.length === 0 ? (
+          <>
+          No template snapshots yet. Click <span className="text-ink-2">Snapshot</span> above to build and freeze v1.
+          </>
+          ) : null
+          }
+        >
+          {detail.templates.map((t, i) => (
+            <tr key={t.version} className="hover:bg-surface-2">
+              <td className="font-mono font-medium text-ink">
+                v{t.version}
+                {i === 0 && (
+                  <span className="ml-2 rounded-[2px] border border-ok-line bg-ok-bg px-1.5 py-0.5 text-[11px] text-ok">
+                    latest
+                  </span>
+                )}
+              </td>
+              <td className="font-mono text-[12px] text-ink-2">
+                {t.commit ? t.commit.slice(0, 12) : "—"}
+              </td>
+              <td className="font-mono text-[12px] text-ink-2">
+                {t.vcpus} vCPU / {(t.mem_mib / 1024).toFixed(0)} GB
+              </td>
+              <td className="font-mono text-[12px] text-ink-3">
+                {t.image || "default"}
+              </td>
+              <td className="font-mono text-[11.5px] text-ink-3">
+                {t.secrets ? t.secrets.slice(0, 12) : "none"}
+              </td>
+              <td className="text-right font-mono text-[12px] text-ink-2">
+                {new Date(t.created).toLocaleString(undefined, {
+                  day: "numeric",
+                  month: "short",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+              </td>
+              <td className="text-right">
+                {i > 0 && (
+                  <button
+                    type="button"
+                    aria-label={`Remove template v${t.version}`}
+                    onClick={() => setVersionToRemove(t.version)}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] text-ink-3 hover:bg-err-bg hover:text-err"
+                  >
+                    <Trash2 className="h-5 w-5" />
+                  </button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </DataTable>
       </div>
 
       {/* Sealed Project Secrets */}

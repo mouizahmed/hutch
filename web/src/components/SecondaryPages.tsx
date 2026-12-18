@@ -4,7 +4,8 @@ import { GitHubAccounts } from "./GitHubAccounts";
 import { ProfileBar } from "./ProfileBar";
 import { AgentsAuthCards, AgentsTabs } from "./AgentsAuthCards";
 import { OAuthLoginModal } from "./OAuthWizard";
-import { MakeLeadModal } from "./Modals";
+import { MakeLeadModal, ModalFrame } from "./Modals";
+import { DataTable } from "./DataTable";
 import { PixelSelect } from "./PixelSelect";
 import { Button as AriaButton, Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
 import { PushDevices } from "./PushDevices";
@@ -56,8 +57,8 @@ import {
   type EffectiveLayerFilter,
 } from "../lib/configEffective";
 import { normalizeIdentityHost, parseIdentityHosts, setIdentityHosts } from "../lib/identityConfig";
-import { appendWorkerSample, diskUsedPercent, sparklinePoints, trimMetricWindow } from "../lib/machineMetrics";
-import { SkeletonLine, SkeletonList, SkeletonRows, SkeletonText, Spinner } from "./Loading";
+import { appendWorkerSample, diskUsedPercent, sparklineBars, trimMetricWindow } from "../lib/machineMetrics";
+import { SkeletonLine, SkeletonList, SkeletonText, Spinner } from "./Loading";
 
 export interface EventRow {
   ts: string;
@@ -387,67 +388,54 @@ export function SnapshotsPage({
         ))}
       </div>
 
-      <div className="overflow-x-auto rounded-[2px] border border-line bg-surface">
-        <table className="w-full border-collapse text-left">
-          <thead>
-            <tr className="border-b border-line text-[11.5px] font-medium text-ink-3">
-              <th className="px-5 py-3.5">Snapshot</th>
-              <th className="px-5 py-3.5">Kind</th>
-              <th className="px-5 py-3.5">Storage</th>
-              <th className="px-5 py-3.5">Machine</th>
-              <th className="px-5 py-3.5">Size</th>
-              <th className="px-5 py-3.5 text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-line text-[13.5px]">
-            {visible.length === 0 && loading ? (
-              <SkeletonRows cols={6} rows={3} rowHeightClass="h-11" />
-            ) : visible.length === 0 ? (
-              <tr>
-                <td colSpan={6} className="px-4 py-6 text-center text-ink-3">
-                  {load.status === "error" ? load.error : "No snapshots recorded yet."}
-                </td>
-              </tr>
-            ) : (
-              visible.map((s) => (
-                <tr key={s.id} className="hover:bg-surface-2">
-                  <td className="px-5 py-4 font-mono font-medium text-ink">{s.id}</td>
-                  <td className="px-5 py-4">
-                    <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-[11px] text-ink-2">
-                      {s.kind}
-                    </span>
-                  </td>
-                  <td className="px-5 py-4 font-mono text-[11.5px] text-ink-2">
-                    {s.local ? "local" : "remote"} · bucket: {s.bucket}
-                  </td>
-                  <td className="px-5 py-4 font-mono text-[11.5px] text-ink-2">{s.worker || "—"}</td>
-                  <td className="px-5 py-4 font-mono text-[11.5px] text-ink-2">
-                    {s.vcpus ? `${s.vcpus} vCPU / ${(s.mem_mib ?? 0) / 1024} GB` : "—"}
-                  </td>
-                  <td className="px-5 py-4 text-right">
-                    <div className="inline-flex gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => onFork(s)}
-                        className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
-                      >
-                        Fork
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onRestore(s)}
-                        className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
-                      >
-                        Restore
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+      <DataTable
+        columns={[
+          { header: "Snapshot" },
+          { header: "Kind" },
+          { header: "Storage" },
+          { header: "Machine" },
+          { header: "Size" },
+          { header: "Actions", right: true },
+        ]}
+        loading={visible.length === 0 && loading}
+        empty={visible.length === 0 ? (load.status === "error" ? load.error : "No snapshots recorded yet.") : null}
+      >
+        {visible.map((s) => (
+          <tr key={s.id} className="hover:bg-surface-2">
+            <td className="font-mono font-medium text-ink">{s.id}</td>
+            <td>
+              <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-[11px] text-ink-2">
+                {s.kind}
+              </span>
+            </td>
+            <td className="font-mono text-[11.5px] text-ink-2">
+              {s.local ? "local" : "remote"} · bucket: {s.bucket}
+            </td>
+            <td className="font-mono text-[11.5px] text-ink-2">{s.worker || "—"}</td>
+            <td className="font-mono text-[11.5px] text-ink-2">
+              {s.vcpus ? `${s.vcpus} vCPU / ${(s.mem_mib ?? 0) / 1024} GB` : "—"}
+            </td>
+            <td className="text-right">
+              <div className="inline-flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onFork(s)}
+                  className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+                >
+                  Fork
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onRestore(s)}
+                  className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+                >
+                  Restore
+                </button>
+              </div>
+            </td>
+          </tr>
+        ))}
+      </DataTable>
     </div>
   );
 }
@@ -654,33 +642,44 @@ function Sparkline({
   values,
   stroke,
   maxFloor = 1,
+  minSpan,
   label,
 }: {
   values: number[];
   stroke: string;
   maxFloor?: number;
+  minSpan?: number;
   label: string;
 }) {
-  const pts = sparklinePoints(values, 140, 24, maxFloor);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const probeRef = useRef<HTMLSpanElement>(null);
+  const [columns, setColumns] = useState(32);
+  useEffect(() => {
+    const box = boxRef.current;
+    const probe = probeRef.current;
+    if (!box || !probe) return;
+    const fit = () => {
+      const charW = probe.getBoundingClientRect().width / 10;
+      if (charW > 0) setColumns(Math.max(1, Math.floor(box.clientWidth / charW)));
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, []);
   return (
-    <svg
-      viewBox="0 0 140 24"
-      preserveAspectRatio="none"
+    <div
+      ref={boxRef}
       role="img"
       aria-label={label}
-      className="mt-1.5 h-6 w-full rounded-[1px] border border-line bg-surface-2"
+      className="relative mt-1.5 h-6 overflow-hidden whitespace-pre font-mono text-[18px] leading-6"
+      style={{ color: stroke }}
     >
-      {pts && (
-        <polyline
-          fill="none"
-          stroke={stroke}
-          strokeWidth="1.5"
-          strokeLinejoin="round"
-          strokeLinecap="round"
-          points={pts}
-        />
-      )}
-    </svg>
+      <span ref={probeRef} aria-hidden className="invisible absolute left-0 top-0">
+        {"▁".repeat(10)}
+      </span>
+      {sparklineBars(values, columns, maxFloor, minSpan)}
+    </div>
   );
 }
 
@@ -1180,7 +1179,7 @@ export function MachinesPage({
                       <Sparkline
                         values={diskSeries}
                         stroke={diskUsedPct >= 90 ? "var(--err)" : diskUsedPct >= 80 ? "var(--warn)" : "var(--ok-dot)"}
-                        maxFloor={100}
+                        minSpan={5}
                         label={`${w.name} 1h disk use history`}
                       />
                     </div>
@@ -1304,85 +1303,72 @@ export function APIKeysPage({
       </div>
 
 
-      <div className="overflow-x-auto rounded-[2px] border border-line bg-surface">
-        <table className="w-full border-collapse text-left">
-          <thead>
-            <tr className="border-b border-line text-[11.5px] font-medium text-ink-3">
-              <th className="px-5 py-3.5">Name</th>
-              <th className="px-5 py-3.5">Scopes</th>
-              <th className="px-5 py-3.5">Boxes</th>
-              <th className="px-5 py-3.5">Profiles</th>
-              <th className="px-5 py-3.5">Last used</th>
-              <th className="px-5 py-3.5">Expires</th>
-              <th className="px-5 py-3.5 text-right"></th>
+      <DataTable
+        columns={[
+          { header: "Name" },
+          { header: "Scopes" },
+          { header: "Boxes" },
+          { header: "Profiles" },
+          { header: "Last used" },
+          { header: "Expires" },
+          { header: "", right: true },
+        ]}
+        loading={tokens.length === 0 && loading}
+        empty={tokens.length === 0 ? (load.status === "error" ? load.error : "No API keys created yet.") : null}
+      >
+        {tokens.map((tok) => {
+          const isCurrent = tok.id === currentTokenId;
+          return (
+            <tr key={tok.id} className="hover:bg-surface-2">
+              <td>
+                <div className="font-mono text-[13.5px] font-medium text-ink">{tok.name}</div>
+                <div className="font-mono text-[11px] text-ink-3">
+                  {tok.id} · created {new Date(tok.created).toLocaleDateString()}
+                </div>
+              </td>
+              <td>
+                <div className="flex flex-wrap gap-1">
+                  {tok.scopes.map((sc) => (
+                    <span
+                      key={sc}
+                      className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-[11px] text-ink-2"
+                    >
+                      {sc}
+                    </span>
+                  ))}
+                </div>
+              </td>
+              <td className="font-mono text-[11.5px] text-ink-2">
+                {tok.boxes && tok.boxes.length > 0 ? tok.boxes.join(", ") : "all"}
+              </td>
+              <td className="font-mono text-[11.5px] text-ink-2">
+                {tok.profiles ? tok.profiles.join(", ") || "none" : "all"}
+              </td>
+              <td className="text-[12px] text-ink-2">
+                {tok.last_used ? new Date(tok.last_used).toLocaleString() : "never"}
+              </td>
+              <td className="text-[12px] text-ink-2">
+                {tok.expires ? new Date(tok.expires).toLocaleDateString() : "never"}
+              </td>
+              <td className="text-right">
+                {isCurrent ? (
+                  <span className="inline-block rounded-[2px] border border-line-2 px-2 py-0.5 font-mono text-[11px] text-ink-3">
+                    this session
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleRevoke(tok)}
+                    className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-err hover:border-err-line hover:bg-err-bg"
+                  >
+                    Revoke
+                  </button>
+                )}
+              </td>
             </tr>
-          </thead>
-          <tbody className="divide-y divide-line text-[13.5px]">
-            {tokens.length === 0 && loading ? (
-              <SkeletonRows cols={7} rows={3} rowHeightClass="h-11" />
-            ) : tokens.length === 0 ? (
-              <tr>
-                <td colSpan={7} className="px-4 py-6 text-center text-ink-3">
-                  {load.status === "error" ? load.error : "No API keys created yet."}
-                </td>
-              </tr>
-            ) : (
-              tokens.map((tok) => {
-                const isCurrent = tok.id === currentTokenId;
-                return (
-                  <tr key={tok.id} className="hover:bg-surface-2">
-                    <td className="px-5 py-4">
-                      <div className="font-mono text-[13.5px] font-medium text-ink">{tok.name}</div>
-                      <div className="font-mono text-[11px] text-ink-3">
-                        {tok.id} · created {new Date(tok.created).toLocaleDateString()}
-                      </div>
-                    </td>
-                    <td className="px-5 py-4">
-                      <div className="flex flex-wrap gap-1">
-                        {tok.scopes.map((sc) => (
-                          <span
-                            key={sc}
-                            className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-[11px] text-ink-2"
-                          >
-                            {sc}
-                          </span>
-                        ))}
-                      </div>
-                    </td>
-                    <td className="px-5 py-4 font-mono text-[11.5px] text-ink-2">
-                      {tok.boxes && tok.boxes.length > 0 ? tok.boxes.join(", ") : "all"}
-                    </td>
-                    <td className="px-5 py-4 font-mono text-[11.5px] text-ink-2">
-                      {tok.profiles ? tok.profiles.join(", ") || "none" : "all"}
-                    </td>
-                    <td className="px-5 py-4 text-[12px] text-ink-2">
-                      {tok.last_used ? new Date(tok.last_used).toLocaleString() : "never"}
-                    </td>
-                    <td className="px-5 py-4 text-[12px] text-ink-2">
-                      {tok.expires ? new Date(tok.expires).toLocaleDateString() : "never"}
-                    </td>
-                    <td className="px-5 py-4 text-right">
-                      {isCurrent ? (
-                        <span className="inline-block rounded-[2px] border border-line-2 px-2 py-0.5 font-mono text-[11px] text-ink-3">
-                          this session
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => void handleRevoke(tok)}
-                          className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-err hover:border-err-line hover:bg-err-bg"
-                        >
-                          Revoke
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
+          );
+        })}
+      </DataTable>
       <p className="mt-3 font-mono text-[11.5px] text-ink-3">
         Scopes: boxes:read · boxes:write · exec · run · events · logins · admin (admin implies all).
       </p>
@@ -1515,77 +1501,77 @@ export function WebhooksPage({ onNotify }: { onNotify: (msg: string) => void }) 
           })}
         </div>
         {secret && (
-          <div className="mt-3 rounded-[2px] border border-line-2 bg-bg p-3 text-[12.5px]">
-            <div className="text-ink-2">Secret, shown once:</div>
-            <div className="mt-1 flex flex-wrap items-center gap-2">
-              <code className="break-all font-mono text-ink">{secret}</code>
-              <button
-                type="button"
-                onClick={() => void copyText(secret).then(() => onNotify("Copied webhook secret"))}
-                className="h-9 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink-2 hover:bg-surface-2"
-              >
-                Copy
-              </button>
-              <button type="button" onClick={() => setSecret(null)} className="h-9 px-2 text-[12.5px] text-ink-3">
-                Done
-              </button>
+          <ModalFrame title="Webhook secret" footerHint="POST /v1/webhooks" dismissable={false} onClose={() => setSecret(null)}>
+            <div className="space-y-4">
+              <div className="rounded-[2px] border border-line-2 bg-surface-2 p-3.5 text-[12px] text-ink-2">
+                Copy this secret now. It signs each delivery, and Hutch can't show it again.
+              </div>
+              <div className="flex items-center gap-2 rounded-[2px] border border-line-2 bg-bg p-2.5">
+                <code className="min-w-0 flex-1 break-all font-mono text-[11.5px] text-ink">{secret}</code>
+                <button
+                  type="button"
+                  onClick={() => void copyText(secret).then(() => onNotify("Copied webhook secret"))}
+                  className="inline-flex h-11 shrink-0 items-center gap-1 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong"
+                >
+                  <Copy className="h-5 w-5" />
+                  Copy
+                </button>
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setSecret(null)}
+                  className="h-11 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover"
+                >
+                  Done
+                </button>
+              </div>
             </div>
-          </div>
+          </ModalFrame>
         )}
       </div>
 
-      <div className="mt-4 overflow-x-auto rounded-[2px] border border-line bg-surface">
-        <table className="w-full border-collapse text-left">
-          <thead>
-            <tr className="border-b border-line text-[11.5px] font-medium text-ink-3">
-              <th className="px-5 py-3.5">URL</th>
-              <th className="px-5 py-3.5">Events</th>
-              <th className="px-5 py-3.5">Last delivery</th>
-              <th className="px-5 py-3.5 text-right"></th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-line text-[13.5px]">
-            {hooks.length === 0 && load.status === "loading" ? (
-              <SkeletonRows cols={4} rows={2} rowHeightClass="h-11" />
-            ) : hooks.length === 0 ? (
-              <tr>
-                <td colSpan={4} className="px-4 py-6 text-center text-ink-3">
-                  {load.status === "error" ? load.error : "No webhooks yet."}
-                </td>
-              </tr>
-            ) : (
-              hooks.map((h) => (
-                <tr key={h.id} className="hover:bg-surface-2">
-                  <td className="px-5 py-4">
-                    <div className="break-all font-mono text-[13px] text-ink">{h.url}</div>
-                    <div className="font-mono text-[11px] text-ink-3">{h.id}</div>
-                  </td>
-                  <td className="px-5 py-4 font-mono text-[11.5px] text-ink-2">{h.events.length > 0 ? h.events.join(", ") : "all"}</td>
-                  <td className={`px-5 py-4 text-[12px] ${h.last_error ? "text-err" : "text-ink-2"}`}>{lastDelivery(h)}</td>
-                  <td className="whitespace-nowrap px-5 py-4 text-right">
-                    <button
-                      type="button"
-                      disabled={busy === h.id}
-                      onClick={() => void test(h)}
-                      className="mr-2 h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:bg-surface-2 disabled:opacity-50"
-                    >
-                      Test
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy === h.id}
-                      onClick={() => remove(h)}
-                      className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-err hover:border-err-line hover:bg-err-bg disabled:opacity-50"
-                    >
-                      Remove
-                    </button>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+      <DataTable
+        columns={[
+          { header: "URL" },
+          { header: "Events" },
+          { header: "Last delivery" },
+          { header: "", right: true },
+        ]}
+        className="mt-4"
+        loading={hooks.length === 0 && load.status === "loading"}
+        skeletonRows={2}
+        empty={hooks.length === 0 ? (load.status === "error" ? load.error : "No webhooks yet.") : null}
+      >
+        {hooks.map((h) => (
+          <tr key={h.id} className="hover:bg-surface-2">
+            <td>
+              <div className="break-all font-mono text-[13px] text-ink">{h.url}</div>
+              <div className="font-mono text-[11px] text-ink-3">{h.id}</div>
+            </td>
+            <td className="font-mono text-[11.5px] text-ink-2">{h.events.length > 0 ? h.events.join(", ") : "all"}</td>
+            <td className={`text-[12px] ${h.last_error ? "text-err" : "text-ink-2"}`}>{lastDelivery(h)}</td>
+            <td className="whitespace-nowrap text-right">
+              <button
+                type="button"
+                disabled={busy === h.id}
+                onClick={() => void test(h)}
+                className="mr-2 h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:bg-surface-2 disabled:opacity-50"
+              >
+                Test
+              </button>
+              <button
+                type="button"
+                disabled={busy === h.id}
+                onClick={() => remove(h)}
+                className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-err hover:border-err-line hover:bg-err-bg disabled:opacity-50"
+              >
+                Remove
+              </button>
+            </td>
+          </tr>
+        ))}
+      </DataTable>
       <p className="mt-3 font-mono text-[11.5px] text-ink-3">
         Each box event is posted as a <span className="text-ink-2">hutch events --json</span> line, signed with the endpoint&apos;s
         secret in <span className="text-ink-2">Hutch-Signature</span>; failed deliveries retry for about 7 minutes.
@@ -2038,40 +2024,28 @@ export function EventsPage({
         </div>
       </div>
 
-      <div className="overflow-x-auto rounded-[2px] border border-line bg-surface">
-        <table className="w-full border-collapse text-left">
-          <thead>
-            <tr className="border-b border-line text-[11.5px] font-medium text-ink-3">
-              <th className="px-5 py-3.5">Time</th>
-              <th className="px-5 py-3.5">Type</th>
-              <th className="px-5 py-3.5">Subject</th>
-              <th className="px-5 py-3.5">Detail</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-line text-[13.5px]">
-            {filtered.length === 0 ? (
-              <tr>
-                <td colSpan={4} className="px-4 py-6 text-center text-ink-3">
-                  Waiting for fleet events...
-                </td>
-              </tr>
-            ) : (
-              filtered.map((ev, i) => (
-                <tr key={i} className="hover:bg-surface-2">
-                  <td className="px-5 py-3.5 font-mono text-[11.5px] text-ink-3">{ev.ts}</td>
-                  <td className="px-5 py-3.5">
-                    <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-[11px] text-ink-2">
-                      {ev.type}
-                    </span>
-                  </td>
-                  <td className="px-5 py-3.5 font-mono text-[12px] text-ink">{ev.subject}</td>
-                  <td className="px-5 py-3.5 text-[12px] text-ink-2">{ev.detail}</td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+      <DataTable
+        columns={[
+          { header: "Time" },
+          { header: "Type" },
+          { header: "Subject" },
+          { header: "Detail" },
+        ]}
+        empty={filtered.length === 0 ? "Waiting for fleet events..." : null}
+      >
+        {filtered.map((ev, i) => (
+          <tr key={i} className="hover:bg-surface-2">
+            <td className="font-mono text-[11.5px] text-ink-3">{ev.ts}</td>
+            <td>
+              <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-[11px] text-ink-2">
+                {ev.type}
+              </span>
+            </td>
+            <td className="font-mono text-[12px] text-ink">{ev.subject}</td>
+            <td className="text-[12px] text-ink-2">{ev.detail}</td>
+          </tr>
+        ))}
+      </DataTable>
     </div>
   );
 }
@@ -2442,57 +2416,50 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
                 {explainState.data?.machine && <span>machine: {explainState.data.machine}</span>}
               </div>
             </div>
-            <table className="w-full border-collapse text-left">
-              <thead>
-                <tr className="border-b border-line text-[11.5px] font-medium text-ink-3">
-                  <th className="px-4 py-3">Key</th>
-                  <th className="px-4 py-3">Value</th>
-                  <th className="px-4 py-3">Layer</th>
-                  <th className="px-4 py-3">Source</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line text-[12.5px]">
-                {explainState.status === "loading" && allEffectiveSettings.length === 0 ? (
-                  <SkeletonRows cols={4} rows={8} cellClassName="px-4 py-2.5" rowHeightClass="h-5" />
-                ) : filteredSettings.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="px-4 py-6 text-center text-ink-3">
-                      No settings match the current filter.
+            <DataTable
+              columns={[
+                { header: "Key" },
+                { header: "Value" },
+                { header: "Layer" },
+                { header: "Source" },
+              ]}
+              density="compact"
+              bordered={false}
+              loading={explainState.status === "loading" && allEffectiveSettings.length === 0}
+              skeletonRows={8}
+              skeletonRowHeightClass="h-5"
+              empty={filteredSettings.length === 0 ? "No settings match the current filter." : null}
+            >
+              {filteredSettings.map((st) => {
+                const isOverride = isMachineOverrideSetting(st);
+                const withheld = formatWithheldValue(st.withheld);
+                return (
+                  <tr key={st.key} className="hover:bg-surface-2">
+                    <td className="font-mono text-[12px] font-medium text-ink">
+                      {st.key}
+                    </td>
+                    <td className="font-mono text-[12px] text-ink">
+                      <span>{st.display}</span>
+                      {withheld && (
+                        <span className="ml-2 rounded-[2px] border border-warn/50 px-1.5 py-0.5 text-[11px] text-warn">
+                          withheld: {withheld}
+                        </span>
+                      )}
+                    </td>
+                    <td>
+                      <span
+                        className={`inline-block rounded-[2px] border px-1.5 py-0.5 font-mono text-[11px] ${layerBadgeClass(st.layer, isOverride)}`}
+                      >
+                        {settingLayerLabel(st)}
+                      </span>
+                    </td>
+                    <td className="font-mono text-[11.5px] text-ink-2">
+                      {st.source || st.layer}
                     </td>
                   </tr>
-                ) : (
-                  filteredSettings.map((st) => {
-                    const isOverride = isMachineOverrideSetting(st);
-                    const withheld = formatWithheldValue(st.withheld);
-                    return (
-                      <tr key={st.key} className="hover:bg-surface-2">
-                        <td className="px-4 py-2.5 font-mono text-[12px] font-medium text-ink">
-                          {st.key}
-                        </td>
-                        <td className="px-4 py-2.5 font-mono text-[12px] text-ink">
-                          <span>{st.display}</span>
-                          {withheld && (
-                            <span className="ml-2 rounded-[2px] border border-warn/50 px-1.5 py-0.5 text-[11px] text-warn">
-                              withheld: {withheld}
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-4 py-2.5">
-                          <span
-                            className={`inline-block rounded-[2px] border px-1.5 py-0.5 font-mono text-[11px] ${layerBadgeClass(st.layer, isOverride)}`}
-                          >
-                            {settingLayerLabel(st)}
-                          </span>
-                        </td>
-                        <td className="px-4 py-2.5 font-mono text-[11.5px] text-ink-2">
-                          {st.source || st.layer}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+                );
+              })}
+            </DataTable>
           </div>
         </div>
       ) : (

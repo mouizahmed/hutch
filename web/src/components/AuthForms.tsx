@@ -204,8 +204,8 @@ export function InlineKeyInput<T = AuthEntry>({
   const iconButton =
     "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-surface-2 hover:text-ink disabled:opacity-45";
   return (
-    <form onSubmit={(e) => void submit(e)} className="flex flex-col items-end gap-1" autoComplete="off">
-      <div className="flex items-center gap-1.5">
+    <form onSubmit={(e) => void submit(e)} className="flex flex-col items-end gap-1 max-sm:w-full" autoComplete="off">
+      <div className="flex items-center gap-1.5 max-sm:w-full">
         <input
           type="password"
           value={key}
@@ -218,7 +218,7 @@ export function InlineKeyInput<T = AuthEntry>({
           autoComplete="new-password"
           autoFocus
           spellCheck={false}
-          className="h-8 w-[220px] rounded-[2px] border border-line-2 bg-bg px-2.5 font-mono text-[12px] text-ink placeholder-ink-3"
+          className="h-8 w-[220px] rounded-[2px] border border-line-2 bg-bg px-2.5 font-mono text-[12px] text-ink placeholder-ink-3 max-sm:min-w-0 max-sm:flex-1"
         />
         <button type="submit" disabled={!key.trim() || busy} aria-label={`Seal ${what}`} title="Seal" className={iconButton}>
           <Check className="h-5 w-5" />

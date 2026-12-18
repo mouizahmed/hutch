@@ -436,14 +436,7 @@ function IdentityCard({
       className="space-y-4 rounded-[2px] border border-line bg-surface px-5 py-4"
       autoComplete="off"
     >
-      <div>
-        <div className="text-[12.5px] font-medium">Git identity and setup</div>
-        <p className="mt-1 text-[11.5px] text-ink-3">
-          Git name and email are only for boxes without a GitHub account. Other boxes commit as their
-          project's GitHub account, or the main one, whose name and email are under Credentials → GitHub
-          accounts.
-        </p>
-      </div>
+      <div className="text-[12.5px] font-medium">Git identity and setup</div>
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
           <label className={label} htmlFor="ul-name">
@@ -483,11 +476,15 @@ function IdentityCard({
           className={area}
         />
       </div>
-      <div className="flex justify-end">
+      <div className="flex items-center justify-between gap-4">
+        <p className="text-[11.5px] text-ink-3">
+          Used only for boxes without a GitHub account. Others commit as their project's GitHub account
+          (Credentials → GitHub accounts).
+        </p>
         <button
           type="submit"
           disabled={!dirty || saving}
-          className={primaryBtn}
+          className={`${primaryBtn} shrink-0`}
         >
           {saving ? "Saving..." : "Save"}
         </button>

@@ -1503,14 +1503,6 @@ func (s *Server) collectAuthStatus(prof string) ([]api.AuthEntry, error) {
 	recordEntry := func(r authRecord) api.AuthEntry {
 		exp := expiry(r)
 		account := s.recordAccount(r)
-		if r.Kind == "api_key" && !r.Slot && selectsAuthMethod(set[r.Adapter]) {
-			if secs, err := s.authSecrets(prof, r.ID); err == nil && len(secs) > 0 {
-				key := []rune(secs[0].Real)
-				if len(key) >= 8 {
-					account = "…" + string(key[len(key)-4:])
-				}
-			}
-		}
 		return api.AuthEntry{
 			Name:      r.ID,
 			Adapter:   r.Adapter,

@@ -14,7 +14,7 @@ import {
 import { ModalFrame } from "./Modals";
 import { copyText } from "../lib/clipboard";
 import { api, APIError, type Box, type WorkspaceEntry, type WorkspaceFile, errText } from "../lib/api";
-import { Loading, Spinner } from "./Loading";
+import { LineSpinner, Loading } from "./Loading";
 
 interface DirState {
   entries: WorkspaceEntry[];
@@ -479,7 +479,7 @@ export function FileBrowser({
             })()}
             className="mt-4 inline-flex h-11 items-center gap-2 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-50"
           >
-            {waking ? <Spinner className="text-current" /> : <Play className="h-5 w-5" />}
+            {waking ? <LineSpinner /> : <Play className="h-5 w-5" />}
             {waking ? "Waking..." : "Wake to open files"}
           </button>
         </div>
