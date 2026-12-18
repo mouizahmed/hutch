@@ -258,6 +258,9 @@ func New(cfg Config) (*Server, error) {
 	if err := s.foldProviderNameClashes(); err != nil {
 		return nil, fmt.Errorf("fold provider name clashes: %w", err)
 	}
+	if err := s.splitUserLayer(); err != nil {
+		return nil, fmt.Errorf("user layer: %w", err)
+	}
 	if err := s.ensureProviderPlaceholders(); err != nil {
 		return nil, fmt.Errorf("provider key placeholders: %w", err)
 	}

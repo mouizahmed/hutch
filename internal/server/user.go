@@ -24,13 +24,64 @@ import (
 
 const credentialsPrefix = "credentials/"
 
+// userFilesPart holds the user layer's synced config files, apart from the rest
+// of it in "config": they run to tens of MB, and most requests only need the
+// adapters, Git identity and setup script.
+const userFilesPart = "config/files"
+
+// userLayer is the whole user layer, config files included.
 func (s *Server) userLayer() (api.UserLayer, int64, error) {
+	l, v, err := s.userLayerMeta()
+	if err != nil || v == 0 || l.Files != nil {
+		return l, v, err // l.Files: stored whole, from before userFilesPart
+	}
+	p, err := s.store.layerPart(userFilesPart)
+	if err != nil || p.version == 0 {
+		return l, v, err
+	}
+	return l, v, json.Unmarshal(p.content, &l.Files)
+}
+
+// userLayerMeta is the user layer without its config files.
+func (s *Server) userLayerMeta() (api.UserLayer, int64, error) {
 	var l api.UserLayer
 	p, err := s.store.layerPart("config")
 	if err != nil || p.version == 0 {
 		return l, p.version, err
 	}
 	return l, p.version, json.Unmarshal(p.content, &l)
+}
+
+// splitUserLayer moves a user layer stored whole, from before userFilesPart,
+// into its two parts. Its version moves on, so a sync based on the old one is
+// asked to run again.
+func (s *Server) splitUserLayer() error {
+	l, v, err := s.userLayerMeta()
+	if err != nil || v == 0 || l.Files == nil {
+		return err
+	}
+	meta, files, err := splitLayer(l)
+	if err != nil {
+		return err
+	}
+	_, conflict, err := s.store.putLayerPartWith("config", v, meta, map[string][]byte{userFilesPart: files})
+	if err == nil && conflict {
+		err = errLayerChanged
+	}
+	if err == nil {
+		log.Printf("user layer: stored its config files apart (%d MB)", len(files)>>20)
+	}
+	return err
+}
+
+// splitLayer is l's parts as stored: the layer without its files, and the files.
+func splitLayer(l api.UserLayer) (meta, files []byte, err error) {
+	if files, err = json.Marshal(l.Files); err != nil {
+		return nil, nil, err
+	}
+	l.Files = nil
+	meta, err = json.Marshal(l)
+	return meta, files, err
 }
 
 // adapters is the adapters whose logins credential profiles hold: every one but
@@ -43,7 +94,7 @@ func (s *Server) adapters() (agents.Set, error) {
 
 // allAdapters is the built-in adapters overridden by the user's own.
 func (s *Server) allAdapters() (agents.Set, error) {
-	l, _, err := s.userLayer()
+	l, _, err := s.userLayerMeta()
 	if err != nil {
 		return nil, err
 	}
@@ -114,11 +165,11 @@ func (s *Server) putUserLayer(ctx context.Context, p api.UserPutConfigParams) (a
 	if _, err := agents.Load(p.Layer.Adapters); err != nil {
 		return api.UserState{}, err
 	}
-	data, err := json.Marshal(p.Layer)
+	meta, files, err := splitLayer(p.Layer)
 	if err != nil {
 		return api.UserState{}, err
 	}
-	v, conflict, err := s.store.putLayerPart("config", p.BaseVersion, data)
+	v, conflict, err := s.store.putLayerPartWith("config", p.BaseVersion, meta, map[string][]byte{userFilesPart: files})
 	if err != nil {
 		return api.UserState{}, err
 	}

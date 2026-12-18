@@ -1128,6 +1128,12 @@ func (s *store) layerParts(prefix string) (map[string]layerPart, error) {
 
 // putLayerPart writes a part if it is still at base (base < 0: unconditionally).
 func (s *store) putLayerPart(part string, base int64, content []byte) (int64, bool, error) {
+	return s.putLayerPartWith(part, base, content, nil)
+}
+
+// putLayerPartWith is putLayerPart that also writes also's parts, unversioned,
+// in the same transaction: a part stored in pieces stays whole.
+func (s *store) putLayerPartWith(part string, base int64, content []byte, also map[string][]byte) (int64, bool, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, false, err
@@ -1146,6 +1152,13 @@ func (s *store) putLayerPart(part string, base int64, content []byte) (int64, bo
 		part, cur+1, s.userKey.Seal("user/"+part, content), time.Now().UTC())
 	if err != nil {
 		return 0, false, err
+	}
+	for name, c := range also {
+		if _, err = tx.Exec(`INSERT INTO user_layer (part, version, content, updated) VALUES (?, 1, ?, ?)
+			ON CONFLICT(part) DO UPDATE SET version = user_layer.version + 1, content = excluded.content, updated = excluded.updated`,
+			name, s.userKey.Seal("user/"+name, c), time.Now().UTC()); err != nil {
+			return 0, false, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, false, err
