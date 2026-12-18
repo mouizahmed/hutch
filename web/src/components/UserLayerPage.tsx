@@ -674,7 +674,7 @@ function FileEditor({
 
 function serverTemplate(adapter: UserLayerAdapter) {
   const template: Record<string, unknown> = { command: "npx", args: ["-y", "some-mcp-server"], env: { API_KEY: "" } };
-  const typeField = adapter.mcp?.fields?.type;
+  const typeField = adapter.mcp?.fields.type;
   if (typeField) template[typeField] = "stdio";
   return template;
 }

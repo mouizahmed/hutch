@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type SyntheticEvent } from "react";
-import { removalOf, SealAuthModal } from "./AuthForms";
+import { SealAuthModal } from "./AuthForms";
 import { GitHubAccounts } from "./GitHubAccounts";
 import { ProfileBar } from "./ProfileBar";
 import { AgentsAuthCards, AgentsTabs } from "./AgentsAuthCards";
@@ -23,9 +23,7 @@ import {
 } from "./PixelIcons";
 import {
   api,
-  type AgentInfo,
   type APIToken,
-  type AuthEntry,
   type Box,
   type BucketInfo,
   type ConfigDoc,
@@ -33,7 +31,7 @@ import {
   type Configs,
   type DoctorCheck,
   type DoctorResult,
-  type ModelList,
+  type ModelProvider,
   type GCResult,
   type NotifyTestResult,
   type Project,
@@ -1591,7 +1589,6 @@ export function AgentsPage({
   // the default profile.
   const [profile, setProfile] = useState("");
   const [addingProvider, setAddingProvider] = useState(false);
-  const [removing, setRemoving] = useState<string | null>(null);
   // The OAuth wizard: open with an adapter preselected, or "" for the default.
   const [loggingIn, setLoggingIn] = useState<string | null>(null);
   const [profilesState, loadProfiles] = useLoad(
@@ -1614,13 +1611,13 @@ export function AgentsPage({
   };
   // Loaded apart from the page: listing models can take a while, and only the
   // default-model menus need them. null while loading; [] when it fails.
-  const [modelLists, setModelLists] = useState<ModelList[] | null>(null);
+  const [modelLists, setModelLists] = useState<ModelProvider[] | null>(null);
   useEffect(() => {
     if (!profile) return;
     let live = true;
     setModelLists(null);
     api.listModels(profile).then(
-      (res) => live && setModelLists(res.lists),
+      (res) => live && setModelLists(res.providers),
       () => live && setModelLists([]),
     );
     return () => {
@@ -1631,34 +1628,21 @@ export function AgentsPage({
   const [state, load] = useLoad(
     async () => {
       if (!profile) return null;
-      const [authRes, agentList, usageRes, oauthList] = await Promise.all([
-        api.authStatus(profile).catch(() => ({ profile, entries: [] })),
-        api.listAgents(profile).catch(() => []),
-        api.authUsage().catch(() => ({ usage: [] })),
-        api.oauthAdapters().catch(() => []),
+      const [providerRes, agentList] = await Promise.all([
+        api.listProviders(profile), api.listAgents(profile),
       ]);
-      return {
-        entries: authRes.entries as AuthEntry[],
-        agents: agentList as AgentInfo[],
-        // null from a hutchd older than HUTCH-209 that hasn't counted any yet.
-        // Usage is per login in the proxy ("work:claude"); this profile's.
-        usage: (usageRes.usage ?? [])
-          .filter((u) => !u.login.includes(":") || u.login.startsWith(`${profile}:`))
-          .map((u) => ({ ...u, login: u.login.startsWith(`${profile}:`) ? u.login.slice(profile.length + 1) : u.login })),
-        // Adapters hutchd can sign in to, so a row can offer "Log in".
-        oauthReady: new Set(oauthList.filter((a) => a.flow).map((a) => a.name)),
-      };
+      return { providers: providerRes.providers, agents: agentList };
+
     },
     [profile],
     "Failed to load logins",
   );
   const loading = state.status === "loading" || !profile;
-  const {
-    entries = [],
-    agents = [],
-    usage = [],
-    oauthReady = new Set<string>(),
-  } = state.data ?? {};
+  const { providers = [], agents = [] } = state.data ?? {};
+  const refreshAgents = async () => {
+    await load();
+    api.listModels(profile).then(res => setModelLists(res.providers), () => setModelLists([]));
+  };
 
   const setDefaultAgent = async (name: string) => {
     try {
@@ -1679,34 +1663,6 @@ export function AgentsPage({
     }
   };
 
-  const switchAuth = async (name: string, method: "sign-in" | "api-key", account?: string) => {
-    try {
-      const result = await api.useAuth(name, method, profile, account);
-      const terminals = result.restart.map((thread) => `${thread.box}/${thread.n}`);
-      const restart = terminals.length ? ` Restart ${terminals.join(", ")} to use it there.` : "";
-      onNotify(`${name} in ${profile} now uses ${account ?? method}.${restart}`);
-    } catch (err) {
-      onNotify(errText(err, "Failed to switch credentials"));
-    }
-    await load();
-  };
-
-  const remove = async (e: AuthEntry) => {
-    const how = removalOf(e);
-    if (!how || !window.confirm(how.confirm)) return;
-    setRemoving(e.name);
-    try {
-      // With several sign-ins, remove only this one; another becomes active.
-      const signIns = entries.filter((x) => x.name === e.name && x.kind === "oauth").length;
-      await api.removeAuth(e.name, how.kind, profile, how.kind === "oauth" && signIns > 1 ? e.account : undefined);
-      onNotify(`Removed ${e.name} from ${profile}`);
-      await load();
-    } catch (err) {
-      onNotify(errText(err, `Failed to remove ${e.name}`));
-    } finally {
-      setRemoving(null);
-    }
-  };
 
   return (
     <div className="w-full space-y-6">
@@ -1717,7 +1673,7 @@ export function AgentsPage({
           onSealed={(entry) => {
             setAddingProvider(false);
             onNotify(`Added ${entry.name} to ${profile}`);
-            void load();
+            void refreshAgents();
           }}
         />
       )}
@@ -1729,7 +1685,7 @@ export function AgentsPage({
           onDone={(entry) => {
             setLoggingIn(null);
             onNotify(`Logged in ${entry.name} in ${profile}`);
-            void load();
+            void refreshAgents();
           }}
         />
       )}
@@ -1756,26 +1712,13 @@ export function AgentsPage({
         </div>
       )}
 
-      <AgentsAuthCards
-        agents={agents}
-        entries={entries}
-        usage={usage}
-        oauthReady={oauthReady}
-        loading={loading}
-        removing={removing}
-        profile={profile}
-        onLogin={(adapter) => setLoggingIn(adapter)}
-        onSealed={(entry) => {
-          onNotify(`Sealed ${entry.name} in ${profile}`);
-          void load();
-        }}
-        onAddProvider={() => setAddingProvider(true)}
-        onRemove={(entry) => void remove(entry)}
-        onUseAuth={switchAuth}
-        modelLists={modelLists}
-        onSetDefaultAgent={setDefaultAgent}
-        onSetDefaultModel={setDefaultModel}
-      />
+      {state.status === "error" && <div className="text-err">{state.error}</div>}
+      {!loading && <AgentsAuthCards
+        agents={agents} providers={providers} profile={profile} modelLists={modelLists}
+        onLogin={setLoggingIn} onAddProvider={() => setAddingProvider(true)}
+        onChanged={refreshAgents} onNotify={onNotify}
+        onSetDefaultAgent={setDefaultAgent} onSetDefaultModel={setDefaultModel}
+      />}
 
       {profilesState.data && (
         <GitHubAccounts

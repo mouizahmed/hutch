@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { ModalFrame } from "./Modals";
 import { PixelSelect } from "./PixelSelect";
-import { api, type AuthEntry } from "../lib/api";
+import { api, type AuthEntry, type Provider } from "../lib/api";
 import { useAction } from "../lib/hooks";
+import { LineSpinner } from "./Loading";
 import { PixelCheck as Check, PixelClose as Close, PixelPlus as Plus } from "./PixelIcons";
 
 const field =
@@ -22,7 +23,7 @@ export function SealAuthModal({
 }: {
   profile: string;
   onClose: () => void;
-  onSealed: (entry: AuthEntry) => void;
+  onSealed: (entry: Provider) => void;
 }) {
   const [name, setName] = useState("");
   const [protocol, setProtocol] = useState<"anthropic" | "openai">("openai");
@@ -38,7 +39,7 @@ export function SealAuthModal({
     e.preventDefault();
     if (!ready || submitting) return;
     await run("Failed to seal the key", async () => {
-      const entry = await api.sealAuth({
+      const entry = await api.addProvider({
         name: target,
         profile,
         kind: "provider",
@@ -221,7 +222,7 @@ export function InlineKeyInput<T = AuthEntry>({
           className="h-8 w-[220px] rounded-[2px] border border-line-2 bg-bg px-2.5 font-mono text-[12px] text-ink placeholder-ink-3 max-sm:min-w-0 max-sm:flex-1"
         />
         <button type="submit" disabled={!key.trim() || busy} aria-label={`Seal ${what}`} title="Seal" className={iconButton}>
-          <Check className="h-5 w-5" />
+          {busy ? <LineSpinner /> : <Check className="h-5 w-5" />}
         </button>
         <button type="button" onClick={close} aria-label="Cancel" title="Cancel" className={iconButton}>
           <Close className="h-5 w-5" />

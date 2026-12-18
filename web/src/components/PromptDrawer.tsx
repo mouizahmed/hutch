@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AgentIcon, PixelClose as X, PixelPlay as Play, PixelShield as Shield, PixelStop as Square } from "./PixelIcons";
 import { PixelSelect } from "./PixelSelect";
-import { api, type Autonomy, type Box, type HeadlessEvent, errText } from "../lib/api";
+import { api, type Autonomy, type Box, type HeadlessEvent, type AgentInfo, errText } from "../lib/api";
 
 interface PromptDrawerProps {
   box: Box;
@@ -10,7 +10,8 @@ interface PromptDrawerProps {
 }
 
 export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) {
-  const [agent, setAgent] = useState("claude");
+  const [agent, setAgent] = useState("");
+  const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [model, setModel] = useState("");
   const [autonomy, setAutonomy] = useState<Autonomy>("full");
   const [dir, setDir] = useState("");
@@ -21,6 +22,16 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const streamEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let live = true;
+    api.listAgents(box.profile).then(list => {
+      if (!live) return;
+      setAgents(list);
+      setAgent((list.find(a => a.default) ?? list[0])?.name ?? "");
+    }).catch((err: unknown) => live && setError(errText(err, "Failed to load agents")));
+    return () => { live = false; };
+  }, [box.profile]);
 
   useEffect(() => {
     streamEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -182,7 +193,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
               value={agent}
               onChange={setAgent}
               icon={<AgentIcon agent={agent} />}
-              options={["agy", "claude", "codex", "opencode", "pi"].map((a) => ({ value: a, label: a }))}
+              options={agents.map(a => ({ value: a.name, label: a.display_name || a.name }))}
             />
             <PixelSelect
               ariaLabel="Autonomy"

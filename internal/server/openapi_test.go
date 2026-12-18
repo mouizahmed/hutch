@@ -88,6 +88,7 @@ func TestOpenAPIComponentsMatchTheirStructs(t *testing.T) {
 
 // postsWithoutBody are the POST operations whose handlers read no body.
 var postsWithoutBody = map[string]bool{
+	"/v1/github/oauth":                       true,
 	"/v1/boxes/{id}/wake":                    true,
 	"/v1/boxes/{id}/sleep":                   true,
 	"/v1/boxes/{id}/snapshot":                true,

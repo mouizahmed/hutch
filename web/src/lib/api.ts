@@ -722,6 +722,14 @@ export interface AuthEntry {
   linked?: string[];
 }
 
+export interface Provider {
+  name: string; label?: string; custom?: boolean; key_set: boolean; key_url?: string;
+  base_url?: string; protocol?: string;
+  sign_ins: Array<{ account?: string; agents: string[]; active: boolean; health: string }>;
+  agents: Array<{ name: string; native: boolean; credentials?: string[] }>;
+  default_for: string[];
+}
+
 /** What to seal on hutchd. The key goes in and never comes back out. */
 export interface AuthSetBody {
   name: string;
@@ -829,6 +837,12 @@ export interface ModelList {
   models: Array<{ id: string; agents: string[] }>;
 }
 
+export interface ModelProvider {
+  name: string;
+  label?: string;
+  models: Array<{ id: string; agents: string[] }> | null;
+}
+
 export interface AgentAPIKeySlot {
   name: string;
   env: string;
@@ -849,6 +863,11 @@ export interface AgentInfo {
   default_model?: string;
   /** The credential profile's default agent, which runs when none is given. */
   default?: boolean;
+  display_name?: string;
+  display_order?: number;
+  providers?: Record<string, string[]>;
+  protocols: string[];
+  default_provider?: string;
 }
 
 export interface APIToken {
@@ -1559,7 +1578,7 @@ export class HutchAPI {
     return this.request<AgentInfo[]>(`/v1/agents${profileQuery(profile)}`);
   }
   listModels(profile?: string) {
-    return this.request<{ lists: ModelList[] }>(`/v1/models${profileQuery(profile)}`);
+    return this.request<{ providers: ModelProvider[]; lists: ModelList[] }>(`/v1/models${profileQuery(profile)}`);
   }
 
   listProfiles() {
@@ -1621,37 +1640,35 @@ export class HutchAPI {
     });
   }
 
-  authStatus(profile?: string) {
-    return this.request<{ profile: string; entries: AuthEntry[] }>(`/v1/auth/status${profileQuery(profile)}`);
-  }
   keysIdentity() {
     return this.request<PublicIdentity>("/v1/keys/identity");
   }
-  sealAuth(body: AuthSetBody) {
-    return this.request<AuthEntry>("/v1/auth", { method: "POST", body: JSON.stringify(body) });
+  listProviders(profile: string) {
+    return this.request<{ profile: string; providers: Provider[] }>(`/v1/providers${profileQuery(profile)}`);
   }
-  /** kind: "api_key" removes only a sealed key, "provider" a provider, "" a captured login. */
-  /** account picks one of the agent's sign-ins by its account label. */
-  useAuth(name: string, method: "sign-in" | "api-key", profile: string, account?: string) {
-    return this.request<{ profile: string; restart: Thread[] }>("/v1/auth/use", {
-      method: "PUT",
-      body: JSON.stringify({ name, method, profile, account }),
-    });
+  addProvider(body: AuthSetBody) {
+    return this.request<Provider>("/v1/providers", { method: "POST", body: JSON.stringify(body) });
   }
-
-  /** account removes only the sign-in to that account. */
-  removeAuth(name: string, kind: "" | "api_key" | "oauth" | "provider", profile?: string, account?: string) {
-    const qs = new URLSearchParams({ name });
-    if (kind) qs.set("kind", kind);
-    if (profile) qs.set("profile", profile);
+  providerKey(name: string, profile: string, key: string) {
+    return this.request<Provider>(`/v1/providers/${encodeURIComponent(name)}/key`, { method: "PUT", body: JSON.stringify({ profile, api_key: key }) });
+  }
+  removeProvider(name: string, profile: string, key = false) {
+    return this.request<Provider>(`/v1/providers/${encodeURIComponent(name)}${key ? "/key" : ""}${profileQuery(profile)}`, { method: "DELETE" });
+  }
+  startOAuth(provider: string, profile?: string) {
+    return this.request<OAuthStart>(profile ? `/v1/providers/${encodeURIComponent(provider)}/oauth` : "/v1/github/oauth", { method: "POST", body: JSON.stringify({ profile }) });
+  }
+  useProviderSignIn(provider: string, profile: string, account: string, agent?: string) {
+    return this.request<{ restart: Thread[] }>(`/v1/providers/${encodeURIComponent(provider)}/sign-ins/active`, { method: "PUT", body: JSON.stringify({ profile, account, agent }) });
+  }
+  removeProviderSignIn(provider: string, profile: string, account?: string, agent?: string) {
+    const qs = new URLSearchParams({ profile });
     if (account) qs.set("account", account);
-    return this.request<{ removed: string }>(`/v1/auth?${qs}`, { method: "DELETE" });
+    if (agent) qs.set("agent", agent);
+    return this.request(`/v1/providers/${encodeURIComponent(provider)}/sign-ins?${qs}`, { method: "DELETE" });
   }
-  oauthAdapters() {
-    return this.request<OAuthAdapter[]>("/v1/auth/oauth");
-  }
-  startOAuth(body: OAuthStartBody) {
-    return this.request<OAuthStart>("/v1/auth/oauth", { method: "POST", body: JSON.stringify(body) });
+  setAgentProvider(agent: string, profile: string, provider: string) {
+    return this.request<{ restart: Thread[] }>(`/v1/agents/${encodeURIComponent(agent)}/provider`, { method: "PUT", body: JSON.stringify({ profile, provider }) });
   }
   oauthStatus(id: string) {
     return this.request<OAuthStatus>(`/v1/auth/oauth/${encodeURIComponent(id)}`);

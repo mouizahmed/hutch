@@ -78,6 +78,12 @@ export function BoxDetailPage({
 }: BoxDetailPageProps) {
   // What its credential profile is signed in to.
   const availableAgents = useProfileAgents(box.profile);
+  const [agentNames, setAgentNames] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let live = true;
+    api.listAgents(box.profile).then(list => { if (live) setAgentNames(Object.fromEntries(list.map(a => [a.name, a.display_name || a.name]))); }).catch(() => {});
+    return () => { live = false; };
+  }, [box.profile]);
   const profiles = useProfiles();
   // The threads whose agents hold the login of the profile the box left.
   const [toRestart, setToRestart] = useState<Thread[]>([]);
@@ -447,7 +453,7 @@ export function BoxDetailPage({
                 className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
               >
                 <AgentIcon agent={ag} className="h-5 w-5 text-ink-2" />
-                {ag === "claude" ? "Claude" : ag === "codex" ? "Codex" : ag === "opencode" ? "OpenCode" : ag}
+                {agentNames[ag] || ag}
               </button>
             ))}
             <button

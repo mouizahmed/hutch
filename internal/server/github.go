@@ -747,6 +747,7 @@ func (s *Server) githubRm(ctx context.Context, p api.GitHubParams, _ *rpc.Out) (
 // --- /v1 ---
 
 func (s *Server) registerGitHubRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /v1/github/oauth", s.withMachineAuth("admin", s.httpGitHubOAuth))
 	mux.HandleFunc("GET /v1/github/accounts", s.withMachineAuth("admin", s.httpGitHubList))
 	mux.HandleFunc("POST /v1/github/accounts", s.withMachineAuth("admin", s.httpGitHubAdd))
 	mux.HandleFunc("PATCH /v1/github/accounts/{login}", s.withMachineAuth("admin", s.httpGitHubUpdate))
@@ -756,13 +757,17 @@ func (s *Server) registerGitHubRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/projects/github", s.withMachineAuth("admin", s.httpProjectGitHub))
 }
 
+func (s *Server) httpGitHubOAuth(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	s.serveOAuthStart(w, r, api.AuthOAuthStartParams{Adapter: "gh"})
+}
+
 func (s *Server) httpGitHubList(w http.ResponseWriter, _ *http.Request, _ *api.APIToken) {
 	res, err := s.listGitHub()
 	writeResult(w, http.StatusOK, res, err)
 }
 
 type githubAddHTTPRequest struct {
-	Token string `json:"token" doc:"A GitHub token; its account is whoever GitHub says it belongs to. POST /v1/auth/oauth with the adapter gh signs in with a code instead."`
+	Token string `json:"token" doc:"A GitHub token; its account is whoever GitHub says it belongs to. POST /v1/github/oauth signs in with a code instead."`
 }
 
 func (s *Server) httpGitHubAdd(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {

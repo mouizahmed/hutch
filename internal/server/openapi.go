@@ -583,9 +583,12 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/auth/status": {
 		"get": {summary: "Inspect a credential profile's logins: health and expiry (no secrets returned)", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[api.AuthStatusResult]()},
 	},
+	"/v1/github/oauth": {
+		"post": {summary: "Start a GitHub device sign-in (admin)", resp: ty[api.AuthOAuthStartResult]()},
+	},
 	"/v1/github/accounts": {
 		"get":  {summary: "List GitHub accounts and which is the main one (no secrets returned) (admin)", resp: ty[api.GitHubAccounts]()},
-		"post": {summary: "Sign in to a GitHub account with a token, or replace its login; POST /v1/auth/oauth with the adapter gh uses a code instead (admin)", body: ty[githubAddHTTPRequest](), status: http.StatusCreated, resp: ty[api.GitHubSignIn]()},
+		"post": {summary: "Sign in to a GitHub account with a token, or replace its login; POST /v1/github/oauth uses a code instead (admin)", body: ty[githubAddHTTPRequest](), status: http.StatusCreated, resp: ty[api.GitHubSignIn]()},
 	},
 	"/v1/github/accounts/{login}": {
 		"patch":  {summary: "Set a GitHub account's commit name and email, or the credential profile its projects take (admin)", body: ty[githubUpdateHTTPRequest](), resp: ty[api.GitHubAccount]()},

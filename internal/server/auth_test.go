@@ -714,6 +714,9 @@ func TestHTTPOAuthWizard(t *testing.T) {
 	if code, b := do(admin, "GET", "/v1/auth/oauth", ""); code != http.StatusOK || !strings.Contains(b, `{"name":"gh","agent":false,"flow":"device"}`) {
 		t.Fatalf("GET /v1/auth/oauth = %d %s", code, b)
 	}
+	if code, _ := do(reader, "POST", "/v1/github/oauth", "{}"); code != http.StatusForbidden {
+		t.Fatalf("GitHub OAuth start without admin = %d", code)
+	}
 	if code, _ := do(reader, "POST", "/v1/auth/oauth", device); code != http.StatusForbidden {
 		t.Fatalf("non-admin start = %d, want 403", code)
 	}

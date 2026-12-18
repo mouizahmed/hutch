@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { ModalFrame } from "./Modals";
-import { PixelSelect } from "./PixelSelect";
 import {
   PixelCopy as Copy,
   PixelExternalLink as ExternalLink,
@@ -10,9 +9,7 @@ import {
   api,
   APIError,
   type AuthEntry,
-  type OAuthAdapter,
   type OAuthStart,
-  type OAuthStartBody,
   errText,
 } from "../lib/api";
 import { Spinner } from "./Loading";
@@ -56,60 +53,18 @@ export function OAuthLoginModal({
   /** The login saved. */
   onDone: (entry: AuthEntry) => void;
 }) {
-  const [adapters, setAdapters] = useState<OAuthAdapter[] | null>(null);
-  const [adapter, setAdapter] = useState(initialAdapter ?? "");
-  const [flow, setFlow] = useState<"device" | "pkce">("device");
-  const [clientID, setClientID] = useState("");
-  const [deviceURL, setDeviceURL] = useState("");
-  const [authURL, setAuthURL] = useState("");
-  const [tokenURL, setTokenURL] = useState("");
-  const [redirectURI, setRedirectURI] = useState("");
-  const [scope, setScope] = useState("");
+  const adapter = initialAdapter ?? "";
   const [start, setStart] = useState<OAuthStart | null>(null);
   const [callback, setCallback] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  // The login in progress, so closing the dialog can cancel it.
   const pending = useRef<string | null>(null);
   const doneRef = useRef(onDone);
   doneRef.current = onDone;
-
-  useEffect(() => {
-    let live = true;
-    api
-      .oauthAdapters()
-      .then((list) => {
-        if (!live) return;
-        // GitHub signs in to an account, from its own list, and the rest
-        // into a profile.
-        list = list.filter((a) => (a.name === "gh") === (initialAdapter === "gh"));
-        setAdapters(list);
-        setAdapter((cur) => {
-          if (cur && list.some((a) => a.name === cur)) return cur;
-          return (list.find((a) => a.flow) ?? list.at(0))?.name ?? "";
-        });
-      })
-      .catch(
-        (err: unknown) => live && setError(errText(err, "Failed to list adapters")),
-      );
-    return () => {
-      live = false;
-      if (pending.current)
-        void api.cancelOAuth(pending.current).catch(() => {});
-    };
-  }, [initialAdapter]);
-
-  const info = adapters?.find((a) => a.name === adapter);
-  const declared = info?.flow;
-  const needsSettings = !!adapters && !declared;
-  const showSettings = needsSettings;
-  const effectiveFlow = (showSettings ? flow : declared) as
-    "device" | "pkce" | undefined;
-
-  useEffect(() => {
-    if (declared === "device" || declared === "pkce") setFlow(declared);
-  }, [declared]);
+  useEffect(() => () => {
+    if (pending.current) void api.cancelOAuth(pending.current).catch(() => {});
+  }, []);
 
   // Device Flow: hutchd polls the provider; ask it for the outcome.
   useEffect(() => {
@@ -146,24 +101,8 @@ export function OAuthLoginModal({
     if (!adapter || busy) return;
     setBusy(true);
     setError(null);
-    const body: OAuthStartBody = {
-      adapter,
-      profile,
-    };
-    if (showSettings) {
-      const opt = (v: string) => v.trim() || undefined;
-      Object.assign(body, {
-        flow,
-        client_id: opt(clientID),
-        token_url: opt(tokenURL),
-        scope: opt(scope),
-        ...(flow === "device"
-          ? { device_url: opt(deviceURL) }
-          : { auth_url: opt(authURL), redirect_uri: opt(redirectURI) }),
-      });
-    }
     try {
-      const res = await api.startOAuth(body);
+      const res = await api.startOAuth(adapter, profile);
       pending.current = res.session_id;
       setCallback("");
       setStart(res);
@@ -174,16 +113,13 @@ export function OAuthLoginModal({
     }
   };
 
-  // An adapter that declares its own OAuth has nothing to fill in: start the
-  // login as soon as the dialog opens. Cancel doesn't restart it.
   const autoStarted = useRef(false);
   useEffect(() => {
-    if (autoStarted.current || !declared || !adapter) return;
+    if (autoStarted.current || !adapter) return;
     autoStarted.current = true;
     void begin();
-    // begin reads the current form state; this runs once per dialog.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [declared, adapter]);
+  }, [adapter]);
 
   const finish = async (e: React.SyntheticEvent) => {
     e.preventDefault();
@@ -350,11 +286,11 @@ export function OAuthLoginModal({
               type="button"
               onClick={() => {
                 restart();
-                if (!needsSettings) void begin();
+                void begin();
               }}
               className={secondaryBtn}
             >
-              {needsSettings ? "Back" : "Start over"}
+              Start over
             </button>
             <button
               type="submit"
@@ -375,148 +311,10 @@ export function OAuthLoginModal({
       footerHint={`hutch login ${adapter}`}
       onClose={onClose}
     >
-      {!needsSettings ? (
-        <div className="space-y-4">
-          {error ? (
-            <>
-              {errorBox}
-              <div className="flex justify-end gap-2">
-                <button type="button" onClick={onClose} className={secondaryBtn}>
-                  Cancel
-                </button>
-                <button type="button" onClick={() => void begin()} disabled={busy} className={primaryBtn}>
-                  Try again
-                </button>
-              </div>
-            </>
-          ) : (
-            <div className="flex items-center gap-2 text-[12.5px] text-ink-2">
-              Starting the login
-              <Spinner className="text-ok-dot" />
-            </div>
-          )}
-        </div>
-      ) : (
-      <form onSubmit={(e) => void begin(e)} className="space-y-4" autoComplete="off">
-        <p className="text-[12.5px] text-ink-2">
-          hutchd seals the token; boxes only get a placeholder.
-        </p>
-        <p className="text-[12.5px] text-ink-2">
-          {adapter} has no OAuth settings of its own. Fill them in below, or
-          add an API key for it instead.
-        </p>
-        {showSettings && (
-          <div className="space-y-4 rounded-[2px] border border-line px-4 py-4">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label className={label}>Flow</label>
-                <PixelSelect
-                  value={flow}
-                  onChange={setFlow}
-                  ariaLabel="Flow"
-                  options={[
-                    { value: "device", label: "device" },
-                    { value: "pkce", label: "pkce" },
-                  ]}
-                />
-              </div>
-              <div>
-                <label className={label} htmlFor="oauth-client">
-                  Client ID
-                </label>
-                <input
-                  id="oauth-client"
-                  value={clientID}
-                  onChange={(e) => setClientID(e.target.value)}
-                  className={field}
-                />
-              </div>
-            </div>
-            {flow === "device" ? (
-              <div>
-                <label className={label} htmlFor="oauth-device">
-                  Device authorization URL
-                </label>
-                <input
-                  id="oauth-device"
-                  value={deviceURL}
-                  onChange={(e) => setDeviceURL(e.target.value)}
-                  placeholder="https://"
-                  className={field}
-                  inputMode="url"
-                />
-              </div>
-            ) : (
-              <>
-                <div>
-                  <label className={label} htmlFor="oauth-auth">
-                    Authorization URL
-                  </label>
-                  <input
-                    id="oauth-auth"
-                    value={authURL}
-                    onChange={(e) => setAuthURL(e.target.value)}
-                    placeholder="https://"
-                    className={field}
-                    inputMode="url"
-                  />
-                </div>
-                <div>
-                  <label className={label} htmlFor="oauth-redirect">
-                    Redirect URI
-                  </label>
-                  <input
-                    id="oauth-redirect"
-                    value={redirectURI}
-                    onChange={(e) => setRedirectURI(e.target.value)}
-                    placeholder="http://127.0.0.1:1455/callback"
-                    className={field}
-                    inputMode="url"
-                  />
-                </div>
-              </>
-            )}
-            <div>
-              <label className={label} htmlFor="oauth-token">
-                Token URL
-              </label>
-              <input
-                id="oauth-token"
-                value={tokenURL}
-                onChange={(e) => setTokenURL(e.target.value)}
-                placeholder="https://"
-                className={field}
-                inputMode="url"
-              />
-            </div>
-            <div>
-              <label className={label} htmlFor="oauth-scope">
-                Scope (optional)
-              </label>
-              <input
-                id="oauth-scope"
-                value={scope}
-                onChange={(e) => setScope(e.target.value)}
-                className={field}
-              />
-            </div>
-          </div>
-        )}
-        {errorBox}
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={onClose} className={secondaryBtn}>
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={!adapter || busy || !effectiveFlow}
-            className={primaryBtn}
-          >
-            {busy ? "Starting..." : "Start login"}
-          </button>
-        </div>
-      </form>
-      )}
+      <div className="space-y-4">
+        {error ? <>{errorBox}<button type="button" onClick={() => void begin()} disabled={busy} className={primaryBtn}>Try again</button></> :
+          <div className="flex items-center gap-2 text-[12.5px] text-ink-2">Starting the login <Spinner className="text-ok-dot" /></div>}
+      </div>
     </ModalFrame>
   );
 }
