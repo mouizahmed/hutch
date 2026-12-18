@@ -847,7 +847,7 @@ hutch auth usage [flags]
 
 ### hutch auth use
 
-Switch the active credential for an agent: one of its sign-ins, by the account hutch auth status shows, or its API key. sign-in is the active sign-in. Switching between two sign-ins is live: running agents use the other account on their next request for Claude; Codex's and Antigravity's terminals restart.
+Switch the active credential for an agent: one of its sign-ins, by the account hutch auth status shows, or its API key. sign-in is the active sign-in. Switching between two sign-ins of Claude, Codex or OpenCode is live: running agents use the other account on their next request. Antigravity's terminals restart. OpenCode's API keys stay in use beside its sign-in, so it switches only between accounts.
 
 ```text
 hutch auth use <agent> <account|sign-in|api-key> [flags]

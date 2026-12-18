@@ -482,17 +482,18 @@ func (s *Server) authRm(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 		return nil, err
 	}
 	selects := selectsAuthMethod(set[id])
+	keeps := keepsSignIns(set[id])
 	s.keysMu.Lock()
 	prof, err := s.resolveProfile(p.Profile)
 	if err != nil {
 		s.keysMu.Unlock()
 		return nil, err
 	}
-	if p.Account != "" && !selects {
+	if p.Account != "" && !keeps {
 		s.keysMu.Unlock()
 		return nil, rpc.Errorf(rpc.Invalid, "%s keeps one sign-in", id)
 	}
-	if selects && (p.Account != "" || p.Kind == "oauth") {
+	if keeps && (p.Account != "" || p.Kind == "oauth") {
 		done, err := s.rmSignIn(prof, id, p.Account)
 		if err != nil || done {
 			s.keysMu.Unlock()
@@ -530,7 +531,7 @@ func (s *Server) authRm(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 	if selects {
 		keysToDelete = append(keysToDelete, activeAuthPart(prof, id))
 	}
-	if selects && p.Kind == "" {
+	if keeps && p.Kind == "" {
 		others, err := s.otherSignIns(prof, id)
 		if err != nil {
 			s.keysMu.Unlock()
@@ -1297,13 +1298,15 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		secretBytes, _ := json.Marshal(secrets)
 		updates := map[string][]byte{}
 		var del []string
-		if selects {
+		if keepsSignIns(a) {
 			// A sign-in to another account is kept beside this one.
 			if updates, del, err = s.keepOtherSignIn(prof, id, account); err != nil {
 				s.keysMu.Unlock()
 				return api.AuthEntry{}, err
 			}
 			otherAccount = len(updates) > 0
+		}
+		if selects {
 			updates[activeAuthPart(prof, id)] = []byte(signInMethod)
 		}
 		updates[loginFilesPart(prof, id)] = fileBytes
@@ -1351,7 +1354,7 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 
 	s.loginWorks(profLogin(prof, id))
 	s.pushKeys(ctx, nil)
-	if selects && otherAccount && liveSwitch(id) {
+	if files != nil && otherAccount && liveSwitch(id) {
 		s.pushLiveSwitch(ctx, prof, id)
 	} else if selects {
 		s.pushSelectedAuth(ctx, prof, id)
@@ -1528,10 +1531,11 @@ func (s *Server) collectAuthStatus(prof string) ([]api.AuthEntry, error) {
 		}
 		if hasFiles && (!hasRecord || rec.Kind != "oauth" && (active != "" || len(a.APIKeys) > 0)) {
 			entry := fileLogin(a, c)
-			entry.Active = active == signInMethod
+			// An agent without a choice of method uses its sign-in beside its keys.
+			entry.Active = active == signInMethod || !selectsAuthMethod(a) && keepsSignIns(a)
 			entries = append(entries, entry)
 		}
-		if hasFiles && selectsAuthMethod(a) {
+		if hasFiles && keepsSignIns(a) {
 			others, err := s.otherSignIns(prof, a.Name)
 			if err != nil {
 				return nil, err

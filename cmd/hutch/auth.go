@@ -129,8 +129,10 @@ GitHub accounts are apart from profiles: see hutch github.`,
 		Short: "Switch the active credential for an agent",
 		Long: `Switch the active credential for an agent: one of its sign-ins, by the
 account hutch auth status shows, or its API key. sign-in is the active sign-in.
-Switching between two sign-ins is live: running agents use the other account
-on their next request for Claude; Codex's and Antigravity's terminals restart.`,
+Switching between two sign-ins of Claude, Codex or OpenCode is live: running
+agents use the other account on their next request. Antigravity's terminals
+restart. OpenCode's API keys stay in use beside its sign-in, so it switches
+only between accounts.`,
 		Args: cobra.ExactArgs(2),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			var res api.AuthUseResult

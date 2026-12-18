@@ -285,23 +285,36 @@ func claudeLoginID(files []guestproto.File) string {
 // accountHeaders are the request headers the keys proxy sets for agent's
 // active sign-in, from its files. Codex sends its ChatGPT account ID beside its
 // token, from the auth.json it started with, and won't load another account's
-// while it runs; the proxy sends the active one's, so a switch between
-// sign-ins reaches running Codex too.
+// while it runs; OpenCode sends the one stored with its sign-in. The proxy
+// sends the active one's, so a switch between sign-ins reaches them running.
 func accountHeaders(agent string, files []guestproto.File) map[string]string {
-	if agent != "codex" {
-		return nil
-	}
+	var id string
 	for _, f := range files {
-		if f.Path != "~/.codex/auth.json" {
-			continue
+		switch {
+		case agent == "codex" && f.Path == "~/.codex/auth.json":
+			var d struct {
+				Tokens struct {
+					AccountID string `json:"account_id"`
+				} `json:"tokens"`
+			}
+			if json.Unmarshal(f.Data, &d) == nil {
+				id = d.Tokens.AccountID
+			}
+		case agent == "opencode" && f.Path == openCodeLoginPath:
+			// OpenCode sends its stored sign-in's metadata.accountID.
+			var d []struct {
+				Value struct {
+					Metadata struct {
+						AccountID string `json:"accountID"`
+					} `json:"metadata"`
+				} `json:"value"`
+			}
+			if json.Unmarshal(f.Data, &d) == nil && len(d) > 0 {
+				id = d[0].Value.Metadata.AccountID
+			}
 		}
-		var d struct {
-			Tokens struct {
-				AccountID string `json:"account_id"`
-			} `json:"tokens"`
-		}
-		if json.Unmarshal(f.Data, &d) == nil && d.Tokens.AccountID != "" {
-			return map[string]string{"chatgpt-account-id": d.Tokens.AccountID}
+		if id != "" {
+			return map[string]string{"chatgpt-account-id": id}
 		}
 	}
 	return nil
