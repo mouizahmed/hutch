@@ -140,6 +140,8 @@ export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogi
   onChanged: () => Promise<void>; onNotify: (message: string) => void;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
+  // The provider choice shown at once, until the saved state comes back.
+  const [pendingProvider, setPendingProvider] = useState<Record<string, string>>({});
   const act = async (id: string, action: () => Promise<unknown>) => {
     setBusy(id);
     try { const result = await action(); if (result && typeof result === "object" && "restart" in result && Array.isArray(result.restart) && result.restart.length) onNotify(`Restart ${result.restart.length} running terminal(s) to apply the change.`); await onChanged(); } catch (e) { onNotify(errText(e, "Could not update provider")); } finally { setBusy(null); }
@@ -196,10 +198,12 @@ export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogi
       return <div key={agent.name} className="rounded-[2px] border border-line bg-surface p-4">
         <div className="flex items-center gap-2"><AgentIcon agent={agent.name} className="h-5 w-5" /><span className="min-w-0 flex-1 truncate text-[13px] font-medium">{agent.display_name || agent.name}</span><button type="button" disabled={agent.default} aria-label={agent.default ? "Default agent" : "Make default agent"} onClick={() => void onSetDefaultAgent(agent.name)}>{agent.default ? <StarFilled className="h-5 w-5 text-accent" /> : <Star className="h-5 w-5" />}</button></div>
         <div className="mt-2 text-[12px] text-ink-3">{routeLabel || "No default credential"}</div>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-[12px] text-ink-3">Default provider<PixelSelect ariaLabel={`Default provider for ${agent.name}`} value={selectedCredential?.value || selectedProvider} onChange={v => {
+        <div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-[12px] text-ink-3">Default provider<PixelSelect ariaLabel={`Default provider for ${agent.name}`} value={pendingProvider[agent.name] ?? (selectedCredential?.value || selectedProvider)} onChange={v => {
           if (v) {
             const [provider = "", credential] = v.split(":");
-            void act(agent.name, () => api.setAgentProvider(agent.name, profile, provider, credential));
+            setPendingProvider(p => ({ ...p, [agent.name]: v }));
+            void act(agent.name, () => api.setAgentProvider(agent.name, profile, provider, credential)).finally(() =>
+              setPendingProvider(p => Object.fromEntries(Object.entries(p).filter(([name]) => name !== agent.name))));
           }
         }} options={[{value: "", label: "Agent default", disabled: true}, ...options]} /></label>
         <label className="text-[12px] text-ink-3">Default model<PixelSelect ariaLabel={`Default model for ${agent.name}`} value={agent.default_model || ""} onChange={v => void onSetDefaultModel(agent.name,v)} options={[{value:"",label:modelLists === null ? "Loading models…" : "Agent default"}, ...models.map(m => ({value:m,label:m}))]} /></label></div>
