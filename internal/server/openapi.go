@@ -278,7 +278,7 @@ var apiOps = map[string]map[string]apiOp{
 		"put": {summary: "Select a provider sign-in account for an agent (admin)", body: ty[api.ProviderSignInParams](), resp: ty[api.AuthUseResult]()},
 	},
 	"/v1/agents/{agent}/provider": {
-		"put": {summary: "Make a provider an agent's default in a credential profile (admin)", body: ty[api.AgentProviderParams](), resp: ty[api.AuthUseResult]()},
+		"put": {summary: "Set an agent's default provider and optional credential kind in a profile (admin)", body: ty[api.AgentProviderParams](), resp: ty[api.AuthUseResult]()},
 	},
 	"/v1/models": {
 		"get": {summary: "List the models of a credential profile grouped by provider, and by login, with the agents that can run each", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[api.ModelsResult]()},
@@ -573,16 +573,6 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/config/validate": {
 		"post": {summary: "Validate a configuration document without saving it (admin)", body: ty[configValidateHTTPRequest](), resp: ty[configValidateHTTPResponse]()},
 	},
-	"/v1/auth": {
-		"post":   {summary: "Seal an API key, or a custom provider with its key, on hutchd; the key is never returned (admin)", body: ty[api.AuthSetParams](), resp: ty[api.AuthEntry]()},
-		"delete": {summary: "Remove a login, sealed key or provider, and revoke it on every machine (admin)", query: []apiParam{q("name", "The login, key or provider"), q("kind", "api_key, provider, or empty for a login"), q("account", "Remove only the sign-in to this account"), q("profile", "Credential profile; empty is the default profile")}, resp: ty[authRemovedHTTPResponse]()},
-	},
-	"/v1/auth/use": {
-		"put": {summary: "Select a single-key agent's active credential (admin)", body: ty[api.AuthUseParams](), resp: ty[api.AuthUseResult]()},
-	},
-	"/v1/auth/status": {
-		"get": {summary: "Inspect a credential profile's logins: health and expiry (no secrets returned)", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[api.AuthStatusResult]()},
-	},
 	"/v1/github/oauth": {
 		"post": {summary: "Start a GitHub device sign-in (admin)", resp: ty[api.AuthOAuthStartResult]()},
 	},
@@ -608,25 +598,11 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/credential-profiles/{name}/default": {
 		"post": {summary: "Make a credential profile the default (admin)", resp: ty[api.CredentialProfilesResult]()},
 	},
-	"/v1/credential-profiles/{name}/auth": {
-		"post":   {summary: "Seal an API key or custom provider in a credential profile (admin)", body: ty[api.AuthSetParams](), resp: ty[api.AuthEntry]()},
-		"delete": {summary: "Remove a login, key or provider from a credential profile (admin)", query: []apiParam{q("name", "The login, key or provider"), q("kind", "api_key, provider, or empty for a login")}, resp: ty[authRemovedHTTPResponse]()},
-	},
-	"/v1/credential-profiles/{name}/auth/status": {
-		"get": {summary: "Inspect a credential profile's logins (no secrets returned) (admin)", resp: ty[api.AuthStatusResult]()},
-	},
-	"/v1/credential-profiles/{name}/auth/oauth": {
-		"post": {summary: "Start a host-side OAuth login into a credential profile (admin)", body: ty[api.AuthOAuthStartParams](), resp: ty[api.AuthOAuthStartResult]()},
-	},
 	"/v1/auth/usage": {
 		"get": {summary: "Agent subscription usage per login (admin)", resp: ty[api.AuthUsageResult]()},
 	},
 	"/v1/keys/identity": {
 		"get": {summary: "Read the machine's issuer and public JSON Web Key Set for verifying box identities (admin)", resp: ty[keys.PublicIdentity]()},
-	},
-	"/v1/auth/oauth": {
-		"get":  {summary: "List adapters for the OAuth login wizard (admin)", resp: ty[[]oauthAdapter]()},
-		"post": {summary: "Start a host-side OAuth login, device flow or PKCE (admin)", body: ty[api.AuthOAuthStartParams](), resp: ty[api.AuthOAuthStartResult]()},
 	},
 	"/v1/auth/oauth/{id}": {
 		"get":    {summary: "Poll an OAuth login; a finished one is reported once (admin)", resp: ty[oauthStatus]()},

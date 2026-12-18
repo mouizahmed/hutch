@@ -181,8 +181,7 @@ func (s *Server) sealAuth(ctx context.Context, p api.AuthSetParams) (string, err
 	return rec.Profile, err
 }
 
-// httpProviderAdd adds a custom provider, as POST /v1/auth does with
-// kind=provider.
+// httpProviderAdd adds a custom provider and seals its key.
 func (s *Server) httpProviderAdd(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	p, err := decodeBody[api.AuthSetParams](r, false)
 	if err != nil {
@@ -236,48 +235,37 @@ func (s *Server) httpProviderRm(w http.ResponseWriter, r *http.Request, _ *api.A
 		writeJSONError(w, http.StatusNotFound, "no custom provider "+name+" in credential profile "+prof)
 		return
 	}
-	raw, _ := json.Marshal(api.AuthRmParams{Name: name, Kind: "provider", Profile: prof})
-	if _, err := s.authRm(r.Context(), raw, nil); err != nil {
+	if err := s.authRm(r.Context(), api.AuthRmParams{Name: name, Kind: "provider", Profile: prof}); err != nil {
 		writeErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, authRemovedHTTPResponse{Removed: name})
 }
 
-// providerKeySlot is the stored key that holds a built-in provider's API key:
-// pi's slot for it, which beside the other agents' keys changes none of their
-// choices of sign-in or key.
-func providerKeySlot(provider string) string {
-	pi := builtinCredentialAdapters["pi"]
-	for _, slot := range pi.APIKeySlotOrder {
-		if id := "pi:" + slot; providerForKey(pi, id) == provider {
-			return id
-		}
-	}
-	return ""
-}
-
 func (s *Server) httpProviderKeyPut(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	name := r.PathValue("provider")
-	slot := providerKeySlot(name)
 	p, err := decodeBody[api.ProviderKeyParams](r, false)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	var prof string
-	if slot != "" {
-		prof, err = s.sealAuth(r.Context(), api.AuthSetParams{Name: slot, Kind: "api_key", Profile: p.Profile, APIKey: p.APIKey})
+	prof, err := s.resolveProfile(p.Profile)
+	if err == nil {
+		err = s.allowProfile(r.Context(), prof)
+	}
+	value := strings.TrimSpace(p.APIKey)
+	if err == nil {
+		if e := validateAPIKeyValue(value); e != nil {
+			err = rpc.Errorf(rpc.Invalid, "%v", e)
+		}
+	}
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if builtin, ok := builtinProviderSpecs[name]; ok {
+		err = s.storeProviderKey(r.Context(), prof, name, value, slices.Clone(builtin.Hosts))
 	} else {
-		prof, err = s.resolveProfile(p.Profile)
-		if err == nil {
-			err = s.allowProfile(r.Context(), prof)
-		}
-		if err == nil {
-			if e := validateAPIKeyValue(strings.TrimSpace(p.APIKey)); e != nil {
-				err = rpc.Errorf(rpc.Invalid, "%v", e)
-			}
-		}
 		var rec *authRecord
 		if err == nil {
 			s.keysMu.Lock()
@@ -304,8 +292,7 @@ func (s *Server) httpProviderKeyPut(w http.ResponseWriter, r *http.Request, _ *a
 	writeJSON(w, http.StatusOK, out)
 }
 
-// httpProviderKeyRm removes a built-in provider's key from every login that
-// holds it, so no agent still has one.
+// httpProviderKeyRm removes a provider's key, so no agent still has one.
 func (s *Server) httpProviderKeyRm(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	name := r.PathValue("provider")
 	prof, err := s.resolveProfile(strings.TrimSpace(r.URL.Query().Get("profile")))
@@ -347,52 +334,8 @@ func (s *Server) httpProviderKeyRm(w http.ResponseWriter, r *http.Request, _ *ap
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
-	s.keysMu.Lock()
-	recs, err := s.authRecords(prof)
-	s.keysMu.Unlock()
-	if err != nil {
+	if err := s.removeProviderKey(r.Context(), prof, name); err != nil {
 		writeErr(w, err)
-		return
-	}
-	s.keysMu.Lock()
-	key, err := s.providerKey(prof, name)
-	s.keysMu.Unlock()
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	removed := key.Value != ""
-	for _, rec := range recs {
-		if rec.Kind != "api_key" || rec.Provider != name {
-			continue
-		}
-		raw, _ := json.Marshal(api.AuthRmParams{Name: rec.ID, Kind: "api_key", Profile: prof})
-		if _, err := s.authRm(r.Context(), raw, nil); err != nil {
-			writeErr(w, err)
-			return
-		}
-		removed = true
-	}
-	// A migrated custom provider can have a key without an agent alias.
-	if key.Value != "" {
-		s.keysMu.Lock()
-		err = s.store.deleteLayerPart(providerKeyPart(prof, name))
-		s.keysMu.Unlock()
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-		s.pushKeys(r.Context(), nil)
-	}
-	if removed {
-		for _, a := range builtinCredentialAdapters.Sorted() {
-			if slices.Contains(a.Providers[name], agents.CredentialSignIn) {
-				s.pushSelectedAuth(r.Context(), prof, a.Name)
-			}
-		}
-	}
-	if !removed {
-		writeJSONError(w, http.StatusNotFound, "no "+name+" key in credential profile "+prof)
 		return
 	}
 	out, err := s.providerOf(prof, name)
@@ -401,6 +344,30 @@ func (s *Server) httpProviderKeyRm(w http.ResponseWriter, r *http.Request, _ *ap
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// removeProviderKey removes a built-in provider's key, and its placeholders
+// stop working in boxes.
+func (s *Server) removeProviderKey(ctx context.Context, prof, name string) error {
+	s.keysMu.Lock()
+	key, err := s.providerKey(prof, name)
+	if err == nil && key.Value == "" {
+		err = rpc.Errorf(rpc.NotFound, "no %s key in credential profile %s", name, prof)
+	}
+	if err == nil {
+		// Keep the placeholder identity so a newly sealed key works in
+		// processes that still have the same provider placeholder.
+		key.Value = ""
+		data, _ := json.Marshal(key)
+		_, _, err = s.store.putLayerPart(providerKeyPart(prof, name), -1, data)
+	}
+	s.keysMu.Unlock()
+	if err != nil {
+		return err
+	}
+	s.pushKeys(ctx, nil)
+	s.pushProviderKeyBoxes(ctx, prof, name)
+	return nil
 }
 
 // httpProviderOAuth starts a sign-in to a provider, through the first agent
@@ -449,8 +416,7 @@ func (s *Server) httpProviderOAuth(w http.ResponseWriter, r *http.Request, _ *ap
 	s.serveOAuthStart(w, r, api.AuthOAuthStartParams{Adapter: agent, Profile: p.Profile})
 }
 
-// httpAgentProvider makes a provider the agent's default in a profile, as
-// PUT /v1/auth/use with a provider does.
+// httpAgentProvider sets the agent's default provider and credential.
 func (s *Server) httpAgentProvider(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	p, err := decodeBody[api.AgentProviderParams](r, false)
 	if err != nil {
@@ -469,8 +435,7 @@ func (s *Server) httpAgentProvider(w http.ResponseWriter, r *http.Request, _ *ap
 		writeErr(w, err)
 		return
 	}
-	raw, _ := json.Marshal(api.AuthUseParams{Name: r.PathValue("agent"), Profile: prof, Provider: p.Provider, Credential: p.Credential})
-	res, err := s.authUse(r.Context(), raw, nil)
+	res, err := s.useProvider(r.Context(), api.AuthUseParams{Name: r.PathValue("agent"), Profile: prof, Provider: p.Provider, Credential: p.Credential})
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -517,8 +482,7 @@ func (s *Server) httpProviderSignInRemove(w http.ResponseWriter, r *http.Request
 		writeErr(w, err)
 		return
 	}
-	raw, _ := json.Marshal(api.AuthRmParams{Name: agent, Kind: "oauth", Profile: prof, Account: q.Get("account")})
-	if _, err := s.authRm(r.Context(), raw, nil); err != nil {
+	if err := s.authRm(r.Context(), api.AuthRmParams{Name: agent, Kind: "oauth", Profile: prof, Account: q.Get("account")}); err != nil {
 		writeErr(w, err)
 		return
 	}

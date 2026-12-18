@@ -72,22 +72,18 @@ func TestAuthUseRewritesRunningBoxes(t *testing.T) {
 	}
 	status := func(active string) {
 		t.Helper()
-		resp := request(http.MethodGet, "/v1/auth/status?profile=work", "", "admin")
-		var out api.AuthStatusResult
+		resp := request(http.MethodGet, "/v1/providers?profile=work", "", "admin")
+		var out api.ProvidersResult
 		if err := json.Unmarshal(resp.Body.Bytes(), &out); resp.Code != http.StatusOK || err != nil {
 			t.Fatalf("status = %d %s", resp.Code, resp.Body)
 		}
-		entries := slices.DeleteFunc(out.Entries, func(e api.AuthEntry) bool { return e.Name != "claude" })
-		if len(entries) != 2 || entries[0].Kind != "api_key" || entries[1].Kind != "oauth" {
-			t.Fatalf("Claude credentials = %+v", entries)
-		}
-		for _, e := range entries {
-			if e.Active != (e.Kind == active) {
-				t.Fatalf("want active %s, got %+v", active, entries)
-			}
+		if !slices.ContainsFunc(out.Agents, func(a api.AgentCredential) bool {
+			return a.Name == "claude" && a.Credential == active && a.Protocol == ""
+		}) {
+			t.Fatalf("want active %s for Claude, got %+v", active, out.Agents)
 		}
 	}
-	status("api_key")
+	status("key")
 	const use = `{"provider":"anthropic","credential":"sign-in","profile":"work"}`
 	if resp := request(http.MethodPut, "/v1/agents/claude/provider", use, "exec"); resp.Code != http.StatusForbidden {
 		t.Fatalf("without admin: %d %s", resp.Code, resp.Body)
@@ -102,7 +98,7 @@ func TestAuthUseRewritesRunningBoxes(t *testing.T) {
 	}
 	check("b1", false)
 	check("fresh", false)
-	status("oauth")
+	status("sign-in")
 
 	raw, _ = json.Marshal(api.AuthUseParams{Name: "claude", Profile: "work", Method: "api-key"})
 	if _, err := m.s.authUse(ctx, raw, nil); err != nil {
@@ -186,9 +182,12 @@ func TestMigrateAuthSelections(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, agent := range []string{"codex", "agy"} {
-		if _, err := s.authSet(t.Context(), mustJSON(api.AuthSetParams{
-			Name: agent, Profile: "work", APIKey: "fixture-agent-key",
-		}), nil); err != nil {
+		rec, err := s.authRecordFor(&api.AuthSetParams{Name: agent, APIKey: "fixture-agent-key"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec.Profile = "work"
+		if _, err := s.storeAuth(t.Context(), rec, "fixture-agent-key"); err != nil {
 			t.Fatal(err)
 		}
 	}

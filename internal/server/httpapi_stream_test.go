@@ -394,10 +394,10 @@ func TestHTTPControlPlaneExtendedEndpoints(t *testing.T) {
 		t.Fatalf("PUT /v1/config stale base_version = %d, want 409", rConflict.StatusCode)
 	}
 
-	// 3. GET /v1/auth/status returns entries array.
-	rAuth, authBody := doJSON(http.MethodGet, "/v1/auth/status", "")
-	if rAuth.StatusCode != http.StatusOK || !strings.Contains(authBody, `"entries"`) {
-		t.Fatalf("GET /v1/auth/status = %d %s", rAuth.StatusCode, authBody)
+	// 3. GET /v1/providers returns providers array.
+	rAuth, authBody := doJSON(http.MethodGet, "/v1/providers", "")
+	if rAuth.StatusCode != http.StatusOK || !strings.Contains(authBody, `"providers"`) {
+		t.Fatalf("GET /v1/providers = %d %s", rAuth.StatusCode, authBody)
 	}
 
 	// 4. Create box, check console & running status, then sleep and verify status does NOT wake it.

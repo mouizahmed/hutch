@@ -1,9 +1,7 @@
 package server
 
 import (
-	"cmp"
 	"context"
-	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -11,26 +9,15 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// registerProfileRoutes serves credential profiles, and the auth endpoints
-// scoped to one: /v1/credential-profiles/{name}/auth/... is /v1/auth/... in
-// that profile, as /v1/auth/... with ?profile= or "profile" is.
+// registerProfileRoutes serves profiles and the resources that use them.
 func (s *Server) registerProfileRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/credential-profiles", s.withMachineAuth("admin", s.httpProfileList))
 	mux.HandleFunc("POST /v1/credential-profiles", s.withMachineAuth("admin", s.httpProfileCreate))
 	mux.HandleFunc("PATCH /v1/credential-profiles/{name}", s.withMachineAuth("admin", s.httpProfileUpdate))
 	mux.HandleFunc("DELETE /v1/credential-profiles/{name}", s.withMachineAuth("admin", s.httpProfileRm))
 	mux.HandleFunc("POST /v1/credential-profiles/{name}/default", s.withMachineAuth("admin", s.httpProfileDefault))
-	mux.HandleFunc("GET /v1/credential-profiles/{name}/auth/status", s.withMachineAuth("admin", s.httpAuthStatus))
-	mux.HandleFunc("POST /v1/credential-profiles/{name}/auth", s.withMachineAuth("admin", s.httpAuthSet))
-	mux.HandleFunc("DELETE /v1/credential-profiles/{name}/auth", s.withMachineAuth("admin", s.httpAuthRm))
-	mux.HandleFunc("POST /v1/credential-profiles/{name}/auth/oauth", s.withMachineAuth("admin", s.httpOAuthStart))
 	mux.HandleFunc("PUT /v1/projects/profile", s.withMachineAuth("admin", s.httpProjectProfile))
 	mux.HandleFunc("PUT /v1/boxes/{id}/profile", s.withMachineAuth("admin", s.httpBoxProfile))
-}
-
-// pathProfile is the profile a request names: in its path, else its query.
-func pathProfile(r *http.Request) string {
-	return cmp.Or(r.PathValue("name"), strings.TrimSpace(r.URL.Query().Get("profile")))
 }
 
 func (s *Server) httpProfileList(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -160,27 +147,4 @@ func (s *Server) setProjectProfile(project, profile string) (api.Project, error)
 		return api.Project{}, err
 	}
 	return s.project(project)
-}
-
-// profileBody sets a request body's profile from its path, so the scoped
-// routes and /v1/auth share handlers.
-func profileBody[T any](r *http.Request, set func(*T, string)) (T, error) {
-	v, err := decodeBody[T](r, false)
-	if err != nil {
-		return v, err
-	}
-	if name := r.PathValue("name"); name != "" {
-		set(&v, name)
-	}
-	return v, nil
-}
-
-func (s *Server) httpAuthStatus(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	raw, _ := json.Marshal(api.AuthStatusParams{Profile: pathProfile(r)})
-	res, err := s.authStatus(r.Context(), raw, nil)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, res)
 }

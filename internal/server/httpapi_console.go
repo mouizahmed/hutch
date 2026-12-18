@@ -534,11 +534,20 @@ func (s *Server) grantedLoginHosts(boxID string) []string {
 	if !ok {
 		return out
 	}
+	hosts := [][]string{}
 	for _, e := range st.Entries {
 		if e.Health == "missing" || e.Health == "revoked" {
 			continue
 		}
-		for _, h := range e.Hosts {
+		hosts = append(hosts, e.Hosts)
+	}
+	for id := range builtinProviderSpecs {
+		if key, err := s.providerKey(st.Profile, id); err == nil && key.Value != "" {
+			hosts = append(hosts, key.Hosts)
+		}
+	}
+	for _, list := range hosts {
+		for _, h := range list {
 			h = strings.TrimSpace(h)
 			if h != "" && !seen[h] {
 				seen[h] = true
@@ -1352,77 +1361,8 @@ func (s *Server) httpListModels(w http.ResponseWriter, r *http.Request, _ *api.A
 	writeJSON(w, http.StatusOK, res)
 }
 
-// httpAuthSet seals an API key, or a custom provider with its key, on hutchd.
-// The key is never sent back: the answer is the login's status.
-func (s *Server) httpAuthSet(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	p, err := profileBody(r, func(p *api.AuthSetParams, name string) { p.Profile = name })
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if p.Kind == "" {
-		p.Kind = "api_key"
-	}
-	rec, err := s.authRecordFor(&p)
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if rec.Profile, err = s.resolveProfile(p.Profile); err != nil {
-		writeErr(w, err)
-		return
-	}
-	entry, err := s.storeAuth(r.Context(), rec, p.APIKey)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, entry)
-}
-
-func (s *Server) httpAuthUse(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	p, err := decodeBody[api.AuthUseParams](r, false)
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	raw, _ := json.Marshal(p)
-	res, err := s.authUse(r.Context(), raw, nil)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, res)
-}
-
 type authRemovedHTTPResponse struct {
 	Removed string `json:"removed"`
-}
-
-// httpAuthRm removes a login, a sealed key or a provider (?name=&kind=), and
-// revokes it on every machine. kind=api_key removes only a sealed key and keeps
-// a captured login; kind=provider names a provider.
-func (s *Server) httpAuthRm(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	q := r.URL.Query()
-	p := api.AuthRmParams{Name: strings.TrimSpace(q.Get("name")), Kind: q.Get("kind"), Profile: pathProfile(r), Account: q.Get("account")}
-	if p.Name == "" {
-		writeJSONError(w, http.StatusBadRequest, "name is required")
-		return
-	}
-	if p.Kind != "" && p.Kind != "api_key" && p.Kind != "provider" && p.Kind != "oauth" {
-		writeJSONError(w, http.StatusBadRequest, "kind must be api_key, oauth, provider, or empty")
-		return
-	}
-	if _, _, _, err := parseAuthTarget(p.Name, p.Kind); err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	raw, _ := json.Marshal(p)
-	if _, err := s.authRm(r.Context(), raw, nil); err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, authRemovedHTTPResponse{Removed: p.Name})
 }
 
 type agentAPIKeySlot struct {
@@ -1517,6 +1457,13 @@ func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.A
 				KeyURL: spec.KeyURL,
 			})
 		}
+		hasKey := false
+		for provider, kinds := range a.Providers {
+			if slices.Contains(kinds, agents.CredentialKey) {
+				key, _ := s.providerKey(prof, provider)
+				hasKey = hasKey || key.Value != ""
+			}
+		}
 		info := agentInfo{
 			Name:          a.Name,
 			DisplayName:   a.DisplayName,
@@ -1524,7 +1471,7 @@ func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.A
 			Providers:     a.Providers,
 			Protocols:     append([]string{}, a.Protocols...),
 			Builtin:       agents.Builtin()[a.Name] != nil,
-			Authenticated: authed[a.Name],
+			Authenticated: authed[a.Name] || hasKey,
 			Hosts:         a.EffectiveHosts(),
 			SyncPaths:     paths,
 			APIKeys:       slots,
@@ -1594,45 +1541,6 @@ func (s *Server) httpConfigValidate(w http.ResponseWriter, r *http.Request, _ *a
 		}
 	}
 	writeJSON(w, http.StatusOK, configValidateHTTPResponse{OK: true, Errors: []configError{}})
-}
-
-// oauthAdapter is an adapter the console can log in, and how.
-type oauthAdapter struct {
-	Name  string           `json:"name"`
-	Agent bool             `json:"agent"`
-	Flow  agents.OAuthFlow `json:"flow,omitempty"` // empty: needs the advanced fields
-}
-
-// httpOAuthAdapters lists every adapter for the OAuth wizard; Flow is set on
-// those that declare host-side OAuth, so the wizard needs nothing more.
-func (s *Server) httpOAuthAdapters(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	set, err := s.allAdapters()
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	out := make([]oauthAdapter, 0, len(set))
-	for _, a := range set.Sorted() {
-		o := oauthAdapter{Name: a.Name, Agent: a.Agent()}
-		if a.OAuth != nil {
-			o.Flow = a.OAuth.Flow
-		}
-		out = append(out, o)
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-// httpOAuthStart starts a host-side OAuth login. A Device Flow is then
-// polled by hutchd itself, since approval can take minutes; the page asks
-// GET /v1/auth/oauth/{id} for the outcome. A PKCE login finishes with
-// POST /v1/auth/oauth/{id}/complete.
-func (s *Server) httpOAuthStart(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	p, err := profileBody(r, func(p *api.AuthOAuthStartParams, name string) { p.Profile = name })
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	s.serveOAuthStart(w, r, p)
 }
 
 // serveOAuthStart starts the host-side OAuth login p asks for and answers

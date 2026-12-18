@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -15,6 +16,19 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/keys"
 )
+
+// routeAnthropicTo sends the requests hutchd makes to Anthropic with a key to
+// the fixture, which keeps the other hosts' addresses.
+func routeAnthropicTo(s *Server, fixture *httptest.Server) {
+	u, _ := url.Parse(fixture.URL)
+	s.authHTTPClient = &http.Client{Transport: rtFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "api.anthropic.com" {
+			r = r.Clone(r.Context())
+			r.URL.Host = u.Host
+		}
+		return fixture.Client().Transport.RoundTrip(r)
+	})}
+}
 
 func TestModelLists(t *testing.T) {
 	const providerKey = "sk-or-v1-realproviderkey1234567890"
@@ -42,10 +56,10 @@ func TestModelLists(t *testing.T) {
 	defer prov.Close()
 
 	s := newTestServer(t)
-	s.authHTTPClient = prov.Client()
+	routeAnthropicTo(s, prov)
 	ctx := t.Context()
 	for _, p := range []api.AuthSetParams{
-		{Name: "claude", APIKey: claudeKey, BaseURL: prov.URL},
+		{Name: "claude", APIKey: claudeKey},
 		{Name: "openrouter", Kind: "provider", Protocol: "openai", BaseURL: prov.URL + "/api/v1", APIKey: providerKey},
 	} {
 		raw, _ := json.Marshal(p)
@@ -127,8 +141,8 @@ func TestModelListsClaudeLoginLive(t *testing.T) {
 	}))
 	defer prov.Close()
 	s := newTestServer(t)
-	s.authHTTPClient = prov.Client()
-	raw, _ := json.Marshal(api.AuthSetParams{Name: "claude", APIKey: "sk-ant-api03-realclaudekey1234567890", BaseURL: prov.URL})
+	routeAnthropicTo(s, prov)
+	raw, _ := json.Marshal(api.AuthSetParams{Name: "claude", APIKey: "sk-ant-api03-realclaudekey1234567890"})
 	if _, err := s.authSet(t.Context(), raw, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +225,7 @@ func TestModelListsClaudeCatalog(t *testing.T) {
 	}))
 	defer prov.Close()
 	s := newTestServer(t)
-	s.authHTTPClient = prov.Client()
+	routeAnthropicTo(s, prov)
 	for name, ids := range map[string][]string{
 		"pi":       {"anthropic/claude-opus-5-5", "anthropic/claude-opus-4-5", "anthropic/claude-sonnet-5-5", "openai/gpt-6.1-sol"},
 		"opencode": {"anthropic/claude-sonnet-5-5", "anthropic/claude-opus-5-5", "anthropic/claude-opus-5-5-fast"},
@@ -263,7 +277,7 @@ func TestModelListsClaudeCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, key := range []string{"sk-ant-api03-realclaudekey1234567890", "sk-ant-api03-wrongclaudekey123456789"} {
-		raw, _ := json.Marshal(api.AuthSetParams{Name: "claude", APIKey: key, BaseURL: prov.URL})
+		raw, _ := json.Marshal(api.AuthSetParams{Name: "claude", APIKey: key})
 		if _, err := s.authSet(t.Context(), raw, nil); err != nil {
 			t.Fatal(err)
 		}

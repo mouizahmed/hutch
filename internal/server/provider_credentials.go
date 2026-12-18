@@ -2,6 +2,7 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -10,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/mouizahmed/hutch/internal/agents"
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/keys"
 )
 
 var builtinProviderSpecs = agents.BuiltinProviders()
@@ -229,5 +232,146 @@ func (s *Server) migrateProviderCredentials() error {
 	for _, warning := range warnings {
 		log.Printf("credentials migration: %s", warning)
 	}
+	return nil
+}
+
+const providerAliasMigrationPart = "migration/provider-aliases"
+const providerBoxRewritePrefix = "migration/provider-box/"
+
+func providerBoxRewritePart(box string) string { return providerBoxRewritePrefix + box }
+
+// retireProviderAliases removes the per-agent alias records (<agent>,
+// <agent>:<slot>) that migrateProviderCredentials left holding only
+// placeholders. It runs once, after migrateAuthSelections has read them to
+// infer what each agent uses: nothing but that migration reads them.
+//
+// Boxes may still hold an alias's placeholder, so each one joins its
+// provider key's placeholders, and every box in a profile that had aliases is
+// queued to have its placeholders and files rewritten. The deletions and the
+// queue are committed together, so a crash leaves them to the next start, and
+// boxes that are asleep or on a disconnected worker complete the rewrite when
+// they next wake or reconnect.
+func (s *Server) retireProviderAliases() error {
+	done, err := s.store.layerPart(providerAliasMigrationPart)
+	if err != nil || done.version != 0 {
+		return err
+	}
+	records, err := s.allAuthRecords()
+	if err != nil {
+		return err
+	}
+	profiles := map[string]bool{}
+	carried := map[string]providerKey{}
+	var del []string
+	for _, r := range records {
+		if r.Kind != "api_key" || r.Provider == "" {
+			continue
+		}
+		profiles[r.Profile] = true
+		del = append(del, authRecordPart(r.Profile, r.ID), authKeysPart(r.Profile, r.ID))
+		secs, err := s.authSecrets(r.Profile, r.ID)
+		if err != nil {
+			return err
+		}
+		part := providerKeyPart(r.Profile, r.Provider)
+		key, ok := carried[part]
+		if !ok {
+			if key, err = s.providerKey(r.Profile, r.Provider); err != nil {
+				return err
+			}
+		}
+		for _, sec := range secs {
+			for _, ph := range sec.Placeholders {
+				if !slices.Contains(key.Placeholders, ph) {
+					key.Placeholders = append(key.Placeholders, ph)
+				}
+			}
+		}
+		carried[part] = key
+	}
+	put := map[string][]byte{providerAliasMigrationPart: []byte("true")}
+	if len(del) == 0 {
+		return s.store.putLayerParts(put)
+	}
+	for part, key := range carried {
+		if key.Value != "" {
+			put[part], _ = json.Marshal(key)
+		}
+	}
+	boxes, err := s.store.allBoxCredentials()
+	if err != nil {
+		return err
+	}
+	queued := 0
+	for id, creds := range boxes {
+		if profiles[keys.GrantProfile(creds)] {
+			put[providerBoxRewritePart(id)] = []byte("true")
+			queued++
+		}
+	}
+	if err := s.store.moveLayerParts(put, del, nil); err != nil {
+		return err
+	}
+	log.Printf("credentials migration: retired %d provider key alias records in %d profiles and queued %d boxes for a placeholder rewrite", len(del)/2, len(profiles), queued)
+	return nil
+}
+
+// rewriteProviderBoxes updates running boxes before installing their new
+// proxy table. A failed write leaves the queue entry for the next push or wake.
+func (s *Server) rewriteProviderBoxes(ctx context.Context, w *workerConn, boxes []api.Box) {
+	pending, err := s.store.layerParts(providerBoxRewritePrefix)
+	if err != nil {
+		log.Printf("credentials migration: read box rewrite queue: %v", err)
+		return
+	}
+	for _, box := range boxes {
+		if box.Worker != w.id || box.State != api.BoxRunning || pending[providerBoxRewritePart(box.ID)].version == 0 {
+			continue
+		}
+		if err := s.rewriteProviderBox(ctx, w, box.ID); err != nil {
+			log.Printf("credentials migration: rewrite provider placeholders in %s: %v", box.ID, err)
+		}
+	}
+}
+
+func (s *Server) rewriteProviderBox(ctx context.Context, w *workerConn, box string) error {
+	defer s.loginWrites.lock(box)()
+	p, err := s.store.layerPart(providerBoxRewritePart(box))
+	if err != nil || p.version == 0 || !s.proxied(ctx, w, box) {
+		return err
+	}
+	creds, err := s.store.boxCredentials(box)
+	if err != nil {
+		return err
+	}
+	set, err := s.adapters()
+	if err != nil {
+		return err
+	}
+	s.keysMu.Lock()
+	files, err := s.keyModeFiles(creds, set)
+	s.keysMu.Unlock()
+	if err != nil {
+		return err
+	}
+	if err := s.boxKeys(ctx, w, box); err != nil {
+		return err
+	}
+	if err := s.writeFiles(ctx, w, box, files); err != nil {
+		return err
+	}
+	return s.finishProviderBoxRewrite(box)
+}
+
+func (s *Server) finishProviderBoxRewrite(box string) error {
+	part := providerBoxRewritePart(box)
+	p, err := s.store.layerPart(part)
+	if err != nil || p.version == 0 {
+		return err
+	}
+	if err := s.store.deleteLayerPart(part); err != nil {
+		return err
+	}
+	log.Printf("credentials migration: rewrote provider placeholders in %s", box)
 	return nil
 }

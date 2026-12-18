@@ -175,8 +175,21 @@ func (s *Server) doctorLogins(set agents.Set, prof, defaultAgent string) []api.C
 	for _, a := range set.Sorted() {
 		files, exists := logins[a.Name]
 		rec, hasRec := recByID[a.Name]
-		if !exists && !hasRec && a.Name != defaultAgent {
+		var key providerKey
+		provider := providerForKey(a, a.Name)
+		if provider != "" && !hasRec {
+			key, _ = s.providerKey(prof, provider)
+		}
+		if !exists && !hasRec && key.Value == "" && a.Name != defaultAgent {
 			continue // Other built-in agents and GitHub are optional.
+		}
+		if key.Value != "" {
+			if len(key.Placeholders) == 0 {
+				add("login "+a.Name, "fail", "stored API key placeholder is missing", "hutch auth set "+provider)
+			} else {
+				add("login "+a.Name, "ok", fmt.Sprintf("sealed API key (%s → %s)", builtinProviderSpecs[provider].KeyEnv, strings.Join(key.Hosts, ", ")), "")
+			}
+			continue
 		}
 		if hasRec {
 			secs, err := s.authSecrets(prof, a.Name)

@@ -111,7 +111,7 @@ func TestRemoveProfileOfTemplateVersion(t *testing.T) {
 // Doctor checks the logins of every profile, and only the default one needs any.
 func TestDoctorChecksEveryProfile(t *testing.T) {
 	s := profileProject(t)
-	if _, err := s.storeAuth(t.Context(), authRecord{ID: "claude", Profile: "work", Kind: "api_key", Env: "ANTHROPIC_API_KEY", Hosts: []string{"api.anthropic.com"}}, "sk-ant-made-up"); err != nil {
+	if err := s.storeProviderKey(t.Context(), "work", "anthropic", "sk-ant-made-up", []string{"api.anthropic.com"}); err != nil {
 		t.Fatal(err)
 	}
 	find := func(name string) *api.Check {
@@ -128,7 +128,8 @@ func TestDoctorChecksEveryProfile(t *testing.T) {
 	if c := find("login claude in ci"); c != nil {
 		t.Fatalf("ci without logins = %+v", c)
 	}
-	if err := s.store.deleteLayerParts([]string{authKeysPart("work", "claude")}); err != nil {
+	broken, _ := json.Marshal(providerKey{Value: "sk-ant-made-up", Hosts: []string{"api.anthropic.com"}})
+	if _, _, err := s.store.putLayerPart(providerKeyPart("work", "anthropic"), -1, broken); err != nil {
 		t.Fatal(err)
 	}
 	if c := find("login claude in work"); c == nil || c.Status != "fail" || !strings.HasSuffix(c.Fix, "--profile work") {
@@ -230,7 +231,7 @@ func TestProfileChangedDuringLogin(t *testing.T) {
 	if _, err := s.storeHostOAuthToken(ctx, sess, &auth.Token{AccessToken: "a-made-up", RefreshToken: "r-made-up"}); rpc.KindOf(err) != rpc.NotFound {
 		t.Fatalf("sign-in to a deleted profile = %v", err)
 	}
-	if _, err := s.storeAuth(ctx, authRecord{ID: "claude", Profile: "job", Kind: "api_key", Env: "ANTHROPIC_API_KEY"}, "sk-ant-made-up"); rpc.KindOf(err) != rpc.NotFound {
+	if err := s.storeProviderKey(ctx, "job", "anthropic", "sk-ant-made-up", nil); rpc.KindOf(err) != rpc.NotFound {
 		t.Fatalf("key for a deleted profile = %v", err)
 	}
 	if parts, _ := s.store.layerParts(profileParts("job")); len(parts) != 0 {

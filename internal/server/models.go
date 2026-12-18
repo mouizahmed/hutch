@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -139,6 +140,17 @@ func (s *Server) modelListsLocked(prof string, set agents.Set) ([]api.ModelList,
 	if err != nil {
 		return nil, nil, err
 	}
+	reals := map[string]string{}
+	for _, a := range set.Sorted() {
+		if !a.Agent() {
+			continue
+		}
+		keyed, err := s.providerKeyRecords(prof, a, reals)
+		if err != nil {
+			return nil, nil, err
+		}
+		recs = append(recs, keyed...)
+	}
 	oauthLogins, err := s.profileLogins(prof)
 	if err != nil {
 		return nil, nil, err
@@ -189,7 +201,7 @@ func (s *Server) modelListsLocked(prof string, set agents.Set) ([]api.ModelList,
 			l := base(r.ID, r.Kind)
 			var src *modelSource
 			if len(own) == 0 || source == "catalog" {
-				src = s.recordModelSource(r, a)
+				src = s.recordModelSource(r, a, reals[r.ID])
 				if src != nil {
 					l.Protocol = src.protocol
 					if len(own) > 0 {
@@ -215,19 +227,69 @@ func (s *Server) modelListsLocked(prof string, set agents.Set) ([]api.ModelList,
 				l.Models = append(l.Models, tagModels(a.Models, []string{a.Name})...)
 			}
 		}
-		add(l, s.recordModelSource(r, nil))
+		add(l, s.recordModelSource(r, nil, ""))
 	}
 	return lists, sources, nil
 }
 
+// providerKeyRecords are the keys a can use that are stored as provider keys,
+// named as model lists name them (the agent, or the agent and a slot). Their
+// values go in reals. The key of an agent using its sign-in is left out.
+func (s *Server) providerKeyRecords(prof string, a *agents.Adapter, reals map[string]string) ([]authRecord, error) {
+	ids := []string{}
+	if a.APIKey != nil {
+		ids = append(ids, a.Name)
+	}
+	for _, slot := range a.APIKeySlotOrder {
+		ids = append(ids, a.Name+":"+slot)
+	}
+	var out []authRecord
+	for _, id := range ids {
+		provider := providerForKey(a, id)
+		if provider == "" {
+			continue
+		}
+		key, err := s.providerKey(prof, provider)
+		if err != nil || key.Value == "" {
+			if err != nil {
+				return nil, err
+			}
+			continue
+		}
+		slot := id != a.Name
+		if !slot {
+			if _, active, err := s.authMethods(prof, a); err != nil {
+				return nil, err
+			} else if active == signInMethod {
+				continue
+			}
+		}
+		spec := a.APIKey
+		if slot {
+			sl := a.APIKeys[strings.TrimPrefix(id, a.Name+":")]
+			spec = &sl
+		}
+		reals[id] = key.Value
+		out = append(out, authRecord{ID: id, Kind: "api_key", Provider: provider, Adapter: a.Name, Profile: prof, Slot: slot, Header: spec.Header, Hosts: key.Hosts})
+	}
+	return out, nil
+}
+
 // recordModelSource is where an API-key login of a, or a provider (a nil),
 // lists its models, with its sealed key; nil when Hutch doesn't know.
-func (s *Server) recordModelSource(r authRecord, a *agents.Adapter) *modelSource {
-	secs, err := s.authSecrets(r.Profile, r.ID)
-	if err != nil || len(secs) == 0 || secs[0].Real == "" {
+func (s *Server) recordModelSource(r authRecord, a *agents.Adapter, real string) *modelSource {
+	if real == "" {
+		secs, err := s.authSecrets(r.Profile, r.ID)
+		if err != nil || len(secs) == 0 {
+			return nil
+		}
+		real = secs[0].Real
+	}
+	if real == "" {
 		return nil
 	}
-	src := &modelSource{cacheKey: r.Profile + ":" + r.ID + "@" + r.Updated.String(), protocol: r.Protocol, baseURL: r.BaseURL, header: r.Header, key: secs[0].Real}
+	tag := sha256.Sum256([]byte(real))
+	src := &modelSource{cacheKey: fmt.Sprintf("%s:%s@%s/%x", r.Profile, r.ID, r.Updated, tag[:6]), protocol: r.Protocol, baseURL: r.BaseURL, header: r.Header, key: real}
 	if r.Kind == "api_key" {
 		if a == nil || a.APIKey == nil || len(a.APIKey.Hosts) == 0 {
 			return nil

@@ -78,17 +78,17 @@ func TestProfileCopyFrom(t *testing.T) {
 	for _, r := range recs {
 		ids = append(ids, r.ID)
 	}
-	if !slices.Equal(ids, []string{"claude", "provider/openrouter"}) {
+	if !slices.Equal(ids, []string{"provider/openrouter"}) {
 		t.Fatalf("ci's records = %v", ids)
 	}
 	if logins, _ := s.profileLogins("ci"); len(logins) != 0 {
 		t.Fatalf("an OAuth login was copied: %v", logins)
 	}
 	// Each profile's key has its own placeholder.
-	src, _ := s.authSecrets("default", "claude")
-	dst, _ := s.authSecrets("ci", "claude")
-	if len(src) != 1 || len(dst) != 1 || src[0].Real != dst[0].Real || src[0].Placeholders[0] == dst[0].Placeholders[0] {
-		t.Fatalf("copied key: %+v / %+v", src, dst)
+	src, _ := s.providerKey("default", "anthropic")
+	dst, _ := s.providerKey("ci", "anthropic")
+	if src.Value == "" || src.Value != dst.Value || len(dst.Placeholders) != 1 || src.Placeholders[0] == dst.Placeholders[0] {
+		t.Fatalf("copied key: %d placeholders, same value %v", len(dst.Placeholders), src.Value == dst.Value)
 	}
 	if _, err := s.createProfile(ctx, api.ProfileParams{Name: "x", CopyFrom: "nope"}); rpc.KindOf(err) != rpc.NotFound {
 		t.Fatalf("copy from nope = %v", err)
@@ -105,7 +105,7 @@ func TestProfileRenameAndRemove(t *testing.T) {
 	if _, err := s.authSet(ctx, raw, nil); err != nil {
 		t.Fatal(err)
 	}
-	before, _ := s.authSecrets("work", "claude")
+	before, _ := s.providerKey("work", "anthropic")
 	if err := s.store.ensureWorker("w1", "host"); err != nil {
 		t.Fatal(err)
 	}
@@ -131,12 +131,9 @@ func TestProfileRenameAndRemove(t *testing.T) {
 	if _, err := s.updateProfile(ctx, api.ProfileParams{Name: "work", Rename: "job"}); err != nil {
 		t.Fatal(err)
 	}
-	after, _ := s.authSecrets("job", "claude")
-	if len(after) != 1 || after[0].Placeholders[0] != before[0].Placeholders[0] {
-		t.Fatalf("the key didn't move with its placeholder: %+v", after)
-	}
-	if rec, _ := s.authRecord("job", "claude"); rec == nil || rec.Profile != "job" {
-		t.Fatalf("moved record = %+v", rec)
+	after, _ := s.providerKey("job", "anthropic")
+	if before.Value == "" || len(after.Placeholders) != 1 || after.Placeholders[0] != before.Placeholders[0] {
+		t.Fatalf("the key didn't move with its placeholder: %d placeholders", len(after.Placeholders))
 	}
 	if old, _ := s.authRecords("work"); len(old) != 0 {
 		t.Fatalf("work still has %v", old)

@@ -178,8 +178,7 @@ func TestDefaultProvider(t *testing.T) {
 		t.Fatalf("pi default: %+v, %v", launch, err)
 	}
 	// The key goes: the default no longer resolves, so the agent's own applies.
-	raw, _ := json.Marshal(api.AuthRmParams{Name: "pi:openrouter"})
-	if _, err := s.authRm(ctx, raw, nil); err != nil {
+	if err := s.removeProviderKey(ctx, defaultProfile, "openrouter"); err != nil {
 		t.Fatal(err)
 	}
 	launch, err = s.threadProvider(ctx, "b1", "claude", "", "", set)

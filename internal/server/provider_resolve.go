@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"log"
 	"maps"
 	"slices"
 	"strings"
@@ -24,6 +25,67 @@ import (
 var providerKeyHeaders = map[string]string{"google": "X-Goog-Api-Key"}
 
 func providerGrant(profile, provider string) string { return profLogin(profile, "providers/"+provider) }
+
+// storeProviderKey seals a built-in provider key without changing the agents'
+// selected credentials or the placeholders of an existing key.
+func (s *Server) storeProviderKey(ctx context.Context, profile, name, value string, hosts []string) error {
+	s.keysMu.Lock()
+	prof, err := s.resolveProfile(s.currentProfile(profile))
+	if err == nil {
+		err = s.putProviderKey(prof, name, value, hosts)
+	}
+	s.keysMu.Unlock()
+	if err != nil {
+		return err
+	}
+	s.pushKeys(ctx, nil)
+	s.pushProviderKeyBoxes(ctx, prof, name)
+	return nil
+}
+
+func (s *Server) putProviderKey(profile, name, value string, hosts []string) error {
+	key, err := s.providerKey(profile, name)
+	if err != nil {
+		return err
+	}
+	set, err := s.adapters()
+	if err != nil {
+		return err
+	}
+	put := map[string][]byte{}
+	if key.Value == "" {
+		if err := s.preserveSignInSelections(profile, name, set, put); err != nil {
+			return err
+		}
+	}
+	if len(key.Placeholders) == 0 || key.Value != value && keys.IsJWT(value) {
+		key.Placeholders = append([]string{keys.Placeholder(value)}, key.Placeholders...)
+	}
+	if key.Value == value {
+		for _, host := range key.Hosts {
+			if !slices.Contains(hosts, host) {
+				hosts = append(hosts, host)
+			}
+		}
+	}
+	key.Value, key.Hosts = value, hosts
+	put[providerKeyPart(profile, name)], _ = json.Marshal(key)
+	return s.store.putLayerParts(put)
+}
+
+func (s *Server) pushProviderKeyBoxes(ctx context.Context, profile, provider string) {
+	set, err := s.adapters()
+	if err != nil {
+		log.Printf("provider key: update %s boxes in %s: %v", provider, profile, err)
+		return
+	}
+	s.pushAuthEnv(ctx, providerGrant(profile, provider))
+	for _, a := range set.Sorted() {
+		if slices.Contains(a.Providers[provider], agents.CredentialKey) {
+			s.pushSelectedAuth(ctx, profile, a.Name)
+		}
+	}
+}
 
 // ensureProviderPlaceholders gives every stored provider key its placeholder.
 func (s *Server) ensureProviderPlaceholders() error {
@@ -155,7 +217,7 @@ func (s *Server) providerEnv(creds []string, a *agents.Adapter) (lines, unused [
 		if err != nil {
 			return nil, nil, err
 		}
-		if len(key.Placeholders) == 0 {
+		if key.Value == "" || len(key.Placeholders) == 0 {
 			continue
 		}
 		env := builtinProviderSpecs[id].KeyEnv
@@ -274,13 +336,13 @@ func (s *Server) namedProvider(profile string, a *agents.Adapter, provider, mode
 			signedIn = files.version != 0
 		}
 		if key.Value == "" && !signedIn {
-			return providerChoice{}, rpc.Errorf(rpc.Invalid, "no %s credential in credential profile %s: hutch auth set <agent> or hutch login %s --profile %s", name, profile, a.Name, profile)
+			return providerChoice{}, rpc.Errorf(rpc.Invalid, "no %s credential in credential profile %s: hutch auth set %s or hutch login %s --profile %s", name, profile, name, a.Name, profile)
 		}
 		return providerChoice{id: name, native: true}, nil
 	}
 	if protocol := endpointProtocol(a, bp, model); protocol != "" {
 		if key.Value == "" || len(key.Placeholders) == 0 {
-			return providerChoice{}, rpc.Errorf(rpc.Invalid, "no %s API key in credential profile %s: hutch auth set <agent> --profile %s", name, profile, profile)
+			return providerChoice{}, rpc.Errorf(rpc.Invalid, "no %s API key in credential profile %s: hutch auth set %s --profile %s", name, profile, name, profile)
 		}
 		rec := &authRecord{ID: "providers/" + name, Kind: "provider", Profile: profile, Protocol: protocol, BaseURL: bp.Endpoints[protocol], Env: bp.KeyEnv}
 		return providerChoice{id: name, rec: rec, ph: key.Placeholders[0]}, nil

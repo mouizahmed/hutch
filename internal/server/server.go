@@ -256,8 +256,12 @@ func New(cfg Config) (*Server, error) {
 	if err := s.ensureProviderPlaceholders(); err != nil {
 		return nil, fmt.Errorf("provider key placeholders: %w", err)
 	}
+	// Selections are inferred from the alias records, which go right after.
 	if err := s.migrateAuthSelections(); err != nil {
 		return nil, fmt.Errorf("migrate credential selections: %w", err)
+	}
+	if err := s.retireProviderAliases(); err != nil {
+		return nil, fmt.Errorf("retire provider key aliases: %w", err)
 	}
 	go s.publish()
 	s.changed()

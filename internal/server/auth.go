@@ -236,21 +236,7 @@ func (s *Server) authSecrets(profile, id string) ([]keys.Secret, error) {
 		return nil, err
 	}
 	var out []keys.Secret
-	if err := json.Unmarshal(p.content, &out); err != nil {
-		return nil, err
-	}
-	rec, err := s.authRecord(profile, id)
-	if err != nil || rec == nil || rec.Provider == "" {
-		return out, err
-	}
-	key, err := s.providerKey(profile, rec.Provider)
-	if err != nil || key.Value == "" {
-		return nil, err
-	}
-	for i := range out {
-		out[i].Real = key.Value
-	}
-	return out, nil
+	return out, json.Unmarshal(p.content, &out)
 }
 
 func (s *Server) authMeta(profile, name string) (authMeta, error) {
@@ -271,21 +257,6 @@ func (s *Server) putAuthMeta(profile, name string, m authMeta) error {
 	data, _ := json.Marshal(m)
 	_, _, err := s.store.putLayerPart(authMetaPart(profile, name), -1, data)
 	return err
-}
-
-func (s *Server) authSet(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.AuthSetParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	rec, err := s.authRecordFor(&p)
-	if err != nil {
-		return nil, err
-	}
-	if rec.Profile, err = s.resolveProfile(p.Profile); err != nil {
-		return nil, err
-	}
-	return s.storeAuth(ctx, rec, p.APIKey)
 }
 
 // authRecordFor checks what to seal and says how: every error it returns is
@@ -425,9 +396,6 @@ func (s *Server) storeAuth(ctx context.Context, rec authRecord, apiKey string) (
 		return api.AuthEntry{}, err
 	}
 	rec.Profile = prof
-	if rec.Kind == "api_key" {
-		rec.Provider = providerForKey(set[cmp.Or(rec.Adapter, id)], id)
-	}
 	if prev, _ := s.authRecord(prof, id); prev != nil && !prev.Created.IsZero() {
 		rec.Created = prev.Created
 	}
@@ -446,38 +414,8 @@ func (s *Server) storeAuth(ctx context.Context, rec authRecord, apiKey string) (
 		sec.Placeholders = []string{keys.Placeholder(apiKey)}
 	}
 	updates := map[string][]byte{}
-	if rec.Provider != "" {
-		key, err := s.providerKey(prof, rec.Provider)
-		if err != nil {
-			s.keysMu.Unlock()
-			return api.AuthEntry{}, err
-		}
-		if key.Value == "" {
-			if err := s.preserveSignInSelections(prof, rec.Provider, set, updates); err != nil {
-				s.keysMu.Unlock()
-				return api.AuthEntry{}, err
-			}
-		}
-		hosts := slices.Clone(rec.Hosts)
-		if key.Value == apiKey {
-			for _, host := range key.Hosts {
-				if !slices.Contains(hosts, host) {
-					hosts = append(hosts, host)
-				}
-			}
-		}
-		pk := providerKey{Value: apiKey, Hosts: hosts, Placeholders: slices.Clone(key.Placeholders)}
-		if len(pk.Placeholders) == 0 {
-			pk.Placeholders = []string{keys.Placeholder(apiKey)}
-		} else if key.Value != apiKey && keys.IsJWT(apiKey) {
-			pk.Placeholders = append([]string{keys.Placeholder(apiKey)}, pk.Placeholders...)
-		}
-		updates[providerKeyPart(prof, rec.Provider)], _ = json.Marshal(pk)
-		sec.Real = ""
-	}
 	updates[authRecordPart(prof, id)], _ = json.Marshal(rec)
 	updates[authKeysPart(prof, id)], _ = json.Marshal([]keys.Secret{sec})
-
 	err = s.store.putLayerParts(updates)
 	s.keysMu.Unlock()
 	if err != nil {
@@ -497,7 +435,7 @@ func (s *Server) storeAuth(ctx context.Context, rec authRecord, apiKey string) (
 		Adapter:  rec.Adapter,
 		Profile:  prof,
 		Kind:     rec.Kind,
-		Active:   selects && updates[activeAuthPart(prof, id)] == nil,
+		Active:   selects,
 		Health:   auth.HealthAPIKey,
 		Protocol: rec.Protocol,
 		Env:      rec.Env,
@@ -507,18 +445,14 @@ func (s *Server) storeAuth(ctx context.Context, rec authRecord, apiKey string) (
 	}, nil
 }
 
-func (s *Server) authRm(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.AuthRmParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
+func (s *Server) authRm(ctx context.Context, p api.AuthRmParams) error {
 	id, _, _, err := parseAuthTarget(p.Name, p.Kind)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	set, err := s.adapters()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	selects := selectsAuthMethod(set[id])
 	keeps := keepsSignIns(set[id])
@@ -526,18 +460,18 @@ func (s *Server) authRm(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 	prof, err := s.resolveProfile(p.Profile)
 	if err != nil {
 		s.keysMu.Unlock()
-		return nil, err
+		return err
 	}
 	if p.Account != "" && !keeps {
 		s.keysMu.Unlock()
-		return nil, rpc.Errorf(rpc.Invalid, "%s keeps one sign-in", id)
+		return rpc.Errorf(rpc.Invalid, "%s keeps one sign-in", id)
 	}
 	if keeps && (p.Account != "" || p.Kind == "oauth") {
 		done, err := s.rmSignIn(prof, id, p.Account)
 		if err != nil || done {
 			s.keysMu.Unlock()
 			if err != nil {
-				return nil, err
+				return err
 			}
 			s.loginWorks(profLogin(prof, id))
 			s.pushKeys(ctx, nil)
@@ -546,7 +480,7 @@ func (s *Server) authRm(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 			} else {
 				s.pushSelectedAuth(ctx, prof, id)
 			}
-			return nil, nil
+			return nil
 		}
 		p.Kind = "oauth" // it's the only sign-in
 	}
@@ -554,37 +488,23 @@ func (s *Server) authRm(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 	prev, err := s.authRecord(prof, id)
 	if err != nil {
 		s.keysMu.Unlock()
-		return nil, err
+		return err
 	}
 	var keysToDelete []string
 	if prev != nil {
 		grant = prev.grantLogin()
 		if p.Kind == "" || p.Kind == prev.Kind {
 			keysToDelete = append(keysToDelete, authRecordPart(prof, id), authKeysPart(prof, id))
-			if prev.Provider != "" {
-				recs, err := s.authRecords(prof)
-				if err != nil {
-					s.keysMu.Unlock()
-					return nil, err
-				}
-				if !slices.ContainsFunc(recs, func(r authRecord) bool { return r.ID != id && r.Provider == prev.Provider }) {
-					keysToDelete = append(keysToDelete, providerKeyPart(prof, prev.Provider))
-				}
-			}
 		}
 	}
 	if p.Kind == "" || p.Kind == "oauth" {
 		keysToDelete = append(keysToDelete, signInPartNames(prof, id, primaryAccount)...)
 	}
-	// At most one method remains, so it becomes active by default.
-	if selects {
-		keysToDelete = append(keysToDelete, activeAuthPart(prof, id))
-	}
 	if keeps && p.Kind == "" {
 		others, err := s.otherSignIns(prof, id)
 		if err != nil {
 			s.keysMu.Unlock()
-			return nil, err
+			return err
 		}
 		for _, in := range others {
 			keysToDelete = append(keysToDelete, signInPartNames(prof, id, in.slot)...)
@@ -593,7 +513,7 @@ func (s *Server) authRm(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 	err = s.moveSignIns(prof, nil, keysToDelete)
 	s.keysMu.Unlock()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if p.Kind != "api_key" {
 		s.loginWorks(profLogin(prof, id))
@@ -604,7 +524,7 @@ func (s *Server) authRm(ctx context.Context, params json.RawMessage, _ *rpc.Out)
 	} else {
 		s.pushAuthEnv(ctx, grant)
 	}
-	return nil, nil
+	return nil
 }
 
 // authLogins builds keys.Login entries for every profile's sealed API keys,
@@ -624,17 +544,7 @@ func (s *Server) authLogins() ([]keys.Login, error) {
 		if err != nil {
 			return nil, err
 		}
-		hosts := r.Hosts
-		if r.Provider != "" {
-			// A losing alias may have pointed at a private endpoint. It
-			// cannot extend the host scope of the winning key.
-			key, err := s.providerKey(r.Profile, r.Provider)
-			if err != nil {
-				return nil, err
-			}
-			hosts = slices.DeleteFunc(slices.Clone(hosts), func(h string) bool { return !slices.Contains(key.Hosts, h) })
-		}
-		if len(secs) == 0 || len(hosts) == 0 {
+		if len(secs) == 0 || len(r.Hosts) == 0 {
 			continue
 		}
 		var headers []string
@@ -648,7 +558,7 @@ func (s *Server) authLogins() ([]keys.Login, error) {
 		out = append(out, keys.Login{
 			Name:    profLogin(r.Profile, name),
 			Adapter: r.grantLogin(),
-			Hosts:   hosts,
+			Hosts:   r.Hosts,
 			Headers: headers,
 			Secrets: secs,
 		})
@@ -670,7 +580,7 @@ func (s *Server) authEnvForBox(creds []string) ([]string, error) {
 		return nil, err
 	}
 	for _, r := range recs {
-		if r.Kind != "api_key" || r.Env == "" || r.Provider != "" {
+		if r.Kind != "api_key" || r.Env == "" {
 			continue
 		}
 		secs, err := s.authSecrets(r.Profile, r.ID)
@@ -1038,6 +948,17 @@ func expiringLead(a *agents.Adapter, secs []keys.Secret) time.Duration {
 }
 
 // --- Native Host-Side OAuth Broker (Device Flow + PKCE) ---
+
+func (s *Server) githubOAuthStartRPC(ctx context.Context, raw json.RawMessage, out *rpc.Out) (any, error) {
+	var p api.AuthOAuthStartParams
+	if err := rpc.Decode(raw, &p); err != nil {
+		return nil, err
+	}
+	if p.Adapter != githubAdapter {
+		return nil, rpc.Errorf(rpc.Invalid, "start agent sign-ins through their provider")
+	}
+	return s.authOAuthStart(ctx, raw, out)
+}
 
 func (s *Server) authOAuthStart(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
 	var p api.AuthOAuthStartParams

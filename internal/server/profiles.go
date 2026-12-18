@@ -480,7 +480,17 @@ func (s *Server) createProfile(ctx context.Context, p api.ProfileParams) (api.Cr
 	// profiles never share, and race to rotate, one refresh token.
 	var copies []authRecord
 	var reals []string
+	providerKeys := map[string]providerKey{}
 	if err == nil && from != "" {
+		for id := range builtinProviderSpecs {
+			key, kerr := s.providerKey(from, id)
+			if kerr != nil && err == nil {
+				err = kerr
+			}
+			if key.Value != "" {
+				providerKeys[id] = key
+			}
+		}
 		recs, rerr := s.authRecords(from)
 		for _, r := range recs {
 			if rerr != nil || (r.Kind != "api_key" && r.Kind != "provider") {
@@ -492,11 +502,19 @@ func (s *Server) createProfile(ctx context.Context, p api.ProfileParams) (api.Cr
 			}
 			copies, reals = append(copies, r), append(reals, secs[0].Real)
 		}
-		err = rerr
+		err = cmp.Or(err, rerr)
 	}
 	s.keysMu.Unlock()
 	if err != nil {
 		return api.CredentialProfile{}, err
+	}
+	for _, id := range slices.Sorted(maps.Keys(providerKeys)) {
+		if err := s.storeProviderKey(ctx, name, id, providerKeys[id].Value, providerKeys[id].Hosts); err != nil {
+			if rerr := s.removeProfile(context.WithoutCancel(ctx), name); rerr != nil {
+				log.Printf("profiles: remove %s after a failed copy: %v", name, rerr)
+			}
+			return api.CredentialProfile{}, fmt.Errorf("copy %s key from %s: %w", id, from, err)
+		}
 	}
 	for i, r := range copies {
 		r.Profile = name

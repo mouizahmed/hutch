@@ -551,6 +551,9 @@ func (s *store) deleteBox(id, why string) error {
 	if _, err := tx.Exec(`DELETE FROM boxes WHERE id = ?`, id); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(`DELETE FROM user_layer WHERE part = ?`, providerBoxRewritePart(id)); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`INSERT INTO events (ts, box_id, kind, message) VALUES (?, ?, ?, ?)`,
 		time.Now().UTC(), id, api.BoxRm, why); err != nil {
 		return err

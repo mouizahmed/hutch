@@ -58,6 +58,25 @@ func newTestServer(t *testing.T) *Server {
 	return s
 }
 
+func (s *Server) authSet(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+	var p api.AuthSetParams
+	if err := rpc.Decode(params, &p); err != nil {
+		return nil, err
+	}
+	rec, err := s.authRecordFor(&p)
+	if err != nil {
+		return nil, err
+	}
+	if rec.Profile, err = s.resolveProfile(p.Profile); err != nil {
+		return nil, err
+	}
+	if provider := providerForKey(builtinCredentialAdapters[rec.Adapter], rec.ID); rec.Kind == "api_key" && provider != "" {
+		err := s.storeProviderKey(ctx, rec.Profile, provider, p.APIKey, rec.Hosts)
+		return api.AuthEntry{Name: rec.ID, Adapter: rec.Adapter, Kind: rec.Kind, Profile: rec.Profile, Env: rec.Env, Hosts: rec.Hosts, Active: !rec.Slot}, err
+	}
+	return s.storeAuth(ctx, rec, p.APIKey)
+}
+
 func TestAuthSetAPIKeyProfilesAndEnv(t *testing.T) {
 	s := newTestServer(t)
 	ctx := context.Background()
@@ -139,9 +158,8 @@ func TestAuthSetAPIKeyProfilesAndEnv(t *testing.T) {
 	}
 
 	// Removing work's claude removes it from keysTable and authEnvForBox immediately.
-	rmRaw, _ := json.Marshal(api.AuthRmParams{Name: "claude", Profile: "work"})
-	if _, err := s.authRm(ctx, rmRaw, nil); err != nil {
-		t.Fatalf("authRm: %v", err)
+	if err := s.removeProviderKey(ctx, "work", "anthropic"); err != nil {
+		t.Fatalf("removeProviderKey: %v", err)
 	}
 	if envRemoved, _ := s.authEnvForBox([]string{"work:*"}); len(envRemoved) != 0 {
 		t.Fatalf("expected empty env after rm, got %v", envRemoved)
@@ -161,8 +179,9 @@ func TestAuthSetAPIKeyProfilesAndEnv(t *testing.T) {
 
 func TestAuthAPIKeyHostScope(t *testing.T) {
 	for _, a := range agents.Builtin().Sorted() {
-		if a.Name == githubAdapter {
-			continue // an account, not a profile's key
+		provider := providerForKey(a, a.Name)
+		if provider == "" {
+			continue // an account, not a provider's key
 		}
 		t.Run(a.Name, func(t *testing.T) {
 			s := newTestServer(t)
@@ -179,13 +198,16 @@ func TestAuthAPIKeyHostScope(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			idx := slices.IndexFunc(table.Logins, func(l keys.Login) bool { return l.Name == "default:auth/"+a.Name })
+			idx := slices.IndexFunc(table.Logins, func(l keys.Login) bool { return l.Name == "default:providers/"+provider })
 			if idx < 0 || !slices.Equal(table.Logins[idx].Hosts, want) {
-				t.Fatalf("keys table does not scope %s to %v", a.Name, want)
+				t.Fatalf("keys table does not scope %s to %v", provider, want)
 			}
-			// Explicit hosts survive; re-sealing with defaults narrows old broad records
+			if slices.ContainsFunc(table.Logins, func(l keys.Login) bool { return l.Name == "default:auth/"+a.Name }) {
+				t.Fatalf("keys table has a login for %s's own key", a.Name)
+			}
+			// Explicit hosts survive; re-sealing with defaults narrows old broad keys
 			// without changing the placeholder already installed in running boxes.
-			before, err := s.authSecrets(defaultProfile, a.Name)
+			before, err := s.providerKey(defaultProfile, provider)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -202,16 +224,15 @@ func TestAuthAPIKeyHostScope(t *testing.T) {
 			if _, err := s.authSet(context.Background(), raw, nil); err != nil {
 				t.Fatal(err)
 			}
-			rec, err := s.authRecord(defaultProfile, a.Name)
+			after, err := s.providerKey(defaultProfile, provider)
 			if err != nil {
 				t.Fatal(err)
 			}
-			after, err := s.authSecrets(defaultProfile, a.Name)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !slices.Equal(rec.Hosts, want) || !slices.Equal(before[0].Placeholders, after[0].Placeholders) {
+			if !slices.Equal(after.Hosts, want) || !slices.Equal(before.Placeholders, after.Placeholders) {
 				t.Fatal("re-seal did not narrow hosts while preserving placeholders")
+			}
+			if recs, _ := s.authRecords(defaultProfile); len(recs) != 0 {
+				t.Fatalf("sealing a key left records %v", recs)
 			}
 		})
 	}
@@ -551,12 +572,12 @@ func TestHTTPAuthSetAndRemove(t *testing.T) {
 		return r.StatusCode, b.String()
 	}
 	const orKey = "sk-or-v1-realsecret1234567890"
-	provider := `{"name":"openrouter","kind":"provider","protocol":"openai","base_url":"https://openrouter.ai/api/v1","api_key":"` + orKey + `"}`
+	provider := `{"name":"gateway","kind":"provider","protocol":"openai","base_url":"https://openrouter.ai/api/v1","api_key":"` + orKey + `"}`
 
-	if code, _ := do(reader, "POST", "/v1/auth", provider); code != http.StatusForbidden {
+	if code, _ := do(reader, "POST", "/v1/providers", provider); code != http.StatusForbidden {
 		t.Fatalf("non-admin POST = %d, want 403", code)
 	}
-	if code, body := do("", "POST", "/v1/auth", provider, "Cookie", sessionCookieName+"=x", "Origin", "https://evil.example"); code != http.StatusForbidden || !strings.Contains(body, "origin_forbidden") {
+	if code, body := do("", "POST", "/v1/providers", provider, "Cookie", sessionCookieName+"=x", "Origin", "https://evil.example"); code != http.StatusForbidden || !strings.Contains(body, "origin_forbidden") {
 		t.Fatalf("cross-origin cookie POST = %d %s, want 403 origin_forbidden", code, body)
 	}
 	for name, body := range map[string]string{
@@ -567,20 +588,20 @@ func TestHTTPAuthSetAndRemove(t *testing.T) {
 		"adapter":   `{"name":"nosuchagent","api_key":"sk-1234567890"}`,
 		"kind":      `{"name":"claude","kind":"oauth","api_key":"sk-1234567890"}`,
 	} {
-		if code, b := do(admin, "POST", "/v1/auth", body); code != http.StatusBadRequest {
+		if code, b := do(admin, "POST", "/v1/providers", body); code != http.StatusBadRequest {
 			t.Errorf("%s: POST = %d %s, want 400", name, code, b)
 		}
 	}
 
-	code, body := do(admin, "POST", "/v1/auth", provider)
-	if code != http.StatusOK || strings.Contains(body, "realsecret") || !strings.Contains(body, `"provider/openrouter"`) {
+	code, body := do(admin, "POST", "/v1/providers", provider)
+	if code != http.StatusCreated || strings.Contains(body, "realsecret") || !strings.Contains(body, `"gateway"`) {
 		t.Fatalf("POST provider = %d %s", code, body)
 	}
-	if code, body := do(admin, "POST", "/v1/auth", `{"name":"claude","api_key":"sk-ant-realsecret1234567890"}`); code != http.StatusOK || !strings.Contains(body, `"api_key"`) {
+	if code, body := do(admin, "PUT", "/v1/providers/anthropic/key", `{"api_key":"sk-ant-realsecret1234567890"}`); code != http.StatusOK || !strings.Contains(body, `"key_set":true`) {
 		t.Fatalf("POST claude key = %d %s", code, body)
 	}
-	_, status := do(admin, "GET", "/v1/auth/status", "")
-	if strings.Contains(status, "realsecret") || !strings.Contains(status, `"provider/openrouter"`) || !strings.Contains(status, `"openrouter.ai"`) {
+	_, status := do(admin, "GET", "/v1/providers", "")
+	if strings.Contains(status, "realsecret") || !strings.Contains(status, `"gateway"`) || !strings.Contains(status, `"openrouter.ai"`) {
 		t.Fatalf("status: %s", status)
 	}
 
@@ -590,7 +611,7 @@ func TestHTTPAuthSetAndRemove(t *testing.T) {
 	}
 	var or *keys.Login
 	for i := range logins {
-		if logins[i].Name == "default:provider/openrouter" {
+		if logins[i].Name == "default:provider/gateway" {
 			or = &logins[i]
 		}
 	}
@@ -606,24 +627,18 @@ func TestHTTPAuthSetAndRemove(t *testing.T) {
 		}
 	}
 
-	if code, _ := do(admin, "DELETE", "/v1/auth?kind=provider", ""); code != http.StatusBadRequest {
-		t.Errorf("DELETE without name = %d, want 400", code)
-	}
-	if code, _ := do(admin, "DELETE", "/v1/auth?name=openrouter&kind=bogus", ""); code != http.StatusBadRequest {
-		t.Errorf("DELETE bad kind = %d, want 400", code)
-	}
-	if code, _ := do(reader, "DELETE", "/v1/auth?name=openrouter&kind=provider", ""); code != http.StatusForbidden {
+	if code, _ := do(reader, "DELETE", "/v1/providers/gateway", ""); code != http.StatusForbidden {
 		t.Errorf("non-admin DELETE = %d, want 403", code)
 	}
-	if code, body := do(admin, "DELETE", "/v1/auth?name=openrouter&kind=provider", ""); code != http.StatusOK {
+	if code, body := do(admin, "DELETE", "/v1/providers/gateway", ""); code != http.StatusOK {
 		t.Fatalf("DELETE provider = %d %s", code, body)
 	}
-	if _, status := do(admin, "GET", "/v1/auth/status", ""); strings.Contains(status, "provider/openrouter") {
+	if _, status := do(admin, "GET", "/v1/providers", ""); strings.Contains(status, `"name":"gateway"`) {
 		t.Fatalf("provider still listed: %s", status)
 	}
 	logins, _ = s.authLogins()
 	for _, l := range logins {
-		if l.Name == "provider/openrouter" {
+		if l.Name == "default:provider/gateway" {
 			t.Fatal("provider login still in the proxy table")
 		}
 	}
@@ -666,7 +681,20 @@ func TestHTTPOAuthWizard(t *testing.T) {
 	defer prov.Close()
 
 	s := newTestServer(t)
-	s.authHTTPClient = prov.Client()
+	fixtureURL, err := url.Parse(prov.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.authHTTPClient = &http.Client{Transport: rtFunc(func(r *http.Request) (*http.Response, error) {
+		r = r.Clone(r.Context())
+		r.URL.Host = fixtureURL.Host
+		if strings.HasSuffix(r.URL.Path, "/device/code") {
+			r.URL.Path = "/device"
+		} else {
+			r.URL.Path = "/token"
+		}
+		return prov.Client().Transport.RoundTrip(r)
+	})}
 	token := func(scopes ...string) string {
 		raw, _ := json.Marshal(api.TokenCreateParams{Name: strings.Join(scopes, "-"), Scopes: scopes})
 		res, err := s.tokenCreate(t.Context(), raw, nil)
@@ -699,46 +727,24 @@ func TestHTTPOAuthWizard(t *testing.T) {
 		return r.StatusCode, b.String()
 	}
 	var start api.AuthOAuthStartResult
-	begin := func(body string) {
+	begin := func(path, body string) {
 		t.Helper()
-		code, b := do(admin, "POST", "/v1/auth/oauth", body)
+		code, b := do(admin, "POST", path, body)
 		if code != http.StatusOK {
-			t.Fatalf("POST /v1/auth/oauth = %d %s", code, b)
+			t.Fatalf("POST %s = %d %s", path, code, b)
 		}
 		start = api.AuthOAuthStartResult{}
 		json.Unmarshal([]byte(b), &start)
 	}
-	device := `{"adapter":"gh","flow":"device","client_id":"cid","device_url":"` + prov.URL + `/device","token_url":"` + prov.URL + `/token"}`
-
-	// gh is a login, not an agent, but the wizard offers it with its flow.
-	if code, b := do(admin, "GET", "/v1/auth/oauth", ""); code != http.StatusOK || !strings.Contains(b, `{"name":"gh","agent":false,"flow":"device"}`) {
-		t.Fatalf("GET /v1/auth/oauth = %d %s", code, b)
-	}
-	if code, _ := do(reader, "POST", "/v1/github/oauth", "{}"); code != http.StatusForbidden {
+	const githubOAuth = "/v1/github/oauth"
+	if code, _ := do(reader, "POST", githubOAuth, "{}"); code != http.StatusForbidden {
 		t.Fatalf("GitHub OAuth start without admin = %d", code)
 	}
-	if code, _ := do(reader, "POST", "/v1/auth/oauth", device); code != http.StatusForbidden {
-		t.Fatalf("non-admin start = %d, want 403", code)
-	}
-	if code, b := do("", "POST", "/v1/auth/oauth", device, "Cookie", sessionCookieName+"=x", "Origin", "https://evil.example"); code != http.StatusForbidden || !strings.Contains(b, "origin_forbidden") {
+	if code, b := do("", "POST", githubOAuth, "{}", "Cookie", sessionCookieName+"=x", "Origin", "https://evil.example"); code != http.StatusForbidden || !strings.Contains(b, "origin_forbidden") {
 		t.Fatalf("cross-origin cookie start = %d %s", code, b)
 	}
-	for name, body := range map[string]string{
-		"empty":     ``,
-		"adapter":   `{"adapter":"nosuch"}`,
-		"no oauth":  `{"adapter":"pi"}`,
-		"profile":   `{"adapter":"claude","profile":"../x"}`,
-		"gh in one": `{"adapter":"gh","profile":"default"}`,
-		"flow":      `{"adapter":"gh","flow":"implicit"}`,
-		"pkce url":  `{"adapter":"claude","flow":"pkce","client_id":"c","auth_url":"http://evil.example/a","token_url":"https://x/t"}`,
-	} {
-		if code, b := do(admin, "POST", "/v1/auth/oauth", body); code != http.StatusBadRequest {
-			t.Errorf("%s: start = %d %s, want 400", name, code, b)
-		}
-	}
-
 	// Device Flow: pending until approved, then sealed by hutchd's poller.
-	begin(device)
+	begin(githubOAuth, "{}")
 	if start.Flow != "device" || start.UserCode != "WXYZ-9876" {
 		t.Fatalf("device start = %+v", start)
 	}
@@ -776,7 +782,7 @@ func TestHTTPOAuthWizard(t *testing.T) {
 
 	// Cancel stops a pending Device Flow.
 	approved.Store(false)
-	begin(device)
+	begin(githubOAuth, "{}")
 	if code, b := do(admin, "DELETE", "/v1/auth/oauth/"+start.SessionID, ""); code != http.StatusOK || !strings.Contains(b, "true") {
 		t.Fatalf("cancel = %d %s", code, b)
 	}
@@ -789,8 +795,8 @@ func TestHTTPOAuthWizard(t *testing.T) {
 	if code, b := do(admin, "POST", "/v1/credential-profiles", `{"name":"work"}`); code != http.StatusCreated {
 		t.Fatalf("create work = %d %s", code, b)
 	}
-	begin(`{"adapter":"claude","profile":"work","flow":"pkce","client_id":"cid","auth_url":"` + prov.URL + `/authorize","token_url":"` + prov.URL + `/token","redirect_uri":"http://127.0.0.1:9999/cb"}`)
-	if start.Flow != "pkce" || !strings.HasPrefix(start.AuthorizeURL, prov.URL+"/authorize?") {
+	begin("/v1/providers/anthropic/oauth", `{"profile":"work"}`)
+	if start.Flow != "pkce" || start.AuthorizeURL == "" {
 		t.Fatalf("pkce start = %+v", start)
 	}
 	s.mu.Lock()
@@ -807,21 +813,20 @@ func TestHTTPOAuthWizard(t *testing.T) {
 		t.Fatalf("second complete = %d, want 404", code)
 	}
 
-	var def, work api.AuthStatusResult
-	_, status := do(admin, "GET", "/v1/auth/status", "")
+	var def, work api.ProvidersResult
+	_, status := do(admin, "GET", "/v1/providers", "")
 	json.Unmarshal([]byte(status), &def)
-	_, workStatus := do(admin, "GET", "/v1/credential-profiles/work/auth/status", "")
+	_, workStatus := do(admin, "GET", "/v1/providers?profile=work", "")
 	json.Unmarshal([]byte(workStatus), &work)
-	health := func(st api.AuthStatusResult, name string) string {
-		for _, e := range st.Entries {
-			if e.Name == name {
-				return e.Health
+	health := func(st api.ProvidersResult) string {
+		for _, provider := range st.Providers {
+			if provider.Name == "anthropic" && len(provider.SignIns) == 1 {
+				return provider.SignIns[0].Health
 			}
 		}
 		return ""
 	}
-	if def.Profile != "default" || health(def, "gh") != "" || health(def, "claude") != auth.HealthMissing ||
-		work.Profile != "work" || health(work, "claude") != auth.HealthValid || health(work, "gh") != "" {
+	if def.Profile != "default" || health(def) != "" || work.Profile != "work" || health(work) != auth.HealthValid {
 		t.Fatalf("status: default %s, work %s", status, workStatus)
 	}
 	for _, secret := range []string{"realdevicetoken", "pkce_real_access", "pkce_real_refresh"} {
@@ -960,8 +965,7 @@ func TestClaudeHostLogin(t *testing.T) {
 			claude = append(claude, e)
 		}
 	}
-	if len(claude) != 2 || claude[0].Kind != "api_key" || claude[0].Active ||
-		claude[1].Kind != "oauth" || !claude[1].Active || strings.Contains(string(stJSON), "real") {
+	if len(claude) != 1 || claude[0].Kind != "oauth" || !claude[0].Active || strings.Contains(string(stJSON), "real") {
 		t.Fatalf("status after login = %s", stJSON)
 	}
 	if env, err := s.authEnvForBox([]string{"default:claude"}); err != nil || len(env) != 0 {
@@ -1413,7 +1417,7 @@ func TestMultiProviderSimultaneousAPIKeys(t *testing.T) {
 		t.Fatalf("claude-granted env = %v (err=%v), want the Anthropic key", claudeEnv, err)
 	}
 
-	// Each slot is registered in authLogins with its own isolated host (HUTCH-212).
+	// Each provider's key is registered in authLogins with its own isolated host (HUTCH-212).
 	logins, err := s.authLogins()
 	if err != nil {
 		t.Fatal(err)
@@ -1423,16 +1427,19 @@ func TestMultiProviderSimultaneousAPIKeys(t *testing.T) {
 		byName[l.Name] = l
 	}
 	for _, tc := range seals {
-		l, ok := byName["default:auth/"+tc.name]
+		provider := providerForKey(builtinCredentialAdapters[strings.Split(tc.name, ":")[0]], tc.name)
+		l, ok := byName["default:providers/"+provider]
 		if !ok {
-			t.Fatalf("missing keys.Login for auth/%s", tc.name)
+			t.Fatalf("missing keys.Login for providers/%s", provider)
 		}
 		if !slices.Equal(l.Hosts, []string{tc.host}) {
 			t.Errorf("login %s hosts = %v, want [%s]", l.Name, l.Hosts, tc.host)
 		}
-		wantAdapter := "default:" + strings.Split(tc.name, ":")[0]
-		if l.Adapter != wantAdapter {
-			t.Errorf("login %s adapter = %q, want %q", l.Name, l.Adapter, wantAdapter)
+		if l.Adapter != providerGrant("default", provider) {
+			t.Errorf("login %s adapter = %q, want %q", l.Name, l.Adapter, providerGrant("default", provider))
+		}
+		if _, ok := byName["default:auth/"+tc.name]; ok {
+			t.Errorf("%s has a login of its own", tc.name)
 		}
 	}
 

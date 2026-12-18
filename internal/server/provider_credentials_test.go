@@ -159,8 +159,16 @@ func TestMigrateProviderCredentials(t *testing.T) {
 			t.Fatalf("%s provider = %+v, %v", row.id, r, err)
 		}
 		secs, err := s.authSecrets(defaultProfile, row.id)
-		if err != nil || len(secs) != 1 || secs[0].Real != "fixture-key-"+row.provider || !reflect.DeepEqual(secs[0].Placeholders, []string{"placeholder-" + row.id}) {
-			t.Fatalf("%s lost its key or placeholder: %v", row.id, err)
+		if err != nil || len(secs) != 1 || !reflect.DeepEqual(secs[0].Placeholders, []string{"placeholder-" + row.id}) {
+			t.Fatalf("%s lost its placeholder: %v", row.id, err)
+		}
+		if row.provider == "" && secs[0].Real != "fixture-key-" {
+			t.Fatalf("%s lost its key", row.id)
+		}
+		if row.provider != "" {
+			if key, err := s.providerKey(defaultProfile, row.provider); err != nil || key.Value != "fixture-key-"+row.provider || secs[0].Real != "" {
+				t.Fatalf("%s: provider key %q, alias key %q: %v", row.id, key.Value, secs[0].Real, err)
+			}
 		}
 		part, err := s.store.layerPart(authKeysPart(defaultProfile, row.id))
 		if err != nil || row.provider != "" && bytes.Contains(part.content, []byte("fixture-")) {
@@ -170,13 +178,8 @@ func TestMigrateProviderCredentials(t *testing.T) {
 	if key, err := s.providerKey("work", "anthropic"); err != nil || key.Value != "fixture-work-key" {
 		t.Fatalf("work key was not migrated independently: %v", err)
 	}
-	login, err := s.authLogins()
-	if err != nil {
-		t.Fatal(err)
-	}
-	i := slices.IndexFunc(login, func(l keys.Login) bool { return l.Name == "default:auth/pi:anthropic" })
-	if i < 0 || !slices.Equal(login[i].Hosts, []string{"api.anthropic.com"}) {
-		t.Fatal("winning key lost its provider host or gained the losing key's private host")
+	if key, err := s.providerKey(defaultProfile, "anthropic"); err != nil || !slices.Equal(key.Hosts, []string{"api.anthropic.com"}) {
+		t.Fatalf("winning key lost its provider host or gained the losing key's private host: %v", key.Hosts)
 	}
 	for agent, provider := range map[string]string{"claude": "anthropic", "agy": "google", "codex": "openai", "opencode": "openai"} {
 		part, err := s.store.layerPart(providerPart(defaultProfile, provider) + "login/" + agent + "/primary/files")
@@ -307,4 +310,124 @@ func stageChatGPTLogins(t *testing.T, s *Server, put map[string][]byte, now time
 		t.Fatal(err)
 	}
 	stageLegacyLogin(t, s, put, "opencode", openCodeFiles, "fixture@example.com")
+}
+
+// An upgrade runs the credential migrations in order: the selections are read
+// from the alias records before the aliases go, so no agent changes what it
+// uses, and a second start finds nothing to do.
+func TestStartupRetiresAliasesKeepingSelections(t *testing.T) {
+	dir := t.TempDir()
+	s, err := New(Config{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	put := map[string][]byte{}
+	for _, agent := range []string{"claude", "codex"} {
+		p := api.AuthSetParams{Name: agent, APIKey: "legacy-key-" + agent}
+		r, err := s.authRecordFor(&p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Updated = now
+		put[authRecordPart(defaultProfile, agent)], _ = json.Marshal(r)
+		put[authKeysPart(defaultProfile, agent)], _ = json.Marshal([]keys.Secret{{
+			Key: keys.Norm(r.Env), Real: p.APIKey, Placeholders: []string{"legacy-placeholder-" + agent},
+		}})
+	}
+	stageLegacyLogin(t, s, put, "claude", []guestproto.File{{
+		Path: "~/.claude/.credentials.json",
+		Data: []byte(`{"claudeAiOauth":{"accessToken":"fixture-claude-access","refreshToken":"fixture-claude-refresh"}}`),
+	}}, "Claude")
+	stageChatGPTLogins(t, s, put, now)
+	// Claude has chosen its sign-in beside its key; Codex has chosen nothing,
+	// so its key is the one in use.
+	put[profileParts(defaultProfile)+"active/claude"] = []byte(signInMethod)
+	if err := s.store.putLayerParts(put); err != nil {
+		t.Fatal(err)
+	}
+	// A box granted Claude's login, to be rewritten.
+	if err := s.store.ensureWorker("w1", "w1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.putBox(api.Box{ID: "b1", Worker: "w1", State: api.BoxAsleep}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.setBoxCredentials("b1", []string{"default:claude"}); err != nil {
+		t.Fatal(err)
+	}
+	// What a database from before the credential migrations looks like.
+	old, err := s.store.layerParts(profileParts(defaultProfile) + "default-provider/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	del := []string{providerMigrationPart, "migration/auth-selections", providerAliasMigrationPart}
+	for part := range old {
+		del = append(del, part)
+	}
+	if err := s.store.deleteLayerParts(del); err != nil {
+		t.Fatal(err)
+	}
+	s.keyProxy.Shutdown()
+	s.store.db.Close()
+
+	restart := func() {
+		t.Helper()
+		if s, err = New(Config{Dir: dir}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.keyProxy.Shutdown(); s.store.db.Close() })
+	}
+	restart()
+	for agent, want := range map[string]authMethod{"claude": signInMethod, "codex": apiKeyMethod} {
+		methods, active, err := s.authMethods(defaultProfile, builtinCredentialAdapters[agent])
+		if err != nil || active != want || len(methods) != 2 {
+			t.Fatalf("%s uses %q of %v after the upgrade, want %q: %v", agent, active, methods, want, err)
+		}
+	}
+	if recs, err := s.authRecords(defaultProfile); err != nil || len(recs) != 0 {
+		t.Fatalf("records left after the upgrade: %v, %v", recs, err)
+	}
+	if parts, err := s.store.layerParts(profileParts(defaultProfile) + "auth/"); err != nil || len(parts) != 0 {
+		t.Fatalf("auth parts left after the upgrade: %d, %v", len(parts), err)
+	}
+	logins, err := s.authLogins()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range logins {
+		if strings.HasPrefix(l.Name, "default:auth/") {
+			t.Fatalf("login %s left in the keys table", l.Name)
+		}
+	}
+	for provider, old := range map[string]string{"anthropic": "legacy-placeholder-claude", "openai": "legacy-placeholder-codex"} {
+		key, err := s.providerKey(defaultProfile, provider)
+		if err != nil || key.Value != "legacy-key-"+map[string]string{"anthropic": "claude", "openai": "codex"}[provider] || !slices.Contains(key.Placeholders, old) {
+			t.Fatalf("%s key after the upgrade: %v, old placeholder kept: %v", provider, err, slices.Contains(key.Placeholders, old))
+		}
+	}
+	if p, err := s.store.layerPart(providerBoxRewritePart("b1")); err != nil || p.version == 0 {
+		t.Fatalf("b1 not queued for its placeholder rewrite: %v", err)
+	}
+
+	// A second start changes nothing.
+	snapshot := func() map[string]int64 {
+		t.Helper()
+		parts, err := s.store.layerParts("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]int64{}
+		for name, p := range parts {
+			out[name] = int64(p.version)
+		}
+		return out
+	}
+	before := snapshot()
+	s.keyProxy.Shutdown()
+	s.store.db.Close()
+	restart()
+	if after := snapshot(); !reflect.DeepEqual(before, after) {
+		t.Fatalf("a second start changed the stored credentials:\nbefore %v\nafter  %v", before, after)
+	}
 }

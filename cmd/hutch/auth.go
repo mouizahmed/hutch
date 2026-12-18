@@ -212,16 +212,17 @@ GitHub accounts are apart from profiles: see hutch github.`,
 					}
 					continue
 				}
-				var entry api.AuthEntry
-				if err := rpc.Call(ctx, sess, api.AuthSet, api.AuthSetParams{
-					Name:    item.adapter,
-					Profile: profile,
-					Kind:    "api_key",
-					APIKey:  item.value,
-				}, &entry); err != nil {
-					return fmt.Errorf("import %s: %w", item.adapter, err)
+				provider, _, err := loginProvider(item.adapter)
+				if err != nil {
+					return err
 				}
-				fmt.Printf("  ✓ sealed %s (%s)\n", entry.Name, entry.Env)
+				var entry api.Provider
+				if err := rpc.Call(ctx, sess, api.ProviderKeyPut, api.ProviderRPCParams{
+					Name: provider, Profile: profile, APIKey: item.value,
+				}, &entry); err != nil {
+					return fmt.Errorf("import %s: %w", provider, err)
+				}
+				fmt.Printf("  ✓ sealed %s (%s)\n", entry.Name, entry.KeyEnv)
 			}
 			return nil
 		}),

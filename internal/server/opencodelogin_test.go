@@ -35,19 +35,16 @@ func TestOpenCodeChatGPTLogin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var oauthE, keyE, slotE *api.AuthEntry
+	var oauthE *api.AuthEntry
 	for i, e := range entries {
-		switch {
-		case e.Name == "opencode" && e.Kind == "oauth":
+		if e.Name == "opencode" && e.Kind == "oauth" {
 			oauthE = &entries[i]
-		case e.Name == "opencode" && e.Kind == "api_key":
-			keyE = &entries[i]
-		case e.Name == "opencode:openai":
-			slotE = &entries[i]
 		}
 	}
-	if keyE == nil || slotE == nil {
-		t.Fatalf("the sign-in dropped OpenCode's keys: key %v slot %v", keyE, slotE)
+	for _, provider := range []string{"anthropic", "openai"} {
+		if key, err := s.providerKey(defaultProfile, provider); err != nil || key.Value == "" {
+			t.Fatalf("the sign-in dropped OpenCode's %s key: %v", provider, err)
+		}
 	}
 	if oauthE == nil || oauthE.Account != "oc@example.com" || oauthE.Health != auth.HealthValid {
 		t.Fatalf("OpenCode's ChatGPT login = %+v, want a valid login for oc@example.com", oauthE)

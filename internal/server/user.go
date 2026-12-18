@@ -463,11 +463,18 @@ func (s *Server) pushLogin(ctx context.Context, profile, adapter string) {
 // pushLoginTo writes one login into a box, unless it has left the login's
 // profile since.
 func (s *Server) pushLoginTo(ctx context.Context, w *workerConn, box, login string) error {
-	defer s.loginWrites.lock(box)()
+	var changed bool
+	unlock := s.loginWrites.lock(box)
+	defer func() {
+		unlock()
+		if changed {
+			s.pushKeys(context.WithoutCancel(ctx), nil)
+		}
+	}()
 	if creds, err := s.store.boxCredentials(box); err != nil || !granted(creds, login) {
 		return err
 	}
-	files, err := s.boxFiles([]string{login})
+	files, changed, err := s.storedBoxFiles([]string{login})
 	if err != nil || len(files) == 0 {
 		return err
 	}
@@ -500,7 +507,14 @@ func (s *Server) refreshLogins(ctx context.Context, w *workerConn, box string) (
 // the profile it's in. Writes to one box are ordered, so the last one has its
 // latest profile.
 func (s *Server) writeLogins(ctx context.Context, w *workerConn, box string) error {
-	defer s.loginWrites.lock(box)()
+	var changed bool
+	unlock := s.loginWrites.lock(box)
+	defer func() {
+		unlock()
+		if changed {
+			s.pushKeys(context.WithoutCancel(ctx), nil)
+		}
+	}()
 	creds, err := s.store.boxCredentials(box)
 	if err != nil {
 		return err
@@ -511,11 +525,14 @@ func (s *Server) writeLogins(ctx context.Context, w *workerConn, box string) err
 	if err := s.boxKeys(ctx, w, box); err != nil {
 		return fmt.Errorf("point it at its keys proxy: %w", err)
 	}
-	files, err := s.boxFiles(creds)
-	if err != nil || len(files) == 0 {
+	files, changed, err := s.storedBoxFiles(creds)
+	if err != nil {
 		return err
 	}
-	return rpc.Call(ctx, w.sess, api.BoxFiles, api.FilesParams{ID: box, Files: guestproto.Files{Files: files}}, nil)
+	if err := s.writeFiles(ctx, w, box, files); err != nil {
+		return err
+	}
+	return s.finishProviderBoxRewrite(box)
 }
 
 // hasCommand reports whether a box has the program a command line starts with.

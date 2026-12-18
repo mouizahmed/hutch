@@ -175,8 +175,7 @@ func TestSeveralClaudeSignIns(t *testing.T) {
 	}
 
 	// Removing the active sign-in makes the other active, with the refreshed tokens.
-	raw, _ = json.Marshal(api.AuthRmParams{Name: "claude", Profile: "work", Account: "second@example.com"})
-	if _, err := m.s.authRm(ctx, raw, nil); err != nil {
+	if err := m.s.authRm(ctx, api.AuthRmParams{Name: "claude", Profile: "work", Account: "second@example.com"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := claudeSignIns(t, m.s, "work"); len(got) != 1 || !got["me@acme.example"] {
@@ -194,8 +193,7 @@ func TestSeveralClaudeSignIns(t *testing.T) {
 	}
 
 	// Removing the last one removes the sign-in.
-	raw, _ = json.Marshal(api.AuthRmParams{Name: "claude", Profile: "work", Account: "me@acme.example"})
-	if _, err := m.s.authRm(ctx, raw, nil); err != nil {
+	if err := m.s.authRm(ctx, api.AuthRmParams{Name: "claude", Profile: "work", Account: "me@acme.example"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := claudeSignIns(t, m.s, "work"); len(got) != 1 || got[""] {
@@ -388,8 +386,7 @@ func TestSeveralOpenCodeSignIns(t *testing.T) {
 		t.Fatalf("api-key: %v", err)
 	}
 
-	raw, _ = json.Marshal(api.AuthRmParams{Name: "opencode", Profile: "work", Account: "two@example.com"})
-	if _, err := m.s.authRm(ctx, raw, nil); err != nil {
+	if err := m.s.authRm(ctx, api.AuthRmParams{Name: "opencode", Profile: "work", Account: "two@example.com"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := accounts(); len(got) != 1 || !got["one@example.com"] {

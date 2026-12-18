@@ -831,7 +831,7 @@ func TestHTTPGitHub(t *testing.T) {
 		}
 	}
 	// Not in a credential profile.
-	if code := do(admin.Secret, "POST", "/v1/auth", map[string]any{"name": "gh", "api_key": aliceToken}, nil); code != http.StatusBadRequest {
+	if code := do(admin.Secret, "POST", "/v1/providers/gh/oauth", map[string]any{}, nil); code != http.StatusBadRequest {
 		t.Fatalf("gh in a profile = %d", code)
 	}
 
@@ -924,7 +924,7 @@ func TestUpgradeToGitHubAccounts(t *testing.T) {
 	if err := s.store.putLayerParts(put); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.storeAuth(t.Context(), authRecord{ID: "claude", Profile: "work", Kind: "api_key", Env: "ANTHROPIC_API_KEY", Hosts: []string{"api.anthropic.com"}}, "sk-ant-made-up"); err != nil {
+	if err := s.storeProviderKey(t.Context(), "work", "anthropic", "sk-ant-made-up", []string{"api.anthropic.com"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.store.db.Exec(`ALTER TABLE projects DROP COLUMN github`); err != nil {

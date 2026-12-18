@@ -68,7 +68,7 @@ func newMoveBoxes(t *testing.T) *moveBoxes {
 		"~/.claude/.credentials.json": `{"claudeAiOauth":{"accessToken":"sk-ant-oat01-personal-access-1","refreshToken":"sk-ant-ort01-personal-refresh-1"}}`,
 		"~/.claude.json":              `{"oauthAccount":{"emailAddress":"me@example.com"}}`,
 	})
-	if _, err := m.s.storeAuth(t.Context(), authRecord{ID: "opencode", Profile: "work", Kind: "api_key", Adapter: "opencode", Env: "ANTHROPIC_API_KEY", Hosts: []string{"api.anthropic.com"}}, "sk-ant-work-key-00001"); err != nil {
+	if err := m.s.storeProviderKey(t.Context(), "work", "anthropic", "sk-ant-work-key-00001", []string{"api.anthropic.com"}); err != nil {
 		t.Fatal(err)
 	}
 	return m
