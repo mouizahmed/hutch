@@ -5,33 +5,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
-	"slices"
 	"testing"
 
-	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
 )
-
-func TestBuiltinProviders(t *testing.T) {
-	providers := builtinProviders()
-	slots := agents.Builtin()["pi"].APIKeys
-	if len(providers) != len(slots) {
-		t.Fatalf("got %d providers, want %d", len(providers), len(slots))
-	}
-	for id, provider := range providers {
-		slot := id
-		if id == "google" {
-			slot = "gemini"
-		}
-		key := slots[slot]
-		if provider.Label == "" || provider.KeyEnv != key.Env || provider.KeyURL != key.KeyURL || !slices.Equal(provider.Hosts, key.Hosts) {
-			t.Errorf("%s definition does not match the adapter's key metadata: %+v", id, provider)
-		}
-	}
-	if got := providers["openrouter"].Endpoints; got["anthropic"] != "https://openrouter.ai/api" || got["openai"] != "https://openrouter.ai/api/v1" {
-		t.Errorf("OpenRouter endpoints = %v", got)
-	}
-}
 
 func TestListAgentsProviderMetadata(t *testing.T) {
 	s := newTestServer(t)

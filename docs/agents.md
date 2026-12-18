@@ -215,7 +215,7 @@ config = ["~/.myagent/config.toml"]           # copied by hutch user sync
 Optional metadata returned by `GET /v1/agents`:
 
 - `display_name` is the agent's user-facing name. `display_order` is a positive integer, with lower numbers first. The built-ins use 1–5.
-- `providers` maps native provider IDs to supported credential kinds, for example `providers = { anthropic = ["key", "sign-in"] }`.
+- `providers` maps built-in provider IDs to the credential kinds the agent supports natively, for example `providers = { anthropic = ["key", "sign-in"] }`.
 - `protocols` lists the wire protocols for generic endpoints, for example `protocols = ["anthropic", "openai"]`.
 
 For an agent that accepts multiple API keys, add an `[api_keys.<slot>]` table for each key, with its `env` and `hosts`. The console shows slots in declaration order. A slot can set an optional `label` for its row and a `key_url` for the **Get a key** link. By default, the row uses the slot name and has no link.
