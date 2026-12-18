@@ -9,37 +9,27 @@ const field =
   "h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3";
 const label = "mb-1.5 block text-[11.5px] font-medium text-ink-2";
 
-export interface ProviderPreset {
-  name: string;
-  protocol: "anthropic" | "openai";
-  baseURL: string;
-  header?: string | undefined;
-}
-
 /**
  * Adds a custom provider with its key, in a credential profile, on hutchd.
  * Boxes only ever get a placeholder; the proxy swaps the real key in on the way
- * out. Known keys (an agent's, a preset provider's, GitHub's) are typed inline
+ * out. Known keys (an agent's or GitHub's) are typed inline
  * on their row instead (InlineKeyInput), since their target is fixed.
  */
 export function SealAuthModal({
   profile,
-  initialProvider,
   onClose,
   onSealed,
 }: {
   profile: string;
-  initialProvider?: ProviderPreset | undefined;
   onClose: () => void;
   onSealed: (entry: AuthEntry) => void;
 }) {
-  const [name, setName] = useState(initialProvider?.name ?? "");
-  const [protocol, setProtocol] = useState<"anthropic" | "openai">(initialProvider?.protocol ?? "openai");
-  const [baseURL, setBaseURL] = useState(initialProvider?.baseURL ?? "");
-  const [header, setHeader] = useState(initialProvider?.header ?? "");
+  const [name, setName] = useState("");
+  const [protocol, setProtocol] = useState<"anthropic" | "openai">("openai");
+  const [baseURL, setBaseURL] = useState("");
+  const [header, setHeader] = useState("");
   const [key, setKey] = useState("");
   const { busy: submitting, error, run } = useAction();
-  const focusKey = Boolean(initialProvider);
 
   const target = name.trim();
   const ready = !!target && key.trim().length > 0 && baseURL.trim().length > 0;
@@ -85,7 +75,7 @@ export function SealAuthModal({
             onChange={(e) => setName(e.target.value)}
             placeholder="openrouter"
             className={field}
-            autoFocus={!focusKey}
+            autoFocus
           />
         </div>
         <div className="grid gap-4 sm:grid-cols-[160px_minmax(0,1fr)]">
@@ -109,7 +99,7 @@ export function SealAuthModal({
               id="auth-url"
               value={baseURL}
               onChange={(e) => setBaseURL(e.target.value)}
-              placeholder="https://openrouter.ai/api/v1"
+              placeholder="e.g. https://openrouter.ai/api/v1"
               className={field}
               inputMode="url"
             />
@@ -126,7 +116,6 @@ export function SealAuthModal({
             onChange={(e) => setKey(e.target.value)}
             className={field}
             autoComplete="new-password"
-            autoFocus={focusKey}
             spellCheck={false}
           />
         </div>
@@ -170,8 +159,8 @@ export function SealAuthModal({
 
 /**
  * InlineKeyInput is a row's "+": a password field with ✓ and ✕, for a key
- * whose target the row already fixes (an agent's key or key slot, a preset
- * provider, a GitHub token). seal sends it.
+ * whose target the row already fixes (an agent's key or key slot, or a GitHub
+ * token). seal sends it.
  */
 export function InlineKeyInput<T = AuthEntry>({
   label: what,
