@@ -125,6 +125,15 @@ A custom provider's list is its own model IDs. OpenCode and pi name a model with
 
 ### Custom providers
 
+In the console, open **Agents → Custom provider** and enter a name, protocol,
+HTTPS base URL, and API key. Use the base URL for the protocol your agent speaks.
+
+| Gateway | Anthropic base URL | OpenAI base URL |
+| --- | --- | --- |
+| OpenRouter | `https://openrouter.ai/api` | `https://openrouter.ai/api/v1` |
+| Vercel AI Gateway | `https://ai-gateway.vercel.sh` | `https://ai-gateway.vercel.sh/v1` |
+| DeepSeek | `https://api.deepseek.com/anthropic` | `https://api.deepseek.com` |
+
 With `--provider`, Pi requires `--model` with an ID in the provider's format, such as `openai/gpt-4o-mini` for OpenRouter. Hutch adds a `hutch-<name>` entry to `~/.pi/agent/models.json` with the provider URL, selected model, and a keys-proxy placeholder. Pi's built-in provider settings stay intact. Antigravity talks only to Google and refuses custom providers before creating a box or starting a terminal.
 
 ### Which boxes get which logins
