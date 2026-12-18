@@ -218,7 +218,7 @@ func (s *Server) doctorLogins(set agents.Set, prof, defaultAgent string) []api.C
 		c := capturedLoginCheck(a, files, secrets)
 		if c.Status == "ok" {
 			exp := s.inferExpiry(prof, a.Name, secrets)
-			switch auth.EvaluateHealth("oauth", exp, revoked[a.Name], now, authExpiringLead) {
+			switch auth.EvaluateHealth("oauth", exp, revoked[a.Name], now, expiringLead(a, secrets)) {
 			case auth.HealthRevoked:
 				c.Status, c.Detail, c.Fix = "fail", "OAuth refresh was refused by provider (invalid_grant)", "hutch login "+a.Name
 			case auth.HealthExpired:

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
@@ -396,5 +397,39 @@ func TestSeveralOpenCodeSignIns(t *testing.T) {
 	}
 	if l := login(); swaps(l, ph) != "made-up-access-acct-two" || l.SetHeaders["chatgpt-account-id"] != "acct-two" {
 		t.Fatalf("after removing: login = %+v", l)
+	}
+}
+
+// A sign-in hutchd refreshes itself is never reported expiring: its expiry
+// asks nothing of the user. One it can't refresh still is.
+func TestSelfRefreshingSignInIsNotExpiring(t *testing.T) {
+	m := newMoveBoxes(t)
+	exp := time.Now().Add(5 * time.Minute)
+	idToken := fakeJWT(map[string]any{"email": "a@example.com", "https://api.openai.com/auth": map[string]any{"chatgpt_account_id": "acct-a"}})
+	tok := &auth.Token{AccessToken: fakeJWT(map[string]any{"exp": exp.Unix()}), RefreshToken: "made-up-refresh-a", IDToken: idToken, ExpiresAt: exp}
+	if _, err := m.s.storeHostOAuthToken(t.Context(), &oauthSession{adapter: "codex", profile: "work", flow: agents.OAuthDevice}, tok); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := m.s.collectAuthStatus("work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Name == "codex" && e.Kind == "oauth" && (e.Health != auth.HealthValid || e.ExpiresAt.IsZero()) {
+			t.Fatalf("codex expiring in 5m: health %q, expires %v", e.Health, e.ExpiresAt)
+		}
+	}
+	set, err := m.s.adapters()
+	if err != nil {
+		t.Fatal(err)
+	}
+	refresh := []keys.Secret{{Key: keys.Norm("refresh_token"), Real: "r"}}
+	if got := expiringLead(set["claude"], nil); got != authExpiringLead {
+		t.Fatalf("without a refresh token: lead %v", got)
+	}
+	noURL := *set["claude"]
+	noURL.TokenURL = ""
+	if got := expiringLead(&noURL, refresh); got != authExpiringLead {
+		t.Fatalf("without a token URL: lead %v", got)
 	}
 }
