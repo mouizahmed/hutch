@@ -1637,7 +1637,8 @@ export function AgentsPage({
     [profile],
     "Failed to load logins",
   );
-  const loading = state.status === "loading" || !profile;
+  // Only the first load shows skeletons; a refresh after a change keeps the page.
+  const loading = (state.status === "loading" && !state.data) || !profile;
   const { providers = [], agents = [] } = state.data ?? {};
   const refreshAgents = async () => {
     await load();

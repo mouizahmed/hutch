@@ -190,7 +190,7 @@ export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogi
         ];
       });
       const selectedProvider = agent.default_provider || route?.provider || "";
-      const selectedCredential = options.find(o => o.value === selectedProvider + ":" + route?.credential);
+      const selectedCredential = options.find(o => o.value === `${selectedProvider}:${route?.credential ?? ""}`);
       const models = [...new Set((modelLists ?? []).flatMap(l => (l.models ?? []).filter(m => m.agents.includes(agent.name)).map(m => m.id)))].sort();
       if (agent.default_model && !models.includes(agent.default_model)) models.unshift(agent.default_model);
       return <div key={agent.name} className="rounded-[2px] border border-line bg-surface p-4">
