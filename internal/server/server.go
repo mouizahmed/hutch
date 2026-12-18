@@ -250,6 +250,9 @@ func New(cfg Config) (*Server, error) {
 	if err := s.migrateProviderCredentials(); err != nil {
 		return nil, fmt.Errorf("migrate provider credentials: %w", err)
 	}
+	if err := s.ensureProviderPlaceholders(); err != nil {
+		return nil, fmt.Errorf("provider key placeholders: %w", err)
+	}
 	go s.publish()
 	s.changed()
 	b, bcfg, err := loadBucket(cfg.Dir)

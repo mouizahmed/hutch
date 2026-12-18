@@ -154,28 +154,25 @@ func (s *Server) startThread(ctx context.Context, p api.ThreadParams, pick bool)
 // agent's, and then env.
 func (s *Server) withLogin(ctx context.Context, w *workerConn, box, agent string, set agents.Set, env, argv []string) ([]string, error) {
 	s.readyAgent(ctx, w, box, agent)
-	var unset, own []string
+	var unset []string
 	if agent != "" {
 		creds, err := s.store.boxCredentials(box)
 		if err != nil {
 			return nil, err
 		}
-		if unset, err = s.foreignAuthEnv(creds, agent, set); err != nil {
-			return nil, err
-		}
-		if own, err = s.ownAuthEnv(creds, agent); err != nil {
+		if unset, err = s.unusedProviderEnv(creds, set[agent]); err != nil {
 			return nil, err
 		}
 	}
-	if len(env) == 0 && len(unset) == 0 && len(own) == 0 {
+	if len(env) == 0 && len(unset) == 0 {
 		return argv, nil
 	}
 	pre := []string{"env"}
 	for _, n := range unset {
 		pre = append(pre, "-u", n)
 	}
-	// The agent's own keys, then the provider's: a custom provider still wins.
-	return slices.Concat(pre, own, env, argv), nil
+	// The provider's variables come after: a custom provider still wins.
+	return slices.Concat(pre, env, argv), nil
 }
 
 // thread is a box's thread as it last reported it.

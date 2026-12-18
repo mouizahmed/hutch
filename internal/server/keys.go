@@ -384,6 +384,13 @@ func (s *Server) activeKeyPlaceholder(creds []string, agent string) (string, err
 		if r.Kind != "api_key" || r.Adapter != agent {
 			continue
 		}
+		if r.Provider != "" {
+			key, err := s.providerKey(r.Profile, r.Provider)
+			if err != nil || len(key.Placeholders) == 0 {
+				return "", err
+			}
+			return key.Placeholders[0], nil
+		}
 		secs, err := s.authSecrets(r.Profile, r.ID)
 		if err != nil || len(secs) == 0 || len(secs[0].Placeholders) == 0 {
 			return "", err
@@ -405,6 +412,11 @@ func (s *Server) keysTable() (keys.Table, error) {
 	grants, err := s.store.allBoxCredentials()
 	if err != nil {
 		return keys.Table{}, err
+	}
+	for box, creds := range grants {
+		if grants[box], err = s.withProviderGrants(creds, set); err != nil {
+			return keys.Table{}, err
+		}
 	}
 	c, err := s.settings()
 	if err != nil {

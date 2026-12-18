@@ -460,7 +460,13 @@ func (s *Server) storeAuth(ctx context.Context, rec authRecord, apiKey string) (
 				}
 			}
 		}
-		updates[providerKeyPart(prof, rec.Provider)], _ = json.Marshal(providerKey{apiKey, hosts})
+		pk := providerKey{Value: apiKey, Hosts: hosts, Placeholders: slices.Clone(key.Placeholders)}
+		if len(pk.Placeholders) == 0 {
+			pk.Placeholders = []string{keys.Placeholder(apiKey)}
+		} else if key.Value != apiKey && keys.IsJWT(apiKey) {
+			pk.Placeholders = append([]string{keys.Placeholder(apiKey)}, pk.Placeholders...)
+		}
+		updates[providerKeyPart(prof, rec.Provider)], _ = json.Marshal(pk)
 		sec.Real = ""
 	}
 	updates[authRecordPart(prof, id)], _ = json.Marshal(rec)
@@ -643,19 +649,24 @@ func (s *Server) authLogins() ([]keys.Login, error) {
 			Secrets: secs,
 		})
 	}
-	return out, nil
+	providers, err := s.providerLogins()
+	return append(out, providers...), err
 }
 
 // authEnvForBox returns KEY=VALUE lines (with PLACEHOLDERS ONLY, never real keys)
-// to append to /etc/hutch/env for every API-key login granted to creds.
+// to append to /etc/hutch/env: one variable for each provider key creds give the
+// box, and one for each key of an adapter that declares no provider.
 func (s *Server) authEnvForBox(creds []string) ([]string, error) {
 	recs, err := s.grantedRecords(creds)
 	if err != nil {
 		return nil, err
 	}
-	var lines []string
+	lines, _, err := s.providerEnv(creds, nil)
+	if err != nil {
+		return nil, err
+	}
 	for _, r := range recs {
-		if r.Kind != "api_key" || r.Env == "" {
+		if r.Kind != "api_key" || r.Env == "" || r.Provider != "" {
 			continue
 		}
 		secs, err := s.authSecrets(r.Profile, r.ID)
@@ -665,79 +676,6 @@ func (s *Server) authEnvForBox(creds []string) ([]string, error) {
 		lines = append(lines, r.Env+"="+secs[0].Placeholders[0])
 		if r.BaseURL != "" && r.BaseURLEnv != "" {
 			lines = append(lines, r.BaseURLEnv+"="+r.BaseURL)
-		}
-	}
-	return lines, nil
-}
-
-// foreignAuthEnv names the variables /etc/hutch/env sets for creds' API-key
-// logins of agents other than agent, which agent's thread mustn't see: OpenCode's
-// ANTHROPIC_API_KEY would otherwise stop Claude Code at "use this API key?" and
-// take over from its own login. A variable agent's own login sets stays, and so
-// do logins of adapters that aren't agents.
-func (s *Server) foreignAuthEnv(creds []string, agent string, set agents.Set) ([]string, error) {
-	recs, err := s.grantedRecords(creds)
-	if err != nil {
-		return nil, err
-	}
-	own, foreign := map[string]bool{}, []string{}
-	for _, r := range recs {
-		if r.Kind != "api_key" || r.Env == "" {
-			continue
-		}
-		names := []string{r.Env}
-		if r.BaseURL != "" && r.BaseURLEnv != "" {
-			names = append(names, r.BaseURLEnv)
-		}
-		for _, n := range names {
-			other := set[r.Adapter]
-			if r.Adapter == agent {
-				own[n] = true
-			} else if other != nil && other.Agent() && !slices.Contains(foreign, n) {
-				foreign = append(foreign, n)
-			}
-		}
-	}
-	return slices.DeleteFunc(foreign, func(n string) bool { return own[n] }), nil
-}
-
-// ownAuthEnv is KEY=VALUE lines (placeholders only) for a launch of agent: the
-// variables its own API-key logins granted to creds set, where /etc/hutch/env
-// would give it another login's value. The file is box-wide and its last line
-// wins, and two agents can use the same variable: Codex's OPENAI_API_KEY and
-// OpenCode's openai slot, Antigravity's GEMINI_API_KEY and the gemini slots.
-// Without this a Codex thread would run on OpenCode's key. Among one agent's
-// logins the later ID wins, as in the file, so a declared slot
-// (opencode:anthropic) beats the agent's default key.
-func (s *Server) ownAuthEnv(creds []string, agent string) ([]string, error) {
-	recs, err := s.grantedRecords(creds)
-	if err != nil {
-		return nil, err
-	}
-	file, own := map[string]string{}, map[string]string{}
-	for _, r := range recs {
-		if r.Kind != "api_key" || r.Env == "" {
-			continue
-		}
-		secs, err := s.authSecrets(r.Profile, r.ID)
-		if err != nil || len(secs) == 0 || len(secs[0].Placeholders) == 0 {
-			continue
-		}
-		vars := map[string]string{r.Env: secs[0].Placeholders[0]}
-		if r.BaseURL != "" && r.BaseURLEnv != "" {
-			vars[r.BaseURLEnv] = r.BaseURL
-		}
-		for k, v := range vars {
-			file[k] = v
-			if r.Adapter == agent {
-				own[k] = v
-			}
-		}
-	}
-	var lines []string
-	for _, k := range slices.Sorted(maps.Keys(own)) {
-		if file[k] != own[k] {
-			lines = append(lines, k+"="+own[k])
 		}
 	}
 	return lines, nil
@@ -802,45 +740,13 @@ func (s *Server) validateThreadProvider(p api.ThreadParams) error {
 	if prof, err = s.resolveProfile(prof); err != nil {
 		return err
 	}
-	_, _, err = s.checkProvider(prof, cmp.Or(p.Agent, s.profileDefaultAgent(prof)), p.Provider, p.Model, set)
-	return err
-}
-
-// checkProvider finds a custom provider in a profile and checks agentName can use it.
-func (s *Server) checkProvider(profile, agentName, provider, model string, set agents.Set) (*authRecord, string, error) {
-	a := set[agentName]
+	agent := cmp.Or(p.Agent, s.profileDefaultAgent(prof))
+	a := set[agent]
 	if a == nil {
-		return nil, "", rpc.Errorf(rpc.Invalid, "unknown agent %q", agentName)
+		return rpc.Errorf(rpc.Invalid, "unknown agent %q", agent)
 	}
-	if a.NoCustomProviders {
-		return nil, "", rpc.Errorf(rpc.Invalid, "agent %s can't use a custom provider", agentName)
-	}
-	if agentName == "pi" && strings.TrimSpace(model) == "" {
-		return nil, "", rpc.Errorf(rpc.Invalid, "pi requires --model with --provider; use a model ID in the provider's format")
-	}
-	name := strings.TrimPrefix(strings.TrimSpace(provider), "provider/")
-	if !validAuthToken(name) {
-		return nil, "", rpc.Errorf(rpc.Invalid, "invalid provider name %q", provider)
-	}
-	id := "provider/" + name
-	s.keysMu.Lock()
-	defer s.keysMu.Unlock()
-	rec, err := s.authRecord(profile, id)
-	var secs []keys.Secret
-	if err == nil && rec != nil {
-		secs, err = s.authSecrets(profile, id)
-	}
-	if err != nil {
-		return nil, "", err
-	}
-	if rec == nil || rec.Kind != "provider" || len(secs) == 0 || len(secs[0].Placeholders) == 0 {
-		return nil, "", rpc.Errorf(rpc.Invalid, "no provider %q in credential profile %s: hutch auth provider add %s --profile %s --base-url ... --protocol anthropic|openai", name, profile, name, profile)
-	}
-	if len(a.Protocols) > 0 && !slices.Contains(a.Protocols, rec.Protocol) {
-		return nil, "", rpc.Errorf(rpc.Invalid, "agent %s speaks %s, which is incompatible with provider %s (%s)",
-			agentName, strings.Join(a.Protocols, "/"), name, rec.Protocol)
-	}
-	return rec, secs[0].Placeholders[0], nil
+	_, err = s.resolveProvider(prof, a, p.Provider, p.Model)
+	return err
 }
 
 type providerLaunch struct {
@@ -849,39 +755,66 @@ type providerLaunch struct {
 	model     string
 }
 
-// threadProvider validates the selection, grants it to the box, and prepares the
-// launch with the placeholder as its only provider credential.
+// threadProvider resolves where the thread sends its requests (see
+// resolveProvider), grants the box that provider, and prepares the launch
+// with the placeholder as its only provider credential.
 func (s *Server) threadProvider(ctx context.Context, box, agentName, provider, model string, set agents.Set) (providerLaunch, error) {
-	if provider == "" {
-		return providerLaunch{model: model}, nil
+	a := set[agentName]
+	if a == nil {
+		if provider == "" {
+			return providerLaunch{model: model}, nil
+		}
+		return providerLaunch{}, rpc.Errorf(rpc.Invalid, "unknown agent %q", agentName)
 	}
 	creds, err := s.store.boxCredentials(box)
 	if err != nil {
 		return providerLaunch{}, err
 	}
-	prof, err := s.resolveProfile(keys.GrantProfile(creds))
-	if err != nil {
+	prof := keys.GrantProfile(creds)
+	if prof == "" {
+		if provider == "" {
+			return providerLaunch{model: model}, nil
+		}
+		if prof, err = s.resolveProfile(""); err != nil {
+			return providerLaunch{}, err
+		}
+	} else if prof, err = s.resolveProfile(prof); err != nil {
 		return providerLaunch{}, err
 	}
-	if !keys.Granted(creds, profLogin(prof, "provider/"+strings.TrimPrefix(strings.TrimSpace(provider), "provider/"))) {
+	if name := strings.TrimPrefix(strings.TrimSpace(provider), "provider/"); name != "" &&
+		!keys.Granted(creds, profLogin(prof, "provider/"+name)) && !keys.Granted(creds, providerGrant(prof, name)) {
 		if err := s.allowGrant(ctx, prof); err != nil {
 			return providerLaunch{}, err
 		}
 	}
-	rec, ph, err := s.checkProvider(prof, agentName, provider, model, set)
+	choice, err := s.resolveProvider(prof, a, provider, model)
 	if err != nil {
 		return providerLaunch{}, err
 	}
-	id := rec.ID
-	name := strings.TrimPrefix(id, "provider/")
-	a := set[agentName]
-	// Ensure the box is granted this provider in keys.Table.
-	if login := rec.grantLogin(); !keys.Granted(creds, login) {
-		if err := s.addGrant(ctx, box, login); err != nil {
+	if choice.id == "" {
+		return providerLaunch{model: model}, nil
+	}
+	if choice.custom {
+		if !keys.Granted(creds, profLogin(prof, "provider/"+choice.id)) {
+			if err := s.allowGrant(ctx, prof); err != nil {
+				return providerLaunch{}, err
+			}
+		}
+		if login := choice.rec.grantLogin(); !keys.Granted(creds, login) {
+			if err := s.addGrant(ctx, box, login); err != nil {
+				return providerLaunch{}, err
+			}
+			s.pushKeys(ctx, nil)
+		}
+	} else {
+		if err := s.grantProvider(ctx, box, prof, choice.id, creds, set); err != nil {
 			return providerLaunch{}, err
 		}
-		s.pushKeys(ctx, nil)
 	}
+	if choice.native {
+		return nativeLaunch(a, choice, model)
+	}
+	rec, ph, name := choice.rec, choice.ph, choice.id
 	if agentName == "pi" {
 		return piProviderLaunch(name, strings.TrimSpace(model), rec, ph)
 	}

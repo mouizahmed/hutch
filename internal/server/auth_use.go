@@ -128,6 +128,12 @@ func (s *Server) authUse(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (
 	if err := rpc.Decode(raw, &p); err != nil {
 		return nil, err
 	}
+	if p.Provider != "" {
+		if p.Method != "" || p.Account != "" {
+			return nil, rpc.Errorf(rpc.Invalid, "a default provider replaces the method and account: pick one")
+		}
+		return s.useProvider(p)
+	}
 	if p.Account != "" {
 		p.Method = cmp.Or(p.Method, "sign-in")
 	}
@@ -298,4 +304,38 @@ func (s *Server) pushSelectedAuth(ctx context.Context, profile, agent string) {
 	if _, err := s.rewriteAuthBoxes(ctx, profile, agent); err != nil {
 		log.Printf("auth: update boxes for %s in %s: %v", agent, profile, err)
 	}
+}
+
+// useProvider makes p.Provider the default provider of agent p.Name. The
+// method that picks between its sign-in and key stays as it was.
+func (s *Server) useProvider(p api.AuthUseParams) (any, error) {
+	set, err := s.adapters()
+	if err != nil {
+		return nil, err
+	}
+	a := set[p.Name]
+	if a == nil || !a.Agent() {
+		return nil, rpc.Errorf(rpc.NotFound, "no agent %q", p.Name)
+	}
+	profile, err := s.resolveProfile(p.Profile)
+	if err != nil {
+		return nil, err
+	}
+	choice, err := s.resolveProvider(profile, a, p.Provider, "")
+	if err != nil {
+		return nil, err
+	}
+	s.keysMu.Lock()
+	defer s.keysMu.Unlock()
+	var method authMethod
+	if _, active, err := s.authMethods(profile, a); err != nil {
+		return nil, err
+	} else {
+		method = active
+	}
+	data, _ := json.Marshal(authSelection{Provider: choice.id, Method: method})
+	if _, _, err := s.store.putLayerPart(activeAuthPart(profile, p.Name), -1, data); err != nil {
+		return nil, err
+	}
+	return api.AuthUseResult{Profile: profile, Restart: []api.Thread{}}, nil
 }

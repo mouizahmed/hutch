@@ -1236,35 +1236,6 @@ func TestOAuthEndpointsPublicOnly(t *testing.T) {
 	}
 }
 
-// An agent's thread doesn't see another agent's API-key variables from
-// /etc/hutch/env (OpenCode's ANTHROPIC_API_KEY would stop Claude Code at "use
-// this key?"), but keeps its own (MOU-103).
-func TestForeignAuthEnv(t *testing.T) {
-	s := newTestServer(t)
-	ctx := context.Background()
-	for _, p := range []api.AuthSetParams{{Name: "opencode", APIKey: "sk-ant-api03-real-opencode-secret-1"}} {
-		raw, _ := json.Marshal(p)
-		if _, err := s.authSet(ctx, raw, nil); err != nil {
-			t.Fatalf("authSet %s: %v", p.Name, err)
-		}
-	}
-	set := agents.Builtin()
-	all := []string{"default:*"}
-	if got, err := s.foreignAuthEnv(all, "claude", set); err != nil || !slices.Equal(got, []string{"ANTHROPIC_API_KEY"}) {
-		t.Fatalf("claude: %q %v", got, err)
-	}
-	if got, _ := s.foreignAuthEnv(all, "opencode", set); len(got) != 0 {
-		t.Fatalf("opencode keeps its own key: %q", got)
-	}
-	raw, _ := json.Marshal(api.AuthSetParams{Name: "claude", APIKey: "sk-ant-api03-real-claude-secret-2"})
-	if _, err := s.authSet(ctx, raw, nil); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := s.foreignAuthEnv(all, "claude", set); len(got) != 0 {
-		t.Fatalf("claude's own API key stays: %q", got)
-	}
-}
-
 // hutch run --provider: the headless command gets the provider's environment and
 // arguments as a thread's does, without other agents' API-key variables (MOU-146).
 func TestHeadlessArgvProvider(t *testing.T) {
@@ -1311,14 +1282,21 @@ func TestHeadlessArgvProvider(t *testing.T) {
 }
 
 func TestCustomProviderRefusedBeforeBoxStarts(t *testing.T) {
-	for _, tt := range []struct{ agent, message string }{
-		{"agy", "agent agy can't use a custom provider"},
-		{"pi", "pi requires --model with --provider; use a model ID in the provider's format"},
+	for _, tt := range []struct{ agent, provider, message string }{
+		{"agy", "openrouter", "agent agy can't use provider openrouter"},
+		{"agy", "gw", "agent agy can't use a custom provider"},
+		{"pi", "gw", "pi requires --model with --provider; use a model ID in the provider's format"},
 	} {
-		t.Run(tt.agent, func(t *testing.T) {
+		t.Run(tt.agent+"/"+tt.provider, func(t *testing.T) {
 			s := newTestServer(t)
 			ctx := t.Context()
-			raw, err := json.Marshal(api.ThreadParams{Box: "test", Agent: tt.agent, Provider: "openrouter"})
+			if tt.provider == "gw" {
+				gw, _ := json.Marshal(api.AuthSetParams{Name: "gw", Kind: "provider", Protocol: "openai", BaseURL: "https://gw.example/v1", APIKey: "sk-gw-realsecret1234567890"})
+				if _, err := s.authSet(ctx, gw, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			raw, err := json.Marshal(api.ThreadParams{Box: "test", Agent: tt.agent, Provider: tt.provider})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1333,7 +1311,7 @@ func TestCustomProviderRefusedBeforeBoxStarts(t *testing.T) {
 			assertRefused(err)
 
 			_, status, err := s.createBoxWithThread(ctx, nil, createBoxHTTPRequest{
-				Thread: &createThreadOpts{Agent: tt.agent, Provider: "openrouter"},
+				Thread: &createThreadOpts{Agent: tt.agent, Provider: tt.provider},
 			})
 			assertRefused(err)
 			if status != http.StatusBadRequest {
@@ -1342,7 +1320,7 @@ func TestCustomProviderRefusedBeforeBoxStarts(t *testing.T) {
 
 			mcp := &tokenMCPBackend{s: s, tok: &api.APIToken{Scopes: []string{"boxes:write", "run"}}}
 			_, err = mcp.CreateBox(ctx, mcpserver.CreateBoxRequest{
-				ID: "rejected", Thread: &mcpserver.CreateBoxThread{Agent: tt.agent, Provider: "openrouter"},
+				ID: "rejected", Thread: &mcpserver.CreateBoxThread{Agent: tt.agent, Provider: tt.provider},
 			})
 			assertRefused(err)
 			if err := s.store.ensureWorker("w1", "w1"); err != nil {
@@ -1353,7 +1331,7 @@ func TestCustomProviderRefusedBeforeBoxStarts(t *testing.T) {
 			}
 			_, err = s.threadNew(ctx, raw, nil)
 			assertRefused(err)
-			_, err = mcp.RunAgent(ctx, mcpserver.RunAgentRequest{Box: "test", Agent: tt.agent, Provider: "openrouter", Prompt: "hi"})
+			_, err = mcp.RunAgent(ctx, mcpserver.RunAgentRequest{Box: "test", Agent: tt.agent, Provider: tt.provider, Prompt: "hi"})
 			assertRefused(err)
 		})
 	}
@@ -1409,16 +1387,17 @@ func TestMultiProviderSimultaneousAPIKeys(t *testing.T) {
 		}
 	}
 
-	// Scoped grant ["default:opencode"] gets only opencode's 4 slots, not pi:xai.
+	// Scoped grant ["default:opencode"] gets the keys of the providers it works from.
 	ocEnv, err := s.authEnvForBox([]string{"default:opencode"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ocEnv) != 4 {
-		t.Fatalf("opencode-granted env = %v, want 4 entries", ocEnv)
+	if len(ocEnv) != 5 {
+		t.Fatalf("opencode-granted env = %v, want 5 entries", ocEnv)
 	}
-	if claudeEnv, err := s.authEnvForBox([]string{"default:claude"}); err != nil || len(claudeEnv) != 0 {
-		t.Fatalf("claude-granted env = %v (err=%v), want empty", claudeEnv, err)
+	// A key any agent set is the provider's: Claude Code uses the Anthropic key opencode:anthropic set.
+	if claudeEnv, err := s.authEnvForBox([]string{"default:claude"}); err != nil || len(claudeEnv) != 1 || !strings.HasPrefix(claudeEnv[0], "ANTHROPIC_API_KEY=") {
+		t.Fatalf("claude-granted env = %v (err=%v), want the Anthropic key", claudeEnv, err)
 	}
 
 	// Each slot is registered in authLogins with its own isolated host (HUTCH-212).
@@ -1441,27 +1420,6 @@ func TestMultiProviderSimultaneousAPIKeys(t *testing.T) {
 		wantAdapter := "default:" + strings.Split(tc.name, ":")[0]
 		if l.Adapter != wantAdapter {
 			t.Errorf("login %s adapter = %q, want %q", l.Name, l.Adapter, wantAdapter)
-		}
-	}
-
-	// foreignAuthEnv keeps all opencode slots for opencode, and strips them for claude.
-	set, _ := s.adapters()
-	ocForeign, err := s.foreignAuthEnv([]string{"default:*"}, "opencode", set)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, ownVar := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "GEMINI_API_KEY"} {
-		if slices.Contains(ocForeign, ownVar) {
-			t.Errorf("opencode foreignAuthEnv stripped own var %s: %v", ownVar, ocForeign)
-		}
-	}
-	claudeForeign, err := s.foreignAuthEnv([]string{"default:*"}, "claude", set)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, foreignVar := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "GEMINI_API_KEY", "XAI_API_KEY"} {
-		if !slices.Contains(claudeForeign, foreignVar) {
-			t.Errorf("claude foreignAuthEnv missed %s: %v", foreignVar, claudeForeign)
 		}
 	}
 
@@ -1537,61 +1495,5 @@ hosts = ["foo.example.com"]
 	}
 	if string(foo["name"]) != `"foo"` || foo["label"] != nil || foo["key_url"] != nil {
 		t.Errorf("second slot = %s, want foo with optional fields omitted", foo)
-	}
-}
-
-// Two agents' keys can share a variable (Codex's OPENAI_API_KEY and OpenCode's
-// openai slot), and /etc/hutch/env is box-wide with the last line winning; a
-// thread's launch sets its own agent's value, so each runs on its own key.
-func TestOwnAuthEnvKeepsEachAgentOnItsOwnKey(t *testing.T) {
-	ctx := t.Context()
-	s, err := New(Config{Dir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	placeholder := map[string]string{}
-	for _, name := range []string{"codex", "opencode", "opencode:anthropic", "opencode:openai", "pi:openai", "agy", "opencode:gemini"} {
-		raw, _ := json.Marshal(api.AuthSetParams{Name: name, Kind: "api_key", APIKey: "sk-real-" + strings.ReplaceAll(name, ":", "-") + "-00000000"})
-		if _, err := s.authSet(ctx, raw, nil); err != nil {
-			t.Fatalf("authSet %s: %v", name, err)
-		}
-		secs, err := s.authSecrets(defaultProfile, name)
-		if err != nil || len(secs) == 0 || len(secs[0].Placeholders) == 0 {
-			t.Fatalf("authSecrets %s = %v, %v", name, secs, err)
-		}
-		placeholder[name] = secs[0].Placeholders[0]
-	}
-	box, err := s.authEnvForBox([]string{"default:*"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// resolve is what a launched agent sees: the box's env, then its launch's
-	// own lines, the later of each name winning.
-	resolve := func(agent string) map[string]string {
-		own, err := s.ownAuthEnv([]string{"default:*"}, agent)
-		if err != nil {
-			t.Fatal(err)
-		}
-		env := map[string]string{}
-		for _, l := range append(slices.Clone(box), own...) {
-			k, v, _ := strings.Cut(l, "=")
-			env[k] = v
-		}
-		return env
-	}
-	for _, tc := range []struct{ agent, env, login string }{
-		{"codex", "OPENAI_API_KEY", "codex"},
-		{"opencode", "OPENAI_API_KEY", "opencode:openai"},
-		{"pi", "OPENAI_API_KEY", "pi:openai"},
-		{"agy", "GEMINI_API_KEY", "agy"},
-		{"opencode", "GEMINI_API_KEY", "opencode:gemini"},
-		{"opencode", "ANTHROPIC_API_KEY", "opencode:anthropic"}, // a declared slot beats the default key
-	} {
-		if got := resolve(tc.agent)[tc.env]; got != placeholder[tc.login] {
-			t.Errorf("%s's %s = %q, want %s's %q", tc.agent, tc.env, got, tc.login, placeholder[tc.login])
-		}
-	}
-	if own, _ := s.ownAuthEnv([]string{"default:opencode"}, "codex"); len(own) != 0 {
-		t.Errorf("codex not granted, own env = %v, want none", own)
 	}
 }

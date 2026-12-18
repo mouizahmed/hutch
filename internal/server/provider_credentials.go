@@ -53,6 +53,9 @@ func providerPart(profile, provider string) string {
 type providerKey struct {
 	Value string   `json:"value"`
 	Hosts []string `json:"hosts"`
+	// Placeholders stand for Value in boxes: one per provider, whichever
+	// agent sends it. The first is the one boxes are given.
+	Placeholders []string `json:"placeholders,omitempty"`
 }
 
 func providerKeyPart(profile, provider string) string {

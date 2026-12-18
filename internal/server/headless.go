@@ -203,21 +203,17 @@ func (s *Server) headlessArgv(p api.RunParams, set agents.Set, launch providerLa
 	if err != nil {
 		return nil, err
 	}
-	unset, err := s.foreignAuthEnv(creds, p.Agent, set)
+	unset, err := s.unusedProviderEnv(creds, set[p.Agent])
 	if err != nil {
 		return nil, err
 	}
-	own, err := s.ownAuthEnv(creds, p.Agent)
-	if err != nil {
-		return nil, err
-	}
-	if len(launch.env) == 0 && len(unset) == 0 && len(own) == 0 {
+	if len(launch.env) == 0 && len(unset) == 0 {
 		return argv, nil
 	}
 	pre := []string{"env"}
 	for _, n := range unset {
 		pre = append(pre, "-u", n)
 	}
-	// The agent's own keys, then the provider's: a custom provider still wins.
-	return append(append(append(pre, own...), launch.env...), argv...), nil
+	// The provider's variables come after: a custom provider still wins.
+	return append(append(pre, launch.env...), argv...), nil
 }

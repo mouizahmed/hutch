@@ -878,7 +878,10 @@ type AuthRmParams struct {
 type AuthUseParams struct {
 	Name    string `json:"name"`
 	Profile string `json:"profile,omitempty"`
-	Method  string `json:"method"` // "sign-in" or "api-key"
+	Method  string `json:"method,omitempty"` // "sign-in" or "api-key"
+	// Provider makes it the agent's default provider in the profile: where its
+	// threads send requests when none names a provider.
+	Provider string `json:"provider,omitempty"`
 	// Account picks one of the agent's sign-ins by its account label.
 	// It implies the sign-in method.
 	Account string `json:"account,omitempty"`
