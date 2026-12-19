@@ -80,6 +80,16 @@ hutch auth rm anthropic --account me@example.com --profile work
 hutch auth rm anthropic --api-key --profile work
 ```
 
+A provider can hold several API keys in a profile, told apart by their last four characters. `hutch auth set` adds a key and makes it the one in use; the earlier keys stay. Boxes keep the same placeholder, so switching changes which real key the proxy sends and no box needs restarting:
+
+```sh
+hutch auth set anthropic --profile work
+hutch auth use anthropic --key a1b2 --profile work
+hutch auth rm anthropic --api-key --hint a1b2 --profile work   # without --hint, the key in use
+```
+
+Two different keys can't end in the same four characters. Removing the key in use switches to another, if one is left.
+
 Switching accounts updates running boxes. Claude, Codex and OpenCode can switch live; Antigravity may need its terminal restarted. Hutch reports affected terminals and `--restart` restarts them on their conversation picker. Open shells retain their original environment; sleeping boxes pick up changes on wake. The console's Providers section also manages accounts and keys.
 
 #### Move a box to another profile

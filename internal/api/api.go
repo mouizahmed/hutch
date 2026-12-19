@@ -71,6 +71,7 @@ const (
 	ProviderRm        = "provider.rm"
 	ProviderKeyPut    = "provider.key.put"
 	ProviderKeyRm     = "provider.key.rm"
+	ProviderKeyUse    = "provider.key.use"
 	ProviderOAuth     = "provider.oauth"
 	ProviderSignInRm  = "provider.signin.rm"
 	ProviderSignInUse = "provider.signin.use"
@@ -1033,17 +1034,21 @@ type ModelProvider struct {
 }
 
 // Provider is where model requests go, with the status of its credentials in
-// one profile. No secret is in it, nor any part of one.
+// one profile. No secret is in it beyond the last four characters of a key.
 type Provider struct {
 	Name   string `json:"name"`
 	Label  string `json:"label,omitempty"`
 	Custom bool   `json:"custom,omitempty"`
 	// KeySet is whether the profile holds an API key for the provider.
-	KeySet     bool      `json:"key_set"`
-	KeyUpdated time.Time `json:"key_updated,omitempty"`
-	KeyURL     string    `json:"key_url,omitempty"` // where to get a key (built-in)
-	KeyEnv     string    `json:"key_env,omitempty"` // the variable boxes see it in (built-in)
-	Hosts      []string  `json:"hosts,omitempty"`
+	KeySet  bool   `json:"key_set"`
+	KeyHint string `json:"key_hint,omitempty"` // the key in use: its last four characters
+	// Keys are every key the profile holds for the provider, told apart by
+	// their last four characters, one of them in use.
+	Keys       []ProviderKey `json:"keys,omitempty"`
+	KeyUpdated time.Time     `json:"key_updated,omitempty"`
+	KeyURL     string        `json:"key_url,omitempty"` // where to get a key (built-in)
+	KeyEnv     string        `json:"key_env,omitempty"` // the variable boxes see it in (built-in)
+	Hosts      []string      `json:"hosts,omitempty"`
 	// Protocol and BaseURL are a custom provider's.
 	Protocol string `json:"protocol,omitempty"`
 	BaseURL  string `json:"base_url,omitempty"`
@@ -1098,12 +1103,25 @@ type ProviderRPCParams struct {
 	Account    string `json:"account,omitempty"`
 	Provider   string `json:"provider,omitempty"`
 	APIKey     string `json:"api_key,omitempty"`
+	Hint       string `json:"hint,omitempty"`
 	BaseURL    string `json:"base_url,omitempty"`
 	Protocol   string `json:"protocol,omitempty"`
 	Header     string `json:"header,omitempty"`
 }
 
-// ProviderKeyParams seals a built-in provider's API key.
+// ProviderKey is one of a provider's API keys; no more of it than the end is shown.
+type ProviderKey struct {
+	Hint   string `json:"hint"`
+	Active bool   `json:"active"`
+}
+
+// ProviderKeyUseParams selects which of a provider's keys is in use.
+type ProviderKeyUseParams struct {
+	Hint    string `json:"hint"`
+	Profile string `json:"profile,omitempty"`
+}
+
+// ProviderKeyParams seals a provider's API key and makes it the one in use.
 type ProviderKeyParams struct {
 	APIKey  string `json:"api_key"` // real secret; sealed on hutchd, never returned
 	Profile string `json:"profile,omitempty"`

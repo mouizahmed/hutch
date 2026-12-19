@@ -98,9 +98,14 @@ func validAuthToken(s string) bool {
 	return true
 }
 
+// minAPIKeyLen is the shortest key Hutch seals. Real provider and GitHub
+// tokens are far longer, and a hint of the last four characters of anything
+// shorter would give away too much of it.
+const minAPIKeyLen = 12
+
 func validateAPIKeyValue(k string) error {
-	if len(k) < 8 {
-		return errors.New("api_key is too short (minimum 8 characters)")
+	if len(k) < minAPIKeyLen {
+		return fmt.Errorf("api_key is too short (minimum %d characters)", minAPIKeyLen)
 	}
 	for i := 0; i < len(k); i++ {
 		c := k[i]
@@ -281,7 +286,7 @@ func (s *Server) storeProvider(ctx context.Context, rec authRecord, apiKey strin
 func (s *Server) removeProvider(ctx context.Context, prof, name string) error {
 	id := "provider/" + name
 	s.keysMu.Lock()
-	err := s.store.deleteLayerParts([]string{authRecordPart(prof, id), authKeysPart(prof, id)})
+	err := s.store.deleteLayerParts([]string{authRecordPart(prof, id), authKeysPart(prof, id), providerSparePart(prof, name)})
 	s.keysMu.Unlock()
 	if err != nil {
 		return err

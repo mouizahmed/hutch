@@ -21,11 +21,12 @@ func (s *Server) providerRPC(handler func(http.ResponseWriter, *http.Request, *a
 			Profile string `json:"profile"`
 			Agent   string `json:"agent"`
 			Account string `json:"account"`
+			Hint    string `json:"hint"`
 		}
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return nil, rpc.Errorf(rpc.Invalid, "invalid parameters: %v", err)
 		}
-		q := url.Values{"profile": {p.Profile}, "agent": {p.Agent}, "account": {p.Account}}
+		q := url.Values{"profile": {p.Profile}, "agent": {p.Agent}, "account": {p.Account}, "hint": {p.Hint}}
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/?"+q.Encode(), bytes.NewReader(raw))
 		if err != nil {
 			return nil, err

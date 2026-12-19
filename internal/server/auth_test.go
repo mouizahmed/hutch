@@ -184,7 +184,7 @@ func TestProviderKeyHostScope(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			sealKey(t, s, "", id, "sk-fake-rotated-key-12345678")
+			sealKey(t, s, "", id, "sk-fake-rotated-key-87654321")
 			after, err := s.providerKey(defaultProfile, id)
 			if err != nil || !slices.Equal(before.Placeholders, after.Placeholders) {
 				t.Fatalf("re-seal changed the placeholders: %v, %v", err, after.Placeholders)

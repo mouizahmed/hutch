@@ -265,8 +265,11 @@ var apiOps = map[string]map[string]apiOp{
 		"delete": {summary: "Remove a custom provider and its key (admin)", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[authRemovedHTTPResponse]()},
 	},
 	"/v1/providers/{provider}/key": {
-		"put":    {summary: "Seal a provider's API key, one for every agent that uses the provider; the key is never returned (admin)", body: ty[api.ProviderKeyParams](), resp: ty[api.Provider]()},
-		"delete": {summary: "Remove a provider's API key (admin)", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[api.Provider]()},
+		"put":    {summary: "Seal an API key for a provider, one for every agent that uses it, and make it the one in use; the key is never returned (admin)", body: ty[api.ProviderKeyParams](), resp: ty[api.Provider]()},
+		"delete": {summary: "Remove one of a provider's API keys by its last four characters, or the one in use without a hint (admin)", query: []apiParam{q("profile", "Credential profile; empty is the default profile"), q("hint", "Last four characters of the key to remove; empty is the one in use")}, resp: ty[api.Provider]()},
+	},
+	"/v1/providers/{provider}/key/active": {
+		"put": {summary: "Select which of a provider's API keys is in use, by its last four characters (admin)", body: ty[api.ProviderKeyUseParams](), resp: ty[api.Provider]()},
 	},
 	"/v1/providers/{provider}/oauth": {
 		"post": {summary: "Start a sign-in to a provider through an agent that signs in to it; finish it with /v1/auth/oauth/{id} (admin)", body: ty[api.ProviderOAuthParams](), resp: ty[api.AuthOAuthStartResult]()},

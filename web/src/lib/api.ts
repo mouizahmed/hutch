@@ -723,7 +723,7 @@ export interface AuthEntry {
 }
 
 export interface Provider {
-  name: string; label?: string; custom?: boolean; key_set: boolean; key_url?: string;
+  name: string; label?: string; custom?: boolean; key_set: boolean; key_hint?: string; keys?: Array<{ hint: string; active: boolean }>; key_url?: string;
   base_url?: string; protocol?: string;
   sign_ins: Array<{ account?: string; agents: string[]; active: boolean; health: string }>;
   agents: Array<{ name: string; native: boolean; credentials?: string[] }>;
@@ -1631,6 +1631,12 @@ export class HutchAPI {
   }
   providerKey(name: string, profile: string, key: string) {
     return this.request<Provider>(`/v1/providers/${encodeURIComponent(name)}/key`, { method: "PUT", body: JSON.stringify({ profile, api_key: key }) });
+  }
+  useProviderKey(name: string, profile: string, hint: string) {
+    return this.request<Provider>(`/v1/providers/${encodeURIComponent(name)}/key/active`, { method: "PUT", body: JSON.stringify({ profile, hint }) });
+  }
+  removeProviderKey(name: string, profile: string, hint: string) {
+    return this.request<Provider>(`/v1/providers/${encodeURIComponent(name)}/key?${new URLSearchParams({ profile, hint })}`, { method: "DELETE" });
   }
   removeProvider(name: string, profile: string, key = false) {
     return this.request<Provider>(`/v1/providers/${encodeURIComponent(name)}${key ? "/key" : ""}${profileQuery(profile)}`, { method: "DELETE" });

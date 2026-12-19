@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
@@ -22,6 +21,7 @@ func (s *Server) registerProviderRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /v1/providers/{provider}", s.withMachineAuth("admin", s.httpProviderRm))
 	mux.HandleFunc("PUT /v1/providers/{provider}/key", s.withMachineAuth("admin", s.httpProviderKeyPut))
 	mux.HandleFunc("DELETE /v1/providers/{provider}/key", s.withMachineAuth("admin", s.httpProviderKeyRm))
+	mux.HandleFunc("PUT /v1/providers/{provider}/key/active", s.withMachineAuth("admin", s.httpProviderKeyUse))
 	mux.HandleFunc("POST /v1/providers/{provider}/oauth", s.withMachineAuth("admin", s.httpProviderOAuth))
 	mux.HandleFunc("DELETE /v1/providers/{provider}/sign-ins", s.withMachineAuth("admin", s.httpProviderSignInRemove))
 	mux.HandleFunc("PUT /v1/providers/{provider}/sign-ins/active", s.withMachineAuth("admin", s.httpProviderSignInUse))
@@ -58,7 +58,11 @@ func (s *Server) providerStatus(profile string) (api.ProvidersResult, error) {
 		if err != nil {
 			return api.ProvidersResult{}, err
 		}
-		out = append(out, api.Provider{Name: id, Label: bp.Label, KeySet: key.Value != "", KeyURL: bp.KeyURL, KeyEnv: bp.KeyEnv, Hosts: slices.Clone(bp.Hosts)})
+		spare, err := s.spareKeys(prof, id)
+		if err != nil {
+			return api.ProvidersResult{}, err
+		}
+		out = append(out, api.Provider{Name: id, Label: bp.Label, KeySet: key.Value != "", KeyHint: keyHint(key.Value), Keys: keyList(key.Value, spare), KeyURL: bp.KeyURL, KeyEnv: bp.KeyEnv, Hosts: slices.Clone(bp.Hosts)})
 	}
 	for _, r := range recs {
 		if r.Kind != "provider" {
@@ -68,7 +72,16 @@ func (s *Server) providerStatus(profile string) (api.ProvidersResult, error) {
 		if err != nil {
 			return api.ProvidersResult{}, err
 		}
-		out = append(out, api.Provider{Name: strings.TrimPrefix(r.ID, "provider/"), Custom: true, KeySet: len(secs) > 0, KeyUpdated: r.Updated,
+		active := ""
+		if len(secs) > 0 {
+			active = secs[0].Real
+		}
+		spare, err := s.spareKeys(prof, strings.TrimPrefix(r.ID, "provider/"))
+		if err != nil {
+			return api.ProvidersResult{}, err
+		}
+		hint := keyHint(active)
+		out = append(out, api.Provider{Name: strings.TrimPrefix(r.ID, "provider/"), Custom: true, KeySet: len(secs) > 0, KeyHint: hint, Keys: keyList(active, spare), KeyUpdated: r.Updated,
 			Hosts: slices.Clone(r.Hosts), Protocol: r.Protocol, BaseURL: publicProviderURL(r.BaseURL)})
 	}
 	agentCredentials := []api.AgentCredential{}
@@ -249,35 +262,32 @@ func (s *Server) httpProviderKeyPut(w http.ResponseWriter, r *http.Request, _ *a
 		}
 	}
 	if err == nil {
-		if builtin, ok := builtinProviderSpecs[name]; ok {
-			err = s.storeProviderKey(r.Context(), prof, name, value, slices.Clone(builtin.Hosts))
-		} else {
-			var rec *authRecord
-			s.keysMu.Lock()
-			rec, err = s.authRecord(prof, "provider/"+name)
-			s.keysMu.Unlock()
-			if err == nil && rec == nil {
-				err = rpc.Errorf(rpc.NotFound, "no provider %q", name)
-			}
-			if err == nil {
-				rec.Updated = time.Now().UTC()
-				err = s.storeProvider(r.Context(), *rec, value)
-			}
-		}
+		err = s.addProviderKey(r.Context(), prof, name, value)
 	}
 	s.answerProvider(w, http.StatusOK, prof, name, err)
 }
 
-// httpProviderKeyRm removes a provider's key, so no agent still has one.
+// httpProviderKeyUse makes one of a provider's keys the one in use.
+func (s *Server) httpProviderKeyUse(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	name := r.PathValue("provider")
+	p, err := decodeBody[api.ProviderKeyUseParams](r, false)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	prof, err := s.allowedProfile(r, p.Profile)
+	if err == nil {
+		err = s.useProviderKey(r.Context(), prof, name, p.Hint)
+	}
+	s.answerProvider(w, http.StatusOK, prof, name, err)
+}
+
+// httpProviderKeyRm removes the key with the given hint, or the one in use.
 func (s *Server) httpProviderKeyRm(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	name := r.PathValue("provider")
 	prof, err := s.allowedProfile(r, r.URL.Query().Get("profile"))
 	if err == nil {
-		if _, builtin := builtinProviderSpecs[name]; builtin {
-			err = s.removeProviderKey(r.Context(), prof, name)
-		} else {
-			err = s.removeCustomKey(r.Context(), prof, name)
-		}
+		err = s.removeKeyWithHint(r.Context(), prof, name, r.URL.Query().Get("hint"))
 	}
 	s.answerProvider(w, http.StatusOK, prof, name, err)
 }
@@ -434,6 +444,14 @@ func (s *Server) httpProviderSignInUse(w http.ResponseWriter, r *http.Request, _
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// keyHint is the last four characters of a key, enough to tell two keys apart.
+func keyHint(key string) string {
+	if len(key) < minAPIKeyLen {
+		return ""
+	}
+	return key[len(key)-4:]
 }
 
 // builtinProviderOrder lists the built-in providers with the three that have

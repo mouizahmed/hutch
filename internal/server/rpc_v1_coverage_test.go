@@ -35,6 +35,7 @@ var rpcV1Coverage = map[string]rpcCoverage{
 	api.ProviderRm:        viaRoute("DELETE /v1/providers/{provider}"),
 	api.ProviderKeyPut:    viaRoute("PUT /v1/providers/{provider}/key"),
 	api.ProviderKeyRm:     viaRoute("DELETE /v1/providers/{provider}/key"),
+	api.ProviderKeyUse:    viaRoute("PUT /v1/providers/{provider}/key/active"),
 	api.ProviderOAuth:     viaRoute("POST /v1/providers/{provider}/oauth"),
 	api.ProviderSignInRm:  viaRoute("DELETE /v1/providers/{provider}/sign-ins"),
 	api.ProviderSignInUse: viaRoute("PUT /v1/providers/{provider}/sign-ins/active"),

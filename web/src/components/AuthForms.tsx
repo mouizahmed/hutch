@@ -167,13 +167,23 @@ export function InlineKeyInput<T = AuthEntry>({
   label: what,
   seal,
   onSealed,
+  open: controlledOpen,
+  onOpenChange,
+  fill,
 }: {
   /** What the key is for, for the field's label. */
   label: string;
   seal: (key: string) => Promise<T>;
   onSealed: (sealed: T) => void;
+  /** Set both to let the parent open the field; the + button then isn't shown. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /** Stretch the field to its container, for a menu. */
+  fill?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [ownOpen, setOwnOpen] = useState(false);
+  const open = controlledOpen ?? ownOpen;
+  const setOpen = onOpenChange ?? setOwnOpen;
   const [key, setKey] = useState("");
   const { busy, error, run } = useAction();
   const close = () => {
@@ -181,6 +191,7 @@ export function InlineKeyInput<T = AuthEntry>({
     setKey("");
   };
   if (!open) {
+    if (controlledOpen !== undefined) return null;
     return (
       <button
         type="button"
@@ -205,8 +216,8 @@ export function InlineKeyInput<T = AuthEntry>({
   const iconButton =
     "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-surface-2 hover:text-ink disabled:opacity-45";
   return (
-    <form onSubmit={(e) => void submit(e)} className="flex flex-col items-end gap-1 max-sm:w-full" autoComplete="off">
-      <div className="flex items-center gap-1.5 max-sm:w-full">
+    <form onSubmit={(e) => void submit(e)} className={`flex flex-col items-end gap-1 max-sm:w-full ${fill ? "w-full" : ""}`} autoComplete="off">
+      <div className={`flex items-center gap-1.5 max-sm:w-full ${fill ? "w-full" : ""}`}>
         <input
           type="password"
           value={key}
@@ -219,7 +230,7 @@ export function InlineKeyInput<T = AuthEntry>({
           autoComplete="new-password"
           autoFocus
           spellCheck={false}
-          className="h-11 w-[220px] rounded-[2px] border border-line-2 bg-bg px-2.5 font-mono text-[12px] text-ink placeholder-ink-3 max-sm:min-w-0 max-sm:flex-1"
+          className={`h-11 rounded-[2px] text-[12px] border border-line-2 bg-bg px-2.5 font-mono text-ink placeholder-ink-3 max-sm:min-w-0 max-sm:flex-1 ${fill ? "min-w-0 flex-1" : "w-[220px]"}`}
         />
         <button type="submit" disabled={!key.trim() || busy} aria-label={`Seal ${what}`} title="Seal" className={iconButton}>
           {busy ? <LineSpinner /> : <Check className="h-5 w-5" />}

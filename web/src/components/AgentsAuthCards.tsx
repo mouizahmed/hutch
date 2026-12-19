@@ -45,16 +45,27 @@ function AccountMenu({
   onUse,
   onAdd,
   onRemove,
+  trigger,
+  noun = "accounts",
+  addLabel = "Add another account",
+  addForm,
 }: {
   label: string;
   accounts: AuthEntry[];
   disabled: boolean;
   removing: string | null;
   onUse: (account: string) => void;
-  onAdd: () => void;
+  onAdd?: () => void;
   onRemove: (entry: AuthEntry) => void;
+  /** The button's text; by default the number of accounts. */
+  trigger?: string;
+  noun?: string;
+  addLabel?: string;
+  /** What "add" opens inside the menu, in place of calling onAdd. */
+  addForm?: (done: () => void) => React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const [adding, setAdding] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -77,14 +88,14 @@ function AccountMenu({
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={`${label} accounts`}
-        onClick={() => setOpen((v) => !v)}
+        aria-label={`${label} ${noun}`}
+        onClick={() => { setOpen((v) => !v); setAdding(false); }}
         className={`inline-flex h-11 rounded-[2px] text-[12.5px] font-medium items-center gap-1.5 whitespace-nowrap border bg-bg px-2.5 text-ink hover:border-line-strong hover:bg-surface-2 max-sm:w-full max-sm:justify-between ${
           open ? "border-accent-line" : "border-line-2"
         }`}
       >
         <span className="flex min-w-0 items-center gap-1.5">
-          <span className="min-w-0 truncate sm:max-w-[240px]" title={accounts.find(a => a.active)?.account}>{accounts.find(a => a.active)?.account || "Account"}</span>
+          <span className="min-w-0 truncate sm:max-w-[240px]" title={accounts.find(a => a.active)?.account}>{trigger ?? (accounts.find(a => a.active)?.account || "Account")}</span>
           {accounts.length > 1 && <span className="shrink-0 text-ink-3">· {accounts.length}</span>}
         </span>
         <ChevronDown className="h-4 w-4 text-ink-2" />
@@ -92,7 +103,7 @@ function AccountMenu({
       {open && (
         <div className="absolute top-full right-0 z-30 mt-1 w-[340px] max-sm:inset-x-0 max-sm:w-auto rounded-[2px] border border-line-2 bg-bg shadow-lg">
           <div className="px-3.5 pt-2.5 pb-1 text-[11.5px] text-ink-3">{label}</div>
-          <div role="menu" className="pb-1">
+          <div role="menu" className={accounts.length ? "pb-1" : ""}>
             {accounts.map((entry) => (
               <div key={entry.account ?? ""} className="group flex items-center hover:bg-surface-2">
                 <button
@@ -120,20 +131,29 @@ function AccountMenu({
               </div>
             ))}
           </div>
-          <div className="border-t border-line py-1">
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setOpen(false);
-                onAdd();
-              }}
-              className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-[13px] text-ink hover:bg-surface-2"
-            >
-              <Plus className="h-4 w-4" />
-              Add another account
-            </button>
-          </div>
+          {addForm && adding && (
+            <div className="border-t border-line p-2">{addForm(() => { setAdding(false); setOpen(false); })}</div>
+          )}
+          {(onAdd || addForm) && !adding && (
+            <div className="border-t border-line py-1">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  if (addForm) {
+                    setAdding(true);
+                    return;
+                  }
+                  setOpen(false);
+                  onAdd?.();
+                }}
+                className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-[13px] text-ink hover:bg-surface-2"
+              >
+                <Plus className="h-4 w-4" />
+                {addLabel}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -167,14 +187,18 @@ export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogi
       </div>
       <div className="divide-y divide-line">{providers.map(p => {
         const signIn = p.agents.some(a => a.credentials?.includes("sign-in"));
+        const keys = p.keys ?? [];
         const accounts: AuthEntry[] = p.sign_ins.map(a => ({ name: p.name, kind: "oauth", health: a.health, active: a.active, ...(a.account ? {account: a.account} : {}), ...(a.agents[0] ? {adapter: a.agents[0]} : {}) }));
         return <div key={p.name} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
           <div className="flex min-w-0 items-center gap-2.5"><AgentIcon agent={p.name} className="h-5 w-5 shrink-0" /><div className="min-w-0"><div className="flex items-baseline gap-2 text-[13px] font-medium">{p.label || p.name} {p.custom && <span className="text-ink-3">· custom</span>}{p.key_url && <a href={p.key_url} target="_blank" rel="noreferrer" className="whitespace-nowrap text-[11.5px] font-normal text-ink-3">Get a key ↗</a>}</div>
           <div className="text-[11.5px] text-ink-3">{p.agents.map(a => display(a.name)).join(", ") || "No compatible agents"}</div></div></div>
           <div className="relative flex items-center gap-3 max-sm:w-full max-sm:gap-2">
-            <span className="text-[12px] text-ink-3">{p.key_set ? "Key set" : "No key"}</span>
-            <InlineKeyInput label={`${p.label || p.name} API key`} seal={key => api.providerKey(p.name, profile, key)} onSealed={() => void onChanged()} />
-            {p.key_set && <button type="button" aria-label={`Remove ${p.name} key`} disabled={!!busy} onClick={() => { if (window.confirm(`Remove the key for ${p.name}?`)) void act(p.name, () => api.removeProvider(p.name, profile, true)); }}><Trash2 className="h-5 w-5" /></button>}
+            <AccountMenu label={p.label || p.name} noun="keys" addLabel={p.key_set ? "Add another key" : "Add a key"} trigger={p.key_set ? (p.key_hint ? `…${p.key_hint}` : "Key set") : "No key"} disabled={!!busy} removing={busy}
+              addForm={done => <InlineKeyInput fill label={`${p.label || p.name} API key`} seal={key => api.providerKey(p.name, profile, key)}
+                onSealed={() => void onChanged()} open onOpenChange={o => { if (!o) done(); }} />}
+              accounts={keys.map(k => ({ name: p.name, kind: "api_key", health: "ok", active: k.active, account: k.hint }))}
+              onUse={hint => void act(p.name, () => api.useProviderKey(p.name, profile, hint))}
+              onRemove={entry => { if (window.confirm(`Remove the key ending …${entry.account} from ${p.name}?`)) void act(p.name, () => api.removeProviderKey(p.name, profile, entry.account ?? "")); }} />
             {signIn && (accounts.length ? <AccountMenu label={p.label || p.name} accounts={accounts} disabled={!!busy} removing={busy} onUse={account => void act(p.name, () => api.useProviderSignIn(p.name, profile, account, accounts.find(a => a.account === account)?.adapter))} onAdd={() => onLogin(p.name)} onRemove={entry => { if (window.confirm(`Remove sign-in ${entry.account || p.name}?`)) void act(p.name, () => api.removeProviderSignIn(p.name, profile, entry.account, entry.adapter)); }} /> : <button type="button" onClick={() => onLogin(p.name)} className="h-11 rounded-[2px] text-[12.5px] font-medium border border-line-2 text-ink hover:border-line-strong hover:bg-surface-2 whitespace-nowrap bg-bg px-3 max-sm:flex-1">Sign in</button>)}
             {p.custom && <button type="button" aria-label={`Remove provider ${p.name}`} disabled={!!busy} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-err-line hover:bg-err-bg hover:text-err disabled:opacity-45" onClick={() => { if (window.confirm(`Remove provider ${p.name}?`)) void act(p.name, () => api.removeProvider(p.name, profile)); }}><Trash2 className="h-5 w-5" /></button>}
           </div>

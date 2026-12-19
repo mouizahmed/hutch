@@ -104,10 +104,11 @@ GitHub accounts are apart from profiles: see hutch github.`,
 					for _, a := range p.Agents {
 						names = append(names, a.Name)
 					}
-					key := "-"
-					if p.KeySet {
-						key = "set"
+					var held []string
+					for _, k := range p.Keys {
+						held = append(held, "…"+k.Hint+map[bool]string{true: " (active)", false: ""}[k.Active])
 					}
+					key := cmp.Or(strings.Join(held, ", "), map[bool]string{true: "set", false: "-"}[p.KeySet])
 					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", p.Name, key, strings.Join(accounts, ", "), strings.Join(names, ", "), strings.Join(p.DefaultFor, ", "))
 				}
 			}); err != nil {
@@ -132,7 +133,7 @@ GitHub accounts are apart from profiles: see hutch github.`,
 		})}
 	statusCmd.Flags().BoolVar(&statusJSON, "json", false, "print as JSON")
 	var apiKeyStdin bool
-	setCmd := &cobra.Command{Use: "set <provider>", Short: "Seal a provider's API key on hutchd", Args: cobra.ExactArgs(1),
+	setCmd := &cobra.Command{Use: "set <provider>", Short: "Seal an API key for a provider on hutchd and use it; earlier keys stay for `auth use --key`", Args: cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			secret, err := readSecretInput(ctx, "API key for "+args[0]+": ", apiKeyStdin)
 			if err != nil {
@@ -147,7 +148,7 @@ GitHub accounts are apart from profiles: see hutch github.`,
 		})}
 	setCmd.Flags().BoolVar(&apiKeyStdin, "api-key-stdin", false, "read the API key from stdin")
 	var rmAPIKey bool
-	var rmAccount string
+	var rmAccount, rmHint string
 	rmCmd := &cobra.Command{Use: "rm <provider>", Short: "Remove a provider key or sign-in", Args: cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			method := api.ProviderSignInRm
@@ -157,7 +158,10 @@ GitHub accounts are apart from profiles: see hutch github.`,
 			if rmAPIKey && rmAccount != "" {
 				return errors.New("--account cannot be used with --api-key")
 			}
-			if err := rpc.Call(ctx, sess, method, api.ProviderRPCParams{Name: args[0], Profile: profile, Account: rmAccount}, nil); err != nil {
+			if rmHint != "" && !rmAPIKey {
+				return errors.New("--hint needs --api-key")
+			}
+			if err := rpc.Call(ctx, sess, method, api.ProviderRPCParams{Name: args[0], Profile: profile, Account: rmAccount, Hint: rmHint}, nil); err != nil {
 				return err
 			}
 			fmt.Printf("Removed credential for %s.\n", args[0])
@@ -165,9 +169,24 @@ GitHub accounts are apart from profiles: see hutch github.`,
 		})}
 	rmCmd.Flags().BoolVar(&rmAPIKey, "api-key", false, "remove the provider's API key")
 	rmCmd.Flags().StringVar(&rmAccount, "account", "", "remove this sign-in account")
+	rmCmd.Flags().StringVar(&rmHint, "hint", "", "with --api-key, remove the key ending in these four characters; empty is the one in use")
 	var restart bool
-	useCmd := &cobra.Command{Use: "use <provider> <account>", Short: "Select a provider's active sign-in", Args: cobra.ExactArgs(2),
+	var useKey string
+	useCmd := &cobra.Command{Use: "use <provider> [account]", Short: "Select a provider's active sign-in, or with --key its active API key", Args: cobra.RangeArgs(1, 2),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
+			if useKey != "" {
+				if len(args) != 1 {
+					return errors.New("--key takes a provider alone")
+				}
+				if err := rpc.Call(ctx, sess, api.ProviderKeyUse, api.ProviderRPCParams{Name: args[0], Hint: useKey, Profile: profile}, nil); err != nil {
+					return err
+				}
+				fmt.Printf("Selected the key ending …%s for %s.\n", useKey, args[0])
+				return nil
+			}
+			if len(args) != 2 {
+				return errors.New("name the account, or --key for an API key")
+			}
 			var res api.AuthUseResult
 			if err := rpc.Call(ctx, sess, api.ProviderSignInUse, api.ProviderRPCParams{Name: args[0], Account: args[1], Profile: profile}, &res); err != nil {
 				return err
@@ -177,6 +196,7 @@ GitHub accounts are apart from profiles: see hutch github.`,
 			return restartAgents(ctx, sess, res.Restart, restart, false, command)
 		})}
 	useCmd.Flags().BoolVar(&restart, "restart", false, "restart affected running terminals")
+	useCmd.Flags().StringVar(&useKey, "key", "", "select the API key ending in these four characters")
 
 	var importYes bool
 	importCmd := &cobra.Command{

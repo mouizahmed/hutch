@@ -783,10 +783,11 @@ hutch auth rm <provider> [flags]
 | --- | --- |
 | `--account <string>` | remove this sign-in account |
 | `--api-key` | remove the provider's API key |
+| `--hint <string>` | with `--api-key`, remove the key ending in these four characters; empty is the one in use |
 
 ### hutch auth set
 
-Seal a provider's API key on hutchd.
+Seal an API key for a provider on hutchd and use it; earlier keys stay for `auth use `--key``.
 
 ```text
 hutch auth set <provider> [flags]
@@ -822,14 +823,15 @@ hutch auth usage [flags]
 
 ### hutch auth use
 
-Select a provider's active sign-in.
+Select a provider's active sign-in, or with `--key` its active API key.
 
 ```text
-hutch auth use <provider> <account> [flags]
+hutch auth use <provider> [account] [flags]
 ```
 
 | Flag | |
 | --- | --- |
+| `--key <string>` | select the API key ending in these four characters |
 | `--restart` | restart affected running terminals |
 
 ### hutch config

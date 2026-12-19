@@ -57,6 +57,7 @@ func (s *Server) apiMux() rpc.Mux {
 		api.ProviderRm:        s.providerRPC(s.httpProviderRm, "provider"),
 		api.ProviderKeyPut:    s.providerRPC(s.httpProviderKeyPut, "provider"),
 		api.ProviderKeyRm:     s.providerRPC(s.httpProviderKeyRm, "provider"),
+		api.ProviderKeyUse:    s.providerRPC(s.httpProviderKeyUse, "provider"),
 		api.ProviderOAuth:     s.providerRPC(s.httpProviderOAuth, "provider"),
 		api.ProviderSignInRm:  s.providerRPC(s.httpProviderSignInRemove, "provider"),
 		api.ProviderSignInUse: s.providerRPC(s.httpProviderSignInUse, "provider"),

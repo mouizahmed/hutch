@@ -114,9 +114,12 @@ func TestAuthUseRewritesRunningBoxes(t *testing.T) {
 
 	selectProvider("key")
 	check("b1", true)
-	resp = request(http.MethodDelete, "/v1/providers/anthropic/key?profile=work", "", "admin")
-	if resp.Code != http.StatusOK {
-		t.Fatalf("remove key: %d %s", resp.Code, resp.Body)
+	// The profile holds a second Anthropic key; removing each in turn leaves none.
+	for range 2 {
+		resp = request(http.MethodDelete, "/v1/providers/anthropic/key?profile=work", "", "admin")
+		if resp.Code != http.StatusOK {
+			t.Fatalf("remove key: %d %s", resp.Code, resp.Body)
+		}
 	}
 	check("b1", false)
 	entries, err := m.s.collectAuthStatus("work")
