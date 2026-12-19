@@ -7,8 +7,8 @@ import { LineSpinner } from "./Loading";
 import { PixelCheck as Check, PixelClose as Close, PixelPlus as Plus } from "./PixelIcons";
 
 const field =
-  "h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3";
-const label = "mb-1.5 block text-[11.5px] font-medium text-ink-2";
+  "ui-field w-full border border-line-2 bg-bg px-3.5 font-mono text-ink placeholder-ink-3";
+const label = "mb-1.5 block text-ui-meta font-medium text-ink-2";
 
 /**
  * Adds a custom provider with its key, in a credential profile, on hutchd.
@@ -60,7 +60,7 @@ export function SealAuthModal({
       onClose={onClose}
     >
       <form onSubmit={(e) => void submit(e)} className="space-y-4" autoComplete="off">
-        <p className="text-[12.5px] text-ink-2">
+        <p className="text-ui-body text-ink-2">
           An OpenAI- or Anthropic-compatible endpoint, such as OpenRouter or a
           LiteLLM gateway. Start an agent on it with --provider. The key is
           sealed on hutchd and never shown again; boxes get a placeholder, and
@@ -133,7 +133,7 @@ export function SealAuthModal({
           />
         </div>
         {error && (
-          <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12.5px] text-err">
+          <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-ui-body text-err">
             {error}
           </div>
         )}
@@ -141,14 +141,14 @@ export function SealAuthModal({
           <button
             type="button"
             onClick={onClose}
-            className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
+            className="ui-button border border-line-2 px-4 text-ink-2 hover:border-line-strong hover:text-ink"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={!ready || submitting}
-            className="h-11 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+            className="ui-button-primary px-4 disabled:opacity-45"
           >
             {submitting ? "Sealing..." : "Add provider"}
           </button>
@@ -230,7 +230,7 @@ export function InlineKeyInput<T = AuthEntry>({
           autoComplete="new-password"
           autoFocus
           spellCheck={false}
-          className={`h-11 rounded-[2px] text-[12px] border border-line-2 bg-bg px-2.5 font-mono text-ink placeholder-ink-3 max-sm:min-w-0 max-sm:flex-1 ${fill ? "min-w-0 flex-1" : "w-[220px]"}`}
+          className={`ui-field border border-line-2 bg-bg px-2.5 font-mono text-ink placeholder-ink-3 max-sm:min-w-0 max-sm:flex-1 ${fill ? "min-w-0 flex-1" : "w-[220px]"}`}
         />
         <button type="submit" disabled={!key.trim() || busy} aria-label={`Seal ${what}`} title="Seal" className={iconButton}>
           {busy ? <LineSpinner /> : <Check className="h-5 w-5" />}
@@ -239,7 +239,7 @@ export function InlineKeyInput<T = AuthEntry>({
           <Close className="h-5 w-5" />
         </button>
       </div>
-      {error && <span className="max-w-[300px] text-right text-[11.5px] text-err">{error}</span>}
+      {error && <span className="max-w-[300px] text-right text-ui-meta text-err">{error}</span>}
     </form>
   );
 }

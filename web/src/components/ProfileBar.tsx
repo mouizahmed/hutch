@@ -13,9 +13,9 @@ import {
 } from "./PixelIcons";
 
 const iconButton =
-  "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-surface-2 hover:text-ink disabled:opacity-45";
+  "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-surface-2 hover:text-ink disabled:opacity-45";
 const field =
-  "h-9 w-full rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink placeholder-ink-3";
+  "ui-field w-full border border-line-2 bg-bg px-3 font-mono text-ink placeholder-ink-3";
 
 /**
  * ProfileBar is the Agents page's credential profile switcher: which profile's
@@ -91,7 +91,7 @@ export function ProfileBar({
     <div className="space-y-3 rounded-[2px] border border-line bg-surface px-5 py-3.5">
       {mode === "view" ? (
         <div className="flex flex-wrap items-center gap-2">
-          <span className="mr-1 text-[12.5px] font-medium text-ink">Profile</span>
+          <span className="mr-1 text-ui-body font-medium text-ink">Profile</span>
           <PixelSelect
             ariaLabel="Credential profile"
             value={selected}
@@ -106,9 +106,9 @@ export function ProfileBar({
             title={current?.default ? "Default profile" : "Make default profile"}
             disabled={busy || current?.default}
             onClick={() => void makeDefault()}
-            className={`${iconButton} ${current?.default ? "cursor-default text-accent disabled:opacity-100" : ""}`}
+            className={`${iconButton} ${current?.default ? "cursor-default disabled:opacity-100" : ""}`}
           >
-            {current?.default ? <StarFilled className="h-5 w-5" /> : <Star className="h-5 w-5" />}
+            {current?.default ? <StarFilled className="h-5 w-5 text-accent" /> : <Star className="h-5 w-5" />}
           </button>
           <button
             type="button"
@@ -144,7 +144,7 @@ export function ProfileBar({
         </div>
       ) : (
         <form onSubmit={(e) => void submit(e)} className="flex flex-wrap items-center gap-2" autoComplete="off">
-          <span className="mr-1 text-[12.5px] font-medium text-ink">{mode === "new" ? "New profile" : `Rename ${selected}`}</span>
+          <span className="mr-1 text-ui-body font-medium text-ink">{mode === "new" ? "New profile" : `Rename ${selected}`}</span>
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -176,7 +176,7 @@ export function ProfileBar({
             <Close className="h-5 w-5" />
           </button>
           {mode === "new" && copyFrom && (
-            <span className="basis-full text-[11.5px] text-ink-3">
+            <span className="basis-full text-ui-meta text-ink-3">
               Copies {copyFrom}&apos;s API keys, custom providers, default agent and models. Sign-ins aren&apos;t copied:
               sign in again in the new profile.
             </span>
@@ -184,7 +184,7 @@ export function ProfileBar({
         </form>
       )}
       {error && (
-        <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2 text-[12.5px] text-err">{error}</div>
+        <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2 text-ui-body text-err">{error}</div>
       )}
     </div>
   );

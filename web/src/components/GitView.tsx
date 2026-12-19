@@ -271,19 +271,19 @@ export function GitView({ box, wt, onWorktree, onStartThread, onBack, onWake, on
   };
 
   const btn =
-    "inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45";
+    "inline-flex ui-button-secondary items-center gap-1.5 px-4 disabled:opacity-45";
 
   return (
     <div className="flex w-full flex-col lg:h-[calc(100dvh-4rem)]">
-      <button type="button" onClick={onBack} className="mb-5 inline-flex shrink-0 self-start items-center gap-2 text-[13px] text-ink-2 hover:text-ink">
+      <button type="button" onClick={onBack} className="mb-5 inline-flex shrink-0 self-start items-center gap-2 text-ui-body text-ink-2 hover:text-ink">
         <ArrowLeft className="h-5 w-5" />
         {box.id}
       </button>
 
       <div className="mb-4 grid shrink-0 gap-3 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center">
-        <h1 className="text-[18px] font-medium tracking-[-0.01em]">Git</h1>
+        <h1 className="text-ui-title font-medium tracking-[-0.01em]">Git</h1>
         {status && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 font-mono text-[12px] text-ink-2 sm:col-span-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 font-mono text-ui-meta text-ink-2 sm:col-span-2">
             <WorktreePicker
               box={box}
               wt={wt}
@@ -362,7 +362,7 @@ export function GitView({ box, wt, onWorktree, onStartThread, onBack, onWake, on
             (prLoading && !pr ? (
               <span
                 aria-busy="true"
-                className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-3"
+                className="inline-flex ui-button items-center gap-1.5 border border-line-2 px-4 text-ink-3"
               >
                 <GitHub className="h-5 w-5" />
                 Pull request…
@@ -372,7 +372,7 @@ export function GitView({ box, wt, onWorktree, onStartThread, onBack, onWake, on
                 href={pr.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover"
+                className="inline-flex ui-button-primary items-center gap-1.5 px-4"
               >
                 <GitHub className="h-5 w-5" />
                 View PR #{pr.number}
@@ -383,7 +383,7 @@ export function GitView({ box, wt, onWorktree, onStartThread, onBack, onWake, on
                 disabled={!status || busy !== null}
                 title="Push this branch and open a pull request with gh"
                 onClick={() => setPrOpen(true)}
-                className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+                className="inline-flex ui-button-primary items-center gap-1.5 px-4 disabled:opacity-45"
               >
                 <GitHub className="h-5 w-5" />
                 Open PR
@@ -406,7 +406,7 @@ export function GitView({ box, wt, onWorktree, onStartThread, onBack, onWake, on
 
       {status?.operation && (
         <div className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-[2px] border border-warn bg-surface-2 px-3.5 py-2.5">
-          <span className="text-[12.5px] text-ink">
+          <span className="text-ui-body text-ink">
             {status.operation === "rebase" ? `Rebasing onto ${status.base ?? "the base"}` : `${status.operation.charAt(0).toUpperCase()}${status.operation.slice(1)} in progress`}
             {groups.conflicts.length > 0
               ? `: ${groups.conflicts.length} conflicted file${groups.conflicts.length === 1 ? "" : "s"}. Open Merge… to choose conflict by conflict, take a whole side, or edit it in Files and mark it resolved; then Continue.`
@@ -421,7 +421,7 @@ export function GitView({ box, wt, onWorktree, onStartThread, onBack, onWake, on
                   void run("abort", {}, "Aborted");
                 }
               }}
-              className="h-11 rounded-[2px] border border-err-line bg-err-bg px-4 text-[13px] text-err disabled:opacity-45"
+              className="ui-button border border-err-line bg-err-bg px-4 text-err disabled:opacity-45"
             >
               Abort
             </button>
@@ -429,7 +429,7 @@ export function GitView({ box, wt, onWorktree, onStartThread, onBack, onWake, on
               type="button"
               disabled={busy !== null || groups.conflicts.length > 0}
               onClick={() => void run("continue", {}, `Finished the ${status.operation}`)}
-              className="h-11 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+              className="ui-button-primary px-4 disabled:opacity-45"
             >
               Continue
             </button>
@@ -437,16 +437,16 @@ export function GitView({ box, wt, onWorktree, onStartThread, onBack, onWake, on
         </div>
       )}
       {status && (onBase || status.detached) && !status.operation && (
-        <div className="mb-4 shrink-0 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2.5 text-[12px] text-ink-2">
+        <div className="mb-4 shrink-0 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2.5 text-ui-meta text-ink-2">
           {status.detached
             ? "HEAD is detached. Create a branch before committing so the work has a name."
             : `You're on ${status.branch}, the default branch. A pull request needs its own branch: create one from the branch menu; uncommitted changes come along.`}
         </div>
       )}
       {actionError && (
-        <div className="mb-4 flex shrink-0 items-start justify-between gap-3 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 font-mono text-[11.5px] whitespace-pre-wrap text-err">
+        <div className="mb-4 flex shrink-0 items-start justify-between gap-3 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 font-mono text-ui-meta whitespace-pre-wrap text-err">
           <span>{actionError}</span>
-          <button type="button" onClick={() => setActionError(null)} className="shrink-0 font-sans text-[11.5px] underline">
+          <button type="button" onClick={() => setActionError(null)} className="shrink-0 font-sans text-ui-meta underline">
             Dismiss
           </button>
         </div>
@@ -461,7 +461,7 @@ export function GitView({ box, wt, onWorktree, onStartThread, onBack, onWake, on
           }}
         />
       ) : error ? (
-        <div className="rounded-[2px] border border-err-line bg-err-bg px-4 py-3 text-[12.5px] text-err">{error}</div>
+        <div className="rounded-[2px] border border-err-line bg-err-bg px-4 py-3 text-ui-body text-err">{error}</div>
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-[340px_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]">
           <div className="flex min-w-0 flex-col gap-4 lg:min-h-0">
@@ -471,7 +471,7 @@ export function GitView({ box, wt, onWorktree, onStartThread, onBack, onWake, on
                   <Tab
                     key={t}
                     id={t}
-                    className="inline-flex h-11 cursor-pointer items-center justify-center rounded-[2px] text-[13px] text-ink-2 outline-none data-focus-visible:bg-surface-2 data-hovered:text-ink data-selected:bg-accent-bg data-selected:font-medium data-selected:text-ink"
+                    className="inline-flex h-11 cursor-pointer items-center justify-center rounded-[2px] text-ui-body text-ink-2 outline-none data-focus-visible:bg-surface-2 data-hovered:text-ink data-selected:bg-accent-bg data-selected:font-medium data-selected:text-ink"
                   >
                     {t === "changes" ? `Changes${files.length ? ` ${files.length}${status?.truncated ? "+" : ""}` : ""}` : "History"}
                   </Tab>
@@ -502,14 +502,14 @@ export function GitView({ box, wt, onWorktree, onStartThread, onBack, onWake, on
               <button
                 type="button"
                 onClick={() => select("all")}
-                className={`flex w-full items-center justify-between border-b border-line px-3.5 py-2.5 text-left text-[12px] ${
+                className={`flex w-full items-center justify-between border-b border-line px-3.5 py-2.5 text-left text-ui-meta ${
                   selection.mode === "all" ? "bg-accent-bg text-ink" : "text-ink-2 hover:bg-surface-2"
                 }`}
               >
                 <span className="font-medium">All changes</span>
-                <span className="font-mono text-[11.5px] text-ink-3">{files.length} files</span>
+                <span className="font-mono text-ui-meta text-ink-3">{files.length} files</span>
               </button>
-              {files.length === 0 && !loading && <div className="p-3.5 text-[12px] text-ink-3">Working tree is clean.</div>}
+              {files.length === 0 && !loading && <div className="p-3.5 text-ui-meta text-ink-3">Working tree is clean.</div>}
               <Group
                 title="Conflicts"
                 pinned
@@ -560,7 +560,7 @@ export function GitView({ box, wt, onWorktree, onStartThread, onBack, onWake, on
                   { label: "+", title: "Stage", run: () => void run("stage", { paths: [f.path] }) },
                 ]}
               />
-              {status?.truncated && <div className="px-3.5 py-2 text-[11.5px] text-warn">Only the first 2000 files are listed.</div>}
+              {status?.truncated && <div className="px-3.5 py-2 text-ui-meta text-warn">Only the first 2000 files are listed.</div>}
               {files.length > 0 && !status?.operation && (
                 <div className="border-t border-line px-3.5 py-2">
                   <button
@@ -570,7 +570,7 @@ export function GitView({ box, wt, onWorktree, onStartThread, onBack, onWake, on
                       const msg = window.prompt("Stash every change, untracked files included. Name (optional):", "");
                       if (msg !== null) void run("stash", { message: msg }, "Stashed");
                     }}
-                    className="text-[12px] text-ink-2 hover:text-ink disabled:opacity-45"
+                    className="text-ui-meta text-ink-2 hover:text-ink disabled:opacity-45"
                   >
                     Stash all changes
                   </button>
@@ -876,8 +876,8 @@ function UpdateMenu({
               }}
               className="block w-full px-3.5 py-2.5 text-left hover:bg-surface-2"
             >
-              <span className="block text-[13px] text-ink">{title}</span>
-              <span className="block text-[11.5px] text-ink-3">{desc}</span>
+              <span className="block text-ui-body text-ink">{title}</span>
+              <span className="block text-ui-meta text-ink-3">{desc}</span>
             </button>
           ))}
         </div>
@@ -891,10 +891,10 @@ function WakeGate({ box, onWake }: { box: Box; onWake: () => Promise<void> }) {
   const [waking, setWaking] = useState(false);
   return (
     <div className="rounded-[2px] border border-line bg-surface p-8 text-center">
-      <div className="text-[13px] font-medium text-ink">
+      <div className="text-ui-body font-medium text-ink">
         Box <span className="font-mono">{box.id}</span> is {box.state}
       </div>
-      <p className="mt-1 text-[12.5px] text-ink-2">
+      <p className="mt-1 text-ui-body text-ink-2">
         Last reported: {box.changes ?? 0} changed files, {box.unpushed ?? 0} unpushed commits. Reading git needs the VM awake.
       </p>
       <button
@@ -910,7 +910,7 @@ function WakeGate({ box, onWake }: { box: Box; onWake: () => Promise<void> }) {
             }
           })()
         }
-        className="mt-4 inline-flex h-11 items-center gap-2 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-50"
+        className="mt-4 inline-flex ui-button-primary items-center gap-2 px-4 disabled:opacity-50"
       >
         <Play className="h-5 w-5" />
         {waking ? "Waking..." : "Wake & load changes"}
@@ -950,7 +950,7 @@ function StashList({
   if (stashes.length === 0) return null;
   return (
     <div className="border-t border-line">
-      <div className="px-3.5 pt-2.5 pb-1 text-[11.5px] font-medium tracking-wide text-ink-3 uppercase">
+      <div className="px-3.5 pt-2.5 pb-1 text-ui-meta font-medium tracking-wide text-ink-3 uppercase">
         Stashes <span className="font-mono">{stashes.length}</span>
       </div>
       {stashes.map((st) => {
@@ -964,9 +964,9 @@ function StashList({
               title={st.message}
               className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-3.5 text-left"
             >
-              <span className="w-4 shrink-0 text-center font-mono text-[11px] text-ink-3">{st.index}</span>
-              <span className="min-w-0 flex-1 truncate text-[12px] text-ink">{label}</span>
-              <span className="shrink-0 font-mono text-[11px] text-ink-3">{ago(st.time)}</span>
+              <span className="w-4 shrink-0 text-center font-mono text-ui-caption text-ink-3">{st.index}</span>
+              <span className="min-w-0 flex-1 truncate text-ui-meta text-ink">{label}</span>
+              <span className="shrink-0 font-mono text-ui-caption text-ink-3">{ago(st.time)}</span>
             </button>
             <span className="flex shrink-0 items-center gap-0.5">
               {(
@@ -981,7 +981,7 @@ function StashList({
                   title={title}
                   disabled={busy || !!status?.operation}
                   onClick={() => onRun(op, st.index, op === "stash-pop" ? "Popped the stash" : "Applied the stash")}
-                  className="inline-flex h-6 items-center rounded-[2px] border border-line-2 px-1.5 text-[11.5px] text-ink-2 hover:border-line-strong hover:text-ink disabled:opacity-45"
+                  className="inline-flex h-6 items-center rounded-[2px] border border-line-2 px-1.5 text-ui-meta text-ink-2 hover:border-line-strong hover:text-ink disabled:opacity-45"
                 >
                   {label2}
                 </button>
@@ -1054,23 +1054,23 @@ function CommitBox({
         placeholder={
           amend ? "New message (empty: keep it)" : `Commit message: ${staged} staged file${staged === 1 ? "" : "s"} to ${status?.branch ?? "HEAD"}`
         }
-        className="w-full rounded-[2px] border border-line-2 bg-bg p-2.5 text-[12.5px] text-ink placeholder-ink-3"
+        className="w-full rounded-[2px] border border-line-2 bg-bg p-2.5 text-ui-body text-ink placeholder-ink-3"
       />
       <div className="mt-2 flex items-center justify-between gap-2">
-        <span className="text-[11.5px] text-ink-3">
+        <span className="text-ui-meta text-ink-3">
           {amend ? "Adds what's staged to the last commit." : "Commits only what's staged."} ⌘/Ctrl+Enter
         </span>
         <button
           type="button"
           disabled={busy !== null || !!status?.operation || (!amend && (!message.trim() || staged === 0))}
           onClick={() => void commit()}
-          className="h-11 shrink-0 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+          className="ui-button-primary shrink-0 px-4 disabled:opacity-45"
         >
           {busy === "commit" || busy === "amend" ? "Saving..." : amend ? "Amend" : "Commit"}
         </button>
       </div>
       {status?.head_unpushed && !status.operation && (
-        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5 text-[12px]">
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5 text-ui-meta">
           <label className="flex items-center gap-2 text-ink-2" title="Only offered while the last commit isn't pushed">
             <input
               type="checkbox"
@@ -1138,7 +1138,7 @@ function DiffPane({
   return (
     <div className="flex max-h-[75vh] min-w-0 flex-col overflow-hidden rounded-[2px] border border-line bg-surface lg:max-h-none lg:min-h-0">
       <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-3.5 py-2">
-        <span className="truncate font-mono text-[11.5px] text-ink-2">
+        <span className="truncate font-mono text-ui-meta text-ink-2">
           {selection.mode === "all"
             ? "All changes against HEAD"
             : selection.mode === "stash"
@@ -1146,7 +1146,7 @@ function DiffPane({
               : `${selection.path} · ${selection.mode}`}
         </span>
         {diff?.text && (
-          <button type="button" onClick={() => void copyPatch()} className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] text-ink-2 hover:text-ink">
+          <button type="button" onClick={() => void copyPatch()} className="inline-flex shrink-0 items-center gap-1.5 text-ui-meta text-ink-2 hover:text-ink">
             {copied ? <Check className="h-5 w-5 text-ok" /> : <Copy className="h-5 w-5" />}
             {copied ? "Copied" : "Copy patch"}
           </button>
@@ -1168,7 +1168,7 @@ function DiffPane({
           onFileAction={onFileAction}
         />
       ) : (
-        <div className="p-6 text-[12.5px] text-ink-3">No differences.</div>
+        <div className="p-6 text-ui-body text-ink-3">No differences.</div>
       )}
     </div>
   );
@@ -1207,11 +1207,11 @@ function Group({
   return (
     <div className="border-b border-line last:border-b-0">
       <div className="flex items-center justify-between px-3.5 pt-2.5 pb-1">
-        <span className="text-[11.5px] font-medium tracking-wide text-ink-3 uppercase">
+        <span className="text-ui-meta font-medium tracking-wide text-ink-3 uppercase">
           {title} <span className="font-mono">{files.length}</span>
         </span>
         {header && (
-          <button type="button" onClick={header.run} className="text-[11.5px] text-ink-2 hover:text-ink">
+          <button type="button" onClick={header.run} className="text-ui-meta text-ink-2 hover:text-ink">
             {header.label}
           </button>
         )}
@@ -1228,7 +1228,7 @@ function Group({
               type="button"
               onClick={() => onSelect(mode, f.path)}
               title={f.orig_path ? `${f.orig_path} → ${f.path}` : f.path}
-              className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-3.5 text-left font-mono text-[11.5px]"
+              className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-3.5 text-left font-mono text-ui-meta"
             >
               <span className={`w-4 shrink-0 text-center font-semibold ${letterColor(c)}`}>{letter(c)}</span>
               <span className="truncate text-ink">{f.path}</span>
@@ -1246,7 +1246,7 @@ function Group({
                   title={a.title ?? a.label}
                   aria-label={`${a.title ?? a.label} ${f.path}`}
                   onClick={a.run}
-                  className={`inline-flex h-6 min-w-6 items-center justify-center rounded-[2px] px-1 font-mono text-[11.5px] ${pinned ? "border border-line-2 px-1.5 font-sans" : ""} ${
+                  className={`inline-flex h-6 min-w-6 items-center justify-center rounded-[2px] px-1 font-mono text-ui-meta ${pinned ? "border border-line-2 px-1.5 font-sans" : ""} ${
                     a.danger ? "text-ink-2 hover:bg-err-bg hover:text-err" : "text-ink-2 hover:bg-surface-3 hover:text-ink"
                   }`}
                 >
@@ -1411,7 +1411,7 @@ function WorktreePicker({
       >
         <Folder className="h-5 w-5 text-ink-2" />
         <span className="max-w-[200px] truncate">{wt ? folderName(wt) : "main checkout"}</span>
-        {!wt && extra > 0 && <span className="font-mono text-[11px] text-ink-3">+{extra}</span>}
+        {!wt && extra > 0 && <span className="font-mono text-ui-caption text-ink-3">+{extra}</span>}
         <ChevronDown className="h-5 w-5 text-ink-2" />
       </button>
       {open && (
@@ -1432,9 +1432,9 @@ function WorktreePicker({
                   }}
                   placeholder="Branch for the new worktree"
                   aria-label="Branch for the new worktree"
-                  className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3 focus:border-accent-line focus:outline-none"
+                  className="ui-field w-full border border-line-2 bg-bg px-3.5 font-mono text-ink placeholder-ink-3 focus:border-accent-line focus:outline-none"
                 />
-                <p className="mt-1.5 px-1 text-[11.5px] text-ink-3">
+                <p className="mt-1.5 px-1 text-ui-meta text-ink-3">
                   A second checkout under /workspace/.hutch/worktrees, sharing the repository. Dependencies aren't installed there yet.
                 </p>
               </div>
@@ -1447,10 +1447,10 @@ function WorktreePicker({
                         <button key={from} type="button" disabled={working} onClick={() => void add(q, true, from)} className={`${row} items-start py-2 hover:bg-surface-2`}>
                           <Plus className="mt-0.5 h-5 w-5 shrink-0 text-ink-2" />
                           <span className="min-w-0">
-                            <span className="block truncate text-[12px] text-ink">
+                            <span className="block truncate text-ui-meta text-ink">
                               Create <span className="font-mono">{q}</span>
                             </span>
-                            <span className="block text-[11.5px] text-ink-3">from {from}</span>
+                            <span className="block text-ui-meta text-ink-3">from {from}</span>
                           </span>
                         </button>
                       ))}
@@ -1471,8 +1471,8 @@ function WorktreePicker({
                         className={`${row} h-11 hover:bg-surface-2`}
                       >
                         <Branch className="h-5 w-5 shrink-0 text-ink-3" />
-                        <span className={`min-w-0 flex-1 truncate font-mono text-[12px] ${b.remote ? "text-ink-2" : "text-ink"}`}>{b.name}</span>
-                        <span className="shrink-0 text-[11px] text-ink-3">
+                        <span className={`min-w-0 flex-1 truncate font-mono text-ui-meta ${b.remote ? "text-ink-2" : "text-ink"}`}>{b.name}</span>
+                        <span className="shrink-0 text-ui-caption text-ink-3">
                           {there ? `in ${there.main ? "main checkout" : folderName(there.path)}` : b.remote ? "on origin" : ""}
                         </span>
                       </button>
@@ -1481,7 +1481,7 @@ function WorktreePicker({
                 )}
               </div>
               <div className="border-t border-line px-4 py-2">
-                <button type="button" onClick={() => setAdding(false)} className="text-[12px] text-ink-2 hover:text-ink">
+                <button type="button" onClick={() => setAdding(false)} className="text-ui-meta text-ink-2 hover:text-ink">
                   Back to worktrees
                 </button>
               </div>
@@ -1507,8 +1507,8 @@ function WorktreePicker({
                         >
                           {here ? <Check className="h-5 w-5 shrink-0 text-accent-ink" /> : <span className="w-4 shrink-0" />}
                           <span className="min-w-0 flex-1">
-                            <span className="block truncate text-[12.5px] text-ink">{w.main ? "Main checkout" : w.outside ? w.abs : folderName(w.path)}</span>
-                            <span className="block truncate font-mono text-[11.5px] text-ink-3">
+                            <span className="block truncate text-ui-body text-ink">{w.main ? "Main checkout" : w.outside ? w.abs : folderName(w.path)}</span>
+                            <span className="block truncate font-mono text-ui-meta text-ink-3">
                               {w.detached ? `detached at ${w.head?.slice(0, 7)}` : w.branch} · {w.outside ? "outside /workspace" : state}
                               {w.locked ? " · locked" : ""}
                             </span>
@@ -1540,7 +1540,7 @@ function WorktreePicker({
                 className={`${row} h-11 border-t border-line hover:bg-surface-2`}
               >
                 <Plus className="h-5 w-5 text-ink-2" />
-                <span className="text-[12.5px] text-ink">New worktree…</span>
+                <span className="text-ui-body text-ink">New worktree…</span>
               </button>
             </>
           )}
@@ -1572,7 +1572,7 @@ function AgentHere({ agents, onStart }: { agents: string[]; onStart: (agent: str
         aria-expanded={open}
         title="Start a thread in this worktree"
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex h-11 items-center gap-2 rounded-[2px] border border-line-2 px-4 font-sans text-[13px] text-ink hover:border-line-strong"
+        className="inline-flex ui-button items-center gap-2 border border-line-2 px-4 font-sans text-ink hover:border-line-strong"
       >
         <Terminal className="h-5 w-5 text-ink-2" />
         {starting ? "Starting..." : "Start here"}
@@ -1581,12 +1581,12 @@ function AgentHere({ agents, onStart }: { agents: string[]; onStart: (agent: str
       {open && (
         <div role="menu" className="absolute top-full left-0 z-30 mt-1 w-[220px] rounded-[2px] border border-line-2 bg-bg py-1 font-sans shadow-lg">
           {agents.map((a) => (
-            <button key={a} type="button" role="menuitem" disabled={starting} onClick={() => void start(a)} className="flex h-11 w-full items-center gap-2.5 px-4 text-left text-[13px] text-ink hover:bg-surface-2 disabled:opacity-45">
+            <button key={a} type="button" role="menuitem" disabled={starting} onClick={() => void start(a)} className="flex h-11 w-full items-center gap-2.5 px-4 text-left text-ui-body text-ink hover:bg-surface-2 disabled:opacity-45">
               <AgentIcon agent={a} className="h-5 w-5" />
               {agentLabel(a)}
             </button>
           ))}
-          <button type="button" role="menuitem" disabled={starting} onClick={() => void start(undefined)} className="flex h-11 w-full items-center gap-2.5 px-4 text-left text-[13px] text-ink hover:bg-surface-2 disabled:opacity-45">
+          <button type="button" role="menuitem" disabled={starting} onClick={() => void start(undefined)} className="flex h-11 w-full items-center gap-2.5 px-4 text-left text-ui-body text-ink hover:bg-surface-2 disabled:opacity-45">
             <Terminal className="h-5 w-5" />
             Shell
           </button>
@@ -1755,14 +1755,14 @@ function BranchPicker({
               }}
               placeholder="Find or create a branch"
               aria-label="Find or create a branch"
-              className="h-11 w-full rounded-[2px] border border-line-2 bg-bg pr-3.5 pl-9.5 font-mono text-[13px] text-ink placeholder-ink-3 focus:border-accent-line focus:outline-none"
+              className="ui-field w-full border border-line-2 bg-bg pr-3.5 pl-9.5 font-mono text-ink placeholder-ink-3 focus:border-accent-line focus:outline-none"
             />
           </div>
           <div role="listbox" className="max-h-[280px] overflow-auto py-1">
             {branches === null ? (
               <Loading inline className="px-3 py-2" />
             ) : items.length === 0 ? (
-              <div className="px-3 py-2 text-[11.5px] text-ink-3">No branches match.</div>
+              <div className="px-3 py-2 text-ui-meta text-ink-3">No branches match.</div>
             ) : (
               items.map((item, i) => {
                 const hot = i === active;
@@ -1780,10 +1780,10 @@ function BranchPicker({
                     >
                       <Plus className="mt-0.5 h-5 w-5 text-ink-2" />
                       <span className="min-w-0">
-                        <span className="block truncate text-[12px] text-ink">
+                        <span className="block truncate text-ui-meta text-ink">
                           Create branch <span className="font-mono">{item.name}</span>
                         </span>
-                        <span className="block text-[11.5px] text-ink-3">
+                        <span className="block text-ui-meta text-ink-3">
                           from {current ?? "HEAD"}; uncommitted changes come along
                         </span>
                       </span>
@@ -1805,7 +1805,7 @@ function BranchPicker({
                 return (
                   <div key={b.name}>
                     {firstRemote && (
-                      <div className="border-t border-line px-4 pt-2 pb-1 text-[11px] tracking-wide text-ink-3 uppercase">
+                      <div className="border-t border-line px-4 pt-2 pb-1 text-ui-caption tracking-wide text-ink-3 uppercase">
                         Only on origin
                       </div>
                     )}
@@ -1830,11 +1830,11 @@ function BranchPicker({
                         className="flex min-w-0 flex-1 items-center gap-2 text-left disabled:opacity-45"
                       >
                         {isCurrent ? <Check className="h-5 w-5 text-accent-ink" /> : <span className="w-4 shrink-0" />}
-                        <span className={`min-w-0 flex-1 truncate font-mono text-[12px] ${isCurrent ? "font-medium text-ink" : b.remote ? "text-ink-2" : "text-ink"}`}>
+                        <span className={`min-w-0 flex-1 truncate font-mono text-ui-meta ${isCurrent ? "font-medium text-ink" : b.remote ? "text-ink-2" : "text-ink"}`}>
                           {b.name}
                         </span>
                         {track.text && (
-                          <span className={`shrink-0 font-mono text-[11px] ${track.warn ? "text-warn" : "text-ink-3"}`}>{track.text}</span>
+                          <span className={`shrink-0 font-mono text-ui-caption ${track.warn ? "text-warn" : "text-ink-3"}`}>{track.text}</span>
                         )}
                       </button>
                       {!b.remote && (
@@ -1849,7 +1849,7 @@ function BranchPicker({
                                 if (to && to !== b.name && (await onRename(b.name, to))) setReloadSeq((n) => n + 1);
                               })()
                             }
-                            className="inline-flex h-7 items-center rounded-[2px] px-1.5 font-mono text-[11px] text-ink-2 hover:bg-surface-3 hover:text-ink"
+                            className="inline-flex h-7 items-center rounded-[2px] px-1.5 font-mono text-ui-caption text-ink-2 hover:bg-surface-3 hover:text-ink"
                           >
                             mv
                           </button>
@@ -1994,7 +1994,7 @@ function HistoryList({
     return (
       <>
         {picker}
-        <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12px] text-err">{error}</div>
+        <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-ui-meta text-err">{error}</div>
       </>
     );
   if (!commits)
@@ -2010,7 +2010,7 @@ function HistoryList({
     return (
       <>
         {picker}
-        <div className="rounded-[2px] border border-line bg-surface p-3.5 text-[12px] text-ink-3">No commits yet.</div>
+        <div className="rounded-[2px] border border-line bg-surface p-3.5 text-ui-meta text-ink-3">No commits yet.</div>
       </>
     );
 
@@ -2019,7 +2019,7 @@ function HistoryList({
     {picker}
     <div className="max-h-[50vh] overflow-auto rounded-[2px] border border-line bg-surface lg:max-h-none lg:min-h-0 lg:flex-1">
       {compareBase && (
-        <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-accent-line bg-accent-bg px-3.5 py-2 text-[12px] text-ink">
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-accent-line bg-accent-bg px-3.5 py-2 text-ui-meta text-ink">
           <span>
             Pick a commit to compare with <span className="font-mono">{compareBase.slice(0, 7)}</span>
           </span>
@@ -2047,14 +2047,14 @@ function HistoryList({
             className={`block w-full border-b border-line px-3.5 py-2.5 text-left last:border-b-0 ${active ? "bg-accent-bg" : "hover:bg-surface-2"}`}
           >
             <div className="flex items-start gap-2">
-              <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink">{c.subject}</span>
+              <span className="min-w-0 flex-1 truncate text-ui-body text-ink">{c.subject}</span>
               {c.unpushed && (
-                <span title="Not on any remote branch yet" className="shrink-0 rounded-[2px] border border-accent-line px-1 font-mono text-[10.5px] text-accent-ink">
+                <span title="Not on any remote branch yet" className="shrink-0 rounded-[2px] border border-accent-line px-1 font-mono text-ui-caption text-accent-ink">
                   ↑ local
                 </span>
               )}
             </div>
-            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px] text-ink-3">
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-ui-caption text-ink-3">
               <span className="text-ink-2">{c.short}</span>
               <span className="truncate">{c.author}</span>
               <span title={new Date(c.time * 1000).toLocaleString()}>{ago(c.time)}</span>
@@ -2075,7 +2075,7 @@ function HistoryList({
           type="button"
           disabled={loadingMore}
           onClick={() => void loadMore()}
-          className="block w-full px-3.5 py-2.5 text-center text-[12px] text-ink-2 hover:bg-surface-2 hover:text-ink disabled:opacity-45"
+          className="block w-full px-3.5 py-2.5 text-center text-ui-meta text-ink-2 hover:bg-surface-2 hover:text-ink disabled:opacity-45"
         >
           {loadingMore ? <Loading inline /> : "Load older commits"}
         </button>
@@ -2131,8 +2131,8 @@ function CommitPane({
   }, [repo, sha]);
 
   const frame = "flex max-h-[75vh] min-w-0 flex-col overflow-hidden rounded-[2px] border border-line bg-surface lg:max-h-none lg:min-h-0";
-  if (!sha) return <div className={`${frame} p-6 text-[12.5px] text-ink-3`}>Pick a commit.</div>;
-  if (error) return <div className={`${frame} p-6 text-[12.5px] text-err`}>{error}</div>;
+  if (!sha) return <div className={`${frame} p-6 text-ui-body text-ink-3`}>Pick a commit.</div>;
+  if (error) return <div className={`${frame} p-6 text-ui-body text-err`}>{error}</div>;
   if (!detail)
     return (
       <div className={`${frame} p-6`}>
@@ -2145,9 +2145,9 @@ function CommitPane({
   return (
     <div className={frame}>
       <div className="max-h-[35%] shrink-0 overflow-auto border-b border-line px-4 py-3.5">
-        <div className="text-[14px] font-medium text-ink">{subject}</div>
-        {body && <pre className="mt-2 font-sans text-[12.5px] whitespace-pre-wrap text-ink-2">{body}</pre>}
-        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11.5px] text-ink-3">
+        <div className="text-ui-section font-medium text-ink">{subject}</div>
+        {body && <pre className="mt-2 font-sans text-ui-body whitespace-pre-wrap text-ink-2">{body}</pre>}
+        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-ui-meta text-ink-3">
           <button
             type="button"
             title="Copy the full hash"
@@ -2168,7 +2168,7 @@ function CommitPane({
             disabled={busy}
             title="A new commit that undoes this one"
             onClick={() => onRevert(detail.sha, subject)}
-            className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong disabled:opacity-45"
+            className="ui-button border border-line-2 px-4 text-ink hover:border-line-strong disabled:opacity-45"
           >
             Revert
           </button>
@@ -2177,7 +2177,7 @@ function CommitPane({
             disabled={busy || !branch}
             title="Apply this commit's change as a new commit on the current branch"
             onClick={() => onCherryPick(detail.sha, subject)}
-            className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong disabled:opacity-45"
+            className="ui-button border border-line-2 px-4 text-ink hover:border-line-strong disabled:opacity-45"
           >
             Cherry-pick onto {branch ?? "HEAD"}
           </button>
@@ -2185,14 +2185,14 @@ function CommitPane({
             type="button"
             disabled={busy}
             onClick={() => onBranchFrom(detail.sha)}
-            className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong disabled:opacity-45"
+            className="ui-button border border-line-2 px-4 text-ink hover:border-line-strong disabled:opacity-45"
           >
             Branch from here
           </button>
           <button
             type="button"
             onClick={() => onCompareFrom(detail.sha)}
-            className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong"
+            className="ui-button border border-line-2 px-4 text-ink hover:border-line-strong"
           >
             Compare with…
           </button>
@@ -2210,7 +2210,7 @@ function CommitPane({
           onFileAction={onFileAction}
         />
       ) : (
-        <div className="p-6 text-[12.5px] text-ink-3">No file changes.</div>
+        <div className="p-6 text-ui-body text-ink-3">No file changes.</div>
       )}
     </div>
   );
@@ -2293,17 +2293,17 @@ function ComparePane({
   return (
     <div className="flex max-h-[75vh] min-w-0 flex-col overflow-hidden rounded-[2px] border border-line bg-surface lg:max-h-none lg:min-h-0">
       <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-3.5 py-2">
-        <span className="font-mono text-[12px] text-ink">
+        <span className="font-mono text-ui-meta text-ink">
           {from.slice(0, 7)} → {to.slice(0, 7)}
         </span>
-        <button type="button" onClick={onClose} className="text-[12px] text-ink-2 hover:text-ink">
+        <button type="button" onClick={onClose} className="text-ui-meta text-ink-2 hover:text-ink">
           Close comparison
         </button>
       </div>
       {error ? (
-        <div className="p-6 text-[12.5px] text-err">{error}</div>
+        <div className="p-6 text-ui-body text-err">{error}</div>
       ) : !diff ? (
-        <div className="p-6 text-[12.5px] text-ink-3">Comparing...</div>
+        <div className="p-6 text-ui-body text-ink-3">Comparing...</div>
       ) : diff.text.trim() ? (
         <DiffViewer
           text={diff.text}
@@ -2316,7 +2316,7 @@ function ComparePane({
           onFileAction={onFileAction}
         />
       ) : (
-        <div className="p-6 text-[12.5px] text-ink-3">No differences.</div>
+        <div className="p-6 text-ui-body text-ink-3">No differences.</div>
       )}
     </div>
   );

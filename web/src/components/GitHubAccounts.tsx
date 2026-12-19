@@ -14,7 +14,7 @@ import {
 } from "./PixelIcons";
 
 const field =
-  "h-9 w-full rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink placeholder-ink-3";
+  "ui-field w-full border border-line-2 bg-bg px-3 font-mono text-ink placeholder-ink-3";
 const iconButton =
   "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-surface-2 hover:text-ink disabled:opacity-45";
 
@@ -55,12 +55,12 @@ export function GitHubAccounts({
         />
       )}
       <div className="flex min-h-[48px] flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-2">
-        <h2 className="text-[13px] font-medium text-ink">GitHub accounts</h2>
+        <h2 className="text-ui-section font-medium text-ink">GitHub accounts</h2>
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => setSigningIn(true)}
-            className="inline-flex h-11 rounded-[2px] text-[12.5px] font-medium border border-line-2 text-ink hover:border-line-strong hover:bg-surface-2 items-center bg-bg px-3.5"
+            className="inline-flex ui-button-secondary items-center bg-bg px-3.5"
           >
             Sign in
           </button>
@@ -73,7 +73,7 @@ export function GitHubAccounts({
       </div>
       <div className="divide-y divide-line">
         {accounts.length === 0 ? (
-          <div className="px-5 py-2 text-[12.5px] text-ink-3">
+          <div className="px-5 py-2 text-ui-body text-ink-3">
             No GitHub account signed in: boxes can&apos;t push or clone private repositories.
           </div>
         ) : (
@@ -144,8 +144,8 @@ function AccountRow({
         >
           <ChevronRight className={`h-5 w-5 shrink-0 text-ink-3 transition-transform ${open ? "rotate-90" : ""}`} />
           <AgentIcon agent="gh" className="h-5 w-5 shrink-0 text-ink-2" />
-          <span className="text-[13.5px] font-medium text-ink">{account.login}</span>
-          <span className="truncate text-[12px] text-ink-3">
+          <span className="text-ui-body font-medium text-ink">{account.login}</span>
+          <span className="truncate text-ui-meta text-ink-3">
             commits as {account.git_name} &lt;{account.git_email}&gt;
             {account.profile ? ` · profile ${account.profile}` : ""}
           </span>
@@ -162,9 +162,9 @@ function AccountRow({
                 api.setMainGitHubAccount(account.login),
               )
             }
-            className={`${iconButton} ${account.main ? "cursor-default text-accent disabled:opacity-100" : ""}`}
+            className={`${iconButton} ${account.main ? "cursor-default disabled:opacity-100" : ""}`}
           >
-            {account.main ? <StarFilled className="h-5 w-5" /> : <Star className="h-5 w-5" />}
+            {account.main ? <StarFilled className="h-5 w-5 text-accent" /> : <Star className="h-5 w-5" />}
           </button>
           <button
             type="button"
@@ -178,15 +178,15 @@ function AccountRow({
           </button>
         </div>
       </div>
-      {error && <div className="mt-1 text-[12px] text-err">{error}</div>}
+      {error && <div className="mt-1 text-ui-meta text-err">{error}</div>}
       {open && (
         <form onSubmit={save} className="space-y-3 pt-3 pb-2" autoComplete="off">
           <div className="grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
-            <label className="block space-y-1 text-[11.5px] text-ink-3">
+            <label className="block space-y-1 text-ui-meta text-ink-3">
               <span>Commit name</span>
               <input value={name} onChange={(e) => setName(e.target.value)} className={field} spellCheck={false} />
             </label>
-            <label className="block space-y-1 text-[11.5px] text-ink-3">
+            <label className="block space-y-1 text-ui-meta text-ink-3">
               <span>Commit email</span>
               <input
                 value={email}
@@ -199,13 +199,13 @@ function AccountRow({
             <button
               type="submit"
               disabled={!dirty || !name.trim() || !email.trim() || busy}
-              className="h-9 rounded-[2px] border border-line-2 px-3.5 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
+              className="ui-button-secondary px-3.5 disabled:opacity-45"
             >
               {busy ? "Saving..." : "Save"}
             </button>
           </div>
           {(profiles.length > 1 || account.profile) && (
-            <div className="max-w-[320px] space-y-1 text-[11.5px] text-ink-3">
+            <div className="max-w-[320px] space-y-1 text-ui-meta text-ink-3">
               <span>Default credential profile for its projects</span>
               <PixelSelect
                 ariaLabel={`Credential profile of ${account.login}'s projects`}
@@ -237,20 +237,20 @@ export function GitHubSkeleton() {
       <div className="flex min-h-[48px] items-center justify-between gap-2 border-b border-line px-5 py-2">
         <SkeletonLine width="116px" className="h-[14px]" />
         <div className="flex items-center gap-2">
-          <SkeletonLine width="72px" className="!h-11" />
-          <SkeletonLine width="38.5px" className="!h-11" />
+          <SkeletonLine width="72px" className="h-11" />
+          <SkeletonLine width="38.5px" className="h-11" />
         </div>
       </div>
       <div className="divide-y divide-line">
         {[0, 1].map((i) => (
           <div key={i} className="flex items-center justify-between gap-3 px-5 py-2">
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
-              <SkeletonLine width="20px" className="!h-5" />
-              <SkeletonLine width="20px" className="!h-5" />
+              <SkeletonLine width="20px" className="h-5" />
+              <SkeletonLine width="20px" className="h-5" />
               <SkeletonLine width={i ? "132px" : "88px"} className="h-[13px]" />
               <SkeletonLine width="240px" className="h-[11px] opacity-60 max-sm:hidden" />
             </div>
-            <SkeletonLine width="60px" className="!h-8" />
+            <SkeletonLine width="60px" className="h-8" />
           </div>
         ))}
       </div>

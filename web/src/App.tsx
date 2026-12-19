@@ -719,17 +719,17 @@ export function App() {
           <div className="mb-6 flex items-center text-ink">
             <HutchWordmark className="h-10 w-auto" />
           </div>
-          <p className="mb-4 text-[12.5px] text-ink-2">
+          <p className="mb-4 text-ui-body text-ink-2">
             Run <code className="font-mono text-ink">hutch web</code> for a one-time login link, or paste an API key below to start an HttpOnly browser session.
           </p>
           {authError && (
-            <div className="mb-4 rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-[12px] text-err">
+            <div className="mb-4 rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-ui-meta text-err">
               {authError}
             </div>
           )}
           <form onSubmit={(e) => void handleTokenLogin(e)} className="space-y-3">
             <div>
-              <label htmlFor="hutch-token" className="mb-1.5 block text-[11.5px] font-medium text-ink-2">
+              <label htmlFor="hutch-token" className="mb-1.5 block text-ui-meta font-medium text-ink-2">
                 API key
               </label>
               <input
@@ -739,12 +739,12 @@ export function App() {
                 value={tokenInput}
                 onChange={(e) => setTokenInput(e.target.value)}
                 placeholder="ht_..."
-                className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3"
+                className="ui-field w-full border border-line-2 bg-bg px-3.5 font-mono text-ink placeholder-ink-3"
               />
             </div>
             <button
               type="submit"
-              className="h-11 w-full rounded-[2px] bg-cta text-[13px] font-medium text-cta-ink hover:bg-cta-hover"
+              className="h-11 w-full rounded-[2px] bg-cta text-ui-body font-medium text-cta-ink hover:bg-cta-hover"
             >
               Sign in
             </button>
@@ -851,24 +851,24 @@ export function App() {
       <div className="mt-6 border-t border-line">
         {!session ? (
           <div className="px-4 py-2.5">
-            <span className="flex h-[1.45em] items-center text-[11px]">
+            <span className="flex h-[1.45em] items-center text-ui-caption">
               <SkeletonLine width="42%" className="opacity-60" />
             </span>
-            <span className="flex h-[1.45em] items-center text-[12px]">
+            <span className="flex h-[1.45em] items-center text-ui-meta">
               <SkeletonLine width="68%" />
             </span>
           </div>
         ) : session.auth_method === "tailscale" && session.tailscale ? (
           <PreviewTrigger delay={150}>
             <Button className="inset-focus block w-full cursor-default px-4 py-2.5 text-left data-hovered:bg-surface-2">
-              <span className="block text-[11px] tracking-[0.06em] text-ink-3 uppercase">Tailscale</span>
-              <span className="block truncate text-[12px] text-ink">{tailscaleName(session.tailscale)}</span>
+              <span className="block text-ui-caption tracking-[0.06em] text-ink-3 uppercase">Tailscale</span>
+              <span className="block truncate text-ui-meta text-ink">{tailscaleName(session.tailscale)}</span>
             </Button>
             <Popover
               placement="top"
               offset={4}
               containerPadding={8}
-              className="w-[calc(var(--trigger-width)-24px)] rounded-[2px] border border-line-2 bg-bg px-3 py-2 text-[11.5px] text-ink-2 shadow-lg outline-none"
+              className="w-[calc(var(--trigger-width)-24px)] rounded-[2px] border border-line-2 bg-bg px-3 py-2 text-ui-meta text-ink-2 shadow-lg outline-none"
             >
               api.tailscale_allow lets this device in, so there's no session to sign out of.
             </Popover>
@@ -876,8 +876,8 @@ export function App() {
         ) : (
           <div className="flex items-center gap-2 py-2.5 pr-2 pl-4">
             <span className="min-w-0 flex-1">
-              <span className="block text-[11px] tracking-[0.06em] text-ink-3 uppercase">Signed in</span>
-              <span className="block truncate text-[12px] text-ink">{session.token?.name || "API key"}</span>
+              <span className="block text-ui-caption tracking-[0.06em] text-ink-3 uppercase">Signed in</span>
+              <span className="block truncate text-ui-meta text-ink">{session.token?.name || "API key"}</span>
             </span>
             <button
               type="button"
@@ -891,7 +891,7 @@ export function App() {
           </div>
         )}
 
-        <div className="flex h-11 items-center gap-3 border-t border-line pr-2 pl-4 text-[11.5px] text-ink-3">
+        <div className="flex h-11 items-center gap-3 border-t border-line pr-2 pl-4 text-ui-meta text-ink-3">
           <span className="truncate">{version ? `hutchd ${version.split("-")[0]}` : "hutchd"}</span>
           <button type="button" onClick={() => setOverlay({ kind: "shortcuts" })} className="ml-auto hover:text-ink">
             ? keys
@@ -963,7 +963,7 @@ export function App() {
             onClick={() => {
               setOverlay({ kind: "createBox" });
             }}
-            className="inline-flex h-11 items-center gap-1 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink"
+            className="inline-flex ui-button items-center gap-1 bg-cta px-4 text-cta-ink"
           >
             <Plus className="h-5 w-5" />
             New box
@@ -975,13 +975,13 @@ export function App() {
           {route.page === "boxes" && (
             <div className="w-full">
               <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
-                <h1 className="text-[18px] font-medium tracking-[-0.01em] text-ink">Boxes</h1>
+                <h1 className="text-ui-title font-medium tracking-[-0.01em] text-ink">Boxes</h1>
                 <button
                   type="button"
                   onClick={() => {
                     setOverlay({ kind: "createBox" });
                   }}
-                  className="hidden h-11 items-center gap-2 rounded-[2px] bg-cta px-5 text-[14px] font-medium text-cta-ink hover:bg-cta-hover md:inline-flex"
+                  className="hidden ui-button-primary items-center gap-2 px-5 md:inline-flex"
                 >
                   <Plus className="h-5 w-5" />
                   New
@@ -996,7 +996,7 @@ export function App() {
                     value={boxFilter}
                     onChange={(e) => setBoxFilter(e.target.value)}
                     placeholder="Search name, branch, machine..."
-                    className="h-11 w-full rounded-[2px] border border-line-2 bg-bg pr-3.5 pl-10 text-[13.5px] text-ink placeholder-ink-3"
+                    className="ui-field w-full border border-line-2 bg-bg pr-3.5 pl-10 text-ink placeholder-ink-3"
                   />
                 </div>
 
@@ -1038,12 +1038,12 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => navigate({ page: "boxes" })}
-                  className="mb-5 inline-flex items-center gap-2 text-[13px] text-ink-2 hover:text-ink"
+                  className="mb-5 inline-flex items-center gap-2 text-ui-body text-ink-2 hover:text-ink"
                 >
                   ‹ Boxes
                 </button>
                 {fleetLoaded ? (
-                  <div className="rounded-[2px] border border-line bg-surface p-8 text-center text-[12.5px] text-ink-3">
+                  <div className="rounded-[2px] border border-line bg-surface p-8 text-center text-ui-body text-ink-3">
                     Box <span className="font-mono text-ink">{route.id}</span> not found.
                   </div>
                 ) : (
@@ -1059,7 +1059,7 @@ export function App() {
                     </div>
                     <div className="flex flex-wrap gap-3">
                       {[96, 110, 88, 84, 72, 82].map((w, i) => (
-                        <SkeletonLine key={i} width={`${w}px`} className="h-9" />
+                        <SkeletonLine key={i} width={`${w}px`} className="h-11" />
                       ))}
                     </div>
                     <div className="grid gap-5 lg:grid-cols-2">
@@ -1413,7 +1413,7 @@ export function App() {
 
       {/* Toast */}
       {toast && (
-        <div className="fixed right-5 bottom-5 z-50 rounded-[2px] border border-accent-line bg-accent-bg px-3.5 py-2 text-[12px] text-ink">
+        <div className="fixed right-5 bottom-5 z-50 rounded-[2px] border border-accent-line bg-accent-bg px-3.5 py-2 text-ui-meta text-ink">
           {toast}
         </div>
       )}
@@ -1440,7 +1440,7 @@ function NavItem({
     <button
       type="button"
       onClick={onClick}
-      className={`inset-focus flex h-11 w-full items-center gap-3 border-l-2 pr-4 pl-[calc(1rem+1px)] text-left text-[14px] transition ${
+      className={`inset-focus flex h-11 w-full items-center gap-3 border-l-2 pr-4 pl-[calc(1rem+1px)] text-left text-ui-section transition ${
         active
           ? "border-accent bg-accent-bg font-medium text-ink"
           : "border-transparent text-ink-2 hover:bg-surface-2 hover:text-ink"
@@ -1448,7 +1448,7 @@ function NavItem({
     >
       <span className={active ? "text-ink" : "text-ink-2"}>{icon}</span>
       <span className="truncate">{label}</span>
-      {right && <span className="ml-auto font-mono text-[11.5px] text-ink-3">{right}</span>}
+      {right && <span className="ml-auto font-mono text-ui-meta text-ink-3">{right}</span>}
       {liveDot !== undefined && (
         <span className={`ml-auto h-2 w-2 rounded-full ${liveDot ? "bg-ok-dot" : "bg-ink-3"}`} />
       )}

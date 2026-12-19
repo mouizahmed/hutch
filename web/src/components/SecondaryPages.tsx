@@ -113,13 +113,13 @@ function BucketGC({ onCollected }: { onCollected: () => void }) {
   }
 
   const preview = report?.dryRun && report.result.pruned + report.result.deleted > 0;
-  const button = "inline-flex h-11 items-center gap-1.5 rounded-[2px] border px-4 text-[13px] disabled:opacity-60";
+  const button = "inline-flex h-11 items-center gap-1.5 rounded-[2px] border px-4 text-ui-body disabled:opacity-60";
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3">
       <div>
-        <div className="text-[13px] font-medium text-ink">Garbage collection</div>
-        <div role="status" className="text-[12.5px] text-ink-2">
+        <div className="text-ui-body font-medium text-ink">Garbage collection</div>
+        <div role="status" className="text-ui-body text-ink-2">
           {report && (
             <>
               {report.dryRun ? "Would delete" : "Deleted"}{" "}
@@ -141,7 +141,7 @@ function BucketGC({ onCollected }: { onCollected: () => void }) {
             </span>
           )}
         </div>
-        {error && <div role="alert" className="text-[12.5px] text-err">{error}</div>}
+        {error && <div role="alert" className="text-ui-body text-err">{error}</div>}
       </div>
       <div className="flex flex-wrap gap-2">
         {preview ? (
@@ -210,7 +210,7 @@ function BucketPanel({
   }
   if (error) {
     return (
-      <div className="mb-6 rounded-[2px] border border-err-line bg-err-bg px-5 py-4 text-[12.5px] text-err">
+      <div className="mb-6 rounded-[2px] border border-err-line bg-err-bg px-5 py-4 text-ui-body text-err">
         {error}
       </div>
     );
@@ -223,8 +223,8 @@ function BucketPanel({
         <div className="flex items-start gap-3">
           <Warning className="mt-0.5 h-5 w-5 shrink-0 text-warn" />
           <div>
-            <div className="text-[13.5px] font-medium text-ink">No backup bucket configured</div>
-            <p className="mt-1 text-[12.5px] text-ink-2">
+            <div className="text-ui-body font-medium text-ink">No backup bucket configured</div>
+            <p className="mt-1 text-ui-body text-ink-2">
               Losing this machine loses its boxes and templates. Set up a bucket from the CLI:{" "}
               <code className="font-mono text-ink">hutch machine bucket</code>
             </p>
@@ -233,7 +233,7 @@ function BucketPanel({
         <button
           type="button"
           onClick={copySetup}
-          className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 bg-bg px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+          className="inline-flex ui-button-secondary items-center gap-1.5 bg-bg px-4"
         >
           <Copy className="h-5 w-5" />
           Copy command
@@ -250,30 +250,30 @@ function BucketPanel({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
         <div className="flex items-center gap-2.5">
           <span className={`h-2 w-2 rounded-full ${dotClass}`} />
-          <span className="text-[13px] font-medium text-ink">Backup bucket</span>
-          <span className="font-mono text-[12.5px] font-semibold text-ink">{bucket.name}</span>
+          <span className="text-ui-body font-medium text-ink">Backup bucket</span>
+          <span className="font-mono text-ui-body font-semibold text-ink">{bucket.name}</span>
         </div>
-        <span className="font-mono text-[11.5px] text-ink-3">
+        <span className="font-mono text-ui-meta text-ink-3">
           CLI: hutch machine bucket
         </span>
       </div>
       <div className="grid grid-cols-2 gap-5 p-5 sm:grid-cols-3 lg:grid-cols-5">
         <div>
-          <div className="text-[11.5px] text-ink-3">Provider</div>
-          <div className="mt-1 text-[13px] text-ink">{bucket.provider || "S3-compatible"}</div>
+          <div className="text-ui-meta text-ink-3">Provider</div>
+          <div className="mt-1 text-ui-body text-ink">{bucket.provider || "S3-compatible"}</div>
           {(bucket.endpoint || bucket.region) && (
-            <div className="mt-0.5 truncate font-mono text-[11.5px] text-ink-3" title={bucket.endpoint || bucket.region}>
+            <div className="mt-0.5 truncate font-mono text-ui-meta text-ink-3" title={bucket.endpoint || bucket.region}>
               {[bucket.region, bucket.endpoint].filter(Boolean).join(" · ")}
             </div>
           )}
         </div>
         <div>
-          <div className="text-[11.5px] text-ink-3">Bucket</div>
-          <div className="mt-1 font-mono text-[13px] text-ink">{bucket.name}</div>
+          <div className="text-ui-meta text-ink-3">Bucket</div>
+          <div className="mt-1 font-mono text-ui-body text-ink">{bucket.name}</div>
         </div>
         <div>
-          <div className="text-[11.5px] text-ink-3">Versioning</div>
-          <div className="mt-1 inline-flex items-center gap-1.5 font-mono text-[13px] text-ink">
+          <div className="text-ui-meta text-ink-3">Versioning</div>
+          <div className="mt-1 inline-flex items-center gap-1.5 font-mono text-ui-body text-ink">
             <span
               className={`h-1.5 w-1.5 rounded-full ${
                 versioningLabel === "enabled" ? "bg-ok-dot" : versioningLabel === "unknown" ? "bg-ink-3" : "bg-warn-dot"
@@ -283,21 +283,21 @@ function BucketPanel({
           </div>
         </div>
         <div>
-          <div className="text-[11.5px] text-ink-3">Object Lock</div>
-          <div className="mt-1 inline-flex items-center gap-1.5 font-mono text-[13px] text-ink">
+          <div className="text-ui-meta text-ink-3">Object Lock</div>
+          <div className="mt-1 inline-flex items-center gap-1.5 font-mono text-ui-body text-ink">
             <span className={`h-1.5 w-1.5 rounded-full ${bucket.object_lock ? "bg-ok-dot" : "bg-ink-3"}`} />
             {bucket.object_lock ? "enabled" : "off"}
           </div>
         </div>
         <div>
-          <div className="text-[11.5px] text-ink-3">Last successful upload</div>
-          <div className="mt-1 font-mono text-[12.5px] text-ink">{formatUploadTime(bucket.last_upload)}</div>
+          <div className="text-ui-meta text-ink-3">Last successful upload</div>
+          <div className="mt-1 font-mono text-ui-body text-ink">{formatUploadTime(bucket.last_upload)}</div>
         </div>
       </div>
       <BucketGC onCollected={onCollected} />
       {bucket.warning && (
         <div
-          className={`flex items-center gap-2 border-t border-line px-5 py-3 text-[12.5px] ${
+          className={`flex items-center gap-2 border-t border-line px-5 py-3 text-ui-body ${
             bucket.healthy ? "bg-surface-2 text-warn" : "bg-err-bg text-err"
           }`}
         >
@@ -345,12 +345,12 @@ export function SnapshotsPage({
     <div className="w-full">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-[18px] font-medium tracking-[-0.01em]">Snapshots</h1>
+          <h1 className="text-ui-title font-medium tracking-[-0.01em]">Snapshots</h1>
         </div>
         <button
           type="button"
           onClick={handleRefresh}
-          className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+          className="inline-flex ui-button-secondary items-center gap-1.5 px-4"
         >
           <RefreshCw className={`h-5 w-5 ${loading ? "animate-spin" : ""}`} />
           Refresh
@@ -379,7 +379,7 @@ export function SnapshotsPage({
             key={k}
             type="button"
             onClick={() => setFilter(k)}
-            className={`h-11 border-r border-line px-4 text-[13px] last:border-r-0 ${
+            className={`h-11 border-r border-line px-4 text-ui-body last:border-r-0 ${
               filter === k ? "bg-accent-bg font-medium text-ink" : "text-ink-2 hover:bg-surface-2 hover:text-ink"
             }`}
           >
@@ -404,15 +404,15 @@ export function SnapshotsPage({
           <tr key={s.id} className="hover:bg-surface-2">
             <td className="font-mono font-medium text-ink">{s.id}</td>
             <td>
-              <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-[11px] text-ink-2">
+              <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-ui-caption text-ink-2">
                 {s.kind}
               </span>
             </td>
-            <td className="font-mono text-[11.5px] text-ink-2">
+            <td className="font-mono text-ui-meta text-ink-2">
               {s.local ? "local" : "remote"} · bucket: {s.bucket}
             </td>
-            <td className="font-mono text-[11.5px] text-ink-2">{s.worker || "—"}</td>
-            <td className="font-mono text-[11.5px] text-ink-2">
+            <td className="font-mono text-ui-meta text-ink-2">{s.worker || "—"}</td>
+            <td className="font-mono text-ui-meta text-ink-2">
               {s.vcpus ? `${s.vcpus} vCPU / ${(s.mem_mib ?? 0) / 1024} GB` : "—"}
             </td>
             <td className="text-right">
@@ -420,14 +420,14 @@ export function SnapshotsPage({
                 <button
                   type="button"
                   onClick={() => onFork(s)}
-                  className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+                  className="ui-button-secondary px-4"
                 >
                   Fork
                 </button>
                 <button
                   type="button"
                   onClick={() => onRestore(s)}
-                  className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+                  className="ui-button-secondary px-4"
                 >
                   Restore
                 </button>
@@ -478,10 +478,10 @@ function MachineLogs({ id }: { id: string }) {
 
   return (
     <div className="border-t border-line p-5">
-      {error && <div className="mb-2 text-[12.5px] text-err">{error}</div>}
+      {error && <div className="mb-2 text-ui-body text-err">{error}</div>}
       <pre
         ref={box}
-        className="h-72 overflow-auto rounded-[2px] border border-line bg-surface-2 p-3 font-mono text-[11.5px] leading-[1.5] whitespace-pre-wrap text-ink-2"
+        className="h-72 overflow-auto rounded-[2px] border border-line bg-surface-2 p-3 font-mono text-ui-meta leading-[1.5] whitespace-pre-wrap text-ink-2"
       >
         {lines.length > 0 ? (
           lines.join("\n")
@@ -520,7 +520,7 @@ function DoctorStatusBadge({ status }: { status: DoctorCheck["status"] }) {
         ? "border-warn text-warn"
         : "border-err-line bg-err-bg text-err";
   return (
-    <span className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[11px] uppercase ${style}`}>
+    <span className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-ui-caption uppercase ${style}`}>
       {status}
     </span>
   );
@@ -547,14 +547,14 @@ function MachineDoctorPanel({
     <section ref={panelRef} id="machine-doctor" className="mt-10">
       <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h2 className="text-[18px] font-medium tracking-[-0.01em]">Doctor</h2>
-          <p className="mt-1 text-[13px] text-ink-2">
+          <h2 className="text-ui-title font-medium tracking-[-0.01em]">Doctor</h2>
+          <p className="mt-1 text-ui-body text-ink-2">
             Checks config, logins, bucket, machines, and box placement.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           {doctor && (
-            <div className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-ink-3">
+            <div className="flex flex-wrap items-center gap-2 font-mono text-ui-meta text-ink-3">
               <span className="text-ok">{okCount} ok</span>
               <span>·</span>
               <span className={warnCount > 0 ? "text-warn" : ""}>{warnCount} warn</span>
@@ -572,7 +572,7 @@ function MachineDoctorPanel({
             type="button"
             disabled={loading}
             onClick={onRerun}
-            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
+            className="inline-flex ui-button-secondary items-center gap-1.5 px-4 disabled:opacity-45"
           >
             <RefreshCw className={`h-5 w-5 ${loading ? "animate-spin" : ""}`} />
             {loading ? "Running..." : "Re-run"}
@@ -581,7 +581,7 @@ function MachineDoctorPanel({
       </div>
 
       {load.status === "error" && (
-        <div className="mb-4 rounded-[2px] border border-err-line bg-err-bg px-4 py-3 text-[12.5px] text-err">
+        <div className="mb-4 rounded-[2px] border border-err-line bg-err-bg px-4 py-3 text-ui-body text-err">
           {load.error}
         </div>
       )}
@@ -608,25 +608,25 @@ function MachineDoctorPanel({
           </div>
         )
       ) : groups.length === 0 ? (
-        <div className="rounded-[2px] border border-line bg-surface p-8 text-center text-[13px] text-ink-3">
+        <div className="rounded-[2px] border border-line bg-surface p-8 text-center text-ui-body text-ink-3">
           No checks returned.
         </div>
       ) : (
         <div className="space-y-4">
           {groups.map((g) => (
             <div key={g.area} className="rounded-[2px] border border-line bg-surface">
-              <div className="border-b border-line px-5 py-2.5 font-mono text-[11.5px] font-medium text-ink-3">
+              <div className="border-b border-line px-5 py-2.5 font-mono text-ui-meta font-medium text-ink-3">
                 {g.area}
               </div>
               <div className="divide-y divide-line">
                 {g.checks.map((c, idx) => (
-                  <div key={`${g.area}-${c.name}-${idx}`} className="px-5 py-3.5 text-[12.5px]">
+                  <div key={`${g.area}-${c.name}-${idx}`} className="px-5 py-3.5 text-ui-body">
                     <div className="flex flex-wrap items-center gap-2">
                       <DoctorStatusBadge status={c.status} />
                       <span className="font-mono font-medium text-ink">{c.name}</span>
                     </div>
                     {c.detail && <div className="mt-1 break-words text-ink-2">{c.detail}</div>}
-                    {c.fix && <div className="mt-1 break-words font-mono text-[11.5px] text-ink-3">Fix: {c.fix}</div>}
+                    {c.fix && <div className="mt-1 break-words font-mono text-ui-meta text-ink-3">Fix: {c.fix}</div>}
                   </div>
                 ))}
               </div>
@@ -672,7 +672,7 @@ function Sparkline({
       ref={boxRef}
       role="img"
       aria-label={label}
-      className="relative mt-1.5 h-6 overflow-hidden whitespace-pre font-mono text-[18px] leading-6"
+      className="relative mt-1.5 h-6 overflow-hidden whitespace-pre font-mono text-ui-title leading-6"
       style={{ color: stroke }}
     >
       <span ref={probeRef} aria-hidden className="invisible absolute left-0 top-0">
@@ -818,11 +818,11 @@ export function MachinesPage({
     <div className="w-full">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-[18px] font-medium tracking-[-0.01em]">Machines</h1>
+          <h1 className="text-ui-title font-medium tracking-[-0.01em]">Machines</h1>
         </div>
         <div className="flex items-center gap-3">
           {loaded ? (
-            <span className="font-mono text-[11.5px] text-ink-3">{workers.length} total</span>
+            <span className="font-mono text-ui-meta text-ink-3">{workers.length} total</span>
           ) : (
             <SkeletonLine width="48px" className="h-[11px]" />
           )}
@@ -834,7 +834,7 @@ export function MachinesPage({
                   doctorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
                   void reloadDoctor();
                 }}
-                className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+                className="inline-flex ui-button-secondary items-center gap-1.5 px-4"
               >
                 <ShieldCheck className="h-5 w-5" />
                 Doctor
@@ -847,7 +847,7 @@ export function MachinesPage({
                   }
                   setUpgradeOpen((v) => !v);
                 }}
-                className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13.5px] font-medium text-ink hover:border-line-strong hover:bg-surface-2"
+                className="inline-flex ui-button-secondary items-center gap-1.5 px-4"
               >
                 Upgrade
               </button>
@@ -856,7 +856,7 @@ export function MachinesPage({
           <button
             type="button"
             onClick={onAddMachine}
-            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[13.5px] font-medium text-cta-ink hover:bg-cta-hover"
+            className="inline-flex ui-button-primary items-center gap-1.5 px-4"
           >
             <Plus className="h-5 w-5" />
             Add machine
@@ -874,7 +874,7 @@ export function MachinesPage({
           className="mb-5 flex flex-wrap items-end justify-between gap-3 rounded-[2px] border border-line bg-surface p-4"
         >
           <div className="min-w-[240px] flex-1">
-            <label htmlFor="upgrade-version" className="block text-[11.5px] font-medium text-ink-2">
+            <label htmlFor="upgrade-version" className="block text-ui-meta font-medium text-ink-2">
               Target release version
             </label>
             <input
@@ -883,20 +883,20 @@ export function MachinesPage({
               value={upgradeVersion}
               onChange={(e) => setUpgradeVersion(e.target.value)}
               placeholder={lead?.version || "v0.3.0"}
-              className="mt-1.5 h-10 w-full rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none"
+              className="mt-1.5 ui-field w-full border border-line-2 bg-bg px-3 font-mono text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none"
             />
           </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setUpgradeOpen(false)}
-              className="h-10 rounded-[2px] border border-line-2 px-3.5 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
+              className="ui-button-secondary px-3.5"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="h-10 rounded-[2px] bg-cta px-4 text-[12.5px] font-medium text-cta-ink hover:bg-cta-hover"
+              className="ui-button-primary px-4"
             >
               Start upgrade
             </button>
@@ -905,7 +905,7 @@ export function MachinesPage({
       )}
 
       {workers.length > 0 && (
-        <details className="mb-4 text-[12.5px]">
+        <details className="mb-4 text-ui-body">
           <summary className="w-fit cursor-pointer text-ink-2">Check a custom box size</summary>
           <form
             className="mt-2 flex flex-wrap items-end gap-2.5"
@@ -918,22 +918,22 @@ export function MachinesPage({
           >
             <label className="grid gap-1 text-ink-2">
               vCPUs
-              <input name="cpu" type="number" min="1" max="64" required className="h-10 w-24 rounded-[2px] border border-line-2 bg-bg px-2 text-ink" />
+              <input name="cpu" type="number" min="1" max="64" required className="ui-field w-24 border border-line-2 bg-bg px-2 text-ink" />
             </label>
             <label className="grid gap-1 text-ink-2">
               Memory (MiB)
-              <input name="memory" type="number" min="1" max="524288" required className="h-10 w-32 rounded-[2px] border border-line-2 bg-bg px-2 text-ink" />
+              <input name="memory" type="number" min="1" max="524288" required className="ui-field w-32 border border-line-2 bg-bg px-2 text-ink" />
             </label>
-            <button type="submit" className="h-10 rounded-[2px] border border-line-2 px-3 hover:bg-surface-2">Check size</button>
+            <button type="submit" className="ui-button-secondary px-3.5">Check size</button>
             {customSize && (
-              <button type="reset" className="h-10 rounded-[2px] border border-line-2 px-3 hover:bg-surface-2">Clear</button>
+              <button type="reset" className="ui-button-secondary px-3.5">Clear</button>
             )}
           </form>
         </details>
       )}
 
       {capacity.status === "error" && (
-        <p role="alert" className="mb-4 text-[12.5px] text-err">
+        <p role="alert" className="mb-4 text-ui-body text-err">
           Box capacity unavailable. {capacity.error}
         </p>
       )}
@@ -977,7 +977,7 @@ export function MachinesPage({
             </div>
           </div>
         ) : workers.length === 0 ? (
-          <div className="rounded-[2px] border border-line bg-surface p-8 text-center text-[13.5px] text-ink-3">
+          <div className="rounded-[2px] border border-line bg-surface p-8 text-center text-ui-body text-ink-3">
             No worker machines connected.
           </div>
         ) : (
@@ -1007,23 +1007,23 @@ export function MachinesPage({
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
                   <div className="flex items-center gap-2.5">
                     <span className={`h-2 w-2 rounded-full ${w.online ? "bg-ok-dot" : "bg-err"}`} />
-                    <span className="font-mono text-[13px] font-semibold text-ink">{w.name}</span>
+                    <span className="font-mono text-ui-body font-semibold text-ink">{w.name}</span>
                     {w.lead && (
-                      <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-[11px] text-ink-2">
+                      <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-ui-caption text-ink-2">
                         lead
                       </span>
                     )}
                     {w.draining && (
-                      <span className="rounded-[2px] border border-warn px-1.5 py-0.5 font-mono text-[11px] text-warn">
+                      <span className="rounded-[2px] border border-warn px-1.5 py-0.5 font-mono text-ui-caption text-warn">
                         draining
                       </span>
                     )}
                     {isBehindLead(w, lead) && (
-                      <span className="rounded-[2px] border border-warn px-1.5 py-0.5 font-mono text-[11px] text-warn">
+                      <span className="rounded-[2px] border border-warn px-1.5 py-0.5 font-mono text-ui-caption text-warn">
                         behind lead
                       </span>
                     )}
-                    <span className="font-mono text-[11.5px] text-ink-3">
+                    <span className="font-mono text-ui-meta text-ink-3">
                       {w.class || w.arch || "linux"} · {w.version || "dev"}
                     </span>
                   </div>
@@ -1032,7 +1032,7 @@ export function MachinesPage({
                       <button
                         type="button"
                         onClick={() => onUpgrade(lead?.version)}
-                        className="h-11 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover"
+                        className="ui-button-primary px-4"
                       >
                         Upgrade
                       </button>
@@ -1042,7 +1042,7 @@ export function MachinesPage({
                       aria-label={`Copy SSH for ${w.name}`}
                       onClick={() => void copyText(sshCommand).then(() => onNotify(`Copied ${sshCommand}`),
                         (err: unknown) => onNotify(errText(err, "Failed to copy command")))}
-                      className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+                      className="inline-flex ui-button-secondary items-center gap-1.5 px-4"
                     >
                       <Copy className="h-5 w-5" />
                       Copy SSH
@@ -1051,7 +1051,7 @@ export function MachinesPage({
                       <button
                         type="button"
                         onClick={() => setLogsId(logsId === w.id ? null : w.id)}
-                        className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+                        className="ui-button-secondary px-4"
                       >
                         {logsId === w.id ? "Hide logs" : "Logs"}
                       </button>
@@ -1062,7 +1062,7 @@ export function MachinesPage({
                         disabled={!!lead && w.version !== lead.version}
                         title={lead && w.version !== lead.version ? `Upgrade ${w.name} to ${lead.version ?? "the lead's version"} first` : undefined}
                         onClick={() => setLeadTarget(w)}
-                        className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
+                        className="ui-button-secondary px-4 disabled:opacity-45"
                       >
                         Make lead
                       </button>
@@ -1071,7 +1071,7 @@ export function MachinesPage({
                       type="button"
                       disabled={busyId === w.id}
                       onClick={() => void toggleDrain(w)}
-                      className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
+                      className="ui-button-secondary px-4 disabled:opacity-45"
                     >
                       {w.draining ? "Undrain" : "Drain"}
                     </button>
@@ -1080,7 +1080,7 @@ export function MachinesPage({
                         type="button"
                         disabled={busyId === w.id}
                         onClick={() => void handleRemove(w)}
-                        className="inline-flex h-11 items-center gap-1 rounded-[2px] border border-line-2 px-4 text-[13px] text-err hover:border-err-line hover:bg-err-bg disabled:opacity-45"
+                        className="inline-flex ui-button items-center gap-1 border border-line-2 px-4 text-err hover:border-err-line hover:bg-err-bg disabled:opacity-45"
                       >
                         <Trash2 className="h-5 w-5" />
                         Remove
@@ -1091,18 +1091,18 @@ export function MachinesPage({
 
                 <div className="grid grid-cols-1 gap-5 p-5 sm:grid-cols-3">
                   <div>
-                    <div className="text-[11.5px] text-ink-3">CPU &amp; boxes</div>
-                    <div className="mt-1 font-mono text-[13.5px] text-ink">
+                    <div className="text-ui-meta text-ink-3">CPU &amp; boxes</div>
+                    <div className="mt-1 font-mono text-ui-body text-ink">
                       {w.cpus} cores · {running} running / {hosted.length} total
                     </div>
-                    <div className="mt-1.5 font-mono text-[11.5px] text-ink-2">
+                    <div className="mt-1.5 font-mono text-ui-meta text-ink-2">
                       {w.load
                         ? `load ${w.load.load1.toFixed(2)} / ${w.load.load5.toFixed(2)} / ${w.load.load15.toFixed(2)}`
                         : "load —"}
                     </div>
                   </div>
                   <div>
-                    <div className="flex items-center justify-between text-[11.5px] text-ink-3">
+                    <div className="flex items-center justify-between text-ui-meta text-ink-3">
                       <span>Memory</span>
                       <span className="font-mono text-ink-2">
                         {formatGiB(w.used_mib ?? 0)} / {formatGiB(w.reserved_mib ?? 0)} res / {formatGiB(w.mem_mib)}
@@ -1113,7 +1113,7 @@ export function MachinesPage({
                       <div className="absolute inset-y-0 left-0 bg-accent" style={{ width: `${usedPct}%` }} />
                     </div>
                     <div
-                      className={`mt-1.5 font-mono text-[11.5px] ${
+                      className={`mt-1.5 font-mono text-ui-meta ${
                         psiSome !== undefined && psiSome >= 10
                           ? "text-err"
                           : psiSome !== undefined && psiSome >= 5
@@ -1127,7 +1127,7 @@ export function MachinesPage({
                     </div>
                   </div>
                   <div>
-                    <div className="flex items-center justify-between text-[11.5px] text-ink-3">
+                    <div className="flex items-center justify-between text-ui-meta text-ink-3">
                       <span>Disk</span>
                       <span className="font-mono text-ink-2">
                         {diskTotal > 0
@@ -1148,7 +1148,7 @@ export function MachinesPage({
                 {samples.length > 0 && (
                   <div className="grid grid-cols-1 gap-4 border-t border-line px-5 py-3.5 sm:grid-cols-3">
                     <div>
-                      <div className="flex items-center justify-between font-mono text-[11px] text-ink-3">
+                      <div className="flex items-center justify-between font-mono text-ui-caption text-ink-3">
                         <span>Load 1m (1h)</span>
                         <span>peak {loadPeak.toFixed(2)}</span>
                       </div>
@@ -1160,7 +1160,7 @@ export function MachinesPage({
                       />
                     </div>
                     <div>
-                      <div className="flex items-center justify-between font-mono text-[11px] text-ink-3">
+                      <div className="flex items-center justify-between font-mono text-ui-caption text-ink-3">
                         <span>Memory PSI some10 (1h)</span>
                         <span>peak {psiPeak.toFixed(2)}%</span>
                       </div>
@@ -1172,7 +1172,7 @@ export function MachinesPage({
                       />
                     </div>
                     <div>
-                      <div className="flex items-center justify-between font-mono text-[11px] text-ink-3">
+                      <div className="flex items-center justify-between font-mono text-ui-caption text-ink-3">
                         <span>Disk used % (1h)</span>
                         <span>{diskUsedPct.toFixed(0)}%</span>
                       </div>
@@ -1186,9 +1186,9 @@ export function MachinesPage({
                   </div>
                 )}
                 <section aria-label={`Box capacity on ${w.name}`} className="border-t border-line px-5 py-4">
-                  <h2 className="text-[13px] font-medium text-ink">Box sizes</h2>
+                  <h2 className="text-ui-section font-medium text-ink">Box sizes</h2>
                   {!w.online || !w.mem_mib ? (
-                    <p className="mt-2 text-[12.5px] text-ink-3">{w.online ? "No capacity reported" : "Machine offline"}</p>
+                    <p className="mt-2 text-ui-body text-ink-3">{w.online ? "No capacity reported" : "Machine offline"}</p>
                   ) : capacity.status !== "error" && !capacity.data ? (
                     <>
                       <div className="mt-1 flex h-[18px] items-center">
@@ -1205,7 +1205,7 @@ export function MachinesPage({
                     </>
                   ) : capacity.status !== "error" && capacity.data && (
                     <>
-                      <p className="mt-1 text-[12.5px] text-ink-3">
+                      <p className="mt-1 text-ui-body text-ink-3">
                         Estimated additional boxes at full memory use.
                         {capacity.data.some((size) => size.caps?.includes(w.name)) &&
                           " gVisor may fit more when boxes use less than their caps."}
@@ -1214,7 +1214,7 @@ export function MachinesPage({
                         {capacity.data.map((size) => {
                           const count = size.fits[w.name];
                           return (
-                            <li key={`${size.cpu}/${size.memory}`} className="rounded-[2px] border border-line p-2.5 text-[12.5px]">
+                            <li key={`${size.cpu}/${size.memory}`} className="rounded-[2px] border border-line p-2.5 text-ui-body">
                               <div className="font-mono text-ink">{size.cpu} vCPU, {size.memory}</div>
                               <div className={count ? "text-ink" : "text-ink-3"}>
                                 {typeof count === "number" ? `${count} fit` : "Unavailable"}
@@ -1272,12 +1272,12 @@ export function APIKeysPage({
     <div className="w-full">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-[18px] font-medium tracking-[-0.01em]">API Keys &amp; MCP</h1>
+          <h1 className="text-ui-title font-medium tracking-[-0.01em]">API Keys &amp; MCP</h1>
         </div>
         <button
           type="button"
           onClick={onCreateKey}
-          className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[13.5px] font-medium text-cta-ink hover:bg-cta-hover"
+          className="inline-flex ui-button-primary items-center gap-1.5 px-4"
         >
           <Plus className="h-5 w-5" />
           Create key
@@ -1286,8 +1286,8 @@ export function APIKeysPage({
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[2px] border border-line bg-surface px-5 py-3">
         <div>
-          <h2 className="text-[13px] font-medium">MCP client</h2>
-          <p className="mt-1 text-[12px] text-ink-2">
+          <h2 className="text-ui-section font-medium">MCP client</h2>
+          <p className="mt-1 text-ui-meta text-ink-2">
             Use <code>hutch mcp --url {apiURL}</code> with <code>HUTCH_API_TOKEN</code> set in the client environment.
           </p>
         </div>
@@ -1295,7 +1295,7 @@ export function APIKeysPage({
           type="button"
           onClick={() => void copyText(mcpConfig).then(() => onNotify("Copied MCP client config"),
             (err: unknown) => onNotify(errText(err, "Failed to copy MCP client config")))}
-          className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+          className="inline-flex ui-button-secondary items-center gap-1.5 px-4"
         >
           <Copy className="h-5 w-5" />
           Copy MCP config
@@ -1321,8 +1321,8 @@ export function APIKeysPage({
           return (
             <tr key={tok.id} className="hover:bg-surface-2">
               <td>
-                <div className="font-mono text-[13.5px] font-medium text-ink">{tok.name}</div>
-                <div className="font-mono text-[11px] text-ink-3">
+                <div className="font-mono text-ui-body font-medium text-ink">{tok.name}</div>
+                <div className="font-mono text-ui-caption text-ink-3">
                   {tok.id} · created {new Date(tok.created).toLocaleDateString()}
                 </div>
               </td>
@@ -1331,35 +1331,35 @@ export function APIKeysPage({
                   {tok.scopes.map((sc) => (
                     <span
                       key={sc}
-                      className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-[11px] text-ink-2"
+                      className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-ui-caption text-ink-2"
                     >
                       {sc}
                     </span>
                   ))}
                 </div>
               </td>
-              <td className="font-mono text-[11.5px] text-ink-2">
+              <td className="font-mono text-ui-meta text-ink-2">
                 {tok.boxes && tok.boxes.length > 0 ? tok.boxes.join(", ") : "all"}
               </td>
-              <td className="font-mono text-[11.5px] text-ink-2">
+              <td className="font-mono text-ui-meta text-ink-2">
                 {tok.profiles ? tok.profiles.join(", ") || "none" : "all"}
               </td>
-              <td className="text-[12px] text-ink-2">
+              <td className="text-ui-meta text-ink-2">
                 {tok.last_used ? new Date(tok.last_used).toLocaleString() : "never"}
               </td>
-              <td className="text-[12px] text-ink-2">
+              <td className="text-ui-meta text-ink-2">
                 {tok.expires ? new Date(tok.expires).toLocaleDateString() : "never"}
               </td>
               <td className="text-right">
                 {isCurrent ? (
-                  <span className="inline-block rounded-[2px] border border-line-2 px-2 py-0.5 font-mono text-[11px] text-ink-3">
+                  <span className="inline-block rounded-[2px] border border-line-2 px-2 py-0.5 font-mono text-ui-caption text-ink-3">
                     this session
                   </span>
                 ) : (
                   <button
                     type="button"
                     onClick={() => void handleRevoke(tok)}
-                    className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-err hover:border-err-line hover:bg-err-bg"
+                    className="ui-button border border-line-2 px-4 text-err hover:border-err-line hover:bg-err-bg"
                   >
                     Revoke
                   </button>
@@ -1369,7 +1369,7 @@ export function APIKeysPage({
           );
         })}
       </DataTable>
-      <p className="mt-3 font-mono text-[11.5px] text-ink-3">
+      <p className="mt-3 font-mono text-ui-meta text-ink-3">
         Scopes: boxes:read · boxes:write · exec · run · events · logins · admin (admin implies all).
       </p>
     </div>
@@ -1436,7 +1436,7 @@ export function WebhooksPage({ onNotify }: { onNotify: (msg: string) => void }) 
   return (
     <div className="w-full">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-        <h1 className="text-[18px] font-medium tracking-[-0.01em]">Webhooks</h1>
+        <h1 className="text-ui-title font-medium tracking-[-0.01em]">Webhooks</h1>
       </div>
 
       <div className="rounded-[2px] border border-line bg-surface p-4">
@@ -1447,19 +1447,19 @@ export function WebhooksPage({ onNotify }: { onNotify: (msg: string) => void }) 
             onChange={(e) => setUrl(e.target.value)}
             placeholder="https://example.com/hutch"
             aria-label="Webhook URL"
-            className="h-11 min-w-[240px] flex-1 rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3"
+            className="ui-field min-w-[240px] flex-1 border border-line-2 bg-bg px-3.5 font-mono text-ink placeholder-ink-3"
           />
           <button
             type="button"
             disabled={!url.trim() || busy === "add"}
             onClick={() => void add()}
-            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[13.5px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-50"
+            className="inline-flex ui-button-primary items-center gap-1.5 px-4 disabled:opacity-50"
           >
             <Plus className="h-5 w-5" />
             Add webhook
           </button>
         </div>
-        <div className="mt-4 text-[11.5px] font-medium text-ink-3">Events</div>
+        <div className="mt-4 text-ui-meta font-medium text-ink-3">Events</div>
         <div className="mt-2 grid grid-cols-1 gap-px overflow-hidden rounded-[2px] border border-line bg-line sm:grid-cols-2 lg:grid-cols-4">
           <label
             className={`flex cursor-pointer items-start gap-2.5 px-3.5 py-3 transition-colors ${
@@ -1473,8 +1473,8 @@ export function WebhooksPage({ onNotify }: { onNotify: (msg: string) => void }) 
               className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-accent"
             />
             <span className="min-w-0">
-              <span className="block font-mono text-[13px] font-medium text-ink">all</span>
-              <span className="mt-0.5 block text-[12px] leading-snug text-ink-3">Every box event</span>
+              <span className="block font-mono text-ui-body font-medium text-ink">all</span>
+              <span className="mt-0.5 block text-ui-meta leading-snug text-ink-3">Every box event</span>
             </span>
           </label>
           {WEBHOOK_EVENTS.map((ev) => {
@@ -1493,8 +1493,8 @@ export function WebhooksPage({ onNotify }: { onNotify: (msg: string) => void }) 
                   className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-accent"
                 />
                 <span className="min-w-0">
-                  <span className="block font-mono text-[13px] font-medium text-ink">{ev}</span>
-                  <span className="mt-0.5 block text-[12px] leading-snug text-ink-3">{webhookEventHelp[ev]}</span>
+                  <span className="block font-mono text-ui-body font-medium text-ink">{ev}</span>
+                  <span className="mt-0.5 block text-ui-meta leading-snug text-ink-3">{webhookEventHelp[ev]}</span>
                 </span>
               </label>
             );
@@ -1503,15 +1503,15 @@ export function WebhooksPage({ onNotify }: { onNotify: (msg: string) => void }) 
         {secret && (
           <ModalFrame title="Webhook secret" footerHint="POST /v1/webhooks" dismissable={false} onClose={() => setSecret(null)}>
             <div className="space-y-4">
-              <div className="rounded-[2px] border border-line-2 bg-surface-2 p-3.5 text-[12px] text-ink-2">
+              <div className="rounded-[2px] border border-line-2 bg-surface-2 p-3.5 text-ui-meta text-ink-2">
                 Copy this secret now. It signs each delivery, and Hutch can't show it again.
               </div>
               <div className="flex items-center gap-2 rounded-[2px] border border-line-2 bg-bg p-2.5">
-                <code className="min-w-0 flex-1 break-all font-mono text-[11.5px] text-ink">{secret}</code>
+                <code className="min-w-0 flex-1 break-all font-mono text-ui-meta text-ink">{secret}</code>
                 <button
                   type="button"
                   onClick={() => void copyText(secret).then(() => onNotify("Copied webhook secret"))}
-                  className="inline-flex h-11 shrink-0 items-center gap-1 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong"
+                  className="inline-flex ui-button shrink-0 items-center gap-1 border border-line-2 px-4 text-ink hover:border-line-strong"
                 >
                   <Copy className="h-5 w-5" />
                   Copy
@@ -1521,7 +1521,7 @@ export function WebhooksPage({ onNotify }: { onNotify: (msg: string) => void }) 
                 <button
                   type="button"
                   onClick={() => setSecret(null)}
-                  className="h-11 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover"
+                  className="ui-button-primary px-4"
                 >
                   Done
                 </button>
@@ -1546,17 +1546,17 @@ export function WebhooksPage({ onNotify }: { onNotify: (msg: string) => void }) 
         {hooks.map((h) => (
           <tr key={h.id} className="hover:bg-surface-2">
             <td>
-              <div className="break-all font-mono text-[13px] text-ink">{h.url}</div>
-              <div className="font-mono text-[11px] text-ink-3">{h.id}</div>
+              <div className="break-all font-mono text-ui-body text-ink">{h.url}</div>
+              <div className="font-mono text-ui-caption text-ink-3">{h.id}</div>
             </td>
-            <td className="font-mono text-[11.5px] text-ink-2">{h.events.length > 0 ? h.events.join(", ") : "all"}</td>
-            <td className={`text-[12px] ${h.last_error ? "text-err" : "text-ink-2"}`}>{lastDelivery(h)}</td>
+            <td className="font-mono text-ui-meta text-ink-2">{h.events.length > 0 ? h.events.join(", ") : "all"}</td>
+            <td className={`text-ui-meta ${h.last_error ? "text-err" : "text-ink-2"}`}>{lastDelivery(h)}</td>
             <td className="whitespace-nowrap text-right">
               <button
                 type="button"
                 disabled={busy === h.id}
                 onClick={() => void test(h)}
-                className="mr-2 h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:bg-surface-2 disabled:opacity-50"
+                className="mr-2 ui-button border border-line-2 px-4 text-ink-2 hover:bg-surface-2 disabled:opacity-50"
               >
                 Test
               </button>
@@ -1564,7 +1564,7 @@ export function WebhooksPage({ onNotify }: { onNotify: (msg: string) => void }) 
                 type="button"
                 disabled={busy === h.id}
                 onClick={() => remove(h)}
-                className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-err hover:border-err-line hover:bg-err-bg disabled:opacity-50"
+                className="ui-button border border-line-2 px-4 text-err hover:border-err-line hover:bg-err-bg disabled:opacity-50"
               >
                 Remove
               </button>
@@ -1572,7 +1572,7 @@ export function WebhooksPage({ onNotify }: { onNotify: (msg: string) => void }) 
           </tr>
         ))}
       </DataTable>
-      <p className="mt-3 font-mono text-[11.5px] text-ink-3">
+      <p className="mt-3 font-mono text-ui-meta text-ink-3">
         Each box event is posted as a <span className="text-ink-2">hutch events --json</span> line, signed with the endpoint&apos;s
         secret in <span className="text-ink-2">Hutch-Signature</span>; failed deliveries retry for about 7 minutes.
       </p>
@@ -1719,7 +1719,7 @@ export function AgentsPage({
       )}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-[18px] font-medium tracking-[-0.01em]">Agents</h1>
+          <h1 className="text-ui-title font-medium tracking-[-0.01em]">Agents</h1>
         </div>
       </div>
 
@@ -1738,7 +1738,7 @@ export function AgentsPage({
         />
       )}
       {profilesState.status === "error" && (
-        <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[13px] text-err">
+        <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-ui-body text-err">
           {profilesState.error}
         </div>
       )}
@@ -1835,8 +1835,8 @@ function BoxIdentityPanel({
     <div className="rounded-[2px] border border-line bg-surface">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
         <div>
-          <span className="text-[12.5px] font-medium">Box identity</span>
-          <p className="mt-0.5 text-[12px] text-ink-2">
+          <span className="text-ui-body font-medium">Box identity</span>
+          <p className="mt-0.5 text-ui-meta text-ink-2">
             Signed <code>X-Hutch-Identity</code> JWTs attached by the proxy for listed HTTPS hosts.
           </p>
         </div>
@@ -1845,7 +1845,7 @@ function BoxIdentityPanel({
             href="https://github.com/mouizahmed/hutch/tree/main/examples/identity"
             target="_blank"
             rel="noreferrer"
-            className="inline-flex h-9 items-center rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
+            className="inline-flex ui-button-secondary items-center px-3"
           >
             Verifier example
           </a>
@@ -1858,7 +1858,7 @@ function BoxIdentityPanel({
                 (err: unknown) => onNotify(errText(err, "Failed to copy box identity keys")),
               )
             }
-            className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
+            className="inline-flex ui-button-secondary items-center gap-1.5 px-3 disabled:opacity-45"
           >
             <Copy className="h-5 w-5" />
             Copy keys
@@ -1866,16 +1866,16 @@ function BoxIdentityPanel({
         </div>
       </div>
 
-      <div className="grid gap-6 p-5 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 p-5 lg:grid-cols-2">
         <div className="space-y-3">
-          <div className="text-[11.5px] font-medium text-ink-3">Issuer &amp; public keys (JWKS)</div>
+          <div className="text-ui-meta font-medium text-ink-3">Issuer &amp; public keys (JWKS)</div>
           {identity ? (
             <>
-              <div className="rounded-[2px] border border-line bg-surface-2 px-3 py-2 text-[12px]">
+              <div className="rounded-[2px] border border-line bg-surface-2 px-3 py-2 text-ui-meta">
                 <span className="text-ink-3">Issuer: </span>
                 <code className="break-all font-mono text-ink">{identity.issuer}</code>
               </div>
-              <pre className="max-h-56 overflow-auto rounded-[2px] border border-line bg-surface-2 p-3 font-mono text-[11.5px] leading-relaxed text-ink-2">
+              <pre className="max-h-56 overflow-auto rounded-[2px] border border-line bg-surface-2 p-3 font-mono text-ui-meta leading-relaxed text-ink-2">
                 {identityJSON}
               </pre>
             </>
@@ -1889,14 +1889,14 @@ function BoxIdentityPanel({
               </div>
             </>
           ) : (
-            <div className="rounded-[2px] border border-line bg-surface-2 px-4 py-6 text-center text-[12.5px] text-ink-3">
+            <div className="rounded-[2px] border border-line bg-surface-2 px-4 py-6 text-center text-ui-body text-ink-3">
               Box identity keys unavailable.
             </div>
           )}
         </div>
 
         <div className="space-y-3">
-          <div className="text-[11.5px] font-medium text-ink-3">
+          <div className="text-ui-meta font-medium text-ink-3">
             Identity hosts (<code>keys.identity_hosts</code>)
           </div>
           <form onSubmit={(e) => void handleAddHost(e)} className="flex gap-2">
@@ -1910,34 +1910,34 @@ function BoxIdentityPanel({
               placeholder="service.example.com"
               aria-label="Identity host"
               disabled={savingHost}
-              className="h-9 min-w-0 flex-1 rounded-[2px] border border-line-2 bg-surface px-3 font-mono text-[12.5px] text-ink placeholder:text-ink-3 focus:border-line-strong focus:outline-none"
+              className="ui-field min-w-0 flex-1 border border-line-2 bg-surface px-3 font-mono text-ink placeholder:text-ink-3 focus:border-line-strong focus:outline-none"
             />
             <button
               type="submit"
               disabled={savingHost}
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
+              className="inline-flex ui-button-secondary shrink-0 items-center gap-1.5 px-3 disabled:opacity-45"
             >
               <Plus className="h-5 w-5" />
               {savingHost ? "Saving..." : "Add host"}
             </button>
           </form>
-          {hostError && <p className="text-[12px] text-err">{hostError}</p>}
+          {hostError && <p className="text-ui-meta text-err">{hostError}</p>}
 
           <div className="divide-y divide-line rounded-[2px] border border-line">
             {hosts.length === 0 && loading && !userConfig ? (
               <SkeletonList rows={2} />
             ) : hosts.length === 0 ? (
-              <div className="px-4 py-5 text-center text-[12.5px] text-ink-3">No identity hosts configured.</div>
+              <div className="px-4 py-5 text-center text-ui-body text-ink-3">No identity hosts configured.</div>
             ) : (
               hosts.map((host) => (
                 <div key={host} className="flex items-center justify-between gap-3 px-4 py-2.5">
-                  <span className="truncate font-mono text-[12.5px] text-ink">{host}</span>
+                  <span className="truncate font-mono text-ui-body text-ink">{host}</span>
                   <button
                     type="button"
                     disabled={savingHost}
                     onClick={() => void handleRemoveHost(host)}
                     aria-label={`Remove ${host}`}
-                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[2px] border border-line-2 px-2.5 text-[12px] text-err hover:border-err-line hover:bg-err-bg disabled:opacity-45"
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[2px] border border-line-2 px-2.5 text-ui-meta text-err hover:border-err-line hover:bg-err-bg disabled:opacity-45"
                   >
                     <Trash2 className="h-5 w-5" />
                     Remove
@@ -1976,8 +1976,8 @@ export function EventsPage({
     <div className="w-full">
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-[18px] font-medium tracking-[-0.01em]">Events</h1>
-          <p className="mt-1 flex items-center gap-2 text-[13.5px] text-ink-2">
+          <h1 className="text-ui-title font-medium tracking-[-0.01em]">Events</h1>
+          <p className="mt-1 flex items-center gap-2 text-ui-body text-ink-2">
             {live ? <span className="h-2 w-2 rounded-full bg-ok-dot" /> : <Spinner className="text-warn" />}
             {live ? "Streaming /v1/events via SSE" : "Reconnecting to /v1/events"}
           </p>
@@ -1988,12 +1988,12 @@ export function EventsPage({
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             placeholder="Filter events..."
-            className="h-11 w-48 rounded-[2px] border border-line-2 bg-bg px-3.5 text-[13px] text-ink placeholder-ink-3"
+            className="ui-field w-48 border border-line-2 bg-bg px-3.5 text-ink placeholder-ink-3"
           />
           <button
             type="button"
             onClick={onTogglePause}
-            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+            className="inline-flex ui-button-secondary items-center gap-1.5 px-4"
           >
             {paused ? <Play className="h-5 w-5" /> : <Pause className="h-5 w-5" />}
             {paused ? "Resume" : "Pause"}
@@ -2012,14 +2012,14 @@ export function EventsPage({
       >
         {filtered.map((ev, i) => (
           <tr key={i} className="hover:bg-surface-2">
-            <td className="font-mono text-[11.5px] text-ink-3">{ev.ts}</td>
+            <td className="font-mono text-ui-meta text-ink-3">{ev.ts}</td>
             <td>
-              <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-[11px] text-ink-2">
+              <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-ui-caption text-ink-2">
                 {ev.type}
               </span>
             </td>
-            <td className="font-mono text-[12px] text-ink">{ev.subject}</td>
-            <td className="text-[12px] text-ink-2">{ev.detail}</td>
+            <td className="font-mono text-ui-meta text-ink">{ev.subject}</td>
+            <td className="text-ui-meta text-ink-2">{ev.detail}</td>
           </tr>
         ))}
       </DataTable>
@@ -2209,14 +2209,14 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
     <div className="w-full">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-[18px] font-medium tracking-[-0.01em]">Config</h1>
+          <h1 className="text-ui-title font-medium tracking-[-0.01em]">Config</h1>
         </div>
         {target.kind !== "effective" && (
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => void handleValidate()}
-              className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+              className="ui-button-secondary px-4"
             >
               Validate
             </button>
@@ -2224,7 +2224,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
               type="button"
               disabled={!dirty || saving}
               onClick={() => void handleSave()}
-              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-40"
+              className="inline-flex ui-button-primary items-center gap-1.5 px-4 disabled:opacity-40"
             >
               <Check className="h-5 w-5" />
               {saving ? "Saving..." : "Save"}
@@ -2237,7 +2237,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
         <button
           type="button"
           onClick={() => switchTarget({ kind: "effective" })}
-          className={`h-11 rounded-[2px] border px-4 font-mono text-[13px] ${
+          className={`h-11 rounded-[2px] border px-4 font-mono text-ui-body ${
             target.kind === "effective"
               ? "border-accent-line bg-accent-bg text-ink"
               : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
@@ -2248,7 +2248,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
         <button
           type="button"
           onClick={() => switchTarget({ kind: "machine" })}
-          className={`h-11 rounded-[2px] border px-4 font-mono text-[13px] ${
+          className={`h-11 rounded-[2px] border px-4 font-mono text-ui-body ${
             target.kind === "machine"
               ? "border-accent-line bg-accent-bg text-ink"
               : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
@@ -2259,7 +2259,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
         <button
           type="button"
           onClick={() => switchTarget({ kind: "user" })}
-          className={`h-11 rounded-[2px] border px-4 font-mono text-[13px] ${
+          className={`h-11 rounded-[2px] border px-4 font-mono text-ui-body ${
             target.kind === "user"
               ? "border-accent-line bg-accent-bg text-ink"
               : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
@@ -2272,7 +2272,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
             key={m}
             type="button"
             onClick={() => switchTarget({ kind: "on", machine: m })}
-            className={`h-11 rounded-[2px] border px-4 font-mono text-[13px] ${
+            className={`h-11 rounded-[2px] border px-4 font-mono text-ui-body ${
               target.kind === "on" && target.machine === m
                 ? "border-accent-line bg-accent-bg text-ink"
                 : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
@@ -2283,7 +2283,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
         ))}
         {withoutOverride.length > 0 && (
           <MenuTrigger>
-            <AriaButton className="h-11 cursor-pointer rounded-[2px] border border-dashed border-line-2 bg-surface px-3 font-mono text-[12.5px] text-ink-2 outline-none hover:border-line-strong hover:text-ink data-focus-visible:border-accent-line aria-expanded:border-line-strong aria-expanded:text-ink">
+            <AriaButton className="ui-button cursor-pointer border border-dashed border-line-2 bg-surface px-3 font-mono text-ink-2 outline-none hover:border-line-strong hover:text-ink data-focus-visible:border-accent-line aria-expanded:border-line-strong aria-expanded:text-ink">
               + Add machine override
             </AriaButton>
             <Popover placement="bottom start" offset={4} className="min-w-(--trigger-width) border border-line-2 bg-surface text-ink shadow-lg outline-none">
@@ -2296,7 +2296,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
                   <MenuItem
                     key={m}
                     id={m}
-                    className="cursor-pointer px-3 py-2 font-mono text-[12.5px] text-ink-2 outline-none select-none data-focused:bg-surface-3 data-focused:text-ink data-hovered:bg-surface-3"
+                    className="cursor-pointer px-3 py-2 font-mono text-ui-body text-ink-2 outline-none select-none data-focused:bg-surface-3 data-focused:text-ink data-hovered:bg-surface-3"
                   >
                     {m}
                   </MenuItem>
@@ -2308,7 +2308,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
       </div>
 
       {shownError && (
-        <div className="mb-3 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12px] text-err">
+        <div className="mb-3 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-ui-meta text-err">
           {shownError}
         </div>
       )}
@@ -2316,7 +2316,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
       {target.kind === "effective" ? (
         <div className="space-y-3">
           <div className="flex flex-wrap items-end gap-3 rounded-[2px] border border-line bg-surface p-4">
-            <label className="grid min-w-[200px] flex-1 gap-1 text-[11.5px] text-ink-2">
+            <label className="grid min-w-[200px] flex-1 gap-1 text-ui-meta text-ink-2">
               Project
               <PixelSelect
                 ariaLabel="Filter by project"
@@ -2325,7 +2325,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
                 options={[{ value: "", label: "All (no project)" }, ...projects.map((p) => ({ value: p.id, label: p.id }))]}
               />
             </label>
-            <label className="grid min-w-[180px] flex-1 gap-1 text-[11.5px] text-ink-2">
+            <label className="grid min-w-[180px] flex-1 gap-1 text-ui-meta text-ink-2">
               Machine
               <PixelSelect
                 ariaLabel="Filter by machine"
@@ -2334,7 +2334,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
                 options={[{ value: "", label: "Fleet default (no override)" }, ...allMachines.map((m) => ({ value: m, label: m }))]}
               />
             </label>
-            <label className="grid min-w-[150px] gap-1 text-[11.5px] text-ink-2">
+            <label className="grid min-w-[150px] gap-1 text-ui-meta text-ink-2">
               Layer
               <PixelSelect<EffectiveLayerFilter>
                 ariaLabel="Filter by layer"
@@ -2351,7 +2351,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
                 ]}
               />
             </label>
-            <label className="grid min-w-[200px] flex-1 gap-1 text-[11.5px] text-ink-2">
+            <label className="grid min-w-[200px] flex-1 gap-1 text-ui-meta text-ink-2">
               Search
               <input
                 aria-label="Filter settings"
@@ -2359,13 +2359,13 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
                 value={effectiveQuery}
                 onChange={(e) => setEffectiveQuery(e.target.value)}
                 placeholder="Key, value, or source..."
-                className="h-11 rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none"
+                className="ui-field border border-line-2 bg-bg px-3 font-mono text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none"
               />
             </label>
             <button
               type="button"
               onClick={() => void reloadExplain()}
-              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-3.5 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
+              className="inline-flex ui-button-secondary items-center gap-1.5 px-3.5"
             >
               <RefreshCw className={`h-5 w-5 ${explainState.status === "loading" ? "animate-spin" : ""}`} />
               Refresh
@@ -2373,13 +2373,13 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
           </div>
 
           {explainState.status === "error" && (
-            <div role="alert" className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12px] text-err">
+            <div role="alert" className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-ui-meta text-err">
               {explainState.error}
             </div>
           )}
 
           <div className="overflow-x-auto rounded-[2px] border border-line bg-surface">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5 text-[12px] text-ink-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5 text-ui-meta text-ink-2">
               {explainState.status === "loading" && allEffectiveSettings.length === 0 ? (
                 <SkeletonLine width="148px" className="h-[12px]" />
               ) : (
@@ -2388,7 +2388,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
                   <span className="font-mono text-ink">{allEffectiveSettings.length}</span> settings
                 </span>
               )}
-              <div className="flex flex-wrap items-center gap-3 font-mono text-[11.5px] text-ink-3">
+              <div className="flex flex-wrap items-center gap-3 font-mono text-ui-meta text-ink-3">
                 {explainState.data?.project && <span>project: {explainState.data.project}</span>}
                 {explainState.data?.machine && <span>machine: {explainState.data.machine}</span>}
               </div>
@@ -2412,25 +2412,25 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
                 const withheld = formatWithheldValue(st.withheld);
                 return (
                   <tr key={st.key} className="hover:bg-surface-2">
-                    <td className="font-mono text-[12px] font-medium text-ink">
+                    <td className="font-mono text-ui-meta font-medium text-ink">
                       {st.key}
                     </td>
-                    <td className="font-mono text-[12px] text-ink">
+                    <td className="font-mono text-ui-meta text-ink">
                       <span>{st.display}</span>
                       {withheld && (
-                        <span className="ml-2 rounded-[2px] border border-warn/50 px-1.5 py-0.5 text-[11px] text-warn">
+                        <span className="ml-2 rounded-[2px] border border-warn/50 px-1.5 py-0.5 text-ui-caption text-warn">
                           withheld: {withheld}
                         </span>
                       )}
                     </td>
                     <td>
                       <span
-                        className={`inline-block rounded-[2px] border px-1.5 py-0.5 font-mono text-[11px] ${layerBadgeClass(st.layer, isOverride)}`}
+                        className={`inline-block rounded-[2px] border px-1.5 py-0.5 font-mono text-ui-caption ${layerBadgeClass(st.layer, isOverride)}`}
                       >
                         {settingLayerLabel(st)}
                       </span>
                     </td>
-                    <td className="font-mono text-[11.5px] text-ink-2">
+                    <td className="font-mono text-ui-meta text-ink-2">
                       {st.source || st.layer}
                     </td>
                   </tr>
@@ -2442,7 +2442,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
       ) : (
         <>
           {valErrors.length > 0 && (
-            <div className="mb-3 space-y-1 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 font-mono text-[11.5px] text-err">
+            <div className="mb-3 space-y-1 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 font-mono text-ui-meta text-err">
               {valErrors.map((e, i) => (
                 <div key={i}>
                   line {e.line}: {e.message}
@@ -2451,7 +2451,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
             </div>
           )}
           {valOk && valErrors.length === 0 && (
-            <div className="mb-3 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2 text-[12px] text-ok">
+            <div className="mb-3 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2 text-ui-meta text-ok">
               Valid TOML and schema.
             </div>
           )}
@@ -2473,7 +2473,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
                     ? `# Per-machine overrides for ${target.machine} (machine.*, api.listen, api.preview_listen, api.hosts)`
                     : "# Hutch TOML config"
               }
-              className="min-h-[420px] w-full resize-y bg-surface p-4 font-mono text-[12px] leading-6 text-ink placeholder-ink-3"
+              className="min-h-[420px] w-full resize-y bg-surface p-4 font-mono text-ui-meta leading-6 text-ink placeholder-ink-3"
             />
           </div>
         </>
@@ -2482,8 +2482,8 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
       <div className="mt-6 rounded-[2px] border border-line bg-surface p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-[15px] font-medium">Notifications</h2>
-            <p className="mt-0.5 text-[12.5px] text-ink-2">
+            <h2 className="text-ui-section font-medium">Notifications</h2>
+            <p className="mt-0.5 text-ui-body text-ink-2">
               Send a test event through <code className="font-mono text-ink">notify.command</code> from{" "}
               <code className="font-mono text-ink">user.toml</code>, when it&apos;s set, and to every device below.
             </p>
@@ -2492,20 +2492,20 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
             type="button"
             disabled={testingNotify}
             onClick={() => void handleTestNotify()}
-            className="h-10 rounded-[2px] border border-line-2 px-4 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-40"
+            className="ui-button-secondary px-4 disabled:opacity-40"
           >
             {testingNotify ? "Sending..." : "Send test"}
           </button>
         </div>
 
         {notifyError && (
-          <div className="mt-3 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12px] text-err">
+          <div className="mt-3 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-ui-meta text-err">
             {notifyError}
           </div>
         )}
 
         {notifyResult && (
-          <div className="mt-3 space-y-2 rounded-[2px] border border-line-2 bg-surface-2 p-3 font-mono text-[11.5px]">
+          <div className="mt-3 space-y-2 rounded-[2px] border border-line-2 bg-surface-2 p-3 font-mono text-ui-meta">
             {notifyResult.command ? (
               <div className={notifyResult.exit_code === 0 ? "text-ok" : "text-err"}>
                 notify.command exit status: {notifyResult.exit_code}

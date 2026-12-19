@@ -89,7 +89,7 @@ export function Loading({
       aria-live="polite"
       className={`${
         inline ? "inline-flex" : "flex w-full justify-center py-6"
-      } items-center gap-2.5 text-[12px] text-ink-3 transition-opacity duration-200 ${shown ? "opacity-100" : "opacity-0"} ${className}`}
+      } items-center gap-2.5 text-ui-meta text-ink-3 transition-opacity duration-200 ${shown ? "opacity-100" : "opacity-0"} ${className}`}
     >
       {shown && <Spinner />}
       {label && <span>{shown ? `Loading ${label}` : ""}</span>}
@@ -103,7 +103,7 @@ export function Loading({
  * layout's geometry so real data drops in without shifting the page.
  */
 export function SkeletonLine({ width = "100%", className = "" }: { width?: string | undefined; className?: string | undefined }) {
-  return <span aria-hidden className={`skeleton block h-[0.8em] rounded-[2px] ${className}`} style={{ width }} />;
+  return <span aria-hidden className={`skeleton skeleton-line block rounded-[2px] ${className}`} style={{ width }} />;
 }
 
 /** Widths that look like real text when lines are stacked. */

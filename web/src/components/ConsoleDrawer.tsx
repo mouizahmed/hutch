@@ -233,7 +233,7 @@ function TerminalPane({
 
       term = new bundle.Terminal({
         fontSize: window.innerWidth <= 860 ? 12 : 13.5,
-        fontFamily: '"JetBrains Mono", "Adwaita Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+        fontFamily: getComputedStyle(containerRef.current).fontFamily,
         lineHeight: 1.2,
         cursorBlink: true,
         cursorStyle: "block",
@@ -503,12 +503,12 @@ function TerminalPane({
       {localError && (
         <div className="absolute inset-0 flex items-center justify-center bg-[var(--scrim)] p-6">
           <div className="w-full max-w-sm rounded-[2px] border border-line-2 bg-bg p-5 text-center">
-            <div className="text-[12.5px] font-medium text-err">Terminal error</div>
-            <p className="mt-1.5 font-mono text-[11.5px] text-ink-2 break-words">{localError}</p>
+            <div className="text-ui-body font-medium text-err">Terminal error</div>
+            <p className="mt-1.5 font-mono text-ui-meta text-ink-2 break-words">{localError}</p>
             <button
               type="button"
               onClick={() => setLocalReconnect((n) => n + 1)}
-              className="mt-4 inline-flex h-8.5 items-center gap-1.5 rounded-[2px] bg-cta px-3.5 text-[12px] font-medium text-cta-ink hover:bg-cta-hover"
+              className="mt-4 inline-flex h-8.5 items-center gap-1.5 rounded-[2px] bg-cta px-3.5 text-ui-meta font-medium text-cta-ink hover:bg-cta-hover"
             >
               <RefreshCw className="h-5 w-5" />
               Reconnect
@@ -742,7 +742,7 @@ export function ConsoleDrawer({
                   : "bg-sleep"
               }`}
             />
-            <span className="font-mono text-[12.5px] font-medium text-ink">{box.id}</span>
+            <span className="font-mono text-ui-body font-medium text-ink">{box.id}</span>
           </div>
 
           {/* Horizontal scrollable flush tabs */}
@@ -766,7 +766,7 @@ export function ConsoleDrawer({
                       void handleCloseThread(th.n);
                     }
                   }}
-                  className={`group relative flex shrink-0 cursor-pointer items-center gap-1.5 border-r border-line pr-1.5 pl-3 font-mono text-[12px] transition ${
+                  className={`group relative flex shrink-0 cursor-pointer items-center gap-1.5 border-r border-line pr-1.5 pl-3 font-mono text-ui-meta transition ${
                     active
                       ? "bg-accent-bg text-ink after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-accent"
                       : "text-ink-2 hover:bg-surface-2 hover:text-ink"
@@ -774,7 +774,7 @@ export function ConsoleDrawer({
                 >
                   <span className={active ? "text-accent-ink" : "text-ink-3"}>#{th.n}</span>
                   <span className="max-w-[150px] truncate">{label}</span>
-                  {where && <span className="max-w-[90px] truncate text-[11px] text-ink-3">@{where}</span>}
+                  {where && <span className="max-w-[90px] truncate text-ui-caption text-ink-3">@{where}</span>}
                   {th.unread && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />}
                   <button
                     type="button"
@@ -812,7 +812,7 @@ export function ConsoleDrawer({
               onClick={() => {
                 if (isRunning) setSelectedThread(SERIAL);
               }}
-              className={`relative flex shrink-0 items-center gap-1.5 border-l border-line px-3 font-mono text-[12px] transition ${
+              className={`relative flex shrink-0 items-center gap-1.5 border-l border-line px-3 font-mono text-ui-meta transition ${
                 !isRunning
                   ? "cursor-not-allowed text-ink-3 opacity-50"
                   : serialActive
@@ -821,7 +821,7 @@ export function ConsoleDrawer({
               }`}
             >
               <span>serial</span>
-              <span className="rounded-[2px] border border-warn px-1 text-[10.5px] leading-4 text-warn">root</span>
+              <span className="rounded-[2px] border border-warn px-1 text-ui-caption leading-4 text-warn">root</span>
             </div>
           )}
 
@@ -857,11 +857,11 @@ export function ConsoleDrawer({
                         setNewMenuOpen(false);
                         void handleCreate();
                       }}
-                      className="flex h-9 w-full items-center gap-2.5 px-3 text-left font-mono text-[12px] text-ink hover:bg-surface-2 disabled:opacity-45"
+                      className="flex h-9 w-full items-center gap-2.5 px-3 text-left font-mono text-ui-meta text-ink hover:bg-surface-2 disabled:opacity-45"
                     >
                       <TerminalIcon className="h-5 w-5 text-ink-2" />
                       <span>Shell</span>
-                      <span className="ml-auto text-[11px] text-ink-3">bash</span>
+                      <span className="ml-auto text-ui-caption text-ink-3">bash</span>
                     </button>
                     {availableAgents.length > 0 && (
                       <>
@@ -876,7 +876,7 @@ export function ConsoleDrawer({
                               setNewMenuOpen(false);
                               void handleCreate(ag);
                             }}
-                            className="flex h-9 w-full items-center gap-2.5 px-3 text-left font-mono text-[12px] text-ink hover:bg-surface-2 disabled:opacity-45"
+                            className="flex h-9 w-full items-center gap-2.5 px-3 text-left font-mono text-ui-meta text-ink hover:bg-surface-2 disabled:opacity-45"
                           >
                             <AgentIcon agent={ag} className="h-5 w-5 text-ink-2" />
                             <span>{agentLabel(ag)}</span>
@@ -934,20 +934,20 @@ export function ConsoleDrawer({
         {/* Terminal viewport(s) */}
         {!isRunning ? (
           <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-bg">
-            <pre className="flex-1 overflow-auto p-5 font-mono text-[11.5px] leading-5 text-ink-3">
+            <pre className="flex-1 overflow-auto p-5 font-mono text-ui-meta leading-5 text-ink-3">
               {cachedConsole || "No cached console output."}
             </pre>
             <div className="absolute inset-0 flex items-center justify-center bg-[var(--scrim)] p-6">
               <div className="w-full max-w-sm rounded-[2px] border border-line-2 bg-bg p-5 text-center">
-                <div className="mb-1 text-[13px] font-medium text-ink">Box {box.id} is {box.state}</div>
-                <p className="mb-4 text-[12px] text-ink-2">
+                <div className="mb-1 text-ui-body font-medium text-ink">Box {box.id} is {box.state}</div>
+                <p className="mb-4 text-ui-meta text-ink-2">
                   Inspecting cached console output does not wake the box. Wake it to attach an interactive terminal.
                 </p>
                 <button
                   type="button"
                   disabled={waking}
                   onClick={() => void handleWakeAttach()}
-                  className="inline-flex h-9 items-center justify-center gap-2 rounded-[2px] bg-cta px-4 text-[12.5px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-50"
+                  className="inline-flex ui-button-primary items-center justify-center gap-2 px-4 disabled:opacity-50"
                 >
                   {waking ? <LineSpinner /> : <Play className="h-5 w-5" />}
                   {waking ? "Waking..." : "Wake & attach"}
@@ -958,8 +958,8 @@ export function ConsoleDrawer({
         ) : !hasTarget ? (
           <div className="flex min-h-0 flex-1 items-center justify-center bg-bg p-6">
             <div className="w-full max-w-sm rounded-[2px] border border-line bg-bg p-6 text-center">
-              <div className="text-[13px] font-medium text-ink">No open terminals</div>
-              <p className="mt-1.5 text-[12px] text-ink-2">
+              <div className="text-ui-body font-medium text-ink">No open terminals</div>
+              <p className="mt-1.5 text-ui-meta text-ink-2">
                 Start a persistent shell or Claude thread in <span className="font-mono text-ink">{box.id}</span>.
               </p>
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
@@ -969,7 +969,7 @@ export function ConsoleDrawer({
                     type="button"
                     disabled={creating !== null}
                     onClick={() => void handleCreate(ag)}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-[2px] bg-cta px-3.5 text-[12.5px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+                    className="inline-flex ui-button-primary items-center gap-1.5 px-3.5 disabled:opacity-45"
                   >
                     <AgentIcon agent={ag} className="h-5 w-5" />
                     {agentLabel(ag)}
@@ -979,7 +979,7 @@ export function ConsoleDrawer({
                   type="button"
                   disabled={creating !== null}
                   onClick={() => void handleCreate()}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3.5 text-[12.5px] text-ink hover:bg-surface-2 disabled:opacity-45"
+                  className="inline-flex ui-button items-center gap-1.5 border border-line-2 px-3.5 text-ink hover:bg-surface-2 disabled:opacity-45"
                 >
                   <TerminalIcon className="h-5 w-5" />
                   Shell
@@ -990,7 +990,7 @@ export function ConsoleDrawer({
         ) : (
           <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-bg">
             {serialActive && (
-              <div className="shrink-0 border-b border-line bg-surface-2 px-3.5 py-1.5 text-[11.5px] text-ink-2">
+              <div className="shrink-0 border-b border-line bg-surface-2 px-3.5 py-1.5 text-ui-meta text-ink-2">
                 The VM's serial console, beside the guest agent: it works when the guest is broken. Press Enter for a
                 prompt. Everything typed here runs as root.
               </div>
@@ -1030,7 +1030,7 @@ export function ConsoleDrawer({
                   key={k.label}
                   type="button"
                   onClick={() => activeSenderRef.current?.(k.seq)}
-                  className="h-8 shrink-0 rounded-[2px] border border-line-2 bg-surface-2 px-2.5 font-mono text-[11.5px] text-ink active:bg-surface-3"
+                  className="h-8 shrink-0 rounded-[2px] border border-line-2 bg-surface-2 px-2.5 font-mono text-ui-meta text-ink active:bg-surface-3"
                 >
                   {k.label}
                 </button>
@@ -1042,11 +1042,11 @@ export function ConsoleDrawer({
                 value={quickInput}
                 onChange={(e) => setQuickInput(e.target.value)}
                 placeholder="Type or dictate a line to send to PTY..."
-                className="h-8 flex-1 rounded-[2px] border border-line-2 bg-bg px-2.5 font-mono text-[12px] text-ink placeholder:text-ink-3"
+                className="h-8 flex-1 rounded-[2px] border border-line-2 bg-bg px-2.5 font-mono text-ui-meta text-ink placeholder:text-ink-3"
               />
               <button
                 type="submit"
-                className="inline-flex h-8 items-center gap-1 rounded-[2px] bg-cta px-3 text-[11.5px] font-medium text-cta-ink hover:bg-cta-hover"
+                className="inline-flex h-8 items-center gap-1 rounded-[2px] bg-cta px-3 text-ui-meta font-medium text-cta-ink hover:bg-cta-hover"
               >
                 <Send className="h-5 w-5" />
                 Send
@@ -1056,7 +1056,7 @@ export function ConsoleDrawer({
         )}
 
         {/* Footer status bar */}
-        <div className="flex items-center justify-between border-t border-line bg-bg px-3.5 py-1.5 font-mono text-[11px] text-ink-3">
+        <div className="flex items-center justify-between border-t border-line bg-bg px-3.5 py-1.5 font-mono text-ui-caption text-ink-3">
           <div className="flex min-w-0 items-center gap-3">
             <span className="truncate">
               {!isRunning

@@ -3,8 +3,7 @@
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
 :root {
-  --font-ui: var(--font-mono);
-  --font-mono: "JetBrains Mono", "Adwaita Mono", "Liberation Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --console-font: "JetBrains Mono", "Adwaita Mono", "Liberation Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* Light — pure #ffffff white, crisp #000000 ink, hairline borders */
   --bg: #ffffff;
@@ -119,7 +118,17 @@
   color-scheme: dark;
 }
 
+@theme inline {
+  --font-sans: var(--console-font);
+  --font-mono: var(--console-font);
+}
+
 @theme {
+  --text-ui-caption: 11px;
+  --text-ui-meta: 12px;
+  --text-ui-body: 13px;
+  --text-ui-section: 14px;
+  --text-ui-title: 18px;
   --color-bg: var(--bg);
   --color-side: var(--bg-side);
   --color-surface: var(--surface);
@@ -147,10 +156,31 @@
   --color-err-line: var(--err-line);
   --color-sleep: var(--sleep);
   --color-sleep-bg: var(--sleep-bg);
-  --font-sans: var(--font-ui);
   /* Dense layout: every p-, m-, gap- and h- step is this many px (Tailwind's default is 4). */
   --spacing: 3.5px;
-  --font-mono: var(--font-mono);
+}
+
+/* Text actions and form fields share a height. Icon actions in dense rows use h-8. */
+@utility ui-button {
+  @apply h-11 rounded-[2px] text-ui-body font-medium;
+}
+
+@utility ui-button-primary {
+  @apply ui-button bg-cta text-cta-ink hover:bg-cta-hover;
+}
+
+@utility ui-button-secondary {
+  @apply ui-button border border-line-2 text-ink hover:border-line-strong hover:bg-surface-2;
+}
+
+@utility ui-field {
+  @apply h-11 rounded-[2px] text-ui-body;
+}
+
+@layer components {
+  .skeleton-line {
+    height: 0.8em;
+  }
 }
 
 *,
@@ -172,8 +202,8 @@ body,
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: var(--font-ui);
-  font-size: 13.5px;
+  font-family: var(--console-font);
+  font-size: var(--text-ui-body);
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;

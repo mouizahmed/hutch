@@ -10,8 +10,8 @@ export interface DataColumn {
 }
 
 const DENSITY = {
-  default: "text-[13.5px] [&_th]:px-5 [&_th]:py-3.5 [&_td]:px-5 [&_td]:py-4",
-  compact: "text-[12.5px] [&_th]:px-4 [&_th]:py-3 [&_td]:px-4 [&_td]:py-2.5",
+  default: "text-ui-body [&_th]:px-5 [&_th]:py-3.5 [&_td]:px-5 [&_td]:py-4",
+  compact: "text-ui-body [&_th]:px-4 [&_th]:py-3 [&_td]:px-4 [&_td]:py-2.5",
 } as const;
 
 /**
@@ -50,7 +50,7 @@ export function DataTable({
     <div className={wrapper}>
       <table className={`w-full border-collapse text-left ${DENSITY[density]}`}>
         <thead>
-          <tr className="border-b border-line text-[11.5px] font-medium text-ink-3">
+          <tr className="border-b border-line text-ui-meta font-medium text-ink-3">
             {columns.map((col, i) => (
               <th key={i} className={col.right ? "text-right" : undefined}>
                 {col.srOnly ? <span className="sr-only">{col.header}</span> : col.header}

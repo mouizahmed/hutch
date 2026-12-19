@@ -202,7 +202,7 @@ export function BoxDetailPage({
       <button
         type="button"
         onClick={onBack}
-        className="mb-5 inline-flex items-center gap-2 text-[13px] text-ink-2 hover:text-ink"
+        className="mb-5 inline-flex items-center gap-2 text-ui-body text-ink-2 hover:text-ink"
       >
         <ArrowLeft className="h-5 w-5" />
         Boxes
@@ -211,19 +211,19 @@ export function BoxDetailPage({
       {/* Title & machine ID line */}
       <div className="mb-6">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="font-mono text-[21px] font-semibold tracking-[-0.02em] text-ink">{box.id}</h1>
+          <h1 className="font-mono text-ui-title font-medium tracking-[-0.01em] text-ink">{box.id}</h1>
           {box.project && (
-            <span className="rounded-[2px] border border-line-2 px-2.5 py-0.5 font-mono text-[12px] text-ink-2">
+            <span className="rounded-[2px] border border-line-2 px-2.5 py-0.5 font-mono text-ui-meta text-ink-2">
               {box.project}
             </span>
           )}
           {!isRunning && (
-            <span className="rounded-[2px] border border-line-2 bg-sleep-bg px-2.5 py-0.5 font-mono text-[12px] text-sleep">
+            <span className="rounded-[2px] border border-line-2 bg-sleep-bg px-2.5 py-0.5 font-mono text-ui-meta text-sleep">
               {box.state}
             </span>
           )}
         </div>
-        <div className="mt-2 flex flex-wrap items-center gap-5 font-mono text-[12.5px] text-ink-2">
+        <div className="mt-2 flex flex-wrap items-center gap-5 font-mono text-ui-body text-ink-2">
           {box.uid && <span>{box.uid}</span>}
           {box.branch && <span>{box.branch}</span>}
           {box.class && <span className="text-ink-3">{box.class}</span>}
@@ -303,7 +303,7 @@ export function BoxDetailPage({
         <button
           type="button"
           onClick={onOpenDelete}
-          className="inline-flex h-11 items-center gap-2.5 rounded-[2px] px-4 text-[13.5px] text-ink-2 hover:bg-err-bg hover:text-err"
+          className="inline-flex h-11 items-center gap-2.5 rounded-[2px] px-4 text-ui-body text-ink-2 hover:bg-err-bg hover:text-err"
         >
           <Trash2 className="h-5 w-5" />
           Delete permanently...
@@ -313,7 +313,7 @@ export function BoxDetailPage({
       {/* Asleep state banner (non-waking) */}
       {!isRunning && (
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-[2px] border border-line-2 bg-sleep-bg px-4 py-3">
-          <div className="text-[12.5px] text-ink">
+          <div className="text-ui-body text-ink">
             <span className="font-medium">Box is {box.state}.</span>{" "}
             <span className="text-ink-2">
               Showing cached metadata{box.generation ? ` from snapshot gen ${box.generation}` : ""}. Reading this page does not wake the VM.
@@ -323,7 +323,7 @@ export function BoxDetailPage({
             type="button"
             disabled={busy !== null}
             onClick={() => void runAction("wake", onWake)}
-            className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+            className="inline-flex ui-button-primary items-center gap-1.5 px-4 disabled:opacity-45"
           >
             {busy === "wake" ? <LineSpinner /> : <Play className="h-5 w-5" />}
             {busy === "wake" ? "Waking..." : "Wake box"}
@@ -412,20 +412,20 @@ export function BoxDetailPage({
 
       {toRestart.length > 0 && (
         <div className="mb-5 rounded-[2px] border border-line-2 bg-surface px-5 py-3">
-          <p className="text-[12.5px] text-ink-2">
+          <p className="text-ui-body text-ink-2">
             These agents keep the login they started with, which no longer works, until they&apos;re restarted. Each one
             opens its conversation picker in a new terminal{isRunning ? "" : ", waking the box"}.
           </p>
           {toRestart.map((th) => (
             <div key={th.n} className="mt-2 flex items-center justify-between gap-3">
-              <span className="min-w-0 truncate text-[12.5px] text-ink">
+              <span className="min-w-0 truncate text-ui-body text-ink">
                 <span className="font-mono text-ink-3">#{th.n}</span> {th.agent} · {th.title}
               </span>
               <button
                 type="button"
                 disabled={busy !== null}
                 onClick={() => void restartThread(th)}
-                className="inline-flex h-11 shrink-0 items-center rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong disabled:opacity-45"
+                className="inline-flex ui-button shrink-0 items-center border border-line-2 px-4 text-ink hover:border-line-strong disabled:opacity-45"
               >
                 {busy === `restart-${th.n}` ? "Restarting..." : "Restart"}
               </button>
@@ -437,7 +437,7 @@ export function BoxDetailPage({
       {/* Threads card */}
       <div className="mb-5 rounded-[2px] border border-line bg-surface">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
-          <div className="flex items-center gap-2 text-[13px] font-medium">
+          <div className="flex items-center gap-2 text-ui-body font-medium">
             <Terminal className="h-5 w-5 text-ink-2" />
             Threads
           </div>
@@ -450,7 +450,7 @@ export function BoxDetailPage({
                   const th = await onNewThread(ag);
                   if (th) onOpenConsole({ thread: th.n, shell: false });
                 })()}
-                className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+                className="inline-flex ui-button-secondary items-center gap-1.5 px-4"
               >
                 <AgentIcon agent={ag} className="h-5 w-5 text-ink-2" />
                 {agentNames[ag] || ag}
@@ -462,7 +462,7 @@ export function BoxDetailPage({
                 const th = await onNewThread();
                 if (th) onOpenConsole({ thread: th.n, shell: false });
               })()}
-              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+              className="inline-flex ui-button-secondary items-center gap-1.5 px-4"
             >
               <Terminal className="h-5 w-5 text-ink-2" />
               Shell
@@ -471,7 +471,7 @@ export function BoxDetailPage({
         </div>
         <div className="divide-y divide-line">
           {threads.length === 0 ? (
-            <div className="flex items-center justify-between px-5 py-3.5 text-[12.5px] text-ink-3">
+            <div className="flex items-center justify-between px-5 py-3.5 text-ui-body text-ink-3">
               <span>No active threads yet.</span>
               <button
                 type="button"
@@ -479,7 +479,7 @@ export function BoxDetailPage({
                   const th = await onNewThread();
                   if (th) onOpenConsole({ thread: th.n });
                 })()}
-                className="text-[12px] text-ink hover:underline"
+                className="text-ui-meta text-ink hover:underline"
               >
                 Open shell ›
               </button>
@@ -494,21 +494,21 @@ export function BoxDetailPage({
                 className="flex min-w-0 flex-1 items-center justify-between gap-3 py-3 pl-5 pr-3 text-left"
               >
                 <div className="flex min-w-0 items-center gap-3">
-                  <span className="font-mono text-[11.5px] text-ink-3">#{th.n}</span>
+                  <span className="font-mono text-ui-meta text-ink-3">#{th.n}</span>
                   {th.agent ? (
                     <AgentIcon agent={th.agent} className="h-5 w-5 text-ink-2" />
                   ) : (
                     <Terminal className="h-5 w-5 text-ink-3" />
                   )}
                   <div className="min-w-0">
-                    <div className="truncate text-[12.5px] font-medium text-ink">
+                    <div className="truncate text-ui-body font-medium text-ink">
                       {th.title || th.agent || "shell"}
                     </div>
-                    {th.agent && <div className="font-mono text-[11.5px] text-ink-3">{th.agent}</div>}
+                    {th.agent && <div className="font-mono text-ui-meta text-ink-3">{th.agent}</div>}
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-3">
-                  <span className="inline-flex items-center gap-1.5 font-mono text-[11.5px] text-ink-2">
+                  <span className="inline-flex items-center gap-1.5 font-mono text-ui-meta text-ink-2">
                     {th.state === "working" || th.state === "verifying" ? (
                       <Spinner className={th.state === "verifying" ? "text-warn-dot" : "text-accent"} />
                     ) : (
@@ -517,11 +517,11 @@ export function BoxDetailPage({
                     {th.state || "idle"}
                   </span>
                   {th.unread && (
-                    <span className="rounded-[2px] border border-accent-line bg-accent-bg px-1.5 py-0.5 font-mono text-[11px] text-accent-ink">
+                    <span className="rounded-[2px] border border-accent-line bg-accent-bg px-1.5 py-0.5 font-mono text-ui-caption text-accent-ink">
                       unread
                     </span>
                   )}
-                  <span className="inline-flex items-center gap-1 text-[12px] font-medium text-ink">
+                  <span className="inline-flex items-center gap-1 text-ui-meta font-medium text-ink">
                     Attach
                     <ChevronRight className="h-5 w-5 text-ink-3" />
                   </span>
@@ -533,7 +533,7 @@ export function BoxDetailPage({
                   onClick={() => setReplyTo((cur) => (cur === th.n ? null : th.n))}
                   aria-expanded={replyTo === th.n}
                   title={`Type a message into #${th.n} without attaching`}
-                  className={`mr-3 inline-flex h-11 shrink-0 items-center gap-1.5 rounded-[2px] border px-4 text-[13px] ${
+                  className={`mr-3 inline-flex h-11 shrink-0 items-center gap-1.5 rounded-[2px] border px-4 text-ui-body ${
                     replyTo === th.n
                       ? "border-accent-line bg-accent-bg text-ink"
                       : "border-line-2 text-ink hover:border-line-strong"
@@ -562,17 +562,17 @@ export function BoxDetailPage({
       <div className="mb-5 grid grid-cols-1 gap-5 lg:grid-cols-2">
         <div className="flex flex-col rounded-[2px] border border-line bg-surface">
           <div className="flex items-center justify-between border-b border-line px-5 py-3">
-            <div className="flex items-center gap-2 text-[13px] font-medium">
+            <div className="flex items-center gap-2 text-ui-body font-medium">
               <Plug className="h-5 w-5 text-ink-2" />
               Listening ports
             </div>
-            <span className="font-mono text-[11.5px] text-ink-3">
+            <span className="font-mono text-ui-meta text-ink-3">
               {isRunning ? `${ports.length} open` : "asleep"}
             </span>
           </div>
           <div className="flex-1 divide-y divide-line">
             {ports.length === 0 ? (
-              <div className="px-5 py-5 text-[12.5px] text-ink-3">
+              <div className="px-5 py-5 text-ui-body text-ink-3">
                 {isRunning ? "No listening TCP ports detected." : "Wake the box to inspect listening ports."}
               </div>
             ) : (
@@ -580,8 +580,8 @@ export function BoxDetailPage({
                 <div key={p.port}>
                   <div className="flex items-center justify-between gap-2 px-5 py-3">
                     <div>
-                      <span className="font-mono text-[12.5px] font-medium text-ink">:{p.port}</span>
-                      <span className="ml-2 font-mono text-[11.5px] text-ink-3">
+                      <span className="font-mono text-ui-body font-medium text-ink">:{p.port}</span>
+                      <span className="ml-2 font-mono text-ui-meta text-ink-3">
                         {p.loopback ? "127.0.0.1 · loopback" : "0.0.0.0"}
                       </span>
                     </div>
@@ -590,7 +590,7 @@ export function BoxDetailPage({
                         type="button"
                         aria-label={`Copy forward command for port ${p.port}`}
                         onClick={() => void copyCommand(`hutch forward ${box.id} ${p.port}`)}
-                        className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+                        className="inline-flex ui-button-secondary items-center gap-1.5 px-4"
                       >
                         <Copy className="h-5 w-5" />
                         Copy forward
@@ -599,7 +599,7 @@ export function BoxDetailPage({
                         type="button"
                         disabled={box.inbound === "locked"}
                         onClick={() => void handleOpenPreview(p.port)}
-                        className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-40"
+                        className="inline-flex ui-button-secondary items-center gap-1.5 px-4 disabled:opacity-40"
                       >
                         <ExternalLink className="h-5 w-5" />
                         Preview
@@ -610,7 +610,7 @@ export function BoxDetailPage({
                         title={box.inbound === "locked" ? "Inbound is locked" : undefined}
                         aria-label={`Share port ${p.port}`}
                         onClick={() => setSharing(sharing === p.port ? null : p.port)}
-                        className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-40"
+                        className="inline-flex ui-button-secondary items-center gap-1.5 px-4 disabled:opacity-40"
                       >
                         <Send className="h-5 w-5" />
                         Share
@@ -636,7 +636,7 @@ export function BoxDetailPage({
             onRevoked={(id) => setShares((prev) => prev.filter((sh) => sh.id !== id))}
             onNotify={onNotify}
           />
-          <div className="border-t border-line px-5 py-2.5 text-[11.5px] text-ink-3">
+          <div className="border-t border-line px-5 py-2.5 text-ui-meta text-ink-3">
             {previewListen
               ? `Previews open on isolated origin (${previewListen}) so box apps cannot call /v1 with your session.`
               : "Set api.preview_listen in hutch.toml to isolate port previews on a dedicated origin."}
@@ -645,14 +645,14 @@ export function BoxDetailPage({
 
         <div className="flex flex-col rounded-[2px] border border-line bg-surface">
           <div className="flex items-center justify-between border-b border-line px-5 py-3">
-            <div className="flex items-center gap-2 text-[13px] font-medium">
+            <div className="flex items-center gap-2 text-ui-body font-medium">
               <KeyRound className="h-5 w-5 text-ink-2" />
               API keys for this box
             </div>
             <button
               type="button"
               onClick={onOpenCreateKey}
-              className="inline-flex h-11 items-center gap-1 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+              className="inline-flex ui-button-secondary items-center gap-1 px-4"
             >
               <Plus className="h-5 w-5" />
               Create
@@ -660,19 +660,19 @@ export function BoxDetailPage({
           </div>
           <div className="flex-1 divide-y divide-line">
             {boxKeys.length === 0 ? (
-              <div className="px-5 py-5 text-[12.5px] text-ink-3">
+              <div className="px-5 py-5 text-ui-body text-ink-3">
                 No keys scoped exclusively to <span className="font-mono">{box.id}</span>.
               </div>
             ) : (
               boxKeys.map((tok) => (
                 <div key={tok.id} className="flex items-center justify-between gap-2 px-5 py-3">
                   <div className="min-w-0">
-                    <div className="truncate font-mono text-[12.5px] font-medium text-ink">{tok.name}</div>
+                    <div className="truncate font-mono text-ui-body font-medium text-ink">{tok.name}</div>
                     <div className="mt-0.5 flex flex-wrap gap-1">
                       {tok.scopes.map((sc) => (
                         <span
                           key={sc}
-                          className="rounded-[2px] border border-line-2 px-1.5 py-0.2 font-mono text-[10.5px] text-ink-2"
+                          className="rounded-[2px] border border-line-2 px-1.5 py-0.2 font-mono text-ui-caption text-ink-2"
                         >
                           {sc}
                         </span>
@@ -682,7 +682,7 @@ export function BoxDetailPage({
                   <button
                     type="button"
                     onClick={() => void handleRevokeKey(tok)}
-                    className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-err hover:border-err-line hover:bg-err-bg"
+                    className="ui-button border border-line-2 px-4 text-err hover:border-err-line hover:bg-err-bg"
                   >
                     Revoke
                   </button>
@@ -696,11 +696,11 @@ export function BoxDetailPage({
       {/* Asleep-only cached console card */}
       {!isRunning && (
         <div className="rounded-[2px] border border-line bg-surface">
-          <div className="flex items-center justify-between border-b border-line px-5 py-3 text-[12.5px] font-medium">
+          <div className="flex items-center justify-between border-b border-line px-5 py-3 text-ui-body font-medium">
             <span>Last console output (cached)</span>
-            <span className="font-mono text-[11.5px] text-ink-3">non-waking read</span>
+            <span className="font-mono text-ui-meta text-ink-3">non-waking read</span>
           </div>
-          <pre className="max-h-60 overflow-auto p-4 font-mono text-[11.5px] leading-5 text-ink-2">
+          <pre className="max-h-60 overflow-auto p-4 font-mono text-ui-meta leading-5 text-ink-2">
             {cachedConsole || "No serial console log captured."}
           </pre>
         </div>
@@ -751,7 +751,7 @@ function OpenInEditor({ host, onCopySshConfig }: { host: string; onCopySshConfig
               role="menuitem"
               href={e.url(host)}
               onClick={() => setOpen(false)}
-              className="block px-4 py-2.5 text-[13px] text-ink hover:bg-surface-2"
+              className="block px-4 py-2.5 text-ui-body text-ink hover:bg-surface-2"
             >
               {e.name}
             </a>
@@ -760,7 +760,7 @@ function OpenInEditor({ host, onCopySshConfig }: { host: string; onCopySshConfig
             type="button"
             role="menuitem"
             onClick={onCopySshConfig}
-            className="flex min-h-11 w-full items-center gap-1.5 border-t border-line px-4 text-left font-mono text-[11.5px] text-ink-2 hover:bg-surface-2"
+            className="flex min-h-11 w-full items-center gap-1.5 border-t border-line px-4 text-left font-mono text-ui-meta text-ink-2 hover:bg-surface-2"
           >
             <Copy className="h-5 w-5" />
             Copy hutch ssh-config
@@ -792,12 +792,12 @@ function ActionButton({
       disabled={disabled}
       title={title}
       onClick={onClick}
-      className="inline-flex h-11 items-center gap-2.5 rounded-[2px] border border-transparent px-4 text-[13.5px] text-ink hover:border-line-2 hover:bg-surface-2 disabled:opacity-40"
+      className="inline-flex h-11 items-center gap-2.5 rounded-[2px] border border-transparent px-4 text-ui-body text-ink hover:border-line-2 hover:bg-surface-2 disabled:opacity-40"
     >
       <span className="text-ink-2">{icon}</span>
       <span>{label}</span>
       {badge && (
-        <span className="rounded-[2px] border border-line-2 px-1.5 py-0.2 font-mono text-[11.5px] text-ink-2">
+        <span className="rounded-[2px] border border-line-2 px-1.5 py-0.2 font-mono text-ui-meta text-ink-2">
           {badge}
         </span>
       )}
@@ -816,8 +816,8 @@ function MetaItem({
 }) {
   return (
     <div className="min-w-0">
-      <div className="text-[12px] text-ink-3">{label}</div>
-      <div className={`mt-1.5 truncate text-[13.5px] text-ink ${mono ? "font-mono text-[12.5px]" : ""}`}>
+      <div className="text-ui-meta text-ink-3">{label}</div>
+      <div className={`mt-1.5 truncate text-ui-body text-ink ${mono ? "font-mono text-ui-body" : ""}`}>
         {children}
       </div>
     </div>

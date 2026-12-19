@@ -19,24 +19,24 @@ import { SkeletonLine, SkeletonText } from "./Loading";
 import { AgentsTabs, type AgentsTab } from "./AgentsAuthCards";
 
 const field =
-  "h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3";
+  "ui-field w-full border border-line-2 bg-bg px-3.5 font-mono text-ink placeholder-ink-3";
 const area =
-  "w-full rounded-[2px] border border-line-2 bg-bg px-3.5 py-3 font-mono text-[12.5px] leading-[1.55] text-ink placeholder-ink-3";
-const label = "mb-1.5 block text-[11.5px] font-medium text-ink-2";
+  "w-full rounded-[2px] border border-line-2 bg-bg px-3.5 py-3 font-mono text-ui-body leading-[1.55] text-ink placeholder-ink-3";
+const label = "mb-1.5 block text-ui-meta font-medium text-ink-2";
 const smallBtn =
-  "inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45";
+  "inline-flex ui-button-secondary items-center gap-1.5 px-3 disabled:opacity-45";
 const dangerBtn =
-  "inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-err hover:border-err-line hover:bg-err-bg disabled:opacity-45";
+  "inline-flex ui-button items-center gap-1.5 border border-line-2 px-3 text-err hover:border-err-line hover:bg-err-bg disabled:opacity-45";
 const secondaryBtn =
-  "inline-flex h-11 items-center justify-center rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink";
+  "inline-flex ui-button items-center justify-center border border-line-2 px-4 text-ink-2 hover:border-line-strong hover:text-ink";
 const primaryBtn =
-  "inline-flex h-11 items-center justify-center rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45";
+  "inline-flex ui-button-primary items-center justify-center px-4 disabled:opacity-45";
 
 
 function ErrorBox({ error }: { error: string | null }) {
   if (!error) return null;
   return (
-    <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12.5px] text-err">
+    <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-ui-body text-err">
       {error}
     </div>
   );
@@ -150,7 +150,7 @@ export function UserLayerPage({
       )}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-[18px] font-medium tracking-[-0.01em]">
+          <h1 className="text-ui-title font-medium tracking-[-0.01em]">
             {onTabChange ? "Agents" : "Agent config"}
           </h1>
         </div>
@@ -158,7 +158,7 @@ export function UserLayerPage({
 
       {onTabChange && <AgentsTabs active="config" onChange={onTabChange} />}
 
-      <div className="rounded-[2px] border border-line bg-surface-2 px-5 py-4 text-[13px] text-ink-2">
+      <div className="rounded-[2px] border border-line bg-surface-2 px-5 py-4 text-ui-body text-ink-2">
         <strong className="font-medium text-ink">hutch user sync</strong> on
         your computer replaces all of this with that computer's files. Edits
         here apply to new boxes; secrets in MCP servers and gateway settings are
@@ -189,8 +189,8 @@ export function UserLayerPage({
               <div className="flex items-center justify-between border-b border-line px-5 py-3">
                 <SkeletonLine width={i === 0 ? "76px" : "62px"} className="h-[13px]" />
                 <div className="flex gap-2">
-                  <SkeletonLine width="96px" className="h-9" />
-                  <SkeletonLine width="64px" className="h-9" />
+                  <SkeletonLine width="96px" className="h-11" />
+                  <SkeletonLine width="64px" className="h-11" />
                 </div>
               </div>
               <div className="divide-y divide-line">
@@ -200,7 +200,7 @@ export function UserLayerPage({
                       <SkeletonLine width={j === 0 ? "180px" : "140px"} className="h-[12px]" />
                       <SkeletonLine width={j === 0 ? "260px" : "210px"} className="h-[11px] opacity-60" />
                     </div>
-                    <SkeletonLine width="60px" className="h-9" />
+                    <SkeletonLine width="60px" className="h-11" />
                   </div>
                 ))}
               </div>
@@ -220,7 +220,7 @@ export function UserLayerPage({
                 className="rounded-[2px] border border-line bg-surface"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
-                  <span className="font-mono text-[13px] font-medium">
+                  <span className="font-mono text-ui-body font-medium">
                     {a.name}
                   </span>
                   <div className="flex flex-wrap gap-2">
@@ -255,14 +255,14 @@ export function UserLayerPage({
                       >
                         <Plug className="h-5 w-5 shrink-0 text-ink-3" />
                         <div className="min-w-0 flex-1">
-                          <div className="font-mono text-[12.5px] text-ink">
+                          <div className="font-mono text-ui-body text-ink">
                             {s.name}
                           </div>
-                          <div className="truncate font-mono text-[11.5px] text-ink-3">
+                          <div className="truncate font-mono text-ui-meta text-ink-3">
                             {serverSummary(s.config)}
                           </div>
                           {s.sealed && s.sealed.length > 0 && (
-                            <div className="mt-0.5 inline-flex items-center gap-1 font-mono text-[11.5px] text-ink-2">
+                            <div className="mt-0.5 inline-flex items-center gap-1 font-mono text-ui-meta text-ink-2">
                               <Lock className="h-5 w-5" />
                               {s.sealed.join(", ")} sealed
                             </div>
@@ -292,7 +292,7 @@ export function UserLayerPage({
                   </ul>
                 )}
                 {a.files.length === 0 ? (
-                  <p className="px-5 py-4 text-[12.5px] text-ink-3">
+                  <p className="px-5 py-4 text-ui-body text-ink-3">
                     No files yet.{" "}
                     {a.sources.length > 0 && (
                       <>
@@ -351,15 +351,15 @@ function FileList({
         onClick={() => onOpen(f.path)}
         className="flex w-full items-center gap-3 px-5 py-2.5 text-left hover:bg-surface-2 disabled:cursor-default disabled:hover:bg-transparent"
       >
-        <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-ink">
+        <span className="min-w-0 flex-1 truncate font-mono text-ui-body text-ink">
           {label}
         </span>
         {f.kind !== "file" && (
-          <span className="font-mono text-[11.5px] text-ink-3">
+          <span className="font-mono text-ui-meta text-ink-3">
             {f.kind === "mcp" ? "MCP" : "gateway"}
           </span>
         )}
-        <span className="shrink-0 font-mono text-[11.5px] text-ink-3">
+        <span className="shrink-0 font-mono text-ui-meta text-ink-3">
           {f.binary ? "binary" : fmtSize(f.size)}
         </span>
       </button>
@@ -372,10 +372,10 @@ function FileList({
         <li key={dir}>
           <details open={files.length <= OPEN_LIMIT}>
             <summary className="flex cursor-pointer list-none items-center gap-3 px-5 py-2.5 hover:bg-surface-2">
-              <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-ink-2">
+              <span className="min-w-0 flex-1 truncate font-mono text-ui-body text-ink-2">
                 {dir}
               </span>
-              <span className="shrink-0 font-mono text-[11.5px] text-ink-3">
+              <span className="shrink-0 font-mono text-ui-meta text-ink-3">
                 {files.length} {files.length === 1 ? "file" : "files"}
               </span>
             </summary>
@@ -436,7 +436,7 @@ function IdentityCard({
       className="space-y-4 rounded-[2px] border border-line bg-surface px-5 py-4"
       autoComplete="off"
     >
-      <div className="text-[12.5px] font-medium">Git identity and setup</div>
+      <div className="text-ui-body font-medium">Git identity and setup</div>
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
           <label className={label} htmlFor="ul-name">
@@ -477,7 +477,7 @@ function IdentityCard({
         />
       </div>
       <div className="flex items-center justify-between gap-4">
-        <p className="text-[11.5px] text-ink-3">
+        <p className="text-ui-meta text-ink-3">
           Used only for boxes without a GitHub account. Others commit as their project's GitHub account
           (Credentials → GitHub accounts).
         </p>
@@ -576,10 +576,10 @@ function FileEditor({
       <div className="flex h-full w-full flex-col border-line-2 bg-surface text-ink sm:h-[88vh] sm:max-w-[900px] sm:rounded-[2px] sm:border">
         <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
           <div className="min-w-0">
-            <h2 className="truncate text-[13px] font-semibold">
+            <h2 className="truncate text-ui-section font-medium">
               {creating ? `New ${adapter.name} file` : path}
             </h2>
-            <p className="truncate font-mono text-[11.5px] text-ink-3">
+            <p className="truncate font-mono text-ui-meta text-ink-3">
               {adapter.name}
             </p>
           </div>
@@ -608,14 +608,14 @@ function FileEditor({
             </div>
           )}
           {kind === "mcp" && (
-            <p className="text-[12px] text-ink-2">
+            <p className="text-ui-meta text-ink-2">
               MCP secrets ({adapter.mcp?.secret_fields.join(", ")}) aren't
               shown. A server keeps its sealed values unless you give it new
               ones here.
             </p>
           )}
           {sealed.length > 0 && (
-            <p className="flex items-center gap-1.5 text-[12px] text-ink-2">
+            <p className="flex items-center gap-1.5 text-ui-meta text-ink-2">
               <Lock className="h-5 w-5 shrink-0" />
               Sealed on hutchd and kept unless you set them here:{" "}
               <span className="font-mono">{sealed.join(", ")}</span>
@@ -732,7 +732,7 @@ function MCPServerModal({
       onClose={onClose}
     >
       <form onSubmit={(e) => void save(e)} className="space-y-4" autoComplete="off">
-        <p className="text-[12.5px] text-ink-2">
+        <p className="text-ui-body text-ink-2">
           Its <span className="font-mono">{secretFields.join(", ")}</span> are
           sealed on hutchd; boxes get placeholders.
           {existing?.sealed?.length

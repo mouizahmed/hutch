@@ -17,9 +17,9 @@ const STATE_LABEL: Record<TailnetStatus["state"], string> = {
 };
 
 const button =
-  "inline-flex h-10 items-center gap-1.5 rounded-[2px] border border-line-2 px-3.5 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-45";
+  "inline-flex ui-button-secondary items-center gap-1.5 px-3.5 disabled:opacity-45";
 const input =
-  "mt-1.5 h-10 w-full rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none";
+  "mt-1.5 ui-field w-full border border-line-2 bg-bg px-3 font-mono text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none";
 
 /**
  * The lead's own Tailscale node, on the Machines page (admin only): join by
@@ -91,8 +91,8 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
     <section id="machine-tailnet" className="mt-10">
       <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h2 className="text-[18px] font-medium tracking-[-0.01em]">Tailscale</h2>
-          <p className="mt-1 text-[13px] text-ink-2">
+          <h2 className="text-ui-title font-medium tracking-[-0.01em]">Tailscale</h2>
+          <p className="mt-1 text-ui-body text-ink-2">
             The lead joins your tailnet itself, so this console, the API and previews open on your phone or laptop
             without installing Tailscale on it. You still sign in, unless your Tailscale login or tag is in
             api.tailscale_allow, which opens the console with no sign-in and refuses anyone else on the tailnet.
@@ -105,12 +105,12 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
       </div>
 
       {load.status === "error" && (
-        <div role="alert" className="mb-4 rounded-[2px] border border-err-line bg-err-bg px-4 py-3 text-[12.5px] text-err">
+        <div role="alert" className="mb-4 rounded-[2px] border border-err-line bg-err-bg px-4 py-3 text-ui-body text-err">
           {load.error}
         </div>
       )}
       {left && (
-        <div role="status" className="mb-4 rounded-[2px] border border-warn px-4 py-3 text-[12.5px] text-warn">
+        <div role="status" className="mb-4 rounded-[2px] border border-warn px-4 py-3 text-ui-body text-warn">
           The lead is leaving the tailnet; this page loses its connection. Open the console by api.listen to continue.
         </div>
       )}
@@ -141,7 +141,7 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
         <>
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
           <span
-            className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[11px] uppercase ${
+            className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-ui-caption uppercase ${
               state === "running"
                 ? "border-line-2 text-ok"
                 : state === "error" || state === "stopped"
@@ -153,11 +153,11 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
           >
             {state ? STATE_LABEL[state] : "…"}
           </span>
-          {st?.hostname && <span className="font-mono text-[12.5px] text-ink">{st.dns_name || st.hostname}</span>}
+          {st?.hostname && <span className="font-mono text-ui-body text-ink">{st.dns_name || st.hostname}</span>}
         </div>
 
         {st && on && (
-          <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 px-5 py-4 text-[12.5px]">
+          <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 px-5 py-4 text-ui-body">
             {url && (
               <>
                 <dt className="text-ink-3">Console</dt>
@@ -174,7 +174,7 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
                     <Copy className="h-5 w-5" />
                   </button>
                   {url.startsWith("http:") && (
-                    <span className="basis-full text-[12px] text-ink-3">
+                    <span className="basis-full text-ui-meta text-ink-3">
                       Phone notifications need HTTPS: turn on MagicDNS and HTTPS certificates in your tailnet&apos;s
                       admin console, and the console is also served at https://{st.dns_name || "<name>"}/.
                     </span>
@@ -206,14 +206,14 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
         )}
 
         {st?.state === "needs_login" && (
-          <div className="flex flex-wrap items-center gap-3 border-t border-line px-5 py-3 text-[12.5px]">
+          <div className="flex flex-wrap items-center gap-3 border-t border-line px-5 py-3 text-ui-body">
             {st.auth_url ? (
               <>
                 <a
                   href={st.auth_url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex h-10 items-center rounded-[2px] bg-cta px-4 font-medium text-cta-ink hover:bg-cta-hover"
+                  className="inline-flex ui-button-primary items-center px-4"
                 >
                   Approve in Tailscale
                 </a>
@@ -231,7 +231,7 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
           </div>
         )}
         {st?.state === "needs_machine_auth" && (
-          <div className="border-t border-line px-5 py-3 text-[12.5px] text-ink-2">
+          <div className="border-t border-line px-5 py-3 text-ui-body text-ink-2">
             Approve {st.hostname} in your tailnet's admin console (device approval is on).
           </div>
         )}
@@ -244,7 +244,7 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
               void connect();
             }}
           >
-            <fieldset className="flex flex-wrap gap-4 text-[12.5px]">
+            <fieldset className="flex flex-wrap gap-4 text-ui-body">
               <legend className="sr-only">How to join</legend>
               <label className="inline-flex items-center gap-2">
                 <input type="radio" name="tailnet-mode" checked={mode === "browser"} onChange={() => setMode("browser")} />
@@ -257,7 +257,7 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
             </fieldset>
             {mode === "key" && (
               <div className="max-w-[480px]">
-                <label htmlFor="tailnet-auth-key" className="block text-[11.5px] font-medium text-ink-2">
+                <label htmlFor="tailnet-auth-key" className="block text-ui-meta font-medium text-ink-2">
                   Auth key (stored sealed, never shown again)
                 </label>
                 <input
@@ -271,9 +271,9 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
                 />
               </div>
             )}
-            <details className="max-w-[480px] text-[12.5px]">
+            <details className="max-w-[480px] text-ui-body">
               <summary className="w-fit cursor-pointer text-ink-2">Headscale</summary>
-              <label htmlFor="tailnet-control-url" className="mt-2 block text-[11.5px] font-medium text-ink-2">
+              <label htmlFor="tailnet-control-url" className="mt-2 block text-ui-meta font-medium text-ink-2">
                 Control URL (empty for Tailscale)
               </label>
               <input
@@ -288,7 +288,7 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
             <button
               type="submit"
               disabled={busy !== null || (mode === "key" && !authKey.trim())}
-              className="h-10 rounded-[2px] bg-cta px-4 text-[12.5px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-60"
+              className="ui-button-primary px-4 disabled:opacity-60"
             >
               {busy === "up" ? "Joining…" : "Connect"}
             </button>
@@ -298,7 +298,7 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
         {st && on && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3">
             {viaTailnet(window.location.hostname, st) ? (
-              <span className="inline-flex items-center gap-1.5 text-[12.5px] text-warn">
+              <span className="inline-flex items-center gap-1.5 text-ui-body text-warn">
                 <Warning className="h-5 w-5" />
                 You're on this page over the tailnet.
               </span>
@@ -309,7 +309,7 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
               type="button"
               disabled={busy !== null}
               onClick={() => void disconnect()}
-              className="inline-flex h-10 items-center rounded-[2px] border border-err-line bg-err-bg px-3.5 text-[12.5px] text-err disabled:opacity-60"
+              className="inline-flex ui-button items-center border border-err-line bg-err-bg px-3.5 text-err disabled:opacity-60"
             >
               {busy === "down" ? "Leaving…" : "Disconnect"}
             </button>
@@ -317,7 +317,7 @@ export function TailnetPanel({ onNotify }: { onNotify: (msg: string) => void }) 
         )}
 
         {error && (
-          <div role="alert" className="border-t border-line px-5 py-3 text-[12.5px] text-err">
+          <div role="alert" className="border-t border-line px-5 py-3 text-ui-body text-err">
             {error}
           </div>
         )}

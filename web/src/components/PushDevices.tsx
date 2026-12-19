@@ -11,7 +11,7 @@ import {
 } from "../lib/push";
 
 const button =
-  "h-10 rounded-[2px] border border-line-2 px-4 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-40";
+  "ui-button-secondary px-4 disabled:opacity-40";
 
 function when(iso: string | undefined): string {
   return iso ? new Date(iso).toLocaleString() : "never";
@@ -92,8 +92,8 @@ export function PushDevices({ onNotify, refresh }: { onNotify: (msg: string) => 
     <div className="mt-4 border-t border-line pt-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="text-[13.5px] font-medium">Push to your devices</h3>
-          <p className="mt-0.5 text-[12.5px] text-ink-2">
+          <h3 className="text-ui-section font-medium">Push to your devices</h3>
+          <p className="mt-0.5 text-ui-body text-ink-2">
             When an agent wants you or finishes, every device here gets a notification, even with the console closed.
             Tapping it opens the box.
           </p>
@@ -111,7 +111,7 @@ export function PushDevices({ onNotify, refresh }: { onNotify: (msg: string) => 
       </div>
 
       {support === "insecure" && (
-        <div className="mt-3 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2.5 text-[12px] text-ink-2">
+        <div className="mt-3 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2.5 text-ui-meta text-ink-2">
           Browsers allow notifications only on HTTPS pages (or localhost). To get them on a phone, open the console over
           HTTPS: turn on HTTPS certificates for your tailnet so the lead&apos;s Tailscale node serves{" "}
           <code className="font-mono text-ink">https://hutch-&lt;machine&gt;.&lt;tailnet&gt;.ts.net/</code>, or put
@@ -119,18 +119,18 @@ export function PushDevices({ onNotify, refresh }: { onNotify: (msg: string) => 
         </div>
       )}
       {support === "ios-install" && (
-        <div className="mt-3 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2.5 text-[12px] text-ink-2">
+        <div className="mt-3 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2.5 text-ui-meta text-ink-2">
           On iPhone and iPad, notifications work only from the Home Screen app: tap Share, then Add to Home Screen,
           open Hutch from there, and come back to this page.
         </div>
       )}
       {support === "unsupported" && (
-        <div className="mt-3 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2.5 text-[12px] text-ink-2">
+        <div className="mt-3 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2.5 text-ui-meta text-ink-2">
           This browser doesn&apos;t support push notifications.
         </div>
       )}
       {(error ?? (load.status === "error" ? load.error : null)) && (
-        <div className="mt-3 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12px] text-err">
+        <div className="mt-3 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-ui-meta text-err">
           {error ?? (load.status === "error" ? load.error : null)}
         </div>
       )}
@@ -139,22 +139,22 @@ export function PushDevices({ onNotify, refresh }: { onNotify: (msg: string) => 
         <ul className="mt-3 divide-y divide-line rounded-[2px] border border-line">
           {devices.map((d) => (
             <li key={d.id} className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
-              <div className="min-w-0 text-[12.5px]">
+              <div className="min-w-0 text-ui-body">
                 <div className="text-ink">
                   {d.name}
-                  {d.id === thisId && <span className="ml-2 text-[11.5px] text-ink-3">(this device)</span>}
+                  {d.id === thisId && <span className="ml-2 text-ui-meta text-ink-3">(this device)</span>}
                 </div>
-                <div className="mt-0.5 font-mono text-[11.5px] text-ink-3">
+                <div className="mt-0.5 font-mono text-ui-meta text-ink-3">
                   {d.service} · last push {when(d.last_at)}
                 </div>
-                {d.last_error && <div className="mt-0.5 break-words text-[11.5px] text-err">{d.last_error}</div>}
+                {d.last_error && <div className="mt-0.5 break-words text-ui-meta text-err">{d.last_error}</div>}
               </div>
               <button
                 type="button"
                 disabled={busy}
                 aria-label={`Stop notifying ${d.name}`}
                 onClick={() => void remove(d.id)}
-                className="h-9 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink-2 hover:border-line-strong hover:bg-surface-2 disabled:opacity-40"
+                className="ui-button border border-line-2 px-3 text-ink-2 hover:border-line-strong hover:bg-surface-2 disabled:opacity-40"
               >
                 Remove
               </button>

@@ -41,17 +41,17 @@ export function FleetMenu({
       />
       {!lead && !loaded ? (
         <span className="min-w-0 flex-1">
-          <span className="flex h-[1.45em] items-center text-[13px]">
+          <span className="flex h-[1.45em] items-center text-ui-body">
             <SkeletonLine width="55%" />
           </span>
-          <span className="flex h-[1.45em] items-center text-[11.5px]">
+          <span className="flex h-[1.45em] items-center text-ui-meta">
             <SkeletonLine width="80%" className="opacity-60" />
           </span>
         </span>
       ) : (
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] font-medium text-ink">{lead ? lead.name : "No machines"}</span>
-          <span className="block truncate text-[11.5px] text-ink-3">
+          <span className="block truncate text-ui-body font-medium text-ink">{lead ? lead.name : "No machines"}</span>
+          <span className="block truncate text-ui-meta text-ink-3">
             {lead ? `lead · ${count}` : "add one to run boxes"}
             {attention && <span className="text-warn"> · {attention}</span>}
           </span>
@@ -78,12 +78,12 @@ export function FleetMenu({
               <span className={`h-2 w-2 shrink-0 rounded-full ${w.online ? "bg-ok-dot" : "bg-err"}`} />
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-1.5">
-                  <span className="truncate font-mono text-[12.5px] text-ink">{w.name}</span>
+                  <span className="truncate font-mono text-ui-body text-ink">{w.name}</span>
                   {w.lead && (
-                    <span className="rounded-[2px] border border-line-strong px-1 font-mono text-[10.5px] text-ink-2">lead</span>
+                    <span className="rounded-[2px] border border-line-strong px-1 font-mono text-ui-caption text-ink-2">lead</span>
                   )}
                 </span>
-                <span className="block truncate font-mono text-[11.5px] text-ink-3">
+                <span className="block truncate font-mono text-ui-meta text-ink-3">
                   {!w.online ? (
                     <span className="text-err">offline</span>
                   ) : w.draining ? (
@@ -97,11 +97,11 @@ export function FleetMenu({
             </MenuItem>
           ))}
           {workers.length > 1 && <Separator className="my-1.5 h-px bg-line-2" />}
-          <MenuItem id="manage" textValue="Manage machines" onAction={onManage} className={`${itemClass} py-2.5 text-[13px]`}>
+          <MenuItem id="manage" textValue="Manage machines" onAction={onManage} className={`${itemClass} py-2.5 text-ui-body`}>
             <Server className="h-5 w-5 text-ink-2" />
             Manage machines
           </MenuItem>
-          <MenuItem id="add" textValue="Add machine" onAction={onAddMachine} className={`${itemClass} py-2.5 text-[13px]`}>
+          <MenuItem id="add" textValue="Add machine" onAction={onAddMachine} className={`${itemClass} py-2.5 text-ui-body`}>
             <Plus className="h-5 w-5 text-ink-2" />
             Add machine
           </MenuItem>

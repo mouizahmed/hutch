@@ -459,10 +459,10 @@ export function FileBrowser({
       <div className="w-full">
         <Header box={box} onBack={onBack} />
         <div className="rounded-[2px] border border-line-2 bg-sleep-bg p-8 text-center">
-          <div className="text-[13px] font-medium text-ink">
+          <div className="text-ui-body font-medium text-ink">
             {box.id} is {box.state}
           </div>
-          <p className="mx-auto mt-1.5 max-w-md text-[12.5px] text-ink-2">
+          <p className="mx-auto mt-1.5 max-w-md text-ui-body text-ink-2">
             Files are read from the running box. Opening this page doesn't wake it.
             {files.length > 0 && ` ${files.length} open file(s) are kept here until you come back.`}
           </p>
@@ -477,7 +477,7 @@ export function FileBrowser({
                 setWaking(false);
               }
             })()}
-            className="mt-4 inline-flex h-11 items-center gap-2 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-50"
+            className="mt-4 inline-flex ui-button-primary items-center gap-2 px-4 disabled:opacity-50"
           >
             {waking ? <LineSpinner /> : <Play className="h-5 w-5" />}
             {waking ? "Waking..." : "Wake to open files"}
@@ -493,7 +493,7 @@ export function FileBrowser({
         <button
           type="button"
           onClick={() => setTreeOpen((v) => !v)}
-          className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:bg-surface-2 md:hidden"
+          className="inline-flex ui-button items-center gap-1.5 border border-line-2 px-4 text-ink hover:bg-surface-2 md:hidden"
         >
           <ListIcon className="h-5 w-5" />
           {treeOpen ? "Editor" : "Files"}
@@ -521,7 +521,7 @@ export function FileBrowser({
           }`}
         >
           <div className="flex items-center justify-between gap-1 border-b border-line px-3 py-2">
-            <span className="truncate font-mono text-[11.5px] text-ink-3">/workspace/{selectedDir}</span>
+            <span className="truncate font-mono text-ui-meta text-ink-3">/workspace/{selectedDir}</span>
             <div className="flex shrink-0 items-center gap-0.5">
               <IconBtn title="New file" onClick={() => setDialog({ kind: "new-file", dir: selectedDir })}>
                 <Plus className="h-5 w-5" />
@@ -543,7 +543,7 @@ export function FileBrowser({
                 type="button"
                 title={`Upload files to /workspace/${selectedDir} (or drop them here)`}
                 onClick={() => uploadInput.current?.click()}
-                className="inline-flex h-7 items-center rounded-[2px] px-2 text-[11.5px] text-ink-2 hover:bg-surface-2 hover:text-ink"
+                className="inline-flex h-7 items-center rounded-[2px] px-2 text-ui-meta text-ink-2 hover:bg-surface-2 hover:text-ink"
               >
                 Upload
               </button>
@@ -587,7 +587,7 @@ export function FileBrowser({
                   aria-selected={isActive}
                   title={f.path}
                   onClick={() => setActive(f.path)}
-                  className={`group relative flex shrink-0 cursor-pointer items-center gap-1.5 border-r border-line pr-1 pl-3 font-mono text-[11.5px] ${
+                  className={`group relative flex shrink-0 cursor-pointer items-center gap-1.5 border-r border-line pr-1 pl-3 font-mono text-ui-meta ${
                     isActive
                       ? "bg-accent-bg text-ink after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-accent"
                       : "text-ink-2 hover:bg-surface-2"
@@ -626,7 +626,7 @@ export function FileBrowser({
               updated={updated === activeFile.path}
             />
           ) : (
-            <div className="flex flex-1 items-center justify-center p-6 text-center text-[12.5px] text-ink-3">
+            <div className="flex flex-1 items-center justify-center p-6 text-center text-ui-body text-ink-3">
               Open a file from <span className="mx-1 font-mono">/workspace</span>. Edits save straight to the box, and a
               save never overwrites a file an agent changed since you opened it.
             </div>
@@ -656,12 +656,12 @@ function Header({ box, onBack, children }: { box: Box; onBack: () => void; child
   return (
     <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
       <div className="flex min-w-0 items-center gap-3">
-        <button type="button" onClick={onBack} className="inline-flex items-center gap-1.5 text-[12.5px] text-ink-2 hover:text-ink">
+        <button type="button" onClick={onBack} className="inline-flex items-center gap-1.5 text-ui-body text-ink-2 hover:text-ink">
           <ArrowLeft className="h-5 w-5" />
           {box.id}
         </button>
-        <span className="text-[14px] font-semibold text-ink">Files</span>
-        {box.branch && <span className="truncate font-mono text-[12px] text-ink-3">{box.branch}</span>}
+        <span className="text-ui-section font-semibold text-ink">Files</span>
+        {box.branch && <span className="truncate font-mono text-ui-meta text-ink-3">{box.branch}</span>}
       </div>
       {children}
     </div>
@@ -718,14 +718,14 @@ function TreeLevel({
   }
   if (d.error) {
     return (
-      <div style={pad} className="py-1 pr-2 text-[11.5px] break-words text-err">
+      <div style={pad} className="py-1 pr-2 text-ui-meta break-words text-err">
         {d.error}
       </div>
     );
   }
   if (d.entries.length === 0) {
     return (
-      <div style={pad} className="py-1 text-[11.5px] text-ink-3">
+      <div style={pad} className="py-1 text-ui-meta text-ink-3">
         Empty
       </div>
     );
@@ -742,7 +742,7 @@ function TreeLevel({
           <div key={e.path}>
             <div
               style={pad}
-              className={`group flex h-7 items-center gap-1.5 pr-1.5 text-[12px] ${
+              className={`group flex h-7 items-center gap-1.5 pr-1.5 text-ui-meta ${
                 isActive ? "bg-accent-bg text-ink" : selectedDir === e.path ? "bg-surface-2" : "hover:bg-surface-2"
               } ${gitDir ? "opacity-50" : ""}`}
             >
@@ -761,7 +761,7 @@ function TreeLevel({
                 {dirLike ? <Folder className="h-5 w-5 shrink-0 text-ink-2" /> : <FileIcon className="h-5 w-5 shrink-0 text-ink-3" />}
                 <span className={`truncate font-mono ${e.type === "symlink" ? "italic" : ""}`}>{e.name}</span>
               </button>
-              {!dirLike && e.type === "file" && <span className="shrink-0 font-mono text-[10.5px] text-ink-3 group-hover:hidden">{fmtSize(e.size)}</span>}
+              {!dirLike && e.type === "file" && <span className="shrink-0 font-mono text-ui-caption text-ink-3 group-hover:hidden">{fmtSize(e.size)}</span>}
               {!gitDir && (
                 <span className="hidden shrink-0 items-center gap-0.5 group-hover:flex group-focus-within:flex">
                   {e.type === "file" && (
@@ -769,7 +769,7 @@ function TreeLevel({
                       href={downloadURL(e.path)}
                       download={e.name}
                       title="Download"
-                      className="inline-flex h-6 items-center rounded-[2px] px-1 font-mono text-[10.5px] text-ink-2 hover:bg-surface-3 hover:text-ink"
+                      className="inline-flex h-6 items-center rounded-[2px] px-1 font-mono text-ui-caption text-ink-2 hover:bg-surface-3 hover:text-ink"
                     >
                       ↓
                     </a>
@@ -778,7 +778,7 @@ function TreeLevel({
                     type="button"
                     title="Rename"
                     onClick={() => onRename(e)}
-                    className="inline-flex h-6 items-center rounded-[2px] px-1 font-mono text-[10.5px] text-ink-2 hover:bg-surface-3 hover:text-ink"
+                    className="inline-flex h-6 items-center rounded-[2px] px-1 font-mono text-ui-caption text-ink-2 hover:bg-surface-3 hover:text-ink"
                   >
                     mv
                   </button>
@@ -812,7 +812,7 @@ function TreeLevel({
         );
       })}
       {d.truncated && (
-        <div style={pad} className="py-1 text-[11.5px] text-warn">
+        <div style={pad} className="py-1 text-ui-meta text-warn">
           Listing cut short; use a terminal for the rest.
         </div>
       )}
@@ -885,13 +885,13 @@ function EditorPane({
   };
 
   if (file.loading) {
-    return <div className="flex-1 p-5 text-[12.5px] text-ink-3">Reading {file.path}...</div>;
+    return <div className="flex-1 p-5 text-ui-body text-ink-3">Reading {file.path}...</div>;
   }
   if (file.error) {
     return (
       <div className="flex-1 p-5">
-        <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-[12px] text-err">{file.error}</div>
-        <button type="button" onClick={onReload} className="mt-3 text-[12px] text-ink hover:underline">
+        <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-ui-meta text-err">{file.error}</div>
+        <button type="button" onClick={onReload} className="mt-3 text-ui-meta text-ink hover:underline">
           Try again
         </button>
       </div>
@@ -901,14 +901,14 @@ function EditorPane({
   if (meta?.binary || meta?.too_large) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-        <div className="font-mono text-[12.5px] text-ink">{file.path}</div>
-        <div className="text-[12px] text-ink-2">
+        <div className="font-mono text-ui-body text-ink">{file.path}</div>
+        <div className="text-ui-meta text-ink-2">
           {meta.too_large ? `${fmtSize(meta.size)}; too large to edit in the browser.` : `Binary file, ${fmtSize(meta.size)}.`}
         </div>
         <a
           href={api.workspaceDownloadURL(boxId, file.path)}
           download={baseName(file.path)}
-          className="inline-flex h-11 items-center rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:bg-surface-2"
+          className="inline-flex ui-button items-center border border-line-2 px-4 text-ink hover:bg-surface-2"
         >
           Download
         </a>
@@ -919,7 +919,7 @@ function EditorPane({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {file.conflict && (
-        <div className="border-b border-warn bg-surface-2 px-4 py-2.5 text-[12px] text-ink">
+        <div className="border-b border-warn bg-surface-2 px-4 py-2.5 text-ui-meta text-ink">
           <div className="mb-2">
             {file.conflict.deleted
               ? `${file.path} was deleted in the box since you opened it.`
@@ -929,7 +929,7 @@ function EditorPane({
             <button
               type="button"
               onClick={() => void copyText(toBox(file.buffer, file.crlf)).then(() => onNotify("Copied your version"))}
-              className="h-11 rounded-[2px] border border-line-2 bg-bg px-4 text-[13px] hover:border-line-strong"
+              className="ui-button border border-line-2 bg-bg px-4 hover:border-line-strong"
             >
               Copy my version
             </button>
@@ -938,7 +938,7 @@ function EditorPane({
               onClick={() => {
                 if (window.confirm("Discard your edits and load the box's version?")) onReload();
               }}
-              className="h-11 rounded-[2px] border border-line-2 bg-bg px-4 text-[13px] hover:border-line-strong"
+              className="ui-button border border-line-2 bg-bg px-4 hover:border-line-strong"
             >
               Load theirs (discard mine)
             </button>
@@ -947,7 +947,7 @@ function EditorPane({
               onClick={() => {
                 if (window.confirm(`Replace ${file.path} in the box with your version?`)) onSave(true);
               }}
-              className="h-11 rounded-[2px] border border-err-line bg-err-bg px-4 text-[13px] text-err"
+              className="ui-button border border-err-line bg-err-bg px-4 text-err"
             >
               Overwrite with mine
             </button>
@@ -958,7 +958,7 @@ function EditorPane({
         <div
           ref={gutterRef}
           aria-hidden
-          className="hidden w-12 shrink-0 overflow-hidden border-r border-line bg-surface-2 py-3 pr-2 text-right font-mono text-[12px] leading-[20px] text-ink-3 select-none sm:block"
+          className="hidden w-12 shrink-0 overflow-hidden border-r border-line bg-surface-2 py-3 pr-2 text-right font-mono text-ui-meta leading-[20px] text-ink-3 select-none sm:block"
         >
           {Array.from({ length: lines }, (_, i) => (
             <div key={i}>{i + 1}</div>
@@ -978,10 +978,10 @@ function EditorPane({
           autoCorrect="off"
           wrap="off"
           aria-label={`Edit ${file.path}`}
-          className="min-h-0 flex-1 resize-none bg-bg p-3 font-mono text-[12px] leading-[20px] text-ink outline-none [tab-size:4]"
+          className="min-h-0 flex-1 resize-none bg-bg p-3 font-mono text-ui-meta leading-[20px] text-ink outline-none [tab-size:4]"
         />
       </div>
-      <div className="flex items-center justify-between gap-3 border-t border-line px-3.5 py-1.5 font-mono text-[11px] text-ink-3">
+      <div className="flex items-center justify-between gap-3 border-t border-line px-3.5 py-1.5 font-mono text-ui-caption text-ink-3">
         <span className="truncate">
           {file.path} · {lines} lines{file.crlf ? " · CRLF" : ""}
           {meta?.mode ? ` · ${meta.mode}` : ""}
@@ -1029,7 +1029,7 @@ function EditorPane({
             type="button"
             disabled={!dirty || file.saving || !!file.conflict}
             onClick={() => onSave(false)}
-            className="h-6 rounded-[2px] bg-cta px-2.5 font-sans text-[11.5px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-40"
+            className="h-6 rounded-[2px] bg-cta px-2.5 font-sans text-ui-meta font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-40"
           >
             {file.saving ? "Saving..." : dirty ? "Save ⌘S" : "Saved"}
           </button>
@@ -1072,25 +1072,25 @@ function NameDialog({
         })()}
         className="space-y-3"
       >
-        {error && <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-[12px] text-err">{error}</div>}
+        {error && <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-ui-meta text-err">{error}</div>}
         <input
           autoFocus
           value={name}
           onChange={(e) => setName(e.target.value)}
-          className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink"
+          className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-ui-body text-ink"
         />
         <div className="flex justify-end gap-2">
           <button
             type="button"
             onClick={onClose}
-            className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
+            className="ui-button border border-line-2 px-4 text-ink-2 hover:border-line-strong hover:text-ink"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={busy || !name.trim()}
-            className="h-11 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+            className="ui-button-primary px-4 disabled:opacity-45"
           >
             {action}
           </button>

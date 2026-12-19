@@ -15,12 +15,12 @@ import {
 import { Spinner } from "./Loading";
 
 const field =
-  "h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3";
-const label = "mb-1.5 block text-[11.5px] font-medium text-ink-2";
+  "ui-field w-full border border-line-2 bg-bg px-3.5 font-mono text-ink placeholder-ink-3";
+const label = "mb-1.5 block text-ui-meta font-medium text-ink-2";
 const secondaryBtn =
-  "inline-flex h-11 items-center justify-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink";
+  "inline-flex ui-button items-center justify-center gap-1.5 border border-line-2 px-4 text-ink-2 hover:border-line-strong hover:text-ink";
 const primaryBtn =
-  "inline-flex h-11 items-center justify-center gap-1.5 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45";
+  "inline-flex ui-button-primary items-center justify-center gap-1.5 px-4 disabled:opacity-45";
 
 /** Links from a provider are shown only when they are plain web links. */
 function webLink(raw?: string): string | null {
@@ -151,7 +151,7 @@ export function OAuthLoginModal({
 
   const target = profile ? `${adapter} in ${profile}` : "to a GitHub account";
   const errorBox = error && (
-    <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12.5px] text-err">
+    <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-ui-body text-err">
       {error}
     </div>
   );
@@ -168,7 +168,7 @@ export function OAuthLoginModal({
         onClose={onClose}
       >
         <div className="space-y-4">
-          <p className="text-[12.5px] text-ink-2">
+          <p className="text-ui-body text-ink-2">
             Open the page below, sign in, and enter this code. hutchd waits for
             the approval and seals the login; this dialog closes by itself.
             {!profile && " GitHub uses the account your browser is signed in to: switch there first to add another."}
@@ -188,7 +188,7 @@ export function OAuthLoginModal({
                   window.setTimeout(() => setCopied(false), 1500);
                 })
               }
-              className="inline-flex h-9 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink-2 hover:border-line-strong hover:text-ink"
+              className="inline-flex ui-button items-center gap-1.5 border border-line-2 px-3 text-ink-2 hover:border-line-strong hover:text-ink"
             >
               <Copy className="h-5 w-5" />
               {copied ? "Copied" : "Copy"}
@@ -209,13 +209,13 @@ export function OAuthLoginModal({
                 : "the sign-in page"}
             </a>
           ) : (
-            <p className="text-[12.5px] text-err">
+            <p className="text-ui-body text-err">
               The provider sent no usable sign-in link.
             </p>
           )}
           {errorBox}
           <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-[12.5px] text-ink-3">
+            <div className="flex items-center gap-2 text-ui-body text-ink-3">
               <Spinner className="text-ok-dot" />
               <div>
                 <div>Waiting for approval</div>
@@ -246,7 +246,7 @@ export function OAuthLoginModal({
         onClose={onClose}
       >
         <form onSubmit={(e) => void finish(e)} className="space-y-4" autoComplete="off">
-          <p className="text-[12.5px] text-ink-2">
+          <p className="text-ui-body text-ink-2">
             Sign in on the provider's page, then paste the code it shows you
             here. If it sends you to an address that doesn't load instead, paste
             that whole address from the address bar.
@@ -262,7 +262,7 @@ export function OAuthLoginModal({
               Open {new URL(link).host}
             </a>
           ) : (
-            <p className="text-[12.5px] text-err">
+            <p className="text-ui-body text-err">
               The provider sent no usable sign-in link.
             </p>
           )}
@@ -313,7 +313,7 @@ export function OAuthLoginModal({
     >
       <div className="space-y-4">
         {error ? <>{errorBox}<button type="button" onClick={() => void begin()} disabled={busy} className={primaryBtn}>Try again</button></> :
-          <div className="flex items-center gap-2 text-[12.5px] text-ink-2">Starting the login <Spinner className="text-ok-dot" /></div>}
+          <div className="flex items-center gap-2 text-ui-body text-ink-2">Starting the login <Spinner className="text-ok-dot" /></div>}
       </div>
     </ModalFrame>
   );

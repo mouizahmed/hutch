@@ -27,7 +27,7 @@ export function AgentsTabs({
           <Tab
             key={tab.id}
             id={tab.id}
-            className="-mb-px cursor-pointer border-b-2 border-transparent pb-2.5 text-[13px] font-medium text-ink-2 outline-none transition-colors data-focus-visible:text-ink data-hovered:text-ink data-selected:border-accent data-selected:text-ink"
+            className="-mb-px cursor-pointer border-b-2 border-transparent pb-2.5 text-ui-body font-medium text-ink-2 outline-none transition-colors data-focus-visible:text-ink data-hovered:text-ink data-selected:border-accent data-selected:text-ink"
           >
             {tab.label}
           </Tab>
@@ -90,7 +90,7 @@ function AccountMenu({
         aria-expanded={open}
         aria-label={`${label} ${noun}`}
         onClick={() => { setOpen((v) => !v); setAdding(false); }}
-        className={`inline-flex h-11 rounded-[2px] text-[12.5px] font-medium items-center gap-1.5 whitespace-nowrap border bg-bg px-2.5 text-ink hover:border-line-strong hover:bg-surface-2 max-sm:w-full max-sm:justify-between ${
+        className={`inline-flex ui-button items-center gap-1.5 whitespace-nowrap border bg-bg px-3.5 text-ink hover:border-line-strong hover:bg-surface-2 max-sm:w-full max-sm:justify-between ${
           open ? "border-accent-line" : "border-line-2"
         }`}
       >
@@ -102,7 +102,7 @@ function AccountMenu({
       </button>
       {open && (
         <div className="absolute top-full right-0 z-30 mt-1 w-[340px] max-sm:inset-x-0 max-sm:w-auto rounded-[2px] border border-line-2 bg-bg shadow-lg">
-          <div className="px-3.5 pt-2.5 pb-1 text-[11.5px] text-ink-3">{label}</div>
+          <div className="px-3.5 pt-2.5 pb-1 text-ui-meta text-ink-3">{label}</div>
           <div role="menu" className={accounts.length ? "pb-1" : ""}>
             {accounts.map((entry) => (
               <div key={entry.account ?? ""} className="group flex items-center hover:bg-surface-2">
@@ -117,12 +117,12 @@ function AccountMenu({
                   }}
                   className="flex min-w-0 flex-1 items-center gap-2 px-3.5 py-2 text-left disabled:cursor-default"
                 >
-                  <span className="truncate text-[13px] text-ink" title={entry.account}>
+                  <span className="truncate text-ui-body text-ink" title={entry.account}>
                     {entry.account || "unknown account"}
                   </span>
-                  {entry.active && <span className="shrink-0 text-[11.5px] text-ink-3">in use</span>}
+                  {entry.active && <span className="shrink-0 text-ui-meta text-ink-3">in use</span>}
                   {(entry.health === "expired" || entry.health === "revoked") && (
-                    <span className="shrink-0 text-[11.5px] text-err">{entry.health}</span>
+                    <span className="shrink-0 text-ui-meta text-err">{entry.health}</span>
                   )}
                 </button>
                 <span className="pr-2">
@@ -147,7 +147,7 @@ function AccountMenu({
                   setOpen(false);
                   onAdd?.();
                 }}
-                className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-[13px] text-ink hover:bg-surface-2"
+                className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-ui-body text-ink hover:bg-surface-2"
               >
                 <Plus className="h-4 w-4" />
                 {addLabel}
@@ -180,9 +180,9 @@ export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogi
   return <div className="space-y-6">
     <section className="rounded-[2px] border border-line bg-surface">
       <div className="flex items-center justify-between gap-2 border-b border-line px-5 py-2">
-        <h2 className="text-[13px] font-medium">Providers</h2>
-        <button type="button" onClick={onAddProvider} className="inline-flex h-11 rounded-[2px] text-[12.5px] font-medium border border-line-2 text-ink hover:border-line-strong hover:bg-surface-2 items-center gap-1 bg-bg px-3">
-          <Plus className="h-4 w-4" /> Custom provider
+        <h2 className="text-ui-section font-medium">Providers</h2>
+        <button type="button" onClick={onAddProvider} className="inline-flex ui-button-secondary items-center gap-1.5 bg-bg px-3.5">
+          <Plus className="h-5 w-5" /> Custom provider
         </button>
       </div>
       <div className="divide-y divide-line">{providers.map(p => {
@@ -190,8 +190,8 @@ export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogi
         const keys = p.keys ?? [];
         const accounts: AuthEntry[] = p.sign_ins.map(a => ({ name: p.name, kind: "oauth", health: a.health, active: a.active, ...(a.account ? {account: a.account} : {}), ...(a.agents[0] ? {adapter: a.agents[0]} : {}) }));
         return <div key={p.name} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
-          <div className="flex min-w-0 items-center gap-2.5"><AgentIcon agent={p.name} className="h-5 w-5 shrink-0" /><div className="min-w-0"><div className="flex items-baseline gap-2 text-[13px] font-medium">{p.label || p.name} {p.custom && <span className="text-ink-3">· custom</span>}{p.key_url && <a href={p.key_url} target="_blank" rel="noreferrer" className="whitespace-nowrap text-[11.5px] font-normal text-ink-3">Get a key ↗</a>}</div>
-          <div className="text-[11.5px] text-ink-3">{p.agents.map(a => display(a.name)).join(", ") || "No compatible agents"}</div></div></div>
+          <div className="flex min-w-0 items-center gap-2.5"><AgentIcon agent={p.name} className="h-5 w-5 shrink-0" /><div className="min-w-0"><div className="flex items-baseline gap-2 text-ui-body font-medium">{p.label || p.name} {p.custom && <span className="text-ink-3">· custom</span>}{p.key_url && <a href={p.key_url} target="_blank" rel="noreferrer" className="whitespace-nowrap text-ui-meta font-normal text-ink-3">Get a key ↗</a>}</div>
+          <div className="text-ui-meta text-ink-3">{p.agents.map(a => display(a.name)).join(", ") || "No compatible agents"}</div></div></div>
           <div className="relative flex items-center gap-3 max-sm:w-full max-sm:gap-2">
             <AccountMenu label={p.label || p.name} noun="keys" addLabel={p.key_set ? "Add another key" : "Add a key"} trigger={p.key_set ? (p.key_hint ? `…${p.key_hint}` : "Key set") : "No key"} disabled={!!busy} removing={busy}
               addForm={done => <InlineKeyInput fill label={`${p.label || p.name} API key`} seal={key => api.providerKey(p.name, profile, key)}
@@ -199,14 +199,14 @@ export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogi
               accounts={keys.map(k => ({ name: p.name, kind: "api_key", health: "ok", active: k.active, account: k.hint }))}
               onUse={hint => void act(p.name, () => api.useProviderKey(p.name, profile, hint))}
               onRemove={entry => { if (window.confirm(`Remove the key ending …${entry.account} from ${p.name}?`)) void act(p.name, () => api.removeProviderKey(p.name, profile, entry.account ?? "")); }} />
-            {signIn && (accounts.length ? <AccountMenu label={p.label || p.name} accounts={accounts} disabled={!!busy} removing={busy} onUse={account => void act(p.name, () => api.useProviderSignIn(p.name, profile, account, accounts.find(a => a.account === account)?.adapter))} onAdd={() => onLogin(p.name)} onRemove={entry => { if (window.confirm(`Remove sign-in ${entry.account || p.name}?`)) void act(p.name, () => api.removeProviderSignIn(p.name, profile, entry.account, entry.adapter)); }} /> : <button type="button" onClick={() => onLogin(p.name)} className="h-11 rounded-[2px] text-[12.5px] font-medium border border-line-2 text-ink hover:border-line-strong hover:bg-surface-2 whitespace-nowrap bg-bg px-3 max-sm:flex-1">Sign in</button>)}
+            {signIn && (accounts.length ? <AccountMenu label={p.label || p.name} accounts={accounts} disabled={!!busy} removing={busy} onUse={account => void act(p.name, () => api.useProviderSignIn(p.name, profile, account, accounts.find(a => a.account === account)?.adapter))} onAdd={() => onLogin(p.name)} onRemove={entry => { if (window.confirm(`Remove sign-in ${entry.account || p.name}?`)) void act(p.name, () => api.removeProviderSignIn(p.name, profile, entry.account, entry.adapter)); }} /> : <button type="button" onClick={() => onLogin(p.name)} className="ui-button-secondary whitespace-nowrap bg-bg px-3.5 max-sm:flex-1">Sign in</button>)}
             {p.custom && <button type="button" aria-label={`Remove provider ${p.name}`} disabled={!!busy} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-err-line hover:bg-err-bg hover:text-err disabled:opacity-45" onClick={() => { if (window.confirm(`Remove provider ${p.name}?`)) void act(p.name, () => api.removeProvider(p.name, profile)); }}><Trash2 className="h-5 w-5" /></button>}
           </div>
         </div>;
       })}</div>
     </section>
     <section className="rounded-[2px] border border-line bg-surface">
-      <div className="border-b border-line px-5 py-2"><h2 className="text-[13px] font-medium">Agents</h2></div>
+      <div className="border-b border-line px-5 py-2"><h2 className="text-ui-section font-medium">Agents</h2></div>
       <div className="divide-y divide-line">{sorted.map(agent => {
       const usable = providers.filter(p => p.agents.some(a => a.name === agent.name));
       const route = agent.credential;
@@ -238,12 +238,12 @@ export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogi
           <button type="button" aria-expanded={open} onClick={() => setOpenAgent(o => ({ ...o, [agent.name]: !open }))} className="flex min-w-0 flex-1 items-center gap-2.5 text-left">
             <ChevronRight className={`h-5 w-5 shrink-0 text-ink-3 transition-transform ${open ? "rotate-90" : ""}`} />
             <AgentIcon agent={agent.name} className="h-5 w-5 shrink-0" />
-            <span className="shrink-0 whitespace-nowrap text-[13px] font-medium">{agent.display_name || agent.name}</span>
-            <span className="truncate text-[11.5px] text-ink-3">{[routeLabel || "No default credential", agent.default_model].filter(Boolean).join(" · ")}</span>
+            <span className="shrink-0 whitespace-nowrap text-ui-body font-medium">{agent.display_name || agent.name}</span>
+            <span className="truncate text-ui-meta text-ink-3">{[routeLabel || "No default credential", agent.default_model].filter(Boolean).join(" · ")}</span>
           </button>
           <button type="button" disabled={agent.default} aria-label={agent.default ? "Default agent" : "Make default agent"} onClick={() => void onSetDefaultAgent(agent.name)} className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-surface-2 hover:text-ink ${agent.default ? "cursor-default text-accent" : ""}`}>{agent.default ? <StarFilled className="h-5 w-5 text-accent" /> : <Star className="h-5 w-5" />}</button>
         </div>
-        {open && <div className="mt-3 mb-1 grid gap-3 sm:grid-cols-2"><label className="text-[11.5px] text-ink-3">Default provider<PixelSelect ariaLabel={`Default provider for ${agent.name}`} value={providerValue} onChange={v => {
+        {open && <div className="mt-3 mb-1 grid gap-3 sm:grid-cols-2"><label className="text-ui-meta text-ink-3">Default provider<PixelSelect ariaLabel={`Default provider for ${agent.name}`} value={providerValue} onChange={v => {
           if (v) {
             const [provider = "", credential] = v.split(":");
             setPendingProvider(p => ({ ...p, [agent.name]: v }));
@@ -251,7 +251,7 @@ export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogi
               setPendingProvider(p => Object.fromEntries(Object.entries(p).filter(([name]) => name !== agent.name))));
           }
         }} options={[...(providerValue ? [] : [{value: "", label: "Agent default", disabled: true}]), ...options.filter(o => !o.disabled || o.value === providerValue)]} /></label>
-        <label className="text-[11.5px] text-ink-3">Default model<PixelSelect ariaLabel={`Default model for ${agent.name}`} value={pendingModel[agent.name] ?? (agent.default_model || "")} onChange={v => {
+        <label className="text-ui-meta text-ink-3">Default model<PixelSelect ariaLabel={`Default model for ${agent.name}`} value={pendingModel[agent.name] ?? (agent.default_model || "")} onChange={v => {
           setPendingModel(p => ({ ...p, [agent.name]: v }));
           void onSetDefaultModel(agent.name, v).finally(() =>
             setPendingModel(p => Object.fromEntries(Object.entries(p).filter(([name]) => name !== agent.name))));
@@ -267,29 +267,29 @@ export function ProvidersSkeleton() {
     <div role="status" aria-label="Loading providers and agents" className="space-y-6">
       <div className="space-y-3 rounded-[2px] border border-line bg-surface px-5 py-3.5">
         <SkeletonLine width="44px" className="h-[13px]" />
-        <SkeletonLine width="100%" className="!h-11" />
+        <SkeletonLine width="100%" className="h-11" />
         <div className="flex gap-2">
-          {[0, 1, 2, 3].map((i) => <SkeletonLine key={i} width="28px" className="!h-8" />)}
+          {[0, 1, 2, 3].map((i) => <SkeletonLine key={i} width="28px" className="h-8" />)}
         </div>
       </div>
       <div className="rounded-[2px] border border-line bg-surface">
         <div className="flex items-center justify-between border-b border-line px-5 py-2">
           <SkeletonLine width="72px" className="h-[14px]" />
-          <SkeletonLine width="132px" className="!h-11" />
+          <SkeletonLine width="132px" className="h-11" />
         </div>
         <div className="divide-y divide-line">
           {[0, 1, 2, 3, 4, 5].map((i) => (
             <div key={i} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
               <div className="flex items-center gap-2.5">
-                <SkeletonLine width="20px" className="!h-5" />
+                <SkeletonLine width="20px" className="h-5" />
                 <div className="space-y-1.5">
                   <SkeletonLine width={i % 2 ? "96px" : "120px"} className="h-[13px]" />
                   <SkeletonLine width="150px" className="h-[11px] opacity-60" />
                 </div>
               </div>
               <div className="flex items-center gap-3 max-sm:w-full max-sm:gap-2">
-                <SkeletonLine width="100px" className="!h-11 max-sm:flex-1" />
-                {i < 3 && <SkeletonLine width="116px" className="!h-11 max-sm:flex-1" />}
+                <SkeletonLine width="100px" className="h-11 max-sm:flex-1" />
+                {i < 3 && <SkeletonLine width="116px" className="h-11 max-sm:flex-1" />}
               </div>
             </div>
           ))}
@@ -303,12 +303,12 @@ export function ProvidersSkeleton() {
           {[0, 1, 2, 3, 4].map((i) => (
             <div key={i} className="flex items-center justify-between gap-3 px-5 py-2">
               <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                <SkeletonLine width="20px" className="!h-5" />
-                <SkeletonLine width="20px" className="!h-5" />
+                <SkeletonLine width="20px" className="h-5" />
+                <SkeletonLine width="20px" className="h-5" />
                 <SkeletonLine width={i % 2 ? "84px" : "104px"} className="h-[13px]" />
                 <SkeletonLine width="200px" className="h-[11px] opacity-60 max-sm:hidden" />
               </div>
-              <SkeletonLine width="28px" className="!h-8" />
+              <SkeletonLine width="28px" className="h-8" />
             </div>
           ))}
         </div>

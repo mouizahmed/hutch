@@ -106,9 +106,9 @@ export function DiffViewer({
   const colourWhole = !!repo && !!versions && parsed.files.length <= MAX_COLOURED_FILES;
 
   return (
-    <div className="min-h-0 flex-1 overflow-auto font-mono text-[11.5px] leading-5">
+    <div className="min-h-0 flex-1 overflow-auto font-mono text-ui-meta leading-5">
       <div className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-line bg-surface px-3.5 py-1.5">
-        <span className="min-w-0 text-[11.5px] text-ink-3">
+        <span className="min-w-0 text-ui-meta text-ink-3">
           {parsed.files.length} file{parsed.files.length === 1 ? "" : "s"} · <span className="text-[var(--add-text)]">+{added}</span>{" "}
           <span className="text-[var(--del-text)]">−{removed}</span>
           {truncated && <span className="ml-2 font-sans text-warn">· cut at 2 MB; open a file for its own diff</span>}
@@ -122,7 +122,7 @@ export function DiffViewer({
               role="radio"
               aria-checked={layout === l}
               onClick={() => setLayout(l)}
-              className={`h-7 px-2.5 text-[11.5px] ${layout === l ? "bg-accent-bg text-ink" : "text-ink-2 hover:text-ink"}`}
+              className={`h-7 px-2.5 text-ui-meta ${layout === l ? "bg-accent-bg text-ink" : "text-ink-2 hover:text-ink"}`}
             >
               {l === "unified" ? "Unified" : "Split"}
             </button>
@@ -130,7 +130,7 @@ export function DiffViewer({
         </div>
       </div>
       {autoFolded.size > 0 && (
-        <div className="border-b border-line bg-surface-2 px-3.5 py-1.5 font-sans text-[11.5px] text-ink-2">
+        <div className="border-b border-line bg-surface-2 px-3.5 py-1.5 font-sans text-ui-meta text-ink-2">
           A big diff: the first files are open, the other {autoFolded.size} are folded. Click a file to open it.
         </div>
       )}
@@ -148,11 +148,11 @@ export function DiffViewer({
               className="sticky top-[41px] z-10 flex w-full items-center gap-2 border-b border-line bg-surface-2 px-3 py-1.5 text-left font-sans"
             >
               <ChevronRight className={`h-5 w-5 shrink-0 text-ink-3 transition-transform ${isCollapsed ? "" : "rotate-90"}`} />
-              <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink">
+              <span className="min-w-0 flex-1 truncate font-mono text-ui-meta text-ink">
                 {f.status === "renamed" ? `${f.oldPath} → ${f.newPath}` : f.newPath || f.oldPath}
               </span>
               {f.status !== "modified" && (
-                <span className="shrink-0 rounded-[2px] border border-line-2 px-1.5 text-[11px] text-ink-2">{f.status}</span>
+                <span className="shrink-0 rounded-[2px] border border-line-2 px-1.5 text-ui-caption text-ink-2">{f.status}</span>
               )}
               {onFileAction && f.status !== "deleted" && (
                 <span className="flex shrink-0 gap-1" onClick={(e) => e.stopPropagation()}>
@@ -168,14 +168,14 @@ export function DiffViewer({
                           onFileAction(f.newPath || f.oldPath, v);
                         }
                       }}
-                      className="rounded-[2px] border border-line-2 px-1.5 text-[11px] text-ink-2 hover:border-line-strong hover:text-ink"
+                      className="rounded-[2px] border border-line-2 px-1.5 text-ui-caption text-ink-2 hover:border-line-strong hover:text-ink"
                     >
                       {v === "blame" ? "Blame" : "History"}
                     </span>
                   ))}
                 </span>
               )}
-              <span className="shrink-0 font-mono text-[11.5px]">
+              <span className="shrink-0 font-mono text-ui-meta">
                 <span className="text-[var(--add-text)]">+{f.added}</span> <span className="text-[var(--del-text)]">−{f.removed}</span>
               </span>
             </button>
@@ -314,10 +314,10 @@ function FileBody({
   const path = file.newPath || file.oldPath;
   if (file.binary || (file.hunks.length === 0 && IMAGE.test(path))) {
     if (repo && versions && IMAGE.test(path)) return <ImageCompare file={file} repo={repo} versions={versions} />;
-    return <div className="px-4 py-3 font-sans text-[12px] text-ink-3">Binary file; not shown.</div>;
+    return <div className="px-4 py-3 font-sans text-ui-meta text-ink-3">Binary file; not shown.</div>;
   }
   if (file.hunks.length === 0) {
-    return <div className="px-4 py-3 font-sans text-[12px] text-ink-3">No content changes (a rename or mode change).</div>;
+    return <div className="px-4 py-3 font-sans text-ui-meta text-ink-3">No content changes (a rename or mode change).</div>;
   }
   // Partial staging works on changed lines of a file that exists on both sides.
   const canStage = !!staging && file.status === "modified";
@@ -378,7 +378,7 @@ function FileBody({
                     <button
                       type="button"
                       onClick={() => setPicked((p) => ({ ...p, [hi]: new Set() }))}
-                      className="h-6 rounded-[2px] px-1.5 text-[11.5px] text-ink-2 hover:text-ink"
+                      className="h-6 rounded-[2px] px-1.5 text-ui-meta text-ink-2 hover:text-ink"
                     >
                       Clear
                     </button>
@@ -436,7 +436,7 @@ function FileBody({
         <button
           type="button"
           onClick={() => setShowAll(true)}
-          className="sticky left-0 block w-full max-w-full border-t border-line bg-surface-2 px-4 py-2 text-left font-sans text-[12px] text-ink-2 hover:text-ink"
+          className="sticky left-0 block w-full max-w-full border-t border-line bg-surface-2 px-4 py-2 text-left font-sans text-ui-meta text-ink-2 hover:text-ink"
         >
           Showing {FILE_LINE_CAP.toLocaleString()} of {totalLines.toLocaleString()} lines. Show all
         </button>
@@ -451,7 +451,7 @@ function HunkButton({ children, onClick, disabled, danger }: { children: React.R
       type="button"
       disabled={disabled}
       onClick={onClick}
-      className={`h-6 rounded-[2px] border bg-bg px-2 text-[11.5px] disabled:opacity-45 ${
+      className={`h-6 rounded-[2px] border bg-bg px-2 text-ui-meta disabled:opacity-45 ${
         danger ? "border-line-2 text-ink-2 hover:border-err-line hover:text-err" : "border-line-2 text-ink hover:border-line-strong"
       }`}
     >
@@ -591,13 +591,13 @@ function ImageCompare({ file, repo, versions }: { file: DiffFile; repo: GitRepo;
   const after = file.status === "deleted" ? undefined : url(versions.after);
   const pane = (label: string, src?: string) => (
     <figure className="min-w-0 flex-1">
-      <figcaption className="mb-1.5 font-sans text-[11.5px] text-ink-3">{label}</figcaption>
+      <figcaption className="mb-1.5 font-sans text-ui-meta text-ink-3">{label}</figcaption>
       {src ? (
         <div className="flex min-h-[120px] items-center justify-center rounded-[2px] border border-line bg-[repeating-conic-gradient(var(--color-surface-2)_0%_25%,transparent_0%_50%)] bg-[length:16px_16px] p-2">
           <img src={src} alt={label} className="max-h-[360px] max-w-full object-contain" />
         </div>
       ) : (
-        <div className="flex min-h-[120px] items-center justify-center rounded-[2px] border border-dashed border-line-2 font-sans text-[11.5px] text-ink-3">
+        <div className="flex min-h-[120px] items-center justify-center rounded-[2px] border border-dashed border-line-2 font-sans text-ui-meta text-ink-3">
           none
         </div>
       )}

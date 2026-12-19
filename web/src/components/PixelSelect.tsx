@@ -46,13 +46,13 @@ export function PixelSelect<T extends string>({
       className={`relative w-full ${className}`}
     >
       <Button
-        className={`group flex h-11 w-full cursor-pointer items-center gap-2 rounded-[2px] border border-line-2 bg-bg pr-2.5 text-left text-[13px] text-ink outline-none transition-colors hover:border-line-strong data-focus-visible:border-accent-line aria-expanded:border-line-strong ${
+        className={`group flex ui-button w-full cursor-pointer items-center gap-2 border border-line-2 bg-bg pr-2.5 text-left text-ink outline-none transition-colors hover:border-line-strong data-focus-visible:border-accent-line aria-expanded:border-line-strong ${
           icon ? "pl-2.5" : "pl-3"
         } ${font}`}
       >
         {icon && <span className="flex shrink-0 items-center text-ink-2 [&>svg]:h-5 [&>svg]:w-5">{icon}</span>}
         <SelectValue className="min-w-0 flex-1 truncate" />
-        <ChevronDown className="h-5 w-5 shrink-0 text-ink-2 transition-transform duration-150 group-aria-expanded:rotate-180" />
+        <ChevronDown className="h-4 w-4 shrink-0 text-ink-2 transition-transform duration-150 group-aria-expanded:rotate-180" />
       </Button>
       <Popover
         placement="bottom start"
@@ -65,7 +65,7 @@ export function PixelSelect<T extends string>({
               key={o.value}
               id={keyOf(o.value)}
               textValue={o.label}
-              className={`flex cursor-pointer items-center gap-2.5 px-3 py-2 text-[13px] text-ink-2 outline-none select-none transition-colors duration-100 data-disabled:cursor-not-allowed data-disabled:opacity-50 data-focused:bg-surface-3 data-hovered:bg-surface-3 data-selected:text-ink ${font}`}
+              className={`flex cursor-pointer items-center gap-2.5 px-3 py-2 text-ui-body text-ink-2 outline-none select-none transition-colors duration-100 data-disabled:cursor-not-allowed data-disabled:opacity-50 data-focused:bg-surface-3 data-hovered:bg-surface-3 data-selected:text-ink ${font}`}
             >
               {({ isSelected }) => (
                 <>

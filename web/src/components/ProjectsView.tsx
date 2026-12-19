@@ -83,10 +83,10 @@ export function OperationLogDrawer({
                   className={`h-2 w-2 rounded-full ${op.error ? "bg-err" : "bg-ok-dot"}`}
                 />
               )}
-              <h2 className="truncate text-[15px] font-medium text-ink">{op.title}</h2>
+              <h2 className="truncate text-ui-section font-medium text-ink">{op.title}</h2>
             </div>
             {op.subtitle && (
-              <div className="mt-0.5 truncate font-mono text-[12px] text-ink-3">{op.subtitle}</div>
+              <div className="mt-0.5 truncate font-mono text-ui-meta text-ink-3">{op.subtitle}</div>
             )}
           </div>
           <div className="flex items-center gap-2">
@@ -94,7 +94,7 @@ export function OperationLogDrawer({
               <button
                 type="button"
                 onClick={op.onCancel}
-                className="h-11 rounded-[2px] border border-err-line bg-err-bg px-4 text-[13px] text-err hover:opacity-90"
+                className="ui-button border border-err-line bg-err-bg px-4 text-err hover:opacity-90"
               >
                 Cancel
               </button>
@@ -111,7 +111,7 @@ export function OperationLogDrawer({
         </div>
 
         <div className="flex-1 overflow-y-auto p-5">
-          <div className="min-h-[260px] rounded-[2px] border border-line bg-surface p-4 font-mono text-[12px] leading-relaxed text-ink">
+          <div className="min-h-[260px] rounded-[2px] border border-line bg-surface p-4 font-mono text-ui-meta leading-relaxed text-ink">
             {op.logs.length === 0 ? (
               <div className="flex items-center gap-2.5 text-ink-3">
                 {op.running ? (
@@ -136,7 +136,7 @@ export function OperationLogDrawer({
           </div>
 
           {op.running && (
-            <div className="mt-3 text-[12px] text-ink-3">
+            <div className="mt-3 text-ui-meta text-ink-3">
               {op.reconnecting && <div className="text-warn">Connection to hutchd lost; reconnecting…</div>}
               <div>Closing this only stops following. The operation continues on the machine.</div>
             </div>
@@ -144,15 +144,15 @@ export function OperationLogDrawer({
 
           {op.checks && op.checks.length > 0 && (
             <div className="mt-4 rounded-[2px] border border-line bg-surface">
-              <div className="border-b border-line px-4 py-2.5 text-[11.5px] font-medium text-ink-3">
+              <div className="border-b border-line px-4 py-2.5 text-ui-meta font-medium text-ink-3">
                 Doctor Checks ({op.checks.length})
               </div>
               <div className="divide-y divide-line">
                 {op.checks.map((c, idx) => (
-                  <div key={idx} className="px-4 py-3 text-[12.5px]">
+                  <div key={idx} className="px-4 py-3 text-ui-body">
                     <div className="flex items-center gap-2">
                       <span
-                        className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[11px] uppercase ${
+                        className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-ui-caption uppercase ${
                           c.status === "ok"
                             ? "border-ok-line bg-ok-bg text-ok"
                             : c.status === "warn"
@@ -166,7 +166,7 @@ export function OperationLogDrawer({
                     </div>
                     {c.detail && <div className="mt-1 text-ink-2">{c.detail}</div>}
                     {c.fix && (
-                      <div className="mt-1 font-mono text-[11.5px] text-ink-3">Fix: {c.fix}</div>
+                      <div className="mt-1 font-mono text-ui-meta text-ink-3">Fix: {c.fix}</div>
                     )}
                   </div>
                 ))}
@@ -175,7 +175,7 @@ export function OperationLogDrawer({
           )}
 
           {op.error && (
-            <div className="mt-4 flex items-start gap-2.5 rounded-[2px] border border-err-line bg-err-bg px-4 py-3 text-[12.5px] text-err">
+            <div className="mt-4 flex items-start gap-2.5 rounded-[2px] border border-err-line bg-err-bg px-4 py-3 text-ui-body text-err">
               <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
               <div className="min-w-0 flex-1">
                 <div className="whitespace-pre-wrap break-words">{op.error}</div>
@@ -185,7 +185,7 @@ export function OperationLogDrawer({
                 <button
                   type="button"
                   onClick={op.onRetry}
-                  className="inline-flex h-11 shrink-0 items-center rounded-[2px] border border-line-strong bg-bg px-4 text-[13px] text-ink hover:bg-surface-2"
+                  className="inline-flex h-11 shrink-0 items-center rounded-[2px] border border-line-strong bg-bg px-4 text-ui-body text-ink hover:bg-surface-2"
                 >
                   Retry
                 </button>
@@ -194,7 +194,7 @@ export function OperationLogDrawer({
           )}
 
           {!op.running && !op.error && op.doneMessage && (
-            <div className="mt-4 flex items-center justify-between gap-3 rounded-[2px] border border-ok-line bg-ok-bg px-4 py-3 text-[12.5px] text-ok">
+            <div className="mt-4 flex items-center justify-between gap-3 rounded-[2px] border border-ok-line bg-ok-bg px-4 py-3 text-ui-body text-ok">
               <div className="flex items-center gap-2">
                 <Check className="h-5 w-5 shrink-0" />
                 <span>{op.doneMessage}</span>
@@ -205,7 +205,7 @@ export function OperationLogDrawer({
                   onClick={() => {
                     if (op.resultBox) onOpenBoxConsole(op.resultBox);
                   }}
-                  className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-strong bg-bg px-4 text-[13px] text-ink hover:bg-surface-2"
+                  className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-strong bg-bg px-4 text-ui-body text-ink hover:bg-surface-2"
                 >
                   <Terminal className="h-5 w-5" />
                   Open Console
@@ -354,7 +354,7 @@ export function AddProjectModal({
     >
       <div className="max-h-[90dvh] w-full max-w-[600px] overflow-y-auto rounded-[2px] border border-line-2 bg-surface">
         <div className="flex items-center justify-between border-b border-line px-5 py-4">
-          <h2 className="text-[15px] font-medium text-ink">Add project</h2>
+          <h2 className="text-ui-section font-medium text-ink">Add project</h2>
           <button
             type="button"
             disabled={busy}
@@ -371,7 +371,7 @@ export function AddProjectModal({
             <button
               type="button"
               onClick={() => setSourceTab("github")}
-              className={`h-11 border-r border-line text-[13px] ${
+              className={`h-11 border-r border-line text-ui-body ${
                 sourceTab === "github"
                   ? "bg-accent-bg font-medium text-ink"
                   : "text-ink-2 hover:text-ink"
@@ -382,7 +382,7 @@ export function AddProjectModal({
             <button
               type="button"
               onClick={() => setSourceTab("url")}
-              className={`h-11 text-[13px] ${
+              className={`h-11 text-ui-body ${
                 sourceTab === "url"
                   ? "bg-accent-bg font-medium text-ink"
                   : "text-ink-2 hover:text-ink"
@@ -399,7 +399,7 @@ export function AddProjectModal({
                   <SkeletonList rows={4} />
                 </div>
               ) : !ghConnected ? (
-                <div className="rounded-[2px] border border-line bg-bg p-4 text-[12.5px] text-ink-2">
+                <div className="rounded-[2px] border border-line bg-bg p-4 text-ui-body text-ink-2">
                   GitHub is not connected on <span className="font-mono text-ink">hutchd</span> yet.
                   Sign in on the Agents page, or run{" "}
                   <span className="font-mono text-ink">hutch login gh</span>, to browse your
@@ -416,7 +416,7 @@ export function AddProjectModal({
                         value={ghSearch}
                         onChange={(e) => setGhSearch(e.target.value)}
                         placeholder="Search repositories..."
-                        className="h-11 w-full rounded-[2px] border border-line-2 bg-bg pr-3.5 pl-10 font-mono text-[13px] text-ink outline-none placeholder:text-ink-3 focus:border-line-strong"
+                        className="ui-field w-full border border-line-2 bg-bg pr-3.5 pl-10 font-mono text-ink outline-none placeholder:text-ink-3 focus:border-line-strong"
                       />
                     </div>
                     <button
@@ -430,14 +430,14 @@ export function AddProjectModal({
                   </div>
 
                   {ghError && (
-                    <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-[12px] text-err">
+                    <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-ui-meta text-err">
                       {ghError}
                     </div>
                   )}
 
                   <div className="max-h-[220px] divide-y divide-line overflow-y-auto rounded-[2px] border border-line bg-bg">
                     {filteredRepos.length === 0 ? (
-                      <div className="px-4 py-6 text-center text-[12.5px] text-ink-3">
+                      <div className="px-4 py-6 text-center text-ui-body text-ink-3">
                         No matching repositories.
                       </div>
                     ) : (
@@ -461,21 +461,21 @@ export function AddProjectModal({
                             }`}
                           >
                             <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5 font-mono text-[12.5px] font-medium text-ink">
+                              <div className="flex items-center gap-1.5 font-mono text-ui-body font-medium text-ink">
                                 {r.private && <Lock className="h-5 w-5 shrink-0 text-ink-3" />}
                                 <span className="truncate">{r.full_name}</span>
                               </div>
                               {r.description && (
-                                <div className="mt-0.5 truncate text-[11.5px] text-ink-3">
+                                <div className="mt-0.5 truncate text-ui-meta text-ink-3">
                                   {r.description}
                                 </div>
                               )}
                             </div>
-                            <div className="flex shrink-0 items-center gap-2 font-mono text-[11.5px] text-ink-3">
+                            <div className="flex shrink-0 items-center gap-2 font-mono text-ui-meta text-ink-3">
                               {r.language && <span>{r.language}</span>}
                               {severalAccounts && <span className="text-ink-2">{r.account}</span>}
                               {r.registered ? (
-                                <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 text-[10.5px] text-ink-2">
+                                <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 text-ui-caption text-ink-2">
                                   added
                                 </span>
                               ) : selected ? (
@@ -490,7 +490,7 @@ export function AddProjectModal({
                 </div>
               )}
               {normalized && (
-                <div className="mt-2 font-mono text-[11.5px] text-ink-3">
+                <div className="mt-2 font-mono text-ui-meta text-ink-3">
                   Selected: <span className="text-ink">{normalized}</span>
                   {account && (
                     <>
@@ -502,7 +502,7 @@ export function AddProjectModal({
             </div>
           ) : (
             <div>
-              <label className="mb-1.5 block text-[12px] font-medium text-ink-2">
+              <label className="mb-1.5 block text-ui-meta font-medium text-ink-2">
                 Git repository URL
               </label>
               <input
@@ -517,15 +517,15 @@ export function AddProjectModal({
                   if (e.key === "Enter" && !busy && repo.trim()) void submit();
                 }}
                 placeholder="https://github.com/owner/repo or git@github.com:owner/repo.git"
-                className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink outline-none placeholder:text-ink-3 focus:border-line-strong"
+                className="ui-field w-full border border-line-2 bg-bg px-3.5 font-mono text-ink outline-none placeholder:text-ink-3 focus:border-line-strong"
               />
               {normalized && (
-                <div className="mt-1.5 font-mono text-[11.5px] text-ink-3">
+                <div className="mt-1.5 font-mono text-ui-meta text-ink-3">
                   Project ID: <span className="text-ink-2">{normalized}</span>
                 </div>
               )}
               {ghConnected && !account && (
-                <p className="mt-1.5 text-[11.5px] text-ink-3">
+                <p className="mt-1.5 text-ui-meta text-ink-3">
                   It&apos;s linked to the GitHub account that can push to it, the main one first.
                 </p>
               )}
@@ -534,7 +534,7 @@ export function AddProjectModal({
 
           {profiles.length > 1 && (
             <div>
-              <div className="mb-1.5 text-[12px] font-medium text-ink-2">Credential profile</div>
+              <div className="mb-1.5 text-ui-meta font-medium text-ink-2">Credential profile</div>
               <PixelSelect
                 ariaLabel="Credential profile"
                 value={profile}
@@ -544,14 +544,14 @@ export function AddProjectModal({
                   ...profiles.map((p) => ({ value: p.name, label: p.default ? `${p.name} ★` : p.name })),
                 ]}
               />
-              <p className="mt-1.5 text-[11.5px] text-ink-3">
+              <p className="mt-1.5 text-ui-meta text-ink-3">
                 Its boxes and template builds take this profile&apos;s agent logins.
               </p>
             </div>
           )}
 
           <div>
-            <div className="mb-1.5 text-[12px] font-medium text-ink-2">Setup mode</div>
+            <div className="mb-1.5 text-ui-meta font-medium text-ink-2">Setup mode</div>
             <div className="grid grid-cols-1 gap-2">
               {(
                 [
@@ -584,8 +584,8 @@ export function AddProjectModal({
                         : "border-line bg-bg text-ink-2 hover:border-line-2 hover:text-ink"
                     }`}
                   >
-                    <div className="text-[12.5px] font-medium text-ink">{opt.title}</div>
-                    <div className="mt-0.5 text-[11.5px] text-ink-3">{opt.desc}</div>
+                    <div className="text-ui-body font-medium text-ink">{opt.title}</div>
+                    <div className="mt-0.5 text-ui-meta text-ink-3">{opt.desc}</div>
                   </button>
                 );
               })}
@@ -597,14 +597,14 @@ export function AddProjectModal({
               <button
                 type="button"
                 onClick={() => setShowAdvanced((v) => !v)}
-                className="text-[12px] text-ink-2 underline underline-offset-4 hover:text-ink"
+                className="text-ui-meta text-ink-2 underline underline-offset-4 hover:text-ink"
               >
                 {showAdvanced ? "Hide build overrides" : "Build overrides (branch, size, image)"}
               </button>
               {showAdvanced && (
                 <div className="mt-3 grid grid-cols-2 gap-3 rounded-[2px] border border-line bg-bg p-3.5">
                   <div className="col-span-2">
-                    <label className="mb-1 block text-[11.5px] text-ink-3">
+                    <label className="mb-1 block text-ui-meta text-ink-3">
                       Branch / Ref (default: remote HEAD)
                     </label>
                     <input
@@ -612,50 +612,50 @@ export function AddProjectModal({
                       value={refName}
                       onChange={(e) => setRefName(e.target.value)}
                       placeholder="main"
-                      className="h-11 w-full rounded-[2px] border border-line-2 bg-surface px-3.5 font-mono text-[13px] text-ink outline-none focus:border-line-strong"
+                      className="ui-field w-full border border-line-2 bg-surface px-3.5 font-mono text-ink outline-none focus:border-line-strong"
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11.5px] text-ink-3">vCPUs</label>
+                    <label className="mb-1 block text-ui-meta text-ink-3">vCPUs</label>
                     <input
                       type="number"
                       min={1}
                       value={vcpus}
                       onChange={(e) => setVcpus(e.target.value)}
                       placeholder="default"
-                      className="h-11 w-full rounded-[2px] border border-line-2 bg-surface px-3.5 font-mono text-[13px] text-ink outline-none focus:border-line-strong"
+                      className="ui-field w-full border border-line-2 bg-surface px-3.5 font-mono text-ink outline-none focus:border-line-strong"
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11.5px] text-ink-3">Memory (GB)</label>
+                    <label className="mb-1 block text-ui-meta text-ink-3">Memory (GB)</label>
                     <input
                       type="number"
                       min={1}
                       value={memGB}
                       onChange={(e) => setMemGB(e.target.value)}
                       placeholder="default"
-                      className="h-11 w-full rounded-[2px] border border-line-2 bg-surface px-3.5 font-mono text-[13px] text-ink outline-none focus:border-line-strong"
+                      className="ui-field w-full border border-line-2 bg-surface px-3.5 font-mono text-ink outline-none focus:border-line-strong"
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11.5px] text-ink-3">Disk (GB)</label>
+                    <label className="mb-1 block text-ui-meta text-ink-3">Disk (GB)</label>
                     <input
                       type="number"
                       min={10}
                       value={diskGB}
                       onChange={(e) => setDiskGB(e.target.value)}
                       placeholder="default"
-                      className="h-11 w-full rounded-[2px] border border-line-2 bg-surface px-3.5 font-mono text-[13px] text-ink outline-none focus:border-line-strong"
+                      className="ui-field w-full border border-line-2 bg-surface px-3.5 font-mono text-ink outline-none focus:border-line-strong"
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11.5px] text-ink-3">Base image</label>
+                    <label className="mb-1 block text-ui-meta text-ink-3">Base image</label>
                     <input
                       type="text"
                       value={image}
                       onChange={(e) => setImage(e.target.value)}
                       placeholder="default / .hutch/Dockerfile"
-                      className="h-11 w-full rounded-[2px] border border-line-2 bg-surface px-3.5 font-mono text-[13px] text-ink outline-none focus:border-line-strong"
+                      className="ui-field w-full border border-line-2 bg-surface px-3.5 font-mono text-ink outline-none focus:border-line-strong"
                     />
                   </div>
                 </div>
@@ -664,7 +664,7 @@ export function AddProjectModal({
           )}
 
           {err && (
-            <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-[12px] text-err">
+            <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-ui-meta text-err">
               {err}
             </div>
           )}
@@ -674,7 +674,7 @@ export function AddProjectModal({
               type="button"
               disabled={busy}
               onClick={onClose}
-              className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:text-ink disabled:opacity-40"
+              className="ui-button border border-line-2 px-4 text-ink-2 hover:text-ink disabled:opacity-40"
             >
               Cancel
             </button>
@@ -682,7 +682,7 @@ export function AddProjectModal({
               type="button"
               disabled={busy || !repo.trim()}
               onClick={() => void submit()}
-              className="h-11 rounded-[2px] border border-cta bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+              className="ui-button-primary border border-cta px-4 disabled:opacity-45"
             >
               {busy
                 ? "Starting..."
@@ -726,7 +726,7 @@ export function ProjectsPage({
     <div className="w-full">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-[18px] font-medium tracking-[-0.01em]">Projects</h1>
+          <h1 className="text-ui-title font-medium tracking-[-0.01em]">Projects</h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {showProfiles && (
@@ -745,7 +745,7 @@ export function ProjectsPage({
           <button
             type="button"
             onClick={onAddProject}
-            className="inline-flex h-11 items-center gap-2 rounded-[2px] border border-cta bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover"
+            className="inline-flex ui-button-primary items-center gap-2 border border-cta px-4"
           >
             <Plus className="h-5 w-5" />
             Add project
@@ -794,10 +794,10 @@ export function ProjectsPage({
               className="cursor-pointer hover:bg-surface-2"
             >
               <td className="font-mono font-medium text-ink">{p.id}</td>
-              <td className="font-mono text-[12.5px] text-ink-2">{p.slug}</td>
-              <td className="font-mono text-[12.5px] whitespace-nowrap text-ink-2">{p.github || "—"}</td>
+              <td className="font-mono text-ui-body text-ink-2">{p.slug}</td>
+              <td className="font-mono text-ui-body whitespace-nowrap text-ink-2">{p.github || "—"}</td>
               {showProfiles && (
-                <td className="font-mono text-[12px]">
+                <td className="font-mono text-ui-meta">
                   <span className="rounded-[2px] border border-line-2 px-2 py-0.5 text-ink-2">
                     {p.box_profile}
                   </span>
@@ -808,7 +808,7 @@ export function ProjectsPage({
                   )}
                 </td>
               )}
-              <td className="font-mono text-[12px]">
+              <td className="font-mono text-ui-meta">
                 {hasTemplate ? (
                   <span className="inline-flex items-center gap-1.5 text-ink">
                     <span className="h-1.5 w-1.5 rounded-full bg-ok-dot" />v{p.latest_version}
@@ -825,19 +825,19 @@ export function ProjectsPage({
                   <span className="text-ink-3">no template</span>
                 )}
               </td>
-              <td className="font-mono text-[12px] text-ink-2">
+              <td className="font-mono text-ui-meta text-ink-2">
                 {(p.secrets_count ?? 0) > 0
                   ? `${p.secrets_count} file${p.secrets_count === 1 ? "" : "s"}`
                   : "—"}
               </td>
-              <td className="font-mono text-[12.5px] text-ink-2">{count}</td>
+              <td className="font-mono text-ui-body text-ink-2">{count}</td>
               <td className="text-right" onClick={(e) => e.stopPropagation()}>
                 <div className="inline-flex items-center gap-2">
                   {hasTemplate ? (
                     <button
                       type="button"
                       onClick={() => onNewBoxForProject(p.id)}
-                      className="inline-flex h-11 items-center gap-1 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink hover:border-line-strong hover:bg-surface-2"
+                      className="inline-flex ui-button-secondary items-center gap-1 px-4"
                     >
                       <Plus className="h-5 w-5" />
                       Box
@@ -846,7 +846,7 @@ export function ProjectsPage({
                     <button
                       type="button"
                       onClick={() => onOpenProject(p.id)}
-                      className="inline-flex h-11 items-center gap-1 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
+                      className="inline-flex ui-button items-center gap-1 border border-line-2 px-4 text-ink-2 hover:border-line-strong hover:text-ink"
                     >
                       Setup
                     </button>
@@ -908,17 +908,17 @@ function ProjectGitHubCard({
   return (
     <div className="flex flex-wrap items-center justify-between gap-4 rounded-[2px] border border-line bg-surface px-5 py-3.5">
       <div className="min-w-0 flex-1">
-        <h2 className="text-[14px] font-medium text-ink">GitHub account</h2>
-        <p className="mt-1 text-[12px] text-ink-3">
+        <h2 className="text-ui-section font-medium text-ink">GitHub account</h2>
+        <p className="mt-1 text-ui-meta text-ink-3">
           Its boxes clone, push and commit as this account. Running boxes switch at once, sleeping ones when they wake.
         </p>
         {!project.github && (
-          <p className="mt-1 text-[12px] text-warn">
+          <p className="mt-1 text-ui-meta text-warn">
             Without one, its boxes can&apos;t push or clone private repositories.
           </p>
         )}
         {(current?.access === "none" || current?.access === "read") && (
-          <p className="mt-1 text-[12px] text-warn">
+          <p className="mt-1 text-ui-meta text-warn">
             {current.login} {current.access === "none" ? "can't see this repository" : "can read this repository but not push to it"}.
           </p>
         )}
@@ -979,12 +979,12 @@ function ProjectProfileCard({
   return (
     <div className="flex flex-wrap items-center justify-between gap-4 rounded-[2px] border border-line bg-surface px-5 py-3.5">
       <div className="min-w-0 flex-1">
-        <h2 className="text-[14px] font-medium text-ink">Credential profile</h2>
-        <p className="mt-1 text-[12px] text-ink-3">
+        <h2 className="text-ui-section font-medium text-ink">Credential profile</h2>
+        <p className="mt-1 text-ui-meta text-ink-3">
           New boxes and template builds take this profile&apos;s logins. Existing boxes keep theirs.
         </p>
         {!project.profile && (
-          <p className="mt-1 text-[12px] text-ink-3">
+          <p className="mt-1 text-ui-meta text-ink-3">
             They take {project.box_profile},{" "}
             {project.profile_from === "github" ? `from its GitHub account ${project.github}` : "the default"}.
           </p>
@@ -1206,7 +1206,7 @@ export function ProjectDetailPage({
           <button
             type="button"
             onClick={onBack}
-            className="mb-3 inline-flex items-center gap-1.5 text-[12.5px] text-ink-2 hover:text-ink"
+            className="mb-3 inline-flex items-center gap-1.5 text-ui-body text-ink-2 hover:text-ink"
           >
             <ArrowLeft className="h-5 w-5" />
             Projects
@@ -1248,12 +1248,12 @@ export function ProjectDetailPage({
         <button
           type="button"
           onClick={onBack}
-          className="mb-4 inline-flex items-center gap-1.5 text-[12.5px] text-ink-2 hover:text-ink"
+          className="mb-4 inline-flex items-center gap-1.5 text-ui-body text-ink-2 hover:text-ink"
         >
           <ArrowLeft className="h-5 w-5" />
           Projects
         </button>
-        <div className="rounded-[2px] border border-err-line bg-err-bg p-6 text-[13px] text-err">
+        <div className="rounded-[2px] border border-err-line bg-err-bg p-6 text-ui-body text-err">
           {error || `Project ${projectId} not found.`}
         </div>
       </div>
@@ -1269,7 +1269,7 @@ export function ProjectDetailPage({
         <button
           type="button"
           onClick={onBack}
-          className="mb-3 inline-flex items-center gap-1.5 text-[12.5px] text-ink-2 hover:text-ink"
+          className="mb-3 inline-flex items-center gap-1.5 text-ui-body text-ink-2 hover:text-ink"
         >
           <ArrowLeft className="h-5 w-5" />
           Projects
@@ -1278,17 +1278,17 @@ export function ProjectDetailPage({
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="break-all font-mono text-[21px] font-medium leading-none tracking-[-0.02em] text-ink">
+              <h1 className="break-all font-mono text-ui-title font-medium leading-none tracking-[-0.01em] text-ink">
                 {detail.project.id}
               </h1>
-              <span className="rounded-[2px] border border-line-2 px-2 py-0.5 font-mono text-[11.5px] text-ink-2">
+              <span className="rounded-[2px] border border-line-2 px-2 py-0.5 font-mono text-ui-meta text-ink-2">
                 {detail.project.slug}
               </span>
               <a
                 href={`https://${detail.project.id}`}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 text-[12px] text-ink-3 hover:text-ink"
+                className="inline-flex items-center gap-1 text-ui-meta text-ink-3 hover:text-ink"
                 title="Open repository"
               >
                 <ExternalLink className="h-5 w-5" />
@@ -1302,7 +1302,7 @@ export function ProjectDetailPage({
               disabled={!latest}
               onClick={() => onNewBoxForProject(projectId)}
               title={!latest ? "Snapshot a template version first" : "Create a new box from this project"}
-              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-cta bg-cta pl-3.5 pr-4 text-[13px] font-medium leading-none text-cta-ink hover:bg-cta-hover disabled:opacity-40"
+              className="inline-flex ui-button-primary items-center gap-1.5 border border-cta pl-3.5 pr-4 leading-none disabled:opacity-40"
             >
               <Plus className="h-5 w-5 shrink-0" />
               New box
@@ -1310,7 +1310,7 @@ export function ProjectDetailPage({
             <button
               type="button"
               onClick={handleOpenTemplateShell}
-              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] leading-none text-ink hover:border-line-strong hover:bg-surface-2"
+              className="inline-flex ui-button-secondary items-center gap-1.5 px-4 leading-none"
             >
               <Terminal className="h-5 w-5 shrink-0" />
               Template shell
@@ -1318,7 +1318,7 @@ export function ProjectDetailPage({
             <button
               type="button"
               onClick={handleBuild}
-              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] leading-none text-ink hover:border-line-strong hover:bg-surface-2"
+              className="inline-flex ui-button-secondary items-center gap-1.5 px-4 leading-none"
             >
               <Play className="h-5 w-5 shrink-0" />
               Build
@@ -1326,7 +1326,7 @@ export function ProjectDetailPage({
             <button
               type="button"
               onClick={handleSnapshot}
-              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] leading-none text-ink hover:border-line-strong hover:bg-surface-2"
+              className="inline-flex ui-button-secondary items-center gap-1.5 px-4 leading-none"
             >
               <Camera className="h-5 w-5 shrink-0" />
               Snapshot
@@ -1334,7 +1334,7 @@ export function ProjectDetailPage({
             <button
               type="button"
               onClick={handleDoctor}
-              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-line-2 px-4 text-[13px] leading-none text-ink hover:border-line-strong hover:bg-surface-2"
+              className="inline-flex ui-button-secondary items-center gap-1.5 px-4 leading-none"
             >
               <Shield className="h-5 w-5 shrink-0" />
               Doctor
@@ -1342,7 +1342,7 @@ export function ProjectDetailPage({
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
-              className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-err-line bg-err-bg px-4 text-[13px] leading-none text-err hover:opacity-90"
+              className="inline-flex ui-button items-center gap-1.5 border border-err-line bg-err-bg px-4 leading-none text-err hover:opacity-90"
             >
               <Trash2 className="h-5 w-5 shrink-0" />
               Remove
@@ -1354,7 +1354,7 @@ export function ProjectDetailPage({
       {/* Build source selector & status strip */}
       <div className="grid grid-cols-1 divide-y divide-line rounded-[2px] border border-line bg-surface lg:grid-cols-3 lg:divide-x lg:divide-y-0">
         <div className="px-5 py-3.5">
-          <div className="text-[11.5px] text-ink-3">Build source ref</div>
+          <div className="text-ui-meta text-ink-3">Build source ref</div>
           <div className="mt-2 grid w-full grid-cols-3 divide-x divide-line rounded-[2px] border border-line bg-bg">
             {(
               [
@@ -1367,7 +1367,7 @@ export function ProjectDetailPage({
                 key={opt.id}
                 type="button"
                 onClick={() => setRefTarget(opt.id)}
-                className={`h-9.5 px-2 font-mono text-[12.5px] transition-colors ${
+                className={`h-9.5 px-2 font-mono text-ui-body transition-colors ${
                   refTarget === opt.id
                     ? "bg-accent-bg font-medium text-ink"
                     : "text-ink-2 hover:bg-surface-2 hover:text-ink"
@@ -1383,16 +1383,16 @@ export function ProjectDetailPage({
               value={customRef}
               onChange={(e) => setCustomRef(e.target.value)}
               placeholder="branch, tag, or commit SHA"
-              className="mt-2 h-9 w-full rounded-[2px] border border-line-2 bg-bg px-3 font-mono text-[12.5px] text-ink outline-none focus:border-line-strong"
+              className="mt-2 ui-field w-full border border-line-2 bg-bg px-3 font-mono text-ink outline-none focus:border-line-strong"
             />
           )}
         </div>
 
         <div className="px-5 py-3.5">
-          <div className="text-[11.5px] text-ink-3">Template box</div>
+          <div className="text-ui-meta text-ink-3">Template box</div>
           {detail.template_box ? (
             <div className="mt-2 min-w-0">
-              <div className="flex items-center gap-2 font-mono text-[13px] text-ink">
+              <div className="flex items-center gap-2 font-mono text-ui-body text-ink">
                 <span
                   className={`h-2 w-2 rounded-full ${
                     detail.template_box.state === "running" ? "bg-ok-dot" : "bg-ink-3"
@@ -1400,18 +1400,18 @@ export function ProjectDetailPage({
                 />
                 {detail.template_box.id}
               </div>
-              <div className="mt-0.5 font-mono text-[11.5px] text-ink-3">
+              <div className="mt-0.5 font-mono text-ui-meta text-ink-3">
                 {detail.template_box.state} · {detail.template_box.vcpus} vCPU /{" "}
                 {(detail.template_box.mem_mib / 1024).toFixed(0)} GB
               </div>
             </div>
           ) : (
             <div className="mt-2">
-              <div className="flex items-center gap-2 font-mono text-[13px] text-ink-2">
+              <div className="flex items-center gap-2 font-mono text-ui-body text-ink-2">
                 <span className="h-2 w-2 rounded-full bg-line-2" />
                 none
               </div>
-              <div className="mt-0.5 font-mono text-[11.5px] text-ink-3">
+              <div className="mt-0.5 font-mono text-ui-meta text-ink-3">
                 boots on Template shell or Build
               </div>
             </div>
@@ -1419,21 +1419,21 @@ export function ProjectDetailPage({
         </div>
 
         <div className="px-5 py-3.5">
-          <div className="text-[11.5px] text-ink-3">Last build peak usage</div>
+          <div className="text-ui-meta text-ink-3">Last build peak usage</div>
           {peaks && (peaks.mem_mib || peaks.cpus) ? (
             <div className="mt-2">
-              <div className="font-mono text-[13px] text-ink">
+              <div className="font-mono text-ui-body text-ink">
                 {((peaks.mem_mib ?? 0) / 1024).toFixed(1)} GB RAM · {(peaks.cpus ?? 0).toFixed(1)}{" "}
                 vCPU
               </div>
-              <div className="mt-0.5 font-mono text-[11.5px] text-ink-3">
+              <div className="mt-0.5 font-mono text-ui-meta text-ink-3">
                 of {peaks.of_vcpus ?? "—"} vCPU / {((peaks.of_mib ?? 0) / 1024).toFixed(0)} GB
               </div>
             </div>
           ) : (
             <div className="mt-2">
-              <div className="font-mono text-[13px] text-ink-2">none</div>
-              <div className="mt-0.5 font-mono text-[11.5px] text-ink-3">
+              <div className="font-mono text-ui-body text-ink-2">none</div>
+              <div className="mt-0.5 font-mono text-ui-meta text-ink-3">
                 no verified build yet
               </div>
             </div>
@@ -1463,8 +1463,8 @@ export function ProjectDetailPage({
       {/* Template Versions */}
       <div className="rounded-[2px] border border-line bg-surface">
         <div className="flex items-center justify-between border-b border-line px-4 py-3.5">
-          <h2 className="text-[14px] font-medium text-ink">Template versions</h2>
-          <span className="font-mono text-[11.5px] text-ink-3">{detail.templates.length} stored</span>
+          <h2 className="text-ui-section font-medium text-ink">Template versions</h2>
+          <span className="font-mono text-ui-meta text-ink-3">{detail.templates.length} stored</span>
         </div>
         <DataTable
           columns={[
@@ -1491,24 +1491,24 @@ export function ProjectDetailPage({
               <td className="font-mono font-medium text-ink">
                 v{t.version}
                 {i === 0 && (
-                  <span className="ml-2 rounded-[2px] border border-ok-line bg-ok-bg px-1.5 py-0.5 text-[11px] text-ok">
+                  <span className="ml-2 rounded-[2px] border border-ok-line bg-ok-bg px-1.5 py-0.5 text-ui-caption text-ok">
                     latest
                   </span>
                 )}
               </td>
-              <td className="font-mono text-[12px] text-ink-2">
+              <td className="font-mono text-ui-meta text-ink-2">
                 {t.commit ? t.commit.slice(0, 12) : "—"}
               </td>
-              <td className="font-mono text-[12px] text-ink-2">
+              <td className="font-mono text-ui-meta text-ink-2">
                 {t.vcpus} vCPU / {(t.mem_mib / 1024).toFixed(0)} GB
               </td>
-              <td className="font-mono text-[12px] text-ink-3">
+              <td className="font-mono text-ui-meta text-ink-3">
                 {t.image || "default"}
               </td>
-              <td className="font-mono text-[11.5px] text-ink-3">
+              <td className="font-mono text-ui-meta text-ink-3">
                 {t.secrets ? t.secrets.slice(0, 12) : "none"}
               </td>
-              <td className="text-right font-mono text-[12px] text-ink-2">
+              <td className="text-right font-mono text-ui-meta text-ink-2">
                 {new Date(t.created).toLocaleString(undefined, {
                   day: "numeric",
                   month: "short",
@@ -1537,11 +1537,11 @@ export function ProjectDetailPage({
       <div>
         <div className="rounded-[2px] border border-line bg-surface">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-2.5">
-            <h2 className="text-[14px] font-medium text-ink">Project secrets</h2>
+            <h2 className="text-ui-section font-medium text-ink">Project secrets</h2>
             <button
               type="button"
               onClick={() => setShowAddSecret((v) => !v)}
-              className="inline-flex h-8 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-ink hover:border-line-strong hover:bg-surface-2"
+              className="inline-flex h-8 items-center gap-1.5 rounded-[2px] border border-line-2 px-3 text-ui-body text-ink hover:border-line-strong hover:bg-surface-2"
             >
               <Plus className="h-5 w-5" />
               {showAddSecret ? "Cancel" : "Add / update file"}
@@ -1552,7 +1552,7 @@ export function ProjectDetailPage({
           <div className="space-y-3 border-b border-line bg-bg p-5">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div className="sm:col-span-2">
-                <label className="mb-1 block text-[11.5px] text-ink-3">
+                <label className="mb-1 block text-ui-meta text-ink-3">
                   Relative path in /workspace
                 </label>
                 <input
@@ -1560,25 +1560,25 @@ export function ProjectDetailPage({
                   value={secretPath}
                   onChange={(e) => setSecretPath(e.target.value)}
                   placeholder=".env or config/secrets.json"
-                  className="h-11 w-full rounded-[2px] border border-line-2 bg-surface px-3.5 font-mono text-[13px] text-ink outline-none focus:border-line-strong"
+                  className="ui-field w-full border border-line-2 bg-surface px-3.5 font-mono text-ink outline-none focus:border-line-strong"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11.5px] text-ink-3">File mode (octal)</label>
+                <label className="mb-1 block text-ui-meta text-ink-3">File mode (octal)</label>
                 <input
                   type="text"
                   value={secretMode}
                   onChange={(e) => setSecretMode(e.target.value)}
                   placeholder="0600"
-                  className="h-11 w-full rounded-[2px] border border-line-2 bg-surface px-3.5 font-mono text-[13px] text-ink outline-none focus:border-line-strong"
+                  className="ui-field w-full border border-line-2 bg-surface px-3.5 font-mono text-ink outline-none focus:border-line-strong"
                 />
               </div>
             </div>
 
             <div>
               <div className="mb-1 flex items-center justify-between">
-                <label className="text-[11.5px] text-ink-3">Secret file content</label>
-                <label className="cursor-pointer text-[11.5px] text-ink-2 underline underline-offset-4 hover:text-ink">
+                <label className="text-ui-meta text-ink-3">Secret file content</label>
+                <label className="cursor-pointer text-ui-meta text-ink-2 underline underline-offset-4 hover:text-ink">
                   Upload local file
                   <input
                     type="file"
@@ -1591,7 +1591,7 @@ export function ProjectDetailPage({
                 </label>
               </div>
               {secretBase64 ? (
-                <div className="flex items-center justify-between rounded-[2px] border border-line-2 bg-surface px-3 py-2.5 font-mono text-[12px] text-ink-2">
+                <div className="flex items-center justify-between rounded-[2px] border border-line-2 bg-surface px-3 py-2.5 font-mono text-ui-meta text-ink-2">
                   <span>Loaded binary/file payload ({Math.round((secretBase64.length * 3) / 4)} bytes)</span>
                   <button
                     type="button"
@@ -1607,7 +1607,7 @@ export function ProjectDetailPage({
                   value={secretText}
                   onChange={(e) => setSecretText(e.target.value)}
                   placeholder={"DATABASE_URL=...\nSTRIPE_SECRET=..."}
-                  className="w-full rounded-[2px] border border-line-2 bg-surface p-3 font-mono text-[12px] text-ink outline-none focus:border-line-strong"
+                  className="w-full rounded-[2px] border border-line-2 bg-surface p-3 font-mono text-ui-meta text-ink outline-none focus:border-line-strong"
                 />
               )}
             </div>
@@ -1617,7 +1617,7 @@ export function ProjectDetailPage({
                 type="button"
                 disabled={secretSaving}
                 onClick={() => setShowAddSecret(false)}
-                className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:text-ink"
+                className="ui-button border border-line-2 px-4 text-ink-2 hover:text-ink"
               >
                 Cancel
               </button>
@@ -1625,7 +1625,7 @@ export function ProjectDetailPage({
                 type="button"
                 disabled={secretSaving || !secretPath.trim()}
                 onClick={() => void handleSaveSecret()}
-                className="h-11 rounded-[2px] border border-cta bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
+                className="ui-button-primary border border-cta px-4 disabled:opacity-45"
               >
                 {secretSaving ? "Sealing..." : "Seal secret"}
               </button>
@@ -1635,22 +1635,22 @@ export function ProjectDetailPage({
 
         <div className="divide-y divide-line">
           {detail.secrets_files.length === 0 ? (
-            <div className="px-5 py-6 text-center text-[12.5px] text-ink-3">
+            <div className="px-5 py-6 text-center text-ui-body text-ink-3">
               No project secrets sealed yet.
             </div>
           ) : (
             detail.secrets_files.map((f) => (
               <div key={f.path} className="flex items-center justify-between gap-3 px-5 py-2.5">
                 <div className="flex items-center gap-3">
-                  <span className="font-mono text-[12.5px] text-ink">{f.path}</span>
-                  <span className="rounded-[2px] border border-line px-1.5 py-0.5 font-mono text-[11px] text-ink-3">
+                  <span className="font-mono text-ui-body text-ink">{f.path}</span>
+                  <span className="rounded-[2px] border border-line px-1.5 py-0.5 font-mono text-ui-caption text-ink-3">
                     0{(f.mode ?? 0o600).toString(8)}
                   </span>
                 </div>
                 <button
                   type="button"
                   onClick={() => void handleDeleteSecret(f.path)}
-                  className="inline-flex h-8 items-center gap-1 rounded-[2px] border border-line-2 px-3 text-[12.5px] text-err hover:border-err-line hover:bg-err-bg"
+                  className="inline-flex h-8 items-center gap-1 rounded-[2px] border border-line-2 px-3 text-ui-body text-err hover:border-err-line hover:bg-err-bg"
                 >
                   <Trash2 className="h-5 w-5" />
                   Remove
@@ -1660,7 +1660,7 @@ export function ProjectDetailPage({
           )}
         </div>
         </div>
-        <p className="mt-2 font-mono text-[11.5px] text-ink-3">
+        <p className="mt-2 font-mono text-ui-meta text-ink-3">
           Sealed write-only files injected into /workspace during template builds. Values are never read back to the browser.
         </p>
       </div>
@@ -1668,13 +1668,13 @@ export function ProjectDetailPage({
       {/* Active Boxes for this project */}
       <div className="rounded-[2px] border border-line bg-surface">
         <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
-          <h2 className="text-[14px] font-medium text-ink">Boxes</h2>
-          <span className="font-mono text-[11.5px] text-ink-3">
+          <h2 className="text-ui-section font-medium text-ink">Boxes</h2>
+          <span className="font-mono text-ui-meta text-ink-3">
             {detail.active_boxes.length} active
           </span>
         </div>
         {detail.active_boxes.length === 0 ? (
-          <div className="px-5 py-6 text-center text-[12.5px] text-ink-3">
+          <div className="px-5 py-6 text-center text-ui-body text-ink-3">
             No boxes created for this project yet.
           </div>
         ) : (
@@ -1691,12 +1691,12 @@ export function ProjectDetailPage({
                       b.state === "running" ? "bg-ok-dot" : "bg-ink-3"
                     }`}
                   />
-                  <span className="font-mono text-[13px] font-medium text-ink">{b.id}</span>
+                  <span className="font-mono text-ui-body font-medium text-ink">{b.id}</span>
                   {b.branch && (
-                    <span className="font-mono text-[11.5px] text-ink-3">{b.branch}</span>
+                    <span className="font-mono text-ui-meta text-ink-3">{b.branch}</span>
                   )}
                 </div>
-                <span className="font-mono text-[12px] text-ink-2">
+                <span className="font-mono text-ui-meta text-ink-2">
                   {b.state} · {b.vcpus} vCPU / {(b.mem_mib / 1024).toFixed(0)} GB
                 </span>
               </div>
@@ -1726,8 +1726,8 @@ export function ProjectDetailPage({
           }}
         >
           <div className="w-full max-w-[440px] rounded-[2px] border border-line-2 bg-surface p-5">
-            <h3 className="text-[15px] font-medium text-ink">Remove project?</h3>
-            <p className="mt-2 text-[12.5px] text-ink-2">
+            <h3 className="text-ui-section font-medium text-ink">Remove project?</h3>
+            <p className="mt-2 text-ui-body text-ink-2">
               This permanently removes <span className="font-mono text-ink">{projectId}</span>, its
               template box, all template snapshots, and sealed project secrets.
               {detail.active_boxes.length > 0 && (
@@ -1742,7 +1742,7 @@ export function ProjectDetailPage({
                 type="button"
                 disabled={deleting}
                 onClick={() => setConfirmDelete(false)}
-                className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:text-ink"
+                className="ui-button border border-line-2 px-4 text-ink-2 hover:text-ink"
               >
                 Cancel
               </button>
@@ -1750,7 +1750,7 @@ export function ProjectDetailPage({
                 type="button"
                 disabled={deleting || detail.active_boxes.length > 0}
                 onClick={() => void handleDeleteProject()}
-                className="h-11 rounded-[2px] border border-err-line bg-err-bg px-4 text-[13px] font-medium text-err hover:opacity-90 disabled:opacity-40"
+                className="ui-button border border-err-line bg-err-bg px-4 text-err hover:opacity-90 disabled:opacity-40"
               >
                 {deleting ? "Removing..." : "Remove project"}
               </button>
@@ -1798,7 +1798,7 @@ function RemoveTemplateVersionModal({
 
   return (
     <ModalFrame title={`Remove template v${version}?`} onClose={close}>
-      <form className="space-y-4 text-[12.5px] text-ink-2" onSubmit={(event) => void remove(event)}>
+      <form className="space-y-4 text-ui-body text-ink-2" onSubmit={(event) => void remove(event)}>
         <p>This permanently removes the version and all its builds.</p>
         <label className="flex items-start gap-2">
           <input
@@ -1818,14 +1818,14 @@ function RemoveTemplateVersionModal({
             type="button"
             disabled={submitting}
             onClick={onClose}
-            className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] hover:text-ink"
+            className="ui-button border border-line-2 px-4 hover:text-ink"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={submitting}
-            className="h-11 rounded-[2px] border border-err-line bg-err-bg px-4 text-[13px] font-medium text-err hover:opacity-90 disabled:opacity-40"
+            className="ui-button border border-err-line bg-err-bg px-4 text-err hover:opacity-90 disabled:opacity-40"
           >
             {submitting ? "Removing..." : "Remove version"}
           </button>

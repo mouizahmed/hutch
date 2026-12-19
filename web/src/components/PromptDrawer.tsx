@@ -111,17 +111,17 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
       <div className="flex h-full w-full max-w-[600px] flex-col border-l border-line bg-bg text-ink">
         <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
           <div>
-            <div className="text-[13px] font-semibold">
+            <div className="text-ui-body font-semibold">
               Headless run · <span className="font-mono">{box.id}</span>
             </div>
-            <div className="font-mono text-[11.5px] text-ink-3">
+            <div className="font-mono text-ui-meta text-ink-3">
               POST /v1/boxes/{box.id}/run {sessionId ? `· session ${sessionId.slice(0, 10)}` : ""}
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex h-11 items-center gap-1 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
+            className="inline-flex ui-button items-center gap-1 border border-line-2 px-4 text-ink-2 hover:border-line-strong hover:text-ink"
           >
             <X className="h-5 w-5" />
             Close
@@ -131,20 +131,20 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
         {/* Streamed timeline */}
         <div className="flex-1 space-y-2.5 overflow-auto p-5">
           {asleep && (
-            <div className="rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2.5 text-[12px] text-ink-2">
+            <div className="rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2.5 text-ui-meta text-ink-2">
               Box <span className="font-mono text-ink">{box.id}</span> is currently <span className="text-sleep">{box.state}</span>. Running a prompt will wake it first.
             </div>
           )}
 
           {events.length === 0 && (
-            <div className="rounded-[2px] border border-line px-4 py-6 text-center text-[12.5px] text-ink-3">
+            <div className="rounded-[2px] border border-line px-4 py-6 text-center text-ui-body text-ink-3">
               One-shot structured agent run. Tool calls, outputs, and token usage stream live below.
             </div>
           )}
 
           {events.map((ev, idx) => (
             <div key={idx} className="rounded-[2px] border border-line bg-surface p-3">
-              <div className="mb-1 flex items-center justify-between font-mono text-[11px] text-ink-3">
+              <div className="mb-1 flex items-center justify-between font-mono text-ui-caption text-ink-3">
                 <span>
                   {ev.type}
                   {ev.tool ? ` · ${ev.tool}` : ""}
@@ -155,21 +155,21 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
                 )}
               </div>
               {ev.text && (
-                <div className={`whitespace-pre-wrap text-[12.5px] ${ev.type === "thinking" ? "italic text-ink-3" : "text-ink"}`}>
+                <div className={`whitespace-pre-wrap text-ui-body ${ev.type === "thinking" ? "italic text-ink-3" : "text-ink"}`}>
                   {ev.text}
                 </div>
               )}
               {ev.input !== undefined && (
-                <pre className="mt-1 overflow-x-auto font-mono text-[11.5px] text-ink-2">
+                <pre className="mt-1 overflow-x-auto font-mono text-ui-meta text-ink-2">
                   {typeof ev.input === "string" ? ev.input : JSON.stringify(ev.input, null, 2)}
                 </pre>
               )}
               {ev.output && (
-                <pre className="mt-1 max-h-48 overflow-auto font-mono text-[11.5px] text-ink-2">{ev.output}</pre>
+                <pre className="mt-1 max-h-48 overflow-auto font-mono text-ui-meta text-ink-2">{ev.output}</pre>
               )}
-              {ev.error && <div className="text-[12px] text-err">{ev.error}</div>}
+              {ev.error && <div className="text-ui-meta text-err">{ev.error}</div>}
               {ev.usage && (
-                <div className="mt-1 font-mono text-[11px] text-ink-3">
+                <div className="mt-1 font-mono text-ui-caption text-ink-3">
                   in {ev.usage.input_tokens ?? 0} · out {ev.usage.output_tokens ?? 0}
                   {ev.usage.cost_usd !== undefined ? ` · $${ev.usage.cost_usd.toFixed(4)}` : ""}
                 </div>
@@ -178,7 +178,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
           ))}
 
           {error && (
-            <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12px] text-err">
+            <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-ui-meta text-err">
               {error}
             </div>
           )}
@@ -210,7 +210,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
               value={model}
               onChange={(e) => setModel(e.target.value)}
               placeholder="model (default)"
-              className="h-11 rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3"
+              className="ui-field border border-line-2 bg-bg px-3.5 font-mono text-ink placeholder-ink-3"
             />
           </div>
 
@@ -219,7 +219,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
             value={dir}
             onChange={(e) => setDir(e.target.value)}
             placeholder="working dir (default: /workspace)"
-            className="mb-2.5 h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3"
+            className="mb-2.5 ui-field w-full border border-line-2 bg-bg px-3.5 font-mono text-ink placeholder-ink-3"
           />
 
           <textarea
@@ -233,11 +233,11 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
               }
             }}
             placeholder="Describe a task to run headlessly inside this box (Ctrl/Cmd+Enter to run)..."
-            className="mb-2.5 w-full resize-none rounded-[2px] border border-line-2 bg-bg p-2.5 text-[12.5px] text-ink placeholder-ink-3"
+            className="mb-2.5 w-full resize-none rounded-[2px] border border-line-2 bg-bg p-2.5 text-ui-body text-ink placeholder-ink-3"
           />
 
           <div className="flex items-center justify-between">
-            <span className="font-mono text-[11px] text-ink-3">
+            <span className="font-mono text-ui-caption text-ink-3">
               {sessionId ? "Continues active session" : "Fresh session"}
             </span>
             <div className="flex items-center gap-2">
@@ -248,7 +248,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
                     setSessionId("");
                     setEvents([]);
                   }}
-                  className="h-11 rounded-[2px] border border-line-2 px-4 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
+                  className="ui-button border border-line-2 px-4 text-ink-2 hover:border-line-strong hover:text-ink"
                 >
                   Reset
                 </button>
@@ -257,7 +257,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
                 <button
                   type="button"
                   onClick={stopRun}
-                  className="inline-flex h-11 items-center gap-1.5 rounded-[2px] border border-err-line bg-err-bg px-4 text-[13px] font-medium text-err"
+                  className="inline-flex ui-button items-center gap-1.5 border border-err-line bg-err-bg px-4 text-err"
                 >
                   <Square className="h-5 w-5" />
                   Stop
@@ -267,7 +267,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
                   type="button"
                   disabled={!prompt.trim()}
                   onClick={() => void handleRun(asleep)}
-                  className="inline-flex h-11 items-center gap-1.5 rounded-[2px] bg-cta px-4 text-[13px] font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-40"
+                  className="inline-flex ui-button-primary items-center gap-1.5 px-4 disabled:opacity-40"
                 >
                   <Play className="h-5 w-5" />
                   {asleep ? "Wake & run" : "Run"}
