@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { SealAuthModal } from "./AuthForms";
-import { GitHubAccounts } from "./GitHubAccounts";
+import { GitHubAccounts, GitHubSkeleton } from "./GitHubAccounts";
 import { ProfileBar } from "./ProfileBar";
-import { AgentsAuthCards, AgentsTabs } from "./AgentsAuthCards";
+import { AgentsAuthCards, AgentsTabs, ProvidersSkeleton, type AgentsTab } from "./AgentsAuthCards";
 import { OAuthLoginModal } from "./OAuthWizard";
 import { MakeLeadModal, ModalFrame } from "./Modals";
 import { DataTable } from "./DataTable";
@@ -1583,9 +1583,11 @@ export function WebhooksPage({ onNotify }: { onNotify: (msg: string) => void }) 
 export function AgentsPage({
   onNotify,
   onTabChange,
+  tab = "providers",
 }: {
   onNotify: (msg: string) => void;
-  onTabChange?: (tab: "credentials" | "config") => void;
+  onTabChange?: (tab: AgentsTab) => void;
+  tab?: "providers" | "github";
 }) {
   // The credential profile the page configures; "" until the list loads, then
   // the default profile.
@@ -1662,8 +1664,11 @@ export function AgentsPage({
   const { providers = [], agents = [] } = state.data ?? {};
   // The profile the page shows: the chosen one, or the default it loaded.
   const shown = profile || state.data?.profile || "";
+  // A load after a change always asks again; the one-wave shortcut is for the
+  // profile settling at page load only.
+  const reload = () => { page.current = null; return load(); };
   const refreshAgents = async () => {
-    await load();
+    await reload();
     api.listModels(shown).then(res => setModelLists(res.providers), () => setModelLists([]));
   };
 
@@ -1671,7 +1676,7 @@ export function AgentsPage({
     try {
       await api.updateProfile(shown, { default_agent: name });
       onNotify(`${name} is now ${shown}'s default agent`);
-      await load();
+      await reload();
     } catch (err) {
       onNotify(errText(err, "Failed to set the default agent"));
     }
@@ -1680,7 +1685,7 @@ export function AgentsPage({
     try {
       await api.updateProfile(shown, { models: { [name]: model } });
       onNotify(model ? `${name} now runs ${model} by default in ${shown}` : `${name} runs its own default model in ${shown}`);
-      await load();
+      await reload();
     } catch (err) {
       onNotify(errText(err, "Failed to set the default model"));
     }
@@ -1718,8 +1723,11 @@ export function AgentsPage({
         </div>
       </div>
 
-      {onTabChange && <AgentsTabs active="credentials" onChange={onTabChange} />}
+      {onTabChange && <AgentsTabs active={tab} onChange={onTabChange} />}
 
+      {tab === "providers" && (loading || (profilesState.status === "loading" && !profilesState.data)) && <ProvidersSkeleton />}
+
+      {tab === "providers" && !loading && !(profilesState.status === "loading" && !profilesState.data) && <>
       {profile && profiles.length > 0 && (
         <ProfileBar
           profiles={profiles}
@@ -1730,20 +1738,23 @@ export function AgentsPage({
         />
       )}
       {profilesState.status === "error" && (
-        <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[12.5px] text-err">
+        <div className="rounded-[2px] border border-err-line bg-err-bg px-3.5 py-2.5 text-[13px] text-err">
           {profilesState.error}
         </div>
       )}
 
       {state.status === "error" && <div className="text-err">{state.error}</div>}
-      {!loading && <AgentsAuthCards
+      <AgentsAuthCards
         agents={agents} providers={providers} profile={shown} modelLists={modelLists}
         onLogin={setLoggingIn} onAddProvider={() => setAddingProvider(true)}
         onChanged={refreshAgents} onNotify={onNotify}
         onSetDefaultAgent={setDefaultAgent} onSetDefaultModel={setDefaultModel}
-      />}
+      />
+      </>}
 
-      {profilesState.data && (
+      {tab === "github" && !profilesState.data && profilesState.status === "loading" && <GitHubSkeleton />}
+
+      {tab === "github" && profilesState.data && (
         <GitHubAccounts
           accounts={profilesState.data.accounts}
           profiles={profiles}

@@ -16,7 +16,7 @@ import {
 } from "../lib/api";
 import { useAction } from "../lib/hooks";
 import { SkeletonLine, SkeletonText } from "./Loading";
-import { AgentsTabs } from "./AgentsAuthCards";
+import { AgentsTabs, type AgentsTab } from "./AgentsAuthCards";
 
 const field =
   "h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-[13px] text-ink placeholder-ink-3";
@@ -70,7 +70,7 @@ export function UserLayerPage({
   onTabChange,
 }: {
   onNotify: (msg: string) => void;
-  onTabChange?: (tab: "credentials" | "config") => void;
+  onTabChange?: (tab: AgentsTab) => void;
 }) {
   const [view, setView] = useState<UserLayerView | null>(null);
   const [loading, setLoading] = useState(true);

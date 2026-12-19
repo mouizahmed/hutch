@@ -1,3 +1,4 @@
+import { SkeletonLine } from "./Loading";
 import { useState } from "react";
 import { api, type CredentialProfile, type GitHubAccount } from "../lib/api";
 import { useAction } from "../lib/hooks";
@@ -54,17 +55,12 @@ export function GitHubAccounts({
         />
       )}
       <div className="flex min-h-[48px] flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-2">
-        <div>
-          <span className="text-[12.5px] font-medium text-ink">GitHub accounts</span>
-          <span className="ml-2 text-[12px] text-ink-3">
-            Not part of a profile: each project uses the one it&apos;s linked to
-          </span>
-        </div>
+        <h2 className="text-[13px] font-medium text-ink">GitHub accounts</h2>
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => setSigningIn(true)}
-            className="inline-flex h-8 items-center rounded-[2px] border border-line-2 bg-bg px-3.5 text-[12.5px] font-medium text-ink hover:border-line-strong hover:bg-surface-2"
+            className="inline-flex h-11 rounded-[2px] text-[12.5px] font-medium border border-line-2 text-ink hover:border-line-strong hover:bg-surface-2 items-center bg-bg px-3.5"
           >
             Sign in
           </button>
@@ -230,6 +226,34 @@ function AccountRow({
           )}
         </form>
       )}
+    </div>
+  );
+}
+
+/** What the GitHub tab looks like while its accounts load. */
+export function GitHubSkeleton() {
+  return (
+    <div role="status" aria-label="Loading GitHub accounts" className="rounded-[2px] border border-line bg-surface">
+      <div className="flex min-h-[48px] items-center justify-between gap-2 border-b border-line px-5 py-2">
+        <SkeletonLine width="116px" className="h-[14px]" />
+        <div className="flex items-center gap-2">
+          <SkeletonLine width="72px" className="!h-11" />
+          <SkeletonLine width="38.5px" className="!h-11" />
+        </div>
+      </div>
+      <div className="divide-y divide-line">
+        {[0, 1].map((i) => (
+          <div key={i} className="flex items-center justify-between gap-3 px-5 py-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <SkeletonLine width="20px" className="!h-5" />
+              <SkeletonLine width="20px" className="!h-5" />
+              <SkeletonLine width={i ? "132px" : "88px"} className="h-[13px]" />
+              <SkeletonLine width="240px" className="h-[11px] opacity-60 max-sm:hidden" />
+            </div>
+            <SkeletonLine width="60px" className="!h-8" />
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

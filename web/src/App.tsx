@@ -165,6 +165,22 @@ function doneMessage(ev: OpStreamEvent): string {
 }
 
 export function App() {
+  // The Agents page's tab, kept across reloads.
+  const [agentsTab, setAgentsTabState] = useState<"providers" | "github">(() => {
+    try {
+      return localStorage.getItem("hutch.agentsTab") === "github" ? "github" : "providers";
+    } catch {
+      return "providers";
+    }
+  });
+  const setAgentsTab = (tab: "providers" | "github") => {
+    setAgentsTabState(tab);
+    try {
+      localStorage.setItem("hutch.agentsTab", tab);
+    } catch {
+      // Ignore storage restriction.
+    }
+  };
   const [theme, setTheme] = useState<Theme>(() => loadTheme());
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
@@ -1183,13 +1199,20 @@ export function App() {
           {route.page === "agents" && (
             <AgentsPage
               onNotify={notify}
-              onTabChange={(tab) => navigate({ page: tab === "config" ? "user-layer" : "agents" })}
+              tab={agentsTab}
+              onTabChange={(tab) => {
+                if (tab !== "config") setAgentsTab(tab);
+                navigate({ page: tab === "config" ? "user-layer" : "agents" });
+              }}
             />
           )}
           {route.page === "user-layer" && (
             <UserLayerPage
               onNotify={notify}
-              onTabChange={(tab) => navigate({ page: tab === "config" ? "user-layer" : "agents" })}
+              onTabChange={(tab) => {
+                if (tab !== "config") setAgentsTab(tab);
+                navigate({ page: tab === "config" ? "user-layer" : "agents" });
+              }}
             />
           )}
           {route.page === "webhooks" && <WebhooksPage onNotify={notify} />}

@@ -52,7 +52,7 @@ func (s *Server) providerStatus(profile string) (api.ProvidersResult, error) {
 		return api.ProvidersResult{}, err
 	}
 	var out []api.Provider
-	for _, id := range slices.Sorted(maps.Keys(builtinProviderSpecs)) {
+	for _, id := range builtinProviderOrder() {
 		bp := builtinProviderSpecs[id]
 		key, err := s.providerKey(prof, id)
 		if err != nil {
@@ -434,4 +434,12 @@ func (s *Server) httpProviderSignInUse(w http.ResponseWriter, r *http.Request, _
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// builtinProviderOrder lists the built-in providers with the three that have
+// sign-ins first, then the rest by name.
+func builtinProviderOrder() []string {
+	first := []string{"anthropic", "openai", "google"}
+	rest := slices.DeleteFunc(slices.Sorted(maps.Keys(builtinProviderSpecs)), func(id string) bool { return slices.Contains(first, id) })
+	return append(slices.DeleteFunc(first, func(id string) bool { _, ok := builtinProviderSpecs[id]; return !ok }), rest...)
 }
