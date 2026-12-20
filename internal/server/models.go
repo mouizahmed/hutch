@@ -564,7 +564,11 @@ func (s *Server) runModelList(ctx context.Context, w *workerConn, box, cmd strin
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	stdout := boundedBuffer{limit: 1 << 20}
-	if err := s.run(ctx, w, box, api.ExecParams{Argv: []string{"bash", "-o", "pipefail", "-c", cmd}}, &stdout, io.Discard); err != nil {
+	stderr := boundedBuffer{limit: 4096}
+	if err := s.run(ctx, w, box, api.ExecParams{Argv: []string{"bash", "-o", "pipefail", "-c", cmd}}, &stdout, &stderr); err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return nil, fmt.Errorf("%w: %s", err, msg)
+		}
 		return nil, err
 	}
 	return parseModelIDs(stdout.String()), nil
