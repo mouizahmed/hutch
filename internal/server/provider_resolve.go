@@ -239,7 +239,7 @@ type providerChoice struct {
 // --provider names any provider: the native path when the agent supports it,
 // else the endpoint path when the provider has an endpoint in a protocol the
 // agent speaks. For an agent that works from several providers, a model
-// prefix implies the provider and must agree with --provider. Without
+// prefix implies the provider and must agree with a native --provider. Without
 // either, the profile's default provider applies, falling back to the agent's
 // own credentials when it no longer resolves. A zero choice means no change.
 func (s *Server) resolveProvider(profile string, a *agents.Adapter, provider, model string) (providerChoice, error) {
@@ -297,7 +297,8 @@ func (s *Server) namedProvider(profile string, a *agents.Adapter, provider, mode
 	if err != nil {
 		return providerChoice{}, err
 	}
-	if prefix := modelProvider(a, model); prefix != "" && prefix != name {
+	// Through a gateway the prefix names the model's vendor, not a provider.
+	if prefix := modelProvider(a, model); prefix != "" && prefix != name && nativeProvider(a, name) {
 		return providerChoice{}, rpc.Errorf(rpc.Invalid, "model %s is a %s model, which disagrees with --provider %s", model, prefix, name)
 	}
 	if nativeProvider(a, name) {

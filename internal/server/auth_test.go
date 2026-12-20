@@ -1166,6 +1166,11 @@ func TestHeadlessArgvProvider(t *testing.T) {
 	if err != nil || plain[0] != "opencode" {
 		t.Fatalf("opencode keeps its own key, no env wrapper: %q %v", plain, err)
 	}
+	// Its provider config is in the env, which the box's running server never read.
+	gw, err := s.headlessArgv(api.RunParams{ID: "b1", Agent: "opencode", Prompt: "hi", Autonomy: agents.AutonomyFull}, set, providerLaunch{model: "hutch-gw/x", interactiveModelInEnv: true})
+	if err != nil || !slices.Contains(gw, "--standalone") {
+		t.Fatalf("opencode on a provider runs standalone: %q %v", gw, err)
+	}
 }
 
 func TestCustomProviderRefusedBeforeBoxStarts(t *testing.T) {

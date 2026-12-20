@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strings"
 
 	"github.com/mouizahmed/hutch/internal/agents"
@@ -201,7 +202,11 @@ func (s *Server) headlessArgv(p api.RunParams, set agents.Set, launch providerLa
 	if err != nil {
 		return nil, err
 	}
-	args, err := s.standaloneOpenCode(creds, set[p.Agent], launch.args)
+	args := launch.args
+	if launch.interactiveModelInEnv {
+		args = append(slices.Clone(args), set[p.Agent].ModelEnvFlags...)
+	}
+	args, err = s.standaloneOpenCode(creds, set[p.Agent], args)
 	if err != nil {
 		return nil, err
 	}

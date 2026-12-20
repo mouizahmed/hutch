@@ -123,10 +123,15 @@ func TestModelPrefixImpliesProvider(t *testing.T) {
 		t.Fatalf("agreeing: %v", err)
 	}
 	for _, agent := range []string{"pi", "opencode"} {
-		_, err = s.threadProvider(ctx, "b1", agent, "openrouter", "anthropic/claude-sonnet-5-5", set)
+		_, err = s.threadProvider(ctx, "b1", agent, "anthropic", "openai/gpt-6.1-sol", set)
 		if err == nil || !strings.Contains(err.Error(), "disagrees") {
 			t.Fatalf("%s: err = %v, want a disagreement", agent, err)
 		}
+	}
+	// Through a gateway a vendor prefix is part of the gateway's model ID.
+	launch, err = s.threadProvider(ctx, "b1", "pi", "openrouter", "anthropic/claude-sonnet-5-5", set)
+	if err != nil || !slices.Equal(launch.args, []string{"--provider", "hutch-openrouter", "--model", "anthropic/claude-sonnet-5-5"}) {
+		t.Fatalf("vendor model via openrouter = %+v, %v", launch, err)
 	}
 	// An agent with one provider has no prefix: Claude Code's model IDs are its own.
 	if _, err := s.threadProvider(ctx, "b1", "claude", "", "anthropic/x", set); err != nil {
