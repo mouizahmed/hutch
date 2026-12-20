@@ -419,25 +419,31 @@ func (s *Server) activeSignInLabel(profile, agent string) (string, bool) {
 	return in.label, true
 }
 
-// recordSignInModels lists agent's models in box as its sign-in offers them,
-// when the box's profile has the agent on its sign-in. The default template
-// has no sign-in, and hutchd never calls a provider with one, so a box that
-// does is the only place the list comes from. It runs in the background.
-func (s *Server) recordSignInModels(w *workerConn, box, agent string) {
+type signInListTask struct {
+	w     *workerConn
+	box   string
+	prof  string
+	agent string
+	label string
+	part  string
+	cmd   string
+}
+
+func (s *Server) prepareSignInModelList(w *workerConn, box, agent string) *signInListTask {
 	if w == nil || box == "" {
-		return
+		return nil
 	}
 	set, err := s.adapters()
 	a := set[agent]
 	if err != nil || a == nil || a.SignInListModels == "" {
-		return
+		return nil
 	}
 	prof := s.boxProfile(box)
 	if prof == "" {
-		return
+		return nil
 	}
 	if creds, err := s.store.boxCredentials(box); err != nil || !keys.Granted(creds, profLogin(prof, agent)) {
-		return
+		return nil
 	}
 	s.keysMu.Lock()
 	uses, err := s.usesSignIn(prof, a, signInProvider(a))
@@ -448,36 +454,49 @@ func (s *Server) recordSignInModels(w *workerConn, box, agent string) {
 	fresh := ok && s.storedSignInModels(prof, agent, label).At.After(time.Now().Add(-signInModelsAge))
 	s.keysMu.Unlock()
 	if !ok || fresh {
-		return
+		return nil
 	}
 	part := signInModelsPart(prof, agent, label)
 	if !s.models.startSignInList(part) {
-		return
+		return nil
 	}
-	go func() {
-		defer s.models.finishSignInList(part)
-		ids, err := s.runModelList(context.Background(), w, box, a.SignInListModels)
-		if err != nil || len(ids) == 0 {
-			log.Printf("models: %s's sign-in list in %s: %v (%d listed)", agent, box, err, len(ids))
-			return
-		}
-		s.keysMu.Lock()
-		curLabel, stillOK := s.activeSignInLabel(prof, agent)
-		if !stillOK || curLabel != label {
-			s.keysMu.Unlock()
-			return
-		}
-		data, _ := json.Marshal(signInModels{At: time.Now(), IDs: ids})
-		_, _, err = s.store.putLayerPart(part, -1, data)
-		s.keysMu.Unlock()
-		if err != nil {
-			log.Printf("models: store %s's sign-in list: %v", agent, err)
-		}
-	}()
+	return &signInListTask{w: w, box: box, prof: prof, agent: agent, label: label, part: part, cmd: a.SignInListModels}
 }
 
-// recordBoxSignInModels starts recordSignInModels for every agent with a
-// sign-in model list command that box is granted.
+func (s *Server) runSignInModelList(t *signInListTask) {
+	defer s.models.finishSignInList(t.part)
+	ids, err := s.runModelList(context.Background(), t.w, t.box, t.cmd)
+	if err != nil || len(ids) == 0 {
+		log.Printf("models: %s's sign-in list in %s: %v (%d listed)", t.agent, t.box, err, len(ids))
+		return
+	}
+	s.keysMu.Lock()
+	curLabel, stillOK := s.activeSignInLabel(t.prof, t.agent)
+	if !stillOK || curLabel != t.label {
+		s.keysMu.Unlock()
+		return
+	}
+	data, _ := json.Marshal(signInModels{At: time.Now(), IDs: ids})
+	_, _, err = s.store.putLayerPart(t.part, -1, data)
+	s.keysMu.Unlock()
+	if err != nil {
+		log.Printf("models: store %s's sign-in list: %v", t.agent, err)
+	}
+}
+
+// recordSignInModels lists agent's models in box as its sign-in offers them,
+// when the box's profile has the agent on its sign-in. The default template
+// has no sign-in, and hutchd never calls a provider with one, so a box that
+// does is the only place the list comes from. It runs in the background.
+func (s *Server) recordSignInModels(w *workerConn, box, agent string) {
+	if task := s.prepareSignInModelList(w, box, agent); task != nil {
+		go s.runSignInModelList(task)
+	}
+}
+
+// recordBoxSignInModels lists every granted agent's sign-in models in box,
+// one after another in a single background goroutine so agent CLIs don't
+// contend for memory inside the box on boot or wake.
 func (s *Server) recordBoxSignInModels(w *workerConn, box string) {
 	if w == nil || box == "" {
 		return
@@ -486,11 +505,22 @@ func (s *Server) recordBoxSignInModels(w *workerConn, box string) {
 	if err != nil {
 		return
 	}
+	var tasks []*signInListTask
 	for _, a := range set.Sorted() {
 		if a.SignInListModels != "" {
-			s.recordSignInModels(w, box, a.Name)
+			if task := s.prepareSignInModelList(w, box, a.Name); task != nil {
+				tasks = append(tasks, task)
+			}
 		}
 	}
+	if len(tasks) == 0 {
+		return
+	}
+	go func() {
+		for _, task := range tasks {
+			s.runSignInModelList(task)
+		}
+	}()
 }
 
 // recordProfileSignInModels finds one running proxied box on prof that is
