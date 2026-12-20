@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"log"
 	"maps"
 	"slices"
 	"strings"
@@ -48,10 +47,7 @@ func (s *Server) putProviderKey(profile, name, value string, hosts []string) err
 	if err != nil {
 		return err
 	}
-	set, err := s.adapters()
-	if err != nil {
-		return err
-	}
+	set := s.adapters()
 	put := map[string][]byte{}
 	if key.Value == "" {
 		if err := s.preserveSignInSelections(profile, name, set, put); err != nil {
@@ -74,11 +70,7 @@ func (s *Server) putProviderKey(profile, name, value string, hosts []string) err
 }
 
 func (s *Server) pushProviderKeyBoxes(ctx context.Context, profile, provider string) {
-	set, err := s.adapters()
-	if err != nil {
-		log.Printf("provider key: update %s boxes in %s: %v", provider, profile, err)
-		return
-	}
+	set := s.adapters()
 	s.pushAuthEnv(ctx, providerGrant(profile, provider))
 	for _, a := range set.Sorted() {
 		if slices.Contains(a.Providers[provider], agents.CredentialKey) {
@@ -178,10 +170,7 @@ func (s *Server) withProviderGrants(creds []string, set agents.Set) ([]string, e
 // provider keys creds give a box; unused is the same variables' names where
 // an agent's thread doesn't use the key.
 func (s *Server) providerEnv(creds []string, a *agents.Adapter) (lines, unused []string, err error) {
-	set, err := s.adapters()
-	if err != nil {
-		return nil, nil, err
-	}
+	set := s.adapters()
 	profile, ids, err := s.grantedProviders(creds, set)
 	if err != nil {
 		return nil, nil, err

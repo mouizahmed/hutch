@@ -20,7 +20,7 @@ func TestCredentialIsolation(t *testing.T) {
 	disposableRuntime(t)
 	var before api.UserState
 	mustCall(t, api.UserGet, struct{}{}, &before)
-	if len(before.Credentials) != 0 || len(before.Layer.Adapters) != 0 || len(before.Layer.Files) != 0 {
+	if len(before.Credentials) != 0 || len(before.Layer.Files) != 0 {
 		t.Fatal("credential fixtures require an empty disposable user layer")
 	}
 	t.Cleanup(func() {

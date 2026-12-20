@@ -98,10 +98,7 @@ func (s *Server) rewriteProviderBox(ctx context.Context, w *workerConn, box stri
 	if err != nil {
 		return err
 	}
-	set, err := s.adapters()
-	if err != nil {
-		return err
-	}
+	set := s.adapters()
 	s.keysMu.Lock()
 	files, err := s.keyModeFiles(creds, set)
 	s.keysMu.Unlock()

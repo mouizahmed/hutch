@@ -79,8 +79,6 @@ type userView struct {
 	GitEmail  string            `json:"git_email"`
 	UserSetup string            `json:"user_setup"`
 	Adapters  []userAdapterView `json:"adapters"`
-	// Custom adapter files from ~/.config/hutch/agents, by file name.
-	CustomAdapters []string `json:"custom_adapters,omitempty"`
 }
 
 // layerSecrets reads every adapter's sealed MCP and gateway files.
@@ -184,20 +182,13 @@ func (s *Server) httpUserGet(w http.ResponseWriter, r *http.Request, _ *api.APIT
 		writeErr(w, err)
 		return
 	}
-	set, err := agents.Load(l.Adapters)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
+	set := agents.Builtin()
 	mcpSec, _, err := s.layerSecrets()
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	out := userView{Version: v, GitName: l.GitName, GitEmail: l.GitEmail, UserSetup: l.UserSetup, Adapters: []userAdapterView{}}
-	for name := range l.Adapters {
-		out.CustomAdapters = append(out.CustomAdapters, name)
-	}
 	for _, a := range set.Sorted() {
 		av := userAdapterView{Name: a.Name, Agent: a.Agent(), Sources: []string{}, Files: []userFileView{}}
 		for _, src := range a.Config {
@@ -258,12 +249,7 @@ func (s *Server) httpUserFile(w http.ResponseWriter, r *http.Request, _ *api.API
 		writeErr(w, err)
 		return
 	}
-	set, err := agents.Load(l.Adapters)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	a := set[q.Get("adapter")]
+	a := agents.Builtin()[q.Get("adapter")]
 	if a == nil {
 		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("no adapter %q", q.Get("adapter")))
 		return
@@ -305,11 +291,7 @@ func (s *Server) putLayerFile(ctx context.Context, base int64, adapter, p string
 	if base != v {
 		return 0, nil, errLayerChanged
 	}
-	set, err := agents.Load(l.Adapters)
-	if err != nil {
-		return 0, nil, err
-	}
-	a := set[adapter]
+	a := agents.Builtin()[adapter]
 	if a == nil {
 		return 0, nil, userInputErrorf("no adapter %q", adapter)
 	}
@@ -529,11 +511,7 @@ func (s *Server) putMCPServer(ctx context.Context, base int64, adapter, name str
 	if err != nil {
 		return 0, err
 	}
-	set, err := agents.Load(l.Adapters)
-	if err != nil {
-		return 0, err
-	}
-	a := set[adapter]
+	a := agents.Builtin()[adapter]
 	if a == nil || a.MCP == nil {
 		return 0, userInputErrorf("%q has no MCP servers", adapter)
 	}

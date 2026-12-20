@@ -359,10 +359,7 @@ func (s *Server) applyProfileFields(prof *api.CredentialProfile, p api.ProfilePa
 	if p.DefaultAgent == nil && len(p.Models) == 0 {
 		return nil
 	}
-	set, err := s.adapters()
-	if err != nil {
-		return err
-	}
+	set := s.adapters()
 	if p.DefaultAgent != nil {
 		a := strings.TrimSpace(*p.DefaultAgent)
 		if a != "" && (set[a] == nil || !set[a].Agent()) {
@@ -599,10 +596,7 @@ func (s *Server) updateProfile(ctx context.Context, p api.ProfileParams) (api.Cr
 // default model names (pi's and OpenCode's anthropic/…, openai/…), so the two
 // never disagree: the model's prefix would win at launch anyway.
 func (s *Server) followModelProviders(profile string, models map[string]string) {
-	set, err := s.adapters()
-	if err != nil {
-		return
-	}
+	set := s.adapters()
 	for agent, model := range models {
 		a := set[strings.TrimSpace(agent)]
 		if a == nil {

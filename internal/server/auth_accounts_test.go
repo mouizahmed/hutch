@@ -411,10 +411,7 @@ func TestSelfRefreshingSignInIsNotExpiring(t *testing.T) {
 			t.Fatalf("codex expiring in 5m: health %q, expires %v", e.Health, e.ExpiresAt)
 		}
 	}
-	set, err := m.s.adapters()
-	if err != nil {
-		t.Fatal(err)
-	}
+	set := m.s.adapters()
 	refresh := []keys.Secret{{Key: keys.Norm("refresh_token"), Real: "r"}}
 	if got := expiringLead(set["claude"], nil); got != authExpiringLead {
 		t.Fatalf("without a refresh token: lead %v", got)

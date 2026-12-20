@@ -38,10 +38,7 @@ func (s *Server) providerStatus(profile string) (api.ProvidersResult, error) {
 	if err != nil {
 		return api.ProvidersResult{}, err
 	}
-	set, err := s.adapters()
-	if err != nil {
-		return api.ProvidersResult{}, err
-	}
+	set := s.adapters()
 	entries, err := s.collectAuthStatus(prof)
 	if err != nil {
 		return api.ProvidersResult{}, err
@@ -400,10 +397,7 @@ func (s *Server) httpAgentProvider(w http.ResponseWriter, r *http.Request, _ *ap
 
 // signInAgent validates an agent's sign-in belongs to the requested provider.
 func (s *Server) signInAgent(provider, agent string) (string, error) {
-	set, err := s.adapters()
-	if err != nil {
-		return "", err
-	}
+	set := s.adapters()
 	var names []string
 	for _, a := range set.Sorted() {
 		if a.Agent() && slices.Contains(a.Providers[provider], agents.CredentialSignIn) {

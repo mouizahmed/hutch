@@ -39,13 +39,9 @@ func (s *Server) doctorUser(defaultAgent string) []api.Check {
 		add("config", "fail", "stored user layer could not be read", "hutch user sync")
 		return checks
 	}
-	set, err := agents.Load(layer.Adapters)
-	if err != nil {
-		add("adapters", "fail", "stored adapters could not be loaded", "check ~/.config/hutch/agents, then hutch user sync")
-		return checks
-	}
+	set := agents.Builtin()
 	if a := set[defaultAgent]; a == nil || !a.Agent() {
-		add("default agent", "fail", fmt.Sprintf("%q does not name an agent adapter", defaultAgent), "hutch auth profile set "+prof+" --default-agent <agent>; hutch user sync for custom adapters")
+		add("default agent", "fail", fmt.Sprintf("%q does not name an agent adapter", defaultAgent), "hutch auth profile set "+prof+" --default-agent <agent>")
 	} else {
 		add("default agent", "ok", defaultAgent, "")
 	}
@@ -149,7 +145,7 @@ func (s *Server) doctorLogins(set agents.Set, prof, defaultAgent string) []api.C
 	logins := map[string][]guestproto.File{}
 	for _, c := range stored {
 		if set[c.Part] == nil {
-			add("login "+c.Part, "warn", "captured login has no matching adapter", "restore its custom adapter and run hutch user sync")
+			add("login "+c.Part, "warn", "captured login has no matching adapter", "hutch auth rm "+c.Part)
 			continue
 		}
 		logins[c.Part] = c.Files

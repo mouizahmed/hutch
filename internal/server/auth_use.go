@@ -167,10 +167,7 @@ func (s *Server) useAccount(ctx context.Context, profile, agent, account string)
 // selectAccount saves the choice, and reports whether it was a switch between
 // sign-ins that running boxes take without restarting. Called with keysMu held.
 func (s *Server) selectAccount(profile, agent, account string) (bool, error) {
-	set, err := s.adapters()
-	if err != nil {
-		return false, err
-	}
+	set := s.adapters()
 	a := set[agent]
 	held, active, err := s.heldCredentials(profile, a)
 	if err != nil {
@@ -287,10 +284,7 @@ func (s *Server) pushSelectedAuth(ctx context.Context, profile, agent string) {
 
 // useProvider saves the default provider and any explicit credential choice.
 func (s *Server) useProvider(ctx context.Context, profile, agent, provider, credential string) (api.AuthUseResult, error) {
-	set, err := s.adapters()
-	if err != nil {
-		return api.AuthUseResult{}, err
-	}
+	set := s.adapters()
 	a := set[agent]
 	if a == nil || !a.Agent() {
 		return api.AuthUseResult{}, rpc.Errorf(rpc.NotFound, "no agent %q", agent)

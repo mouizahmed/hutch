@@ -774,7 +774,6 @@ export interface UserLayerView {
   git_email: string;
   user_setup: string;
   adapters: UserLayerAdapter[];
-  custom_adapters?: string[];
 }
 
 export interface UserLayerAdapter {

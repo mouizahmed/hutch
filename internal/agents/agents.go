@@ -1,6 +1,6 @@
-// Package agents loads adapters: declarative files that tell Hutch how to install,
-// start, resume, and log in to an agent, and which of its files are config and
-// which are credentials. Built-in adapters use the same format as users' own.
+// Package agents loads Hutch's built-in adapters: declarative TOML files in
+// builtin/*.toml that tell Hutch how to install, start, resume, and log in to
+// an agent, and which of its files are config and which are credentials.
 package agents
 
 import (
@@ -140,12 +140,9 @@ type ModelsFrom struct {
 // APIKeySpec declares env-var API key auth for an adapter, keeping real keys
 // sealed on hutchd while boxes receive shape-preserving placeholders in /etc/hutch/env.
 type APIKeySpec struct {
-	Env        string   `toml:"env"`
-	Hosts      []string `toml:"hosts"`
-	BaseURLEnv string   `toml:"base_url_env"`
-	Header     string   `toml:"header"`
-	Label      string   `toml:"label" json:",omitempty"`
-	KeyURL     string   `toml:"key_url" json:",omitempty"`
+	Env    string   `toml:"env"`
+	Hosts  []string `toml:"hosts"`
+	Header string   `toml:"header"`
 }
 
 // OAuthFlow is how hutchd signs in to a provider on your behalf.
@@ -335,7 +332,6 @@ type MCP struct {
 	AlternateFiles []string `toml:"alternate_files"`
 	File           string   `toml:"file"`
 	Key            string   `toml:"key"`
-	Format         string   `toml:"format"`
 	Secrets        []string `toml:"secrets"`
 	// RawSecrets are credential fields used outside HTTPS headers, such as an
 	// OAuth client secret sent in a token request body. They are grant-gated but
@@ -396,7 +392,7 @@ var builtins = func() map[string]*Adapter {
 	entries, _ := builtinFS.ReadDir("builtin")
 	for _, e := range entries {
 		data, _ := builtinFS.ReadFile(path.Join("builtin", e.Name()))
-		a, err := Parse(e.Name(), data)
+		a, err := parse(e.Name(), data)
 		if err != nil {
 			panic(err)
 		}
@@ -405,8 +401,8 @@ var builtins = func() map[string]*Adapter {
 	return m
 }()
 
-// Parse reads an adapter file; unknown keys are errors.
-func Parse(source string, data []byte) (*Adapter, error) {
+// parse reads an adapter file; unknown keys are errors.
+func parse(source string, data []byte) (*Adapter, error) {
 	var a Adapter
 	md, err := toml.Decode(string(data), &a)
 	if err != nil {
@@ -534,9 +530,6 @@ func validateAPIKeySpec(source, field string, spec APIKeySpec) error {
 	if !ValidEnvName(spec.Env) {
 		return fmt.Errorf("%s: %s.env %q must be a valid environment variable name", source, field, spec.Env)
 	}
-	if spec.BaseURLEnv != "" && !ValidEnvName(spec.BaseURLEnv) {
-		return fmt.Errorf("%s: %s.base_url_env %q must be a valid environment variable name", source, field, spec.BaseURLEnv)
-	}
 	if len(spec.Hosts) == 0 {
 		return fmt.Errorf("%s: %s requires at least one host", source, field)
 	}
@@ -582,29 +575,12 @@ func (a *Adapter) EffectiveHosts() []string {
 	return out
 }
 
-// Set is the adapters in use: the built-ins, overridden by the user's own.
+// Set is the built-in adapters, keyed by name.
 type Set map[string]*Adapter
 
-// Load combines the built-ins with user adapter files (name → contents).
-func Load(user map[string]string) (Set, error) {
-	s := Set{}
-	for n, a := range builtins {
-		s[n] = a
-	}
-	for name, data := range user {
-		a, err := Parse(name, []byte(data))
-		if err != nil {
-			return nil, err
-		}
-		s[a.Name] = a
-	}
-	return s, nil
-}
-
-// Builtin is the set without user adapters.
+// Builtin returns a fresh copy of the built-in adapter set.
 func Builtin() Set {
-	s, _ := Load(nil)
-	return s
+	return maps.Clone(builtins)
 }
 
 // Names lists the adapters that start threads.

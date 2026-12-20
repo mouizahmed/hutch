@@ -51,7 +51,7 @@ var notInBoxes = regexp.MustCompile(`/Users/[^/"'\s]+|/opt/homebrew[^"'\s]*|/App
 
 func collectLayer() (collected, error) {
 	c := collected{
-		layer:          api.UserLayer{Adapters: map[string]string{}, Files: map[string][]guestproto.File{}},
+		layer:          api.UserLayer{Files: map[string][]guestproto.File{}},
 		secrets:        map[string][]guestproto.File{},
 		gatewaySecrets: map[string][]guestproto.File{},
 	}
@@ -68,32 +68,16 @@ func collectLayer() (collected, error) {
 		return c, err
 	}
 	defer root.Close()
-	dir := filepath.Join(filepath.Dir(config.UserPath()), "agents")
-	entries, _ := os.ReadDir(dir)
-	for _, e := range entries {
-		if filepath.Ext(e.Name()) == ".toml" {
-			data, err := os.ReadFile(filepath.Join(dir, e.Name()))
-			if err != nil {
-				return c, err
-			}
-			c.layer.Adapters[e.Name()] = string(data)
-		}
-	}
-	set, err := agents.Load(c.layer.Adapters)
-	if err != nil {
-		return c, err
-	}
+	set := agents.Builtin()
 	var excluded, protected []string
-	for _, adapters := range []agents.Set{agents.Builtin(), set} {
-		for _, a := range adapters.Sorted() {
-			excluded = append(excluded, a.ConfigExclude...)
-			for _, src := range a.Credentials {
-				excluded = append(excluded, src.File)
-			}
-			for _, src := range a.Config {
-				if len(src.Keys) > 0 || len(src.Gateway) > 0 || a.MCP != nil && a.MCP.Matches(src.File) {
-					protected = append(protected, src.File)
-				}
+	for _, a := range set.Sorted() {
+		excluded = append(excluded, a.ConfigExclude...)
+		for _, src := range a.Credentials {
+			excluded = append(excluded, src.File)
+		}
+		for _, src := range a.Config {
+			if len(src.Keys) > 0 || len(src.Gateway) > 0 || a.MCP != nil && a.MCP.Matches(src.File) {
+				protected = append(protected, src.File)
 			}
 		}
 	}
@@ -240,10 +224,7 @@ func gitGlobal(key string) string {
 // realMCPKeys lists the MCP servers whose keys boxes get as they are: servers that
 // run in the box (no URL) without mcp_hosts naming where they use their keys.
 func realMCPKeys(c collected, cfg *config.Config) []string {
-	set, err := agents.Load(c.layer.Adapters)
-	if err != nil {
-		return nil
-	}
+	set := agents.Builtin()
 	hosts := cfg.Named("mcp_hosts.*")
 	seen := map[string]bool{}
 	var out []string
@@ -441,18 +422,6 @@ func layerDiff(cur, next api.UserLayer) []string {
 			lines = append(lines, "- "+path)
 		}
 	}
-	for name, data := range next.Adapters {
-		if prev, ok := cur.Adapters[name]; !ok {
-			lines = append(lines, "+ adapter "+name)
-		} else if prev != data {
-			lines = append(lines, "~ adapter "+name)
-		}
-	}
-	for name := range cur.Adapters {
-		if _, ok := next.Adapters[name]; !ok {
-			lines = append(lines, "- adapter "+name)
-		}
-	}
 	if cur.GitName != next.GitName || cur.GitEmail != next.GitEmail {
 		lines = append(lines, fmt.Sprintf("~ git identity: %s <%s>", next.GitName, next.GitEmail))
 	}
@@ -566,10 +535,7 @@ func userCommands() *cobra.Command {
 			if err := rpc.Call(ctx, sess, api.UserGet, struct{}{}, &st); err != nil {
 				return err
 			}
-			set, err := agents.Load(st.Layer.Adapters)
-			if err != nil {
-				return err
-			}
+			set := agents.Builtin()
 			logins := map[string]api.Credentials{}
 			for _, c := range st.Credentials {
 				logins[c.Part] = c
