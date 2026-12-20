@@ -422,6 +422,8 @@ type providerLaunch struct {
 	files                 []guestproto.File
 	model                 string
 	interactiveModelInEnv bool
+	// claudeAgent: OpenCode on Claude Code's sign-in (see borrowedSignIn).
+	claudeAgent bool
 }
 
 // threadProvider resolves where the thread sends its requests (see
@@ -481,6 +483,17 @@ func (s *Server) threadProvider(ctx context.Context, box, agentName, provider, m
 		}
 	}
 	if choice.native {
+		if from := borrowedSignIn(a, choice.id); from != "" {
+			borrows, err := s.usesBorrowedSignIn(prof, a, choice.id)
+			if err != nil || !borrows {
+				return nativeLaunch(a, choice, model)
+			}
+			if !keys.Granted(creds, profLogin(prof, from)) {
+				return providerLaunch{}, rpc.Errorf(rpc.Invalid, "%s on the %s sign-in needs %s's login, which box %s isn't granted", agentName, choice.id, from, box)
+			}
+			model, err = claudeAgentModel(model)
+			return providerLaunch{model: model, claudeAgent: true}, err
+		}
 		return nativeLaunch(a, choice, model)
 	}
 	rec, ph, name := choice.rec, choice.ph, choice.id
@@ -924,6 +937,14 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		s.keysMu.Unlock()
 		return api.AuthEntry{}, err
 	}
+	// A first sign-in is the one in use.
+	inUse := active == ""
+	if !inUse {
+		if inUse, err = s.signInInUse(prof, set, a); err != nil {
+			s.keysMu.Unlock()
+			return api.AuthEntry{}, err
+		}
+	}
 	slot := primaryAccount
 	account := loginAccount(files)
 	if account == "" {
@@ -988,7 +1009,7 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		s.loginWorks(profLogin(prof, id))
 	}
 	s.pushKeys(ctx, nil)
-	if selects && active != agents.CredentialKey {
+	if selects && inUse {
 		if slot == primaryAccount {
 			s.pushSelectedAuth(ctx, prof, id)
 		} else {
@@ -1003,7 +1024,7 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		Adapter:   a.Name,
 		Profile:   prof,
 		Kind:      "oauth",
-		Active:    selects && active != agents.CredentialKey && slot == primaryAccount,
+		Active:    selects && inUse && slot == primaryAccount,
 		Account:   account,
 		Health:    auth.EvaluateHealth("oauth", tok.ExpiresAt, false, now, authExpiringLead),
 		Hosts:     a.EffectiveHosts(),
@@ -1092,7 +1113,7 @@ func (s *Server) collectAuthStatus(prof string) ([]api.AuthEntry, error) {
 	}
 
 	for _, a := range set.Sorted() {
-		_, active, err := s.heldCredentials(prof, a)
+		inUse, err := s.signInInUse(prof, set, a)
 		if err != nil {
 			return nil, err
 		}
@@ -1110,7 +1131,7 @@ func (s *Server) collectAuthStatus(prof string) ([]api.AuthEntry, error) {
 		}
 		entry := fileLogin(a, c)
 		// An agent without a choice of credential uses its sign-in.
-		entry.Active = active == agents.CredentialSignIn || signInProvider(a) == "" && keepsSignIns(a)
+		entry.Active = inUse && signInProvider(a) != "" || signInProvider(a) == "" && keepsSignIns(a)
 		entries = append(entries, entry)
 		if keepsSignIns(a) {
 			others, err := s.otherSignIns(prof, a.Name)
@@ -1253,8 +1274,7 @@ func (s *Server) checkProactiveRefreshes(ctx context.Context) {
 				continue
 			}
 			s.keysMu.Lock()
-			_, active, err := s.heldCredentials(prof, a)
-			if err != nil || active == agents.CredentialKey {
+			if inUse, err := s.signInInUse(prof, set, a); err != nil || !inUse {
 				s.keysMu.Unlock()
 				continue
 			}

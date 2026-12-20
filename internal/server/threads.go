@@ -102,6 +102,11 @@ func (s *Server) startThread(ctx context.Context, p api.ThreadParams, pick bool)
 	if err := s.writeFiles(ctx, w, p.Box, launch.files); err != nil {
 		return nil, fmt.Errorf("provider files: %w", err)
 	}
+	if launch.claudeAgent {
+		if err := s.loginClaudeAgent(ctx, w, p.Box, s.boxProfile(p.Box)); err != nil {
+			return nil, err
+		}
+	}
 	if argv, err = s.withLogin(ctx, w, p.Box, agent, set, launch.env, argv); err != nil {
 		return nil, err
 	}
@@ -165,6 +170,9 @@ func (s *Server) withLogin(ctx context.Context, w *workerConn, box, agent string
 			return nil, err
 		}
 		if _, unset, err = s.providerEnv(creds, set[agent]); err != nil {
+			return nil, err
+		}
+		if argv, err = s.standaloneOpenCode(creds, set[agent], argv); err != nil {
 			return nil, err
 		}
 	}

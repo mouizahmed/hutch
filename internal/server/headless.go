@@ -94,6 +94,11 @@ func (s *Server) runHeadless(ctx context.Context, p api.RunParams, emit func(hea
 		return fmt.Errorf("provider files: %w", err)
 	}
 	s.readyAgent(ctx, w, p.ID, p.Agent)
+	if launch.claudeAgent {
+		if err := s.loginClaudeAgent(ctx, w, p.ID, s.boxProfile(p.ID)); err != nil {
+			return err
+		}
+	}
 
 	if dir != "" {
 		argv = append([]string{"sh", "-c", `cd "$1" && shift && exec "$@"`, "_", dir}, argv...)
@@ -192,16 +197,20 @@ func (s *Server) boxRunStream(ctx context.Context, params json.RawMessage, conn 
 // custom provider's arguments and environment when the run names one, and
 // without other agents' API-key variables, as a thread's.
 func (s *Server) headlessArgv(p api.RunParams, set agents.Set, launch providerLaunch) ([]string, error) {
-	argv, err := set.HeadlessArgv(p.Agent, p.Prompt, p.Autonomy, launch.model, p.SessionID, launch.args...)
+	creds, err := s.store.boxCredentials(p.ID)
+	if err != nil {
+		return nil, err
+	}
+	args, err := s.standaloneOpenCode(creds, set[p.Agent], launch.args)
+	if err != nil {
+		return nil, err
+	}
+	argv, err := set.HeadlessArgv(p.Agent, p.Prompt, p.Autonomy, launch.model, p.SessionID, args...)
 	if err != nil {
 		return nil, err
 	}
 	if len(argv) == 0 {
 		return nil, fmt.Errorf("the %s adapter has an empty headless command", p.Agent)
-	}
-	creds, err := s.store.boxCredentials(p.ID)
-	if err != nil {
-		return nil, err
 	}
 	_, unset, err := s.providerEnv(creds, set[p.Agent])
 	if err != nil {

@@ -127,8 +127,8 @@ func (s *Server) agentUsesKey(profile string, a *agents.Adapter, provider string
 	if !a.Agent() || !slices.Contains(a.Providers[provider], agents.CredentialKey) {
 		return false, nil
 	}
-	_, active, err := s.heldCredentials(profile, a)
-	return active != agents.CredentialSignIn || !slices.Contains(a.Providers[provider], agents.CredentialSignIn), err
+	signIn, err := s.usesSignIn(profile, a, provider)
+	return !signIn, err
 }
 
 // grantedProviders are the built-in providers whose keys creds give a box, in
@@ -301,8 +301,11 @@ func (s *Server) namedProvider(profile string, a *agents.Adapter, provider, mode
 		return providerChoice{}, rpc.Errorf(rpc.Invalid, "model %s is a %s model, which disagrees with --provider %s", model, prefix, name)
 	}
 	if nativeProvider(a, name) {
-		signedIn := false
-		if slices.Contains(a.Providers[name], agents.CredentialSignIn) {
+		signedIn, err := s.borrowedSignInHeld(profile, a, name)
+		if err != nil {
+			return providerChoice{}, err
+		}
+		if borrowedSignIn(a, name) == "" && slices.Contains(a.Providers[name], agents.CredentialSignIn) {
 			files, err := s.store.layerPart(loginFilesPart(profile, a.Name))
 			if err != nil {
 				return providerChoice{}, err
@@ -310,7 +313,7 @@ func (s *Server) namedProvider(profile string, a *agents.Adapter, provider, mode
 			signedIn = files.version != 0
 		}
 		if key.Value == "" && !signedIn {
-			return providerChoice{}, rpc.Errorf(rpc.Invalid, "no %s credential in credential profile %s: hutch auth set %s or hutch login %s --profile %s", name, profile, name, a.Name, profile)
+			return providerChoice{}, rpc.Errorf(rpc.Invalid, "no %s credential in credential profile %s: hutch auth set %s or hutch login %s --profile %s", name, profile, name, cmp.Or(borrowedSignIn(a, name), a.Name), profile)
 		}
 		return providerChoice{id: name, native: true}, nil
 	}
@@ -440,9 +443,13 @@ func (s *Server) agentCredential(profile string, a *agents.Adapter) (api.AgentCr
 			result.Provider = p
 		}
 	}
-	if slices.Contains(a.Providers[result.Provider], agents.CredentialSignIn) && active == agents.CredentialSignIn {
+	signIn, err := s.usesSignIn(profile, a, result.Provider)
+	if err != nil {
+		return result, err
+	}
+	if signIn {
 		result.Credential = "sign-in"
-		login, err := s.loadSignIn(profile, a.Name, primaryAccount)
+		login, err := s.loadSignIn(profile, cmp.Or(borrowedSignIn(a, result.Provider), a.Name), primaryAccount)
 		if login != nil {
 			result.Account = login.label
 		}

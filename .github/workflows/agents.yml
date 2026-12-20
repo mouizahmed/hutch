@@ -1,0 +1,19 @@
+name: agents
+
+# Boxes install each agent's latest release. This fails when one stops taking
+# the login file boxes get, or OpenCode drops the claude-agent integration its
+# Claude sign-in goes through (scripts/agentcheck.sh).
+on:
+  schedule:
+    - cron: '43 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  latest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: scripts/agentcheck.sh

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"maps"
@@ -117,9 +118,18 @@ func (s *Server) providerStatus(profile string) (api.ProvidersResult, error) {
 			if p.Custom || !slices.Contains(a.Providers[p.Name], agents.CredentialSignIn) {
 				continue
 			}
-			// Codex and OpenCode share their ChatGPT accounts: one sign-in, two agents.
+			// Codex and OpenCode share their ChatGPT accounts: one sign-in, two
+			// agents. OpenCode uses Claude Code's sign-in while Claude Code does.
+			from := cmp.Or(borrowedSignIn(a, p.Name), a.Name)
+			if from != a.Name {
+				if held, err := s.borrowedSignInHeld(prof, a, p.Name); err != nil {
+					return api.ProvidersResult{}, err
+				} else if !held {
+					continue
+				}
+			}
 			for _, e := range entries {
-				if e.Kind != "oauth" || e.Adapter != a.Name || e.Health == "missing" {
+				if e.Kind != "oauth" || e.Adapter != from || e.Health == "missing" {
 					continue
 				}
 				at := slices.IndexFunc(p.SignIns, func(si api.ProviderSignIn) bool { return si.Account == e.Account })

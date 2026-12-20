@@ -19,6 +19,9 @@ func providerFor(a *agents.Adapter, spec *agents.APIKeySpec, kind agents.Credent
 	}
 	for id, kinds := range a.Providers {
 		p, ok := builtinProviderSpecs[id]
+		if kind == agents.CredentialSignIn && borrowedSignIn(a, id) != "" {
+			continue
+		}
 		if ok && slices.Contains(kinds, kind) && (spec == nil || p.KeyEnv == spec.Env) {
 			return id
 		}

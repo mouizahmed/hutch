@@ -97,6 +97,16 @@ func (s *Server) heldCredentials(profile string, a *agents.Adapter) (held []agen
 	return held, agents.CredentialKey, err
 }
 
+// usesSignIn is whether a's threads on provider use a sign-in, a's own or one
+// it borrows, rather than the provider's key.
+func (s *Server) usesSignIn(profile string, a *agents.Adapter, provider string) (bool, error) {
+	if borrowedSignIn(a, provider) != "" {
+		return s.usesBorrowedSignIn(profile, a, provider)
+	}
+	_, active, err := s.heldCredentials(profile, a)
+	return active == agents.CredentialSignIn && slices.Contains(a.Providers[provider], agents.CredentialSignIn), err
+}
+
 // preserveSignInSelections records the effective sign-in before the first
 // key (including a replacement for a removed key) makes both kinds available.
 func (s *Server) preserveSignInSelections(profile, provider string, set agents.Set, put map[string][]byte) error {
@@ -104,11 +114,15 @@ func (s *Server) preserveSignInSelections(profile, provider string, set agents.S
 		if !slices.Contains(a.Providers[provider], agents.CredentialSignIn) {
 			continue
 		}
-		_, active, err := s.heldCredentials(profile, a)
+		// A borrowed sign-in is kept only as the default provider's.
+		if borrowedSignIn(a, provider) != "" && s.defaultProvider(profile, a.Name) != provider {
+			continue
+		}
+		uses, err := s.usesSignIn(profile, a, provider)
 		if err != nil {
 			return err
 		}
-		if active != agents.CredentialSignIn {
+		if !uses {
 			continue
 		}
 		sel, err := s.readSelection(profile, a.Name)
@@ -327,9 +341,30 @@ func (s *Server) saveProviderSelection(profile string, a *agents.Adapter, choice
 	}
 	next := active
 	signIn := choice.native && slices.Contains(a.Providers[choice.id], agents.CredentialSignIn)
+	if borrowedSignIn(a, choice.id) != "" {
+		// What the provider has, not a's own sign-in's provider.
+		key, err := s.providerKey(profile, choice.id)
+		if err != nil {
+			return false, err
+		}
+		borrowed, err := s.borrowedSignInHeld(profile, a, choice.id)
+		if err != nil {
+			return false, err
+		}
+		held = nil
+		if key.Value != "" {
+			held = append(held, agents.CredentialKey)
+		}
+		if borrowed {
+			held = append(held, agents.CredentialSignIn)
+		}
+	}
 	switch agents.CredentialKind(credential) {
 	case "":
 	case agents.CredentialSignIn:
+		if from := borrowedSignIn(a, choice.id); from != "" && !slices.Contains(held, agents.CredentialSignIn) {
+			return false, rpc.Errorf(rpc.Invalid, "%s's %s sign-in is %s's, which has none in %s: hutch login %s", a.Name, choice.id, from, profile, from)
+		}
 		if !signIn || !slices.Contains(held, agents.CredentialSignIn) {
 			return false, rpc.Errorf(rpc.Invalid, "%s has no %s sign-in in %s", a.Name, choice.id, profile)
 		}
@@ -355,8 +390,10 @@ func (s *Server) saveProviderSelection(profile string, a *agents.Adapter, choice
 		return false, nil // unchanged: nothing to save or push
 	}
 	err = s.writeSelection(profile, a.Name, selection{Provider: choice.id, Credential: next})
-	// Boxes' files only change when the agent moves between its sign-in and its key.
-	return signIn && prev.Credential != next, err
+	// Boxes' files only change when the agent moves between its sign-in and its
+	// key, or onto or off a sign-in it borrows, whose files are the lender's.
+	borrowed := borrowedSignIn(a, prev.Provider) != "" || borrowedSignIn(a, choice.id) != ""
+	return signIn && prev.Credential != next || borrowed, err
 }
 
 // selectionThreads is the running terminals of agent in boxes granted

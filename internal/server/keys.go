@@ -260,11 +260,9 @@ func (s *Server) storedBoxFiles(creds []string) ([]guestproto.File, bool, error)
 		if !granted(creds, profLogin(prof, a)) || set[a] == nil {
 			continue
 		}
-		_, active, err := s.heldCredentials(prof, set[a])
-		if err != nil {
+		if inUse, err := s.signInInUse(prof, set, set[a]); err != nil {
 			return nil, false, err
-		}
-		if active == agents.CredentialKey {
+		} else if !inUse {
 			continue
 		}
 		lf, err := loginFiles(set[a], logins[a].Files)
@@ -421,11 +419,9 @@ func (s *Server) keysTable() (keys.Table, error) {
 			if !ok {
 				continue
 			}
-			_, active, err := s.heldCredentials(prof, a)
-			if err != nil {
+			if inUse, err := s.signInInUse(prof, set, a); err != nil {
 				return t, err
-			}
-			if active == agents.CredentialKey {
+			} else if !inUse {
 				continue
 			}
 			secrets, err := s.loginSecrets(prof, a.Name)
