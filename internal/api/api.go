@@ -864,8 +864,9 @@ type ProviderAddParams struct {
 	Profile  string `json:"profile,omitempty"` // credential profile; "" is the default profile
 	APIKey   string `json:"api_key"`           // real secret; sealed on hutchd, never returned
 	BaseURL  string `json:"base_url"`          // HTTPS; the only host the key is sent to
-	Protocol string `json:"protocol"`          // "anthropic" or "openai"
-	Header   string `json:"header,omitempty"`  // extra header the key goes in, besides the protocol's
+	Protocol string `json:"protocol"`          // "anthropic", "openai", or "http"
+	Header   string `json:"header,omitempty"`  // auth header the key goes in (default: Authorization: Bearer for http, X-Api-Key for anthropic)
+	Env      string `json:"env,omitempty"`     // env var holding the placeholder for protocol "http" (default: <NAME>_API_KEY)
 }
 
 type AuthUseResult struct {
@@ -1047,7 +1048,7 @@ type Provider struct {
 	Keys       []ProviderKey `json:"keys,omitempty"`
 	KeyUpdated time.Time     `json:"key_updated,omitempty"`
 	KeyURL     string        `json:"key_url,omitempty"` // where to get a key (built-in)
-	KeyEnv     string        `json:"key_env,omitempty"` // the variable boxes see it in (built-in)
+	KeyEnv     string        `json:"key_env,omitempty"` // the variable boxes see it in
 	Hosts      []string      `json:"hosts,omitempty"`
 	// Protocol and BaseURL are a custom provider's.
 	Protocol string `json:"protocol,omitempty"`
@@ -1107,6 +1108,7 @@ type ProviderRPCParams struct {
 	BaseURL    string `json:"base_url,omitempty"`
 	Protocol   string `json:"protocol,omitempty"`
 	Header     string `json:"header,omitempty"`
+	Env        string `json:"env,omitempty"`
 }
 
 // ProviderKey is one of a provider's API keys; no more of it than the end is shown.

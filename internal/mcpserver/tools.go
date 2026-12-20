@@ -65,7 +65,7 @@ func toolDefinitions() []toolDefinition {
 		},
 		{
 			Name:        "hutch_list_providers",
-			Description: "List providers, credential status, and compatible agents for a credential profile. Requires admin scope.",
+			Description: "List providers (including custom HTTP APIs), credential status, and compatible agents for a credential profile. Never returns keys. Requires admin scope.",
 			InputSchema: map[string]any{"type": "object", "properties": map[string]any{"profile": map[string]any{"type": "string", "description": "Credential profile; omit for the default profile."}}, "additionalProperties": false},
 		},
 		{

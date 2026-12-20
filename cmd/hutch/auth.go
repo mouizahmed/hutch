@@ -279,24 +279,25 @@ GitHub accounts are apart from profiles: see hutch github.`,
 
 	providerCmd := &cobra.Command{
 		Use:   "provider",
-		Short: "Configure custom LLM providers and gateways",
+		Short: "Configure custom LLM providers and HTTP APIs",
 	}
 	var (
 		provBaseURL  string
 		provProtocol string
 		provHeader   string
+		provEnv      string
 		provStdin    bool
 	)
 	provAddCmd := &cobra.Command{
 		Use:   "add <name>",
-		Short: "Add a sealed custom provider for use with --provider",
+		Short: "Add a sealed custom provider or HTTP API",
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			if provBaseURL == "" {
 				return errors.New("--base-url is required (e.g. https://openrouter.ai/api/v1)")
 			}
-			if provProtocol != "anthropic" && provProtocol != "openai" {
-				return errors.New("--protocol must be anthropic or openai")
+			if provProtocol != "anthropic" && provProtocol != "openai" && provProtocol != "http" {
+				return errors.New("--protocol must be anthropic, openai, or http")
 			}
 			secret, err := readSecretInput(ctx, "API key for provider "+args[0]+": ", provStdin)
 			if err != nil {
@@ -310,9 +311,16 @@ GitHub accounts are apart from profiles: see hutch github.`,
 				BaseURL:  provBaseURL,
 				Protocol: provProtocol,
 				Header:   provHeader,
+				Env:      provEnv,
 			}, &entry)
 			if err != nil {
 				return err
+			}
+			if entry.Protocol == "http" {
+				prefix := strings.ToUpper(strings.NewReplacer("-", "_", ".", "_").Replace(strings.TrimPrefix(args[0], "provider/")))
+				fmt.Printf("Added HTTP API %s (%s → %s); boxes granted it receive %s and %s_BASE_URL.\n",
+					args[0], entry.Protocol, entry.BaseURL, entry.KeyEnv, prefix)
+				return nil
 			}
 			fmt.Printf("Added provider %s (%s → %s); use with --provider %s.\n",
 				args[0], entry.Protocol, entry.BaseURL, args[0])
@@ -320,8 +328,9 @@ GitHub accounts are apart from profiles: see hutch github.`,
 		}),
 	}
 	provAddCmd.Flags().StringVar(&provBaseURL, "base-url", "", "provider HTTPS base URL (required)")
-	provAddCmd.Flags().StringVar(&provProtocol, "protocol", "", "wire protocol: anthropic or openai (required)")
-	provAddCmd.Flags().StringVar(&provHeader, "header", "", "additional auth header name to substitute")
+	provAddCmd.Flags().StringVar(&provProtocol, "protocol", "", "wire protocol: anthropic, openai, or http (required)")
+	provAddCmd.Flags().StringVar(&provHeader, "header", "", "auth header name to substitute (default: Authorization: Bearer for http, X-Api-Key for anthropic)")
+	provAddCmd.Flags().StringVar(&provEnv, "env", "", "env var holding the placeholder for protocol http (default: <NAME>_API_KEY)")
 	provAddCmd.Flags().BoolVar(&provStdin, "api-key-stdin", false, "read the API key from stdin")
 
 	var provListJSON bool
@@ -345,12 +354,12 @@ GitHub accounts are apart from profiles: see hutch github.`,
 				return writeJSON(os.Stdout, providers)
 			}
 			if len(providers) == 0 {
-				fmt.Println("No custom providers configured. Add one with: hutch auth provider add <name> --base-url ... --protocol openai|anthropic")
+				fmt.Println("No custom providers configured. Add one with: hutch auth provider add <name> --base-url ... --protocol openai|anthropic|http")
 				return nil
 			}
-			writeTable("PROVIDER\tPROTOCOL\tBASE URL\tHOSTS", func(w io.Writer) {
+			writeTable("PROVIDER\tPROTOCOL\tBASE URL\tHOSTS\tENV", func(w io.Writer) {
 				for _, p := range providers {
-					fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", strings.TrimPrefix(p.Name, "provider/"), p.Protocol, p.BaseURL, strings.Join(p.Hosts, ", "))
+					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", strings.TrimPrefix(p.Name, "provider/"), p.Protocol, p.BaseURL, strings.Join(p.Hosts, ", "), cmp.Or(p.KeyEnv, "-"))
 				}
 			})
 			return nil

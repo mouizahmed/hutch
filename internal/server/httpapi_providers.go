@@ -83,7 +83,7 @@ func (s *Server) providerStatus(profile string) (api.ProvidersResult, error) {
 		}
 		hint := keyHint(active)
 		out = append(out, api.Provider{Name: strings.TrimPrefix(r.ID, "provider/"), Custom: true, KeySet: len(secs) > 0, KeyHint: hint, Keys: keyList(active, spare), KeyUpdated: r.Updated,
-			Hosts: slices.Clone(r.Hosts), Protocol: r.Protocol, BaseURL: publicProviderURL(r.BaseURL)})
+			Hosts: slices.Clone(r.Hosts), Protocol: r.Protocol, BaseURL: publicProviderURL(r.BaseURL), KeyEnv: r.Env})
 	}
 	agentCredentials := []api.AgentCredential{}
 	for _, a := range set.Sorted() {
@@ -99,6 +99,9 @@ func (s *Server) providerStatus(profile string) (api.ProvidersResult, error) {
 	for i := range out {
 		p := &out[i]
 		p.SignIns, p.Agents, p.DefaultFor = []api.ProviderSignIn{}, []api.ProviderAgent{}, []string{}
+		if p.Protocol == "http" {
+			continue
+		}
 		for _, a := range set.Sorted() {
 			if !a.Agent() {
 				continue

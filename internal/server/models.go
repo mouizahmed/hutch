@@ -242,7 +242,7 @@ func (s *Server) modelListsLocked(prof string, set agents.Set) ([]api.ModelList,
 		}
 	}
 	for _, r := range recs {
-		if r.Kind != "provider" {
+		if r.Kind != "provider" || r.Protocol == "http" {
 			continue
 		}
 		l := api.ModelList{Name: r.ID, Kind: r.Kind, Protocol: r.Protocol, Agents: []string{}, Source: "adapter", Models: []api.Model{}}

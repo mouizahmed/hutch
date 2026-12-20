@@ -1592,7 +1592,7 @@ export function AgentsPage({
   // The credential profile the page configures; "" until the list loads, then
   // the default profile.
   const [profile, setProfile] = useState("");
-  const [addingProvider, setAddingProvider] = useState(false);
+  const [addingProvider, setAddingProvider] = useState<null | "llm" | "http">(null);
   // The OAuth wizard: open with an adapter preselected, or "" for the default.
   const [loggingIn, setLoggingIn] = useState<string | null>(null);
   const [profilesState, loadProfiles] = useLoad(
@@ -1697,9 +1697,10 @@ export function AgentsPage({
       {addingProvider && (
         <SealAuthModal
           profile={shown}
-          onClose={() => setAddingProvider(false)}
+          initialProtocol={addingProvider === "http" ? "http" : "openai"}
+          onClose={() => setAddingProvider(null)}
           onSealed={(entry) => {
-            setAddingProvider(false);
+            setAddingProvider(null);
             onNotify(`Added ${entry.name} to ${shown}`);
             void refreshAgents();
           }}
@@ -1746,7 +1747,7 @@ export function AgentsPage({
       {state.status === "error" && <div className="text-err">{state.error}</div>}
       <AgentsAuthCards
         agents={agents} providers={providers} profile={shown} modelLists={modelLists}
-        onLogin={setLoggingIn} onAddProvider={() => setAddingProvider(true)}
+        onLogin={setLoggingIn} onAddProvider={() => setAddingProvider("llm")} onAddHTTPAPI={() => setAddingProvider("http")}
         onChanged={refreshAgents} onNotify={onNotify}
         onSetDefaultAgent={setDefaultAgent} onSetDefaultModel={setDefaultModel}
       />

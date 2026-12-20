@@ -18,17 +18,21 @@ const label = "mb-1.5 block text-ui-meta font-medium text-ink-2";
  */
 export function SealAuthModal({
   profile,
+  initialProtocol = "openai",
   onClose,
   onSealed,
 }: {
   profile: string;
+  initialProtocol?: "anthropic" | "openai" | "http";
   onClose: () => void;
   onSealed: (entry: Provider) => void;
 }) {
+  const isHTTP = initialProtocol === "http";
   const [name, setName] = useState("");
-  const [protocol, setProtocol] = useState<"anthropic" | "openai">("openai");
+  const [protocol, setProtocol] = useState<"anthropic" | "openai" | "http">(initialProtocol);
   const [baseURL, setBaseURL] = useState("");
   const [header, setHeader] = useState("");
+  const [env, setEnv] = useState("");
   const [key, setKey] = useState("");
   const { busy: submitting, error, run } = useAction();
 
@@ -47,6 +51,7 @@ export function SealAuthModal({
         base_url: baseURL.trim(),
         protocol,
         header: header.trim() || undefined,
+        env: isHTTP ? env.trim() || undefined : undefined,
       });
       setKey("");
       onSealed(entry);
@@ -55,16 +60,19 @@ export function SealAuthModal({
 
   return (
     <ModalFrame
-      title={`Add a custom provider to ${profile}`}
-      footerHint={`hutch auth provider add --profile ${profile}`}
+      title={isHTTP ? `Add an HTTP API to ${profile}` : `Add a custom provider to ${profile}`}
+      footerHint={
+        isHTTP
+          ? `hutch auth provider add --protocol http --profile ${profile}`
+          : `hutch auth provider add --profile ${profile}`
+      }
       onClose={onClose}
     >
       <form onSubmit={(e) => void submit(e)} className="space-y-4" autoComplete="off">
         <p className="text-ui-body text-ink-2">
-          An OpenAI- or Anthropic-compatible endpoint, such as OpenRouter or a
-          LiteLLM gateway. Start an agent on it with --provider. The key is
-          sealed on hutchd and never shown again; boxes get a placeholder, and
-          the proxy swaps the real key in only for the base URL&apos;s host.
+          {isHTTP
+            ? "A non-LLM HTTPS API such as Stripe or Resend. Boxes granted this profile get a placeholder env var and <NAME>_BASE_URL; the proxy swaps the real key in only for the base URL's host."
+            : "An OpenAI- or Anthropic-compatible endpoint, such as OpenRouter or a LiteLLM gateway. Start an agent on it with --provider. The key is sealed on hutchd and never shown again; boxes get a placeholder, and the proxy swaps the real key in only for the base URL's host."}
         </p>
         <div>
           <label className={label} htmlFor="auth-name">
@@ -74,24 +82,12 @@ export function SealAuthModal({
             id="auth-name"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="openrouter"
+            placeholder={isHTTP ? "stripe" : "openrouter"}
             className={field}
             autoFocus
           />
         </div>
-        <div className="grid gap-4 sm:grid-cols-[160px_minmax(0,1fr)]">
-          <div>
-            <label className={label}>Protocol</label>
-            <PixelSelect
-              value={protocol}
-              onChange={setProtocol}
-              ariaLabel="Protocol"
-              options={[
-                { value: "openai", label: "openai" },
-                { value: "anthropic", label: "anthropic" },
-              ]}
-            />
-          </div>
+        {isHTTP ? (
           <div>
             <label className={label} htmlFor="auth-url">
               Base URL
@@ -100,11 +96,67 @@ export function SealAuthModal({
               id="auth-url"
               value={baseURL}
               onChange={(e) => setBaseURL(e.target.value)}
-              placeholder="e.g. https://openrouter.ai/api/v1"
+              placeholder="e.g. https://api.stripe.com"
               className={field}
               inputMode="url"
             />
           </div>
+        ) : (
+          <div className="grid gap-4 sm:grid-cols-[160px_minmax(0,1fr)]">
+            <div>
+              <label className={label}>Protocol</label>
+              <PixelSelect
+                value={protocol === "http" ? "openai" : protocol}
+                onChange={setProtocol}
+                ariaLabel="Protocol"
+                options={[
+                  { value: "openai", label: "openai" },
+                  { value: "anthropic", label: "anthropic" },
+                ]}
+              />
+            </div>
+            <div>
+              <label className={label} htmlFor="auth-url">
+                Base URL
+              </label>
+              <input
+                id="auth-url"
+                value={baseURL}
+                onChange={(e) => setBaseURL(e.target.value)}
+                placeholder="e.g. https://openrouter.ai/api/v1"
+                className={field}
+                inputMode="url"
+              />
+            </div>
+          </div>
+        )}
+        <div className={isHTTP ? "grid gap-4 sm:grid-cols-2" : ""}>
+          <div>
+            <label className={label} htmlFor="auth-header">
+              {isHTTP ? "Auth header (optional)" : "Extra auth header (optional)"}
+            </label>
+            <input
+              id="auth-header"
+              value={header}
+              onChange={(e) => setHeader(e.target.value)}
+              placeholder={isHTTP ? "Authorization" : "X-Api-Key"}
+              className={field}
+            />
+          </div>
+          {isHTTP && (
+            <div>
+              <label className={label} htmlFor="auth-env">
+                Env name (optional)
+              </label>
+              <input
+                id="auth-env"
+                value={env}
+                onChange={(e) => setEnv(e.target.value)}
+                placeholder={target ? `${target.toUpperCase().replace(/[-.]/g, "_")}_API_KEY` : "STRIPE_API_KEY"}
+                className={field}
+              />
+            </div>
+          )}
         </div>
         <div>
           <label className={label} htmlFor="auth-key">
@@ -118,18 +170,6 @@ export function SealAuthModal({
             className={field}
             autoComplete="new-password"
             spellCheck={false}
-          />
-        </div>
-        <div>
-          <label className={label} htmlFor="auth-header">
-            Extra auth header (optional)
-          </label>
-          <input
-            id="auth-header"
-            value={header}
-            onChange={(e) => setHeader(e.target.value)}
-            placeholder="X-Api-Key"
-            className={field}
           />
         </div>
         {error && (
@@ -150,7 +190,7 @@ export function SealAuthModal({
             disabled={!ready || submitting}
             className="ui-button-primary px-4 disabled:opacity-45"
           >
-            {submitting ? "Sealing..." : "Add provider"}
+            {submitting ? "Sealing..." : isHTTP ? "Add HTTP API" : "Add provider"}
           </button>
         </div>
       </form>

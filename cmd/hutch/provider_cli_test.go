@@ -23,7 +23,9 @@ func TestProviderCommandRPC(t *testing.T) {
 	}{
 		{"set", []string{"auth", "set", "anthropic", "--profile", "work", "--api-key-stdin"}, api.ProviderKeyPut, "fixture-secret", api.ProviderRPCParams{Name: "anthropic", Profile: "work", APIKey: "fixture-secret"}},
 		{"add", []string{"auth", "provider", "add", "gateway", "--profile", "work", "--base-url", "https://example.com", "--protocol", "openai", "--api-key-stdin"}, api.ProviderAdd, "fixture-secret", api.ProviderRPCParams{Name: "gateway", Profile: "work", APIKey: "fixture-secret", BaseURL: "https://example.com", Protocol: "openai"}},
+		{"add http", []string{"auth", "provider", "add", "stripe", "--profile", "work", "--base-url", "https://api.stripe.com", "--protocol", "http", "--header", "X-Stripe-Key", "--env", "MY_STRIPE_KEY", "--api-key-stdin"}, api.ProviderAdd, "fixture-secret", api.ProviderRPCParams{Name: "stripe", Profile: "work", APIKey: "fixture-secret", BaseURL: "https://api.stripe.com", Protocol: "http", Header: "X-Stripe-Key", Env: "MY_STRIPE_KEY"}},
 		{"list", []string{"auth", "provider", "ls", "--profile", "work", "--json"}, api.ProviderList, "", api.ProviderRPCParams{Profile: "work"}},
+		{"list table", []string{"auth", "provider", "ls", "--profile", "work"}, api.ProviderList, "", api.ProviderRPCParams{Profile: "work"}},
 		{"status", []string{"auth", "status", "--profile", "work", "--json"}, api.ProviderList, "", api.ProviderRPCParams{Profile: "work"}},
 		{"models", []string{"models", "--profile", "work"}, api.ModelsList, "", api.ProviderRPCParams{Profile: "work"}},
 		{"remove provider", []string{"auth", "provider", "rm", "gateway", "--profile", "work"}, api.ProviderRm, "", api.ProviderRPCParams{Name: "gateway", Profile: "work"}},
@@ -43,12 +45,15 @@ func TestProviderCommandRPC(t *testing.T) {
 				}
 				switch tc.method {
 				case api.ProviderList:
-					return api.ProvidersResult{Profile: "work", Providers: []api.Provider{{Name: "gateway", Custom: true}},
+					return api.ProvidersResult{Profile: "work", Providers: []api.Provider{
+						{Name: "gateway", Custom: true, Protocol: "openai", BaseURL: "https://example.com", Hosts: []string{"example.com"}},
+						{Name: "stripe", Custom: true, Protocol: "http", BaseURL: "https://api.stripe.com", Hosts: []string{"api.stripe.com"}, KeyEnv: "STRIPE_API_KEY"},
+					},
 						Agents: []api.AgentCredential{{Name: "claude", Provider: "gateway", Credential: "key", Protocol: "anthropic"}}}, nil
 				case api.ModelsList:
 					return api.ModelsResult{Providers: []api.ModelProvider{{Name: "gateway", Models: []api.Model{{ID: "example"}}}}}, nil
 				case api.ProviderAdd, api.ProviderKeyPut:
-					return api.Provider{Name: tc.want.Name, Protocol: "openai", BaseURL: "https://example.com"}, nil
+					return api.Provider{Name: tc.want.Name, Protocol: tc.want.Protocol, BaseURL: tc.want.BaseURL, KeyEnv: tc.want.Env}, nil
 				case api.ProviderOAuth:
 					return nil, rpc.Errorf(rpc.Invalid, "fixture login stopped")
 				default:
@@ -104,6 +109,9 @@ func TestProviderCommandRPC(t *testing.T) {
 			}
 			if tc.name == "status route" && !strings.Contains(string(output), "gateway · API key · Anthropic protocol") {
 				t.Fatal("auth status omitted the default credential or protocol")
+			}
+			if tc.name == "list table" && (!strings.Contains(string(output), "STRIPE_API_KEY") || !strings.Contains(string(output), "http")) {
+				t.Fatalf("auth provider ls omitted http provider env: %s", output)
 			}
 			if tc.method == api.ModelsList && (!strings.Contains(string(output), "gateway") || !strings.Contains(string(output), "example")) {
 				t.Fatal("models did not show provider grouping")

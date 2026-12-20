@@ -258,8 +258,8 @@ var apiOps = map[string]map[string]apiOp{
 		"get": {summary: "List the agent adapters boxes can run, with a credential profile's default agent and models", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[[]agentInfo]()},
 	},
 	"/v1/providers": {
-		"get":  {summary: "List the built-in and custom providers of a credential profile: whether each has a key, the accounts signed in to it, which agents can use it natively or by endpoint, and which agents default to it (no secrets returned) (admin)", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[api.ProvidersResult]()},
-		"post": {summary: "Add a custom provider with its key; the key is never returned (admin)", body: ty[api.ProviderAddParams](), status: http.StatusCreated, resp: ty[api.Provider]()},
+		"get":  {summary: "List the built-in, custom LLM, and HTTP API (protocol http) providers of a credential profile: whether each has a key, its host and env name (key_env), the accounts signed in to it, which agents can use it natively or by endpoint, and which agents default to it (no secrets returned) (admin)", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[api.ProvidersResult]()},
+		"post": {summary: "Add a custom LLM provider (protocol anthropic or openai) or non-LLM HTTP API (protocol http, with optional env) and seal its key; the key is never returned (admin)", body: ty[api.ProviderAddParams](), status: http.StatusCreated, resp: ty[api.Provider]()},
 	},
 	"/v1/providers/{provider}": {
 		"delete": {summary: "Remove a custom provider and its key (admin)", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[authRemovedHTTPResponse]()},
