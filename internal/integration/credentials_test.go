@@ -33,20 +33,6 @@ func TestCredentialIsolation(t *testing.T) {
 			}
 		}
 	})
-	project := "github.com/mouizahmed/hutch"
-	var projects []api.Project
-	mustCall(t, api.ProjectList, struct{}{}, &projects)
-	if len(projects) != 0 {
-		t.Fatal("credential fixtures require no existing projects")
-	}
-	mustCall(t, api.ProjectInit, api.ProjectParams{Project: project}, nil)
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := call(ctx, api.ProjectRm, api.ProjectParams{Project: project}, nil); err != nil {
-			t.Error(err)
-		}
-	})
 	layer := api.UserLayer{
 		Files: map[string][]guestproto.File{"claude": {{Path: "~/.claude.json", Data: []byte(`{"mcpServers":{"probe":{"url":"https://credential.invalid/mcp"}}}`)}}},
 	}
@@ -69,14 +55,15 @@ func TestCredentialIsolation(t *testing.T) {
 		return state
 	}
 	state := put(before.Version, first)
-	var source api.Box
-	mustCall(t, api.TemplateBuild, api.TemplateParams{Project: project, CloneURL: "https://github.com/mouizahmed/hutch.git",
-		Commit: "375eb5dd625f53879edd83facc0280ccf5ce5705", VCPUs: 1, MemMiB: 2048, Credentials: []string{}, BuildTimeout: 3 * time.Minute}, &source)
-	mustCall(t, api.BoxSleep, api.IDParams{ID: source.ID}, nil)
-	plain, granted := fmt.Sprintf("credential-none-%d", time.Now().Unix()), fmt.Sprintf("credential-granted-%d", time.Now().Unix())
-	for _, id := range []string{plain, granted} {
+	now := time.Now().Unix()
+	sourceID := fmt.Sprintf("credential-src-%d", now)
+	plain, granted := fmt.Sprintf("credential-none-%d", now), fmt.Sprintf("credential-granted-%d", now)
+	for _, id := range []string{sourceID, plain, granted} {
 		cleanupRuntimeBox(t, id)
 	}
+	var source api.Box
+	mustCall(t, api.BoxBoot, api.BootParams{ID: sourceID, Image: "base", VCPUs: 1, MemMiB: 1024, Credentials: []string{}}, &source)
+	mustCall(t, api.BoxSleep, api.IDParams{ID: source.ID}, nil)
 	inspect := func(id string, hasGrant bool) {
 		t.Helper()
 		config := inBox(t, id, "cat ~/.claude.json")
