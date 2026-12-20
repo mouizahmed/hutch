@@ -20,7 +20,7 @@ func TestCredentialIsolation(t *testing.T) {
 	disposableRuntime(t)
 	var before api.UserState
 	mustCall(t, api.UserGet, struct{}{}, &before)
-	if len(before.Credentials) != 0 || len(before.Layer.Adapters) != 0 || len(before.Layer.Files) != 0 {
+	if len(before.Credentials) != 0 || len(before.Layer.Files) != 0 {
 		t.Fatal("credential fixtures require an empty disposable user layer")
 	}
 	t.Cleanup(func() {
@@ -33,27 +33,8 @@ func TestCredentialIsolation(t *testing.T) {
 			}
 		}
 	})
-	project := "github.com/mouizahmed/hutch"
-	var projects []api.Project
-	mustCall(t, api.ProjectList, struct{}{}, &projects)
-	if len(projects) != 0 {
-		t.Fatal("credential fixtures require no existing projects")
-	}
-	mustCall(t, api.ProjectInit, api.ProjectParams{Project: project}, nil)
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := call(ctx, api.ProjectRm, api.ProjectParams{Project: project}, nil); err != nil {
-			t.Error(err)
-		}
-	})
 	layer := api.UserLayer{
-		Adapters: map[string]string{
-			"claude.toml": "name=\"claude\"\nstart=\"true\"\nhosts=[\"credential.invalid\"]\ncredentials=[{file=\"~/.claude/.credentials.json\",keys=[\"claudeAiOauth\"],secrets=[\"accessToken\",\"refreshToken\"]}]\n",
-			"codex.toml":  "name=\"codex\"\nstart=\"true\"\n",
-			"phase9.toml": "name=\"phase9\"\nstart=\"sh\"\nconfig=[\"~/.phase9.json\"]\n[mcp]\nfile=\"~/.phase9.json\"\nkey=\"mcpServers\"\nsecrets=[\"env\"]\n",
-		},
-		Files: map[string][]guestproto.File{"phase9": {{Path: "~/.phase9.json", Data: []byte(`{"mcpServers":{"probe":{"url":"https://credential.invalid/mcp"}}}`)}}},
+		Files: map[string][]guestproto.File{"claude": {{Path: "~/.claude.json", Data: []byte(`{"mcpServers":{"probe":{"url":"https://credential.invalid/mcp"}}}`)}}},
 	}
 	marker := func() string {
 		var raw [24]byte
@@ -70,21 +51,22 @@ func TestCredentialIsolation(t *testing.T) {
 		}
 		var state api.UserState
 		mustCall(t, api.UserPutConfig, api.UserPutConfigParams{BaseVersion: base, Layer: layer,
-			Secrets: map[string][]guestproto.File{"phase9": {{Path: "~/.phase9.json", Data: data, Merge: true}}}}, &state)
+			Secrets: map[string][]guestproto.File{"claude": {{Path: "~/.claude.json", Data: data, Merge: true}}}}, &state)
 		return state
 	}
 	state := put(before.Version, first)
-	var source api.Box
-	mustCall(t, api.TemplateBuild, api.TemplateParams{Project: project, CloneURL: "https://github.com/mouizahmed/hutch.git",
-		Commit: "375eb5dd625f53879edd83facc0280ccf5ce5705", VCPUs: 1, MemMiB: 2048, Credentials: []string{}, BuildTimeout: 3 * time.Minute}, &source)
-	mustCall(t, api.BoxSleep, api.IDParams{ID: source.ID}, nil)
-	plain, granted := fmt.Sprintf("credential-none-%d", time.Now().Unix()), fmt.Sprintf("credential-granted-%d", time.Now().Unix())
-	for _, id := range []string{plain, granted} {
+	now := time.Now().Unix()
+	sourceID := fmt.Sprintf("credential-src-%d", now)
+	plain, granted := fmt.Sprintf("credential-none-%d", now), fmt.Sprintf("credential-granted-%d", now)
+	for _, id := range []string{sourceID, plain, granted} {
 		cleanupRuntimeBox(t, id)
 	}
+	var source api.Box
+	mustCall(t, api.BoxBoot, api.BootParams{ID: sourceID, Image: "base", VCPUs: 1, MemMiB: 1024, Credentials: []string{}}, &source)
+	mustCall(t, api.BoxSleep, api.IDParams{ID: source.ID}, nil)
 	inspect := func(id string, hasGrant bool) {
 		t.Helper()
-		config := inBox(t, id, "cat ~/.phase9.json")
+		config := inBox(t, id, "cat ~/.claude.json")
 		env := inBox(t, id, "env")
 		if strings.Contains(config+env, first) || strings.Contains(config+env, rotated) {
 			t.Fatal("raw synthetic key reached box files or environment")
@@ -105,7 +87,7 @@ func TestCredentialIsolation(t *testing.T) {
 			t.Fatal("box without grants received an MCP credential")
 		}
 	}
-	for id, creds := range map[string][]string{plain: {}, granted: {"phase9"}} {
+	for id, creds := range map[string][]string{plain: {}, granted: {"claude"}} {
 		mustCall(t, api.BoxFork, api.ForkParams{Source: source.ID, ID: id, Credentials: creds}, nil)
 		inspect(id, id == granted)
 		mustCall(t, api.BoxSleep, api.IDParams{ID: id}, nil)
@@ -153,5 +135,5 @@ for name in sys.argv[3:]:
  print(name,'snapshot files without raw markers:',scanned,'bytes:',scanned_bytes)`, first, rotated, source.ID, plain, granted)
 	mustCall(t, api.BoxWake, api.IDParams{ID: granted}, nil)
 	inspect(granted, true)
-	t.Log("custom-adapter MCP grants used placeholders; raw synthetic keys absent from guest files, environment and snapshot bytes; narrowing refused; rotation/wake preserved isolation")
+	t.Log("MCP grants used placeholders; raw synthetic keys absent from guest files, environment and snapshot bytes; narrowing refused; rotation/wake preserved isolation")
 }

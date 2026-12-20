@@ -11,11 +11,9 @@ import (
 
 func TestUserLayerStoresFilesApart(t *testing.T) {
 	s := newTestServer(t)
-	adapter := "name = \"custom\"\nstart = \"custom {prompt}\"\n"
 	whole := api.UserLayer{
-		Adapters: map[string]string{"custom.toml": adapter},
-		Files:    map[string][]guestproto.File{"claude": {{Path: "~/.claude/CLAUDE.md", Data: []byte("notes")}}},
-		GitName:  "Dev",
+		Files:   map[string][]guestproto.File{"claude": {{Path: "~/.claude/CLAUDE.md", Data: []byte("notes")}}},
+		GitName: "Dev",
 	}
 	if _, err := s.putUserLayer(t.Context(), api.UserPutConfigParams{BaseVersion: 0, Layer: whole, KeepSecrets: true}); err != nil {
 		t.Fatal(err)
@@ -34,7 +32,19 @@ func TestUserLayerStoresFilesApart(t *testing.T) {
 	if !reflect.DeepEqual(l, whole) {
 		t.Fatalf("userLayer = %+v, want %+v", l, whole)
 	}
-	if set, err := s.adapters(); err != nil || set["custom"] == nil {
-		t.Fatalf("adapters = %v, %v", set, err)
+}
+
+func TestUserLayerIgnoresLegacyAdapters(t *testing.T) {
+	s := newTestServer(t)
+	legacy := []byte(`{"adapters":{"custom.toml":"name = \"custom\"\nstart = \"custom\"\n"},"git_name":"Dev"}`)
+	if _, _, err := s.store.putLayerPart("config", 0, legacy); err != nil {
+		t.Fatal(err)
+	}
+	l, _, err := s.userLayer()
+	if err != nil {
+		t.Fatalf("userLayer with legacy adapters key: %v", err)
+	}
+	if l.GitName != "Dev" {
+		t.Fatalf("GitName = %q, want Dev", l.GitName)
 	}
 }

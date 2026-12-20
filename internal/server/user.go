@@ -87,10 +87,7 @@ func (s *Server) userLayerMeta() (api.UserLayer, int64, error) {
 // splitLayer is l's parts as stored: the layer without its files, and the
 // parts beside it (its files, and their MCP config files apart).
 func splitLayer(l api.UserLayer) (meta []byte, also map[string][]byte, err error) {
-	set, err := agents.Load(l.Adapters)
-	if err != nil {
-		return nil, nil, err
-	}
+	set := agents.Builtin()
 	files, err := json.Marshal(l.Files)
 	if err != nil {
 		return nil, nil, err
@@ -104,21 +101,12 @@ func splitLayer(l api.UserLayer) (meta []byte, also map[string][]byte, err error
 	return meta, map[string][]byte{userFilesPart: files, userMCPPart: mcp}, err
 }
 
-// adapters is the adapters whose logins credential profiles hold: every one but
-// GitHub's, which has accounts (github.go).
-func (s *Server) adapters() (agents.Set, error) {
-	set, err := s.allAdapters()
+// adapters is the built-in adapters whose logins credential profiles hold:
+// every one but GitHub's, which has accounts (github.go).
+func (s *Server) adapters() agents.Set {
+	set := agents.Builtin()
 	delete(set, githubAdapter)
-	return set, err
-}
-
-// allAdapters is the built-in adapters overridden by the user's own.
-func (s *Server) allAdapters() (agents.Set, error) {
-	l, _, err := s.userLayerMeta()
-	if err != nil {
-		return nil, err
-	}
-	return agents.Load(l.Adapters)
+	return set
 }
 
 func (s *Server) credentials() ([]api.Credentials, error) {
@@ -182,9 +170,6 @@ var errLayerChanged = errors.New("the user layer changed since you looked; run h
 // putUserLayer stores the user layer and, unless p.KeepSecrets, replaces every
 // adapter's MCP and gateway secrets with p's.
 func (s *Server) putUserLayer(ctx context.Context, p api.UserPutConfigParams) (api.UserState, error) {
-	if _, err := agents.Load(p.Layer.Adapters); err != nil {
-		return api.UserState{}, err
-	}
 	meta, also, err := splitLayer(p.Layer)
 	if err != nil {
 		return api.UserState{}, err
@@ -203,10 +188,7 @@ func (s *Server) putUserLayer(ctx context.Context, p api.UserPutConfigParams) (a
 	if err != nil {
 		return api.UserState{}, err
 	}
-	set, err := agents.Load(p.Layer.Adapters)
-	if err != nil {
-		return api.UserState{}, err
-	}
+	set := agents.Builtin()
 	s.keysMu.Lock()
 	for name := range existing {
 		part := strings.TrimPrefix(name, credentialsPrefix)
@@ -299,10 +281,7 @@ func (s *Server) applyUserLayer(ctx context.Context, w *workerConn, box string, 
 	if err != nil {
 		return err
 	}
-	set, err := agents.Load(l.Adapters)
-	if err != nil {
-		return err
-	}
+	set := agents.Builtin()
 	// At this point the requested grants have been resolved: nil means none,
 	// rather than the unknown history of an older or imported snapshot.
 	if creds == nil {
@@ -464,10 +443,7 @@ func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, s
 	if err != nil {
 		return err
 	}
-	set, err := agents.Load(l.Adapters)
-	if err != nil {
-		return err
-	}
+	set := agents.Builtin()
 	toInstall, skipped := s.agentsToInstall(set)
 	if len(skipped) > 0 {
 		names := make([]string, len(skipped))

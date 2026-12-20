@@ -127,10 +127,7 @@ func (s *Server) addGrant(ctx context.Context, box, login string) error {
 // without its tokens goes too: Claude Code empties them when they're refused.
 // GitHub's login isn't a profile's: writeGitHub replaces it.
 func (s *Server) dropOtherLogins(ctx context.Context, w *workerConn, box string, creds []string) error {
-	set, err := s.adapters()
-	if err != nil {
-		return err
-	}
+	set := s.adapters()
 	var of []*agents.Adapter
 	var srcs []agents.Source
 	argv := []string{"sh", "-c", `for p; do

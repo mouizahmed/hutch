@@ -110,10 +110,7 @@ func (s *Server) borrowedSignInHeld(profile string, a *agents.Adapter, provider 
 	if from == "" {
 		return false, nil
 	}
-	set, err := s.adapters()
-	if err != nil {
-		return false, err
-	}
+	set := s.adapters()
 	held, _, err := s.heldCredentials(profile, set[from])
 	return slices.Contains(held, agents.CredentialSignIn), err
 }

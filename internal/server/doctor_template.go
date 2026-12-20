@@ -79,10 +79,7 @@ func (s *Server) doctorTemplate(ctx context.Context, params json.RawMessage, out
 	if err != nil {
 		return nil, err
 	}
-	set, err := s.adapters()
-	if err != nil {
-		return nil, err
-	}
+	set := s.adapters()
 	cfg, err := s.settings()
 	if err != nil {
 		return nil, err

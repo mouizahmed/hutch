@@ -823,8 +823,7 @@ type TemplateRmParams struct {
 
 // UserLayer is the part of the user layer synced from a laptop: no secrets.
 type UserLayer struct {
-	Adapters  map[string]string            `json:"adapters,omitempty"` // user adapter files, by file name
-	Files     map[string][]guestproto.File `json:"files,omitempty"`    // config files, by adapter
+	Files     map[string][]guestproto.File `json:"files,omitempty"` // config files, by adapter
 	GitName   string                       `json:"git_name,omitempty"`
 	GitEmail  string                       `json:"git_email,omitempty"`
 	UserSetup string                       `json:"user_setup,omitempty"` // ~/.config/hutch/user-setup.sh

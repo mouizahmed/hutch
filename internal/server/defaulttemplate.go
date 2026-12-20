@@ -62,10 +62,7 @@ func (s *Server) defaultTemplateKey() (string, error) {
 // agents to install, their install and model list commands, Claude plugin
 // records, or user-setup.sh.
 func (s *Server) agentSetKey() (string, error) {
-	set, err := s.adapters()
-	if err != nil {
-		return "", err
-	}
+	set := s.adapters()
 	l, _, err := s.userLayer()
 	if err != nil {
 		return "", err

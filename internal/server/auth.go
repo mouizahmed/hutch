@@ -373,15 +373,13 @@ func (s *Server) removeProvider(ctx context.Context, prof, name string) error {
 // removeSignIn removes agent's sign-in to account, or the active one without an
 // account; removing the active one makes another active.
 func (s *Server) removeSignIn(ctx context.Context, prof, agent, account string) error {
-	set, err := s.adapters()
-	if err != nil {
-		return err
-	}
+	set := s.adapters()
 	keeps := keepsSignIns(set[agent])
 	if account != "" && !keeps {
 		return rpc.Errorf(rpc.Invalid, "%s keeps one sign-in", agent)
 	}
 	s.keysMu.Lock()
+	var err error
 	done := false
 	if keeps {
 		done, err = s.rmSignIn(prof, agent, account)
@@ -479,14 +477,12 @@ func (s *Server) validateThreadProvider(p api.ThreadParams) error {
 	if p.Provider == "" {
 		return nil
 	}
-	set, err := s.adapters()
-	if err != nil {
-		return err
-	}
+	set := s.adapters()
 	prof := p.Profile
 	if prof == "" && p.Box != "" {
 		prof = s.boxProfile(p.Box)
 	}
+	var err error
 	if prof, err = s.resolveProfile(prof); err != nil {
 		return err
 	}
@@ -804,18 +800,13 @@ func (s *Server) githubOAuthStartRPC(ctx context.Context, raw json.RawMessage, _
 // caller registers the session.
 func (s *Server) startOAuth(ctx context.Context, p api.AuthOAuthStartParams) (*oauthSession, api.AuthOAuthStartResult, error) {
 	var res api.AuthOAuthStartResult
-	set, err := s.adapters()
-	if err != nil {
-		return nil, res, err
-	}
+	set := s.adapters()
 	a := set[p.Adapter]
 	if p.Adapter == githubAdapter {
 		if p.Profile != "" {
 			return nil, res, oauthInputError{errors.New("GitHub isn't in credential profiles: sign in to it without one")}
 		}
-		if a, err = s.githubOAuth(); err != nil {
-			return nil, res, err
-		}
+		a = agents.Builtin()[githubAdapter]
 	}
 	if a == nil {
 		return nil, res, oauthInputError{fmt.Errorf("unknown adapter %q", p.Adapter)}
@@ -971,10 +962,7 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 		return api.AuthEntry{Name: githubAdapter, Adapter: githubAdapter, Kind: "oauth", Health: auth.HealthValid,
 			Updated: in.Updated, Account: in.Login, Linked: in.Linked}, nil
 	}
-	set, err := s.adapters()
-	if err != nil {
-		return api.AuthEntry{}, err
-	}
+	set := s.adapters()
 	a := set[sess.adapter]
 	if a == nil {
 		return api.AuthEntry{}, fmt.Errorf("unknown adapter %q", sess.adapter)
@@ -985,6 +973,7 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 	// hutchd writes the login files the tool's own login would leave, so boxes
 	// use them like a login the agent made itself.
 	var files []guestproto.File
+	var err error
 	switch id {
 	case "agy":
 		if files, err = agyLoginFiles(tok); err != nil {
@@ -1161,10 +1150,7 @@ func (s *Server) profileLogins(profile string) (map[string]api.Credentials, erro
 func (s *Server) collectAuthStatus(prof string) ([]api.AuthEntry, error) {
 	s.keysMu.Lock()
 	defer s.keysMu.Unlock()
-	set, err := s.adapters()
-	if err != nil {
-		return nil, err
-	}
+	set := s.adapters()
 	credByPart, err := s.profileLogins(prof)
 	if err != nil {
 		return nil, err
@@ -1337,10 +1323,7 @@ func (s *Server) authRefreshLoop(ctx context.Context) {
 }
 
 func (s *Server) checkProactiveRefreshes(ctx context.Context) {
-	set, err := s.adapters()
-	if err != nil {
-		return
-	}
+	set := s.adapters()
 	profiles, err := s.profileNames()
 	if err != nil {
 		return

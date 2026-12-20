@@ -17,15 +17,6 @@ import (
 
 func TestListAgentsProviderMetadata(t *testing.T) {
 	s := newTestServer(t)
-	layer, err := json.Marshal(api.UserLayer{Adapters: map[string]string{
-		"custom.toml": "name = \"custom\"\nstart = \"custom {prompt}\"\n",
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := s.store.putLayerPart("config", 0, layer); err != nil {
-		t.Fatal(err)
-	}
 	token, err := s.createToken(api.TokenCreateParams{Name: "agents", Scopes: []string{"boxes:read"}})
 	if err != nil {
 		t.Fatal(err)
@@ -49,7 +40,7 @@ func TestListAgentsProviderMetadata(t *testing.T) {
 	// An agent declaring none lists empty protocols, not null.
 	want := map[string]metadata{
 		"claude": {"claude", map[string][]string{"anthropic": {"key", "sign-in"}}, []string{"anthropic"}},
-		"custom": {"custom", nil, []string{}},
+		"agy":    {"agy", map[string][]string{"google": {"key", "sign-in"}}, []string{}},
 	}
 	for _, got := range list {
 		if w, ok := want[got.Name]; ok && !reflect.DeepEqual(got, w) {
@@ -63,17 +54,6 @@ func TestHTTPProviderEnvAgentsAndProxy(t *testing.T) {
 	s := m.s
 	ctx := context.Background()
 	call := adminAPI(t, s)
-
-	// Add a custom adapter with empty Protocols to verify http providers are excluded even then.
-	layer, err := json.Marshal(api.UserLayer{Adapters: map[string]string{
-		"anyproto.toml": "name = \"anyproto\"\nstart = \"anyproto {prompt}\"\n",
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := s.store.putLayerPart("config", 0, layer); err != nil {
-		t.Fatal(err)
-	}
 
 	m.box(t, "work-box", "work:*")
 	m.box(t, "default-box", "default:*")
@@ -151,11 +131,8 @@ func TestHTTPProviderEnvAgentsAndProxy(t *testing.T) {
 	}
 
 	// Agent exclusion: rejected by --provider, useProvider, usableProviders, and modelLists.
-	set, err := s.adapters()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, agentName := range []string{"claude", "codex", "opencode", "pi", "agy", "anyproto"} {
+	set := s.adapters()
+	for _, agentName := range []string{"claude", "codex", "opencode", "pi", "agy"} {
 		a := set[agentName]
 		if a == nil {
 			t.Fatalf("missing adapter %s", agentName)

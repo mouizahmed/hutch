@@ -23,7 +23,7 @@ protocols   = ["anthropic", "openai"]
 provider_needs_model = true
 # Where the ChatGPT login is swapped in; each API key and slot below names its own.
 hosts       = ["chatgpt.com", "openai.com"]
-api_key     = { env = "ANTHROPIC_API_KEY", hosts = ["api.anthropic.com"], base_url_env = "ANTHROPIC_BASE_URL", header = "X-Api-Key" }
+api_key     = { env = "ANTHROPIC_API_KEY", hosts = ["api.anthropic.com"], header = "X-Api-Key" }
 # A ChatGPT subscription, signed in on hutchd with Codex's device sign-in (as
 # OpenCode's own "chatgpt-headless" method does). OpenCode keeps logins in its
 # database, so boxes get this file and import it when an OpenCode thread starts.

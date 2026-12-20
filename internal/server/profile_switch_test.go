@@ -138,10 +138,7 @@ func TestDoctorChecksEveryProfile(t *testing.T) {
 }
 
 func TestLoginSources(t *testing.T) {
-	set, err := newTestServer(t).adapters()
-	if err != nil {
-		t.Fatal(err)
-	}
+	set := newTestServer(t).adapters()
 	whole, shared := loginSources(set)
 	if !slices.Contains(whole, "~/.codex/auth.json") || slices.Contains(whole, "~/.config/gh/hosts.yml") {
 		t.Errorf("want Codex's login removed whole, and GitHub's left to its account: %v", whole)

@@ -105,4 +105,4 @@ hutch config set notify.command 'curl -s -d "$HUTCH_TITLE: $HUTCH_MESSAGE" ntfy.
 
 ## Moved
 
-Agent logins, `hutch user sync`, MCP servers, and custom adapters are in [agents, logins, and MCPs](agents.md). Box identity is in the [security model](security.md#box-identity).
+Agent logins, `hutch user sync`, and MCP servers are in [agents, logins, and MCPs](agents.md). Box identity is in the [security model](security.md#box-identity).

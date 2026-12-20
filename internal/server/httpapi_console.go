@@ -1389,10 +1389,7 @@ type agentInfo struct {
 }
 
 func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	set, err := s.adapters()
-	if err != nil {
-		set = agents.Builtin()
-	}
+	set := s.adapters()
 	prof, err := s.resolveProfile(r.URL.Query().Get("profile"))
 	if err == nil {
 		err = s.allowProfile(r.Context(), prof)
@@ -1447,7 +1444,7 @@ func (s *Server) httpListAgents(w http.ResponseWriter, r *http.Request, _ *api.A
 			DisplayOrder:  a.DisplayOrder,
 			Providers:     a.Providers,
 			Protocols:     append([]string{}, a.Protocols...),
-			Builtin:       agents.Builtin()[a.Name] != nil,
+			Builtin:       true,
 			Authenticated: authed[a.Name] || hasKey,
 			Hosts:         a.EffectiveHosts(),
 			SyncPaths:     paths,

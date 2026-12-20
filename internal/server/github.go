@@ -159,10 +159,7 @@ func (s *Server) githubLogins(t *keys.Table, boxes []api.Box) error {
 	if err != nil || len(c.Accounts) == 0 {
 		return err
 	}
-	set, err := s.allAdapters()
-	if err != nil {
-		return err
-	}
+	set := agents.Builtin()
 	links, err := s.store.projectAccounts()
 	if err != nil {
 		return err
@@ -943,14 +940,4 @@ func (s *Server) httpProjectRepos(w http.ResponseWriter, r *http.Request, _ *api
 	slices.SortStableFunc(out.Repos, func(a, b httpGitRepo) int { return strings.Compare(b.PushedAt, a.PushedAt) })
 	out.Error = strings.Join(slices.DeleteFunc(errs, func(e string) bool { return e == "" }), "; ")
 	writeJSON(w, http.StatusOK, out)
-}
-
-// githubOAuth is GitHub's adapter, for its sign-in: not one of a credential
-// profile's logins, so adapters leaves it out.
-func (s *Server) githubOAuth() (*agents.Adapter, error) {
-	set, err := s.allAdapters()
-	if err != nil {
-		return nil, err
-	}
-	return set[githubAdapter], nil
 }

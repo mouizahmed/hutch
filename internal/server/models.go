@@ -94,10 +94,7 @@ func (s *Server) modelsList(ctx context.Context, params json.RawMessage, _ *rpc.
 // modelLists is the models of a credential profile's logins and providers
 // ("" is the default profile).
 func (s *Server) modelLists(ctx context.Context, profile string) (api.ModelsResult, error) {
-	set, err := s.adapters()
-	if err != nil {
-		return api.ModelsResult{}, err
-	}
+	set := s.adapters()
 	prof, err := s.resolveProfile(profile)
 	if err == nil {
 		err = s.allowProfile(ctx, prof)
@@ -364,10 +361,7 @@ func (s *Server) catalogModels(set agents.Set, a *agents.Adapter) ([]string, str
 // default template box and keeps what it prints. A failure only leaves that
 // agent on its adapter's models.
 func (s *Server) recordAgentModels(ctx context.Context, w *workerConn, box string, out io.Writer) {
-	set, err := s.adapters()
-	if err != nil {
-		return
-	}
+	set := s.adapters()
 	install, _ := s.agentsToInstall(set)
 	for _, a := range install {
 		if a.ListModels == "" {
@@ -433,9 +427,8 @@ func (s *Server) prepareSignInModelList(w *workerConn, box, agent string) *signI
 	if w == nil || box == "" {
 		return nil
 	}
-	set, err := s.adapters()
-	a := set[agent]
-	if err != nil || a == nil || a.SignInListModels == "" {
+	a := s.adapters()[agent]
+	if a == nil || a.SignInListModels == "" {
 		return nil
 	}
 	prof := s.boxProfile(box)
@@ -501,10 +494,7 @@ func (s *Server) recordBoxSignInModels(w *workerConn, box string) {
 	if w == nil || box == "" {
 		return
 	}
-	set, err := s.adapters()
-	if err != nil {
-		return
-	}
+	set := s.adapters()
 	var tasks []*signInListTask
 	for _, a := range set.Sorted() {
 		if a.SignInListModels != "" {
@@ -526,8 +516,8 @@ func (s *Server) recordBoxSignInModels(w *workerConn, box string) {
 // recordProfileSignInModels finds one running proxied box on prof that is
 // granted agent's login and starts recordSignInModels on it.
 func (s *Server) recordProfileSignInModels(ctx context.Context, prof, agent string) {
-	set, err := s.adapters()
-	if err != nil || set[agent] == nil || set[agent].SignInListModels == "" {
+	set := s.adapters()
+	if set[agent] == nil || set[agent].SignInListModels == "" {
 		return
 	}
 	boxes, err := s.store.boxes()

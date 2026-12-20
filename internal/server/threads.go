@@ -43,10 +43,7 @@ func (s *Server) startThread(ctx context.Context, p api.ThreadParams, pick bool)
 	if p.Autonomy, err = agents.ParseAutonomy(p.Autonomy); err != nil {
 		return nil, rpc.Errorf(rpc.Invalid, "%w", err)
 	}
-	set, err := s.adapters()
-	if err != nil {
-		return nil, err
-	}
+	set := s.adapters()
 	b, err := s.store.box(p.Box)
 	if err != nil {
 		return nil, err
@@ -267,10 +264,7 @@ func (s *Server) threadResume(ctx context.Context, params json.RawMessage, _ *rp
 	if t.Agent == "" {
 		return nil, rpc.Errorf(rpc.NotAnAgent, "%s/%d runs a command, not an agent", p.Box, p.N)
 	}
-	set, err := s.adapters()
-	if err != nil {
-		return nil, err
-	}
+	set := s.adapters()
 	argv, err := set.PickArgv(t.Agent, t.Autonomy)
 	if err != nil {
 		return nil, err

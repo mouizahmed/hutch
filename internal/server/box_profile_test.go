@@ -76,10 +76,7 @@ func newMoveBoxes(t *testing.T) *moveBoxes {
 
 func (m *moveBoxes) login(t *testing.T, profile, adapter string, content map[string]string) {
 	t.Helper()
-	set, err := m.s.adapters()
-	if err != nil {
-		t.Fatal(err)
-	}
+	set := m.s.adapters()
 	var files []guestproto.File
 	for _, p := range slices.Sorted(maps.Keys(content)) {
 		files = append(files, guestproto.File{Path: p, Mode: 0o600, Data: []byte(content[p])})

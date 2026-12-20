@@ -137,10 +137,7 @@ func moveToBox(ctx context.Context, sess *yamux.Session, dir string, o cloudOpts
 		return res, fmt.Errorf("the changes come to %s; hutch cloud carries up to %s: commit and push large files first, or ignore them", size(p.Delta.Size()), size(maxHandoff))
 	}
 
-	set, err := serverAdapters(ctx, sess)
-	if err != nil {
-		return res, err
-	}
+	set := agents.Builtin()
 	if !movesSessions && !noSession {
 		noSession = true
 		fmt.Fprintln(out, "Session:  agent sessions don't move between Windows and boxes; the box starts a new one")
@@ -299,10 +296,7 @@ func bringBack(ctx context.Context, sess *yamux.Session, id, dir string, out io.
 		return res, err
 	}
 
-	set, err := serverAdapters(ctx, sess)
-	if err != nil {
-		return res, err
-	}
+	set := agents.Builtin()
 	if !movesSessions {
 		// Their paths are the box's; on Windows they stay there.
 		agentNames = nil
@@ -395,15 +389,6 @@ func newBoxName(ctx context.Context, sess *yamux.Session) (string, error) {
 		taken[b.ID] = true
 	}
 	return names.New(taken), nil
-}
-
-// serverAdapters is the adapter set the server uses: built-ins and the user's own.
-func serverAdapters(ctx context.Context, sess *yamux.Session) (agents.Set, error) {
-	var st api.UserState
-	if err := rpc.Call(ctx, sess, api.UserGet, struct{}{}, &st); err != nil {
-		return nil, err
-	}
-	return agents.Load(st.Layer.Adapters)
 }
 
 // gitDelta fills in what a box needs to continue the current branch: HEAD, the

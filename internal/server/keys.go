@@ -206,10 +206,7 @@ func (s *Server) storedBoxFiles(creds []string) ([]guestproto.File, bool, error)
 	if err != nil {
 		return nil, false, err
 	}
-	set, err := s.adapters()
-	if err != nil {
-		return nil, false, err
-	}
+	set := s.adapters()
 	changed, err := s.resyncMCP(set)
 	if err != nil {
 		return nil, false, err
@@ -353,10 +350,7 @@ func (s *Server) keyModeFiles(creds []string, set agents.Set) ([]guestproto.File
 // when the key is the active credential, and "" otherwise.
 func (s *Server) activeKeyPlaceholder(creds []string, agent string) (string, error) {
 	profile := keys.GrantProfile(creds)
-	set, err := s.adapters()
-	if err != nil {
-		return "", err
-	}
+	set := s.adapters()
 	provider := providerForKey(set[agent], agent)
 	if provider == "" {
 		return "", nil
@@ -377,10 +371,7 @@ func (s *Server) keysTable() (keys.Table, error) {
 	if err != nil {
 		return keys.Table{}, err
 	}
-	set, err := s.adapters()
-	if err != nil {
-		return keys.Table{}, err
-	}
+	set := s.adapters()
 	grants, err := s.store.allBoxCredentials()
 	if err != nil {
 		return keys.Table{}, err
@@ -696,11 +687,11 @@ func (s *Server) boxKeys(ctx context.Context, w *workerConn, box string) error {
 		s.keysMu.Lock()
 		extra, _, err := s.providerEnv(creds, nil)
 		httpExtra, httpErr := s.httpProviderEnv(creds)
-		set, adapterErr := s.adapters()
+		set := s.adapters()
 		_, codex, methodErr := s.heldCredentials(keys.GrantProfile(creds), set["codex"])
 		marker, markerErr := s.codexAuthMarker(keys.GrantProfile(creds), codex)
 		s.keysMu.Unlock()
-		if err := errors.Join(err, httpErr, adapterErr, methodErr, markerErr); err != nil {
+		if err := errors.Join(err, httpErr, methodErr, markerErr); err != nil {
 			return err
 		}
 		envLines = append(append(envLines, s.profileIDEnv(creds)), extra...)

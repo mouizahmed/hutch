@@ -8,24 +8,24 @@ import (
 )
 
 func TestProviderCredentialKind(t *testing.T) {
-	_, err := Parse("custom.toml", []byte(`
+	_, err := parse("custom.toml", []byte(`
 name = "custom"
 start = "custom {prompt}"
 providers = { openai = ["api_key"] }
 `))
 	if err == nil || !strings.Contains(err.Error(), `unsupported credential kind "api_key"`) {
-		t.Fatalf("Parse = %v, want unsupported credential kind", err)
+		t.Fatalf("parse = %v, want unsupported credential kind", err)
 	}
 }
 
 func TestUnknownProvider(t *testing.T) {
-	_, err := Parse("custom.toml", []byte(`
+	_, err := parse("custom.toml", []byte(`
 name = "custom"
 start = "custom {prompt}"
 providers = { unknown = ["key"] }
 `))
 	if err == nil || !strings.Contains(err.Error(), `unknown built-in provider "unknown"`) {
-		t.Fatalf("Parse = %v, want unknown built-in provider", err)
+		t.Fatalf("parse = %v, want unknown built-in provider", err)
 	}
 }
 
@@ -98,7 +98,7 @@ func TestSourceRejectsNonArray(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := Parse("test.toml", []byte(tc.toml))
+			_, err := parse("test.toml", []byte(tc.toml))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want error containing %q", err, tc.want)
 			}
@@ -245,12 +245,16 @@ func TestHeadlessArgvAndFormat(t *testing.T) {
 }
 
 func TestHeadlessArgvErrors(t *testing.T) {
-	s, err := Load(map[string]string{
+	s := Builtin()
+	for name, raw := range map[string]string{
 		"noheadless.toml": "name = \"noheadless\"\nstart = \"nh {prompt}\"\n",
 		"noresume.toml":   "name = \"noresume\"\nstart = \"nr {prompt}\"\nheadless = \"nr -p {prompt}\"\n",
-	})
-	if err != nil {
-		t.Fatalf("Load: %v", err)
+	} {
+		a, err := parse(name, []byte(raw))
+		if err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		s[a.Name] = a
 	}
 
 	if _, err := s.HeadlessArgv("unknown", "hi", "full", "", ""); err == nil {
@@ -337,8 +341,8 @@ func TestModelsFrom(t *testing.T) {
 		{"no model", `name = "x"` + "\n" + `start = "x"` + "\n" + `models_from = { agents = ["pi"], prefix = "a/" }`},
 		{"with list_models", `name = "x"` + "\n" + `start = "x"` + "\n" + `model = "-m {model}"` + "\n" + `list_models = "x models"` + "\n" + `models_from = { agents = ["pi"], prefix = "a/" }`},
 	} {
-		if _, err := Parse(bad.name, []byte(bad.toml)); err == nil {
-			t.Errorf("Parse(%s) succeeded, want error", bad.name)
+		if _, err := parse(bad.name, []byte(bad.toml)); err == nil {
+			t.Errorf("parse(%s) succeeded, want error", bad.name)
 		}
 	}
 }

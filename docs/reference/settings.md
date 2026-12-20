@@ -11,7 +11,7 @@ Each box's size, and when it sleeps.
 | Setting | Default | Layers | |
 | --- | --- | --- | --- |
 | `default_agent` | none | project | Agent for the project's new threads without `--agent` or `--cmd` (empty: the credential profile's default agent). *text.* |
-| `agents` | none | user, project | Agents to install into templates (empty: every agent, built-in and custom). *list.* |
+| `agents` | none | user, project | Agents to install into templates (empty: every built-in agent). *list.* |
 | `size.cpu` | `4` | project | vCPUs of every new box. *whole number, 1 to 64.* |
 | `size.memory` | `8G` | project | Memory of every new box. *size, 1G to 512G.* |
 | `disk.size` | `50G` | project | Disk of every new box (sparse). *size, 8G to 16T.* |

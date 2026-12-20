@@ -90,7 +90,7 @@ The bucket holds everything durable (`internal/bucket`, `internal/durable`): box
 | `internal/guest`, `internal/guestproto` | The guest, and the protocol to it |
 | `internal/image` | Building images with BuildKit, and the layer Hutch adds to every image |
 | `internal/keys` | The keys proxy: placeholders, swaps, refreshes, identity |
-| `internal/agents` | Agent adapters: the built-in TOML files, and loading your own |
+| `internal/agents` | Built-in agent adapters (`builtin/*.toml`) |
 | `internal/config` | The settings schema, layers, and grants |
 | `internal/boxgit` | The Git view's operations on a box's checkout |
 | `internal/bucket`, `internal/durable`, `internal/sigv4` | The bucket, encrypted chunks and manifests, and S3 request signing |
@@ -118,5 +118,5 @@ A change to the guest, snapshots, or networking needs the `runtime` workflow to 
 
 - **A new command:** add it in `cmd/hutch`, with an API method in `internal/api` and its handler in `internal/server`. Run `go test ./cmd/hutch -run TestCLIReference -update` to update the [CLI reference](reference/cli.md).
 - **A new setting:** add it to the schema in `internal/config/schema.go`, then `go test ./internal/config -run TestSettingsReference -update` for the [settings reference](reference/settings.md).
-- **A new agent:** usually only a TOML adapter, like those in `internal/agents/builtin`. See [another agent](agents.md#another-agent).
+- **A new agent:** add a built-in TOML adapter under `internal/agents/builtin` (along with any provider or transcript handling it needs). For one-off CLIs, install them in `user-setup.sh` or a project template and start them with `--cmd`.
 - **Guest changes:** keep old guests working: boxes and snapshots outlive releases. `make compat` runs the compatibility suite.

@@ -26,7 +26,7 @@ func (s *Server) defaultModel(box, agent, provider, model string) string {
 	if model != "" || provider != "" {
 		return model
 	}
-	if set, err := s.adapters(); err != nil || set[agent] == nil || set[agent].Model == "" {
+	if set := s.adapters(); set[agent] == nil || set[agent].Model == "" {
 		return ""
 	}
 	prof, err := s.resolveProfile(s.boxProfile(box))
@@ -64,10 +64,7 @@ func (s *Server) runHeadless(ctx context.Context, p api.RunParams, emit func(hea
 		return rpc.Errorf(rpc.Invalid, "%w", err)
 	}
 
-	set, err := s.adapters()
-	if err != nil {
-		return err
-	}
+	set := s.adapters()
 	b, err := s.store.box(p.ID)
 	if err != nil {
 		return err
