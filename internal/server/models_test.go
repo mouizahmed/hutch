@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
@@ -294,5 +295,45 @@ func TestGroupModelsByProvider(t *testing.T) {
 	}
 	if len(byName["anthropic"].Models) != 2 || len(byName["openai"].Models) != 0 || !byName["example"].Custom || len(byName["example"].Models) != 1 {
 		t.Fatalf("grouped: %+v", grouped)
+	}
+}
+
+// A sign-in's list, recorded in a box that has it, replaces the template's,
+// which the agent printed with no sign-in.
+func TestModelListsSignedInList(t *testing.T) {
+	s := newTestServer(t)
+	if _, _, err := s.store.putLayerPart(agentModelsPrefix+"agy", -1, []byte(`["gemini-4-argon-low"]`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.store.putLayerPart(loginFilesPart(defaultProfile, "agy"), -1, []byte(`[]`)); err != nil {
+		t.Fatal(err)
+	}
+	agy := func() []string {
+		t.Helper()
+		res, err := s.modelLists(t.Context(), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range res.Lists {
+			if l.Name == "agy" {
+				var ids []string
+				for _, m := range l.Models {
+					ids = append(ids, m.ID)
+				}
+				return ids
+			}
+		}
+		t.Fatal("no agy list")
+		return nil
+	}
+	if ids := agy(); ids[0] != "gemini-4-argon-low" {
+		t.Fatalf("before = %v", ids)
+	}
+	data, _ := json.Marshal(signInModels{At: time.Now(), IDs: []string{"gemini-helium-high"}})
+	if _, _, err := s.store.putLayerPart(signInModelsPart(defaultProfile, "agy"), -1, data); err != nil {
+		t.Fatal(err)
+	}
+	if ids := agy(); ids[0] != "gemini-helium-high" || slices.Contains(ids, "gemini-4-argon-low") {
+		t.Fatalf("signed in = %v", ids)
 	}
 }

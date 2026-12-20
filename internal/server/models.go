@@ -18,6 +18,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -185,8 +186,14 @@ func (s *Server) modelListsLocked(prof string, set agents.Set) ([]api.ModelList,
 			if _, ok := oauthLogins[a.Name]; ok {
 				logins++
 				// A subscription sign-in is the agent's own: hutchd doesn't call the
-				// provider with it, so the list is the agent's or the adapter's.
-				add(base(a.Name, "oauth"), nil)
+				// provider with it, so the list is the agent's as signed in, else the
+				// template's or the adapter's.
+				l := base(a.Name, "oauth")
+				if ids := s.storedSignInModels(prof, a.Name).IDs; len(ids) > 0 {
+					l.Source, l.Note = "agent", ""
+					l.Models = append(tagModels(ids, l.Agents), tagModels(a.Models, l.Agents)...)
+				}
+				add(l, nil)
 			}
 		}
 		for _, r := range recs {
@@ -358,6 +365,60 @@ func (s *Server) recordAgentModels(ctx context.Context, w *workerConn, box strin
 			log.Printf("default template: store %s models: %v", a.Name, err)
 		}
 	}
+}
+
+// signInModelsAge is how long a sign-in's recorded list is kept before the
+// next thread on it lists again.
+const signInModelsAge = time.Hour
+
+type signInModels struct {
+	At  time.Time `json:"at"`
+	IDs []string  `json:"ids"`
+}
+
+func signInModelsPart(profile, agent string) string {
+	return agentModelsPrefix + profile + "/" + agent
+}
+
+// recordSignInModels lists agent's models in box as its sign-in offers them,
+// when the box's profile has the agent on its sign-in. The default template
+// has no sign-in, and hutchd never calls a provider with one, so a box that
+// does is the only place the list comes from. It runs in the background.
+func (s *Server) recordSignInModels(w *workerConn, box, agent string) {
+	set, err := s.adapters()
+	a := set[agent]
+	if err != nil || a == nil || a.SignInListModels == "" {
+		return
+	}
+	prof := s.boxProfile(box)
+	if prof == "" || s.storedSignInModels(prof, agent).At.After(time.Now().Add(-signInModelsAge)) {
+		return
+	}
+	if creds, err := s.store.boxCredentials(box); err != nil || !keys.Granted(creds, profLogin(prof, agent)) {
+		return
+	}
+	if uses, err := s.usesSignIn(prof, a, signInProvider(a)); err != nil || !uses {
+		return
+	}
+	go func() {
+		ids, err := s.runModelList(context.Background(), w, box, a.SignInListModels)
+		if err != nil || len(ids) == 0 {
+			log.Printf("models: %s's sign-in list in %s: %v (%d listed)", agent, box, err, len(ids))
+			return
+		}
+		data, _ := json.Marshal(signInModels{At: time.Now(), IDs: ids})
+		if _, _, err := s.store.putLayerPart(signInModelsPart(prof, agent), -1, data); err != nil {
+			log.Printf("models: store %s's sign-in list: %v", agent, err)
+		}
+	}()
+}
+
+func (s *Server) storedSignInModels(profile, agent string) signInModels {
+	var m signInModels
+	if p, err := s.store.layerPart(signInModelsPart(profile, agent)); err == nil {
+		_ = json.Unmarshal(p.content, &m)
+	}
+	return m
 }
 
 func (s *Server) runModelList(ctx context.Context, w *workerConn, box, cmd string) ([]string, error) {

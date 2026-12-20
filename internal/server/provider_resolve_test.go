@@ -315,17 +315,18 @@ func TestDefaultModelFollowsProvider(t *testing.T) {
 	}
 }
 
-// Without a model OpenCode runs the adapter's model for the provider, not
-// its own free ones.
+// Without a model pi and OpenCode run the adapter's model for the provider.
 func TestOpenCodeDefaultsToProviderModel(t *testing.T) {
-	a := agents.Builtin()["opencode"]
-	for provider, want := range map[string]string{"openai": "openai/gpt-6.1-sol", "anthropic": "anthropic/claude-sonnet-5-5"} {
-		launch, err := nativeLaunch(a, providerChoice{id: provider, native: true, implied: true}, "")
-		if err != nil || launch.model != want {
-			t.Fatalf("%s: %+v, %v; want %s", provider, launch, err, want)
+	for _, agent := range []string{"opencode", "pi"} {
+		a := agents.Builtin()[agent]
+		for provider, want := range map[string]string{"openai": "openai/gpt-6.1-sol", "anthropic": "anthropic/claude-sonnet-5-5"} {
+			launch, err := nativeLaunch(a, providerChoice{id: provider, native: true, implied: true}, "")
+			if err != nil || launch.model != want || len(launch.args) != 0 {
+				t.Fatalf("%s on %s: %+v, %v; want %s", agent, provider, launch, err, want)
+			}
 		}
-	}
-	if _, err := nativeLaunch(a, providerChoice{id: "xai", native: true}, ""); err == nil {
-		t.Fatal("xai with no model: want an error")
+		if _, err := nativeLaunch(a, providerChoice{id: "xai", native: true}, ""); err == nil {
+			t.Fatalf("%s on xai with no model: want an error", agent)
+		}
 	}
 }

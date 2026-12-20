@@ -13,6 +13,8 @@ headless_format = "agy-json"
 model       = "--model {model}"
 models      = ["gemini-4-neon-high", "gemini-4-carbon-medium", "gemini-4-hydrogen-low"]
 list_models = '''GEMINI_API_KEY=none agy --settings '{"modelProvider":"gemini"}' models | cut -f1'''
+# A Google sign-in offers other models than the Gemini API.
+sign_in_list_models = "agy models | cut -f1"
 credentials = [{ file = "~/.gemini/antigravity-cli/antigravity-oauth-token", secrets = ["access_token", "refresh_token"] }]
 # On www.googleapis.com only /oauth2/ (agy's userinfo and tokeninfo): that host
 # serves many Google APIs, and the token's cloud-platform scope would reach them.

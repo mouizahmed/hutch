@@ -54,9 +54,12 @@ type Adapter struct {
 	// model list when the agent has none of its own, and the aliases it defines
 	// itself (Claude Code's opus). ListModels is the agent's own list: shell, as
 	// dev, run in default template builds with no login, printing one model ID a line.
-	Model      string   `toml:"model"`
-	Models     []string `toml:"models"`
-	ListModels string   `toml:"list_models"`
+	// SignInListModels is the list as the agent's sign-in offers it, run the
+	// same way in a box with the sign-in when a thread starts there.
+	Model            string   `toml:"model"`
+	Models           []string `toml:"models"`
+	ListModels       string   `toml:"list_models"`
+	SignInListModels string   `toml:"sign_in_list_models"`
 	// ModelsFrom, for an agent with no list command, takes its list from other
 	// agents' own lists: the IDs every one of them that has a list names under
 	// Prefix, without it (Claude Code's from pi's and OpenCode's anthropic/...).

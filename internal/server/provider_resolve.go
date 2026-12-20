@@ -471,25 +471,22 @@ func nativeLaunch(a *agents.Adapter, c providerChoice, model string) (providerLa
 	if len(a.Providers) < 2 {
 		return providerLaunch{model: model}, nil
 	}
+	if model == "" {
+		// pi refuses --provider without a model, and OpenCode left to itself picks
+		// its own free models: both run the adapter's model for the provider.
+		i := slices.IndexFunc(a.Models, func(m string) bool { return strings.HasPrefix(m, c.id+"/") })
+		if i < 0 {
+			return providerLaunch{}, rpc.Errorf(rpc.Invalid, "%s requires --model with --provider %s; use the provider's model ID", a.Name, c.id)
+		}
+		return providerLaunch{model: a.Models[i]}, nil
+	}
 	named := modelProvider(a, model) != ""
-	switch a.Name {
-	case "pi":
-		if named {
-			return providerLaunch{model: model}, nil
-		}
+	switch {
+	case named:
+	case a.Name == "pi":
 		return providerLaunch{model: model, args: []string{"--provider", c.id}}, nil
-	case "opencode":
-		if model == "" {
-			// Left to itself OpenCode picks its own free models, not the provider's.
-			i := slices.IndexFunc(a.Models, func(m string) bool { return strings.HasPrefix(m, c.id+"/") })
-			if i < 0 {
-				return providerLaunch{}, rpc.Errorf(rpc.Invalid, "opencode requires --model with --provider %s; use the provider's model ID", c.id)
-			}
-			return providerLaunch{model: a.Models[i]}, nil
-		}
-		if !named {
-			model = c.id + "/" + model
-		}
+	case a.Name == "opencode":
+		model = c.id + "/" + model
 	}
 	return providerLaunch{model: model}, nil
 }

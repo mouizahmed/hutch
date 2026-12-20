@@ -268,6 +268,8 @@ done 2>/dev/null
 // readyAgent readies a box's login for an agent about to start there. A failure
 // is logged and the agent starts anyway, and says itself what's wrong.
 func (s *Server) readyAgent(ctx context.Context, w *workerConn, box, agent string) {
+	// After the old servers stop, which would take the listing with them.
+	defer s.recordSignInModels(w, box, agent)
 	if agent != "codex" && agent != "opencode" {
 		return
 	}
