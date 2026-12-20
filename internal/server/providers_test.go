@@ -84,6 +84,8 @@ func TestHTTPProviderEnvAgentsAndProxy(t *testing.T) {
 		{Name: "insecure", Protocol: "http", BaseURL: "http://api.stripe.com", APIKey: "sk_test_real_secret_1111"},
 		{Name: "badenv", Protocol: "http", BaseURL: "https://api.stripe.com", Env: "123BAD", APIKey: "sk_test_real_secret_1111"},
 		{Name: "stripe", Protocol: "http", BaseURL: "https://api.stripe.com", Env: "STRIPE_BASE_URL", APIKey: "sk_test_real_secret_1111"},
+		{Name: "proxy", Protocol: "http", BaseURL: "https://api.stripe.com", Env: "https_proxy", APIKey: "sk_test_real_secret_1111"},
+		{Name: "oai", Protocol: "http", BaseURL: "https://api.stripe.com", Env: "OPENAI_API_KEY", APIKey: "sk_test_real_secret_1111"},
 		{Name: "3scale", Protocol: "http", BaseURL: "https://api.3scale.net", APIKey: "sk_test_real_secret_1111"},
 		{Name: "gw", Protocol: "openai", BaseURL: "https://openrouter.ai/api/v1", Env: "CUSTOM_KEY", APIKey: "sk_test_real_secret_1111"},
 	} {

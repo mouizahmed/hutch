@@ -317,9 +317,7 @@ GitHub accounts are apart from profiles: see hutch github.`,
 				return err
 			}
 			if entry.Protocol == "http" {
-				prefix := strings.ToUpper(strings.NewReplacer("-", "_", ".", "_").Replace(strings.TrimPrefix(args[0], "provider/")))
-				fmt.Printf("Added HTTP API %s (%s → %s); boxes granted it receive %s and %s_BASE_URL.\n",
-					args[0], entry.Protocol, entry.BaseURL, entry.KeyEnv, prefix)
+				fmt.Printf("Added HTTP API %s (%s); boxes granted it get a placeholder in %s.\n", args[0], entry.BaseURL, entry.KeyEnv)
 				return nil
 			}
 			fmt.Printf("Added provider %s (%s → %s); use with --provider %s.\n",

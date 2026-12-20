@@ -205,6 +205,21 @@ func httpProviderEnvPrefix(name string) string {
 	return strings.ToUpper(strings.NewReplacer("-", "_", ".", "_").Replace(name))
 }
 
+// reservedBoxEnv is whether boxKeys or a built-in provider key already sets
+// name in /etc/hutch/env, so an HTTP API mustn't.
+func reservedBoxEnv(name string) bool {
+	name = strings.ToUpper(name)
+	if strings.HasPrefix(name, "HUTCH_") || slices.Contains([]string{"HTTPS_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS", "NODE_USE_ENV_PROXY", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"}, name) {
+		return true
+	}
+	for _, bp := range builtinProviderSpecs {
+		if bp.KeyEnv == name {
+			return true
+		}
+	}
+	return false
+}
+
 // customProviderRecord checks the custom provider to seal and says how: every
 // error it returns is the caller's to fix.
 func customProviderRecord(p api.ProviderAddParams) (authRecord, error) {
@@ -254,8 +269,8 @@ func customProviderRecord(p api.ProviderAddParams) (authRecord, error) {
 		if !agents.ValidEnvName(env) {
 			return authRecord{}, fmt.Errorf("invalid env name %q", env)
 		}
-		if env == baseEnv {
-			return authRecord{}, fmt.Errorf("env name %q conflicts with %s", env, baseEnv)
+		if env == baseEnv || reservedBoxEnv(env) || reservedBoxEnv(baseEnv) {
+			return authRecord{}, fmt.Errorf("env name %s or %s is taken in boxes", env, baseEnv)
 		}
 		rec.Env = env
 	default:
