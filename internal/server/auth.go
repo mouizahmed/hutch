@@ -269,8 +269,13 @@ func customProviderRecord(p api.ProviderAddParams) (authRecord, error) {
 		if !agents.ValidEnvName(env) {
 			return authRecord{}, fmt.Errorf("invalid env name %q", env)
 		}
-		if env == baseEnv || reservedBoxEnv(env) || reservedBoxEnv(baseEnv) {
-			return authRecord{}, fmt.Errorf("env name %s or %s is taken in boxes", env, baseEnv)
+		for _, n := range []string{env, baseEnv} {
+			if reservedBoxEnv(n) {
+				return authRecord{}, fmt.Errorf("%s is already set in boxes; choose another --env or provider name", n)
+			}
+		}
+		if env == baseEnv {
+			return authRecord{}, fmt.Errorf("--env %s is the provider's base URL variable", env)
 		}
 		rec.Env = env
 	default:
