@@ -695,14 +695,16 @@ func (s *Server) boxKeys(ctx context.Context, w *workerConn, box string) error {
 	if creds, err := s.store.boxCredentials(box); err == nil && len(creds) > 0 {
 		s.keysMu.Lock()
 		extra, _, err := s.providerEnv(creds, nil)
+		httpExtra, httpErr := s.httpProviderEnv(creds)
 		set, adapterErr := s.adapters()
 		_, codex, methodErr := s.heldCredentials(keys.GrantProfile(creds), set["codex"])
 		marker, markerErr := s.codexAuthMarker(keys.GrantProfile(creds), codex)
 		s.keysMu.Unlock()
-		if err := errors.Join(err, adapterErr, methodErr, markerErr); err != nil {
+		if err := errors.Join(err, httpErr, adapterErr, methodErr, markerErr); err != nil {
 			return err
 		}
 		envLines = append(append(envLines, s.profileIDEnv(creds)), extra...)
+		envLines = append(envLines, httpExtra...)
 		if granted(creds, profLogin(keys.GrantProfile(creds), "codex")) && marker != "" {
 			envLines = append(envLines, "HUTCH_CODEX_AUTH="+marker)
 		}

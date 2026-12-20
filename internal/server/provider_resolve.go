@@ -363,6 +363,9 @@ func endpointProtocol(a *agents.Adapter, bp agents.BuiltinProvider, model string
 // customProvider checks a user-defined provider suits the agent. Called with
 // keysMu held.
 func (s *Server) customProvider(profile string, a *agents.Adapter, name string, rec *authRecord, model string, allowModelLater bool) (providerChoice, error) {
+	if rec.Protocol == "http" {
+		return providerChoice{}, rpc.Errorf(rpc.Invalid, "provider %s has protocol http and cannot be used by agents", name)
+	}
 	if a.NoCustomProviders {
 		return providerChoice{}, rpc.Errorf(rpc.Invalid, "agent %s can't use a custom provider", a.Name)
 	}
@@ -400,7 +403,7 @@ func (s *Server) usableProviders(profile string, a *agents.Adapter) []string {
 	}
 	if recs, err := s.authRecords(profile); err == nil && !a.NoCustomProviders {
 		for _, r := range recs {
-			if r.Kind == "provider" && (len(a.Protocols) == 0 || slices.Contains(a.Protocols, r.Protocol)) {
+			if r.Kind == "provider" && r.Protocol != "http" && (len(a.Protocols) == 0 || slices.Contains(a.Protocols, r.Protocol)) {
 				out = append(out, strings.TrimPrefix(r.ID, "provider/"))
 			}
 		}

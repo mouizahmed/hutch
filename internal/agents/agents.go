@@ -432,7 +432,7 @@ func Parse(source string, data []byte) (*Adapter, error) {
 	if a.Model != "" && !strings.Contains(a.Model, "{model}") {
 		return nil, fmt.Errorf("%s: model needs {model}, like \"--model {model}\"", source)
 	}
-	if name, _, ok := strings.Cut(a.ModelEnv, "="); a.ModelEnv != "" && (!ok || !validEnvName(name) || !strings.Contains(a.ModelEnv, "{model}") || a.Model == "") {
+	if name, _, ok := strings.Cut(a.ModelEnv, "="); a.ModelEnv != "" && (!ok || !ValidEnvName(name) || !strings.Contains(a.ModelEnv, "{model}") || a.Model == "") {
 		return nil, fmt.Errorf("%s: model_env needs NAME=value with {model}, and model for headless runs", source)
 	}
 	if len(a.ModelEnvFlags) > 0 && a.ModelEnv == "" {
@@ -531,10 +531,10 @@ func Parse(source string, data []byte) (*Adapter, error) {
 }
 
 func validateAPIKeySpec(source, field string, spec APIKeySpec) error {
-	if !validEnvName(spec.Env) {
+	if !ValidEnvName(spec.Env) {
 		return fmt.Errorf("%s: %s.env %q must be a valid environment variable name", source, field, spec.Env)
 	}
-	if spec.BaseURLEnv != "" && !validEnvName(spec.BaseURLEnv) {
+	if spec.BaseURLEnv != "" && !ValidEnvName(spec.BaseURLEnv) {
 		return fmt.Errorf("%s: %s.base_url_env %q must be a valid environment variable name", source, field, spec.BaseURLEnv)
 	}
 	if len(spec.Hosts) == 0 {
@@ -543,7 +543,7 @@ func validateAPIKeySpec(source, field string, spec APIKeySpec) error {
 	return nil
 }
 
-func validEnvName(name string) bool {
+func ValidEnvName(name string) bool {
 	if name == "" {
 		return false
 	}

@@ -732,11 +732,11 @@ hutch auth profile set <name> [flags]
 
 ### hutch auth provider
 
-Configure custom LLM providers and gateways.
+Configure custom LLM providers and HTTP APIs.
 
 ### hutch auth provider add
 
-Add a sealed custom provider for use with `--provider`.
+Add a sealed custom provider or HTTP API.
 
 ```text
 hutch auth provider add <name> [flags]
@@ -746,8 +746,9 @@ hutch auth provider add <name> [flags]
 | --- | --- |
 | `--api-key-stdin` | read the API key from stdin |
 | `--base-url <string>` | provider HTTPS base URL (required) |
-| `--header <string>` | additional auth header name to substitute |
-| `--protocol <string>` | wire protocol: anthropic or openai (required) |
+| `--env <string>` | env var holding the placeholder for protocol http (default: <NAME>_API_KEY) |
+| `--header <string>` | auth header name to substitute (default: Authorization: Bearer for http, X-Api-Key for anthropic) |
+| `--protocol <string>` | wire protocol: anthropic, openai, or http (required) |
 
 ### hutch auth provider ls
 

@@ -160,9 +160,9 @@ function AccountMenu({
   );
 }
 
-export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogin, onAddProvider, onSetDefaultAgent, onSetDefaultModel, onChanged, onNotify }: {
+export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogin, onAddProvider, onAddHTTPAPI, onSetDefaultAgent, onSetDefaultModel, onChanged, onNotify }: {
   agents: AgentInfo[]; providers: Provider[]; profile: string; modelLists: ModelProvider[] | null;
-  onLogin: (provider: string) => void; onAddProvider: () => void;
+  onLogin: (provider: string) => void; onAddProvider: () => void; onAddHTTPAPI: () => void;
   onSetDefaultAgent: (name: string) => Promise<void>; onSetDefaultModel: (name: string, model: string) => Promise<void>;
   onChanged: () => Promise<void>; onNotify: (message: string) => void;
 }) {
@@ -177,6 +177,17 @@ export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogi
   };
   const display = (name: string) => agents.find(a => a.name === name)?.display_name || name;
   const sorted = [...agents].sort((a,b) => (a.display_order ?? 0) - (b.display_order ?? 0) || a.name.localeCompare(b.name));
+  const llmProviders = providers.filter(p => p.protocol !== "http");
+  const httpProviders = providers.filter(p => p.protocol === "http");
+  const keyMenu = (p: Provider) => {
+    const keys = p.keys ?? [];
+    return <AccountMenu label={p.label || p.name} noun="keys" addLabel={p.key_set ? "Add another key" : "Add a key"} trigger={p.key_set ? (p.key_hint ? `…${p.key_hint}` : "Key set") : "No key"} disabled={!!busy} removing={busy}
+      addForm={done => <InlineKeyInput fill label={`${p.label || p.name} API key`} seal={key => api.providerKey(p.name, profile, key)}
+        onSealed={() => void onChanged()} open onOpenChange={o => { if (!o) done(); }} />}
+      accounts={keys.map(k => ({ name: p.name, kind: "api_key", health: "ok", active: k.active, account: k.hint }))}
+      onUse={hint => void act(p.name, () => api.useProviderKey(p.name, profile, hint))}
+      onRemove={entry => { if (window.confirm(`Remove the key ending …${entry.account} from ${p.name}?`)) void act(p.name, () => api.removeProviderKey(p.name, profile, entry.account ?? "")); }} />;
+  };
   return <div className="space-y-6">
     <section className="rounded-[2px] border border-line bg-surface">
       <div className="flex items-center justify-between gap-2 border-b border-line px-5 py-2">
@@ -185,20 +196,14 @@ export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogi
           <Plus className="h-5 w-5" /> Custom provider
         </button>
       </div>
-      <div className="divide-y divide-line">{providers.map(p => {
+      <div className="divide-y divide-line">{llmProviders.map(p => {
         const signIn = p.agents.some(a => a.credentials?.includes("sign-in"));
-        const keys = p.keys ?? [];
         const accounts: AuthEntry[] = p.sign_ins.map(a => ({ name: p.name, kind: "oauth", health: a.health, active: a.active, ...(a.account ? {account: a.account} : {}), ...(a.agents[0] ? {adapter: a.agents[0]} : {}) }));
         return <div key={p.name} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
           <div className="flex min-w-0 items-center gap-2.5"><AgentIcon agent={p.name} className="h-5 w-5 shrink-0" /><div className="min-w-0"><div className="flex items-baseline gap-2 text-ui-body font-medium">{p.label || p.name} {p.custom && <span className="text-ink-3">· custom</span>}{p.key_url && <a href={p.key_url} target="_blank" rel="noreferrer" className="whitespace-nowrap text-ui-meta font-normal text-ink-3">Get a key ↗</a>}</div>
           <div className="text-ui-meta text-ink-3">{p.agents.map(a => display(a.name)).join(", ") || "No compatible agents"}</div></div></div>
           <div className="relative flex items-center gap-3 max-sm:w-full max-sm:gap-2">
-            <AccountMenu label={p.label || p.name} noun="keys" addLabel={p.key_set ? "Add another key" : "Add a key"} trigger={p.key_set ? (p.key_hint ? `…${p.key_hint}` : "Key set") : "No key"} disabled={!!busy} removing={busy}
-              addForm={done => <InlineKeyInput fill label={`${p.label || p.name} API key`} seal={key => api.providerKey(p.name, profile, key)}
-                onSealed={() => void onChanged()} open onOpenChange={o => { if (!o) done(); }} />}
-              accounts={keys.map(k => ({ name: p.name, kind: "api_key", health: "ok", active: k.active, account: k.hint }))}
-              onUse={hint => void act(p.name, () => api.useProviderKey(p.name, profile, hint))}
-              onRemove={entry => { if (window.confirm(`Remove the key ending …${entry.account} from ${p.name}?`)) void act(p.name, () => api.removeProviderKey(p.name, profile, entry.account ?? "")); }} />
+            {keyMenu(p)}
             {signIn && (accounts.length ? <AccountMenu label={p.label || p.name} accounts={accounts} disabled={!!busy} removing={busy} onUse={account => void act(p.name, () => api.useProviderSignIn(p.name, profile, account, accounts.find(a => a.account === account)?.adapter))} onAdd={() => onLogin(p.name)} onRemove={entry => { if (window.confirm(`Remove sign-in ${entry.account || p.name}?`)) void act(p.name, () => api.removeProviderSignIn(p.name, profile, entry.account, entry.adapter)); }} /> : <button type="button" onClick={() => onLogin(p.name)} className="ui-button-secondary whitespace-nowrap bg-bg px-3.5 max-sm:flex-1">Sign in</button>)}
             {p.custom && <button type="button" aria-label={`Remove provider ${p.name}`} disabled={!!busy} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-err-line hover:bg-err-bg hover:text-err disabled:opacity-45" onClick={() => { if (window.confirm(`Remove provider ${p.name}?`)) void act(p.name, () => api.removeProvider(p.name, profile)); }}><Trash2 className="h-5 w-5" /></button>}
           </div>
@@ -206,9 +211,36 @@ export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogi
       })}</div>
     </section>
     <section className="rounded-[2px] border border-line bg-surface">
+      <div className="flex items-center justify-between gap-2 border-b border-line px-5 py-2">
+        <h2 className="text-ui-section font-medium">HTTP APIs</h2>
+        <button type="button" onClick={onAddHTTPAPI} className="inline-flex ui-button-secondary items-center gap-1.5 bg-bg px-3.5">
+          <Plus className="h-5 w-5" /> Add
+        </button>
+      </div>
+      {httpProviders.length === 0 ? (
+        <div className="px-5 py-3 text-ui-meta text-ink-3">No HTTP APIs configured.</div>
+      ) : (
+        <div className="divide-y divide-line">{httpProviders.map(p => (
+          <div key={p.name} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+            <div className="min-w-0">
+              <div className="text-ui-body font-medium">{p.name}</div>
+              <div className="flex flex-wrap items-center gap-x-2 text-ui-meta text-ink-3">
+                <span className="truncate font-mono">{p.hosts?.join(", ") || p.base_url}</span>
+                {p.key_env && <span className="font-mono">· {p.key_env}</span>}
+              </div>
+            </div>
+            <div className="relative flex items-center gap-3 max-sm:w-full max-sm:gap-2">
+              {keyMenu(p)}
+              <button type="button" aria-label={`Remove HTTP API ${p.name}`} disabled={!!busy} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-err-line hover:bg-err-bg hover:text-err disabled:opacity-45" onClick={() => { if (window.confirm(`Remove HTTP API ${p.name}?`)) void act(p.name, () => api.removeProvider(p.name, profile)); }}><Trash2 className="h-5 w-5" /></button>
+            </div>
+          </div>
+        ))}</div>
+      )}
+    </section>
+    <section className="rounded-[2px] border border-line bg-surface">
       <div className="border-b border-line px-5 py-2"><h2 className="text-ui-section font-medium">Agents</h2></div>
       <div className="divide-y divide-line">{sorted.map(agent => {
-      const usable = providers.filter(p => p.agents.some(a => a.name === agent.name));
+      const usable = llmProviders.filter(p => p.agents.some(a => a.name === agent.name));
       const route = agent.credential;
       const provider = usable.find(p => p.name === route?.provider);
       const routeLabel = [

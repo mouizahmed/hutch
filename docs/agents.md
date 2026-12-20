@@ -137,6 +137,21 @@ hutch auth provider rm gateway
 
 Vercel AI Gateway, DeepSeek and LiteLLM can be configured as custom providers. OpenRouter is built in. Choose a base URL for a protocol the agent supports. Pi requires `--model` with a custom provider; Hutch adds a `hutch-<name>` entry to `~/.pi/agent/models.json`. Antigravity accepts only Google and refuses custom providers.
 
+### HTTP APIs (`protocol: http`)
+
+Seal keys for non-LLM HTTPS APIs (such as Stripe, Resend, or Linear REST) as custom providers with `--protocol http`:
+
+```sh
+hutch auth provider add stripe --protocol http --base-url https://api.stripe.com [--header Authorization] [--env STRIPE_API_KEY] [--profile work]
+hutch auth provider ls --profile work
+hutch auth set stripe --profile work          # rotate key (existing keys stay for auth use --key)
+hutch auth provider rm stripe --profile work
+```
+
+Running boxes granted the provider (for example via `work:*` or `work:provider/stripe`) receive `<ENV>=<placeholder>` and `<NAME>_BASE_URL=<base url>` in `/etc/hutch/env`. `--env` defaults to `<NAME>_API_KEY` with the name upper-cased (`-` and `.` become `_`). Adding, rotating, or removing a key updates `/etc/hutch/env` on running boxes without a restart. The keys proxy swaps the placeholder only on requests to the base URL's host, in the configured header (`Authorization: Bearer` by default).
+
+`http` providers are never agent providers: they are rejected by `--provider` and agent defaults, and they do not appear in any agent's usable-provider list or model lists. They appear in their own **HTTP APIs** group on **Agents → Providers** in the console, in `GET /v1/providers` (with `protocol`, `hosts`, and `key_env`, never the key), and in `hutch_list_providers` in MCP.
+
 ### Which boxes get which logins
 
 `credentials` decides which logins a project's boxes get; agent grants can also grant keys for their native providers, and custom providers use `provider/<name>`. Provider credentials come from the box's profile; `["*"]`, the default, means all of them. A project can ask for less in its `hutch.toml`; it can't grant itself more than your own config allows. See [configuration](configuration.md#grants).

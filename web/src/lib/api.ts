@@ -724,7 +724,7 @@ export interface AuthEntry {
 
 export interface Provider {
   name: string; label?: string; custom?: boolean; key_set: boolean; key_hint?: string; keys?: Array<{ hint: string; active: boolean }>; key_url?: string;
-  base_url?: string; protocol?: string;
+  base_url?: string; protocol?: string; key_env?: string; hosts?: string[];
   sign_ins: Array<{ account?: string; agents: string[]; active: boolean; health: string }>;
   agents: Array<{ name: string; native: boolean; credentials?: string[] }>;
   default_for: string[];
@@ -738,8 +738,9 @@ export interface AuthSetBody {
   kind: "api_key" | "provider";
   api_key: string;
   base_url?: string | undefined;
-  protocol?: "anthropic" | "openai" | undefined;
+  protocol?: "anthropic" | "openai" | "http" | undefined;
   header?: string | undefined;
+  env?: string | undefined;
 }
 
 /** An adapter the OAuth wizard can log in; flow is unset when it needs the OAuth settings filled in. */

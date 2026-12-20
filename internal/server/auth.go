@@ -201,6 +201,10 @@ func (s *Server) accountMeta(profile, name, account string) (authMeta, error) {
 	return m, json.Unmarshal(p.content, &m)
 }
 
+func httpProviderEnvPrefix(name string) string {
+	return strings.ToUpper(strings.NewReplacer("-", "_", ".", "_").Replace(name))
+}
+
 // customProviderRecord checks the custom provider to seal and says how: every
 // error it returns is the caller's to fix.
 func customProviderRecord(p api.ProviderAddParams) (authRecord, error) {
@@ -231,13 +235,62 @@ func customProviderRecord(p api.ProviderAddParams) (authRecord, error) {
 	rec.Hosts = []string{host}
 	switch rec.Protocol {
 	case "anthropic":
+		if strings.TrimSpace(p.Env) != "" {
+			return authRecord{}, errors.New("--env is only supported for protocol http")
+		}
 		rec.Env, rec.Header = "ANTHROPIC_API_KEY", cmp.Or(rec.Header, "X-Api-Key")
 	case "openai":
+		if strings.TrimSpace(p.Env) != "" {
+			return authRecord{}, errors.New("--env is only supported for protocol http")
+		}
 		rec.Env = "OPENAI_API_KEY"
+	case "http":
+		prefix := httpProviderEnvPrefix(name)
+		baseEnv := prefix + "_BASE_URL"
+		if !agents.ValidEnvName(baseEnv) {
+			return authRecord{}, fmt.Errorf("provider name %q does not form a valid env var name", name)
+		}
+		env := cmp.Or(strings.TrimSpace(p.Env), prefix+"_API_KEY")
+		if !agents.ValidEnvName(env) {
+			return authRecord{}, fmt.Errorf("invalid env name %q", env)
+		}
+		if env == baseEnv {
+			return authRecord{}, fmt.Errorf("env name %q conflicts with %s", env, baseEnv)
+		}
+		rec.Env = env
 	default:
-		return authRecord{}, fmt.Errorf("provider requires --protocol anthropic or openai, got %q", rec.Protocol)
+		return authRecord{}, fmt.Errorf("provider requires --protocol anthropic, openai or http, got %q", rec.Protocol)
 	}
 	return rec, nil
+}
+
+// httpProviderEnv returns KEY=VALUE lines (placeholders and base URLs) for the
+// protocol "http" custom providers granted by creds. Caller holds keysMu.
+func (s *Server) httpProviderEnv(creds []string) ([]string, error) {
+	profile := keys.GrantProfile(creds)
+	if profile == "" {
+		return nil, nil
+	}
+	recs, err := s.authRecords(profile)
+	if err != nil {
+		return nil, err
+	}
+	var lines []string
+	for _, r := range recs {
+		if r.Kind != "provider" || r.Protocol != "http" || !keys.Granted(creds, r.grantLogin()) {
+			continue
+		}
+		secs, err := s.authSecrets(profile, r.ID)
+		if err != nil {
+			return nil, err
+		}
+		if len(secs) == 0 || len(secs[0].Placeholders) == 0 {
+			continue
+		}
+		name := strings.TrimPrefix(r.ID, "provider/")
+		lines = append(lines, r.Env+"="+secs[0].Placeholders[0], httpProviderEnvPrefix(name)+"_BASE_URL="+r.BaseURL)
+	}
+	return lines, nil
 }
 
 // storeProvider seals the key for rec, a custom provider, in its profile, and
