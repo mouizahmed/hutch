@@ -87,26 +87,12 @@ export function SealAuthModal({
             autoFocus
           />
         </div>
-        {isHTTP ? (
-          <div>
-            <label className={label} htmlFor="auth-url">
-              Base URL
-            </label>
-            <input
-              id="auth-url"
-              value={baseURL}
-              onChange={(e) => setBaseURL(e.target.value)}
-              placeholder="e.g. https://api.stripe.com"
-              className={field}
-              inputMode="url"
-            />
-          </div>
-        ) : (
-          <div className="grid gap-4 sm:grid-cols-[160px_minmax(0,1fr)]">
+        <div className={isHTTP ? "" : "grid gap-4 sm:grid-cols-[160px_minmax(0,1fr)]"}>
+          {!isHTTP && (
             <div>
               <label className={label}>Protocol</label>
               <PixelSelect
-                value={protocol === "http" ? "openai" : protocol}
+                value={protocol}
                 onChange={setProtocol}
                 ariaLabel="Protocol"
                 options={[
@@ -115,21 +101,21 @@ export function SealAuthModal({
                 ]}
               />
             </div>
-            <div>
-              <label className={label} htmlFor="auth-url">
-                Base URL
-              </label>
-              <input
-                id="auth-url"
-                value={baseURL}
-                onChange={(e) => setBaseURL(e.target.value)}
-                placeholder="e.g. https://openrouter.ai/api/v1"
-                className={field}
-                inputMode="url"
-              />
-            </div>
+          )}
+          <div>
+            <label className={label} htmlFor="auth-url">
+              Base URL
+            </label>
+            <input
+              id="auth-url"
+              value={baseURL}
+              onChange={(e) => setBaseURL(e.target.value)}
+              placeholder={isHTTP ? "e.g. https://api.stripe.com" : "e.g. https://openrouter.ai/api/v1"}
+              className={field}
+              inputMode="url"
+            />
           </div>
-        )}
+        </div>
         <div className={isHTTP ? "grid gap-4 sm:grid-cols-2" : ""}>
           <div>
             <label className={label} htmlFor="auth-header">
