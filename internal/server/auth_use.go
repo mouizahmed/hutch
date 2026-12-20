@@ -154,6 +154,7 @@ func (s *Server) useAccount(ctx context.Context, profile, agent, account string)
 		// inactive sign-in wasn't refreshed, so it may be due.
 		s.checkProactiveRefreshes(ctx)
 		s.pushLiveSwitch(ctx, profile, agent)
+		s.recordProfileSignInModels(ctx, profile, agent)
 		return api.AuthUseResult{Profile: profile, Restart: []api.Thread{}}, nil
 	}
 	threads, err := s.rewriteAuthBoxes(ctx, profile, agent)

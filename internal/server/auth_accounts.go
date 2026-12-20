@@ -155,7 +155,11 @@ func (s *Server) activateSignIn(prof, agent string, next *storedLogin, drop bool
 		return err
 	}
 	maps.Copy(put, signInParts(prof, agent, primaryAccount, projection))
-	return s.moveSignIns(prof, put, signInPartNames(prof, agent, next.slot))
+	del := signInPartNames(prof, agent, next.slot)
+	if cur != nil && drop {
+		del = append(del, signInModelsPart(prof, agent, cur.label))
+	}
+	return s.moveSignIns(prof, put, del)
 }
 
 // takePlaceholders gives each of next's secrets the placeholders of from's
@@ -233,7 +237,8 @@ func (s *Server) rmSignIn(prof, agent, label string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return true, s.moveSignIns(prof, nil, signInPartNames(prof, agent, in.slot))
+	del := append(signInPartNames(prof, agent, in.slot), signInModelsPart(prof, agent, in.label))
+	return true, s.moveSignIns(prof, nil, del)
 }
 
 // claudeAccountMoves approves, for Claude Code, going on with a conversation

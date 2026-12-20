@@ -330,10 +330,142 @@ func TestModelListsSignedInList(t *testing.T) {
 		t.Fatalf("before = %v", ids)
 	}
 	data, _ := json.Marshal(signInModels{At: time.Now(), IDs: []string{"gemini-helium-high"}})
-	if _, _, err := s.store.putLayerPart(signInModelsPart(defaultProfile, "agy"), -1, data); err != nil {
+	if _, _, err := s.store.putLayerPart(signInModelsPart(defaultProfile, "agy", ""), -1, data); err != nil {
 		t.Fatal(err)
 	}
 	if ids := agy(); ids[0] != "gemini-helium-high" || slices.Contains(ids, "gemini-4-argon-low") {
 		t.Fatalf("signed in = %v", ids)
+	}
+}
+
+// Sign-in model lists are keyed by account: switching accounts immediately
+// switches the list, removing a sign-in deletes its list, and renaming or
+// deleting a profile moves or cleans up its lists.
+func TestSignInModelsPerAccountAndCleanup(t *testing.T) {
+	s := newTestServer(t)
+	ctx := t.Context()
+
+	if _, _, err := s.store.putLayerPart(agentModelsPrefix+"agy", -1, []byte(`["gemini-4-argon-low"]`)); err != nil {
+		t.Fatal(err)
+	}
+	storeAgyLogin := func(prof, slot, email string) {
+		t.Helper()
+		parts := signInParts(prof, "agy", slot, &storedLogin{
+			meta: authMeta{Account: email, Updated: time.Now().UTC()},
+		})
+		for name, content := range parts {
+			if _, _, err := s.store.putLayerPart(name, -1, content); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	storeList := func(prof, email string, ids []string) {
+		t.Helper()
+		data, _ := json.Marshal(signInModels{At: time.Now(), IDs: ids})
+		if _, _, err := s.store.putLayerPart(signInModelsPart(prof, "agy", email), -1, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	agyIDs := func(prof string) []string {
+		t.Helper()
+		res, err := s.modelLists(ctx, prof)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range res.Lists {
+			if l.Name == "agy" {
+				var ids []string
+				for _, m := range l.Models {
+					ids = append(ids, m.ID)
+				}
+				return ids
+			}
+		}
+		t.Fatal("no agy list")
+		return nil
+	}
+
+	// Two accounts on defaultProfile: alice has a recorded list, bob does not.
+	storeAgyLogin(defaultProfile, primaryAccount, "alice@example.com")
+	storeAgyLogin(defaultProfile, accountSlot("bob@example.com"), "bob@example.com")
+	storeList(defaultProfile, "alice@example.com", []string{"gemini-helium-alice"})
+
+	if ids := agyIDs(defaultProfile); ids[0] != "gemini-helium-alice" {
+		t.Fatalf("alice active = %v", ids)
+	}
+
+	// Switching to bob immediately falls back to template instead of keeping alice's list.
+	if _, err := s.useAccount(ctx, defaultProfile, "agy", "bob@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if ids := agyIDs(defaultProfile); ids[0] != "gemini-4-argon-low" || slices.Contains(ids, "gemini-helium-alice") {
+		t.Fatalf("bob active without list = %v", ids)
+	}
+
+	// Once bob has a list, switching back and forth picks each account's list immediately.
+	storeList(defaultProfile, "bob@example.com", []string{"gemini-helium-bob"})
+	if ids := agyIDs(defaultProfile); ids[0] != "gemini-helium-bob" {
+		t.Fatalf("bob active with list = %v", ids)
+	}
+	if _, err := s.useAccount(ctx, defaultProfile, "agy", "alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if ids := agyIDs(defaultProfile); ids[0] != "gemini-helium-alice" {
+		t.Fatalf("back to alice = %v", ids)
+	}
+
+	// Removing bob (inactive) deletes bob's list and keeps alice's.
+	if err := s.removeSignIn(ctx, defaultProfile, "agy", "bob@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if m := s.storedSignInModels(defaultProfile, "agy", "bob@example.com"); len(m.IDs) != 0 {
+		t.Fatalf("bob's list survived removal: %+v", m)
+	}
+	if m := s.storedSignInModels(defaultProfile, "agy", "alice@example.com"); len(m.IDs) == 0 {
+		t.Fatalf("alice's list was deleted when removing bob")
+	}
+
+	// Removing alice (the last sign-in) deletes alice's list too.
+	if err := s.removeSignIn(ctx, defaultProfile, "agy", ""); err != nil {
+		t.Fatal(err)
+	}
+	if m := s.storedSignInModels(defaultProfile, "agy", "alice@example.com"); len(m.IDs) != 0 {
+		t.Fatalf("alice's list survived removal: %+v", m)
+	}
+
+	// Profile rename moves the list; profile delete removes it.
+	if _, err := s.profileCreate(ctx, mustJSON(api.ProfileParams{Name: "work"}), nil); err != nil {
+		t.Fatal(err)
+	}
+	storeAgyLogin("work", primaryAccount, "work@example.com")
+	storeList("work", "work@example.com", []string{"gemini-helium-work"})
+	if _, err := s.profileUpdate(ctx, mustJSON(api.ProfileParams{Name: "work", Rename: "corp"}), nil); err != nil {
+		t.Fatal(err)
+	}
+	if m := s.storedSignInModels("work", "agy", "work@example.com"); len(m.IDs) != 0 {
+		t.Fatalf("old profile list survived rename: %+v", m)
+	}
+	if ids := agyIDs("corp"); ids[0] != "gemini-helium-work" {
+		t.Fatalf("renamed profile list = %v", ids)
+	}
+	if err := s.removeProfile(ctx, "corp"); err != nil {
+		t.Fatal(err)
+	}
+	if m := s.storedSignInModels("corp", "agy", "work@example.com"); len(m.IDs) != 0 {
+		t.Fatalf("deleted profile list survived removeProfile: %+v", m)
+	}
+}
+
+func TestModelsCacheSignInInFlight(t *testing.T) {
+	var c modelsCache
+	if !c.startSignInList("k") {
+		t.Fatal("first startSignInList returned false")
+	}
+	if c.startSignInList("k") {
+		t.Fatal("duplicate startSignInList returned true")
+	}
+	c.finishSignInList("k")
+	if !c.startSignInList("k") {
+		t.Fatal("startSignInList after finish returned false")
 	}
 }

@@ -131,6 +131,9 @@ func (m *moveBoxes) exec(_ context.Context, raw json.RawMessage, out *rpc.Out) (
 		m.stopped = append(m.stopped, p.ID)
 		return rpc.ExitCode(0), nil
 	}
+	if len(p.Argv) >= 4 && p.Argv[0] == "bash" && p.Argv[1] == "-o" { // background sign-in model listing
+		return rpc.ExitCode(0), nil
+	}
 	if len(p.Argv) < 4 { // which command there is
 		return rpc.ExitCode(0), nil
 	}

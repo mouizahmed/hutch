@@ -375,6 +375,9 @@ func (s *Server) applyUserLayer(ctx context.Context, w *workerConn, box string, 
 	if err := s.writeGitHub(ctx, w, box, true, proxied); err != nil {
 		return fmt.Errorf("write the GitHub account of %s: %w", box, err)
 	}
+	if proxied {
+		s.recordBoxSignInModels(w, box)
+	}
 	return nil
 }
 
@@ -577,13 +580,16 @@ func (s *Server) refreshLogins(ctx context.Context, w *workerConn, box string) (
 // writeLogins points a box at its keys proxy and makes its login files those of
 // the profile it's in. Writes to one box are ordered, so the last one has its
 // latest profile.
-func (s *Server) writeLogins(ctx context.Context, w *workerConn, box string) error {
+func (s *Server) writeLogins(ctx context.Context, w *workerConn, box string) (err error) {
 	var changed bool
 	unlock := s.loginWrites.lock(box)
 	defer func() {
 		unlock()
 		if changed {
 			s.pushKeys(context.WithoutCancel(ctx), nil)
+		}
+		if err == nil {
+			s.recordBoxSignInModels(w, box)
 		}
 	}()
 	creds, err := s.store.boxCredentials(box)

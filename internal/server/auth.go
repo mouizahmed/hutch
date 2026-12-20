@@ -315,7 +315,13 @@ func (s *Server) removeSignIn(ctx context.Context, prof, agent, account string) 
 	}
 	if err == nil && !done {
 		// It's the only sign-in.
-		err = s.moveSignIns(prof, nil, signInPartNames(prof, agent, primaryAccount))
+		del := signInPartNames(prof, agent, primaryAccount)
+		if cur, cerr := s.loadSignIn(prof, agent, primaryAccount); cerr == nil && cur != nil {
+			del = append(del, signInModelsPart(prof, agent, cur.label))
+		} else {
+			del = append(del, signInModelsPart(prof, agent, ""))
+		}
+		err = s.moveSignIns(prof, nil, del)
 	}
 	s.keysMu.Unlock()
 	if err != nil {
@@ -327,6 +333,9 @@ func (s *Server) removeSignIn(ctx context.Context, prof, agent, account string) 
 		s.pushSelectedAuth(ctx, prof, agent)
 	} else {
 		s.pushLiveSwitch(ctx, prof, agent)
+	}
+	if done {
+		s.recordProfileSignInModels(ctx, prof, agent)
 	}
 	return nil
 }
@@ -1018,6 +1027,9 @@ func (s *Server) storeHostOAuthToken(ctx context.Context, sess *oauthSession, to
 	} else if !selects {
 		s.pushLogin(ctx, prof, a.Name)
 		s.pushAuthEnv(ctx, profLogin(prof, a.Name))
+	}
+	if slot == primaryAccount {
+		s.recordProfileSignInModels(ctx, prof, id)
 	}
 	return api.AuthEntry{
 		Name:      id,

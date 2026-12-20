@@ -39,8 +39,28 @@ const (
 )
 
 type modelsCache struct {
-	mu sync.Mutex
-	m  map[string]cachedModels
+	mu       sync.Mutex
+	m        map[string]cachedModels
+	inFlight map[string]bool
+}
+
+func (c *modelsCache) startSignInList(key string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.inFlight[key] {
+		return false
+	}
+	if c.inFlight == nil {
+		c.inFlight = map[string]bool{}
+	}
+	c.inFlight[key] = true
+	return true
+}
+
+func (c *modelsCache) finishSignInList(key string) {
+	c.mu.Lock()
+	delete(c.inFlight, key)
+	c.mu.Unlock()
 }
 
 type cachedModels struct {
@@ -189,9 +209,11 @@ func (s *Server) modelListsLocked(prof string, set agents.Set) ([]api.ModelList,
 				// provider with it, so the list is the agent's as signed in, else the
 				// template's or the adapter's.
 				l := base(a.Name, "oauth")
-				if ids := s.storedSignInModels(prof, a.Name).IDs; len(ids) > 0 {
-					l.Source, l.Note = "agent", ""
-					l.Models = append(tagModels(ids, l.Agents), tagModels(a.Models, l.Agents)...)
+				if label, ok := s.activeSignInLabel(prof, a.Name); ok {
+					if ids := s.storedSignInModels(prof, a.Name, label).IDs; len(ids) > 0 {
+						l.Source, l.Note = "agent", ""
+						l.Models = append(tagModels(ids, l.Agents), tagModels(a.Models, l.Agents)...)
+					}
 				}
 				add(l, nil)
 			}
@@ -376,8 +398,25 @@ type signInModels struct {
 	IDs []string  `json:"ids"`
 }
 
-func signInModelsPart(profile, agent string) string {
-	return agentModelsPrefix + profile + "/" + agent
+func signInModelsSlot(label string) string {
+	if label == "" {
+		return primaryAccount
+	}
+	return accountSlot(label)
+}
+
+func signInModelsPart(profile, agent, label string) string {
+	return profileParts(profile) + "models/" + agent + "/" + signInModelsSlot(label)
+}
+
+// activeSignInLabel returns the active sign-in's account label, and whether one
+// is stored. Called with keysMu held.
+func (s *Server) activeSignInLabel(profile, agent string) (string, bool) {
+	in, err := s.loadSignIn(profile, agent, primaryAccount)
+	if err != nil || in == nil {
+		return "", false
+	}
+	return in.label, true
 }
 
 // recordSignInModels lists agent's models in box as its sign-in offers them,
@@ -385,37 +424,107 @@ func signInModelsPart(profile, agent string) string {
 // has no sign-in, and hutchd never calls a provider with one, so a box that
 // does is the only place the list comes from. It runs in the background.
 func (s *Server) recordSignInModels(w *workerConn, box, agent string) {
+	if w == nil || box == "" {
+		return
+	}
 	set, err := s.adapters()
 	a := set[agent]
 	if err != nil || a == nil || a.SignInListModels == "" {
 		return
 	}
 	prof := s.boxProfile(box)
-	if prof == "" || s.storedSignInModels(prof, agent).At.After(time.Now().Add(-signInModelsAge)) {
+	if prof == "" {
 		return
 	}
 	if creds, err := s.store.boxCredentials(box); err != nil || !keys.Granted(creds, profLogin(prof, agent)) {
 		return
 	}
-	if uses, err := s.usesSignIn(prof, a, signInProvider(a)); err != nil || !uses {
+	s.keysMu.Lock()
+	uses, err := s.usesSignIn(prof, a, signInProvider(a))
+	label, ok := "", false
+	if err == nil && uses {
+		label, ok = s.activeSignInLabel(prof, agent)
+	}
+	fresh := ok && s.storedSignInModels(prof, agent, label).At.After(time.Now().Add(-signInModelsAge))
+	s.keysMu.Unlock()
+	if !ok || fresh {
+		return
+	}
+	part := signInModelsPart(prof, agent, label)
+	if !s.models.startSignInList(part) {
 		return
 	}
 	go func() {
+		defer s.models.finishSignInList(part)
 		ids, err := s.runModelList(context.Background(), w, box, a.SignInListModels)
 		if err != nil || len(ids) == 0 {
 			log.Printf("models: %s's sign-in list in %s: %v (%d listed)", agent, box, err, len(ids))
 			return
 		}
+		s.keysMu.Lock()
+		curLabel, stillOK := s.activeSignInLabel(prof, agent)
+		if !stillOK || curLabel != label {
+			s.keysMu.Unlock()
+			return
+		}
 		data, _ := json.Marshal(signInModels{At: time.Now(), IDs: ids})
-		if _, _, err := s.store.putLayerPart(signInModelsPart(prof, agent), -1, data); err != nil {
+		_, _, err = s.store.putLayerPart(part, -1, data)
+		s.keysMu.Unlock()
+		if err != nil {
 			log.Printf("models: store %s's sign-in list: %v", agent, err)
 		}
 	}()
 }
 
-func (s *Server) storedSignInModels(profile, agent string) signInModels {
+// recordBoxSignInModels starts recordSignInModels for every agent with a
+// sign-in model list command that box is granted.
+func (s *Server) recordBoxSignInModels(w *workerConn, box string) {
+	if w == nil || box == "" {
+		return
+	}
+	set, err := s.adapters()
+	if err != nil {
+		return
+	}
+	for _, a := range set.Sorted() {
+		if a.SignInListModels != "" {
+			s.recordSignInModels(w, box, a.Name)
+		}
+	}
+}
+
+// recordProfileSignInModels finds one running proxied box on prof that is
+// granted agent's login and starts recordSignInModels on it.
+func (s *Server) recordProfileSignInModels(ctx context.Context, prof, agent string) {
+	set, err := s.adapters()
+	if err != nil || set[agent] == nil || set[agent].SignInListModels == "" {
+		return
+	}
+	boxes, err := s.store.boxes()
+	if err != nil {
+		return
+	}
+	login := profLogin(prof, agent)
+	for _, b := range boxes {
+		if b.State != api.BoxRunning {
+			continue
+		}
+		creds, err := s.store.boxCredentials(b.ID)
+		if err != nil || !keys.Granted(creds, login) {
+			continue
+		}
+		w, err := s.worker(b.Worker)
+		if err != nil || !s.proxied(ctx, w, b.ID) {
+			continue
+		}
+		s.recordSignInModels(w, b.ID, agent)
+		return
+	}
+}
+
+func (s *Server) storedSignInModels(profile, agent, label string) signInModels {
 	var m signInModels
-	if p, err := s.store.layerPart(signInModelsPart(profile, agent)); err == nil {
+	if p, err := s.store.layerPart(signInModelsPart(profile, agent, label)); err == nil {
 		_ = json.Unmarshal(p.content, &m)
 	}
 	return m
