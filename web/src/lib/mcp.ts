@@ -73,3 +73,10 @@ export function splitArgs(raw: string): string[] {
   if (started) out.push(cur);
   return out;
 }
+
+/** Joins arguments into a line splitArgs reads back, quoting those with spaces or quotes. */
+export function joinArgs(args: string[]): string {
+  return args
+    .map((a) => (a !== "" && !/[\s"']/.test(a) ? a : a.includes('"') ? `'${a}'` : `"${a}"`))
+    .join(" ");
+}

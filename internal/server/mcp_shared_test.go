@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -479,5 +480,34 @@ func TestSharedMCPStdioKeyHostsAndHeaders(t *testing.T) {
 	}
 	if !slices.Equal(l.Headers, []string{"X-Subscription-Token"}) {
 		t.Fatalf("headers = %v; want [X-Subscription-Token]", l.Headers)
+	}
+}
+
+func TestSharedMCPPutBlankSecretKeepsSaved(t *testing.T) {
+	s := newTestSharedMCPServer(t)
+	ctx := t.Context()
+	put := func(h map[string]string) []keys.Secret {
+		t.Helper()
+		if _, err := s.mcpSharedPut(ctx, api.MCPPutParams{Name: "x", URL: "https://x.example/mcp", Headers: h}); err != nil {
+			t.Fatal(err)
+		}
+		secs, err := s.sharedMCPSecrets("default", "x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return secs
+	}
+	put(map[string]string{"A": "hutch_test_a_value_1234567890", "B": "hutch_test_b_value_1234567890"})
+	secs := put(map[string]string{"A": "", "C": "hutch_test_c_value_1234567890"})
+	got := map[string]string{}
+	for _, sec := range secs {
+		got[sec.Key] = sec.Real
+	}
+	want := map[string]string{"headers.A": "hutch_test_a_value_1234567890", "headers.C": "hutch_test_c_value_1234567890"}
+	if !maps.Equal(got, want) {
+		t.Fatalf("secrets = %v, want %v", got, want)
+	}
+	if secs := put(nil); len(secs) != 2 {
+		t.Fatalf("omitted headers dropped secrets: %v", secs)
 	}
 }

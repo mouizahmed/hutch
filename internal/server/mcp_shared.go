@@ -260,8 +260,14 @@ func (s *Server) mcpSharedPut(ctx context.Context, p api.MCPPutParams) (api.MCPS
 		}
 	} else {
 		for k, v := range incoming {
-			if k != "" && v != "" {
-				newSecs = append(newSecs, upsertSecret(oldSecs, prefix+"."+k, v))
+			if k == "" {
+				continue
+			}
+			key := prefix + "." + k
+			if v != "" {
+				newSecs = append(newSecs, upsertSecret(oldSecs, key, v))
+			} else if i := slices.IndexFunc(oldSecs, func(o keys.Secret) bool { return o.Key == key }); i >= 0 {
+				newSecs = append(newSecs, oldSecs[i]) // a blank value keeps the saved secret
 			}
 		}
 	}
