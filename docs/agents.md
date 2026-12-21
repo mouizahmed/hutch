@@ -210,9 +210,20 @@ Some fields are secret but can't be swapped, such as Codex's `oauth.client_secre
 
 ### MCP servers with OAuth
 
-An MCP server's own OAuth sign-in is separate from the agent's login. Sign in with the agent inside the box; your computer's keychain and token caches aren't copied. The tokens stay in the box and its snapshots, so copying a signed-in box copies them too, which can break a server that rotates its refresh tokens: sign in separately in boxes that need to be independent.
+Sign in to OAuth MCP servers on `hutchd`, not inside boxes:
 
-A local AWS server like `mcp-proxy-for-aws` needs `uvx` and its own AWS sign-in inside the box; your computer's AWS profile doesn't come with it. Don't put long-lived AWS keys in agent config.
+```sh
+hutch mcp login https://mcp.example.com/mcp --name example
+hutch mcp logout example
+```
+
+`hutchd` acts as the OAuth client (RFC 9728 protected-resource discovery, RFC 8414 authorization-server discovery, dynamic client registration or `--client-id` / `--client-secret`, PKCE, and RFC 8707 `resource` parameter). The CLI listens on a loopback redirect URI (`http://127.0.0.1:<port>/callback`); the web console asks you to paste the redirect URL back.
+
+Real access and refresh tokens stay on `hutchd` under `profile/<p>/mcp-oauth/<name>/primary/` and are never written into boxes or snapshots. Copying a credential profile does not copy MCP sign-ins. When a box is granted `mcp/<name>` (included in the default `["*"]`), the keys proxy injects `Authorization: Bearer <token>` on matching requests—replacing any value the box sent—and scrubs the real token from responses. Requests match the server's published RFC 9728 resource URL with exact host matching (no subdomains) and whole-segment path boundaries (`/mcp` does not match `/mcp-other`).
+
+`hutchd` refreshes tokens ahead of expiry (`min(10m, ttl/2)`) and once on a 401 through the lead machine, so forked boxes never race rotating refresh tokens. When a server returns `invalid_grant`, the proxy stops injecting the token and `hutch doctor`, `hutch auth status`, and the console prompt you to sign in again.
+
+Servers `hutchd` can't sign in to (such as required DPoP or stdio servers with their own login) still sign in inside the box. A local AWS server like `mcp-proxy-for-aws` needs `uvx` and its own AWS sign-in inside the box; your computer's AWS profile doesn't come with it. Don't put long-lived AWS keys in agent config.
 
 ### Check
 

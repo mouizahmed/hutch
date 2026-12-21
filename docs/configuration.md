@@ -40,7 +40,7 @@ hutch config validate                  # check every layer against the schema
 
 Each agent's default model and your default agent are a [credential profile](agents.md#credential-profiles)'s: `hutch auth profile set <name> --default-agent codex --model codex=gpt-6.1-sol`. The `models.<agent>` setting and `default_agent` in your own config, from before profiles, are ignored.
 | `network.allow` | project request | none | Private `host:port` targets boxes may reach |
-| `network.egress` | user, project request | `open` | `open`: any public address; `allowlist`: only `network.domains`, granted login hosts and `network.allow`, through the proxy; `deny`: only granted login hosts and `network.allow` |
+| `network.egress` | user, project request | `open` | `open`: any public address; `allowlist`: only `network.domains`, granted login hosts (including granted `mcp/<name>` hosts) and `network.allow`, through the proxy; `deny`: only granted login hosts (including granted `mcp/<name>` hosts) and `network.allow` |
 | `limits.awake_boxes` | machine, user | `8` | Boxes awake at once; more queue |
 | `machine.registry_mirrors` | machine | none | Docker Hub mirror hosts tried before Docker Hub |
 | `notify.command` | user | none | A command run on events, like an agent waiting for you |

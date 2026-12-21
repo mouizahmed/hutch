@@ -722,6 +722,28 @@ export interface AuthEntry {
   linked?: string[];
 }
 
+export interface MCPOAuthSignIn {
+  name: string;
+  profile: string;
+  endpoint_url: string;
+  resource_url: string;
+  hosts: string[];
+  health: string;
+  expires_at?: string;
+  updated?: string;
+  scope?: string;
+}
+
+export interface MCPOAuthStart {
+  session_id: string;
+  name: string;
+  profile: string;
+  resource_url: string;
+  authorize_url: string;
+  redirect_uri: string;
+  expires_at: string;
+}
+
 export interface Provider {
   name: string; label?: string; custom?: boolean; key_set: boolean; key_hint?: string; keys?: Array<{ hint: string; active: boolean }>; key_url?: string;
   base_url?: string; protocol?: string; key_env?: string; hosts?: string[];
@@ -1624,7 +1646,21 @@ export class HutchAPI {
     return this.request<PublicIdentity>("/v1/keys/identity");
   }
   listProviders(profile: string) {
-    return this.request<{ profile: string; providers: Provider[] }>(`/v1/providers${profileQuery(profile)}`);
+    return this.request<{ profile: string; providers: Provider[]; mcp_sign_ins?: MCPOAuthSignIn[] }>(`/v1/providers${profileQuery(profile)}`);
+  }
+  startMCPOAuth(body: { profile?: string; url: string; name?: string; client_id?: string; client_secret?: string }) {
+    return this.request<MCPOAuthStart>("/v1/mcp/oauth/start", { method: "POST", body: JSON.stringify(body) });
+  }
+  completeMCPOAuth(id: string, callbackURL: string) {
+    return this.request<MCPOAuthSignIn>(`/v1/mcp/oauth/${encodeURIComponent(id)}/complete`, {
+      method: "POST",
+      body: JSON.stringify({ callback_url: callbackURL }),
+    });
+  }
+  logoutMCPOAuth(name: string, profile: string) {
+    return this.request<{ ok: boolean }>(`/v1/mcp/oauth/${encodeURIComponent(name)}${profileQuery(profile)}`, {
+      method: "DELETE",
+    });
   }
   addProvider(body: AuthSetBody) {
     return this.request<Provider>("/v1/providers", { method: "POST", body: JSON.stringify(body) });

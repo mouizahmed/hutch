@@ -116,6 +116,14 @@ func (s *Server) doctorUser(defaultAgent string) []api.Check {
 	} else if len(proxied) > 0 {
 		add("MCP keys", "ok", fmt.Sprintf("%d server(s) have HTTPS targets for token substitution", len(proxied)), "")
 	}
+	// Warn about old in-box MCP OAuth caches left in synced agent files.
+	for _, a := range set.Sorted() {
+		for _, f := range layer.Files[a.Name] {
+			if strings.HasSuffix(f.Path, ".credentials.json") && strings.Contains(string(f.Data), `"mcpOAuth"`) {
+				add("MCP OAuth cache "+a.Name, "warn", "synced "+f.Path+" contains an old in-box mcpOAuth cache", "sign in on hutchd with hutch mcp login <url> instead")
+			}
+		}
+	}
 	for _, a := range set.Sorted() {
 		if a.MCP == nil {
 			continue
@@ -207,6 +215,20 @@ func (s *Server) doctorLogins(set agents.Set, prof, defaultAgent string) []api.C
 	}
 	if len(recs) > 0 {
 		add("providers", "ok", fmt.Sprintf("%d sealed custom provider(s) configured", len(recs)), "")
+	}
+	if mcpRecs, err := s.mcpOAuthRecords(prof); err == nil {
+		for _, r := range mcpRecs {
+			meta, _ := s.mcpOAuthMeta(prof, r.Name)
+			lead := s.mcpOAuthRefreshLead(meta.ExpiresAt, meta.Updated)
+			switch auth.EvaluateHealth("oauth", meta.ExpiresAt, revoked[mcpGrantPrefix+r.Name], now, lead) {
+			case auth.HealthRevoked:
+				add("MCP sign-in "+r.Name, "fail", "OAuth refresh was refused by server (invalid_grant): sign in again", "hutch mcp login "+r.EndpointURL+" --name "+r.Name)
+			case auth.HealthExpired:
+				add("MCP sign-in "+r.Name, "warn", "access token expired (will refresh on next use or proactively): sign in again if refresh fails", "hutch mcp login "+r.EndpointURL+" --name "+r.Name)
+			default:
+				add("MCP sign-in "+r.Name, "ok", "signed in on hutchd ("+r.Target+"); boxes get no token", "")
+			}
+		}
 	}
 	return checks
 }

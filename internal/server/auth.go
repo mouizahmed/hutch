@@ -71,6 +71,7 @@ type oauthSession struct {
 	pkceCfg    auth.PKCEConfig
 	pkceSess   *auth.PKCESession
 	expiresAt  time.Time
+	mcpRec     *mcpOAuthRecord
 
 	// A Device Flow started from the web console has a background poller
 	// (cancel stops it); its outcome waits here until the page asks for it.
@@ -1330,6 +1331,7 @@ func (s *Server) checkProactiveRefreshes(ctx context.Context) {
 	}
 	now := time.Now().UTC()
 	for _, prof := range profiles {
+		s.checkProactiveMCPRefreshes(ctx, prof, now)
 		for _, a := range set.Sorted() {
 			if a.TokenURL == "" {
 				continue

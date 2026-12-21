@@ -1282,6 +1282,35 @@ hutch mcp [flags]
 | `--token <string>` | Hutch HTTP API bearer token (default: HUTCH_API_TOKEN) |
 | `--url <string>` | Hutch HTTP API base URL (default: HUTCH_API_URL; if empty, uses local/SSH RPC) |
 
+### hutch mcp login
+
+Sign in to an OAuth MCP server on hutchd (tokens never enter boxes).
+
+```text
+hutch mcp login <url> [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--client-id <string>` | pre-registered OAuth client ID (skips dynamic client registration) |
+| `--client-secret <string>` | pre-registered OAuth client secret |
+| `--name <string>` | server name for grants (default: derived from URL host) |
+| `--no-browser` | print the sign-in URL without opening a browser |
+| `--profile <string>` | credential profile (default: the default profile) |
+| `--scope <string>` | OAuth scopes to request (default: server metadata scopes_supported) |
+
+### hutch mcp logout
+
+Sign out of an OAuth MCP server on hutchd and revoke its tokens.
+
+```text
+hutch mcp logout <name> [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--profile <string>` | credential profile (default: the default profile) |
+
 ### hutch models
 
 List models by provider and the agents that can run them.

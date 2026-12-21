@@ -74,6 +74,14 @@ type Login struct {
 	// holding another sign-in's files then still reaches the active one's
 	// account.
 	SetHeaders map[string]string `json:"set_headers,omitempty"`
+	// ExactHost matches Hosts by exact hostname only (no subdomains), and
+	// matches path prefixes on whole path segments. Used for MCP OAuth sign-ins
+	// on shared hosts such as workers.dev.
+	ExactHost bool `json:"exact_host,omitempty"`
+	// Inject sets Authorization: Bearer <access_token> unconditionally on
+	// matching requests, replacing any value the box sent, and skips the
+	// usage-tracking body wrapper so SSE streams aren't buffered or parsed.
+	Inject bool `json:"inject,omitempty"`
 }
 
 // AuthHeaders are the headers every login's placeholders are swapped in.
@@ -159,9 +167,12 @@ func Norm(key string) string {
 	return strings.NewReplacer("_", "", "-", "").Replace(strings.ToLower(key))
 }
 
-func matchesHost(host, allowed string) bool {
+func matchesHostMode(host, allowed string, exact bool) bool {
 	host = strings.TrimSuffix(strings.ToLower(host), ".")
 	allowed = strings.TrimSuffix(strings.ToLower(allowed), ".")
+	if exact {
+		return host == allowed
+	}
 	return host == allowed || strings.HasSuffix(host, "."+allowed)
 }
 
@@ -185,11 +196,41 @@ func splitTarget(target string) (host, port, prefix string) {
 func (l Login) ForTarget(host, port string) bool {
 	for _, target := range l.Hosts {
 		allowed, wantPort, _ := splitTarget(target)
-		if port == wantPort && matchesHost(host, allowed) {
+		if port == wantPort && matchesHostMode(host, allowed, l.ExactHost) {
 			return true
 		}
 	}
 	return false
+}
+
+// matchPrefix reports whether a request to host:port for path matches one of
+// l's hosts entries, returning the longest matching prefix length. For ExactHost
+// logins (MCP OAuth), prefixes match whole path segments (/mcp matches /mcp and
+// /mcp/foo, not /mcp-other).
+func (l Login) matchPrefix(host, port, path string) (bool, int) {
+	matched, best := false, -1
+	for _, target := range l.Hosts {
+		allowed, wantPort, prefix := splitTarget(target)
+		if port != wantPort || !matchesHostMode(host, allowed, l.ExactHost) {
+			continue
+		}
+		if prefix == "" {
+			if best < 0 {
+				matched, best = true, 0
+			}
+			continue
+		}
+		if !plainPath(path) || !strings.HasPrefix(path, prefix) {
+			continue
+		}
+		if l.ExactHost && !strings.HasSuffix(prefix, "/") && len(path) > len(prefix) && path[len(prefix)] != '/' {
+			continue
+		}
+		if len(prefix) > best {
+			matched, best = true, len(prefix)
+		}
+	}
+	return matched, best
 }
 
 // ForRequest reports whether a request to host:port for path gets the login's
@@ -198,16 +239,18 @@ func (l Login) ForTarget(host, port string) bool {
 // escaped path; one with escapes, dot segments or doubled slashes matches no
 // prefix, so it can't step out of one.
 func (l Login) ForRequest(host, port, path string) bool {
-	for _, target := range l.Hosts {
-		allowed, wantPort, prefix := splitTarget(target)
-		if port != wantPort || !matchesHost(host, allowed) {
-			continue
-		}
-		if prefix == "" || (plainPath(path) && strings.HasPrefix(path, prefix)) {
-			return true
+	ok, _ := l.matchPrefix(host, port, path)
+	return ok
+}
+
+// accessToken returns the login's real access token value, if present.
+func (l Login) accessToken() string {
+	for _, s := range l.Secrets {
+		if s.Key == Norm("access_token") && s.Real != "" {
+			return s.Real
 		}
 	}
-	return false
+	return ""
 }
 
 func plainPath(p string) bool {

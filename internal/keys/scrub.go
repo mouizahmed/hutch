@@ -61,11 +61,20 @@ func (s *scrubber) include(logins []Login) {
 	changed := false
 	for _, l := range logins {
 		for _, sec := range l.Secrets {
-			if isScrubbableSecret(sec.Real) && len(sec.Placeholders) > 0 {
-				if prev, ok := s.reals[sec.Real]; !ok || prev != sec.Placeholders[0] {
-					s.reals[sec.Real] = sec.Placeholders[0]
-					changed = true
-				}
+			if !isScrubbableSecret(sec.Real) {
+				continue
+			}
+			var ph string
+			if len(sec.Placeholders) > 0 {
+				ph = sec.Placeholders[0]
+			} else if l.Inject {
+				ph = "[redacted]"
+			} else {
+				continue
+			}
+			if prev, ok := s.reals[sec.Real]; !ok || prev != ph {
+				s.reals[sec.Real] = ph
+				changed = true
 			}
 		}
 	}

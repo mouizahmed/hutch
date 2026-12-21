@@ -116,7 +116,7 @@ func (t Table) Intercepts(host string) bool {
 	for _, l := range t.Logins {
 		for _, target := range l.Hosts {
 			h, _, _ := splitTarget(target)
-			if matchesHost(host, h) {
+			if matchesHostMode(host, h, l.ExactHost) {
 				return true
 			}
 		}

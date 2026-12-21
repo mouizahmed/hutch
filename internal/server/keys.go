@@ -470,6 +470,11 @@ func (s *Server) keysTable() (keys.Table, error) {
 		return t, err
 	}
 	t.Logins = append(t.Logins, gwL...)
+	mcpOAuthL, err := s.mcpOAuthLogins()
+	if err != nil {
+		return t, err
+	}
+	t.Logins = append(t.Logins, mcpOAuthL...)
 	return t, nil
 }
 
@@ -554,7 +559,7 @@ func workerTable(t keys.Table, boxes []api.Box, w *workerConn) keys.Table {
 // keysRefreshed stores a login's new real values after the lead's proxy
 // refreshed it.
 func (s *Server) keysRefreshed(ctx context.Context, p api.KeysRefreshedParams) error {
-	if prof, _ := splitProfLogin(p.Adapter); prof == "" || strings.Contains(p.Adapter, "/") {
+	if prof, _ := splitProfLogin(p.Adapter); prof == "" || (strings.Contains(p.Adapter, "/") && !isMCPGrantLogin(p.Adapter)) {
 		return fmt.Errorf("%s doesn't refresh", p.Adapter)
 	}
 	if err := s.storeRefresh(&p); err != nil {
@@ -731,6 +736,9 @@ func (s *Server) loginRevoked(login string) {
 		return
 	}
 	msg := fmt.Sprintf("%s's provider refused to refresh its login in profile %s (invalid_grant): sign in again with hutch login %s --profile %s", name, prof, name, prof)
+	if strings.HasPrefix(name, mcpGrantPrefix) {
+		msg = fmt.Sprintf("MCP server %s refused to refresh its sign-in in profile %s (invalid_grant): sign in again with hutch mcp login <url> --name %s --profile %s", strings.TrimPrefix(name, mcpGrantPrefix), prof, strings.TrimPrefix(name, mcpGrantPrefix), prof)
+	}
 	s.store.event("", "login", msg)
 	s.notify("login", "", "Login needs signing in again", msg)
 }

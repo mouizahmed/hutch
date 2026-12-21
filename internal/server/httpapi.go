@@ -149,6 +149,7 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("DELETE /v1/config/user/{key}", s.withMachineAuth("admin", s.httpConfigUnsetUser))
 	s.registerProfileRoutes(mux)
 	s.registerProviderRoutes(mux)
+	s.registerMCPOAuthRoutes(mux)
 	s.registerGitHubRoutes(mux)
 	mux.HandleFunc("GET /v1/auth/usage", s.withMachineAuth("admin", s.httpAuthUsage))
 	mux.HandleFunc("GET /v1/keys/identity", s.withMachineAuth("admin", s.httpKeysIdentity))

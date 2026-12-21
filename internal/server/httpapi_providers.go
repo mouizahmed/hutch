@@ -43,6 +43,10 @@ func (s *Server) providerStatus(profile string) (api.ProvidersResult, error) {
 	if err != nil {
 		return api.ProvidersResult{}, err
 	}
+	mcpSignIns, err := s.mcpOAuthSignIns(prof)
+	if err != nil {
+		return api.ProvidersResult{}, err
+	}
 	s.keysMu.Lock()
 	defer s.keysMu.Unlock()
 	recs, err := s.authRecords(prof)
@@ -142,7 +146,7 @@ func (s *Server) providerStatus(profile string) (api.ProvidersResult, error) {
 			}
 		}
 	}
-	return api.ProvidersResult{Profile: prof, Providers: out, Agents: agentCredentials}, nil
+	return api.ProvidersResult{Profile: prof, Providers: out, Agents: agentCredentials, MCPSignIns: mcpSignIns}, nil
 }
 
 // publicProviderURL excludes URL credentials and query parameters from status.

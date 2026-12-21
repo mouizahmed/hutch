@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -101,6 +102,7 @@ type Server struct {
 	// loginWrites is held while a box's login files are written, and envWrites
 	// its environment: whoever writes last has read its latest profile.
 	loginWrites, envWrites keyedMutex // box ID
+	mcpRefreshLocks        keyedMutex // "<profile>:mcp/<name>"
 	githubMissed           sync.Map   // box ID -> true
 	// superseded is the lead record of a higher term, once one replaced this
 	// machine's; leadMu orders reading and writing the record.
@@ -240,6 +242,7 @@ func New(cfg Config) (*Server, error) {
 		return s.keysRefreshed(ctx, api.KeysRefreshedParams{Adapter: login, Changes: changes, ExpiresAt: expiresAt})
 	}
 	s.keyProxy.Revoked = s.loginRevoked
+	s.keyProxy.RefreshInjected = s.refreshMCPOAuth
 	st.onChange = s.changed
 	st.onLogin = func() {
 		select {
@@ -629,6 +632,20 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 				return nil, fmt.Errorf("%s isn't on this machine", c.Box)
 			}
 			return s.keyProxy.Refresh(ctx, c)
+		},
+		api.WorkerKeysRefreshInjected: func(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.IDParams
+			if err := rpc.Decode(params, &p); err != nil {
+				return nil, err
+			}
+			if !isMCPGrantLogin(p.ID) {
+				return nil, fmt.Errorf("%s is not an MCP OAuth login", p.ID)
+			}
+			wt := s.workerKeys(workerID)
+			if !slices.ContainsFunc(wt.Logins, func(l keys.Login) bool { return l.Name == p.ID }) {
+				return nil, fmt.Errorf("%s isn't granted to any box on this machine", p.ID)
+			}
+			return s.refreshMCPOAuth(ctx, p.ID)
 		},
 		api.WorkerBucketSign: rpc.Typed(func(ctx context.Context, p api.BucketSignParams, _ *rpc.Out) (any, error) {
 			return s.bucketSign(ctx, workerID, p)

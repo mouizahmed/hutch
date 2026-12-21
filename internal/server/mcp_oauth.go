@@ -1,0 +1,611 @@
+package server
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"maps"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/mouizahmed/hutch/internal/agents"
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/auth"
+	"github.com/mouizahmed/hutch/internal/keys"
+	"github.com/mouizahmed/hutch/internal/rpc"
+)
+
+// MCP server OAuth sign-ins live on hutchd, never in boxes:
+//
+//	profile/<p>/mcp-oauth/<name>/primary/{record,keys,meta}
+//
+// Their grant name is "mcp/<name>" (qualified as "<profile>:mcp/<name>").
+const (
+	mcpOAuthSubdir  = "mcp-oauth/"
+	mcpGrantPrefix  = "mcp/"
+	defaultMCPRedir = "http://127.0.0.1:49152/callback"
+)
+
+type mcpOAuthRecord struct {
+	Name          string    `json:"name"`
+	Profile       string    `json:"profile"`
+	EndpointURL   string    `json:"endpoint_url"`
+	ResourceURL   string    `json:"resource_url"`
+	Target        string    `json:"target"` // exact host[:port][/path]
+	AuthServer    string    `json:"auth_server"`
+	TokenURL      string    `json:"token_url"`
+	RevocationURL string    `json:"revocation_url,omitempty"`
+	ClientID      string    `json:"client_id"`
+	ClientSecret  string    `json:"client_secret,omitempty"`
+	AuthMethod    string    `json:"auth_method,omitempty"`
+	Scope         string    `json:"scope,omitempty"`
+	Created       time.Time `json:"created"`
+	Updated       time.Time `json:"updated"`
+}
+
+func (r mcpOAuthRecord) grantLogin() string { return profLogin(r.Profile, mcpGrantPrefix+r.Name) }
+
+func mcpOAuthPrefix(profile, name string) string {
+	return profileParts(profile) + mcpOAuthSubdir + name + "/" + primaryAccount + "/"
+}
+
+func mcpOAuthRecordPart(profile, name string) string { return mcpOAuthPrefix(profile, name) + "record" }
+func mcpOAuthKeysPart(profile, name string) string   { return mcpOAuthPrefix(profile, name) + "keys" }
+func mcpOAuthMetaPart(profile, name string) string   { return mcpOAuthPrefix(profile, name) + "meta" }
+
+func mcpOAuthTarget(resourceURL string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(resourceURL))
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
+		return "", fmt.Errorf("resource URL %q must be an https:// URL", resourceURL)
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if p := u.Port(); p != "" && p != "443" {
+		host += ":" + p
+	}
+	path := strings.TrimRight(u.EscapedPath(), "/")
+	return host + path, nil
+}
+
+func defaultMCPServerName(rawURL string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Hostname() == "" {
+		return ""
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	var b strings.Builder
+	for i := 0; i < len(host); i++ {
+		c := host[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('-')
+		}
+	}
+	name := strings.Trim(b.String(), "-_.")
+	if len(name) > 64 {
+		name = name[:64]
+	}
+	return name
+}
+
+func isMCPGrantLogin(login string) bool {
+	_, name := splitProfLogin(login)
+	return strings.HasPrefix(name, mcpGrantPrefix) && len(name) > len(mcpGrantPrefix) && !strings.Contains(name[len(mcpGrantPrefix):], "/")
+}
+
+func (s *Server) mcpOAuthRecords(profile string) ([]mcpOAuthRecord, error) {
+	parts, err := s.store.layerParts(profileParts(profile) + mcpOAuthSubdir)
+	if err != nil {
+		return nil, err
+	}
+	var out []mcpOAuthRecord
+	for name, p := range parts {
+		if !strings.HasSuffix(name, "/"+primaryAccount+"/record") {
+			continue
+		}
+		var r mcpOAuthRecord
+		if err := json.Unmarshal(p.content, &r); err != nil {
+			return nil, err
+		}
+		r.Profile = profile
+		out = append(out, r)
+	}
+	slices.SortFunc(out, func(a, b mcpOAuthRecord) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
+}
+
+func (s *Server) mcpOAuthRecord(profile, name string) (*mcpOAuthRecord, error) {
+	p, err := s.store.layerPart(mcpOAuthRecordPart(profile, name))
+	if err != nil || len(p.content) == 0 {
+		return nil, err
+	}
+	var r mcpOAuthRecord
+	if err := json.Unmarshal(p.content, &r); err != nil {
+		return nil, err
+	}
+	r.Profile = profile
+	return &r, nil
+}
+
+func (s *Server) mcpOAuthSecrets(profile, name string) ([]keys.Secret, error) {
+	p, err := s.store.layerPart(mcpOAuthKeysPart(profile, name))
+	if err != nil || len(p.content) == 0 {
+		return nil, err
+	}
+	var out []keys.Secret
+	return out, json.Unmarshal(p.content, &out)
+}
+
+func (s *Server) mcpOAuthMeta(profile, name string) (authMeta, error) {
+	p, err := s.store.layerPart(mcpOAuthMetaPart(profile, name))
+	if err != nil || len(p.content) == 0 {
+		return authMeta{}, err
+	}
+	var m authMeta
+	return m, json.Unmarshal(p.content, &m)
+}
+
+func (s *Server) mcpOAuthRefreshLead(exp, updated time.Time) time.Duration {
+	if !exp.IsZero() && !updated.IsZero() && exp.After(updated) {
+		if half := exp.Sub(updated) / 2; half < proactiveRefreshLead {
+			return half
+		}
+	}
+	return proactiveRefreshLead
+}
+
+func (s *Server) mcpOAuthSignIns(profile string) ([]api.MCPOAuthSignIn, error) {
+	prof, err := s.resolveProfile(profile)
+	if err != nil {
+		return nil, err
+	}
+	s.keysMu.Lock()
+	recs, err := s.mcpOAuthRecords(prof)
+	if err != nil {
+		s.keysMu.Unlock()
+		return nil, err
+	}
+	now := time.Now().UTC()
+	s.mu.Lock()
+	revoked := maps.Clone(s.revoked)
+	s.mu.Unlock()
+	out := make([]api.MCPOAuthSignIn, 0, len(recs))
+	for _, r := range recs {
+		meta, _ := s.mcpOAuthMeta(prof, r.Name)
+		lead := s.mcpOAuthRefreshLead(meta.ExpiresAt, meta.Updated)
+		health := auth.EvaluateHealth("oauth", meta.ExpiresAt, revoked[r.grantLogin()], now, lead)
+		out = append(out, api.MCPOAuthSignIn{
+			Name:        r.Name,
+			Profile:     prof,
+			EndpointURL: r.EndpointURL,
+			ResourceURL: r.ResourceURL,
+			Hosts:       []string{r.Target},
+			Health:      health,
+			ExpiresAt:   meta.ExpiresAt,
+			Updated:     meta.Updated,
+			Scope:       r.Scope,
+		})
+	}
+	s.keysMu.Unlock()
+	return out, nil
+}
+
+// mcpOAuthLogins builds keys.Login entries for every non-revoked MCP OAuth
+// sign-in across all profiles. Caller holds keysMu.
+func (s *Server) mcpOAuthLogins() ([]keys.Login, error) {
+	names, err := s.profileNames()
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	revoked := maps.Clone(s.revoked)
+	s.mu.Unlock()
+	var out []keys.Login
+	for _, prof := range names {
+		recs, err := s.mcpOAuthRecords(prof)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range recs {
+			if revoked[r.grantLogin()] {
+				continue
+			}
+			secs, err := s.mcpOAuthSecrets(prof, r.Name)
+			if err != nil {
+				return nil, err
+			}
+			// Only the access token: hutchd refreshes, never the proxy.
+			secs = slices.DeleteFunc(secs, func(sec keys.Secret) bool { return sec.Key != keys.Norm("access_token") })
+			if len(secs) == 0 {
+				continue
+			}
+			out = append(out, keys.Login{
+				Name:      r.grantLogin(),
+				Adapter:   r.grantLogin(),
+				Hosts:     []string{r.Target},
+				Secrets:   secs,
+				ExactHost: true,
+				Inject:    true,
+			})
+		}
+	}
+	return out, nil
+}
+
+func (s *Server) startMCPOAuth(ctx context.Context, p api.MCPOAuthStartParams) (api.MCPOAuthStartResult, error) {
+	var res api.MCPOAuthStartResult
+	prof, err := s.resolveProfile(p.Profile)
+	if err != nil {
+		return res, oauthInputError{err}
+	}
+	endpoint := strings.TrimSpace(p.URL)
+	if endpoint == "" {
+		return res, oauthInputError{errors.New("url is required")}
+	}
+	name := strings.TrimSpace(p.Name)
+	if name == "" {
+		name = defaultMCPServerName(endpoint)
+	}
+	if !validAuthToken(name) {
+		return res, oauthInputError{fmt.Errorf("invalid MCP server name %q: use lower-case letters, digits, '-', '_' or '.'", name)}
+	}
+	redirectURI := strings.TrimSpace(p.RedirectURI)
+	if redirectURI == "" {
+		redirectURI = defaultMCPRedir
+	}
+	prm, asm, err := auth.DiscoverMCPMetadata(ctx, s.authHTTPClient, endpoint)
+	if err != nil {
+		return res, err
+	}
+	target, err := mcpOAuthTarget(prm.Resource)
+	if err != nil {
+		return res, oauthInputError{err}
+	}
+	clientID := strings.TrimSpace(p.ClientID)
+	clientSecret := strings.TrimSpace(p.ClientSecret)
+	authMethod := "none"
+	if clientID == "" {
+		reg, err := auth.RegisterOAuthClient(ctx, s.authHTTPClient, asm.RegistrationEndpoint, redirectURI)
+		if err != nil {
+			return res, err
+		}
+		clientID, clientSecret, authMethod = reg.ClientID, reg.ClientSecret, reg.AuthMethod
+	} else if clientSecret != "" {
+		authMethod = "client_secret_post"
+		if slices.Contains(asm.TokenEndpointAuthMethods, "client_secret_basic") && !slices.Contains(asm.TokenEndpointAuthMethods, "client_secret_post") {
+			authMethod = "client_secret_basic"
+		}
+	}
+	scope := strings.TrimSpace(p.Scope)
+	if scope == "" && len(prm.ScopesSupported) > 0 {
+		scope = strings.Join(prm.ScopesSupported, " ")
+	}
+	cfg := auth.PKCEConfig{
+		ClientID:     clientID,
+		ClientSecret: clientSecret,
+		AuthMethod:   authMethod,
+		AuthURL:      asm.AuthorizationEndpoint,
+		TokenURL:     asm.TokenEndpoint,
+		RedirectURI:  redirectURI,
+		Scope:        scope,
+		Resource:     prm.Resource,
+		HTTPClient:   s.authHTTPClient,
+	}
+	ps, err := auth.StartPKCE(cfg)
+	if err != nil {
+		return res, oauthInputError{err}
+	}
+	rawID := make([]byte, 16)
+	_, _ = rand.Read(rawID)
+	sid := hex.EncodeToString(rawID)
+	rec := mcpOAuthRecord{
+		Name:          name,
+		Profile:       prof,
+		EndpointURL:   endpoint,
+		ResourceURL:   prm.Resource,
+		Target:        target,
+		AuthServer:    prm.AuthorizationServers[0],
+		TokenURL:      asm.TokenEndpoint,
+		RevocationURL: asm.RevocationEndpoint,
+		ClientID:      clientID,
+		ClientSecret:  clientSecret,
+		AuthMethod:    authMethod,
+		Scope:         scope,
+	}
+	sess := &oauthSession{
+		id:        sid,
+		adapter:   mcpGrantPrefix + name,
+		profile:   prof,
+		flow:      agents.OAuthPKCE,
+		pkceCfg:   cfg,
+		pkceSess:  ps,
+		expiresAt: ps.ExpiresAt,
+		mcpRec:    &rec,
+	}
+	if err := s.addOAuthSession(sess); err != nil {
+		return res, err
+	}
+	return api.MCPOAuthStartResult{
+		SessionID:    sid,
+		Name:         name,
+		Profile:      prof,
+		ResourceURL:  prm.Resource,
+		AuthorizeURL: ps.AuthorizeURL,
+		RedirectURI:  redirectURI,
+		ExpiresAt:    ps.ExpiresAt,
+	}, nil
+}
+
+func (s *Server) storeMCPOAuthToken(ctx context.Context, sess *oauthSession, tok *auth.Token) (api.MCPOAuthSignIn, error) {
+	now := time.Now().UTC()
+	rec := *sess.mcpRec
+	s.keysMu.Lock()
+	prof, err := s.resolveProfile(s.currentProfile(sess.profile))
+	if err != nil {
+		s.keysMu.Unlock()
+		return api.MCPOAuthSignIn{}, err
+	}
+	rec.Profile = prof
+	if prev, _ := s.mcpOAuthRecord(prof, rec.Name); prev != nil && !prev.Created.IsZero() {
+		rec.Created = prev.Created
+	} else {
+		rec.Created = now
+	}
+	rec.Updated = now
+	if tok.Scope != "" {
+		rec.Scope = tok.Scope
+	}
+	secs := []keys.Secret{{Key: keys.Norm("access_token"), Real: tok.AccessToken}}
+	if tok.RefreshToken != "" {
+		secs = append(secs, keys.Secret{Key: keys.Norm("refresh_token"), Real: tok.RefreshToken})
+	}
+	meta := authMeta{ExpiresAt: tok.ExpiresAt, ClientID: rec.ClientID, ClientSecret: rec.ClientSecret, Updated: now}
+	recData, _ := json.Marshal(rec)
+	secData, _ := json.Marshal(secs)
+	metaData, _ := json.Marshal(meta)
+	err = s.store.putLayerParts(map[string][]byte{
+		mcpOAuthRecordPart(prof, rec.Name): recData,
+		mcpOAuthKeysPart(prof, rec.Name):   secData,
+		mcpOAuthMetaPart(prof, rec.Name):   metaData,
+	})
+	s.keysMu.Unlock()
+	if err != nil {
+		return api.MCPOAuthSignIn{}, err
+	}
+	s.loginWorks(rec.grantLogin())
+	s.pushKeys(ctx, nil)
+	return api.MCPOAuthSignIn{
+		Name:        rec.Name,
+		Profile:     prof,
+		EndpointURL: rec.EndpointURL,
+		ResourceURL: rec.ResourceURL,
+		Hosts:       []string{rec.Target},
+		Health:      auth.EvaluateHealth("oauth", tok.ExpiresAt, false, now, s.mcpOAuthRefreshLead(tok.ExpiresAt, now)),
+		ExpiresAt:   tok.ExpiresAt,
+		Updated:     now,
+		Scope:       rec.Scope,
+	}, nil
+}
+
+func (s *Server) logoutMCPOAuth(ctx context.Context, profile, name string) error {
+	prof, err := s.resolveProfile(profile)
+	if err != nil {
+		return err
+	}
+	name = strings.TrimPrefix(strings.TrimSpace(name), mcpGrantPrefix)
+	s.keysMu.Lock()
+	rec, err := s.mcpOAuthRecord(prof, name)
+	if err != nil {
+		s.keysMu.Unlock()
+		return err
+	}
+	if rec == nil {
+		s.keysMu.Unlock()
+		return rpc.Errorf(rpc.NotFound, "no MCP sign-in %q in profile %s", name, prof)
+	}
+	secs, _ := s.mcpOAuthSecrets(prof, name)
+	err = s.store.deleteLayerParts([]string{
+		mcpOAuthRecordPart(prof, name),
+		mcpOAuthKeysPart(prof, name),
+		mcpOAuthMetaPart(prof, name),
+	})
+	s.keysMu.Unlock()
+	if err != nil {
+		return err
+	}
+	// Best-effort revocation at the authorization server.
+	if rec.RevocationURL != "" {
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		for _, sec := range secs {
+			hint := "access_token"
+			if sec.Key == keys.Norm("refresh_token") {
+				hint = "refresh_token"
+			}
+			if rerr := auth.RevokeOAuthToken(rctx, s.authHTTPClient, rec.RevocationURL, sec.Real, hint, rec.ClientID, rec.ClientSecret, rec.AuthMethod); rerr != nil {
+				log.Printf("mcp oauth: revoke %s (%s): %v", rec.Name, hint, rerr)
+			}
+		}
+		cancel()
+	}
+	s.loginWorks(rec.grantLogin())
+	s.pushKeys(ctx, nil)
+	return nil
+}
+
+// refreshMCPOAuth refreshes an MCP OAuth sign-in on the lead, serializing per
+// login via mcpRefreshLocks. On invalid_grant it marks the login revoked and
+// pushes keys so boxes stop receiving the token immediately.
+func (s *Server) refreshMCPOAuth(ctx context.Context, login string) (string, error) {
+	defer s.mcpRefreshLocks.lock(login)()
+	prof, name := splitProfLogin(login)
+	name = strings.TrimPrefix(name, mcpGrantPrefix)
+	prof, err := s.resolveProfile(s.currentProfile(prof))
+	if err != nil {
+		return "", err
+	}
+	s.keysMu.Lock()
+	rec, err := s.mcpOAuthRecord(prof, name)
+	if err != nil || rec == nil {
+		s.keysMu.Unlock()
+		return "", cmp.Or(err, fmt.Errorf("MCP sign-in %q not found", name))
+	}
+	secs, err := s.mcpOAuthSecrets(prof, name)
+	s.keysMu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	var rt string
+	for _, sec := range secs {
+		if sec.Key == keys.Norm("refresh_token") {
+			rt = sec.Real
+		}
+	}
+	if rt == "" {
+		return "", fmt.Errorf("MCP sign-in %q has no refresh token", name)
+	}
+	tok, err := auth.RefreshMCPToken(ctx, s.authHTTPClient, rec.TokenURL, rt, rec.ClientID, rec.ClientSecret, rec.AuthMethod, rec.ResourceURL)
+	if err != nil {
+		if errors.Is(err, auth.ErrInvalidGrant) {
+			s.loginRevoked(rec.grantLogin())
+			s.pushKeys(context.WithoutCancel(ctx), nil)
+		}
+		return "", err
+	}
+	now := time.Now().UTC()
+	newSecs := []keys.Secret{{Key: keys.Norm("access_token"), Real: tok.AccessToken}}
+	newRT := tok.RefreshToken
+	if newRT == "" {
+		newRT = rt
+	}
+	newSecs = append(newSecs, keys.Secret{Key: keys.Norm("refresh_token"), Real: newRT})
+	s.keysMu.Lock()
+	meta, _ := s.mcpOAuthMeta(prof, name)
+	meta.ExpiresAt = tok.ExpiresAt
+	meta.Updated = now
+	secData, _ := json.Marshal(newSecs)
+	metaData, _ := json.Marshal(meta)
+	err = s.store.putLayerParts(map[string][]byte{
+		mcpOAuthKeysPart(prof, name): secData,
+		mcpOAuthMetaPart(prof, name): metaData,
+	})
+	s.keysMu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	s.loginWorks(rec.grantLogin())
+	s.pushKeys(context.WithoutCancel(ctx), nil)
+	return tok.AccessToken, nil
+}
+
+func (s *Server) checkProactiveMCPRefreshes(ctx context.Context, prof string, now time.Time) {
+	s.keysMu.Lock()
+	recs, err := s.mcpOAuthRecords(prof)
+	s.keysMu.Unlock()
+	if err != nil {
+		return
+	}
+	for _, r := range recs {
+		login := r.grantLogin()
+		s.mu.Lock()
+		revoked := s.revoked[login]
+		s.mu.Unlock()
+		if revoked {
+			continue
+		}
+		s.keysMu.Lock()
+		meta, _ := s.mcpOAuthMeta(prof, r.Name)
+		s.keysMu.Unlock()
+		if meta.ExpiresAt.IsZero() {
+			continue
+		}
+		lead := s.mcpOAuthRefreshLead(meta.ExpiresAt, meta.Updated)
+		if meta.ExpiresAt.Sub(now) > lead {
+			continue
+		}
+		if _, err := s.refreshMCPOAuth(ctx, login); err != nil {
+			log.Printf("auth: proactive MCP refresh %s: %v", login, err)
+		}
+	}
+}
+
+// RPC handlers.
+func (s *Server) mcpOAuthListRPC(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+	var p api.MCPOAuthListParams
+	if len(raw) > 0 {
+		if err := rpc.Decode(raw, &p); err != nil {
+			return nil, err
+		}
+	}
+	prof, err := s.resolveProfile(p.Profile)
+	if err != nil {
+		return nil, err
+	}
+	signIns, err := s.mcpOAuthSignIns(prof)
+	if err != nil {
+		return nil, err
+	}
+	return api.MCPOAuthListResult{Profile: prof, SignIns: signIns}, nil
+}
+
+func (s *Server) mcpOAuthStartRPC(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+	var p api.MCPOAuthStartParams
+	if err := rpc.Decode(raw, &p); err != nil {
+		return nil, err
+	}
+	return s.startMCPOAuth(ctx, p)
+}
+
+func (s *Server) mcpOAuthCompleteRPC(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+	var p api.AuthOAuthCompleteParams
+	if err := rpc.Decode(raw, &p); err != nil {
+		return nil, err
+	}
+	var out api.MCPOAuthSignIn
+	if err := s.completeMCPOAuthByID(ctx, p.SessionID, p.CallbackURL, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Server) completeMCPOAuthByID(ctx context.Context, sessionID, callbackURL string, out *api.MCPOAuthSignIn) error {
+	s.mu.Lock()
+	sess := s.oauthSessions[sessionID]
+	if sess != nil && sess.mcpRec != nil {
+		delete(s.oauthSessions, sessionID)
+	} else {
+		sess = nil
+	}
+	s.mu.Unlock()
+	if sess == nil {
+		return errors.New("MCP OAuth session not found or already completed")
+	}
+	code, err := auth.ParseCallbackURL(callbackURL, sess.pkceSess.State)
+	if err != nil {
+		return err
+	}
+	tok, err := auth.ExchangePKCE(ctx, sess.pkceCfg, sess.pkceSess, code)
+	if err != nil {
+		return err
+	}
+	res, err := s.storeMCPOAuthToken(ctx, sess, tok)
+	if err != nil {
+		return err
+	}
+	*out = res
+	return nil
+}
+
+func (s *Server) mcpOAuthLogoutRPC(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+	var p api.MCPOAuthLogoutParams
+	if err := rpc.Decode(raw, &p); err != nil {
+		return nil, err
+	}
+	return nil, s.logoutMCPOAuth(ctx, p.Profile, p.Name)
+}

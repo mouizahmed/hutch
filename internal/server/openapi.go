@@ -280,6 +280,18 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/providers/{provider}/sign-ins/active": {
 		"put": {summary: "Select a provider sign-in account for an agent (admin)", body: ty[api.ProviderSignInParams](), resp: ty[api.AuthUseResult]()},
 	},
+	"/v1/mcp/oauth": {
+		"get": {summary: "List a credential profile's host-side MCP server OAuth sign-ins (no tokens returned) (admin)", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[api.MCPOAuthListResult]()},
+	},
+	"/v1/mcp/oauth/start": {
+		"post": {summary: "Start a host-side OAuth sign-in for an MCP server (admin)", body: ty[api.MCPOAuthStartParams](), resp: ty[api.MCPOAuthStartResult]()},
+	},
+	"/v1/mcp/oauth/{id}/complete": {
+		"post": {summary: "Complete a host-side MCP server OAuth sign-in with the redirect URL or authorization code (admin)", body: ty[oauthCompleteHTTPRequest](), resp: ty[api.MCPOAuthSignIn]()},
+	},
+	"/v1/mcp/oauth/{name}": {
+		"delete": {summary: "Sign out of a host-side MCP server OAuth sign-in and revoke its tokens (admin)", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[map[string]bool]()},
+	},
 	"/v1/agents/{agent}/provider": {
 		"put": {summary: "Set an agent's default provider and optional credential kind in a profile (admin)", body: ty[api.AgentProviderParams](), resp: ty[api.AuthUseResult]()},
 	},

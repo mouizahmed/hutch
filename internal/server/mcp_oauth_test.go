@@ -1,0 +1,185 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/keys"
+)
+
+func TestMCPOAuthLifecycleProfileCopyAndRevoke(t *testing.T) {
+	var revokedServer atomic.Bool
+	var invalidGrant atomic.Bool
+	var srv *httptest.Server
+	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/.well-known/oauth-protected-resource":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"resource":              srv.URL + "/mcp",
+				"authorization_servers": []string{srv.URL + "/api/auth"},
+				"scopes_supported":      []string{"track"},
+			})
+		case "/.well-known/oauth-authorization-server/api/auth":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"issuer":                 srv.URL + "/api/auth",
+				"authorization_endpoint": srv.URL + "/oauth/authorize",
+				"token_endpoint":         srv.URL + "/oauth/token",
+				"registration_endpoint":  srv.URL + "/oauth/register",
+				"revocation_endpoint":    srv.URL + "/oauth/revoke",
+			})
+		case "/oauth/register":
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"client_id": "cli-1"})
+		case "/oauth/token":
+			_ = r.ParseForm()
+			if r.Form.Get("grant_type") == "refresh_token" {
+				if invalidGrant.Load() {
+					w.WriteHeader(http.StatusBadRequest)
+					_ = json.NewEncoder(w).Encode(map[string]any{"error": "invalid_grant"})
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"access_token":  "mcp-at-refreshed-1234",
+					"refresh_token": "mcp-rt-refreshed-1234",
+					"expires_in":    1800,
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token":  "mcp-at-initial-123456",
+				"refresh_token": "mcp-rt-initial-123456",
+				"expires_in":    1800,
+			})
+		case "/oauth/revoke":
+			revokedServer.Store(true)
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	s, err := New(Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.authHTTPClient = srv.Client()
+	ctx := context.Background()
+
+	// Start and complete sign-in.
+	start, err := s.startMCPOAuth(ctx, api.MCPOAuthStartParams{URL: srv.URL + "/mcp", Name: "track"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	au, _ := url.Parse(start.AuthorizeURL)
+	cb := start.RedirectURI + "?code=abc&state=" + url.QueryEscape(au.Query().Get("state"))
+	var entry api.MCPOAuthSignIn
+	if err := s.completeMCPOAuthByID(ctx, start.SessionID, cb, &entry); err != nil {
+		t.Fatal(err)
+	}
+	if entry.Name != "track" || entry.Health != "valid" {
+		t.Fatalf("unexpected entry: %+v", entry)
+	}
+
+	// The proxy table carries the access token only: hutchd refreshes.
+	tbl, err := s.keysTable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, l := range tbl.Logins {
+		if l.Name == "default:mcp/track" {
+			found = true
+			if !l.Inject || !l.ExactHost {
+				t.Fatalf("expected Inject and ExactHost on %+v", l)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("default:mcp/track missing from keysTable")
+	}
+	for _, l := range tbl.Logins {
+		for _, sec := range l.Secrets {
+			if l.Inject && sec.Key == keys.Norm("refresh_token") {
+				t.Fatal("proxy table must not include MCP refresh_token")
+			}
+		}
+	}
+
+	// Copying a profile must NOT copy MCP sign-ins.
+	if _, err := s.createProfile(ctx, api.ProfileParams{Name: "copy", CopyFrom: "default"}); err != nil {
+		t.Fatal(err)
+	}
+	copied, err := s.mcpOAuthSignIns("copy")
+	if err != nil || len(copied) != 0 {
+		t.Fatalf("copied profile should have no MCP sign-ins, got %+v err=%v", copied, err)
+	}
+
+	// Refresh succeeds and updates access token.
+	newTok, err := s.refreshMCPOAuth(ctx, "default:mcp/track")
+	if err != nil || newTok != "mcp-at-refreshed-1234" {
+		t.Fatalf("refresh: tok=%q err=%v", newTok, err)
+	}
+
+	// Revocation (invalid_grant) stops injection and reports revoked in doctor & list.
+	invalidGrant.Store(true)
+	if _, err := s.refreshMCPOAuth(ctx, "default:mcp/track"); err == nil {
+		t.Fatal("expected invalid_grant error")
+	}
+	list, err := s.mcpOAuthSignIns("default")
+	if err != nil || len(list) != 1 || list[0].Health != "revoked" {
+		t.Fatalf("expected revoked status, got %+v err=%v", list, err)
+	}
+	tbl, err = s.keysTable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range tbl.Logins {
+		if l.Name == "default:mcp/track" {
+			t.Fatal("revoked MCP sign-in must not be in keysTable")
+		}
+	}
+
+	// doctor flags revoked MCP sign-in and old in-box mcpOAuth cache.
+	filesData, _ := json.Marshal(map[string][]guestproto.File{
+		"claude": {{Path: "~/.claude/.credentials.json", Data: []byte(`{"mcpOAuth":{"track":{}}}`)}},
+	})
+	_ = s.store.putLayerParts(map[string][]byte{
+		"config":      []byte(`{}`),
+		userFilesPart: filesData,
+	})
+	checks := s.doctorUser("claude")
+	var sawRevoked, sawCache bool
+	for _, c := range checks {
+		if c.Name == "MCP sign-in track" && c.Status == "fail" && strings.Contains(c.Detail, "sign in again") {
+			sawRevoked = true
+		}
+		if strings.HasPrefix(c.Name, "MCP OAuth cache ") && c.Status == "warn" {
+			sawCache = true
+		}
+	}
+	if !sawRevoked || !sawCache {
+		t.Fatalf("doctor checks missing revoked=%v cache=%v: %+v", sawRevoked, sawCache, checks)
+	}
+
+	// Sign-out calls revocation endpoint and removes stored sign-in.
+	if err := s.logoutMCPOAuth(ctx, "default", "track"); err != nil {
+		t.Fatal(err)
+	}
+	if !revokedServer.Load() {
+		t.Fatal("expected revocation endpoint to be called")
+	}
+	list, err = s.mcpOAuthSignIns("default")
+	if err != nil || len(list) != 0 {
+		t.Fatalf("expected empty list after logout, got %+v err=%v", list, err)
+	}
+}

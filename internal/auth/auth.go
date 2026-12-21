@@ -74,6 +74,11 @@ type PKCEConfig struct {
 	RedirectURI  string
 	Scope        string
 	ExtraParams  map[string]string
+	// Resource is the RFC 8707 resource parameter sent on both authorize and
+	// token exchange requests.
+	Resource string
+	// AuthMethod is "none", "client_secret_basic", or "client_secret_post".
+	AuthMethod string
 	// JSONBody sends the code exchange as JSON, with the state, as some
 	// providers (Anthropic) expect, instead of a form.
 	JSONBody   bool
@@ -327,6 +332,9 @@ func StartPKCE(cfg PKCEConfig) (*PKCESession, error) {
 	for k, v := range cfg.ExtraParams {
 		q.Set(k, v)
 	}
+	if cfg.Resource != "" {
+		q.Set("resource", cfg.Resource)
+	}
 	u.RawQuery = q.Encode()
 	return &PKCESession{
 		State:        state,
@@ -397,8 +405,11 @@ func ExchangePKCE(ctx context.Context, cfg PKCEConfig, sess *PKCESession, code s
 	if sess.RedirectURI != "" {
 		form.Set("redirect_uri", sess.RedirectURI)
 	}
-	if cfg.ClientSecret != "" {
+	if cfg.ClientSecret != "" && cfg.AuthMethod != "client_secret_basic" {
 		form.Set("client_secret", cfg.ClientSecret)
+	}
+	if cfg.Resource != "" {
+		form.Set("resource", cfg.Resource)
 	}
 	reqBody, contentType := form.Encode(), "application/x-www-form-urlencoded"
 	if cfg.JSONBody {
@@ -415,6 +426,9 @@ func ExchangePKCE(ctx context.Context, cfg PKCEConfig, sess *PKCESession, code s
 	}
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("Accept", "application/json")
+	if cfg.ClientSecret != "" && cfg.AuthMethod == "client_secret_basic" {
+		req.SetBasicAuth(cfg.ClientID, cfg.ClientSecret)
+	}
 	resp, err := httpClient(cfg.HTTPClient).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("token exchange: %w", err)

@@ -80,6 +80,10 @@ const (
 	AuthOAuthComplete = "auth.oauth_complete"
 	CheckProvider     = "auth.check_provider"
 	AuthUsage         = "auth.usage"
+	MCPOAuthList      = "mcp.oauth.list"
+	MCPOAuthStart     = "mcp.oauth.start"
+	MCPOAuthComplete  = "mcp.oauth.complete"
+	MCPOAuthLogout    = "mcp.oauth.logout"
 	// Credential profiles: each holds a whole set of logins, API keys and
 	// custom providers, and a box or project takes one.
 	ProfileList    = "auth.profile_list"
@@ -151,9 +155,10 @@ const (
 	WorkerKeys     = "worker.keys"    // the keys proxy's table, to the worker
 	// A worker's keys proxy asks the lead for a certificate, a box's identity
 	// token, or a login's refresh.
-	WorkerKeysCert     = "worker.keys_cert"
-	WorkerKeysIdentity = "worker.keys_identity"
-	WorkerKeysRefresh  = "worker.keys_refresh"
+	WorkerKeysCert            = "worker.keys_cert"
+	WorkerKeysIdentity        = "worker.keys_identity"
+	WorkerKeysRefresh         = "worker.keys_refresh"
+	WorkerKeysRefreshInjected = "worker.keys_refresh_injected"
 	// A worker without the bucket's key asks the lead to presign its reads and
 	// chunk creates, and sends it the manifests (and, where the bucket doesn't
 	// enforce presigned creates, the chunks) it writes.
@@ -992,6 +997,53 @@ type AuthUsageResult struct {
 	Usage []keys.Usage `json:"usage"`
 }
 
+// MCPOAuthSignIn is the non-secret status of one host-side MCP server OAuth sign-in.
+type MCPOAuthSignIn struct {
+	Name        string    `json:"name"`
+	Profile     string    `json:"profile"`
+	EndpointURL string    `json:"endpoint_url"`
+	ResourceURL string    `json:"resource_url"`
+	Hosts       []string  `json:"hosts"`
+	Health      string    `json:"health"` // "valid", "expiring", "expired", "revoked"
+	ExpiresAt   time.Time `json:"expires_at,omitempty"`
+	Updated     time.Time `json:"updated,omitempty"`
+	Scope       string    `json:"scope,omitempty"`
+}
+
+type MCPOAuthListParams struct {
+	Profile string `json:"profile,omitempty"`
+}
+
+type MCPOAuthListResult struct {
+	Profile string           `json:"profile"`
+	SignIns []MCPOAuthSignIn `json:"sign_ins"`
+}
+
+type MCPOAuthStartParams struct {
+	Profile      string `json:"profile,omitempty"`
+	URL          string `json:"url"`
+	Name         string `json:"name,omitempty"`
+	RedirectURI  string `json:"redirect_uri,omitempty"`
+	ClientID     string `json:"client_id,omitempty"`
+	ClientSecret string `json:"client_secret,omitempty"`
+	Scope        string `json:"scope,omitempty"`
+}
+
+type MCPOAuthStartResult struct {
+	SessionID    string    `json:"session_id"`
+	Name         string    `json:"name"`
+	Profile      string    `json:"profile"`
+	ResourceURL  string    `json:"resource_url"`
+	AuthorizeURL string    `json:"authorize_url"`
+	RedirectURI  string    `json:"redirect_uri"`
+	ExpiresAt    time.Time `json:"expires_at"`
+}
+
+type MCPOAuthLogoutParams struct {
+	Profile string `json:"profile,omitempty"`
+	Name    string `json:"name"`
+}
+
 // ModelList is the models one login or custom provider offers, or with kind
 // "agent", an agent with no login yet.
 type ModelList struct {
@@ -1089,9 +1141,10 @@ type AgentCredential struct {
 }
 
 type ProvidersResult struct {
-	Profile   string            `json:"profile"`
-	Providers []Provider        `json:"providers"`
-	Agents    []AgentCredential `json:"agents"`
+	Profile    string            `json:"profile"`
+	Providers  []Provider        `json:"providers"`
+	Agents     []AgentCredential `json:"agents"`
+	MCPSignIns []MCPOAuthSignIn  `json:"mcp_sign_ins,omitempty"`
 }
 
 // ProviderRPCParams identifies a provider operation over the CLI connection.

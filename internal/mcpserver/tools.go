@@ -69,6 +69,11 @@ func toolDefinitions() []toolDefinition {
 			InputSchema: map[string]any{"type": "object", "properties": map[string]any{"profile": map[string]any{"type": "string", "description": "Credential profile; omit for the default profile."}}, "additionalProperties": false},
 		},
 		{
+			Name:        "hutch_list_mcp_sign_ins",
+			Description: "List host-side MCP server OAuth sign-ins for a credential profile. Never returns tokens. Requires admin scope.",
+			InputSchema: map[string]any{"type": "object", "properties": map[string]any{"profile": map[string]any{"type": "string", "description": "Credential profile; omit for the default profile."}}, "additionalProperties": false},
+		},
+		{
 			Name:        "hutch_list_profiles",
 			Description: "List the credential profiles a sandbox can take, for the profile of hutch_create_box, hutch_run_once and hutch_fork_box: each one's name, whether it's the default, and the agent and models it runs when none is named.",
 			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
@@ -639,6 +644,8 @@ func (s *Server) handleToolCall(ctx context.Context, rawParams json.RawMessage) 
 		return s.toolListModels(ctx, args)
 	case "hutch_list_providers":
 		return s.toolListProviders(ctx, args)
+	case "hutch_list_mcp_sign_ins":
+		return s.toolListMCPSignIns(ctx, args)
 	case "hutch_list_profiles":
 		return s.toolListProfiles(ctx, args)
 	case "hutch_drain_machine", "hutch_undrain_machine":
@@ -769,6 +776,38 @@ func (s *Server) toolListProviders(ctx context.Context, raw json.RawMessage) (*t
 		return toolErrorResult(err), nil
 	}
 	return toolJSONResult(res, res, false), nil
+}
+
+func (s *Server) toolListMCPSignIns(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var args struct {
+		Profile string `json:"profile"`
+	}
+	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	res, err := s.backend.ListProviders(ctx, args.Profile)
+	if err != nil {
+		return toolErrorResult(err), nil
+	}
+	rawJSON, err := json.Marshal(res)
+	if err != nil {
+		return toolErrorResult(err), nil
+	}
+	var parsed struct {
+		Profile    string `json:"profile"`
+		MCPSignIns []any  `json:"mcp_sign_ins"`
+	}
+	if err := json.Unmarshal(rawJSON, &parsed); err != nil {
+		return toolErrorResult(err), nil
+	}
+	if parsed.MCPSignIns == nil {
+		parsed.MCPSignIns = []any{}
+	}
+	out := map[string]any{"profile": parsed.Profile, "sign_ins": parsed.MCPSignIns}
+	return toolJSONResult(out, out, false), nil
 }
 
 func (s *Server) toolListProfiles(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {

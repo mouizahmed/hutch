@@ -22,7 +22,8 @@ Important exceptions:
 
 - Signing in happens on the machine: it exchanges the provider's code for tokens and keeps them, so real tokens exist there and in its backups, never in a box.
 - Old guest protocols and templates may retain real credentials. Rebuild templates and replace affected boxes; upgrading the daemon alone does not scrub old snapshots.
-- MCP key substitution depends on declared secret fields, recognized token values, known destination hosts, and HTTPS header use. Unsupported credentials remain real in boxes.
+- MCP OAuth sign-ins (`hutch mcp login`) keep access and refresh tokens on `hutchd`. The keys proxy injects `Authorization: Bearer` unconditionally for granted `mcp/<name>` boxes against the server's RFC 9728 resource URL (exact host only, whole-segment path boundaries), scrubs real tokens from responses, and refreshes tokens on the lead only. Under `network.egress = "deny"`, a granted `mcp/<name>` host remains reachable like any other granted login host.
+- MCP key substitution depends on declared secret fields, recognized token values, known destination hosts, and HTTPS header use. Unsupported credentials (and MCP servers requiring DPoP or stdio logins) remain real in boxes.
 - Project secret uploads, such as development `.env` files, remain real in boxes and their snapshots.
 
 ## Running untrusted code

@@ -516,6 +516,7 @@ func TestToolsListSchemas(t *testing.T) {
 		"hutch_remove_template_version",
 		"hutch_fork_box",
 		"hutch_wait",
+		"hutch_list_mcp_sign_ins",
 	}
 	if len(parsed.Tools) != len(wantNames) {
 		t.Fatalf("got %d tools, want %d", len(parsed.Tools), len(wantNames))

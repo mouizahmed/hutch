@@ -63,6 +63,7 @@ func Start(ctx context.Context, w *worker.Worker, name string, dir link.Dir) *Ag
 	u.onUpload = m.kick
 	a := &Agent{w: w, m: m, dir: dir}
 	kp.Lead = leadKeys{a}
+	kp.RefreshInjected = leadKeys{a}.RefreshInjected
 	u.lead = leadKeys{a}.call
 	w.OpenKeys()
 	go m.run(ctx, &a.server)
@@ -609,6 +610,12 @@ func (l leadKeys) Refresh(ctx context.Context, c keys.RefreshCall) (keys.Refresh
 	var a keys.RefreshAnswer
 	err := l.call(ctx, api.WorkerKeysRefresh, c, &a)
 	return a, err
+}
+
+func (l leadKeys) RefreshInjected(ctx context.Context, login string) (string, error) {
+	var tok string
+	err := l.call(ctx, api.WorkerKeysRefreshInjected, api.IDParams{ID: login}, &tok)
+	return tok, err
 }
 
 // Fence puts every running box to sleep and keeps this machine from acting on

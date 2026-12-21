@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"math/big"
 	"net"
 	"net/http"
@@ -75,6 +76,9 @@ type Proxy struct {
 	// Revoked is told of a login whose refresh the provider refused outright
 	// (invalid_grant): it needs hutch login.
 	Revoked func(login string)
+	// RefreshInjected refreshes an injected (MCP OAuth) login on a 401 and
+	// returns its new real access token.
+	RefreshInjected func(ctx context.Context, login string) (string, error)
 
 	mu            sync.Mutex
 	table         Table
@@ -468,11 +472,22 @@ func (p *Proxy) intercept(conn net.Conn, box, host, hostport string, allow []str
 		before := r.Header.Clone()
 		matchedLogin := swapHeaders(r.Header, logins)
 		setLoginHeaders(r.Header, logins, matchedLogin)
+		injected, hasInject := pickInjectedLogin(logins, host, port, r.URL.EscapedPath())
+		if hasInject {
+			tok := injected.accessToken()
+			r.Header.Set("Authorization", "Bearer "+tok)
+			// Skip usage tracking so SSE streams aren't wrapped.
+			matchedLogin = ""
+		}
 		scrub := scrubberOf(logins)
 		scrub.sentHeaders(before, r.Header)
 		reqCtx := context.WithValue(r.Context(), responseScrubberKey{}, scrub)
 		if matchedLogin != "" {
 			reqCtx = context.WithValue(reqCtx, requestLoginKey{}, matchedLogin)
+		}
+		if hasInject && p.RefreshInjected != nil && (r.Body == nil || r.GetBody != nil || r.ContentLength <= 1<<20) {
+			p.serveInjectedWithRetry(w, r.WithContext(reqCtx), rp, injected)
+			return
 		}
 		rp.ServeHTTP(w, r.WithContext(reqCtx))
 	})
@@ -563,6 +578,9 @@ func realOf(logins []Login) map[string]string {
 
 func hasSwapPlaceholders(logins []Login) bool {
 	for _, l := range logins {
+		if l.Inject {
+			continue
+		}
 		for _, s := range l.Secrets {
 			for _, ph := range s.Placeholders {
 				if ph != "" {
@@ -572,6 +590,121 @@ func hasSwapPlaceholders(logins []Login) bool {
 		}
 	}
 	return false
+}
+
+// pickInjectedLogin returns the matching Inject login with the longest path
+// prefix, if any.
+func pickInjectedLogin(logins []Login, host, port, path string) (Login, bool) {
+	var best Login
+	bestLen := -1
+	for _, l := range logins {
+		if !l.Inject || l.accessToken() == "" {
+			continue
+		}
+		ok, plen := l.matchPrefix(host, port, path)
+		if ok && plen > bestLen {
+			best, bestLen = l, plen
+		}
+	}
+	return best, bestLen >= 0
+}
+
+// serveInjectedWithRetry proxies an injected MCP request and, on a 401, asks
+// the lead to refresh the token once and retries the request with the new one.
+func (p *Proxy) serveInjectedWithRetry(w http.ResponseWriter, r *http.Request, rp *httputil.ReverseProxy, injected Login) {
+	var bodyBytes []byte
+	if r.Body != nil && r.GetBody == nil && r.ContentLength <= 1<<20 {
+		var err error
+		bodyBytes, err = io.ReadAll(io.LimitReader(r.Body, (1<<20)+1))
+		if err != nil || len(bodyBytes) > 1<<20 {
+			r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(bodyBytes), r.Body))
+			rp.ServeHTTP(w, r)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+	}
+	rec := &unauthorizedCatcher{ResponseWriter: w}
+	rp.ServeHTTP(rec, r)
+	if !rec.caught401 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), p.refreshTimeout())
+	newTok, err := p.RefreshInjected(ctx, injected.Name)
+	cancel()
+	if err != nil || newTok == "" || newTok == injected.accessToken() {
+		rec.flush()
+		return
+	}
+	r2 := r.Clone(r.Context())
+	if r.GetBody != nil {
+		if b, gerr := r.GetBody(); gerr == nil {
+			r2.Body = b
+		}
+	} else if bodyBytes != nil {
+		r2.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+	}
+	if scrub, _ := r2.Context().Value(responseScrubberKey{}).(*scrubber); scrub != nil {
+		scrub.include([]Login{{Inject: true, Secrets: []Secret{{Key: Norm("access_token"), Real: newTok}}}})
+	}
+	r2.Header = r.Header.Clone()
+	r2.Header.Set("Authorization", "Bearer "+newTok)
+	rp.ServeHTTP(w, r2)
+}
+
+// unauthorizedCatcher holds back a 401 so the request can be retried with a
+// refreshed token. It keeps its own headers until the status is known, so a
+// held 401's headers never mix into the retry's response.
+type unauthorizedCatcher struct {
+	http.ResponseWriter
+	header    http.Header
+	buf       bytes.Buffer
+	caught401 bool
+	wroteHdr  bool
+}
+
+func (u *unauthorizedCatcher) Header() http.Header {
+	if u.header == nil {
+		u.header = http.Header{}
+	}
+	return u.header
+}
+
+func (u *unauthorizedCatcher) WriteHeader(code int) {
+	if code == http.StatusUnauthorized {
+		u.caught401 = true
+		return
+	}
+	u.wroteHdr = true
+	maps.Copy(u.ResponseWriter.Header(), u.Header())
+	u.ResponseWriter.WriteHeader(code)
+}
+
+func (u *unauthorizedCatcher) Write(p []byte) (int, error) {
+	if !u.wroteHdr && !u.caught401 {
+		u.WriteHeader(http.StatusOK)
+	}
+	if u.caught401 {
+		return u.buf.Write(p)
+	}
+	return u.ResponseWriter.Write(p)
+}
+
+func (u *unauthorizedCatcher) Flush() {
+	if !u.caught401 {
+		if f, ok := u.ResponseWriter.(http.Flusher); ok {
+			f.Flush()
+		}
+	}
+}
+
+// flush sends the held 401 when no retry happens.
+func (u *unauthorizedCatcher) flush() {
+	if !u.caught401 {
+		return
+	}
+	maps.Copy(u.ResponseWriter.Header(), u.Header())
+	u.ResponseWriter.WriteHeader(http.StatusUnauthorized)
+	_, _ = u.ResponseWriter.Write(u.buf.Bytes())
 }
 
 func isAuthHeader(name string, logins []Login) bool {

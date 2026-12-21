@@ -116,7 +116,7 @@ GitHub accounts are apart from profiles: see hutch github.`,
 			}
 			if len(res.Agents) > 0 {
 				fmt.Println()
-				return writeTable("AGENT\tDEFAULT CREDENTIAL", func(w io.Writer) {
+				if err := writeTable("AGENT\tDEFAULT CREDENTIAL", func(w io.Writer) {
 					for _, a := range res.Agents {
 						label := a.Provider
 						for _, p := range res.Providers {
@@ -126,6 +126,20 @@ GitHub accounts are apart from profiles: see hutch github.`,
 							}
 						}
 						fmt.Fprintf(w, "%s\t%s\n", a.Name, credentialLabel(a, label))
+					}
+				}); err != nil {
+					return err
+				}
+			}
+			if len(res.MCPSignIns) > 0 {
+				fmt.Println()
+				return writeTable("MCP SERVER\tGRANT\tSTATUS\tTARGET", func(w io.Writer) {
+					for _, m := range res.MCPSignIns {
+						status := m.Health
+						if status == "revoked" {
+							status = "revoked (sign in again)"
+						}
+						fmt.Fprintf(w, "%s\tmcp/%s\t%s\t%s\n", m.Name, m.Name, status, strings.Join(m.Hosts, ", "))
 					}
 				})
 			}
