@@ -113,7 +113,7 @@ var rpcV1Coverage = map[string]rpcCoverage{
 	api.WebhookRm:         viaRoute("DELETE /v1/webhooks/{id}"),
 	api.WebhookTest:       viaRoute("POST /v1/webhooks/{id}/test"),
 	api.UserGet:           viaRoute("GET /v1/user"),
-	api.UserPutConfig:     viaRoute("PUT /v1/user/identity"), // /v1 splits the user layer across PUT /v1/user/file, /mcp and /identity, all through putUserLayer
+	api.UserPutConfig:     noRoute("CLI-only: hutch user sync pushes the workstation user layer over SSH RPC; /v1/user is read-only"),
 	api.WorkerDrain:       viaRoute("POST /v1/workers/{id}/drain"),
 	api.SizesList:         viaRoute("GET /v1/sizes"),
 	api.WorkerList:        viaRoute("GET /v1/workers"),

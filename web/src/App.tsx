@@ -1208,7 +1208,6 @@ export function App() {
           )}
           {route.page === "user-layer" && (
             <UserLayerPage
-              onNotify={notify}
               onTabChange={(tab) => {
                 if (tab !== "config") setAgentsTab(tab);
                 navigate({ page: tab === "config" ? "user-layer" : "agents" });

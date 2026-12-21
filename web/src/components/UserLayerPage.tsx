@@ -1,37 +1,20 @@
 import { useCallback, useEffect, useState } from "react";
-import { ModalFrame } from "./Modals";
 import {
   PixelClose as X,
   PixelLock as Lock,
   PixelPlug as Plug,
-  PixelPlus as Plus,
-  PixelTrash as Trash2,
 } from "./PixelIcons";
 import {
   api,
-  APIError,
   type UserLayerAdapter,
   type UserLayerView,
   errText,
 } from "../lib/api";
-import { useAction } from "../lib/hooks";
 import { SkeletonLine, SkeletonText } from "./Loading";
 import { AgentsTabs, type AgentsTab } from "./AgentsAuthCards";
 
-const field =
-  "ui-field w-full border border-line-2 bg-bg px-3.5 font-mono text-ink placeholder-ink-3";
-const area =
-  "w-full rounded-[2px] border border-line-2 bg-bg px-3.5 py-3 font-mono text-ui-body leading-[1.55] text-ink placeholder-ink-3";
-const label = "mb-1.5 block text-ui-meta font-medium text-ink-2";
-const smallBtn =
-  "inline-flex ui-button-secondary items-center gap-1.5 px-3 disabled:opacity-45";
-const dangerBtn =
-  "inline-flex ui-button items-center gap-1.5 border border-line-2 px-3 text-err hover:border-err-line hover:bg-err-bg disabled:opacity-45";
 const secondaryBtn =
   "inline-flex ui-button items-center justify-center border border-line-2 px-4 text-ink-2 hover:border-line-strong hover:text-ink";
-const primaryBtn =
-  "inline-flex ui-button-primary items-center justify-center px-4 disabled:opacity-45";
-
 
 function ErrorBox({ error }: { error: string | null }) {
   if (!error) return null;
@@ -61,27 +44,21 @@ function serverSummary(cfg: Record<string, unknown>) {
 }
 
 /**
- * The user layer: the agent config files, MCP servers, git identity and
- * user-setup.sh every new box gets. MCP and gateway secrets are sealed on
- * hutchd as hutch user sync seals them; this page only ever sees their names.
+ * Read-only inspector for the synced user layer: agent config files, MCP
+ * servers, fallback git identity and user-setup.sh pushed via `hutch user sync`.
+ * MCP and gateway secrets are sealed on hutchd; this page only sees their names.
  */
 export function UserLayerPage({
-  onNotify,
   onTabChange,
 }: {
-  onNotify: (msg: string) => void;
   onTabChange?: (tab: AgentsTab) => void;
 }) {
   const [view, setView] = useState<UserLayerView | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [editing, setEditing] = useState<{
+  const [viewing, setViewing] = useState<{
     adapter: UserLayerAdapter;
-    path?: string | undefined;
-  } | null>(null);
-  const [mcpEdit, setMCPEdit] = useState<{
-    adapter: UserLayerAdapter;
-    name?: string | undefined;
+    path: string;
   } | null>(null);
 
   const load = useCallback(async () => {
@@ -100,52 +77,13 @@ export function UserLayerPage({
     void load();
   }, [load]);
 
-  const saved = (msg: string) => {
-    onNotify(msg);
-    void load();
-  };
-
-  const removeServer = async (a: UserLayerAdapter, name: string) => {
-    if (
-      !view ||
-      !window.confirm(
-        `Remove the MCP server ${name} from ${a.name}? Its sealed secrets go with it.`,
-      )
-    )
-      return;
-    try {
-      await api.deleteMCPServer(view.version, a.name, name);
-      saved(`Removed ${name}`);
-    } catch (err) {
-      onNotify(errText(err, `Failed to remove ${name}`));
-      if (err instanceof APIError && err.status === 409) void load();
-    }
-  };
-
   return (
     <div className="w-full space-y-6">
-      {editing && view && (
-        <FileEditor
-          adapter={editing.adapter}
-          path={editing.path}
-          version={view.version}
-          onClose={() => setEditing(null)}
-          onSaved={(msg) => {
-            setEditing(null);
-            saved(msg);
-          }}
-        />
-      )}
-      {mcpEdit && view && (
-        <MCPServerModal
-          adapter={mcpEdit.adapter}
-          name={mcpEdit.name}
-          version={view.version}
-          onClose={() => setMCPEdit(null)}
-          onSaved={(msg) => {
-            setMCPEdit(null);
-            saved(msg);
-          }}
+      {viewing && (
+        <FileViewer
+          adapter={viewing.adapter}
+          path={viewing.path}
+          onClose={() => setViewing(null)}
         />
       )}
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -158,11 +96,17 @@ export function UserLayerPage({
 
       {onTabChange && <AgentsTabs active="config" onChange={onTabChange} />}
 
-      <div className="rounded-[2px] border border-line bg-surface-2 px-5 py-4 text-ui-body text-ink-2">
-        <strong className="font-medium text-ink">hutch user sync</strong> on
-        your computer replaces all of this with that computer's files. Edits
-        here apply to new boxes; secrets in MCP servers and gateway settings are
-        sealed on hutchd, and boxes get placeholders.
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-[2px] border border-line bg-surface-2 px-5 py-3.5 text-ui-body text-ink-2">
+        <span>
+          Read-only view of local config synced from your computer with{" "}
+          <code className="font-mono text-ink">hutch user sync</code>. MCP and
+          gateway secrets are sealed on hutchd; boxes receive placeholders.
+        </span>
+        {view && (
+          <span className="shrink-0 font-mono text-ui-meta text-ink-3">
+            {view.version > 0 ? `Synced · v${view.version}` : "Not synced yet"}
+          </span>
+        )}
       </div>
 
       <ErrorBox error={error} />
@@ -176,22 +120,18 @@ export function UserLayerPage({
             <div className="grid gap-4 p-5 sm:grid-cols-2">
               <div className="space-y-2">
                 <SkeletonLine width="70px" className="h-[11px] opacity-60" />
-                <SkeletonLine width="100%" className="h-11" />
+                <SkeletonLine width="180px" className="h-[14px]" />
               </div>
               <div className="space-y-2">
                 <SkeletonLine width="80px" className="h-[11px] opacity-60" />
-                <SkeletonLine width="100%" className="h-11" />
+                <SkeletonLine width="220px" className="h-[14px]" />
               </div>
             </div>
           </div>
           {[0, 1].map((i) => (
             <div key={i} className="rounded-[2px] border border-line bg-surface">
-              <div className="flex items-center justify-between border-b border-line px-5 py-3">
+              <div className="border-b border-line px-5 py-3">
                 <SkeletonLine width={i === 0 ? "76px" : "62px"} className="h-[13px]" />
-                <div className="flex gap-2">
-                  <SkeletonLine width="96px" className="h-11" />
-                  <SkeletonLine width="64px" className="h-11" />
-                </div>
               </div>
               <div className="divide-y divide-line">
                 {[0, 1].map((j) => (
@@ -200,7 +140,7 @@ export function UserLayerPage({
                       <SkeletonLine width={j === 0 ? "180px" : "140px"} className="h-[12px]" />
                       <SkeletonLine width={j === 0 ? "260px" : "210px"} className="h-[11px] opacity-60" />
                     </div>
-                    <SkeletonLine width="60px" className="h-11" />
+                    <SkeletonLine width="48px" className="h-[12px]" />
                   </div>
                 ))}
               </div>
@@ -211,7 +151,7 @@ export function UserLayerPage({
 
       {view && (
         <>
-          <IdentityCard view={view} onSaved={saved} onNotify={onNotify} />
+          <IdentityCard view={view} />
           {view.adapters
             .filter((a) => a.sources.length > 0 || a.files.length > 0 || a.mcp)
             .map((a) => (
@@ -223,28 +163,6 @@ export function UserLayerPage({
                   <span className="font-mono text-ui-body font-medium">
                     {a.name}
                   </span>
-                  <div className="flex flex-wrap gap-2">
-                    {a.mcp && (
-                      <button
-                        type="button"
-                        onClick={() => setMCPEdit({ adapter: a })}
-                        className={smallBtn}
-                      >
-                        <Plus className="h-5 w-5" />
-                        MCP server
-                      </button>
-                    )}
-                    {a.sources.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setEditing({ adapter: a })}
-                        className={smallBtn}
-                      >
-                        <Plus className="h-5 w-5" />
-                        File
-                      </button>
-                    )}
-                  </div>
                 </div>
                 {a.mcp && a.mcp.servers.length > 0 && (
                   <ul className="divide-y divide-line border-b border-line">
@@ -268,32 +186,13 @@ export function UserLayerPage({
                             </div>
                           )}
                         </div>
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setMCPEdit({ adapter: a, name: s.name })
-                            }
-                            className={smallBtn}
-                          >
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void removeServer(a, s.name)}
-                            className={dangerBtn}
-                            title="Remove"
-                          >
-                            <Trash2 className="h-5 w-5" />
-                          </button>
-                        </div>
                       </li>
                     ))}
                   </ul>
                 )}
                 {a.files.length === 0 ? (
                   <p className="px-5 py-4 text-ui-body text-ink-3">
-                    No files yet.{" "}
+                    No files synced.{" "}
                     {a.sources.length > 0 && (
                       <>
                         Synced from:{" "}
@@ -306,7 +205,7 @@ export function UserLayerPage({
                 ) : (
                   <FileList
                     adapter={a}
-                    onOpen={(path) => setEditing({ adapter: a, path })}
+                    onOpen={(path) => setViewing({ adapter: a, path })}
                   />
                 )}
               </div>
@@ -389,198 +288,100 @@ function FileList({
   );
 }
 
-function IdentityCard({
-  view,
-  onSaved,
-  onNotify,
-}: {
-  view: UserLayerView;
-  onSaved: (msg: string) => void;
-  onNotify: (msg: string) => void;
-}) {
-  const [name, setName] = useState(view.git_name);
-  const [email, setEmail] = useState(view.git_email);
-  const [setup, setSetup] = useState(view.user_setup);
-  const [saving, setSaving] = useState(false);
-  useEffect(() => {
-    setName(view.git_name);
-    setEmail(view.git_email);
-    setSetup(view.user_setup);
-  }, [view.git_name, view.git_email, view.user_setup]);
-  const dirty =
-    name !== view.git_name ||
-    email !== view.git_email ||
-    setup !== view.user_setup;
-
-  const save = async (e: React.SyntheticEvent) => {
-    e.preventDefault();
-    if (!dirty || saving) return;
-    setSaving(true);
-    try {
-      await api.putUserIdentity(view.version, {
-        git_name: name,
-        git_email: email,
-        user_setup: setup,
-      });
-      onSaved("Saved git identity and user-setup.sh");
-    } catch (err) {
-      onNotify(errText(err, "Failed to save"));
-    } finally {
-      setSaving(false);
-    }
-  };
-
+function IdentityCard({ view }: { view: UserLayerView }) {
   return (
-    <form
-      onSubmit={(e) => void save(e)}
-      className="space-y-4 rounded-[2px] border border-line bg-surface px-5 py-4"
-      autoComplete="off"
-    >
+    <div className="space-y-4 rounded-[2px] border border-line bg-surface px-5 py-4">
       <div className="text-ui-body font-medium">Git identity and setup</div>
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
-          <label className={label} htmlFor="ul-name">
+          <div className="mb-1 text-ui-meta font-medium text-ink-2">
             Git name
-          </label>
-          <input
-            id="ul-name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            className={field}
-          />
+          </div>
+          <div className="font-mono text-ui-body text-ink">
+            {view.git_name || <span className="text-ink-3">Not set</span>}
+          </div>
         </div>
         <div>
-          <label className={label} htmlFor="ul-email">
+          <div className="mb-1 text-ui-meta font-medium text-ink-2">
             Git email
-          </label>
-          <input
-            id="ul-email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className={field}
-            inputMode="email"
-          />
+          </div>
+          <div className="font-mono text-ui-body text-ink">
+            {view.git_email || <span className="text-ink-3">Not set</span>}
+          </div>
         </div>
       </div>
       <div>
-        <label className={label} htmlFor="ul-setup">
+        <div className="mb-1.5 text-ui-meta font-medium text-ink-2">
           user-setup.sh (runs as dev in every new box)
-        </label>
-        <textarea
-          id="ul-setup"
-          value={setup}
-          onChange={(e) => setSetup(e.target.value)}
-          rows={4}
-          spellCheck={false}
-          placeholder="# e.g. install your dotfiles"
-          className={area}
-        />
+        </div>
+        {view.user_setup ? (
+          <pre className="max-h-64 overflow-auto rounded-[2px] border border-line-2 bg-bg px-3.5 py-3 font-mono text-ui-body leading-[1.55] text-ink">
+            {view.user_setup}
+          </pre>
+        ) : (
+          <div className="font-mono text-ui-body text-ink-3">Not set</div>
+        )}
       </div>
-      <div className="flex items-center justify-between gap-4">
-        <p className="text-ui-meta text-ink-3">
-          Used only for boxes without a GitHub account. Others commit as their project's GitHub account
-          (Credentials → GitHub accounts).
-        </p>
-        <button
-          type="submit"
-          disabled={!dirty || saving}
-          className={`${primaryBtn} shrink-0`}
-        >
-          {saving ? "Saving..." : "Save"}
-        </button>
-      </div>
-    </form>
+      <p className="text-ui-meta text-ink-3">
+        Fallback for boxes without a GitHub account. Others commit as their
+        project's GitHub account (Agents → GitHub accounts).
+      </p>
+    </div>
   );
 }
 
-/** Edits one config file, or creates one under the adapter's synced paths. */
-function FileEditor({
+/** Read-only viewer for one synced config file. */
+function FileViewer({
   adapter,
   path,
-  version,
   onClose,
-  onSaved,
 }: {
   adapter: UserLayerAdapter;
-  path?: string | undefined;
-  version: number;
+  path: string;
   onClose: () => void;
-  onSaved: (msg: string) => void;
 }) {
-  const creating = !path;
-  const dirSource = adapter.sources.find((s) => s.endsWith("/"));
-  const [target, setTarget] = useState(
-    path ?? dirSource ?? adapter.sources.at(0) ?? "~/",
-  );
   const [content, setContent] = useState("");
-  const [original, setOriginal] = useState("");
   const [sealed, setSealed] = useState<string[]>([]);
   const [kind, setKind] = useState<string>("file");
-  const [loading, setLoading] = useState(!creating);
-  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!path) return;
     let live = true;
     api
       .getUserFile(adapter.name, path)
       .then((f) => {
         if (!live) return;
         setContent(f.content);
-        setOriginal(f.content);
         setSealed(f.sealed ?? []);
         setKind(f.kind);
       })
-      .catch((err: unknown) => live && setError(errText(err, "Failed to load the file")))
+      .catch(
+        (err: unknown) =>
+          live && setError(errText(err, "Failed to load the file")),
+      )
       .finally(() => live && setLoading(false));
     return () => {
       live = false;
     };
   }, [adapter.name, path]);
 
-  const save = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await api.putUserFile(
-        version,
-        adapter.name,
-        target.trim(),
-        content,
-      );
-      onSaved(
-        res.notes?.length ? res.notes.join(" ") : `Saved ${target.trim()}`,
-      );
-    } catch (err) {
-      setError(errText(err, "Failed to save"));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const remove = async () => {
-    if (!path || !window.confirm(`Remove ${path} from what boxes get?`)) return;
-    setBusy(true);
-    try {
-      await api.deleteUserFile(version, adapter.name, path);
-      onSaved(`Removed ${path}`);
-    } catch (err) {
-      setError(errText(err, "Failed to remove"));
-      setBusy(false);
-    }
-  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-stretch justify-center bg-[var(--scrim)] sm:items-center sm:p-4">
       <div className="flex h-full w-full flex-col border-line-2 bg-surface text-ink sm:h-[88vh] sm:max-w-[900px] sm:rounded-[2px] sm:border">
         <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
           <div className="min-w-0">
-            <h2 className="truncate text-ui-section font-medium">
-              {creating ? `New ${adapter.name} file` : path}
-            </h2>
+            <h2 className="truncate text-ui-section font-medium">{path}</h2>
             <p className="truncate font-mono text-ui-meta text-ink-3">
-              {adapter.name}
+              {adapter.name} · read-only
             </p>
           </div>
           <button
@@ -593,194 +394,45 @@ function FileEditor({
           </button>
         </div>
         <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 py-3">
-          {creating && (
-            <div>
-              <label className={label} htmlFor="ul-path">
-                Path (under {adapter.sources.join(", ")})
-              </label>
-              <input
-                id="ul-path"
-                value={target}
-                onChange={(e) => setTarget(e.target.value)}
-                className={field}
-                spellCheck={false}
-              />
-            </div>
-          )}
-          {kind === "mcp" && (
+          {kind === "mcp" && adapter.mcp && (
             <p className="text-ui-meta text-ink-2">
-              MCP secrets ({adapter.mcp?.secret_fields.join(", ")}) aren't
-              shown. A server keeps its sealed values unless you give it new
-              ones here.
+              MCP secrets ({adapter.mcp.secret_fields.join(", ")}) are sealed on
+              hutchd and omitted from this view.
             </p>
           )}
           {sealed.length > 0 && (
             <p className="flex items-center gap-1.5 text-ui-meta text-ink-2">
               <Lock className="h-5 w-5 shrink-0" />
-              Sealed on hutchd and kept unless you set them here:{" "}
+              Sealed on hutchd:{" "}
               <span className="font-mono">{sealed.join(", ")}</span>
             </p>
           )}
           <div className="relative flex min-h-0 flex-1 flex-col">
-            {loading && <SkeletonText lines={8} className="pointer-events-none absolute inset-x-4 top-4 font-mono" />}
-            <textarea
-              value={content}
-              onChange={(e) => setContent(e.target.value)}
-              disabled={loading}
-              spellCheck={false}
-              aria-label="File content"
-              className={`${area} min-h-0 flex-1 resize-none`}
-            />
+            {loading ? (
+              <div className="min-h-0 flex-1 rounded-[2px] border border-line-2 bg-bg p-4">
+                <SkeletonText lines={8} className="font-mono" />
+              </div>
+            ) : (
+              <pre
+                aria-label="File content"
+                className="min-h-0 flex-1 overflow-auto rounded-[2px] border border-line-2 bg-bg px-3.5 py-3 font-mono text-ui-body leading-[1.55] text-ink"
+              >
+                {content}
+              </pre>
+            )}
           </div>
           <ErrorBox error={error} />
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3">
-          <div>
-            {!creating && (
-              <button
-                type="button"
-                onClick={() => void remove()}
-                disabled={busy}
-                className={dangerBtn}
-              >
-                <Trash2 className="h-5 w-5" />
-                Remove file
-              </button>
-            )}
-          </div>
-          <div className="flex gap-2">
-            <button type="button" onClick={onClose} className={secondaryBtn}>
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={() => void save()}
-              disabled={
-                busy ||
-                loading ||
-                (!creating && content === original) ||
-                !target.trim()
-              }
-              className={primaryBtn}
-            >
-              {busy ? "Saving..." : "Save"}
-            </button>
-          </div>
+        <div className="flex items-center justify-between gap-2 border-t border-line px-4 py-3">
+          <span className="text-ui-meta text-ink-3">
+            Edit locally and run{" "}
+            <code className="font-mono text-ink-2">hutch user sync</code>.
+          </span>
+          <button type="button" onClick={onClose} className={secondaryBtn}>
+            Close
+          </button>
         </div>
       </div>
     </div>
-  );
-}
-
-function serverTemplate(adapter: UserLayerAdapter) {
-  const template: Record<string, unknown> = { command: "npx", args: ["-y", "some-mcp-server"], env: { API_KEY: "" } };
-  const typeField = adapter.mcp?.fields.type;
-  if (typeField) template[typeField] = "stdio";
-  return template;
-}
-
-/** Adds or edits one MCP server as JSON; hutchd seals its secret fields. */
-function MCPServerModal({
-  adapter,
-  name,
-  version,
-  onClose,
-  onSaved,
-}: {
-  adapter: UserLayerAdapter;
-  name?: string | undefined;
-  version: number;
-  onClose: () => void;
-  onSaved: (msg: string) => void;
-}) {
-  const existing = adapter.mcp?.servers.find((s) => s.name === name);
-  const [serverName, setServerName] = useState(name ?? "");
-  const [json, setJSON] = useState(
-    JSON.stringify(existing?.config ?? serverTemplate(adapter), null, 2),
-  );
-  const { busy, error, setError, run } = useAction();
-  const secretFields = adapter.mcp?.secret_fields ?? [];
-
-  const save = async (e: React.SyntheticEvent) => {
-    e.preventDefault();
-    let server: unknown;
-    try {
-      server = JSON.parse(json);
-    } catch (err) {
-      setError(`Not valid JSON: ${errText(err, "")}`);
-      return;
-    }
-    if (!server || typeof server !== "object" || Array.isArray(server)) {
-      setError("The server must be a JSON object");
-      return;
-    }
-    await run("Failed to save", async () => {
-      await api.putMCPServer(
-        version,
-        adapter.name,
-        serverName.trim(),
-        server as Record<string, unknown>,
-      );
-      onSaved(`Saved MCP server ${serverName.trim()}`);
-    });
-  };
-
-  return (
-    <ModalFrame
-      title={name ? `Edit ${name}` : `Add an MCP server to ${adapter.name}`}
-      footerHint={adapter.mcp?.file}
-      onClose={onClose}
-    >
-      <form onSubmit={(e) => void save(e)} className="space-y-4" autoComplete="off">
-        <p className="text-ui-body text-ink-2">
-          Its <span className="font-mono">{secretFields.join(", ")}</span> are
-          sealed on hutchd; boxes get placeholders.
-          {existing?.sealed?.length
-            ? " Leave them out to keep the sealed values, or include them to replace them."
-            : ""}
-        </p>
-        <div>
-          <label className={label} htmlFor="mcp-name">
-            Name
-          </label>
-          <input
-            id="mcp-name"
-            value={serverName}
-            onChange={(e) => setServerName(e.target.value)}
-            disabled={!!name}
-            placeholder="linear"
-            className={field}
-            spellCheck={false}
-            autoFocus={!name}
-          />
-        </div>
-        <div>
-          <label className={label} htmlFor="mcp-json">
-            Server (JSON)
-          </label>
-          <textarea
-            id="mcp-json"
-            value={json}
-            onChange={(e) => setJSON(e.target.value)}
-            rows={10}
-            spellCheck={false}
-            className={area}
-          />
-        </div>
-        <ErrorBox error={error} />
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={onClose} className={secondaryBtn}>
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={busy || !serverName.trim()}
-            className={primaryBtn}
-          >
-            {busy ? "Saving..." : "Save server"}
-          </button>
-        </div>
-      </form>
-    </ModalFrame>
   );
 }

@@ -1675,32 +1675,6 @@ export class HutchAPI {
   getUserFile(adapter: string, path: string) {
     return this.request<UserLayerFile>(`/v1/user/file?${new URLSearchParams({ adapter, path })}`);
   }
-  putUserFile(baseVersion: number, adapter: string, path: string, content: string) {
-    return this.request<{ version: number; notes?: string[] }>("/v1/user/file", {
-      method: "PUT",
-      body: JSON.stringify({ base_version: baseVersion, adapter, path, content }),
-    });
-  }
-  deleteUserFile(baseVersion: number, adapter: string, path: string) {
-    const qs = new URLSearchParams({ adapter, path, base_version: String(baseVersion) });
-    return this.request<{ version: number }>(`/v1/user/file?${qs}`, { method: "DELETE" });
-  }
-  putMCPServer(baseVersion: number, adapter: string, name: string, server: Record<string, unknown>) {
-    return this.request<{ version: number }>("/v1/user/mcp", {
-      method: "PUT",
-      body: JSON.stringify({ base_version: baseVersion, adapter, name, server }),
-    });
-  }
-  deleteMCPServer(baseVersion: number, adapter: string, name: string) {
-    const qs = new URLSearchParams({ adapter, name, base_version: String(baseVersion) });
-    return this.request<{ version: number }>(`/v1/user/mcp?${qs}`, { method: "DELETE" });
-  }
-  putUserIdentity(baseVersion: number, body: { git_name: string; git_email: string; user_setup: string }) {
-    return this.request<{ version: number }>("/v1/user/identity", {
-      method: "PUT",
-      body: JSON.stringify({ base_version: baseVersion, ...body }),
-    });
-  }
   authUsage() {
     return this.request<{ usage: Array<{ box: string; login: string; requests: number }> | null }>("/v1/auth/usage");
   }
