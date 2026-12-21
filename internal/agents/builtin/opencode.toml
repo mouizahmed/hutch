@@ -2,7 +2,7 @@ name        = "opencode"
 display_name = "OpenCode"
 display_order = 4
 # Its Anthropic sign-in is Claude Code's, through OpenCode's claude-agent.
-providers = { openai = ["key", "sign-in"], anthropic = ["key", "sign-in"], openrouter = ["key"], google = ["key"], xai = ["key"], mistral = ["key"] }
+providers = { openai = ["key", "sign-in"], anthropic = ["key", "sign-in"], openrouter = ["key"], google = ["key"], xai = ["key"], deepseek = ["key"], vercel = ["key"] }
 install     = "curl -fsSL https://opencode.ai/v2/install | bash && mkdir -p ~/.local/bin && ln -sf ~/.opencode/bin/opencode ~/.local/bin/opencode"
 start       = "opencode --prompt={prompt}" # a bare argument is the project directory
 autonomy    = { full = [], ask = [] }

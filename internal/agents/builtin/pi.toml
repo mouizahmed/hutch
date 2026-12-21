@@ -1,7 +1,7 @@
 name        = "pi"
 display_name = "pi"
 display_order = 3
-providers = { anthropic = ["key"], openai = ["key"], openrouter = ["key"], google = ["key"], xai = ["key"], mistral = ["key"] }
+providers = { anthropic = ["key"], openai = ["key"], openrouter = ["key"], google = ["key"], xai = ["key"], deepseek = ["key"] }
 # Pi's npm package ships a shrinkwrap, so the major version pins its dependencies.
 install     = "npm install -g --prefix ~/.local --ignore-scripts @earendil-works/pi-coding-agent@1"
 start       = "pi {prompt}"

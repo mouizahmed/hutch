@@ -214,7 +214,7 @@ func TestCustomProviderProtocolValidationAndThreadEnv(t *testing.T) {
 
 	// Add openai and anthropic providers.
 	addProvider(t, s, api.ProviderAddParams{Name: "gwopenai", Protocol: "openai", BaseURL: "https://openrouter.ai/api/v1", APIKey: "sk-or-v1-realsecret1234567890"})
-	addProvider(t, s, api.ProviderAddParams{Name: "vercel", Protocol: "anthropic", BaseURL: "https://ai-gateway.vercel.sh/v1", APIKey: "vck_realsecret1234567890"})
+	addProvider(t, s, api.ProviderAddParams{Name: "gateway", Protocol: "anthropic", BaseURL: "https://ai-gateway.vercel.sh/v1", APIKey: "vck_realsecret1234567890"})
 
 	if err := s.store.ensureWorker("w1", "w1"); err != nil {
 		t.Fatal(err)
@@ -231,14 +231,14 @@ func TestCustomProviderProtocolValidationAndThreadEnv(t *testing.T) {
 	if _, err := s.threadProvider(ctx, "b1", "claude", "gwopenai", "", set); err == nil || !strings.Contains(err.Error(), "incompatible") {
 		t.Fatalf("expected protocol mismatch for claude+gwopenai, got %v", err)
 	}
-	if _, err := s.threadProvider(ctx, "b1", "codex", "vercel", "", set); err == nil || !strings.Contains(err.Error(), "incompatible") {
-		t.Fatalf("expected protocol mismatch for codex+vercel, got %v", err)
+	if _, err := s.threadProvider(ctx, "b1", "codex", "gateway", "", set); err == nil || !strings.Contains(err.Error(), "incompatible") {
+		t.Fatalf("expected protocol mismatch for codex+gateway, got %v", err)
 	}
 
 	// Compatible combinations succeed with placeholder only and auto-grant provider to box.
-	launch, err := s.threadProvider(ctx, "b1", "claude", "vercel", "", set)
+	launch, err := s.threadProvider(ctx, "b1", "claude", "gateway", "", set)
 	if err != nil || len(launch.args) != 0 {
-		t.Fatalf("claude+vercel: %v", err)
+		t.Fatalf("claude+gateway: %v", err)
 	}
 	joined := strings.Join(launch.env, "\n")
 	if !strings.Contains(joined, "ANTHROPIC_BASE_URL=https://ai-gateway.vercel.sh/v1") ||
@@ -247,8 +247,8 @@ func TestCustomProviderProtocolValidationAndThreadEnv(t *testing.T) {
 		t.Fatalf("unexpected provider env: %s", joined)
 	}
 	creds, _ := s.store.boxCredentials("b1")
-	if !keys.Granted(creds, "provider/vercel") {
-		t.Fatalf("box was not granted provider/vercel: %v", creds)
+	if !keys.Granted(creds, "provider/gateway") {
+		t.Fatalf("box was not granted provider/gateway: %v", creds)
 	}
 
 	// Codex takes the provider from its config: arguments name it, with its base
@@ -266,8 +266,8 @@ func TestCustomProviderProtocolValidationAndThreadEnv(t *testing.T) {
 	if _, err := s.threadProvider(ctx, "b1", "opencode", "gwopenai", "gwopenai/anthropic/claude-sonnet", set); err != nil {
 		t.Fatalf("opencode+gwopenai: %v", err)
 	}
-	if _, err := s.threadProvider(ctx, "b1", "opencode", "vercel", "gpt-6", set); err != nil {
-		t.Fatalf("opencode+vercel: %v", err)
+	if _, err := s.threadProvider(ctx, "b1", "opencode", "gateway", "gpt-6", set); err != nil {
+		t.Fatalf("opencode+gateway: %v", err)
 	}
 	// An adapter can leave its protocol list empty and accept either provider.
 	custom := *set["opencode"]

@@ -94,12 +94,12 @@ func TestResolveProvider(t *testing.T) {
 		}
 	}
 	_, err = s.threadProvider(ctx, "b1", "claude", "google", "", set)
-	if err == nil || !strings.Contains(err.Error(), "usable: anthropic, openrouter") {
+	if err == nil || !strings.Contains(err.Error(), "usable: anthropic, deepseek, openrouter, vercel") {
 		t.Fatalf("claude + google = %v", err)
 	}
 	// A provider without a key.
-	if _, err := s.threadProvider(ctx, "b1", "codex", "mistral", "", set); err == nil || !strings.Contains(err.Error(), "no mistral API key") {
-		t.Fatalf("codex + mistral = %v", err)
+	if _, err := s.threadProvider(ctx, "b1", "codex", "vercel", "", set); err == nil || !strings.Contains(err.Error(), "no vercel API key") {
+		t.Fatalf("codex + vercel = %v", err)
 	}
 	if _, err := s.threadProvider(ctx, "b1", "pi", "xai", "", set); err == nil || !strings.Contains(err.Error(), "no xai credential") {
 		t.Fatalf("pi + xai = %v", err)

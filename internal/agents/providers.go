@@ -43,10 +43,19 @@ var builtinProviders = map[string]BuiltinProvider{
 		KeyURL: "https://console.x.ai/", KeyEnv: "XAI_API_KEY",
 		Endpoints: map[string]string{"openai": "https://api.x.ai/v1"},
 	},
-	"mistral": {
-		Label: "Mistral", Hosts: []string{"api.mistral.ai"},
-		KeyURL: "https://console.mistral.ai/api-keys", KeyEnv: "MISTRAL_API_KEY",
-		Endpoints: map[string]string{"openai": "https://api.mistral.ai/v1"},
+	"deepseek": {
+		Label: "DeepSeek", Hosts: []string{"api.deepseek.com"},
+		KeyURL: "https://platform.deepseek.com/api_keys", KeyEnv: "DEEPSEEK_API_KEY",
+		// No Responses API, which Codex needs, so no OpenAI endpoint.
+		Endpoints: map[string]string{"anthropic": "https://api.deepseek.com/anthropic"},
+	},
+	"vercel": {
+		Label: "Vercel AI Gateway", Hosts: []string{"ai-gateway.vercel.sh"},
+		KeyURL: "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys", KeyEnv: "AI_GATEWAY_API_KEY",
+		Endpoints: map[string]string{
+			"anthropic": "https://ai-gateway.vercel.sh",
+			"openai":    "https://ai-gateway.vercel.sh/v1",
+		},
 	},
 }
 
