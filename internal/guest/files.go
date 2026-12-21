@@ -49,7 +49,7 @@ func writeFiles(req guestproto.Files) error {
 		}
 		data := f.Data
 		if f.Merge {
-			if data, err = mergeFile(path, f.Data); err != nil {
+			if data, err = mergeFile(path, f.Data, f.Delete); err != nil {
 				return fmt.Errorf("%s: %w", f.Path, err)
 			}
 		}
@@ -91,8 +91,9 @@ func mkdirAllOwned(dir string, uid, gid int) error {
 	return os.Chown(dir, uid, gid)
 }
 
-// mergeFile deep-merges patch into the file at path (missing means empty).
-func mergeFile(path string, patch []byte) ([]byte, error) {
+// mergeFile deep-merges patch into the file at path (missing means empty),
+// deleting any paths in deletes first.
+func mergeFile(path string, patch []byte, deletes [][]string) ([]byte, error) {
 	cur, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
@@ -114,6 +115,9 @@ func mergeFile(path string, patch []byte) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+		for _, d := range deletes {
+			deletePath(base, d)
+		}
 		return json.MarshalIndent(merge(base, p), "", "  ")
 	case ".toml":
 		base, p := map[string]any{}, map[string]any{}
@@ -122,6 +126,9 @@ func mergeFile(path string, patch []byte) ([]byte, error) {
 		}
 		if _, err := toml.Decode(string(patch), &p); err != nil {
 			return nil, err
+		}
+		for _, d := range deletes {
+			deletePath(base, d)
 		}
 		var buf bytes.Buffer
 		err := toml.NewEncoder(&buf).Encode(merge(base, p))
@@ -138,6 +145,21 @@ func decodeJSON(b []byte) (map[string]any, error) {
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.UseNumber()
 	return m, d.Decode(&m)
+}
+
+func deletePath(doc map[string]any, path []string) {
+	if len(path) == 0 {
+		return
+	}
+	cur := doc
+	for _, seg := range path[:len(path)-1] {
+		next, ok := cur[seg].(map[string]any)
+		if !ok {
+			return
+		}
+		cur = next
+	}
+	delete(cur, path[len(path)-1])
 }
 
 func merge(base, patch map[string]any) map[string]any {

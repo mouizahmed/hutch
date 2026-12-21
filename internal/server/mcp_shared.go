@@ -302,8 +302,12 @@ func (s *Server) mcpSharedPut(ctx context.Context, p api.MCPPutParams) (api.MCPS
 	if err != nil {
 		return api.MCPServer{}, err
 	}
+	var removed []string
+	if prev != nil && prev.Project != rec.Project {
+		removed = []string{name}
+	}
 	s.pushKeys(ctx, nil)
-	s.pushSharedMCP(ctx)
+	s.pushSharedMCP(ctx, removed...)
 	var si *api.MCPOAuthSignIn
 	if signIns, err := s.mcpOAuthSignIns(prof); err == nil {
 		for i := range signIns {
@@ -330,7 +334,7 @@ func (s *Server) mcpSharedRm(ctx context.Context, profile, name string) error {
 	s.store.deleteLayerPart(mcpServerSecretsPart(prof, name))
 	s.keysMu.Unlock()
 	s.pushKeys(ctx, nil)
-	s.pushSharedMCP(ctx)
+	s.pushSharedMCP(ctx, name)
 	return nil
 }
 
@@ -508,6 +512,46 @@ func stripMCPServers(a *agents.Adapter, f guestproto.File, names map[string]bool
 	return f
 }
 
+func mergeMap(dst, src map[string]any) {
+	for k, v := range src {
+		if sm, ok := v.(map[string]any); ok {
+			if dm, ok := dst[k].(map[string]any); ok {
+				mergeMap(dm, sm)
+				continue
+			}
+		}
+		dst[k] = v
+	}
+}
+
+// syncedMCPEntry returns a single named server from an adapter's config files.
+func syncedMCPEntry(a *agents.Adapter, name string, sets ...[]guestproto.File) map[string]any {
+	var out map[string]any
+	for _, files := range sets {
+		for _, f := range files {
+			if f.Path != a.MCP.File {
+				continue
+			}
+			doc, err := agents.DecodeConfig(f.Path, f.Data)
+			if err != nil || doc == nil {
+				continue
+			}
+			raw, _ := agents.MCPField(doc, agents.MCPServerKey(doc, a.MCP.Key))
+			m, _ := raw.(map[string]any)
+			entry, ok := m[name].(map[string]any)
+			if !ok {
+				continue
+			}
+			if out == nil {
+				out = maps.Clone(entry)
+			} else {
+				mergeMap(out, entry)
+			}
+		}
+	}
+	return out
+}
+
 // sharedMCPFiles returns the Merge:true config files carrying all applicable
 // shared MCP servers for a box's profile and project, plus the set of server
 // names for stripping duplicates from synced agent configs.
@@ -567,11 +611,20 @@ func (s *Server) sharedMCPFiles(prof, project string, set agents.Set) ([]guestpr
 	return files, names, nil
 }
 
-// pushSharedMCP live-syncs shared MCP servers to all running boxes.
-func (s *Server) pushSharedMCP(ctx context.Context) {
+// pushSharedMCP live-syncs shared MCP servers to all running boxes. Each name
+// in removed is deleted before merging, and its synced user-layer entry
+// (placeholdered as at box start) is restored when no shared server replaces it.
+func (s *Server) pushSharedMCP(ctx context.Context, removed ...string) {
 	boxes, err := s.store.boxes()
 	if err != nil {
 		return
+	}
+	var userMCP map[string][]guestproto.File
+	if len(removed) > 0 {
+		if userMCP, err = s.userMCPFiles(); err != nil {
+			log.Printf("mcp: read synced MCP configs: %v", err)
+			return
+		}
 	}
 	set := agents.Builtin()
 	for _, b := range boxes {
@@ -586,13 +639,63 @@ func (s *Server) pushSharedMCP(ctx context.Context) {
 		if prof == "" {
 			continue
 		}
-		files, _, err := s.sharedMCPFiles(prof, b.Project, set)
-		if err != nil || len(files) == 0 {
+		files, active, err := s.sharedMCPFiles(prof, b.Project, set)
+		if err != nil || (len(files) == 0 && len(removed) == 0) {
 			continue
 		}
 		w, err := s.worker(b.Worker)
 		if err != nil {
 			continue
+		}
+		if len(removed) > 0 {
+			var loginFiles []guestproto.File
+			if len(userMCP) > 0 && s.proxied(ctx, w, b.ID) {
+				loginFiles, _ = s.boxFiles(creds)
+			}
+			byPath := make(map[string]guestproto.File, len(files))
+			for _, f := range files {
+				byPath[f.Path] = f
+			}
+			files = files[:0]
+			for _, a := range set.Sorted() {
+				if a.MCP == nil {
+					continue
+				}
+				f, ok := byPath[a.MCP.File]
+				if !ok {
+					f = guestproto.File{Path: a.MCP.File, Mode: 0o600, Merge: true}
+				}
+				doc := map[string]any{}
+				if len(f.Data) > 0 {
+					if d, err := agents.DecodeConfig(f.Path, f.Data); err == nil && d != nil {
+						doc = d
+					}
+				}
+				prefix := strings.Split(a.MCP.Key, ".")
+				restored := false
+				for _, name := range removed {
+					f.Delete = append(f.Delete, append(slices.Clone(prefix), name))
+					if active[name] {
+						continue
+					}
+					if entry := syncedMCPEntry(a, name, userMCP[a.Name], loginFiles); entry != nil {
+						col, _ := agents.MCPField(doc, a.MCP.Key)
+						cm, _ := col.(map[string]any)
+						if cm == nil {
+							cm = map[string]any{}
+							agents.SetMCPField(doc, a.MCP.Key, cm)
+						}
+						cm[name] = entry
+						restored = true
+					}
+				}
+				if restored || len(f.Data) == 0 {
+					if data, err := encodeMCPDoc(f.Path, doc); err == nil {
+						f.Data = data
+					}
+				}
+				files = append(files, f)
+			}
 		}
 		if err := rpc.Call(ctx, w.sess, api.BoxFiles, api.FilesParams{ID: b.ID, Files: guestproto.Files{Files: files}}, nil); err != nil {
 			log.Printf("mcp: live sync to %s: %v", b.ID, err)

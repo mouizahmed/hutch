@@ -122,6 +122,10 @@ type File struct {
 	// Merge deep-merges Data into the existing file instead of replacing it; the
 	// format comes from the extension (.json or .toml).
 	Merge bool `json:"merge,omitempty"`
+	// Delete lists key paths (each as segments, so names with dots stay intact)
+	// removed from the existing file before Merge applies Data. Older guests
+	// ignore it.
+	Delete [][]string `json:"delete,omitempty"`
 }
 
 // Dial connects to a TCP port on the guest's loopback. After the guest answers
