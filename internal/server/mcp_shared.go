@@ -176,8 +176,9 @@ func (s *Server) mcpSharedList(profile, project string) (api.MCPListResult, erro
 		byName[si.Name] = si
 	}
 	out := api.MCPListResult{Profile: prof, Servers: []api.MCPServer{}}
+	project = s.resolveProjectRef(project)
 	for _, r := range recs {
-		if project != "" && r.Project != "" && r.Project != project {
+		if project != "" && r.Project != "" && s.resolveProjectRef(r.Project) != project {
 			continue
 		}
 		var si *api.MCPOAuthSignIn
@@ -235,6 +236,7 @@ func (s *Server) mcpSharedPut(ctx context.Context, p api.MCPPutParams) (api.MCPS
 	if err != nil {
 		return api.MCPServer{}, err
 	}
+	project := s.resolveProjectRef(p.Project) // boxes carry the project ID, not the slug
 	now := time.Now().UTC()
 	s.keysMu.Lock()
 	prev, err := s.sharedMCPRecord(prof, name)
@@ -296,7 +298,7 @@ func (s *Server) mcpSharedPut(ctx context.Context, p api.MCPPutParams) (api.MCPS
 		EnvNames:    secretNames(newSecs, "env"),
 		KeyHosts:    keyHosts,
 		KeyHeaders:  keyHeaders,
-		Project:     strings.TrimSpace(p.Project),
+		Project:     project,
 		Created:     now,
 		Updated:     now,
 	}
@@ -580,7 +582,8 @@ func (s *Server) sharedMCPFiles(prof, project string, set agents.Set) ([]guestpr
 	var active []sharedMCPRecord
 	names := map[string]bool{}
 	for _, r := range recs {
-		if project != "" && r.Project != "" && r.Project != project {
+		// Servers saved before projects were resolved may hold a slug.
+		if project != "" && r.Project != "" && s.resolveProjectRef(r.Project) != project {
 			continue
 		}
 		if r.Project != "" && project == "" {

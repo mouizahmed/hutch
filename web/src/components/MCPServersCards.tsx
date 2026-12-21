@@ -67,7 +67,7 @@ export function MCPServersCards({ profile }: { profile: string }) {
   const [command, setCommand] = useState("");
   const [args, setArgs] = useState("");
   const [project, setProject] = useState("");
-  const [projects, setProjects] = useState<string[]>([]);
+  const [projects, setProjects] = useState<Array<{ id: string; slug: string }>>([]);
   const [secretsText, setSecretsText] = useState("");
   const [keyHostsText, setKeyHostsText] = useState("");
   const [keyHeadersText, setKeyHeadersText] = useState("");
@@ -113,7 +113,14 @@ export function MCPServersCards({ profile }: { profile: string }) {
 
   useEffect(() => {
     if (!adding) return;
-    api.listProjects().then((ps) => setProjects(ps.map((p) => p.slug).sort()), () => setProjects([]));
+    api.listProjects().then(
+      (ps) => {
+        setProjects(ps.sort((a, b) => a.slug.localeCompare(b.slug)));
+        // Servers saved before projects were resolved to IDs hold a slug.
+        setProject((cur) => ps.find((p) => p.slug === cur)?.id ?? cur);
+      },
+      () => setProjects([]),
+    );
   }, [adding]);
 
   const agentOptions = useMemo(() => [...new Set(found.map((s) => s.agent))].sort(), [found]);
@@ -356,7 +363,7 @@ export function MCPServersCards({ profile }: { profile: string }) {
                 ariaLabel="Project"
                 value={project}
                 onChange={setProject}
-                options={[{ value: "", label: "All projects" }, ...projects.map((p) => ({ value: p, label: p }))]}
+                options={[{ value: "", label: "All projects" }, ...projects.map((p) => ({ value: p.id, label: p.slug }))]}
               />
             </label>
             <label className="space-y-1 text-ui-meta text-ink-2 sm:col-span-2">

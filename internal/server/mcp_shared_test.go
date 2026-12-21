@@ -511,3 +511,22 @@ func TestSharedMCPPutBlankSecretKeepsSaved(t *testing.T) {
 		t.Fatalf("omitted headers dropped secrets: %v", secs)
 	}
 }
+
+func TestSharedMCPProjectSlugReachesBoxes(t *testing.T) {
+	s := newTestSharedMCPServer(t)
+	ctx := t.Context()
+	proj, err := s.store.addProject("github.com/me/demo", "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := s.mcpSharedPut(ctx, api.MCPPutParams{Name: "x", URL: "https://x.example/mcp", Project: proj.Slug})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Project != proj.ID {
+		t.Fatalf("project = %q, want %q", saved.Project, proj.ID)
+	}
+	if _, names, err := s.sharedMCPFiles("default", proj.ID, agents.Builtin()); err != nil || !names["x"] {
+		t.Fatalf("box in %s gets %v, %v; want x", proj.ID, names, err)
+	}
+}
