@@ -1296,6 +1296,8 @@ hutch mcp add <name> [flags]
 | `--command <string>` | local stdio MCP server command |
 | `--env <stringArray>` | sealed env var KEY=VALUE for stdio (repeatable) |
 | `--header <stringArray>` | sealed HTTP header KEY=VALUE (repeatable) |
+| `--key-header <stringArray>` | HTTP header a stdio server sends its keys in (repeatable) |
+| `--key-host <stringArray>` | HTTPS host[:port] a stdio server sends its keys to (repeatable) |
 | `--profile <string>` | credential profile (default: the default profile) |
 | `--project <string>` | optional project scope (default: all projects) |
 | `--transport <string>` | transport: http, sse, or stdio (default: inferred from `--url` or `--command`) |

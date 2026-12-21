@@ -42,14 +42,32 @@ func upsertSecret(old []keys.Secret, key, value string) keys.Secret {
 	return sec
 }
 
-func (s *Server) mcpHostOverrides() map[string][]string {
+func (s *Server) mcpNamedList(pattern string) map[string][]string {
 	named := map[string][]string{}
 	if c, err := s.settings(); err == nil {
-		for server, st := range c.Named("mcp_hosts.*") {
+		for server, st := range c.Named(pattern) {
 			named[server], _ = st.Value.([]string)
 		}
 	}
 	return named
+}
+
+func (s *Server) mcpHostOverrides() map[string][]string {
+	return s.mcpNamedList("mcp_hosts.*")
+}
+
+func mergeUniqueStrings(lists ...[]string) []string {
+	var out []string
+	for _, list := range lists {
+		for _, raw := range list {
+			v := strings.TrimSpace(raw)
+			if v == "" || slices.ContainsFunc(out, func(e string) bool { return strings.EqualFold(e, v) }) {
+				continue
+			}
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // syncMCP finds the keys in an adapter's MCP secret files, keeping the
@@ -131,6 +149,7 @@ func (s *Server) mcpLogins(set agents.Set) ([]keys.Login, map[string]bool, error
 		return nil, nil, err
 	}
 	named := s.mcpHostOverrides()
+	namedHeaders := s.mcpNamedList("mcp_headers.*")
 	var logins []keys.Login
 	real := map[string]bool{}
 	for _, a := range set.Sorted() {
@@ -192,6 +211,7 @@ func (s *Server) mcpLogins(set agents.Set) ([]keys.Login, map[string]bool, error
 					headers = append(headers, header)
 				}
 			}
+			headers = mergeUniqueStrings(headers, namedHeaders[name])
 			logins = append(logins, keys.Login{Name: a.Name + "/mcp/" + id, Adapter: a.Name, Hosts: hosts, Headers: headers, Secrets: secrets[id]})
 		}
 	}

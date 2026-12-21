@@ -1060,6 +1060,8 @@ type MCPServer struct {
 	Args        []string        `json:"args,omitempty"`
 	HeaderNames []string        `json:"header_names,omitempty"`
 	EnvNames    []string        `json:"env_names,omitempty"`
+	KeyHosts    []string        `json:"key_hosts,omitempty"`
+	KeyHeaders  []string        `json:"key_headers,omitempty"`
 	Project     string          `json:"project,omitempty"`
 	SignIn      *MCPOAuthSignIn `json:"sign_in,omitempty"`
 	Created     time.Time       `json:"created,omitempty"`
@@ -1077,15 +1079,17 @@ type MCPListResult struct {
 }
 
 type MCPPutParams struct {
-	Profile   string            `json:"profile,omitempty"`
-	Name      string            `json:"name"`
-	Transport string            `json:"transport,omitempty"` // http (default for url), sse, or stdio (default for command)
-	URL       string            `json:"url,omitempty"`
-	Command   string            `json:"command,omitempty"`
-	Args      []string          `json:"args,omitempty"`
-	Headers   map[string]string `json:"headers,omitempty"`
-	Env       map[string]string `json:"env,omitempty"`
-	Project   string            `json:"project,omitempty"`
+	Profile    string            `json:"profile,omitempty"`
+	Name       string            `json:"name"`
+	Transport  string            `json:"transport,omitempty"` // http (default for url), sse, or stdio (default for command)
+	URL        string            `json:"url,omitempty"`
+	Command    string            `json:"command,omitempty"`
+	Args       []string          `json:"args,omitempty"`
+	Headers    map[string]string `json:"headers,omitempty"`
+	Env        map[string]string `json:"env,omitempty"`
+	KeyHosts   []string          `json:"key_hosts,omitempty"`
+	KeyHeaders []string          `json:"key_headers,omitempty"`
+	Project    string            `json:"project,omitempty"`
 }
 
 type MCPRmParams struct {

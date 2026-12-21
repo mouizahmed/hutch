@@ -397,3 +397,47 @@ func TestSetHeaders(t *testing.T) {
 		}
 	}
 }
+
+func TestCustomHeaderSwappedOnlyOnNamedHosts(t *testing.T) {
+	const real = "real-brave-secret-value"
+	const ph = "hutch_placeholder_brave_123"
+	var mu sync.Mutex
+	var gotHost, gotHeader string
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		gotHost = r.Host
+		gotHeader = r.Header.Get("X-Subscription-Token")
+		mu.Unlock()
+	}))
+	defer upstream.Close()
+	l := Login{
+		Name:    "default:mcp/brave",
+		Adapter: "default:mcp/brave",
+		Hosts:   []string{"api.search.brave.com"},
+		Headers: []string{"X-Subscription-Token"},
+		Secrets: []Secret{{Key: "env.BRAVE_API_KEY", Real: real, Placeholders: []string{ph}}},
+	}
+	table := Table{Grants: map[string][]string{"box": {"default:mcp/brave"}}, Logins: []Login{l}}
+	for _, tc := range []struct {
+		host string
+		want string
+	}{
+		{"api.search.brave.com", real},
+		{"other.example.com", ph},
+	} {
+		_, client := proxied(t, table, upstream, tc.host)
+		req, _ := http.NewRequest(http.MethodGet, "https://"+tc.host+"/res", nil)
+		req.Header.Set("X-Subscription-Token", ph)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.host, err)
+		}
+		resp.Body.Close()
+		mu.Lock()
+		h, hdr := gotHost, gotHeader
+		mu.Unlock()
+		if hdr != tc.want {
+			t.Errorf("host %s (seen %s): upstream got X-Subscription-Token=%q, want %q", tc.host, h, hdr, tc.want)
+		}
+	}
+}

@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -240,6 +241,45 @@ func TestOpenCodeMCPFilesKeepTheirOwnHosts(t *testing.T) {
 		token := agents.MCPSecretValues(servers["fixture"], a.MCP.Secrets)["headers.X-Key"]
 		if token == "" || token == "first-key" || token == "second-key" {
 			t.Errorf("%s did not get a placeholder", f.Path)
+		}
+	}
+}
+
+func TestSyncedMCPHeadersAndHosts(t *testing.T) {
+	st, err := openStore(filepath.Join(t.TempDir(), "test.db"), durable.NewKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.db.Close()
+	s := &Server{store: st}
+	a := agents.Builtin()["claude"]
+	const real = "hutch_synced_brave_key_123456"
+	layer := api.UserLayer{Files: map[string][]guestproto.File{a.Name: {
+		{Path: a.MCP.File, Data: []byte(`{"mcpServers":{"brave":{"command":"npx"}}}`)},
+	}}}
+	putLayer(t, st, layer)
+	if err := s.syncMCP(a, []guestproto.File{{Path: a.MCP.File, Data: []byte(`{"mcpServers":{"brave":{"env":{"BRAVE_API_KEY":"` + real + `"}}}}`)}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.putConfig("user", 0, "version = 1\n[mcp_hosts]\nbrave = [\"api.search.brave.com\"]\n[mcp_headers]\nbrave = [\"X-Subscription-Token\"]\n"); err != nil {
+		t.Fatal(err)
+	}
+	logins, rawReal, err := s.mcpLogins(agents.Builtin())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(logins) != 1 || len(rawReal) != 0 {
+		t.Fatalf("logins=%+v rawReal=%v; want 1 login and no raw secrets", logins, rawReal)
+	}
+	if !logins[0].ForTarget("api.search.brave.com", "443") || logins[0].ForTarget("other.example.com", "443") {
+		t.Fatalf("unexpected hosts: %+v", logins[0].Hosts)
+	}
+	if !slices.Contains(logins[0].Headers, "X-Subscription-Token") {
+		t.Fatalf("headers = %v; want X-Subscription-Token", logins[0].Headers)
+	}
+	for _, c := range s.doctorUser("claude") {
+		if c.Name == "MCP keys" && c.Status != "ok" {
+			t.Fatalf("doctor MCP keys = %+v; want ok", c)
 		}
 	}
 }

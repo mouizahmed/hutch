@@ -13,7 +13,7 @@ import {
   type SharedMCPServer,
   errText,
 } from "../lib/api";
-import { type FoundMCPGroup, groupFoundMCPServers } from "../lib/mcp";
+import { type FoundMCPGroup, groupFoundMCPServers, splitArgs } from "../lib/mcp";
 
 export const MCP_OAUTH_SESSION_KEY = "hutch.mcpOAuthSession";
 
@@ -35,6 +35,14 @@ function parseLines(raw: string): Record<string, string> | undefined {
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+function parseList(raw: string): string[] | undefined {
+  const out = raw
+    .split(/[,\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return out.length > 0 ? out : undefined;
+}
+
 const inputCls = "w-full rounded-[2px] border border-line-2 bg-bg px-3 py-2 font-mono text-ui-body text-ink";
 
 export function MCPServersCards() {
@@ -52,6 +60,8 @@ export function MCPServersCards() {
   const [args, setArgs] = useState("");
   const [project, setProject] = useState("");
   const [secretsText, setSecretsText] = useState("");
+  const [keyHostsText, setKeyHostsText] = useState("");
+  const [keyHeadersText, setKeyHeadersText] = useState("");
   const [clientID, setClientID] = useState("");
   const [clientSecret, setClientSecret] = useState("");
   const [pasteStart, setPasteStart] = useState<MCPOAuthStart | null>(null);
@@ -139,8 +149,12 @@ export function MCPServersCards() {
       const secrets = parseLines(secretsText);
       if (transport === "stdio") {
         body.command = command.trim();
-        if (args.trim()) body.args = args.trim().split(/\s+/);
+        if (args.trim()) body.args = splitArgs(args);
         if (secrets) body.env = secrets;
+        const kh = parseList(keyHostsText);
+        if (kh) body.key_hosts = kh;
+        const khdr = parseList(keyHeadersText);
+        if (khdr) body.key_headers = khdr;
       } else {
         body.url = url.trim();
         if (secrets) body.headers = secrets;
@@ -155,6 +169,8 @@ export function MCPServersCards() {
       setArgs("");
       setProject("");
       setSecretsText("");
+      setKeyHostsText("");
+      setKeyHeadersText("");
       setClientID("");
       setClientSecret("");
       await load();
@@ -305,6 +321,18 @@ export function MCPServersCards() {
                 className="w-full rounded-[2px] border border-line-2 bg-bg px-3 py-2 font-mono text-ui-meta text-ink"
               />
             </label>
+            {transport === "stdio" && (
+              <>
+                <label className="space-y-1 text-ui-meta text-ink-2">
+                  <span>Key hosts (optional, comma-separated)</span>
+                  <input value={keyHostsText} onChange={(e) => setKeyHostsText(e.target.value)} placeholder="api.search.brave.com" className={inputCls} />
+                </label>
+                <label className="space-y-1 text-ui-meta text-ink-2">
+                  <span>Key header (optional, comma-separated)</span>
+                  <input value={keyHeadersText} onChange={(e) => setKeyHeadersText(e.target.value)} placeholder="X-Subscription-Token" className={inputCls} />
+                </label>
+              </>
+            )}
             {transport !== "stdio" && (
               <>
                 <label className="space-y-1 text-ui-meta text-ink-2">
@@ -360,9 +388,15 @@ export function MCPServersCards() {
                     </div>
                     <div className="truncate font-mono text-ui-meta text-ink-3">{summary(s)}</div>
                     {((s.header_names?.length ?? 0) > 0 || (s.env_names?.length ?? 0) > 0) && (
-                      <div className="mt-0.5 inline-flex items-center gap-1 font-mono text-ui-meta text-ink-2">
+                      <div className="mt-0.5 inline-flex flex-wrap items-center gap-1 font-mono text-ui-meta text-ink-2">
                         <Lock className="h-4 w-4" />
-                        {[...(s.header_names ?? []), ...(s.env_names ?? [])].join(", ")} sealed
+                        <span>{[...(s.header_names ?? []), ...(s.env_names ?? [])].join(", ")} sealed</span>
+                        {(s.key_hosts?.length ?? 0) > 0 && (
+                          <span className="text-ink-3">→ {s.key_hosts?.join(", ")}</span>
+                        )}
+                        {(s.key_headers?.length ?? 0) > 0 && (
+                          <span className="text-ink-3">({s.key_headers?.join(", ")})</span>
+                        )}
                       </div>
                     )}
                   </div>

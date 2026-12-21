@@ -415,3 +415,69 @@ func TestPushSharedMCPRemoveScopeLastAndSynced(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedMCPStdioKeyHostsAndHeaders(t *testing.T) {
+	s := newTestSharedMCPServer(t)
+	ctx := t.Context()
+	const envVal = "hutch_shared_brave_secret_123456"
+
+	saved, err := s.mcpSharedPut(ctx, api.MCPPutParams{
+		Name:       "brave",
+		Command:    "npx",
+		Args:       []string{"-y", "@brave/brave-search-mcp-server"},
+		Env:        map[string]string{"BRAVE_API_KEY": envVal},
+		KeyHosts:   []string{"api.search.brave.com", "api.search.brave.com"},
+		KeyHeaders: []string{"X-Subscription-Token", "x-subscription-token"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(saved.KeyHosts, []string{"api.search.brave.com"}) || !slices.Equal(saved.KeyHeaders, []string{"X-Subscription-Token"}) {
+		t.Fatalf("saved key fields not deduped: %+v", saved)
+	}
+	// GET /v1/mcp returns key_hosts and key_headers.
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/v1/mcp", nil)
+	s.httpMCPList(rec, req, &api.APIToken{Scopes: []string{"admin"}})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"key_hosts":["api.search.brave.com"]`) || !strings.Contains(rec.Body.String(), `"key_headers":["X-Subscription-Token"]`) {
+		t.Fatalf("GET /v1/mcp = %d %s", rec.Code, rec.Body.String())
+	}
+	// Partial update omitting key_hosts / key_headers preserves them.
+	updated, err := s.mcpSharedPut(ctx, api.MCPPutParams{
+		Name:    "brave",
+		Command: "npx",
+		Args:    []string{"-y", "@brave/brave-search-mcp-server"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(updated.KeyHosts, []string{"api.search.brave.com"}) || !slices.Equal(updated.KeyHeaders, []string{"X-Subscription-Token"}) {
+		t.Fatalf("partial update dropped key fields: %+v", updated)
+	}
+	// Combine record key_hosts with mcp_hosts.<name>.
+	if _, _, err := s.store.putConfig("user", 0, "version = 1\n[mcp_hosts]\nbrave = [\"extra.example.com\"]\n"); err != nil {
+		t.Fatal(err)
+	}
+	files, _, err := s.sharedMCPFiles("default", "", agents.Builtin())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if strings.Contains(string(f.Data), envVal) {
+			t.Fatalf("%s leaked real env key: %s", f.Path, f.Data)
+		}
+	}
+	s.keysMu.Lock()
+	logins, err := s.sharedMCPLogins()
+	s.keysMu.Unlock()
+	if err != nil || len(logins) != 1 {
+		t.Fatalf("sharedMCPLogins = %+v, err=%v", logins, err)
+	}
+	l := logins[0]
+	if !l.ForTarget("api.search.brave.com", "443") || !l.ForTarget("extra.example.com", "443") || l.ForTarget("other.example.com", "443") {
+		t.Fatalf("unexpected combined hosts: %+v", l.Hosts)
+	}
+	if !slices.Equal(l.Headers, []string{"X-Subscription-Token"}) {
+		t.Fatalf("headers = %v; want [X-Subscription-Token]", l.Headers)
+	}
+}

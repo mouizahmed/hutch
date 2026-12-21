@@ -41,6 +41,8 @@ type sharedMCPRecord struct {
 	Args        []string  `json:"args,omitempty"`
 	HeaderNames []string  `json:"header_names,omitempty"`
 	EnvNames    []string  `json:"env_names,omitempty"`
+	KeyHosts    []string  `json:"key_hosts,omitempty"`
+	KeyHeaders  []string  `json:"key_headers,omitempty"`
 	Project     string    `json:"project,omitempty"`
 	Created     time.Time `json:"created"`
 	Updated     time.Time `json:"updated"`
@@ -150,6 +152,8 @@ func sharedMCPView(r sharedMCPRecord, signIn *api.MCPOAuthSignIn) api.MCPServer 
 		Args:        r.Args,
 		HeaderNames: r.HeaderNames,
 		EnvNames:    r.EnvNames,
+		KeyHosts:    r.KeyHosts,
+		KeyHeaders:  r.KeyHeaders,
 		Project:     r.Project,
 		SignIn:      signIn,
 		Created:     r.Created,
@@ -262,6 +266,19 @@ func (s *Server) mcpSharedPut(ctx context.Context, p api.MCPPutParams) (api.MCPS
 		}
 	}
 	slices.SortFunc(newSecs, func(a, b keys.Secret) int { return strings.Compare(a.Key, b.Key) })
+	var keyHosts, keyHeaders []string
+	if transport == "stdio" {
+		if p.KeyHosts != nil {
+			keyHosts = mergeUniqueStrings(p.KeyHosts)
+		} else if prev != nil {
+			keyHosts = prev.KeyHosts
+		}
+		if p.KeyHeaders != nil {
+			keyHeaders = mergeUniqueStrings(p.KeyHeaders)
+		} else if prev != nil {
+			keyHeaders = prev.KeyHeaders
+		}
+	}
 	rec := sharedMCPRecord{
 		Name:        name,
 		Profile:     prof,
@@ -271,6 +288,8 @@ func (s *Server) mcpSharedPut(ctx context.Context, p api.MCPPutParams) (api.MCPS
 		Args:        p.Args,
 		HeaderNames: secretNames(newSecs, "headers"),
 		EnvNames:    secretNames(newSecs, "env"),
+		KeyHosts:    keyHosts,
+		KeyHeaders:  keyHeaders,
 		Project:     strings.TrimSpace(p.Project),
 		Created:     now,
 		Updated:     now,
@@ -333,6 +352,7 @@ func (s *Server) sharedMCPLogins() ([]keys.Login, error) {
 		return nil, err
 	}
 	named := s.mcpHostOverrides()
+	namedHeaders := s.mcpNamedList("mcp_headers.*")
 	var out []keys.Login
 	for _, prof := range names {
 		recs, err := s.sharedMCPRecords(prof)
@@ -355,7 +375,7 @@ func (s *Server) sharedMCPLogins() ([]keys.Login, error) {
 			if err != nil || len(secs) == 0 {
 				continue
 			}
-			hosts := keys.MCPHosts(r.URL, named[r.Name])
+			hosts := keys.MCPHosts(r.URL, mergeUniqueStrings(r.KeyHosts, named[r.Name]))
 			if len(hosts) == 0 {
 				continue
 			}
@@ -365,6 +385,7 @@ func (s *Server) sharedMCPLogins() ([]keys.Login, error) {
 					headers = append(headers, h)
 				}
 			}
+			headers = mergeUniqueStrings(headers, r.KeyHeaders, namedHeaders[r.Name])
 			out = append(out, keys.Login{
 				Name:    r.grantLogin(),
 				Adapter: r.grantLogin(),
@@ -576,7 +597,7 @@ func (s *Server) sharedMCPFiles(prof, project string, set agents.Set) ([]guestpr
 		}
 		col := map[string]any{}
 		for _, r := range active {
-			hasHosts := len(keys.MCPHosts(r.URL, named[r.Name])) > 0
+			hasHosts := len(keys.MCPHosts(r.URL, mergeUniqueStrings(r.KeyHosts, named[r.Name]))) > 0
 			col[r.Name] = renderSharedMCPEntry(a.MCP.Fields, r, secsByName[r.Name], hasHosts, signedIn[r.Name])
 		}
 		doc := map[string]any{}

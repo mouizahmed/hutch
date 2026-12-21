@@ -37,14 +37,16 @@ func parseKVPairs(pairs []string, flag string) (map[string]string, error) {
 
 func mcpAddCommand() *cobra.Command {
 	var (
-		profile   string
-		transport string
-		rawURL    string
-		command   string
-		args      []string
-		headers   []string
-		env       []string
-		project   string
+		profile    string
+		transport  string
+		rawURL     string
+		command    string
+		args       []string
+		headers    []string
+		env        []string
+		keyHosts   []string
+		keyHeaders []string
+		project    string
 	)
 	cmd := &cobra.Command{
 		Use:   "add <name>",
@@ -61,15 +63,17 @@ func mcpAddCommand() *cobra.Command {
 			}
 			var out api.MCPServer
 			if err := rpc.Call(ctx, sess, api.MCPPut, api.MCPPutParams{
-				Profile:   profile,
-				Name:      cmdArgs[0],
-				Transport: transport,
-				URL:       rawURL,
-				Command:   command,
-				Args:      args,
-				Headers:   hdrMap,
-				Env:       envMap,
-				Project:   project,
+				Profile:    profile,
+				Name:       cmdArgs[0],
+				Transport:  transport,
+				URL:        rawURL,
+				Command:    command,
+				Args:       args,
+				Headers:    hdrMap,
+				Env:        envMap,
+				KeyHosts:   keyHosts,
+				KeyHeaders: keyHeaders,
+				Project:    project,
 			}, &out); err != nil {
 				return err
 			}
@@ -88,6 +92,8 @@ func mcpAddCommand() *cobra.Command {
 	cmd.Flags().StringArrayVar(&args, "arg", nil, "argument for local stdio command (repeatable)")
 	cmd.Flags().StringArrayVar(&headers, "header", nil, "sealed HTTP header KEY=VALUE (repeatable)")
 	cmd.Flags().StringArrayVar(&env, "env", nil, "sealed env var KEY=VALUE for stdio (repeatable)")
+	cmd.Flags().StringArrayVar(&keyHosts, "key-host", nil, "HTTPS host[:port] a stdio server sends its keys to (repeatable)")
+	cmd.Flags().StringArrayVar(&keyHeaders, "key-header", nil, "HTTP header a stdio server sends its keys in (repeatable)")
 	cmd.Flags().StringVar(&project, "project", "", "optional project scope (default: all projects)")
 	return cmd
 }
@@ -129,6 +135,12 @@ func mcpListCommand() *cobra.Command {
 				}
 				if len(s.EnvNames) > 0 {
 					tags = append(tags, "env:"+strings.Join(s.EnvNames, ","))
+				}
+				if len(s.KeyHosts) > 0 {
+					tags = append(tags, "key_hosts:"+strings.Join(s.KeyHosts, ","))
+				}
+				if len(s.KeyHeaders) > 0 {
+					tags = append(tags, "key_headers:"+strings.Join(s.KeyHeaders, ","))
 				}
 				fmt.Printf("%-20s  %s  [%s]\n", s.Name, target, strings.Join(tags, " "))
 			}

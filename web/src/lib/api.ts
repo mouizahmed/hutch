@@ -754,6 +754,8 @@ export interface SharedMCPServer {
   args?: string[];
   header_names?: string[];
   env_names?: string[];
+  key_hosts?: string[];
+  key_headers?: string[];
   project?: string;
   sign_in?: MCPOAuthSignIn;
   created?: string;
@@ -782,6 +784,8 @@ export interface SharedMCPPutBody {
   args?: string[];
   headers?: Record<string, string>;
   env?: Record<string, string>;
+  key_hosts?: string[];
+  key_headers?: string[];
   project?: string;
 }
 

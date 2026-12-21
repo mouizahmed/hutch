@@ -31,6 +31,7 @@ What boxes may use. A project can only request these: see [grants](../configurat
 | `autonomy` | `full` | user, project (a request) | Full: agents run without asking for permission; ask: they ask. *one of `ask`, `full`.* |
 | `credentials` | `[*]` | user, project (a request) | Logins boxes get; * means all of them. *list.* |
 | `mcp_hosts.*` | none | user | Hosts an MCP server that runs in the box (by its name) uses its keys with: boxes get placeholders for them, swapped toward these hosts only. *list.* |
+| `mcp_headers.*` | none | user | HTTP header names a local MCP server (by its name) sends its keys in, besides Authorization and X-Api-Key: placeholders are swapped in these headers toward the server's hosts. *list.* |
 | `network.allow` | none | project (a request) | Private targets (host:port) boxes may reach. *list.* |
 | `network.egress` | `open` | user, project (a request) | Open: any public address; allowlist: direct outbound traffic is dropped and HTTPS proxy allows only network.domains, granted login hosts, and network.allow; deny: only granted login hosts and network.allow. *one of `allowlist`, `deny`, `open`.* |
 | `network.domains` | none | project | DNS domains (and subdomains, e.g. proxy.golang.org or *.npmjs.org) boxes may reach when network.egress = "allowlist". *list.* |

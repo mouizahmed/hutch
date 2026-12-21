@@ -107,6 +107,8 @@ var Keys = []*Key{
 		Doc: "logins boxes get; * means all of them"},
 	{Path: "mcp_hosts.*", Kind: List, Layers: user,
 		Doc: "hosts an MCP server that runs in the box (by its name) uses its keys with: boxes get placeholders for them, swapped toward these hosts only"},
+	{Path: "mcp_headers.*", Kind: List, Layers: user,
+		Doc: "HTTP header names a local MCP server (by its name) sends its keys in, besides Authorization and X-Api-Key: placeholders are swapped in these headers toward the server's hosts"},
 	{Path: "network.allow", Kind: List, Layers: project, Request: true,
 		Doc: "private targets (host:port) boxes may reach"},
 	{Path: "network.egress", Kind: Enum, Enum: []string{"allowlist", "deny", "open"}, Default: "open", Layers: userProject, Request: true,

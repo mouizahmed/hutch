@@ -47,3 +47,29 @@ export function groupFoundMCPServers(found: FoundMCPServer[]): FoundMCPGroup[] {
   }
   return [...groups.values()];
 }
+
+/** Splits a command line into arguments, keeping quoted text ("a b" or 'a b') as one. */
+export function splitArgs(raw: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let quote = "";
+  let started = false;
+  for (const ch of raw) {
+    if (quote) {
+      if (ch === quote) quote = "";
+      else cur += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      started = true;
+    } else if (/\s/.test(ch)) {
+      if (started) out.push(cur);
+      cur = "";
+      started = false;
+    } else {
+      cur += ch;
+      started = true;
+    }
+  }
+  if (started) out.push(cur);
+  return out;
+}
