@@ -18,15 +18,16 @@ import (
 )
 
 type fakeBackend struct {
-	mu      sync.Mutex
-	boxes   map[string]BoxInfo
-	files   map[string]map[string]string // box -> path -> content
-	errByOp map[string]error
-	execFn  func(req ExecRequest) (ExecResult, error)
-	agentFn func(req RunAgentRequest) (RunAgentResult, error)
-	diffBy  map[string]GitDiffResult
-	threads map[string][]ThreadInfo
-	forced  []bool // RemoveBox's force, per call
+	mu            sync.Mutex
+	boxes         map[string]BoxInfo
+	files         map[string]map[string]string // box -> path -> content
+	errByOp       map[string]error
+	execFn        func(req ExecRequest) (ExecResult, error)
+	agentFn       func(req RunAgentRequest) (RunAgentResult, error)
+	diffBy        map[string]GitDiffResult
+	threads       map[string][]ThreadInfo
+	forced        []bool        // RemoveBox's force, per call
+	watchCanceled chan struct{} // notified when Watch returns due to ctx cancellation
 }
 
 func newFakeBackend() *fakeBackend {
@@ -391,6 +392,9 @@ func (f *fakeBackend) Watch(ctx context.Context, box string, state func(BoxInfo,
 		}
 		select {
 		case <-ctx.Done():
+			if f.watchCanceled != nil {
+				f.watchCanceled <- struct{}{}
+			}
 			return ctx.Err()
 		case <-time.After(5 * time.Millisecond):
 		}
@@ -1361,6 +1365,7 @@ func TestProxyLocalTools(t *testing.T) {
 // A long call doesn't hold up the others, and a cancelled one gets no reply.
 func TestServeStdioConcurrentAndCancel(t *testing.T) {
 	fb := newFakeBackend()
+	fb.watchCanceled = make(chan struct{}, 2)
 	srv := New(fb, "1.0.0")
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
@@ -1400,6 +1405,11 @@ func TestServeStdioConcurrentAndCancel(t *testing.T) {
 		t.Fatalf("ping waited behind hutch_wait: got reply %s", r.ID)
 	}
 	send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"w1"}}`)
+	select {
+	case <-fb.watchCanceled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("cancelled hutch_wait did not stop")
+	}
 	fb.setState("box-1", "asleep")
 	if r := next(); string(r.ID) != `"w2"` || r.Error != nil {
 		t.Fatalf("got %s %+v", r.ID, r.Error)
