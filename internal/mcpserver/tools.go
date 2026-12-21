@@ -74,6 +74,11 @@ func toolDefinitions() []toolDefinition {
 			InputSchema: map[string]any{"type": "object", "properties": map[string]any{"profile": map[string]any{"type": "string", "description": "Credential profile; omit for the default profile."}}, "additionalProperties": false},
 		},
 		{
+			Name:        "hutch_list_mcp_servers",
+			Description: "List shared MCP servers configured for a credential profile. Never returns secret values. Requires admin scope.",
+			InputSchema: map[string]any{"type": "object", "properties": map[string]any{"profile": map[string]any{"type": "string", "description": "Credential profile; omit for the default profile."}, "project": map[string]any{"type": "string", "description": "Optional project filter."}}, "additionalProperties": false},
+		},
+		{
 			Name:        "hutch_list_profiles",
 			Description: "List the credential profiles a sandbox can take, for the profile of hutch_create_box, hutch_run_once and hutch_fork_box: each one's name, whether it's the default, and the agent and models it runs when none is named.",
 			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
@@ -646,6 +651,8 @@ func (s *Server) handleToolCall(ctx context.Context, rawParams json.RawMessage) 
 		return s.toolListProviders(ctx, args)
 	case "hutch_list_mcp_sign_ins":
 		return s.toolListMCPSignIns(ctx, args)
+	case "hutch_list_mcp_servers":
+		return s.toolListMCPServers(ctx, args)
 	case "hutch_list_profiles":
 		return s.toolListProfiles(ctx, args)
 	case "hutch_drain_machine", "hutch_undrain_machine":
@@ -808,6 +815,24 @@ func (s *Server) toolListMCPSignIns(ctx context.Context, raw json.RawMessage) (*
 	}
 	out := map[string]any{"profile": parsed.Profile, "sign_ins": parsed.MCPSignIns}
 	return toolJSONResult(out, out, false), nil
+}
+
+func (s *Server) toolListMCPServers(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var args struct {
+		Profile string `json:"profile"`
+		Project string `json:"project"`
+	}
+	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	res, err := s.backend.ListMCPServers(ctx, args.Profile, args.Project)
+	if err != nil {
+		return toolErrorResult(err), nil
+	}
+	return toolJSONResult(res, res, false), nil
 }
 
 func (s *Server) toolListProfiles(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {

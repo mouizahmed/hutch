@@ -12,6 +12,7 @@ import {
 } from "../lib/api";
 import { SkeletonLine, SkeletonText } from "./Loading";
 import { AgentsTabs, type AgentsTab } from "./AgentsAuthCards";
+import { MCPServersCards } from "./MCPServersCards";
 
 const secondaryBtn =
   "inline-flex ui-button items-center justify-center border border-line-2 px-4 text-ink-2 hover:border-line-strong hover:text-ink";
@@ -110,6 +111,8 @@ export function UserLayerPage({
       </div>
 
       <ErrorBox error={error} />
+
+      <MCPServersCards />
 
       {!view && loading && (
         <div role="status" aria-label="Loading agent config" className="space-y-6">

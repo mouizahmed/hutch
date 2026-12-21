@@ -84,6 +84,11 @@ const (
 	MCPOAuthStart     = "mcp.oauth.start"
 	MCPOAuthComplete  = "mcp.oauth.complete"
 	MCPOAuthLogout    = "mcp.oauth.logout"
+	MCPList           = "mcp.list"
+	MCPPut            = "mcp.put"
+	MCPRm             = "mcp.rm"
+	MCPFound          = "mcp.found"
+	MCPPromote        = "mcp.promote"
 	// Credential profiles: each holds a whole set of logins, API keys and
 	// custom providers, and a box or project takes one.
 	ProfileList    = "auth.profile_list"
@@ -1042,6 +1047,88 @@ type MCPOAuthStartResult struct {
 type MCPOAuthLogoutParams struct {
 	Profile string `json:"profile,omitempty"`
 	Name    string `json:"name"`
+}
+
+// MCPServer is the non-secret view of one shared MCP server in a profile.
+type MCPServer struct {
+	Name        string          `json:"name"`
+	Profile     string          `json:"profile"`
+	Grant       string          `json:"grant"`
+	Transport   string          `json:"transport"` // http, sse, or stdio
+	URL         string          `json:"url,omitempty"`
+	Command     string          `json:"command,omitempty"`
+	Args        []string        `json:"args,omitempty"`
+	HeaderNames []string        `json:"header_names,omitempty"`
+	EnvNames    []string        `json:"env_names,omitempty"`
+	Project     string          `json:"project,omitempty"`
+	SignIn      *MCPOAuthSignIn `json:"sign_in,omitempty"`
+	Created     time.Time       `json:"created,omitempty"`
+	Updated     time.Time       `json:"updated,omitempty"`
+}
+
+type MCPListParams struct {
+	Profile string `json:"profile,omitempty"`
+	Project string `json:"project,omitempty"`
+}
+
+type MCPListResult struct {
+	Profile string      `json:"profile"`
+	Servers []MCPServer `json:"servers"`
+}
+
+type MCPPutParams struct {
+	Profile   string            `json:"profile,omitempty"`
+	Name      string            `json:"name"`
+	Transport string            `json:"transport,omitempty"` // http (default for url), sse, or stdio (default for command)
+	URL       string            `json:"url,omitempty"`
+	Command   string            `json:"command,omitempty"`
+	Args      []string          `json:"args,omitempty"`
+	Headers   map[string]string `json:"headers,omitempty"`
+	Env       map[string]string `json:"env,omitempty"`
+	Project   string            `json:"project,omitempty"`
+}
+
+type MCPRmParams struct {
+	Profile string `json:"profile,omitempty"`
+	Name    string `json:"name"`
+}
+
+// MCPFoundServer is an MCP server discovered in a synced agent config file.
+type MCPFoundServer struct {
+	Name        string   `json:"name"`
+	Agent       string   `json:"agent"`
+	File        string   `json:"file"`
+	Transport   string   `json:"transport"` // http, sse, or stdio
+	URL         string   `json:"url,omitempty"`
+	Command     string   `json:"command,omitempty"`
+	Args        []string `json:"args,omitempty"`
+	HeaderNames []string `json:"header_names,omitempty"`
+	EnvNames    []string `json:"env_names,omitempty"`
+	OAuth       bool     `json:"oauth,omitempty"`
+	Added       bool     `json:"added,omitempty"`
+}
+
+type MCPFoundParams struct {
+	Profile string `json:"profile,omitempty"`
+	Agent   string `json:"agent,omitempty"`
+}
+
+type MCPFoundResult struct {
+	Profile string           `json:"profile"`
+	Servers []MCPFoundServer `json:"servers"`
+}
+
+type MCPPromoteParams struct {
+	Profile string `json:"profile,omitempty"`
+	Agent   string `json:"agent"`
+	Name    string `json:"name"`
+	File    string `json:"file,omitempty"`
+	Project string `json:"project,omitempty"`
+}
+
+type MCPPromoteResult struct {
+	Server    MCPServer `json:"server"`
+	OAuthHint bool      `json:"oauth_hint,omitempty"`
 }
 
 // ModelList is the models one login or custom provider offers, or with kind

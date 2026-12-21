@@ -93,6 +93,9 @@ func (f *fakeBackend) ListProfiles(context.Context) ([]ProfileInfo, error) {
 func (f *fakeBackend) ListProviders(context.Context, string) (any, error) {
 	return map[string]any{"providers": []any{}}, nil
 }
+func (f *fakeBackend) ListMCPServers(context.Context, string, string) (any, error) {
+	return map[string]any{"profile": "default", "servers": []any{}}, nil
+}
 
 func (f *fakeBackend) ListModels(context.Context, string) (any, error) {
 	return map[string]any{"lists": []any{}}, nil
@@ -517,6 +520,7 @@ func TestToolsListSchemas(t *testing.T) {
 		"hutch_fork_box",
 		"hutch_wait",
 		"hutch_list_mcp_sign_ins",
+		"hutch_list_mcp_servers",
 	}
 	if len(parsed.Tools) != len(wantNames) {
 		t.Fatalf("got %d tools, want %d", len(parsed.Tools), len(wantNames))

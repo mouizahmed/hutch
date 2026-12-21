@@ -352,11 +352,13 @@ type MCP struct {
 // environment variable holding a bearer token, whether it's enabled, and its
 // transport type; empty when it has none.
 type MCPFields struct {
-	URL       string `toml:"url" json:"url,omitempty"`
-	Headers   string `toml:"headers" json:"headers,omitempty"`
-	BearerEnv string `toml:"bearer_env" json:"bearer_env,omitempty"`
-	Enabled   string `toml:"enabled" json:"enabled,omitempty"`
-	Type      string `toml:"type" json:"type,omitempty"`
+	URL          string `toml:"url" json:"url,omitempty"`
+	Headers      string `toml:"headers" json:"headers,omitempty"`
+	Env          string `toml:"env" json:"env,omitempty"`
+	BearerEnv    string `toml:"bearer_env" json:"bearer_env,omitempty"`
+	Enabled      string `toml:"enabled" json:"enabled,omitempty"`
+	Type         string `toml:"type" json:"type,omitempty"`
+	CommandArray bool   `toml:"command_array" json:"command_array,omitempty"`
 }
 
 // Seed is merged into a box's file after the user layer, to get past first-run prompts.

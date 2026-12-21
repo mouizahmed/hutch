@@ -475,6 +475,11 @@ func (s *Server) keysTable() (keys.Table, error) {
 		return t, err
 	}
 	t.Logins = append(t.Logins, mcpOAuthL...)
+	sharedMCPL, err := s.sharedMCPLogins()
+	if err != nil {
+		return t, err
+	}
+	t.Logins = append(t.Logins, sharedMCPL...)
 	return t, nil
 }
 

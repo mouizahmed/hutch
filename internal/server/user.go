@@ -291,12 +291,20 @@ func (s *Server) applyUserLayer(ctx context.Context, w *workerConn, box string, 
 		return err
 	}
 	s.pushKeys(ctx, nil)
+	boxProject := ""
+	if b, err := s.store.box(box); err == nil {
+		boxProject = b.Project
+	}
+	sharedFiles, sharedNames, err := s.sharedMCPFiles(keys.GrantProfile(creds), boxProject, set)
+	if err != nil {
+		return fmt.Errorf("shared MCP servers: %w", err)
+	}
 	var files []guestproto.File
 	for _, a := range set.Sorted() {
 		for _, f := range l.Files[a.Name] {
 			// The template holds Claude's locally generated install records.
 			if a.Name != "claude" || !claudePluginRecord(f) {
-				files = append(files, f)
+				files = append(files, stripMCPServers(a, f, sharedNames))
 			}
 		}
 	}
@@ -309,8 +317,17 @@ func (s *Server) applyUserLayer(ctx context.Context, w *workerConn, box string, 
 		if err != nil {
 			return err
 		}
-		files = append(files, logins...)
+		for _, f := range logins {
+			for _, a := range set.Sorted() {
+				if a.MCP != nil && a.MCP.Matches(f.Path) {
+					f = stripMCPServers(a, f, sharedNames)
+					break
+				}
+			}
+			files = append(files, f)
+		}
 	}
+	files = append(files, sharedFiles...)
 	dirs := []string{workspace}
 	if b, err := s.store.box(box); err == nil && b.Path != "" {
 		dirs = append(dirs, b.Path)

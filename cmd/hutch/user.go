@@ -73,7 +73,9 @@ func collectLayer() (collected, error) {
 	for _, a := range set.Sorted() {
 		excluded = append(excluded, a.ConfigExclude...)
 		for _, src := range a.Credentials {
-			excluded = append(excluded, src.File)
+			if len(src.Keys) == 0 {
+				excluded = append(excluded, src.File)
+			}
 		}
 		for _, src := range a.Config {
 			if len(src.Keys) > 0 || len(src.Gateway) > 0 || a.MCP != nil && a.MCP.Matches(src.File) {

@@ -280,6 +280,19 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/providers/{provider}/sign-ins/active": {
 		"put": {summary: "Select a provider sign-in account for an agent (admin)", body: ty[api.ProviderSignInParams](), resp: ty[api.AuthUseResult]()},
 	},
+	"/v1/mcp": {
+		"get": {summary: "List a credential profile's shared MCP servers (no secret values returned) (admin)", query: []apiParam{q("profile", "Credential profile; empty is the default profile"), q("project", "Optional project filter")}, resp: ty[api.MCPListResult]()},
+	},
+	"/v1/mcp/{name}": {
+		"put":    {summary: "Create or update a shared MCP server in a credential profile (admin)", body: ty[api.MCPPutParams](), resp: ty[api.MCPServer]()},
+		"delete": {summary: "Delete a shared MCP server from a credential profile (admin)", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[map[string]bool]()},
+	},
+	"/v1/mcp/found": {
+		"get": {summary: "List MCP servers found in synced agent configs (admin)", query: []apiParam{q("profile", "Credential profile; empty is the default profile"), q("agent", "Optional agent filter")}, resp: ty[api.MCPFoundResult]()},
+	},
+	"/v1/mcp/found/promote": {
+		"post": {summary: "Promote an MCP server from a synced agent config into the shared list without modifying its source file (admin)", body: ty[api.MCPPromoteParams](), resp: ty[api.MCPPromoteResult]()},
+	},
 	"/v1/mcp/oauth": {
 		"get": {summary: "List a credential profile's host-side MCP server OAuth sign-ins (no tokens returned) (admin)", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[api.MCPOAuthListResult]()},
 	},

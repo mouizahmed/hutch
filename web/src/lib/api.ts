@@ -744,6 +744,47 @@ export interface MCPOAuthStart {
   expires_at: string;
 }
 
+export interface SharedMCPServer {
+  name: string;
+  profile: string;
+  grant: string;
+  transport: "http" | "sse" | "stdio";
+  url?: string;
+  command?: string;
+  args?: string[];
+  header_names?: string[];
+  env_names?: string[];
+  project?: string;
+  sign_in?: MCPOAuthSignIn;
+  created?: string;
+  updated?: string;
+}
+
+export interface FoundMCPServer {
+  name: string;
+  agent: string;
+  file: string;
+  transport: "http" | "sse" | "stdio";
+  url?: string;
+  command?: string;
+  args?: string[];
+  header_names?: string[];
+  env_names?: string[];
+  oauth?: boolean;
+  added?: boolean;
+}
+
+export interface SharedMCPPutBody {
+  profile?: string;
+  transport?: "http" | "sse" | "stdio";
+  url?: string;
+  command?: string;
+  args?: string[];
+  headers?: Record<string, string>;
+  env?: Record<string, string>;
+  project?: string;
+}
+
 export interface Provider {
   name: string; label?: string; custom?: boolean; key_set: boolean; key_hint?: string; keys?: Array<{ hint: string; active: boolean }>; key_url?: string;
   base_url?: string; protocol?: string; key_env?: string; hosts?: string[];
@@ -1660,6 +1701,37 @@ export class HutchAPI {
   logoutMCPOAuth(name: string, profile: string) {
     return this.request<{ ok: boolean }>(`/v1/mcp/oauth/${encodeURIComponent(name)}${profileQuery(profile)}`, {
       method: "DELETE",
+    });
+  }
+  listMCPServers(profile = "", project = "") {
+    const qs = new URLSearchParams();
+    if (profile) qs.set("profile", profile);
+    if (project) qs.set("project", project);
+    const q = qs.toString();
+    return this.request<{ profile: string; servers: SharedMCPServer[] }>(`/v1/mcp${q ? `?${q}` : ""}`);
+  }
+  putMCPServer(name: string, body: SharedMCPPutBody) {
+    return this.request<SharedMCPServer>(`/v1/mcp/${encodeURIComponent(name)}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    });
+  }
+  deleteMCPServer(name: string, profile = "") {
+    return this.request<{ ok: boolean }>(`/v1/mcp/${encodeURIComponent(name)}${profileQuery(profile)}`, {
+      method: "DELETE",
+    });
+  }
+  listFoundMCPServers(profile = "", agent = "") {
+    const qs = new URLSearchParams();
+    if (profile) qs.set("profile", profile);
+    if (agent) qs.set("agent", agent);
+    const q = qs.toString();
+    return this.request<{ profile: string; servers: FoundMCPServer[] }>(`/v1/mcp/found${q ? `?${q}` : ""}`);
+  }
+  promoteFoundMCPServer(body: { profile?: string; agent: string; name: string; file?: string; project?: string }) {
+    return this.request<{ server: SharedMCPServer; oauth_hint?: boolean }>("/v1/mcp/found/promote", {
+      method: "POST",
+      body: JSON.stringify(body),
     });
   }
   addProvider(body: AuthSetBody) {

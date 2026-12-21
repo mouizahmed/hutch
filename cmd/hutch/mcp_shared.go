@@ -1,0 +1,251 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/hashicorp/yamux"
+	"github.com/spf13/cobra"
+
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/rpc"
+)
+
+func parseKVPairs(pairs []string, flag string) (map[string]string, error) {
+	if len(pairs) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]string, len(pairs))
+	for _, raw := range pairs {
+		k, v, ok := strings.Cut(raw, "=")
+		k = strings.TrimSpace(k)
+		if !ok || k == "" {
+			return nil, fmt.Errorf("invalid --%s %q: want KEY=VALUE", flag, raw)
+		}
+		out[k] = v
+	}
+	return out, nil
+}
+
+func mcpAddCommand() *cobra.Command {
+	var (
+		profile   string
+		transport string
+		rawURL    string
+		command   string
+		args      []string
+		headers   []string
+		env       []string
+		project   string
+	)
+	cmd := &cobra.Command{
+		Use:   "add <name>",
+		Short: "Add or update a shared MCP server across all MCP-capable agents",
+		Args:  cobra.ExactArgs(1),
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, cmdArgs []string) error {
+			hdrMap, err := parseKVPairs(headers, "header")
+			if err != nil {
+				return err
+			}
+			envMap, err := parseKVPairs(env, "env")
+			if err != nil {
+				return err
+			}
+			var out api.MCPServer
+			if err := rpc.Call(ctx, sess, api.MCPPut, api.MCPPutParams{
+				Profile:   profile,
+				Name:      cmdArgs[0],
+				Transport: transport,
+				URL:       rawURL,
+				Command:   command,
+				Args:      args,
+				Headers:   hdrMap,
+				Env:       envMap,
+				Project:   project,
+			}, &out); err != nil {
+				return err
+			}
+			scope := "all projects"
+			if out.Project != "" {
+				scope = "project " + out.Project
+			}
+			fmt.Printf("Saved shared MCP server %s (%s, profile %s, grant %s, %s).\n", out.Name, out.Transport, out.Profile, out.Grant, scope)
+			return nil
+		}),
+	}
+	cmd.Flags().StringVar(&profile, "profile", "", "credential profile (default: the default profile)")
+	cmd.Flags().StringVar(&transport, "transport", "", "transport: http, sse, or stdio (default: inferred from --url or --command)")
+	cmd.Flags().StringVar(&rawURL, "url", "", "remote MCP server URL (http:// or https://)")
+	cmd.Flags().StringVar(&command, "command", "", "local stdio MCP server command")
+	cmd.Flags().StringArrayVar(&args, "arg", nil, "argument for local stdio command (repeatable)")
+	cmd.Flags().StringArrayVar(&headers, "header", nil, "sealed HTTP header KEY=VALUE (repeatable)")
+	cmd.Flags().StringArrayVar(&env, "env", nil, "sealed env var KEY=VALUE for stdio (repeatable)")
+	cmd.Flags().StringVar(&project, "project", "", "optional project scope (default: all projects)")
+	return cmd
+}
+
+func mcpListCommand() *cobra.Command {
+	var (
+		profile string
+		project string
+		asJSON  bool
+	)
+	cmd := &cobra.Command{
+		Use:   "list",
+		Short: "List shared MCP servers configured on hutchd",
+		Args:  cobra.NoArgs,
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
+			var res api.MCPListResult
+			if err := rpc.Call(ctx, sess, api.MCPList, api.MCPListParams{Profile: profile, Project: project}, &res); err != nil {
+				return err
+			}
+			if asJSON {
+				enc := json.NewEncoder(os.Stdout)
+				enc.SetIndent("", "  ")
+				return enc.Encode(res)
+			}
+			if len(res.Servers) == 0 {
+				fmt.Printf("No shared MCP servers configured (profile %s).\n", res.Profile)
+				return nil
+			}
+			for _, s := range res.Servers {
+				target := s.URL
+				if target == "" {
+					target = strings.TrimSpace(s.Command + " " + strings.Join(s.Args, " "))
+				}
+				var tags []string
+				tags = append(tags, s.Transport)
+				if s.Project != "" {
+					tags = append(tags, "project:"+s.Project)
+				}
+				if s.SignIn != nil {
+					tags = append(tags, "oauth:"+s.SignIn.Health)
+				}
+				if len(s.HeaderNames) > 0 {
+					tags = append(tags, "headers:"+strings.Join(s.HeaderNames, ","))
+				}
+				if len(s.EnvNames) > 0 {
+					tags = append(tags, "env:"+strings.Join(s.EnvNames, ","))
+				}
+				fmt.Printf("%-20s  %s  [%s]\n", s.Name, target, strings.Join(tags, " "))
+			}
+			return nil
+		}),
+	}
+	cmd.Flags().StringVar(&profile, "profile", "", "credential profile (default: the default profile)")
+	cmd.Flags().StringVar(&project, "project", "", "filter to servers applying to this project")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "output JSON")
+	return cmd
+}
+
+func mcpRmCommand() *cobra.Command {
+	var profile string
+	cmd := &cobra.Command{
+		Use:   "rm <name>",
+		Short: "Remove a shared MCP server from a profile",
+		Args:  cobra.ExactArgs(1),
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
+			if err := rpc.Call(ctx, sess, api.MCPRm, api.MCPRmParams{Profile: profile, Name: args[0]}, nil); err != nil {
+				return err
+			}
+			fmt.Printf("Removed shared MCP server %s.\n", args[0])
+			return nil
+		}),
+	}
+	cmd.Flags().StringVar(&profile, "profile", "", "credential profile (default: the default profile)")
+	return cmd
+}
+
+func mcpImportCommand() *cobra.Command {
+	var (
+		profile string
+		agent   string
+		name    string
+		project string
+		all     bool
+		asJSON  bool
+	)
+	cmd := &cobra.Command{
+		Use:   "import",
+		Short: "List or promote MCP servers found in synced agent configs",
+		Args:  cobra.NoArgs,
+		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
+			var found api.MCPFoundResult
+			if err := rpc.Call(ctx, sess, api.MCPFound, api.MCPFoundParams{Profile: profile, Agent: agent}, &found); err != nil {
+				return err
+			}
+			if name == "" && !all {
+				if asJSON {
+					enc := json.NewEncoder(os.Stdout)
+					enc.SetIndent("", "  ")
+					return enc.Encode(found)
+				}
+				if len(found.Servers) == 0 {
+					fmt.Println("No MCP servers found in synced agent configs.")
+					return nil
+				}
+				for _, s := range found.Servers {
+					target := s.URL
+					if target == "" {
+						target = strings.TrimSpace(s.Command + " " + strings.Join(s.Args, " "))
+					}
+					status := "available"
+					if s.Added {
+						status = "added"
+					}
+					extra := ""
+					if s.OAuth {
+						extra = " oauth"
+					}
+					fmt.Printf("%-20s  [%s]  %s  (%s%s)\n", s.Name, s.Agent, target, status, extra)
+				}
+				return nil
+			}
+			promoted := 0
+			for _, s := range found.Servers {
+				if name != "" && s.Name != name {
+					continue
+				}
+				if all && s.Added {
+					continue
+				}
+				var res api.MCPPromoteResult
+				if err := rpc.Call(ctx, sess, api.MCPPromote, api.MCPPromoteParams{
+					Profile: found.Profile,
+					Agent:   s.Agent,
+					Name:    s.Name,
+					File:    s.File,
+					Project: project,
+				}, &res); err != nil {
+					return err
+				}
+				promoted++
+				note := ""
+				if res.OAuthHint && res.Server.URL != "" {
+					note = fmt.Sprintf(" (sign in with: hutch mcp login %s --name %s)", res.Server.URL, res.Server.Name)
+				}
+				fmt.Printf("Added %s from %s.%s\n", res.Server.Name, s.Agent, note)
+				if name != "" {
+					break
+				}
+			}
+			if promoted == 0 {
+				if name != "" {
+					return fmt.Errorf("MCP server %q not found in synced agent configs", name)
+				}
+				fmt.Println("Nothing new to import.")
+			}
+			return nil
+		}),
+	}
+	cmd.Flags().StringVar(&profile, "profile", "", "credential profile (default: the default profile)")
+	cmd.Flags().StringVar(&agent, "agent", "", "filter to servers from this agent")
+	cmd.Flags().StringVar(&name, "name", "", "promote the named server")
+	cmd.Flags().StringVar(&project, "project", "", "optional project scope for promoted server(s)")
+	cmd.Flags().BoolVar(&all, "all", false, "promote all found servers not yet added")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "output JSON when listing")
+	return cmd
+}

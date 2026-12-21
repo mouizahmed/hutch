@@ -150,6 +150,7 @@ func (s *Server) HTTPHandler() http.Handler {
 	s.registerProfileRoutes(mux)
 	s.registerProviderRoutes(mux)
 	s.registerMCPOAuthRoutes(mux)
+	s.registerMCPRoutes(mux)
 	s.registerGitHubRoutes(mux)
 	mux.HandleFunc("GET /v1/auth/usage", s.withMachineAuth("admin", s.httpAuthUsage))
 	mux.HandleFunc("GET /v1/keys/identity", s.withMachineAuth("admin", s.httpKeysIdentity))
@@ -1752,6 +1753,23 @@ func (b *tokenMCPBackend) ListProviders(ctx context.Context, profile string) (an
 		return nil, err
 	}
 	return b.s.providerStatus(prof)
+}
+
+func (b *tokenMCPBackend) ListMCPServers(ctx context.Context, profile, project string) (any, error) {
+	if err := b.checkScope("admin"); err != nil {
+		return nil, err
+	}
+	if err := b.checkMachine(); err != nil {
+		return nil, err
+	}
+	prof, err := b.s.resolveProfile(profile)
+	if err != nil {
+		return nil, err
+	}
+	if err := b.s.allowProfile(ctx, prof); err != nil {
+		return nil, err
+	}
+	return b.s.mcpSharedList(prof, project)
 }
 
 func (b *tokenMCPBackend) ListProfiles(ctx context.Context) ([]mcpserver.ProfileInfo, error) {

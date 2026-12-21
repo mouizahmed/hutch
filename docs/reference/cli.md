@@ -1282,6 +1282,56 @@ hutch mcp [flags]
 | `--token <string>` | Hutch HTTP API bearer token (default: HUTCH_API_TOKEN) |
 | `--url <string>` | Hutch HTTP API base URL (default: HUTCH_API_URL; if empty, uses local/SSH RPC) |
 
+### hutch mcp add
+
+Add or update a shared MCP server across all MCP-capable agents.
+
+```text
+hutch mcp add <name> [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--arg <stringArray>` | argument for local stdio command (repeatable) |
+| `--command <string>` | local stdio MCP server command |
+| `--env <stringArray>` | sealed env var KEY=VALUE for stdio (repeatable) |
+| `--header <stringArray>` | sealed HTTP header KEY=VALUE (repeatable) |
+| `--profile <string>` | credential profile (default: the default profile) |
+| `--project <string>` | optional project scope (default: all projects) |
+| `--transport <string>` | transport: http, sse, or stdio (default: inferred from `--url` or `--command`) |
+| `--url <string>` | remote MCP server URL (http:// or https://) |
+
+### hutch mcp import
+
+List or promote MCP servers found in synced agent configs.
+
+```text
+hutch mcp import [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--agent <string>` | filter to servers from this agent |
+| `--all` | promote all found servers not yet added |
+| `--json` | output JSON when listing |
+| `--name <string>` | promote the named server |
+| `--profile <string>` | credential profile (default: the default profile) |
+| `--project <string>` | optional project scope for promoted server(s) |
+
+### hutch mcp list
+
+List shared MCP servers configured on hutchd.
+
+```text
+hutch mcp list [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--json` | output JSON |
+| `--profile <string>` | credential profile (default: the default profile) |
+| `--project <string>` | filter to servers applying to this project |
+
 ### hutch mcp login
 
 Sign in to an OAuth MCP server on hutchd (tokens never enter boxes).
@@ -1305,6 +1355,18 @@ Sign out of an OAuth MCP server on hutchd and revoke its tokens.
 
 ```text
 hutch mcp logout <name> [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--profile <string>` | credential profile (default: the default profile) |
+
+### hutch mcp rm
+
+Remove a shared MCP server from a profile.
+
+```text
+hutch mcp rm <name> [flags]
 ```
 
 | Flag | |

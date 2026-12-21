@@ -75,7 +75,7 @@ to serve MCP over Streamable HTTP.`,
 	cmd.Flags().StringVar(&apiURL, "url", "", "Hutch HTTP API base URL (default: HUTCH_API_URL; if empty, uses local/SSH RPC)")
 	cmd.Flags().StringVar(&apiToken, "token", "", "Hutch HTTP API bearer token (default: HUTCH_API_TOKEN)")
 	cmd.Flags().StringVar(&httpAddr, "http", "", "serve MCP over Streamable HTTP on this address (e.g. 127.0.0.1:7422) instead of stdio; clients need the bearer token it prints, or HUTCH_MCP_TOKEN")
-	cmd.AddCommand(mcpLoginCommand(), mcpLogoutCommand())
+	cmd.AddCommand(mcpLoginCommand(), mcpLogoutCommand(), mcpAddCommand(), mcpListCommand(), mcpRmCommand(), mcpImportCommand())
 
 	return cmd
 }

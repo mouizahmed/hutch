@@ -43,7 +43,7 @@ config = [
   "~/.config/opencode/themes/",
   "~/.config/opencode/cli.json",
 ]
-mcp = { file = "~/.config/opencode/opencode.json", alternate_files = ["~/.config/opencode/opencode.jsonc"], key = "mcp", secrets = ["environment", "headers"], raw_secrets = ["oauth.clientSecret", "oauth.client_secret"], fields = { headers = "headers", type = "type", enabled = "enabled" } }
+mcp = { file = "~/.config/opencode/opencode.json", alternate_files = ["~/.config/opencode/opencode.jsonc"], key = "mcp", secrets = ["environment", "headers"], raw_secrets = ["oauth.clientSecret", "oauth.client_secret"], fields = { headers = "headers", env = "environment", type = "type", enabled = "enabled", command_array = true } }
 # Sessions live in this database; hutch cloud and hutch local move them with
 # OpenCode's own export and import (agents.OpenCodeScript), not as files.
 sessions    = "~/.local/share/opencode/opencode.db"

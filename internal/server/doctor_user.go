@@ -124,6 +124,17 @@ func (s *Server) doctorUser(defaultAgent string) []api.Check {
 			}
 		}
 	}
+	// Note shared MCP servers that also appear in an agent's own synced config.
+	if dups := s.duplicateMCPServers(prof, set, layer); len(dups) > 0 {
+		names := make([]string, 0, len(dups))
+		for name := range dups {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		for _, name := range names {
+			add("MCP duplicate "+name, "warn", fmt.Sprintf("shared server %q overrides duplicate in %s", name, strings.Join(dups[name], ", ")), "remove the duplicate from the agent's local config or ignore if intentional")
+		}
+	}
 	for _, a := range set.Sorted() {
 		if a.MCP == nil {
 			continue
