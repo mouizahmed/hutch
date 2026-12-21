@@ -13,6 +13,7 @@ import {
   type SharedMCPServer,
   errText,
 } from "../lib/api";
+import { type FoundMCPGroup, groupFoundMCPServers } from "../lib/mcp";
 
 export const MCP_OAUTH_SESSION_KEY = "hutch.mcpOAuthSession";
 
@@ -72,10 +73,10 @@ export function MCPServersCards() {
   }, [load]);
 
   const agentOptions = useMemo(() => [...new Set(found.map((s) => s.agent))].sort(), [found]);
-  const visibleFound = useMemo(
-    () => (agentFilter ? found.filter((s) => s.agent === agentFilter) : found),
-    [found, agentFilter],
-  );
+  const visibleFound = useMemo(() => {
+    const groups = groupFoundMCPServers(found);
+    return agentFilter ? groups.filter((g) => g.agents.includes(agentFilter)) : groups;
+  }, [found, agentFilter]);
 
   async function startSignIn(
     targetURL: string,
@@ -194,8 +195,9 @@ export function MCPServersCards() {
     }
   }
 
-  async function promote(item: FoundMCPServer) {
-    setBusy(`add:${item.agent}:${item.name}`);
+  async function promote(group: FoundMCPGroup) {
+    const item = group.server;
+    setBusy(`add:${group.key}`);
     setError(null);
     try {
       const res = await api.promoteFoundMCPServer({ agent: item.agent, name: item.name, file: item.file });
@@ -420,20 +422,22 @@ export function MCPServersCards() {
           <p className="px-5 py-4 text-ui-body text-ink-3">No MCP servers found in synced agent configs.</p>
         ) : (
           <ul className="divide-y divide-line">
-            {visibleFound.map((s) => (
-              <li key={`${s.agent}:${s.file}:${s.name}`} className="flex flex-wrap items-center gap-3 px-5 py-3">
+            {visibleFound.map((g) => (
+              <li key={g.key} className="flex flex-wrap items-center gap-3 px-5 py-3">
                 <Plug className="h-5 w-5 shrink-0 text-ink-3" />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-ui-body text-ink">{s.name}</span>
-                    <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-ui-meta text-ink-2">{s.agent}</span>
-                    {s.oauth && (
+                    <span className="font-mono text-ui-body text-ink">{g.server.name}</span>
+                    {g.agents.map((agent) => (
+                      <span key={agent} className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-ui-meta text-ink-2">{agent}</span>
+                    ))}
+                    {g.oauth && (
                       <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-ui-meta text-ink-3">OAuth</span>
                     )}
                   </div>
-                  <div className="truncate font-mono text-ui-meta text-ink-3">{summary(s)}</div>
+                  <div className="truncate font-mono text-ui-meta text-ink-3">{summary(g.server)}</div>
                 </div>
-                {s.added ? (
+                {g.added ? (
                   <span className="inline-flex items-center gap-1 font-mono text-ui-meta text-ink-2">
                     <Check className="h-4 w-4" />
                     Added
@@ -441,8 +445,8 @@ export function MCPServersCards() {
                 ) : (
                   <button
                     type="button"
-                    disabled={busy === `add:${s.agent}:${s.name}`}
-                    onClick={() => void promote(s)}
+                    disabled={busy === `add:${g.key}`}
+                    onClick={() => void promote(g)}
                     className="inline-flex ui-button items-center gap-1 border border-line-2 px-3 text-ui-meta text-ink hover:border-line-strong hover:bg-surface-2 disabled:opacity-60"
                   >
                     <Plus className="h-4 w-4" />
