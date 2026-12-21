@@ -380,6 +380,17 @@ func (s *Server) storeMCPOAuthToken(ctx context.Context, sess *oauthSession, tok
 		return api.MCPOAuthSignIn{}, err
 	}
 	s.loginWorks(rec.grantLogin())
+	// A sign-in alone gives agents nothing to call: list the server for every
+	// agent unless it's already shared. mcpSharedPut pushes the keys too.
+	s.keysMu.Lock()
+	shared, err := s.sharedMCPRecord(prof, rec.Name)
+	s.keysMu.Unlock()
+	if err == nil && shared == nil {
+		_, err = s.mcpSharedPut(ctx, api.MCPPutParams{Profile: prof, Name: rec.Name, URL: rec.EndpointURL})
+	}
+	if err != nil {
+		log.Printf("mcp oauth: share %s: %v", rec.Name, err)
+	}
 	s.pushKeys(ctx, nil)
 	return api.MCPOAuthSignIn{
 		Name:        rec.Name,

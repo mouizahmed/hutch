@@ -217,6 +217,8 @@ hutch mcp login https://mcp.example.com/mcp --name example
 hutch mcp logout example
 ```
 
+Signing in also adds the server to your shared MCP servers (`hutch mcp list`), if it isn't there already, so every agent in your boxes lists it. Signing out leaves it shared; remove it with `hutch mcp rm`.
+
 `hutchd` acts as the OAuth client (RFC 9728 protected-resource discovery, RFC 8414 authorization-server discovery, dynamic client registration or `--client-id` / `--client-secret`, PKCE, and RFC 8707 `resource` parameter). The CLI listens on a loopback redirect URI (`http://127.0.0.1:<port>/callback`); the web console asks you to paste the redirect URL back.
 
 Real access and refresh tokens stay on `hutchd` under `profile/<p>/mcp-oauth/<name>/primary/` and are never written into boxes or snapshots. Copying a credential profile does not copy MCP sign-ins. When a box is granted `mcp/<name>` (included in the default `["*"]`), the keys proxy injects `Authorization: Bearer <token>` on matching requests—replacing any value the box sent—and scrubs the real token from responses. Requests match the server's published RFC 9728 resource URL with exact host matching (no subdomains) and whole-segment path boundaries (`/mcp` does not match `/mcp-other`).

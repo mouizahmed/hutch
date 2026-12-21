@@ -89,6 +89,10 @@ func TestMCPOAuthLifecycleProfileCopyAndRevoke(t *testing.T) {
 	if entry.Name != "track" || entry.Health != "valid" {
 		t.Fatalf("unexpected entry: %+v", entry)
 	}
+	// Signing in also shares the server, so agents in boxes list it.
+	if shared, err := s.sharedMCPRecord("default", "track"); err != nil || shared == nil || shared.URL != srv.URL+"/mcp" {
+		t.Fatalf("sign-in didn't share the server: %+v, %v", shared, err)
+	}
 
 	// The proxy table carries the access token only: hutchd refreshes.
 	tbl, err := s.keysTable()
