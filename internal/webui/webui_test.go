@@ -65,7 +65,7 @@ func TestPWAFiles(t *testing.T) {
 
 func TestSPAPathFallback(t *testing.T) {
 	h := Handler()
-	for _, p := range []string{"/machines", "/boxes/dev-1", "/boxes/dev-1/git?file=README.md", "/projects/github.com%2Fme%2Frepo"} {
+	for _, p := range []string{"/machines", "/boxes/dev-1", "/boxes/dev-1/git?file=README.md", "/projects/github.com%2Fme%2Frepo", "/mcp/callback?code=abc&state=xyz"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
 		if rec.Code != http.StatusOK {

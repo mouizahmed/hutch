@@ -28,7 +28,6 @@ import {
   type BucketInfo,
   type ConfigDoc,
   type ConfigExplainResult,
-  type MCPOAuthSignIn,
   type Configs,
   type DoctorCheck,
   type DoctorResult,
@@ -1620,7 +1619,7 @@ export function AgentsPage({
   // The page loads in one wave: with no profile chosen yet it asks for the
   // default profile's, alongside the profile list. When that list then names
   // the same profile, the one answer stands; every later load asks again.
-  const page = useRef<{ arg: string; profile: string; providers: Provider[]; mcp_sign_ins: MCPOAuthSignIn[]; agents: AgentInfo[] } | null>(null);
+  const page = useRef<{ arg: string; profile: string; providers: Provider[]; agents: AgentInfo[] } | null>(null);
   const models = useRef<{ arg: string; profile: string } | null>(null);
   useEffect(() => {
     const m = models.current;
@@ -1653,7 +1652,7 @@ export function AgentsPage({
       const [providerRes, agentList] = await Promise.all([
         api.listProviders(profile), api.listAgents(profile || undefined),
       ]);
-      page.current = { arg: profile, profile: providerRes.profile, providers: providerRes.providers, mcp_sign_ins: providerRes.mcp_sign_ins ?? [], agents: agentList };
+      page.current = { arg: profile, profile: providerRes.profile, providers: providerRes.providers, agents: agentList };
       if (models.current && models.current.arg === "" && !models.current.profile) models.current.profile = providerRes.profile;
       return page.current;
     },
@@ -1662,7 +1661,7 @@ export function AgentsPage({
   );
   // Only the first load shows skeletons; a refresh after a change keeps the page.
   const loading = state.status === "loading" && !state.data;
-  const { providers = [], agents = [], mcp_sign_ins: mcpSignIns = [] } = state.data ?? {};
+  const { providers = [], agents = [] } = state.data ?? {};
   // The profile the page shows: the chosen one, or the default it loaded.
   const shown = profile || state.data?.profile || "";
   // A load after a change always asks again; the one-wave shortcut is for the
@@ -1747,7 +1746,7 @@ export function AgentsPage({
 
       {state.status === "error" && <div className="text-err">{state.error}</div>}
       <AgentsAuthCards
-        agents={agents} providers={providers} mcpSignIns={mcpSignIns} profile={shown} modelLists={modelLists}
+        agents={agents} providers={providers} profile={shown} modelLists={modelLists}
         onLogin={setLoggingIn} onAddProvider={() => setAddingProvider("llm")} onAddHTTPAPI={() => setAddingProvider("http")}
         onChanged={refreshAgents} onNotify={onNotify}
         onSetDefaultAgent={setDefaultAgent} onSetDefaultModel={setDefaultModel}

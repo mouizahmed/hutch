@@ -438,7 +438,36 @@ func ExchangePKCE(ctx context.Context, cfg PKCEConfig, sess *PKCESession, code s
 	if err != nil {
 		return nil, err
 	}
-	var payload struct {
+	return parseTokenResponse(resp.StatusCode, body, "token exchange")
+}
+
+func doFormPOST(ctx context.Context, client *http.Client, endpoint string, form url.Values, clientID, clientSecret, authMethod string) (int, []byte, error) {
+	if clientID != "" && (authMethod != "client_secret_basic" || clientSecret == "") {
+		form.Set("client_id", clientID)
+	}
+	if clientSecret != "" && authMethod != "client_secret_basic" {
+		form.Set("client_secret", clientSecret)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	if clientSecret != "" && authMethod == "client_secret_basic" {
+		req.SetBasicAuth(clientID, clientSecret)
+	}
+	resp, err := httpClient(client).Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+	return resp.StatusCode, body, err
+}
+
+func parseTokenResponse(status int, body []byte, op string) (*Token, error) {
+	var p struct {
 		AccessToken      string `json:"access_token"`
 		RefreshToken     string `json:"refresh_token"`
 		IDToken          string `json:"id_token"`
@@ -448,26 +477,32 @@ func ExchangePKCE(ctx context.Context, cfg PKCEConfig, sess *PKCESession, code s
 		Error            string `json:"error"`
 		ErrorDescription string `json:"error_description"`
 	}
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, fmt.Errorf("parse token response (%d): %w", resp.StatusCode, err)
+	if err := json.Unmarshal(body, &p); err != nil {
+		return nil, fmt.Errorf("parse %s response (%d): %w", op, status, err)
 	}
-	if payload.Error != "" {
-		return nil, fmt.Errorf("token exchange (%s): %s", payload.Error, payload.ErrorDescription)
+	if p.Error == "invalid_grant" {
+		if p.ErrorDescription != "" {
+			return nil, fmt.Errorf("%w: %s", ErrInvalidGrant, p.ErrorDescription)
+		}
+		return nil, ErrInvalidGrant
 	}
-	if resp.StatusCode != http.StatusOK || payload.AccessToken == "" {
-		return nil, fmt.Errorf("token exchange failed (%d)", resp.StatusCode)
+	if p.Error != "" {
+		return nil, fmt.Errorf("%s (%s): %s", op, p.Error, p.ErrorDescription)
+	}
+	if status != http.StatusOK || p.AccessToken == "" {
+		return nil, fmt.Errorf("%s failed (%d)", op, status)
 	}
 	t := &Token{
-		AccessToken:  payload.AccessToken,
-		RefreshToken: payload.RefreshToken,
-		IDToken:      payload.IDToken,
-		TokenType:    payload.TokenType,
-		Scope:        payload.Scope,
+		AccessToken:  p.AccessToken,
+		RefreshToken: p.RefreshToken,
+		IDToken:      p.IDToken,
+		TokenType:    p.TokenType,
+		Scope:        p.Scope,
 		Raw:          json.RawMessage(body),
 	}
-	if payload.ExpiresIn > 0 {
-		t.ExpiresAt = time.Now().UTC().Add(time.Duration(payload.ExpiresIn) * time.Second)
-	} else if exp, ok := JWTExpiry(payload.AccessToken); ok {
+	if p.ExpiresIn > 0 {
+		t.ExpiresAt = time.Now().UTC().Add(time.Duration(p.ExpiresIn) * time.Second)
+	} else if exp, ok := JWTExpiry(p.AccessToken); ok {
 		t.ExpiresAt = exp
 	}
 	return t, nil

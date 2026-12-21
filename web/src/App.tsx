@@ -34,6 +34,7 @@ import {
 import { applyTheme, loadTheme, type Theme } from "./lib/theme";
 import { tailscaleName } from "./lib/tailnet";
 import { applyBoxEvent, applyWorkerEvent, describeEvent, liveWorkers } from "./lib/fleet";
+import { MCP_OAUTH_SESSION_KEY } from "./components/MCPServersCards";
 import { UserLayerPage } from "./components/UserLayerPage";
 import { BoxDetailPage } from "./components/BoxDetailPage";
 import { BoxList } from "./components/BoxList";
@@ -227,6 +228,28 @@ export function App() {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2800);
   }, []);
+
+  const mcpCallbackDone = useRef(false);
+  useEffect(() => {
+    if (route.page !== "mcp-callback" || !session || mcpCallbackDone.current) return;
+    mcpCallbackDone.current = true;
+    const raw = sessionStorage.getItem(MCP_OAUTH_SESSION_KEY);
+    sessionStorage.removeItem(MCP_OAUTH_SESSION_KEY);
+    const finish = async () => {
+      try {
+        if (!raw) throw new Error("MCP sign-in session not found");
+        const saved = JSON.parse(raw) as { session_id: string; name: string };
+        const entry = await api.completeMCPOAuth(saved.session_id, window.location.href);
+        notify(`Signed in to MCP server ${entry.name}`);
+      } catch (err) {
+        notify(errText(err, "Could not complete MCP sign-in"));
+      } finally {
+        window.history.replaceState(null, "", routeToPath({ page: "user-layer" }));
+        setRoute({ page: "user-layer" });
+      }
+    };
+    void finish();
+  }, [route.page, session, notify]);
 
   const navigate = useCallback((next: Route) => {
     setRoute(next);

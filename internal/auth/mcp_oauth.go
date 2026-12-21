@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 )
 
 // ErrInvalidGrant is returned when an authorization server rejects a refresh
@@ -43,34 +42,51 @@ type RegisteredClient struct {
 	AuthMethod   string `json:"token_endpoint_auth_method,omitempty"`
 }
 
-// DiscoverMCPMetadata resolves RFC 9728 protected-resource metadata and RFC 8414
-// authorization-server metadata for an MCP server URL.
-func DiscoverMCPMetadata(ctx context.Context, client *http.Client, endpointURL string) (*ProtectedResourceMetadata, *AuthServerMetadata, error) {
-	u, err := url.Parse(strings.TrimSpace(endpointURL))
+func checkMCPURL(raw, label string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimRight(strings.TrimSpace(raw), "/"))
 	if err != nil || (u.Scheme != "https" && u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost") || u.Hostname() == "" {
-		return nil, nil, fmt.Errorf("MCP server URL %q must be an https:// URL", endpointURL)
+		return nil, fmt.Errorf("%s %q must be an https:// URL", label, raw)
 	}
-	origin := u.Scheme + "://" + u.Host
-	path := strings.TrimRight(u.Path, "/")
-	var prmCandidates []string
-	if path != "" {
-		prmCandidates = append(prmCandidates, origin+"/.well-known/oauth-protected-resource"+path)
-	}
-	prmCandidates = append(prmCandidates, origin+"/.well-known/oauth-protected-resource")
+	return u, nil
+}
 
-	var prm ProtectedResourceMetadata
-	var foundPRM bool
+func wellKnownCandidates(u *url.URL, suffixes ...string) []string {
+	origin, path := u.Scheme+"://"+u.Host, strings.TrimRight(u.Path, "/")
+	var out []string
+	for _, s := range suffixes {
+		if path != "" {
+			out = append(out, origin+"/.well-known/"+s+path)
+		}
+		out = append(out, origin+"/.well-known/"+s)
+	}
+	return out
+}
+
+func fetchMetadata[T any](ctx context.Context, client *http.Client, candidates []string, ok func(*T) bool) (*T, error) {
 	var lastErr error
-	for _, c := range prmCandidates {
-		if err := getJSON(ctx, client, c, &prm); err == nil && (prm.Resource != "" || len(prm.AuthorizationServers) > 0) {
-			foundPRM = true
-			break
+	for _, c := range candidates {
+		var v T
+		if err := getJSON(ctx, client, c, &v); err == nil && ok(&v) {
+			return &v, nil
 		} else {
 			lastErr = err
 		}
 	}
-	if !foundPRM {
-		return nil, nil, fmt.Errorf("no OAuth protected-resource metadata found for %s: %w", endpointURL, lastErr)
+	return nil, lastErr
+}
+
+// DiscoverMCPMetadata resolves RFC 9728 protected-resource metadata and RFC 8414
+// authorization-server metadata for an MCP server URL.
+func DiscoverMCPMetadata(ctx context.Context, client *http.Client, endpointURL string) (*ProtectedResourceMetadata, *AuthServerMetadata, error) {
+	u, err := checkMCPURL(endpointURL, "MCP server URL")
+	if err != nil {
+		return nil, nil, err
+	}
+	prm, err := fetchMetadata(ctx, client, wellKnownCandidates(u, "oauth-protected-resource"), func(p *ProtectedResourceMetadata) bool {
+		return p.Resource != "" || len(p.AuthorizationServers) > 0
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("no OAuth protected-resource metadata found for %s: %w", endpointURL, err)
 	}
 	if prm.Resource == "" {
 		prm.Resource = endpointURL
@@ -78,40 +94,17 @@ func DiscoverMCPMetadata(ctx context.Context, client *http.Client, endpointURL s
 	if len(prm.AuthorizationServers) == 0 {
 		return nil, nil, fmt.Errorf("protected-resource metadata for %s lists no authorization_servers", endpointURL)
 	}
-	asURL, err := url.Parse(strings.TrimRight(prm.AuthorizationServers[0], "/"))
-	if err != nil || (asURL.Scheme != "https" && asURL.Hostname() != "127.0.0.1" && asURL.Hostname() != "localhost") || asURL.Hostname() == "" {
-		return nil, nil, fmt.Errorf("invalid authorization server URL %q", prm.AuthorizationServers[0])
+	asURL, err := checkMCPURL(prm.AuthorizationServers[0], "authorization server URL")
+	if err != nil {
+		return nil, nil, err
 	}
-	asOrigin := asURL.Scheme + "://" + asURL.Host
-	asPath := strings.TrimRight(asURL.Path, "/")
-	var asCandidates []string
-	if asPath != "" {
-		asCandidates = append(asCandidates,
-			asOrigin+"/.well-known/oauth-authorization-server"+asPath,
-			asOrigin+asPath+"/.well-known/oauth-authorization-server",
-			asOrigin+"/.well-known/openid-configuration"+asPath,
-			asOrigin+asPath+"/.well-known/openid-configuration",
-		)
-	} else {
-		asCandidates = append(asCandidates,
-			asOrigin+"/.well-known/oauth-authorization-server",
-			asOrigin+"/.well-known/openid-configuration",
-		)
+	asm, err := fetchMetadata(ctx, client, wellKnownCandidates(asURL, "oauth-authorization-server", "openid-configuration"), func(a *AuthServerMetadata) bool {
+		return a.AuthorizationEndpoint != "" && a.TokenEndpoint != ""
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("no OAuth authorization-server metadata found for %s: %w", prm.AuthorizationServers[0], err)
 	}
-	var asm AuthServerMetadata
-	var foundASM bool
-	for _, c := range asCandidates {
-		if err := getJSON(ctx, client, c, &asm); err == nil && asm.AuthorizationEndpoint != "" && asm.TokenEndpoint != "" {
-			foundASM = true
-			break
-		} else {
-			lastErr = err
-		}
-	}
-	if !foundASM {
-		return nil, nil, fmt.Errorf("no OAuth authorization-server metadata found for %s: %w", prm.AuthorizationServers[0], lastErr)
-	}
-	return &prm, &asm, nil
+	return prm, asm, nil
 }
 
 // RegisterOAuthClient performs RFC 7591 dynamic client registration.
@@ -165,72 +158,15 @@ func RegisterOAuthClient(ctx context.Context, client *http.Client, registrationU
 // RefreshMCPToken refreshes an OAuth access token with the RFC 8707 resource
 // parameter and optional client_secret_basic / client_secret_post auth.
 func RefreshMCPToken(ctx context.Context, client *http.Client, tokenURL, refreshToken, clientID, clientSecret, authMethod, resource string) (*Token, error) {
-	form := url.Values{
-		"grant_type":    {"refresh_token"},
-		"refresh_token": {refreshToken},
-	}
+	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refreshToken}}
 	if resource != "" {
 		form.Set("resource", resource)
 	}
-	if clientID != "" && (authMethod != "client_secret_basic" || clientSecret == "") {
-		form.Set("client_id", clientID)
-	}
-	if clientSecret != "" && authMethod != "client_secret_basic" {
-		form.Set("client_secret", clientSecret)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	if clientSecret != "" && authMethod == "client_secret_basic" {
-		req.SetBasicAuth(clientID, clientSecret)
-	}
-	resp, err := httpClient(client).Do(req)
+	status, body, err := doFormPOST(ctx, client, tokenURL, form, clientID, clientSecret, authMethod)
 	if err != nil {
 		return nil, fmt.Errorf("token refresh: %w", err)
 	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
-	if err != nil {
-		return nil, err
-	}
-	var payload struct {
-		AccessToken      string `json:"access_token"`
-		RefreshToken     string `json:"refresh_token"`
-		TokenType        string `json:"token_type"`
-		Scope            string `json:"scope"`
-		ExpiresIn        int    `json:"expires_in"`
-		Error            string `json:"error"`
-		ErrorDescription string `json:"error_description"`
-	}
-	_ = json.Unmarshal(body, &payload)
-	if payload.Error == "invalid_grant" || bytes.Contains(body, []byte(`"invalid_grant"`)) {
-		if payload.ErrorDescription != "" {
-			return nil, fmt.Errorf("%w: %s", ErrInvalidGrant, payload.ErrorDescription)
-		}
-		return nil, ErrInvalidGrant
-	}
-	if payload.Error != "" {
-		return nil, fmt.Errorf("token refresh (%s): %s", payload.Error, payload.ErrorDescription)
-	}
-	if resp.StatusCode != http.StatusOK || payload.AccessToken == "" {
-		return nil, fmt.Errorf("token refresh failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
-	}
-	t := &Token{
-		AccessToken:  payload.AccessToken,
-		RefreshToken: payload.RefreshToken,
-		TokenType:    payload.TokenType,
-		Scope:        payload.Scope,
-		Raw:          json.RawMessage(body),
-	}
-	if payload.ExpiresIn > 0 {
-		t.ExpiresAt = time.Now().UTC().Add(time.Duration(payload.ExpiresIn) * time.Second)
-	} else if exp, ok := JWTExpiry(payload.AccessToken); ok {
-		t.ExpiresAt = exp
-	}
-	return t, nil
+	return parseTokenResponse(status, body, "token refresh")
 }
 
 // RevokeOAuthToken performs a best-effort RFC 7009 token revocation.
@@ -242,28 +178,12 @@ func RevokeOAuthToken(ctx context.Context, client *http.Client, revocationURL, t
 	if tokenTypeHint != "" {
 		form.Set("token_type_hint", tokenTypeHint)
 	}
-	if clientID != "" && (authMethod != "client_secret_basic" || clientSecret == "") {
-		form.Set("client_id", clientID)
-	}
-	if clientSecret != "" && authMethod != "client_secret_basic" {
-		form.Set("client_secret", clientSecret)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, revocationURL, strings.NewReader(form.Encode()))
+	status, _, err := doFormPOST(ctx, client, revocationURL, form, clientID, clientSecret, authMethod)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	if clientSecret != "" && authMethod == "client_secret_basic" {
-		req.SetBasicAuth(clientID, clientSecret)
-	}
-	resp, err := httpClient(client).Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
-	if resp.StatusCode >= 400 {
-		return fmt.Errorf("revocation returned %d", resp.StatusCode)
+	if status >= 400 {
+		return fmt.Errorf("revocation returned %d", status)
 	}
 	return nil
 }

@@ -11,6 +11,7 @@ export type Route =
   | { page: "keys" }
   | { page: "agents" }
   | { page: "user-layer" }
+  | { page: "mcp-callback" }
   | { page: "events" }
   | { page: "webhooks" }
   | { page: "config" };
@@ -28,6 +29,7 @@ const routes: Record<Route["page"], { path: string; query?: readonly ("wt" | "fi
   keys: { path: "keys" },
   agents: { path: "agents" },
   "user-layer": { path: "user-layer" },
+  "mcp-callback": { path: "mcp/callback" },
   events: { path: "events" },
   webhooks: { path: "webhooks" },
   config: { path: "config" },

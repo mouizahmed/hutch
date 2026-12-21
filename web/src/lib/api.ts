@@ -1689,7 +1689,7 @@ export class HutchAPI {
   listProviders(profile: string) {
     return this.request<{ profile: string; providers: Provider[]; mcp_sign_ins?: MCPOAuthSignIn[] }>(`/v1/providers${profileQuery(profile)}`);
   }
-  startMCPOAuth(body: { profile?: string; url: string; name?: string; client_id?: string; client_secret?: string }) {
+  startMCPOAuth(body: { profile?: string; url: string; name?: string; redirect_uri?: string; client_id?: string; client_secret?: string }) {
     return this.request<MCPOAuthStart>("/v1/mcp/oauth/start", { method: "POST", body: JSON.stringify(body) });
   }
   completeMCPOAuth(id: string, callbackURL: string) {

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -190,5 +191,32 @@ func TestMCPOAuthLifecycleProfileCopyAndRevoke(t *testing.T) {
 	list, err = s.mcpOAuthSignIns("default")
 	if err != nil || len(list) != 0 {
 		t.Fatalf("expected empty list after logout, got %+v err=%v", list, err)
+	}
+}
+
+func TestMCPRedirectAllowed(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "http://hutch-a.ts.net/v1/mcp/oauth/start", nil)
+	req.Host = "hutch-a.ts.net"
+	req.TLS = &tls.ConnectionState{}
+	req.Header.Set("Origin", "https://hutch-a.ts.net")
+
+	cases := []struct {
+		uri  string
+		want bool
+	}{
+		{"", true},
+		{"http://127.0.0.1:49152/callback", true},
+		{"http://localhost:5199/mcp/callback", true},
+		{"http://[::1]:8080/callback", true},
+		{"https://hutch-a.ts.net/mcp/callback", true},
+		{"http://hutch-a.ts.net/mcp/callback", false},
+		{"https://evil.example/mcp/callback", false},
+		{"https://user@hutch-a.ts.net/mcp/callback", false},
+		{"javascript:alert(1)", false},
+	}
+	for _, tc := range cases {
+		if got := mcpRedirectAllowed(req, tc.uri); got != tc.want {
+			t.Errorf("mcpRedirectAllowed(%q) = %v, want %v", tc.uri, got, tc.want)
+		}
 	}
 }

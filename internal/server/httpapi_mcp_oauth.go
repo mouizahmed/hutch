@@ -3,6 +3,8 @@ package server
 import (
 	"errors"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/mouizahmed/hutch/internal/api"
 )
@@ -36,6 +38,10 @@ func (s *Server) httpMCPOAuthStart(w http.ResponseWriter, r *http.Request, _ *ap
 	}
 	if _, err := s.allowedProfile(r, p.Profile); err != nil {
 		writeErr(w, err)
+		return
+	}
+	if !mcpRedirectAllowed(r, p.RedirectURI) {
+		writeJSONError(w, http.StatusBadRequest, "redirect_uri must be a loopback address or match this console's origin")
 		return
 	}
 	res, err := s.startMCPOAuth(r.Context(), p)
@@ -77,4 +83,30 @@ func (s *Server) httpMCPOAuthLogout(w http.ResponseWriter, r *http.Request, _ *a
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func mcpRedirectAllowed(r *http.Request, raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return true
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	if h := strings.ToLower(u.Hostname()); h == "127.0.0.1" || h == "localhost" || h == "::1" {
+		return true
+	}
+	if !strings.EqualFold(u.Host, r.Host) {
+		return false
+	}
+	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+		ou, err := url.Parse(origin)
+		return err == nil && strings.EqualFold(ou.Scheme, u.Scheme) && strings.EqualFold(ou.Host, u.Host)
+	}
+	reqScheme := "http"
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		reqScheme = "https"
+	}
+	return strings.EqualFold(u.Scheme, reqScheme)
 }

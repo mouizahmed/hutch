@@ -28,6 +28,30 @@ func (s *Server) mcpSecrets(adapter string) (map[string][]keys.Secret, error) {
 	return out, json.Unmarshal(p.content, &out)
 }
 
+func upsertSecret(old []keys.Secret, key, value string) keys.Secret {
+	sec := keys.Secret{Key: key, Real: value}
+	if i := slices.IndexFunc(old, func(o keys.Secret) bool { return o.Key == key }); i >= 0 {
+		sec.Placeholders = slices.Clone(old[i].Placeholders)
+		if old[i].Real != value && keys.IsJWT(value) {
+			sec.Placeholders = append([]string{keys.Placeholder(value)}, sec.Placeholders...)
+		}
+	}
+	if len(sec.Placeholders) == 0 {
+		sec.Placeholders = []string{keys.Placeholder(value)}
+	}
+	return sec
+}
+
+func (s *Server) mcpHostOverrides() map[string][]string {
+	named := map[string][]string{}
+	if c, err := s.settings(); err == nil {
+		for server, st := range c.Named("mcp_hosts.*") {
+			named[server], _ = st.Value.([]string)
+		}
+	}
+	return named
+}
+
 // syncMCP finds the keys in an adapter's MCP secret files, keeping the
 // placeholders of keys it had before.
 func (s *Server) syncMCP(a *agents.Adapter, files []guestproto.File) error {
@@ -49,20 +73,9 @@ func (s *Server) syncMCP(a *agents.Adapter, files []guestproto.File) error {
 				// Every value of a declared secret field is sealed, however it
 				// looks: a short token is still a token, and a header that
 				// isn't one comes back unchanged through the proxy.
-				if v == "" {
-					continue
+				if v != "" {
+					out[id] = append(out[id], upsertSecret(old[id], k, v))
 				}
-				sec := keys.Secret{Key: k, Real: v}
-				if i := slices.IndexFunc(old[id], func(o keys.Secret) bool { return o.Key == k }); i >= 0 {
-					sec.Placeholders = slices.Clone(old[id][i].Placeholders)
-					if old[id][i].Real != v && keys.IsJWT(v) {
-						sec.Placeholders = append([]string{keys.Placeholder(v)}, sec.Placeholders...)
-					}
-				}
-				if len(sec.Placeholders) == 0 {
-					sec.Placeholders = []string{keys.Placeholder(v)}
-				}
-				out[id] = append(out[id], sec)
 			}
 		}
 	}
@@ -117,12 +130,7 @@ func (s *Server) mcpLogins(set agents.Set) ([]keys.Login, map[string]bool, error
 	if err != nil {
 		return nil, nil, err
 	}
-	named := map[string][]string{}
-	if c, err := s.settings(); err == nil {
-		for server, st := range c.Named("mcp_hosts.*") {
-			named[server], _ = st.Value.([]string)
-		}
-	}
+	named := s.mcpHostOverrides()
 	var logins []keys.Login
 	real := map[string]bool{}
 	for _, a := range set.Sorted() {

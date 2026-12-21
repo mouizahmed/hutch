@@ -29,7 +29,7 @@ func Handler() http.Handler {
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if strings.HasPrefix(p, "/v1/") || p == "/v1" || strings.HasPrefix(p, "/mcp") {
+		if strings.HasPrefix(p, "/v1/") || p == "/v1" || p == "/mcp" {
 			http.NotFound(w, r)
 			return
 		}

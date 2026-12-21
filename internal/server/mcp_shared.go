@@ -74,34 +74,48 @@ func validMCPServerName(name string) error {
 	return nil
 }
 
-func (s *Server) sharedMCPRecords(profile string) ([]sharedMCPRecord, error) {
-	parts, err := s.store.layerParts(profileParts(profile) + mcpServersSubdir)
+func (s *Server) readLayerJSON(part string, dst any) (bool, error) {
+	p, err := s.store.layerPart(part)
+	if err != nil || len(p.content) == 0 {
+		return false, err
+	}
+	return true, json.Unmarshal(p.content, dst)
+}
+
+func listLayerJSON[T any](s *Server, prefix, suffix string, set func(*T)) ([]T, error) {
+	parts, err := s.store.layerParts(prefix)
 	if err != nil {
 		return nil, err
 	}
-	var out []sharedMCPRecord
+	var out []T
 	for name, p := range parts {
-		if !strings.HasSuffix(name, "/record") {
+		if !strings.HasSuffix(name, suffix) {
 			continue
 		}
-		var r sharedMCPRecord
-		if err := json.Unmarshal(p.content, &r); err != nil {
+		var v T
+		if err := json.Unmarshal(p.content, &v); err != nil {
 			return nil, err
 		}
-		r.Profile = profile
-		out = append(out, r)
+		if set != nil {
+			set(&v)
+		}
+		out = append(out, v)
 	}
-	slices.SortFunc(out, func(a, b sharedMCPRecord) int { return strings.Compare(a.Name, b.Name) })
 	return out, nil
 }
 
+func (s *Server) sharedMCPRecords(profile string) ([]sharedMCPRecord, error) {
+	out, err := listLayerJSON(s, profileParts(profile)+mcpServersSubdir, "/record", func(r *sharedMCPRecord) {
+		r.Profile = profile
+	})
+	slices.SortFunc(out, func(a, b sharedMCPRecord) int { return strings.Compare(a.Name, b.Name) })
+	return out, err
+}
+
 func (s *Server) sharedMCPRecord(profile, name string) (*sharedMCPRecord, error) {
-	p, err := s.store.layerPart(mcpServerRecordPart(profile, name))
-	if err != nil || len(p.content) == 0 {
-		return nil, err
-	}
 	var r sharedMCPRecord
-	if err := json.Unmarshal(p.content, &r); err != nil {
+	ok, err := s.readLayerJSON(mcpServerRecordPart(profile, name), &r)
+	if err != nil || !ok {
 		return nil, err
 	}
 	r.Profile = profile
@@ -109,26 +123,9 @@ func (s *Server) sharedMCPRecord(profile, name string) (*sharedMCPRecord, error)
 }
 
 func (s *Server) sharedMCPSecrets(profile, name string) ([]keys.Secret, error) {
-	p, err := s.store.layerPart(mcpServerSecretsPart(profile, name))
-	if err != nil || len(p.content) == 0 {
-		return nil, err
-	}
 	var out []keys.Secret
-	return out, json.Unmarshal(p.content, &out)
-}
-
-func upsertSecret(old []keys.Secret, key, value string) keys.Secret {
-	sec := keys.Secret{Key: key, Real: value}
-	if i := slices.IndexFunc(old, func(o keys.Secret) bool { return o.Key == key }); i >= 0 {
-		sec.Placeholders = slices.Clone(old[i].Placeholders)
-		if old[i].Real != value && keys.IsJWT(value) {
-			sec.Placeholders = append([]string{keys.Placeholder(value)}, sec.Placeholders...)
-		}
-	}
-	if len(sec.Placeholders) == 0 {
-		sec.Placeholders = []string{keys.Placeholder(value)}
-	}
-	return sec
+	_, err := s.readLayerJSON(mcpServerSecretsPart(profile, name), &out)
+	return out, err
 }
 
 func secretNames(secs []keys.Secret, prefix string) []string {
@@ -246,32 +243,21 @@ func (s *Server) mcpSharedPut(ctx context.Context, p api.MCPPutParams) (api.MCPS
 		s.keysMu.Unlock()
 		return api.MCPServer{}, err
 	}
+	prefix, incoming := "headers", p.Headers
+	if transport == "stdio" {
+		prefix, incoming = "env", p.Env
+	}
 	var newSecs []keys.Secret
-	keepPrefix := func(prefix string) {
+	if incoming == nil {
 		for _, sec := range oldSecs {
 			if strings.HasPrefix(sec.Key, prefix+".") {
 				newSecs = append(newSecs, sec)
 			}
 		}
-	}
-	if transport == "stdio" {
-		if p.Env == nil {
-			keepPrefix("env")
-		} else {
-			for k, v := range p.Env {
-				if k != "" && v != "" {
-					newSecs = append(newSecs, upsertSecret(oldSecs, "env."+k, v))
-				}
-			}
-		}
 	} else {
-		if p.Headers == nil {
-			keepPrefix("headers")
-		} else {
-			for k, v := range p.Headers {
-				if k != "" && v != "" {
-					newSecs = append(newSecs, upsertSecret(oldSecs, "headers."+k, v))
-				}
+		for k, v := range incoming {
+			if k != "" && v != "" {
+				newSecs = append(newSecs, upsertSecret(oldSecs, prefix+"."+k, v))
 			}
 		}
 	}
@@ -336,16 +322,6 @@ func (s *Server) mcpSharedRm(ctx context.Context, profile, name string) error {
 	s.pushKeys(ctx, nil)
 	s.pushSharedMCP(ctx, name)
 	return nil
-}
-
-func (s *Server) mcpHostOverrides() map[string][]string {
-	named := map[string][]string{}
-	if c, err := s.settings(); err == nil {
-		for server, st := range c.Named("mcp_hosts.*") {
-			named[server], _ = st.Value.([]string)
-		}
-	}
-	return named
 }
 
 // sharedMCPLogins builds keys.Login entries for shared MCP servers across all
@@ -478,20 +454,29 @@ func encodeMCPDoc(filePath string, doc map[string]any) ([]byte, error) {
 	return json.MarshalIndent(doc, "", "  ")
 }
 
-// stripMCPServers removes named servers from an adapter's synced MCP config
-// file so shared servers fully replace duplicates (no leftover auth fields).
-func stripMCPServers(a *agents.Adapter, f guestproto.File, names map[string]bool) guestproto.File {
-	if a.MCP == nil || !a.MCP.Matches(f.Path) || len(names) == 0 {
-		return f
+// mcpDoc decodes an adapter's MCP config file and returns its document and
+// server map (nil if the file cannot be decoded or has no server map).
+func mcpDoc(a *agents.Adapter, f guestproto.File) (doc, col map[string]any) {
+	if a.MCP == nil || !a.MCP.Matches(f.Path) {
+		return nil, nil
 	}
 	doc, err := agents.DecodeConfig(f.Path, f.Data)
 	if err != nil || doc == nil {
+		return nil, nil
+	}
+	raw, _ := agents.MCPField(doc, agents.MCPServerKey(doc, a.MCP.Key))
+	col, _ = raw.(map[string]any)
+	return doc, col
+}
+
+// stripMCPServers removes named servers from an adapter's synced MCP config
+// file so shared servers fully replace duplicates (no leftover auth fields).
+func stripMCPServers(a *agents.Adapter, f guestproto.File, names map[string]bool) guestproto.File {
+	if len(names) == 0 {
 		return f
 	}
-	key := agents.MCPServerKey(doc, a.MCP.Key)
-	raw, _ := agents.MCPField(doc, key)
-	col, ok := raw.(map[string]any)
-	if !ok {
+	doc, col := mcpDoc(a, f)
+	if col == nil {
 		return f
 	}
 	changed := false
@@ -504,48 +489,42 @@ func stripMCPServers(a *agents.Adapter, f guestproto.File, names map[string]bool
 	if !changed {
 		return f
 	}
-	data, err := encodeMCPDoc(f.Path, doc)
-	if err != nil {
-		return f
+	if data, err := encodeMCPDoc(f.Path, doc); err == nil {
+		f.Data = data
 	}
-	f.Data = data
 	return f
 }
 
-func mergeMap(dst, src map[string]any) {
-	for k, v := range src {
-		if sm, ok := v.(map[string]any); ok {
-			if dm, ok := dst[k].(map[string]any); ok {
-				mergeMap(dm, sm)
-				continue
-			}
-		}
-		dst[k] = v
-	}
-}
-
-// syncedMCPEntry returns a single named server from an adapter's config files.
+// syncedMCPEntry returns a named server merged across sets of config files
+// (later sets override earlier ones, including nested maps like headers/env).
 func syncedMCPEntry(a *agents.Adapter, name string, sets ...[]guestproto.File) map[string]any {
+	var merge func(dst, src map[string]any)
+	merge = func(dst, src map[string]any) {
+		for k, v := range src {
+			if sm, ok := v.(map[string]any); ok {
+				if dm, ok := dst[k].(map[string]any); ok {
+					merge(dm, sm)
+					continue
+				}
+			}
+			dst[k] = v
+		}
+	}
 	var out map[string]any
 	for _, files := range sets {
 		for _, f := range files {
 			if f.Path != a.MCP.File {
 				continue
 			}
-			doc, err := agents.DecodeConfig(f.Path, f.Data)
-			if err != nil || doc == nil {
-				continue
-			}
-			raw, _ := agents.MCPField(doc, agents.MCPServerKey(doc, a.MCP.Key))
-			m, _ := raw.(map[string]any)
-			entry, ok := m[name].(map[string]any)
+			_, col := mcpDoc(a, f)
+			entry, ok := col[name].(map[string]any)
 			if !ok {
 				continue
 			}
 			if out == nil {
 				out = maps.Clone(entry)
 			} else {
-				mergeMap(out, entry)
+				merge(out, entry)
 			}
 		}
 	}
@@ -665,11 +644,9 @@ func (s *Server) pushSharedMCP(ctx context.Context, removed ...string) {
 				if !ok {
 					f = guestproto.File{Path: a.MCP.File, Mode: 0o600, Merge: true}
 				}
-				doc := map[string]any{}
-				if len(f.Data) > 0 {
-					if d, err := agents.DecodeConfig(f.Path, f.Data); err == nil && d != nil {
-						doc = d
-					}
+				doc, col := mcpDoc(a, f)
+				if doc == nil {
+					doc = map[string]any{}
 				}
 				prefix := strings.Split(a.MCP.Key, ".")
 				restored := false
@@ -679,13 +656,11 @@ func (s *Server) pushSharedMCP(ctx context.Context, removed ...string) {
 						continue
 					}
 					if entry := syncedMCPEntry(a, name, userMCP[a.Name], loginFiles); entry != nil {
-						col, _ := agents.MCPField(doc, a.MCP.Key)
-						cm, _ := col.(map[string]any)
-						if cm == nil {
-							cm = map[string]any{}
-							agents.SetMCPField(doc, a.MCP.Key, cm)
+						if col == nil {
+							col = map[string]any{}
+							agents.SetMCPField(doc, a.MCP.Key, col)
 						}
-						cm[name] = entry
+						col[name] = entry
 						restored = true
 					}
 				}
@@ -968,45 +943,49 @@ func (s *Server) duplicateMCPServers(prof string, set agents.Set, layer api.User
 	return dups
 }
 
+func decodeOptional[P any](raw json.RawMessage) (P, error) {
+	var p P
+	if len(raw) == 0 {
+		return p, nil
+	}
+	return p, rpc.Decode(raw, &p)
+}
+
 func (s *Server) mcpListRPC(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.MCPListParams
-	if len(raw) > 0 {
-		if err := rpc.Decode(raw, &p); err != nil {
-			return nil, err
-		}
+	p, err := decodeOptional[api.MCPListParams](raw)
+	if err != nil {
+		return nil, err
 	}
 	return s.mcpSharedList(p.Profile, p.Project)
 }
 
 func (s *Server) mcpPutRPC(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.MCPPutParams
-	if err := rpc.Decode(raw, &p); err != nil {
+	p, err := decodeOptional[api.MCPPutParams](raw)
+	if err != nil {
 		return nil, err
 	}
 	return s.mcpSharedPut(ctx, p)
 }
 
 func (s *Server) mcpRmRPC(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.MCPRmParams
-	if err := rpc.Decode(raw, &p); err != nil {
+	p, err := decodeOptional[api.MCPRmParams](raw)
+	if err != nil {
 		return nil, err
 	}
 	return nil, s.mcpSharedRm(ctx, p.Profile, p.Name)
 }
 
 func (s *Server) mcpFoundRPC(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.MCPFoundParams
-	if len(raw) > 0 {
-		if err := rpc.Decode(raw, &p); err != nil {
-			return nil, err
-		}
+	p, err := decodeOptional[api.MCPFoundParams](raw)
+	if err != nil {
+		return nil, err
 	}
 	return s.mcpFoundList(p.Profile, p.Agent)
 }
 
 func (s *Server) mcpPromoteRPC(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.MCPPromoteParams
-	if err := rpc.Decode(raw, &p); err != nil {
+	p, err := decodeOptional[api.MCPPromoteParams](raw)
+	if err != nil {
 		return nil, err
 	}
 	return s.mcpPromote(ctx, p)

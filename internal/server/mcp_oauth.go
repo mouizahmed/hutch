@@ -101,33 +101,17 @@ func isMCPGrantLogin(login string) bool {
 }
 
 func (s *Server) mcpOAuthRecords(profile string) ([]mcpOAuthRecord, error) {
-	parts, err := s.store.layerParts(profileParts(profile) + mcpOAuthSubdir)
-	if err != nil {
-		return nil, err
-	}
-	var out []mcpOAuthRecord
-	for name, p := range parts {
-		if !strings.HasSuffix(name, "/"+primaryAccount+"/record") {
-			continue
-		}
-		var r mcpOAuthRecord
-		if err := json.Unmarshal(p.content, &r); err != nil {
-			return nil, err
-		}
+	out, err := listLayerJSON(s, profileParts(profile)+mcpOAuthSubdir, "/"+primaryAccount+"/record", func(r *mcpOAuthRecord) {
 		r.Profile = profile
-		out = append(out, r)
-	}
+	})
 	slices.SortFunc(out, func(a, b mcpOAuthRecord) int { return strings.Compare(a.Name, b.Name) })
-	return out, nil
+	return out, err
 }
 
 func (s *Server) mcpOAuthRecord(profile, name string) (*mcpOAuthRecord, error) {
-	p, err := s.store.layerPart(mcpOAuthRecordPart(profile, name))
-	if err != nil || len(p.content) == 0 {
-		return nil, err
-	}
 	var r mcpOAuthRecord
-	if err := json.Unmarshal(p.content, &r); err != nil {
+	ok, err := s.readLayerJSON(mcpOAuthRecordPart(profile, name), &r)
+	if err != nil || !ok {
 		return nil, err
 	}
 	r.Profile = profile
@@ -135,21 +119,29 @@ func (s *Server) mcpOAuthRecord(profile, name string) (*mcpOAuthRecord, error) {
 }
 
 func (s *Server) mcpOAuthSecrets(profile, name string) ([]keys.Secret, error) {
-	p, err := s.store.layerPart(mcpOAuthKeysPart(profile, name))
-	if err != nil || len(p.content) == 0 {
-		return nil, err
-	}
 	var out []keys.Secret
-	return out, json.Unmarshal(p.content, &out)
+	_, err := s.readLayerJSON(mcpOAuthKeysPart(profile, name), &out)
+	return out, err
 }
 
 func (s *Server) mcpOAuthMeta(profile, name string) (authMeta, error) {
-	p, err := s.store.layerPart(mcpOAuthMetaPart(profile, name))
-	if err != nil || len(p.content) == 0 {
-		return authMeta{}, err
-	}
 	var m authMeta
-	return m, json.Unmarshal(p.content, &m)
+	_, err := s.readLayerJSON(mcpOAuthMetaPart(profile, name), &m)
+	return m, err
+}
+
+func (s *Server) mcpOAuthView(r mcpOAuthRecord, exp, updated time.Time, revoked bool, now time.Time) api.MCPOAuthSignIn {
+	return api.MCPOAuthSignIn{
+		Name:        r.Name,
+		Profile:     r.Profile,
+		EndpointURL: r.EndpointURL,
+		ResourceURL: r.ResourceURL,
+		Hosts:       []string{r.Target},
+		Health:      auth.EvaluateHealth("oauth", exp, revoked, now, s.mcpOAuthRefreshLead(exp, updated)),
+		ExpiresAt:   exp,
+		Updated:     updated,
+		Scope:       r.Scope,
+	}
 }
 
 func (s *Server) mcpOAuthRefreshLead(exp, updated time.Time) time.Duration {
@@ -179,19 +171,7 @@ func (s *Server) mcpOAuthSignIns(profile string) ([]api.MCPOAuthSignIn, error) {
 	out := make([]api.MCPOAuthSignIn, 0, len(recs))
 	for _, r := range recs {
 		meta, _ := s.mcpOAuthMeta(prof, r.Name)
-		lead := s.mcpOAuthRefreshLead(meta.ExpiresAt, meta.Updated)
-		health := auth.EvaluateHealth("oauth", meta.ExpiresAt, revoked[r.grantLogin()], now, lead)
-		out = append(out, api.MCPOAuthSignIn{
-			Name:        r.Name,
-			Profile:     prof,
-			EndpointURL: r.EndpointURL,
-			ResourceURL: r.ResourceURL,
-			Hosts:       []string{r.Target},
-			Health:      health,
-			ExpiresAt:   meta.ExpiresAt,
-			Updated:     meta.Updated,
-			Scope:       r.Scope,
-		})
+		out = append(out, s.mcpOAuthView(r, meta.ExpiresAt, meta.Updated, revoked[r.grantLogin()], now))
 	}
 	s.keysMu.Unlock()
 	return out, nil
@@ -371,7 +351,7 @@ func (s *Server) storeMCPOAuthToken(ctx context.Context, sess *oauthSession, tok
 	if tok.RefreshToken != "" {
 		secs = append(secs, keys.Secret{Key: keys.Norm("refresh_token"), Real: tok.RefreshToken})
 	}
-	meta := authMeta{ExpiresAt: tok.ExpiresAt, ClientID: rec.ClientID, ClientSecret: rec.ClientSecret, Updated: now}
+	meta := authMeta{ExpiresAt: tok.ExpiresAt, Updated: now}
 	recData, _ := json.Marshal(rec)
 	secData, _ := json.Marshal(secs)
 	metaData, _ := json.Marshal(meta)
@@ -397,17 +377,7 @@ func (s *Server) storeMCPOAuthToken(ctx context.Context, sess *oauthSession, tok
 		log.Printf("mcp oauth: share %s: %v", rec.Name, err)
 	}
 	s.pushKeys(ctx, nil)
-	return api.MCPOAuthSignIn{
-		Name:        rec.Name,
-		Profile:     prof,
-		EndpointURL: rec.EndpointURL,
-		ResourceURL: rec.ResourceURL,
-		Hosts:       []string{rec.Target},
-		Health:      auth.EvaluateHealth("oauth", tok.ExpiresAt, false, now, s.mcpOAuthRefreshLead(tok.ExpiresAt, now)),
-		ExpiresAt:   tok.ExpiresAt,
-		Updated:     now,
-		Scope:       rec.Scope,
-	}, nil
+	return s.mcpOAuthView(rec, tok.ExpiresAt, now, false, now), nil
 }
 
 func (s *Server) logoutMCPOAuth(ctx context.Context, profile, name string) error {
@@ -553,11 +523,9 @@ func (s *Server) checkProactiveMCPRefreshes(ctx context.Context, prof string, no
 
 // RPC handlers.
 func (s *Server) mcpOAuthListRPC(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.MCPOAuthListParams
-	if len(raw) > 0 {
-		if err := rpc.Decode(raw, &p); err != nil {
-			return nil, err
-		}
+	p, err := decodeOptional[api.MCPOAuthListParams](raw)
+	if err != nil {
+		return nil, err
 	}
 	prof, err := s.resolveProfile(p.Profile)
 	if err != nil {
@@ -571,16 +539,16 @@ func (s *Server) mcpOAuthListRPC(_ context.Context, raw json.RawMessage, _ *rpc.
 }
 
 func (s *Server) mcpOAuthStartRPC(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.MCPOAuthStartParams
-	if err := rpc.Decode(raw, &p); err != nil {
+	p, err := decodeOptional[api.MCPOAuthStartParams](raw)
+	if err != nil {
 		return nil, err
 	}
 	return s.startMCPOAuth(ctx, p)
 }
 
 func (s *Server) mcpOAuthCompleteRPC(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.AuthOAuthCompleteParams
-	if err := rpc.Decode(raw, &p); err != nil {
+	p, err := decodeOptional[api.AuthOAuthCompleteParams](raw)
+	if err != nil {
 		return nil, err
 	}
 	var out api.MCPOAuthSignIn
@@ -619,8 +587,8 @@ func (s *Server) completeMCPOAuthByID(ctx context.Context, sessionID, callbackUR
 }
 
 func (s *Server) mcpOAuthLogoutRPC(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.MCPOAuthLogoutParams
-	if err := rpc.Decode(raw, &p); err != nil {
+	p, err := decodeOptional[api.MCPOAuthLogoutParams](raw)
+	if err != nil {
 		return nil, err
 	}
 	return nil, s.logoutMCPOAuth(ctx, p.Profile, p.Name)

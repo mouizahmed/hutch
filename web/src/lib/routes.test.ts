@@ -18,6 +18,7 @@ test("every route round-trips through its path", () => {
     { page: "keys" },
     { page: "agents" },
     { page: "user-layer" },
+    { page: "mcp-callback" },
     { page: "events" },
     { page: "webhooks" },
     { page: "config" },

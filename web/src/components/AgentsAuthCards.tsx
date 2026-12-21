@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Tab, TabList, Tabs } from "react-aria-components";
-import { api, type AgentInfo, type AuthEntry, type MCPOAuthSignIn, type MCPOAuthStart, type ModelProvider, type Provider, errText } from "../lib/api";
+import { api, type AgentInfo, type AuthEntry, type ModelProvider, type Provider, errText } from "../lib/api";
 import { PixelSelect } from "./PixelSelect";
 import { InlineKeyInput } from "./AuthForms";
 import { SkeletonLine } from "./Loading";
@@ -160,19 +160,13 @@ function AccountMenu({
   );
 }
 
-export function AgentsAuthCards({ agents, providers, mcpSignIns = [], profile, modelLists, onLogin, onAddProvider, onAddHTTPAPI, onSetDefaultAgent, onSetDefaultModel, onChanged, onNotify }: {
-  agents: AgentInfo[]; providers: Provider[]; mcpSignIns?: MCPOAuthSignIn[]; profile: string; modelLists: ModelProvider[] | null;
+export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogin, onAddProvider, onAddHTTPAPI, onSetDefaultAgent, onSetDefaultModel, onChanged, onNotify }: {
+  agents: AgentInfo[]; providers: Provider[]; profile: string; modelLists: ModelProvider[] | null;
   onLogin: (provider: string) => void; onAddProvider: () => void; onAddHTTPAPI: () => void;
   onSetDefaultAgent: (name: string) => Promise<void>; onSetDefaultModel: (name: string, model: string) => Promise<void>;
   onChanged: () => Promise<void>; onNotify: (message: string) => void;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
-  const [mcpOpen, setMCPOpen] = useState(false);
-  const [mcpURL, setMCPURL] = useState("");
-  const [mcpName, setMCPName] = useState("");
-  const [mcpStart, setMCPStart] = useState<MCPOAuthStart | null>(null);
-  const [mcpCallback, setMCPCallback] = useState("");
-  const [mcpError, setMCPError] = useState("");
   // The provider choice shown at once, until the saved state comes back.
   const [openAgent, setOpenAgent] = useState<Record<string, boolean>>({});
   const [pendingProvider, setPendingProvider] = useState<Record<string, string>>({});
@@ -238,79 +232,6 @@ export function AgentsAuthCards({ agents, providers, mcpSignIns = [], profile, m
             <div className="relative flex items-center gap-3 max-sm:w-full max-sm:gap-2">
               {keyMenu(p)}
               <button type="button" aria-label={`Remove HTTP API ${p.name}`} disabled={!!busy} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-err-line hover:bg-err-bg hover:text-err disabled:opacity-45" onClick={() => { if (window.confirm(`Remove HTTP API ${p.name}?`)) void act(p.name, () => api.removeProvider(p.name, profile)); }}><Trash2 className="h-5 w-5" /></button>
-            </div>
-          </div>
-        ))}</div>
-      )}
-    </section>
-    <section className="rounded-[2px] border border-line bg-surface">
-      <div className="flex items-center justify-between gap-2 border-b border-line px-5 py-2">
-        <h2 className="text-ui-section font-medium">MCP OAuth</h2>
-        <button type="button" onClick={() => { setMCPOpen(o => !o); setMCPStart(null); setMCPError(""); }} className="inline-flex ui-button-secondary items-center gap-1.5 bg-bg px-3.5">
-          <Plus className="h-5 w-5" /> Sign in
-        </button>
-      </div>
-      {mcpOpen && (
-        <div className="space-y-3 border-b border-line bg-bg/40 px-5 py-3">
-          {!mcpStart ? (
-            <form className="flex flex-wrap items-end gap-2" onSubmit={e => {
-              e.preventDefault();
-              setMCPError("");
-              setBusy("mcp:start");
-              void api.startMCPOAuth({ profile, url: mcpURL.trim(), ...(mcpName.trim() ? { name: mcpName.trim() } : {}) })
-                .then(res => setMCPStart(res))
-                .catch((err: unknown) => setMCPError(errText(err, "Could not start MCP sign-in")))
-                .finally(() => setBusy(null));
-            }}>
-              <label className="min-w-[220px] flex-1 text-ui-meta text-ink-3">Server URL<input required type="url" placeholder="https://mcp.example.com/mcp" value={mcpURL} onChange={e => setMCPURL(e.target.value)} className="mt-1 block w-full rounded-[2px] border border-line bg-surface px-2.5 py-1.5 text-ui-body text-ink" /></label>
-              <label className="w-40 text-ui-meta text-ink-3">Name (optional)<input type="text" placeholder="example" value={mcpName} onChange={e => setMCPName(e.target.value)} className="mt-1 block w-full rounded-[2px] border border-line bg-surface px-2.5 py-1.5 text-ui-body text-ink" /></label>
-              <button type="submit" disabled={busy === "mcp:start"} className="ui-button-primary px-3.5">{busy === "mcp:start" ? "Starting…" : "Continue"}</button>
-            </form>
-          ) : (
-            <form className="space-y-2" onSubmit={e => {
-              e.preventDefault();
-              setMCPError("");
-              setBusy("mcp:complete");
-              void api.completeMCPOAuth(mcpStart.session_id, mcpCallback.trim())
-                .then(async () => { setMCPOpen(false); setMCPStart(null); setMCPURL(""); setMCPName(""); setMCPCallback(""); await onChanged(); })
-                .catch((err: unknown) => setMCPError(errText(err, "Could not complete MCP sign-in")))
-                .finally(() => setBusy(null));
-            }}>
-              <div className="text-ui-meta text-ink-2">Open the sign-in page, approve access, then paste the redirected URL (or code) below:</div>
-              <a href={mcpStart.authorize_url} target="_blank" rel="noreferrer" className="inline-block text-ui-meta text-accent underline">Open sign-in for {mcpStart.name} ↗</a>
-              <div className="flex flex-wrap items-center gap-2">
-                <input required type="text" placeholder="http://127.0.0.1:49152/callback?code=..." value={mcpCallback} onChange={e => setMCPCallback(e.target.value)} className="min-w-[240px] flex-1 rounded-[2px] border border-line bg-surface px-2.5 py-1.5 font-mono text-ui-meta text-ink" />
-                <button type="submit" disabled={busy === "mcp:complete"} className="ui-button-primary px-3.5">{busy === "mcp:complete" ? "Finishing…" : "Finish"}</button>
-                <button type="button" onClick={() => { setMCPStart(null); setMCPCallback(""); }} className="ui-button-secondary bg-bg px-3">Cancel</button>
-              </div>
-            </form>
-          )}
-          {mcpError && <div className="text-ui-meta text-err">{mcpError}</div>}
-        </div>
-      )}
-      {mcpSignIns.length === 0 ? (
-        <div className="px-5 py-3 text-ui-meta text-ink-3">No MCP servers signed in on hutchd.</div>
-      ) : (
-        <div className="divide-y divide-line">{mcpSignIns.map(m => (
-          <div key={m.name} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 text-ui-body font-medium">
-                <span>{m.name}</span>
-                <span className={`text-ui-meta font-normal ${m.health === "revoked" || m.health === "expired" ? "text-err" : "text-ink-3"}`}>
-                  {m.health === "revoked" ? "sign in again" : m.health}
-                </span>
-              </div>
-              <div className="truncate font-mono text-ui-meta text-ink-3">mcp/{m.name} · {m.hosts.join(", ")}</div>
-            </div>
-            <div className="flex items-center gap-2">
-              {m.health === "revoked" && (
-                <button type="button" onClick={() => { setMCPOpen(true); setMCPURL(m.endpoint_url); setMCPName(m.name); setMCPStart(null); setMCPError(""); }} className="ui-button-secondary bg-bg px-3">Sign in</button>
-              )}
-              <button type="button" disabled={busy === `mcp:${m.name}`} onClick={() => {
-                if (window.confirm(`Sign out of MCP server ${m.name}?`)) {
-                  void act(`mcp:${m.name}`, () => api.logoutMCPOAuth(m.name, profile));
-                }
-              }} className="ui-button-secondary bg-bg px-3">Sign out</button>
             </div>
           </div>
         ))}</div>

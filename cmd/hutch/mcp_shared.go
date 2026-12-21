@@ -2,9 +2,7 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/hashicorp/yamux"
@@ -13,6 +11,13 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
+
+func mcpTarget(rawURL, command string, args []string) string {
+	if rawURL != "" {
+		return rawURL
+	}
+	return strings.TrimSpace(command + " " + strings.Join(args, " "))
+}
 
 func parseKVPairs(pairs []string, flag string) (map[string]string, error) {
 	if len(pairs) == 0 {
@@ -103,19 +108,14 @@ func mcpListCommand() *cobra.Command {
 				return err
 			}
 			if asJSON {
-				enc := json.NewEncoder(os.Stdout)
-				enc.SetIndent("", "  ")
-				return enc.Encode(res)
+				return printJSON(res)
 			}
 			if len(res.Servers) == 0 {
 				fmt.Printf("No shared MCP servers configured (profile %s).\n", res.Profile)
 				return nil
 			}
 			for _, s := range res.Servers {
-				target := s.URL
-				if target == "" {
-					target = strings.TrimSpace(s.Command + " " + strings.Join(s.Args, " "))
-				}
+				target := mcpTarget(s.URL, s.Command, s.Args)
 				var tags []string
 				tags = append(tags, s.Transport)
 				if s.Project != "" {
@@ -179,19 +179,14 @@ func mcpImportCommand() *cobra.Command {
 			}
 			if name == "" && !all {
 				if asJSON {
-					enc := json.NewEncoder(os.Stdout)
-					enc.SetIndent("", "  ")
-					return enc.Encode(found)
+					return printJSON(found)
 				}
 				if len(found.Servers) == 0 {
 					fmt.Println("No MCP servers found in synced agent configs.")
 					return nil
 				}
 				for _, s := range found.Servers {
-					target := s.URL
-					if target == "" {
-						target = strings.TrimSpace(s.Command + " " + strings.Join(s.Args, " "))
-					}
+					target := mcpTarget(s.URL, s.Command, s.Args)
 					status := "available"
 					if s.Added {
 						status = "added"

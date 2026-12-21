@@ -9,9 +9,12 @@ import {
 import {
   api,
   type FoundMCPServer,
+  type MCPOAuthStart,
   type SharedMCPServer,
   errText,
 } from "../lib/api";
+
+export const MCP_OAUTH_SESSION_KEY = "hutch.mcpOAuthSession";
 
 function summary(s: { url?: string; command?: string; args?: string[] }) {
   if (s.url) return s.url;
@@ -31,12 +34,13 @@ function parseLines(raw: string): Record<string, string> | undefined {
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+const inputCls = "w-full rounded-[2px] border border-line-2 bg-bg px-3 py-2 font-mono text-ui-body text-ink";
+
 export function MCPServersCards() {
   const [servers, setServers] = useState<SharedMCPServer[]>([]);
   const [found, setFound] = useState<FoundMCPServer[]>([]);
   const [agentFilter, setAgentFilter] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
 
@@ -47,13 +51,14 @@ export function MCPServersCards() {
   const [args, setArgs] = useState("");
   const [project, setProject] = useState("");
   const [secretsText, setSecretsText] = useState("");
+  const [clientID, setClientID] = useState("");
+  const [clientSecret, setClientSecret] = useState("");
+  const [pasteStart, setPasteStart] = useState<MCPOAuthStart | null>(null);
+  const [callbackURL, setCallbackURL] = useState("");
 
   const load = useCallback(async () => {
     try {
-      const [sRes, fRes] = await Promise.all([
-        api.listMCPServers(),
-        api.listFoundMCPServers(),
-      ]);
+      const [sRes, fRes] = await Promise.all([api.listMCPServers(), api.listFoundMCPServers()]);
       setServers(sRes.servers);
       setFound(fRes.servers);
       setError(null);
@@ -66,16 +71,60 @@ export function MCPServersCards() {
     void load();
   }, [load]);
 
-  const agentOptions = useMemo(() => {
-    const set = new Set<string>();
-    for (const s of found) set.add(s.agent);
-    return Array.from(set).sort();
-  }, [found]);
-
+  const agentOptions = useMemo(() => [...new Set(found.map((s) => s.agent))].sort(), [found]);
   const visibleFound = useMemo(
     () => (agentFilter ? found.filter((s) => s.agent === agentFilter) : found),
     [found, agentFilter],
   );
+
+  async function startSignIn(
+    targetURL: string,
+    serverName: string,
+    profile = "",
+    opts?: { clientID?: string; clientSecret?: string },
+  ) {
+    setBusy(`signin:${serverName}`);
+    setError(null);
+    const cid = opts?.clientID?.trim() ?? "";
+    const csec = opts?.clientSecret?.trim() ?? "";
+    try {
+      const body: Parameters<typeof api.startMCPOAuth>[0] = {
+        url: targetURL,
+        name: serverName,
+        ...(profile ? { profile } : {}),
+        ...(cid ? { client_id: cid, ...(csec ? { client_secret: csec } : {}) } : { redirect_uri: `${window.location.origin}/mcp/callback` }),
+      };
+      const res = await api.startMCPOAuth(body);
+      if (cid) {
+        setPasteStart(res);
+        setCallbackURL("");
+        return;
+      }
+      sessionStorage.setItem(MCP_OAUTH_SESSION_KEY, JSON.stringify({ session_id: res.session_id, name: res.name }));
+      window.location.assign(res.authorize_url);
+    } catch (err) {
+      setError(errText(err, "Could not start MCP sign-in"));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function completePaste(e: React.SubmitEvent) {
+    e.preventDefault();
+    if (!pasteStart) return;
+    setBusy("paste");
+    setError(null);
+    try {
+      await api.completeMCPOAuth(pasteStart.session_id, callbackURL.trim());
+      setPasteStart(null);
+      setCallbackURL("");
+      await load();
+    } catch (err) {
+      setError(errText(err, "Could not complete MCP sign-in"));
+    } finally {
+      setBusy(null);
+    }
+  }
 
   async function saveServer(e: React.SubmitEvent) {
     e.preventDefault();
@@ -83,19 +132,19 @@ export function MCPServersCards() {
     setError(null);
     try {
       const body: Parameters<typeof api.putMCPServer>[1] = { transport };
-      const proj = project.trim();
-      if (proj) body.project = proj;
+      if (project.trim()) body.project = project.trim();
+      const secrets = parseLines(secretsText);
       if (transport === "stdio") {
         body.command = command.trim();
         if (args.trim()) body.args = args.trim().split(/\s+/);
-        const env = parseLines(secretsText);
-        if (env) body.env = env;
+        if (secrets) body.env = secrets;
       } else {
         body.url = url.trim();
-        const headers = parseLines(secretsText);
-        if (headers) body.headers = headers;
+        if (secrets) body.headers = secrets;
       }
-      await api.putMCPServer(name.trim(), body);
+      const saved = await api.putMCPServer(name.trim(), body);
+      const cid = clientID.trim();
+      const csec = clientSecret.trim();
       setAdding(false);
       setName("");
       setUrl("");
@@ -103,7 +152,12 @@ export function MCPServersCards() {
       setArgs("");
       setProject("");
       setSecretsText("");
+      setClientID("");
+      setClientSecret("");
       await load();
+      if (saved.transport !== "stdio" && saved.url && !secrets) {
+        await startSignIn(saved.url, saved.name, saved.profile, { clientID: cid, clientSecret: csec });
+      }
     } catch (err) {
       setError(errText(err, "Failed to save MCP server"));
     } finally {
@@ -124,22 +178,29 @@ export function MCPServersCards() {
     }
   }
 
+  async function signOut(s: SharedMCPServer) {
+    if (!window.confirm(`Sign out of MCP server ${s.name}?`)) return;
+    setBusy(`signout:${s.name}`);
+    setError(null);
+    try {
+      await api.logoutMCPOAuth(s.name, s.profile);
+      await load();
+    } catch (err) {
+      setError(errText(err, "Failed to sign out"));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function promote(item: FoundMCPServer) {
     setBusy(`add:${item.agent}:${item.name}`);
     setError(null);
-    setNotice(null);
     try {
-      const res = await api.promoteFoundMCPServer({
-        agent: item.agent,
-        name: item.name,
-        file: item.file,
-      });
-      if (res.oauth_hint && res.server.url) {
-        setNotice(
-          `Added ${res.server.name}. Sign in with: hutch mcp login ${res.server.url} --name ${res.server.name}`,
-        );
-      }
+      const res = await api.promoteFoundMCPServer({ agent: item.agent, name: item.name, file: item.file });
       await load();
+      if (res.oauth_hint && res.server.url) {
+        await startSignIn(res.server.url, res.server.name, res.server.profile);
+      }
     } catch (err) {
       setError(errText(err, "Failed to add MCP server"));
     } finally {
@@ -154,10 +215,32 @@ export function MCPServersCards() {
           {error}
         </div>
       )}
-      {notice && (
-        <div className="rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2.5 font-mono text-ui-meta text-ink">
-          {notice}
-        </div>
+
+      {pasteStart && (
+        <form onSubmit={(e) => void completePaste(e)} className="space-y-2 rounded-[2px] border border-line bg-surface-2 px-5 py-3">
+          <div className="text-ui-meta text-ink-2">
+            Using pre-registered client for <span className="font-mono text-ink">{pasteStart.name}</span>. Open sign-in, approve, and paste the redirected URL (or code):
+          </div>
+          <a href={pasteStart.authorize_url} target="_blank" rel="noreferrer" className="inline-block text-ui-meta text-accent underline">
+            Open sign-in for {pasteStart.name} ↗
+          </a>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              required
+              type="text"
+              placeholder={`${pasteStart.redirect_uri}?code=...`}
+              value={callbackURL}
+              onChange={(e) => setCallbackURL(e.target.value)}
+              className="min-w-[240px] flex-1 rounded-[2px] border border-line-2 bg-bg px-2.5 py-1.5 font-mono text-ui-meta text-ink"
+            />
+            <button type="submit" disabled={busy === "paste"} className="ui-button-primary px-3.5">
+              {busy === "paste" ? "Finishing…" : "Finish"}
+            </button>
+            <button type="button" onClick={() => setPasteStart(null)} className="ui-button-secondary bg-bg px-3">
+              Cancel
+            </button>
+          </div>
+        </form>
       )}
 
       <section className="rounded-[2px] border border-line bg-surface">
@@ -177,21 +260,11 @@ export function MCPServersCards() {
           <form onSubmit={(e) => void saveServer(e)} className="grid gap-3 border-b border-line bg-surface-2 p-5 sm:grid-cols-2">
             <label className="space-y-1 text-ui-meta text-ink-2">
               <span>Name</span>
-              <input
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="linear"
-                className="w-full rounded-[2px] border border-line-2 bg-bg px-3 py-2 font-mono text-ui-body text-ink"
-              />
+              <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="linear" className={inputCls} />
             </label>
             <label className="space-y-1 text-ui-meta text-ink-2">
               <span>Transport</span>
-              <select
-                value={transport}
-                onChange={(e) => setTransport(e.target.value as "http" | "sse" | "stdio")}
-                className="w-full rounded-[2px] border border-line-2 bg-bg px-3 py-2 font-mono text-ui-body text-ink"
-              >
+              <select value={transport} onChange={(e) => setTransport(e.target.value as "http" | "sse" | "stdio")} className={inputCls}>
                 <option value="http">HTTP</option>
                 <option value="sse">SSE</option>
                 <option value="stdio">stdio</option>
@@ -201,47 +274,25 @@ export function MCPServersCards() {
               <>
                 <label className="space-y-1 text-ui-meta text-ink-2">
                   <span>Command</span>
-                  <input
-                    required
-                    value={command}
-                    onChange={(e) => setCommand(e.target.value)}
-                    placeholder="npx"
-                    className="w-full rounded-[2px] border border-line-2 bg-bg px-3 py-2 font-mono text-ui-body text-ink"
-                  />
+                  <input required value={command} onChange={(e) => setCommand(e.target.value)} placeholder="npx" className={inputCls} />
                 </label>
                 <label className="space-y-1 text-ui-meta text-ink-2">
                   <span>Args</span>
-                  <input
-                    value={args}
-                    onChange={(e) => setArgs(e.target.value)}
-                    placeholder="-y @modelcontextprotocol/server-filesystem /tmp"
-                    className="w-full rounded-[2px] border border-line-2 bg-bg px-3 py-2 font-mono text-ui-body text-ink"
-                  />
+                  <input value={args} onChange={(e) => setArgs(e.target.value)} placeholder="-y @modelcontextprotocol/server-filesystem /tmp" className={inputCls} />
                 </label>
               </>
             ) : (
               <label className="space-y-1 text-ui-meta text-ink-2 sm:col-span-2">
                 <span>URL</span>
-                <input
-                  required
-                  value={url}
-                  onChange={(e) => setUrl(e.target.value)}
-                  placeholder="https://mcp.example.com/mcp"
-                  className="w-full rounded-[2px] border border-line-2 bg-bg px-3 py-2 font-mono text-ui-body text-ink"
-                />
+                <input required value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://mcp.example.com/mcp" className={inputCls} />
               </label>
             )}
             <label className="space-y-1 text-ui-meta text-ink-2">
               <span>Project (optional)</span>
-              <input
-                value={project}
-                onChange={(e) => setProject(e.target.value)}
-                placeholder="all projects"
-                className="w-full rounded-[2px] border border-line-2 bg-bg px-3 py-2 font-mono text-ui-body text-ink"
-              />
+              <input value={project} onChange={(e) => setProject(e.target.value)} placeholder="all projects" className={inputCls} />
             </label>
             <label className="space-y-1 text-ui-meta text-ink-2">
-              <span>{transport === "stdio" ? "Env vars (KEY=VALUE per line)" : "Headers (KEY=VALUE per line)"}</span>
+              <span>{transport === "stdio" ? "Env vars (KEY=VALUE per line)" : "Headers (leave blank for OAuth)"}</span>
               <textarea
                 rows={2}
                 value={secretsText}
@@ -250,19 +301,23 @@ export function MCPServersCards() {
                 className="w-full rounded-[2px] border border-line-2 bg-bg px-3 py-2 font-mono text-ui-meta text-ink"
               />
             </label>
+            {transport !== "stdio" && (
+              <>
+                <label className="space-y-1 text-ui-meta text-ink-2">
+                  <span>Client ID (optional, uses paste-back)</span>
+                  <input value={clientID} onChange={(e) => setClientID(e.target.value)} placeholder="pre-registered client ID" className={inputCls} />
+                </label>
+                <label className="space-y-1 text-ui-meta text-ink-2">
+                  <span>Client secret (optional)</span>
+                  <input type="password" value={clientSecret} onChange={(e) => setClientSecret(e.target.value)} placeholder="optional secret" className={inputCls} />
+                </label>
+              </>
+            )}
             <div className="flex items-center gap-2 sm:col-span-2">
-              <button
-                type="submit"
-                disabled={busy === "save"}
-                className="inline-flex ui-button items-center border border-accent-line bg-accent px-4 text-ui-meta text-bg disabled:opacity-60"
-              >
+              <button type="submit" disabled={busy === "save"} className="inline-flex ui-button items-center border border-accent-line bg-accent px-4 text-ui-meta text-bg disabled:opacity-60">
                 Save server
               </button>
-              <button
-                type="button"
-                onClick={() => setAdding(false)}
-                className="inline-flex ui-button items-center border border-line-2 px-4 text-ui-meta text-ink-2 hover:text-ink"
-              >
+              <button type="button" onClick={() => setAdding(false)} className="inline-flex ui-button items-center border border-line-2 px-4 text-ui-meta text-ink-2 hover:text-ink">
                 Cancel
               </button>
             </div>
@@ -275,45 +330,70 @@ export function MCPServersCards() {
           </p>
         ) : (
           <ul className="divide-y divide-line">
-            {servers.map((s) => (
-              <li key={s.name} className="flex flex-wrap items-center gap-3 px-5 py-3">
-                <Plug className="h-5 w-5 shrink-0 text-ink-3" />
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-ui-body text-ink">{s.name}</span>
-                    <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-ui-meta text-ink-3">
-                      {s.transport}
-                    </span>
-                    {s.project && (
-                      <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-ui-meta text-ink-2">
-                        {s.project}
+            {servers.map((s) => {
+              const health = s.sign_in?.health;
+              const bad = health === "expired" || health === "revoked";
+              const remote = s.transport !== "stdio" && !!s.url;
+              return (
+                <li key={s.name} className="flex flex-wrap items-center gap-3 px-5 py-3">
+                  <Plug className="h-5 w-5 shrink-0 text-ink-3" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-ui-body text-ink">{s.name}</span>
+                      <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-ui-meta text-ink-3">
+                        {s.transport}
                       </span>
-                    )}
-                    {s.sign_in && (
-                      <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-ui-meta text-ink-2">
-                        OAuth · {s.sign_in.health}
-                      </span>
+                      {s.project && (
+                        <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-ui-meta text-ink-2">
+                          {s.project}
+                        </span>
+                      )}
+                      {s.sign_in && (
+                        <span className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-ui-meta ${bad ? "border-err-line text-err" : "border-line-2 text-ink-2"}`}>
+                          OAuth · {health === "revoked" ? "sign in again" : health}
+                        </span>
+                      )}
+                    </div>
+                    <div className="truncate font-mono text-ui-meta text-ink-3">{summary(s)}</div>
+                    {((s.header_names?.length ?? 0) > 0 || (s.env_names?.length ?? 0) > 0) && (
+                      <div className="mt-0.5 inline-flex items-center gap-1 font-mono text-ui-meta text-ink-2">
+                        <Lock className="h-4 w-4" />
+                        {[...(s.header_names ?? []), ...(s.env_names ?? [])].join(", ")} sealed
+                      </div>
                     )}
                   </div>
-                  <div className="truncate font-mono text-ui-meta text-ink-3">{summary(s)}</div>
-                  {((s.header_names?.length ?? 0) > 0 || (s.env_names?.length ?? 0) > 0) && (
-                    <div className="mt-0.5 inline-flex items-center gap-1 font-mono text-ui-meta text-ink-2">
-                      <Lock className="h-4 w-4" />
-                      {[...(s.header_names ?? []), ...(s.env_names ?? [])].join(", ")} sealed
-                    </div>
+                  {remote && (!s.sign_in || bad) && s.url && (
+                    <button
+                      type="button"
+                      disabled={busy === `signin:${s.name}`}
+                      onClick={() => void startSignIn(s.url ?? "", s.name, s.profile)}
+                      className="ui-button-secondary bg-bg px-3 text-ui-meta"
+                    >
+                      {busy === `signin:${s.name}` ? "Starting…" : "Sign in"}
+                    </button>
                   )}
-                </div>
-                <button
-                  type="button"
-                  disabled={busy === `rm:${s.name}`}
-                  onClick={() => void removeServer(s.name)}
-                  aria-label={`Remove ${s.name}`}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] border border-line-2 text-ink-3 hover:border-err-line hover:text-err disabled:opacity-60"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
-              </li>
-            ))}
+                  {s.sign_in && (
+                    <button
+                      type="button"
+                      disabled={busy === `signout:${s.name}`}
+                      onClick={() => void signOut(s)}
+                      className="ui-button-secondary bg-bg px-3 text-ui-meta"
+                    >
+                      Sign out
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busy === `rm:${s.name}`}
+                    onClick={() => void removeServer(s.name)}
+                    aria-label={`Remove ${s.name}`}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] border border-line-2 text-ink-3 hover:border-err-line hover:text-err disabled:opacity-60"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
@@ -329,17 +409,13 @@ export function MCPServersCards() {
           >
             <option value="">All agents</option>
             {agentOptions.map((a) => (
-              <option key={a} value={a}>
-                {a}
-              </option>
+              <option key={a} value={a}>{a}</option>
             ))}
           </select>
         </div>
 
         {visibleFound.length === 0 ? (
-          <p className="px-5 py-4 text-ui-body text-ink-3">
-            No MCP servers found in synced agent configs.
-          </p>
+          <p className="px-5 py-4 text-ui-body text-ink-3">No MCP servers found in synced agent configs.</p>
         ) : (
           <ul className="divide-y divide-line">
             {visibleFound.map((s) => (
@@ -348,13 +424,9 @@ export function MCPServersCards() {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono text-ui-body text-ink">{s.name}</span>
-                    <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-ui-meta text-ink-2">
-                      {s.agent}
-                    </span>
+                    <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-ui-meta text-ink-2">{s.agent}</span>
                     {s.oauth && (
-                      <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-ui-meta text-ink-3">
-                        OAuth
-                      </span>
+                      <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-ui-meta text-ink-3">OAuth</span>
                     )}
                   </div>
                   <div className="truncate font-mono text-ui-meta text-ink-3">{summary(s)}</div>
