@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  AgentIcon,
   PixelClose as X,
   PixelLock as Lock,
-  PixelPlug as Plug,
 } from "./PixelIcons";
 import {
   api,
@@ -12,7 +12,6 @@ import {
 } from "../lib/api";
 import { SkeletonLine, SkeletonText } from "./Loading";
 import { AgentsTabs, type AgentsTab } from "./AgentsAuthCards";
-import { MCPServersCards } from "./MCPServersCards";
 
 const secondaryBtn =
   "inline-flex ui-button items-center justify-center border border-line-2 px-4 text-ink-2 hover:border-line-strong hover:text-ink";
@@ -32,16 +31,6 @@ function fmtSize(n: number) {
     : n < 1 << 20
       ? `${(n / 1024).toFixed(1)} KB`
       : `${(n / (1 << 20)).toFixed(1)} MB`;
-}
-
-/** One line saying what an MCP server runs or connects to. */
-function serverSummary(cfg: Record<string, unknown>) {
-  if (typeof cfg.url === "string") return cfg.url;
-  if (typeof cfg.command === "string") {
-    const args = Array.isArray(cfg.args) ? cfg.args.join(" ") : "";
-    return `${cfg.command} ${args}`.trim();
-  }
-  return "";
 }
 
 /**
@@ -112,8 +101,6 @@ export function UserLayerPage({
 
       <ErrorBox error={error} />
 
-      <MCPServersCards />
-
       {!view && loading && (
         <div role="status" aria-label="Loading agent config" className="space-y-6">
           <div className="rounded-[2px] border border-line bg-surface">
@@ -155,61 +142,26 @@ export function UserLayerPage({
       {view && (
         <>
           <IdentityCard view={view} />
-          {view.adapters
+          {[...view.adapters]
             .filter((a) => a.sources.length > 0 || a.files.length > 0 || a.mcp)
+            .sort((a, b) => (a.display_order ?? 0) - (b.display_order ?? 0) || a.name.localeCompare(b.name))
             .map((a) => (
-              <div
-                key={a.name}
-                className="rounded-[2px] border border-line bg-surface"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
-                  <span className="font-mono text-ui-body font-medium">
-                    {a.name}
-                  </span>
+              <div key={a.name} className="rounded-[2px] border border-line bg-surface">
+                <div className="flex items-center gap-2.5 border-b border-line px-5 py-3">
+                  <AgentIcon agent={a.name} className="h-5 w-5 shrink-0" />
+                  <span className="text-ui-body font-medium">{a.display_name || a.name}</span>
                 </div>
-                {a.mcp && a.mcp.servers.length > 0 && (
-                  <ul className="divide-y divide-line border-b border-line">
-                    {a.mcp.servers.map((s) => (
-                      <li
-                        key={s.name}
-                        className="flex flex-wrap items-center gap-3 px-5 py-3"
-                      >
-                        <Plug className="h-5 w-5 shrink-0 text-ink-3" />
-                        <div className="min-w-0 flex-1">
-                          <div className="font-mono text-ui-body text-ink">
-                            {s.name}
-                          </div>
-                          <div className="truncate font-mono text-ui-meta text-ink-3">
-                            {serverSummary(s.config)}
-                          </div>
-                          {s.sealed && s.sealed.length > 0 && (
-                            <div className="mt-0.5 inline-flex items-center gap-1 font-mono text-ui-meta text-ink-2">
-                              <Lock className="h-5 w-5" />
-                              {s.sealed.join(", ")} sealed
-                            </div>
-                          )}
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                )}
                 {a.files.length === 0 ? (
                   <p className="px-5 py-4 text-ui-body text-ink-3">
                     No files synced.{" "}
                     {a.sources.length > 0 && (
                       <>
-                        Synced from:{" "}
-                        <span className="font-mono">
-                          {a.sources.join(", ")}
-                        </span>
+                        Synced from: <span className="font-mono">{a.sources.join(", ")}</span>
                       </>
                     )}
                   </p>
                 ) : (
-                  <FileList
-                    adapter={a}
-                    onOpen={(path) => setViewing({ adapter: a, path })}
-                  />
+                  <FileList adapter={a} onOpen={(path) => setViewing({ adapter: a, path })} />
                 )}
               </div>
             ))}
@@ -292,43 +244,37 @@ function FileList({
 }
 
 function IdentityCard({ view }: { view: UserLayerView }) {
+  const row = "grid items-baseline gap-x-4 gap-y-1 px-5 py-2.5 sm:grid-cols-[150px_1fr]";
+  const label = "text-ui-meta font-medium text-ink-2";
+  const value = (v: string | undefined) => (
+    <span className="min-w-0 truncate font-mono text-ui-body text-ink">{v || <span className="text-ink-3">Not set</span>}</span>
+  );
   return (
-    <div className="space-y-4 rounded-[2px] border border-line bg-surface px-5 py-4">
-      <div className="text-ui-body font-medium">Git identity and setup</div>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div>
-          <div className="mb-1 text-ui-meta font-medium text-ink-2">
-            Git name
-          </div>
-          <div className="font-mono text-ui-body text-ink">
-            {view.git_name || <span className="text-ink-3">Not set</span>}
-          </div>
+    <div className="rounded-[2px] border border-line bg-surface">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-line px-5 py-3">
+        <span className="text-ui-body font-medium">Git identity and setup</span>
+        <span className="text-ui-meta text-ink-3">Fallback for boxes without a GitHub account.</span>
+      </div>
+      <div className="divide-y divide-line">
+        <div className={row}>
+          <span className={label}>Git name</span>
+          {value(view.git_name)}
         </div>
-        <div>
-          <div className="mb-1 text-ui-meta font-medium text-ink-2">
-            Git email
-          </div>
-          <div className="font-mono text-ui-body text-ink">
-            {view.git_email || <span className="text-ink-3">Not set</span>}
-          </div>
+        <div className={row}>
+          <span className={label}>Git email</span>
+          {value(view.git_email)}
+        </div>
+        <div className={row}>
+          <span className={label} title="Runs as dev in every new box">user-setup.sh</span>
+          {view.user_setup ? (
+            <pre className="max-h-64 overflow-auto rounded-[2px] border border-line-2 bg-bg px-3.5 py-3 font-mono text-ui-body leading-[1.55] text-ink">
+              {view.user_setup}
+            </pre>
+          ) : (
+            value("")
+          )}
         </div>
       </div>
-      <div>
-        <div className="mb-1.5 text-ui-meta font-medium text-ink-2">
-          user-setup.sh (runs as dev in every new box)
-        </div>
-        {view.user_setup ? (
-          <pre className="max-h-64 overflow-auto rounded-[2px] border border-line-2 bg-bg px-3.5 py-3 font-mono text-ui-body leading-[1.55] text-ink">
-            {view.user_setup}
-          </pre>
-        ) : (
-          <div className="font-mono text-ui-body text-ink-3">Not set</div>
-        )}
-      </div>
-      <p className="text-ui-meta text-ink-3">
-        Fallback for boxes without a GitHub account. Others commit as their
-        project's GitHub account (Agents → GitHub accounts).
-      </p>
     </div>
   );
 }

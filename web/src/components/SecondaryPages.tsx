@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { SealAuthModal } from "./AuthForms";
 import { GitHubAccounts, GitHubSkeleton } from "./GitHubAccounts";
 import { ProfileBar } from "./ProfileBar";
+import { MCPServersCards } from "./MCPServersCards";
 import { AgentsAuthCards, AgentsTabs, ProvidersSkeleton, type AgentsTab } from "./AgentsAuthCards";
 import { OAuthLoginModal } from "./OAuthWizard";
 import { MakeLeadModal, ModalFrame } from "./Modals";
@@ -883,7 +884,7 @@ export function MachinesPage({
               value={upgradeVersion}
               onChange={(e) => setUpgradeVersion(e.target.value)}
               placeholder={lead?.version || "v0.3.0"}
-              className="mt-1.5 ui-field w-full border border-line-2 bg-bg px-3 font-mono text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none"
+              className="ui-input mt-1.5 w-full"
             />
           </div>
           <div className="flex items-center gap-2">
@@ -1447,7 +1448,7 @@ export function WebhooksPage({ onNotify }: { onNotify: (msg: string) => void }) 
             onChange={(e) => setUrl(e.target.value)}
             placeholder="https://example.com/hutch"
             aria-label="Webhook URL"
-            className="ui-field min-w-[240px] flex-1 border border-line-2 bg-bg px-3.5 font-mono text-ink placeholder-ink-3"
+            className="ui-input min-w-[240px] flex-1"
           />
           <button
             type="button"
@@ -1751,6 +1752,7 @@ export function AgentsPage({
         onChanged={refreshAgents} onNotify={onNotify}
         onSetDefaultAgent={setDefaultAgent} onSetDefaultModel={setDefaultModel}
       />
+      <MCPServersCards profile={shown} />
       </>}
 
       {tab === "github" && !profilesState.data && profilesState.status === "loading" && <GitHubSkeleton />}
@@ -1911,7 +1913,7 @@ function BoxIdentityPanel({
               placeholder="service.example.com"
               aria-label="Identity host"
               disabled={savingHost}
-              className="ui-field min-w-0 flex-1 border border-line-2 bg-surface px-3 font-mono text-ink placeholder:text-ink-3 focus:border-line-strong focus:outline-none"
+              className="ui-input min-w-0 flex-1"
             />
             <button
               type="submit"
@@ -1989,7 +1991,7 @@ export function EventsPage({
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             placeholder="Filter events..."
-            className="ui-field w-48 border border-line-2 bg-bg px-3.5 text-ink placeholder-ink-3"
+            className="ui-input w-48"
           />
           <button
             type="button"
@@ -2360,7 +2362,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
                 value={effectiveQuery}
                 onChange={(e) => setEffectiveQuery(e.target.value)}
                 placeholder="Key, value, or source..."
-                className="ui-field border border-line-2 bg-bg px-3 font-mono text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none"
+                className="ui-input"
               />
             </label>
             <button

@@ -244,8 +244,8 @@ export function App() {
       } catch (err) {
         notify(errText(err, "Could not complete MCP sign-in"));
       } finally {
-        window.history.replaceState(null, "", routeToPath({ page: "user-layer" }));
-        setRoute({ page: "user-layer" });
+        window.history.replaceState(null, "", routeToPath({ page: "agents" }));
+        setRoute({ page: "agents" });
       }
     };
     void finish();

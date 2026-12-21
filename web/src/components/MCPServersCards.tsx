@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  AgentIcon,
   PixelCheck as Check,
   PixelLock as Lock,
   PixelPlug as Plug,
@@ -14,6 +15,10 @@ import {
   errText,
 } from "../lib/api";
 import { type FoundMCPGroup, groupFoundMCPServers, splitArgs } from "../lib/mcp";
+import { SkeletonLine, SkeletonList } from "./Loading";
+import { ModalFrame } from "./Modals";
+import { PixelSelect } from "./PixelSelect";
+import { agentLabel } from "./ConsoleDrawer";
 
 export const MCP_OAUTH_SESSION_KEY = "hutch.mcpOAuthSession";
 
@@ -43,13 +48,14 @@ function parseList(raw: string): string[] | undefined {
   return out.length > 0 ? out : undefined;
 }
 
-const inputCls = "w-full rounded-[2px] border border-line-2 bg-bg px-3 py-2 font-mono text-ui-body text-ink";
+const inputCls = "ui-input w-full";
 
-export function MCPServersCards() {
+export function MCPServersCards({ profile }: { profile: string }) {
   const [servers, setServers] = useState<SharedMCPServer[]>([]);
   const [found, setFound] = useState<FoundMCPServer[]>([]);
   const [agentFilter, setAgentFilter] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
 
@@ -59,6 +65,7 @@ export function MCPServersCards() {
   const [command, setCommand] = useState("");
   const [args, setArgs] = useState("");
   const [project, setProject] = useState("");
+  const [projects, setProjects] = useState<string[]>([]);
   const [secretsText, setSecretsText] = useState("");
   const [keyHostsText, setKeyHostsText] = useState("");
   const [keyHeadersText, setKeyHeadersText] = useState("");
@@ -69,18 +76,26 @@ export function MCPServersCards() {
 
   const load = useCallback(async () => {
     try {
-      const [sRes, fRes] = await Promise.all([api.listMCPServers(), api.listFoundMCPServers()]);
+      const [sRes, fRes] = await Promise.all([api.listMCPServers(profile), api.listFoundMCPServers(profile)]);
       setServers(sRes.servers);
       setFound(fRes.servers);
       setError(null);
     } catch (err) {
       setError(errText(err, "Failed to load MCP servers"));
+    } finally {
+      setLoaded(true);
     }
-  }, []);
+  }, [profile]);
 
   useEffect(() => {
+    setLoaded(false);
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (!adding) return;
+    api.listProjects().then((ps) => setProjects(ps.map((p) => p.slug).sort()), () => setProjects([]));
+  }, [adding]);
 
   const agentOptions = useMemo(() => [...new Set(found.map((s) => s.agent))].sort(), [found]);
   const visibleFound = useMemo(() => {
@@ -144,7 +159,7 @@ export function MCPServersCards() {
     setBusy("save");
     setError(null);
     try {
-      const body: Parameters<typeof api.putMCPServer>[1] = { transport };
+      const body: Parameters<typeof api.putMCPServer>[1] = { transport, profile };
       if (project.trim()) body.project = project.trim();
       const secrets = parseLines(secretsText);
       if (transport === "stdio") {
@@ -188,7 +203,7 @@ export function MCPServersCards() {
     setBusy(`rm:${serverName}`);
     setError(null);
     try {
-      await api.deleteMCPServer(serverName);
+      await api.deleteMCPServer(serverName, profile);
       await load();
     } catch (err) {
       setError(errText(err, "Failed to delete MCP server"));
@@ -216,7 +231,7 @@ export function MCPServersCards() {
     setBusy(`add:${group.key}`);
     setError(null);
     try {
-      const res = await api.promoteFoundMCPServer({ agent: item.agent, name: item.name, file: item.file });
+      const res = await api.promoteFoundMCPServer({ profile, agent: item.agent, name: item.name, file: item.file });
       await load();
       if (res.oauth_hint && res.server.url) {
         await startSignIn(res.server.url, res.server.name, res.server.profile);
@@ -251,7 +266,7 @@ export function MCPServersCards() {
               placeholder={`${pasteStart.redirect_uri}?code=...`}
               value={callbackURL}
               onChange={(e) => setCallbackURL(e.target.value)}
-              className="min-w-[240px] flex-1 rounded-[2px] border border-line-2 bg-bg px-2.5 py-1.5 font-mono text-ui-meta text-ink"
+              className="ui-input min-w-[240px] flex-1"
             />
             <button type="submit" disabled={busy === "paste"} className="ui-button-primary px-3.5">
               {busy === "paste" ? "Finishing…" : "Finish"}
@@ -265,30 +280,45 @@ export function MCPServersCards() {
 
       <section className="rounded-[2px] border border-line bg-surface">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
-          <span className="font-mono text-ui-body font-medium">MCP servers</span>
-          <button
-            type="button"
-            onClick={() => setAdding((v) => !v)}
-            className="inline-flex ui-button items-center gap-1.5 border border-line-2 px-3 text-ui-meta text-ink hover:border-line-strong hover:bg-surface-2"
-          >
-            <Plus className="h-4 w-4" />
-            Add server
-          </button>
+          {!loaded ? (
+            <>
+              <SkeletonLine width="96px" className="h-[14px]" />
+              <SkeletonLine width="116px" className="h-11" />
+            </>
+          ) : (
+            <>
+              <span className="font-mono text-ui-body font-medium">MCP servers</span>
+              <button
+                type="button"
+                onClick={() => setAdding((v) => !v)}
+                className="inline-flex ui-button items-center gap-1.5 border border-line-2 px-3 text-ui-meta text-ink hover:border-line-strong hover:bg-surface-2"
+              >
+                <Plus className="h-4 w-4" />
+                Add server
+              </button>
+            </>
+          )}
         </div>
 
         {adding && (
-          <form onSubmit={(e) => void saveServer(e)} className="grid gap-3 border-b border-line bg-surface-2 p-5 sm:grid-cols-2">
+          <ModalFrame title="Add MCP server" onClose={() => setAdding(false)}>
+          <form onSubmit={(e) => void saveServer(e)} className="grid gap-3 sm:grid-cols-2">
             <label className="space-y-1 text-ui-meta text-ink-2">
               <span>Name</span>
               <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="linear" className={inputCls} />
             </label>
             <label className="space-y-1 text-ui-meta text-ink-2">
               <span>Transport</span>
-              <select value={transport} onChange={(e) => setTransport(e.target.value as "http" | "sse" | "stdio")} className={inputCls}>
-                <option value="http">HTTP</option>
-                <option value="sse">SSE</option>
-                <option value="stdio">stdio</option>
-              </select>
+              <PixelSelect
+                ariaLabel="Transport"
+                value={transport}
+                onChange={setTransport}
+                options={[
+                  { value: "http", label: "HTTP" },
+                  { value: "sse", label: "SSE" },
+                  { value: "stdio", label: "stdio" },
+                ]}
+              />
             </label>
             {transport === "stdio" ? (
               <>
@@ -307,18 +337,23 @@ export function MCPServersCards() {
                 <input required value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://mcp.example.com/mcp" className={inputCls} />
               </label>
             )}
-            <label className="space-y-1 text-ui-meta text-ink-2">
-              <span>Project (optional)</span>
-              <input value={project} onChange={(e) => setProject(e.target.value)} placeholder="all projects" className={inputCls} />
+            <label className="space-y-1 text-ui-meta text-ink-2 sm:col-span-2">
+              <span>Project</span>
+              <PixelSelect
+                ariaLabel="Project"
+                value={project}
+                onChange={setProject}
+                options={[{ value: "", label: "All projects" }, ...projects.map((p) => ({ value: p, label: p }))]}
+              />
             </label>
-            <label className="space-y-1 text-ui-meta text-ink-2">
+            <label className="space-y-1 text-ui-meta text-ink-2 sm:col-span-2">
               <span>{transport === "stdio" ? "Env vars (KEY=VALUE per line)" : "Headers (leave blank for OAuth)"}</span>
               <textarea
                 rows={2}
                 value={secretsText}
                 onChange={(e) => setSecretsText(e.target.value)}
                 placeholder={transport === "stdio" ? "API_KEY=..." : "Authorization=Bearer ..."}
-                className="w-full rounded-[2px] border border-line-2 bg-bg px-3 py-2 font-mono text-ui-meta text-ink"
+                className="ui-textarea w-full"
               />
             </label>
             {transport === "stdio" && (
@@ -336,8 +371,8 @@ export function MCPServersCards() {
             {transport !== "stdio" && (
               <>
                 <label className="space-y-1 text-ui-meta text-ink-2">
-                  <span>Client ID (optional, uses paste-back)</span>
-                  <input value={clientID} onChange={(e) => setClientID(e.target.value)} placeholder="pre-registered client ID" className={inputCls} />
+                  <span>Client ID (optional)</span>
+                  <input value={clientID} onChange={(e) => setClientID(e.target.value)} placeholder="pre-registered, signs in by paste-back" className={inputCls} />
                 </label>
                 <label className="space-y-1 text-ui-meta text-ink-2">
                   <span>Client secret (optional)</span>
@@ -345,18 +380,21 @@ export function MCPServersCards() {
                 </label>
               </>
             )}
-            <div className="flex items-center gap-2 sm:col-span-2">
-              <button type="submit" disabled={busy === "save"} className="inline-flex ui-button items-center border border-accent-line bg-accent px-4 text-ui-meta text-bg disabled:opacity-60">
+            <div className="flex items-center gap-2 pt-2 sm:col-span-2">
+              <button type="submit" disabled={busy === "save"} className="ui-button-primary px-4 disabled:opacity-60">
                 Save server
               </button>
-              <button type="button" onClick={() => setAdding(false)} className="inline-flex ui-button items-center border border-line-2 px-4 text-ui-meta text-ink-2 hover:text-ink">
+              <button type="button" onClick={() => setAdding(false)} className="ui-button-secondary px-4">
                 Cancel
               </button>
             </div>
           </form>
+          </ModalFrame>
         )}
 
-        {servers.length === 0 ? (
+        {!loaded ? (
+          <SkeletonList rows={2} />
+        ) : servers.length === 0 ? (
           <p className="px-5 py-4 text-ui-body text-ink-3">
             No shared MCP servers yet. Add one here or promote one found in your agents below.
           </p>
@@ -372,7 +410,7 @@ export function MCPServersCards() {
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-ui-body text-ink">{s.name}</span>
-                      <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-ui-meta text-ink-3">
+                      <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-ui-meta text-ink-2">
                         {s.transport}
                       </span>
                       {s.project && (
@@ -438,21 +476,29 @@ export function MCPServersCards() {
 
       <section className="rounded-[2px] border border-line bg-surface">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
-          <span className="font-mono text-ui-body font-medium">Found in your agents</span>
-          <select
-            aria-label="Filter found servers by agent"
-            value={agentFilter}
-            onChange={(e) => setAgentFilter(e.target.value)}
-            className="rounded-[2px] border border-line-2 bg-bg px-2.5 py-1 font-mono text-ui-meta text-ink"
-          >
-            <option value="">All agents</option>
-            {agentOptions.map((a) => (
-              <option key={a} value={a}>{a}</option>
-            ))}
-          </select>
+          {!loaded ? (
+            <>
+              <SkeletonLine width="132px" className="h-[14px]" />
+              <SkeletonLine width="160px" className="h-11" />
+            </>
+          ) : (
+            <>
+              <span className="font-mono text-ui-body font-medium">Found in your agents</span>
+              <div className="w-40">
+                <PixelSelect
+                  ariaLabel="Filter found servers by agent"
+                  value={agentFilter}
+                  onChange={setAgentFilter}
+                  options={[{ value: "", label: "All agents" }, ...agentOptions.map((a) => ({ value: a, label: a }))]}
+                />
+              </div>
+            </>
+          )}
         </div>
 
-        {visibleFound.length === 0 ? (
+        {!loaded ? (
+          <SkeletonList rows={3} />
+        ) : visibleFound.length === 0 ? (
           <p className="px-5 py-4 text-ui-body text-ink-3">No MCP servers found in synced agent configs.</p>
         ) : (
           <ul className="divide-y divide-line">
@@ -462,14 +508,24 @@ export function MCPServersCards() {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono text-ui-body text-ink">{g.server.name}</span>
-                    {g.agents.map((agent) => (
-                      <span key={agent} className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-ui-meta text-ink-2">{agent}</span>
-                    ))}
+                    <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-ui-meta text-ink-2">{g.server.transport}</span>
                     {g.oauth && (
-                      <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-ui-meta text-ink-3">OAuth</span>
+                      <span className="rounded-[2px] border border-line-2 px-1.5 py-0.5 font-mono text-ui-meta text-ink-2">OAuth</span>
                     )}
+                    <span className="inline-flex items-center gap-1.5 font-mono text-ui-meta text-ink">
+                      {g.agents.map((agent) => (
+                        <AgentIcon key={agent} agent={agent} className="h-4 w-4 shrink-0" />
+                      ))}
+                      {g.agents.map(agentLabel).join(", ")}
+                    </span>
                   </div>
                   <div className="truncate font-mono text-ui-meta text-ink-3">{summary(g.server)}</div>
+                  {((g.server.header_names?.length ?? 0) > 0 || (g.server.env_names?.length ?? 0) > 0) && (
+                    <div className="mt-0.5 inline-flex items-center gap-1 font-mono text-ui-meta text-ink-2">
+                      <Lock className="h-4 w-4" />
+                      <span>{[...(g.server.header_names ?? []), ...(g.server.env_names ?? [])].join(", ")} sealed</span>
+                    </div>
+                  )}
                 </div>
                 {g.added ? (
                   <span className="inline-flex items-center gap-1 font-mono text-ui-meta text-ink-2">

@@ -845,6 +845,8 @@ export interface UserLayerView {
 
 export interface UserLayerAdapter {
   name: string;
+  display_name?: string;
+  display_order?: number;
   agent: boolean;
   sources: string[];
   files: Array<{ path: string; size: number; kind: "file" | "mcp" | "gateway"; binary?: boolean }>;

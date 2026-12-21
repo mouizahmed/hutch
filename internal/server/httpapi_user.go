@@ -41,11 +41,13 @@ type userMCPView struct {
 }
 
 type userAdapterView struct {
-	Name    string         `json:"name"`
-	Agent   bool           `json:"agent"`
-	Sources []string       `json:"sources"`
-	Files   []userFileView `json:"files"`
-	MCP     *userMCPView   `json:"mcp,omitempty"`
+	Name         string         `json:"name"`
+	DisplayName  string         `json:"display_name,omitempty"`
+	DisplayOrder int            `json:"display_order,omitempty"`
+	Agent        bool           `json:"agent"`
+	Sources      []string       `json:"sources"`
+	Files        []userFileView `json:"files"`
+	MCP          *userMCPView   `json:"mcp,omitempty"`
 }
 
 type userView struct {
@@ -164,7 +166,7 @@ func (s *Server) httpUserGet(w http.ResponseWriter, r *http.Request, _ *api.APIT
 	}
 	out := userView{Version: v, GitName: l.GitName, GitEmail: l.GitEmail, UserSetup: l.UserSetup, Adapters: []userAdapterView{}}
 	for _, a := range set.Sorted() {
-		av := userAdapterView{Name: a.Name, Agent: a.Agent(), Sources: []string{}, Files: []userFileView{}}
+		av := userAdapterView{Name: a.Name, DisplayName: a.DisplayName, DisplayOrder: a.DisplayOrder, Agent: a.Agent(), Sources: []string{}, Files: []userFileView{}}
 		for _, src := range a.Config {
 			av.Sources = append(av.Sources, src.File)
 		}
