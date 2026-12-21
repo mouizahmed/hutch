@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AgentIcon,
   PixelCheck as Check,
+  PixelPencil as Edit,
   PixelLock as Lock,
   PixelPlug as Plug,
   PixelPlus as Plus,
@@ -14,7 +15,7 @@ import {
   type SharedMCPServer,
   errText,
 } from "../lib/api";
-import { type FoundMCPGroup, groupFoundMCPServers, splitArgs } from "../lib/mcp";
+import { type FoundMCPGroup, groupFoundMCPServers, joinArgs, splitArgs } from "../lib/mcp";
 import { SkeletonLine, SkeletonList } from "./Loading";
 import { ModalFrame } from "./Modals";
 import { PixelSelect } from "./PixelSelect";
@@ -58,6 +59,7 @@ export function MCPServersCards({ profile }: { profile: string }) {
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<SharedMCPServer | null>(null);
 
   const [name, setName] = useState("");
   const [transport, setTransport] = useState<"http" | "sse" | "stdio">("http");
@@ -73,6 +75,23 @@ export function MCPServersCards({ profile }: { profile: string }) {
   const [clientSecret, setClientSecret] = useState("");
   const [pasteStart, setPasteStart] = useState<MCPOAuthStart | null>(null);
   const [callbackURL, setCallbackURL] = useState("");
+
+  function openForm(s: SharedMCPServer | null) {
+    setEditing(s);
+    setName(s?.name ?? "");
+    setTransport(s?.transport ?? "http");
+    setUrl(s?.url ?? "");
+    setCommand(s?.command ?? "");
+    setArgs(joinArgs(s?.args ?? []));
+    setProject(s?.project ?? "");
+    // Secrets are write-only: list the saved names, and a blank value keeps the saved one.
+    setSecretsText([...(s?.header_names ?? []), ...(s?.env_names ?? [])].map((n) => `${n}=`).join("\n"));
+    setKeyHostsText((s?.key_hosts ?? []).join(", "));
+    setKeyHeadersText((s?.key_headers ?? []).join(", "));
+    setClientID("");
+    setClientSecret("");
+    setAdding(true);
+  }
 
   const load = useCallback(async () => {
     try {
@@ -161,14 +180,15 @@ export function MCPServersCards({ profile }: { profile: string }) {
     try {
       const body: Parameters<typeof api.putMCPServer>[1] = { transport, profile };
       if (project.trim()) body.project = project.trim();
-      const secrets = parseLines(secretsText);
+      // An edit always sends the lists, so removing a line removes it from the server.
+      const secrets = parseLines(secretsText) ?? (editing ? {} : undefined);
       if (transport === "stdio") {
         body.command = command.trim();
         if (args.trim()) body.args = splitArgs(args);
         if (secrets) body.env = secrets;
-        const kh = parseList(keyHostsText);
+        const kh = parseList(keyHostsText) ?? (editing ? [] : undefined);
         if (kh) body.key_hosts = kh;
-        const khdr = parseList(keyHeadersText);
+        const khdr = parseList(keyHeadersText) ?? (editing ? [] : undefined);
         if (khdr) body.key_headers = khdr;
       } else {
         body.url = url.trim();
@@ -178,18 +198,8 @@ export function MCPServersCards({ profile }: { profile: string }) {
       const cid = clientID.trim();
       const csec = clientSecret.trim();
       setAdding(false);
-      setName("");
-      setUrl("");
-      setCommand("");
-      setArgs("");
-      setProject("");
-      setSecretsText("");
-      setKeyHostsText("");
-      setKeyHeadersText("");
-      setClientID("");
-      setClientSecret("");
       await load();
-      if (saved.transport !== "stdio" && saved.url && !secrets) {
+      if (!editing && saved.transport !== "stdio" && saved.url && !secrets) {
         await startSignIn(saved.url, saved.name, saved.profile, { clientID: cid, clientSecret: csec });
       }
     } catch (err) {
@@ -290,7 +300,7 @@ export function MCPServersCards({ profile }: { profile: string }) {
               <span className="font-mono text-ui-body font-medium">MCP servers</span>
               <button
                 type="button"
-                onClick={() => setAdding((v) => !v)}
+                onClick={() => openForm(null)}
                 className="inline-flex ui-button items-center gap-1.5 border border-line-2 px-3 text-ui-meta text-ink hover:border-line-strong hover:bg-surface-2"
               >
                 <Plus className="h-4 w-4" />
@@ -301,11 +311,11 @@ export function MCPServersCards({ profile }: { profile: string }) {
         </div>
 
         {adding && (
-          <ModalFrame title="Add MCP server" onClose={() => setAdding(false)}>
+          <ModalFrame title={editing ? "Edit MCP server" : "Add MCP server"} onClose={() => setAdding(false)}>
           <form onSubmit={(e) => void saveServer(e)} className="grid gap-3 sm:grid-cols-2">
             <label className="space-y-1 text-ui-meta text-ink-2">
               <span>Name</span>
-              <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="linear" className={inputCls} />
+              <input required disabled={!!editing} value={name} onChange={(e) => setName(e.target.value)} placeholder="linear" className={`${inputCls} disabled:opacity-60`} />
             </label>
             <label className="space-y-1 text-ui-meta text-ink-2">
               <span>Transport</span>
@@ -335,6 +345,9 @@ export function MCPServersCards({ profile }: { profile: string }) {
               <label className="space-y-1 text-ui-meta text-ink-2 sm:col-span-2">
                 <span>URL</span>
                 <input required value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://mcp.example.com/mcp" className={inputCls} />
+                {editing?.sign_in && url.trim() !== editing.url && (
+                  <span className="block text-ink-3">A new URL needs signing in again after you save.</span>
+                )}
               </label>
             )}
             <label className="space-y-1 text-ui-meta text-ink-2 sm:col-span-2">
@@ -347,7 +360,10 @@ export function MCPServersCards({ profile }: { profile: string }) {
               />
             </label>
             <label className="space-y-1 text-ui-meta text-ink-2 sm:col-span-2">
-              <span>{transport === "stdio" ? "Env vars (KEY=VALUE per line)" : "Headers (leave blank for OAuth)"}</span>
+              <span>
+                {transport === "stdio" ? "Env vars (KEY=VALUE per line)" : "Headers (leave blank for OAuth)"}
+                {editing && " · a blank value keeps the saved one"}
+              </span>
               <textarea
                 rows={2}
                 value={secretsText}
@@ -368,7 +384,7 @@ export function MCPServersCards({ profile }: { profile: string }) {
                 </label>
               </>
             )}
-            {transport !== "stdio" && (
+            {transport !== "stdio" && !editing && (
               <>
                 <label className="space-y-1 text-ui-meta text-ink-2">
                   <span>Client ID (optional)</span>
@@ -458,6 +474,14 @@ export function MCPServersCards({ profile }: { profile: string }) {
                       Sign out
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => openForm(s)}
+                    aria-label={`Edit ${s.name}`}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] border border-line-2 text-ink-3 hover:border-line-strong hover:text-ink"
+                  >
+                    <Edit className="h-4 w-4" />
+                  </button>
                   <button
                     type="button"
                     disabled={busy === `rm:${s.name}`}

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { FoundMCPServer } from "./api.ts";
-import { groupFoundMCPServers, splitArgs } from "./mcp.ts";
+import { groupFoundMCPServers, joinArgs, splitArgs } from "./mcp.ts";
 
 test("groups identical definitions across agents and sorts unique agent tags", () => {
   const found: FoundMCPServer[] = [
@@ -57,4 +57,9 @@ test("splitArgs keeps quoted text as one argument", () => {
   assert.deepEqual(splitArgs(`-c "sleep 1"`), ["-c", "sleep 1"]);
   assert.deepEqual(splitArgs(`  -y  @scope/pkg '/tmp/my dir' ""  `), ["-y", "@scope/pkg", "/tmp/my dir", ""]);
   assert.deepEqual(splitArgs(""), []);
+});
+
+test("joinArgs round-trips through splitArgs", () => {
+  const args = ["-y", "@scope/pkg", "/tmp/my dir", "", `say "hi"`, "it's"];
+  assert.deepEqual(splitArgs(joinArgs(args)), args);
 });

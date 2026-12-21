@@ -1078,6 +1078,9 @@ type MCPListResult struct {
 	Servers []MCPServer `json:"servers"`
 }
 
+// MCPPutParams creates or updates a shared MCP server. Headers (http, sse) or Env (stdio),
+// when sent, replace the saved secrets, and a name sent with a blank value keeps its saved value;
+// left out, they're kept.
 type MCPPutParams struct {
 	Profile    string            `json:"profile,omitempty"`
 	Name       string            `json:"name"`
