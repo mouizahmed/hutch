@@ -220,3 +220,45 @@ func TestMCPRedirectAllowed(t *testing.T) {
 		}
 	}
 }
+
+// A server that refuses the console's redirect at registration gets the
+// loopback one instead, which the console finishes by paste-back.
+func TestMCPOAuthStartFallsBackToLoopbackRedirect(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/.well-known/oauth-protected-resource":
+			_ = json.NewEncoder(w).Encode(map[string]any{"resource": srv.URL + "/mcp", "authorization_servers": []string{srv.URL}})
+		case "/.well-known/oauth-authorization-server":
+			_ = json.NewEncoder(w).Encode(map[string]any{"issuer": srv.URL, "authorization_endpoint": srv.URL + "/authorize", "token_endpoint": srv.URL + "/token", "registration_endpoint": srv.URL + "/register"})
+		case "/register":
+			var body struct {
+				RedirectURIs []string `json:"redirect_uris"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if len(body.RedirectURIs) != 1 || !strings.HasPrefix(body.RedirectURIs[0], "http://127.0.0.1:") {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": "invalid_redirect_uri"})
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"client_id": "loopback-only"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	s, err := New(Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.authHTTPClient = srv.Client()
+	start, err := s.startMCPOAuth(context.Background(), api.MCPOAuthStartParams{URL: srv.URL + "/mcp", Name: "strict", RedirectURI: "https://hutch.example.ts.net/mcp/callback"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if start.RedirectURI != defaultMCPRedir {
+		t.Fatalf("redirect = %q, want the loopback fallback %q", start.RedirectURI, defaultMCPRedir)
+	}
+}

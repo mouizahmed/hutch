@@ -88,14 +88,16 @@ export function MCPServersCards() {
     const cid = opts?.clientID?.trim() ?? "";
     const csec = opts?.clientSecret?.trim() ?? "";
     try {
+      const redirect = `${window.location.origin}/mcp/callback`;
       const body: Parameters<typeof api.startMCPOAuth>[0] = {
         url: targetURL,
         name: serverName,
         ...(profile ? { profile } : {}),
-        ...(cid ? { client_id: cid, ...(csec ? { client_secret: csec } : {}) } : { redirect_uri: `${window.location.origin}/mcp/callback` }),
+        ...(cid ? { client_id: cid, ...(csec ? { client_secret: csec } : {}) } : { redirect_uri: redirect }),
       };
       const res = await api.startMCPOAuth(body);
-      if (cid) {
+      // A pre-registered client, or a server that refused this redirect, finishes by paste-back.
+      if (res.redirect_uri !== redirect) {
         setPasteStart(res);
         setCallbackURL("");
         return;
@@ -219,7 +221,7 @@ export function MCPServersCards() {
       {pasteStart && (
         <form onSubmit={(e) => void completePaste(e)} className="space-y-2 rounded-[2px] border border-line bg-surface-2 px-5 py-3">
           <div className="text-ui-meta text-ink-2">
-            Using pre-registered client for <span className="font-mono text-ink">{pasteStart.name}</span>. Open sign-in, approve, and paste the redirected URL (or code):
+            <span className="font-mono text-ink">{pasteStart.name}</span> only accepts a redirect to this computer. Open sign-in and approve. The browser then shows a connection error; paste its address here:
           </div>
           <a href={pasteStart.authorize_url} target="_blank" rel="noreferrer" className="inline-block text-ui-meta text-accent underline">
             Open sign-in for {pasteStart.name} ↗

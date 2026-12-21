@@ -16,6 +16,10 @@ import (
 // token outright (OAuth error "invalid_grant").
 var ErrInvalidGrant = errors.New("invalid_grant")
 
+// ErrInvalidRedirectURI is returned when dynamic client registration refuses
+// the redirect URI (RFC 7591 "invalid_redirect_uri").
+var ErrInvalidRedirectURI = errors.New("invalid_redirect_uri")
+
 // ProtectedResourceMetadata is the subset of RFC 9728 metadata Hutch uses.
 type ProtectedResourceMetadata struct {
 	Resource             string   `json:"resource"`
@@ -136,6 +140,9 @@ func RegisterOAuthClient(ctx context.Context, client *http.Client, registrationU
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
+		if strings.Contains(string(data), "invalid_redirect_uri") {
+			return nil, fmt.Errorf("%w: dynamic client registration refused %s", ErrInvalidRedirectURI, redirectURI)
+		}
 		return nil, fmt.Errorf("dynamic client registration failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(data)))
 	}
 	var reg RegisteredClient

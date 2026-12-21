@@ -253,6 +253,12 @@ func (s *Server) startMCPOAuth(ctx context.Context, p api.MCPOAuthStartParams) (
 	authMethod := "none"
 	if clientID == "" {
 		reg, err := auth.RegisterOAuthClient(ctx, s.authHTTPClient, asm.RegistrationEndpoint, redirectURI)
+		// Some servers allow only loopback redirects: fall back to one, and the
+		// console finishes by paste-back since the redirect differs from its own.
+		if errors.Is(err, auth.ErrInvalidRedirectURI) && redirectURI != defaultMCPRedir {
+			redirectURI = defaultMCPRedir
+			reg, err = auth.RegisterOAuthClient(ctx, s.authHTTPClient, asm.RegistrationEndpoint, redirectURI)
+		}
 		if err != nil {
 			return res, err
 		}
