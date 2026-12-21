@@ -287,6 +287,11 @@ func (s *Server) startMCPOAuth(ctx context.Context, p api.MCPOAuthStartParams) (
 	if scope == "" && len(prm.ScopesSupported) > 0 {
 		scope = strings.Join(prm.ScopesSupported, " ")
 	}
+	// Servers often leave offline_access out of the resource's scopes, and
+	// without it there's no refresh token: the sign-in would end within the hour.
+	if slices.Contains(asm.ScopesSupported, "offline_access") && !slices.Contains(strings.Fields(scope), "offline_access") {
+		scope = strings.TrimSpace(scope + " offline_access")
+	}
 	cfg := auth.PKCEConfig{
 		ClientID:     clientID,
 		ClientSecret: clientSecret,

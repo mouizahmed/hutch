@@ -35,6 +35,7 @@ func TestMCPOAuthLifecycleProfileCopyAndRevoke(t *testing.T) {
 				"token_endpoint":         srv.URL + "/oauth/token",
 				"registration_endpoint":  srv.URL + "/oauth/register",
 				"revocation_endpoint":    srv.URL + "/oauth/revoke",
+				"scopes_supported":       []string{"openid", "offline_access", "track"},
 			})
 		case "/oauth/register":
 			w.WriteHeader(http.StatusCreated)
@@ -81,6 +82,10 @@ func TestMCPOAuthLifecycleProfileCopyAndRevoke(t *testing.T) {
 		t.Fatal(err)
 	}
 	au, _ := url.Parse(start.AuthorizeURL)
+	// The resource lists only "track"; offline_access is added for a refresh token.
+	if got := au.Query().Get("scope"); got != "track offline_access" {
+		t.Fatalf("scope = %q, want track offline_access", got)
+	}
 	cb := start.RedirectURI + "?code=abc&state=" + url.QueryEscape(au.Query().Get("state"))
 	var entry api.MCPOAuthSignIn
 	if err := s.completeMCPOAuthByID(ctx, start.SessionID, cb, &entry); err != nil {
