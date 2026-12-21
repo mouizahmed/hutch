@@ -618,16 +618,7 @@ var apiOps = map[string]map[string]apiOp{
 		"get": {summary: "Read the user layer: agent adapters, skills, MCP servers and git identity (admin)", resp: ty[userView]()},
 	},
 	"/v1/user/file": {
-		"get":    {summary: "Read one user-layer config file's text; sealed values are not in it (admin)", query: []apiParam{q("adapter", "The agent adapter"), q("path", "The file")}, resp: ty[userFileHTTPResponse]()},
-		"put":    {summary: "Save one user-layer config file (admin)", body: ty[userFilePutHTTPRequest](), resp: ty[userFileSavedHTTPResponse]()},
-		"delete": {summary: "Delete one user-layer config file (admin)", query: []apiParam{q("adapter", "The agent adapter"), q("path", "The file"), qInt("base_version", "The user layer's version it was read at")}, resp: ty[userVersionHTTPResponse]()},
-	},
-	"/v1/user/mcp": {
-		"put":    {summary: "Add or replace an MCP server in the user layer (admin)", body: ty[userMCPPutHTTPRequest](), resp: ty[userVersionHTTPResponse]()},
-		"delete": {summary: "Remove an MCP server from the user layer (admin)", query: []apiParam{q("adapter", "The agent adapter"), q("name", "The MCP server"), qInt("base_version", "The user layer's version it was read at")}, resp: ty[userVersionHTTPResponse]()},
-	},
-	"/v1/user/identity": {
-		"put": {summary: "Set the git identity and user-setup.sh every box gets (admin)", body: ty[userIdentityPutHTTPRequest](), resp: ty[userVersionHTTPResponse]()},
+		"get": {summary: "Read one user-layer config file's text; sealed values are not in it (admin)", query: []apiParam{q("adapter", "The agent adapter"), q("path", "The file")}, resp: ty[userFileHTTPResponse]()},
 	},
 	"/v1/tokens": {
 		"get":  {summary: "List API tokens", query: []apiParam{q("box", "Only tokens that can reach this box")}, resp: ty[[]api.APIToken]()},
