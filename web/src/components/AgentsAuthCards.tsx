@@ -259,7 +259,7 @@ export function AgentsAuthCards({ agents, providers, mcpSignIns = [], profile, m
               setBusy("mcp:start");
               void api.startMCPOAuth({ profile, url: mcpURL.trim(), ...(mcpName.trim() ? { name: mcpName.trim() } : {}) })
                 .then(res => setMCPStart(res))
-                .catch(err => setMCPError(errText(err, "Could not start MCP sign-in")))
+                .catch((err: unknown) => setMCPError(errText(err, "Could not start MCP sign-in")))
                 .finally(() => setBusy(null));
             }}>
               <label className="min-w-[220px] flex-1 text-ui-meta text-ink-3">Server URL<input required type="url" placeholder="https://mcp.example.com/mcp" value={mcpURL} onChange={e => setMCPURL(e.target.value)} className="mt-1 block w-full rounded-[2px] border border-line bg-surface px-2.5 py-1.5 text-ui-body text-ink" /></label>
@@ -273,7 +273,7 @@ export function AgentsAuthCards({ agents, providers, mcpSignIns = [], profile, m
               setBusy("mcp:complete");
               void api.completeMCPOAuth(mcpStart.session_id, mcpCallback.trim())
                 .then(async () => { setMCPOpen(false); setMCPStart(null); setMCPURL(""); setMCPName(""); setMCPCallback(""); await onChanged(); })
-                .catch(err => setMCPError(errText(err, "Could not complete MCP sign-in")))
+                .catch((err: unknown) => setMCPError(errText(err, "Could not complete MCP sign-in")))
                 .finally(() => setBusy(null));
             }}>
               <div className="text-ui-meta text-ink-2">Open the sign-in page, approve access, then paste the redirected URL (or code) below:</div>

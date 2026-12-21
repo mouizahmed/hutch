@@ -54,8 +54,8 @@ export function MCPServersCards() {
         api.listMCPServers(),
         api.listFoundMCPServers(),
       ]);
-      setServers(sRes.servers ?? []);
-      setFound(fRes.servers ?? []);
+      setServers(sRes.servers);
+      setFound(fRes.servers);
       setError(null);
     } catch (err) {
       setError(errText(err, "Failed to load MCP servers"));
@@ -77,7 +77,7 @@ export function MCPServersCards() {
     [found, agentFilter],
   );
 
-  async function saveServer(e: React.FormEvent) {
+  async function saveServer(e: React.SubmitEvent) {
     e.preventDefault();
     setBusy("save");
     setError(null);
