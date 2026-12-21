@@ -177,6 +177,15 @@
   @apply h-11 rounded-[2px] text-ui-body;
 }
 
+/* The console's text box, the same box as PixelSelect: every input and textarea. Width is the caller's. */
+@utility ui-input {
+  @apply ui-field border border-line-2 bg-bg px-3.5 font-mono text-ink placeholder-ink-3 hover:border-line-strong focus:border-accent-line focus:outline-none;
+}
+
+@utility ui-textarea {
+  @apply rounded-[2px] border border-line-2 bg-bg px-3.5 py-2.5 font-mono text-ui-body text-ink placeholder-ink-3 hover:border-line-strong focus:border-accent-line focus:outline-none;
+}
+
 @layer components {
   .skeleton-line {
     height: 0.8em;

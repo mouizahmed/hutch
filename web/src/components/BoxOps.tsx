@@ -14,8 +14,7 @@ import { api, APIError, type Box, type DetachedCommand, type ExecResult, type Gi
 import { useAction } from "../lib/hooks";
 import { LineSpinner } from "./Loading";
 
-const inputCls =
-  "ui-field w-full border border-line-2 bg-bg px-3.5 font-mono text-ink placeholder-ink-3";
+const inputCls = "ui-input w-full";
 const labelCls = "mb-1.5 block text-ui-meta font-medium text-ink-2";
 const primaryBtn =
   "ui-button-primary px-4 disabled:opacity-45";
@@ -368,7 +367,7 @@ export function OpenPRModal({
               setBody(e.target.value);
             }}
             placeholder="Markdown"
-            className="w-full resize-y rounded-[2px] border border-line-2 bg-bg p-2.5 font-mono text-ui-meta text-ink placeholder-ink-3"
+            className="ui-textarea w-full resize-y"
           />
           {commits && (
             <div className="mt-1 text-ui-meta text-ink-3">
@@ -633,7 +632,7 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
               value={dir}
               onChange={(e) => setDir(e.target.value)}
               aria-label="Working directory"
-              className="ui-field w-[180px] border border-line-2 bg-bg px-3.5 font-mono text-ink"
+              className="ui-input w-[180px]"
             />
             <label className="flex items-center gap-1.5 text-ui-meta text-ink-2">
               <input type="checkbox" checked={asRoot} onChange={(e) => setAsRoot(e.target.checked)} />
@@ -645,7 +644,7 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
               inputMode="numeric"
               placeholder="timeout s"
               aria-label="Timeout in seconds"
-              className="ui-field w-[110px] border border-line-2 bg-bg px-3.5 font-mono text-ink placeholder-ink-3"
+              className="ui-input w-[110px]"
             />
             <label className="flex items-center gap-1.5 text-ui-meta text-ink-2">
               <input type="checkbox" checked={detach} onChange={(e) => setDetach(e.target.checked)} />
@@ -661,7 +660,7 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
             autoCapitalize="off"
             autoCorrect="off"
             spellCheck={false}
-            className="w-full rounded-[2px] border border-line-2 bg-bg px-3.5 py-2 font-mono text-ui-body text-ink placeholder-ink-3"
+            className="ui-textarea w-full"
           />
           <div className="flex gap-2">
             <input
@@ -673,7 +672,7 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
               autoCapitalize="off"
               autoCorrect="off"
               spellCheck={false}
-              className="ui-field flex-1 border border-line-2 bg-bg px-3.5 font-mono text-ink placeholder-ink-3"
+              className="ui-input flex-1"
             />
             <button
               type="submit"
@@ -745,7 +744,7 @@ export function ThreadReply({
             }
           }}
           placeholder={`Message #${thread.n} ${thread.title || thread.agent || ""} (Enter sends, Shift+Enter for a new line)`}
-          className="min-h-[44px] flex-1 resize-y rounded-[2px] border border-line-2 bg-bg p-2.5 text-ui-body text-ink placeholder-ink-3"
+          className="ui-textarea min-h-[44px] flex-1 resize-y"
         />
         <button
           type="button"

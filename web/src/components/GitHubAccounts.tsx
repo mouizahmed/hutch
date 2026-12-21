@@ -13,8 +13,7 @@ import {
   PixelTrash as Trash2,
 } from "./PixelIcons";
 
-const field =
-  "ui-field w-full border border-line-2 bg-bg px-3 font-mono text-ink placeholder-ink-3";
+const field = "ui-input w-full";
 const iconButton =
   "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-surface-2 hover:text-ink disabled:opacity-45";
 

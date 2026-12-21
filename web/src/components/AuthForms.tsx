@@ -6,8 +6,7 @@ import { useAction } from "../lib/hooks";
 import { LineSpinner } from "./Loading";
 import { PixelCheck as Check, PixelClose as Close, PixelPlus as Plus } from "./PixelIcons";
 
-const field =
-  "ui-field w-full border border-line-2 bg-bg px-3.5 font-mono text-ink placeholder-ink-3";
+const field = "ui-input w-full";
 const label = "mb-1.5 block text-ui-meta font-medium text-ink-2";
 
 /**
@@ -256,7 +255,7 @@ export function InlineKeyInput<T = AuthEntry>({
           autoComplete="new-password"
           autoFocus
           spellCheck={false}
-          className={`ui-field border border-line-2 bg-bg px-2.5 font-mono text-ink placeholder-ink-3 max-sm:min-w-0 max-sm:flex-1 ${fill ? "min-w-0 flex-1" : "w-[220px]"}`}
+          className={`ui-input max-sm:min-w-0 max-sm:flex-1 ${fill ? "min-w-0 flex-1" : "w-[220px]"}`}
         />
         <button type="submit" disabled={!key.trim() || busy} aria-label={`Seal ${what}`} title="Seal" className={iconButton}>
           {busy ? <LineSpinner /> : <Check className="h-5 w-5" />}

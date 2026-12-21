@@ -210,7 +210,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
               value={model}
               onChange={(e) => setModel(e.target.value)}
               placeholder="model (default)"
-              className="ui-field border border-line-2 bg-bg px-3.5 font-mono text-ink placeholder-ink-3"
+              className="ui-input"
             />
           </div>
 
@@ -219,7 +219,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
             value={dir}
             onChange={(e) => setDir(e.target.value)}
             placeholder="working dir (default: /workspace)"
-            className="mb-2.5 ui-field w-full border border-line-2 bg-bg px-3.5 font-mono text-ink placeholder-ink-3"
+            className="ui-input mb-2.5 w-full"
           />
 
           <textarea
@@ -233,7 +233,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
               }
             }}
             placeholder="Describe a task to run headlessly inside this box (Ctrl/Cmd+Enter to run)..."
-            className="mb-2.5 w-full resize-none rounded-[2px] border border-line-2 bg-bg p-2.5 text-ui-body text-ink placeholder-ink-3"
+            className="ui-textarea mb-2.5 w-full resize-none"
           />
 
           <div className="flex items-center justify-between">

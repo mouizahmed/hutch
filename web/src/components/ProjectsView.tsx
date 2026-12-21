@@ -416,7 +416,7 @@ export function AddProjectModal({
                         value={ghSearch}
                         onChange={(e) => setGhSearch(e.target.value)}
                         placeholder="Search repositories..."
-                        className="ui-field w-full border border-line-2 bg-bg pr-3.5 pl-10 font-mono text-ink outline-none placeholder:text-ink-3 focus:border-line-strong"
+                        className="ui-input w-full pl-10"
                       />
                     </div>
                     <button
@@ -517,7 +517,7 @@ export function AddProjectModal({
                   if (e.key === "Enter" && !busy && repo.trim()) void submit();
                 }}
                 placeholder="https://github.com/owner/repo or git@github.com:owner/repo.git"
-                className="ui-field w-full border border-line-2 bg-bg px-3.5 font-mono text-ink outline-none placeholder:text-ink-3 focus:border-line-strong"
+                className="ui-input w-full"
               />
               {normalized && (
                 <div className="mt-1.5 font-mono text-ui-meta text-ink-3">
@@ -612,7 +612,7 @@ export function AddProjectModal({
                       value={refName}
                       onChange={(e) => setRefName(e.target.value)}
                       placeholder="main"
-                      className="ui-field w-full border border-line-2 bg-surface px-3.5 font-mono text-ink outline-none focus:border-line-strong"
+                      className="ui-input w-full"
                     />
                   </div>
                   <div>
@@ -623,7 +623,7 @@ export function AddProjectModal({
                       value={vcpus}
                       onChange={(e) => setVcpus(e.target.value)}
                       placeholder="default"
-                      className="ui-field w-full border border-line-2 bg-surface px-3.5 font-mono text-ink outline-none focus:border-line-strong"
+                      className="ui-input w-full"
                     />
                   </div>
                   <div>
@@ -634,7 +634,7 @@ export function AddProjectModal({
                       value={memGB}
                       onChange={(e) => setMemGB(e.target.value)}
                       placeholder="default"
-                      className="ui-field w-full border border-line-2 bg-surface px-3.5 font-mono text-ink outline-none focus:border-line-strong"
+                      className="ui-input w-full"
                     />
                   </div>
                   <div>
@@ -645,7 +645,7 @@ export function AddProjectModal({
                       value={diskGB}
                       onChange={(e) => setDiskGB(e.target.value)}
                       placeholder="default"
-                      className="ui-field w-full border border-line-2 bg-surface px-3.5 font-mono text-ink outline-none focus:border-line-strong"
+                      className="ui-input w-full"
                     />
                   </div>
                   <div>
@@ -655,7 +655,7 @@ export function AddProjectModal({
                       value={image}
                       onChange={(e) => setImage(e.target.value)}
                       placeholder="default / .hutch/Dockerfile"
-                      className="ui-field w-full border border-line-2 bg-surface px-3.5 font-mono text-ink outline-none focus:border-line-strong"
+                      className="ui-input w-full"
                     />
                   </div>
                 </div>
@@ -1383,7 +1383,7 @@ export function ProjectDetailPage({
               value={customRef}
               onChange={(e) => setCustomRef(e.target.value)}
               placeholder="branch, tag, or commit SHA"
-              className="mt-2 ui-field w-full border border-line-2 bg-bg px-3 font-mono text-ink outline-none focus:border-line-strong"
+              className="ui-input mt-2 w-full"
             />
           )}
         </div>
@@ -1560,7 +1560,7 @@ export function ProjectDetailPage({
                   value={secretPath}
                   onChange={(e) => setSecretPath(e.target.value)}
                   placeholder=".env or config/secrets.json"
-                  className="ui-field w-full border border-line-2 bg-surface px-3.5 font-mono text-ink outline-none focus:border-line-strong"
+                  className="ui-input w-full"
                 />
               </div>
               <div>
@@ -1570,7 +1570,7 @@ export function ProjectDetailPage({
                   value={secretMode}
                   onChange={(e) => setSecretMode(e.target.value)}
                   placeholder="0600"
-                  className="ui-field w-full border border-line-2 bg-surface px-3.5 font-mono text-ink outline-none focus:border-line-strong"
+                  className="ui-input w-full"
                 />
               </div>
             </div>
@@ -1607,7 +1607,7 @@ export function ProjectDetailPage({
                   value={secretText}
                   onChange={(e) => setSecretText(e.target.value)}
                   placeholder={"DATABASE_URL=...\nSTRIPE_SECRET=..."}
-                  className="w-full rounded-[2px] border border-line-2 bg-surface p-3 font-mono text-ui-meta text-ink outline-none focus:border-line-strong"
+                  className="ui-textarea w-full"
                 />
               )}
             </div>

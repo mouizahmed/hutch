@@ -14,8 +14,7 @@ import {
 } from "../lib/api";
 import { Spinner } from "./Loading";
 
-const field =
-  "ui-field w-full border border-line-2 bg-bg px-3.5 font-mono text-ink placeholder-ink-3";
+const field = "ui-input w-full";
 const label = "mb-1.5 block text-ui-meta font-medium text-ink-2";
 const secondaryBtn =
   "inline-flex ui-button items-center justify-center gap-1.5 border border-line-2 px-4 text-ink-2 hover:border-line-strong hover:text-ink";

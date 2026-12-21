@@ -71,7 +71,7 @@ export function PortShareForm({
               aria-label={`Share link for port ${port}`}
               value={link}
               onFocus={(e) => e.currentTarget.select()}
-              className="ui-field min-w-0 flex-1 border border-line-2 bg-surface px-2.5 font-mono text-ink"
+              className="ui-input min-w-0 flex-1"
             />
             <button
               type="button"

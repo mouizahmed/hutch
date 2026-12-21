@@ -1077,7 +1077,7 @@ function NameDialog({
           autoFocus
           value={name}
           onChange={(e) => setName(e.target.value)}
-          className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-ui-body text-ink"
+          className="ui-input w-full"
         />
         <div className="flex justify-end gap-2">
           <button

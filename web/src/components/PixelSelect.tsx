@@ -47,7 +47,7 @@ export function PixelSelect<T extends string>({
     >
       <Button
         className={`group flex ui-button w-full cursor-pointer items-center gap-2 border border-line-2 bg-bg pr-2.5 text-left text-ink outline-none transition-colors hover:border-line-strong data-focus-visible:border-accent-line aria-expanded:border-line-strong ${
-          icon ? "pl-2.5" : "pl-3"
+          icon ? "pl-2.5" : "pl-3.5"
         } ${font}`}
       >
         {icon && <span className="flex shrink-0 items-center text-ink-2 [&>svg]:h-5 [&>svg]:w-5">{icon}</span>}

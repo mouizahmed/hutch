@@ -250,7 +250,7 @@ export function CreateBoxModal({
     `h-11 rounded-[2px] border text-ui-body ${
       on ? "border-accent-line bg-accent-bg font-medium text-ink" : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
     } disabled:opacity-40`;
-  const field = "ui-field w-full border border-line-2 bg-bg px-3.5 font-mono text-ink placeholder-ink-3";
+  const field = "ui-input w-full";
   const label = "mb-1.5 block text-ui-meta font-medium text-ink-2";
 
   return (
@@ -454,7 +454,7 @@ export function CreateBoxModal({
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
                 placeholder="What should the agent do?"
-                className="w-full rounded-[2px] border border-line-2 bg-bg p-2.5 text-ui-body text-ink placeholder-ink-3"
+                className="ui-textarea w-full"
               />
             </div>
           </div>
@@ -485,7 +485,7 @@ export function CreateBoxModal({
               value={domainsRaw}
               onChange={(e) => setDomainsRaw(e.target.value)}
               placeholder="github.com, *.npmjs.org, proxy.golang.org"
-              className="w-full rounded-[2px] border border-line-2 bg-bg p-2.5 font-mono text-ui-meta text-ink placeholder-ink-3"
+              className="ui-textarea w-full"
             />
           </div>
         )}
@@ -660,7 +660,7 @@ export function ForkModal({
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-ui-body text-ink"
+              className="ui-input w-full"
             />
           </div>
           {box.project && (
@@ -671,7 +671,7 @@ export function ForkModal({
                 value={branch}
                 onChange={(e) => setBranch(e.target.value)}
                 placeholder={`hutch/${name.trim() || "<name>"}`}
-                className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-ui-body text-ink"
+                className="ui-input w-full"
               />
             </div>
           )}
@@ -686,7 +686,7 @@ export function ForkModal({
               max={64}
               value={vcpus}
               onChange={(e) => setVcpus(e.target.value)}
-              className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-ui-body text-ink"
+              className="ui-input w-full"
             />
           </div>
           <div>
@@ -697,7 +697,7 @@ export function ForkModal({
               step={512}
               value={memMib}
               onChange={(e) => setMemMib(e.target.value)}
-              className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-ui-body text-ink"
+              className="ui-input w-full"
             />
           </div>
         </div>
@@ -806,7 +806,7 @@ export function RestoreSnapshotModal({
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-ui-body text-ink"
+              className="ui-input w-full"
             />
           </div>
         )}
@@ -897,7 +897,7 @@ export function DeleteBoxModal({
             value={typed}
             onChange={(e) => setTyped(e.target.value)}
             placeholder={box.id}
-            className="ui-field w-full border border-line-2 bg-bg px-3.5 font-mono text-ink placeholder-ink-3"
+            className="ui-input w-full"
           />
         </div>
 
@@ -1051,7 +1051,7 @@ export function CreateKeyModal({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="ci-runner"
-              className="ui-field w-full border border-line-2 bg-bg px-3.5 text-ink placeholder-ink-3"
+              className="ui-input w-full"
             />
           </div>
 
@@ -1091,7 +1091,7 @@ export function CreateKeyModal({
                 value={boxesRaw}
                 onChange={(e) => setBoxesRaw(e.target.value)}
                 placeholder="all boxes"
-                className="ui-field w-full border border-line-2 bg-bg px-3.5 font-mono text-ink placeholder-ink-3 disabled:opacity-60"
+                className="ui-input w-full disabled:opacity-60"
               />
             </div>
             <div>
@@ -1101,7 +1101,7 @@ export function CreateKeyModal({
                 value={ttl}
                 onChange={(e) => setTtl(e.target.value)}
                 placeholder="720h"
-                className="ui-field w-full border border-line-2 bg-bg px-3.5 font-mono text-ink placeholder-ink-3"
+                className="ui-input w-full"
               />
             </div>
           </div>
@@ -1261,7 +1261,7 @@ export function AddMachineModal({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="worker-02"
-              className="h-11 w-full rounded-[2px] border border-line-2 bg-bg px-3.5 font-mono text-ui-body text-ink"
+              className="ui-input w-full"
             />
           </div>
 
@@ -1273,7 +1273,7 @@ export function AddMachineModal({
                 value={sshHost}
                 onChange={(e) => setSshHost(e.target.value)}
                 placeholder="ubuntu@worker-02"
-                className="ui-field w-full border border-line-2 bg-bg px-3.5 font-mono text-ink placeholder-ink-3"
+                className="ui-input w-full"
               />
             </div>
             <div>
@@ -1283,7 +1283,7 @@ export function AddMachineModal({
                 value={leadAddr}
                 onChange={(e) => setLeadAddr(e.target.value)}
                 placeholder="auto from browser host"
-                className="ui-field w-full border border-line-2 bg-bg px-3.5 font-mono text-ink placeholder-ink-3"
+                className="ui-input w-full"
               />
             </div>
           </div>

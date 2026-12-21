@@ -18,8 +18,7 @@ const STATE_LABEL: Record<TailnetStatus["state"], string> = {
 
 const button =
   "inline-flex ui-button-secondary items-center gap-1.5 px-3.5 disabled:opacity-45";
-const input =
-  "mt-1.5 ui-field w-full border border-line-2 bg-bg px-3 font-mono text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none";
+const input = "ui-input mt-1.5 w-full";
 
 /**
  * The lead's own Tailscale node, on the Machines page (admin only): join by

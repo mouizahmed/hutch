@@ -1054,7 +1054,7 @@ function CommitBox({
         placeholder={
           amend ? "New message (empty: keep it)" : `Commit message: ${staged} staged file${staged === 1 ? "" : "s"} to ${status?.branch ?? "HEAD"}`
         }
-        className="w-full rounded-[2px] border border-line-2 bg-bg p-2.5 text-ui-body text-ink placeholder-ink-3"
+        className="ui-textarea w-full"
       />
       <div className="mt-2 flex items-center justify-between gap-2">
         <span className="text-ui-meta text-ink-3">
@@ -1432,7 +1432,7 @@ function WorktreePicker({
                   }}
                   placeholder="Branch for the new worktree"
                   aria-label="Branch for the new worktree"
-                  className="ui-field w-full border border-line-2 bg-bg px-3.5 font-mono text-ink placeholder-ink-3 focus:border-accent-line focus:outline-none"
+                  className="ui-input w-full"
                 />
                 <p className="mt-1.5 px-1 text-ui-meta text-ink-3">
                   A second checkout under /workspace/.hutch/worktrees, sharing the repository. Dependencies aren't installed there yet.
@@ -1755,7 +1755,7 @@ function BranchPicker({
               }}
               placeholder="Find or create a branch"
               aria-label="Find or create a branch"
-              className="ui-field w-full border border-line-2 bg-bg pr-3.5 pl-9.5 font-mono text-ink placeholder-ink-3 focus:border-accent-line focus:outline-none"
+              className="ui-input w-full pl-9.5"
             />
           </div>
           <div role="listbox" className="max-h-[280px] overflow-auto py-1">
