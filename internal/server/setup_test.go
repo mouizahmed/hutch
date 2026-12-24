@@ -153,6 +153,19 @@ func TestFromBoxKeepsItsSourcesLimits(t *testing.T) {
 	if creds, err := v.s.store.boxCredentials("other"); err != nil || len(creds) != 0 {
 		t.Errorf("from_box holds %v, %v; its source holds nothing", creds, err)
 	}
+	// Asked for none, over the CLI's RPC too, it gets none.
+	if err := v.s.store.setBoxCredentials("work", []string{"claude"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.s.boxFork(t.Context(), mustJSON(api.ForkParams{FromBox: "work", ID: "none", Credentials: []string{}}), nil); err != nil {
+		t.Fatal(err)
+	}
+	if creds, err := v.s.store.boxCredentials("none"); err != nil || len(creds) != 0 {
+		t.Errorf("asked for no logins, from_box holds %v, %v", creds, err)
+	}
+	if err := v.s.store.setBoxCredentials("work", []string{}); err != nil {
+		t.Fatal(err)
+	}
 	body := v.call(http.MethodPost, "/v1/boxes", map[string]any{"id": "more", "from_box": "work", "credentials": []string{"claude"}}, http.StatusBadRequest)
 	if !strings.Contains(string(body), "lacks") {
 		t.Errorf("granting a login the source lacks: %s", body)

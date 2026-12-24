@@ -193,7 +193,7 @@ checkout is unchanged.`,
 					return err
 				}
 			} else if from == "" {
-				p := api.ForkParams{FromBox: fromBox, FromWorktree: fromWorktree, ID: name, Idle: idle, Credentials: cfg.List("credentials"), Profile: profile,
+				p := api.ForkParams{FromBox: fromBox, FromWorktree: fromWorktree, ID: name, Idle: idle, Credentials: append([]string{}, cfg.List("credentials")...), Profile: profile,
 					Worker: on, TTL: ttl}
 				if fromBox == "" && repo != nil {
 					p.Environment, p.Path, p.Base = repo.ID, laptopPath(repo.Root), cfg.String("base")
@@ -208,7 +208,7 @@ checkout is unchanged.`,
 					return err
 				}
 			} else {
-				if err := callOperation(ctx, sess, api.BoxFork, api.ForkParams{Source: from, ID: name, Branch: branch, VCPUs: cpus, MemMiB: memMiB, Idle: idle, Credentials: cfg.List("credentials"), Profile: profile, Worker: on, TTL: ttl}, &b, io.Discard, io.Discard); err != nil {
+				if err := callOperation(ctx, sess, api.BoxFork, api.ForkParams{Source: from, ID: name, Branch: branch, VCPUs: cpus, MemMiB: memMiB, Idle: idle, Credentials: append([]string{}, cfg.List("credentials")...), Profile: profile, Worker: on, TTL: ttl}, &b, io.Discard, io.Discard); err != nil {
 					return err
 				}
 			}

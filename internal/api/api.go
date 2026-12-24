@@ -1830,7 +1830,8 @@ type ForkParams struct {
 	ID           string `json:"id"`
 	Idle         Idle   `json:"idle"`
 	// Logins the box gets ("*": all), resolved from the environment's grants.
-	Credentials []string `json:"credentials,omitempty"`
+	// Unset (null) keeps a fork's source's; an empty list grants none.
+	Credentials []string `json:"credentials"`
 	// Profile is the credential profile they're in: empty keeps a fork's
 	// source's, or takes the environment's or the default.
 	Profile string          `json:"profile,omitempty"`
