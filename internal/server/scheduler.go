@@ -350,17 +350,13 @@ func (s *Server) checkFits(n need, requested string) error {
 		n, strings.Join(candidates, "; "))
 }
 
-// versionWorker returns a worker that can take a fork of template version v, and
+// placeVersionWorker returns a worker that can take a fork of template version v, and
 // the build to fork from. It prefers a worker of a snapshot class the version has
 // a build for, copying that build there from the bucket if the worker doesn't have
 // it. When no worker runs any of those classes, it builds the version again for
 // the class of a worker with room: the same recipe commit,
 // since snapshots don't cross classes. With requested, only that worker will do.
 // release frees the fork's reservation.
-func (s *Server) versionWorker(ctx context.Context, v api.Template, requested, box string, out io.Writer) (*workerConn, func(), string, error) {
-	return s.placeVersionWorker(ctx, v, requested, box, out, false)
-}
-
 func (s *Server) placeVersionWorker(ctx context.Context, v api.Template, requested, box string, out io.Writer, yield bool) (*workerConn, func(), string, error) {
 	n := need{memMiB: v.MemMiB, vcpus: v.VCPUs, yield: yield}
 	if err := s.checkFits(n, requested); err != nil {

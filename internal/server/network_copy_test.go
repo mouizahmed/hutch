@@ -276,22 +276,10 @@ func TestCopyRefused(t *testing.T) {
 	fork("src", "database full")
 }
 
-// Every place the server has a worker make a box. Each records the box's policy
-// by going through callForBox, and a copy of a box gets its policy from
-// forkBox. A new way of making a box fails here until it's listed, with a case
-// above if it copies one.
-func TestEveryWayOfMakingABoxIsKnown(t *testing.T) {
-	want := []string{
-		"api.go:bootBox BoxBoot", // from an image
-		"api.go:forkBox BoxFork", // copy of a box outside an environment
-		"defaulttemplate.go:buildDefaultTemplate BoxBoot",
-		"defaulttemplate.go:forkDefault BoxFork", // from the default template
-		"templates.go:bootTemplateBuild BoxBoot",
-		"templates.go:forkEnvironment BoxFork",    // from a template version
-		"templates.go:forkEnvironmentBox BoxFork", // copy of an environment box; forkBox's
-		"templates.go:templateBox BoxFork",
-		"templates.go:tryRefreshVersion BoxFork",
-	}
+// The server has a worker make a box in one place, startBox, which only makeBox
+// calls: a new way of making one is a row of its table, not another call. This
+// fails for any other BoxBoot or BoxFork.
+func TestEveryBoxIsMadeInOnePlace(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
@@ -310,36 +298,47 @@ func TestEveryWayOfMakingABoxIsKnown(t *testing.T) {
 			if !ok {
 				continue
 			}
+			site := func(what string) {
+				if s := name + ":" + fn.Name.Name + " " + what; !slices.Contains(got, s) {
+					got = append(got, s)
+				}
+			}
 			ast.Inspect(fn, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				var called string
-				if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
-					called = sel.Sel.Name
-				}
-				if called != "callForBox" && called != "Call" {
-					return true
-				}
-				for _, a := range call.Args {
-					if sel, ok := a.(*ast.SelectorExpr); ok && (sel.Sel.Name == "BoxBoot" || sel.Sel.Name == "BoxFork") {
-						site := name + ":" + fn.Name.Name + " " + sel.Sel.Name
-						if called == "Call" {
-							site += " without callForBox"
-						}
-						if !slices.Contains(got, site) {
-							got = append(got, site)
-						}
+				switch n := n.(type) {
+				case *ast.CallExpr:
+					sel, ok := n.Fun.(*ast.SelectorExpr)
+					if !ok {
+						return true
+					}
+					if sel.Sel.Name == "startBox" {
+						site("calls startBox")
+					}
+					// The operations these name make no box themselves.
+					if slices.Contains([]string{"asOp", "finish", "event"}, sel.Sel.Name) {
+						return false
+					}
+				case *ast.AssignStmt, *ast.ReturnStmt, *ast.ValueSpec:
+				case *ast.SelectorExpr:
+					if pkg, ok := n.X.(*ast.Ident); ok && pkg.Name == "api" && (n.Sel.Name == "BoxBoot" || n.Sel.Name == "BoxFork") {
+						site(n.Sel.Name)
 					}
 				}
 				return true
 			})
 		}
 	}
+	want := []string{
+		"setup.go:makeBox calls startBox",
+		"setup.go:makeBox BoxBoot", // the name finish records
+		"setup.go:makeBox BoxFork",
+		"setup.go:startBox BoxBoot",
+		"setup.go:startBox BoxFork",
+		"api.go:apiMux BoxBoot", // the RPCs' names
+		"api.go:apiMux BoxFork",
+	}
 	slices.Sort(got)
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
-		t.Errorf("ways of making a box:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		t.Errorf("BoxBoot and BoxFork:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }

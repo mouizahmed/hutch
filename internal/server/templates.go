@@ -307,75 +307,19 @@ for p in $(pgrep -u dev); do s=$(ps -o sid= -p $p | tr -d ' '); case "$keep" in 
 // first when the recipe changed) with its repositories cloned under /workspace
 // and its recipe in recipeDir.
 func (s *Server) bootTemplateBuild(ctx context.Context, environment api.Environment, p api.TemplateParams, id string, stdout, stderr io.Writer, diagnostic bool) (api.Box, *workerConn, error) {
-	// A build takes the credential profile the environment's boxes do.
-	var err error
-	if p.Credentials, err = s.grantsFor(ctx, p.Credentials, p.Profile, "", environment.ID); err != nil {
-		return api.Box{}, nil, err
+	n := &newBox{
+		row:        buildingTemplate,
+		ForkParams: api.ForkParams{ID: id, Idle: p.Idle, Allow: p.Allow, Egress: p.Egress, Domains: p.Domains, Credentials: p.Credentials, Profile: p.Profile, Worker: p.Worker},
+		vcpus:      p.VCPUs, memMiB: p.MemMiB, diskBytes: p.DiskBytes,
+		env: environment, recipe: &p,
+		meta: boxMeta{environment: environment.ID, kind: api.BoxTemplate, configVersion: environment.ConfigVersion, isolated: environment.Isolated},
 	}
-	n := need{memMiB: p.MemMiB, vcpus: p.VCPUs}
-	if err := s.checkFits(n, p.Worker); err != nil {
-		return api.Box{}, nil, err
-	}
-	w, release, err := s.placeWait(ctx, n, p.Worker, id, stderr)
-	if err != nil {
-		return api.Box{}, nil, err
-	}
-	defer release()
-	imageID := ""
+	// A diagnostic build is never the environment's template box, even while it
+	// builds.
 	if diagnostic {
-		imageID = id
+		n.meta.kind, n.imageID = api.BoxWork, id
 	}
-	img, from, err := s.buildImage(ctx, w, environment, p, stdout, imageID)
-	if err != nil {
-		return api.Box{}, nil, err
-	}
-	step(stdout, "boot %s (%d vCPU, %d MiB)", id, p.VCPUs, p.MemMiB)
-	// A box with a limited network is open while Hutch sets it up, until
-	// lockDown; the recorded policy is the locked one all along.
-	egress, domains := p.Egress, p.Domains
-	if p.Egress.Restricted() {
-		egress, domains = keys.EgressOpen, nil
-	}
-	b, err := s.callForBox(ctx, w, api.BoxBoot, api.BootParams{ID: id, Image: img, VCPUs: p.VCPUs, MemMiB: p.MemMiB, DiskBytes: p.DiskBytes, Idle: p.Idle, Allow: p.Allow, Egress: egress, Domains: domains})
-	if err != nil {
-		return b, w, s.bootFailed(w, api.BootParams{ID: id, Image: img, VCPUs: p.VCPUs, MemMiB: p.MemMiB}, err)
-	}
-	// A diagnostic build is never the environment's template box, even while it builds.
-	meta := boxMeta{environment: environment.ID, kind: api.BoxTemplate, configVersion: environment.ConfigVersion, isolated: environment.Isolated}
-	if diagnostic {
-		meta.kind = ""
-	}
-	if err := s.store.putMeta(id, meta); err != nil {
-		return b, nil, err
-	}
-	if err := s.store.setImage(id, from); err != nil {
-		return b, nil, err
-	}
-	// The record is the locked policy, not the open one the box has until
-	// lockDown.
-	if p.Egress.Restricted() {
-		if err := s.store.recordBoxNetwork(id, p.Egress, p.Domains, p.Allow, api.InboundProxy); err != nil {
-			return b, nil, err
-		}
-	}
-	if err := s.ensureTools(ctx, w, id, stdout, stderr); err != nil {
-		return b, w, err
-	}
-	if err := s.applyUserLayer(ctx, w, id, p.Credentials); err != nil {
-		return b, w, err
-	}
-	for _, r := range cloneOrder(environment.Repos) {
-		if err := s.cloneRepo(ctx, w, id, r, p.CloneURL, p.RootCommit(), stdout, stderr); err != nil {
-			return b, w, err
-		}
-	}
-	// Without a clone to make it, /workspace may not be there.
-	if len(environment.Repos) == 0 {
-		if err := s.run(ctx, w, id, api.ExecParams{User: "root", Argv: []string{"sh", "-c", "mkdir -p " + workspace + " && chown dev:dev " + workspace}}, stdout, stderr); err != nil {
-			return b, w, err
-		}
-	}
-	return b, w, s.writeRecipe(ctx, w, id, p)
+	return s.makeBox(ctx, n, stdout, stderr)
 }
 
 // lockDown gives freshly booted box b the limit on its network that p asks for,
@@ -753,41 +697,32 @@ func (s *Server) tryRefreshVersion(ctx context.Context, environment string, vers
 			return api.Template{}, err
 		}
 	}
-	w, release, source, err := s.placeVersionWorker(ctx, v, "", id, io.Discard, true)
-	if err != nil {
-		return api.Template{}, err
-	}
-	defer release()
-	if _, err := s.callForBox(ctx, w, api.BoxFork, api.ForkParams{Source: source, ID: id, Idle: p.Idle, Allow: p.Allow, Egress: p.Egress, Domains: p.Domains, FreshGuest: true}); err != nil {
-		return api.Template{}, err
-	}
 	var t api.Template
-	err = s.finish(ctx, id, api.BoxFork, func() error {
-		m := from
-		m.kind, m.version, m.verified = api.BoxTemplate, v.Version, true
-		if err := s.store.putMeta(id, m); err != nil {
-			return err
-		}
-		if err := s.store.setImage(id, v.Image); err != nil {
-			return err
-		}
-		if err := s.store.setBoxCredentials(id, logins); err != nil {
-			return err
-		}
-		// A version built with other agents gets the current ones first.
-		if agents != v.Agents {
-			if err := s.installAgents(ctx, w, id, io.Discard, io.Discard); err != nil {
+	m := from
+	m.kind, m.version, m.verified = api.BoxTemplate, v.Version, true
+	_, _, err = s.makeBox(ctx, &newBox{
+		row:        templateRefresh,
+		ForkParams: api.ForkParams{ID: id, Idle: p.Idle, Allow: p.Allow, Egress: p.Egress, Domains: p.Domains},
+		env:        e, version: v, meta: m, from: v.Image,
+		then: func(ctx context.Context, w *workerConn, _ api.Box) error {
+			if err := s.store.setBoxCredentials(id, logins); err != nil {
 				return err
 			}
-		}
-		if err := s.store.setAgents(id, agents); err != nil {
+			// A version built with other agents gets the current ones first.
+			if agents != v.Agents {
+				if err := s.installAgents(ctx, w, id, io.Discard, io.Discard); err != nil {
+					return err
+				}
+			}
+			if err := s.store.setAgents(id, agents); err != nil {
+				return err
+			}
+			// The refreshed version has v's disk, so its config is as old.
+			e.ConfigVersion = v.ConfigVersion
+			t, err = s.publishVersion(ctx, w, e, id, p, v.Version, io.Discard)
 			return err
-		}
-		// The refreshed version has v's disk, so its config is as old.
-		e.ConfigVersion = v.ConfigVersion
-		t, err = s.publishVersion(ctx, w, e, id, p, v.Version, io.Discard)
-		return err
-	})
+		},
+	}, io.Discard, io.Discard)
 	return t, err
 }
 
@@ -977,41 +912,12 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 		_, err = s.installSecrets(ctx, w, id, environment, stdout)
 		return b, err
 	}
-	if p.Credentials, err = s.grantsFor(ctx, p.Credentials, p.Profile, "", environment.ID); err != nil {
-		return nil, err
-	}
-	if err := s.forkLogins(v.Box, p.Credentials); err != nil {
-		return nil, err
-	}
-	w, release, source, err := s.versionWorker(ctx, v, p.Worker, id, stderr)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	b, err := s.callForBox(ctx, w, api.BoxFork, api.ForkParams{Source: source, ID: id, Idle: p.Idle, Allow: p.Allow, Egress: p.Egress, Domains: p.Domains, FreshGuest: true})
-	if err != nil {
-		return nil, err
-	}
-	if b.StaleGuest || s.agentsOutdated(v) {
-		b.StaleGuest = false
-		s.refreshTemplate(ctx, environment.ID, v.Version)
-	}
 	from.kind, from.version, from.isolated = api.BoxTemplate, v.Version, environment.Isolated
-	if err := s.store.putMeta(id, from); err != nil {
-		return nil, err
-	}
-	unpin()
-	if err := s.dropOtherLogins(ctx, w, id, p.Credentials); err != nil {
-		return nil, err
-	}
-	if err := s.applyUserLayer(ctx, w, id, p.Credentials); err != nil {
-		return nil, err
-	}
-	if err := s.writeRecipe(ctx, w, id, p); err != nil {
-		return nil, err
-	}
-	repos, _ := checkoutRepos(environment, v.Commits)
-	b.Branch, b.Base, err = s.templateBranches(ctx, w, id, repos, p, stderr)
+	b, _, err := s.makeBox(ctx, &newBox{
+		row:        templateFromVersion,
+		ForkParams: api.ForkParams{ID: id, Idle: p.Idle, Allow: p.Allow, Egress: p.Egress, Domains: p.Domains, Credentials: p.Credentials, Profile: p.Profile, Worker: p.Worker},
+		env:        environment, version: v, unpin: unpin, meta: from, recipe: &p,
+	}, stdout, stderr)
 	return b, err
 }
 
@@ -1068,208 +974,6 @@ func (s *Server) templateBranch(ctx context.Context, w *workerConn, id, dir, ref
 		base = ref
 	}
 	return base, nil
-}
-
-// forkEnvironment creates a box from the environment's newest template version and checks
-// out its branch in every repository. A failing on-create.sh is reported, not fatal: the box is usable.
-func (s *Server) forkEnvironment(ctx context.Context, p api.ForkParams, liveSource api.Box, stdout, stderr io.Writer) (api.Box, error) {
-	v, unpin, err := s.selectTemplate(p.Environment)
-	if err != nil {
-		return api.Box{}, err
-	}
-	defer unpin()
-	environment, err := s.store.environment(p.Environment)
-	if err != nil {
-		return api.Box{}, err
-	}
-	if environment.Isolated {
-		if err := s.checkCleanDisk(v.Box, fmt.Sprintf("template v%d of %s", v.Version, environment.Slug)); err != nil {
-			return api.Box{}, err
-		}
-	}
-	want, allow, err := s.newNetwork(ctx, environment, p.Egress, p.Domains)
-	if err != nil {
-		return api.Box{}, err
-	}
-	p.Egress, p.Domains, p.Allow = want.Mode, want.Domains, allow
-	if err := s.forkLogins(v.Box, p.Credentials); err != nil {
-		return api.Box{}, err
-	}
-	repos, skipped := checkoutRepos(environment, v.Commits)
-	if len(repos) == 0 || repos[0].Path != api.RootPath {
-		if liveSource.ID != "" {
-			return api.Box{}, rpc.Errorf(rpc.Invalid, "%s has no Git repository at %q to copy work from: fork %s's disk instead (--from %s)", environment.Slug, api.RootPath, liveSource.ID, liveSource.ID)
-		}
-		if p.Branch != "" || p.Base != "" {
-			return api.Box{}, rpc.Errorf(rpc.Invalid, "%s has no Git repository at %q to check out a branch in", environment.Slug, api.RootPath)
-		}
-	}
-	for _, r := range skipped {
-		fmt.Fprintf(stderr, "warning: %s was added after template v%d, so the box doesn't have it: rebuild the template\n", r.Repo, v.Version)
-	}
-	var work *os.File
-	if liveSource.ID != "" {
-		step(stdout, "read Git work from %s", liveSource.ID)
-		work, err = s.captureBoxWork(ctx, liveSource, p.FromWorktree, v.RootCommit())
-		if err != nil {
-			return api.Box{}, err
-		}
-		defer os.Remove(work.Name())
-		defer work.Close()
-	}
-	w, release, source, err := s.versionWorker(ctx, v, p.Worker, p.ID, stderr)
-	if err != nil {
-		return api.Box{}, err
-	}
-	defer release()
-	s.hostEnvironment(ctx, w, p.Environment)
-	uid := "b-" + randomHex(8)
-	p.FromBox, p.FromWorktree, p.Source, p.Store, p.FreshGuest = "", "", source, s.boxStore(p.Environment, uid, ""), true
-	b, err := s.callForBox(ctx, w, api.BoxFork, p)
-	if err != nil {
-		return b, err
-	}
-	if b.StaleGuest || s.agentsOutdated(v) {
-		b.StaleGuest = false
-		s.refreshTemplate(ctx, p.Environment, v.Version)
-	}
-	// Until it's on its branch, a box is no use.
-	if err := s.finish(ctx, b.ID, api.BoxFork, func() error {
-		return s.finishFork(ctx, w, environment, &b, p, v, repos, uid, work, liveSource.Base, stdout, stderr)
-	}); err != nil {
-		return api.Box{}, err
-	}
-	unpin()
-	hookCtx, cancel := context.WithTimeout(ctx, onCreateTimeout)
-	defer cancel()
-	hook := api.ExecParams{Dir: workspace, Argv: []string{"bash", "-c", `if [[ -f "$1" ]]; then
-	printf '\n==> on-create.sh\n'
-	exec bash -eo pipefail "$1"
-fi`, "bash", recipeDir + "/on-create.sh"}}
-	if err := s.run(hookCtx, w, b.ID, hook, stdout, stderr); err != nil {
-		note := ""
-		if p.Egress.Restricted() {
-			note = limitNote(p.Egress)
-		}
-		fmt.Fprintf(stderr, "warning: on-create.sh failed (%v); the box is created anyway%s\n", err, note)
-	}
-	return b, nil
-}
-
-func (s *Server) finishFork(ctx context.Context, w *workerConn, environment api.Environment, b *api.Box, p api.ForkParams, v api.Template, repos []api.EnvironmentRepo, uid string, work *os.File, liveBase string, stdout, stderr io.Writer) error {
-	m, err := s.store.meta(v.Box)
-	if err != nil {
-		return err
-	}
-	m.environment, m.kind, m.version, m.uid, m.isolated = environment.ID, api.BoxWork, v.Version, uid, environment.Isolated
-	if err := s.store.putMeta(b.ID, m); err != nil {
-		return err
-	}
-	if err := s.linkPath(ctx, w, b.ID, p.Path, stderr); err != nil {
-		return err
-	}
-	if err := s.dropOtherLogins(ctx, w, b.ID, p.Credentials); err != nil {
-		return err
-	}
-	if err := s.applyUserLayer(ctx, w, b.ID, p.Credentials); err != nil {
-		return err
-	}
-	for _, r := range repos {
-		// A source box's Git work comes with what it needs.
-		if work == nil || r.Path != api.RootPath {
-			if err := s.fetchOrigin(ctx, w, b.ID, r); err != nil {
-				return err
-			}
-		}
-		var err error
-		switch {
-		case r.Path != api.RootPath:
-			_, err = s.checkoutDir(ctx, w, b.ID, repoDir(r.Path), "hutch/"+b.ID, r.Ref, stderr)
-		case work != nil:
-			b.Branch, b.Base, err = s.applyBoxWork(ctx, w, b.ID, liveBase, work)
-		case p.Branch != "":
-			step(stdout, "your changes")
-			b.Branch, b.Base, err = s.takeOverBranch(ctx, w, b.ID, p, stderr)
-		default:
-			b.Branch, b.Base, err = s.checkoutBranch(ctx, w, b.ID, "hutch/"+b.ID, cmp.Or(p.Base, r.Ref), stderr)
-		}
-		if err != nil {
-			if r.Path != api.RootPath {
-				err = fmt.Errorf("%s: %w", r.Path, err)
-			}
-			return err
-		}
-	}
-	return nil
-}
-
-// forkEnvironmentBox forks a box in an environment. The fork is an environment box too: it
-// has the source's environment, base and template version, is stored in the bucket
-// under its own uid, and starts its own branch (p.Branch, else hutch/<id>) from
-// where the source's work stands, uncommitted changes included.
-func (s *Server) forkEnvironmentBox(ctx context.Context, w *workerConn, src api.Box, p api.ForkParams, stderr io.Writer) (api.Box, error) {
-	branch := p.Branch
-	if branch == "" {
-		branch = "hutch/" + p.ID
-	}
-	if strings.HasPrefix(branch, "-") {
-		return api.Box{}, rpc.Errorf(rpc.Invalid, "invalid branch name %q", branch)
-	}
-	m, err := s.store.meta(src.ID)
-	if err != nil {
-		return api.Box{}, err
-	}
-	environment, err := s.store.environment(src.Environment)
-	if err != nil && rpc.KindOf(err) != rpc.NotFound {
-		return api.Box{}, err
-	}
-	s.hostEnvironment(ctx, w, src.Environment)
-	uid := "b-" + randomHex(8)
-	p.Branch, p.Store = "", s.boxStore(src.Environment, uid, "")
-	b, err := s.callForBox(ctx, w, api.BoxFork, p)
-	if err != nil {
-		return b, err
-	}
-	path := p.Path
-	if path == "" {
-		path = src.Path
-	}
-	err = s.finish(ctx, b.ID, api.BoxFork, func() error {
-		m.uid, m.isolated = uid, environment.Isolated
-		if err := s.store.putMeta(b.ID, m); err != nil {
-			return err
-		}
-		if err := s.linkPath(ctx, w, b.ID, path, stderr); err != nil {
-			return err
-		}
-		if err := s.dropOtherLogins(ctx, w, b.ID, p.Credentials); err != nil {
-			return err
-		}
-		if err := s.applyUserLayer(ctx, w, b.ID, p.Credentials); err != nil {
-			return err
-		}
-		repos, _ := checkoutRepos(environment, m.commits)
-		for _, r := range repos {
-			base := ""
-			if r.Path == api.RootPath {
-				base = src.Base
-			}
-			base, err := s.branchFork(ctx, w, b.ID, repoDir(r.Path), branch, base, stderr)
-			if err != nil {
-				return err
-			}
-			if r.Path == api.RootPath {
-				if err := s.store.setBoxGit(b.ID, branch, base); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return api.Box{}, err
-	}
-	return s.store.box(b.ID)
 }
 
 // branchFork puts a fork's checkout at dir on its own branch at the commit it

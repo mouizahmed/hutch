@@ -324,6 +324,10 @@ func (s *Server) boxResize(ctx context.Context, params json.RawMessage, out *rpc
 		return nil, err
 	}
 	stdout, stderr := out.Writers()
+	return s.resize(ctx, p, stdout, stderr)
+}
+
+func (s *Server) resize(ctx context.Context, p api.ResizeParams, stdout, stderr io.Writer) (any, error) {
 	// Held until the size is changed; the move or wake that follows takes it.
 	unlock := sync.OnceFunc(s.waitMove(p.ID, stderr))
 	defer unlock()
