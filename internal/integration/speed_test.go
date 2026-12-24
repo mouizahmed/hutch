@@ -146,8 +146,7 @@ func TestSpeed(t *testing.T) {
 	// changed, 16 MB of it here.
 	save, held := int64(256), 384
 	if backend == "gvisor" {
-		// Holding more, a 1 GB box can't be saved at all (TestInputs has that).
-		save, held = 1024, 192
+		save = 1024
 	}
 	limits := map[string]cost{
 		"create":       {time: 2 * time.Minute, hutchdMB: 128, diskMB: 512},
