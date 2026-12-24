@@ -123,6 +123,9 @@ type Box struct {
 	StaleGuest bool `json:"-"`
 	// Uploaded is the generation the bucket last stored.
 	Uploaded int `json:"uploaded,omitempty"`
+	// RefFrom is the manifest a copy's upload reference was taken from, its
+	// source's, until the copy has uploaded one of its own.
+	RefFrom string `json:"ref_from,omitempty"`
 	// Checkpointed is when the box's state was last captured: a snapshot, or the start
 	// from one.
 	Checkpointed time.Time `json:"checkpointed,omitzero"`

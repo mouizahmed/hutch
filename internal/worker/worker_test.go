@@ -418,7 +418,7 @@ func TestForkCopiesRunningBoxCheckpoint(t *testing.T) {
 				if err := w.save(src); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := w.copyFromSnapshot("src", "fork", func(*Box) bool { return true }); err != nil {
+				if _, err := w.copyFromSnapshot("src", "fork", src.Store, func(*Box) bool { return true }); err != nil {
 					t.Fatalf("fork of a running box: %v", err)
 				}
 				want := append(base, "rootfs.ext4")

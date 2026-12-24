@@ -69,6 +69,15 @@ func (w *Worker) Upload(ctx context.Context, id string, s *durable.Store, k dura
 			ref = nil
 		}
 	}
+	// A copy reuses its source's chunks, which garbage collection keeps only while
+	// the source's manifest is there. Without it, every chunk is read and checked.
+	if b.RefFrom != "" {
+		if _, err := s.Bucket.Head(ctx, b.RefFrom); errors.Is(err, bucket.ErrNotFound) {
+			ref = nil
+		} else if err != nil {
+			return st, err
+		}
+	}
 	m := &durable.Manifest{Created: time.Now().UTC(), Files: map[string]*durable.File{},
 		Box: &durable.BoxInfo{Image: b.Image, VCPUs: b.VCPUs, MemMiB: b.MemMiB, FCVersion: b.FCVersion, GVisor: b.GVisor, GVisorFeatures: b.GVisorFeatures, GuestToken: b.Token, GuestProto: b.GuestProto, Class: b.Class,
 			IdleTimeout: b.Idle.Timeout, CPUThreshold: b.Idle.CPUThreshold, Allow: b.Allow, Egress: b.Egress, Domains: b.Domains}}
@@ -97,6 +106,16 @@ func (w *Worker) Upload(ctx context.Context, id string, s *durable.Store, k dura
 	// Already there: an earlier attempt stored it before failing to record that.
 	if err := s.PutManifest(ctx, k, name, m); err != nil && !errors.Is(err, bucket.ErrExists) {
 		return st, err
+	}
+	// Looked at again now the copy's own manifest holds the chunks: a source
+	// removed meanwhile may have had them collected. A worker that reaches the
+	// bucket through the lead can't delete, but the lead checked every chunk of
+	// the manifest it wrote.
+	if ref != nil && b.RefFrom != "" {
+		if _, err := s.Bucket.Head(ctx, b.RefFrom); err != nil {
+			s.Bucket.Delete(ctx, name)
+			return st, fmt.Errorf("upload %s: the box it was copied from went away, so it uploads again: %w", id, err)
+		}
 	}
 	data, _ := json.Marshal(m)
 	if err := os.WriteFile(filepath.Join(work, "manifest.json"), data, 0o600); err != nil {
@@ -200,7 +219,7 @@ func (w *Worker) finishUpload(id, work string, uploaded *Box) error {
 	if err := os.Rename(work, ref); err != nil {
 		return err
 	}
-	b.Uploaded = uploaded.Generation
+	b.Uploaded, b.RefFrom = uploaded.Generation, ""
 	return w.save(b)
 }
 
