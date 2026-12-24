@@ -79,6 +79,9 @@ func (s *Server) boxWorker(ctx context.Context, b api.Box) (*workerConn, api.Box
 	msg := fmt.Sprintf("restored on %s from snapshot %d after worker %s was lost", w.id, gen, b.Worker)
 	s.store.event(b.ID, "moved", msg)
 	log.Printf("%s: %s", b.ID, msg)
+	if err := s.syncNetwork(ctx, w, b.ID); err != nil {
+		return nil, b, err
+	}
 	nb.Environment, nb.Kind, nb.Branch, nb.Base, nb.UID, nb.Owner = b.Environment, b.Kind, b.Branch, b.Base, b.UID, claimed.Owner
 	return w, nb, nil
 }
@@ -207,13 +210,18 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 				s.store.event(b.ID, "adopted", fmt.Sprintf("without the environment %s it claimed: no snapshot of it in that environment", ns))
 				b.Environment, ns = "", ""
 			}
+			// The lead didn't make it, so its policy is the worker's word.
+			b.Worker = w.id
+			err := s.store.putBox(b)
+			if err == nil {
+				err = s.store.adoptBoxNetwork(b)
+			}
+			if err != nil {
+				log.Printf("worker %s: adopt %s: %v", w.id, b.ID, err)
+				keep = append(keep, b)
+				continue
+			}
 			if ns != "" {
-				b.Worker = w.id
-				if err := s.store.putBox(b); err != nil {
-					log.Printf("worker %s: adopt %s: %v", w.id, b.ID, err)
-					keep = append(keep, b)
-					continue
-				}
 				s.store.putMeta(b.ID, boxMeta{environment: b.Environment, uid: b.UID})
 				s.store.setOwner(b.ID, b.Owner)
 			}
@@ -279,6 +287,17 @@ func (s *Server) returned(ctx context.Context, w *workerConn, b api.Box) (api.Bo
 		return nb, err
 	}
 	if err := s.store.putMeta(name, boxMeta{environment: b.Environment, uid: uid}); err != nil {
+		return nb, err
+	}
+	// It's the same box's copy, so what the lead holds for the box is its too.
+	// A removed box's record went with it: then it's adopted as the worker has it.
+	var err error
+	if egress, domains, inbound := s.store.boxNetwork(b.ID); egress != "" {
+		err = s.store.recordBoxNetwork(name, egress, domains, s.store.boxAllow(b.ID), inbound)
+	} else {
+		err = s.store.adoptBoxNetwork(nb)
+	}
+	if err != nil {
 		return nb, err
 	}
 	return nb, nil

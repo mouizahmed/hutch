@@ -70,8 +70,11 @@ type Server struct {
 	started    time.Time // when this hutchd started, which no backup can predate
 	gcMu       sync.Mutex
 	moving     keyedMutex // box ID, held while a box moves off a lost worker
-	claiming   sync.Map   // claim key → true, while a move of this process holds the claim
-	copying    keyedMutex // "<version>@<worker>", held while a template copies there
+	// networks is held while a box's network policy is changed, or read to be
+	// sent to its worker, so an older one never follows a newer one.
+	networks keyedMutex // box ID
+	claiming sync.Map   // claim key → true, while a move of this process holds the claim
+	copying  keyedMutex // "<version>@<worker>", held while a template copies there
 
 	templateRemoval keyedMutex     // environment ID, held while template versions are selected or removed
 	templateNumber  keyedMutex     // environment ID, held while a new template version is numbered and published
@@ -526,6 +529,8 @@ func (s *Server) attach(ctx context.Context, id, name string, conn net.Conn, lin
 	s.pushKeys(ctx, w)
 	s.changed()
 	log.Printf("worker %s (%s) connected: %s, %d boxes", id, info.Name, info.Class, len(info.Boxes))
+	// After w is registered: a change made from now on reaches it itself.
+	go s.syncNetworks(ctx, w, info.Boxes)
 	go s.pruneAll(ctx)
 	go s.resolveClaims(ctx, id)
 	go s.pushMissedGitHub(ctx, id)
@@ -709,6 +714,12 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 				br.Box.Worker = workerID
 				if err := s.store.putBox(br.Box); err != nil {
 					return nil, err
+				}
+				// A box first heard of here needs a policy to be run again.
+				if err != nil {
+					if err := s.store.adoptBoxNetwork(br.Box); err != nil {
+						return nil, err
+					}
 				}
 				if err == nil && prev.State != br.Box.State {
 					s.store.event(br.Box.ID, "state", string(br.Box.State))

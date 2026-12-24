@@ -14,6 +14,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/bucket"
 	"github.com/mouizahmed/hutch/internal/durable"
+	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/link"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
@@ -40,6 +41,7 @@ func serveWorker(t *testing.T, s *Server, id string, info api.Worker, mux rpc.Mu
 			mux[m] = ok
 		}
 	}
+	fakeNetwork(s, mux)
 	go rpc.Serve(t.Context(), srv, mux, nil)
 	if err := s.store.ensureWorker(id, info.Name); err != nil {
 		t.Fatal(err)
@@ -52,6 +54,17 @@ func serveWorker(t *testing.T, s *Server, id string, info api.Worker, mux rpc.Mu
 	s.mu.Unlock()
 }
 
+// fakeNetwork answers box.network as a worker does, with the box as the lead
+// has it, unless mux answers it itself.
+func fakeNetwork(s *Server, mux rpc.Mux) {
+	if mux[api.BoxNetwork] == nil {
+		mux[api.BoxNetwork] = rpc.Typed(func(_ context.Context, p api.NetworkParams, _ *rpc.Out) (any, error) {
+			b, _ := s.store.box(p.ID)
+			return b, nil
+		})
+	}
+}
+
 // storedBox is a box asleep on worker with generation gen in the bucket.
 func storedBox(t *testing.T, s *Server, mem *bucket.Mem, id, worker string, gen int) *api.Store {
 	t.Helper()
@@ -59,6 +72,9 @@ func storedBox(t *testing.T, s *Server, mem *bucket.Mem, id, worker string, gen 
 		t.Fatal(err)
 	}
 	if err := s.store.putMeta(id, boxMeta{environment: "p", uid: "b-" + id}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.recordBoxNetwork(id, keys.EgressOpen, nil, nil, api.InboundProxy); err != nil {
 		t.Fatal(err)
 	}
 	store := s.boxStore("p", "b-"+id, "")

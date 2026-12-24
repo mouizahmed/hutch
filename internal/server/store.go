@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -175,7 +176,8 @@ CREATE TABLE IF NOT EXISTS box_network (
 	box_id  TEXT PRIMARY KEY REFERENCES boxes(id) ON DELETE CASCADE,
 	egress  TEXT NOT NULL DEFAULT '',
 	domains TEXT NOT NULL DEFAULT '[]',
-	inbound TEXT NOT NULL DEFAULT 'proxy'
+	inbound TEXT NOT NULL DEFAULT 'proxy',
+	allow   TEXT NOT NULL DEFAULT '[]' -- network.allow
 );
 -- When the lead removes a box that was created with a ttl.
 CREATE TABLE IF NOT EXISTS box_expiry (
@@ -1740,9 +1742,45 @@ func (s *store) setBoxNetwork(id string, egress keys.EgressMode, domains []strin
 		inbound = api.InboundProxy
 	}
 	_, err = s.exec(
-		`INSERT OR REPLACE INTO box_network (box_id, egress, domains, inbound) VALUES (?, ?, ?, ?)`,
+		`INSERT INTO box_network (box_id, egress, domains, inbound) VALUES (?, ?, ?, ?)
+		ON CONFLICT(box_id) DO UPDATE SET egress = excluded.egress, domains = excluded.domains, inbound = excluded.inbound`,
 		id, egress, string(domRaw), inbound,
 	)
+	return err
+}
+
+// boxAllow is a box's network.allow.
+func (s *store) boxAllow(id string) (allow []string) {
+	var raw string
+	if s.db.QueryRow(`SELECT allow FROM box_network WHERE box_id = ?`, id).Scan(&raw) == nil {
+		_ = json.Unmarshal([]byte(raw), &allow)
+	}
+	return allow
+}
+
+// recordBoxNetwork records a box's whole policy: every box has one from when
+// it's made, and the lead's is the one the box runs with.
+func (s *store) recordBoxNetwork(id string, egress keys.EgressMode, domains, allow []string, inbound api.InboundMode) error {
+	return s.writeBoxNetwork("INSERT OR REPLACE", id, egress, domains, allow, inbound)
+}
+
+// adoptBoxNetwork records the policy a worker reports for a box the lead didn't
+// make, leaving one already recorded.
+func (s *store) adoptBoxNetwork(b api.Box) error {
+	return s.writeBoxNetwork("INSERT OR IGNORE", b.ID, cmp.Or(b.Egress, keys.EgressOpen), b.Domains, b.Allow, api.InboundProxy)
+}
+
+func (s *store) writeBoxNetwork(insert, id string, egress keys.EgressMode, domains, allow []string, inbound api.InboundMode) error {
+	domRaw, err := json.Marshal(append([]string{}, domains...))
+	if err != nil {
+		return err
+	}
+	allowRaw, err := json.Marshal(append([]string{}, allow...))
+	if err != nil {
+		return err
+	}
+	_, err = s.exec(insert+` INTO box_network (box_id, egress, domains, inbound, allow) VALUES (?, ?, ?, ?, ?)`,
+		id, egress, string(domRaw), cmp.Or(inbound, api.InboundProxy), string(allowRaw))
 	return err
 }
 

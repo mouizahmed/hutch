@@ -199,6 +199,9 @@ func githubBox(t *testing.T, s *Server, id, environment string, state api.BoxSta
 	if err := s.store.setBoxCredentials(id, creds); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.store.recordBoxNetwork(id, keys.EgressOpen, nil, nil, api.InboundProxy); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // swapped is a placeholder as the keys proxy sends it on from box: the real

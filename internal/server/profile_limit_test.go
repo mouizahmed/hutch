@@ -16,6 +16,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/mcpserver"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
@@ -100,6 +101,9 @@ func newLimitServer(t *testing.T) *limitServer {
 		}
 		if err == nil {
 			err = s.store.setBoxCredentials(id, append([]string{}, creds...))
+		}
+		if err == nil {
+			err = s.store.recordBoxNetwork(id, keys.EgressOpen, nil, nil, api.InboundProxy)
 		}
 		if err != nil {
 			t.Fatal(err)

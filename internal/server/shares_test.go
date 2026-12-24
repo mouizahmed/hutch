@@ -17,6 +17,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/wire"
 )
@@ -93,6 +94,9 @@ func newShareEnv(t *testing.T, dir string) *shareEnv {
 			t.Fatal(err)
 		}
 		if err := s.store.putMeta(b.ID, boxMeta{environment: b.Environment, kind: b.Kind}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.store.recordBoxNetwork(b.ID, keys.EgressOpen, nil, nil, api.InboundProxy); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -339,7 +343,7 @@ func TestShareRefusedWhileInboundLocked(t *testing.T) {
 	if status, _ := get(t, b, res.URL); status != http.StatusOK {
 		t.Fatalf("open = %d", status)
 	}
-	if err := e.s.store.setBoxNetwork("box-a", "", nil, api.InboundLocked); err != nil {
+	if err := e.s.store.setBoxNetwork("box-a", keys.EgressOpen, nil, api.InboundLocked); err != nil {
 		t.Fatal(err)
 	}
 	if status, body := e.call(t, e.admin, http.MethodPost, "/v1/boxes/box-a/ports/3000/shares", ""); status != http.StatusForbidden || !strings.Contains(body, "inbound_locked") {

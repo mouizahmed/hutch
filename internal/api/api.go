@@ -651,6 +651,8 @@ type Box struct {
 	Egress  keys.EgressMode `json:"egress,omitempty"`
 	Domains []string        `json:"domains,omitempty"`
 	Inbound InboundMode     `json:"inbound,omitempty"`
+	// Allow, from a worker, is the box's network.allow.
+	Allow []string `json:"allow,omitempty"`
 	// Expires is when the lead removes the box, running or asleep, with its
 	// snapshots (set by a ttl at creation).
 	Expires *time.Time `json:"expires,omitempty"`
@@ -2143,6 +2145,7 @@ type NetworkParams struct {
 	ID      string          `json:"id"`
 	Egress  keys.EgressMode `json:"egress"`
 	Domains []string        `json:"domains,omitempty"`
+	Allow   []string        `json:"allow,omitempty"` // network.allow
 }
 
 type Snapshot struct {

@@ -158,7 +158,8 @@ func toAPI(w *worker.Worker, b *worker.Box) api.Box {
 		state = api.BoxCrashed
 	}
 	ab := api.Box{ID: b.ID, State: state, Image: b.Image, VCPUs: b.VCPUs, MemMiB: b.MemMiB,
-		Generation: b.Generation, Uploaded: b.Uploaded, Class: b.Class, ReachIP: b.ReachIP(), Created: b.Created, StaleGuest: b.StaleGuest}
+		Generation: b.Generation, Uploaded: b.Uploaded, Class: b.Class, ReachIP: b.ReachIP(), Created: b.Created, StaleGuest: b.StaleGuest,
+		Egress: b.Egress, Domains: b.Domains, Allow: b.Allow}
 	if b.Store != nil {
 		ab.Owner, ab.Environment, ab.UID = b.Store.Owner, b.Store.Environment, path.Base(b.Store.Prefix)
 	}
@@ -316,7 +317,7 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 		api.BoxWake:     byID(w.Wake),
 		api.BoxSnapshot: byID(w.Checkpoint),
 		api.BoxNetwork: rpc.Typed(func(_ context.Context, p api.NetworkParams, _ *rpc.Out) (any, error) {
-			b, err := w.SetNetwork(p.ID, p.Egress, p.Domains)
+			b, err := w.SetNetwork(p.ID, p.Egress, p.Domains, p.Allow)
 			if err != nil {
 				return nil, err
 			}

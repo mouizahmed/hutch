@@ -139,6 +139,7 @@ func (s *Server) enrichBox(b api.Box) api.Box {
 		b.Domains = domains
 	}
 	b.Inbound = inbound
+	b.Allow = s.store.boxAllow(b.ID)
 	b.Profile = s.boxProfile(b.ID)
 	if a, login, err := s.boxGitHub(b.ID); err == nil && a != nil && login {
 		b.GitHub = a.Login
@@ -569,10 +570,10 @@ func (s *Server) httpBoxNetworkGet(w http.ResponseWriter, r *http.Request, _ *ap
 	}
 	egress, domains, inbound := s.store.boxNetwork(id)
 	source := map[string]string{"egress": "default", "domains": "default", "inbound": "default"}
-	if egress != "" {
+	// Every new box has its policy recorded, so open is still the default.
+	egress = cmp.Or(egress, keys.EgressOpen)
+	if egress != keys.EgressOpen {
 		source["egress"] = "box"
-	} else {
-		egress = keys.EgressOpen
 	}
 	if len(domains) > 0 {
 		source["domains"] = "box"
@@ -582,7 +583,9 @@ func (s *Server) httpBoxNetworkGet(w http.ResponseWriter, r *http.Request, _ *ap
 	}
 	applied := "on_wake"
 	if b.State == api.BoxRunning {
-		applied = "live"
+		if _, err := s.worker(b.Worker); err == nil {
+			applied = "live"
+		}
 	}
 	if domains == nil {
 		domains = []string{}
@@ -597,8 +600,9 @@ type networkPatchHTTPRequest struct {
 }
 
 // networkHTTPResponse is a box's network settings. Source says, per setting,
-// whether the box set it or it is the default; Applied is live when a running
-// box has them now, on_wake when they take effect at its next wake.
+// whether the box has its own or it is the default; Applied is live when a
+// running box has them now, on_wake when they take effect before it next runs
+// (or, for a running box whose machine can't be reached, when that reconnects).
 type networkHTTPResponse struct {
 	ID          string            `json:"id"`
 	Egress      keys.EgressMode   `json:"egress"`
@@ -638,6 +642,11 @@ func (s *Server) httpBoxNetworkPatch(w http.ResponseWriter, r *http.Request, _ *
 		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
 		return
 	}
+	// A change to inbound alone must not make up an outbound policy.
+	if curEgress == "" && req.Egress == nil {
+		writeErr(w, noNetworkRecord(id))
+		return
+	}
 	if mode == "" {
 		mode = keys.EgressOpen
 	}
@@ -661,20 +670,61 @@ func (s *Server) httpBoxNetworkPatch(w http.ResponseWriter, r *http.Request, _ *
 		Source: map[string]string{"egress": "box", "domains": "box", "inbound": "box"}, LoginsHosts: s.grantedLoginHosts(id), Applied: applied})
 }
 
-// applyBoxNetwork sets a box's network policy, live on a running box and else
-// for its next wake.
+// applyBoxNetwork sets a box's network policy, on its worker if that can be
+// reached: live on a running box. One that can't be reached is sent it later
+// (syncNetwork).
 func (s *Server) applyBoxNetwork(ctx context.Context, b api.Box, mode keys.EgressMode, domains []string, inbound api.InboundMode) (applied string, err error) {
+	defer s.networks.lock(b.ID)()
 	applied = "on_wake"
-	if b.State == api.BoxRunning {
-		if wk, err := s.workerFor(b.ID); err == nil {
-			var updated api.Box
-			if err := rpc.Call(ctx, wk.sess, api.BoxNetwork, api.NetworkParams{ID: b.ID, Egress: mode, Domains: domains}, &updated); err != nil {
-				return "", err
-			}
+	if wk, err := s.workerFor(b.ID); err == nil {
+		var updated api.Box
+		if err := rpc.Call(ctx, wk.sess, api.BoxNetwork, api.NetworkParams{ID: b.ID, Egress: mode, Domains: domains, Allow: s.store.boxAllow(b.ID)}, &updated); err != nil {
+			return "", err
+		}
+		// It may have woken since b was read.
+		if updated.State == api.BoxRunning {
 			applied = "live"
 		}
 	}
 	return applied, s.store.setBoxNetwork(b.ID, mode, domains, inbound)
+}
+
+// noNetworkRecord is the error of a box the lead has no policy for, which
+// every box it makes or adopts has: it isn't run on a guess.
+func noNetworkRecord(id string) error {
+	return rpc.Errorf(rpc.Conflict, "%s has no recorded network policy, so it isn't run: remove it (hutch rm %s) and make it again", id, id)
+}
+
+// syncNetwork sends a box's recorded network policy to the worker that has it.
+func (s *Server) syncNetwork(ctx context.Context, w *workerConn, id string) error {
+	defer s.networks.lock(id)()
+	egress, domains, _ := s.store.boxNetwork(id)
+	if egress == "" {
+		return noNetworkRecord(id)
+	}
+	if err := rpc.Call(ctx, w.sess, api.BoxNetwork, api.NetworkParams{ID: id, Egress: egress, Domains: domains, Allow: s.store.boxAllow(id)}, nil); err != nil {
+		return fmt.Errorf("set the network policy of %s: %w", id, err)
+	}
+	return nil
+}
+
+// syncNetworks brings a worker that just connected up to date with the changes
+// it missed. A running box that can't be given its policy is put to sleep, as
+// waking it sets the policy first.
+func (s *Server) syncNetworks(ctx context.Context, w *workerConn, boxes []api.Box) {
+	for _, b := range boxes {
+		if cur, err := s.store.box(b.ID); err != nil || cur.Worker != w.id {
+			continue
+		}
+		err := s.syncNetwork(ctx, w, b.ID)
+		if err == nil || b.State != api.BoxRunning {
+			continue
+		}
+		s.store.event(b.ID, "network", fmt.Sprintf("put to sleep: %v", err))
+		if _, err := s.callForBox(ctx, w, api.BoxSleep, api.IDParams{ID: b.ID}); err != nil {
+			log.Printf("worker %s: %s runs without its network policy and can't be put to sleep: %v", w.id, b.ID, err)
+		}
+	}
 }
 
 // ── Fork (`POST /v1/boxes/{id}/fork`) ───────────────────────────────────────

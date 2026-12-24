@@ -120,9 +120,15 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 	if awake || o.mode == moveQueuedWake {
 		release()
 		release = func() {}
+		// The wake sends the box's network policy first.
 		if _, err := s.awake(ctx, id); err != nil {
 			return r, fmt.Errorf("moved, but waking failed: %w", err)
 		}
+		return r, nil
+	}
+	// The restored copy has the policy its snapshot was saved with.
+	if err := s.syncNetwork(ctx, w, id); err != nil {
+		return r, fmt.Errorf("moved, but %w", err)
 	}
 	return r, nil
 }

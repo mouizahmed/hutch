@@ -340,8 +340,12 @@ func (s *Server) bootTemplateBuild(ctx context.Context, environment api.Environm
 	if err := s.store.setImage(id, from); err != nil {
 		return b, nil, err
 	}
-	if err := s.recordIsolation(environment, id, p.Egress, p.Domains); err != nil {
-		return b, nil, err
+	// An isolated box's record is the locked policy, not the open one it has
+	// until lockDown.
+	if environment.Isolated {
+		if err := s.store.recordBoxNetwork(id, p.Egress, p.Domains, p.Allow, api.InboundProxy); err != nil {
+			return b, nil, err
+		}
 	}
 	if err := s.ensureTools(ctx, w, id, stdout, stderr); err != nil {
 		return b, w, err
@@ -361,14 +365,6 @@ func (s *Server) bootTemplateBuild(ctx context.Context, environment api.Environm
 		}
 	}
 	return b, w, s.writeRecipe(ctx, w, id, p)
-}
-
-// recordIsolation records the network policy an isolated environment's box has.
-func (s *Server) recordIsolation(environment api.Environment, box string, egress keys.EgressMode, domains []string) error {
-	if !environment.Isolated {
-		return nil
-	}
-	return s.store.setBoxNetwork(box, egress, domains, api.InboundProxy)
 }
 
 // lockDown gives an isolated environment's freshly booted box b the network
@@ -989,9 +985,6 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 		return nil, err
 	}
 	unpin()
-	if err := s.recordIsolation(environment, id, p.Egress, p.Domains); err != nil {
-		return nil, err
-	}
 	if err := s.dropOtherLogins(ctx, w, id, p.Credentials); err != nil {
 		return nil, err
 	}
@@ -1147,9 +1140,6 @@ func (s *Server) finishFork(ctx context.Context, w *workerConn, environment api.
 	if err := s.store.putMeta(b.ID, m); err != nil {
 		return err
 	}
-	if err := s.recordIsolation(environment, b.ID, p.Egress, p.Domains); err != nil {
-		return err
-	}
 	if err := s.linkPath(ctx, w, b.ID, p.Path, stderr); err != nil {
 		return err
 	}
@@ -1219,9 +1209,6 @@ func (s *Server) forkEnvironmentBox(ctx context.Context, w *workerConn, src api.
 	err = s.finish(ctx, b.ID, api.BoxFork, func() error {
 		m.uid, m.isolated = uid, environment.Isolated
 		if err := s.store.putMeta(b.ID, m); err != nil {
-			return err
-		}
-		if err := s.recordIsolation(environment, b.ID, p.Egress, p.Domains); err != nil {
 			return err
 		}
 		if err := s.linkPath(ctx, w, b.ID, path, stderr); err != nil {

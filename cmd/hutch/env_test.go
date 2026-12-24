@@ -144,7 +144,7 @@ func testMachine(t *testing.T) {
 			return b, nil
 		}),
 		api.BoxNetwork: rpc.Typed(func(_ context.Context, p api.NetworkParams, _ *rpc.Out) (any, error) {
-			return api.Box{ID: p.ID}, nil
+			return api.Box{ID: p.ID, State: api.BoxRunning}, nil
 		}),
 		api.BoxThreadOp: rpc.Typed(func(_ context.Context, p api.ThreadOpParams, _ *rpc.Out) (any, error) {
 			return &guestproto.ThreadStatus{N: 1}, nil

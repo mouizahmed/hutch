@@ -14,6 +14,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/bucket"
 	"github.com/mouizahmed/hutch/internal/durable"
+	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -160,6 +161,9 @@ func storedAnywhere(t *testing.T, s *Server, mem *bucket.Mem, id, worker string,
 		t.Fatal(err)
 	}
 	if err := s.store.putMeta(id, boxMeta{uid: "b-" + id}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.recordBoxNetwork(id, keys.EgressOpen, nil, nil, api.InboundProxy); err != nil {
 		t.Fatal(err)
 	}
 	store := s.boxStore("", "b-"+id, "")

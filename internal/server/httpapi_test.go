@@ -92,6 +92,7 @@ func serveWorkerWithStreams(t *testing.T, s *Server, id string, info api.Worker,
 			return api.Box{ID: p.ID, State: "running", Image: src.Image, VCPUs: src.VCPUs, MemMiB: src.MemMiB, Created: time.Now().UTC()}, nil
 		}
 	}
+	fakeNetwork(s, mux)
 	go rpc.Serve(t.Context(), srv, mux, streams)
 	if err := s.store.ensureWorker(id, info.Name); err != nil {
 		t.Fatal(err)
