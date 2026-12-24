@@ -8,6 +8,7 @@ package integration
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -76,19 +77,24 @@ func TestSettingsCovered(t *testing.T) {
 	}
 }
 
-// listener serves on a private address of the machine, which a box reaches only
-// when network.allow names it.
+// listener serves on a private address that isn't the machine's own, in a
+// network namespace of its own, which a box reaches only when network.allow
+// names it.
 func listener(t *testing.T) string {
 	t.Helper()
-	ip := strings.Fields(remote(t, "hostname", "-I"))[0]
-	unit := fmt.Sprintf("hutch-suite-listen-%d", os.Getpid())
-	remote(t, "systemd-run", "--unit", unit, "python3", "-m", "http.server", "18555", "--bind", ip, "--directory", "/tmp")
+	const ns, addr = "hutch-suite", "10.231.0.2"
+	remote(t, "sh", "-c", quoteRemote("ip netns add "+ns+" && ip link add hsuite0 type veth peer name hsuite1 netns "+ns+
+		" && ip addr add 10.231.0.1/24 dev hsuite0 && ip link set hsuite0 up && ip -n "+ns+" addr add "+addr+"/24 dev hsuite1 && ip -n "+ns+" link set hsuite1 up && ip -n "+ns+" route add default via 10.231.0.1"+
+		" && systemd-run --quiet --unit "+ns+" --collect ip netns exec "+ns+" python3 -m http.server 18555 --bind "+addr+" --directory /tmp"))
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		exec.CommandContext(ctx, "ssh", os.Getenv("HUTCH_MACHINE"), "sudo", "systemctl", "stop", unit).Run()
+		out, err := exec.CommandContext(ctx, "ssh", os.Getenv("HUTCH_MACHINE"), "sudo sh -c 'systemctl stop "+ns+"; ip netns del "+ns+"'").CombinedOutput()
+		if err != nil {
+			t.Errorf("remove the listener: %v: %s", err, out)
+		}
 	})
-	return net.JoinHostPort(ip, "18555")
+	return net.JoinHostPort(addr, "18555")
 }
 
 func TestEnvironmentSettings(t *testing.T) {
@@ -104,7 +110,7 @@ func TestEnvironmentSettings(t *testing.T) {
 	e.mustPublish("")
 	testBranch, _, _ := strings.Cut(remoteRef(t, "refs/heads/test"), "\t")
 	reach := func(id string) (string, error) {
-		return sh(id, fmt.Sprintf("curl -s -o /dev/null -w '%%{http_code}' -m 5 http://%s/ || true", target))
+		return sh(id, fmt.Sprintf("curl --noproxy '*' -s -o /dev/null -w '%%{http_code}' -m 5 http://%s/ || true", target))
 	}
 
 	check := func(way, id string, names ...string) {
@@ -184,7 +190,8 @@ func TestEnvironmentSettings(t *testing.T) {
 	// A copy keeps its source's size, disk and allowed targets; the source is
 	// the CLI's box, which has them.
 	if source := made["template/cli"]; source != "" {
-		for way, make := range map[string]func(box string) error{
+		s.must("POST", "/v1/boxes/"+source+"/snapshot", nil, nil)
+		copies := map[string]func(box string) error{
 			"fork/v1": func(box string) error {
 				return s.v1("POST", "/v1/boxes/"+source+"/fork", map[string]any{"name": box}, nil)
 			},
@@ -199,13 +206,15 @@ func TestEnvironmentSettings(t *testing.T) {
 				_, err := s.cli("new", "--from", source, "--name", box, "--cmd", "sleep 600")
 				return err
 			},
-		} {
+		}
+		for _, way := range slices.Sorted(maps.Keys(copies)) {
+			make := copies[way]
 			if box := create(way, make); box != "" {
 				check(way, box, "size", "network.allow")
 				removeBox(t, box)
 			}
 		}
-		for way, make := range map[string]func(box string) error{
+		works := map[string]func(box string) error{
 			"work/v1": func(box string) error {
 				return s.v1("POST", "/v1/boxes", map[string]any{"id": box, "from_box": source}, nil)
 			},
@@ -213,7 +222,9 @@ func TestEnvironmentSettings(t *testing.T) {
 				_, err := s.cli("new", "--from-box", source, "--name", box, "--cmd", "sleep 600")
 				return err
 			},
-		} {
+		}
+		for _, way := range slices.Sorted(maps.Keys(works)) {
+			make := works[way]
 			if box := create(way, make); box != "" {
 				check(way, box, "size", "network.allow")
 				removeBox(t, box)
@@ -296,7 +307,8 @@ func TestUserSettings(t *testing.T) {
 		s.must("POST", "/v1/boxes", map[string]any{"id": source, "environment": e.ID}, nil)
 		return s.v1("POST", "/v1/boxes", map[string]any{"id": box, "from_box": source}, nil)
 	}
-	for way, make := range ways {
+	for _, way := range slices.Sorted(maps.Keys(ways)) {
+		make := ways[way]
 		box := "user-" + strings.ReplaceAll(way, "/", "-") + "-" + s.nonce
 		cleanupBox(t, box)
 		err := make(box)
@@ -342,7 +354,9 @@ func TestRequestedNetwork(t *testing.T) {
 			e.mustPublish("")
 			setConfig(t, "user", fmt.Sprintf("network.egress = %q", c.user))
 			e.recipe("hutch.toml", "[size]\ncpu = 1\nmemory = \"1G\"\n"+c.asks)
-			for way, make := range s.boxWays(e) {
+			all := s.boxWays(e)
+			for _, way := range slices.Sorted(maps.Keys(all)) {
+				make := all[way]
 				if !strings.HasPrefix(way, "template/") {
 					continue
 				}
@@ -428,18 +442,24 @@ func TestBuildSettings(t *testing.T) {
 			return err
 		})
 	}
-	sub("image", func(t *testing.T) error {
-		setConfig(t, "user", `agents = ["hutch-suite-none"]`)
-		e := s.environment("image", map[string]string{"hutch.toml": "image = \"buildpack-deps:trixie-scm\"\n" + size})
-		if _, err := e.publish(""); err != nil {
+	// Two published images, with and without sudo, which Hutch's own setup calls.
+	for name, c := range map[string]struct{ image, check, want string }{
+		"image":              {"mcr.microsoft.com/devcontainers/base:trixie", `. /etc/os-release; echo $VERSION_CODENAME`, "trixie"},
+		"image-without-sudo": {"buildpack-deps:trixie-scm", `. /etc/os-release; echo $VERSION_CODENAME`, "trixie"},
+	} {
+		sub(name, func(t *testing.T) error {
+			setConfig(t, "user", `agents = ["hutch-suite-none"]`)
+			e := s.environment(name, map[string]string{"hutch.toml": "image = \"" + c.image + "\"\n" + size})
+			if out, err := e.publish(""); err != nil {
+				return errorf("%v\n%s", err, tail(out))
+			}
+			got, err := inNew(t, e, c.check)
+			if err == nil && got != c.want {
+				err = errorf("the box runs %q, want the image's %s", got, c.want)
+			}
 			return err
-		}
-		got, err := inNew(t, e, `. /etc/os-release; echo $VERSION_CODENAME`)
-		if err == nil && got != "trixie" {
-			err = errorf("the box runs %q, want the image's trixie", got)
-		}
-		return err
-	})
+		})
+	}
 	sub("build_timeout", func(t *testing.T) error {
 		e := s.environment("timeout", map[string]string{
 			"hutch.toml": size + "[template]\nbuild_timeout = \"1m\"\n",

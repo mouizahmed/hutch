@@ -35,7 +35,6 @@ func TestMachines(t *testing.T) {
 	j := s.judge("machines")
 	loginLayer(t)
 	setConfig(t, "user", `agents = ["claude"]`)
-	setConfig(t, "machine", "machine.overcommit = 4.0")
 	w := s.publishedEnvironment("machines")
 
 	wanted := []string{"template/v1", "fork-running/v1", "fork-asleep/v1", "bare-fork-running/v1", "bare-fork-asleep/v1"}

@@ -22,7 +22,7 @@ func TestGit(t *testing.T) {
 git checkout -q --detach HEAD~1 && echo ours > README && git commit -qam ours
 git merge -q theirs || true
 `},
-		{"replaced-branch", "", "", "git update-ref refs/remotes/origin/test/old HEAD && git update-ref -d refs/remotes/origin/test\n"},
+		{"replaced-branch", "", "", "git update-ref -d refs/remotes/origin/test && git update-ref refs/remotes/origin/test/old HEAD\n"},
 		{"failing-hook", "", "", "printf '#!/bin/sh\\nexit 1\\n' > .git/hooks/post-checkout && chmod +x .git/hooks/post-checkout\n"},
 		{"renamed-default", "", "", "git update-ref refs/remotes/origin/old-default " + suiteOldCommit + " && git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/old-default\n"},
 		{"deleted-base", "", "gone", "git update-ref refs/remotes/origin/gone " + suiteOldCommit + "\n"},

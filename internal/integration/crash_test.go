@@ -19,14 +19,14 @@ import (
 
 const boxesDir = "/var/lib/hutch/boxes/"
 
-// killAt runs op with hutchd set to die at its first call on path, and fails
-// when op never got there.
-func killAt(t *testing.T, path string, op func() error) {
+// killAt runs op with hutchd set to die at its first call on path, and says when
+// op never got there. strace leaves what hutchd execs alone: traced, runsc fails.
+func killAt(t *testing.T, path string, op func() error) error {
 	t.Helper()
 	pid := remote(t, "systemctl", "show", "--property=MainPID", "--value", "hutchd")
 	unit := fmt.Sprintf("hutch-suite-strace-%d", time.Now().UnixNano())
 	calls := "openat,mkdirat,renameat,renameat2,unlinkat"
-	remote(t, "systemd-run", "--unit", unit, "--collect", "strace", "-f", "-qq", "-o", "/tmp/"+unit, "-p", pid, "-P", path,
+	remote(t, "systemd-run", "--unit", unit, "--collect", "strace", "-f", "-qq", "--detach-on=execve", "-o", "/tmp/"+unit, "-p", pid, "-P", path,
 		"-e", "trace="+calls, "-e", "inject="+calls+":signal=SIGKILL")
 	remote(t, "sh", "-c", quoteRemote("for i in $(seq 100); do grep -q '^TracerPid:\\s*[1-9]' /proc/"+pid+"/status && exit 0; sleep 0.1; done; exit 1"))
 	err := op()
@@ -34,10 +34,11 @@ func killAt(t *testing.T, path string, op func() error) {
 	remote(t, "sh", "-c", quoteRemote("systemctl stop "+unit+" 2>/dev/null || true"))
 	waitForDaemon(t)
 	if now := remote(t, "systemctl", "show", "--property=MainPID", "--value", "hutchd"); now == pid {
-		t.Fatalf("the crash point %s was never reached (the operation ended with %v)", path, err)
+		return errorf("the crash point %s was never reached (the operation ended with %v)", path, err)
 	}
 	// The restarted lead takes in what its machine reports.
 	time.Sleep(8 * time.Second)
+	return nil
 }
 
 func TestCrashPoints(t *testing.T) {
@@ -108,9 +109,10 @@ func TestCrashPoints(t *testing.T) {
 			if c.op == "copy" {
 				create = making(box, map[string]any{}, c.path)
 			}
+			var missed error
 			switch {
 			case p.file != "":
-				killAt(t, boxesDir+box+p.file, create)
+				missed = killAt(t, boxesDir+box+p.file, create)
 			case c.op == "copy":
 				// A copy has no script of its own to stop in: the next point
 				// after the machine saves it is the lead's record.
@@ -123,7 +125,11 @@ func TestCrashPoints(t *testing.T) {
 				waitForDaemon(t)
 				time.Sleep(8 * time.Second)
 			}
-			j.report(t, c.op+"/"+p.step, finishedOrNothing(box, c.op == "create", create))
+			if missed != nil {
+				t.Error(missed)
+			} else {
+				j.report(t, c.op+"/"+p.step, finishedOrNothing(box, c.op == "create", create))
+			}
 			removeBox(t, box)
 		}
 	}
@@ -145,7 +151,9 @@ func TestCrashPoints(t *testing.T) {
 			if p.file == "" {
 				path = boxesDir + version // the rename's destination
 			}
-			killAt(t, path, publish)
+			if err := killAt(t, path, publish); err != nil {
+				t.Fatal(err)
+			}
 			err := func() error {
 				var detail struct {
 					Templates []api.Template `json:"templates"`
@@ -174,7 +182,9 @@ func TestCrashPoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	remove := func() error { return s.v1("DELETE", "/v1/boxes/"+box+"?force=true", nil, nil) }
-	killAt(t, boxesDir+box+"/rootfs.ext4", remove)
+	if err := killAt(t, boxesDir+box+"/rootfs.ext4", remove); err != nil {
+		t.Fatal(err)
+	}
 	err := func() error {
 		if listed(box) {
 			// Still there is nothing done, if it works and can be removed.

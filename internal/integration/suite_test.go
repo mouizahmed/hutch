@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -136,6 +137,14 @@ func setConfig(t *testing.T, name, lines string) {
 		content = "version = 1"
 	}
 	first, rest, _ := strings.Cut(content, "\n")
+	// A key set again replaces what the document has of it.
+	for line := range strings.SplitSeq(lines, "\n") {
+		key, _, _ := strings.Cut(line, "=")
+		rest = strings.Join(slices.DeleteFunc(strings.Split(rest, "\n"), func(have string) bool {
+			k, _, _ := strings.Cut(have, "=")
+			return strings.TrimSpace(k) == strings.TrimSpace(key)
+		}), "\n")
+	}
 	var written api.ConfigPutResult
 	mustCall(t, api.ConfigPut, api.ConfigPutParams{Name: name, BaseVersion: doc.Version,
 		Content: first + "\n" + lines + "\n" + rest + "\n"}, &written)
@@ -166,7 +175,10 @@ func listenAPI(t *testing.T) string {
 	t.Helper()
 	// Registered first, so it runs once the settings are back.
 	t.Cleanup(func() { restartDaemon(t) })
-	setConfig(t, "machine", `api.listen = "127.0.0.1:7420"`)
+	// The suite has more boxes awake than the default eight, and more than their
+	// sizes leave room for: queuing for either would only make it slow.
+	setConfig(t, "machine", "api.listen = \"127.0.0.1:7420\"\nlimits.awake_boxes = 64\nmachine.overcommit = 4.0")
+	setConfig(t, "user", "limits.awake_boxes = 64")
 	var token api.TokenCreateResult
 	mustCall(t, api.TokenCreate, api.TokenCreateParams{Name: fmt.Sprintf("runtime-%d", time.Now().UnixNano()), Scopes: []string{"admin"}}, &token)
 	restartDaemon(t)

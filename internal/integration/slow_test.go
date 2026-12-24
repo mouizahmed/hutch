@@ -15,7 +15,6 @@ func TestIdleAndLifetime(t *testing.T) {
 	s := newSuite(t)
 	j := s.judge("idle")
 	setConfig(t, "user", `agents = ["claude"]`)
-	setConfig(t, "machine", "machine.overcommit = 4.0")
 	hutchTOML := func(idle string) string {
 		return "idle_timeout = \"" + idle + "\"\n[idle]\ncpu_threshold = \"100%\"\n[size]\ncpu = 2\nmemory = \"1G\"\n"
 	}
@@ -61,6 +60,7 @@ func TestIdleAndLifetime(t *testing.T) {
 	if source == "" {
 		t.Fatal("no source to copy")
 	}
+	s.must("POST", "/v1/boxes/"+source+"/snapshot", nil, nil)
 	add("template/v1", v1("/v1/boxes", "id", map[string]any{"environment": e.ID}))
 	add("template/mcp", mcp("hutch_create_box", "id", map[string]any{"environment": e.Slug}))
 	add("work/v1", v1("/v1/boxes", "id", map[string]any{"from_box": source}))
@@ -93,6 +93,7 @@ func TestIdleAndLifetime(t *testing.T) {
 		}
 	}
 	if ttlSource != "" {
+		s.must("POST", "/v1/boxes/"+ttlSource+"/snapshot", nil, nil)
 		for way, make := range map[string]func(string) error{
 			"fork/v1":  v1("/v1/boxes/"+ttlSource+"/fork", "name", map[string]any{}),
 			"fork/cli": cli("fork", ttlSource),
@@ -120,6 +121,8 @@ func TestIdleAndLifetime(t *testing.T) {
 		}
 		return out
 	}
+	// The last lifetime starts no later than now.
+	passed := time.Now().Add(3*time.Minute + 30*time.Second)
 	slept := asleep()
 	for way := range boxes {
 		var err error
@@ -132,7 +135,7 @@ func TestIdleAndLifetime(t *testing.T) {
 		t.Errorf("a box with idle_timeout = 1h slept (%v): sleeping can't be judged", err)
 	}
 
-	// Every lifetime has passed by now.
+	time.Sleep(time.Until(passed))
 	for way, box := range expiring {
 		var err error
 		if _, lookup := s.box(box); lookup == nil {

@@ -666,7 +666,7 @@ func (w *world) makeBox(y way, n int) (made, error) {
 	return m, err
 }
 
-// batchSize is how many boxes the machine holds awake beside the sources.
+// batchSize is how many boxes the machine checks at once, beside the sources.
 func batchSize(t *testing.T) int {
 	t.Helper()
 	var workers []api.Worker
@@ -674,8 +674,6 @@ func batchSize(t *testing.T) int {
 	if workers[0].MemMiB >= 15<<10 {
 		return 8
 	}
-	// A small machine holds them only if placed by what they use.
-	setConfig(t, "machine", "machine.overcommit = 4.0")
 	return 4
 }
 
