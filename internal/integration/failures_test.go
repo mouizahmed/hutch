@@ -462,14 +462,15 @@ i=0; until test -e /var/tmp/sum; do i=$((i+1)); test "$i" -lt 250; sleep 0.1; do
 	// No room for the save: nothing is written where the next snapshot goes.
 	snapshots := "/var/lib/hutch/boxes/" + a + "/snapshots"
 	remote(t, "mount", "-t", "tmpfs", "-o", "size=1m", "none", snapshots)
-	t.Cleanup(func() { remote(t, "sh", "-c", quoteRemote("! mountpoint -q "+snapshots+" || umount "+snapshots)) })
+	t.Cleanup(func() { remote(t, "sh", "-c", quoteRemote("! mountpoint -q "+snapshots+" || umount -l "+snapshots)) })
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	if err := call(ctx, api.BoxSleep, api.IDParams{ID: a}, nil); err == nil {
 		t.Fatal("slept with nowhere to save to")
 	}
 	whole(a, "a failed sleep")
-	remote(t, "umount", snapshots)
+	// gVisor keeps the failed image open until the box stops.
+	remote(t, "umount", "-l", snapshots)
 }
 
 // A box that sleeps while its disk is busy has a working disk after a warm wake
