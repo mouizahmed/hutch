@@ -5,9 +5,8 @@ export function applyBoxEvent(boxes: Box[], ev: SSEEvent): Box[] {
   switch (ev.type) {
     case "box": {
       const nb = ev.box;
-      if (nb.kind === "version" || nb.kind === "template") return boxes;
       const i = boxes.findIndex((b) => b.id === nb.id);
-      if (i === -1) return [nb, ...boxes];
+      if (i === -1) return nb.kind === "version" || nb.kind === "template" ? boxes : [nb, ...boxes];
       // Replace, not merge: hutchd leaves zero values out, so a count that fell
       // to 0 (changes, unpushed) only clears by dropping the old one. Threads
       // come as their own events.
@@ -84,11 +83,21 @@ const TEMPLATE_OPS: Partial<Record<string, string>> = {
   template_doctor: "Checking template",
 };
 
+/** What an ended operation was, and what came of it. */
+export function pastOperation(op: OperationInfo): { title: string; outcome: string; bad: boolean } {
+  const title =
+    { environment_create: "Setup", template_box: "Template box", template_build: "Build", template_snapshot: "Snapshot", template_doctor: "Doctor" }[op.kind] ?? op.kind;
+  if (op.state !== "done") return { title, outcome: op.error && op.state === "failed" ? (op.error.split("\n")[0] ?? "") : op.state, bad: op.state !== "canceled" };
+  const problems = op.result?.checks?.checks.filter((c) => c.status === "fail").length ?? 0;
+  if (problems) return { title, outcome: `${problems} ${problems === 1 ? "problem" : "problems"}`, bad: true };
+  return { title, outcome: op.result?.template ? `v${op.result.template.version}` : "passed", bad: false };
+}
+
 /** The operation running on an environment's template, and what to call it. */
-export function templateOperation(ops: OperationInfo[], slug: string): { op: OperationInfo; title: string } | null {
+export function templateOperation(ops: OperationInfo[], environment: string): { op: OperationInfo; title: string } | null {
   for (const op of ops) {
     const title = TEMPLATE_OPS[op.kind];
-    if (title && op.box === `${slug}-template`) return { op, title };
+    if (title && op.environment === environment) return { op, title };
   }
   return null;
 }

@@ -239,3 +239,20 @@ func TestHTTPSessionCleanupAfterTimeout(t *testing.T) {
 		t.Fatal("HTTP DELETE session cleanup was not sent after context timeout")
 	}
 }
+
+// Agents name a server's address and variables differently, and some have the
+// command and its arguments in one list.
+func TestSpecUsesTheAgentsNames(t *testing.T) {
+	remote, err := specOf(map[string]any{"serverUrl": "https://mcp.example.com"}, agents.MCPFields{URL: "serverUrl"})
+	if err != nil || remote.URL != "https://mcp.example.com" {
+		t.Fatalf("%+v, %v", remote, err)
+	}
+	local, err := specOf(map[string]any{"command": []any{"npx", "-y", "srv"}, "environment": map[string]any{"A": "1"}}, agents.MCPFields{Env: "environment", CommandArray: true})
+	if err != nil || local.Command != "npx" || strings.Join(local.Args, " ") != "-y srv" || local.Env["A"] != "1" {
+		t.Fatalf("%+v, %v", local, err)
+	}
+	common, err := specOf(map[string]any{"command": "npx", "args": []any{"srv"}, "env": map[string]any{"A": "1"}, "url": "u"}, agents.MCPFields{})
+	if err != nil || common.Command != "npx" || common.Args[0] != "srv" || common.Env["A"] != "1" || common.URL != "u" {
+		t.Fatalf("%+v, %v", common, err)
+	}
+}

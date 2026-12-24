@@ -217,6 +217,17 @@ This builds the environment from scratch in a temporary box, without the Dockerf
 
 With `--twice` it builds a second time and compares the two: package and tool versions, and the environment's files that Git doesn't ignore. Builds that differ usually mean an unpinned dependency. Two builds minutes apart can also resolve "latest" to the same version, so a match doesn't prove everything is pinned. For your own checks, such as hashing generated files Git ignores, add a `fingerprint.sh` to the recipe.
 
+## Past builds
+
+The **History** card on the environment's page lists its last 20 setups, builds, snapshots and doctor runs; click one for its log. In the CLI:
+
+```sh
+hutch operations --env <slug>
+hutch operations <id> --log
+```
+
+Logs keep the last 256 KB of each run and are stored encrypted on the machine, since a build can print secrets.
+
 ## In the web console
 
 The Environments page of [the web console](console.md) shows where each template stands: its template box, the peak use of the last build, and its versions. From there you can boot the template box, build, snapshot, and run the doctor. Booting a template box that didn't exist starts your default agent in it to write a recipe, when the environment has none and isn't isolated.

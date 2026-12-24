@@ -22,11 +22,14 @@ export function SettingsCard({
   refreshSeq,
   onChanged,
   onNotify,
+  onDelete,
 }: {
   environment: Environment;
   refreshSeq: number;
   onChanged: () => Promise<void>;
   onNotify: (msg: string) => void;
+  /** Asks first. */
+  onDelete: () => void;
 }) {
   const [accounts, setAccounts] = useState<EnvironmentGitHubAccount[] | null>(null);
   const [saving, setSaving] = useState(false);
@@ -133,6 +136,11 @@ export function SettingsCard({
             disabled={saving}
             onChange={(e) => setIsolated(e.target.checked)}
           />
+        </Row>
+        <Row title="Delete environment" help="With its templates, recipe, secrets and history. Its repositories aren't touched.">
+          <button type="button" onClick={onDelete} className="ui-button border border-err-line bg-err-bg px-4 text-err hover:opacity-90">
+            Delete...
+          </button>
         </Row>
       </div>
     </div>

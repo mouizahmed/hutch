@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type DependencyList } from "react";
 import { api, errText, type CredentialProfile } from "./api";
+import type { ProfileModels } from "./models";
 import { modalKeyDown, openModal } from "./modals";
 
 /** Load is data being fetched: loading (keeping what a reload replaces),
@@ -63,6 +64,26 @@ export function useGitHubLogins(): string[] {
     };
   }, []);
   return logins;
+}
+
+/** useProfileModels is the providers and models a credential profile (the default
+ * one when unset) offers its agents; what the caller can't list is left out. */
+export function useProfileModels(profile?: string): ProfileModels {
+  const key = profile ?? "";
+  const none = { agents: [], providers: [], models: null };
+  const [state, setState] = useState<ProfileModels & { profile: string }>({ profile: key, ...none });
+  useEffect(() => {
+    let live = true;
+    const put = (part: Partial<ProfileModels>) => live && setState((s) => ({ ...(s.profile === key ? s : { profile: key, ...none }), ...part }));
+    api.listAgents(key || undefined).then((agents) => put({ agents }), () => undefined);
+    api.listProviders(key).then((res) => put({ providers: res.providers }), () => undefined);
+    api.listModels(key || undefined).then((models) => put({ models }), () => put({ models: { providers: [], lists: [] } }));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- none is always empty
+  }, [key]);
+  return state.profile === key ? state : none;
 }
 
 /** useProfileAgents is the agents signed in to in a credential profile (the

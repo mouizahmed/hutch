@@ -1,5 +1,5 @@
 import type { Box, Thread } from "../lib/api";
-import { boxStateDot } from "../lib/states";
+import { boxStateDot, unsavedWork } from "../lib/states";
 import { SkeletonLine } from "./Loading";
 import { AgentIcon, PixelChevronRight as ChevronRight, PixelTerminal as Terminal } from "./PixelIcons";
 import { useEnvironments } from "../lib/environmentNames";
@@ -155,9 +155,7 @@ function BoxRow({ box: b, onOpen }: { box: Box; onOpen: () => void }) {
 
         <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-ui-meta text-ink-3">
           <span>
-            {b.branch || "main"}
-            {(b.changes ?? 0) > 0 && ` · ${b.changes} chg`}
-            {(b.unpushed ?? 0) > 0 && ` · ${b.unpushed} unpushed`}
+            {[b.branch || "main", unsavedWork(b)].filter(Boolean).join(" · ")}
           </span>
           {summary && <span>{summary}</span>}
           {b.machine && <span>{b.machine}</span>}

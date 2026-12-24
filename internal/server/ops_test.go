@@ -192,7 +192,7 @@ func TestRPCCallerLeavingLeavesTheOperation(t *testing.T) {
 	if err := <-got; !errors.Is(err, context.Canceled) {
 		t.Fatalf("call ended with %v, want its context's cancel", err)
 	}
-	ops, err := s.listOps(false)
+	ops, err := s.listOps(false, "")
 	if err != nil || len(ops) != 1 || ops[0].Kind != api.OpMove || ops[0].Box != "box-1" {
 		t.Fatalf("running = %+v, %v; want the move", ops, err)
 	}
@@ -297,7 +297,7 @@ func TestStartInterruptsLeftoverOperations(t *testing.T) {
 	if _, done, _ := s2.findOp("op-done"); done.State != api.OperationDone {
 		t.Fatalf("a finished operation became %s", done.State)
 	}
-	if running, _ := s2.listOps(false); len(running) != 0 {
+	if running, _ := s2.listOps(false, ""); len(running) != 0 {
 		t.Fatalf("running = %+v after a restart", running)
 	}
 	// An interrupted operation answers an event stream with its error.
@@ -432,7 +432,7 @@ func TestCancelOperation(t *testing.T) {
 	}
 	waitState(t, o, api.OperationDone)
 	var kept strings.Builder
-	_ = o.follow(t.Context(), func(_ bool, b []byte) error { kept.Write(b); return nil })
+	_ = o.follow(t.Context(), func(c opChunk) error { kept.Write(c.Data); return nil })
 	if kept.Len() > opOutputMax || !strings.HasSuffix(kept.String(), "xtail") {
 		t.Fatalf("kept %d bytes, ending %q", kept.Len(), kept.String()[max(0, kept.Len()-6):])
 	}
@@ -472,7 +472,7 @@ func TestFinishedOperationsArePruned(t *testing.T) {
 	if err := s.store.putOp(api.Operation{ID: "op-new", Kind: api.OpMove, State: api.OperationDone, Started: recent, Ended: &recent}); err != nil {
 		t.Fatal(err)
 	}
-	all, err := s.listOps(true)
+	all, err := s.listOps(true, "")
 	if err != nil || len(all) != 1 || all[0].ID != "op-new" {
 		t.Fatalf("operations = %+v, %v; want only the recent one", all, err)
 	}
@@ -506,7 +506,7 @@ func TestIdempotentOpOutlivesItsCaller(t *testing.T) {
 	if err := <-errc; !errors.Is(err, context.Canceled) {
 		t.Fatalf("caller got %v, want its context's error", err)
 	}
-	running, err := s.listOps(false)
+	running, err := s.listOps(false, "")
 	if err != nil || len(running) != 1 || running[0].Kind != api.OpBoot || running[0].Box != "nb" {
 		t.Fatalf("running = %+v, %v; want the create still running", running, err)
 	}

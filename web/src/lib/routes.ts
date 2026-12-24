@@ -7,7 +7,7 @@ export type Route =
   | { page: "snapshots" }
   | { page: "machines" }
   | { page: "environments" }
-  | { page: "environment"; id: string }
+  | { page: "environment"; id: string; tab?: string | undefined }
   | { page: "keys" }
   | { page: "agents" }
   | { page: "user-layer" }
@@ -17,7 +17,7 @@ export type Route =
   | { page: "config" };
 
 /** Each page's path; :id is the page's id. The query parameters a page takes. */
-const routes: Record<Route["page"], { path: string; query?: readonly ("wt" | "file")[] }> = {
+const routes: Record<Route["page"], { path: string; query?: readonly ("wt" | "file" | "tab")[] }> = {
   boxes: { path: "boxes" },
   box: { path: "boxes/:id" },
   git: { path: "boxes/:id/git", query: ["wt", "file"] },
@@ -25,7 +25,7 @@ const routes: Record<Route["page"], { path: string; query?: readonly ("wt" | "fi
   snapshots: { path: "snapshots" },
   machines: { path: "machines" },
   environments: { path: "environments" },
-  environment: { path: "environments/:id" },
+  environment: { path: "environments/:id", query: ["tab"] },
   keys: { path: "keys" },
   agents: { path: "agents" },
   "user-layer": { path: "user-layer" },

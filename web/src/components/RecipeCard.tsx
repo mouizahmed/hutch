@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Menu, MenuItem, MenuTrigger, Popover, Tab, TabList, Tabs } from "react-aria-components";
 import { api, APIError, errText, type Environment, type EnvironmentRecipeFile, type RecipeRevision } from "../lib/api";
 import { RECIPE_FILES } from "../lib/environments";
@@ -21,6 +21,7 @@ export function RecipeCard({
   hasTemplateBox,
   needsBuild,
   refreshSeq,
+  open,
   onBuild,
   onChanged,
 }: {
@@ -29,6 +30,8 @@ export function RecipeCard({
   /** There's no template yet, or it lacks a change. */
   needsBuild: boolean;
   refreshSeq: number;
+  /** A file to show, asked for from elsewhere on the page; a new object each time. */
+  open: { file: string } | null;
   /** Builds and snapshots the template. */
   onBuild: () => void;
   onChanged: () => Promise<void>;
@@ -80,6 +83,17 @@ export function RecipeCard({
     setSeq((n) => n + 1);
   };
 
+  const card = useRef<HTMLDivElement>(null);
+  const [opened, setOpened] = useState(open);
+  if (open !== opened) {
+    setOpened(open);
+    // An edit under way stays.
+    if (open && draft === null) show(0, open.file);
+  }
+  useEffect(() => {
+    if (open) card.current?.scrollIntoView({ block: "start" });
+  }, [open]);
+
   /** Runs a change of the recipe, then shows what it made. */
   const change = async (fn: () => Promise<unknown>, path = tab) => {
     setBusy(true);
@@ -118,7 +132,7 @@ export function RecipeCard({
   const menuItem = "cursor-pointer px-3.5 py-2.5 text-ui-body text-ink outline-none select-none data-focused:bg-surface-2";
 
   return (
-    <div className="rounded-[2px] bg-surface">
+    <div ref={card} className="scroll-mt-18 rounded-[2px] bg-surface md:scroll-mt-6">
       <div className="ui-card-header">
         <div className="flex items-center gap-4">
           <h2 className="text-ui-section font-medium text-ink">Recipe</h2>

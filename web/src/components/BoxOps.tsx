@@ -574,8 +574,8 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
   };
 
   return (
-    <SidePanel label={`Run a command in ${box.id}`} onClose={onClose} className="w-full md:w-[min(920px,80vw)]">
-      <div className="ui-card-header">
+    <SidePanel label={`Run a command in ${box.id}`} onClose={onClose} className="w-[min(920px,80vw)]">
+      <div className="ui-card-header flex-nowrap">
         <div className="min-w-0">
           <h2 className="text-ui-section font-medium text-ink">Run a command</h2>
           <div className="font-mono text-ui-meta text-ink-3">

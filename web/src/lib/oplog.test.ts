@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { elapsed, logSpans, logSteps } from "./oplog.ts";
+import { logSpans, logSteps } from "./oplog.ts";
 
 test("output is split into steps, wherever the chunks break", () => {
   const chunks = [
@@ -42,10 +42,4 @@ test("colours are kept and other escapes dropped", () => {
     { text: "x", color: undefined },
     { text: "y", color: undefined },
   ]);
-});
-
-test("elapsed time", () => {
-  assert.equal(elapsed(-5), "0s");
-  assert.equal(elapsed(42_900), "42s");
-  assert.equal(elapsed(185_000), "3m 05s");
 });

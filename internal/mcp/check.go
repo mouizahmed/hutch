@@ -33,8 +33,8 @@ type Result struct {
 	Detail string `json:"detail"`
 }
 
-// spec is a server's settings: command, args, env and url are common to agents;
-// the rest are named by the adapter (agents.MCPFields).
+// spec is a server's settings. Most agents share the names command, args, env
+// and url; the adapter gives its own for those and names the rest (agents.MCPFields).
 type spec struct {
 	Command string
 	Args    []string
@@ -48,17 +48,11 @@ type spec struct {
 
 func specOf(server map[string]any, fields agents.MCPFields) (spec, error) {
 	var s spec
-	var common struct {
-		Command string            `json:"command"`
-		Args    []string          `json:"args"`
-		Env     map[string]string `json:"env"`
-		URL     string            `json:"url"`
+	var line []string // the command and its arguments, for an agent that has them in one
+	command := any(&s.Command)
+	if fields.CommandArray {
+		command = &line
 	}
-	data, _ := json.Marshal(server)
-	if err := json.Unmarshal(data, &common); err != nil {
-		return s, err
-	}
-	s.Command, s.Args, s.Env, s.URL = common.Command, common.Args, common.Env, common.URL
 	field := func(name string, into any) error {
 		if v, ok := server[name]; ok && name != "" {
 			b, _ := json.Marshal(v)
@@ -66,10 +60,14 @@ func specOf(server map[string]any, fields agents.MCPFields) (spec, error) {
 		}
 		return nil
 	}
-	for _, err := range []error{field(fields.Headers, &s.Headers), field(fields.BearerEnv, &s.Bearer), field(fields.Type, &s.Type), field(fields.Enabled, &s.Enabled)} {
+	for _, err := range []error{field("command", command), field("args", &s.Args), field(cmp.Or(fields.Env, "env"), &s.Env), field(cmp.Or(fields.URL, "url"), &s.URL),
+		field(fields.Headers, &s.Headers), field(fields.BearerEnv, &s.Bearer), field(fields.Type, &s.Type), field(fields.Enabled, &s.Enabled)} {
 		if err != nil {
 			return s, err
 		}
+	}
+	if len(line) > 0 {
+		s.Command, s.Args = line[0], line[1:]
 	}
 	return s, nil
 }

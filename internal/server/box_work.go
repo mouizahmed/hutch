@@ -29,7 +29,16 @@ func (s *Server) liveBoxSource(id string) (api.Box, error) {
 // Git's optional locks are off so reading the workspace doesn't refresh its
 // index on disk. The destination starts with the template commit, so the
 // bundle only needs objects it can't already get from that commit.
+// $1 is that commit, $2 the branch of the worktree to read, empty for the main
+// checkout.
 const captureBoxWorkScript = `export GIT_OPTIONAL_LOCKS=0
+if [ -n "$2" ]; then
+  wt=$(git worktree list --porcelain | while IFS= read -r l; do
+    case $l in "worktree "*) p=${l#worktree } ;; "branch refs/heads/$2") printf '%s' "$p" ;; esac
+  done)
+  [ -d "$wt" ] || { echo "no worktree has the branch $2 checked out" >&2; exit 2; }
+  cd "$wt"
+fi
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 ref=$(git symbolic-ref -q HEAD) || { echo "check out a branch first (HEAD is detached)" >&2; exit 2; }
@@ -56,7 +65,7 @@ tar -cf - -C "$d" branch commit bundle staged unstaged files
 
 // captureBoxWork spools the stream before scheduling the destination, so a
 // failed capture leaves no new box and a queued create holds no source open.
-func (s *Server) captureBoxWork(ctx context.Context, source api.Box, templateCommit string) (*os.File, error) {
+func (s *Server) captureBoxWork(ctx context.Context, source api.Box, worktree, templateCommit string) (*os.File, error) {
 	w, err := s.worker(source.Worker)
 	if err != nil {
 		return nil, err
@@ -66,18 +75,23 @@ func (s *Server) captureBoxWork(ctx context.Context, source api.Box, templateCom
 		return nil, err
 	}
 	var stderr bytes.Buffer
-	p := api.ExecParams{Dir: workspace, Argv: []string{"sh", "-ec", captureBoxWorkScript, "sh", templateCommit}}
-	err = s.run(ctx, w, source.ID, p, work, &stderr)
-	if err == nil {
+	p := api.ExecParams{ID: source.ID, Dir: workspace, Argv: []string{"sh", "-ec", captureBoxWorkScript, "sh", templateCommit, worktree}}
+	code, err := rpc.Exec(ctx, w.sess, api.BoxExec, p, work, &stderr)
+	msg := strings.TrimSpace(stderr.String())
+	switch {
+	case err != nil:
+		err = fmt.Errorf("read Git work from %s: %w", source.ID, err)
+	case code == 2: // the script's own refusals
+		err = rpc.Errorf(rpc.Conflict, "%s: %s", source.ID, msg)
+	case code != 0:
+		err = fmt.Errorf("read Git work from %s: exit %d: %s", source.ID, code, msg)
+	default:
 		_, err = work.Seek(0, io.SeekStart)
 	}
 	if err != nil {
 		work.Close()
 		os.Remove(work.Name())
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return nil, fmt.Errorf("read Git work from %s: %w: %s", source.ID, err, msg)
-		}
-		return nil, fmt.Errorf("read Git work from %s: %w", source.ID, err)
+		return nil, err
 	}
 	return work, nil
 }

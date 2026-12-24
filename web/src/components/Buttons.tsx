@@ -28,14 +28,27 @@ export function ActionButton({
 }
 
 /** A square icon button. label says what it does. */
-export function IconButton({ icon, label, danger = false, onClick }: { icon: ReactNode; label: string; danger?: boolean; onClick: () => void }) {
+export function IconButton({
+  icon,
+  label,
+  danger = false,
+  disabled = false,
+  onClick,
+}: {
+  icon: ReactNode;
+  label: string;
+  danger?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
   return (
     <button
       type="button"
       onClick={onClick}
+      disabled={disabled}
       aria-label={label}
       title={label}
-      className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors [&>svg]:h-6 [&>svg]:w-6 ${
+      className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors disabled:pointer-events-none disabled:opacity-40 [&>svg]:h-6 [&>svg]:w-6 ${
         danger ? "hover:border-err-line hover:bg-err-bg hover:text-err" : "hover:border-line-2 hover:bg-bg hover:text-ink"
       }`}
     >
@@ -45,6 +58,6 @@ export function IconButton({ icon, label, danger = false, onClick }: { icon: Rea
 }
 
 /** The trash button at the end of a row. label says what it removes. */
-export function RemoveButton({ label, onClick }: { label: string; onClick: () => void }) {
-  return <IconButton icon={<Trash2 />} label={label} danger onClick={onClick} />;
+export function RemoveButton({ label, disabled, onClick }: { label: string; disabled?: boolean; onClick: () => void }) {
+  return <IconButton icon={<Trash2 />} label={label} danger disabled={disabled ?? false} onClick={onClick} />;
 }

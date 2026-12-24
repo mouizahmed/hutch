@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Button, Disclosure, DisclosureGroup, DisclosurePanel, Heading, type DisclosureGroupProps } from "react-aria-components";
 import { PixelChevronRight as ChevronRight } from "./PixelIcons";
 
@@ -22,6 +22,44 @@ export function Section({ id, title, children }: { id: string; title: string; ch
       <DisclosurePanel>
         <div className="space-y-2 px-5 pt-1 pb-3">{children}</div>
       </DisclosurePanel>
+    </Disclosure>
+  );
+}
+
+/** A page's card that folds to its header. The browser remembers how it was left, by id. */
+export function FoldingCard({ id, title, startOpen = false, children }: { id: string; title: string; startOpen?: boolean; children: ReactNode }) {
+  const key = `hutch.card.${id}`;
+  const [open, setOpen] = useState(() => {
+    try {
+      const saved = localStorage.getItem(key);
+      return saved ? saved === "open" : startOpen;
+    } catch {
+      return startOpen;
+    }
+  });
+  return (
+    <Disclosure
+      isExpanded={open}
+      onExpandedChange={(next) => {
+        setOpen(next);
+        try {
+          localStorage.setItem(key, next ? "open" : "folded");
+        } catch {
+          // It starts over next time.
+        }
+      }}
+      className="rounded-[2px] bg-surface"
+    >
+      <Heading level={2} className="text-ui-section font-medium text-ink">
+        <Button
+          slot="trigger"
+          className="group ui-card-header inset-focus w-full cursor-pointer justify-start! text-left outline-none hover:bg-surface-2 not-aria-expanded:border-b-0"
+        >
+          <ChevronRight className="h-6 w-6 shrink-0 text-ink-3 transition-transform group-aria-expanded:rotate-90" />
+          {title}
+        </Button>
+      </Heading>
+      <DisclosurePanel>{children}</DisclosurePanel>
     </Disclosure>
   );
 }

@@ -414,6 +414,8 @@ func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req crea
 			return boxPlanHTTPResponse{}, 0, err
 		}
 		req.Environment = source.Environment
+	} else if req.FromWorktree != "" {
+		return boxPlanHTTPResponse{}, 0, errFromWorktree
 	}
 	if strings.TrimSpace(req.Environment) == "" {
 		if tok.Environment != "" {

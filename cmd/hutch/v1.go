@@ -70,13 +70,7 @@ func v1Do(ctx context.Context, sess *yamux.Session, method, path string, in, out
 // and reads its result into out. Ctrl-C stops following; the operation goes on.
 func v1Operation(ctx context.Context, sess *yamux.Session, path string, in, out any, stdout *os.File) error {
 	var id string
-	done, err := v1Client(sess).Operation(ctx, path, in, func(op string) { id = op }, func(stream, text string) {
-		w := stdout
-		if stream == "stderr" {
-			w = os.Stderr
-		}
-		fmt.Fprint(w, text)
-	})
+	done, err := v1Client(sess).Operation(ctx, path, in, func(op string) { id = op }, printOutput(stdout))
 	if err != nil && ctx.Err() != nil && id != "" {
 		return fmt.Errorf("stopped following; the operation keeps running\n  hutch operations %s", id)
 	}
@@ -84,6 +78,17 @@ func v1Operation(ctx context.Context, sess *yamux.Session, path string, in, out 
 		return v1Error(err)
 	}
 	return json.Unmarshal(done, out)
+}
+
+// printOutput prints an operation's output as it had it: on stdout or stderr.
+func printOutput(stdout *os.File) func(stream, text string) {
+	return func(stream, text string) {
+		w := stdout
+		if stream == "stderr" {
+			w = os.Stderr
+		}
+		fmt.Fprint(w, text)
+	}
 }
 
 // environmentPath is the /v1 path of environment id, or of something of it.

@@ -4,6 +4,7 @@ import { commitSummary, imageName } from "../lib/environments";
 import { RemoveButton } from "./Buttons";
 import { DataTable } from "./DataTable";
 import { ModalFrame } from "./Modals";
+import { FoldingCard } from "./Sections";
 
 /** The environment's template snapshots, the newest first. */
 export function TemplateVersionsCard({
@@ -19,10 +20,7 @@ export function TemplateVersionsCard({
 }) {
   const [removing, setRemoving] = useState<number | null>(null);
   return (
-    <div className="rounded-[2px] bg-surface">
-      <div className="ui-card-header">
-        <h2 className="text-ui-section font-medium text-ink">Template versions</h2>
-      </div>
+    <FoldingCard id="templates" title="Template versions" startOpen>
       {templates.length === 0 ? (
         <div className="px-5 py-4 text-ui-body text-ink-3">None yet. Snapshot makes v1.</div>
       ) : (
@@ -36,11 +34,10 @@ export function TemplateVersionsCard({
             { header: "Created", right: true },
             { header: "Actions", srOnly: true },
           ]}
-          density="compact"
           bordered={false}
         >
           {templates.map((t, i) => (
-            <tr key={t.version} className="font-mono text-ui-meta whitespace-nowrap text-ink-2 hover:bg-surface-2">
+            <tr key={t.version} className="h-15 font-mono text-ui-meta whitespace-nowrap text-ink-2 hover:bg-surface-2">
               <td className="font-medium text-ink">
                 v{t.version}
                 {i === 0 && <span className="ml-2 font-normal text-ok">latest</span>}
@@ -54,7 +51,7 @@ export function TemplateVersionsCard({
               <td className="text-right">
                 {new Date(t.created).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
               </td>
-              <td className="py-0! text-right">
+              <td className="py-2! text-right">
                 {i > 0 && <RemoveButton label={`Remove template v${t.version}`} onClick={() => setRemoving(t.version)} />}
               </td>
             </tr>
@@ -72,7 +69,7 @@ export function TemplateVersionsCard({
           }}
         />
       )}
-    </div>
+    </FoldingCard>
   );
 }
 

@@ -56,14 +56,16 @@ type ProfileInfo struct {
 // resize, a template build. Its state is running, done, failed, canceled, or
 // interrupted (hutchd stopped before it finished).
 type OperationInfo struct {
-	ID      string          `json:"id"`
-	Kind    string          `json:"kind"`
-	Box     string          `json:"box,omitempty"`
-	State   string          `json:"state"`
-	Started time.Time       `json:"started"`
-	Ended   *time.Time      `json:"ended,omitempty"`
-	Error   string          `json:"error,omitempty"`
-	Result  json.RawMessage `json:"result,omitempty"`
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
+	Box  string `json:"box,omitempty"`
+	// Environment is set for work on its template.
+	Environment string          `json:"environment,omitempty"`
+	State       string          `json:"state"`
+	Started     time.Time       `json:"started"`
+	Ended       *time.Time      `json:"ended,omitempty"`
+	Error       string          `json:"error,omitempty"`
+	Result      json.RawMessage `json:"result,omitempty"`
 }
 
 // CreateBoxRequest specifies parameters for creating a new sandbox.
@@ -75,13 +77,14 @@ type CreateBoxRequest struct {
 	Worker      string `json:"worker,omitempty"`
 	VCPUs       int    `json:"vcpus,omitempty"`
 	MemMiB      int    `json:"mem_mib,omitempty"`
-	// DiskBytes, From, FromBox, Egress, Domains, Thread and DryRun are POST /v1/boxes's
+	// DiskBytes, From, FromBox, FromWorktree, Egress, Domains, Thread and DryRun are POST /v1/boxes's
 	// fields of the same names.
-	DiskBytes int64    `json:"disk_bytes,omitempty"`
-	From      string   `json:"from,omitempty"`
-	FromBox   string   `json:"from_box,omitempty"`
-	Egress    string   `json:"egress,omitempty"`
-	Domains   []string `json:"domains,omitempty"`
+	DiskBytes    int64    `json:"disk_bytes,omitempty"`
+	From         string   `json:"from,omitempty"`
+	FromBox      string   `json:"from_box,omitempty"`
+	FromWorktree string   `json:"from_worktree,omitempty"`
+	Egress       string   `json:"egress,omitempty"`
+	Domains      []string `json:"domains,omitempty"`
 	// Credentials are the logins to grant: unset all (a fork keeps its source's), [] none.
 	Credentials []string `json:"credentials"`
 	// Profile is the credential profile they come from.
@@ -348,8 +351,9 @@ type Backend interface {
 	SetMachineDraining(ctx context.Context, id string, draining bool) error
 	ListBoxes(ctx context.Context) ([]BoxInfo, error)
 	GetBox(ctx context.Context, id string) (BoxInfo, error)
-	// ListOperations is the operations running, or with all, those that ended in the last 24 hours too.
-	ListOperations(ctx context.Context, all bool) ([]OperationInfo, error)
+	// ListOperations is the operations running, or with all, the ended ones
+	// still kept too; with an environment, only the work on its template.
+	ListOperations(ctx context.Context, all bool, environment string) ([]OperationInfo, error)
 	GetOperation(ctx context.Context, id string) (OperationInfo, error)
 	// CreateBox returns a CreateBoxResult, or the placement plan for a dry run.
 	CreateBox(ctx context.Context, req CreateBoxRequest) (any, error)

@@ -469,3 +469,45 @@ func TestModelsCacheSignInInFlight(t *testing.T) {
 		t.Fatal("startSignInList after finish returned false")
 	}
 }
+
+// A built-in gateway with a key lists its models for the agents that reach it
+// through an endpoint, as a custom provider does.
+func TestModelListsBuiltinGateway(t *testing.T) {
+	prov := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "Bearer sk-or-v1-gatewaykey1234567890" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"data": []map[string]string{{"id": "vendor/model"}}})
+	}))
+	defer prov.Close()
+	was := builtinProviderSpecs["openrouter"]
+	t.Cleanup(func() { builtinProviderSpecs["openrouter"] = was })
+	gateway := was
+	gateway.Endpoints = map[string]string{"anthropic": prov.URL, "openai": prov.URL + "/v1"}
+	builtinProviderSpecs["openrouter"] = gateway
+
+	s := newTestServer(t)
+	routeAnthropicTo(s, prov)
+	find := func() *api.ModelProvider {
+		t.Helper()
+		res, err := s.modelLists(t.Context(), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, p := range res.Providers {
+			if p.Name == "openrouter" {
+				return &res.Providers[i]
+			}
+		}
+		return nil
+	}
+	if p := find(); p != nil {
+		t.Fatalf("listed without a key: %+v", p)
+	}
+	sealKey(t, s, "", "openrouter", "sk-or-v1-gatewaykey1234567890")
+	p := find()
+	if p == nil || p.Custom || p.Label != "OpenRouter" || len(p.Models) != 1 || p.Models[0].ID != "vendor/model" || !slices.Equal(p.Models[0].Agents, []string{"claude", "codex", "opencode", "pi"}) {
+		t.Fatalf("openrouter = %+v", p)
+	}
+}

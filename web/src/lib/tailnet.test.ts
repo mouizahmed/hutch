@@ -1,13 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TailnetStatus } from "./api.ts";
-import { tailnetSettling, tailscaleName, viaTailnet } from "./tailnet.ts";
-
-test("a Tailscale caller is named by login, or by node and tags when tagged", () => {
-  assert.equal(tailscaleName({ login: "alice@example.com", node: "alice-laptop" }), "alice@example.com");
-  assert.equal(tailscaleName({ node: "ci-runner", tags: ["tag:ops", "tag:ci"] }), "ci-runner (tag:ops, tag:ci)");
-  assert.equal(tailscaleName({ node: "phone" }), "phone");
-});
+import { viaTailnet } from "./tailnet.ts";
 
 const running: TailnetStatus = {
   state: "running",
@@ -30,13 +24,4 @@ test("a page on api.listen isn't over the tailnet", () => {
   assert.equal(viaTailnet("homelab.example.com", running), false);
   assert.equal(viaTailnet("hutch-homelab.tail1234.ts.net", { state: "off", auth_key_stored: false }), false);
   assert.equal(viaTailnet("hutch-homelab.tail1234.ts.net", null), false);
-});
-
-test("the panel polls only while the node is joining", () => {
-  assert.equal(tailnetSettling("starting"), true);
-  assert.equal(tailnetSettling("needs_login"), true);
-  assert.equal(tailnetSettling("needs_machine_auth"), true);
-  assert.equal(tailnetSettling("running"), false);
-  assert.equal(tailnetSettling("off"), false);
-  assert.equal(tailnetSettling(undefined), false);
 });

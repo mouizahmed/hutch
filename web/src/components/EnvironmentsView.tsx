@@ -1,24 +1,28 @@
-import { useCallback, useEffect, useState } from "react";
-import { api, errText, rootRepo, type Box, type Environment, type EnvironmentDetail, type OperationInfo, type OpStreamEvent } from "../lib/api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, errText, type Box, type Environment, type EnvironmentDetail, type OperationInfo, type OpStreamEvent } from "../lib/api";
 import { buildRefs, environmentURL, olderConfig, repoSummary, shortRepo } from "../lib/environments";
 import { templateOperation } from "../lib/fleet";
 import { useGitHubLogins, useProfiles } from "../lib/hooks";
-import { ActionButton } from "./Buttons";
+import { unsavedWork } from "../lib/states";
+import { ActionButton, IconButton, RemoveButton } from "./Buttons";
 import { DataTable } from "./DataTable";
 import { DriftBanners } from "./EnvironmentDrift";
+import { HistoryCard } from "./EnvironmentHistory";
 import { ReposCard } from "./EnvironmentRepos";
 import { SecretsCard } from "./EnvironmentSecrets";
 import { SettingsCard } from "./EnvironmentSettings";
 import { SkeletonLine, Spinner } from "./Loading";
-import { ModalFrame } from "./Modals";
+import { DeleteBoxModal, DeleteModal, ModalFrame } from "./Modals";
+import { PageTabs, TabSection } from "./PageTabs";
 import {
   PixelArrowLeft as ArrowLeft,
   PixelCamera as Camera,
+  PixelMoon as Moon,
   PixelPlay as Play,
   PixelPlus as Plus,
   PixelShield as Shield,
   PixelTerminal as Terminal,
-  PixelTrash as Trash2,
+  PixelTools as Tools,
 } from "./PixelIcons";
 import { PixelSelect, type PixelSelectOption } from "./PixelSelect";
 import { RecipeCard } from "./RecipeCard";
@@ -36,7 +40,7 @@ function useFilter(all: string, options: PixelSelectOption[]) {
   // A choice that's gone, like a deleted profile, shows everything.
   const value = show && options.some((o) => o.value === picked) ? picked : "";
   const select = show && (
-    <div className="w-[200px]">
+    <div className="min-w-0 lg:w-[200px]">
       <PixelSelect ariaLabel={`Filter: ${all}`} value={value} onChange={setPicked} options={[{ value: "", label: all }, ...options]} />
     </div>
   );
@@ -73,7 +77,7 @@ export function EnvironmentsPage({
     ...sorted(environments.flatMap((e) => e.repos.map((r) => r.repo))).map((r) => ({ value: r, label: shortRepo(r) })),
     ...(environments.some((e) => e.repos.length === 0) ? [{ value: NONE, label: "No repository" }] : []),
   ]);
-  const [github, githubSelect] = useFilter("All GitHub accounts", [
+  const [github, githubSelect] = useFilter("All accounts", [
     ...accounts.map((a) => ({ value: a, label: a })),
     ...(environments.some((e) => !e.github) ? [{ value: NONE, label: "No account" }] : []),
   ]);
@@ -89,17 +93,18 @@ export function EnvironmentsPage({
   );
   return (
     <div className="w-full">
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-        <h1 className="text-ui-title font-medium tracking-[-0.01em]">Environments</h1>
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="mb-6 flex flex-wrap items-center gap-x-2 gap-y-4">
+        <h1 className="mr-auto text-ui-title font-medium tracking-[-0.01em]">Environments</h1>
+        {/* Below the title until all of it fits on one line; in pairs on a phone, the odd one first and full width. */}
+        <div className="order-last grid w-full grid-cols-2 gap-2 empty:hidden lg:flex xl:order-none xl:w-auto max-lg:[&>:first-child:nth-last-child(odd)]:col-span-2">
           {repoSelect}
           {githubSelect}
           {profileSelect}
-          <button type="button" onClick={onAddEnvironment} className="inline-flex ui-button-primary items-center gap-2 border border-cta px-4">
-            <Plus className="h-4 w-4" />
-            Add environment
-          </button>
         </div>
+        <button type="button" onClick={onAddEnvironment} className="inline-flex ui-button-primary items-center gap-2 border border-cta px-4">
+          <Plus className="h-4 w-4" />
+          Add environment
+        </button>
       </div>
 
       <DataTable
@@ -138,10 +143,10 @@ export function EnvironmentsPage({
             <td>{e.github || "—"}</td>
             {showProfiles && <td>{e.box_profile}</td>}
             <td>
-              {templateOperation(operations, e.slug) ? (
+              {templateOperation(operations, e.id) ? (
                 <span className="inline-flex items-center gap-2 text-ink">
                   <Spinner className="text-accent" />
-                  {templateOperation(operations, e.slug)?.title}
+                  {templateOperation(operations, e.id)?.title}
                 </span>
               ) : e.latest_version ? (
                 <>
@@ -180,10 +185,18 @@ export function EnvironmentsPage({
 
 /** What a build is made from: each repository's saved branch, the template box as
  * it is, or a ref chosen for this build. */
-type BuildFrom = "saved" | "head" | "refs";
+type BuildFrom = "saved" | "refs";
+
+const TABS = [
+  ["overview", "Overview"],
+  ["setup", "Setup"],
+  ["settings", "Settings"],
+] as const;
 
 export function EnvironmentDetailPage({
   environmentId,
+  tab,
+  onTab,
   onBack,
   onOpenBox,
   onOpenBoxConsole,
@@ -197,6 +210,9 @@ export function EnvironmentDetailPage({
   refreshSeq,
 }: {
   environmentId: string;
+  /** The section the address names, if any. */
+  tab: string | undefined;
+  onTab: (tab: string) => void;
   onBack: () => void;
   onOpenBox: (boxId: string) => void;
   onOpenBoxConsole: (box: Box) => void;
@@ -219,16 +235,26 @@ export function EnvironmentDetailPage({
   refreshSeq: number;
 }) {
   const [detail, setDetail] = useState<EnvironmentDetail | null>(null);
+  // Without a template there's only its setup to see. It stays while you're here, as builds come and go.
+  const [firstTab, setFirstTab] = useState<"overview" | "setup">("overview");
+  const opened = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [from, setFrom] = useState<BuildFrom>("saved");
   // The refs chosen for this build, by mount path.
   const [refs, setRefs] = useState<Record<string, string>>({});
-  const [removing, setRemoving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [deletingBox, setDeletingBox] = useState<Box | null>(null);
+  // What the template box is being put to, until it's there.
+  const [boxBusy, setBoxBusy] = useState<"sleeping..." | "waking..." | null>(null);
+  const [recipeOpen, setRecipeOpen] = useState<{ file: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
-      setDetail(await api.getEnvironmentDetail(environmentId));
+      const next = await api.getEnvironmentDetail(environmentId);
+      if (!opened.current) setFirstTab(next.templates.length > 0 ? "overview" : "setup");
+      opened.current = true;
+      setDetail(next);
       setError(null);
     } catch (e) {
       setError(errText(e));
@@ -271,8 +297,7 @@ export function EnvironmentDetailPage({
 
   const { environment, templates, template_box: box, active_boxes: boxes } = detail;
   const { repos, peaks } = environment;
-  const root = rootRepo(environment);
-  const running = templateOperation(operations, environment.slug);
+  const running = templateOperation(operations, environment.id);
   const changed = async () => {
     onEnvironmentChanged();
     await load();
@@ -284,8 +309,19 @@ export function EnvironmentDetailPage({
         onDone?.(ev);
       },
     });
-  const source = from === "head" ? { ref: "head" } : from === "refs" ? { refs: buildRefs(refs) } : {};
+  const source = from === "refs" ? { refs: buildRefs(refs) } : {};
   const snapshot = (body: Record<string, unknown>) => run("Snapshot template", "template-snapshot", body);
+  const toggleTemplateBox = async ({ id, state }: Box) => {
+    const awake = state === "running";
+    setBoxBusy(awake ? "sleeping..." : "waking...");
+    try {
+      await (awake ? api.sleepBox(id) : api.wakeBox(id));
+    } catch (e) {
+      onNotify(errText(e));
+    }
+    await load();
+    setBoxBusy(null);
+  };
   const openTemplateBox = () => {
     if (box?.state === "running") onOpenBoxConsole(box);
     else run("Template shell", "template-box", {}, (ev) => ev.box && onOpenBoxConsole(ev.box));
@@ -302,162 +338,186 @@ export function EnvironmentDetailPage({
             </h1>
             {environment.isolated && <IsolatedTag />}
           </div>
-          <div className="flex flex-wrap items-center gap-1">
-            <button
-              type="button"
-              disabled={templates.length === 0}
-              onClick={() => onNewBoxForEnvironment(environmentId)}
-              title={templates.length === 0 ? "Snapshot a template version first" : undefined}
-              className="mr-1 inline-flex ui-button-primary items-center gap-1.5 border border-cta px-4 leading-none disabled:opacity-40"
-            >
-              <Plus className="h-4 w-4 shrink-0" />
-              New box
-            </button>
-            {(!running || box?.state === "running") && (
-              <ActionButton icon={<Terminal />} onClick={openTemplateBox}>
-                Template shell
-              </ActionButton>
-            )}
-            {running ? (
-              <button
-                type="button"
-                onClick={() => onFollowOperation(running.title, environment.slug, running.op)}
-                className="mx-1 inline-flex ui-button-secondary items-center gap-2 px-4"
-              >
-                <Spinner className="text-accent" />
-                {running.title} · View log
-              </button>
-            ) : (
-              <>
-                <ActionButton icon={<Play />} onClick={() => run("Build template", "template-build", source)}>
-                  Build
-                </ActionButton>
-                <ActionButton icon={<Camera />} onClick={() => snapshot(source)}>
-                  Snapshot
-                </ActionButton>
-                <ActionButton icon={<Shield />} onClick={() => setChecking(true)}>
-                  Doctor
-                </ActionButton>
-              </>
-            )}
-            <ActionButton icon={<Trash2 />} danger onClick={() => setRemoving(true)}>
-              Remove
-            </ActionButton>
-          </div>
+          <button
+            type="button"
+            disabled={templates.length === 0}
+            onClick={() => onNewBoxForEnvironment(environmentId)}
+            title={templates.length === 0 ? "Snapshot a template version first" : undefined}
+            className="inline-flex ui-button-primary items-center gap-1.5 border border-cta px-4 leading-none disabled:opacity-40"
+          >
+            <Plus className="h-4 w-4 shrink-0" />
+            New box
+          </button>
         </div>
       </div>
 
       <DriftBanners detail={detail} onRebuild={() => snapshot({})} onChanged={changed} />
 
-      <div className="flex flex-col divide-y-2 divide-bg rounded-[2px] bg-surface lg:flex-row lg:divide-x-2 lg:divide-y-0 [&>div]:flex-1 [&>div]:px-5 [&>div]:py-3.5">
-        {repos.length > 0 && (
-          <div className="lg:basis-1/6">
-            <div className="text-ui-meta text-ink-3">Build from</div>
-            <div className="mt-2 flex divide-x divide-line rounded-[2px] border border-line bg-bg">
-              {(
-                [
-                  ["saved", "Default"],
-                  ...(root ? [["head", "Template box"] as const] : []),
-                  ["refs", "Other ref"],
-                ] as const
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={from === id}
-                  onClick={() => setFrom(id)}
-                  className={`h-9.5 flex-auto px-2 font-mono text-ui-body whitespace-nowrap transition-colors ${
-                    from === id ? "bg-accent-bg font-medium text-ink" : "text-ink-2 hover:bg-surface-2 hover:text-ink"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            {/* Always there, so the lists are loaded by the time they're shown. */}
-            <div className={from === "refs" ? "mt-2 space-y-2" : "hidden"}>
-              {repos.map((r) => (
-                <div key={r.path}>
-                  {repos.length > 1 && <div className="mb-1 truncate font-mono text-ui-meta text-ink-3">{shortRepo(r.repo)}</div>}
-                  <RefPicker
-                    ariaLabel={`Ref of ${shortRepo(r.repo)}`}
-                    repo={r.repo}
-                    account={environment.github}
-                    value={refs[r.path] ?? r.ref ?? ""}
-                    onChange={(ref) => setRefs((o) => ({ ...o, [r.path]: ref }))}
-                  />
-                </div>
-              ))}
+      <div className="divide-y-2 divide-bg rounded-[2px] bg-surface">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 pr-2.5 pl-5">
+          <div>
+            <h2 className="text-ui-section font-medium text-ink">Template box</h2>
+            <div className="mt-1 flex flex-wrap gap-x-2 font-mono text-ui-meta text-ink-3">
+              <span className="text-ink-2">{box ? (boxBusy ?? box.state) : "none"}</span>
+              {box && (
+                <>
+                  <span aria-hidden>·</span>
+                  <button
+                    type="button"
+                    title="Change the size in hutch.toml"
+                    onClick={() => {
+                      onTab("setup");
+                      setRecipeOpen({ file: "hutch.toml" });
+                    }}
+                    className="underline underline-offset-4 hover:text-ink"
+                  >
+                    {box.vcpus} vCPU, {(box.mem_mib / 1024).toFixed(0)} GB
+                  </button>
+                </>
+              )}
+              {peaks?.mem_mib && (
+                <>
+                  <span aria-hidden>·</span>
+                  <span title={`Of ${peaks.of_vcpus ?? "—"} vCPU, ${((peaks.of_mib ?? 0) / 1024).toFixed(0)} GB`}>
+                    last build peaked at {(peaks.cpus ?? 0).toFixed(1)} vCPU, {(peaks.mem_mib / 1024).toFixed(1)} GB
+                  </span>
+                </>
+              )}
             </div>
           </div>
-        )}
-        <div>
-          <div className="text-ui-meta text-ink-3">Template box</div>
-          <div className="mt-2 font-mono text-ui-body text-ink">{box ? box.state : "none"}</div>
-          {box && (
-            <div className="mt-0.5 font-mono text-ui-meta text-ink-3">
-              {box.vcpus} vCPU, {(box.mem_mib / 1024).toFixed(0)} GB
+          <div className="flex items-center max-sm:-ml-3">
+            {(!running || box?.state === "running") && (
+              <ActionButton icon={<Terminal />} onClick={openTemplateBox}>
+                Shell
+              </ActionButton>
+            )}
+            {box && (
+              <>
+                <IconButton
+                  icon={box.state === "running" ? <Moon /> : <Play />}
+                  label={box.state === "running" ? "Sleep the template box" : "Wake the template box"}
+                  disabled={!!running || boxBusy !== null}
+                  onClick={() => void toggleTemplateBox(box)}
+                />
+                <RemoveButton label="Delete the template box" disabled={!!running || boxBusy !== null} onClick={() => setDeletingBox(box)} />
+              </>
+            )}
+          </div>
+        </div>
+        <div className="flex flex-col gap-3 py-3 pr-2.5 pl-5">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            {repos.length > 0 && (
+              <div className="flex items-center gap-3">
+                <span className="text-ui-meta whitespace-nowrap text-ink-3">Build from</span>
+                <PixelSelect
+                  ariaLabel="Build from"
+                  value={from}
+                  onChange={setFrom}
+                  options={[
+                    { value: "saved", label: "Default" },
+                    { value: "refs", label: "Other ref" },
+                  ]}
+                  className="w-[180px]!"
+                />
+              </div>
+            )}
+            <div className="ml-auto flex min-h-11 items-center max-sm:-ml-3">
+              {running ? (
+                <button
+                  type="button"
+                  onClick={() => onFollowOperation(running.title, environment.slug, running.op)}
+                  title="Show its log"
+                  className="mr-2.5 inline-flex ui-button-secondary items-center gap-2 px-4 max-sm:ml-3"
+                >
+                  <Spinner className="text-accent" />
+                  {running.title}
+                </button>
+              ) : (
+                <>
+                  <ActionButton icon={<Tools />} onClick={() => run("Build template", "template-build", source)}>
+                    Build
+                  </ActionButton>
+                  <ActionButton icon={<Camera />} onClick={() => snapshot(source)}>
+                    Snapshot
+                  </ActionButton>
+                  <ActionButton icon={<Shield />} onClick={() => setChecking(true)}>
+                    Doctor
+                  </ActionButton>
+                </>
+              )}
             </div>
-          )}
-        </div>
-        <div>
-          <div className="text-ui-meta text-ink-3">Last build&apos;s peak use</div>
-          {peaks?.mem_mib ? (
-            <>
-              <div className="mt-2 font-mono text-ui-body text-ink">
-                {(peaks.cpus ?? 0).toFixed(1)} vCPU, {(peaks.mem_mib / 1024).toFixed(1)} GB
+          </div>
+          {/* Always there, so the lists are loaded by the time they're shown. */}
+          <div className={from === "refs" ? "grid gap-3 pr-2.5 sm:grid-cols-2 lg:grid-cols-3" : "hidden"}>
+            {repos.map((r) => (
+              <div key={r.path} className="min-w-0">
+                <div className="mb-1 truncate font-mono text-ui-meta text-ink-3">{shortRepo(r.repo)}</div>
+                <RefPicker
+                  ariaLabel={`Ref of ${shortRepo(r.repo)}`}
+                  repo={r.repo}
+                  account={environment.github}
+                  value={refs[r.path] ?? r.ref ?? ""}
+                  onChange={(ref) => setRefs((o) => ({ ...o, [r.path]: ref }))}
+                />
               </div>
-              <div className="mt-0.5 font-mono text-ui-meta text-ink-3">
-                of {peaks.of_vcpus ?? "—"} vCPU, {((peaks.of_mib ?? 0) / 1024).toFixed(0)} GB
-              </div>
-            </>
-          ) : (
-            <div className="mt-2 font-mono text-ui-body text-ink">none</div>
-          )}
-        </div>
-      </div>
-
-      <ReposCard environment={environment} onChanged={changed} onNotify={onNotify} />
-      <RecipeCard
-        key={environmentId}
-        environment={environment}
-        hasTemplateBox={!!box}
-        needsBuild={templates.length === 0 || !!detail.template_stale}
-        refreshSeq={refreshSeq}
-        onBuild={() => snapshot({})}
-        onChanged={changed}
-      />
-      <SecretsCard environmentId={environmentId} isolated={!!environment.isolated} files={detail.secrets_files} onChanged={changed} onNotify={onNotify} />
-      <SettingsCard environment={environment} refreshSeq={refreshSeq} onChanged={changed} onNotify={onNotify} />
-      <TemplateVersionsCard environmentId={environmentId} templates={templates} onChanged={changed} onNotify={onNotify} />
-
-      <div className="rounded-[2px] bg-surface">
-        <div className="ui-card-header">
-          <h2 className="text-ui-section font-medium text-ink">Boxes</h2>
-        </div>
-        {boxes.length === 0 ? (
-          <div className="px-5 py-4 text-ui-body text-ink-3">No boxes yet.</div>
-        ) : (
-          <div className="divide-y-2 divide-bg">
-            {boxes.map((b) => (
-              <button
-                key={b.id}
-                type="button"
-                onClick={() => onOpenBox(b.id)}
-                className="flex w-full items-center gap-2.5 px-5 py-3.5 text-left font-mono text-ui-meta text-ink-3 hover:bg-surface-2"
-              >
-                <span className={`h-2 w-2 shrink-0 rounded-full ${b.state === "running" ? "bg-ok-dot" : "bg-ink-3"}`} />
-                <span className="text-ui-body font-medium text-ink">{b.id}</span>
-                <span className="min-w-0 truncate">{b.branch}</span>
-                {olderConfig(b, environment) && <span className="text-warn">older config</span>}
-                <span className="ml-auto whitespace-nowrap text-ink-2">
-                  {b.state}, {b.vcpus} vCPU, {(b.mem_mib / 1024).toFixed(0)} GB
-                </span>
-              </button>
             ))}
           </div>
-        )}
+        </div>
       </div>
+
+      <PageTabs label="Environment sections" tabs={TABS} active={TABS.find(([id]) => id === tab)?.[0] ?? firstTab} onChange={onTab}>
+        <TabSection id="overview">
+          <div className="rounded-[2px] bg-surface">
+            <div className="ui-card-header">
+              <h2 className="text-ui-section font-medium text-ink">Boxes</h2>
+            </div>
+            {boxes.length === 0 ? (
+              <div className="px-5 py-4 text-ui-body text-ink-3">No boxes yet.</div>
+            ) : (
+              <div className="divide-y-2 divide-bg">
+                {boxes.map((b) => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => onOpenBox(b.id)}
+                    className="flex w-full flex-wrap items-center gap-x-2.5 gap-y-1 px-5 py-3.5 text-left font-mono text-ui-meta text-ink-3 hover:bg-surface-2 sm:flex-nowrap"
+                  >
+                    <span className={`h-2 w-2 shrink-0 rounded-full ${b.state === "running" ? "bg-ok-dot" : "bg-ink-3"}`} />
+                    <span className="text-ui-body font-medium whitespace-nowrap text-ink">{b.id}</span>
+                    <span className="min-w-0 truncate max-sm:hidden">{b.branch}</span>
+                    {unsavedWork(b) && <span className="whitespace-nowrap text-ink-2">{unsavedWork(b)}</span>}
+                    {olderConfig(b, environment) && <span className="text-warn">older config</span>}
+                    <span className="ml-auto whitespace-nowrap text-ink-2">
+                      {b.state}
+                      <span className="max-sm:hidden">
+                        , {b.vcpus} vCPU, {(b.mem_mib / 1024).toFixed(0)} GB
+                      </span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <TemplateVersionsCard environmentId={environmentId} templates={templates} onChanged={changed} onNotify={onNotify} />
+          <HistoryCard environmentId={environmentId} refreshSeq={refreshSeq} running={running?.op.id} onOpen={(title, op) => onFollowOperation(title, environment.slug, op)} />
+        </TabSection>
+        <TabSection id="setup">
+          <ReposCard environment={environment} onChanged={changed} onNotify={onNotify} />
+          <RecipeCard
+            environment={environment}
+            hasTemplateBox={!!box}
+            needsBuild={templates.length === 0 || !!detail.template_stale}
+            refreshSeq={refreshSeq}
+            open={recipeOpen}
+            onBuild={() => snapshot({})}
+            onChanged={changed}
+          />
+          <SecretsCard environmentId={environmentId} isolated={!!environment.isolated} files={detail.secrets_files} onChanged={changed} onNotify={onNotify} />
+        </TabSection>
+        <TabSection id="settings">
+          <SettingsCard environment={environment} refreshSeq={refreshSeq} onChanged={changed} onNotify={onNotify} onDelete={() => setDeleting(true)} />
+        </TabSection>
+      </PageTabs>
 
       {checking && (
         <DoctorModal
@@ -468,13 +528,23 @@ export function EnvironmentDetailPage({
           }}
         />
       )}
-      {removing && (
-        <RemoveEnvironmentModal
+      {deletingBox && (
+        <DeleteBoxModal
+          box={deletingBox}
+          onClose={() => setDeletingBox(null)}
+          onDeleted={() => {
+            onNotify(`Deleted ${deletingBox.id}`);
+            void changed();
+          }}
+        />
+      )}
+      {deleting && (
+        <DeleteEnvironmentModal
           environment={environment}
           boxes={boxes.length}
-          onClose={() => setRemoving(false)}
-          onRemoved={() => {
-            onNotify(`Removed ${environment.slug}`);
+          onClose={() => setDeleting(false)}
+          onDeleted={() => {
+            onNotify(`Deleted ${environment.slug}`);
             onDeleted();
           }}
         />
@@ -518,50 +588,26 @@ function DoctorModal({ onClose, onRun }: { onClose: () => void; onRun: (twice: b
   );
 }
 
-function RemoveEnvironmentModal({
-  environment,
-  boxes,
-  onClose,
-  onRemoved,
-}: {
-  environment: Environment;
-  boxes: number;
-  onClose: () => void;
-  onRemoved: () => void;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const remove = async () => {
-    setBusy(true);
-    try {
-      await api.deleteEnvironment(environment.id);
-      onRemoved();
-    } catch (e) {
-      setError(errText(e));
-      setBusy(false);
-    }
-  };
+function DeleteEnvironmentModal({ environment, boxes, onClose, onDeleted }: { environment: Environment; boxes: number; onClose: () => void; onDeleted: () => void }) {
+  const { id, slug } = environment;
+  if (boxes > 0) {
+    return (
+      <ModalFrame title={`Delete ${slug} permanently`} onClose={onClose}>
+        <p className="text-ui-body text-ink-2">
+          It still has {boxes === 1 ? "a box" : `${boxes} boxes`}. Delete {boxes === 1 ? "it" : "them"} first.
+        </p>
+        <div className="mt-5 flex justify-end">
+          <button type="button" onClick={onClose} className="ui-button-secondary px-4">
+            Close
+          </button>
+        </div>
+      </ModalFrame>
+    );
+  }
   return (
-    <ModalFrame title={`Remove ${environment.slug}?`} onClose={() => !busy && onClose()}>
-      <p className="text-ui-body text-ink-2">
-        {boxes > 0
-          ? `Remove its ${boxes} box${boxes === 1 ? "" : "es"} first.`
-          : "Its template box, template versions and secrets are deleted. Its repositories aren't touched."}
-      </p>
-      {error && <p role="alert" className="mt-3 text-ui-meta text-err">{error}</p>}
-      <div className="mt-5 flex justify-end gap-2">
-        <button type="button" disabled={busy} onClick={onClose} className="ui-button-secondary px-4">
-          Cancel
-        </button>
-        <button
-          type="button"
-          disabled={busy || boxes > 0}
-          onClick={() => void remove()}
-          className="ui-button border border-err-line bg-err-bg px-4 text-err hover:opacity-90 disabled:opacity-40"
-        >
-          {busy ? "Removing..." : "Remove"}
-        </button>
-      </div>
-    </ModalFrame>
+    <DeleteModal name={slug} footerHint={`DELETE ${environmentURL(id)}`} onDelete={() => api.deleteEnvironment(id)} onDeleted={onDeleted} onClose={onClose}>
+      Deletes its template box, template versions, secrets, and history, and every revision of its recipe, which isn&apos;t kept anywhere else. Its repositories
+      aren&apos;t touched.
+    </DeleteModal>
   );
 }

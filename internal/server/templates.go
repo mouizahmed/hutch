@@ -1096,7 +1096,7 @@ func (s *Server) forkEnvironment(ctx context.Context, p api.ForkParams, liveSour
 	var work *os.File
 	if liveSource.ID != "" {
 		step(stdout, "read Git work from %s", liveSource.ID)
-		work, err = s.captureBoxWork(ctx, liveSource, v.RootCommit())
+		work, err = s.captureBoxWork(ctx, liveSource, p.FromWorktree, v.RootCommit())
 		if err != nil {
 			return api.Box{}, err
 		}
@@ -1110,7 +1110,7 @@ func (s *Server) forkEnvironment(ctx context.Context, p api.ForkParams, liveSour
 	defer release()
 	s.hostEnvironment(ctx, w, p.Environment)
 	uid := "b-" + randomHex(8)
-	p.FromBox, p.Source, p.Store, p.FreshGuest = "", source, s.boxStore(p.Environment, uid, ""), true
+	p.FromBox, p.FromWorktree, p.Source, p.Store, p.FreshGuest = "", "", source, s.boxStore(p.Environment, uid, ""), true
 	b, err := s.callForBox(ctx, w, api.BoxFork, p)
 	if err != nil {
 		return b, err

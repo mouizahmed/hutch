@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { AgentIcon, PixelClose as X, PixelPlay as Play, PixelShield as Shield, PixelStop as Square } from "./PixelIcons";
+import { useProfileModels } from "../lib/hooks";
+import { ModelPicker, ProviderSelect } from "./ModelFields";
 import { PixelSelect } from "./PixelSelect";
 import { SidePanel } from "./SidePanel";
-import { api, type Autonomy, type Box, type HeadlessEvent, type AgentInfo, errText } from "../lib/api";
+import { api, type Autonomy, type Box, type HeadlessEvent, errText } from "../lib/api";
 
 interface PromptDrawerProps {
   box: Box;
@@ -11,9 +13,12 @@ interface PromptDrawerProps {
 }
 
 export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) {
-  const [agent, setAgent] = useState("");
-  const [agents, setAgents] = useState<AgentInfo[]>([]);
+  const offers = useProfileModels(box.profile);
+  const { agents } = offers;
+  const [agentChoice, setAgent] = useState("");
+  const agent = agentChoice || ((agents.find((a) => a.default) ?? agents[0])?.name ?? "");
   const [model, setModel] = useState("");
+  const [provider, setProvider] = useState("");
   const [autonomy, setAutonomy] = useState<Autonomy>("full");
   const [dir, setDir] = useState("");
   const [prompt, setPrompt] = useState("");
@@ -23,16 +28,6 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const streamEndRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    let live = true;
-    api.listAgents(box.profile).then(list => {
-      if (!live) return;
-      setAgents(list);
-      setAgent((list.find(a => a.default) ?? list[0])?.name ?? "");
-    }).catch((err: unknown) => live && setError(errText(err, "Failed to load agents")));
-    return () => { live = false; };
-  }, [box.profile]);
 
   useEffect(() => {
     streamEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -63,7 +58,8 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
         {
           prompt: text,
           agent,
-          model: model.trim() || undefined,
+          model: model || undefined,
+          provider: provider || undefined,
           autonomy,
           dir: dir.trim() || undefined,
           session_id: sessionId || undefined,
@@ -92,7 +88,7 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
   const asleep = box.state !== "running";
 
   return (
-    <SidePanel label={`Headless run in ${box.id}`} onClose={onClose} className="w-full max-w-[600px]">
+    <SidePanel label={`Headless run in ${box.id}`} onClose={onClose} className="w-[600px]">
       <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
         <div>
           <div className="text-ui-body font-semibold">
@@ -171,11 +167,15 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
 
       {/* Composer */}
       <div className="border-t border-line bg-surface p-4">
-        <div className="mb-2.5 grid grid-cols-3 gap-2">
+        <div className="mb-2.5 grid grid-cols-2 gap-2">
           <PixelSelect
             ariaLabel="Agent"
             value={agent}
-            onChange={setAgent}
+            onChange={(v) => {
+              setAgent(v);
+              setModel("");
+              setProvider("");
+            }}
             icon={<AgentIcon agent={agent} />}
             options={agents.map(a => ({ value: a.name, label: a.display_name || a.name }))}
           />
@@ -189,13 +189,16 @@ export function PromptDrawer({ box, onClose, onBoxUpdated }: PromptDrawerProps) 
               { value: "ask", label: "autonomy: ask" },
             ]}
           />
-          <input
-            type="text"
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-            placeholder="model (default)"
-            className="ui-input"
+          <ProviderSelect
+            from={offers}
+            agent={agent}
+            value={provider}
+            onChange={(v) => {
+              setProvider(v);
+              setModel("");
+            }}
           />
+          <ModelPicker key={`${agent} ${provider}`} from={offers} agent={agent} provider={provider} value={model} placeholder="model (default)" onChange={setModel} />
         </div>
 
         <input
