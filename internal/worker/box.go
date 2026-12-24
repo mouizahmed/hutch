@@ -437,7 +437,7 @@ func (w *Worker) Sleep(ctx context.Context, id string) (*Box, error) {
 	}
 	cleanup, err := w.runtime(b).snapshot(ctx, b, false)
 	if err != nil {
-		return nil, err
+		return nil, w.saveError(b, err)
 	}
 	w.stop(b)
 	w.teardown(slot(b.Slot))
@@ -500,13 +500,26 @@ func (w *Worker) checkpointLocked(ctx context.Context, id string) (*Box, error) 
 	}
 	cleanup, err := w.runtime(b).snapshot(ctx, b, true)
 	if err != nil {
-		return nil, err
+		return nil, w.saveError(b, err)
 	}
 	if err := w.save(b); err != nil {
 		return nil, err
 	}
 	cleanup()
 	return b, nil
+}
+
+// saveError adds to a failed save what it cost a box whose VM or sandbox died
+// with it, which is then rolled back like any that died.
+func (w *Worker) saveError(b *Box, err error) error {
+	if w.Alive(b) {
+		return err
+	}
+	if b.Generation == 0 {
+		return fmt.Errorf("%w; box %q died during the save with no snapshot yet, so it can't be recovered", err, b.ID)
+	}
+	return fmt.Errorf("%w; box %q died during the save, so it goes back to its snapshot of %s and what it did since is lost",
+		err, b.ID, b.Checkpointed.UTC().Format(time.RFC3339))
 }
 
 // SetNetwork updates a box's outbound egress policy (open | deny | allowlist),

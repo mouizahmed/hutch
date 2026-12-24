@@ -555,3 +555,34 @@ func TestRestoreGuestTimeout(t *testing.T) {
 		t.Fatalf("restoreGuestTimeout = %v, want at least 30s for cold-cache restores on 4 GB hosts (HUTCH-213)", restoreGuestTimeout)
 	}
 }
+
+type failedSave struct{ boxRuntime }
+
+func (failedSave) snapshot(context.Context, *Box, bool) (func(), error) {
+	return nil, errors.New("checkpoint failed")
+}
+
+// A save that fails says when the box goes back to, only if the box died with it
+// (HUTCH-345).
+func TestFailedSaveSaysWhatItCost(t *testing.T) {
+	w := &Worker{Root: t.TempDir(), fake: failedSave{}}
+	if err := os.MkdirAll(w.boxDir("b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b := &Box{ID: "b", State: Running, PID: os.Getpid(), Generation: 1, Checkpointed: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
+	if err := w.save(b); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Sleep(t.Context(), "b"); err == nil || err.Error() != "checkpoint failed" {
+		t.Fatalf("Sleep of a box still alive = %v", err)
+	}
+	b.PID = 0
+	if err := w.save(b); err != nil {
+		t.Fatal(err)
+	}
+	for name, save := range map[string]func(context.Context, string) (*Box, error){"Sleep": w.Sleep, "Checkpoint": w.Checkpoint} {
+		if _, err := save(t.Context(), "b"); err == nil || !strings.Contains(err.Error(), "snapshot of 2026-01-02T03:04:05Z") {
+			t.Fatalf("%s of a box that died = %v", name, err)
+		}
+	}
+}

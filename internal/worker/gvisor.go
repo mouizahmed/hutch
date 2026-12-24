@@ -387,7 +387,9 @@ func (w *Worker) killSandbox(b *Box) {
 		}
 	}
 	if exists {
-		w.runsc(b.GVisor, "kill", b.sandboxID(), "KILL")
+		if _, err := w.runsc(b.GVisor, "kill", b.sandboxID(), "KILL"); err != nil {
+			w.runsc(b.GVisor, "delete", "--force", b.sandboxID()) // a paused sandbox takes no signal
+		}
 	}
 	for i := 0; i < 200 && b.PID > 0 && processAlive(b.PID); i++ {
 		time.Sleep(10 * time.Millisecond)
@@ -402,10 +404,26 @@ func (w *Worker) killSandbox(b *Box) {
 	}
 }
 
+// saveCgroup holds a sandbox while it's saved. The sandbox writes its image
+// itself, so in the box's cgroup the image's page cache counts against the box's
+// size, and the kernel kills a box without that much room left. Out here it's the
+// machine's page cache like any file's, written back and dropped as needed.
+const saveCgroup = "/sys/fs/cgroup/hutch/.save"
+
+func moveProcess(cgroup string, pid int) error {
+	return os.WriteFile(filepath.Join(cgroup, "cgroup.procs"), []byte(strconv.Itoa(pid)), 0o644)
+}
+
+// leaveSaveCgroup puts a box's sandbox back under its own limits.
+func (w *Worker) leaveSaveCgroup(b *Box) {
+	if err := moveProcess(filepath.Join("/sys/fs/cgroup", w.cgroupPath(b.ID)), b.PID); err != nil && w.Alive(b) {
+		log.Printf("%s: put its sandbox back in its cgroup: %v", b.ID, err)
+	}
+}
+
 // checkpointSandbox pauses the sandbox and writes a checkpoint and a matching copy
-// of the disk into gen. Sleeping (leaveRunning false), the sandbox stops and the
-// disk is unmounted before it's copied; otherwise the sandbox resumes. On failure
-// the sandbox is left running.
+// of the disk into gen. Without leaveRunning the sandbox stays paused, for its
+// caller to stop. On failure it runs on.
 func (w *Worker) checkpointSandbox(ctx context.Context, b *Box, gen string, leaveRunning bool) error {
 	// Processes may have started on any host the box ran on, and gVisor can't
 	// always hide a host's extra features from them: the snapshot needs every
@@ -427,27 +445,24 @@ func (w *Worker) checkpointSandbox(ctx context.Context, b *Box, gen string, leav
 	if err := w.syncDisk(b.ID); err != nil {
 		return resume(err)
 	}
-	args := []string{"checkpoint", "--image-path", gen}
-	if leaveRunning {
-		args = append(args, "--leave-running")
-	}
-	if _, err := w.runsc(b.GVisor, append(args, b.sandboxID())...); err != nil {
+	if err := os.MkdirAll(saveCgroup, 0o755); err != nil {
 		return resume(err)
 	}
-	disk := filepath.Join(w.boxDir(b.ID), "rootfs.ext4")
-	if leaveRunning {
-		if err := clone(disk, filepath.Join(gen, "rootfs.ext4")); err != nil {
-			return resume(err)
-		}
-		_, err := w.runsc(b.GVisor, "resume", b.sandboxID())
-		return err
+	if err := moveProcess(saveCgroup, b.PID); err != nil {
+		return resume(err)
 	}
-	w.killSandbox(b)
-	if err := clone(disk, filepath.Join(gen, "rootfs.ext4")); err != nil {
-		os.RemoveAll(gen)
-		if rbErr := w.rollBackStopped(b); rbErr != nil {
-			return fmt.Errorf("%w; and rollback failed: %w", err, rbErr)
-		}
+	// Left running even to sleep: otherwise a checkpoint that fails partway,
+	// on a full disk say, takes the sandbox with it.
+	_, err := w.runsc(b.GVisor, "checkpoint", "--leave-running", "--image-path", gen, b.sandboxID())
+	w.leaveSaveCgroup(b)
+	if err != nil {
+		return resume(err)
+	}
+	if err := clone(filepath.Join(w.boxDir(b.ID), "rootfs.ext4"), filepath.Join(gen, "rootfs.ext4")); err != nil {
+		return resume(err)
+	}
+	if leaveRunning {
+		_, err := w.runsc(b.GVisor, "resume", b.sandboxID())
 		return err
 	}
 	return nil

@@ -177,6 +177,7 @@ func boxHandler[P any](w *worker.Worker, m *monitor, u *uploader, op func(contex
 	return rpc.Typed(func(ctx context.Context, p P, _ *rpc.Out) (any, error) {
 		b, err := op(ctx, p)
 		if err != nil {
+			m.kick() // a box that died during the call is rolled back and reported now
 			return nil, err
 		}
 		// Report now, so a started box shows its threads' states without

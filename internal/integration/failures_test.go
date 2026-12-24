@@ -403,6 +403,75 @@ require("http").createServer((q, r) => {
 	}
 }
 
+// A box holding nearly all its memory is checkpointed, forked, slept and woken
+// with all of it, several at once too, and a save that fails leaves it running
+// (HUTCH-345).
+func TestSaveNearlyFull(t *testing.T) {
+	disposableRuntime(t)
+	name := fmt.Sprintf("full-%d", time.Now().Unix())
+	a, b, fork := name+"-a", name+"-b", name+"-fork"
+	for _, id := range []string{a, b, fork} {
+		cleanupRuntimeBox(t, id)
+	}
+	sums := map[string]string{}
+	for _, id := range []string{a, b} {
+		mustCall(t, api.BoxBoot, api.BootParams{ID: id, Image: "base", VCPUs: 1, MemMiB: 1024}, nil)
+		// Random, so no save gets to leave any of it out.
+		sums[id] = inBox(t, id, `nohup perl -MDigest::MD5=md5_hex -e 'open F, "<", "/dev/urandom" or die; read(F, $x, 800 << 20) == 800 << 20 or die;
+while (1) { if (!-e "/var/tmp/sum") { open O, ">", "/var/tmp/sum.new"; print O md5_hex($x); close O; rename "/var/tmp/sum.new", "/var/tmp/sum" } select undef, undef, undef, 0.1 }' >/dev/null 2>&1 </dev/null &
+i=0; until test -e /var/tmp/sum; do i=$((i+1)); test "$i" -lt 250; sleep 0.1; done; cat /var/tmp/sum`)
+	}
+	// The process still running, its memory summed again.
+	whole := func(id, after string) {
+		t.Helper()
+		if got := inBox(t, id, `rm /var/tmp/sum; i=0; until test -e /var/tmp/sum; do i=$((i+1)); test "$i" -lt 250; sleep 0.1; done; cat /var/tmp/sum`); got != sums[id] {
+			t.Fatalf("after %s, %s's memory sums to %s, not %s", after, id, got, sums[id])
+		}
+	}
+
+	remote(t, "hutchd", "box", "checkpoint", a)
+	whole(a, "a checkpoint")
+	mustCall(t, api.BoxForkNow, api.ForkParams{Source: a, ID: fork}, nil)
+	sums[fork] = sums[a]
+	whole(a, "a fork")
+	whole(fork, "a fork")
+
+	all := []string{a, b, fork}
+	for _, method := range []string{api.BoxSleep, api.BoxWake} {
+		errs := make(chan error, len(all))
+		for _, id := range all {
+			go func() {
+				ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+				defer cancel()
+				errs <- call(ctx, method, api.IDParams{ID: id}, nil)
+			}()
+		}
+		for range all {
+			if err := <-errs; err != nil {
+				t.Errorf("%s: %v", method, err)
+			}
+		}
+		if t.Failed() {
+			t.FailNow()
+		}
+	}
+	for _, id := range all {
+		whole(id, "sleeping and waking at once")
+	}
+
+	// No room for the save: nothing is written where the next snapshot goes.
+	snapshots := "/var/lib/hutch/boxes/" + a + "/snapshots"
+	remote(t, "mount", "-t", "tmpfs", "-o", "size=1m", "none", snapshots)
+	t.Cleanup(func() { remote(t, "sh", "-c", quoteRemote("! mountpoint -q "+snapshots+" || umount "+snapshots)) })
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	if err := call(ctx, api.BoxSleep, api.IDParams{ID: a}, nil); err == nil {
+		t.Fatal("slept with nowhere to save to")
+	}
+	whole(a, "a failed sleep")
+	remote(t, "umount", snapshots)
+}
+
 // A box that sleeps while its disk is busy has a working disk after a warm wake
 // (HUTCH-334). The more requests finish during the save, the likelier one is
 // caught by it: with Firecracker's Async engine this load hung within 5 rounds.
