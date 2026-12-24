@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -76,5 +77,36 @@ func TestCommandKeepsToItsBox(t *testing.T) {
 	dial = dialer()
 	if err := dial(); rpc.KindOf(err) != rpc.NotFound {
 		t.Errorf("a first connection to a box given its name: %v", err)
+	}
+}
+
+// A request that waited for a box to wake isn't forwarded to another box given
+// its name meanwhile.
+func TestWakeKeepsToItsBox(t *testing.T) {
+	s := newTestServer(t)
+	box := api.Box{ID: "b", Worker: "w-a", State: api.BoxAsleep, Created: time.Now().UTC()}
+	serveWorkerWithStreams(t, s, "w-a", api.Worker{Name: "a"}, rpc.Mux{
+		api.BoxWake: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
+			if err := s.store.deleteBox("b", "test"); err != nil {
+				return nil, err
+			}
+			next := box
+			next.State, next.Created = api.BoxRunning, box.Created.Add(time.Second)
+			if err := s.store.putBox(next); err != nil {
+				return nil, err
+			}
+			woken := box
+			woken.State = api.BoxRunning
+			return woken, nil
+		},
+	}, nil)
+	if err := s.store.putBox(box); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.recordBoxNetwork("b", keys.EgressOpen, nil, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.awake(t.Context(), "b"); rpc.KindOf(err) != rpc.NotFound {
+		t.Errorf("forwarded to a box given its name: %v", err)
 	}
 }

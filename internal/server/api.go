@@ -653,6 +653,21 @@ func (s *Server) awake(ctx context.Context, id string) (*workerConn, error) {
 	if err := notVersion(b); err != nil {
 		return nil, err
 	}
+	w, err := s.wakeShared(ctx, b)
+	if err != nil {
+		return nil, err
+	}
+	// What waited is forwarded by name, and a wake is long enough for the box to
+	// be removed and its name used again.
+	if now, err := s.store.box(id); err != nil || !now.Created.Equal(b.Created) {
+		return nil, rpc.Errorf(rpc.NotFound, "no box %q: it was removed", id)
+	}
+	return w, nil
+}
+
+// wakeShared wakes b once for all who ask while it sleeps.
+func (s *Server) wakeShared(ctx context.Context, b api.Box) (*workerConn, error) {
+	id := b.ID
 	if !b.State.Sleeping() {
 		return s.wake(ctx, b)
 	}
