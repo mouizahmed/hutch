@@ -4,13 +4,13 @@ package worker
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"sync"
@@ -20,6 +20,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/firecracker"
 	"github.com/mouizahmed/hutch/internal/keys"
+	"github.com/mouizahmed/hutch/internal/names"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -153,8 +154,6 @@ type Idle struct {
 	CPUThreshold float64       `json:"cpu_threshold,omitempty"`
 }
 
-var validID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
-
 func New(root, fcVersion string) (*Worker, error) {
 	vendor, err := firecracker.CPUVendor()
 	if err != nil {
@@ -233,7 +232,18 @@ func (w *Worker) imageDir(name string) string { return filepath.Join(w.Root, "im
 func (w *Worker) kernelPath() string          { return filepath.Join(w.Root, "kernel", "vmlinux") }
 func (w *Worker) boxDir(id string) string     { return filepath.Join(w.Root, "boxes", id) }
 func (w *Worker) jailRoot(id string) string {
-	return filepath.Join(w.Root, "jail", "firecracker", id, "root")
+	return filepath.Join(w.Root, "jail", "firecracker", jailID(id), "root")
+}
+
+// jailID names a box's jail and its cgroup. A jail's sockets are dialed by their
+// whole path, which a Unix socket limits to 107 bytes, so a long box name is
+// shortened there; the capital keeps the result apart from every box name.
+func jailID(id string) string {
+	if len(id) <= 32 {
+		return id
+	}
+	sum := sha256.Sum256([]byte(id))
+	return fmt.Sprintf("J%s-%X", id[:14], sum[:8])
 }
 func (w *Worker) genDir(id string, gen int) string {
 	return filepath.Join(w.boxDir(id), "snapshots", fmt.Sprint(gen))
@@ -246,7 +256,7 @@ func (w *Worker) consoleInPath(id string) string { return filepath.Join(w.boxDir
 func (w *Worker) Get(id string) (*Box, error) { return w.load(id) }
 
 func (w *Worker) load(id string) (*Box, error) {
-	if !validID.MatchString(id) {
+	if !names.Valid(id) {
 		return nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", id)
 	}
 	b, err := os.ReadFile(filepath.Join(w.boxDir(id), "box.json"))
@@ -286,7 +296,7 @@ func (w *Worker) lock(id string) (func(), error) {
 func (w *Worker) lockBox(id string, how int) (func(), error) {
 	name := filepath.Join(w.Root, "boxes", ".slots.lock")
 	if id != "" {
-		if !validID.MatchString(id) {
+		if !names.Valid(id) {
 			return nil, rpc.Errorf(rpc.Invalid, "invalid box id %q", id)
 		}
 		name = filepath.Join(w.Root, "boxes", "."+id+".lock")

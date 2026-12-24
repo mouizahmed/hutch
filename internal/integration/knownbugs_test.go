@@ -112,12 +112,6 @@ var knownBugs = []knownBug{
 		inputs/git/nested`},
 	{ticket: "HUTCH-310: a box of a repository with submodules has them empty", cells: `
 		inputs/git/submodules`},
-	{ticket: "HUTCH-347: a box may take the name <slug>-template or <slug>-v<n>, and then its environment can't publish", cells: `
-		inputs/name/reserved-template
-		inputs/name/reserved-v2`},
-	{ticket: "HUTCH-347: a box with a name near the 63 allowed can't start: the Firecracker socket path is too long", backend: "firecracker", cells: `
-		inputs/name/longest
-		inputs/name/longest-fork-unnamed`},
 }
 
 // expand is the cells a line names: one, or one a phase after its @.
