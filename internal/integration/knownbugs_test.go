@@ -88,8 +88,6 @@ var knownBugs = []knownBug{
 		contract/from-running/mcp/disk@made,wake,restart,cold,resize
 		contract/from-running/v1/disk@made,wake,restart,cold,resize
 		contract/snapshot-restore-running/v1/disk@made,wake,restart,cold,resize`},
-	{ticket: "HUTCH-340", backend: "firecracker", cells: `
-		overlap/exec+copy/ends`},
 	{ticket: "unfiled: copying a box while it is resized answers 500", cells: `
 		overlap/copy+resize/ends
 		overlap/resize+copy/ends`},
@@ -98,27 +96,24 @@ var knownBugs = []knownBug{
 		overlap/sleep+copy/ends
 		overlap/sleep+sleep/ends
 		overlap/sleep+wake/ends`},
-	{ticket: "unfiled: a command whose box is slept, resized or deleted under it answers 500 with a transport error", cells: `
-		overlap/exec+delete/ends
-		overlap/exec+resize/ends
-		overlap/exec+sleep/ends`},
 	{ticket: "unfiled: a command whose box is slept or resized under it answers 500 with a transport error", backend: "firecracker", cells: `
 		overlap/resize+exec/ends
 		overlap/sleep+exec/ends`},
-	{ticket: "unfiled: a create whose box is deleted while it is set up answers 500 with EOF", cells: `
+	{ticket: "unfiled: a create whose box is deleted while it is set up answers 404 with a Git fetch error", backend: "gvisor", cells: `
 		overlap/create+delete/ends`},
-	{ticket: "unfiled: a create whose box is slept or resized while it is set up answers 500 with EOF", backend: "firecracker", cells: `
-		overlap/create+resize/ends
+	{ticket: "unfiled: a create whose box is resized while it is set up fails, and so does the resize", backend: "firecracker", cells: `
+		overlap/create+resize/ends`},
+	{ticket: "unfiled: a create whose box is put to sleep while it is set up never answers: its setup command waits for a wake", cells: `
 		overlap/create+sleep/ends`},
 	{ticket: "unfiled: a move that a sleep, resize or delete of its box calls off answers 500", backend: "firecracker", cells: `
-		overlap-moves/create+move/ends
 		overlap-moves/move+delete/ends
 		overlap-moves/move+sleep/ends
 		overlap-moves/resize+move/ends`},
+	{ticket: "unfiled: a create whose box is moved while it is set up fails, and the move succeeds", backend: "firecracker", cells: `
+		overlap-moves/create+move/ends`},
 	{ticket: "unfiled: copying a box while it moves answers 500 \"box is asleep\"", backend: "firecracker", cells: `
 		overlap-moves/move+copy/ends`},
-	{ticket: "unfiled: a command and a move of its box at once make the command answer 500", backend: "firecracker", cells: `
-		overlap-moves/exec+move/ends
+	{ticket: "unfiled: a command sent once its box's move has begun answers 500", backend: "firecracker", cells: `
 		overlap-moves/move+exec/ends`},
 	{ticket: "HUTCH-329", cells: `
 		inputs/oncreate/fails-over-v1

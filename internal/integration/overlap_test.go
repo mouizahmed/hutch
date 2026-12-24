@@ -137,28 +137,24 @@ var moveOp = overlapOp{"move", func(c overlapCase) (string, string, any) {
 // and why. They are run and logged, not judged: a known bug must fail every time.
 var overlapSometimes = map[string]map[string]string{
 	"firecracker": {
-		"create+copy":    "1 run in 5: the create never answers once the copy saved the box under its setup (HUTCH-340)",
-		"create+network": "2 runs in 4: the create answers 500 \"checkout: … exited 128\"",
+		"create+delete": "passes on CI when the create ends first, 1 run in 2; else the create answers 404 with a Git fetch error",
+		"move+wake":     "1 run in 3: the move is called off and answers 500",
 	},
 	"gvisor": {
-		"delete+exec":    "1 run in 6: the command answers 500 \"EOF\"",
-		"create+network": "4 runs in 7: the create answers 500 \"checkout: … exited 128\"",
-		"create+resize":  "1 run in 6: the create answers 500 with a transport error",
-		"create+sleep":   "2 runs in 6: the create answers 500 with a transport error",
-		"sleep+exec":     "5 runs in 6: the command answers 500 with a transport error",
-		"resize+exec":    "fails on the VMs, passed 2 CI runs in 4: the command answers 500 with a transport error",
+		"create+resize": "fails 3 runs in 6: the create is refused, or answers 500, and so is the resize",
+		"sleep+exec":    "fails 2 runs in 3: the command answers 500, or is told the box restarted from its disk",
 	},
 }
 
 // limit is how long an operation may take before it counts as hung.
-// strayCommand is the worst thing found here, and on gVisor it happens only
-// sometimes (2 runs in 8 of the shard with delete+exec and disconnect-copy): a
-// command for a box being deleted runs in another box, which got its address,
-// since a copy keeps its source's guest token. It lands in whichever box is made
-// next, so it is logged, and judged in no cell.
+// strayCommand is the worst thing found here, and only gVisor has it: a command
+// for a box being deleted runs in another box, which got its address, since a
+// copy keeps its source's guest token. It ran in resize+exec's box in both VM
+// runs of the exec pairs, and in 1 of 4 runs of a CI shard. It lands in
+// whichever box is made next, so it is logged, and judged in no cell.
 const strayCommand = "ran a command sent to another box"
 
-const overlapLimit = 4 * time.Minute
+const overlapLimit = 2 * time.Minute
 
 type answer struct {
 	status int
