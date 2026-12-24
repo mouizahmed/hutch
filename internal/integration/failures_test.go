@@ -178,7 +178,8 @@ func TestUpgrade(t *testing.T) {
 	}
 	pid := remote(t, "systemctl", "show", "--property=MainPID", "--value", "hutchd")
 	boxPID := inBox(t, id, "cat /tmp/counter.pid")
-	candidate := "/var/lib/hutch/.upgrade-candidate-" + id
+	// Where any user can run it, as they can hutchd.
+	candidate := "/usr/local/bin/hutchd.test-candidate-" + id
 	remotePython(t, `import pathlib,shutil,sys
 shutil.copyfile(sys.argv[1],sys.argv[2])
 pathlib.Path(sys.argv[2]).chmod(0o755)`, filepath.Join(files, "hutchd"), candidate)
