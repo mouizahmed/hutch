@@ -146,14 +146,14 @@ var overlapSometimes = map[string]map[string]string{
 	},
 }
 
-// limit is how long an operation may take before it counts as hung.
-// strayCommand is the worst thing found here, and only gVisor has it: a command
+// strayCommand is HUTCH-344, which only gVisor has: a command
 // for a box being deleted runs in another box, which got its address, since a
 // copy keeps its source's guest token. It ran in resize+exec's box in both VM
 // runs of the exec pairs, and in 1 of 4 runs of a CI shard. It lands in
 // whichever box is made next, so it is logged, and judged in no cell.
 const strayCommand = "ran a command sent to another box"
 
+// overlapLimit is how long an operation may take before it counts as hung.
 const overlapLimit = 2 * time.Minute
 
 type answer struct {

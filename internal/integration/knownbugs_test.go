@@ -81,59 +81,59 @@ var knownBugs = []knownBug{
 		user/image-default/v1/credentials
 		user/image/mcp/credentials
 		user/image/v1/credentials`},
-	{ticket: "unfiled: a template from a published image without sudo can't be built", cells: `
+	{ticket: "HUTCH-337: a template from a published image without sudo can't be built", cells: `
 		build/image-without-sudo`},
 	{ticket: "unfiled: copying a running box with --from, /v1 from or a snapshot restore gives its last checkpoint, not what it holds now", cells: `
 		contract/from-running/cli/disk@made,wake,restart,cold,resize
 		contract/from-running/mcp/disk@made,wake,restart,cold,resize
 		contract/from-running/v1/disk@made,wake,restart,cold,resize
 		contract/snapshot-restore-running/v1/disk@made,wake,restart,cold,resize`},
-	{ticket: "unfiled: copying a box while it is resized answers 500", cells: `
+	{ticket: "HUTCH-346: copying a box while it is resized answers 500", cells: `
 		overlap/copy+resize/ends
 		overlap/resize+copy/ends`},
-	{ticket: "unfiled: a copy or sleep of a box being put to sleep, woken or resized answers 500", cells: `
+	{ticket: "HUTCH-346: a copy or sleep of a box being put to sleep, woken or resized answers 500", cells: `
 		overlap/resize+sleep/ends
 		overlap/sleep+copy/ends
 		overlap/sleep+sleep/ends
 		overlap/sleep+wake/ends`},
-	{ticket: "unfiled: a command whose box is slept or resized under it answers 500 with a transport error", backend: "firecracker", cells: `
+	{ticket: "HUTCH-346: a command whose box is slept or resized under it answers 500 with a transport error", backend: "firecracker", cells: `
 		overlap/resize+exec/ends
 		overlap/sleep+exec/ends`},
-	{ticket: "unfiled: a create whose box is deleted while it is set up answers 404 with a Git fetch error", backend: "gvisor", cells: `
+	{ticket: "HUTCH-346: a create whose box is deleted while it is set up answers 404 with a Git fetch error", backend: "gvisor", cells: `
 		overlap/create+delete/ends`},
-	{ticket: "unfiled: a create whose box is resized while it is set up fails, and so does the resize", backend: "firecracker", cells: `
+	{ticket: "HUTCH-346: a create whose box is resized while it is set up fails, and so does the resize", backend: "firecracker", cells: `
 		overlap/create+resize/ends`},
-	{ticket: "unfiled: a create whose box is put to sleep while it is set up never answers: its setup command waits for a wake", cells: `
+	{ticket: "HUTCH-346: a create whose box is put to sleep while it is set up never answers: its setup command waits for a wake", cells: `
 		overlap/create+sleep/ends`},
-	{ticket: "unfiled: a move that a sleep, resize or delete of its box calls off answers 500", backend: "firecracker", cells: `
+	{ticket: "HUTCH-346: a move that a sleep, resize or delete of its box calls off answers 500", backend: "firecracker", cells: `
 		overlap-moves/move+delete/ends
 		overlap-moves/move+sleep/ends
 		overlap-moves/resize+move/ends`},
-	{ticket: "unfiled: a create whose box is moved while it is set up fails, and the move succeeds", backend: "firecracker", cells: `
+	{ticket: "HUTCH-346: a create whose box is moved while it is set up fails, and the move succeeds", backend: "firecracker", cells: `
 		overlap-moves/create+move/ends`},
-	{ticket: "unfiled: copying a box while it moves answers 500 \"box is asleep\"", backend: "firecracker", cells: `
+	{ticket: "HUTCH-346: copying a box while it moves answers 500 \"box is asleep\"", backend: "firecracker", cells: `
 		overlap-moves/move+copy/ends`},
-	{ticket: "unfiled: a command sent once its box's move has begun answers 500", backend: "firecracker", cells: `
+	{ticket: "HUTCH-346: a command sent once its box's move has begun answers 500", backend: "firecracker", cells: `
 		overlap-moves/move+exec/ends`},
 	{ticket: "HUTCH-329", cells: `
 		inputs/oncreate/fails-over-v1
 		inputs/size/cpus-beyond-any-machine
 		inputs/size/disk-smaller-than-template
 		inputs/size/memory-beyond-any-machine`},
-	{ticket: "unfiled: a secret file of a few MB is accepted, and then no template can be built", cells: `
+	{ticket: "HUTCH-348: a secret file of a few MB is accepted, and then no template can be built", cells: `
 		inputs/secret/large`},
-	{ticket: "unfiled: applying a secret under a symlinked folder writes it outside the checkout", cells: `
+	{ticket: "HUTCH-348: applying a secret under a symlinked folder writes it outside the checkout", cells: `
 		inputs/secret/symlinked-folder`},
-	{ticket: "unfiled: --from-box silently drops a repository inside the checkout", cells: `
+	{ticket: "HUTCH-310: --from-box silently drops a repository inside the checkout", cells: `
 		inputs/git/nested`},
-	{ticket: "unfiled: a box of a repository with submodules has them empty", cells: `
+	{ticket: "HUTCH-310: a box of a repository with submodules has them empty", cells: `
 		inputs/git/submodules`},
-	{ticket: "unfiled: saving a gVisor box that holds much of its memory kills it and rolls it back to its last snapshot", backend: "gvisor", cells: `
+	{ticket: "HUTCH-345: saving a gVisor box that holds much of its memory kills it and rolls it back to its last snapshot", backend: "gvisor", cells: `
 		inputs/size/sleep-holding-half-its-memory`},
-	{ticket: "unfiled: a box may take the name <slug>-template or <slug>-v<n>, and then its environment can't publish", cells: `
+	{ticket: "HUTCH-347: a box may take the name <slug>-template or <slug>-v<n>, and then its environment can't publish", cells: `
 		inputs/name/reserved-template
 		inputs/name/reserved-v2`},
-	{ticket: "unfiled: a box with a name near the 63 allowed can't start: the Firecracker socket path is too long", backend: "firecracker", cells: `
+	{ticket: "HUTCH-347: a box with a name near the 63 allowed can't start: the Firecracker socket path is too long", backend: "firecracker", cells: `
 		inputs/name/longest
 		inputs/name/longest-fork-unnamed`},
 }
