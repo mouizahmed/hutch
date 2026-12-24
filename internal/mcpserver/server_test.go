@@ -203,7 +203,27 @@ func (f *fakeBackend) RemoveTemplateVersion(_ context.Context, _ string, _ int, 
 	return f.checkErrLocked("RemoveTemplateVersion")
 }
 
-func (f *fakeBackend) ReadRecipeFile(_ context.Context, repo, path, _ string) (any, error) {
+func (f *fakeBackend) ListEnvironments(context.Context) (any, error) {
+	return []map[string]any{{"slug": "api"}}, nil
+}
+
+func (f *fakeBackend) GetEnvironment(_ context.Context, environment string) (any, error) {
+	return map[string]any{"slug": environment}, nil
+}
+
+func (f *fakeBackend) CreateEnvironment(_ context.Context, req CreateEnvironmentRequest) (any, error) {
+	return req, nil
+}
+
+func (f *fakeBackend) UpdateEnvironmentRepos(_ context.Context, req UpdateEnvironmentReposRequest) (any, error) {
+	return req, nil
+}
+
+func (f *fakeBackend) ApplyEnvironmentConfig(_ context.Context, environment string, boxes []string) (any, error) {
+	return map[string]any{"environment": environment, "boxes": boxes}, nil
+}
+
+func (f *fakeBackend) ReadRecipeFile(_ context.Context, _, repo, path, _ string) (any, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return map[string]string{"repo": repo, "path": path, "sha": "s1"}, f.checkErrLocked("ReadRecipeFile")
@@ -539,6 +559,11 @@ func TestToolsListSchemas(t *testing.T) {
 		"hutch_wait",
 		"hutch_list_mcp_sign_ins",
 		"hutch_list_mcp_servers",
+		"hutch_list_environments",
+		"hutch_get_environment",
+		"hutch_create_environment",
+		"hutch_update_environment_repos",
+		"hutch_apply_environment_config",
 	}
 	if len(parsed.Tools) != len(wantNames) {
 		t.Fatalf("got %d tools, want %d", len(parsed.Tools), len(wantNames))

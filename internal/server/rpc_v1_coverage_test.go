@@ -134,6 +134,7 @@ var rpcV1Coverage = map[string]rpcCoverage{
 	api.BoxSerial: viaRoute("GET /v1/boxes/{id}/serial"),
 	api.Events:    viaRoute("GET /v1/events"),
 
+	api.V1:        noRoute("is /v1 itself, carried over the CLI's connection"),
 	api.BoxDial:   noRoute("raw TCP port forward over SSH; /v1 serves ports as an HTTP proxy at /v1/boxes/{id}/ports/{port}"),
 	api.BoxExecIn: noRoute("exec with live stdin over SSH; POST /v1/boxes/{id}/exec takes stdin in the request body"),
 	api.BoxPTY:    noRoute("terminal streaming over SSH; GET /v1/boxes/{id}/attach covers a thread's terminal"),

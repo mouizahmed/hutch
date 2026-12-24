@@ -149,6 +149,9 @@ const (
 	// MCPMessage is one MCP JSON-RPC message for hutchd's MCP server, with all
 	// of the caller's authority; its result is the reply, or null.
 	MCPMessage = "mcp.message"
+	// V1 turns its stream into an HTTP connection to the /v1 API, with all of
+	// the caller's authority.
+	V1 = "v1"
 
 	SizesList      = "sizes.list"
 	WorkerList     = "worker.list"
@@ -273,6 +276,10 @@ type Plan struct {
 	// account it would use.
 	Profile string `json:"profile"`
 	GitHub  string `json:"github,omitempty"`
+	// An isolated environment's box gets no logins, and this network.
+	Isolated        bool            `json:"isolated,omitempty"`
+	IsolatedEgress  keys.EgressMode `json:"isolated_egress,omitempty"`
+	IsolatedDomains []string        `json:"isolated_domains,omitempty"`
 }
 
 // ResizeParams changes a box's size; zero values keep what it has.

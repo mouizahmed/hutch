@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -350,38 +349,8 @@ func environmentCommands() *cobra.Command {
 		}),
 	}
 	rm.Flags().BoolVar(&yes, "yes", false, "don't ask")
-	var lsJSON bool
-	ls := &cobra.Command{
-		Use:     "ls",
-		Aliases: []string{"list"},
-		Short:   "List environments on the machine",
-		Args:    cobra.NoArgs,
-		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
-			var ps []api.Environment
-			if err := rpc.Call(ctx, sess, api.EnvironmentList, struct{}{}, &ps); err != nil {
-				return err
-			}
-			if lsJSON {
-				if ps == nil {
-					ps = []api.Environment{}
-				}
-				enc := json.NewEncoder(os.Stdout)
-				enc.SetIndent("", "  ")
-				return enc.Encode(ps)
-			}
-			if len(ps) == 0 {
-				fmt.Println("No environments yet. Run `hutch init` in a repository.")
-				return nil
-			}
-			return writeTable("ENVIRONMENT\tREPOSITORY\tGITHUB\tPROFILE\tID", func(tw io.Writer) {
-				for _, p := range ps {
-					fmt.Fprintf(tw, "%s\t%s\t%s\t%s (%s)\t%s\n", p.Slug, cmp.Or(p.RootRepo(), "-"), cmp.Or(p.GitHub, "-"), p.BoxProfile, profileSource(p), p.ID)
-				}
-			})
-		}),
-	}
-	ls.Flags().BoolVar(&lsJSON, "json", false, "print as JSON")
-	environment.AddCommand(ls, rm, environmentProfileCommand(), environmentGitHubCommand())
+	environment.AddCommand(environmentListCommand(), environmentCreateCommand(), rm, environmentRepoCommands(), environmentRecipeCommands(),
+		environmentApplyCommand(), environmentIsolatedCommand(), environmentProfileCommand(), environmentGitHubCommand())
 	return environment
 }
 
@@ -390,6 +359,23 @@ func templateCommands() *cobra.Command {
 
 	var buildFlags, snapFlags formFlags
 	var commit bool
+	// With --env, the server builds from the environment's own repositories and
+	// recipe, so no checkout is needed.
+	var buildEnv, snapEnv, shellEnv, versionsEnv, rmEnv string
+	remote := func(ctx context.Context, sess *yamux.Session, ref, route string, flags formFlags, out any) (api.Environment, error) {
+		if commit || flags.idle != "" {
+			return api.Environment{}, errors.New("--commit and --idle change a checkout: leave out --env and run this in one")
+		}
+		e, err := environmentFor(ctx, sess, ref)
+		if err != nil {
+			return e, err
+		}
+		req, err := templateRequest(flags)
+		if err != nil {
+			return e, err
+		}
+		return e, v1Operation(ctx, sess, environmentPath(e.ID, route), req, out, os.Stdout)
+	}
 	prepareTemplate := func(ctx context.Context, sess *yamux.Session, flags formFlags) (api.TemplateParams, error) {
 		repo, cfg, err := repoConfig(ctx, sess)
 		if err != nil {
@@ -412,6 +398,13 @@ func templateCommands() *cobra.Command {
 		Short: "Run the committed recipe in a fresh VM and verify it",
 		Args:  cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
+			if buildEnv != "" {
+				e, err := remote(ctx, sess, buildEnv, "template-build", buildFlags, nil)
+				if err == nil {
+					fmt.Printf("\nLook around: hutch template shell --env %[1]s\nFreeze it:   hutch template snapshot --env %[1]s\n", e.Slug)
+				}
+				return err
+			}
 			p, err := prepareTemplate(ctx, sess, buildFlags)
 			if err != nil {
 				return err
@@ -430,6 +423,16 @@ func templateCommands() *cobra.Command {
 		Short: "Freeze the recipe at HEAD as a new template version (builds it if needed)",
 		Args:  cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
+			if snapEnv != "" {
+				var done struct {
+					Template api.Template `json:"template"`
+				}
+				e, err := remote(ctx, sess, snapEnv, "template-snapshot", snapFlags, &done)
+				if err == nil {
+					fmt.Printf("New boxes in this environment start from v%d: hutch new --env %s \"<prompt>\"\n", done.Template.Version, e.Slug)
+				}
+				return err
+			}
 			p, err := prepareTemplate(ctx, sess, snapFlags)
 			if err != nil {
 				return err
@@ -448,6 +451,19 @@ func templateCommands() *cobra.Command {
 		Short: "Open a shell on the template box",
 		Args:  cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
+			if shellEnv != "" {
+				e, err := environmentFor(ctx, sess, shellEnv)
+				if err != nil {
+					return err
+				}
+				var done struct {
+					Box api.Box `json:"box"`
+				}
+				if err := v1Operation(ctx, sess, environmentPath(e.ID, "template-box"), struct{}{}, &done, os.Stderr); err != nil {
+					return err
+				}
+				return openShell(ctx, sess, done.Box.ID)
+			}
 			repo, cfg, err := repoConfig(ctx, sess)
 			if err != nil {
 				return err
@@ -466,19 +482,17 @@ func templateCommands() *cobra.Command {
 
 	var versionsJSON bool
 	versions := &cobra.Command{
-		Use:   "versions",
-		Short: "List template versions",
-		Args:  cobra.NoArgs,
+		Use:     "versions",
+		Aliases: []string{"ls", "list"},
+		Short:   "List template versions",
+		Args:    cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
-			repo, err := config.FindRepo(".")
+			ref, err := templateEnvironment(ctx, sess, versionsEnv)
 			if err != nil {
 				return err
 			}
-			if repo == nil {
-				return errors.New("not in a Git repository")
-			}
 			var ts []api.Template
-			if err := rpc.Call(ctx, sess, api.TemplateList, api.EnvironmentParams{Environment: repo.ID}, &ts); err != nil {
+			if err := rpc.Call(ctx, sess, api.TemplateList, api.EnvironmentParams{Environment: ref}, &ts); err != nil {
 				return err
 			}
 			if versionsJSON {
@@ -521,14 +535,11 @@ removes that anyway.`,
 			if err != nil || n <= 0 {
 				return fmt.Errorf("%q is not a template version: use v2 or 2", args[0])
 			}
-			repo, err := config.FindRepo(".")
+			ref, err := templateEnvironment(ctx, sess, rmEnv)
 			if err != nil {
 				return err
 			}
-			if repo == nil {
-				return errors.New("not in a Git repository")
-			}
-			p := api.TemplateRmParams{Environment: repo.ID, Version: n, Force: rmForce}
+			p := api.TemplateRmParams{Environment: ref, Version: n, Force: rmForce}
 			if err := rpc.Call(ctx, sess, api.TemplateRm, p, nil); err != nil {
 				return err
 			}
@@ -538,6 +549,9 @@ removes that anyway.`,
 	}
 	rm.Flags().BoolVar(&rmForce, "force", false, "remove it even if boxes were forked from it")
 
+	for c, ref := range map[*cobra.Command]*string{build: &buildEnv, snapshot: &snapEnv, shell: &shellEnv, versions: &versionsEnv, rm: &rmEnv} {
+		c.Flags().StringVar(ref, "env", "", "environment ID or slug, to work without a checkout (default: this repository)")
+	}
 	buildFlags.register(build.Flags())
 	snapFlags.register(snapshot.Flags())
 	for _, c := range []*cobra.Command{build, snapshot} {
@@ -545,6 +559,45 @@ removes that anyway.`,
 	}
 	tmpl.AddCommand(build, snapshot, shell, versions, rm)
 	return tmpl
+}
+
+// templateEnvironment is the environment a template command is about: the one
+// --env names, else this repository, for the server to find.
+func templateEnvironment(ctx context.Context, sess *yamux.Session, ref string) (string, error) {
+	if ref != "" {
+		e, err := environmentFor(ctx, sess, ref)
+		return e.ID, err
+	}
+	repo, err := config.FindRepo(".")
+	if err != nil {
+		return "", err
+	}
+	if repo == nil {
+		return "", errors.New("which environment? run this in its Git repository or pass --env <environment>")
+	}
+	return repo.ID, nil
+}
+
+// templateRequest is what --cpu, --memory and --disk ask of a build the server makes.
+func templateRequest(flags formFlags) (map[string]any, error) {
+	req := map[string]any{"vcpus": flags.cpu}
+	for flag, set := range map[string]struct {
+		value, key string
+		unit       int64
+	}{
+		"--memory": {flags.memory, "mem_mib", 1 << 20},
+		"--disk":   {flags.disk, "disk_gb", 1 << 30},
+	} {
+		if set.value == "" {
+			continue
+		}
+		n, err := config.ParseSize(set.value)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", flag, err)
+		}
+		req[set.key] = n / set.unit
+	}
+	return req, nil
 }
 
 // templatePrompt tells an agent on the template box what its changes are for.

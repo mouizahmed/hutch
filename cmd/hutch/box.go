@@ -101,7 +101,7 @@ func listBoxes(ctx context.Context, sess *yamux.Session) ([]api.Box, error) {
 }
 
 func boxCommands() []*cobra.Command {
-	var name, from, fromBox, image, on, ttl, profile string
+	var name, from, fromBox, image, on, ttl, profile, envRef string
 	var cpus, memMiB int
 	var dryRun bool
 	var agent agentFlags
@@ -123,7 +123,21 @@ checkout is unchanged.`,
 					return err
 				}
 			}
-			cfg, err := loadConfig(ctx, sess)
+			repo, err := config.FindRepo(".")
+			if err != nil {
+				return err
+			}
+			var environment api.Environment
+			if envRef != "" {
+				if environment, err = environmentFor(ctx, sess, envRef); err != nil {
+					return err
+				}
+				// Another repository's checkout has no say in this environment's box.
+				if repo != nil && !strings.EqualFold(repo.ID, environment.RootRepo()) {
+					repo = nil
+				}
+			}
+			cfg, err := loadConfigFor(ctx, sess, "", repo)
 			if err != nil {
 				return err
 			}
@@ -141,14 +155,10 @@ checkout is unchanged.`,
 			idle := api.Idle{Timeout: cfg.Duration("idle_timeout"), CPUThreshold: cfg.Percent("idle.cpu_threshold")}
 			start := time.Now()
 			var b api.Box
-			repo, err := config.FindRepo(".")
-			if err != nil {
-				return err
-			}
-			if dryRun && (image != "" || from != "" || (repo == nil && fromBox == "")) {
+			if dryRun && (image != "" || from != "" || (repo == nil && fromBox == "" && envRef == "")) {
 				return fmt.Errorf("--dry-run needs an environment checkout or --from-box and cannot be used with --from or --image")
 			}
-			if image == "" && from == "" && fromBox == "" && repo == nil {
+			if image == "" && from == "" && fromBox == "" && repo == nil && envRef == "" {
 				image = api.DefaultImage
 			}
 			if image != "" {
@@ -179,6 +189,9 @@ checkout is unchanged.`,
 					Allow: cfg.List("network.allow"), Egress: askedEgress(cfg), Domains: cfg.List("network.domains"), Worker: on, TTL: ttl}
 				if fromBox == "" && repo != nil {
 					p.Environment, p.Path, p.Base = repo.ID, laptopPath(repo.Root), cfg.String("base")
+				}
+				if envRef != "" {
+					p.Environment = environment.ID
 				}
 				if err := checkAllow(p.Allow); err != nil {
 					return err
@@ -213,7 +226,8 @@ checkout is unchanged.`,
 	newCmd.Flags().StringVar(&on, "on", "", "the machine to start it on (hutch machine lists them); it queues there while that machine is full")
 	newCmd.Flags().StringVar(&ttl, "ttl", "", "remove the box after this long, running or asleep, with its snapshots (like 1h or 2d)")
 	newCmd.Flags().StringVar(&profile, "profile", "", "credential profile the box's logins, default agent and model come from (default: a fork's source's, else the environment's, else its GitHub account's, else the default profile)")
-	newCmd.MarkFlagsMutuallyExclusive("from", "from-box", "image")
+	newCmd.Flags().StringVar(&envRef, "env", "", "environment to create the box in, ID or slug (default: this checkout's)")
+	newCmd.MarkFlagsMutuallyExclusive("from", "from-box", "image", "env")
 	newCmd.Flags().BoolVar(&dryRun, "dry-run", false, "print what would happen (template, logins, network) and start nothing")
 
 	var forkName, forkBranch, forkOn, forkTTL, forkProfile string
@@ -830,9 +844,13 @@ func printPlan(ctx context.Context, sess *yamux.Session, cfg *config.Config, p a
 	if agent.cmd != "" {
 		agentName = "command: " + agent.cmd
 	}
-	egress := cfg.String("network.egress")
+	egress, domains := cfg.String("network.egress"), cfg.List("network.domains")
+	logins := strings.Join(p.Credentials, ", ")
+	if plan.Isolated {
+		egress, domains, logins = string(plan.IsolatedEgress), plan.IsolatedDomains, "none (isolated)"
+	}
 	if keys.EgressMode(egress) == keys.EgressAllowlist {
-		egress += " (" + strings.Join(cfg.List("network.domains"), ", ") + ")"
+		egress += " (" + strings.Join(domains, ", ") + ")"
 	}
 	allow := strings.Join(p.Allow, ", ")
 	if allow == "" {
@@ -846,7 +864,7 @@ func printPlan(ctx context.Context, sess *yamux.Session, cfg *config.Config, p a
 		{"Size", plan.Size},
 		{"Agent", agentName},
 		{"Autonomy", cfg.String("autonomy")},
-		{"Logins", strings.Join(p.Credentials, ", ")},
+		{"Logins", logins},
 		{"Profile", cmp.Or(plan.Profile, "none")},
 		{"GitHub", cmp.Or(plan.GitHub, "none")},
 		{"Egress", egress},

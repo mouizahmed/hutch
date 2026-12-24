@@ -397,16 +397,20 @@ func (s *Server) authorizeEnvironment(w http.ResponseWriter, tok *api.APIToken, 
 }
 
 func (s *Server) httpEnvironments(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-	res, err := s.environmentList(r.Context(), nil, nil)
+	out, err := s.environmentSummaries(r.Context(), tok)
+	writeResult(w, http.StatusOK, out, err)
+}
+
+// environmentSummaries is the environments tok may reach.
+func (s *Server) environmentSummaries(ctx context.Context, tok *api.APIToken) ([]httpEnvironmentSummary, error) {
+	res, err := s.environmentList(ctx, nil, nil)
 	if err != nil {
-		writeErr(w, err)
-		return
+		return nil, err
 	}
 	environments := res.([]api.Environment)
-	allBoxes, err := s.listBoxesForToken(r.Context(), tok)
+	allBoxes, err := s.listBoxesForToken(ctx, tok)
 	if err != nil {
-		writeErr(w, err)
-		return
+		return nil, err
 	}
 
 	out := make([]httpEnvironmentSummary, 0, len(environments))
@@ -456,7 +460,7 @@ func (s *Server) httpEnvironments(w http.ResponseWriter, r *http.Request, tok *a
 		}
 		out = append(out, summary)
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
 // pathEnvironment is the environment of a /v1/environments/{id} request the
@@ -479,33 +483,36 @@ func (s *Server) httpEnvironmentDetail(w http.ResponseWriter, r *http.Request, t
 	if !ok {
 		return
 	}
+	out, err := s.environmentDetail(r.Context(), tok, id)
+	writeResult(w, http.StatusOK, out, err)
+}
+
+// environmentDetail is environment id as tok sees it.
+func (s *Server) environmentDetail(ctx context.Context, tok *api.APIToken, id string) (httpEnvironmentDetailResp, error) {
+	var none httpEnvironmentDetailResp
 	environment, err := s.environment(id)
 	if err != nil {
-		writeErr(w, err)
-		return
+		return none, err
 	}
 	tmpls, err := s.store.templates(environment.ID)
 	if err != nil {
-		writeErr(w, err)
-		return
+		return none, err
 	}
 	if tmpls == nil {
 		tmpls = []api.Template{}
 	}
 	files, digest, err := s.environmentSecretFiles(environment.ID)
 	if err != nil {
-		writeErr(w, err)
-		return
+		return none, err
 	}
 	stripped := make([]guestproto.File, len(files))
 	for i, f := range files {
 		f.Data = nil
 		stripped[i] = f
 	}
-	allBoxes, err := s.listBoxesForToken(r.Context(), tok)
+	allBoxes, err := s.listBoxesForToken(ctx, tok)
 	if err != nil {
-		writeErr(w, err)
-		return
+		return none, err
 	}
 	tboxID := templateBoxID(environment)
 	var tbox *api.Box
@@ -531,12 +538,11 @@ func (s *Server) httpEnvironmentDetail(w http.ResponseWriter, r *http.Request, t
 	if isStale {
 		changed, err := s.store.configChanged(environment.ID)
 		if err != nil {
-			writeErr(w, err)
-			return
+			return none, err
 		}
 		stale = changedSince(changed, tmpls[0].ConfigVersion)
 	}
-	writeJSON(w, http.StatusOK, httpEnvironmentDetailResp{
+	return httpEnvironmentDetailResp{
 		Environment:   environment,
 		Templates:     tmpls,
 		TemplateBox:   tbox,
@@ -546,7 +552,7 @@ func (s *Server) httpEnvironmentDetail(w http.ResponseWriter, r *http.Request, t
 		TemplateStale: isStale,
 		StaleReasons:  stale,
 		OutdatedBoxes: outdated,
-	})
+	}, nil
 }
 
 func (s *Server) httpEnvironmentCreate(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -555,6 +561,44 @@ func (s *Server) httpEnvironmentCreate(w http.ResponseWriter, r *http.Request, _
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	create, err := s.planEnvironment(r.Context(), req)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if create.setUp == nil {
+		environment, err := create.register(r.Context())
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, opDoneHTTPResponse{Environment: &environment})
+		return
+	}
+	s.runOp(w, r, api.OpEnvironmentCreate, "", http.StatusCreated, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
+		stdout, _ := out.Writers()
+		environment, err := create.register(ctx)
+		if err != nil {
+			return opDoneHTTPResponse{}, err
+		}
+		fmt.Fprintf(stdout, "==> Registered %s (%s)\n", environment.Slug, environment.ID)
+		if environment.GitHubNote != "" {
+			fmt.Fprintln(stdout, environment.Slug, environment.GitHubNote)
+		}
+		return create.setUp(ctx, environment, out)
+	})
+}
+
+// environmentCreation is a checked request for a new environment: register makes
+// it, and setUp, unless its mode is only that, builds what it was asked to.
+type environmentCreation struct {
+	register func(context.Context) (api.Environment, error)
+	setUp    func(context.Context, api.Environment, *rpc.Out) (opDoneHTTPResponse, error)
+}
+
+// planEnvironment checks everything req asks for before anything is made.
+func (s *Server) planEnvironment(ctx context.Context, req environmentCreateHTTPRequest) (environmentCreation, error) {
+	var none environmentCreation
 	mode := strings.ToLower(strings.TrimSpace(req.Mode))
 	if mode == "" {
 		mode = "register"
@@ -562,42 +606,36 @@ func (s *Server) httpEnvironmentCreate(w http.ResponseWriter, r *http.Request, _
 	switch mode {
 	case "register", "template_box", "build_snapshot":
 	default:
-		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid mode %q: expected register, template_box, or build_snapshot", mode))
-		return
+		return none, rpc.Errorf(rpc.Invalid, "invalid mode %q: expected register, template_box, or build_snapshot", mode)
 	}
 	add := api.EnvironmentParams{Slug: req.Slug, Name: req.Name, Repos: req.Repos, RecipeSource: req.RecipeSource, Isolated: req.Isolated,
 		Profile: strings.TrimSpace(req.Profile), GitHub: strings.TrimSpace(req.GitHub)}
 	spec, err := s.newEnvironment(add)
 	if err != nil {
-		writeErr(w, err)
-		return
+		return none, err
 	}
 	// A second environment of a repository has to say it is one.
 	if repo := spec.RootRepo(); repo != "" && add.Slug == "" && add.Name == "" {
 		ids, err := s.store.environmentsWithRoot(repo)
 		if err != nil {
-			writeErr(w, err)
-			return
+			return none, err
 		}
 		if len(ids) > 0 {
-			writeJSONError(w, http.StatusConflict, fmt.Sprintf("environment %s already has %s: give a name or slug to add another", s.environmentSlugs(ids)[0], repo))
-			return
+			return none, rpc.Errorf(rpc.Conflict, "environment %s already has %s: give a name or slug to add another", s.environmentSlugs(ids)[0], repo)
 		}
 	}
 	for name, text := range req.Recipe {
 		if err := checkRecipeContent(name, text); err != nil {
-			writeErr(w, err)
-			return
+			return none, err
 		}
 	}
 	if req.Profile = strings.TrimSpace(req.Profile); req.Profile != "" {
 		_, err := s.resolveProfile(req.Profile)
 		if err == nil {
-			err = s.allowProfile(r.Context(), req.Profile)
+			err = s.allowProfile(ctx, req.Profile)
 		}
 		if err != nil {
-			writeErr(w, err)
-			return
+			return none, err
 		}
 	}
 
@@ -607,22 +645,20 @@ func (s *Server) httpEnvironmentCreate(w http.ResponseWriter, r *http.Request, _
 			_, err = c.named(req.GitHub)
 		}
 		if err != nil {
-			writeErr(w, err)
-			return
+			return none, err
 		}
 	}
 	add.Profile, add.GitHub = req.Profile, req.GitHub
 	if spec.RecipeSource == "" {
 		spec.RecipeSource = api.RecipeHutch
 		// A template box's setup agent writes the recipe into the repository.
-		if len(req.Recipe) == 0 && (mode == "template_box" && spec.RootRepo() != "" || len(s.repoRecipe(r.Context(), spec, req.GitHub)) > 0) {
+		if len(req.Recipe) == 0 && (mode == "template_box" && spec.RootRepo() != "" || len(s.repoRecipe(ctx, spec, req.GitHub)) > 0) {
 			spec.RecipeSource = api.RecipeRepo
 		}
 		add.RecipeSource = spec.RecipeSource
 	}
 	if spec.RecipeSource != api.RecipeHutch && len(req.Recipe) > 0 {
-		writeJSONError(w, http.StatusBadRequest, "recipe needs recipe_source \"hutch\": this environment reads its repository's .hutch/")
-		return
+		return none, rpc.Errorf(rpc.Invalid, "recipe needs recipe_source \"hutch\": this environment reads its repository's .hutch/")
 	}
 	register := func(ctx context.Context) (api.Environment, error) {
 		environment, err := s.addEnvironment(ctx, add)
@@ -644,13 +680,7 @@ func (s *Server) httpEnvironmentCreate(w http.ResponseWriter, r *http.Request, _
 	}
 
 	if mode == "register" {
-		environment, err := register(r.Context())
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-		writeJSON(w, http.StatusCreated, opDoneHTTPResponse{Environment: &environment})
-		return
+		return environmentCreation{register: register}, nil
 	}
 
 	// A template box the token may not give logins is refused before the environment
@@ -661,24 +691,13 @@ func (s *Server) httpEnvironmentCreate(w http.ResponseWriter, r *http.Request, _
 	}
 	tp, err := s.baseWebTemplateParams(spec, environmentTemplateHTTPRequest{Refs: req.Refs}, toml)
 	if err == nil && len(tp.Credentials) > 0 {
-		err = needLogins(r.Context())
+		err = needLogins(ctx)
 	}
 	if err != nil {
-		writeErr(w, err)
-		return
+		return none, err
 	}
 
-	s.runOp(w, r, api.OpEnvironmentCreate, "", http.StatusCreated, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
-		stdout, _ := out.Writers()
-		environment, err := register(ctx)
-		if err != nil {
-			return opDoneHTTPResponse{}, err
-		}
-		fmt.Fprintf(stdout, "==> Registered %s (%s)\n", environment.Slug, environment.ID)
-		if environment.GitHubNote != "" {
-			fmt.Fprintln(stdout, environment.Slug, environment.GitHubNote)
-		}
-
+	return environmentCreation{register: register, setUp: func(ctx context.Context, environment api.Environment, out *rpc.Out) (opDoneHTTPResponse, error) {
 		tplReq := environmentTemplateHTTPRequest{
 			Ref:    req.Ref,
 			Refs:   req.Refs,
@@ -717,7 +736,7 @@ func (s *Server) httpEnvironmentCreate(w http.ResponseWriter, r *http.Request, _
 		}
 		t := tmpl.(api.Template)
 		return opDoneHTTPResponse{Environment: &environment, Template: &t}, nil
-	})
+	}}, nil
 }
 
 type environmentDeletedHTTPResponse struct {
@@ -864,7 +883,24 @@ func (s *Server) httpEnvironmentRepoAdd(w http.ResponseWriter, r *http.Request, 
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.editEnvironmentRepos(w, r, tok, http.StatusOK, func(e api.Environment) ([]api.EnvironmentRepo, error) {
+	s.editEnvironmentRepos(w, r, tok, http.StatusOK, addRepo(req))
+}
+
+func (s *Server) httpEnvironmentRepoDelete(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	p := strings.TrimSpace(r.URL.Query().Get("path"))
+	if p == "" {
+		writeJSONError(w, http.StatusBadRequest, "path query parameter is required")
+		return
+	}
+	s.editEnvironmentRepos(w, r, tok, http.StatusOK, removeRepo(p))
+}
+
+// repoEdit makes an environment's new list of repositories from what it has.
+type repoEdit func(api.Environment) ([]api.EnvironmentRepo, error)
+
+// addRepo appends req, in a directory named after it unless it is the only one.
+func addRepo(req api.EnvironmentRepo) repoEdit {
+	return func(e api.Environment) ([]api.EnvironmentRepo, error) {
 		if strings.TrimSpace(req.Path) == "" {
 			req.Path = api.RootPath
 			if len(e.Repos) > 0 {
@@ -876,16 +912,11 @@ func (s *Server) httpEnvironmentRepoAdd(w http.ResponseWriter, r *http.Request, 
 			}
 		}
 		return append(slices.Clone(e.Repos), req), nil
-	})
+	}
 }
 
-func (s *Server) httpEnvironmentRepoDelete(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-	p := strings.TrimSpace(r.URL.Query().Get("path"))
-	if p == "" {
-		writeJSONError(w, http.StatusBadRequest, "path query parameter is required")
-		return
-	}
-	s.editEnvironmentRepos(w, r, tok, http.StatusOK, func(e api.Environment) ([]api.EnvironmentRepo, error) {
+func removeRepo(p string) repoEdit {
+	return func(e api.Environment) ([]api.EnvironmentRepo, error) {
 		kept := slices.DeleteFunc(slices.Clone(e.Repos), func(r api.EnvironmentRepo) bool { return r.Path == p })
 		if len(kept) == len(e.Repos) {
 			return nil, rpc.Errorf(rpc.NotFound, "%s has no repository at %q", e.Slug, p)
@@ -894,41 +925,43 @@ func (s *Server) httpEnvironmentRepoDelete(w http.ResponseWriter, r *http.Reques
 			return nil, rpc.Errorf(rpc.Invalid, "%s keeps its recipe in the repository at %q: set recipe_source to %q first", e.Slug, p, api.RecipeHutch)
 		}
 		return kept, nil
-	})
+	}
 }
 
 // editEnvironmentRepos replaces an environment's repositories with what edit
 // makes of them, checked as a new environment's are.
-func (s *Server) editEnvironmentRepos(w http.ResponseWriter, r *http.Request, tok *api.APIToken, status int, edit func(api.Environment) ([]api.EnvironmentRepo, error)) {
+func (s *Server) editEnvironmentRepos(w http.ResponseWriter, r *http.Request, tok *api.APIToken, status int, edit repoEdit) {
 	found, ok := s.pathEnvironment(w, r, tok)
 	if !ok {
 		return
 	}
-	res, err := func() (api.Environment, error) {
-		defer s.environmentEdit.lock(found.ID)()
-		e, err := s.store.environment(found.ID)
-		if err != nil {
-			return e, err
-		}
-		repos, err := edit(e)
-		if err != nil {
-			return e, err
-		}
-		if e.Repos, err = normalizeEnvironmentRepos(repos); err != nil {
-			return e, err
-		}
-		if err := checkRecipeSource(e); err != nil {
-			return e, err
-		}
-		if err := s.accountSees(r.Context(), e.Repos, e.GitHub); err != nil {
-			return e, err
-		}
-		if err := s.store.setEnvironmentRepos(e.ID, e.Repos); err != nil {
-			return e, err
-		}
-		return s.environment(e.ID)
-	}()
+	res, err := s.changeRepos(r.Context(), found.ID, edit)
 	writeResult(w, status, res, err)
+}
+
+func (s *Server) changeRepos(ctx context.Context, id string, edit repoEdit) (api.Environment, error) {
+	defer s.environmentEdit.lock(id)()
+	e, err := s.store.environment(id)
+	if err != nil {
+		return e, err
+	}
+	repos, err := edit(e)
+	if err != nil {
+		return e, err
+	}
+	if e.Repos, err = normalizeEnvironmentRepos(repos); err != nil {
+		return e, err
+	}
+	if err := checkRecipeSource(e); err != nil {
+		return e, err
+	}
+	if err := s.accountSees(ctx, e.Repos, e.GitHub); err != nil {
+		return e, err
+	}
+	if err := s.store.setEnvironmentRepos(e.ID, e.Repos); err != nil {
+		return e, err
+	}
+	return s.environment(e.ID)
 }
 
 func (s *Server) httpEnvironmentTemplateBox(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {

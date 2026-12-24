@@ -766,6 +766,7 @@ func (s *Server) apiStreams() rpc.Streams {
 		api.BoxExecIn: s.boxExecIn,
 		api.BoxRun:    s.boxRunStream,
 		api.Events:    s.eventStream,
+		api.V1:        s.v1Stream,
 	}
 }
 

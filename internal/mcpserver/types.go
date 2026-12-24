@@ -288,14 +288,45 @@ type WaitResult struct {
 	TimedOut bool         `json:"timed_out,omitempty"`
 }
 
-// WriteRecipeFileRequest saves one file of a repository's .hutch/ on GitHub.
+// EnvironmentRepo is one repository of an environment, as /v1/environments has it.
+type EnvironmentRepo struct {
+	Repo string `json:"repo"`
+	Path string `json:"path,omitempty"`
+	Ref  string `json:"ref,omitempty"`
+}
+
+// CreateEnvironmentRequest is POST /v1/environments's fields of the same names.
+type CreateEnvironmentRequest struct {
+	Name         string            `json:"name,omitempty"`
+	Slug         string            `json:"slug,omitempty"`
+	Repos        []EnvironmentRepo `json:"repos,omitempty"`
+	RecipeSource string            `json:"recipe_source,omitempty"`
+	Recipe       map[string]string `json:"recipe,omitempty"`
+	Isolated     bool              `json:"isolated,omitempty"`
+	Profile      string            `json:"profile,omitempty"`
+	GitHub       string            `json:"github,omitempty"`
+	Mode         string            `json:"mode,omitempty"`
+}
+
+// UpdateEnvironmentReposRequest sets an environment's repositories, adds one or
+// removes the one at a path: exactly one of the three.
+type UpdateEnvironmentReposRequest struct {
+	Environment string            `json:"environment"`
+	Repos       []EnvironmentRepo `json:"repos"`
+	Add         *EnvironmentRepo  `json:"add,omitempty"`
+	Remove      string            `json:"remove,omitempty"`
+}
+
+// WriteRecipeFileRequest saves one recipe file, of an environment wherever it
+// keeps its recipe, or of a GitHub repository's .hutch/.
 type WriteRecipeFileRequest struct {
-	Repo   string `json:"repo"`
-	Path   string `json:"path"`
-	Text   string `json:"text"`
-	SHA    string `json:"sha"`
-	Branch string `json:"branch"`
-	Direct bool   `json:"direct"`
+	Environment string `json:"environment,omitempty"`
+	Repo        string `json:"repo,omitempty"`
+	Path        string `json:"path"`
+	Text        string `json:"text"`
+	SHA         string `json:"sha"`
+	Branch      string `json:"branch"`
+	Direct      bool   `json:"direct"`
 }
 
 // Backend abstracts Hutch operations exposed by the MCP server.
@@ -320,8 +351,15 @@ type Backend interface {
 	SleepBox(ctx context.Context, id string) (BoxInfo, error)
 	RemoveBox(ctx context.Context, id string, force bool) error
 	RemoveTemplateVersion(ctx context.Context, environment string, version int, force bool) error
-	// ReadRecipeFile and WriteRecipeFile are GET and PUT /v1/github/recipe/file.
-	ReadRecipeFile(ctx context.Context, repo, path, branch string) (any, error)
+	// The environment methods are the /v1/environments routes of the same names.
+	ListEnvironments(ctx context.Context) (any, error)
+	GetEnvironment(ctx context.Context, environment string) (any, error)
+	CreateEnvironment(ctx context.Context, req CreateEnvironmentRequest) (any, error)
+	UpdateEnvironmentRepos(ctx context.Context, req UpdateEnvironmentReposRequest) (any, error)
+	ApplyEnvironmentConfig(ctx context.Context, environment string, boxes []string) (any, error)
+	// ReadRecipeFile and WriteRecipeFile are GET and PUT of a recipe file: an
+	// environment's, or without one, /v1/github/recipe/file's repository.
+	ReadRecipeFile(ctx context.Context, environment, repo, path, branch string) (any, error)
 	WriteRecipeFile(ctx context.Context, req WriteRecipeFileRequest) (any, error)
 	Exec(ctx context.Context, req ExecRequest) (ExecResult, error)
 	StartCommand(ctx context.Context, req ExecRequest) (CommandInfo, error)
