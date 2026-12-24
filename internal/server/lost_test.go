@@ -33,14 +33,14 @@ func TestRmLost(t *testing.T) {
 		if err := s.store.putBox(api.Box{ID: b.id, Worker: "w-a", State: "asleep", Created: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.store.putMeta(b.id, boxMeta{project: "p", uid: b.uid}); err != nil {
+		if err := s.store.putMeta(b.id, boxMeta{environment: "p", uid: b.uid}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	store := s.boxStore("p", "b-stored", "")
 	st := &durable.Store{Bucket: mem}
 	m := &durable.Manifest{Created: time.Now(), Files: map[string]*durable.File{}}
-	if err := st.PutManifest(ctx, s.master.ProjectKey("p"), durable.ManifestName(store.Prefix, "", 3), m); err != nil {
+	if err := st.PutManifest(ctx, s.master.EnvironmentKey("p"), durable.ManifestName(store.Prefix, "", 3), m); err != nil {
 		t.Fatal(err)
 	}
 	rm := func(lost bool) error {

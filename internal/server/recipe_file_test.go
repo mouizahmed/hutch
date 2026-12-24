@@ -183,15 +183,15 @@ func TestRecipeFileRefusals(t *testing.T) {
 			t.Errorf("%s: %v (kind %q), want %q", tc.name, err, rpc.KindOf(err), tc.kind)
 		}
 	}
-	// A project is reached as its own account, never another that could push.
-	if _, err := s.store.addProject("github.com/bob/app", "app"); err != nil {
+	// An environment is reached as its own account, never another that could push.
+	if _, err := s.store.addTestEnvironment("github.com/bob/app", "app"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.linkProject("github.com/bob/app", "alice"); err != nil {
+	if _, err := s.linkEnvironment("github.com/bob/app", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	if f, err := s.readRecipeFile(t.Context(), "github.com/bob/app", "on-create.sh", "", ""); err != nil || f.Account != "alice" || f.CanPush {
-		t.Errorf("a project linked to alice was read as %+v, %v", f, err)
+		t.Errorf("an environment linked to alice was read as %+v, %v", f, err)
 	}
 }
 

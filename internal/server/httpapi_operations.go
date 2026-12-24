@@ -16,7 +16,7 @@ func (s *Server) registerOperationRoutes(mux *http.ServeMux) {
 }
 
 // opVisible reports whether the token may see the operation: one on a box needs
-// the box; one without a box (a project's) needs a token that isn't limited to boxes.
+// the box; one without a box (an environment's) needs a token that isn't limited to boxes.
 func opVisible(tok *api.APIToken, o api.Operation) bool {
 	if o.Box != "" {
 		return tok.AllowsBox(o.Box)
@@ -28,11 +28,11 @@ func (s *Server) opVisibleForToken(tok *api.APIToken, o api.Operation) bool {
 	if !opVisible(tok, o) {
 		return false
 	}
-	if tok.Project == "" {
+	if tok.Environment == "" {
 		return true
 	}
 	if o.Box != "" {
-		return s.boxProjectAllowed(tok, o.Box)
+		return s.boxEnvironmentAllowed(tok, o.Box)
 	}
 	return false
 }

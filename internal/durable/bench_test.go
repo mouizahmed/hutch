@@ -21,7 +21,7 @@ func BenchmarkAllZero4MiB(b *testing.B) {
 }
 
 func BenchmarkChunkID4MiB(b *testing.B) {
-	k := NewKey().ProjectKey("github.com/me/app")
+	k := NewKey().EnvironmentKey("github.com/me/app")
 	buf := bytes.Repeat([]byte("abcdefgh01234567"), ChunkSize/16)
 	b.SetBytes(ChunkSize)
 	b.ReportAllocs()
@@ -32,7 +32,7 @@ func BenchmarkChunkID4MiB(b *testing.B) {
 }
 
 func BenchmarkSealOpen1MiB(b *testing.B) {
-	k := NewKey().ProjectKey("github.com/me/app")
+	k := NewKey().EnvironmentKey("github.com/me/app")
 	plain := bytes.Repeat([]byte("abcdefgh01234567"), (1<<20)/16)
 	b.SetBytes(int64(len(plain)))
 	b.ReportAllocs()
@@ -49,7 +49,7 @@ func BenchmarkPutFileDedupe(b *testing.B) {
 	ctx := context.Background()
 	mem := bucket.NewMem()
 	s := &Store{Bucket: mem}
-	k := NewKey().ProjectKey("github.com/me/app")
+	k := NewKey().EnvironmentKey("github.com/me/app")
 	data := make([]byte, 4*ChunkSize)
 	for i := range 4 {
 		chunk := data[i*ChunkSize : (i+1)*ChunkSize]

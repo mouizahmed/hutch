@@ -194,74 +194,74 @@ var apiOps = map[string]map[string]apiOp{
 		},
 	},
 
-	"/v1/projects": {
-		"get": {summary: "List projects (project-scoped tokens see only their project)", resp: ty[[]httpProjectSummary]()},
+	"/v1/environments": {
+		"get": {summary: "List environments (environment-scoped tokens see only their environment)", resp: ty[[]httpEnvironmentSummary]()},
 		"post": {
-			summary: "Register a project, or create its repository, from a repo (mode=register by default; SSE when it also builds a template)",
-			query:   []apiParam{streamParam}, body: ty[projectCreateHTTPRequest](),
+			summary: "Create an environment (mode=register by default; SSE when it also builds a template)",
+			query:   []apiParam{streamParam}, body: ty[environmentCreateHTTPRequest](),
 			status: http.StatusCreated, resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent](),
 		},
-		"delete": {summary: "Delete a project (admin)", query: []apiParam{q("id", "The project; or id in the body")}, body: ty[projectDeleteHTTPRequest](), resp: ty[projectDeletedHTTPResponse]()},
 	},
-	"/v1/projects/repos": {
+	"/v1/environments/{id}": {
+		"get":    {summary: "One environment, by ID or slug, with its templates and boxes", resp: ty[httpEnvironmentDetailResp]()},
+		"patch":  {summary: "Change an environment's name, slug, recipe source, isolation, credential profile or GitHub account (admin)", body: ty[environmentUpdateHTTPRequest](), resp: ty[api.Environment]()},
+		"delete": {summary: "Delete an environment (admin)", resp: ty[environmentDeletedHTTPResponse]()},
+	},
+	"/v1/github/repos": {
 		"get": {summary: "List every GitHub account's repositories in one list", query: []apiParam{q("q", "Filter by name")}, resp: ty[httpGitReposResp]()},
 	},
-	"/v1/projects/branches": {
-		"get": {summary: "List a GitHub repository's branches and tags, before or after it's a project", query: []apiParam{q("repo", "The repository's URL or host/owner/name"), q("github", "The GitHub account to ask as; without it, the project's, or for a repository that's no project one that can push")}, resp: ty[projectBranchesHTTPResponse]()},
+	"/v1/github/branches": {
+		"get": {summary: "List a GitHub repository's branches and tags, before or after an environment uses it", query: []apiParam{q("repo", "The repository's URL or host/owner/name"), q("github", "The GitHub account to ask as; without it, the environment's, or for a repository that's no environment's one that can push")}, resp: ty[environmentBranchesHTTPResponse]()},
 	},
-	"/v1/projects/recipe": {
-		"get": {summary: "Check a GitHub repository for a .hutch/ recipe, before or after it's a project", query: []apiParam{q("repo", "The repository's URL or host/owner/name"), q("ref", "A branch, tag or commit; the default branch without it"), q("github", "The GitHub account to ask as; without it, the first that can see the repository")}, resp: ty[projectRecipeHTTPResponse]()},
+	"/v1/github/recipe": {
+		"get": {summary: "Check a GitHub repository for a .hutch/ recipe, before or after an environment uses it", query: []apiParam{q("repo", "The repository's URL or host/owner/name"), q("ref", "A branch, tag or commit; the default branch without it"), q("github", "The GitHub account to ask as; without it, the first that can see the repository")}, resp: ty[environmentRecipeHTTPResponse]()},
 	},
-	"/v1/projects/recipe/file": {
-		"get": {summary: "Read a recipe file from a GitHub repository (admin)", query: []apiParam{q("repo", "The repository's URL or host/owner/name"), q("path", "The file's name in .hutch/, such as on-create.sh"), q("branch", "The branch to read; the default branch without it"), q("github", "The GitHub account to read as; without it, the project's, or for a repository that's no project one that can push")}, resp: ty[recipeFileHTTPResponse]()},
+	"/v1/github/recipe/file": {
+		"get": {summary: "Read a recipe file from a GitHub repository (admin)", query: []apiParam{q("repo", "The repository's URL or host/owner/name"), q("path", "The file's name in .hutch/, such as on-create.sh"), q("branch", "The branch to read; the default branch without it"), q("github", "The GitHub account to read as; without it, the environment's, or for a repository that's no environment's one that can push")}, resp: ty[recipeFileHTTPResponse]()},
 		"put": {summary: "Save a recipe file to a GitHub repository, in a pull request or straight to its branch (admin)", body: ty[recipeFileHTTPRequest](), resp: ty[recipeSavedHTTPResponse]()},
 	},
-	"/v1/projects/profile": {
-		"put": {summary: "Set the credential profile a project's boxes take (admin)", body: ty[projectProfileHTTPRequest](), resp: ty[api.Project]()},
+	"/v1/environments/{id}/recipe/file": {
+		"get": {summary: "Read a recipe file from an environment's repository (admin)", query: []apiParam{q("path", "The file's name in .hutch/, such as on-create.sh"), q("branch", "The branch to read; the default branch without it")}, resp: ty[recipeFileHTTPResponse]()},
+		"put": {summary: "Save a recipe file to an environment's repository, in a pull request or straight to its branch; repo is ignored (admin)", body: ty[recipeFileHTTPRequest](), resp: ty[recipeSavedHTTPResponse]()},
 	},
-	"/v1/projects/github": {
-		"get": {summary: "List the GitHub accounts and what each can do with a project's repository (admin)", query: []apiParam{q("id", "The project's ID or slug")}, resp: ty[projectGitHubHTTPResponse]()},
-		"put": {summary: "Set the GitHub account a project's boxes use, one that can see its repository; running boxes switch at once, sleeping ones when they wake (admin)", body: ty[projectGitHubHTTPRequest](), resp: ty[api.Project]()},
+	"/v1/environments/{id}/github": {
+		"get": {summary: "List the GitHub accounts and what each can do with an environment's repository (admin)", resp: ty[environmentGitHubHTTPResponse]()},
 	},
-	"/v1/projects/detail": {
-		"get": {summary: "One project with its templates and boxes", query: []apiParam{q("id", "The project")}, resp: ty[httpProjectDetailResp]()},
+	"/v1/environments/{id}/template-box": {
+		"post": {summary: "Start a box to prepare an environment's template", description: "A template box that gets logins, which is all of them unless the credentials setting says otherwise, needs the logins scope.", query: []apiParam{streamParam}, body: ty[environmentTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
 	},
-	"/v1/projects/template-box": {
-		"post": {summary: "Start a box to prepare a project's template", description: "A template box that gets logins, which is all of them unless the credentials setting says otherwise, needs the logins scope.", query: []apiParam{streamParam}, body: ty[projectTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
+	"/v1/environments/{id}/template-build": {
+		"post": {summary: "Build an environment's template", description: "A template box that gets logins, which is all of them unless the credentials setting says otherwise, needs the logins scope.", query: []apiParam{streamParam}, body: ty[environmentTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
 	},
-	"/v1/projects/template-build": {
-		"post": {summary: "Build a project's template", description: "A template box that gets logins, which is all of them unless the credentials setting says otherwise, needs the logins scope.", query: []apiParam{streamParam}, body: ty[projectTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
+	"/v1/environments/{id}/template-snapshot": {
+		"post": {summary: "Snapshot a prepared template box as the environment's template", description: "A template box that gets logins, which is all of them unless the credentials setting says otherwise, needs the logins scope.", query: []apiParam{streamParam}, body: ty[environmentTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
 	},
-	"/v1/projects/template-snapshot": {
-		"post": {summary: "Snapshot a prepared template box as the project's template", description: "A template box that gets logins, which is all of them unless the credentials setting says otherwise, needs the logins scope.", query: []apiParam{streamParam}, body: ty[projectTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
-	},
-	"/v1/projects/templates/{version}": {
+	"/v1/environments/{id}/templates/{version}": {
 		"delete": {
-			summary:     "Remove a project template version",
+			summary:     "Remove an environment template version",
 			description: "Accepts a positive version number such as 2 or v2. Requires boxes:write and a token without a box allowlist. The newest version cannot be removed.",
 			query: []apiParam{
-				{name: "project", typ: "string", doc: "The project ID", required: true},
 				qBool("force", "Remove the version even if boxes were forked from it. Moving or handing off those boxes later may fail."),
 			},
 			resp: ty[deletedHTTPResponse](),
 			other: map[int]string{
-				http.StatusBadRequest: "Missing project or invalid version or force",
+				http.StatusBadRequest: "Invalid version or force",
 				http.StatusForbidden:  "The token lacks boxes:write or has a box allowlist",
 				http.StatusNotFound:   "No such template version",
 				http.StatusConflict:   "The version is the newest, or boxes were forked from it and force is false",
 			},
 		},
 	},
-	"/v1/projects/doctor": {
-		"post": {summary: "Check a project's template (admin)", query: []apiParam{streamParam}, body: ty[projectTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
+	"/v1/environments/{id}/doctor": {
+		"post": {summary: "Check an environment's template (admin)", query: []apiParam{streamParam}, body: ty[environmentTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
 	},
-	"/v1/projects/secrets": {
-		"get": {summary: "List a project's secret files, without their values (admin)", query: []apiParam{q("id", "The project")}, resp: ty[api.Secrets]()},
-		"put": {summary: "Replace a project's secret files (admin)", body: ty[projectSecretsPutHTTPRequest](), resp: ty[api.Secrets]()},
+	"/v1/environments/{id}/secrets": {
+		"get": {summary: "List an environment's secret files, without their values (admin)", resp: ty[api.Secrets]()},
+		"put": {summary: "Replace an environment's secret files (admin)", body: ty[environmentSecretsPutHTTPRequest](), resp: ty[api.Secrets]()},
 	},
-	"/v1/projects/secrets/file": {
-		"post":   {summary: "Add or replace one project secret file (admin)", body: ty[projectSecretFileHTTPRequest](), resp: ty[api.Secrets]()},
-		"delete": {summary: "Remove one project secret file (admin)", query: []apiParam{q("id", "The project"), q("path", "The secret file's path")}, resp: ty[api.Secrets]()},
+	"/v1/environments/{id}/secrets/file": {
+		"post":   {summary: "Add or replace one environment secret file (admin)", body: ty[environmentSecretFileHTTPRequest](), resp: ty[api.Secrets]()},
+		"delete": {summary: "Remove one environment secret file (admin)", query: []apiParam{q("path", "The secret file's path")}, resp: ty[api.Secrets]()},
 	},
 
 	"/v1/agents": {
@@ -291,7 +291,7 @@ var apiOps = map[string]map[string]apiOp{
 		"put": {summary: "Select a provider sign-in account for an agent (admin)", body: ty[api.ProviderSignInParams](), resp: ty[api.AuthUseResult]()},
 	},
 	"/v1/mcp": {
-		"get": {summary: "List a credential profile's shared MCP servers (no secret values returned) (admin)", query: []apiParam{q("profile", "Credential profile; empty is the default profile"), q("project", "Optional project filter")}, resp: ty[api.MCPListResult]()},
+		"get": {summary: "List a credential profile's shared MCP servers (no secret values returned) (admin)", query: []apiParam{q("profile", "Credential profile; empty is the default profile"), q("environment", "Optional environment filter")}, resp: ty[api.MCPListResult]()},
 	},
 	"/v1/mcp/{name}": {
 		"put":    {summary: "Create or update a shared MCP server in a credential profile (admin)", body: ty[api.MCPPutParams](), resp: ty[api.MCPServer]()},
@@ -322,7 +322,7 @@ var apiOps = map[string]map[string]apiOp{
 		"get": {summary: "List the models of a credential profile grouped by provider, and by login, with the agents that can run each", query: []apiParam{q("profile", "Credential profile; empty is the default profile")}, resp: ty[api.ModelsResult]()},
 	},
 	"/v1/snapshots": {
-		"get": {summary: "List snapshots of the boxes the token can see", query: []apiParam{q("box", "Only this box's"), q("project", "Only this project's boxes'"), q("kind", "Only this kind")}, resp: ty[[]api.Snapshot]()},
+		"get": {summary: "List snapshots of the boxes the token can see", query: []apiParam{q("box", "Only this box's"), q("environment", "Only this environment's boxes'"), q("kind", "Only this kind")}, resp: ty[[]api.Snapshot]()},
 	},
 	"/v1/snapshots/{sid}/fork": {
 		"post": {summary: "Fork a new box from a snapshot", idempotent: true, body: ty[forkHTTPRequest](), status: http.StatusCreated, resp: ty[api.Box]()},
@@ -557,7 +557,7 @@ var apiOps = map[string]map[string]apiOp{
 	"/v1/operations": {
 		"get": {
 			summary:     "List long box operations: running ones, or with all, those that ended in the last 24 hours too",
-			description: "A move, resize, template build or snapshot, or project setup runs on hutchd's own lifetime: the request that started it ending, or its caller disconnecting, doesn't stop it. An operation's state is running, done, failed, canceled, or interrupted (hutchd stopped before it finished).",
+			description: "A move, resize, template build or snapshot, or environment setup runs on hutchd's own lifetime: the request that started it ending, or its caller disconnecting, doesn't stop it. An operation's state is running, done, failed, canceled, or interrupted (hutchd stopped before it finished).",
 			query:       []apiParam{qBool("all", "Include operations that ended in the last 24 hours")},
 			resp:        ty[[]api.Operation](),
 		},
@@ -598,7 +598,7 @@ var apiOps = map[string]map[string]apiOp{
 		"get": {
 			summary: "Resolve effective configuration values and their source layers (admin)",
 			query: []apiParam{
-				q("project", "Registered project ID or slug"),
+				q("environment", "Registered environment ID or slug"),
 				q("machine", "Enrolled machine name or worker ID"),
 			},
 			resp: ty[api.ConfigExplainResult](),
@@ -619,11 +619,11 @@ var apiOps = map[string]map[string]apiOp{
 		"post": {summary: "Sign in to a GitHub account with a token, or replace its login; POST /v1/github/oauth uses a code instead (admin)", body: ty[githubAddHTTPRequest](), status: http.StatusCreated, resp: ty[api.GitHubSignIn]()},
 	},
 	"/v1/github/accounts/{login}": {
-		"patch":  {summary: "Set a GitHub account's commit name and email, or the credential profile its projects take (admin)", body: ty[githubUpdateHTTPRequest](), resp: ty[api.GitHubAccount]()},
-		"delete": {summary: "Sign out of a GitHub account; not one projects use, nor the main one while there are others (admin)", resp: ty[githubRemovedHTTPResponse]()},
+		"patch":  {summary: "Set a GitHub account's commit name and email, or the credential profile its environments take (admin)", body: ty[githubUpdateHTTPRequest](), resp: ty[api.GitHubAccount]()},
+		"delete": {summary: "Sign out of a GitHub account; not one environments use, nor the main one while there are others (admin)", resp: ty[githubRemovedHTTPResponse]()},
 	},
 	"/v1/github/accounts/{login}/main": {
-		"post": {summary: "Make a GitHub account the main one, which boxes without a project use (admin)", resp: ty[api.GitHubAccounts]()},
+		"post": {summary: "Make a GitHub account the main one, which boxes without an environment use (admin)", resp: ty[api.GitHubAccounts]()},
 	},
 	"/v1/credential-profiles": {
 		"get":  {summary: "List credential profiles and which is the default (admin)", resp: ty[api.CredentialProfilesResult]()},
@@ -631,7 +631,7 @@ var apiOps = map[string]map[string]apiOp{
 	},
 	"/v1/credential-profiles/{name}": {
 		"patch":  {summary: "Rename a credential profile or set its default agent and models (admin)", body: ty[profileUpdateHTTPRequest](), resp: ty[api.CredentialProfile]()},
-		"delete": {summary: "Delete a credential profile and its logins; not the default, nor one boxes, projects or GitHub accounts take (admin)", resp: ty[profileRemovedHTTPResponse]()},
+		"delete": {summary: "Delete a credential profile and its logins; not the default, nor one boxes, environments or GitHub accounts take (admin)", resp: ty[profileRemovedHTTPResponse]()},
 	},
 	"/v1/credential-profiles/{name}/default": {
 		"post": {summary: "Make a credential profile the default (admin)", resp: ty[api.CredentialProfilesResult]()},
@@ -657,7 +657,7 @@ var apiOps = map[string]map[string]apiOp{
 	},
 	"/v1/tokens": {
 		"get":  {summary: "List API tokens", query: []apiParam{q("box", "Only tokens that can reach this box")}, resp: ty[[]api.APIToken]()},
-		"post": {summary: "Create a scoped API token (optionally restricted to boxes or a project)", body: ty[api.TokenCreateParams](), status: http.StatusCreated, resp: ty[api.TokenCreateResult]()},
+		"post": {summary: "Create a scoped API token (optionally restricted to boxes or an environment)", body: ty[api.TokenCreateParams](), status: http.StatusCreated, resp: ty[api.TokenCreateResult]()},
 	},
 	"/v1/tokens/{id}": {
 		"delete": {summary: "Revoke an API token", resp: ty[deletedHTTPResponse]()},

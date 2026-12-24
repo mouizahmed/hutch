@@ -34,7 +34,7 @@ func TestRoundTripDedupeAndCiphertext(t *testing.T) {
 	ctx := context.Background()
 	b := bucket.NewMem()
 	s := &Store{Bucket: b, Cache: &Cache{Dir: t.TempDir(), Limit: 1 << 30}}
-	k := NewKey().ProjectKey("github.com/me/app")
+	k := NewKey().EnvironmentKey("github.com/me/app")
 	f, data := testFile(t, 'a', 0, 'a', 'b')
 
 	file, st, err := s.PutFile(ctx, k, f, int64(len(data)), nil, nil)
@@ -64,10 +64,10 @@ func TestRoundTripDedupeAndCiphertext(t *testing.T) {
 	}
 
 	m := &Manifest{Files: map[string]*File{"f": file}}
-	if err := s.PutManifest(ctx, k, "projects/x/boxes/b/1", m); err != nil {
+	if err := s.PutManifest(ctx, k, "environments/x/boxes/b/1", m); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.GetManifest(ctx, k, "projects/x/boxes/b/1")
+	got, err := s.GetManifest(ctx, k, "environments/x/boxes/b/1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestCacheCorruptSelfHealing(t *testing.T) {
 	b := bucket.NewMem()
 	cacheDir := t.TempDir()
 	s := &Store{Bucket: b, Cache: &Cache{Dir: cacheDir, Limit: 1 << 30}}
-	k := NewKey().ProjectKey("github.com/me/app")
+	k := NewKey().EnvironmentKey("github.com/me/app")
 	want := []byte("valid chunk plaintext")
 
 	id, _, err := s.putChunk(ctx, k, want)
@@ -229,7 +229,7 @@ func TestPutFileGrowthReuse(t *testing.T) {
 	ctx := t.Context()
 	b := bucket.NewMem()
 	s := &Store{Bucket: b}
-	k := NewKey().ProjectKey("github.com/me/app")
+	k := NewKey().EnvironmentKey("github.com/me/app")
 
 	// Initial file: 2 full chunks + 4-byte tail.
 	f1, data1 := testFile(t, 'a', 'b')

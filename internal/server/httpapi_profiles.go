@@ -16,7 +16,6 @@ func (s *Server) registerProfileRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /v1/credential-profiles/{name}", s.withMachineAuth("admin", s.httpProfileUpdate))
 	mux.HandleFunc("DELETE /v1/credential-profiles/{name}", s.withMachineAuth("admin", s.httpProfileRm))
 	mux.HandleFunc("POST /v1/credential-profiles/{name}/default", s.withMachineAuth("admin", s.httpProfileDefault))
-	mux.HandleFunc("PUT /v1/projects/profile", s.withMachineAuth("admin", s.httpProjectProfile))
 	mux.HandleFunc("PUT /v1/boxes/{id}/profile", s.withMachineAuth("admin", s.httpBoxProfile))
 }
 
@@ -45,7 +44,7 @@ func (s *Server) httpProfileCreate(w http.ResponseWriter, r *http.Request, _ *ap
 
 // profileUpdateHTTPRequest is a PATCH of a profile: the fields it names change.
 type profileUpdateHTTPRequest struct {
-	Rename       string            `json:"rename,omitempty" doc:"A new name; boxes, projects and GitHub accounts that take the profile move with it"`
+	Rename       string            `json:"rename,omitempty" doc:"A new name; boxes, environments and GitHub accounts that take the profile move with it"`
 	DefaultAgent *string           `json:"default_agent,omitempty" doc:"Agent its boxes run when a thread names none; empty is claude"`
 	Models       map[string]string `json:"models,omitempty" doc:"Each named agent's model when a thread names none; an empty value removes it"`
 }
@@ -87,29 +86,13 @@ func (s *Server) httpProfileDefault(w http.ResponseWriter, r *http.Request, _ *a
 	writeJSON(w, http.StatusOK, res)
 }
 
-type projectProfileHTTPRequest struct {
-	Project string `json:"project" doc:"Project ID or slug"`
-	Profile string `json:"profile" doc:"Credential profile its boxes take; empty is its GitHub account's, else the default profile"`
-}
-
-// httpProjectProfile sets the credential profile a project's boxes take.
-func (s *Server) httpProjectProfile(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	p, err := decodeBody[projectProfileHTTPRequest](r, false)
+// environmentProfile sets an environment's credential profile; an empty one clears it.
+func (s *Server) environmentProfile(_ context.Context, p api.EnvironmentParams, _ *rpc.Out) (any, error) {
+	id, err := s.resolveEnvironmentRef(p.Environment)
 	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-		return
+		return nil, err
 	}
-	proj, err := s.projectProfile(r.Context(), api.ProjectParams{Project: p.Project, Profile: p.Profile}, nil)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, proj)
-}
-
-// projectProfile sets a project's credential profile; an empty one clears it.
-func (s *Server) projectProfile(_ context.Context, p api.ProjectParams, _ *rpc.Out) (any, error) {
-	return s.setProjectProfile(s.resolveProjectRef(p.Project), p.Profile)
+	return s.setEnvironmentProfile(id, p.Profile)
 }
 
 type boxProfileHTTPRequest struct {
@@ -131,20 +114,20 @@ func (s *Server) httpBoxProfile(w http.ResponseWriter, r *http.Request, _ *api.A
 	writeJSON(w, http.StatusOK, res)
 }
 
-// setProjectProfile sets the profile a project's boxes take: "" is its GitHub
+// setEnvironmentProfile sets the profile an environment's boxes take: "" is its GitHub
 // account's, else the default one, whichever that is when a box is made.
-func (s *Server) setProjectProfile(project, profile string) (api.Project, error) {
+func (s *Server) setEnvironmentProfile(environment, profile string) (api.Environment, error) {
 	// So the profile can't be deleted in between.
 	s.keysMu.Lock()
 	defer s.keysMu.Unlock()
 	profile = strings.TrimSpace(profile)
 	if profile != "" {
 		if _, err := s.resolveProfile(profile); err != nil {
-			return api.Project{}, err
+			return api.Environment{}, err
 		}
 	}
-	if err := s.store.setProjectProfile(project, profile); err != nil {
-		return api.Project{}, err
+	if err := s.store.setEnvironmentProfile(environment, profile); err != nil {
+		return api.Environment{}, err
 	}
-	return s.project(project)
+	return s.environment(environment)
 }

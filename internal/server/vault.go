@@ -95,65 +95,67 @@ func (s *Server) bucketStore() (*durable.Store, error) {
 	return &durable.Store{Bucket: v.bucket, Refresh: cfg.Duration("gc.grace") / 2}, nil
 }
 
-func (s *Server) projectPrefix(project string) string { return s.master.ProjectPrefix(project) }
+func (s *Server) environmentPrefix(environment string) string {
+	return s.master.EnvironmentPrefix(environment)
+}
 
-// boxNSPrefix starts the storage namespace of a box outside a project. A project
-// ID never has it, so a namespace can't collide with a project.
+// boxNSPrefix starts the storage namespace of a box outside an environment. An environment
+// ID never has it, so a namespace can't collide with an environment.
 const boxNSPrefix = "box:"
 
 // storageNS is the namespace a box's snapshots are sealed and stored under: its
-// project, or for a box outside a project a namespace of its own, so a worker
+// environment, or for a box outside an environment a namespace of its own, so a worker
 // hosting it can't read other boxes' snapshots. It's empty for a box that has
 // neither, which isn't stored yet.
-func storageNS(project, uid string) string {
+func storageNS(environment, uid string) string {
 	switch {
-	case project != "":
-		return project
+	case environment != "":
+		return environment
 	case uid != "":
 		return boxNSPrefix + uid
 	}
 	return ""
 }
 
-// userProject maps a worker-reported Project, which is the box's storage
-// namespace, back to its project: empty for a box outside a project.
-func userProject(ns string) string {
+// userEnvironment maps a worker-reported Environment, which is the box's storage
+// namespace, back to its environment: empty for a box outside an environment.
+func userEnvironment(ns string) string {
 	if strings.HasPrefix(ns, boxNSPrefix) {
 		return ""
 	}
 	return ns
 }
 
-// boxStore is where a work box's snapshots go, by its project (or, outside one,
+// boxStore is where a work box's snapshots go, by its environment (or, outside one,
 // its own namespace), its bucket ID and its ownership number. It is nil for a box
-// with neither a project nor a bucket ID.
-func (s *Server) boxStore(project, uid, owner string) *api.Store {
-	ns := storageNS(project, uid)
+// with neither an environment nor a bucket ID.
+func (s *Server) boxStore(environment, uid, owner string) *api.Store {
+	ns := storageNS(environment, uid)
 	if ns == "" {
 		return nil
 	}
-	return &api.Store{Project: ns, Prefix: s.projectPrefix(ns) + "/boxes/" + uid, Owner: owner}
+	return &api.Store{Environment: ns, Prefix: s.environmentPrefix(ns) + "/boxes/" + uid, Owner: owner}
 }
 
-func (s *Server) versionStore(project, class string, version int) *api.Store {
-	return &api.Store{Project: project, Prefix: fmt.Sprintf("%s/templates/%s/v%d", s.projectPrefix(project), class, version)}
+func (s *Server) versionStore(environment, class string, version int) *api.Store {
+	return &api.Store{Environment: environment, Prefix: fmt.Sprintf("%s/templates/%s/v%d", s.environmentPrefix(environment), class, version)}
 }
 
-// projectRecord writes a project's ID, sealed, under its prefix, so garbage
+// environmentRecord writes an environment's ID, sealed, under its prefix, so garbage
 // collection can find the key to its manifests from the bucket alone.
-func (s *Server) projectRecord(ctx context.Context, project string) {
-	if _, done := s.recorded.Load(project); done {
+func (s *Server) environmentRecord(ctx context.Context, environment string) {
+	if _, done := s.recorded.Load(environment); done {
 		return
 	}
 	st, err := s.bucketStore()
 	if err != nil {
 		return
 	}
-	if err := st.PutObject(ctx, s.master.ServerKey(), s.projectPrefix(project)+"/id", []byte(project)); err != nil {
-		log.Printf("project record %s: %v", project, err)
+	if err := st.PutObject(ctx, s.master.ServerKey(), s.environmentPrefix(environment)+"/id", []byte(environment)); err != nil {
+		log.Printf("environment record %s: %v", environment, err)
 		return
 	}
-	s.recorded.Store(project, true)
+	s.recorded.Store(environment, true)
 }
 
 func (s *Server) serverInit(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
@@ -692,7 +694,7 @@ func (s *Server) collectGarbage(ctx context.Context, dryRun bool) (api.GCResult,
 		switch {
 		case len(parts) == 3 && parts[0] == "server" && parts[1] == "backups":
 			return s.master.ServerKey(), true, nil
-		case parts[0] != "projects":
+		case parts[0] != "environments":
 			return durable.Key{}, false, nil
 		case len(parts) < 4 || (parts[2] != "boxes" && parts[2] != "templates"):
 			if len(parts) == 3 && parts[2] == "id" {
@@ -703,14 +705,14 @@ func (s *Server) collectGarbage(ctx context.Context, dryRun bool) (api.GCResult,
 		if k, ok := keys[parts[1]]; ok {
 			return k, true, nil
 		}
-		id, err := st.GetObject(ctx, s.master.ServerKey(), "projects/"+parts[1]+"/id")
+		id, err := st.GetObject(ctx, s.master.ServerKey(), "environments/"+parts[1]+"/id")
 		if errors.Is(err, bucket.ErrNotFound) {
 			return s.unrecorded(ctx, st, obj, parts[1], keys, dryRun, &r)
 		}
 		if err != nil {
-			return durable.Key{}, false, fmt.Errorf("project record: %w", err)
+			return durable.Key{}, false, fmt.Errorf("environment record: %w", err)
 		}
-		k := s.master.ProjectKey(string(id))
+		k := s.master.EnvironmentKey(string(id))
 		keys[parts[1]] = k
 		return k, true, nil
 	}
@@ -723,10 +725,10 @@ func (s *Server) collectGarbage(ctx context.Context, dryRun bool) (api.GCResult,
 	return r, err
 }
 
-// unrecorded handles a manifest under a prefix with no project record. If a
+// unrecorded handles a manifest under a prefix with no environment record. If a
 // namespace the lead still has is stored there, the manifest is opened with its
 // key and the record is written again. Otherwise nothing can open it, nor
-// restore from it: a write that landed after its box or project was removed. It
+// restore from it: a write that landed after its box or environment was removed. It
 // is deleted, and its chunks are collected with the rest.
 func (s *Server) unrecorded(ctx context.Context, st *durable.Store, obj bucket.Object, hash string, keys map[string]durable.Key, dryRun bool, result *api.GCResult) (durable.Key, bool, error) {
 	nss, err := s.namespaces()
@@ -734,23 +736,23 @@ func (s *Server) unrecorded(ctx context.Context, st *durable.Store, obj bucket.O
 		return durable.Key{}, false, err
 	}
 	for _, ns := range nss {
-		if strings.TrimPrefix(s.projectPrefix(ns), "projects/") != hash {
+		if strings.TrimPrefix(s.environmentPrefix(ns), "environments/") != hash {
 			continue
 		}
 		if !dryRun {
-			log.Printf("gc: %s has no record of %s: writing it again", s.projectPrefix(ns), ns)
-			if err := st.PutObject(ctx, s.master.ServerKey(), s.projectPrefix(ns)+"/id", []byte(ns)); err != nil {
-				log.Printf("project record %s: %v", ns, err)
+			log.Printf("gc: %s has no record of %s: writing it again", s.environmentPrefix(ns), ns)
+			if err := st.PutObject(ctx, s.master.ServerKey(), s.environmentPrefix(ns)+"/id", []byte(ns)); err != nil {
+				log.Printf("environment record %s: %v", ns, err)
 			}
 		}
-		k := s.master.ProjectKey(ns)
+		k := s.master.EnvironmentKey(ns)
 		keys[hash] = k
 		return k, true, nil
 	}
 	if !dryRun {
-		log.Printf("gc: deleting %s: its project's record is gone, and no project or box is stored there", obj.Key)
+		log.Printf("gc: deleting %s: its environment's record is gone, and no environment or box is stored there", obj.Key)
 		if err := st.Bucket.Delete(ctx, obj.Key); err != nil {
-			return durable.Key{}, false, fmt.Errorf("deleting %s, whose project's record is gone: %w", obj.Key, err)
+			return durable.Key{}, false, fmt.Errorf("deleting %s, whose environment's record is gone: %w", obj.Key, err)
 		}
 	}
 	result.Pruned++
@@ -758,10 +760,10 @@ func (s *Server) unrecorded(ctx context.Context, st *durable.Store, obj bucket.O
 	return durable.Key{}, false, nil
 }
 
-// namespaces lists the storage namespaces the lead has: its projects, and those
-// its boxes are stored under, a box outside a project's being its own.
+// namespaces lists the storage namespaces the lead has: its environments, and those
+// its boxes are stored under, a box outside an environment's being its own.
 func (s *Server) namespaces() ([]string, error) {
-	nss, err := s.store.projects()
+	nss, err := s.store.environments()
 	if err != nil {
 		return nil, err
 	}
@@ -770,7 +772,7 @@ func (s *Server) namespaces() ([]string, error) {
 		return nil, err
 	}
 	for _, b := range boxes {
-		if ns := storageNS(b.Project, b.UID); ns != "" {
+		if ns := storageNS(b.Environment, b.UID); ns != "" {
 			nss = append(nss, ns)
 		}
 	}
@@ -780,7 +782,7 @@ func (s *Server) namespaces() ([]string, error) {
 // pruneBoxSnapshots keeps the newest keep snapshots of every box. A box's newest is
 // the one it restores from, and earlier ones are fallbacks.
 func pruneBoxSnapshots(ctx context.Context, b bucket.Bucket, keep int, dryRun bool) ([]bucket.Object, error) {
-	objs, err := b.List(ctx, "projects/")
+	objs, err := b.List(ctx, "environments/")
 	if err != nil {
 		return nil, err
 	}
@@ -817,7 +819,7 @@ func pruneBoxSnapshots(ctx context.Context, b bucket.Bucket, keep int, dryRun bo
 	return pruned, nil
 }
 
-// deletePrefix removes every object under prefix: a removed box's or project's manifests.
+// deletePrefix removes every object under prefix: a removed box's or environment's manifests.
 // Their chunks go at the next collection.
 func (s *Server) deletePrefix(ctx context.Context, prefix string) {
 	if err := s.store.dropAnchors(prefix); err != nil {
@@ -850,10 +852,10 @@ func (s *Server) forgetNamespace(ctx context.Context, store *api.Store) {
 	defer cancel()
 	s.mu.Lock()
 	for _, w := range s.workers {
-		delete(w.projects, store.Project)
+		delete(w.environments, store.Environment)
 	}
 	s.mu.Unlock()
-	s.recorded.Delete(store.Project)
+	s.recorded.Delete(store.Environment)
 	v := s.vault.Load()
 	if v == nil {
 		return
@@ -861,8 +863,8 @@ func (s *Server) forgetNamespace(ctx context.Context, store *api.Store) {
 	if left, err := v.bucket.List(ctx, store.Prefix+"/"); err != nil || len(left) > 0 {
 		return
 	}
-	if err := v.bucket.Delete(ctx, s.projectPrefix(store.Project)+"/id"); err != nil {
-		log.Printf("delete the record of %s: %v", store.Project, err)
+	if err := v.bucket.Delete(ctx, s.environmentPrefix(store.Environment)+"/id"); err != nil {
+		log.Printf("delete the record of %s: %v", store.Environment, err)
 	}
 }
 
@@ -976,7 +978,7 @@ func (s *Server) claim(ctx context.Context, box string, store *api.Store, owner 
 	if err != nil {
 		return nil, err
 	}
-	k := s.master.ProjectKey(store.Project)
+	k := s.master.EnvironmentKey(store.Environment)
 	m, err := st.GetManifest(ctx, k, durable.ManifestName(store.Prefix, owner, gen))
 	if err != nil {
 		return nil, err

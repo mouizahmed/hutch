@@ -59,7 +59,7 @@ func boxProfileCommand() *cobra.Command {
 
 The box keeps its name, files, branch and snapshots. The first profile's logins
 stop working in it at once, and it gets the new one's; a sleeping box isn't
-woken, and gets them when it wakes. Its GitHub account is its project's, so that
+woken, and gets them when it wakes. Its GitHub account is its environment's, so that
 doesn't change.
 
 An agent that's already running keeps the login it started with, which no longer
@@ -240,7 +240,7 @@ refresh token: sign in to them with hutch login <agent> --profile <name>.`,
 
 	renameCmd := &cobra.Command{
 		Use:   "rename <name> <new-name>",
-		Short: "Rename a credential profile; boxes, projects and GitHub accounts that take it move with it",
+		Short: "Rename a credential profile; boxes, environments and GitHub accounts that take it move with it",
 		Args:  cobra.ExactArgs(2),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			if err := rpc.Call(ctx, sess, api.ProfileUpdate, api.ProfileParams{Name: args[0], Rename: args[1]}, nil); err != nil {
@@ -254,7 +254,7 @@ refresh token: sign in to them with hutch login <agent> --profile <name>.`,
 	rmCmd := &cobra.Command{
 		Use:   "rm <name>",
 		Short: "Delete a credential profile and every login in it",
-		Long:  "Delete a credential profile and every login in it. The default profile, and one boxes, projects or GitHub accounts still take, can't be deleted.",
+		Long:  "Delete a credential profile and every login in it. The default profile, and one boxes, environments or GitHub accounts still take, can't be deleted.",
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			if err := rpc.Call(ctx, sess, api.ProfileRm, api.ProfileParams{Name: args[0]}, nil); err != nil {
@@ -267,7 +267,7 @@ refresh token: sign in to them with hutch login <agent> --profile <name>.`,
 
 	defaultCmd := &cobra.Command{
 		Use:   "default <name>",
-		Short: "Make a credential profile the default, for boxes and projects that name none",
+		Short: "Make a credential profile the default, for boxes and environments that name none",
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			if err := rpc.Call(ctx, sess, api.ProfileDefault, api.ProfileParams{Name: args[0]}, nil); err != nil {

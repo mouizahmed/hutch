@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -15,7 +16,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// Recipe files read and written on GitHub, so a project's setup can be changed
+// Recipe files read and written on GitHub, so an environment's setup can be changed
 // without a checkout. The repository stays their only home: nothing is kept here.
 
 const maxRecipeFileBytes = 256 << 10
@@ -34,12 +35,12 @@ type recipeFileHTTPResponse struct {
 }
 
 type recipeFileHTTPRequest struct {
-	Repo   string `json:"repo" doc:"The repository's URL or host/owner/name"`
+	Repo   string `json:"repo,omitempty" doc:"The repository's URL or host/owner/name"`
 	Path   string `json:"path" doc:"The file's name in .hutch/, such as on-create.sh"`
 	Text   string `json:"text"`
 	SHA    string `json:"sha,omitempty" doc:"The version this edit started from; empty for a new file. A file changed since is a 409"`
 	Branch string `json:"branch,omitempty" doc:"The branch to change; the default branch without it"`
-	GitHub string `json:"github,omitempty" doc:"The GitHub account to save as; without it, the project's, or for a repository that's no project one that can push"`
+	GitHub string `json:"github,omitempty" doc:"The GitHub account to save as; without it, the environment's, or for a repository that's no environment one that can push"`
 	Direct bool   `json:"direct,omitempty" doc:"Commit to the branch itself rather than open a pull request"`
 }
 
@@ -59,13 +60,13 @@ type githubRepoAs struct {
 }
 
 // reachRepo picks the account to reach a repository as: login, else the
-// project's own, else for a repository that's no project the first that can
+// environment's own, else for a repository that's no environment the first that can
 // push to it, or see it.
-func (s *Server) reachRepo(ctx context.Context, project, login string) (githubRepoAs, error) {
+func (s *Server) reachRepo(ctx context.Context, environment, login string) (githubRepoAs, error) {
 	none := githubRepoAs{}
-	repo, ok := githubRepo(project)
+	repo, ok := githubRepo(environment)
 	if !ok {
-		return none, rpc.Errorf(rpc.Invalid, "%s isn't on github.com", project)
+		return none, rpc.Errorf(rpc.Invalid, "%s isn't on github.com", environment)
 	}
 	c, err := s.githubAccounts()
 	if err != nil {
@@ -78,13 +79,19 @@ func (s *Server) reachRepo(ctx context.Context, project, login string) (githubRe
 			return none, err
 		}
 		accounts = []githubAccount{*a}
-	} else if _, err := s.store.project(project); err == nil {
-		a, err := s.projectAccount(project)
-		if err != nil {
-			return none, err
+	} else if ids, err := s.store.environmentsWithRoot(environment); err != nil {
+		return none, err
+	} else if len(ids) > 0 {
+		var a *githubAccount
+		for _, id := range ids {
+			if a, err = s.environmentAccount(id); err != nil {
+				return none, err
+			} else if a != nil {
+				break
+			}
 		}
 		if a == nil {
-			return none, rpc.Errorf(rpc.Invalid, "%s has no GitHub account; choose one with hutch project github <account>", project)
+			return none, rpc.Errorf(rpc.Invalid, "%s has no GitHub account; choose one with hutch env github <account>", environment)
 		}
 		accounts = []githubAccount{*a}
 	}
@@ -110,35 +117,35 @@ func (s *Server) reachRepo(ctx context.Context, project, login string) (githubRe
 	if failed != nil {
 		return none, failed
 	}
-	return none, rpc.Errorf(rpc.NotFound, "no signed-in GitHub account can see %s", project)
+	return none, rpc.Errorf(rpc.NotFound, "no signed-in GitHub account can see %s", environment)
 }
 
 // readRecipeFile reads one file of .hutch/ from a branch ("" for the default).
 func (s *Server) readRecipeFile(ctx context.Context, repo, path, branch, login string) (recipeFileHTTPResponse, error) {
-	project, err := recipeTarget(repo, path)
+	environment, err := recipeTarget(repo, path)
 	if err != nil {
 		return recipeFileHTTPResponse{}, err
 	}
-	r, err := s.reachRepo(ctx, project, login)
+	r, err := s.reachRepo(ctx, environment, login)
 	if err != nil {
 		return recipeFileHTTPResponse{}, err
 	}
-	return r.recipeFile(ctx, project, path, branch)
+	return r.recipeFile(ctx, environment, path, branch)
 }
 
-func recipeTarget(repo, path string) (project string, err error) {
+func recipeTarget(repo, path string) (environment string, err error) {
 	if !slices.Contains(recipeFiles, path) {
 		return "", rpc.Errorf(rpc.Invalid, "path must be one of %s", strings.Join(recipeFiles, ", "))
 	}
-	if project, err = normalizeProjectRepo(repo); err != nil {
+	if environment, err = normalizeEnvironmentRepo(repo); err != nil {
 		return "", rpc.Errorf(rpc.Invalid, "%v", err)
 	}
-	return project, nil
+	return environment, nil
 }
 
-func (r githubRepoAs) recipeFile(ctx context.Context, project, path, branch string) (recipeFileHTTPResponse, error) {
+func (r githubRepoAs) recipeFile(ctx context.Context, environment, path, branch string) (recipeFileHTTPResponse, error) {
 	token := r.account.Secret.Real
-	out := recipeFileHTTPResponse{Repo: project, Path: path, Branch: branch, Account: r.account.Login, CanPush: r.access == accessPush}
+	out := recipeFileHTTPResponse{Repo: environment, Path: path, Branch: branch, Account: r.account.Login, CanPush: r.access == accessPush}
 	if branch == "" {
 		out.Branch = r.branch
 	} else if _, err := r.head(ctx, branch); err != nil {
@@ -191,7 +198,7 @@ func escapeBranch(branch string) string {
 // request unless p.Direct.
 func (s *Server) saveRecipeFile(ctx context.Context, p recipeFileHTTPRequest) (recipeSavedHTTPResponse, error) {
 	var out recipeSavedHTTPResponse
-	project, err := recipeTarget(p.Repo, p.Path)
+	environment, err := recipeTarget(p.Repo, p.Path)
 	if err != nil {
 		return out, err
 	}
@@ -201,14 +208,14 @@ func (s *Server) saveRecipeFile(ctx context.Context, p recipeFileHTTPRequest) (r
 	if len(p.Text) > maxRecipeFileBytes {
 		return out, rpc.Errorf(rpc.Invalid, "text is over %d KB", maxRecipeFileBytes>>10)
 	}
-	r, err := s.reachRepo(ctx, project, strings.TrimSpace(p.GitHub))
+	r, err := s.reachRepo(ctx, environment, strings.TrimSpace(p.GitHub))
 	if err != nil {
 		return out, err
 	}
 	if r.access != accessPush {
-		return out, rpc.Errorf(rpc.Forbidden, "the GitHub account %s can't push to %s", r.account.Login, project)
+		return out, rpc.Errorf(rpc.Forbidden, "the GitHub account %s can't push to %s", r.account.Login, environment)
 	}
-	now, err := r.recipeFile(ctx, project, p.Path, strings.TrimSpace(p.Branch))
+	now, err := r.recipeFile(ctx, environment, p.Path, strings.TrimSpace(p.Branch))
 	if err != nil {
 		return out, err
 	}
@@ -273,16 +280,16 @@ func (s *Server) saveRecipeFile(ctx context.Context, p recipeFileHTTPRequest) (r
 	return out, nil
 }
 
-type projectBranchesHTTPResponse struct {
+type environmentBranchesHTTPResponse struct {
 	Default  string   `json:"default"`
 	Branches []string `json:"branches" doc:"The default branch first, then the others by name; at most 500"`
 	Tags     []string `json:"tags" doc:"At most 100"`
 }
 
-// httpProjectBranches lists a GitHub repository's branches and tags.
-func (s *Server) httpProjectBranches(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+// httpEnvironmentBranches lists a GitHub repository's branches and tags.
+func (s *Server) httpEnvironmentBranches(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	q := r.URL.Query()
-	id, err := normalizeProjectRepo(q.Get("repo"))
+	id, err := normalizeEnvironmentRepo(q.Get("repo"))
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
@@ -291,9 +298,9 @@ func (s *Server) httpProjectBranches(w http.ResponseWriter, r *http.Request, _ *
 	writeResult(w, http.StatusOK, out, err)
 }
 
-func (s *Server) branchesOnGitHub(ctx context.Context, project, login string) (projectBranchesHTTPResponse, error) {
-	var out projectBranchesHTTPResponse
-	r, err := s.reachRepo(ctx, project, login)
+func (s *Server) branchesOnGitHub(ctx context.Context, environment, login string) (environmentBranchesHTTPResponse, error) {
+	var out environmentBranchesHTTPResponse
+	r, err := s.reachRepo(ctx, environment, login)
 	if err != nil {
 		return out, err
 	}
@@ -339,6 +346,32 @@ func (s *Server) httpRecipeFileSave(w http.ResponseWriter, r *http.Request, _ *a
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	out, err := s.saveRecipeFile(r.Context(), req)
+	writeResult(w, http.StatusOK, out, err)
+}
+
+// httpEnvironmentRecipeFile reads a recipe file of an environment's repository.
+func (s *Server) httpEnvironmentRecipeFile(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	e, ok := s.pathEnvironment(w, r, tok)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	out, err := s.readRecipeFile(r.Context(), e.RootRepo(), q.Get("path"), strings.TrimSpace(q.Get("branch")), e.GitHub)
+	writeResult(w, http.StatusOK, out, err)
+}
+
+func (s *Server) httpEnvironmentRecipeFileSave(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	req, err := decodeBody[recipeFileHTTPRequest](r, false)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	e, ok := s.pathEnvironment(w, r, tok)
+	if !ok {
+		return
+	}
+	req.Repo, req.GitHub = e.RootRepo(), cmp.Or(req.GitHub, e.GitHub)
 	out, err := s.saveRecipeFile(r.Context(), req)
 	writeResult(w, http.StatusOK, out, err)
 }

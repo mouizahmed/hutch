@@ -36,7 +36,7 @@ import {
   type ModelProvider,
   type GCResult,
   type NotifyTestResult,
-  type Project,
+  type Environment,
   type PublicIdentity,
   type Snapshot,
   type Webhook,
@@ -693,7 +693,7 @@ export function MachinesPage({
   loaded?: boolean | undefined;
   workers: Worker[];
   boxes: Box[];
-  /** The token may read hutchd's log, upgrade machines, hand the lead over, run machine doctor, and manage the tailnet (admin, non-project). */
+  /** The token may read hutchd's log, upgrade machines, hand the lead over, run machine doctor, and manage the tailnet (admin, non-environment). */
   canLogs: boolean;
   onAddMachine: () => void;
   onUpgrade: (version?: string) => void;
@@ -2031,7 +2031,7 @@ type ConfigTarget =
 function layerBadgeClass(layer: string, isOverride: boolean): string {
   if (isOverride) return "border-accent-line bg-accent-bg text-ink";
   switch (layer) {
-    case "project":
+    case "environment":
       return "border-ok/40 bg-bg text-ok";
     case "user":
       return "border-line-strong bg-bg text-ink";
@@ -2046,7 +2046,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
   const [configs, setConfigs] = useState<Configs | null>(null);
   const [identity, setIdentity] = useState<PublicIdentity | null>(null);
   const [workers, setWorkers] = useState<Worker[]>([]);
-  const [projects, setProjects] = useState<Project[]>([]);
+  const [environments, setEnvironments] = useState<Environment[]>([]);
   const [startedOverrides, setStartedOverrides] = useState<string[]>([]);
   const [target, setTarget] = useState<ConfigTarget>({ kind: "effective" });
   const [draft, setDraft] = useState("");
@@ -2060,7 +2060,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
   const [notifyError, setNotifyError] = useState<string | null>(null);
   const [pushRefresh, setPushRefresh] = useState(0);
 
-  const [effectiveProject, setEffectiveProject] = useState("");
+  const [effectiveEnvironment, setEffectiveEnvironment] = useState("");
   const [effectiveMachine, setEffectiveMachine] = useState("");
   const [effectiveQuery, setEffectiveQuery] = useState("");
   const [effectiveLayer, setEffectiveLayer] = useState<EffectiveLayerFilter>("all");
@@ -2072,19 +2072,19 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
     return c.machine;
   };
 
-  // Load raw config docs, live machines, registered projects, and box identity keys together.
+  // Load raw config docs, live machines, registered environments, and box identity keys together.
   const [loaded] = useLoad(
     async () => {
-      const [data, workerList, projectList, idInfo] = await Promise.all([
+      const [data, workerList, environmentList, idInfo] = await Promise.all([
         api.getConfig(),
         api.listWorkers().catch(() => [] as Worker[]),
-        api.listProjects().catch(() => [] as Project[]),
+        api.listEnvironments().catch(() => [] as Environment[]),
         api.keysIdentity().catch(() => null),
       ]);
       setConfigs(data);
       setIdentity(idInfo);
       setWorkers(workerList);
-      setProjects(projectList);
+      setEnvironments(environmentList);
       if (target.kind !== "effective") {
         setDraft(readDoc(data, target)?.content ?? "");
       }
@@ -2102,10 +2102,10 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
   const [explainState, reloadExplain] = useLoad<ConfigExplainResult>(
     () =>
       api.explainConfig({
-        project: effectiveProject,
+        environment: effectiveEnvironment,
         machine: effectiveMachine,
       }),
-    [effectiveProject, effectiveMachine, explainSeq],
+    [effectiveEnvironment, effectiveMachine, explainSeq],
     "Failed to resolve effective configuration",
   );
 
@@ -2312,12 +2312,12 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
         <div className="space-y-3">
           <div className="flex flex-wrap items-end gap-3 rounded-[2px] bg-surface p-4">
             <label className="grid min-w-[200px] flex-1 gap-1 text-ui-meta text-ink-2">
-              Project
+              Environment
               <PixelSelect
-                ariaLabel="Filter by project"
-                value={effectiveProject}
-                onChange={setEffectiveProject}
-                options={[{ value: "", label: "All (no project)" }, ...projects.map((p) => ({ value: p.id, label: p.id }))]}
+                ariaLabel="Filter by environment"
+                value={effectiveEnvironment}
+                onChange={setEffectiveEnvironment}
+                options={[{ value: "", label: "All (no environment)" }, ...environments.map((p) => ({ value: p.id, label: p.slug }))]}
               />
             </label>
             <label className="grid min-w-[180px] flex-1 gap-1 text-ui-meta text-ink-2">
@@ -2341,7 +2341,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
                   { value: "machine", label: "machine" },
                   { value: "machine-override", label: "machine override" },
                   { value: "user", label: "user" },
-                  { value: "project", label: "project" },
+                  { value: "environment", label: "environment" },
                   { value: "default", label: "default" },
                 ]}
               />
@@ -2384,7 +2384,7 @@ export function ConfigPage({ onNotify }: { onNotify: (msg: string) => void }) {
                 </span>
               )}
               <div className="flex flex-wrap items-center gap-3 font-mono text-ui-meta text-ink-3">
-                {explainState.data?.project && <span>project: {explainState.data.project}</span>}
+                {explainState.data?.environment && <span>environment: {explainState.data.environment}</span>}
                 {explainState.data?.machine && <span>machine: {explainState.data.machine}</span>}
               </div>
             </div>

@@ -17,7 +17,7 @@ import (
 )
 
 // The verification loop: when an agent finishes a turn unwatched, hutchd runs
-// the project's .hutch/verify.sh in its box, then waits for the checks of the
+// the environment's .hutch/verify.sh in its box, then waits for the checks of the
 // branch's open pull request. A failure of either goes back to the agent as its
 // next message, up to verify.attempts times in all; you hear about the turn
 // once, when both pass or the attempts run out, not at every stop.
@@ -104,7 +104,7 @@ func (s *Server) resetVerify(box string, n int) {
 }
 
 // verifySettings resolves verify.* for a box: machine and user settings, with
-// the project's .hutch/hutch.toml from the box's checkout over them.
+// the environment's .hutch/hutch.toml from the box's checkout over them.
 func (s *Server) verifySettings(ctx context.Context, w *workerConn, box, dir string) (*config.Config, error) {
 	base, err := s.settings()
 	if err != nil {
@@ -116,9 +116,9 @@ func (s *Server) verifySettings(ctx context.Context, w *workerConn, box, dir str
 	if err != nil || code != 0 || out.Len() == 0 {
 		return base, nil
 	}
-	pdoc, err := config.Parse(config.Project, ".hutch/hutch.toml", out.Bytes())
+	pdoc, err := config.Parse(config.Environment, ".hutch/hutch.toml", out.Bytes())
 	if err != nil {
-		return base, nil // a broken project file is the template build's to report
+		return base, nil // a broken environment file is the template build's to report
 	}
 	return config.New(base.Doc(config.Machine), base.Doc(config.User), pdoc), nil
 }
@@ -132,7 +132,7 @@ func verifyDir(t api.Thread) string {
 }
 
 // fingerprintScript prints a hash of the checkout's commit and changes, or
-// exits 3 when the project has no verify.sh.
+// exits 3 when the environment has no verify.sh.
 const fingerprintScript = `test -f .hutch/verify.sh || exit 3
 { git rev-parse HEAD; git status --porcelain=v1 -uall; git diff HEAD; } 2>/dev/null | sha256sum | cut -c1-64`
 

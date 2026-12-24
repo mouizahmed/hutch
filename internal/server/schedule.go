@@ -14,7 +14,7 @@ import (
 )
 
 // Scheduled tasks: schedules.<name> in the user config names a cron expression,
-// a project, an agent and a prompt. At each tick the lead starts a project box
+// an environment, an agent and a prompt. At each tick the lead starts an environment box
 // with that agent and prompt, as POST /v1/boxes does; the verify loop and
 // notifications then treat it as any other task.
 //
@@ -27,21 +27,21 @@ const scheduleCheck = 10 * time.Second
 
 // scheduleTask is one schedules.<name> entry.
 type scheduleTask struct {
-	Name, Cron, Project, Agent, Prompt string
-	sched                              *cron.Schedule
+	Name, Cron, Environment, Agent, Prompt string
+	sched                                  *cron.Schedule
 }
 
 // scheduleTasks reads the scheduled tasks from the config. One that is missing
-// its cron, project or prompt is left out, with a reason.
+// its cron, environment or prompt is left out, with a reason.
 func scheduleTasks(cfg *config.Config) (tasks []scheduleTask, problems []string) {
 	for name, st := range cfg.Named("schedules.*.cron") {
 		t := scheduleTask{Name: name, Cron: st.Value.(string),
-			Project: strings.TrimSpace(cfg.String("schedules." + name + ".project")),
-			Agent:   strings.TrimSpace(cfg.String("schedules." + name + ".agent")),
-			Prompt:  cfg.String("schedules." + name + ".prompt")}
+			Environment: strings.TrimSpace(cfg.String("schedules." + name + ".environment")),
+			Agent:       strings.TrimSpace(cfg.String("schedules." + name + ".agent")),
+			Prompt:      cfg.String("schedules." + name + ".prompt")}
 		var missing []string
-		if t.Project == "" {
-			missing = append(missing, "project")
+		if t.Environment == "" {
+			missing = append(missing, "environment")
 		}
 		if strings.TrimSpace(t.Prompt) == "" {
 			missing = append(missing, "prompt")
@@ -169,14 +169,14 @@ func scheduledBoxID(name string, tick time.Time) string {
 // thread does.
 func (s *Server) startScheduled(ctx context.Context, t scheduleTask, tick time.Time) {
 	id := scheduledBoxID(t.Name, tick)
-	log.Printf("schedule %s: tick %s, starting %s in %s", t.Name, tick.Format(time.RFC3339), id, t.Project)
-	req := createBoxHTTPRequest{ID: id, Project: t.Project, Thread: &createThreadOpts{Agent: t.Agent, Prompt: t.Prompt}}
+	log.Printf("schedule %s: tick %s, starting %s in %s", t.Name, tick.Format(time.RFC3339), id, t.Environment)
+	req := createBoxHTTPRequest{ID: id, Environment: t.Environment, Thread: &createThreadOpts{Agent: t.Agent, Prompt: t.Prompt}}
 	resp, _, _, err := s.createBoxIdempotent(ctx, scheduleToken, "", req)
 	if err == nil && resp.ThreadError != "" {
 		err = fmt.Errorf("box %s started, but its agent didn't: %s", id, resp.ThreadError)
 	}
 	if err != nil {
-		msg := fmt.Sprintf("schedules.%s (%s) couldn't start a box in %s: %v", t.Name, t.Cron, t.Project, err)
+		msg := fmt.Sprintf("schedules.%s (%s) couldn't start a box in %s: %v", t.Name, t.Cron, t.Environment, err)
 		log.Printf("schedule %s: %v", t.Name, err)
 		s.store.event(id, "schedule_failed", msg)
 		s.notify("schedule_failed", id, "Scheduled task didn't start", msg)

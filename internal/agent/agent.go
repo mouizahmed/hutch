@@ -160,7 +160,7 @@ func toAPI(w *worker.Worker, b *worker.Box) api.Box {
 	ab := api.Box{ID: b.ID, State: state, Image: b.Image, VCPUs: b.VCPUs, MemMiB: b.MemMiB,
 		Generation: b.Generation, Uploaded: b.Uploaded, Class: b.Class, ReachIP: b.ReachIP(), Created: b.Created, StaleGuest: b.StaleGuest}
 	if b.Store != nil {
-		ab.Owner, ab.Project, ab.UID = b.Store.Owner, b.Store.Project, path.Base(b.Store.Prefix)
+		ab.Owner, ab.Environment, ab.UID = b.Store.Owner, b.Store.Environment, path.Base(b.Store.Prefix)
 	}
 	return ab
 }
@@ -169,7 +169,7 @@ func toStore(s *api.Store) *worker.Store {
 	if s == nil {
 		return nil
 	}
-	return &worker.Store{Project: s.Project, Prefix: s.Prefix, Owner: s.Owner}
+	return &worker.Store{Environment: s.Environment, Prefix: s.Prefix, Owner: s.Owner}
 }
 
 func boxHandler[P any](w *worker.Worker, m *monitor, u *uploader, op func(context.Context, P) (*worker.Box, error)) rpc.Handler {
@@ -201,7 +201,7 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 			info, err := images.Get(p.Name)
 			if err != nil || !p.Reuse || p.NoCache || info.Layer != images.LayerID() {
 				stdout, _ := out.Writers()
-				// Each build keeps its own settings while other projects build concurrently.
+				// Each build keeps its own settings while other environments build concurrently.
 				builder := &image.Builder{Root: images.Root, CacheBytes: p.CacheBytes}
 				switch {
 				case p.Ref != "":
@@ -291,7 +291,7 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 		api.BoxRestore: boxHandler(w, m, u, func(ctx context.Context, p api.RestoreParams) (*worker.Box, error) {
 			s, k, ok := u.store(p.ID, toStore(&p.Store))
 			if !ok {
-				return nil, fmt.Errorf("no key for project %s on this worker", p.Store.Project)
+				return nil, fmt.Errorf("no key for environment %s on this worker", p.Store.Environment)
 			}
 			return w.Restore(ctx, p.ID, toStore(&p.Store), p.Generation, s, k)
 		}),

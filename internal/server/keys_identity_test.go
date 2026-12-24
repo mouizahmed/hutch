@@ -28,7 +28,10 @@ func TestHTTPKeysIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	projAdmin, err := s.createToken(api.TokenCreateParams{Name: "proj-admin", Project: "github.com/test/proj-1", Scopes: []string{"admin"}})
+	if _, err := s.store.addTestEnvironment("github.com/test/environment-1", "alpha"); err != nil {
+		t.Fatal(err)
+	}
+	projAdmin, err := s.createToken(api.TokenCreateParams{Name: "environment-admin", Environment: "github.com/test/environment-1", Scopes: []string{"admin"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +46,7 @@ func TestHTTPKeysIdentity(t *testing.T) {
 	}{
 		{name: "unauthenticated", token: "", status: http.StatusUnauthorized},
 		{name: "non-admin", token: reader.Secret, status: http.StatusForbidden},
-		{name: "project-scoped admin", token: projAdmin.Secret, status: http.StatusForbidden},
+		{name: "environment-scoped admin", token: projAdmin.Secret, status: http.StatusForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resp := doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/keys/identity", tc.token, nil)
@@ -88,7 +91,7 @@ func TestHTTPIdentityHostsConfigAndProxy(t *testing.T) {
 	if err := s.store.ensureWorker("w1", "w1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.putBox(api.Box{ID: "box-1", Project: "proj-1", Worker: "w1", State: "running", Created: time.Now()}); err != nil {
+	if err := s.store.putBox(api.Box{ID: "box-1", Environment: "environment-1", Worker: "w1", State: "running", Created: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	userDoc, err := s.store.config("user")

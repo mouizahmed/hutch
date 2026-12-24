@@ -367,7 +367,7 @@ func (s *Server) placeVersionWorker(ctx context.Context, v api.Template, request
 		return nil, nil, "", err
 	}
 	for attempt := 0; attempt < 2; attempt++ {
-		builds, err := s.store.templateBuilds(v.Project, v.Version)
+		builds, err := s.store.templateBuilds(v.Environment, v.Version)
 		if err != nil {
 			return nil, nil, "", err
 		}
@@ -429,7 +429,7 @@ func (s *Server) copyVersion(ctx context.Context, w *workerConn, v api.Template,
 	if err == nil {
 		var gen int
 		if store.Owner, gen, err = s.latestSnapshot(ctx, store); err == nil {
-			s.hostProject(ctx, w, v.Project)
+			s.hostEnvironment(ctx, w, v.Environment)
 			err = rpc.Call(ctx, w.sess, api.BoxRestore, api.RestoreParams{ID: buildBox, Store: *store, Generation: gen}, nil)
 			if rpc.KindOf(err) == rpc.Conflict {
 				err = nil // the worker has it; the server hadn't recorded it
@@ -447,11 +447,11 @@ func (s *Server) copyVersion(ctx context.Context, w *workerConn, v api.Template,
 // buildForClass builds template version v again on worker w, for its snapshot
 // class, from the recipe and settings v was built with.
 func (s *Server) buildForClass(ctx context.Context, v api.Template, w *workerConn, out io.Writer) (string, error) {
-	proj, err := s.store.project(v.Project)
+	environment, err := s.store.environment(v.Environment)
 	if err != nil {
 		return "", err
 	}
-	raw, err := s.store.templateParams(v.Project, v.Version)
+	raw, err := s.store.templateParams(v.Environment, v.Version)
 	if err != nil || raw == "" {
 		return "", fmt.Errorf("template v%d can't be built for snapshot class %s: it predates per-class builds; run hutch template snapshot", v.Version, w.info.Class)
 	}
@@ -466,12 +466,12 @@ func (s *Server) buildForClass(ctx context.Context, v api.Template, w *workerCon
 	}
 	class := w.info.Class
 	tag := fmt.Sprintf("%x", sha256.Sum256([]byte(class)))[:6]
-	id, buildID := fmt.Sprintf("%s-v%d-%s", proj.Slug, v.Version, tag), fmt.Sprintf("%s-v%d-%s-build", proj.Slug, v.Version, tag)
+	id, buildID := fmt.Sprintf("%s-v%d-%s", environment.Slug, v.Version, tag), fmt.Sprintf("%s-v%d-%s-build", environment.Slug, v.Version, tag)
 	fmt.Fprintf(out, "Template v%d has no snapshot for %s yet; building one there (a few minutes, once).\n", v.Version, class)
 	if _, err := s.store.box(buildID); err == nil {
 		s.removeBox(ctx, buildID)
 	}
-	if _, err := s.buildBox(ctx, proj, p, buildID, out, out, false); err != nil {
+	if _, err := s.buildBox(ctx, environment, p, buildID, out, out, false); err != nil {
 		return "", err
 	}
 	if err := s.waitQuiet(ctx, w, buildID, p.QuietTimeout); err != nil {
@@ -481,23 +481,23 @@ func (s *Server) buildForClass(ctx context.Context, v api.Template, w *workerCon
 	if _, err := s.callForBox(ctx, w, api.BoxSleep, api.IDParams{ID: buildID}); err != nil {
 		return "", err
 	}
-	s.hostProject(ctx, w, proj.ID)
-	if _, err := s.callForBox(ctx, w, api.BoxRename, api.RenameParams{ID: buildID, NewID: id, Store: s.versionStore(proj.ID, class, v.Version)}); err != nil {
+	s.hostEnvironment(ctx, w, environment.ID)
+	if _, err := s.callForBox(ctx, w, api.BoxRename, api.RenameParams{ID: buildID, NewID: id, Store: s.versionStore(environment.ID, class, v.Version)}); err != nil {
 		return "", err
 	}
 	built, _ := s.store.meta(buildID)
 	s.store.deleteBox(buildID, "built as "+id)
-	if err := s.store.putMeta(id, boxMeta{project: proj.ID, kind: api.BoxVersion, commit: v.Commit, secrets: built.secrets}); err != nil {
+	if err := s.store.putMeta(id, boxMeta{environment: environment.ID, kind: api.BoxVersion, commits: v.Commits, recipeDigest: v.RecipeDigest, configVersion: v.ConfigVersion, secrets: built.secrets}); err != nil {
 		return "", err
 	}
-	if err := s.store.addTemplateBuild(proj.ID, v.Version, class, id); err != nil {
+	if err := s.store.addTemplateBuild(environment.ID, v.Version, class, id); err != nil {
 		return "", err
 	}
 	s.store.event(id, "built", fmt.Sprintf("template v%d for %s", v.Version, class))
 	return id, nil
 }
 
-// boxPlan says what forking the project's newest template would do: which worker
+// boxPlan says what forking the environment's newest template would do: which worker
 // and why, without starting anything.
 func (s *Server) boxPlan(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
 	var p api.ForkParams
@@ -509,9 +509,14 @@ func (s *Server) boxPlan(ctx context.Context, params json.RawMessage, _ *rpc.Out
 		if err != nil {
 			return nil, err
 		}
-		p.Project = source.Project
+		p.Environment = source.Environment
 	}
-	versions, err := s.store.templates(p.Project)
+	environment, err := s.resolveEnvironmentRef(p.Environment)
+	if err != nil {
+		return nil, err
+	}
+	p.Environment = environment
+	versions, err := s.store.templates(p.Environment)
 	if err != nil {
 		return nil, err
 	}
@@ -524,12 +529,12 @@ func (s *Server) boxPlan(ctx context.Context, params json.RawMessage, _ *rpc.Out
 		return nil, err
 	}
 	n := need{memMiB: v.MemMiB, vcpus: v.VCPUs, class: src.Class, strict: true, version: v.Box}
-	creds, err := s.grantsFor(ctx, p.Credentials, p.Profile, p.FromBox, p.Project)
+	creds, err := s.grantsFor(ctx, p.Credentials, p.Profile, p.FromBox, p.Environment)
 	if err != nil {
 		return nil, err
 	}
-	plan := api.Plan{Profile: keys.GrantProfile(creds), Template: fmt.Sprintf("v%d (recipe @ %.12s)", v.Version, v.Commit), Size: n.String(), Class: src.Class}
-	if plan.GitHub, err = s.projectLogin(p.Project, creds); err != nil {
+	plan := api.Plan{Profile: keys.GrantProfile(creds), Template: fmt.Sprintf("v%d (recipe @ %.12s)", v.Version, v.RootCommit()), Size: n.String(), Class: src.Class}
+	if plan.GitHub, err = s.environmentLogin(p.Environment, creds); err != nil {
 		return nil, err
 	}
 	if err := s.checkFits(n, p.Worker); err != nil {

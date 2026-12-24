@@ -21,7 +21,7 @@ import {
   type CreatedBox,
   type LeadHandover,
   type ModelList,
-  type Project,
+  type Environment,
   type Snapshot,
   type Worker,
   errText,
@@ -30,6 +30,7 @@ import { useAction, useProfileAgents } from "../lib/hooks";
 import { consoleAfterHandover } from "../lib/fleet";
 import { modalKeyDown, openModal } from "../lib/modals";
 import { Spinner } from "./Loading";
+import { useEnvironmentName } from "../lib/environmentNames";
 
 // One listener for every modal, ahead of the page's own (capture), so Escape
 // closes the newest modal and nothing underneath.
@@ -96,24 +97,25 @@ export function ModalFrame({
 }
 
 export function CreateBoxModal({
-  projects,
+  environments,
   boxes = [],
-  initialProject,
+  initialEnvironment,
   onClose,
   onCreated,
 }: {
-  projects: Project[];
+  environments: Environment[];
   boxes?: Box[] | undefined;
-  initialProject?: string | undefined;
+  initialEnvironment?: string | undefined;
   onClose: () => void;
   onCreated: (box: CreatedBox) => void;
 }) {
   const forkable = boxes.filter((b) => !b.kind);
-  const liveSources = forkable.filter((b) => b.state === "running" && b.project);
-  const [sourceType, setSourceType] = useState<"project" | "box" | "live" | "image">(
-    initialProject || projects.length > 0 ? "project" : "image",
+  const liveSources = forkable.filter((b) => b.state === "running" && b.environment);
+  const [sourceType, setSourceType] = useState<"environment" | "box" | "live" | "image">(
+    initialEnvironment || environments.length > 0 ? "environment" : "image",
   );
-  const [project, setProject] = useState(initialProject ?? projects.at(0)?.id ?? "");
+  const environmentName = useEnvironmentName();
+  const [environment, setEnvironment] = useState(initialEnvironment ?? environments.at(0)?.id ?? "");
   const [fromBox, setFromBox] = useState(forkable.find((b) => b.state !== "running")?.id ?? forkable.at(0)?.id ?? "");
   const [liveBox, setLiveBox] = useState(liveSources.at(0)?.id ?? "");
   const [image, setImage] = useState("base");
@@ -136,7 +138,7 @@ export function CreateBoxModal({
   const [plan, setPlan] = useState<BoxPlan | null>(null);
   const [error, setError] = useState<string | null>(null);
   // The credential profile the box takes; "" lets hutchd pick: a fork's
-  // source's, the project's, its GitHub account's, or the default.
+  // source's, the environment's, its GitHub account's, or the default.
   const [profile, setProfile] = useState("");
   const [profiles, setProfiles] = useState<CredentialProfile[]>([]);
   const [mainProfile, setMainProfile] = useState("");
@@ -146,19 +148,19 @@ export function CreateBoxModal({
       (res) => setProfiles(res.profiles),
       () => setProfiles([]),
     );
-    // A box without a project goes by the main GitHub account.
+    // A box without an environment goes by the main GitHub account.
     api.listGitHubAccounts().then(
       (res) => setMainProfile(res.accounts.find((a) => a.main)?.profile ?? ""),
       () => setMainProfile(""),
     );
   }, []);
   // The profile whose agents and models the menus list: the chosen one, else
-  // the source box's, else the project's or the main GitHub account's, else the
+  // the source box's, else the environment's or the main GitHub account's, else the
   // default.
-  const projectProfile = sourceType === "project" ? projects.find((p) => p.id === project)?.box_profile : mainProfile;
+  const environmentProfile = sourceType === "environment" ? environments.find((p) => p.id === environment)?.box_profile : mainProfile;
   const sourceBox = sourceType === "box" ? fromBox : sourceType === "live" ? liveBox : "";
   const sourceProfile = sourceBox ? boxes.find((b) => b.id === sourceBox)?.profile : undefined;
-  const listProfile = profile || sourceProfile || projectProfile || "";
+  const listProfile = profile || sourceProfile || environmentProfile || "";
   const agents = useProfileAgents(listProfile);
   const agent = agents.includes(agentChoice) ? agentChoice : (agents[0] ?? "");
   const start = startChoice === "agent" && agents.length === 0 ? "none" : startChoice;
@@ -186,7 +188,7 @@ export function CreateBoxModal({
     setPlan(null);
   };
   const liveBoxAvailable = liveSources.some((b) => b.id === liveBox);
-  const canPlan = sourceType === "project" || (sourceType === "live" && liveBoxAvailable);
+  const canPlan = sourceType === "environment" || (sourceType === "live" && liveBoxAvailable);
 
   const buildRequest = (): CreateBoxRequest => {
     const domains = domainsRaw
@@ -206,11 +208,11 @@ export function CreateBoxModal({
     }
     return {
       id: name.trim() || undefined,
-      project: sourceType === "project" && project ? project : undefined,
+      environment: sourceType === "environment" && environment ? environment : undefined,
       from: sourceType === "box" && fromBox ? fromBox : undefined,
       from_box: sourceType === "live" && liveBoxAvailable ? liveBox : undefined,
       image: sourceType === "image" ? image.trim() || "base" : undefined,
-      branch: sourceType === "project" ? branch.trim() || undefined : undefined,
+      branch: sourceType === "environment" ? branch.trim() || undefined : undefined,
       vcpus: sourceType === "image" ? Number.parseInt(vcpus, 10) || undefined : undefined,
       mem_mib: sourceType === "image" ? Number.parseInt(memMib, 10) || undefined : undefined,
       egress,
@@ -268,8 +270,8 @@ export function CreateBoxModal({
         <div>
           <label className={label}>Source</label>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <button type="button" disabled={projects.length === 0} onClick={() => selectSource("project")} className={seg(sourceType === "project")}>
-              Project template
+            <button type="button" disabled={environments.length === 0} onClick={() => selectSource("environment")} className={seg(sourceType === "environment")}>
+              Environment template
             </button>
             <button type="button" disabled={forkable.length === 0} onClick={() => selectSource("box")} className={seg(sourceType === "box")}>
               Fork a box
@@ -283,19 +285,19 @@ export function CreateBoxModal({
           </div>
         </div>
 
-        {sourceType === "project" && (
+        {sourceType === "environment" && (
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className={label}>Project</label>
+              <label className={label}>Environment</label>
               <PixelSelect
-                ariaLabel="Project"
-                value={project}
+                ariaLabel="Environment"
+                value={environment}
                 onChange={(v) => {
-                  setProject(v);
+                  setEnvironment(v);
                   setPlan(null);
                 }}
                 icon={<Folder />}
-                options={projects.map((p) => ({ value: p.id, label: p.id }))}
+                options={environments.map((p) => ({ value: p.id, label: p.slug }))}
               />
             </div>
             <div>
@@ -312,25 +314,25 @@ export function CreateBoxModal({
               value={fromBox}
               onChange={setFromBox}
               icon={<BoxIcon />}
-              options={forkable.map((b) => ({ value: b.id, label: `${b.id} · ${b.state}${b.project ? ` · ${b.project}` : ""}` }))}
+              options={forkable.map((b) => ({ value: b.id, label: `${b.id} · ${b.state}${b.environment ? ` · ${environmentName(b.environment)}` : ""}` }))}
             />
             <p className="mt-1.5 text-ui-meta text-ink-3">The copy starts from the box's latest snapshot. Put an awake box to sleep first to include its recent work.</p>
           </div>
         )}
         {sourceType === "live" && (
           <div>
-            <label className={label}>Running project box</label>
+            <label className={label}>Running environment box</label>
             <PixelSelect
-              ariaLabel="Running project box"
+              ariaLabel="Running environment box"
               value={liveBox}
               onChange={(v) => {
                 setLiveBox(v);
                 setPlan(null);
               }}
               icon={<BoxIcon />}
-              options={liveSources.map((b) => ({ value: b.id, label: `${b.id} · ${b.project}` }))}
+              options={liveSources.map((b) => ({ value: b.id, label: `${b.id} · ${environmentName(b.environment ?? "")}` }))}
             />
-            <p className="mt-1.5 text-ui-meta text-ink-3">Starts from the project template with this box’s branch and uncommitted Git work. The source keeps running.</p>
+            <p className="mt-1.5 text-ui-meta text-ink-3">Starts from the environment template with this box’s branch and uncommitted Git work. The source keeps running.</p>
           </div>
         )}
         {sourceType === "image" && (
@@ -374,8 +376,8 @@ export function CreateBoxModal({
                   label:
                     sourceType === "box" || sourceType === "live"
                       ? `The source box's${sourceProfile ? ` (${sourceProfile})` : ""}`
-                      : projectProfile
-                        ? `The ${sourceType === "project" ? "project" : "main GitHub account"}'s (${projectProfile})`
+                      : environmentProfile
+                        ? `The ${sourceType === "environment" ? "environment" : "main GitHub account"}'s (${environmentProfile})`
                         : `The default (${profiles.find((p) => p.default)?.name ?? "default"})`,
                 },
                 ...profiles.map((p) => ({ value: p.name, label: p.default ? `${p.name} ★` : p.name })),
@@ -527,7 +529,7 @@ export function CreateBoxModal({
             type="button"
             onClick={() => void handlePlan()}
             disabled={!canPlan || planning}
-            title={!canPlan ? "Plans are for project boxes" : "hutch new --dry-run"}
+            title={!canPlan ? "Plans are for environment boxes" : "hutch new --dry-run"}
             className="ui-button-secondary px-4 disabled:opacity-40"
           >
             {planning ? "Planning..." : "Dry run"}
@@ -591,8 +593,8 @@ export function ForkModal({
 }) {
   const [from, setFrom] = useState<"now" | "snapshot">(box.state === "running" ? "now" : "snapshot");
   const [name, setName] = useState(`${box.id}-fork`);
-  // A fork of a project box starts its own branch; other boxes have none.
-  const [branch, setBranch] = useState(box.project && box.branch ? `${box.branch}-fork` : "");
+  // A fork of an environment box starts its own branch; other boxes have none.
+  const [branch, setBranch] = useState(box.environment && box.branch ? `${box.branch}-fork` : "");
   const [vcpus, setVcpus] = useState(String(box.vcpus || 4));
   const [memMib, setMemMib] = useState(String(box.mem_mib || 4096));
   const [profile, setProfile] = useState("");
@@ -603,7 +605,7 @@ export function ForkModal({
     await run("Fork failed", async () => {
       const res = await api.forkBox(box.id, {
         name: name.trim() || undefined,
-        branch: (box.project && branch.trim()) || undefined,
+        branch: (box.environment && branch.trim()) || undefined,
         from,
         vcpus: Number.parseInt(vcpus, 10) || undefined,
         mem_mib: Number.parseInt(memMib, 10) || undefined,
@@ -666,7 +668,7 @@ export function ForkModal({
               className="ui-input w-full"
             />
           </div>
-          {box.project && (
+          {box.environment && (
             <div>
               <label className="mb-1.5 block text-ui-meta font-medium text-ink-2">Branch</label>
               <input
@@ -713,7 +715,7 @@ export function ForkModal({
 
         <p className="text-ui-meta text-ink-3">
           Made on {box.machine || "the source's machine"}, copy-on-write. Inherits network policy ({box.egress || "open"}) and login grants.
-          {box.project && " The fork is backed up on its own and opens PRs against the same base."}
+          {box.environment && " The fork is backed up on its own and opens PRs against the same base."}
         </p>
 
         <div className="flex justify-end gap-2 pt-2">
@@ -1318,7 +1320,7 @@ export function ShortcutsModal({ onClose }: { onClose: () => void }) {
     ["g b", "Go to Boxes"],
     ["g s", "Go to Snapshots"],
     ["g m", "Go to Machines"],
-    ["g p", "Go to Projects"],
+    ["g p", "Go to Environments"],
     ["g k", "Go to API Keys & MCP"],
     ["g a", "Go to Agents"],
     ["g l", "Go to Agents · Config"],

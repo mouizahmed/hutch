@@ -20,14 +20,14 @@ func TestParseRejects(t *testing.T) {
 		text, want string
 	}{
 		{User, "idle_timout = \"5m\"", "unknown key idle_timout"},
-		{Project, "machine = \"me@host\"", "can't be set in the project config"},
-		{Project, "idle_timeout = \"10s\"", "below the minimum 1m"},
+		{Environment, "machine = \"me@host\"", "can't be set in the environment config"},
+		{Environment, "idle_timeout = \"10s\"", "below the minimum 1m"},
 		{Machine, "machine.overcommit = nan", "want a finite number"},
-		{Project, "idle.cpu_threshold = \"NaN%\"", "invalid percentage"},
-		{Project, "size = { cpu = \"4\" }", "size.cpu: want a whole number"},
+		{Environment, "idle.cpu_threshold = \"NaN%\"", "invalid percentage"},
+		{Environment, "size = { cpu = \"4\" }", "size.cpu: want a whole number"},
 		{User, "version = 2", "version 2 is not supported"},
 		{User, "schedules.nightly.cron = \"0 25 * * *\"", "schedules.nightly.cron: hour: 25 is outside 0-23"},
-		{Project, "schedules.nightly.cron = \"@daily\"", "can't be set in the project config"},
+		{Environment, "schedules.nightly.cron = \"@daily\"", "can't be set in the environment config"},
 		{Machine, "api.tailscale_allow = [\"tag:\"]", "isn't a Tailscale tag"},
 		{Machine, "api.tailscale_allow = [\"tag:9ops\"]", "isn't a Tailscale tag"},
 		{Machine, "api.tailscale_allow = [\"tag:ops_x\"]", "isn't a Tailscale tag"},
@@ -49,7 +49,7 @@ func TestTailscaleAllowAccepts(t *testing.T) {
 	}
 }
 
-// allowlist is enforced and loads cleanly from both user and project layers.
+// allowlist is enforced and loads cleanly from both user and environment layers.
 func TestAllowlistSupported(t *testing.T) {
 	c := New(mustParse(t, User, `network.egress = "allowlist"`))
 	if err := c.Unsupported(); err != nil {
@@ -62,10 +62,10 @@ func TestAllowlistSupported(t *testing.T) {
 		t.Error("other settings unreadable")
 	}
 	c = New(mustParse(t, User, "network.egress = \"allowlist\"\n[grants.\"github.com/me/app\"]\nnetwork.egress = \"allowlist\""),
-		mustParse(t, Project, "network.egress = \"allowlist\"\nnetwork.domains = [\"proxy.golang.org\"]"))
-	c.ProjectID = "github.com/me/app"
+		mustParse(t, Environment, "network.egress = \"allowlist\"\nnetwork.domains = [\"proxy.golang.org\"]"))
+	c.EnvironmentID = "github.com/me/app"
 	if err := c.Unsupported(); err != nil {
-		t.Errorf("allowlist requested by project unexpectedly refused: %v", err)
+		t.Errorf("allowlist requested by environment unexpectedly refused: %v", err)
 	}
 	if got := c.List("network.domains"); len(got) != 1 || got[0] != "proxy.golang.org" {
 		t.Errorf("network.domains = %v, want [proxy.golang.org]", got)
@@ -73,27 +73,27 @@ func TestAllowlistSupported(t *testing.T) {
 }
 
 func TestPrecedence(t *testing.T) {
-	c := New(mustParse(t, User, `autonomy = "ask"`), mustParse(t, Project, "default_agent = \"codex\"\nidle_timeout = \"30m\"\n[size]\ncpu = 8"))
-	if s, _ := c.Get("default_agent"); s.Value != "codex" || s.Layer != Project {
+	c := New(mustParse(t, User, `autonomy = "ask"`), mustParse(t, Environment, "default_agent = \"codex\"\nidle_timeout = \"30m\"\n[size]\ncpu = 8"))
+	if s, _ := c.Get("default_agent"); s.Value != "codex" || s.Layer != Environment {
 		t.Errorf("default_agent = %v from %s", s.Value, s.Layer)
 	}
 	c.SetFlag("default_agent", "claude")
 	if c.String("default_agent") != "claude" || c.Int("size.cpu") != 8 || c.Size("size.memory") != 8<<30 {
-		t.Error("flag, project, or default not applied")
+		t.Error("flag, environment, or default not applied")
 	}
 }
 
 // A cloned repo must not get more than the user allows or has granted.
 func TestRequestsLimitedByGrants(t *testing.T) {
-	proj := mustParse(t, Project, `autonomy = "full"
+	environment := mustParse(t, Environment, `autonomy = "full"
 credentials = ["claude", "gh"]
 network.allow = ["10.0.5.20:5432", "10.0.0.1:22"]`)
 	usr := mustParse(t, User, `autonomy = "ask"
 credentials = ["claude"]
 [grants."github.com/me/app"]
 network.allow = ["10.0.5.20:5432"]`)
-	c := New(usr, proj)
-	c.ProjectID = "github.com/me/app"
+	c := New(usr, environment)
+	c.EnvironmentID = "github.com/me/app"
 
 	checks := map[string][2]string{
 		"autonomy":      {"ask", "full"},
@@ -107,19 +107,19 @@ network.allow = ["10.0.5.20:5432"]`)
 		}
 	}
 
-	// Another project gets nothing from this project's grants.
-	c.ProjectID = "github.com/evil/app"
+	// Another environment gets nothing from this environment's grants.
+	c.EnvironmentID = "github.com/evil/app"
 	if s, _ := c.Get("network.allow"); s.String() != "[]" {
-		t.Errorf("grant leaked to another project: %s", s)
+		t.Errorf("grant leaked to another environment: %s", s)
 	}
-	c.ProjectID = "github.com/me/app"
+	c.EnvironmentID = "github.com/me/app"
 
 	text, err := c.Grant(usr.Text, c.Withheld())
 	if err != nil {
 		t.Fatal(err)
 	}
-	c = New(mustParse(t, User, string(text)), proj)
-	c.ProjectID = "github.com/me/app"
+	c = New(mustParse(t, User, string(text)), environment)
+	c.EnvironmentID = "github.com/me/app"
 	if w := c.Withheld(); len(w) != 0 {
 		t.Errorf("still withheld after granting: %v\n%s", w, text)
 	}
@@ -246,9 +246,9 @@ func TestRemovedAgentDefaultsAreIgnored(t *testing.T) {
 	if got := c.String("default_agent"); got != "" {
 		t.Fatalf("default_agent = %q, want unset", got)
 	}
-	c = New(mustParse(t, Project, "version = 1\ndefault_agent = \"codex\"\n"))
+	c = New(mustParse(t, Environment, "version = 1\ndefault_agent = \"codex\"\n"))
 	if got := c.String("default_agent"); got != "codex" {
-		t.Fatalf("project default_agent = %q", got)
+		t.Fatalf("environment default_agent = %q", got)
 	}
 }
 
@@ -296,7 +296,7 @@ func TestNamedSchedules(t *testing.T) {
 	c := New(mustParse(t, User, `
 [schedules.nightly]
 cron = "0 2 * * *"
-project = "github.com/me/repo"
+environment = "github.com/me/repo"
 
 [schedules.hourly]
 cron = "@hourly"
@@ -305,19 +305,19 @@ cron = "@hourly"
 	if len(got) != 2 || got["nightly"].Value != "0 2 * * *" || got["hourly"].Value != "@hourly" {
 		t.Fatalf("Named = %v", got)
 	}
-	if p := c.Named("schedules.*.project"); len(p) != 1 || p["nightly"].Value != "github.com/me/repo" {
-		t.Fatalf("Named project = %v", p)
+	if p := c.Named("schedules.*.environment"); len(p) != 1 || p["nightly"].Value != "github.com/me/repo" {
+		t.Fatalf("Named environment = %v", p)
 	}
 	if v := c.String("schedules.hourly.prompt"); v != "" {
 		t.Fatalf("unset prompt = %q", v)
 	}
 }
 
-// Which profile a project's boxes take is yours to say, not its repository's.
+// Which profile an environment's boxes take is yours to say, not its repository's.
 func TestCredentialsCannotNameAProfile(t *testing.T) {
 	for _, tc := range []struct {
-		user, project string
-		ok            bool
+		user, environment string
+		ok                bool
 	}{
 		{``, ``, true},
 		{``, `credentials = ["gh", "claude"]`, true},
@@ -330,12 +330,12 @@ func TestCredentialsCannotNameAProfile(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p, err := Parse(Project, "hutch.toml", []byte(tc.project))
+		p, err := Parse(Environment, "hutch.toml", []byte(tc.environment))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := New(u, p).Unsupported(); (err == nil) != tc.ok {
-			t.Errorf("user %q, project %q: %v, want ok=%v", tc.user, tc.project, err, tc.ok)
+			t.Errorf("user %q, environment %q: %v, want ok=%v", tc.user, tc.environment, err, tc.ok)
 		}
 	}
 }

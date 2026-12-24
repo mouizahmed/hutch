@@ -43,7 +43,7 @@ type sharedMCPRecord struct {
 	EnvNames    []string  `json:"env_names,omitempty"`
 	KeyHosts    []string  `json:"key_hosts,omitempty"`
 	KeyHeaders  []string  `json:"key_headers,omitempty"`
-	Project     string    `json:"project,omitempty"`
+	Environment string    `json:"environment,omitempty"`
 	Created     time.Time `json:"created"`
 	Updated     time.Time `json:"updated"`
 }
@@ -154,14 +154,14 @@ func sharedMCPView(r sharedMCPRecord, signIn *api.MCPOAuthSignIn) api.MCPServer 
 		EnvNames:    r.EnvNames,
 		KeyHosts:    r.KeyHosts,
 		KeyHeaders:  r.KeyHeaders,
-		Project:     r.Project,
+		Environment: r.Environment,
 		SignIn:      signIn,
 		Created:     r.Created,
 		Updated:     r.Updated,
 	}
 }
 
-func (s *Server) mcpSharedList(profile, project string) (api.MCPListResult, error) {
+func (s *Server) mcpSharedList(profile, environment string) (api.MCPListResult, error) {
 	prof, err := s.resolveProfile(profile)
 	if err != nil {
 		return api.MCPListResult{}, err
@@ -176,9 +176,9 @@ func (s *Server) mcpSharedList(profile, project string) (api.MCPListResult, erro
 		byName[si.Name] = si
 	}
 	out := api.MCPListResult{Profile: prof, Servers: []api.MCPServer{}}
-	project = s.resolveProjectRef(project)
+	environment, _ = s.resolveEnvironmentRef(environment)
 	for _, r := range recs {
-		if project != "" && r.Project != "" && s.resolveProjectRef(r.Project) != project {
+		if environment != "" && r.Environment != "" && s.environmentRefOr(r.Environment) != environment {
 			continue
 		}
 		var si *api.MCPOAuthSignIn
@@ -236,7 +236,10 @@ func (s *Server) mcpSharedPut(ctx context.Context, p api.MCPPutParams) (api.MCPS
 	if err != nil {
 		return api.MCPServer{}, err
 	}
-	project := s.resolveProjectRef(p.Project) // boxes carry the project ID, not the slug
+	environment, err := s.resolveEnvironmentRef(p.Environment) // boxes carry the environment ID, not the slug
+	if err != nil {
+		return api.MCPServer{}, err
+	}
 	now := time.Now().UTC()
 	s.keysMu.Lock()
 	prev, err := s.sharedMCPRecord(prof, name)
@@ -298,7 +301,7 @@ func (s *Server) mcpSharedPut(ctx context.Context, p api.MCPPutParams) (api.MCPS
 		EnvNames:    secretNames(newSecs, "env"),
 		KeyHosts:    keyHosts,
 		KeyHeaders:  keyHeaders,
-		Project:     project,
+		Environment: environment,
 		Created:     now,
 		Updated:     now,
 	}
@@ -316,7 +319,7 @@ func (s *Server) mcpSharedPut(ctx context.Context, p api.MCPPutParams) (api.MCPS
 		return api.MCPServer{}, err
 	}
 	var removed []string
-	if prev != nil && prev.Project != rec.Project {
+	if prev != nil && prev.Environment != rec.Environment {
 		removed = []string{name}
 	}
 	s.pushKeys(ctx, nil)
@@ -561,9 +564,9 @@ func syncedMCPEntry(a *agents.Adapter, name string, sets ...[]guestproto.File) m
 }
 
 // sharedMCPFiles returns the Merge:true config files carrying all applicable
-// shared MCP servers for a box's profile and project, plus the set of server
+// shared MCP servers for a box's profile and environment, plus the set of server
 // names for stripping duplicates from synced agent configs.
-func (s *Server) sharedMCPFiles(prof, project string, set agents.Set) ([]guestproto.File, map[string]bool, error) {
+func (s *Server) sharedMCPFiles(prof, environment string, set agents.Set) ([]guestproto.File, map[string]bool, error) {
 	if prof == "" {
 		return nil, nil, nil
 	}
@@ -582,11 +585,11 @@ func (s *Server) sharedMCPFiles(prof, project string, set agents.Set) ([]guestpr
 	var active []sharedMCPRecord
 	names := map[string]bool{}
 	for _, r := range recs {
-		// Servers saved before projects were resolved may hold a slug.
-		if project != "" && r.Project != "" && s.resolveProjectRef(r.Project) != project {
+		// Servers saved before environments were resolved may hold a slug.
+		if environment != "" && r.Environment != "" && s.environmentRefOr(r.Environment) != environment {
 			continue
 		}
-		if r.Project != "" && project == "" {
+		if r.Environment != "" && environment == "" {
 			continue
 		}
 		secs, _ := s.sharedMCPSecrets(prof, r.Name)
@@ -648,7 +651,7 @@ func (s *Server) pushSharedMCP(ctx context.Context, removed ...string) {
 		if prof == "" {
 			continue
 		}
-		files, active, err := s.sharedMCPFiles(prof, b.Project, set)
+		files, active, err := s.sharedMCPFiles(prof, b.Environment, set)
 		if err != nil || (len(files) == 0 && len(removed) == 0) {
 			continue
 		}
@@ -920,13 +923,13 @@ func (s *Server) mcpPromote(ctx context.Context, p api.MCPPromoteParams) (api.MC
 		return out
 	}
 	put := api.MCPPutParams{
-		Profile:   prof,
-		Name:      found.Name,
-		Transport: found.Transport,
-		URL:       found.URL,
-		Command:   found.Command,
-		Args:      found.Args,
-		Project:   p.Project,
+		Profile:     prof,
+		Name:        found.Name,
+		Transport:   found.Transport,
+		URL:         found.URL,
+		Command:     found.Command,
+		Args:        found.Args,
+		Environment: p.Environment,
 	}
 	if found.Transport == "stdio" {
 		put.Env = extractMap(envKey)
@@ -986,7 +989,7 @@ func (s *Server) mcpListRPC(_ context.Context, raw json.RawMessage, _ *rpc.Out) 
 	if err != nil {
 		return nil, err
 	}
-	return s.mcpSharedList(p.Profile, p.Project)
+	return s.mcpSharedList(p.Profile, p.Environment)
 }
 
 func (s *Server) mcpPutRPC(ctx context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {

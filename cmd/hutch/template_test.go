@@ -22,7 +22,7 @@ import (
 )
 
 // The file hutch init leaves in .hutch/ is the prompt the server writes into the
-// template box it boots: both are setupprompt.Render of the project's slug.
+// template box it boots: both are setupprompt.Render of the environment's slug.
 func TestWriteSetupPromptMatchesServerRender(t *testing.T) {
 	dir := t.TempDir()
 	if err := writeSetupPrompt(dir, "demo"); err != nil {
@@ -41,20 +41,28 @@ func TestWriteSetupPromptMatchesServerRender(t *testing.T) {
 	}
 }
 
-func TestProjectIDForTakesSlugOrID(t *testing.T) {
-	ps := []api.Project{{ID: "github.com/acme/app", Slug: "app"}, {ID: "app", Slug: "app-2"}}
+func TestFindEnvironment(t *testing.T) {
+	root := func(repo string) []api.EnvironmentRepo {
+		return []api.EnvironmentRepo{{Repo: repo, Path: api.RootPath}}
+	}
+	ps := []api.Environment{
+		{ID: "env_000000000001", Slug: "app", Repos: root("github.com/acme/app")},
+		{ID: "env_000000000002", Slug: "app-2", Repos: root("github.com/acme/other")},
+		{ID: "env_000000000003", Slug: "sandbox", Repos: root("github.com/acme/other")},
+	}
 	for ref, want := range map[string]string{
-		"app":                 "app", // an ID wins over another project's slug
-		"app-2":               "app",
-		"github.com/acme/app": "github.com/acme/app",
-		"nope":                "nope",
+		"env_000000000002":    "app-2",
+		"sandbox":             "sandbox",
+		"github.com/acme/app": "app",
 	} {
-		if got := projectIDFor(ps, ref); got != want {
-			t.Errorf("projectIDFor(%q) = %q, want %q", ref, got, want)
+		if got, err := findEnvironment(ps, ref); err != nil || got.Slug != want {
+			t.Errorf("findEnvironment(%q) = %q, %v, want %q", ref, got.Slug, err, want)
 		}
 	}
-	if got := projectIDFor(ps[:1], "app"); got != "github.com/acme/app" {
-		t.Errorf("slug: got %q", got)
+	for _, ref := range []string{"nope", "github.com/acme/other"} {
+		if got, err := findEnvironment(ps, ref); err == nil {
+			t.Errorf("findEnvironment(%q) = %q, want an error", ref, got.Slug)
+		}
 	}
 }
 
@@ -110,15 +118,18 @@ func initTemplateTestRepos(t *testing.T, initialFiles map[string]string) (remote
 	return remote, local, box
 }
 
-func templateBoxSession(t *testing.T, project, boxID, boxDir string) *yamux.Session {
+func templateBoxSession(t *testing.T, environment, boxID, boxDir string) *yamux.Session {
 	t.Helper()
 	mux := rpc.Mux{
+		api.EnvironmentList: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
+			return []api.Environment{}, nil
+		},
 		api.BoxList: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
 			return []api.Box{{
-				ID:      boxID,
-				Project: project,
-				Kind:    api.BoxTemplate,
-				State:   api.BoxRunning,
+				ID:          boxID,
+				Environment: environment,
+				Kind:        api.BoxTemplate,
+				State:       api.BoxRunning,
 			}}, nil
 		},
 		api.BoxExec: func(ctx context.Context, raw json.RawMessage, out *rpc.Out) (any, error) {
@@ -171,15 +182,15 @@ func templateBoxSession(t *testing.T, project, boxID, boxDir string) *yamux.Sess
 }
 
 func TestTemplateWork(t *testing.T) {
-	const project = "github.com/acme/demo"
+	const environment = "github.com/acme/demo"
 	const boxID = "demo-template"
 
 	t.Run("no .hutch on disk and untracked", func(t *testing.T) {
 		_, local, box := initTemplateTestRepos(t, map[string]string{"README.md": "hello\n"})
 		headBefore := runGitTest(t, box, "rev-parse", "HEAD")
 
-		sess := templateBoxSession(t, project, boxID, box)
-		commits, err := templateWork(context.Background(), sess, project, local)
+		sess := templateBoxSession(t, environment, boxID, box)
+		commits, err := templateWork(context.Background(), sess, environment, local)
 		if err != nil {
 			t.Fatalf("templateWork: %v", err)
 		}
@@ -201,8 +212,8 @@ func TestTemplateWork(t *testing.T) {
 		}
 		headBefore := runGitTest(t, box, "rev-parse", "HEAD")
 
-		sess := templateBoxSession(t, project, boxID, box)
-		commits, err := templateWork(context.Background(), sess, project, local)
+		sess := templateBoxSession(t, environment, boxID, box)
+		commits, err := templateWork(context.Background(), sess, environment, local)
 		if err != nil {
 			t.Fatalf("templateWork: %v", err)
 		}
@@ -224,8 +235,8 @@ func TestTemplateWork(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		sess := templateBoxSession(t, project, boxID, box)
-		commits, err := templateWork(context.Background(), sess, project, local)
+		sess := templateBoxSession(t, environment, boxID, box)
+		commits, err := templateWork(context.Background(), sess, environment, local)
 		if err != nil {
 			t.Fatalf("templateWork: %v", err)
 		}
@@ -252,8 +263,8 @@ func TestTemplateWork(t *testing.T) {
 		headBefore := runGitTest(t, box, "rev-parse", "HEAD")
 		runGitTest(t, box, "rm", "-rq", ".hutch")
 
-		sess := templateBoxSession(t, project, boxID, box)
-		commits, err := templateWork(context.Background(), sess, project, local)
+		sess := templateBoxSession(t, environment, boxID, box)
+		commits, err := templateWork(context.Background(), sess, environment, local)
 		if err != nil {
 			t.Fatalf("templateWork: %v", err)
 		}
@@ -279,8 +290,8 @@ func TestTemplateWork(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		sess := templateBoxSession(t, project, boxID, box)
-		commits, err := templateWork(context.Background(), sess, project, local)
+		sess := templateBoxSession(t, environment, boxID, box)
+		commits, err := templateWork(context.Background(), sess, environment, local)
 		if err != nil {
 			t.Fatalf("templateWork add: %v", err)
 		}
@@ -295,7 +306,7 @@ func TestTemplateWork(t *testing.T) {
 		if err := os.WriteFile(dockerfile, []byte("FROM alpine:3.20\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		commits, err = templateWork(context.Background(), sess, project, local)
+		commits, err = templateWork(context.Background(), sess, environment, local)
 		if err != nil {
 			t.Fatalf("templateWork modify: %v", err)
 		}
@@ -310,7 +321,7 @@ func TestTemplateWork(t *testing.T) {
 }
 
 func TestReadRecipeAndTemplateParamsWithoutRecipeDir(t *testing.T) {
-	const project = "github.com/acme/demo"
+	const environment = "github.com/acme/demo"
 	const boxID = "demo-template"
 	_, local, box := initTemplateTestRepos(t, map[string]string{"README.md": "hello\n"})
 
@@ -323,8 +334,8 @@ func TestReadRecipeAndTemplateParamsWithoutRecipeDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sess := templateBoxSession(t, project, boxID, box)
-	r, err := readRecipe(context.Background(), sess, project, local)
+	sess := templateBoxSession(t, environment, boxID, box)
+	r, err := readRecipe(context.Background(), sess, environment, local)
 	if err != nil {
 		t.Fatalf("readRecipe: %v", err)
 	}
@@ -333,7 +344,7 @@ func TestReadRecipeAndTemplateParamsWithoutRecipeDir(t *testing.T) {
 	}
 
 	cfg := config.New()
-	tp, err := templateParams(&config.Repo{ID: project, Root: local}, cfg, true)
+	tp, err := templateParams(&config.Repo{ID: environment, Root: local}, cfg, true)
 	if err != nil {
 		t.Fatalf("templateParams: %v", err)
 	}

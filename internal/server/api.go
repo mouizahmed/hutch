@@ -18,114 +18,114 @@ import (
 
 func (s *Server) apiMux() rpc.Mux {
 	mux := rpc.Mux{
-		api.MachineLead:       s.machineLead,
-		api.BoxList:           s.boxList,
-		api.BoxBoot:           s.asOp(api.OpBoot, boxIDParam, s.boxBoot),
-		api.BoxFork:           s.asOp(api.OpFork, boxIDParam, s.boxFork),
-		api.BoxForkNow:        s.asOp(api.OpFork, boxIDParam, s.boxForkNow),
-		api.ProjectList:       s.projectList,
-		api.BoxSleep:          s.onBoxWorker(api.BoxSleep),
-		api.BoxWake:           s.boxWake,
-		api.BoxRm:             s.boxRm,
-		api.BoxExec:           s.boxExec,
-		api.BoxExecDetach:     s.boxExecDetach,
-		api.BoxCommand:        s.boxCommand,
-		api.BoxConsole:        s.boxConsole,
-		api.BoxStatus:         s.boxStatus,
-		api.ThreadNew:         s.threadNew,
-		api.ThreadRm:          s.threadRm,
-		api.ThreadRename:      s.threadRename,
-		api.ThreadResume:      s.threadResume,
-		api.ThreadSend:        s.threadSend,
-		api.ConfigGet:         s.configGet,
-		api.TokenCreate:       s.tokenCreate,
-		api.TokenList:         s.tokenList,
-		api.TokenRm:           s.tokenRm,
-		api.WebhookAdd:        s.webhookAdd,
-		api.WebhookList:       s.webhookList,
-		api.WebhookRm:         s.webhookRm,
-		api.WebhookTest:       s.webhookTest,
-		api.ShareCreate:       s.shareCreate,
-		api.ShareList:         s.shareList,
-		api.ShareRm:           s.shareRm,
-		api.APIInfo:           s.apiInfo,
-		api.WebLogin:          s.webLogin,
-		api.UserGet:           s.userGet,
-		api.UserPutConfig:     s.userPutConfig,
-		api.ProviderList:      s.providerRPC(s.httpProviderList, "provider"),
-		api.ProviderAdd:       s.providerRPC(s.httpProviderAdd, "provider"),
-		api.ProviderRm:        s.providerRPC(s.httpProviderRm, "provider"),
-		api.ProviderKeyPut:    s.providerRPC(s.httpProviderKeyPut, "provider"),
-		api.ProviderKeyRm:     s.providerRPC(s.httpProviderKeyRm, "provider"),
-		api.ProviderKeyUse:    s.providerRPC(s.httpProviderKeyUse, "provider"),
-		api.ProviderOAuth:     s.providerRPC(s.httpProviderOAuth, "provider"),
-		api.ProviderSignInRm:  s.providerRPC(s.httpProviderSignInRemove, "provider"),
-		api.ProviderSignInUse: s.providerRPC(s.httpProviderSignInUse, "provider"),
-		api.AgentProvider:     s.providerRPC(s.httpAgentProvider, "agent"),
-		api.AuthOAuthStart:    s.githubOAuthStartRPC,
-		api.AuthOAuthComplete: s.authOAuthComplete,
-		api.AuthUsage:         s.authUsage,
-		api.MCPOAuthList:      s.mcpOAuthListRPC,
-		api.MCPOAuthStart:     s.mcpOAuthStartRPC,
-		api.MCPOAuthComplete:  s.mcpOAuthCompleteRPC,
-		api.MCPOAuthLogout:    s.mcpOAuthLogoutRPC,
-		api.MCPList:           s.mcpListRPC,
-		api.MCPPut:            s.mcpPutRPC,
-		api.MCPRm:             s.mcpRmRPC,
-		api.MCPFound:          s.mcpFoundRPC,
-		api.MCPPromote:        s.mcpPromoteRPC,
-		api.ProfileList:       s.profileList,
-		api.ProfileCreate:     s.profileCreate,
-		api.ProfileUpdate:     s.profileUpdate,
-		api.ProfileRm:         s.profileRm,
-		api.ProfileDefault:    s.profileDefault,
-		api.CheckProvider:     rpc.Typed(s.checkThreadProvider),
-		api.ModelsList:        s.modelsList,
-		api.ProjectInit:       s.projectInit,
-		api.TemplateBuild:     s.asOp(api.OpTemplateBuild, s.templateBoxParam, s.templateBuild),
-		api.TemplateSnapshot:  s.asOp(api.OpTemplateSnapshot, s.templateBoxParam, s.templateSnapshot),
-		api.TemplateList:      s.templateList,
-		api.TemplateBox:       s.asOp(api.OpTemplateBox, s.templateBoxParam, s.templateBox),
-		api.TemplateRm:        s.templateRm,
-		api.MCPMessage:        s.mcpMessage,
-		api.ProjectConfirm:    s.projectConfirm,
-		api.ProjectRm:         s.projectRm,
-		api.ProjectProfile:    rpc.Typed(s.projectProfile),
-		api.ProjectGitHub:     rpc.Typed(s.projectGitHub),
-		api.GitHubList:        rpc.Typed(s.githubList),
-		api.GitHubAdd:         rpc.Typed(s.githubAdd),
-		api.GitHubUpdate:      rpc.Typed(s.githubUpdate),
-		api.GitHubRm:          rpc.Typed(s.githubRm),
-		api.GitHubMain:        rpc.Typed(s.githubMain),
-		api.SecretsGet:        s.secretsGet,
-		api.SecretsPut:        s.secretsPut,
-		api.ConfigPut:         s.configPut,
-		api.ServerInit:        s.serverInit,
-		api.ServerGC:          s.serverGC,
-		api.BoxMove:           s.asOp(api.OpMove, boxIDParam, s.boxMove),
-		api.BoxProfile:        rpc.Typed(s.setBoxProfile),
-		api.BoxResize:         s.asOp(api.OpResize, boxIDParam, s.boxResize),
-		api.BoxPlan:           s.boxPlan,
-		api.WorkerRm:          s.workerRm,
-		api.WorkerDrain:       rpc.Typed(s.workerDrain),
-		api.BucketGet:         s.bucketGet,
-		api.BucketKey:         rpc.Typed(s.bucketKey),
-		api.Hello:             s.hello,
-		api.NotifyTest:        s.notifyTest,
-		api.Doctor:            s.doctor,
-		api.TailnetGet:        rpc.Typed(s.tailnetStatus),
-		api.TailnetUp:         rpc.Typed(s.tailnetUp),
-		api.TailnetDown:       rpc.Typed(s.tailnetDown),
-		api.DoctorTemplate:    s.asOp(api.OpTemplateDoctor, s.templateBoxParam, s.doctorTemplate),
-		api.KeysIdentity:      s.keysIdentity,
-		api.SizesList:         rpc.Typed(s.sizesList),
-		api.WorkerList:        s.workerList,
-		api.MachineToken:      s.machineToken,
-		api.MachineLogs:       s.machineLogs,
-		api.MachineMetrics:    s.machineMetricsRPC,
-		api.OperationList:     s.operationList,
-		api.OperationGet:      s.operationGet,
-		api.OperationCancel:   s.operationCancel,
+		api.MachineLead:        s.machineLead,
+		api.BoxList:            s.boxList,
+		api.BoxBoot:            s.asOp(api.OpBoot, boxIDParam, s.boxBoot),
+		api.BoxFork:            s.asOp(api.OpFork, boxIDParam, s.boxFork),
+		api.BoxForkNow:         s.asOp(api.OpFork, boxIDParam, s.boxForkNow),
+		api.EnvironmentList:    s.environmentList,
+		api.BoxSleep:           s.onBoxWorker(api.BoxSleep),
+		api.BoxWake:            s.boxWake,
+		api.BoxRm:              s.boxRm,
+		api.BoxExec:            s.boxExec,
+		api.BoxExecDetach:      s.boxExecDetach,
+		api.BoxCommand:         s.boxCommand,
+		api.BoxConsole:         s.boxConsole,
+		api.BoxStatus:          s.boxStatus,
+		api.ThreadNew:          s.threadNew,
+		api.ThreadRm:           s.threadRm,
+		api.ThreadRename:       s.threadRename,
+		api.ThreadResume:       s.threadResume,
+		api.ThreadSend:         s.threadSend,
+		api.ConfigGet:          s.configGet,
+		api.TokenCreate:        s.tokenCreate,
+		api.TokenList:          s.tokenList,
+		api.TokenRm:            s.tokenRm,
+		api.WebhookAdd:         s.webhookAdd,
+		api.WebhookList:        s.webhookList,
+		api.WebhookRm:          s.webhookRm,
+		api.WebhookTest:        s.webhookTest,
+		api.ShareCreate:        s.shareCreate,
+		api.ShareList:          s.shareList,
+		api.ShareRm:            s.shareRm,
+		api.APIInfo:            s.apiInfo,
+		api.WebLogin:           s.webLogin,
+		api.UserGet:            s.userGet,
+		api.UserPutConfig:      s.userPutConfig,
+		api.ProviderList:       s.providerRPC(s.httpProviderList, "provider"),
+		api.ProviderAdd:        s.providerRPC(s.httpProviderAdd, "provider"),
+		api.ProviderRm:         s.providerRPC(s.httpProviderRm, "provider"),
+		api.ProviderKeyPut:     s.providerRPC(s.httpProviderKeyPut, "provider"),
+		api.ProviderKeyRm:      s.providerRPC(s.httpProviderKeyRm, "provider"),
+		api.ProviderKeyUse:     s.providerRPC(s.httpProviderKeyUse, "provider"),
+		api.ProviderOAuth:      s.providerRPC(s.httpProviderOAuth, "provider"),
+		api.ProviderSignInRm:   s.providerRPC(s.httpProviderSignInRemove, "provider"),
+		api.ProviderSignInUse:  s.providerRPC(s.httpProviderSignInUse, "provider"),
+		api.AgentProvider:      s.providerRPC(s.httpAgentProvider, "agent"),
+		api.AuthOAuthStart:     s.githubOAuthStartRPC,
+		api.AuthOAuthComplete:  s.authOAuthComplete,
+		api.AuthUsage:          s.authUsage,
+		api.MCPOAuthList:       s.mcpOAuthListRPC,
+		api.MCPOAuthStart:      s.mcpOAuthStartRPC,
+		api.MCPOAuthComplete:   s.mcpOAuthCompleteRPC,
+		api.MCPOAuthLogout:     s.mcpOAuthLogoutRPC,
+		api.MCPList:            s.mcpListRPC,
+		api.MCPPut:             s.mcpPutRPC,
+		api.MCPRm:              s.mcpRmRPC,
+		api.MCPFound:           s.mcpFoundRPC,
+		api.MCPPromote:         s.mcpPromoteRPC,
+		api.ProfileList:        s.profileList,
+		api.ProfileCreate:      s.profileCreate,
+		api.ProfileUpdate:      s.profileUpdate,
+		api.ProfileRm:          s.profileRm,
+		api.ProfileDefault:     s.profileDefault,
+		api.CheckProvider:      rpc.Typed(s.checkThreadProvider),
+		api.ModelsList:         s.modelsList,
+		api.EnvironmentInit:    s.environmentInit,
+		api.TemplateBuild:      s.asOp(api.OpTemplateBuild, s.templateBoxParam, s.templateBuild),
+		api.TemplateSnapshot:   s.asOp(api.OpTemplateSnapshot, s.templateBoxParam, s.templateSnapshot),
+		api.TemplateList:       s.templateList,
+		api.TemplateBox:        s.asOp(api.OpTemplateBox, s.templateBoxParam, s.templateBox),
+		api.TemplateRm:         s.templateRm,
+		api.MCPMessage:         s.mcpMessage,
+		api.EnvironmentConfirm: s.environmentConfirm,
+		api.EnvironmentRm:      s.environmentRm,
+		api.EnvironmentProfile: rpc.Typed(s.environmentProfile),
+		api.EnvironmentGitHub:  rpc.Typed(s.environmentGitHub),
+		api.GitHubList:         rpc.Typed(s.githubList),
+		api.GitHubAdd:          rpc.Typed(s.githubAdd),
+		api.GitHubUpdate:       rpc.Typed(s.githubUpdate),
+		api.GitHubRm:           rpc.Typed(s.githubRm),
+		api.GitHubMain:         rpc.Typed(s.githubMain),
+		api.SecretsGet:         s.secretsGet,
+		api.SecretsPut:         s.secretsPut,
+		api.ConfigPut:          s.configPut,
+		api.ServerInit:         s.serverInit,
+		api.ServerGC:           s.serverGC,
+		api.BoxMove:            s.asOp(api.OpMove, boxIDParam, s.boxMove),
+		api.BoxProfile:         rpc.Typed(s.setBoxProfile),
+		api.BoxResize:          s.asOp(api.OpResize, boxIDParam, s.boxResize),
+		api.BoxPlan:            s.boxPlan,
+		api.WorkerRm:           s.workerRm,
+		api.WorkerDrain:        rpc.Typed(s.workerDrain),
+		api.BucketGet:          s.bucketGet,
+		api.BucketKey:          rpc.Typed(s.bucketKey),
+		api.Hello:              s.hello,
+		api.NotifyTest:         s.notifyTest,
+		api.Doctor:             s.doctor,
+		api.TailnetGet:         rpc.Typed(s.tailnetStatus),
+		api.TailnetUp:          rpc.Typed(s.tailnetUp),
+		api.TailnetDown:        rpc.Typed(s.tailnetDown),
+		api.DoctorTemplate:     s.asOp(api.OpTemplateDoctor, s.templateBoxParam, s.doctorTemplate),
+		api.KeysIdentity:       s.keysIdentity,
+		api.SizesList:          rpc.Typed(s.sizesList),
+		api.WorkerList:         s.workerList,
+		api.MachineToken:       s.machineToken,
+		api.MachineLogs:        s.machineLogs,
+		api.MachineMetrics:     s.machineMetricsRPC,
+		api.OperationList:      s.operationList,
+		api.OperationGet:       s.operationGet,
+		api.OperationCancel:    s.operationCancel,
 	}
 	s.gated(mux)
 	return mux
@@ -146,14 +146,14 @@ func (s *Server) boxList(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (an
 	if err != nil {
 		return nil, err
 	}
-	links, err := s.store.projectAccounts()
+	links, err := s.store.environmentAccounts()
 	if err != nil {
 		return nil, err
 	}
 	for _, b := range all {
 		if b.Kind != api.BoxDefault {
 			b.Profile = keys.GrantProfile(grants[b.ID])
-			if a := accounts.forBox(b.Project, links); a != nil && grantsGitHub(grants[b.ID]) {
+			if a := accounts.forBox(b.Environment, links); a != nil && grantsGitHub(grants[b.ID]) {
 				b.GitHub = a.Login
 			}
 			boxes = append(boxes, b)
@@ -235,7 +235,7 @@ func (s *Server) callForBox(ctx context.Context, w *workerConn, method string, p
 	if err := rpc.Call(ctx, w.sess, method, params, &b); err != nil {
 		return b, err
 	}
-	b.Worker, b.Project = w.id, userProject(b.Project)
+	b.Worker, b.Environment = w.id, userEnvironment(b.Environment)
 	// A box made with a ttl has its expiry from the moment it exists, not
 	// after its setup: a caller that listed or lost it meanwhile finds it with
 	// one, and a lead that stops mid-setup leaves none without.
@@ -368,10 +368,10 @@ func (s *Server) bootBox(ctx context.Context, params json.RawMessage, out *rpc.O
 		return nil, err
 	}
 	defer release()
-	// A box outside a project has a place in the bucket of its own.
+	// A box outside an environment has a place in the bucket of its own.
 	uid := "b-" + randomHex(8)
 	p.Store = s.boxStore("", uid, "")
-	s.hostProject(ctx, w, p.Store.Project)
+	s.hostEnvironment(ctx, w, p.Store.Environment)
 	b, err := s.callForBox(ctx, w, api.BoxBoot, p)
 	if err != nil {
 		log.Printf("create %s on %s (%s image %s): kind=%q: %v", p.ID, w.id, api.BoxBoot, p.Image, rpc.KindOf(err), err)
@@ -421,25 +421,28 @@ func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	}
 	var liveSource api.Box
 	if p.FromBox != "" {
-		if p.Project != "" || p.Source != "" || p.Base != "" || p.Branch != "" || p.Commit != "" || p.Delta != nil {
-			return nil, rpc.Errorf(rpc.Invalid, "from_box selects the project and branch")
+		if p.Environment != "" || p.Source != "" || p.Base != "" || p.Branch != "" || p.Commit != "" || p.Delta != nil {
+			return nil, rpc.Errorf(rpc.Invalid, "from_box selects the environment and branch")
 		}
 		var err error
 		liveSource, err = s.liveBoxSource(p.FromBox)
 		if err != nil {
 			return nil, err
 		}
-		p.Project = liveSource.Project
+		p.Environment = liveSource.Environment
+	}
+	var err error
+	if p.Environment, err = s.resolveEnvironmentRef(p.Environment); err != nil {
+		return nil, err
 	}
 	// The grants go in the profile the box takes.
-	var err error
-	if p.Credentials, err = s.grantsFor(ctx, p.Credentials, p.Profile, cmp.Or(p.FromBox, p.Source), p.Project); err != nil {
+	if p.Credentials, err = s.grantsFor(ctx, p.Credentials, p.Profile, cmp.Or(p.FromBox, p.Source), p.Environment); err != nil {
 		return nil, err
 	}
 	p.Profile = ""
-	if p.Project != "" {
+	if p.Environment != "" {
 		stdout, stderr := out.Writers()
-		return s.forkProject(ctx, p, liveSource, stdout, stderr)
+		return s.forkEnvironment(ctx, p, liveSource, stdout, stderr)
 	}
 	src, err := s.store.box(p.Source)
 	if err != nil {
@@ -455,14 +458,14 @@ func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	if p.Worker != "" && p.Worker != w.id && p.Worker != w.info.Name {
 		return nil, fmt.Errorf("a fork of %s is made where %s is, on %s", src.ID, src.ID, w.info.Name)
 	}
-	if src.Kind == api.BoxWork && src.Project != "" {
+	if src.Kind == api.BoxWork && src.Environment != "" {
 		_, stderr := out.Writers()
-		return s.forkProjectBox(ctx, w, src, p, stderr)
+		return s.forkEnvironmentBox(ctx, w, src, p, stderr)
 	}
-	// A fork outside a project has a place in the bucket of its own.
+	// A fork outside an environment has a place in the bucket of its own.
 	uid := "b-" + randomHex(8)
 	p.Store = s.boxStore("", uid, "")
-	s.hostProject(ctx, w, p.Store.Project)
+	s.hostEnvironment(ctx, w, p.Store.Environment)
 	b, err := s.callForBox(ctx, w, api.BoxFork, p)
 	if err != nil {
 		log.Printf("create %s on %s (%s from %s): kind=%q: %v", p.ID, w.id, api.BoxFork, p.Source, rpc.KindOf(err), err)

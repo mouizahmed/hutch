@@ -30,6 +30,7 @@ import { PixelSelect } from "./PixelSelect";
 import { PortShareForm, ShareList } from "./PortShares";
 import { ThreadReply } from "./BoxOps";
 import { LineSpinner, Spinner } from "./Loading";
+import { useEnvironmentName } from "../lib/environmentNames";
 
 interface BoxDetailPageProps {
   box: Box;
@@ -76,6 +77,7 @@ export function BoxDetailPage({
   onRefresh,
   keyRefreshSeq,
 }: BoxDetailPageProps) {
+  const environmentName = useEnvironmentName();
   // What its credential profile is signed in to.
   const availableAgents = useProfileAgents(box.profile);
   const [agentNames, setAgentNames] = useState<Record<string, string>>({});
@@ -212,9 +214,9 @@ export function BoxDetailPage({
       <div className="mb-6">
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="font-mono text-ui-title font-medium tracking-[-0.01em] text-ink">{box.id}</h1>
-          {box.project && (
+          {box.environment && (
             <span className="rounded-[2px] border border-line-2 px-2.5 py-0.5 font-mono text-ui-meta text-ink-2">
-              {box.project}
+              {environmentName(box.environment)}
             </span>
           )}
           {!isRunning && (

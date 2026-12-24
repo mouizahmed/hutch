@@ -25,7 +25,7 @@ func TestAwakeCancelsWhenLastWaiterCancels(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.mu.Lock()
-	s.workers["w-1"] = &workerConn{id: "w-1", info: info, projects: map[string]bool{}}
+	s.workers["w-1"] = &workerConn{id: "w-1", info: info, environments: map[string]bool{}}
 	s.mu.Unlock()
 
 	// Cap machine.max_boxes = 1 and occupy it with a running box so admitWake queues.

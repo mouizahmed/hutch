@@ -14,8 +14,8 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// profileProject is a project whose only template version was built in work.
-func profileProject(t *testing.T) *Server {
+// profileEnvironment is an environment whose only template version was built in work.
+func profileEnvironment(t *testing.T) *Server {
 	t.Helper()
 	s := newTestServer(t)
 	for _, p := range []string{"work", "ci"} {
@@ -26,27 +26,27 @@ func profileProject(t *testing.T) *Server {
 	if err := s.store.ensureWorker("w1", "host"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.store.addProject("github.com/me/app", "app"); err != nil {
+	if _, err := s.store.addTestEnvironment("github.com/me/app", "app"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.store.putBox(api.Box{ID: "app-v1", Worker: "w1", Created: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.putMeta("app-v1", boxMeta{project: "github.com/me/app", kind: api.BoxVersion}); err != nil {
+	if err := s.store.putMeta("app-v1", boxMeta{environment: "github.com/me/app", kind: api.BoxVersion}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.store.setBoxCredentials("app-v1", []string{"work:*"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.addTemplate(api.Template{Project: "github.com/me/app", Version: 1, Box: "app-v1", Created: time.Now().UTC()}); err != nil {
+	if err := s.store.addTemplate(api.Template{Environment: "github.com/me/app", Version: 1, Box: "app-v1", Created: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
 	return s
 }
 
-// A project's boxes take its profile, not the one its template was built in.
-func TestProjectBoxIgnoresTemplateProfile(t *testing.T) {
-	s := profileProject(t)
+// An environment's boxes take its profile, not the one its template was built in.
+func TestEnvironmentBoxIgnoresTemplateProfile(t *testing.T) {
+	s := profileEnvironment(t)
 	admin := &api.APIToken{Scopes: []string{"admin"}}
 	grants := func(req createBoxHTTPRequest) []string {
 		t.Helper()
@@ -54,21 +54,21 @@ func TestProjectBoxIgnoresTemplateProfile(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := s.grantsFor(t.Context(), logins, req.Profile, "", req.Project)
+		got, err := s.grantsFor(t.Context(), logins, req.Profile, "", req.Environment)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return got
 	}
-	req := createBoxHTTPRequest{Project: "github.com/me/app"}
+	req := createBoxHTTPRequest{Environment: "github.com/me/app"}
 	if got := grants(req); !slices.Equal(got, []string{"default:*"}) {
 		t.Fatalf("following the default = %v", got)
 	}
-	if _, err := s.setProjectProfile("github.com/me/app", "ci"); err != nil {
+	if _, err := s.setEnvironmentProfile("github.com/me/app", "ci"); err != nil {
 		t.Fatal(err)
 	}
 	if got := grants(req); !slices.Equal(got, []string{"ci:*"}) {
-		t.Fatalf("project on ci = %v", got)
+		t.Fatalf("environment on ci = %v", got)
 	}
 	req.Profile = "work"
 	if got := grants(req); !slices.Equal(got, []string{"work:*"}) {
@@ -79,7 +79,7 @@ func TestProjectBoxIgnoresTemplateProfile(t *testing.T) {
 // A template version built in a profile doesn't keep it from being deleted,
 // and still makes boxes afterwards.
 func TestRemoveProfileOfTemplateVersion(t *testing.T) {
-	s := profileProject(t)
+	s := profileEnvironment(t)
 	ctx := t.Context()
 	if err := s.store.putBox(api.Box{ID: "b1", Worker: "w1", Created: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
@@ -110,7 +110,7 @@ func TestRemoveProfileOfTemplateVersion(t *testing.T) {
 
 // Doctor checks the logins of every profile, and only the default one needs any.
 func TestDoctorChecksEveryProfile(t *testing.T) {
-	s := profileProject(t)
+	s := profileEnvironment(t)
 	if err := s.storeProviderKey(t.Context(), "work", "anthropic", "sk-ant-made-up", []string{"api.anthropic.com"}); err != nil {
 		t.Fatal(err)
 	}
@@ -148,12 +148,12 @@ func TestLoginSources(t *testing.T) {
 		t.Errorf("~/.claude.json: whole %v, shared %v", whole, shared)
 	}
 
-	got, changed := withoutKeys([]byte(`{"oauthAccount":{"a":1},"userID":"u","projects":{"/workspace":{"n":12345678901234567890}}}`), []string{"oauthAccount", "userID"})
+	got, changed := withoutKeys([]byte(`{"oauthAccount":{"a":1},"userID":"u","environments":{"/workspace":{"n":12345678901234567890}}}`), []string{"oauthAccount", "userID"})
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(got, &doc); err != nil || !changed || len(doc) != 1 || !strings.Contains(string(got), "12345678901234567890") {
 		t.Errorf("withoutKeys = %s, %v, %v", got, changed, err)
 	}
-	for _, data := range []string{``, `{"projects":{}}`, `not json`} {
+	for _, data := range []string{``, `{"environments":{}}`, `not json`} {
 		if _, changed := withoutKeys([]byte(data), []string{"userID"}); changed {
 			t.Errorf("%q changed", data)
 		}
@@ -313,7 +313,7 @@ func TestProfileChangedDuringRefresh(t *testing.T) {
 
 // A rename back and forth ends at the current name.
 func TestRenameProfileBack(t *testing.T) {
-	s := profileProject(t)
+	s := profileEnvironment(t)
 	for _, to := range [][2]string{{"work", "job"}, {"job", "work"}, {"work", "office"}} {
 		if _, err := s.updateProfile(t.Context(), api.ProfileParams{Name: to[0], Rename: to[1]}); err != nil {
 			t.Fatal(err)

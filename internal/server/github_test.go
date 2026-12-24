@@ -196,12 +196,12 @@ func githubServer(t *testing.T) (*Server, *fakeGitHub, *boxHomes) {
 	return s, g, h
 }
 
-func githubBox(t *testing.T, s *Server, id, project string, state api.BoxState, creds ...string) {
+func githubBox(t *testing.T, s *Server, id, environment string, state api.BoxState, creds ...string) {
 	t.Helper()
 	if err := s.store.putBox(api.Box{ID: id, Worker: "w1", State: state, VCPUs: 1, MemMiB: 1024, Created: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.putMeta(id, boxMeta{project: project}); err != nil {
+	if err := s.store.putMeta(id, boxMeta{environment: environment}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.store.setBoxCredentials(id, creds); err != nil {
@@ -292,21 +292,21 @@ func TestGitHubAccounts(t *testing.T) {
 		t.Fatalf("main = %+v, %v", res, err)
 	}
 
-	// An account a project uses stays, and the error names the project.
-	if _, err := s.store.addProject("github.com/acme/app", "app"); err != nil {
+	// An account an environment uses stays, and the error names the environment.
+	if _, err := s.store.addTestEnvironment("github.com/acme/app", "app"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.setProjectGitHub(ctx, "github.com/acme/app", "nope"); rpc.KindOf(err) != rpc.NotFound {
+	if _, err := s.setEnvironmentGitHub(ctx, "github.com/acme/app", "nope"); rpc.KindOf(err) != rpc.NotFound {
 		t.Fatalf("a missing account = %v", err)
 	}
 	g.allow("acme/app", aliceToken, "push")
-	if p, err := s.setProjectGitHub(ctx, "github.com/acme/app", "ALICE"); err != nil || p.GitHub != "alice" {
-		t.Fatalf("project = %+v, %v", p, err)
+	if p, err := s.setEnvironmentGitHub(ctx, "github.com/acme/app", "ALICE"); err != nil || p.GitHub != "alice" {
+		t.Fatalf("environment = %+v, %v", p, err)
 	}
-	if _, err := s.githubRm(ctx, api.GitHubParams{Login: "alice"}, nil); rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "github.com/acme/app") {
+	if _, err := s.githubRm(ctx, api.GitHubParams{Login: "alice"}, nil); rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "used by app;") {
 		t.Fatalf("removing an account in use = %v", err)
 	}
-	if _, err := s.setProjectGitHub(ctx, "github.com/acme/app", ""); err != nil {
+	if _, err := s.setEnvironmentGitHub(ctx, "github.com/acme/app", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.githubRm(ctx, api.GitHubParams{Login: "alice"}, nil); err != nil {
@@ -342,17 +342,17 @@ func TestGitHubAccountProfile(t *testing.T) {
 	}
 }
 
-// A box gets its project's account, or the main one without a project, and
+// A box gets its environment's account, or the main one without an environment, and
 // never a credential profile's or another account's.
 func TestGitHubGrants(t *testing.T) {
 	s, _, _ := githubServer(t)
 	signIn(t, s, aliceToken)
 	signIn(t, s, bobToken)
 	for id, login := range map[string]string{"acme/a": "alice", "acme/b": "Bob-Work", "acme/none": ""} {
-		if _, err := s.store.addProject("github.com/"+id, slugFor(id)); err != nil {
+		if _, err := s.store.addTestEnvironment("github.com/"+id, slugFor(id)); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.store.setProjectGitHub("github.com/"+id, login); err != nil {
+		if err := s.store.setEnvironmentGitHub("github.com/"+id, login); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -406,7 +406,7 @@ func TestGitHubGrants(t *testing.T) {
 	}
 }
 
-// Changing a project's account switches its running boxes at once and sleeping
+// Changing an environment's account switches its running boxes at once and sleeping
 // ones when they wake, and leaves nothing of the first one.
 func TestGitHubAccountChangeReachesBoxes(t *testing.T) {
 	s, g, h := githubServer(t)
@@ -415,18 +415,18 @@ func TestGitHubAccountChangeReachesBoxes(t *testing.T) {
 	ctx := t.Context()
 	signIn(t, s, aliceToken)
 	signIn(t, s, bobToken)
-	const project = "github.com/acme/app"
-	if _, err := s.store.addProject(project, "app"); err != nil {
+	const environment = "github.com/acme/app"
+	if _, err := s.store.addTestEnvironment(environment, "app"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.setProjectGitHub(ctx, project, "alice"); err != nil {
+	if _, err := s.setEnvironmentGitHub(ctx, environment, "alice"); err != nil {
 		t.Fatal(err)
 	}
 	w, err := s.worker("w1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for id, p := range map[string]string{"run": project, "nap": project, "other": ""} {
+	for id, p := range map[string]string{"run": environment, "nap": environment, "other": ""} {
 		githubBox(t, s, id, p, api.BoxRunning, "default:*")
 		if err := s.applyUserLayer(ctx, w, id, []string{"default:*"}); err != nil {
 			t.Fatal(err)
@@ -442,7 +442,7 @@ func TestGitHubAccountChangeReachesBoxes(t *testing.T) {
 		}
 	}
 	// A name set by hand stays over a sleep, while the account is the same.
-	githubBox(t, s, "nap", project, api.BoxAsleep, "default:*")
+	githubBox(t, s, "nap", environment, api.BoxAsleep, "default:*")
 	if _, err := h.run("nap", "git", "config", "--global", "user.name", "By Hand"); err != nil {
 		t.Fatal(err)
 	}
@@ -451,8 +451,8 @@ func TestGitHubAccountChangeReachesBoxes(t *testing.T) {
 		t.Fatalf("after a sleep nap commits as %s", got)
 	}
 
-	if p, err := s.setProjectGitHub(ctx, project, "bob-work"); err != nil || p.GitHub != "Bob-Work" {
-		t.Fatalf("project = %+v, %v", p, err)
+	if p, err := s.setEnvironmentGitHub(ctx, environment, "bob-work"); err != nil || p.GitHub != "Bob-Work" {
+		t.Fatalf("environment = %+v, %v", p, err)
 	}
 	isBob := func(id string) {
 		t.Helper()
@@ -469,17 +469,17 @@ func TestGitHubAccountChangeReachesBoxes(t *testing.T) {
 		t.Fatalf("a sleeping box was written to: %s", got)
 	}
 	if got := h.hosts("other"); !strings.Contains(got, "alice") {
-		t.Fatalf("a box outside the project changed: %s", got)
+		t.Fatalf("a box outside the environment changed: %s", got)
 	}
 	if got := swapped(t, s, "run", placeholderOf(t, s, "alice")); strings.Contains(got, "real") {
 		t.Fatal("the first account still works in the box")
 	}
-	githubBox(t, s, "nap", project, api.BoxRunning, "default:*")
+	githubBox(t, s, "nap", environment, api.BoxRunning, "default:*")
 	s.refreshCredentials(ctx, w, "nap")
 	isBob("nap")
 
 	// With no account, the box has no login, and nobody's name.
-	if _, err := s.setProjectGitHub(ctx, project, ""); err != nil {
+	if _, err := s.setEnvironmentGitHub(ctx, environment, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := h.hosts("run") + h.identity("run"); got != " <>" {
@@ -494,7 +494,7 @@ func TestGitHubAccountChangeReachesBoxes(t *testing.T) {
 		t.Fatalf("a login made by hand was removed: %q", got)
 	}
 
-	// A new main account reaches boxes without a project.
+	// A new main account reaches boxes without an environment.
 	if _, err := s.githubMain(ctx, api.GitHubParams{Login: "Bob-Work"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -534,15 +534,15 @@ func TestGitHubChangeWhileMachineAway(t *testing.T) {
 	}
 }
 
-// A new project is linked to an account that can push, the main one first, and
-// says which; signing in links the projects that have none.
-func TestGitHubLinksProjects(t *testing.T) {
+// A new environment is linked to an account that can push, the main one first, and
+// says which; signing in links the environments that have none.
+func TestGitHubLinksEnvironments(t *testing.T) {
 	s := newTestServer(t)
 	g := newFakeGitHub(t)
 	ctx := t.Context()
-	add := func(repo, account string) api.Project {
+	add := func(repo, account string) api.Environment {
 		t.Helper()
-		p, err := s.addProject(ctx, api.ProjectParams{Project: "github.com/" + repo, GitHub: account})
+		p, err := s.initEnvironment(ctx, api.EnvironmentParams{Environment: "github.com/" + repo, GitHub: account})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -556,10 +556,10 @@ func TestGitHubLinksProjects(t *testing.T) {
 		t.Fatalf("with no account signed in = %+v", p)
 	}
 	add("acme/older", "")
-	if _, err := s.store.addProject("gitlab.com/acme/old", "lab"); err != nil {
+	if _, err := s.store.addTestEnvironment("gitlab.com/acme/old", "lab"); err != nil {
 		t.Fatal(err)
 	}
-	if in := signIn(t, s, aliceToken); !slices.Equal(in.Linked, []string{"github.com/acme/old"}) {
+	if in := signIn(t, s, aliceToken); !slices.Equal(in.Linked, []string{"old"}) {
 		t.Fatalf("alice's sign-in linked %v", in.Linked)
 	}
 	g.allow("acme/both", bobToken, "push")
@@ -567,7 +567,7 @@ func TestGitHubLinksProjects(t *testing.T) {
 	g.allow("acme/bobs", aliceToken, "pull")
 	g.allow("acme/old", bobToken, "push")
 	g.allow("acme/older", bobToken, "push")
-	if in := signIn(t, s, bobToken); !slices.Equal(in.Linked, []string{"github.com/acme/older"}) {
+	if in := signIn(t, s, bobToken); !slices.Equal(in.Linked, []string{"older"}) {
 		t.Fatalf("bob's sign-in linked %v; acme/old is alice's", in.Linked)
 	}
 	for repo, want := range map[string]string{"acme/both": "alice", "acme/bobs": "Bob-Work", "acme/nobodys": ""} {
@@ -576,7 +576,7 @@ func TestGitHubLinksProjects(t *testing.T) {
 			t.Errorf("%s = %+v, want %q", repo, p, want)
 		}
 	}
-	// The one asked for wins, and adding a project again changes nothing.
+	// The one asked for wins, and adding an environment again changes nothing.
 	g.allow("acme/picked", aliceToken, "push")
 	g.allow("acme/picked", bobToken, "pull")
 	if p := add("acme/picked", "bob-work"); p.GitHub != "Bob-Work" || p.GitHubNote != "" {
@@ -585,17 +585,17 @@ func TestGitHubLinksProjects(t *testing.T) {
 	if p := add("acme/picked", ""); p.GitHub != "Bob-Work" {
 		t.Fatalf("added again = %+v", p)
 	}
-	if _, err := s.setProjectGitHub(ctx, "github.com/acme/both", ""); err != nil {
+	if _, err := s.setEnvironmentGitHub(ctx, add("acme/both", "").ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	if p := add("acme/both", ""); p.GitHub != "" {
-		t.Fatalf("an unlinked project was linked again by adding it: %+v", p)
+		t.Fatalf("an unlinked environment was linked again by adding it: %+v", p)
 	}
 	// Another profile leaves the account alone.
 	if _, err := s.createProfile(ctx, api.ProfileParams{Name: "work"}); err != nil {
 		t.Fatal(err)
 	}
-	if p, err := s.setProjectProfile("github.com/acme/picked", "work"); err != nil || p.GitHub != "Bob-Work" || p.ProfileFrom != api.ProfileFromProject {
+	if p, err := s.setEnvironmentProfile(add("acme/picked", "").ID, "work"); err != nil || p.GitHub != "Bob-Work" || p.ProfileFrom != api.ProfileFromEnvironment {
 		t.Fatalf("on work = %+v, %v", p, err)
 	}
 }
@@ -641,9 +641,9 @@ func TestGitHubRepoAccess(t *testing.T) {
 	}
 }
 
-// A build of a project whose account can't see its private repository fails,
+// A build of an environment whose account can't see its private repository fails,
 // and only that account's login was sent.
-func TestCloneUsesOnlyTheProjectsAccount(t *testing.T) {
+func TestCloneUsesOnlyTheEnvironmentsAccount(t *testing.T) {
 	s, g, h := newTestServer(t), newFakeGitHub(t), newBoxHomes(t)
 	g.allow("acme/secret", aliceToken, "push")
 	var sent []string
@@ -680,22 +680,22 @@ func TestCloneUsesOnlyTheProjectsAccount(t *testing.T) {
 	signIn(t, s, bobToken)
 	// Bob could see it when it was added, and no longer can.
 	g.allow("acme/secret", bobToken, "pull")
-	proj, err := s.addProject(t.Context(), api.ProjectParams{Project: "github.com/acme/secret", GitHub: "Bob-Work"})
+	environment, err := s.initEnvironment(t.Context(), api.EnvironmentParams{Environment: "github.com/acme/secret", GitHub: "Bob-Work"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	g.allow("acme/secret", bobToken, "")
 	clone := func(id string) error {
-		_, _, err := s.bootTemplateBuild(t.Context(), proj, api.TemplateParams{Project: proj.ID, CloneURL: "https://github.com/acme/secret.git", VCPUs: 1, MemMiB: 1024, Credentials: []string{"*"}, Commit: "abc", BuildTimeout: time.Minute, QuietTimeout: time.Minute}, id, io.Discard, io.Discard, true)
+		_, _, err := s.bootTemplateBuild(t.Context(), environment, api.TemplateParams{Environment: environment.ID, CloneURL: "https://github.com/acme/secret.git", VCPUs: 1, MemMiB: 1024, Credentials: []string{"*"}, Commits: map[string]string{api.RootPath: "abc"}, BuildTimeout: time.Minute, QuietTimeout: time.Minute}, id, io.Discard, io.Discard, true)
 		return err
 	}
-	if err := clone("as-bob"); err == nil || !strings.Contains(err.Error(), "the project's GitHub account is Bob-Work") {
+	if err := clone("as-bob"); err == nil || !strings.Contains(err.Error(), "the environment's GitHub account is Bob-Work") {
 		t.Fatalf("clone as bob = %v", err)
 	}
 	if !slices.Equal(sent, []string{bobToken}) {
 		t.Fatalf("the clone sent %v, want bob's login only", sent)
 	}
-	if _, err := s.setProjectGitHub(t.Context(), proj.ID, "alice"); err != nil {
+	if _, err := s.setEnvironmentGitHub(t.Context(), environment.ID, "alice"); err != nil {
 		t.Fatal(err)
 	}
 	if err := clone("as-alice"); err != nil {
@@ -705,10 +705,10 @@ func TestCloneUsesOnlyTheProjectsAccount(t *testing.T) {
 
 // The whole order, for everything that says which profile a box takes.
 func TestBoxProfileOrder(t *testing.T) {
-	s := profileProject(t)
+	s := profileEnvironment(t)
 	g := newFakeGitHub(t)
 	ctx := t.Context()
-	const project = "github.com/me/app"
+	const environment = "github.com/me/app"
 	g.allow("me/app", bobToken, "pull")
 	for _, p := range []string{"fork", "account", "main"} {
 		if _, err := s.createProfile(ctx, api.ProfileParams{Name: p}); err != nil {
@@ -724,14 +724,14 @@ func TestBoxProfileOrder(t *testing.T) {
 	}
 	signIn(t, s, aliceToken)
 	signIn(t, s, bobToken)
-	if _, err := s.setProjectGitHub(ctx, project, "Bob-Work"); err != nil {
+	if _, err := s.setEnvironmentGitHub(ctx, environment, "Bob-Work"); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"src", "bare-src"} {
 		if err := s.store.putBox(api.Box{ID: id, Worker: "w1", State: api.BoxRunning, Created: time.Now().UTC()}); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.store.putMeta(id, boxMeta{project: project}); err != nil {
+		if err := s.store.putMeta(id, boxMeta{environment: environment}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -749,7 +749,7 @@ func TestBoxProfileOrder(t *testing.T) {
 	}
 	own := func(profile string) {
 		t.Helper()
-		if _, err := s.setProjectProfile(project, profile); err != nil {
+		if _, err := s.setEnvironmentProfile(environment, profile); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -760,55 +760,55 @@ func TestBoxProfileOrder(t *testing.T) {
 		if source == "" {
 			source = req.FromBox
 		}
-		if got, err := s.grantsFor(t.Context(), []string{"*"}, req.Profile, source, req.Project); err != nil || !slices.Equal(got, []string{want + ":*"}) {
+		if got, err := s.grantsFor(t.Context(), []string{"*"}, req.Profile, source, req.Environment); err != nil || !slices.Equal(got, []string{want + ":*"}) {
 			t.Errorf("%s: the box gets %v, %v; want %s", step, got, err, want)
 		}
 		if got := s.requestProfile(req); got != want {
 			t.Errorf("%s: its thread is checked in %q, want %s", step, got, want)
 		}
-		if req.Project == "" || req.From != "" {
+		if req.Environment == "" || req.From != "" {
 			return
 		}
 		if plan, _, err := s.planBoxFromReq(ctx, admin, req); err != nil || plan.Profile != want || plan.GitHub != "Bob-Work" {
 			t.Errorf("%s: /v1's dry run says %q, %q, %v; want %s", step, plan.Profile, plan.GitHub, err, want)
 		}
-		raw, _ := json.Marshal(api.ForkParams{Project: req.Project, Profile: req.Profile, Credentials: []string{"*"}})
+		raw, _ := json.Marshal(api.ForkParams{Environment: req.Environment, Profile: req.Profile, Credentials: []string{"*"}})
 		if plan, err := s.boxPlan(ctx, raw, nil); err != nil || plan.(api.Plan).Profile != want {
 			t.Errorf("%s: the CLI's dry run says %+v, %v; want %s", step, plan, err, want)
 		}
 	}
 	says := func(profile string, from api.ProfileSource) {
 		t.Helper()
-		if p, err := s.project(project); err != nil || p.BoxProfile != profile || p.ProfileFrom != from {
-			t.Errorf("project says %q from %q, %v; want %q from %q", p.BoxProfile, p.ProfileFrom, err, profile, from)
+		if p, err := s.environment(environment); err != nil || p.BoxProfile != profile || p.ProfileFrom != from {
+			t.Errorf("environment says %q from %q, %v; want %q from %q", p.BoxProfile, p.ProfileFrom, err, profile, from)
 		}
 	}
-	inProject := createBoxHTTPRequest{Project: project}
+	inEnvironment := createBoxHTTPRequest{Environment: environment}
 
-	check("nothing set", inProject, "default")
+	check("nothing set", inEnvironment, "default")
 	says("default", api.ProfileFromDefault)
 	account("alice", "main")
-	check("only the main account's", inProject, "default")
-	check("no project", createBoxHTTPRequest{Image: "base"}, "main")
+	check("only the main account's", inEnvironment, "default")
+	check("no environment", createBoxHTTPRequest{Image: "base"}, "main")
 	account("Bob-Work", "account")
-	check("the account's", inProject, "account")
+	check("the account's", inEnvironment, "account")
 	says("account", api.ProfileFromGitHub)
 	own("work")
-	check("the project's", inProject, "work")
-	says("work", api.ProfileFromProject)
-	check("the fork source's", createBoxHTTPRequest{From: "src", Project: project}, "fork")
+	check("the environment's", inEnvironment, "work")
+	says("work", api.ProfileFromEnvironment)
+	check("the fork source's", createBoxHTTPRequest{From: "src", Environment: environment}, "fork")
 	check("a source without logins", createBoxHTTPRequest{From: "bare-src"}, "work")
-	check("the one asked for", createBoxHTTPRequest{From: "src", Project: project, Profile: "ci"}, "ci")
-	check("the one asked for, no source", createBoxHTTPRequest{Project: project, Profile: "ci"}, "ci")
+	check("the one asked for", createBoxHTTPRequest{From: "src", Environment: environment, Profile: "ci"}, "ci")
+	check("the one asked for, no source", createBoxHTTPRequest{Environment: environment, Profile: "ci"}, "ci")
 	own("")
-	check("cleared", inProject, "account")
-	if err := s.store.setProjectGitHub(project, ""); err != nil {
+	check("cleared", inEnvironment, "account")
+	if err := s.store.setEnvironmentGitHub(environment, ""); err != nil {
 		t.Fatal(err)
 	}
 	says("default", api.ProfileFromDefault)
 }
 
-// Over /v1: accounts, the one repository list, adding a project, and who may.
+// Over /v1: accounts, the one repository list, adding an environment, and who may.
 func TestHTTPGitHub(t *testing.T) {
 	s := newTestServer(t)
 	g := newFakeGitHub(t)
@@ -853,7 +853,7 @@ func TestHTTPGitHub(t *testing.T) {
 	}
 
 	var repos httpGitReposResp
-	do(admin.Secret, "GET", "/v1/projects/repos", nil, &repos)
+	do(admin.Secret, "GET", "/v1/github/repos", nil, &repos)
 	var got []string
 	for _, r := range repos.Repos {
 		got = append(got, r.ID+" "+r.Owner+" "+r.Account)
@@ -863,26 +863,26 @@ func TestHTTPGitHub(t *testing.T) {
 		t.Fatalf("repositories = %v %q, want %v", got, repos.Error, want)
 	}
 	var done opDoneHTTPResponse
-	if code := do(admin.Secret, "POST", "/v1/projects", map[string]any{"repo": "github.com/acme/shared", "github": "bob-work"}, &done); code != http.StatusCreated || done.Project.GitHub != "Bob-Work" {
-		t.Fatalf("picked bob's = %d %+v", code, done.Project)
+	if code := do(admin.Secret, "POST", "/v1/environments", map[string]any{"repos": []map[string]any{{"repo": "github.com/acme/shared"}}, "github": "bob-work"}, &done); code != http.StatusCreated || done.Environment.GitHub != "Bob-Work" {
+		t.Fatalf("picked bob's = %d %+v", code, done.Environment)
 	}
 	done = opDoneHTTPResponse{}
-	if code := do(admin.Secret, "POST", "/v1/projects", map[string]any{"repo": "https://github.com/acme/a.git"}, &done); code != http.StatusCreated || done.Project.GitHub != "alice" || !strings.Contains(done.Project.GitHubNote, "alice") {
-		t.Fatalf("pasted a URL = %d %+v", code, done.Project)
+	if code := do(admin.Secret, "POST", "/v1/environments", map[string]any{"repos": []map[string]any{{"repo": "https://github.com/acme/a.git"}}}, &done); code != http.StatusCreated || done.Environment.GitHub != "alice" || !strings.Contains(done.Environment.GitHubNote, "alice") {
+		t.Fatalf("pasted a URL = %d %+v", code, done.Environment)
 	}
-	if code := do(admin.Secret, "POST", "/v1/projects", map[string]any{"repo": "github.com/acme/b", "github": "carol"}, nil); code != http.StatusNotFound {
+	if code := do(admin.Secret, "POST", "/v1/environments", map[string]any{"repos": []map[string]any{{"repo": "github.com/acme/b"}}, "github": "carol"}, nil); code != http.StatusNotFound {
 		t.Fatalf("a missing account = %d", code)
 	}
-	if code := do(reader.Secret, "PUT", "/v1/projects/github", map[string]any{"project": "a", "github": "bob-work"}, nil); code != http.StatusForbidden {
+	if code := do(reader.Secret, "PATCH", "/v1/environments/a", map[string]any{"github": "bob-work"}, nil); code != http.StatusForbidden {
 		t.Fatalf("change without admin = %d", code)
 	}
-	var proj api.Project
+	var environment api.Environment
 	g.allow("acme/a", bobToken, "pull")
-	if code := do(admin.Secret, "PUT", "/v1/projects/github", map[string]any{"project": "a", "github": "bob-work"}, &proj); code != http.StatusOK || proj.GitHub != "Bob-Work" {
-		t.Fatalf("change = %d %+v", code, proj)
+	if code := do(admin.Secret, "PATCH", "/v1/environments/a", map[string]any{"github": "bob-work"}, &environment); code != http.StatusOK || environment.GitHub != "Bob-Work" {
+		t.Fatalf("change = %d %+v", code, environment)
 	}
-	var list []httpProjectSummary
-	do(admin.Secret, "GET", "/v1/projects", nil, &list)
+	var list []httpEnvironmentSummary
+	do(admin.Secret, "GET", "/v1/environments", nil, &list)
 	for _, p := range list {
 		if p.GitHub != "Bob-Work" || p.BoxProfile != "default" || p.ProfileFrom != api.ProfileFromDefault {
 			t.Errorf("listed %+v", p)
@@ -909,7 +909,7 @@ func TestHTTPGitHub(t *testing.T) {
 	delete(g.users, bobToken)
 	g.mu.Unlock()
 	repos = httpGitReposResp{}
-	do(admin.Secret, "GET", "/v1/projects/repos", nil, &repos)
+	do(admin.Secret, "GET", "/v1/github/repos", nil, &repos)
 	if len(repos.Repos) != 2 || !strings.Contains(repos.Error, "Bob-Work: ") {
 		t.Fatalf("with bob rejected = %+v", repos)
 	}
@@ -918,7 +918,7 @@ func TestHTTPGitHub(t *testing.T) {
 	}
 }
 
-// A database main made: a profile's Git name is dropped, and its projects have
+// A database main made: a profile's Git name is dropped, and its environments have
 // no account until a sign-in.
 func TestUpgradeToGitHubAccounts(t *testing.T) {
 	dir := t.TempDir()
@@ -926,8 +926,8 @@ func TestUpgradeToGitHubAccounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const project = "github.com/acme/app"
-	if _, err := s.store.addProject(project, "app"); err != nil {
+	const environment = "github.com/acme/app"
+	if _, err := s.store.addTestEnvironment(environment, "app"); err != nil {
 		t.Fatal(err)
 	}
 	put := map[string][]byte{
@@ -937,9 +937,6 @@ func TestUpgradeToGitHubAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.storeProviderKey(t.Context(), "work", "anthropic", "sk-ant-made-up", []string{"api.anthropic.com"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.store.db.Exec(`ALTER TABLE projects DROP COLUMN github`); err != nil {
 		t.Fatal(err)
 	}
 	s.keyProxy.Shutdown()
@@ -955,19 +952,19 @@ func TestUpgradeToGitHubAccounts(t *testing.T) {
 	if list, _ := s.credentialProfiles(); len(list.Profiles) != 2 || list.Profiles[1].DefaultAgent != "codex" {
 		t.Fatalf("profiles = %+v", list)
 	}
-	if p, err := s.project(project); err != nil || p.GitHub != "" {
-		t.Fatalf("project = %+v, %v", p, err)
+	if p, err := s.environment(environment); err != nil || p.GitHub != "" {
+		t.Fatalf("environment = %+v, %v", p, err)
 	}
 	g := newFakeGitHub(t)
 	g.allow("acme/app", aliceToken, "push")
-	if in := signIn(t, s, aliceToken); !slices.Equal(in.Linked, []string{project}) {
+	if in := signIn(t, s, aliceToken); !slices.Equal(in.Linked, []string{"app"}) {
 		t.Fatalf("signing in again linked %v", in.Linked)
 	}
 }
 
-// A project is offered, and takes, only an account that can see its repository.
+// An environment is offered, and takes, only an account that can see its repository.
 // One GitHub can't be asked about is let through.
-func TestProjectGitHubAccess(t *testing.T) {
+func TestEnvironmentGitHubAccess(t *testing.T) {
 	s := newTestServer(t)
 	g := newFakeGitHub(t)
 	admin, err := s.createToken(api.TokenCreateParams{Name: "admin"})
@@ -979,14 +976,14 @@ func TestProjectGitHubAccess(t *testing.T) {
 	g.allow("acme/app", aliceToken, "push")
 	signIn(t, s, aliceToken)
 	signIn(t, s, bobToken)
-	if p, err := s.addProject(t.Context(), api.ProjectParams{Project: "github.com/acme/app"}); err != nil || p.GitHub != "alice" {
+	if p, err := s.initEnvironment(t.Context(), api.EnvironmentParams{Environment: "github.com/acme/app"}); err != nil || p.GitHub != "alice" {
 		t.Fatalf("added = %+v, %v", p, err)
 	}
 	accounts := func() string {
 		t.Helper()
-		resp := doHTTPJSON(t, "GET", ts.URL+"/v1/projects/github?id=app", admin.Secret, nil)
+		resp := doHTTPJSON(t, "GET", ts.URL+"/v1/environments/app/github", admin.Secret, nil)
 		defer resp.Body.Close()
-		var out projectGitHubHTTPResponse
+		var out environmentGitHubHTTPResponse
 		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || resp.StatusCode != http.StatusOK {
 			t.Fatalf("list = %d, %v", resp.StatusCode, err)
 		}
@@ -998,7 +995,7 @@ func TestProjectGitHubAccess(t *testing.T) {
 	}
 	set := func(login string) (int, string) {
 		t.Helper()
-		resp := doHTTPJSON(t, "PUT", ts.URL+"/v1/projects/github", admin.Secret, map[string]any{"project": "app", "github": login})
+		resp := doHTTPJSON(t, "PATCH", ts.URL+"/v1/environments/app", admin.Secret, map[string]any{"github": login})
 		defer resp.Body.Close()
 		body, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, string(body)
@@ -1010,15 +1007,15 @@ func TestProjectGitHubAccess(t *testing.T) {
 	if code, body := set("bob-work"); code != http.StatusBadRequest || !strings.Contains(body, "Bob-Work can't see github.com/acme/app") {
 		t.Fatalf("an account that can't see it = %d %s", code, body)
 	}
-	if p, _ := s.store.project("github.com/acme/app"); p.GitHub != "alice" {
+	if p, _ := s.lookupEnvironment("app"); p.GitHub != "alice" {
 		t.Fatalf("after the refusal it uses %q", p.GitHub)
 	}
-	// Nor is a project added with one.
-	if _, err := s.addProject(t.Context(), api.ProjectParams{Project: "github.com/acme/new", GitHub: "Bob-Work"}); rpc.KindOf(err) != rpc.Invalid {
+	// Nor is an environment added with one.
+	if _, err := s.initEnvironment(t.Context(), api.EnvironmentParams{Environment: "github.com/acme/new", GitHub: "Bob-Work"}); rpc.KindOf(err) != rpc.Invalid {
 		t.Fatalf("add = %v", err)
 	}
-	if _, err := s.store.project("github.com/acme/new"); rpc.KindOf(err) != rpc.NotFound {
-		t.Fatalf("a refused project was added: %v", err)
+	if _, err := s.store.environment("github.com/acme/new"); rpc.KindOf(err) != rpc.NotFound {
+		t.Fatalf("a refused environment was added: %v", err)
 	}
 	// Reading is enough, as for a public repository.
 	g.allow("acme/app", bobToken, "pull")
@@ -1056,9 +1053,9 @@ func TestRecipeOnGitHub(t *testing.T) {
 	}
 	g.mu.Unlock()
 	for _, tc := range []struct {
-		project, ref, login string
-		want                []string
-		err                 string
+		environment, ref, login string
+		want                    []string
+		err                     string
 	}{
 		{"github.com/bob/app", "", "", []string{"Dockerfile", "on-create.sh"}, ""},
 		{"github.com/bob/app", "dev/x", "", []string{}, ""}, // a setup prompt is no recipe
@@ -1067,15 +1064,15 @@ func TestRecipeOnGitHub(t *testing.T) {
 		{"github.com/bob/app", "", "alice", nil, "can see github.com/bob/app"},
 		{"gitlab.com/bob/app", "", "", nil, "isn't on github.com"},
 	} {
-		got, err := s.recipeOnGitHub(t.Context(), tc.project, tc.ref, tc.login)
+		got, err := s.recipeOnGitHub(t.Context(), tc.environment, tc.ref, tc.login)
 		if tc.err != "" {
 			if err == nil || !strings.Contains(err.Error(), tc.err) {
-				t.Errorf("%s@%s as %q: error %v, want %q", tc.project, tc.ref, tc.login, err, tc.err)
+				t.Errorf("%s@%s as %q: error %v, want %q", tc.environment, tc.ref, tc.login, err, tc.err)
 			}
 			continue
 		}
 		if err != nil || got == nil || !slices.Equal(got, tc.want) {
-			t.Errorf("%s@%s as %q = %v, %v; want %v", tc.project, tc.ref, tc.login, got, err, tc.want)
+			t.Errorf("%s@%s as %q = %v, %v; want %v", tc.environment, tc.ref, tc.login, got, err, tc.want)
 		}
 	}
 }

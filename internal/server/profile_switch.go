@@ -31,7 +31,7 @@ func (s *Server) setBoxProfile(ctx context.Context, p api.BoxProfileParams, _ *r
 		return nil, err
 	}
 	if b.Kind == api.BoxTemplate {
-		return nil, rpc.Errorf(rpc.Conflict, "%s is a template box, which takes its project's profile when it's built (hutch project profile)", b.ID)
+		return nil, rpc.Errorf(rpc.Conflict, "%s is a template box, which takes its environment's profile when it's built (hutch env profile)", b.ID)
 	}
 	if err := notVersion(b); err != nil {
 		return nil, err

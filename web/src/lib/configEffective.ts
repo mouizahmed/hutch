@@ -7,7 +7,7 @@ export type EffectiveLayerFilter =
   | "machine"
   | "machine-override"
   | "user"
-  | "project";
+  | "environment";
 
 export function isMachineOverrideSetting(s: ConfigSetting): boolean {
   return s.layer === "machine" && Boolean(s.source && s.source !== "machine config");
@@ -75,7 +75,7 @@ export function filterEffectiveSettings(
     if (layerFilter === "machine" && (s.layer !== "machine" || isMachineOverrideSetting(s))) return false;
     if (layerFilter === "machine-override" && !isMachineOverrideSetting(s)) return false;
     if (layerFilter === "user" && s.layer !== "user") return false;
-    if (layerFilter === "project" && s.layer !== "project") return false;
+    if (layerFilter === "environment" && s.layer !== "environment") return false;
     if (!q) return true;
     const haystack = `${s.key} ${s.display} ${settingLayerLabel(s)} ${s.source ?? ""}`.toLowerCase();
     return haystack.includes(q);

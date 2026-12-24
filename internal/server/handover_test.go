@@ -58,7 +58,7 @@ func TestHandoverPausesChanges(t *testing.T) {
 	paused := make(chan error)
 	go func() { paused <- s.pause(5 * time.Second) }()
 	time.Sleep(20 * time.Millisecond)
-	if err := call(api.ProjectInit); err == nil || !strings.Contains(err.Error(), "handing the lead") {
+	if err := call(api.EnvironmentInit); err == nil || !strings.Contains(err.Error(), "handing the lead") {
 		t.Fatalf("a new change during a handover: %v", err)
 	}
 	if err := call(api.BoxList); err != nil {

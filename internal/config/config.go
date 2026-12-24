@@ -1,4 +1,4 @@
-// Package config resolves settings from four layers (machine, user, project, flags)
+// Package config resolves settings from four layers (machine, user, environment, flags)
 // over built-in defaults, all checked against one schema.
 package config
 
@@ -187,11 +187,11 @@ func SplitPath(s string) ([]string, error) {
 	}
 }
 
-// Config is the effective configuration for one project (or none).
+// Config is the effective configuration for one environment (or none).
 type Config struct {
 	docs [Flag + 1]*Doc
-	// ProjectID names the project in grants, like "github.com/me/my-app".
-	ProjectID string
+	// EnvironmentID names the environment in grants, like "github.com/me/my-app".
+	EnvironmentID string
 }
 
 func New(docs ...*Doc) *Config {
@@ -235,7 +235,7 @@ type Setting struct {
 	Value  any
 	Layer  Layer
 	Source string
-	// For request keys set by a project: what it asked for, and the part of that
+	// For request keys set by an environment: what it asked for, and the part of that
 	// its grants don't cover.
 	Requested, Withheld any
 }

@@ -175,7 +175,7 @@ func Set(text []byte, path []string, raw any) ([]byte, error) {
 		return check(join(lines))
 	}
 
-	// Keys under a named entry (grants.<project>.…, mcp_hosts.<name>) get a table of their own at the end.
+	// Keys under a named entry (grants.<environment>.…, mcp_hosts.<name>) get a table of their own at the end.
 	if k := Lookup(path); k != nil {
 		if star := slices.Index(strings.Split(k.Path, "."), "*"); star >= 0 && len(path) > 1 {
 			split := max(1, min(star+1, len(path)-1))

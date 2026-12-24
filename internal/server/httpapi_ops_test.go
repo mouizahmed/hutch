@@ -582,7 +582,7 @@ func TestHTTPBoxOperations(t *testing.T) {
 	wantStatus(t, post("/v1/boxes/missing/move", map[string]any{}), http.StatusNotFound, "move a missing box")
 
 	// Creating a box with a terminal in it, and the dry-run plan.
-	wantStatus(t, post("/v1/boxes", map[string]any{"image": "base", "dry_run": true}), http.StatusBadRequest, "dry run without a project")
+	wantStatus(t, post("/v1/boxes", map[string]any{"image": "base", "dry_run": true}), http.StatusBadRequest, "dry run without an environment")
 	wantStatus(t, post("/v1/boxes", map[string]any{"image": "base", "thread": map[string]any{"cmd": "bash", "agent": "claude"}}), http.StatusBadRequest, "cmd with agent")
 	created := post("/v1/boxes", map[string]any{"id": "nb", "image": "base", "thread": map[string]any{"cmd": "htop"}})
 	cb := readBody[createBoxHTTPResponse](t, created)

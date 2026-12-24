@@ -20,8 +20,8 @@ const iconButton =
 /**
  * GitHubAccounts is the Agents page's list of GitHub accounts, apart from the
  * credential profiles: each one's login, the name and email its boxes commit
- * as, and the profile its projects take. The starred one is the main account,
- * which boxes without a project use.
+ * as, and the profile its environments take. The starred one is the main account,
+ * which boxes without an environment use.
  */
 export function GitHubAccounts({
   accounts,
@@ -37,7 +37,7 @@ export function GitHubAccounts({
   const [signingIn, setSigningIn] = useState(false);
   const signedIn = (login: string, linked: string[] = []) => {
     onNotify(
-      `Signed in to ${login}${linked.length > 0 ? `, and linked ${linked.length === 1 ? linked[0] : `${linked.length} projects`} to it` : ""}`,
+      `Signed in to ${login}${linked.length > 0 ? `, and linked ${linked.length === 1 ? linked[0] : `${linked.length} environments`} to it` : ""}`,
     );
     void onChanged();
   };
@@ -154,7 +154,7 @@ function AccountRow({
             type="button"
             aria-pressed={account.main ?? false}
             aria-label={account.main ? "Main account" : `Make ${account.login} the main account`}
-            title={account.main ? "Main account: boxes without a project use it" : "Make main account"}
+            title={account.main ? "Main account: boxes without an environment use it" : "Make main account"}
             disabled={busy || account.main}
             onClick={() =>
               void act("Failed to set the main account", `${account.login} is the main GitHub account`, () =>
@@ -205,14 +205,14 @@ function AccountRow({
           </div>
           {(profiles.length > 1 || account.profile) && (
             <div className="max-w-[320px] space-y-1 text-ui-meta text-ink-3">
-              <span>Default credential profile for its projects</span>
+              <span>Default credential profile for its environments</span>
               <PixelSelect
-                ariaLabel={`Credential profile of ${account.login}'s projects`}
+                ariaLabel={`Credential profile of ${account.login}'s environments`}
                 value={account.profile ?? ""}
                 onChange={(v) =>
                   void act(
                     "Failed to set the profile",
-                    v ? `${account.login}'s projects take the profile ${v}` : `${account.login}'s projects take the default profile`,
+                    v ? `${account.login}'s environments take the profile ${v}` : `${account.login}'s environments take the default profile`,
                     () => api.updateGitHubAccount(account.login, { profile: v }),
                   )
                 }

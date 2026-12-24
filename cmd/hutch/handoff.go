@@ -48,7 +48,7 @@ func handoffCommands() []*cobra.Command {
 	}
 	cloud.Flags().StringVar(&o.name, "name", "", "box name (default: generated)")
 	cloud.Flags().StringVar(&o.agent, "agent", "", "only hand over this agent's session")
-	cloud.Flags().StringVar(&o.profile, "profile", "", "credential profile the box's logins, default agent and model come from (default: the project's, else its GitHub account's, else the default profile)")
+	cloud.Flags().StringVar(&o.profile, "profile", "", "credential profile the box's logins, default agent and model come from (default: the environment's, else its GitHub account's, else the default profile)")
 	cloud.Flags().BoolVar(&o.noSession, "no-session", false, "move only the code; start a new agent")
 	cloud.MarkFlagsMutuallyExclusive("agent", "no-session")
 
@@ -82,7 +82,7 @@ type movedToBox struct {
 	Stash   string `json:"stash,omitempty"`
 }
 
-// moveToBox is hutch cloud: it forks the project's template into a new box with
+// moveToBox is hutch cloud: it forks the environment's template into a new box with
 // the Git work in dir that origin lacks, and resumes the newest agent session
 // recorded for dir in a thread there. It writes its progress to out.
 func moveToBox(ctx context.Context, sess *yamux.Session, dir string, o cloudOpts, out io.Writer) (movedToBox, error) {
@@ -118,18 +118,18 @@ func moveToBox(ctx context.Context, sess *yamux.Session, dir string, o cloudOpts
 	if err != nil {
 		return res, err
 	}
-	project := false
+	environment := false
 	if repo != nil {
 		var versions []api.Template
-		if err := rpc.Call(ctx, sess, api.TemplateList, api.ProjectParams{Project: repo.ID}, &versions); err != nil {
+		if err := rpc.Call(ctx, sess, api.TemplateList, api.EnvironmentParams{Environment: repo.ID}, &versions); err != nil {
 			return res, err
 		}
-		project = len(versions) > 0
+		environment = len(versions) > 0
 	}
-	if !project {
-		return res, fmt.Errorf("%s has no project template to start from: run hutch init in its Git repository, then hutch template build, and retry hutch cloud", dir)
+	if !environment {
+		return res, fmt.Errorf("%s has no environment template to start from: run hutch init in its Git repository, then hutch template build, and retry hutch cloud", dir)
 	}
-	p.Project, p.Path = repo.ID, laptopPath(repo.Root)
+	p.Environment, p.Path = repo.ID, laptopPath(repo.Root)
 	if err := gitDelta(repo.Root, &p, out); err != nil {
 		return res, err
 	}
@@ -267,8 +267,14 @@ func bringBack(ctx context.Context, sess *yamux.Session, id, dir string, out io.
 	if err != nil {
 		return res, err
 	}
-	if repo == nil || repo.ID != b.Project {
-		return res, fmt.Errorf("run this in a checkout of %s", b.Project)
+	var environment api.Environment
+	if b.Environment != "" {
+		if environment, err = environmentFor(ctx, sess, b.Environment); err != nil {
+			return res, err
+		}
+	}
+	if repo == nil || !strings.EqualFold(repo.ID, environment.RootRepo()) {
+		return res, fmt.Errorf("run this in a checkout of %s", cmp.Or(environment.RootRepo(), "its repository"))
 	}
 	// Every session of the box's agents comes back; the agent's own picker
 	// chooses among them.

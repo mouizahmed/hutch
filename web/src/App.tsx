@@ -19,11 +19,12 @@ import {
 } from "./components/PixelIcons";
 import {
   api,
+  createEnvironmentBody,
   APIError,
   type Box,
   type OperationInfo,
   type OpStreamEvent,
-  type Project,
+  type Environment,
   type SessionInfo,
   type Snapshot,
   type SSEEvent,
@@ -57,12 +58,12 @@ import { SETUP_SCRIPT } from "./components/SetupScript";
 import { PromptDrawer } from "./components/PromptDrawer";
 import { parseLocation, routeToPath, type Route } from "./lib/routes";
 import {
-  AddProjectModal,
+  AddEnvironmentModal,
   OperationLogDrawer,
-  ProjectDetailPage,
-  ProjectsPage,
+  EnvironmentDetailPage,
+  EnvironmentsPage,
   type ActiveOperation,
-} from "./components/ProjectsView";
+} from "./components/EnvironmentsView";
 import {
   AgentsPage,
   APIKeysPage,
@@ -73,10 +74,11 @@ import {
   SnapshotsPage,
   type EventRow,
 } from "./components/SecondaryPages";
+import { EnvironmentNames } from "./lib/environmentNames";
 
 type Overlay =
-  | { kind: "createBox"; project?: string | undefined }
-  | { kind: "addProject" }
+  | { kind: "createBox"; environment?: string | undefined }
+  | { kind: "addEnvironment" }
   | { kind: "fork"; box: Box }
   | { kind: "restore"; snapshot: Snapshot }
   | { kind: "delete"; box: Box }
@@ -108,7 +110,7 @@ function readShellHint(): ShellHint | null {
 function shellHintFromSession(s: SessionInfo | null): ShellHint | null {
   if (!s?.authenticated) return null;
   const isAdmin = s.token?.scopes.includes("admin") ?? false;
-  return { isAdmin, canLogs: isAdmin && !s.token?.project };
+  return { isAdmin, canLogs: isAdmin && !s.token?.environment };
 }
 
 function writeShellHint(s: SessionInfo | null): ShellHint | null {
@@ -199,7 +201,8 @@ export function App() {
   const [workers, setWorkers] = useState<Worker[]>([]);
   // The first fleet load has come back, so an empty list means there are none.
   const [fleetLoaded, setFleetLoaded] = useState(false);
-  const [projects, setProjects] = useState<Project[]>([]);
+  const [environments, setEnvironments] = useState<Environment[]>([]);
+  const environmentNames = useMemo(() => new Map(environments.map((e) => [e.id, e.slug])), [environments]);
   const [sseLive, setSseLive] = useState(false);
   const [eventsPaused, setEventsPaused] = useState(false);
   const [eventLog, setEventLog] = useState<EventRow[]>([]);
@@ -216,7 +219,7 @@ export function App() {
   // The one dialog or drawer open over the page, if any.
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const close = () => setOverlay(null);
-  const [projectRefreshSeq, setProjectRefreshSeq] = useState(0);
+  const [environmentRefreshSeq, setEnvironmentRefreshSeq] = useState(0);
   const [keyRefreshSeq, setKeyRefreshSeq] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -334,15 +337,15 @@ export function App() {
   const loadFleet = useCallback(async () => {
     if (!canLoadFleet) return;
     try {
-      const [boxList, workerList, projectList] = await Promise.all([
+      const [boxList, workerList, environmentList] = await Promise.all([
         api.listBoxes(),
         api.listWorkers().catch(() => [] as Worker[]),
-        api.listProjects().catch(() => [] as Project[]),
+        api.listEnvironments().catch(() => [] as Environment[]),
       ]);
       setBoxes(boxList.filter((b) => b.kind !== "version" && b.kind !== "template"));
       setWorkers(liveWorkers(workerList));
       setFleetLoaded(true);
-      setProjects(projectList);
+      setEnvironments(environmentList);
     } catch {
       // Handled per-view if needed.
     }
@@ -472,7 +475,7 @@ export function App() {
             }
           }
           await loadFleet();
-          setProjectRefreshSeq((n) => n + 1);
+          setEnvironmentRefreshSeq((n) => n + 1);
           if (ev.type === "done") opts?.onDone?.(ev);
         };
 
@@ -513,7 +516,7 @@ export function App() {
           }
           if (!settled) {
             await loadFleet();
-            setProjectRefreshSeq((n) => n + 1);
+            setEnvironmentRefreshSeq((n) => n + 1);
           }
         })();
       }
@@ -583,7 +586,7 @@ export function App() {
           b: { page: "boxes" },
           s: { page: "snapshots" },
           m: { page: "machines" },
-          p: { page: "projects" },
+          p: { page: "environments" },
           k: { page: "keys" },
           a: { page: "agents" },
           l: { page: "user-layer" },
@@ -792,7 +795,7 @@ export function App() {
       b.id.toLowerCase().includes(q) ||
       (b.branch ?? "").toLowerCase().includes(q) ||
       (b.machine ?? "").toLowerCase().includes(q) ||
-      (b.project ?? "").toLowerCase().includes(q)
+      (environmentNames.get(b.environment ?? "") ?? "").toLowerCase().includes(q)
     );
   });
 
@@ -832,11 +835,11 @@ export function App() {
           label="Snapshots"
         />
         <NavItem
-          active={route.page === "projects" || route.page === "project"}
-          onClick={() => navigate({ page: "projects" })}
+          active={route.page === "environments" || route.page === "environment"}
+          onClick={() => navigate({ page: "environments" })}
           icon={<FolderGit2 className="h-6 w-6" />}
-          label="Projects"
-          right={projects.length > 0 ? String(projects.length) : undefined}
+          label="Environments"
+          right={environments.length > 0 ? String(environments.length) : undefined}
         />
         <NavItem
           active={route.page === "keys"}
@@ -950,6 +953,7 @@ export function App() {
   );
 
   return (
+    <EnvironmentNames.Provider value={environmentNames}>
     <div className="grid min-h-dvh grid-cols-1 bg-bg text-ink md:grid-cols-[248px_minmax(0,1fr)]">
       {/* Desktop full-height sticky sidebar */}
       <aside className="sticky top-0 hidden h-dvh overflow-y-auto border-r border-line bg-side pt-6 md:block">
@@ -1153,7 +1157,7 @@ export function App() {
               loaded={fleetLoaded}
               workers={workers}
               boxes={boxes}
-              canLogs={session ? ((session.token?.scopes.includes("admin") ?? false) && !session.token?.project) : (shellHint?.canLogs ?? false)}
+              canLogs={session ? ((session.token?.scopes.includes("admin") ?? false) && !session.token?.environment) : (shellHint?.canLogs ?? false)}
               onAddMachine={() => setOverlay({ kind: "addMachine" })}
               onUpgrade={(targetVersion) =>
                 runStreamingOp(
@@ -1169,44 +1173,44 @@ export function App() {
                 void api.getSession().then(setSession, () => setSession(null));
                 void api.health().then((h) => setVersion(h.version), () => {});
                 setEventsSeq((n) => n + 1);
-                setProjectRefreshSeq((n) => n + 1);
+                setEnvironmentRefreshSeq((n) => n + 1);
                 void loadFleet();
               }}
               onNotify={notify}
             />
           )}
 
-          {route.page === "projects" && (
-            <ProjectsPage
+          {route.page === "environments" && (
+            <EnvironmentsPage
               loaded={fleetLoaded}
-              projects={projects}
+              environments={environments}
               boxes={boxes}
-              onAddProject={() => setOverlay({ kind: "addProject" })}
-              onOpenProject={(pid) => navigate({ page: "project", id: pid })}
-              onNewBoxForProject={(pid) => {
-                setOverlay({ kind: "createBox", project: pid });
+              onAddEnvironment={() => setOverlay({ kind: "addEnvironment" })}
+              onOpenEnvironment={(pid) => navigate({ page: "environment", id: pid })}
+              onNewBoxForEnvironment={(pid) => {
+                setOverlay({ kind: "createBox", environment: pid });
               }}
             />
           )}
 
-          {route.page === "project" && (
-            <ProjectDetailPage
-              projectId={route.id}
-              refreshSeq={projectRefreshSeq}
-              onBack={() => navigate({ page: "projects" })}
+          {route.page === "environment" && (
+            <EnvironmentDetailPage
+              environmentId={route.id}
+              refreshSeq={environmentRefreshSeq}
+              onBack={() => navigate({ page: "environments" })}
               onOpenBox={(boxId) => navigate({ page: "box", id: boxId })}
               onOpenBoxConsole={(box) => void openBoxWithShell(box)}
-              onNewBoxForProject={(pid) => {
-                setOverlay({ kind: "createBox", project: pid });
+              onNewBoxForEnvironment={(pid) => {
+                setOverlay({ kind: "createBox", environment: pid });
               }}
               onRunOperation={(title, subtitle, endpoint, body, opts) => {
                 runStreamingOp(title, subtitle, endpoint, body, opts);
               }}
               onDeleted={() => {
                 void loadFleet();
-                navigate({ page: "projects" });
+                navigate({ page: "environments" });
               }}
-              onProjectChanged={() => void loadFleet()}
+              onEnvironmentChanged={() => void loadFleet()}
               onNotify={notify}
             />
           )}
@@ -1307,30 +1311,30 @@ export function App() {
         />
       )}
 
-      {overlay?.kind === "addProject" && (
-        <AddProjectModal
+      {overlay?.kind === "addEnvironment" && (
+        <AddEnvironmentModal
           onClose={close}
           onStartCreate={async ({ secret, setup, ...req }) => {
-            // Secrets need the project to exist, and they and the setup script
+            // Secrets need the environment to exist, and they and the setup script
             // must be there for the first build: register, save them, then build.
             let id = "";
             let pull = "";
             if (secret || setup) {
-              id = (await api.createProject({ ...req, mode: "register" })).project.id;
+              id = (await api.createEnvironment({ ...req, mode: "register" })).environment.id;
               let what = "secret";
               try {
-                if (secret) await api.upsertProjectSecret({ project: id, mode: 0o600, ...secret });
+                if (secret) await api.upsertEnvironmentSecret({ environment: id, mode: 0o600, ...secret });
                 what = "setup script";
                 if (setup) {
-                  const res = await api.saveRecipeFile({ repo: id, path: SETUP_SCRIPT, text: setup, branch: req.ref });
+                  const res = await api.saveRecipeFile({ repo: req.repo, path: SETUP_SCRIPT, text: setup, branch: req.ref });
                   req.ref = res.branch;
                   pull = res.pull_request ?? res.note ?? "";
                 }
               } catch (e) {
                 close();
                 await loadFleet();
-                notify(`Registered ${id}, but its ${what} wasn't saved, so nothing was built: ${errText(e)}`);
-                navigate({ page: "project", id });
+                notify(`Registered ${req.repo}, but its ${what} wasn't saved, so nothing was built: ${errText(e)}`);
+                navigate({ page: "environment", id });
                 return;
               }
             }
@@ -1338,30 +1342,30 @@ export function App() {
               if (id) {
                 close();
                 await loadFleet();
-                notify(`Registered ${id}${pull ? `. Setup script: ${pull}` : ""}`);
-                navigate({ page: "project", id });
+                notify(`Registered ${req.repo}${pull ? `. Setup script: ${pull}` : ""}`);
+                navigate({ page: "environment", id });
                 return;
               }
-              const res = await api.createProject(req);
+              const res = await api.createEnvironment(req);
               close();
               await loadFleet();
-              notify(`Registered ${res.project.id}${res.project.github_note ? `: ${res.project.github_note}` : ""}`);
-              navigate({ page: "project", id: res.project.id });
+              notify(`Registered ${res.environment.slug}${res.environment.github_note ? `: ${res.environment.github_note}` : ""}`);
+              navigate({ page: "environment", id: res.environment.id });
               return;
             }
             close();
             runStreamingOp(
-              req.mode === "build_snapshot" ? "Add project · build & snapshot" : "Add project · boot template box",
+              req.mode === "build_snapshot" ? "Add environment · build & snapshot" : "Add environment · boot template box",
               pull ? `${req.repo} · setup script: ${pull}` : req.repo,
-              !id ? "/v1/projects" : req.mode === "build_snapshot" ? "/v1/projects/template-snapshot" : "/v1/projects/template-box",
+              !id ? "/v1/environments" : `/v1/environments/${encodeURIComponent(id)}/${req.mode === "build_snapshot" ? "template-snapshot" : "template-box"}`,
               !id
-                ? req
-                : { id, ref: req.ref, vcpus: req.vcpus, mem_mib: req.mem_mib, disk_gb: req.disk_gb, image: req.image },
+                ? createEnvironmentBody(req)
+                : { ref: req.ref, vcpus: req.vcpus, mem_mib: req.mem_mib, disk_gb: req.disk_gb, image: req.image },
               {
                 onDone: (ev) => {
-                  const done = id || ev.project?.id;
+                  const done = id || ev.environment?.id;
                   if (done) {
-                    navigate({ page: "project", id: done });
+                    navigate({ page: "environment", id: done });
                   }
                   if (pull) notify(`New boxes run the setup script once it's merged: ${pull}`);
                 },
@@ -1381,9 +1385,9 @@ export function App() {
 
       {overlay?.kind === "createBox" && (
         <CreateBoxModal
-          projects={projects}
+          environments={environments}
           boxes={boxes}
-          initialProject={overlay.project}
+          initialEnvironment={overlay.environment}
           onClose={close}
           onCreated={(box) => {
             setBoxes((prev) => [box, ...prev.filter((b) => b.id !== box.id)]);
@@ -1477,6 +1481,7 @@ export function App() {
         </div>
       )}
     </div>
+    </EnvironmentNames.Provider>
   );
 }
 

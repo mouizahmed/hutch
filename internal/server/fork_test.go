@@ -18,8 +18,8 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-func TestForkProjectOnCreate(t *testing.T) {
-	const project = "github.com/me/app"
+func TestForkEnvironmentOnCreate(t *testing.T) {
+	const environment = "github.com/me/app"
 	for _, tc := range []struct {
 		name string
 		code rpc.ExitCode
@@ -53,22 +53,22 @@ func TestForkProjectOnCreate(t *testing.T) {
 					return rpc.ExitCode(0), nil
 				}),
 			}, nil)
-			if _, err := s.store.addProject(project, "app"); err != nil {
+			if _, err := s.store.addTestEnvironment(environment, "app"); err != nil {
 				t.Fatal(err)
 			}
 			if err := s.store.putBox(api.Box{ID: "app-v1", Worker: "w1", State: api.BoxAsleep, Created: time.Now()}); err != nil {
 				t.Fatal(err)
 			}
-			if err := s.store.addTemplate(api.Template{Project: project, Version: 1, Box: "app-v1", VCPUs: 1, MemMiB: 1024, Created: time.Now()}); err != nil {
+			if err := s.store.addTemplate(api.Template{Environment: environment, Version: 1, Box: "app-v1", VCPUs: 1, MemMiB: 1024, Created: time.Now()}); err != nil {
 				t.Fatal(err)
 			}
-			if err := s.store.addTemplateBuild(project, 1, "c1", "app-v1"); err != nil {
+			if err := s.store.addTemplateBuild(environment, 1, "c1", "app-v1"); err != nil {
 				t.Fatal(err)
 			}
 			var stdout, stderr bytes.Buffer
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			b, err := s.forkProject(ctx, api.ForkParams{ID: "work", Project: project, Credentials: []string{"*"}}, api.Box{}, &stdout, &stderr)
+			b, err := s.forkEnvironment(ctx, api.ForkParams{ID: "work", Environment: environment, Credentials: []string{"*"}}, api.Box{}, &stdout, &stderr)
 			if err != nil || b.ID != "work" || b.State != api.BoxRunning {
 				t.Fatalf("fork = %+v, %v", b, err)
 			}
@@ -98,9 +98,9 @@ func TestForkProjectOnCreate(t *testing.T) {
 	}
 }
 
-// A fork of a project box is a project box: stored under its own uid, on its
+// A fork of an environment box is an environment box: stored under its own uid, on its
 // own branch, with the source's base (MOU-91).
-func TestForkProjectBox(t *testing.T) {
+func TestForkEnvironmentBox(t *testing.T) {
 	s, err := New(Config{Dir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
@@ -144,7 +144,7 @@ func TestForkProjectBox(t *testing.T) {
 	if err := s.store.putBox(api.Box{ID: "src", Worker: "w1", State: "asleep", Created: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.putMeta("src", boxMeta{project: "p1", commit: "abc", version: 3, uid: "b-src"}); err != nil {
+	if err := s.store.putMeta("src", boxMeta{environment: "p1", commits: map[string]string{api.RootPath: "abc"}, version: 3, uid: "b-src"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.store.setBoxGit("src", "hutch/src", "develop"); err != nil {
@@ -169,24 +169,24 @@ func TestForkProjectBox(t *testing.T) {
 		b      api.Box
 		branch string
 	}{{named, "feature-x"}, {plain, "hutch/f2"}} {
-		if c.b.Project != "p1" || c.b.Branch != c.branch || c.b.Base != "develop" {
-			t.Errorf("%s: project %q branch %q base %q, want p1 %s develop", c.b.ID, c.b.Project, c.b.Branch, c.b.Base, c.branch)
+		if c.b.Environment != "p1" || c.b.Branch != c.branch || c.b.Base != "develop" {
+			t.Errorf("%s: environment %q branch %q base %q, want p1 %s develop", c.b.ID, c.b.Environment, c.b.Branch, c.b.Base, c.branch)
 		}
 		if c.b.UID == "" || c.b.UID == "b-src" {
 			t.Errorf("%s: uid %q, want its own", c.b.ID, c.b.UID)
 		}
 		st, err := s.storeOf(c.b)
-		if err != nil || st.Project != "p1" || !strings.HasSuffix(st.Prefix, "/boxes/"+c.b.UID) {
+		if err != nil || st.Environment != "p1" || !strings.HasSuffix(st.Prefix, "/boxes/"+c.b.UID) {
 			t.Errorf("%s: storeOf = %+v, %v", c.b.ID, st, err)
 		}
 		m, _ := s.store.meta(c.b.ID)
-		if m.commit != "abc" || m.version != 3 {
+		if m.commits[api.RootPath] != "abc" || m.version != 3 {
 			t.Errorf("%s: meta %+v, want the source's commit and version", c.b.ID, m)
 		}
 	}
 	mu.Lock()
 	for _, p := range forks {
-		if p.Store == nil || p.Store.Project != "p1" || p.Branch != "" || p.FreshGuest {
+		if p.Store == nil || p.Store.Environment != "p1" || p.Branch != "" || p.FreshGuest {
 			t.Errorf("worker got fork %s with store %+v, branch %q, fresh guest %v", p.ID, p.Store, p.Branch, p.FreshGuest)
 		}
 	}
@@ -200,17 +200,17 @@ func TestForkProjectBox(t *testing.T) {
 		t.Error("fork with branch -x succeeded")
 	}
 
-	// A running project box is checkpointed, then forked from that checkpoint,
+	// A running environment box is checkpointed, then forked from that checkpoint,
 	// and runs on (HUTCH-150).
 	if err := s.store.putBox(api.Box{ID: "live", Worker: "w1", State: "running", Created: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.putMeta("live", boxMeta{project: "p1", commit: "abc", version: 3, uid: "b-live"}); err != nil {
+	if err := s.store.putMeta("live", boxMeta{environment: "p1", commits: map[string]string{api.RootPath: "abc"}, version: 3, uid: "b-live"}); err != nil {
 		t.Fatal(err)
 	}
 	f4, _, err := s.forkBoxFromReq(t.Context(), &api.APIToken{Scopes: []string{"admin"}}, "live", forkHTTPRequest{Name: "f4"})
-	if err != nil || f4.ID != "f4" || f4.Project != "p1" {
-		t.Fatalf("fork of a running project box = %+v, %v", f4, err)
+	if err != nil || f4.ID != "f4" || f4.Environment != "p1" {
+		t.Fatalf("fork of a running environment box = %+v, %v", f4, err)
 	}
 	if live, err := s.store.box("live"); err != nil || live.State != api.BoxRunning || live.Generation != 2 {
 		t.Fatalf("source after fork = %+v, %v; want running at its checkpoint", live, err)
@@ -306,7 +306,7 @@ func TestForkNow(t *testing.T) {
 // A fork has selected v1 and reached the worker, but the lead has not recorded
 // its base yet. Publishing newer versions must not make v1 removable in this gap.
 func TestTemplateForkProtectsVersion(t *testing.T) {
-	const project = "github.com/me/app"
+	const environment = "github.com/me/app"
 	for _, template := range []bool{false, true} {
 		for _, fail := range []bool{false, true} {
 			t.Run(fmt.Sprintf("template=%t/fail=%t", template, fail), func(t *testing.T) {
@@ -335,7 +335,7 @@ func TestTemplateForkProtectsVersion(t *testing.T) {
 					}),
 					api.BoxRm: rpc.Typed(func(context.Context, api.IDParams, *rpc.Out) (any, error) { return nil, nil }),
 				}, nil)
-				if _, err := s.store.addProject(project, "app"); err != nil {
+				if _, err := s.store.addTestEnvironment(environment, "app"); err != nil {
 					t.Fatal(err)
 				}
 				publish := func(n int) {
@@ -344,13 +344,13 @@ func TestTemplateForkProtectsVersion(t *testing.T) {
 					if err := s.store.putBox(api.Box{ID: id, Worker: "w1", State: api.BoxAsleep, Created: time.Now()}); err != nil {
 						t.Fatal(err)
 					}
-					if err := s.store.putMeta(id, boxMeta{project: project, kind: api.BoxVersion}); err != nil {
+					if err := s.store.putMeta(id, boxMeta{environment: environment, kind: api.BoxVersion}); err != nil {
 						t.Fatal(err)
 					}
-					if err := s.store.addTemplate(api.Template{Project: project, Version: n, Commit: fmt.Sprintf("c%d", n), Box: id, VCPUs: 1, MemMiB: 1024, Created: time.Now()}); err != nil {
+					if err := s.store.addTemplate(api.Template{Environment: environment, Version: n, Commits: map[string]string{api.RootPath: fmt.Sprintf("c%d", n)}, Box: id, VCPUs: 1, MemMiB: 1024, Created: time.Now()}); err != nil {
 						t.Fatal(err)
 					}
-					if err := s.store.addTemplateBuild(project, n, "c1", id); err != nil {
+					if err := s.store.addTemplateBuild(environment, n, "c1", id); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -358,10 +358,10 @@ func TestTemplateForkProtectsVersion(t *testing.T) {
 				fork := func(id string, done chan<- error) {
 					var err error
 					if template {
-						raw, _ := json.Marshal(api.TemplateParams{Project: project, Credentials: []string{"*"}})
+						raw, _ := json.Marshal(api.TemplateParams{Environment: environment, Credentials: []string{"*"}})
 						_, err = s.templateBox(ctx, raw, nil)
 					} else {
-						_, err = s.forkProject(ctx, api.ForkParams{ID: id, Project: project, Credentials: []string{"*"}}, api.Box{}, io.Discard, io.Discard)
+						_, err = s.forkEnvironment(ctx, api.ForkParams{ID: id, Environment: environment, Credentials: []string{"*"}}, api.Box{}, io.Discard, io.Discard)
 					}
 					done <- err
 				}
@@ -399,12 +399,12 @@ func TestTemplateForkProtectsVersion(t *testing.T) {
 				publish(3) // v1 is now beyond the default retention of two.
 				protected := func() {
 					t.Helper()
-					err := s.removeTemplateVersion(ctx, api.TemplateRmParams{Project: project, Version: 1})
+					err := s.removeTemplateVersion(ctx, api.TemplateRmParams{Environment: environment, Version: 1})
 					if rpc.KindOf(err) != rpc.Conflict {
 						t.Fatalf("remove v1 = %v, want conflict", err)
 					}
-					s.pruneVersions(ctx, project)
-					versions, err := s.store.templates(project)
+					s.pruneVersions(ctx, environment)
+					versions, err := s.store.templates(environment)
 					if err != nil || len(versions) != 3 {
 						t.Fatalf("versions after prune = %+v, %v", versions, err)
 					}
@@ -424,8 +424,8 @@ func TestTemplateForkProtectsVersion(t *testing.T) {
 					t.Fatalf("fork pins leaked: %v", pins)
 				}
 				if fail {
-					s.pruneVersions(ctx, project)
-					versions, err := s.store.templates(project)
+					s.pruneVersions(ctx, environment)
+					versions, err := s.store.templates(environment)
 					if err != nil || len(versions) != 2 {
 						t.Fatalf("versions after failed fork = %+v, %v", versions, err)
 					}
@@ -439,7 +439,7 @@ func TestTemplateForkProtectsVersion(t *testing.T) {
 						t.Fatalf("fork base = %+v, %v", meta, err)
 					}
 					protected() // Persisted metadata takes over after the pin is gone.
-					if err := s.removeTemplateVersion(ctx, api.TemplateRmParams{Project: project, Version: 1, Force: true}); err != nil {
+					if err := s.removeTemplateVersion(ctx, api.TemplateRmParams{Environment: environment, Version: 1, Force: true}); err != nil {
 						t.Fatal(err)
 					}
 				}

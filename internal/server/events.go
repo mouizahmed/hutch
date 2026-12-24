@@ -18,12 +18,12 @@ import (
 type hub struct {
 	kick chan struct{}
 
-	mu          sync.Mutex
-	boxes       map[string]api.Box // with their threads
-	boxProjects map[string]string  // last known project per box ID (for EventBoxRemoved)
-	workers     map[string]api.Worker
-	subs        map[chan api.Event]bool
-	dirty       bool
+	mu              sync.Mutex
+	boxes           map[string]api.Box // with their threads
+	boxEnvironments map[string]string  // last known environment per box ID (for EventBoxRemoved)
+	workers         map[string]api.Worker
+	subs            map[chan api.Event]bool
+	dirty           bool
 	// usage is each box's usage as last sent, and when: a busy box's usage goes
 	// out at most every api.UsageEvery, its latest on the first list after that.
 	usage map[string]sentUsage
@@ -35,7 +35,7 @@ type sentUsage struct {
 }
 
 func newHub() *hub {
-	return &hub{kick: make(chan struct{}, 1), boxes: map[string]api.Box{}, boxProjects: map[string]string{}, workers: map[string]api.Worker{},
+	return &hub{kick: make(chan struct{}, 1), boxes: map[string]api.Box{}, boxEnvironments: map[string]string{}, workers: map[string]api.Worker{},
 		subs: map[chan api.Event]bool{}, dirty: true, usage: map[string]sentUsage{}}
 }
 
@@ -94,7 +94,7 @@ func (h *hub) update(boxes []api.Box, workers []api.Worker) {
 	next := make(map[string]api.Box, len(boxes))
 	for _, b := range boxes {
 		next[b.ID] = b
-		h.boxProjects[b.ID] = b.Project
+		h.boxEnvironments[b.ID] = b.Environment
 		old, had := h.boxes[b.ID]
 		if !had || !boxEqual(old, b) {
 			bb := withoutThreads(b)
@@ -271,13 +271,13 @@ func withoutThreads(b api.Box) api.Box {
 	return b
 }
 
-func (h *hub) boxProject(id string) (string, bool) {
+func (h *hub) boxEnvironment(id string) (string, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if b, ok := h.boxes[id]; ok {
-		return b.Project, true
+		return b.Environment, true
 	}
-	p, ok := h.boxProjects[id]
+	p, ok := h.boxEnvironments[id]
 	return p, ok
 }
 
@@ -294,7 +294,7 @@ func boxEqual(a, b api.Box) bool {
 		a.Class == b.Class &&
 		a.ReachIP == b.ReachIP &&
 		a.Created.Equal(b.Created) &&
-		a.Project == b.Project &&
+		a.Environment == b.Environment &&
 		a.Kind == b.Kind &&
 		a.Branch == b.Branch &&
 		a.Base == b.Base &&

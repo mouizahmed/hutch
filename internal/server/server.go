@@ -56,7 +56,7 @@ type Server struct {
 	// master derives every key ([durable.Key]); vault is the bucket, once initialized.
 	master   durable.Key
 	vault    atomic.Pointer[vault]
-	recorded sync.Map // projects whose ID record is in the bucket
+	recorded sync.Map // environments whose ID record is in the bucket
 	chunks   chunkGuard
 	removals removalGate // boxes being removed, which the lead writes nothing for
 	prCache  sync.Map    // box + branch → cachedPR: the last pull request lookup
@@ -73,9 +73,9 @@ type Server struct {
 	claiming   sync.Map   // claim key → true, while a move of this process holds the claim
 	copying    keyedMutex // "<version>@<worker>", held while a template copies there
 
-	templateRemoval keyedMutex     // project ID, held while template versions are selected or removed
-	templateNumber  keyedMutex     // project ID, held while a new template version is numbered and published
-	refreshing      sync.Map       // project ID → true while a stale template version is refreshed
+	templateRemoval keyedMutex     // environment ID, held while template versions are selected or removed
+	templateNumber  keyedMutex     // environment ID, held while a new template version is numbered and published
+	refreshing      sync.Map       // environment ID → true while a stale template version is refreshed
 	templateForks   map[string]int // version box ID → in-flight forks; guarded by mu
 
 	// pending is memory held on each worker for boxes being placed, and starting
@@ -196,10 +196,10 @@ type workerConn struct {
 	info api.Worker
 	// keys is its part of the keys table; guarded by Server.mu.
 	keys keys.Table
-	// projects whose keys the worker was given, and boxes it has yet to upload;
+	// environments whose keys the worker was given, and boxes it has yet to upload;
 	// guarded by Server.mu.
-	projects  map[string]bool
-	uploading int
+	environments map[string]bool
+	uploading    int
 	// usage is the latest of what this worker's keys proxy counted.
 	usage []keys.Usage
 	// Its memory and how much is available, in MiB, as last reported, plus live CPU load and PSI.
@@ -503,7 +503,7 @@ func (s *Server) attach(ctx context.Context, id, name string, conn net.Conn, lin
 	}
 	go rpc.Serve(ctx, sess, s.workerMux(id), nil)
 	// Busy until its first report says what it has left to upload.
-	w := &workerConn{id: id, sess: sess, info: info, projects: map[string]bool{}, uploading: 1,
+	w := &workerConn{id: id, sess: sess, info: info, environments: map[string]bool{}, uploading: 1,
 		load: cloneLoad(info.Load), memPressure: clonePressure(info.MemPressure)}
 	var copies []string
 	info.Boxes, copies = s.reconcile(ctx, w, info.Boxes)
@@ -511,8 +511,8 @@ func (s *Server) attach(ctx context.Context, id, name string, conn net.Conn, lin
 		log.Printf("worker %s: sync boxes: %v", id, err)
 	}
 	for _, b := range info.Boxes {
-		if m, err := s.store.meta(b.ID); err == nil && storageNS(m.project, m.uid) != "" {
-			w.projects[storageNS(m.project, m.uid)] = true
+		if m, err := s.store.meta(b.ID); err == nil && storageNS(m.environment, m.uid) != "" {
+			w.environments[storageNS(m.environment, m.uid)] = true
 		}
 	}
 	s.sendWorkerSettings(ctx, w)
@@ -628,7 +628,7 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 			if err := rpc.Decode(params, &c); err != nil {
 				return nil, err
 			}
-			if _, ok := s.workerKeys(workerID).Projects[c.Box]; !ok {
+			if _, ok := s.workerKeys(workerID).Environments[c.Box]; !ok {
 				return nil, fmt.Errorf("%s isn't on this machine", c.Box)
 			}
 			return s.keyProxy.Refresh(ctx, c)

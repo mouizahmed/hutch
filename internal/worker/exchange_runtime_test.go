@@ -108,7 +108,7 @@ func TestSnapshotExport(t *testing.T) {
 		t.Fatal("HUTCH_TEST_EXCHANGE must be absolute")
 	}
 	id := "exchange-source"
-	st := &Store{Project: "synthetic", Prefix: "fixture"}
+	st := &Store{Environment: "synthetic", Prefix: "fixture"}
 	b, err := w.Boot(t.Context(), id, "base", 1, 1024, 0, Idle{}, nil, st)
 	if b != nil {
 		t.Cleanup(func() { _ = w.Remove(id) })

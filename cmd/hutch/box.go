@@ -110,7 +110,7 @@ func boxCommands() []*cobra.Command {
 		Short: "Create a box and start an agent in it",
 		Long: `Create a box and start an agent in it.
 
-With --from-box, start from the running source box's project template. The new
+With --from-box, start from the running source box's environment template. The new
 box gets the source's checked-out branch, commits, staged and unstaged changes,
 and untracked files that Git doesn't ignore. The source stays running and its
 checkout is unchanged.`,
@@ -146,7 +146,7 @@ checkout is unchanged.`,
 				return err
 			}
 			if dryRun && (image != "" || from != "" || (repo == nil && fromBox == "")) {
-				return fmt.Errorf("--dry-run needs a project checkout or --from-box and cannot be used with --from or --image")
+				return fmt.Errorf("--dry-run needs an environment checkout or --from-box and cannot be used with --from or --image")
 			}
 			if image == "" && from == "" && fromBox == "" && repo == nil {
 				image = api.DefaultImage
@@ -178,7 +178,7 @@ checkout is unchanged.`,
 				p := api.ForkParams{FromBox: fromBox, ID: name, Idle: idle, Credentials: cfg.List("credentials"), Profile: profile,
 					Allow: cfg.List("network.allow"), Egress: keys.EgressMode(cfg.String("network.egress")), Domains: cfg.List("network.domains"), Worker: on, TTL: ttl}
 				if fromBox == "" && repo != nil {
-					p.Project, p.Path, p.Base = repo.ID, laptopPath(repo.Root), cfg.String("base")
+					p.Environment, p.Path, p.Base = repo.ID, laptopPath(repo.Root), cfg.String("base")
 				}
 				if err := checkAllow(p.Allow); err != nil {
 					return err
@@ -205,14 +205,14 @@ checkout is unchanged.`,
 	}
 	agent.register(newCmd)
 	newCmd.Flags().StringVar(&name, "name", "", "box name (default: generated, like quiet-fox)")
-	newCmd.Flags().StringVar(&from, "from", "", "sleeping box to fork from (default: this project's template; outside a project, the base image)")
-	newCmd.Flags().StringVar(&fromBox, "from-box", "", "running project box whose branch and uncommitted Git work the new box starts with")
+	newCmd.Flags().StringVar(&from, "from", "", "sleeping box to fork from (default: this environment's template; outside an environment, the base image)")
+	newCmd.Flags().StringVar(&fromBox, "from-box", "", "running environment box whose branch and uncommitted Git work the new box starts with")
 	newCmd.Flags().StringVar(&image, "image", "", "cold boot from this image on the machine instead of forking")
 	newCmd.Flags().IntVar(&cpus, "cpus", 0, "vCPUs (with --image; default: size.cpu)")
 	newCmd.Flags().IntVar(&memMiB, "mem", 0, "memory in MiB (with --image; default: size.memory)")
 	newCmd.Flags().StringVar(&on, "on", "", "the machine to start it on (hutch machine lists them); it queues there while that machine is full")
 	newCmd.Flags().StringVar(&ttl, "ttl", "", "remove the box after this long, running or asleep, with its snapshots (like 1h or 2d)")
-	newCmd.Flags().StringVar(&profile, "profile", "", "credential profile the box's logins, default agent and model come from (default: a fork's source's, else the project's, else its GitHub account's, else the default profile)")
+	newCmd.Flags().StringVar(&profile, "profile", "", "credential profile the box's logins, default agent and model come from (default: a fork's source's, else the environment's, else its GitHub account's, else the default profile)")
 	newCmd.MarkFlagsMutuallyExclusive("from", "from-box", "image")
 	newCmd.Flags().BoolVar(&dryRun, "dry-run", false, "print what would happen (template, logins, network) and start nothing")
 
@@ -224,7 +224,7 @@ checkout is unchanged.`,
 		Long: `Copy a box into a new one. A running box is checkpointed and forked with its
 memory as it is now, and runs on; a sleeping box is forked from its snapshot.
 The copy is named --name (default: the box's name, -fork-, and four hex digits);
-in a project it starts a new branch, --branch (default: hutch/ and the copy's
+in an environment it starts a new branch, --branch (default: hutch/ and the copy's
 name). The copy is made on the machine the box is on.`,
 		GroupID: "boxes",
 		Args:    cobra.ExactArgs(1),
@@ -244,7 +244,7 @@ name). The copy is made on the machine the box is on.`,
 		}),
 	}
 	forkCmd.Flags().StringVar(&forkName, "name", "", "the copy's name (default: the box's name plus -fork- and four hex digits)")
-	forkCmd.Flags().StringVar(&forkBranch, "branch", "", "the copy's branch in a project (default: hutch/ and its name)")
+	forkCmd.Flags().StringVar(&forkBranch, "branch", "", "the copy's branch in an environment (default: hutch/ and its name)")
 	forkCmd.Flags().StringVar(&forkOn, "on", "", "the machine to make it on; only the one the box is on")
 	forkCmd.Flags().StringVar(&forkTTL, "ttl", "", "remove the copy after this long, running or asleep, with its snapshots (like 1h or 2d); it never takes the box's")
 	forkCmd.Flags().BoolVar(&forkJSON, "json", false, "print as JSON")
@@ -565,7 +565,7 @@ type agentFlags struct {
 }
 
 func (a *agentFlags) register(c *cobra.Command) {
-	c.Flags().StringVar(&a.agent, "agent", "", "agent to run: "+strings.Join(agents.Builtin().Names(), ", ")+" (default: the project's default_agent, else the credential profile's)")
+	c.Flags().StringVar(&a.agent, "agent", "", "agent to run: "+strings.Join(agents.Builtin().Names(), ", ")+" (default: the environment's default_agent, else the credential profile's)")
 	c.Flags().StringVar(&a.cmd, "cmd", "", "run any terminal command instead of an agent")
 	c.Flags().StringVar(&a.model, "model", "", "the agent's model, like opus or gpt-6.1-sol (default: the credential profile's for the agent, else the agent's own)")
 	c.Flags().StringVar(&a.provider, "provider", "", "built-in or custom provider (see hutch auth status)")
@@ -575,7 +575,7 @@ func (a *agentFlags) register(c *cobra.Command) {
 }
 
 // threadParams is a thread as the flags and config ask for it. With no
-// --agent, a project's default_agent; else hutchd uses the box's credential
+// --agent, an environment's default_agent; else hutchd uses the box's credential
 // profile's default agent, and its model for the agent when --model is unset.
 func threadParams(cfg *config.Config, box string, a agentFlags, args []string) api.ThreadParams {
 	p := api.ThreadParams{Box: box, Agent: a.agent, Cmd: a.cmd, Model: a.model, Provider: a.provider, Autonomy: agents.Autonomy(cfg.String("autonomy"))}

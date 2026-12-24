@@ -452,9 +452,9 @@ func (s *Server) httpConfigGet(w http.ResponseWriter, r *http.Request, _ *api.AP
 }
 
 func (s *Server) httpConfigExplain(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	project := strings.TrimSpace(r.URL.Query().Get("project"))
+	environment := strings.TrimSpace(r.URL.Query().Get("environment"))
 	machine := strings.TrimSpace(r.URL.Query().Get("machine"))
-	res, err := s.configExplain(project, machine)
+	res, err := s.configExplain(environment, machine)
 	if err != nil {
 		writeErr(w, err)
 		return

@@ -90,14 +90,14 @@ const (
 	MCPFound          = "mcp.found"
 	MCPPromote        = "mcp.promote"
 	// Credential profiles: each holds a whole set of logins, API keys and
-	// custom providers, and a box or project takes one.
+	// custom providers, and a box or environment takes one.
 	ProfileList    = "auth.profile_list"
 	ProfileCreate  = "auth.profile_create"
 	ProfileUpdate  = "auth.profile_update"
 	ProfileRm      = "auth.profile_rm"
 	ProfileDefault = "auth.profile_default"
 	ModelsList     = "models.list"
-	// GitHub accounts: a project is linked to one, and its boxes use it.
+	// GitHub accounts: an environment is linked to one, and its boxes use it.
 	GitHubList   = "github.list"
 	GitHubAdd    = "github.add"
 	GitHubUpdate = "github.update"
@@ -107,19 +107,19 @@ const (
 	ImageBuild            = "image.build"             // hutchd only
 	ImageRemoveDiagnostic = "image.remove_diagnostic" // hutchd only; temporary doctor images
 
-	ProjectInit      = "project.init"
-	TemplateBuild    = "template.build"
-	TemplateSnapshot = "template.snapshot"
-	TemplateList     = "template.list"
-	TemplateBox      = "template.box"
-	TemplateRm       = "template.rm"
-	ProjectConfirm   = "project.confirm"
-	ProjectRm        = "project.rm"
-	ProjectProfile   = "project.profile"
-	ProjectGitHub    = "project.github"
-	ProjectList      = "project.list"
-	SecretsGet       = "secrets.get"
-	SecretsPut       = "secrets.put"
+	EnvironmentInit    = "env.init"
+	TemplateBuild      = "template.build"
+	TemplateSnapshot   = "template.snapshot"
+	TemplateList       = "template.list"
+	TemplateBox        = "template.box"
+	TemplateRm         = "template.rm"
+	EnvironmentConfirm = "env.confirm"
+	EnvironmentRm      = "env.rm"
+	EnvironmentProfile = "env.profile"
+	EnvironmentGitHub  = "env.github"
+	EnvironmentList    = "env.list"
+	SecretsGet         = "secrets.get"
+	SecretsPut         = "secrets.put"
 
 	ThreadNew    = "thread.new"
 	ThreadSend   = "thread.send"
@@ -212,30 +212,30 @@ const (
 
 // What a long operation does.
 const (
-	OpMove             = "move"
-	OpResize           = "resize"
-	OpFork             = "fork"
-	OpBoot             = "boot"
-	OpTemplateBox      = "template_box"
-	OpTemplateBuild    = "template_build"
-	OpTemplateSnapshot = "template_snapshot"
-	OpTemplateDoctor   = "template_doctor"
-	OpProjectCreate    = "project_create"
-	OpUpgrade          = "upgrade"
+	OpMove              = "move"
+	OpResize            = "resize"
+	OpFork              = "fork"
+	OpBoot              = "boot"
+	OpTemplateBox       = "template_box"
+	OpTemplateBuild     = "template_build"
+	OpTemplateSnapshot  = "template_snapshot"
+	OpTemplateDoctor    = "template_doctor"
+	OpEnvironmentCreate = "environment_create"
+	OpUpgrade           = "upgrade"
 )
 
 // An Operation is a long box operation hutchd runs on its own, whoever started
 // it: a caller that goes away stops following it, and it carries on.
 type Operation struct {
 	ID      string         `json:"id"`
-	Kind    string         `json:"kind" doc:"move, resize, fork, boot, template_box, template_build, template_snapshot, template_doctor, project_create or upgrade"`
+	Kind    string         `json:"kind" doc:"move, resize, fork, boot, template_box, template_build, template_snapshot, template_doctor, environment_create or upgrade"`
 	Box     string         `json:"box,omitempty" doc:"The box it works on, when it has one"`
 	State   OperationState `json:"state" doc:"running, done, failed, canceled or interrupted"`
 	Started time.Time      `json:"started"`
 	Ended   *time.Time     `json:"ended,omitempty"`
 	Error   string         `json:"error,omitempty" doc:"Why it failed, was canceled or was interrupted"`
 	// Result is what the operation returned, as JSON, once it is done. It is what
-	// the endpoint that started it answers with: for a move, resize or project
+	// the endpoint that started it answers with: for a move, resize or environment
 	// operation, that endpoint's done event.
 	Result json.RawMessage `json:"result,omitempty"`
 }
@@ -337,7 +337,7 @@ type TakeLeadParams struct {
 }
 
 // BucketSignParams asks the lead to presign reads of the objects Get (chunks,
-// and its projects' manifests), and creates of the chunks Put of box Box, which
+// and its environments' manifests), and creates of the chunks Put of box Box, which
 // the worker stores at Store.
 type BucketSignParams struct {
 	Get   []string `json:"get,omitempty"`
@@ -430,7 +430,7 @@ type ServerInitParams struct {
 // GCResult counts the snapshot manifests and chunks removed (or eligible in a preview).
 type GCResult struct {
 	Manifests   int   `json:"manifests"`
-	Pruned      int   `json:"pruned"` // manifests removed by retention or with no project record
+	Pruned      int   `json:"pruned"` // manifests removed by retention or with no environment record
 	PrunedBytes int64 `json:"pruned_bytes"`
 	Chunks      int   `json:"chunks"`
 	Deleted     int   `json:"deleted"`
@@ -477,12 +477,12 @@ type ConfigSetting struct {
 	Withheld any    `json:"withheld,omitempty"`
 }
 
-// ConfigExplainResult is the effective configuration for an optional project
+// ConfigExplainResult is the effective configuration for an optional environment
 // and machine, matching hutch config explain --json.
 type ConfigExplainResult struct {
-	Project  string          `json:"project,omitempty"`
-	Machine  string          `json:"machine,omitempty"`
-	Settings []ConfigSetting `json:"settings"`
+	Environment string          `json:"environment,omitempty"`
+	Machine     string          `json:"machine,omitempty"`
+	Settings    []ConfigSetting `json:"settings"`
 }
 
 // ConfigSettingOf converts a resolved config.Setting into its wire form.
@@ -501,9 +501,9 @@ func ConfigSettingOf(s config.Setting) ConfigSetting {
 func ExplainConfig(c *config.Config, machine string) ConfigExplainResult {
 	all := c.All()
 	out := ConfigExplainResult{
-		Project:  c.ProjectID,
-		Machine:  machine,
-		Settings: make([]ConfigSetting, 0, len(all)),
+		Environment: c.EnvironmentID,
+		Machine:     machine,
+		Settings:    make([]ConfigSetting, 0, len(all)),
 	}
 	for _, st := range all {
 		out.Settings = append(out.Settings, ConfigSettingOf(st))
@@ -511,7 +511,7 @@ func ExplainConfig(c *config.Config, machine string) ConfigExplainResult {
 	return out
 }
 
-// DoctorParams carries the default agent of the project doctor runs in, which
+// DoctorParams carries the default agent of the environment doctor runs in, which
 // the machine's settings don't know.
 type DoctorParams struct {
 	DefaultAgent string `json:"default_agent,omitempty"`
@@ -534,7 +534,7 @@ type KeysRefreshedParams struct {
 }
 
 // WorkerSettingsParams carries the server-layer keys hutchd uses, and the bucket
-// with the keys of the projects it hosts.
+// with the keys of the environments it hosts.
 // Only the lead's own worker gets the bucket's key (Bucket); the others get
 // BucketURLs and reach the rest of the bucket through the lead.
 type WorkerSettingsParams struct {
@@ -555,7 +555,7 @@ type WorkerSettingsParams struct {
 	// They last a week; the lead sends new ones daily. A worker kept away from
 	// the lead longer stops writing its heartbeat.
 	BucketURLs *bucket.URLs      `json:"bucket_urls,omitempty"`
-	Keys       map[string][]byte `json:"keys,omitempty"` // project ID → key
+	Keys       map[string][]byte `json:"keys,omitempty"` // environment ID → key
 	// Overcommit above 1 turns on memory pressure handling, at these shares of the
 	// worker's memory, in percent; boxes count at their peak over PeakWindow.
 	Overcommit     float64       `json:"overcommit,omitempty"`
@@ -586,9 +586,9 @@ func NewWorkerSettings(c *config.Config) WorkerSettingsParams {
 
 // Store places a box's snapshots in the bucket (see worker.Store).
 type Store struct {
-	Project string `json:"project"`
-	Prefix  string `json:"prefix"`
-	Owner   string `json:"owner,omitempty"` // the box's ownership number (durable.ManifestName)
+	Environment string `json:"environment"`
+	Prefix      string `json:"prefix"`
+	Owner       string `json:"owner,omitempty"` // the box's ownership number (durable.ManifestName)
 }
 
 // RestoreParams creates box ID on a worker from generation Generation in the bucket.
@@ -598,32 +598,32 @@ type RestoreParams struct {
 	Generation int    `json:"generation"`
 }
 
-// Idle is a box's idle policy, resolved from its project when the box is created.
+// Idle is a box's idle policy, resolved from its environment when the box is created.
 type Idle struct {
 	Timeout      time.Duration `json:"timeout"`
 	CPUThreshold float64       `json:"cpu_threshold"`
 }
 
 type Box struct {
-	ID         string    `json:"id"`
-	Worker     string    `json:"worker,omitempty"`
-	Machine    string    `json:"machine,omitempty"` // its worker's name, once there's more than one
-	State      BoxState  `json:"state"`
-	Image      string    `json:"image"`
-	VCPUs      int       `json:"vcpus"`
-	MemMiB     int       `json:"mem_mib"`
-	Generation int       `json:"generation"`
-	Uploaded   int       `json:"uploaded,omitempty"` // the generation the bucket has
-	Class      string    `json:"class"`
-	ReachIP    string    `json:"reach_ip,omitempty"`
-	Created    time.Time `json:"created"`
-	Threads    []Thread  `json:"threads,omitempty"`
-	Project    string    `json:"project,omitempty"`
+	ID          string    `json:"id"`
+	Worker      string    `json:"worker,omitempty"`
+	Machine     string    `json:"machine,omitempty"` // its worker's name, once there's more than one
+	State       BoxState  `json:"state"`
+	Image       string    `json:"image"`
+	VCPUs       int       `json:"vcpus"`
+	MemMiB      int       `json:"mem_mib"`
+	Generation  int       `json:"generation"`
+	Uploaded    int       `json:"uploaded,omitempty"` // the generation the bucket has
+	Class       string    `json:"class"`
+	ReachIP     string    `json:"reach_ip,omitempty"`
+	Created     time.Time `json:"created"`
+	Threads     []Thread  `json:"threads,omitempty"`
+	Environment string    `json:"environment,omitempty"`
 	// Profile is the credential profile its logins come from; empty for a box
 	// granted none.
 	Profile string `json:"profile,omitempty"`
-	// GitHub is the account it uses, its project's or the main one without a
-	// project; empty for a box without GitHub.
+	// GitHub is the account it uses, its environment's or the main one without a
+	// environment; empty for a box without GitHub.
 	GitHub string  `json:"github,omitempty"`
 	Kind   BoxKind `json:"kind,omitempty"`
 	Branch string  `json:"branch,omitempty"`
@@ -636,7 +636,7 @@ type Box struct {
 	Removed  int `json:"removed,omitempty"`
 	// Path is the laptop directory /workspace also appears at; threads start there.
 	Path string `json:"path,omitempty"`
-	// UID names a project box in the bucket, kept through moves and restores
+	// UID names an environment box in the bucket, kept through moves and restores
 	// (empty for boxes from before it, named by ID); Owner is its ownership
 	// number (durable.ManifestName).
 	UID   string `json:"uid,omitempty"`
@@ -710,23 +710,48 @@ type BoxKind string
 const (
 	// BoxWork is an ordinary box.
 	BoxWork BoxKind = ""
-	// The template box of a project: where builds run and template threads work.
+	// The template box of an environment: where builds run and template threads work.
 	BoxTemplate BoxKind = "template"
 	// A frozen template version: never woken, only forked.
 	BoxVersion BoxKind = "version"
 	// A machine's default template: the base image with every agent, asleep,
-	// that boxes without a project fork. Hidden, and rebuilt rather than moved.
+	// that boxes without an environment fork. Hidden, and rebuilt rather than moved.
 	BoxDefault BoxKind = "default"
 )
 
-// Project is a repository Hutch builds templates for. Slug names its boxes.
-type Project struct {
-	ID    string `json:"id"`
-	Slug  string `json:"slug"`
-	Peaks *Peaks `json:"peaks,omitempty"` // measured in the latest template build
-	// Confirmed identifies the project settings last confirmed in the project form.
+// RootPath is the path of the repository checked out at /workspace itself.
+const RootPath = "."
+
+// Where an environment's recipe is kept: in the machine's database, or in
+// its root repository's .hutch/.
+const (
+	RecipeHutch = "hutch"
+	RecipeRepo  = "repo"
+)
+
+// EnvironmentRepo is one repository an environment checks out.
+type EnvironmentRepo struct {
+	Repo string `json:"repo"`           // host/owner/name
+	Path string `json:"path,omitempty"` // under /workspace; "." is /workspace itself
+	Ref  string `json:"ref,omitempty"`  // empty is the default branch
+}
+
+// Environment is what templates are built for and boxes start from: its
+// repositories and settings. Slug names its boxes.
+type Environment struct {
+	ID    string            `json:"id"` // env_<12 hex>, never changes
+	Slug  string            `json:"slug"`
+	Name  string            `json:"name"`
+	Repos []EnvironmentRepo `json:"repos"`
+	// RecipeSource is where its recipe is kept: RecipeHutch or RecipeRepo.
+	RecipeSource string `json:"recipe_source"`
+	// ConfigVersion counts changes to what its boxes are set up with.
+	ConfigVersion int    `json:"config_version"`
+	Isolated      bool   `json:"isolated,omitempty"`
+	Peaks         *Peaks `json:"peaks,omitempty"` // measured in the latest template build
+	// Confirmed identifies the environment settings last confirmed in the environment form.
 	Confirmed string `json:"confirmed,omitempty"`
-	// Profile is the credential profile set on the project; empty takes its
+	// Profile is the credential profile set on the environment; empty takes its
 	// GitHub account's, else the default one. BoxProfile is the one that comes
 	// to, which new boxes take unless they name another, and ProfileFrom where
 	// it's from.
@@ -739,18 +764,28 @@ type Project struct {
 	GitHubNote string `json:"github_note,omitempty"`
 }
 
-// ProfileSource is where a project's credential profile comes from.
+// RootRepo is the repository checked out at /workspace, "" without one.
+func (e Environment) RootRepo() string {
+	for _, r := range e.Repos {
+		if r.Path == RootPath {
+			return r.Repo
+		}
+	}
+	return ""
+}
+
+// ProfileSource is where an environment's credential profile comes from.
 type ProfileSource string
 
 const (
-	ProfileFromProject ProfileSource = "project"
-	ProfileFromGitHub  ProfileSource = "github"
-	ProfileFromDefault ProfileSource = "default"
+	ProfileFromEnvironment ProfileSource = "environment"
+	ProfileFromGitHub      ProfileSource = "github"
+	ProfileFromDefault     ProfileSource = "default"
 )
 
 type ConfirmParams struct {
-	Project  string `json:"project"`
-	Settings string `json:"settings"`
+	Environment string `json:"environment"`
+	Settings    string `json:"settings"`
 }
 
 // Peaks is the most memory and CPU a template build used, and the box it ran in.
@@ -762,16 +797,21 @@ type Peaks struct {
 	At      time.Time `json:"at"`
 }
 
-// Template is one frozen template version of a project.
+// Template is one frozen template version of an environment.
 type Template struct {
-	Project string    `json:"project"`
-	Version int       `json:"version"`
-	Commit  string    `json:"commit"`
-	Box     string    `json:"box"`
-	VCPUs   int       `json:"vcpus"`
-	MemMiB  int       `json:"mem_mib"`
-	Created time.Time `json:"created"`
-	Secrets string    `json:"secrets,omitempty"` // digest of the project secrets it was built with
+	Environment string `json:"environment"`
+	Version     int    `json:"version"`
+	// Commits is the commit of each repository it was built from, by path.
+	Commits map[string]string `json:"commits"`
+	// RecipeDigest and ConfigVersion are the recipe and environment settings
+	// it was built with.
+	RecipeDigest  string    `json:"recipe_digest,omitempty"`
+	ConfigVersion int       `json:"config_version,omitempty"`
+	Box           string    `json:"box"`
+	VCPUs         int       `json:"vcpus"`
+	MemMiB        int       `json:"mem_mib"`
+	Created       time.Time `json:"created"`
+	Secrets       string    `json:"secrets,omitempty"` // digest of the environment secrets it was built with
 	// Image is what its image was built from: the base images, pinned by digest.
 	Image string `json:"image,omitempty"`
 	// Agents is the agent set it was installed with (Server.agentSetKey); the
@@ -779,21 +819,29 @@ type Template struct {
 	Agents string `json:"-"`
 }
 
-// Secrets are a project's uploads.txt files; Digest identifies their contents.
+// RootCommit is the commit of the repository at /workspace.
+func (t Template) RootCommit() string { return t.Commits[RootPath] }
+
+// Secrets are an environment's uploads.txt files; Digest identifies their contents.
 type Secrets struct {
-	Project string            `json:"project"`
-	Digest  string            `json:"digest"`
-	Files   []guestproto.File `json:"files,omitempty"`
+	Environment string            `json:"environment"`
+	Digest      string            `json:"digest"`
+	Files       []guestproto.File `json:"files,omitempty"`
 }
 
-// TemplateParams describes a build: the recipe at Commit, cloned from CloneURL,
-// in a fresh VM of the project's size.
+// TemplateParams describes a build: the recipe at the root commit, cloned from
+// CloneURL, in a fresh VM of the environment's size.
 type TemplateParams struct {
-	Project  string `json:"project"`
-	CloneURL string `json:"clone_url"`
-	Commit   string `json:"commit"`
+	// Environment is its ID, slug or root repository.
+	Environment string            `json:"environment"`
+	Repos       []EnvironmentRepo `json:"repos,omitempty"`
+	CloneURL    string            `json:"clone_url"`
+	// Commits is the commit to build of each repository, by path.
+	Commits      map[string]string `json:"commits,omitempty"`
+	RecipeSource string            `json:"recipe_source,omitempty"`
+	RecipeDigest string            `json:"recipe_digest,omitempty"`
 	// Ref is where a new template box's branch starts: a branch, tag or commit
-	// on origin. Empty is the default branch. Builds use Commit.
+	// on origin. Empty is the default branch. Builds use Commits.
 	Ref          string          `json:"ref,omitempty"`
 	VCPUs        int             `json:"vcpus"`
 	MemMiB       int             `json:"mem_mib"`
@@ -806,7 +854,7 @@ type TemplateParams struct {
 	Domains      []string        `json:"domains,omitempty"`
 	BuildTimeout time.Duration   `json:"build_timeout"`
 	QuietTimeout time.Duration   `json:"quiet_timeout"`
-	// Recipe is .hutch/ at Commit, file name → content: the Dockerfile's build context.
+	// Recipe is .hutch/ at the root commit, file name → content: the Dockerfile's build context.
 	Recipe map[string][]byte `json:"recipe,omitempty"`
 	// Image is a published image to build from instead of the recipe's Dockerfile.
 	Image string `json:"image,omitempty"`
@@ -816,22 +864,34 @@ type TemplateParams struct {
 	Worker string `json:"worker,omitempty"`
 }
 
-type ProjectParams struct {
-	Project string `json:"project"`
+// RootCommit is the commit to build of the repository at /workspace.
+func (p TemplateParams) RootCommit() string { return p.Commits[RootPath] }
+
+type EnvironmentParams struct {
+	// Environment is its ID, slug or root repository. environment.init may
+	// leave it empty and describe a new one.
+	Environment string `json:"environment,omitempty"`
+	// Slug, Name, Repos, RecipeSource and Isolated are what environment.init
+	// makes a new environment with.
+	Slug         string            `json:"slug,omitempty"`
+	Name         string            `json:"name,omitempty"`
+	Repos        []EnvironmentRepo `json:"repos,omitempty"`
+	RecipeSource string            `json:"recipe_source,omitempty"`
+	Isolated     bool              `json:"isolated,omitempty"`
 	// Profile is the credential profile its boxes take. Empty leaves it as it
-	// is for project.init, and clears it for project.profile.
+	// is for environment.init, and clears it for environment.profile.
 	Profile string `json:"profile,omitempty"`
-	// GitHub is the account its boxes use. Empty lets project.init pick one that
-	// can push, for a new project, and is none for project.github.
+	// GitHub is the account its boxes use. Empty lets environment.init pick one that
+	// can push, for a new environment, and is none for environment.github.
 	GitHub string `json:"github,omitempty"`
 }
 
 // TemplateRmParams names a template version to remove. Force removes one that
 // boxes were forked from.
 type TemplateRmParams struct {
-	Project string `json:"project"`
-	Version int    `json:"version"`
-	Force   bool   `json:"force,omitempty"`
+	Environment string `json:"environment"`
+	Version     int    `json:"version"`
+	Force       bool   `json:"force,omitempty"`
 }
 
 // UserLayer is the part of the user layer synced from a laptop: no secrets.
@@ -923,7 +983,7 @@ type ProfileParams struct {
 
 // GitHubAccount is a GitHub account hutchd is signed in to, known by its
 // username. GitName and GitEmail are its boxes' commit identity, and Profile,
-// when set, the credential profile its projects take.
+// when set, the credential profile its environments take.
 type GitHubAccount struct {
 	Login    string    `json:"login"`
 	Main     bool      `json:"main,omitempty"`
@@ -934,13 +994,13 @@ type GitHubAccount struct {
 	Updated  time.Time `json:"updated"` // its last sign-in
 }
 
-// GitHubAccounts is every account; boxes without a project use Main.
+// GitHubAccounts is every account; boxes without an environment use Main.
 type GitHubAccounts struct {
 	Main     string          `json:"main"`
 	Accounts []GitHubAccount `json:"accounts"`
 }
 
-// GitHubSignIn is the account a sign-in was for, and the projects without an
+// GitHubSignIn is the account a sign-in was for, and the environments without an
 // account that it linked.
 type GitHubSignIn struct {
 	GitHubAccount
@@ -977,7 +1037,7 @@ type AuthEntry struct {
 	Detail    string    `json:"detail,omitempty"`
 	// Account is the sign-in's account label or the API key's masked suffix.
 	Account string `json:"account,omitempty"`
-	// Linked is the projects a sign-in to GitHub (gh) linked to the account.
+	// Linked is the environments a sign-in to GitHub (gh) linked to the account.
 	Linked []string `json:"linked,omitempty"`
 }
 
@@ -1065,15 +1125,15 @@ type MCPServer struct {
 	EnvNames    []string        `json:"env_names,omitempty"`
 	KeyHosts    []string        `json:"key_hosts,omitempty"`
 	KeyHeaders  []string        `json:"key_headers,omitempty"`
-	Project     string          `json:"project,omitempty"`
+	Environment string          `json:"environment,omitempty"`
 	SignIn      *MCPOAuthSignIn `json:"sign_in,omitempty"`
 	Created     time.Time       `json:"created,omitempty"`
 	Updated     time.Time       `json:"updated,omitempty"`
 }
 
 type MCPListParams struct {
-	Profile string `json:"profile,omitempty"`
-	Project string `json:"project,omitempty"`
+	Profile     string `json:"profile,omitempty"`
+	Environment string `json:"environment,omitempty"`
 }
 
 type MCPListResult struct {
@@ -1085,17 +1145,17 @@ type MCPListResult struct {
 // when sent, replace the saved secrets, and a name sent with a blank value keeps its saved value;
 // left out, they're kept.
 type MCPPutParams struct {
-	Profile    string            `json:"profile,omitempty"`
-	Name       string            `json:"name"`
-	Transport  string            `json:"transport,omitempty"` // http (default for url), sse, or stdio (default for command)
-	URL        string            `json:"url,omitempty"`
-	Command    string            `json:"command,omitempty"`
-	Args       []string          `json:"args,omitempty"`
-	Headers    map[string]string `json:"headers,omitempty"`
-	Env        map[string]string `json:"env,omitempty"`
-	KeyHosts   []string          `json:"key_hosts,omitempty"`
-	KeyHeaders []string          `json:"key_headers,omitempty"`
-	Project    string            `json:"project,omitempty"`
+	Profile     string            `json:"profile,omitempty"`
+	Name        string            `json:"name"`
+	Transport   string            `json:"transport,omitempty"` // http (default for url), sse, or stdio (default for command)
+	URL         string            `json:"url,omitempty"`
+	Command     string            `json:"command,omitempty"`
+	Args        []string          `json:"args,omitempty"`
+	Headers     map[string]string `json:"headers,omitempty"`
+	Env         map[string]string `json:"env,omitempty"`
+	KeyHosts    []string          `json:"key_hosts,omitempty"`
+	KeyHeaders  []string          `json:"key_headers,omitempty"`
+	Environment string            `json:"environment,omitempty"`
 }
 
 type MCPRmParams struct {
@@ -1129,11 +1189,11 @@ type MCPFoundResult struct {
 }
 
 type MCPPromoteParams struct {
-	Profile string `json:"profile,omitempty"`
-	Agent   string `json:"agent"`
-	Name    string `json:"name"`
-	File    string `json:"file,omitempty"`
-	Project string `json:"project,omitempty"`
+	Profile     string `json:"profile,omitempty"`
+	Agent       string `json:"agent"`
+	Name        string `json:"name"`
+	File        string `json:"file,omitempty"`
+	Environment string `json:"environment,omitempty"`
 }
 
 type MCPPromoteResult struct {
@@ -1384,7 +1444,7 @@ const (
 	ThreadWorking ThreadStatus = "working"
 	ThreadWaiting ThreadStatus = "waiting"
 	ThreadExited  ThreadStatus = "exited"
-	// ThreadVerifying: the agent's turn ended and hutchd runs the project's
+	// ThreadVerifying: the agent's turn ended and hutchd runs the environment's
 	// verify.sh before telling you; the server sets it, the box never reports it.
 	ThreadVerifying ThreadStatus = "verifying"
 )
@@ -1704,10 +1764,10 @@ func GVisorClass(class string) bool { return strings.Contains(class, "/gvisor-")
 // FirecrackerClass reports whether class is a Firecracker snapshot class.
 func FirecrackerClass(class string) bool { return strings.Contains(class, "/fc-") }
 
-// DefaultImage is the image projects without a Dockerfile use.
+// DefaultImage is the image environments without a Dockerfile use.
 const DefaultImage = "base"
 
-// DefaultImageRef is how a project's Dockerfile names the default image (FROM it).
+// DefaultImageRef is how an environment's Dockerfile names the default image (FROM it).
 // Builds on the machine take it from the machine's own copy, never a registry.
 const DefaultImageRef = "ghcr.io/mouizahmed/hutch-default"
 
@@ -1758,20 +1818,20 @@ type BootParams struct {
 	TTL string `json:"ttl,omitempty"`
 }
 
-// ForkParams forks Source, or with Project the project's newest template version,
+// ForkParams forks Source, or with Environment the environment's newest template version,
 // then checks out Base (empty: the repo's default branch) on branch hutch/<id>.
 type ForkParams struct {
-	// FromBox uses the running box's project template and copies its Git work.
-	FromBox string `json:"from_box,omitempty"`
-	Source  string `json:"source,omitempty"`
-	Project string `json:"project,omitempty"`
-	Base    string `json:"base,omitempty"`
-	ID      string `json:"id"`
-	Idle    Idle   `json:"idle"`
-	// Logins the box gets ("*": all), resolved from the project's grants.
+	// FromBox uses the running box's environment template and copies its Git work.
+	FromBox     string `json:"from_box,omitempty"`
+	Source      string `json:"source,omitempty"`
+	Environment string `json:"environment,omitempty"`
+	Base        string `json:"base,omitempty"`
+	ID          string `json:"id"`
+	Idle        Idle   `json:"idle"`
+	// Logins the box gets ("*": all), resolved from the environment's grants.
 	Credentials []string `json:"credentials,omitempty"`
 	// Profile is the credential profile they're in: empty keeps a fork's
-	// source's, or takes the project's, its GitHub account's, or the default.
+	// source's, or takes the environment's, its GitHub account's, or the default.
 	Profile string          `json:"profile,omitempty"`
 	Allow   []string        `json:"allow,omitempty"`
 	Egress  keys.EgressMode `json:"egress,omitempty"`
@@ -1783,9 +1843,9 @@ type ForkParams struct {
 	// worker cold boot the fork with its own hutch-guest when the version's
 	// snapshot holds an older guest protocol.
 	FreshGuest bool `json:"fresh_guest,omitempty"`
-	// With Project, Branch makes the box take over an existing branch at Commit
+	// With Environment, Branch makes the box take over an existing branch at Commit
 	// instead of starting hutch/<id> (hutch cloud), with Delta applied. With a
-	// Source in a project, it names the fork's new branch (default hutch/<id>).
+	// Source in an environment, it names the fork's new branch (default hutch/<id>).
 	Branch string `json:"branch,omitempty"`
 	Commit string `json:"commit,omitempty"`
 	Delta  *Delta `json:"delta,omitempty"`
@@ -1795,7 +1855,7 @@ type ForkParams struct {
 
 // Delta is local work a box starts with: commits origin lacks, as a bundle of
 // HEAD; staged and unstaged changes, as binary diffs; and untracked files, or a
-// whole directory outside a project, as a tar extracted into /workspace.
+// whole directory outside an environment, as a tar extracted into /workspace.
 type Delta struct {
 	Bundle   []byte `json:"bundle,omitempty"`
 	Staged   []byte `json:"staged,omitempty"`
@@ -1906,16 +1966,16 @@ type RunParams struct {
 
 // APIToken is a scoped bearer token for the HTTP/JSON API and MCP endpoint.
 type APIToken struct {
-	ID       string     `json:"id"`
-	Name     string     `json:"name"`
-	Scopes   []string   `json:"scopes"`
-	Boxes    []string   `json:"boxes,omitempty"`
-	Project  string     `json:"project,omitempty"`
-	Profiles []string   `json:"profiles,omitzero" doc:"Credential profiles whose logins the token may give boxes. Absent: every profile. Empty: none."`
-	Session  bool       `json:"session,omitempty"`
-	Created  time.Time  `json:"created"`
-	Expires  *time.Time `json:"expires,omitempty"`
-	LastUsed *time.Time `json:"last_used,omitempty"`
+	ID          string     `json:"id"`
+	Name        string     `json:"name"`
+	Scopes      []string   `json:"scopes"`
+	Boxes       []string   `json:"boxes,omitempty"`
+	Environment string     `json:"environment,omitempty"`
+	Profiles    []string   `json:"profiles,omitzero" doc:"Credential profiles whose logins the token may give boxes. Absent: every profile. Empty: none."`
+	Session     bool       `json:"session,omitempty"`
+	Created     time.Time  `json:"created"`
+	Expires     *time.Time `json:"expires,omitempty"`
+	LastUsed    *time.Time `json:"last_used,omitempty"`
 }
 
 // HasScope reports whether the token grants scope ("admin" implies all scopes).
@@ -1947,22 +2007,22 @@ func (t *APIToken) AllowsBox(boxID string) bool {
 	return false
 }
 
-// AllowsProject reports whether the token may access project (empty Project allows all).
-func (t *APIToken) AllowsProject(project string) bool {
+// AllowsEnvironment reports whether the token may access environment (empty Environment allows all).
+func (t *APIToken) AllowsEnvironment(environment string) bool {
 	if t == nil {
 		return false
 	}
-	if t.Project == "" {
+	if t.Environment == "" {
 		return true
 	}
-	return project != "" && t.Project == project
+	return environment != "" && t.Environment == environment
 }
 
 type TokenCreateParams struct {
-	Name    string   `json:"name"`
-	Scopes  []string `json:"scopes,omitempty" doc:"Token scopes: admin (implies all), boxes:read, boxes:write, exec, run, events, logins. Without admin, granting box logins requires logins and an explicit credentials list."`
-	Boxes   []string `json:"boxes,omitempty"`
-	Project string   `json:"project,omitempty" doc:"Optional project slug or canonical repo (host/owner/repo); restricts the token to that project's boxes, snapshots, and events."`
+	Name        string   `json:"name"`
+	Scopes      []string `json:"scopes,omitempty" doc:"Token scopes: admin (implies all), boxes:read, boxes:write, exec, run, events, logins. Without admin, granting box logins requires logins and an explicit credentials list."`
+	Boxes       []string `json:"boxes,omitempty"`
+	Environment string   `json:"environment,omitempty" doc:"Optional environment slug or canonical repo (host/owner/repo); restricts the token to that environment's boxes, snapshots, and events."`
 	// Profiles: nil allows every credential profile, and empty none.
 	Profiles []string `json:"profiles,omitzero" doc:"Optional credential profiles whose logins the token may give boxes; unset allows every profile, and [] none. Not for admin tokens."`
 	TTL      string   `json:"ttl,omitempty"`
@@ -2093,19 +2153,19 @@ type NetworkParams struct {
 }
 
 type Snapshot struct {
-	ID         string    `json:"id"`
-	Kind       string    `json:"kind"` // "sleep", "checkpoint", "template"
-	Box        string    `json:"box,omitempty"`
-	Project    string    `json:"project,omitempty"`
-	Generation int       `json:"generation"`
-	Branch     string    `json:"branch,omitempty"`
-	Created    time.Time `json:"created"`
-	Class      string    `json:"class,omitempty"`
-	Worker     string    `json:"worker,omitempty"`
-	Local      bool      `json:"local"`
-	Bucket     string    `json:"bucket"` // "uploaded", "pending", "none"
-	VCPUs      int       `json:"vcpus,omitempty"`
-	MemMiB     int       `json:"mem_mib,omitempty"`
+	ID          string    `json:"id"`
+	Kind        string    `json:"kind"` // "sleep", "checkpoint", "template"
+	Box         string    `json:"box,omitempty"`
+	Environment string    `json:"environment,omitempty"`
+	Generation  int       `json:"generation"`
+	Branch      string    `json:"branch,omitempty"`
+	Created     time.Time `json:"created"`
+	Class       string    `json:"class,omitempty"`
+	Worker      string    `json:"worker,omitempty"`
+	Local       bool      `json:"local"`
+	Bucket      string    `json:"bucket"` // "uploaded", "pending", "none"
+	VCPUs       int       `json:"vcpus,omitempty"`
+	MemMiB      int       `json:"mem_mib,omitempty"`
 }
 
 // NotifyTestResult is the outcome of a test notification: notify.command, when

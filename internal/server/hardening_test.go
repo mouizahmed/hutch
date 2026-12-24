@@ -22,11 +22,11 @@ func TestBuildBoxRefusesNonTemplateBox(t *testing.T) {
 	if err := s.store.ensureWorker("w-1", "w-1"); err != nil {
 		t.Fatal(err)
 	}
-	proj, err := s.store.addProject("github.com/me/demo", "demo")
+	environment, err := s.store.addTestEnvironment("github.com/me/demo", "demo")
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := templateBoxID(proj)
+	id := templateBoxID(environment)
 	if err := s.store.putBox(api.Box{
 		ID:      id,
 		Worker:  "w-1",
@@ -36,13 +36,13 @@ func TestBuildBoxRefusesNonTemplateBox(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Kind == "" (regular user box), NOT api.BoxTemplate.
-	if err := s.store.putMeta(id, boxMeta{project: proj.ID, kind: ""}); err != nil {
+	if err := s.store.putMeta(id, boxMeta{environment: environment.ID, kind: ""}); err != nil {
 		t.Fatal(err)
 	}
 
 	var out bytes.Buffer
-	_, err = s.buildBox(context.Background(), proj, api.TemplateParams{
-		Project:      proj.ID,
+	_, err = s.buildBox(context.Background(), environment, api.TemplateParams{
+		Environment:  environment.ID,
 		BuildTimeout: time.Minute,
 	}, id, &out, io.Discard, false)
 	if err == nil || !strings.Contains(err.Error(), "not a template box") {
@@ -106,13 +106,13 @@ func TestSecretsPutRejectsDuplicatePaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	proj, err := s.store.addProject("github.com/me/sec", "sec")
+	environment, err := s.store.addTestEnvironment("github.com/me/sec", "sec")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	dupParams, err := json.Marshal(api.Secrets{
-		Project: proj.ID,
+		Environment: environment.ID,
 		Files: []guestproto.File{
 			{Path: ".env", Data: []byte("A=1")},
 			{Path: ".env", Data: []byte("A=2")},
@@ -126,7 +126,7 @@ func TestSecretsPutRejectsDuplicatePaths(t *testing.T) {
 	}
 
 	okParams, err := json.Marshal(api.Secrets{
-		Project: proj.ID,
+		Environment: environment.ID,
 		Files: []guestproto.File{
 			{Path: ".env", Data: []byte("A=1")},
 			{Path: ".env.local", Data: []byte("B=2")},
@@ -138,9 +138,9 @@ func TestSecretsPutRejectsDuplicatePaths(t *testing.T) {
 	if _, err := s.secretsPut(context.Background(), okParams, nil); err != nil {
 		t.Fatalf("unique paths failed: %v", err)
 	}
-	files, _, err := s.projectSecretFiles(proj.ID)
+	files, _, err := s.environmentSecretFiles(environment.ID)
 	if err != nil || len(files) != 2 {
-		t.Fatalf("projectSecretFiles: got %d files, err=%v", len(files), err)
+		t.Fatalf("environmentSecretFiles: got %d files, err=%v", len(files), err)
 	}
 }
 

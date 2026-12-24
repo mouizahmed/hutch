@@ -40,17 +40,17 @@ func TestHTTPBucket(t *testing.T) {
 			t.Fatalf("%s token GET /v1/bucket = %d, want 403", scope, resp.StatusCode)
 		}
 	}
-	if _, err := s.store.addProject("github.com/acme/alpha", "alpha"); err != nil {
+	if _, err := s.store.addTestEnvironment("github.com/acme/alpha", "alpha"); err != nil {
 		t.Fatal(err)
 	}
-	projTok, err := s.createToken(api.TokenCreateParams{Name: "proj", Scopes: []string{"boxes:read", "boxes:write"}, Project: "alpha"})
+	projTok, err := s.createToken(api.TokenCreateParams{Name: "environment", Scopes: []string{"boxes:read", "boxes:write"}, Environment: "alpha"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp = doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/bucket", projTok.Secret, nil)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("project-scoped token GET /v1/bucket = %d, want 403", resp.StatusCode)
+		t.Fatalf("environment-scoped token GET /v1/bucket = %d, want 403", resp.StatusCode)
 	}
 
 	// Without a bucket configured, the response reports unconfigured with a warning.
@@ -143,7 +143,7 @@ func TestHTTPBucket(t *testing.T) {
 	// Recording a snapshot upload advances last_upload.
 	prevUpload := *locked.LastUpload
 	time.Sleep(15 * time.Millisecond)
-	if err := s.recordSnapshot(t.Context(), &api.Store{Project: "p1", Prefix: "projects/p1/boxes/b1"}, "1.1", 1); err != nil {
+	if err := s.recordSnapshot(t.Context(), &api.Store{Environment: "p1", Prefix: "environments/p1/boxes/b1"}, "1.1", 1); err != nil {
 		t.Fatal(err)
 	}
 	resp = doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/bucket", admin, nil)

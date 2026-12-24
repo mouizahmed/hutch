@@ -80,7 +80,7 @@ func TestLeadBucket(t *testing.T) {
 			lead := &fakeLead{s3: s3, creates: creates, calls: map[string]int{}}
 			ctx := t.Context()
 			k := durable.NewKey()
-			store := &api.Store{Project: "p", Prefix: "projects/x/boxes/web", Owner: "1.2"}
+			store := &api.Store{Environment: "p", Prefix: "environments/x/boxes/web", Owner: "1.2"}
 			up := &durable.Store{Bucket: newLeadBucket(lead.call, "web", store)}
 
 			data := bytes.Repeat([]byte("hutch!!!"), (3*durable.ChunkSize+800)/8) // four chunks

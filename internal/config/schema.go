@@ -18,12 +18,12 @@ const (
 	Default Layer = iota
 	Machine
 	User
-	Project
+	Environment
 	Flag
 )
 
 func (l Layer) String() string {
-	return [...]string{"default", "machine", "user", "project", "flag"}[l]
+	return [...]string{"default", "machine", "user", "environment", "flag"}[l]
 }
 
 type Kind int
@@ -51,8 +51,8 @@ type Key struct {
 	Layers   []Layer
 	Enum     []string // for Enum; least to most permissive for request keys
 	Min, Max string   // inclusive bounds, written like values
-	// Request keys from a project only take effect up to the user's own value plus
-	// what the user granted that project.
+	// Request keys from an environment only take effect up to the user's own value plus
+	// what the user granted that environment.
 	Request bool
 	Doc     string
 	// Check, when set, vets the parsed value further.
@@ -63,68 +63,68 @@ type Key struct {
 }
 
 var (
-	machine     = []Layer{Machine}
-	user        = []Layer{User}
-	project     = []Layer{Project}
-	userProject = []Layer{User, Project}
-	machineUser = []Layer{Machine, User}
+	machine         = []Layer{Machine}
+	user            = []Layer{User}
+	environment     = []Layer{Environment}
+	userEnvironment = []Layer{User, Environment}
+	machineUser     = []Layer{Machine, User}
 )
 
 // Keys is the one schema for every layer.
 var Keys = []*Key{
 	{Path: "machine", Kind: String, Layers: user,
 		Doc: "your machine's SSH target, like me@hetzner (set by hutch setup or join); kept on each computer, never synced"},
-	{Path: "default_agent", Kind: String, Layers: project,
-		Doc: "agent for the project's new threads without --agent or --cmd (empty: the credential profile's default agent)"},
-	{Path: "agents", Kind: List, Layers: userProject,
+	{Path: "default_agent", Kind: String, Layers: environment,
+		Doc: "agent for the environment's new threads without --agent or --cmd (empty: the credential profile's default agent)"},
+	{Path: "agents", Kind: List, Layers: userEnvironment,
 		Doc: "agents to install into templates (empty: every built-in agent)"},
 
-	{Path: "size.cpu", Kind: Int, Default: int64(4), Min: "1", Max: "64", Layers: project,
+	{Path: "size.cpu", Kind: Int, Default: int64(4), Min: "1", Max: "64", Layers: environment,
 		Doc: "vCPUs of every new box"},
-	{Path: "size.memory", Kind: Size, Default: "8G", Min: "1G", Max: "512G", Layers: project,
+	{Path: "size.memory", Kind: Size, Default: "8G", Min: "1G", Max: "512G", Layers: environment,
 		Doc: "memory of every new box"},
-	{Path: "disk.size", Kind: Size, Default: "50G", Min: "8G", Max: "16T", Layers: project,
+	{Path: "disk.size", Kind: Size, Default: "50G", Min: "8G", Max: "16T", Layers: environment,
 		Doc: "disk of every new box (sparse)"},
-	{Path: "idle_timeout", Kind: Duration, Default: "10m", Min: "1m", Max: "7d", Layers: project,
+	{Path: "idle_timeout", Kind: Duration, Default: "10m", Min: "1m", Max: "7d", Layers: environment,
 		Doc: "a box sleeps after this long without activity"},
-	{Path: "idle.cpu_threshold", Kind: Percent, Default: "5%", Min: "0%", Max: "100%", Layers: project,
+	{Path: "idle.cpu_threshold", Kind: Percent, Default: "5%", Min: "0%", Max: "100%", Layers: environment,
 		Doc: "CPU use of a box's vCPUs above which it counts as active"},
-	{Path: "base", Kind: String, Layers: project,
+	{Path: "base", Kind: String, Layers: environment,
 		Doc: "branch new boxes start from; empty means the repo's default branch"},
 
-	{Path: "verify.attempts", Kind: Int, Default: int64(3), Min: "0", Max: "20", Layers: userProject,
+	{Path: "verify.attempts", Kind: Int, Default: int64(3), Min: "0", Max: "20", Layers: userEnvironment,
 		Doc: "when an agent finishes a turn unwatched, a failure of .hutch/verify.sh or of its pull request's checks goes back to the agent, this many times in all before you're told; 0 turns it off"},
-	{Path: "verify.timeout", Kind: Duration, Default: "10m", Min: "10s", Max: "2h", Layers: userProject,
+	{Path: "verify.timeout", Kind: Duration, Default: "10m", Min: "10s", Max: "2h", Layers: userEnvironment,
 		Doc: "how long verify.sh may run after an agent's turn before it counts as failed"},
-	{Path: "verify.ci", Kind: Bool, Default: true, Layers: userProject,
+	{Path: "verify.ci", Kind: Bool, Default: true, Layers: userEnvironment,
 		Doc: "after verify.sh, wait for the checks of the branch's open pull request (through gh in the box) and send a failure back to the agent, from the same verify.attempts"},
-	{Path: "verify.ci_timeout", Kind: Duration, Default: "30m", Min: "1m", Max: "6h", Layers: userProject,
+	{Path: "verify.ci_timeout", Kind: Duration, Default: "30m", Min: "1m", Max: "6h", Layers: userEnvironment,
 		Doc: "how long a round waits for a pull request's checks to finish before telling you they're still running"},
 
-	{Path: "autonomy", Kind: Enum, Enum: []string{"ask", "full"}, Default: "full", Layers: userProject, Request: true,
+	{Path: "autonomy", Kind: Enum, Enum: []string{"ask", "full"}, Default: "full", Layers: userEnvironment, Request: true,
 		Doc: "full: agents run without asking for permission; ask: they ask"},
-	{Path: "credentials", Kind: List, Default: []any{"*"}, Layers: userProject, Request: true,
+	{Path: "credentials", Kind: List, Default: []any{"*"}, Layers: userEnvironment, Request: true,
 		Doc: "logins boxes get; * means all of them"},
 	{Path: "mcp_hosts.*", Kind: List, Layers: user,
 		Doc: "hosts an MCP server that runs in the box (by its name) uses its keys with: boxes get placeholders for them, swapped toward these hosts only"},
 	{Path: "mcp_headers.*", Kind: List, Layers: user,
 		Doc: "HTTP header names a local MCP server (by its name) sends its keys in, besides Authorization and X-Api-Key: placeholders are swapped in these headers toward the server's hosts"},
-	{Path: "network.allow", Kind: List, Layers: project, Request: true,
+	{Path: "network.allow", Kind: List, Layers: environment, Request: true,
 		Doc: "private targets (host:port) boxes may reach"},
-	{Path: "network.egress", Kind: Enum, Enum: []string{"allowlist", "deny", "open"}, Default: "open", Layers: userProject, Request: true,
+	{Path: "network.egress", Kind: Enum, Enum: []string{"allowlist", "deny", "open"}, Default: "open", Layers: userEnvironment, Request: true,
 		Doc: "open: any public address; allowlist: direct outbound traffic is dropped and HTTPS proxy allows only network.domains, granted login hosts, and network.allow; deny: only granted login hosts and network.allow"},
-	{Path: "network.domains", Kind: List, Layers: project,
+	{Path: "network.domains", Kind: List, Layers: environment,
 		Doc: "DNS domains (and subdomains, e.g. proxy.golang.org or *.npmjs.org) boxes may reach when network.egress = \"allowlist\""},
 
-	{Path: "template.build_timeout", Kind: Duration, Default: "1h", Min: "1m", Max: "24h", Layers: project,
+	{Path: "template.build_timeout", Kind: Duration, Default: "1h", Min: "1m", Max: "24h", Layers: environment,
 		Doc: "a template build that runs longer fails"},
-	{Path: "template.quiet_timeout", Kind: Duration, Default: "2m", Min: "1s", Max: "1h", Layers: project,
+	{Path: "template.quiet_timeout", Kind: Duration, Default: "2m", Min: "1s", Max: "1h", Layers: environment,
 		Doc: "how long a snapshot waits for the services in .hutch/services to be up"},
-	{Path: "image", Kind: String, Layers: project,
+	{Path: "image", Kind: String, Layers: environment,
 		Doc: "a published image (like node:22) the template is built from, instead of .hutch/Dockerfile"},
 
 	{Path: "retention.template_versions", Kind: Int, Default: int64(2), Min: "1", Max: "100", Layers: machine,
-		Doc: "template versions kept per project, besides those boxes were forked from"},
+		Doc: "template versions kept per environment, besides those boxes were forked from"},
 	{Path: "machine.memory_margin", Kind: Percent, Default: "10%", Min: "0%", Max: "50%", Layers: machine,
 		Doc: "RAM held back for the host"},
 	{Path: "machine.overcommit", Kind: Float, Default: 1.0, Min: "1", Max: "4", Layers: machine,
@@ -206,7 +206,7 @@ var Keys = []*Key{
 	{Path: "keys.identity_renew", Kind: Duration, Default: "1m", Min: "0s", Max: "4m", Layers: machine,
 		Doc: "a box's identity token from the lead is renewed this long before it expires (it lasts five minutes)"},
 	{Path: "keys.identity_hosts", Kind: List, Layers: user,
-		Doc: "exact HTTPS hosts that receive X-Hutch-Identity, a signed five-minute JWT naming the calling box and project"},
+		Doc: "exact HTTPS hosts that receive X-Hutch-Identity, a signed five-minute JWT naming the calling box and environment"},
 	{Path: "threads.echo_window", Kind: Duration, Default: "1s", Min: "0s", Max: "1m", Layers: machine,
 		Doc: "output this soon after you type in a thread is your typing echoed, not the thread working"},
 	{Path: "threads.working_window", Kind: Duration, Default: "5s", Min: "1s", Max: "10m", Layers: machine,
@@ -240,10 +240,10 @@ var Keys = []*Key{
 		Doc: "a box awake this long without a break is put to sleep, even mid-task (the machine's value caps yours)"},
 	{Path: "schedules.*.cron", Kind: Cron, Layers: user,
 		Doc: "when the lead starts this scheduled task: a five-field cron expression (minute hour day-of-month month day-of-week) or a macro like @daily, in the lead's local time"},
-	{Path: "schedules.*.project", Kind: String, Layers: user,
-		Doc: "the project a scheduled task's box starts from, as hutch project lists it, like github.com/me/repo"},
+	{Path: "schedules.*.environment", Kind: String, Layers: user,
+		Doc: "the environment a scheduled task's box starts from, as hutch env lists it, like github.com/me/repo"},
 	{Path: "schedules.*.agent", Kind: String, Layers: user,
-		Doc: "the agent a scheduled task runs (default: the default agent of the project's credential profile)"},
+		Doc: "the agent a scheduled task runs (default: the default agent of the environment's credential profile)"},
 	{Path: "schedules.*.prompt", Kind: String, Layers: user,
 		Doc: "what a scheduled task's agent is asked to do"},
 	{Path: "notify.command", Kind: String, Layers: user,
@@ -264,7 +264,7 @@ func init() {
 			continue
 		}
 		Keys = append(Keys, &Key{Path: "grants.*." + k.Path, Kind: k.Kind, Enum: k.Enum, Layers: user,
-			Doc: "granted to this project: " + k.Doc})
+			Doc: "granted to this environment: " + k.Doc})
 	}
 	exactKeys = make(map[string]*Key, len(Keys))
 	for _, k := range Keys {

@@ -111,13 +111,13 @@ func TestExpiredBoxesAreRemoved(t *testing.T) {
 		if err := s.store.putBox(api.Box{ID: id, Worker: "w1", State: state, Class: "intel", Created: time.Now().UTC()}); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.store.putMeta(id, boxMeta{project: "p", kind: api.BoxWork, uid: "b-" + id}); err != nil {
+		if err := s.store.putMeta(id, boxMeta{environment: "p", kind: api.BoxWork, uid: "b-" + id}); err != nil {
 			t.Fatal(err)
 		}
 		store := s.boxStore("p", "b-"+id, "")
 		prefixes[id] = store.Prefix
 		m := &durable.Manifest{Created: time.Now(), Files: map[string]*durable.File{}}
-		if err := (&durable.Store{Bucket: mem}).PutManifest(t.Context(), s.master.ProjectKey("p"), durable.ManifestName(store.Prefix, "", 1), m); err != nil {
+		if err := (&durable.Store{Bucket: mem}).PutManifest(t.Context(), s.master.EnvironmentKey("p"), durable.ManifestName(store.Prefix, "", 1), m); err != nil {
 			t.Fatal(err)
 		}
 		if expires != nil {

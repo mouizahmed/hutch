@@ -190,7 +190,7 @@ func OpenManifest(k Key, name string, sealed []byte) (*Manifest, error) {
 	return &m, nil
 }
 
-// PutObject and GetObject store one small sealed object, like a project's name record.
+// PutObject and GetObject store one small sealed object, like an environment's name record.
 func (s *Store) PutObject(ctx context.Context, k Key, name string, data []byte) error {
 	return s.Bucket.Put(ctx, name, k.Seal(name, data), false)
 }

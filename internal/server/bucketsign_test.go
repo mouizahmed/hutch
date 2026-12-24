@@ -16,7 +16,7 @@ import (
 
 // bucketServer is a server leading two linked workers, w-a and w-b, over a fake
 // S3 bucket that checks presigned requests' signatures. Box web (owner 1.2) is
-// on w-a and box api (owner 1.3) on w-b, both in project p.
+// on w-a and box api (owner 1.3) on w-b, both in environment p.
 func bucketServer(t *testing.T) (*Server, *bucket.FakeS3) {
 	t.Helper()
 	s, err := New(Config{Dir: t.TempDir()})
@@ -37,13 +37,13 @@ func bucketServer(t *testing.T) (*Server, *bucket.FakeS3) {
 		if err := s.store.ensureWorker(id, id); err != nil {
 			t.Fatal(err)
 		}
-		s.workers[id] = &workerConn{id: id, projects: map[string]bool{"p": true}}
+		s.workers[id] = &workerConn{id: id, environments: map[string]bool{"p": true}}
 	}
 	for _, box := range []struct{ id, worker, owner string }{{"web", "w-a", "1.2"}, {"api", "w-b", "1.3"}} {
 		if err := s.store.putBox(api.Box{ID: box.id, Worker: box.worker, State: "running", Created: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.store.putMeta(box.id, boxMeta{project: "p", uid: "b-" + box.id}); err != nil {
+		if err := s.store.putMeta(box.id, boxMeta{environment: "p", uid: "b-" + box.id}); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.store.setOwner(box.id, box.owner); err != nil {
@@ -96,7 +96,7 @@ func TestBucketSign(t *testing.T) {
 	s, fake := bucketServer(t)
 	ctx := t.Context()
 	web := s.boxStore("p", "b-web", "1.2")
-	k := s.master.ProjectKey("p")
+	k := s.master.EnvironmentKey("p")
 	plain := []byte("chunk contents")
 	id := k.ChunkID(plain)
 	sealed := k.Seal(id, plain) // OpenChunk needs zstd, not needed to test the PUT itself
@@ -141,14 +141,14 @@ func TestBucketSign(t *testing.T) {
 		"not a chunk":           {"w-a", api.BucketSignParams{Box: "web", Store: web, Put: []string{"../server/master"}}},
 		"the server's master":   {"w-a", api.BucketSignParams{Get: []string{"server/master"}}},
 		"lead records":          {"w-a", api.BucketSignParams{Get: []string{"lead/00000000000000000001"}}},
-		"another project":       {"w-a", api.BucketSignParams{Get: []string{s.projectPrefix("q") + "/boxes/x/0000000001"}}},
+		"another environment":   {"w-a", api.BucketSignParams{Get: []string{s.environmentPrefix("q") + "/boxes/x/0000000001"}}},
 	} {
 		if _, err := s.bucketSign(ctx, tc.worker, tc.p); err == nil {
 			t.Errorf("%s: signed", name)
 		}
 	}
 	if u, err := s.bucketSign(ctx, "w-b", api.BucketSignParams{Get: []string{durable.ChunkKey(id), web.Prefix + "/1.2-0000000001"}}); err != nil || len(u.Gets) != 2 || len(u.Puts) != 0 {
-		t.Fatalf("reads of the project's chunks and snapshots: %+v %v", u, err)
+		t.Fatalf("reads of the environment's chunks and snapshots: %+v %v", u, err)
 	}
 }
 
@@ -156,7 +156,7 @@ func TestBucketPut(t *testing.T) {
 	s, fake := bucketServer(t)
 	ctx := t.Context()
 	web := s.boxStore("p", "b-web", "1.2")
-	k := s.master.ProjectKey("p")
+	k := s.master.EnvironmentKey("p")
 	st := &durable.Store{Bucket: fake}
 	f, _, err := st.PutFile(ctx, k, bytes.NewReader([]byte("disk")), 4, nil, nil)
 	if err != nil {
@@ -180,8 +180,8 @@ func TestBucketPut(t *testing.T) {
 		"another box's name":   {Box: "web", Store: *web, Key: durable.ManifestName(s.boxStore("p", "b-api", "1.3").Prefix, "1.3", 1), Data: good},
 		"a lower owner's name": {Box: "web", Store: *web, Key: durable.ManifestName(web.Prefix, "1.1", 1), Data: good},
 		"a box it doesn't own": {Box: "api", Store: *apiStore, Key: apiName, Data: manifest(k, apiName, map[string]*durable.File{"rootfs.ext4": f})},
-		"another project's key": {Box: "web", Store: *web, Key: name,
-			Data: manifest(s.master.ProjectKey("q"), name, map[string]*durable.File{"rootfs.ext4": f})},
+		"another environment's key": {Box: "web", Store: *web, Key: name,
+			Data: manifest(s.master.EnvironmentKey("q"), name, map[string]*durable.File{"rootfs.ext4": f})},
 		"a missing chunk": {Box: "web", Store: *web, Key: name, Data: manifest(k, name, map[string]*durable.File{"rootfs.ext4": missing})},
 		"a forged chunk":  {Box: "web", Store: *web, Key: durable.ChunkKey(strings.Repeat("cd", 32)), Data: []byte("not sealed")},
 	} {
@@ -264,7 +264,7 @@ func TestChunkGuard(t *testing.T) {
 	// being written with it.
 	s, fake := bucketServer(t)
 	ctx := t.Context()
-	k := s.master.ProjectKey("p")
+	k := s.master.EnvironmentKey("p")
 	fake.Now = func() time.Time { return time.Now().Add(-72 * time.Hour) }
 	f, _, err := (&durable.Store{Bucket: fake}).PutFile(ctx, k, bytes.NewReader([]byte("old")), 3, nil, nil)
 	fake.Now = nil
@@ -366,8 +366,8 @@ func TestBucketChecks(t *testing.T) {
 	}
 }
 
-// A manifest under a prefix with no project record doesn't stop GC. One no
-// project or box of the lead's is stored under is deleted and its chunks
+// A manifest under a prefix with no environment record doesn't stop GC. One no
+// environment or box of the lead's is stored under is deleted and its chunks
 // collected; one of a namespace the lead still has is kept, and its record
 // written again (HUTCH-183).
 func TestGCUnrecordedManifest(t *testing.T) {
@@ -376,22 +376,22 @@ func TestGCUnrecordedManifest(t *testing.T) {
 	st := &durable.Store{Bucket: fake}
 	put := func(ns, uid, data string) (name, chunk string) {
 		t.Helper()
-		k := s.master.ProjectKey(ns)
+		k := s.master.EnvironmentKey(ns)
 		fake.Now = func() time.Time { return time.Now().Add(-72 * time.Hour) }
 		f, _, err := st.PutFile(ctx, k, bytes.NewReader([]byte(data)), int64(len(data)), nil, nil)
 		fake.Now = nil
 		if err != nil {
 			t.Fatal(err)
 		}
-		name = durable.ManifestName(s.projectPrefix(ns)+"/boxes/"+uid, "1.1", 1)
+		name = durable.ManifestName(s.environmentPrefix(ns)+"/boxes/"+uid, "1.1", 1)
 		if err := st.PutManifest(ctx, k, name, &durable.Manifest{Files: map[string]*durable.File{"rootfs.ext4": f}}); err != nil {
 			t.Fatal(err)
 		}
 		return name, durable.ChunkKey(f.Chunks[0])
 	}
-	// Left behind by a box outside a project, removed while it uploaded.
+	// Left behind by a box outside an environment, removed while it uploaded.
 	gone, goneChunk := put(storageNS("", "b-gone"), "b-gone", "removed box")
-	// Box web's project, whose record is missing.
+	// Box web's environment, whose record is missing.
 	live, liveChunk := put("p", "b-web", "live box")
 
 	r, err := s.gc(ctx)
@@ -399,7 +399,7 @@ func TestGCUnrecordedManifest(t *testing.T) {
 		t.Fatalf("gc: %v", err)
 	}
 	if _, err := fake.Head(ctx, gone); !errors.Is(err, bucket.ErrNotFound) {
-		t.Fatalf("gc kept the manifest no project or box is stored under: %v", err)
+		t.Fatalf("gc kept the manifest no environment or box is stored under: %v", err)
 	}
 	if _, err := fake.Head(ctx, goneChunk); !errors.Is(err, bucket.ErrNotFound) {
 		t.Fatalf("gc kept the removed box's chunk: %v", err)
@@ -410,8 +410,8 @@ func TestGCUnrecordedManifest(t *testing.T) {
 	if _, err := fake.Head(ctx, liveChunk); err != nil {
 		t.Fatalf("gc deleted a live box's chunk: %v", err)
 	}
-	if id, err := st.GetObject(ctx, s.master.ServerKey(), s.projectPrefix("p")+"/id"); err != nil || string(id) != "p" {
-		t.Fatalf("project record not written again: %q %v", id, err)
+	if id, err := st.GetObject(ctx, s.master.ServerKey(), s.environmentPrefix("p")+"/id"); err != nil || string(id) != "p" {
+		t.Fatalf("environment record not written again: %q %v", id, err)
 	}
 	if r.Manifests != 1 || r.Deleted != 1 {
 		t.Fatalf("gc read %d manifests and deleted %d chunks, want 1 and 1", r.Manifests, r.Deleted)

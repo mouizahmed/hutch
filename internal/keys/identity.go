@@ -44,7 +44,7 @@ func IdentityPublic(seed []byte) (PublicIdentity, error) {
 	return PublicIdentity{Issuer: "urn:hutch:" + kid, Keys: []JWK{{Kty: "OKP", Crv: "Ed25519", Alg: "EdDSA", Use: "sig", Kid: kid, X: base64.RawURLEncoding.EncodeToString(pub)}}}, nil
 }
 
-func identityToken(seed []byte, box, project, host string, now time.Time) (string, error) {
+func identityToken(seed []byte, box, environment, host string, now time.Time) (string, error) {
 	pub, err := IdentityPublic(seed)
 	if err != nil {
 		return "", err
@@ -55,7 +55,7 @@ func identityToken(seed []byte, box, project, host string, now time.Time) (strin
 	}
 	header, _ := json.Marshal(map[string]string{"alg": "EdDSA", "typ": "JWT", "kid": pub.Keys[0].Kid})
 	claims, _ := json.Marshal(map[string]any{
-		"iss": pub.Issuer, "sub": box, "project": project, "aud": host,
+		"iss": pub.Issuer, "sub": box, "environment": environment, "aud": host,
 		"iat": now.Unix(), "nbf": now.Unix(), "exp": now.Add(identityTTL).Unix(),
 		"jti": base64.RawURLEncoding.EncodeToString(nonce),
 	})
@@ -89,7 +89,7 @@ func identityHost(hosts []string, host string) bool {
 func (p *Proxy) addIdentity(ctx context.Context, h http.Header, box, host string, now time.Time) error {
 	h.Del(IdentityHeader)
 	p.mu.Lock()
-	seed, project := p.table.IdentitySeed, p.table.Projects[box]
+	seed, environment := p.table.IdentitySeed, p.table.Environments[box]
 	enabled := p.identityOn(box, host)
 	key := [2]string{box, host}
 	cached, renew := p.identities[key], p.table.IdentityRenew
@@ -98,7 +98,7 @@ func (p *Proxy) addIdentity(ctx context.Context, h http.Header, box, host string
 		return nil
 	}
 	if p.Lead == nil {
-		token, err := identityToken(seed, box, project, host, now)
+		token, err := identityToken(seed, box, environment, host, now)
 		if err == nil {
 			h.Set(IdentityHeader, token)
 		}

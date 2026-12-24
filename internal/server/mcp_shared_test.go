@@ -155,33 +155,33 @@ func TestSharedMCPOAuthOmitsAuthFields(t *testing.T) {
 	}
 }
 
-func TestSharedMCPProjectScopeAndDuplicates(t *testing.T) {
+func TestSharedMCPEnvironmentScopeAndDuplicates(t *testing.T) {
 	s := newTestSharedMCPServer(t)
 	ctx := t.Context()
 
 	if _, err := s.mcpSharedPut(ctx, api.MCPPutParams{Name: "global", URL: "https://global.example/mcp"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.mcpSharedPut(ctx, api.MCPPutParams{Name: "scoped", URL: "https://scoped.example/mcp", Project: "proj-a"}); err != nil {
+	if _, err := s.mcpSharedPut(ctx, api.MCPPutParams{Name: "scoped", URL: "https://scoped.example/mcp", Environment: "environment-a"}); err != nil {
 		t.Fatal(err)
 	}
 
-	listA, err := s.mcpSharedList("default", "proj-a")
+	listA, err := s.mcpSharedList("default", "environment-a")
 	if err != nil || len(listA.Servers) != 2 {
-		t.Fatalf("proj-a list = %+v, err=%v", listA, err)
+		t.Fatalf("environment-a list = %+v, err=%v", listA, err)
 	}
-	listB, err := s.mcpSharedList("default", "proj-b")
+	listB, err := s.mcpSharedList("default", "environment-b")
 	if err != nil || len(listB.Servers) != 1 || listB.Servers[0].Name != "global" {
-		t.Fatalf("proj-b list = %+v, err=%v", listB, err)
+		t.Fatalf("environment-b list = %+v, err=%v", listB, err)
 	}
 
-	_, namesA, _ := s.sharedMCPFiles("default", "proj-a", agents.Builtin())
-	_, namesB, _ := s.sharedMCPFiles("default", "proj-b", agents.Builtin())
+	_, namesA, _ := s.sharedMCPFiles("default", "environment-a", agents.Builtin())
+	_, namesB, _ := s.sharedMCPFiles("default", "environment-b", agents.Builtin())
 	if !namesA["global"] || !namesA["scoped"] {
-		t.Fatalf("proj-a files names = %v", namesA)
+		t.Fatalf("environment-a files names = %v", namesA)
 	}
 	if !namesB["global"] || namesB["scoped"] {
-		t.Fatalf("proj-b files names = %v", namesB)
+		t.Fatalf("environment-b files names = %v", namesB)
 	}
 
 	// Duplicate detection and stripping.
@@ -294,8 +294,8 @@ func TestPushSharedMCPRemoveScopeLastAndSynced(t *testing.T) {
 	}
 	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "host", Online: true, CPUs: 4, MemMiB: 8192}, mux, rpc.Streams{})
 
-	// Running box in proj-b with default profile grant.
-	if err := s.store.putBox(api.Box{ID: "b1", Worker: "w1", State: api.BoxRunning, Project: "proj-b"}); err != nil {
+	// Running box in environment-b with default profile grant.
+	if err := s.store.putBox(api.Box{ID: "b1", Worker: "w1", State: api.BoxRunning, Environment: "environment-b"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.store.setBoxCredentials("b1", []string{"default:claude", "default:codex"}); err != nil {
@@ -373,8 +373,8 @@ func TestPushSharedMCPRemoveScopeLastAndSynced(t *testing.T) {
 		t.Fatalf("claude synced 'one' lost placeholder headers: %+v", claudeSynced)
 	}
 
-	// Scope change: restrict "two" to proj-a so proj-b deletes it.
-	if _, err := s.mcpSharedPut(ctx, api.MCPPutParams{Name: "two", URL: "https://two.example/mcp", Project: "proj-a"}); err != nil {
+	// Scope change: restrict "two" to environment-a so environment-b deletes it.
+	if _, err := s.mcpSharedPut(ctx, api.MCPPutParams{Name: "two", URL: "https://two.example/mcp", Environment: "environment-a"}); err != nil {
 		t.Fatal(err)
 	}
 	files = lastPush()
@@ -512,21 +512,21 @@ func TestSharedMCPPutBlankSecretKeepsSaved(t *testing.T) {
 	}
 }
 
-func TestSharedMCPProjectSlugReachesBoxes(t *testing.T) {
+func TestSharedMCPEnvironmentSlugReachesBoxes(t *testing.T) {
 	s := newTestSharedMCPServer(t)
 	ctx := t.Context()
-	proj, err := s.store.addProject("github.com/me/demo", "demo")
+	environment, err := s.store.addTestEnvironment("github.com/me/demo", "demo")
 	if err != nil {
 		t.Fatal(err)
 	}
-	saved, err := s.mcpSharedPut(ctx, api.MCPPutParams{Name: "x", URL: "https://x.example/mcp", Project: proj.Slug})
+	saved, err := s.mcpSharedPut(ctx, api.MCPPutParams{Name: "x", URL: "https://x.example/mcp", Environment: environment.Slug})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.Project != proj.ID {
-		t.Fatalf("project = %q, want %q", saved.Project, proj.ID)
+	if saved.Environment != environment.ID {
+		t.Fatalf("environment = %q, want %q", saved.Environment, environment.ID)
 	}
-	if _, names, err := s.sharedMCPFiles("default", proj.ID, agents.Builtin()); err != nil || !names["x"] {
-		t.Fatalf("box in %s gets %v, %v; want x", proj.ID, names, err)
+	if _, names, err := s.sharedMCPFiles("default", environment.ID, agents.Builtin()); err != nil || !names["x"] {
+		t.Fatalf("box in %s gets %v, %v; want x", environment.ID, names, err)
 	}
 }

@@ -2,7 +2,7 @@
 
 Every setting Hutch reads, generated from its schema. See [configuration](../configuration.md) for the layers, and how to set them.
 
-Durations are like `30s`, `10m`, `8h`, or `30d`. Sizes are like `512M`, `8G`, or `1T`. **Layers** are where a setting can be set: `machine` (`hutch config set --machine`, or `--on <machine>`), `user` (your config), and `project` (`.hutch/hutch.toml`). `hutch config explain` shows each setting's value for the current project, and where it comes from.
+Durations are like `30s`, `10m`, `8h`, or `30d`. Sizes are like `512M`, `8G`, or `1T`. **Layers** are where a setting can be set: `machine` (`hutch config set --machine`, or `--on <machine>`), `user` (your config), and `environment` (`.hutch/hutch.toml`). `hutch config explain` shows each setting's value for the current environment, and where it comes from.
 
 ## Boxes
 
@@ -10,36 +10,36 @@ Each box's size, and when it sleeps.
 
 | Setting | Default | Layers | |
 | --- | --- | --- | --- |
-| `default_agent` | none | project | Agent for the project's new threads without `--agent` or `--cmd` (empty: the credential profile's default agent). *text.* |
-| `agents` | none | user, project | Agents to install into templates (empty: every built-in agent). *list.* |
-| `size.cpu` | `4` | project | vCPUs of every new box. *whole number, 1 to 64.* |
-| `size.memory` | `8G` | project | Memory of every new box. *size, 1G to 512G.* |
-| `disk.size` | `50G` | project | Disk of every new box (sparse). *size, 8G to 16T.* |
-| `idle_timeout` | `10m` | project | A box sleeps after this long without activity. *duration, 1m to 7d.* |
-| `idle.cpu_threshold` | `5%` | project | CPU use of a box's vCPUs above which it counts as active. *percentage, 0% to 100%.* |
-| `base` | none | project | Branch new boxes start from; empty means the repo's default branch. *text.* |
+| `default_agent` | none | environment | Agent for the environment's new threads without `--agent` or `--cmd` (empty: the credential profile's default agent). *text.* |
+| `agents` | none | user, environment | Agents to install into templates (empty: every built-in agent). *list.* |
+| `size.cpu` | `4` | environment | vCPUs of every new box. *whole number, 1 to 64.* |
+| `size.memory` | `8G` | environment | Memory of every new box. *size, 1G to 512G.* |
+| `disk.size` | `50G` | environment | Disk of every new box (sparse). *size, 8G to 16T.* |
+| `idle_timeout` | `10m` | environment | A box sleeps after this long without activity. *duration, 1m to 7d.* |
+| `idle.cpu_threshold` | `5%` | environment | CPU use of a box's vCPUs above which it counts as active. *percentage, 0% to 100%.* |
+| `base` | none | environment | Branch new boxes start from; empty means the repo's default branch. *text.* |
 | `idle.check_interval` | `15s` | machine | How often the machine checks boxes for activity. *duration, 1s to 5m.* |
 | `limits.awake_boxes` | `8` | machine, user | Boxes awake at once; past it, boxes queue (the machine's value caps yours). *whole number, 0 to 10000.* |
 | `limits.box_max_awake` | `8h` | machine, user | A box awake this long without a break is put to sleep, even mid-task (the machine's value caps yours). *duration, 1m to 365d.* |
 
 ## Access
 
-What boxes may use. A project can only request these: see [grants](../configuration.md#grants).
+What boxes may use. An environment can only request these: see [grants](../configuration.md#grants).
 
 | Setting | Default | Layers | |
 | --- | --- | --- | --- |
-| `autonomy` | `full` | user, project (a request) | Full: agents run without asking for permission; ask: they ask. *one of `ask`, `full`.* |
-| `credentials` | `[*]` | user, project (a request) | Logins boxes get; * means all of them. *list.* |
+| `autonomy` | `full` | user, environment (a request) | Full: agents run without asking for permission; ask: they ask. *one of `ask`, `full`.* |
+| `credentials` | `[*]` | user, environment (a request) | Logins boxes get; * means all of them. *list.* |
 | `mcp_hosts.*` | none | user | Hosts an MCP server that runs in the box (by its name) uses its keys with: boxes get placeholders for them, swapped toward these hosts only. *list.* |
 | `mcp_headers.*` | none | user | HTTP header names a local MCP server (by its name) sends its keys in, besides Authorization and X-Api-Key: placeholders are swapped in these headers toward the server's hosts. *list.* |
-| `network.allow` | none | project (a request) | Private targets (host:port) boxes may reach. *list.* |
-| `network.egress` | `open` | user, project (a request) | Open: any public address; allowlist: direct outbound traffic is dropped and HTTPS proxy allows only network.domains, granted login hosts, and network.allow; deny: only granted login hosts and network.allow. *one of `allowlist`, `deny`, `open`.* |
-| `network.domains` | none | project | DNS domains (and subdomains, e.g. proxy.golang.org or *.npmjs.org) boxes may reach when network.egress = "allowlist". *list.* |
+| `network.allow` | none | environment (a request) | Private targets (host:port) boxes may reach. *list.* |
+| `network.egress` | `open` | user, environment (a request) | Open: any public address; allowlist: direct outbound traffic is dropped and HTTPS proxy allows only network.domains, granted login hosts, and network.allow; deny: only granted login hosts and network.allow. *one of `allowlist`, `deny`, `open`.* |
+| `network.domains` | none | environment | DNS domains (and subdomains, e.g. proxy.golang.org or *.npmjs.org) boxes may reach when network.egress = "allowlist". *list.* |
 | `keys.refresh_timeout` | `1m` | machine | How long a login refresh upstream, and storing its result, may take; it carries on when the box stops waiting. *duration, 5s to 10m.* |
 | `keys.placeholders_kept` | `20` | machine | A refreshed JWT's newest placeholders that stay valid; older ones go, as boxes are written the newest when they wake. *whole number, 1 to 1000.* |
 | `keys.refresh_reuse` | `1m` | machine | A box's login refresh this soon after another box's is answered with that one, not refreshed again. *duration, 0s to 1h.* |
 | `keys.identity_renew` | `1m` | machine | A box's identity token from the lead is renewed this long before it expires (it lasts five minutes). *duration, 0s to 4m.* |
-| `keys.identity_hosts` | none | user | Exact HTTPS hosts that receive X-Hutch-Identity, a signed five-minute JWT naming the calling box and project. *list.* |
+| `keys.identity_hosts` | none | user | Exact HTTPS hosts that receive X-Hutch-Identity, a signed five-minute JWT naming the calling box and environment. *list.* |
 
 ## Verification
 
@@ -47,10 +47,10 @@ What happens when an agent finishes a turn: `.hutch/verify.sh`, then the checks 
 
 | Setting | Default | Layers | |
 | --- | --- | --- | --- |
-| `verify.attempts` | `3` | user, project | When an agent finishes a turn unwatched, a failure of .hutch/verify.sh or of its pull request's checks goes back to the agent, this many times in all before you're told; 0 turns it off. *whole number, 0 to 20.* |
-| `verify.timeout` | `10m` | user, project | How long verify.sh may run after an agent's turn before it counts as failed. *duration, 10s to 2h.* |
-| `verify.ci` | `true` | user, project | After verify.sh, wait for the checks of the branch's open pull request (through gh in the box) and send a failure back to the agent, from the same verify.attempts. *true or false.* |
-| `verify.ci_timeout` | `30m` | user, project | How long a round waits for a pull request's checks to finish before telling you they're still running. *duration, 1m to 6h.* |
+| `verify.attempts` | `3` | user, environment | When an agent finishes a turn unwatched, a failure of .hutch/verify.sh or of its pull request's checks goes back to the agent, this many times in all before you're told; 0 turns it off. *whole number, 0 to 20.* |
+| `verify.timeout` | `10m` | user, environment | How long verify.sh may run after an agent's turn before it counts as failed. *duration, 10s to 2h.* |
+| `verify.ci` | `true` | user, environment | After verify.sh, wait for the checks of the branch's open pull request (through gh in the box) and send a failure back to the agent, from the same verify.attempts. *true or false.* |
+| `verify.ci_timeout` | `30m` | user, environment | How long a round waits for a pull request's checks to finish before telling you they're still running. *duration, 1m to 6h.* |
 
 ## Scheduled tasks
 
@@ -59,18 +59,18 @@ Tasks the lead starts on a schedule; see [scheduled tasks](../configuration.md#s
 | Setting | Default | Layers | |
 | --- | --- | --- | --- |
 | `schedules.*.cron` | none | user | When the lead starts this scheduled task: a five-field cron expression (minute hour day-of-month month day-of-week) or a macro like @daily, in the lead's local time. *cron expression.* |
-| `schedules.*.project` | none | user | The project a scheduled task's box starts from, as hutch project lists it, like github.com/me/repo. *text.* |
-| `schedules.*.agent` | none | user | The agent a scheduled task runs (default: the default agent of the project's credential profile). *text.* |
+| `schedules.*.environment` | none | user | The environment a scheduled task's box starts from, as hutch env lists it, like github.com/me/repo. *text.* |
+| `schedules.*.agent` | none | user | The agent a scheduled task runs (default: the default agent of the environment's credential profile). *text.* |
 | `schedules.*.prompt` | none | user | What a scheduled task's agent is asked to do. *text.* |
 
 ## Templates
 
 | Setting | Default | Layers | |
 | --- | --- | --- | --- |
-| `template.build_timeout` | `1h` | project | A template build that runs longer fails. *duration, 1m to 24h.* |
-| `template.quiet_timeout` | `2m` | project | How long a snapshot waits for the services in .hutch/services to be up. *duration, 1s to 1h.* |
-| `image` | none | project | A published image (like node:22) the template is built from, instead of .hutch/Dockerfile. *text.* |
-| `retention.template_versions` | `2` | machine | Template versions kept per project, besides those boxes were forked from. *whole number, 1 to 100.* |
+| `template.build_timeout` | `1h` | environment | A template build that runs longer fails. *duration, 1m to 24h.* |
+| `template.quiet_timeout` | `2m` | environment | How long a snapshot waits for the services in .hutch/services to be up. *duration, 1s to 1h.* |
+| `image` | none | environment | A published image (like node:22) the template is built from, instead of .hutch/Dockerfile. *text.* |
+| `retention.template_versions` | `2` | machine | Template versions kept per environment, besides those boxes were forked from. *whole number, 1 to 100.* |
 
 ## The machine
 
@@ -166,11 +166,11 @@ How Hutch tells a working box or terminal from an idle one, and waits for wakes.
 
 ## Grants
 
-Written by Hutch when you grant a project more than your own settings; see [grants](../configuration.md#grants).
+Written by Hutch when you grant an environment more than your own settings; see [grants](../configuration.md#grants).
 
 | Setting | Default | Layers | |
 | --- | --- | --- | --- |
-| `grants.*.autonomy` | none | user | Granted to this project: full: agents run without asking for permission; ask: they ask. *one of `ask`, `full`.* |
-| `grants.*.credentials` | none | user | Granted to this project: logins boxes get; * means all of them. *list.* |
-| `grants.*.network.allow` | none | user | Granted to this project: private targets (host:port) boxes may reach. *list.* |
-| `grants.*.network.egress` | none | user | Granted to this project: open: any public address; allowlist: direct outbound traffic is dropped and HTTPS proxy allows only network.domains, granted login hosts, and network.allow; deny: only granted login hosts and network.allow. *one of `allowlist`, `deny`, `open`.* |
+| `grants.*.autonomy` | none | user | Granted to this environment: full: agents run without asking for permission; ask: they ask. *one of `ask`, `full`.* |
+| `grants.*.credentials` | none | user | Granted to this environment: logins boxes get; * means all of them. *list.* |
+| `grants.*.network.allow` | none | user | Granted to this environment: private targets (host:port) boxes may reach. *list.* |
+| `grants.*.network.egress` | none | user | Granted to this environment: open: any public address; allowlist: direct outbound traffic is dropped and HTTPS proxy allows only network.domains, granted login hosts, and network.allow; deny: only granted login hosts and network.allow. *one of `allowlist`, `deny`, `open`.* |

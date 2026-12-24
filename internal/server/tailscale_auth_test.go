@@ -81,7 +81,10 @@ func TestTailscaleIdentityAuth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	project, err := s.createToken(api.TokenCreateParams{Name: "project", Scopes: []string{"admin"}, Project: "github.com/acme/alpha"})
+	if _, err := s.store.addTestEnvironment("github.com/acme/alpha", "alpha"); err != nil {
+		t.Fatal(err)
+	}
+	environment, err := s.createToken(api.TokenCreateParams{Name: "environment", Scopes: []string{"admin"}, Environment: "github.com/acme/alpha"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,9 +162,9 @@ func TestTailscaleIdentityAuth(t *testing.T) {
 		{"WhoIs fails through the node", req{method: "GET", path: "/v1/health", from: unknown, viaNode: true}, 403, "tailscale_unverified"},
 
 		// A token from an allowed caller keeps its own scopes.
-		{"project token from an allowed user, machine endpoint", req{method: "GET", path: "/v1/config", from: alice, hdr: bearer(project.Secret)}, 403, "project-scoped tokens cannot access machine endpoints"},
-		{"project token from an allowed user, admin route", req{method: "GET", path: "/v1/tokens", from: alice, hdr: bearer(project.Secret)}, 403, "forbidden"},
-		{"project token is what the session reports", req{method: "GET", path: "/v1/session", from: alice, hdr: bearer(project.Secret)}, 200, `"auth_method":"token"`},
+		{"environment token from an allowed user, machine endpoint", req{method: "GET", path: "/v1/config", from: alice, hdr: bearer(environment.Secret)}, 403, "environment-scoped tokens cannot access machine endpoints"},
+		{"environment token from an allowed user, admin route", req{method: "GET", path: "/v1/tokens", from: alice, hdr: bearer(environment.Secret)}, 403, "forbidden"},
+		{"environment token is what the session reports", req{method: "GET", path: "/v1/session", from: alice, hdr: bearer(environment.Secret)}, 200, `"auth_method":"token"`},
 		{"bad token from an allowed user", req{method: "GET", path: "/v1/boxes", from: alice, hdr: bearer("nope")}, 401, "unauthorized"},
 
 		// A browser on the tailnet sends the operator's identity with any

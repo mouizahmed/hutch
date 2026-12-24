@@ -235,14 +235,14 @@ func TestBoxExecFilesDiffAndTokens(t *testing.T) {
 
 	// CreateBox
 	created, err := c.CreateBox(ctx, CreateBoxRequest{
-		ID:        "box-2",
-		Project:   "hutch",
-		Image:     "ubuntu",
-		Branch:    "feat",
-		Worker:    "w1",
-		VCPUs:     4,
-		MemMiB:    4096,
-		DiskBytes: 10 << 30,
+		ID:          "box-2",
+		Environment: "hutch",
+		Image:       "ubuntu",
+		Branch:      "feat",
+		Worker:      "w1",
+		VCPUs:       4,
+		MemMiB:      4096,
+		DiskBytes:   10 << 30,
 	})
 	if err != nil || created.ID != "box-2" || created.VCPUs != 4 {
 		t.Fatalf("CreateBox: %+v, err=%v", created, err)

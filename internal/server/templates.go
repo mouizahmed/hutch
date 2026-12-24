@@ -29,88 +29,101 @@ import (
 // The repository lives at /workspace in every box; the recipe is .hutch/ in it.
 const workspace = "/workspace"
 
-// Give a project hook the same default time budget as a template build.
+// Give an environment hook the same default time budget as a template build.
 const onCreateTimeout = time.Hour
 
-var errNoTemplate = errors.New("this project has no template yet: hutch template snapshot, or hutch new --image base for a bare box without the checkout")
+var errNoTemplate = errors.New("this environment has no template yet: hutch template snapshot, or hutch new --image base for a bare box without the checkout")
 
-func (s *Server) projectInit(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.ProjectParams
+func (s *Server) environmentInit(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+	var p api.EnvironmentParams
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	return s.addProject(ctx, p)
+	return s.initEnvironment(ctx, p)
 }
 
-// addProject registers a project with its credential profile and GitHub
-// account. Unnamed, both stay as they are for one already there, and a new one
-// is linked to the account that can push to its repository.
-func (s *Server) addProject(ctx context.Context, p api.ProjectParams) (api.Project, error) {
-	if err := s.accountSees(ctx, p.Project, p.GitHub); err != nil {
-		return api.Project{}, err
+// addEnvironment makes an environment with its credential profile and GitHub
+// account; unnamed, it is linked to the account that can push to its
+// repository.
+func (s *Server) addEnvironment(ctx context.Context, p api.EnvironmentParams) (api.Environment, error) {
+	add, err := s.newEnvironment(p)
+	if err != nil {
+		return api.Environment{}, err
+	}
+	if err := s.accountSees(ctx, add.RootRepo(), p.GitHub); err != nil {
+		return api.Environment{}, err
 	}
 	account, note := "", ""
-	if _, err := s.store.project(p.Project); rpc.KindOf(err) == rpc.NotFound && strings.TrimSpace(p.GitHub) == "" {
-		if account, note, err = s.accountForRepo(ctx, p.Project); err != nil {
-			return api.Project{}, err
+	if strings.TrimSpace(p.GitHub) == "" {
+		if account, note, err = s.accountForRepo(ctx, add.RootRepo()); err != nil {
+			return api.Environment{}, err
 		}
 	}
-	proj, err := s.store.addProject(p.Project, slugFor(p.Project))
+	environment, err := s.store.addEnvironment(add)
 	if err != nil {
-		return proj, err
+		return environment, err
 	}
 	if account != "" {
-		if _, err := s.linkProject(proj.ID, account); err != nil {
-			return proj, err
+		if _, err := s.linkEnvironment(environment.ID, account); err != nil {
+			return environment, err
 		}
 	}
-	if strings.TrimSpace(p.GitHub) != "" {
-		if _, err := s.useGitHub(ctx, proj.ID, p.GitHub); err != nil {
-			return proj, err
-		}
-	}
-	if strings.TrimSpace(p.Profile) != "" {
-		if _, err := s.setProjectProfile(proj.ID, p.Profile); err != nil {
-			return proj, err
-		}
-	}
-	proj, err = s.project(proj.ID)
-	proj.GitHubNote = note
-	return proj, err
+	environment, err = s.setUpEnvironment(ctx, environment.ID, p.GitHub, p.Profile)
+	environment.GitHubNote = note
+	return environment, err
 }
 
-// project is a project with the credential profile its boxes take.
-func (s *Server) project(id string) (api.Project, error) {
-	p, err := s.store.project(id)
+// setUpEnvironment sets the GitHub account and credential profile named.
+func (s *Server) setUpEnvironment(ctx context.Context, id, github, profile string) (api.Environment, error) {
+	if strings.TrimSpace(github) != "" {
+		if _, err := s.setEnvironmentGitHub(ctx, id, github); err != nil {
+			return api.Environment{}, err
+		}
+	}
+	if strings.TrimSpace(profile) != "" {
+		if _, err := s.setEnvironmentProfile(id, profile); err != nil {
+			return api.Environment{}, err
+		}
+	}
+	return s.environment(id)
+}
+
+// environment is an environment with the credential profile its boxes take.
+func (s *Server) environment(id string) (api.Environment, error) {
+	p, err := s.store.environment(id)
 	if err == nil {
-		p.BoxProfile, p.ProfileFrom, err = s.projectBoxProfile(p.ID)
+		p.BoxProfile, p.ProfileFrom, err = s.environmentBoxProfile(p.ID)
 	}
 	return p, err
 }
 
-func (s *Server) projectConfirm(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+func (s *Server) environmentConfirm(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
 	var p api.ConfirmParams
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	return nil, s.store.setConfirmed(p.Project, p.Settings)
+	id, err := s.resolveEnvironmentRef(p.Environment)
+	if err != nil {
+		return nil, err
+	}
+	return nil, s.store.setConfirmed(id, p.Settings)
 }
 
 var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
 
-// slugFor names a project's boxes after the last part of its ID: github.com/me/My_App → my-app.
+// slugFor names an environment's boxes after the last part of its ID: github.com/me/My_App → my-app.
 func slugFor(id string) string {
 	slug := strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(path.Base(id)), "-"), "-")
 	if len(slug) > 40 {
 		slug = strings.TrimRight(slug[:40], "-")
 	}
 	if slug == "" {
-		slug = "project"
+		slug = "environment"
 	}
 	return slug
 }
 
-func templateBoxID(p api.Project) string { return p.Slug + "-template" }
+func templateBoxID(p api.Environment) string { return p.Slug + "-template" }
 
 // step prints a heading for one build step.
 func step(out io.Writer, format string, args ...any) {
@@ -139,22 +152,23 @@ func (s *Server) templateBuild(ctx context.Context, params json.RawMessage, out 
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	proj, err := s.store.project(p.Project)
+	environment, err := s.lookupEnvironment(p.Environment)
 	if err != nil {
 		return nil, err
 	}
+	p.Environment = environment.ID
 	stdout, stderr := out.Writers()
-	return s.buildBox(ctx, proj, p, templateBoxID(proj), stdout, stderr, false)
+	return s.buildBox(ctx, environment, p, templateBoxID(environment), stdout, stderr, false)
 }
 
-// buildBox runs the recipe at p.Commit in a fresh VM, the project's template box
+// buildBox runs the recipe at p.RootCommit() in a fresh VM, the environment's template box
 // (or a diagnostic box when diagnostic is true), replacing any template box there
 // was. A failed build leaves the box to inspect.
-func (s *Server) buildBox(ctx context.Context, proj api.Project, p api.TemplateParams, id string, stdout, stderr io.Writer, diagnostic bool) (api.Box, error) {
+func (s *Server) buildBox(ctx context.Context, environment api.Environment, p api.TemplateParams, id string, stdout, stderr io.Writer, diagnostic bool) (api.Box, error) {
 	ctx, cancel := context.WithTimeout(ctx, p.BuildTimeout)
 	defer cancel()
 	// A build the token may not make leaves the template box there was.
-	if _, err := s.grantsFor(ctx, p.Credentials, p.Profile, "", proj.ID); err != nil {
+	if _, err := s.grantsFor(ctx, p.Credentials, p.Profile, "", environment.ID); err != nil {
 		return api.Box{}, err
 	}
 	if existing, err := s.store.box(id); err == nil {
@@ -172,7 +186,7 @@ func (s *Server) buildBox(ctx context.Context, proj api.Project, p api.TemplateP
 	if _, old := p.Recipe["setup.sh"]; old && p.Recipe["Dockerfile"] == nil {
 		return api.Box{}, errors.New(".hutch/setup.sh is replaced by .hutch/Dockerfile: hutch init converts it")
 	}
-	b, w, err := s.bootTemplateBuild(ctx, proj, p, id, stdout, stderr, diagnostic)
+	b, w, err := s.bootTemplateBuild(ctx, environment, p, id, stdout, stderr, diagnostic)
 	if err != nil {
 		return b, err
 	}
@@ -183,17 +197,17 @@ func (s *Server) buildBox(ctx context.Context, proj api.Project, p api.TemplateP
 		return b, fmt.Errorf("%w\n  the template box is left running: hutch template shell", err)
 	}
 
-	step(stdout, "checkout %.12s", p.Commit)
-	if err := s.run(ctx, w, id, api.ExecParams{Dir: workspace, Argv: []string{"git", "checkout", "-q", "--detach", p.Commit}}, stdout, stderr); err != nil {
-		return fail(fmt.Errorf("commit %.12s is not on the remote (push it first): %w", p.Commit, err))
+	step(stdout, "checkout %.12s", p.RootCommit())
+	if err := s.run(ctx, w, id, api.ExecParams{Dir: workspace, Argv: []string{"git", "checkout", "-q", "--detach", p.RootCommit()}}, stdout, stderr); err != nil {
+		return fail(fmt.Errorf("commit %.12s is not on the remote (push it first): %w", p.RootCommit(), err))
 	}
 
-	secrets, digest, err := s.projectSecretFiles(proj.ID)
+	secrets, digest, err := s.environmentSecretFiles(environment.ID)
 	if err != nil {
 		return b, err
 	}
 	if len(secrets) > 0 {
-		step(stdout, "project secrets (%d files)", len(secrets))
+		step(stdout, "environment secrets (%d files)", len(secrets))
 		if err := s.writeSecrets(ctx, w, id, secrets); err != nil {
 			return fail(err)
 		}
@@ -236,7 +250,7 @@ func (s *Server) buildBox(ctx context.Context, proj api.Project, p api.TemplateP
 	pk := <-peaks
 	pk.OfVCPUs, pk.OfMiB, pk.At = p.VCPUs, p.MemMiB, time.Now().UTC()
 	if !diagnostic {
-		s.store.setPeaks(proj.ID, pk)
+		s.store.setPeaks(environment.ID, pk)
 	}
 	fmt.Fprintf(stdout, "\nPeak use: %.1f GB memory, %.1f vCPUs (of %d vCPU, %.0f GB)\n", float64(pk.MemMiB)/1024, pk.CPUs, p.VCPUs, float64(p.MemMiB)/1024)
 
@@ -248,16 +262,16 @@ func (s *Server) buildBox(ctx context.Context, proj api.Project, p api.TemplateP
 	if diagnostic {
 		kind = ""
 	}
-	if err := s.store.putMeta(id, boxMeta{project: proj.ID, kind: kind, commit: p.Commit, verified: true, secrets: digest}); err != nil {
+	if err := s.store.putMeta(id, boxMeta{environment: environment.ID, kind: kind, commits: p.Commits, recipeDigest: p.RecipeDigest, configVersion: environment.ConfigVersion, verified: true, secrets: digest}); err != nil {
 		return b, err
 	}
 	if err := s.store.setAgents(id, agents); err != nil {
 		return b, err
 	}
 	if verify {
-		fmt.Fprintf(stdout, "\nBuilt and verified %.12s in %s.\n", p.Commit, id)
+		fmt.Fprintf(stdout, "\nBuilt and verified %.12s in %s.\n", p.RootCommit(), id)
 	} else {
-		fmt.Fprintf(stdout, "\nBuilt %.12s in %s. There is no .hutch/verify.sh, so nothing checked that the project builds or runs here.\n", p.Commit, id)
+		fmt.Fprintf(stdout, "\nBuilt %.12s in %s. There is no .hutch/verify.sh, so nothing checked that the environment builds or runs here.\n", p.RootCommit(), id)
 	}
 	return b, nil
 }
@@ -266,12 +280,12 @@ func (s *Server) buildBox(ctx context.Context, proj api.Project, p api.TemplateP
 const stopLeftovers = `keep=" $(sed 's/},{/}\n{/g' ` + guestproto.InitStatusPath + ` 2>/dev/null | grep '"uid":1000' | sed 's/.*"pid":\([0-9]*\).*/\1/' | tr '\n' ' ') "
 for p in $(pgrep -u dev); do s=$(ps -o sid= -p $p | tr -d ' '); case "$keep" in *" $s "*) ;; *) kill -KILL $p 2>/dev/null;; esac; done; true`
 
-// bootTemplateBuild cold boots the project's template box from its image (built
+// bootTemplateBuild cold boots the environment's template box from its image (built
 // first when the recipe changed) with the repository cloned at /workspace.
-func (s *Server) bootTemplateBuild(ctx context.Context, proj api.Project, p api.TemplateParams, id string, stdout, stderr io.Writer, diagnostic bool) (api.Box, *workerConn, error) {
-	// A build takes the credential profile the project's boxes do.
+func (s *Server) bootTemplateBuild(ctx context.Context, environment api.Environment, p api.TemplateParams, id string, stdout, stderr io.Writer, diagnostic bool) (api.Box, *workerConn, error) {
+	// A build takes the credential profile the environment's boxes do.
 	var err error
-	if p.Credentials, err = s.grantsFor(ctx, p.Credentials, p.Profile, "", proj.ID); err != nil {
+	if p.Credentials, err = s.grantsFor(ctx, p.Credentials, p.Profile, "", environment.ID); err != nil {
 		return api.Box{}, nil, err
 	}
 	n := need{memMiB: p.MemMiB, vcpus: p.VCPUs}
@@ -287,7 +301,7 @@ func (s *Server) bootTemplateBuild(ctx context.Context, proj api.Project, p api.
 	if diagnostic {
 		imageID = id
 	}
-	img, from, err := s.buildImage(ctx, w, proj, p, stdout, imageID)
+	img, from, err := s.buildImage(ctx, w, environment, p, stdout, imageID)
 	if err != nil {
 		return api.Box{}, nil, err
 	}
@@ -296,8 +310,8 @@ func (s *Server) bootTemplateBuild(ctx context.Context, proj api.Project, p api.
 	if err != nil {
 		return b, w, s.bootFailed(w, api.BootParams{ID: id, Image: img, VCPUs: p.VCPUs, MemMiB: p.MemMiB}, err)
 	}
-	// A diagnostic build is never the project's template box, even while it builds.
-	meta := boxMeta{project: proj.ID, kind: api.BoxTemplate}
+	// A diagnostic build is never the environment's template box, even while it builds.
+	meta := boxMeta{environment: environment.ID, kind: api.BoxTemplate}
 	if diagnostic {
 		meta.kind = ""
 	}
@@ -316,12 +330,12 @@ func (s *Server) bootTemplateBuild(ctx context.Context, proj api.Project, p api.
 	step(stdout, "clone %s", p.CloneURL)
 	var msg bytes.Buffer
 	if err := s.run(ctx, w, id, api.ExecParams{Argv: []string{"git", "clone", "-q", p.CloneURL, workspace}}, stdout, io.MultiWriter(stderr, &msg)); err != nil {
-		if _, ok := githubRepo(proj.ID); ok {
+		if _, ok := githubRepo(environment.RootRepo()); ok {
 			// The account may have changed since the build began.
 			if acct, _, aerr := s.boxGitHub(id); aerr == nil && acct != nil {
-				err = fmt.Errorf("%w; the project's GitHub account is %s: if that one can't see the repository, hutch project github <account>", err, acct.Login)
+				err = fmt.Errorf("%w; the environment's GitHub account is %s: if that one can't see the repository, hutch env github <account>", err, acct.Login)
 			} else if aerr == nil {
-				err = fmt.Errorf("%w; the project has no GitHub account, which a private repository needs: hutch login gh, then hutch project github <account>", err)
+				err = fmt.Errorf("%w; the environment has no GitHub account, which a private repository needs: hutch login gh, then hutch env github <account>", err)
 			}
 		}
 		return b, w, fmt.Errorf("clone: %w", err)
@@ -359,9 +373,9 @@ func recipeImageName(slug string, recipe map[string][]byte) string {
 }
 
 // buildImage builds the template's image on w: the recipe's Dockerfile, the
-// published image the project names, or neither, the default image. An image is
+// published image the environment names, or neither, the default image. An image is
 // named after what it's built from, so an unchanged recipe reuses it.
-func (s *Server) buildImage(ctx context.Context, w *workerConn, proj api.Project, p api.TemplateParams, out io.Writer, diagnosticID string) (name, from string, err error) {
+func (s *Server) buildImage(ctx context.Context, w *workerConn, environment api.Environment, p api.TemplateParams, out io.Writer, diagnosticID string) (name, from string, err error) {
 	cfg, err := s.settingsOn(w.id)
 	if err != nil {
 		return "", "", err
@@ -369,10 +383,10 @@ func (s *Server) buildImage(ctx context.Context, w *workerConn, proj api.Project
 	bp := api.ImageBuildParams{Name: api.DefaultImage, CacheBytes: cfg.Size("machine.build_cache"), Reuse: true, Pins: p.Pins}
 	switch {
 	case p.Image != "":
-		bp.Name, bp.Ref = fmt.Sprintf("%s-%x", proj.Slug, sha256.Sum256([]byte(p.Image)))[:len(proj.Slug)+13], p.Image
+		bp.Name, bp.Ref = fmt.Sprintf("%s-%x", environment.Slug, sha256.Sum256([]byte(p.Image)))[:len(environment.Slug)+13], p.Image
 		step(out, "image %s", p.Image)
 	case p.Recipe["Dockerfile"] != nil:
-		bp.Name, bp.Files = recipeImageName(proj.Slug, p.Recipe), p.Recipe
+		bp.Name, bp.Files = recipeImageName(environment.Slug, p.Recipe), p.Recipe
 		step(out, "image from .hutch/Dockerfile")
 	}
 	if diagnosticID != "" {
@@ -396,22 +410,23 @@ func (s *Server) templateSnapshot(ctx context.Context, params json.RawMessage, o
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	proj, err := s.store.project(p.Project)
+	environment, err := s.lookupEnvironment(p.Environment)
 	if err != nil {
 		return nil, err
 	}
+	p.Environment = environment.ID
 	stdout, stderr := out.Writers()
-	id := templateBoxID(proj)
+	id := templateBoxID(environment)
 	m, err := s.store.meta(id)
 	if err != nil {
 		return nil, err
 	}
 	b, _ := s.store.box(id)
-	digest, _, err := s.store.projectSecrets(proj.ID)
+	digest, _, err := s.store.environmentSecrets(environment.ID)
 	if err != nil {
 		return nil, err
 	}
-	if m.verified && m.commit == p.Commit && m.secrets == digest && b.State == api.BoxRunning {
+	if m.verified && m.commits[api.RootPath] == p.RootCommit() && m.secrets == digest && b.State == api.BoxRunning {
 		// The version takes the box's logins.
 		logins, err := s.store.boxCredentials(id)
 		if err != nil {
@@ -422,23 +437,23 @@ func (s *Server) templateSnapshot(ctx context.Context, params json.RawMessage, o
 				return nil, err
 			}
 		}
-		fmt.Fprintf(stdout, "Using the build of %.12s in %s.\n", p.Commit, id)
-	} else if _, err := s.buildBox(ctx, proj, p, id, stdout, stderr, false); err != nil {
+		fmt.Fprintf(stdout, "Using the build of %.12s in %s.\n", p.RootCommit(), id)
+	} else if _, err := s.buildBox(ctx, environment, p, id, stdout, stderr, false); err != nil {
 		return nil, err
 	}
 	w, err := s.workerFor(id)
 	if err != nil {
 		return nil, err
 	}
-	return s.publishVersion(ctx, w, proj, id, p, 0, stdout)
+	return s.publishVersion(ctx, w, environment, id, p, 0, stdout)
 }
 
 var errSuperseded = errors.New("a newer template version was published meanwhile")
 
-// publishVersion snapshots box id, a build of the project at p.Commit with its
-// services up, as the project's next template version. With after set, it
+// publishVersion snapshots box id, a build of the environment at p.RootCommit() with its
+// services up, as the environment's next template version. With after set, it
 // publishes only while v<after> is still the newest version (errSuperseded).
-func (s *Server) publishVersion(ctx context.Context, w *workerConn, proj api.Project, id string, p api.TemplateParams, after int, stdout io.Writer) (api.Template, error) {
+func (s *Server) publishVersion(ctx context.Context, w *workerConn, environment api.Environment, id string, p api.TemplateParams, after int, stdout io.Writer) (api.Template, error) {
 	step(stdout, "wait for services")
 	if err := s.waitQuiet(ctx, w, id, p.QuietTimeout); err != nil {
 		return api.Template{}, err
@@ -449,19 +464,19 @@ func (s *Server) publishVersion(ctx context.Context, w *workerConn, proj api.Pro
 	if _, err := s.callForBox(ctx, w, api.BoxSleep, api.IDParams{ID: id}); err != nil {
 		return api.Template{}, err
 	}
-	t, err := s.numberVersion(ctx, w, proj, id, p, after)
+	t, err := s.numberVersion(ctx, w, environment, id, p, after)
 	if err != nil {
 		return t, err
 	}
-	fmt.Fprintf(stdout, "\nTemplate v%d = recipe @ %.12s\n", t.Version, p.Commit)
-	s.pruneVersions(ctx, proj.ID)
+	fmt.Fprintf(stdout, "\nTemplate v%d = recipe @ %.12s\n", t.Version, p.RootCommit())
+	s.pruneVersions(ctx, environment.ID)
 	return t, nil
 }
 
-// numberVersion renames the snapshotted box id to the project's next version.
-func (s *Server) numberVersion(ctx context.Context, w *workerConn, proj api.Project, id string, p api.TemplateParams, after int) (api.Template, error) {
-	defer s.templateNumber.lock(proj.ID)()
-	versions, err := s.store.templates(proj.ID)
+// numberVersion renames the snapshotted box id to the environment's next version.
+func (s *Server) numberVersion(ctx context.Context, w *workerConn, environment api.Environment, id string, p api.TemplateParams, after int) (api.Template, error) {
+	defer s.templateNumber.lock(environment.ID)()
+	versions, err := s.store.templates(environment.ID)
 	if err != nil {
 		return api.Template{}, err
 	}
@@ -472,14 +487,14 @@ func (s *Server) numberVersion(ctx context.Context, w *workerConn, proj api.Proj
 	if after > 0 && n != after+1 {
 		return api.Template{}, errSuperseded
 	}
-	vid := fmt.Sprintf("%s-v%d", proj.Slug, n)
+	vid := fmt.Sprintf("%s-v%d", environment.Slug, n)
 	// Read before the box's row goes: its meta goes with it.
 	built, err := s.store.meta(id)
 	if err != nil {
 		return api.Template{}, err
 	}
-	s.hostProject(ctx, w, proj.ID)
-	vb, err := s.callForBox(ctx, w, api.BoxRename, api.RenameParams{ID: id, NewID: vid, Store: s.versionStore(proj.ID, w.info.Class, n)})
+	s.hostEnvironment(ctx, w, environment.ID)
+	vb, err := s.callForBox(ctx, w, api.BoxRename, api.RenameParams{ID: id, NewID: vid, Store: s.versionStore(environment.ID, w.info.Class, n)})
 	if err != nil {
 		return api.Template{}, err
 	}
@@ -493,37 +508,37 @@ func (s *Server) numberVersion(ctx context.Context, w *workerConn, proj api.Proj
 	if err := s.store.deleteBox(id, "snapshotted as "+vid); err != nil {
 		return api.Template{}, err
 	}
-	if err := s.store.putMeta(vid, boxMeta{project: proj.ID, kind: api.BoxVersion, commit: p.Commit, secrets: built.secrets}); err != nil {
+	if err := s.store.putMeta(vid, boxMeta{environment: environment.ID, kind: api.BoxVersion, commits: p.Commits, recipeDigest: p.RecipeDigest, configVersion: environment.ConfigVersion, secrets: built.secrets}); err != nil {
 		return api.Template{}, err
 	}
-	t := api.Template{Project: proj.ID, Version: n, Commit: p.Commit, Box: vid, VCPUs: vb.VCPUs, MemMiB: vb.MemMiB, Created: time.Now().UTC(), Secrets: built.secrets, Image: built.image, Agents: built.agents}
+	t := api.Template{Environment: environment.ID, Version: n, Commits: p.Commits, RecipeDigest: p.RecipeDigest, ConfigVersion: environment.ConfigVersion, Box: vid, VCPUs: vb.VCPUs, MemMiB: vb.MemMiB, Created: time.Now().UTC(), Secrets: built.secrets, Image: built.image, Agents: built.agents}
 	if err := s.store.addTemplate(t); err != nil {
 		return api.Template{}, err
 	}
 	if params, err := json.Marshal(p); err == nil {
-		s.store.setTemplateParams(proj.ID, n, string(params))
+		s.store.setTemplateParams(environment.ID, n, string(params))
 	}
 	return t, nil
 }
 
-// refreshTemplate starts making a fresh version of a project's template v<version>,
+// refreshTemplate starts making a fresh version of an environment's template v<version>,
 // whose snapshot holds an older guest than this machine's, so its forks stop
-// cold booting. At most one runs per project; forks never wait on it. It waits
+// cold booting. At most one runs per environment; forks never wait on it. It waits
 // in the background for room, up to an hour.
-func (s *Server) refreshTemplate(ctx context.Context, project string, version int) {
-	if _, busy := s.refreshing.LoadOrStore(project, true); busy {
+func (s *Server) refreshTemplate(ctx context.Context, environment string, version int) {
+	if _, busy := s.refreshing.LoadOrStore(environment, true); busy {
 		return
 	}
 	go func() {
-		defer s.refreshing.Delete(project)
+		defer s.refreshing.Delete(environment)
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Hour)
 		defer cancel()
-		t, err := s.refreshVersion(ctx, project, version)
+		t, err := s.refreshVersion(ctx, environment, version)
 		if err != nil {
-			log.Printf("refresh template %s v%d: %v", project, version, err)
+			log.Printf("refresh template %s v%d: %v", environment, version, err)
 			return
 		}
-		log.Printf("refreshed template %s v%d as v%d, with this machine's guest", project, version, t.Version)
+		log.Printf("refreshed template %s v%d as v%d, with this machine's guest", environment, version, t.Version)
 	}()
 }
 
@@ -538,12 +553,12 @@ func (s *Server) agentsOutdated(v api.Template) bool {
 // the next one, with v<version>'s commit, secrets, image, logins and build
 // settings. The fork cold boots with this machine's guest. It never touches the
 // template box, which may hold work. It waits for room first, outside the gate.
-func (s *Server) refreshVersion(ctx context.Context, project string, version int) (api.Template, error) {
+func (s *Server) refreshVersion(ctx context.Context, environment string, version int) (api.Template, error) {
 	for {
-		if err := s.waitRefreshRoom(ctx, project, version); err != nil {
+		if err := s.waitRefreshRoom(ctx, environment, version); err != nil {
 			return api.Template{}, err
 		}
-		t, err := s.tryRefreshVersion(ctx, project, version)
+		t, err := s.tryRefreshVersion(ctx, environment, version)
 		var lim *limitError
 		if !errors.Is(err, errNoRoom) && !errors.As(err, &lim) {
 			return t, err
@@ -556,16 +571,16 @@ func (s *Server) refreshVersion(ctx context.Context, project string, version int
 	}
 }
 
-func (s *Server) tryRefreshVersion(ctx context.Context, project string, version int) (api.Template, error) {
+func (s *Server) tryRefreshVersion(ctx context.Context, environment string, version int) (api.Template, error) {
 	if !s.gate.enter() {
 		return api.Template{}, errors.New("this machine is handing the lead to another")
 	}
 	defer s.gate.leave()
-	proj, err := s.store.project(project)
+	e, err := s.store.environment(environment)
 	if err != nil {
 		return api.Template{}, err
 	}
-	v, unpin, err := s.selectTemplate(project)
+	v, unpin, err := s.selectTemplate(environment)
 	if err != nil {
 		return api.Template{}, err
 	}
@@ -573,7 +588,7 @@ func (s *Server) tryRefreshVersion(ctx context.Context, project string, version 
 	if v.Version != version {
 		return api.Template{}, errSuperseded
 	}
-	raw, err := s.store.templateParams(project, v.Version)
+	raw, err := s.store.templateParams(environment, v.Version)
 	if err != nil || raw == "" {
 		return api.Template{}, fmt.Errorf("v%d predates stored build settings; hutch template snapshot makes a fresh version", v.Version)
 	}
@@ -589,7 +604,7 @@ func (s *Server) tryRefreshVersion(ctx context.Context, project string, version 
 	if err != nil {
 		return api.Template{}, err
 	}
-	id := fmt.Sprintf("%s-v%d-refresh", proj.Slug, v.Version)
+	id := fmt.Sprintf("%s-v%d-refresh", e.Slug, v.Version)
 	// Left by a refresh hutchd stopped in.
 	if _, err := s.store.box(id); err == nil {
 		if err := s.removeBox(ctx, id); err != nil {
@@ -606,7 +621,7 @@ func (s *Server) tryRefreshVersion(ctx context.Context, project string, version 
 	}
 	var t api.Template
 	err = s.finish(ctx, id, api.BoxFork, func() error {
-		if err := s.store.putMeta(id, boxMeta{project: project, kind: api.BoxTemplate, commit: v.Commit, version: v.Version, verified: true, secrets: v.Secrets}); err != nil {
+		if err := s.store.putMeta(id, boxMeta{environment: environment, kind: api.BoxTemplate, commits: v.Commits, recipeDigest: v.RecipeDigest, configVersion: v.ConfigVersion, version: v.Version, verified: true, secrets: v.Secrets}); err != nil {
 			return err
 		}
 		if err := s.store.setImage(id, v.Image); err != nil {
@@ -624,7 +639,7 @@ func (s *Server) tryRefreshVersion(ctx context.Context, project string, version 
 		if err := s.store.setAgents(id, agents); err != nil {
 			return err
 		}
-		t, err = s.publishVersion(ctx, w, proj, id, p, v.Version, io.Discard)
+		t, err = s.publishVersion(ctx, w, e, id, p, v.Version, io.Discard)
 		return err
 	})
 	return t, err
@@ -633,9 +648,9 @@ func (s *Server) tryRefreshVersion(ctx context.Context, project string, version 
 // waitRefreshRoom waits until a box of v<version>'s size fits and no user box is
 // queued for room, which goes first. Unlike a box's create it sends no
 // notification, and it gives up when v<version> is no longer the newest version.
-func (s *Server) waitRefreshRoom(ctx context.Context, project string, version int) error {
+func (s *Server) waitRefreshRoom(ctx context.Context, environment string, version int) error {
 	for {
-		v, unpin, err := s.selectTemplate(project)
+		v, unpin, err := s.selectTemplate(environment)
 		if err != nil {
 			return err
 		}
@@ -703,21 +718,25 @@ func (s *Server) waitQuiet(ctx context.Context, w *workerConn, box string, timeo
 }
 
 func (s *Server) templateList(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.ProjectParams
+	var p api.EnvironmentParams
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	return s.store.templates(p.Project)
-}
-
-func (s *Server) projectList(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
-	ids, err := s.store.projects()
+	id, err := s.resolveEnvironmentRef(p.Environment)
 	if err != nil {
 		return nil, err
 	}
-	out := []api.Project{}
+	return s.store.templates(id)
+}
+
+func (s *Server) environmentList(ctx context.Context, _ json.RawMessage, _ *rpc.Out) (any, error) {
+	ids, err := s.store.environments()
+	if err != nil {
+		return nil, err
+	}
+	out := []api.Environment{}
 	for _, id := range ids {
-		p, err := s.project(id)
+		p, err := s.environment(id)
 		if err != nil {
 			return nil, err
 		}
@@ -728,9 +747,9 @@ func (s *Server) projectList(ctx context.Context, _ json.RawMessage, _ *rpc.Out)
 
 // selectTemplate pins the newest version before removal can see it as unused.
 // The caller releases it after recording the fork's base, or on failure.
-func (s *Server) selectTemplate(project string) (api.Template, func(), error) {
-	defer s.templateRemoval.lock(project)()
-	versions, err := s.store.templates(project)
+func (s *Server) selectTemplate(environment string) (api.Template, func(), error) {
+	defer s.templateRemoval.lock(environment)()
+	versions, err := s.store.templates(environment)
 	if err != nil {
 		return api.Template{}, nil, err
 	}
@@ -762,7 +781,7 @@ func (s *Server) forksInFlight() map[string]int {
 	return maps.Clone(s.templateForks)
 }
 
-// templateBox returns the project's template box, starting one when there is none:
+// templateBox returns the environment's template box, starting one when there is none:
 // a fork of the newest version, or before the first version a fresh VM with the
 // repository cloned.
 func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
@@ -770,21 +789,22 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	proj, err := s.store.project(p.Project)
+	environment, err := s.lookupEnvironment(p.Environment)
 	if err != nil {
 		return nil, err
 	}
-	id := templateBoxID(proj)
+	p.Environment = environment.ID
+	id := templateBoxID(environment)
 	if b, err := s.store.box(id); err == nil {
 		return b, nil
 	}
-	v, unpin, err := s.selectTemplate(proj.ID)
+	v, unpin, err := s.selectTemplate(environment.ID)
 	if err != nil && !errors.Is(err, errNoTemplate) {
 		return nil, err
 	}
 	stdout, stderr := out.Writers()
 	if errors.Is(err, errNoTemplate) {
-		b, w, err := s.bootTemplateBuild(ctx, proj, p, id, stdout, stderr, false)
+		b, w, err := s.bootTemplateBuild(ctx, environment, p, id, stdout, stderr, false)
 		if err != nil {
 			return b, err
 		}
@@ -798,15 +818,15 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 			return b, err
 		}
 		// And so what's tried in it has the files a build would.
-		secrets, _, err := s.projectSecretFiles(proj.ID)
+		secrets, _, err := s.environmentSecretFiles(environment.ID)
 		if err == nil && len(secrets) > 0 {
-			step(stdout, "project secrets (%d files)", len(secrets))
+			step(stdout, "environment secrets (%d files)", len(secrets))
 			err = s.writeSecrets(ctx, w, id, secrets)
 		}
 		return b, err
 	}
 	defer unpin()
-	if p.Credentials, err = s.grantsFor(ctx, p.Credentials, p.Profile, "", proj.ID); err != nil {
+	if p.Credentials, err = s.grantsFor(ctx, p.Credentials, p.Profile, "", environment.ID); err != nil {
 		return nil, err
 	}
 	if err := s.forkLogins(v.Box, p.Credentials); err != nil {
@@ -823,9 +843,9 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 	}
 	if b.StaleGuest || s.agentsOutdated(v) {
 		b.StaleGuest = false
-		s.refreshTemplate(ctx, proj.ID, v.Version)
+		s.refreshTemplate(ctx, environment.ID, v.Version)
 	}
-	if err := s.store.putMeta(id, boxMeta{project: proj.ID, kind: api.BoxTemplate, commit: v.Commit, version: v.Version}); err != nil {
+	if err := s.store.putMeta(id, boxMeta{environment: environment.ID, kind: api.BoxTemplate, commits: v.Commits, recipeDigest: v.RecipeDigest, configVersion: v.ConfigVersion, version: v.Version}); err != nil {
 		return nil, err
 	}
 	unpin()
@@ -863,10 +883,10 @@ func (s *Server) templateBranch(ctx context.Context, w *workerConn, id, ref stri
 	return branch, base, s.store.setBoxGit(id, branch, base)
 }
 
-// forkProject creates a box from the project's newest template version and checks
+// forkEnvironment creates a box from the environment's newest template version and checks
 // out its branch. A failing on-create.sh is reported, not fatal: the box is usable.
-func (s *Server) forkProject(ctx context.Context, p api.ForkParams, liveSource api.Box, stdout, stderr io.Writer) (api.Box, error) {
-	v, unpin, err := s.selectTemplate(p.Project)
+func (s *Server) forkEnvironment(ctx context.Context, p api.ForkParams, liveSource api.Box, stdout, stderr io.Writer) (api.Box, error) {
+	v, unpin, err := s.selectTemplate(p.Environment)
 	if err != nil {
 		return api.Box{}, err
 	}
@@ -877,7 +897,7 @@ func (s *Server) forkProject(ctx context.Context, p api.ForkParams, liveSource a
 	var work *os.File
 	if liveSource.ID != "" {
 		step(stdout, "read Git work from %s", liveSource.ID)
-		work, err = s.captureBoxWork(ctx, liveSource, v.Commit)
+		work, err = s.captureBoxWork(ctx, liveSource, v.RootCommit())
 		if err != nil {
 			return api.Box{}, err
 		}
@@ -889,16 +909,16 @@ func (s *Server) forkProject(ctx context.Context, p api.ForkParams, liveSource a
 		return api.Box{}, err
 	}
 	defer release()
-	s.hostProject(ctx, w, p.Project)
+	s.hostEnvironment(ctx, w, p.Environment)
 	uid := "b-" + randomHex(8)
-	p.FromBox, p.Source, p.Store, p.FreshGuest = "", source, s.boxStore(p.Project, uid, ""), true
+	p.FromBox, p.Source, p.Store, p.FreshGuest = "", source, s.boxStore(p.Environment, uid, ""), true
 	b, err := s.callForBox(ctx, w, api.BoxFork, p)
 	if err != nil {
 		return b, err
 	}
 	if b.StaleGuest || s.agentsOutdated(v) {
 		b.StaleGuest = false
-		s.refreshTemplate(ctx, p.Project, v.Version)
+		s.refreshTemplate(ctx, p.Environment, v.Version)
 	}
 	// Until it's on its branch, a box is no use.
 	if err := s.finish(ctx, b.ID, api.BoxFork, func() error { return s.finishFork(ctx, w, &b, p, v, uid, work, liveSource.Base, stdout, stderr) }); err != nil {
@@ -918,7 +938,7 @@ fi`, "bash", ".hutch/on-create.sh"}}
 }
 
 func (s *Server) finishFork(ctx context.Context, w *workerConn, b *api.Box, p api.ForkParams, v api.Template, uid string, work *os.File, liveBase string, stdout, stderr io.Writer) error {
-	if err := s.store.putMeta(b.ID, boxMeta{project: p.Project, commit: v.Commit, version: v.Version, uid: uid}); err != nil {
+	if err := s.store.putMeta(b.ID, boxMeta{environment: p.Environment, commits: v.Commits, recipeDigest: v.RecipeDigest, configVersion: v.ConfigVersion, version: v.Version, uid: uid}); err != nil {
 		return err
 	}
 	if err := s.linkPath(ctx, w, b.ID, p.Path, stderr); err != nil {
@@ -942,11 +962,11 @@ func (s *Server) finishFork(ctx context.Context, w *workerConn, b *api.Box, p ap
 	return err
 }
 
-// forkProjectBox forks a box in a project. The fork is a project box too: it
-// has the source's project, base and template version, is stored in the bucket
+// forkEnvironmentBox forks a box in an environment. The fork is an environment box too: it
+// has the source's environment, base and template version, is stored in the bucket
 // under its own uid, and starts its own branch (p.Branch, else hutch/<id>) from
 // where the source's work stands, uncommitted changes included.
-func (s *Server) forkProjectBox(ctx context.Context, w *workerConn, src api.Box, p api.ForkParams, stderr io.Writer) (api.Box, error) {
+func (s *Server) forkEnvironmentBox(ctx context.Context, w *workerConn, src api.Box, p api.ForkParams, stderr io.Writer) (api.Box, error) {
 	branch := p.Branch
 	if branch == "" {
 		branch = "hutch/" + p.ID
@@ -958,9 +978,9 @@ func (s *Server) forkProjectBox(ctx context.Context, w *workerConn, src api.Box,
 	if err != nil {
 		return api.Box{}, err
 	}
-	s.hostProject(ctx, w, src.Project)
+	s.hostEnvironment(ctx, w, src.Environment)
 	uid := "b-" + randomHex(8)
-	p.Branch, p.Store = "", s.boxStore(src.Project, uid, "")
+	p.Branch, p.Store = "", s.boxStore(src.Environment, uid, "")
 	b, err := s.callForBox(ctx, w, api.BoxFork, p)
 	if err != nil {
 		return b, err
@@ -970,7 +990,7 @@ func (s *Server) forkProjectBox(ctx context.Context, w *workerConn, src api.Box,
 		path = src.Path
 	}
 	err = s.finish(ctx, b.ID, api.BoxFork, func() error {
-		if err := s.store.putMeta(b.ID, boxMeta{project: src.Project, commit: m.commit, version: m.version, uid: uid}); err != nil {
+		if err := s.store.putMeta(b.ID, boxMeta{environment: src.Environment, commits: m.commits, recipeDigest: m.recipeDigest, configVersion: m.configVersion, version: m.version, uid: uid}); err != nil {
 			return err
 		}
 		if err := s.linkPath(ctx, w, b.ID, path, stderr); err != nil {
@@ -1003,7 +1023,7 @@ echo "${2:-$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's,^origin/
 	return s.store.setBoxGit(box, branch, strings.TrimSpace(out.String()))
 }
 
-// writeSecrets puts project secrets into the checkout and keeps Git from ever
+// writeSecrets puts environment secrets into the checkout and keeps Git from ever
 // committing them, so an agent's "git add -A" can't push them.
 func (s *Server) writeSecrets(ctx context.Context, w *workerConn, box string, files []guestproto.File) error {
 	var exclude []string
@@ -1077,7 +1097,7 @@ func (s *Server) removeBox(ctx context.Context, id string) error {
 			}
 		}
 		s.deletePrefix(ctx, store.Prefix)
-		if strings.HasPrefix(store.Project, boxNSPrefix) {
+		if strings.HasPrefix(store.Environment, boxNSPrefix) {
 			s.forgetNamespace(ctx, store)
 		}
 	}
@@ -1135,46 +1155,46 @@ func (s *Server) samplePeaks(ctx context.Context, w *workerConn, box string) api
 	}
 }
 
-// pruneVersions removes a project's old template versions beyond the newest
+// pruneVersions removes an environment's old template versions beyond the newest
 // retention.template_versions, keeping any a box was forked from. Forks share
 // nothing with a version that removing it would break (their files are reflinks
 // and hard links), but moves and handoffs later build on it.
-func (s *Server) pruneVersions(ctx context.Context, project string) {
-	defer s.templateRemoval.lock(project)()
+func (s *Server) pruneVersions(ctx context.Context, environment string) {
+	defer s.templateRemoval.lock(environment)()
 
 	cfg, err := s.settings()
 	if err != nil {
-		log.Printf("prune %s: %v", project, err)
+		log.Printf("prune %s: %v", environment, err)
 		return
 	}
-	versions, err := s.store.templates(project)
+	versions, err := s.store.templates(environment)
 	if err != nil {
-		log.Printf("prune %s: %v", project, err)
+		log.Printf("prune %s: %v", environment, err)
 		return
 	}
 	forks := s.forksInFlight()
-	inUse, commits, err := s.store.versionsInUse(project)
+	inUse, err := s.store.versionsInUse(environment)
 	if err != nil {
-		log.Printf("prune %s: %v", project, err)
+		log.Printf("prune %s: %v", environment, err)
 		return
 	}
 	keep := int(cfg.Int("retention.template_versions"))
 	for i, v := range versions {
-		if i < keep || forks[v.Box] > 0 || len(inUse[v.Version]) > 0 || len(commits[v.Commit]) > 0 {
+		if i < keep || forks[v.Box] > 0 || len(inUse[v.Version]) > 0 {
 			continue
 		}
 		if err := s.removeVersion(ctx, v); err != nil {
-			log.Printf("prune %s v%d: %v", project, v.Version, err)
+			log.Printf("prune %s v%d: %v", environment, v.Version, err)
 			continue
 		}
-		log.Printf("pruned template %s v%d", project, v.Version)
+		log.Printf("pruned template %s v%d", environment, v.Version)
 	}
 }
 
 // removeVersion removes a template version: each class's build, then its own
 // box, then its record. A retry can skip boxes removed on the previous attempt.
 func (s *Server) removeVersion(ctx context.Context, v api.Template) error {
-	builds, err := s.store.templateBuilds(v.Project, v.Version)
+	builds, err := s.store.templateBuilds(v.Environment, v.Version)
 	if err != nil {
 		return err
 	}
@@ -1188,13 +1208,13 @@ func (s *Server) removeVersion(ctx context.Context, v api.Template) error {
 	if err := s.removeBox(ctx, v.Box); err != nil && rpc.KindOf(err) != rpc.NotFound {
 		return err
 	}
-	if err := s.store.deleteTemplate(v.Project, v.Version); err != nil {
+	if err := s.store.deleteTemplate(v.Environment, v.Version); err != nil {
 		return fmt.Errorf("delete template: %w", err)
 	}
 	return nil
 }
 
-// templateRm removes one of a project's template versions. It refuses the
+// templateRm removes one of an environment's template versions. It refuses the
 // newest, which new boxes start from, and without Force one a box was forked from.
 func (s *Server) templateRm(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
 	var p api.TemplateRmParams
@@ -1208,19 +1228,25 @@ func (s *Server) removeTemplateVersion(ctx context.Context, p api.TemplateRmPara
 	if p.Version <= 0 {
 		return rpc.Errorf(rpc.Invalid, "version must be a positive number, like v2")
 	}
+	ref, err := s.resolveEnvironmentRef(p.Environment)
+	if err != nil {
+		return err
+	}
+	name := strings.Join(s.environmentSlugs([]string{ref}), "")
+	p.Environment = ref
 	if !s.gate.enter() {
 		return rpc.Errorf(rpc.Unavailable, "this machine is handing the lead to another: try again in a minute")
 	}
 	defer s.gate.leave()
-	defer s.templateRemoval.lock(p.Project)()
+	defer s.templateRemoval.lock(p.Environment)()
 
-	versions, err := s.store.templates(p.Project)
+	versions, err := s.store.templates(p.Environment)
 	if err != nil {
 		return err
 	}
 	i := slices.IndexFunc(versions, func(t api.Template) bool { return t.Version == p.Version })
 	if i < 0 {
-		return rpc.Errorf(rpc.NotFound, "%s has no template v%d", p.Project, p.Version)
+		return rpc.Errorf(rpc.NotFound, "%s has no template v%d", name, p.Version)
 	}
 	v := versions[i]
 	if i == 0 {
@@ -1231,11 +1257,11 @@ func (s *Server) removeTemplateVersion(ctx context.Context, p api.TemplateRmPara
 		if n := forks[v.Box]; n > 0 {
 			return rpc.Errorf(rpc.Conflict, "v%d has %d forks in progress; moving or handing them off later builds on v%d: --force removes it anyway", v.Version, n, v.Version)
 		}
-		inUse, commits, err := s.store.versionsInUse(p.Project)
+		inUse, err := s.store.versionsInUse(p.Environment)
 		if err != nil {
 			return err
 		}
-		boxes := slices.Concat(inUse[v.Version], commits[v.Commit])
+		boxes := inUse[v.Version]
 		if len(boxes) > 0 {
 			noun := "boxes"
 			if len(boxes) == 1 {
@@ -1248,13 +1274,13 @@ func (s *Server) removeTemplateVersion(ctx context.Context, p api.TemplateRmPara
 	if err := s.removeVersion(ctx, v); err != nil {
 		return fmt.Errorf("remove v%d: %w", v.Version, err)
 	}
-	log.Printf("removed template %s v%d", p.Project, v.Version)
+	log.Printf("removed template %s v%d", p.Environment, v.Version)
 	return nil
 }
 
-// pruneAll applies template retention to every project, as workers connect.
+// pruneAll applies template retention to every environment, as workers connect.
 func (s *Server) pruneAll(ctx context.Context) {
-	ids, err := s.store.projects()
+	ids, err := s.store.environments()
 	if err != nil {
 		return
 	}
@@ -1263,26 +1289,25 @@ func (s *Server) pruneAll(ctx context.Context) {
 	}
 }
 
-// projectRm removes a project's template box and versions and forgets it. Boxes
+// environmentRm removes an environment's template box and versions and forgets it. Boxes
 // must be removed first: they hold work.
-func (s *Server) projectRm(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.ProjectParams
+func (s *Server) environmentRm(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+	var p api.EnvironmentParams
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	defer s.templateRemoval.lock(p.Project)()
-
-	proj, err := s.store.project(p.Project)
+	environment, err := s.lookupEnvironment(p.Environment)
 	if err != nil {
 		return nil, err
 	}
+	defer s.templateRemoval.lock(environment.ID)()
 	boxes, err := s.store.boxes()
 	if err != nil {
 		return nil, err
 	}
 	var owned, work []string
 	for _, b := range boxes {
-		if b.Project != proj.ID {
+		if b.Environment != environment.ID {
 			continue
 		}
 		if b.Kind == api.BoxWork {
@@ -1298,6 +1323,6 @@ func (s *Server) projectRm(ctx context.Context, params json.RawMessage, _ *rpc.O
 			return nil, err
 		}
 	}
-	s.deletePrefix(ctx, s.projectPrefix(proj.ID))
-	return nil, s.store.deleteProject(proj.ID)
+	s.deletePrefix(ctx, s.environmentPrefix(environment.ID))
+	return nil, s.store.deleteEnvironment(environment.ID)
 }

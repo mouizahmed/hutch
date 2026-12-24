@@ -63,7 +63,7 @@ func (s *Server) boxWorker(ctx context.Context, b api.Box) (*workerConn, api.Box
 		return nil, b, err
 	}
 	defer release()
-	s.hostProject(ctx, w, store.Project)
+	s.hostEnvironment(ctx, w, store.Environment)
 	claimed, err := s.claim(ctx, b.ID, store, owner, gen, w.id)
 	if err != nil {
 		return nil, b, err
@@ -79,24 +79,24 @@ func (s *Server) boxWorker(ctx context.Context, b api.Box) (*workerConn, api.Box
 	msg := fmt.Sprintf("restored on %s from snapshot %d after worker %s was lost", w.id, gen, b.Worker)
 	s.store.event(b.ID, "moved", msg)
 	log.Printf("%s: %s", b.ID, msg)
-	nb.Project, nb.Kind, nb.Branch, nb.Base, nb.UID, nb.Owner = b.Project, b.Kind, b.Branch, b.Base, b.UID, claimed.Owner
+	nb.Environment, nb.Kind, nb.Branch, nb.Base, nb.UID, nb.Owner = b.Environment, b.Kind, b.Branch, b.Base, b.UID, claimed.Owner
 	return w, nb, nil
 }
 
 // storeOf is where a box's snapshots are in the bucket.
 func (s *Server) storeOf(b api.Box) (*api.Store, error) {
 	if b.Kind == api.BoxVersion {
-		versions, err := s.store.templates(b.Project)
+		versions, err := s.store.templates(b.Environment)
 		if err != nil {
 			return nil, err
 		}
 		for _, v := range versions {
 			if v.Box == b.ID {
-				return s.versionStore(b.Project, b.Class, v.Version), nil
+				return s.versionStore(b.Environment, b.Class, v.Version), nil
 			}
 		}
-		if project, version, class, err := s.store.buildVersion(b.ID); err == nil {
-			return s.versionStore(project, class, version), nil
+		if environment, version, class, err := s.store.buildVersion(b.ID); err == nil {
+			return s.versionStore(environment, class, version), nil
 		}
 	}
 	if b.Kind != api.BoxWork {
@@ -104,18 +104,18 @@ func (s *Server) storeOf(b api.Box) (*api.Store, error) {
 	}
 	uid := b.UID
 	if uid == "" {
-		if b.Project == "" {
-			// Made before boxes outside projects were stored: it gets its
+		if b.Environment == "" {
+			// Made before boxes outside environments were stored: it gets its
 			// place the next time it's asleep (backUnstored).
 			return nil, fmt.Errorf("%s isn't stored in the bucket yet", b.ID)
 		}
 		uid = b.ID
 	}
-	return s.boxStore(b.Project, uid, b.Owner), nil
+	return s.boxStore(b.Environment, uid, b.Owner), nil
 }
 
 // backedUpIn reports whether the bucket holds a snapshot of the box with this
-// bucket ID under the namespace (a project, or a box outside one's own),
+// bucket ID under the namespace (an environment, or a box outside one's own),
 // readable with its key.
 func (s *Server) backedUpIn(ctx context.Context, ns, uid string) bool {
 	store := s.boxStore(ns, uid, "")
@@ -130,15 +130,15 @@ func (s *Server) backedUpIn(ctx context.Context, ns, uid string) bool {
 	if err != nil {
 		return false
 	}
-	_, err = st.GetManifest(ctx, s.master.ProjectKey(ns), durable.ManifestName(store.Prefix, owner, gen))
+	_, err = st.GetManifest(ctx, s.master.EnvironmentKey(ns), durable.ManifestName(store.Prefix, owner, gen))
 	return err == nil
 }
 
 // needsStore reports whether a box, as the lead has it and as its worker
-// reports it, is an asleep box outside a project that was made before such
+// reports it, is an asleep box outside an environment that was made before such
 // boxes were stored: neither has a place for it in the bucket.
 func needsStore(known, reported api.Box) bool {
-	return known.Kind == api.BoxWork && known.Project == "" && known.UID == "" && reported.UID == "" && reported.State.Sleeping()
+	return known.Kind == api.BoxWork && known.Environment == "" && known.UID == "" && reported.UID == "" && reported.State.Sleeping()
 }
 
 // backUnstored gives such a box a place in the bucket of its own, which its
@@ -151,7 +151,7 @@ func (s *Server) backUnstored(ctx context.Context, w *workerConn, b api.Box) {
 	defer s.gate.leave()
 	uid := "b-" + randomHex(8)
 	store := s.boxStore("", uid, "")
-	s.hostProject(ctx, w, store.Project)
+	s.hostEnvironment(ctx, w, store.Environment)
 	if _, err := s.callForBox(ctx, w, api.BoxSetStore, api.SetStoreParams{ID: b.ID, Store: *store}); err != nil {
 		log.Printf("worker %s: give %s a place in the bucket: %v", w.id, b.ID, err)
 		return
@@ -172,10 +172,10 @@ func (s *Server) backUnstored(ctx context.Context, w *workerConn, b api.Box) {
 // separately the template versions the worker holds copies of.
 func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) (keep []api.Box, copies []string) {
 	for _, b := range boxes {
-		// A worker reports a box's storage namespace as its project; for a box
-		// outside a project that's a namespace of its own, which isn't one.
-		ns := b.Project
-		b.Project = userProject(ns)
+		// A worker reports a box's storage namespace as its environment; for a box
+		// outside an environment that's a namespace of its own, which isn't one.
+		ns := b.Environment
+		b.Environment = userEnvironment(ns)
 		known, err := s.store.box(b.ID)
 		if err == nil && known.Worker != w.id && known.Kind == api.BoxVersion {
 			copies = append(copies, b.ID)
@@ -197,15 +197,15 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 			// The namespace is the worker's word, and it decides which keys and
 			// logins the worker is sent: keep it only when the bucket has this
 			// box's snapshot sealed under that namespace's key, which a worker
-			// can't make without having held the key. A box outside a project
+			// can't make without having held the key. A box outside an environment
 			// can only claim its own namespace.
-			if b.Project == "" && ns != "" && ns != storageNS("", b.UID) {
+			if b.Environment == "" && ns != "" && ns != storageNS("", b.UID) {
 				ns = "" // another box's, or no uid
 			}
 			if ns != "" && !s.backedUpIn(ctx, ns, b.UID) {
-				log.Printf("worker %s: adopting %s without its claimed project %s: no snapshot of it there", w.id, b.ID, ns)
-				s.store.event(b.ID, "adopted", fmt.Sprintf("without the project %s it claimed: no snapshot of it in that project", ns))
-				b.Project, ns = "", ""
+				log.Printf("worker %s: adopting %s without its claimed environment %s: no snapshot of it there", w.id, b.ID, ns)
+				s.store.event(b.ID, "adopted", fmt.Sprintf("without the environment %s it claimed: no snapshot of it in that environment", ns))
+				b.Environment, ns = "", ""
 			}
 			if ns != "" {
 				b.Worker = w.id
@@ -214,7 +214,7 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 					keep = append(keep, b)
 					continue
 				}
-				s.store.putMeta(b.ID, boxMeta{project: b.Project, uid: b.UID})
+				s.store.putMeta(b.ID, boxMeta{environment: b.Environment, uid: b.UID})
 				s.store.setOwner(b.ID, b.Owner)
 			}
 			s.store.event(b.ID, "adopted", fmt.Sprintf("%s reported it and the lead had no record of it", w.info.Name))
@@ -269,16 +269,16 @@ func (s *Server) returned(ctx context.Context, w *workerConn, b api.Box) (api.Bo
 		name = fmt.Sprintf("%s-returned-%d", b.ID, i)
 	}
 	uid := "b-" + randomHex(8)
-	p := api.RenameParams{ID: b.ID, NewID: name, Store: s.boxStore(b.Project, uid, "")}
+	p := api.RenameParams{ID: b.ID, NewID: name, Store: s.boxStore(b.Environment, uid, "")}
 	var nb api.Box
 	if err := rpc.Call(ctx, w.sess, api.BoxRename, p, &nb); err != nil {
 		return b, err
 	}
-	nb.Worker, nb.Project = w.id, userProject(nb.Project)
+	nb.Worker, nb.Environment = w.id, userEnvironment(nb.Environment)
 	if err := s.store.putBox(nb); err != nil {
 		return nb, err
 	}
-	if err := s.store.putMeta(name, boxMeta{project: b.Project, uid: uid}); err != nil {
+	if err := s.store.putMeta(name, boxMeta{environment: b.Environment, uid: uid}); err != nil {
 		return nb, err
 	}
 	return nb, nil

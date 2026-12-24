@@ -133,14 +133,14 @@ func (s *Server) ownedStore(workerID, box string, store *api.Store) (*api.Store,
 	return want, nil
 }
 
-// readable reports whether a worker hosting projects may read key: any chunk
-// (useless without its project's key), and the snapshots of those projects.
-func (s *Server) readable(key string, projects map[string]bool) bool {
+// readable reports whether a worker hosting environments may read key: any chunk
+// (useless without its environment's key), and the snapshots of those environments.
+func (s *Server) readable(key string, environments map[string]bool) bool {
 	if id, ok := strings.CutPrefix(key, "chunks/"); ok {
 		return durable.ValidChunkID(id)
 	}
-	for p := range projects {
-		prefix := s.projectPrefix(p)
+	for p := range environments {
+		prefix := s.environmentPrefix(p)
 		if strings.HasPrefix(key, prefix+"/boxes/") || strings.HasPrefix(key, prefix+"/templates/") {
 			return true
 		}
@@ -165,14 +165,14 @@ func (s *Server) bucketSign(ctx context.Context, workerID string, p api.BucketSi
 		return nil, err
 	}
 	s.mu.Lock()
-	projects := make(map[string]bool, len(w.projects))
-	for p := range w.projects {
-		projects[p] = true
+	environments := make(map[string]bool, len(w.environments))
+	for p := range w.environments {
+		environments[p] = true
 	}
 	s.mu.Unlock()
 	out := &bucket.URLs{Gets: map[string]string{}, Heads: map[string]string{}, Puts: map[string]string{}, Expires: time.Now().Add(signTTL)}
 	for _, key := range p.Get {
-		if !s.readable(key, projects) {
+		if !s.readable(key, environments) {
 			return nil, fmt.Errorf("%s isn't readable from this machine", key)
 		}
 		out.Gets[key] = ps.Presign(http.MethodGet, key, nil, signTTL)
@@ -214,7 +214,7 @@ func (s *Server) bucketPut(ctx context.Context, workerID string, p api.BucketPut
 		return fmt.Errorf("box %s is being removed", p.Box)
 	}
 	defer s.removals.leave(st.Prefix)
-	k := s.master.ProjectKey(st.Project)
+	k := s.master.EnvironmentKey(st.Environment)
 	if id, ok := strings.CutPrefix(p.Key, "chunks/"); ok {
 		if !durable.ValidChunkID(id) {
 			return fmt.Errorf("%q isn't a chunk id", id)

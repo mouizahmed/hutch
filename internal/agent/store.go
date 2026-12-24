@@ -18,7 +18,7 @@ import (
 )
 
 // vault is what hutchd needs to reach the bucket: the bucket itself (on the
-// lead's machine) or a way to the lead, and the keys of the projects it hosts,
+// lead's machine) or a way to the lead, and the keys of the environments it hosts,
 // from the server, in memory only.
 type vault struct {
 	// direct is the bucket, reached with its key; nil on a worker without it,
@@ -70,9 +70,9 @@ func (u *uploader) configure(p *api.WorkerSettingsParams) {
 		u.vault.Store(nil)
 		return
 	}
-	for project, raw := range p.Keys {
+	for environment, raw := range p.Keys {
 		if k, err := durable.ParseKey(raw); err == nil {
-			v.keys[project] = k
+			v.keys[environment] = k
 		}
 	}
 	u.vault.Store(v)
@@ -84,19 +84,19 @@ func cacheLimit(root string, percent float64) int64 {
 }
 
 // store returns the store box (stored at st) reads and writes through, and its
-// project's key, or false without them.
+// environment's key, or false without them.
 func (u *uploader) store(box string, st *worker.Store) (*durable.Store, durable.Key, bool) {
 	v := u.vault.Load()
 	if v == nil || st == nil {
 		return nil, durable.Key{}, false
 	}
-	k, ok := v.keys[st.Project]
+	k, ok := v.keys[st.Environment]
 	if !ok {
 		return nil, durable.Key{}, false
 	}
 	b := v.direct
 	if b == nil {
-		b = newLeadBucket(u.lead, box, &api.Store{Project: st.Project, Prefix: st.Prefix, Owner: st.Owner})
+		b = newLeadBucket(u.lead, box, &api.Store{Environment: st.Environment, Prefix: st.Prefix, Owner: st.Owner})
 	}
 	return &durable.Store{Bucket: b, Refresh: v.refresh, Cache: v.cache}, k, true
 }

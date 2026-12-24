@@ -26,11 +26,11 @@ func TestLockedHeads(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := storedBox(t, s, lm.Mem, "x", "w1", 2)
-	s.projectRecord(ctx, "p")
+	s.environmentRecord(ctx, "p")
 	put := func(gen int) {
 		t.Helper()
 		m := &durable.Manifest{Created: now, Files: map[string]*durable.File{}}
-		if err := (&durable.Store{Bucket: lm}).PutManifest(ctx, s.master.ProjectKey("p"), durable.ManifestName(store.Prefix, "", gen), m); err != nil {
+		if err := (&durable.Store{Bucket: lm}).PutManifest(ctx, s.master.EnvironmentKey("p"), durable.ManifestName(store.Prefix, "", gen), m); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.recordSnapshot(ctx, store, "", gen); err != nil {
@@ -49,7 +49,7 @@ func TestLockedHeads(t *testing.T) {
 	if err := s.store.dropAnchors(store.Prefix); err != nil {
 		t.Fatal(err)
 	}
-	// A head they forge, without the project's key, counts for nothing.
+	// A head they forge, without the environment's key, counts for nothing.
 	lm.PutLocked(ctx, durable.ManifestName(headDir(store.Prefix), "", 9), []byte("forged"), now.Add(time.Hour))
 
 	if _, gen, err := s.latestSnapshot(ctx, store); !errors.Is(err, errRolledBack) {

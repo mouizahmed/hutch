@@ -12,7 +12,7 @@ import (
 )
 
 // On a bucket with Object Lock, the lead also writes a head for each box
-// snapshot it records: a small object, sealed with the project's key and locked
+// snapshot it records: a small object, sealed with the environment's key and locked
 // for retention.box_heads, named for the snapshot. A key holder can hide it but
 // not delete it, so a restore still finds the box's newest snapshot when the
 // lead's own record is older, as after it's restored from an old backup.
@@ -52,7 +52,7 @@ func (s *Server) recordSnapshot(ctx context.Context, st *api.Store, owner string
 		return err
 	}
 	s.recordUpload(time.Now().UTC())
-	if st.Project == "" {
+	if st.Environment == "" {
 		return nil
 	}
 	v := s.vault.Load()
@@ -68,7 +68,7 @@ func (s *Server) recordSnapshot(ctx context.Context, st *api.Store, owner string
 		return err
 	}
 	name := durable.ManifestName(headDir(st.Prefix), owner, gen)
-	sealed := s.master.ProjectKey(st.Project).Seal(name, []byte("head"))
+	sealed := s.master.EnvironmentKey(st.Environment).Seal(name, []byte("head"))
 	// The snapshot is stored either way: a head that fails is logged, and the
 	// next snapshot's head covers it.
 	if err := l.PutLocked(ctx, name, sealed, time.Now().Add(cfg.Duration("retention.box_heads"))); err != nil {
@@ -78,10 +78,10 @@ func (s *Server) recordSnapshot(ctx context.Context, st *api.Store, owner string
 }
 
 // lockedHead is the newest snapshot a box store's locked heads name, hidden
-// ones included, counting only heads sealed with its project's key.
+// ones included, counting only heads sealed with its environment's key.
 func (s *Server) lockedHead(ctx context.Context, st *api.Store) (owner string, gen int, ok bool, err error) {
 	v := s.vault.Load()
-	if v == nil || st.Project == "" {
+	if v == nil || st.Environment == "" {
 		return "", 0, false, nil
 	}
 	l := v.locker(ctx)
@@ -93,7 +93,7 @@ func (s *Server) lockedHead(ctx context.Context, st *api.Store) (owner string, g
 	if err != nil {
 		return "", 0, false, err
 	}
-	k := s.master.ProjectKey(st.Project)
+	k := s.master.EnvironmentKey(st.Environment)
 	for _, ver := range vs {
 		if ver.Marker {
 			continue
@@ -116,7 +116,7 @@ func (s *Server) lockedHead(ctx context.Context, st *api.Store) (owner string, g
 
 // pruneHeads deletes the heads no restore needs, once their retention has
 // passed: a box's older than the lead's record of its newest, any not sealed with
-// its project's key, and all of a removed box's. Those still locked are left for
+// its environment's key, and all of a removed box's. Those still locked are left for
 // a later collection.
 func (s *Server) pruneHeads(ctx context.Context) {
 	v := s.vault.Load()
@@ -136,7 +136,7 @@ func (s *Server) pruneHeads(ctx context.Context) {
 		log.Printf("gc: heads: %v", err)
 		return
 	}
-	keys := map[string]*durable.Key{} // by project prefix; nil: unknown
+	keys := map[string]*durable.Key{} // by environment prefix; nil: unknown
 	keyOf := func(boxPrefix string) *durable.Key {
 		parts := strings.Split(boxPrefix, "/")
 		if len(parts) < 2 {
@@ -144,8 +144,8 @@ func (s *Server) pruneHeads(ctx context.Context) {
 		}
 		k, seen := keys[parts[1]]
 		if !seen {
-			if id, err := st.GetObject(ctx, s.master.ServerKey(), "projects/"+parts[1]+"/id"); err == nil {
-				pk := s.master.ProjectKey(string(id))
+			if id, err := st.GetObject(ctx, s.master.ServerKey(), "environments/"+parts[1]+"/id"); err == nil {
+				pk := s.master.EnvironmentKey(string(id))
 				k = &pk
 			}
 			keys[parts[1]] = k

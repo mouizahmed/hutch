@@ -95,7 +95,7 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 	if err := s.waitStored(ctx, store, b.Generation, 30*time.Minute); err != nil {
 		return r, err
 	}
-	s.hostProject(ctx, w, store.Project)
+	s.hostEnvironment(ctx, w, store.Environment)
 	claimed, err := s.claim(ctx, id, store, store.Owner, b.Generation, w.id)
 	if err != nil {
 		return r, err
@@ -249,7 +249,7 @@ func (s *Server) drain(ctx context.Context, w api.Worker, out *rpc.Out) (err err
 			}
 			continue
 		case api.BoxTemplate:
-			return stop(fmt.Sprintf("is %s's template box, which isn't kept in the bucket: remove it first (hutch rm %s)", b.Project, b.ID))
+			return stop(fmt.Sprintf("is %s's template box, which isn't kept in the bucket: remove it first (hutch rm %s)", b.Environment, b.ID))
 		case api.BoxWork:
 		}
 		r, err := s.move(ctx, b.ID, moveOpts{mode: moveNow}, stdout, stderr)
@@ -275,7 +275,7 @@ func (s *Server) boxResize(ctx context.Context, params json.RawMessage, out *rpc
 		return nil, err
 	}
 	if b.Kind != api.BoxWork {
-		return nil, fmt.Errorf("%s is a template box; change the project size instead", p.ID)
+		return nil, fmt.Errorf("%s is a template box; change the environment size instead", p.ID)
 	}
 	n := need{memMiB: b.MemMiB, vcpus: b.VCPUs}
 	if p.MemMiB > 0 {

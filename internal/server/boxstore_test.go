@@ -18,19 +18,19 @@ import (
 )
 
 // reported is a box as its worker reports it: the storage namespace as its
-// project, and the last part of its prefix as its bucket ID (agent.toAPI).
+// environment, and the last part of its prefix as its bucket ID (agent.toAPI).
 func reported(b api.Box, st *api.Store) api.Box {
 	if st != nil {
-		b.Project, b.UID, b.Owner = st.Project, path.Base(st.Prefix), st.Owner
+		b.Environment, b.UID, b.Owner = st.Environment, path.Base(st.Prefix), st.Owner
 	}
 	return b
 }
 
-// A box outside a project, however it's made (booted from an image, forked from
+// A box outside an environment, however it's made (booted from an image, forked from
 // the default template, forked from another box), is stored under a namespace
 // of its own: its own key and prefix, handed to the worker before the box is,
-// and never shown as its project.
-func TestBoxOutsideProjectIsStored(t *testing.T) {
+// and never shown as its environment.
+func TestBoxOutsideEnvironmentIsStored(t *testing.T) {
 	ctx := t.Context()
 	s, err := New(Config{Dir: t.TempDir()})
 	if err != nil {
@@ -93,30 +93,30 @@ func TestBoxOutsideProjectIsStored(t *testing.T) {
 
 	namespaces, prefixes, uids := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, b := range boxes {
-		if b.Project != "" {
-			t.Errorf("%s: project %q, want none: the namespace isn't a project", b.ID, b.Project)
+		if b.Environment != "" {
+			t.Errorf("%s: environment %q, want none: the namespace isn't an environment", b.ID, b.Environment)
 		}
 		got, err := s.store.box(b.ID)
-		if err != nil || got.Project != "" || !strings.HasPrefix(got.UID, "b-") {
-			t.Fatalf("%s: stored as %+v, %v; want no project and its own bucket ID", b.ID, got, err)
+		if err != nil || got.Environment != "" || !strings.HasPrefix(got.UID, "b-") {
+			t.Fatalf("%s: stored as %+v, %v; want no environment and its own bucket ID", b.ID, got, err)
 		}
 		ns := boxNSPrefix + got.UID
 		st, err := s.storeOf(got)
-		if err != nil || st.Project != ns || st.Prefix != s.projectPrefix(ns)+"/boxes/"+got.UID {
+		if err != nil || st.Environment != ns || st.Prefix != s.environmentPrefix(ns)+"/boxes/"+got.UID {
 			t.Fatalf("%s: storeOf = %+v, %v; want namespace %s", b.ID, st, err, ns)
 		}
 		if told := stores[b.ID]; told == nil || *told != *st {
 			t.Errorf("%s: the worker was told %+v, want %+v", b.ID, told, st)
 		}
 		s.mu.Lock()
-		hosted := w.projects[ns]
+		hosted := w.environments[ns]
 		s.mu.Unlock()
 		if !hosted {
 			t.Errorf("%s: the worker wasn't given the key of %s", b.ID, ns)
 		}
 		namespaces[ns], prefixes[st.Prefix], uids[got.UID] = true, true, true
-		// Reports map the namespace back to no project.
-		if m, _ := s.store.meta(b.ID); m.project != "" || m.uid != got.UID {
+		// Reports map the namespace back to no environment.
+		if m, _ := s.store.meta(b.ID); m.environment != "" || m.uid != got.UID {
 			t.Errorf("%s: meta %+v", b.ID, m)
 		}
 	}
@@ -125,7 +125,7 @@ func TestBoxOutsideProjectIsStored(t *testing.T) {
 	}
 	var keys []durable.Key
 	for ns := range namespaces {
-		keys = append(keys, s.master.ProjectKey(ns))
+		keys = append(keys, s.master.EnvironmentKey(ns))
 	}
 	if keys[0] == keys[1] || keys[1] == keys[2] || keys[0] == keys[2] {
 		t.Fatal("two boxes share a key")
@@ -137,7 +137,7 @@ func TestBoxOutsideProjectIsStored(t *testing.T) {
 		t.Fatal(err)
 	}
 	for ns := range namespaces {
-		if k := s.master.ProjectKey(ns); string(p.Keys[ns]) != string(k[:]) {
+		if k := s.master.EnvironmentKey(ns); string(p.Keys[ns]) != string(k[:]) {
 			t.Errorf("the worker's key for %s is %x, want its own", ns, p.Keys[ns])
 		}
 	}
@@ -146,13 +146,13 @@ func TestBoxOutsideProjectIsStored(t *testing.T) {
 	go2, _ := s.store.box(other.ID)
 	sm, _ := s.storeOf(gm)
 	so, _ := s.storeOf(go2)
-	if !s.readable(sm.Prefix+"/"+durable.ManifestName("", "", 1), map[string]bool{sm.Project: true}) ||
-		s.readable(so.Prefix+"/"+durable.ManifestName("", "", 1), map[string]bool{sm.Project: true}) {
+	if !s.readable(sm.Prefix+"/"+durable.ManifestName("", "", 1), map[string]bool{sm.Environment: true}) ||
+		s.readable(so.Prefix+"/"+durable.ManifestName("", "", 1), map[string]bool{sm.Environment: true}) {
 		t.Error("a worker hosting one box's namespace can read another's snapshots")
 	}
 }
 
-// storedAnywhere is a box outside a project, asleep on worker, with generation
+// storedAnywhere is a box outside an environment, asleep on worker, with generation
 // gen in the bucket under its own namespace.
 func storedAnywhere(t *testing.T, s *Server, mem *bucket.Mem, id, worker string, gen int) *api.Store {
 	t.Helper()
@@ -164,15 +164,15 @@ func storedAnywhere(t *testing.T, s *Server, mem *bucket.Mem, id, worker string,
 	}
 	store := s.boxStore("", "b-"+id, "")
 	m := &durable.Manifest{Created: time.Now(), Files: map[string]*durable.File{}}
-	if err := (&durable.Store{Bucket: mem}).PutManifest(t.Context(), s.master.ProjectKey(store.Project), durable.ManifestName(store.Prefix, "", gen), m); err != nil {
+	if err := (&durable.Store{Bucket: mem}).PutManifest(t.Context(), s.master.EnvironmentKey(store.Environment), durable.ManifestName(store.Prefix, "", gen), m); err != nil {
 		t.Fatal(err)
 	}
 	return store
 }
 
-// Removing a machine moves its boxes outside projects, warm, through the bucket;
+// Removing a machine moves its boxes outside environments, warm, through the bucket;
 // a box made before they were stored stops the drain, saying why.
-func TestDrainMovesBoxesOutsideProjects(t *testing.T) {
+func TestDrainMovesBoxesOutsideEnvironments(t *testing.T) {
 	ctx := t.Context()
 	s, err := New(Config{Dir: t.TempDir()})
 	if err != nil {
@@ -200,28 +200,28 @@ func TestDrainMovesBoxesOutsideProjects(t *testing.T) {
 	storedAnywhere(t, s, mem, "y", "w-src", 2)
 
 	if r, err := s.move(ctx, "x", moveOpts{to: "dst"}, io.Discard, io.Discard); err != nil || r.Kind != "warm" || r.To != "dst" {
-		t.Fatalf("move of a box outside a project: %+v, %v", r, err)
+		t.Fatalf("move of a box outside an environment: %+v, %v", r, err)
 	}
 	rm := func(id string) error {
 		_, err := s.workerRm(ctx, mustJSON(api.IDParams{ID: id}), nil)
 		return err
 	}
 	if err := rm("w-src"); err != nil {
-		t.Fatalf("rm of a machine with a box outside a project: %v", err)
+		t.Fatalf("rm of a machine with a box outside an environment: %v", err)
 	}
 	for id, gen := range map[string]int{"x": 3, "y": 2} {
 		b, err := s.store.box(id)
-		if err != nil || b.Worker != "w-dst" || b.Project != "" {
+		if err != nil || b.Worker != "w-dst" || b.Environment != "" {
 			t.Fatalf("%s after the drain: %+v, %v", id, b, err)
 		}
 		p := restores[id]
-		if p.Generation != gen || p.Store.Project != boxNSPrefix+"b-"+id || p.Store.Owner == "" {
+		if p.Generation != gen || p.Store.Environment != boxNSPrefix+"b-"+id || p.Store.Owner == "" {
 			t.Errorf("%s restored as %+v, want generation %d of namespace %s%s at a new ownership number", id, p, gen, boxNSPrefix, "b-"+id)
 		}
 	}
 	dst, _ := s.worker("w-dst")
 	s.mu.Lock()
-	hosted := dst.projects[boxNSPrefix+"b-x"] && dst.projects[boxNSPrefix+"b-y"]
+	hosted := dst.environments[boxNSPrefix+"b-x"] && dst.environments[boxNSPrefix+"b-y"]
 	s.mu.Unlock()
 	if !hosted {
 		t.Error("the new machine wasn't given the boxes' keys before they were restored on it")
@@ -241,8 +241,8 @@ func TestDrainMovesBoxesOutsideProjects(t *testing.T) {
 	}
 }
 
-// What a worker reports as a box's project is its storage namespace; the lead
-// keeps no project for a box outside one, and adopts a namespace only for the
+// What a worker reports as a box's environment is its storage namespace; the lead
+// keeps no environment for a box outside one, and adopts a namespace only for the
 // box's own, with a snapshot in it sealed by its key.
 func TestReconcileBoxNamespaces(t *testing.T) {
 	ctx := t.Context()
@@ -290,32 +290,32 @@ func TestReconcileBoxNamespaces(t *testing.T) {
 	for _, uid := range []string{"b-backed", "b-victim"} {
 		st := s.boxStore("", uid, "")
 		m := &durable.Manifest{Created: time.Now(), Box: &durable.BoxInfo{}, Files: map[string]*durable.File{}}
-		if err := (&durable.Store{Bucket: mem}).PutManifest(ctx, s.master.ProjectKey(st.Project), durable.ManifestName(st.Prefix, "", 1), m); err != nil {
+		if err := (&durable.Store{Bucket: mem}).PutManifest(ctx, s.master.EnvironmentKey(st.Environment), durable.ManifestName(st.Prefix, "", 1), m); err != nil {
 			t.Fatal(err)
 		}
 	}
 	ns := func(uid string) string { return boxNSPrefix + uid }
 	report := []api.Box{
-		{ID: "known", State: "asleep", Project: ns("b-known"), UID: "b-known"},
-		{ID: "backed", State: "asleep", Project: ns("b-backed"), UID: "b-backed"},
-		{ID: "unbacked", State: "asleep", Project: ns("b-unbacked"), UID: "b-unbacked"},
-		{ID: "thief", State: "asleep", Project: ns("b-victim"), UID: "b-thief"},
-		{ID: "stale", State: "asleep", Project: ns("b-stale-old"), UID: "b-stale-old", Owner: "1.5"},
+		{ID: "known", State: "asleep", Environment: ns("b-known"), UID: "b-known"},
+		{ID: "backed", State: "asleep", Environment: ns("b-backed"), UID: "b-backed"},
+		{ID: "unbacked", State: "asleep", Environment: ns("b-unbacked"), UID: "b-unbacked"},
+		{ID: "thief", State: "asleep", Environment: ns("b-victim"), UID: "b-thief"},
+		{ID: "stale", State: "asleep", Environment: ns("b-stale-old"), UID: "b-stale-old", Owner: "1.5"},
 	}
 	keep, _ := s.reconcile(ctx, w, report)
 	byID := map[string]api.Box{}
 	for _, b := range keep {
 		byID[b.ID] = b
-		if b.Project != "" {
-			t.Errorf("%s is kept in project %q: a namespace isn't one", b.ID, b.Project)
+		if b.Environment != "" {
+			t.Errorf("%s is kept in environment %q: a namespace isn't one", b.ID, b.Environment)
 		}
 	}
 	for id, uid := range map[string]string{"known": "b-known", "backed": "b-backed", "unbacked": "", "thief": ""} {
 		if _, ok := byID[id]; !ok {
 			t.Errorf("%s isn't kept", id)
 		}
-		if m, _ := s.store.meta(id); m.uid != uid || m.project != "" {
-			t.Errorf("%s: meta %+v, want bucket ID %q and no project", id, m, uid)
+		if m, _ := s.store.meta(id); m.uid != uid || m.environment != "" {
+			t.Errorf("%s: meta %+v, want bucket ID %q and no environment", id, m, uid)
 		}
 	}
 	if b, err := s.store.box("backed"); err != nil || b.Worker != "w-old" {
@@ -329,13 +329,13 @@ func TestReconcileBoxNamespaces(t *testing.T) {
 	}
 	st := renames[0].Store
 	m, _ := s.store.meta(r.ID)
-	if st == nil || m.uid == "" || m.uid == "b-stale-old" || m.uid == "b-stale" || m.project != "" ||
-		st.Project != ns(m.uid) || st.Prefix != s.projectPrefix(ns(m.uid))+"/boxes/"+m.uid {
+	if st == nil || m.uid == "" || m.uid == "b-stale-old" || m.uid == "b-stale" || m.environment != "" ||
+		st.Environment != ns(m.uid) || st.Prefix != s.environmentPrefix(ns(m.uid))+"/boxes/"+m.uid {
 		t.Errorf("the returned copy got store %+v, meta %+v; want its own namespace", st, m)
 	}
 }
 
-// A box outside a project made before they were stored is given its place in the
+// A box outside an environment made before they were stored is given its place in the
 // bucket by its worker when the lead sees it asleep, once, and the worker is
 // sent the key. A worker too old for the call leaves it as it was.
 func TestBackUnstoredBoxes(t *testing.T) {
@@ -377,7 +377,7 @@ func TestBackUnstoredBoxes(t *testing.T) {
 		"running":            {known, api.Box{State: "running"}, false},
 		"the worker has one": {known, api.Box{State: "asleep", UID: "b-1"}, false},
 		"the lead has one":   {api.Box{Kind: api.BoxWork, UID: "b-1"}, asleep, false},
-		"in a project":       {api.Box{Kind: api.BoxWork, Project: "p"}, asleep, false},
+		"in an environment":  {api.Box{Kind: api.BoxWork, Environment: "p"}, asleep, false},
 		"a template":         {api.Box{Kind: api.BoxTemplate}, asleep, false},
 		"the default":        {api.Box{Kind: api.BoxDefault}, asleep, false},
 		"a template version": {api.Box{Kind: api.BoxVersion}, asleep, false},
@@ -407,14 +407,14 @@ func TestBackUnstoredBoxes(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if !strings.HasPrefix(m.uid, "b-") || m.project != "" {
+	if !strings.HasPrefix(m.uid, "b-") || m.environment != "" {
 		t.Fatalf("the box wasn't given a bucket ID: %+v", m)
 	}
 	time.Sleep(100 * time.Millisecond)
 	mu.Lock()
 	defer mu.Unlock()
 	ns := boxNSPrefix + m.uid
-	if len(calls) != 1 || calls[0].ID != "a" || calls[0].Store.Project != ns || calls[0].Store.Prefix != s.projectPrefix(ns)+"/boxes/"+m.uid {
+	if len(calls) != 1 || calls[0].ID != "a" || calls[0].Store.Environment != ns || calls[0].Store.Prefix != s.environmentPrefix(ns)+"/boxes/"+m.uid {
 		t.Fatalf("the worker was asked %+v, want one call for a, with namespace %s", calls, ns)
 	}
 	a, _ := s.store.box("a")
@@ -423,7 +423,7 @@ func TestBackUnstoredBoxes(t *testing.T) {
 	}
 	nw, _ := s.worker("w-new")
 	s.mu.Lock()
-	hosted := nw.projects[ns]
+	hosted := nw.environments[ns]
 	s.mu.Unlock()
 	if !hosted {
 		t.Error("the worker wasn't given the new key")
@@ -439,9 +439,9 @@ func TestBackUnstoredBoxes(t *testing.T) {
 	}
 }
 
-// Removing a box outside a project deletes its snapshots, and what its namespace
+// Removing a box outside an environment deletes its snapshots, and what its namespace
 // left: its record in the bucket and the key its worker was given.
-func TestRemoveBoxOutsideProject(t *testing.T) {
+func TestRemoveBoxOutsideEnvironment(t *testing.T) {
 	ctx := t.Context()
 	s, err := New(Config{Dir: t.TempDir()})
 	if err != nil {
@@ -453,12 +453,12 @@ func TestRemoveBoxOutsideProject(t *testing.T) {
 		api.BoxRm: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil },
 	})
 	store := storedAnywhere(t, s, mem, "x", "w1", 2)
-	s.projectRecord(ctx, store.Project)
+	s.environmentRecord(ctx, store.Environment)
 	w, _ := s.worker("w1")
 	s.mu.Lock()
-	w.projects[store.Project] = true
+	w.environments[store.Environment] = true
 	s.mu.Unlock()
-	if _, err := mem.Head(ctx, s.projectPrefix(store.Project)+"/id"); err != nil {
+	if _, err := mem.Head(ctx, s.environmentPrefix(store.Environment)+"/id"); err != nil {
 		t.Fatalf("the namespace has no record: %v", err)
 	}
 
@@ -469,11 +469,11 @@ func TestRemoveBoxOutsideProject(t *testing.T) {
 	if left, _ := mem.List(ctx, store.Prefix+"/"); len(left) != 0 {
 		t.Errorf("snapshots left in the bucket: %v", left)
 	}
-	if _, err := mem.Head(ctx, s.projectPrefix(store.Project)+"/id"); err == nil {
+	if _, err := mem.Head(ctx, s.environmentPrefix(store.Environment)+"/id"); err == nil {
 		t.Error("the namespace's record is still in the bucket")
 	}
 	s.mu.Lock()
-	hosted := w.projects[store.Project]
+	hosted := w.environments[store.Environment]
 	s.mu.Unlock()
 	if hosted {
 		t.Error("the worker still has the removed box's key")
@@ -499,7 +499,7 @@ func TestFailedCreateNamespace(t *testing.T) {
 				var store *api.Store
 				fail := func(st *api.Store) (any, error) {
 					store = st
-					if _, err := mem.Head(t.Context(), s.projectPrefix(st.Project)+"/id"); err != nil {
+					if _, err := mem.Head(t.Context(), s.environmentPrefix(st.Environment)+"/id"); err != nil {
 						t.Errorf("no record before worker refused create: %v", err)
 					}
 					if failure == "canceled" {
@@ -539,7 +539,7 @@ func TestFailedCreateNamespace(t *testing.T) {
 				}
 				checkRecord := func() {
 					t.Helper()
-					_, err := mem.Head(t.Context(), s.projectPrefix(store.Project)+"/id")
+					_, err := mem.Head(t.Context(), s.environmentPrefix(store.Environment)+"/id")
 					if wantRecord && err != nil {
 						t.Errorf("uncertain create lost its id record: %v", err)
 					} else if !wantRecord && !errors.Is(err, bucket.ErrNotFound) {
@@ -547,12 +547,12 @@ func TestFailedCreateNamespace(t *testing.T) {
 					}
 				}
 				checkRecord()
-				if _, cached := s.recorded.Load(store.Project); cached != wantRecord {
+				if _, cached := s.recorded.Load(store.Environment); cached != wantRecord {
 					t.Errorf("record cached = %v, want %v", cached, wantRecord)
 				}
 				w, _ := s.worker("w1")
 				s.mu.Lock()
-				hosted := w.projects[store.Project]
+				hosted := w.environments[store.Environment]
 				s.mu.Unlock()
 				if hosted != wantRecord {
 					t.Errorf("namespace granted = %v, want %v", hosted, wantRecord)

@@ -8,20 +8,20 @@ export const SETUP_SCRIPT = "on-create.sh";
 /** The text as a file: one newline at its end. */
 export const asFile = (text: string) => `${text.trimEnd()}\n`;
 
-// The last script read for each project, shown at once while GitHub is asked again.
+// The last script read for each environment, shown at once while GitHub is asked again.
 const lastRead = new Map<string, RecipeFile>();
 
-/** The project's .hutch/on-create.sh on GitHub, and an editor that commits it there. */
+/** The environment's .hutch/on-create.sh on GitHub, and an editor that commits it there. */
 export function SetupScriptCard({
-  projectId,
+  repo,
   onBuild,
 }: {
-  projectId: string;
+  repo: string;
   /** Builds and snapshots the template from a branch. */
   onBuild: (branch: string) => void;
 }) {
-  const onGitHub = projectId.startsWith("github.com/");
-  const [file, setFile] = useState<RecipeFile | null>(() => lastRead.get(projectId) ?? null);
+  const onGitHub = repo.startsWith("github.com/");
+  const [file, setFile] = useState<RecipeFile | null>(() => lastRead.get(repo) ?? null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
   // The version the draft was started from: file can be refreshed under it.
@@ -35,13 +35,13 @@ export function SetupScriptCard({
     setError(null);
     setStale(false);
     try {
-      const f = await api.getRecipeFile(projectId, SETUP_SCRIPT);
-      lastRead.set(projectId, f);
+      const f = await api.getRecipeFile(repo, SETUP_SCRIPT);
+      lastRead.set(repo, f);
       setFile(f);
     } catch (e) {
       setError(errText(e));
     }
-  }, [projectId]);
+  }, [repo]);
 
   useEffect(() => {
     if (onGitHub) void load();
@@ -53,7 +53,7 @@ export function SetupScriptCard({
     setError(null);
     try {
       const res = await api.saveRecipeFile({
-        repo: projectId,
+        repo: repo,
         path: SETUP_SCRIPT,
         text: asFile(draft),
         sha: base.sha,
@@ -188,7 +188,7 @@ export function SetupScriptCard({
               <pre className="max-h-[320px] overflow-auto rounded-[2px] bg-bg p-4 font-mono text-ui-meta text-ink">{file.text}</pre>
             ) : (
               <p className="text-ui-body text-ink-3">
-                None yet, so nothing installs the project&apos;s dependencies unless its Dockerfile does.
+                None yet, so nothing installs the environment&apos;s dependencies unless its Dockerfile does.
               </p>
             )}
             {!file.can_push && (

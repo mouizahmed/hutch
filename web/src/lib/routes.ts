@@ -6,8 +6,8 @@ export type Route =
   | { page: "files"; id: string }
   | { page: "snapshots" }
   | { page: "machines" }
-  | { page: "projects" }
-  | { page: "project"; id: string }
+  | { page: "environments" }
+  | { page: "environment"; id: string }
   | { page: "keys" }
   | { page: "agents" }
   | { page: "user-layer" }
@@ -24,8 +24,8 @@ const routes: Record<Route["page"], { path: string; query?: readonly ("wt" | "fi
   files: { path: "boxes/:id/files" },
   snapshots: { path: "snapshots" },
   machines: { path: "machines" },
-  projects: { path: "projects" },
-  project: { path: "projects/:id" },
+  environments: { path: "environments" },
+  environment: { path: "environments/:id" },
   keys: { path: "keys" },
   agents: { path: "agents" },
   "user-layer": { path: "user-layer" },

@@ -21,7 +21,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/wire"
 )
 
-// shareEnv is a lead with two boxes in two projects, their ports served by one
+// shareEnv is a lead with two boxes in two environments, their ports served by one
 // guest app that answers with the box port it was reached as, and its /v1 and
 // preview listeners.
 type shareEnv struct {
@@ -51,8 +51,8 @@ func newShareEnv(t *testing.T, dir string) *shareEnv {
 	t.Cleanup(func() { s.store.db.Close() })
 	now := time.Now().UTC()
 	boxes := []api.Box{
-		{ID: "box-a", Worker: "w1", Project: "github.com/acme/alpha", Kind: api.BoxWork, State: api.BoxRunning, Generation: 1, VCPUs: 2, MemMiB: 2048, Created: now},
-		{ID: "box-b", Worker: "w1", Project: "github.com/acme/beta", Kind: api.BoxWork, State: api.BoxRunning, Generation: 1, VCPUs: 2, MemMiB: 2048, Created: now},
+		{ID: "box-a", Worker: "w1", Environment: "github.com/acme/alpha", Kind: api.BoxWork, State: api.BoxRunning, Generation: 1, VCPUs: 2, MemMiB: 2048, Created: now},
+		{ID: "box-b", Worker: "w1", Environment: "github.com/acme/beta", Kind: api.BoxWork, State: api.BoxRunning, Generation: 1, VCPUs: 2, MemMiB: 2048, Created: now},
 	}
 	var wakes atomic.Int32
 	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "main", Online: true, CPUs: 8, MemMiB: 16384, Boxes: boxes}, rpc.Mux{
@@ -79,8 +79,8 @@ func newShareEnv(t *testing.T, dir string) *shareEnv {
 		},
 	})
 	for _, p := range [][2]string{{"github.com/acme/alpha", "alpha"}, {"github.com/acme/beta", "beta"}} {
-		if _, err := s.store.project(p[0]); err != nil {
-			if _, err := s.store.addProject(p[0], p[1]); err != nil {
+		if _, err := s.store.environment(p[0]); err != nil {
+			if _, err := s.store.addTestEnvironment(p[0], p[1]); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -92,7 +92,7 @@ func newShareEnv(t *testing.T, dir string) *shareEnv {
 		if err := s.store.putBox(b); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.store.putMeta(b.ID, boxMeta{project: b.Project, kind: b.Kind}); err != nil {
+		if err := s.store.putMeta(b.ID, boxMeta{environment: b.Environment, kind: b.Kind}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -421,11 +421,11 @@ func TestShareRemovedWithBox(t *testing.T) {
 	}
 }
 
-// Box and project tokens reach only their own boxes' shares.
+// Box and environment tokens reach only their own boxes' shares.
 func TestShareTokenScoping(t *testing.T) {
 	e := newShareEnv(t, t.TempDir())
 	bShare := e.share(t, "box-b", 3000, "")
-	alpha, err := e.s.createToken(api.TokenCreateParams{Name: "alpha", Scopes: []string{"boxes:read", "boxes:write"}, Project: "alpha"})
+	alpha, err := e.s.createToken(api.TokenCreateParams{Name: "alpha", Scopes: []string{"boxes:read", "boxes:write"}, Environment: "alpha"})
 	if err != nil {
 		t.Fatal(err)
 	}

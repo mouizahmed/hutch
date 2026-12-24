@@ -291,11 +291,11 @@ func (s *Server) applyUserLayer(ctx context.Context, w *workerConn, box string, 
 		return err
 	}
 	s.pushKeys(ctx, nil)
-	boxProject := ""
+	boxEnvironment := ""
 	if b, err := s.store.box(box); err == nil {
-		boxProject = b.Project
+		boxEnvironment = b.Environment
 	}
-	sharedFiles, sharedNames, err := s.sharedMCPFiles(keys.GrantProfile(creds), boxProject, set)
+	sharedFiles, sharedNames, err := s.sharedMCPFiles(keys.GrantProfile(creds), boxEnvironment, set)
 	if err != nil {
 		return fmt.Errorf("shared MCP servers: %w", err)
 	}

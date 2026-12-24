@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -45,25 +47,30 @@ type httpGitReposResp struct {
 	Error     string        `json:"error,omitempty" doc:"Accounts whose repositories couldn't be listed, and why"`
 }
 
-type httpProjectSummary struct {
-	ID               string            `json:"id"`
-	Slug             string            `json:"slug"`
-	Peaks            *api.Peaks        `json:"peaks,omitempty"`
-	LatestVersion    int               `json:"latest_version"`
-	LatestCommit     string            `json:"latest_commit,omitempty"`
-	VersionsCount    int               `json:"versions_count"`
-	TemplateBox      string            `json:"template_box,omitempty"`
-	TemplateBoxState api.BoxState      `json:"template_box_state,omitempty"`
-	SecretsCount     int               `json:"secrets_count"`
-	ActiveBoxes      int               `json:"active_boxes"`
-	Profile          string            `json:"profile,omitempty"`
-	BoxProfile       string            `json:"box_profile"`
-	ProfileFrom      api.ProfileSource `json:"profile_from"`
-	GitHub           string            `json:"github,omitempty"`
+type httpEnvironmentSummary struct {
+	ID               string                `json:"id"`
+	Slug             string                `json:"slug"`
+	Name             string                `json:"name"`
+	Repos            []api.EnvironmentRepo `json:"repos"`
+	RecipeSource     string                `json:"recipe_source"`
+	ConfigVersion    int                   `json:"config_version"`
+	Isolated         bool                  `json:"isolated,omitempty"`
+	Peaks            *api.Peaks            `json:"peaks,omitempty"`
+	LatestVersion    int                   `json:"latest_version"`
+	LatestCommit     string                `json:"latest_commit,omitempty"`
+	VersionsCount    int                   `json:"versions_count"`
+	TemplateBox      string                `json:"template_box,omitempty"`
+	TemplateBoxState api.BoxState          `json:"template_box_state,omitempty"`
+	SecretsCount     int                   `json:"secrets_count"`
+	ActiveBoxes      int                   `json:"active_boxes"`
+	Profile          string                `json:"profile,omitempty"`
+	BoxProfile       string                `json:"box_profile"`
+	ProfileFrom      api.ProfileSource     `json:"profile_from"`
+	GitHub           string                `json:"github,omitempty"`
 }
 
-type httpProjectDetailResp struct {
-	Project       api.Project       `json:"project"`
+type httpEnvironmentDetailResp struct {
+	Environment   api.Environment   `json:"environment"`
 	Templates     []api.Template    `json:"templates"`
 	TemplateBox   *api.Box          `json:"template_box,omitempty"`
 	SecretsFiles  []guestproto.File `json:"secrets_files"`
@@ -71,22 +78,35 @@ type httpProjectDetailResp struct {
 	ActiveBoxes   []api.Box         `json:"active_boxes"`
 }
 
-type projectCreateHTTPRequest struct {
-	Repo   string `json:"repo"`
-	Mode   string `json:"mode,omitempty"` // "register" (default), "template_box", "build_snapshot"
-	Ref    string `json:"ref,omitempty"`  // "", "remote", "head", or git ref/branch/SHA
-	VCPUs  int    `json:"vcpus,omitempty"`
-	MemMiB int    `json:"mem_mib,omitempty"`
-	DiskGB int    `json:"disk_gb,omitempty"`
-	Image  string `json:"image,omitempty"`
-	// Profile is the credential profile the project's boxes take.
-	Profile string `json:"profile,omitempty" doc:"Credential profile the project's boxes and template builds take; empty is its GitHub account's, else the default profile"`
+type environmentCreateHTTPRequest struct {
+	Name         string                `json:"name,omitempty" doc:"Display name; the slug without one"`
+	Slug         string                `json:"slug,omitempty" doc:"URL-safe handle that names its boxes; made from the name or repository without one"`
+	Repos        []api.EnvironmentRepo `json:"repos,omitempty" doc:"Its repositories. A single one may leave path out, which is /workspace itself"`
+	RecipeSource string                `json:"recipe_source,omitempty" doc:"hutch or repo; repo by default when there is a repository at ."`
+	Isolated     bool                  `json:"isolated,omitempty"`
+	Mode         string                `json:"mode,omitempty"` // "register" (default), "template_box", "build_snapshot"
+	Ref          string                `json:"ref,omitempty"`  // "", "remote", "head", or git ref/branch/SHA
+	VCPUs        int                   `json:"vcpus,omitempty"`
+	MemMiB       int                   `json:"mem_mib,omitempty"`
+	DiskGB       int                   `json:"disk_gb,omitempty"`
+	Image        string                `json:"image,omitempty"`
+	// Profile is the credential profile the environment's boxes take.
+	Profile string `json:"profile,omitempty" doc:"Credential profile the environment's boxes and template builds take; empty is its GitHub account's, else the default profile"`
 	// GitHub is the account its boxes use.
 	GitHub string `json:"github,omitempty" doc:"Username of the GitHub account its boxes and template builds use; empty links one that can push to the repository, the main one first, and github_note says which"`
 }
 
-type projectTemplateHTTPRequest struct {
-	ID     string `json:"id"`
+// environmentUpdateHTTPRequest changes the fields it has.
+type environmentUpdateHTTPRequest struct {
+	Name         *string `json:"name,omitempty"`
+	Slug         *string `json:"slug,omitempty" doc:"Refused while the environment has boxes, which are named after it"`
+	RecipeSource *string `json:"recipe_source,omitempty" doc:"hutch or repo"`
+	Isolated     *bool   `json:"isolated,omitempty"`
+	Profile      *string `json:"profile,omitempty" doc:"Credential profile its boxes take; empty is its GitHub account's, else the default profile"`
+	GitHub       *string `json:"github,omitempty" doc:"Username of the GitHub account its boxes use, one that can see its repository; empty is none. Running boxes switch at once, sleeping ones when they wake"`
+}
+
+type environmentTemplateHTTPRequest struct {
 	Ref    string `json:"ref,omitempty"`
 	VCPUs  int    `json:"vcpus,omitempty"`
 	MemMiB int    `json:"mem_mib,omitempty"`
@@ -94,22 +114,20 @@ type projectTemplateHTTPRequest struct {
 	Image  string `json:"image,omitempty"`
 }
 
-type projectSecretFileHTTPRequest struct {
-	Project    string `json:"project"`
+type environmentSecretFileHTTPRequest struct {
 	Path       string `json:"path"`
 	Mode       uint32 `json:"mode,omitempty"`
 	Text       string `json:"text,omitempty"`
 	DataBase64 string `json:"data_base64,omitempty"`
 }
 
-type projectSecretsPutHTTPRequest struct {
-	Project string                         `json:"project"`
-	Files   []projectSecretFileHTTPRequest `json:"files"`
+type environmentSecretsPutHTTPRequest struct {
+	Files []environmentSecretFileHTTPRequest `json:"files"`
 }
 
-// normalizeProjectRepo normalizes any Git remote URL or host/owner/repo form
-// into a canonical project ID (host/owner/repo).
-func normalizeProjectRepo(raw string) (string, error) {
+// normalizeEnvironmentRepo normalizes any Git remote URL or host/owner/repo form
+// into a canonical environment ID (host/owner/repo).
+func normalizeEnvironmentRepo(raw string) (string, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return "", rpc.Errorf(rpc.Invalid, "repo is required")
@@ -254,14 +272,14 @@ func (s *sseOpStream) emitLog(stream string, b []byte) {
 	_ = s.rc.Flush()
 }
 
-// opDoneHTTPResponse is what a long operation (resize, move, a project's
+// opDoneHTTPResponse is what a long operation (resize, move, an environment's
 // setup) ends with: the JSON response, or the data of the last server-sent
 // event, with type done. Output is what it printed, in a JSON response only;
 // over SSE that came as log events.
 type opDoneHTTPResponse struct {
 	Type        string             `json:"type,omitempty" doc:"done, over SSE"`
 	Box         *api.Box           `json:"box,omitempty"`
-	Project     *api.Project       `json:"project,omitempty"`
+	Environment *api.Environment   `json:"environment,omitempty"`
 	Template    *api.Template      `json:"template,omitempty"`
 	Thread      *api.Thread        `json:"thread,omitempty" doc:"The agent started in a new template box"`
 	ThreadError string             `json:"thread_error,omitempty" doc:"Why that agent didn't start; the box is usable"`
@@ -353,59 +371,64 @@ func (s *Server) runOp(w http.ResponseWriter, r *http.Request, kind, box string,
 	stream.Done(status, done)
 }
 
-func (s *Server) authorizeProject(w http.ResponseWriter, tok *api.APIToken, raw string) (string, bool) {
-	id := strings.TrimSpace(raw)
-	if tok.Project == "" {
-		return id, true
-	}
-	resolved := s.resolveProjectRef(id)
-	if !tok.AllowsProject(resolved) {
+func (s *Server) authorizeEnvironment(w http.ResponseWriter, tok *api.APIToken, raw string) (string, bool) {
+	id, err := s.resolveEnvironmentRef(raw)
+	if tok.Environment != "" && (err != nil || !tok.AllowsEnvironment(id)) {
 		writeJSONError(w, http.StatusForbidden, "forbidden")
 		return "", false
 	}
-	return resolved, true
+	if err != nil {
+		writeErr(w, err)
+		return "", false
+	}
+	return id, true
 }
 
-func (s *Server) httpProjects(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-	res, err := s.projectList(r.Context(), nil, nil)
+func (s *Server) httpEnvironments(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	res, err := s.environmentList(r.Context(), nil, nil)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	projects := res.([]api.Project)
+	environments := res.([]api.Environment)
 	allBoxes, err := s.listBoxesForToken(r.Context(), tok)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 
-	out := make([]httpProjectSummary, 0, len(projects))
-	for _, p := range projects {
-		if !tok.AllowsProject(p.ID) {
+	out := make([]httpEnvironmentSummary, 0, len(environments))
+	for _, p := range environments {
+		if !tok.AllowsEnvironment(p.ID) {
 			continue
 		}
-		summary := httpProjectSummary{
-			ID:          p.ID,
-			Slug:        p.Slug,
-			Peaks:       p.Peaks,
-			Profile:     p.Profile,
-			BoxProfile:  p.BoxProfile,
-			ProfileFrom: p.ProfileFrom,
-			GitHub:      p.GitHub,
+		summary := httpEnvironmentSummary{
+			ID:            p.ID,
+			Slug:          p.Slug,
+			Name:          p.Name,
+			Repos:         p.Repos,
+			RecipeSource:  p.RecipeSource,
+			ConfigVersion: p.ConfigVersion,
+			Isolated:      p.Isolated,
+			Peaks:         p.Peaks,
+			Profile:       p.Profile,
+			BoxProfile:    p.BoxProfile,
+			ProfileFrom:   p.ProfileFrom,
+			GitHub:        p.GitHub,
 		}
 		if tmpls, err := s.store.templates(p.ID); err == nil {
 			summary.VersionsCount = len(tmpls)
 			if len(tmpls) > 0 {
 				summary.LatestVersion = tmpls[0].Version
-				summary.LatestCommit = tmpls[0].Commit
+				summary.LatestCommit = tmpls[0].RootCommit()
 			}
 		}
-		if files, _, err := s.projectSecretFiles(p.ID); err == nil {
+		if files, _, err := s.environmentSecretFiles(p.ID); err == nil {
 			summary.SecretsCount = len(files)
 		}
 		tboxID := templateBoxID(p)
 		for _, b := range allBoxes {
-			if b.Project != p.ID {
+			if b.Environment != p.ID {
 				continue
 			}
 			if b.ID == tboxID || b.Kind == api.BoxTemplate {
@@ -420,22 +443,32 @@ func (s *Server) httpProjects(w http.ResponseWriter, r *http.Request, tok *api.A
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) httpProjectDetail(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-	id := strings.TrimSpace(r.URL.Query().Get("id"))
-	if id == "" {
-		writeJSONError(w, http.StatusBadRequest, "id query parameter is required")
-		return
+// pathEnvironment is the environment of a /v1/environments/{id} request the
+// token may reach; without one it has answered.
+func (s *Server) pathEnvironment(w http.ResponseWriter, r *http.Request, tok *api.APIToken) (api.Environment, bool) {
+	id, ok := s.authorizeEnvironment(w, tok, r.PathValue("id"))
+	if !ok {
+		return api.Environment{}, false
 	}
-	id, ok := s.authorizeProject(w, tok, id)
+	e, err := s.store.environment(id)
+	if err != nil {
+		writeErr(w, err)
+		return api.Environment{}, false
+	}
+	return e, true
+}
+
+func (s *Server) httpEnvironmentDetail(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	id, ok := s.authorizeEnvironment(w, tok, r.PathValue("id"))
 	if !ok {
 		return
 	}
-	proj, err := s.project(id)
+	environment, err := s.environment(id)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	tmpls, err := s.store.templates(proj.ID)
+	tmpls, err := s.store.templates(environment.ID)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -443,7 +476,7 @@ func (s *Server) httpProjectDetail(w http.ResponseWriter, r *http.Request, tok *
 	if tmpls == nil {
 		tmpls = []api.Template{}
 	}
-	files, digest, err := s.projectSecretFiles(proj.ID)
+	files, digest, err := s.environmentSecretFiles(environment.ID)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -458,12 +491,12 @@ func (s *Server) httpProjectDetail(w http.ResponseWriter, r *http.Request, tok *
 		writeErr(w, err)
 		return
 	}
-	tboxID := templateBoxID(proj)
+	tboxID := templateBoxID(environment)
 	var tbox *api.Box
 	active := []api.Box{}
 	for i := range allBoxes {
 		b := allBoxes[i]
-		if b.Project != proj.ID {
+		if b.Environment != environment.ID {
 			continue
 		}
 		if b.ID == tboxID || b.Kind == api.BoxTemplate {
@@ -473,8 +506,8 @@ func (s *Server) httpProjectDetail(w http.ResponseWriter, r *http.Request, tok *
 			active = append(active, b)
 		}
 	}
-	writeJSON(w, http.StatusOK, httpProjectDetailResp{
-		Project:       proj,
+	writeJSON(w, http.StatusOK, httpEnvironmentDetailResp{
+		Environment:   environment,
 		Templates:     tmpls,
 		TemplateBox:   tbox,
 		SecretsFiles:  stripped,
@@ -483,13 +516,8 @@ func (s *Server) httpProjectDetail(w http.ResponseWriter, r *http.Request, tok *
 	})
 }
 
-func (s *Server) httpProjectCreate(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	req, err := decodeBody[projectCreateHTTPRequest](r, false)
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	repoID, err := normalizeProjectRepo(req.Repo)
+func (s *Server) httpEnvironmentCreate(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	req, err := decodeBody[environmentCreateHTTPRequest](r, false)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
@@ -504,9 +532,29 @@ func (s *Server) httpProjectCreate(w http.ResponseWriter, r *http.Request, _ *ap
 		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid mode %q: expected register, template_box, or build_snapshot", mode))
 		return
 	}
-	if _, err := s.store.project(repoID); err == nil {
-		writeJSONError(w, http.StatusConflict, fmt.Sprintf("project %s already exists", repoID))
+	add := api.EnvironmentParams{Slug: req.Slug, Name: req.Name, Repos: req.Repos, RecipeSource: req.RecipeSource, Isolated: req.Isolated}
+	spec, err := s.newEnvironment(add)
+	if err != nil {
+		writeErr(w, err)
 		return
+	}
+	// A second environment of a repository has to say it is one.
+	if repo := spec.RootRepo(); repo != "" && add.Slug == "" && add.Name == "" {
+		ids, err := s.store.environmentsWithRoot(repo)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		if len(ids) > 0 {
+			writeJSONError(w, http.StatusConflict, fmt.Sprintf("environment %s already has %s: give a name or slug to add another", s.environmentSlugs(ids)[0], repo))
+			return
+		}
+	}
+	if mode != "register" {
+		if err := buildable(spec); err != nil {
+			writeErr(w, err)
+			return
+		}
 	}
 	if req.Profile = strings.TrimSpace(req.Profile); req.Profile != "" {
 		_, err := s.resolveProfile(req.Profile)
@@ -529,21 +577,21 @@ func (s *Server) httpProjectCreate(w http.ResponseWriter, r *http.Request, _ *ap
 			return
 		}
 	}
-	add := api.ProjectParams{Project: repoID, Profile: req.Profile, GitHub: req.GitHub}
+	add.Profile, add.GitHub = req.Profile, req.GitHub
 
 	if mode == "register" {
-		proj, err := s.addProject(r.Context(), add)
+		environment, err := s.addEnvironment(r.Context(), add)
 		if err != nil {
 			writeErr(w, err)
 			return
 		}
-		writeJSON(w, http.StatusCreated, opDoneHTTPResponse{Project: &proj})
+		writeJSON(w, http.StatusCreated, opDoneHTTPResponse{Environment: &environment})
 		return
 	}
 
-	// A template box the token may not give logins is refused before the project
+	// A template box the token may not give logins is refused before the environment
 	// is there. The repository's own credentials setting can only ask for fewer.
-	tp, err := s.baseWebTemplateParams(api.Project{ID: repoID}, projectTemplateHTTPRequest{}, nil)
+	tp, err := s.baseWebTemplateParams(spec, environmentTemplateHTTPRequest{}, nil)
 	if err == nil && len(tp.Credentials) > 0 {
 		err = needLogins(r.Context())
 	}
@@ -552,19 +600,18 @@ func (s *Server) httpProjectCreate(w http.ResponseWriter, r *http.Request, _ *ap
 		return
 	}
 
-	s.runOp(w, r, api.OpProjectCreate, "", http.StatusCreated, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
+	s.runOp(w, r, api.OpEnvironmentCreate, "", http.StatusCreated, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
 		stdout, _ := out.Writers()
-		proj, err := s.addProject(ctx, add)
+		environment, err := s.addEnvironment(ctx, add)
 		if err != nil {
 			return opDoneHTTPResponse{}, err
 		}
-		fmt.Fprintf(stdout, "==> Registered %s (slug %s)\n", proj.ID, proj.Slug)
-		if proj.GitHubNote != "" {
-			fmt.Fprintln(stdout, proj.ID, proj.GitHubNote)
+		fmt.Fprintf(stdout, "==> Registered %s (%s)\n", environment.Slug, environment.ID)
+		if environment.GitHubNote != "" {
+			fmt.Fprintln(stdout, environment.Slug, environment.GitHubNote)
 		}
 
-		tplReq := projectTemplateHTTPRequest{
-			ID:     proj.ID,
+		tplReq := environmentTemplateHTTPRequest{
 			Ref:    req.Ref,
 			VCPUs:  req.VCPUs,
 			MemMiB: req.MemMiB,
@@ -573,24 +620,24 @@ func (s *Server) httpProjectCreate(w http.ResponseWriter, r *http.Request, _ *ap
 		}
 
 		if mode == "template_box" {
-			tp, err := s.baseWebTemplateParams(proj, tplReq, nil)
+			tp, err := s.baseWebTemplateParams(environment, tplReq, nil)
 			if err != nil {
 				return opDoneHTTPResponse{}, err
 			}
-			tp.Ref = req.Ref
+			tp.Ref = cmp.Or(req.Ref, rootRef(environment))
 			raw, _ := json.Marshal(tp)
 			res, err := s.templateBox(ctx, raw, out)
 			if err != nil {
 				return opDoneHTTPResponse{}, err
 			}
 			b := res.(api.Box)
-			done := opDoneHTTPResponse{Project: &proj, Box: &b}
-			s.startSetupAgent(ctx, proj, b.ID, &done)
+			done := opDoneHTTPResponse{Environment: &environment, Box: &b}
+			s.startSetupAgent(ctx, environment, b.ID, &done)
 			return done, nil
 		}
 
 		// mode == "build_snapshot": clone via template box, inspect .hutch/ recipe at remote HEAD, build & snapshot v1.
-		tp, err := s.resolveWebTemplateParams(ctx, proj, tplReq, out)
+		tp, err := s.resolveWebTemplateParams(ctx, environment, tplReq, out)
 		if err != nil {
 			return opDoneHTTPResponse{}, err
 		}
@@ -600,62 +647,116 @@ func (s *Server) httpProjectCreate(w http.ResponseWriter, r *http.Request, _ *ap
 			return opDoneHTTPResponse{}, err
 		}
 		t := tmpl.(api.Template)
-		return opDoneHTTPResponse{Project: &proj, Template: &t}, nil
+		return opDoneHTTPResponse{Environment: &environment, Template: &t}, nil
 	})
 }
 
-type projectDeleteHTTPRequest struct {
-	ID string `json:"id"`
-}
-
-type projectDeletedHTTPResponse struct {
+type environmentDeletedHTTPResponse struct {
 	Deleted string `json:"deleted"`
 }
 
-func (s *Server) httpProjectDelete(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	id := strings.TrimSpace(r.URL.Query().Get("id"))
-	if id == "" {
-		body, err := decodeBody[projectDeleteHTTPRequest](r, true)
-		if err != nil {
-			writeJSONError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		id = strings.TrimSpace(body.ID)
-	}
-	if id == "" {
-		writeJSONError(w, http.StatusBadRequest, "project id is required")
+func (s *Server) httpEnvironmentDelete(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	environment, ok := s.pathEnvironment(w, r, tok)
+	if !ok {
 		return
 	}
-	raw, _ := json.Marshal(api.ProjectParams{Project: id})
-	if _, err := s.projectRm(r.Context(), raw, nil); err != nil {
+	raw, _ := json.Marshal(api.EnvironmentParams{Environment: environment.ID})
+	if _, err := s.environmentRm(r.Context(), raw, nil); err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, projectDeletedHTTPResponse{Deleted: id})
+	writeJSON(w, http.StatusOK, environmentDeletedHTTPResponse{Deleted: environment.ID})
 }
 
-func (s *Server) httpProjectTemplateBox(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-	req, err := decodeBody[projectTemplateHTTPRequest](r, false)
+func (s *Server) httpEnvironmentUpdate(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	req, err := decodeBody[environmentUpdateHTTPRequest](r, false)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	id, ok := s.authorizeProject(w, tok, req.ID)
+	environment, ok := s.pathEnvironment(w, r, tok)
 	if !ok {
 		return
 	}
-	proj, err := s.store.project(id)
+	res, err := s.updateEnvironment(r.Context(), environment, req)
+	writeResult(w, http.StatusOK, res, err)
+}
+
+// updateEnvironment checks every change before it makes any.
+func (s *Server) updateEnvironment(ctx context.Context, e api.Environment, req environmentUpdateHTTPRequest) (api.Environment, error) {
+	next := e
+	if req.Slug != nil && *req.Slug != e.Slug {
+		next.Slug = *req.Slug
+		if err := checkSlug(next.Slug); err != nil {
+			return e, err
+		}
+		boxes, err := s.store.boxes()
+		if err != nil {
+			return e, err
+		}
+		if slices.ContainsFunc(boxes, func(b api.Box) bool { return b.Environment == e.ID }) {
+			return e, rpc.Errorf(rpc.Conflict, "%s has boxes named after it: remove them before changing its slug", e.Slug)
+		}
+		if _, err := s.store.environmentBySlug(next.Slug); err == nil {
+			return e, rpc.Errorf(rpc.Conflict, "the slug %q is taken", next.Slug)
+		}
+	}
+	if req.Name != nil {
+		next.Name = cmp.Or(strings.TrimSpace(*req.Name), next.Slug)
+	}
+	if req.RecipeSource != nil {
+		next.RecipeSource = *req.RecipeSource
+		if next.RecipeSource == "" {
+			return e, rpc.Errorf(rpc.Invalid, "recipe_source is empty")
+		}
+		if err := checkRecipeSource(next); err != nil {
+			return e, err
+		}
+	}
+	if req.Isolated != nil {
+		next.Isolated = *req.Isolated
+	}
+	if next.RecipeSource != e.RecipeSource || next.Isolated != e.Isolated {
+		next.ConfigVersion++
+	}
+	if req.Profile != nil && strings.TrimSpace(*req.Profile) != "" {
+		if _, err := s.resolveProfile(strings.TrimSpace(*req.Profile)); err != nil {
+			return e, err
+		}
+	}
+	if req.GitHub != nil {
+		if _, err := s.setEnvironmentGitHub(ctx, e.ID, *req.GitHub); err != nil {
+			return e, err
+		}
+	}
+	if req.Profile != nil {
+		if _, err := s.setEnvironmentProfile(e.ID, *req.Profile); err != nil {
+			return e, err
+		}
+	}
+	if err := s.store.updateEnvironment(next); err != nil {
+		return e, err
+	}
+	return s.environment(e.ID)
+}
+
+func (s *Server) httpEnvironmentTemplateBox(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	req, err := decodeBody[environmentTemplateHTTPRequest](r, false)
 	if err != nil {
-		writeErr(w, err)
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.runOp(w, r, api.OpTemplateBox, templateBoxID(proj), http.StatusOK, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
-		tp, err := s.baseWebTemplateParams(proj, req, nil)
+	environment, ok := s.pathEnvironment(w, r, tok)
+	if !ok {
+		return
+	}
+	s.runOp(w, r, api.OpTemplateBox, templateBoxID(environment), http.StatusOK, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
+		tp, err := s.baseWebTemplateParams(environment, req, nil)
 		if err != nil {
 			return opDoneHTTPResponse{}, err
 		}
-		tp.Ref = req.Ref
-		_, notThere := s.store.box(templateBoxID(proj))
+		tp.Ref = cmp.Or(req.Ref, rootRef(environment))
+		_, notThere := s.store.box(templateBoxID(environment))
 		raw, _ := json.Marshal(tp)
 		res, err := s.templateBox(ctx, raw, out)
 		if err != nil {
@@ -672,7 +773,7 @@ func (s *Server) httpProjectTemplateBox(w http.ResponseWriter, r *http.Request, 
 		}
 		done := opDoneHTTPResponse{Box: &b}
 		if notThere != nil { // a box that was already there keeps its work: no new agent
-			s.startSetupAgent(ctx, proj, b.ID, &done)
+			s.startSetupAgent(ctx, environment, b.ID, &done)
 		}
 		return done, nil
 	})
@@ -681,8 +782,8 @@ func (s *Server) httpProjectTemplateBox(w http.ResponseWriter, r *http.Request, 
 // startSetupAgent writes the setup prompt into a template box that was just
 // booted and starts the default agent on it, as hutch init leaves it to the user
 // to do in their checkout. A failure is reported in done, not fatal: the box is usable.
-func (s *Server) startSetupAgent(ctx context.Context, proj api.Project, box string, done *opDoneHTTPResponse) {
-	prompt, err := setupprompt.Render(proj.Slug, true)
+func (s *Server) startSetupAgent(ctx context.Context, environment api.Environment, box string, done *opDoneHTTPResponse) {
+	prompt, err := setupprompt.Render(environment.Slug, true)
 	if err == nil {
 		_, _, err = s.writeBoxFile(ctx, box, setupprompt.Path, prompt)
 	}
@@ -697,23 +798,18 @@ func (s *Server) startSetupAgent(ctx context.Context, proj api.Project, box stri
 	}
 }
 
-func (s *Server) httpProjectTemplateBuild(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-	req, err := decodeBody[projectTemplateHTTPRequest](r, false)
+func (s *Server) httpEnvironmentTemplateBuild(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	req, err := decodeBody[environmentTemplateHTTPRequest](r, false)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	id, ok := s.authorizeProject(w, tok, req.ID)
+	environment, ok := s.pathEnvironment(w, r, tok)
 	if !ok {
 		return
 	}
-	proj, err := s.store.project(id)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	s.runOp(w, r, api.OpTemplateBuild, templateBoxID(proj), http.StatusOK, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
-		tp, err := s.resolveWebTemplateParams(ctx, proj, req, out)
+	s.runOp(w, r, api.OpTemplateBuild, templateBoxID(environment), http.StatusOK, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
+		tp, err := s.resolveWebTemplateParams(ctx, environment, req, out)
 		if err != nil {
 			return opDoneHTTPResponse{}, err
 		}
@@ -723,27 +819,22 @@ func (s *Server) httpProjectTemplateBuild(w http.ResponseWriter, r *http.Request
 			return opDoneHTTPResponse{}, err
 		}
 		b := res.(api.Box)
-		return opDoneHTTPResponse{Box: &b, Commit: tp.Commit}, nil
+		return opDoneHTTPResponse{Box: &b, Commit: tp.RootCommit()}, nil
 	})
 }
 
-func (s *Server) httpProjectTemplateSnapshot(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-	req, err := decodeBody[projectTemplateHTTPRequest](r, false)
+func (s *Server) httpEnvironmentTemplateSnapshot(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	req, err := decodeBody[environmentTemplateHTTPRequest](r, false)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	id, ok := s.authorizeProject(w, tok, req.ID)
+	environment, ok := s.pathEnvironment(w, r, tok)
 	if !ok {
 		return
 	}
-	proj, err := s.store.project(id)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	s.runOp(w, r, api.OpTemplateSnapshot, templateBoxID(proj), http.StatusOK, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
-		tp, err := s.resolveWebTemplateParams(ctx, proj, req, out)
+	s.runOp(w, r, api.OpTemplateSnapshot, templateBoxID(environment), http.StatusOK, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
+		tp, err := s.resolveWebTemplateParams(ctx, environment, req, out)
 		if err != nil {
 			return opDoneHTTPResponse{}, err
 		}
@@ -763,12 +854,7 @@ func (s *Server) httpRemoveTemplateVersion(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	query := r.URL.Query()
-	project := strings.TrimSpace(query.Get("project"))
-	if project == "" {
-		writeJSONError(w, http.StatusBadRequest, "project query parameter is required")
-		return
-	}
-	project, ok := s.authorizeProject(w, tok, project)
+	environment, ok := s.authorizeEnvironment(w, tok, r.PathValue("id"))
 	if !ok {
 		return
 	}
@@ -785,30 +871,25 @@ func (s *Server) httpRemoveTemplateVersion(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
-	if err := s.removeTemplateVersion(r.Context(), api.TemplateRmParams{Project: project, Version: version, Force: force}); err != nil {
+	if err := s.removeTemplateVersion(r.Context(), api.TemplateRmParams{Environment: environment, Version: version, Force: force}); err != nil {
 		writeErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, deletedHTTPResponse{Deleted: true})
 }
 
-func (s *Server) httpProjectDoctor(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-	req, err := decodeBody[projectTemplateHTTPRequest](r, false)
+func (s *Server) httpEnvironmentDoctor(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	req, err := decodeBody[environmentTemplateHTTPRequest](r, false)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	id, ok := s.authorizeProject(w, tok, req.ID)
+	environment, ok := s.pathEnvironment(w, r, tok)
 	if !ok {
 		return
 	}
-	proj, err := s.store.project(id)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	s.runOp(w, r, api.OpTemplateDoctor, templateBoxID(proj), http.StatusOK, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
-		tp, err := s.resolveWebTemplateParams(ctx, proj, req, out)
+	s.runOp(w, r, api.OpTemplateDoctor, templateBoxID(environment), http.StatusOK, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
+		tp, err := s.resolveWebTemplateParams(ctx, environment, req, out)
 		if err != nil {
 			return opDoneHTTPResponse{}, err
 		}
@@ -818,25 +899,17 @@ func (s *Server) httpProjectDoctor(w http.ResponseWriter, r *http.Request, tok *
 			return opDoneHTTPResponse{}, err
 		}
 		checks := res.(api.DoctorResult)
-		return opDoneHTTPResponse{Checks: &checks, Commit: tp.Commit}, nil
+		return opDoneHTTPResponse{Checks: &checks, Commit: tp.RootCommit()}, nil
 	})
 }
 
-func (s *Server) httpProjectSecretsGet(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-	id := strings.TrimSpace(r.URL.Query().Get("id"))
-	if id == "" {
-		writeJSONError(w, http.StatusBadRequest, "id query parameter is required")
-		return
-	}
-	id, ok := s.authorizeProject(w, tok, id)
+func (s *Server) httpEnvironmentSecretsGet(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	e, ok := s.pathEnvironment(w, r, tok)
 	if !ok {
 		return
 	}
-	if _, err := s.store.project(id); err != nil {
-		writeErr(w, err)
-		return
-	}
-	raw, _ := json.Marshal(api.ProjectParams{Project: id})
+	id := e.ID
+	raw, _ := json.Marshal(api.EnvironmentParams{Environment: id})
 	res, err := s.secretsGet(r.Context(), raw, nil)
 	if err != nil {
 		writeErr(w, err)
@@ -849,7 +922,7 @@ func (s *Server) httpProjectSecretsGet(w http.ResponseWriter, r *http.Request, t
 	writeJSON(w, http.StatusOK, sec)
 }
 
-func decodeSecretFilePayload(req projectSecretFileHTTPRequest) (guestproto.File, error) {
+func decodeSecretFilePayload(req environmentSecretFileHTTPRequest) (guestproto.File, error) {
 	cleanPath, err := validateSecretPath(req.Path)
 	if err != nil {
 		return guestproto.File{}, err
@@ -875,21 +948,17 @@ func decodeSecretFilePayload(req projectSecretFileHTTPRequest) (guestproto.File,
 	}, nil
 }
 
-func (s *Server) httpProjectSecretsPut(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-	req, err := decodeBody[projectSecretsPutHTTPRequest](r, false)
+func (s *Server) httpEnvironmentSecretsPut(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	req, err := decodeBody[environmentSecretsPutHTTPRequest](r, false)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	id := strings.TrimSpace(req.Project)
-	if id == "" {
-		writeJSONError(w, http.StatusBadRequest, "project is required")
-		return
-	}
-	id, ok := s.authorizeProject(w, tok, id)
+	e, ok := s.pathEnvironment(w, r, tok)
 	if !ok {
 		return
 	}
+	id := e.ID
 	files := make([]guestproto.File, 0, len(req.Files))
 	for _, f := range req.Files {
 		gf, err := decodeSecretFilePayload(f)
@@ -899,7 +968,7 @@ func (s *Server) httpProjectSecretsPut(w http.ResponseWriter, r *http.Request, t
 		}
 		files = append(files, gf)
 	}
-	raw, _ := json.Marshal(api.Secrets{Project: id, Files: files})
+	raw, _ := json.Marshal(api.Secrets{Environment: id, Files: files})
 	res, err := s.secretsPut(r.Context(), raw, nil)
 	if err != nil {
 		writeErr(w, err)
@@ -908,31 +977,23 @@ func (s *Server) httpProjectSecretsPut(w http.ResponseWriter, r *http.Request, t
 	writeJSON(w, http.StatusOK, res)
 }
 
-func (s *Server) httpProjectSecretUpsert(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-	req, err := decodeBody[projectSecretFileHTTPRequest](r, false)
+func (s *Server) httpEnvironmentSecretUpsert(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	req, err := decodeBody[environmentSecretFileHTTPRequest](r, false)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	id := strings.TrimSpace(req.Project)
-	if id == "" {
-		writeJSONError(w, http.StatusBadRequest, "project is required")
-		return
-	}
-	id, ok := s.authorizeProject(w, tok, id)
+	e, ok := s.pathEnvironment(w, r, tok)
 	if !ok {
 		return
 	}
-	if _, err := s.store.project(id); err != nil {
-		writeErr(w, err)
-		return
-	}
+	id := e.ID
 	gf, err := decodeSecretFilePayload(req)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	existing, _, err := s.projectSecretFiles(id)
+	existing, _, err := s.environmentSecretFiles(id)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -950,7 +1011,7 @@ func (s *Server) httpProjectSecretUpsert(w http.ResponseWriter, r *http.Request,
 	if !replaced {
 		updated = append(updated, gf)
 	}
-	raw, _ := json.Marshal(api.Secrets{Project: id, Files: updated})
+	raw, _ := json.Marshal(api.Secrets{Environment: id, Files: updated})
 	res, err := s.secretsPut(r.Context(), raw, nil)
 	if err != nil {
 		writeErr(w, err)
@@ -966,27 +1027,23 @@ func (s *Server) httpProjectSecretUpsert(w http.ResponseWriter, r *http.Request,
 	writeJSON(w, http.StatusOK, sec)
 }
 
-func (s *Server) httpProjectSecretDelete(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-	id := strings.TrimSpace(r.URL.Query().Get("id"))
+func (s *Server) httpEnvironmentSecretDelete(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
 	rawPath := strings.TrimSpace(r.URL.Query().Get("path"))
-	if id == "" || rawPath == "" {
-		writeJSONError(w, http.StatusBadRequest, "id and path query parameters are required")
+	if rawPath == "" {
+		writeJSONError(w, http.StatusBadRequest, "path query parameter is required")
 		return
 	}
-	id, ok := s.authorizeProject(w, tok, id)
+	e, ok := s.pathEnvironment(w, r, tok)
 	if !ok {
 		return
 	}
-	if _, err := s.store.project(id); err != nil {
-		writeErr(w, err)
-		return
-	}
+	id := e.ID
 	cleanPath, err := validateSecretPath(rawPath)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	existing, _, err := s.projectSecretFiles(id)
+	existing, _, err := s.environmentSecretFiles(id)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -1001,10 +1058,10 @@ func (s *Server) httpProjectSecretDelete(w http.ResponseWriter, r *http.Request,
 		kept = append(kept, f)
 	}
 	if !found {
-		writeJSONError(w, http.StatusNotFound, fmt.Sprintf("no secret %q in project %s", cleanPath, id))
+		writeJSONError(w, http.StatusNotFound, fmt.Sprintf("no secret %q in environment %s", cleanPath, e.Slug))
 		return
 	}
-	raw, _ := json.Marshal(api.Secrets{Project: id, Files: kept})
+	raw, _ := json.Marshal(api.Secrets{Environment: id, Files: kept})
 	res, err := s.secretsPut(r.Context(), raw, nil)
 	if err != nil {
 		writeErr(w, err)
@@ -1021,8 +1078,11 @@ func (s *Server) httpProjectSecretDelete(w http.ResponseWriter, r *http.Request,
 }
 
 // baseWebTemplateParams constructs TemplateParams from server settings, an
-// optional project .hutch/hutch.toml file, and explicit request overrides.
-func (s *Server) baseWebTemplateParams(proj api.Project, req projectTemplateHTTPRequest, projectTOML []byte) (api.TemplateParams, error) {
+// optional environment .hutch/hutch.toml file, and explicit request overrides.
+func (s *Server) baseWebTemplateParams(environment api.Environment, req environmentTemplateHTTPRequest, environmentTOML []byte) (api.TemplateParams, error) {
+	if err := buildable(environment); err != nil {
+		return api.TemplateParams{}, err
+	}
 	s.mu.Lock()
 	local := s.local
 	s.mu.Unlock()
@@ -1049,8 +1109,8 @@ func (s *Server) baseWebTemplateParams(proj api.Project, req projectTemplateHTTP
 		}
 		docs = append(docs, doc)
 	}
-	if len(projectTOML) > 0 {
-		pdoc, err := config.Parse(config.Project, ".hutch/hutch.toml", projectTOML)
+	if len(environmentTOML) > 0 {
+		pdoc, err := config.Parse(config.Environment, ".hutch/hutch.toml", environmentTOML)
 		if err != nil {
 			return api.TemplateParams{}, err
 		}
@@ -1062,8 +1122,10 @@ func (s *Server) baseWebTemplateParams(proj api.Project, req projectTemplateHTTP
 	}
 
 	p := api.TemplateParams{
-		Project:      proj.ID,
-		CloneURL:     "https://" + proj.ID + ".git",
+		Environment:  environment.ID,
+		Repos:        environment.Repos,
+		RecipeSource: environment.RecipeSource,
+		CloneURL:     "https://" + environment.RootRepo() + ".git",
 		Image:        cfg.String("image"),
 		VCPUs:        int(cfg.Int("size.cpu")),
 		MemMiB:       int(cfg.Size("size.memory") >> 20),
@@ -1091,17 +1153,17 @@ func (s *Server) baseWebTemplateParams(proj api.Project, req projectTemplateHTTP
 	return p, nil
 }
 
-// resolveWebTemplateParams ensures the project's template box has the remote
+// resolveWebTemplateParams ensures the environment's template box has the remote
 // repo cloned, fetches origin, resolves the target pushed commit, extracts any
 // .hutch/ recipe files at that commit, and merges .hutch/hutch.toml.
-func (s *Server) resolveWebTemplateParams(ctx context.Context, proj api.Project, req projectTemplateHTTPRequest, out *rpc.Out) (api.TemplateParams, error) {
+func (s *Server) resolveWebTemplateParams(ctx context.Context, environment api.Environment, req environmentTemplateHTTPRequest, out *rpc.Out) (api.TemplateParams, error) {
 	stdout, stderr := out.Writers()
-	base, err := s.baseWebTemplateParams(proj, req, nil)
+	base, err := s.baseWebTemplateParams(environment, req, nil)
 	if err != nil {
 		return api.TemplateParams{}, err
 	}
 
-	id := templateBoxID(proj)
+	id := templateBoxID(environment)
 	if _, err := s.store.box(id); err != nil {
 		raw, _ := json.Marshal(base)
 		if _, err := s.templateBox(ctx, raw, out); err != nil {
@@ -1118,7 +1180,7 @@ func (s *Server) resolveWebTemplateParams(ctx context.Context, proj api.Project,
 		return api.TemplateParams{}, fmt.Errorf("git fetch origin: %w", err)
 	}
 
-	ref := strings.TrimSpace(req.Ref)
+	ref := cmp.Or(strings.TrimSpace(req.Ref), rootRef(environment))
 	commit, err := s.resolveRemoteCommitInBox(ctx, w, id, ref)
 	if err != nil {
 		return api.TemplateParams{}, err
@@ -1129,11 +1191,11 @@ func (s *Server) resolveWebTemplateParams(ctx context.Context, proj api.Project,
 	if err != nil {
 		return api.TemplateParams{}, err
 	}
-	tp, err := s.baseWebTemplateParams(proj, req, recipe["hutch.toml"])
+	tp, err := s.baseWebTemplateParams(environment, req, recipe["hutch.toml"])
 	if err != nil {
 		return api.TemplateParams{}, err
 	}
-	tp.Commit = commit
+	tp.Commits = map[string]string{api.RootPath: commit}
 	tp.Recipe = recipe
 	return tp, nil
 }

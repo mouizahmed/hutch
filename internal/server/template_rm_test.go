@@ -17,12 +17,12 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-const templateRmProject = "github.com/acme/demo"
+const templateRmEnvironment = "github.com/acme/demo"
 
 func newTemplateRmFixture(t *testing.T, removeErr func(string) error) (*Server, func() []string) {
 	t.Helper()
 	s := newTestServer(t)
-	const proj = templateRmProject
+	const environment = templateRmEnvironment
 
 	var mu sync.Mutex
 	var removed []string
@@ -44,7 +44,7 @@ func newTemplateRmFixture(t *testing.T, removeErr func(string) error) (*Server, 
 		},
 	})
 
-	if _, err := s.store.addProject(proj, "demo"); err != nil {
+	if _, err := s.store.addTestEnvironment(environment, "demo"); err != nil {
 		t.Fatal(err)
 	}
 	box := func(id string, m boxMeta) {
@@ -52,7 +52,7 @@ func newTemplateRmFixture(t *testing.T, removeErr func(string) error) (*Server, 
 		if err := s.store.putBox(api.Box{ID: id, Worker: "w1", State: "asleep", Class: "small", Created: time.Now().UTC()}); err != nil {
 			t.Fatal(err)
 		}
-		m.project = proj
+		m.environment = environment
 		if err := s.store.putMeta(id, m); err != nil {
 			t.Fatal(err)
 		}
@@ -60,18 +60,18 @@ func newTemplateRmFixture(t *testing.T, removeErr func(string) error) (*Server, 
 	for v := 1; v <= 4; v++ {
 		id := "demo-v" + string(rune('0'+v))
 		box(id, boxMeta{kind: api.BoxVersion, version: v})
-		if err := s.store.addTemplate(api.Template{Project: proj, Version: v, Commit: "c" + string(rune('0'+v)), Box: id, Created: time.Now().UTC()}); err != nil {
+		if err := s.store.addTemplate(api.Template{Environment: environment, Version: v, Commits: map[string]string{api.RootPath: "c" + string(rune('0'+v))}, Box: id, Created: time.Now().UTC()}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// v1 also has a build for another class.
 	box("demo-v1-large", boxMeta{kind: api.BoxVersion, version: 1})
-	if err := s.store.addTemplateBuild(proj, 1, "large", "demo-v1-large"); err != nil {
+	if err := s.store.addTemplateBuild(environment, 1, "large", "demo-v1-large"); err != nil {
 		t.Fatal(err)
 	}
-	// A box forked from v2, and one forked from v3's commit before versions were recorded.
+	// A box forked from v2, and one forked from v3.
 	box("box-from-v2", boxMeta{kind: api.BoxWork, version: 2})
-	box("box-from-c3", boxMeta{kind: api.BoxWork, commit: "c3"})
+	box("box-from-v3", boxMeta{kind: api.BoxWork, version: 3})
 
 	return s, func() []string {
 		mu.Lock()
@@ -83,13 +83,13 @@ func newTemplateRmFixture(t *testing.T, removeErr func(string) error) (*Server, 
 func TestTemplateRm(t *testing.T) {
 	s, removed := newTemplateRmFixture(t, nil)
 	rm := func(p api.TemplateRmParams) error {
-		p.Project = templateRmProject
+		p.Environment = templateRmEnvironment
 		raw, _ := json.Marshal(p)
 		_, err := s.templateRm(t.Context(), raw, nil)
 		return err
 	}
 	versions := func() []int {
-		ts, err := s.store.templates(templateRmProject)
+		ts, err := s.store.templates(templateRmEnvironment)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -112,8 +112,8 @@ func TestTemplateRm(t *testing.T) {
 		t.Fatalf("rm in-use v2 = %v, want a conflict naming box-from-v2 and --force", err)
 	}
 	err = rm(api.TemplateRmParams{Version: 3})
-	if rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "box-from-c3") {
-		t.Fatalf("rm v3 whose commit a box uses = %v, want a conflict naming box-from-c3", err)
+	if rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "box-from-v3") {
+		t.Fatalf("rm in-use v3 = %v, want a conflict naming box-from-v3", err)
 	}
 
 	// An unknown version is not found.
@@ -176,28 +176,26 @@ func TestHTTPRemoveTemplateVersion(t *testing.T) {
 	reader := token("reader", "boxes:read")
 	writer := token("writer", "boxes:write")
 	restricted := token("restricted", "boxes:write", "demo-v1")
-	force := "&force=true"
-	project := url.QueryEscape(templateRmProject)
-	query := "?project=" + project
-	path := ts.URL + "/v1/projects/templates/"
+	force := "?force=true"
+	environment := templateRmEnvironment
+	path := ts.URL + "/v1/environments/" + url.PathEscape(environment) + "/templates/"
 	remove := func(token, target string, status int) []byte {
 		t.Helper()
 		return wantStatus(t, doHTTPJSON(t, http.MethodDelete, path+target, token, nil), status, target)
 	}
 
-	remove("", "1"+query, http.StatusUnauthorized)
-	remove(reader, "1"+query, http.StatusForbidden)
-	remove(restricted, "1"+query, http.StatusForbidden)
-	remove(writer, "1", http.StatusBadRequest)
-	remove(writer, "banana"+query, http.StatusBadRequest)
-	remove(writer, "0"+query, http.StatusBadRequest)
-	remove(writer, "2"+query+"&force=maybe", http.StatusBadRequest)
-	remove(writer, "9"+query, http.StatusNotFound)
-	latest := remove(writer, "4"+query+force, http.StatusConflict)
+	remove("", "1", http.StatusUnauthorized)
+	remove(reader, "1", http.StatusForbidden)
+	remove(restricted, "1", http.StatusForbidden)
+	remove(writer, "banana", http.StatusBadRequest)
+	remove(writer, "0", http.StatusBadRequest)
+	remove(writer, "2?force=maybe", http.StatusBadRequest)
+	remove(writer, "9", http.StatusNotFound)
+	latest := remove(writer, "4"+force, http.StatusConflict)
 	if !strings.Contains(string(latest), "newest") {
 		t.Fatalf("latest conflict = %s", latest)
 	}
-	inUse := remove(writer, "v2"+query+"&force=false", http.StatusConflict)
+	inUse := remove(writer, "v2?force=false", http.StatusConflict)
 	if !strings.Contains(string(inUse), "box-from-v2") {
 		t.Fatalf("in-use conflict = %s", inUse)
 	}
@@ -205,21 +203,21 @@ func TestHTTPRemoveTemplateVersion(t *testing.T) {
 		t.Fatalf("refused removals reached the worker: %v", got)
 	}
 
-	remove(writer, "v1"+query, http.StatusInternalServerError)
+	remove(writer, "v1", http.StatusInternalServerError)
 	if got := removed(); !slices.Equal(got, []string{"demo-v1-large"}) {
 		t.Fatalf("partly removed version left worker removals %v", got)
 	}
-	body := remove(writer, "v1"+query, http.StatusOK)
+	body := remove(writer, "v1", http.StatusOK)
 	var result deletedHTTPResponse
 	if err := json.Unmarshal(body, &result); err != nil || !result.Deleted {
 		t.Fatalf("remove response = %s", body)
 	}
-	remove(writer, "2"+query+force, http.StatusOK)
-	resp := doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/projects/detail?id="+project, reader, nil)
+	remove(writer, "2"+force, http.StatusOK)
+	resp := doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/environments/"+url.PathEscape(environment), reader, nil)
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("project detail: %s", wantStatus(t, resp, http.StatusOK, "project detail"))
+		t.Fatalf("environment detail: %s", wantStatus(t, resp, http.StatusOK, "environment detail"))
 	}
-	detail := readBody[httpProjectDetailResp](t, resp)
+	detail := readBody[httpEnvironmentDetailResp](t, resp)
 	if len(detail.Templates) != 2 || detail.Templates[0].Version != 4 || detail.Templates[1].Version != 3 {
 		t.Fatalf("templates after deletion = %+v", detail.Templates)
 	}
@@ -234,7 +232,7 @@ func TestHTTPRemoveTemplateVersion(t *testing.T) {
 			"params": map[string]any{
 				"name": "hutch_remove_template_version",
 				"arguments": api.TemplateRmParams{
-					Project: templateRmProject, Version: 3, Force: force,
+					Environment: templateRmEnvironment, Version: 3, Force: force,
 				},
 			},
 		}
@@ -255,7 +253,7 @@ func TestHTTPRemoveTemplateVersion(t *testing.T) {
 	}
 	mcpRemove(reader, true, "boxes:write")
 	mcpRemove(restricted, true, "box allowlist")
-	mcpRemove(writer, false, "box-from-c3")
+	mcpRemove(writer, false, "box-from-v3")
 	mcpRemove(writer, true, "")
-	remove(writer, "3"+query, http.StatusNotFound)
+	remove(writer, "3", http.StatusNotFound)
 }
