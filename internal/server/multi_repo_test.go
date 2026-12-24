@@ -246,7 +246,7 @@ func newRepoVM(t *testing.T, names ...string) *repoVM {
 		}),
 		api.BoxNetwork: rpc.Typed(func(_ context.Context, p api.NetworkParams, _ *rpc.Out) (any, error) {
 			v.network(p.ID, p.Egress)
-			return api.Box{ID: p.ID}, nil
+			return api.Box{ID: p.ID, State: api.BoxRunning}, nil
 		}),
 		api.BoxRm: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
 			return nil, errors.Join(os.RemoveAll(v.ws(p.ID)), os.RemoveAll(v.recipeDir(p.ID)))

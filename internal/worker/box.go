@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -496,10 +497,12 @@ func (w *Worker) checkpointLocked(ctx context.Context, id string) (*Box, error) 
 	return b, nil
 }
 
-// SetNetwork updates a box's outbound egress policy (open | deny | allowlist)
-// and domain allowlist. If the box is currently running, the netns filter table
-// and keys proxy handler are reloaded live without restarting the VM.
-func (w *Worker) SetNetwork(id string, egress keys.EgressMode, domains []string) (*Box, error) {
+// SetNetwork updates a box's outbound egress policy (open | deny | allowlist),
+// domain allowlist and, unless allow is nil, its network.allow. If the box is currently running, the netns filter table
+// and keys proxy handler are reloaded live without restarting the VM. The
+// policy a box already has is left as it is: the lead sends it before every
+// wake and reconnect, and reloading would drop the box's proxied connections.
+func (w *Worker) SetNetwork(id string, egress keys.EgressMode, domains, allow []string) (*Box, error) {
 	unlock, err := w.lock(id)
 	if err != nil {
 		return nil, err
@@ -509,11 +512,15 @@ func (w *Worker) SetNetwork(id string, egress keys.EgressMode, domains []string)
 	if err != nil {
 		return nil, err
 	}
+	if allow == nil {
+		allow = b.Allow
+	}
+	if b.Egress == egress && slices.Equal(b.Domains, domains) && slices.Equal(b.Allow, allow) {
+		return b, nil
+	}
 	b.Egress = egress
 	b.Domains = append([]string(nil), domains...)
-	if err := w.save(b); err != nil {
-		return nil, err
-	}
+	b.Allow = append([]string(nil), allow...)
 	if b.State == Running && b.Slot != 0 && w.Alive(b) {
 		s := slot(b.Slot)
 		if err := s.reloadFilter(b.Allow, b.Egress); err != nil {
@@ -525,7 +532,8 @@ func (w *Worker) SetNetwork(id string, egress keys.EgressMode, domains []string)
 			}
 		}
 	}
-	return b, nil
+	// Saved once it holds, so that a reload that failed is tried again.
+	return b, w.save(b)
 }
 
 // syncGuest flushes the guest's page cache to its disk, so the disk alone is a

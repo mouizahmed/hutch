@@ -760,11 +760,7 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 		if err != nil {
 			return api.Box{}, 0, err
 		}
-		box := res.(api.Box)
-		if egressMode != "" || len(domains) > 0 {
-			_ = s.store.setBoxNetwork(box.ID, egressMode, domains, api.InboundProxy)
-		}
-		return s.enrichBox(box), http.StatusCreated, nil
+		return s.enrichBox(res.(api.Box)), http.StatusCreated, nil
 	}
 
 	image := strings.TrimSpace(req.Image)
@@ -806,11 +802,7 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 	if err != nil {
 		return api.Box{}, 0, err
 	}
-	box := res.(api.Box)
-	if egressMode != "" || len(domains) > 0 {
-		_ = s.store.setBoxNetwork(box.ID, egressMode, domains, api.InboundProxy)
-	}
-	return s.enrichBox(box), http.StatusCreated, nil
+	return s.enrichBox(res.(api.Box)), http.StatusCreated, nil
 }
 
 func (s *Server) httpCreateBox(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {

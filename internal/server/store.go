@@ -375,6 +375,8 @@ var migrations = []string{
 	`ALTER TABLE workers ADD COLUMN linked INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE box_meta ADD COLUMN uid TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE box_meta ADD COLUMN owner TEXT NOT NULL DEFAULT ''`,
+	// network.allow; NULL when the lead doesn't know it.
+	`ALTER TABLE box_network ADD COLUMN allow TEXT`,
 	`ALTER TABLE link_tokens ADD COLUMN ssh TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE workers ADD COLUMN ssh TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE api_tokens ADD COLUMN session INTEGER NOT NULL DEFAULT 0`,
@@ -1740,10 +1742,38 @@ func (s *store) setBoxNetwork(id string, egress keys.EgressMode, domains []strin
 		inbound = api.InboundProxy
 	}
 	_, err = s.exec(
-		`INSERT OR REPLACE INTO box_network (box_id, egress, domains, inbound) VALUES (?, ?, ?, ?)`,
+		`INSERT INTO box_network (box_id, egress, domains, inbound) VALUES (?, ?, ?, ?)
+		ON CONFLICT(box_id) DO UPDATE SET egress = excluded.egress, domains = excluded.domains, inbound = excluded.inbound`,
 		id, egress, string(domRaw), inbound,
 	)
 	return err
+}
+
+// boxAllow is a box's network.allow, nil when the lead has none recorded.
+func (s *store) boxAllow(id string) (allow []string) {
+	var raw string
+	if s.db.QueryRow(`SELECT allow FROM box_network WHERE box_id = ?`, id).Scan(&raw) == nil {
+		_ = json.Unmarshal([]byte(raw), &allow)
+	}
+	return allow
+}
+
+// setBoxAllow records the network.allow of a box whose policy is recorded.
+func (s *store) setBoxAllow(id string, allow []string) error {
+	raw, err := json.Marshal(append([]string{}, allow...))
+	if err != nil {
+		return err
+	}
+	_, err = s.exec(`UPDATE box_network SET allow = ? WHERE box_id = ?`, string(raw), id)
+	return err
+}
+
+// recordBoxNetwork records a new or newly learned box's whole outbound policy.
+func (s *store) recordBoxNetwork(id string, egress keys.EgressMode, domains, allow []string, inbound api.InboundMode) error {
+	if err := s.setBoxNetwork(id, egress, domains, inbound); err != nil {
+		return err
+	}
+	return s.setBoxAllow(id, allow)
 }
 
 func (s *store) setBoxExpiry(id string, expires time.Time) error {

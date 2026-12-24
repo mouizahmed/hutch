@@ -79,6 +79,9 @@ func (s *Server) boxWorker(ctx context.Context, b api.Box) (*workerConn, api.Box
 	msg := fmt.Sprintf("restored on %s from snapshot %d after worker %s was lost", w.id, gen, b.Worker)
 	s.store.event(b.ID, "moved", msg)
 	log.Printf("%s: %s", b.ID, msg)
+	if err := s.syncNetwork(ctx, w, b.ID); err != nil {
+		return nil, b, err
+	}
 	nb.Environment, nb.Kind, nb.Branch, nb.Base, nb.UID, nb.Owner = b.Environment, b.Kind, b.Branch, b.Base, b.UID, claimed.Owner
 	return w, nb, nil
 }
@@ -280,6 +283,13 @@ func (s *Server) returned(ctx context.Context, w *workerConn, b api.Box) (api.Bo
 	}
 	if err := s.store.putMeta(name, boxMeta{environment: b.Environment, uid: uid}); err != nil {
 		return nb, err
+	}
+	// It's the same box's copy, so what the lead holds for the box is its too.
+	// Without a record it keeps what its machine has.
+	if egress, domains, inbound := s.store.boxNetwork(b.ID); egress != "" {
+		if err := s.store.recordBoxNetwork(name, egress, domains, s.store.boxAllow(b.ID), inbound); err != nil {
+			return nb, err
+		}
 	}
 	return nb, nil
 }

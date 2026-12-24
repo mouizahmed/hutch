@@ -112,6 +112,10 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 	if err := rpc.Call(ctx, src.sess, api.BoxRm, api.IDParams{ID: id}, nil); err != nil {
 		fmt.Fprintf(stderr, "warning: removing the old copy on %s: %v (it's kept asleep as %s-returned when that machine reconnects)\n", src.info.Name, err, id)
 	}
+	// The restored copy has the policy its snapshot was saved with.
+	if err := s.syncNetwork(ctx, w, id); err != nil {
+		return r, fmt.Errorf("moved, but %w", err)
+	}
 	r = api.MoveResult{From: src.info.Name, To: w.info.Name, Kind: "warm"}
 	if nb.State == api.BoxArchived {
 		r.Kind = "cold"

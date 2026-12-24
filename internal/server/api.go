@@ -242,7 +242,36 @@ func (s *Server) callForBox(ctx context.Context, w *workerConn, method string, p
 		return b, err
 	}
 	s.store.event(b.ID, method, string(b.State))
-	return b, nil
+	return b, s.recordNewNetwork(ctx, b, params)
+}
+
+// recordNewNetwork records the network policy of a box just booted or forked
+// (params; other calls make no box): the one its worker says it has, else the
+// one asked for. A box whose policy can't be recorded is removed.
+func (s *Server) recordNewNetwork(ctx context.Context, b api.Box, params any) error {
+	var egress keys.EgressMode
+	var domains, allow []string
+	switch p := params.(type) {
+	case api.BootParams:
+		egress, domains, allow = p.Egress, p.Domains, p.Allow
+	case api.ForkParams:
+		egress, domains, allow = p.Egress, p.Domains, p.Allow
+	default:
+		return nil
+	}
+	if b.Egress != "" {
+		egress, domains, allow = b.Egress, b.Domains, b.Allow
+	}
+	err := s.store.recordBoxNetwork(b.ID, cmp.Or(egress, keys.EgressOpen), domains, allow, api.InboundProxy)
+	if err == nil {
+		return nil
+	}
+	rm, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	if rerr := s.removeBox(rm, b.ID); rerr != nil {
+		log.Printf("removing %s, which failed: %v", b.ID, rerr)
+	}
+	return fmt.Errorf("record the network policy of %s: %w", b.ID, err)
 }
 
 // bootFailed records a boot the worker took on and couldn't finish: it keeps
@@ -702,6 +731,11 @@ func (s *Server) wake(ctx context.Context, b api.Box) (*workerConn, error) {
 		return nil, err
 	}
 	if b.State.Sleeping() {
+		// The worker's own record may be older than the lead's: it was offline
+		// for a change, or restored the box from a snapshot.
+		if err := s.syncNetwork(ctx, w, id); err != nil {
+			return nil, fmt.Errorf("wake %s: %w", id, err)
+		}
 		if _, err := s.callForBox(ctx, w, api.BoxWake, api.IDParams{ID: id}); err != nil {
 			// A failed wake leaves the box as it was; a report taken while it was
 			// starting may have recorded it running, so only restore if it isn't

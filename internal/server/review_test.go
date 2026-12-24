@@ -40,6 +40,7 @@ func serveWorker(t *testing.T, s *Server, id string, info api.Worker, mux rpc.Mu
 			mux[m] = ok
 		}
 	}
+	fakeNetwork(s, mux)
 	go rpc.Serve(t.Context(), srv, mux, nil)
 	if err := s.store.ensureWorker(id, info.Name); err != nil {
 		t.Fatal(err)
@@ -50,6 +51,17 @@ func serveWorker(t *testing.T, s *Server, id string, info api.Worker, mux rpc.Mu
 	s.mu.Lock()
 	s.workers[id] = &workerConn{id: id, sess: sess, info: info, environments: map[string]bool{}}
 	s.mu.Unlock()
+}
+
+// fakeNetwork answers box.network as a worker does, with the box as the lead
+// has it, unless mux answers it itself.
+func fakeNetwork(s *Server, mux rpc.Mux) {
+	if mux[api.BoxNetwork] == nil {
+		mux[api.BoxNetwork] = rpc.Typed(func(_ context.Context, p api.NetworkParams, _ *rpc.Out) (any, error) {
+			b, _ := s.store.box(p.ID)
+			return b, nil
+		})
+	}
 }
 
 // storedBox is a box asleep on worker with generation gen in the bucket.
