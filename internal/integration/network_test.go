@@ -143,8 +143,24 @@ func TestNetworkPolicy(t *testing.T) {
 }
 
 // outsideService tries an outside host for as long as the box lives, directly
-// and through the keys proxy, and logs each time one answers. beat shows it runs.
-const outsideService = `while :; do for u in http://example.com https://example.com; do curl -s -o /dev/null -m 3 "$u" && echo "$u" >> /var/tmp/reached; curl -s -o /dev/null -m 3 -x http://169.254.0.21:3128 "$u" && echo "$u through the proxy" >> /var/tmp/reached; done; echo >> /var/tmp/beat; sleep 0.1; done`
+// and through the keys proxy, and logs each time it answers. beat shows it
+// runs. A refusal is an HTTP error, so curl must fail on those (-f).
+const outsideService = `while :; do for u in http://example.com https://example.com; do curl -sf -o /dev/null -m 3 "$u" && echo "$u" >> /var/tmp/reached; done; curl -sf -o /dev/null -m 3 -x http://169.254.0.21:3128 https://example.com && echo proxy >> /var/tmp/reached; echo >> /var/tmp/beat; sleep 0.1; done`
+
+// behindOrigin is a verify.sh that leaves a template's checkout knowing nothing
+// newer than suiteOldCommit, so a box reaches suiteHead only by fetching it.
+const behindOrigin = `set -e
+cd /workspace
+git checkout -q --detach ` + suiteOldCommit + `
+git remote set-head origin -d
+git for-each-ref --format='delete %(refname)' refs/heads refs/remotes refs/tags | git update-ref --stdin
+git update-ref refs/remotes/origin/master ` + suiteOldCommit + `
+git remote set-head origin master
+rm -f .git/FETCH_HEAD .git/ORIG_HEAD
+git reflog expire --expire=now --all
+git gc -q --prune=now
+! git cat-file -e ` + suiteHead + ` 2>/dev/null
+`
 
 // A box of a limited environment with a repository is made on origin's newest
 // commit, and nothing already running in its template reaches outside at any
@@ -162,9 +178,9 @@ func TestSetupNeverOpens(t *testing.T) {
 			e := s.environment("never-"+name, map[string]string{
 				"hutch.toml": "[size]\ncpu = 1\nmemory = \"1G\"\n" + network,
 				"services":   outsideService + "\n",
+				"verify.sh":  behindOrigin,
 			})
-			// The template is behind origin, so each box has something to fetch.
-			e.mustPublish(suiteOldCommit)
+			e.mustPublish("")
 			all := s.boxWays(e)
 			for _, way := range slices.Sorted(maps.Keys(all)) {
 				if !strings.HasPrefix(way, "template/") {
