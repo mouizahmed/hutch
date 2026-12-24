@@ -47,8 +47,10 @@ func TestCrashPoints(t *testing.T) {
 	setConfig(t, "user", `agents = ["claude"]`)
 	remote(t, "sh", "-c", quoteRemote("command -v strace || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq strace"))
 	e := s.environment("crash", map[string]string{
-		"hutch.toml":   "[size]\ncpu = 1\nmemory = \"1G\"\n",
-		"on-create.sh": "sleep 8; echo ran >> \"$HOME/oncreate.log\"\n",
+		"hutch.toml": "[size]\ncpu = 1\nmemory = \"1G\"\n",
+		// Without its caller a command still has a minute, which a long script
+		// outlasts.
+		"on-create.sh": "case $(hostname) in *-setting-up-*) sleep 90;; *) sleep 1;; esac; echo ran >> \"$HOME/oncreate.log\"\n",
 	})
 	e.secret(".env.local", "KEEP=1\n")
 	e.mustPublish("")
