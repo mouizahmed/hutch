@@ -517,6 +517,23 @@ func (o *overlap) ends(name string, ops []overlapOp, cut time.Duration) (string,
 	var answers []answer
 	var wrong []string
 	var told []string
+	// A command on a box put to sleep waits with it (docs/boxes.md), so its
+	// caller's box is woken as they would wake it.
+	for i, w := range waits {
+		if ops[i].name != "exec" || !has("sleep") {
+			continue
+		}
+		select {
+		case a := <-w:
+			done := make(chan answer, 1)
+			done <- a
+			waits[i] = done
+		case <-time.After(30 * time.Second):
+			if _, _, err := o.request("POST", "/v1/boxes/"+c.x+"/wake", nil); err != nil {
+				return "", err
+			}
+		}
+	}
 	for i, w := range waits {
 		a := <-w
 		answers = append(answers, a)
