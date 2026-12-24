@@ -70,8 +70,56 @@ var knownBugs = []knownBug{
 		user/image-default/v1/credentials
 		user/image/mcp/credentials
 		user/image/v1/credentials`},
-	{ticket: "unfiled: a template from a published image without sudo can't be built", cells: `
+	{ticket: "HUTCH-337: a template from a published image without sudo can't be built", cells: `
 		build/image-without-sudo`},
+	{ticket: "HUTCH-346: copying a box while it is resized answers 500", cells: `
+		overlap/copy+resize/ends
+		overlap/resize+copy/ends`},
+	{ticket: "HUTCH-346: a copy or sleep of a box being put to sleep, woken or resized answers 500", cells: `
+		overlap/resize+sleep/ends
+		overlap/sleep+copy/ends
+		overlap/sleep+sleep/ends
+		overlap/sleep+wake/ends`},
+	{ticket: "HUTCH-346: a command whose box is slept or resized under it answers 500 with a transport error", backend: "firecracker", cells: `
+		overlap/resize+exec/ends
+		overlap/sleep+exec/ends`},
+	{ticket: "HUTCH-346: a create whose box is deleted while it is set up answers 404 with a Git fetch error", backend: "gvisor", cells: `
+		overlap/create+delete/ends`},
+	{ticket: "HUTCH-346: a create whose box is resized while it is set up fails, and so does the resize", backend: "firecracker", cells: `
+		overlap/create+resize/ends`},
+	{ticket: "HUTCH-346: a create whose box is put to sleep while it is set up never answers: its setup command waits for a wake", cells: `
+		overlap/create+sleep/ends`},
+	{ticket: "HUTCH-346: a move that a sleep, resize or delete of its box calls off answers 500", backend: "firecracker", cells: `
+		overlap-moves/move+delete/ends
+		overlap-moves/move+sleep/ends
+		overlap-moves/resize+move/ends`},
+	{ticket: "HUTCH-346: a create whose box is moved while it is set up fails, and the move succeeds", backend: "firecracker", cells: `
+		overlap-moves/create+move/ends`},
+	{ticket: "HUTCH-346: copying a box while it moves answers 500 \"box is asleep\"", backend: "firecracker", cells: `
+		overlap-moves/move+copy/ends`},
+	{ticket: "HUTCH-346: a command sent once its box's move has begun answers 500", backend: "firecracker", cells: `
+		overlap-moves/move+exec/ends`},
+	{ticket: "HUTCH-329", cells: `
+		inputs/oncreate/fails-over-v1
+		inputs/size/cpus-beyond-any-machine
+		inputs/size/disk-smaller-than-template
+		inputs/size/memory-beyond-any-machine`},
+	{ticket: "HUTCH-348: a secret file of a few MB is accepted, and then no template can be built", cells: `
+		inputs/secret/large`},
+	{ticket: "HUTCH-348: applying a secret under a symlinked folder writes it outside the checkout", cells: `
+		inputs/secret/symlinked-folder`},
+	{ticket: "HUTCH-310: --from-box silently drops a repository inside the checkout", cells: `
+		inputs/git/nested`},
+	{ticket: "HUTCH-310: a box of a repository with submodules has them empty", cells: `
+		inputs/git/submodules`},
+	{ticket: "HUTCH-345: saving a gVisor box that holds much of its memory kills it and rolls it back to its last snapshot", backend: "gvisor", cells: `
+		inputs/size/sleep-holding-half-its-memory`},
+	{ticket: "HUTCH-347: a box may take the name <slug>-template or <slug>-v<n>, and then its environment can't publish", cells: `
+		inputs/name/reserved-template
+		inputs/name/reserved-v2`},
+	{ticket: "HUTCH-347: a box with a name near the 63 allowed can't start: the Firecracker socket path is too long", backend: "firecracker", cells: `
+		inputs/name/longest
+		inputs/name/longest-fork-unnamed`},
 }
 
 // expand is the cells a line names: one, or one a phase after its @.

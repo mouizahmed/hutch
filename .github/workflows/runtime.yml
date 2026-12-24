@@ -174,6 +174,12 @@ jobs:
           sudo tail -n 100 /var/lib/hutch/buildkit/buildkitd.log || true
           sudo journalctl -u hutchd --no-pager -n 250
           sudo journalctl -k --no-pager --since '20 minutes ago' --grep='oom|Out of memory|Killed process|runsc|gvisor' -n 100 || true
+      - name: What hutchd was waiting for (ends it)
+        if: failure()
+        run: |
+          since=$(date '+%F %T')
+          sudo systemctl kill --kill-whom=main -s QUIT hutchd; sleep 2
+          sudo journalctl -u hutchd --no-pager -o cat --since "$since" | sed -n 1,3000p
 
   # The contract of how boxes are made, copied and restored, judged by what
   # happens inside them (internal/integration). Known bugs are listed there.
@@ -183,7 +189,7 @@ jobs:
       fail-fast: false
       matrix:
         backend: [firecracker, gvisor]
-        part: [ways-1, ways-2, ways-3, ways-4, settings, builds-and-crashes, ports, idle]
+        part: [ways-1, ways-2, ways-3, ways-4, settings, builds-and-crashes, ports, idle, overlaps-1, overlaps-2, overlaps-3, inputs, speed]
     name: ${{ matrix.backend }} / ${{ matrix.part }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -213,6 +219,9 @@ jobs:
             settings) run='^(TestSettingsCovered|TestEveryWayIsCovered|TestEnvironmentSettings|TestUserSettings|TestRequestedNetwork|TestSetupNeverOpens|TestRefusals|TestGit)$' ;;
             builds-and-crashes) run='^(TestBuildSettings|TestCrashPoints)$' ;;
             ports) run='^TestPorts$' ;;
+            overlaps-*) run='^TestOverlaps$'; export HUTCH_TEST_SHARD="${PART#overlaps-}/3" ;;
+            inputs) run='^TestInputs$' ;;
+            speed) run='^TestSpeed$' ;;
             *) run='^TestIdleAndLifetime$' ;;
           esac
           go test -tags runtime -count=1 -timeout 25m -v -run "$run" ./internal/integration
@@ -221,6 +230,12 @@ jobs:
         run: |
           sudo journalctl -u hutchd --no-pager -n 400
           sudo journalctl -k --no-pager --since '30 minutes ago' --grep='oom|Out of memory|Killed process|runsc|gvisor' -n 100 || true
+      - name: What hutchd was waiting for (ends it)
+        if: failure()
+        run: |
+          since=$(date '+%F %T')
+          sudo systemctl kill --kill-whom=main -s QUIT hutchd; sleep 2
+          sudo journalctl -u hutchd --no-pager -o cat --since "$since" | sed -n 1,3000p
 
   snapshot-export:
     needs: files
