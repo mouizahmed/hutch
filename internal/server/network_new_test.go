@@ -176,3 +176,28 @@ func TestNetworkSource(t *testing.T) {
 		}
 	}
 }
+
+// A copy keeps only the network.allow entries its environment and your grants
+// still give a new box, and never gains one its source hadn't.
+func TestCopyKeepsOnlyAllowedTargets(t *testing.T) {
+	e := newCopyEnv(t)
+	env := e.environment(t, "app", "network.allow = [\"10.0.0.5:5432\", \"10.0.0.6:22\", \"10.0.0.7:80\"]\n", false)
+	// The grant for 10.0.0.6 is gone since the source was made.
+	e.settings(t, "[grants.\"env_app\"]\nnetwork.allow = [\"10.0.0.5:5432\", \"10.0.0.7:80\"]\n")
+	e.source(t, "src", env, keys.EgressDeny)
+	if err := e.s.store.setBoxAllow("src", []string{"10.0.0.5:5432", "10.0.0.6:22"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.boxFork(t.Context(), mustJSON(api.ForkParams{ID: "copy", Source: "src"}), nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.s.store.boxAllow("copy"); !slices.Equal(got, []string{"10.0.0.5:5432"}) {
+		t.Fatalf("copy allows %q", got)
+	}
+}
+
+// setBoxAllow changes a test box's recorded network.allow.
+func (s *store) setBoxAllow(id string, allow []string) error {
+	egress, domains, inbound := s.boxNetwork(id)
+	return s.recordBoxNetwork(id, egress, domains, allow, inbound)
+}

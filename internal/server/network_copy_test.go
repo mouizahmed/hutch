@@ -122,7 +122,8 @@ func (e *copyEnv) post(t *testing.T, secret, path string, body any) (int, string
 // and inbound setting.
 func TestEveryCopyKeepsNetworkPolicy(t *testing.T) {
 	e := newCopyEnv(t)
-	envID := e.environment(t, "app", "", false)
+	envID := e.environment(t, "app", "network.allow = [\"10.0.0.5:5432\"]\n", false)
+	e.settings(t, "[grants.\"env_app\"]\nnetwork.allow = [\"10.0.0.5:5432\"]\n")
 	e.source(t, "outside", "", keys.EgressAllowlist, "go.dev")
 	e.source(t, "inside", envID, keys.EgressDeny)
 	admin := &tokenMCPBackend{s: e.s, tok: &e.admin.Token}

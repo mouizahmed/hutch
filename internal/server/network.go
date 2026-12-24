@@ -20,7 +20,8 @@ type noAdminKey struct{}
 var errLooserNetwork = rpc.Errorf(rpc.Forbidden, "forbidden: a token without admin can ask for a stricter network than the box would get, not a looser one")
 
 // copyNetwork gives p, a copy of box src, its network policy. Unasked, that's
-// src's, and no looser than its environment e (zero outside one) is now. A
+// src's, and no looser than its environment e (zero outside one) is now,
+// network.allow included. A
 // request may name another mode or other domains; one of the two it leaves out
 // stays.
 func (s *Server) copyNetwork(ctx context.Context, src api.Box, e api.Environment, p *api.ForkParams) error {
@@ -29,21 +30,23 @@ func (s *Server) copyNetwork(ctx context.Context, src api.Box, e api.Environment
 		return noNetworkRecord(src.ID)
 	}
 	have := keys.EgressPolicy{Mode: egress, Domains: domains}
+	allow := s.store.boxAllow(src.ID)
 	if e.ID != "" {
-		now, err := s.environmentNetwork(e)
+		now, allowed, err := s.environmentNetwork(e)
 		if err != nil {
 			return err
 		}
 		if now.Mode != "" {
 			have = stricter(have, now)
 		}
+		allow = slices.DeleteFunc(allow, func(a string) bool { return !slices.Contains(allowed, a) })
 	}
 	want, err := askedNetwork(ctx, have, p.Egress, p.Domains)
 	if err != nil {
 		return err
 	}
 	p.Egress, p.Domains = want.Mode, want.Domains
-	p.Allow, p.Inbound = s.store.boxAllow(src.ID), inbound
+	p.Allow, p.Inbound = allow, inbound
 	return nil
 }
 
@@ -138,18 +141,19 @@ func askedNetwork(ctx context.Context, have keys.EgressPolicy, egress keys.Egres
 	return want, nil
 }
 
-// environmentNetwork is the policy environment e asks of its boxes now; a zero
-// mode when it asks none, which an isolated one never does.
-func (s *Server) environmentNetwork(e api.Environment) (keys.EgressPolicy, error) {
+// environmentNetwork is what environment e asks of its boxes now: the policy,
+// with a zero mode when it asks none (which an isolated one never does), and
+// the network.allow it and your grants give them.
+func (s *Server) environmentNetwork(e api.Environment) (keys.EgressPolicy, []string, error) {
 	text, err := s.environmentTOML(e)
 	if err != nil {
-		return keys.EgressPolicy{}, err
+		return keys.EgressPolicy{}, nil, err
 	}
-	p, _, named, err := s.settledNetwork(e, text)
+	p, allow, named, err := s.settledNetwork(e, text)
 	if !named && !e.Isolated {
 		p = keys.EgressPolicy{}
 	}
-	return p, err
+	return p, allow, err
 }
 
 // egressRank places a mode among network.egress's values, strictest first.

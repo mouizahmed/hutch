@@ -95,7 +95,7 @@ hutch fork <box> [--name <name>] [--branch <branch>] [--on <machine>] [--ttl <du
 
 A running box is checkpointed and forked with its memory as it is now, so the copy starts running mid-command and the original runs on. A sleeping box is forked from its snapshot. The copy is made on the machine the box is on, and gets the same logins and network policy.
 
-That holds however a box is copied: fork, `--from`, or restoring a snapshot as a new box. A copy is also no looser than its environment is now (an isolated environment's box that you opened is copied with the environment's policy). A request can ask for another policy; a token without `admin` can only ask for a stricter one. A template version can't be copied: make boxes of it by naming its environment.
+That holds however a box is copied: fork, `--from`, or restoring a snapshot as a new box. A copy is also no looser than its environment is now (an isolated environment's box that you opened is copied with the environment's policy), and keeps only the `network.allow` targets the environment and your grants still give. A request can ask for another policy; a token without `admin` can only ask for a stricter one. A template version can't be copied: make boxes of it by naming its environment.
 
 In an environment it starts a new branch, `hutch/<name>` unless `--branch` names one. `--ttl 2h` removes the copy after that long, as for `hutch new --ttl`; a copy never takes its box's ttl. `--json` prints the new box. `POST /v1/boxes/{id}/fork` and the MCP `hutch_fork_box` tool do the same; `hutch new --from <box>` forks a sleeping box and starts an agent in the copy.
 
