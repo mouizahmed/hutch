@@ -185,6 +185,22 @@ func TestMachines(t *testing.T) {
 		return nil
 	})
 
+	// A move paired with every operation, on one box, both ways round.
+	s.second = host
+	placing(true)
+	o := s.overlapping("moving")
+	o.home, o.worker = lead, second.Name
+	var pairs []pairing
+	for _, p := range pairings(append(slices.Clone(overlapOps), moveOp)) {
+		if p.ops[0].name == "move" || p.ops[1].name == "move" {
+			pairs = append(pairs, p)
+		}
+	}
+	oj := s.judge("overlap-moves")
+	o.judgePairs(oj, shardOf(t, oj, pairs, func(p pairing) string { return p.name }), 1)
+	oj.finish(t)
+	s.second = ""
+
 	// Last, since it takes the second machine away: its boxes come back on the
 	// lead from the bucket.
 	waitFor(t, 5*time.Minute, "the moved boxes' uploads", func() bool {
