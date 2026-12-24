@@ -101,9 +101,9 @@ var knownBugs = []knownBug{
 	{ticket: "unfiled: a command whose box is slept, resized or deleted under it answers 500 with a transport error", cells: `
 		overlap/exec+delete/ends
 		overlap/exec+resize/ends
-		overlap/exec+sleep/ends
-		overlap/resize+exec/ends`},
-	{ticket: "unfiled: a command whose box is slept under it answers 500 with a transport error", backend: "firecracker", cells: `
+		overlap/exec+sleep/ends`},
+	{ticket: "unfiled: a command whose box is slept or resized under it answers 500 with a transport error", backend: "firecracker", cells: `
+		overlap/resize+exec/ends
 		overlap/sleep+exec/ends`},
 	{ticket: "unfiled: a create whose box is deleted while it is set up answers 500 with EOF", cells: `
 		overlap/create+delete/ends`},
