@@ -161,13 +161,15 @@ func TestIsolatedBuildLocksDownBeforeItsCode(t *testing.T) {
 		t.Error("the box the commits were read in is still there")
 	}
 
-	// A build that stops during Hutch's setup leaves a locked box too.
+	// A template box that fails during Hutch's setup, open until then, isn't left.
 	v.call(http.MethodPost, "/v1/environments", map[string]any{"name": "gone", "isolated": true,
 		"repos": []map[string]any{{"repo": "github.com/acme/missing"}}}, http.StatusCreated)
 	resp := doHTTPJSON(t, http.MethodPost, v.url+"/v1/environments/gone/template-box", v.token, map[string]any{})
 	_, _ = io.Copy(io.Discard, resp.Body)
 	_ = resp.Body.Close()
-	v.clean("gone-template", keys.EgressDeny)
+	if _, err := v.s.store.box("gone-template"); err == nil {
+		t.Error("the half-made template box is still there")
+	}
 
 	// The recipe's allowlist is what it locks down to.
 	v.call(http.MethodPost, "/v1/environments", map[string]any{"name": "listed", "isolated": true,

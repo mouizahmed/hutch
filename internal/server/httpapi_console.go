@@ -780,6 +780,9 @@ func (s *Server) forkBoxFromReq(ctx context.Context, tok *api.APIToken, srcID st
 	if _, err := parseTokenTTL(req.TTL); err != nil {
 		return api.Box{}, http.StatusBadRequest, err
 	}
+	if req.From != "" && req.From != "now" && req.From != "snapshot" {
+		return api.Box{}, http.StatusBadRequest, fmt.Errorf("copy which state: now or snapshot, not %q", req.From)
+	}
 	newID := strings.TrimSpace(req.Name)
 	if newID == "" {
 		newID = srcID + "-fork-" + randomHex(2)
@@ -811,7 +814,7 @@ func (s *Server) forkBoxFromReq(ctx context.Context, tok *api.APIToken, srcID st
 		VCPUs:       req.VCPUs,
 		MemMiB:      req.MemMiB,
 		// A running source is copied as it is now unless its last snapshot is asked for.
-		LastSnapshot: req.From != "" && !strings.EqualFold(req.From, "now"),
+		LastSnapshot: req.From == "snapshot",
 	})
 	if err != nil {
 		return api.Box{}, 0, err

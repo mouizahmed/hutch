@@ -104,6 +104,8 @@ func TestCopyOfRunningBoxIsCheckpointed(t *testing.T) {
 		{"/v1/snapshots/src@0/restore", map[string]any{}, 200, 1},
 		{"/v1/boxes", map[string]any{"from": "src", "from_state": "snapshot"}, 201, 0},
 		{"/v1/boxes/src/fork", map[string]any{"from": "snapshot"}, 201, 0},
+		{"/v1/boxes", map[string]any{"from": "src", "from_state": "latest"}, 400, 0},
+		{"/v1/boxes/src/fork", map[string]any{"from": "latest"}, 400, 0},
 		{"/v1/boxes", map[string]any{"from": "src", "mem_mib": 900000}, 400, 0},
 		{"/v1/boxes/src/fork", map[string]any{"vcpus": 900}, 400, 0},
 		{"/v1/boxes", map[string]any{"from": "src", "disk_bytes": 1 << 30}, 400, 0},

@@ -8,7 +8,8 @@ import (
 	"net"
 	"regexp"
 	"strings"
-	"sync"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/keys"
@@ -56,20 +57,14 @@ func (s *Server) fetchOrigin(ctx context.Context, w *workerConn, box string, r a
 	return nil
 }
 
-// fetchOrigins is fetchOrigin for each of repos, at once.
+// fetchOrigins is fetchOrigin for each of repos, at once. The first to fail
+// ends the others.
 func (s *Server) fetchOrigins(ctx context.Context, w *workerConn, box string, repos []api.EnvironmentRepo) error {
-	errs := make([]error, len(repos))
-	var wg sync.WaitGroup
-	for i, r := range repos {
-		wg.Go(func() { errs[i] = s.fetchOrigin(ctx, w, box, r) })
+	g, ctx := errgroup.WithContext(ctx)
+	for _, r := range repos {
+		g.Go(func() error { return s.fetchOrigin(ctx, w, box, r) })
 	}
-	wg.Wait()
-	for _, err := range errs {
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	return g.Wait()
 }
 
 // withOutput adds what a command said to its error.

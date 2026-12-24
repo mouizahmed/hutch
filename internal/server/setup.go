@@ -116,7 +116,7 @@ var (
 
 	templateFromScratch = boxRow{name: "new template box",
 		disk: diskImage, code: codeCloneBranch, secrets: secretsCurrent,
-		network: netGiven, logins: loginsProfile, agents: agentsSetup, keep: true}
+		network: netGiven, logins: loginsProfile, agents: agentsSetup}
 
 	buildingTemplate = boxRow{name: "template build",
 		disk: diskImage, code: codeClone, secrets: secretsNone,
@@ -557,11 +557,7 @@ func (s *Server) setUpCode(ctx context.Context, w *workerConn, n *newBox, b *api
 		}
 		var err error
 		b.Branch, b.Base, err = s.templateBranches(ctx, w, b.ID, n.env.Repos, *n.recipe, stderr)
-		if err != nil {
-			// Left behind, the box would answer the next try without its ref.
-			return errors.Join(err, s.removeBox(context.WithoutCancel(ctx), b.ID))
-		}
-		return nil
+		return err
 	case codeTemplate:
 		if err := s.writeRecipe(ctx, w, b.ID, *n.recipe); err != nil {
 			return err

@@ -701,9 +701,13 @@ func TestNestedRepoNeverOverwritesFiles(t *testing.T) {
 	if !strings.Contains(string(body), "private") {
 		t.Fatalf("error = %s", body)
 	}
-	data, err := os.ReadFile(filepath.Join(v.ws(e.Slug+"-template"), "private/keep.txt"))
-	if err != nil || string(data) != "mine\n" {
-		t.Fatalf("tracked file = %q, %v", data, err)
+	for _, c := range v.ran {
+		if strings.Contains(c.argv, "git clone") && strings.Contains(c.argv, "/private.git") {
+			t.Fatalf("cloned over the repository's own files: %s", c.argv)
+		}
+	}
+	if _, err := v.s.store.box(e.Slug + "-template"); err == nil {
+		t.Error("the half-made template box is still there")
 	}
 }
 

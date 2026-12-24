@@ -892,10 +892,6 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 		n := templateBoxFrom(templateFromScratch, environment, &p, id)
 		n.meta = boxMeta{environment: environment.ID, kind: api.BoxTemplate, configVersion: environment.ConfigVersion, isolated: environment.Isolated}
 		b, _, err := s.makeBox(ctx, n, stdout, stderr)
-		// However far it gets, a box that stays is left locked down.
-		if _, gone := s.store.box(id); err != nil && gone == nil {
-			err = errors.Join(err, s.lockDown(context.WithoutCancel(ctx), b, p))
-		}
 		return b, err
 	}
 	from.kind, from.version, from.isolated = api.BoxTemplate, v.Version, environment.Isolated
