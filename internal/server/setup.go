@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"slices"
+	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/keys"
@@ -144,6 +145,7 @@ type newBox struct {
 	netEnv  api.Environment // the environment whose network limits a copy
 	version api.Template    // the template version it starts from
 	unpin   func()          // releases version once the box records it
+	taken   func()          // releases source once the box has what it takes from it
 	meta    boxMeta
 	recipe  *api.TemplateParams // a build's or template box's
 	imageID string              // a diagnostic build's own image
@@ -176,6 +178,7 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 			}
 			defer os.Remove(work.Name())
 			defer work.Close()
+			n.releaseSource()
 		}
 	case codeNone, codeSources, codeClone, codeCloneBranch, codeTemplate:
 	}
@@ -184,9 +187,18 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 	if err != nil {
 		return api.Box{}, nil, err
 	}
+	ctx, cctx, created, err := s.beginCreate(ctx, n)
+	if err != nil {
+		release()
+		return api.Box{}, nil, err
+	}
+	defer created()
 	b, err := s.startBox(ctx, w, n)
 	// From here the box counts for itself.
 	release()
+	if n.row.disk == diskSource {
+		n.releaseSource()
+	}
 	if err != nil {
 		return b, w, err
 	}
@@ -197,29 +209,97 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 		s.refreshTemplate(ctx, n.env.ID, n.version.Version)
 	}
 
-	setup := func() error { return s.setUpBox(ctx, w, n, &b, repos, work, stdout, stderr) }
+	// A delete ends cctx, and with it whatever is left of the create.
+	setup := func() error { return s.setUpBox(cctx, w, n, &b, repos, work, stdout, stderr) }
 	if n.row.keep {
 		err := setup()
-		return b, w, err
+		return b, w, cmp.Or(deletedWhileCreating(cctx, n.ID), err)
 	}
 	method := api.BoxFork
 	if n.row.disk == diskImage || n.row.disk == diskDefault {
 		method = api.BoxBoot
 	}
-	if err := s.finish(ctx, b.ID, method, setup); err != nil {
+	if err := s.finish(cctx, b.ID, method, setup); err != nil {
+		return api.Box{}, w, err
+	}
+	if err := s.setStage(b.ID, api.CreatingOnCreate); err != nil {
 		return api.Box{}, w, err
 	}
 	if n.row.onCreate {
-		s.onCreate(ctx, w, n, b.ID, stdout, stderr)
+		s.onCreate(cctx, w, n, b.ID, stdout, stderr)
 	}
 	// An image of your own has no template with the agents in it: they're
 	// installed now. A failed install leaves a usable box.
 	if n.row.agents == agentsImage {
-		if err := s.installAgents(ctx, w, b.ID, nil, stdout, stderr); err != nil {
+		if err := s.installAgents(cctx, w, b.ID, nil, stdout, stderr); err != nil {
 			fmt.Fprintf(stderr, "warning: installing agents in %s: %v\n", b.ID, err)
 		}
 	}
+	if err := deletedWhileCreating(cctx, b.ID); err != nil {
+		return api.Box{}, w, err
+	}
 	return b, w, nil
+}
+
+func (n *newBox) releaseSource() {
+	if n.taken != nil {
+		n.taken()
+	}
+}
+
+// beginCreate holds n's box until created, and marks it as being created unless
+// it's one Hutch keeps to look into (row.keep). hctx carries the hold; cctx
+// also ends when a delete calls the create off.
+func (s *Server) beginCreate(ctx context.Context, n *newBox) (hctx, cctx context.Context, created func(), err error) {
+	hctx, release, busy := s.tryHold(ctx, n.ID, holdOpen, "being created")
+	if busy == "being created" {
+		return nil, nil, nil, rpc.Errorf(rpc.Conflict, "box %q already exists", n.ID)
+	} else if busy != "" {
+		return nil, nil, nil, rpc.Errorf(rpc.Conflict, "%s is %s: try again", n.ID, busy)
+	}
+	if !n.row.keep {
+		s.markCreating(hctx, n.ID)
+	}
+	cctx, done := s.callable(hctx, n.ID, true)
+	created = func() {
+		if !n.row.keep {
+			s.tellCreated(context.WithoutCancel(hctx), n.ID)
+			if err := s.setStage(n.ID, ""); err != nil {
+				log.Print(err)
+			}
+		}
+		done()
+		release()
+	}
+	if !n.row.keep {
+		if err := s.setStage(n.ID, api.CreatingSetup); err != nil {
+			done()
+			release()
+			return nil, nil, nil, err
+		}
+	}
+	return hctx, cctx, created, nil
+}
+
+func (s *Server) setStage(id, stage string) error {
+	if err := s.store.setCreating(id, stage); err != nil {
+		return fmt.Errorf("record that %s is being created: %w", id, err)
+	}
+	return nil
+}
+
+// tellCreated lets the box's machine put it to sleep when idle, and save it now
+// and then: it leaves a box alone while the box is being created.
+func (s *Server) tellCreated(ctx context.Context, id string) {
+	w, err := s.workerFor(id)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := rpc.Call(ctx, w.sess, api.BoxCreated, api.IDParams{ID: id}, nil); err != nil {
+		log.Printf("%s: tell its machine it was created: %v", id, err)
+	}
 }
 
 // settle decides the network and logins n gets, and refuses what it may not.
@@ -394,6 +474,7 @@ func (s *Server) placeBox(ctx context.Context, n *newBox, stdout, stderr io.Writ
 func (s *Server) startBox(ctx context.Context, w *workerConn, n *newBox) (api.Box, error) {
 	p := n.ForkParams
 	p.FromBox, p.FromWorktree = "", ""
+	p.Creating = !n.row.keep
 	p.VCPUs, p.MemMiB, p.LastSnapshot = 0, 0, false
 	// A copy's branch is made in the box, not by its worker.
 	if n.row.code == codeSources {
@@ -413,7 +494,7 @@ func (s *Server) startBox(ctx context.Context, w *workerConn, n *newBox) (api.Bo
 	var boot api.BootParams
 	if n.row.disk == diskImage {
 		method = api.BoxBoot
-		boot = api.BootParams{ID: p.ID, Image: n.image, VCPUs: n.VCPUs, MemMiB: n.MemMiB, DiskBytes: n.diskBytes,
+		boot = api.BootParams{ID: p.ID, Creating: p.Creating, Image: n.image, VCPUs: n.VCPUs, MemMiB: n.MemMiB, DiskBytes: n.diskBytes,
 			Worker: p.Worker, Idle: p.Idle, Allow: p.Allow, Egress: p.Egress, Domains: p.Domains, Store: p.Store}
 		// A build with a limited network is open while Hutch sets it up, until
 		// lockDown; the recorded policy is the locked one all along.
@@ -659,7 +740,7 @@ func (s *Server) onCreate(ctx context.Context, w *workerConn, n *newBox, box str
 	printf '\n==> on-create.sh\n'
 	exec bash -eo pipefail "$1"
 fi`, "bash", recipeDir + "/on-create.sh"}}
-	if err := s.run(ctx, w, box, hook, stdout, stderr); err != nil {
+	if err := s.run(ctx, w, box, hook, stdout, stderr); err != nil && deletedWhileCreating(ctx, box) == nil {
 		note := ""
 		if n.Egress.Restricted() {
 			note = limitNote(n.Egress)

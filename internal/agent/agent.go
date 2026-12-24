@@ -152,6 +152,18 @@ func (a *Agent) Link(ctx context.Context, dir link.Dir) {
 	}
 }
 
+// creating marks a box just made, when the lead is still creating it.
+func creating(w *worker.Worker, b *worker.Box, err error, is bool) (*worker.Box, error) {
+	if err != nil || !is {
+		return b, err
+	}
+	if _, err := w.SetCreating(b.ID, true); err != nil {
+		return b, err
+	}
+	b.Creating = true
+	return b, nil
+}
+
 func toAPI(w *worker.Worker, b *worker.Box) api.Box {
 	state := b.State
 	if state == worker.Running && !w.Alive(b) {
@@ -160,6 +172,9 @@ func toAPI(w *worker.Worker, b *worker.Box) api.Box {
 	ab := api.Box{ID: b.ID, State: state, Image: b.Image, VCPUs: b.VCPUs, MemMiB: b.MemMiB,
 		Generation: b.Generation, Uploaded: b.Uploaded, Rev: b.Rev, Class: b.Class, ReachIP: b.ReachIP(), Created: b.Created, StaleGuest: b.StaleGuest,
 		Egress: b.Egress, Domains: b.Domains, Allow: b.Allow}
+	if b.Creating {
+		ab.Creating = api.CreatingSetup
+	}
 	if b.Store != nil {
 		ab.Owner, ab.Environment, ab.UID = b.Store.Owner, b.Store.Environment, path.Base(b.Store.Prefix)
 	}
@@ -252,14 +267,14 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 			if err != nil {
 				log.Printf("boot %s (image %s): kind=%q: %v", p.ID, p.Image, rpc.KindOf(err), err)
 			}
-			return b, err
+			return creating(w, b, err, p.Creating)
 		}),
 		api.BoxFork: boxHandler(w, m, u, func(ctx context.Context, p api.ForkParams) (*worker.Box, error) {
 			b, err := w.Fork(ctx, p.Source, p.ID, worker.Idle(p.Idle), p.Allow, toStore(p.Store), p.FreshGuest, keys.EgressPolicy{Mode: p.Egress, Domains: p.Domains})
 			if err != nil {
 				log.Printf("fork %s from %s: kind=%q: %v", p.ID, p.Source, rpc.KindOf(err), err)
 			}
-			return b, err
+			return creating(w, b, err, p.Creating)
 		}),
 		api.WorkerSettings: rpc.Typed(func(ctx context.Context, p api.WorkerSettingsParams, _ *rpc.Out) (any, error) {
 			if err := images.SetRegistryMirrors(p.RegistryMirrors); err != nil {
@@ -314,6 +329,7 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 		api.BoxStatus: rpc.Typed(func(ctx context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
 			return w.GuestStatus(ctx, p.ID)
 		}),
+		api.BoxCreated:  byID(func(_ context.Context, id string) (*worker.Box, error) { return w.SetCreating(id, false) }),
 		api.BoxSleep:    byID(w.Sleep),
 		api.BoxWake:     byID(w.Wake),
 		api.BoxSnapshot: byID(w.Checkpoint),

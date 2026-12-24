@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -231,6 +232,8 @@ func (s *Server) callForBox(ctx context.Context, w *workerConn, method string, p
 		return b, err
 	}
 	b.Worker, b.Environment = w.id, userEnvironment(b.Environment)
+	// Whether it's being created is the lead's to say.
+	b.Creating = ""
 	// A box made with a ttl has its expiry from the moment it exists, not
 	// after its setup: a caller that listed or lost it meanwhile finds it with
 	// one, and a lead that stops mid-setup leaves none without.
@@ -294,6 +297,11 @@ func (s *Server) bootFailed(w *workerConn, p api.BootParams, err error) error {
 // in its events.
 func (s *Server) finish(ctx context.Context, id, method string, setup func() error) error {
 	err := setup()
+	// A delete that called the create off removes the box itself.
+	if deleted := deletedWhileCreating(ctx, id); deleted != nil {
+		s.store.event(id, method, "failed: "+deleted.Error())
+		return deleted
+	}
 	if err == nil {
 		return nil
 	}
@@ -305,6 +313,15 @@ func (s *Server) finish(ctx context.Context, id, method string, setup func() err
 		log.Printf("removing %s, which failed: %v", id, rerr)
 	}
 	return err
+}
+
+// deletedWhileCreating is the answer of a create, whose context ctx is, that a
+// delete called off.
+func deletedWhileCreating(ctx context.Context, id string) error {
+	if !errors.Is(context.Cause(ctx), errRemoved) {
+		return nil
+	}
+	return rpc.Errorf(rpc.Conflict, "%s was deleted while it was being created", id)
 }
 
 // pendingExpiry is the ttl a create asked for, carried in its context to
@@ -411,6 +428,20 @@ func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	}
 	n := &newBox{}
 	stdout, stderr := out.Writers()
+	if from := cmp.Or(p.FromBox, p.Source); from != "" {
+		// Refused, not waited for: an on-create.sh may run for an hour.
+		if err := s.refuseCreating(ctx, from); err != nil {
+			return nil, err
+		}
+		// A copy is made from the box as it is once whatever changes it has ended,
+		// and holds it until it has what it needs.
+		release, err := s.share(ctx, from, "being copied", stderr)
+		if err != nil {
+			return nil, err
+		}
+		n.taken = release
+		defer release()
+	}
 	if p.FromBox != "" {
 		if p.Environment != "" || p.Source != "" || p.Base != "" || p.Branch != "" || p.Commit != "" || p.Delta != nil {
 			return nil, rpc.Errorf(rpc.Invalid, "from_box selects the environment and branch")
@@ -420,10 +451,6 @@ func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.O
 			return nil, err
 		}
 		n.source, p.Environment = live, live.Environment
-	}
-	if from := cmp.Or(p.FromBox, p.Source); from != "" {
-		// A copy is made from where its source ends up.
-		s.waitMove(from, stderr)()
 	}
 	var err error
 	if p.Environment, err = s.resolveEnvironmentRef(p.Environment); err != nil {
@@ -536,9 +563,14 @@ func (s *Server) boxSleep(ctx context.Context, params json.RawMessage, out *rpc.
 		return nil, err
 	}
 	_, stderr := out.Writers()
-	s.tellMoving(p.ID, stderr)
-	unlock, moved := s.holdBox(p.ID, errSlept)
-	defer unlock()
+	if err := s.refuseCreating(ctx, p.ID); err != nil {
+		return nil, err
+	}
+	ctx, release, err := s.holdBox(ctx, p.ID, errSlept, holdSleep, "being put to sleep", stderr)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	b, err := s.store.box(p.ID)
 	if err != nil {
 		return nil, err
@@ -546,8 +578,8 @@ func (s *Server) boxSleep(ctx context.Context, params json.RawMessage, out *rpc.
 	if err := notVersion(b); err != nil {
 		return nil, err
 	}
-	// The move it interrupted had put it to sleep already.
-	if moved && b.State.Sleeping() {
+	// Asleep already, as after another sleep or the move it interrupted.
+	if b.State.Sleeping() {
 		return b, nil
 	}
 	w, err := s.worker(b.Worker)
@@ -563,14 +595,16 @@ func (s *Server) boxWake(ctx context.Context, params json.RawMessage, out *rpc.O
 		return nil, err
 	}
 	_, stderr := out.Writers()
-	s.tellMoving(p.ID, stderr)
+	if err := s.settled(ctx, p.ID, stderr); err != nil {
+		return nil, err
+	}
 	b, err := s.store.box(p.ID)
 	if err != nil {
 		return nil, err
 	}
 	if !b.State.Sleeping() {
 		if _, err := s.worker(b.Worker); err == nil {
-			return nil, fmt.Errorf("box %q is %s", p.ID, b.State)
+			return nil, rpc.Errorf(rpc.Conflict, "box %q is %s", p.ID, b.State)
 		}
 	}
 	if _, err := s.awake(ctx, p.ID); err != nil {
@@ -603,13 +637,18 @@ func (s *Server) boxRm(ctx context.Context, params json.RawMessage, out *rpc.Out
 	if err := notVersion(b); err != nil {
 		return nil, err
 	}
-	if !p.Force {
+	// A box still being set up holds no work of yours.
+	if !p.Force && b.Creating != api.CreatingSetup {
 		if err := s.unsavedWork(p.ID); err != nil {
 			return nil, err
 		}
 	}
 	_, stderr := out.Writers()
-	s.tellMoving(p.ID, stderr)
+	ctx, release, err := s.holdBox(ctx, p.ID, errRemoved, holdRemove, "being deleted", stderr)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	// A caller that leaves midway would strand a box whose files are gone.
 	return nil, s.removeBox(context.WithoutCancel(ctx), p.ID)
 }
@@ -653,13 +692,24 @@ func (s *Server) awake(ctx context.Context, id string) (*workerConn, error) {
 	if err := notVersion(b); err != nil {
 		return nil, err
 	}
+	if err := s.usable(ctx, b); err != nil {
+		return nil, err
+	}
+	// A box being slept, resized or removed is used as that leaves it.
+	if err := s.settled(ctx, id, nil); err != nil {
+		return nil, err
+	}
+	created := b.Created
+	if b, err = s.store.box(id); err != nil {
+		return nil, err
+	}
 	w, err := s.wakeShared(ctx, b)
 	if err != nil {
 		return nil, err
 	}
-	// What waited is forwarded by name, and a wake is long enough for the box to
+	// What waited is forwarded by name, and a wait is long enough for the box to
 	// be removed and its name used again.
-	if now, err := s.store.box(id); err != nil || !now.Created.Equal(b.Created) {
+	if now, err := s.store.box(id); err != nil || !now.Created.Equal(created) {
 		return nil, rpc.Errorf(rpc.NotFound, "no box %q: it was removed", id)
 	}
 	return w, nil
@@ -668,7 +718,8 @@ func (s *Server) awake(ctx context.Context, id string) (*workerConn, error) {
 // wakeShared wakes b once for all who ask while it sleeps.
 func (s *Server) wakeShared(ctx context.Context, b api.Box) (*workerConn, error) {
 	id := b.ID
-	if !b.State.Sleeping() {
+	// A holder wakes it itself: a wake shared with others would wait for it.
+	if !b.State.Sleeping() || s.held(ctx, id) != nil {
 		return s.wake(ctx, b)
 	}
 	s.mu.Lock()
@@ -728,9 +779,16 @@ func (s *Server) wake(ctx context.Context, b api.Box) (*workerConn, error) {
 		}
 		defer release()
 	}
+	// Past the queue a holder waited in, it can't be called off.
+	if err := s.commit(ctx, id); err != nil {
+		return nil, err
+	}
 	// Taken after the queue, which may itself move the box.
-	unlock, _ := s.holdBox(id, errWoken)
-	defer unlock()
+	ctx, release, err := s.holdBox(ctx, id, errWoken, holdOpen, "being woken", nil)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	if b, err = s.store.box(id); err != nil {
 		return nil, err
 	}
@@ -757,11 +815,14 @@ func (s *Server) boxExec(ctx context.Context, params json.RawMessage, out *rpc.O
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
+	stdout, stderr := out.Writers()
+	if err := s.settled(ctx, p.ID, stderr); err != nil {
+		return nil, err
+	}
 	w, err := s.awake(ctx, p.ID)
 	if err != nil {
 		return nil, err
 	}
-	stdout, stderr := out.Writers()
 	code, err := s.exec(ctx, w, p, nil, stdout, stderr)
 	if err != nil {
 		return nil, err
@@ -815,7 +876,11 @@ func (s *Server) dialBoxPort(ctx context.Context, boxID string, port int) (net.C
 	if err != nil {
 		return nil, err
 	}
-	if b.State != api.BoxRunning {
+	if err := s.usable(ctx, b); err != nil {
+		return nil, err
+	}
+	// One being slept or resized is waited for as a sleeping one is.
+	if kind, _ := s.kindOf(boxID); b.State != api.BoxRunning || kind != holdOpen {
 		c, err := s.settings()
 		if err != nil {
 			return nil, err

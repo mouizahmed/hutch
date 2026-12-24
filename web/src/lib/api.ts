@@ -40,6 +40,8 @@ export interface Box {
   /** The GitHub account it uses: its environment's, or the main one without an environment. */
   github?: string;
   state: BoxState;
+  /** Set while it is being created: in "setup" only delete works; in "on_create" terminals, files, ports and commands do too. */
+  creating?: "setup" | "on_create";
   machine?: string;
   worker?: string;
   image?: string;

@@ -208,7 +208,13 @@ func TestCommandsWaitForARestoringMove(t *testing.T) {
 			},
 		},
 		"copy": {
-			func(f *movingFixture) error { f.s.waitMove("x", io.Discard)(); return nil },
+			func(f *movingFixture) error {
+				release, err := f.s.share(f.t.Context(), "x", "being copied", io.Discard)
+				if err == nil {
+					release()
+				}
+				return err
+			},
 			func(_ *movingFixture, b api.Box, _ error) bool { return b.Worker == "w-dst" },
 		},
 	} {
@@ -227,7 +233,7 @@ func TestCommandsWaitForARestoringMove(t *testing.T) {
 				t.Fatalf("a second move: %v", err)
 			}
 			var said strings.Builder
-			f.s.tellMoving("x", &said)
+			f.s.tellWaiting(t.Context(), "x", "being moved", &said)
 			if !strings.Contains(said.String(), "moving to dst") {
 				t.Fatalf("the caller is told %q", said.String())
 			}
@@ -353,7 +359,7 @@ func TestInterruptedMoveLeavesOneCopy(t *testing.T) {
 	t.Run("an old claim leaves a newer move's copy alone", func(t *testing.T) {
 		f := newMovingFixture(t)
 		claim(f)
-		unlock := f.s.moving.lock("x") // the newer move
+		_, unlock, _ := f.s.tryHold(t.Context(), "x", holdOpen, "being moved") // the newer move
 		done := make(chan struct{})
 		go func() { f.s.resolveClaims(t.Context(), "w-dst"); close(done) }()
 		time.Sleep(50 * time.Millisecond)

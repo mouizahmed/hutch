@@ -505,7 +505,11 @@ func (s *Server) templateSnapshot(ctx context.Context, params json.RawMessage, o
 	if err != nil {
 		return nil, err
 	}
-	return s.publishVersion(ctx, w, environment, id, p, 0, stdout)
+	t, err := s.publishVersion(ctx, w, environment, id, p, 0, stdout)
+	if err == nil {
+		s.pruneVersions(ctx, environment.ID)
+	}
+	return t, err
 }
 
 var errSuperseded = errors.New("a newer template version was published meanwhile")
@@ -514,6 +518,16 @@ var errSuperseded = errors.New("a newer template version was published meanwhile
 // services up, as the environment's next template version. With after set, it
 // publishes only while v<after> is still the newest version (errSuperseded).
 func (s *Server) publishVersion(ctx context.Context, w *workerConn, environment api.Environment, id string, p api.TemplateParams, after int, stdout io.Writer) (api.Template, error) {
+	if err := s.refuseCreating(ctx, id); err != nil {
+		return api.Template{}, err
+	}
+	ctx, release, err := s.hold(ctx, id, holdOpen, "being published", stdout)
+	if err != nil {
+		return api.Template{}, err
+	}
+	// Given up before the caller prunes versions: that takes templateRemoval,
+	// which comes before a box.
+	defer release()
 	step(stdout, "wait for services")
 	if err := s.waitQuiet(ctx, w, id, p.QuietTimeout); err != nil {
 		return api.Template{}, err
@@ -521,6 +535,7 @@ func (s *Server) publishVersion(ctx context.Context, w *workerConn, environment 
 	s.run(ctx, w, id, api.ExecParams{User: "root", Argv: []string{"sh", "-c", "sync; echo 3 > /proc/sys/vm/drop_caches"}}, io.Discard, io.Discard)
 
 	step(stdout, "snapshot")
+	defer s.setKind(ctx, id, holdSleep)()
 	if _, err := s.callForBox(ctx, w, api.BoxSleep, api.IDParams{ID: id}); err != nil {
 		return api.Template{}, err
 	}
@@ -529,7 +544,6 @@ func (s *Server) publishVersion(ctx context.Context, w *workerConn, environment 
 		return t, err
 	}
 	fmt.Fprintf(stdout, "\nTemplate v%d = recipe @ %s\n", t.Version, commitsLabel(t.Commits))
-	s.pruneVersions(ctx, environment.ID)
 	return t, nil
 }
 
@@ -718,6 +732,9 @@ func (s *Server) tryRefreshVersion(ctx context.Context, environment string, vers
 			return err
 		},
 	}, io.Discard, io.Discard)
+	if err == nil {
+		s.pruneVersions(ctx, environment)
+	}
 	return t, err
 }
 
@@ -1050,8 +1067,13 @@ echo "$base"`, "sh", branch, base}}, &out, stderr); err != nil {
 // on a lost worker is removed from the bucket alone; the worker drops its copy if
 // it ever comes back.
 func (s *Server) removeBox(ctx context.Context, id string) error {
-	unlock, _ := s.holdBox(id, errRemoved)
-	defer unlock()
+	ctx, release, err := s.holdBox(ctx, id, errRemoved, holdRemove, "being deleted", nil)
+	if err != nil {
+		return err
+	}
+	defer release()
+	// Once begun, it ends: a caller that leaves midway would leave half a box.
+	ctx = context.WithoutCancel(ctx)
 	b, err := s.store.box(id)
 	if err != nil {
 		return err

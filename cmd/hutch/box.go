@@ -334,7 +334,7 @@ name). The copy is made on the machine the box is on.`,
 					if expiring {
 						expires = "\t" + until(b.Expires)
 					}
-					fmt.Fprintf(tw, "%s\t\t%s\t%s%s%d vCPU, %s\t%s%s\n", name, b.State, col(b.Machine), prof(cmp.Or(b.Profile, "-")), b.VCPUs, mib(b.MemMiB), ago(b.Created), expires)
+					fmt.Fprintf(tw, "%s\t\t%s\t%s%s%d vCPU, %s\t%s%s\n", name, boxState(b), col(b.Machine), prof(cmp.Or(b.Profile, "-")), b.VCPUs, mib(b.MemMiB), ago(b.Created), expires)
 					for _, t := range b.Threads {
 						fmt.Fprintf(tw, "  %d  %s\t%s\t%s\t%s\t%s\n", t.N, t.Title, threadAgent(t), threadState(b, t), col("")+prof(""), ago(t.Created))
 					}
@@ -709,7 +709,7 @@ func threadSubcommands() []*cobra.Command {
 // boxSummary is status's first line. The server names the machine only when
 // there is more than one, so a single machine gets no location.
 func boxSummary(b api.Box) string {
-	line := fmt.Sprintf("%s  %s, %d vCPU, %s", b.ID, b.State, b.VCPUs, mib(b.MemMiB))
+	line := fmt.Sprintf("%s  %s, %d vCPU, %s", b.ID, boxState(b), b.VCPUs, mib(b.MemMiB))
 	if b.Machine != "" {
 		line += ", on " + b.Machine
 	}
@@ -961,4 +961,12 @@ func execWithInput(ctx context.Context, sess *yamux.Session, p api.ExecParams, i
 			return 0, errors.New(r.Error)
 		}
 	}
+}
+
+// boxState is a box's state as ls and status show it.
+func boxState(b api.Box) string {
+	if b.Creating != "" {
+		return "creating"
+	}
+	return string(b.State)
 }

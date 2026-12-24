@@ -397,7 +397,7 @@ func (m *monitor) dueCheckpoint(b *worker.Box) bool {
 	m.mu.Lock()
 	a := m.seen[b.ID]
 	m.mu.Unlock()
-	return b.Store != nil && every > 0 && a != nil && time.Since(b.Checkpointed) >= every && a.lastActive.After(b.Checkpointed)
+	return b.Store != nil && !b.Creating && every > 0 && a != nil && time.Since(b.Checkpointed) >= every && a.lastActive.After(b.Checkpointed)
 }
 
 func (m *monitor) policy(b *worker.Box) worker.Idle {
@@ -450,5 +450,5 @@ func (m *monitor) checkBox(ctx context.Context, b *worker.Box) (api.BoxReport, b
 	r.Threads = m.threadStates(a, st, now)
 	a.reported = r.Threads
 	r.LastActive = a.lastActive
-	return r, now.Sub(a.lastActive) >= policy.Timeout
+	return r, !b.Creating && now.Sub(a.lastActive) >= policy.Timeout
 }
