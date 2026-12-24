@@ -329,7 +329,10 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 		api.BoxStatus: rpc.Typed(func(ctx context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
 			return w.GuestStatus(ctx, p.ID)
 		}),
-		api.BoxCreated:  byID(func(_ context.Context, id string) (*worker.Box, error) { return w.SetCreating(id, false) }),
+		api.BoxCreated: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
+			_, err := w.SetCreating(p.ID, false)
+			return nil, err
+		}),
 		api.BoxSleep:    byID(w.Sleep),
 		api.BoxWake:     byID(w.Wake),
 		api.BoxSnapshot: byID(w.Checkpoint),
