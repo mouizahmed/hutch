@@ -131,7 +131,7 @@ type Box struct {
 // Store places a box's snapshots in the bucket: manifests <Prefix>/<Owner>-<generation>
 // (durable.ManifestName), encrypted with Environment's key.
 type Store struct {
-	Environment string `json:"environment"`
+	Environment string `json:"project"` // the name saved boxes have it under
 	Prefix      string `json:"prefix"`
 	Owner       string `json:"owner,omitempty"`
 }

@@ -694,7 +694,7 @@ func (s *Server) collectGarbage(ctx context.Context, dryRun bool) (api.GCResult,
 		switch {
 		case len(parts) == 3 && parts[0] == "server" && parts[1] == "backups":
 			return s.master.ServerKey(), true, nil
-		case parts[0] != "environments":
+		case !strings.HasPrefix(obj.Key, durable.EnvironmentsPrefix):
 			return durable.Key{}, false, nil
 		case len(parts) < 4 || (parts[2] != "boxes" && parts[2] != "templates"):
 			if len(parts) == 3 && parts[2] == "id" {
@@ -705,7 +705,7 @@ func (s *Server) collectGarbage(ctx context.Context, dryRun bool) (api.GCResult,
 		if k, ok := keys[parts[1]]; ok {
 			return k, true, nil
 		}
-		id, err := st.GetObject(ctx, s.master.ServerKey(), "environments/"+parts[1]+"/id")
+		id, err := st.GetObject(ctx, s.master.ServerKey(), durable.EnvironmentsPrefix+parts[1]+"/id")
 		if errors.Is(err, bucket.ErrNotFound) {
 			return s.unrecorded(ctx, st, obj, parts[1], keys, dryRun, &r)
 		}
@@ -736,7 +736,7 @@ func (s *Server) unrecorded(ctx context.Context, st *durable.Store, obj bucket.O
 		return durable.Key{}, false, err
 	}
 	for _, ns := range nss {
-		if strings.TrimPrefix(s.environmentPrefix(ns), "environments/") != hash {
+		if strings.TrimPrefix(s.environmentPrefix(ns), durable.EnvironmentsPrefix) != hash {
 			continue
 		}
 		if !dryRun {
@@ -782,7 +782,7 @@ func (s *Server) namespaces() ([]string, error) {
 // pruneBoxSnapshots keeps the newest keep snapshots of every box. A box's newest is
 // the one it restores from, and earlier ones are fallbacks.
 func pruneBoxSnapshots(ctx context.Context, b bucket.Bucket, keep int, dryRun bool) ([]bucket.Object, error) {
-	objs, err := b.List(ctx, "environments/")
+	objs, err := b.List(ctx, durable.EnvironmentsPrefix)
 	if err != nil {
 		return nil, err
 	}
