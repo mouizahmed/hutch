@@ -706,18 +706,13 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 			s.coldWakeEvents(w, workerID, r)
 			for _, br := range r.Boxes {
 				prev, err := s.store.box(br.Box.ID)
-				if err == nil && prev.Worker != workerID {
-					continue // moved off this worker while it was gone; removed when it reconnects
-				}
-				if err != nil && s.store.removed(br.Box.ID) {
-					continue // a report sent before the box was removed
-				}
-				if err == nil && br.Box.Generation < prev.Generation {
-					continue // a report sent before a snapshot the server already has, like a sleep's
-				}
 				br.Box.Worker = workerID
-				if err := s.store.putBox(br.Box); err != nil {
-					return nil, err
+				applied, perr := s.store.putReport(br.Box)
+				if perr != nil {
+					return nil, perr
+				}
+				if !applied {
+					continue // older than what the lead has, or a box moved off this machine or removed
 				}
 				// A box first heard of here needs a policy to be run again.
 				if err != nil {

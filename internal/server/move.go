@@ -488,8 +488,7 @@ func (s *Server) lose(ctx context.Context, w api.Worker, out *rpc.Out) error {
 		} else {
 			fmt.Fprintf(stdout, "%s: back elsewhere when you use it, from its snapshot of %s ago\n", b.ID, age)
 		}
-		b.State = api.BoxAsleep
-		if err := s.store.putBox(b); err != nil {
+		if err := s.store.setBoxAsleep(b.ID); err != nil {
 			return err
 		}
 		s.store.event(b.ID, "lost", fmt.Sprintf("%s was lost; restored from the bucket when used, from its snapshot of %s ago", w.Name, age))

@@ -664,6 +664,9 @@ type Box struct {
 	// version's snapshot holds an older guest. The lead refreshes the version on
 	// it and clears it: it's never stored or shown.
 	StaleGuest bool `json:"stale_guest,omitempty"`
+	// Rev, from a worker, rises with every change of its record of the box. The
+	// lead ignores a lower one than it has from that machine, and never shows it.
+	Rev int64 `json:"rev,omitempty"`
 }
 
 // BoxUsage is one login's proxied requests and tokens from one box.

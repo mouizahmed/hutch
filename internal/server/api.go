@@ -242,6 +242,7 @@ func (s *Server) callForBox(ctx context.Context, w *workerConn, method string, p
 		return b, err
 	}
 	s.store.event(b.ID, method, string(b.State))
+	b.Rev = 0
 	return b, s.recordNewNetwork(ctx, b, params)
 }
 
@@ -776,12 +777,6 @@ func (s *Server) wake(ctx context.Context, b api.Box) (*workerConn, error) {
 			return nil, fmt.Errorf("wake %s: %w", id, err)
 		}
 		if _, err := s.callForBox(ctx, w, api.BoxWake, api.IDParams{ID: id}); err != nil {
-			// A failed wake leaves the box as it was; a report taken while it was
-			// starting may have recorded it running, so only restore if it isn't
-			// currently running.
-			if cur, cerr := s.store.box(id); cerr != nil || cur.State != api.BoxRunning {
-				s.store.putBox(b)
-			}
 			return nil, fmt.Errorf("wake %s: %w", id, err)
 		}
 		s.refreshCredentials(ctx, w, id)

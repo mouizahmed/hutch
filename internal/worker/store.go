@@ -325,6 +325,7 @@ func (w *Worker) Restore(ctx context.Context, id string, store *Store, gen int, 
 	}
 	// The record is written before the directory takes the box's name, so a
 	// stop never leaves a box without one.
+	b.stamp()
 	record, err := json.MarshalIndent(b, "", "  ")
 	if err != nil {
 		return nil, err

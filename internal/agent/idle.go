@@ -48,14 +48,14 @@ type boxActivity struct {
 // monitor checks running boxes, puts idle ones to sleep, and reports to the server
 // when connected. It decides locally, so boxes still sleep while the server is down.
 type monitor struct {
-	w                *worker.Worker
-	uploads          *uploader
-	settings         atomic.Pointer[api.WorkerSettingsParams] // from the server
-	defaults         worker.Idle                              // for boxes created without a policy
-	kicks            chan struct{}
-	mu               sync.Mutex
-	seen             map[string]*boxActivity
-	reportedUploaded map[string]int
+	w        *worker.Worker
+	uploads  *uploader
+	settings atomic.Pointer[api.WorkerSettingsParams] // from the server
+	defaults worker.Idle                              // for boxes created without a policy
+	kicks    chan struct{}
+	mu       sync.Mutex
+	seen     map[string]*boxActivity
+	reported map[string]int64
 
 	// dials counts each box's open forwarded connections; dialed is when its last
 	// one opened or closed. A box serving them is in use.
@@ -89,7 +89,7 @@ func (m *monitor) dialing(box string) (int, time.Time) {
 
 func newMonitor(w *worker.Worker, u *uploader) *monitor {
 	d := config.New()
-	m := &monitor{w: w, uploads: u, kicks: make(chan struct{}, 1), seen: map[string]*boxActivity{}, reportedUploaded: map[string]int{}, dials: map[string]int{}, dialed: map[string]time.Time{},
+	m := &monitor{w: w, uploads: u, kicks: make(chan struct{}, 1), seen: map[string]*boxActivity{}, reported: map[string]int64{}, dials: map[string]int{}, dialed: map[string]time.Time{},
 		defaults: worker.Idle{Timeout: d.Duration("idle_timeout"), CPUThreshold: d.Percent("idle.cpu_threshold")}}
 	// Defaults until the server sends its settings, which may never come if the
 	// server can't resolve its config.
@@ -185,15 +185,14 @@ func (m *monitor) check(ctx context.Context, server *atomic.Pointer[yamux.Sessio
 			continue
 		}
 		if !m.w.Alive(b) {
-			if b.Uploaded > 0 {
-				m.mu.Lock()
-				already := m.reportedUploaded[b.ID] == b.Uploaded
-				m.mu.Unlock()
-				if !already {
-					reportMu.Lock()
-					report.Boxes = append(report.Boxes, api.BoxReport{Box: toAPI(m.w, b)})
-					reportMu.Unlock()
-				}
+			// Said once for each change: an upload, or a hutchd box command.
+			m.mu.Lock()
+			already := m.reported[b.ID] == b.Rev
+			m.mu.Unlock()
+			if !already {
+				reportMu.Lock()
+				report.Boxes = append(report.Boxes, api.BoxReport{Box: toAPI(m.w, b)})
+				reportMu.Unlock()
 			}
 			continue
 		}
@@ -269,15 +268,13 @@ func (m *monitor) check(ctx context.Context, server *atomic.Pointer[yamux.Sessio
 				live[b.ID] = true
 			}
 			m.mu.Lock()
-			for id := range m.reportedUploaded {
+			for id := range m.reported {
 				if !live[id] {
-					delete(m.reportedUploaded, id)
+					delete(m.reported, id)
 				}
 			}
 			for _, br := range report.Boxes {
-				if br.Box.Uploaded > 0 {
-					m.reportedUploaded[br.Box.ID] = br.Box.Uploaded
-				}
+				m.reported[br.Box.ID] = br.Box.Rev
 			}
 			m.mu.Unlock()
 		}

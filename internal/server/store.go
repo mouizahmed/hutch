@@ -69,7 +69,8 @@ CREATE TABLE IF NOT EXISTS boxes (
 	class      TEXT NOT NULL,
 	reach_ip   TEXT NOT NULL DEFAULT '',
 	created    TIMESTAMP NOT NULL,
-	updated    TIMESTAMP NOT NULL
+	updated    TIMESTAMP NOT NULL,
+	rev        INTEGER NOT NULL DEFAULT 0 -- api.Box.Rev
 );
 CREATE TABLE IF NOT EXISTS environments (
 	id             TEXT PRIMARY KEY, -- immutable, env_<12 hex>
@@ -495,18 +496,45 @@ func (s *store) workers() ([]api.Worker, error) {
 		})
 }
 
+// putBoxSQL is the one place that orders what machines say about a box: the
+// machine that has it can't replace what it said later (api.Box.Rev). A report
+// (?1) also never moves a box, nor brings a removed one back.
 const putBoxSQL = `
-	INSERT INTO boxes (id, worker_id, state, image, vcpus, mem_mib, generation, uploaded, class, reach_ip, created, updated, state_since)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	INSERT INTO boxes (id, worker_id, state, image, vcpus, mem_mib, generation, uploaded, class, reach_ip, created, updated, state_since, rev)
+	SELECT ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14
+	WHERE NOT ?1 OR COALESCE((SELECT kind FROM events WHERE box_id = ?2 ORDER BY id DESC LIMIT 1), '') != '` + api.BoxRm + `'
 	ON CONFLICT(id) DO UPDATE SET worker_id = excluded.worker_id, state = excluded.state, generation = excluded.generation,
 		uploaded = excluded.uploaded, vcpus = excluded.vcpus, mem_mib = excluded.mem_mib,
-		class = excluded.class, reach_ip = excluded.reach_ip, updated = excluded.updated,
-		state_since = CASE WHEN boxes.state = excluded.state THEN boxes.state_since ELSE excluded.updated END`
+		class = excluded.class, reach_ip = excluded.reach_ip, updated = excluded.updated, rev = excluded.rev,
+		state_since = CASE WHEN boxes.state = excluded.state THEN boxes.state_since ELSE excluded.updated END
+	WHERE CASE WHEN boxes.worker_id = excluded.worker_id THEN excluded.rev >= boxes.rev ELSE NOT ?1 END`
 
+func putBoxArgs(report bool, b api.Box, worker string, now time.Time) []any {
+	return []any{report, b.ID, worker, b.State, b.Image, b.VCPUs, b.MemMiB, b.Generation, b.Uploaded, b.Class, b.ReachIP, b.Created, now, b.Rev}
+}
+
+// putBox records a box as a call's answer or a hello has it.
 func (s *store) putBox(b api.Box) error {
+	_, err := s.exec(putBoxSQL, putBoxArgs(false, b, b.Worker, time.Now().UTC())...)
+	return err
+}
+
+// putReport records a box as its machine's report has it, unless the lead has
+// something newer, which it says by returning false.
+func (s *store) putReport(b api.Box) (bool, error) {
+	res, err := s.exec(putBoxSQL, putBoxArgs(true, b, b.Worker, time.Now().UTC())...)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// setBoxAsleep marks asleep a box whose machine is lost, on the lead's word.
+func (s *store) setBoxAsleep(id string) error {
 	now := time.Now().UTC()
-	_, err := s.exec(putBoxSQL,
-		b.ID, b.Worker, b.State, b.Image, b.VCPUs, b.MemMiB, b.Generation, b.Uploaded, b.Class, b.ReachIP, b.Created, now, now)
+	_, err := s.exec(`UPDATE boxes SET state = ?1, updated = ?2,
+		state_since = CASE WHEN state = ?1 THEN state_since ELSE ?2 END WHERE id = ?3`, api.BoxAsleep, now, id)
 	return err
 }
 
@@ -519,8 +547,7 @@ func (s *store) putBoxExpiring(b api.Box, expires time.Time) error {
 	}
 	defer tx.Rollback()
 	now := time.Now().UTC()
-	if _, err := tx.Exec(putBoxSQL,
-		b.ID, b.Worker, b.State, b.Image, b.VCPUs, b.MemMiB, b.Generation, b.Uploaded, b.Class, b.ReachIP, b.Created, now, now); err != nil {
+	if _, err := tx.Exec(putBoxSQL, putBoxArgs(false, b, b.Worker, now)...); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`INSERT OR REPLACE INTO box_expiry (box_id, expires) VALUES (?, ?)`, b.ID, expires.UTC()); err != nil {
@@ -694,7 +721,7 @@ func (s *store) syncWorkerBoxes(workerID string, boxes []api.Box, copies []strin
 		defer stmt.Close()
 		now := time.Now().UTC()
 		for _, b := range boxes {
-			if _, err := stmt.Exec(b.ID, workerID, b.State, b.Image, b.VCPUs, b.MemMiB, b.Generation, b.Uploaded, b.Class, b.ReachIP, b.Created, now, now); err != nil {
+			if _, err := stmt.Exec(putBoxArgs(false, b, workerID, now)...); err != nil {
 				return err
 			}
 		}

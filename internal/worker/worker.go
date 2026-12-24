@@ -129,6 +129,8 @@ type Box struct {
 	// Checkpointed is when the box's state was last captured: a snapshot, or the start
 	// from one.
 	Checkpointed time.Time `json:"checkpointed,omitzero"`
+	// Rev orders what this machine says about the box (stamp).
+	Rev int64 `json:"rev,omitempty"`
 }
 
 // Store places a box's snapshots in the bucket: manifests <Prefix>/<Owner>-<generation>
@@ -252,7 +254,12 @@ func (w *Worker) load(id string) (*Box, error) {
 	return &box, json.Unmarshal(b, &box)
 }
 
+// stamp raises Rev for a record about to be written, past that of a box removed
+// under the same name too, so the lead can drop what was said before it.
+func (b *Box) stamp() { b.Rev = max(b.Rev+1, time.Now().UnixNano()) }
+
 func (w *Worker) save(b *Box) error {
+	b.stamp()
 	data, err := json.MarshalIndent(b, "", "  ")
 	if err != nil {
 		return err
