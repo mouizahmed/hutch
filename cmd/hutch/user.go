@@ -17,6 +17,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/hashicorp/yamux"
@@ -636,6 +637,7 @@ func serveForwardTo(ctx context.Context, sess *yamux.Session, box string, port i
 	if errOut == nil {
 		errOut = io.Discard
 	}
+	var asking atomic.Bool
 	for {
 		c, err := ln.Accept()
 		if err != nil {
@@ -661,9 +663,11 @@ func serveForwardTo(ctx context.Context, sess *yamux.Session, box string, port i
 			}
 			start := time.Now()
 			rpc.Splice(c, conn)
-			// A short request isn't worth asking about.
-			if time.Since(start) > 2*time.Second && ctx.Err() == nil {
+			// A short request isn't worth asking about, and one connection asks for
+			// all that close together.
+			if time.Since(start) > 2*time.Second && ctx.Err() == nil && asking.CompareAndSwap(false, true) {
 				sayAsleep(ctx, sess, box, errOut)
+				asking.Store(false)
 			}
 		}()
 	}
@@ -673,6 +677,7 @@ func serveForwardTo(ctx context.Context, sess *yamux.Session, box string, port i
 func sayAsleep(ctx context.Context, sess *yamux.Session, box string, errOut io.Writer) {
 	// The box's record follows the close by a moment.
 	for range 4 {
+		time.Sleep(500 * time.Millisecond)
 		b, err := findBox(ctx, sess, box)
 		if err != nil {
 			return
@@ -681,6 +686,5 @@ func sayAsleep(ctx context.Context, sess *yamux.Session, box string, errOut io.W
 			fmt.Fprintf(errOut, "%s went to sleep, which closed the connection\n", box)
 			return
 		}
-		time.Sleep(500 * time.Millisecond)
 	}
 }
