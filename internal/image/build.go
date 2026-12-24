@@ -667,9 +667,15 @@ func (b *Builder) ensure() error {
 	}
 	defer logf.Close()
 	os.MkdirAll(filepath.Dir(Socket), 0o755)
+	// BuildKit mounts what it builds in its temporary directory: keep that out of /tmp.
+	tmp := filepath.Join(state, "tmp")
+	if err := os.MkdirAll(tmp, 0o700); err != nil {
+		return err
+	}
 	cmd := exec.Command(filepath.Join(bk, "bin", "buildkitd"), "--config", conf, "--root", state, "--addr", "unix://"+Socket,
 		"--oci-worker-binary", shimPath, "--oci-worker-net", "bridge", "--containerd-worker=false")
-	cmd.Env = append(os.Environ(), "PATH="+filepath.Join(bk, "bin")+":/usr/sbin:/usr/bin:/sbin:/bin")
+	// containerd's mounts follow XDG_RUNTIME_DIR, when set, rather than TMPDIR.
+	cmd.Env = append(os.Environ(), "PATH="+filepath.Join(bk, "bin")+":/usr/sbin:/usr/bin:/sbin:/bin", "TMPDIR="+tmp, "XDG_RUNTIME_DIR=")
 	cmd.Stdout, cmd.Stderr = logf, logf
 	// It stops with hutchd, and starts again on the next build.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM, Setpgid: true}

@@ -177,11 +177,11 @@ case "$daemon_pid" in
   ''|0|*[!0-9]*) ;;
   *) echo "hutchd_running=$(sudo -n /proc/"$daemon_pid"/exe version 2>/dev/null | awk '{print $2}' || true)" ;;
 esac
-if [ -f /var/lib/hutch/images/base/image.json ]; then echo base=yes; fi
+if sudo -n test -f /var/lib/hutch/images/base/image.json; then echo base=yes; fi
 for f in kernel/vmlinux layer/hutch-guest layer/terminfo.tar; do echo "sum_$(basename $f)=$(sudo -n sha256sum /var/lib/hutch/$f 2>/dev/null | cut -c1-64)"; done
 if [ -n "$(sudo -n ls /var/lib/hutch/state/hutch.db 2>/dev/null)" ]; then echo state=yes; fi
 if [ -n "$(sudo -n ls /var/lib/hutch/link/lead 2>/dev/null)" ]; then echo worker=yes; fi
-if [ -e /var/lib/hutch/no-boxes ]; then echo noboxes=yes; fi
+if sudo -n test -e /var/lib/hutch/no-boxes; then echo noboxes=yes; fi
 echo "boxes=$(sudo -n ls /var/lib/hutch/boxes 2>/dev/null | tr '\n' ' ')"
 # The link CAs the machine knows, as enrollment tokens name them (sha256 of the
 # DER bytes): the one it trusts as a worker, and those of lead state it keeps aside.
@@ -553,7 +553,7 @@ func install(r remote, p probe, a artifacts, st storagePlan, start bool) error {
 		if err := step("/var/lib/hutch, marked to run no boxes", "marking /var/lib/hutch to run no boxes", r.run("sudo mkdir -p /var/lib/hutch && sudo touch /var/lib/hutch/no-boxes")); err != nil {
 			return err
 		}
-	} else if err := r.run("xfs_info /var/lib/hutch | grep -q reflink=1"); err != nil {
+	} else if err := r.run("sudo xfs_info /var/lib/hutch | grep -q reflink=1"); err != nil {
 		return check(false, "/var/lib/hutch", "XFS without reflink", "reformat it with mkfs.xfs -m reflink=1", true)
 	}
 	fc := "/var/lib/hutch/firecracker/" + fcVersion
@@ -740,7 +740,7 @@ hutch doctor. Run it again to update hutchd; boxes and state are kept.`,
 			if name := machineName(host); name != "" {
 				// Named as you reach it, unless it was added as a worker with a name.
 				if err := r.run(fmt.Sprintf(`f=/var/lib/hutch/state/name
-[ -e /var/lib/hutch/state/worker-link/name ] && exit 0
+sudo test -e /var/lib/hutch/state/worker-link/name && exit 0
 [ "$(sudo cat $f 2>/dev/null)" = %[1]s ] && exit 0
 printf %%s %[1]s | sudo tee $f >/dev/null && sudo systemctl restart hutchd && for i in $(seq 50); do [ -S /run/hutch/api.sock ] && exit 0; sleep 0.2; done; exit 1`, shellQuote(name))); err != nil {
 					return fmt.Errorf("naming the machine %s: %w", name, err)
