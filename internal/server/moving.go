@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"slices"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/rpc"
@@ -28,6 +29,17 @@ type movingBox struct {
 	cancel    context.CancelCauseFunc
 	restoring bool  // past cancelling: the destination is being given the box
 	stopped   error // what asked for the box meanwhile
+}
+
+// unlist ends id's being listed as moving, and returns what asked for it
+// meanwhile. Whatever asks from now on waits for the box itself.
+func (s *Server) unlist(id string, m *movingBox) error {
+	s.movesMu.Lock()
+	defer s.movesMu.Unlock()
+	if s.moves[id] == m {
+		delete(s.moves, id)
+	}
+	return m.stopped
 }
 
 // startMove records id as moving and holds it, until done. The returned context
@@ -54,9 +66,7 @@ func (s *Server) startMove(ctx context.Context, id string) (context.Context, *mo
 			return
 		}
 		held = false
-		s.movesMu.Lock()
-		delete(s.moves, id)
-		s.movesMu.Unlock()
+		s.unlist(id, m)
 		unlock()
 		cancel(nil)
 	}, nil
@@ -106,28 +116,42 @@ func (s *Server) waitMove(id string, out io.Writer) (unlock func()) {
 	return s.moving.lock(id)
 }
 
-// abandonClaim gives up a claim whose restore on w failed. The destination may
-// have the box all the same (the answer was lost): its copy is removed, or, when
-// w can't be told, the claim is kept and reconcile removes it.
-func (s *Server) abandonClaim(ctx context.Context, w *workerConn, box string, claimed *api.Store, gen int, cause error) {
-	// Conflict: what w has under that name was there before.
+// abandonClaim gives up a claim whose restore on worker dest failed. The
+// destination may have the box all the same (the answer was lost): its copy is
+// removed over its connection as it is now, or, without one, the claim is kept
+// for its next connection to settle.
+func (s *Server) abandonClaim(ctx context.Context, dest, box string, claimed *api.Store, gen int, cause error) {
+	// Conflict: what the destination has under that name was there before.
 	if rpc.KindOf(cause) != rpc.Conflict {
-		if err := rpc.Call(ctx, w.sess, api.BoxRm, api.IDParams{ID: box}, nil); err != nil {
-			log.Printf("remove %s from %s after its restore failed: %v", box, w.info.Name, err)
-			s.claiming.Delete(claimRow{prefix: claimed.Prefix, owner: claimed.Owner}.key())
+		// Given up before looking for a connection: one made after this sees it.
+		s.claiming.Delete(claimRow{prefix: claimed.Prefix, owner: claimed.Owner}.key())
+		w, err := s.worker(dest)
+		if err != nil || !s.removeCopy(ctx, w, box) {
 			return
 		}
 	}
 	s.unclaim(ctx, claimed, gen)
 }
 
-// settleCopy deals with w's sleeping copy of b when a move that was interrupted
-// left it there, and reports whether it removed it:
-//   - the source's copy, after the move was recorded, goes;
-//   - the destination's, before it was recorded: nothing having used the box
-//     since, it becomes the box (false), and the source's copy goes;
-//     else the box stays where it is and this copy goes.
+// settleCopy deals with w's copy of b when a move left it there, and reports
+// whether it is left out of what w has:
+//   - the destination's copy of a move still running is the move's to decide;
+//   - a move that stopped before it was recorded is cancelled: the destination's
+//     copy goes and the box stays on its source. With the source lost, the
+//     destination's copy is the box, and the source's goes if it comes back;
+//   - the source's copy of a move that was recorded goes.
 func (s *Server) settleCopy(ctx context.Context, w *workerConn, b api.Box) bool {
+	claims, err := s.store.claims("")
+	if err != nil {
+		log.Printf("claims: %v", err)
+		return false
+	}
+	i := slices.IndexFunc(claims, func(c claimRow) bool { return c.box == b.ID && c.worker == w.id && c.owner == b.Owner })
+	if i >= 0 {
+		if _, live := s.claiming.Load(claims[i].key()); live {
+			return true
+		}
+	}
 	if !b.State.Sleeping() {
 		return false
 	}
@@ -136,42 +160,29 @@ func (s *Server) settleCopy(ctx context.Context, w *workerConn, b api.Box) bool 
 		if !s.removeCopy(ctx, w, b.ID) {
 			return false
 		}
-		if err := s.store.dropMovedCopy(b.ID, w.id); err != nil {
+		if err := s.store.dropMovedCopy(b.ID, b.Owner, b.Generation); err != nil {
 			log.Printf("moves: %v", err)
 		}
 		return true
 	}
-	if err != nil || known.Worker == w.id {
+	if i < 0 || err != nil || known.Worker == w.id || known.Owner == b.Owner || claims[i].gen != b.Generation {
 		return false
 	}
-	claims, err := s.store.claims("")
-	if err != nil {
-		log.Printf("claims: %v", err)
+	if lost, err := s.workerLost(known.Worker); err == nil && lost {
+		if err := s.store.putMovedCopy(b.ID, known.Worker, known.Owner, b.Generation); err != nil {
+			log.Printf("moves: %v", err)
+		}
 		return false
 	}
-	for _, c := range claims {
-		if _, live := s.claiming.Load(c.key()); live || c.box != b.ID || c.worker != w.id || c.owner != b.Owner || c.gen != b.Generation || known.Owner == c.owner {
-			continue
-		}
-		if known.State.Sleeping() && known.Generation == c.gen {
-			src, err := s.worker(known.Worker)
-			if err != nil || !s.removeCopy(ctx, src, b.ID) {
-				if err := s.store.putMovedCopy(b.ID, known.Worker, known.Owner, c.gen); err != nil {
-					log.Printf("moves: %v", err)
-				}
-			}
-			return false
-		}
-		if !s.removeCopy(ctx, w, b.ID) {
-			return false
-		}
-		s.unclaim(ctx, &api.Store{Prefix: c.prefix, Owner: c.owner}, c.gen)
-		return true
+	// A copy that can't be removed keeps its claim, so it's tried again.
+	if s.removeCopy(ctx, w, b.ID) {
+		s.unclaim(ctx, &api.Store{Prefix: claims[i].prefix, Owner: claims[i].owner}, claims[i].gen)
 	}
-	return false
+	return true
 }
 
-// removeCopy removes a copy of box that a move left on w.
+// removeCopy removes a copy of box that a move left on w. The worker does it
+// once any restore of the box there has ended.
 func (s *Server) removeCopy(ctx context.Context, w *workerConn, box string) bool {
 	if err := rpc.Call(ctx, w.sess, api.BoxRm, api.IDParams{ID: box}, nil); err != nil {
 		log.Printf("worker %s: remove the copy of %s a move left: %v", w.id, box, err)

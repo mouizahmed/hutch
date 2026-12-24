@@ -38,35 +38,38 @@ func newMovingFixture(t *testing.T) *movingFixture {
 	}
 	f := &movingFixture{t: t, s: s, mem: bucket.NewMem(), restoring: make(chan struct{}, 1), release: make(chan struct{}), moved: make(chan error, 1)}
 	s.vault.Store(&vault{bucket: f.mem})
-	machine := func(name string) {
-		box := func(method string, state api.BoxState) rpc.Handler {
-			return func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
-				var p api.RestoreParams
-				json.Unmarshal(raw, &p)
-				f.mu.Lock()
-				f.calls = append(f.calls, name+":"+method)
-				f.mu.Unlock()
-				if method == api.BoxRestore {
-					f.restoring <- struct{}{}
-					<-f.release
-				}
-				gen := 3
-				if b, err := s.store.box(p.ID); err == nil {
-					gen = b.Generation
-				}
-				return api.Box{ID: p.ID, State: state, Generation: gen, VCPUs: 2, MemMiB: 4096, Class: "intel", Created: time.Now()}, nil
-			}
-		}
-		serveWorker(t, s, "w-"+name, api.Worker{Name: name, Class: "intel", CPUs: 8, MemMiB: 16384}, rpc.Mux{
-			api.BoxRm: box(api.BoxRm, ""), api.BoxRestore: box(api.BoxRestore, api.BoxAsleep),
-			api.BoxWake: box(api.BoxWake, api.BoxRunning), api.BoxSleep: box(api.BoxSleep, api.BoxAsleep),
-			api.BoxResize: box(api.BoxResize, api.BoxAsleep),
-		})
-	}
-	machine("src")
-	machine("dst")
+	f.machine("src")
+	f.machine("dst")
 	f.store = storedBox(t, s, f.mem, "x", "w-src", 3)
 	return f
+}
+
+// machine connects, or reconnects, the fake machine called name.
+func (f *movingFixture) machine(name string) {
+	s := f.s
+	box := func(method string, state api.BoxState) rpc.Handler {
+		return func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+			var p api.RestoreParams
+			json.Unmarshal(raw, &p)
+			f.mu.Lock()
+			f.calls = append(f.calls, name+":"+method)
+			f.mu.Unlock()
+			if method == api.BoxRestore {
+				f.restoring <- struct{}{}
+				<-f.release
+			}
+			gen := 3
+			if b, err := s.store.box(p.ID); err == nil {
+				gen = b.Generation
+			}
+			return api.Box{ID: p.ID, State: state, Generation: gen, VCPUs: 2, MemMiB: 4096, Class: "intel", Created: time.Now()}, nil
+		}
+	}
+	serveWorker(f.t, s, "w-"+name, api.Worker{Name: name, Class: "intel", CPUs: 8, MemMiB: 16384}, rpc.Mux{
+		api.BoxRm: box(api.BoxRm, ""), api.BoxRestore: box(api.BoxRestore, api.BoxAsleep),
+		api.BoxWake: box(api.BoxWake, api.BoxRunning), api.BoxSleep: box(api.BoxSleep, api.BoxAsleep),
+		api.BoxResize: box(api.BoxResize, api.BoxAsleep),
+	})
 }
 
 // move starts moving x to dst.
@@ -266,32 +269,54 @@ func TestInterruptedMoveLeavesOneCopy(t *testing.T) {
 		return claimed
 	}
 
-	t.Run("finished when the source was not used", func(t *testing.T) {
+	// Cancelled like any move: the source's copy is never removed, not even
+	// while a wake of it has yet to be recorded.
+	for name, gen := range map[string]int{"dropped when the source was not used": 3, "dropped when the source was used": 4} {
+		t.Run(name, func(t *testing.T) {
+			f := newMovingFixture(t)
+			claimed := claim(f)
+			b, _ := f.s.store.box("x")
+			b.Generation = gen
+			if err := f.s.store.putBox(b); err != nil {
+				t.Fatal(err)
+			}
+			if kept := removes(f, "w-dst", copyOf(claimed.Owner, 3)); len(kept) != 0 {
+				t.Fatalf("kept %+v", kept)
+			}
+			if !f.asked("dst:"+api.BoxRm) || f.asked("src:"+api.BoxRm) || claimRows(t, f.s) != 0 {
+				t.Fatalf("calls %v, %d claims", f.calls, claimRows(t, f.s))
+			}
+			if hasManifest(t, f.mem, f.store, claimed.Owner, 3) {
+				t.Fatal("the dropped copy's snapshot stayed")
+			}
+		})
+	}
+	// With the source lost, the destination's copy is the box; the source's goes
+	// if that machine comes back, under the new ID it is added with.
+	t.Run("kept when the source is lost", func(t *testing.T) {
 		f := newMovingFixture(t)
 		claimed := claim(f)
-		if kept := removes(f, "w-dst", copyOf(claimed.Owner, 3)); len(kept) != 1 {
-			t.Fatalf("kept %+v", kept)
+		if err := f.s.store.setWorkerGone("w-src"); err != nil {
+			t.Fatal(err)
 		}
-		if b, _ := f.s.store.box("x"); b.Owner != claimed.Owner || !f.asked("src:"+api.BoxRm) {
-			t.Fatalf("the box %+v, %v", b, f.calls)
+		f.s.mu.Lock()
+		again := f.s.workers["w-src"]
+		delete(f.s.workers, "w-src")
+		f.s.mu.Unlock()
+		if kept := removes(f, "w-dst", copyOf(claimed.Owner, 3)); len(kept) != 1 || f.asked("dst:"+api.BoxRm) {
+			t.Fatalf("kept %+v, %v", kept, f.calls)
 		}
-	})
-	t.Run("dropped when the source was used", func(t *testing.T) {
-		f := newMovingFixture(t)
-		claimed := claim(f)
 		b, _ := f.s.store.box("x")
-		b.Generation = 4
+		b.Worker, b.Owner = "w-dst", claimed.Owner
 		if err := f.s.store.putBox(b); err != nil {
 			t.Fatal(err)
 		}
-		if kept := removes(f, "w-dst", copyOf(claimed.Owner, 3)); len(kept) != 0 {
-			t.Fatalf("kept %+v", kept)
+		if err := f.s.store.setOwner("x", claimed.Owner); err != nil {
+			t.Fatal(err)
 		}
-		if !f.asked("dst:"+api.BoxRm) || f.asked("src:"+api.BoxRm) || claimRows(t, f.s) != 0 {
-			t.Fatalf("calls %v", f.calls)
-		}
-		if hasManifest(t, f.mem, f.store, claimed.Owner, 3) {
-			t.Fatal("the dropped copy's snapshot stayed")
+		again.id = "w-again"
+		if kept, _ := f.s.reconcile(t.Context(), again, copyOf("", 3)); len(kept) != 0 || !f.asked("src:"+api.BoxRm) {
+			t.Fatalf("the old copy came back: kept %+v, %v", kept, f.calls)
 		}
 	})
 	t.Run("old copy removed after a recorded move", func(t *testing.T) {
@@ -322,4 +347,50 @@ func TestInterruptedMoveLeavesOneCopy(t *testing.T) {
 			t.Fatalf("calls %v", f.calls)
 		}
 	})
+}
+
+// The destination reconnecting while its restore is waited for leaves the copy to
+// the move, which removes it over the new connection.
+func TestDestinationReconnectsDuringRestore(t *testing.T) {
+	for _, back := range []bool{true, false} {
+		name := map[bool]string{true: "back before the move gives up", false: "back after it"}[back]
+		t.Run(name, func(t *testing.T) {
+			f := newMovingFixture(t)
+			f.move()
+			<-f.restoring
+			f.s.mu.Lock()
+			old := f.s.workers["w-dst"]
+			f.s.mu.Unlock()
+			claims, err := f.s.store.claims("")
+			if err != nil || len(claims) != 1 {
+				t.Fatalf("claims %+v, %v", claims, err)
+			}
+			copies := []api.Box{{ID: "x", State: api.BoxAsleep, Owner: claims[0].owner, Environment: "p", UID: "b-x", Generation: 3}}
+			if kept, _ := f.s.reconcile(t.Context(), old, copies); len(kept) != 0 || f.asked("dst:"+api.BoxRm) {
+				t.Fatalf("reconcile took the copy from the move: kept %+v, %v", kept, f.calls)
+			}
+			if back {
+				f.machine("dst")
+			} else {
+				f.s.mu.Lock()
+				delete(f.s.workers, "w-dst")
+				f.s.mu.Unlock()
+			}
+			old.sess.Close()
+			if err := <-f.moved; err == nil || !strings.Contains(err.Error(), "still on src") {
+				t.Fatalf("move: %v", err)
+			}
+			close(f.release)
+			if !back {
+				if claimRows(t, f.s) != 1 {
+					t.Fatal("the claim was taken back with the copy still there")
+				}
+				f.machine("dst")
+				f.s.resolveClaims(t.Context(), "w-dst")
+			}
+			if b, _ := f.s.store.box("x"); b.Worker != "w-src" || !f.asked("dst:"+api.BoxRm) || f.asked("src:"+api.BoxRm) || claimRows(t, f.s) != 0 {
+				t.Fatalf("box %+v, calls %v, %d claims", b, f.calls, claimRows(t, f.s))
+			}
+		})
+	}
 }

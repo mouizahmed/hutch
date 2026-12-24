@@ -886,15 +886,15 @@ func (s *store) putMovedCopy(box, worker, owner string, gen int) error {
 }
 
 // movedCopy reports whether worker's copy of box, as it was moved, is one a
-// move left there.
+// move left there: on that machine, or on one lost and added again under a new ID.
 func (s *store) movedCopy(box, worker, owner string, gen int) bool {
 	var n int
-	err := s.db.QueryRow(`SELECT count(*) FROM moved_copies WHERE box = ? AND worker = ? AND owner = ? AND generation = ?`, box, worker, owner, gen).Scan(&n)
+	err := s.db.QueryRow(`SELECT count(*) FROM moved_copies WHERE box = ? AND (worker = ? OR worker IN (SELECT id FROM workers WHERE gone = 1)) AND owner = ? AND generation = ?`, box, worker, owner, gen).Scan(&n)
 	return err == nil && n > 0
 }
 
-func (s *store) dropMovedCopy(box, worker string) error {
-	_, err := s.exec(`DELETE FROM moved_copies WHERE box = ? AND worker = ?`, box, worker)
+func (s *store) dropMovedCopy(box, owner string, gen int) error {
+	_, err := s.exec(`DELETE FROM moved_copies WHERE box = ? AND owner = ? AND generation = ?`, box, owner, gen)
 	return err
 }
 

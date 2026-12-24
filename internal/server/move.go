@@ -132,7 +132,7 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 	fmt.Fprintf(stdout, "Restoring on %s...\n", w.info.Name)
 	nb, err := s.callForBox(ctx, w, api.BoxRestore, api.RestoreParams{ID: id, Store: *claimed, Generation: b.Generation})
 	if err != nil {
-		s.abandonClaim(ctx, w, id, claimed, b.Generation, err)
+		s.abandonClaim(ctx, w.id, id, claimed, b.Generation, err)
 		return r, fmt.Errorf("restore on %s: %w (the box is still on %s)", w.info.Name, err, src.info.Name)
 	}
 	// Recorded first: a stop before the old copy is removed leaves it known.
@@ -144,7 +144,7 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 	}
 	if err := rpc.Call(ctx, src.sess, api.BoxRm, api.IDParams{ID: id}, nil); err != nil {
 		fmt.Fprintf(stderr, "warning: removing the old copy on %s: %v (it's removed when that machine reconnects)\n", src.info.Name, err)
-	} else if err := s.store.dropMovedCopy(id, src.id); err != nil {
+	} else if err := s.store.dropMovedCopy(id, store.Owner, b.Generation); err != nil {
 		log.Printf("move %s: %v", id, err)
 	}
 	r = api.MoveResult{From: src.info.Name, To: w.info.Name, Kind: "warm"}
@@ -152,9 +152,7 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 		r.Kind = "cold"
 	}
 	s.store.event(id, "moved", fmt.Sprintf("%s move from %s to %s", r.Kind, r.From, r.To))
-	s.movesMu.Lock()
-	stopped := m.stopped
-	s.movesMu.Unlock()
+	stopped := s.unlist(id, m)
 	if (awake || o.mode == moveQueuedWake) && !errors.Is(stopped, errSlept) && !errors.Is(stopped, errRemoved) {
 		release()
 		release = func() {}

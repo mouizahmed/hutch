@@ -70,7 +70,7 @@ func (s *Server) boxWorker(ctx context.Context, b api.Box) (*workerConn, api.Box
 	}
 	nb, err := s.callForBox(ctx, w, api.BoxRestore, api.RestoreParams{ID: b.ID, Store: *claimed, Generation: gen})
 	if err != nil {
-		s.abandonClaim(context.WithoutCancel(ctx), w, b.ID, claimed, gen, err)
+		s.abandonClaim(context.WithoutCancel(ctx), w.id, b.ID, claimed, gen, err)
 		return nil, b, fmt.Errorf("restore %s on %s: %w", b.ID, w.id, err)
 	}
 	if err := s.commitClaim(b.ID, claimed); err != nil {

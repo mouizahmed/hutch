@@ -197,9 +197,10 @@ type Server struct {
 }
 
 type workerConn struct {
-	id   string
-	sess *yamux.Session
-	info api.Worker
+	reported []api.Box // its boxes as it said when it connected
+	id       string
+	sess     *yamux.Session
+	info     api.Worker
 	// keys is its part of the keys table; guarded by Server.mu.
 	keys keys.Table
 	// environments whose keys the worker was given, and boxes it has yet to upload;
@@ -512,6 +513,7 @@ func (s *Server) attach(ctx context.Context, id, name string, conn net.Conn, lin
 	w := &workerConn{id: id, sess: sess, info: info, environments: map[string]bool{}, uploading: 1,
 		load: cloneLoad(info.Load), memPressure: clonePressure(info.MemPressure)}
 	var copies []string
+	w.reported = info.Boxes
 	info.Boxes, copies = s.reconcile(ctx, w, info.Boxes)
 	if err := s.store.syncWorkerBoxes(id, info.Boxes, copies); err != nil {
 		log.Printf("worker %s: sync boxes: %v", id, err)
