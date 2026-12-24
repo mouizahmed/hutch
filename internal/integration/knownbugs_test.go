@@ -41,51 +41,7 @@ var knownBugs = []knownBug{
 		git/replaced-branch`},
 	{ticket: "HUTCH-314", cells: `
 		refusals/removed-secret`},
-	{ticket: "HUTCH-318", cells: `
-		contract/bare-from-asleep/cli/inbound@made,wake,restart
-		contract/bare-from-asleep/cli/network@made,wake,restart
-		contract/bare-from-asleep/mcp/inbound@made,wake,restart
-		contract/bare-from-asleep/mcp/network@made,wake,restart
-		contract/bare-from-asleep/v1/inbound@made,wake,restart
-		contract/bare-from-asleep/v1/network@made,wake,restart
-		contract/bare-from-running/cli/inbound@made,wake,restart
-		contract/bare-from-running/cli/network@made,wake,restart
-		contract/bare-from-running/mcp/inbound@made,wake,restart
-		contract/bare-from-running/mcp/network@made,wake,restart
-		contract/bare-from-running/v1/inbound@made,wake,restart
-		contract/bare-from-running/v1/network@made,wake,restart
-		contract/bare-run-from-asleep/cli/inbound@made,wake,restart
-		contract/bare-run-from-asleep/cli/network@made,wake,restart
-		contract/bare-run-from-asleep/mcp/inbound@made,wake,restart
-		contract/bare-run-from-asleep/mcp/network@made,wake,restart
-		contract/bare-run-from-asleep/v1/inbound@made,wake,restart
-		contract/bare-run-from-asleep/v1/network@made,wake,restart
-		contract/bare-snapshot-restore-asleep/v1/inbound@made,wake,restart
-		contract/bare-snapshot-restore-asleep/v1/network@made,wake,restart
-		contract/bare-snapshot-restore-running/v1/inbound@made,wake,restart
-		contract/bare-snapshot-restore-running/v1/network@made,wake,restart
-		contract/from-asleep/cli/inbound@made,wake,restart,cold,resize
-		contract/from-asleep/cli/network@made,wake,restart,cold,resize
-		contract/from-asleep/mcp/inbound@made,wake,restart,cold,resize
-		contract/from-asleep/mcp/network@made,wake,restart,cold,resize
-		contract/from-asleep/v1/inbound@made,wake,restart,cold,resize
-		contract/from-asleep/v1/network@made,wake,restart,cold,resize
-		contract/from-running/cli/inbound@made,wake,restart,cold,resize
-		contract/from-running/cli/network@made,wake,restart,cold,resize
-		contract/from-running/mcp/inbound@made,wake,restart,cold,resize
-		contract/from-running/mcp/network@made,wake,restart,cold,resize
-		contract/from-running/v1/inbound@made,wake,restart,cold,resize
-		contract/from-running/v1/network@made,wake,restart,cold,resize
-		contract/run-from-asleep/cli/inbound@made,wake,restart,cold,resize
-		contract/run-from-asleep/cli/network@made,wake,restart,cold,resize
-		contract/run-from-asleep/mcp/inbound@made,wake,restart,cold,resize
-		contract/run-from-asleep/mcp/network@made,wake,restart,cold,resize
-		contract/run-from-asleep/v1/inbound@made,wake,restart,cold,resize
-		contract/run-from-asleep/v1/network@made,wake,restart,cold,resize
-		contract/snapshot-restore-asleep/v1/inbound@made,wake,restart,cold,resize
-		contract/snapshot-restore-asleep/v1/network@made,wake,restart,cold,resize
-		contract/snapshot-restore-running/v1/inbound@made,wake,restart,cold,resize
-		contract/snapshot-restore-running/v1/network@made,wake,restart,cold,resize
+	{ticket: "unfiled: --from-box drops its source's limits", cells: `
 		contract/work/cli/inbound@made,wake,restart,cold,resize
 		contract/work/cli/network@made,wake,restart,cold,resize
 		contract/work/mcp/inbound@made,wake,restart,cold,resize
@@ -98,33 +54,12 @@ var knownBugs = []knownBug{
 		machines/template/v1/network@move,restore
 		contract/cloud/cli/network@made,wake,restart,cold,resize
 		contract/cloud/mcp/network@made,wake,restart,cold,resize
-		contract/open-fork-asleep/cli/network@made,wake,restart
-		contract/open-fork-asleep/mcp/network@made,wake,restart
-		contract/open-fork-asleep/v1/network@made,wake,restart
-		contract/open-fork-running/cli/network@made,wake,restart
-		contract/open-fork-running/mcp/network@made,wake,restart
-		contract/open-fork-running/v1/network@made,wake,restart
-		contract/open-from-asleep/cli/network@made,wake,restart
-		contract/open-from-asleep/mcp/network@made,wake,restart
-		contract/open-from-asleep/v1/network@made,wake,restart
-		contract/open-from-running/cli/network@made,wake,restart
-		contract/open-from-running/mcp/network@made,wake,restart
-		contract/open-from-running/v1/network@made,wake,restart
-		contract/open-run-from-asleep/cli/network@made,wake,restart
-		contract/open-run-from-asleep/mcp/network@made,wake,restart
-		contract/open-run-from-asleep/v1/network@made,wake,restart
-		contract/open-snapshot-fork-asleep/v1/network@made,wake,restart
-		contract/open-snapshot-fork-running/v1/network@made,wake,restart
-		contract/open-snapshot-restore-asleep/v1/network@made,wake,restart
-		contract/open-snapshot-restore-running/v1/network@made,wake,restart
 		contract/open-work/cli/network@made,wake,restart
 		contract/open-work/mcp/network@made,wake,restart
 		contract/open-work/v1/network@made,wake,restart
 		contract/template/mcp/network@made,wake,restart,cold,resize
 		contract/template/schedule/network@made,wake,restart,cold,resize
 		contract/template/v1/network@made,wake,restart,cold,resize
-		refusals/fork-domains
-		refusals/version-copy
 		requested/allowlist-asks-deny/template/mcp/network.egress
 		requested/allowlist-asks-deny/template/v1/network.egress
 		requested/deny-asks-allowlist/template/mcp/network.egress
@@ -163,11 +98,6 @@ var knownBugs = []knownBug{
 		idle/template/v1/idle_timeout
 		idle/work/cli/idle_timeout
 		idle/work/v1/idle_timeout
-		settings/fork/cli/network.allow
-		settings/fork/mcp/network.allow
-		settings/fork/v1/network.allow
-		settings/from/cli/network.allow
-		settings/from/v1/network.allow
 		settings/template/cli/base
 		settings/template/mcp/autonomy
 		settings/template/mcp/base
