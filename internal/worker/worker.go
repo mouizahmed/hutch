@@ -265,7 +265,8 @@ func (w *Worker) save(b *Box) error {
 		return err
 	}
 	tmp := filepath.Join(w.boxDir(b.ID), "box.json.tmp")
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
+	// The record holds the token to the box: no other user of the machine reads it.
+	if err := os.WriteFile(tmp, append(data, '\n'), 0o600); err != nil {
 		return err
 	}
 	return os.Rename(tmp, filepath.Join(w.boxDir(b.ID), "box.json"))

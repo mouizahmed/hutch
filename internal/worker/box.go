@@ -416,7 +416,12 @@ func (w *Worker) guestRestore(ctx context.Context, b *Box, timeout time.Duration
 	}
 	seed := make([]byte, 32)
 	rand.Read(seed)
-	return c.Restore(ctx, guestproto.Restore{UnixNano: time.Now().UnixNano(), BoxID: b.ID, Hostname: b.ID, Seed: seed})
+	// A gVisor box's token is fixed in its sandbox; a microVM's guest takes a new
+	// one here, and the caller saves it with the box.
+	if b.GVisor == "" {
+		b.Token = newToken()
+	}
+	return c.Restore(ctx, guestproto.Restore{UnixNano: time.Now().UnixNano(), BoxID: b.ID, Hostname: b.ID, Seed: seed, PortToken: b.Token})
 }
 
 // Sleep snapshots a running box and stops its VM.
@@ -790,7 +795,7 @@ func (w *Worker) DialPort(ctx context.Context, id string, port int) (net.Conn, e
 	if err != nil {
 		return nil, err
 	}
-	return w.guest(b).DialPort(ctx, port)
+	return w.portGuest(b).DialPort(ctx, port)
 }
 
 // GuestVersion returns the protocol version a running box's hutch-guest speaks.

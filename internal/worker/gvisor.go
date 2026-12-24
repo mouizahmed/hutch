@@ -273,7 +273,7 @@ func (w *Worker) writeSpec(b *Box, s slot) error {
 	if err := os.MkdirAll(w.bundleDir(b.ID), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(w.bundleDir(b.ID), "config.json"), data, 0o644)
+	return os.WriteFile(filepath.Join(w.bundleDir(b.ID), "config.json"), data, 0o600)
 }
 
 var capNames = []string{"CHOWN", "DAC_OVERRIDE", "DAC_READ_SEARCH", "FOWNER", "FSETID", "KILL", "SETGID", "SETUID", "SETPCAP",

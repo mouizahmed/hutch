@@ -216,6 +216,7 @@ func forwardCommands() []*cobra.Command {
 				}
 			}()
 			_, err = io.Copy(os.Stdout, conn)
+			sayAsleep(ctx, sess, box, os.Stderr)
 			return err
 		}),
 	}

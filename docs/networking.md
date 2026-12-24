@@ -100,7 +100,9 @@ Checked against a box: VS Code 1.150 with Remote-SSH 0.128, Cursor 3.33 with its
 
 - **The internet:** outbound connections to public addresses are open, so agents can install packages and call APIs. A box can also send out anything it can read.
 - **Private networks:** blocked, including the machine itself, other boxes, and cloud metadata addresses, except `host:port` targets you allow with `network.allow`. An environment can ask for targets in its `hutch.toml`, which you grant; see [grants](configuration.md#grants).
-- **Inbound:** nothing, except through forwards and SSH as above.
+- **Inbound:** nothing, except through forwards, SSH, previews and share links. The machine refuses connections into a box from other machines and other boxes. Inside the box, they arrive from its gateway, `169.254.0.21`, so their answers come back even when the box sends everything else through a VPN.
+
+Hutch reaches a box's ports through TCP port 1024 in the box, which is Hutch's own: don't run a service there, and let it in if you run a firewall in the box.
 
 To restrict outbound traffic to a list of domains, set `network.egress = "allowlist"` and list them in `network.domains`: direct outbound traffic is dropped, and the HTTPS proxy allows only those domains, the hosts of granted logins, and `network.allow`. `network.egress = "deny"` allows only granted login hosts and `network.allow`. A template build is the one time such a box is online: see [the network during a build](templates.md#the-network-during-a-build). See the [security model](security.md).
 

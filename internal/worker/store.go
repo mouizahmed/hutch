@@ -330,7 +330,7 @@ func (w *Worker) Restore(ctx context.Context, id string, store *Store, gen int, 
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(tmp, "box.json"), record, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(tmp, "box.json"), record, 0o600); err != nil {
 		return nil, err
 	}
 	if err := os.Rename(tmp, w.boxDir(id)); err != nil {
