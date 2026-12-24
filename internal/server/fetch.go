@@ -107,7 +107,7 @@ func (s *Server) sendOrigin(ctx context.Context, w *workerConn, box string, r ap
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		out, msg := &capped{max: maxBoxOutput, full: cancel}, &capped{max: maxMessage}
-		code, err := execInWithStdin(ctx, w, api.ExecParams{ID: box, Dir: repoDir(r.Path), Argv: append([]string{"git"}, args...)}, input, out, msg)
+		code, err := s.exec(ctx, w, api.ExecParams{ID: box, Dir: repoDir(r.Path), Argv: append([]string{"git"}, args...)}, input, out, msg)
 		switch {
 		case out.over:
 			err = fmt.Errorf("git %s in the box wrote more than %d MiB", args[0], maxBoxOutput>>20)
