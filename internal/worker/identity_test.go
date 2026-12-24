@@ -53,8 +53,11 @@ func anyGuest(t *testing.T, network, addr string) (at string, requests *atomic.I
 // address or socket, whatever kind of request it is (HUTCH-344).
 func TestLateRequestsAreRefused(t *testing.T) {
 	requests := map[string]func(context.Context, *guestproto.Client) error{
-		"hello":  func(ctx context.Context, c *guestproto.Client) error { _, err := c.Hello(ctx); return err },
-		"status": func(ctx context.Context, c *guestproto.Client) error { _, err := c.Status(ctx, guestproto.StatusParams{}); return err },
+		"hello": func(ctx context.Context, c *guestproto.Client) error { _, err := c.Hello(ctx); return err },
+		"status": func(ctx context.Context, c *guestproto.Client) error {
+			_, err := c.Status(ctx, guestproto.StatusParams{})
+			return err
+		},
 		"thread": func(ctx context.Context, c *guestproto.Client) error {
 			_, err := c.Thread(ctx, guestproto.ThreadOp{Op: guestproto.ThreadRm})
 			return err
