@@ -53,7 +53,8 @@ const (
 
 const (
 	netEnvironment networkFrom = iota // the environment's, else your settings'; the request may change it
-	netStricter                       // the stricter of the source's and its environment's now
+	netCopy                           // the source's, no looser than its environment asks now
+	netStricter                       // the stricter of the source's and what a new box of the environment gets
 	netGiven                          // the caller settled it, from the recipe or a version's build settings
 )
 
@@ -93,7 +94,7 @@ var (
 	// Fork, --from and snapshot restore.
 	fromBoxCopy = boxRow{name: "copy", own: true,
 		disk: diskSource, code: codeSources, secrets: secretsInDisk,
-		network: netStricter, logins: loginsSource}
+		network: netCopy, logins: loginsSource}
 
 	// --from-box.
 	fromWork = boxRow{name: "work", own: true,
@@ -269,8 +270,8 @@ func (s *Server) settle(ctx context.Context, n *newBox) error {
 			return err
 		}
 		n.Egress, n.Domains, n.Allow = want.Mode, want.Domains, allow
-	case netStricter:
-		if err := s.copyNetwork(ctx, n.source, n.netEnv, &n.ForkParams); err != nil {
+	case netCopy, netStricter:
+		if err := s.copyNetwork(ctx, n.source, n.netEnv, n.row.network == netStricter, &n.ForkParams); err != nil {
 			return err
 		}
 	case netGiven:

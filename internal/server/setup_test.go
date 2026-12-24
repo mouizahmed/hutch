@@ -166,6 +166,17 @@ func TestFromBoxKeepsItsSourcesLimits(t *testing.T) {
 	if err := v.s.store.setBoxCredentials("work", []string{}); err != nil {
 		t.Fatal(err)
 	}
+	// Your settings limit it as they would any new box of the environment.
+	if err := v.s.store.recordBoxNetwork("work", keys.EgressOpen, nil, nil, api.InboundProxy); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := v.s.store.putConfig("user", 0, "version = 1\nnetwork.egress = \"deny\"\n"); err != nil {
+		t.Fatal(err)
+	}
+	v.call(http.MethodPost, "/v1/boxes", map[string]any{"id": "settled", "from_box": "work"}, http.StatusCreated)
+	if egress, _, _ := v.s.store.boxNetwork("settled"); egress != keys.EgressDeny {
+		t.Errorf("from_box of an open box has egress %q though your settings deny", egress)
+	}
 	body := v.call(http.MethodPost, "/v1/boxes", map[string]any{"id": "more", "from_box": "work", "credentials": []string{"claude"}}, http.StatusBadRequest)
 	if !strings.Contains(string(body), "lacks") {
 		t.Errorf("granting a login the source lacks: %s", body)
