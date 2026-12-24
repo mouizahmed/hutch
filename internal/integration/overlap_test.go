@@ -153,11 +153,8 @@ var overlapSometimes = map[string]map[string]string{
 	},
 }
 
-// strayCommand is HUTCH-344, which only gVisor has: a command
-// for a box being deleted runs in another box, which got its address, since a
-// copy keeps its source's guest token. It ran in resize+exec's box in both VM
-// runs of the exec pairs, and in 1 of 4 runs of a CI shard. It lands in
-// whichever box is made next, so it is logged, and judged in no cell.
+// strayCommand is a command that ran in a box it wasn't sent to (HUTCH-344). It
+// fails whichever pair it shows in, also one that isn't judged.
 const strayCommand = "ran a command sent to another box"
 
 // overlapLimit is how long an operation may take before it counts as hung.
@@ -666,12 +663,9 @@ func (o *overlap) judgePairs(j *judge, all []pairing, atOnce int) {
 		started := time.Now()
 		log, err := o.ends(strings.NewReplacer("+", "-", "/", "-").Replace(p.name), p.ops, p.cut)
 		t.Logf("PAIR %s %s (%.0fs): %s %v", j.backend, p.name, time.Since(started).Seconds(), log, err)
-		stray := j.backend == "gvisor" && err != nil && strings.Contains(err.Error(), strayCommand)
-		if stray {
-			t.Logf("STRAY COMMAND in %s: %v", p.name, err)
-		}
+		stray := err != nil && strings.Contains(err.Error(), strayCommand)
 		known := strings.HasPrefix(ticketFor(j.suite+"/"+p.name+"/ends", j.backend), "HUTCH-346")
-		if stray || known || errors.As(err, &errAnswered{}) || overlapSometimes[j.backend][p.name] != "" {
+		if !stray && (known || errors.As(err, &errAnswered{}) || overlapSometimes[j.backend][p.name] != "") {
 			// Not judged, so finish mustn't ask for it.
 			j.mu.Lock()
 			defer j.mu.Unlock()
