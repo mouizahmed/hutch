@@ -60,7 +60,11 @@ func TestPortConnectionsLiveThroughASave(t *testing.T) {
 	open := func(t *testing.T) (host net.Conn, box *net.TCPConn) {
 		t.Helper()
 		addr, opened := portGuestStandIn(t, save)
-		c := w.portGuest(&Box{ID: "b", Slot: 1, Token: "t"})
+		b := &Box{ID: "b", Slot: 1, Token: "t", State: Running}
+		if err := w.save(b); err != nil {
+			t.Fatal(err)
+		}
+		c := w.portGuest(b)
 		c.Addr = addr
 		host, err := c.DialPort(t.Context(), 80)
 		if err != nil {

@@ -384,7 +384,7 @@ func streamHandlers(w *worker.Worker, m *monitor) rpc.Streams {
 			}
 			req := guestproto.Request{Type: guestproto.TypePTY, Version: guestproto.Version,
 				PTY: &guestproto.PTY{Argv: p.Argv, User: p.User, Term: p.Term, Rows: p.Rows, Cols: p.Cols}}
-			return relayTerminal(ctx, conn, func(ctx context.Context) (net.Conn, error) { return w.DialGuest(ctx, p.ID) }, req, false)
+			return relayTerminal(ctx, conn, w.DialGuest(p.ID), req, false)
 		},
 		// Native persistent PTY thread attach (replaces tmux view sessions).
 		api.BoxAttach: func(ctx context.Context, params json.RawMessage, conn net.Conn) error {
@@ -394,7 +394,7 @@ func streamHandlers(w *worker.Worker, m *monitor) rpc.Streams {
 			}
 			req := guestproto.Request{Type: guestproto.TypeAttach, Version: guestproto.Version,
 				Attach: &guestproto.Attach{N: p.N, Rows: p.Rows, Cols: p.Cols}}
-			return relayTerminal(ctx, conn, func(ctx context.Context) (net.Conn, error) { return w.DialGuest(ctx, p.ID) }, req, true)
+			return relayTerminal(ctx, conn, w.DialGuest(p.ID), req, true)
 		},
 		// The lead speaks hutch-guest's protocol end to end, to take a command up
 		// again when the connection drops; the machine only carries the bytes. A
@@ -405,7 +405,7 @@ func streamHandlers(w *worker.Worker, m *monitor) rpc.Streams {
 			if err := rpc.Decode(params, &p); err != nil {
 				return err
 			}
-			g, err := w.DialGuest(ctx, p.ID)
+			g, err := w.DialGuest(p.ID)(ctx)
 			if err != nil {
 				return err
 			}
@@ -421,7 +421,7 @@ func streamHandlers(w *worker.Worker, m *monitor) rpc.Streams {
 			}
 			m.dial(p.ID, 1)
 			defer m.dial(p.ID, -1)
-			dial := func(ctx context.Context) (net.Conn, error) { return w.DialGuest(ctx, p.ID) }
+			dial := w.DialGuest(p.ID)
 			return guestproto.ServeExec(ctx, conn, func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 				return guestproto.RunCommand(ctx, dial, guestproto.Exec{Argv: p.Argv, User: p.User, Dir: p.Dir, Env: p.Env}, stdin, stdout, stderr)
 			})

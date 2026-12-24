@@ -38,8 +38,8 @@ func watch(conn net.Conn, path string, at time.Time) net.Conn {
 			case <-c.done:
 				return
 			case <-t.C:
-				if !savedAt(path).Equal(at) {
-					conn.Close()
+				if Lost(c) {
+					c.Close()
 					return
 				}
 			}
@@ -48,8 +48,15 @@ func watch(conn net.Conn, path string, at time.Time) net.Conn {
 	return c
 }
 
+// Close resets a connection that a save or a stop ended. A FIN the box never
+// acknowledged would be sent again to what wakes at its address, and a restored
+// gVisor guest that gets one on a connection from before never answers its
+// source port again (HUTCH-350).
 func (c *connection) Close() error {
 	c.once.Do(func() { close(c.done) })
+	if tcp, ok := c.Conn.(*net.TCPConn); ok && Lost(c) {
+		tcp.SetLinger(0)
+	}
 	return c.Conn.Close()
 }
 

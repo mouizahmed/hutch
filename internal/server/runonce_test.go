@@ -239,12 +239,18 @@ func TestRunOnceDisconnectRemovesTheBox(t *testing.T) {
 			t.Fatal("the box was not removed after the caller went away")
 		}
 	}
-	boxes, err := s.store.boxes()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(boxes) != 0 {
-		t.Errorf("boxes left: %v", boxes)
+	// The lead forgets the box once the machine has answered.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		boxes, err := s.store.boxes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(boxes) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("boxes left: %v", boxes)
+		}
 	}
 }
 

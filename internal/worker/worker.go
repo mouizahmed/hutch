@@ -121,6 +121,9 @@ type Box struct {
 	// it said at its last start; 0 when unknown (boxes from before it was kept).
 	// Like Token, it goes wherever the box's snapshot goes.
 	GuestProto int `json:"guest_proto,omitempty"`
+	// Started is new at each start, and saved with the address it was given
+	// (sameStart).
+	Started int64 `json:"started,omitempty"`
 	// StaleGuest is set on the box Fork returns when it cold booted because its
 	// source's snapshot held an older guest; never saved.
 	StaleGuest bool `json:"-"`

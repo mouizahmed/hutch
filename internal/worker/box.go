@@ -400,6 +400,9 @@ func (w *Worker) guestRestore(ctx context.Context, b *Box, timeout time.Duration
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	c := w.guest(b)
+	// The record isn't saved yet, and this start has the address to itself.
+	c.Check = nil
+	b.Started = time.Now().UnixNano()
 	for {
 		attempt, cancelAttempt := context.WithTimeout(ctx, 2*time.Second)
 		hello, err := c.Hello(attempt)
@@ -821,13 +824,22 @@ func (w *Worker) GuestVersion(ctx context.Context, id string) (int, error) {
 	return hello.Version, err
 }
 
-// DialGuest opens a raw connection to a running box's hutch-guest.
-func (w *Worker) DialGuest(ctx context.Context, id string) (net.Conn, error) {
-	b, err := w.loadRunning(id)
-	if err != nil {
-		return nil, err
+// DialGuest returns a dialer of raw connections to the hutch-guest of the
+// running box called id. It keeps to the box it first finds: one later given the
+// same name is never reached.
+func (w *Worker) DialGuest(id string) func(context.Context) (net.Conn, error) {
+	var created time.Time
+	return func(ctx context.Context) (net.Conn, error) {
+		b, err := w.loadRunning(id)
+		if err != nil {
+			return nil, err
+		}
+		if !created.IsZero() && !b.Created.Equal(created) {
+			return nil, removedError(id)
+		}
+		created = b.Created
+		return w.guest(b).Dial(ctx)
 	}
-	return w.guest(b).Dial(ctx)
 }
 
 func (w *Worker) GuestStatus(ctx context.Context, id string) (guestproto.Status, error) {
