@@ -84,6 +84,15 @@ func (s *Server) isolatedNetwork(e api.Environment, version int) (keys.EgressMod
 	return cmp.Or(mode, keys.EgressDeny), domains, err
 }
 
+// isolateFork gives a new box of an isolated environment its network policy,
+// unless the request has its own.
+func (s *Server) isolateFork(e api.Environment, version int, p *api.ForkParams) (err error) {
+	if e.Isolated && p.Egress == "" {
+		p.Egress, p.Domains, err = s.isolatedNetwork(e, version)
+	}
+	return err
+}
+
 // isolate takes the logins and, unless the recipe asks, the network from a
 // build or template box of an isolated environment.
 func (s *Server) isolate(e api.Environment, p *api.TemplateParams) error {
@@ -93,15 +102,11 @@ func (s *Server) isolate(e api.Environment, p *api.TemplateParams) error {
 	p.Credentials, p.Profile = []string{}, ""
 	text := p.Recipe["hutch.toml"]
 	if p.Recipe == nil {
-		versions, err := s.store.templates(e.ID)
+		latest, err := s.store.latestTemplate(e.ID)
 		if err != nil {
 			return err
 		}
-		latest := 0
-		if len(versions) > 0 {
-			latest = versions[0].Version
-		}
-		if text, err = s.environmentTOML(e, latest); err != nil {
+		if text, err = s.environmentTOML(e, latest.Version); err != nil {
 			return err
 		}
 	}

@@ -30,7 +30,8 @@ import { PixelSelect } from "./PixelSelect";
 import { PortShareForm, ShareList } from "./PortShares";
 import { ThreadReply } from "./BoxOps";
 import { LineSpinner, Spinner } from "./Loading";
-import { useEnvironmentName } from "../lib/environmentNames";
+import { useEnvironments } from "../lib/environmentNames";
+import { olderConfig } from "../lib/environments";
 
 interface BoxDetailPageProps {
   box: Box;
@@ -77,7 +78,7 @@ export function BoxDetailPage({
   onRefresh,
   keyRefreshSeq,
 }: BoxDetailPageProps) {
-  const environmentName = useEnvironmentName();
+  const environment = useEnvironments().get(box.environment ?? "");
   // What its credential profile is signed in to.
   const availableAgents = useProfileAgents(box.profile);
   const [agentNames, setAgentNames] = useState<Record<string, string>>({});
@@ -98,6 +99,21 @@ export function BoxDetailPage({
   const [busy, setBusy] = useState<string | null>(null);
   const [replyTo, setReplyTo] = useState<number | null>(null);
   const isRunning = box.state === "running";
+  // A blank sandbox has no Git page, unless /workspace was made a repository.
+  const blank = !!environment && !environment.repos.length;
+  const [madeRepo, setMadeRepo] = useState(false);
+  useEffect(() => {
+    if (!blank || !isRunning) return;
+    let live = true;
+    api.gitStatus(box.id).then(
+      (s) => live && setMadeRepo(s.repos === undefined || s.repos.length > 0),
+      () => live && setMadeRepo(false),
+    );
+    return () => {
+      live = false;
+    };
+  }, [blank, isRunning, box.id]);
+  const hasGit = !blank || madeRepo || !!box.branch;
 
   const loadMeta = useCallback(async () => {
     const [stRes, keysRes, sharesRes] = await Promise.all([
@@ -216,7 +232,15 @@ export function BoxDetailPage({
           <h1 className="font-mono text-ui-title font-medium tracking-[-0.01em] text-ink">{box.id}</h1>
           {box.environment && (
             <span className="rounded-[2px] border border-line-2 px-2.5 py-0.5 font-mono text-ui-meta text-ink-2">
-              {environmentName(box.environment)}
+              {environment?.slug ?? box.environment}
+            </span>
+          )}
+          {olderConfig(box, environment) && (
+            <span
+              title="Its environment has newer configuration; apply it from the environment page"
+              className="rounded-[2px] border border-warn px-2.5 py-0.5 font-mono text-ui-meta text-warn"
+            >
+              older config
             </span>
           )}
           {!isRunning && (
@@ -252,12 +276,14 @@ export function BoxDetailPage({
           badge={!isRunning ? "wakes" : undefined}
           onClick={onOpenPrompt}
         />
-        <ActionButton
-          icon={<FileDiff className="h-5 w-5" />}
-          label="Git"
-          badge={(box.changes ?? 0) > 0 ? String(box.changes) : undefined}
-          onClick={onOpenGit}
-        />
+        {hasGit && (
+          <ActionButton
+            icon={<FileDiff className="h-5 w-5" />}
+            label="Git"
+            badge={(box.changes ?? 0) > 0 ? String(box.changes) : undefined}
+            onClick={onOpenGit}
+          />
+        )}
         <ActionButton
           icon={<Copy className="h-5 w-5" />}
           label="Copy hutch local"

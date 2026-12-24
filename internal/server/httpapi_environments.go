@@ -111,7 +111,7 @@ type environmentCreateHTTPRequest struct {
 type environmentUpdateHTTPRequest struct {
 	Name         *string `json:"name,omitempty"`
 	Slug         *string `json:"slug,omitempty" doc:"Refused while the environment has boxes, which are named after it"`
-	RecipeSource *string `json:"recipe_source,omitempty" doc:"hutch or repo"`
+	RecipeSource *string `json:"recipe_source,omitempty" doc:"hutch or repo. Changing to hutch copies the recipe files in the repository's .hutch/, when GitHub can be read, over those Hutch kept"`
 	Isolated     *bool   `json:"isolated,omitempty"`
 	Profile      *string `json:"profile,omitempty" doc:"Credential profile its boxes take; empty is its GitHub account's, else the default profile"`
 	GitHub       *string `json:"github,omitempty" doc:"Username of the GitHub account its boxes use, one that can see its repository; empty is none. Running boxes switch at once, sleeping ones when they wake"`
@@ -137,9 +137,8 @@ type environmentSecretsPutHTTPRequest struct {
 	Files []environmentSecretFileHTTPRequest `json:"files"`
 }
 
-// normalizeEnvironmentRepo normalizes any Git remote URL or host/owner/repo form
-// into a canonical environment ID (host/owner/repo).
-func normalizeEnvironmentRepo(raw string) (string, error) {
+// normalizeRepo is the host/owner/repo of a Git remote, given as a URL or already so.
+func normalizeRepo(raw string) (string, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return "", rpc.Errorf(rpc.Invalid, "repo is required")
@@ -437,30 +436,53 @@ func (s *Server) environmentSummaries(ctx context.Context, tok *api.APIToken) ([
 			if len(tmpls) > 0 {
 				summary.LatestVersion = tmpls[0].Version
 				summary.LatestCommit = tmpls[0].RootCommit()
-				summary.TemplateStale = p.ConfigVersion > tmpls[0].ConfigVersion
+				summary.TemplateStale = templateStale(p, tmpls)
 			}
 		}
 		if files, _, err := s.environmentSecretFiles(p.ID); err == nil {
 			summary.SecretsCount = len(files)
 		}
-		tboxID := templateBoxID(p)
-		for _, b := range allBoxes {
-			if b.Environment != p.ID {
-				continue
-			}
-			if b.ID == tboxID || b.Kind == api.BoxTemplate {
-				summary.TemplateBox = b.ID
-				summary.TemplateBoxState = b.State
-			} else if b.Kind != api.BoxVersion {
-				summary.ActiveBoxes++
-				if outdatedBox(p, b) {
-					summary.OutdatedBoxes++
-				}
-			}
+		template, boxes, outdated := environmentBoxes(p, allBoxes)
+		if template != nil {
+			summary.TemplateBox, summary.TemplateBoxState = template.ID, template.State
 		}
+		summary.ActiveBoxes, summary.OutdatedBoxes = len(boxes), len(outdated)
 		out = append(out, summary)
 	}
 	return out, nil
+}
+
+// environmentBoxes sorts out e's boxes in all: its template box, nil without
+// one, those to work in, and the IDs of the ones set up with older config.
+func environmentBoxes(e api.Environment, all []api.Box) (template *api.Box, work []api.Box, outdated []string) {
+	work = []api.Box{}
+	for _, b := range all {
+		switch {
+		case workBox(e, b):
+			work = append(work, b)
+			if outdatedBox(e, b) {
+				outdated = append(outdated, b.ID)
+			}
+		case b.Environment == e.ID && b.Kind != api.BoxVersion:
+			template = &b
+		}
+	}
+	return template, work, outdated
+}
+
+// templateStale says e's config changed since its newest template was built.
+func templateStale(e api.Environment, newestFirst []api.Template) bool {
+	return len(newestFirst) > 0 && e.ConfigVersion > newestFirst[0].ConfigVersion
+}
+
+// withoutData is files without what's in them.
+func withoutData(files []guestproto.File) []guestproto.File {
+	out := make([]guestproto.File, len(files))
+	for i, f := range files {
+		f.Data = nil
+		out[i] = f
+	}
+	return out
 }
 
 // pathEnvironment is the environment of a /v1/environments/{id} request the
@@ -505,37 +527,13 @@ func (s *Server) environmentDetail(ctx context.Context, tok *api.APIToken, id st
 	if err != nil {
 		return none, err
 	}
-	stripped := make([]guestproto.File, len(files))
-	for i, f := range files {
-		f.Data = nil
-		stripped[i] = f
-	}
 	allBoxes, err := s.listBoxesForToken(ctx, tok)
 	if err != nil {
 		return none, err
 	}
-	tboxID := templateBoxID(environment)
-	var tbox *api.Box
-	active := []api.Box{}
-	var outdated []string
-	for i := range allBoxes {
-		b := allBoxes[i]
-		if b.Environment != environment.ID {
-			continue
-		}
-		if b.ID == tboxID || b.Kind == api.BoxTemplate {
-			cp := b
-			tbox = &cp
-		} else if b.Kind != api.BoxVersion {
-			active = append(active, b)
-			if outdatedBox(environment, b) {
-				outdated = append(outdated, b.ID)
-			}
-		}
-	}
+	template, active, outdated := environmentBoxes(environment, allBoxes)
 	var stale []string
-	isStale := len(tmpls) > 0 && environment.ConfigVersion > tmpls[0].ConfigVersion
-	if isStale {
+	if templateStale(environment, tmpls) {
 		changed, err := s.store.configChanged(environment.ID)
 		if err != nil {
 			return none, err
@@ -545,11 +543,11 @@ func (s *Server) environmentDetail(ctx context.Context, tok *api.APIToken, id st
 	return httpEnvironmentDetailResp{
 		Environment:   environment,
 		Templates:     tmpls,
-		TemplateBox:   tbox,
-		SecretsFiles:  stripped,
+		TemplateBox:   template,
+		SecretsFiles:  withoutData(files),
 		SecretsDigest: digest,
 		ActiveBoxes:   active,
-		TemplateStale: isStale,
+		TemplateStale: templateStale(environment, tmpls),
 		StaleReasons:  stale,
 		OutdatedBoxes: outdated,
 	}, nil
@@ -836,6 +834,11 @@ func (s *Server) updateEnvironment(ctx context.Context, e api.Environment, req e
 			return e, err
 		}
 	}
+	if e.RecipeSource == api.RecipeRepo && next.RecipeSource == api.RecipeHutch {
+		if err := s.copyRecipe(ctx, e); err != nil {
+			return e, fmt.Errorf("copy the repository's recipe: %w", err)
+		}
+	}
 	// First, so the account and profile are set on the environment as it will be.
 	if err := s.store.updateEnvironment(next); err != nil {
 		return e, err
@@ -904,7 +907,7 @@ func addRepo(req api.EnvironmentRepo) repoEdit {
 		if strings.TrimSpace(req.Path) == "" {
 			req.Path = api.RootPath
 			if len(e.Repos) > 0 {
-				repo, err := normalizeEnvironmentRepo(req.Repo)
+				repo, err := normalizeRepo(req.Repo)
 				if err != nil {
 					return nil, rpc.Errorf(rpc.Invalid, "%w", err)
 				}
@@ -920,9 +923,6 @@ func removeRepo(p string) repoEdit {
 		kept := slices.DeleteFunc(slices.Clone(e.Repos), func(r api.EnvironmentRepo) bool { return r.Path == p })
 		if len(kept) == len(e.Repos) {
 			return nil, rpc.Errorf(rpc.NotFound, "%s has no repository at %q", e.Slug, p)
-		}
-		if p == api.RootPath && e.RecipeSource == api.RecipeRepo {
-			return nil, rpc.Errorf(rpc.Invalid, "%s keeps its recipe in the repository at %q: set recipe_source to %q first", e.Slug, p, api.RecipeHutch)
 		}
 		return kept, nil
 	}
@@ -949,7 +949,7 @@ func (s *Server) changeRepos(ctx context.Context, id string, edit repoEdit) (api
 	if err != nil {
 		return e, err
 	}
-	if e.Repos, err = normalizeEnvironmentRepos(repos); err != nil {
+	if e.Repos, err = normalizeRepos(repos); err != nil {
 		return e, err
 	}
 	if err := checkRecipeSource(e); err != nil {
@@ -1027,21 +1027,7 @@ func (s *Server) startSetupAgent(ctx context.Context, environment api.Environmen
 }
 
 func (s *Server) httpEnvironmentTemplateBuild(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-	req, err := decodeBody[environmentTemplateHTTPRequest](r, false)
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	environment, ok := s.pathEnvironment(w, r, tok)
-	if !ok {
-		return
-	}
-	s.runOp(w, r, api.OpTemplateBuild, templateBoxID(environment), http.StatusOK, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
-		tp, err := s.resolveWebTemplateParams(ctx, environment, req, out)
-		if err != nil {
-			return opDoneHTTPResponse{}, err
-		}
-		raw, _ := json.Marshal(tp)
+	s.templateOp(w, r, tok, api.OpTemplateBuild, func(ctx context.Context, tp api.TemplateParams, raw json.RawMessage, out *rpc.Out) (opDoneHTTPResponse, error) {
 		res, err := s.templateBuild(ctx, raw, out)
 		if err != nil {
 			return opDoneHTTPResponse{}, err
@@ -1052,6 +1038,30 @@ func (s *Server) httpEnvironmentTemplateBuild(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Server) httpEnvironmentTemplateSnapshot(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	s.templateOp(w, r, tok, api.OpTemplateSnapshot, func(ctx context.Context, _ api.TemplateParams, raw json.RawMessage, out *rpc.Out) (opDoneHTTPResponse, error) {
+		res, err := s.templateSnapshot(ctx, raw, out)
+		if err != nil {
+			return opDoneHTTPResponse{}, err
+		}
+		t := res.(api.Template)
+		return opDoneHTTPResponse{Template: &t}, nil
+	})
+}
+
+func (s *Server) httpEnvironmentDoctor(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	s.templateOp(w, r, tok, api.OpTemplateDoctor, func(ctx context.Context, tp api.TemplateParams, raw json.RawMessage, out *rpc.Out) (opDoneHTTPResponse, error) {
+		res, err := s.doctorTemplate(ctx, raw, out)
+		if err != nil {
+			return opDoneHTTPResponse{}, err
+		}
+		checks := res.(api.DoctorResult)
+		return opDoneHTTPResponse{Checks: &checks, Commit: tp.RootCommit()}, nil
+	})
+}
+
+// templateOp answers a request to build something from an environment's recipe,
+// with an operation of kind that resolves what to build and passes it to fn.
+func (s *Server) templateOp(w http.ResponseWriter, r *http.Request, tok *api.APIToken, kind string, fn func(context.Context, api.TemplateParams, json.RawMessage, *rpc.Out) (opDoneHTTPResponse, error)) {
 	req, err := decodeBody[environmentTemplateHTTPRequest](r, false)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
@@ -1061,18 +1071,13 @@ func (s *Server) httpEnvironmentTemplateSnapshot(w http.ResponseWriter, r *http.
 	if !ok {
 		return
 	}
-	s.runOp(w, r, api.OpTemplateSnapshot, templateBoxID(environment), http.StatusOK, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
+	s.runOp(w, r, kind, templateBoxID(environment), http.StatusOK, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
 		tp, err := s.resolveWebTemplateParams(ctx, environment, req, out)
 		if err != nil {
 			return opDoneHTTPResponse{}, err
 		}
 		raw, _ := json.Marshal(tp)
-		res, err := s.templateSnapshot(ctx, raw, out)
-		if err != nil {
-			return opDoneHTTPResponse{}, err
-		}
-		t := res.(api.Template)
-		return opDoneHTTPResponse{Template: &t}, nil
+		return fn(ctx, tp, raw, out)
 	})
 }
 
@@ -1106,38 +1111,12 @@ func (s *Server) httpRemoveTemplateVersion(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, deletedHTTPResponse{Deleted: true})
 }
 
-func (s *Server) httpEnvironmentDoctor(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-	req, err := decodeBody[environmentTemplateHTTPRequest](r, false)
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	environment, ok := s.pathEnvironment(w, r, tok)
-	if !ok {
-		return
-	}
-	s.runOp(w, r, api.OpTemplateDoctor, templateBoxID(environment), http.StatusOK, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
-		tp, err := s.resolveWebTemplateParams(ctx, environment, req, out)
-		if err != nil {
-			return opDoneHTTPResponse{}, err
-		}
-		raw, _ := json.Marshal(tp)
-		res, err := s.doctorTemplate(ctx, raw, out)
-		if err != nil {
-			return opDoneHTTPResponse{}, err
-		}
-		checks := res.(api.DoctorResult)
-		return opDoneHTTPResponse{Checks: &checks, Commit: tp.RootCommit()}, nil
-	})
-}
-
 func (s *Server) httpEnvironmentSecretsGet(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
 	e, ok := s.pathEnvironment(w, r, tok)
 	if !ok {
 		return
 	}
-	id := e.ID
-	raw, _ := json.Marshal(api.EnvironmentParams{Environment: id})
+	raw, _ := json.Marshal(api.EnvironmentParams{Environment: e.ID})
 	res, err := s.secretsGet(r.Context(), raw, nil)
 	if err != nil {
 		writeErr(w, err)
@@ -1186,7 +1165,6 @@ func (s *Server) httpEnvironmentSecretsPut(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	id := e.ID
 	files := make([]guestproto.File, 0, len(req.Files))
 	for _, f := range req.Files {
 		gf, err := decodeSecretFilePayload(f)
@@ -1196,7 +1174,7 @@ func (s *Server) httpEnvironmentSecretsPut(w http.ResponseWriter, r *http.Reques
 		}
 		files = append(files, gf)
 	}
-	raw, _ := json.Marshal(api.Secrets{Environment: id, Files: files})
+	raw, _ := json.Marshal(api.Secrets{Environment: e.ID, Files: files})
 	res, err := s.secretsPut(r.Context(), raw, nil)
 	if err != nil {
 		writeErr(w, err)
@@ -1215,43 +1193,41 @@ func (s *Server) httpEnvironmentSecretUpsert(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	id := e.ID
 	gf, err := decodeSecretFilePayload(req)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	existing, _, err := s.environmentSecretFiles(id)
+	s.changeSecretFiles(w, r, e, func(files []guestproto.File) ([]guestproto.File, error) {
+		i := slices.IndexFunc(files, func(f guestproto.File) bool { return f.Path == gf.Path })
+		if i < 0 {
+			return append(files, gf), nil
+		}
+		files[i] = gf
+		return files, nil
+	})
+}
+
+// changeSecretFiles replaces e's secrets with what edit makes of them and
+// answers with the files there now, without their contents.
+func (s *Server) changeSecretFiles(w http.ResponseWriter, r *http.Request, e api.Environment, edit func([]guestproto.File) ([]guestproto.File, error)) {
+	defer s.environmentEdit.lock(e.ID)()
+	files, _, err := s.environmentSecretFiles(e.ID)
+	if err == nil {
+		files, err = edit(files)
+	}
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	updated := make([]guestproto.File, 0, len(existing)+1)
-	replaced := false
-	for _, f := range existing {
-		if f.Path == gf.Path {
-			updated = append(updated, gf)
-			replaced = true
-		} else {
-			updated = append(updated, f)
-		}
-	}
-	if !replaced {
-		updated = append(updated, gf)
-	}
-	raw, _ := json.Marshal(api.Secrets{Environment: id, Files: updated})
+	raw, _ := json.Marshal(api.Secrets{Environment: e.ID, Files: files})
 	res, err := s.secretsPut(r.Context(), raw, nil)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	sec := res.(api.Secrets)
-	stripped := make([]guestproto.File, len(updated))
-	for i, f := range updated {
-		f.Data = nil
-		stripped[i] = f
-	}
-	sec.Files = stripped
+	sec.Files = withoutData(files)
 	writeJSON(w, http.StatusOK, sec)
 }
 
@@ -1265,44 +1241,18 @@ func (s *Server) httpEnvironmentSecretDelete(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	id := e.ID
 	cleanPath, err := validateSecretPath(rawPath)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	existing, _, err := s.environmentSecretFiles(id)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	kept := make([]guestproto.File, 0, len(existing))
-	found := false
-	for _, f := range existing {
-		if f.Path == cleanPath {
-			found = true
-			continue
+	s.changeSecretFiles(w, r, e, func(files []guestproto.File) ([]guestproto.File, error) {
+		kept := slices.DeleteFunc(slices.Clone(files), func(f guestproto.File) bool { return f.Path == cleanPath })
+		if len(kept) == len(files) {
+			return nil, rpc.Errorf(rpc.NotFound, "no secret %q in environment %s", cleanPath, e.Slug)
 		}
-		kept = append(kept, f)
-	}
-	if !found {
-		writeJSONError(w, http.StatusNotFound, fmt.Sprintf("no secret %q in environment %s", cleanPath, e.Slug))
-		return
-	}
-	raw, _ := json.Marshal(api.Secrets{Environment: id, Files: kept})
-	res, err := s.secretsPut(r.Context(), raw, nil)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	sec := res.(api.Secrets)
-	stripped := make([]guestproto.File, len(kept))
-	for i, f := range kept {
-		f.Data = nil
-		stripped[i] = f
-	}
-	sec.Files = stripped
-	writeJSON(w, http.StatusOK, sec)
+		return kept, nil
+	})
 }
 
 // baseWebTemplateParams constructs TemplateParams from server settings, an
@@ -1408,6 +1358,8 @@ func (s *Server) baseWebTemplateParams(environment api.Environment, req environm
 // resolveWebTemplateParams ensures the environment's template box has its
 // repositories cloned, fetches each and resolves the target pushed commits. For
 // recipe_source repo it reads .hutch/ at the root's and merges its hutch.toml.
+// An isolated environment's template box has no network to fetch with, so its
+// commits are read in a box of their own, cloned fresh and removed again.
 func (s *Server) resolveWebTemplateParams(ctx context.Context, environment api.Environment, req environmentTemplateHTTPRequest, out *rpc.Out) (api.TemplateParams, error) {
 	stdout, stderr := out.Writers()
 	base, err := s.baseWebTemplateParams(environment, req, nil)
@@ -1416,15 +1368,39 @@ func (s *Server) resolveWebTemplateParams(ctx context.Context, environment api.E
 	}
 
 	id := templateBoxID(environment)
-	if _, err := s.store.box(id); err != nil {
-		raw, _ := json.Marshal(base)
-		if _, err := s.templateBox(ctx, raw, out); err != nil {
+	var w *workerConn
+	if environment.Isolated {
+		id = environment.Slug + "-resolve"
+		remove := func() error {
+			if _, err := s.store.box(id); err != nil {
+				return nil
+			}
+			return s.removeBox(context.WithoutCancel(ctx), id)
+		}
+		if err := remove(); err != nil {
 			return api.TemplateParams{}, err
 		}
-	}
-	w, err := s.awake(ctx, id)
-	if err != nil {
-		return api.TemplateParams{}, err
+		defer func() {
+			if err := remove(); err != nil {
+				fmt.Fprintf(stderr, "warning: remove %s: %v\n", id, err)
+			}
+		}()
+		// Without the recipe, so nothing of the environment's runs while it is open.
+		probe := base
+		probe.Recipe = nil
+		if _, w, err = s.bootTemplateBuild(ctx, environment, probe, id, stdout, stderr, false); err != nil {
+			return api.TemplateParams{}, err
+		}
+	} else {
+		if _, err := s.store.box(id); err != nil {
+			raw, _ := json.Marshal(base)
+			if _, err := s.templateBox(ctx, raw, out); err != nil {
+				return api.TemplateParams{}, err
+			}
+		}
+		if w, err = s.awake(ctx, id); err != nil {
+			return api.TemplateParams{}, err
+		}
 	}
 	// A template box from before a repository was added doesn't have it yet.
 	for _, r := range cloneOrder(environment.Repos) {
@@ -1440,7 +1416,7 @@ func (s *Server) resolveWebTemplateParams(ctx context.Context, environment api.E
 		}
 		refs[api.RootPath] = ref
 	}
-	commits, err := s.resolveCommits(ctx, w, id, environment.Repos, refs, nil, true, stdout, stderr)
+	commits, err := s.resolveCommits(ctx, w, id, environment.Repos, refs, nil, !environment.Isolated, stdout, stderr)
 	if err != nil {
 		return api.TemplateParams{}, err
 	}

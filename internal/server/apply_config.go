@@ -85,7 +85,7 @@ func (s *Server) applyEnvironmentConfig(ctx context.Context, tok *api.APIToken, 
 		if !workBox(e, b) {
 			continue
 		}
-		if len(boxes) == 0 && b.ConfigVersion < e.ConfigVersion || slices.Contains(boxes, b.ID) {
+		if len(boxes) == 0 && outdatedBox(e, b) || slices.Contains(boxes, b.ID) {
 			targets = append(targets, b)
 		}
 	}
@@ -98,22 +98,18 @@ func (s *Server) applyEnvironmentConfig(ctx context.Context, tok *api.APIToken, 
 	if err != nil {
 		return none, err
 	}
-	versions, err := s.store.templates(e.ID)
+	latest, err := s.store.latestTemplate(e.ID)
 	if err != nil {
 		return none, err
 	}
 	oldest := e.ConfigVersion
-	if len(versions) > 0 {
-		oldest = versions[0].ConfigVersion
+	if latest.Version > 0 {
+		oldest = latest.ConfigVersion
 	}
 	out := applyConfigHTTPResponse{ConfigVersion: e.ConfigVersion, Applied: []appliedBoxConfig{}}
 	for _, b := range targets {
 		oldest = min(oldest, b.ConfigVersion)
-		latest := 0
-		if len(versions) > 0 {
-			latest = versions[0].Version
-		}
-		changes, err := s.applyConfig(ctx, e, changed, latest, b)
+		changes, err := s.applyConfig(ctx, e, changed, latest.Version, b)
 		res := appliedBoxConfig{Box: b.ID, Changes: append([]string{}, changes...)}
 		if err != nil {
 			res.Error = err.Error()
@@ -171,13 +167,21 @@ func (s *Server) applyConfig(ctx context.Context, e api.Environment, changed map
 		}
 		// Unknown grants (an adopted box's) stay unknown.
 		if creds != nil {
+			was, err := s.githubMark(ctx, w, b.ID)
+			if err != nil {
+				return changes, err
+			}
 			if err := s.dropOtherLogins(ctx, w, b.ID, creds); err != nil {
 				return changes, err
 			}
 			if err := s.applyUserLayer(ctx, w, b.ID, creds); err != nil {
 				return changes, err
 			}
-			if e.GitHub != "" {
+			now, err := s.githubMark(ctx, w, b.ID)
+			if err != nil {
+				return changes, err
+			}
+			if now != was {
 				changes = append(changes, "github")
 			}
 		}

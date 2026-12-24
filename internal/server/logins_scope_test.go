@@ -34,6 +34,13 @@ func (s *limitServer) builtTemplateBox(t *testing.T, creds []string) {
 	if err == nil {
 		err = s.store.setBoxCredentials(b.ID, creds)
 	}
+	var set string
+	if err == nil {
+		set, err = s.agentSetKey()
+	}
+	if err == nil {
+		err = s.store.setAgents(b.ID, set)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

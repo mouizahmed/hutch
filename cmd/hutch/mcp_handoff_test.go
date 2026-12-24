@@ -42,9 +42,6 @@ func TestMCPHandoffTools(t *testing.T) {
 		api.BoxList: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
 			return []api.Box{{ID: "far", Environment: "env_000000000001", Base: "main"}}, nil
 		},
-		api.EnvironmentList: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
-			return []api.Environment{{ID: "env_000000000001", Slug: "other", Repos: []api.EnvironmentRepo{{Repo: "github.com/acme/other", Path: api.RootPath}}}}, nil
-		},
 		api.MCPMessage: func(_ context.Context, msg json.RawMessage, _ *rpc.Out) (any, error) {
 			mu.Lock()
 			forwarded = append(forwarded, string(msg))
@@ -52,7 +49,8 @@ func TestMCPHandoffTools(t *testing.T) {
 			return json.RawMessage(`{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"hutch_wait","inputSchema":{}}]}}`), nil
 		},
 	}
-	go rpc.Serve(context.Background(), machine, mux, nil)
+	go rpc.Serve(context.Background(), machine, mux, environmentStream(api.Environment{ID: "env_000000000001", Slug: "other",
+		Repos: []api.EnvironmentRepo{{Repo: "github.com/acme/other", Path: api.RootPath}}}))
 
 	conn := &mcpConn{sess: client}
 	srv := mcpserver.NewProxy(conn.forward, handoffTools(conn)...)

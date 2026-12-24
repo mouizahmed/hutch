@@ -69,7 +69,7 @@ export function ModalFrame({
       }}
       className="fixed inset-0 z-50 flex items-end justify-center bg-[var(--scrim)] p-0 sm:items-center sm:p-4"
     >
-      <Modal className={`max-h-[92%] w-full overflow-auto rounded-t-[2px] border border-line-2 bg-surface text-ink outline-none ${wide ? "sm:max-w-[900px]" : "sm:max-w-[520px]"} sm:rounded-[2px]`}>
+      <Modal className={`max-h-[92%] w-full overflow-auto rounded-t-[2px] border border-line-2 bg-bg text-ink outline-none ${wide ? "sm:max-w-[900px]" : "sm:max-w-[520px]"} sm:rounded-[2px]`}>
         <Dialog className="outline-none">
           <div className="flex min-h-[60px] items-center justify-between border-b border-line px-5 py-2">
             <Heading slot="title" className="text-ui-section font-medium">
@@ -86,7 +86,7 @@ export function ModalFrame({
           </div>
           <div className="p-5">{children}</div>
           {footerHint && (
-            <div className="border-t border-line bg-surface px-5 py-2.5 font-mono text-ui-caption text-ink-3">
+            <div className="border-t border-line px-5 py-2.5 font-mono text-ui-caption text-ink-3">
               {footerHint}
             </div>
           )}

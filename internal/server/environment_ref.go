@@ -33,7 +33,7 @@ func (s *Server) resolveEnvironmentRef(raw string) (string, error) {
 	} else if rpc.KindOf(err) != rpc.NotFound {
 		return ref, err
 	}
-	repo, err := normalizeEnvironmentRepo(ref)
+	repo, err := normalizeRepo(ref)
 	if err != nil {
 		return ref, nil
 	}
@@ -65,14 +65,18 @@ func (s *Server) lookupEnvironment(ref string) (api.Environment, error) {
 	return s.store.environment(id)
 }
 
-// environmentSlugs is how messages name the environments ids.
+// environmentSlug is how messages name environment id.
+func (s *Server) environmentSlug(id string) string {
+	if e, err := s.store.environment(id); err == nil {
+		return e.Slug
+	}
+	return id
+}
+
 func (s *Server) environmentSlugs(ids []string) []string {
 	out := make([]string, len(ids))
 	for i, id := range ids {
-		out[i] = id
-		if e, err := s.store.environment(id); err == nil {
-			out[i] = e.Slug
-		}
+		out[i] = s.environmentSlug(id)
 	}
 	return out
 }
@@ -88,13 +92,13 @@ func checkSlug(slug string) error {
 	return nil
 }
 
-// normalizeEnvironmentRepos validates an environment's repositories and puts
+// normalizeRepos validates an environment's repositories and puts
 // the one at /workspace first. A single one without a path is checked out there.
-func normalizeEnvironmentRepos(in []api.EnvironmentRepo) ([]api.EnvironmentRepo, error) {
+func normalizeRepos(in []api.EnvironmentRepo) ([]api.EnvironmentRepo, error) {
 	out := make([]api.EnvironmentRepo, len(in))
 	seen := map[string]bool{}
 	for i, r := range in {
-		repo, err := normalizeEnvironmentRepo(r.Repo)
+		repo, err := normalizeRepo(r.Repo)
 		if err != nil {
 			return nil, rpc.Errorf(rpc.Invalid, "%w", err)
 		}
@@ -109,6 +113,9 @@ func normalizeEnvironmentRepos(in []api.EnvironmentRepo) ([]api.EnvironmentRepo,
 			return nil, rpc.Errorf(rpc.Invalid, "two repositories at %q", p)
 		}
 		seen[p] = true
+		if slices.ContainsFunc(out[:i], func(o api.EnvironmentRepo) bool { return strings.EqualFold(o.Repo, repo) }) {
+			return nil, rpc.Errorf(rpc.Invalid, "%s is there twice", repo)
+		}
 		ref := strings.TrimSpace(r.Ref)
 		if strings.HasPrefix(ref, "-") {
 			return nil, rpc.Errorf(rpc.Invalid, "invalid ref %q", ref)
@@ -183,14 +190,10 @@ func rootRef(e api.Environment) string {
 	return ""
 }
 
-// checkoutRepos is the repositories of environment a box with commits has
-// checked out: without a record, all of them.
-// skipped are those added after its template was built.
-func (s *Server) checkoutRepos(environment string, commits map[string]string) (repos, skipped []api.EnvironmentRepo, err error) {
-	e, err := s.store.environment(environment)
-	if err != nil && rpc.KindOf(err) != rpc.NotFound {
-		return nil, nil, err
-	}
+// checkoutRepos is e's repositories that a box with commits has checked out, the
+// root one first: without a record, all of them. skipped are those added after its
+// template was built.
+func checkoutRepos(e api.Environment, commits map[string]string) (repos, skipped []api.EnvironmentRepo) {
 	for _, r := range cloneOrder(e.Repos) {
 		if r.Path == api.RootPath || len(commits) == 0 || commits[r.Path] != "" {
 			repos = append(repos, r)
@@ -198,7 +201,7 @@ func (s *Server) checkoutRepos(environment string, commits map[string]string) (r
 			skipped = append(skipped, r)
 		}
 	}
-	return repos, skipped, nil
+	return repos, skipped
 }
 
 // commitsLabel names what was built from commits in messages.
@@ -218,7 +221,7 @@ func commitsLabel(commits map[string]string) string {
 
 // newEnvironment checks what an environment would be made with.
 func (s *Server) newEnvironment(p api.EnvironmentParams) (api.Environment, error) {
-	repos, err := normalizeEnvironmentRepos(p.Repos)
+	repos, err := normalizeRepos(p.Repos)
 	if err != nil {
 		return api.Environment{}, err
 	}
@@ -260,7 +263,7 @@ func checkRecipeSource(e api.Environment) error {
 		return nil
 	case api.RecipeRepo:
 		if e.RootRepo() == "" {
-			return rpc.Errorf(rpc.Invalid, "recipe_source %q needs a repository at %q", api.RecipeRepo, api.RootPath)
+			return rpc.Errorf(rpc.Invalid, "recipe_source %q keeps the recipe in the repository at /workspace, so one has to be there: set recipe_source to %q first", api.RecipeRepo, api.RecipeHutch)
 		}
 		return nil
 	}
@@ -273,7 +276,7 @@ func checkRecipeSource(e api.Environment) error {
 func (s *Server) initEnvironment(ctx context.Context, p api.EnvironmentParams) (api.Environment, error) {
 	ref := p.Environment
 	if ref == "" {
-		repos, err := normalizeEnvironmentRepos(p.Repos)
+		repos, err := normalizeRepos(p.Repos)
 		if err != nil {
 			return api.Environment{}, err
 		}
@@ -287,7 +290,7 @@ func (s *Server) initEnvironment(ctx context.Context, p api.EnvironmentParams) (
 		return api.Environment{}, err
 	}
 	if len(p.Repos) == 0 && p.Environment != "" {
-		if _, err := normalizeEnvironmentRepo(p.Environment); err != nil {
+		if _, err := normalizeRepo(p.Environment); err != nil {
 			return api.Environment{}, errors.Join(rpc.Errorf(rpc.NotFound, "no environment %q on the machine", p.Environment), err)
 		}
 		p.Repos = []api.EnvironmentRepo{{Repo: p.Environment}}

@@ -16,7 +16,9 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-func operationsPeer(t *testing.T, mux rpc.Mux) *yamux.Session {
+func operationsPeer(t *testing.T, mux rpc.Mux) *yamux.Session { return testPeer(t, mux, nil) }
+
+func testPeer(t *testing.T, mux rpc.Mux, streams rpc.Streams) *yamux.Session {
 	t.Helper()
 	a, b := net.Pipe()
 	cfg := yamux.DefaultConfig()
@@ -30,7 +32,7 @@ func operationsPeer(t *testing.T, mux rpc.Mux) *yamux.Session {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { client.Close(); server.Close() })
-	go rpc.Serve(t.Context(), server, mux, nil)
+	go rpc.Serve(t.Context(), server, mux, streams)
 	return client
 }
 

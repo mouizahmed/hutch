@@ -96,7 +96,7 @@ Use it before maintenance. A draining machine is marked in `hutch machine`, and 
 hutch machine reset <ssh-host> --yes
 ```
 
-This permanently deletes every local box and snapshot, project, login, setting, and the machine's identity. Copy work you want to keep elsewhere first. Installed runtimes, images, build cache, the storage mount, and the bucket are kept.
+This permanently deletes every local box and snapshot, environment, login, setting, and the machine's identity. Copy work you want to keep elsewhere first. Installed runtimes, images, build cache, the storage mount, and the bucket are kept.
 
 Remove a worker with `hutch machine rm` first. A lead with enrolled workers refuses a reset: hand over the lead or remove its workers first. Reset requires the SSH host and `--yes` explicitly, stops and disables hutchd, and leaves it stopped. Run `hutch setup <ssh-host>` to start fresh. This also works when the daemon cannot start.
 

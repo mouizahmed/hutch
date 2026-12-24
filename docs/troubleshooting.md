@@ -41,9 +41,9 @@ Each section below gives a symptom, what usually causes it, and what to do.
 
 **No `/dev/kvm`.** Not an error: boxes run as gVisor sandboxes instead of Firecracker VMs. For Firecracker, use bare metal or an instance type with nested virtualization.
 
-## Projects and templates
+## Environments and templates
 
-**A box can't clone the repository.** The machine clones from `origin`. A private GitHub repository needs the project's [GitHub account](agents.md#github-accounts) to see it: `hutch project github` shows the account, `hutch project github <account>` changes it, and `hutch login gh` signs in to one. For other hosts, the repository must be reachable from the machine.
+**A box can't clone the repository.** The machine clones from `origin`. A private GitHub repository needs the environment's [GitHub account](agents.md#github-accounts) to see it: `hutch env github` shows the account, `hutch env github <account>` changes it, and `hutch login gh` signs in to one. For other hosts, the repository must be reachable from the machine.
 
 **`commit … is not on the remote (push it first)`.** A build clones the commit at your `HEAD` from `origin`. Push it, or let the build do it: it offers when it sees unpushed commits, and `--commit` does it without asking.
 
@@ -51,7 +51,7 @@ Each section below gives a symptom, what usually causes it, and what to do.
 
 **A build step fails.** The template box is left running. Look around with `hutch template shell`, try the failing command there, fix the recipe, commit, and build again. Steps that need the repository can't be in the Dockerfile, whose context is `.hutch/` only: put them in `on-create.sh`.
 
-**`verify.sh` fails.** It runs as `dev` in `/workspace`, after `on-create.sh`, with nothing else started for it but the project's services. Run it in the template shell to see why.
+**`verify.sh` fails.** It runs as `dev` in `/workspace`, after `on-create.sh`, with nothing else started for it but the recipe's services. Run it in the template shell to see why.
 
 **`on-create.sh failed; the box is created anyway`.** The box works, but its setup step didn't finish. Run `.hutch/on-create.sh` in it with `hutch exec`, and fix the script for the next box.
 
@@ -69,7 +69,7 @@ Each section below gives a symptom, what usually causes it, and what to do.
 
 **`hutch new` fails, and the box is gone.** It booted, but setting it up (your agent config and logins, its branch) failed, so it was removed rather than left half made; the error says which step. A box whose VM didn't boot at all stays, `failed`, so you can read its console.
 
-**An agent exits at once in a box made with `--image`.** Image boxes don't have the agents installed: use `--cmd bash`, or make the box from a project template, which installs them.
+**An agent exits at once in a box made with `--image`.** Image boxes don't have the agents installed: use `--cmd bash`, or make the box from an environment's template, which installs them.
 
 ## Logins and MCP servers
 
@@ -79,7 +79,7 @@ Each section below gives a symptom, what usually causes it, and what to do.
 
 **Every Claude request fails with `ECONNREFUSED` in boxes.** Your Claude settings point at a gateway on your own computer, like `ANTHROPIC_BASE_URL=http://127.0.0.1:8317`. Sync from Hutch v0.2.4 leaves those settings out; run `hutch user sync` again, and make new boxes.
 
-**An MCP server doesn't start in a box.** Its command isn't installed there: a local server needs its runtime and command in the project's Dockerfile or your `user-setup.sh`. `hutch doctor --template` starts each server in a fresh build and shows the error.
+**An MCP server doesn't start in a box.** Its command isn't installed there: a local server needs its runtime and command in the recipe's Dockerfile or your `user-setup.sh`. `hutch doctor --template` starts each server in a fresh build and shows the error.
 
 **An MCP server's key doesn't work.** Boxes get placeholders, swapped for the real key only toward the hosts in `mcp_hosts.<server>`. Set those, run `hutch user sync`, and check the server's HTTP client honors `HTTPS_PROXY`. See [keys for MCP servers](agents.md#keys-for-mcp-servers).
 
@@ -111,7 +111,7 @@ Each section below gives a symptom, what usually causes it, and what to do.
 
 **`hutch machine gc`: the bucket must support conditional deletes.** Garbage collection deletes nothing until it does; backups and restores still work. Use a provider that supports `If-Match` on delete, like AWS S3.
 
-**`newer snapshots of it were deleted from the bucket`.** A restore or move found the box's newest snapshots missing, though the bucket had them. Hutch won't restore an older one in their place, since that silently undoes the box's later work and settings. With versioning on, restore the deleted `projects/…/boxes/…` manifests from your provider, then try again. Otherwise the box can only be removed, with `hutch rm`.
+**`newer snapshots of it were deleted from the bucket`.** A restore or move found the box's newest snapshots missing, though the bucket had them. Hutch won't restore an older one in their place, since that silently undoes the box's later work and settings. With versioning on, restore the deleted `environments/…/boxes/…` manifests from your provider, then try again. Otherwise the box can only be removed, with `hutch rm`.
 
 **Doctor warns the backup is behind.** Changes have waited more than `backup.warn_after` to reach the bucket. Look for bucket errors in `journalctl -u hutchd` on the lead: expired keys, a full bucket, or no network.
 

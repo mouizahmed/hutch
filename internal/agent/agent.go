@@ -203,11 +203,12 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 				stdout, _ := out.Writers()
 				// Each build keeps its own settings while other environments build concurrently.
 				builder := &image.Builder{Root: images.Root, CacheBytes: p.CacheBytes}
+				opts := image.Options{Pins: p.Pins, NoCache: p.NoCache}
 				switch {
 				case p.Ref != "":
-					info, err = builder.FromRef(ctx, p.Name, p.Ref, p.Pins, stdout, p.NoCache)
+					info, err = builder.FromRef(ctx, p.Name, p.Ref, opts, stdout)
 				case p.Files != nil:
-					info, err = builder.Build(ctx, p.Name, p.Files, p.Pins, stdout, p.NoCache)
+					info, err = builder.Build(ctx, p.Name, p.Files, opts, stdout)
 				case p.NoCache:
 					info, err = builder.BuildDefaultDiagnostic(ctx, p.Name, stdout)
 				default:

@@ -120,11 +120,11 @@ func (s *Server) environmentConfirm(ctx context.Context, params json.RawMessage,
 
 var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
 
-// slugFor names an environment's boxes after the last part of its ID: github.com/me/My_App → my-app.
-func slugFor(id string) string {
-	slug := strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(path.Base(id)), "-"), "-")
-	if len(slug) > 40 {
-		slug = strings.TrimRight(slug[:40], "-")
+// slugFor makes a slug of a name, or of a repository's last part: github.com/me/My_App → my-app.
+func slugFor(name string) string {
+	slug := strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(path.Base(name)), "-"), "-")
+	if len(slug) > maxSlug {
+		slug = strings.TrimRight(slug[:maxSlug], "-")
 	}
 	if slug == "" {
 		slug = "environment"
@@ -157,32 +157,31 @@ func (s *Server) run(ctx context.Context, w *workerConn, box string, e api.ExecP
 }
 
 func (s *Server) templateBuild(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
-	var p api.TemplateParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	environment, err := s.lookupEnvironment(p.Environment)
+	environment, p, err := s.templateParams(params)
 	if err != nil {
-		return nil, err
-	}
-	p.Environment = environment.ID
-	if err := s.storedRecipe(environment, &p); err != nil {
 		return nil, err
 	}
 	stdout, stderr := out.Writers()
 	return s.buildBox(ctx, environment, p, templateBoxID(environment), stdout, stderr, false)
 }
 
-// storedRecipe gives a build of an environment whose recipe Hutch keeps that
-// recipe, whatever the caller read from a checkout. Params that name their
-// source, a version's stored ones among them, keep what they carry.
-func (s *Server) storedRecipe(environment api.Environment, p *api.TemplateParams) error {
-	if environment.RecipeSource != api.RecipeHutch || p.RecipeSource != "" {
-		return nil
+// templateParams is the environment a template call names, and what it asks for.
+// Where Hutch keeps the recipe, that one is used, whatever the caller read from a
+// checkout; params that name their source, a version's stored ones among them,
+// keep what they carry.
+func (s *Server) templateParams(params json.RawMessage) (environment api.Environment, p api.TemplateParams, err error) {
+	if err := rpc.Decode(params, &p); err != nil {
+		return environment, p, err
 	}
-	files, digest, err := s.store.allRecipeFiles(environment.ID)
-	p.Recipe, p.RecipeDigest, p.RecipeSource = files, digest, api.RecipeHutch
-	return err
+	if environment, err = s.lookupEnvironment(p.Environment); err != nil {
+		return environment, p, err
+	}
+	p.Environment = environment.ID
+	if environment.RecipeSource == api.RecipeHutch && p.RecipeSource == "" {
+		p.RecipeSource = api.RecipeHutch
+		p.Recipe, p.RecipeDigest, err = s.store.allRecipeFiles(environment.ID)
+	}
+	return environment, p, err
 }
 
 // writeRecipe puts the recipe files Hutch keeps into a box being built. The
@@ -232,10 +231,13 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 		return api.Box{}, errors.New(".hutch/setup.sh is replaced by .hutch/Dockerfile: hutch init converts it")
 	}
 	b, w, err := s.bootTemplateBuild(ctx, environment, p, id, stdout, stderr, diagnostic)
+	// However far the build gets, an isolated box is left locked down.
+	lock := func() error { return s.lockDown(context.WithoutCancel(ctx), environment, b, p) }
 	if err != nil {
-		return b, err
+		return b, errors.Join(err, lock())
 	}
 	fail := func(err error) (api.Box, error) {
+		err = errors.Join(err, lock())
 		if diagnostic {
 			return b, err
 		}
@@ -253,17 +255,6 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 		}
 	}
 
-	secrets, digest, err := s.environmentSecretFiles(environment.ID)
-	if err != nil {
-		return b, err
-	}
-	if len(secrets) > 0 {
-		step(stdout, "environment secrets (%d files)", len(secrets))
-		if err := s.writeSecrets(ctx, w, id, secrets); err != nil {
-			return fail(err)
-		}
-	}
-
 	sampleCtx, stopSampling := context.WithCancel(ctx)
 	peaks := make(chan api.Peaks, 1)
 	go func() { peaks <- s.samplePeaks(sampleCtx, w, id) }()
@@ -274,6 +265,14 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 		return fail(err)
 	}
 	if err := s.installAgents(ctx, w, id, stdout, stderr); err != nil {
+		return fail(err)
+	}
+	// Hutch's own setup is done: the environment's secrets and code come after.
+	if err := lock(); err != nil {
+		return fail(err)
+	}
+	secrets, err := s.installSecrets(ctx, w, id, environment, stdout)
+	if err != nil {
 		return fail(err)
 	}
 	if _, ok := p.Recipe["services"]; ok {
@@ -313,7 +312,7 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 	if diagnostic {
 		kind = ""
 	}
-	if err := s.store.putMeta(id, boxMeta{environment: environment.ID, kind: kind, commits: p.Commits, recipeDigest: p.RecipeDigest, recipeSource: cmp.Or(p.RecipeSource, api.RecipeRepo), configVersion: environment.ConfigVersion, verified: true, secrets: digest, isolated: environment.Isolated}); err != nil {
+	if err := s.store.putMeta(id, boxMeta{environment: environment.ID, kind: kind, commits: p.Commits, recipeDigest: p.RecipeDigest, recipeSource: cmp.Or(p.RecipeSource, api.RecipeRepo), configVersion: environment.ConfigVersion, verified: true, secrets: secrets, isolated: environment.Isolated}); err != nil {
 		return b, err
 	}
 	if err := s.store.setAgents(id, agents); err != nil {
@@ -358,7 +357,13 @@ func (s *Server) bootTemplateBuild(ctx context.Context, environment api.Environm
 		return api.Box{}, nil, err
 	}
 	step(stdout, "boot %s (%d vCPU, %d MiB)", id, p.VCPUs, p.MemMiB)
-	b, err := s.callForBox(ctx, w, api.BoxBoot, api.BootParams{ID: id, Image: img, VCPUs: p.VCPUs, MemMiB: p.MemMiB, DiskBytes: p.DiskBytes, Idle: p.Idle, Allow: p.Allow, Egress: p.Egress, Domains: p.Domains})
+	// An isolated box is open while Hutch installs its tools and clones, until
+	// lockDown; the recorded policy is the locked one all along.
+	egress, domains := p.Egress, p.Domains
+	if environment.Isolated {
+		egress, domains = keys.EgressOpen, nil
+	}
+	b, err := s.callForBox(ctx, w, api.BoxBoot, api.BootParams{ID: id, Image: img, VCPUs: p.VCPUs, MemMiB: p.MemMiB, DiskBytes: p.DiskBytes, Idle: p.Idle, Allow: p.Allow, Egress: egress, Domains: domains})
 	if err != nil {
 		return b, w, s.bootFailed(w, api.BootParams{ID: id, Image: img, VCPUs: p.VCPUs, MemMiB: p.MemMiB}, err)
 	}
@@ -373,10 +378,8 @@ func (s *Server) bootTemplateBuild(ctx context.Context, environment api.Environm
 	if err := s.store.setImage(id, from); err != nil {
 		return b, nil, err
 	}
-	if environment.Isolated {
-		if err := s.store.setBoxNetwork(id, p.Egress, p.Domains, api.InboundProxy); err != nil {
-			return b, nil, err
-		}
+	if err := s.recordIsolation(environment, id, p.Egress, p.Domains); err != nil {
+		return b, nil, err
 	}
 	if err := s.ensureTools(ctx, w, id, stdout, stderr); err != nil {
 		return b, w, err
@@ -396,6 +399,30 @@ func (s *Server) bootTemplateBuild(ctx context.Context, environment api.Environm
 		}
 	}
 	return b, w, s.writeRecipe(ctx, w, id, p)
+}
+
+// recordIsolation records the network policy an isolated environment's box has.
+func (s *Server) recordIsolation(environment api.Environment, box string, egress keys.EgressMode, domains []string) error {
+	if !environment.Isolated {
+		return nil
+	}
+	return s.store.setBoxNetwork(box, egress, domains, api.InboundProxy)
+}
+
+// lockDown gives an isolated environment's freshly booted box b the network
+// policy p asks for, on the running VM: anything less is an error.
+func (s *Server) lockDown(ctx context.Context, environment api.Environment, b api.Box, p api.TemplateParams) error {
+	if !environment.Isolated || b.State != api.BoxRunning {
+		return nil
+	}
+	applied, err := s.applyBoxNetwork(ctx, b, p.Egress, p.Domains, api.InboundProxy)
+	if err == nil && applied != "live" {
+		err = errors.New("its machine can't be reached")
+	}
+	if err != nil {
+		return fmt.Errorf("lock down the network of %s: %w", b.ID, err)
+	}
+	return nil
 }
 
 // prepareRepoScript readies $1 for the clone of the repository at path $2,
@@ -432,7 +459,7 @@ func (s *Server) cloneRepo(ctx context.Context, w *workerConn, id string, r api.
 		return fmt.Errorf("clone %s into %s: %w", r.Repo, dir, err)
 	}
 	if origin, ok := strings.CutPrefix(strings.TrimSpace(found.String()), "checkout "); ok {
-		if have, err := normalizeEnvironmentRepo(origin); err == nil && !strings.EqualFold(have, r.Repo) {
+		if have, err := normalizeRepo(origin); err == nil && !strings.EqualFold(have, r.Repo) {
 			return rpc.Errorf(rpc.Conflict, "%s has %s at %s, not %s: remove it (hutch rm %s) and build again", id, have, dir, r.Repo, id)
 		}
 		return nil
@@ -515,16 +542,8 @@ func (s *Server) buildImage(ctx context.Context, w *workerConn, environment api.
 }
 
 func (s *Server) templateSnapshot(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
-	var p api.TemplateParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	environment, err := s.lookupEnvironment(p.Environment)
+	environment, p, err := s.templateParams(params)
 	if err != nil {
-		return nil, err
-	}
-	p.Environment = environment.ID
-	if err := s.storedRecipe(environment, &p); err != nil {
 		return nil, err
 	}
 	stdout, stderr := out.Writers()
@@ -538,7 +557,11 @@ func (s *Server) templateSnapshot(ctx context.Context, params json.RawMessage, o
 	if err != nil {
 		return nil, err
 	}
-	reuse := m.verified && m.secrets == digest && m.recipeDigest == p.RecipeDigest &&
+	agents, err := s.agentSetKey()
+	if err != nil {
+		return nil, err
+	}
+	reuse := m.verified && m.agents == agents && m.secrets == digest && m.recipeDigest == p.RecipeDigest &&
 		(m.recipeSource == "" || m.recipeSource == environment.RecipeSource) && b.State == api.BoxRunning &&
 		m.isolated == environment.Isolated && m.commits[api.RootPath] == p.RootCommit()
 	if reuse {
@@ -607,14 +630,11 @@ func (s *Server) publishVersion(ctx context.Context, w *workerConn, environment 
 // numberVersion renames the snapshotted box id to the environment's next version.
 func (s *Server) numberVersion(ctx context.Context, w *workerConn, environment api.Environment, id string, p api.TemplateParams, after int) (api.Template, error) {
 	defer s.templateNumber.lock(environment.ID)()
-	versions, err := s.store.templates(environment.ID)
+	latest, err := s.store.latestTemplate(environment.ID)
 	if err != nil {
 		return api.Template{}, err
 	}
-	n := 1
-	if len(versions) > 0 {
-		n = versions[0].Version + 1
-	}
+	n := latest.Version + 1
 	if after > 0 && n != after+1 {
 		return api.Template{}, errSuperseded
 	}
@@ -643,7 +663,10 @@ func (s *Server) numberVersion(ctx context.Context, w *workerConn, environment a
 	if err := s.store.deleteBox(id, "snapshotted as "+vid); err != nil {
 		return api.Template{}, err
 	}
-	if err := s.store.putMeta(vid, boxMeta{environment: environment.ID, kind: api.BoxVersion, commits: p.Commits, recipeDigest: p.RecipeDigest, configVersion: environment.ConfigVersion, secrets: built.secrets, recipeSource: built.recipeSource, isolated: built.isolated}); err != nil {
+	m := built
+	m.kind, m.version, m.verified, m.commits = api.BoxVersion, 0, false, p.Commits
+	m.recipeDigest, m.configVersion = p.RecipeDigest, environment.ConfigVersion
+	if err := s.store.putMeta(vid, m); err != nil {
 		return api.Template{}, err
 	}
 	t := api.Template{Environment: environment.ID, Version: n, Commits: p.Commits, RecipeDigest: p.RecipeDigest, ConfigVersion: environment.ConfigVersion, Box: vid, VCPUs: vb.VCPUs, MemMiB: vb.MemMiB, Created: time.Now().UTC(), Secrets: built.secrets, Image: built.image, Agents: built.agents}
@@ -678,8 +701,13 @@ func (s *Server) refreshTemplate(ctx context.Context, environment string, versio
 }
 
 // agentsOutdated says v was installed with other agents than there are now (a
-// version from before this was recorded counts, once): its forks lack some.
+// version from before this was recorded counts, once): its forks lack some. An
+// isolated one keeps its agents until it's rebuilt: installing others in a fork
+// would take the network, with the environment's services running in it.
 func (s *Server) agentsOutdated(v api.Template) bool {
+	if m, err := s.store.meta(v.Box); err != nil || m.isolated {
+		return false
+	}
 	key, err := s.agentSetKey()
 	return err == nil && key != v.Agents
 }
@@ -743,6 +771,9 @@ func (s *Server) tryRefreshVersion(ctx context.Context, environment string, vers
 	if err != nil {
 		return api.Template{}, err
 	}
+	if !s.agentsOutdated(v) {
+		agents = v.Agents
+	}
 	id := fmt.Sprintf("%s-v%d-refresh", e.Slug, v.Version)
 	// Left by a refresh hutchd stopped in.
 	if _, err := s.store.box(id); err == nil {
@@ -760,7 +791,9 @@ func (s *Server) tryRefreshVersion(ctx context.Context, environment string, vers
 	}
 	var t api.Template
 	err = s.finish(ctx, id, api.BoxFork, func() error {
-		if err := s.store.putMeta(id, boxMeta{environment: environment, kind: api.BoxTemplate, commits: v.Commits, recipeDigest: v.RecipeDigest, configVersion: v.ConfigVersion, version: v.Version, verified: true, secrets: v.Secrets, recipeSource: from.recipeSource, isolated: from.isolated}); err != nil {
+		m := from
+		m.kind, m.version, m.verified = api.BoxTemplate, v.Version, true
+		if err := s.store.putMeta(id, m); err != nil {
 			return err
 		}
 		if err := s.store.setImage(id, v.Image); err != nil {
@@ -816,8 +849,6 @@ func (s *Server) waitRefreshRoom(ctx context.Context, environment string, versio
 	}
 }
 
-// waitQuiet waits until every service init runs has been up a few seconds: the
-// snapshot has them running, not starting.
 // servicesDown lists the services a template snapshot would catch down: not
 // running, or started less than 3 s ago (crash-looping, or still coming up).
 // Boxes run no systemd, so there are no queued jobs or timers to catch; the
@@ -832,6 +863,8 @@ func servicesDown(st []guestproto.ServiceStatus, now time.Time) []string {
 	return down
 }
 
+// waitQuiet waits until every service init runs has been up a few seconds: the
+// snapshot has them running, not starting.
 func (s *Server) waitQuiet(ctx context.Context, w *workerConn, box string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for {
@@ -926,16 +959,8 @@ func (s *Server) forksInFlight() map[string]int {
 // a fork of the newest version, or before the first version a fresh VM with the
 // repository cloned.
 func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
-	var p api.TemplateParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	environment, err := s.lookupEnvironment(p.Environment)
+	environment, p, err := s.templateParams(params)
 	if err != nil {
-		return nil, err
-	}
-	p.Environment = environment.ID
-	if err := s.storedRecipe(environment, &p); err != nil {
 		return nil, err
 	}
 	id := templateBoxID(environment)
@@ -963,8 +988,9 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 	stdout, stderr := out.Writers()
 	if errors.Is(err, errNoTemplate) {
 		b, w, err := s.bootTemplateBuild(ctx, environment, p, id, stdout, stderr, false)
+		lock := func() error { return s.lockDown(context.WithoutCancel(ctx), environment, b, p) }
 		if err != nil {
-			return b, err
+			return b, errors.Join(err, lock())
 		}
 		b.Branch, b.Base, err = s.templateBranches(ctx, w, id, environment.Repos, p, stderr)
 		if err != nil {
@@ -972,15 +998,11 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 			return b, errors.Join(err, s.removeBox(context.WithoutCancel(ctx), id))
 		}
 		// As a build does, so the setup agent can start in it.
-		if err := s.installAgents(ctx, w, id, stdout, stderr); err != nil {
+		if err := errors.Join(s.installAgents(ctx, w, id, stdout, stderr), lock()); err != nil {
 			return b, err
 		}
 		// And so what's tried in it has the files a build would.
-		secrets, _, err := s.environmentSecretFiles(environment.ID)
-		if err == nil && len(secrets) > 0 {
-			step(stdout, "environment secrets (%d files)", len(secrets))
-			err = s.writeSecrets(ctx, w, id, secrets)
-		}
+		_, err = s.installSecrets(ctx, w, id, environment, stdout)
 		return b, err
 	}
 	if p.Credentials, err = s.grantsFor(ctx, p.Credentials, p.Profile, "", environment.ID); err != nil {
@@ -1002,14 +1024,13 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 		b.StaleGuest = false
 		s.refreshTemplate(ctx, environment.ID, v.Version)
 	}
-	if err := s.store.putMeta(id, boxMeta{environment: environment.ID, kind: api.BoxTemplate, commits: v.Commits, recipeDigest: v.RecipeDigest, configVersion: v.ConfigVersion, version: v.Version, recipeSource: from.recipeSource, isolated: environment.Isolated}); err != nil {
+	from.kind, from.version, from.isolated = api.BoxTemplate, v.Version, environment.Isolated
+	if err := s.store.putMeta(id, from); err != nil {
 		return nil, err
 	}
 	unpin()
-	if environment.Isolated {
-		if err := s.store.setBoxNetwork(id, p.Egress, p.Domains, api.InboundProxy); err != nil {
-			return nil, err
-		}
+	if err := s.recordIsolation(environment, id, p.Egress, p.Domains); err != nil {
+		return nil, err
 	}
 	if err := s.dropOtherLogins(ctx, w, id, p.Credentials); err != nil {
 		return nil, err
@@ -1017,10 +1038,7 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 	if err := s.applyUserLayer(ctx, w, id, p.Credentials); err != nil {
 		return nil, err
 	}
-	repos, _, err := s.checkoutRepos(environment.ID, v.Commits)
-	if err != nil {
-		return nil, err
-	}
+	repos, _ := checkoutRepos(environment, v.Commits)
 	b.Branch, b.Base, err = s.templateBranches(ctx, w, id, repos, p, stderr)
 	return b, err
 }
@@ -1093,26 +1111,20 @@ func (s *Server) forkEnvironment(ctx context.Context, p api.ForkParams, liveSour
 		if err := s.checkCleanDisk(v.Box, fmt.Sprintf("template v%d of %s", v.Version, environment.Slug)); err != nil {
 			return api.Box{}, err
 		}
-		if p.Egress == "" {
-			if p.Egress, p.Domains, err = s.isolatedNetwork(environment, v.Version); err != nil {
-				return api.Box{}, err
-			}
-		}
+	}
+	if err := s.isolateFork(environment, v.Version, &p); err != nil {
+		return api.Box{}, err
 	}
 	if err := s.forkLogins(v.Box, p.Credentials); err != nil {
 		return api.Box{}, err
 	}
-	repos, skipped, err := s.checkoutRepos(p.Environment, v.Commits)
-	if err != nil {
-		return api.Box{}, err
-	}
+	repos, skipped := checkoutRepos(environment, v.Commits)
 	if len(repos) == 0 || repos[0].Path != api.RootPath {
-		slug := strings.Join(s.environmentSlugs([]string{p.Environment}), "")
 		if liveSource.ID != "" {
-			return api.Box{}, rpc.Errorf(rpc.Invalid, "%s has no Git repository at %q to copy work from: fork %s's disk instead (--from %s)", slug, api.RootPath, liveSource.ID, liveSource.ID)
+			return api.Box{}, rpc.Errorf(rpc.Invalid, "%s has no Git repository at %q to copy work from: fork %s's disk instead (--from %s)", environment.Slug, api.RootPath, liveSource.ID, liveSource.ID)
 		}
 		if p.Branch != "" || p.Base != "" {
-			return api.Box{}, rpc.Errorf(rpc.Invalid, "%s has no Git repository at %q to check out a branch in", slug, api.RootPath)
+			return api.Box{}, rpc.Errorf(rpc.Invalid, "%s has no Git repository at %q to check out a branch in", environment.Slug, api.RootPath)
 		}
 	}
 	for _, r := range skipped {
@@ -1145,7 +1157,9 @@ func (s *Server) forkEnvironment(ctx context.Context, p api.ForkParams, liveSour
 		s.refreshTemplate(ctx, p.Environment, v.Version)
 	}
 	// Until it's on its branch, a box is no use.
-	if err := s.finish(ctx, b.ID, api.BoxFork, func() error { return s.finishFork(ctx, w, &b, p, v, repos, uid, work, liveSource.Base, stdout, stderr) }); err != nil {
+	if err := s.finish(ctx, b.ID, api.BoxFork, func() error {
+		return s.finishFork(ctx, w, environment, &b, p, v, repos, uid, work, liveSource.Base, stdout, stderr)
+	}); err != nil {
 		return api.Box{}, err
 	}
 	unpin()
@@ -1165,19 +1179,17 @@ fi`, "bash", recipeScript(cmp.Or(meta.recipeSource, environment.RecipeSource), "
 	return b, nil
 }
 
-func (s *Server) finishFork(ctx context.Context, w *workerConn, b *api.Box, p api.ForkParams, v api.Template, repos []api.EnvironmentRepo, uid string, work *os.File, liveBase string, stdout, stderr io.Writer) error {
-	from, err := s.store.meta(v.Box)
+func (s *Server) finishFork(ctx context.Context, w *workerConn, environment api.Environment, b *api.Box, p api.ForkParams, v api.Template, repos []api.EnvironmentRepo, uid string, work *os.File, liveBase string, stdout, stderr io.Writer) error {
+	m, err := s.store.meta(v.Box)
 	if err != nil {
 		return err
 	}
-	isolated := s.isolatedEnvironment(p.Environment)
-	if err := s.store.putMeta(b.ID, boxMeta{environment: p.Environment, commits: v.Commits, recipeDigest: v.RecipeDigest, configVersion: v.ConfigVersion, version: v.Version, uid: uid, secrets: v.Secrets, recipeSource: from.recipeSource, isolated: isolated}); err != nil {
+	m.environment, m.kind, m.version, m.uid, m.isolated = environment.ID, api.BoxWork, v.Version, uid, environment.Isolated
+	if err := s.store.putMeta(b.ID, m); err != nil {
 		return err
 	}
-	if isolated {
-		if err := s.store.setBoxNetwork(b.ID, p.Egress, p.Domains, api.InboundProxy); err != nil {
-			return err
-		}
+	if err := s.recordIsolation(environment, b.ID, p.Egress, p.Domains); err != nil {
+		return err
 	}
 	if err := s.linkPath(ctx, w, b.ID, p.Path, stderr); err != nil {
 		return err
@@ -1199,7 +1211,7 @@ func (s *Server) finishFork(ctx context.Context, w *workerConn, b *api.Box, p ap
 			step(stdout, "your changes")
 			b.Branch, b.Base, err = s.takeOverBranch(ctx, w, b.ID, p, stderr)
 		default:
-			b.Branch, b.Base, err = s.checkoutBranch(ctx, w, b.ID, "hutch/"+b.ID, p.Base, stderr)
+			b.Branch, b.Base, err = s.checkoutBranch(ctx, w, b.ID, "hutch/"+b.ID, cmp.Or(p.Base, r.Ref), stderr)
 		}
 		if err != nil {
 			if r.Path != api.RootPath {
@@ -1231,12 +1243,8 @@ func (s *Server) forkEnvironmentBox(ctx context.Context, w *workerConn, src api.
 	if err != nil && rpc.KindOf(err) != rpc.NotFound {
 		return api.Box{}, err
 	}
-	if environment.Isolated {
-		if p.Egress == "" {
-			if p.Egress, p.Domains, err = s.isolatedNetwork(environment, m.version); err != nil {
-				return api.Box{}, err
-			}
-		}
+	if err := s.isolateFork(environment, m.version, &p); err != nil {
+		return api.Box{}, err
 	}
 	s.hostEnvironment(ctx, w, src.Environment)
 	uid := "b-" + randomHex(8)
@@ -1250,13 +1258,12 @@ func (s *Server) forkEnvironmentBox(ctx context.Context, w *workerConn, src api.
 		path = src.Path
 	}
 	err = s.finish(ctx, b.ID, api.BoxFork, func() error {
-		if err := s.store.putMeta(b.ID, boxMeta{environment: src.Environment, commits: m.commits, recipeDigest: m.recipeDigest, configVersion: m.configVersion, version: m.version, uid: uid, secrets: m.secrets, recipeSource: m.recipeSource, isolated: environment.Isolated}); err != nil {
+		m.uid, m.isolated = uid, environment.Isolated
+		if err := s.store.putMeta(b.ID, m); err != nil {
 			return err
 		}
-		if environment.Isolated {
-			if err := s.store.setBoxNetwork(b.ID, p.Egress, p.Domains, api.InboundProxy); err != nil {
-				return err
-			}
+		if err := s.recordIsolation(environment, b.ID, p.Egress, p.Domains); err != nil {
+			return err
 		}
 		if err := s.linkPath(ctx, w, b.ID, path, stderr); err != nil {
 			return err
@@ -1267,10 +1274,7 @@ func (s *Server) forkEnvironmentBox(ctx context.Context, w *workerConn, src api.
 		if err := s.applyUserLayer(ctx, w, b.ID, p.Credentials); err != nil {
 			return err
 		}
-		repos, _, err := s.checkoutRepos(src.Environment, m.commits)
-		if err != nil {
-			return err
-		}
+		repos, _ := checkoutRepos(environment, m.commits)
 		for _, r := range repos {
 			base := ""
 			if r.Path == api.RootPath {
@@ -1305,6 +1309,17 @@ echo "${2:-$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's,^origin/
 		return "", fmt.Errorf("branch %s: %w", branch, err)
 	}
 	return strings.TrimSpace(out.String()), nil
+}
+
+// installSecrets writes the environment's secrets into a box being set up and
+// returns their digest.
+func (s *Server) installSecrets(ctx context.Context, w *workerConn, box string, environment api.Environment, stdout io.Writer) (string, error) {
+	files, digest, err := s.environmentSecretFiles(environment.ID)
+	if err != nil || len(files) == 0 {
+		return digest, err
+	}
+	step(stdout, "environment secrets (%d files)", len(files))
+	return digest, s.writeSecrets(ctx, w, box, files)
 }
 
 // writeSecrets puts environment secrets under /workspace and keeps Git from
@@ -1345,22 +1360,34 @@ func (s *Server) checkoutBranch(ctx context.Context, w *workerConn, box, branch,
 	return branch, base, s.store.setBoxGit(box, branch, base)
 }
 
+// fetchOrigin starts the checkout scripts. Its $1, which it takes off, is set for
+// an isolated box, which may have no network: the origin refs its template was
+// built with have to do.
+const fetchOrigin = `if [ -n "$1" ]; then git fetch -q origin 2>/dev/null || :; else git fetch -q origin; fi
+shift
+`
+
+// offlineArg is $1 of fetchOrigin for box.
+func (s *Server) offlineArg(box string) string {
+	if s.isolatedBox(box) {
+		return "1"
+	}
+	return ""
+}
+
 // checkoutDir puts the checkout at dir on branch, continuing it if it is already
-// on origin, else starting it from base: a branch, or outside /workspace itself
-// a tag or commit too (empty: the default branch). It returns the base.
+// on origin, else starting it from base: a branch, tag or commit (empty: the
+// default branch). It returns the branch its changes are counted against, which is
+// the default one for a base that is no branch.
 func (s *Server) checkoutDir(ctx context.Context, w *workerConn, box, dir, branch, base string, stderr io.Writer) (string, error) {
 	var out bytes.Buffer
-	anyRef := ""
-	if dir != workspace {
-		anyRef = "1"
-	}
-	if err := s.run(ctx, w, box, api.ExecParams{Dir: dir, Argv: []string{"sh", "-ec", `git fetch -q origin
-base="${2:-$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's,^origin/,,')}"
+	if err := s.run(ctx, w, box, api.ExecParams{Dir: dir, Argv: []string{"sh", "-ec", fetchOrigin + `default=$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's,^origin/,,')
+base=${2:-$default}
 from="origin/$base"
-[ -z "$3" ] || git rev-parse -q --verify "refs/remotes/$from" >/dev/null || from=$base
+git rev-parse -q --verify "refs/remotes/$from" >/dev/null || { from=$base; base=$default; }
 git rev-parse -q --verify "refs/remotes/origin/$1" >/dev/null && from="origin/$1"
 git checkout -q --no-track -B "$1" "$from"
-echo "$base"`, "sh", branch, base, anyRef}}, &out, stderr); err != nil {
+echo "$base"`, "sh", s.offlineArg(box), branch, base}}, &out, stderr); err != nil {
 		return "", fmt.Errorf("checkout: %w", err)
 	}
 	return strings.TrimSpace(out.String()), nil
@@ -1542,7 +1569,7 @@ func (s *Server) removeTemplateVersion(ctx context.Context, p api.TemplateRmPara
 	if err != nil {
 		return err
 	}
-	name := strings.Join(s.environmentSlugs([]string{ref}), "")
+	name := s.environmentSlug(ref)
 	p.Environment = ref
 	if !s.gate.enter() {
 		return rpc.Errorf(rpc.Unavailable, "this machine is handing the lead to another: try again in a minute")

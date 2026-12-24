@@ -1,7 +1,6 @@
 package server
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -302,6 +301,9 @@ func (s *Server) runGit(ctx context.Context, id, script string, stdin []byte, ar
 		status := http.StatusUnprocessableEntity
 		if res.ExitCode == wsExitNoWorkspace || strings.Contains(msg, "not a git repository") {
 			status = http.StatusNotFound
+			if checkoutOf(ctx) == "" {
+				msg = "there is no Git repository at /workspace in this box"
+			}
 		}
 		return res, &gitError{status: status, msg: msg}
 	}
@@ -501,7 +503,6 @@ type gitActionHTTPResponse struct {
 }
 
 type gitActionRequest struct {
-	Repo    string   `json:"repo,omitempty"`
 	Paths   []string `json:"paths"`
 	All     bool     `json:"all"`
 	Message string   `json:"message"`
@@ -1063,7 +1064,7 @@ type cachedPR struct {
 // prCacheKey names a box's answer for a branch of the request's repository:
 // repositories of one box have branches of the same names.
 func prCacheKey(ctx context.Context, box, branch string) string {
-	return box + "\x00" + cmp.Or(worktreeOf(ctx), repoOf(ctx)) + "\x00" + branch
+	return box + "\x00" + checkoutOf(ctx) + "\x00" + branch
 }
 
 // forgetPR drops a box's remembered PR answers (after a push or a new PR).
@@ -1281,7 +1282,7 @@ func (s *Server) httpGitBlob(w http.ResponseWriter, r *http.Request, _ *api.APIT
 	}
 	var data []byte
 	if rev == "worktree" {
-		abs, rel, perr := workspacePath(path.Join(cmp.Or(worktreeOf(r.Context()), repoOf(r.Context())), p))
+		abs, rel, perr := workspacePath(path.Join(checkoutOf(r.Context()), p))
 		if perr != nil {
 			writeJSONError(w, http.StatusBadRequest, perr.Error())
 			return
@@ -1421,7 +1422,7 @@ func (s *Server) httpGitText(w http.ResponseWriter, r *http.Request, _ *api.APIT
 	}
 	var data []byte
 	if rev == "worktree" {
-		abs, rel, perr := workspacePath(path.Join(cmp.Or(worktreeOf(r.Context()), repoOf(r.Context())), p))
+		abs, rel, perr := workspacePath(path.Join(checkoutOf(r.Context()), p))
 		if perr != nil {
 			writeJSONError(w, http.StatusBadRequest, perr.Error())
 			return
@@ -1468,7 +1469,6 @@ type gitApplyHTTPResponse struct {
 }
 
 type gitApplyRequest struct {
-	Repo  string `json:"repo,omitempty"`
 	Patch string `json:"patch"`
 	// Target is "index" (stage or unstage) or "worktree" (discard).
 	Target  string `json:"target"`

@@ -45,7 +45,7 @@ export function DataTable({
   empty?: ReactNode;
   children?: ReactNode;
 }) {
-  const wrapper = `overflow-x-auto ${bordered ? "rounded-[2px] bg-surface" : ""} ${className}`.trim();
+  const wrapper = `relative overflow-x-auto ${bordered ? "rounded-[2px] bg-surface" : ""} ${className}`.trim();
   return (
     <div className={wrapper}>
       <table className={`w-full border-collapse text-left ${DENSITY[density]}`}>

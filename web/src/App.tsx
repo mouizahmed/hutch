@@ -19,7 +19,6 @@ import {
 } from "./components/PixelIcons";
 import {
   api,
-  createEnvironmentBody,
   APIError,
   type Box,
   type OperationInfo,
@@ -54,16 +53,11 @@ import {
   RestoreSnapshotModal,
   ShortcutsModal,
 } from "./components/Modals";
-import { SETUP_SCRIPT } from "./components/SetupScript";
+import { AddEnvironmentModal } from "./components/AddEnvironmentModal";
 import { PromptDrawer } from "./components/PromptDrawer";
 import { parseLocation, routeToPath, type Route } from "./lib/routes";
-import {
-  AddEnvironmentModal,
-  OperationLogDrawer,
-  EnvironmentDetailPage,
-  EnvironmentsPage,
-  type ActiveOperation,
-} from "./components/EnvironmentsView";
+import { EnvironmentDetailPage, EnvironmentsPage } from "./components/EnvironmentsView";
+import { OperationLogDrawer, type ActiveOperation } from "./components/OperationLog";
 import {
   AgentsPage,
   APIKeysPage,
@@ -74,7 +68,8 @@ import {
   SnapshotsPage,
   type EventRow,
 } from "./components/SecondaryPages";
-import { EnvironmentNames } from "./lib/environmentNames";
+import { Environments } from "./lib/environmentNames";
+import { createEnvironmentBody, environmentURL } from "./lib/environments";
 
 type Overlay =
   | { kind: "createBox"; environment?: string | undefined }
@@ -202,7 +197,7 @@ export function App() {
   // The first fleet load has come back, so an empty list means there are none.
   const [fleetLoaded, setFleetLoaded] = useState(false);
   const [environments, setEnvironments] = useState<Environment[]>([]);
-  const environmentNames = useMemo(() => new Map(environments.map((e) => [e.id, e.slug])), [environments]);
+  const environmentsByID = useMemo(() => new Map(environments.map((e) => [e.id, e])), [environments]);
   const [sseLive, setSseLive] = useState(false);
   const [eventsPaused, setEventsPaused] = useState(false);
   const [eventLog, setEventLog] = useState<EventRow[]>([]);
@@ -795,7 +790,7 @@ export function App() {
       b.id.toLowerCase().includes(q) ||
       (b.branch ?? "").toLowerCase().includes(q) ||
       (b.machine ?? "").toLowerCase().includes(q) ||
-      (environmentNames.get(b.environment ?? "") ?? "").toLowerCase().includes(q)
+      (environmentsByID.get(b.environment ?? "")?.slug ?? "").toLowerCase().includes(q)
     );
   });
 
@@ -953,7 +948,7 @@ export function App() {
   );
 
   return (
-    <EnvironmentNames.Provider value={environmentNames}>
+    <Environments.Provider value={environmentsByID}>
     <div className="grid min-h-dvh grid-cols-1 bg-bg text-ink md:grid-cols-[248px_minmax(0,1fr)]">
       {/* Desktop full-height sticky sidebar */}
       <aside className="sticky top-0 hidden h-dvh overflow-y-auto border-r border-line bg-side pt-6 md:block">
@@ -1112,7 +1107,7 @@ export function App() {
           {/* Git sub-page */}
           {route.page === "git" && activeBox && (
             <GitView
-              key={`${activeBox.id}:${route.wt ?? ""}`}
+              key={activeBox.id}
               box={activeBox}
               wt={route.wt}
               onWorktree={(wt) => navigate({ page: "git", id: activeBox.id, wt })}
@@ -1184,7 +1179,6 @@ export function App() {
             <EnvironmentsPage
               loaded={fleetLoaded}
               environments={environments}
-              boxes={boxes}
               onAddEnvironment={() => setOverlay({ kind: "addEnvironment" })}
               onOpenEnvironment={(pid) => navigate({ page: "environment", id: pid })}
               onNewBoxForEnvironment={(pid) => {
@@ -1313,61 +1307,40 @@ export function App() {
 
       {overlay?.kind === "addEnvironment" && (
         <AddEnvironmentModal
+          environments={environments}
           onClose={close}
-          onStartCreate={async ({ secret, setup, ...req }) => {
-            // Secrets need the environment to exist, and they and the setup script
-            // must be there for the first build: register, save them, then build.
+          onStartCreate={async ({ secret, ...req }) => {
+            const build = req.mode === "build_snapshot" ? "template-snapshot" : "template-box";
             let id = "";
-            let pull = "";
-            if (secret || setup) {
-              id = (await api.createEnvironment({ ...req, mode: "register" })).environment.id;
-              let what = "secret";
-              try {
-                if (secret) await api.upsertEnvironmentSecret({ environment: id, mode: 0o600, ...secret });
-                what = "setup script";
-                if (setup) {
-                  const res = await api.saveRecipeFile({ repo: req.repo, path: SETUP_SCRIPT, text: setup, branch: req.ref });
-                  req.ref = res.branch;
-                  pull = res.pull_request ?? res.note ?? "";
-                }
-              } catch (e) {
+            // A secret needs the environment to exist, and to be there for its first build.
+            if (secret || req.mode === "register") {
+              const { environment } = await api.createEnvironment({ ...req, mode: "register" });
+              id = environment.id;
+              let failed = "";
+              if (secret) {
+                await api.upsertEnvironmentSecret({ environment: id, ...secret }).catch((e: unknown) => {
+                  failed = `, but its secret wasn't saved, so nothing was built: ${errText(e)}`;
+                });
+              }
+              if (failed || req.mode === "register") {
                 close();
                 await loadFleet();
-                notify(`Registered ${req.repo}, but its ${what} wasn't saved, so nothing was built: ${errText(e)}`);
+                notify(`Added ${environment.slug}${failed || (environment.github_note ? `: ${environment.github_note}` : "")}`);
                 navigate({ page: "environment", id });
                 return;
               }
-            }
-            if (req.mode === "register") {
-              if (id) {
-                close();
-                await loadFleet();
-                notify(`Registered ${req.repo}${pull ? `. Setup script: ${pull}` : ""}`);
-                navigate({ page: "environment", id });
-                return;
-              }
-              const res = await api.createEnvironment(req);
-              close();
-              await loadFleet();
-              notify(`Registered ${res.environment.slug}${res.environment.github_note ? `: ${res.environment.github_note}` : ""}`);
-              navigate({ page: "environment", id: res.environment.id });
-              return;
             }
             close();
+            const { ref, refs, vcpus, mem_mib, disk_gb, image } = req;
             runStreamingOp(
-              req.mode === "build_snapshot" ? "Add environment · build & snapshot" : "Add environment · boot template box",
-              pull ? `${req.repo} · setup script: ${pull}` : req.repo,
-              !id ? "/v1/environments" : `/v1/environments/${encodeURIComponent(id)}/${req.mode === "build_snapshot" ? "template-snapshot" : "template-box"}`,
-              !id
-                ? createEnvironmentBody(req)
-                : { ref: req.ref, vcpus: req.vcpus, mem_mib: req.mem_mib, disk_gb: req.disk_gb, image: req.image },
+              req.mode === "build_snapshot" ? "Add environment: build & snapshot" : "Add environment: boot template box",
+              req.slug ?? "",
+              id ? environmentURL(id, `/${build}`) : "/v1/environments",
+              id ? { ref, refs, vcpus, mem_mib, disk_gb, image } : { ...createEnvironmentBody(req) },
               {
                 onDone: (ev) => {
                   const done = id || ev.environment?.id;
-                  if (done) {
-                    navigate({ page: "environment", id: done });
-                  }
-                  if (pull) notify(`New boxes run the setup script once it's merged: ${pull}`);
+                  if (done) navigate({ page: "environment", id: done });
                 },
               },
             );
@@ -1481,7 +1454,7 @@ export function App() {
         </div>
       )}
     </div>
-    </EnvironmentNames.Provider>
+    </Environments.Provider>
   );
 }
 

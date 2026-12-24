@@ -33,12 +33,12 @@ func TestNormalizeEnvironmentRepoAndSecretPath(t *testing.T) {
 		"ssh://git@gitlab.com/org/sub/repo.git":   "gitlab.com/org/sub/repo",
 	}
 	for in, want := range valid {
-		got, err := normalizeEnvironmentRepo(in)
+		got, err := normalizeRepo(in)
 		if err != nil {
-			t.Fatalf("normalizeEnvironmentRepo(%q) error = %v", in, err)
+			t.Fatalf("normalizeRepo(%q) error = %v", in, err)
 		}
 		if got != want {
-			t.Fatalf("normalizeEnvironmentRepo(%q) = %q, want %q", in, got, want)
+			t.Fatalf("normalizeRepo(%q) = %q, want %q", in, got, want)
 		}
 	}
 
@@ -54,8 +54,8 @@ func TestNormalizeEnvironmentRepoAndSecretPath(t *testing.T) {
 		"https://github.com/me/my repo",
 	}
 	for _, in := range invalid {
-		if got, err := normalizeEnvironmentRepo(in); err == nil {
-			t.Fatalf("normalizeEnvironmentRepo(%q) = %q, want error", in, got)
+		if got, err := normalizeRepo(in); err == nil {
+			t.Fatalf("normalizeRepo(%q) = %q, want error", in, got)
 		}
 	}
 

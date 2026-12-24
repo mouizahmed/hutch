@@ -41,31 +41,6 @@ func TestWriteSetupPromptMatchesServerRender(t *testing.T) {
 	}
 }
 
-func TestFindEnvironment(t *testing.T) {
-	root := func(repo string) []api.EnvironmentRepo {
-		return []api.EnvironmentRepo{{Repo: repo, Path: api.RootPath}}
-	}
-	ps := []api.Environment{
-		{ID: "env_000000000001", Slug: "app", Repos: root("github.com/acme/app")},
-		{ID: "env_000000000002", Slug: "app-2", Repos: root("github.com/acme/other")},
-		{ID: "env_000000000003", Slug: "sandbox", Repos: root("github.com/acme/other")},
-	}
-	for ref, want := range map[string]string{
-		"env_000000000002":    "app-2",
-		"sandbox":             "sandbox",
-		"github.com/acme/app": "app",
-	} {
-		if got, err := findEnvironment(ps, ref); err != nil || got.Slug != want {
-			t.Errorf("findEnvironment(%q) = %q, %v, want %q", ref, got.Slug, err, want)
-		}
-	}
-	for _, ref := range []string{"nope", "github.com/acme/other"} {
-		if got, err := findEnvironment(ps, ref); err == nil {
-			t.Errorf("findEnvironment(%q) = %q, want an error", ref, got.Slug)
-		}
-	}
-}
-
 func runGitTest(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
@@ -121,9 +96,6 @@ func initTemplateTestRepos(t *testing.T, initialFiles map[string]string) (remote
 func templateBoxSession(t *testing.T, environment, boxID, boxDir string) *yamux.Session {
 	t.Helper()
 	mux := rpc.Mux{
-		api.EnvironmentList: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
-			return []api.Environment{}, nil
-		},
 		api.BoxList: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
 			return []api.Box{{
 				ID:          boxID,

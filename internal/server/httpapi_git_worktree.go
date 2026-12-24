@@ -1,11 +1,9 @@
 package server
 
 import (
-	"bytes"
+	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"path"
 	"strconv"
@@ -21,8 +19,8 @@ import (
 // too, so two agents in one box can work on two branches with one set of
 // services and caches.
 //
-// A box with several repositories takes ?repo=<path> (or "repo" in a POST
-// body) for which one; without it, the one at /workspace, else the first.
+// A box with several repositories takes ?repo=<path> for which one; without it,
+// the one at /workspace, else the first.
 
 const worktreesDir = ".hutch/worktrees"
 
@@ -41,6 +39,9 @@ func repoOf(ctx context.Context) string {
 	repo, _ := ctx.Value(repoKey{}).(string)
 	return repo
 }
+
+// checkoutOf is the folder under /workspace a Git request works in.
+func checkoutOf(ctx context.Context) string { return cmp.Or(worktreeOf(ctx), repoOf(ctx)) }
 
 // worktreeArgv runs argv with $HUTCH_WT and $HUTCH_REPO set as the request
 // names them; gitCd reads them.
@@ -89,9 +90,6 @@ func (s *Server) gitAuth(scope string, fn authedHandler) http.HandlerFunc {
 			return
 		}
 		raw := r.URL.Query().Get("repo")
-		if raw == "" && r.Method == http.MethodPost {
-			raw = bodyRepo(r)
-		}
 		repo, err := folderParam("repo", raw)
 		if err != nil {
 			writeJSONError(w, http.StatusBadRequest, err.Error())
@@ -99,10 +97,8 @@ func (s *Server) gitAuth(scope string, fn authedHandler) http.HandlerFunc {
 		}
 		// A box without a repository at /workspace works in its first.
 		if raw == "" && wt == "" {
-			if m, err := s.store.meta(r.PathValue("id")); err == nil && m.environment != "" {
-				if repos, _, err := s.checkoutRepos(m.environment, m.commits); err == nil && len(repos) > 0 && repos[0].Path != api.RootPath {
-					repo = repos[0].Path
-				}
+			if repos := s.boxRepos(r.PathValue("id")); len(repos) > 0 && repos[0].Path != api.RootPath {
+				repo = repos[0].Path
 			}
 		}
 		ctx := context.WithValue(r.Context(), worktreeKey{}, wt)
@@ -110,18 +106,18 @@ func (s *Server) gitAuth(scope string, fn authedHandler) http.HandlerFunc {
 	})
 }
 
-// bodyRepo is the "repo" of a JSON request body, which is left to be read again.
-func bodyRepo(r *http.Request) string {
-	data, err := io.ReadAll(io.LimitReader(r.Body, maxHTTPJSONBodyBytes+1))
-	r.Body.Close()
-	r.Body = io.NopCloser(bytes.NewReader(data))
-	var v struct {
-		Repo string `json:"repo"`
+// boxRepos is the repositories box id has checked out, the root one first.
+func (s *Server) boxRepos(id string) []api.EnvironmentRepo {
+	m, err := s.store.meta(id)
+	if err != nil {
+		return nil
 	}
-	if err != nil || json.Unmarshal(data, &v) != nil {
-		return ""
+	e, err := s.store.environment(m.environment)
+	if err != nil {
+		return nil
 	}
-	return v.Repo
+	repos, _ := checkoutRepos(e, m.commits)
+	return repos
 }
 
 type gitWorktree struct {
@@ -294,7 +290,6 @@ type gitWorktreesHTTPResponse struct {
 }
 
 type worktreeAddRequest struct {
-	Repo   string `json:"repo,omitempty"`
 	Branch string `json:"branch"`
 	// Create makes Branch, starting at From (a branch or commit; default HEAD).
 	Create bool   `json:"create"`
@@ -337,7 +332,6 @@ func (s *Server) httpGitWorktreeAdd(w http.ResponseWriter, r *http.Request, _ *a
 }
 
 type worktreeRemoveRequest struct {
-	Repo string `json:"repo,omitempty"`
 	Path string `json:"path"`
 	// Force removes it even with uncommitted changes, which are lost.
 	Force bool `json:"force"`

@@ -68,19 +68,12 @@ func changedFingerprints(first, next map[string]string) []string {
 }
 
 func (s *Server) doctorTemplate(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
-	var p api.TemplateParams
-	if err := rpc.Decode(params, &p); err != nil {
-		return nil, err
-	}
-	environment, err := s.store.environment(p.Environment)
+	environment, p, err := s.templateParams(params)
 	if err != nil {
 		return nil, err
 	}
 	if len(p.Commits) == 0 && len(environment.Repos) > 0 || p.BuildTimeout <= 0 {
 		return nil, fmt.Errorf("doctor needs a committed recipe and a build timeout")
-	}
-	if err := s.storedRecipe(environment, &p); err != nil {
-		return nil, err
 	}
 	set := s.adapters()
 	cfg, err := s.settings()

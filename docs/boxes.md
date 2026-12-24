@@ -1,35 +1,35 @@
 # Boxes and terminals
 
-A box is one agent's computer: a copy of the project's template with its own files, processes, services, and branch. This page covers making boxes, working in their terminals, and sleeping, moving, resizing, and removing them. Most of it is also in [the web console](console.md).
+A box is one agent's computer: a copy of the environment's template with its own files, processes, services, and branch. This page covers making boxes, working in their terminals, and sleeping, moving, resizing, and removing them. Most of it is also in [the web console](console.md).
 
 ## Make a box
 
-In a checkout of a project with a template:
+In a checkout of an environment's repository, once it has a template:
 
 ```sh
 hutch new "Fix the flaky login test"
 ```
 
-The box is a copy of the newest template version, on a new branch `hutch/<box>` from the project's default branch (or `base` in `hutch.toml`). The agent starts in `/workspace` with your prompt. Boxes get a generated name like `quiet-fox` unless you give one with `--name`.
+The box is a copy of the newest template version, on a new branch `hutch/<box>` from the repository's default branch (or `base` in `hutch.toml`). The agent starts in `/workspace` with your prompt. Boxes get a generated name like `quiet-fox` unless you give one with `--name`.
 
 | Flag | |
 | --- | --- |
-| `--agent codex` | Run this agent instead of the project's `default_agent` or the credential profile's default agent. |
+| `--agent codex` | Run this agent instead of the environment's `default_agent` or the credential profile's default agent. |
 | `--model opus` | The agent's model, in the agent's own names, instead of the credential profile's for that agent. |
-| `--profile work` | Take this [credential profile](agents.md#credential-profiles)'s logins, default agent and model, instead of the project's or the default one. |
+| `--profile work` | Take this [credential profile](agents.md#credential-profiles)'s logins, default agent and model, instead of the environment's or the default one. |
 | `--cmd bash` | Run any command instead of an agent. |
 | `--on <machine>` | Start it on this machine; it waits there while that machine is full. |
 | `--from <box>` | Copy a sleeping box instead of the template: its files and checkout as they are, on its machine. |
 | `--ttl 2h` | Remove the box after this long, running or asleep, with its snapshots; `hutch ls` shows when. Unpushed work goes with it. |
 | `--dry-run` | Say which template, logins, and network access the box would get, and start nothing. |
 
-Outside a project, or with `--image base`, a box boots from an image instead of a template: no checkout, nothing installed beyond the image. Such a box has no agent CLIs either: requesting one tells you it's missing and keeps the box so you can start a shell with `--cmd bash`:
+Outside an environment, or with `--image base`, a box boots from an image instead of a template: no checkout, nothing installed beyond the image. Such a box has no agent CLIs either: requesting one tells you it's missing and keeps the box so you can start a shell with `--cmd bash`:
 
 ```sh
 hutch new --image base --cpus 1 --mem 1024 --cmd bash --name scratch
 ```
 
-A box outside a project is backed up, moved and restored like any other. Its snapshots are sealed with a key of its own instead of a project's, so a machine hosting it can't read another box's. Boxes made by an older Hutch are given their place in the bucket the next time they sleep; until then they can't move, and are lost with their machine.
+A box outside an environment is backed up, moved and restored like any other. Its snapshots are sealed with a key of its own instead of an environment's, so a machine hosting it can't read another box's. Boxes made by an older Hutch are given their place in the bucket the next time they sleep; until then they can't move, and are lost with their machine.
 
 If the machines are full, or `limits.awake_boxes` (8) boxes are already awake, a new box queues and starts when there's room. `hutch ls` shows why it's waiting.
 
@@ -93,7 +93,7 @@ A warm wake brings back memory too, so programs carry on mid-command; a cold one
 hutch fork <box> [--name <name>] [--branch <branch>] [--on <machine>] [--ttl <duration>]
 ```
 
-A running box is checkpointed and forked with its memory as it is now, so the copy starts running mid-command and the original runs on. A sleeping box is forked from its snapshot. The copy is made on the machine the box is on, and gets the same logins and network policy. In a project it starts a new branch, `hutch/<name>` unless `--branch` names one. `--ttl 2h` removes the copy after that long, as for `hutch new --ttl`; a copy never takes its box's ttl. `--json` prints the new box. `POST /v1/boxes/{id}/fork` and the MCP `hutch_fork_box` tool do the same; `hutch new --from <box>` forks a sleeping box and starts an agent in the copy.
+A running box is checkpointed and forked with its memory as it is now, so the copy starts running mid-command and the original runs on. A sleeping box is forked from its snapshot. The copy is made on the machine the box is on, and gets the same logins and network policy. In an environment it starts a new branch, `hutch/<name>` unless `--branch` names one. `--ttl 2h` removes the copy after that long, as for `hutch new --ttl`; a copy never takes its box's ttl. `--json` prints the new box. `POST /v1/boxes/{id}/fork` and the MCP `hutch_fork_box` tool do the same; `hutch new --from <box>` forks a sleeping box and starts an agent in the copy.
 
 ## Move and resize
 
@@ -119,6 +119,6 @@ This deletes the box and all its snapshots. A box with uncommitted files or unpu
 | | |
 | --- | --- |
 | Branch | `hutch/<box>`, at `/workspace` |
-| Base | The project's default branch, or `base` in `hutch.toml`; `hutch diff` and the task diff compare against it. |
+| Base | The repository's default branch, or `base` in `hutch.toml`; `hutch diff` and the task diff compare against it. |
 | User | `dev`, with passwordless sudo |
 | Network | Outbound internet; inbound only through Hutch, with [forwarded ports and SSH](networking.md) |

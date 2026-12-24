@@ -1,0 +1,43 @@
+import type { ReactNode } from "react";
+import { PixelTrash as Trash2 } from "./PixelIcons";
+
+/** A page's secondary action: an icon and a word, framed on hover. */
+export function ActionButton({
+  icon,
+  danger = false,
+  onClick,
+  children,
+}: {
+  icon: ReactNode;
+  danger?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`inline-flex h-11 shrink-0 items-center gap-1.5 rounded-[2px] border border-transparent px-3 text-ui-body leading-none font-medium text-ink-2 transition-colors [&>svg]:h-6 [&>svg]:w-6 ${
+        danger ? "hover:border-err-line hover:bg-err-bg hover:text-err" : "hover:border-line-2 hover:bg-bg hover:text-ink"
+      }`}
+    >
+      {icon}
+      {children}
+    </button>
+  );
+}
+
+/** The trash button at the end of a row. label says what it removes. */
+export function RemoveButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      title={label}
+      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-err-line hover:bg-err-bg hover:text-err"
+    >
+      <Trash2 className="h-6 w-6" />
+    </button>
+  );
+}

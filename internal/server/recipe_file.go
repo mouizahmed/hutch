@@ -77,14 +77,13 @@ type githubRepoAs struct {
 	branch  string // its default branch
 }
 
-// reachRepo picks the account to reach a repository as: login, else the
-// environment's own, else for a repository that's no environment the first that can
-// push to it, or see it.
-func (s *Server) reachRepo(ctx context.Context, environment, login string) (githubRepoAs, error) {
+// reachRepo picks the account to reach a repository as: login, else that of an
+// environment it's the root of, else the first that can push to it, or see it.
+func (s *Server) reachRepo(ctx context.Context, repo, login string) (githubRepoAs, error) {
 	none := githubRepoAs{}
-	repo, ok := githubRepo(environment)
+	full, ok := githubRepo(repo)
 	if !ok {
-		return none, rpc.Errorf(rpc.Invalid, "%s isn't on github.com", environment)
+		return none, rpc.Errorf(rpc.Invalid, "%s isn't on github.com", repo)
 	}
 	c, err := s.githubAccounts()
 	if err != nil {
@@ -97,7 +96,7 @@ func (s *Server) reachRepo(ctx context.Context, environment, login string) (gith
 			return none, err
 		}
 		accounts = []githubAccount{*a}
-	} else if ids, err := s.store.environmentsWithRoot(environment); err != nil {
+	} else if ids, err := s.store.environmentsWithRoot(repo); err != nil {
 		return none, err
 	} else if len(ids) > 0 {
 		var a *githubAccount
@@ -109,15 +108,15 @@ func (s *Server) reachRepo(ctx context.Context, environment, login string) (gith
 			}
 		}
 		if a == nil {
-			return none, rpc.Errorf(rpc.Invalid, "%s has no GitHub account; choose one with hutch env github <account>", environment)
+			return none, rpc.Errorf(rpc.Invalid, "%s has no GitHub account; choose one with hutch env github <account>", repo)
 		}
 		accounts = []githubAccount{*a}
 	}
-	owner, name, _ := strings.Cut(repo, "/")
+	owner, name, _ := strings.Cut(full, "/")
 	best := none
 	var failed error
 	for _, a := range accounts {
-		access, branch, err := githubRepoInfo(ctx, a.Secret.Real, repo)
+		access, branch, err := githubRepoInfo(ctx, a.Secret.Real, full)
 		if err != nil {
 			failed = fmt.Errorf("%s couldn't be asked: %w", a.Login, err)
 			continue
@@ -135,62 +134,76 @@ func (s *Server) reachRepo(ctx context.Context, environment, login string) (gith
 	if failed != nil {
 		return none, failed
 	}
-	return none, rpc.Errorf(rpc.NotFound, "no signed-in GitHub account can see %s", environment)
+	return none, rpc.Errorf(rpc.NotFound, "no signed-in GitHub account can see %s", repo)
 }
 
 // readRecipeFile reads one file of .hutch/ from a branch ("" for the default).
 func (s *Server) readRecipeFile(ctx context.Context, repo, path, branch, login string) (recipeFileHTTPResponse, error) {
-	environment, err := recipeTarget(repo, path)
+	repo, err := recipeTarget(repo, path)
 	if err != nil {
 		return recipeFileHTTPResponse{}, err
 	}
-	r, err := s.reachRepo(ctx, environment, login)
+	r, err := s.reachRepo(ctx, repo, login)
 	if err != nil {
 		return recipeFileHTTPResponse{}, err
 	}
-	return r.recipeFile(ctx, environment, path, branch)
+	return r.recipeFile(ctx, repo, path, branch)
 }
 
-func recipeTarget(repo, path string) (environment string, err error) {
-	if !slices.Contains(recipeFiles, path) {
-		return "", rpc.Errorf(rpc.Invalid, "path must be one of %s", strings.Join(recipeFiles, ", "))
+// recipeTarget checks path and normalizes repo.
+func recipeTarget(repo, path string) (string, error) {
+	if err := checkRecipeName(path); err != nil {
+		return "", err
 	}
-	if environment, err = normalizeEnvironmentRepo(repo); err != nil {
+	norm, err := normalizeRepo(repo)
+	if err != nil {
 		return "", rpc.Errorf(rpc.Invalid, "%v", err)
 	}
-	return environment, nil
+	return norm, nil
 }
 
-func (r githubRepoAs) recipeFile(ctx context.Context, environment, path, branch string) (recipeFileHTTPResponse, error) {
-	token := r.account.Secret.Real
-	out := recipeFileHTTPResponse{Source: api.RecipeRepo, Repo: environment, Path: path, Branch: branch, Account: r.account.Login, CanPush: r.access == accessPush}
+func checkRecipeName(name string) error {
+	if !slices.Contains(recipeFiles, name) {
+		return rpc.Errorf(rpc.Invalid, "path must be one of %s", strings.Join(recipeFiles, ", "))
+	}
+	return nil
+}
+
+func (r githubRepoAs) recipeFile(ctx context.Context, repo, path, branch string) (recipeFileHTTPResponse, error) {
+	out := recipeFileHTTPResponse{Source: api.RecipeRepo, Repo: repo, Path: path, Branch: branch, Account: r.account.Login, CanPush: r.access == accessPush}
 	if branch == "" {
 		out.Branch = r.branch
 	} else if _, err := r.head(ctx, branch); err != nil {
 		return out, err
 	}
+	var err error
+	out.Text, out.SHA, err = r.recipeText(ctx, path, out.Branch)
+	return out, err
+}
+
+// recipeText reads a file of .hutch/ at ref; text and sha are empty without one.
+func (r githubRepoAs) recipeText(ctx context.Context, path, ref string) (text, sha string, err error) {
 	var file struct {
 		Type    string `json:"type"`
 		SHA     string `json:"sha"`
 		Size    int    `json:"size"`
 		Content string `json:"content"`
 	}
-	status, _, err := githubGet(ctx, token, r.path+"/contents/.hutch/"+path+"?ref="+url.QueryEscape(out.Branch), &file)
+	status, _, err := githubGet(ctx, r.account.Secret.Real, r.path+"/contents/.hutch/"+path+"?ref="+url.QueryEscape(ref), &file)
 	if status == http.StatusNotFound {
-		return out, nil
+		return "", "", nil
 	}
 	if err != nil {
-		return out, err
+		return "", "", err
 	}
 	if file.Type != "file" || file.Size > maxRecipeFileBytes {
-		return out, rpc.Errorf(rpc.Invalid, ".hutch/%s isn't a regular file of at most %d KB", path, maxRecipeFileBytes>>10)
+		return "", "", rpc.Errorf(rpc.Invalid, ".hutch/%s isn't a regular file of at most %d KB", path, maxRecipeFileBytes>>10)
 	}
-	text, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(file.Content, "\n", ""))
+	content, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(file.Content, "\n", ""))
 	if err != nil {
-		return out, errors.New("GitHub's answer can't be read")
+		return "", "", errors.New("GitHub's answer can't be read")
 	}
-	out.Text, out.SHA = string(text), file.SHA
-	return out, nil
+	return string(content), file.SHA, nil
 }
 
 // head is the commit a branch is at.
@@ -216,30 +229,23 @@ func escapeBranch(branch string) string {
 // request unless p.Direct.
 func (s *Server) saveRecipeFile(ctx context.Context, p recipeFileHTTPRequest) (recipeSavedHTTPResponse, error) {
 	out := recipeSavedHTTPResponse{Source: api.RecipeRepo}
-	environment, err := recipeTarget(p.Repo, p.Path)
+	repo, err := recipeTarget(p.Repo, p.Path)
 	if err != nil {
 		return out, err
 	}
-	if strings.TrimSpace(p.Text) == "" {
-		return out, rpc.Errorf(rpc.Invalid, "text is required")
+	if err := checkRecipeContent(p.Path, p.Text); err != nil {
+		return out, err
 	}
-	if len(p.Text) > maxRecipeFileBytes {
-		return out, rpc.Errorf(rpc.Invalid, "text is over %d KB", maxRecipeFileBytes>>10)
-	}
-	r, err := s.reachRepo(ctx, environment, strings.TrimSpace(p.GitHub))
+	r, err := s.pushRepo(ctx, repo, strings.TrimSpace(p.GitHub))
 	if err != nil {
 		return out, err
 	}
-	if r.access != accessPush {
-		return out, rpc.Errorf(rpc.Forbidden, "the GitHub account %s can't push to %s", r.account.Login, environment)
-	}
-	now, err := r.recipeFile(ctx, environment, p.Path, strings.TrimSpace(p.Branch))
+	now, err := r.recipeFile(ctx, repo, p.Path, strings.TrimSpace(p.Branch))
 	if err != nil {
 		return out, err
 	}
-	changed := rpc.Errorf(rpc.Conflict, ".hutch/%s has changed on %s since it was read", p.Path, now.Branch)
 	if now.SHA != p.SHA {
-		return out, changed
+		return out, rpc.Errorf(rpc.Conflict, ".hutch/%s has changed on %s since it was read", p.Path, now.Branch)
 	}
 	if now.SHA != "" && now.Text == p.Text {
 		return out, rpc.Errorf(rpc.Invalid, "nothing changed")
@@ -251,9 +257,8 @@ func (s *Server) saveRecipeFile(ctx context.Context, p recipeFileHTTPRequest) (r
 		if err != nil {
 			return out, err
 		}
-		out.Branch = "hutch/setup-" + randomHex(4)
-		if _, err := githubSend(ctx, token, http.MethodPost, r.path+"/git/refs", map[string]string{"ref": "refs/heads/" + out.Branch, "sha": from}, nil); err != nil {
-			return out, fmt.Errorf("create the branch %s: %w", out.Branch, err)
+		if out.Branch, err = r.newBranch(ctx, from); err != nil {
+			return out, err
 		}
 	}
 	verb := "Update"
@@ -265,10 +270,7 @@ func (s *Server) saveRecipeFile(ctx context.Context, p recipeFileHTTPRequest) (r
 	if now.SHA != "" {
 		commit["sha"] = now.SHA
 	}
-	// As its boxes commit, which hutch github set can change.
-	if a := r.account; a.GitName != "" && a.GitEmail != "" {
-		commit["committer"] = map[string]string{"name": a.GitName, "email": a.GitEmail}
-	}
+	r.signCommit(commit)
 	var done struct {
 		Commit struct {
 			SHA string `json:"sha"`
@@ -288,26 +290,58 @@ func (s *Server) saveRecipeFile(ctx context.Context, p recipeFileHTTPRequest) (r
 	if p.Direct {
 		return out, nil
 	}
-	var pr struct {
-		URL string `json:"html_url"`
-	}
-	if _, err := githubSend(ctx, token, http.MethodPost, r.path+"/pulls", map[string]string{"title": title, "head": out.Branch, "base": now.Branch}, &pr); err != nil {
-		out.Note = fmt.Sprintf("pushed to %s, but its pull request couldn't be opened: %v", out.Branch, err)
-	}
-	out.PullRequest = pr.URL
+	out.PullRequest, out.Note = r.openPull(ctx, title, out.Branch, now.Branch)
 	return out, nil
 }
 
-type environmentBranchesHTTPResponse struct {
+// pushRepo is reachRepo for an account that has to be able to push.
+func (s *Server) pushRepo(ctx context.Context, repo, login string) (githubRepoAs, error) {
+	r, err := s.reachRepo(ctx, repo, login)
+	if err == nil && r.access != accessPush {
+		err = rpc.Errorf(rpc.Forbidden, "the GitHub account %s can't push to %s", r.account.Login, repo)
+	}
+	return r, err
+}
+
+// newBranch makes a branch for a pull request at commit.
+func (r githubRepoAs) newBranch(ctx context.Context, commit string) (string, error) {
+	branch := "hutch/setup-" + randomHex(4)
+	if _, err := githubSend(ctx, r.account.Secret.Real, http.MethodPost, r.path+"/git/refs", map[string]string{"ref": "refs/heads/" + branch, "sha": commit}, nil); err != nil {
+		return "", fmt.Errorf("create the branch %s: %w", branch, err)
+	}
+	return branch, nil
+}
+
+// signCommit has commit made as the account's boxes commit, which hutch github
+// set can change.
+func (r githubRepoAs) signCommit(commit map[string]any) {
+	if a := r.account; a.GitName != "" && a.GitEmail != "" {
+		commit["committer"] = map[string]string{"name": a.GitName, "email": a.GitEmail}
+	}
+}
+
+// openPull opens a pull request from a branch already pushed. note says why
+// there's none if GitHub refuses it: the commit is there all the same.
+func (r githubRepoAs) openPull(ctx context.Context, title, head, base string) (link, note string) {
+	var pr struct {
+		URL string `json:"html_url"`
+	}
+	if _, err := githubSend(ctx, r.account.Secret.Real, http.MethodPost, r.path+"/pulls", map[string]string{"title": title, "head": head, "base": base}, &pr); err != nil {
+		return "", fmt.Sprintf("pushed to %s, but its pull request couldn't be opened: %v", head, err)
+	}
+	return pr.URL, ""
+}
+
+type githubBranchesHTTPResponse struct {
 	Default  string   `json:"default"`
 	Branches []string `json:"branches" doc:"The default branch first, then the others by name; at most 500"`
 	Tags     []string `json:"tags" doc:"At most 100"`
 }
 
-// httpEnvironmentBranches lists a GitHub repository's branches and tags.
-func (s *Server) httpEnvironmentBranches(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+// httpGitHubBranches lists a GitHub repository's branches and tags.
+func (s *Server) httpGitHubBranches(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	q := r.URL.Query()
-	id, err := normalizeEnvironmentRepo(q.Get("repo"))
+	id, err := normalizeRepo(q.Get("repo"))
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
@@ -316,9 +350,9 @@ func (s *Server) httpEnvironmentBranches(w http.ResponseWriter, r *http.Request,
 	writeResult(w, http.StatusOK, out, err)
 }
 
-func (s *Server) branchesOnGitHub(ctx context.Context, environment, login string) (environmentBranchesHTTPResponse, error) {
-	var out environmentBranchesHTTPResponse
-	r, err := s.reachRepo(ctx, environment, login)
+func (s *Server) branchesOnGitHub(ctx context.Context, repo, login string) (githubBranchesHTTPResponse, error) {
+	var out githubBranchesHTTPResponse
+	r, err := s.reachRepo(ctx, repo, login)
 	if err != nil {
 		return out, err
 	}
@@ -370,8 +404,8 @@ func (s *Server) httpRecipeFileSave(w http.ResponseWriter, r *http.Request, _ *a
 
 // checkRecipeContent checks a recipe file that Hutch is to keep.
 func checkRecipeContent(name, text string) error {
-	if !slices.Contains(recipeFiles, name) {
-		return rpc.Errorf(rpc.Invalid, "path must be one of %s", strings.Join(recipeFiles, ", "))
+	if err := checkRecipeName(name); err != nil {
+		return err
 	}
 	if strings.TrimSpace(text) == "" {
 		return rpc.Errorf(rpc.Invalid, "%s is empty", name)
@@ -403,8 +437,8 @@ func (s *Server) environmentRecipeFile(ctx context.Context, e api.Environment, n
 	if e.RecipeSource != api.RecipeHutch {
 		return s.readRecipeFile(ctx, e.RootRepo(), name, branch, e.GitHub)
 	}
-	if !slices.Contains(recipeFiles, name) {
-		return recipeFileHTTPResponse{}, rpc.Errorf(rpc.Invalid, "path must be one of %s", strings.Join(recipeFiles, ", "))
+	if err := checkRecipeName(name); err != nil {
+		return recipeFileHTTPResponse{}, err
 	}
 	content, digest, err := s.store.getRecipeFile(e.ID, name)
 	return recipeFileHTTPResponse{Source: api.RecipeHutch, Path: name, Text: string(content), SHA: digest, CanPush: true}, err
@@ -482,6 +516,31 @@ func (s *Server) repoRecipe(ctx context.Context, e api.Environment, login string
 	return files
 }
 
+// copyRecipe replaces the recipe Hutch keeps for e with the one its repository
+// has. It leaves it alone when there is none there, or GitHub can't show it.
+func (s *Server) copyRecipe(ctx context.Context, e api.Environment) error {
+	names, err := s.recipeOnGitHub(ctx, e.RootRepo(), rootRef(e), e.GitHub)
+	if kind := rpc.KindOf(err); kind == rpc.Invalid || kind == rpc.NotFound || err == nil && len(names) == 0 {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	r, err := s.reachRepo(ctx, e.RootRepo(), e.GitHub)
+	if err != nil {
+		return err
+	}
+	files := map[string][]byte{}
+	for _, name := range names {
+		text, _, err := r.recipeText(ctx, name, cmp.Or(rootRef(e), r.branch))
+		if err != nil {
+			return err
+		}
+		files[name] = []byte(text)
+	}
+	return s.store.replaceRecipe(e.ID, files)
+}
+
 func (s *Server) httpEnvironmentRecipeInfo(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
 	e, ok := s.pathEnvironment(w, r, tok)
 	if !ok {
@@ -550,12 +609,9 @@ func (s *Server) promoteRecipe(ctx context.Context, id string, req recipePromote
 	if len(files) == 0 {
 		return out, rpc.Errorf(rpc.Invalid, "%s has no recipe files to commit", e.Slug)
 	}
-	r, err := s.reachRepo(ctx, e.RootRepo(), e.GitHub)
+	r, err := s.pushRepo(ctx, e.RootRepo(), e.GitHub)
 	if err != nil {
 		return out, err
-	}
-	if r.access != accessPush {
-		return out, rpc.Errorf(rpc.Forbidden, "the GitHub account %s can't push to %s", r.account.Login, e.RootRepo())
 	}
 	base := cmp.Or(strings.TrimSpace(req.Branch), r.branch)
 	head, err := r.head(ctx, base)
@@ -583,9 +639,7 @@ func (s *Server) promoteRecipe(ctx context.Context, id string, req recipePromote
 	}
 	const title = "Add the .hutch/ recipe"
 	body := map[string]any{"message": title, "tree": tree.SHA, "parents": []string{head}}
-	if a := r.account; a.GitName != "" && a.GitEmail != "" {
-		body["committer"] = map[string]string{"name": a.GitName, "email": a.GitEmail}
-	}
+	r.signCommit(body)
 	if _, err := githubSend(ctx, token, http.MethodPost, r.path+"/git/commits", body, &commit); err != nil {
 		return out, fmt.Errorf("commit .hutch/: %w", err)
 	}
@@ -595,17 +649,10 @@ func (s *Server) promoteRecipe(ctx context.Context, id string, req recipePromote
 			return out, rpc.Errorf(rpc.Conflict, "GitHub refused the commit to %s, which may have changed or be protected: %v", base, err)
 		}
 	} else {
-		out.Branch = "hutch/setup-" + randomHex(4)
-		if _, err := githubSend(ctx, token, http.MethodPost, r.path+"/git/refs", map[string]string{"ref": "refs/heads/" + out.Branch, "sha": commit.SHA}, nil); err != nil {
-			return out, fmt.Errorf("create the branch %s: %w", out.Branch, err)
+		if out.Branch, err = r.newBranch(ctx, commit.SHA); err != nil {
+			return out, err
 		}
-		var pr struct {
-			URL string `json:"html_url"`
-		}
-		if _, err := githubSend(ctx, token, http.MethodPost, r.path+"/pulls", map[string]string{"title": title, "head": out.Branch, "base": base}, &pr); err != nil {
-			out.Note = fmt.Sprintf("pushed to %s, but its pull request couldn't be opened: %v", out.Branch, err)
-		}
-		out.PullRequest = pr.URL
+		out.PullRequest, out.Note = r.openPull(ctx, title, out.Branch, base)
 	}
 	e.RecipeSource = api.RecipeRepo
 	if err := s.store.updateEnvironment(e); err != nil {

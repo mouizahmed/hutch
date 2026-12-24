@@ -13,7 +13,7 @@ export const nav: { title: string; pages: { id: string; label: string }[] }[] = 
   {
     title: 'Work with Hutch',
     pages: [
-      { id: 'templates', label: 'Projects and templates' },
+      { id: 'templates', label: 'Environments and templates' },
       { id: 'boxes', label: 'Boxes and terminals' },
       { id: 'console', label: 'The console' },
       { id: 'handoff', label: 'Local and cloud' },

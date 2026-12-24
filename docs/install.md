@@ -56,7 +56,7 @@ Boxes run on a Linux machine you reach over SSH: a VPS, a cloud instance, or a c
 | Linux 6.1 or newer, with systemd | `hutchd` runs as a systemd service. |
 | `ssh <ssh-host>` with a key, and passwordless sudo | Setup and upgrades run over SSH. |
 | A blank disk, or at least 20 GB free for an image file | `/var/lib/hutch` must be XFS with reflink; setup formats a blank disk of 20 GB or more or creates an image file, and asks first. It never picks a cloud VM's temporary disk (Azure local NVMe or resource disk, AWS instance store, GCP local SSD), which the cloud erases when the VM stops; `--disk` can name one after a warning. |
-| About 8 GB of memory to start | Each awake box reserves its size; leave room for your projects and their snapshots. |
+| About 8 GB of memory to start | Each awake box reserves its size; leave room for your environments and their snapshots. |
 
 An Ubuntu machine with `apt` is the simplest path.
 
@@ -83,7 +83,7 @@ It upgrades the lead, then every worker. Running boxes keep running.
 A box runs the `hutch-guest` (its init) it started with, so a guest fix reaches a box only when it starts without its memory:
 
 - A new box from the default template gets the machine's guest, since the upgrade rebuilds that template.
-- A new box from a project template gets it when the template's snapshot holds an older guest protocol than the machine's. It cold boots from the template's disk instead of restoring its memory, which takes longer, and its `.hutch/services` start fresh. The first such box also starts Hutch re-snapshotting the template in the background: a box forked from the newest version, with the machine's guest and its services up, becomes the next version, with the same commit and secrets (`hutch template versions` lists it). Boxes after that start warm. The template box, and any changes in it, are left alone. A guest fix that keeps the protocol reaches project boxes only after `hutch template snapshot`.
+- A new box from an environment's template gets it when the template's snapshot holds an older guest protocol than the machine's. It cold boots from the template's disk instead of restoring its memory, which takes longer, and its `.hutch/services` start fresh. The first such box also starts Hutch re-snapshotting the template in the background: a box forked from the newest version, with the machine's guest and its services up, becomes the next version, with the same commit and secrets (`hutch template versions` lists it). Boxes after that start warm. The template box, and any changes in it, are left alone. A guest fix that keeps the protocol reaches environment boxes only after `hutch template snapshot`.
 - Any other box gets it at its next cold boot: when it's archived and woken, or resized. Waking from a memory snapshot, or forking a box that isn't a template, keeps its processes and its guest.
 
 ## Building from source

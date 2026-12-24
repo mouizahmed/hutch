@@ -77,6 +77,9 @@ func (s *Server) secretsPut(ctx context.Context, params json.RawMessage, _ *rpc.
 	}
 	k, aad := s.secretsKey(p.Environment)
 	sealed := k.Seal(aad, plain)
-	digest := api.SecretsDigest(p.Files)
-	return api.Secrets{Environment: p.Environment, Digest: digest}, s.store.putEnvironmentSecrets(p.Environment, digest, sealed)
+	res := api.Secrets{Environment: p.Environment, Digest: api.SecretsDigest(p.Files)}
+	if e.Isolated && len(p.Files) > 0 {
+		res.Warning = "this environment is isolated, but the code in its boxes can read these files: don't store anything you wouldn't give that code"
+	}
+	return res, s.store.putEnvironmentSecrets(p.Environment, res.Digest, sealed)
 }

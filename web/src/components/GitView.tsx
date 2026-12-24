@@ -18,6 +18,8 @@ import {
 } from "./PixelIcons";
 import { agentLabel } from "./ConsoleDrawer";
 import { OpenPRModal } from "./BoxOps";
+import { useEnvironments } from "../lib/environmentNames";
+import { gitRepoPaths, workspacePath } from "../lib/environments";
 import { DiffViewer, type FileVersions } from "./DiffViewer";
 import { PixelSelect } from "./PixelSelect";
 import { FileInspector, type InspectView } from "./FileInspector";
@@ -101,22 +103,74 @@ function letterColor(c: string): string {
 }
 
 
-export function GitView({ box, wt, onWorktree, onStartThread, onBack, onWake, onNotify }: GitViewProps) {
+/** The Git page of a box: with several repositories, one at a time. */
+export function GitView(props: GitViewProps) {
+  const environment = useEnvironments().get(props.box.environment ?? "");
+  const [picked, setPicked] = useState<string>();
+  const [reported, setReported] = useState<string[]>();
+  const paths = gitRepoPaths(reported, environment);
+  // Unpicked is hutchd's default, /workspace; side-by-side layouts have none there.
+  const repoPath = picked ?? (paths.length > 0 && !paths.includes(".") ? paths[0] : undefined);
+  const selector =
+    paths.length > 1 ? (
+      <PixelSelect
+        ariaLabel="Repository"
+        value={repoPath ?? "."}
+        onChange={(path) => {
+          setPicked(path);
+          // A worktree belongs to the repository it was opened from.
+          if (props.wt) props.onWorktree(undefined);
+        }}
+        options={paths.map((p) => ({ value: p, label: workspacePath(p) }))}
+        className="max-w-[240px] shrink-0"
+      />
+    ) : null;
+  return (
+    <GitCheckout
+      key={`${repoPath ?? ""}:${props.wt ?? ""}`}
+      {...props}
+      repoPath={repoPath === "." ? undefined : repoPath}
+      selector={selector}
+      onRepos={setReported}
+    />
+  );
+}
+
+function GitCheckout({
+  box,
+  wt,
+  onWorktree,
+  onStartThread,
+  onBack,
+  onWake,
+  onNotify,
+  repoPath,
+  selector,
+  onRepos,
+}: GitViewProps & {
+  repoPath: string | undefined;
+  selector: React.ReactNode;
+  onRepos: (repos: string[]) => void;
+}) {
   // What its credential profile is signed in to.
   const agents = useProfileAgents(box.profile);
-  // Every git call goes to this checkout: the box's main one, or a worktree.
-  const repo = useMemo<GitRepo>(() => (wt ? { box: box.id, wt } : box.id), [box.id, wt]);
+  // Every git call goes to this checkout: a repository's main one, or a worktree.
+  const main = useMemo<GitRepo>(() => (repoPath ? { box: box.id, repo: repoPath } : box.id), [box.id, repoPath]);
+  const repo = useMemo<GitRepo>(
+    () => (wt || repoPath ? { box: box.id, wt, repo: repoPath } : box.id),
+    [box.id, wt, repoPath],
+  );
   const [worktrees, setWorktrees] = useState<GitWorktree[] | null>(null);
   const loadWorktrees = useCallback(
     () =>
       api
-        .gitWorktrees(box.id)
+        .gitWorktrees(main)
         .then((l) => {
           setWorktrees(l);
           return l;
         })
         .catch(() => null),
-    [box.id],
+    [main],
   );
   useEffect(() => {
     if (box.state === "running") void loadWorktrees();
@@ -124,8 +178,12 @@ export function GitView({ box, wt, onWorktree, onStartThread, onBack, onWake, on
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [selection, setSelection] = useState<Selection>({ mode: "all" });
-  const { status, setStatus, loading, error, asleepGate, live, load } = useGitStatus(repo, box.state, busy, wt, onWorktree, onNotify);
+  const { status, setStatus, loading, error, noRepo, asleepGate, live, load } = useGitStatus(repo, box.state, busy, wt, onWorktree, onNotify);
   const [prOpen, setPrOpen] = useState(false);
+  const repos = status?.repos;
+  useEffect(() => {
+    if (repos) onRepos(repos);
+  }, [repos, onRepos]);
   const [tab, setTab] = useState<"changes" | "history">("changes");
   const [commitSha, setCommitSha] = useState<string | null>(null);
   // Comparing two commits: picking the second, then the pair (older, newer).
@@ -163,7 +221,7 @@ export function GitView({ box, wt, onWorktree, onStartThread, onBack, onWake, on
 
   // Asked as the page opens, with the branch the box last reported, so it runs
   // alongside the status; again whenever the live branch differs.
-  const prBranch = status ? status.branch : wt ? worktrees?.find((w) => w.path === wt)?.branch : box.branch;
+  const prBranch = status ? status.branch : wt ? worktrees?.find((w) => w.path === wt)?.branch : repoPath ? undefined : box.branch;
   const { pr, prError, prLoading, loadPR } = usePullRequest(repo, prBranch);
 
   const run = async (op: GitAction, body: Parameters<typeof api.gitAction>[2] = {}, done?: string) => {
@@ -284,8 +342,10 @@ export function GitView({ box, wt, onWorktree, onStartThread, onBack, onWake, on
         <h1 className="text-ui-title font-medium tracking-[-0.01em]">Git</h1>
         {status && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2 font-mono text-ui-meta text-ink-2 sm:col-span-2">
+            {selector}
             <WorktreePicker
               box={box}
+              repo={main}
               wt={wt}
               worktrees={worktrees}
               currentBranch={status.branch}
@@ -462,6 +522,11 @@ export function GitView({ box, wt, onWorktree, onStartThread, onBack, onWake, on
         />
       ) : error ? (
         <div className="rounded-[2px] border border-err-line bg-err-bg px-4 py-3 text-ui-body text-err">{error}</div>
+      ) : noRepo ? (
+        <div className="rounded-[2px] bg-surface px-5 py-4 text-ui-body text-ink-2">
+          No Git repository in {workspacePath(repoPath ?? ".")}. Run <span className="font-mono text-ink">git init</span> there, or add a repository to
+          the environment for its next boxes.
+        </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-[340px_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]">
           <div className="flex min-w-0 flex-col gap-4 lg:min-h-0">
@@ -642,7 +707,7 @@ export function GitView({ box, wt, onWorktree, onStartThread, onBack, onWake, on
             <MergeEditor
               key={selection.path}
               boxId={box.id}
-              root={wt}
+              root={wt ?? repoPath}
               path={selection.path}
               oursName={sides.ours}
               theirsName={sides.theirs}
@@ -659,6 +724,7 @@ export function GitView({ box, wt, onWorktree, onStartThread, onBack, onWake, on
         <OpenPRModal
           box={box}
           wt={wt}
+          repo={repoPath}
           onClose={() => {
             setPrOpen(false);
             void load(false);
@@ -686,6 +752,8 @@ function useGitStatus(
   const [status, setStatus] = useState<GitStatus | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The box has no repository here, which is no error for an environment without one.
+  const [noRepo, setNoRepo] = useState(false);
   const [asleepGate, setAsleepGate] = useState(boxState !== "running");
   const [live, setLive] = useState(true);
 
@@ -703,6 +771,7 @@ function useGitStatus(
       try {
         const st = await api.gitStatus(repo, wake);
         setStatus(st);
+        setNoRepo(false);
         setAsleepGate(false);
       } catch (err) {
         if (err instanceof APIError && err.code === "box_asleep") {
@@ -711,6 +780,9 @@ function useGitStatus(
           // The worktree was removed (from a terminal, say): back to the main checkout.
           onNotifyRef.current(`The worktree ${wtRef.current} is gone`);
           onWorktreeRef.current(undefined);
+        } else if (err instanceof APIError && err.status === 404 && err.code === "git_failed") {
+          setAsleepGate(false);
+          setNoRepo(true);
         } else {
           setError(errText(err, "Failed to read git status"));
         }
@@ -766,7 +838,7 @@ function useGitStatus(
     }
   }, [boxState, load]);
 
-  return { status, setStatus, loading, error, asleepGate, live, load };
+  return { status, setStatus, loading, error, noRepo, asleepGate, live, load };
 }
 
 /** usePullRequest follows the pull request for a branch. It comes from gh in the
@@ -1295,6 +1367,7 @@ function useDismiss(open: boolean, close: () => void) {
  */
 function WorktreePicker({
   box,
+  repo,
   wt,
   worktrees,
   currentBranch,
@@ -1305,6 +1378,8 @@ function WorktreePicker({
   onError,
 }: {
   box: Box;
+  /** The repository whose worktrees these are. */
+  repo: GitRepo;
   wt?: string | undefined;
   worktrees: GitWorktree[] | null;
   /** The branch checked out where the page is, offered as a starting point. */
@@ -1332,10 +1407,10 @@ function WorktreePicker({
     setQuery("");
     setBranches(null);
     api
-      .gitBranches(box.id)
+      .gitBranches(repo)
       .then(setBranches)
       .catch(() => setBranches([]));
-  }, [adding, box.id]);
+  }, [adding, repo]);
 
   const extra = (worktrees ?? []).filter((w) => !w.main).length;
   const openWorktree = (w: GitWorktree) => {
@@ -1348,7 +1423,7 @@ function WorktreePicker({
     setWorking(true);
     onError(null);
     try {
-      const r = await api.addGitWorktree(box.id, { branch, create, from });
+      const r = await api.addGitWorktree(repo, { branch, create, from });
       onNotify(`Worktree for ${branch} at /workspace/${r.path}`);
       setOpen(false);
       onOpen(r.path);
@@ -1370,7 +1445,7 @@ function WorktreePicker({
     setWorking(true);
     onError(null);
     try {
-      await api.removeGitWorktree(box.id, { path: w.path, force: w.changes > 0 });
+      await api.removeGitWorktree(repo, { path: w.path, force: w.changes > 0 });
       onNotify(`Removed ${w.path}`);
       await onReload();
       if (wt === w.path) {
