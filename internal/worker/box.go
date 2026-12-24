@@ -576,22 +576,23 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) (cleanup func()
 	prev := b.Generation
 	gen := w.genDir(b.ID, prev+1)
 	os.RemoveAll(gen) // left by a snapshot hutchd didn't finish
+	// Firecracker forgets which pages were written once it has saved them, so from
+	// here until the new generation is recorded, the record names no base for a
+	// diff: after a failure or a hutchd killed partway, the next snapshot is full.
+	if b.BaseMem != "" {
+		unbased := *b
+		unbased.BaseMem = ""
+		if err := w.save(&unbased); err != nil {
+			return nil, err
+		}
+	}
 	w.syncGuest(ctx, b)
 	state, diff, err := m.snapshot(ctx)
-	snapshotted := err == nil
 	fail := func(err error) (func(), error) {
 		os.RemoveAll(gen)
 		os.Remove(filepath.Join(m.jail, jailSnap, "vmstate"))
 		os.Remove(filepath.Join(m.jail, jailSnap, "mem"))
-		if snapshotted {
-			// Firecracker already cleared its dirty-page bitmap on snapshot creation.
-			// Clear BaseMem so the next snapshot takes a full memory snapshot instead
-			// of a diff missing pages dirtied before this failure.
-			b.BaseMem = ""
-			if serr := w.save(b); serr != nil {
-				err = fmt.Errorf("%w; and clearing base_mem failed: %w", err, serr)
-			}
-		}
+		b.BaseMem = "" // as the record already says
 		if rerr := m.api.Resume(ctx); rerr != nil {
 			return nil, fmt.Errorf("%w; and resuming the VM failed: %w", err, rerr)
 		}

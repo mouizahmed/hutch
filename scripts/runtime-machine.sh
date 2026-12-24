@@ -31,7 +31,7 @@ fi
 # every apt-get update on the machine, including setup's; Hutch needs nothing from it.
 sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
 sudo apt-get update -qq
-sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openssh-server iproute2 iptables xfsprogs zstd e2fsprogs tcpdump >/dev/null
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openssh-server iproute2 iptables xfsprogs zstd e2fsprogs tcpdump strace >/dev/null
 sudo systemctl start ssh
 ci_ssh_dir="$RUNNER_TEMP/hutch-ssh"
 mkdir -p "$ci_ssh_dir" "$HOME/.ssh"

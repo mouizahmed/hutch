@@ -217,8 +217,8 @@ func (m *vm) restore(ctx context.Context) error {
 
 // snapshot pauses the VM and writes a snapshot into the jail, returning host paths.
 // When BaseMem is set, a diff snapshot captures pages dirtied since it; when BaseMem
-// is empty (after a cold boot or a failed snapshot that already cleared Firecracker's
-// dirty-page bitmap), a full snapshot captures all guest memory.
+// is empty (after a cold boot, or a snapshot that failed or was interrupted), a
+// full snapshot captures all guest memory.
 func (m *vm) snapshot(ctx context.Context) (state, mem string, err error) {
 	if err := m.api.Pause(ctx); err != nil {
 		return "", "", err
