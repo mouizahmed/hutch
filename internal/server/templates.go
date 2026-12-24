@@ -443,7 +443,7 @@ func (s *Server) cloneRepo(ctx context.Context, w *workerConn, id string, r api.
 				err = fmt.Errorf("%w; the environment has no GitHub account, which a private repository needs: hutch login gh, then hutch env github <account>", err)
 			}
 		}
-		return fmt.Errorf("clone: %w", err)
+		return refused(fmt.Errorf("clone: %w", err), msg.String())
 	}
 	return nil
 }

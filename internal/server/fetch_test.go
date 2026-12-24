@@ -206,14 +206,11 @@ func TestFetchForBoxFailsNamingTheHost(t *testing.T) {
 	}))
 	defer private.Close()
 	remoteURL = func(string) string { return private.URL + "/acme/app.git" }
-	body := string(v.call(http.MethodPost, "/v1/boxes", map[string]any{"id": "work", "environment": "private"}, http.StatusInternalServerError))
+	body := v.refused("private", "work")
 	for _, want := range []string{"network.egress = deny", "blocks github.com", "without a login"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("error %s lacks %q", body, want)
 		}
-	}
-	if _, err := v.s.store.box("work"); err == nil {
-		t.Error("the box is still there")
 	}
 }
 

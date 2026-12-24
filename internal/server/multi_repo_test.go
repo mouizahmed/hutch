@@ -149,6 +149,9 @@ type repoVM struct {
 	ran      []boxCommand
 	proxied  bool // a blocked box reaches the origins anyway, through a login
 
+	handed func(api.ExecParams)      // called as the lead hands a box something
+	flood  func(api.ExecParams) bool // a command that writes without end
+
 	fingerprints int // taken so far; each finds another node
 }
 
@@ -185,11 +188,12 @@ func newRepoVM(t *testing.T, names ...string) *repoVM {
 		v.push(name, "README", name+"\n")
 	}
 	// What the lead fetches for a box that can't is read from the same origins.
-	remote := remoteURL
+	remote, protocols := remoteURL, leadProtocols
+	leadProtocols = "https:file"
 	remoteURL = func(repo string) string {
 		return filepath.Join(tmp, "origins", strings.TrimPrefix(repo, "github.com/")+".git")
 	}
-	t.Cleanup(func() { remoteURL = remote })
+	t.Cleanup(func() { remoteURL, leadProtocols = remote, protocols })
 	s := newTestServer(t)
 	v.s = s
 	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "m1", CPUs: 32, MemMiB: 65536}, rpc.Mux{
@@ -389,7 +393,17 @@ func (v *repoVM) execIn(_ context.Context, raw json.RawMessage, conn net.Conn) e
 	}
 	v.mu.Lock()
 	v.ran = append(v.ran, boxCommand{p.ID, strings.Join(p.Argv, " "), v.egress[p.ID]})
+	handed, flood := v.handed, v.flood
 	v.mu.Unlock()
+	if flood != nil && flood(p) {
+		line := guestproto.Response{Type: guestproto.RespStdout, Data: bytes.Repeat([]byte("x"), 1<<20)}
+		for wire.Write(conn, line) == nil {
+		}
+		return nil
+	}
+	if handed != nil {
+		handed(p)
+	}
 	c := exec.Command(p.Argv[0], p.Argv[1:]...)
 	c.Dir = strings.Replace(p.Dir, workspace, v.ws(p.ID), 1)
 	var stdout, stderr bytes.Buffer

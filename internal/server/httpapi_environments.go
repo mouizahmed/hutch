@@ -926,7 +926,14 @@ func (s *Server) changeRepos(ctx context.Context, id string, edit repoEdit) (api
 	if _, err := s.accountSees(ctx, e.Repos, e.GitHub); err != nil {
 		return e, err
 	}
+	had, err := s.store.environment(e.ID)
+	if err != nil {
+		return e, err
+	}
 	if err := s.store.setEnvironmentRepos(e.ID, e.Repos); err != nil {
+		return e, err
+	}
+	if err := s.removeMirrors(e.ID, had.Repos, e.Repos); err != nil {
 		return e, err
 	}
 	return s.environment(e.ID)

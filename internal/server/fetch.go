@@ -1,23 +1,37 @@
 package server
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"io"
+	"log"
 	"net"
-	"os"
-	"os/exec"
-	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/keys"
+	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// remoteURL is where a repository is fetched from outside a box.
-var remoteURL = func(repo string) string { return "https://" + repo + ".git" }
+// What Hutch reads from a box it's fetching for, at most: the box may be hostile.
+const (
+	maxBoxOutput = 16 << 20
+	maxMessage   = 64 << 10
+)
+
+// refusedFetch is what Git says when a repository is refused, which the user
+// has to fix: a login, the box's network or network.allow. Other failures may
+// pass on their own.
+var refusedFetch = regexp.MustCompile(`could not read (Username|Password)|terminal prompts disabled|Authentication failed|[Rr]epository .*not found|returned error: 40[134]|response 403|code 403 from proxy|transport '[a-z+]+' not allowed|[Pp]rotocol .*(is disabled|not allowed)`)
+
+// refused gives err the kind of a refused fetch when what Git said is one.
+func refused(err error, said string) error {
+	if refusedFetch.MatchString(said) {
+		return rpc.Errorf(rpc.Unreachable, "%w", err)
+	}
+	return err
+}
 
 // fetchOrigin brings origin's branches and tags, as the box's checkout of r
 // sees them, up to date. A box whose network reaches the repository's host
@@ -26,11 +40,11 @@ var remoteURL = func(repo string) string { return "https://" + repo + ".git" }
 func (s *Server) fetchOrigin(ctx context.Context, w *workerConn, box string, r api.EnvironmentRepo) error {
 	var err error
 	if s.boxReaches(box, r.Repo) {
-		var msg string
+		out, msg := &capped{max: maxMessage}, &capped{max: maxMessage}
 		var code int
-		_, msg, code, err = s.execCaptureInBox(ctx, w, box, repoDir(r.Path), []string{"git", "fetch", "-q", "origin"})
+		code, err = rpc.Exec(ctx, w.sess, api.BoxExec, api.ExecParams{ID: box, Dir: repoDir(r.Path), Argv: []string{"git", "fetch", "-q", "origin"}}, out, msg)
 		if err == nil && code != 0 {
-			err = withOutput(fmt.Errorf("exit %d", code), msg)
+			err = refused(withOutput(fmt.Errorf("exit %d", code), msg.String()), msg.String())
 		}
 	} else {
 		err = s.sendOrigin(ctx, w, box, r)
@@ -68,54 +82,36 @@ func (s *Server) boxReaches(box, repo string) bool {
 	return keys.EgressPolicy{Mode: egress, Domains: domains}.AllowsHost(host, port, s.store.boxAllow(box), login)
 }
 
-// mirrorDir holds the lead's bare copies of an environment's repositories.
-func (s *Server) mirrorDir(environment string) string {
-	return filepath.Join(s.cfg.Dir, "mirrors", environment)
-}
+// objectName is a commit or tag as Git names it.
+var objectName = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 
 // sendOrigin does the fetch of a box that can't: into the lead's mirror, then
-// the objects the box lacks into its checkout, then its origin refs. The lead
-// uses no login and none of its user's Git config.
+// the objects the box lacks into its checkout, then its origin refs.
 func (s *Server) sendOrigin(ctx context.Context, w *workerConn, box string, r api.EnvironmentRepo) error {
 	b, err := s.store.box(box)
 	if err != nil {
 		return err
 	}
-	mirror := filepath.Join(s.mirrorDir(b.Environment), fmt.Sprintf("%x.git", sha256.Sum256([]byte(r.Repo))))
-	defer s.mirrors.lock(mirror)()
-	if err := os.MkdirAll(mirror, 0o700); err != nil {
-		return err
-	}
-	command := func(args ...string) (*exec.Cmd, *bytes.Buffer) {
-		cmd := exec.CommandContext(ctx, "git", append([]string{"--git-dir", mirror}, args...)...)
-		cmd.Env = append(os.Environ(), "HOME="+mirror, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0")
-		msg := &bytes.Buffer{}
-		cmd.Stderr = msg
-		return cmd, msg
-	}
-	git := func(input string, args ...string) (string, error) {
-		cmd, msg := command(args...)
-		cmd.Stdin = strings.NewReader(input)
-		out, err := cmd.Output()
-		if err != nil {
-			err = withOutput(err, msg.String())
-		}
-		return string(out), err
-	}
-	if _, err := git("", "init", "-q", "--bare"); err != nil {
-		return err
-	}
-	if _, err := git("", "fetch", "-q", "--prune", remoteURL(r.Repo), "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"); err != nil {
+	mirror := s.mirrorPath(b.Environment, r.Repo)
+	ours, err := s.fetchMirror(ctx, mirror, r.Repo)
+	if err != nil {
 		egress, _, _ := s.store.boxNetwork(box)
-		host, _ := repoHost(r.Repo)
-		return fmt.Errorf("the box's network (network.egress = %s) blocks %s, so Hutch fetched outside the box, without a login, and failed (a private repository needs the box to have the environment's GitHub account, or %s allowed): %w", egress, host, host, err)
+		host, port := repoHost(r.Repo)
+		err = fmt.Errorf("the box's network (network.egress = %s) blocks %s, so Hutch fetched outside the box, without a login, and failed (a private repository needs the box to have the environment's GitHub account; a host on a private network needs %s in network.allow): %w", egress, host, net.JoinHostPort(host, port), err)
+		log.Printf("fetch for %s: %v", box, err)
+		return err
 	}
 
 	// boxGit runs git in the box's checkout with input.
 	boxGit := func(input io.Reader, args ...string) (string, error) {
-		var out, msg bytes.Buffer
-		code, err := execInWithStdin(ctx, w, api.ExecParams{ID: box, Dir: repoDir(r.Path), Argv: append([]string{"git"}, args...)}, input, &out, &msg)
-		if err == nil && code != 0 {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		out, msg := &capped{max: maxBoxOutput, full: cancel}, &capped{max: maxMessage}
+		code, err := execInWithStdin(ctx, w, api.ExecParams{ID: box, Dir: repoDir(r.Path), Argv: append([]string{"git"}, args...)}, input, out, msg)
+		switch {
+		case out.over:
+			err = fmt.Errorf("git %s in the box wrote more than %d MiB", args[0], maxBoxOutput>>20)
+		case err == nil && code != 0:
 			err = withOutput(fmt.Errorf("git %s exited %d", args[0], code), msg.String())
 		}
 		return out.String(), err
@@ -127,17 +123,14 @@ func (s *Server) sendOrigin(ctx context.Context, w *workerConn, box string, r ap
 	has := map[string]string{} // the box's refs
 	var held strings.Builder
 	for line := range strings.Lines(theirs) {
-		if sha, ref, ok := strings.Cut(strings.TrimSpace(line), " "); ok {
+		// Anything else would be Git's to work out, at the box's asking.
+		if sha, ref, ok := strings.Cut(strings.TrimSpace(line), " "); ok && objectName.MatchString(sha) {
 			has[ref] = sha
 			held.WriteString(sha + "\n")
 		}
 	}
 	// Those of the box's commits the mirror has too are what needn't be sent.
-	known, err := git(held.String(), "cat-file", "--batch-check=%(objectname)")
-	if err != nil {
-		return err
-	}
-	ours, err := git("", "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads", "refs/tags")
+	known, err := s.readMirror(ctx, mirror, held.String(), "cat-file", "--batch-check=%(objectname)")
 	if err != nil {
 		return err
 	}
@@ -162,11 +155,13 @@ func (s *Server) sendOrigin(ctx context.Context, w *workerConn, box string, r ap
 		return nil
 	}
 	for line := range strings.Lines(known) {
-		if line = strings.TrimSpace(line); line != "" && !strings.HasSuffix(line, " missing") {
+		if line = strings.TrimSpace(line); objectName.MatchString(line) {
 			want.WriteString("^" + line + "\n")
 		}
 	}
-	pack, msg := command("pack-objects", "-q", "--revs", "--thin", "--stdout")
+	// Without the mirror's lock, so a slow box holds up no other: nothing
+	// removes objects from a mirror.
+	pack, msg := s.mirrorGit(ctx, mirror, "pack-objects", "-q", "--revs", "--thin", "--stdout")
 	pack.Stdin = strings.NewReader(want.String())
 	objects, err := pack.StdoutPipe()
 	if err != nil {

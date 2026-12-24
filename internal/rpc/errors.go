@@ -21,6 +21,9 @@ const (
 	NotAnAgent Kind = "not_an_agent"
 	// Unavailable: hutchd is stopping and takes no new long operations; try again shortly.
 	Unavailable Kind = "unavailable"
+	// Unreachable: a repository refused Hutch for want of a login, or the box's
+	// network keeps it from being fetched.
+	Unreachable Kind = "repository_unreachable"
 )
 
 // Error is an error of a Kind. The kind crosses an RPC with the message.
