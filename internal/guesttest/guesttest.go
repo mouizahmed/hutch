@@ -1,8 +1,10 @@
-package server
+// Package guesttest stands in for a box's hutch-guest behind a fake machine.
+package guesttest
 
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net"
 
 	"github.com/mouizahmed/hutch/internal/api"
@@ -11,14 +13,11 @@ import (
 	"github.com/mouizahmed/hutch/internal/wire"
 )
 
-// fakeGuest answers a fake worker's box.guest streams as a box's hutch-guest
-// would, running each command with mux's box.exec handler, or with streams'
-// box.exec_in when it has input.
-func fakeGuest(mux rpc.Mux, streams rpc.Streams) rpc.Streams {
+// Streams adds box.guest to a fake machine's streams. It runs each command with
+// mux's box.exec handler, or with streams' box.exec_in when it has input.
+func Streams(mux rpc.Mux, streams rpc.Streams) rpc.Streams {
 	out := rpc.Streams{}
-	for name, h := range streams {
-		out[name] = h
-	}
+	maps.Copy(out, streams)
 	out[api.BoxGuest] = func(ctx context.Context, params json.RawMessage, conn net.Conn) error {
 		var id api.IDParams
 		if err := json.Unmarshal(params, &id); err != nil {
@@ -32,7 +31,10 @@ func fakeGuest(mux rpc.Mux, streams rpc.Streams) rpc.Streams {
 		if err := wire.Write(conn, guestproto.Response{Type: guestproto.RespOK}); err != nil || e.Cancel {
 			return err
 		}
-		p, _ := json.Marshal(api.ExecParams{ID: id.ID, Argv: e.Argv, User: e.User, Dir: e.Dir, Env: e.Env, Timeout: e.Timeout})
+		p, err := json.Marshal(api.ExecParams{ID: id.ID, Argv: e.Argv, User: e.User, Dir: e.Dir, Env: e.Env, Timeout: e.Timeout})
+		if err != nil {
+			return err
+		}
 		if e.Stdin && streams[api.BoxExecIn] != nil {
 			return streams[api.BoxExecIn](ctx, p, conn)
 		}
@@ -44,7 +46,7 @@ func fakeGuest(mux rpc.Mux, streams rpc.Streams) rpc.Streams {
 			for wire.Read(conn, &in) == nil {
 			}
 		}()
-		send := func(typ guestproto.ResponseType) writerFunc {
+		send := func(typ guestproto.ResponseType) writer {
 			return func(b []byte) (int, error) {
 				return len(b), wire.Write(conn, guestproto.Response{Type: typ, Data: b})
 			}
@@ -61,3 +63,7 @@ func fakeGuest(mux rpc.Mux, streams rpc.Streams) rpc.Streams {
 	}
 	return out
 }
+
+type writer func([]byte) (int, error)
+
+func (w writer) Write(b []byte) (int, error) { return w(b) }

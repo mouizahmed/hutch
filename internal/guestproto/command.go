@@ -254,8 +254,8 @@ func (s *hostStdin) send(offset int64, write func(Input) error) (stop func()) {
 				s.mu.Unlock()
 				return
 			}
-			chunk := append([]byte(nil), s.data[max(0, offset-s.base):]...)
-			chunk = chunk[:min(len(chunk), 32<<10)]
+			rest := s.data[max(0, offset-s.base):]
+			chunk := append([]byte(nil), rest[:min(len(rest), 32<<10)]...)
 			eof := len(chunk) == 0 && s.eof
 			s.mu.Unlock()
 			in := Input{Type: InputStdin, Data: chunk, Offset: offset}

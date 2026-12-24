@@ -16,6 +16,16 @@ const (
 	MaxRPCFrame = 64 << 20
 
 	maxPooledFrameBuf = 256 << 10
+	// rawFrame, set in a frame's length, says its payload is not JSON.
+	rawFrame = 1 << 31
+)
+
+// A message carrying bulk data, such as a command's output, can travel as the
+// data itself: base64 inside JSON costs more than moving it does. RawFrame
+// returns a nil head when the message goes as JSON.
+type (
+	rawWriter interface{ RawFrame() (head, data []byte) }
+	rawReader interface{ ParseFrame(payload []byte) error }
 )
 
 type writeBuf struct {
@@ -38,7 +48,8 @@ var readBufPool = sync.Pool{
 	},
 }
 
-// Write sends v as one frame: a 4-byte big-endian length, then JSON.
+// Write sends v as one frame: a 4-byte big-endian length, then JSON or, for a
+// message that has one, its raw form.
 func Write(w io.Writer, v any) error { return WriteMax(w, v, MaxFrame) }
 
 func Read(r io.Reader, v any) error { return ReadMax(r, v, MaxFrame) }
@@ -57,18 +68,27 @@ func WriteMax(w io.Writer, v any, maxFrame int) error {
 	}()
 	var hdr [4]byte
 	wb.buf.Write(hdr[:])
-	if err := wb.enc.Encode(v); err != nil {
+	var flag uint32
+	var head, data []byte
+	if r, ok := v.(rawWriter); ok {
+		head, data = r.RawFrame()
+	}
+	if head != nil {
+		flag = rawFrame
+		wb.buf.Write(head)
+		wb.buf.Write(data)
+	} else if err := wb.enc.Encode(v); err != nil {
 		return err
 	}
 	b := wb.buf.Bytes()
-	if len(b) > 4 && b[len(b)-1] == '\n' {
+	if flag == 0 && len(b) > 4 && b[len(b)-1] == '\n' {
 		b = b[:len(b)-1]
 	}
 	n := len(b) - 4
 	if n > maxFrame {
 		return fmt.Errorf("frame of %d bytes exceeds %d", n, maxFrame)
 	}
-	binary.BigEndian.PutUint32(b[:4], uint32(n))
+	binary.BigEndian.PutUint32(b[:4], uint32(n)|flag)
 	_, err := w.Write(b)
 	return err
 }
@@ -82,8 +102,21 @@ func ReadMax(r io.Reader, v any, maxFrame int) error {
 		return err
 	}
 	n := binary.BigEndian.Uint32(hdr[:])
+	raw := n&rawFrame != 0
+	n &^= rawFrame
 	if int64(n) > int64(maxFrame) {
 		return fmt.Errorf("frame of %d bytes exceeds %d", n, maxFrame)
+	}
+	if raw {
+		p, ok := v.(rawReader)
+		if !ok {
+			return fmt.Errorf("unexpected raw frame")
+		}
+		b := make([]byte, n)
+		if _, err := io.ReadFull(r, b); err != nil {
+			return err
+		}
+		return p.ParseFrame(b)
 	}
 	if int(n) <= maxPooledFrameBuf {
 		bp := readBufPool.Get().(*[]byte)

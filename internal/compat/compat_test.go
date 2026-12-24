@@ -158,6 +158,15 @@ func checkGuest(t *testing.T, c *guestproto.Client, ref string) {
 		t.Fatalf("restore: %v", err)
 	}
 
+	// Commands and terminals changed with protocol 6, and Hutch keeps no support
+	// for boxes made by an older build until its first release.
+	if hello.Version < 6 {
+		if _, err := c.Status(ctx, guestproto.StatusParams{}); err != nil && !strings.Contains(err.Error(), "unsupported request type") {
+			t.Fatalf("status: %v", err)
+		}
+		return
+	}
+
 	var out, errb bytes.Buffer
 	code, err := c.Exec(ctx, guestproto.Exec{Argv: []string{"sh", "-c", "hostname; id -un; echo err >&2; exit 3"}, User: "dev"}, &out, &errb)
 	if err != nil || code != 3 || out.String() != "compat-box\ndev\n" || errb.String() != "err\n" {

@@ -1,7 +1,6 @@
 package guest
 
 import (
-	"bytes"
 	"context"
 	"io"
 	"net"
@@ -24,7 +23,7 @@ import (
 // time a box was saved or asleep.
 const (
 	// outputWindow is how much unacked output is kept; past it the command waits.
-	outputWindow = 4 << 20
+	outputWindow = 1 << 20
 	orphanTicks  = 60
 )
 
@@ -40,8 +39,10 @@ type command struct {
 	cond   *sync.Cond
 	cancel context.CancelFunc
 
-	// Output not yet acked, from offset start to total.
-	chunks       []chunk
+	// Output not yet acked, from offset start to total: ring holds offset n at
+	// n%outputWindow, and runs says which stream each stretch of it is from.
+	ring         []byte
+	runs         []run
 	start, total int64
 	exit         *guestproto.Response // set once it has ended
 
@@ -59,14 +60,13 @@ type command struct {
 	eof             bool
 }
 
-// chunk is output from one stream, from offset at.
-type chunk struct {
-	at   int64
-	typ  guestproto.ResponseType
-	data []byte
+// run is output from one stream, up to offset end.
+type run struct {
+	end int64
+	typ guestproto.ResponseType
 }
 
-// chunkSize is how much consecutive output of a stream one frame carries.
+// chunkSize is how much output one frame carries at most.
 const chunkSize = 32 << 10
 
 // serveCommand starts the command e names, or takes it up again, over conn.
@@ -103,6 +103,9 @@ func serveCommand(ctx context.Context, conn net.Conn, r *responder, e guestproto
 		c.conn.Close()
 	}
 	c.conn, c.r, c.idle = conn, r, 0
+	// The host's offset is as good as an ack: connections may drop more often
+	// than it sends one.
+	c.ack(e.Offset)
 	// Sent under the lock, so it goes before anything the command takes next.
 	err := r.send(guestproto.Response{Type: guestproto.RespOK, Offset: c.received})
 	c.cond.Broadcast()
@@ -198,7 +201,7 @@ func (c *command) drop(id string) {
 	c.cancel()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.canceled, c.chunks = true, nil
+	c.canceled, c.ring, c.runs = true, nil, nil
 	c.cond.Broadcast()
 }
 
@@ -215,15 +218,24 @@ func (c *command) release(conn net.Conn) {
 
 // ack forgets the output up to offset. c.mu is held.
 func (c *command) ack(offset int64) {
-	for len(c.chunks) > 0 && c.start+int64(len(c.chunks[0].data)) <= offset {
-		c.start += int64(len(c.chunks[0].data))
-		c.chunks = c.chunks[1:]
+	c.start = max(c.start, min(offset, c.total))
+	for len(c.runs) > 0 && c.runs[0].end <= c.start {
+		c.runs = c.runs[1:]
 	}
+}
+
+// frame copies the output at offset into buf. c.mu is held.
+func (c *command) frame(offset int64, buf []byte) guestproto.Response {
+	r := c.runs[sort.Search(len(c.runs), func(i int) bool { return c.runs[i].end > offset })]
+	at := offset % outputWindow
+	n := copy(buf[:min(r.end-offset, chunkSize)], c.ring[at:])
+	return guestproto.Response{Type: r.typ, Data: buf[:n]}
 }
 
 // send writes conn the output from offset on, and how the command ended.
 func (c *command) send(conn net.Conn, r *responder, offset int64) {
 	taken := int64(-1)
+	buf := make([]byte, chunkSize)
 	for {
 		c.mu.Lock()
 		for c.conn == conn && offset >= c.total && c.exit == nil && taken == c.taken {
@@ -241,9 +253,7 @@ func (c *command) send(conn net.Conn, r *responder, offset int64) {
 			taken = c.taken
 			out = guestproto.Response{Type: guestproto.RespOK, Offset: taken}
 		case offset < c.total:
-			i := sort.Search(len(c.chunks), func(i int) bool { return c.chunks[i].at > offset }) - 1
-			k := c.chunks[i]
-			out = guestproto.Response{Type: k.typ, Data: k.data[offset-k.at:]}
+			out = c.frame(offset, buf)
 			offset += int64(len(out.Data))
 		default:
 			out, last = *c.exit, true
@@ -269,17 +279,24 @@ func (s commandStream) Write(b []byte) (int, error) {
 	c := s.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for c.total-c.start >= outputWindow && !c.noCaller && !c.canceled {
-		c.cond.Wait()
-	}
-	if !c.noCaller && !c.canceled {
-		// Appending never changes the bytes a frame being sent refers to.
-		if n := len(c.chunks); n > 0 && c.chunks[n-1].typ == s.typ && len(c.chunks[n-1].data)+len(b) <= chunkSize {
-			c.chunks[n-1].data = append(c.chunks[n-1].data, b...)
-		} else {
-			c.chunks = append(c.chunks, chunk{c.total, s.typ, bytes.Clone(b)})
+	for rest := b; len(rest) > 0; {
+		for c.total-c.start >= outputWindow && !c.noCaller && !c.canceled {
+			c.cond.Wait()
 		}
-		c.total += int64(len(b))
+		if c.noCaller || c.canceled {
+			break
+		}
+		if c.ring == nil {
+			c.ring = make([]byte, outputWindow)
+		}
+		free := min(outputWindow-(c.total-c.start), int64(len(rest)))
+		n := copy(c.ring[c.total%outputWindow:], rest[:free])
+		rest, c.total = rest[n:], c.total+int64(n)
+		if last := len(c.runs) - 1; last >= 0 && c.runs[last].typ == s.typ {
+			c.runs[last].end = c.total
+		} else {
+			c.runs = append(c.runs, run{c.total, s.typ})
+		}
 		c.cond.Broadcast()
 	}
 	return len(b), nil
@@ -314,7 +331,7 @@ func restoredCommands(copied bool) {
 		c.mu.Lock()
 		c.idle = 0
 		if copied {
-			c.noCaller, c.chunks, c.input = true, nil, nil
+			c.noCaller, c.ring, c.runs, c.input = true, nil, nil, nil
 		}
 		c.cond.Broadcast()
 		c.mu.Unlock()

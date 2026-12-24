@@ -21,6 +21,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/guesttest"
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/wire"
 )
@@ -129,7 +130,7 @@ func pushSession(t *testing.T, p *pushServer) *yamux.Session {
 	}
 	t.Cleanup(func() { client.Close() })
 	mux, streams := p.mux()
-	go rpc.Serve(context.Background(), srv, mux, streams)
+	go rpc.Serve(context.Background(), srv, mux, guesttest.Streams(mux, streams))
 	return client
 }
 
