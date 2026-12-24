@@ -1276,6 +1276,7 @@ func (s *Server) templateParamsWith(environment api.Environment, req environment
 		docs = append(docs, pdoc)
 	}
 	cfg := config.New(docs...)
+	cfg.EnvironmentID = grantsID(environment)
 	if err := cfg.Unsupported(); err != nil {
 		return api.TemplateParams{}, err
 	}

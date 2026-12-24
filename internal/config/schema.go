@@ -111,9 +111,9 @@ var Keys = []*Key{
 		Doc: "HTTP header names a local MCP server (by its name) sends its keys in, besides Authorization and X-Api-Key: placeholders are swapped in these headers toward the server's hosts"},
 	{Path: "network.allow", Kind: List, Layers: environment, Request: true,
 		Doc: "private targets (host:port) boxes may reach"},
-	{Path: "network.egress", Kind: Enum, Enum: []string{"allowlist", "deny", "open"}, Default: "open", Layers: userEnvironment, Request: true,
+	{Path: "network.egress", Kind: Enum, Enum: []string{"deny", "allowlist", "open"}, Default: "open", Layers: userEnvironment, Request: true,
 		Doc: "open: any public address; allowlist: direct outbound traffic is dropped and HTTPS proxy allows only network.domains, granted login hosts, and network.allow; deny: only granted login hosts and network.allow"},
-	{Path: "network.domains", Kind: List, Layers: environment,
+	{Path: "network.domains", Kind: List, Layers: userEnvironment, Request: true,
 		Doc: "DNS domains (and subdomains, e.g. proxy.golang.org or *.npmjs.org) boxes may reach when network.egress = \"allowlist\""},
 
 	{Path: "template.build_timeout", Kind: Duration, Default: "1h", Min: "1m", Max: "24h", Layers: environment,
