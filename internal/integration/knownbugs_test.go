@@ -91,9 +91,9 @@ var knownBugs = []knownBug{
 	{ticket: "HUTCH-340", backend: "firecracker", cells: `
 		overlap/exec+copy/ends`},
 	{ticket: "unfiled: copying a box while it is resized answers 500", cells: `
-		overlap/copy+resize/ends`},
-	{ticket: "unfiled: an operation on a box being put to sleep or resized answers 500 \"box is asleep\" or \"archived\"", cells: `
-		overlap/resize+copy/ends
+		overlap/copy+resize/ends
+		overlap/resize+copy/ends`},
+	{ticket: "unfiled: a copy or sleep of a box being put to sleep, woken or resized answers 500", cells: `
 		overlap/resize+sleep/ends
 		overlap/sleep+copy/ends
 		overlap/sleep+sleep/ends
@@ -102,15 +102,24 @@ var knownBugs = []knownBug{
 		overlap/exec+delete/ends
 		overlap/exec+resize/ends
 		overlap/exec+sleep/ends
-		overlap/resize+exec/ends
+		overlap/resize+exec/ends`},
+	{ticket: "unfiled: a command whose box is slept under it answers 500 with a transport error", backend: "firecracker", cells: `
 		overlap/sleep+exec/ends`},
-	{ticket: "unfiled: a create whose box is deleted, slept or changed while it is set up answers 500 with EOF", cells: `
+	{ticket: "unfiled: a create whose box is deleted while it is set up answers 500 with EOF", cells: `
 		overlap/create+delete/ends`},
 	{ticket: "unfiled: a create whose box is slept or resized while it is set up answers 500 with EOF", backend: "firecracker", cells: `
 		overlap/create+resize/ends
 		overlap/create+sleep/ends`},
-	{ticket: "unfiled: a create whose box has its network changed while it is set up answers 500", backend: "gvisor", cells: `
-		overlap/create+network/ends`},
+	{ticket: "unfiled: a move that a sleep, resize or delete of its box calls off answers 500", backend: "firecracker", cells: `
+		overlap-moves/create+move/ends
+		overlap-moves/move+delete/ends
+		overlap-moves/move+sleep/ends
+		overlap-moves/resize+move/ends`},
+	{ticket: "unfiled: copying a box while it moves answers 500 \"box is asleep\"", backend: "firecracker", cells: `
+		overlap-moves/move+copy/ends`},
+	{ticket: "unfiled: a command and a move of its box at once make the command answer 500", backend: "firecracker", cells: `
+		overlap-moves/exec+move/ends
+		overlap-moves/move+exec/ends`},
 	{ticket: "HUTCH-329", cells: `
 		inputs/oncreate/fails-over-v1
 		inputs/size/cpus-beyond-any-machine

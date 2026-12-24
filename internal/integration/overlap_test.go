@@ -133,8 +133,14 @@ var moveOp = overlapOp{"move", func(c overlapCase) (string, string, any) {
 // and why. They are run and logged, not judged: a known bug must fail every time.
 var overlapSometimes = map[string]map[string]string{
 	"firecracker": {
-		"create+copy":    "1 run in 3: the create never answers once the copy saved the box under its setup (HUTCH-340)",
-		"create+network": "2 runs in 3: the create answers 500 \"checkout: … exited 128\"",
+		"create+copy":    "1 run in 5: the create never answers once the copy saved the box under its setup (HUTCH-340)",
+		"create+network": "2 runs in 4: the create answers 500 \"checkout: … exited 128\"",
+	},
+	"gvisor": {
+		"create+network": "4 runs in 7: the create answers 500 \"checkout: … exited 128\"",
+		"create+resize":  "1 run in 6: the create answers 500 with a transport error",
+		"create+sleep":   "2 runs in 6: the create answers 500 with a transport error",
+		"sleep+exec":     "5 runs in 6: the command answers 500 with a transport error",
 	},
 }
 
@@ -485,7 +491,8 @@ func (o *overlap) ends(name string, ops []overlapOp, cut time.Duration) (string,
 				return "", err
 			}
 		default:
-			time.Sleep(400 * time.Millisecond)
+			// Short, so that the first is still at work on a fast machine too.
+			time.Sleep(100 * time.Millisecond)
 		}
 		waits = append(waits, o.start(c, op, limit))
 	}
