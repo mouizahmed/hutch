@@ -1428,7 +1428,7 @@ func (s *Server) resolveCommits(ctx context.Context, w *workerConn, id string, r
 
 func (s *Server) execCaptureInBox(ctx context.Context, w *workerConn, id, dir string, argv []string) (string, string, int, error) {
 	var stdout, stderr bytes.Buffer
-	code, err := rpc.Exec(ctx, w.sess, api.BoxExec, api.ExecParams{Dir: dir, ID: id, Argv: argv}, &stdout, &stderr)
+	code, err := s.exec(ctx, w, api.ExecParams{Dir: dir, ID: id, Argv: argv}, nil, &stdout, &stderr)
 	return stdout.String(), stderr.String(), code, err
 }
 

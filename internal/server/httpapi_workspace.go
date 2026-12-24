@@ -17,9 +17,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/mouizahmed/hutch/internal/api"
-	"github.com/mouizahmed/hutch/internal/guestproto"
-	"github.com/mouizahmed/hutch/internal/rpc"
-	"github.com/mouizahmed/hutch/internal/wire"
 )
 
 // The browser's file browser and editor work on /workspace only, as dev. Paths
@@ -529,59 +526,11 @@ func (s *Server) execWithStdin(ctx context.Context, id string, argv []string, da
 		return execHTTPResponse{}, err
 	}
 	var stdout, stderr strings.Builder
-	code, err := execInWithStdin(ctx, wk, api.ExecParams{ID: id, Argv: argv, User: "dev"}, bytes.NewReader(data), &stdout, &stderr)
+	code, err := s.exec(ctx, wk, api.ExecParams{ID: id, Argv: argv, User: "dev"}, bytes.NewReader(data), &stdout, &stderr)
 	if err != nil {
 		return execHTTPResponse{}, err
 	}
 	return execHTTPResponse{ExitCode: code, Stdout: stdout.String(), Stderr: stderr.String()}, nil
-}
-
-// execInWithStdin runs p in the box wk is on with data on its stdin.
-func execInWithStdin(ctx context.Context, wk *workerConn, p api.ExecParams, data io.Reader, stdout, stderr io.Writer) (int, error) {
-	wc, err := rpc.OpenStream(ctx, wk.sess, api.BoxExecIn, p)
-	if err != nil {
-		return 0, err
-	}
-	defer wc.Close()
-	stop := context.AfterFunc(ctx, func() { _ = wc.Close() })
-	defer stop()
-	buf := make([]byte, stdinChunkBytes)
-	for {
-		n, err := data.Read(buf)
-		if n > 0 {
-			if err := wire.Write(wc, guestproto.Input{Type: guestproto.InputStdin, Data: buf[:n]}); err != nil {
-				return 0, err
-			}
-		}
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return 0, err
-		}
-	}
-	if err := wire.Write(wc, guestproto.Input{Type: guestproto.InputEOF}); err != nil {
-		return 0, err
-	}
-	for {
-		var resp guestproto.Response
-		if err := wire.Read(wc, &resp); err != nil {
-			if errors.Is(err, io.EOF) {
-				return 0, errors.New("the box closed the stream before the command exited")
-			}
-			return 0, err
-		}
-		switch resp.Type {
-		case guestproto.RespStdout:
-			stdout.Write(resp.Data)
-		case guestproto.RespStderr:
-			stderr.Write(resp.Data)
-		case guestproto.RespError:
-			return 0, errors.New(resp.Error)
-		case guestproto.RespExit:
-			return resp.ExitCode, nil
-		}
-	}
 }
 
 func (s *Server) httpWorkspaceWrite(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {

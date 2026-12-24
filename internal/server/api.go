@@ -5,15 +5,19 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
+	"github.com/mouizahmed/hutch/internal/wire"
 )
 
 func (s *Server) apiMux() rpc.Mux {
@@ -793,7 +797,12 @@ func (s *Server) boxExec(ctx context.Context, params json.RawMessage, out *rpc.O
 	if err != nil {
 		return nil, err
 	}
-	return rpc.Relay(ctx, w.sess, api.BoxExec, params, out)
+	stdout, stderr := out.Writers()
+	code, err := s.exec(ctx, w, p, nil, stdout, stderr)
+	if err != nil {
+		return nil, err
+	}
+	return rpc.ExitCode(code), nil
 }
 
 func (s *Server) boxConsole(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
@@ -934,12 +943,52 @@ func (s *Server) boxSerial(ctx context.Context, params json.RawMessage, conn net
 	return s.relayBoxStream(ctx, p.ID, api.BoxSerial, p, conn, false, api.BoxSerial, "")
 }
 
+// boxExecIn is exec with the caller's input: Input frames in, Response out.
 func (s *Server) boxExecIn(ctx context.Context, params json.RawMessage, conn net.Conn) error {
 	var p api.ExecParams
 	if err := rpc.Decode(params, &p); err != nil {
 		return err
 	}
-	return s.relayBoxStream(ctx, p.ID, api.BoxExecIn, p, conn, true, api.BoxExec, strings.Join(p.Argv, " "))
+	w, err := s.awake(ctx, p.ID)
+	if err != nil {
+		return err
+	}
+	s.store.event(p.ID, api.BoxExec, strings.Join(p.Argv, " "))
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stdin, input := io.Pipe()
+	defer stdin.Close()
+	go func() {
+		for {
+			var in guestproto.Input
+			if err := wire.Read(conn, &in); err != nil {
+				input.CloseWithError(err)
+				cancel() // the caller hung up
+				return
+			}
+			switch in.Type {
+			case guestproto.InputStdin:
+				input.Write(in.Data)
+			case guestproto.InputEOF:
+				input.Close()
+			case guestproto.InputResize, guestproto.InputVisibility, guestproto.InputAck, guestproto.InputDone: // not a caller's
+			}
+		}
+	}()
+	var mu sync.Mutex
+	send := func(r guestproto.Response) error {
+		mu.Lock()
+		defer mu.Unlock()
+		return wire.Write(conn, r)
+	}
+	stream := func(typ guestproto.ResponseType) io.Writer {
+		return writerFunc(func(b []byte) (int, error) { return len(b), send(guestproto.Response{Type: typ, Data: b}) })
+	}
+	code, err := s.exec(ctx, w, p, stdin, stream(guestproto.RespStdout), stream(guestproto.RespStderr))
+	if err != nil {
+		return err
+	}
+	return send(guestproto.Response{Type: guestproto.RespExit, ExitCode: code})
 }
 
 func (s *Server) boxPTY(ctx context.Context, params json.RawMessage, conn net.Conn) error {

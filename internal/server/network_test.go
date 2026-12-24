@@ -305,7 +305,7 @@ func TestNetworkPolicyOnReconnect(t *testing.T) {
 		}
 		ok := func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil }
 		mux[api.WorkerSettings], mux[api.WorkerKeys] = ok, ok
-		go rpc.Serve(ctx, worker, mux, nil)
+		go rpc.Serve(ctx, worker, mux, fakeGuest(mux, nil))
 		done := make(chan struct{})
 		go func() {
 			defer close(done)

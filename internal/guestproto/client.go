@@ -18,6 +18,9 @@ type Client struct {
 	UDSPath string
 	Addr    string
 	Token   string
+	// Saved, when set, is the file the box's machine rewrites when a save or a
+	// stop ends the connections open to it.
+	Saved string
 }
 
 // Dial opens a raw connection to hutch-guest, retrying failed handshakes for up
@@ -26,8 +29,12 @@ type Client struct {
 func (c *Client) Dial(ctx context.Context) (net.Conn, error) {
 	deadline := time.Now().Add(time.Second)
 	for {
+		at := savedAt(c.Saved)
 		conn, err := c.dialOnce(ctx)
 		if err == nil {
+			if c.Saved != "" {
+				conn = watch(conn, c.Saved, at)
+			}
 			return conn, nil
 		}
 		if ctx.Err() != nil {
@@ -54,9 +61,12 @@ func (c *Client) dialOnce(ctx context.Context) (net.Conn, error) {
 	// responding before sending its handshake reply.
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	if dl, ok := ctx.Deadline(); ok {
-		conn.SetDeadline(dl)
+	// A save during the handshake would leave it unanswered for good.
+	dl := time.Now().Add(handshakeTimeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(dl) {
+		dl = d
 	}
+	conn.SetDeadline(dl)
 	if _, err := io.WriteString(conn, hello); err != nil {
 		conn.Close()
 		return nil, err
@@ -97,12 +107,34 @@ func ReadLine(r io.Reader) (string, error) {
 	return "", errors.New("handshake line too long")
 }
 
+// call sends one request and reads its answers. A save ends the connection it
+// runs over: a request that changes nothing when made twice is made again.
 func (c *Client) call(ctx context.Context, req Request, handle func(Response) (done bool, err error)) error {
-	conn, err := c.Dial(ctx)
-	if err != nil {
-		return err
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, callTimeout)
+		defer cancel()
 	}
-	defer conn.Close()
+	for tries := 1; ; tries++ {
+		conn, err := c.Dial(ctx)
+		if err != nil {
+			return err
+		}
+		err = exchange(ctx, conn, req, handle)
+		lost := Lost(conn)
+		conn.Close()
+		switch {
+		case err == nil || !lost || ctx.Err() != nil:
+			return err
+		case req.Type == TypeThread:
+			return errors.New("the box was saved during the call, which ended the connection to it; try again")
+		case tries == attempts:
+			return err
+		}
+	}
+}
+
+func exchange(ctx context.Context, conn net.Conn, req Request, handle func(Response) (bool, error)) error {
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 
@@ -143,23 +175,9 @@ func (c *Client) Restore(ctx context.Context, r Restore) error {
 	})
 }
 
+// Exec runs a command in the box, taking it up again when its connection drops.
 func (c *Client) Exec(ctx context.Context, e Exec, stdout, stderr io.Writer) (int, error) {
-	code := -1
-	err := c.call(ctx, Request{Type: TypeExec, Exec: &e}, func(r Response) (bool, error) {
-		switch r.Type {
-		case RespStdout:
-			_, err := stdout.Write(r.Data)
-			return false, err
-		case RespStderr:
-			_, err := stderr.Write(r.Data)
-			return false, err
-		case RespExit:
-			code = r.ExitCode
-			return true, nil
-		}
-		return false, fmt.Errorf("unexpected response %q", r.Type)
-	})
-	return code, err
+	return RunCommand(ctx, c.Dial, e, nil, stdout, stderr)
 }
 
 func (c *Client) Status(ctx context.Context, p StatusParams) (Status, error) {

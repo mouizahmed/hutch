@@ -115,7 +115,7 @@ func step(out io.Writer, format string, args ...any) {
 // run runs argv in a box, streaming its output, and fails on a non-zero exit.
 func (s *Server) run(ctx context.Context, w *workerConn, box string, e api.ExecParams, stdout, stderr io.Writer) error {
 	e.ID = box
-	code, err := rpc.Exec(ctx, w.sess, api.BoxExec, e, stdout, stderr)
+	code, err := s.exec(ctx, w, e, nil, stdout, stderr)
 	if err != nil {
 		return err
 	}
@@ -1142,7 +1142,7 @@ func (s *Server) forkEnvironment(ctx context.Context, p api.ForkParams, liveSour
 	unpin()
 	hookCtx, cancel := context.WithTimeout(ctx, onCreateTimeout)
 	defer cancel()
-	hook := api.ExecParams{Dir: workspace, Setup: true, Argv: []string{"bash", "-c", `if [[ -f "$1" ]]; then
+	hook := api.ExecParams{Dir: workspace, Argv: []string{"bash", "-c", `if [[ -f "$1" ]]; then
 	printf '\n==> on-create.sh\n'
 	exec bash -eo pipefail "$1"
 fi`, "bash", recipeDir + "/on-create.sh"}}

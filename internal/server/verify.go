@@ -13,7 +13,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/config"
 	"github.com/mouizahmed/hutch/internal/guestproto"
-	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 // The verification loop: when an agent finishes a turn unwatched, hutchd runs
@@ -111,8 +110,8 @@ func (s *Server) verifySettings(ctx context.Context, w *workerConn, box, dir str
 		return nil, err
 	}
 	var out bytes.Buffer
-	code, err := rpc.Exec(ctx, w.sess, api.BoxExec, api.ExecParams{ID: box, Dir: dir,
-		Argv: []string{"sh", "-c", `cat "$1" 2>/dev/null || true`, "sh", recipeDir + "/hutch.toml"}}, &out, &bytes.Buffer{})
+	code, err := s.exec(ctx, w, api.ExecParams{ID: box, Dir: dir,
+		Argv: []string{"sh", "-c", `cat "$1" 2>/dev/null || true`, "sh", recipeDir + "/hutch.toml"}}, nil, &out, &bytes.Buffer{})
 	if err != nil || code != 0 || out.Len() == 0 {
 		return base, nil
 	}
@@ -169,8 +168,8 @@ func (s *Server) runVerify(t api.Thread) {
 	attempts, timeout := int(cfg.Int("verify.attempts")), cfg.Duration("verify.timeout")
 	script := recipeDir + "/verify.sh"
 	var fp bytes.Buffer
-	code, err := rpc.Exec(ctx, w.sess, api.BoxExec, api.ExecParams{ID: t.Box, Dir: dir,
-		Argv: []string{"bash", "-c", fingerprintScript, "bash", script}}, &fp, &bytes.Buffer{})
+	code, err := s.exec(ctx, w, api.ExecParams{ID: t.Box, Dir: dir,
+		Argv: []string{"bash", "-c", fingerprintScript, "bash", script}}, nil, &fp, &bytes.Buffer{})
 	cancel()
 	print := strings.TrimSpace(fp.String())
 	s.mu.Lock()
@@ -190,8 +189,8 @@ func (s *Server) runVerify(t api.Thread) {
 		vctx, vcancel := context.WithTimeout(context.Background(), timeout)
 		tail := &tailBuffer{max: verifyOutputMax}
 		start := time.Now()
-		code, err = rpc.Exec(vctx, w.sess, api.BoxExec, api.ExecParams{ID: t.Box, Dir: dir,
-			Argv: []string{"bash", "-eo", "pipefail", script}}, tail, tail)
+		code, err = s.exec(vctx, w, api.ExecParams{ID: t.Box, Dir: dir,
+			Argv: []string{"bash", "-eo", "pipefail", script}}, nil, tail, tail)
 		took := time.Since(start).Round(time.Second)
 		timedOut := vctx.Err() != nil
 		vcancel()

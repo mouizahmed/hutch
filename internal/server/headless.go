@@ -3,16 +3,13 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"net"
 	"slices"
 	"strings"
 
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
-	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/headless"
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/wire"
@@ -102,24 +99,8 @@ func (s *Server) runHeadless(ctx context.Context, p api.RunParams, emit func(hea
 		argv = append([]string{"sh", "-c", `cd "$1" && shift && exec "$@"`, "_", dir}, argv...)
 	}
 
-	wc, err := rpc.OpenStream(ctx, w.sess, api.BoxExecIn, api.ExecParams{
-		ID:   p.ID,
-		Argv: argv,
-		User: "dev",
-	})
-	if err != nil {
-		return err
-	}
-	defer wc.Close()
-
-	stop := context.AfterFunc(ctx, func() { _ = wc.Close() })
-	defer stop()
-
-	if err := wire.Write(wc, guestproto.Input{Type: guestproto.InputEOF}); err != nil {
-		return err
-	}
-
 	scanner := headless.NewLineScanner(format)
+	// The two streams arrive one at a time, so nothing here is concurrent.
 	emitAll := func(events []headless.Event) error {
 		for _, ev := range events {
 			if err := emit(ev); err != nil {
@@ -128,57 +109,22 @@ func (s *Server) runHeadless(ctx context.Context, p api.RunParams, emit func(hea
 		}
 		return nil
 	}
-
-	for {
-		var r guestproto.Response
-		if err := wire.Read(wc, &r); err != nil {
-			if errors.Is(err, io.EOF) {
-				if err := emitAll(scanner.Flush()); err != nil {
-					return err
-				}
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				return nil
-			}
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			return err
-		}
-		switch r.Type {
-		case guestproto.RespStdout:
-			if err := emitAll(scanner.Write(r.Data)); err != nil {
-				return err
-			}
-		case guestproto.RespStderr:
-			if len(r.Data) > 0 {
-				if err := emit(headless.Event{Type: headless.EventStderr, Text: string(r.Data)}); err != nil {
-					return err
-				}
-			}
-		case guestproto.RespExit:
-			if err := emitAll(scanner.Flush()); err != nil {
-				return err
-			}
-			code := r.ExitCode
-			return emit(headless.Event{
-				Type:     headless.EventExit,
-				ExitCode: &code,
-				IsError:  code != 0,
-			})
-		case guestproto.RespError:
-			if err := emitAll(scanner.Flush()); err != nil {
-				return err
-			}
-			_ = emit(headless.Event{
-				Type:    headless.EventError,
-				Text:    r.Error,
-				IsError: true,
-			})
-			return errors.New(r.Error)
-		}
+	code, err := s.exec(ctx, w, api.ExecParams{ID: p.ID, Argv: argv, User: "dev"}, strings.NewReader(""),
+		writerFunc(func(b []byte) (int, error) { return len(b), emitAll(scanner.Write(b)) }),
+		writerFunc(func(b []byte) (int, error) {
+			return len(b), emit(headless.Event{Type: headless.EventStderr, Text: string(b)})
+		}))
+	if ferr := emitAll(scanner.Flush()); err == nil {
+		err = ferr
 	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		_ = emit(headless.Event{Type: headless.EventError, Text: err.Error(), IsError: true})
+		return err
+	}
+	return emit(headless.Event{Type: headless.EventExit, ExitCode: &code, IsError: code != 0})
 }
 
 func (s *Server) boxRunStream(ctx context.Context, params json.RawMessage, conn net.Conn) error {

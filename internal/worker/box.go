@@ -596,6 +596,7 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) (cleanup func()
 		if rerr := m.api.Resume(ctx); rerr != nil {
 			return nil, fmt.Errorf("%w; and resuming the VM failed: %w", err, rerr)
 		}
+		w.saved(b.ID)
 		return nil, err
 	}
 	if err != nil {
@@ -768,20 +769,6 @@ func (w *Worker) Exec(ctx context.Context, id string, e guestproto.Exec, stdout,
 	}
 	c := w.guest(b)
 	return c.Exec(ctx, e, stdout, stderr)
-}
-
-// ExecSetup keeps a snapshot from resetting the hook's vsock connection. A
-// normal exec can run concurrently with the hook.
-func (w *Worker) ExecSetup(ctx context.Context, id string, e guestproto.Exec, stdout, stderr io.Writer) (int, error) {
-	unlock, err := w.lock(id)
-	if err != nil {
-		return 0, err
-	}
-	defer unlock()
-	if err := ctx.Err(); err != nil {
-		return 0, err
-	}
-	return w.Exec(ctx, id, e, stdout, stderr)
 }
 
 // WriteFiles writes files into a running box and adds watch to the files its

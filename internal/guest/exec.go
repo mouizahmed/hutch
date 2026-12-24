@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -70,7 +71,7 @@ func lookPath(name, home string) string {
 	return name
 }
 
-func execute(ctx context.Context, e guestproto.Exec, stdin io.Reader, r *responder) (int, error) {
+func execute(ctx context.Context, e guestproto.Exec, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	name := e.User
 	if name == "" {
 		name = "dev"
@@ -125,14 +126,15 @@ func execute(ctx context.Context, e guestproto.Exec, stdin io.Reader, r *respond
 	}
 
 	var wg sync.WaitGroup
+	var exited atomic.Bool
 	wg.Add(2)
-	go stream(&wg, outR, guestproto.RespStdout, r)
-	go stream(&wg, errR, guestproto.RespStderr, r)
+	go stream(&wg, outR, stdout, &exited)
+	go stream(&wg, errR, stderr, &exited)
 	err = cmd.Wait()
 	// Read what is already written, then stop if background processes keep the pipes open.
-	deadline := time.Now().Add(200 * time.Millisecond)
-	outR.SetReadDeadline(deadline)
-	errR.SetReadDeadline(deadline)
+	exited.Store(true)
+	outR.SetReadDeadline(time.Now().Add(drainQuiet))
+	errR.SetReadDeadline(time.Now().Add(drainQuiet))
 	wg.Wait()
 
 	var exitErr *exec.ExitError
@@ -149,15 +151,28 @@ func execute(ctx context.Context, e guestproto.Exec, stdin io.Reader, r *respond
 	}
 }
 
-func stream(wg *sync.WaitGroup, src io.Reader, typ guestproto.ResponseType, r *responder) {
+// After a command exits, its output is read until the pipe is quiet this long,
+// or has given more than a pipe holds.
+const (
+	drainQuiet = 200 * time.Millisecond
+	drainMost  = 1 << 20
+)
+
+func stream(wg *sync.WaitGroup, src *os.File, dst io.Writer, exited *atomic.Bool) {
 	defer wg.Done()
 	buf := make([]byte, 32<<10)
-	for {
+	for after := 0; after < drainMost; {
+		// Counted only while reading: waiting for the host to take output must
+		// not cut it short.
+		done := exited.Load()
+		if done {
+			src.SetReadDeadline(time.Now().Add(drainQuiet))
+		}
 		n, err := src.Read(buf)
 		if n > 0 {
-			if r.send(guestproto.Response{Type: typ, Data: buf[:n]}) != nil {
-				io.Copy(io.Discard, src)
-				return
+			dst.Write(buf[:n])
+			if done {
+				after += n
 			}
 		}
 		if err != nil {

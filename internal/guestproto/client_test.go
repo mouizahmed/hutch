@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -194,9 +195,10 @@ func FuzzClientResponses(f *testing.F) {
 		f.Fatal(err)
 	}
 	defer ln.Close()
-	replies := make(chan []byte)
+	// The same reply to every connection: a command takes a dropped one up again.
+	var current atomic.Pointer[[]byte]
 	go func() {
-		for reply := range replies {
+		for {
 			conn, err := ln.Accept()
 			if err != nil {
 				return
@@ -205,13 +207,12 @@ func FuzzClientResponses(f *testing.F) {
 				io.WriteString(conn, "OK 1\n")
 				var req Request
 				if wire.Read(conn, &req) == nil {
-					conn.Write(reply)
+					conn.Write(*current.Load())
 				}
 			}
 			conn.Close()
 		}
 	}()
-	defer close(replies)
 
 	frame := func(rs ...Response) []byte {
 		var b bytes.Buffer
@@ -231,7 +232,7 @@ func FuzzClientResponses(f *testing.F) {
 	f.Add(uint8(3), []byte(`{"type":"thread","thread":null}`))
 
 	f.Fuzz(func(t *testing.T, call uint8, reply []byte) {
-		replies <- reply
+		current.Store(&reply)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		c := &Client{Addr: ln.Addr().String(), Token: "tok"}

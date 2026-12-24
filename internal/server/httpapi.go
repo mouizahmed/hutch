@@ -18,14 +18,12 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
-	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/headless"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/mcpserver"
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/version"
 	"github.com/mouizahmed/hutch/internal/webui"
-	"github.com/mouizahmed/hutch/internal/wire"
 )
 
 const (
@@ -1021,11 +1019,12 @@ func (s *Server) runExec(ctx context.Context, p api.ExecParams, stdin []byte, ti
 		ctx, cancel = context.WithTimeout(parent, timeout)
 		defer cancel()
 	}
+	var input io.Reader
 	if len(stdin) > 0 {
-		code, err = execInWithStdin(ctx, w, p, bytes.NewReader(stdin), stdout, stderr)
-	} else {
-		code, err = rpc.Exec(ctx, w.sess, api.BoxExec, p, stdout, stderr)
+		input = bytes.NewReader(stdin)
 	}
+	p.Timeout = int(timeout / time.Second)
+	code, err = s.exec(ctx, w, p, input, stdout, stderr)
 	if err != nil && ctx.Err() == context.DeadlineExceeded && parent.Err() == nil {
 		return 124, true, nil
 	}
@@ -1344,62 +1343,19 @@ func (s *Server) writeBoxFile(ctx context.Context, id, rawPath, content string) 
 	if err != nil {
 		return "", 0, err
 	}
-	wc, err := rpc.OpenStream(ctx, w.sess, api.BoxExecIn, api.ExecParams{
+	var stderr strings.Builder
+	code, err := s.exec(ctx, w, api.ExecParams{
 		ID:   id,
 		Argv: []string{"sh", "-c", `mkdir -p "$(dirname "$1")" && cat > "$1"`, "_", resolved},
 		User: "dev",
-	})
+	}, strings.NewReader(content), io.Discard, &stderr)
 	if err != nil {
 		return "", 0, err
 	}
-	defer wc.Close()
-
-	stop := context.AfterFunc(ctx, func() { _ = wc.Close() })
-	defer stop()
-
-	data := []byte(content)
-	for off := 0; off < len(data); off += stdinChunkBytes {
-		end := off + stdinChunkBytes
-		if end > len(data) {
-			end = len(data)
-		}
-		if err := wire.Write(wc, guestproto.Input{
-			Type: guestproto.InputStdin,
-			Data: data[off:end],
-		}); err != nil {
-			return "", 0, err
-		}
+	if code != 0 {
+		return "", 0, errors.New(cmp.Or(strings.TrimSpace(stderr.String()), fmt.Sprintf("write file failed with exit code %d", code)))
 	}
-	if err := wire.Write(wc, guestproto.Input{Type: guestproto.InputEOF}); err != nil {
-		return "", 0, err
-	}
-
-	var stderrBuf strings.Builder
-	for {
-		var resp guestproto.Response
-		if err := wire.Read(wc, &resp); err != nil {
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			return "", 0, err
-		}
-		switch resp.Type {
-		case guestproto.RespStderr:
-			stderrBuf.Write(resp.Data)
-		case guestproto.RespError:
-			return "", 0, errors.New(resp.Error)
-		case guestproto.RespExit:
-			if resp.ExitCode != 0 {
-				msg := strings.TrimSpace(stderrBuf.String())
-				if msg == "" {
-					msg = fmt.Sprintf("write file failed with exit code %d", resp.ExitCode)
-				}
-				return "", 0, errors.New(msg)
-			}
-			return resolved, len(data), nil
-		}
-	}
-	return resolved, len(data), nil
+	return resolved, len(content), nil
 }
 
 func (s *Server) httpWriteFile(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {

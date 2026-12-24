@@ -42,7 +42,7 @@ func serveWorker(t *testing.T, s *Server, id string, info api.Worker, mux rpc.Mu
 		}
 	}
 	fakeNetwork(s, mux)
-	go rpc.Serve(t.Context(), srv, mux, nil)
+	go rpc.Serve(t.Context(), srv, mux, fakeGuest(mux, nil))
 	if err := s.store.ensureWorker(id, info.Name); err != nil {
 		t.Fatal(err)
 	}

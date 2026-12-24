@@ -32,7 +32,7 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 func (s *Server) diagnosticOutput(ctx context.Context, w *workerConn, id string, argv []string, limit int) ([]byte, error) {
 	var out = boundedBuffer{limit: limit}
 	var errout = boundedBuffer{limit: 4096}
-	code, err := rpc.Exec(ctx, w.sess, api.BoxExec, api.ExecParams{ID: id, Dir: workspace, Argv: argv}, &out, &errout)
+	code, err := s.exec(ctx, w, api.ExecParams{ID: id, Dir: workspace, Argv: argv}, nil, &out, &errout)
 	if err != nil {
 		return nil, err
 	}
