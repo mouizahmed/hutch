@@ -1,0 +1,669 @@
+package server
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"slices"
+
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/keys"
+	"github.com/mouizahmed/hutch/internal/rpc"
+)
+
+// Every box is set up by makeBox. What differs between the ways of making one
+// is the table below: each row says where a new box's parts come from.
+
+type (
+	diskFrom    int // what it starts from, which also says where it can be placed
+	codeFrom    int
+	secretsFrom int
+	networkFrom int // the network, the inbound lock and the allowed addresses
+	loginsFrom  int
+	agentsFrom  int
+)
+
+const (
+	diskVersion diskFrom = iota // the environment's template version in use
+	diskSource                  // the copied box's, on its machine
+	diskImage                   // a cold boot of an image
+	diskDefault                 // the machine's default template, built from the default image
+)
+
+const (
+	codeNone        codeFrom = iota
+	codeLatest               // each repository's latest base branch, on hutch/<box>
+	codeSources              // the source's, uncommitted too, on a branch of its own
+	codeWork                 // the source's Git work on its branch; other repositories latest
+	codeClone                // cloned fresh
+	codeCloneBranch          // cloned fresh, on hutch/template
+	codeTemplate             // the version's, on hutch/template
+)
+
+const (
+	secretsNone    secretsFrom = iota
+	secretsInDisk              // whatever its disk holds: the source's, or its version's
+	secretsCurrent             // the environment's secrets as they are now
+)
+
+const (
+	netEnvironment networkFrom = iota // the environment's, else your settings'; the request may change it
+	netCopy                           // the source's, no looser than its environment asks now
+	netStricter                       // the stricter of the source's and what a new box of the environment gets
+	netGiven                          // the caller settled it, from the recipe or a version's build settings
+)
+
+const (
+	loginsProfile   loginsFrom = iota // those asked for, from the environment's or default profile
+	loginsSource                      // the source's, unless the caller asks for others and may
+	loginsNoneAdded                   // recorded or set by the row's own steps: no user layer
+)
+
+const (
+	agentsInDisk agentsFrom = iota // whatever its disk has
+	agentsImage                    // installed once it's made; a failure is a warning
+	agentsSetup                    // installed as part of setting it up, then the network is locked
+)
+
+// boxRow is one way of making a box. Settings other than the network (idle,
+// size, network.allow) are what the request carries: only the CLI reads them
+// from files (HUTCH-328).
+type boxRow struct {
+	name     string
+	own      bool // a box someone works in: its own place in the bucket
+	disk     diskFrom
+	code     codeFrom
+	secrets  secretsFrom
+	onCreate bool // runs the recipe's on-create.sh
+	network  networkFrom
+	logins   loginsFrom
+	agents   agentsFrom
+	keep     bool // a failed setup leaves the box to look at
+}
+
+var (
+	fromTemplate = boxRow{name: "template", own: true,
+		disk: diskVersion, code: codeLatest, secrets: secretsInDisk, // the version's, not current: HUTCH-295
+		onCreate: true, network: netEnvironment, logins: loginsProfile}
+
+	// Fork, --from and snapshot restore.
+	fromBoxCopy = boxRow{name: "copy", own: true,
+		disk: diskSource, code: codeSources, secrets: secretsInDisk,
+		network: netCopy, logins: loginsSource}
+
+	// --from-box.
+	fromWork = boxRow{name: "work", own: true,
+		disk: diskVersion, code: codeWork, secrets: secretsInDisk,
+		onCreate: true, network: netStricter, logins: loginsSource}
+
+	fromImage = boxRow{name: "image", own: true,
+		disk: diskImage, secrets: secretsNone,
+		network: netEnvironment, logins: loginsProfile, agents: agentsImage}
+
+	fromDefaultImage = boxRow{name: "default image", own: true,
+		disk: diskDefault, secrets: secretsNone,
+		network: netEnvironment, logins: loginsProfile}
+
+	// Hutch's own boxes, which others are made from.
+	templateFromVersion = boxRow{name: "template box of a version",
+		disk: diskVersion, code: codeTemplate, secrets: secretsInDisk,
+		network: netGiven, logins: loginsProfile}
+
+	templateFromScratch = boxRow{name: "new template box",
+		disk: diskImage, code: codeCloneBranch, secrets: secretsCurrent,
+		network: netGiven, logins: loginsProfile, agents: agentsSetup}
+
+	buildingTemplate = boxRow{name: "template build",
+		disk: diskImage, code: codeClone, secrets: secretsNone,
+		network: netGiven, logins: loginsProfile, keep: true}
+
+	templateRefresh = boxRow{name: "template refresh",
+		disk: diskVersion, secrets: secretsInDisk,
+		network: netGiven, logins: loginsNoneAdded}
+
+	defaultTemplateBuild = boxRow{name: "default template",
+		disk: diskImage, secrets: secretsNone,
+		network: netGiven, logins: loginsNoneAdded, keep: true} // ensureDefaultTemplate removes it
+)
+
+// newBox is one box to make.
+type newBox struct {
+	row boxRow
+	// What's asked for: ID, size of the request's network, logins and so on.
+	// The row settles what the box gets.
+	api.ForkParams
+	image     string
+	diskBytes int64
+
+	env     api.Environment // whose box it is; zero outside one
+	source  api.Box         // the box copied, or whose Git work is taken
+	netEnv  api.Environment // the environment whose network limits a copy
+	version api.Template    // the template version it starts from
+	unpin   func()          // releases version once the box records it
+	meta    boxMeta
+	recipe  *api.TemplateParams // a build's or template box's
+	imageID string              // a diagnostic build's own image
+	from    string              // what a built image was built from
+	// then is what only this row does, after the setup every box gets.
+	then func(ctx context.Context, w *workerConn, b api.Box) error
+}
+
+// makeBox makes n. The box it returns is as its worker reported it, with the
+// branch and base it was put on. A box that isn't kept is removed when any step
+// fails.
+func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Writer) (api.Box, *workerConn, error) {
+	if err := s.settle(ctx, n); err != nil {
+		return api.Box{}, nil, err
+	}
+	var repos []api.EnvironmentRepo
+	var work *os.File
+	switch n.row.code {
+	case codeLatest, codeWork:
+		var err error
+		if repos, err = n.checkoutRepos(stderr); err != nil {
+			return api.Box{}, nil, err
+		}
+		if n.row.code == codeWork {
+			step(stdout, "read Git work from %s", n.source.ID)
+			// Spooled before the box is placed: a failed read leaves no box,
+			// and a queued create holds no source open.
+			if work, err = s.captureBoxWork(ctx, n.source, n.FromWorktree, n.version.RootCommit()); err != nil {
+				return api.Box{}, nil, err
+			}
+			defer os.Remove(work.Name())
+			defer work.Close()
+		}
+	case codeNone, codeSources, codeClone, codeCloneBranch, codeTemplate:
+	}
+
+	w, release, err := s.placeBox(ctx, n, stdout, stderr)
+	if err != nil {
+		return api.Box{}, nil, err
+	}
+	b, err := s.startBox(ctx, w, n)
+	// From here the box counts for itself.
+	release()
+	if err != nil {
+		return b, w, err
+	}
+	// A version's snapshot with an older guest than this machine's, or other
+	// agents than there are now, is replaced in the background.
+	if n.row.disk == diskVersion && n.row.name != templateRefresh.name && (b.StaleGuest || s.agentsOutdated(n.version)) {
+		b.StaleGuest = false
+		s.refreshTemplate(ctx, n.env.ID, n.version.Version)
+	}
+
+	setup := func() error { return s.setUpBox(ctx, w, n, &b, repos, work, stdout, stderr) }
+	if n.row.keep {
+		err := setup()
+		return b, w, err
+	}
+	method := api.BoxFork
+	if n.row.disk == diskImage || n.row.disk == diskDefault {
+		method = api.BoxBoot
+	}
+	if err := s.finish(ctx, b.ID, method, setup); err != nil {
+		return api.Box{}, w, err
+	}
+	if n.row.onCreate {
+		s.onCreate(ctx, w, n, b.ID, stdout, stderr)
+	}
+	// An image of your own has no template with the agents in it: they're
+	// installed now. A failed install leaves a usable box.
+	if n.row.agents == agentsImage {
+		if err := s.installAgents(ctx, w, b.ID, nil, stdout, stderr); err != nil {
+			fmt.Fprintf(stderr, "warning: installing agents in %s: %v\n", b.ID, err)
+		}
+	}
+	return b, w, nil
+}
+
+// settle decides the network and logins n gets, and refuses what it may not.
+func (s *Server) settle(ctx context.Context, n *newBox) error {
+	var err error
+	if n.row.logins == loginsSource {
+		if err := s.sourceLogins(n); err != nil {
+			return err
+		}
+	}
+	switch n.row.logins {
+	case loginsProfile:
+		// A build's were settled with its recipe's, and are checked again here.
+		if n.Credentials, err = s.grantsFor(ctx, n.Credentials, n.Profile, n.source.ID, n.env.ID); err != nil {
+			return err
+		}
+	case loginsSource:
+		if n.Credentials, err = s.grantsFor(ctx, n.Credentials, n.Profile, n.source.ID, n.source.Environment); err != nil {
+			return err
+		}
+	case loginsNoneAdded:
+	}
+	n.Profile = "" // the grants carry it, and the worker takes neither
+
+	// The disk the box starts with, when it has been used before.
+	disk, what := "", ""
+	switch {
+	case n.row.disk == diskSource && n.source.Kind == api.BoxWork:
+		disk, what = n.source.ID, n.source.ID
+	case n.row.disk == diskVersion && n.row.own:
+		disk, what = n.version.Box, fmt.Sprintf("template v%d of %s", n.version.Version, n.env.Slug)
+	}
+	// Before the logins, which a rebuild alone settles for an isolated one.
+	if disk != "" && s.isolatedEnvironment(cmp.Or(n.env.ID, n.source.Environment)) {
+		if err := s.checkCleanDisk(disk, what); err != nil {
+			return err
+		}
+	}
+
+	switch n.row.network {
+	case netEnvironment:
+		want, allow, err := s.newNetwork(ctx, n.env, n.Egress, n.Domains)
+		if err != nil {
+			return err
+		}
+		n.Egress, n.Domains, n.Allow = want.Mode, want.Domains, allow
+	case netCopy, netStricter:
+		if err := s.copyNetwork(ctx, n.source, n.netEnv, n.row.network == netStricter, &n.ForkParams); err != nil {
+			return err
+		}
+	case netGiven:
+	}
+
+	// A disk may hold real logins, so its box can't be granted fewer.
+	switch {
+	case n.row.disk == diskSource:
+		return s.forkLogins(n.source.ID, n.Credentials)
+	case n.row.disk == diskVersion && n.row.logins != loginsNoneAdded:
+		return s.forkLogins(n.version.Box, n.Credentials)
+	}
+	return nil
+}
+
+// sourceLogins is what a box made from another takes unasked, "*" included: its
+// source's logins. A box with only its Git work gets none the source lacks; a
+// copy's caller may ask for more, where its request allows it.
+func (s *Server) sourceLogins(n *newBox) error {
+	had, err := s.store.boxCredentials(n.source.ID)
+	if err != nil {
+		return err
+	}
+	all := n.Credentials == nil || slices.Equal(n.Credentials, []string{"*"})
+	switch {
+	case had == nil: // its history is unknown, so all
+		if n.Credentials == nil {
+			n.Credentials = []string{"*"}
+		}
+	case all:
+		n.Credentials = append([]string{}, unqualifiedGrants(had)...)
+	case n.row.disk != diskSource:
+		for _, c := range n.Credentials {
+			if !granted(unqualifiedGrants(had), unqualified(c)) {
+				return rpc.Errorf(rpc.Invalid, "a box made from %s can't be granted %q, which it lacks", n.source.ID, c)
+			}
+		}
+	}
+	return nil
+}
+
+// checkoutRepos is the repositories a box of n's environment checks out.
+func (n *newBox) checkoutRepos(stderr io.Writer) ([]api.EnvironmentRepo, error) {
+	repos, skipped := checkoutRepos(n.env, n.version.Commits)
+	if len(repos) == 0 || repos[0].Path != api.RootPath {
+		if n.row.code == codeWork {
+			return nil, rpc.Errorf(rpc.Invalid, "%s has no Git repository at %q to copy work from: fork %s's disk instead (--from %s)", n.env.Slug, api.RootPath, n.source.ID, n.source.ID)
+		}
+		if n.Branch != "" || n.Base != "" {
+			return nil, rpc.Errorf(rpc.Invalid, "%s has no Git repository at %q to check out a branch in", n.env.Slug, api.RootPath)
+		}
+	}
+	for _, r := range skipped {
+		fmt.Fprintf(stderr, "warning: %s was added after template v%d, so the box doesn't have it: rebuild the template\n", r.Repo, n.version.Version)
+	}
+	return repos, nil
+}
+
+// placeBox picks n's machine, holding room on it until release, and gets what
+// the box starts from there.
+func (s *Server) placeBox(ctx context.Context, n *newBox, stdout, stderr io.Writer) (w *workerConn, release func(), err error) {
+	switch n.row.disk {
+	case diskVersion:
+		w, release, n.Source, err = s.placeVersionWorker(ctx, n.version, n.Worker, n.ID, stderr, n.row.name == templateRefresh.name)
+		return w, release, err
+	case diskSource:
+		if w, err = s.worker(n.source.Worker); err != nil {
+			return nil, nil, err
+		}
+		if n.Worker != "" && n.Worker != w.id && n.Worker != w.info.Name {
+			return nil, nil, fmt.Errorf("a fork of %s is made where %s is, on %s", n.source.ID, n.source.ID, w.info.Name)
+		}
+		n.Source = n.source.ID
+		// Refused before a running source is checkpointed.
+		if n.VCPUs > 0 || n.MemMiB > 0 {
+			size := need{vcpus: cmp.Or(n.VCPUs, n.source.VCPUs), memMiB: cmp.Or(n.MemMiB, n.source.MemMiB)}
+			if err := s.checkFits(size, w.id); err != nil {
+				return nil, nil, err
+			}
+		}
+		// A copy is of the box as it is now, unless its last snapshot is asked
+		// for.
+		if n.source.State == api.BoxRunning && !n.LastSnapshot {
+			if _, err := s.callForBox(ctx, w, api.BoxSnapshot, api.IDParams{ID: n.source.ID}); err != nil {
+				return nil, nil, err
+			}
+		}
+		return w, func() {}, nil
+	case diskImage, diskDefault:
+	}
+	// The default template's machine is the one it's being built on.
+	if n.row.name == defaultTemplateBuild.name {
+		w, err = s.worker(n.Worker)
+		return w, func() {}, err
+	}
+	size := need{memMiB: n.MemMiB, vcpus: n.VCPUs}
+	if n.row.disk == diskDefault {
+		size = s.defaultTemplateSize()
+		size.memMiB, size.vcpus = cmp.Or(n.MemMiB, size.memMiB), cmp.Or(n.VCPUs, size.vcpus)
+	}
+	if err := s.checkFits(size, n.Worker); err != nil {
+		return nil, nil, err
+	}
+	if w, release, err = s.placeWait(ctx, size, n.Worker, n.ID, stderr); err != nil {
+		return nil, nil, err
+	}
+	switch {
+	case n.row.disk == diskDefault:
+		n.Source, err = s.ensureDefaultTemplate(ctx, w, stdout)
+	case n.recipe != nil:
+		if n.image, n.from, err = s.buildImage(ctx, w, n.env, *n.recipe, stdout, n.imageID); err == nil {
+			step(stdout, "boot %s (%d vCPU, %d MiB)", n.ID, n.VCPUs, n.MemMiB)
+		}
+	}
+	if err != nil {
+		release()
+		return nil, nil, err
+	}
+	return w, release, nil
+}
+
+// startBox has w boot or fork n's box, and records it. It is the only place
+// the server makes a box.
+func (s *Server) startBox(ctx context.Context, w *workerConn, n *newBox) (api.Box, error) {
+	p := n.ForkParams
+	p.FromBox, p.FromWorktree = "", ""
+	p.VCPUs, p.MemMiB, p.LastSnapshot = 0, 0, false
+	// A copy's branch is made in the box, not by its worker.
+	if n.row.code == codeSources {
+		p.Branch = ""
+	}
+	// A version that has never run can start with this machine's guest.
+	p.FreshGuest = n.row.disk == diskVersion
+	var uid string
+	if n.row.own {
+		uid = "b-" + randomHex(8)
+		p.Store = s.boxStore(n.env.ID, uid, "")
+		n.meta.uid = uid
+		s.hostEnvironment(ctx, w, p.Store.Environment)
+	}
+	var method string
+	var params any
+	var boot api.BootParams
+	if n.row.disk == diskImage {
+		method = api.BoxBoot
+		boot = api.BootParams{ID: p.ID, Image: n.image, VCPUs: n.VCPUs, MemMiB: n.MemMiB, DiskBytes: n.diskBytes,
+			Worker: p.Worker, Idle: p.Idle, Allow: p.Allow, Egress: p.Egress, Domains: p.Domains, Store: p.Store}
+		// A build with a limited network is open while Hutch sets it up, until
+		// lockDown; the recorded policy is the locked one all along.
+		if n.recipe != nil {
+			boot.Worker = ""
+			if p.Egress.Restricted() {
+				boot.Egress, boot.Domains = keys.EgressOpen, nil
+			}
+		}
+		params = boot
+	} else {
+		method, params = api.BoxFork, p
+	}
+	b, err := s.callForBox(ctx, w, method, params)
+	if n.row.name == defaultTemplateBuild.name && rpc.KindOf(err) == rpc.Conflict {
+		// The machine has one this lead doesn't know (a lead whose state was
+		// reset or restored): it's stale, and only hutchd ever made it.
+		if err := rpc.Call(ctx, w.sess, api.BoxRm, api.IDParams{ID: p.ID}, nil); err != nil {
+			return b, fmt.Errorf("remove a stale default template: %w", err)
+		}
+		b, err = s.callForBox(ctx, w, method, params)
+	}
+	if err == nil {
+		return b, nil
+	}
+	log.Printf("create %s on %s (%s): kind=%q: %v", p.ID, w.id, n.row.name, rpc.KindOf(err), err)
+	if rpc.KindOf(err) != "" && p.Store != nil {
+		s.forgetNamespace(ctx, p.Store)
+	}
+	if method == api.BoxBoot && n.row.name != defaultTemplateBuild.name {
+		return b, s.bootFailed(w, boot, err)
+	}
+	return b, err
+}
+
+// setUpBox is everything done to a box once it exists, in order. Each step is
+// taken or left by the box's row.
+func (s *Server) setUpBox(ctx context.Context, w *workerConn, n *newBox, b *api.Box, repos []api.EnvironmentRepo, work *os.File, stdout, stderr io.Writer) error {
+	// What it is: its record, and the version or image behind it.
+	if err := s.store.putMeta(b.ID, n.meta); err != nil {
+		return err
+	}
+	if n.unpin != nil {
+		n.unpin()
+	}
+	if n.recipe != nil && n.row.disk == diskImage || n.row.name == templateRefresh.name {
+		if err := s.store.setImage(b.ID, n.from); err != nil {
+			return err
+		}
+	}
+	if n.recipe != nil && n.row.disk == diskImage {
+		// The record is the locked policy, not the open one the box has until
+		// lockDown.
+		if n.Egress.Restricted() {
+			if err := s.store.recordBoxNetwork(b.ID, n.Egress, n.Domains, n.Allow, api.InboundProxy); err != nil {
+				return err
+			}
+		}
+		if err := s.ensureTools(ctx, w, b.ID, stdout, stderr); err != nil {
+			return err
+		}
+	}
+	if err := s.linkPath(ctx, w, b.ID, n.Path, stderr); err != nil {
+		return err
+	}
+	// Logins: those of another profile go, then the user layer brings its own.
+	if n.row.logins != loginsNoneAdded {
+		if n.row.disk == diskVersion || n.row.disk == diskSource {
+			if err := s.dropOtherLogins(ctx, w, b.ID, n.Credentials); err != nil {
+				return err
+			}
+		}
+		if err := s.applyUserLayer(ctx, w, b.ID, n.Credentials); err != nil {
+			return err
+		}
+	}
+	if err := s.setUpCode(ctx, w, n, b, repos, work, stdout, stderr); err != nil {
+		return err
+	}
+	// As a build does, so the setup agent can start in it, and so what's tried
+	// in it has the files a build would.
+	if n.row.agents == agentsSetup {
+		if err := errors.Join(s.installAgents(ctx, w, b.ID, n.recipe.Recipe["hutch.toml"], stdout, stderr), s.lockDown(context.WithoutCancel(ctx), *b, *n.recipe)); err != nil {
+			return err
+		}
+	}
+	if n.row.secrets == secretsCurrent {
+		if _, err := s.installSecrets(ctx, w, b.ID, n.env, stdout); err != nil {
+			return err
+		}
+	}
+	// These two start at their disk's size, not necessarily the one asked for.
+	if n.row.disk == diskDefault || n.row.disk == diskSource {
+		if err := s.resizeBox(ctx, b, n.VCPUs, n.MemMiB, stdout, stderr); err != nil {
+			return err
+		}
+	}
+	if n.then != nil {
+		return n.then(ctx, w, *b)
+	}
+	return nil
+}
+
+// setUpCode puts the box's repositories where its row says.
+func (s *Server) setUpCode(ctx context.Context, w *workerConn, n *newBox, b *api.Box, repos []api.EnvironmentRepo, work *os.File, stdout, stderr io.Writer) error {
+	switch n.row.code {
+	case codeNone:
+		// A copy of a box outside an environment may carry a directory.
+		if n.row.disk == diskSource && n.Delta.Size() > 0 {
+			return s.extractFiles(ctx, w, b.ID, n.Delta, stderr)
+		}
+	case codeLatest, codeWork:
+		return s.checkOutLatest(ctx, w, n, b, repos, work, stdout, stderr)
+	case codeSources:
+		if err := s.branchCopy(ctx, w, n, b.ID, stderr); err != nil {
+			return err
+		}
+		var err error
+		*b, err = s.store.box(b.ID)
+		return err
+	case codeClone, codeCloneBranch:
+		for _, r := range cloneOrder(n.env.Repos) {
+			if err := s.cloneRepo(ctx, w, b.ID, r, n.recipe.CloneURL, n.recipe.RootCommit(), stdout, stderr); err != nil {
+				return err
+			}
+		}
+		// Without a clone to make it, /workspace may not be there.
+		if len(n.env.Repos) == 0 {
+			if err := s.run(ctx, w, b.ID, api.ExecParams{User: "root", Argv: []string{"sh", "-c", "mkdir -p " + workspace + " && chown dev:dev " + workspace}}, stdout, stderr); err != nil {
+				return err
+			}
+		}
+		if err := s.writeRecipe(ctx, w, b.ID, *n.recipe); err != nil {
+			return err
+		}
+		if n.row.code == codeClone {
+			return nil
+		}
+		var err error
+		b.Branch, b.Base, err = s.templateBranches(ctx, w, b.ID, n.env.Repos, *n.recipe, stderr)
+		return err
+	case codeTemplate:
+		if err := s.writeRecipe(ctx, w, b.ID, *n.recipe); err != nil {
+			return err
+		}
+		repos, _ := checkoutRepos(n.env, n.version.Commits)
+		var err error
+		b.Branch, b.Base, err = s.templateBranches(ctx, w, b.ID, repos, *n.recipe, stderr)
+		return err
+	}
+	return nil
+}
+
+// checkOutLatest puts each repository of a box made from a template version on
+// the box's branch from its latest base, or, with work, the root one on its
+// source's work.
+func (s *Server) checkOutLatest(ctx context.Context, w *workerConn, n *newBox, b *api.Box, repos []api.EnvironmentRepo, work *os.File, stdout, stderr io.Writer) error {
+	fetch := repos
+	// A source box's Git work comes with what it needs.
+	if work != nil {
+		fetch = slices.DeleteFunc(slices.Clone(repos), func(r api.EnvironmentRepo) bool { return r.Path == api.RootPath })
+	}
+	if err := s.fetchOrigins(ctx, w, b.ID, fetch); err != nil {
+		return err
+	}
+	for _, r := range repos {
+		var err error
+		switch {
+		case r.Path != api.RootPath:
+			_, err = s.checkoutDir(ctx, w, b.ID, repoDir(r.Path), "hutch/"+b.ID, r.Ref, stderr)
+		case work != nil:
+			b.Branch, b.Base, err = s.applyBoxWork(ctx, w, b.ID, n.source.Base, work)
+		case n.Branch != "":
+			step(stdout, "your changes")
+			b.Branch, b.Base, err = s.takeOverBranch(ctx, w, b.ID, n.ForkParams, stderr)
+		default:
+			b.Branch, b.Base, err = s.checkoutBranch(ctx, w, b.ID, "hutch/"+b.ID, cmp.Or(n.Base, r.Ref), stderr)
+		}
+		if err != nil {
+			if r.Path != api.RootPath {
+				err = fmt.Errorf("%s: %w", r.Path, err)
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// branchCopy starts a copy's own branch (n.Branch, else hutch/<box>) in each of
+// its environment's repositories, from where the source's work stands,
+// uncommitted changes included.
+func (s *Server) branchCopy(ctx context.Context, w *workerConn, n *newBox, box string, stderr io.Writer) error {
+	branch := cmp.Or(n.Branch, "hutch/"+box)
+	repos, _ := checkoutRepos(n.env, n.meta.commits)
+	for _, r := range repos {
+		base := ""
+		if r.Path == api.RootPath {
+			base = n.source.Base
+		}
+		base, err := s.branchFork(ctx, w, box, repoDir(r.Path), branch, base, stderr)
+		if err != nil {
+			return err
+		}
+		if r.Path == api.RootPath {
+			if err := s.store.setBoxGit(box, branch, base); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// resizeBox gives a new box the size asked for, where it differs from the one
+// it has. A forked memory snapshot only restores at its own size, so another
+// one costs a cold boot.
+func (s *Server) resizeBox(ctx context.Context, b *api.Box, vcpus, memMiB int, stdout, stderr io.Writer) error {
+	resize := api.ResizeParams{ID: b.ID}
+	if vcpus > 0 && vcpus != b.VCPUs {
+		resize.VCPUs = vcpus
+	}
+	if memMiB > 0 && memMiB != b.MemMiB {
+		resize.MemMiB = memMiB
+	}
+	if resize.VCPUs == 0 && resize.MemMiB == 0 {
+		return nil
+	}
+	if _, err := s.resize(ctx, resize, stdout, stderr); err != nil {
+		return fmt.Errorf("resize %s: %w", b.ID, err)
+	}
+	resized, err := s.store.box(b.ID)
+	if err == nil {
+		*b = resized
+	}
+	return err
+}
+
+// onCreate runs the recipe's on-create.sh. A failing one is reported, not
+// fatal: the box is usable.
+func (s *Server) onCreate(ctx context.Context, w *workerConn, n *newBox, box string, stdout, stderr io.Writer) {
+	ctx, cancel := context.WithTimeout(ctx, onCreateTimeout)
+	defer cancel()
+	hook := api.ExecParams{Dir: workspace, Argv: []string{"bash", "-c", `if [[ -f "$1" ]]; then
+	printf '\n==> on-create.sh\n'
+	exec bash -eo pipefail "$1"
+fi`, "bash", recipeDir + "/on-create.sh"}}
+	if err := s.run(ctx, w, box, hook, stdout, stderr); err != nil {
+		note := ""
+		if n.Egress.Restricted() {
+			note = limitNote(n.Egress)
+		}
+		fmt.Fprintf(stderr, "warning: on-create.sh failed (%v); the box is created anyway%s\n", err, note)
+	}
+}

@@ -81,6 +81,7 @@ type CreateBoxRequest struct {
 	// fields of the same names.
 	DiskBytes    int64    `json:"disk_bytes,omitempty"`
 	From         string   `json:"from,omitempty"`
+	FromState    string   `json:"from_state,omitempty"`
 	FromBox      string   `json:"from_box,omitempty"`
 	FromWorktree string   `json:"from_worktree,omitempty"`
 	Egress       string   `json:"egress,omitempty"`
@@ -223,6 +224,13 @@ type ForkBoxRequest struct {
 	Name   string `json:"name,omitempty"`
 	Branch string `json:"branch,omitempty"`
 	Worker string `json:"worker,omitempty"`
+	// FromState is the fork route's from; VCPUs, MemMiB, Egress and Domains
+	// are its fields of the same names.
+	FromState string   `json:"from_state,omitempty"`
+	VCPUs     int      `json:"vcpus,omitempty"`
+	MemMiB    int      `json:"mem_mib,omitempty"`
+	Egress    string   `json:"egress,omitempty"`
+	Domains   []string `json:"domains,omitempty"`
 	// TTL is CreateBoxRequest's, for the fork; it never takes its source's.
 	TTL string `json:"ttl,omitempty"`
 	// Credentials is CreateBoxRequest's, for the fork: unset keeps its source's.

@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
@@ -53,6 +55,16 @@ func (s *Server) fetchOrigin(ctx context.Context, w *workerConn, box string, r a
 		return fmt.Errorf("git fetch origin of %s: %w", r.Repo, err)
 	}
 	return nil
+}
+
+// fetchOrigins is fetchOrigin for each of repos, at once. The first to fail
+// ends the others.
+func (s *Server) fetchOrigins(ctx context.Context, w *workerConn, box string, repos []api.EnvironmentRepo) error {
+	g, ctx := errgroup.WithContext(ctx)
+	for _, r := range repos {
+		g.Go(func() error { return s.fetchOrigin(ctx, w, box, r) })
+	}
+	return g.Wait()
 }
 
 // withOutput adds what a command said to its error.

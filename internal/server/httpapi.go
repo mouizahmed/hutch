@@ -534,15 +534,17 @@ func (s *Server) httpListBoxes(w http.ResponseWriter, r *http.Request, tok *api.
 }
 
 type createBoxHTTPRequest struct {
-	ID           string   `json:"id"`
-	Environment  string   `json:"environment"`
-	Image        string   `json:"image"`
-	Branch       string   `json:"branch"`
-	Worker       string   `json:"worker"`
-	VCPUs        int      `json:"vcpus"`
-	MemMiB       int      `json:"mem_mib"`
-	DiskBytes    int64    `json:"disk_bytes"`
-	From         string   `json:"from"`
+	ID          string `json:"id"`
+	Environment string `json:"environment"`
+	Image       string `json:"image"`
+	Branch      string `json:"branch"`
+	Worker      string `json:"worker"`
+	VCPUs       int    `json:"vcpus"`
+	MemMiB      int    `json:"mem_mib"`
+	DiskBytes   int64  `json:"disk_bytes"`
+	From        string `json:"from" doc:"A box to copy, as POST /v1/boxes/{id}/fork does: what it holds now"`
+	// FromState is fork's from: which state of From is copied.
+	FromState    string   `json:"from_state,omitempty" doc:"With from: now (the default) checkpoints a running source first; snapshot copies its last snapshot"`
 	FromBox      string   `json:"from_box,omitempty" doc:"Start from a running environment box's branch, commits, and uncommitted Git work. Selects the environment template and branch."`
 	FromWorktree string   `json:"from_worktree,omitempty" doc:"With from_box, take the work from the box's worktree that has this branch checked out, instead of from /workspace"`
 	Egress       string   `json:"egress"`
@@ -616,9 +618,6 @@ func (s *Server) authorizeFromBox(tok *api.APIToken, req createBoxHTTPRequest) (
 // forkSource is the box whose grants a fork starts from: the named source, or
 // the environment's newest template version. Empty when there is none to check.
 func (req createBoxHTTPRequest) forkSource(s *Server) string {
-	if req.From != "" {
-		return req.From
-	}
 	environment := req.Environment
 	if req.FromBox != "" {
 		if b, err := s.liveBoxSource(req.FromBox); err == nil {
@@ -632,6 +631,27 @@ func (req createBoxHTTPRequest) forkSource(s *Server) string {
 		return versions[0].Box
 	}
 	return ""
+}
+
+// createLogins is requestLogins for a box of an environment. Unasked, one with
+// another's Git work takes that box's logins, not the template's.
+func (s *Server) createLogins(tok *api.APIToken, req createBoxHTTPRequest) ([]string, int, error) {
+	logins, status, err := s.requestLogins(tok, req.Credentials, req.forkSource(s))
+	if err == nil && req.FromBox != "" && req.Credentials == nil && tok.HasScope("admin") {
+		logins = nil
+	}
+	return logins, status, err
+}
+
+// checkFrom refuses what a copy can't be asked for, and what only one can.
+func (req createBoxHTTPRequest) checkFrom() error {
+	switch {
+	case req.From == "" && req.FromState != "":
+		return errors.New("from_state goes with from")
+	case req.From != "" && (req.Environment != "" || req.Image != "" || req.DiskBytes != 0):
+		return errors.New("from copies a box as it is: it can't be combined with environment, image or disk_bytes")
+	}
+	return nil
 }
 
 // requestLogins defaults non-admin tokens to no logins, and requires logins
@@ -728,19 +748,30 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 	if req.Environment != "" && len(tok.Boxes) > 0 {
 		return api.Box{}, http.StatusForbidden, errors.New("forbidden: a token limited to some boxes can't start environment boxes, which hold the environment's secrets")
 	}
+	if err := req.checkFrom(); err != nil {
+		return api.Box{}, http.StatusBadRequest, err
+	}
+	// A copy is fork's, with its options.
+	if req.From != "" {
+		b, status, err := s.forkBoxFromReq(ctx, tok, req.From, forkHTTPRequest{Name: id, Branch: req.Branch, Worker: req.Worker, From: req.FromState,
+			VCPUs: req.VCPUs, MemMiB: req.MemMiB, Egress: req.Egress, Domains: req.Domains, Credentials: req.Credentials, Profile: req.Profile, TTL: req.TTL})
+		if err != nil {
+			return api.Box{}, status, err
+		}
+		return s.enrichBox(b), http.StatusCreated, nil
+	}
 	egressMode, domains, err := validateEgressRequest(req.Egress, req.Domains)
 	if err != nil {
 		return api.Box{}, http.StatusBadRequest, err
 	}
-	if req.Environment != "" || req.From != "" || req.FromBox != "" {
-		logins, status, err := s.requestLogins(tok, req.Credentials, req.forkSource(s))
+	if req.Environment != "" || req.FromBox != "" {
+		logins, status, err := s.createLogins(tok, req)
 		if err != nil {
 			return api.Box{}, status, err
 		}
 		raw, err := json.Marshal(api.ForkParams{
 			ID:           id,
 			Environment:  req.Environment,
-			Source:       req.From,
 			FromBox:      req.FromBox,
 			FromWorktree: req.FromWorktree,
 			Base:         req.Branch,
@@ -1895,6 +1926,7 @@ func (b *tokenMCPBackend) CreateBox(ctx context.Context, req mcpserver.CreateBox
 		MemMiB:       req.MemMiB,
 		DiskBytes:    req.DiskBytes,
 		From:         req.From,
+		FromState:    req.FromState,
 		FromBox:      req.FromBox,
 		FromWorktree: req.FromWorktree,
 		Egress:       req.Egress,
@@ -2241,7 +2273,7 @@ func (b *tokenMCPBackend) ForkBox(ctx context.Context, req mcpserver.ForkBoxRequ
 	if err := b.checkBox("boxes:write", req.Box); err != nil {
 		return mcpserver.BoxInfo{}, err
 	}
-	box, _, _, err := b.s.forkBoxIdempotent(ctx, b.tok, strings.TrimSpace(req.IdempotencyKey), req.Box, forkHTTPRequest{Name: req.Name, Branch: req.Branch, Worker: req.Worker, TTL: req.TTL, Credentials: req.Credentials, Profile: req.Profile})
+	box, _, _, err := b.s.forkBoxIdempotent(ctx, b.tok, strings.TrimSpace(req.IdempotencyKey), req.Box, forkHTTPRequest{Name: req.Name, Branch: req.Branch, Worker: req.Worker, TTL: req.TTL, From: req.FromState, VCPUs: req.VCPUs, MemMiB: req.MemMiB, Egress: req.Egress, Domains: req.Domains, Credentials: req.Credentials, Profile: req.Profile})
 	if err != nil {
 		return mcpserver.BoxInfo{}, err
 	}

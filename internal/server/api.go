@@ -371,64 +371,21 @@ func (s *Server) bootBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	if creds == nil {
 		creds = []string{"*"}
 	}
-	creds, err := s.grantsFor(ctx, creds, p.Profile, "", "")
+	n := &newBox{
+		row:        fromImage,
+		ForkParams: api.ForkParams{ID: p.ID, Idle: p.Idle, Egress: p.Egress, Domains: p.Domains, Credentials: creds, Profile: p.Profile, Worker: p.Worker, VCPUs: p.VCPUs, MemMiB: p.MemMiB},
+		image:      cmp.Or(p.Image, api.DefaultImage), diskBytes: p.DiskBytes,
+	}
+	switch {
+	case p.Agents && n.image == api.DefaultImage:
+		n.row = fromDefaultImage
+	case !p.Agents:
+		n.row.agents = agentsInDisk
+	}
+	stdout, stderr := out.Writers()
+	b, _, err := s.makeBox(ctx, n, stdout, stderr)
 	if err != nil {
 		return nil, err
-	}
-	p.Credentials, p.Profile = nil, "" // the worker doesn't take them
-	agents := p.Agents
-	p.Agents = false
-	if p.Image == "" {
-		p.Image = api.DefaultImage
-	}
-	want, allow, err := s.newNetwork(ctx, api.Environment{}, p.Egress, p.Domains)
-	if err != nil {
-		return nil, err
-	}
-	p.Egress, p.Domains, p.Allow = want.Mode, want.Domains, allow
-	if agents && p.Image == api.DefaultImage {
-		return s.forkDefault(ctx, p, creds, out)
-	}
-	n := need{memMiB: p.MemMiB, vcpus: p.VCPUs}
-	if err := s.checkFits(n, p.Worker); err != nil {
-		return nil, err
-	}
-	_, stderr := out.Writers()
-	w, release, err := s.placeWait(ctx, n, p.Worker, p.ID, stderr)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	// A box outside an environment has a place in the bucket of its own.
-	uid := "b-" + randomHex(8)
-	p.Store = s.boxStore("", uid, "")
-	s.hostEnvironment(ctx, w, p.Store.Environment)
-	b, err := s.callForBox(ctx, w, api.BoxBoot, p)
-	if err != nil {
-		log.Printf("create %s on %s (%s image %s): kind=%q: %v", p.ID, w.id, api.BoxBoot, p.Image, rpc.KindOf(err), err)
-		if rpc.KindOf(err) != "" {
-			s.forgetNamespace(ctx, p.Store)
-		}
-		return nil, s.bootFailed(w, p, err)
-	}
-	// Like a fork, a box booted from an image gets the user layer: agent
-	// config and its granted logins, as placeholders.
-	err = s.finish(ctx, b.ID, api.BoxBoot, func() error {
-		if err := s.store.putMeta(b.ID, boxMeta{uid: uid}); err != nil {
-			return err
-		}
-		return s.applyUserLayer(ctx, w, b.ID, creds)
-	})
-	if err != nil {
-		return nil, err
-	}
-	// An image of your own has no template with the agents in it: they're
-	// installed now. A failed install leaves a usable box.
-	if agents {
-		stdout, stderr := out.Writers()
-		if err := s.installAgents(ctx, w, b.ID, stdout, stderr); err != nil {
-			fmt.Fprintf(stderr, "warning: installing agents in %s: %v\n", b.ID, err)
-		}
 	}
 	return b, nil
 }
@@ -446,129 +403,123 @@ func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	p.FreshGuest = false // the server's to set
 	if _, err := s.store.box(p.ID); err == nil {
 		return nil, rpc.Errorf(rpc.Conflict, "box %q already exists", p.ID)
 	}
 	if p.FromWorktree != "" && p.FromBox == "" {
 		return nil, errFromWorktree
 	}
-	var liveSource api.Box
+	n := &newBox{}
+	stdout, stderr := out.Writers()
 	if p.FromBox != "" {
 		if p.Environment != "" || p.Source != "" || p.Base != "" || p.Branch != "" || p.Commit != "" || p.Delta != nil {
 			return nil, rpc.Errorf(rpc.Invalid, "from_box selects the environment and branch")
 		}
-		var err error
-		liveSource, err = s.liveBoxSource(p.FromBox)
+		live, err := s.liveBoxSource(p.FromBox)
 		if err != nil {
 			return nil, err
 		}
-		p.Environment = liveSource.Environment
+		n.source, p.Environment = live, live.Environment
 	}
-	var err error
 	if from := cmp.Or(p.FromBox, p.Source); from != "" {
 		// A copy is made from where its source ends up.
-		_, stderr := out.Writers()
 		s.waitMove(from, stderr)()
 	}
+	var err error
 	if p.Environment, err = s.resolveEnvironmentRef(p.Environment); err != nil {
 		return nil, err
 	}
-	// The grants go in the profile the box takes.
-	if p.Credentials, err = s.grantsFor(ctx, p.Credentials, p.Profile, cmp.Or(p.FromBox, p.Source), p.Environment); err != nil {
-		return nil, err
-	}
-	p.Profile = ""
+	n.ForkParams = p
 	if p.Environment != "" {
-		stdout, stderr := out.Writers()
-		return s.forkEnvironment(ctx, p, liveSource, stdout, stderr)
-	}
-	src, err := s.store.box(p.Source)
-	if err != nil {
-		return nil, err
-	}
-	// Before the logins, which a rebuild alone settles for an isolated one.
-	if src.Kind == api.BoxWork && s.isolatedEnvironment(src.Environment) {
-		if err := s.checkCleanDisk(src.ID, src.ID); err != nil {
+		unpin, err := s.newFromTemplate(n)
+		if err != nil {
 			return nil, err
 		}
-	}
-	if err := s.forkLogins(src.ID, p.Credentials); err != nil {
+		defer unpin()
+	} else if err := s.newCopy(n); err != nil {
 		return nil, err
 	}
-	w, err := s.worker(src.Worker)
-	if err != nil {
-		return nil, err
-	}
-	if p.Worker != "" && p.Worker != w.id && p.Worker != w.info.Name {
-		return nil, fmt.Errorf("a fork of %s is made where %s is, on %s", src.ID, src.ID, w.info.Name)
-	}
-	// A version holds its environment's secret files: a copy of the disk would
-	// be a box in no environment with them.
-	if src.Kind == api.BoxVersion || src.Kind != api.BoxWork && s.isolatedEnvironment(src.Environment) {
-		return nil, rpc.Errorf(rpc.Invalid, "%s is a template: make boxes of it by naming the environment", src.ID)
-	}
-	var environment api.Environment
-	if src.Environment != "" {
-		environment, err = s.store.environment(src.Environment)
-		if err != nil && rpc.KindOf(err) != rpc.NotFound {
-			return nil, err
-		}
-	}
-	if err := s.copyNetwork(ctx, src, environment, &p); err != nil {
-		return nil, err
-	}
-	if src.Kind == api.BoxWork && src.Environment != "" {
-		_, stderr := out.Writers()
-		return s.forkEnvironmentBox(ctx, w, src, p, stderr)
-	}
-	// A fork outside an environment has a place in the bucket of its own.
-	uid := "b-" + randomHex(8)
-	p.Store = s.boxStore("", uid, "")
-	s.hostEnvironment(ctx, w, p.Store.Environment)
-	b, err := s.callForBox(ctx, w, api.BoxFork, p)
-	if err != nil {
-		log.Printf("create %s on %s (%s from %s): kind=%q: %v", p.ID, w.id, api.BoxFork, p.Source, rpc.KindOf(err), err)
-		if rpc.KindOf(err) != "" {
-			s.forgetNamespace(ctx, p.Store)
-		}
-		return nil, err
-	}
-	_, stderr := out.Writers()
-	err = s.finish(ctx, b.ID, api.BoxFork, func() error {
-		if err := s.store.putMeta(b.ID, boxMeta{uid: uid}); err != nil {
-			return err
-		}
-		if err := s.linkPath(ctx, w, b.ID, p.Path, stderr); err != nil {
-			return err
-		}
-		if err := s.dropOtherLogins(ctx, w, b.ID, p.Credentials); err != nil {
-			return err
-		}
-		if err := s.applyUserLayer(ctx, w, b.ID, p.Credentials); err != nil {
-			return err
-		}
-		if p.Delta.Size() > 0 {
-			return s.extractFiles(ctx, w, b.ID, p.Delta, stderr)
-		}
-		return nil
-	})
+	b, _, err := s.makeBox(ctx, n, stdout, stderr)
 	if err != nil {
 		return nil, err
 	}
 	return b, nil
 }
 
-// boxForkNow is what the HTTP API and MCP fork do, for the CLI's full authority:
-// p.Source is forked as it is now, a running box checkpointed first.
-func (s *Server) boxForkNow(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+// newFromTemplate makes n a box of its environment's newest template version,
+// which stays pinned until n records it or the caller unpins.
+func (s *Server) newFromTemplate(n *newBox) (unpin func(), err error) {
+	v, unpin, err := s.selectTemplate(n.Environment)
+	if err != nil {
+		return nil, err
+	}
+	n.row, n.version, n.unpin = fromTemplate, v, unpin
+	if n.FromBox != "" {
+		n.row = fromWork
+	}
+	if n.env, err = s.store.environment(n.Environment); err == nil {
+		n.meta, err = s.store.meta(v.Box)
+	}
+	if err != nil {
+		unpin()
+		return nil, err
+	}
+	n.netEnv = n.env
+	n.meta.environment, n.meta.kind, n.meta.version, n.meta.isolated = n.env.ID, api.BoxWork, v.Version, n.env.Isolated
+	return unpin, nil
+}
+
+// newCopy makes n a copy of box n.Source. A copy of a box someone works in is
+// in its environment too.
+func (s *Server) newCopy(n *newBox) error {
+	src, err := s.store.box(n.Source)
+	if err != nil {
+		return err
+	}
+	n.row, n.source = fromBoxCopy, src
+	// A version holds its environment's secret files: a copy of the disk would
+	// be a box in no environment with them.
+	if src.Kind == api.BoxVersion || src.Kind != api.BoxWork && s.isolatedEnvironment(src.Environment) {
+		return rpc.Errorf(rpc.Invalid, "%s is a template: make boxes of it by naming the environment", src.ID)
+	}
+	if src.Environment != "" {
+		n.netEnv, err = s.store.environment(src.Environment)
+		if err != nil && rpc.KindOf(err) != rpc.NotFound {
+			return err
+		}
+	}
+	if src.Kind != api.BoxWork || src.Environment == "" {
+		n.row.code = codeNone
+		if n.Branch != "" && n.Delta == nil {
+			return rpc.Errorf(rpc.Invalid, "%s is in no environment, so its copy has no branch to name", src.ID)
+		}
+		return nil
+	}
+	if strings.HasPrefix(n.Branch, "-") {
+		return rpc.Errorf(rpc.Invalid, "invalid branch name %q", n.Branch)
+	}
+	n.env, n.Path = n.netEnv, cmp.Or(n.Path, src.Path)
+	n.env.ID = src.Environment
+	if n.meta, err = s.store.meta(src.ID); err != nil {
+		return err
+	}
+	n.meta.isolated = n.env.Isolated
+	return nil
+}
+
+// boxForkNow is hutch fork: box.fork of p.Source, under a name after it when
+// none is given.
+func (s *Server) boxForkNow(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
 	var p api.ForkParams
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	b, _, err := s.forkBoxFromReq(ctx, &api.APIToken{Name: "hutch", Scopes: []string{"admin"}}, p.Source,
-		forkHTTPRequest{Name: p.ID, Branch: p.Branch, Worker: p.Worker, TTL: p.TTL, Profile: p.Profile})
-	return b, err
+	p.ID = cmp.Or(strings.TrimSpace(p.ID), p.Source+"-fork-"+randomHex(2))
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return nil, err
+	}
+	return s.boxFork(ctx, raw, out)
 }
 
 func (s *Server) workerFor(id string) (*workerConn, error) {

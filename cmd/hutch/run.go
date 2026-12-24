@@ -77,10 +77,10 @@ the box too.
 
 	cmd.Flags().StringVar(&push.dir, "push", "", "run the command after -- in a new box with this folder copied into /workspace, then remove the box")
 	cmd.Flags().StringVar(&push.name, "name", "", "with --push: the box's name (default: generated)")
-	cmd.Flags().StringVar(&push.from, "from", "", "with --push: sleeping box to fork from (default: the base image)")
+	cmd.Flags().StringVar(&push.from, "from", "", "with --push: box to copy, running or asleep (default: the base image)")
 	cmd.Flags().StringVar(&push.image, "image", "", "with --push: cold boot from this image on the machine instead")
-	cmd.Flags().IntVar(&push.cpus, "cpus", 0, "with --push and --image: vCPUs (default: size.cpu)")
-	cmd.Flags().IntVar(&push.memMiB, "mem", 0, "with --push and --image: memory in MiB (default: size.memory)")
+	cmd.Flags().IntVar(&push.cpus, "cpus", 0, "with --push and --image or --from: vCPUs (default: size.cpu, or the source's)")
+	cmd.Flags().IntVar(&push.memMiB, "mem", 0, "with --push and --image or --from: memory in MiB (default: size.memory, or the source's)")
 	cmd.Flags().StringVar(&push.on, "on", "", "with --push: the machine to start the box on")
 	cmd.Flags().BoolVar(&push.keep, "keep", false, "with --push: leave the box when the command ends")
 	cmd.Flags().StringVar(&push.profile, "profile", "", "with --push: credential profile the box's logins come from (default: the default profile)")
