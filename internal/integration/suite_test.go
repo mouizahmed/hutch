@@ -197,6 +197,11 @@ func listenAPI(t *testing.T) string {
 
 // request calls /v1 on the machine itself and returns the status and body.
 func (s *suite) request(method, path string, body any) (int, []byte, error) {
+	return s.send(10*time.Minute, method, path, body)
+}
+
+// send is request with headers, for a caller that gives up after limit.
+func (s *suite) send(limit time.Duration, method, path string, body any, headers ...string) (int, []byte, error) {
 	data := []byte{}
 	if body != nil {
 		var err error
@@ -204,12 +209,15 @@ func (s *suite) request(method, path string, body any) (int, []byte, error) {
 			return 0, nil, err
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), limit+30*time.Second)
 	defer cancel()
+	curl := fmt.Sprintf("curl -sS --max-time %.1f -X %s -H %s", limit.Seconds(), method, quoteRemote("Authorization: Bearer "+s.token))
+	for _, h := range headers {
+		curl += " -H " + quoteRemote(h)
+	}
 	// The body goes over stdin: a remote command line has no room for recipes.
 	cmd := exec.CommandContext(ctx, "ssh", "-o", "BatchMode=yes", os.Getenv("HUTCH_MACHINE"),
-		"curl -sS -X "+method+" -H "+quoteRemote("Authorization: Bearer "+s.token)+
-			" -H 'Content-Type: application/json' --data-binary @- -w '\\n%{http_code}' "+quoteRemote("http://127.0.0.1:7420"+path))
+		curl+" -H 'Content-Type: application/json' --data-binary @- -w '\\n%{http_code}' "+quoteRemote("http://127.0.0.1:7420"+path))
 	cmd.Stdin = bytes.NewReader(data)
 	var out, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &stderr
@@ -467,6 +475,11 @@ type testEnv struct {
 // environment makes an environment of suiteRepo, removed when the test ends.
 func (s *suite) environment(name string, recipe map[string]string) *testEnv {
 	s.t.Helper()
+	return s.environmentOf(suiteRepo, name, recipe)
+}
+
+func (s *suite) environmentOf(repo, name string, recipe map[string]string) *testEnv {
+	s.t.Helper()
 	e := &testEnv{s: s, Slug: name + "-" + s.nonce}
 	files := map[string]string{"Dockerfile": suiteDockerfile}
 	for k, v := range recipe {
@@ -475,7 +488,7 @@ func (s *suite) environment(name string, recipe map[string]string) *testEnv {
 	var created struct {
 		Environment api.Environment `json:"environment"`
 	}
-	s.must("POST", "/v1/environments", map[string]any{"slug": e.Slug, "repos": []api.EnvironmentRepo{{Repo: suiteRepo}}, "recipe": files}, &created)
+	s.must("POST", "/v1/environments", map[string]any{"slug": e.Slug, "repos": []api.EnvironmentRepo{{Repo: repo}}, "recipe": files}, &created)
 	e.ID = created.Environment.ID
 	t := s.t
 	t.Cleanup(func() {
