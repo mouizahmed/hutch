@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/pem"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 // deniedEnvironment is an environment with a published template whose boxes
@@ -252,5 +254,24 @@ func TestMirrorLeavesWithItsRepository(t *testing.T) {
 	}
 	if _, err := os.Stat(app); err != nil {
 		t.Errorf("app's mirror: %v", err)
+	}
+}
+
+// Git words a refusal differently from one version to the next, and only a
+// refusal is the user's to fix.
+func TestRefusedFetchIsRecognized(t *testing.T) {
+	for said, want := range map[string]bool{
+		`fatal: could not read Username for 'https://github.com': terminal prompts disabled`:      true,
+		`fatal: unable to access 'https://h/r/': Protocol "http" disabled (in redirect)`:          true,
+		`fatal: unable to access 'https://h/r/': Protocol "http" is disabled (in redirect)`:       true,
+		`fatal: transport 'http' not allowed`:                                                     true,
+		`fatal: unable to access 'https://h/r/': CONNECT tunnel failed, response 403`:             true,
+		`fatal: unable to access 'https://h/r/': Received HTTP code 403 from proxy after CONNECT`: true,
+		`fatal: unable to access 'https://h/r/': Could not resolve host: h`:                       false,
+		`fatal: unable to access 'https://h/r/': The requested URL returned error: 503`:           false,
+	} {
+		if got := rpc.KindOf(refused(errors.New("exit 128"), said)) == rpc.Unreachable; got != want {
+			t.Errorf("%s: refused %v", said, got)
+		}
 	}
 }

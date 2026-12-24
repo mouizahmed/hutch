@@ -23,7 +23,7 @@ const (
 // refusedFetch is what Git says when a repository is refused, which the user
 // has to fix: a login, the box's network or network.allow. Other failures may
 // pass on their own.
-var refusedFetch = regexp.MustCompile(`could not read (Username|Password)|terminal prompts disabled|Authentication failed|[Rr]epository .*not found|returned error: 40[134]|response 403|code 403 from proxy|transport '[a-z+]+' not allowed|[Pp]rotocol .*(is disabled|not allowed)`)
+var refusedFetch = regexp.MustCompile(`could not read (Username|Password)|terminal prompts disabled|Authentication failed|[Rr]epository .*not found|returned error: 40[134]|response 403|code 403 from proxy|transport '[a-z+]+' not allowed|[Pp]rotocol .*(disabled|not allowed)`)
 
 // refused gives err the kind of a refused fetch when what Git said is one.
 func refused(err error, said string) error {
