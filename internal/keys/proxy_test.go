@@ -398,6 +398,78 @@ func TestSetHeaders(t *testing.T) {
 	}
 }
 
+// An open WebSocket is on the account its handshake named, so it's closed when its
+// login moves to another one, for the agent to reconnect; a token refresh keeps it.
+func TestAccountSwitchClosesWebSocket(t *testing.T) {
+	accounts := make(chan string, 2)
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		accounts <- r.Header.Get("Chatgpt-Account-Id")
+		conn, rw, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+		rw.Flush()
+		io.Copy(io.Discard, rw) // until the proxy closes it
+	}))
+	defer upstream.Close()
+	table := func(token, account string) Table {
+		return Table{Grants: map[string][]string{"box": {"codex"}}, Logins: []Login{{
+			Name: "codex", Adapter: "codex", Hosts: []string{"chat.example"},
+			Secrets:    []Secret{{Key: "accesstoken", Real: token, Placeholders: []string{"at-hutch-access"}}},
+			SetHeaders: map[string]string{"chatgpt-account-id": account},
+		}}}
+	}
+	first := table("real-token-a", "acct-a")
+	p, client := proxied(t, first, upstream, "chat.example")
+	set := func(next Table) {
+		p.mu.Lock()
+		next.CACert, next.CAKey = p.table.CACert, p.table.CAKey
+		p.mu.Unlock()
+		if err := p.Set(next); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// connect opens a WebSocket and returns a channel closed when it ends.
+	connect := func(want string) <-chan struct{} {
+		req, _ := http.NewRequest(http.MethodGet, "https://chat.example/backend-api/codex/responses", nil)
+		req.Header.Set("Connection", "Upgrade")
+		req.Header.Set("Upgrade", "websocket")
+		req.Header.Set("Authorization", "Bearer at-hutch-access")
+		req.Header.Set("chatgpt-account-id", "acct-of-the-box")
+		resp, err := client.Transport.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { resp.Body.Close() })
+		if got := <-accounts; got != want || resp.StatusCode != http.StatusSwitchingProtocols {
+			t.Fatalf("connected as %q (%d), want %q", got, resp.StatusCode, want)
+		}
+		ended := make(chan struct{})
+		go func() {
+			io.Copy(io.Discard, resp.Body)
+			close(ended)
+		}()
+		return ended
+	}
+	ended := connect("acct-a")
+	set(table("real-token-a2", "acct-a"))
+	select {
+	case <-ended:
+		t.Fatal("a token refresh closed the WebSocket")
+	case <-time.After(200 * time.Millisecond):
+	}
+	set(table("real-token-b", "acct-b"))
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the WebSocket stayed open on the account switched away from")
+	}
+	connect("acct-b")
+}
+
 func TestCustomHeaderSwappedOnlyOnNamedHosts(t *testing.T) {
 	const real = "real-brave-secret-value"
 	const ph = "hutch_placeholder_brave_123"
