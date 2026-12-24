@@ -498,9 +498,9 @@ func (w *Worker) checkpointLocked(ctx context.Context, id string) (*Box, error) 
 }
 
 // SetNetwork updates a box's outbound egress policy (open | deny | allowlist),
-// domain allowlist and, unless allow is nil, its network.allow. If the box is currently running, the netns filter table
-// and keys proxy handler are reloaded live without restarting the VM. The
-// policy a box already has is left as it is: the lead sends it before every
+// domain allowlist and network.allow. A running box's
+// netns filter table and keys proxy handler are reloaded without restarting the
+// VM. The policy a box already has is left alone: the lead sends it before every
 // wake and reconnect, and reloading would drop the box's proxied connections.
 func (w *Worker) SetNetwork(id string, egress keys.EgressMode, domains, allow []string) (*Box, error) {
 	unlock, err := w.lock(id)
@@ -511,9 +511,6 @@ func (w *Worker) SetNetwork(id string, egress keys.EgressMode, domains, allow []
 	b, err := w.load(id)
 	if err != nil {
 		return nil, err
-	}
-	if allow == nil {
-		allow = b.Allow
 	}
 	if b.Egress == egress && slices.Equal(b.Domains, domains) && slices.Equal(b.Allow, allow) {
 		return b, nil

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -175,7 +176,8 @@ CREATE TABLE IF NOT EXISTS box_network (
 	box_id  TEXT PRIMARY KEY REFERENCES boxes(id) ON DELETE CASCADE,
 	egress  TEXT NOT NULL DEFAULT '',
 	domains TEXT NOT NULL DEFAULT '[]',
-	inbound TEXT NOT NULL DEFAULT 'proxy'
+	inbound TEXT NOT NULL DEFAULT 'proxy',
+	allow   TEXT NOT NULL DEFAULT '[]' -- network.allow
 );
 -- When the lead removes a box that was created with a ttl.
 CREATE TABLE IF NOT EXISTS box_expiry (
@@ -375,8 +377,6 @@ var migrations = []string{
 	`ALTER TABLE workers ADD COLUMN linked INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE box_meta ADD COLUMN uid TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE box_meta ADD COLUMN owner TEXT NOT NULL DEFAULT ''`,
-	// network.allow; NULL when the lead doesn't know it.
-	`ALTER TABLE box_network ADD COLUMN allow TEXT`,
 	`ALTER TABLE link_tokens ADD COLUMN ssh TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE workers ADD COLUMN ssh TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE api_tokens ADD COLUMN session INTEGER NOT NULL DEFAULT 0`,
@@ -1749,7 +1749,7 @@ func (s *store) setBoxNetwork(id string, egress keys.EgressMode, domains []strin
 	return err
 }
 
-// boxAllow is a box's network.allow, nil when the lead has none recorded.
+// boxAllow is a box's network.allow.
 func (s *store) boxAllow(id string) (allow []string) {
 	var raw string
 	if s.db.QueryRow(`SELECT allow FROM box_network WHERE box_id = ?`, id).Scan(&raw) == nil {
@@ -1758,22 +1758,30 @@ func (s *store) boxAllow(id string) (allow []string) {
 	return allow
 }
 
-// setBoxAllow records the network.allow of a box whose policy is recorded.
-func (s *store) setBoxAllow(id string, allow []string) error {
-	raw, err := json.Marshal(append([]string{}, allow...))
+// recordBoxNetwork records a box's whole policy: every box has one from when
+// it's made, and the lead's is the one the box runs with.
+func (s *store) recordBoxNetwork(id string, egress keys.EgressMode, domains, allow []string, inbound api.InboundMode) error {
+	return s.writeBoxNetwork("INSERT OR REPLACE", id, egress, domains, allow, inbound)
+}
+
+// adoptBoxNetwork records the policy a worker reports for a box the lead didn't
+// make, leaving one already recorded.
+func (s *store) adoptBoxNetwork(b api.Box) error {
+	return s.writeBoxNetwork("INSERT OR IGNORE", b.ID, cmp.Or(b.Egress, keys.EgressOpen), b.Domains, b.Allow, api.InboundProxy)
+}
+
+func (s *store) writeBoxNetwork(insert, id string, egress keys.EgressMode, domains, allow []string, inbound api.InboundMode) error {
+	domRaw, err := json.Marshal(append([]string{}, domains...))
 	if err != nil {
 		return err
 	}
-	_, err = s.exec(`UPDATE box_network SET allow = ? WHERE box_id = ?`, string(raw), id)
-	return err
-}
-
-// recordBoxNetwork records a new or newly learned box's whole outbound policy.
-func (s *store) recordBoxNetwork(id string, egress keys.EgressMode, domains, allow []string, inbound api.InboundMode) error {
-	if err := s.setBoxNetwork(id, egress, domains, inbound); err != nil {
+	allowRaw, err := json.Marshal(append([]string{}, allow...))
+	if err != nil {
 		return err
 	}
-	return s.setBoxAllow(id, allow)
+	_, err = s.exec(insert+` INTO box_network (box_id, egress, domains, inbound, allow) VALUES (?, ?, ?, ?, ?)`,
+		id, egress, string(domRaw), cmp.Or(inbound, api.InboundProxy), string(allowRaw))
+	return err
 }
 
 func (s *store) setBoxExpiry(id string, expires time.Time) error {

@@ -2145,8 +2145,7 @@ type NetworkParams struct {
 	ID      string          `json:"id"`
 	Egress  keys.EgressMode `json:"egress"`
 	Domains []string        `json:"domains,omitempty"`
-	// Allow is network.allow; null leaves the box's as it is.
-	Allow []string `json:"allow"`
+	Allow   []string        `json:"allow,omitempty"` // network.allow
 }
 
 type Snapshot struct {

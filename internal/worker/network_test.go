@@ -8,8 +8,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/keys"
 )
 
-// A sleeping box's policy is saved for its next start; a nil allow leaves the
-// box's as it is.
+// A sleeping box's policy is saved for its next start.
 func TestSetNetworkAsleep(t *testing.T) {
 	w := &Worker{Root: t.TempDir()}
 	if err := os.MkdirAll(w.boxDir("a"), 0o755); err != nil {
@@ -24,9 +23,9 @@ func TestSetNetworkAsleep(t *testing.T) {
 		allow   []string
 		want    []string
 	}{
-		{keys.EgressAllowlist, []string{"github.com"}, nil, []string{"10.0.0.5:5432"}},
+		{keys.EgressAllowlist, []string{"github.com"}, []string{"10.0.0.5:5432"}, []string{"10.0.0.5:5432"}},
 		{keys.EgressDeny, nil, []string{"10.0.0.6:22"}, []string{"10.0.0.6:22"}},
-		{keys.EgressDeny, nil, []string{}, nil},
+		{keys.EgressDeny, nil, nil, nil},
 	} {
 		if _, err := w.SetNetwork("a", c.egress, c.domains, c.allow); err != nil {
 			t.Fatal(err)

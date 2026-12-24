@@ -139,6 +139,7 @@ func (s *Server) enrichBox(b api.Box) api.Box {
 		b.Domains = domains
 	}
 	b.Inbound = inbound
+	b.Allow = s.store.boxAllow(b.ID)
 	b.Profile = s.boxProfile(b.ID)
 	if a, login, err := s.boxGitHub(b.ID); err == nil && a != nil && login {
 		b.GitHub = a.Login
@@ -641,8 +642,12 @@ func (s *Server) httpBoxNetworkPatch(w http.ResponseWriter, r *http.Request, _ *
 		writeJSONErrorCode(w, http.StatusBadRequest, "invalid", err.Error())
 		return
 	}
-	// A box with no recorded policy keeps its machine's unless asked for one.
-	if mode == "" && (curEgress != "" || req.Egress != nil || req.Domains != nil) {
+	// A change to inbound alone must not make up an outbound policy.
+	if curEgress == "" && req.Egress == nil {
+		writeErr(w, noNetworkRecord(id))
+		return
+	}
+	if mode == "" {
 		mode = keys.EgressOpen
 	}
 	nextInbound := curInbound
@@ -661,17 +666,17 @@ func (s *Server) httpBoxNetworkPatch(w http.ResponseWriter, r *http.Request, _ *
 	if normDomains == nil {
 		normDomains = []string{}
 	}
-	writeJSON(w, http.StatusOK, networkHTTPResponse{ID: id, Egress: cmp.Or(mode, keys.EgressOpen), Domains: normDomains, Inbound: nextInbound,
+	writeJSON(w, http.StatusOK, networkHTTPResponse{ID: id, Egress: mode, Domains: normDomains, Inbound: nextInbound,
 		Source: map[string]string{"egress": "box", "domains": "box", "inbound": "box"}, LoginsHosts: s.grantedLoginHosts(id), Applied: applied})
 }
 
 // applyBoxNetwork sets a box's network policy, on its worker if that can be
 // reached: live on a running box. One that can't be reached is sent it later
-// (syncNetwork). An empty mode leaves the box's outbound policy alone.
+// (syncNetwork).
 func (s *Server) applyBoxNetwork(ctx context.Context, b api.Box, mode keys.EgressMode, domains []string, inbound api.InboundMode) (applied string, err error) {
 	defer s.networks.lock(b.ID)()
 	applied = "on_wake"
-	if wk, err := s.workerFor(b.ID); err == nil && mode != "" {
+	if wk, err := s.workerFor(b.ID); err == nil {
 		var updated api.Box
 		if err := rpc.Call(ctx, wk.sess, api.BoxNetwork, api.NetworkParams{ID: b.ID, Egress: mode, Domains: domains, Allow: s.store.boxAllow(b.ID)}, &updated); err != nil {
 			return "", err
@@ -684,13 +689,18 @@ func (s *Server) applyBoxNetwork(ctx context.Context, b api.Box, mode keys.Egres
 	return applied, s.store.setBoxNetwork(b.ID, mode, domains, inbound)
 }
 
+// noNetworkRecord is the error of a box the lead has no policy for, which
+// every box it makes or adopts has: it isn't run on a guess.
+func noNetworkRecord(id string) error {
+	return rpc.Errorf(rpc.Conflict, "%s has no recorded network policy, so it isn't run: remove it (hutch rm %s) and make it again", id, id)
+}
+
 // syncNetwork sends a box's recorded network policy to the worker that has it.
-// A box without one keeps the worker's.
 func (s *Server) syncNetwork(ctx context.Context, w *workerConn, id string) error {
 	defer s.networks.lock(id)()
 	egress, domains, _ := s.store.boxNetwork(id)
 	if egress == "" {
-		return nil
+		return noNetworkRecord(id)
 	}
 	if err := rpc.Call(ctx, w.sess, api.BoxNetwork, api.NetworkParams{ID: id, Egress: egress, Domains: domains, Allow: s.store.boxAllow(id)}, nil); err != nil {
 		return fmt.Errorf("set the network policy of %s: %w", id, err)
@@ -700,18 +710,10 @@ func (s *Server) syncNetwork(ctx context.Context, w *workerConn, id string) erro
 
 // syncNetworks brings a worker that just connected up to date with the changes
 // it missed. A running box that can't be given its policy is put to sleep, as
-// waking it sets the policy first. A policy the lead never had is recorded.
+// waking it sets the policy first.
 func (s *Server) syncNetworks(ctx context.Context, w *workerConn, boxes []api.Box) {
 	for _, b := range boxes {
 		if cur, err := s.store.box(b.ID); err != nil || cur.Worker != w.id {
-			continue
-		}
-		if egress, _, inbound := s.store.boxNetwork(b.ID); egress == "" {
-			if b.Egress != "" {
-				if err := s.store.recordBoxNetwork(b.ID, b.Egress, b.Domains, b.Allow, inbound); err != nil {
-					log.Printf("worker %s: record the network policy of %s: %v", w.id, b.ID, err)
-				}
-			}
 			continue
 		}
 		err := s.syncNetwork(ctx, w, b.ID)

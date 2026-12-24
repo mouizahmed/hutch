@@ -162,15 +162,19 @@ func TestSleepingBoxNetworkPolicy(t *testing.T) {
 	}
 }
 
-// A box with no recorded policy keeps what its machine has.
-func TestWakeWithoutNetworkPolicy(t *testing.T) {
+// A box the lead has no policy for isn't run on a guess, nor given one by a
+// change to who may reach it.
+func TestNoNetworkPolicy(t *testing.T) {
 	n := newNetWorker(t)
 	n.box(t, "a", api.BoxAsleep)
-	if _, err := n.s.awake(t.Context(), "a"); err != nil {
-		t.Fatal(err)
+	if _, err := n.s.awake(t.Context(), "a"); err == nil || !strings.Contains(err.Error(), "no recorded network policy") {
+		t.Fatalf("wake: %v", err)
 	}
-	if got := n.took(); !slices.Equal(got, []string{"wake a"}) {
-		t.Fatalf("waking a box with no policy: %q", got)
+	if code, _ := n.http(t, http.MethodPatch, "a", `{"inbound":"locked"}`); code != http.StatusConflict {
+		t.Fatalf("PATCH inbound = %d", code)
+	}
+	if got := n.took(); len(got) != 0 {
+		t.Fatalf("the machine was sent %q", got)
 	}
 }
 
@@ -308,16 +312,17 @@ func TestNetworkPolicyOnReconnect(t *testing.T) {
 			n.s.attach(ctx, "w1", "m1", left, false)
 		}()
 
-		want := "network a deny"
+		// "plain" has no policy, so it can't stay running.
+		want := []string{"network a deny", "sleep plain"}
 		if fail != nil {
-			want = "sleep a"
+			want = []string{"sleep a", "sleep plain"}
 		}
 		var got []string
-		for deadline := time.Now().Add(10 * time.Second); len(got) == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-			got = n.took()
+		for deadline := time.Now().Add(10 * time.Second); len(got) < len(want) && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			got = append(got, n.took()...)
 		}
 		time.Sleep(100 * time.Millisecond)
-		if got = append(got, n.took()...); !slices.Equal(got, []string{want}) {
+		if got = append(got, n.took()...); !slices.Equal(got, want) {
 			t.Errorf("on reconnect (box.network: %v): %q, want %q", fail, got, want)
 		}
 		cancel()
@@ -326,21 +331,23 @@ func TestNetworkPolicyOnReconnect(t *testing.T) {
 	}
 }
 
-// A box the lead has no policy for is recorded with the one its machine says
-// it has, and is sent nothing.
-func TestNetworkPolicyLearnedOnReconnect(t *testing.T) {
+// A box the lead first hears of from its machine is recorded with the policy
+// the machine says it has, and a record is never replaced by a report.
+func TestAdoptedBoxNetworkPolicy(t *testing.T) {
 	n := newNetWorker(t)
-	n.box(t, "a", api.BoxAsleep)
 	w, err := n.s.worker("w1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	n.s.syncNetworks(t.Context(), w, []api.Box{{ID: "a", State: api.BoxAsleep, Egress: keys.EgressDeny}})
-	if egress, _, _ := n.s.store.boxNetwork("a"); egress != keys.EgressDeny {
-		t.Fatalf("recorded %q", egress)
+	keep, _ := n.s.reconcile(t.Context(), w, []api.Box{{ID: "a", State: api.BoxAsleep, Egress: keys.EgressDeny, Created: time.Now()}})
+	if egress, _, _ := n.s.store.boxNetwork("a"); len(keep) != 1 || egress != keys.EgressDeny {
+		t.Fatalf("adopted %+v, recorded %q", keep, egress)
 	}
-	if got := n.took(); len(got) != 0 {
-		t.Fatalf("the machine was sent %q", got)
+	if err := n.s.store.adoptBoxNetwork(api.Box{ID: "a", Egress: keys.EgressOpen}); err != nil {
+		t.Fatal(err)
+	}
+	if egress, _, _ := n.s.store.boxNetwork("a"); egress != keys.EgressDeny {
+		t.Fatalf("a report replaced the record with %q", egress)
 	}
 }
 
@@ -441,22 +448,6 @@ func TestNewBoxNetworkIsRecorded(t *testing.T) {
 	}
 }
 
-// Changing only who may reach a box that has no recorded policy leaves its
-// outbound network as its machine has it.
-func TestNetworkInboundKeepsUnrecordedEgress(t *testing.T) {
-	n := newNetWorker(t)
-	n.box(t, "a", api.BoxRunning)
-	if code, _ := n.http(t, http.MethodPatch, "a", `{"inbound":"locked"}`); code != http.StatusOK {
-		t.Fatalf("PATCH = %d", code)
-	}
-	if got := n.took(); len(got) != 0 {
-		t.Fatalf("the machine was sent %q", got)
-	}
-	if egress, _, inbound := n.s.store.boxNetwork("a"); egress != "" || inbound != api.InboundLocked {
-		t.Fatalf("recorded %q %q", egress, inbound)
-	}
-}
-
 // network.allow is part of what a box is recorded with and sent.
 func TestNetworkAllowIsKept(t *testing.T) {
 	n := newNetWorker(t)
@@ -501,5 +492,73 @@ func TestReturnedBoxKeepsNetworkPolicy(t *testing.T) {
 	}
 	if egress, _, inbound := n.s.store.boxNetwork(r.ID); egress != keys.EgressDeny || inbound != api.InboundLocked {
 		t.Fatalf("%s recorded %q %q", r.ID, egress, inbound)
+	}
+}
+
+// A box that moved is recorded as moved even when its new machine won't take
+// its policy, and it isn't woken there without it.
+func TestMoveNetworkPolicyRefused(t *testing.T) {
+	for _, state := range []api.BoxState{api.BoxAsleep, api.BoxRunning} {
+		s, err := New(Config{Dir: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		mem := bucket.NewMem()
+		s.vault.Store(&vault{bucket: mem})
+		info := func(name string) api.Worker {
+			return api.Worker{Name: name, Class: "intel", CPUs: 8, MemMiB: 16384}
+		}
+		dst := &netWorker{s: s, fail: errors.New("disk full")}
+		mux := dst.mux()
+		mux[api.BoxRestore] = rpc.Typed(func(_ context.Context, p api.RestoreParams, _ *rpc.Out) (any, error) {
+			return reported(api.Box{ID: p.ID, State: api.BoxAsleep, Generation: p.Generation}, &p.Store), nil
+		})
+		src := &netWorker{s: s}
+		serveWorker(t, s, "w-src", info("src"), src.mux())
+		serveWorker(t, s, "w-dst", info("dst"), mux)
+		storedAnywhere(t, s, mem, "x", "w-src", 3)
+		if state == api.BoxRunning {
+			b, err := s.store.box("x")
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.State = state
+			if err := s.store.putBox(b); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := s.store.setBoxNetwork("x", keys.EgressDeny, nil, api.InboundProxy); err != nil {
+			t.Fatal(err)
+		}
+		r, err := s.move(t.Context(), "x", moveOpts{to: "dst"}, io.Discard, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "disk full") || r.To != "dst" || r.From != "src" {
+			t.Fatalf("%s: move = %+v, %v", state, r, err)
+		}
+		if got := dst.took(); slices.Contains(got, "wake x") {
+			t.Fatalf("%s: woken without its policy: %q", state, got)
+		}
+		var events int
+		if err := s.store.db.QueryRow(`SELECT COUNT(*) FROM events WHERE box_id = 'x' AND kind = 'moved'`).Scan(&events); err != nil || events != 1 {
+			t.Fatalf("%s: %d moved events, %v", state, events, err)
+		}
+	}
+}
+
+// What a box may reach is the same whichever call answers with the box.
+func TestEnrichBoxAllow(t *testing.T) {
+	n := newNetWorker(t)
+	n.box(t, "a", api.BoxAsleep)
+	allow := []string{"10.0.0.5:5432"}
+	if err := n.s.store.recordBoxNetwork("a", keys.EgressDeny, nil, allow, api.InboundProxy); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := n.s.store.box("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range []api.Box{listed, {ID: "a", Allow: []string{"10.0.0.9:1"}}} {
+		if got := n.s.enrichBox(b).Allow; !slices.Equal(got, allow) {
+			t.Errorf("allow = %q, want %q", got, allow)
+		}
 	}
 }

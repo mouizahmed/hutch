@@ -715,6 +715,12 @@ func (s *Server) workerMux(workerID string) rpc.Mux {
 				if err := s.store.putBox(br.Box); err != nil {
 					return nil, err
 				}
+				// A box first heard of here needs a policy to be run again.
+				if err != nil {
+					if err := s.store.adoptBoxNetwork(br.Box); err != nil {
+						return nil, err
+					}
+				}
 				if err == nil && prev.State != br.Box.State {
 					s.store.event(br.Box.ID, "state", string(br.Box.State))
 				}
