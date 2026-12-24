@@ -128,6 +128,14 @@ Without `--env <slug>`, they build the environment of the repository you're in. 
 
 A build runs, in order: the image, the checkout, the agents' CLIs, the environment's secret files, `services`, `on-create.sh`, and `verify.sh`. It then reports the peak memory and CPU it used, which helps with sizing. A build that fails leaves the template box running so you can look: `hutch template shell`.
 
+### The network during a build
+
+The image's build, including a Dockerfile's `RUN` steps, reaches the internet, but not your private network.
+
+When the environment's `network.egress` is `deny` or `allowlist` (an [isolated environment's](#isolated-environments) is `deny` unless it says otherwise), the box is then online only while Hutch sets it up: missing tools, the clone, the agents' CLIs, agent-browser, tuistory and your `user-setup.sh`. The limit is in force before the environment's secret files are written and before `services`, `on-create.sh` and `verify.sh` run, and stays on a build that fails. Those can download only from hosts the policy allows, so put other downloads in the Dockerfile or list their hosts in `network.domains`.
+
+A template like this keeps the agents' CLIs it was built with until you rebuild it.
+
 ## Checking an agent's work
 
 When an agent finishes a turn (it rings the terminal bell, which Claude Code and Codex do as Hutch sets them up) and nobody is watching its terminal, the box runs the recipe's `verify.sh` in the agent's checkout (its worktree, if it has one). While it runs, the terminal shows as `verifying`. If it fails, the end of its output goes back to the agent as its next message, and the agent fixes it. That repeats up to `verify.attempts` times (3 by default). You're notified once: when `verify.sh` passes, or when the attempts run out. It doesn't run when nothing changed since it last passed, for an agent that asks before acting (whose stop may be a permission question), or while you're attached. A message you send starts a new count. `verify.attempts = 0` turns it off, and `verify.timeout` (10 minutes by default) bounds each run.
@@ -234,7 +242,7 @@ The Environments page of [the web console](console.md) shows where each template
 
 ## Isolated environments
 
-Mark an environment `isolated` (in the console's **Add environment** dialog, or `"isolated": true` in the API) for code you don't trust. Its boxes and template builds get no logins, no GitHub account or credential profile, and none of the config or MCP servers from `hutch user sync`, and reach no host unless its `hutch.toml` asks for egress or you pass it when making the box. A build has the network only while Hutch sets the box up (missing tools, the clone, the agents' CLIs) and loses it before its secret files are written and `services`, `on-create.sh` and `verify.sh` run, so those can't download anything unless `hutch.toml` allows it. Its Dockerfile's `RUN` steps do reach the internet, like any environment's, so `apt-get` and `npm install` work there; they never see your secret files or logins. Secret files you add are readable by the code in its boxes, so Hutch warns you when you add one. Its template keeps the agents' CLIs it was built with until you rebuild it. A box checks out from what its template cloned; rebuild to pick up new commits. Boxes made before it was isolated may hold your files, so forking them is refused, as is making a box from a template built before: build a new one with `hutch template snapshot`. See [running untrusted code](security.md#running-untrusted-code).
+Mark an environment `isolated` (in the console's **Add environment** dialog, or `"isolated": true` in the API) for code you don't trust. Its boxes and template builds get no logins, no GitHub account or credential profile, and none of the config or MCP servers from `hutch user sync`, and reach no host unless its `hutch.toml` asks for egress or you pass it when making the box. Its builds have the network [as any limited environment's do](#the-network-during-a-build), and its Dockerfile's `RUN` steps never see your secret files or logins. Secret files you add are readable by the code in its boxes, so Hutch warns you when you add one. Its template keeps the agents' CLIs it was built with until you rebuild it. Boxes made before it was isolated may hold your files, so forking them is refused, as is making a box from a template built before: build a new one with `hutch template snapshot`. See [running untrusted code](security.md#running-untrusted-code).
 
 ## After a change to an environment
 

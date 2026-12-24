@@ -102,4 +102,10 @@ Checked against a box: VS Code 1.150 with Remote-SSH 0.128, Cursor 3.33 with its
 - **Private networks:** blocked, including the machine itself, other boxes, and cloud metadata addresses, except `host:port` targets you allow with `network.allow`. An environment can ask for targets in its `hutch.toml`, which you grant; see [grants](configuration.md#grants).
 - **Inbound:** nothing, except through forwards and SSH as above.
 
-To restrict outbound traffic to a list of domains, set `network.egress = "allowlist"` and list them in `network.domains`: direct outbound traffic is dropped, and the HTTPS proxy allows only those domains, the hosts of granted logins, and `network.allow`. `network.egress = "deny"` allows only granted login hosts and `network.allow`. See the [security model](security.md).
+To restrict outbound traffic to a list of domains, set `network.egress = "allowlist"` and list them in `network.domains`: direct outbound traffic is dropped, and the HTTPS proxy allows only those domains, the hosts of granted logins, and `network.allow`. `network.egress = "deny"` allows only granted login hosts and `network.allow`. A template build is the one time such a box is online: see [the network during a build](templates.md#the-network-during-a-build). See the [security model](security.md).
+
+### Git in a limited box
+
+A new box starts on origin's latest commits, so Hutch fetches its repositories while setting it up. A box whose network reaches the repository's host (an allowlist that names it, or a granted login for it, such as your GitHub account) fetches them itself. For any other box, the lead fetches into its own copy and hands the box only the commits it lacks, so neither the box nor the programs restored with the template's memory go online.
+
+The lead uses no login for this: a private repository needs the box to have the environment's GitHub account, or the create fails and names the host. Git LFS files a new commit adds aren't fetched this way; allow their host if checkouts need them. Later `git fetch` and `git pull` run in the box, under its network.

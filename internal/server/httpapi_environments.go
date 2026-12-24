@@ -1405,8 +1405,8 @@ func (s *Server) resolveCommits(ctx context.Context, w *workerConn, id string, r
 		dir := repoDir(r.Path)
 		if fetch {
 			step(stdout, "fetch origin (%s)", r.Path)
-			if err := s.run(ctx, w, id, api.ExecParams{Dir: dir, Argv: []string{"git", "fetch", "-q", "origin"}}, stdout, stderr); err != nil {
-				return nil, fmt.Errorf("git fetch origin in %s: %w", dir, err)
+			if err := s.fetchOrigin(ctx, w, id, r); err != nil {
+				return nil, err
 			}
 		}
 		commit, err := s.resolveRemoteCommitInBox(ctx, w, id, dir, cmp.Or(strings.TrimSpace(refs[r.Path]), r.Ref))

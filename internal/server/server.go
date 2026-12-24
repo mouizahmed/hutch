@@ -75,6 +75,7 @@ type Server struct {
 	// networks is held while a box's network policy is changed, or read to be
 	// sent to its worker, so an older one never follows a newer one.
 	networks keyedMutex // box ID
+	mirrors  keyedMutex // mirror directory, held while one is fetched and read
 	claiming sync.Map   // claim key → true, while a move of this process holds the claim
 	copying  keyedMutex // "<version>@<worker>", held while a template copies there
 

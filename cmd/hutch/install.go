@@ -161,7 +161,7 @@ echo "arch=$(uname -m)"
 echo "kernel=$(uname -r)"
 if [ -c /dev/kvm ]; then echo kvm=yes; fi
 if command -v apt-get >/dev/null; then echo apt=yes; fi
-if command -v mkfs.xfs >/dev/null && command -v zstd >/dev/null && command -v curl >/dev/null; then echo tools=yes; fi
+if command -v mkfs.xfs >/dev/null && command -v zstd >/dev/null && command -v curl >/dev/null && command -v git >/dev/null; then echo tools=yes; fi
 echo "mem_kb=$(awk '/MemTotal/{print $2}' /proc/meminfo)"
 echo "cpus=$(nproc)"
 echo "root_free_kb=$(df -Pk / | awk 'NR==2{print $4}')"
@@ -348,7 +348,7 @@ func checkMachine(p probe) error {
 	if p.get("noboxes") == "yes" {
 		fmt.Println("  · boxes: none; it only coordinates (machine.run_boxes = false), so KVM, kernel 6.1, XFS and the box runtimes aren't needed")
 		if p.get("apt") != "yes" && p.get("tools") != "yes" {
-			return check(false, "packages", "no apt-get", "install zstd and curl, then run setup again", true)
+			return check(false, "packages", "no apt-get", "install git, zstd and curl, then run setup again", true)
 		}
 		return nil
 	}
@@ -361,7 +361,7 @@ func checkMachine(p probe) error {
 		return err
 	}
 	if p.get("apt") != "yes" && p.get("tools") != "yes" {
-		return check(false, "packages", "no apt-get", "install xfsprogs, zstd and curl, then run setup again", true)
+		return check(false, "packages", "no apt-get", "install xfsprogs, git, zstd and curl, then run setup again", true)
 	}
 	mem := p.kb("mem_kb") >> 20
 	check(mem >= 8, "memory", fmt.Sprintf("%d GB", mem), "8 GB or more leaves room for a few boxes", false)
@@ -528,7 +528,7 @@ func install(r remote, p probe, a artifacts, st storagePlan, start bool) error {
 	arch := p.get("arch")
 	fmt.Println("\nInstalling")
 	if p.get("apt") == "yes" {
-		if err := step("packages: xfsprogs, zstd, curl", "installing xfsprogs, zstd and curl", r.run("sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xfsprogs zstd curl ca-certificates >/dev/null")); err != nil {
+		if err := step("packages: xfsprogs, git, zstd, curl", "installing xfsprogs, git, zstd and curl", r.run("sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xfsprogs git zstd curl ca-certificates >/dev/null")); err != nil {
 			return err
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
+	"github.com/mouizahmed/hutch/internal/wire"
 )
 
 func TestNormalizeReposPaths(t *testing.T) {
@@ -145,6 +147,7 @@ type repoVM struct {
 	idents   map[string]string          // the git name and email each box was last given
 	marks    map[string]string          // and the account it was marked with
 	ran      []boxCommand
+	proxied  bool // a blocked box reaches the origins anyway, through a login
 
 	fingerprints int // taken so far; each finds another node
 }
@@ -181,6 +184,12 @@ func newRepoVM(t *testing.T, names ...string) *repoVM {
 		gitIn(t, tmp, "init", "-q", "--bare", "-b", "main", v.origin(name))
 		v.push(name, "README", name+"\n")
 	}
+	// What the lead fetches for a box that can't is read from the same origins.
+	remote := remoteURL
+	remoteURL = func(repo string) string {
+		return filepath.Join(tmp, "origins", strings.TrimPrefix(repo, "github.com/")+".git")
+	}
+	t.Cleanup(func() { remoteURL = remote })
 	s := newTestServer(t)
 	v.s = s
 	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "m1", CPUs: 32, MemMiB: 65536}, rpc.Mux{
@@ -251,7 +260,7 @@ func newRepoVM(t *testing.T, names ...string) *repoVM {
 		api.BoxRm: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
 			return nil, errors.Join(os.RemoveAll(v.ws(p.ID)), os.RemoveAll(v.recipeDir(p.ID)))
 		}),
-	}, nil)
+	}, rpc.Streams{api.BoxExecIn: v.execIn})
 	admin, err := s.createToken(api.TokenCreateParams{Name: "admin"})
 	if err != nil {
 		t.Fatal(err)
@@ -342,7 +351,7 @@ func (v *repoVM) exec(ctx context.Context, p api.ExecParams, out *rpc.Out) (any,
 	c.Dir = ws
 	// A box without a network reaches no remote: the origins here are files.
 	v.mu.Lock()
-	if v.egress[p.ID] == keys.EgressDeny {
+	if v.egress[p.ID] == keys.EgressDeny && !v.proxied {
 		c.Env = append(os.Environ(), "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=protocol.file.allow", "GIT_CONFIG_VALUE_0=never")
 	}
 	v.mu.Unlock()
@@ -358,6 +367,43 @@ func (v *repoVM) exec(ctx context.Context, p api.ExecParams, out *rpc.Out) (any,
 	_ = out.Stdout(stdout.Bytes())
 	_ = out.Stderr(stderr.Bytes())
 	return rpc.ExitCode(code), nil
+}
+
+// execIn is exec with the caller's input: what the lead hands a box.
+func (v *repoVM) execIn(_ context.Context, raw json.RawMessage, conn net.Conn) error {
+	defer conn.Close()
+	var p api.ExecParams
+	if err := rpc.Decode(raw, &p); err != nil {
+		return err
+	}
+	var in bytes.Buffer
+	for {
+		var msg guestproto.Input
+		if err := wire.Read(conn, &msg); err != nil {
+			return err
+		}
+		if msg.Type == guestproto.InputEOF {
+			break
+		}
+		in.Write(msg.Data)
+	}
+	v.mu.Lock()
+	v.ran = append(v.ran, boxCommand{p.ID, strings.Join(p.Argv, " "), v.egress[p.ID]})
+	v.mu.Unlock()
+	c := exec.Command(p.Argv[0], p.Argv[1:]...)
+	c.Dir = strings.Replace(p.Dir, workspace, v.ws(p.ID), 1)
+	var stdout, stderr bytes.Buffer
+	c.Stdin, c.Stdout, c.Stderr = &in, &stdout, &stderr
+	code, err := exitOf(c.Run())
+	if err != nil {
+		return err
+	}
+	for _, r := range []guestproto.Response{{Type: guestproto.RespStdout, Data: stdout.Bytes()}, {Type: guestproto.RespStderr, Data: stderr.Bytes()}, {Type: guestproto.RespExit, ExitCode: int(code)}} {
+		if err := wire.Write(conn, r); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // environment registers one with acme's repositories at the paths.
