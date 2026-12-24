@@ -842,18 +842,20 @@ type TemplateParams struct {
 	RecipeDigest string            `json:"recipe_digest,omitempty"`
 	// Ref is where a new template box's branch starts: a branch, tag or commit
 	// on origin. Empty is the default branch. Builds use Commits.
-	Ref          string          `json:"ref,omitempty"`
-	VCPUs        int             `json:"vcpus"`
-	MemMiB       int             `json:"mem_mib"`
-	DiskBytes    int64           `json:"disk_bytes"`
-	Idle         Idle            `json:"idle"`
-	Credentials  []string        `json:"credentials,omitempty"`
-	Profile      string          `json:"profile,omitempty"`
-	Allow        []string        `json:"allow,omitempty"`
-	Egress       keys.EgressMode `json:"egress,omitempty"`
-	Domains      []string        `json:"domains,omitempty"`
-	BuildTimeout time.Duration   `json:"build_timeout"`
-	QuietTimeout time.Duration   `json:"quiet_timeout"`
+	Ref string `json:"ref,omitempty"`
+	// Refs is that, or what to build, for each repository by path.
+	Refs         map[string]string `json:"refs,omitempty"`
+	VCPUs        int               `json:"vcpus"`
+	MemMiB       int               `json:"mem_mib"`
+	DiskBytes    int64             `json:"disk_bytes"`
+	Idle         Idle              `json:"idle"`
+	Credentials  []string          `json:"credentials,omitempty"`
+	Profile      string            `json:"profile,omitempty"`
+	Allow        []string          `json:"allow,omitempty"`
+	Egress       keys.EgressMode   `json:"egress,omitempty"`
+	Domains      []string          `json:"domains,omitempty"`
+	BuildTimeout time.Duration     `json:"build_timeout"`
+	QuietTimeout time.Duration     `json:"quiet_timeout"`
 	// Recipe is .hutch/ at the root commit, file name → content: the Dockerfile's build context.
 	Recipe map[string][]byte `json:"recipe,omitempty"`
 	// Image is a published image to build from instead of the recipe's Dockerfile.

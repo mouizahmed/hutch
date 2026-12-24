@@ -252,15 +252,15 @@ func TestTemplateBranch(t *testing.T) {
 			t.Fatal(err)
 		}
 		git(root, "clone", "-q", origin, box)
-		branch, base, err := s.templateBranch(t.Context(), w, "app-template", tc.ref, io.Discard)
-		if err != nil || branch != "hutch/template" || base != tc.base {
-			t.Errorf("%q: %s from %s, %v; want hutch/template from %s", tc.ref, branch, base, err, tc.base)
+		base, err := s.templateBranch(t.Context(), w, "app-template", workspace, tc.ref, io.Discard)
+		if err != nil || base != tc.base {
+			t.Errorf("%q: from %s, %v; want from %s", tc.ref, base, err, tc.base)
 		}
 		if got, want := git(box, "rev-parse", "HEAD"), git(origin, "rev-parse", tc.at); got != want || git(box, "branch", "--show-current") != "hutch/template" {
 			t.Errorf("%q is at %s, want %s", tc.ref, got, want)
 		}
 	}
-	if _, _, err := s.templateBranch(t.Context(), w, "app-template", "gone", io.Discard); err == nil || !strings.Contains(err.Error(), "gone") {
+	if _, err := s.templateBranch(t.Context(), w, "app-template", workspace, "gone", io.Discard); err == nil || !strings.Contains(err.Error(), "gone") {
 		t.Errorf("a ref that isn't there: %v", err)
 	}
 }

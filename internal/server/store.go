@@ -989,10 +989,60 @@ func (s *store) environmentsWithRoot(repo string) ([]string, error) {
 		}, api.RootPath, repo)
 }
 
-// rootRepos is every environment's root repository, "" for none.
-func (s *store) rootRepos() (map[string]string, error) {
-	return s.stringsByID(`SELECT e.id, COALESCE(r.repo, '') FROM environments e
-		LEFT JOIN environment_repos r ON r.environment_id = e.id AND r.path = '.'`)
+// setEnvironmentRepos replaces an environment's repositories and recipe source,
+// and counts the change.
+func (s *store) setEnvironmentRepos(id string, repos []api.EnvironmentRepo) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`UPDATE environments SET config_version = config_version + 1 WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return rpc.Errorf(rpc.NotFound, "no environment %s on the machine (run hutch init)", id)
+	}
+	if _, err := tx.Exec(`DELETE FROM environment_repos WHERE environment_id = ?`, id); err != nil {
+		return err
+	}
+	if err := insertEnvironmentRepos(tx, id, repos); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.changed()
+	return nil
+}
+
+func insertEnvironmentRepos(tx *sql.Tx, id string, repos []api.EnvironmentRepo) error {
+	for i, r := range repos {
+		if _, err := tx.Exec(`INSERT INTO environment_repos (environment_id, seq, repo, path, ref) VALUES (?, ?, ?, ?, ?)`, id, i, r.Repo, r.Path, r.Ref); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// repoUsers is the slugs of the environments that have each repository, by its
+// lowercased ID.
+func (s *store) repoUsers() (map[string][]string, error) {
+	rows, err := s.db.Query(`SELECT DISTINCT lower(r.repo), e.slug FROM environment_repos r JOIN environments e ON e.id = r.environment_id ORDER BY e.slug`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]string{}
+	for rows.Next() {
+		var repo, slug string
+		if err := rows.Scan(&repo, &slug); err != nil {
+			return nil, err
+		}
+		out[repo] = append(out[repo], slug)
+	}
+	return out, rows.Err()
 }
 
 func (s *store) stringsByID(query string) (map[string]string, error) {
@@ -1138,10 +1188,8 @@ func (s *store) addEnvironment(e api.Environment) (api.Environment, error) {
 			return api.Environment{}, err
 		}
 	}
-	for i, r := range e.Repos {
-		if _, err := tx.Exec(`INSERT INTO environment_repos (environment_id, seq, repo, path, ref) VALUES (?, ?, ?, ?, ?)`, e.ID, i, r.Repo, r.Path, r.Ref); err != nil {
-			return api.Environment{}, err
-		}
+	if err := insertEnvironmentRepos(tx, e.ID, e.Repos); err != nil {
+		return api.Environment{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return api.Environment{}, err

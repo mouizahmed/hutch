@@ -3,9 +3,13 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/rpc"
@@ -84,8 +88,8 @@ func checkSlug(slug string) error {
 	return nil
 }
 
-// normalizeEnvironmentRepos validates an environment's repositories. A single
-// one without a path is checked out at /workspace.
+// normalizeEnvironmentRepos validates an environment's repositories and puts
+// the one at /workspace first. A single one without a path is checked out there.
 func normalizeEnvironmentRepos(in []api.EnvironmentRepo) ([]api.EnvironmentRepo, error) {
 	out := make([]api.EnvironmentRepo, len(in))
 	seen := map[string]bool{}
@@ -98,8 +102,8 @@ func normalizeEnvironmentRepos(in []api.EnvironmentRepo) ([]api.EnvironmentRepo,
 		if p == "" && len(in) == 1 {
 			p = api.RootPath
 		}
-		if p == "" || path.IsAbs(p) || strings.ContainsAny(p, "\\\x00") || p != path.Clean(p) || p == ".." || strings.HasPrefix(p, "../") {
-			return nil, rpc.Errorf(rpc.Invalid, "invalid path %q for %s: \".\" or a directory under /workspace", r.Path, repo)
+		if !validRepoPath(p) {
+			return nil, rpc.Errorf(rpc.Invalid, "invalid path %q for %s: \".\" or a directory under /workspace, outside .git and .hutch", r.Path, repo)
 		}
 		if seen[p] {
 			return nil, rpc.Errorf(rpc.Invalid, "two repositories at %q", p)
@@ -111,8 +115,63 @@ func normalizeEnvironmentRepos(in []api.EnvironmentRepo) ([]api.EnvironmentRepo,
 		}
 		out[i] = api.EnvironmentRepo{Repo: repo, Path: p, Ref: ref}
 	}
+	// Only the root repository holds others.
+	for _, r := range out {
+		for dir := path.Dir(r.Path); r.Path != api.RootPath && dir != "."; dir = path.Dir(dir) {
+			if seen[dir] {
+				return nil, rpc.Errorf(rpc.Invalid, "the repository at %q is inside the one at %q", r.Path, dir)
+			}
+		}
+	}
+	slices.SortStableFunc(out, func(a, b api.EnvironmentRepo) int {
+		switch {
+		case a.Path == api.RootPath:
+			return -1
+		case b.Path == api.RootPath:
+			return 1
+		}
+		return 0
+	})
 	return out, nil
 }
+
+// validRepoPath says p is "." or a clean directory under /workspace that a
+// .git/info/exclude line can name literally.
+func validRepoPath(p string) bool {
+	if p == api.RootPath {
+		return true
+	}
+	if p == "" || path.IsAbs(p) || p != path.Clean(p) || strings.ContainsAny(p, "\\*?[") || strings.ContainsFunc(p, unicode.IsControl) {
+		return false
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == ".." || seg == ".git" || seg == ".hutch" {
+			return false
+		}
+	}
+	return true
+}
+
+// cloneOrder is repos as they are cloned: the root one, then by path, so a
+// directory is there before anything goes in it.
+func cloneOrder(repos []api.EnvironmentRepo) []api.EnvironmentRepo {
+	out := slices.Clone(repos)
+	slices.SortFunc(out, func(a, b api.EnvironmentRepo) int {
+		switch {
+		case a.Path == b.Path:
+			return 0
+		case a.Path == api.RootPath:
+			return -1
+		case b.Path == api.RootPath:
+			return 1
+		}
+		return strings.Compare(a.Path, b.Path)
+	})
+	return out
+}
+
+// repoDir is where the repository at p is checked out.
+func repoDir(p string) string { return path.Join(workspace, p) }
 
 // rootRef is the ref the root repository is built from, "" for its default branch.
 func rootRef(e api.Environment) string {
@@ -124,13 +183,45 @@ func rootRef(e api.Environment) string {
 	return ""
 }
 
-// buildable refuses an environment whose checkout can't be made yet: only one
-// repository, at /workspace, is cloned.
+// buildable refuses an environment with nothing to check out.
 func buildable(e api.Environment) error {
-	if len(e.Repos) != 1 || e.RootRepo() == "" {
-		return rpc.Errorf(rpc.Invalid, "%s can't be built yet: a template needs exactly one repository, at %q", e.Slug, api.RootPath)
+	if len(e.Repos) == 0 {
+		return rpc.Errorf(rpc.Invalid, "%s can't be built yet: a template needs a repository", e.Slug)
 	}
 	return nil
+}
+
+// checkoutRepos is the repositories of environment a box with commits has
+// checked out: without a record, all of them; without any, just the root one.
+// skipped are those added after its template was built.
+func (s *Server) checkoutRepos(environment string, commits map[string]string) (repos, skipped []api.EnvironmentRepo, err error) {
+	e, err := s.store.environment(environment)
+	if err != nil && rpc.KindOf(err) != rpc.NotFound {
+		return nil, nil, err
+	}
+	for _, r := range cloneOrder(e.Repos) {
+		if r.Path == api.RootPath || len(commits) == 0 || commits[r.Path] != "" {
+			repos = append(repos, r)
+		} else {
+			skipped = append(skipped, r)
+		}
+	}
+	if len(e.Repos) == 0 {
+		repos = []api.EnvironmentRepo{{Path: api.RootPath}}
+	}
+	return repos, skipped, nil
+}
+
+// commitsLabel names what was built from commits in messages.
+func commitsLabel(commits map[string]string) string {
+	if c := commits[api.RootPath]; c != "" {
+		return fmt.Sprintf("%.12s", c)
+	}
+	var out []string
+	for _, p := range slices.Sorted(maps.Keys(commits)) {
+		out = append(out, fmt.Sprintf("%s@%.12s", p, commits[p]))
+	}
+	return strings.Join(out, ", ")
 }
 
 // newEnvironment checks what an environment would be made with.

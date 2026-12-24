@@ -179,6 +179,7 @@ fi
 git push -q -u origin "refs/heads/$branch:refs/heads/$branch" && gh pr create --head "$branch" --base "$1" "${@:2}"`
 
 type prHTTPRequest struct {
+	Repo  string `json:"repo,omitempty"`
 	Base  string `json:"base"`
 	Title string `json:"title"`
 	Body  string `json:"body"`
@@ -225,14 +226,13 @@ func (s *Server) httpBoxPR(w http.ResponseWriter, r *http.Request, _ *api.APITok
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	b, err := s.store.box(id)
-	if err != nil {
+	if _, err := s.store.box(id); err != nil {
 		writeErr(w, err)
 		return
 	}
 	base := strings.TrimSpace(req.Base)
 	if base == "" {
-		base = b.Base
+		base = s.gitBase(r.Context(), id)
 	}
 	if base == "" {
 		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("%s has no repository: only boxes created in an environment have one", id))
