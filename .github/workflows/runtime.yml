@@ -183,7 +183,7 @@ jobs:
       fail-fast: false
       matrix:
         backend: [firecracker, gvisor]
-        part: [ways-1, ways-2, ways-3, settings, time-and-crashes]
+        part: [ways-1, ways-2, ways-3, ways-4, settings, builds-and-crashes, idle]
     name: ${{ matrix.backend }} / ${{ matrix.part }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -209,9 +209,10 @@ jobs:
           PART: ${{ matrix.part }}
         run: |
           case $PART in
-            ways-*) run='^TestContract$'; export HUTCH_TEST_SHARD="${PART#ways-}/3" ;;
-            settings) run='^(TestSettingsCovered|TestEveryWayIsCovered|TestEnvironmentSettings|TestUserSettings|TestRequestedNetwork|TestBuildSettings|TestRefusals|TestGit)$' ;;
-            *) run='^(TestIdleAndLifetime|TestCrashPoints)$' ;;
+            ways-*) run='^TestContract$'; export HUTCH_TEST_SHARD="${PART#ways-}/4" ;;
+            settings) run='^(TestSettingsCovered|TestEveryWayIsCovered|TestEnvironmentSettings|TestUserSettings|TestRequestedNetwork|TestRefusals|TestGit)$' ;;
+            builds-and-crashes) run='^(TestBuildSettings|TestCrashPoints)$' ;;
+            *) run='^TestIdleAndLifetime$' ;;
           esac
           go test -tags runtime -count=1 -timeout 25m -v -run "$run" ./internal/integration
       - name: Machine logs

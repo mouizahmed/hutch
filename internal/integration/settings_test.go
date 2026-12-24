@@ -295,7 +295,7 @@ func TestUserSettings(t *testing.T) {
 	s := newSuite(t)
 	j := s.judge("user")
 	loginLayer(t)
-	setConfig(t, "user", "agents = [\"claude\"]\ncredentials = []")
+	setConfig(t, "user", noAgents+"\ncredentials = []")
 	e := s.environment("user", map[string]string{"hutch.toml": "[size]\ncpu = 1\nmemory = \"1G\"\n"})
 	e.mustPublish("")
 	setConfig(t, "user", `network.egress = "deny"`)
@@ -448,7 +448,7 @@ func TestBuildSettings(t *testing.T) {
 		"image-without-sudo": {"buildpack-deps:trixie-scm", `. /etc/os-release; echo $VERSION_CODENAME`, "trixie"},
 	} {
 		sub(name, func(t *testing.T) error {
-			setConfig(t, "user", `agents = ["hutch-suite-none"]`)
+			setConfig(t, "user", noAgents)
 			e := s.environment(name, map[string]string{"hutch.toml": "image = \"" + c.image + "\"\n" + size})
 			if out, err := e.publish(""); err != nil {
 				return errorf("%v\n%s", err, tail(out))

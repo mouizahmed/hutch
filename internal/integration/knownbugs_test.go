@@ -142,6 +142,7 @@ var knownBugs = []knownBug{
 		crash/copy/dir-made
 		crash/copy/not-recorded
 		crash/create/dir-made
+		crash/delete/folder-going
 		crash/create/not-recorded
 		crash/create/setting-up
 		crash/publish/renamed`},

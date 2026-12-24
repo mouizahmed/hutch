@@ -20,7 +20,7 @@ func TestContract(t *testing.T) {
 	s := newSuite(t)
 	j := s.judge("contract")
 	loginLayer(t)
-	setConfig(t, "user", `agents = ["claude"]`)
+	setConfig(t, "user", noAgents)
 	size := batchSize(t)
 	// A process of root's that user-setup.sh leaves running in the default
 	// image's template, so a box can show it has that template's memory.

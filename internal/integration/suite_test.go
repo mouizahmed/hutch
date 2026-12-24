@@ -32,6 +32,10 @@ const (
 	suiteHead      = "7fd1a60b01f91b314f59955a4e4d4e80d8edf11d"
 )
 
+// noAgents is the user setting that keeps Hutch from installing agents, which it
+// does from outside sites, into the default image's template.
+const noAgents = `agents = ["hutch-suite-none"]`
+
 // suiteDockerfile has stub agents, which Hutch leaves alone, so a template
 // build installs nothing. A stub records how it was started.
 const suiteDockerfile = `FROM buildpack-deps:noble-scm
@@ -74,6 +78,10 @@ func startSuite(t *testing.T) *suite {
 			time.Sleep(3 * time.Second)
 		}
 	})
+	// The suite has more boxes awake than the default eight, and more than their
+	// sizes leave room for: queuing for either would only make it slow.
+	setConfig(t, "machine", "limits.awake_boxes = 64\nmachine.overcommit = 4.0")
+	setConfig(t, "user", "limits.awake_boxes = 64")
 	s.token = listenAPI(t)
 	return s
 }
@@ -175,10 +183,7 @@ func listenAPI(t *testing.T) string {
 	t.Helper()
 	// Registered first, so it runs once the settings are back.
 	t.Cleanup(func() { restartDaemon(t) })
-	// The suite has more boxes awake than the default eight, and more than their
-	// sizes leave room for: queuing for either would only make it slow.
-	setConfig(t, "machine", "api.listen = \"127.0.0.1:7420\"\nlimits.awake_boxes = 64\nmachine.overcommit = 4.0")
-	setConfig(t, "user", "limits.awake_boxes = 64")
+	setConfig(t, "machine", `api.listen = "127.0.0.1:7420"`)
 	var token api.TokenCreateResult
 	mustCall(t, api.TokenCreate, api.TokenCreateParams{Name: fmt.Sprintf("runtime-%d", time.Now().UnixNano()), Scopes: []string{"admin"}}, &token)
 	restartDaemon(t)

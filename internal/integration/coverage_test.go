@@ -46,7 +46,7 @@ var (
 
 // otherPosts make no box, or only the environment's own template and doctor
 // boxes, which the table leaves out. A new route must be put here or above.
-var otherPosts = strings.Fields(`/v1/session /v1/workers/enroll /v1/workers/{id}/drain /v1/workers/{id}/undrain /v1/workers/{id}/lead /v1/upgrade /v1/tailnet
+var otherPosts = strings.Fields(`/mcp /v1/session /v1/workers/enroll /v1/workers/{id}/drain /v1/workers/{id}/undrain /v1/workers/{id}/lead /v1/upgrade /v1/tailnet
 /v1/environments /v1/environments/{id}/repos /v1/environments/{id}/recipe/restore /v1/environments/{id}/recipe/import /v1/environments/{id}/template-box
 /v1/environments/{id}/template-build /v1/environments/{id}/template-snapshot /v1/environments/{id}/doctor /v1/environments/{id}/apply-config
 /v1/environments/{id}/secrets/file /v1/providers /v1/providers/{provider}/oauth /v1/mcp/found/promote /v1/mcp/oauth/start /v1/mcp/oauth/{id}/complete
@@ -63,7 +63,7 @@ hutch_undrain_machine hutch_list_boxes hutch_get_box hutch_list_operations hutch
 hutch_read_file hutch_write_file hutch_git_diff hutch_wake_box hutch_sleep_box hutch_wait hutch_remove_box hutch_remove_template_version
 hutch_read_recipe_file hutch_write_recipe_file hutch_import_recipe hutch_restore_recipe hutch_bring_back`)
 
-var otherCommands = strings.Fields(`api attach auth command completion config console cp diff doctor env events forward github help init local login ls
+var otherCommands = strings.Fields(`api attach auth command completion config console cp diff doctor env events exec forward github help init local login ls
 machine mcp models move notify operations pr profile resize rm send setup share shell sizes sleep ssh-config status template terminal user wake web webhook`)
 
 func TestEveryWayIsCovered(t *testing.T) {

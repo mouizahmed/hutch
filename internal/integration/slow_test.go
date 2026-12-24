@@ -14,7 +14,7 @@ import (
 func TestIdleAndLifetime(t *testing.T) {
 	s := newSuite(t)
 	j := s.judge("idle")
-	setConfig(t, "user", `agents = ["claude"]`)
+	setConfig(t, "user", noAgents)
 	hutchTOML := func(idle string) string {
 		return "idle_timeout = \"" + idle + "\"\n[idle]\ncpu_threshold = \"100%\"\n[size]\ncpu = 2\nmemory = \"1G\"\n"
 	}
