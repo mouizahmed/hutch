@@ -589,7 +589,7 @@ func NewWorkerSettings(c *config.Config) WorkerSettingsParams {
 
 // Store places a box's snapshots in the bucket (see worker.Store).
 type Store struct {
-	Environment string `json:"environment"`
+	Environment string `json:"project"` // the name saved boxes have it under
 	Prefix      string `json:"prefix"`
 	Owner       string `json:"owner,omitempty"` // the box's ownership number (durable.ManifestName)
 }

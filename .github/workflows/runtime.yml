@@ -86,13 +86,14 @@ jobs:
             | zstd -T0 -1 -o dist/runtime/base.tar.zst
       - name: Build a previous daemon for upgrade recovery
         run: |
-          previous_ref=v0.1.0
+          # The first commits with environments; a release that has them replaces this.
+          previous_ref=b613e77ea3654460977cb4b5b122d9554736f81d
           git fetch --depth=1 origin "$previous_ref"
           previous_source=$(mktemp -d)
           trap 'rm -r -- "$previous_source"' EXIT
           git archive FETCH_HEAD | tar -xf - -C "$previous_source"
           CGO_ENABLED=0 go -C "$previous_source" build -trimpath \
-            -ldflags '-s -w -X github.com/mouizahmed/hutch/internal/version.Version=v0.1.0' \
+            -ldflags '-s -w -X github.com/mouizahmed/hutch/internal/version.Version=v0.2.0-previous' \
             -o "$GITHUB_WORKSPACE/dist/runtime/hutchd-previous" ./cmd/hutchd
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -144,7 +144,7 @@ func (s *Server) pruneHeads(ctx context.Context) {
 		}
 		k, seen := keys[parts[1]]
 		if !seen {
-			if id, err := st.GetObject(ctx, s.master.ServerKey(), "environments/"+parts[1]+"/id"); err == nil {
+			if id, err := st.GetObject(ctx, s.master.ServerKey(), durable.EnvironmentsPrefix+parts[1]+"/id"); err == nil {
 				pk := s.master.EnvironmentKey(string(id))
 				k = &pk
 			}

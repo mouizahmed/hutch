@@ -52,17 +52,21 @@ func (k Key) Derive(purpose string) Key {
 }
 
 // EnvironmentKey encrypts an environment's templates and boxes; workers get it while they host the environment.
-func (k Key) EnvironmentKey(environment string) Key { return k.Derive("environment:" + environment) }
+// Its label and the prefix below are from before environments were called that: data in buckets depends on them.
+func (k Key) EnvironmentKey(environment string) Key { return k.Derive("project:" + environment) }
 
 // ServerKey encrypts the server's backups.
 func (k Key) ServerKey() Key { return k.Derive("server") }
+
+// EnvironmentsPrefix is where a bucket holds every environment.
+const EnvironmentsPrefix = "projects/"
 
 // EnvironmentPrefix names an environment in the bucket without revealing its ID.
 func (k Key) EnvironmentPrefix(environment string) string {
 	nk := k.Derive("names")
 	h := hmac.New(sha256.New, nk[:])
 	h.Write([]byte(environment))
-	return "environments/" + hex.EncodeToString(h.Sum(nil))[:32]
+	return EnvironmentsPrefix + hex.EncodeToString(h.Sum(nil))[:32]
 }
 
 type derivedKey struct {
