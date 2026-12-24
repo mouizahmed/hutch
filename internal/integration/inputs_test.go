@@ -520,14 +520,14 @@ git -c user.name=s -c user.email=s@example.com commit -qm a && echo dirty > b`);
 		return s.used(id)
 	})
 	// A box that holds much of its memory is saved whole, or is refused and
-	// stays as it was.
+	// stays as it was. Perl builds the string and copies it: it holds twice that.
 	cell("size/sleep-holding-half-its-memory", func(t *testing.T) error {
 		id := box(t, "full-"+s.nonce)
 		if _, err := s.create(id, in()); err != nil {
 			return err
 		}
 		if _, err := sh(id, `echo kept > "$HOME/marker"; sync
-nohup perl -e '$x = chr(7) x (500 << 20); sleep 3600' >/dev/null 2>&1 </dev/null & sleep 3`); err != nil {
+nohup perl -e '$x = chr(7) x (400 << 20); sleep 3600' >/dev/null 2>&1 </dev/null & sleep 3`); err != nil {
 			return err
 		}
 		made, err := s.outcome("POST", "/v1/boxes/"+id+"/sleep", nil, "memory")
