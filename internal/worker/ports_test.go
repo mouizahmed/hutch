@@ -4,6 +4,7 @@ package worker
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -99,7 +100,7 @@ func TestPortConnectionsLiveThroughASave(t *testing.T) {
 			t.Fatal(err)
 		}
 		save()
-		if n, err := host.Read(make([]byte, 1)); n != 0 || err != io.EOF {
+		if n, err := host.Read(make([]byte, 1)); n != 0 || !errors.Is(err, io.EOF) {
 			t.Fatalf("host read %d, %v after the box closed its side", n, err)
 		}
 		send(t, host, box)

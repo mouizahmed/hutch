@@ -88,7 +88,7 @@ A command belongs to its box, not to the connection that started it. It ends whe
 | A copy is made (a fork, `--from`) | The copy runs it on as an ordinary program, with no caller; its time limit still applies |
 | `hutchd` restarts on the lead (a restart, or `hutch machine upgrade` of the lead) | Your connection drops with it, and the command is ended a minute later; detached commands are forgotten |
 
-A save closes the other connections to a Firecracker box. A terminal you're attached to attaches again by itself and redraws; an open `hutch forward` connection closes, and new ones work.
+Connections to a box's ports stay open through a save and a fork, with nothing lost: `hutch forward`, SSH and editors, port previews and shared links. A terminal you're attached to in a Firecracker box attaches again by itself and redraws.
 
 ## Sleep and wake
 
@@ -99,7 +99,7 @@ hutch sleep <box>
 hutch wake <box>
 ```
 
-A warm wake brings back memory too, so programs carry on mid-command; a cold one boots from the disk. Sleep also ends the connections to the box: attach and forward again after waking. See [how Hutch works](concepts.md#sleep-and-wake) for when each happens. A box awake for `limits.box_max_awake` (8 hours) without a break is put to sleep even mid-task.
+A warm wake brings back memory too, so programs carry on mid-command; a cold one boots from the disk. Sleep also ends the connections to the box, and `hutch forward` and `ssh` say that it did: attach and connect again after waking. See [how Hutch works](concepts.md#sleep-and-wake) for when each happens. A box awake for `limits.box_max_awake` (8 hours) without a break is put to sleep even mid-task.
 
 ## Fork a box
 
