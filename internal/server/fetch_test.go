@@ -115,6 +115,20 @@ func TestLimitedBoxesAreFetchedFor(t *testing.T) {
 			if got := gitIn(t, v.ws("cloud"), "rev-parse", "origin/main"); got != heads["app"] || v.fetched("cloud") != "lead" {
 				t.Errorf("cloud: origin/main %s, fetched by %q", got, v.fetched("cloud"))
 			}
+			// --work-from: the source's work, and its other repositories fetched.
+			if _, err := v.s.boxFork(t.Context(), mustJSON(api.ForkParams{ID: "moved", FromBox: "api", Credentials: []string{"*"}}), nil); err != nil {
+				t.Fatalf("work from a box: %v", err)
+			}
+			if got := gitIn(t, v.ws("moved")+"/lib", "rev-parse", "HEAD"); got != heads["lib"] || v.fetched("moved") != "lead" {
+				t.Errorf("work from a box: lib at %s, fetched by %q", got, v.fetched("moved"))
+			}
+			// A copy of a box keeps its code and fetches nothing.
+			v.call(http.MethodPost, "/v1/boxes/api/fork", map[string]any{"name": "copy", "from": "snapshot"}, http.StatusCreated)
+			if got := v.fetched("copy"); got != "" {
+				t.Errorf("fork: fetched by %q", got)
+			}
+			v.limited("moved", egress)
+			v.limited("copy", egress)
 			// The template box of the newest version.
 			if _, err := v.s.store.box("lim-template"); err == nil {
 				if err := v.s.removeBox(t.Context(), "lim-template"); err != nil {
@@ -136,7 +150,7 @@ func TestLimitedBoxesAreFetchedFor(t *testing.T) {
 			}
 
 			// Mirrors go with their environment.
-			for _, id := range []string{"api", "tool", "cli", "cloud"} {
+			for _, id := range []string{"api", "tool", "cli", "cloud", "moved", "copy"} {
 				if err := v.s.removeBox(t.Context(), id); err != nil {
 					t.Fatal(err)
 				}
