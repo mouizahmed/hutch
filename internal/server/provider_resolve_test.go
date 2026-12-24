@@ -101,9 +101,6 @@ func TestResolveProvider(t *testing.T) {
 	if _, err := s.threadProvider(ctx, "b1", "codex", "vercel", "", set); err == nil || !strings.Contains(err.Error(), "no vercel API key") {
 		t.Fatalf("codex + vercel = %v", err)
 	}
-	if _, err := s.threadProvider(ctx, "b1", "pi", "xai", "", set); err == nil || !strings.Contains(err.Error(), "no xai credential") {
-		t.Fatalf("pi + xai = %v", err)
-	}
 }
 
 // For Pi and OpenCode a model's provider prefix implies the provider, and must
@@ -325,8 +322,8 @@ func TestOpenCodeDefaultsToProviderModel(t *testing.T) {
 				t.Fatalf("%s on %s: %+v, %v; want %s", agent, provider, launch, err, want)
 			}
 		}
-		if _, err := nativeLaunch(a, providerChoice{id: "xai", native: true}, ""); err == nil {
-			t.Fatalf("%s on xai with no model: want an error", agent)
+		if _, err := nativeLaunch(a, providerChoice{id: "nomodel", native: true}, ""); err == nil {
+			t.Fatalf("%s with no model for the provider: want an error", agent)
 		}
 	}
 }

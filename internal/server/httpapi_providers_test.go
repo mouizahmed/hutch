@@ -36,7 +36,7 @@ func TestProviderHTTP(t *testing.T) {
 	if err := json.Unmarshal(call("GET", "/v1/providers", "", http.StatusOK), &result); err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Providers) != 7 {
+	if len(result.Providers) != 6 {
 		t.Fatalf("providers: %+v", result.Providers)
 	}
 	var provider api.Provider
