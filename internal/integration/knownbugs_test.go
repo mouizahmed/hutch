@@ -1,0 +1,55 @@
+//go:build runtime && linux
+
+package integration
+
+// knownBugs are the cells that fail today, each with why. A fix removes its
+// entry: a listed cell that passes fails the suite. Nothing is listed that was
+// not seen to fail for that reason.
+
+import (
+	"slices"
+	"strings"
+)
+
+type knownBug struct {
+	ticket  string // HUTCH-n, or "unfiled: …" until there is one
+	backend string // empty means both
+	cells   string // one a line, in full; "@made,wake" is that cell at each
+}
+
+var knownBugs = []knownBug{}
+
+// expand is the cells a line names: one, or one a phase after its @.
+func expand(cells string) []string {
+	var out []string
+	for _, line := range strings.Fields(cells) {
+		name, phases, found := strings.Cut(line, "@")
+		if !found {
+			out = append(out, line)
+			continue
+		}
+		for phase := range strings.SplitSeq(phases, ",") {
+			out = append(out, name+"@"+phase)
+		}
+	}
+	return out
+}
+
+func listedCells(backend string) []string {
+	var out []string
+	for _, b := range knownBugs {
+		if b.backend == "" || b.backend == backend {
+			out = append(out, expand(b.cells)...)
+		}
+	}
+	return out
+}
+
+func ticketFor(cell, backend string) string {
+	for _, b := range knownBugs {
+		if (b.backend == "" || b.backend == backend) && slices.Contains(expand(b.cells), cell) {
+			return b.ticket
+		}
+	}
+	return ""
+}
