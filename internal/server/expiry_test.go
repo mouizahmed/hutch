@@ -210,6 +210,7 @@ func TestForkTTL(t *testing.T) {
 	if err := s.store.putBox(api.Box{ID: "src", Worker: "w1", State: api.BoxRunning, Generation: 1, Created: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
+	recordOpen(t, s, "src")
 	if err := s.store.setBoxExpiry("src", time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}

@@ -1846,6 +1846,8 @@ type ForkParams struct {
 	Delta  *Delta `json:"delta,omitempty"`
 	// TTL, like 1h, is how long the box lives before the lead removes it.
 	TTL string `json:"ttl,omitempty"`
+	// Inbound, set by the server for a copy, is its source's inbound setting.
+	Inbound InboundMode `json:"-"`
 }
 
 // Delta is local work a box starts with: commits origin lacks, as a bundle of

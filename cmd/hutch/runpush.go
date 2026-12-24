@@ -102,7 +102,7 @@ func runPushed(ctx context.Context, sess *yamux.Session, o pushOpts, argv []stri
 	var b api.Box
 	if o.from != "" {
 		err = callOperationOrCancel(ctx, sess, api.BoxFork, api.ForkParams{Source: o.from, ID: name, Idle: idle, Credentials: cfg.List("credentials"), Profile: o.profile,
-			Allow: allow, Egress: egress, Domains: domains, Worker: o.on}, &b, stderr, stderr)
+			Worker: o.on}, &b, stderr, stderr)
 	} else {
 		image, cpus, mem := o.image, o.cpus, o.memMiB
 		if image == "" {
