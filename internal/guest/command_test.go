@@ -127,6 +127,9 @@ func want(lines int) (stdout, stderr string) {
 	return o.String(), e.String()
 }
 
+// unique names a command no other run of the tests has.
+func unique(name string) string { return name + fmt.Sprint(time.Now().UnixNano()) }
+
 func TestCommandSurvivesLostConnections(t *testing.T) {
 	// A frame of 1000 lines' output is about 60 bytes; the exit's is under 40.
 	whole := 0
@@ -137,7 +140,7 @@ func TestCommandSurvivesLostConnections(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		wire.Write(conn, guestproto.Request{Type: guestproto.TypeExec, Exec: &guestproto.Exec{ID: "measure"}})
+		wire.Write(conn, guestproto.Request{Type: guestproto.TypeExec, Exec: &guestproto.Exec{ID: unique("measure")}})
 		for {
 			var r guestproto.Response
 			if err := wire.Read(conn, &r); err != nil {
@@ -150,6 +153,7 @@ func TestCommandSurvivesLostConnections(t *testing.T) {
 			wire.Write(&b, r)
 			whole += b.Len()
 		}
+		wire.Write(conn, guestproto.Input{Type: guestproto.InputDone})
 		conn.Close()
 	}
 	for _, tc := range []struct {
@@ -274,7 +278,7 @@ func TestCommandOutlivesItsConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wire.Write(conn, guestproto.Request{Type: guestproto.TypeExec, Exec: &guestproto.Exec{ID: "copied"}})
+	wire.Write(conn, guestproto.Request{Type: guestproto.TypeExec, Exec: &guestproto.Exec{ID: unique("copied")}})
 	var r guestproto.Response
 	if err := wire.Read(conn, &r); err != nil || r.Type != guestproto.RespOK {
 		t.Fatal(r, err)

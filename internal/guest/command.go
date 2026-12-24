@@ -229,7 +229,8 @@ func (c *command) send(conn net.Conn, r *responder, offset int64) {
 		for c.conn == conn && offset >= c.total && c.exit == nil && taken == c.taken {
 			c.cond.Wait()
 		}
-		if c.conn != conn {
+		// A command that was dropped, or left to a copy, has no output to give.
+		if c.conn != conn || c.canceled || c.noCaller {
 			c.mu.Unlock()
 			return
 		}
