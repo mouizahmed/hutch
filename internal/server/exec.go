@@ -28,8 +28,24 @@ func (s *Server) exec(ctx context.Context, w *workerConn, p api.ExecParams, stdi
 // whichever machine has the box. It waits while the box is asleep, without
 // waking it, and fails once the command can't be there any more.
 func (s *Server) commandConn(w *workerConn, box string) func(context.Context) (net.Conn, error) {
+	// The box the command is for: a later one given its name has another Created,
+	// while a move keeps it.
+	meant, meantErr := s.store.box(box)
 	open := func(ctx context.Context, w *workerConn) (net.Conn, error) {
-		return rpc.OpenStream(ctx, w.sess, api.BoxGuest, api.IDParams{ID: box})
+		if meantErr != nil {
+			return nil, meantErr
+		}
+		conn, err := rpc.OpenStream(ctx, w.sess, api.BoxGuest, api.IDParams{ID: box})
+		if err != nil {
+			return nil, err
+		}
+		// The machine found the box by its name. A name is free for another box
+		// only once this record is gone, so one still here means it found ours.
+		if now, err := s.store.box(box); err != nil || !now.Created.Equal(meant.Created) {
+			conn.Close()
+			return nil, rpc.Errorf(rpc.NotFound, "the command is gone: box %s was removed", box)
+		}
+		return conn, nil
 	}
 	first := true
 	return func(ctx context.Context) (net.Conn, error) {
@@ -42,6 +58,9 @@ func (s *Server) commandConn(w *workerConn, box string) func(context.Context) (n
 			b, err := s.store.box(box)
 			if err != nil {
 				return nil, err
+			}
+			if !b.Created.Equal(meant.Created) {
+				return nil, rpc.Errorf(rpc.NotFound, "the command is gone: box %s was removed", box)
 			}
 			switch b.State {
 			case api.BoxArchived, api.BoxFailed:

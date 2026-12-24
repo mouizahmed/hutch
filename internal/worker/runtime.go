@@ -15,6 +15,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/firecracker"
 	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 // boxRuntime is what runs a box: a Firecracker microVM on a machine with KVM, or a
@@ -59,7 +60,35 @@ func (w *Worker) runtime(b *Box) boxRuntime {
 func (w *Worker) guest(b *Box) *guestproto.Client {
 	c := w.runtime(b).guest(b)
 	c.Saved = w.savedPath(b.ID)
+	c.Check = w.sameStart(b)
 	return c
+}
+
+// sameStart checks that b's address or socket still leads to the box as it was
+// read. A box's record holds its network slot from before a start until its
+// network is gone, so no other box has its address meanwhile: a connection made
+// while the record shows the same start went to that start.
+func (w *Worker) sameStart(b *Box) func() error {
+	id, created, started := b.ID, b.Created, b.Started
+	return func() error {
+		now, err := w.load(id)
+		switch {
+		case err != nil:
+			return err
+		case !now.Created.Equal(created):
+			return removedError(id)
+		case now.State != Running:
+			return NotRunningError{ID: id, State: now.State}
+		case now.Started != started:
+			return rpc.Errorf(rpc.Conflict, "box %q was restarted while being reached; try again", id)
+		}
+		return nil
+	}
+}
+
+// removedError: the box asked for is gone, though another may have its name.
+func removedError(id string) error {
+	return rpc.Errorf(rpc.NotFound, "no box %q: it was removed", id)
 }
 
 func (w *Worker) savedPath(id string) string   { return filepath.Join(w.boxDir(id), "saved") }
@@ -75,7 +104,7 @@ func tcpGuest(b *Box) *guestproto.Client {
 // ends it.
 func (w *Worker) portGuest(b *Box) *guestproto.Client {
 	c := tcpGuest(b)
-	c.Saved = w.stoppedPath(b.ID)
+	c.Saved, c.Check = w.stoppedPath(b.ID), w.sameStart(b)
 	return c
 }
 

@@ -22,6 +22,9 @@ type Client struct {
 	// connections this client opens: at a save or a stop, or at a stop only for
 	// those a save leaves open.
 	Saved string
+	// Check, when set, is asked after each try to connect, and after a request
+	// fails: it errors once what answers may not be the box this client is for.
+	Check func() error
 }
 
 // Dial opens a raw connection to hutch-guest, retrying failed handshakes for up
@@ -32,6 +35,15 @@ func (c *Client) Dial(ctx context.Context) (net.Conn, error) {
 	for {
 		at := savedAt(c.Saved)
 		conn, err := c.dialOnce(ctx)
+		// Before anything is sent: the address may have led to another box.
+		if c.Check != nil {
+			if cerr := c.Check(); cerr != nil {
+				if conn != nil {
+					conn.Close()
+				}
+				return nil, cerr
+			}
+		}
 		if err == nil {
 			if c.Saved != "" {
 				conn = watch(conn, c.Saved, at)
@@ -94,6 +106,17 @@ func (c *Client) dialOnce(ctx context.Context) (net.Conn, error) {
 	return conn, nil
 }
 
+// why is what to say of a request that failed with err: a box that is gone, not
+// the connection to it that broke.
+func (c *Client) why(err error) error {
+	if c.Check != nil {
+		if cerr := c.Check(); cerr != nil {
+			return cerr
+		}
+	}
+	return err
+}
+
 // ReadLine reads byte by byte so nothing after the handshake line is consumed.
 func ReadLine(r io.Reader) (string, error) {
 	var b strings.Builder
@@ -127,12 +150,12 @@ func (c *Client) call(ctx context.Context, req Request, handle func(Response) (d
 		lost := Lost(conn)
 		conn.Close()
 		switch {
-		case err == nil || !lost || ctx.Err() != nil:
+		case err == nil || ctx.Err() != nil:
 			return err
+		case !lost || tries == attempts:
+			return c.why(err)
 		case req.Type == TypeThread:
-			return errors.New("the box was saved during the call, which ended the connection to it; try again")
-		case tries == attempts:
-			return err
+			return c.why(errors.New("the box was saved during the call, which ended the connection to it; try again"))
 		}
 	}
 }
@@ -232,7 +255,7 @@ func (c *Client) DialPort(ctx context.Context, port int) (net.Conn, error) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, err
+		return nil, c.why(err)
 	}
 	var r Response
 	if err := wire.Read(conn, &r); err != nil {
@@ -241,7 +264,7 @@ func (c *Client) DialPort(ctx context.Context, port int) (net.Conn, error) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, err
+		return nil, c.why(err)
 	}
 	if !stop() {
 		conn.Close()
