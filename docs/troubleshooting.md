@@ -33,7 +33,7 @@ Each section below gives a symptom, what usually causes it, and what to do.
 
 **Kernel: Linux 6.1 or later.** Upgrade the machine's kernel, or use a newer image.
 
-**No apt-get.** On other distributions, install `xfsprogs`, `zstd`, and `curl` yourself, then run setup again.
+**No apt-get.** On other distributions, install `xfsprogs`, `git`, `zstd`, and `curl` yourself, then run setup again.
 
 **Disk: Hutch needs at least 20 GB.** Free space on the machine, or attach a blank disk, which setup offers to format.
 

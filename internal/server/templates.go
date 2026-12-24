@@ -193,12 +193,16 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 		}
 	}
 	b, w, err := s.bootTemplateBuild(ctx, environment, p, id, stdout, stderr, diagnostic)
-	// However far the build gets, an isolated box is left locked down.
-	lock := func() error { return s.lockDown(context.WithoutCancel(ctx), environment, b, p) }
+	// However far the build gets, its box is left locked down.
+	lock := func() error { return s.lockDown(context.WithoutCancel(ctx), b, p) }
+	limited := false // the recipe's own scripts run under the limit
 	if err != nil {
 		return b, errors.Join(err, lock())
 	}
 	fail := func(err error) (api.Box, error) {
+		if limited {
+			err = fmt.Errorf("%w%s", err, limitNote(p.Egress))
+		}
 		err = errors.Join(err, lock())
 		if diagnostic {
 			return b, err
@@ -206,7 +210,7 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 		return b, fmt.Errorf("%w\n  the template box is left running: hutch template shell", err)
 	}
 
-	if p.Commits, err = s.resolveCommits(ctx, w, id, environment.Repos, p.Refs, p.Commits, false, stdout, stderr); err != nil {
+	if p.Commits, err = s.resolveCommits(ctx, w, id, environment.Repos, p.Refs, p.Commits, false, stdout); err != nil {
 		return fail(err)
 	}
 	for _, r := range cloneOrder(environment.Repos) {
@@ -233,6 +237,7 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 	if err := lock(); err != nil {
 		return fail(err)
 	}
+	limited = p.Egress.Restricted()
 	secrets, err := s.installSecrets(ctx, w, id, environment, stdout)
 	if err != nil {
 		return fail(err)
@@ -288,6 +293,12 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 	return b, nil
 }
 
+// limitNote explains a failure of a recipe script that the box's network may
+// have caused.
+func limitNote(egress keys.EgressMode) string {
+	return fmt.Sprintf("\n  it ran with network.egress = %s, which refuses a download from any host that isn't allowed (curl and git report 403): add the host to network.domains in hutch.toml, or download it in the Dockerfile", egress)
+}
+
 // stopLeftovers kills dev's processes outside the sessions of init's services.
 const stopLeftovers = `keep=" $(sed 's/},{/}\n{/g' ` + guestproto.InitStatusPath + ` 2>/dev/null | grep '"uid":1000' | sed 's/.*"pid":\([0-9]*\).*/\1/' | tr '\n' ' ') "
 for p in $(pgrep -u dev); do s=$(ps -o sid= -p $p | tr -d ' '); case "$keep" in *" $s "*) ;; *) kill -KILL $p 2>/dev/null;; esac; done; true`
@@ -319,10 +330,10 @@ func (s *Server) bootTemplateBuild(ctx context.Context, environment api.Environm
 		return api.Box{}, nil, err
 	}
 	step(stdout, "boot %s (%d vCPU, %d MiB)", id, p.VCPUs, p.MemMiB)
-	// An isolated box is open while Hutch installs its tools and clones, until
+	// A box with a limited network is open while Hutch sets it up, until
 	// lockDown; the recorded policy is the locked one all along.
 	egress, domains := p.Egress, p.Domains
-	if environment.Isolated {
+	if p.Egress.Restricted() {
 		egress, domains = keys.EgressOpen, nil
 	}
 	b, err := s.callForBox(ctx, w, api.BoxBoot, api.BootParams{ID: id, Image: img, VCPUs: p.VCPUs, MemMiB: p.MemMiB, DiskBytes: p.DiskBytes, Idle: p.Idle, Allow: p.Allow, Egress: egress, Domains: domains})
@@ -340,9 +351,9 @@ func (s *Server) bootTemplateBuild(ctx context.Context, environment api.Environm
 	if err := s.store.setImage(id, from); err != nil {
 		return b, nil, err
 	}
-	// An isolated box's record is the locked policy, not the open one it has
-	// until lockDown.
-	if environment.Isolated {
+	// The record is the locked policy, not the open one the box has until
+	// lockDown.
+	if p.Egress.Restricted() {
 		if err := s.store.recordBoxNetwork(id, p.Egress, p.Domains, p.Allow, api.InboundProxy); err != nil {
 			return b, nil, err
 		}
@@ -367,10 +378,10 @@ func (s *Server) bootTemplateBuild(ctx context.Context, environment api.Environm
 	return b, w, s.writeRecipe(ctx, w, id, p)
 }
 
-// lockDown gives an isolated environment's freshly booted box b the network
-// policy p asks for, on the running VM: anything less is an error.
-func (s *Server) lockDown(ctx context.Context, environment api.Environment, b api.Box, p api.TemplateParams) error {
-	if !environment.Isolated || b.State != api.BoxRunning {
+// lockDown gives freshly booted box b the limit on its network that p asks for,
+// on the running VM: anything less is an error.
+func (s *Server) lockDown(ctx context.Context, b api.Box, p api.TemplateParams) error {
+	if !p.Egress.Restricted() || b.State != api.BoxRunning {
 		return nil
 	}
 	applied, err := s.applyBoxNetwork(ctx, b, p.Egress, p.Domains, api.InboundProxy)
@@ -432,7 +443,7 @@ func (s *Server) cloneRepo(ctx context.Context, w *workerConn, id string, r api.
 				err = fmt.Errorf("%w; the environment has no GitHub account, which a private repository needs: hutch login gh, then hutch env github <account>", err)
 			}
 		}
-		return fmt.Errorf("clone: %w", err)
+		return refused(fmt.Errorf("clone: %w", err), msg.String())
 	}
 	return nil
 }
@@ -529,7 +540,7 @@ func (s *Server) templateSnapshot(ctx context.Context, params json.RawMessage, o
 				return nil, err
 			}
 			// One the box lacks can't be resolved in it, which means a build.
-			want, err = s.resolveCommits(ctx, w, id, environment.Repos, p.Refs, p.Commits, true, stdout, stderr)
+			want, err = s.resolveCommits(ctx, w, id, environment.Repos, p.Refs, p.Commits, true, stdout)
 			if err != nil {
 				want = nil
 			}
@@ -657,11 +668,16 @@ func (s *Server) refreshTemplate(ctx context.Context, environment string, versio
 }
 
 // agentsOutdated says v was installed with other agents than there are now (a
-// version from before this was recorded counts, once): its forks lack some. An
-// isolated one keeps its agents until it's rebuilt: installing others in a fork
-// would take the network, with the environment's services running in it.
+// version from before this was recorded counts, once): its forks lack some. One
+// with a limited network keeps its agents until it's rebuilt, as an isolated one
+// does: installing others in a fork would take the network, with the
+// environment's services running in it.
 func (s *Server) agentsOutdated(v api.Template) bool {
 	if m, err := s.store.meta(v.Box); err != nil || m.isolated {
+		return false
+	}
+	var p api.TemplateParams
+	if raw, err := s.store.templateParams(v.Environment, v.Version); err == nil && json.Unmarshal([]byte(raw), &p) == nil && p.Egress.Restricted() {
 		return false
 	}
 	key, err := s.agentSetKey()
@@ -944,7 +960,7 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 	stdout, stderr := out.Writers()
 	if errors.Is(err, errNoTemplate) {
 		b, w, err := s.bootTemplateBuild(ctx, environment, p, id, stdout, stderr, false)
-		lock := func() error { return s.lockDown(context.WithoutCancel(ctx), environment, b, p) }
+		lock := func() error { return s.lockDown(context.WithoutCancel(ctx), b, p) }
 		if err != nil {
 			return b, errors.Join(err, lock())
 		}
@@ -1012,6 +1028,9 @@ func (s *Server) templateBranches(ctx context.Context, w *workerConn, id string,
 			ref = cmp.Or(ref, p.Ref)
 		} else {
 			ref = cmp.Or(ref, r.Ref)
+		}
+		if err := s.fetchOrigin(ctx, w, id, r); err != nil {
+			return "", "", err
 		}
 		from, err := s.templateBranch(ctx, w, id, repoDir(r.Path), strings.TrimSpace(ref), stderr)
 		if err != nil {
@@ -1128,7 +1147,11 @@ func (s *Server) forkEnvironment(ctx context.Context, p api.ForkParams, liveSour
 	exec bash -eo pipefail "$1"
 fi`, "bash", recipeDir + "/on-create.sh"}}
 	if err := s.run(hookCtx, w, b.ID, hook, stdout, stderr); err != nil {
-		fmt.Fprintf(stderr, "warning: on-create.sh failed (%v); the box is created anyway\n", err)
+		note := ""
+		if p.Egress.Restricted() {
+			note = limitNote(p.Egress)
+		}
+		fmt.Fprintf(stderr, "warning: on-create.sh failed (%v); the box is created anyway%s\n", err, note)
 	}
 	return b, nil
 }
@@ -1152,6 +1175,12 @@ func (s *Server) finishFork(ctx context.Context, w *workerConn, environment api.
 		return err
 	}
 	for _, r := range repos {
+		// A source box's Git work comes with what it needs.
+		if work == nil || r.Path != api.RootPath {
+			if err := s.fetchOrigin(ctx, w, b.ID, r); err != nil {
+				return err
+			}
+		}
 		var err error
 		switch {
 		case r.Path != api.RootPath:
@@ -1305,34 +1334,19 @@ func (s *Server) checkoutBranch(ctx context.Context, w *workerConn, box, branch,
 	return branch, base, s.store.setBoxGit(box, branch, base)
 }
 
-// fetchOrigin starts the checkout scripts. Its $1, which it takes off, is set for
-// an isolated box, which may have no network: the origin refs its template was
-// built with have to do.
-const fetchOrigin = `if [ -n "$1" ]; then git fetch -q origin 2>/dev/null || :; else git fetch -q origin; fi
-shift
-`
-
-// offlineArg is $1 of fetchOrigin for box.
-func (s *Server) offlineArg(box string) string {
-	if s.isolatedBox(box) {
-		return "1"
-	}
-	return ""
-}
-
 // checkoutDir puts the checkout at dir on branch, continuing it if it is already
 // on origin, else starting it from base: a branch, tag or commit (empty: the
 // default branch). It returns the branch its changes are counted against, which is
 // the default one for a base that is no branch.
 func (s *Server) checkoutDir(ctx context.Context, w *workerConn, box, dir, branch, base string, stderr io.Writer) (string, error) {
 	var out bytes.Buffer
-	if err := s.run(ctx, w, box, api.ExecParams{Dir: dir, Argv: []string{"sh", "-ec", fetchOrigin + `default=$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's,^origin/,,')
+	if err := s.run(ctx, w, box, api.ExecParams{Dir: dir, Argv: []string{"sh", "-ec", `default=$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's,^origin/,,')
 base=${2:-$default}
 from="origin/$base"
 git rev-parse -q --verify "refs/remotes/$from" >/dev/null || { from=$base; base=$default; }
 git rev-parse -q --verify "refs/remotes/origin/$1" >/dev/null && from="origin/$1"
 git checkout -q --no-track -B "$1" "$from"
-echo "$base"`, "sh", s.offlineArg(box), branch, base}}, &out, stderr); err != nil {
+echo "$base"`, "sh", branch, base}}, &out, stderr); err != nil {
 		return "", fmt.Errorf("checkout: %w", err)
 	}
 	return strings.TrimSpace(out.String()), nil
@@ -1625,6 +1639,9 @@ func (s *Server) environmentRm(ctx context.Context, params json.RawMessage, _ *r
 		if err := s.removeBox(ctx, id); err != nil {
 			return nil, err
 		}
+	}
+	if err := os.RemoveAll(s.mirrorDir(environment.ID)); err != nil {
+		return nil, err
 	}
 	s.deletePrefix(ctx, s.environmentPrefix(environment.ID))
 	return nil, s.store.deleteEnvironment(environment.ID)

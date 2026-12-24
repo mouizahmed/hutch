@@ -50,18 +50,6 @@ var knownBugs = []knownBug{
 		contract/work/v1/network@made,wake,restart,cold,resize`},
 	{ticket: "HUTCH-319", cells: `
 		refusals/fork-size`},
-	{ticket: "unfiled: a box whose network blocks its repository can't be made from a template", cells: `
-		requested/allowlist-asks-deny/template/cli/create
-		requested/allowlist-asks-deny/template/mcp/create
-		requested/allowlist-asks-deny/template/v1/create
-		requested/deny-asks-allowlist/template/cli/create
-		requested/deny-asks-allowlist/template/mcp/create
-		requested/deny-asks-allowlist/template/v1/create
-		user/template/cli/create
-		user/template/mcp/create
-		user/template/v1/create`},
-	{ticket: "HUTCH-321", cells: `
-		build/build-deny`},
 	{ticket: "HUTCH-322", cells: `
 		build/agents`},
 	{ticket: "HUTCH-326", cells: `

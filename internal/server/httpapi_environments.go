@@ -926,7 +926,14 @@ func (s *Server) changeRepos(ctx context.Context, id string, edit repoEdit) (api
 	if _, err := s.accountSees(ctx, e.Repos, e.GitHub); err != nil {
 		return e, err
 	}
+	had, err := s.store.environment(e.ID)
+	if err != nil {
+		return e, err
+	}
 	if err := s.store.setEnvironmentRepos(e.ID, e.Repos); err != nil {
+		return e, err
+	}
+	if err := s.removeMirrors(e.ID, had.Repos, e.Repos); err != nil {
 		return e, err
 	}
 	return s.environment(e.ID)
@@ -1383,7 +1390,7 @@ func (s *Server) resolveWebTemplateParams(ctx context.Context, environment api.E
 		}
 		refs[api.RootPath] = ref
 	}
-	commits, err := s.resolveCommits(ctx, w, id, environment.Repos, refs, nil, !environment.Isolated, stdout, stderr)
+	commits, err := s.resolveCommits(ctx, w, id, environment.Repos, refs, nil, !environment.Isolated, stdout)
 	if err != nil {
 		return api.TemplateParams{}, err
 	}
@@ -1395,7 +1402,7 @@ func (s *Server) resolveWebTemplateParams(ctx context.Context, environment api.E
 // resolveCommits is have plus a commit for each of repos it lacks: the one its
 // ref in refs names, else its environment ref, else its default branch. With
 // fetch, origin is fetched first.
-func (s *Server) resolveCommits(ctx context.Context, w *workerConn, id string, repos []api.EnvironmentRepo, refs, have map[string]string, fetch bool, stdout, stderr io.Writer) (map[string]string, error) {
+func (s *Server) resolveCommits(ctx context.Context, w *workerConn, id string, repos []api.EnvironmentRepo, refs, have map[string]string, fetch bool, stdout io.Writer) (map[string]string, error) {
 	commits := map[string]string{}
 	for _, r := range cloneOrder(repos) {
 		if c := have[r.Path]; c != "" {
@@ -1405,8 +1412,8 @@ func (s *Server) resolveCommits(ctx context.Context, w *workerConn, id string, r
 		dir := repoDir(r.Path)
 		if fetch {
 			step(stdout, "fetch origin (%s)", r.Path)
-			if err := s.run(ctx, w, id, api.ExecParams{Dir: dir, Argv: []string{"git", "fetch", "-q", "origin"}}, stdout, stderr); err != nil {
-				return nil, fmt.Errorf("git fetch origin in %s: %w", dir, err)
+			if err := s.fetchOrigin(ctx, w, id, r); err != nil {
+				return nil, err
 			}
 		}
 		commit, err := s.resolveRemoteCommitInBox(ctx, w, id, dir, cmp.Or(strings.TrimSpace(refs[r.Path]), r.Ref))

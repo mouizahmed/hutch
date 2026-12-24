@@ -313,7 +313,7 @@ func writeErr(w http.ResponseWriter, err error) {
 	switch kind {
 	case rpc.NotFound:
 		status = http.StatusNotFound
-	case rpc.Conflict, rpc.ThreadExited, rpc.NotAnAgent:
+	case rpc.Conflict, rpc.ThreadExited, rpc.NotAnAgent, rpc.Unreachable:
 		status = http.StatusConflict
 	case rpc.Invalid:
 		status = http.StatusBadRequest

@@ -88,7 +88,7 @@ func (s *Server) takeOverBranch(ctx context.Context, w *workerConn, box string, 
 		return "", "", err
 	}
 	var out bytes.Buffer
-	if err := s.run(ctx, w, box, api.ExecParams{Dir: workspace, Argv: []string{"sh", "-ec", fetchOrigin + `base=$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's,^origin/,,')
+	if err := s.run(ctx, w, box, api.ExecParams{Dir: workspace, Argv: []string{"sh", "-ec", `base=$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's,^origin/,,')
 branch=$1
 if [ "$branch" = "$base" ]; then branch=hutch/$3; fi
 d=` + deltaDir + `
@@ -98,7 +98,7 @@ if [ -s $d/staged ]; then git apply --index $d/staged; fi
 if [ -s $d/unstaged ]; then git apply $d/unstaged; fi
 if [ -s $d/files ]; then tar -xf $d/files; fi
 rm -rf $d
-echo "$branch $base"`, "sh", s.offlineArg(box), p.Branch, p.Commit, box}}, &out, stderr); err != nil {
+echo "$branch $base"`, "sh", p.Branch, p.Commit, box}}, &out, stderr); err != nil {
 		return "", "", fmt.Errorf("apply your changes: %w", err)
 	}
 	branch, base, _ := strings.Cut(strings.TrimSpace(out.String()), " ")

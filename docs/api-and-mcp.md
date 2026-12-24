@@ -218,7 +218,7 @@ hutch webhook add http://receiver.example:8080/ --events created,removed,finishe
 
 ### Errors
 
-Every error is JSON, `{"error": "<message>", "code": "<code>"}`. The code names the status (`invalid`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `too_large`, `rate_limited`, `unavailable`, `internal`), or is more specific where a client can act on it: `box_asleep`, `inbound_locked`, `thread_exited`, `not_an_agent`, `git_failed`, `stale`, `origin_forbidden`, `host_forbidden`.
+Every error is JSON, `{"error": "<message>", "code": "<code>"}`. The code names the status (`invalid`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `too_large`, `rate_limited`, `unavailable`, `internal`), or is more specific where a client can act on it: `box_asleep`, `inbound_locked`, `thread_exited`, `not_an_agent`, `git_failed`, `stale`, `origin_forbidden`, `host_forbidden`, `repository_unreachable` (`409`: a box's repository refused Hutch for want of a login, or the box's [network keeps it from being fetched](networking.md#git-in-a-limited-box)).
 
 ### Domain-Restricted Egress (`network.egress = "allowlist"`)
 

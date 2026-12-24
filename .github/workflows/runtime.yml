@@ -210,7 +210,7 @@ jobs:
         run: |
           case $PART in
             ways-*) run='^TestContract$'; export HUTCH_TEST_SHARD="${PART#ways-}/4" ;;
-            settings) run='^(TestSettingsCovered|TestEveryWayIsCovered|TestEnvironmentSettings|TestUserSettings|TestRequestedNetwork|TestRefusals|TestGit)$' ;;
+            settings) run='^(TestSettingsCovered|TestEveryWayIsCovered|TestEnvironmentSettings|TestUserSettings|TestRequestedNetwork|TestSetupNeverOpens|TestRefusals|TestGit)$' ;;
             builds-and-crashes) run='^(TestBuildSettings|TestCrashPoints)$' ;;
             *) run='^TestIdleAndLifetime$' ;;
           esac

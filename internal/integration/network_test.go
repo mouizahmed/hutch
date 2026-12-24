@@ -5,6 +5,9 @@ package integration
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -136,5 +139,77 @@ func TestNetworkPolicy(t *testing.T) {
 		c.make(name)
 		reaches(t, call, name, "copy by "+c.way, "deny", reachesNone)
 		mustCall(t, api.BoxRm, api.RmParams{ID: name, Force: true}, nil)
+	}
+}
+
+// outsideService tries an outside host for as long as the box lives, directly
+// and through the keys proxy, and logs each time it answers. beat shows it
+// runs. A refusal is an HTTP error, so curl must fail on those (-f).
+const outsideService = `while :; do for u in http://example.com https://example.com; do curl -sf -o /dev/null -m 3 "$u" && echo "$u" >> /var/tmp/reached; done; curl -sf -o /dev/null -m 3 -x http://169.254.0.21:3128 https://example.com && echo proxy >> /var/tmp/reached; echo >> /var/tmp/beat; sleep 0.1; done`
+
+// behindOrigin is a verify.sh that leaves a template's checkout knowing nothing
+// newer than suiteOldCommit, so a box reaches suiteHead only by fetching it.
+const behindOrigin = `set -e
+cd /workspace
+git checkout -q --detach ` + suiteOldCommit + `
+git remote set-head origin -d
+git for-each-ref --format='delete %(refname)' refs/heads refs/remotes refs/tags | git update-ref --stdin
+git update-ref refs/remotes/origin/master ` + suiteOldCommit + `
+git remote set-head origin master
+rm -f .git/FETCH_HEAD .git/ORIG_HEAD
+git reflog expire --expire=now --all
+git gc -q --prune=now
+! git cat-file -e ` + suiteHead + ` 2>/dev/null
+`
+
+// A box of a limited environment with a repository is made on origin's newest
+// commit, and nothing already running in its template reaches outside at any
+// moment of its setup. An open environment shows the probe sees what answers.
+func TestSetupNeverOpens(t *testing.T) {
+	s := newSuite(t)
+	setConfig(t, "user", `agents = ["claude"]`)
+	for name, network := range map[string]string{
+		"open":      "",
+		"deny":      "[network]\negress = \"deny\"\n",
+		"allowlist": "[network]\negress = \"allowlist\"\ndomains = [\"registry.npmjs.org\"]\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer s.under(t)()
+			e := s.environment("never-"+name, map[string]string{
+				"hutch.toml": "[size]\ncpu = 1\nmemory = \"1G\"\n" + network,
+				"services":   outsideService + "\n",
+				"verify.sh":  behindOrigin,
+			})
+			e.mustPublish("")
+			all := s.boxWays(e)
+			for _, way := range slices.Sorted(maps.Keys(all)) {
+				if !strings.HasPrefix(way, "template/") {
+					continue
+				}
+				box := "never-" + name + "-" + strings.ReplaceAll(way, "/", "-") + "-" + s.nonce
+				cleanupBox(t, box)
+				if err := all[way](box); err != nil {
+					t.Errorf("%s: %v", way, err)
+					continue
+				}
+				// The loop has been round since the box was made.
+				got, err := sh(box, `n=$(wc -l < /var/tmp/beat); sleep 5; [ "$(wc -l < /var/tmp/beat)" -gt "$n" ] && echo beating
+echo "head=$(git -C /workspace rev-parse HEAD)"
+echo "reached=$(cat /var/tmp/reached 2>/dev/null | wc -l)"`)
+				if err != nil {
+					t.Errorf("%s: %v", way, err)
+					continue
+				}
+				t.Logf("%s: %s", way, strings.ReplaceAll(got, "\n", " "))
+				if !strings.Contains(got, "beating") || !strings.Contains(got, "head="+suiteHead) {
+					t.Errorf("%s: want the service running and HEAD %s:\n%s", way, suiteHead, got)
+				}
+				if silent := strings.HasSuffix(got, "reached=0"); silent == (name == "open") {
+					out, _ := sh(box, `sort /var/tmp/reached 2>/dev/null | uniq -c`)
+					t.Errorf("%s in %s: the service logged:\n%s", way, name, out)
+				}
+				removeBox(t, box)
+			}
+		})
 	}
 }
