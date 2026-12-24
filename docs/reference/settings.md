@@ -33,8 +33,8 @@ What boxes may use. An environment can only request these: see [grants](../confi
 | `mcp_hosts.*` | none | user | Hosts an MCP server that runs in the box (by its name) uses its keys with: boxes get placeholders for them, swapped toward these hosts only. *list.* |
 | `mcp_headers.*` | none | user | HTTP header names a local MCP server (by its name) sends its keys in, besides Authorization and X-Api-Key: placeholders are swapped in these headers toward the server's hosts. *list.* |
 | `network.allow` | none | environment (a request) | Private targets (host:port) boxes may reach. *list.* |
-| `network.egress` | `open` | user, environment (a request) | Open: any public address; allowlist: direct outbound traffic is dropped and HTTPS proxy allows only network.domains, granted login hosts, and network.allow; deny: only granted login hosts and network.allow. *one of `allowlist`, `deny`, `open`.* |
-| `network.domains` | none | environment | DNS domains (and subdomains, e.g. proxy.golang.org or *.npmjs.org) boxes may reach when network.egress = "allowlist". *list.* |
+| `network.egress` | `open` | user, environment (a request) | Open: any public address; allowlist: direct outbound traffic is dropped and HTTPS proxy allows only network.domains, granted login hosts, and network.allow; deny: only granted login hosts and network.allow. *one of `deny`, `allowlist`, `open`.* |
+| `network.domains` | none | user, environment (a request) | DNS domains (and subdomains, e.g. proxy.golang.org or *.npmjs.org) boxes may reach when network.egress = "allowlist". *list.* |
 | `keys.refresh_timeout` | `1m` | machine | How long a login refresh upstream, and storing its result, may take; it carries on when the box stops waiting. *duration, 5s to 10m.* |
 | `keys.placeholders_kept` | `20` | machine | A refreshed JWT's newest placeholders that stay valid; older ones go, as boxes are written the newest when they wake. *whole number, 1 to 1000.* |
 | `keys.refresh_reuse` | `1m` | machine | A box's login refresh this soon after another box's is answered with that one, not refreshed again. *duration, 0s to 1h.* |
@@ -173,4 +173,5 @@ Written by Hutch when you grant an environment more than your own settings; see 
 | `grants.*.autonomy` | none | user | Granted to this environment: full: agents run without asking for permission; ask: they ask. *one of `ask`, `full`.* |
 | `grants.*.credentials` | none | user | Granted to this environment: logins boxes get; * means all of them. *list.* |
 | `grants.*.network.allow` | none | user | Granted to this environment: private targets (host:port) boxes may reach. *list.* |
-| `grants.*.network.egress` | none | user | Granted to this environment: open: any public address; allowlist: direct outbound traffic is dropped and HTTPS proxy allows only network.domains, granted login hosts, and network.allow; deny: only granted login hosts and network.allow. *one of `allowlist`, `deny`, `open`.* |
+| `grants.*.network.egress` | none | user | Granted to this environment: open: any public address; allowlist: direct outbound traffic is dropped and HTTPS proxy allows only network.domains, granted login hosts, and network.allow; deny: only granted login hosts and network.allow. *one of `deny`, `allowlist`, `open`.* |
+| `grants.*.network.domains` | none | user | Granted to this environment: DNS domains (and subdomains, e.g. proxy.golang.org or *.npmjs.org) boxes may reach when network.egress = "allowlist". *list.* |

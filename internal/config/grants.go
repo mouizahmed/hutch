@@ -41,6 +41,10 @@ func (c *Config) request(name string, k *Key) Setting {
 			s.Raw, s.Value, s.Withheld = k.Enum[allowed], k.Enum[allowed], req.raw
 		}
 	case List:
+		if k.Path == "network.domains" {
+			c.requestDomains(&s, asList(base.Value), req.parsed.([]string), asList(grant))
+			break
+		}
 		allowed := asList(base.Value)
 		if grant != nil {
 			allowed = append(slices.Clone(allowed), grant.([]string)...)
@@ -54,6 +58,44 @@ func (c *Config) request(name string, k *Key) Setting {
 		// Nothing to do for these.
 	}
 	return s
+}
+
+// requestDomains is request for network.domains. They're only held to the
+// user's where the user restricts the network: to the list of an allowlist,
+// plus what's granted. A domain under an allowed one is allowed.
+func (c *Config) requestDomains(s *Setting, mine, asked, granted []string) {
+	egress := exactKeys["network.egress"]
+	mode := asString(c.plain(egress.Path, egress, User).Value)
+	allowed := slices.Clone(granted)
+	if mode == "allowlist" {
+		allowed = append(allowed, mine...)
+	}
+	got, withheld := []string{}, []string{}
+	for _, d := range asked {
+		if mode == "open" || slices.ContainsFunc(allowed, func(a string) bool { return underDomain(d, a) }) {
+			got = append(got, d)
+		} else {
+			withheld = append(withheld, d)
+		}
+	}
+	s.Raw, s.Value = anyList(got), got
+	// Under deny the domains aren't used, so there's nothing to ask about.
+	if v, ok := c.docs[Environment].values[egress.Path]; ok {
+		mode = asString(v.parsed)
+	}
+	if mode != "deny" && len(withheld) > 0 {
+		s.Withheld = anyList(withheld)
+	}
+}
+
+// underDomain reports whether every host domain d names, a domain covers: its
+// own name and subdomains, "*." or not (keys.EgressPolicy.AllowsHost).
+func underDomain(d, domain string) bool {
+	name := func(s string) string {
+		return strings.TrimPrefix(strings.TrimSuffix(strings.ToLower(strings.TrimSpace(s)), "."), "*.")
+	}
+	d, domain = name(d), name(domain)
+	return d == domain || strings.HasSuffix(d, "."+domain)
 }
 
 // intersect keeps the requested items that are allowed; "*" means every item.

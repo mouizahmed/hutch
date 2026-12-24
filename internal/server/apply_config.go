@@ -195,7 +195,7 @@ func (s *Server) applyConfig(ctx context.Context, e api.Environment, changed map
 		} else {
 			var text []byte
 			if text, err = s.environmentTOML(e); err == nil {
-				mode, domains, err = s.environmentEgress(text)
+				mode, domains, err = s.environmentEgress(e, text)
 			}
 			mode = cmp.Or(mode, keys.EgressOpen)
 		}

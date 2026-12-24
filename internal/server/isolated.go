@@ -34,9 +34,10 @@ func (s *Server) isolatedBox(box string) bool {
 	return err == nil && s.isolatedEnvironment(b.Environment)
 }
 
-// environmentEgress is the egress mode and domains the hutch.toml text asks
-// for, "" when it names no mode.
-func (s *Server) environmentEgress(text []byte) (keys.EgressMode, []string, error) {
+// environmentEgress is the egress mode and domains environment e's hutch.toml
+// text asks for, as far as your settings and grants allow, "" when it names no
+// mode.
+func (s *Server) environmentEgress(e api.Environment, text []byte) (keys.EgressMode, []string, error) {
 	base, err := s.settings()
 	if err != nil || len(text) == 0 {
 		return "", nil, err
@@ -46,6 +47,7 @@ func (s *Server) environmentEgress(text []byte) (keys.EgressMode, []string, erro
 		return "", nil, err
 	}
 	cfg := config.New(base.Doc(config.Machine), base.Doc(config.User), doc)
+	cfg.EnvironmentID = grantsID(e)
 	set, err := cfg.Get("network.egress")
 	if err != nil || set.Layer != config.Environment {
 		return "", nil, err
@@ -56,6 +58,9 @@ func (s *Server) environmentEgress(text []byte) (keys.EgressMode, []string, erro
 	}
 	return mode, cfg.List("network.domains"), nil
 }
+
+// grantsID names environment e in the user's grants, as the CLI does.
+func grantsID(e api.Environment) string { return cmp.Or(e.RootRepo(), e.ID) }
 
 // environmentTOML is environment e's hutch.toml, nil when there's none.
 func (s *Server) environmentTOML(e api.Environment) ([]byte, error) {
@@ -69,7 +74,7 @@ func (s *Server) isolatedNetwork(e api.Environment) (keys.EgressMode, []string, 
 	if err != nil {
 		return "", nil, err
 	}
-	mode, domains, err := s.environmentEgress(text)
+	mode, domains, err := s.environmentEgress(e, text)
 	return cmp.Or(mode, keys.EgressDeny), domains, err
 }
 
@@ -89,7 +94,7 @@ func (s *Server) isolate(e api.Environment, p *api.TemplateParams) error {
 		return nil
 	}
 	p.Credentials, p.Profile = []string{}, ""
-	mode, domains, err := s.environmentEgress(p.Recipe["hutch.toml"])
+	mode, domains, err := s.environmentEgress(e, p.Recipe["hutch.toml"])
 	p.Egress, p.Domains = cmp.Or(mode, keys.EgressDeny), domains
 	return err
 }

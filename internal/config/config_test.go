@@ -61,7 +61,7 @@ func TestAllowlistSupported(t *testing.T) {
 	if c.Duration("idle_timeout") == 0 {
 		t.Error("other settings unreadable")
 	}
-	c = New(mustParse(t, User, "network.egress = \"allowlist\"\n[grants.\"github.com/me/app\"]\nnetwork.egress = \"allowlist\""),
+	c = New(mustParse(t, User, "network.egress = \"allowlist\"\nnetwork.domains = [\"golang.org\"]"),
 		mustParse(t, Environment, "network.egress = \"allowlist\"\nnetwork.domains = [\"proxy.golang.org\"]"))
 	c.EnvironmentID = "github.com/me/app"
 	if err := c.Unsupported(); err != nil {
