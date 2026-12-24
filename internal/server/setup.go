@@ -59,7 +59,7 @@ const (
 
 const (
 	loginsProfile   loginsFrom = iota // those asked for, from the environment's or default profile
-	loginsSource                      // the source's, or those asked for that it has
+	loginsSource                      // the source's, unless the caller asks for others and may
 	loginsNoneAdded                   // recorded or set by the row's own steps: no user layer
 )
 
@@ -287,7 +287,8 @@ func (s *Server) settle(ctx context.Context, n *newBox) error {
 }
 
 // sourceLogins is what a box made from another takes unasked, "*" included: its
-// source's logins. Asked for some, it gets no login the source lacks.
+// source's logins. A box with only its Git work gets none the source lacks; a
+// copy's caller may ask for more, where its request allows it.
 func (s *Server) sourceLogins(n *newBox) error {
 	had, err := s.store.boxCredentials(n.source.ID)
 	if err != nil {
@@ -301,7 +302,7 @@ func (s *Server) sourceLogins(n *newBox) error {
 		}
 	case all:
 		n.Credentials = append([]string{}, unqualifiedGrants(had)...)
-	default:
+	case n.row.disk != diskSource:
 		for _, c := range n.Credentials {
 			if !granted(unqualifiedGrants(had), unqualified(c)) {
 				return rpc.Errorf(rpc.Invalid, "a box made from %s can't be granted %q, which it lacks", n.source.ID, c)
