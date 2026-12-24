@@ -390,3 +390,34 @@ require("http").createServer((q, r) => {
 		}
 	}
 }
+
+// A box that sleeps while its disk is busy has a working disk after a warm wake
+// (HUTCH-334). The more requests finish during the save, the likelier one is
+// caught by it: with Firecracker's Async engine this load hung within 5 rounds.
+func TestSleepUnderDiskLoad(t *testing.T) {
+	disposableRuntime(t)
+	id := fmt.Sprintf("diskload-%d", time.Now().Unix())
+	cleanupRuntimeBox(t, id)
+	mustCall(t, api.BoxBoot, api.BootParams{ID: id, Image: "base", VCPUs: 2, MemMiB: 1024}, nil)
+	sum := inBox(t, id, `dd if=/dev/urandom of="$HOME/data" bs=1M count=256 oflag=direct 2>/dev/null; sha256sum <"$HOME/data"
+cat >"$HOME/load.sh" <<'L'
+while :; do
+	for i in 1 2 3 4 5 6 7 8 9 10 11 12; do dd if="$HOME/data" of=/dev/null bs=4k skip=$((RANDOM % 25000)) count=40000 iflag=direct & done
+	for i in 1 2; do dd if=/dev/zero of="$HOME/written$i" bs=4k count=10000 oflag=direct conv=notrunc & done
+	wait
+done
+L
+nohup bash "$HOME/load.sh" >/dev/null 2>&1 </dev/null &`)
+	for round := range 40 {
+		mustCall(t, api.BoxSleep, api.IDParams{ID: id}, nil)
+		mustCall(t, api.BoxWake, api.IDParams{ID: id}, nil)
+		// Fails by its time limit when the disk doesn't answer.
+		inBox(t, id, `dd if="$HOME/data" of=/dev/null bs=1M count=4 iflag=direct 2>/dev/null; dd if=/dev/zero of="$HOME/probe" bs=1M count=1 oflag=direct 2>/dev/null`)
+		if round%10 == 9 {
+			t.Logf("%d wakes, and the disk answers", round+1)
+		}
+	}
+	if got := inBox(t, id, `sha256sum <"$HOME/data"`); got != sum {
+		t.Fatalf("the file's checksum changed from %s to %s", sum, got)
+	}
+}
