@@ -253,6 +253,16 @@ test "$status" = 502 || { echo "expected proxy refusal, got $status" >&2; exit 1
 	}
 	t.Log("archive and cold boot preserved files and box identity")
 
+	// Another user of the machine opens nothing of any box, template or image,
+	// however the data directory was left before hutchd started.
+	remote(t, "chmod", "755", "/var/lib/hutch")
+	remote(t, "sh", "-c", quoteRemote("test ! -e /var/lib/hutch.img || chmod 644 /var/lib/hutch.img"))
+	restartDaemon(t)
+	if got := remote(t, "setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", "sh", "-c",
+		quoteRemote("cd / && find /var/lib/hutch /var/lib/hutch.img ! -type d -readable 2>/dev/null || true")); got != "" {
+		t.Fatalf("another user can read:\n%s", got)
+	}
+
 	t.Run("refused snapshot notifies", func(t *testing.T) {
 		if os.Getenv("HUTCH_TEST_BACKEND") != "firecracker" {
 			t.Skip("Firecracker snapshot refusal")

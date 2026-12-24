@@ -47,6 +47,28 @@ const gitUser = 0x48555443
 // fetchTimeout ends a fetch that keeps just fast enough never to stall.
 const fetchTimeout = 30 * time.Minute
 
+// CloseRoot shuts the machine's other users out of hutchd's data directory, and
+// so out of every box's, template's and image's disk, memory and console under
+// it, however those files are made. On a machine without a disk of its own for
+// them, hutch setup keeps the whole directory in the file <root>.img. Git, which
+// works in mirrors/, passes through by its group. Only root can set that up, and
+// only root makes those files.
+func CloseRoot(root string) error {
+	if os.Geteuid() != 0 {
+		return nil
+	}
+	if err := os.MkdirAll(root, 0o710); err != nil {
+		return err
+	}
+	if err := os.Chown(root, 0, gitUser); err != nil {
+		return err
+	}
+	if err := os.Chmod(root+".img", 0o600); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return os.Chmod(root, 0o710)
+}
+
 // mirrorRoot is beside the state directory, which only root can enter.
 func (s *Server) mirrorRoot() string { return filepath.Join(filepath.Dir(s.cfg.Dir), "mirrors") }
 

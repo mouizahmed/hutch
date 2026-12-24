@@ -72,7 +72,7 @@ Garbage collection (`internal/durable/gc.go`) runs on the lead every `gc.interva
 
 The lead's state is a SQLite database under `/var/lib/hutch/state`, with the machine's master key beside it (`internal/server/store.go`). Secrets in it are sealed with keys derived from the master key.
 
-Boxes live on each machine's XFS disk under `/var/lib/hutch/boxes`: a root filesystem cloned with reflink from its template, plus snapshots. Reflink makes a new box a cheap copy.
+Boxes live on each machine's XFS disk under `/var/lib/hutch/boxes`: a root filesystem cloned with reflink from its template, plus snapshots. Reflink makes a new box a cheap copy. `hutchd` closes `/var/lib/hutch` to the machine's other users at every start, since a box's disk and memory hold its secrets.
 
 The bucket holds everything durable (`internal/bucket`, `internal/durable`): box snapshots and the lead's database, split into encrypted, content-addressed chunks, with manifests naming them. Conditional writes keep two machines from writing the same manifest; conditional deletes keep garbage collection from deleting a chunk an upload just refreshed.
 

@@ -399,8 +399,9 @@ func (w *Worker) OpenKeys() {
 	}
 }
 
-// uid is the unprivileged user a box's Firecracker runs as.
-func (s slot) uid() int { return 100000 + int(s) }
+// uid is the unprivileged user a box's Firecracker runs as. It is above the ids
+// useradd gives users as subordinates, whose holder could otherwise signal it.
+func (s slot) uid() int { return 0x48540000 + int(s) }
 
 // NoBoxes reports whether this machine only coordinates: hutch setup
 // --no-boxes marks it, and it runs no boxes (machine.run_boxes = false).

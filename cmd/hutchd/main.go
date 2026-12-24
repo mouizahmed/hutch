@@ -110,6 +110,10 @@ var drainOnStop atomic.Pointer[func()]
 const drainGrace = 5 * time.Minute
 
 func dispatch(ctx context.Context, root, fcVersion, socket string, args []string) error {
+	// Whatever made the directory, every start closes it before writing there.
+	if err := server.CloseRoot(root); err != nil {
+		return err
+	}
 	switch args[0] {
 	case "api":
 		return client.Bridge(socket)
@@ -351,6 +355,12 @@ func run(ctx context.Context, root, fcVersion, socket string, args []string) err
 	dir := filepath.Dir(socket)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
+	}
+	// The directory may have been there already, open to everyone.
+	if socket == client.Socket {
+		if err := os.Chmod(dir, 0o750); err != nil {
+			return err
+		}
 	}
 	if g, err := user.LookupGroup("hutch"); err == nil {
 		gid, _ := strconv.Atoi(g.Gid)
