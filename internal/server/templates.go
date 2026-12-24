@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -26,7 +27,8 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// The repository lives at /workspace in every box; the recipe is .hutch/ in it.
+// The root repository lives at /workspace in every box, others under it; the
+// recipe is .hutch/ in the root one.
 const workspace = "/workspace"
 
 // Give an environment hook the same default time budget as a template build.
@@ -50,12 +52,12 @@ func (s *Server) addEnvironment(ctx context.Context, p api.EnvironmentParams) (a
 	if err != nil {
 		return api.Environment{}, err
 	}
-	if err := s.accountSees(ctx, add.RootRepo(), p.GitHub); err != nil {
+	if err := s.accountSees(ctx, add.Repos, p.GitHub); err != nil {
 		return api.Environment{}, err
 	}
 	account, note := "", ""
 	if strings.TrimSpace(p.GitHub) == "" {
-		if account, note, err = s.accountForRepo(ctx, add.RootRepo()); err != nil {
+		if account, note, err = s.accountForRepo(ctx, add.Repos); err != nil {
 			return api.Environment{}, err
 		}
 	}
@@ -161,7 +163,7 @@ func (s *Server) templateBuild(ctx context.Context, params json.RawMessage, out 
 	return s.buildBox(ctx, environment, p, templateBoxID(environment), stdout, stderr, false)
 }
 
-// buildBox runs the recipe at p.RootCommit() in a fresh VM, the environment's template box
+// buildBox runs the recipe at p's commits in a fresh VM, the environment's template box
 // (or a diagnostic box when diagnostic is true), replacing any template box there
 // was. A failed build leaves the box to inspect.
 func (s *Server) buildBox(ctx context.Context, environment api.Environment, p api.TemplateParams, id string, stdout, stderr io.Writer, diagnostic bool) (api.Box, error) {
@@ -197,9 +199,15 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 		return b, fmt.Errorf("%w\n  the template box is left running: hutch template shell", err)
 	}
 
-	step(stdout, "checkout %.12s", p.RootCommit())
-	if err := s.run(ctx, w, id, api.ExecParams{Dir: workspace, Argv: []string{"git", "checkout", "-q", "--detach", p.RootCommit()}}, stdout, stderr); err != nil {
-		return fail(fmt.Errorf("commit %.12s is not on the remote (push it first): %w", p.RootCommit(), err))
+	if p.Commits, err = s.resolveCommits(ctx, w, id, environment.Repos, p.Refs, p.Commits, false, stdout, stderr); err != nil {
+		return fail(err)
+	}
+	for _, r := range cloneOrder(environment.Repos) {
+		commit := p.Commits[r.Path]
+		step(stdout, "checkout %.12s (%s)", commit, r.Path)
+		if err := s.run(ctx, w, id, api.ExecParams{Dir: repoDir(r.Path), Argv: []string{"git", "checkout", "-q", "--detach", commit}}, stdout, stderr); err != nil {
+			return fail(fmt.Errorf("commit %.12s of %s is not on the remote (push it first): %w", commit, r.Repo, err))
+		}
 	}
 
 	secrets, digest, err := s.environmentSecretFiles(environment.ID)
@@ -269,9 +277,9 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 		return b, err
 	}
 	if verify {
-		fmt.Fprintf(stdout, "\nBuilt and verified %.12s in %s.\n", p.RootCommit(), id)
+		fmt.Fprintf(stdout, "\nBuilt and verified %s in %s.\n", commitsLabel(p.Commits), id)
 	} else {
-		fmt.Fprintf(stdout, "\nBuilt %.12s in %s. There is no .hutch/verify.sh, so nothing checked that the environment builds or runs here.\n", p.RootCommit(), id)
+		fmt.Fprintf(stdout, "\nBuilt %s in %s. There is no .hutch/verify.sh, so nothing checked that the environment builds or runs here.\n", commitsLabel(p.Commits), id)
 	}
 	return b, nil
 }
@@ -281,8 +289,11 @@ const stopLeftovers = `keep=" $(sed 's/},{/}\n{/g' ` + guestproto.InitStatusPath
 for p in $(pgrep -u dev); do s=$(ps -o sid= -p $p | tr -d ' '); case "$keep" in *" $s "*) ;; *) kill -KILL $p 2>/dev/null;; esac; done; true`
 
 // bootTemplateBuild cold boots the environment's template box from its image (built
-// first when the recipe changed) with the repository cloned at /workspace.
+// first when the recipe changed) with its repositories cloned under /workspace.
 func (s *Server) bootTemplateBuild(ctx context.Context, environment api.Environment, p api.TemplateParams, id string, stdout, stderr io.Writer, diagnostic bool) (api.Box, *workerConn, error) {
+	if err := buildable(environment); err != nil {
+		return api.Box{}, nil, err
+	}
 	// A build takes the credential profile the environment's boxes do.
 	var err error
 	if p.Credentials, err = s.grantsFor(ctx, p.Credentials, p.Profile, "", environment.ID); err != nil {
@@ -327,10 +338,56 @@ func (s *Server) bootTemplateBuild(ctx context.Context, environment api.Environm
 	if err := s.applyUserLayer(ctx, w, id, p.Credentials); err != nil {
 		return b, w, err
 	}
-	step(stdout, "clone %s", p.CloneURL)
-	var msg bytes.Buffer
-	if err := s.run(ctx, w, id, api.ExecParams{Argv: []string{"git", "clone", "-q", p.CloneURL, workspace}}, stdout, io.MultiWriter(stderr, &msg)); err != nil {
-		if _, ok := githubRepo(environment.RootRepo()); ok {
+	for _, r := range cloneOrder(environment.Repos) {
+		if err := s.cloneRepo(ctx, w, id, r, p.CloneURL, p.RootCommit(), stdout, stderr); err != nil {
+			return b, w, err
+		}
+	}
+	return b, w, nil
+}
+
+// prepareRepoScript readies $1 for the clone of the repository at path $2,
+// which the root one (when there is one) is told to leave out. It prints
+// "checkout <origin>" when there is one already, and refuses to clone over files,
+// including those commit $3 of the root repository tracks there.
+const prepareRepoScript = `if [ "$2" != . ] && [ -d /workspace/.git ]; then
+  mkdir -p /workspace/.git/info
+  grep -qxF "/$2/" /workspace/.git/info/exclude 2>/dev/null || echo "/$2/" >> /workspace/.git/info/exclude
+fi
+if [ -e "$1/.git" ]; then echo "checkout $(git -C "$1" config --get remote.origin.url)"; exit 0; fi
+[ "$2" != . ] || exit 0
+if [ -d /workspace/.git ] && [ -n "$(git -C /workspace ls-tree --name-only "${3:-HEAD}" -- "$2" 2>/dev/null)" ]; then
+  echo "the repository at . tracks $2: another one there would overwrite its files" >&2; exit 2
+fi
+if [ -L "$1" ] || { [ -e "$1" ] && { [ ! -d "$1" ] || [ -n "$(ls -A "$1")" ]; }; }; then
+  echo "$1 already exists and is not empty" >&2; exit 2
+fi
+mkdir -p "$1" || exit
+case "$(cd "$1" && pwd -P)/" in "$(cd /workspace && pwd -P)"/?*) ;; *) echo "$1 is outside /workspace" >&2; exit 2 ;; esac`
+
+// cloneRepo clones r into box id unless it is there. rootURL, when set, is where
+// the root repository is cloned from.
+func (s *Server) cloneRepo(ctx context.Context, w *workerConn, id string, r api.EnvironmentRepo, rootURL, rootCommit string, stdout, stderr io.Writer) error {
+	dir, url := repoDir(r.Path), "https://"+r.Repo+".git"
+	if r.Path == api.RootPath && rootURL != "" {
+		url = rootURL
+	}
+	var found, msg bytes.Buffer
+	if err := s.run(ctx, w, id, api.ExecParams{Argv: []string{"sh", "-c", prepareRepoScript, "sh", dir, r.Path, rootCommit}}, &found, &msg); err != nil {
+		if why := strings.TrimSpace(msg.String()); why != "" {
+			return rpc.Errorf(rpc.Invalid, "clone %s into %s: %s", r.Repo, dir, why)
+		}
+		return fmt.Errorf("clone %s into %s: %w", r.Repo, dir, err)
+	}
+	if origin, ok := strings.CutPrefix(strings.TrimSpace(found.String()), "checkout "); ok {
+		if have, err := normalizeEnvironmentRepo(origin); err == nil && !strings.EqualFold(have, r.Repo) {
+			return rpc.Errorf(rpc.Conflict, "%s has %s at %s, not %s: remove it (hutch rm %s) and build again", id, have, dir, r.Repo, id)
+		}
+		return nil
+	}
+	step(stdout, "clone %s", url)
+	if err := s.run(ctx, w, id, api.ExecParams{Argv: []string{"git", "clone", "-q", url, dir}}, stdout, io.MultiWriter(stderr, &msg)); err != nil {
+		if _, ok := githubRepo(r.Repo); ok {
 			// The account may have changed since the build began.
 			if acct, _, aerr := s.boxGitHub(id); aerr == nil && acct != nil {
 				err = fmt.Errorf("%w; the environment's GitHub account is %s: if that one can't see the repository, hutch env github <account>", err, acct.Login)
@@ -338,9 +395,9 @@ func (s *Server) bootTemplateBuild(ctx context.Context, environment api.Environm
 				err = fmt.Errorf("%w; the environment has no GitHub account, which a private repository needs: hutch login gh, then hutch env github <account>", err)
 			}
 		}
-		return b, w, fmt.Errorf("clone: %w", err)
+		return fmt.Errorf("clone: %w", err)
 	}
-	return b, w, nil
+	return nil
 }
 
 // nonImageRecipeFiles are .hutch/ files that run inside the VM or configure
@@ -426,7 +483,25 @@ func (s *Server) templateSnapshot(ctx context.Context, params json.RawMessage, o
 	if err != nil {
 		return nil, err
 	}
-	if m.verified && m.commits[api.RootPath] == p.RootCommit() && m.secrets == digest && b.State == api.BoxRunning {
+	reuse := m.verified && m.secrets == digest && m.recipeDigest == p.RecipeDigest && b.State == api.BoxRunning &&
+		m.commits[api.RootPath] == p.RootCommit()
+	if reuse {
+		// The other repositories are compared with what a build would take now.
+		want := p.Commits
+		if len(environment.Repos) > 0 {
+			w, err := s.workerFor(id)
+			if err != nil {
+				return nil, err
+			}
+			// One the box lacks can't be resolved in it, which means a build.
+			want, err = s.resolveCommits(ctx, w, id, environment.Repos, p.Refs, p.Commits, true, stdout, stderr)
+			if err != nil {
+				want = nil
+			}
+		}
+		reuse = maps.Equal(want, m.commits)
+	}
+	if reuse {
 		// The version takes the box's logins.
 		logins, err := s.store.boxCredentials(id)
 		if err != nil {
@@ -437,7 +512,7 @@ func (s *Server) templateSnapshot(ctx context.Context, params json.RawMessage, o
 				return nil, err
 			}
 		}
-		fmt.Fprintf(stdout, "Using the build of %.12s in %s.\n", p.RootCommit(), id)
+		fmt.Fprintf(stdout, "Using the build of %s in %s.\n", commitsLabel(m.commits), id)
 	} else if _, err := s.buildBox(ctx, environment, p, id, stdout, stderr, false); err != nil {
 		return nil, err
 	}
@@ -450,7 +525,7 @@ func (s *Server) templateSnapshot(ctx context.Context, params json.RawMessage, o
 
 var errSuperseded = errors.New("a newer template version was published meanwhile")
 
-// publishVersion snapshots box id, a build of the environment at p.RootCommit() with its
+// publishVersion snapshots box id, a build of the environment at p's commits with its
 // services up, as the environment's next template version. With after set, it
 // publishes only while v<after> is still the newest version (errSuperseded).
 func (s *Server) publishVersion(ctx context.Context, w *workerConn, environment api.Environment, id string, p api.TemplateParams, after int, stdout io.Writer) (api.Template, error) {
@@ -468,7 +543,7 @@ func (s *Server) publishVersion(ctx context.Context, w *workerConn, environment 
 	if err != nil {
 		return t, err
 	}
-	fmt.Fprintf(stdout, "\nTemplate v%d = recipe @ %.12s\n", t.Version, p.RootCommit())
+	fmt.Fprintf(stdout, "\nTemplate v%d = recipe @ %s\n", t.Version, commitsLabel(t.Commits))
 	s.pruneVersions(ctx, environment.ID)
 	return t, nil
 }
@@ -492,6 +567,10 @@ func (s *Server) numberVersion(ctx context.Context, w *workerConn, environment a
 	built, err := s.store.meta(id)
 	if err != nil {
 		return api.Template{}, err
+	}
+	// What the build checked out, which p may name only some of.
+	if len(built.commits) > 0 {
+		p.Commits = built.commits
 	}
 	s.hostEnvironment(ctx, w, environment.ID)
 	vb, err := s.callForBox(ctx, w, api.BoxRename, api.RenameParams{ID: id, NewID: vid, Store: s.versionStore(environment.ID, w.info.Class, n)})
@@ -808,7 +887,7 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 		if err != nil {
 			return b, err
 		}
-		b.Branch, b.Base, err = s.templateBranch(ctx, w, id, p.Ref, stderr)
+		b.Branch, b.Base, err = s.templateBranches(ctx, w, id, environment.Repos, p, stderr)
 		if err != nil {
 			// Left behind, the box would answer the next try without its ref.
 			return b, errors.Join(err, s.removeBox(context.WithoutCancel(ctx), id))
@@ -855,36 +934,68 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 	if err := s.applyUserLayer(ctx, w, id, p.Credentials); err != nil {
 		return nil, err
 	}
-	b.Branch, b.Base, err = s.templateBranch(ctx, w, id, p.Ref, stderr)
+	repos, _, err := s.checkoutRepos(environment.ID, v.Commits)
+	if err != nil {
+		return nil, err
+	}
+	b.Branch, b.Base, err = s.templateBranches(ctx, w, id, repos, p, stderr)
 	return b, err
 }
 
-// templateBranch puts a new template box on hutch/template, started from ref if
-// there is one, else as checkoutBranch does.
-func (s *Server) templateBranch(ctx context.Context, w *workerConn, id, ref string, stderr io.Writer) (branch, base string, err error) {
-	branch, base, err = s.checkoutBranch(ctx, w, id, "hutch/template", "", stderr)
-	if ref = strings.TrimSpace(ref); err != nil || ref == "" {
-		return branch, base, err
+// templateBranchName is the branch a new template box's checkouts are on.
+const templateBranchName = "hutch/template"
+
+// templateBranches puts each repository of a new template box on
+// templateBranchName, started from its ref in p. It returns the root one's branch
+// and base.
+func (s *Server) templateBranches(ctx context.Context, w *workerConn, id string, repos []api.EnvironmentRepo, p api.TemplateParams, stderr io.Writer) (branch, base string, err error) {
+	for _, r := range cloneOrder(repos) {
+		ref := p.Refs[r.Path]
+		if r.Path == api.RootPath {
+			ref = cmp.Or(ref, p.Ref)
+		} else {
+			ref = cmp.Or(ref, r.Ref)
+		}
+		from, err := s.templateBranch(ctx, w, id, repoDir(r.Path), strings.TrimSpace(ref), stderr)
+		if err != nil {
+			return "", "", err
+		}
+		if r.Path == api.RootPath {
+			if err := s.store.setBoxGit(id, templateBranchName, from); err != nil {
+				return "", "", err
+			}
+			branch, base = templateBranchName, from
+		}
 	}
-	commit, err := s.resolveRemoteCommitInBox(ctx, w, id, ref)
+	return branch, base, nil
+}
+
+// templateBranch puts the checkout at dir on templateBranchName, started from ref if
+// there is one, else as checkoutDir does.
+func (s *Server) templateBranch(ctx context.Context, w *workerConn, id, dir, ref string, stderr io.Writer) (base string, err error) {
+	base, err = s.checkoutDir(ctx, w, id, dir, templateBranchName, "", stderr)
+	if err != nil || ref == "" {
+		return base, err
+	}
+	commit, err := s.resolveRemoteCommitInBox(ctx, w, id, dir, ref)
 	if err != nil {
-		return branch, base, err
+		return base, err
 	}
-	if err := s.run(ctx, w, id, api.ExecParams{Dir: workspace, Argv: []string{"git", "checkout", "-q", "--no-track", "-B", branch, commit}}, io.Discard, stderr); err != nil {
-		return branch, base, fmt.Errorf("checkout %s: %w", ref, err)
+	if err := s.run(ctx, w, id, api.ExecParams{Dir: dir, Argv: []string{"git", "checkout", "-q", "--no-track", "-B", templateBranchName, commit}}, io.Discard, stderr); err != nil {
+		return base, fmt.Errorf("checkout %s: %w", ref, err)
 	}
 	// Its changes are counted against the branch it started from; a tag or
 	// commit has none, so against the default one.
-	if _, _, code, err := s.execCaptureInBox(ctx, w, id, []string{"git", "rev-parse", "-q", "--verify", "refs/remotes/origin/" + ref}); err != nil {
-		return branch, base, err
+	if _, _, code, err := s.execCaptureInBox(ctx, w, id, dir, []string{"git", "rev-parse", "-q", "--verify", "refs/remotes/origin/" + ref}); err != nil {
+		return base, err
 	} else if code == 0 {
 		base = ref
 	}
-	return branch, base, s.store.setBoxGit(id, branch, base)
+	return base, nil
 }
 
 // forkEnvironment creates a box from the environment's newest template version and checks
-// out its branch. A failing on-create.sh is reported, not fatal: the box is usable.
+// out its branch in every repository. A failing on-create.sh is reported, not fatal: the box is usable.
 func (s *Server) forkEnvironment(ctx context.Context, p api.ForkParams, liveSource api.Box, stdout, stderr io.Writer) (api.Box, error) {
 	v, unpin, err := s.selectTemplate(p.Environment)
 	if err != nil {
@@ -893,6 +1004,22 @@ func (s *Server) forkEnvironment(ctx context.Context, p api.ForkParams, liveSour
 	defer unpin()
 	if err := s.forkLogins(v.Box, p.Credentials); err != nil {
 		return api.Box{}, err
+	}
+	repos, skipped, err := s.checkoutRepos(p.Environment, v.Commits)
+	if err != nil {
+		return api.Box{}, err
+	}
+	if len(repos) == 0 || repos[0].Path != api.RootPath {
+		slug := strings.Join(s.environmentSlugs([]string{p.Environment}), "")
+		if liveSource.ID != "" {
+			return api.Box{}, rpc.Errorf(rpc.Invalid, "%s has no Git repository at %q to copy work from: fork %s's disk instead (--from %s)", slug, api.RootPath, liveSource.ID, liveSource.ID)
+		}
+		if p.Branch != "" || p.Base != "" {
+			return api.Box{}, rpc.Errorf(rpc.Invalid, "%s has no Git repository at %q to check out a branch in", slug, api.RootPath)
+		}
+	}
+	for _, r := range skipped {
+		fmt.Fprintf(stderr, "warning: %s was added after template v%d, so the box doesn't have it: rebuild the template\n", r.Repo, v.Version)
 	}
 	var work *os.File
 	if liveSource.ID != "" {
@@ -921,7 +1048,7 @@ func (s *Server) forkEnvironment(ctx context.Context, p api.ForkParams, liveSour
 		s.refreshTemplate(ctx, p.Environment, v.Version)
 	}
 	// Until it's on its branch, a box is no use.
-	if err := s.finish(ctx, b.ID, api.BoxFork, func() error { return s.finishFork(ctx, w, &b, p, v, uid, work, liveSource.Base, stdout, stderr) }); err != nil {
+	if err := s.finish(ctx, b.ID, api.BoxFork, func() error { return s.finishFork(ctx, w, &b, p, v, repos, uid, work, liveSource.Base, stdout, stderr) }); err != nil {
 		return api.Box{}, err
 	}
 	unpin()
@@ -937,7 +1064,7 @@ fi`, "bash", ".hutch/on-create.sh"}}
 	return b, nil
 }
 
-func (s *Server) finishFork(ctx context.Context, w *workerConn, b *api.Box, p api.ForkParams, v api.Template, uid string, work *os.File, liveBase string, stdout, stderr io.Writer) error {
+func (s *Server) finishFork(ctx context.Context, w *workerConn, b *api.Box, p api.ForkParams, v api.Template, repos []api.EnvironmentRepo, uid string, work *os.File, liveBase string, stdout, stderr io.Writer) error {
 	if err := s.store.putMeta(b.ID, boxMeta{environment: p.Environment, commits: v.Commits, recipeDigest: v.RecipeDigest, configVersion: v.ConfigVersion, version: v.Version, uid: uid}); err != nil {
 		return err
 	}
@@ -950,16 +1077,27 @@ func (s *Server) finishFork(ctx context.Context, w *workerConn, b *api.Box, p ap
 	if err := s.applyUserLayer(ctx, w, b.ID, p.Credentials); err != nil {
 		return err
 	}
-	var err error
-	if work != nil {
-		b.Branch, b.Base, err = s.applyBoxWork(ctx, w, b.ID, liveBase, work)
-	} else if p.Branch != "" {
-		step(stdout, "your changes")
-		b.Branch, b.Base, err = s.takeOverBranch(ctx, w, b.ID, p, stderr)
-	} else {
-		b.Branch, b.Base, err = s.checkoutBranch(ctx, w, b.ID, "hutch/"+b.ID, p.Base, stderr)
+	for _, r := range repos {
+		var err error
+		switch {
+		case r.Path != api.RootPath:
+			_, err = s.checkoutDir(ctx, w, b.ID, repoDir(r.Path), "hutch/"+b.ID, r.Ref, stderr)
+		case work != nil:
+			b.Branch, b.Base, err = s.applyBoxWork(ctx, w, b.ID, liveBase, work)
+		case p.Branch != "":
+			step(stdout, "your changes")
+			b.Branch, b.Base, err = s.takeOverBranch(ctx, w, b.ID, p, stderr)
+		default:
+			b.Branch, b.Base, err = s.checkoutBranch(ctx, w, b.ID, "hutch/"+b.ID, p.Base, stderr)
+		}
+		if err != nil {
+			if r.Path != api.RootPath {
+				err = fmt.Errorf("%s: %w", r.Path, err)
+			}
+			return err
+		}
 	}
-	return err
+	return nil
 }
 
 // forkEnvironmentBox forks a box in an environment. The fork is an environment box too: it
@@ -1002,7 +1140,26 @@ func (s *Server) forkEnvironmentBox(ctx context.Context, w *workerConn, src api.
 		if err := s.applyUserLayer(ctx, w, b.ID, p.Credentials); err != nil {
 			return err
 		}
-		return s.branchFork(ctx, w, b.ID, branch, src.Base, stderr)
+		repos, _, err := s.checkoutRepos(src.Environment, m.commits)
+		if err != nil {
+			return err
+		}
+		for _, r := range repos {
+			base := ""
+			if r.Path == api.RootPath {
+				base = src.Base
+			}
+			base, err := s.branchFork(ctx, w, b.ID, repoDir(r.Path), branch, base, stderr)
+			if err != nil {
+				return err
+			}
+			if r.Path == api.RootPath {
+				if err := s.store.setBoxGit(b.ID, branch, base); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return api.Box{}, err
@@ -1010,50 +1167,76 @@ func (s *Server) forkEnvironmentBox(ctx context.Context, w *workerConn, src api.
 	return s.store.box(b.ID)
 }
 
-// branchFork puts a fork's /workspace on its own branch at the commit it
-// was forked at, keeping uncommitted changes, with the source's base (empty:
-// the default branch).
-func (s *Server) branchFork(ctx context.Context, w *workerConn, box, branch, base string, stderr io.Writer) error {
+// branchFork puts a fork's checkout at dir on its own branch at the commit it
+// was forked at, keeping uncommitted changes. It returns the source's base
+// (empty: the default branch).
+func (s *Server) branchFork(ctx context.Context, w *workerConn, box, dir, branch, base string, stderr io.Writer) (string, error) {
 	var out bytes.Buffer
-	if err := s.run(ctx, w, box, api.ExecParams{Dir: workspace, Argv: []string{"sh", "-ec", `git check-ref-format --branch "$1" >/dev/null 2>&1 || { echo "invalid branch name: $1" >&2; exit 2; }
+	if err := s.run(ctx, w, box, api.ExecParams{Dir: dir, Argv: []string{"sh", "-ec", `git check-ref-format --branch "$1" >/dev/null 2>&1 || { echo "invalid branch name: $1" >&2; exit 2; }
 git switch -q --no-track -C "$1"
 echo "${2:-$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's,^origin/,,')}"`, "sh", branch, base}}, &out, stderr); err != nil {
-		return fmt.Errorf("branch %s: %w", branch, err)
+		return "", fmt.Errorf("branch %s: %w", branch, err)
 	}
-	return s.store.setBoxGit(box, branch, strings.TrimSpace(out.String()))
+	return strings.TrimSpace(out.String()), nil
 }
 
-// writeSecrets puts environment secrets into the checkout and keeps Git from ever
-// committing them, so an agent's "git add -A" can't push them.
+// writeSecrets puts environment secrets under /workspace and keeps Git from
+// ever committing them, so an agent's "git add -A" can't push them.
 func (s *Server) writeSecrets(ctx context.Context, w *workerConn, box string, files []guestproto.File) error {
-	var exclude []string
+	var paths []string
 	out := make([]guestproto.File, len(files))
 	for i, f := range files {
 		out[i] = guestproto.File{Path: workspace + "/" + f.Path, Mode: 0o600, Data: f.Data}
-		exclude = append(exclude, "/"+f.Path)
+		paths = append(paths, f.Path)
 	}
 	if err := rpc.Call(ctx, w.sess, api.BoxFiles, api.FilesParams{ID: box, Files: guestproto.Files{Files: out}}, nil); err != nil {
 		return err
 	}
-	return s.run(ctx, w, box, api.ExecParams{Dir: workspace, Argv: append([]string{"sh", "-c",
-		`for p; do grep -qxF "$p" .git/info/exclude 2>/dev/null || echo "$p" >> .git/info/exclude; done`, "sh"}, exclude...)}, io.Discard, io.Discard)
+	return s.run(ctx, w, box, api.ExecParams{Dir: workspace, Argv: append([]string{"sh", "-c", excludeSecretsScript, "sh"}, paths...)}, io.Discard, io.Discard)
 }
 
-// checkoutBranch puts a box's /workspace on its own branch, continuing it if it is
-// already on origin, else starting it from base (empty: the default branch). It
-// returns the branch and base.
+// excludeSecretsScript excludes each path, relative to /workspace, in every
+// repository that holds it: the root one and any nested around it.
+const excludeSecretsScript = `for p; do
+  d=. rest=$p
+  while :; do
+    if [ -d "$d/.git" ]; then
+      mkdir -p "$d/.git/info"
+      grep -qxF "/$rest" "$d/.git/info/exclude" 2>/dev/null || echo "/$rest" >> "$d/.git/info/exclude" || exit
+    fi
+    case $rest in */*) d=$d/${rest%%/*} rest=${rest#*/} ;; *) break ;; esac
+  done
+done`
+
+// checkoutBranch puts a box's /workspace on its own branch as checkoutDir does
+// and records it. It returns the branch and base.
 func (s *Server) checkoutBranch(ctx context.Context, w *workerConn, box, branch, base string, stderr io.Writer) (string, string, error) {
+	base, err := s.checkoutDir(ctx, w, box, workspace, branch, base, stderr)
+	if err != nil {
+		return "", "", err
+	}
+	return branch, base, s.store.setBoxGit(box, branch, base)
+}
+
+// checkoutDir puts the checkout at dir on branch, continuing it if it is already
+// on origin, else starting it from base: a branch, or outside /workspace itself
+// a tag or commit too (empty: the default branch). It returns the base.
+func (s *Server) checkoutDir(ctx context.Context, w *workerConn, box, dir, branch, base string, stderr io.Writer) (string, error) {
 	var out bytes.Buffer
-	if err := s.run(ctx, w, box, api.ExecParams{Dir: workspace, Argv: []string{"sh", "-ec", `git fetch -q origin
+	anyRef := ""
+	if dir != workspace {
+		anyRef = "1"
+	}
+	if err := s.run(ctx, w, box, api.ExecParams{Dir: dir, Argv: []string{"sh", "-ec", `git fetch -q origin
 base="${2:-$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's,^origin/,,')}"
 from="origin/$base"
+[ -z "$3" ] || git rev-parse -q --verify "refs/remotes/$from" >/dev/null || from=$base
 git rev-parse -q --verify "refs/remotes/origin/$1" >/dev/null && from="origin/$1"
 git checkout -q --no-track -B "$1" "$from"
-echo "$base"`, "sh", branch, base}}, &out, stderr); err != nil {
-		return "", "", fmt.Errorf("checkout: %w", err)
+echo "$base"`, "sh", branch, base, anyRef}}, &out, stderr); err != nil {
+		return "", fmt.Errorf("checkout: %w", err)
 	}
-	base = strings.TrimSpace(out.String())
-	return branch, base, s.store.setBoxGit(box, branch, base)
+	return strings.TrimSpace(out.String()), nil
 }
 
 // removeBox deletes a box on its worker and in the bucket, and forgets it. A box

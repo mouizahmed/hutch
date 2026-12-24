@@ -72,7 +72,7 @@ func (s *Server) doctorTemplate(ctx context.Context, params json.RawMessage, out
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	if p.RootCommit() == "" || p.BuildTimeout <= 0 {
+	if len(p.Commits) == 0 || p.BuildTimeout <= 0 {
 		return nil, fmt.Errorf("doctor needs a committed recipe and a build timeout")
 	}
 	environment, err := s.store.environment(p.Environment)
@@ -103,7 +103,7 @@ func (s *Server) doctorTemplate(ctx context.Context, params json.RawMessage, out
 		if _, err := s.store.box(id); err == nil {
 			return nil, fmt.Errorf("diagnostic identifier collision")
 		}
-		fmt.Fprintf(stdout, "\nDiagnostic build %d of 2 (%.12s)\n", n, p.RootCommit())
+		fmt.Fprintf(stdout, "\nDiagnostic build %d of 2 (%s)\n", n, commitsLabel(p.Commits))
 		buildErr := func() error {
 			defer func() {
 				cleanup, cancel := context.WithTimeout(context.Background(), cfg.Duration("doctor.cleanup_timeout"))
@@ -160,6 +160,10 @@ func (s *Server) doctorTemplate(ctx context.Context, params json.RawMessage, out
 			meta, err := s.store.meta(id)
 			if err != nil {
 				return err
+			}
+			// Both builds take what the first one resolved.
+			if len(meta.commits) > 0 {
+				p.Commits = meta.commits
 			}
 			sources := strings.Split(meta.image, ", ")
 			slices.Sort(sources)

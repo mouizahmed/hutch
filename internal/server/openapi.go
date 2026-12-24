@@ -62,6 +62,7 @@ var (
 	wakeParam   = q("wake", "1 wakes an asleep box; 0 answers 409 box_asleep instead. Token callers wake by default, browser sessions don't")
 	streamParam = qBool("stream", "Stream progress as server-sent events, as Accept: text/event-stream does")
 	wtParam     = q("wt", "A git worktree's path to act in instead of /workspace")
+	repoParam   = q("repo", "The path of the repository to act in, for a box with several; without it, the one at /workspace, else the first. wt takes precedence")
 	pathParam   = q("path", "A path under /workspace")
 )
 
@@ -70,7 +71,9 @@ var (
 var opEvents = []string{"operation", "log", "done", "error"}
 
 func withWake(ps ...apiParam) []apiParam { return append([]apiParam{wakeParam}, ps...) }
-func gitQuery(ps ...apiParam) []apiParam { return append([]apiParam{wakeParam, wtParam}, ps...) }
+func gitQuery(ps ...apiParam) []apiParam {
+	return append([]apiParam{wakeParam, wtParam, repoParam}, ps...)
+}
 
 // opStreamEvent is the data of a long operation's server-sent events: a log
 // line, the result (opDoneHTTPResponse, type done), or the error that ended it.
@@ -206,6 +209,11 @@ var apiOps = map[string]map[string]apiOp{
 		"get":    {summary: "One environment, by ID or slug, with its templates and boxes", resp: ty[httpEnvironmentDetailResp]()},
 		"patch":  {summary: "Change an environment's name, slug, recipe source, isolation, credential profile or GitHub account (admin)", body: ty[environmentUpdateHTTPRequest](), resp: ty[api.Environment]()},
 		"delete": {summary: "Delete an environment (admin)", resp: ty[environmentDeletedHTTPResponse]()},
+	},
+	"/v1/environments/{id}/repos": {
+		"put":    {summary: "Replace an environment's repositories (admin)", body: ty[environmentReposPutHTTPRequest](), resp: ty[api.Environment]()},
+		"post":   {summary: "Add a repository to an environment (admin)", description: "Without a path it goes at . when the environment has no repository, else in a directory of its name.", body: ty[api.EnvironmentRepo](), resp: ty[api.Environment]()},
+		"delete": {summary: "Remove a repository from an environment (admin)", query: []apiParam{q("path", "The repository's path")}, resp: ty[api.Environment]()},
 	},
 	"/v1/github/repos": {
 		"get": {summary: "List every GitHub account's repositories in one list", query: []apiParam{q("q", "Filter by name")}, resp: ty[httpGitReposResp]()},

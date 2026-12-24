@@ -1,0 +1,561 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/rpc"
+)
+
+func TestNormalizeEnvironmentReposPaths(t *testing.T) {
+	repos := func(paths ...string) []api.EnvironmentRepo {
+		out := make([]api.EnvironmentRepo, len(paths))
+		for i, p := range paths {
+			out[i] = api.EnvironmentRepo{Repo: "github.com/me/r", Path: p}
+		}
+		return out
+	}
+	paths := func(in []api.EnvironmentRepo) []string {
+		var out []string
+		for _, r := range in {
+			out = append(out, r.Path)
+		}
+		return out
+	}
+	got, err := normalizeEnvironmentRepos(repos("zed", "docs/private", ".", "a"))
+	if err != nil || !slices.Equal(paths(got), []string{".", "zed", "docs/private", "a"}) {
+		t.Fatalf("normalized = %v, %v", paths(got), err)
+	}
+	if got := paths(cloneOrder(got)); !slices.Equal(got, []string{".", "a", "docs/private", "zed"}) {
+		t.Fatalf("clone order = %v", got)
+	}
+	for _, bad := range [][]string{
+		{"/abs"}, {".."}, {"../x"}, {"a/../b"}, {"a/"}, {".git"}, {"a/.git/b"}, {".hutch"}, {"x/.hutch"},
+		{"a*"}, {"a\nb"}, {`a\b`}, {"a", "a"}, {".", "."}, {"a", "a/b"}, {".", "a/b", "a"}, {"", "b"},
+	} {
+		if _, err := normalizeEnvironmentRepos(repos(bad...)); rpc.KindOf(err) != rpc.Invalid {
+			t.Errorf("paths %q = %v, want invalid", bad, err)
+		}
+	}
+}
+
+func TestHTTPEnvironmentRepos(t *testing.T) {
+	s := newTestServer(t)
+	g := newFakeGitHub(t)
+	g.allow("acme/app", aliceToken, "push")
+	g.allow("acme/private", aliceToken, "pull")
+	g.allow("acme/app", bobToken, "push")
+	signIn(t, s, aliceToken)
+	signIn(t, s, bobToken)
+	admin, err := s.createToken(api.TokenCreateParams{Name: "admin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(s.HTTPHandler())
+	t.Cleanup(ts.Close)
+	call := func(method, p string, body any, want int) api.Environment {
+		t.Helper()
+		data := wantStatus(t, doHTTPJSON(t, method, ts.URL+p, admin.Secret, body), want, method+" "+p)
+		var e api.Environment
+		_ = json.Unmarshal(data, &e)
+		return e
+	}
+
+	if _, err := s.addEnvironment(t.Context(), api.EnvironmentParams{Slug: "multi", GitHub: "Bob-Work"}); err != nil {
+		t.Fatal(err)
+	}
+	base := "/v1/environments/multi/repos"
+	// The first one, without a path, is the root.
+	e := call(http.MethodPost, base, map[string]any{"repo": "github.com/acme/app"}, http.StatusOK)
+	if len(e.Repos) != 1 || e.Repos[0].Path != "." || e.ConfigVersion != 2 {
+		t.Fatalf("after first add = %+v", e)
+	}
+	// Bob can't see the private one.
+	call(http.MethodPost, base, map[string]any{"repo": "github.com/acme/private"}, http.StatusBadRequest)
+	call(http.MethodPut, base, map[string]any{"repos": []map[string]any{{"repo": "github.com/acme/app", "path": "."}, {"repo": "github.com/acme/private", "path": "private"}}}, http.StatusBadRequest)
+	if _, err := s.setEnvironmentGitHub(t.Context(), e.ID, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	e = call(http.MethodPost, base, map[string]any{"repo": "github.com/acme/private"}, http.StatusOK)
+	if len(e.Repos) != 2 || e.Repos[1].Path != "private" || e.ConfigVersion != 3 {
+		t.Fatalf("after second add = %+v", e)
+	}
+	// Bob can't see all of them now.
+	if _, err := s.setEnvironmentGitHub(t.Context(), e.ID, "Bob-Work"); rpc.KindOf(err) != rpc.Invalid {
+		t.Fatalf("switch to an account that can't see one = %v", err)
+	}
+	list := readBody[environmentGitHubHTTPResponse](t, doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/environments/multi/github", admin.Secret, nil))
+	access := map[string]repoAccess{}
+	for _, a := range list.Accounts {
+		access[a.Login] = a.Access
+	}
+	if access["alice"] != accessPush || access["Bob-Work"] != accessNone {
+		t.Fatalf("accounts = %+v", list.Accounts)
+	}
+
+	call(http.MethodPost, base, map[string]any{"repo": "github.com/acme/app", "path": "private/nested"}, http.StatusBadRequest)
+	call(http.MethodPost, base, map[string]any{"repo": "github.com/acme/app", "path": "private"}, http.StatusBadRequest)
+	call(http.MethodPost, base, map[string]any{"repo": "github.com/acme/app", "path": "../up"}, http.StatusBadRequest)
+	call(http.MethodPut, base, map[string]any{}, http.StatusBadRequest)
+
+	repos := readBody[httpGitReposResp](t, doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/github/repos", admin.Secret, nil))
+	for _, r := range repos.Repos {
+		if !slices.Equal(r.UsedBy, []string{"multi"}) || r.Registered != (r.Name == "app") {
+			t.Errorf("%s: used_by %v registered %v", r.ID, r.UsedBy, r.Registered)
+		}
+	}
+
+	if e.RecipeSource != api.RecipeHutch {
+		t.Fatalf("recipe source = %s", e.RecipeSource)
+	}
+	call(http.MethodPatch, "/v1/environments/multi", map[string]any{"recipe_source": "repo"}, http.StatusOK)
+	call(http.MethodDelete, base+"?path=.", nil, http.StatusBadRequest)
+	call(http.MethodPut, base, map[string]any{"repos": []map[string]any{{"repo": "github.com/acme/app", "path": "web"}}}, http.StatusBadRequest)
+	call(http.MethodPatch, "/v1/environments/multi", map[string]any{"recipe_source": "hutch"}, http.StatusOK)
+	e = call(http.MethodDelete, base+"?path=.", nil, http.StatusOK)
+	if len(e.Repos) != 1 || e.Repos[0].Path != "private" || e.ConfigVersion != 6 {
+		t.Fatalf("after delete = %+v", e)
+	}
+	call(http.MethodDelete, base+"?path=nope", nil, http.StatusNotFound)
+	call(http.MethodDelete, base, nil, http.StatusBadRequest)
+}
+
+func TestAccountForSeveralRepos(t *testing.T) {
+	s := newTestServer(t)
+	g := newFakeGitHub(t)
+	g.allow("acme/app", aliceToken, "push")
+	g.allow("acme/app", bobToken, "push")
+	g.allow("acme/lib", bobToken, "pull")
+	g.allow("acme/ro", aliceToken, "pull")
+	g.allow("acme/ro2", aliceToken, "pull")
+	signIn(t, s, aliceToken)
+	signIn(t, s, bobToken)
+	at := func(repo, p string) api.EnvironmentRepo {
+		return api.EnvironmentRepo{Repo: "github.com/" + repo, Path: p}
+	}
+	for _, tc := range []struct {
+		repos []api.EnvironmentRepo
+		want  string
+	}{
+		{[]api.EnvironmentRepo{at("acme/app", ".")}, "alice"},
+		{[]api.EnvironmentRepo{at("acme/app", "."), at("acme/lib", "lib")}, "Bob-Work"},
+		{[]api.EnvironmentRepo{at("acme/ro", "."), at("acme/ro2", "two")}, "alice"},
+		{[]api.EnvironmentRepo{at("acme/ro", ".")}, ""},
+		{[]api.EnvironmentRepo{at("acme/app", "."), at("acme/none", "n")}, ""},
+	} {
+		login, note, err := s.accountForRepo(t.Context(), tc.repos)
+		if err != nil || login != tc.want {
+			t.Errorf("%v: %q (%s), %v; want %q", tc.repos, login, note, err, tc.want)
+		}
+	}
+}
+
+// repoVM is a worker whose boxes are directories here, each one's /workspace,
+// with github.com/acme/* served from bare repositories: the Git scripts run as
+// they would in a box, and everything else succeeds.
+type repoVM struct {
+	t               *testing.T
+	s               *Server
+	tmp, url, token string
+}
+
+func newRepoVM(t *testing.T, names ...string) *repoVM {
+	t.Helper()
+	tmp := t.TempDir()
+	v := &repoVM{t: t, tmp: tmp}
+	cfg := filepath.Join(tmp, "gitconfig")
+	if err := os.WriteFile(cfg, []byte("[url \""+tmp+"/origins/\"]\n\tinsteadOf = https://github.com/\n[user]\n\tname = dev\n\temail = dev@box\n[init]\n\tdefaultBranch = main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
+	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+	// gitIn ignores the global config, which names the box's user.
+	for _, k := range []string{"GIT_AUTHOR", "GIT_COMMITTER"} {
+		t.Setenv(k+"_NAME", "dev")
+		t.Setenv(k+"_EMAIL", "dev@box")
+	}
+	for _, name := range names {
+		gitIn(t, tmp, "init", "-q", "--bare", "-b", "main", v.origin(name))
+		v.push(name, "README", name+"\n")
+	}
+	s := newTestServer(t)
+	v.s = s
+	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "m1", CPUs: 32, MemMiB: 65536}, rpc.Mux{
+		api.ImageBuild: rpc.Typed(func(context.Context, api.ImageBuildParams, *rpc.Out) (any, error) {
+			return api.Image{Name: "base"}, nil
+		}),
+		api.BoxGuestVersion: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return guestproto.Version, nil },
+		api.BoxBoot: rpc.Typed(func(_ context.Context, p api.BootParams, _ *rpc.Out) (any, error) {
+			return api.Box{ID: p.ID, State: api.BoxRunning, VCPUs: p.VCPUs, MemMiB: p.MemMiB, Created: time.Now().UTC()}, os.MkdirAll(v.ws(p.ID), 0o755)
+		}),
+		api.BoxExec: rpc.Typed(v.exec),
+		api.BoxFiles: rpc.Typed(func(_ context.Context, p api.FilesParams, _ *rpc.Out) (any, error) {
+			for _, f := range p.Files.Files {
+				if rel, ok := strings.CutPrefix(f.Path, workspace+"/"); ok {
+					to := filepath.Join(v.ws(p.ID), rel)
+					if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+						return nil, err
+					}
+					if err := os.WriteFile(to, f.Data, 0o600); err != nil {
+						return nil, err
+					}
+				}
+			}
+			return nil, nil
+		}),
+		api.BoxSleep: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
+			b, err := s.store.box(p.ID)
+			b.State, b.Generation = api.BoxAsleep, b.Generation+1
+			return b, err
+		}),
+		api.BoxRename: rpc.Typed(func(_ context.Context, p api.RenameParams, _ *rpc.Out) (any, error) {
+			b, err := s.store.box(p.ID)
+			if err == nil {
+				err = os.Rename(v.ws(p.ID), v.ws(p.NewID))
+			}
+			b.ID, b.State = p.NewID, api.BoxAsleep
+			return b, err
+		}),
+		api.BoxFork: rpc.Typed(func(_ context.Context, p api.ForkParams, _ *rpc.Out) (any, error) {
+			out, err := exec.Command("cp", "-a", v.ws(p.Source), v.ws(p.ID)).CombinedOutput()
+			if err != nil {
+				t.Errorf("cp: %s", out)
+			}
+			return api.Box{ID: p.ID, State: api.BoxRunning, VCPUs: 1, MemMiB: 1024, Created: time.Now().UTC()}, err
+		}),
+		api.BoxRm: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
+			return nil, os.RemoveAll(v.ws(p.ID))
+		}),
+	}, nil)
+	admin, err := s.createToken(api.TokenCreateParams{Name: "admin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(s.HTTPHandler())
+	t.Cleanup(ts.Close)
+	v.url, v.token = ts.URL, admin.Secret
+	return v
+}
+
+func (v *repoVM) ws(box string) string { return filepath.Join(v.tmp, "box-"+box) }
+func (v *repoVM) origin(name string) string {
+	return filepath.Join(v.tmp, "origins", "acme", name+".git")
+}
+
+// push commits file to name's main and returns the commit.
+func (v *repoVM) push(name, file, content string) string {
+	v.t.Helper()
+	dir := filepath.Join(v.tmp, "work", name)
+	if _, err := os.Stat(dir); err != nil {
+		gitIn(v.t, v.tmp, "clone", "-q", v.origin(name), dir)
+	}
+	to := filepath.Join(dir, file)
+	_ = os.MkdirAll(filepath.Dir(to), 0o755)
+	if err := os.WriteFile(to, []byte(content), 0o644); err != nil {
+		v.t.Fatal(err)
+	}
+	gitIn(v.t, dir, "add", "-A")
+	gitIn(v.t, dir, "commit", "-qm", file)
+	gitIn(v.t, dir, "push", "-q", "origin", "HEAD:main")
+	return gitIn(v.t, dir, "rev-parse", "HEAD")
+}
+
+func (v *repoVM) exec(ctx context.Context, p api.ExecParams, out *rpc.Out) (any, error) {
+	real := strings.HasPrefix(p.Dir, workspace) || p.Argv[0] == "git" || strings.Contains(strings.Join(p.Argv, " "), workspace)
+	if !real {
+		if len(p.Argv) == 2 && p.Argv[1] == guestproto.InitStatusPath {
+			return rpc.ExitCode(0), out.Stdout([]byte("[]"))
+		}
+		return rpc.ExitCode(0), nil
+	}
+	ws := v.ws(p.ID)
+	args := make([]string, len(p.Argv))
+	for i, a := range p.Argv {
+		args[i] = strings.ReplaceAll(a, workspace, ws)
+	}
+	c := exec.CommandContext(ctx, args[0], args[1:]...)
+	c.Dir = ws
+	if p.Dir != "" {
+		c.Dir = strings.Replace(p.Dir, workspace, ws, 1)
+	}
+	var stdout, stderr bytes.Buffer
+	c.Stdout, c.Stderr = &stdout, &stderr
+	code, err := exitOf(c.Run())
+	if err != nil {
+		return nil, err
+	}
+	_ = out.Stdout(stdout.Bytes())
+	_ = out.Stderr(stderr.Bytes())
+	return rpc.ExitCode(code), nil
+}
+
+// environment registers one with acme's repositories at the paths.
+func (v *repoVM) environment(slug string, at map[string]string) api.Environment {
+	v.t.Helper()
+	var repos []api.EnvironmentRepo
+	for p, name := range at {
+		repos = append(repos, api.EnvironmentRepo{Repo: "github.com/acme/" + name, Path: p})
+	}
+	slices.SortFunc(repos, func(a, b api.EnvironmentRepo) int { return strings.Compare(a.Path, b.Path) })
+	e, err := v.s.addEnvironment(v.t.Context(), api.EnvironmentParams{Slug: slug, Repos: repos, RecipeSource: api.RecipeHutch})
+	if err != nil {
+		v.t.Fatal(err)
+	}
+	return e
+}
+
+func (v *repoVM) snapshot(slug string, body any) api.Template {
+	v.t.Helper()
+	done := readBody[opDoneHTTPResponse](v.t, doHTTPJSON(v.t, http.MethodPost, v.url+"/v1/environments/"+slug+"/template-snapshot", v.token, body))
+	if done.Template == nil {
+		v.t.Fatalf("snapshot: %+v", done)
+	}
+	return *done.Template
+}
+
+func (v *repoVM) status(box, query string) gitStatus {
+	v.t.Helper()
+	body := wantStatus(v.t, doHTTPJSON(v.t, http.MethodGet, v.url+"/v1/boxes/"+box+"/git/status"+query, v.token, nil), http.StatusOK, "status "+query)
+	var st gitStatus
+	if err := json.Unmarshal(body, &st); err != nil {
+		v.t.Fatal(err)
+	}
+	return st
+}
+
+func (v *repoVM) excludes(dir string) string {
+	data, _ := os.ReadFile(filepath.Join(dir, ".git", "info", "exclude"))
+	return string(data)
+}
+
+func (v *repoVM) fork(environment, id string) api.Box {
+	v.t.Helper()
+	var stderr bytes.Buffer
+	b, err := v.s.forkEnvironment(v.t.Context(), api.ForkParams{ID: id, Environment: environment, Credentials: []string{"*"}}, api.Box{}, io.Discard, &stderr)
+	if err != nil {
+		v.t.Fatalf("fork: %v %s", err, stderr.String())
+	}
+	return b
+}
+
+func TestNestedReposBuildForkAndGit(t *testing.T) {
+	v := newRepoVM(t, "app", "private")
+	e := v.environment("app", map[string]string{".": "app", "docs/private": "private"})
+	raw, _ := json.Marshal(api.Secrets{Environment: e.ID, Files: []guestproto.File{
+		{Path: ".env", Mode: 0o600, Data: []byte("A=1")},
+		{Path: "docs/private/.env", Mode: 0o600, Data: []byte("B=2")},
+	}})
+	if _, err := v.s.secretsPut(t.Context(), raw, nil); err != nil {
+		t.Fatal(err)
+	}
+	t1 := v.snapshot("app", map[string]any{})
+	want := map[string]string{
+		".":            gitIn(t, v.origin("app"), "rev-parse", "main"),
+		"docs/private": gitIn(t, v.origin("private"), "rev-parse", "main"),
+	}
+	stored, err := v.s.store.templates(e.ID)
+	if err != nil || len(stored) != 1 {
+		t.Fatalf("templates = %+v, %v", stored, err)
+	}
+	meta, err := v.s.store.meta(t1.Box)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, got := range []map[string]string{t1.Commits, stored[0].Commits, meta.commits} {
+		if got["."] != want["."] || got["docs/private"] != want["docs/private"] || len(got) != 2 {
+			t.Fatalf("commits = %v, want %v", got, want)
+		}
+	}
+	root := v.ws(t1.Box)
+	if got := v.excludes(root); !strings.Contains(got, "\n/docs/private/\n") || !strings.Contains(got, "\n/.env\n") {
+		t.Fatalf("root exclude = %q", got)
+	}
+	if got := v.excludes(filepath.Join(root, "docs/private")); !strings.Contains(got, "\n/.env\n") {
+		t.Fatalf("nested exclude = %q", got)
+	}
+	for _, dir := range []string{root, filepath.Join(root, "docs/private")} {
+		if got := gitIn(t, dir, "status", "--porcelain", "--untracked-files=all"); got != "" {
+			t.Fatalf("%s is dirty: %q", dir, got)
+		}
+	}
+
+	v.fork(e.ID, "work")
+	for _, dir := range []string{v.ws("work"), filepath.Join(v.ws("work"), "docs/private")} {
+		if got := gitIn(t, dir, "branch", "--show-current"); got != "hutch/work" {
+			t.Fatalf("%s is on %q", dir, got)
+		}
+	}
+
+	st := v.status("work", "")
+	if st.Branch != "hutch/work" || st.Base != "main" || len(st.Files) != 0 || !slices.Equal(st.Repos, []string{".", "docs/private"}) {
+		t.Fatalf("root status = %+v", st)
+	}
+	nested := filepath.Join(v.ws("work"), "docs/private")
+	_ = os.WriteFile(filepath.Join(nested, "new.txt"), []byte("x\n"), 0o644)
+	st = v.status("work", "?repo=docs/private")
+	if st.Branch != "hutch/work" || st.Base != "main" || len(st.Files) != 1 || st.Files[0].Path != "new.txt" {
+		t.Fatalf("nested status = %+v", st)
+	}
+	if st := v.status("work", ""); len(st.Files) != 0 {
+		t.Fatalf("root sees the nested change: %+v", st.Files)
+	}
+	git := func(method, p string, body any, code int) []byte {
+		t.Helper()
+		return wantStatus(t, doHTTPJSON(t, method, v.url+"/v1/boxes/work/git"+p, v.token, body), code, p)
+	}
+	git(http.MethodPost, "/stage", map[string]any{"repo": "docs/private", "paths": []string{"new.txt"}}, http.StatusOK)
+	if got := gitIn(t, nested, "diff", "--cached", "--name-only"); got != "new.txt" {
+		t.Fatalf("staged = %q", got)
+	}
+	if body := git(http.MethodGet, "/text?repo=docs/private&path=new.txt&rev=worktree", nil, http.StatusOK); !strings.Contains(string(body), `"x\n"`) {
+		t.Fatalf("text = %s", body)
+	}
+	for _, bad := range []string{"?repo=../etc", "?repo=/etc", "?repo=docs/../../x"} {
+		git(http.MethodGet, "/status"+bad, nil, http.StatusBadRequest)
+	}
+	git(http.MethodPost, "/stage", map[string]any{"repo": "../etc", "all": true}, http.StatusBadRequest)
+	git(http.MethodGet, "/status?repo=docs", nil, http.StatusNotFound)
+	git(http.MethodGet, "/status?repo=nope", nil, http.StatusNotFound)
+	if err := os.Symlink(v.tmp, filepath.Join(v.ws("work"), "out")); err != nil {
+		t.Fatal(err)
+	}
+	git(http.MethodGet, "/status?repo=out", nil, http.StatusUnprocessableEntity)
+	_ = os.Remove(filepath.Join(v.ws("work"), "out"))
+
+	// A nested repository's worktree is named from /workspace, like any.
+	added := readBody[gitWorktreeAddHTTPResponse](t, doHTTPJSON(t, http.MethodPost, v.url+"/v1/boxes/work/git/worktrees", v.token, map[string]any{"repo": "docs/private", "branch": "side", "create": true}))
+	const wt = "docs/private/.hutch/worktrees/side"
+	if added.Path != wt || len(added.Worktrees) != 2 || added.Worktrees[1].Path != wt {
+		t.Fatalf("worktree = %+v", added)
+	}
+	if st := v.status("work", "?wt="+wt+"&repo=."); st.Branch != "side" {
+		t.Fatalf("wt takes precedence: %+v", st)
+	}
+	git(http.MethodPost, "/worktrees/remove", map[string]any{"repo": "docs/private", "path": wt}, http.StatusOK)
+
+	// An unchanged template box is reused; one behind in any repository isn't.
+	v.snapshot("app", map[string]any{})
+	box := e.Slug + "-template"
+	tp := func() api.TemplateParams {
+		t.Helper()
+		var out *rpc.Out
+		p, err := v.s.resolveWebTemplateParams(t.Context(), e, environmentTemplateHTTPRequest{}, out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	build := func(p api.TemplateParams) {
+		t.Helper()
+		raw, _ := json.Marshal(p)
+		if _, err := v.s.templateBuild(t.Context(), raw, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snap := func(p api.TemplateParams) (string, api.Template) {
+		t.Helper()
+		_ = os.WriteFile(filepath.Join(v.ws(box), ".git", "marker"), nil, 0o644)
+		raw, _ := json.Marshal(p)
+		res, err := v.s.templateSnapshot(t.Context(), raw, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tmpl := res.(api.Template)
+		_, err = os.Stat(filepath.Join(v.ws(tmpl.Box), ".git", "marker"))
+		if err != nil {
+			return "rebuilt", tmpl
+		}
+		return "reused", tmpl
+	}
+	// As the CLI sends it: the root commit alone.
+	partial := tp()
+	partial.Commits = map[string]string{".": partial.Commits["."]}
+	build(partial)
+	if how, got := snap(partial); how != "reused" || len(got.Commits) != 2 {
+		t.Fatalf("unchanged: %s %v", how, got.Commits)
+	}
+	build(partial)
+	head := v.push("private", "more", "more\n")
+	if how, got := snap(partial); how != "rebuilt" || got.Commits["docs/private"] != head {
+		t.Fatalf("advanced: %s %v", how, got.Commits)
+	}
+}
+
+func TestSiblingRepos(t *testing.T) {
+	v := newRepoVM(t, "web", "api")
+	gitIn(t, v.origin("api"), "branch", "dev", "main")
+	e := v.environment("pair", map[string]string{"frontend": "web", "backend": "api"})
+	raw, _ := json.Marshal(api.Secrets{Environment: e.ID, Files: []guestproto.File{{Path: "backend/.env", Mode: 0o600, Data: []byte("B=2")}, {Path: "shared.env", Mode: 0o600, Data: []byte("C=3")}}})
+	if _, err := v.s.secretsPut(t.Context(), raw, nil); err != nil {
+		t.Fatal(err)
+	}
+	tmpl := v.snapshot("pair", map[string]any{"refs": map[string]string{"backend": "dev"}})
+	if len(tmpl.Commits) != 2 || tmpl.Commits["frontend"] == "" {
+		t.Fatalf("commits = %v", tmpl.Commits)
+	}
+	root := v.ws(tmpl.Box)
+	if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
+		t.Fatal("a root repository appeared")
+	}
+	if got := v.excludes(filepath.Join(root, "backend")); !strings.Contains(got, "\n/.env\n") {
+		t.Fatalf("exclude = %q", got)
+	}
+	v.fork(e.ID, "work")
+	for _, p := range []string{"frontend", "backend"} {
+		if got := gitIn(t, filepath.Join(v.ws("work"), p), "branch", "--show-current"); got != "hutch/work" {
+			t.Fatalf("%s is on %q", p, got)
+		}
+	}
+	// Without a root repository, the first is the one.
+	if st := v.status("work", ""); st.Branch != "hutch/work" || !slices.Equal(st.Repos, []string{"backend", "frontend"}) {
+		t.Fatalf("status = %+v", st)
+	}
+	src, err := v.s.store.box("work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = v.s.forkEnvironment(t.Context(), api.ForkParams{ID: "copy", Environment: e.ID, Credentials: []string{"*"}}, src, io.Discard, io.Discard)
+	if rpc.KindOf(err) != rpc.Invalid || !strings.Contains(err.Error(), "--from work") {
+		t.Fatalf("from box = %v", err)
+	}
+	// A fork of the box's disk branches every repository.
+	w, err := v.s.worker("w1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.s.forkEnvironmentBox(t.Context(), w, src, api.ForkParams{Source: "work", ID: "disk"}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"frontend", "backend"} {
+		if got := gitIn(t, filepath.Join(v.ws("disk"), p), "branch", "--show-current"); got != "hutch/disk" {
+			t.Fatalf("%s is on %q", p, got)
+		}
+	}
+}
+
+func TestNestedRepoNeverOverwritesFiles(t *testing.T) {
+	v := newRepoVM(t, "app", "private")
+	v.push("app", "private/keep.txt", "mine\n")
+	e := v.environment("app", map[string]string{".": "app", "private": "private"})
+	body := wantStatus(t, doHTTPJSON(t, http.MethodPost, v.url+"/v1/environments/app/template-build", v.token, map[string]any{}), http.StatusBadRequest, "build")
+	if !strings.Contains(string(body), "private") {
+		t.Fatalf("error = %s", body)
+	}
+	data, err := os.ReadFile(filepath.Join(v.ws(e.Slug+"-template"), "private/keep.txt"))
+	if err != nil || string(data) != "mine\n" {
+		t.Fatalf("tracked file = %q, %v", data, err)
+	}
+}

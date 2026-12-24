@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,15 +27,17 @@ const (
 	maxCommitMessage = 64 << 10
 )
 
-// gitCd goes to /workspace, or to the worktree $HUTCH_WT names, a folder
-// within it; one that resolves outside /workspace, or isn't a worktree's top,
-// is refused.
+// gitCd goes to /workspace, or to the worktree $HUTCH_WT or else the repository
+// $HUTCH_REPO names, a folder within it; one that resolves outside /workspace,
+// or isn't a checkout's top, is refused. $ws is /workspace itself.
 const gitCd = `cd /workspace 2>/dev/null || { echo "this box has no /workspace" >&2; exit 44; }
-if [ -n "${HUTCH_WT-}" ]; then
-  top=$(pwd -P)
-  cd -- "$HUTCH_WT" 2>/dev/null || { echo "no worktree at $HUTCH_WT" >&2; exit 44; }
-  case "$(pwd -P)/" in "$top"/?*) ;; *) echo "$HUTCH_WT is outside /workspace" >&2; exit 2 ;; esac
-  [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$(pwd -P)" ] || { echo "$HUTCH_WT is not a worktree" >&2; exit 44; }
+ws=$(pwd -P)
+at=${HUTCH_WT:-${HUTCH_REPO-}}
+if [ -n "$at" ]; then
+  what=worktree; [ -n "${HUTCH_WT-}" ] || what=repository
+  cd -- "$at" 2>/dev/null || { echo "no $what at $at" >&2; exit 44; }
+  case "$(pwd -P)/" in "$ws"/?*) ;; *) echo "$at is outside /workspace" >&2; exit 2 ;; esac
+  [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$(pwd -P)" ] || { echo "$at is not a $what" >&2; exit 44; }
 fi
 `
 
@@ -203,9 +206,11 @@ type gitStatus struct {
 	Upstream   string    `json:"upstream,omitempty"`
 	Ahead      int       `json:"ahead"`
 	Behind     int       `json:"behind"`
-	Base       string    `json:"base,omitempty"` // the box's default branch
+	Base       string    `json:"base,omitempty"` // the default branch of the repository
 	Files      []gitFile `json:"files"`
 	Truncated  bool      `json:"truncated,omitempty"`
+	// Repos is the box's Git checkouts, by path under /workspace.
+	Repos []string `json:"repos,omitempty"`
 }
 
 // parseGitStatus reads git status --porcelain=v2 --branch -z.
@@ -314,7 +319,8 @@ func writeGitErr(w http.ResponseWriter, err error) {
 
 // gitStatusScript prints, separated by GS: git status, the operation in
 // progress, "unpushed" when HEAD is on no remote branch, HEAD's subject, and
-// "behind ahead" against origin/$1 (the base branch).
+// "behind ahead" against origin/$1 (the base branch), and which of the paths
+// after $1 are checkouts.
 const gitStatusScript = gitPrefix + `git status --porcelain=v2 --branch -z --untracked-files=all || exit $?
 printf '\035'
 g=$(git rev-parse --git-dir)
@@ -329,19 +335,26 @@ if head=$(git rev-parse -q --verify HEAD); then
   git log -1 --format=%s HEAD
 else printf '\035'; fi
 printf '\035'
-case $1 in -*|'') ;; *) git rev-parse -q --verify "refs/remotes/origin/$1" >/dev/null && git rev-list --left-right --count "origin/$1...HEAD" ;; esac`
+case $1 in -*|'') ;; *) git rev-parse -q --verify "refs/remotes/origin/$1" >/dev/null && git rev-list --left-right --count "origin/$1...HEAD" ;; esac
+printf '\035'
+shift
+for r; do [ ! -e "$ws/$r/.git" ] || printf '%s\n' "$r"; done`
 
 func (s *Server) gitStatusOf(ctx context.Context, id string) (gitStatus, error) {
-	base := ""
-	if b, err := s.store.box(id); err == nil {
-		base = b.Base
+	base := s.gitBase(ctx, id)
+	paths := []string{api.RootPath}
+	if e, err := s.boxEnvironment(id); err == nil && len(e.Repos) > 0 {
+		paths = paths[:0]
+		for _, r := range e.Repos {
+			paths = append(paths, r.Path)
+		}
 	}
-	res, err := s.runGit(ctx, id, gitStatusScript, nil, base)
+	res, err := s.runGit(ctx, id, gitStatusScript, nil, append([]string{base}, paths...)...)
 	if err != nil {
 		return gitStatus{}, err
 	}
-	parts := strings.SplitN(res.Stdout, "\x1d", 5)
-	for len(parts) < 5 {
+	parts := strings.SplitN(res.Stdout, "\x1d", 6)
+	for len(parts) < 6 {
 		parts = append(parts, "")
 	}
 	st := parseGitStatus(parts[0])
@@ -358,7 +371,46 @@ func (s *Server) gitStatusOf(ctx context.Context, id string) (gitStatus, error) 
 		st.BaseBehind, _ = strconv.Atoi(f[0])
 		st.BaseAhead, _ = strconv.Atoi(f[1])
 	}
+	for _, p := range strings.Split(parts[5], "\n") {
+		if p != "" {
+			st.Repos = append(st.Repos, p)
+		}
+	}
 	return st, nil
+}
+
+// boxEnvironment is the environment box id was made in.
+func (s *Server) boxEnvironment(id string) (api.Environment, error) {
+	m, err := s.store.meta(id)
+	if err != nil {
+		return api.Environment{}, err
+	}
+	return s.store.environment(m.environment)
+}
+
+// gitBase is the branch the request's repository is counted against: the box's
+// for the root one, else its environment ref or origin's default branch.
+func (s *Server) gitBase(ctx context.Context, id string) string {
+	repo := repoOf(ctx)
+	if repo == "" {
+		b, err := s.store.box(id)
+		if err != nil {
+			return ""
+		}
+		return b.Base
+	}
+	if e, err := s.boxEnvironment(id); err == nil {
+		for _, r := range e.Repos {
+			if r.Path == repo && r.Ref != "" {
+				return r.Ref
+			}
+		}
+	}
+	res, err := s.runGit(ctx, id, gitPlainScript, nil, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimPrefix(strings.TrimSpace(res.Stdout), "origin/")
 }
 
 func (s *Server) httpGitStatus(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -449,6 +501,7 @@ type gitActionHTTPResponse struct {
 }
 
 type gitActionRequest struct {
+	Repo    string   `json:"repo,omitempty"`
 	Paths   []string `json:"paths"`
 	All     bool     `json:"all"`
 	Message string   `json:"message"`
@@ -620,11 +673,11 @@ func (s *Server) gitAction(ctx context.Context, id, op string, req gitActionRequ
 		if strategy != gitMerge && strategy != gitRebase {
 			return none, rpc.Errorf(rpc.Invalid, "strategy is merge or rebase")
 		}
-		b, err := s.store.box(id)
-		if err != nil || b.Base == "" || strings.HasPrefix(b.Base, "-") {
+		base := s.gitBase(ctx, id)
+		if base == "" || strings.HasPrefix(base, "-") {
 			return none, rpc.Errorf(rpc.Invalid, "this box has no base branch to update from")
 		}
-		return s.runGit(ctx, id, gitUpdateScript, nil, b.Base, string(strategy))
+		return s.runGit(ctx, id, gitUpdateScript, nil, base, string(strategy))
 	case "continue", "abort":
 		st, err := s.gitStatusOf(ctx, id)
 		switch {
@@ -775,9 +828,7 @@ func (s *Server) httpGitPRDraft(w http.ResponseWriter, r *http.Request, _ *api.A
 	id := r.PathValue("id")
 	base := strings.TrimSpace(r.URL.Query().Get("base"))
 	if base == "" {
-		if b, err := s.store.box(id); err == nil {
-			base = b.Base
-		}
+		base = s.gitBase(r.Context(), id)
 	}
 	if base == "" || strings.HasPrefix(base, "-") || strings.ContainsAny(base, " \t\n\x00") {
 		writeJSONError(w, http.StatusBadRequest, "invalid base branch")
@@ -1009,7 +1060,11 @@ type cachedPR struct {
 	at     time.Time
 }
 
-func prCacheKey(box, branch string) string { return box + "\x00" + branch }
+// prCacheKey names a box's answer for a branch of the request's repository:
+// repositories of one box have branches of the same names.
+func prCacheKey(ctx context.Context, box, branch string) string {
+	return box + "\x00" + cmp.Or(worktreeOf(ctx), repoOf(ctx)) + "\x00" + branch
+}
 
 // forgetPR drops a box's remembered PR answers (after a push or a new PR).
 func (s *Server) forgetPR(box string) {
@@ -1049,7 +1104,7 @@ func (s *Server) lookupPR(ctx context.Context, id, branch string) (prAnswer, err
 		}
 	}
 	if branch != "" {
-		s.prCache.Store(prCacheKey(id, branch), cachedPR{answer: a, at: time.Now()})
+		s.prCache.Store(prCacheKey(ctx, id, branch), cachedPR{answer: a, at: time.Now()})
 	}
 	return a, nil
 }
@@ -1063,7 +1118,7 @@ func (s *Server) httpGitPR(w http.ResponseWriter, r *http.Request, _ *api.APITok
 	q := r.URL.Query()
 	branch := strings.TrimSpace(q.Get("branch"))
 	if q.Get("cached") == "1" && branch != "" {
-		if v, ok := s.prCache.Load(prCacheKey(id, branch)); ok {
+		if v, ok := s.prCache.Load(prCacheKey(r.Context(), id, branch)); ok {
 			c := v.(cachedPR)
 			a := c.answer
 			a.Cached, a.AgeSeconds = true, int64(time.Since(c.at).Seconds())
@@ -1226,7 +1281,7 @@ func (s *Server) httpGitBlob(w http.ResponseWriter, r *http.Request, _ *api.APIT
 	}
 	var data []byte
 	if rev == "worktree" {
-		abs, rel, perr := workspacePath(p)
+		abs, rel, perr := workspacePath(path.Join(cmp.Or(worktreeOf(r.Context()), repoOf(r.Context())), p))
 		if perr != nil {
 			writeJSONError(w, http.StatusBadRequest, perr.Error())
 			return
@@ -1366,7 +1421,7 @@ func (s *Server) httpGitText(w http.ResponseWriter, r *http.Request, _ *api.APIT
 	}
 	var data []byte
 	if rev == "worktree" {
-		abs, rel, perr := workspacePath(p)
+		abs, rel, perr := workspacePath(path.Join(cmp.Or(worktreeOf(r.Context()), repoOf(r.Context())), p))
 		if perr != nil {
 			writeJSONError(w, http.StatusBadRequest, perr.Error())
 			return
@@ -1413,6 +1468,7 @@ type gitApplyHTTPResponse struct {
 }
 
 type gitApplyRequest struct {
+	Repo  string `json:"repo,omitempty"`
 	Patch string `json:"patch"`
 	// Target is "index" (stage or unstage) or "worktree" (discard).
 	Target  string `json:"target"`

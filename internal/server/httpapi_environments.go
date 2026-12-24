@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"net/http"
 	"path"
 	"slices"
@@ -39,6 +41,8 @@ type httpGitRepo struct {
 	PushedAt      string `json:"pushed_at,omitempty"`
 	Registered    bool   `json:"registered"`
 	Account       string `json:"account" doc:"The GitHub account that lists it"`
+	// UsedBy is the environments that check it out, at any path.
+	UsedBy []string `json:"used_by,omitempty" doc:"Slugs of the environments that have this repository, at any path"`
 }
 
 type httpGitReposResp struct {
@@ -107,11 +111,12 @@ type environmentUpdateHTTPRequest struct {
 }
 
 type environmentTemplateHTTPRequest struct {
-	Ref    string `json:"ref,omitempty"`
-	VCPUs  int    `json:"vcpus,omitempty"`
-	MemMiB int    `json:"mem_mib,omitempty"`
-	DiskGB int    `json:"disk_gb,omitempty"`
-	Image  string `json:"image,omitempty"`
+	Ref    string            `json:"ref,omitempty" doc:"The ref of the repository at .; refs[\".\"] wins over it"`
+	Refs   map[string]string `json:"refs,omitempty" doc:"The ref to use for each repository, by path; one without takes its environment ref, else its default branch"`
+	VCPUs  int               `json:"vcpus,omitempty"`
+	MemMiB int               `json:"mem_mib,omitempty"`
+	DiskGB int               `json:"disk_gb,omitempty"`
+	Image  string            `json:"image,omitempty"`
 }
 
 type environmentSecretFileHTTPRequest struct {
@@ -684,6 +689,11 @@ func (s *Server) httpEnvironmentUpdate(w http.ResponseWriter, r *http.Request, t
 
 // updateEnvironment checks every change before it makes any.
 func (s *Server) updateEnvironment(ctx context.Context, e api.Environment, req environmentUpdateHTTPRequest) (api.Environment, error) {
+	defer s.environmentEdit.lock(e.ID)()
+	e, err := s.store.environment(e.ID)
+	if err != nil {
+		return e, err
+	}
 	next := e
 	if req.Slug != nil && *req.Slug != e.Slug {
 		next.Slug = *req.Slug
@@ -738,6 +748,98 @@ func (s *Server) updateEnvironment(ctx context.Context, e api.Environment, req e
 		return e, err
 	}
 	return s.environment(e.ID)
+}
+
+type environmentReposPutHTTPRequest struct {
+	Repos []api.EnvironmentRepo `json:"repos" doc:"All its repositories; a single one may leave path out, which is /workspace itself"`
+}
+
+func (s *Server) httpEnvironmentReposPut(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	req, err := decodeBody[environmentReposPutHTTPRequest](r, false)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.Repos == nil {
+		writeJSONError(w, http.StatusBadRequest, "repos is required")
+		return
+	}
+	s.editEnvironmentRepos(w, r, tok, http.StatusOK, func(api.Environment) ([]api.EnvironmentRepo, error) {
+		return req.Repos, nil
+	})
+}
+
+func (s *Server) httpEnvironmentRepoAdd(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	req, err := decodeBody[api.EnvironmentRepo](r, false)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.editEnvironmentRepos(w, r, tok, http.StatusOK, func(e api.Environment) ([]api.EnvironmentRepo, error) {
+		if strings.TrimSpace(req.Path) == "" {
+			req.Path = api.RootPath
+			if len(e.Repos) > 0 {
+				repo, err := normalizeEnvironmentRepo(req.Repo)
+				if err != nil {
+					return nil, rpc.Errorf(rpc.Invalid, "%w", err)
+				}
+				req.Path = path.Base(repo)
+			}
+		}
+		return append(slices.Clone(e.Repos), req), nil
+	})
+}
+
+func (s *Server) httpEnvironmentRepoDelete(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	p := strings.TrimSpace(r.URL.Query().Get("path"))
+	if p == "" {
+		writeJSONError(w, http.StatusBadRequest, "path query parameter is required")
+		return
+	}
+	s.editEnvironmentRepos(w, r, tok, http.StatusOK, func(e api.Environment) ([]api.EnvironmentRepo, error) {
+		kept := slices.DeleteFunc(slices.Clone(e.Repos), func(r api.EnvironmentRepo) bool { return r.Path == p })
+		if len(kept) == len(e.Repos) {
+			return nil, rpc.Errorf(rpc.NotFound, "%s has no repository at %q", e.Slug, p)
+		}
+		if p == api.RootPath && e.RecipeSource == api.RecipeRepo {
+			return nil, rpc.Errorf(rpc.Invalid, "%s keeps its recipe in the repository at %q: set recipe_source to %q first", e.Slug, p, api.RecipeHutch)
+		}
+		return kept, nil
+	})
+}
+
+// editEnvironmentRepos replaces an environment's repositories with what edit
+// makes of them, checked as a new environment's are.
+func (s *Server) editEnvironmentRepos(w http.ResponseWriter, r *http.Request, tok *api.APIToken, status int, edit func(api.Environment) ([]api.EnvironmentRepo, error)) {
+	found, ok := s.pathEnvironment(w, r, tok)
+	if !ok {
+		return
+	}
+	res, err := func() (api.Environment, error) {
+		defer s.environmentEdit.lock(found.ID)()
+		e, err := s.store.environment(found.ID)
+		if err != nil {
+			return e, err
+		}
+		repos, err := edit(e)
+		if err != nil {
+			return e, err
+		}
+		if e.Repos, err = normalizeEnvironmentRepos(repos); err != nil {
+			return e, err
+		}
+		if err := checkRecipeSource(e); err != nil {
+			return e, err
+		}
+		if err := s.accountSees(r.Context(), e.Repos, e.GitHub); err != nil {
+			return e, err
+		}
+		if err := s.store.setEnvironmentRepos(e.ID, e.Repos); err != nil {
+			return e, err
+		}
+		return s.environment(e.ID)
+	}()
+	writeResult(w, status, res, err)
 }
 
 func (s *Server) httpEnvironmentTemplateBox(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
@@ -1121,11 +1223,24 @@ func (s *Server) baseWebTemplateParams(environment api.Environment, req environm
 		return api.TemplateParams{}, err
 	}
 
+	for at := range req.Refs {
+		if !slices.ContainsFunc(environment.Repos, func(r api.EnvironmentRepo) bool { return r.Path == at }) {
+			return api.TemplateParams{}, rpc.Errorf(rpc.Invalid, "refs: %s has no repository at %q", environment.Slug, at)
+		}
+	}
+	if strings.TrimSpace(req.Ref) != "" && environment.RootRepo() == "" {
+		return api.TemplateParams{}, rpc.Errorf(rpc.Invalid, "ref names the repository at %q, which %s has none of: use refs", api.RootPath, environment.Slug)
+	}
+	cloneURL := ""
+	if root := environment.RootRepo(); root != "" {
+		cloneURL = "https://" + root + ".git"
+	}
 	p := api.TemplateParams{
+		Refs:         req.Refs,
 		Environment:  environment.ID,
 		Repos:        environment.Repos,
 		RecipeSource: environment.RecipeSource,
-		CloneURL:     "https://" + environment.RootRepo() + ".git",
+		CloneURL:     cloneURL,
 		Image:        cfg.String("image"),
 		VCPUs:        int(cfg.Int("size.cpu")),
 		MemMiB:       int(cfg.Size("size.memory") >> 20),
@@ -1153,9 +1268,9 @@ func (s *Server) baseWebTemplateParams(environment api.Environment, req environm
 	return p, nil
 }
 
-// resolveWebTemplateParams ensures the environment's template box has the remote
-// repo cloned, fetches origin, resolves the target pushed commit, extracts any
-// .hutch/ recipe files at that commit, and merges .hutch/hutch.toml.
+// resolveWebTemplateParams ensures the environment's template box has its
+// repositories cloned, fetches each, resolves the target pushed commits,
+// extracts any .hutch/ recipe files at the root's, and merges .hutch/hutch.toml.
 func (s *Server) resolveWebTemplateParams(ctx context.Context, environment api.Environment, req environmentTemplateHTTPRequest, out *rpc.Out) (api.TemplateParams, error) {
 	stdout, stderr := out.Writers()
 	base, err := s.baseWebTemplateParams(environment, req, nil)
@@ -1174,39 +1289,74 @@ func (s *Server) resolveWebTemplateParams(ctx context.Context, environment api.E
 	if err != nil {
 		return api.TemplateParams{}, err
 	}
-
-	step(stdout, "fetch origin")
-	if err := s.run(ctx, w, id, api.ExecParams{Dir: workspace, Argv: []string{"git", "fetch", "-q", "origin"}}, stdout, stderr); err != nil {
-		return api.TemplateParams{}, fmt.Errorf("git fetch origin: %w", err)
+	// A template box from before a repository was added doesn't have it yet.
+	for _, r := range cloneOrder(environment.Repos) {
+		if err := s.cloneRepo(ctx, w, id, r, base.CloneURL, "", stdout, stderr); err != nil {
+			return api.TemplateParams{}, err
+		}
 	}
 
-	ref := cmp.Or(strings.TrimSpace(req.Ref), rootRef(environment))
-	commit, err := s.resolveRemoteCommitInBox(ctx, w, id, ref)
+	refs := maps.Clone(req.Refs)
+	if ref := strings.TrimSpace(req.Ref); ref != "" && refs[api.RootPath] == "" {
+		if refs == nil {
+			refs = map[string]string{}
+		}
+		refs[api.RootPath] = ref
+	}
+	commits, err := s.resolveCommits(ctx, w, id, environment.Repos, refs, nil, true, stdout, stderr)
 	if err != nil {
 		return api.TemplateParams{}, err
 	}
-	fmt.Fprintf(stdout, "Resolved commit %.12s\n", commit)
 
-	recipe, err := s.readRecipeInBox(ctx, w, id, commit)
-	if err != nil {
-		return api.TemplateParams{}, err
+	recipe := map[string][]byte{}
+	if root := commits[api.RootPath]; root != "" {
+		if recipe, err = s.readRecipeInBox(ctx, w, id, root); err != nil {
+			return api.TemplateParams{}, err
+		}
 	}
 	tp, err := s.baseWebTemplateParams(environment, req, recipe["hutch.toml"])
 	if err != nil {
 		return api.TemplateParams{}, err
 	}
-	tp.Commits = map[string]string{api.RootPath: commit}
+	tp.Commits = commits
 	tp.Recipe = recipe
 	return tp, nil
 }
 
-func (s *Server) execCaptureInBox(ctx context.Context, w *workerConn, id string, argv []string) (string, string, int, error) {
+// resolveCommits is have plus a commit for each of repos it lacks: the one its
+// ref in refs names, else its environment ref, else its default branch. With
+// fetch, origin is fetched first.
+func (s *Server) resolveCommits(ctx context.Context, w *workerConn, id string, repos []api.EnvironmentRepo, refs, have map[string]string, fetch bool, stdout, stderr io.Writer) (map[string]string, error) {
+	commits := map[string]string{}
+	for _, r := range cloneOrder(repos) {
+		if c := have[r.Path]; c != "" {
+			commits[r.Path] = c
+			continue
+		}
+		dir := repoDir(r.Path)
+		if fetch {
+			step(stdout, "fetch origin (%s)", r.Path)
+			if err := s.run(ctx, w, id, api.ExecParams{Dir: dir, Argv: []string{"git", "fetch", "-q", "origin"}}, stdout, stderr); err != nil {
+				return nil, fmt.Errorf("git fetch origin in %s: %w", dir, err)
+			}
+		}
+		commit, err := s.resolveRemoteCommitInBox(ctx, w, id, dir, cmp.Or(strings.TrimSpace(refs[r.Path]), r.Ref))
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", r.Repo, err)
+		}
+		fmt.Fprintf(stdout, "Resolved commit %.12s (%s)\n", commit, r.Path)
+		commits[r.Path] = commit
+	}
+	return commits, nil
+}
+
+func (s *Server) execCaptureInBox(ctx context.Context, w *workerConn, id, dir string, argv []string) (string, string, int, error) {
 	var stdout, stderr bytes.Buffer
-	code, err := rpc.Exec(ctx, w.sess, api.BoxExec, api.ExecParams{Dir: workspace, ID: id, Argv: argv}, &stdout, &stderr)
+	code, err := rpc.Exec(ctx, w.sess, api.BoxExec, api.ExecParams{Dir: dir, ID: id, Argv: argv}, &stdout, &stderr)
 	return stdout.String(), stderr.String(), code, err
 }
 
-func (s *Server) resolveRemoteCommitInBox(ctx context.Context, w *workerConn, id, ref string) (string, error) {
+func (s *Server) resolveRemoteCommitInBox(ctx context.Context, w *workerConn, id, dir, ref string) (string, error) {
 	var script string
 	var args []string
 	switch strings.ToLower(ref) {
@@ -1249,7 +1399,7 @@ fi`
 		args = []string{"sh", "-c", script, "_", ref}
 	}
 
-	out, errOut, code, err := s.execCaptureInBox(ctx, w, id, args)
+	out, errOut, code, err := s.execCaptureInBox(ctx, w, id, dir, args)
 	if err != nil {
 		return "", err
 	}
@@ -1268,7 +1418,7 @@ fi`
 }
 
 func (s *Server) readRecipeInBox(ctx context.Context, w *workerConn, id, commit string) (map[string][]byte, error) {
-	listOut, errOut, code, err := s.execCaptureInBox(ctx, w, id, []string{"git", "ls-tree", "-r", "--name-only", commit, "--", ".hutch"})
+	listOut, errOut, code, err := s.execCaptureInBox(ctx, w, id, workspace, []string{"git", "ls-tree", "-r", "--name-only", commit, "--", ".hutch"})
 	if err != nil {
 		return nil, err
 	}

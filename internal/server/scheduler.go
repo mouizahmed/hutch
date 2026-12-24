@@ -533,7 +533,7 @@ func (s *Server) boxPlan(ctx context.Context, params json.RawMessage, _ *rpc.Out
 	if err != nil {
 		return nil, err
 	}
-	plan := api.Plan{Profile: keys.GrantProfile(creds), Template: fmt.Sprintf("v%d (recipe @ %.12s)", v.Version, v.RootCommit()), Size: n.String(), Class: src.Class}
+	plan := api.Plan{Profile: keys.GrantProfile(creds), Template: fmt.Sprintf("v%d (recipe @ %s)", v.Version, commitsLabel(v.Commits)), Size: n.String(), Class: src.Class}
 	if plan.GitHub, err = s.environmentLogin(p.Environment, creds); err != nil {
 		return nil, err
 	}
