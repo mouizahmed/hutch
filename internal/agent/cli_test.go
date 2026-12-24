@@ -81,3 +81,18 @@ func TestWorkerRefusesCLIWhileLinked(t *testing.T) {
 		t.Errorf("a fenced worker's wake: %v", err)
 	}
 }
+
+// Everything ServeCLI passes on has to be something this machine serves.
+func TestCLIHandlersExist(t *testing.T) {
+	mux, streams := handlers(nil, "", nil, nil, nil, nil, ""), streamHandlers(nil, nil)
+	for _, m := range []string{api.BoxConsole, api.BoxStatus, api.BoxSleep, api.BoxWake, api.BoxExec} {
+		if mux[m] == nil {
+			t.Errorf("no handler for %s", m)
+		}
+	}
+	for _, m := range []string{api.BoxPTY, api.BoxExecIn, api.BoxDial, api.BoxSerial} {
+		if streams[m] == nil {
+			t.Errorf("no handler for %s", m)
+		}
+	}
+}

@@ -197,6 +197,53 @@ func (c *hostCommand) cancel(ctx context.Context) {
 	}
 }
 
+// ServeExec answers a caller of exec who sends input, as `hutch exec` with
+// something piped to it does: Input frames come in, and Response frames of what
+// run writes and how it ended go out.
+func ServeExec(ctx context.Context, conn net.Conn, run func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) (int, error)) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stdin, input := io.Pipe()
+	defer stdin.Close()
+	go func() {
+		for {
+			var in Input
+			if err := wire.Read(conn, &in); err != nil {
+				// The caller hung up: cancel first, so the command can't take
+				// this for the end of its input and finish.
+				cancel()
+				input.CloseWithError(err)
+				return
+			}
+			switch in.Type {
+			case InputStdin:
+				input.Write(in.Data)
+			case InputEOF:
+				input.Close()
+			case InputResize, InputVisibility, InputAck, InputDone: // not a caller's
+			}
+		}
+	}()
+	var mu sync.Mutex
+	send := func(r Response) error {
+		mu.Lock()
+		defer mu.Unlock()
+		return wire.Write(conn, r)
+	}
+	stream := func(typ ResponseType) io.Writer {
+		return writer(func(b []byte) (int, error) { return len(b), send(Response{Type: typ, Data: b}) })
+	}
+	code, err := run(ctx, stdin, stream(RespStdout), stream(RespStderr))
+	if err != nil {
+		return err
+	}
+	return send(Response{Type: RespExit, ExitCode: code})
+}
+
+type writer func([]byte) (int, error)
+
+func (w writer) Write(b []byte) (int, error) { return w(b) }
+
 // hostStdin is the input the command hasn't taken yet: chunks, the first of
 // which starts at offset base, size bytes in all.
 type hostStdin struct {

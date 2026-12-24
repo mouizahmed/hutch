@@ -332,6 +332,18 @@ func handlers(w *worker.Worker, name string, m *monitor, u *uploader, kp *keys.P
 		api.MachineLogs: rpc.Typed(func(ctx context.Context, p api.MachineLogsParams, out *rpc.Out) (any, error) {
 			return rpc.ExitCode(0), serveLogs(ctx, p, out.Stdout)
 		}),
+		// The lead runs commands over box.guest; this and box.exec_in serve the
+		// CLI on a worker whose lead is down (ServeCLI).
+		api.BoxExec: rpc.Typed(func(ctx context.Context, p api.ExecParams, out *rpc.Out) (any, error) {
+			stdout, stderr := out.Writers()
+			m.dial(p.ID, 1)
+			defer m.dial(p.ID, -1)
+			code, err := w.Exec(ctx, p.ID, guestproto.Exec{Argv: p.Argv, User: p.User, Dir: p.Dir, Env: p.Env}, stdout, stderr)
+			if err != nil {
+				return nil, err
+			}
+			return rpc.ExitCode(code), nil
+		}),
 	}
 }
 
@@ -400,6 +412,18 @@ func streamHandlers(w *worker.Worker, m *monitor) rpc.Streams {
 			defer m.dial(p.ID, -1)
 			rpc.Splice(conn, g)
 			return nil
+		},
+		api.BoxExecIn: func(ctx context.Context, params json.RawMessage, conn net.Conn) error {
+			var p api.ExecParams
+			if err := rpc.Decode(params, &p); err != nil {
+				return err
+			}
+			m.dial(p.ID, 1)
+			defer m.dial(p.ID, -1)
+			dial := func(ctx context.Context) (net.Conn, error) { return w.DialGuest(ctx, p.ID) }
+			return guestproto.ServeExec(ctx, conn, func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+				return guestproto.RunCommand(ctx, dial, guestproto.Exec{Argv: p.Argv, User: p.User, Dir: p.Dir, Env: p.Env}, stdin, stdout, stderr)
+			})
 		},
 		api.BoxDial: func(ctx context.Context, params json.RawMessage, conn net.Conn) error {
 			var p api.DialParams

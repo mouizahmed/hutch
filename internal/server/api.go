@@ -10,14 +10,12 @@ import (
 	"net"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
-	"github.com/mouizahmed/hutch/internal/wire"
 )
 
 func (s *Server) apiMux() rpc.Mux {
@@ -954,43 +952,9 @@ func (s *Server) boxExecIn(ctx context.Context, params json.RawMessage, conn net
 		return err
 	}
 	s.store.event(p.ID, api.BoxExec, strings.Join(p.Argv, " "))
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	stdin, input := io.Pipe()
-	defer stdin.Close()
-	go func() {
-		for {
-			var in guestproto.Input
-			if err := wire.Read(conn, &in); err != nil {
-				// The caller hung up: cancel first, so the command can't take
-				// this for the end of its input and finish.
-				cancel()
-				input.CloseWithError(err)
-				return
-			}
-			switch in.Type {
-			case guestproto.InputStdin:
-				input.Write(in.Data)
-			case guestproto.InputEOF:
-				input.Close()
-			case guestproto.InputResize, guestproto.InputVisibility, guestproto.InputAck, guestproto.InputDone: // not a caller's
-			}
-		}
-	}()
-	var mu sync.Mutex
-	send := func(r guestproto.Response) error {
-		mu.Lock()
-		defer mu.Unlock()
-		return wire.Write(conn, r)
-	}
-	stream := func(typ guestproto.ResponseType) io.Writer {
-		return writerFunc(func(b []byte) (int, error) { return len(b), send(guestproto.Response{Type: typ, Data: b}) })
-	}
-	code, err := s.exec(ctx, w, p, stdin, stream(guestproto.RespStdout), stream(guestproto.RespStderr))
-	if err != nil {
-		return err
-	}
-	return send(guestproto.Response{Type: guestproto.RespExit, ExitCode: code})
+	return guestproto.ServeExec(ctx, conn, func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+		return s.exec(ctx, w, p, stdin, stdout, stderr)
+	})
 }
 
 func (s *Server) boxPTY(ctx context.Context, params json.RawMessage, conn net.Conn) error {
