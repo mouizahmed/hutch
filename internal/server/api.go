@@ -962,8 +962,10 @@ func (s *Server) boxExecIn(ctx context.Context, params json.RawMessage, conn net
 		for {
 			var in guestproto.Input
 			if err := wire.Read(conn, &in); err != nil {
+				// The caller hung up: cancel first, so the command can't take
+				// this for the end of its input and finish.
+				cancel()
 				input.CloseWithError(err)
-				cancel() // the caller hung up
 				return
 			}
 			switch in.Type {

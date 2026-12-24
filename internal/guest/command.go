@@ -48,7 +48,6 @@ type command struct {
 
 	// conn is the host that has it now, nil between hosts.
 	conn net.Conn
-	r    *responder
 	// noCaller: this box is a copy, so no host will ever take it up.
 	noCaller, canceled bool
 	idle, left         int
@@ -102,7 +101,7 @@ func serveCommand(ctx context.Context, conn net.Conn, r *responder, e guestproto
 	if c.conn != nil {
 		c.conn.Close()
 	}
-	c.conn, c.r, c.idle = conn, r, 0
+	c.conn, c.idle = conn, 0
 	// The host's offset is as good as an ack: connections may drop more often
 	// than it sends one.
 	c.ack(e.Offset)
@@ -211,7 +210,7 @@ func (c *command) release(conn net.Conn) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.conn == conn {
-		c.conn, c.r = nil, nil
+		c.conn = nil
 	}
 	c.cond.Broadcast()
 }
