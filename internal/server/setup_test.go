@@ -106,6 +106,9 @@ func TestCopyOfRunningBoxIsCheckpointed(t *testing.T) {
 		{"/v1/boxes/src/fork", map[string]any{"from": "snapshot"}, 201, 0},
 		{"/v1/boxes", map[string]any{"from": "src", "from_state": "latest"}, 400, 0},
 		{"/v1/boxes/src/fork", map[string]any{"from": "latest"}, 400, 0},
+		{"/v1/boxes/src/fork", map[string]any{"vcpus": -3}, 400, 0},
+		{"/v1/boxes", map[string]any{"image": "base", "from_state": "snapshot"}, 400, 0},
+		{"/v1/boxes", map[string]any{"from": "src", "dry_run": true}, 400, 0},
 		{"/v1/boxes", map[string]any{"from": "src", "mem_mib": 900000}, 400, 0},
 		{"/v1/boxes/src/fork", map[string]any{"vcpus": 900}, 400, 0},
 		{"/v1/boxes", map[string]any{"from": "src", "disk_bytes": 1 << 30}, 400, 0},
@@ -148,6 +151,17 @@ func TestFromBoxKeepsItsSourcesLimits(t *testing.T) {
 	if err := v.s.store.recordBoxNetwork("work", keys.EgressDeny, nil, nil, api.InboundLocked); err != nil {
 		t.Fatal(err)
 	}
+	// Its dry run says what it gets.
+	planned := func(from string) (p api.Plan) {
+		t.Helper()
+		if err := json.Unmarshal(v.call(http.MethodPost, "/v1/boxes", map[string]any{"from_box": from, "dry_run": true}, http.StatusOK), &p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	if p := planned("work"); p.Egress != keys.EgressDeny || p.Inbound != api.InboundLocked || p.Logins == nil || len(p.Logins) != 0 {
+		t.Errorf("planned egress %q, inbound %q, logins %v; want its source's deny, locked, none", p.Egress, p.Inbound, p.Logins)
+	}
 	v.call(http.MethodPost, "/v1/boxes", map[string]any{"id": "other", "from_box": "work"}, http.StatusCreated)
 	if egress, _, inbound := v.s.store.boxNetwork("other"); egress != keys.EgressDeny || inbound != api.InboundLocked {
 		t.Errorf("from_box has egress %q, inbound %q; want its source's deny, locked", egress, inbound)
@@ -183,6 +197,7 @@ func TestFromBoxKeepsItsSourcesLimits(t *testing.T) {
 	if !strings.Contains(string(body), "lacks") {
 		t.Errorf("granting a login the source lacks: %s", body)
 	}
+	v.call(http.MethodPost, "/v1/boxes", map[string]any{"from_box": "work", "credentials": []string{"claude"}, "dry_run": true}, http.StatusBadRequest)
 }
 
 // An environment's agents setting wins over yours in what's installed for it.

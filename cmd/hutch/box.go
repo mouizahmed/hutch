@@ -855,7 +855,7 @@ func printPlan(ctx context.Context, sess *yamux.Session, cfg *config.Config, p a
 		agentName = "command: " + agent.cmd
 	}
 	egress, domains := string(plan.Egress), plan.Domains
-	logins := strings.Join(p.Credentials, ", ")
+	logins := cmp.Or(strings.Join(plan.Logins, ", "), "none")
 	if plan.Isolated {
 		logins = "none (isolated)"
 	}
@@ -879,6 +879,9 @@ func printPlan(ctx context.Context, sess *yamux.Session, cfg *config.Config, p a
 		{"GitHub", cmp.Or(plan.GitHub, "none")},
 		{"Egress", egress},
 		{"Private targets", allow},
+	}
+	if plan.Inbound == api.InboundLocked {
+		rows = append(rows, [2]string{"Inbound", string(plan.Inbound)})
 	}
 	if p.FromBox != "" {
 		from := p.FromBox

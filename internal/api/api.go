@@ -273,12 +273,16 @@ type Plan struct {
 	// account it would use.
 	Profile string `json:"profile"`
 	GitHub  string `json:"github,omitempty"`
-	// An isolated environment's box gets no logins.
-	Isolated bool `json:"isolated,omitempty"`
+	// Logins are those the box would be granted. An isolated environment's box
+	// gets none.
+	Logins   []string `json:"logins"`
+	Isolated bool     `json:"isolated,omitempty"`
 	// Egress, Domains and Allow are the box's network policy.
 	Egress  keys.EgressMode `json:"egress"`
 	Domains []string        `json:"domains,omitempty"`
 	Allow   []string        `json:"allow,omitempty"`
+	// Inbound is set for a box made with another's Git work, which keeps its lock.
+	Inbound InboundMode `json:"inbound,omitempty"`
 }
 
 // ResizeParams changes a box's size; zero values keep what it has.

@@ -303,6 +303,7 @@ func TestEveryBoxIsMadeInOnePlace(t *testing.T) {
 					got = append(got, s)
 				}
 			}
+			named := map[ast.Node]bool{}
 			ast.Inspect(fn, func(n ast.Node) bool {
 				switch n := n.(type) {
 				case *ast.CallExpr:
@@ -313,13 +314,15 @@ func TestEveryBoxIsMadeInOnePlace(t *testing.T) {
 					if sel.Sel.Name == "startBox" {
 						site("calls startBox")
 					}
-					// The operations these name make no box themselves.
+					// To these it's the name of what is recorded.
 					if slices.Contains([]string{"asOp", "finish", "event"}, sel.Sel.Name) {
-						return false
+						for _, a := range n.Args {
+							named[a] = true
+						}
 					}
 				case *ast.AssignStmt, *ast.ReturnStmt, *ast.ValueSpec:
 				case *ast.SelectorExpr:
-					if pkg, ok := n.X.(*ast.Ident); ok && pkg.Name == "api" && (n.Sel.Name == "BoxBoot" || n.Sel.Name == "BoxFork") {
+					if pkg, ok := n.X.(*ast.Ident); ok && !named[n] && pkg.Name == "api" && (n.Sel.Name == "BoxBoot" || n.Sel.Name == "BoxFork") {
 						site(n.Sel.Name)
 					}
 				}

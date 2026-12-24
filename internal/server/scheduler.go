@@ -500,48 +500,39 @@ func (s *Server) boxPlan(ctx context.Context, params json.RawMessage, _ *rpc.Out
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
+	b := &newBox{}
+	var err error
 	if p.FromBox != "" {
-		source, err := s.liveBoxSource(p.FromBox)
-		if err != nil {
+		if b.source, err = s.liveBoxSource(p.FromBox); err != nil {
 			return nil, err
 		}
-		p.Environment = source.Environment
+		p.Environment = b.source.Environment
 	}
-	environment, err := s.resolveEnvironmentRef(p.Environment)
+	if p.Environment, err = s.resolveEnvironmentRef(p.Environment); err != nil {
+		return nil, err
+	}
+	b.ForkParams = p
+	unpin, err := s.newFromTemplate(b)
 	if err != nil {
 		return nil, err
 	}
-	p.Environment = environment
-	versions, err := s.store.templates(p.Environment)
-	if err != nil {
+	defer unpin()
+	// As its create would, so that it's refused what that would be.
+	if err := s.settle(ctx, b); err != nil {
 		return nil, err
 	}
-	if len(versions) == 0 {
-		return nil, errNoTemplate
-	}
-	v := versions[0]
+	v, e := b.version, b.env
 	src, err := s.store.box(v.Box)
 	if err != nil {
 		return nil, err
 	}
 	n := need{memMiB: v.MemMiB, vcpus: v.VCPUs, class: src.Class, strict: true, version: v.Box}
-	creds, err := s.grantsFor(ctx, p.Credentials, p.Profile, p.FromBox, p.Environment)
-	if err != nil {
+	plan := api.Plan{Profile: keys.GrantProfile(b.Credentials), Logins: append([]string{}, unqualifiedGrants(b.Credentials)...),
+		Template: fmt.Sprintf("v%d (recipe @ %s)", v.Version, commitsLabel(v.Commits)), Size: n.String(), Class: src.Class,
+		Isolated: e.Isolated, Egress: b.Egress, Domains: b.Domains, Allow: b.Allow, Inbound: b.Inbound}
+	if plan.GitHub, err = s.environmentLogin(e.ID, b.Credentials); err != nil {
 		return nil, err
 	}
-	plan := api.Plan{Profile: keys.GrantProfile(creds), Template: fmt.Sprintf("v%d (recipe @ %s)", v.Version, commitsLabel(v.Commits)), Size: n.String(), Class: src.Class}
-	if plan.GitHub, err = s.environmentLogin(p.Environment, creds); err != nil {
-		return nil, err
-	}
-	e, err := s.store.environment(p.Environment)
-	if err != nil {
-		return nil, err
-	}
-	want, allow, err := s.newNetwork(ctx, e, p.Egress, p.Domains)
-	if err != nil {
-		return nil, err
-	}
-	plan.Isolated, plan.Egress, plan.Domains, plan.Allow = e.Isolated, want.Mode, want.Domains, allow
 	if err := s.checkFits(n, p.Worker); err != nil {
 		return nil, err
 	}

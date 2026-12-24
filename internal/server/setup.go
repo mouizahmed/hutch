@@ -9,7 +9,6 @@ import (
 	"log"
 	"os"
 	"slices"
-	"sync"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/keys"
@@ -185,13 +184,9 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 	if err != nil {
 		return api.Box{}, nil, err
 	}
-	release = sync.OnceFunc(release)
-	defer release()
 	b, err := s.startBox(ctx, w, n)
-	// A fork of the default template may be resized, which needs the room back.
-	if n.row.disk == diskDefault {
-		release()
-	}
+	// From here the box counts for itself.
+	release()
 	if err != nil {
 		return b, w, err
 	}
@@ -204,7 +199,8 @@ func (s *Server) makeBox(ctx context.Context, n *newBox, stdout, stderr io.Write
 
 	setup := func() error { return s.setUpBox(ctx, w, n, &b, repos, work, stdout, stderr) }
 	if n.row.keep {
-		return b, w, setup()
+		err := setup()
+		return b, w, err
 	}
 	method := api.BoxFork
 	if n.row.disk == diskImage || n.row.disk == diskDefault {
@@ -382,8 +378,9 @@ func (s *Server) placeBox(ctx context.Context, n *newBox, stdout, stderr io.Writ
 	case n.row.disk == diskDefault:
 		n.Source, err = s.ensureDefaultTemplate(ctx, w, stdout)
 	case n.recipe != nil:
-		n.image, n.from, err = s.buildImage(ctx, w, n.env, *n.recipe, stdout, n.imageID)
-		step(stdout, "boot %s (%d vCPU, %d MiB)", n.ID, n.VCPUs, n.MemMiB)
+		if n.image, n.from, err = s.buildImage(ctx, w, n.env, *n.recipe, stdout, n.imageID); err == nil {
+			step(stdout, "boot %s (%d vCPU, %d MiB)", n.ID, n.VCPUs, n.MemMiB)
+		}
 	}
 	if err != nil {
 		release()

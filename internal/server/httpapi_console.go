@@ -780,6 +780,9 @@ func (s *Server) forkBoxFromReq(ctx context.Context, tok *api.APIToken, srcID st
 	if _, err := parseTokenTTL(req.TTL); err != nil {
 		return api.Box{}, http.StatusBadRequest, err
 	}
+	if req.VCPUs < 0 || req.MemMiB < 0 {
+		return api.Box{}, http.StatusBadRequest, errors.New("vcpus and mem_mib can't be negative")
+	}
 	if req.From != "" && req.From != "now" && req.From != "snapshot" {
 		return api.Box{}, http.StatusBadRequest, fmt.Errorf("copy which state: now or snapshot, not %q", req.From)
 	}

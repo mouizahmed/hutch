@@ -633,6 +633,27 @@ func (req createBoxHTTPRequest) forkSource(s *Server) string {
 	return ""
 }
 
+// createLogins is requestLogins for a box of an environment. Unasked, one with
+// another's Git work takes that box's logins, not the template's.
+func (s *Server) createLogins(tok *api.APIToken, req createBoxHTTPRequest) ([]string, int, error) {
+	logins, status, err := s.requestLogins(tok, req.Credentials, req.forkSource(s))
+	if err == nil && req.FromBox != "" && req.Credentials == nil && tok.HasScope("admin") {
+		logins = nil
+	}
+	return logins, status, err
+}
+
+// checkFrom refuses what a copy can't be asked for, and what only one can.
+func (req createBoxHTTPRequest) checkFrom() error {
+	switch {
+	case req.From == "" && req.FromState != "":
+		return errors.New("from_state goes with from")
+	case req.From != "" && (req.Environment != "" || req.Image != "" || req.DiskBytes != 0):
+		return errors.New("from copies a box as it is: it can't be combined with environment, image or disk_bytes")
+	}
+	return nil
+}
+
 // requestLogins defaults non-admin tokens to no logins, and requires logins
 // scope for explicit grants. Admins keep all logins (the source's for a fork).
 // A fork cannot widen or narrow its source's grants.
@@ -727,11 +748,11 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 	if req.Environment != "" && len(tok.Boxes) > 0 {
 		return api.Box{}, http.StatusForbidden, errors.New("forbidden: a token limited to some boxes can't start environment boxes, which hold the environment's secrets")
 	}
+	if err := req.checkFrom(); err != nil {
+		return api.Box{}, http.StatusBadRequest, err
+	}
 	// A copy is fork's, with its options.
 	if req.From != "" {
-		if req.Environment != "" || req.Image != "" || req.DiskBytes != 0 {
-			return api.Box{}, http.StatusBadRequest, errors.New("from copies a box as it is: it can't be combined with environment, image or disk_bytes")
-		}
 		b, status, err := s.forkBoxFromReq(ctx, tok, req.From, forkHTTPRequest{Name: id, Branch: req.Branch, Worker: req.Worker, From: req.FromState,
 			VCPUs: req.VCPUs, MemMiB: req.MemMiB, Egress: req.Egress, Domains: req.Domains, Credentials: req.Credentials, Profile: req.Profile, TTL: req.TTL})
 		if err != nil {
@@ -744,14 +765,9 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 		return api.Box{}, http.StatusBadRequest, err
 	}
 	if req.Environment != "" || req.FromBox != "" {
-		logins, status, err := s.requestLogins(tok, req.Credentials, req.forkSource(s))
+		logins, status, err := s.createLogins(tok, req)
 		if err != nil {
 			return api.Box{}, status, err
-		}
-		// Unasked, a box with another's Git work takes that box's logins, not
-		// the template's.
-		if req.FromBox != "" && req.Credentials == nil && tok.HasScope("admin") {
-			logins = nil
 		}
 		raw, err := json.Marshal(api.ForkParams{
 			ID:           id,
