@@ -625,6 +625,12 @@ func (s *Server) httpBoxNetworkPatch(w http.ResponseWriter, r *http.Request, _ *
 	if mode == "" {
 		mode = keys.EgressOpen
 	}
+	if req.Egress != nil || req.Domains != nil {
+		if err := mayChange(r.Context(), keys.EgressPolicy{Mode: curEgress, Domains: curDomains}, keys.EgressPolicy{Mode: mode, Domains: normDomains}); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
 	nextInbound := curInbound
 	if req.Inbound != nil {
 		if nextInbound, err = api.ParseInboundMode(*req.Inbound); err != nil {

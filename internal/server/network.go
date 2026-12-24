@@ -14,10 +14,10 @@ import (
 )
 
 // noAdminKey marks a request whose API token lacks admin: it can't give a box
-// a looser network than it would get on its own.
+// a looser network than it has or would get on its own.
 type noAdminKey struct{}
 
-var errLooserNetwork = rpc.Errorf(rpc.Forbidden, "forbidden: a token without admin can ask for a stricter network than the box would get, not a looser one")
+var errLooserNetwork = rpc.Errorf(rpc.Forbidden, "forbidden: a token without admin can only make a box's network stricter, not looser")
 
 // copyNetwork gives p, a copy of box src, its network policy. Unasked, that's
 // src's, and no looser than its environment e (zero outside one) is now,
@@ -132,13 +132,18 @@ func askedNetwork(ctx context.Context, have keys.EgressPolicy, egress keys.Egres
 	if want.Mode, want.Domains, err = validateEgressRequest(string(want.Mode), want.Domains); err != nil {
 		return want, rpc.Errorf(rpc.Invalid, "%v", err)
 	}
-	if want.Mode != keys.EgressAllowlist {
-		want.Domains = nil // only an allowlist uses them
+	if want.Mode != keys.EgressAllowlist && len(want.Domains) > 0 {
+		return want, rpc.Errorf(rpc.Invalid, "domains limit a box only with egress \"allowlist\", and this one would be %q", want.Mode)
 	}
+	return want, mayChange(ctx, have, want)
+}
+
+// mayChange refuses a request without admin that makes a policy looser.
+func mayChange(ctx context.Context, have, want keys.EgressPolicy) error {
 	if limited, _ := ctx.Value(noAdminKey{}).(bool); limited && !within(want, have) {
-		return want, errLooserNetwork
+		return errLooserNetwork
 	}
-	return want, nil
+	return nil
 }
 
 // environmentNetwork is what environment e asks of its boxes now: the policy,

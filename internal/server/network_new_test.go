@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -135,6 +136,9 @@ func TestNewBoxNetworkRequests(t *testing.T) {
 		{admin, denies, "open", nil, 201, keys.EgressOpen},
 		{writer, isolated, "open", nil, 403, ""},
 		{admin, isolated, "open", nil, 201, keys.EgressOpen},
+		// Domains that would limit nothing are refused, not dropped.
+		{writer, open, "", []string{"go.dev"}, 400, ""},
+		{admin, open, "open", []string{"go.dev"}, 400, ""},
 	} {
 		id := "r" + string(rune('a'+i))
 		body := map[string]any{"id": id, "environment": tc.env, "egress": tc.egress, "credentials": []string{}}
@@ -155,6 +159,35 @@ func TestNewBoxNetworkRequests(t *testing.T) {
 	e.settings(t, "[grants.\"env_bad\"]\nnetwork.allow = [\"nonsense\"]\n")
 	if _, err := e.s.boxFork(context.Background(), mustJSON(api.ForkParams{ID: "bad-1", Environment: bad}), nil); err == nil {
 		t.Error("a box was made with a network.allow entry that isn't host:port")
+	}
+}
+
+// Changing a box's network follows the same rule: a token without admin can't
+// make a blocked box and then open it.
+func TestNetworkChangeNeedsAdminToLoosen(t *testing.T) {
+	e := newCopyEnv(t)
+	e.source(t, "denied", "", keys.EgressDeny)
+	e.source(t, "listed", "", keys.EgressAllowlist, "npmjs.org", "go.dev")
+	writer, admin := e.writer.Secret, e.admin.Secret
+	for i, tc := range []struct {
+		secret, box, body string
+		code              int
+		want              string
+	}{
+		{writer, "denied", `{"egress":"open"}`, 403, "deny []"},
+		{writer, "denied", `{"egress":"allowlist","domains":["go.dev"]}`, 403, "deny []"},
+		{writer, "denied", `{"inbound":"locked"}`, 200, "deny []"},
+		{writer, "listed", `{"domains":["go.dev","example.com"]}`, 403, "allowlist [npmjs.org go.dev]"},
+		{writer, "listed", `{"domains":["go.dev"]}`, 200, "allowlist [go.dev]"},
+		{writer, "listed", `{"egress":"deny"}`, 200, "deny []"},
+		{admin, "listed", `{"egress":"open"}`, 200, "open []"},
+	} {
+		res := doHTTPJSON(t, http.MethodPatch, e.url+"/v1/boxes/"+tc.box+"/network", tc.secret, json.RawMessage(tc.body))
+		res.Body.Close()
+		egress, domains, _ := e.s.store.boxNetwork(tc.box)
+		if got := fmt.Sprintf("%s %v", egress, domains); res.StatusCode != tc.code || got != tc.want {
+			t.Errorf("%d: %s %s = %d, now %s; want %d, %s", i, tc.box, tc.body, res.StatusCode, got, tc.code, tc.want)
+		}
 	}
 }
 
