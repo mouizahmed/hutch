@@ -162,7 +162,7 @@ checkout is unchanged.`,
 						memMiB = int(cfg.Size("size.memory") >> 20)
 					}
 				}
-				p := api.BootParams{ID: name, Image: image, VCPUs: cpus, MemMiB: memMiB, DiskBytes: cfg.Size("disk.size"), Idle: idle, Allow: cfg.List("network.allow"), Egress: keys.EgressMode(cfg.String("network.egress")), Domains: cfg.List("network.domains"), Worker: on,
+				p := api.BootParams{ID: name, Image: image, VCPUs: cpus, MemMiB: memMiB, DiskBytes: cfg.Size("disk.size"), Idle: idle, Allow: cfg.List("network.allow"), Egress: askedEgress(cfg), Domains: cfg.List("network.domains"), Worker: on,
 					Credentials: append([]string{}, cfg.List("credentials")...), // never null: an empty list grants none
 					Profile:     profile, Agents: true, TTL: ttl}
 				// Shows building the machine's default template, when a box waits for it.
@@ -176,7 +176,7 @@ checkout is unchanged.`,
 				}
 			} else if from == "" {
 				p := api.ForkParams{FromBox: fromBox, ID: name, Idle: idle, Credentials: cfg.List("credentials"), Profile: profile,
-					Allow: cfg.List("network.allow"), Egress: keys.EgressMode(cfg.String("network.egress")), Domains: cfg.List("network.domains"), Worker: on, TTL: ttl}
+					Allow: cfg.List("network.allow"), Egress: askedEgress(cfg), Domains: cfg.List("network.domains"), Worker: on, TTL: ttl}
 				if fromBox == "" && repo != nil {
 					p.Environment, p.Path, p.Base = repo.ID, laptopPath(repo.Root), cfg.String("base")
 				}
@@ -190,7 +190,7 @@ checkout is unchanged.`,
 					return err
 				}
 			} else {
-				if err := callOperation(ctx, sess, api.BoxFork, api.ForkParams{Source: from, ID: name, Idle: idle, Credentials: cfg.List("credentials"), Profile: profile, Allow: cfg.List("network.allow"), Egress: keys.EgressMode(cfg.String("network.egress")), Domains: cfg.List("network.domains"), Worker: on, TTL: ttl}, &b, io.Discard, io.Discard); err != nil {
+				if err := callOperation(ctx, sess, api.BoxFork, api.ForkParams{Source: from, ID: name, Idle: idle, Credentials: cfg.List("credentials"), Profile: profile, Allow: cfg.List("network.allow"), Egress: askedEgress(cfg), Domains: cfg.List("network.domains"), Worker: on, TTL: ttl}, &b, io.Discard, io.Discard); err != nil {
 					return err
 				}
 			}
@@ -926,4 +926,15 @@ func execWithInput(ctx context.Context, sess *yamux.Session, p api.ExecParams, i
 			return 0, errors.New(r.Error)
 		}
 	}
+}
+
+// askedEgress is the egress mode to ask for. "open" goes unsaid unless the
+// repository or a flag says it, so an isolated environment keeps its own.
+func askedEgress(cfg *config.Config) keys.EgressMode {
+	set, _ := cfg.Get("network.egress")
+	mode := keys.EgressMode(cfg.String("network.egress"))
+	if mode == keys.EgressOpen && set.Layer < config.Environment {
+		return ""
+	}
+	return mode
 }

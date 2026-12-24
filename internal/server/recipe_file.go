@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -13,24 +14,39 @@ import (
 	"sync"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/config"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// Recipe files read and written on GitHub, so an environment's setup can be changed
-// without a checkout. The repository stays their only home: nothing is kept here.
+// Recipe files read and written without a checkout: in the repository's .hutch/ on
+// GitHub, or here for environments whose recipe_source is "hutch". The two are
+// never merged.
 
 const maxRecipeFileBytes = 256 << 10
+
+// recipeDir is where a box built from a recipe kept here has its files, out of
+// /workspace and its Git status.
+const recipeDir = "/var/lib/hutch/recipe"
+
+// recipeScript is the recipe file name in a box, from /workspace.
+func recipeScript(source, name string) string {
+	if source == api.RecipeHutch {
+		return recipeDir + "/" + name
+	}
+	return ".hutch/" + name
+}
 
 // recipeFiles are the files in .hutch/ that make a recipe.
 var recipeFiles = []string{"Dockerfile", "services", "on-create.sh", "verify.sh", "hutch.toml"}
 
 type recipeFileHTTPResponse struct {
-	Repo    string `json:"repo"`
+	Source  string `json:"source" doc:"hutch or repo: where the file is kept"`
+	Repo    string `json:"repo,omitempty"`
 	Path    string `json:"path" doc:"The file's name in .hutch/"`
-	Branch  string `json:"branch" doc:"The branch it was read from"`
+	Branch  string `json:"branch,omitempty" doc:"The branch it was read from"`
 	Text    string `json:"text" doc:"Empty when the file isn't there"`
 	SHA     string `json:"sha" doc:"The version read, to send back when saving; empty when the file isn't there"`
-	Account string `json:"account" doc:"The GitHub account it was read as"`
+	Account string `json:"account,omitempty" doc:"The GitHub account it was read as"`
 	CanPush bool   `json:"can_push" doc:"Whether that account can save it"`
 }
 
@@ -45,8 +61,10 @@ type recipeFileHTTPRequest struct {
 }
 
 type recipeSavedHTTPResponse struct {
-	Branch      string `json:"branch" doc:"The branch the commit is on, which a template can be built from"`
-	Commit      string `json:"commit"`
+	Source      string `json:"source" doc:"hutch or repo: where the file was saved"`
+	SHA         string `json:"sha,omitempty" doc:"The new version, for a file kept by Hutch"`
+	Branch      string `json:"branch,omitempty" doc:"The branch the commit is on, which a template can be built from"`
+	Commit      string `json:"commit,omitempty"`
 	PullRequest string `json:"pull_request,omitempty"`
 	Note        string `json:"note,omitempty" doc:"Why there's no pull request, when the commit was pushed but opening one failed"`
 }
@@ -145,7 +163,7 @@ func recipeTarget(repo, path string) (environment string, err error) {
 
 func (r githubRepoAs) recipeFile(ctx context.Context, environment, path, branch string) (recipeFileHTTPResponse, error) {
 	token := r.account.Secret.Real
-	out := recipeFileHTTPResponse{Repo: environment, Path: path, Branch: branch, Account: r.account.Login, CanPush: r.access == accessPush}
+	out := recipeFileHTTPResponse{Source: api.RecipeRepo, Repo: environment, Path: path, Branch: branch, Account: r.account.Login, CanPush: r.access == accessPush}
 	if branch == "" {
 		out.Branch = r.branch
 	} else if _, err := r.head(ctx, branch); err != nil {
@@ -197,7 +215,7 @@ func escapeBranch(branch string) string {
 // saveRecipeFile commits one file of .hutch/, on a new branch with a pull
 // request unless p.Direct.
 func (s *Server) saveRecipeFile(ctx context.Context, p recipeFileHTTPRequest) (recipeSavedHTTPResponse, error) {
-	var out recipeSavedHTTPResponse
+	out := recipeSavedHTTPResponse{Source: api.RecipeRepo}
 	environment, err := recipeTarget(p.Repo, p.Path)
 	if err != nil {
 		return out, err
@@ -350,15 +368,44 @@ func (s *Server) httpRecipeFileSave(w http.ResponseWriter, r *http.Request, _ *a
 	writeResult(w, http.StatusOK, out, err)
 }
 
-// httpEnvironmentRecipeFile reads a recipe file of an environment's repository.
+// checkRecipeContent checks a recipe file that Hutch is to keep.
+func checkRecipeContent(name, text string) error {
+	if !slices.Contains(recipeFiles, name) {
+		return rpc.Errorf(rpc.Invalid, "path must be one of %s", strings.Join(recipeFiles, ", "))
+	}
+	if strings.TrimSpace(text) == "" {
+		return rpc.Errorf(rpc.Invalid, "%s is empty", name)
+	}
+	if len(text) > maxRecipeFileBytes {
+		return rpc.Errorf(rpc.Invalid, "%s is over %d KB", name, maxRecipeFileBytes>>10)
+	}
+	if name == "hutch.toml" {
+		if _, err := config.Parse(config.Environment, name, []byte(text)); err != nil {
+			return rpc.Errorf(rpc.Invalid, "%v", err)
+		}
+	}
+	return nil
+}
+
+// httpEnvironmentRecipeFile reads a recipe file of an environment.
 func (s *Server) httpEnvironmentRecipeFile(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
 	e, ok := s.pathEnvironment(w, r, tok)
 	if !ok {
 		return
 	}
 	q := r.URL.Query()
-	out, err := s.readRecipeFile(r.Context(), e.RootRepo(), q.Get("path"), strings.TrimSpace(q.Get("branch")), e.GitHub)
-	writeResult(w, http.StatusOK, out, err)
+	name := q.Get("path")
+	if e.RecipeSource != api.RecipeHutch {
+		out, err := s.readRecipeFile(r.Context(), e.RootRepo(), name, strings.TrimSpace(q.Get("branch")), e.GitHub)
+		writeResult(w, http.StatusOK, out, err)
+		return
+	}
+	if !slices.Contains(recipeFiles, name) {
+		writeJSONError(w, http.StatusBadRequest, "path must be one of "+strings.Join(recipeFiles, ", "))
+		return
+	}
+	content, digest, err := s.store.getRecipeFile(e.ID, name)
+	writeResult(w, http.StatusOK, recipeFileHTTPResponse{Source: api.RecipeHutch, Path: name, Text: string(content), SHA: digest, CanPush: true}, err)
 }
 
 func (s *Server) httpEnvironmentRecipeFileSave(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
@@ -371,7 +418,194 @@ func (s *Server) httpEnvironmentRecipeFileSave(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	req.Repo, req.GitHub = e.RootRepo(), cmp.Or(req.GitHub, e.GitHub)
-	out, err := s.saveRecipeFile(r.Context(), req)
+	out, err := func() (recipeSavedHTTPResponse, error) {
+		defer s.environmentEdit.lock(e.ID)()
+		e, err := s.store.environment(e.ID)
+		if err != nil {
+			return recipeSavedHTTPResponse{}, err
+		}
+		if e.RecipeSource != api.RecipeHutch {
+			req.Repo, req.GitHub = e.RootRepo(), cmp.Or(req.GitHub, e.GitHub)
+			return s.saveRecipeFile(r.Context(), req)
+		}
+		out := recipeSavedHTTPResponse{Source: api.RecipeHutch}
+		if err := checkRecipeContent(req.Path, req.Text); err != nil {
+			return out, err
+		}
+		out.SHA, err = s.store.putRecipeFile(e.ID, req.Path, []byte(req.Text), req.SHA)
+		return out, err
+	}()
 	writeResult(w, http.StatusOK, out, err)
+}
+
+func (s *Server) httpEnvironmentRecipeFileDelete(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	e, ok := s.pathEnvironment(w, r, tok)
+	if !ok {
+		return
+	}
+	err := func() error {
+		defer s.environmentEdit.lock(e.ID)()
+		e, err := s.store.environment(e.ID)
+		if err != nil {
+			return err
+		}
+		if e.RecipeSource != api.RecipeHutch {
+			return rpc.Errorf(rpc.Invalid, "%s keeps its recipe in its repository: delete the file there", e.Slug)
+		}
+		return s.store.deleteRecipeFile(e.ID, r.URL.Query().Get("path"))
+	}()
+	writeResult(w, http.StatusOK, deletedHTTPResponse{Deleted: true}, err)
+}
+
+type environmentRecipeSourceHTTPResponse struct {
+	Source        string   `json:"source" doc:"hutch or repo"`
+	Files         []string `json:"files" doc:"The recipe files where the source keeps them"`
+	RepoHasRecipe bool     `json:"repo_has_recipe" doc:"For source hutch: the repository at . has a .hutch/ recipe too, which is ignored"`
+}
+
+// repoRecipe is the recipe files in the repository an environment has at ".", as
+// far as GitHub can be asked.
+func (s *Server) repoRecipe(ctx context.Context, e api.Environment, login string) []string {
+	root := e.RootRepo()
+	if root == "" {
+		return nil
+	}
+	files, err := s.recipeOnGitHub(ctx, root, rootRef(e), login)
+	if err != nil {
+		return nil
+	}
+	return files
+}
+
+func (s *Server) httpEnvironmentRecipeInfo(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	e, ok := s.pathEnvironment(w, r, tok)
+	if !ok {
+		return
+	}
+	out := environmentRecipeSourceHTTPResponse{Source: e.RecipeSource}
+	var err error
+	if e.RecipeSource == api.RecipeHutch {
+		out.Files, err = s.store.listRecipeFiles(e.ID)
+		out.RepoHasRecipe = len(s.repoRecipe(r.Context(), e, e.GitHub)) > 0
+	} else {
+		out.Files = s.repoRecipe(r.Context(), e, e.GitHub)
+	}
+	if out.Files == nil {
+		out.Files = []string{}
+	}
+	writeResult(w, http.StatusOK, out, err)
+}
+
+type recipePromoteHTTPRequest struct {
+	Direct bool   `json:"direct,omitempty" doc:"Commit to the branch itself rather than open a pull request"`
+	Branch string `json:"branch,omitempty" doc:"The branch to change; the default branch without it"`
+}
+
+type recipePromoteHTTPResponse struct {
+	Branch      string          `json:"branch" doc:"The branch the commit is on"`
+	Commit      string          `json:"commit"`
+	PullRequest string          `json:"pull_request,omitempty"`
+	Note        string          `json:"note,omitempty" doc:"Why there's no pull request, when the commit was pushed but opening one failed"`
+	Environment api.Environment `json:"environment"`
+}
+
+func (s *Server) httpEnvironmentRecipePromote(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
+	req, err := decodeBody[recipePromoteHTTPRequest](r, true)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	e, ok := s.pathEnvironment(w, r, tok)
+	if !ok {
+		return
+	}
+	out, err := s.promoteRecipe(r.Context(), e.ID, req)
+	writeResult(w, http.StatusOK, out, err)
+}
+
+// promoteRecipe commits the recipe kept here to the root repository's .hutch/ in
+// one commit and makes the repository the environment's recipe source.
+func (s *Server) promoteRecipe(ctx context.Context, id string, req recipePromoteHTTPRequest) (recipePromoteHTTPResponse, error) {
+	var out recipePromoteHTTPResponse
+	defer s.environmentEdit.lock(id)()
+	e, err := s.store.environment(id)
+	if err != nil {
+		return out, err
+	}
+	if e.RecipeSource != api.RecipeHutch {
+		return out, rpc.Errorf(rpc.Invalid, "%s already keeps its recipe in its repository", e.Slug)
+	}
+	if e.RootRepo() == "" {
+		return out, rpc.Errorf(rpc.Invalid, "%s has no repository at %q to keep a recipe in", e.Slug, api.RootPath)
+	}
+	files, _, err := s.store.allRecipeFiles(e.ID)
+	if err != nil {
+		return out, err
+	}
+	if len(files) == 0 {
+		return out, rpc.Errorf(rpc.Invalid, "%s has no recipe files to commit", e.Slug)
+	}
+	r, err := s.reachRepo(ctx, e.RootRepo(), e.GitHub)
+	if err != nil {
+		return out, err
+	}
+	if r.access != accessPush {
+		return out, rpc.Errorf(rpc.Forbidden, "the GitHub account %s can't push to %s", r.account.Login, e.RootRepo())
+	}
+	base := cmp.Or(strings.TrimSpace(req.Branch), r.branch)
+	head, err := r.head(ctx, base)
+	if err != nil {
+		return out, err
+	}
+	token := r.account.Secret.Real
+	var parent struct {
+		Tree struct {
+			SHA string `json:"sha"`
+		} `json:"tree"`
+	}
+	if _, _, err := githubGet(ctx, token, r.path+"/git/commits/"+head, &parent); err != nil {
+		return out, err
+	}
+	var entries []map[string]string
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		entries = append(entries, map[string]string{"path": ".hutch/" + name, "mode": "100644", "type": "blob", "content": string(files[name])})
+	}
+	var tree, commit struct {
+		SHA string `json:"sha"`
+	}
+	if _, err := githubSend(ctx, token, http.MethodPost, r.path+"/git/trees", map[string]any{"base_tree": parent.Tree.SHA, "tree": entries}, &tree); err != nil {
+		return out, fmt.Errorf("commit .hutch/: %w", err)
+	}
+	const title = "Add the .hutch/ recipe"
+	body := map[string]any{"message": title, "tree": tree.SHA, "parents": []string{head}}
+	if a := r.account; a.GitName != "" && a.GitEmail != "" {
+		body["committer"] = map[string]string{"name": a.GitName, "email": a.GitEmail}
+	}
+	if _, err := githubSend(ctx, token, http.MethodPost, r.path+"/git/commits", body, &commit); err != nil {
+		return out, fmt.Errorf("commit .hutch/: %w", err)
+	}
+	out.Branch, out.Commit = base, commit.SHA
+	if req.Direct {
+		if _, err := githubSend(ctx, token, http.MethodPatch, r.path+"/git/refs/heads/"+escapeBranch(base), map[string]any{"sha": commit.SHA}, nil); err != nil {
+			return out, rpc.Errorf(rpc.Conflict, "GitHub refused the commit to %s, which may have changed or be protected: %v", base, err)
+		}
+	} else {
+		out.Branch = "hutch/setup-" + randomHex(4)
+		if _, err := githubSend(ctx, token, http.MethodPost, r.path+"/git/refs", map[string]string{"ref": "refs/heads/" + out.Branch, "sha": commit.SHA}, nil); err != nil {
+			return out, fmt.Errorf("create the branch %s: %w", out.Branch, err)
+		}
+		var pr struct {
+			URL string `json:"html_url"`
+		}
+		if _, err := githubSend(ctx, token, http.MethodPost, r.path+"/pulls", map[string]string{"title": title, "head": out.Branch, "base": base}, &pr); err != nil {
+			out.Note = fmt.Sprintf("pushed to %s, but its pull request couldn't be opened: %v", out.Branch, err)
+		}
+		out.PullRequest = pr.URL
+	}
+	e.RecipeSource = api.RecipeRepo
+	if err := s.store.updateEnvironment(e); err != nil {
+		return out, err
+	}
+	out.Environment, err = s.environment(e.ID)
+	return out, err
 }

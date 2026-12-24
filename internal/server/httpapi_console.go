@@ -649,22 +649,8 @@ func (s *Server) httpBoxNetworkPatch(w http.ResponseWriter, r *http.Request, _ *
 		}
 	}
 
-	applied := "on_wake"
-	if b.State == api.BoxRunning {
-		if wk, err := s.workerFor(id); err == nil {
-			var updated api.Box
-			if err := rpc.Call(r.Context(), wk.sess, api.BoxNetwork, api.NetworkParams{
-				ID:      id,
-				Egress:  mode,
-				Domains: normDomains,
-			}, &updated); err != nil {
-				writeErr(w, err)
-				return
-			}
-			applied = "live"
-		}
-	}
-	if err := s.store.setBoxNetwork(id, mode, normDomains, nextInbound); err != nil {
+	applied, err := s.applyBoxNetwork(r.Context(), b, mode, normDomains, nextInbound)
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -673,6 +659,22 @@ func (s *Server) httpBoxNetworkPatch(w http.ResponseWriter, r *http.Request, _ *
 	}
 	writeJSON(w, http.StatusOK, networkHTTPResponse{ID: id, Egress: mode, Domains: normDomains, Inbound: nextInbound,
 		Source: map[string]string{"egress": "box", "domains": "box", "inbound": "box"}, LoginsHosts: s.grantedLoginHosts(id), Applied: applied})
+}
+
+// applyBoxNetwork sets a box's network policy, live on a running box and else
+// for its next wake.
+func (s *Server) applyBoxNetwork(ctx context.Context, b api.Box, mode keys.EgressMode, domains []string, inbound api.InboundMode) (applied string, err error) {
+	applied = "on_wake"
+	if b.State == api.BoxRunning {
+		if wk, err := s.workerFor(b.ID); err == nil {
+			var updated api.Box
+			if err := rpc.Call(ctx, wk.sess, api.BoxNetwork, api.NetworkParams{ID: b.ID, Egress: mode, Domains: domains}, &updated); err != nil {
+				return "", err
+			}
+			applied = "live"
+		}
+	}
+	return applied, s.store.setBoxNetwork(b.ID, mode, domains, inbound)
 }
 
 // ── Fork (`POST /v1/boxes/{id}/fork`) ───────────────────────────────────────
@@ -812,6 +814,10 @@ func (s *Server) forkBoxFromReq(ctx context.Context, tok *api.APIToken, srcID st
 		return api.Box{}, 0, err
 	}
 	forked := res.(api.Box)
+	if egressMode == "" && len(domains) == 0 {
+		// Keep what the fork took from an isolated environment.
+		egressMode, domains, _ = s.store.boxNetwork(forked.ID)
+	}
 	if egressMode != "" || len(domains) > 0 || inbound != "" {
 		_ = s.store.setBoxNetwork(forked.ID, egressMode, domains, inbound)
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,11 +13,13 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -90,7 +93,7 @@ func TestHTTPEnvironmentRepos(t *testing.T) {
 		t.Fatal(err)
 	}
 	e = call(http.MethodPost, base, map[string]any{"repo": "github.com/acme/private"}, http.StatusOK)
-	if len(e.Repos) != 2 || e.Repos[1].Path != "private" || e.ConfigVersion != 3 {
+	if len(e.Repos) != 2 || e.Repos[1].Path != "private" || e.ConfigVersion != 4 {
 		t.Fatalf("after second add = %+v", e)
 	}
 	// Bob can't see all of them now.
@@ -126,7 +129,7 @@ func TestHTTPEnvironmentRepos(t *testing.T) {
 	call(http.MethodPut, base, map[string]any{"repos": []map[string]any{{"repo": "github.com/acme/app", "path": "web"}}}, http.StatusBadRequest)
 	call(http.MethodPatch, "/v1/environments/multi", map[string]any{"recipe_source": "hutch"}, http.StatusOK)
 	e = call(http.MethodDelete, base+"?path=.", nil, http.StatusOK)
-	if len(e.Repos) != 1 || e.Repos[0].Path != "private" || e.ConfigVersion != 6 {
+	if len(e.Repos) != 1 || e.Repos[0].Path != "private" || e.ConfigVersion != 7 {
 		t.Fatalf("after delete = %+v", e)
 	}
 	call(http.MethodDelete, base+"?path=nope", nil, http.StatusNotFound)
@@ -170,12 +173,31 @@ type repoVM struct {
 	t               *testing.T
 	s               *Server
 	tmp, url, token string
+
+	mu       sync.Mutex
+	services []string // the services installs asked for
+	wrote    map[string][]string
+	egress   map[string]keys.EgressMode // as booted, forked or changed
+	idents   map[string]string          // the git name and email each box was last given
+}
+
+// saw reports whether a file ending in suffix was written into box.
+func (v *repoVM) saw(box, suffix string) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return slices.ContainsFunc(v.wrote[box], func(p string) bool { return strings.HasSuffix(p, suffix) })
+}
+
+func (v *repoVM) network(box string, mode keys.EgressMode) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.egress[box] = mode
 }
 
 func newRepoVM(t *testing.T, names ...string) *repoVM {
 	t.Helper()
 	tmp := t.TempDir()
-	v := &repoVM{t: t, tmp: tmp}
+	v := &repoVM{t: t, tmp: tmp, wrote: map[string][]string{}, egress: map[string]keys.EgressMode{}, idents: map[string]string{}}
 	cfg := filepath.Join(tmp, "gitconfig")
 	if err := os.WriteFile(cfg, []byte("[url \""+tmp+"/origins/\"]\n\tinsteadOf = https://github.com/\n[user]\n\tname = dev\n\temail = dev@box\n[init]\n\tdefaultBranch = main\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -199,13 +221,22 @@ func newRepoVM(t *testing.T, names ...string) *repoVM {
 		}),
 		api.BoxGuestVersion: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return guestproto.Version, nil },
 		api.BoxBoot: rpc.Typed(func(_ context.Context, p api.BootParams, _ *rpc.Out) (any, error) {
+			v.network(p.ID, p.Egress)
 			return api.Box{ID: p.ID, State: api.BoxRunning, VCPUs: p.VCPUs, MemMiB: p.MemMiB, Created: time.Now().UTC()}, os.MkdirAll(v.ws(p.ID), 0o755)
 		}),
 		api.BoxExec: rpc.Typed(v.exec),
 		api.BoxFiles: rpc.Typed(func(_ context.Context, p api.FilesParams, _ *rpc.Out) (any, error) {
 			for _, f := range p.Files.Files {
+				v.mu.Lock()
+				v.wrote[p.ID] = append(v.wrote[p.ID], f.Path)
+				v.mu.Unlock()
+				to := ""
 				if rel, ok := strings.CutPrefix(f.Path, workspace+"/"); ok {
-					to := filepath.Join(v.ws(p.ID), rel)
+					to = filepath.Join(v.ws(p.ID), rel)
+				} else if rel, ok := strings.CutPrefix(f.Path, recipeDir+"/"); ok && p.Files.User == "root" && f.Mode == 0o644 {
+					to = filepath.Join(v.recipeDir(p.ID), rel)
+				}
+				if to != "" {
 					if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
 						return nil, err
 					}
@@ -226,6 +257,9 @@ func newRepoVM(t *testing.T, names ...string) *repoVM {
 			if err == nil {
 				err = os.Rename(v.ws(p.ID), v.ws(p.NewID))
 			}
+			if _, e := os.Stat(v.recipeDir(p.ID)); err == nil && e == nil {
+				err = os.Rename(v.recipeDir(p.ID), v.recipeDir(p.NewID))
+			}
 			b.ID, b.State = p.NewID, api.BoxAsleep
 			return b, err
 		}),
@@ -234,10 +268,21 @@ func newRepoVM(t *testing.T, names ...string) *repoVM {
 			if err != nil {
 				t.Errorf("cp: %s", out)
 			}
+			if _, e := os.Stat(v.recipeDir(p.Source)); err == nil && e == nil {
+				out, err = exec.Command("cp", "-a", v.recipeDir(p.Source), v.recipeDir(p.ID)).CombinedOutput()
+				if err != nil {
+					t.Errorf("cp: %s", out)
+				}
+			}
+			v.network(p.ID, p.Egress)
 			return api.Box{ID: p.ID, State: api.BoxRunning, VCPUs: 1, MemMiB: 1024, Created: time.Now().UTC()}, err
 		}),
+		api.BoxNetwork: rpc.Typed(func(_ context.Context, p api.NetworkParams, _ *rpc.Out) (any, error) {
+			v.network(p.ID, p.Egress)
+			return api.Box{ID: p.ID}, nil
+		}),
 		api.BoxRm: rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) {
-			return nil, os.RemoveAll(v.ws(p.ID))
+			return nil, errors.Join(os.RemoveAll(v.ws(p.ID)), os.RemoveAll(v.recipeDir(p.ID)))
 		}),
 	}, nil)
 	admin, err := s.createToken(api.TokenCreateParams{Name: "admin"})
@@ -250,7 +295,8 @@ func newRepoVM(t *testing.T, names ...string) *repoVM {
 	return v
 }
 
-func (v *repoVM) ws(box string) string { return filepath.Join(v.tmp, "box-"+box) }
+func (v *repoVM) ws(box string) string        { return filepath.Join(v.tmp, "box-"+box) }
+func (v *repoVM) recipeDir(box string) string { return filepath.Join(v.tmp, "recipe-"+box) }
 func (v *repoVM) origin(name string) string {
 	return filepath.Join(v.tmp, "origins", "acme", name+".git")
 }
@@ -274,6 +320,18 @@ func (v *repoVM) push(name, file, content string) string {
 }
 
 func (v *repoVM) exec(ctx context.Context, p api.ExecParams, out *rpc.Out) (any, error) {
+	// Never run here: installing services signals PID 1.
+	if strings.Contains(strings.Join(p.Argv, " "), guestproto.ServicesPath) {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		v.services = append(v.services, p.Argv[len(p.Argv)-1])
+		return rpc.ExitCode(0), nil
+	}
+	if len(p.Argv) == 9 && p.Argv[2] == githubScript {
+		v.mu.Lock()
+		v.idents[p.ID] = p.Argv[5] + p.Argv[6]
+		v.mu.Unlock()
+	}
 	real := strings.HasPrefix(p.Dir, workspace) || p.Argv[0] == "git" || strings.Contains(strings.Join(p.Argv, " "), workspace)
 	if !real {
 		if len(p.Argv) == 2 && p.Argv[1] == guestproto.InitStatusPath {
@@ -284,6 +342,8 @@ func (v *repoVM) exec(ctx context.Context, p api.ExecParams, out *rpc.Out) (any,
 	ws := v.ws(p.ID)
 	args := make([]string, len(p.Argv))
 	for i, a := range p.Argv {
+		a = strings.ReplaceAll(a, recipeDir, v.recipeDir(p.ID))
+		a = strings.ReplaceAll(a, "chown dev:dev", "true")
 		args[i] = strings.ReplaceAll(a, workspace, ws)
 	}
 	c := exec.CommandContext(ctx, args[0], args[1:]...)

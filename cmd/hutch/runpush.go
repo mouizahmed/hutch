@@ -15,7 +15,6 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/dirtar"
-	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
@@ -95,7 +94,7 @@ func runPushed(ctx context.Context, sess *yamux.Session, o pushOpts, argv []stri
 	}()
 
 	idle := api.Idle{Timeout: cfg.Duration("idle_timeout"), CPUThreshold: cfg.Percent("idle.cpu_threshold")}
-	allow, egress, domains := cfg.List("network.allow"), keys.EgressMode(cfg.String("network.egress")), cfg.List("network.domains")
+	allow, egress, domains := cfg.List("network.allow"), askedEgress(cfg), cfg.List("network.domains")
 	if err := checkAllow(allow); err != nil {
 		return err
 	}

@@ -170,7 +170,7 @@ func TestHTTPEnvironmentsCRUDTemplateBoxAndSecrets(t *testing.T) {
 	_ = json.Unmarshal([]byte(body), &createResp)
 	demo := createResp.Environment
 	if !regexp.MustCompile(`^env_[0-9a-f]{12}$`).MatchString(demo.ID) || demo.Slug != "demo" || demo.Name != "demo" ||
-		demo.RecipeSource != api.RecipeRepo || demo.ConfigVersion != 1 ||
+		demo.RecipeSource != api.RecipeHutch || demo.ConfigVersion != 1 ||
 		!slices.Equal(demo.Repos, []api.EnvironmentRepo{{Repo: "github.com/acme/demo", Path: api.RootPath}}) {
 		t.Fatalf("unexpected environment: %+v", demo)
 	}
@@ -282,7 +282,7 @@ func TestHTTPEnvironmentsCRUDTemplateBoxAndSecrets(t *testing.T) {
 	rPatch, bodyPatch = doReq("PATCH", demoURL, adminTok.Secret, map[string]any{"name": "Demo app", "isolated": true}, nil)
 	var patched api.Environment
 	_ = json.Unmarshal([]byte(bodyPatch), &patched)
-	if rPatch.StatusCode != http.StatusOK || patched.Name != "Demo app" || !patched.Isolated || patched.ConfigVersion != 2 || patched.Slug != "demo" {
+	if rPatch.StatusCode != http.StatusOK || patched.Name != "Demo app" || !patched.Isolated || patched.ConfigVersion != 5 || patched.Slug != "demo" {
 		t.Fatalf("PATCH = %d %s", rPatch.StatusCode, bodyPatch)
 	}
 	rSame, bodySame := doReq("POST", "/v1/environments", adminTok.Secret, map[string]any{"slug": "demo-two", "repos": []map[string]any{{"repo": "github.com/acme/demo"}}}, nil)
@@ -430,7 +430,7 @@ func TestHTTPTemplateBoxStartsSetupAgent(t *testing.T) {
 			return wire.Write(conn, guestproto.Response{Type: guestproto.RespExit})
 		},
 	}
-	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "homelab", Online: true, CPUs: 8, MemMiB: 16384}, mux, streams)
+	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "homelab", Online: true, CPUs: 32, MemMiB: 65536}, mux, streams)
 	admin, err := s.createToken(api.TokenCreateParams{Name: "admin", Scopes: []string{"admin"}})
 	if err != nil {
 		t.Fatal(err)
@@ -469,6 +469,16 @@ func TestHTTPTemplateBoxStartsSetupAgent(t *testing.T) {
 		t.Fatalf("register & boot: %s", body)
 	}
 	checkStarted("register & boot", 1)
+	if e, err := s.store.environmentBySlug("demo"); err != nil || e.RecipeSource != api.RecipeRepo {
+		t.Fatalf("a template box's recipe source = %+v, %v", e, err)
+	}
+	// A recipe Hutch keeps has no repository for a setup agent to write it in.
+	post("/v1/environments", map[string]any{"name": "sandbox", "mode": "template_box"})
+	mu.Lock()
+	if len(ops) != 1 {
+		t.Fatalf("a sandbox's template box started an agent: %d ops", len(ops))
+	}
+	mu.Unlock()
 
 	// Booting the same box again keeps its work: no second agent. Removing it and
 	// booting again starts one.

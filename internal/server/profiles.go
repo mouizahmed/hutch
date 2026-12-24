@@ -219,7 +219,9 @@ func (s *Server) boxProfile(box string) string {
 func (s *Server) environmentBoxProfile(environment string) (string, api.ProfileSource, error) {
 	if environment != "" {
 		// An environment that isn't there is refused where the box is made.
-		if p, err := s.store.environment(environment); err == nil && p.Profile != "" {
+		if p, err := s.store.environment(environment); err == nil && p.Isolated {
+			return "", "", nil
+		} else if err == nil && p.Profile != "" {
 			return p.Profile, api.ProfileFromEnvironment, nil
 		}
 	}
@@ -255,6 +257,18 @@ func (s *Server) pickProfile(asked, source, environment string) (string, api.Pro
 // grantsFor qualifies requested grants with the profile a box takes
 // (pickProfile), and refuses what the request's token may not grant.
 func (s *Server) grantsFor(ctx context.Context, creds []string, profile, source, environment string) ([]string, error) {
+	if environment == "" && source != "" {
+		if b, err := s.store.box(source); err == nil {
+			environment = b.Environment
+		}
+	}
+	if s.isolatedEnvironment(environment) {
+		// "*" is what asking for nothing comes to.
+		if slices.ContainsFunc(creds, func(g string) bool { return unqualified(g) != "*" }) {
+			return nil, rpc.Errorf(rpc.Invalid, "isolated environments take no logins")
+		}
+		return []string{}, nil
+	}
 	if creds == nil {
 		return nil, nil
 	}

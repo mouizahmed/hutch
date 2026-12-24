@@ -17,7 +17,7 @@ import (
 )
 
 // The verification loop: when an agent finishes a turn unwatched, hutchd runs
-// the environment's .hutch/verify.sh in its box, then waits for the checks of the
+// the environment's verify.sh in its box, then waits for the checks of the
 // branch's open pull request. A failure of either goes back to the agent as its
 // next message, up to verify.attempts times in all; you hear about the turn
 // once, when both pass or the attempts run out, not at every stop.
@@ -104,7 +104,8 @@ func (s *Server) resetVerify(box string, n int) {
 }
 
 // verifySettings resolves verify.* for a box: machine and user settings, with
-// the environment's .hutch/hutch.toml from the box's checkout over them.
+// the environment's hutch.toml over them: the box's checkout's, or the one it
+// was built with for a recipe Hutch keeps.
 func (s *Server) verifySettings(ctx context.Context, w *workerConn, box, dir string) (*config.Config, error) {
 	base, err := s.settings()
 	if err != nil {
@@ -112,7 +113,7 @@ func (s *Server) verifySettings(ctx context.Context, w *workerConn, box, dir str
 	}
 	var out bytes.Buffer
 	code, err := rpc.Exec(ctx, w.sess, api.BoxExec, api.ExecParams{ID: box, Dir: dir,
-		Argv: []string{"sh", "-c", "cat .hutch/hutch.toml 2>/dev/null || true"}}, &out, &bytes.Buffer{})
+		Argv: []string{"sh", "-c", `cat "$1" 2>/dev/null || true`, "sh", recipeScript(s.boxRecipeSource(box), "hutch.toml")}}, &out, &bytes.Buffer{})
 	if err != nil || code != 0 || out.Len() == 0 {
 		return base, nil
 	}
@@ -121,6 +122,19 @@ func (s *Server) verifySettings(ctx context.Context, w *workerConn, box, dir str
 		return base, nil // a broken environment file is the template build's to report
 	}
 	return config.New(base.Doc(config.Machine), base.Doc(config.User), pdoc), nil
+}
+
+// boxRecipeSource is where box's recipe is.
+func (s *Server) boxRecipeSource(box string) string {
+	// What the box was built with, whatever the environment has since.
+	if m, err := s.store.meta(box); err == nil && m.recipeSource != "" {
+		return m.recipeSource
+	}
+	e, err := s.boxEnvironment(box)
+	if err != nil {
+		return api.RecipeRepo
+	}
+	return e.RecipeSource
 }
 
 // verifyDir is where a thread's checkout is: its worktree, or /workspace.
@@ -132,8 +146,10 @@ func verifyDir(t api.Thread) string {
 }
 
 // fingerprintScript prints a hash of the checkout's commit and changes, or
-// exits 3 when the environment has no verify.sh.
-const fingerprintScript = `test -f .hutch/verify.sh || exit 3
+// exits 3 when there is no verify.sh at $1. Outside a checkout every turn counts
+// as a change.
+const fingerprintScript = `test -f "$1" || exit 3
+git rev-parse --git-dir >/dev/null 2>&1 || { date +%s%N; exit; }
 { git rev-parse HEAD; git status --porcelain=v1 -uall; git diff HEAD; } 2>/dev/null | sha256sum | cut -c1-64`
 
 // runVerify runs one round's check after a thread's turn ended: verify.sh,
@@ -165,9 +181,10 @@ func (s *Server) runVerify(t api.Thread) {
 		return
 	}
 	attempts, timeout := int(cfg.Int("verify.attempts")), cfg.Duration("verify.timeout")
+	script := recipeScript(s.boxRecipeSource(t.Box), "verify.sh")
 	var fp bytes.Buffer
 	code, err := rpc.Exec(ctx, w.sess, api.BoxExec, api.ExecParams{ID: t.Box, Dir: dir,
-		Argv: []string{"bash", "-c", fingerprintScript}}, &fp, &bytes.Buffer{})
+		Argv: []string{"bash", "-c", fingerprintScript, "bash", script}}, &fp, &bytes.Buffer{})
 	cancel()
 	print := strings.TrimSpace(fp.String())
 	s.mu.Lock()
@@ -188,7 +205,7 @@ func (s *Server) runVerify(t api.Thread) {
 		tail := &tailBuffer{max: verifyOutputMax}
 		start := time.Now()
 		code, err = rpc.Exec(vctx, w.sess, api.BoxExec, api.ExecParams{ID: t.Box, Dir: dir,
-			Argv: []string{"bash", "-eo", "pipefail", ".hutch/verify.sh"}}, tail, tail)
+			Argv: []string{"bash", "-eo", "pipefail", script}}, tail, tail)
 		took := time.Since(start).Round(time.Second)
 		timedOut := vctx.Err() != nil
 		vcancel()
@@ -202,8 +219,8 @@ func (s *Server) runVerify(t api.Thread) {
 			s.verifyFailed(t, w, attempts, verifyFailure{
 				what: "verify.sh", why: why,
 				msg: func(n, of int) string {
-					return fmt.Sprintf(".hutch/verify.sh failed (%s) after your changes; this is fix %d of %d. "+
-						"Fix what it reports, then stop. Its output:\n\n%s", why, n, of, strings.TrimSpace(tail.String()))
+					return fmt.Sprintf("%s failed (%s) after your changes; this is fix %d of %d. "+
+						"Fix what it reports, then stop. Its output:\n\n%s", script, why, n, of, strings.TrimSpace(tail.String()))
 				},
 			})
 			return

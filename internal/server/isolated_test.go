@@ -1,0 +1,269 @@
+package server
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"slices"
+	"testing"
+
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/guestproto"
+	"github.com/mouizahmed/hutch/internal/keys"
+)
+
+// operator signs v's server in to a GitHub account and gives it a user layer.
+func (v *repoVM) operator() {
+	v.t.Helper()
+	gh := githubAccount{GitHubAccount: api.GitHubAccount{Login: "octocat", GitName: "Octo", GitEmail: "octo@x"},
+		Secret: keys.Secret{Key: keys.Norm("oauth_token"), Real: "gho_real", Placeholders: []string{"gho_hutch"}}}
+	if err := v.s.changeGitHub(func(c *githubAccounts) error {
+		c.Main, c.Accounts = gh.Login, []githubAccount{gh}
+		return nil
+	}); err != nil {
+		v.t.Fatal(err)
+	}
+	putLayer(v.t, v.s.store, api.UserLayer{GitName: "Me", GitEmail: "me@x",
+		Files: map[string][]guestproto.File{"claude": {{Path: "~/.claude/CLAUDE.md", Mode: 0o600, Data: []byte("mine")}}}})
+}
+
+func (v *repoVM) call(method, path string, body any, want int) []byte {
+	v.t.Helper()
+	return wantStatus(v.t, doHTTPJSON(v.t, method, v.url+path, v.token, body), want, method+" "+path)
+}
+
+func (v *repoVM) detail(slug string) httpEnvironmentDetailResp {
+	v.t.Helper()
+	var out httpEnvironmentDetailResp
+	if err := json.Unmarshal(v.call(http.MethodGet, "/v1/environments/"+slug, nil, http.StatusOK), &out); err != nil {
+		v.t.Fatal(err)
+	}
+	return out
+}
+
+// clean fails unless box got nothing of the operator's and no outward network.
+func (v *repoVM) clean(box string, egress keys.EgressMode) {
+	v.t.Helper()
+	creds, err := v.s.store.boxCredentials(box)
+	if err != nil || len(creds) != 0 {
+		v.t.Errorf("%s: logins %v, %v", box, creds, err)
+	}
+	if v.saw(box, "CLAUDE.md") {
+		v.t.Errorf("%s: the user layer's files were written", box)
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.idents[box] != "" || v.egress[box] != egress {
+		v.t.Errorf("%s: identity %q, egress %q, want %q", box, v.idents[box], v.egress[box], egress)
+	}
+}
+
+func TestIsolatedEnvironment(t *testing.T) {
+	v := newRepoVM(t)
+	v.operator()
+
+	for _, extra := range []map[string]any{{"github": "octocat"}, {"profile": defaultProfile}} {
+		body := map[string]any{"name": "no", "isolated": true}
+		for k, val := range extra {
+			body[k] = val
+		}
+		v.call(http.MethodPost, "/v1/environments", body, http.StatusBadRequest)
+	}
+	var done opDoneHTTPResponse
+	_ = json.Unmarshal(v.call(http.MethodPost, "/v1/environments", map[string]any{"name": "third", "isolated": true,
+		"repos": []map[string]any{{"repo": "github.com/bob/app"}}}, http.StatusCreated), &done)
+	e := *done.Environment
+	if e.GitHub != "" || e.BoxProfile != "" || e.ProfileFrom != "" || e.ConfigVersion != 1 {
+		t.Fatalf("isolated environment = %+v", e)
+	}
+	if linked, err := v.s.linkEnvironments(t.Context(), "octocat", "gho_real"); err != nil || len(linked) != 0 {
+		t.Fatalf("linked %v, %v", linked, err)
+	}
+	v.call(http.MethodPatch, "/v1/environments/third", map[string]any{"github": "octocat"}, http.StatusBadRequest)
+	v.call(http.MethodPatch, "/v1/environments/third", map[string]any{"profile": defaultProfile}, http.StatusBadRequest)
+	writer, err := v.s.createToken(api.TokenCreateParams{Name: "writer", Scopes: []string{"boxes:read", "boxes:write", "logins"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantStatus(t, doHTTPJSON(t, http.MethodPatch, v.url+"/v1/environments/third", writer.Secret, map[string]any{"isolated": false}), http.StatusForbidden, "writer un-isolates")
+
+	// Build and fork, with no repository so nothing has to be cloned.
+	_ = json.Unmarshal(v.call(http.MethodPost, "/v1/environments", map[string]any{"name": "sand", "isolated": true,
+		"recipe": map[string]string{"on-create.sh": "true\n"}}, http.StatusCreated), &done)
+	sand := *done.Environment
+	t1 := v.snapshot("sand", map[string]any{})
+	v.clean("sand-template", keys.EgressDeny)
+	create := func(body map[string]any) {
+		t.Helper()
+		v.call(http.MethodPost, "/v1/boxes", body, http.StatusCreated)
+	}
+	create(map[string]any{"id": "work", "environment": sand.ID, "credentials": []string{"*"}}) // comes to none
+	v.clean("work", keys.EgressDeny)
+	v.call(http.MethodPost, "/v1/boxes", map[string]any{"environment": "sand", "credentials": []string{"claude"}}, http.StatusBadRequest)
+	v.call(http.MethodPost, "/v1/boxes", map[string]any{"id": "http", "environment": "sand"}, http.StatusCreated)
+	v.clean("http", keys.EgressDeny)
+	v.call(http.MethodPost, "/v1/boxes/work/fork", map[string]any{"name": "disk", "from": "snapshot"}, http.StatusCreated)
+	v.clean("disk", keys.EgressDeny)
+	if egress, _, _ := v.s.store.boxNetwork("disk"); egress != keys.EgressDeny {
+		t.Errorf("disk's recorded egress = %q", egress)
+	}
+	v.call(http.MethodPost, "/v1/boxes", map[string]any{"id": "open", "environment": "sand", "egress": "open"}, http.StatusCreated)
+	v.clean("open", keys.EgressOpen)
+	v.call(http.MethodPost, "/v1/boxes", map[string]any{"id": "raw", "from": t1.Box}, http.StatusBadRequest)
+
+	// The recipe's own policy wins over the default.
+	v.call(http.MethodPut, "/v1/environments/sand/recipe/file", map[string]any{"path": "hutch.toml",
+		"text": "network.egress = \"allowlist\"\nnetwork.domains = [\"proxy.golang.org\"]\n"}, http.StatusOK)
+	create(map[string]any{"id": "listed", "environment": "sand"})
+	v.clean("listed", keys.EgressAllowlist)
+}
+
+func TestIsolatingAnEnvironment(t *testing.T) {
+	v := newRepoVM(t)
+	v.operator()
+	e := v.environment("sand", nil)
+	v.call(http.MethodPatch, "/v1/environments/sand", map[string]any{"github": "octocat", "profile": defaultProfile}, http.StatusOK)
+	v.snapshot("sand", map[string]any{})
+	v.fork(e.ID, "before")
+	if !v.saw("before", "CLAUDE.md") || v.idents["before"] != "Octoocto@x" {
+		t.Fatalf("a box that isn't isolated: wrote %v, identity %q", v.wrote["before"], v.idents["before"])
+	}
+
+	var got api.Environment
+	_ = json.Unmarshal(v.call(http.MethodPatch, "/v1/environments/sand", map[string]any{"isolated": true}, http.StatusOK), &got)
+	if got.GitHub != "" || got.Profile != "" || !got.Isolated {
+		t.Fatalf("isolated = %+v", got)
+	}
+	// Disks from before hold the operator's files.
+	v.call(http.MethodPost, "/v1/boxes", map[string]any{"environment": "sand"}, http.StatusConflict)
+	v.call(http.MethodPost, "/v1/boxes/before/fork", map[string]any{"name": "copy", "from": "snapshot"}, http.StatusConflict)
+
+	var applied applyConfigHTTPResponse
+	_ = json.Unmarshal(v.call(http.MethodPost, "/v1/environments/sand/apply-config", nil, http.StatusOK), &applied)
+	if len(applied.Applied) != 1 || applied.Applied[0].Error != "" || !slices.Contains(applied.Applied[0].Changes, "egress") {
+		t.Fatalf("applied = %+v", applied)
+	}
+	if creds, _ := v.s.store.boxCredentials("before"); len(creds) != 0 || v.egress["before"] != keys.EgressDeny || v.idents["before"] != "" {
+		t.Fatalf("before: logins %v, egress %q, identity %q", creds, v.egress["before"], v.idents["before"])
+	}
+
+	v.snapshot("sand", map[string]any{})
+	v.call(http.MethodPost, "/v1/boxes", map[string]any{"id": "after", "environment": e.ID}, http.StatusCreated)
+	v.clean("after", keys.EgressDeny)
+}
+
+func TestConfigDriftAndApply(t *testing.T) {
+	v := newRepoVM(t, "app", "lib")
+	e := v.environment("app", map[string]string{".": "app"})
+	version := func(want int) {
+		t.Helper()
+		if got := v.detail("app").Environment.ConfigVersion; got != want {
+			t.Fatalf("config_version = %d, want %d", got, want)
+		}
+	}
+	v.snapshot("app", map[string]any{})
+	v.fork(e.ID, "work")
+	v.fork(e.ID, "napping")
+	if d := v.detail("app"); d.TemplateStale || len(d.StaleReasons) != 0 || len(d.OutdatedBoxes) != 0 || d.ActiveBoxes[0].ConfigVersion != 1 {
+		t.Fatalf("fresh = %+v", d)
+	}
+
+	secret := map[string]any{"path": ".env", "text": "A=1"}
+	v.call(http.MethodPost, "/v1/environments/app/secrets/file", secret, http.StatusOK)
+	version(2)
+	v.call(http.MethodPost, "/v1/environments/app/secrets/file", secret, http.StatusOK)
+	version(2) // the same files
+	v.call(http.MethodPatch, "/v1/environments/app", map[string]any{"profile": defaultProfile}, http.StatusOK)
+	version(3)
+	v.call(http.MethodPatch, "/v1/environments/app", map[string]any{"profile": defaultProfile, "name": "App"}, http.StatusOK)
+	version(3)
+	v.operator()
+	v.call(http.MethodPatch, "/v1/environments/app", map[string]any{"github": "octocat"}, http.StatusOK)
+	version(4)
+
+	d := v.detail("app")
+	slices.Sort(d.OutdatedBoxes)
+	if !d.TemplateStale || !slices.Equal(d.StaleReasons, []string{"secrets", "settings"}) || !slices.Equal(d.OutdatedBoxes, []string{"napping", "work"}) {
+		t.Fatalf("drifted = %+v", d)
+	}
+	var list []httpEnvironmentSummary
+	_ = json.Unmarshal(v.call(http.MethodGet, "/v1/environments", nil, http.StatusOK), &list)
+	if len(list) != 1 || !list[0].TemplateStale || list[0].OutdatedBoxes != 2 {
+		t.Fatalf("list = %+v", list)
+	}
+
+	napping, err := v.s.store.box("napping")
+	if err != nil {
+		t.Fatal(err)
+	}
+	napping.State = api.BoxAsleep
+	if err := v.s.store.putBox(napping); err != nil {
+		t.Fatal(err)
+	}
+	apply := func(body any) applyConfigHTTPResponse {
+		t.Helper()
+		var out applyConfigHTTPResponse
+		_ = json.Unmarshal(v.call(http.MethodPost, "/v1/environments/app/apply-config", body, http.StatusOK), &out)
+		return out
+	}
+	v.call(http.MethodPost, "/v1/environments/app/apply-config", map[string]any{"boxes": []string{"app-template"}}, http.StatusBadRequest)
+	out := apply(nil)
+	byBox := map[string]appliedBoxConfig{}
+	for _, a := range out.Applied {
+		byBox[a.Box] = a
+	}
+	if out.ConfigVersion != 4 || len(out.NeedsRebuild) != 0 || byBox["work"].Error != "" ||
+		!slices.Contains(byBox["work"].Changes, "secrets") || !slices.Contains(byBox["work"].Changes, "github") || byBox["napping"].Error == "" {
+		t.Fatalf("applied = %+v", out)
+	}
+	if got := readFile(t, v.ws("work")+"/.env"); got != "A=1" {
+		t.Fatalf(".env = %q", got)
+	}
+	if d := v.detail("app"); !slices.Equal(d.OutdatedBoxes, []string{"napping"}) {
+		t.Fatalf("outdated = %v", d.OutdatedBoxes)
+	}
+
+	v.call(http.MethodPost, "/v1/environments/app/repos", map[string]any{"repo": "github.com/acme/lib"}, http.StatusOK)
+	version(5)
+	v.call(http.MethodPut, "/v1/environments/app/recipe/file", map[string]any{"path": "verify.sh", "text": "true\n"}, http.StatusOK)
+	version(6)
+	if d := v.detail("app"); !slices.Equal(d.StaleReasons, []string{"recipe", "repos", "secrets", "settings"}) {
+		t.Fatalf("reasons = %v", d.StaleReasons)
+	}
+	if out := apply(map[string]any{"boxes": []string{"work"}}); !slices.Equal(out.NeedsRebuild, []string{"recipe", "repos"}) || out.Applied[0].Error != "" {
+		t.Fatalf("applied = %+v", out)
+	}
+	v.snapshot("app", map[string]any{})
+	if d := v.detail("app"); d.TemplateStale {
+		t.Fatalf("rebuilt = %+v", d)
+	}
+}
+
+// A box keeps the recipe source it was built with when the environment's moves.
+func TestForksKeepTheirTemplatesRecipeSource(t *testing.T) {
+	v := newRepoVM(t, "app")
+	e := v.environment("app", map[string]string{".": "app"})
+	v.call(http.MethodPut, "/v1/environments/app/recipe/file", map[string]any{"path": "on-create.sh", "text": "echo run >> runs\n"}, http.StatusOK)
+	v.snapshot("app", map[string]any{})
+	v.call(http.MethodPatch, "/v1/environments/app", map[string]any{"recipe_source": "repo"}, http.StatusOK)
+	v.fork(e.ID, "work")
+	if got := readFile(t, v.ws("work")+"/runs"); got != "run\nrun\n" {
+		t.Fatalf("on-create ran %q", got)
+	}
+	w, err := v.s.worker("w1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := v.s.store.box("work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.s.forkEnvironmentBox(t.Context(), w, src, api.ForkParams{Source: "work", ID: "disk"}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	for _, box := range []string{"work", "disk"} {
+		if got := v.s.boxRecipeSource(box); got != api.RecipeHutch {
+			t.Errorf("%s: recipe source %q", box, got)
+		}
+	}
+}

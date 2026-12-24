@@ -91,11 +91,15 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("POST /v1/environments/{id}/template-snapshot", s.withAuth("boxes:write", s.httpEnvironmentTemplateSnapshot))
 	mux.HandleFunc("DELETE /v1/environments/{id}/templates/{version}", s.withAuth("boxes:write", s.httpRemoveTemplateVersion))
 	mux.HandleFunc("POST /v1/environments/{id}/doctor", s.withAuth("admin", s.httpEnvironmentDoctor))
+	mux.HandleFunc("POST /v1/environments/{id}/apply-config", s.withAuth("admin", s.httpEnvironmentApplyConfig))
 	mux.HandleFunc("GET /v1/environments/{id}/secrets", s.withAuth("admin", s.httpEnvironmentSecretsGet))
 	mux.HandleFunc("PUT /v1/environments/{id}/secrets", s.withAuth("admin", s.httpEnvironmentSecretsPut))
 	mux.HandleFunc("POST /v1/environments/{id}/secrets/file", s.withAuth("admin", s.httpEnvironmentSecretUpsert))
 	mux.HandleFunc("DELETE /v1/environments/{id}/secrets/file", s.withAuth("admin", s.httpEnvironmentSecretDelete))
+	mux.HandleFunc("GET /v1/environments/{id}/recipe", s.withMachineAuth("admin", s.httpEnvironmentRecipeInfo))
 	mux.HandleFunc("GET /v1/environments/{id}/recipe/file", s.withMachineAuth("admin", s.httpEnvironmentRecipeFile))
+	mux.HandleFunc("DELETE /v1/environments/{id}/recipe/file", s.withMachineAuth("admin", s.httpEnvironmentRecipeFileDelete))
+	mux.HandleFunc("POST /v1/environments/{id}/recipe/promote", s.withMachineAuth("admin", s.httpEnvironmentRecipePromote))
 	mux.HandleFunc("PUT /v1/environments/{id}/recipe/file", s.withMachineAuth("admin", s.httpEnvironmentRecipeFileSave))
 	mux.HandleFunc("GET /v1/environments/{id}/github", s.withMachineAuth("admin", s.httpEnvironmentGitHubList))
 	mux.HandleFunc("GET /v1/agents", s.withMachineAuth("boxes:read", s.httpListAgents))
@@ -640,6 +644,10 @@ func (s *Server) requestLogins(tok *api.APIToken, requested []string, source str
 			return []string{"*"}, 0, nil
 		}
 		return requested, 0, nil
+	}
+	// An isolated environment's boxes take none; grantsFor refuses any named.
+	if s.isolatedBox(source) {
+		return append([]string{}, requested...), 0, nil
 	}
 	had, err := s.store.boxCredentials(source)
 	if err != nil {

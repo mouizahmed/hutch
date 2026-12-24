@@ -295,6 +295,9 @@ func (s *Server) applyUserLayer(ctx context.Context, w *workerConn, box string, 
 	if b, err := s.store.box(box); err == nil {
 		boxEnvironment = b.Environment
 	}
+	if s.isolatedEnvironment(boxEnvironment) {
+		l = api.UserLayer{}
+	}
 	sharedFiles, sharedNames, err := s.sharedMCPFiles(keys.GrantProfile(creds), boxEnvironment, set)
 	if err != nil {
 		return fmt.Errorf("shared MCP servers: %w", err)
@@ -386,6 +389,9 @@ fi`
 // grantBox records a box's grants, unless their profile was deleted or renamed
 // while the box was being made, or the request's token may not grant them now.
 func (s *Server) grantBox(ctx context.Context, box string, creds []string) error {
+	if len(creds) > 0 && s.isolatedBox(box) {
+		return rpc.Errorf(rpc.Forbidden, "%s is in an isolated environment, which takes no logins", box)
+	}
 	s.keysMu.Lock()
 	defer s.keysMu.Unlock()
 	if prof := keys.GrantProfile(creds); prof != "" {
@@ -459,6 +465,9 @@ func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, s
 	l, _, err := s.userLayer()
 	if err != nil {
 		return err
+	}
+	if s.isolatedBox(box) {
+		l = api.UserLayer{}
 	}
 	set := agents.Builtin()
 	toInstall, skipped := s.agentsToInstall(set)

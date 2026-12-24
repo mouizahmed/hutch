@@ -651,6 +651,8 @@ type Box struct {
 	// Expires is when the lead removes the box, running or asleep, with its
 	// snapshots (set by a ttl at creation).
 	Expires *time.Time `json:"expires,omitempty"`
+	// ConfigVersion is the environment's config_version the box is set up with.
+	ConfigVersion int `json:"config_version,omitempty"`
 	// StaleGuest, from a worker, says a fork cold booted because its template
 	// version's snapshot holds an older guest. The lead refreshes the version on
 	// it and clears it: it's never stored or shown.
@@ -856,7 +858,8 @@ type TemplateParams struct {
 	Domains      []string          `json:"domains,omitempty"`
 	BuildTimeout time.Duration     `json:"build_timeout"`
 	QuietTimeout time.Duration     `json:"quiet_timeout"`
-	// Recipe is .hutch/ at the root commit, file name → content: the Dockerfile's build context.
+	// Recipe is the recipe, file name → content: .hutch/ at the root commit, or
+	// what Hutch keeps (RecipeSource). It is the Dockerfile's build context.
 	Recipe map[string][]byte `json:"recipe,omitempty"`
 	// Image is a published image to build from instead of the recipe's Dockerfile.
 	Image string `json:"image,omitempty"`

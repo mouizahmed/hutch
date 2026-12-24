@@ -73,3 +73,42 @@ func TestWorkingFileFingerprint(t *testing.T) {
 		t.Fatal("ignored cancellation")
 	}
 }
+
+// A workspace that is no checkout is walked, its checkouts left to Git.
+func TestFingerprintWithoutRootRepository(t *testing.T) {
+	root := t.TempDir()
+	sub := filepath.Join(root, "lib")
+	if out, err := exec.Command("git", "init", "-q", sub).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fingerprint := func() string {
+		t.Helper()
+		h := sha256.New()
+		if err := fingerprintFiles(t.Context(), root, h, 0); err != nil {
+			t.Fatal(err)
+		}
+		return string(h.Sum(nil))
+	}
+	write("loose", "1")
+	write("lib/.gitignore", "ignored\n")
+	first := fingerprint()
+	write("lib/ignored", "x")
+	if fingerprint() != first {
+		t.Fatal("an ignored file changed it")
+	}
+	write("loose", "2")
+	second := fingerprint()
+	if second == first {
+		t.Fatal("a loose file didn't change it")
+	}
+	write("lib/new", "x")
+	if fingerprint() == second {
+		t.Fatal("a checkout's new file didn't change it")
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -103,11 +104,10 @@ func fingerprintFiles(ctx context.Context, root string, h hash.Hash, depth int) 
 	if depth > 16 {
 		return errors.New("submodules exceed fingerprint depth limit")
 	}
-	data, err := fingerprintCommand(ctx, root, 16<<20, "git", "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+	names, err := workingFiles(ctx, root, depth)
 	if err != nil {
 		return fmt.Errorf("working-file inventory: %w", err)
 	}
-	names := strings.Split(string(data), "\x00")
 	slices.Sort(names)
 	for _, name := range slices.Compact(names) {
 		if err := ctx.Err(); err != nil {
@@ -160,6 +160,34 @@ func fingerprintFiles(ctx context.Context, root string, h hash.Hash, depth int) 
 		fmt.Fprint(h, "\x00")
 	}
 	return nil
+}
+
+// workingFiles lists what Git sees in root. A workspace that is no checkout (an
+// environment without a repository at .) is walked, leaving each checkout in it
+// to Git.
+func workingFiles(ctx context.Context, root string, depth int) ([]string, error) {
+	if _, err := os.Lstat(filepath.Join(root, ".git")); depth > 0 || !errors.Is(err, os.ErrNotExist) {
+		data, err := fingerprintCommand(ctx, root, 16<<20, "git", "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+		return strings.Split(string(data), "\x00"), err
+	}
+	var names []string
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || p == root {
+			return err
+		}
+		name, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() {
+			names = append(names, name)
+		} else if _, err := os.Stat(filepath.Join(p, ".git")); err == nil {
+			names = append(names, name)
+			return fs.SkipDir
+		}
+		return ctx.Err()
+	})
+	return names, err
 }
 
 func copyFingerprint(ctx context.Context, dst io.Writer, src io.Reader) error {

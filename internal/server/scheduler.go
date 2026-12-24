@@ -487,7 +487,7 @@ func (s *Server) buildForClass(ctx context.Context, v api.Template, w *workerCon
 	}
 	built, _ := s.store.meta(buildID)
 	s.store.deleteBox(buildID, "built as "+id)
-	if err := s.store.putMeta(id, boxMeta{environment: environment.ID, kind: api.BoxVersion, commits: v.Commits, recipeDigest: v.RecipeDigest, configVersion: v.ConfigVersion, secrets: built.secrets}); err != nil {
+	if err := s.store.putMeta(id, boxMeta{environment: environment.ID, kind: api.BoxVersion, commits: v.Commits, recipeDigest: v.RecipeDigest, configVersion: v.ConfigVersion, secrets: built.secrets, recipeSource: built.recipeSource, isolated: built.isolated}); err != nil {
 		return "", err
 	}
 	if err := s.store.addTemplateBuild(environment.ID, v.Version, class, id); err != nil {

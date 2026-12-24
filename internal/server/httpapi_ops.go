@@ -456,6 +456,18 @@ func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req crea
 	}
 	out := boxPlanHTTPResponse{Environment: req.Environment, Branch: req.Branch, Logins: unqualifiedGrants(logins), Egress: egressMode, Domains: domains}
 	out.Plan = res.(api.Plan)
+	if out.Egress == "" && s.isolatedEnvironment(req.Environment) {
+		out.Egress = keys.EgressDeny
+		if e, err := s.store.environment(req.Environment); err == nil {
+			versions, _ := s.store.templates(e.ID)
+			if len(versions) > 0 {
+				out.Egress, out.Domains, err = s.isolatedNetwork(e, versions[0].Version)
+				if err != nil {
+					return boxPlanHTTPResponse{}, 0, err
+				}
+			}
+		}
+	}
 	if out.Egress == "" {
 		out.Egress = keys.EgressOpen
 		if cfg, err := s.settings(); err == nil && cfg.String("network.egress") != "" {

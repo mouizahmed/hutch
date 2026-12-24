@@ -102,6 +102,9 @@ func (s *Server) moveGrants(box, profile string) (from, to string, err error) {
 // addGrant grants a box one more login, of the profile it's in, unless ctx's
 // token may not grant it.
 func (s *Server) addGrant(ctx context.Context, box, login string) error {
+	if s.isolatedBox(box) {
+		return rpc.Errorf(rpc.Forbidden, "%s is in an isolated environment, which takes no logins", box)
+	}
 	s.keysMu.Lock()
 	defer s.keysMu.Unlock()
 	creds, err := s.store.boxCredentials(box)
