@@ -46,7 +46,8 @@ html.dark {
 }
 
 .code-block,
-.code-block [data-component-part="code-block-root"] {
+.code-block [data-component-part="code-block-root"],
+html.dark .code-block .code-block-background {
   background: var(--docs-surface) !important;
   border-color: var(--docs-line) !important;
 }
@@ -58,11 +59,4 @@ html.dark {
 /* The fade behind the copy button, in the block's own grey. */
 .code-block [data-fade-overlay="true"] {
   background: linear-gradient(to right, transparent, var(--docs-surface) 40%) !important;
-}
-
-/* The syntax theme paints its own background over the block's. */
-.code-block pre,
-.code-block pre > code,
-.code-block [data-component-part="code-block-root"] > * {
-  background: transparent !important;
 }
