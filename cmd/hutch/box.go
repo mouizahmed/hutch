@@ -101,7 +101,7 @@ func listBoxes(ctx context.Context, sess *yamux.Session) ([]api.Box, error) {
 }
 
 func boxCommands() []*cobra.Command {
-	var name, from, fromBox, image, on, ttl, profile, envRef string
+	var name, from, fromBox, fromWorktree, image, on, ttl, profile, envRef string
 	var cpus, memMiB int
 	var dryRun bool
 	var agent agentFlags
@@ -157,6 +157,9 @@ checkout is unchanged.`,
 			idle := api.Idle{Timeout: cfg.Duration("idle_timeout"), CPUThreshold: cfg.Percent("idle.cpu_threshold")}
 			start := time.Now()
 			var b api.Box
+			if fromWorktree != "" && fromBox == "" {
+				return fmt.Errorf("--from-worktree needs --from-box")
+			}
 			if dryRun && (image != "" || from != "" || (repo == nil && fromBox == "" && envRef == "")) {
 				return fmt.Errorf("--dry-run needs an environment checkout or --from-box and cannot be used with --from or --image")
 			}
@@ -187,7 +190,7 @@ checkout is unchanged.`,
 					return err
 				}
 			} else if from == "" {
-				p := api.ForkParams{FromBox: fromBox, ID: name, Idle: idle, Credentials: cfg.List("credentials"), Profile: profile,
+				p := api.ForkParams{FromBox: fromBox, FromWorktree: fromWorktree, ID: name, Idle: idle, Credentials: cfg.List("credentials"), Profile: profile,
 					Allow: cfg.List("network.allow"), Egress: askedEgress(cfg), Domains: cfg.List("network.domains"), Worker: on, TTL: ttl}
 				if fromBox == "" && repo != nil {
 					p.Environment, p.Path, p.Base = repo.ID, laptopPath(repo.Root), cfg.String("base")
@@ -222,6 +225,7 @@ checkout is unchanged.`,
 	newCmd.Flags().StringVar(&name, "name", "", "box name (default: generated, like quiet-fox)")
 	newCmd.Flags().StringVar(&from, "from", "", "sleeping box to fork from (default: this environment's template; outside an environment, the base image)")
 	newCmd.Flags().StringVar(&fromBox, "from-box", "", "running environment box whose branch and uncommitted Git work the new box starts with")
+	newCmd.Flags().StringVar(&fromWorktree, "from-worktree", "", "with --from-box, take the work from that box's worktree with this branch checked out")
 	newCmd.Flags().StringVar(&image, "image", "", "cold boot from this image on the machine instead of forking")
 	newCmd.Flags().IntVar(&cpus, "cpus", 0, "vCPUs (with --image; default: size.cpu)")
 	newCmd.Flags().IntVar(&memMiB, "mem", 0, "memory in MiB (with --image; default: size.memory)")
@@ -873,7 +877,11 @@ func printPlan(ctx context.Context, sess *yamux.Session, cfg *config.Config, p a
 		{"Private targets", allow},
 	}
 	if p.FromBox != "" {
-		rows = append(rows, [2]string{"Git work from", p.FromBox})
+		from := p.FromBox
+		if p.FromWorktree != "" {
+			from += ", worktree " + p.FromWorktree
+		}
+		rows = append(rows, [2]string{"Git work from", from})
 	}
 	writeTable("", func(tw io.Writer) {
 		for _, r := range rows {

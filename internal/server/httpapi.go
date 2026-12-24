@@ -536,18 +536,19 @@ func (s *Server) httpListBoxes(w http.ResponseWriter, r *http.Request, tok *api.
 }
 
 type createBoxHTTPRequest struct {
-	ID          string   `json:"id"`
-	Environment string   `json:"environment"`
-	Image       string   `json:"image"`
-	Branch      string   `json:"branch"`
-	Worker      string   `json:"worker"`
-	VCPUs       int      `json:"vcpus"`
-	MemMiB      int      `json:"mem_mib"`
-	DiskBytes   int64    `json:"disk_bytes"`
-	From        string   `json:"from"`
-	FromBox     string   `json:"from_box,omitempty" doc:"Start from a running environment box's branch, commits, and uncommitted Git work. Selects the environment template and branch."`
-	Egress      string   `json:"egress"`
-	Domains     []string `json:"domains"`
+	ID           string   `json:"id"`
+	Environment  string   `json:"environment"`
+	Image        string   `json:"image"`
+	Branch       string   `json:"branch"`
+	Worker       string   `json:"worker"`
+	VCPUs        int      `json:"vcpus"`
+	MemMiB       int      `json:"mem_mib"`
+	DiskBytes    int64    `json:"disk_bytes"`
+	From         string   `json:"from"`
+	FromBox      string   `json:"from_box,omitempty" doc:"Start from a running environment box's branch, commits, and uncommitted Git work. Selects the environment template and branch."`
+	FromWorktree string   `json:"from_worktree,omitempty" doc:"With from_box, take the work from the box's worktree that has this branch checked out, instead of from /workspace"`
+	Egress       string   `json:"egress"`
+	Domains      []string `json:"domains"`
 	// Credentials are the logins the box is granted; defaults depend on the token.
 	Credentials []string `json:"credentials" doc:"Logins the box is granted, like [\"gh\"]. Unset grants none for non-admin tokens; explicit grants (including *) require logins scope. Admins and console sessions default to all (a fork keeps its source's); [] grants none, so egress deny then reaches nothing. A fork can't be granted a login its source lacks."`
 	// Profile is the credential profile the logins come from.
@@ -592,6 +593,8 @@ func validateEgressRequest(egress string, domains []string) (keys.EgressMode, []
 	}
 	return mode, norm, nil
 }
+
+var errFromWorktree = rpc.Errorf(rpc.Invalid, "from_worktree is a worktree of from_box, which is missing")
 
 // authorizeFromBox runs before looking up the source, including for dry runs.
 func (s *Server) authorizeFromBox(tok *api.APIToken, req createBoxHTTPRequest) (int, error) {
@@ -707,6 +710,8 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 		if status, err := s.authorizeFromBox(tok, req); err != nil {
 			return api.Box{}, status, err
 		}
+	} else if req.FromWorktree != "" {
+		return api.Box{}, 0, errFromWorktree
 	}
 	environment, refErr := s.resolveEnvironmentRef(req.Environment)
 	if tok.Environment != "" {
@@ -735,17 +740,18 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 			return api.Box{}, status, err
 		}
 		raw, err := json.Marshal(api.ForkParams{
-			ID:          id,
-			Environment: req.Environment,
-			Source:      req.From,
-			FromBox:     req.FromBox,
-			Base:        req.Branch,
-			Worker:      req.Worker,
-			Credentials: logins,
-			Profile:     req.Profile,
-			Egress:      egressMode,
-			Domains:     domains,
-			TTL:         req.TTL,
+			ID:           id,
+			Environment:  req.Environment,
+			Source:       req.From,
+			FromBox:      req.FromBox,
+			FromWorktree: req.FromWorktree,
+			Base:         req.Branch,
+			Worker:       req.Worker,
+			Credentials:  logins,
+			Profile:      req.Profile,
+			Egress:       egressMode,
+			Domains:      domains,
+			TTL:          req.TTL,
 		})
 		if err != nil {
 			return api.Box{}, http.StatusInternalServerError, err
@@ -1888,14 +1894,14 @@ func (b *tokenMCPBackend) ListBoxes(ctx context.Context) ([]mcpserver.BoxInfo, e
 }
 
 func opToMCPInfo(o api.Operation) mcpserver.OperationInfo {
-	return mcpserver.OperationInfo{ID: o.ID, Kind: o.Kind, Box: o.Box, State: string(o.State), Started: o.Started, Ended: o.Ended, Error: o.Error, Result: o.Result}
+	return mcpserver.OperationInfo{ID: o.ID, Kind: o.Kind, Box: o.Box, Environment: o.Environment, State: string(o.State), Started: o.Started, Ended: o.Ended, Error: o.Error, Result: o.Result}
 }
 
-func (b *tokenMCPBackend) ListOperations(_ context.Context, all bool) ([]mcpserver.OperationInfo, error) {
+func (b *tokenMCPBackend) ListOperations(_ context.Context, all bool, environment string) ([]mcpserver.OperationInfo, error) {
 	if err := b.checkScope("boxes:read"); err != nil {
 		return nil, err
 	}
-	ops, err := b.s.listOps(all)
+	ops, err := b.s.listOps(all, environment)
 	if err != nil {
 		return nil, err
 	}
@@ -1932,22 +1938,23 @@ func (b *tokenMCPBackend) CreateBox(ctx context.Context, req mcpserver.CreateBox
 		return nil, err
 	}
 	hreq := createBoxHTTPRequest{
-		ID:          req.ID,
-		Environment: req.Environment,
-		Image:       req.Image,
-		Branch:      req.Branch,
-		Worker:      req.Worker,
-		VCPUs:       req.VCPUs,
-		MemMiB:      req.MemMiB,
-		DiskBytes:   req.DiskBytes,
-		From:        req.From,
-		FromBox:     req.FromBox,
-		Egress:      req.Egress,
-		Domains:     req.Domains,
-		Credentials: req.Credentials,
-		Profile:     req.Profile,
-		DryRun:      req.DryRun,
-		TTL:         req.TTL,
+		ID:           req.ID,
+		Environment:  req.Environment,
+		Image:        req.Image,
+		Branch:       req.Branch,
+		Worker:       req.Worker,
+		VCPUs:        req.VCPUs,
+		MemMiB:       req.MemMiB,
+		DiskBytes:    req.DiskBytes,
+		From:         req.From,
+		FromBox:      req.FromBox,
+		FromWorktree: req.FromWorktree,
+		Egress:       req.Egress,
+		Domains:      req.Domains,
+		Credentials:  req.Credentials,
+		Profile:      req.Profile,
+		DryRun:       req.DryRun,
+		TTL:          req.TTL,
 	}
 	if t := req.Thread; t != nil {
 		hreq.Thread = &createThreadOpts{Agent: t.Agent, Cmd: t.Cmd, Model: t.Model, Provider: t.Provider, Prompt: t.Prompt}

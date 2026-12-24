@@ -1,4 +1,4 @@
-import type { BoxState, ThreadState } from "./api.ts";
+import type { Box, BoxState, ThreadState } from "./api.ts";
 
 /** The dot colour for a box's state: running, resting, or in trouble. */
 export function boxStateDot(state: BoxState): string {
@@ -27,3 +27,6 @@ export function threadStateDot(state: ThreadState | undefined): string {
       return "bg-ink-3";
   }
 }
+
+/** What a box has that's on no remote, like "3 chg · 2 unpushed"; "" when there's nothing. */
+export const unsavedWork = (b: Box) => [b.changes && `${b.changes} chg`, b.unpushed && `${b.unpushed} unpushed`].filter(Boolean).join(" · ");

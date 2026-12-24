@@ -7,6 +7,7 @@ import {
   PixelWarning as AlertTriangle,
 } from "./PixelIcons";
 import { AgentIcon, PixelBox as BoxIcon, PixelFolder as Folder } from "./PixelIcons";
+import { ModelPicker, ProviderSelect } from "./ModelFields";
 import { PixelSelect } from "./PixelSelect";
 import { Section, Sections } from "./Sections";
 import { copyText } from "../lib/clipboard";
@@ -21,13 +22,13 @@ import {
   type CreateThreadOptions,
   type CreatedBox,
   type LeadHandover,
-  type ModelList,
   type Environment,
+  type GitWorktree,
   type Snapshot,
   type Worker,
   errText,
 } from "../lib/api";
-import { useAction, useOpenModal, useProfileAgents } from "../lib/hooks";
+import { useAction, useOpenModal, useProfileAgents, useProfileModels } from "../lib/hooks";
 import { consoleAfterHandover } from "../lib/fleet";
 import { Spinner } from "./Loading";
 import { useEnvironmentName } from "../lib/environmentNames";
@@ -113,13 +114,18 @@ export function CreateBoxModal({
 }) {
   const forkable = boxes.filter((b) => !b.kind);
   const liveSources = forkable.filter((b) => b.state === "running" && b.environment);
+  // Boxes are made from an environment's template, so one without any can't be chosen.
+  const templated = environments.filter((e) => e.latest_version);
   const [sourceType, setSourceType] = useState<"environment" | "box" | "live" | "image">(
-    initialEnvironment || environments.length > 0 ? "environment" : "image",
+    initialEnvironment || templated.length > 0 ? "environment" : "image",
   );
   const environmentName = useEnvironmentName();
-  const [environment, setEnvironment] = useState(initialEnvironment ?? environments.at(0)?.id ?? "");
+  const [environment, setEnvironment] = useState(initialEnvironment ?? templated[0]?.id ?? "");
   const [fromBox, setFromBox] = useState(forkable.find((b) => b.state !== "running")?.id ?? forkable.at(0)?.id ?? "");
   const [liveBox, setLiveBox] = useState(liveSources.at(0)?.id ?? "");
+  // The worktrees of the box whose Git work is copied, and the branch of the one picked.
+  const [worktrees, setWorktrees] = useState<{ box: string; list: GitWorktree[] }>({ box: "", list: [] });
+  const [worktreePicked, setWorktree] = useState("");
   const [image, setImage] = useState("base");
   const [name, setName] = useState("");
   const [ttl, setTtl] = useState("");
@@ -132,7 +138,6 @@ export function CreateBoxModal({
   const [agentChoice, setAgent] = useState("");
   const [model, setModel] = useState("");
   const [provider, setProvider] = useState("");
-  const [modelLists, setModelLists] = useState<ModelList[]>([]);
   const [cmd, setCmd] = useState("bash");
   const [prompt, setPrompt] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -159,26 +164,23 @@ export function CreateBoxModal({
   const agents = useProfileAgents(listProfile);
   const agent = agents.includes(agentChoice) ? agentChoice : (agents[0] ?? "");
   const start = startChoice === "agent" && agents.length === 0 ? "none" : startChoice;
-  useEffect(() => {
-    api.listModels(listProfile || undefined).then(
-      (res) => setModelLists(res.lists),
-      () => setModelLists([]),
-    );
-  }, [listProfile]);
-  // The models the chosen agent runs: from the chosen provider, or else its logins.
-  const providerName = provider.trim().replace(/^provider\//, "");
-  const modelOptions = [
-    ...new Set(
-      modelLists
-        .filter((l) => (providerName ? l.name === `provider/${providerName}` : l.kind !== "provider"))
-        .flatMap((l) => l.models.filter((m) => m.agents.includes(agent)).map((m) => m.id)),
-    ),
-  ];
-  const providerOptions = modelLists
-    .filter((l) => l.kind === "provider" && l.agents.includes(agent))
-    .map((l) => l.name.replace(/^provider\//, ""));
+  const offers = useProfileModels(listProfile);
 
   const liveBoxAvailable = liveSources.some((b) => b.id === liveBox);
+  useEffect(() => {
+    if (sourceType !== "live" || !liveBox) return;
+    let live = true;
+    // Without them there's still the main checkout.
+    api.gitWorktrees({ box: liveBox }).then(
+      (list) => live && setWorktrees({ box: liveBox, list: list.filter((w) => !w.main && !w.prunable && w.branch) }),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [sourceType, liveBox]);
+  const liveWorktrees = worktrees.box === liveBox ? worktrees.list : [];
+  const worktree = liveWorktrees.some((w) => w.branch === worktreePicked) ? worktreePicked : "";
   const canPlan = sourceType === "environment" || (sourceType === "live" && liveBoxAvailable);
 
   const buildRequest = (): CreateBoxRequest => {
@@ -202,6 +204,7 @@ export function CreateBoxModal({
       environment: sourceType === "environment" && environment ? environment : undefined,
       from: sourceType === "box" && fromBox ? fromBox : undefined,
       from_box: sourceType === "live" && liveBoxAvailable ? liveBox : undefined,
+      from_worktree: sourceType === "live" && liveBoxAvailable && worktree ? worktree : undefined,
       image: sourceType === "image" ? image.trim() || "base" : undefined,
       branch: sourceType === "environment" ? branch.trim() || undefined : undefined,
       vcpus: sourceType === "image" ? Number.parseInt(vcpus, 10) || undefined : undefined,
@@ -285,17 +288,17 @@ export function CreateBoxModal({
             <div>
               <label className={label}>Source</label>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                <button type="button" disabled={environments.length === 0} onClick={() => setSourceType("environment")} className={seg(sourceType === "environment")}>
-                  Environment template
+                <button type="button" disabled={templated.length === 0} title={templated.length === 0 ? "No environment has a template yet" : undefined} onClick={() => setSourceType("environment")} className={seg(sourceType === "environment")}>
+                  Environment
                 </button>
                 <button type="button" disabled={forkable.length === 0} onClick={() => setSourceType("box")} className={seg(sourceType === "box")}>
-                  Fork a box
+                  Fork
                 </button>
                 <button type="button" disabled={liveSources.length === 0} onClick={() => setSourceType("live")} className={seg(sourceType === "live")}>
-                  Copy Git work
+                  Git work
                 </button>
                 <button type="button" onClick={() => setSourceType("image")} className={seg(sourceType === "image")}>
-                  Base image
+                  Image
                 </button>
               </div>
             </div>
@@ -309,7 +312,7 @@ export function CreateBoxModal({
                     value={environment}
                     onChange={setEnvironment}
                     icon={<Folder />}
-                    options={environments.map((p) => ({ value: p.id, label: p.slug }))}
+                    options={environments.map((p) => ({ value: p.id, label: p.latest_version ? p.slug : `${p.slug}, no template`, disabled: !p.latest_version }))}
                   />
                 </div>
                 <div>
@@ -333,14 +336,29 @@ export function CreateBoxModal({
             )}
             {sourceType === "live" && (
               <div>
-                <label className={label}>Running environment box</label>
-                <PixelSelect
-                  ariaLabel="Running environment box"
-                  value={liveBox}
-                  onChange={setLiveBox}
-                  icon={<BoxIcon />}
-                  options={liveSources.map((b) => ({ value: b.id, label: `${b.id} · ${environmentName(b.environment ?? "")}` }))}
-                />
+                <div className={liveWorktrees.length > 0 ? "grid grid-cols-2 gap-3" : ""}>
+                  <div>
+                    <label className={label}>Running environment box</label>
+                    <PixelSelect
+                      ariaLabel="Running environment box"
+                      value={liveBox}
+                      onChange={setLiveBox}
+                      icon={<BoxIcon />}
+                      options={liveSources.map((b) => ({ value: b.id, label: `${b.id} · ${environmentName(b.environment ?? "")}` }))}
+                    />
+                  </div>
+                  {liveWorktrees.length > 0 && (
+                    <div>
+                      <label className={label}>Checkout</label>
+                      <PixelSelect
+                        ariaLabel="Checkout"
+                        value={worktree}
+                        onChange={setWorktree}
+                        options={[{ value: "", label: "Main" }, ...liveWorktrees.map((w) => ({ value: w.branch ?? "", label: `Worktree ${w.branch ?? ""}` }))]}
+                      />
+                    </div>
+                  )}
+                </div>
                 <p className="mt-1.5 text-ui-meta text-ink-3">Its branch and uncommitted work, on a fresh copy of the template.</p>
               </div>
             )}
@@ -377,46 +395,37 @@ export function CreateBoxModal({
             </div>
             {start === "agent" && (
               <div className="space-y-3">
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-[4fr_5fr_6fr] gap-3">
                   <div>
                     <label className={label}>Agent</label>
                     <PixelSelect
                       ariaLabel="Agent"
                       value={agent}
-                      onChange={setAgent}
+                      onChange={(v) => {
+                        setAgent(v);
+                        // They were the other agent's.
+                        setModel("");
+                        setProvider("");
+                      }}
                       icon={<AgentIcon agent={agent} />}
                       options={agents.map((a) => ({ value: a, label: a }))}
                     />
                   </div>
                   <div>
-                    <label className={label}>Model</label>
-                    <input
-                      value={model}
-                      onChange={(e) => setModel(e.target.value)}
-                      placeholder="agent default"
-                      list="new-box-models"
-                      className={field}
+                    <span className={label}>Provider</span>
+                    <ProviderSelect
+                      from={offers}
+                      agent={agent}
+                      value={provider}
+                      onChange={(v) => {
+                        setProvider(v);
+                        setModel("");
+                      }}
                     />
-                    <datalist id="new-box-models">
-                      {modelOptions.map((id) => (
-                        <option key={id} value={id} />
-                      ))}
-                    </datalist>
                   </div>
                   <div>
-                    <label className={label}>Provider</label>
-                    <input
-                      value={provider}
-                      onChange={(e) => setProvider(e.target.value)}
-                      placeholder="none"
-                      list="new-box-providers"
-                      className={field}
-                    />
-                    <datalist id="new-box-providers">
-                      {providerOptions.map((name) => (
-                        <option key={name} value={name} />
-                      ))}
-                    </datalist>
+                    <span className={label}>Model</span>
+                    <ModelPicker key={`${agent} ${provider}`} from={offers} agent={agent} provider={provider} value={model} onChange={setModel} />
                   </div>
                 </div>
                 <textarea
@@ -798,91 +807,84 @@ export function RestoreSnapshotModal({
   );
 }
 
-export function DeleteBoxModal({
-  box,
-  onClose,
+/** Deletes something for good, once its name is typed. */
+export function DeleteModal({
+  name,
+  footerHint,
+  children,
+  onDelete,
   onDeleted,
+  onClose,
 }: {
-  box: Box;
-  onClose: () => void;
+  name: string;
+  footerHint: string;
+  /** What goes with it. */
+  children: React.ReactNode;
+  onDelete: () => Promise<unknown>;
   onDeleted: () => void;
+  onClose: () => void;
 }) {
   const [typed, setTyped] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const hasWork = (box.changes ?? 0) > 0 || (box.unpushed ?? 0) > 0;
-  const confirmed = typed.trim() === box.id;
+  const { busy, error, run } = useAction();
+  const confirmed = typed.trim() === name;
 
-  const handleDelete = async (e: React.SubmitEvent) => {
+  const submit = async (e: React.SubmitEvent) => {
     e.preventDefault();
-    if (!confirmed) return;
-    setSubmitting(true);
-    setError(null);
-    try {
-      await api.removeBox(box.id);
+    if (!confirmed || busy) return;
+    const deleted = await run(`Failed to delete ${name}`, async () => {
+      await onDelete();
+    });
+    if (deleted) {
       onDeleted();
       onClose();
-    } catch (err) {
-      setError(errText(err, "Failed to delete box"));
-    } finally {
-      setSubmitting(false);
     }
   };
 
   return (
-    <ModalFrame
-      title={`Delete ${box.id} permanently`}
-      footerHint={`DELETE /v1/boxes/${box.id}`}
-      onClose={onClose}
-    >
-      <form onSubmit={(e) => void handleDelete(e)} className="space-y-4">
+    <ModalFrame title={`Delete ${name} permanently`} footerHint={footerHint} onClose={() => !busy && onClose()}>
+      <form onSubmit={(e) => void submit(e)} className="space-y-4">
         <div className="flex items-start gap-2.5 rounded-[2px] border border-err-line bg-err-bg px-3.5 py-3 text-ui-meta text-err">
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
-          <div>
-            Deletes box <span className="font-mono font-medium">{box.id}</span> and its local disk snapshot on{" "}
-            <span className="font-mono">{box.machine || "host"}</span>.
-            {hasWork && (
-              <div className="mt-1">
-                Unsaved work will be lost: {box.changes ?? 0} changed files and {box.unpushed ?? 0} unpushed commits.
-              </div>
-            )}
-          </div>
+          <div>{children}</div>
         </div>
 
-        {error && <div className="text-ui-meta text-err">{error}</div>}
+        {error && <div role="alert" className="text-ui-meta text-err">{error}</div>}
 
-        <div>
-          <label className="mb-1.5 block text-ui-meta text-ink-2">
-            Type <span className="font-mono text-ink">{box.id}</span> to confirm
-          </label>
-          <input
-            type="text"
-            autoFocus
-            value={typed}
-            onChange={(e) => setTyped(e.target.value)}
-            placeholder={box.id}
-            className="ui-input w-full"
-          />
-        </div>
+        <label className="block">
+          <span className="mb-1.5 block text-ui-meta text-ink-2">
+            Type <span className="font-mono text-ink">{name}</span> to confirm
+          </span>
+          <input type="text" autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={name} className="ui-input w-full" />
+        </label>
 
         <div className="flex justify-end gap-2 pt-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="ui-button-secondary px-4"
-          >
+          <button type="button" disabled={busy} onClick={onClose} className="ui-button-secondary px-4">
             Cancel
           </button>
-          <button
-            type="submit"
-            disabled={!confirmed || submitting}
-            className="ui-button border border-err-line bg-err px-4 text-white disabled:opacity-40"
-          >
-            {submitting ? "Deleting..." : "Delete permanently"}
+          <button type="submit" disabled={!confirmed || busy} className="ui-button border border-err-line bg-err px-4 text-white disabled:opacity-40">
+            {busy ? "Deleting..." : "Delete permanently"}
           </button>
         </div>
       </form>
     </ModalFrame>
+  );
+}
+
+export function DeleteBoxModal({ box, onClose, onDeleted }: { box: Box; onClose: () => void; onDeleted: () => void }) {
+  const hasWork = (box.changes ?? 0) > 0 || (box.unpushed ?? 0) > 0;
+  return (
+    <DeleteModal name={box.id} footerHint={`DELETE /v1/boxes/${box.id}`} onDelete={() => api.removeBox(box.id)} onDeleted={onDeleted} onClose={onClose}>
+      Deletes box <span className="font-mono font-medium">{box.id}</span> and its local disk snapshot on{" "}
+      <span className="font-mono">{box.machine || "host"}</span>.
+      {hasWork && (
+        <div className="mt-1">
+          Unsaved work will be lost: {box.changes ?? 0} changed files and {box.unpushed ?? 0} unpushed commits.
+        </div>
+      )}
+      {box.kind === "template" && (
+        <div className="mt-1">Recipe changes made in it and not saved are lost. The saved recipe and the template versions stay.</div>
+      )}
+    </DeleteModal>
   );
 }
 

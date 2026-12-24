@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -40,18 +41,27 @@ func callOperationOrCancel(ctx context.Context, sess *yamux.Session, method stri
 }
 
 func operationsCommand() *cobra.Command {
-	var all, asJSON bool
+	var all, asJSON, output bool
+	var environment string
 	cmd := &cobra.Command{
 		Use:   "operations [id]",
 		Short: "List the box operations hutchd is running, or show one",
 		Long: `List the long operations hutchd is running: moves, resizes, template builds and
 new boxes. They run on hutchd, not on your terminal: Ctrl-C in hutch move stops
-following it, and hutchd stopping waits for them. --all adds those that ended in
-the last 24 hours. With an operation's ID, show it.`,
+following it, and hutchd stopping waits for them. --all adds the ended ones still
+kept: 24 hours of them. --env lists the last 20 setups, builds, snapshots and
+doctor runs of an environment's template, however old. With an operation's ID,
+show it, or with --log what it printed.`,
 		GroupID: "boxes",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			if len(args) == 1 {
+				if output {
+					// How it ended is in the operation, printed below.
+					if _, err := v1Client(sess).FollowOperation(ctx, args[0], printOutput(os.Stdout)); ctx.Err() != nil {
+						return v1Error(err)
+					}
+				}
 				var op api.Operation
 				if err := rpc.Call(ctx, sess, api.OperationGet, api.IDParams{ID: args[0]}, &op); err != nil {
 					return err
@@ -62,8 +72,16 @@ the last 24 hours. With an operation's ID, show it.`,
 				printOperation(op)
 				return nil
 			}
+			p := api.OperationListParams{All: all}
+			if environment != "" {
+				e, err := environmentFor(ctx, sess, environment)
+				if err != nil {
+					return err
+				}
+				p = api.OperationListParams{All: true, Environment: e.ID}
+			}
 			var ops []api.Operation
-			if err := rpc.Call(ctx, sess, api.OperationList, api.OperationListParams{All: all}, &ops); err != nil {
+			if err := rpc.Call(ctx, sess, api.OperationList, p, &ops); err != nil {
 				return err
 			}
 			if asJSON {
@@ -73,7 +91,7 @@ the last 24 hours. With an operation's ID, show it.`,
 				return printJSON(ops)
 			}
 			if len(ops) == 0 {
-				fmt.Println("No operations running.")
+				fmt.Println(map[bool]string{false: "No operations running.", true: "No operations kept."}[p.All])
 				return nil
 			}
 			return writeTable("ID\tKIND\tBOX\tSTATE\tSTARTED", func(tw io.Writer) {
@@ -83,7 +101,9 @@ the last 24 hours. With an operation's ID, show it.`,
 			})
 		}),
 	}
-	cmd.Flags().BoolVar(&all, "all", false, "include operations that ended in the last 24 hours")
+	cmd.Flags().BoolVar(&all, "all", false, "include the ended ones still kept")
+	cmd.Flags().StringVar(&environment, "env", "", "list the history of an environment's template, by ID or slug")
+	cmd.Flags().BoolVar(&output, "log", false, "with an ID, print its output first, following it while it runs")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print as JSON")
 	cmd.AddCommand(&cobra.Command{
 		Use:   "cancel <id>",

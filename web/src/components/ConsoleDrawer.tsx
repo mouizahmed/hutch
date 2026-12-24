@@ -16,6 +16,16 @@ import { useProfileAgents } from "../lib/hooks";
 import { LineSpinner } from "./Loading";
 import { SidePanel, TERMINAL_WIDTH } from "./SidePanel";
 
+/** As a tab's ref while it's the selected one, scrolls it into view. */
+const showTab = (tab: HTMLElement | null) => tab?.scrollIntoView({ block: "nearest", inline: "nearest" });
+
+/** A plain wheel scrolls the row sideways. Shift and trackpads already do; Ctrl zooms. */
+const wheelSideways = (e: React.WheelEvent<HTMLElement>) => {
+  if (e.shiftKey || e.ctrlKey || e.deltaX) return;
+  // Some browsers count lines, not pixels.
+  e.currentTarget.scrollLeft += e.deltaY * (e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1);
+};
+
 interface ConsoleDrawerProps {
   box: Box;
   theme: "light" | "dark";
@@ -719,10 +729,10 @@ export function ConsoleDrawer({
       onClose={onClose}
       className={`transition-[width] duration-150 ${fullscreen ? "w-full border-l-0" : TERMINAL_WIDTH}`}
     >
-      {/* Single-row 44px architectural terminal tab bar */}
-      <div className="flex h-11 shrink-0 items-stretch border-b border-line bg-bg">
+      {/* One 44px row; on a small screen the tabs get a row of their own. */}
+      <div className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] border-b border-line bg-bg md:flex md:h-11 md:items-stretch">
         {/* Box identity */}
-        <div className="flex shrink-0 items-center gap-2 border-r border-line px-3.5">
+        <div className="flex h-11 min-w-0 items-center gap-2 border-line px-3.5 md:shrink-0 md:border-r">
           <span
             className={`h-2 w-2 shrink-0 rounded-full ${
               isRunning
@@ -736,91 +746,94 @@ export function ConsoleDrawer({
                 : "bg-sleep"
             }`}
           />
-          <span className="font-mono text-ui-body font-medium text-ink">{box.id}</span>
+          <span className="truncate font-mono text-ui-body font-medium text-ink">{box.id}</span>
         </div>
 
-        {/* Horizontal scrollable flush tabs */}
-        <div className="flex min-w-0 flex-1 items-stretch overflow-x-auto">
-          {threads.map((th: Thread) => {
-            const active = selectedThread === th.n;
-            const label = th.title || th.agent || "thread";
-            // A thread started in a worktree says which.
-            const where = th.dir?.match(/\/\.hutch\/worktrees\/([^/]+)$/)?.[1];
-            const isClosing = closingThread === th.n;
-            return (
-              <div
-                key={th.n}
-                role="tab"
-                aria-selected={active}
-                title={`#${th.n} ${label}${where ? ` in worktree ${where}` : ""} (middle-click to close)`}
-                onClick={() => setSelectedThread(th.n)}
-                onAuxClick={(e) => {
-                  if (e.button === 1) {
-                    e.preventDefault();
-                    void handleCloseThread(th.n);
-                  }
-                }}
-                className={`group relative flex shrink-0 cursor-pointer items-center gap-1.5 border-r border-line pr-1.5 pl-3 font-mono text-ui-meta transition ${
-                  active
-                    ? "bg-accent-bg text-ink after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-accent"
-                    : "text-ink-2 hover:bg-surface-2 hover:text-ink"
-                } ${isClosing ? "opacity-45" : ""}`}
-              >
-                <span className={active ? "text-accent-ink" : "text-ink-3"}>#{th.n}</span>
-                <span className="max-w-[150px] truncate">{label}</span>
-                {where && <span className="max-w-[90px] truncate text-ui-caption text-ink-3">@{where}</span>}
-                {th.unread && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />}
-                <button
-                  type="button"
-                  disabled={isClosing}
-                  title={`Close thread #${th.n}`}
-                  aria-label={`Close thread #${th.n}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void handleCloseThread(th.n);
+        <div className={`${threads.length > 0 || canSerial ? "flex" : "hidden md:flex"} h-11 min-w-0 flex-1 items-stretch border-line max-md:order-last max-md:col-span-2 max-md:border-t`}>
+          {/* Horizontal scrollable flush tabs */}
+          <div onWheel={wheelSideways} className="flex min-w-0 flex-1 items-stretch overflow-x-auto">
+            {threads.map((th: Thread) => {
+              const active = selectedThread === th.n;
+              const label = th.title || th.agent || "thread";
+              // A thread started in a worktree says which.
+              const where = th.dir?.match(/\/\.hutch\/worktrees\/([^/]+)$/)?.[1];
+              const isClosing = closingThread === th.n;
+              return (
+                <div
+                  key={th.n}
+                  ref={active ? showTab : undefined}
+                  role="tab"
+                  aria-selected={active}
+                  title={`#${th.n} ${label}${where ? ` in worktree ${where}` : ""} (middle-click to close)`}
+                  onClick={() => setSelectedThread(th.n)}
+                  onAuxClick={(e) => {
+                    if (e.button === 1) {
+                      e.preventDefault();
+                      void handleCloseThread(th.n);
+                    }
                   }}
-                  className={`ml-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[2px] transition ${
+                  className={`group relative flex shrink-0 cursor-pointer items-center gap-1.5 border-r border-line pr-1.5 pl-3 font-mono text-ui-meta transition ${
                     active
-                      ? "text-ink-2 hover:bg-err-bg hover:text-err"
-                      : "text-ink-3 opacity-60 group-hover:opacity-100 hover:bg-err-bg hover:text-err"
-                  }`}
+                      ? "bg-accent-bg text-ink after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-accent"
+                      : "text-ink-2 hover:bg-surface-2 hover:text-ink"
+                  } ${isClosing ? "opacity-45" : ""}`}
                 >
-                  <X className="h-5 w-5" />
-                </button>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Serial console: pinned, admin only, never wakes the box */}
-        {canSerial && (
-          <div
-            role="tab"
-            aria-selected={serialActive}
-            aria-disabled={!isRunning}
-            title={
-              isRunning
-                ? "The VM's serial console: a root shell that works when the guest is broken"
-                : "The serial console needs a running VM; it never wakes the box"
-            }
-            onClick={() => {
-              if (isRunning) setSelectedThread(SERIAL);
-            }}
-            className={`relative flex shrink-0 items-center gap-1.5 border-l border-line px-3 font-mono text-ui-meta transition ${
-              !isRunning
-                ? "cursor-not-allowed text-ink-3 opacity-50"
-                : serialActive
-                  ? "cursor-pointer bg-accent-bg text-ink after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-accent"
-                  : "cursor-pointer text-ink-2 hover:bg-surface-2 hover:text-ink"
-            }`}
-          >
-            <span>serial</span>
-            <span className="rounded-[2px] border border-warn px-1 text-ui-caption leading-4 text-warn">root</span>
+                  <span className={active ? "text-accent-ink" : "text-ink-3"}>#{th.n}</span>
+                  <span className="max-w-[150px] truncate">{label}</span>
+                  {where && <span className="max-w-[90px] truncate text-ui-caption text-ink-3">@{where}</span>}
+                  {th.unread && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />}
+                  <button
+                    type="button"
+                    disabled={isClosing}
+                    title={`Close thread #${th.n}`}
+                    aria-label={`Close thread #${th.n}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleCloseThread(th.n);
+                    }}
+                    className={`ml-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[2px] transition ${
+                      active
+                        ? "text-ink-2 hover:bg-err-bg hover:text-err"
+                        : "text-ink-3 opacity-60 group-hover:opacity-100 hover:bg-err-bg hover:text-err"
+                    }`}
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
+              );
+            })}
           </div>
-        )}
+
+          {/* Serial console: pinned, admin only, never wakes the box */}
+          {canSerial && (
+            <div
+              role="tab"
+              aria-selected={serialActive}
+              aria-disabled={!isRunning}
+              title={
+                isRunning
+                  ? "The VM's serial console: a root shell that works when the guest is broken"
+                  : "The serial console needs a running VM; it never wakes the box"
+              }
+              onClick={() => {
+                if (isRunning) setSelectedThread(SERIAL);
+              }}
+              className={`relative flex shrink-0 items-center gap-1.5 border-l border-line px-3 font-mono text-ui-meta transition ${
+                !isRunning
+                  ? "cursor-not-allowed text-ink-3 opacity-50"
+                  : serialActive
+                    ? "cursor-pointer bg-accent-bg text-ink after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-accent"
+                    : "cursor-pointer text-ink-2 hover:bg-surface-2 hover:text-ink"
+              }`}
+            >
+              <span>serial</span>
+              <span className="rounded-[2px] border border-warn px-1 text-ui-caption leading-4 text-warn">root</span>
+            </div>
+          )}
+        </div>
 
         {/* Right-pinned utility controls */}
-        <div className="flex shrink-0 items-center gap-0.5 border-l border-line px-1.5">
+        <div className="flex shrink-0 items-center gap-0.5 border-line px-1.5 md:border-l">
           {isRunning && (
             <div ref={newMenuRef} className="relative">
               <button
@@ -910,7 +923,7 @@ export function ConsoleDrawer({
             type="button"
             onClick={() => setFullscreen((f) => !f)}
             title="Full screen (Alt+Enter)"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] text-ink-2 transition hover:bg-surface-2 hover:text-ink"
+            className="hidden h-8 w-8 items-center justify-center rounded-[2px] text-ink-2 transition hover:bg-surface-2 hover:text-ink md:inline-flex"
           >
             {fullscreen ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />}
           </button>

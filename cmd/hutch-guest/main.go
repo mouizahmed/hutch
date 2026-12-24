@@ -61,10 +61,7 @@ func main() {
 		file := fs.String("file", "", "adapter-declared MCP config file")
 		key := fs.String("key", "", "top-level MCP server map")
 		var fields agents.MCPFields
-		fs.StringVar(&fields.Headers, "headers", "", "the adapter's name for a server's HTTP headers")
-		fs.StringVar(&fields.BearerEnv, "bearer-env", "", "its name for the variable holding a bearer token")
-		fs.StringVar(&fields.Enabled, "enabled", "", "its name for whether a server is enabled")
-		fs.StringVar(&fields.Type, "type", "", "its name for a server's transport type")
+		fs.Func("fields", "the adapter's names for a server's settings, as JSON", func(v string) error { return json.Unmarshal([]byte(v), &fields) })
 		timeout := fs.Duration("timeout", 0, "how long checking every server may take")
 		serverTimeout := fs.Duration("server-timeout", 0, "how long one server may take to start and answer")
 		fs.Parse(flag.Args()[1:])

@@ -264,7 +264,7 @@ func (f *fakeBackend) GetCommand(_ context.Context, box, id string) (CommandInfo
 	return CommandInfo{ID: id, Box: box, Status: "exited", Stdout: "done"}, nil
 }
 
-func (f *fakeBackend) ListOperations(_ context.Context, all bool) ([]OperationInfo, error) {
+func (f *fakeBackend) ListOperations(_ context.Context, all bool, _ string) ([]OperationInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.checkErrLocked("ListOperations"); err != nil {

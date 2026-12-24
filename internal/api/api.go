@@ -223,22 +223,25 @@ const (
 // An Operation is a long box operation hutchd runs on its own, whoever started
 // it: a caller that goes away stops following it, and it carries on.
 type Operation struct {
-	ID      string         `json:"id"`
-	Kind    string         `json:"kind" doc:"move, resize, fork, boot, template_box, template_build, template_snapshot, template_doctor, environment_create or upgrade"`
-	Box     string         `json:"box,omitempty" doc:"The box it works on, when it has one"`
-	State   OperationState `json:"state" doc:"running, done, failed, canceled or interrupted"`
-	Started time.Time      `json:"started"`
-	Ended   *time.Time     `json:"ended,omitempty"`
-	Error   string         `json:"error,omitempty" doc:"Why it failed, was canceled or was interrupted"`
+	ID          string         `json:"id"`
+	Kind        string         `json:"kind" doc:"move, resize, fork, boot, template_box, template_build, template_snapshot, template_doctor, environment_create or upgrade"`
+	Box         string         `json:"box,omitempty" doc:"The box it works on, when it has one"`
+	Environment string         `json:"environment,omitempty" doc:"The environment whose template it works on"`
+	State       OperationState `json:"state" doc:"running, done, failed, canceled or interrupted"`
+	Started     time.Time      `json:"started"`
+	Ended       *time.Time     `json:"ended,omitempty"`
+	Error       string         `json:"error,omitempty" doc:"Why it failed, was canceled or was interrupted"`
 	// Result is what the operation returned, as JSON, once it is done. It is what
 	// the endpoint that started it answers with: for a move, resize or environment
 	// operation, that endpoint's done event.
 	Result json.RawMessage `json:"result,omitempty"`
 }
 
-// OperationListParams: all includes operations that ended in the last 24 hours.
+// OperationListParams: All includes the ended ones still kept; Environment
+// limits it to the work on one's template.
 type OperationListParams struct {
-	All bool `json:"all,omitempty"`
+	All         bool   `json:"all,omitempty"`
+	Environment string `json:"environment,omitempty"`
 }
 
 // Check is one hutch doctor result: Status ok, warn, or fail, with a fix for the others.
@@ -1810,12 +1813,14 @@ type BootParams struct {
 // then checks out Base (empty: the repo's default branch) on branch hutch/<id>.
 type ForkParams struct {
 	// FromBox uses the running box's environment template and copies its Git work.
-	FromBox     string `json:"from_box,omitempty"`
-	Source      string `json:"source,omitempty"`
-	Environment string `json:"environment,omitempty"`
-	Base        string `json:"base,omitempty"`
-	ID          string `json:"id"`
-	Idle        Idle   `json:"idle"`
+	FromBox string `json:"from_box,omitempty"`
+	// FromWorktree is the branch of FromBox's worktree to copy instead of /workspace.
+	FromWorktree string `json:"from_worktree,omitempty"`
+	Source       string `json:"source,omitempty"`
+	Environment  string `json:"environment,omitempty"`
+	Base         string `json:"base,omitempty"`
+	ID           string `json:"id"`
+	Idle         Idle   `json:"idle"`
 	// Logins the box gets ("*": all), resolved from the environment's grants.
 	Credentials []string `json:"credentials,omitempty"`
 	// Profile is the credential profile they're in: empty keeps a fork's

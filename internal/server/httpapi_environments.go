@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/config"
@@ -239,12 +240,8 @@ func newSSEOpStream(w http.ResponseWriter, r *http.Request) *sseOpStream {
 // follow sends the operation's output until it ends; it reports false if the
 // request ended first.
 func (s *sseOpStream) follow(ctx context.Context, op *operation) bool {
-	return op.follow(ctx, func(stderr bool, b []byte) error {
-		name := "stdout"
-		if stderr {
-			name = "stderr"
-		}
-		s.emitLog(name, b)
+	return op.follow(ctx, func(c opChunk) error {
+		s.emitLog(c)
 		return nil
 	}) == nil
 }
@@ -257,28 +254,33 @@ func (s *sseOpStream) Operation(id string) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	data, _ := json.Marshal(map[string]any{"type": "operation", "id": id})
+	data, _ := json.Marshal(map[string]any{"type": "operation", "id": id, "at": time.Now().UTC()})
 	_, _ = fmt.Fprintf(s.w, "data: %s\n\n", data)
 	_ = s.rc.Flush()
 }
 
-func (s *sseOpStream) emitLog(stream string, b []byte) {
-	if len(b) == 0 {
+func (s *sseOpStream) emitLog(c opChunk) {
+	if len(c.Data) == 0 {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.sse {
-		_, _ = s.buf.Write(b)
+		_, _ = s.buf.Write(c.Data)
 		return
 	}
 	if s.closed {
 		return
 	}
+	stream := "stdout"
+	if c.Stderr {
+		stream = "stderr"
+	}
 	data, _ := json.Marshal(map[string]any{
 		"type":   "log",
 		"stream": stream,
-		"text":   string(b),
+		"text":   string(c.Data),
+		"at":     c.At,
 	})
 	_, _ = fmt.Fprintf(s.w, "data: %s\n\n", data)
 	_ = s.rc.Flush()

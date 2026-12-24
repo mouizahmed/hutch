@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 )
 
 // Do calls a /v1 route, sending in as JSON unless it is nil, and reads the
@@ -16,7 +17,17 @@ func (c *Client) Do(ctx context.Context, method, path string, in, out any) error
 // Operation posts in to a route that runs an operation and follows it: log gets
 // its output and started its ID. It returns the operation's result.
 func (c *Client) Operation(ctx context.Context, path string, in any, started func(id string), log func(stream, text string)) (json.RawMessage, error) {
-	req, err := c.newRequest(ctx, http.MethodPost, path, true, in)
+	return c.follow(ctx, http.MethodPost, path, in, started, log)
+}
+
+// FollowOperation follows an operation that started before, from the start of
+// the output kept of it.
+func (c *Client) FollowOperation(ctx context.Context, id string, log func(stream, text string)) (json.RawMessage, error) {
+	return c.follow(ctx, http.MethodGet, "/v1/operations/"+url.PathEscape(id), nil, func(string) {}, log)
+}
+
+func (c *Client) follow(ctx context.Context, method, path string, in any, started func(id string), log func(stream, text string)) (json.RawMessage, error) {
+	req, err := c.newRequest(ctx, method, path, true, in)
 	if err != nil {
 		return nil, err
 	}

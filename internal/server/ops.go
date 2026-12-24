@@ -1,13 +1,15 @@
 package server
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/gob"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"slices"
 	"strings"
@@ -27,8 +29,10 @@ const (
 	// opOutputMax is how much of an operation's output is kept, the tail of it,
 	// for a client that follows it from the start.
 	opOutputMax = 256 << 10
-	// opKeep is how long a finished operation is kept.
-	opKeep = 24 * time.Hour
+	// opKeep is how long a finished operation is kept, and opKeepEnvironment how
+	// many of an environment's are, with their output, however old.
+	opKeep            = 24 * time.Hour
+	opKeepEnvironment = 20
 	// opUnwind is how long Drain gives the operations it cancels to stop.
 	opUnwind = 30 * time.Second
 	// opCancelWait is how long a cancel waits for the operation to stop before answering.
@@ -42,12 +46,14 @@ const (
 type opFunc func(ctx context.Context, out *rpc.Out) (any, error)
 
 type opChunk struct {
-	stderr bool
-	data   []byte
+	Stderr bool
+	Data   []byte
+	At     time.Time
 }
 
 // An operation is running or finished work. Its metadata is in the database;
 // its output and typed result are kept here, until it is pruned or hutchd stops.
+// The output of an environment's is saved as it ends.
 type operation struct {
 	cancel context.CancelFunc
 	done   chan struct{} // closed once it has ended
@@ -102,7 +108,7 @@ func (s *Server) startOp(kind, box string, fn opFunc) (*operation, error) {
 	}
 	ctx, cancel := context.WithCancel(r.ctx)
 	o := &operation{cancel: cancel, done: make(chan struct{}), changed: make(chan struct{}),
-		info: api.Operation{ID: newOpID(), Kind: kind, Box: box, State: api.OperationRunning, Started: time.Now().UTC()}}
+		info: api.Operation{ID: newOpID(), Kind: kind, Box: box, Environment: s.templateWorkOf(kind, box), State: api.OperationRunning, Started: time.Now().UTC()}}
 	if err := s.store.putOp(o.info); err != nil {
 		cancel()
 		s.gate.leave()
@@ -133,6 +139,18 @@ var templateWork = map[string]string{
 	api.OpTemplateBox:       "boot",
 	api.OpTemplateBuild:     "build",
 	api.OpTemplateSnapshot:  "snapshot",
+}
+
+// templateWorkOf is the environment whose template an operation works on, "" for other work.
+func (s *Server) templateWorkOf(kind, box string) string {
+	if templateWork[kind] == "" && kind != api.OpTemplateDoctor {
+		return ""
+	}
+	e, err := s.lookupEnvironment(strings.TrimSuffix(box, "-template"))
+	if err != nil {
+		return ""
+	}
+	return e.ID
 }
 
 // templateBusy refuses template work on a box that has some running. Opening a
@@ -173,10 +191,10 @@ func (o *operation) append(stderr bool, b []byte) {
 	if len(b) > opOutputMax {
 		b = b[len(b)-opOutputMax:]
 	}
-	o.chunks = append(o.chunks, opChunk{stderr, slices.Clone(b)})
+	o.chunks = append(o.chunks, opChunk{stderr, slices.Clone(b), time.Now().UTC()})
 	o.size += len(b)
 	for o.size > opOutputMax && len(o.chunks) > 1 {
-		o.size -= len(o.chunks[0].data)
+		o.size -= len(o.chunks[0].Data)
 		o.chunks = o.chunks[1:]
 		o.base++
 	}
@@ -215,6 +233,11 @@ func (s *Server) finishOp(o *operation, ctx context.Context, res any, err error)
 	if perr := s.store.putOp(info); perr != nil {
 		log.Printf("operation %s: record its end: %v", info.ID, perr)
 	}
+	if info.Environment != "" {
+		if perr := s.store.putOpOutput(info.ID, o.chunks); perr != nil {
+			log.Printf("operation %s: save its output: %v", info.ID, perr)
+		}
+	}
 	close(o.done)
 	o.wakeLocked()
 	o.mu.Unlock()
@@ -234,7 +257,7 @@ func (o *operation) snapshot() api.Operation {
 
 // follow passes emit the operation's output, from the oldest kept, until it has
 // ended. If ctx ends first, follow stops and the operation goes on.
-func (o *operation) follow(ctx context.Context, emit func(stderr bool, b []byte) error) error {
+func (o *operation) follow(ctx context.Context, emit func(opChunk) error) error {
 	next := 0
 	for {
 		o.mu.Lock()
@@ -245,7 +268,7 @@ func (o *operation) follow(ctx context.Context, emit func(stderr bool, b []byte)
 		wait := o.changed
 		o.mu.Unlock()
 		for _, c := range batch {
-			if err := emit(c.stderr, c.data); err != nil {
+			if err := emit(c); err != nil {
 				return err
 			}
 		}
@@ -278,12 +301,12 @@ func (o *operation) await(ctx context.Context, out *rpc.Out) (any, error) {
 		return nil, err
 	}
 	stdout, stderr := out.Writers()
-	err := o.follow(ctx, func(isErr bool, b []byte) error {
+	err := o.follow(ctx, func(c opChunk) error {
 		w := stdout
-		if isErr {
+		if c.Stderr {
 			w = stderr
 		}
-		_, err := w.Write(b)
+		_, err := w.Write(c.Data)
 		return err
 	})
 	if err != nil {
@@ -385,10 +408,18 @@ func (s *Server) findOp(id string) (*operation, api.Operation, error) {
 	return nil, info, err
 }
 
-// listOps is the running operations, or with all, those that ended in the last 24 hours too.
-func (s *Server) listOps(all bool) ([]api.Operation, error) {
+// listOps is the running operations, or with all, the ended ones still kept too.
+// An environment, by ID, slug or root repository, limits it to that one's.
+func (s *Server) listOps(all bool, environment string) ([]api.Operation, error) {
+	if environment != "" {
+		id, err := s.resolveEnvironmentRef(environment)
+		if err != nil {
+			return nil, err
+		}
+		environment = id
+	}
 	s.pruneOps()
-	ops, err := s.store.ops(all)
+	ops, err := s.store.ops(all, environment)
 	if err != nil {
 		return nil, err
 	}
@@ -417,7 +448,8 @@ func (s *Server) cancelOp(ctx context.Context, id string) (api.Operation, error)
 	return o.snapshot(), nil
 }
 
-// pruneOps forgets operations that ended more than a day ago.
+// pruneOps forgets operations that ended more than a day ago, but for each
+// environment's newest.
 func (s *Server) pruneOps() {
 	cutoff := time.Now().Add(-opKeep)
 	s.ops.mu.Lock()
@@ -450,7 +482,7 @@ func (s *Server) Drain(grace time.Duration) {
 		return
 	default:
 	}
-	if running, err := s.store.ops(false); err == nil {
+	if running, err := s.store.ops(false, ""); err == nil {
 		log.Printf("stopping: waiting up to %s for %d running operations", grace, len(running))
 	}
 	select {
@@ -474,19 +506,19 @@ func (s *store) putOp(o api.Operation) error {
 	if o.Ended != nil {
 		ended = o.Ended.UTC()
 	}
-	_, err := s.db.Exec(`INSERT INTO operations (id, kind, box, state, started, ended, error, result) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := s.db.Exec(`INSERT INTO operations (id, kind, box, environment_id, state, started, ended, error, result) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET state = excluded.state, ended = excluded.ended, error = excluded.error, result = excluded.result`,
-		o.ID, o.Kind, o.Box, o.State, o.Started.UTC(), ended, o.Error, string(o.Result))
+		o.ID, o.Kind, o.Box, o.Environment, o.State, o.Started.UTC(), ended, o.Error, string(o.Result))
 	return err
 }
 
-const opColumns = `id, kind, box, state, started, ended, error, result`
+const opColumns = `id, kind, box, environment_id, state, started, ended, error, result`
 
 func scanOp(r interface{ Scan(...any) error }) (api.Operation, error) {
 	var o api.Operation
 	var ended sql.NullTime
 	var result string
-	if err := r.Scan(&o.ID, &o.Kind, &o.Box, &o.State, &o.Started, &ended, &o.Error, &result); err != nil {
+	if err := r.Scan(&o.ID, &o.Kind, &o.Box, &o.Environment, &o.State, &o.Started, &ended, &o.Error, &result); err != nil {
 		return o, err
 	}
 	if ended.Valid {
@@ -506,17 +538,45 @@ func (s *store) op(id string) (api.Operation, error) {
 	return o, err
 }
 
-// ops lists operations, newest first: the running ones, or with all, every one kept.
-func (s *store) ops(all bool) ([]api.Operation, error) {
-	q := `SELECT ` + opColumns + ` FROM operations`
-	if !all {
-		q += fmt.Sprintf(` WHERE state = '%s'`, api.OperationRunning)
+// ops lists operations, newest first: the running ones, or with all, every one
+// kept; of one environment, or "" for any.
+func (s *store) ops(all bool, environment string) ([]api.Operation, error) {
+	return queryAll(s.db, `SELECT `+opColumns+` FROM operations WHERE (? OR state = ?) AND (? = '' OR environment_id = ?) ORDER BY started DESC, id`,
+		func(r *sql.Rows) (api.Operation, error) { return scanOp(r) }, all, api.OperationRunning, environment, environment)
+}
+
+// putOpOutput saves an ended operation's output, sealed: a build may print secrets.
+func (s *store) putOpOutput(id string, chunks []opChunk) error {
+	var buf bytes.Buffer
+	z := gzip.NewWriter(&buf)
+	if err := errors.Join(gob.NewEncoder(z).Encode(chunks), z.Close()); err != nil {
+		return err
 	}
-	return queryAll(s.db, q+` ORDER BY started DESC, id`, func(r *sql.Rows) (api.Operation, error) { return scanOp(r) })
+	_, err := s.db.Exec(`UPDATE operations SET output = ? WHERE id = ?`, s.userKey.Seal("operation/"+id, buf.Bytes()), id)
+	return err
+}
+
+// opOutput is the output saved of an operation, nil for none.
+func (s *store) opOutput(id string) (chunks []opChunk, err error) {
+	var sealed []byte
+	if err := s.db.QueryRow(`SELECT output FROM operations WHERE id = ?`, id).Scan(&sealed); err != nil || len(sealed) == 0 {
+		return nil, err
+	}
+	data, err := s.userKey.Open("operation/"+id, sealed)
+	if err != nil {
+		return nil, err
+	}
+	z, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	return chunks, gob.NewDecoder(z).Decode(&chunks)
 }
 
 func (s *store) pruneOps(before time.Time) error {
-	_, err := s.db.Exec(`DELETE FROM operations WHERE ended IS NOT NULL AND ended < ?`, before.UTC())
+	_, err := s.db.Exec(`DELETE FROM operations WHERE ended IS NOT NULL AND (environment_id = '' AND ended < ? OR id IN
+		(SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY environment_id ORDER BY started DESC) AS n FROM operations WHERE environment_id <> '') WHERE n > ?))`,
+		before.UTC(), opKeepEnvironment)
 	return err
 }
 
@@ -537,7 +597,7 @@ func (s *Server) operationList(_ context.Context, params json.RawMessage, _ *rpc
 			return nil, err
 		}
 	}
-	return s.listOps(p.All)
+	return s.listOps(p.All, p.Environment)
 }
 
 func (s *Server) operationGet(_ context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {

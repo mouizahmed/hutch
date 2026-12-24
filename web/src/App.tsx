@@ -39,6 +39,7 @@ import { UserLayerPage } from "./components/UserLayerPage";
 import { BoxDetailPage } from "./components/BoxDetailPage";
 import { BoxList } from "./components/BoxList";
 import { ConsoleDrawer } from "./components/ConsoleDrawer";
+import { IconButton } from "./components/Buttons";
 import { FleetMenu } from "./components/FleetMenu";
 import { Loading, SkeletonLine } from "./components/Loading";
 import { ExecDrawer, MoveModal, ResizeModal } from "./components/BoxOps";
@@ -364,15 +365,14 @@ export function App() {
         const controller = new AbortController();
         const { signal } = controller;
         const stopped = () => signal.aborted;
+        const past = typeof endpoint !== "string" && endpoint.state !== "running"; // only its log is left to show
         let opId = typeof endpoint === "string" ? "" : endpoint.id;
         let settled = false as boolean;
         let following = typeof endpoint !== "string"; // reattached: the stream replays the kept output from its start
         const update = (patch: Partial<ActiveOperation>) => setActiveOp((prev) => (prev ? { ...prev, ...patch } : prev));
-        let replayed = 0; // when a kept output's replay began: it comes at once, so its times aren't the steps'
-        const addLog = (text: string) => {
-          const at = Date.now() - replayed < 1000 ? undefined : Date.now();
-          setActiveOp((prev) => (prev ? { ...prev, logs: [...prev.logs, { text, at }] } : prev));
-        };
+        let ahead = 0; // how far this clock is ahead of hutchd's
+        const addLog = (text: string, printed = Date.now()) =>
+          setActiveOp((prev) => (prev ? { ...prev, logs: [...prev.logs, { text, at: printed }] } : prev));
 
         // Cancel stops the operation on hutchd; closing the dialog only stops following.
         const cancel = async () => {
@@ -395,14 +395,14 @@ export function App() {
         const onEvent = (ev: OpStreamEvent) => {
           if (ev.type === "operation" && ev.id) {
             opId = ev.id;
-            if (following) replayed = Date.now();
+            if (ev.at) ahead = Date.now() - Date.parse(ev.at);
             setActiveOp((prev) =>
               prev
-                ? { ...prev, opId, reconnecting: false, logs: following ? [] : prev.logs, onCancel: () => void cancel() }
+                ? { ...prev, opId, reconnecting: false, logs: following ? [] : prev.logs, onCancel: past ? undefined : () => void cancel() }
                 : prev,
             );
           } else if (ev.type === "log" && ev.text) {
-            addLog(ev.text);
+            addLog(ev.text, ev.at ? Date.parse(ev.at) + ahead : undefined);
           }
         };
 
@@ -461,7 +461,7 @@ export function App() {
               onCancel: undefined,
               doneMessage: doneMessage(ev),
               checks: ev.checks?.checks,
-              resultBox: ev.box,
+              resultBox: past ? undefined : ev.box,
             });
           } else {
             const info = known ?? (opId ? await api.getOperation(opId).catch(() => null) : null);
@@ -478,7 +478,7 @@ export function App() {
             } else {
               update({ running: false, reconnecting: false, onCancel: undefined, error: ev.error || info?.error || "Operation failed" });
               // Template work that fails leaves its box up, to look into.
-              if (info?.box && TEMPLATE_WORK.has(info.kind)) {
+              if (!past && info?.box && TEMPLATE_WORK.has(info.kind)) {
                 void api.getBox(info.box).then(
                   (box) => box.state === "running" && setActiveOp((prev) => (prev?.opId === opId ? { ...prev, resultBox: box } : prev)),
                   () => undefined,
@@ -486,6 +486,7 @@ export function App() {
               }
             }
           }
+          if (past) return;
           await loadFleet();
           setEnvironmentRefreshSeq((n) => n + 1);
           if (ev.type === "done") opts?.onDone?.(ev);
@@ -499,7 +500,7 @@ export function App() {
           error: null,
           doneMessage: null,
           onDetach: () => controller.abort(),
-          ...(following && { reopened: true, opId, onCancel: () => void cancel() }),
+          ...(following && { reopened: true, opId, onCancel: past ? undefined : () => void cancel() }),
         });
         void (async () => {
           try {
@@ -544,6 +545,15 @@ export function App() {
     void loadFleet();
   }, [loadFleet]);
 
+  /** Applies ev to the boxes and to the terminal's, which the list leaves out when it's a template box. */
+  const applyBoxes = useCallback((ev: SSEEvent) => {
+    setBoxes((prev) => applyBoxEvent(prev, ev));
+    setConsoleState((prev) => {
+      const box = prev.box && applyBoxEvent([prev.box], ev).find((b) => b.id === prev.box?.id);
+      return box && box !== prev.box ? { ...prev, box } : prev;
+    });
+  }, []);
+
   // Live SSE event stream (cookie-authenticated).
   useEffect(() => {
     if (!session?.authenticated) return;
@@ -561,7 +571,7 @@ export function App() {
         const ts = new Date().toLocaleTimeString([], { hour12: false });
         setEventLog((prev) => [{ ts, ...describeEvent(ev) }, ...prev].slice(0, 200));
       }
-      setBoxes((prev) => applyBoxEvent(prev, ev));
+      applyBoxes(ev);
       setWorkers((prev) => applyWorkerEvent(prev, ev));
       setOperations((prev) => applyOperationEvent(prev, ev));
       // What it made shows whether or not its log was still open.
@@ -574,7 +584,7 @@ export function App() {
       // The stream starts with the ones still running.
       if (live) setOperations([]);
     });
-  }, [session?.authenticated, eventsSeq, loadFleet]);
+  }, [session?.authenticated, eventsSeq, loadFleet, applyBoxes]);
 
   const activeBox = useMemo(() => {
     if (route.page === "box" || route.page === "git" || route.page === "files") {
@@ -697,14 +707,7 @@ export function App() {
 
   const handleWake = async (box: Box) => {
     const updated = await api.wakeBox(box.id);
-    setBoxes((prev) =>
-      prev.some((b) => b.id === updated.id)
-        ? prev.map((b) => (b.id === updated.id ? { ...b, ...updated } : b))
-        : [...prev, updated],
-    );
-    setConsoleState((prev) =>
-      prev.box?.id === updated.id ? { ...prev, box: { ...prev.box, ...updated } } : prev,
-    );
+    applyBoxes({ type: "box", box: updated });
     notify(`Woke ${box.id}`);
   };
 
@@ -732,15 +735,7 @@ export function App() {
         ...(size ? { rows: size.rows, cols: size.cols } : {}),
         ...(dir ? { dir } : {}),
       });
-      setBoxes((prev) =>
-        prev.some((b) => b.id === box.id)
-          ? prev.map((b) =>
-              b.id === box.id
-                ? { ...b, threads: [...(b.threads ?? []).filter((t) => t.n !== th.n), th] }
-                : b,
-            )
-          : [...prev, { ...box, threads: [th] }],
-      );
+      applyBoxes({ type: "thread", thread: th });
       return th;
     } catch (err) {
       notify(errText(err, "Failed to start thread"));
@@ -755,7 +750,8 @@ export function App() {
   };
 
   const openBoxWithShell = async (box: Box) => {
-    const live = boxes.find((b) => b.id === box.id) ?? box;
+    // A template box isn't in the list, and the page's copy may be old.
+    const live = boxes.find((b) => b.id === box.id) ?? (await api.getBox(box.id).catch(() => box));
     if (live.state !== "running") {
       openConsole({ box: live });
       return;
@@ -839,15 +835,7 @@ export function App() {
   });
 
   const sidebarContent = (
-    <div className="flex min-h-full flex-col">
-      <button
-        type="button"
-        onClick={() => navigate({ page: "boxes" })}
-        className="mb-5 block w-full px-4 text-left text-ink"
-      >
-        <HutchWordmark className="h-auto w-full" />
-      </button>
-
+    <div className="flex flex-1 flex-col">
       <FleetMenu
         workers={workers}
         loaded={fleetLoaded}
@@ -991,46 +979,44 @@ export function App() {
     </div>
   );
 
+  // The small screen's top bar, the same over the page and its menu.
+  const mobileBar = (
+    <header className="sticky top-0 z-30 flex h-13 items-center gap-1 border-b border-line bg-bg px-4 md:hidden">
+      {/* Pulled out so the icon, not its hover frame, lines up with the page. */}
+      <div className="-ml-2.5 flex">
+        <IconButton icon={mobileNavOpen ? <X /> : <Menu />} label="Menu" onClick={() => setMobileNavOpen((v) => !v)} />
+      </div>
+      <HutchWordmark className="h-5.5 w-auto text-ink" />
+    </header>
+  );
+
   return (
     <Environments.Provider value={environmentsByID}>
     <div className="grid min-h-dvh grid-cols-1 bg-bg text-ink md:grid-cols-[248px_minmax(0,1fr)]">
       {/* Desktop full-height sticky sidebar */}
       <aside className="sticky top-0 hidden h-dvh overflow-y-auto border-r border-line bg-side pt-6 md:block">
-        {sidebarContent}
+        <div className="flex min-h-full flex-col">
+          <button
+            type="button"
+            onClick={() => navigate({ page: "boxes" })}
+            className="mb-5 block w-full px-4 text-left text-ink"
+          >
+            <HutchWordmark className="h-auto w-full" />
+          </button>
+          {sidebarContent}
+        </div>
       </aside>
 
-      {/* Mobile off-canvas sidebar */}
+      {/* Small-screen menu */}
       {mobileNavOpen && (
-        <SidePanel label="Menu" side="left" onClose={() => setMobileNavOpen(false)} className="w-[248px] overflow-y-auto bg-side! pt-5">
-          {sidebarContent}
+        <SidePanel label="Menu" side="left" onClose={() => setMobileNavOpen(false)} className="w-[248px] bg-side!">
+          {mobileBar}
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto pt-5">{sidebarContent}</div>
         </SidePanel>
       )}
 
       <div className="flex min-w-0 flex-col">
-        {/* Mobile top bar */}
-        <header className="sticky top-0 z-30 flex h-13 items-center justify-between border-b border-line bg-bg px-4 md:hidden">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              aria-label="Menu"
-              onClick={() => setMobileNavOpen((v) => !v)}
-              className="inline-flex h-11 w-11 items-center justify-center rounded-[2px] border border-line-2 bg-surface text-ink hover:border-line-strong hover:bg-surface-2"
-            >
-              {mobileNavOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
-            </button>
-            <HutchWordmark className="h-5.5 w-auto text-ink" />
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setOverlay({ kind: "createBox" });
-            }}
-            className="inline-flex ui-button items-center gap-1 bg-cta px-4 text-cta-ink"
-          >
-            <Plus className="h-4 w-4" />
-            New box
-          </button>
-        </header>
+        {mobileBar}
 
         <main className="flex-1 px-4 py-5 sm:px-6 sm:py-6 lg:px-7 lg:py-6">
           {/* Boxes list */}
@@ -1043,7 +1029,7 @@ export function App() {
                   onClick={() => {
                     setOverlay({ kind: "createBox" });
                   }}
-                  className="hidden ui-button-primary items-center gap-2 px-5 md:inline-flex"
+                  className="inline-flex ui-button-primary items-center gap-2 px-5"
                 >
                   <Plus className="h-4 w-4" />
                   New
@@ -1227,7 +1213,10 @@ export function App() {
 
           {route.page === "environment" && (
             <EnvironmentDetailPage
+              key={route.id}
               environmentId={route.id}
+              tab={route.tab}
+              onTab={(tab) => navigate({ page: "environment", id: route.id, tab })}
               refreshSeq={environmentRefreshSeq}
               operations={operations}
               onFollowOperation={(title, subtitle, op) =>
@@ -1315,16 +1304,7 @@ export function App() {
             onWake={() => handleWake(consoleBox)}
             onNewThread={(agent, size) => handleNewThread(consoleBox, agent, size)}
             onDeleteThread={async (n) => {
-              setBoxes((prev) =>
-                prev.map((b) =>
-                  b.id === consoleBox.id ? { ...b, threads: (b.threads ?? []).filter((t) => t.n !== n) } : b,
-                ),
-              );
-              setConsoleState((prev) =>
-                prev.box?.id === consoleBox.id
-                  ? { ...prev, box: { ...prev.box, threads: (prev.box.threads ?? []).filter((t) => t.n !== n) } }
-                  : prev,
-              );
+              applyBoxes({ type: "thread_removed", id: consoleBox.id, n });
               try {
                 await api.deleteThread(consoleBox.id, n);
               } catch (e) {

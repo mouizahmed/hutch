@@ -1,6 +1,8 @@
 package server
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 func readFile(t *testing.T, path string) string {
@@ -310,16 +313,74 @@ func TestGitWithoutRepository(t *testing.T) {
 	}
 }
 
-// The operation that sets up a new environment names its template box, so a
-// client can tell which environment it's for while it runs.
-func TestEnvironmentCreateOperationNamesItsBox(t *testing.T) {
+// An environment's template work and its output outlive a restart, sealed, the
+// newest of them; other operations are kept for a day.
+func TestEnvironmentHistory(t *testing.T) {
 	v := newRepoVM(t)
-	v.call(http.MethodPost, "/v1/environments", map[string]any{"name": "sand", "mode": "template_box"}, http.StatusCreated)
-	var ops []api.Operation
-	if err := json.Unmarshal(v.call(http.MethodGet, "/v1/operations?all=1", nil, http.StatusOK), &ops); err != nil {
+	e := v.environment("sand", nil)
+	s := v.s
+	run := func(kind, box, text string) string {
+		t.Helper()
+		op, err := s.startOp(kind, box, func(_ context.Context, out *rpc.Out) (any, error) {
+			_ = out.Stdout([]byte("\n==> " + text + "\n"))
+			return nil, out.Stderr([]byte("warned\n"))
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitState(t, op, api.OperationDone)
+		return op.info.ID
+	}
+	list := func(query string) (ids []string) {
+		t.Helper()
+		var ops []api.Operation
+		if err := json.Unmarshal(v.call(http.MethodGet, "/v1/operations?"+query, nil, http.StatusOK), &ops); err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range ops {
+			ids = append(ids, o.ID)
+		}
+		return ids
+	}
+	v.call(http.MethodPost, "/v1/environments", map[string]any{"name": "new", "mode": "template_box"}, http.StatusCreated)
+	if got := list("environment=new&all=1"); len(got) != 1 {
+		t.Fatalf("setting up an environment isn't in its history: %v", got)
+	}
+	move := run(api.OpMove, "other", "move")
+	var builds []string
+	for range opKeepEnvironment + 2 {
+		builds = append(builds, run(api.OpTemplateBuild, "sand-template", "secret-in-a-log"))
+	}
+	newest := builds[len(builds)-1]
+	s.ops.mu.Lock()
+	clear(s.ops.ops) // as a restart does
+	s.ops.mu.Unlock()
+	kept, err := s.store.ops(true, "")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ops) != 1 || ops[0].Kind != api.OpEnvironmentCreate || ops[0].Box != "sand-template" {
-		t.Fatalf("operations = %+v", ops)
+	for _, o := range kept {
+		if _, err := s.store.db.Exec(`UPDATE operations SET started = ?, ended = ? WHERE id = ?`, o.Started.AddDate(0, 0, -3), o.Ended.AddDate(0, 0, -3), o.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got := list("environment=sand&all=1")
+	if len(got) != opKeepEnvironment || slices.Contains(got, builds[0]) || !slices.Contains(got, newest) || slices.Contains(list("all=1"), move) {
+		t.Fatalf("history = %d %v", len(got), got)
+	}
+	events := sseEvents(t, v.url+"/v1/operations/"+newest, v.token)
+	if len(events) != 4 || events[1]["text"] != "\n==> secret-in-a-log\n" || events[1]["at"] == nil || events[2]["stream"] != "stderr" || events[3]["type"] != "done" {
+		t.Fatalf("events = %v", events)
+	}
+	var stored []byte
+	if err := s.store.db.QueryRow(`SELECT output FROM operations WHERE id = ?`, newest).Scan(&stored); err != nil || len(stored) == 0 || bytes.Contains(stored, []byte("secret-in-a-log")) {
+		t.Fatalf("stored = %q, %v", stored, err)
+	}
+	if err := s.store.deleteEnvironment(e.ID); err != nil {
+		t.Fatal(err)
+	}
+	if left := list("all=1"); slices.Contains(left, newest) {
+		t.Fatalf("left after the environment went: %v", left)
 	}
 }

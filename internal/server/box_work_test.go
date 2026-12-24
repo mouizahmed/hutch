@@ -109,6 +109,21 @@ func TestCopyBoxGitWork(t *testing.T) {
 		t.Errorf("ignored file appeared in the destination: %v", err)
 	}
 
+	// A worktree's work is its own, found by its branch.
+	git(src, "worktree", "add", "-q", "-b", "side", filepath.Join(t.TempDir(), "a side"), templateCommit)
+	list := strings.Split(git(src, "worktree", "list", "--porcelain"), "\nworktree ")
+	side, _, _ := strings.Cut(list[len(list)-1], "\n")
+	write(side, "side-file", []byte("side\n"), 0o644)
+	other := t.TempDir()
+	git(other, "clone", "-q", "--no-hardlinks", template, ".")
+	work = run(src, nil, "sh", "-ec", captureBoxWorkScript, "sh", templateCommit, "side")
+	if got := string(run(other, work, "sh", "-ec", applyBoxWorkScript, "sh", "main")); got != "side\nmain\n" {
+		t.Fatalf("worktree branch and base = %q", got)
+	}
+	if got := git(other, "status", "--porcelain=v1", "-z"); got != "?? side-file\x00" {
+		t.Fatalf("worktree status = %q", got)
+	}
+
 	// The repo's default branch name is preserved even when its commit is
 	// already in the template and there is no bundle to fetch.
 	git(src, "reset", "-q", "--hard", templateCommit)

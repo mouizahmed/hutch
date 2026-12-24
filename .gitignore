@@ -4,3 +4,4 @@
 /hutch
 /web/node_modules/
 *.tsbuildinfo
+/.wrangler/

@@ -33,7 +33,6 @@ import {
   type Configs,
   type DoctorCheck,
   type DoctorResult,
-  type ModelProvider,
   type GCResult,
   type NotifyTestResult,
   type Environment,
@@ -49,6 +48,7 @@ import {
 } from "../lib/api";
 import { copyText } from "../lib/clipboard";
 import { useLoad, type Load } from "../lib/hooks";
+import type { ProfileModels } from "../lib/models";
 import { isBehindLead } from "../lib/fleet";
 import {
   filterEffectiveSettings,
@@ -1607,8 +1607,8 @@ export function AgentsPage({
     if (select) setProfile(select);
   };
   // Loaded apart from the page: listing models can take a while, and only the
-  // default-model menus need them. null while loading; [] when it fails.
-  const [modelLists, setModelLists] = useState<ModelProvider[] | null>(null);
+  // default-model menus need them. null while loading; empty when it fails.
+  const [modelLists, setModelLists] = useState<ProfileModels["models"]>(null);
   // The page loads in one wave: with no profile chosen yet it asks for the
   // default profile's, alongside the profile list. When that list then names
   // the same profile, the one answer stands; every later load asks again.
@@ -1626,9 +1626,9 @@ export function AgentsPage({
       (res) => {
         if (!live) return;
         models.current = { arg: profile, profile: profile || (page.current?.profile ?? "") };
-        setModelLists(res.providers);
+        setModelLists(res);
       },
-      () => live && setModelLists([]),
+      () => live && setModelLists({ providers: [], lists: [] }),
     );
     return () => {
       live = false;
@@ -1662,7 +1662,7 @@ export function AgentsPage({
   const reload = () => { page.current = null; return load(); };
   const refreshAgents = async () => {
     await reload();
-    api.listModels(shown).then(res => setModelLists(res.providers), () => setModelLists([]));
+    api.listModels(shown).then(res => setModelLists(res), () => setModelLists({ providers: [], lists: [] }));
   };
 
   const setDefaultAgent = async (name: string) => {

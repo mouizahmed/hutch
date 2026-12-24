@@ -204,9 +204,8 @@ func (s *Server) doctorTemplate(ctx context.Context, params json.RawMessage, out
 					if file == "" {
 						continue
 					}
-					f := a.MCP.Fields
-					argv := []string{"/usr/local/bin/hutch-guest", "mcp-check", "--file", file, "--key", a.MCP.Key,
-						"--headers", f.Headers, "--bearer-env", f.BearerEnv, "--enabled", f.Enabled, "--type", f.Type,
+					fields, _ := json.Marshal(a.MCP.Fields)
+					argv := []string{"/usr/local/bin/hutch-guest", "mcp-check", "--file", file, "--key", a.MCP.Key, "--fields", string(fields),
 						"--timeout", mcpTimeout.String(), "--server-timeout", cfg.Duration("mcp.start_timeout").String()}
 					probe, cancel := context.WithTimeout(ctx, 2*mcpTimeout)
 					data, err := s.diagnosticOutput(probe, w, id, argv, 1<<20)

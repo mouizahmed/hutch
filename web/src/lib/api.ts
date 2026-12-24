@@ -396,6 +396,8 @@ export interface OpStreamEvent {
   id?: string;
   stream?: "stdout" | "stderr";
   text?: string;
+  /** When it was printed, by hutchd's clock; on the first event, the time there now. */
+  at?: string;
   error?: string;
   environment?: Environment;
   box?: Box;
@@ -413,6 +415,8 @@ export interface OperationInfo {
   id: string;
   kind: string;
   box?: string;
+  /** The environment whose template it works on. */
+  environment?: string;
   state: OperationState;
   started: string;
   ended?: string;
@@ -437,6 +441,8 @@ export interface CreateBoxRequest {
   image?: string | undefined;
   from?: string | undefined;
   from_box?: string | undefined;
+  /** The branch of from_box's worktree to copy instead of its main checkout. */
+  from_worktree?: string | undefined;
   branch?: string | undefined;
   worker?: string | undefined;
   vcpus?: number | undefined;
@@ -1997,7 +2003,7 @@ export class HutchAPI {
   // Stream POST /v1/boxes/{id}/run (SSE over fetch ReadableStream).
   async runPromptStream(
     boxId: string,
-    body: { prompt: string; agent?: string | undefined; model?: string | undefined; autonomy?: Autonomy | undefined; dir?: string | undefined; session_id?: string | undefined },
+    body: { prompt: string; agent?: string | undefined; model?: string | undefined; provider?: string | undefined; autonomy?: Autonomy | undefined; dir?: string | undefined; session_id?: string | undefined },
     opts: { wake?: boolean | undefined; signal?: AbortSignal | undefined; onEvent: (ev: HeadlessEvent) => void },
   ): Promise<void> {
     const resp = await fetch(`/v1/boxes/${encodeURIComponent(boxId)}/run${opts.wake ? "?wake=1" : ""}`, {
@@ -2076,6 +2082,10 @@ export class HutchAPI {
     return readOpStream(resp, opts.onEvent);
   }
 
+  /** The newest work on an environment's template, running or ended. */
+  listEnvironmentOperations(environment: string) {
+    return this.request<OperationInfo[]>(`/v1/operations?${new URLSearchParams({ all: "1", environment })}`);
+  }
   getOperation(id: string) {
     return this.request<OperationInfo>(`/v1/operations/${encodeURIComponent(id)}`);
   }

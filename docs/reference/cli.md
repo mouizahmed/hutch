@@ -190,6 +190,7 @@ hutch new ["<prompt>"] [flags]
 | `--env <string>` | environment to create the box in, ID or slug (default: this checkout's) |
 | `--from <string>` | sleeping box to fork from (default: this environment's template; outside an environment, the base image) |
 | `--from-box <string>` | running environment box whose branch and uncommitted Git work the new box starts with |
+| `--from-worktree <string>` | with `--from-box`, take the work from that box's worktree with this branch checked out |
 | `--image <string>` | cold boot from this image on the machine instead of forking |
 | `--mem <int>` | memory in MiB (with `--image`; default: size.memory) |
 | `--model <string>` | the agent's model, like opus or gpt-6.1-sol (default: the credential profile's for the agent, else the agent's own) |
@@ -201,7 +202,7 @@ hutch new ["<prompt>"] [flags]
 
 ### hutch operations
 
-List the long operations hutchd is running: moves, resizes, template builds and new boxes. They run on hutchd, not on your terminal: Ctrl-C in hutch move stops following it, and hutchd stopping waits for them. `--all` adds those that ended in the last 24 hours. With an operation's ID, show it.
+List the long operations hutchd is running: moves, resizes, template builds and new boxes. They run on hutchd, not on your terminal: Ctrl-C in hutch move stops following it, and hutchd stopping waits for them. `--all` adds the ended ones still kept: 24 hours of them. `--env` lists the last 20 setups, builds, snapshots and doctor runs of an environment's template, however old. With an operation's ID, show it, or with `--log` what it printed.
 
 ```text
 hutch operations [id] [flags]
@@ -209,8 +210,10 @@ hutch operations [id] [flags]
 
 | Flag | |
 | --- | --- |
-| `--all` | include operations that ended in the last 24 hours |
+| `--all` | include the ended ones still kept |
+| `--env <string>` | list the history of an environment's template, by ID or slug |
 | `--json` | print as JSON |
+| `--log` | with an ID, print its output first, following it while it runs |
 
 ### hutch operations cancel
 

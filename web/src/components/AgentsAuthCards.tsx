@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Tab, TabList, Tabs } from "react-aria-components";
-import { api, type AgentInfo, type AuthEntry, type ModelProvider, type Provider, errText } from "../lib/api";
+import { api, type AgentInfo, type AuthEntry, type Provider, errText } from "../lib/api";
+import type { ProfileModels } from "../lib/models";
+import { ModelPicker } from "./ModelFields";
+import { PageTabs } from "./PageTabs";
 import { PixelSelect } from "./PixelSelect";
 import { InlineKeyInput } from "./AuthForms";
 import { SkeletonLine } from "./Loading";
@@ -15,25 +17,17 @@ export function AgentsTabs({
   active: AgentsTab;
   onChange: (tab: AgentsTab) => void;
 }) {
-  const tabs = [
-    { id: "providers", label: "Providers" },
-    { id: "github", label: "GitHub" },
-    { id: "config", label: "Config" },
-  ] as const;
   return (
-    <Tabs selectedKey={active} onSelectionChange={(k) => onChange(k === "config" || k === "github" ? k : "providers")}>
-      <TabList aria-label="Agents sections" className="flex items-center gap-6 border-b border-line">
-        {tabs.map((tab) => (
-          <Tab
-            key={tab.id}
-            id={tab.id}
-            className="-mb-px cursor-pointer border-b-2 border-transparent pb-2.5 text-ui-body font-medium text-ink-2 outline-none transition-colors data-focus-visible:text-ink data-hovered:text-ink data-selected:border-accent data-selected:text-ink"
-          >
-            {tab.label}
-          </Tab>
-        ))}
-      </TabList>
-    </Tabs>
+    <PageTabs
+      label="Agents sections"
+      tabs={[
+        ["providers", "Providers"],
+        ["github", "GitHub"],
+        ["config", "Config"],
+      ]}
+      active={active}
+      onChange={onChange}
+    />
   );
 }
 
@@ -161,7 +155,7 @@ function AccountMenu({
 }
 
 export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogin, onAddProvider, onAddHTTPAPI, onSetDefaultAgent, onSetDefaultModel, onChanged, onNotify }: {
-  agents: AgentInfo[]; providers: Provider[]; profile: string; modelLists: ModelProvider[] | null;
+  agents: AgentInfo[]; providers: Provider[]; profile: string; modelLists: ProfileModels["models"];
   onLogin: (provider: string) => void; onAddProvider: () => void; onAddHTTPAPI: () => void;
   onSetDefaultAgent: (name: string) => Promise<void>; onSetDefaultModel: (name: string, model: string) => Promise<void>;
   onChanged: () => Promise<void>; onNotify: (message: string) => void;
@@ -261,8 +255,6 @@ export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogi
       });
       const selectedProvider = agent.default_provider || route?.provider || "";
       const selectedCredential = options.find(o => o.value === `${selectedProvider}:${route?.credential ?? ""}`);
-      const models = [...new Set((modelLists ?? []).flatMap(l => (l.models ?? []).filter(m => m.agents.includes(agent.name)).map(m => m.id)))].sort();
-      if (agent.default_model && !models.includes(agent.default_model)) models.unshift(agent.default_model);
       const open = !!openAgent[agent.name];
       const providerValue = pendingProvider[agent.name] ?? (selectedCredential?.value || selectedProvider);
       return <div key={agent.name}>
@@ -283,11 +275,12 @@ export function AgentsAuthCards({ agents, providers, profile, modelLists, onLogi
               setPendingProvider(p => Object.fromEntries(Object.entries(p).filter(([name]) => name !== agent.name))));
           }
         }} options={[...(providerValue ? [] : [{value: "", label: "Agent default", disabled: true}]), ...options.filter(o => !o.disabled || o.value === providerValue)]} /></label>
-        <label className="text-ui-meta text-ink-3">Default model<PixelSelect ariaLabel={`Default model for ${agent.name}`} value={pendingModel[agent.name] ?? (agent.default_model || "")} onChange={v => {
-          setPendingModel(p => ({ ...p, [agent.name]: v }));
-          void onSetDefaultModel(agent.name, v).finally(() =>
-            setPendingModel(p => Object.fromEntries(Object.entries(p).filter(([name]) => name !== agent.name))));
-        }} options={[{value:"",label:modelLists === null ? "Loading models…" : "Agent default"}, ...models.map(m => ({value:m,label:m}))]} /></label></div>}
+        <div className="text-ui-meta text-ink-3">Default model<ModelPicker key={`${selectedProvider} ${agent.default_model}`} ariaLabel={`Default model for ${agent.name}`} from={{ agents, providers, models: modelLists }} agent={agent.name} provider="" placeholder="Agent default"
+          value={pendingModel[agent.name] ?? (agent.default_model || "")} onChange={v => setPendingModel(p => ({ ...p, [agent.name]: v }))} onCommit={v => {
+            const settle = () => setPendingModel(p => Object.fromEntries(Object.entries(p).filter(([name]) => name !== agent.name)));
+            if (v === (agent.default_model || "")) return settle();
+            void onSetDefaultModel(agent.name, v).finally(settle);
+          }} /></div></div>}
       </div>;
     })}</div></section>
   </div>;

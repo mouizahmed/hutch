@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { OperationInfo, SSEEvent, Worker } from "./api.ts";
-import { applyOperationEvent, applyWorkerEvent, consoleAfterHandover, liveWorkers, templateOperation } from "./fleet.ts";
+import type { Box, OperationInfo, SSEEvent, Worker } from "./api.ts";
+import { applyBoxEvent, applyOperationEvent, applyWorkerEvent, consoleAfterHandover, templateOperation } from "./fleet.ts";
 
 const worker = (id: string, extra: Partial<Worker> = {}): Worker => ({
   id,
@@ -10,14 +10,6 @@ const worker = (id: string, extra: Partial<Worker> = {}): Worker => ({
   mem_mib: 8192,
   online: true,
   ...extra,
-});
-
-test("liveWorkers drops removed machines", () => {
-  const list = [worker("a"), worker("b", { gone: true, online: false }), worker("c")];
-  assert.deepEqual(
-    liveWorkers(list).map((w) => w.id),
-    ["a", "c"],
-  );
 });
 
 test("a worker event for a removed machine drops it", () => {
@@ -36,15 +28,26 @@ test("after a handover the console stays on its origin or moves to the new lead'
 });
 
 test("running operations follow their events, and an environment finds its own", () => {
-  const op = (id: string, extra: Partial<OperationInfo> = {}): OperationInfo => ({ id, kind: "template_box", box: "app-template", state: "running", started: "", ...extra });
+  const op = (id: string, extra: Partial<OperationInfo> = {}): OperationInfo => ({ id, kind: "template_box", box: "app-template", environment: "env_app", state: "running", started: "", ...extra });
   const ev = (operation: OperationInfo): SSEEvent => ({ type: "operation", operation });
   let ops = applyOperationEvent([], ev(op("a")));
   ops = applyOperationEvent(ops, ev(op("a")));
-  ops = applyOperationEvent(ops, ev(op("b", { kind: "move", box: "work" })));
+  ops = applyOperationEvent(ops, ev(op("b", { kind: "move", box: "work", environment: "" })));
   assert.deepEqual(ops.map((o) => o.id), ["a", "b"]);
-  assert.equal(templateOperation(ops, "app")?.title, "Booting template box");
-  assert.equal(templateOperation(ops, "work"), null);
+  assert.equal(templateOperation(ops, "env_app")?.title, "Booting template box");
+  assert.equal(templateOperation(ops, "env_other"), null);
   ops = applyOperationEvent(ops, ev(op("a", { state: "done" })));
-  assert.equal(templateOperation(ops, "app"), null);
+  assert.equal(templateOperation(ops, "env_app"), null);
   assert.deepEqual(ops.map((o) => o.id), ["b"]);
+});
+
+test("a template box stays out of the list, and its open terminal keeps every thread", () => {
+  const thread = (n: number) => ({ box: "app-template", n, title: "bash" });
+  const box = { id: "app-template", kind: "template", state: "running", threads: [thread(1)] } as Box;
+  const added = { type: "thread", thread: thread(2) } as SSEEvent;
+  assert.deepEqual(applyBoxEvent([], added), []);
+  assert.deepEqual(applyBoxEvent([], { type: "box", box }), []);
+  let open = applyBoxEvent([box], added);
+  open = applyBoxEvent(open, { type: "box", box: { ...box, state: "asleep", threads: undefined } as unknown as Box });
+  assert.deepEqual(open.map((b) => [b.state, b.threads?.map((t) => t.n)]), [["asleep", [1, 2]]]);
 });

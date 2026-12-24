@@ -267,7 +267,7 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
 	created     TIMESTAMP NOT NULL,
 	PRIMARY KEY (token, op, key)
 );
--- Long box operations (ops.go): their metadata, not their output.
+-- Long box operations (ops.go).
 CREATE TABLE IF NOT EXISTS operations (
 	id      TEXT PRIMARY KEY,
 	kind    TEXT NOT NULL,
@@ -387,6 +387,9 @@ var migrations = []string{
 	`ALTER TABLE environments ADD COLUMN config_changed TEXT NOT NULL DEFAULT '{}'`,
 	// The box's disk has never held the operator's logins or user layer.
 	`ALTER TABLE box_meta ADD COLUMN isolated INTEGER NOT NULL DEFAULT 0`,
+	// The environment whose template an operation worked on, and its output then, sealed.
+	`ALTER TABLE operations ADD COLUMN environment_id TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE operations ADD COLUMN output BLOB`,
 }
 
 func openStore(path string, userKey durable.Key) (*store, error) {
@@ -1694,6 +1697,7 @@ func (s *store) deleteEnvironment(id string) error {
 	for _, q := range []string{
 		`DELETE FROM template_builds WHERE environment_id = ?`,
 		`DELETE FROM templates WHERE environment_id = ?`,
+		`DELETE FROM operations WHERE environment_id = ? AND ended IS NOT NULL`,
 		`DELETE FROM environments WHERE id = ?`,
 	} {
 		if _, err := tx.Exec(q, id); err != nil {

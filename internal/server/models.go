@@ -251,6 +251,28 @@ func (s *Server) modelListsLocked(prof string, set agents.Set) ([]api.ModelList,
 		}
 		add(l, s.recordModelSource(r, nil, ""))
 	}
+	// Built-in providers agents reach through an endpoint, as they do a custom one.
+	for _, id := range slices.Sorted(maps.Keys(builtinProviderSpecs)) {
+		bp := builtinProviderSpecs[id]
+		l := api.ModelList{Name: "provider/" + id, Kind: "provider", Agents: []string{}, Source: "adapter", Models: []api.Model{}}
+		for _, a := range set.Sorted() {
+			if a.Agent() && !nativeProvider(a, id) && endpointProtocol(a, bp, "") != "" {
+				l.Agents = append(l.Agents, a.Name)
+			}
+		}
+		key, err := s.providerKey(prof, id)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(l.Agents) == 0 || key.Value == "" {
+			continue
+		}
+		l.Protocol = "openai"
+		if bp.Endpoints[l.Protocol] == "" {
+			l.Protocol = "anthropic"
+		}
+		add(l, s.recordModelSource(authRecord{ID: "providers/" + id, Kind: l.Kind, Profile: prof, Protocol: l.Protocol, BaseURL: bp.Endpoints[l.Protocol]}, nil, key.Value))
+	}
 	return lists, sources, nil
 }
 
@@ -725,10 +747,8 @@ func groupModels(lists []api.ModelList, set agents.Set) []api.ModelProvider {
 	add := func(name, protocol string, l api.ModelList, ms []api.Model) {
 		g, ok := byName[name]
 		if !ok {
-			g = &api.ModelProvider{Name: name, Custom: l.Kind == "provider", Protocol: protocol, Source: l.Source, Note: l.Note}
-			if bp, ok := builtinProviderSpecs[name]; ok {
-				g.Label = bp.Label
-			}
+			bp, builtin := builtinProviderSpecs[name]
+			g = &api.ModelProvider{Name: name, Label: bp.Label, Custom: !builtin, Protocol: protocol, Source: l.Source, Note: l.Note}
 			byName[name] = g
 			order = append(order, name)
 		} else if rank[l.Source] > rank[g.Source] {

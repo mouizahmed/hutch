@@ -39,6 +39,7 @@ import star from "pixelarticons/svg/star.svg?raw";
 import stop from "pixelarticons/svg/stop.svg?raw";
 import sun from "pixelarticons/svg/sun.svg?raw";
 import terminal from "pixelarticons/svg/terminal-sharp.svg?raw";
+import tools from "pixelarticons/svg/tools.svg?raw";
 import trash from "pixelarticons/svg/trash-sharp.svg?raw";
 import warning from "pixelarticons/svg/warning-diamond.svg?raw";
 
@@ -109,6 +110,7 @@ export const PixelSettingsCog = makePixelIcon(settingsCog);
 export const PixelStop = makePixelIcon(stop);
 export const PixelSun = makePixelIcon(sun);
 export const PixelTerminal = makePixelIcon(terminal);
+export const PixelTools = makePixelIcon(tools);
 export const PixelTrash = makePixelIcon(trash);
 export const PixelWarning = makePixelIcon(warning);
 

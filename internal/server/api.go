@@ -412,6 +412,9 @@ func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	if _, err := s.store.box(p.ID); err == nil {
 		return nil, rpc.Errorf(rpc.Conflict, "box %q already exists", p.ID)
 	}
+	if p.FromWorktree != "" && p.FromBox == "" {
+		return nil, errFromWorktree
+	}
 	var liveSource api.Box
 	if p.FromBox != "" {
 		if p.Environment != "" || p.Source != "" || p.Base != "" || p.Branch != "" || p.Commit != "" || p.Delta != nil {
@@ -591,7 +594,8 @@ func (s *Server) boxRm(ctx context.Context, params json.RawMessage, _ *rpc.Out) 
 			return nil, err
 		}
 	}
-	return nil, s.removeBox(ctx, p.ID)
+	// A caller that leaves midway would strand a box whose files are gone.
+	return nil, s.removeBox(context.WithoutCancel(ctx), p.ID)
 }
 
 // unsavedWork refuses to remove a box whose latest git report has work that is

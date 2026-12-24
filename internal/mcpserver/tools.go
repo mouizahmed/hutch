@@ -175,11 +175,12 @@ func toolDefinitions() []toolDefinition {
 		},
 		{
 			Name:        "hutch_list_operations",
-			Description: "List the long operations hutchd is running (a box move or resize, a template build): they carry on if their caller goes away. By default the running ones; with all, those that ended in the last 24 hours too. Read one with hutch_get_operation.",
+			Description: "List the long operations hutchd is running (a box move or resize, a template build): they carry on if their caller goes away. By default the running ones; with all, the ended ones still kept too. Pass environment for the history of its template: setups, builds, snapshots and doctor runs. Read one with hutch_get_operation.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"all": map[string]any{"type": "boolean", "description": "Include operations that ended in the last 24 hours."},
+					"all":         map[string]any{"type": "boolean", "description": "Include the ended ones still kept."},
+					"environment": map[string]any{"type": "string", "description": "Only this environment's template work: its ID or slug."},
 				},
 				"additionalProperties": false,
 			},
@@ -249,6 +250,10 @@ func toolDefinitions() []toolDefinition {
 					"from_box": map[string]any{
 						"type":        "string",
 						"description": "Optional running environment box ID. Use its environment template and copy its current branch, commits, and uncommitted Git work.",
+					},
+					"from_worktree": map[string]any{
+						"type":        "string",
+						"description": "With from_box, copy the work of that box's worktree with this branch checked out, instead of /workspace's.",
 					},
 					"egress": map[string]any{
 						"type":        "string",
@@ -1022,7 +1027,8 @@ func (s *Server) toolGetBox(ctx context.Context, raw json.RawMessage) (*toolCall
 
 func (s *Server) toolListOperations(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
 	var args struct {
-		All bool `json:"all"`
+		All         bool   `json:"all"`
+		Environment string `json:"environment"`
 	}
 	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
 		return nil, rpcErr
@@ -1030,7 +1036,7 @@ func (s *Server) toolListOperations(ctx context.Context, raw json.RawMessage) (*
 	if errRes := s.ensureBackend(); errRes != nil {
 		return errRes, nil
 	}
-	ops, err := s.backend.ListOperations(ctx, args.All)
+	ops, err := s.backend.ListOperations(ctx, args.All, args.Environment)
 	if err != nil {
 		return toolErrorResult(err), nil
 	}

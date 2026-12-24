@@ -82,6 +82,7 @@ type opStreamEvent struct {
 	ID     string `json:"id,omitempty" doc:"The operation's ID, for operation, the first event: GET /v1/operations/{id} follows it again, and the operation goes on if this stream ends"`
 	Stream string `json:"stream,omitempty" doc:"stdout or stderr, for log"`
 	Text   string `json:"text,omitempty" doc:"The output, for log"`
+	At     string `json:"at,omitempty" doc:"When it was printed, for log; the time now, for operation"`
 	Error  string `json:"error,omitempty" doc:"Why it failed, for error"`
 }
 
@@ -573,18 +574,18 @@ var apiOps = map[string]map[string]apiOp{
 
 	"/v1/operations": {
 		"get": {
-			summary:     "List long box operations: running ones, or with all, those that ended in the last 24 hours too",
-			description: "A move, resize, template build or snapshot, or environment setup runs on hutchd's own lifetime: the request that started it ending, or its caller disconnecting, doesn't stop it. An operation's state is running, done, failed, canceled, or interrupted (hutchd stopped before it finished).",
-			query:       []apiParam{qBool("all", "Include operations that ended in the last 24 hours")},
+			summary:     "List long box operations: running ones, or with all, the ended ones still kept too",
+			description: "A move, resize, template build or snapshot, or environment setup runs on hutchd's own lifetime: the request that started it ending, or its caller disconnecting, doesn't stop it. An operation's state is running, done, failed, canceled, or interrupted (hutchd stopped before it finished). Ended ones are kept for 24 hours, and the newest 20 of each environment's template work (setup, template box, build, snapshot, doctor) however old.",
+			query:       []apiParam{qBool("all", "Include the ended ones still kept"), q("environment", "Only this environment's template work: its ID, slug or root repository")},
 			resp:        ty[[]api.Operation](),
 		},
 	},
 	"/v1/operations/{id}": {
 		"get": {
 			summary:     "Read an operation, or with Accept: text/event-stream follow it again",
-			description: "The event stream replays the output kept (the last 256 KiB), then follows it live, then ends with done (its result) or error, as the request that started it did. An operation hutchd stopped, or one that ended before hutchd restarted, has no output to replay.",
+			description: "The event stream replays the output kept (the last 256 KiB), then follows it live, then ends with done (its result) or error, as the request that started it did. After hutchd restarts, only an environment's template work still has its output.",
 			resp:        ty[api.Operation](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent](),
-			other: map[int]string{http.StatusNotFound: "No such operation, or it ended more than 24 hours ago"},
+			other: map[int]string{http.StatusNotFound: "No such operation, or it is no longer kept"},
 		},
 	},
 	"/v1/operations/{id}/cancel": {

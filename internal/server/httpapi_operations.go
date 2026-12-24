@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 
@@ -31,6 +32,9 @@ func (s *Server) opVisibleForToken(tok *api.APIToken, o api.Operation) bool {
 	if tok.Environment == "" {
 		return true
 	}
+	if o.Environment != "" {
+		return tok.AllowsEnvironment(o.Environment)
+	}
 	if o.Box != "" {
 		return s.boxEnvironmentAllowed(tok, o.Box)
 	}
@@ -48,7 +52,7 @@ func (s *Server) visibleOp(tok *api.APIToken, id string) (*operation, api.Operat
 
 func (s *Server) httpOperations(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
 	all := r.URL.Query().Get("all")
-	ops, err := s.listOps(all == "1" || strings.EqualFold(all, "true"))
+	ops, err := s.listOps(all == "1" || strings.EqualFold(all, "true"), r.URL.Query().Get("environment"))
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -81,6 +85,14 @@ func (s *Server) httpOperation(w http.ResponseWriter, r *http.Request, tok *api.
 			return
 		}
 		info = op.snapshot()
+	} else {
+		chunks, err := s.store.opOutput(info.ID)
+		if err != nil {
+			log.Printf("operation %s: read its output: %v", info.ID, err)
+		}
+		for _, c := range chunks {
+			stream.emitLog(c)
+		}
 	}
 	switch info.State {
 	case api.OperationDone:
