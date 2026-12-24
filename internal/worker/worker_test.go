@@ -310,10 +310,10 @@ func TestSavingAnAsleepBoxSucceeds(t *testing.T) {
 			t.Fatalf("saving an asleep box = %+v, %v", b, err)
 		}
 	}
-	_, err := w.DialGuest(t.Context(), "b")
+	_, err := w.DialPort(t.Context(), "b", 80)
 	var nr NotRunningError
 	if !errors.As(err, &nr) || rpc.KindOf(err) != rpc.Conflict || err.Error() != `box "b" is asleep` {
-		t.Fatalf("dialling an asleep box = %v", err)
+		t.Fatalf("dialling a port of an asleep box = %v", err)
 	}
 }
 
