@@ -584,9 +584,9 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) (cleanup func()
 	// Firecracker forgets which pages were written once it has saved them, so from
 	// here until the new generation is recorded, the record names no base for a
 	// diff: after a failure or a hutchd killed partway, the next snapshot is full.
-	if b.BaseMem != "" {
+	if b.BaseMem != "" || b.Fresh {
 		unbased := *b
-		unbased.BaseMem = ""
+		unbased.BaseMem, unbased.Fresh = "", false
 		if err := w.save(&unbased); err != nil {
 			return nil, err
 		}
@@ -597,7 +597,7 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) (cleanup func()
 		os.RemoveAll(gen)
 		os.Remove(filepath.Join(m.jail, jailSnap, "vmstate"))
 		os.Remove(filepath.Join(m.jail, jailSnap, "mem"))
-		b.BaseMem = "" // as the record already says
+		b.BaseMem, b.Fresh = "", false // as the record already says
 		if rerr := m.api.Resume(ctx); rerr != nil {
 			return nil, fmt.Errorf("%w; and resuming the VM failed: %w", err, rerr)
 		}
@@ -633,7 +633,7 @@ func (w *Worker) snapshotGen(ctx context.Context, b *Box, m *vm) (cleanup func()
 	if err := clone(filepath.Join(w.boxDir(b.ID), "rootfs.ext4"), filepath.Join(gen, "rootfs.ext4")); err != nil {
 		return fail(err)
 	}
-	b.Generation, b.Checkpointed = prev+1, time.Now().UTC()
+	b.Generation, b.Checkpointed, b.Fresh = prev+1, time.Now().UTC(), false
 	return func() {
 		if prev > 0 {
 			os.RemoveAll(w.genDir(b.ID, prev))

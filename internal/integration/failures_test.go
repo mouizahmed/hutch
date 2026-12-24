@@ -282,6 +282,8 @@ i=0; until curl -fs 'localhost:19556/c?a=0&b=0&s=0' >/dev/null; do i=$((i+1)); t
 		name, file, calls, action string
 		sleeping                  bool // interrupt a sleep rather than a checkpoint
 	}{
+		// The first of these is the box's first save since it booted (HUTCH-351).
+		{name: "first save", file: "/mem", calls: "openat", action: "signal=KILL"},
 		{name: "snapshot written", file: "", calls: "mkdirat", action: "signal=KILL"},
 		{name: "before the memory is merged", file: "/mem", calls: "openat", action: "signal=KILL"},
 		{name: "merging the memory", file: "/mem", calls: "pwrite64,fallocate", action: "signal=KILL"},
@@ -293,7 +295,9 @@ i=0; until curl -fs 'localhost:19556/c?a=0&b=0&s=0' >/dev/null; do i=$((i+1)); t
 	for i, step := range steps {
 		stamp := 10 * (i + 1)
 		buffer("w", 0, 1024, stamp)
-		mustCall(t, api.BoxSleep, api.IDParams{ID: id}, nil)
+		if i > 0 {
+			mustCall(t, api.BoxSleep, api.IDParams{ID: id}, nil)
+		}
 		buffer("w", 0, 1024, stamp+1) // wakes it: the sleep's memory is the next diff's base
 		var record struct{ Generation int }
 		if err := json.Unmarshal([]byte(remote(t, "cat", boxDir+"/box.json")), &record); err != nil {
@@ -348,7 +352,7 @@ func TestSaveWritesWhatChanged(t *testing.T) {
 	}
 	id := fmt.Sprintf("savebytes-%d", time.Now().Unix())
 	cleanupRuntimeBox(t, id)
-	mustCall(t, api.BoxBoot, api.BootParams{ID: id, Image: "base", VCPUs: 1, MemMiB: 1024}, &api.Box{})
+	mustCall(t, api.BoxBoot, api.BootParams{ID: id, Image: "base", VCPUs: 1, MemMiB: 3072}, &api.Box{})
 	// 512 MB in memory, and on request a new value in every 4th page of 64 MB of
 	// it: 16 MB of changes, scattered into thousands of extents.
 	inBox(t, id, `printf %s "$1" >held.js; nohup node held.js >/tmp/held.log 2>&1 </dev/null &
@@ -374,16 +378,23 @@ require("http").createServer((q, r) => {
 		t.Fatal("no write_bytes for hutchd")
 		return 0
 	}
-	// The first save after a cold boot writes all of memory.
+	// The first save after a boot writes what the box has used of its memory, not
+	// all of it (HUTCH-351).
+	before := written()
 	mustCall(t, api.BoxSleep, api.IDParams{ID: id}, nil)
+	n := written() - before
+	t.Logf("first save: hutchd wrote %d MB", n>>20)
+	if n > 1536<<20 {
+		t.Fatalf("the first save wrote %d MB of a 3072 MB box that holds 512", n>>20)
+	}
 	for save := 1; save <= 4; save++ {
 		stamp := strconv.Itoa(save)
 		if got := inBox(t, id, "curl -fsS 'localhost:19557/?s="+stamp+"'"); got != stamp {
 			t.Fatalf("save %d: the box's memory holds %s", save, got)
 		}
-		before := written()
+		before = written()
 		mustCall(t, api.BoxSleep, api.IDParams{ID: id}, nil)
-		n := written() - before
+		n = written() - before
 		t.Logf("save %d: hutchd wrote %d MB", save, n>>20)
 		// The 64 MB holding the changes, and room for what else the guest did.
 		if n > 256<<20 {
