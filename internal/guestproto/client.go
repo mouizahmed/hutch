@@ -27,14 +27,22 @@ type Client struct {
 	Check func() error
 }
 
+// errUnanswered is a connect that got no answer. A restored gVisor box can have
+// a source port it never answers again, so only another connection gets through
+// (HUTCH-350).
+var errUnanswered = errors.New("the box didn't answer")
+
 // Dial opens a raw connection to hutch-guest, retrying failed handshakes for up
-// to a second (for example while hutch-guest restarts); no request has been sent
-// yet, so a retry is always safe.
+// to a second (for example while hutch-guest restarts) and unanswered connects
+// for as long as ctx allows; no request has been sent yet, so a retry is always
+// safe.
 func (c *Client) Dial(ctx context.Context) (net.Conn, error) {
-	deadline := time.Now().Add(time.Second)
+	start := time.Now()
+	// Longer each time, for a box that answers but slowly.
+	wait := time.Second
 	for {
 		at := savedAt(c.Saved)
-		conn, err := c.dialOnce(ctx)
+		conn, err := c.dialOnce(ctx, wait)
 		// Before anything is sent: the address may have led to another box.
 		if c.Check != nil {
 			if cerr := c.Check(); cerr != nil {
@@ -53,23 +61,31 @@ func (c *Client) Dial(ctx context.Context) (net.Conn, error) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if time.Now().After(deadline) {
+		limit := time.Second
+		if errors.Is(err, errUnanswered) {
+			limit, wait = callTimeout, 2*wait
+		}
+		if time.Since(start) > limit {
 			return conn, err
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 }
 
-func (c *Client) dialOnce(ctx context.Context) (net.Conn, error) {
+func (c *Client) dialOnce(ctx context.Context, wait time.Duration) (net.Conn, error) {
 	// No keepalives: a box frozen for a full disk answers none for hours, and its
 	// machine ends the connections to one that stops.
-	d := net.Dialer{KeepAlive: -1}
+	d := net.Dialer{KeepAlive: -1, Timeout: wait}
 	network, addr, hello := "unix", c.UDSPath, fmt.Sprintf("CONNECT %d\n", Port)
 	if c.Addr != "" {
 		network, addr, hello = "tcp", c.Addr, "TOKEN "+c.Token+"\n"
 	}
 	conn, err := d.DialContext(ctx, network, addr)
 	if err != nil {
+		var timeout net.Error
+		if errors.As(err, &timeout) && timeout.Timeout() {
+			err = fmt.Errorf("%w: %w", errUnanswered, err)
+		}
 		return nil, err
 	}
 	// DialContext covers connecting the socket. The guest may still stop
