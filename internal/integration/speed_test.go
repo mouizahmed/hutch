@@ -241,8 +241,8 @@ i=0; until curl -fs 'localhost:19557/?s=0' >/dev/null; do i=$((i+1)); test "$i" 
 	for n := 1; n <= repeats; n++ {
 		measure("publish", n, "", func() { s.must("POST", "/v1/environments/"+e.ID+"/template-snapshot", map[string]any{}, nil) })
 	}
+	s.must("POST", "/v1/boxes/"+box+"/sleep", nil, nil)
 	for n := 1; n <= 3; n++ {
-		s.must("POST", "/v1/boxes/"+box+"/sleep", nil, nil)
 		remote(t, "hutchd", "box", "archive", box)
 		s.must("POST", "/v1/boxes/"+box+"/wake", nil, nil)
 		if _, err := sh(box, "true"); err != nil {
