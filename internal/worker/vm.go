@@ -182,8 +182,10 @@ func (m *vm) coldBoot(ctx context.Context, vendor string) error {
 				BootArgs:        "console=ttyS0 reboot=k panic=1 pci=off clocksource=kvm-clock init=/usr/local/bin/hutch-guest " + bootIPArg,
 			})
 		},
+		// Firecracker's default engine, Sync. With Async, a request that finishes while
+		// the VM is saved can lose its interrupt, and the restored disk never answers.
 		func() error {
-			return m.api.PutDrive(ctx, firecracker.Drive{ID: "rootfs", PathOnHost: jailRootfs, IsRootDevice: true, IOEngine: "Async"})
+			return m.api.PutDrive(ctx, firecracker.Drive{ID: "rootfs", PathOnHost: jailRootfs, IsRootDevice: true})
 		},
 		func() error {
 			return m.api.PutNetworkInterface(ctx, firecracker.NetworkInterface{ID: "eth0", HostDevName: "tap0", GuestMAC: guestMAC})
