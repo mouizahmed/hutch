@@ -1852,6 +1852,12 @@ type ForkParams struct {
 	Delta  *Delta `json:"delta,omitempty"`
 	// TTL, like 1h, is how long the box lives before the lead removes it.
 	TTL string `json:"ttl,omitempty"`
+	// VCPUs and MemMiB resize a copy of Source; unset keeps the source's.
+	VCPUs  int `json:"vcpus,omitempty"`
+	MemMiB int `json:"mem_mib,omitempty"`
+	// LastSnapshot copies a running Source from its last snapshot instead of as
+	// it is now.
+	LastSnapshot bool `json:"last_snapshot,omitempty"`
 	// Inbound, set by the server for a copy, is its source's inbound setting.
 	Inbound InboundMode `json:"-"`
 }

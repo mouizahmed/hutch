@@ -97,7 +97,7 @@ func runPushed(ctx context.Context, sess *yamux.Session, o pushOpts, argv []stri
 	start := time.Now()
 	var b api.Box
 	if o.from != "" {
-		err = callOperationOrCancel(ctx, sess, api.BoxFork, api.ForkParams{Source: o.from, ID: name, Idle: idle, Credentials: cfg.List("credentials"), Profile: o.profile,
+		err = callOperationOrCancel(ctx, sess, api.BoxFork, api.ForkParams{Source: o.from, ID: name, VCPUs: o.cpus, MemMiB: o.memMiB, Idle: idle, Credentials: cfg.List("credentials"), Profile: o.profile,
 			Worker: o.on}, &b, stderr, stderr)
 	} else {
 		image, cpus, mem := o.image, o.cpus, o.memMiB

@@ -8,6 +8,7 @@ import (
 	"net"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/keys"
@@ -51,6 +52,22 @@ func (s *Server) fetchOrigin(ctx context.Context, w *workerConn, box string, r a
 	}
 	if err != nil {
 		return fmt.Errorf("git fetch origin of %s: %w", r.Repo, err)
+	}
+	return nil
+}
+
+// fetchOrigins is fetchOrigin for each of repos, at once.
+func (s *Server) fetchOrigins(ctx context.Context, w *workerConn, box string, repos []api.EnvironmentRepo) error {
+	errs := make([]error, len(repos))
+	var wg sync.WaitGroup
+	for i, r := range repos {
+		wg.Go(func() { errs[i] = s.fetchOrigin(ctx, w, box, r) })
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }

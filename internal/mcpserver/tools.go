@@ -245,7 +245,12 @@ func toolDefinitions() []toolDefinition {
 					},
 					"from": map[string]any{
 						"type":        "string",
-						"description": "Optional box ID to copy into the new box.",
+						"description": "Optional box ID to copy into the new box, as hutch_fork_box does: what it holds now, with its network, logins and size unless asked otherwise. branch then names the copy's branch.",
+					},
+					"from_state": map[string]any{
+						"type":        "string",
+						"enum":        []string{"now", "snapshot"},
+						"description": "With from: now (the default) checkpoints a running box first; snapshot copies its last snapshot.",
 					},
 					"from_box": map[string]any{
 						"type":        "string",
@@ -386,7 +391,7 @@ func toolDefinitions() []toolDefinition {
 					},
 					"from": map[string]any{
 						"type":        "string",
-						"description": "Sleeping box to fork instead of starting from the base image.",
+						"description": "Box to copy, running or asleep, instead of starting from the base image.",
 					},
 					"image": map[string]any{
 						"type":        "string",
@@ -584,6 +589,31 @@ func toolDefinitions() []toolDefinition {
 					"branch": map[string]any{
 						"type":        "string",
 						"description": "Optional git branch for the new sandbox to work on.",
+					},
+					"from_state": map[string]any{
+						"type":        "string",
+						"enum":        []string{"now", "snapshot"},
+						"description": "now (the default) checkpoints a running source first; snapshot forks its last snapshot.",
+					},
+					"vcpus": map[string]any{
+						"type":        "integer",
+						"minimum":     1,
+						"description": "Optional vCPU count. Omit to keep the source's.",
+					},
+					"mem_mib": map[string]any{
+						"type":        "integer",
+						"minimum":     1,
+						"description": "Optional memory in MiB. Omit to keep the source's.",
+					},
+					"egress": map[string]any{
+						"type":        "string",
+						"enum":        []string{"open", "allowlist", "deny"},
+						"description": "Optional network egress policy. Omit to keep the source's; a looser one needs an admin token.",
+					},
+					"domains": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "Domains the sandbox may reach when egress is allowlist.",
 					},
 					"ttl": map[string]any{
 						"type":        "string",

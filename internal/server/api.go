@@ -409,7 +409,7 @@ func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	if p.FromWorktree != "" && p.FromBox == "" {
 		return nil, errFromWorktree
 	}
-	n := &newBox{}
+	n := &newBox{vcpus: p.VCPUs, memMiB: p.MemMiB}
 	stdout, stderr := out.Writers()
 	if p.FromBox != "" {
 		if p.Environment != "" || p.Source != "" || p.Base != "" || p.Branch != "" || p.Commit != "" || p.Delta != nil {
@@ -464,6 +464,7 @@ func (s *Server) newFromTemplate(n *newBox) (unpin func(), err error) {
 		unpin()
 		return nil, err
 	}
+	n.netEnv = n.env
 	n.meta.environment, n.meta.kind, n.meta.version, n.meta.isolated = n.env.ID, api.BoxWork, v.Version, n.env.Isolated
 	return unpin, nil
 }
@@ -489,6 +490,9 @@ func (s *Server) newCopy(n *newBox) error {
 	}
 	if src.Kind != api.BoxWork || src.Environment == "" {
 		n.row.code = codeNone
+		if n.Branch != "" && n.Delta == nil {
+			return rpc.Errorf(rpc.Invalid, "%s is in no environment, so its copy has no branch to name", src.ID)
+		}
 		return nil
 	}
 	if strings.HasPrefix(n.Branch, "-") {
@@ -503,16 +507,19 @@ func (s *Server) newCopy(n *newBox) error {
 	return nil
 }
 
-// boxForkNow is what the HTTP API and MCP fork do, for the CLI's full authority:
-// p.Source is forked as it is now, a running box checkpointed first.
-func (s *Server) boxForkNow(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+// boxForkNow is hutch fork: box.fork of p.Source, under a name after it when
+// none is given.
+func (s *Server) boxForkNow(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
 	var p api.ForkParams
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	b, _, err := s.forkBoxFromReq(ctx, &api.APIToken{Name: "hutch", Scopes: []string{"admin"}}, p.Source,
-		forkHTTPRequest{Name: p.ID, Branch: p.Branch, Worker: p.Worker, TTL: p.TTL, Profile: p.Profile})
-	return b, err
+	p.ID = cmp.Or(strings.TrimSpace(p.ID), p.Source+"-fork-"+randomHex(2))
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return nil, err
+	}
+	return s.boxFork(ctx, raw, out)
 }
 
 func (s *Server) workerFor(id string) (*workerConn, error) {

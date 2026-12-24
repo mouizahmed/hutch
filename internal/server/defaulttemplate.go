@@ -59,13 +59,13 @@ func (s *Server) defaultTemplateKey() (string, error) {
 // agentSetKey changes whenever installAgents would install something else: the
 // agents to install, their install and model list commands, Claude plugin
 // records, or user-setup.sh.
-func (s *Server) agentSetKey() (string, error) {
+func (s *Server) agentSetKey(toml ...[]byte) (string, error) {
 	set := s.adapters()
 	l, _, err := s.userLayer()
 	if err != nil {
 		return "", err
 	}
-	install, _ := s.agentsToInstall(set)
+	install, _ := s.agentsToInstall(set, toml...)
 	parts := make([]string, 0, len(install))
 	for _, a := range install {
 		parts = append(parts, fmt.Sprintf("%s\x00%s\x00%s\x00%t", a.Name, a.Install, a.ListModels, a.RestoreClaudePlugins))
@@ -130,7 +130,7 @@ func (s *Server) buildDefaultTemplate(ctx context.Context, w *workerConn, id, ke
 			if err := s.store.setBoxCredentials(id, []string{}); err != nil {
 				return err
 			}
-			if err := s.installAgents(ctx, w, id, out, out); err != nil {
+			if err := s.installAgents(ctx, w, id, nil, out, out); err != nil {
 				return err
 			}
 			s.recordAgentModels(ctx, w, id, out)

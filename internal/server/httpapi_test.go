@@ -53,6 +53,9 @@ func serveWorkerWithStreams(t *testing.T, s *Server, id string, info api.Worker,
 	if mux[api.BoxExec] == nil {
 		mux[api.BoxExec] = func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return rpc.ExitCode(0), nil }
 	}
+	if mux[api.BoxSnapshot] == nil {
+		mux[api.BoxSnapshot] = rpc.Typed(func(_ context.Context, p api.IDParams, _ *rpc.Out) (any, error) { return s.store.box(p.ID) })
+	}
 	if mux[api.BoxSleep] == nil {
 		mux[api.BoxSleep] = func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
 			var p api.IDParams

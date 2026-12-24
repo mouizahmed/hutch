@@ -18,6 +18,7 @@ import (
 
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/config"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
@@ -441,9 +442,17 @@ func expandWorkspace(m map[string]any, dirs []string) map[string]any {
 // agentsToInstall is every agent adapter with an installer, built-in or the
 // user's own, so every box has every agent. The agents setting narrows it
 // ("*" or names); skipped are the ones it leaves out.
-func (s *Server) agentsToInstall(set agents.Set) (install, skipped []*agents.Adapter) {
+// toml is the hutch.toml of the environment they're installed for, whose agents
+// setting wins over yours; none outside one. It parsed when its network was
+// settled.
+func (s *Server) agentsToInstall(set agents.Set, toml ...[]byte) (install, skipped []*agents.Adapter) {
 	var explicit []string
 	if cfg, cerr := s.settings(); cerr == nil {
+		if len(toml) > 0 && len(toml[0]) > 0 {
+			if doc, err := config.Parse(config.Environment, "hutch.toml", toml[0]); err == nil {
+				cfg = config.New(cfg.Doc(config.Machine), cfg.Doc(config.User), doc)
+			}
+		}
 		explicit = cfg.List("agents")
 	}
 	all := len(explicit) == 0 || slices.Contains(explicit, "*")
@@ -462,7 +471,7 @@ func (s *Server) agentsToInstall(set agents.Set) (install, skipped []*agents.Ada
 
 // installAgents runs each active agent adapter's install command, the tools
 // agents use (agents.Tools), and the user's user-setup.sh in a template box, as dev.
-func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, stdout, stderr io.Writer) error {
+func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, toml []byte, stdout, stderr io.Writer) error {
 	l, _, err := s.userLayer()
 	if err != nil {
 		return err
@@ -471,7 +480,7 @@ func (s *Server) installAgents(ctx context.Context, w *workerConn, box string, s
 		l = api.UserLayer{}
 	}
 	set := agents.Builtin()
-	toInstall, skipped := s.agentsToInstall(set)
+	toInstall, skipped := s.agentsToInstall(set, toml)
 	if len(skipped) > 0 {
 		names := make([]string, len(skipped))
 		for i, a := range skipped {

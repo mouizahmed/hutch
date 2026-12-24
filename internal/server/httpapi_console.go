@@ -774,11 +774,9 @@ func (s *Server) forkBoxFromReq(ctx context.Context, tok *api.APIToken, srcID st
 	if !tok.AllowsBox(srcID) {
 		return api.Box{}, http.StatusForbidden, errors.New("forbidden")
 	}
-	src, err := s.store.box(srcID)
-	if err != nil {
+	if _, err := s.store.box(srcID); err != nil {
 		return api.Box{}, 0, err
 	}
-	// A bad ttl is refused before a running source is checkpointed.
 	if _, err := parseTokenTTL(req.TTL); err != nil {
 		return api.Box{}, http.StatusBadRequest, err
 	}
@@ -800,28 +798,6 @@ func (s *Server) forkBoxFromReq(ctx context.Context, tok *api.APIToken, srcID st
 	if err != nil {
 		return api.Box{}, status, err
 	}
-	// Nor is it for a profile the token may not use.
-	if _, err := s.grantsFor(ctx, logins, req.Profile, srcID, ""); err != nil {
-		return api.Box{}, 0, err
-	}
-
-	// Checkpoint a running box first when from == "now" (or default for running boxes)
-	// so the CoW clone captures current disk & memory state.
-	if src.State == api.BoxRunning && (req.From == "" || strings.EqualFold(req.From, "now")) {
-		wk, err := s.workerFor(srcID)
-		if err != nil {
-			return api.Box{}, 0, err
-		}
-		var snapBox api.Box
-		if err := rpc.Call(ctx, wk.sess, api.BoxSnapshot, api.IDParams{ID: srcID}, &snapBox); err != nil {
-			return api.Box{}, 0, err
-		}
-		if snapBox.Generation > 0 {
-			snapBox.Worker = wk.id
-			_ = s.store.putBox(snapBox)
-		}
-	}
-
 	raw, err := json.Marshal(api.ForkParams{
 		ID:          newID,
 		Source:      srcID,
@@ -832,6 +808,10 @@ func (s *Server) forkBoxFromReq(ctx context.Context, tok *api.APIToken, srcID st
 		Egress:      egressMode,
 		Domains:     domains,
 		TTL:         req.TTL,
+		VCPUs:       req.VCPUs,
+		MemMiB:      req.MemMiB,
+		// A running source is copied as it is now unless its last snapshot is asked for.
+		LastSnapshot: req.From != "" && !strings.EqualFold(req.From, "now"),
 	})
 	if err != nil {
 		return api.Box{}, 0, err
@@ -840,19 +820,7 @@ func (s *Server) forkBoxFromReq(ctx context.Context, tok *api.APIToken, srcID st
 	if err != nil {
 		return api.Box{}, 0, err
 	}
-	forked := res.(api.Box)
-
-	// Optional vCPU/RAM override via boxResize.
-	if (req.VCPUs > 0 && req.VCPUs != forked.VCPUs) || (req.MemMiB > 0 && req.MemMiB != forked.MemMiB) {
-		rraw, _ := json.Marshal(api.ResizeParams{ID: forked.ID, VCPUs: req.VCPUs, MemMiB: req.MemMiB})
-		if rres, rerr := s.boxResize(ctx, rraw, nil); rerr == nil {
-			if rb, ok := rres.(api.Box); ok {
-				rb.Expires = forked.Expires
-				forked = rb
-			}
-		}
-	}
-	return forked, 0, nil
+	return res.(api.Box), 0, nil
 }
 
 // ── Snapshots (`POST /v1/boxes/{id}/snapshot`, `GET /v1/snapshots`, fork/restore) ──

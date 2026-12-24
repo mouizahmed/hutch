@@ -226,11 +226,11 @@ func (s *Server) buildBox(ctx context.Context, environment api.Environment, p ap
 	go func() { peaks <- s.samplePeaks(sampleCtx, w, id) }()
 	defer stopSampling()
 
-	agents, err := s.agentSetKey()
+	agents, err := s.agentSetKey(p.Recipe["hutch.toml"])
 	if err != nil {
 		return fail(err)
 	}
-	if err := s.installAgents(ctx, w, id, stdout, stderr); err != nil {
+	if err := s.installAgents(ctx, w, id, p.Recipe["hutch.toml"], stdout, stderr); err != nil {
 		return fail(err)
 	}
 	// Hutch's own setup is done: the environment's secrets and code come after.
@@ -307,13 +307,8 @@ for p in $(pgrep -u dev); do s=$(ps -o sid= -p $p | tr -d ' '); case "$keep" in 
 // first when the recipe changed) with its repositories cloned under /workspace
 // and its recipe in recipeDir.
 func (s *Server) bootTemplateBuild(ctx context.Context, environment api.Environment, p api.TemplateParams, id string, stdout, stderr io.Writer, diagnostic bool) (api.Box, *workerConn, error) {
-	n := &newBox{
-		row:        buildingTemplate,
-		ForkParams: api.ForkParams{ID: id, Idle: p.Idle, Allow: p.Allow, Egress: p.Egress, Domains: p.Domains, Credentials: p.Credentials, Profile: p.Profile, Worker: p.Worker},
-		vcpus:      p.VCPUs, memMiB: p.MemMiB, diskBytes: p.DiskBytes,
-		env: environment, recipe: &p,
-		meta: boxMeta{environment: environment.ID, kind: api.BoxTemplate, configVersion: environment.ConfigVersion, isolated: environment.Isolated},
-	}
+	n := templateBoxFrom(buildingTemplate, environment, &p, id)
+	n.meta = boxMeta{environment: environment.ID, kind: api.BoxTemplate, configVersion: environment.ConfigVersion, isolated: environment.Isolated}
 	// A diagnostic build is never the environment's template box, even while it
 	// builds.
 	if diagnostic {
@@ -468,7 +463,7 @@ func (s *Server) templateSnapshot(ctx context.Context, params json.RawMessage, o
 	if err != nil {
 		return nil, err
 	}
-	agents, err := s.agentSetKey()
+	agents, err := s.agentSetKey(p.Recipe["hutch.toml"])
 	if err != nil {
 		return nil, err
 	}
@@ -624,7 +619,7 @@ func (s *Server) agentsOutdated(v api.Template) bool {
 	if raw, err := s.store.templateParams(v.Environment, v.Version); err == nil && json.Unmarshal([]byte(raw), &p) == nil && p.Egress.Restricted() {
 		return false
 	}
-	key, err := s.agentSetKey()
+	key, err := s.agentSetKey(p.Recipe["hutch.toml"])
 	return err == nil && key != v.Agents
 }
 
@@ -679,7 +674,7 @@ func (s *Server) tryRefreshVersion(ctx context.Context, environment string, vers
 	if err != nil {
 		return api.Template{}, err
 	}
-	agents, err := s.agentSetKey()
+	agents, err := s.agentSetKey(p.Recipe["hutch.toml"])
 	if err != nil {
 		return api.Template{}, err
 	}
@@ -710,7 +705,7 @@ func (s *Server) tryRefreshVersion(ctx context.Context, environment string, vers
 			}
 			// A version built with other agents gets the current ones first.
 			if agents != v.Agents {
-				if err := s.installAgents(ctx, w, id, io.Discard, io.Discard); err != nil {
+				if err := s.installAgents(ctx, w, id, p.Recipe["hutch.toml"], io.Discard, io.Discard); err != nil {
 					return err
 				}
 			}
@@ -894,31 +889,31 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 	}
 	stdout, stderr := out.Writers()
 	if errors.Is(err, errNoTemplate) {
-		b, w, err := s.bootTemplateBuild(ctx, environment, p, id, stdout, stderr, false)
-		lock := func() error { return s.lockDown(context.WithoutCancel(ctx), b, p) }
-		if err != nil {
-			return b, errors.Join(err, lock())
+		n := templateBoxFrom(templateFromScratch, environment, &p, id)
+		n.meta = boxMeta{environment: environment.ID, kind: api.BoxTemplate, configVersion: environment.ConfigVersion, isolated: environment.Isolated}
+		b, _, err := s.makeBox(ctx, n, stdout, stderr)
+		// However far it gets, a box that stays is left locked down.
+		if _, gone := s.store.box(id); err != nil && gone == nil {
+			err = errors.Join(err, s.lockDown(context.WithoutCancel(ctx), b, p))
 		}
-		b.Branch, b.Base, err = s.templateBranches(ctx, w, id, environment.Repos, p, stderr)
-		if err != nil {
-			// Left behind, the box would answer the next try without its ref.
-			return b, errors.Join(err, s.removeBox(context.WithoutCancel(ctx), id))
-		}
-		// As a build does, so the setup agent can start in it.
-		if err := errors.Join(s.installAgents(ctx, w, id, stdout, stderr), lock()); err != nil {
-			return b, err
-		}
-		// And so what's tried in it has the files a build would.
-		_, err = s.installSecrets(ctx, w, id, environment, stdout)
 		return b, err
 	}
 	from.kind, from.version, from.isolated = api.BoxTemplate, v.Version, environment.Isolated
-	b, _, err := s.makeBox(ctx, &newBox{
-		row:        templateFromVersion,
-		ForkParams: api.ForkParams{ID: id, Idle: p.Idle, Allow: p.Allow, Egress: p.Egress, Domains: p.Domains, Credentials: p.Credentials, Profile: p.Profile, Worker: p.Worker},
-		env:        environment, version: v, unpin: unpin, meta: from, recipe: &p,
-	}, stdout, stderr)
+	n := templateBoxFrom(templateFromVersion, environment, &p, id)
+	n.version, n.unpin, n.meta = v, unpin, from
+	b, _, err := s.makeBox(ctx, n, stdout, stderr)
 	return b, err
+}
+
+// templateBoxFrom is a build or template box of e, as row, with the settings p
+// has for it.
+func templateBoxFrom(row boxRow, e api.Environment, p *api.TemplateParams, id string) *newBox {
+	return &newBox{
+		row:        row,
+		ForkParams: api.ForkParams{ID: id, Idle: p.Idle, Allow: p.Allow, Egress: p.Egress, Domains: p.Domains, Credentials: p.Credentials, Profile: p.Profile, Worker: p.Worker},
+		vcpus:      p.VCPUs, memMiB: p.MemMiB, diskBytes: p.DiskBytes,
+		env: e, recipe: p,
+	}
 }
 
 // templateBranchName is the branch a new template box's checkouts are on.
@@ -928,15 +923,15 @@ const templateBranchName = "hutch/template"
 // templateBranchName, started from its ref in p. It returns the root one's branch
 // and base.
 func (s *Server) templateBranches(ctx context.Context, w *workerConn, id string, repos []api.EnvironmentRepo, p api.TemplateParams, stderr io.Writer) (branch, base string, err error) {
+	if err := s.fetchOrigins(ctx, w, id, repos); err != nil {
+		return "", "", err
+	}
 	for _, r := range cloneOrder(repos) {
 		ref := p.Refs[r.Path]
 		if r.Path == api.RootPath {
 			ref = cmp.Or(ref, p.Ref)
 		} else {
 			ref = cmp.Or(ref, r.Ref)
-		}
-		if err := s.fetchOrigin(ctx, w, id, r); err != nil {
-			return "", "", err
 		}
 		from, err := s.templateBranch(ctx, w, id, repoDir(r.Path), strings.TrimSpace(ref), stderr)
 		if err != nil {

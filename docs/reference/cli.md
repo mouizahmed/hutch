@@ -125,7 +125,9 @@ hutch fork <box> [flags]
 | Flag | |
 | --- | --- |
 | `--branch <string>` | the copy's branch in an environment (default: hutch/ and its name) |
+| `--cpus <int>` | the copy's vCPUs (default: the box's) |
 | `--json` | print as JSON |
+| `--mem <int>` | the copy's memory in MiB (default: the box's) |
 | `--name <string>` | the copy's name (default: the box's name plus -fork- and four hex digits) |
 | `--on <string>` | the machine to make it on; only the one the box is on |
 | `--profile <string>` | credential profile the copy's logins come from (default: the box's) |
@@ -184,15 +186,16 @@ hutch new ["<prompt>"] [flags]
 | Flag | |
 | --- | --- |
 | `--agent <string>` | agent to run: agy, claude, codex, opencode, pi (default: the environment's default_agent, else the credential profile's) |
+| `--branch <string>` | with `--from`, the copy's branch in an environment (default: hutch/ and its name) |
 | `--cmd <string>` | run any terminal command instead of an agent |
-| `--cpus <int>` | vCPUs (with `--image`; default: size.cpu) |
+| `--cpus <int>` | vCPUs (with `--image`, default: size.cpu; with `--from`, default: the source's) |
 | `--dry-run` | print what would happen (template, logins, network) and start nothing |
 | `--env <string>` | environment to create the box in, ID or slug (default: this checkout's) |
-| `--from <string>` | sleeping box to fork from (default: this environment's template; outside an environment, the base image) |
+| `--from <string>` | box to copy, running or asleep, as hutch fork does (default: this environment's template; outside an environment, the base image) |
 | `--from-box <string>` | running environment box whose branch and uncommitted Git work the new box starts with |
 | `--from-worktree <string>` | with `--from-box`, take the work from that box's worktree with this branch checked out |
 | `--image <string>` | cold boot from this image on the machine instead of forking |
-| `--mem <int>` | memory in MiB (with `--image`; default: size.memory) |
+| `--mem <int>` | memory in MiB (with `--image`, default: size.memory; with `--from`, default: the source's) |
 | `--model <string>` | the agent's model, like opus or gpt-6.1-sol (default: the credential profile's for the agent, else the agent's own) |
 | `--name <string>` | box name (default: generated, like quiet-fox) |
 | `--on <string>` | the machine to start it on (hutch machine lists them); it queues there while that machine is full |
@@ -293,13 +296,13 @@ hutch run <box> "<prompt>" | run --push <dir> [flags] -- <command> [args...]
 | --- | --- |
 | `--agent <string>` | agent to run: agy, claude, codex, opencode, pi (default: the box's credential profile's default agent) |
 | `--autonomy <string>` | agent autonomy mode: full or ask (default `full`) |
-| `--cpus <int>` | with `--push` and `--image`: vCPUs (default: size.cpu) |
+| `--cpus <int>` | with `--push` and `--image` or `--from`: vCPUs (default: size.cpu, or the source's) |
 | `--dir <string>` | subdirectory inside /workspace to run in (with `--push`, of the copied folder) |
-| `--from <string>` | with `--push`: sleeping box to fork from (default: the base image) |
+| `--from <string>` | with `--push`: box to copy, running or asleep (default: the base image) |
 | `--image <string>` | with `--push`: cold boot from this image on the machine instead |
 | `--json` | emit newline-delimited JSON of each headless event on stdout |
 | `--keep` | with `--push`: leave the box when the command ends |
-| `--mem <int>` | with `--push` and `--image`: memory in MiB (default: size.memory) |
+| `--mem <int>` | with `--push` and `--image` or `--from`: memory in MiB (default: size.memory, or the source's) |
 | `--model <string>` | the agent's model (default: the box's credential profile's for the agent, else the agent's own) |
 | `--name <string>` | with `--push`: the box's name (default: generated) |
 | `--on <string>` | with `--push`: the machine to start the box on |
