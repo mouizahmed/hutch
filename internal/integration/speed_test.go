@@ -155,7 +155,7 @@ func TestSpeed(t *testing.T) {
 		"fork-asleep":  {time: 2 * time.Minute, hutchdMB: 128, diskMB: 512},
 		"sleep":        {time: 2 * time.Minute, hutchdMB: save, diskMB: save + 256},
 		"wake":         {time: 2 * time.Minute, hutchdMB: 64, diskMB: 256},
-		"publish":      {time: 5 * time.Minute, hutchdMB: 2048, diskMB: 3072},
+		"publish":      {time: 5 * time.Minute, hutchdMB: 768, diskMB: 1024},
 		// The first save after a cold boot: what the box has used, not its size.
 		"first-sleep": {time: 2 * time.Minute, hutchdMB: 640, diskMB: 896},
 	}
@@ -219,6 +219,10 @@ i=0; until curl -fs 'localhost:19557/?s=0' >/dev/null; do i=$((i+1)); test "$i" 
 		}
 		return boxes[i].ReachIP
 	}
+	// Its next save writes all that the program holds.
+	s.must("POST", "/v1/boxes/"+box+"/sleep", nil, nil)
+	s.must("POST", "/v1/boxes/"+box+"/wake", nil, nil)
+
 	fork := func(op string, n int, pausedAt string) {
 		id := fmt.Sprintf("%s-%d-%s", op, n, s.nonce)
 		cleanupBox(t, id)
