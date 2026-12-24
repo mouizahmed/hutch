@@ -156,8 +156,10 @@ func TestSpeed(t *testing.T) {
 		"sleep":        {time: 2 * time.Minute, hutchdMB: save, diskMB: save + 256},
 		"wake":         {time: 2 * time.Minute, hutchdMB: 64, diskMB: 256},
 		"publish":      {time: 5 * time.Minute, hutchdMB: 2048, diskMB: 3072},
+		// The first save after a cold boot: what the box has used, not its size.
+		"first-sleep": {time: 2 * time.Minute, hutchdMB: 640, diskMB: 896},
 	}
-	order := []string{"create", "fork-running", "fork-asleep", "sleep", "wake", "publish"}
+	order := []string{"create", "fork-running", "fork-asleep", "sleep", "wake", "publish", "first-sleep"}
 	all := map[string]*measured{}
 	for _, op := range order {
 		all[op] = &measured{}
@@ -217,10 +219,6 @@ i=0; until curl -fs 'localhost:19557/?s=0' >/dev/null; do i=$((i+1)); test "$i" 
 		}
 		return boxes[i].ReachIP
 	}
-	// The first save after a cold boot writes all of memory.
-	s.must("POST", "/v1/boxes/"+box+"/sleep", nil, nil)
-	s.must("POST", "/v1/boxes/"+box+"/wake", nil, nil)
-
 	fork := func(op string, n int, pausedAt string) {
 		id := fmt.Sprintf("%s-%d-%s", op, n, s.nonce)
 		cleanupBox(t, id)
@@ -242,6 +240,15 @@ i=0; until curl -fs 'localhost:19557/?s=0' >/dev/null; do i=$((i+1)); test "$i" 
 	}
 	for n := 1; n <= repeats; n++ {
 		measure("publish", n, "", func() { s.must("POST", "/v1/environments/"+e.ID+"/template-snapshot", map[string]any{}, nil) })
+	}
+	for n := 1; n <= 3; n++ {
+		s.must("POST", "/v1/boxes/"+box+"/sleep", nil, nil)
+		remote(t, "hutchd", "box", "archive", box)
+		s.must("POST", "/v1/boxes/"+box+"/wake", nil, nil)
+		if _, err := sh(box, "true"); err != nil {
+			t.Fatal(err)
+		}
+		measure("first-sleep", n, "", func() { s.must("POST", "/v1/boxes/"+box+"/sleep", nil, nil) })
 	}
 
 	t.Logf("TABLE %s | operation | time median/max | hutchd MB median/max | disk MB median/max | paused median/max", backend)
