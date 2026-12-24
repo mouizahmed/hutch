@@ -72,7 +72,7 @@ func (c *Config) requestDomains(s *Setting, mine, asked, granted []string) {
 	}
 	got, withheld := []string{}, []string{}
 	for _, d := range asked {
-		if mode == "open" || slices.ContainsFunc(allowed, func(a string) bool { return underDomain(d, a) }) {
+		if mode == "open" || slices.ContainsFunc(allowed, func(a string) bool { return UnderDomain(d, a) }) {
 			got = append(got, d)
 		} else {
 			withheld = append(withheld, d)
@@ -88,9 +88,9 @@ func (c *Config) requestDomains(s *Setting, mine, asked, granted []string) {
 	}
 }
 
-// underDomain reports whether every host domain d names, a domain covers: its
+// UnderDomain reports whether every host domain d names, a domain covers: its
 // own name and subdomains, "*." or not (keys.EgressPolicy.AllowsHost).
-func underDomain(d, domain string) bool {
+func UnderDomain(d, domain string) bool {
 	name := func(s string) string {
 		return strings.TrimPrefix(strings.TrimSuffix(strings.ToLower(strings.TrimSpace(s)), "."), "*.")
 	}

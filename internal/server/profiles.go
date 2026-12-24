@@ -291,11 +291,15 @@ type noLoginsKey struct{}
 // token is limited to certain credential profiles.
 type profileLimitKey struct{}
 
-// limitLogins makes what's done with ctx keep to the logins tok may grant: none
-// without the logins scope, and only its credential profiles' with it.
+// limitLogins makes what's done with ctx keep to what tok may give a box: no
+// logins without the logins scope, only its credential profiles' with it, and
+// without admin no network looser than the box would get on its own.
 func limitLogins(ctx context.Context, tok *api.APIToken) context.Context {
 	if !tok.HasScope("logins") {
 		ctx = context.WithValue(ctx, noLoginsKey{}, true)
+	}
+	if !tok.HasScope("admin") {
+		ctx = context.WithValue(ctx, noAdminKey{}, true)
 	}
 	if tok.Profiles == nil {
 		return ctx
@@ -306,6 +310,7 @@ func limitLogins(ctx context.Context, tok *api.APIToken) context.Context {
 // keepLoginLimit gives an operation's ctx the limits of the request it's for.
 func keepLoginLimit(ctx, request context.Context) context.Context {
 	ctx = context.WithValue(ctx, noLoginsKey{}, request.Value(noLoginsKey{}))
+	ctx = context.WithValue(ctx, noAdminKey{}, request.Value(noAdminKey{}))
 	return context.WithValue(ctx, profileLimitKey{}, request.Value(profileLimitKey{}))
 }
 

@@ -65,6 +65,15 @@ func fakeNetwork(s *Server, mux rpc.Mux) {
 	}
 }
 
+// recordOpen records the policy of a box a test put in place, as every box the
+// server makes has one.
+func recordOpen(t *testing.T, s *Server, id string) {
+	t.Helper()
+	if err := s.store.recordBoxNetwork(id, keys.EgressOpen, nil, nil, api.InboundProxy); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // storedBox is a box asleep on worker with generation gen in the bucket.
 func storedBox(t *testing.T, s *Server, mem *bucket.Mem, id, worker string, gen int) *api.Store {
 	t.Helper()

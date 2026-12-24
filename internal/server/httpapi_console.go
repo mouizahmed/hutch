@@ -809,14 +809,10 @@ func (s *Server) forkBoxFromReq(ctx context.Context, tok *api.APIToken, srcID st
 		return api.Box{}, http.StatusForbidden, errors.New("forbidden")
 	}
 
-	// Inherit source network policy unless overridden.
-	egressMode, domains, inbound := s.store.boxNetwork(srcID)
-	if strings.TrimSpace(req.Egress) != "" || len(req.Domains) > 0 {
-		var verr error
-		egressMode, domains, verr = validateEgressRequest(req.Egress, req.Domains)
-		if verr != nil {
-			return api.Box{}, http.StatusBadRequest, verr
-		}
+	// What's asked for; the server's fork gives the copy the rest of its policy.
+	egressMode, domains, err := validateEgressRequest(req.Egress, req.Domains)
+	if err != nil {
+		return api.Box{}, http.StatusBadRequest, err
 	}
 
 	logins, status, err := s.requestLogins(tok, req.Credentials, srcID)
@@ -864,13 +860,6 @@ func (s *Server) forkBoxFromReq(ctx context.Context, tok *api.APIToken, srcID st
 		return api.Box{}, 0, err
 	}
 	forked := res.(api.Box)
-	if egressMode == "" && len(domains) == 0 {
-		// Keep what the fork took from an isolated environment.
-		egressMode, domains, _ = s.store.boxNetwork(forked.ID)
-	}
-	if egressMode != "" || len(domains) > 0 || inbound != "" {
-		_ = s.store.setBoxNetwork(forked.ID, egressMode, domains, inbound)
-	}
 
 	// Optional vCPU/RAM override via boxResize.
 	if (req.VCPUs > 0 && req.VCPUs != forked.VCPUs) || (req.MemMiB > 0 && req.MemMiB != forked.MemMiB) {

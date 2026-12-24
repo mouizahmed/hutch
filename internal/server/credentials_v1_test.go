@@ -29,6 +29,7 @@ func TestRequestLogins(t *testing.T) {
 		if err := s.store.putBox(api.Box{ID: id, Worker: "w1", State: api.BoxRunning, Created: time.Now().UTC()}); err != nil {
 			t.Fatal(err)
 		}
+		recordOpen(t, s, id)
 		if err := s.store.setBoxCredentials(id, creds); err != nil {
 			t.Fatal(err)
 		}
@@ -149,6 +150,7 @@ func TestV1CredentialsReachBoxes(t *testing.T) {
 	if err := s.store.putBox(api.Box{ID: "src-none", Worker: "w1", State: api.BoxRunning, Generation: 1, Created: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
+	recordOpen(t, s, "src-none")
 	if err := s.store.setBoxCredentials("src-none", []string{}); err != nil {
 		t.Fatal(err)
 	}
@@ -195,6 +197,7 @@ func TestScopedRequestLogins(t *testing.T) {
 		if err := s.store.putBox(api.Box{ID: id, Worker: "w1", Created: time.Now().UTC()}); err != nil {
 			t.Fatal(err)
 		}
+		recordOpen(t, s, id)
 		if err := s.store.setBoxCredentials(id, creds); err != nil {
 			t.Fatal(err)
 		}
@@ -254,6 +257,7 @@ func TestHTTPLoginScope(t *testing.T) {
 	if err := s.store.putBox(api.Box{ID: "source", Worker: "w1", State: api.BoxRunning, Created: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
+	recordOpen(t, s, "source")
 	ts := httptest.NewServer(s.HTTPHandler())
 	defer ts.Close()
 	narrow, err := s.createToken(api.TokenCreateParams{Name: "narrow", Scopes: []string{"boxes:write", "exec"}})

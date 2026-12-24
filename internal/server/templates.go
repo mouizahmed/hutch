@@ -1192,9 +1192,6 @@ func (s *Server) forkEnvironmentBox(ctx context.Context, w *workerConn, src api.
 	if err != nil && rpc.KindOf(err) != rpc.NotFound {
 		return api.Box{}, err
 	}
-	if err := s.isolateFork(environment, &p); err != nil {
-		return api.Box{}, err
-	}
 	s.hostEnvironment(ctx, w, src.Environment)
 	uid := "b-" + randomHex(8)
 	p.Branch, p.Store = "", s.boxStore(src.Environment, uid, "")

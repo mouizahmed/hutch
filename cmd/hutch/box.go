@@ -208,7 +208,7 @@ checkout is unchanged.`,
 					return err
 				}
 			} else {
-				if err := callOperation(ctx, sess, api.BoxFork, api.ForkParams{Source: from, ID: name, Idle: idle, Credentials: cfg.List("credentials"), Profile: profile, Allow: cfg.List("network.allow"), Egress: askedEgress(cfg), Domains: cfg.List("network.domains"), Worker: on, TTL: ttl}, &b, io.Discard, io.Discard); err != nil {
+				if err := callOperation(ctx, sess, api.BoxFork, api.ForkParams{Source: from, ID: name, Idle: idle, Credentials: cfg.List("credentials"), Profile: profile, Worker: on, TTL: ttl}, &b, io.Discard, io.Discard); err != nil {
 					return err
 				}
 			}

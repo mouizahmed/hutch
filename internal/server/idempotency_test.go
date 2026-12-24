@@ -145,6 +145,7 @@ func TestIdempotentFork(t *testing.T) {
 		if err := s.store.putBox(api.Box{ID: id, Worker: "w1", State: api.BoxAsleep, Generation: 1, Created: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
+		recordOpen(t, s, id)
 		if err := s.store.setBoxCredentials(id, []string{}); err != nil {
 			t.Fatal(err)
 		}

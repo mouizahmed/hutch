@@ -1261,6 +1261,7 @@ func TestMCPMachinePlacementAndDrain(t *testing.T) {
 	if err := s.store.putBox(api.Box{ID: "source", State: api.BoxAsleep, Worker: "w1", Class: class, MemMiB: 1024, VCPUs: 1, Created: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
+	recordOpen(t, s, "source")
 	if err := s.store.putBox(api.Box{ID: "busy", State: api.BoxRunning, Worker: "w1", MemMiB: 2048, Created: time.Now()}); err != nil {
 		t.Fatal(err)
 	}

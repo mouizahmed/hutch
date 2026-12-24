@@ -147,6 +147,7 @@ func TestForkEnvironmentBox(t *testing.T) {
 	if err := s.store.putBox(api.Box{ID: "src", Worker: "w1", State: "asleep", Created: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
+	recordOpen(t, s, "src")
 	if err := s.store.putMeta("src", boxMeta{environment: "p1", commits: map[string]string{api.RootPath: "abc"}, version: 3, uid: "b-src"}); err != nil {
 		t.Fatal(err)
 	}
@@ -208,6 +209,7 @@ func TestForkEnvironmentBox(t *testing.T) {
 	if err := s.store.putBox(api.Box{ID: "live", Worker: "w1", State: "running", Created: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
+	recordOpen(t, s, "live")
 	if err := s.store.putMeta("live", boxMeta{environment: "p1", commits: map[string]string{api.RootPath: "abc"}, version: 3, uid: "b-live"}); err != nil {
 		t.Fatal(err)
 	}
@@ -261,6 +263,7 @@ func TestForkNow(t *testing.T) {
 		if err := s.store.putBox(api.Box{ID: id, Worker: "w1", State: state, Generation: 1, Created: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
+		recordOpen(t, s, id)
 	}
 	fork := func(src, name string) (api.Box, error) {
 		raw, _ := json.Marshal(api.ForkParams{Source: src, ID: name})

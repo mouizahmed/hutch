@@ -251,18 +251,19 @@ func (s *Server) callForBox(ctx context.Context, w *workerConn, method string, p
 func (s *Server) recordNewNetwork(ctx context.Context, b api.Box, params any) error {
 	var egress keys.EgressMode
 	var domains, allow []string
+	var inbound api.InboundMode
 	switch p := params.(type) {
 	case api.BootParams:
 		egress, domains, allow = p.Egress, p.Domains, p.Allow
 	case api.ForkParams:
-		egress, domains, allow = p.Egress, p.Domains, p.Allow
+		egress, domains, allow, inbound = p.Egress, p.Domains, p.Allow, p.Inbound
 	default:
 		return nil
 	}
 	if b.Egress != "" {
 		egress, domains, allow = b.Egress, b.Domains, b.Allow
 	}
-	err := s.store.recordBoxNetwork(b.ID, cmp.Or(egress, keys.EgressOpen), domains, allow, api.InboundProxy)
+	err := s.store.recordBoxNetwork(b.ID, cmp.Or(egress, keys.EgressOpen), domains, allow, inbound)
 	if err == nil {
 		return nil
 	}
@@ -489,8 +490,20 @@ func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.O
 	if p.Worker != "" && p.Worker != w.id && p.Worker != w.info.Name {
 		return nil, fmt.Errorf("a fork of %s is made where %s is, on %s", src.ID, src.ID, w.info.Name)
 	}
-	if src.Kind != api.BoxWork && s.isolatedEnvironment(src.Environment) {
-		return nil, rpc.Errorf(rpc.Invalid, "%s is an isolated environment's: make boxes of it by naming the environment", src.ID)
+	// A version holds its environment's secret files: a copy of the disk would
+	// be a box in no environment with them.
+	if src.Kind == api.BoxVersion || src.Kind != api.BoxWork && s.isolatedEnvironment(src.Environment) {
+		return nil, rpc.Errorf(rpc.Invalid, "%s is a template: make boxes of it by naming the environment", src.ID)
+	}
+	var environment api.Environment
+	if src.Environment != "" {
+		environment, err = s.store.environment(src.Environment)
+		if err != nil && rpc.KindOf(err) != rpc.NotFound {
+			return nil, err
+		}
+	}
+	if err := s.copyNetwork(ctx, src, environment, &p); err != nil {
+		return nil, err
 	}
 	if src.Kind == api.BoxWork && src.Environment != "" {
 		_, stderr := out.Writers()

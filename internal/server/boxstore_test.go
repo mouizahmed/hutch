@@ -531,6 +531,7 @@ func TestFailedCreateNamespace(t *testing.T) {
 					if err := s.store.putBox(api.Box{ID: "source", Worker: "w1", State: api.BoxAsleep, Created: time.Now()}); err != nil {
 						t.Fatal(err)
 					}
+					recordOpen(t, s, "source")
 					_, err = s.forkBox(ctx, mustJSON(api.ForkParams{ID: "probe", Source: "source", Credentials: []string{"*"}}), nil)
 				} else {
 					_, err = s.bootBox(ctx, mustJSON(api.BootParams{ID: "probe", Agents: kind == "default", VCPUs: 1, MemMiB: 1024}), nil)

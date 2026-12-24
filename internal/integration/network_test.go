@@ -152,4 +152,35 @@ func TestNetworkPolicy(t *testing.T) {
 
 	call("PATCH", "/v1/boxes/"+id+"/network", `{"egress":"open"}`, nil)
 	reaches(t, call, id, "opened while running", "open", reachesAll)
+
+	// Every way of copying a blocked box gives a blocked one. The source stays
+	// asleep while the copies are made.
+	call("PATCH", "/v1/boxes/"+id+"/network", `{"egress":"deny"}`, nil)
+	mustCall(t, api.BoxSleep, api.IDParams{ID: id}, nil)
+	for i, c := range []struct {
+		way  string
+		make func(name string)
+	}{
+		{"POST /v1/boxes from", func(name string) {
+			call("POST", "/v1/boxes", fmt.Sprintf(`{"id":%q,"from":%q}`, name, id), nil)
+		}},
+		{"fork", func(name string) {
+			call("POST", "/v1/boxes/"+id+"/fork", fmt.Sprintf(`{"name":%q}`, name), nil)
+		}},
+		{"snapshot restore", func(name string) {
+			call("POST", "/v1/snapshots/"+id+"@0/restore", fmt.Sprintf(`{"name":%q}`, name), nil)
+		}},
+		{"hutch new --from", func(name string) {
+			mustCall(t, api.BoxFork, api.ForkParams{Source: id, ID: name, Credentials: []string{"*"}}, nil)
+		}},
+		{"hutch fork", func(name string) {
+			mustCall(t, api.BoxForkNow, api.ForkParams{Source: id, ID: name}, nil)
+		}},
+	} {
+		name := fmt.Sprintf("%s-copy-%d", id, i)
+		cleanupRuntimeBox(t, name)
+		c.make(name)
+		reaches(t, call, name, "copy by "+c.way, "deny", reachesNone)
+		mustCall(t, api.BoxRm, api.RmParams{ID: name, Force: true}, nil)
+	}
 }
