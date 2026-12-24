@@ -1,3 +1,4 @@
+import { createEnvironmentBody, environmentRepoURL, environmentURL, gitURL, recipeFileURL } from "./environments";
 /** A thread's state as hutchd reports it (internal/api ThreadWorking…). */
 export type ThreadState = "working" | "waiting" | "exited" | "verifying";
 
@@ -61,6 +62,8 @@ export interface Box {
   domains?: string[];
   inbound?: InboundMode;
   threads?: Thread[];
+  /** The environment configuration it has. */
+  config_version?: number;
 }
 
 export interface SizeFit {
@@ -155,39 +158,44 @@ export interface EnvironmentPeaks {
 export interface EnvironmentRepo {
   repo: string;
   /** Under /workspace; "." is /workspace itself. */
-  path?: string;
-  ref?: string;
+  path: string;
+  ref?: string | undefined;
 }
 
 /** The repository checked out at /workspace, "" without one. */
-export function rootRepo(e: { repos?: EnvironmentRepo[] } | undefined): string {
-  return e?.repos?.find((r) => r.path === ".")?.repo ?? "";
+export function rootRepo(e: { repos: EnvironmentRepo[] }): string {
+  return e.repos.find((r) => r.path === ".")?.repo ?? "";
 }
 
+export type RecipeSource = "hutch" | "repo";
+
+/** The body of POST /v1/environments. */
 export interface CreateEnvironment {
-  repo: string;
+  name?: string | undefined;
+  slug?: string | undefined;
+  repos?: EnvironmentRepo[] | undefined;
+  recipe_source?: RecipeSource | undefined;
+  /** Recipe files by name, stored in Hutch. */
+  recipe?: Record<string, string> | undefined;
+  isolated?: boolean | undefined;
+  profile?: string | undefined;
+  github?: string | undefined;
   mode?: "register" | "template_box" | "build_snapshot" | undefined;
   ref?: string | undefined;
+  refs?: Record<string, string> | undefined;
   vcpus?: number | undefined;
   mem_mib?: number | undefined;
   disk_gb?: number | undefined;
   image?: string | undefined;
-  profile?: string | undefined;
-  github?: string | undefined;
-}
-
-/** The body of POST /v1/environments for one repository. */
-export function createEnvironmentBody({ repo, ...rest }: CreateEnvironment) {
-  return { ...rest, repos: [{ repo }] };
 }
 
 export interface Environment {
   id: string;
   slug: string;
   name?: string;
-  repos?: EnvironmentRepo[];
-  recipe_source?: "hutch" | "repo";
-  config_version?: number;
+  repos: EnvironmentRepo[];
+  recipe_source: RecipeSource;
+  config_version: number;
   isolated?: boolean;
   peaks?: EnvironmentPeaks;
   latest_version?: number;
@@ -197,6 +205,9 @@ export interface Environment {
   template_box_state?: string;
   secrets_count?: number;
   active_boxes?: number;
+  template_stale?: boolean;
+  /** How many boxes were set up with older config. */
+  outdated_boxes?: number;
   /** The credential profile set on it; empty takes its GitHub account's, else the default. */
   profile?: string;
   /** The profile that comes to, which its boxes take, and where it's from. */
@@ -219,6 +230,8 @@ export interface EnvironmentTemplate {
   created: string;
   secrets?: string;
   image?: string;
+  recipe_digest?: string;
+  config_version?: number;
 }
 
 export interface EnvironmentSecretFile {
@@ -233,6 +246,50 @@ export interface EnvironmentDetail {
   secrets_files: EnvironmentSecretFile[];
   secrets_digest?: string;
   active_boxes: Box[];
+  template_stale?: boolean;
+  stale_reasons?: string[];
+  outdated_boxes?: string[];
+}
+
+export interface EnvironmentRecipe {
+  source: RecipeSource;
+  files: string[];
+  repo_has_recipe?: boolean;
+}
+
+/** A recipe file, kept by Hutch or in the repository; an empty sha is one that isn't there. */
+export interface EnvironmentRecipeFile {
+  source: RecipeSource;
+  repo?: string;
+  path: string;
+  branch?: string;
+  text: string;
+  sha: string;
+  account?: string;
+  can_push: boolean;
+}
+
+export interface EnvironmentRecipeSaved {
+  source: RecipeSource;
+  sha?: string;
+  branch?: string;
+  commit?: string;
+  pull_request?: string;
+  note?: string;
+}
+
+export interface RecipePromoted {
+  branch: string;
+  commit: string;
+  pull_request?: string;
+  note?: string;
+  environment: Environment;
+}
+
+export interface AppliedConfig {
+  config_version: number;
+  applied: { box: string; changes: string[]; error?: string }[];
+  needs_rebuild?: string[];
 }
 
 export interface DoctorCheck {
@@ -281,6 +338,8 @@ export interface GitHubRepo {
   language?: string;
   pushed_at?: string;
   registered: boolean;
+  /** The slugs of the environments that use it. */
+  used_by?: string[];
   /** The GitHub account that lists it; a repository two can see is there twice. */
   account: string;
 }
@@ -307,25 +366,6 @@ export interface EnvironmentGitHubAccount {
 
 export interface GitHubSignIn extends GitHubAccount {
   linked: string[];
-}
-
-/** A file of a repository's .hutch/ on GitHub; an empty sha is one that isn't there. */
-export interface RecipeFile {
-  repo: string;
-  path: string;
-  branch: string;
-  text: string;
-  sha: string;
-  account: string;
-  can_push: boolean;
-}
-
-export interface RecipeSaved {
-  /** The branch the commit is on. */
-  branch: string;
-  commit: string;
-  pull_request?: string;
-  note?: string;
 }
 
 export interface GitHubReposResponse {
@@ -534,6 +574,8 @@ export interface GitStatus {
   base?: string;
   files: GitFile[];
   truncated?: boolean;
+  /** The mount paths of the box's repositories. */
+  repos?: string[];
 }
 
 export interface GitBranch {
@@ -562,16 +604,11 @@ export interface GitWorktree {
   changes: number;
 }
 
-/** A box's checkout for the Git routes: its id (the main checkout), or a worktree in it. */
-export type GitRepo = string | { box: string; wt?: string };
+/** A box's checkout for the Git routes: its id (the main checkout), or a
+ * worktree or another repository in it. */
+export type GitRepo = string | { box: string; wt?: string | undefined; repo?: string | undefined };
 
-export function gitURL(repo: GitRepo, sub: string, query: Record<string, string> = {}) {
-  const box = typeof repo === "string" ? repo : repo.box;
-  const q = new URLSearchParams(query);
-  if (typeof repo !== "string" && repo.wt) q.set("wt", repo.wt);
-  const qs = q.toString();
-  return `/v1/boxes/${encodeURIComponent(box)}/git/${sub}${qs ? `?${qs}` : ""}`;
-}
+export { gitURL };
 
 export interface GitCommit {
   sha: string;
@@ -1475,17 +1512,17 @@ export class HutchAPI {
       body: JSON.stringify(body),
     });
   }
-  gitWorktrees(boxId: string) {
-    return this.request<GitWorktree[]>(gitURL(boxId, "worktrees"));
+  gitWorktrees(repo: GitRepo) {
+    return this.request<GitWorktree[]>(gitURL(repo, "worktrees"));
   }
-  addGitWorktree(boxId: string, body: { branch: string; create?: boolean | undefined; from?: string | undefined }) {
-    return this.request<{ path: string; worktrees: GitWorktree[] }>(gitURL(boxId, "worktrees"), {
+  addGitWorktree(repo: GitRepo, body: { branch: string; create?: boolean | undefined; from?: string | undefined }) {
+    return this.request<{ path: string; worktrees: GitWorktree[] }>(gitURL(repo, "worktrees"), {
       method: "POST",
       body: JSON.stringify(body),
     });
   }
-  removeGitWorktree(boxId: string, body: { path: string; force?: boolean | undefined }) {
-    return this.request<{ worktrees: GitWorktree[] }>(gitURL(boxId, "worktrees/remove"), {
+  removeGitWorktree(repo: GitRepo, body: { path: string; force?: boolean | undefined }) {
+    return this.request<{ worktrees: GitWorktree[] }>(gitURL(repo, "worktrees/remove"), {
       method: "POST",
       body: JSON.stringify(body),
     });
@@ -1601,24 +1638,6 @@ export class HutchAPI {
     if (github) query.set("github", github);
     return this.request<{ default: string; branches: string[]; tags: string[] }>(`/v1/github/branches?${query}`);
   }
-  getRecipeFile(repo: string, path: string, branch = "", github = "") {
-    const query = new URLSearchParams({ repo, path });
-    if (branch) query.set("branch", branch);
-    if (github) query.set("github", github);
-    return this.request<RecipeFile>(`/v1/github/recipe/file?${query}`);
-  }
-  /** Commits a recipe file, in a pull request unless direct. sha is the version it was edited from. */
-  saveRecipeFile(body: {
-    repo: string;
-    path: string;
-    text: string;
-    sha?: string | undefined;
-    branch?: string | undefined;
-    github?: string | undefined;
-    direct?: boolean | undefined;
-  }) {
-    return this.request<RecipeSaved>("/v1/github/recipe/file", { method: "PUT", body: JSON.stringify(body) });
-  }
   listGitHubAccounts() {
     return this.request<{ main: string; accounts: GitHubAccount[] }>("/v1/github/accounts");
   }
@@ -1648,14 +1667,10 @@ export class HutchAPI {
   environmentGitHubAccounts(environment: string) {
     return this.request<{ accounts: EnvironmentGitHubAccount[] }>(`/v1/environments/${encodeURIComponent(environment)}/github`);
   }
-  /** Links an environment to a GitHub account ("" for none); its running boxes switch at once. */
-  setEnvironmentGitHub(environment: string, github: string) {
-    return this.updateEnvironment(environment, { github });
-  }
-  setEnvironmentProfile(environment: string, profile: string) {
-    return this.updateEnvironment(environment, { profile });
-  }
-  updateEnvironment(id: string, body: { name?: string; github?: string; profile?: string }) {
+  updateEnvironment(
+    id: string,
+    body: { name?: string; slug?: string; recipe_source?: RecipeSource; isolated?: boolean; profile?: string; github?: string },
+  ) {
     return this.request<Environment>(`/v1/environments/${encodeURIComponent(id)}`, {
       method: "PATCH",
       body: JSON.stringify(body),
@@ -1668,6 +1683,45 @@ export class HutchAPI {
     return this.request<{ environment: Environment; box?: Box; template?: EnvironmentTemplate }>("/v1/environments", {
       method: "POST",
       body: JSON.stringify(createEnvironmentBody(body)),
+    });
+  }
+  setEnvironmentRepos(id: string, repos: EnvironmentRepo[]) {
+    return this.request<Environment>(environmentURL(id, "/repos"), { method: "PUT", body: JSON.stringify({ repos }) });
+  }
+  addEnvironmentRepo(id: string, repo: EnvironmentRepo) {
+    return this.request<Environment>(environmentURL(id, "/repos"), { method: "POST", body: JSON.stringify(repo) });
+  }
+  removeEnvironmentRepo(id: string, path: string) {
+    return this.request<Environment>(environmentRepoURL(id, path), { method: "DELETE" });
+  }
+  getEnvironmentRecipe(id: string) {
+    return this.request<EnvironmentRecipe>(environmentURL(id, "/recipe"));
+  }
+  getEnvironmentRecipeFile(id: string, path: string, branch = "") {
+    return this.request<EnvironmentRecipeFile>(recipeFileURL(id, path, branch));
+  }
+  saveEnvironmentRecipeFile(
+    id: string,
+    body: { path: string; text: string; sha?: string | undefined; branch?: string | undefined; direct?: boolean | undefined },
+  ) {
+    return this.request<EnvironmentRecipeSaved>(environmentURL(id, "/recipe/file"), {
+      method: "PUT",
+      body: JSON.stringify(body),
+    });
+  }
+  deleteEnvironmentRecipeFile(id: string, path: string) {
+    return this.request<{ deleted: boolean }>(recipeFileURL(id, path), { method: "DELETE" });
+  }
+  promoteEnvironmentRecipe(id: string, body: { direct?: boolean | undefined; branch?: string | undefined }) {
+    return this.request<RecipePromoted>(environmentURL(id, "/recipe/promote"), {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+  applyEnvironmentConfig(id: string, boxes?: string[]) {
+    return this.request<AppliedConfig>(environmentURL(id, "/apply-config"), {
+      method: "POST",
+      body: JSON.stringify(boxes ? { boxes } : {}),
     });
   }
   deleteEnvironment(id: string) {

@@ -38,7 +38,7 @@ Each login opens the tool's own sign-in. `gh` lets boxes clone private GitHub re
 
 Check: `hutch auth status` shows provider credentials and accounts.
 
-## Set up your project
+## Set up your environment
 
 In your checkout:
 
@@ -46,7 +46,7 @@ In your checkout:
 hutch init
 ```
 
-Init starts the project's template box and writes `.hutch/SETUP_PROMPT.md`. Give it to your agent, in your checkout:
+Init creates an [environment](templates.md) for the repository, starts its template box and writes `.hutch/SETUP_PROMPT.md`. Give it to your agent, in your checkout:
 
 ```sh
 claude "$(cat .hutch/SETUP_PROMPT.md)"
@@ -58,7 +58,7 @@ The agent writes the recipe in `.hutch/`: a Dockerfile, the services, and script
 hutch template snapshot
 ```
 
-The first time, a form asks you to confirm the box size. The build commits and pushes `.hutch/` if you haven't, after asking. It shows each step, then `Built and verified …` and `Template v1`. A failing step leaves the template box running so you can look: `hutch template shell`. See [projects and templates](templates.md).
+The first time, a form asks you to confirm the box size. The build commits and pushes `.hutch/` if you haven't, after asking. It shows each step, then `Built and verified …` and `Template v1`. A failing step leaves the template box running so you can look: `hutch template shell`. See [environments and templates](templates.md).
 
 ## Start an agent
 

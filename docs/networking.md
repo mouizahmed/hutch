@@ -20,7 +20,7 @@ The web console's Listening ports card lists what the box listens on, with a pre
 
 A forward to a named port keeps working while the box sleeps. The first connection wakes it, and waits up to `ports.wake_wait` (30 seconds) for it. An open connection keeps the box awake.
 
-After a warm wake, the service is still running. After a cold boot, it starts again only if it's in the project's [`.hutch/services`](templates.md#the-recipe); a dev server you started by hand needs starting again, and your client may need to retry while it comes up.
+After a warm wake, the service is still running. After a cold boot, it starts again only if it's in the recipe's [`services`](templates.md#the-recipe); a dev server you started by hand needs starting again, and your client may need to retry while it comes up.
 
 ## Share a port
 
@@ -99,7 +99,7 @@ Checked against a box: VS Code 1.150 with Remote-SSH 0.128, Cursor 3.33 with its
 ## What a box can reach
 
 - **The internet:** outbound connections to public addresses are open, so agents can install packages and call APIs. A box can also send out anything it can read.
-- **Private networks:** blocked, including the machine itself, other boxes, and cloud metadata addresses, except `host:port` targets you allow with `network.allow`. A project can ask for targets in its `hutch.toml`, which you grant; see [grants](configuration.md#grants).
+- **Private networks:** blocked, including the machine itself, other boxes, and cloud metadata addresses, except `host:port` targets you allow with `network.allow`. An environment can ask for targets in its `hutch.toml`, which you grant; see [grants](configuration.md#grants).
 - **Inbound:** nothing, except through forwards and SSH as above.
 
 To restrict outbound traffic to a list of domains, set `network.egress = "allowlist"` and list them in `network.domains`: direct outbound traffic is dropped, and the HTTPS proxy allows only those domains, the hosts of granted logins, and `network.allow`. `network.egress = "deny"` allows only granted login hosts and `network.allow`. See the [security model](security.md).

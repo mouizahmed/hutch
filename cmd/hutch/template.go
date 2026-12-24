@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -218,34 +219,6 @@ func convertSetup(dir string) (bool, error) {
 	return true, os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte(convertedDockerfile), 0o644)
 }
 
-// findEnvironment is the one ref names: its ID, its slug, or the repository at
-// /workspace of only one.
-func findEnvironment(ps []api.Environment, ref string) (api.Environment, error) {
-	if i := slices.IndexFunc(ps, func(p api.Environment) bool { return p.ID == ref }); i >= 0 {
-		return ps[i], nil
-	}
-	if i := slices.IndexFunc(ps, func(p api.Environment) bool { return p.Slug == ref }); i >= 0 {
-		return ps[i], nil
-	}
-	var found []api.Environment
-	for _, p := range ps {
-		if strings.EqualFold(p.RootRepo(), ref) {
-			found = append(found, p)
-		}
-	}
-	switch len(found) {
-	case 0:
-		return api.Environment{}, fmt.Errorf("no environment %s on the machine (run hutch init)", ref)
-	case 1:
-		return found[0], nil
-	}
-	slugs := make([]string, len(found))
-	for i, p := range found {
-		slugs[i] = p.Slug
-	}
-	return api.Environment{}, fmt.Errorf("%s is the repository of more than one environment (%s): name one with --env", ref, strings.Join(slugs, ", "))
-}
-
 // environmentFor is the environment ref names, or this repository's without one.
 func environmentFor(ctx context.Context, sess *yamux.Session, ref string) (api.Environment, error) {
 	if ref == "" {
@@ -258,11 +231,11 @@ func environmentFor(ctx context.Context, sess *yamux.Session, ref string) (api.E
 		}
 		ref = repo.ID
 	}
-	var ps []api.Environment
-	if err := rpc.Call(ctx, sess, api.EnvironmentList, struct{}{}, &ps); err != nil {
-		return api.Environment{}, err
+	var detail struct {
+		Environment api.Environment `json:"environment"`
 	}
-	return findEnvironment(ps, ref)
+	err := v1Do(ctx, sess, http.MethodGet, environmentPath(ref), nil, &detail)
+	return detail.Environment, err
 }
 
 // profileSource says where an environment's credential profile comes from.
@@ -661,11 +634,7 @@ func templateWork(ctx context.Context, sess *yamux.Session, environment, root st
 		return nil, err
 	}
 	// Boxes carry the environment's ID.
-	var ps []api.Environment
-	if err := rpc.Call(ctx, sess, api.EnvironmentList, struct{}{}, &ps); err != nil {
-		return nil, err
-	}
-	if e, err := findEnvironment(ps, environment); err == nil {
+	if e, err := environmentFor(ctx, sess, environment); err == nil {
 		environment = e.ID
 	}
 	// Not a box hutchd builds a version in (<slug>-v<n>-refresh, <slug>-v<n>-<class>-build).
@@ -878,7 +847,13 @@ func syncSecrets(ctx context.Context, sess *yamux.Session, repo *config.Repo) er
 		names[i] = f.Path
 	}
 	fmt.Printf("Uploading environment secrets: %s\n", strings.Join(names, ", "))
-	return rpc.Call(ctx, sess, api.SecretsPut, api.Secrets{Environment: repo.ID, Files: files}, nil)
+	if err := rpc.Call(ctx, sess, api.SecretsPut, api.Secrets{Environment: repo.ID, Files: files}, &stored); err != nil {
+		return err
+	}
+	if stored.Warning != "" {
+		fmt.Fprintln(os.Stderr, "Warning:", stored.Warning)
+	}
+	return nil
 }
 
 // checkAllow checks network.allow entries are host:port.

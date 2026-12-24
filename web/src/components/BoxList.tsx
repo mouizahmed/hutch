@@ -2,7 +2,8 @@ import type { Box, Thread } from "../lib/api";
 import { boxStateDot } from "../lib/states";
 import { SkeletonLine } from "./Loading";
 import { AgentIcon, PixelChevronRight as ChevronRight, PixelTerminal as Terminal } from "./PixelIcons";
-import { useEnvironmentName } from "../lib/environmentNames";
+import { useEnvironments } from "../lib/environmentNames";
+import { olderConfig } from "../lib/environments";
 
 export type BoxGroup = "needs" | "working" | "asleep";
 
@@ -113,7 +114,7 @@ function threadSummary(threads: Thread[]) {
 }
 
 function BoxRow({ box: b, onOpen }: { box: Box; onOpen: () => void }) {
-  const environmentName = useEnvironmentName();
+  const environment = useEnvironments().get(b.environment ?? "");
   const threads = b.threads ?? [];
   const urgent = threads.filter(needsYou);
   // A sleeping box's threads have no live state to count.
@@ -129,7 +130,8 @@ function BoxRow({ box: b, onOpen }: { box: Box; onOpen: () => void }) {
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
           <span className="font-mono text-ui-body font-medium text-ink">{b.id}</span>
-          {b.environment && <span className="font-mono text-ui-meta text-ink-3">{environmentName(b.environment)}</span>}
+          {b.environment && <span className="font-mono text-ui-meta text-ink-3">{environment?.slug ?? b.environment}</span>}
+          {olderConfig(b, environment) && <span className="font-mono text-ui-meta text-warn">older config</span>}
           {b.state !== "running" && (
             <span className={`font-mono text-ui-meta ${bad ? "text-err" : "text-sleep"}`}>{b.state}</span>
           )}

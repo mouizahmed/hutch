@@ -1,9 +1,14 @@
 import { createContext, useContext } from "react";
+import type { Environment } from "./api";
 
-/** Environment ID → slug, to show boxes' environments by name. */
-export const EnvironmentNames = createContext<ReadonlyMap<string, string>>(new Map());
+/** Environment ID → environment, for what boxes show about theirs. */
+export const Environments = createContext<ReadonlyMap<string, Environment>>(new Map());
+
+export function useEnvironments() {
+  return useContext(Environments);
+}
 
 export function useEnvironmentName() {
-  const names = useContext(EnvironmentNames);
-  return (id: string) => names.get(id) ?? id;
+  const environments = useContext(Environments);
+  return (id: string) => environments.get(id)?.slug ?? id;
 }

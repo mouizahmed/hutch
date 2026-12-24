@@ -124,7 +124,7 @@ func (b *Builder) RemoveDiagnostic(name string) error {
 
 // BuildDefaultDiagnostic leaves the machine's default image and OCI layout alone.
 func (b *Builder) BuildDefaultDiagnostic(ctx context.Context, name string, out io.Writer) (Info, error) {
-	return b.Build(ctx, name, map[string][]byte{"Dockerfile": defaultDockerfile, "tools.sh": agents.Tools}, nil, out, true)
+	return b.Build(ctx, name, map[string][]byte{"Dockerfile": defaultDockerfile, "tools.sh": agents.Tools}, Options{NoCache: true}, out)
 }
 
 // BuildDefault builds Hutch's default image, kept also as an OCI layout for project
@@ -160,18 +160,28 @@ func transientProvenanceError(log string) bool {
 	return false
 }
 
+// Options are how an image is built.
+type Options struct {
+	// Pins are base images ("ref@sha256:…") used at those digests, whatever
+	// their tags point to now.
+	Pins    []string
+	NoCache bool
+}
+
+// errDownload explains a build stopped by sourcePolicy.
+var errDownload = errors.New("a Dockerfile's ADD can't download from a URL or a Git repository: use RUN curl or RUN git clone instead")
+
 // FromRef builds an image that is a published image plus Hutch's layer.
-func (b *Builder) FromRef(ctx context.Context, name, ref string, pins []string, out io.Writer, noCache bool) (Info, error) {
+func (b *Builder) FromRef(ctx context.Context, name, ref string, opts Options, out io.Writer) (Info, error) {
 	if ref == "" || strings.ContainsFunc(ref, unicode.IsSpace) {
 		return Info{}, fmt.Errorf("invalid image reference %q", ref)
 	}
-	return b.Build(ctx, name, map[string][]byte{"Dockerfile": []byte("FROM " + ref + "\n")}, pins, out, noCache)
+	return b.Build(ctx, name, map[string][]byte{"Dockerfile": []byte("FROM " + ref + "\n")}, opts, out)
 }
 
 // Build builds the Dockerfile in files (the build context: file name → content)
-// into image name, replacing any image of that name. Base images named in pins
-// ("ref@sha256:…") are used at those digests, whatever their tags point to now.
-func (b *Builder) Build(ctx context.Context, name string, files map[string][]byte, pins []string, out io.Writer, noCache bool) (Info, error) {
+// into image name, replacing any image of that name.
+func (b *Builder) Build(ctx context.Context, name string, files map[string][]byte, opts Options, out io.Writer) (Info, error) {
 	if err := checkName(name); err != nil {
 		return Info{}, err
 	}
@@ -181,32 +191,40 @@ func (b *Builder) Build(ctx context.Context, name string, files map[string][]byt
 		return Info{}, fmt.Errorf("the default image: %w (hutch machine upgrade builds it)", err)
 	}
 	args := []string{"--oci-layout", "hutch-default=" + layout, "--opt", "context:" + DefaultRef + "=oci-layout://hutch-default@" + digest}
-	if noCache {
+	if opts.NoCache {
 		args = append(args, "--no-cache", "--opt", "image-resolve-mode=pull")
 	}
-	if policy := sourcePolicy(pins); policy != nil {
-		path := filepath.Join(b.Root, "tmp", name+"-policy.json")
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return Info{}, err
-		}
-		if err := os.WriteFile(path, policy, 0o644); err != nil {
-			return Info{}, err
-		}
-		defer os.Remove(path)
-		args = append(args, "--source-policy-file", path)
+	policy := filepath.Join(b.Root, "tmp", name+"-policy.json")
+	if err := os.MkdirAll(filepath.Dir(policy), 0o755); err != nil {
+		return Info{}, err
 	}
-	return b.build(ctx, name, files, out, args...)
+	if err := os.WriteFile(policy, sourcePolicy(opts.Pins), 0o644); err != nil {
+		return Info{}, err
+	}
+	defer os.Remove(policy)
+	args = append(args, "--source-policy-file", policy)
+	var log bytes.Buffer
+	info, err := b.build(ctx, name, files, io.MultiWriter(out, &log), args...)
+	if err != nil && strings.Contains(log.String(), "source denied by policy") {
+		return Info{}, errDownload
+	}
+	return info, err
 }
 
 // sourcePolicy makes BuildKit resolve each pinned image at its digest. The default
-// image isn't pinned: it always comes from the machine's own copy.
+// image isn't pinned: it always comes from the machine's own copy. It refuses what
+// ADD would download: BuildKit fetches that itself, from the machine's own network,
+// where the firewall around RUN steps doesn't reach.
 func sourcePolicy(pins []string) []byte {
 	type rule struct {
 		Action   string            `json:"action"`
 		Selector map[string]string `json:"selector"`
-		Updates  map[string]string `json:"updates"`
+		Updates  map[string]string `json:"updates,omitempty"`
 	}
 	var rules []rule
+	for _, scheme := range []string{"http", "https", "git"} {
+		rules = append(rules, rule{Action: "DENY", Selector: map[string]string{"identifier": scheme + "://*"}})
+	}
 	for _, p := range pins {
 		ref, digest, ok := strings.Cut(p, "@sha256:")
 		if !ok || strings.HasPrefix(ref, DefaultRef) {
@@ -215,9 +233,6 @@ func sourcePolicy(pins []string) []byte {
 		full := normalize(ref)
 		rules = append(rules, rule{Action: "CONVERT", Selector: map[string]string{"identifier": "docker-image://" + full},
 			Updates: map[string]string{"identifier": "docker-image://" + full + "@sha256:" + digest}})
-	}
-	if len(rules) == 0 {
-		return nil
 	}
 	data, _ := json.Marshal(map[string]any{"rules": rules})
 	return data

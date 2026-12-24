@@ -1,6 +1,6 @@
 # Configuration
 
-Hutch's settings live in TOML files at a few layers, and each setting resolves from the most specific layer that sets it. This page covers the layers, the `hutch config` commands, and what a project may ask for. Every setting is listed in the [settings reference](reference/settings.md).
+Hutch's settings live in TOML files at a few layers, and each setting resolves from the most specific layer that sets it. This page covers the layers, the `hutch config` commands, and what an environment may ask for. Every setting is listed in the [settings reference](reference/settings.md).
 
 ## Layers
 
@@ -10,7 +10,7 @@ Hutch's settings live in TOML files at a few layers, and each setting resolves f
 | Machine | on the machine; `hutch config set --machine` | Settings for every machine, like `placement.order` |
 | One machine | on the machine; `--on <machine>` | One machine's own value, over every machine's |
 | User | `~/.config/hutch/config.toml` | Yours, like `autonomy`, on every computer you use |
-| Project | `.hutch/hutch.toml` in the repository | The project's box size, idle timeout, and requests |
+| Environment | the recipe's `hutch.toml`: `.hutch/hutch.toml` in the repository, or [kept by Hutch](templates.md#the-recipe) | The environment's box size, idle timeout, and requests |
 | Flags | the command line | One command's value, like `hutch new --agent codex` |
 
 Each file starts with `version = 1`. The schema rejects unknown keys, a setting at a layer that can't hold it, wrong types, and out-of-range values. `$XDG_CONFIG_HOME/hutch` replaces `~/.config/hutch` when set.
@@ -18,11 +18,11 @@ Each file starts with `version = 1`. The schema rejects unknown keys, a setting 
 ## Commands
 
 ```sh
-hutch config explain                   # every setting for this project, and where it comes from
+hutch config explain                   # every setting for this environment, and where it comes from
 hutch config get idle_timeout
-hutch config set autonomy ask          # your config; --project, --machine, or --on <machine> for others
+hutch config set autonomy ask          # your config; --env, --machine, or --on <machine> for others
 hutch config unset autonomy            # back to the layers below
-hutch config edit                      # your config in $EDITOR; --project opens the project form
+hutch config edit                      # your config in $EDITOR; --env opens the environment form
 hutch config validate                  # check every layer against the schema
 ```
 
@@ -30,17 +30,17 @@ hutch config validate                  # check every layer against the schema
 
 | Key | Layer | Default | |
 | --- | --- | --- | --- |
-| `default_agent` | project | the credential profile's | Agent for the project's new terminals |
-| `size.cpu`, `size.memory` | project | `4`, `8G` | Each box's vCPUs and memory |
-| `disk.size` | project | `50G` | Each box's disk, allocated as it's used |
-| `idle_timeout` | project | `10m` | A box sleeps after this long without activity |
-| `base` | project | the default branch | Branch new boxes start from |
-| `autonomy` | user, project request | `full` | `full`: agents run without asking permission; `ask`: they ask |
-| `credentials` | user, project request | `["*"]` | Which of its credential profile's logins a box gets, and with `gh`, its GitHub account's |
+| `default_agent` | environment | the credential profile's | Agent for the environment's new terminals |
+| `size.cpu`, `size.memory` | environment | `4`, `8G` | Each box's vCPUs and memory |
+| `disk.size` | environment | `50G` | Each box's disk, allocated as it's used |
+| `idle_timeout` | environment | `10m` | A box sleeps after this long without activity |
+| `base` | environment | the default branch | Branch new boxes start from |
+| `autonomy` | user, environment request | `full` | `full`: agents run without asking permission; `ask`: they ask |
+| `credentials` | user, environment request | `["*"]` | Which of its credential profile's logins a box gets, and with `gh`, its GitHub account's |
 
 Each agent's default model and your default agent are a [credential profile](agents.md#credential-profiles)'s: `hutch auth profile set <name> --default-agent codex --model codex=gpt-6.1-sol`. The `models.<agent>` setting and `default_agent` in your own config, from before profiles, are ignored.
-| `network.allow` | project request | none | Private `host:port` targets boxes may reach |
-| `network.egress` | user, project request | `open` | `open`: any public address; `allowlist`: only `network.domains`, granted login hosts (including granted `mcp/<name>` hosts) and `network.allow`, through the proxy; `deny`: only granted login hosts (including granted `mcp/<name>` hosts) and `network.allow` |
+| `network.allow` | environment request | none | Private `host:port` targets boxes may reach |
+| `network.egress` | user, environment request | `open` | `open`: any public address; `allowlist`: only `network.domains`, granted login hosts (including granted `mcp/<name>` hosts) and `network.allow`, through the proxy; `deny`: only granted login hosts (including granted `mcp/<name>` hosts) and `network.allow` |
 | `limits.awake_boxes` | machine, user | `8` | Boxes awake at once; more queue |
 | `machine.registry_mirrors` | machine | none | Docker Hub mirror hosts tried before Docker Hub |
 | `notify.command` | user | none | A command run on events, like an agent waiting for you |
@@ -62,13 +62,13 @@ hutch config sync --theirs   # the machine's copy wins
 
 ## Grants
 
-A repository is code you may not have written, so its `hutch.toml` can only *request* the settings that give boxes access: `autonomy`, `credentials`, `network.allow`, and `network.egress`. A project gets what it asks for up to your own value, plus whatever you've granted that project. `credentials` lists logins (`gh`, `claude`), never a [credential profile](agents.md#credential-profiles): which profile a project takes is yours to choose, with `hutch project profile`, and so is its GitHub account, with `hutch project github`.
+A repository is code you may not have written, so its `hutch.toml` can only *request* the settings that give boxes access: `autonomy`, `credentials`, `network.allow`, and `network.egress`. An environment gets what it asks for up to your own value, plus whatever you've granted it. `credentials` lists logins (`gh`, `claude`), never a [credential profile](agents.md#credential-profiles): which profile an environment takes is yours to choose, with `hutch env profile`, and so is its GitHub account, with `hutch env github`.
 
-When a project asks for more, Hutch shows the difference before making a box, and asks whether to grant it. A grant is written to your user config, under `grants.<project>`, and applies to that project only. Without one, the box is made with what's already granted.
+When an environment asks for more, Hutch shows the difference before making a box, and asks whether to grant it. A grant is written to your user config, under `grants.<repository>` (like `github.com/me/app`), and applies to that repository only. Without one, the box is made with what's already granted.
 
 ```sh
-hutch config grants                    # what you've granted each project
-hutch config grants <project> --revoke
+hutch config grants                    # what you've granted each environment
+hutch config grants <repository> --revoke
 ```
 
 ## Scheduled tasks
@@ -78,8 +78,8 @@ The lead can start tasks on a schedule, such as a nightly dependency bump. Each 
 ```toml
 [schedules.nightly-deps]
 cron = "0 2 * * *"              # 02:00 every day, in the lead's local time
-project = "github.com/me/app"   # as hutch project lists it
-agent = "codex"                 # optional; otherwise the default agent of the project's credential profile
+environment = "my-app"          # its slug or ID, as hutch env ls lists them
+agent = "codex"                 # optional; otherwise the default agent of the environment's credential profile
 prompt = "Update the dependencies, run the tests, and open a pull request."
 ```
 
@@ -89,9 +89,9 @@ prompt = "Update the dependencies, run the tests, and open a pull request."
 hutch config set schedules.nightly-deps.cron '0 2 * * *'
 ```
 
-At each tick the lead starts a box from the project's template, named after the task and the tick (`nightly-deps-1211-0200`), and starts the agent in it with the prompt, as `POST /v1/boxes` does with a terminal. From there it's like any other task. The [verification loop](reference/settings.md#verification) checks each turn, and you're notified once, with `verified` or `verify_failed`. A tick that can't start its box sends `schedule_failed` instead. Each tick starts a new box, even while the previous one is still working.
+At each tick the lead starts a box from the environment's template, named after the task and the tick (`nightly-deps-1211-0200`), and starts the agent in it with the prompt, as `POST /v1/boxes` does with a terminal. From there it's like any other task. The [verification loop](reference/settings.md#verification) checks each turn, and you're notified once, with `verified` or `verify_failed`. A tick that can't start its box sends `schedule_failed` instead. Each tick starts a new box, even while the previous one is still working.
 
-The lead keeps each schedule's next tick only in memory. Ticks missed while it was down, or more than a minute late, are skipped, not replayed. A schedule without a `project` or `prompt` doesn't run, and `hutchd` logs why.
+The lead keeps each schedule's next tick only in memory. Ticks missed while it was down, or more than a minute late, are skipped, not replayed. A schedule without an `environment` or `prompt` doesn't run, and `hutchd` logs why.
 
 ## Notifications
 

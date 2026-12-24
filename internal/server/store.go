@@ -985,6 +985,9 @@ func (s *store) environmentWhere(where, value string) (api.Environment, error) {
 			var r api.EnvironmentRepo
 			return r, rows.Scan(&r.Repo, &r.Path, &r.Ref)
 		}, e.ID)
+	if e.Repos == nil {
+		e.Repos = []api.EnvironmentRepo{} // [] over the API, not null
+	}
 	return e, err
 }
 
@@ -1098,23 +1101,6 @@ func (s *store) repoUsers() (users map[string][]string, roots map[string]bool, e
 	return users, roots, rows.Err()
 }
 
-func (s *store) stringsByID(query string) (map[string]string, error) {
-	rows, err := s.db.Query(query)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]string{}
-	for rows.Next() {
-		var id, v string
-		if err := rows.Scan(&id, &v); err != nil {
-			return nil, err
-		}
-		out[id] = v
-	}
-	return out, rows.Err()
-}
-
 func (s *store) setConfirmed(id, settings string) error {
 	_, err := s.exec(`UPDATE environments SET confirmed = ? WHERE id = ?`, settings, id)
 	return err
@@ -1164,7 +1150,20 @@ func (s *store) setEnvironment(id, column, value, cond string) (changed bool, er
 
 // environmentAccounts is every environment's GitHub account, "" for none.
 func (s *store) environmentAccounts() (map[string]string, error) {
-	return s.stringsByID(`SELECT id, github FROM environments`)
+	rows, err := s.db.Query(`SELECT id, github FROM environments`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var id, login string
+		if err := rows.Scan(&id, &login); err != nil {
+			return nil, err
+		}
+		out[id] = login
+	}
+	return out, rows.Err()
 }
 
 // renameProfile moves a profile's parts (put and del), the grants of its boxes,
@@ -1302,6 +1301,15 @@ func (s *store) addTemplate(t api.Template) error {
 	_, err := s.exec(`INSERT INTO templates (environment_id, version, commits, recipe_digest, config_version, box_id, vcpus, mem_mib, created, secrets, image, agents) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.Environment, t.Version, encodeCommits(t.Commits), t.RecipeDigest, t.ConfigVersion, t.Box, t.VCPUs, t.MemMiB, t.Created, t.Secrets, t.Image, t.Agents)
 	return err
+}
+
+// latestTemplate is an environment's newest template version, version 0 for none.
+func (s *store) latestTemplate(environment string) (api.Template, error) {
+	versions, err := s.templates(environment)
+	if err != nil || len(versions) == 0 {
+		return api.Template{}, err
+	}
+	return versions[0], nil
 }
 
 // templates lists an environment's versions, newest first.
@@ -1867,10 +1875,29 @@ func (s *store) putRecipeFile(environment, path string, content []byte, expected
 		if have != expected {
 			return rpc.Errorf(rpc.Conflict, "%s has changed since it was read", path)
 		}
-		_, err = tx.Exec(`INSERT INTO environment_recipe (environment_id, path, content, digest, updated) VALUES (?, ?, ?, ?, ?)
-			ON CONFLICT(environment_id, path) DO UPDATE SET content = excluded.content, digest = excluded.digest, updated = excluded.updated`,
-			environment, path, content, digest, time.Now().UTC())
-		return err
+		return writeRecipeFile(tx, environment, path, content)
+	})
+}
+
+func writeRecipeFile(tx *sql.Tx, environment, path string, content []byte) error {
+	_, err := tx.Exec(`INSERT INTO environment_recipe (environment_id, path, content, digest, updated) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(environment_id, path) DO UPDATE SET content = excluded.content, digest = excluded.digest, updated = excluded.updated`,
+		environment, path, content, fmt.Sprintf("%x", sha256.Sum256(content)), time.Now().UTC())
+	return err
+}
+
+// replaceRecipe makes files all of the stored recipe.
+func (s *store) replaceRecipe(environment string, files map[string][]byte) error {
+	return s.editRecipe(environment, func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM environment_recipe WHERE environment_id = ?`, environment); err != nil {
+			return err
+		}
+		for name, content := range files {
+			if err := writeRecipeFile(tx, environment, name, content); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 

@@ -836,6 +836,7 @@ type Secrets struct {
 	Environment string            `json:"environment"`
 	Digest      string            `json:"digest"`
 	Files       []guestproto.File `json:"files,omitempty"`
+	Warning     string            `json:"warning,omitempty"` // set when storing them needs the user's attention
 }
 
 // TemplateParams describes a build: the recipe at the root commit, cloned from

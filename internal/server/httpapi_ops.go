@@ -179,7 +179,6 @@ fi
 git push -q -u origin "refs/heads/$branch:refs/heads/$branch" && gh pr create --head "$branch" --base "$1" "${@:2}"`
 
 type prHTTPRequest struct {
-	Repo  string `json:"repo,omitempty"`
 	Base  string `json:"base"`
 	Title string `json:"title"`
 	Body  string `json:"body"`

@@ -52,7 +52,7 @@ class Run:
     def params(self):
         params = {"worker": self.args.worker, "credentials": [], "egress": "deny", "ttl": "1h"}
         if self.args.mode == "benchmark":
-            params.update(project=self.args.project, egress="allowlist", domains=self.args.git_domain)
+            params.update(environment=self.args.environment, egress="allowlist", domains=self.args.git_domain)
         return params
 
     def create_and_exec(self):
@@ -276,8 +276,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("soak", "benchmark"))
     parser.add_argument("--worker", required=True, help="name or ID of the local worker")
-    parser.add_argument("--project", help="benchmark project ID with a prepared template checkpoint")
-    parser.add_argument("--git-domain", action="append", help="allowed Git origin hostname, defaults to the project ID host")
+    parser.add_argument("--environment", help="benchmark environment ID or slug with a prepared template checkpoint")
+    parser.add_argument("--git-domain", action="append", help="allowed Git origin hostname, defaults to github.com")
     parser.add_argument("--iterations", type=positive, help="defaults to 100 for soak or 20 for latency")
     parser.add_argument("--timeout", type=positive, default=180, help="HTTP timeout in seconds")
     parser.add_argument("--settle", type=positive, default=90, help="maximum seconds for each soak settle window")
@@ -287,14 +287,10 @@ def main():
     args = parser.parse_args()
     args.iterations = args.iterations or (100 if args.mode == "soak" else 20)
     if args.mode == "benchmark":
-        if not args.project:
-            parser.error("benchmark requires --project")
-        if not args.git_domain:
-            host, _, repo = args.project.partition("/")
-            if "." not in host or "/" not in repo:
-                parser.error("--project must be a canonical host/owner/repo ID or include --git-domain")
-            args.git_domain = [host]
-    elif args.project or args.git_domain:
+        if not args.environment:
+            parser.error("benchmark requires --environment")
+        args.git_domain = args.git_domain or ["github.com"]
+    elif args.environment or args.git_domain:
         parser.error("soak uses the machine's default template")
     signal.signal(signal.SIGTERM, interrupted)
     try:

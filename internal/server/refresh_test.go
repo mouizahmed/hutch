@@ -133,6 +133,13 @@ func setupStaleTemplate(t *testing.T, s *Server) api.TemplateParams {
 	if err := s.store.putMeta("app-template", boxMeta{environment: refreshEnvironment, kind: api.BoxTemplate, commits: map[string]string{api.RootPath: "c2"}, verified: true}); err != nil {
 		t.Fatal(err)
 	}
+	agents, err = s.agentSetKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.setAgents("app-template", agents); err != nil {
+		t.Fatal(err)
+	}
 	return p
 }
 

@@ -314,7 +314,7 @@ func buildImage(ctx context.Context, root string, args []string) error {
 			return err
 		})
 		if err == nil {
-			info, err = b.Build(ctx, args[0], files, pins, os.Stdout, false)
+			info, err = b.Build(ctx, args[0], files, image.Options{Pins: pins}, os.Stdout)
 		}
 	}
 	if err != nil {

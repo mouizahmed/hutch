@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -23,11 +24,11 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-func TestNormalizeEnvironmentReposPaths(t *testing.T) {
+func TestNormalizeReposPaths(t *testing.T) {
 	repos := func(paths ...string) []api.EnvironmentRepo {
 		out := make([]api.EnvironmentRepo, len(paths))
 		for i, p := range paths {
-			out[i] = api.EnvironmentRepo{Repo: "github.com/me/r", Path: p}
+			out[i] = api.EnvironmentRepo{Repo: fmt.Sprintf("github.com/me/r%d", i), Path: p}
 		}
 		return out
 	}
@@ -38,7 +39,7 @@ func TestNormalizeEnvironmentReposPaths(t *testing.T) {
 		}
 		return out
 	}
-	got, err := normalizeEnvironmentRepos(repos("zed", "docs/private", ".", "a"))
+	got, err := normalizeRepos(repos("zed", "docs/private", ".", "a"))
 	if err != nil || !slices.Equal(paths(got), []string{".", "zed", "docs/private", "a"}) {
 		t.Fatalf("normalized = %v, %v", paths(got), err)
 	}
@@ -49,7 +50,7 @@ func TestNormalizeEnvironmentReposPaths(t *testing.T) {
 		{"/abs"}, {".."}, {"../x"}, {"a/../b"}, {"a/"}, {".git"}, {"a/.git/b"}, {".hutch"}, {"x/.hutch"},
 		{"a*"}, {"a\nb"}, {`a\b`}, {"a", "a"}, {".", "."}, {"a", "a/b"}, {".", "a/b", "a"}, {"", "b"},
 	} {
-		if _, err := normalizeEnvironmentRepos(repos(bad...)); rpc.KindOf(err) != rpc.Invalid {
+		if _, err := normalizeRepos(repos(bad...)); rpc.KindOf(err) != rpc.Invalid {
 			t.Errorf("paths %q = %v, want invalid", bad, err)
 		}
 	}
@@ -179,6 +180,8 @@ type repoVM struct {
 	wrote    map[string][]string
 	egress   map[string]keys.EgressMode // as booted, forked or changed
 	idents   map[string]string          // the git name and email each box was last given
+	marks    map[string]string          // and the account it was marked with
+	ran      []boxCommand
 }
 
 // saw reports whether a file ending in suffix was written into box.
@@ -197,7 +200,7 @@ func (v *repoVM) network(box string, mode keys.EgressMode) {
 func newRepoVM(t *testing.T, names ...string) *repoVM {
 	t.Helper()
 	tmp := t.TempDir()
-	v := &repoVM{t: t, tmp: tmp, wrote: map[string][]string{}, egress: map[string]keys.EgressMode{}, idents: map[string]string{}}
+	v := &repoVM{t: t, tmp: tmp, wrote: map[string][]string{}, egress: map[string]keys.EgressMode{}, idents: map[string]string{}, marks: map[string]string{}}
 	cfg := filepath.Join(tmp, "gitconfig")
 	if err := os.WriteFile(cfg, []byte("[url \""+tmp+"/origins/\"]\n\tinsteadOf = https://github.com/\n[user]\n\tname = dev\n\temail = dev@box\n[init]\n\tdefaultBranch = main\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -216,9 +219,7 @@ func newRepoVM(t *testing.T, names ...string) *repoVM {
 	s := newTestServer(t)
 	v.s = s
 	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "m1", CPUs: 32, MemMiB: 65536}, rpc.Mux{
-		api.ImageBuild: rpc.Typed(func(context.Context, api.ImageBuildParams, *rpc.Out) (any, error) {
-			return api.Image{Name: "base"}, nil
-		}),
+		api.ImageBuild:      func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return api.Image{Name: "base"}, nil },
 		api.BoxGuestVersion: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return guestproto.Version, nil },
 		api.BoxBoot: rpc.Typed(func(_ context.Context, p api.BootParams, _ *rpc.Out) (any, error) {
 			v.network(p.ID, p.Egress)
@@ -319,7 +320,20 @@ func (v *repoVM) push(name, file, content string) string {
 	return gitIn(v.t, dir, "rev-parse", "HEAD")
 }
 
+// boxCommand is a command a box ran and the network it had then.
+type boxCommand struct {
+	box, argv string
+	egress    keys.EgressMode
+}
+
 func (v *repoVM) exec(ctx context.Context, p api.ExecParams, out *rpc.Out) (any, error) {
+	v.mu.Lock()
+	v.ran = append(v.ran, boxCommand{p.ID, strings.Join(p.Argv, " "), v.egress[p.ID]})
+	mark := v.marks[p.ID]
+	v.mu.Unlock()
+	if p.Argv[len(p.Argv)-1] == githubMarkScript {
+		return rpc.ExitCode(0), out.Stdout([]byte(mark))
+	}
 	// Never run here: installing services signals PID 1.
 	if strings.Contains(strings.Join(p.Argv, " "), guestproto.ServicesPath) {
 		v.mu.Lock()
@@ -330,6 +344,7 @@ func (v *repoVM) exec(ctx context.Context, p api.ExecParams, out *rpc.Out) (any,
 	if len(p.Argv) == 9 && p.Argv[2] == githubScript {
 		v.mu.Lock()
 		v.idents[p.ID] = p.Argv[5] + p.Argv[6]
+		v.marks[p.ID] = p.Argv[7]
 		v.mu.Unlock()
 	}
 	real := strings.HasPrefix(p.Dir, workspace) || p.Argv[0] == "git" || strings.Contains(strings.Join(p.Argv, " "), workspace)
@@ -348,6 +363,12 @@ func (v *repoVM) exec(ctx context.Context, p api.ExecParams, out *rpc.Out) (any,
 	}
 	c := exec.CommandContext(ctx, args[0], args[1:]...)
 	c.Dir = ws
+	// A box without a network reaches no remote: the origins here are files.
+	v.mu.Lock()
+	if v.egress[p.ID] == keys.EgressDeny {
+		c.Env = append(os.Environ(), "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=protocol.file.allow", "GIT_CONFIG_VALUE_0=never")
+	}
+	v.mu.Unlock()
 	if p.Dir != "" {
 		c.Dir = strings.Replace(p.Dir, workspace, ws, 1)
 	}
@@ -476,7 +497,7 @@ func TestNestedReposBuildForkAndGit(t *testing.T) {
 		t.Helper()
 		return wantStatus(t, doHTTPJSON(t, method, v.url+"/v1/boxes/work/git"+p, v.token, body), code, p)
 	}
-	git(http.MethodPost, "/stage", map[string]any{"repo": "docs/private", "paths": []string{"new.txt"}}, http.StatusOK)
+	git(http.MethodPost, "/stage?repo=docs/private", map[string]any{"paths": []string{"new.txt"}}, http.StatusOK)
 	if got := gitIn(t, nested, "diff", "--cached", "--name-only"); got != "new.txt" {
 		t.Fatalf("staged = %q", got)
 	}
@@ -486,7 +507,7 @@ func TestNestedReposBuildForkAndGit(t *testing.T) {
 	for _, bad := range []string{"?repo=../etc", "?repo=/etc", "?repo=docs/../../x"} {
 		git(http.MethodGet, "/status"+bad, nil, http.StatusBadRequest)
 	}
-	git(http.MethodPost, "/stage", map[string]any{"repo": "../etc", "all": true}, http.StatusBadRequest)
+	git(http.MethodPost, "/stage?repo=../etc", map[string]any{"all": true}, http.StatusBadRequest)
 	git(http.MethodGet, "/status?repo=docs", nil, http.StatusNotFound)
 	git(http.MethodGet, "/status?repo=nope", nil, http.StatusNotFound)
 	if err := os.Symlink(v.tmp, filepath.Join(v.ws("work"), "out")); err != nil {
@@ -496,7 +517,7 @@ func TestNestedReposBuildForkAndGit(t *testing.T) {
 	_ = os.Remove(filepath.Join(v.ws("work"), "out"))
 
 	// A nested repository's worktree is named from /workspace, like any.
-	added := readBody[gitWorktreeAddHTTPResponse](t, doHTTPJSON(t, http.MethodPost, v.url+"/v1/boxes/work/git/worktrees", v.token, map[string]any{"repo": "docs/private", "branch": "side", "create": true}))
+	added := readBody[gitWorktreeAddHTTPResponse](t, doHTTPJSON(t, http.MethodPost, v.url+"/v1/boxes/work/git/worktrees?repo=docs/private", v.token, map[string]any{"branch": "side", "create": true}))
 	const wt = "docs/private/.hutch/worktrees/side"
 	if added.Path != wt || len(added.Worktrees) != 2 || added.Worktrees[1].Path != wt {
 		t.Fatalf("worktree = %+v", added)
@@ -504,7 +525,7 @@ func TestNestedReposBuildForkAndGit(t *testing.T) {
 	if st := v.status("work", "?wt="+wt+"&repo=."); st.Branch != "side" {
 		t.Fatalf("wt takes precedence: %+v", st)
 	}
-	git(http.MethodPost, "/worktrees/remove", map[string]any{"repo": "docs/private", "path": wt}, http.StatusOK)
+	git(http.MethodPost, "/worktrees/remove?repo=docs/private", map[string]any{"path": wt}, http.StatusOK)
 
 	// An unchanged template box is reused; one behind in any repository isn't.
 	v.snapshot("app", map[string]any{})
@@ -551,6 +572,35 @@ func TestNestedReposBuildForkAndGit(t *testing.T) {
 	head := v.push("private", "more", "more\n")
 	if how, got := snap(partial); how != "rebuilt" || got.Commits["docs/private"] != head {
 		t.Fatalf("advanced: %s %v", how, got.Commits)
+	}
+}
+
+// A new box starts from the ref each repository has in its environment.
+func TestNewBoxStartsFromSavedRefs(t *testing.T) {
+	v := newRepoVM(t, "app", "lib")
+	for _, name := range []string{"app", "lib"} {
+		gitIn(t, v.origin(name), "tag", "v1", "main")
+		tree := gitIn(t, v.origin(name), "rev-parse", "main^{tree}")
+		gitIn(t, v.origin(name), "branch", "dev", gitIn(t, v.origin(name), "commit-tree", tree, "-p", "main", "-m", "dev"))
+	}
+	e := v.environment("app", map[string]string{".": "app", "lib": "lib"})
+	for _, tc := range []struct{ ref, base string }{{"dev", "dev"}, {"v1", "main"}} {
+		for i := range e.Repos {
+			e.Repos[i].Ref = tc.ref
+		}
+		if err := v.s.store.setEnvironmentRepos(e.ID, e.Repos); err != nil {
+			t.Fatal(err)
+		}
+		v.snapshot("app", map[string]any{})
+		id := "from-" + tc.ref
+		if b := v.fork(e.ID, id); b.Base != tc.base {
+			t.Errorf("%s: base %q, want %q", tc.ref, b.Base, tc.base)
+		}
+		for dir, name := range map[string]string{"": "app", "lib": "lib"} {
+			if got, want := gitIn(t, filepath.Join(v.ws(id), dir), "rev-parse", "HEAD"), gitIn(t, v.origin(name), "rev-parse", tc.ref); got != want {
+				t.Errorf("%s: %s is at %s, want %s", tc.ref, name, got, want)
+			}
+		}
 	}
 }
 
@@ -617,5 +667,20 @@ func TestNestedRepoNeverOverwritesFiles(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(v.ws(e.Slug+"-template"), "private/keep.txt"))
 	if err != nil || string(data) != "mine\n" {
 		t.Fatalf("tracked file = %q, %v", data, err)
+	}
+}
+
+func TestRepositoriesAreDistinctAndNeverNull(t *testing.T) {
+	_, err := normalizeRepos([]api.EnvironmentRepo{{Repo: "github.com/bob/app", Path: "."}, {Repo: "https://github.com/Bob/App.git", Path: "copy"}})
+	if rpc.KindOf(err) != rpc.Invalid || !strings.Contains(err.Error(), "twice") {
+		t.Errorf("the same repository twice: %v", err)
+	}
+	s := newTestServer(t)
+	e, err := s.addEnvironment(t.Context(), api.EnvironmentParams{Slug: "blank"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := json.Marshal(e); !strings.Contains(string(raw), `"repos":[]`) {
+		t.Errorf("an environment without repositories is %s, want repos []", raw)
 	}
 }

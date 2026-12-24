@@ -1,6 +1,6 @@
 # The web console
 
-The web console is Hutch's interactive view: every project, box, and terminal, an agent's changes, and the machine's settings, in your browser. The CLI does the same work one command at a time.
+The web console is Hutch's interactive view: every environment, box, and terminal, an agent's changes, and the machine's settings, in your browser. The CLI does the same work one command at a time.
 
 ## Open it
 
@@ -23,7 +23,7 @@ hutch config set --machine api.tailscale_allow you@example.com,tag:ops
 This covers requests that reach the lead over the tailnet, by either of two routes: through its own node (`hutch machine tailnet up`), or through `api.listen` from a Tailscale address when the lead runs `tailscaled`. For each one, `hutchd` asks Tailscale who is calling (`WhoIs`) and checks the answer against the list:
 
 - **Allowed, with no token.** The caller is the operator, with full admin access. The console shows *Signed in via Tailscale* and the login, or the device's name and tags, where Sign out would be. There is nothing to sign out of: access lasts while the device is in the list.
-- **Allowed, with a token.** The token keeps its own scopes and project. A narrow token is not widened because it came from an allowed device. A console session cookie works as before.
+- **Allowed, with a token.** The token keeps its own scopes and environment. A narrow token is not widened because it came from an allowed device. A console session cookie works as before.
 - **Not in the list.** Refused (`tailscale_forbidden`), even with a valid admin token or session. This covers the console page too.
 - **Tailscale can't say.** If `WhoIs` fails, for example because `tailscaled` isn't running, the request is refused (`tailscale_unverified`). It doesn't fall back to token checks.
 
@@ -56,7 +56,7 @@ A push carries the box name, the terminal number and its title, encrypted for th
 
 ## Boxes
 
-The Boxes page lists every box by project, with its state and what its terminals are doing; boxes with an agent waiting for you are grouped at the top. Opening a box shows:
+The Boxes page lists every box by environment, with its state and what its terminals are doing; boxes with an agent waiting for you are grouped at the top. Opening a box shows:
 
 - **Terminals.** Each terminal opens in the console drawer, attached to the same terminal as `hutch attach`. Typing wakes a sleeping box. A terminal keeps running when you close the tab.
 - **Git.** The box's checkout: staged, unstaged, untracked, and conflicted files, the commits not yet pushed, each file's diff, and the task diff against the base. You can stage, unstage, or discard a whole file or one hunk, commit, fetch, pull, and push. See [review and deliver work](git.md).
@@ -65,19 +65,19 @@ The Boxes page lists every box by project, with its state and what its terminals
 - **Profile.** The [credential profile](agents.md#credential-profiles) its logins come from. With more than one profile you can [move the box to another](agents.md#move-a-box-to-another-profile); the page then names the terminals whose agents need a restart, with a button for each.
 - **Actions.** Sleep and wake, fork, move, resize, save a checkpoint, copy an SSH command, and open the box in VS Code, Cursor, or Zed.
 
-A fork is made on the source's machine. A fork of a project box stays in the project: it starts its own branch (the name you give, else `hutch/<name>`) from the source's work, uncommitted changes included, opens pull requests against the same base, and is backed up on its own.
+A fork is made on the source's machine. A fork of an environment's box stays in the environment: it starts its own branch (the name you give, else `hutch/<name>`) from the source's work, uncommitted changes included, opens pull requests against the same base, and is backed up on its own.
 
-New boxes start from a project's latest template version, with a prompt for the agent or a command to run.
+New boxes start from an environment's latest template version, with a prompt for the agent or a command to run.
 
-## Projects and templates
+## Environments and templates
 
-The Projects page registers repositories and shows each one's template: the template box and its state, the peak use of the last build, and the versions. With more than one [credential profile](agents.md#credential-profiles), the list shows and filters by the profile each project takes, and a project's page changes it. The list also shows each project's [GitHub account](agents.md#github-accounts), which its page changes too. **Add project** lists the repositories of every account you're signed in to, and the one you pick sets the project's account. It checks a GitHub repository for a `.hutch/` recipe: without one, it suggests booting a template box, where your default agent writes it, over building the default image without the project's dependencies. A project's page shows its [setup script](reference/recipe.md#on-createsh), `.hutch/on-create.sh`, and edits it on GitHub: saving opens a pull request, or commits to the default branch if you choose that. **Add project** takes setup commands too, for a repository without the script; they go in a pull request, and the first build uses its branch. From the page you can boot the template box, build, snapshot, and run the template doctor. Setting up a new project's `.hutch/` recipe still starts with `hutch init` in your checkout, which writes the setup prompt for your agent. See [projects and templates](templates.md).
+The Environments page lists each environment and its template: the template box and its state, the peak use of the last build, and the versions. An environment's page changes its [repositories](templates.md#repositories), [GitHub account](agents.md#github-accounts), [credential profile](agents.md#credential-profiles) and secret files, edits its [recipe](templates.md#the-recipe) wherever it's kept, and can boot the template box, build, snapshot, and run the template doctor. When the environment has [changed since](templates.md#after-a-change-to-an-environment), it offers to apply the config to running boxes or rebuild the template. **Add environment** takes any number of repositories from the accounts you're signed in to, each at its own path, or none, and can mark it [isolated](templates.md#isolated-environments). See [environments and templates](templates.md).
 
 ## Everything else
 
 - **Snapshots:** checkpoints, durable backups, and template versions. See [backups and recovery](backups.md).
 - **Machines:** each machine's role, state, and room, and for admins the doctor, upgrades, handing the lead to another machine (**Make lead**), and the lead's Tailscale node. See [several machines](machines.md) and [changing the lead](machines.md#changing-the-lead).
-- **Agents:** credential profiles and their logins. The switcher at the top picks the profile you're changing: add one (+), rename or delete it, or star it as the default. The Providers section holds that profile's sign-ins, API keys and custom providers. Agent cards set its default agent and each agent's default provider and model. Then come your GitHub accounts, which no profile holds: sign in to another, star the main one, and open one to set the name and email of its commits and its projects' profile. The **Config** tab is a read-only inspector for the synced user layer pushed by `hutch user sync` (agent config files, MCP servers, fallback Git identity, and `user-setup.sh`). The new-box and new-project forms pick a profile. See [credential profiles](agents.md#credential-profiles) and [GitHub accounts](agents.md#github-accounts).
-- **Config, API Keys & MCP, Events, and Webhooks:** effective settings by layer (filterable by project and machine) with fleet, user, and per-machine TOML editors, API tokens (one with the `logins` scope can be limited to some credential profiles) and an MCP client config to copy, the machine's event log, and the endpoints hutchd posts box events to.
+- **Agents:** credential profiles and their logins. The switcher at the top picks the profile you're changing: add one (+), rename or delete it, or star it as the default. The Providers section holds that profile's sign-ins, API keys and custom providers. Agent cards set its default agent and each agent's default provider and model. Then come your GitHub accounts, which no profile holds: sign in to another, star the main one, and open one to set the name and email of its commits and its environments' profile. The **Config** tab is a read-only inspector for the synced user layer pushed by `hutch user sync` (agent config files, MCP servers, fallback Git identity, and `user-setup.sh`). The new-box and new-environment forms pick a profile. See [credential profiles](agents.md#credential-profiles) and [GitHub accounts](agents.md#github-accounts).
+- **Config, API Keys & MCP, Events, and Webhooks:** effective settings by layer (filterable by environment and machine) with fleet, user, and per-machine TOML editors, API tokens (one with the `logins` scope can be limited to some credential profiles) and an MCP client config to copy, the machine's event log, and the endpoints hutchd posts box events to.
 
 Forwarding a box's port to your own computer's loopback is a CLI command: `hutch forward`.

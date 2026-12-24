@@ -1,6 +1,6 @@
 # Hutch
 
-Hutch gives every coding agent its own computer, on a Linux machine you rent or own. Each agent works in a box: an isolated environment cloned from a snapshot of your project's setup, with its own files, processes, and services. Terminals keep running when you disconnect, and idle boxes sleep until you come back.
+Hutch gives every coding agent its own computer, on a Linux machine you rent or own. Each agent works in a box: an isolated machine cloned from a snapshot of your environment's setup, with its own files, processes, and services. Terminals keep running when you disconnect, and idle boxes sleep until you come back.
 
 These guides describe Hutch v0.2.5. Hutch is early software and has not had an independent security review; read the [security model](security.md) before giving boxes access to anything you care about.
 
@@ -16,13 +16,13 @@ See [install and requirements](install.md) for the details.
 ## Where to start
 
 - **New to Hutch:** [install the CLI](install.md), then follow [first box](quickstart.md) from an empty machine to an agent working in a box.
-- **Working day to day:** [the web console](console.md) shows every project, box, and terminal, and reviews an agent's changes.
+- **Working day to day:** [the web console](console.md) shows every environment, box, and terminal, and reviews an agent's changes.
 - **More than one machine:** [several machines](machines.md) covers adding workers, placing boxes, and what happens when the lead is unreachable.
-- **Settings:** [configuration](configuration.md) covers config files, agent logins, MCP servers, and what projects may ask for.
+- **Settings:** [configuration](configuration.md) covers config files, agent logins, MCP servers, and what environments may ask for.
 
 ## How it fits together
 
-You drive Hutch from the `hutch` CLI, the [web console](console.md), its [HTTP API, or MCP](api-and-mcp.md) from any agent; they all reach `hutchd`, the daemon on your machine, which keeps your projects and boxes. The CLI talks to it over SSH. A project is a Git repository with a `.hutch/` recipe; building that recipe and taking a snapshot makes a template version, and every new box starts as a copy of one. An agent then works in the box on its own branch, and you review and push its work, or bring it back to your computer.
+You drive Hutch from the `hutch` CLI, the [web console](console.md), its [HTTP API, or MCP](api-and-mcp.md) from any agent; they all reach `hutchd`, the daemon on your machine, which keeps your environments and boxes. The CLI talks to it over SSH. An environment is zero or more Git repositories plus a recipe, secrets and settings; building the recipe and taking a snapshot makes a template version, and every new box starts as a copy of one. An agent then works in the box on its own branch, and you review and push its work, or bring it back to your computer.
 
 ## Releases
 

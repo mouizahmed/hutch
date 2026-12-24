@@ -86,8 +86,9 @@ type Proxy struct {
 	caCert        *x509.Certificate
 	certs         map[string]*tls.Certificate
 	certGroup     singleflight.Group
-	listeners     map[string]net.Listener // by netns path
-	listenerBoxes map[string]string       // netns path → box
+	listeners     map[string]net.Listener                     // by netns path
+	listen        func(ns, addr string) (net.Listener, error) // listenIn, but in tests
+	listenerBoxes map[string]string                           // netns path → box
 	refreshes     map[string]*refreshState
 	transport     *http.Transport
 	// pending holds refreshes not yet in a table from the server, by login: they
@@ -129,6 +130,7 @@ func NewProxy() *Proxy {
 	p := &Proxy{
 		certs:         map[string]*tls.Certificate{},
 		listeners:     map[string]net.Listener{},
+		listen:        listenIn,
 		listenerBoxes: map[string]string{},
 		refreshes:     map[string]*refreshState{},
 		pending:       map[string][]pendingChange{},
@@ -234,24 +236,47 @@ func (p *Proxy) addPending(l Login, changes []Change) {
 // private targets (host:port) the box may reach; optional egress restricts
 // outbound hosts when network.egress = "allowlist".
 func (p *Proxy) Open(box, ns string, allow []string, egress ...EgressPolicy) error {
-	l, err := listenIn(ns, net.JoinHostPort(Gateway, strconv.Itoa(Port)))
-	if err != nil {
-		return fmt.Errorf("keys proxy for %s: %w", box, err)
-	}
 	var pol EgressPolicy
 	if len(egress) > 0 {
 		pol = egress[0]
 	}
 	p.mu.Lock()
+	defer p.mu.Unlock()
+	// A box opened again changes its policy: the old listener holds the port, and
+	// its connections would go on under the old one.
 	if old := p.listeners[ns]; old != nil {
 		old.Close()
+		delete(p.listeners, ns)
 	}
-	p.listeners[ns] = l
-	p.listenerBoxes[ns] = box
-	p.mu.Unlock()
+	addr := net.JoinHostPort(Gateway, strconv.Itoa(Port))
+	l, err := p.listen(ns, addr)
+	// A process hutchd is starting holds a copy of the closed listener until it
+	// execs, so the port can stay taken for a moment.
+	for end := time.Now().Add(time.Second); errors.Is(err, syscall.EADDRINUSE) && time.Now().Before(end); {
+		time.Sleep(2 * time.Millisecond)
+		l, err = p.listen(ns, addr)
+	}
+	if err != nil {
+		return fmt.Errorf("keys proxy for %s: %w", box, err)
+	}
 	srv := &http.Server{Handler: &boxHandler{p: p, box: box, allow: allow, egress: pol}, ReadHeaderTimeout: time.Minute}
+	p.listeners[ns] = served{l, srv}
+	p.listenerBoxes[ns] = box
 	go srv.Serve(l)
 	return nil
+}
+
+// served is a box's listener; closing it also drops the connections to it.
+type served struct {
+	net.Listener
+	srv *http.Server
+}
+
+func (s served) Close() error {
+	// The listener first: the server only closes it once Serve has started.
+	err := s.Listener.Close()
+	s.srv.Close()
+	return err
 }
 
 // Close stops the proxy of the box in ns.

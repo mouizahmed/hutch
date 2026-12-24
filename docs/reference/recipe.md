@@ -1,6 +1,6 @@
 # Recipe reference
 
-A project's recipe is its `.hutch/` directory. This page gives each file's exact behavior; for writing one, see [projects and templates](../templates.md).
+A project's recipe is its `.hutch/` directory. This page gives each file's exact behavior; for writing one, see [environments and templates](../templates.md).
 
 ## Files
 
@@ -24,8 +24,8 @@ A project's recipe is its `.hutch/` directory. This page gives each file's exact
 1. **Image.** The published image named by `image` in `hutch.toml`, if set; else `.hutch/Dockerfile`, built with `.hutch/` as its context; else Hutch's default image. The machine caches layers, up to `machine.build_cache`.
 2. **Boot** the template box from the image, with a `dev` user (uid 1000) and passwordless sudo added. An image's own uid-1000 user is taken over.
 3. **Checkout** of the commit, at `/workspace`, owned by `dev`.
-4. **Uploads.** The files in `uploads.txt`, into the checkout, mode `0600`, excluded from Git.
-5. **Agents.** Each agent adapter's `install` command, as `dev`, skipped when the image already has the agent's command; then agent-browser, Chrome for Testing and tuistory where the image lacks them, and their skills; then your `~/.config/hutch/user-setup.sh`, if you have one.
+4. **Agents.** Each agent adapter's `install` command, as `dev`, skipped when the image already has the agent's command; then agent-browser, Chrome for Testing and tuistory where the image lacks them, and their skills; then your `~/.config/hutch/user-setup.sh`, if you have one.
+5. **Uploads.** The files in `uploads.txt`, into the checkout, mode `0600`, excluded from Git.
 6. **Services.** `services` is installed and its commands start.
 7. **`on-create.sh`**, with `bash -eo pipefail`.
 8. **`verify.sh`**, with `bash -eo pipefail`. It must exit 0.
@@ -38,6 +38,8 @@ The build reports its peak memory and CPU use. It must finish within `template.b
 ## Dockerfile
 
 Built on the machine, with BuildKit. Start from `ghcr.io/mouizahmed/hutch-default`, or any image. The build context is `.hutch/` only: `COPY` can reach files there but not the rest of the repository, so install the project's own dependencies in `on-create.sh`.
+
+`RUN` steps reach the internet but not your private network. `ADD` from a URL or a Git repository is refused, because BuildKit would download it from the machine's own network: use `RUN curl` or `RUN git clone`.
 
 The default image is Ubuntu 24.04 with Git, curl, tmux, the GitHub CLI, Node 24 with npm, uv, build-essential, an SSH server, agent-browser with a headless Chrome for Testing, and tuistory: see [seeing what agents build](../templates.md#seeing-what-agents-build). There's no systemd in a box: Hutch's own init runs it.
 

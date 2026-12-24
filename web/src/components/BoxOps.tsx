@@ -192,6 +192,7 @@ export function MoveModal({
 export function OpenPRModal({
   box,
   wt,
+  repo: repoPath,
   onClose,
   onNotify,
   onOpenChanges,
@@ -199,6 +200,8 @@ export function OpenPRModal({
   box: Box;
   /** A worktree folder (relative to /workspace) to open it from, not the main checkout. */
   wt?: string | undefined;
+  /** The mount path of another repository than /workspace's. */
+  repo?: string | undefined;
   onClose: () => void;
   onNotify: (msg: string) => void;
   /** Where to review the changes; absent when the dialog is already on the Git page. */
@@ -207,7 +210,10 @@ export function OpenPRModal({
   // What would stop the pull request, checked up front: uncommitted work, or
   // being on the default branch. Asleep boxes are checked when they wake.
   const [git, setGit] = useState<GitStatus | null>(null);
-  const repo = useMemo<GitRepo>(() => (wt ? { box: box.id, wt } : box.id), [box.id, wt]);
+  const repo = useMemo<GitRepo>(
+    () => (wt || repoPath ? { box: box.id, wt, repo: repoPath } : box.id),
+    [box.id, wt, repoPath],
+  );
   useEffect(() => {
     if (box.state !== "running") return;
     api
@@ -216,8 +222,10 @@ export function OpenPRModal({
       .catch(() => setGit(null));
   }, [repo, box.state]);
   const dirty = git ? git.files.length : 0;
-  const onDefault = !!git?.branch && git.branch === (git.base || box.base);
-  const [base, setBase] = useState(box.base ?? "");
+  // The box's own branch and base are those of /workspace's repository.
+  const boxBase = repoPath ? undefined : box.base;
+  const onDefault = !!git?.branch && git.branch === (git.base || boxBase);
+  const [base, setBase] = useState(boxBase ?? "");
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [draft, setDraft] = useState(false);
@@ -242,8 +250,8 @@ export function OpenPRModal({
       .catch(() => setCommits(null));
   };
   // Read through a ref so the effect runs on repo changes only, as before.
-  const draftLoad = useRef({ load: loadDraft, base: box.base });
-  draftLoad.current = { load: loadDraft, base: box.base };
+  const draftLoad = useRef({ load: loadDraft, base: boxBase });
+  draftLoad.current = { load: loadDraft, base: boxBase };
   useEffect(() => {
     draftLoad.current.load(draftLoad.current.base ?? "");
   }, [repo]);
@@ -326,7 +334,7 @@ export function OpenPRModal({
           </div>
         )}
         <div className="text-ui-meta text-ink-2">
-          Pushes <span className="font-mono text-ink">{git?.branch || box.branch || "the box's branch"}</span> (never forced) and runs{" "}
+          Pushes <span className="font-mono text-ink">{git?.branch || (!repoPath && box.branch) || "the box's branch"}</span> (never forced) and runs{" "}
           <span className="font-mono">gh pr create</span> in the box.
         </div>
         <div className="grid grid-cols-[1fr_auto] items-end gap-3">

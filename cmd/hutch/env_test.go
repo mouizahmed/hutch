@@ -3,10 +3,13 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,6 +24,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/server"
+	"github.com/mouizahmed/hutch/internal/wire"
 )
 
 func TestParseRepo(t *testing.T) {
@@ -215,14 +219,14 @@ func TestEnvironmentCommands(t *testing.T) {
 		}
 	}
 
-	run([]string{"Created environment sand (blank, recipe kept in Hutch)"}, "env", "create", "sand")
+	run([]string{"Created environment sand (repositories: none; recipe kept in Hutch)"}, "env", "create", "sand")
 	run([]string{"acme/app"}, "env", "create", "One", "--repo", "github.com/acme/app", "--recipe-source", "hutch")
-	run([]string{"acme/app + 1"}, "env", "create", "Two", "--repo", "https://github.com/acme/app@main", "--repo", "github.com/acme/private", "--recipe-source", "hutch")
+	run([]string{"acme/app, acme/private"}, "env", "create", "Two", "--repo", "https://github.com/acme/app@main", "--repo", "github.com/acme/private", "--recipe-source", "hutch")
 	run([]string{`"isolated": true`}, "env", "create", "third", "--isolated", "--image", "ubuntu:24.04", "--json")
 	run([]string{"version = 1", `image = "ubuntu:24.04"`}, "env", "recipe", "get", "third", "hutch.toml")
 	fail("--image goes in a recipe Hutch keeps", "env", "create", "x", "--image", "i", "--recipe-source", "repo")
 	fail("is taken", "env", "create", "sand", "--slug", "sand")
-	run([]string{"sand", "blank", "isolated", "acme/app + 1"}, "env", "ls")
+	run([]string{"sand", "none", "none (isolated)", "acme/app, acme/private"}, "env", "ls")
 	run([]string{`"slug": "sand"`, `"latest_version"`, `"slug": "third"`}, "env", "ls", "--json")
 
 	run([]string{"private", "github.com/acme/private"}, "env", "repo", "ls", "two")
@@ -295,8 +299,24 @@ func TestEnvironmentCommands(t *testing.T) {
 	}
 	t.Chdir(repo)
 	fail("more than one environment", "new", "--name", "amb")
-	fail("name one with --env", "env", "profile", "--env", "github.com/acme/app")
+	fail("name one of them", "env", "profile", "--env", "github.com/acme/app")
 	fail("more than one environment", "template", "versions")
+}
+
+// environmentStream answers /v1 with one environment, whatever was asked.
+func environmentStream(e api.Environment) rpc.Streams {
+	return rpc.Streams{api.V1: func(_ context.Context, _ json.RawMessage, conn net.Conn) error {
+		defer conn.Close()
+		if err := wire.WriteMax(conn, rpc.Frame{Type: rpc.FrameResult}, wire.MaxRPCFrame); err != nil {
+			return err
+		}
+		if _, err := http.ReadRequest(bufio.NewReader(conn)); err != nil {
+			return err
+		}
+		body, _ := json.Marshal(map[string]any{"environment": e})
+		_, err := fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
+		return err
+	}}
 }
 
 func TestPRInAnotherRepository(t *testing.T) {
@@ -305,10 +325,6 @@ func TestPRInAnotherRepository(t *testing.T) {
 	mux := rpc.Mux{
 		api.BoxList: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
 			return []api.Box{{ID: "work", Environment: "env_000000000001", Base: "main"}}, nil
-		},
-		api.EnvironmentList: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
-			return []api.Environment{{ID: "env_000000000001", Slug: "app", Repos: []api.EnvironmentRepo{
-				{Repo: "github.com/acme/app", Path: "."}, {Repo: "github.com/acme/private", Path: "private"}}}}, nil
 		},
 		api.BoxExec: rpc.Typed(func(_ context.Context, p api.ExecParams, _ *rpc.Out) (any, error) {
 			mu.Lock()
@@ -319,7 +335,9 @@ func TestPRInAnotherRepository(t *testing.T) {
 	}
 	old := openCommandServer
 	t.Cleanup(func() { openCommandServer = old })
-	openCommandServer = func(context.Context) (*yamux.Session, error) { return operationsPeer(t, mux), nil }
+	streams := environmentStream(api.Environment{ID: "env_000000000001", Slug: "app", Repos: []api.EnvironmentRepo{
+		{Repo: "github.com/acme/app", Path: "."}, {Repo: "github.com/acme/private", Path: "private"}}})
+	openCommandServer = func(context.Context) (*yamux.Session, error) { return testPeer(t, mux, streams), nil }
 	for _, args := range [][]string{{"pr", "work"}, {"pr", "work", "--repo", "private"}} {
 		if _, err := runHutch(t, args...); err != nil {
 			t.Fatal(err)

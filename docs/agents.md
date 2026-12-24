@@ -28,28 +28,28 @@ Native agents use their provider integration; endpoint agents use a compatible p
 
 ### GitHub accounts
 
-You can sign in to several GitHub accounts. Each is known by its GitHub username, and each project is linked to the one its repository comes from:
+You can sign in to several GitHub accounts. Each is known by its GitHub username, and each environment is linked to the one its repository comes from:
 
 ```sh
 hutch login gh                          # again for each account; or hutch github login --token-stdin
 hutch github ls                         # * marks the main account
 hutch github set octocat --git-name "Octo Cat" --git-email octo@work.example
-hutch project github octocat            # the account this repository's project uses
+hutch env github octocat                # the account this repository's environment uses
 ```
 
 GitHub signs you in as whichever account your browser is signed in to, so switch there before adding another. Signing in to the same account again replaces its login. The first account is the main one, until `hutch github main <account>` chooses another.
 
-A project's boxes clone, build templates, push, run `gh` and commit as its account. Boxes without a project use the main account. The name and email for commits start as your global Git identity for the first account, and as the account's GitHub name and no-reply address for others; `hutch github set` changes them. Your global Git identity (from `hutch user sync`, or the console's Config tab) is used only by boxes without a GitHub account: when none is signed in, or when a box's project isn't linked to one.
+An environment's boxes clone, build templates, push, run `gh` and commit as its account. Boxes without an environment use the main account. The name and email for commits start as your global Git identity for the first account, and as the account's GitHub name and no-reply address for others; `hutch github set` changes them. Your global Git identity (from `hutch user sync`, or the console's Config tab) is used only by boxes without a GitHub account: when none is signed in, or when a box's project isn't linked to one.
 
-Adding a project links its account. In the console, it's the account whose repository you pick. For a pasted URL or `hutch init`, Hutch links the account that can push to the repository, the main one first if several can, and says which. If none can, the project has no account, and its boxes get no GitHub login until you choose one. Signing in to an account links it to every project that has none and that it can push to. `hutch project ls` shows each project's account.
+Adding an environment links its account. In the console, it's the account whose repository you pick. For a pasted URL or `hutch init`, Hutch links the account that can push to the repository, the main one first if several can, and says which. If none can, the environment has no account, and its boxes get no GitHub login until you choose one. Signing in to an account links it to every environment that has none and that it can push to. `hutch env ls` shows each environment's account. [Isolated environments](templates.md#isolated-environments) never have one.
 
-`hutch project github <account>`, or the project's page in the console, changes it to another that can see the repository. Running boxes switch at once and sleeping ones when they wake, and the first account's login stops working in them. Hutch never changes a project's account by itself or tries another when it fails. A repository's `hutch.toml` can't choose the account. `hutch github rm` signs out of an account, unless projects still use it.
+`hutch env github <account>`, or the environment's page in the console, changes it to another that can see the repository. Running boxes switch at once and sleeping ones when they wake, and the first account's login stops working in them. Hutch never changes an environment's account by itself or tries another when it fails. A repository's `hutch.toml` can't choose the account. `hutch github rm` signs out of an account, unless environments still use it.
 
 To give a box no GitHub at all, leave `gh` out of the [`credentials` setting](configuration.md).
 
 ### Credential profiles
 
-A credential profile holds provider sign-ins, API keys and custom providers, and optionally a default agent and each agent's default provider and model. GitHub is apart from them, so a project's profile and its GitHub account change independently. A machine starts with one, `default`. Make others for work and personal accounts, or for CI:
+A credential profile holds provider sign-ins, API keys and custom providers, and optionally a default agent and each agent's default provider and model. GitHub is apart from them, so an environment's profile and its GitHub account change independently. A machine starts with one, `default`. Make others for work and personal accounts, or for CI:
 
 ```sh
 hutch auth profile new work                                # --copy-from default copies its API keys, providers and defaults
@@ -62,9 +62,9 @@ hutch new --profile work "Fix the flaky login test"
 
 Every `hutch login` and `hutch auth` command takes `--profile`; without it, they use the default profile (`hutch auth profile default <name>` changes which). A box takes exactly one profile's logins, never a mix: a box in `work` gets work's Claude login, and none at all if work has none, rather than another profile's. When one combination of logins is needed often, make it a profile of its own.
 
-A box takes the profile `--profile` names, else its fork source's, else its project's (`hutch init --profile`, `hutch project profile work`, or the Projects page), else its GitHub account's (`hutch github set octocat --profile work`), else the default. A box without a project goes by the main GitHub account. `hutch project ls` says which profile a project takes and where it comes from. The profile a project's template was built in doesn't matter. `hutch project profile --unset` clears a project's own; changing a project's profile leaves its existing boxes on theirs (see [below](#move-a-box-to-another-profile)). With no `--agent` or `--model`, it runs its profile's default agent and that agent's model.
+A box takes the profile `--profile` names, else its fork source's, else its environment's (`hutch init --profile`, `hutch env profile work`, or the Environments page), else its GitHub account's (`hutch github set octocat --profile work`), else the default. A box without an environment goes by the main GitHub account. `hutch env ls` says which profile an environment takes and where it comes from. The profile an environment's template was built in doesn't matter. `hutch env profile --unset` clears an environment's own; changing an environment's profile leaves its existing boxes on theirs (see [below](#move-a-box-to-another-profile)). With no `--agent` or `--model`, it runs its profile's default agent and that agent's model.
 
-`--copy-from` never copies OAuth sign-ins, so two profiles don't share, and race to rotate, one refresh token. A box forked into another profile loses the login files of the first. `hutch auth profile rename` moves a profile's logins, boxes, projects and GitHub accounts together; `hutch auth profile rm` deletes a profile and its logins, but not the default one or one that boxes, projects or GitHub accounts still take.
+`--copy-from` never copies OAuth sign-ins, so two profiles don't share, and race to rotate, one refresh token. A box forked into another profile loses the login files of the first. `hutch auth profile rename` moves a profile's logins, boxes, environments and GitHub accounts together; `hutch auth profile rm` deletes a profile and its logins, but not the default one or one that boxes, projects or GitHub accounts still take.
 
 #### Choose a provider and account
 
@@ -102,11 +102,11 @@ hutch profile misty-owl          # the profile it's in
 hutch profile misty-owl work     # move it
 ```
 
-The box keeps its name, files, branch and snapshots, and which logins it was granted; they now come from `work`. The first profile's logins stop working in it at once and their files are removed, so an agent `work` has no login for is signed out. A login you made by hand inside the box stays, until its new profile has one for that agent. A sleeping box isn't woken: it gets the new logins when it wakes. Its GitHub account is its project's and doesn't change. The box page in the console has the same choice, next to **Profile**.
+The box keeps its name, files, branch and snapshots, and which logins it was granted; they now come from `work`. The first profile's logins stop working in it at once and their files are removed, so an agent `work` has no login for is signed out. A login you made by hand inside the box stays, until its new profile has one for that agent. A sleeping box isn't woken: it gets the new logins when it wakes. Its GitHub account is its environment's and doesn't change. The box page in the console has the same choice, next to **Profile**.
 
 An agent that's already running keeps the login it started with, and its requests fail from then on. Hutch names those terminals and offers to restart each one; it never restarts one unasked. A restarted agent opens its conversation picker in a new terminal, which replaces the old one, so the conversation goes on with the new login. `--restart` restarts them all. Codex and OpenCode each share one background server between their terminals in a box, so starting or restarting one terminal after a move restarts that agent's server for the others too. A shell that was open keeps the API keys in its environment too: open a new one.
 
-If the move fails after the box has changed profile, nothing of the first profile works in it; run the command again, or let the box sleep and wake, to write its logins. A box made without logins has no profile to change. A project's template box can't be moved: it takes its project's profile when it's built.
+If the move fails after the box has changed profile, nothing of the first profile works in it; run the command again, or let the box sleep and wake, to write its logins. A box made without logins has no profile to change. An environment's template box can't be moved: it takes its environment's profile when it's built.
 
 Logins from before credential profiles, including `<agent>:<name>` ones like `claude:work`, aren't kept: sign in again into a profile. Neither are GitHub logins and Git identities that were part of a profile: run `hutch login gh`, and existing projects are linked as above.
 
@@ -155,7 +155,7 @@ Running boxes granted the provider (for example via `work:*` or `work:provider/s
 
 ### Which boxes get which logins
 
-`credentials` decides which logins a project's boxes get; agent grants can also grant keys for their native providers, and custom providers use `provider/<name>`. Provider credentials come from the box's profile; `["*"]`, the default, means all of them. A project can ask for less in its `hutch.toml`; it can't grant itself more than your own config allows. See [configuration](configuration.md#grants).
+`credentials` decides which logins an environment's boxes get; agent grants can also grant keys for their native providers, and custom providers use `provider/<name>`. Provider credentials come from the box's profile; `["*"]`, the default, means all of them. An environment can ask for less in its `hutch.toml`; it can't grant itself more than your own config allows. See [configuration](configuration.md#grants).
 
 ## Bring your config
 
@@ -183,14 +183,14 @@ Sync copies the contents of symlinks that resolve inside your home to the link's
 
 Paths under your home directory are rewritten to the box's. Sync warns about anything that can't work in a box, such as a macOS path in a config file. It leaves out an agent's gateway settings when the gateway is on this computer's loopback, like `ANTHROPIC_BASE_URL=http://127.0.0.1:8317`, and boxes use their own login instead. A remote HTTPS gateway's token, API key and credential headers (`ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`, `ANTHROPIC_CUSTOM_HEADERS`) stay on the machine: boxes get placeholders, which the keys proxy swaps for the real values only toward that gateway's host. A gateway over plain `http://` is left out, since the proxy can't protect it. Other secrets in the settings' `env`, named like `*_TOKEN`, `*_KEY`, `*_SECRET` or `*_PASSWORD`, are left out of boxes with a warning; use `hutch auth set` for those.
 
-For tools of your own in every box, put a script at `~/.config/hutch/user-setup.sh`. It travels with sync and runs as `dev` in every template build, after the agents are installed. A project template with older agent installs, Claude plugin records, or a different `user-setup.sh` gets the current setup in the background: the next box from it starts as before, and the template is re-snapshotted with the agents installed, so the boxes after that have them.
+For tools of your own in every box, put a script at `~/.config/hutch/user-setup.sh`. It travels with sync and runs as `dev` in every template build, after the agents are installed. An environment's template with older agent installs, Claude plugin records, or a different `user-setup.sh` gets the current setup in the background: the next box from it starts as before, and the template is re-snapshotted with the agents installed, so the boxes after that have them.
 
 ## MCP servers
 
 MCP servers configured in your agent's user config come with sync, and run inside the box, natively in the agent. Hutch doesn't need an agent SDK.
 
 - **Remote HTTP servers** need a URL reachable from the box, and their own authentication.
-- **Local (stdio) servers** need their command and runtime installed in the box, through the project's Dockerfile or `user-setup.sh`. A command on your computer isn't in the box.
+- **Local (stdio) servers** need their command and runtime installed in the box, through the recipe's Dockerfile or `user-setup.sh`. A command on your computer isn't in the box.
 
 Claude's project-local servers in `~/.claude.json` aren't copied. Use user-scoped servers, or a `.mcp.json` committed to the repository.
 

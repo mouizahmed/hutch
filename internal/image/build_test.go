@@ -74,7 +74,7 @@ func TestImageNames(t *testing.T) {
 		if _, err := b.Get(n); err == nil || !strings.Contains(err.Error(), "invalid image name") {
 			t.Errorf("Get(%q) = %v", n, err)
 		}
-		if _, err := b.Build(t.Context(), n, nil, nil, io.Discard, false); err == nil || !strings.Contains(err.Error(), "invalid image name") {
+		if _, err := b.Build(t.Context(), n, nil, Options{}, io.Discard); err == nil || !strings.Contains(err.Error(), "invalid image name") {
 			t.Errorf("Build(%q) = %v", n, err)
 		}
 	}
@@ -83,7 +83,7 @@ func TestImageNames(t *testing.T) {
 			t.Errorf("checkName(%q) = %v", n, err)
 		}
 	}
-	if _, err := b.FromRef(t.Context(), "x", "alpine\nRUN curl evil", nil, io.Discard, false); err == nil || !strings.Contains(err.Error(), "invalid image reference") {
+	if _, err := b.FromRef(t.Context(), "x", "alpine\nRUN curl evil", Options{}, io.Discard); err == nil || !strings.Contains(err.Error(), "invalid image reference") {
 		t.Errorf("FromRef with a newline: %v", err)
 	}
 }
@@ -365,4 +365,18 @@ func TestBuildkitLockRechecksConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	lock2.Close()
+}
+
+func TestSourcePolicy(t *testing.T) {
+	for _, pins := range [][]string{nil, {"node:22@sha256:ab"}} {
+		policy := string(sourcePolicy(pins))
+		for _, want := range []string{`"http://*"`, `"https://*"`, `"git://*"`} {
+			if !strings.Contains(policy, `{"action":"DENY","selector":{"identifier":`+want+`}}`) {
+				t.Errorf("pins %v: policy doesn't deny %s: %s", pins, want, policy)
+			}
+		}
+		if strings.Contains(policy, `"CONVERT"`) != (pins != nil) {
+			t.Errorf("pins %v: policy %s", pins, policy)
+		}
+	}
 }

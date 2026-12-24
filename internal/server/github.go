@@ -207,6 +207,18 @@ fi
 git config --global --get-all credential.https://github.com.helper >/dev/null && exit 0
 ` + gitHubHelper
 
+// githubMarkScript prints the account githubScript last gave a box.
+const githubMarkScript = `git config --global --get hutch.github || :`
+
+// githubMark is the GitHub account and identity box has from Hutch.
+func (s *Server) githubMark(ctx context.Context, w *workerConn, box string) (string, error) {
+	var out bytes.Buffer
+	if err := s.run(ctx, w, box, api.ExecParams{Argv: []string{"sh", "-c", githubMarkScript}}, &out, io.Discard); err != nil {
+		return "", fmt.Errorf("read the GitHub account of %s: %w", box, err)
+	}
+	return strings.TrimSpace(out.String()), nil
+}
+
 // writeGitHub writes a box's GitHub login and commit identity as its account is
 // now. gh and git read both each time they run, so a running box switches at
 // once. Writes to one box are ordered, so the last one has the latest account.
@@ -426,9 +438,9 @@ func pushScope(h http.Header, private bool) bool {
 	return slices.Contains(scopes, "repo") || (!private && slices.Contains(scopes, "public_repo"))
 }
 
-// githubRepo is an environment's owner/name on GitHub; ok is false for other hosts.
-func githubRepo(environment string) (repo string, ok bool) {
-	return strings.CutPrefix(environment, "github.com/")
+// githubRepo is a repository's owner/name on GitHub; ok is false for other hosts.
+func githubRepo(repo string) (name string, ok bool) {
+	return strings.CutPrefix(repo, "github.com/")
 }
 
 // githubReposOf is the GitHub repositories of repos, the root one first.
@@ -616,7 +628,7 @@ func (s *Server) linkEnvironments(ctx context.Context, login, token string) ([]s
 				log.Printf("github: link %s to %s: %v", environment, login, err)
 			} else if done {
 				mu.Lock()
-				linked = append(linked, s.environmentSlugs([]string{environment})...)
+				linked = append(linked, s.environmentSlug(environment))
 				mu.Unlock()
 			}
 		})
@@ -813,7 +825,7 @@ func (s *Server) githubRm(ctx context.Context, p api.GitHubParams, _ *rpc.Out) (
 		var users []string
 		for environment, l := range links {
 			if l == login {
-				users = append(users, s.environmentSlugs([]string{environment})...)
+				users = append(users, s.environmentSlug(environment))
 			}
 		}
 		if len(users) > 0 {
@@ -846,9 +858,9 @@ func (s *Server) registerGitHubRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /v1/github/accounts/{login}", s.withMachineAuth("admin", s.httpGitHubUpdate))
 	mux.HandleFunc("DELETE /v1/github/accounts/{login}", s.withMachineAuth("admin", s.httpGitHubRm))
 	mux.HandleFunc("POST /v1/github/accounts/{login}/main", s.withMachineAuth("admin", s.httpGitHubMain))
-	mux.HandleFunc("GET /v1/github/repos", s.withMachineAuth("boxes:read", s.httpEnvironmentRepos))
-	mux.HandleFunc("GET /v1/github/branches", s.withMachineAuth("boxes:read", s.httpEnvironmentBranches))
-	mux.HandleFunc("GET /v1/github/recipe", s.withMachineAuth("boxes:read", s.httpEnvironmentRecipe))
+	mux.HandleFunc("GET /v1/github/repos", s.withMachineAuth("boxes:read", s.httpGitHubRepos))
+	mux.HandleFunc("GET /v1/github/branches", s.withMachineAuth("boxes:read", s.httpGitHubBranches))
+	mux.HandleFunc("GET /v1/github/recipe", s.withMachineAuth("boxes:read", s.httpGitHubRecipe))
 	mux.HandleFunc("GET /v1/github/recipe/file", s.withMachineAuth("admin", s.httpRecipeFile))
 	mux.HandleFunc("PUT /v1/github/recipe/file", s.withMachineAuth("admin", s.httpRecipeFileSave))
 }
@@ -987,9 +999,9 @@ func (a githubAccount) repos(ctx context.Context) ([]httpGitRepo, error) {
 	return out, nil
 }
 
-// httpEnvironmentRepos lists every account's repositories in one list. One that two
+// httpGitHubRepos lists every account's repositories in one list. One that two
 // accounts can see is there twice, once for each.
-func (s *Server) httpEnvironmentRepos(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+func (s *Server) httpGitHubRepos(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	c, err := s.githubAccounts()
 	if err != nil {
 		writeErr(w, err)
@@ -1026,23 +1038,23 @@ func (s *Server) httpEnvironmentRepos(w http.ResponseWriter, r *http.Request, _ 
 	writeJSON(w, http.StatusOK, out)
 }
 
-type environmentRecipeHTTPResponse struct {
+type githubRecipeHTTPResponse struct {
 	Checked bool     `json:"checked" doc:"Whether GitHub could be asked; without it, files says nothing"`
 	Files   []string `json:"files" doc:"The recipe files in .hutch/, such as Dockerfile and on-create.sh; empty when the repository has no recipe"`
 	Note    string   `json:"note,omitempty" doc:"Why it wasn't checked"`
 }
 
-// httpEnvironmentRecipe says which recipe files a repository has, so an environment
+// httpGitHubRecipe says which recipe files a repository has, so an environment
 // without any can be set up in a template box rather than built from nothing.
-func (s *Server) httpEnvironmentRecipe(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+func (s *Server) httpGitHubRecipe(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	q := r.URL.Query()
-	id, err := normalizeEnvironmentRepo(q.Get("repo"))
+	id, err := normalizeRepo(q.Get("repo"))
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	files, err := s.recipeOnGitHub(r.Context(), id, strings.TrimSpace(q.Get("ref")), strings.TrimSpace(q.Get("github")))
-	out := environmentRecipeHTTPResponse{Checked: err == nil, Files: files}
+	out := githubRecipeHTTPResponse{Checked: err == nil, Files: files}
 	if err != nil {
 		out.Files, out.Note = []string{}, err.Error()
 	}
@@ -1053,8 +1065,8 @@ func (s *Server) httpEnvironmentRecipe(w http.ResponseWriter, r *http.Request, _
 // asks as reachRepo says: GitHub answers 404 for a repository the account can't
 // see, a ref that isn't there and a missing .hutch/ alike, so the first two are
 // ruled out before.
-func (s *Server) recipeOnGitHub(ctx context.Context, environment, ref, login string) ([]string, error) {
-	r, err := s.reachRepo(ctx, environment, login)
+func (s *Server) recipeOnGitHub(ctx context.Context, repo, ref, login string) ([]string, error) {
+	r, err := s.reachRepo(ctx, repo, login)
 	if err != nil {
 		return nil, err
 	}

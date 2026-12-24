@@ -95,31 +95,20 @@ func parseRepos(specs []string) ([]api.EnvironmentRepo, error) {
 // repoName is a repository without github.com, which most are on.
 func repoName(repo string) string { return strings.TrimPrefix(repo, "github.com/") }
 
-// reposSummary is an environment's repositories in a list: blank, the one at
-// /workspace (or the first), and how many more.
+// reposSummary names an environment's repositories, the one at /workspace first.
 func reposSummary(repos []api.EnvironmentRepo) string {
-	switch len(repos) {
-	case 0:
-		return "blank"
-	case 1:
-		return repoName(repos[0].Repo)
+	names := make([]string, len(repos))
+	for i, r := range repos {
+		names[i] = repoName(r.Repo)
 	}
-	return fmt.Sprintf("%s + %d", repoName(repos[0].Repo), len(repos)-1)
+	return cmp.Or(strings.Join(names, ", "), "none")
 }
 
-// environmentRow is what hutch env ls shows of GET /v1/environments.
+// environmentRow is an environment as GET /v1/environments lists it.
 type environmentRow struct {
-	ID            string                `json:"id"`
-	Slug          string                `json:"slug"`
-	Repos         []api.EnvironmentRepo `json:"repos"`
-	RecipeSource  string                `json:"recipe_source"`
-	Isolated      bool                  `json:"isolated"`
-	LatestVersion int                   `json:"latest_version"`
-	TemplateStale bool                  `json:"template_stale"`
-	OutdatedBoxes int                   `json:"outdated_boxes"`
-	BoxProfile    string                `json:"box_profile"`
-	ProfileFrom   api.ProfileSource     `json:"profile_from"`
-	GitHub        string                `json:"github"`
+	api.Environment
+	LatestVersion int  `json:"latest_version"`
+	TemplateStale bool `json:"template_stale"`
 }
 
 func environmentListCommand() *cobra.Command {
@@ -145,21 +134,20 @@ func environmentListCommand() *cobra.Command {
 				fmt.Println("No environments yet. Run `hutch init` in a repository, or `hutch env create <name>`.")
 				return nil
 			}
-			return writeTable("ENVIRONMENT\tREPOSITORIES\tRECIPE\tISOLATED\tTEMPLATE\tOUTDATED\tGITHUB\tPROFILE\tID", func(tw io.Writer) {
+			return writeTable("ENVIRONMENT\tREPOSITORIES\tTEMPLATE\tGITHUB\tPROFILE", func(tw io.Writer) {
 				for _, e := range rows {
-					template, isolated := "-", "-"
+					template := "-"
 					if e.LatestVersion > 0 {
 						template = "v" + strconv.Itoa(e.LatestVersion)
 						if e.TemplateStale {
-							template += " (stale)"
+							template += " (out of date)"
 						}
 					}
-					if e.Isolated {
-						isolated = "isolated"
+					profile := "none (isolated)"
+					if !e.Isolated {
+						profile = fmt.Sprintf("%s (%s)", e.BoxProfile, profileSource(e.Environment))
 					}
-					profile := profileSource(api.Environment{ProfileFrom: e.ProfileFrom})
-					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s (%s)\t%s\n",
-						e.Slug, reposSummary(e.Repos), e.RecipeSource, isolated, template, e.OutdatedBoxes, cmp.Or(e.GitHub, "-"), e.BoxProfile, profile, e.ID)
+					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", e.Slug, reposSummary(e.Repos), template, cmp.Or(e.GitHub, "-"), profile)
 				}
 			})
 		}),
@@ -210,7 +198,7 @@ func environmentCreateCommand() *cobra.Command {
 				return err
 			}
 			printGitHubNote(e)
-			fmt.Printf("Created environment %s (%s, recipe kept in %s)\n", e.Slug, reposSummary(e.Repos), recipeHome(e.RecipeSource))
+			fmt.Printf("Created environment %s (repositories: %s; recipe kept in %s)\n", e.Slug, reposSummary(e.Repos), recipeHome(e.RecipeSource))
 			fmt.Printf("  hutch template snapshot --env %s\n", e.Slug)
 			return nil
 		}),

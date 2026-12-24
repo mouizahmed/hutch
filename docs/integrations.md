@@ -42,6 +42,8 @@ default_tools_approval_mode = "approve"
 
 T3 Code reaches Hutch in two ways. Its agents drive boxes through MCP, and a box opens in T3 as an SSH environment.
 
+"Environment" means two things here. A [Hutch environment](templates.md) is the reusable definition boxes are made from: repositories, recipe, secrets and settings. A T3 Code SSH environment is one running box, `<box>.hutch`, added to T3. Adding a box to T3 doesn't create or change a Hutch environment.
+
 ### Give T3's agents Hutch's tools
 
 1. In T3 Code, turn on **Settings → Labs → MCP gateway**. Until it's on, there's no MCP servers page.

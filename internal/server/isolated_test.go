@@ -5,8 +5,10 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/guestproto"
 	"github.com/mouizahmed/hutch/internal/keys"
@@ -118,6 +120,62 @@ func TestIsolatedEnvironment(t *testing.T) {
 	v.clean("listed", keys.EgressAllowlist)
 }
 
+// An isolated build is open only for Hutch's own setup.
+func TestIsolatedBuildLocksDownBeforeItsCode(t *testing.T) {
+	v := newRepoVM(t, "app")
+	v.call(http.MethodPost, "/v1/environments", map[string]any{"name": "third", "isolated": true,
+		"repos":  []map[string]any{{"repo": "github.com/acme/app"}},
+		"recipe": map[string]string{"services": "web: true\n", "on-create.sh": "true\n", "verify.sh": "true\n"}}, http.StatusCreated)
+	v.call(http.MethodPost, "/v1/environments/third/secrets/file", map[string]any{"path": ".env", "text": "A=1"}, http.StatusOK)
+	v.snapshot("third", map[string]any{})
+	want := map[string]keys.EgressMode{
+		"git clone": keys.EgressOpen, string(agents.Tools): keys.EgressOpen,
+		excludeSecretsScript:    keys.EgressDeny, // run as the secrets are written
+		guestproto.ServicesPath: keys.EgressDeny, "on-create.sh": keys.EgressDeny, "verify.sh": keys.EgressDeny,
+	}
+	for part, egress := range want {
+		n := 0
+		for _, c := range v.ran {
+			if strings.Contains(c.argv, part) {
+				n++
+				if c.egress != egress {
+					t.Errorf("%.40q ran with egress %q, want %q", part, c.egress, egress)
+				}
+			}
+		}
+		if n == 0 {
+			t.Errorf("%.40q never ran", part)
+		}
+	}
+	v.clean("third-template", keys.EgressDeny)
+	v.call(http.MethodPost, "/v1/boxes", map[string]any{"id": "work", "environment": "third"}, http.StatusCreated)
+	v.clean("work", keys.EgressDeny)
+
+	// The template box, cut off by now, isn't what the next build reads from.
+	v.call(http.MethodPost, "/v1/environments/third/template-box", map[string]any{}, http.StatusOK)
+	v.push("app", "NEW", "x\n")
+	if t2 := v.snapshot("third", map[string]any{}); t2.Commits["."] != gitIn(t, v.origin("app"), "rev-parse", "main") {
+		t.Fatalf("rebuilt at %v", t2.Commits)
+	}
+	if _, err := v.s.store.box("third-resolve"); err == nil {
+		t.Error("the box the commits were read in is still there")
+	}
+
+	// A build that stops during Hutch's setup leaves a locked box too.
+	v.call(http.MethodPost, "/v1/environments", map[string]any{"name": "gone", "isolated": true,
+		"repos": []map[string]any{{"repo": "github.com/acme/missing"}}}, http.StatusCreated)
+	resp := doHTTPJSON(t, http.MethodPost, v.url+"/v1/environments/gone/template-box", v.token, map[string]any{})
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	v.clean("gone-template", keys.EgressDeny)
+
+	// The recipe's allowlist is what it locks down to.
+	v.call(http.MethodPost, "/v1/environments", map[string]any{"name": "listed", "isolated": true,
+		"recipe": map[string]string{"hutch.toml": "network.egress = \"allowlist\"\nnetwork.domains = [\"proxy.golang.org\"]\n", "on-create.sh": "true\n"}}, http.StatusCreated)
+	v.snapshot("listed", map[string]any{})
+	v.clean("listed-template", keys.EgressAllowlist)
+}
+
 func TestIsolatingAnEnvironment(t *testing.T) {
 	v := newRepoVM(t)
 	v.operator()
@@ -213,7 +271,8 @@ func TestConfigDriftAndApply(t *testing.T) {
 		byBox[a.Box] = a
 	}
 	if out.ConfigVersion != 4 || len(out.NeedsRebuild) != 0 || byBox["work"].Error != "" ||
-		!slices.Contains(byBox["work"].Changes, "secrets") || !slices.Contains(byBox["work"].Changes, "github") || byBox["napping"].Error == "" {
+		!slices.Contains(byBox["work"].Changes, "secrets") || slices.Contains(byBox["work"].Changes, "github") || // the edit reached it at once
+		byBox["napping"].Error == "" {
 		t.Fatalf("applied = %+v", out)
 	}
 	if got := readFile(t, v.ws("work")+"/.env"); got != "A=1" {
@@ -237,6 +296,17 @@ func TestConfigDriftAndApply(t *testing.T) {
 	if d := v.detail("app"); d.TemplateStale {
 		t.Fatalf("rebuilt = %+v", d)
 	}
+
+	// A box the edit never reached has its account changed now.
+	v.mu.Lock()
+	v.marks["work"] = ""
+	v.mu.Unlock()
+	v.call(http.MethodPatch, "/v1/environments/app", map[string]any{"profile": ""}, http.StatusOK)
+	if out := apply(map[string]any{"boxes": []string{"work"}}); !slices.Contains(out.Applied[0].Changes, "github") {
+		t.Fatalf("applied = %+v", out)
+	}
+	v.call(http.MethodPatch, "/v1/environments/app", map[string]any{"profile": defaultProfile}, http.StatusOK)
+	apply(map[string]any{"boxes": []string{"work"}})
 }
 
 // A box keeps the recipe source it was built with when the environment's moves.
@@ -264,6 +334,39 @@ func TestForksKeepTheirTemplatesRecipeSource(t *testing.T) {
 	for _, box := range []string{"work", "disk"} {
 		if got := v.s.boxRecipeSource(box); got != api.RecipeHutch {
 			t.Errorf("%s: recipe source %q", box, got)
+		}
+	}
+}
+
+// Secrets are stored for an isolated environment, with a warning that its code
+// can read them.
+func TestIsolatedSecretsWarn(t *testing.T) {
+	v := newRepoVM(t)
+	for name, isolated := range map[string]bool{"plain": false, "locked": true} {
+		v.call(http.MethodPost, "/v1/environments", map[string]any{"name": name, "isolated": isolated}, http.StatusCreated)
+		for _, files := range [][]guestproto.File{{{Path: ".env", Data: []byte("A=1")}}, nil} {
+			raw, _ := json.Marshal(api.Secrets{Environment: name, Files: files})
+			res, err := v.s.secretsPut(t.Context(), raw, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := res.(api.Secrets).Warning != ""; got != (isolated && files != nil) {
+				t.Errorf("%s, %d files: warned %v", name, len(files), got)
+			}
+		}
+	}
+}
+
+// An isolated template isn't refreshed with other agents, which would take the
+// network with its services running: a rebuild installs them.
+func TestIsolatedTemplateKeepsItsAgents(t *testing.T) {
+	v := newRepoVM(t)
+	for name, isolated := range map[string]bool{"plain": false, "locked": true} {
+		v.call(http.MethodPost, "/v1/environments", map[string]any{"name": name, "isolated": isolated}, http.StatusCreated)
+		tmpl := v.snapshot(name, map[string]any{})
+		tmpl.Agents = "older"
+		if got := v.s.agentsOutdated(tmpl); got == isolated {
+			t.Errorf("%s: outdated = %v", name, got)
 		}
 	}
 }

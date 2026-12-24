@@ -219,10 +219,10 @@ var apiOps = map[string]map[string]apiOp{
 		"get": {summary: "List every GitHub account's repositories in one list", query: []apiParam{q("q", "Filter by name")}, resp: ty[httpGitReposResp]()},
 	},
 	"/v1/github/branches": {
-		"get": {summary: "List a GitHub repository's branches and tags, before or after an environment uses it", query: []apiParam{q("repo", "The repository's URL or host/owner/name"), q("github", "The GitHub account to ask as; without it, the environment's, or for a repository that's no environment's one that can push")}, resp: ty[environmentBranchesHTTPResponse]()},
+		"get": {summary: "List a GitHub repository's branches and tags, before or after an environment uses it", query: []apiParam{q("repo", "The repository's URL or host/owner/name"), q("github", "The GitHub account to ask as; without it, the environment's, or for a repository that's no environment's one that can push")}, resp: ty[githubBranchesHTTPResponse]()},
 	},
 	"/v1/github/recipe": {
-		"get": {summary: "Check a GitHub repository for a .hutch/ recipe, before or after an environment uses it", query: []apiParam{q("repo", "The repository's URL or host/owner/name"), q("ref", "A branch, tag or commit; the default branch without it"), q("github", "The GitHub account to ask as; without it, the first that can see the repository")}, resp: ty[environmentRecipeHTTPResponse]()},
+		"get": {summary: "Check a GitHub repository for a .hutch/ recipe, before or after an environment uses it", query: []apiParam{q("repo", "The repository's URL or host/owner/name"), q("ref", "A branch, tag or commit; the default branch without it"), q("github", "The GitHub account to ask as; without it, the first that can see the repository")}, resp: ty[githubRecipeHTTPResponse]()},
 	},
 	"/v1/github/recipe/file": {
 		"get": {summary: "Read a recipe file from a GitHub repository (admin)", query: []apiParam{q("repo", "The repository's URL or host/owner/name"), q("path", "The file's name in .hutch/, such as on-create.sh"), q("branch", "The branch to read; the default branch without it"), q("github", "The GitHub account to read as; without it, the environment's, or for a repository that's no environment's one that can push")}, resp: ty[recipeFileHTTPResponse]()},

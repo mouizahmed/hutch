@@ -4,11 +4,11 @@
 
 [Website](https://usehutch.dev) · [Documentation](https://usehutch.dev/docs/)
 
-Every coding agent gets its own computer, on a Linux machine you rent or own. Hutch clones boxes from snapshots of your project's environment, keeps terminals running when you disconnect, and sleeps idle boxes. Machines with KVM run boxes as Firecracker microVMs; others use gVisor sandboxes.
+Every coding agent gets its own computer, on a Linux machine you rent or own. Hutch clones boxes from snapshots of your environment, keeps terminals running when you disconnect, and sleeps idle boxes. Machines with KVM run boxes as Firecracker microVMs; others use gVisor sandboxes.
 
 <p align="center"><img src="docs/assets/console.png" alt="The Boxes page in the Hutch console, showing a box and its terminal." width="100%"></p>
 
-- **A box per task.** Each box has its own files, processes, services, and Git branch, copied in seconds from your project's template.
+- **A box per task.** Each box has its own files, processes, services, and Git branch, copied in seconds from your environment's template.
 - **Work that keeps going.** Agents carry on with your computer closed; attach again from anywhere and see where they are.
 - **Your logins stay out of boxes.** Boxes hold placeholders; a proxy on the machine uses the real tokens only toward the granted credentials' allowed hosts.
 - **Your agents, as they are.** Claude Code, Codex and OpenCode are built in, with your config and MCP servers; any other agent CLI works through a TOML adapter.
@@ -47,7 +47,7 @@ hutch web                      # the console
 ## Documentation
 
 - [Overview](docs/index.md) and [how Hutch works](docs/concepts.md)
-- [Projects and templates](docs/templates.md), [boxes and terminals](docs/boxes.md), [the console](docs/console.md)
+- [Environments and templates](docs/templates.md), [boxes and terminals](docs/boxes.md), [the console](docs/console.md)
 - [Agents, logins, and MCPs](docs/agents.md), [configuration](docs/configuration.md)
 - [Several machines](docs/machines.md), [backups and recovery](docs/backups.md), [troubleshooting](docs/troubleshooting.md)
 - [CLI](docs/reference/cli.md) and [settings](docs/reference/settings.md) references, the [security model](docs/security.md)

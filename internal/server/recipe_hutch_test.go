@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -197,6 +198,8 @@ func (g *recipeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == "/contents/.hutch" && g.has:
 		fmt.Fprint(w, `[{"name":"verify.sh"}]`)
+	case path == "/contents/.hutch/verify.sh" && g.has:
+		fmt.Fprintf(w, `{"type":"file","sha":"v","size":11,"content":%q}`, base64.StdEncoding.EncodeToString([]byte("make check\n")))
 	case path == "/git/commits/c1":
 		fmt.Fprint(w, `{"tree":{"sha":"t1"}}`)
 	case path == "/git/trees":
@@ -287,6 +290,17 @@ func TestRecipeSourceDefaultAndPromote(t *testing.T) {
 			}
 			call(http.MethodPost, "/kept/recipe/promote", nil, http.StatusBadRequest)
 			call(http.MethodDelete, "/kept/recipe/file?path=verify.sh", nil, http.StatusBadRequest)
+
+			// Kept in Hutch again, the recipe is the repository's, unless it has none.
+			for _, has := range []bool{true, false} {
+				g.has = has
+				call(http.MethodPatch, "/kept", map[string]any{"recipe_source": "repo"}, http.StatusOK)
+				call(http.MethodPatch, "/kept", map[string]any{"recipe_source": "hutch"}, http.StatusOK)
+				files, _, err := s.store.allRecipeFiles(e.ID)
+				if err != nil || len(files) != 1 || string(files["verify.sh"]) != "make check\n" {
+					t.Fatalf("copied with has=%t: %q, %v", has, files, err)
+				}
+			}
 		})
 	}
 }
@@ -308,12 +322,23 @@ func TestBoxPRInNestedRepository(t *testing.T) {
 	gitIn(t, nested, "add", "new")
 	gitIn(t, nested, "commit", "-qm", "new")
 	var pr prHTTPResponse
-	_ = json.Unmarshal(wantStatus(t, doHTTPJSON(t, http.MethodPost, v.url+"/v1/boxes/work/pr", v.token, map[string]any{"repo": "lib"}), http.StatusOK, "pr"), &pr)
+	_ = json.Unmarshal(wantStatus(t, doHTTPJSON(t, http.MethodPost, v.url+"/v1/boxes/work/pr?repo=lib", v.token, map[string]any{}), http.StatusOK, "pr"), &pr)
 	if pr.URL != "https://github.com/acme/lib/pull/1" {
 		t.Fatalf("pr = %+v", pr)
 	}
 	if got := gitIn(t, v.origin("lib"), "log", "-1", "--format=%s", "hutch/work"); got != "new" {
 		t.Fatalf("pushed %q", got)
 	}
-	wantStatus(t, doHTTPJSON(t, http.MethodPost, v.url+"/v1/boxes/work/pr", v.token, map[string]any{"repo": "../x"}), http.StatusBadRequest, "pr outside")
+	wantStatus(t, doHTTPJSON(t, http.MethodPost, v.url+"/v1/boxes/work/pr?repo=../x", v.token, map[string]any{}), http.StatusBadRequest, "pr outside")
+}
+
+func TestGitWithoutRepository(t *testing.T) {
+	v := newRepoVM(t)
+	e := v.environment("blank", nil)
+	v.snapshot("blank", map[string]any{})
+	v.fork(e.ID, "work")
+	body := v.call(http.MethodGet, "/v1/boxes/work/git/status", nil, http.StatusNotFound)
+	if !strings.Contains(string(body), "no Git repository at /workspace") {
+		t.Fatalf("status = %s", body)
+	}
 }

@@ -34,7 +34,7 @@ Three binaries:
 
 **Lead to workers.** A worker dials the lead on `machine.link_port` with mutual TLS, from a certificate it got by enrolling with a one-time token (`internal/link`, `internal/pki`). The same RPC runs over that link, in both directions.
 
-**Worker to box.** With Firecracker, the worker reaches `hutch-guest` over vsock; with gVisor, over TCP inside the sandbox's network namespace, with a token (`internal/guestproto`). Frames from a guest are untrusted and bounded. A box's worker records the guest protocol (`guestproto.Version`) its guest gives at each start. A fork of a project template version whose snapshot holds an older one cold boots with the machine's guest, as every cold start does, so bump `guestproto.Version` when a guest change must reach boxes forked from existing templates.
+**Worker to box.** With Firecracker, the worker reaches `hutch-guest` over vsock; with gVisor, over TCP inside the sandbox's network namespace, with a token (`internal/guestproto`). Frames from a guest are untrusted and bounded. A box's worker records the guest protocol (`guestproto.Version`) its guest gives at each start. A fork of an environment's template version whose snapshot holds an older one cold boots with the machine's guest, as every cold start does, so bump `guestproto.Version` when a guest change must reach boxes forked from existing templates.
 
 **Box to the internet.** A box's traffic leaves through its own network namespace. HTTPS goes through the **keys proxy** on the box's machine (`internal/keys`, started by each machine's agent), which swaps login placeholders for real credentials toward each agent's declared hosts and adds box identity headers. Signing certificates and identity tokens, and refreshing logins, happen on the lead, which every proxy asks. Private addresses are blocked except granted `network.allow` targets.
 
@@ -52,8 +52,8 @@ The worker (`internal/worker`) runs each box with the machine's runtime. Both st
 
 ## What happens on `hutch new`
 
-1. **CLI** (`cmd/hutch/box.go`): resolves the config and grants, connects over SSH, and calls `BoxFork` with the project, the box's settings, and its logins' grants.
-2. **Server** (`internal/server/templates.go`, `forkProject`): takes the project's newest template version, checks the grants against the version's logins, and picks a machine for it (`scheduler.go`), fetching the version from the bucket if that machine doesn't have it.
+1. **CLI** (`cmd/hutch/box.go`): resolves the config and grants, connects over SSH, and calls `BoxFork` with the environment, the box's settings, and its logins' grants.
+2. **Server** (`internal/server/templates.go`, `forkEnvironment`): takes the environment's newest template version, checks the grants against the version's logins, and picks a machine for it (`scheduler.go`), fetching the version from the bucket if that machine doesn't have it.
 3. **Worker**: forks the version's snapshot, reflinking its disk and sharing its memory, and restores it warm. The services are already running.
 4. **Server**: links the box's checkout to your path, writes your user layer (agent config, placeholders for logins), checks out `hutch/<box>` from the base, and runs `on-create.sh`. A box that fails before it's on its branch is removed.
 5. **CLI**: starts the first terminal (`ThreadNew`), which `hutch-guest` runs in a terminal it keeps, with the agent's command from its adapter.
@@ -118,5 +118,5 @@ A change to the guest, snapshots, or networking needs the `runtime` workflow to 
 
 - **A new command:** add it in `cmd/hutch`, with an API method in `internal/api` and its handler in `internal/server`. Run `go test ./cmd/hutch -run TestCLIReference -update` to update the [CLI reference](reference/cli.md).
 - **A new setting:** add it to the schema in `internal/config/schema.go`, then `go test ./internal/config -run TestSettingsReference -update` for the [settings reference](reference/settings.md).
-- **A new agent:** add a built-in TOML adapter under `internal/agents/builtin` (along with any provider or transcript handling it needs). For one-off CLIs, install them in `user-setup.sh` or a project template and start them with `--cmd`.
+- **A new agent:** add a built-in TOML adapter under `internal/agents/builtin` (along with any provider or transcript handling it needs). For one-off CLIs, install them in `user-setup.sh` or an environment's recipe and start them with `--cmd`.
 - **Guest changes:** keep old guests working: boxes and snapshots outlive releases. `make compat` runs the compatibility suite.
