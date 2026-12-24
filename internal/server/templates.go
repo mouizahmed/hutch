@@ -37,56 +37,49 @@ const onCreateTimeout = time.Hour
 var errNoTemplate = errors.New("this environment has no template yet: hutch template snapshot, or hutch new --image base for a bare box without the checkout")
 
 // addEnvironment makes an environment with its credential profile and GitHub
-// account; unnamed, it is linked to the account that can push to its
-// repository.
+// account, the main one when none is named.
 func (s *Server) addEnvironment(ctx context.Context, p api.EnvironmentParams) (api.Environment, error) {
 	add, err := s.newEnvironment(p)
 	if err != nil {
 		return api.Environment{}, err
 	}
-	if err := s.accountSees(ctx, add.Repos, p.GitHub); err != nil {
-		return api.Environment{}, err
-	}
-	account, note := "", ""
-	if strings.TrimSpace(p.GitHub) == "" && !p.Isolated {
-		if account, note, err = s.accountForRepo(ctx, add.Repos); err != nil {
+	login, note := strings.TrimSpace(p.GitHub), ""
+	if login == "" && !p.Isolated {
+		c, err := s.githubAccounts()
+		if err != nil {
 			return api.Environment{}, err
 		}
+		if login = c.Main; login != "" {
+			note = "uses the main GitHub account, " + login
+		} else if len(githubReposOf(add.Repos)) > 0 {
+			note = "has no GitHub login, so its boxes can only read public repositories: hutch login gh"
+		}
+	}
+	limits, err := s.accountSees(ctx, add.Repos, login)
+	if err != nil {
+		return api.Environment{}, err
 	}
 	environment, err := s.store.addEnvironment(add)
 	if err != nil {
 		return environment, err
 	}
-	if account != "" {
-		if _, err := s.linkEnvironment(environment.ID, account); err != nil {
+	if login != "" {
+		if _, err := s.useGitHub(ctx, environment.ID, login); err != nil {
 			return environment, err
 		}
 	}
-	if _, err = s.setUpEnvironment(ctx, environment.ID, p.GitHub, p.Profile); err != nil {
-		return environment, err
+	if profile := strings.TrimSpace(p.Profile); profile != "" {
+		if _, err := s.setEnvironmentProfile(environment.ID, profile); err != nil {
+			return environment, err
+		}
 	}
 	// What it's made with is its first config.
 	if err := s.store.resetConfigVersion(environment.ID); err != nil {
 		return environment, err
 	}
 	environment, err = s.environment(environment.ID)
-	environment.GitHubNote = note
+	environment.GitHubNote = strings.Join(slices.DeleteFunc([]string{note, limits}, func(n string) bool { return n == "" }), "; ")
 	return environment, err
-}
-
-// setUpEnvironment sets the GitHub account and credential profile named.
-func (s *Server) setUpEnvironment(ctx context.Context, id, github, profile string) (api.Environment, error) {
-	if strings.TrimSpace(github) != "" {
-		if _, err := s.setEnvironmentGitHub(ctx, id, github); err != nil {
-			return api.Environment{}, err
-		}
-	}
-	if strings.TrimSpace(profile) != "" {
-		if _, err := s.setEnvironmentProfile(id, profile); err != nil {
-			return api.Environment{}, err
-		}
-	}
-	return s.environment(id)
 }
 
 // environment is an environment with the credential profile its boxes take.

@@ -44,7 +44,7 @@ func (s *Server) httpProfileCreate(w http.ResponseWriter, r *http.Request, _ *ap
 
 // profileUpdateHTTPRequest is a PATCH of a profile: the fields it names change.
 type profileUpdateHTTPRequest struct {
-	Rename       string            `json:"rename,omitempty" doc:"A new name; boxes, environments and GitHub accounts that take the profile move with it"`
+	Rename       string            `json:"rename,omitempty" doc:"A new name; boxes and environments that take the profile move with it"`
 	DefaultAgent *string           `json:"default_agent,omitempty" doc:"Agent its boxes run when a thread names none; empty is claude"`
 	Models       map[string]string `json:"models,omitempty" doc:"Each named agent's model when a thread names none; an empty value removes it"`
 }

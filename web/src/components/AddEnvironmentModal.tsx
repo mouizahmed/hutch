@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from "react";
 import { Button, Disclosure, DisclosureGroup, DisclosurePanel, Heading, type Key } from "react-aria-components";
 import { errText, type CreateEnvironment, type Environment } from "../lib/api";
-import { cleanPath, freeSlug, normalizeRepo, repoName, reposProblem, slugify } from "../lib/environments";
+import { cleanPath, freeSlug, remoteRepo, repoName, reposProblem, setupExample, slugify } from "../lib/environments";
 import { useProfiles } from "../lib/hooks";
 import { IsolatedSecretWarning } from "./EnvironmentSecrets";
 import { ModalFrame } from "./Modals";
-import { PixelChevronRight as ChevronRight, PixelClose as X, PixelPlus as Plus } from "./PixelIcons";
+import { AgentIcon, PixelChevronRight as ChevronRight, PixelClose as X, PixelPlus as Plus } from "./PixelIcons";
 import { PixelSelect } from "./PixelSelect";
 import { asFile, SETUP_SCRIPT } from "./RecipeCard";
 import { RefPicker } from "./RefPicker";
@@ -16,12 +16,6 @@ export interface NewEnvironment extends CreateEnvironment {
   secret?: { path: string; text: string } | undefined;
 }
 
-const SOURCES = [
-  ["github", "GitHub"],
-  ["url", "Git URL"],
-  ["none", "No repository"],
-] as const;
-
 const MODES = [
   { value: "build_snapshot", label: "Build & snapshot now", desc: "Makes v1, so new boxes work right away." },
   { value: "template_box", label: "Boot template box", desc: "Set it up in a box first, by hand or with an agent." },
@@ -31,8 +25,6 @@ const MODES = [
 interface Row {
   key: number;
   repo: string;
-  /** The GitHub account it was picked from; "" for a typed URL. */
-  account: string;
   /** null is the usual place: /workspace for the first, its own name for others. */
   path: string | null;
 }
@@ -69,9 +61,10 @@ export function AddEnvironmentModal({
 }) {
   const github = useGitHubRepos();
   const profiles = useProfiles();
-  const [picked, setSource] = useState<(typeof SOURCES)[number][0] | null>(null);
-  const source = picked ?? (!github.loading && !github.connected ? "url" : "github");
-  const [rows, setRows] = useState<Row[]>([{ key: 0, repo: "", account: "", path: null }]);
+  const [withRepos, setWithRepos] = useState(true);
+  const [rows, setRows] = useState<Row[]>([{ key: 0, repo: "", path: null }]);
+  // Until one is chosen, the main account, as hutchd takes.
+  const [chosen, setChosen] = useState<string | null>(null);
   const [refName, setRefName] = useState("");
   const [name, setName] = useState("");
   const [mode, setMode] = useState<(typeof MODES)[number]["value"]>("build_snapshot");
@@ -86,22 +79,21 @@ export function AddEnvironmentModal({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  const first = source === "none" ? "" : normalizeRepo(rows[0]?.repo ?? "");
-  const account = rows[0]?.account ?? "";
+  const first = withRepos ? remoteRepo(rows[0]?.repo ?? "") : "";
+  const account = chosen ?? github.accounts[0] ?? "";
   const several = rows.length > 1;
-  const pathOf = (row: Row, i: number) => (several && row.path !== null ? row.path : i === 0 ? "" : repoName(row.repo));
-  const repos =
-    source === "none"
-      ? []
-      : rows
-          .map((row, i) => ({ repo: row.repo.trim(), path: cleanPath(pathOf(row, i)), ref: (i === 0 && refName.trim()) || undefined }))
-          .filter((r) => r.repo);
+  const pathOf = (row: Row, i: number) => (several && row.path !== null ? row.path : i === 0 ? "" : repoName(remoteRepo(row.repo)));
+  const repos = withRepos
+    ? rows
+        .map((row, i) => ({ repo: row.repo.trim(), path: cleanPath(pathOf(row, i)), ref: (i === 0 && refName.trim()) || undefined }))
+        .filter((r) => remoteRepo(r.repo))
+    : [];
   const problem = reposProblem(repos);
   const slug = freeSlug(
     slugify(name || repoName(first)),
     environments.map((e) => e.slug),
   );
-  const ready = !!slug && !problem && (source === "none" || !!first);
+  const ready = !!slug && !problem && (!withRepos || (!!first && rows.every((r) => !r.repo.trim() || remoteRepo(r.repo))));
 
   const setRow = (key: number, change: Partial<Row>) => {
     setRows((all) => all.map((r) => (r.key === key ? { ...r, ...change } : r)));
@@ -137,78 +129,73 @@ export function AddEnvironmentModal({
   return (
     <ModalFrame title="Add environment" onClose={() => !busy && onClose()}>
       <div className="space-y-2.5">
-        <div className="grid grid-cols-3 divide-x divide-line overflow-hidden rounded-[2px] border border-line-2">
-          {SOURCES.map(([id, text]) => (
+        <div className="grid grid-cols-2 divide-x divide-line overflow-hidden rounded-[2px] border border-line-2">
+          {[true, false].map((on) => (
             <button
-              key={id}
+              key={String(on)}
               type="button"
-              aria-pressed={source === id}
-              onClick={() => {
-                if (id === source) return;
-                setSource(id);
-                setRows([{ key: 0, repo: "", account: "", path: null }]);
-                setRefName("");
-              }}
-              className={`h-11 px-1 text-ui-body ${source === id ? "bg-accent-bg font-medium text-ink" : "text-ink-2 hover:text-ink"}`}
+              aria-pressed={withRepos === on}
+              onClick={() => setWithRepos(on)}
+              className={`h-11 px-1 text-ui-body ${withRepos === on ? "bg-accent-bg font-medium text-ink" : "text-ink-2 hover:text-ink"}`}
             >
-              {text}
+              {on ? "Repositories" : "No repository"}
             </button>
           ))}
         </div>
 
-        {source === "github" && !github.loading && !github.connected ? (
-          <p className="text-ui-body text-ink-2">
-            No GitHub account is signed in. Add one on the Agents page, or run <span className="font-mono text-ink">hutch login gh</span>.
-          </p>
-        ) : (
-          source !== "none" && (
-            <div className="space-y-2">
-              {rows.map((row, i) => (
-                <div key={`${source} ${row.key}`} className="flex gap-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex">
-                      <RepoInput
-                        label={i === 0 ? "Repository" : "Another repository"}
-                        github={github}
-                        custom={source === "url"}
-                        exclude={rows.filter((r) => r !== row)}
-                        value={row.repo}
-                        account={row.account}
-                        onChange={(repo, from) => setRow(row.key, { repo, account: from })}
-                      />
-                    </div>
-                    {several && row.repo.trim() && (
-                      <FolderInput value={pathOf(row, i)} onChange={(path) => setRow(row.key, { path })} className="-mt-px h-8 text-ui-meta" />
-                    )}
-                  </div>
-                  {several && (
-                    <button
-                      type="button"
-                      aria-label="Remove repository"
-                      onClick={() => setRows((all) => all.filter((r) => r !== row))}
-                      className="inline-flex h-11 w-6 shrink-0 items-center justify-center text-ink-2 hover:text-err"
-                    >
-                      <X className="h-5 w-5" />
-                    </button>
+        {github.accounts.length > 1 && (!isolated || withRepos) && (
+          <PixelSelect
+            ariaLabel="GitHub account"
+            icon={<AgentIcon agent="gh" />}
+            value={account}
+            onChange={setChosen}
+            options={github.accounts.map((login) => ({ value: login, label: login }))}
+          />
+        )}
+
+        {withRepos && (
+          <div className="space-y-2">
+            {rows.map((row, i) => (
+              <div key={row.key} className="flex gap-2">
+                <div className="min-w-0 flex-1">
+                  <RepoInput
+                    label={i === 0 ? "Repository" : "Another repository"}
+                    github={github}
+                    exclude={rows.filter((r) => r !== row)}
+                    value={row.repo}
+                    account={account}
+                    onChange={(repo) => setRow(row.key, { repo })}
+                  />
+                  {several && remoteRepo(row.repo) && (
+                    <FolderInput value={pathOf(row, i)} onChange={(path) => setRow(row.key, { path })} className="-mt-px h-8 text-ui-meta" />
                   )}
                 </div>
-              ))}
-              {first && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRows((all) => [...all, { key: (all.at(-1)?.key ?? 0) + 1, repo: "", account: "", path: null }]);
-                    setOpen(new Set()); // room for the new one without scrolling
-                  }}
-                  className="inline-flex h-7 items-center gap-1.5 text-ui-meta text-ink-2 hover:text-ink"
-                >
-                  <Plus className="h-4 w-4" />
-                  Add another repository
-                </button>
-              )}
-              {(problem || (source === "github" && github.error)) && <p className="text-ui-meta text-err">{problem || github.error}</p>}
-            </div>
-          )
+                {several && (
+                  <button
+                    type="button"
+                    aria-label="Remove repository"
+                    onClick={() => setRows((all) => all.filter((r) => r !== row))}
+                    className="inline-flex h-11 w-6 shrink-0 items-center justify-center text-ink-2 hover:text-err"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                )}
+              </div>
+            ))}
+            <button
+              type="button"
+              disabled={!first}
+              onClick={() => {
+                setRows((all) => [...all, { key: (all.at(-1)?.key ?? 0) + 1, repo: "", path: null }]);
+                setOpen(new Set()); // room for the new one without scrolling
+              }}
+              className="inline-flex h-7 items-center gap-1.5 text-ui-meta text-ink-2 hover:text-ink disabled:opacity-45"
+            >
+              <Plus className="h-4 w-4" />
+              Add another repository
+            </button>
+            {(problem || github.error) && <p className="text-ui-meta text-err">{problem || github.error}</p>}
+          </div>
         )}
 
         <label className="block">
@@ -225,7 +212,7 @@ export function AddEnvironmentModal({
               aria-label="Setup commands"
               value={script}
               onChange={(e) => setScript(e.target.value)}
-              placeholder="npm install --prefer-offline"
+              placeholder={setupExample(repos.map((r) => r.path))}
               className="ui-textarea block w-full resize-none"
             />
           </Section>
@@ -283,7 +270,7 @@ export function AddEnvironmentModal({
                   ariaLabel="Credential profile"
                   value={profile}
                   onChange={setProfile}
-                  options={[{ value: "", label: "Inherited" }, ...profiles.map((p) => ({ value: p.name, label: p.name }))]}
+                  options={[{ value: "", label: `Default (${profiles.find((p) => p.default)?.name ?? "default"})` }, ...profiles.map((p) => ({ value: p.name, label: p.name }))]}
                 />
               </div>
             )}

@@ -551,7 +551,7 @@ type createBoxHTTPRequest struct {
 	// Credentials are the logins the box is granted; defaults depend on the token.
 	Credentials []string `json:"credentials" doc:"Logins the box is granted, like [\"gh\"]. Unset grants none for non-admin tokens; explicit grants (including *) require logins scope. Admins and console sessions default to all (a fork keeps its source's); [] grants none, so egress deny then reaches nothing. A fork can't be granted a login its source lacks."`
 	// Profile is the credential profile the logins come from.
-	Profile string `json:"profile,omitempty" doc:"Credential profile the box's logins, API keys, providers, default agent and model come from. Empty keeps a fork's source's, else takes the environment's, else its GitHub account's (the main one's without an environment), else the default profile. A box takes one profile's logins, never a mix."`
+	Profile string `json:"profile,omitempty" doc:"Credential profile the box's logins, API keys, providers, default agent and model come from. Empty keeps a fork's source's, else takes the environment's, else the default profile. A box takes one profile's logins, never a mix."`
 	// TTL, like "1h", is how long the box lives before the lead removes it.
 	TTL string `json:"ttl" doc:"How long the box lives, like 1h or 2d. The lead removes it, running or asleep, with its snapshots, when that passes; the box's expires field says when."`
 	// Thread starts a terminal (an agent or a command) once the box exists.

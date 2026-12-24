@@ -26,7 +26,7 @@ hutch cloud [<dir>] [flags]
 | `--env <string>` | environment to move into, ID or slug, when several share this repository |
 | `--name <string>` | box name (default: generated) |
 | `--no-session` | move only the code; start a new agent |
-| `--profile <string>` | credential profile the box's logins, default agent and model come from (default: the environment's, else its GitHub account's, else the default profile) |
+| `--profile <string>` | credential profile the box's logins, default agent and model come from (default: the environment's, else the default profile) |
 
 ### hutch command
 
@@ -195,7 +195,7 @@ hutch new ["<prompt>"] [flags]
 | `--model <string>` | the agent's model, like opus or gpt-6.1-sol (default: the credential profile's for the agent, else the agent's own) |
 | `--name <string>` | box name (default: generated, like quiet-fox) |
 | `--on <string>` | the machine to start it on (hutch machine lists them); it queues there while that machine is full |
-| `--profile <string>` | credential profile the box's logins, default agent and model come from (default: a fork's source's, else the environment's, else its GitHub account's, else the default profile) |
+| `--profile <string>` | credential profile the box's logins, default agent and model come from (default: a fork's source's, else the environment's, else the default profile) |
 | `--provider <string>` | built-in or custom provider (see hutch auth status) |
 | `--ttl <string>` | remove the box after this long, running or asleep, with its snapshots (like 1h or 2d) |
 
@@ -300,7 +300,7 @@ hutch run <box> "<prompt>" | run --push <dir> [flags] -- <command> [args...]
 | `--model <string>` | the agent's model (default: the box's credential profile's for the agent, else the agent's own) |
 | `--name <string>` | with `--push`: the box's name (default: generated) |
 | `--on <string>` | with `--push`: the machine to start the box on |
-| `--profile <string>` | with `--push`: credential profile the box's logins come from (default: the main GitHub account's, else the default profile) |
+| `--profile <string>` | with `--push`: credential profile the box's logins come from (default: the default profile) |
 | `--provider <string>` | built-in or custom provider (see hutch auth status) |
 | `--push <string>` | run the command after -- in a new box with this folder copied into /workspace, then remove the box |
 | `--resume <string>` | resume an existing headless agent session ID |
@@ -457,7 +457,7 @@ hutch env create <name> [flags]
 
 | Flag | |
 | --- | --- |
-| `--github <string>` | GitHub account its boxes use (default: one that can push) |
+| `--github <string>` | GitHub account its boxes use (default: the main one) |
 | `--image <string>` | image its template is built from |
 | `--isolated` | for untrusted code: no logins or accounts, and no network unless its hutch.toml says so |
 | `--json` | print as JSON |
@@ -506,7 +506,7 @@ Also: `list`.
 
 Show or set the credential profile an environment's boxes take (default: this repository).
 
-New boxes and template builds use the change; existing boxes keep the profile they have (hutch profile moves one). `--unset` makes the environment follow its GitHub account's profile, else the default one, whichever that is.
+New boxes and template builds use the change; existing boxes keep the profile they have (hutch profile moves one). `--unset` makes the environment follow the default profile, whichever that is.
 
 ```text
 hutch env profile [<profile>] [flags]
@@ -515,7 +515,7 @@ hutch env profile [<profile>] [flags]
 | Flag | |
 | --- | --- |
 | `--env <string>` | environment ID or slug (default: this repository) |
-| `--unset` | follow its GitHub account's profile, else the default one |
+| `--unset` | follow the default one |
 
 ### hutch env recipe
 
@@ -698,7 +698,8 @@ hutch init [flags]
 
 | Flag | |
 | --- | --- |
-| `--profile <string>` | credential profile the environment's boxes take (default: its GitHub account's, else the default profile) |
+| `--github <string>` | GitHub account the environment's boxes use (default: the main one) |
+| `--profile <string>` | credential profile the environment's boxes take (default: the default profile) |
 
 ### hutch sizes
 
@@ -917,7 +918,7 @@ hutch auth profile new <name> [flags]
 
 ### hutch auth profile rename
 
-Rename a credential profile; boxes, environments and GitHub accounts that take it move with it.
+Rename a credential profile; boxes and environments that take it move with it.
 
 ```text
 hutch auth profile rename <name> <new-name>
@@ -925,7 +926,7 @@ hutch auth profile rename <name> <new-name>
 
 ### hutch auth profile rm
 
-Delete a credential profile and every login in it. The default profile, and one boxes, environments or GitHub accounts still take, can't be deleted.
+Delete a credential profile and every login in it. The default profile, and one boxes or environments still take, can't be deleted.
 
 ```text
 hutch auth profile rm <name>
@@ -1223,7 +1224,7 @@ hutch github rm <account>
 
 ### hutch github set
 
-Set the name and email of an account's commits, or the credential profile its environments take.
+Set the name and email of an account's commits.
 
 ```text
 hutch github set <account> [flags]
@@ -1233,7 +1234,6 @@ hutch github set <account> [flags]
 | --- | --- |
 | `--git-email <string>` | author email of commits in its boxes |
 | `--git-name <string>` | author name of commits in its boxes |
-| `--profile <string>` | credential profile its environments take when they name none (empty: the default profile) |
 
 ### hutch login
 

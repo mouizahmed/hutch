@@ -418,83 +418,80 @@ func githubRepo(repo string) (name string, ok bool) {
 	return strings.CutPrefix(repo, "github.com/")
 }
 
-// githubReposOf is the GitHub repositories of repos, the root one first.
-func githubReposOf(repos []api.EnvironmentRepo) (names []string, rooted bool) {
-	for _, r := range cloneOrder(repos) {
+// githubReposOf is the owner/name of the GitHub repositories of repos.
+func githubReposOf(repos []api.EnvironmentRepo) (names []string) {
+	for _, r := range repos {
 		if name, ok := githubRepo(r.Repo); ok {
 			names = append(names, name)
-			rooted = rooted || r.Path == api.RootPath
 		}
 	}
-	return names, rooted
+	return names
 }
 
-// accountAccess is what token can do with all of names: what it can with the
-// first of them, when rooted, as long as it sees the rest; else the least of
-// what it can with each. accessNone is that it can't see one of them.
-func accountAccess(ctx context.Context, token string, names []string, rooted bool) (repoAccess, error) {
-	all, unknown := accessPush, error(nil)
-	for i, name := range names {
-		access, err := githubRepoAccess(ctx, token, name)
-		switch {
-		case access == accessNone && err == nil:
-			return accessNone, nil
-		case err != nil || access == accessUnknown:
-			all, unknown = accessUnknown, cmp.Or(err, unknown, errors.New("GitHub couldn't be asked"))
-		case access == accessRead && all == accessPush && (!rooted || i == 0):
-			all = accessRead
+// accountAccess is the least token can do with any of names, and one that has it:
+// accessUnknown for none, or when GitHub can't be asked about one.
+func accountAccess(ctx context.Context, token string, names []string) (least repoAccess, name string) {
+	rank := map[repoAccess]int{accessPush: 0, accessUnknown: 1, accessRead: 2, accessNone: 3}
+	for i, n := range names {
+		access, err := githubRepoAccess(ctx, token, n)
+		if err != nil {
+			access = accessUnknown
+		}
+		if i == 0 || rank[access] > rank[least] {
+			least, name = access, n
 		}
 	}
-	return all, unknown
+	return cmp.Or(least, accessUnknown), name
 }
 
-// accountForRepo picks the account a new environment is linked to: one that can push
-// to its root repository and see the others, the main one first. Without one,
-// an environment of several GitHub repositories takes one that sees them all.
-// note says which, or why none.
-func (s *Server) accountForRepo(ctx context.Context, repos []api.EnvironmentRepo) (login, note string, err error) {
-	names, rooted := githubReposOf(repos)
-	if len(names) == 0 {
-		return "", "", nil
+// accountSees refuses an account ("" for none) that can't see every one of an
+// environment's repositories, naming those that can. One GitHub can't be asked
+// about is let through. note says when it can't push to one.
+func (s *Server) accountSees(ctx context.Context, repos []api.EnvironmentRepo, login string) (note string, err error) {
+	names := githubReposOf(repos)
+	if strings.TrimSpace(login) == "" {
+		return "", nil
 	}
 	c, err := s.githubAccounts()
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
-	if len(c.Accounts) == 0 {
-		return "", "no GitHub account is signed in, so its boxes get no GitHub login: hutch login gh", nil
+	a, err := c.named(login)
+	if err != nil {
+		return "", err
 	}
-	accounts := slices.Clone(c.Accounts)
-	slices.SortStableFunc(accounts, func(a, b githubAccount) int {
-		switch {
-		case a.Login == c.Main:
-			return -1
-		case b.Login == c.Main:
-			return 1
-		}
-		return 0
-	})
-	var failed, reader string
-	for _, a := range accounts {
-		access, err := accountAccess(ctx, a.Secret.Real, names, rooted)
-		if err != nil {
-			failed += fmt.Sprintf("; %s couldn't be checked: %v", a.Login, err)
-		}
-		switch {
-		case access == accessPush:
-			return a.Login, fmt.Sprintf("linked to the GitHub account %s, which can push to it%s", a.Login, failed), nil
-		case access == accessRead && reader == "":
-			reader = a.Login
+	access, name := accountAccess(ctx, a.Secret.Real, names)
+	if access != accessNone && access != accessRead {
+		return "", nil
+	}
+	var better []string
+	for _, b := range c.Accounts {
+		if got, _ := accountAccess(ctx, b.Secret.Real, names); b.Login != a.Login && (got == accessPush || got == accessRead && access == accessNone) {
+			better = append(better, b.Login)
 		}
 	}
-	if reader != "" && (len(names) > 1 || !rooted) {
-		return reader, fmt.Sprintf("linked to the GitHub account %s, which can see its repositories%s", reader, failed), nil
+	others := strings.Join(better, " and ")
+	if access == accessRead {
+		note = fmt.Sprintf("%s can read github.com/%s but not push to it", a.Login, name)
+		if others != "" {
+			note += "; " + others + " can"
+		}
+		return note, nil
 	}
-	return "", fmt.Sprintf("no signed-in GitHub account can push to it, so its boxes get no GitHub login%s; choose one with hutch env github <account>", failed), nil
+	invite := fmt.Sprintf("invite %s to it on GitHub", a.Login)
+	switch {
+	case others != "":
+		invite = fmt.Sprintf("but %s can: name that account instead (--github), or %s", others, invite)
+	case len(names) > 1:
+		invite = "and no signed-in account can see every repository here: " + invite
+	default:
+		invite = "and no other signed-in account can: check its name, or " + invite
+	}
+	return "", rpc.Errorf(rpc.Invalid, "the GitHub account %s can't see github.com/%s, %s", a.Login, name, invite)
 }
 
 // addGitHubAccount signs in to the account token belongs to, or replaces its
-// login, and links the environments without an account that it can push to.
+// login. The first one takes the environments made without an account.
 func (s *Server) addGitHubAccount(ctx context.Context, token string) (api.GitHubSignIn, error) {
 	token = strings.TrimSpace(token)
 	if err := validateAPIKeyValue(token); err != nil {
@@ -517,8 +514,9 @@ func (s *Server) addGitHubAccount(ctx context.Context, token string) (api.GitHub
 	if err != nil {
 		return api.GitHubSignIn{}, err
 	}
-	var out api.GitHubSignIn
+	out, first := api.GitHubSignIn{Linked: []string{}}, false
 	err = s.changeGitHub(func(c *githubAccounts) error {
+		first = len(c.Accounts) == 0
 		a := c.find(u.Login)
 		if a == nil {
 			a = &githubAccount{GitHubAccount: api.GitHubAccount{Login: u.Login, GitName: gitLine(u.Name), Created: time.Now().UTC(),
@@ -526,7 +524,7 @@ func (s *Server) addGitHubAccount(ctx context.Context, token string) (api.GitHub
 			if a.GitName == "" {
 				a.GitName = u.Login
 			}
-			if len(c.Accounts) == 0 {
+			if first {
 				c.Main = u.Login
 				if l.GitName != "" {
 					a.GitName = l.GitName
@@ -548,8 +546,10 @@ func (s *Server) addGitHubAccount(ctx context.Context, token string) (api.GitHub
 	if err != nil {
 		return api.GitHubSignIn{}, err
 	}
-	if out.Linked, err = s.linkEnvironments(ctx, out.Login, token); err != nil {
-		return out, err
+	if first {
+		if out.Linked, err = s.linkEnvironments(ctx, out.Login); err != nil {
+			return out, err
+		}
 	}
 	which, err := s.usesGitHub(out.Login)
 	if err != nil {
@@ -563,88 +563,30 @@ func (s *Server) addGitHubAccount(ctx context.Context, token string) (api.GitHub
 // gitLine is a name safe for one line of git's config.
 func gitLine(v string) string { return strings.Join(strings.Fields(v), " ") }
 
-// linkEnvironments links every environment without an account whose root
-// repository login's account can push to and whose others it sees, and returns
-// them.
-func (s *Server) linkEnvironments(ctx context.Context, login, token string) ([]string, error) {
+// linkEnvironments links the environments made before any account was signed in
+// to the first one, where it sees their repositories, and returns them.
+func (s *Server) linkEnvironments(ctx context.Context, login string) ([]string, error) {
 	links, err := s.store.environmentAccounts()
 	if err != nil {
 		return nil, err
 	}
-	var (
-		mu     sync.Mutex
-		wg     sync.WaitGroup
-		linked = []string{}
-		sem    = make(chan struct{}, 8)
-	)
+	linked := []string{}
 	for environment, has := range links {
-		if has != "" {
-			continue
-		}
 		e, err := s.store.environment(environment)
 		if err != nil {
 			return nil, err
 		}
-		names, rooted := githubReposOf(e.Repos)
-		if len(names) == 0 || e.Isolated {
+		if has != "" || e.Isolated {
 			continue
 		}
-		wg.Go(func() {
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			access, err := accountAccess(ctx, token, names, rooted)
-			if err != nil {
-				log.Printf("github: can %s push to %s: %v", login, strings.Join(names, ", "), err)
-			}
-			if access != accessPush {
-				return
-			}
-			if done, err := s.linkEnvironment(environment, login); err != nil {
-				log.Printf("github: link %s to %s: %v", environment, login, err)
-			} else if done {
-				mu.Lock()
-				linked = append(linked, s.environmentSlug(environment))
-				mu.Unlock()
-			}
-		})
+		if _, err := s.setEnvironmentGitHub(ctx, environment, login); err != nil {
+			log.Printf("github: link %s to %s: %v", e.Slug, login, err)
+			continue
+		}
+		linked = append(linked, e.Slug)
 	}
-	wg.Wait()
 	slices.Sort(linked)
 	return linked, nil
-}
-
-// linkEnvironment links an environment that has no account to login, if it's still signed in.
-func (s *Server) linkEnvironment(environment, login string) (bool, error) {
-	s.keysMu.Lock()
-	defer s.keysMu.Unlock()
-	c, err := s.githubAccounts()
-	if err != nil || c.find(login) == nil {
-		return false, err
-	}
-	return s.store.linkEnvironment(environment, login)
-}
-
-// accountSees refuses an account ("" for none) that can't see every one of an
-// environment's repositories. One GitHub can't be asked about is let through.
-func (s *Server) accountSees(ctx context.Context, repos []api.EnvironmentRepo, login string) error {
-	names, _ := githubReposOf(repos)
-	if strings.TrimSpace(login) == "" || len(names) == 0 {
-		return nil
-	}
-	c, err := s.githubAccounts()
-	if err != nil {
-		return err
-	}
-	a, err := c.named(login)
-	if err != nil {
-		return err
-	}
-	for _, name := range names {
-		if access, err := githubRepoAccess(ctx, a.Secret.Real, name); err == nil && access == accessNone {
-			return rpc.Errorf(rpc.Invalid, "the GitHub account %s can't see github.com/%s", a.Login, name)
-		}
-	}
-	return nil
 }
 
 // setEnvironmentGitHub links an environment to an account that can see its repository
@@ -654,7 +596,7 @@ func (s *Server) setEnvironmentGitHub(ctx context.Context, environment, login st
 	if err != nil {
 		return api.Environment{}, err
 	}
-	if err := s.accountSees(ctx, e.Repos, login); err != nil {
+	if _, err := s.accountSees(ctx, e.Repos, login); err != nil {
 		return api.Environment{}, err
 	}
 	return s.useGitHub(ctx, environment, login)
@@ -720,8 +662,7 @@ func (s *Server) githubAdd(ctx context.Context, p api.GitHubParams, _ *rpc.Out) 
 	return s.addGitHubAccount(ctx, p.Token)
 }
 
-// githubUpdate edits an account's commit name and email, and the credential
-// profile its environments take.
+// githubUpdate edits an account's commit name and email.
 func (s *Server) githubUpdate(ctx context.Context, p api.GitHubParams, _ *rpc.Out) (any, error) {
 	if err := validGitIdentity(p.GitName, p.GitEmail); err != nil {
 		return nil, err
@@ -742,13 +683,6 @@ func (s *Server) githubUpdate(ctx context.Context, p api.GitHubParams, _ *rpc.Ou
 		}
 		if p.GitEmail != nil {
 			a.GitEmail = strings.TrimSpace(*p.GitEmail)
-		}
-		if p.Profile != nil {
-			if a.Profile = strings.TrimSpace(*p.Profile); a.Profile != "" {
-				if _, err := s.resolveProfile(a.Profile); err != nil {
-					return err
-				}
-			}
 		}
 		out = a.GitHubAccount
 		out.Main = a.Login == c.Main
@@ -864,7 +798,6 @@ func (s *Server) httpGitHubAdd(w http.ResponseWriter, r *http.Request, _ *api.AP
 type githubUpdateHTTPRequest struct {
 	GitName  *string `json:"git_name,omitempty" doc:"Author name of commits in its boxes"`
 	GitEmail *string `json:"git_email,omitempty" doc:"Author email of commits in its boxes"`
-	Profile  *string `json:"profile,omitempty" doc:"Credential profile its environments take when they name none; empty is the default profile"`
 }
 
 func (s *Server) httpGitHubUpdate(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -873,7 +806,7 @@ func (s *Server) httpGitHubUpdate(w http.ResponseWriter, r *http.Request, _ *api
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	res, err := s.githubUpdate(r.Context(), api.GitHubParams{Login: r.PathValue("login"), GitName: p.GitName, GitEmail: p.GitEmail, Profile: p.Profile}, nil)
+	res, err := s.githubUpdate(r.Context(), api.GitHubParams{Login: r.PathValue("login"), GitName: p.GitName, GitEmail: p.GitEmail}, nil)
 	writeResult(w, http.StatusOK, res, err)
 }
 
@@ -895,7 +828,7 @@ func (s *Server) httpGitHubMain(w http.ResponseWriter, r *http.Request, _ *api.A
 type environmentGitHubAccount struct {
 	Login  string     `json:"login"`
 	Main   bool       `json:"main,omitempty"`
-	Access repoAccess `json:"access" doc:"What it can do with the environment's repository: push, read, none (it can't see it), or unknown (GitHub couldn't be asked)"`
+	Access repoAccess `json:"access" doc:"The least it can do with any of the environment's repositories: push, read, none (it can't see one), or unknown (GitHub couldn't be asked)"`
 }
 
 type environmentGitHubHTTPResponse struct {
@@ -916,7 +849,7 @@ func (s *Server) httpEnvironmentGitHubList(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	out := environmentGitHubHTTPResponse{Accounts: make([]environmentGitHubAccount, len(c.Accounts))}
-	names, rooted := githubReposOf(environment.Repos)
+	names := githubReposOf(environment.Repos)
 	var wg sync.WaitGroup
 	for i, a := range c.Accounts {
 		out.Accounts[i] = environmentGitHubAccount{Login: a.Login, Main: a.Login == c.Main, Access: accessUnknown}
@@ -924,9 +857,7 @@ func (s *Server) httpEnvironmentGitHubList(w http.ResponseWriter, r *http.Reques
 			continue
 		}
 		wg.Go(func() {
-			if access, err := accountAccess(r.Context(), a.Secret.Real, names, rooted); err == nil {
-				out.Accounts[i].Access = access
-			}
+			out.Accounts[i].Access, _ = accountAccess(r.Context(), a.Secret.Real, names)
 		})
 	}
 	wg.Wait()
@@ -951,6 +882,9 @@ func (a githubAccount) repos(ctx context.Context) ([]httpGitRepo, error) {
 			Owner struct {
 				Login string `json:"login"`
 			} `json:"owner"`
+			Permissions struct {
+				Push bool `json:"push"`
+			} `json:"permissions"`
 		}
 		path := fmt.Sprintf("/user/repos?sort=pushed&direction=desc&per_page=100&affiliation=owner,collaborator,organization_member&page=%d", page)
 		if _, _, err := githubGet(ctx, a.Secret.Real, path, &got); err != nil {
@@ -961,7 +895,7 @@ func (a githubAccount) repos(ctx context.Context) ([]httpGitRepo, error) {
 				continue
 			}
 			r := g.httpGitRepo
-			r.ID, r.Owner, r.Account = "github.com/"+g.FullName, g.Owner.Login, a.Login
+			r.ID, r.Owner, r.Account, r.CanPush = "github.com/"+g.FullName, g.Owner.Login, a.Login, g.Permissions.Push
 			out = append(out, r)
 		}
 		if len(got) < 100 {
@@ -1013,69 +947,33 @@ func (s *Server) httpGitHubRepos(w http.ResponseWriter, r *http.Request, _ *api.
 // githubRepoAs is a repository and the account it's reached as.
 type githubRepoAs struct {
 	account githubAccount
-	access  repoAccess
 	path    string // its path in GitHub's API
 	branch  string // its default branch
 }
 
-// reachRepo picks the account to reach a repository as: login, else that of an
-// environment it's the root of, else the first that can push to it, or see it.
+// reachRepo looks a repository up as the account login, the main one without it.
 func (s *Server) reachRepo(ctx context.Context, repo, login string) (githubRepoAs, error) {
-	none := githubRepoAs{}
 	full, ok := githubRepo(repo)
 	if !ok {
-		return none, rpc.Errorf(rpc.Invalid, "%s isn't on github.com", repo)
+		return githubRepoAs{}, rpc.Errorf(rpc.Invalid, "%s isn't on github.com", repo)
 	}
 	c, err := s.githubAccounts()
 	if err != nil {
-		return none, err
+		return githubRepoAs{}, err
 	}
-	accounts := c.Accounts
-	if login != "" {
-		a, err := c.named(login)
-		if err != nil {
-			return none, err
-		}
-		accounts = []githubAccount{*a}
-	} else if ids, err := s.store.environmentsWithRoot(repo); err != nil {
-		return none, err
-	} else if len(ids) > 0 {
-		var a *githubAccount
-		for _, id := range ids {
-			if a, err = s.environmentAccount(id); err != nil {
-				return none, err
-			} else if a != nil {
-				break
-			}
-		}
-		if a == nil {
-			return none, rpc.Errorf(rpc.Invalid, "%s has no GitHub account; choose one with hutch env github <account>", repo)
-		}
-		accounts = []githubAccount{*a}
+	a, err := c.named(cmp.Or(login, c.Main))
+	if err != nil {
+		return githubRepoAs{}, err
+	}
+	access, branch, err := githubRepoInfo(ctx, a.Secret.Real, full)
+	if err != nil {
+		return githubRepoAs{}, err
+	}
+	if access == accessNone {
+		return githubRepoAs{}, rpc.Errorf(rpc.NotFound, "the GitHub account %s can't see %s", a.Login, repo)
 	}
 	owner, name, _ := strings.Cut(full, "/")
-	best := none
-	var failed error
-	for _, a := range accounts {
-		access, branch, err := githubRepoInfo(ctx, a.Secret.Real, full)
-		if err != nil {
-			failed = fmt.Errorf("%s couldn't be asked: %w", a.Login, err)
-			continue
-		}
-		if access == accessPush || access == accessRead && best.access == "" {
-			best = githubRepoAs{account: a, access: access, branch: branch, path: "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name)}
-		}
-		if access == accessPush {
-			break
-		}
-	}
-	if best.access != "" {
-		return best, nil
-	}
-	if failed != nil {
-		return none, failed
-	}
-	return none, rpc.Errorf(rpc.NotFound, "no signed-in GitHub account can see %s", repo)
+	return githubRepoAs{account: *a, branch: branch, path: "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name)}, nil
 }
 
 type githubBranchesHTTPResponse struct {

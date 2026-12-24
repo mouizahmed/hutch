@@ -250,14 +250,6 @@ func TestTokenProfileLimitRefusals(t *testing.T) {
 			_, err := s.setEnvironmentProfile(limitEnvironment, "work")
 			return err
 		}, inEnvironment},
-		{"GitHub account", func(s *limitServer) error {
-			return s.changeGitHub(func(c *githubAccounts) error {
-				c.Main = "acme-bot"
-				c.Accounts = []githubAccount{{GitHubAccount: api.GitHubAccount{Login: "acme-bot", Profile: "work"}}}
-				_, err := s.store.db.Exec(`UPDATE environments SET github = 'acme-bot'`)
-				return err
-			})
-		}, slices.Concat(scratch, inEnvironment)},
 		{"default", func(s *limitServer) error {
 			_, err := s.setDefaultProfile("work")
 			return err

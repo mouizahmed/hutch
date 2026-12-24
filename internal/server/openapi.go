@@ -219,7 +219,7 @@ var apiOps = map[string]map[string]apiOp{
 		"get": {summary: "List every GitHub account's repositories in one list", query: []apiParam{q("q", "Filter by name")}, resp: ty[httpGitReposResp]()},
 	},
 	"/v1/github/branches": {
-		"get": {summary: "List a GitHub repository's branches and tags, before or after an environment uses it", query: []apiParam{q("repo", "The repository's URL or host/owner/name"), q("github", "The GitHub account to ask as; without it, the environment's, or for a repository that's no environment's one that can push")}, resp: ty[githubBranchesHTTPResponse]()},
+		"get": {summary: "List a GitHub repository's branches and tags, before or after an environment uses it", query: []apiParam{q("repo", "The repository's URL or host/owner/name"), q("github", "The GitHub account to ask as; the main one without it")}, resp: ty[githubBranchesHTTPResponse]()},
 	},
 	"/v1/environments/{id}/recipe": {
 		"get": {summary: "List the files of an environment's recipe (admin)", resp: ty[recipeHTTPResponse]()},
@@ -636,7 +636,7 @@ var apiOps = map[string]map[string]apiOp{
 		"post": {summary: "Sign in to a GitHub account with a token, or replace its login; POST /v1/github/oauth uses a code instead (admin)", body: ty[githubAddHTTPRequest](), status: http.StatusCreated, resp: ty[api.GitHubSignIn]()},
 	},
 	"/v1/github/accounts/{login}": {
-		"patch":  {summary: "Set a GitHub account's commit name and email, or the credential profile its environments take (admin)", body: ty[githubUpdateHTTPRequest](), resp: ty[api.GitHubAccount]()},
+		"patch":  {summary: "Set a GitHub account's commit name and email (admin)", body: ty[githubUpdateHTTPRequest](), resp: ty[api.GitHubAccount]()},
 		"delete": {summary: "Sign out of a GitHub account; not one environments use, nor the main one while there are others (admin)", resp: ty[githubRemovedHTTPResponse]()},
 	},
 	"/v1/github/accounts/{login}/main": {
@@ -648,7 +648,7 @@ var apiOps = map[string]map[string]apiOp{
 	},
 	"/v1/credential-profiles/{name}": {
 		"patch":  {summary: "Rename a credential profile or set its default agent and models (admin)", body: ty[profileUpdateHTTPRequest](), resp: ty[api.CredentialProfile]()},
-		"delete": {summary: "Delete a credential profile and its logins; not the default, nor one boxes, environments or GitHub accounts take (admin)", resp: ty[profileRemovedHTTPResponse]()},
+		"delete": {summary: "Delete a credential profile and its logins; not the default, nor one boxes or environments take (admin)", resp: ty[profileRemovedHTTPResponse]()},
 	},
 	"/v1/credential-profiles/{name}/default": {
 		"post": {summary: "Make a credential profile the default (admin)", resp: ty[api.CredentialProfilesResult]()},

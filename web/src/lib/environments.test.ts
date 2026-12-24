@@ -11,7 +11,9 @@ import {
   gitURL,
   normalizeRepo,
   olderConfig,
+  remoteRepo,
   reposProblem,
+  setupExample,
   imageName,
   recipeFileURL,
   repoSummary,
@@ -22,6 +24,14 @@ import {
 test("repository names are normalized", () => {
   assert.equal(normalizeRepo("git@GitHub.com:Acme/App.git"), "github.com/Acme/App");
   assert.equal(normalizeRepo("https://github.com/acme/app/"), "github.com/acme/app");
+});
+
+test("a repository is told from a search", () => {
+  assert.equal(remoteRepo(" https://GitLab.com/acme/tools/app.git "), "gitlab.com/acme/tools/app");
+  assert.equal(remoteRepo("git@github.com:acme/app.git"), "github.com/acme/app");
+  for (const typed of ["", "app", "acme/app", "acme/next.js", "https://github.com/acme/", "my app.com/a/b", "localhost/a/b"]) {
+    assert.equal(remoteRepo(typed), "", typed);
+  }
 });
 
 test("mount paths are relative to /workspace", () => {
@@ -91,4 +101,10 @@ test("request URLs", () => {
 test("git repository choices", () => {
   assert.deepEqual(gitRepoPaths([".", "private"], undefined), [".", "private"]);
   assert.deepEqual(gitRepoPaths(undefined, { repos: [{ repo: "github.com/a/b", path: "web" }] }), ["web"]);
+});
+
+test("setup example enters each repository", () => {
+  assert.equal(setupExample([]), "npm install");
+  assert.equal(setupExample(["."]), "npm install");
+  assert.equal(setupExample([".", "private"]), "npm install\n(cd private && npm install)");
 });

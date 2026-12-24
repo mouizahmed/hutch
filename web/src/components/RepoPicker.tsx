@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button, ComboBox, ListBox, ListBoxItem, Popover } from "react-aria-components";
 import { api, errText, type EnvironmentRepo, type GitHubRepo } from "../lib/api";
-import { normalizeRepo } from "../lib/environments";
+import { normalizeRepo, remoteRepo } from "../lib/environments";
 import { ComboInput } from "./ComboInput";
 import {
   PixelCheck as Check,
@@ -16,11 +16,14 @@ export function useGitHubRepos() {
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [repos, setRepos] = useState<GitHubRepo[]>([]);
+  // The signed-in accounts' names, the main one first.
+  const [accounts, setAccounts] = useState<string[]>([]);
   const reload = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await api.listGitHubRepos();
+      const [res, signedIn] = await Promise.all([api.listGitHubRepos(), api.listGitHubAccounts()]);
+      setAccounts(signedIn.accounts.map((a) => a.login).sort((a, b) => Number(b === signedIn.main) - Number(a === signedIn.main)));
       setConnected(res.connected);
       setRepos(res.repos);
       if (res.error) setError(res.error);
@@ -33,64 +36,118 @@ export function useGitHubRepos() {
   useEffect(() => {
     void reload();
   }, [reload]);
-  return { loading, connected, error, repos, reload };
+  return { loading, connected, error, repos, accounts, reload };
 }
 
 export type GitHubRepoList = ReturnType<typeof useGitHubRepos>;
 
 const keyOf = (r: GitHubRepo) => `${r.account} ${r.id}`;
 
-/** A searchable list of the GitHub accounts' repositories. */
-function GitHubRepoPicker({
+/** A repository: one an account can see, found by searching, or any Git URL. */
+export function RepoInput({
+  github,
+  value,
+  account = "",
+  exclude = [],
+  onChange,
+  label,
+}: {
+  github: GitHubRepoList;
+  /** As typed, so it may not be a repository yet: see remoteRepo. */
+  value: string;
+  /** The account whose repositories are offered; every one's without it. */
+  account?: string | undefined;
+  /** The repositories already chosen, which aren't offered again. */
+  exclude?: Pick<EnvironmentRepo, "repo">[];
+  onChange: (repo: string) => void;
+  label: string;
+}) {
+  // What's in the box while it's being edited; null shows the value.
+  const [typed, setTyped] = useState<string | null>(null);
+  const set = (text: string) => {
+    setTyped(text);
+    onChange(text);
+  };
+  return (
+    <div className="min-w-0">
+      {!github.loading && !github.connected ? (
+        <input
+          type="text"
+          aria-label={`${label} URL`}
+          value={value}
+          onChange={(e) => set(e.target.value)}
+          onBlur={() => setTyped(null)}
+          placeholder="https://github.com/owner/repo"
+          className="ui-input w-full"
+        />
+      ) : (
+        <RepoSearch {...{ github, value, account, exclude, label, typed, setTyped, onChange }} />
+      )}
+      {typed === null && value.trim() && !remoteRepo(value) && (
+        <p className="mt-1 text-ui-meta text-err">{github.connected ? "Pick a repository from the list, or paste its Git URL." : "That isn't a Git URL."}</p>
+      )}
+    </div>
+  );
+}
+
+function RepoSearch({
   github,
   value,
   account,
   exclude,
-  onPick,
   label,
+  typed,
+  setTyped,
+  onChange,
 }: {
   github: GitHubRepoList;
-  exclude: Pick<EnvironmentRepo, "repo">[];
   value: string;
   account: string;
-  onPick: (repo: string, account: string) => void;
+  exclude: Pick<EnvironmentRepo, "repo">[];
   label: string;
+  typed: string | null;
+  setTyped: (text: string | null) => void;
+  onChange: (repo: string) => void;
 }) {
-  const id = normalizeRepo(value).toLowerCase();
-  const picked =
-    github.repos.find((r) => r.id.toLowerCase() === id && r.account === account) ??
-    github.repos.find((r) => r.id.toLowerCase() === id);
-  // It holds the chosen repository's name once one is picked, which must not
-  // narrow the list to that one.
-  const [search, setSearch] = useState(picked?.full_name ?? "");
-  const q = search === picked?.full_name ? "" : search.trim().toLowerCase();
+  const repos = github.repos.filter((r) => !account || r.account === account);
+  const url = remoteRepo(typed ?? "").toLowerCase();
+  // A URL stays as it's typed until the box is left.
+  const picked = url ? undefined : repos.find((r) => r.id.toLowerCase() === normalizeRepo(value).toLowerCase());
+  const shownText = typed ?? picked?.full_name ?? value;
+  // The chosen repository's name must not narrow the list to that one.
+  const q = shownText === picked?.full_name ? "" : url || shownText.trim().toLowerCase();
   const taken = new Set(exclude.map((r) => normalizeRepo(r.repo).toLowerCase()));
-  const shown = github.repos.filter(
-    (r) => !taken.has(r.id.toLowerCase()) && [r.full_name, r.description, r.account, r.language].some((v) => v?.toLowerCase().includes(q)),
+  const shown = repos.filter(
+    (r) => !taken.has(r.id.toLowerCase()) && [r.id, r.description, r.account, r.language].some((v) => v?.toLowerCase().includes(q)),
   );
-  const severalAccounts = new Set(github.repos.map((r) => r.account)).size > 1;
+  const severalAccounts = new Set(repos.map((r) => r.account)).size > 1;
 
   return (
     <ComboBox
       aria-label={label}
       menuTrigger="focus"
+      allowsCustomValue
       allowsEmptyCollection
       defaultFilter={() => true}
-      inputValue={search}
-      onInputChange={setSearch}
+      inputValue={shownText}
+      onInputChange={(text) => {
+        setTyped(text);
+        onChange(repos.find((r) => r.full_name === text)?.id ?? text);
+      }}
       value={picked ? keyOf(picked) : null}
       onChange={(key) => {
-        const r = github.repos.find((r) => keyOf(r) === key);
+        const r = repos.find((r) => keyOf(r) === key);
         if (!r) return;
-        setSearch(r.full_name);
-        onPick(r.id, r.account);
+        setTyped(r.full_name);
+        onChange(r.id);
       }}
-      className="group relative min-w-0 flex-1"
+      onBlur={() => setTyped(null)}
+      className="group relative w-full"
     >
       <Search className="pointer-events-none absolute top-1/2 left-3 h-5 w-5 -translate-y-1/2 text-ink-3" />
       <ComboInput
         loaded={!github.loading}
-        placeholder={github.loading ? "Loading…" : "Search repositories..."}
+        placeholder={github.loading ? "Loading…" : "Search GitHub or paste a Git URL"}
         className="ui-input w-full pr-10 pl-10"
       />
       <Button className="absolute top-0 right-0 flex h-11 w-10 cursor-pointer items-center justify-center text-ink-2 outline-none">
@@ -104,7 +161,15 @@ function GitHubRepoPicker({
         <ListBox
           className="max-h-[260px] divide-y divide-line overflow-y-auto outline-none"
           renderEmptyState={() => (
-            <div className="px-4 py-6 text-center text-ui-body text-ink-3">No matching repositories.</div>
+            <div className="px-3.5 py-3 text-ui-meta text-ink-2">
+              {url ? (
+                <>
+                  Use <span className="font-mono break-all text-ink">{url}</span>
+                </>
+              ) : (
+                "No matching repositories. Paste a Git URL to use another one."
+              )}
+            </div>
           )}
         >
           {shown.map((r) => (
@@ -125,6 +190,7 @@ function GitHubRepoPicker({
                       {r.used_by?.length ? `Used by ${r.used_by.join(", ")}` : r.description}
                     </div>
                   </div>
+                  {!r.can_push && <span className="shrink-0 text-ui-meta text-ink-3">read only</span>}
                   {severalAccounts && <span className="shrink-0 font-mono text-ui-meta text-ink-3">{r.account}</span>}
                   {isSelected && <Check className="h-4 w-4 shrink-0 text-accent" />}
                 </>
@@ -143,41 +209,6 @@ function GitHubRepoPicker({
       </Popover>
     </ComboBox>
   );
-}
-
-/** A repository, picked from GitHub or typed as a URL. */
-export function RepoInput({
-  github,
-  custom,
-  value,
-  account = "",
-  exclude = [],
-  onChange,
-  label,
-}: {
-  github: GitHubRepoList;
-  custom: boolean;
-  /** The repositories already chosen, which aren't offered again. */
-  exclude?: Pick<EnvironmentRepo, "repo">[];
-  value: string;
-  account?: string | undefined;
-  /** account is "" for a typed URL. */
-  onChange: (repo: string, account: string) => void;
-  label: string;
-}) {
-  if (custom) {
-    return (
-      <input
-        type="text"
-        aria-label={`${label} URL`}
-        value={value}
-        onChange={(e) => onChange(e.target.value, "")}
-        placeholder="https://github.com/owner/repo"
-        className="ui-input w-full min-w-0 flex-1"
-      />
-    );
-  }
-  return <GitHubRepoPicker github={github} value={value} account={account} exclude={exclude} onPick={onChange} label={label} />;
 }
 
 /** Where a repository goes: a folder under /workspace, or empty for /workspace itself. */

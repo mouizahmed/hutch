@@ -28,7 +28,7 @@ Native agents use their provider integration; endpoint agents use a compatible p
 
 ### GitHub accounts
 
-You can sign in to several GitHub accounts. Each is known by its GitHub username, and each environment is linked to the one its repository comes from:
+You can sign in to several GitHub accounts. Each is known by its GitHub username, and each environment uses one of them:
 
 ```sh
 hutch login gh                          # again for each account; or hutch github login --token-stdin
@@ -41,9 +41,11 @@ GitHub signs you in as whichever account your browser is signed in to, so switch
 
 An environment's boxes clone, build templates, push, run `gh` and commit as its account. Boxes without an environment use the main account. The name and email for commits start as your global Git identity for the first account, and as the account's GitHub name and no-reply address for others; `hutch github set` changes them. Your global Git identity (from `hutch user sync`, or the console's Config tab) is used only by boxes without a GitHub account: when none is signed in, or when a box's project isn't linked to one.
 
-Adding an environment links its account. In the console, it's the account whose repository you pick. For a pasted URL or `hutch init`, Hutch links the account that can push to the repository, the main one first if several can, and says which. If none can, the environment has no account, and its boxes get no GitHub login until you choose one. Signing in to an account links it to every environment that has none and that it can push to. `hutch env ls` shows each environment's account. [Isolated environments](templates.md#isolated-environments) never have one.
+A new environment uses the account you name, in the console's **Add environment** dialog or with `--github`, else the main one. The account has to be able to see every one of the environment's repositories. If it can't, Hutch makes nothing and says which of your accounts can. If it can read a repository but not push to it, as with someone else's public one, the environment is made and Hutch says so. To use repositories of two accounts together, invite one account to the other's repository on GitHub. `hutch env ls` shows each environment's account. [Isolated environments](templates.md#isolated-environments) never have one.
 
-`hutch env github <account>`, or the environment's page in the console, changes it to another that can see the repository. Running boxes switch at once and sleeping ones when they wake, and the first account's login stops working in them. Hutch never changes an environment's account by itself or tries another when it fails. A repository's `hutch.toml` can't choose the account. `hutch github rm` signs out of an account, unless environments still use it.
+With no account signed in, an environment has none, and its boxes can only read public repositories. The first account you sign in to is given to those environments, where it can see their repositories.
+
+`hutch env github <account>`, or the environment's page in the console, changes it to another that can see its repositories. Running boxes switch at once and sleeping ones when they wake, and the first account's login stops working in them. Hutch never changes an environment's account by itself or tries another when it fails. A repository's `hutch.toml` can't choose the account. `hutch github rm` signs out of an account, unless environments still use it.
 
 To give a box no GitHub at all, leave `gh` out of the [`credentials` setting](configuration.md).
 
@@ -62,9 +64,9 @@ hutch new --profile work "Fix the flaky login test"
 
 Every `hutch login` and `hutch auth` command takes `--profile`; without it, they use the default profile (`hutch auth profile default <name>` changes which). A box takes exactly one profile's logins, never a mix: a box in `work` gets work's Claude login, and none at all if work has none, rather than another profile's. When one combination of logins is needed often, make it a profile of its own.
 
-A box takes the profile `--profile` names, else its fork source's, else its environment's (`hutch init --profile`, `hutch env profile work`, or the Environments page), else its GitHub account's (`hutch github set octocat --profile work`), else the default. A box without an environment goes by the main GitHub account. `hutch env ls` says which profile an environment takes and where it comes from. The profile an environment's template was built in doesn't matter. `hutch env profile --unset` clears an environment's own; changing an environment's profile leaves its existing boxes on theirs (see [below](#move-a-box-to-another-profile)). With no `--agent` or `--model`, it runs its profile's default agent and that agent's model.
+A box takes the profile `--profile` names, else its fork source's, else its environment's (`hutch init --profile`, `hutch env profile work`, or the Environments page), else the default. `hutch env ls` says which profile an environment takes and where it comes from. The profile an environment's template was built in doesn't matter. `hutch env profile --unset` clears an environment's own; changing an environment's profile leaves its existing boxes on theirs (see [below](#move-a-box-to-another-profile)). With no `--agent` or `--model`, it runs its profile's default agent and that agent's model.
 
-`--copy-from` never copies OAuth sign-ins, so two profiles don't share, and race to rotate, one refresh token. A box forked into another profile loses the login files of the first. `hutch auth profile rename` moves a profile's logins, boxes, environments and GitHub accounts together; `hutch auth profile rm` deletes a profile and its logins, but not the default one or one that boxes, projects or GitHub accounts still take.
+`--copy-from` never copies OAuth sign-ins, so two profiles don't share, and race to rotate, one refresh token. A box forked into another profile loses the login files of the first. `hutch auth profile rename` moves a profile's logins, boxes and environments together; `hutch auth profile rm` deletes a profile and its logins, but not the default one or one that boxes or environments still take.
 
 #### Choose a provider and account
 

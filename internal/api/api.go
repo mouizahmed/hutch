@@ -742,8 +742,8 @@ type Environment struct {
 	ConfigVersion int    `json:"config_version"`
 	Isolated      bool   `json:"isolated,omitempty"`
 	Peaks         *Peaks `json:"peaks,omitempty"` // measured in the latest template build
-	// Profile is the credential profile set on the environment; empty takes its
-	// GitHub account's, else the default one. BoxProfile is the one that comes
+	// Profile is the credential profile set on the environment; empty takes
+	// the default one. BoxProfile is the one that comes
 	// to, which new boxes take unless they name another, and ProfileFrom where
 	// it's from.
 	Profile     string        `json:"profile,omitempty"`
@@ -751,7 +751,8 @@ type Environment struct {
 	ProfileFrom ProfileSource `json:"profile_from,omitempty"`
 	// GitHub is the account its boxes use, by username; empty is none.
 	GitHub string `json:"github,omitempty"`
-	// GitHubNote says how its account was chosen, when it was just added.
+	// GitHubNote says which account it took by default, and what that can't push
+	// to, when it was just added.
 	GitHubNote string `json:"github_note,omitempty"`
 }
 
@@ -770,7 +771,6 @@ type ProfileSource string
 
 const (
 	ProfileFromEnvironment ProfileSource = "environment"
-	ProfileFromGitHub      ProfileSource = "github"
 	ProfileFromDefault     ProfileSource = "default"
 )
 
@@ -971,14 +971,12 @@ type ProfileParams struct {
 }
 
 // GitHubAccount is a GitHub account hutchd is signed in to, known by its
-// username. GitName and GitEmail are its boxes' commit identity, and Profile,
-// when set, the credential profile its environments take.
+// username. GitName and GitEmail are its boxes' commit identity.
 type GitHubAccount struct {
 	Login    string    `json:"login"`
 	Main     bool      `json:"main,omitempty"`
 	GitName  string    `json:"git_name"`
 	GitEmail string    `json:"git_email"`
-	Profile  string    `json:"profile,omitempty"`
 	Created  time.Time `json:"created"`
 	Updated  time.Time `json:"updated"` // its last sign-in
 }
@@ -1003,7 +1001,6 @@ type GitHubParams struct {
 	Token    string  `json:"token,omitempty"`
 	GitName  *string `json:"git_name,omitempty"`
 	GitEmail *string `json:"git_email,omitempty"`
-	Profile  *string `json:"profile,omitempty"`
 }
 
 // AuthEntry reports the non-secret status and health of one stored login,
@@ -1796,8 +1793,8 @@ type BootParams struct {
 	// Credentials are the logins the box is granted, as for a fork. Unset (null)
 	// grants all of them; an empty list grants none.
 	Credentials []string `json:"credentials"`
-	// Profile is the credential profile the grants are in; empty is the main
-	// GitHub account's, else the default profile.
+	// Profile is the credential profile the grants are in; empty is the
+	// default profile.
 	Profile string `json:"profile,omitempty"`
 	// Agents makes it a box to work in, with every agent: of the default image,
 	// a fork of the machine's default template; of another, installed at boot.
@@ -1820,7 +1817,7 @@ type ForkParams struct {
 	// Logins the box gets ("*": all), resolved from the environment's grants.
 	Credentials []string `json:"credentials,omitempty"`
 	// Profile is the credential profile they're in: empty keeps a fork's
-	// source's, or takes the environment's, its GitHub account's, or the default.
+	// source's, or takes the environment's or the default.
 	Profile string          `json:"profile,omitempty"`
 	Allow   []string        `json:"allow,omitempty"`
 	Egress  keys.EgressMode `json:"egress,omitempty"`

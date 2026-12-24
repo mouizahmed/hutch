@@ -138,26 +138,19 @@ export function CreateBoxModal({
   const [plan, setPlan] = useState<BoxPlan | null>(null);
   const [error, setError] = useState<string | null>(null);
   // The credential profile the box takes; "" lets hutchd pick: a fork's
-  // source's, the environment's, its GitHub account's, or the default.
+  // source's, the environment's, or the default.
   const [profile, setProfile] = useState("");
   const [profiles, setProfiles] = useState<CredentialProfile[]>([]);
-  const [mainProfile, setMainProfile] = useState("");
 
   useEffect(() => {
     api.listProfiles().then(
       (res) => setProfiles(res.profiles),
       () => setProfiles([]),
     );
-    // A box without an environment goes by the main GitHub account.
-    api.listGitHubAccounts().then(
-      (res) => setMainProfile(res.accounts.find((a) => a.main)?.profile ?? ""),
-      () => setMainProfile(""),
-    );
   }, []);
   // The profile whose agents and models the menus list: the chosen one, else
-  // the source box's, else the environment's or the main GitHub account's, else the
-  // default.
-  const environmentProfile = sourceType === "environment" ? environments.find((p) => p.id === environment)?.box_profile : mainProfile;
+  // the source box's, else the environment's, else the default.
+  const environmentProfile = sourceType === "environment" ? environments.find((p) => p.id === environment)?.box_profile : "";
   const sourceBox = sourceType === "box" ? fromBox : sourceType === "live" ? liveBox : "";
   const sourceProfile = sourceBox ? boxes.find((b) => b.id === sourceBox)?.profile : undefined;
   const listProfile = profile || sourceProfile || environmentProfile || "";

@@ -1,10 +1,9 @@
 import { SkeletonLine } from "./Loading";
 import { useState } from "react";
-import { api, type CredentialProfile, type GitHubAccount } from "../lib/api";
+import { api, type GitHubAccount } from "../lib/api";
 import { useAction } from "../lib/hooks";
 import { InlineKeyInput } from "./AuthForms";
 import { OAuthLoginModal } from "./OAuthWizard";
-import { PixelSelect } from "./PixelSelect";
 import {
   AgentIcon,
   PixelChevronRight as ChevronRight,
@@ -19,18 +18,15 @@ const iconButton =
 
 /**
  * GitHubAccounts is the Agents page's list of GitHub accounts, apart from the
- * credential profiles: each one's login, the name and email its boxes commit
- * as, and the profile its environments take. The starred one is the main account,
- * which boxes without an environment use.
+ * credential profiles: each one's login, and the name and email its boxes commit
+ * as. The starred one is the main account, which boxes without an environment use.
  */
 export function GitHubAccounts({
   accounts,
-  profiles,
   onChanged,
   onNotify,
 }: {
   accounts: GitHubAccount[];
-  profiles: CredentialProfile[];
   onChanged: () => Promise<void>;
   onNotify: (msg: string) => void;
 }) {
@@ -81,7 +77,6 @@ export function GitHubAccounts({
               key={a.login}
               account={a}
               alone={accounts.length === 1}
-              profiles={profiles}
               onChanged={onChanged}
               onNotify={onNotify}
             />
@@ -95,14 +90,12 @@ export function GitHubAccounts({
 function AccountRow({
   account,
   alone,
-  profiles,
   onChanged,
   onNotify,
 }: {
   account: GitHubAccount;
   /** There's no other account, so the main one can be removed. */
   alone: boolean;
-  profiles: CredentialProfile[];
   onChanged: () => Promise<void>;
   onNotify: (msg: string) => void;
 }) {
@@ -146,7 +139,6 @@ function AccountRow({
           <span className="text-ui-body font-medium text-ink">{account.login}</span>
           <span className="truncate text-ui-meta text-ink-3">
             commits as {account.git_name} &lt;{account.git_email}&gt;
-            {account.profile ? ` · profile ${account.profile}` : ""}
           </span>
         </button>
         <div className="flex items-center gap-1">
@@ -203,26 +195,6 @@ function AccountRow({
               {busy ? "Saving..." : "Save"}
             </button>
           </div>
-          {(profiles.length > 1 || account.profile) && (
-            <div className="max-w-[320px] space-y-1 text-ui-meta text-ink-3">
-              <span>Default credential profile for its environments</span>
-              <PixelSelect
-                ariaLabel={`Credential profile of ${account.login}'s environments`}
-                value={account.profile ?? ""}
-                onChange={(v) =>
-                  void act(
-                    "Failed to set the profile",
-                    v ? `${account.login}'s environments take the profile ${v}` : `${account.login}'s environments take the default profile`,
-                    () => api.updateGitHubAccount(account.login, { profile: v }),
-                  )
-                }
-                options={[
-                  { value: "", label: `Follow default (${profiles.find((p) => p.default)?.name ?? "default"})` },
-                  ...profiles.map((p) => ({ value: p.name, label: p.name })),
-                ]}
-              />
-            </div>
-          )}
         </form>
       )}
     </div>

@@ -79,7 +79,7 @@ func toolDefinitions() []toolDefinition {
 				"recipe":   map[string]any{"type": "object", "additionalProperties": text, "description": "Its recipe files, path to content."},
 				"isolated": map[string]any{"type": "boolean", "description": "For untrusted code: its boxes get no logins or accounts and reach nothing unless its hutch.toml says so."},
 				"profile":  map[string]any{"type": "string", "description": "Credential profile its boxes take."},
-				"github":   map[string]any{"type": "string", "description": "GitHub account its boxes use."},
+				"github":   map[string]any{"type": "string", "description": "GitHub account its boxes use. Omit for the main one. It has to see every repository; a refusal names an account that can."},
 				"mode":     map[string]any{"type": "string", "enum": []string{"register", "template_box", "build_snapshot"}, "description": "register (default) only creates it."},
 			}),
 		},
@@ -267,7 +267,7 @@ func toolDefinitions() []toolDefinition {
 					},
 					"profile": map[string]any{
 						"type":        "string",
-						"description": "Credential profile the box's logins, API keys, providers, default agent and model come from, as hutch_list_profiles names them. Omit for a fork source's, else the environment's, else its GitHub account's (the main one's without an environment), else the default profile. A box takes one profile's logins, never a mix.",
+						"description": "Credential profile the box's logins, API keys, providers, default agent and model come from, as hutch_list_profiles names them. Omit for a fork source's, else the environment's, else the default profile. A box takes one profile's logins, never a mix.",
 					},
 					"thread": map[string]any{
 						"type":        "object",
@@ -408,7 +408,7 @@ func toolDefinitions() []toolDefinition {
 					},
 					"profile": map[string]any{
 						"type":        "string",
-						"description": "Credential profile the box's logins, API keys, providers, default agent and model come from, as hutch_list_profiles names them. Omit for a fork source's, else the environment's, else its GitHub account's (the main one's without an environment), else the default profile. A box takes one profile's logins, never a mix.",
+						"description": "Credential profile the box's logins, API keys, providers, default agent and model come from, as hutch_list_profiles names them. Omit for a fork source's, else the environment's, else the default profile. A box takes one profile's logins, never a mix.",
 					},
 				},
 				"additionalProperties": false,

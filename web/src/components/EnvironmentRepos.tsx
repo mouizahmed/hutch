@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, errText, type Environment, type EnvironmentRepo } from "../lib/api";
-import { cleanPath, normalizeRepo, repoName, reposProblem, shortRepo, workspacePath } from "../lib/environments";
+import { cleanPath, remoteRepo, repoName, reposProblem, shortRepo, workspacePath } from "../lib/environments";
 import { RemoveButton } from "./Buttons";
 import { ModalFrame } from "./Modals";
 import { PixelPlus as Plus } from "./PixelIcons";
@@ -91,17 +91,16 @@ function AddRepoModal({
   onNotify: (msg: string) => void;
 }) {
   const github = useGitHubRepos();
-  const [custom, setCustom] = useState(false);
   const [repo, setRepo] = useState("");
   const [path, setPath] = useState<string | null>(null);
   const [ref, setRef] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { repos } = environment;
+  const id = remoteRepo(repo);
   // The first repository goes at /workspace.
-  const mount = path ?? (repos.length === 0 ? "" : repoName(repo));
-  const problem = repo.trim() ? reposProblem([...repos, { repo, path: mount }]) : "";
-  const useURL = custom || (!github.loading && !github.connected);
+  const mount = path ?? (repos.length === 0 ? "" : repoName(id));
+  const problem = id && reposProblem([...repos, { repo, path: mount }]);
 
   const submit = async (e: React.SyntheticEvent) => {
     e.preventDefault();
@@ -113,7 +112,7 @@ function AddRepoModal({
         path: cleanPath(mount),
         ...(ref.trim() ? { ref: ref.trim() } : {}),
       });
-      onNotify(`Added ${shortRepo(normalizeRepo(repo))}`);
+      onNotify(`Added ${shortRepo(id)}`);
       onClose();
       await onChanged();
     } catch (err) {
@@ -125,38 +124,31 @@ function AddRepoModal({
   return (
     <ModalFrame title="Add repository" onClose={onClose}>
       <form onSubmit={(e) => void submit(e)} className="space-y-3">
-        <div className="flex">
-          <RepoInput
-            label="Repository"
-            github={github}
-            custom={useURL}
-            exclude={repos}
-            value={repo}
-            onChange={(r) => {
-              setRepo(r);
-              setRef("");
-            }}
-          />
-        </div>
-        {github.connected && (
-          <button type="button" onClick={() => setCustom((c) => !c)} className="text-ui-meta text-ink-2 underline underline-offset-4 hover:text-ink">
-            {custom ? "Pick from GitHub" : "Use a URL"}
-          </button>
-        )}
+        <RepoInput
+          label="Repository"
+          github={github}
+          exclude={repos}
+          account={environment.github}
+          value={repo}
+          onChange={(r) => {
+            setRepo(r);
+            setRef("");
+          }}
+        />
         <label className="block">
           <span className="mb-1 block text-ui-meta text-ink-3">Folder</span>
           <FolderInput value={mount} onChange={setPath} />
         </label>
         <div>
           <span className="mb-1 block text-ui-meta text-ink-3">Branch</span>
-          <RefPicker key={normalizeRepo(repo)} ariaLabel="Branch" repo={normalizeRepo(repo)} account={environment.github} value={ref} onChange={setRef} />
+          <RefPicker key={id} ariaLabel="Branch" repo={id} account={environment.github} value={ref} onChange={setRef} />
         </div>
         {(problem || error) && <p role="alert" className="text-ui-meta text-err">{problem || error}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="ui-button-secondary px-4">
             Cancel
           </button>
-          <button type="submit" disabled={busy || !repo.trim() || !!problem} className="ui-button-primary border border-cta px-4 disabled:opacity-45">
+          <button type="submit" disabled={busy || !id || !!problem} className="ui-button-primary border border-cta px-4 disabled:opacity-45">
             {busy ? "Adding..." : "Add repository"}
           </button>
         </div>

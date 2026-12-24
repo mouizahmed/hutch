@@ -207,7 +207,7 @@ func environmentCreateCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&isolated, "isolated", false, "for untrusted code: no logins or accounts, and no network unless its hutch.toml says so")
 	cmd.Flags().StringVar(&image, "image", "", "image its template is built from")
 	cmd.Flags().StringVar(&profile, "profile", "", "credential profile its boxes take")
-	cmd.Flags().StringVar(&github, "github", "", "GitHub account its boxes use (default: one that can push)")
+	cmd.Flags().StringVar(&github, "github", "", "GitHub account its boxes use (default: the main one)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print as JSON")
 	return cmd
 }
