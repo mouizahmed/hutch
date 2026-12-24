@@ -524,7 +524,7 @@ cat -- "$p"`
 			RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 				start := time.Now()
 				var b api.Box
-				if err := rpc.Call(ctx, sess, method, api.IDParams{ID: args[0]}, &b); err != nil {
+				if err := rpc.CallOutput(ctx, sess, method, api.IDParams{ID: args[0]}, &b, os.Stderr, os.Stderr); err != nil {
 					return err
 				}
 				fmt.Printf("%s %s in %s\n", b.ID, b.State, time.Since(start).Round(time.Millisecond))
@@ -556,7 +556,7 @@ cat -- "$p"`
 				}
 				force = true
 			}
-			if err := rpc.Call(ctx, sess, api.BoxRm, api.RmParams{ID: args[0], Force: force}, nil); err != nil {
+			if err := rpc.CallOutput(ctx, sess, api.BoxRm, api.RmParams{ID: args[0], Force: force}, nil, os.Stderr, os.Stderr); err != nil {
 				return err
 			}
 			fmt.Println(args[0], "removed")

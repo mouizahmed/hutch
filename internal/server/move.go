@@ -9,6 +9,7 @@ import (
 	"log"
 	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/mouizahmed/hutch/internal/api"
@@ -54,6 +55,11 @@ const (
 // come back exited). A box that was awake is awake again afterwards.
 func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr io.Writer) (api.MoveResult, error) {
 	var r api.MoveResult
+	mctx, m, done, err := s.startMove(ctx, id)
+	if err != nil {
+		return r, err
+	}
+	defer done()
 	b, err := s.store.box(id)
 	if err != nil {
 		return r, err
@@ -76,50 +82,83 @@ func (s *Server) move(ctx context.Context, id string, o moveOpts, stdout, stderr
 	n := need{memMiB: b.MemMiB, vcpus: b.VCPUs, class: b.Class, avoid: src.id, asleep: !awake && o.mode != moveQueuedWake && o.mode != moveForWake, strict: o.mode == moveForWake}
 	var w *workerConn
 	var release func()
+	// Until the restore begins, whatever asks for the box cancels the move.
+	cancelled := func(err error) error {
+		if cause := context.Cause(mctx); cause != nil {
+			return fmt.Errorf("move of %s cancelled: %w; it is still on %s", id, cause, src.info.Name)
+		}
+		return err
+	}
 	if o.mode == moveQueued || o.mode == moveQueuedWake {
-		w, release, err = s.placeWait(ctx, n, o.to, id, stderr)
+		w, release, err = s.placeWait(mctx, n, o.to, id, stderr)
 	} else {
 		w, release, err = s.place(n, o.to)
 	}
 	if err != nil {
-		return r, err
+		return r, cancelled(err)
 	}
 	defer func() { release() }()
+	s.movesMu.Lock()
+	m.to = w.info.Name
+	s.movesMu.Unlock()
+	if mctx.Err() != nil {
+		return r, cancelled(nil)
+	}
 	if awake {
 		fmt.Fprintf(stdout, "Snapshotting %s...\n", id)
-		if b, err = s.callForBox(ctx, src, api.BoxSleep, api.IDParams{ID: id}); err != nil {
+		if b, err = s.callForBox(context.WithoutCancel(ctx), src, api.BoxSleep, api.IDParams{ID: id}); err != nil {
 			return r, err
 		}
 	}
 	fmt.Fprintf(stdout, "Waiting for snapshot %d to reach the bucket...\n", b.Generation)
-	if err := s.waitStored(ctx, store, b.Generation, 30*time.Minute); err != nil {
-		return r, err
+	if err := s.waitStored(mctx, store, b.Generation, 30*time.Minute); err != nil {
+		return r, cancelled(err)
 	}
-	s.hostEnvironment(ctx, w, store.Environment)
-	claimed, err := s.claim(ctx, id, store, store.Owner, b.Generation, w.id)
+	s.hostEnvironment(mctx, w, store.Environment)
+	claimed, err := s.claim(mctx, id, store, store.Owner, b.Generation, w.id)
 	if err != nil {
-		return r, err
+		return r, cancelled(err)
+	}
+	s.movesMu.Lock()
+	m.restoring = mctx.Err() == nil
+	restoring := m.restoring
+	s.movesMu.Unlock()
+	// From here the move runs to its end, whoever gives up on it.
+	ctx = context.WithoutCancel(ctx)
+	if !restoring {
+		s.unclaim(ctx, claimed, b.Generation)
+		return r, cancelled(nil)
 	}
 	fmt.Fprintf(stdout, "Restoring on %s...\n", w.info.Name)
 	nb, err := s.callForBox(ctx, w, api.BoxRestore, api.RestoreParams{ID: id, Store: *claimed, Generation: b.Generation})
 	if err != nil {
-		s.unclaim(context.WithoutCancel(ctx), claimed, b.Generation)
+		s.abandonClaim(ctx, w, id, claimed, b.Generation, err)
 		return r, fmt.Errorf("restore on %s: %w (the box is still on %s)", w.info.Name, err, src.info.Name)
+	}
+	// Recorded first: a stop before the old copy is removed leaves it known.
+	if err := s.store.putMovedCopy(id, src.id, store.Owner, b.Generation); err != nil {
+		return r, err
 	}
 	if err := s.commitClaim(id, claimed); err != nil {
 		return r, err
 	}
 	if err := rpc.Call(ctx, src.sess, api.BoxRm, api.IDParams{ID: id}, nil); err != nil {
-		fmt.Fprintf(stderr, "warning: removing the old copy on %s: %v (it's kept asleep as %s-returned when that machine reconnects)\n", src.info.Name, err, id)
+		fmt.Fprintf(stderr, "warning: removing the old copy on %s: %v (it's removed when that machine reconnects)\n", src.info.Name, err)
+	} else if err := s.store.dropMovedCopy(id, src.id); err != nil {
+		log.Printf("move %s: %v", id, err)
 	}
 	r = api.MoveResult{From: src.info.Name, To: w.info.Name, Kind: "warm"}
 	if nb.State == api.BoxArchived {
 		r.Kind = "cold"
 	}
 	s.store.event(id, "moved", fmt.Sprintf("%s move from %s to %s", r.Kind, r.From, r.To))
-	if awake || o.mode == moveQueuedWake {
+	s.movesMu.Lock()
+	stopped := m.stopped
+	s.movesMu.Unlock()
+	if (awake || o.mode == moveQueuedWake) && !errors.Is(stopped, errSlept) && !errors.Is(stopped, errRemoved) {
 		release()
 		release = func() {}
+		done()
 		// The wake sends the box's network policy first.
 		if _, err := s.awake(ctx, id); err != nil {
 			return r, fmt.Errorf("moved, but waking failed: %w", err)
@@ -234,6 +273,17 @@ func (s *Server) drain(ctx context.Context, w api.Worker, out *rpc.Out) (err err
 		if b.Worker != w.ID {
 			continue
 		}
+		if b.Kind == api.BoxWork {
+			// A move under way may take it off this worker.
+			s.waitMove(b.ID, stdout)()
+			now, err := s.store.box(b.ID)
+			if rpc.KindOf(err) == rpc.NotFound || err == nil && now.Worker != w.ID {
+				continue
+			} else if err != nil {
+				return err
+			}
+			b = now
+		}
 		stop := func(why string) error {
 			return fmt.Errorf("%s %s, so %s isn't removed; it takes new boxes again", b.ID, why, w.Name)
 		}
@@ -276,6 +326,9 @@ func (s *Server) boxResize(ctx context.Context, params json.RawMessage, out *rpc
 		return nil, err
 	}
 	stdout, stderr := out.Writers()
+	// Held until the size is changed; the move or wake that follows takes it.
+	unlock := sync.OnceFunc(s.waitMove(p.ID, stderr))
+	defer unlock()
 	b, err := s.store.box(p.ID)
 	if err != nil {
 		return nil, err
@@ -308,6 +361,7 @@ func (s *Server) boxResize(ctx context.Context, params json.RawMessage, out *rpc
 	if err != nil {
 		return nil, err
 	}
+	unlock()
 	s.store.event(p.ID, "resized", fmt.Sprintf("%d vCPU, %s", nb.VCPUs, mib(nb.MemMiB)))
 	fmt.Fprintf(stdout, "%s is now %d vCPU, %s.\n", p.ID, nb.VCPUs, mib(nb.MemMiB))
 	if !awake {

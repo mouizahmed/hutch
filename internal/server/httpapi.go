@@ -924,7 +924,7 @@ func (s *Server) httpWakeBox(w http.ResponseWriter, r *http.Request, _ *api.APIT
 
 func (s *Server) sleepBoxByID(ctx context.Context, id string) (api.Box, error) {
 	raw, _ := json.Marshal(api.IDParams{ID: id})
-	res, err := s.onBoxWorker(api.BoxSleep)(ctx, raw, nil)
+	res, err := s.boxSleep(ctx, raw, nil)
 	if err != nil {
 		return api.Box{}, err
 	}

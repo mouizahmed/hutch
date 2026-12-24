@@ -160,6 +160,14 @@ CREATE TABLE IF NOT EXISTS claims (
 	created TIMESTAMP NOT NULL,
 	PRIMARY KEY (prefix, owner)
 );
+-- A moved box's old copy, until its machine has removed it.
+CREATE TABLE IF NOT EXISTS moved_copies (
+	box        TEXT NOT NULL,
+	worker     TEXT NOT NULL,
+	owner      TEXT NOT NULL,
+	generation INTEGER NOT NULL,
+	PRIMARY KEY (box, worker)
+);
 CREATE TABLE IF NOT EXISTS box_git (
 	box_id TEXT PRIMARY KEY REFERENCES boxes(id) ON DELETE CASCADE,
 	branch TEXT NOT NULL,
@@ -869,6 +877,24 @@ func (c claimRow) key() string { return c.prefix + " " + c.owner }
 func (s *store) putClaim(c claimRow) error {
 	_, err := s.exec(`INSERT INTO claims (prefix, owner, box, gen, worker, created) VALUES (?, ?, ?, ?, ?, ?)`,
 		c.prefix, c.owner, c.box, c.gen, c.worker, time.Now().UTC())
+	return err
+}
+
+func (s *store) putMovedCopy(box, worker, owner string, gen int) error {
+	_, err := s.exec(`INSERT OR REPLACE INTO moved_copies (box, worker, owner, generation) VALUES (?, ?, ?, ?)`, box, worker, owner, gen)
+	return err
+}
+
+// movedCopy reports whether worker's copy of box, as it was moved, is one a
+// move left there.
+func (s *store) movedCopy(box, worker, owner string, gen int) bool {
+	var n int
+	err := s.db.QueryRow(`SELECT count(*) FROM moved_copies WHERE box = ? AND worker = ? AND owner = ? AND generation = ?`, box, worker, owner, gen).Scan(&n)
+	return err == nil && n > 0
+}
+
+func (s *store) dropMovedCopy(box, worker string) error {
+	_, err := s.exec(`DELETE FROM moved_copies WHERE box = ? AND worker = ?`, box, worker)
 	return err
 }
 

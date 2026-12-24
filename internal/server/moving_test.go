@@ -1,0 +1,325 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/mouizahmed/hutch/internal/api"
+	"github.com/mouizahmed/hutch/internal/bucket"
+	"github.com/mouizahmed/hutch/internal/rpc"
+)
+
+// movingFixture is box x, asleep on w-src with snapshot 3 in the bucket, and a
+// destination w-dst whose restores wait to be released. calls lists what the
+// two machines were asked, as "src:box.rm".
+type movingFixture struct {
+	t         *testing.T
+	s         *Server
+	mem       *bucket.Mem
+	store     *api.Store
+	mu        sync.Mutex
+	calls     []string
+	restoring chan struct{} // gets a value when a restore begins
+	release   chan struct{} // closed to let restores finish
+	moved     chan error
+}
+
+func newMovingFixture(t *testing.T) *movingFixture {
+	t.Helper()
+	s, err := New(Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &movingFixture{t: t, s: s, mem: bucket.NewMem(), restoring: make(chan struct{}, 1), release: make(chan struct{}), moved: make(chan error, 1)}
+	s.vault.Store(&vault{bucket: f.mem})
+	machine := func(name string) {
+		box := func(method string, state api.BoxState) rpc.Handler {
+			return func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+				var p api.RestoreParams
+				json.Unmarshal(raw, &p)
+				f.mu.Lock()
+				f.calls = append(f.calls, name+":"+method)
+				f.mu.Unlock()
+				if method == api.BoxRestore {
+					f.restoring <- struct{}{}
+					<-f.release
+				}
+				gen := 3
+				if b, err := s.store.box(p.ID); err == nil {
+					gen = b.Generation
+				}
+				return api.Box{ID: p.ID, State: state, Generation: gen, VCPUs: 2, MemMiB: 4096, Class: "intel", Created: time.Now()}, nil
+			}
+		}
+		serveWorker(t, s, "w-"+name, api.Worker{Name: name, Class: "intel", CPUs: 8, MemMiB: 16384}, rpc.Mux{
+			api.BoxRm: box(api.BoxRm, ""), api.BoxRestore: box(api.BoxRestore, api.BoxAsleep),
+			api.BoxWake: box(api.BoxWake, api.BoxRunning), api.BoxSleep: box(api.BoxSleep, api.BoxAsleep),
+			api.BoxResize: box(api.BoxResize, api.BoxAsleep),
+		})
+	}
+	machine("src")
+	machine("dst")
+	f.store = storedBox(t, s, f.mem, "x", "w-src", 3)
+	return f
+}
+
+// move starts moving x to dst.
+func (f *movingFixture) move() {
+	go func() {
+		_, err := f.s.move(f.t.Context(), "x", moveOpts{to: "dst"}, io.Discard, io.Discard)
+		f.moved <- err
+	}()
+}
+
+// awaitingUpload starts a move of x whose newest snapshot isn't in the bucket.
+func (f *movingFixture) awaitingUpload() {
+	f.t.Helper()
+	b, _ := f.s.store.box("x")
+	b.Generation = 4
+	if err := f.s.store.putBox(b); err != nil {
+		f.t.Fatal(err)
+	}
+	f.move()
+	eventually(f.t, "the move didn't start", func() bool {
+		f.s.movesMu.Lock()
+		defer f.s.movesMu.Unlock()
+		return f.s.moves["x"] != nil && f.s.moves["x"].to == "dst"
+	})
+}
+
+func (f *movingFixture) call(h rpc.Handler, params any) error {
+	raw, _ := json.Marshal(params)
+	_, err := h(f.t.Context(), raw, nil)
+	return err
+}
+
+func (f *movingFixture) asked(call string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.calls {
+		if c == call {
+			return true
+		}
+	}
+	return false
+}
+
+// Until its restore begins, a wake, a sleep or a removal cancels a move, and
+// the box stays where it was.
+func TestCommandsCancelAWaitingMove(t *testing.T) {
+	x := api.IDParams{ID: "x"}
+	for name, test := range map[string]struct {
+		run func(f *movingFixture) error
+		why error
+	}{
+		"wake":   {func(f *movingFixture) error { return f.call(f.s.boxWake, x) }, errWoken},
+		"sleep":  {func(f *movingFixture) error { return f.call(f.s.boxSleep, x) }, errSlept},
+		"remove": {func(f *movingFixture) error { return f.call(f.s.boxRm, api.RmParams{ID: "x", Force: true}) }, errRemoved},
+		"expiry": {func(f *movingFixture) error {
+			if err := f.s.store.setBoxExpiry("x", time.Now().Add(-time.Second)); err != nil {
+				return err
+			}
+			f.s.removeExpired(f.t.Context())
+			return nil
+		}, errRemoved},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newMovingFixture(t)
+			f.awaitingUpload()
+			if err := test.run(f); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-f.moved; err == nil || !strings.Contains(err.Error(), "cancelled: "+test.why.Error()) {
+				t.Fatalf("move: %v", err)
+			}
+			if f.asked("dst:"+api.BoxRestore) || claimRows(t, f.s) != 0 {
+				t.Fatalf("a cancelled move reached the destination: %v", f.calls)
+			}
+			b, err := f.s.store.box("x")
+			if errors.Is(test.why, errRemoved) {
+				if rpc.KindOf(err) != rpc.NotFound || !f.asked("src:"+api.BoxRm) || hasManifest(t, f.mem, f.store, "", 3) {
+					t.Fatalf("after removing: %+v, %v, %v", b, err, f.calls)
+				}
+				return
+			}
+			want := api.BoxAsleep
+			if errors.Is(test.why, errWoken) {
+				want = api.BoxRunning
+			}
+			if err != nil || b.Worker != "w-src" || b.State != want {
+				t.Fatalf("the box: %+v, %v", b, err)
+			}
+		})
+	}
+}
+
+// A move that has begun restoring runs to its end; what asked for the box then
+// acts on it where it arrived.
+func TestCommandsWaitForARestoringMove(t *testing.T) {
+	x := api.IDParams{ID: "x"}
+	for name, test := range map[string]struct {
+		run   func(f *movingFixture) error
+		check func(f *movingFixture, b api.Box, err error) bool
+	}{
+		"wake": {
+			func(f *movingFixture) error { return f.call(f.s.boxWake, x) },
+			func(f *movingFixture, b api.Box, _ error) bool {
+				return b.Worker == "w-dst" && b.State == api.BoxRunning && !f.asked("src:"+api.BoxWake)
+			},
+		},
+		"sleep": {
+			func(f *movingFixture) error { return f.call(f.s.boxSleep, x) },
+			func(f *movingFixture, b api.Box, _ error) bool {
+				return b.Worker == "w-dst" && b.State == api.BoxAsleep && !f.asked("dst:"+api.BoxWake)
+			},
+		},
+		"remove": {
+			func(f *movingFixture) error { return f.call(f.s.boxRm, api.RmParams{ID: "x", Force: true}) },
+			func(f *movingFixture, _ api.Box, err error) bool {
+				objs, _ := f.mem.List(context.Background(), f.store.Prefix+"/")
+				return rpc.KindOf(err) == rpc.NotFound && f.asked("dst:"+api.BoxRm) && f.asked("src:"+api.BoxRm) && len(objs) == 0
+			},
+		},
+		"resize": {
+			func(f *movingFixture) error {
+				return f.call(f.s.boxResize, api.ResizeParams{ID: "x", MemMiB: 8192})
+			},
+			func(f *movingFixture, _ api.Box, _ error) bool {
+				return f.asked("dst:"+api.BoxResize) && !f.asked("src:"+api.BoxResize)
+			},
+		},
+		"drain": {
+			func(f *movingFixture) error {
+				return f.s.drain(f.t.Context(), api.Worker{ID: "w-src", Name: "src"}, nil)
+			},
+			func(f *movingFixture, b api.Box, _ error) bool {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				return b.Worker == "w-dst" && len(f.restoring) == 0
+			},
+		},
+		"copy": {
+			func(f *movingFixture) error { f.s.waitMove("x", io.Discard)(); return nil },
+			func(_ *movingFixture, b api.Box, _ error) bool { return b.Worker == "w-dst" },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newMovingFixture(t)
+			f.move()
+			<-f.restoring
+			done := make(chan error, 1)
+			go func() { done <- test.run(f) }()
+			select {
+			case err := <-done:
+				t.Fatalf("didn't wait for the move: %v", err)
+			case <-time.After(100 * time.Millisecond):
+			}
+			if _, err := f.s.move(t.Context(), "x", moveOpts{to: "dst"}, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "already moving to dst") {
+				t.Fatalf("a second move: %v", err)
+			}
+			var said strings.Builder
+			f.s.tellMoving("x", &said)
+			if !strings.Contains(said.String(), "moving to dst") {
+				t.Fatalf("the caller is told %q", said.String())
+			}
+			close(f.release)
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if err := <-f.moved; err != nil {
+				t.Fatal(err)
+			}
+			b, err := f.s.store.box("x")
+			if !test.check(f, b, err) {
+				t.Fatalf("after: %+v, %v, %v", b, err, f.calls)
+			}
+		})
+	}
+}
+
+// What a hutchd stopped mid-move left is settled as machines reconnect: one
+// copy stays, and never an older one over a box used since.
+func TestInterruptedMoveLeavesOneCopy(t *testing.T) {
+	copyOf := func(owner string, gen int) []api.Box {
+		return []api.Box{{ID: "x", State: api.BoxAsleep, Owner: owner, Environment: "p", UID: "b-x", Generation: gen}}
+	}
+	removes := func(f *movingFixture, id string, boxes []api.Box) (kept []api.Box) {
+		f.s.mu.Lock()
+		w := f.s.workers[id]
+		w.info.Boxes = boxes
+		f.s.mu.Unlock()
+		kept, _ = f.s.reconcile(f.t.Context(), w, boxes)
+		return kept
+	}
+	claim := func(f *movingFixture) *api.Store {
+		claimed, err := f.s.claim(f.t.Context(), "x", f.store, "", 3, "w-dst")
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		f.s.claiming.Delete(claimRow{prefix: claimed.Prefix, owner: claimed.Owner}.key()) // the hutchd that made it stopped
+		return claimed
+	}
+
+	t.Run("finished when the source was not used", func(t *testing.T) {
+		f := newMovingFixture(t)
+		claimed := claim(f)
+		if kept := removes(f, "w-dst", copyOf(claimed.Owner, 3)); len(kept) != 1 {
+			t.Fatalf("kept %+v", kept)
+		}
+		if b, _ := f.s.store.box("x"); b.Owner != claimed.Owner || !f.asked("src:"+api.BoxRm) {
+			t.Fatalf("the box %+v, %v", b, f.calls)
+		}
+	})
+	t.Run("dropped when the source was used", func(t *testing.T) {
+		f := newMovingFixture(t)
+		claimed := claim(f)
+		b, _ := f.s.store.box("x")
+		b.Generation = 4
+		if err := f.s.store.putBox(b); err != nil {
+			t.Fatal(err)
+		}
+		if kept := removes(f, "w-dst", copyOf(claimed.Owner, 3)); len(kept) != 0 {
+			t.Fatalf("kept %+v", kept)
+		}
+		if !f.asked("dst:"+api.BoxRm) || f.asked("src:"+api.BoxRm) || claimRows(t, f.s) != 0 {
+			t.Fatalf("calls %v", f.calls)
+		}
+		if hasManifest(t, f.mem, f.store, claimed.Owner, 3) {
+			t.Fatal("the dropped copy's snapshot stayed")
+		}
+	})
+	t.Run("old copy removed after a recorded move", func(t *testing.T) {
+		f := newMovingFixture(t)
+		claimed := claim(f)
+		if err := f.s.store.putMovedCopy("x", "w-src", "", 3); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.s.commitClaim("x", claimed); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := f.s.store.box("x")
+		b.Worker = "w-dst"
+		if err := f.s.store.putBox(b); err != nil {
+			t.Fatal(err)
+		}
+		if kept := removes(f, "w-src", copyOf("", 3)); len(kept) != 0 || !f.asked("src:"+api.BoxRm) {
+			t.Fatalf("kept %+v, %v", kept, f.calls)
+		}
+	})
+	t.Run("removal takes the destination's copy", func(t *testing.T) {
+		f := newMovingFixture(t)
+		claim(f)
+		if err := f.call(f.s.boxRm, api.RmParams{ID: "x", Force: true}); err != nil {
+			t.Fatal(err)
+		}
+		if !f.asked("dst:" + api.BoxRm) {
+			t.Fatalf("calls %v", f.calls)
+		}
+	})
+}
