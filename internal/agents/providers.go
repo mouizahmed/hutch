@@ -38,11 +38,6 @@ var builtinProviders = map[string]BuiltinProvider{
 			"openai":    "https://openrouter.ai/api/v1",
 		},
 	},
-	"xai": {
-		Label: "xAI", Hosts: []string{"api.x.ai"},
-		KeyURL: "https://console.x.ai/", KeyEnv: "XAI_API_KEY",
-		Endpoints: map[string]string{"openai": "https://api.x.ai/v1"},
-	},
 	"deepseek": {
 		Label: "DeepSeek", Hosts: []string{"api.deepseek.com"},
 		KeyURL: "https://platform.deepseek.com/api_keys", KeyEnv: "DEEPSEEK_API_KEY",

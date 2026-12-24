@@ -22,7 +22,6 @@ The machine performs sign-in and seals credentials. Granted boxes receive placeh
 | `deepseek` | OpenCode, pi | Claude |
 | `openrouter` | OpenCode, pi | Claude, Codex |
 | `vercel` (AI Gateway) | OpenCode | Claude, Codex, pi |
-| `xai` | OpenCode, pi | Codex |
 
 Native agents use their provider integration; endpoint agents use a compatible protocol and the provider's API key. Subscription sign-ins are restricted to the agents above, even when another agent can use the provider's endpoint.
 
