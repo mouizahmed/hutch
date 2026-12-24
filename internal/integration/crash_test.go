@@ -145,7 +145,6 @@ func TestCrashPoints(t *testing.T) {
 				t.Fatal(err)
 			}
 			version := env.Slug + "-v2"
-			cleanupBox(t, version)
 			publish := func() error { _, err := s.cli("template", "snapshot", "--env", env.Slug); return err }
 			path := boxesDir + version + p.file
 			if p.file == "" {
@@ -174,7 +173,7 @@ func TestCrashPoints(t *testing.T) {
 			j.report(t, "publish/"+p.step, err)
 		})
 	}
-	// Deleting: killed part way through the box's folder.
+	// Deleting: killed once its VM is stopped, as its folder is about to go.
 	box := "crash-delete-" + s.nonce
 	cleanupBox(t, box)
 	create := making(box, map[string]any{"environment": e.ID}, "/v1/boxes")
@@ -182,7 +181,7 @@ func TestCrashPoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	remove := func() error { return s.v1("DELETE", "/v1/boxes/"+box+"?force=true", nil, nil) }
-	if err := killAt(t, boxesDir+box+"/rootfs.ext4", remove); err != nil {
+	if err := killAt(t, boxesDir+box, remove); err != nil {
 		t.Fatal(err)
 	}
 	err := func() error {
@@ -200,7 +199,7 @@ func TestCrashPoints(t *testing.T) {
 		}
 		return nil
 	}()
-	j.report(t, "delete/part-removed", err)
+	j.report(t, "delete/folder-going", err)
 	j.finish(t)
 }
 

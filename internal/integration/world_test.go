@@ -140,7 +140,7 @@ func (s *suite) publishedEnvironment(name string) *world {
 	// Everything below is newer than the version.
 	w.secretNow = suiteSecretNow
 	w.env.secret(".env.local", w.secretNow)
-	w.env.recipe("hutch.toml", "[size]\ncpu = 1\nmemory = \"1G\"\n[disk]\nsize = \"10G\"\n[network]\negress = \"allowlist\"\ndomains = [\"example.com\", \"github.com\"]\n")
+	w.env.recipe("hutch.toml", "[size]\ncpu = 1\nmemory = \"1G\"\n[disk]\nsize = \"10G\"\n[network]\negress = \"allowlist\"\ndomains = [\"registry.npmjs.org\", \"github.com\"]\n")
 	w.configNow = w.configVersion()
 	return w
 }
@@ -343,8 +343,12 @@ func (w *world) check(m made, phase string) map[string]error {
 	if slices.Contains(m.props, "size") {
 		got["size"] = nil
 		cpus, mem := atoi(seen["cpus"]), atoi(seen["mem"])
+		visible := wn.vcpus
+		if os.Getenv("HUTCH_TEST_BACKEND") == "gvisor" {
+			visible = max(visible, 2) // gVisor shows no fewer, and holds it to its quota
+		}
 		// The kernel keeps some memory to itself.
-		if cpus != wn.vcpus || mem > wn.mem || mem < wn.mem-200 || box.VCPUs != wn.vcpus || box.MemMiB != wn.mem {
+		if cpus != visible || mem > wn.mem || mem < wn.mem-200 || box.VCPUs != wn.vcpus || box.MemMiB != wn.mem {
 			got["size"] = fmt.Errorf("has %d vCPUs and %d MiB (reported %d and %d), want %d and %d", cpus, mem, box.VCPUs, box.MemMiB, wn.vcpus, wn.mem)
 		}
 	}
@@ -657,6 +661,7 @@ func (w *world) makeBox(y way, n int) (made, error) {
 	cleanupBox(w.t, m.id)
 	err := y.make(w, m.id, source)
 	if w.ran != "" {
+		m.want.oncreate = strings.Replace(m.want.oncreate, m.id, w.ran, 1)
 		m.id = w.ran
 		if m.want.branch != "" {
 			m.want.branch = "hutch/" + m.id

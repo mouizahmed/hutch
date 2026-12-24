@@ -34,7 +34,11 @@ git merge -q theirs || true
 				toml = "base = \"" + c.base + "\"\n" + toml
 			}
 			e := s.environment("git-"+c.name, map[string]string{"hutch.toml": toml, "verify.sh": c.verify})
-			e.mustPublish(c.ref)
+			// A publish fetches origin too, so what a box would fail at can stop it.
+			if out, err := e.publish(c.ref); err != nil {
+				j.report(t, c.name, errorf("%v\n%s", err, tail(out)))
+				return
+			}
 			box := "git-" + c.name + "-" + s.nonce
 			cleanupBox(t, box)
 			// The CLI, which is the one that sends the base branch today.

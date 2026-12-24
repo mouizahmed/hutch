@@ -344,7 +344,7 @@ func TestRequestedNetwork(t *testing.T) {
 	j := s.judge("requested")
 	setConfig(t, "user", `agents = ["claude"]`)
 	for _, c := range []struct{ name, user, asks string }{
-		{"deny-asks-allowlist", "deny", "[network]\negress = \"allowlist\"\ndomains = [\"example.com\", \"github.com\"]\n"},
+		{"deny-asks-allowlist", "deny", "[network]\negress = \"allowlist\"\ndomains = [\"registry.npmjs.org\", \"github.com\"]\n"},
 		{"allowlist-asks-deny", "allowlist", "[network]\negress = \"deny\"\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -444,7 +444,7 @@ func TestBuildSettings(t *testing.T) {
 	}
 	// Two published images, with and without sudo, which Hutch's own setup calls.
 	for name, c := range map[string]struct{ image, check, want string }{
-		"image":              {"mcr.microsoft.com/devcontainers/base:trixie", `. /etc/os-release; echo $VERSION_CODENAME`, "trixie"},
+		"image":              {"alpine:3.22", `. /etc/os-release; echo $ID`, "alpine"},
 		"image-without-sudo": {"buildpack-deps:trixie-scm", `. /etc/os-release; echo $VERSION_CODENAME`, "trixie"},
 	} {
 		sub(name, func(t *testing.T) error {
@@ -525,7 +525,7 @@ func TestRefusals(t *testing.T) {
 	// Naming domains alone doesn't open a blocked source's copy.
 	box := name("domains")
 	cleanupBox(t, box)
-	status, _, err := s.request("POST", "/v1/boxes/"+source+"/fork", map[string]any{"name": box, "domains": []string{"example.com"}})
+	status, _, err := s.request("POST", "/v1/boxes/"+source+"/fork", map[string]any{"name": box, "domains": []string{allowedDomain}})
 	if err == nil && status < 300 {
 		var got string
 		if got, err = traffic(box, netDeny); err == nil && got != netDeny {

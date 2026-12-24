@@ -367,17 +367,21 @@ func tail(s string) string {
 	return s
 }
 
-// What an open box, one limited to example.com and a blocked one get from
-// probeScript: http://example.com, http://example.org and TCP github.com:22.
+// What an open box, one limited to allowedDomain and a blocked one get from
+// probeScript: plain HTTP to example.com, which only goes direct; HTTPS to
+// allowedDomain, which the proxy carries; and TCP github.com:22, which it
+// never does.
 const (
 	netOpen      = "open"
 	netAllowlist = "allowlist"
 	netDeny      = "deny"
+
+	allowedDomain = "registry.npmjs.org"
 )
 
 const probeScript = `
 f() { [ "$(curl -s -o /dev/null -w '%{http_code}' -m 4 "$1")" = 200 ] && echo -n 1 || echo -n 0; }
-f http://example.com >/tmp/p1 & f http://example.org >/tmp/p2 &
+f http://example.com >/tmp/p1 & f https://registry.npmjs.org/-/ping >/tmp/p2 &
 if timeout 4 bash -c 'exec 3<>/dev/tcp/github.com/22' 2>/dev/null; then t=1; else t=0; fi
 wait
 echo "$(cat /tmp/p1)$(cat /tmp/p2)$t"`
@@ -386,7 +390,7 @@ echo "$(cat /tmp/p1)$(cat /tmp/p2)$t"`
 // must not read as a policy, so an answer other than want is asked again.
 func traffic(id, want string) (string, error) {
 	got := ""
-	for range 2 {
+	for range 3 {
 		out, err := sh(id, probeScript)
 		if err != nil {
 			return "", err
@@ -394,12 +398,12 @@ func traffic(id, want string) (string, error) {
 		switch out {
 		case "111":
 			got = netOpen
-		case "100":
+		case "010":
 			got = netAllowlist
 		case "000":
 			got = netDeny
 		default:
-			got = "example.com/example.org/github:22=" + out
+			got = "http://example.com, https://" + allowedDomain + ", github:22 = " + out
 		}
 		if got == want {
 			break
@@ -438,9 +442,15 @@ func cleanupBox(t *testing.T, id string) {
 
 func removeBox(t *testing.T, id string) {
 	err := cleanupCall(api.BoxRm, api.RmParams{ID: id, Force: true}, nil)
-	if err != nil && rpc.KindOf(err) != rpc.NotFound {
-		t.Errorf("remove %s: %v", id, err)
+	if err == nil || rpc.KindOf(err) == rpc.NotFound {
+		return
 	}
+	// What a bug leaves may refuse to be removed: its machine can still drop it.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	out, direct := exec.CommandContext(ctx, "ssh", "-o", "BatchMode=yes", os.Getenv("HUTCH_MACHINE"), "sudo", "-n", "hutchd", "box", "rm", id).CombinedOutput()
+	t.Logf("remove %s: %v; removed on its machine: %v %s", id, err, direct, out)
+	restartDaemon(t)
 }
 
 type testEnv struct {

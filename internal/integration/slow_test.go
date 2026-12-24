@@ -49,15 +49,22 @@ func TestIdleAndLifetime(t *testing.T) {
 			return s.tool(tool, args)
 		}
 	}
+	// A copy of a box that is just falling asleep fails, which isn't what this
+	// checks: the source is used first, so it is awake.
+	source := ""
 	add := func(way string, make func(string) error) {
+		if source != "" {
+			if _, err := sh(source, "true"); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if box := create(way, "", make); box != "" {
 			boxes[way] = box
 		}
 	}
 
 	add("template/cli", cli("new", "--env", e.Slug, "--cmd", "sleep 600"))
-	source := boxes["template/cli"]
-	if source == "" {
+	if source = boxes["template/cli"]; source == "" {
 		t.Fatal("no source to copy")
 	}
 	s.must("POST", "/v1/boxes/"+source+"/snapshot", nil, nil)
@@ -79,35 +86,36 @@ func TestIdleAndLifetime(t *testing.T) {
 	expiring := map[string]string{}
 	lasting := map[string]string{}
 	ttlSource := create("source", "-ttl", v1("/v1/boxes", "id", map[string]any{"environment": e.ID, "ttl": "3m"}))
+	if ttlSource == "" {
+		t.Fatal("no source with a lifetime")
+	}
+	s.must("POST", "/v1/boxes/"+ttlSource+"/snapshot", nil, nil)
+	for way, make := range map[string]func(string) error{
+		"fork/v1":  v1("/v1/boxes/"+ttlSource+"/fork", "name", map[string]any{}),
+		"fork/cli": cli("fork", ttlSource),
+		"fork/mcp": mcp("hutch_fork_box", "name", map[string]any{"box": ttlSource}),
+		"from/v1":  v1("/v1/boxes", "id", map[string]any{"from": ttlSource}),
+		"from/cli": cli("new", "--from", ttlSource, "--cmd", "sleep 600"),
+		"work/v1":  v1("/v1/boxes", "id", map[string]any{"from_box": ttlSource}),
+	} {
+		if box := create(way, "-ttl-copy", make); box != "" {
+			lasting[way] = box
+		}
+	}
+
 	for way, make := range map[string]func(string) error{
 		"template/v1":  v1("/v1/boxes", "id", map[string]any{"environment": e.ID, "ttl": "2m"}),
 		"template/cli": cli("new", "--env", e.Slug, "--cmd", "sleep 600", "--ttl", "2m"),
 		"template/mcp": mcp("hutch_create_box", "id", map[string]any{"environment": e.Slug, "ttl": "2m"}),
 		"image/v1":     v1("/v1/boxes", "id", map[string]any{"image": "base", "vcpus": 1, "mem_mib": 1024, "ttl": "2m"}),
-		"fork/v1":      v1("/v1/boxes/"+source+"/fork", "name", map[string]any{"ttl": "2m"}),
-		"fork/cli":     cli("fork", source, "--ttl", "2m"),
-		"fork/mcp":     mcp("hutch_fork_box", "name", map[string]any{"box": source, "ttl": "2m"}),
+		"fork/v1":      v1("/v1/boxes/"+ttlSource+"/fork", "name", map[string]any{"ttl": "2m"}),
+		"fork/cli":     cli("fork", ttlSource, "--ttl", "2m"),
+		"fork/mcp":     mcp("hutch_fork_box", "name", map[string]any{"box": ttlSource, "ttl": "2m"}),
 	} {
 		if box := create(way, "-ttl", make); box != "" {
 			expiring[way] = box
 		}
 	}
-	if ttlSource != "" {
-		s.must("POST", "/v1/boxes/"+ttlSource+"/snapshot", nil, nil)
-		for way, make := range map[string]func(string) error{
-			"fork/v1":  v1("/v1/boxes/"+ttlSource+"/fork", "name", map[string]any{}),
-			"fork/cli": cli("fork", ttlSource),
-			"fork/mcp": mcp("hutch_fork_box", "name", map[string]any{"box": ttlSource}),
-			"from/v1":  v1("/v1/boxes", "id", map[string]any{"from": ttlSource}),
-			"from/cli": cli("new", "--from", ttlSource, "--cmd", "sleep 600"),
-			"work/v1":  v1("/v1/boxes", "id", map[string]any{"from_box": ttlSource}),
-		} {
-			if box := create(way, "-ttl-copy", make); box != "" {
-				lasting[way] = box
-			}
-		}
-	}
-
 	asleep := func() map[string]bool {
 		out := map[string]bool{}
 		deadline := time.Now().Add(4 * time.Minute)
