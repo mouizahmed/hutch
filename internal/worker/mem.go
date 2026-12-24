@@ -96,7 +96,7 @@ func prefetch(path string) error {
 // data regions are the pages the VM wrote since its last snapshot. Each memBlock
 // holding any is rewritten whole (see memBlock). Zero pages become holes, so mem
 // stays sparse without rescanning all of it. When mem is the diff itself (the
-// first snapshot after a cold boot), only holes are punched.
+// first snapshot after a cold boot, or a full one), only holes are punched.
 func applyDiff(mem, diff string) error {
 	d, err := os.Open(diff)
 	if err != nil {

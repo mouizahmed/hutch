@@ -123,6 +123,7 @@ type microVM struct{ w *Worker }
 
 func (r microVM) coldStart(ctx context.Context, b *Box) error {
 	w := r.w
+	b.Fresh = true
 	return w.start(ctx, b, map[string]string{
 		jailKernel: w.kernelPath(),
 		jailRootfs: filepath.Join(w.boxDir(b.ID), "rootfs.ext4"),

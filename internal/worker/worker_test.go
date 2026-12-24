@@ -187,9 +187,20 @@ func TestForceStopNoSnapshotMarksFailed(t *testing.T) {
 // TestSnapshotGenClearsBaseMemOnPostSnapshotFailure verifies that if snapshotGen
 // fails after Firecracker creates a diff snapshot (resetting its dirty-page bitmap),
 // b.BaseMem is cleared and persisted so the next snapshot requests a Full snapshot.
+// So is b.Fresh, which lets the first snapshot after a boot be a diff (HUTCH-351).
 // The record must say so before Firecracker is asked, so a hutchd killed at any
 // later point leaves it that way (HUTCH-325).
 func TestSnapshotGenClearsBaseMemOnPostSnapshotFailure(t *testing.T) {
+	t.Run("restored", func(t *testing.T) {
+		// A missing base makes cloning it fail after m.snapshot succeeds.
+		testFailedSnapshot(t, Box{BaseMem: "/nonexistent/base.mem"})
+	})
+	// Here it's cloning the disk, which isn't there either.
+	t.Run("freshly booted", func(t *testing.T) { testFailedSnapshot(t, Box{Fresh: true}) })
+}
+
+func testFailedSnapshot(t *testing.T, start Box) {
+	t.Helper()
 	root, err := os.MkdirTemp("", "hw-*")
 	if err != nil {
 		t.Fatal(err)
@@ -234,8 +245,8 @@ func TestSnapshotGenClearsBaseMemOnPostSnapshotFailure(t *testing.T) {
 			var body map[string]string
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			snapTypes = append(snapTypes, body["snapshot_type"])
-			if saved, err := w.Get(id); err != nil || saved.BaseMem != "" {
-				t.Errorf("asked for a snapshot with the record at %+v, %v; want no base_mem", saved, err)
+			if saved, err := w.Get(id); err != nil || saved.BaseMem != "" || saved.Fresh {
+				t.Errorf("asked for a snapshot with the record at %+v, %v; want no base_mem and not fresh", saved, err)
 			}
 			_ = os.WriteFile(filepath.Join(jail, jailSnap, "vmstate"), []byte("state"), 0o644)
 			_ = os.WriteFile(filepath.Join(jail, jailSnap, "mem"), []byte("mem"), 0o644)
@@ -247,11 +258,8 @@ func TestSnapshotGenClearsBaseMemOnPostSnapshotFailure(t *testing.T) {
 	go srv.Serve(ln)
 	defer srv.Close()
 
-	b := &Box{
-		ID:      id,
-		State:   Running,
-		BaseMem: filepath.Join(root, "missing-base.mem"), // triggers clone failure after m.snapshot succeeds
-	}
+	b := &start
+	b.ID, b.State = id, Running
 	if err := w.save(b); err != nil {
 		t.Fatal(err)
 	}
@@ -259,20 +267,20 @@ func TestSnapshotGenClearsBaseMemOnPostSnapshotFailure(t *testing.T) {
 	m := w.running(b)
 	ctx := context.Background()
 	if _, err := w.snapshotGen(ctx, b, m); err == nil {
-		t.Fatal("expected snapshotGen to fail on missing BaseMem")
+		t.Fatal("expected snapshotGen to fail on a missing file")
 	}
-	if b.BaseMem != "" {
-		t.Fatalf("b.BaseMem = %q, want empty", b.BaseMem)
+	if b.BaseMem != "" || b.Fresh {
+		t.Fatalf("b.BaseMem = %q, b.Fresh = %v, want neither", b.BaseMem, b.Fresh)
 	}
 	saved, err := w.Get(id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.BaseMem != "" {
-		t.Fatalf("saved box.json BaseMem = %q, want empty", saved.BaseMem)
+	if saved.BaseMem != "" || saved.Fresh {
+		t.Fatalf("saved box.json BaseMem = %q, Fresh = %v, want neither", saved.BaseMem, saved.Fresh)
 	}
 
-	// Next m.snapshot must request a Full snapshot because BaseMem is now empty.
+	// Next m.snapshot must request a Full snapshot because neither is set now.
 	if _, _, err := m.snapshot(ctx); err != nil {
 		t.Fatalf("second m.snapshot: %v", err)
 	}

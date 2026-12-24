@@ -94,7 +94,10 @@ type Box struct {
 	// BaseMem is the memory file the running VM was restored from (empty after a cold
 	// boot); the next diff snapshot is applied on top of a copy of it.
 	BaseMem string `json:"base_mem,omitempty"`
-	Idle    Idle   `json:"idle"`
+	// Fresh is a VM that booted and hasn't been saved since, not even in part: what
+	// it wrote since it booted is all of its memory.
+	Fresh bool `json:"fresh,omitempty"`
+	Idle  Idle `json:"idle"`
 	// Allow lists private targets (host:port) the box may reach despite the blocked ranges.
 	Allow []string `json:"allow,omitempty"`
 	// Domains are the DNS names Egress allowlist mode lets through.

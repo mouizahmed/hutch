@@ -218,14 +218,14 @@ func (m *vm) restore(ctx context.Context) error {
 }
 
 // snapshot pauses the VM and writes a snapshot into the jail, returning host paths.
-// When BaseMem is set, a diff snapshot captures pages dirtied since it; when BaseMem
-// is empty (after a cold boot, or a snapshot that failed or was interrupted), a
-// full snapshot captures all guest memory.
+// A diff snapshot captures the pages written since BaseMem, or since the boot of a
+// Fresh VM. With neither (after a snapshot that failed or was interrupted), a full
+// one captures all guest memory.
 func (m *vm) snapshot(ctx context.Context) (state, mem string, err error) {
 	if err := m.api.Pause(ctx); err != nil {
 		return "", "", err
 	}
-	if m.box.BaseMem != "" {
+	if m.box.BaseMem != "" || m.box.Fresh {
 		err = m.api.CreateDiffSnapshot(ctx, jailSnap+"/vmstate", jailSnap+"/mem")
 	} else {
 		err = m.createFullSnapshot(ctx, jailSnap+"/vmstate", jailSnap+"/mem")
