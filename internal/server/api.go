@@ -24,7 +24,7 @@ func (s *Server) apiMux() rpc.Mux {
 		api.BoxFork:            s.asOp(api.OpFork, boxIDParam, s.boxFork),
 		api.BoxForkNow:         s.asOp(api.OpFork, boxIDParam, s.boxForkNow),
 		api.EnvironmentList:    s.environmentList,
-		api.BoxSleep:           s.onBoxWorker(api.BoxSleep),
+		api.BoxSleep:           s.boxSleep,
 		api.BoxWake:            s.boxWake,
 		api.BoxRm:              s.boxRm,
 		api.BoxExec:            s.boxExec,
@@ -463,6 +463,11 @@ func (s *Server) forkBox(ctx context.Context, params json.RawMessage, out *rpc.O
 		p.Environment = liveSource.Environment
 	}
 	var err error
+	if from := cmp.Or(p.FromBox, p.Source); from != "" {
+		// A copy is made from where its source ends up.
+		_, stderr := out.Writers()
+		s.waitMove(from, stderr)()
+	}
 	if p.Environment, err = s.resolveEnvironmentRef(p.Environment); err != nil {
 		return nil, err
 	}
@@ -571,32 +576,40 @@ func (s *Server) workerFor(id string) (*workerConn, error) {
 	return s.worker(b.Worker)
 }
 
-func (s *Server) onBoxWorker(method string) rpc.Handler {
-	return func(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-		var p api.IDParams
-		if err := rpc.Decode(params, &p); err != nil {
-			return nil, err
-		}
-		b, err := s.store.box(p.ID)
-		if err != nil {
-			return nil, err
-		}
-		if err := notVersion(b); err != nil {
-			return nil, err
-		}
-		w, err := s.worker(b.Worker)
-		if err != nil {
-			return nil, err
-		}
-		return s.callForBox(ctx, w, method, p)
-	}
-}
-
-func (s *Server) boxWake(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+func (s *Server) boxSleep(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
 	var p api.IDParams
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
+	_, stderr := out.Writers()
+	s.tellMoving(p.ID, stderr)
+	unlock, moved := s.holdBox(p.ID, errSlept)
+	defer unlock()
+	b, err := s.store.box(p.ID)
+	if err != nil {
+		return nil, err
+	}
+	if err := notVersion(b); err != nil {
+		return nil, err
+	}
+	// The move it interrupted had put it to sleep already.
+	if moved && b.State.Sleeping() {
+		return b, nil
+	}
+	w, err := s.worker(b.Worker)
+	if err != nil {
+		return nil, err
+	}
+	return s.callForBox(ctx, w, api.BoxSleep, p)
+}
+
+func (s *Server) boxWake(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
+	var p api.IDParams
+	if err := rpc.Decode(params, &p); err != nil {
+		return nil, err
+	}
+	_, stderr := out.Writers()
+	s.tellMoving(p.ID, stderr)
 	b, err := s.store.box(p.ID)
 	if err != nil {
 		return nil, err
@@ -624,7 +637,7 @@ func notVersion(b api.Box) error {
 	return nil
 }
 
-func (s *Server) boxRm(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
+func (s *Server) boxRm(ctx context.Context, params json.RawMessage, out *rpc.Out) (any, error) {
 	var p api.RmParams
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
@@ -641,6 +654,8 @@ func (s *Server) boxRm(ctx context.Context, params json.RawMessage, _ *rpc.Out) 
 			return nil, err
 		}
 	}
+	_, stderr := out.Writers()
+	s.tellMoving(p.ID, stderr)
 	// A caller that leaves midway would strand a box whose files are gone.
 	return nil, s.removeBox(context.WithoutCancel(ctx), p.ID)
 }
@@ -738,11 +753,17 @@ func (s *Server) wake(ctx context.Context, b api.Box) (*workerConn, error) {
 	if b.State.Sleeping() {
 		var release func()
 		var err error
-		b, release, err = s.admitWake(ctx, b)
+		_, release, err = s.admitWake(ctx, b)
 		if err != nil {
 			return nil, err
 		}
 		defer release()
+	}
+	// Taken after the queue, which may itself move the box.
+	unlock, _ := s.holdBox(id, errWoken)
+	defer unlock()
+	if b, err = s.store.box(id); err != nil {
+		return nil, err
 	}
 	w, b, err := s.boxWorker(ctx, b)
 	if err != nil {

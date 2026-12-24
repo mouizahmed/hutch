@@ -1342,6 +1342,8 @@ echo "$base"`, "sh", s.offlineArg(box), branch, base}}, &out, stderr); err != ni
 // on a lost worker is removed from the bucket alone; the worker drops its copy if
 // it ever comes back.
 func (s *Server) removeBox(ctx context.Context, id string) error {
+	unlock, _ := s.holdBox(id, errRemoved)
+	defer unlock()
 	b, err := s.store.box(id)
 	if err != nil {
 		return err
@@ -1358,6 +1360,25 @@ func (s *Server) removeBox(ctx context.Context, id string) error {
 					return err
 				}
 				s.store.deleteVersionCopy(id, wid)
+			}
+		}
+	}
+	// A move that stopped partway may have left a copy on its destination.
+	if store != nil {
+		claims, err := s.store.claims(store.Prefix)
+		if err != nil {
+			return err
+		}
+		for _, c := range claims {
+			if c.owner == b.Owner || c.worker == b.Worker {
+				continue
+			}
+			if w, err := s.worker(c.worker); err == nil {
+				if err := rpc.Call(ctx, w.sess, api.BoxRm, api.IDParams{ID: id}, nil); err != nil {
+					return err
+				}
+			} else if lost, lerr := s.workerLost(c.worker); lerr != nil || !lost {
+				return fmt.Errorf("%s was moving to a machine that is offline; remove it once that machine is back", id)
 			}
 		}
 	}

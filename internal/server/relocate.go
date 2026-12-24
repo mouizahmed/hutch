@@ -30,11 +30,11 @@ func (s *Server) workerLost(id string) (bool, error) {
 
 // boxWorker returns the worker that has a box. When that worker has been lost,
 // the box is restored on another one from its newest snapshot in the bucket.
+// The caller holds the box.
 func (s *Server) boxWorker(ctx context.Context, b api.Box) (*workerConn, api.Box, error) {
 	if w, err := s.worker(b.Worker); err == nil {
 		return w, b, nil
 	}
-	defer s.moving.lock(b.ID)()
 	// Another call may have moved it meanwhile.
 	b, err := s.store.box(b.ID)
 	if err != nil {
@@ -70,7 +70,7 @@ func (s *Server) boxWorker(ctx context.Context, b api.Box) (*workerConn, api.Box
 	}
 	nb, err := s.callForBox(ctx, w, api.BoxRestore, api.RestoreParams{ID: b.ID, Store: *claimed, Generation: gen})
 	if err != nil {
-		s.unclaim(context.WithoutCancel(ctx), claimed, gen)
+		s.abandonClaim(context.WithoutCancel(ctx), w.id, b.ID, claimed, gen, err)
 		return nil, b, fmt.Errorf("restore %s on %s: %w", b.ID, w.id, err)
 	}
 	if err := s.commitClaim(b.ID, claimed); err != nil {
@@ -190,6 +190,10 @@ func (s *Server) reconcile(ctx context.Context, w *workerConn, boxes []api.Box) 
 		if err == nil && known.Kind == api.BoxWork && b.Owner == known.Owner {
 			lost, lerr := s.workerLost(known.Worker)
 			returned = lerr == nil && lost
+		}
+		// Settled before a destination's copy could outrank a box used since.
+		if s.settleCopy(ctx, w, b) {
+			continue
 		}
 		deleted := false
 		if b.UID != "" {

@@ -108,7 +108,7 @@ func TestFailedMoveUnclaims(t *testing.T) {
 		return api.Worker{Name: name, Class: "intel", CPUs: 8, MemMiB: 16384}
 	}
 	serveWorker(t, s, "w-src", info("src"), rpc.Mux{})
-	serveWorker(t, s, "w-dst", info("dst"), rpc.Mux{api.BoxRestore: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
+	serveWorker(t, s, "w-dst", info("dst"), rpc.Mux{api.BoxRm: answersRm, api.BoxRestore: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
 		return nil, errors.New("disk full")
 	}})
 	store := storedBox(t, s, mem, "x", "w-src", 3)

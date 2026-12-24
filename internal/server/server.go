@@ -69,7 +69,9 @@ type Server struct {
 	backedUp   int64
 	started    time.Time // when this hutchd started, which no backup can predate
 	gcMu       sync.Mutex
-	moving     keyedMutex // box ID, held while a box moves off a lost worker
+	moving     keyedMutex // box ID, held while a box moves, wakes, sleeps or is removed
+	movesMu    sync.Mutex
+	moves      map[string]*movingBox // boxes moving, by ID (moving.go)
 	// networks is held while a box's network policy is changed, or read to be
 	// sent to its worker, so an older one never follows a newer one.
 	networks keyedMutex // box ID
@@ -195,9 +197,10 @@ type Server struct {
 }
 
 type workerConn struct {
-	id   string
-	sess *yamux.Session
-	info api.Worker
+	reported []api.Box // its boxes as it said when it connected
+	id       string
+	sess     *yamux.Session
+	info     api.Worker
 	// keys is its part of the keys table; guarded by Server.mu.
 	keys keys.Table
 	// environments whose keys the worker was given, and boxes it has yet to upload;
@@ -239,7 +242,7 @@ func New(cfg Config) (*Server, error) {
 	if err := st.interruptOps(time.Now().UTC()); err != nil {
 		return nil, err
 	}
-	s := &Server{authHTTPClient: publicHTTPClient(), started: time.Now(), cfg: cfg, store: st, master: master, workers: map[string]*workerConn{}, linkWake: make(chan struct{}, 1), backupNow: make(chan struct{}, 1), webhooksChanged: make(chan struct{}, 1), pending: map[string]int{}, placing: map[string]int{}, wakes: map[string]*wakeCall{}, peaks: map[string]int{}, relieving: map[string]bool{}, threadStates: map[string]map[int]api.ThreadState{},
+	s := &Server{authHTTPClient: publicHTTPClient(), started: time.Now(), cfg: cfg, store: st, master: master, workers: map[string]*workerConn{}, linkWake: make(chan struct{}, 1), backupNow: make(chan struct{}, 1), webhooksChanged: make(chan struct{}, 1), pending: map[string]int{}, placing: map[string]int{}, wakes: map[string]*wakeCall{}, peaks: map[string]int{}, relieving: map[string]bool{}, moves: map[string]*movingBox{}, threadStates: map[string]map[int]api.ThreadState{},
 		finishes: finishes, gitStates: gitStates, events: newHub(), ops: newOpRegistry(), local: cfg.Local}
 	s.keyProxy = keys.NewProxy()
 	s.keyProxy.Refreshed = func(ctx context.Context, login string, changes []keys.Change, expiresAt time.Time) error {
@@ -510,6 +513,7 @@ func (s *Server) attach(ctx context.Context, id, name string, conn net.Conn, lin
 	w := &workerConn{id: id, sess: sess, info: info, environments: map[string]bool{}, uploading: 1,
 		load: cloneLoad(info.Load), memPressure: clonePressure(info.MemPressure)}
 	var copies []string
+	w.reported = info.Boxes
 	info.Boxes, copies = s.reconcile(ctx, w, info.Boxes)
 	if err := s.store.syncWorkerBoxes(id, info.Boxes, copies); err != nil {
 		log.Printf("worker %s: sync boxes: %v", id, err)

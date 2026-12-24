@@ -317,20 +317,25 @@ func (w *Worker) Restore(ctx context.Context, id string, store *Store, gen int, 
 	if err := os.WriteFile(filepath.Join(work, "manifest.json"), data, 0o600); err != nil {
 		return nil, err
 	}
-	if err := os.Rename(tmp, w.boxDir(id)); err != nil {
-		return nil, err
-	}
-	ok = true
 	b := &Box{ID: id, Image: m.Box.Image, VCPUs: m.Box.VCPUs, MemMiB: m.Box.MemMiB, FCVersion: m.Box.FCVersion, GVisor: m.Box.GVisor, GVisorFeatures: m.Box.GVisorFeatures, Token: m.Box.GuestToken, GuestProto: m.Box.GuestProto, Class: m.Box.Class,
 		State: Asleep, Generation: gen, Uploaded: gen, Created: time.Now().UTC(), Store: store,
 		Idle: Idle{Timeout: m.Box.IdleTimeout, CPUThreshold: m.Box.CPUThreshold}, Allow: m.Box.Allow, Egress: m.Box.Egress, Domains: m.Box.Domains}
 	if !warm {
 		b.State = Archived
 	}
-	if err := w.save(b); err != nil {
-		os.RemoveAll(w.boxDir(id))
+	// The record is written before the directory takes the box's name, so a
+	// stop never leaves a box without one.
+	record, err := json.MarshalIndent(b, "", "  ")
+	if err != nil {
 		return nil, err
 	}
+	if err := os.WriteFile(filepath.Join(tmp, "box.json"), record, 0o644); err != nil {
+		return nil, err
+	}
+	if err := os.Rename(tmp, w.boxDir(id)); err != nil {
+		return nil, err
+	}
+	ok = true
 	return b, nil
 }
 

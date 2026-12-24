@@ -82,7 +82,7 @@ func connect(t *testing.T, s *Server, id string, boxes []api.Box) {
 			api.WorkerHello: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
 				return api.Worker{Name: id, Link: api.LinkProtocol, Boxes: boxes}, nil
 			},
-			api.WorkerSettings: ok, api.WorkerKeys: ok,
+			api.WorkerSettings: ok, api.WorkerKeys: ok, api.BoxRm: answersRm,
 		}, nil)
 	}()
 	go s.AttachWorker(ctx, id, id, left)
@@ -127,11 +127,15 @@ func TestStoppedClaimIsTakenBackWhenTheDestinationReconnectsEmpty(t *testing.T) 
 	}
 }
 
-// The restore had finished: the destination reports the box at the claimed
-// number, reconcile adopts it, and the copy stays as the box's snapshot.
+// The restore had finished and the source is lost: the destination reports the
+// box at the claimed number, reconcile adopts it, and the copy stays as the
+// box's snapshot.
 func TestStoppedClaimStaysWhenTheDestinationHasTheBox(t *testing.T) {
 	ctx := t.Context()
 	s, mem, store, claimed := stoppedClaim(t)
+	if err := s.store.setWorkerGone("w-src"); err != nil {
+		t.Fatal(err)
+	}
 	connect(t, s, "w-dst", []api.Box{{ID: "x", State: "asleep", Owner: claimed.Owner, Environment: "p", UID: "b-x", Generation: 3}})
 	eventually(t, "the claim wasn't cleared", func() bool { return claimRows(t, s) == 0 })
 	if !hasManifest(t, mem, store, claimed.Owner, 3) {
@@ -221,7 +225,7 @@ func TestMoveLeavesNoClaim(t *testing.T) {
 	}
 	fail := true
 	serveWorker(t, s, "w-src", info("src"), rpc.Mux{api.BoxRm: func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil }})
-	serveWorker(t, s, "w-dst", info("dst"), rpc.Mux{api.BoxRestore: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
+	serveWorker(t, s, "w-dst", info("dst"), rpc.Mux{api.BoxRm: answersRm, api.BoxRestore: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
 		if fail {
 			return nil, io.ErrUnexpectedEOF
 		}
@@ -249,3 +253,6 @@ func TestMoveLeavesNoClaim(t *testing.T) {
 		t.Fatalf("after the move: newest snapshot %q %d %v, box owner %q", owner, gen, err, b.Owner)
 	}
 }
+
+// answersRm is a worker removing a box, or finding it has none, as every one does.
+func answersRm(context.Context, json.RawMessage, *rpc.Out) (any, error) { return nil, nil }

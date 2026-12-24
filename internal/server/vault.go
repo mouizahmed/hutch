@@ -1029,8 +1029,8 @@ func (s *Server) unclaim(ctx context.Context, claimed *api.Store, gen int) {
 // worker that reconnected (none at startup). A claim is
 //   - recorded, when the box's owner is the claimed one: the restore happened and
 //     reconcile adopted it from the worker; the copy is the box's own snapshot;
-//   - taken back, when its box is gone, its destination is lost, or its
-//     destination reconnected without the box at that number;
+//   - taken back, when its box is gone or its destination is lost, or once its
+//     destination reconnected and the copy there, if any, was removed;
 //   - kept, while its destination is offline but not lost: the box may be there.
 //
 // A claim an operation of this process still runs is never touched.
@@ -1041,26 +1041,50 @@ func (s *Server) resolveClaims(ctx context.Context, reconnected string) {
 		return
 	}
 	for _, c := range claims {
-		if _, live := s.claiming.Load(c.key()); live {
-			continue
-		}
-		b, err := s.store.box(c.box)
-		switch {
-		case err == nil && b.Owner == c.owner:
-			if err := s.store.dropClaim(c.prefix, c.owner); err != nil {
-				log.Printf("claims: %v", err)
-			}
-			continue
-		case err != nil && rpc.KindOf(err) != rpc.NotFound:
-			continue
-		case err == nil && c.worker != reconnected:
-			if lost, err := s.workerLost(c.worker); err != nil || !lost {
-				continue
-			}
-		}
-		log.Printf("%s: taking back the claim %s that a stop left", c.box, c.owner)
-		s.unclaim(ctx, &api.Store{Prefix: c.prefix, Owner: c.owner}, c.gen)
+		s.resolveClaim(ctx, c, reconnected)
 	}
+}
+
+func (s *Server) resolveClaim(ctx context.Context, c claimRow, reconnected string) {
+	if _, live := s.claiming.Load(c.key()); live {
+		return
+	}
+	// Held, so that a new move doesn't put the box where its old copy goes.
+	defer s.moving.lock(c.box)()
+	b, err := s.store.box(c.box)
+	switch {
+	case err == nil && b.Owner == c.owner:
+		if err := s.store.dropClaim(c.prefix, c.owner); err != nil {
+			log.Printf("claims: %v", err)
+		}
+		return
+	case err != nil && rpc.KindOf(err) != rpc.NotFound:
+		return
+	case c.worker == reconnected:
+		if err == nil && b.Worker == c.worker {
+			break
+		}
+		w, werr := s.worker(c.worker)
+		if werr != nil {
+			return
+		}
+		// What w reported may be another copy, which isn't the claim's to
+		// remove, or the claim's awake, which its next report adopts. One
+		// it didn't report may still be restoring, which removal waits for.
+		i := slices.IndexFunc(w.reported, func(o api.Box) bool { return o.ID == c.box })
+		if i >= 0 && w.reported[i].Owner != c.owner {
+			break
+		}
+		if i >= 0 && !w.reported[i].State.Sleeping() || !s.removeCopy(ctx, w, c.box) {
+			return
+		}
+	case err == nil:
+		if lost, err := s.workerLost(c.worker); err != nil || !lost {
+			return
+		}
+	}
+	log.Printf("%s: taking back the claim %s that a stop left", c.box, c.owner)
+	s.unclaim(ctx, &api.Store{Prefix: c.prefix, Owner: c.owner}, c.gen)
 }
 
 // restored makes a restored database this machine's: the old lead and machines
