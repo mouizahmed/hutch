@@ -475,6 +475,7 @@ export interface BoxPlan {
   provider?: string;
   autonomy?: Autonomy;
   logins: string[];
+  inbound?: InboundMode | undefined;
   /** The credential profile the logins are in. */
   profile?: string;
   github?: string;

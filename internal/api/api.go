@@ -273,12 +273,16 @@ type Plan struct {
 	// account it would use.
 	Profile string `json:"profile"`
 	GitHub  string `json:"github,omitempty"`
-	// An isolated environment's box gets no logins.
-	Isolated bool `json:"isolated,omitempty"`
+	// Logins are those the box would be granted. An isolated environment's box
+	// gets none.
+	Logins   []string `json:"logins"`
+	Isolated bool     `json:"isolated,omitempty"`
 	// Egress, Domains and Allow are the box's network policy.
 	Egress  keys.EgressMode `json:"egress"`
 	Domains []string        `json:"domains,omitempty"`
 	Allow   []string        `json:"allow,omitempty"`
+	// Inbound is set for a box made with another's Git work, which keeps its lock.
+	Inbound InboundMode `json:"inbound,omitempty"`
 }
 
 // ResizeParams changes a box's size; zero values keep what it has.
@@ -1830,7 +1834,8 @@ type ForkParams struct {
 	ID           string `json:"id"`
 	Idle         Idle   `json:"idle"`
 	// Logins the box gets ("*": all), resolved from the environment's grants.
-	Credentials []string `json:"credentials,omitempty"`
+	// Unset (null) keeps a fork's source's; an empty list grants none.
+	Credentials []string `json:"credentials"`
 	// Profile is the credential profile they're in: empty keeps a fork's
 	// source's, or takes the environment's or the default.
 	Profile string          `json:"profile,omitempty"`
@@ -1852,6 +1857,12 @@ type ForkParams struct {
 	Delta  *Delta `json:"delta,omitempty"`
 	// TTL, like 1h, is how long the box lives before the lead removes it.
 	TTL string `json:"ttl,omitempty"`
+	// VCPUs and MemMiB resize a copy of Source; unset keeps the source's.
+	VCPUs  int `json:"vcpus,omitempty"`
+	MemMiB int `json:"mem_mib,omitempty"`
+	// LastSnapshot copies a running Source from its last snapshot instead of as
+	// it is now.
+	LastSnapshot bool `json:"last_snapshot,omitempty"`
 	// Inbound, set by the server for a copy, is its source's inbound setting.
 	Inbound InboundMode `json:"-"`
 }

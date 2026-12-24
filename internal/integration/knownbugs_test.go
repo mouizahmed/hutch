@@ -41,17 +41,6 @@ var knownBugs = []knownBug{
 		git/replaced-branch`},
 	{ticket: "HUTCH-314", cells: `
 		refusals/removed-secret`},
-	{ticket: "unfiled: --from-box drops its source's limits", cells: `
-		contract/work/cli/inbound@made,wake,restart,cold,resize
-		contract/work/cli/network@made,wake,restart,cold,resize
-		contract/work/mcp/inbound@made,wake,restart,cold,resize
-		contract/work/mcp/network@made,wake,restart,cold,resize
-		contract/work/v1/inbound@made,wake,restart,cold,resize
-		contract/work/v1/network@made,wake,restart,cold,resize`},
-	{ticket: "HUTCH-319", cells: `
-		refusals/fork-size`},
-	{ticket: "HUTCH-322", cells: `
-		build/agents`},
 	{ticket: "HUTCH-326", cells: `
 		crash/copy/dir-made
 		crash/copy/not-recorded
@@ -83,11 +72,6 @@ var knownBugs = []knownBug{
 		user/image/v1/credentials`},
 	{ticket: "unfiled: a template from a published image without sudo can't be built", cells: `
 		build/image-without-sudo`},
-	{ticket: "unfiled: copying a running box with --from, /v1 from or a snapshot restore gives its last checkpoint, not what it holds now", cells: `
-		contract/from-running/cli/disk@made,wake,restart,cold,resize
-		contract/from-running/mcp/disk@made,wake,restart,cold,resize
-		contract/from-running/v1/disk@made,wake,restart,cold,resize
-		contract/snapshot-restore-running/v1/disk@made,wake,restart,cold,resize`},
 }
 
 // expand is the cells a line names: one, or one a phase after its @.

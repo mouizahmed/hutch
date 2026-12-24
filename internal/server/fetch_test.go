@@ -214,8 +214,9 @@ func TestFetchForBoxFailsNamingTheHost(t *testing.T) {
 	}
 }
 
-// A build of a limited environment that stops, in Hutch's setup or in the
-// recipe's scripts, leaves a limited box, and says when the limit may be why.
+// A build of a limited environment that stops in Hutch's setup leaves no box,
+// and one that stops in the recipe's scripts a limited one, saying that the
+// limit may be why.
 func TestLimitedBuildThatFailsIsNotLeftOpen(t *testing.T) {
 	v := newRepoVM(t)
 	for name, repo := range map[string]string{"setup": "github.com/acme/missing", "script": ""} {
@@ -228,7 +229,11 @@ func TestLimitedBuildThatFailsIsNotLeftOpen(t *testing.T) {
 		raw, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		got := string(raw)
-		v.limited(name+"-template", keys.EgressDeny)
+		if name == "script" {
+			v.limited(name+"-template", keys.EgressDeny)
+		} else if _, err := v.s.store.box(name + "-template"); err == nil {
+			t.Error("the half-made template box is still there")
+		}
 		if said := strings.Contains(got, "network.egress = deny"); said != (name == "script") {
 			t.Errorf("%s: %s", name, got)
 		}

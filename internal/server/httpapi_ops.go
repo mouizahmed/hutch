@@ -1,7 +1,6 @@
 package server
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,7 +13,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/agents"
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/guestproto"
-	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/wire"
 	"github.com/mouizahmed/hutch/internal/ws"
@@ -399,10 +397,15 @@ type boxPlanHTTPResponse struct {
 	Model       string          `json:"model,omitempty"`
 	Provider    string          `json:"provider,omitempty"`
 	Autonomy    agents.Autonomy `json:"autonomy,omitempty"`
-	Logins      []string        `json:"logins"`
 }
 
 func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req createBoxHTTPRequest) (boxPlanHTTPResponse, int, error) {
+	if err := req.checkFrom(); err != nil {
+		return boxPlanHTTPResponse{}, http.StatusBadRequest, err
+	}
+	if req.From != "" {
+		return boxPlanHTTPResponse{}, http.StatusBadRequest, errors.New("a dry run needs an environment: a copy is made where its source is")
+	}
 	if req.FromBox != "" {
 		if status, err := s.authorizeFromBox(tok, req); err != nil {
 			return boxPlanHTTPResponse{}, status, err
@@ -438,14 +441,12 @@ func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req crea
 	if status, err := s.validateCreateThread(ctx, req.Thread, s.requestProfile(req)); err != nil {
 		return boxPlanHTTPResponse{}, status, err
 	}
-	logins, status, err := s.requestLogins(tok, req.Credentials, req.forkSource(s))
+	logins, status, err := s.createLogins(tok, req)
 	if err != nil {
 		return boxPlanHTTPResponse{}, status, err
 	}
-	if logins, err = s.grantsFor(ctx, logins, req.Profile, cmp.Or(req.FromBox, req.From), req.Environment); err != nil {
-		return boxPlanHTTPResponse{}, 0, err
-	}
-	raw, _ := json.Marshal(api.ForkParams{Environment: req.Environment, Base: req.Branch, Worker: req.Worker, Credentials: logins, Profile: keys.GrantProfile(logins), Egress: egressMode, Domains: domains})
+	p := api.ForkParams{Environment: req.Environment, FromBox: req.FromBox, Base: req.Branch, Worker: req.Worker, Credentials: logins, Profile: req.Profile, Egress: egressMode, Domains: domains}
+	raw, _ := json.Marshal(p)
 	res, err := s.boxPlan(ctx, raw, nil)
 	if err != nil {
 		if errors.Is(err, errNoTemplate) {
@@ -453,7 +454,7 @@ func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req crea
 		}
 		return boxPlanHTTPResponse{}, 0, err
 	}
-	out := boxPlanHTTPResponse{Environment: req.Environment, Branch: req.Branch, Logins: unqualifiedGrants(logins)}
+	out := boxPlanHTTPResponse{Environment: req.Environment, Branch: req.Branch}
 	out.Plan = res.(api.Plan)
 	if req.Thread != nil {
 		tp := s.createThreadParams("", *req.Thread)

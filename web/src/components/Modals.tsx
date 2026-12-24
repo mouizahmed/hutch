@@ -289,10 +289,11 @@ export function CreateBoxModal({
                 ["Size", plan.size],
                 ["Terminal", plan.cmd ? `command: ${plan.cmd}` : plan.agent ? `${plan.agent}${plan.model ? ` · ${plan.model}` : ""}${plan.provider ? ` · ${plan.provider}` : ""}` : "none"],
                 ["Autonomy", plan.autonomy || "-"],
-                ["Logins", plan.logins.join(", ")],
+                ["Logins", plan.logins.join(", ") || "none"],
                 ["Profile", plan.profile || "-"],
                 ["GitHub", plan.github || "-"],
                 ["Egress", plan.egress + (plan.domains?.length ? ` (${plan.domains.join(", ")})` : "")],
+                ...(plan.inbound === "locked" ? [["Inbound", plan.inbound]] : []),
               ].map(([k, v]) => (
                 <div key={k} className="contents">
                   <dt className="text-ink-3">{k}</dt>

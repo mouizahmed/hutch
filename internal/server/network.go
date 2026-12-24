@@ -19,12 +19,13 @@ type noAdminKey struct{}
 
 var errLooserNetwork = rpc.Errorf(rpc.Forbidden, "forbidden: a token without admin can only make a box's network stricter, not looser")
 
-// copyNetwork gives p, a copy of box src, its network policy. Unasked, that's
-// src's, and no looser than its environment e (zero outside one) is now,
-// network.allow included. A
+// copyNetwork gives p, a box made from box src, its network policy. Unasked,
+// that's src's, and no looser than its environment e (zero outside one) asks
+// now, network.allow included; with settings, no looser than a new box of e
+// would be either, your settings' policy too. A
 // request may name another mode or other domains; one of the two it leaves out
 // stays.
-func (s *Server) copyNetwork(ctx context.Context, src api.Box, e api.Environment, p *api.ForkParams) error {
+func (s *Server) copyNetwork(ctx context.Context, src api.Box, e api.Environment, settings bool, p *api.ForkParams) error {
 	egress, domains, inbound := s.store.boxNetwork(src.ID)
 	if egress == "" {
 		return noNetworkRecord(src.ID)
@@ -35,6 +36,11 @@ func (s *Server) copyNetwork(ctx context.Context, src api.Box, e api.Environment
 		now, allowed, err := s.environmentNetwork(e)
 		if err != nil {
 			return err
+		}
+		if settings {
+			if now, _, err = s.newNetwork(ctx, e, "", nil); err != nil {
+				return err
+			}
 		}
 		if now.Mode != "" {
 			have = stricter(have, now)
