@@ -147,7 +147,8 @@ func (s *Server) settleCopy(ctx context.Context, w *workerConn, b api.Box) bool 
 		return false
 	}
 	i := slices.IndexFunc(claims, func(c claimRow) bool { return c.box == b.ID && c.worker == w.id && c.owner == b.Owner })
-	if i >= 0 {
+	known, err := s.store.box(b.ID)
+	if i >= 0 && (err != nil || known.Worker != w.id) { // else its restore is recorded: it's the box
 		if _, live := s.claiming.Load(claims[i].key()); live {
 			return true
 		}
@@ -155,7 +156,6 @@ func (s *Server) settleCopy(ctx context.Context, w *workerConn, b api.Box) bool 
 	if !b.State.Sleeping() {
 		return false
 	}
-	known, err := s.store.box(b.ID)
 	if (err != nil || known.Worker != w.id) && s.store.movedCopy(b.ID, w.id, b.Owner, b.Generation) {
 		if !s.removeCopy(ctx, w, b.ID) {
 			return false

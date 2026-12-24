@@ -337,6 +337,37 @@ func TestInterruptedMoveLeavesOneCopy(t *testing.T) {
 			t.Fatalf("kept %+v, %v", kept, f.calls)
 		}
 	})
+	t.Run("a finished restore is the box before its claim is committed", func(t *testing.T) {
+		f := newMovingFixture(t)
+		claimed := claim(f)
+		f.s.claiming.Store(claimRow{prefix: claimed.Prefix, owner: claimed.Owner}.key(), true)
+		b, _ := f.s.store.box("x")
+		b.Worker = "w-dst"
+		if err := f.s.store.putBox(b); err != nil {
+			t.Fatal(err)
+		}
+		if kept := removes(f, "w-dst", copyOf(claimed.Owner, 3)); len(kept) != 1 {
+			t.Fatal("the box was left out of what its machine has, so its record would go")
+		}
+	})
+	t.Run("an old claim leaves a newer move's copy alone", func(t *testing.T) {
+		f := newMovingFixture(t)
+		claim(f)
+		unlock := f.s.moving.lock("x") // the newer move
+		done := make(chan struct{})
+		go func() { f.s.resolveClaims(t.Context(), "w-dst"); close(done) }()
+		time.Sleep(50 * time.Millisecond)
+		b, _ := f.s.store.box("x")
+		b.Worker = "w-dst"
+		if err := f.s.store.putBox(b); err != nil {
+			t.Fatal(err)
+		}
+		unlock()
+		<-done
+		if f.asked("dst:"+api.BoxRm) || claimRows(t, f.s) != 0 {
+			t.Fatalf("calls %v, %d claims", f.calls, claimRows(t, f.s))
+		}
+	})
 	t.Run("removal takes the destination's copy", func(t *testing.T) {
 		f := newMovingFixture(t)
 		claim(f)
