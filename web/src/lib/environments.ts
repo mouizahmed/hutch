@@ -23,6 +23,13 @@ export function normalizeRepo(raw: string): string {
   return first >= 0 ? s.slice(0, first).toLowerCase() + s.slice(first) : s.toLowerCase();
 }
 
+/** The same, or "" while what's typed isn't a remote repository yet. */
+export function remoteRepo(raw: string): string {
+  const repo = normalizeRepo(raw);
+  const parts = repo.split("/");
+  return parts.length >= 3 && parts.every(Boolean) && /^[^.\s].*\.[^.]+$/.test(parts[0] ?? "") && !/\s/.test(repo) ? repo : "";
+}
+
 export const isGitHubRepo = (repo: string) => /^github\.com\/[^/]+\/[^/]+$/.test(repo);
 
 /** "owner/repo" for a github.com repository; others keep their host. */
@@ -97,6 +104,11 @@ export function commitSummary(t: { commits?: Record<string, string> | undefined 
   if (entries.length === 1 && first[0] === ".") return first[1].slice(0, 12);
   return entries.map(([path, sha]) => (path === "." ? sha.slice(0, 7) : `${path} ${sha.slice(0, 7)}`)).join(", ");
 }
+
+/** Example setup commands for repositories at paths: they run in /workspace, so
+ * one elsewhere has to be entered first. */
+export const setupExample = (paths: string[]) =>
+  (paths.length ? paths : ["."]).map((p) => (p === "." ? "npm install" : `(cd ${p} && npm install)`)).join("\n");
 
 /** The refs chosen for one build. An empty one is the default branch, which has to
  * be said: left out, the repository's saved ref is built. */

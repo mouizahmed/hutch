@@ -106,7 +106,7 @@ func TestHTTPEnvironmentRepos(t *testing.T) {
 	for _, a := range list.Accounts {
 		access[a.Login] = a.Access
 	}
-	if access["alice"] != accessPush || access["Bob-Work"] != accessNone {
+	if access["alice"] != accessRead || access["Bob-Work"] != accessNone {
 		t.Fatalf("accounts = %+v", list.Accounts)
 	}
 
@@ -128,36 +128,6 @@ func TestHTTPEnvironmentRepos(t *testing.T) {
 	}
 	call(http.MethodDelete, base+"?path=nope", nil, http.StatusNotFound)
 	call(http.MethodDelete, base, nil, http.StatusBadRequest)
-}
-
-func TestAccountForSeveralRepos(t *testing.T) {
-	s := newTestServer(t)
-	g := newFakeGitHub(t)
-	g.allow("acme/app", aliceToken, "push")
-	g.allow("acme/app", bobToken, "push")
-	g.allow("acme/lib", bobToken, "pull")
-	g.allow("acme/ro", aliceToken, "pull")
-	g.allow("acme/ro2", aliceToken, "pull")
-	signIn(t, s, aliceToken)
-	signIn(t, s, bobToken)
-	at := func(repo, p string) api.EnvironmentRepo {
-		return api.EnvironmentRepo{Repo: "github.com/" + repo, Path: p}
-	}
-	for _, tc := range []struct {
-		repos []api.EnvironmentRepo
-		want  string
-	}{
-		{[]api.EnvironmentRepo{at("acme/app", ".")}, "alice"},
-		{[]api.EnvironmentRepo{at("acme/app", "."), at("acme/lib", "lib")}, "Bob-Work"},
-		{[]api.EnvironmentRepo{at("acme/ro", "."), at("acme/ro2", "two")}, "alice"},
-		{[]api.EnvironmentRepo{at("acme/ro", ".")}, ""},
-		{[]api.EnvironmentRepo{at("acme/app", "."), at("acme/none", "n")}, ""},
-	} {
-		login, note, err := s.accountForRepo(t.Context(), tc.repos)
-		if err != nil || login != tc.want {
-			t.Errorf("%v: %q (%s), %v; want %q", tc.repos, login, note, err, tc.want)
-		}
-	}
 }
 
 // repoVM is a worker whose boxes are directories here, each one's /workspace,

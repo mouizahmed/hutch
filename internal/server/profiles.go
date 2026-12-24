@@ -214,8 +214,7 @@ func (s *Server) boxProfile(box string) string {
 }
 
 // environmentBoxProfile is the profile an environment's boxes take and where it comes
-// from: the environment's own, else its GitHub account's, else the default one. A
-// box without an environment ("") goes by the main account.
+// from: the environment's own, else the default one.
 func (s *Server) environmentBoxProfile(environment string) (string, api.ProfileSource, error) {
 	if environment != "" {
 		// An environment that isn't there is refused where the box is made.
@@ -225,19 +224,12 @@ func (s *Server) environmentBoxProfile(environment string) (string, api.ProfileS
 			return p.Profile, api.ProfileFromEnvironment, nil
 		}
 	}
-	a, err := s.environmentAccount(environment)
-	if err != nil {
-		return "", "", err
-	}
-	if a != nil && a.Profile != "" {
-		return a.Profile, api.ProfileFromGitHub, nil
-	}
 	def, err := s.resolveProfile("")
 	return def, api.ProfileFromDefault, err
 }
 
 // pickProfile is the profile a box takes: the one it asks for, else its fork
-// source's, else its environment's, else its GitHub account's, else the default.
+// source's, else its environment's, else the default.
 func (s *Server) pickProfile(asked, source, environment string) (string, api.ProfileSource, error) {
 	if asked = strings.TrimSpace(asked); asked != "" {
 		p, err := s.resolveProfile(asked)
@@ -280,7 +272,7 @@ func (s *Server) grantsFor(ctx context.Context, creds []string, profile, source,
 		// A profile asked for by name takes the grants, whichever profile a
 		// fork source's were in.
 		creds = unqualifiedGrants(creds)
-	} else if named := keys.GrantProfile(creds); named != "" && (from == api.ProfileFromGitHub || from == api.ProfileFromDefault) {
+	} else if named := keys.GrantProfile(creds); named != "" && from == api.ProfileFromDefault {
 		// Grants that already name a profile keep it.
 		if p, err = s.resolveProfile(named); err != nil {
 			return nil, err
@@ -539,8 +531,8 @@ func (s *Server) profileUpdate(ctx context.Context, params json.RawMessage, _ *r
 	return s.updateProfile(ctx, p)
 }
 
-// updateProfile renames a profile, moving its logins, the boxes, environments and
-// GitHub accounts that take it and the API tokens limited to it, and sets its
+// updateProfile renames a profile, moving its logins, the boxes and environments
+// that take it and the API tokens limited to it, and sets its
 // defaults.
 func (s *Server) updateProfile(ctx context.Context, p api.ProfileParams) (api.CredentialProfile, error) {
 	name := strings.TrimSpace(p.Name)
@@ -635,23 +627,13 @@ func (s *Server) followModelProviders(profile string, models map[string]string) 
 
 // moveProfile renames profile from to to, with the catalog c that says so: its
 // logins, the grants of the boxes and template versions that take it, and its
-// environments and GitHub accounts move together or not at all. Called with keysMu.
+// environments move together or not at all. Called with keysMu.
 func (s *Server) moveProfile(c profileCatalog, from, to string) error {
 	parts, err := s.store.layerParts(profileParts(from))
 	if err != nil {
 		return err
 	}
 	put := map[string][]byte{profilesPart: c.encode()}
-	gh, err := s.githubAccounts()
-	if err != nil {
-		return err
-	}
-	for i := range gh.Accounts {
-		if gh.Accounts[i].Profile == from {
-			gh.Accounts[i].Profile = to
-			put[githubPart] = gh.encode()
-		}
-	}
 	var del []string
 	for name, p := range parts {
 		content := p.content
@@ -696,7 +678,7 @@ func (s *Server) profileRm(ctx context.Context, params json.RawMessage, _ *rpc.O
 }
 
 // removeProfile deletes a profile and every login in it. The default profile,
-// and one boxes, environments or GitHub accounts still take, stay.
+// and one boxes or environments still take, stay.
 func (s *Server) removeProfile(ctx context.Context, name string) error {
 	name = strings.TrimSpace(name)
 	s.keysMu.Lock()
@@ -716,7 +698,7 @@ func (s *Server) removeProfile(ctx context.Context, name string) error {
 	}
 	if users := s.profileUsers(name); len(users) > 0 {
 		s.keysMu.Unlock()
-		return rpc.Errorf(rpc.Conflict, "credential profile %s is in use by %s; move those boxes (hutch profile) or remove them, and give those environments (hutch env profile) and GitHub accounts (hutch github set --profile) another profile, first", name, strings.Join(users, ", "))
+		return rpc.Errorf(rpc.Conflict, "credential profile %s is in use by %s; move those boxes (hutch profile) or remove them, and give those environments another profile (hutch env profile), first", name, strings.Join(users, ", "))
 	}
 	parts, err := s.store.layerParts(profileParts(name))
 	if err != nil {
@@ -737,8 +719,7 @@ func (s *Server) removeProfile(ctx context.Context, name string) error {
 	return nil
 }
 
-// profileUsers names the boxes, environments and GitHub accounts that take a
-// profile, at most a few. A template version built in one doesn't count: its
+// profileUsers names the boxes and environments that take a profile, at most a few. A template version built in one doesn't count: its
 // boxes take their environment's profile, and it couldn't be moved to another.
 func (s *Server) profileUsers(name string) []string {
 	var users []string
@@ -755,13 +736,6 @@ func (s *Server) profileUsers(name string) []string {
 	if environments, err := s.store.environmentsWithProfile(name); err == nil {
 		for _, p := range s.environmentSlugs(environments) {
 			users = append(users, "environment "+p)
-		}
-	}
-	if c, err := s.githubAccounts(); err == nil {
-		for _, a := range c.Accounts {
-			if a.Profile == name {
-				users = append(users, "GitHub account "+a.Login)
-			}
 		}
 	}
 	if len(users) > 5 {

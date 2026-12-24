@@ -204,11 +204,11 @@ export interface Environment {
   template_stale?: boolean;
   /** How many boxes were set up with older config. */
   outdated_boxes?: number;
-  /** The credential profile set on it; empty takes its GitHub account's, else the default. */
+  /** The credential profile set on it; empty takes the default. */
   profile?: string;
   /** The profile that comes to, which its boxes take, and where it's from. */
   box_profile?: string;
-  profile_from?: "environment" | "github" | "default";
+  profile_from?: "environment" | "default";
   /** The GitHub account its boxes use; empty is none. */
   github?: string;
   /** How that account was chosen, when the environment was just added. */
@@ -336,6 +336,8 @@ export interface GitHubRepo {
   used_by?: string[];
   /** The GitHub account that lists it; a repository two can see is there twice. */
   account: string;
+  /** Whether that account can push to it, not only read it. */
+  can_push: boolean;
 }
 
 /** A GitHub account hutchd is signed in to, apart from credential profiles. */
@@ -344,8 +346,6 @@ export interface GitHubAccount {
   main?: boolean;
   git_name: string;
   git_email: string;
-  /** The credential profile its environments take when they name none. */
-  profile?: string;
   created: string;
   updated: string;
 }
@@ -1634,7 +1634,7 @@ export class HutchAPI {
   }
   updateGitHubAccount(
     login: string,
-    body: { git_name?: string | undefined; git_email?: string | undefined; profile?: string | undefined },
+    body: { git_name?: string | undefined; git_email?: string | undefined },
   ) {
     return this.request<GitHubAccount>(`/v1/github/accounts/${encodeURIComponent(login)}`, {
       method: "PATCH",

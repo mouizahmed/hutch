@@ -42,7 +42,7 @@ type templateDone struct {
 }
 
 func initCommand() *cobra.Command {
-	var profile string
+	var profile, github string
 	cmd := &cobra.Command{
 		Use:   "init",
 		Short: "Make an environment of this repository, with an agent to write its recipe",
@@ -66,14 +66,21 @@ func initCommand() *cobra.Command {
 			e, err := environmentFor(ctx, sess, repo.ID)
 			switch {
 			case err == nil:
+				change := map[string]string{}
 				if profile != "" {
-					if err := v1Do(ctx, sess, http.MethodPatch, environmentPath(e.ID), map[string]string{"profile": profile}, nil); err != nil {
+					change["profile"] = profile
+				}
+				if github != "" {
+					change["github"] = github
+				}
+				if len(change) > 0 {
+					if err := v1Do(ctx, sess, http.MethodPatch, environmentPath(e.ID), change, nil); err != nil {
 						return err
 					}
 				}
 				err = v1Operation(ctx, sess, environmentPath(e.ID, "template-box"), struct{}{}, &done, os.Stdout)
 			case rpc.KindOf(err) == rpc.NotFound:
-				req := map[string]any{"repos": []api.EnvironmentRepo{{Repo: repo.ID, Path: api.RootPath}}, "mode": "template_box", "profile": profile}
+				req := map[string]any{"repos": []api.EnvironmentRepo{{Repo: repo.ID, Path: api.RootPath}}, "mode": "template_box", "profile": profile, "github": github}
 				err = v1Operation(ctx, sess, "/v1/environments", req, &done, os.Stdout)
 				e = done.Environment
 			}
@@ -92,11 +99,12 @@ func initCommand() *cobra.Command {
 			return nil
 		}),
 	}
-	cmd.Flags().StringVar(&profile, "profile", "", "credential profile the environment's boxes take (default: its GitHub account's, else the default profile)")
+	cmd.Flags().StringVar(&github, "github", "", "GitHub account the environment's boxes use (default: the main one)")
+	cmd.Flags().StringVar(&profile, "profile", "", "credential profile the environment's boxes take (default: the default profile)")
 	return cmd
 }
 
-// printGitHubNote says which GitHub account an environment just added was linked to.
+// printGitHubNote says which GitHub account an environment just added uses.
 func printGitHubNote(p api.Environment) {
 	if p.GitHubNote != "" {
 		fmt.Println(p.Slug, p.GitHubNote)
@@ -125,8 +133,6 @@ func environmentFor(ctx context.Context, sess *yamux.Session, ref string) (api.E
 // profileSource says where an environment's credential profile comes from.
 func profileSource(p api.Environment) string {
 	switch p.ProfileFrom {
-	case api.ProfileFromGitHub:
-		return "from its GitHub account"
 	case api.ProfileFromDefault:
 		return "the default"
 	case api.ProfileFromEnvironment:
@@ -144,8 +150,8 @@ func environmentProfileCommand() *cobra.Command {
 		Short: "Show or set the credential profile an environment's boxes take (default: this repository)",
 		Long: "Show or set the credential profile an environment's boxes take (default: this repository).\n\n" +
 			"New boxes and template builds use the change; existing boxes keep the profile they\n" +
-			"have (hutch profile moves one). --unset makes the environment follow its GitHub account's\n" +
-			"profile, else the default one, whichever that is.",
+			"have (hutch profile moves one). --unset makes the environment follow the default\n" +
+			"profile, whichever that is.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			if unset && len(args) > 0 {
@@ -172,7 +178,7 @@ func environmentProfileCommand() *cobra.Command {
 		}),
 	}
 	cmd.Flags().StringVar(&ref, "env", "", "environment ID or slug (default: this repository)")
-	cmd.Flags().BoolVar(&unset, "unset", false, "follow its GitHub account's profile, else the default one")
+	cmd.Flags().BoolVar(&unset, "unset", false, "follow the default one")
 	return cmd
 }
 

@@ -44,7 +44,7 @@ type runOnceHTTPRequest struct {
 	Domains   []string `json:"domains"`
 	// Credentials are the logins the box is granted; [] grants none.
 	Credentials []string `json:"credentials" doc:"Logins the box is granted. Unset grants none for non-admin tokens; explicit grants (including *) require logins scope. Admins and console sessions default to all (a fork keeps its source's); [] grants none, so egress deny then reaches nothing."`
-	Profile     string   `json:"profile,omitempty" doc:"Credential profile the box's logins come from; empty keeps a fork source's, else the main GitHub account's, else the default profile"`
+	Profile     string   `json:"profile,omitempty" doc:"Credential profile the box's logins come from; empty keeps a fork source's, else the default profile"`
 }
 
 type runOnceHTTPResponse struct {

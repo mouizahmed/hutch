@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, errText, rootRepo, type Environment, type RecipeImport, type RecipeImportSource } from "../lib/api";
-import { isGitHubRepo, normalizeRepo } from "../lib/environments";
+import { isGitHubRepo, remoteRepo } from "../lib/environments";
 import { ModalFrame } from "./Modals";
 import { RefPicker } from "./RefPicker";
 import { RepoInput, useGitHubRepos } from "./RepoPicker";
@@ -24,7 +24,7 @@ export function ImportRecipeModal({
   const [ref, setRef] = useState("");
   const [found, setFound] = useState<Found | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
-  const id = normalizeRepo(repo);
+  const id = remoteRepo(repo);
 
   const from = useMemo<RecipeImportSource | null>(
     () => (fromBox ? { template_box: true } : isGitHubRepo(id) ? { repo: id, ref: ref || undefined } : null),
@@ -66,21 +66,17 @@ export function ImportRecipeModal({
         {!fromBox && (
           <>
             <p className="text-ui-meta text-ink-3">Copies files from the .hutch/ folder of a repository. Nothing stays linked to it.</p>
-            <div className="flex">
-              {/* Again once the list is there, to show the repository already chosen. */}
-              <RepoInput
-                key={String(github.loading)}
-                label="Repository"
-                github={github}
-                custom={!github.loading && !github.connected}
-                value={repo}
-                account={environment.github}
-                onChange={(r) => {
-                  setRepo(r);
-                  setRef("");
-                }}
-              />
-            </div>
+            <RepoInput
+              label="Repository"
+              github={github}
+              value={repo}
+              account={environment.github}
+              onChange={(r) => {
+                setRepo(r);
+                setRef("");
+              }}
+            />
+            {id && !isGitHubRepo(id) && <p className="text-ui-meta text-err">Recipes can only be imported from GitHub.</p>}
             {isGitHubRepo(id) && <RefPicker key={id} ariaLabel="Branch" repo={id} account={environment.github} value={ref} onChange={setRef} />}
           </>
         )}

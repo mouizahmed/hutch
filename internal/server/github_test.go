@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -256,7 +257,6 @@ func TestGitHubAccounts(t *testing.T) {
 		"email without an @": {Login: "alice", GitEmail: ptr("me")},
 		"two-line name":      {Login: "alice", GitName: ptr("a\nb")},
 		"empty name":         {Login: "alice", GitName: ptr(" ")},
-		"missing profile":    {Login: "alice", Profile: ptr("nope")},
 		"missing account":    {Login: "carol", GitName: ptr("C")},
 	} {
 		if _, err := s.githubUpdate(ctx, p, nil); err == nil {
@@ -305,31 +305,6 @@ func TestGitHubAccounts(t *testing.T) {
 	}
 	if list, err := s.listGitHub(); err != nil || len(list.Accounts) != 1 || !list.Accounts[0].Main {
 		t.Fatalf("list = %+v, %v", list, err)
-	}
-}
-
-// An account's default profile moves with a rename, in the same write, and
-// keeps the profile from being deleted.
-func TestGitHubAccountProfile(t *testing.T) {
-	s := newTestServer(t)
-	newFakeGitHub(t)
-	ctx := t.Context()
-	if _, err := s.createProfile(ctx, api.ProfileParams{Name: "work"}); err != nil {
-		t.Fatal(err)
-	}
-	signIn(t, s, aliceToken)
-	if _, err := s.githubUpdate(ctx, api.GitHubParams{Login: "alice", Profile: ptr("work")}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.removeProfile(ctx, "work"); rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "GitHub account alice") {
-		t.Fatalf("deleting the account's profile = %v", err)
-	}
-	if _, err := s.updateProfile(ctx, api.ProfileParams{Name: "work", Rename: "job"}); err != nil {
-		t.Fatal(err)
-	}
-	c, _ := s.githubAccounts()
-	if a := c.find("alice"); a.Profile != "job" || a.Secret.Real != aliceToken {
-		t.Fatalf("account after the rename = %+v", a)
 	}
 }
 
@@ -525,64 +500,73 @@ func TestGitHubChangeWhileMachineAway(t *testing.T) {
 	}
 }
 
-// A new environment is linked to an account that can push, the main one first, and
-// says which; signing in links the environments that have none.
-func TestGitHubLinksEnvironments(t *testing.T) {
+// A new environment uses the account named, else the main one, which has to see
+// its repositories. The first sign-in takes the environments made before it.
+func TestGitHubAccountOfNewEnvironments(t *testing.T) {
 	s := newTestServer(t)
 	g := newFakeGitHub(t)
 	ctx := t.Context()
-	add := func(repo, account string) api.Environment {
-		t.Helper()
-		p, err := s.addEnvironment(ctx, api.EnvironmentParams{Repos: []api.EnvironmentRepo{{Repo: "github.com/" + repo}}, GitHub: account})
+	add := func(account string, repos ...string) (api.Environment, error) {
+		p := api.EnvironmentParams{Slug: fmt.Sprintf("e%d", time.Now().UnixNano()), GitHub: account}
+		for i, r := range repos {
+			at := "."
+			if i > 0 {
+				at = path.Base(r)
+			}
+			p.Repos = append(p.Repos, api.EnvironmentRepo{Repo: r, Path: at})
+		}
+		return s.addEnvironment(ctx, p)
+	}
+	g.allow("acme/old", aliceToken, "push")
+	early, err := add("", "github.com/acme/old")
+	if err != nil || early.GitHub != "" || !strings.Contains(early.GitHubNote, "hutch login gh") {
+		t.Fatalf("with no account signed in = %+v, %v", early, err)
+	}
+	if _, err := add("", "github.com/acme/unseen"); err != nil {
+		t.Fatal(err)
+	}
+	if in := signIn(t, s, aliceToken); !slices.Equal(in.Linked, []string{early.Slug}) {
+		t.Fatalf("the first sign-in linked %v", in.Linked)
+	}
+	for repo, tokens := range map[string][2]string{
+		"acme/both": {"push", "push"}, "acme/bobs": {"", "push"}, "acme/public": {"pull", "push"}, "acme/alices": {"push", ""}, "acme/theirs": {"pull", "pull"},
+	} {
+		g.allow(repo, aliceToken, tokens[0])
+		g.allow(repo, bobToken, tokens[1])
+	}
+	g.allow("acme/unseen", bobToken, "push")
+	if in := signIn(t, s, bobToken); len(in.Linked) != 0 {
+		t.Fatalf("a later sign-in linked %v", in.Linked)
+	}
+	for _, tc := range []struct {
+		account string
+		repos   []string
+		want    string // the account, or part of the refusal
+		note    string
+	}{
+		{"", nil, "alice", "main GitHub account, alice"},
+		{"", []string{"gitlab.com/acme/lab"}, "alice", ""},
+		{"", []string{"github.com/acme/both"}, "alice", "main GitHub account, alice"},
+		{"", []string{"github.com/acme/public"}, "alice", "alice can read github.com/acme/public but not push to it; Bob-Work can"},
+		{"", []string{"github.com/acme/theirs"}, "alice", "but not push to it"},
+		{"", []string{"github.com/acme/bobs"}, "can't see github.com/acme/bobs, but Bob-Work can", ""},
+		{"", []string{"github.com/acme/alices", "github.com/acme/bobs"}, "no signed-in account can see every repository", ""},
+		{"", []string{"github.com/acme/nobodys"}, "no other signed-in account can", ""},
+		{"bob-work", []string{"github.com/acme/bobs"}, "Bob-Work", ""},
+		{"bob-work", []string{"github.com/acme/alices"}, "but alice can", ""},
+	} {
+		before, _ := s.store.environmentAccounts()
+		e, err := add(tc.account, tc.repos...)
 		if err != nil {
-			t.Fatal(err)
+			after, _ := s.store.environmentAccounts()
+			if rpc.KindOf(err) != rpc.Invalid || !strings.Contains(err.Error(), tc.want) || len(after) != len(before) {
+				t.Errorf("%q %v: %v, %d environments, had %d", tc.account, tc.repos, err, len(after), len(before))
+			}
+			continue
 		}
-		return p
-	}
-	for _, repo := range []string{"acme/old", "acme/older", "acme/both"} {
-		g.allow(repo, aliceToken, "push")
-	}
-	g.allow("acme/older", aliceToken, "pull")
-	if p := add("acme/old", ""); p.GitHub != "" || !strings.Contains(p.GitHubNote, "hutch login gh") {
-		t.Fatalf("with no account signed in = %+v", p)
-	}
-	add("acme/older", "")
-	if _, err := s.store.addTestEnvironment("gitlab.com/acme/old", "lab"); err != nil {
-		t.Fatal(err)
-	}
-	if in := signIn(t, s, aliceToken); !slices.Equal(in.Linked, []string{"old"}) {
-		t.Fatalf("alice's sign-in linked %v", in.Linked)
-	}
-	g.allow("acme/both", bobToken, "push")
-	g.allow("acme/bobs", bobToken, "push")
-	g.allow("acme/bobs", aliceToken, "pull")
-	g.allow("acme/old", bobToken, "push")
-	g.allow("acme/older", bobToken, "push")
-	if in := signIn(t, s, bobToken); !slices.Equal(in.Linked, []string{"older"}) {
-		t.Fatalf("bob's sign-in linked %v; acme/old is alice's", in.Linked)
-	}
-	for repo, want := range map[string]string{"acme/both": "alice", "acme/bobs": "Bob-Work", "acme/nobodys": ""} {
-		p := add(repo, "")
-		if p.GitHub != want || (want != "" && !strings.Contains(p.GitHubNote, want)) || (want == "" && !strings.Contains(p.GitHubNote, "no signed-in GitHub account")) {
-			t.Errorf("%s = %+v, want %q", repo, p, want)
+		if e.GitHub != tc.want || !strings.Contains(e.GitHubNote, tc.note) || tc.account != "" && e.GitHubNote != "" {
+			t.Errorf("%q %v = %q %q, want %q %q", tc.account, tc.repos, e.GitHub, e.GitHubNote, tc.want, tc.note)
 		}
-	}
-	// The one asked for wins.
-	g.allow("acme/picked", aliceToken, "push")
-	g.allow("acme/picked", bobToken, "pull")
-	picked := add("acme/picked", "bob-work")
-	if picked.GitHub != "Bob-Work" || picked.GitHubNote != "" {
-		t.Fatalf("picked = %+v", picked)
-	}
-	if _, err := s.setEnvironmentGitHub(ctx, add("acme/both", "").ID, ""); err != nil {
-		t.Fatal(err)
-	}
-	// Another profile leaves the account alone.
-	if _, err := s.createProfile(ctx, api.ProfileParams{Name: "work"}); err != nil {
-		t.Fatal(err)
-	}
-	if p, err := s.setEnvironmentProfile(picked.ID, "work"); err != nil || p.GitHub != "Bob-Work" || p.ProfileFrom != api.ProfileFromEnvironment {
-		t.Fatalf("on work = %+v, %v", p, err)
 	}
 }
 
@@ -727,12 +711,6 @@ func TestBoxProfileOrder(t *testing.T) {
 	if err := s.store.setBoxCredentials("bare-src", []string{}); err != nil {
 		t.Fatal(err)
 	}
-	account := func(login, profile string) {
-		t.Helper()
-		if _, err := s.githubUpdate(ctx, api.GitHubParams{Login: login, Profile: &profile}, nil); err != nil {
-			t.Fatal(err)
-		}
-	}
 	own := func(profile string) {
 		t.Helper()
 		if _, err := s.setEnvironmentProfile(environment, profile); err != nil {
@@ -773,12 +751,7 @@ func TestBoxProfileOrder(t *testing.T) {
 
 	check("nothing set", inEnvironment, "default")
 	says("default", api.ProfileFromDefault)
-	account("alice", "main")
-	check("only the main account's", inEnvironment, "default")
-	check("no environment", createBoxHTTPRequest{Image: "base"}, "main")
-	account("Bob-Work", "account")
-	check("the account's", inEnvironment, "account")
-	says("account", api.ProfileFromGitHub)
+	check("no environment", createBoxHTTPRequest{Image: "base"}, "default")
 	own("work")
 	check("the environment's", inEnvironment, "work")
 	says("work", api.ProfileFromEnvironment)
@@ -787,7 +760,7 @@ func TestBoxProfileOrder(t *testing.T) {
 	check("the one asked for", createBoxHTTPRequest{From: "src", Environment: environment, Profile: "ci"}, "ci")
 	check("the one asked for, no source", createBoxHTTPRequest{Environment: environment, Profile: "ci"}, "ci")
 	own("")
-	check("cleared", inEnvironment, "account")
+	check("cleared", inEnvironment, "default")
 	if err := s.store.setEnvironmentGitHub(environment, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -875,7 +848,7 @@ func TestHTTPGitHub(t *testing.T) {
 		}
 	}
 	var acct api.GitHubAccount
-	if code := do(admin.Secret, "PATCH", "/v1/github/accounts/Bob-Work", map[string]any{"git_name": "B", "profile": "default"}, &acct); code != http.StatusOK || acct.GitName != "B" || acct.Profile != "default" {
+	if code := do(admin.Secret, "PATCH", "/v1/github/accounts/Bob-Work", map[string]any{"git_name": "B"}, &acct); code != http.StatusOK || acct.GitName != "B" {
 		t.Fatalf("edit = %d %+v", code, acct)
 	}
 	if code := do(admin.Secret, "DELETE", "/v1/github/accounts/Bob-Work", nil, nil); code != http.StatusConflict {

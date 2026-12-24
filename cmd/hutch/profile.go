@@ -240,7 +240,7 @@ refresh token: sign in to them with hutch login <agent> --profile <name>.`,
 
 	renameCmd := &cobra.Command{
 		Use:   "rename <name> <new-name>",
-		Short: "Rename a credential profile; boxes, environments and GitHub accounts that take it move with it",
+		Short: "Rename a credential profile; boxes and environments that take it move with it",
 		Args:  cobra.ExactArgs(2),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			if err := rpc.Call(ctx, sess, api.ProfileUpdate, api.ProfileParams{Name: args[0], Rename: args[1]}, nil); err != nil {
@@ -254,7 +254,7 @@ refresh token: sign in to them with hutch login <agent> --profile <name>.`,
 	rmCmd := &cobra.Command{
 		Use:   "rm <name>",
 		Short: "Delete a credential profile and every login in it",
-		Long:  "Delete a credential profile and every login in it. The default profile, and one boxes, environments or GitHub accounts still take, can't be deleted.",
+		Long:  "Delete a credential profile and every login in it. The default profile, and one boxes or environments still take, can't be deleted.",
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			if err := rpc.Call(ctx, sess, api.ProfileRm, api.ProfileParams{Name: args[0]}, nil); err != nil {

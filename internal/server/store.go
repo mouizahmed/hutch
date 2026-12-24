@@ -1105,33 +1105,24 @@ func (s *store) repoUsers() (users map[string][]string, roots map[string]bool, e
 }
 
 // setEnvironmentProfile sets the credential profile an environment's boxes take; ""
-// is its GitHub account's, else the default profile.
+// is the default profile.
 func (s *store) setEnvironmentProfile(id, profile string) error {
-	_, err := s.setEnvironment(id, "profile", profile, "")
-	return err
+	return s.setEnvironment(id, "profile", profile)
 }
 
 // setEnvironmentGitHub sets the GitHub account an environment's boxes use; "" is none.
 func (s *store) setEnvironmentGitHub(id, login string) error {
-	_, err := s.setEnvironment(id, "github", login, "")
-	return err
+	return s.setEnvironment(id, "github", login)
 }
 
-// linkEnvironment links an environment to a GitHub account unless it has one.
-func (s *store) linkEnvironment(id, login string) (bool, error) {
-	return s.setEnvironment(id, "github", login, " AND github = '' AND isolated = 0")
-}
-
-// setEnvironment sets column where the environment also meets cond, and reports
-// whether that changed it.
-func (s *store) setEnvironment(id, column, value, cond string) (changed bool, err error) {
-	err = s.editEnvironment(id, func(tx *sql.Tx) ([]string, error) {
-		res, err := tx.Exec(`UPDATE environments SET `+column+` = ? WHERE id = ? AND `+column+` != ?`+cond, value, id, value)
+// setEnvironment sets column and counts the change, if it is one.
+func (s *store) setEnvironment(id, column, value string) error {
+	return s.editEnvironment(id, func(tx *sql.Tx) ([]string, error) {
+		res, err := tx.Exec(`UPDATE environments SET `+column+` = ? WHERE id = ? AND `+column+` != ?`, value, id, value)
 		if err != nil {
 			return nil, err
 		}
 		if n, _ := res.RowsAffected(); n > 0 {
-			changed = true
 			return []string{changedSettings}, nil
 		}
 		var there int
@@ -1143,7 +1134,6 @@ func (s *store) setEnvironment(id, column, value, cond string) (changed bool, er
 		}
 		return nil, nil
 	})
-	return changed, err
 }
 
 // environmentAccounts is every environment's GitHub account, "" for none.

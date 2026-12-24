@@ -39,6 +39,7 @@ type httpGitRepo struct {
 	PushedAt      string `json:"pushed_at,omitempty"`
 	Registered    bool   `json:"registered"`
 	Account       string `json:"account" doc:"The GitHub account that lists it"`
+	CanPush       bool   `json:"can_push" doc:"Whether that account can push to it, not only read it"`
 	// UsedBy is the environments that check it out, at any path.
 	UsedBy []string `json:"used_by,omitempty" doc:"Slugs of the environments that have this repository, at any path"`
 }
@@ -98,9 +99,9 @@ type environmentCreateHTTPRequest struct {
 	DiskGB   int                   `json:"disk_gb,omitempty"`
 	Image    string                `json:"image,omitempty"`
 	// Profile is the credential profile the environment's boxes take.
-	Profile string `json:"profile,omitempty" doc:"Credential profile the environment's boxes and template builds take; empty is its GitHub account's, else the default profile"`
+	Profile string `json:"profile,omitempty" doc:"Credential profile the environment's boxes and template builds take; empty is the default profile"`
 	// GitHub is the account its boxes use.
-	GitHub string `json:"github,omitempty" doc:"Username of the GitHub account its boxes and template builds use; empty links one that can push to the repository, the main one first, and github_note says which"`
+	GitHub string `json:"github,omitempty" doc:"Username of the GitHub account its boxes and template builds use; empty is the main one. One that can't see every repository is refused, and github_note says when it can't push to one"`
 }
 
 // environmentUpdateHTTPRequest changes the fields it has.
@@ -108,7 +109,7 @@ type environmentUpdateHTTPRequest struct {
 	Name     *string `json:"name,omitempty"`
 	Slug     *string `json:"slug,omitempty" doc:"Refused while the environment has boxes, which are named after it"`
 	Isolated *bool   `json:"isolated,omitempty"`
-	Profile  *string `json:"profile,omitempty" doc:"Credential profile its boxes take; empty is its GitHub account's, else the default profile"`
+	Profile  *string `json:"profile,omitempty" doc:"Credential profile its boxes take; empty is the default profile"`
 	GitHub   *string `json:"github,omitempty" doc:"Username of the GitHub account its boxes use, one that can see its repository; empty is none. Running boxes switch at once, sleeping ones when they wake"`
 }
 
@@ -801,7 +802,7 @@ func (s *Server) updateEnvironment(ctx context.Context, e api.Environment, req e
 			_, err = c.named(github)
 		}
 		if err == nil {
-			err = s.accountSees(ctx, e.Repos, github)
+			_, err = s.accountSees(ctx, e.Repos, github)
 		}
 		if err != nil {
 			return e, err
@@ -920,7 +921,7 @@ func (s *Server) changeRepos(ctx context.Context, id string, edit repoEdit) (api
 	if e.Repos, err = normalizeRepos(repos); err != nil {
 		return e, err
 	}
-	if err := s.accountSees(ctx, e.Repos, e.GitHub); err != nil {
+	if _, err := s.accountSees(ctx, e.Repos, e.GitHub); err != nil {
 		return e, err
 	}
 	if err := s.store.setEnvironmentRepos(e.ID, e.Repos); err != nil {

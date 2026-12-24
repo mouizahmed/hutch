@@ -78,7 +78,7 @@ func TestIsolatedEnvironment(t *testing.T) {
 	if e.GitHub != "" || e.BoxProfile != "" || e.ProfileFrom != "" || e.ConfigVersion != 1 {
 		t.Fatalf("isolated environment = %+v", e)
 	}
-	if linked, err := v.s.linkEnvironments(t.Context(), "octocat", "gho_real"); err != nil || len(linked) != 0 {
+	if linked, err := v.s.linkEnvironments(t.Context(), "octocat"); err != nil || len(linked) != 0 {
 		t.Fatalf("linked %v, %v", linked, err)
 	}
 	v.call(http.MethodPatch, "/v1/environments/third", map[string]any{"github": "octocat"}, http.StatusBadRequest)

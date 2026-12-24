@@ -66,8 +66,6 @@ export function SettingsCard({
   };
 
   const { slug, github = "", profile = "" } = environment;
-  // Those that can see the repositories, and the one it has.
-  const usable = (accounts ?? []).filter((a) => a.access !== "none" || a.login === github);
   const access = accounts?.find((a) => a.login === github)?.access;
 
   return (
@@ -86,7 +84,7 @@ export function SettingsCard({
                 : access === "none"
                   ? `${github} can't see every repository here.`
                   : access === "read"
-                    ? `${github} can read but not push.`
+                    ? `${github} can't push to every repository here.`
                     : undefined
             }
           >
@@ -100,7 +98,12 @@ export function SettingsCard({
                 { value: "", label: accounts?.length === 0 ? "None signed in" : "None" },
                 // Until they load, the one it has.
                 ...(accounts === null && github ? [{ value: github, label: github }] : []),
-                ...usable.map((a) => ({ value: a.login, label: `${a.login}${a.main ? " ★" : ""}${a.access === "read" ? " (read only)" : ""}` })),
+                ...(accounts ?? []).map((a) => ({
+                  value: a.login,
+                  label: `${a.login}${a.main ? " ★" : ""}`,
+                  desc: a.access === "none" ? "Can't see every repository here" : a.access === "read" ? "Can't push to every repository here" : undefined,
+                  disabled: a.access === "none" && a.login !== github,
+                })),
               ]}
               className="max-w-[280px]"
             />
@@ -112,10 +115,10 @@ export function SettingsCard({
               ariaLabel="Credential profile"
               value={profile}
               onChange={(next) => {
-                if (next !== profile) void save({ profile: next }, next ? `${slug} takes the profile ${next}` : `${slug} takes the inherited profile`);
+                if (next !== profile) void save({ profile: next }, next ? `${slug} takes the profile ${next}` : `${slug} takes the default profile`);
               }}
               options={[
-                { value: "", label: profile ? "Inherited" : `Inherited (${environment.box_profile ?? "default"})` },
+                { value: "", label: `Default (${profiles.find((p) => p.default)?.name ?? "default"})` },
                 ...profiles.map((p) => ({ value: p.name, label: p.name })),
               ]}
               className="max-w-[280px]"

@@ -4,7 +4,7 @@ An environment is a reusable description of a box: the [repositories](#repositor
 
 ## Set up an environment
 
-The quickest way starts from a Git repository with an `origin` remote that the machine can clone. For a private GitHub repository, sign in to an account that can push to it with `hutch login gh`; `hutch init` links the environment to that [account](agents.md#github-accounts). In your checkout:
+The quickest way starts from a Git repository with an `origin` remote that the machine can clone. For a private GitHub repository, sign in to an account that can push to it with `hutch login gh`. `hutch init` uses your main [GitHub account](agents.md#github-accounts), or the one you name with `--github`. In your checkout:
 
 ```sh
 hutch init

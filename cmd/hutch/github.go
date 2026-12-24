@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -47,13 +46,13 @@ without an environment use the main account, starred in the list.`,
 				fmt.Println("No GitHub accounts. Sign in to one with hutch login gh.")
 				return nil
 			}
-			return writeTable("\tACCOUNT\tCOMMITS AS\tPROFILE\tSIGNED IN", func(w io.Writer) {
+			return writeTable("\tACCOUNT\tCOMMITS AS\tSIGNED IN", func(w io.Writer) {
 				for _, a := range res.Accounts {
 					star := ""
 					if a.Main {
 						star = "*"
 					}
-					fmt.Fprintf(w, "%s\t%s\t%s <%s>\t%s\t%s\n", star, a.Login, a.GitName, a.GitEmail, cmp.Or(a.Profile, "-"), ago(a.Updated))
+					fmt.Fprintf(w, "%s\t%s\t%s <%s>\t%s\n", star, a.Login, a.GitName, a.GitEmail, ago(a.Updated))
 				}
 			})
 		}),
@@ -83,11 +82,11 @@ Environments without an account are linked to this one if it can push to them.`,
 	}
 	login.Flags().BoolVar(&tokenStdin, "token-stdin", false, "read a GitHub token from stdin instead of signing in with a code")
 
-	var gitName, gitEmail, profile string
+	var gitName, gitEmail string
 	var set *cobra.Command
 	set = &cobra.Command{
 		Use:   "set <account>",
-		Short: "Set the name and email of an account's commits, or the credential profile its environments take",
+		Short: "Set the name and email of an account's commits",
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			p := api.GitHubParams{Login: args[0]}
@@ -95,20 +94,19 @@ Environments without an account are linked to this one if it can push to them.`,
 				name  string
 				value *string
 				to    **string
-			}{{"git-name", &gitName, &p.GitName}, {"git-email", &gitEmail, &p.GitEmail}, {"profile", &profile, &p.Profile}} {
+			}{{"git-name", &gitName, &p.GitName}, {"git-email", &gitEmail, &p.GitEmail}} {
 				if set.Flags().Changed(f.name) {
 					*f.to = f.value
 				}
 			}
-			if p.GitName == nil && p.GitEmail == nil && p.Profile == nil {
-				return errors.New("nothing to set: pass --git-name, --git-email or --profile")
+			if p.GitName == nil && p.GitEmail == nil {
+				return errors.New("nothing to set: pass --git-name or --git-email")
 			}
 			return rpc.Call(ctx, sess, api.GitHubUpdate, p, nil)
 		}),
 	}
 	set.Flags().StringVar(&gitName, "git-name", "", "author name of commits in its boxes")
 	set.Flags().StringVar(&gitEmail, "git-email", "", "author email of commits in its boxes")
-	set.Flags().StringVar(&profile, "profile", "", "credential profile its environments take when they name none (empty: the default profile)")
 
 	main := &cobra.Command{
 		Use:   "main <account>",

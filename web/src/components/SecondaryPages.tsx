@@ -1752,7 +1752,6 @@ export function AgentsPage({
       {tab === "github" && profilesState.data && (
         <GitHubAccounts
           accounts={profilesState.data.accounts}
-          profiles={profiles}
           onChanged={reloadProfiles}
           onNotify={onNotify}
         />
