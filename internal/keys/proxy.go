@@ -102,6 +102,15 @@ type Proxy struct {
 	stopOnce sync.Once
 	stopCh   chan struct{}
 	usage    usageTracker
+	upgrades map[*upgrade]struct{}
+}
+
+// upgrade is an open WebSocket made with a login. Its headers were set once, at
+// the handshake, so it stays on the account they named.
+type upgrade struct {
+	login   string
+	headers map[string]string // the login's SetHeaders then
+	close   context.CancelFunc
 }
 
 // refreshState is a login's last refresh, answered again within the reuse window.
@@ -135,6 +144,7 @@ func NewProxy() *Proxy {
 		refreshes:     map[string]*refreshState{},
 		pending:       map[string][]pendingChange{},
 		identities:    map[[2]string]Token{},
+		upgrades:      map[*upgrade]struct{}{},
 		stopCh:        make(chan struct{}),
 	}
 	p.transport = &http.Transport{
@@ -174,7 +184,36 @@ func (p *Proxy) Set(t Table) error {
 	}
 	p.table, p.ca, p.caCert = t, ca, caCert
 	p.applyPending()
+	p.closeSwitched()
 	return nil
+}
+
+// trackUpgrade is ctx for a WebSocket made with l, ended when l moves to another
+// account. done forgets it.
+func (p *Proxy) trackUpgrade(ctx context.Context, l Login) (_ context.Context, done func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	u := &upgrade{login: l.Name, headers: l.SetHeaders, close: cancel}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.upgrades[u] = struct{}{}
+	p.closeSwitched() // l may have moved since it was read
+	return ctx, func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		delete(p.upgrades, u)
+		cancel()
+	}
+}
+
+// closeSwitched closes the WebSockets whose login is now on another account; the
+// agent reconnects on that one. A token refresh leaves them open. Called with mu held.
+func (p *Proxy) closeSwitched() {
+	for u := range p.upgrades {
+		i := slices.IndexFunc(p.table.Logins, func(l Login) bool { return l.Name == u.login })
+		if i >= 0 && !maps.Equal(p.table.Logins[i].SetHeaders, u.headers) {
+			u.close()
+		}
+	}
 }
 
 // applyPending puts refreshes the server hasn't confirmed over the table, and
@@ -509,6 +548,12 @@ func (p *Proxy) intercept(conn net.Conn, box, host, hostport string, allow []str
 		reqCtx := context.WithValue(r.Context(), responseScrubberKey{}, scrub)
 		if matchedLogin != "" {
 			reqCtx = context.WithValue(reqCtx, requestLoginKey{}, matchedLogin)
+			if r.Header.Get("Upgrade") != "" {
+				i := slices.IndexFunc(logins, func(l Login) bool { return l.Name == matchedLogin })
+				var done func()
+				reqCtx, done = p.trackUpgrade(reqCtx, logins[i])
+				defer done()
+			}
 		}
 		if hasInject && p.RefreshInjected != nil && (r.Body == nil || r.GetBody != nil || r.ContentLength <= 1<<20) {
 			p.serveInjectedWithRetry(w, r.WithContext(reqCtx), rp, injected)
