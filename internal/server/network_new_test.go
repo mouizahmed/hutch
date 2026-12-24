@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
 	"time"
@@ -200,4 +201,33 @@ func TestCopyKeepsOnlyAllowedTargets(t *testing.T) {
 func (s *store) setBoxAllow(id string, allow []string) error {
 	egress, domains, inbound := s.boxNetwork(id)
 	return s.recordBoxNetwork(id, egress, domains, allow, inbound)
+}
+
+// logins_hosts is what the box's own logins reach, as its keys proxy has them.
+func TestNetworkLoginHosts(t *testing.T) {
+	m := newMoveBoxes(t)
+	m.box(t, "none", []string{}...)
+	m.box(t, "one", "work:codex")
+	m.box(t, "other", "personal:*")
+	m.s.pushKeys(t.Context(), nil)
+	hosts := func(id string) []string {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/boxes/"+id+"/network", nil)
+		req.SetPathValue("id", id)
+		rec := httptest.NewRecorder()
+		m.s.httpBoxNetworkGet(rec, req, nil)
+		var n networkHTTPResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &n); err != nil || rec.Code != http.StatusOK || n.LoginsHosts == nil {
+			t.Fatalf("%s: %d %s", id, rec.Code, rec.Body)
+		}
+		return n.LoginsHosts
+	}
+	if got := hosts("none"); len(got) != 0 {
+		t.Errorf("a box with no logins: %q", got)
+	}
+	if got := hosts("one"); !slices.Contains(got, "chatgpt.com") || slices.Contains(got, "anthropic.com") {
+		t.Errorf("a box with the Codex login: %q", got)
+	}
+	if got := hosts("other"); !slices.Contains(got, "anthropic.com") || slices.Contains(got, "chatgpt.com") {
+		t.Errorf("a box of another profile, with Claude's login only: %q", got)
+	}
 }
