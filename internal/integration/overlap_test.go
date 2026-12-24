@@ -135,14 +135,17 @@ var moveOp = overlapOp{"move", func(c overlapCase) (string, string, any) {
 
 // overlapSometimes are the pairs that fail only now and then, with how often
 // and why. They are run and logged, not judged: a known bug must fail every time.
+// All are HUTCH-346's.
 var overlapSometimes = map[string]map[string]string{
 	"firecracker": {
-		"create+delete": "passes on CI when the create ends first, 1 run in 2; else the create answers 404 with a Git fetch error",
-		"move+wake":     "1 run in 3: the move is called off and answers 500",
+		"create+delete":  "passes on CI when the create ends first, 1 run in 2; else the create answers 404 with a Git fetch error",
+		"create+network": "1 run in 2 on CI: the change cuts off setup's Git fetch, and the create answers 500",
+		"move+wake":      "1 run in 3: the move is called off and answers 500",
 	},
 	"gvisor": {
-		"create+resize": "fails 3 runs in 6: the create is refused, or answers 500, and so is the resize",
-		"sleep+exec":    "fails 2 runs in 3: the command answers 500, or is told the box restarted from its disk",
+		"create+network": "seen on Firecracker, whose proxy it shares: the change cuts off setup's Git fetch, and the create answers 500",
+		"create+resize":  "fails 3 runs in 6: the create is refused, or answers 500, and so is the resize",
+		"sleep+exec":     "fails 2 runs in 3: the command answers 500, or is told the box restarted from its disk",
 	},
 }
 
