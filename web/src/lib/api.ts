@@ -167,15 +167,12 @@ export function rootRepo(e: { repos: EnvironmentRepo[] }): string {
   return e.repos.find((r) => r.path === ".")?.repo ?? "";
 }
 
-export type RecipeSource = "hutch" | "repo";
-
 /** The body of POST /v1/environments. */
 export interface CreateEnvironment {
   name?: string | undefined;
   slug?: string | undefined;
   repos?: EnvironmentRepo[] | undefined;
-  recipe_source?: RecipeSource | undefined;
-  /** Recipe files by name, stored in Hutch. */
+  /** Recipe files by path. */
   recipe?: Record<string, string> | undefined;
   isolated?: boolean | undefined;
   profile?: string | undefined;
@@ -194,7 +191,6 @@ export interface Environment {
   slug: string;
   name?: string;
   repos: EnvironmentRepo[];
-  recipe_source: RecipeSource;
   config_version: number;
   isolated?: boolean;
   peaks?: EnvironmentPeaks;
@@ -231,6 +227,8 @@ export interface EnvironmentTemplate {
   secrets?: string;
   image?: string;
   recipe_digest?: string;
+  /** The recipe revision it was built from. */
+  recipe_revision?: number;
   config_version?: number;
 }
 
@@ -252,38 +250,34 @@ export interface EnvironmentDetail {
 }
 
 export interface EnvironmentRecipe {
-  source: RecipeSource;
+  /** The newest revision, 0 before anything was saved. */
+  revision: number;
   files: string[];
-  repo_has_recipe?: boolean;
 }
 
-/** A recipe file, kept by Hutch or in the repository; an empty sha is one that isn't there. */
+export interface RecipeRevision {
+  revision: number;
+  /** What made it, such as an edit or an import. */
+  note: string;
+  files: string[];
+  created: string;
+}
+
+/** A recipe file; an empty sha is one that isn't there. */
 export interface EnvironmentRecipeFile {
-  source: RecipeSource;
-  repo?: string;
   path: string;
-  branch?: string;
+  revision: number;
   text: string;
   sha: string;
-  account?: string;
-  can_push: boolean;
+  binary?: boolean;
 }
 
-export interface EnvironmentRecipeSaved {
-  source: RecipeSource;
-  sha?: string;
-  branch?: string;
-  commit?: string;
-  pull_request?: string;
-  note?: string;
-}
+/** Where to import recipe files from: a GitHub repository's .hutch/, or the template box. */
+export type RecipeImportSource = { repo: string; ref?: string | undefined } | { template_box: true };
 
-export interface RecipePromoted {
-  branch: string;
-  commit: string;
-  pull_request?: string;
-  note?: string;
-  environment: Environment;
+export interface RecipeImport {
+  revision: number;
+  files: { path: string; size: number; status: "new" | "changed" | "same" }[];
 }
 
 export interface AppliedConfig {
@@ -1625,13 +1619,6 @@ export class HutchAPI {
   listGitHubRepos() {
     return this.request<GitHubReposResponse>("/v1/github/repos");
   }
-  /** Which .hutch/ recipe files a GitHub repository has. */
-  checkRecipe(repo: string, ref: string, github: string) {
-    const query = new URLSearchParams({ repo });
-    if (ref) query.set("ref", ref);
-    if (github) query.set("github", github);
-    return this.request<{ checked: boolean; files: string[]; note?: string }>(`/v1/github/recipe?${query}`);
-  }
   /** A GitHub repository's branches, the default one first, and its tags. */
   listBranches(repo: string, github = "") {
     const query = new URLSearchParams({ repo });
@@ -1669,7 +1656,7 @@ export class HutchAPI {
   }
   updateEnvironment(
     id: string,
-    body: { name?: string; slug?: string; recipe_source?: RecipeSource; isolated?: boolean; profile?: string; github?: string },
+    body: { name?: string; slug?: string; isolated?: boolean; profile?: string; github?: string },
   ) {
     return this.request<Environment>(`/v1/environments/${encodeURIComponent(id)}`, {
       method: "PATCH",
@@ -1697,26 +1684,25 @@ export class HutchAPI {
   getEnvironmentRecipe(id: string) {
     return this.request<EnvironmentRecipe>(environmentURL(id, "/recipe"));
   }
-  getEnvironmentRecipeFile(id: string, path: string, branch = "") {
-    return this.request<EnvironmentRecipeFile>(recipeFileURL(id, path, branch));
+  listRecipeRevisions(id: string) {
+    return this.request<RecipeRevision[]>(environmentURL(id, "/recipe/revisions"));
   }
-  saveEnvironmentRecipeFile(
-    id: string,
-    body: { path: string; text: string; sha?: string | undefined; branch?: string | undefined; direct?: boolean | undefined },
-  ) {
-    return this.request<EnvironmentRecipeSaved>(environmentURL(id, "/recipe/file"), {
-      method: "PUT",
-      body: JSON.stringify(body),
-    });
+  /** A recipe file at a revision, the newest for 0. */
+  getEnvironmentRecipeFile(id: string, path: string, revision = 0) {
+    return this.request<EnvironmentRecipeFile>(recipeFileURL(id, path, revision));
+  }
+  saveEnvironmentRecipeFile(id: string, body: { path: string; text: string; sha?: string | undefined }) {
+    return this.request<{ revision: number }>(environmentURL(id, "/recipe/file"), { method: "PUT", body: JSON.stringify(body) });
   }
   deleteEnvironmentRecipeFile(id: string, path: string) {
     return this.request<{ deleted: boolean }>(recipeFileURL(id, path), { method: "DELETE" });
   }
-  promoteEnvironmentRecipe(id: string, body: { direct?: boolean | undefined; branch?: string | undefined }) {
-    return this.request<RecipePromoted>(environmentURL(id, "/recipe/promote"), {
-      method: "POST",
-      body: JSON.stringify(body),
-    });
+  restoreRecipe(id: string, revision: number) {
+    return this.request<EnvironmentRecipe>(environmentURL(id, "/recipe/restore"), { method: "POST", body: JSON.stringify({ revision }) });
+  }
+  /** Copies recipe files, those at paths; with preview it only says which there are. */
+  importRecipe(id: string, from: RecipeImportSource, opts: { paths?: string[]; preview?: boolean }) {
+    return this.request<RecipeImport>(environmentURL(id, "/recipe/import"), { method: "POST", body: JSON.stringify({ ...from, ...opts }) });
   }
   applyEnvironmentConfig(id: string, boxes?: string[]) {
     return this.request<AppliedConfig>(environmentURL(id, "/apply-config"), {

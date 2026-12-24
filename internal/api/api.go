@@ -107,19 +107,12 @@ const (
 	ImageBuild            = "image.build"             // hutchd only
 	ImageRemoveDiagnostic = "image.remove_diagnostic" // hutchd only; temporary doctor images
 
-	EnvironmentInit    = "env.init"
-	TemplateBuild      = "template.build"
-	TemplateSnapshot   = "template.snapshot"
 	TemplateList       = "template.list"
-	TemplateBox        = "template.box"
 	TemplateRm         = "template.rm"
-	EnvironmentConfirm = "env.confirm"
 	EnvironmentRm      = "env.rm"
 	EnvironmentProfile = "env.profile"
 	EnvironmentGitHub  = "env.github"
 	EnvironmentList    = "env.list"
-	SecretsGet         = "secrets.get"
-	SecretsPut         = "secrets.put"
 
 	ThreadNew    = "thread.new"
 	ThreadSend   = "thread.send"
@@ -731,13 +724,6 @@ const (
 // RootPath is the path of the repository checked out at /workspace itself.
 const RootPath = "."
 
-// Where an environment's recipe is kept: in the machine's database, or in
-// its root repository's .hutch/.
-const (
-	RecipeHutch = "hutch"
-	RecipeRepo  = "repo"
-)
-
 // EnvironmentRepo is one repository an environment checks out.
 type EnvironmentRepo struct {
 	Repo string `json:"repo"`           // host/owner/name
@@ -752,14 +738,10 @@ type Environment struct {
 	Slug  string            `json:"slug"`
 	Name  string            `json:"name"`
 	Repos []EnvironmentRepo `json:"repos"`
-	// RecipeSource is where its recipe is kept: RecipeHutch or RecipeRepo.
-	RecipeSource string `json:"recipe_source"`
 	// ConfigVersion counts changes to what its boxes are set up with.
 	ConfigVersion int    `json:"config_version"`
 	Isolated      bool   `json:"isolated,omitempty"`
 	Peaks         *Peaks `json:"peaks,omitempty"` // measured in the latest template build
-	// Confirmed identifies the environment settings last confirmed in the environment form.
-	Confirmed string `json:"confirmed,omitempty"`
 	// Profile is the credential profile set on the environment; empty takes its
 	// GitHub account's, else the default one. BoxProfile is the one that comes
 	// to, which new boxes take unless they name another, and ProfileFrom where
@@ -792,11 +774,6 @@ const (
 	ProfileFromDefault     ProfileSource = "default"
 )
 
-type ConfirmParams struct {
-	Environment string `json:"environment"`
-	Settings    string `json:"settings"`
-}
-
 // Peaks is the most memory and CPU a template build used, and the box it ran in.
 type Peaks struct {
 	MemMiB  int       `json:"mem_mib"`
@@ -814,13 +791,15 @@ type Template struct {
 	Commits map[string]string `json:"commits"`
 	// RecipeDigest and ConfigVersion are the recipe and environment settings
 	// it was built with.
-	RecipeDigest  string    `json:"recipe_digest,omitempty"`
-	ConfigVersion int       `json:"config_version,omitempty"`
-	Box           string    `json:"box"`
-	VCPUs         int       `json:"vcpus"`
-	MemMiB        int       `json:"mem_mib"`
-	Created       time.Time `json:"created"`
-	Secrets       string    `json:"secrets,omitempty"` // digest of the environment secrets it was built with
+	RecipeDigest string `json:"recipe_digest,omitempty"`
+	// RecipeRevision is the recipe revision it was built from, 0 without one.
+	RecipeRevision int       `json:"recipe_revision,omitempty"`
+	ConfigVersion  int       `json:"config_version,omitempty"`
+	Box            string    `json:"box"`
+	VCPUs          int       `json:"vcpus"`
+	MemMiB         int       `json:"mem_mib"`
+	Created        time.Time `json:"created"`
+	Secrets        string    `json:"secrets,omitempty"` // digest of the environment secrets it was built with
 	// Image is what its image was built from: the base images, pinned by digest.
 	Image string `json:"image,omitempty"`
 	// Agents is the agent set it was installed with (Server.agentSetKey); the
@@ -831,7 +810,7 @@ type Template struct {
 // RootCommit is the commit of the repository at /workspace.
 func (t Template) RootCommit() string { return t.Commits[RootPath] }
 
-// Secrets are an environment's uploads.txt files; Digest identifies their contents.
+// Secrets are an environment's secret files; Digest identifies their contents.
 type Secrets struct {
 	Environment string            `json:"environment"`
 	Digest      string            `json:"digest"`
@@ -839,8 +818,8 @@ type Secrets struct {
 	Warning     string            `json:"warning,omitempty"` // set when storing them needs the user's attention
 }
 
-// TemplateParams describes a build: the recipe at the root commit, cloned from
-// CloneURL, in a fresh VM of the environment's size.
+// TemplateParams describes a build: the environment's recipe and its
+// repositories at Commits, in a fresh VM of the environment's size.
 type TemplateParams struct {
 	// Environment is its ID, slug or root repository.
 	Environment string            `json:"environment"`
@@ -848,7 +827,6 @@ type TemplateParams struct {
 	CloneURL    string            `json:"clone_url"`
 	// Commits is the commit to build of each repository, by path.
 	Commits      map[string]string `json:"commits,omitempty"`
-	RecipeSource string            `json:"recipe_source,omitempty"`
 	RecipeDigest string            `json:"recipe_digest,omitempty"`
 	// Ref is where a new template box's branch starts: a branch, tag or commit
 	// on origin. Empty is the default branch. Builds use Commits.
@@ -866,8 +844,7 @@ type TemplateParams struct {
 	Domains      []string          `json:"domains,omitempty"`
 	BuildTimeout time.Duration     `json:"build_timeout"`
 	QuietTimeout time.Duration     `json:"quiet_timeout"`
-	// Recipe is the recipe, file name → content: .hutch/ at the root commit, or
-	// what Hutch keeps (RecipeSource). It is the Dockerfile's build context.
+	// Recipe is the recipe, path → content. It is the Dockerfile's build context.
 	Recipe map[string][]byte `json:"recipe,omitempty"`
 	// Image is a published image to build from instead of the recipe's Dockerfile.
 	Image string `json:"image,omitempty"`
@@ -884,13 +861,12 @@ type EnvironmentParams struct {
 	// Environment is its ID, slug or root repository. environment.init may
 	// leave it empty and describe a new one.
 	Environment string `json:"environment,omitempty"`
-	// Slug, Name, Repos, RecipeSource and Isolated are what environment.init
-	// makes a new environment with.
-	Slug         string            `json:"slug,omitempty"`
-	Name         string            `json:"name,omitempty"`
-	Repos        []EnvironmentRepo `json:"repos,omitempty"`
-	RecipeSource string            `json:"recipe_source,omitempty"`
-	Isolated     bool              `json:"isolated,omitempty"`
+	// Slug, Name, Repos and Isolated are what environment.init makes a new
+	// environment with.
+	Slug     string            `json:"slug,omitempty"`
+	Name     string            `json:"name,omitempty"`
+	Repos    []EnvironmentRepo `json:"repos,omitempty"`
+	Isolated bool              `json:"isolated,omitempty"`
 	// Profile is the credential profile its boxes take. Empty leaves it as it
 	// is for environment.init, and clears it for environment.profile.
 	Profile string `json:"profile,omitempty"`

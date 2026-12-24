@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -206,19 +207,16 @@ func (s *Server) configExplain(environment, machine string) (api.ConfigExplainRe
 			return api.ConfigExplainResult{}, err
 		}
 		// Grants are kept under the repository, as a checkout names it.
-		environmentID = e.RootRepo()
-		if tmpls, err := s.store.templates(e.ID); err == nil && len(tmpls) > 0 {
-			if raw, err := s.store.templateParams(e.ID, tmpls[0].Version); err == nil && raw != "" {
-				var tp api.TemplateParams
-				if json.Unmarshal([]byte(raw), &tp) == nil && len(tp.Recipe["hutch.toml"]) > 0 {
-					pdoc, err := config.Parse(config.Environment, ".hutch/hutch.toml", tp.Recipe["hutch.toml"])
-					if err != nil {
-						return api.ConfigExplainResult{}, err
-					}
-					docs = append(docs, pdoc)
-				}
-			}
+		environmentID = cmp.Or(e.RootRepo(), e.ID)
+		text, err := s.environmentTOML(e)
+		if err != nil {
+			return api.ConfigExplainResult{}, err
 		}
+		pdoc, err := config.Parse(config.Environment, "hutch.toml", text)
+		if err != nil {
+			return api.ConfigExplainResult{}, err
+		}
+		docs = append(docs, pdoc)
 	}
 	c := config.New(docs...)
 	c.EnvironmentID = environmentID

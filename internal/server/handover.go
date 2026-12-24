@@ -28,9 +28,9 @@ import (
 // sleep and wake, which workers' reports carry over) go on.
 var changing = []string{api.BoxBoot, api.BoxFork, api.BoxForkNow, api.BoxRm, api.BoxMove, api.BoxResize, api.BoxProfile, api.UserPutConfig,
 	api.AuthOAuthComplete, api.ProviderAdd, api.ProviderRm, api.ProviderKeyPut, api.ProviderKeyRm, api.ProviderKeyUse, api.ProviderSignInRm, api.ProviderSignInUse, api.AgentProvider, api.ProfileCreate, api.ProfileUpdate, api.ProfileRm, api.ProfileDefault,
-	api.EnvironmentInit, api.EnvironmentConfirm, api.EnvironmentRm, api.EnvironmentProfile, api.EnvironmentGitHub,
-	api.GitHubAdd, api.GitHubUpdate, api.GitHubRm, api.GitHubMain, api.TemplateBuild,
-	api.TemplateSnapshot, api.TemplateBox, api.SecretsPut, api.ConfigPut, api.ServerInit, api.ServerGC,
+	api.EnvironmentRm, api.EnvironmentProfile, api.EnvironmentGitHub,
+	api.GitHubAdd, api.GitHubUpdate, api.GitHubRm, api.GitHubMain,
+	api.ConfigPut, api.ServerInit, api.ServerGC,
 	api.WorkerRm, api.WorkerDrain, api.MachineToken, api.TailnetUp, api.TailnetDown}
 
 // gate counts the changing calls under way; once closed it refuses new ones.

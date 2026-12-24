@@ -93,7 +93,7 @@ var Keys = []*Key{
 		Doc: "branch new boxes start from; empty means the repo's default branch"},
 
 	{Path: "verify.attempts", Kind: Int, Default: int64(3), Min: "0", Max: "20", Layers: userEnvironment,
-		Doc: "when an agent finishes a turn unwatched, a failure of .hutch/verify.sh or of its pull request's checks goes back to the agent, this many times in all before you're told; 0 turns it off"},
+		Doc: "when an agent finishes a turn unwatched, a failure of verify.sh or of its pull request's checks goes back to the agent, this many times in all before you're told; 0 turns it off"},
 	{Path: "verify.timeout", Kind: Duration, Default: "10m", Min: "10s", Max: "2h", Layers: userEnvironment,
 		Doc: "how long verify.sh may run after an agent's turn before it counts as failed"},
 	{Path: "verify.ci", Kind: Bool, Default: true, Layers: userEnvironment,
@@ -119,9 +119,9 @@ var Keys = []*Key{
 	{Path: "template.build_timeout", Kind: Duration, Default: "1h", Min: "1m", Max: "24h", Layers: environment,
 		Doc: "a template build that runs longer fails"},
 	{Path: "template.quiet_timeout", Kind: Duration, Default: "2m", Min: "1s", Max: "1h", Layers: environment,
-		Doc: "how long a snapshot waits for the services in .hutch/services to be up"},
+		Doc: "how long a snapshot waits for the environment's services to be up"},
 	{Path: "image", Kind: String, Layers: environment,
-		Doc: "a published image (like node:22) the template is built from, instead of .hutch/Dockerfile"},
+		Doc: "a published image (like node:22) the template is built from, instead of the recipe's Dockerfile"},
 
 	{Path: "retention.template_versions", Kind: Int, Default: int64(2), Min: "1", Max: "100", Layers: machine,
 		Doc: "template versions kept per environment, besides those boxes were forked from"},

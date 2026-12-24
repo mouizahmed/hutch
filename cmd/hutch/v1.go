@@ -52,7 +52,8 @@ func v1Client(sess *yamux.Session) *apiclient.Client {
 func v1Error(err error) error {
 	var refused *apiclient.APIError
 	if errors.As(err, &refused) {
-		return errors.New(refused.Message)
+		kinds := map[int]rpc.Kind{http.StatusBadRequest: rpc.Invalid, http.StatusNotFound: rpc.NotFound, http.StatusConflict: rpc.Conflict, http.StatusForbidden: rpc.Forbidden}
+		return rpc.Errorf(kinds[refused.StatusCode], "%s", refused.Message)
 	}
 	var sent *url.Error
 	if errors.As(err, &sent) {

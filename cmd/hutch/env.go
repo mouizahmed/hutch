@@ -7,17 +7,21 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hashicorp/yamux"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/rpc"
@@ -157,7 +161,7 @@ func environmentListCommand() *cobra.Command {
 }
 
 func environmentCreateCommand() *cobra.Command {
-	var slug, recipeSource, image, profile, github string
+	var slug, image, profile, github string
 	var specs []string
 	var isolated, asJSON bool
 	cmd := &cobra.Command{
@@ -167,21 +171,16 @@ func environmentCreateCommand() *cobra.Command {
 			repoSyntax + "\n\n" +
 			"A lone repository is checked out at /workspace. Of several, one without a path\n" +
 			"goes to /workspace if it is the first, else to a directory named after it.\n\n" +
-			"--image starts the recipe Hutch keeps with a hutch.toml that names the image, so\n" +
-			"it can't be used with --recipe-source repo.",
+			"--image starts its recipe with a hutch.toml that names the image.",
 		Args: cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			repos, err := parseRepos(specs)
 			if err != nil {
 				return err
 			}
-			req := map[string]any{"name": args[0], "slug": slug, "repos": repos, "recipe_source": recipeSource,
+			req := map[string]any{"name": args[0], "slug": slug, "repos": repos,
 				"isolated": isolated, "profile": profile, "github": github}
 			if image != "" {
-				if recipeSource == api.RecipeRepo {
-					return errors.New("--image goes in a recipe Hutch keeps: set image in the repository's .hutch/hutch.toml instead")
-				}
-				req["recipe_source"] = api.RecipeHutch
 				req["recipe"] = map[string]string{"hutch.toml": "version = 1\nimage = " + strconv.Quote(image) + "\n"}
 			}
 			var done struct {
@@ -198,27 +197,19 @@ func environmentCreateCommand() *cobra.Command {
 				return err
 			}
 			printGitHubNote(e)
-			fmt.Printf("Created environment %s (repositories: %s; recipe kept in %s)\n", e.Slug, reposSummary(e.Repos), recipeHome(e.RecipeSource))
+			fmt.Printf("Created environment %s (repositories: %s)\n", e.Slug, reposSummary(e.Repos))
 			fmt.Printf("  hutch template snapshot --env %s\n", e.Slug)
 			return nil
 		}),
 	}
 	cmd.Flags().StringVar(&slug, "slug", "", "handle that names its boxes (default: from the name)")
 	cmd.Flags().StringArrayVar(&specs, "repo", nil, "a repository to check out, <url>[:<path>][@<ref>] (repeatable)")
-	cmd.Flags().StringVar(&recipeSource, "recipe-source", "", "where the recipe is kept: hutch or repo (default: repo if the repository at . has a .hutch/, else hutch)")
 	cmd.Flags().BoolVar(&isolated, "isolated", false, "for untrusted code: no logins or accounts, and no network unless its hutch.toml says so")
 	cmd.Flags().StringVar(&image, "image", "", "image its template is built from")
 	cmd.Flags().StringVar(&profile, "profile", "", "credential profile its boxes take")
 	cmd.Flags().StringVar(&github, "github", "", "GitHub account its boxes use (default: one that can push)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print as JSON")
 	return cmd
-}
-
-func recipeHome(source string) string {
-	if source == api.RecipeRepo {
-		return "the repository"
-	}
-	return "Hutch"
 }
 
 // environmentArg runs f with the environment the first argument names.
@@ -304,59 +295,66 @@ func environmentRepoCommands() *cobra.Command {
 }
 
 type recipeFile struct {
-	Source string `json:"source"`
 	Path   string `json:"path"`
-	Branch string `json:"branch,omitempty"`
 	Text   string `json:"text"`
 	SHA    string `json:"sha"`
+	Binary bool   `json:"binary,omitempty"`
 }
 
-func readRecipeFile(ctx context.Context, sess *yamux.Session, environment, name, branch string) (recipeFile, error) {
+// readRecipeFile reads a file of an environment's recipe, at the newest revision for 0.
+func readRecipeFile(ctx context.Context, sess *yamux.Session, environment, name string, revision int) (recipeFile, error) {
 	var f recipeFile
 	q := url.Values{"path": {name}}
-	if branch != "" {
-		q.Set("branch", branch)
+	if revision > 0 {
+		q.Set("revision", strconv.Itoa(revision))
 	}
 	return f, v1Do(ctx, sess, http.MethodGet, environmentPath(environment, "recipe", "file")+"?"+q.Encode(), nil, &f)
 }
 
-// committed is where a recipe file or a whole recipe went in a repository.
-type committed struct {
-	Source      string `json:"source,omitempty"`
-	Branch      string `json:"branch,omitempty"`
-	Commit      string `json:"commit,omitempty"`
-	PullRequest string `json:"pull_request,omitempty"`
-	Note        string `json:"note,omitempty"`
+// recipeSaved is the revision a change of a recipe made.
+type recipeSaved struct {
+	Revision int `json:"revision"`
 }
 
-func (c committed) print() {
-	fmt.Printf("Committed %.12s on %s\n", c.Commit, c.Branch)
-	if c.PullRequest != "" {
-		fmt.Println(c.PullRequest)
+func (r recipeSaved) print(e api.Environment) {
+	fmt.Printf("%s's recipe is at r%d; build its template for new boxes to have it.\n", e.Slug, r.Revision)
+}
+
+func saveRecipeFile(ctx context.Context, sess *yamux.Session, e api.Environment, f recipeFile) error {
+	var saved recipeSaved
+	if err := v1Do(ctx, sess, http.MethodPut, environmentPath(e.ID, "recipe", "file"), f, &saved); err != nil {
+		return err
 	}
-	if c.Note != "" {
-		fmt.Fprintln(os.Stderr, "warning:", c.Note)
+	saved.print(e)
+	return nil
+}
+
+// readInput is what a command was given: a local file, or stdin for "-".
+func readInput(source string) ([]byte, error) {
+	if source == "-" {
+		return io.ReadAll(os.Stdin)
 	}
+	return os.ReadFile(source)
 }
 
 func environmentRecipeCommands() *cobra.Command {
 	recipe := &cobra.Command{
 		Use:   "recipe",
-		Short: "Read and change an environment's recipe, wherever it is kept",
+		Short: "Read and change an environment's recipe",
 		Long: "Read and change an environment's recipe: Dockerfile, services, on-create.sh,\n" +
-			"verify.sh and hutch.toml, kept by Hutch or in the repository's .hutch/.",
+			"verify.sh, hutch.toml, and any files the Dockerfile copies. Every change is a\n" +
+			"revision, which history lists and restore brings back.",
 	}
 	var lsJSON bool
 	ls := &cobra.Command{
 		Use:     "ls <environment>",
 		Aliases: []string{"list"},
-		Short:   "List the recipe files and where they are kept",
+		Short:   "List the recipe's files",
 		Args:    cobra.ExactArgs(1),
 		RunE: environmentArg(func(ctx context.Context, sess *yamux.Session, e api.Environment, _ []string) error {
 			var info struct {
-				Source        string   `json:"source"`
-				Files         []string `json:"files"`
-				RepoHasRecipe bool     `json:"repo_has_recipe"`
+				Revision int      `json:"revision"`
+				Files    []string `json:"files"`
 			}
 			if err := v1Do(ctx, sess, http.MethodGet, environmentPath(e.ID, "recipe"), nil, &info); err != nil {
 				return err
@@ -364,29 +362,27 @@ func environmentRecipeCommands() *cobra.Command {
 			if lsJSON {
 				return printJSON(info)
 			}
-			fmt.Printf("Kept in %s (recipe source %s)\n", recipeHome(info.Source), info.Source)
+			if len(info.Files) == 0 {
+				fmt.Println("no files yet")
+				return nil
+			}
+			fmt.Printf("r%d\n", info.Revision)
 			for _, f := range info.Files {
 				fmt.Println("  " + f)
-			}
-			if len(info.Files) == 0 {
-				fmt.Println("  no files yet")
-			}
-			if info.RepoHasRecipe {
-				fmt.Println("The repository has a .hutch/ too, which is ignored.")
 			}
 			return nil
 		}),
 	}
 	ls.Flags().BoolVar(&lsJSON, "json", false, "print as JSON")
 
-	var getBranch string
+	var getRevision int
 	var getJSON bool
 	get := &cobra.Command{
 		Use:   "get <environment> <file>",
 		Short: "Print a recipe file",
 		Args:  cobra.ExactArgs(2),
 		RunE: environmentArg(func(ctx context.Context, sess *yamux.Session, e api.Environment, args []string) error {
-			f, err := readRecipeFile(ctx, sess, e.ID, args[0], getBranch)
+			f, err := readRecipeFile(ctx, sess, e.ID, args[0], getRevision)
 			if err != nil {
 				return err
 			}
@@ -394,77 +390,46 @@ func environmentRecipeCommands() *cobra.Command {
 				return printJSON(f)
 			}
 			if f.SHA == "" {
-				return fmt.Errorf("%s has no %s", e.Slug, args[0])
+				return fmt.Errorf("%s's recipe has no %s", e.Slug, args[0])
+			}
+			if f.Binary {
+				return fmt.Errorf("%s isn't text", args[0])
 			}
 			fmt.Print(f.Text)
 			return nil
 		}),
 	}
-	get.Flags().StringVar(&getBranch, "branch", "", "branch to read from the repository (default: the default branch)")
+	get.Flags().IntVar(&getRevision, "revision", 0, "the revision to read (default: the newest)")
 	get.Flags().BoolVar(&getJSON, "json", false, "print as JSON, with the sha to save over it")
 
-	var from, sha, setBranch string
-	var direct bool
+	var sha string
 	set := &cobra.Command{
-		Use:   "set <environment> <file> [<local-file> | -]",
-		Short: "Save a recipe file from a local file or stdin",
-		Long: "Save a recipe file from a local file (also --file), or from stdin with -.\n\n" +
-			"A recipe kept by Hutch is saved at once. In a repository it opens a pull request\n" +
-			"unless --direct. A file changed since it was read is refused; --sha is the version\n" +
-			"your edit started from (hutch env recipe get --json), else the one there now.",
-		Args: cobra.RangeArgs(2, 3),
+		Use:   "set <environment> <file> <local-file>",
+		Short: "Save a recipe file from a local file, or - for stdin",
+		Long: "Save a recipe file from a local file, or from stdin with -. A file changed since it\n" +
+			"was read is refused; --sha is the version your edit started from (hutch env recipe\n" +
+			"get --json), else the one there now.",
+		Args: cobra.ExactArgs(3),
 		RunE: environmentArg(func(ctx context.Context, sess *yamux.Session, e api.Environment, args []string) error {
-			name, source := args[0], from
-			if len(args) == 2 {
-				if from != "" {
-					return errors.New("pass a local file or --file, not both")
-				}
-				source = args[1]
-			}
-			var text []byte
-			var err error
-			switch source {
-			case "":
-				return errors.New("what goes in it? pass a local file, or - for stdin")
-			case "-":
-				text, err = io.ReadAll(os.Stdin)
-			default:
-				text, err = os.ReadFile(source)
-			}
+			text, err := readInput(args[1])
 			if err != nil {
 				return err
 			}
-			if e.RecipeSource == api.RecipeHutch && (direct || setBranch != "") {
-				return fmt.Errorf("--direct and --branch are for a recipe in a repository; Hutch keeps %s's", e.Slug)
-			}
 			if sha == "" {
-				now, err := readRecipeFile(ctx, sess, e.ID, name, setBranch)
+				now, err := readRecipeFile(ctx, sess, e.ID, args[0], 0)
 				if err != nil {
 					return err
 				}
 				sha = now.SHA
 			}
-			var saved committed
-			req := map[string]any{"path": name, "text": string(text), "sha": sha, "branch": setBranch, "direct": direct}
-			if err := v1Do(ctx, sess, http.MethodPut, environmentPath(e.ID, "recipe", "file"), req, &saved); err != nil {
-				return err
-			}
-			if saved.Source == api.RecipeHutch {
-				fmt.Printf("Saved %s for %s; rebuild the template for boxes to have it.\n", name, e.Slug)
-				return nil
-			}
-			saved.print()
-			return nil
+			return saveRecipeFile(ctx, sess, e, recipeFile{Path: args[0], Text: string(text), SHA: sha})
 		}),
 	}
-	set.Flags().StringVar(&from, "file", "", "local file to save")
 	set.Flags().StringVar(&sha, "sha", "", "the version the edit started from")
-	set.Flags().BoolVar(&direct, "direct", false, "commit to the branch itself instead of opening a pull request")
-	set.Flags().StringVar(&setBranch, "branch", "", "branch to change in the repository (default: the default branch)")
 
 	rm := &cobra.Command{
 		Use:   "rm <environment> <file>",
-		Short: "Delete a recipe file Hutch keeps",
+		Short: "Delete a recipe file",
 		Args:  cobra.ExactArgs(2),
 		RunE: environmentArg(func(ctx context.Context, sess *yamux.Session, e api.Environment, args []string) error {
 			if err := v1Do(ctx, sess, http.MethodDelete, environmentPath(e.ID, "recipe", "file")+"?path="+url.QueryEscape(args[0]), nil, nil); err != nil {
@@ -475,30 +440,237 @@ func environmentRecipeCommands() *cobra.Command {
 		}),
 	}
 
-	var promoteDirect bool
-	var promoteBranch string
-	promote := &cobra.Command{
-		Use:   "promote <environment>",
-		Short: "Commit the recipe Hutch keeps to the repository's .hutch/",
-		Long: "Commit the recipe Hutch keeps to .hutch/ of the repository at /workspace, which\n" +
-			"becomes where it is kept. It opens a pull request unless --direct.",
-		Args: cobra.ExactArgs(1),
+	var historyJSON bool
+	history := &cobra.Command{
+		Use:   "history <environment>",
+		Short: "List the recipe's revisions, newest first",
+		Args:  cobra.ExactArgs(1),
 		RunE: environmentArg(func(ctx context.Context, sess *yamux.Session, e api.Environment, _ []string) error {
-			var done committed
-			req := map[string]any{"direct": promoteDirect, "branch": promoteBranch}
-			if err := v1Do(ctx, sess, http.MethodPost, environmentPath(e.ID, "recipe", "promote"), req, &done); err != nil {
+			var revisions []struct {
+				Revision int       `json:"revision"`
+				Note     string    `json:"note"`
+				Files    []string  `json:"files"`
+				Created  time.Time `json:"created"`
+			}
+			if err := v1Do(ctx, sess, http.MethodGet, environmentPath(e.ID, "recipe", "revisions"), nil, &revisions); err != nil {
 				return err
 			}
-			done.print()
-			fmt.Printf("%s now reads its recipe from the repository.\n", e.Slug)
+			if historyJSON {
+				return printJSON(revisions)
+			}
+			return writeTable("REVISION\tCHANGE\tFILES\tCREATED", func(tw io.Writer) {
+				for _, r := range revisions {
+					fmt.Fprintf(tw, "r%d\t%s\t%s\t%s\n", r.Revision, r.Note, strings.Join(r.Files, ", "), ago(r.Created))
+				}
+			})
+		}),
+	}
+	history.Flags().BoolVar(&historyJSON, "json", false, "print as JSON")
+
+	restore := &cobra.Command{
+		Use:   "restore <environment> <revision>",
+		Short: "Use an older revision again, as a new one",
+		Args:  cobra.ExactArgs(2),
+		RunE: environmentArg(func(ctx context.Context, sess *yamux.Session, e api.Environment, args []string) error {
+			n, err := strconv.Atoi(strings.TrimPrefix(strings.ToLower(args[0]), "r"))
+			if err != nil || n < 1 {
+				return fmt.Errorf("%q is not a revision: use r2 or 2", args[0])
+			}
+			var saved recipeSaved
+			if err := v1Do(ctx, sess, http.MethodPost, environmentPath(e.ID, "recipe", "restore"), recipeSaved{n}, &saved); err != nil {
+				return err
+			}
+			saved.print(e)
 			return nil
 		}),
 	}
-	promote.Flags().BoolVar(&promoteDirect, "direct", false, "commit to the branch itself instead of opening a pull request")
-	promote.Flags().StringVar(&promoteBranch, "branch", "", "branch to change (default: the default branch)")
-
-	recipe.AddCommand(ls, get, set, rm, promote)
+	recipe.AddCommand(ls, get, set, rm, recipeImportCommand(), history, restore)
 	return recipe
+}
+
+// recipeImport is POST /v1/environments/{id}/recipe/import's request.
+type recipeImport struct {
+	Repo        string            `json:"repo,omitempty"`
+	Ref         string            `json:"ref,omitempty"`
+	TemplateBox bool              `json:"template_box,omitempty"`
+	Contents    map[string][]byte `json:"contents,omitempty"`
+	Paths       []string          `json:"paths,omitempty"`
+	Preview     bool              `json:"preview,omitempty"`
+}
+
+func recipeImportCommand() *cobra.Command {
+	var from recipeImport
+	var yes bool
+	cmd := &cobra.Command{
+		Use:   "import <environment> [<folder>]",
+		Short: "Copy recipe files from a folder, a GitHub repository or the template box",
+		Long: "Copy recipe files into an environment's recipe: those in a local folder, in the\n" +
+			".hutch/ folder of a GitHub repository (--repo), or in the template box, where the\n" +
+			"setup agent writes them (--template-box). Whole files are added or replaced; it asks\n" +
+			"before it replaces any, and leaves the recipe's other files as they are.",
+		Args: cobra.RangeArgs(1, 2),
+		RunE: environmentArg(func(ctx context.Context, sess *yamux.Session, e api.Environment, args []string) error {
+			if len(args) == 1 {
+				var err error
+				if from.Contents, err = readFolder(args[0]); err != nil {
+					return err
+				}
+			}
+			var found struct {
+				recipeSaved
+				Files []struct {
+					Path   string `json:"path"`
+					Status string `json:"status"`
+				} `json:"files"`
+			}
+			from.Preview = true
+			if err := v1Do(ctx, sess, http.MethodPost, environmentPath(e.ID, "recipe", "import"), from, &found); err != nil {
+				return err
+			}
+			var added, changed []string
+			for _, f := range found.Files {
+				fmt.Printf("  %-8s %s\n", f.Status, f.Path)
+				switch f.Status {
+				case "new":
+					added = append(added, f.Path)
+				case "changed":
+					changed = append(changed, f.Path)
+				}
+			}
+			if len(changed) > 0 {
+				if !yes && !term.IsTerminal(int(os.Stdin.Fd())) {
+					return errors.New("not imported: it replaces the changed files, which --yes allows")
+				}
+				if yes || confirm("Replace "+strings.Join(changed, ", ")+"?") {
+					added = append(added, changed...)
+				}
+			}
+			if len(added) == 0 {
+				fmt.Println("Nothing to import.")
+				return nil
+			}
+			from.Paths, from.Preview = added, false
+			if err := v1Do(ctx, sess, http.MethodPost, environmentPath(e.ID, "recipe", "import"), from, &found); err != nil {
+				return err
+			}
+			found.print(e)
+			return nil
+		}),
+	}
+	cmd.Flags().StringVar(&from.Repo, "repo", "", "the GitHub repository whose .hutch/ to copy")
+	cmd.Flags().StringVar(&from.Ref, "ref", "", "with --repo, the branch, tag or commit to read (default: the default branch)")
+	cmd.Flags().BoolVar(&from.TemplateBox, "template-box", false, "copy the recipe in the environment's template box")
+	cmd.Flags().BoolVar(&yes, "yes", false, "replace changed files without asking")
+	return cmd
+}
+
+// maxRecipe caps a recipe, as hutchd does.
+const maxRecipe = 8 << 20
+
+// readFolder reads the files under dir, by their path in it.
+func readFolder(dir string) (map[string][]byte, error) {
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+		return nil, fmt.Errorf("%s is a repository: pass the folder in it that has the recipe", dir)
+	}
+	files, total := map[string][]byte{}, 0
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		if total += len(data); total > maxRecipe {
+			return fmt.Errorf("%s is over %d MB, more than a recipe holds", dir, maxRecipe>>20)
+		}
+		rel, err := filepath.Rel(dir, p)
+		files[filepath.ToSlash(rel)] = data
+		return err
+	})
+	if err == nil && len(files) == 0 {
+		err = fmt.Errorf("%s has no files", dir)
+	}
+	return files, err
+}
+
+func environmentSecretsCommands() *cobra.Command {
+	secrets := &cobra.Command{
+		Use:   "secrets",
+		Short: "List and change an environment's secret files",
+		Long: "List and change an environment's secret files, such as .env.local: files its boxes\n" +
+			"need under /workspace but Git must never have. They are encrypted on the machine.",
+	}
+	type file struct {
+		Path string `json:"path"`
+		Data []byte `json:"data_base64,omitempty"`
+	}
+	type stored struct {
+		Files   []file `json:"files"`
+		Warning string `json:"warning"`
+	}
+	show := func(s stored) {
+		if len(s.Files) == 0 {
+			fmt.Println("no secret files")
+		}
+		for _, f := range s.Files {
+			fmt.Println(f.Path)
+		}
+		if s.Warning != "" {
+			fmt.Fprintln(os.Stderr, "Warning:", s.Warning)
+		}
+	}
+	ls := &cobra.Command{
+		Use:     "ls <environment>",
+		Aliases: []string{"list"},
+		Short:   "List the secret files",
+		Args:    cobra.ExactArgs(1),
+		RunE: environmentArg(func(ctx context.Context, sess *yamux.Session, e api.Environment, _ []string) error {
+			var s stored
+			if err := v1Do(ctx, sess, http.MethodGet, environmentPath(e.ID, "secrets"), nil, &s); err != nil {
+				return err
+			}
+			show(s)
+			return nil
+		}),
+	}
+	set := &cobra.Command{
+		Use:   "set <environment> <path> <local-file>",
+		Short: "Save a secret file from a local file, or - for stdin",
+		Long: "Save the secret file at a path under /workspace from a local file, or from stdin with\n" +
+			"-. New template builds have it; hutch env apply gives it to running boxes.",
+		Args: cobra.ExactArgs(3),
+		RunE: environmentArg(func(ctx context.Context, sess *yamux.Session, e api.Environment, args []string) error {
+			data, err := readInput(args[1])
+			if err != nil {
+				return err
+			}
+			if len(data) == 0 {
+				return fmt.Errorf("%s is empty", args[1])
+			}
+			var s stored
+			if err := v1Do(ctx, sess, http.MethodPost, environmentPath(e.ID, "secrets", "file"), file{args[0], data}, &s); err != nil {
+				return err
+			}
+			show(s)
+			return nil
+		}),
+	}
+	rm := &cobra.Command{
+		Use:   "rm <environment> <path>",
+		Short: "Delete a secret file",
+		Args:  cobra.ExactArgs(2),
+		RunE: environmentArg(func(ctx context.Context, sess *yamux.Session, e api.Environment, args []string) error {
+			var s stored
+			if err := v1Do(ctx, sess, http.MethodDelete, environmentPath(e.ID, "secrets", "file")+"?path="+url.QueryEscape(args[0]), nil, &s); err != nil {
+				return err
+			}
+			show(s)
+			return nil
+		}),
+	}
+	secrets.AddCommand(ls, set, rm)
+	return secrets
 }
 
 func environmentApplyCommand() *cobra.Command {

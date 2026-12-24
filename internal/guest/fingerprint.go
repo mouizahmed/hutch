@@ -17,11 +17,13 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/mouizahmed/hutch/internal/guestproto"
 )
 
 // Fingerprint describes observable build output, not an entire disk image.
 // Ignored files, timestamps, process state, and credentials are not inventoried.
-// Projects can include other deterministic checks in .hutch/fingerprint.sh.
+// Environments can include other deterministic checks in the recipe's fingerprint.sh.
 func Fingerprint(ctx context.Context, root string) (map[string]string, error) {
 	out := map[string]string{}
 	digest := func(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
@@ -65,10 +67,10 @@ func Fingerprint(ctx context.Context, root string) (map[string]string, error) {
 		return nil, err
 	}
 	out["working files"] = fmt.Sprintf("%x", h.Sum(nil))
-	if _, err := os.Stat(filepath.Join(root, ".hutch", "fingerprint.sh")); err == nil {
-		data, err := fingerprintCommand(ctx, root, 2<<20, "bash", "-eo", "pipefail", ".hutch/fingerprint.sh")
+	if _, err := os.Stat(guestproto.RecipeDir + "/fingerprint.sh"); err == nil {
+		data, err := fingerprintCommand(ctx, root, 2<<20, "bash", "-eo", "pipefail", guestproto.RecipeDir+"/fingerprint.sh")
 		if err != nil {
-			return nil, fmt.Errorf(".hutch/fingerprint.sh: %w", err)
+			return nil, fmt.Errorf("fingerprint.sh: %w", err)
 		}
 		out["project check"] = digest(data)
 	} else if !errors.Is(err, os.ErrNotExist) {

@@ -36,7 +36,7 @@ hutch login anthropic          # or: hutch login openai
 hutch login gh
 hutch user sync
 cd /path/to/your/checkout
-hutch init                     # then give .hutch/SETUP_PROMPT.md to your agent
+hutch init                     # an agent writes the recipe; review and save it
 hutch template snapshot
 hutch new "Run the tests and fix any that fail"
 hutch web                      # the console

@@ -43,7 +43,7 @@ func toolDefinitions() []toolDefinition {
 		"additionalProperties": false,
 	}
 	recipeRepo := map[string]any{"type": "string", "description": "Repository, such as github.com/owner/repo."}
-	recipePath := map[string]any{"type": "string", "enum": []string{"on-create.sh", "verify.sh", "services", "Dockerfile", "hutch.toml"}, "description": "The file's name in .hutch/."}
+	recipePath := map[string]any{"type": "string", "description": "on-create.sh, verify.sh, services, Dockerfile, hutch.toml, or a file the Dockerfile copies."}
 	environment := map[string]any{"type": "string", "description": "Environment slug, ID or repository."}
 	repoEntry := map[string]any{"type": "object", "properties": map[string]any{
 		"repo": recipeRepo,
@@ -62,7 +62,7 @@ func toolDefinitions() []toolDefinition {
 	return []toolDefinition{
 		{
 			Name:        "hutch_list_environments",
-			Description: "List environments: what boxes are created in. Each has its repositories (none for a blank one), recipe_source, whether it is isolated, config_version, template_stale and outdated_boxes.",
+			Description: "List environments: what boxes are created in. Each has its repositories (none for a blank one), whether it is isolated, config_version, template_stale and outdated_boxes.",
 			InputSchema: object(map[string]any{}),
 		},
 		{
@@ -75,13 +75,12 @@ func toolDefinitions() []toolDefinition {
 			Description: "Create an environment with no, one or several repositories. With mode template_box or build_snapshot it also starts an operation that builds; follow it with hutch_get_operation.",
 			InputSchema: object(map[string]any{
 				"name": text, "slug": map[string]any{"type": "string", "description": "Handle that names its boxes; made from the name or repository without one."},
-				"repos":         repoList,
-				"recipe_source": map[string]any{"type": "string", "enum": []string{"hutch", "repo"}, "description": "Where the recipe is kept: by Hutch, or in .hutch/ of the repository at \".\"."},
-				"recipe":        map[string]any{"type": "object", "additionalProperties": text, "description": "Recipe files Hutch keeps, name to content."},
-				"isolated":      map[string]any{"type": "boolean", "description": "For untrusted code: its boxes get no logins or accounts and reach nothing unless its hutch.toml says so."},
-				"profile":       map[string]any{"type": "string", "description": "Credential profile its boxes take."},
-				"github":        map[string]any{"type": "string", "description": "GitHub account its boxes use."},
-				"mode":          map[string]any{"type": "string", "enum": []string{"register", "template_box", "build_snapshot"}, "description": "register (default) only creates it."},
+				"repos":    repoList,
+				"recipe":   map[string]any{"type": "object", "additionalProperties": text, "description": "Its recipe files, path to content."},
+				"isolated": map[string]any{"type": "boolean", "description": "For untrusted code: its boxes get no logins or accounts and reach nothing unless its hutch.toml says so."},
+				"profile":  map[string]any{"type": "string", "description": "Credential profile its boxes take."},
+				"github":   map[string]any{"type": "string", "description": "GitHub account its boxes use."},
+				"mode":     map[string]any{"type": "string", "enum": []string{"register", "template_box", "build_snapshot"}, "description": "register (default) only creates it."},
 			}),
 		},
 		{
@@ -681,26 +680,42 @@ func toolDefinitions() []toolDefinition {
 		},
 		{
 			Name:        "hutch_read_recipe_file",
-			Description: "Read a recipe file, such as on-create.sh, the setup script: an environment's, wherever its recipe_source keeps it, or a GitHub repository's .hutch/ before it has an environment. Pass environment or repo. An empty sha means the file isn't there. Requires admin scope.",
+			Description: "Read a file of an environment's recipe, such as on-create.sh, the setup script. An empty sha means the file isn't there. Requires admin scope.",
 			InputSchema: object(map[string]any{
 				"environment": environment,
-				"repo":        recipeRepo,
 				"path":        recipePath,
-				"branch":      map[string]any{"type": "string", "description": "The branch to read from a repository. Omit for the default branch."},
-			}, "path"),
+				"revision":    map[string]any{"type": "integer", "minimum": 1, "description": "An older revision to read. Omit for the newest."},
+			}, "environment", "path"),
 		},
 		{
 			Name:        "hutch_write_recipe_file",
-			Description: "Save a recipe file of an environment or a GitHub repository; pass environment or repo. In a repository it opens a pull request unless direct is true; a recipe Hutch keeps is saved at once. Read it first and pass its sha; a file changed since is refused. New boxes and template builds use it; existing boxes don't change. Requires admin scope.",
+			Description: "Save a file of an environment's recipe, as a new revision. Read it first and pass its sha; a file changed since is refused. The next template build uses it; existing boxes don't change. Requires admin scope.",
 			InputSchema: object(map[string]any{
 				"environment": environment,
-				"repo":        recipeRepo,
 				"path":        recipePath,
 				"text":        map[string]any{"type": "string", "description": "The whole file."},
 				"sha":         map[string]any{"type": "string", "description": "The sha hutch_read_recipe_file returned. Omit for a new file."},
-				"branch":      map[string]any{"type": "string", "description": "The branch to change. Omit for the default branch."},
-				"direct":      map[string]any{"type": "boolean", "description": "Commit to the branch itself instead of opening a pull request."},
-			}, "path", "text"),
+			}, "environment", "path", "text"),
+		},
+		{
+			Name:        "hutch_import_recipe",
+			Description: "Copy recipe files into an environment's recipe, as a new revision: from the .hutch/ folder of a GitHub repository, or from the environment's template box, where its setup agent writes. Pass exactly one of repo and template_box. Whole files are added or replaced, never merged. Preview first to see which are new or changed. Requires admin scope.",
+			InputSchema: object(map[string]any{
+				"environment":  environment,
+				"repo":         recipeRepo,
+				"ref":          map[string]any{"type": "string", "description": "The branch, tag or commit to read the repository at. Omit for its default branch."},
+				"template_box": map[string]any{"type": "boolean"},
+				"paths":        map[string]any{"type": "array", "items": text, "description": "The files to copy. Omit for all of them."},
+				"preview":      map[string]any{"type": "boolean", "description": "Say what would be copied and save nothing."},
+			}, "environment"),
+		},
+		{
+			Name:        "hutch_restore_recipe",
+			Description: "Use an older revision of an environment's recipe again, as a new revision. Without revision, list them instead. Requires admin scope.",
+			InputSchema: object(map[string]any{
+				"environment": environment,
+				"revision":    map[string]any{"type": "integer", "minimum": 1},
+			}, "environment"),
 		},
 	}
 }
@@ -783,6 +798,10 @@ func (s *Server) handleToolCall(ctx context.Context, rawParams json.RawMessage) 
 		return s.toolReadRecipeFile(ctx, args)
 	case "hutch_write_recipe_file":
 		return s.toolWriteRecipeFile(ctx, args)
+	case "hutch_import_recipe":
+		return s.toolImportRecipe(ctx, args)
+	case "hutch_restore_recipe":
+		return s.toolRestoreRecipe(ctx, args)
 	case "hutch_fork_box":
 		return s.toolForkBox(ctx, args)
 	case "hutch_wait":
@@ -1318,7 +1337,7 @@ func (s *Server) toolRemoveTemplateVersion(ctx context.Context, raw json.RawMess
 	}
 	args.Environment = strings.TrimSpace(args.Environment)
 	if args.Environment == "" || args.Version <= 0 {
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: "environment and a positive version number are required"}
+		return nil, invalidParams("environment and a positive version number are required")
 	}
 	if errRes := s.ensureBackend(); errRes != nil {
 		return errRes, nil
@@ -1411,30 +1430,58 @@ func (s *Server) toolApplyEnvironmentConfig(ctx context.Context, raw json.RawMes
 func (s *Server) toolReadRecipeFile(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
 	var args struct {
 		Environment string `json:"environment"`
-		Repo        string `json:"repo"`
 		Path        string `json:"path"`
-		Branch      string `json:"branch"`
+		Revision    int    `json:"revision"`
 	}
-	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
-		return nil, rpcErr
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return nil, err
 	}
-	if (args.Environment == "") == (args.Repo == "") || args.Path == "" {
-		return nil, invalidParams("path and exactly one of environment or repo are required")
+	if args.Environment == "" || args.Path == "" {
+		return nil, invalidParams("environment and path are required")
 	}
-	return s.call(func() (any, error) {
-		return s.backend.ReadRecipeFile(ctx, args.Environment, args.Repo, args.Path, args.Branch)
-	})
+	return s.call(func() (any, error) { return s.backend.ReadRecipeFile(ctx, args.Environment, args.Path, args.Revision) })
 }
 
 func (s *Server) toolWriteRecipeFile(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
 	var req WriteRecipeFileRequest
-	if rpcErr := decodeToolArgs(raw, &req); rpcErr != nil {
-		return nil, rpcErr
+	if err := decodeToolArgs(raw, &req); err != nil {
+		return nil, err
 	}
-	if (req.Environment == "") == (req.Repo == "") || req.Path == "" || req.Text == "" {
-		return nil, invalidParams("path, text and exactly one of environment or repo are required")
+	if req.Environment == "" || req.Path == "" {
+		return nil, invalidParams("environment and path are required")
 	}
 	return s.call(func() (any, error) { return s.backend.WriteRecipeFile(ctx, req) })
+}
+
+func (s *Server) toolImportRecipe(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var req ImportRecipeRequest
+	if err := decodeToolArgs(raw, &req); err != nil {
+		return nil, err
+	}
+	if req.Environment == "" || (req.Repo == "") != req.TemplateBox {
+		return nil, invalidParams("environment and exactly one of repo and template_box are required")
+	}
+	return s.call(func() (any, error) { return s.backend.ImportRecipe(ctx, req) })
+}
+
+// toolRestoreRecipe restores a revision, or lists them without one.
+func (s *Server) toolRestoreRecipe(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var args struct {
+		Environment string `json:"environment"`
+		Revision    int    `json:"revision"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return nil, err
+	}
+	if args.Environment == "" {
+		return nil, invalidParams("environment is required")
+	}
+	return s.call(func() (any, error) {
+		if args.Revision == 0 {
+			return s.backend.RecipeHistory(ctx, args.Environment)
+		}
+		return s.backend.RestoreRecipe(ctx, args.Environment, args.Revision)
+	})
 }
 
 func (s *Server) toolForkBox(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {

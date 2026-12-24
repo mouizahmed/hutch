@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -39,11 +40,21 @@ func loadConfigIn(ctx context.Context, sess *yamux.Session, on, dir string) (*co
 	if err != nil {
 		return nil, err
 	}
-	return loadConfigFor(ctx, sess, on, repo)
+	var e *api.Environment
+	if repo != nil && !strings.HasPrefix(repo.ID, "local:") {
+		// Without one environment of its own, a repository adds no settings.
+		found, err := environmentFor(ctx, sess, repo.ID)
+		if err == nil {
+			e = &found
+		} else if rpc.KindOf(err) == "" {
+			return nil, err
+		}
+	}
+	return loadConfigFor(ctx, sess, on, e)
 }
 
-// loadConfigFor is loadConfigOn with repo's environment layer, none when nil.
-func loadConfigFor(ctx context.Context, sess *yamux.Session, on string, repo *config.Repo) (*config.Config, error) {
+// loadConfigFor is loadConfigOn with e's hutch.toml, none when nil.
+func loadConfigFor(ctx context.Context, sess *yamux.Session, on string, e *api.Environment) (*config.Config, error) {
 	var docs api.Configs
 	if err := rpc.Call(ctx, sess, api.ConfigGet, struct{}{}, &docs); err != nil {
 		return nil, err
@@ -68,20 +79,25 @@ func loadConfigFor(ctx context.Context, sess *yamux.Session, on string, repo *co
 		return nil, err
 	}
 	c := config.New(srv, usr)
-	if repo != nil {
-		environment, err := config.ReadFile(config.Environment, repo.ConfigPath())
+	if e != nil {
+		f, err := readRecipeFile(ctx, sess, e.ID, "hutch.toml", 0)
+		if err != nil {
+			return nil, err
+		}
+		environment, err := config.Parse(config.Environment, e.Slug+"'s hutch.toml", []byte(f.Text))
 		if err != nil {
 			return nil, err
 		}
 		c = config.New(srv, usr, environment)
-		c.EnvironmentID = repo.ID
+		c.EnvironmentID = cmp.Or(e.RootRepo(), e.ID)
 	}
 	return c, nil
 }
 
 // applyGrants asks about environment requests beyond the user's grants. Declined or
 // unattended, the box gets the granted subset and the user is told what was withheld.
-func applyGrants(ctx context.Context, sess *yamux.Session, c *config.Config) (*config.Config, error) {
+// reload resolves the config again once the user granted more.
+func applyGrants(ctx context.Context, sess *yamux.Session, c *config.Config, reload func() (*config.Config, error)) (*config.Config, error) {
 	if err := c.Unsupported(); err != nil {
 		return nil, err
 	}
@@ -112,7 +128,7 @@ func applyGrants(ctx context.Context, sess *yamux.Session, c *config.Config) (*c
 	if err := syncUserConfig(ctx, sess, machineTarget(), ""); err != nil {
 		return nil, err
 	}
-	return loadConfig(ctx, sess)
+	return reload()
 }
 
 func confirm(q string) bool {
@@ -304,7 +320,7 @@ type layerFlags struct {
 }
 
 func (f *layerFlags) register(c *cobra.Command) {
-	c.Flags().BoolVar(&f.environment, "env", false, "the environment's .hutch/hutch.toml")
+	c.Flags().BoolVar(&f.environment, "env", false, "hutch.toml in the recipe of this repository's environment")
 	c.Flags().BoolVar(&f.user, "user", false, "your config (the default)")
 	c.Flags().BoolVar(&f.machine, "machine", false, "the machine config, for every machine")
 	c.Flags().StringVar(&f.on, "on", "", "one machine's own machine config, over every machine's")
@@ -371,25 +387,19 @@ func editLayer(ctx context.Context, sess *yamux.Session, layer config.Layer, on 
 		}
 		return syncUserConfig(ctx, sess, machineTarget(), "")
 	default:
-		repo, err := config.FindRepo(".")
+		e, err := environmentFor(ctx, sess, "")
 		if err != nil {
 			return err
 		}
-		if repo == nil {
-			return errors.New("not in a Git repository")
-		}
-		path := repo.ConfigPath()
-		text, err := readOptional(path)
+		f, err := readRecipeFile(ctx, sess, e.ID, "hutch.toml", 0)
 		if err != nil {
 			return err
 		}
-		if text, err = change(text); err != nil {
+		text, err := change([]byte(f.Text))
+		if err != nil {
 			return err
 		}
-		if _, err := config.Parse(config.Environment, path, text); err != nil {
-			return err
-		}
-		return writeFileAtomic(path, text)
+		return saveRecipeFile(ctx, sess, e, recipeFile{Path: "hutch.toml", Text: string(text), SHA: f.SHA})
 	}
 }
 
@@ -547,23 +557,12 @@ func configCommands() *cobra.Command {
 	unsetLayer.register(unset)
 
 	var editFlags layerFlags
-	var environmentFlags formFlags
 	edit := &cobra.Command{
 		Use:   "edit",
-		Short: "Edit one layer in your editor (--env opens the environment form)",
+		Short: "Edit one layer in your editor",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			layer := editFlags.layer(nil)
-			if layer == config.Environment {
-				return withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
-					repo, cfg, err := repoConfig(ctx, sess)
-					if err != nil {
-						return err
-					}
-					_, err = confirmSettings(ctx, sess, repo, cfg, environmentFlags, true)
-					return err
-				})(cmd, nil)
-			}
 			change := func(text []byte) ([]byte, error) { return editInEditor(text, layer, layer.String()+" config") }
 			// The user config is edited before connecting, so a broken one can be fixed.
 			if layer == config.User {
@@ -590,7 +589,6 @@ func configCommands() *cobra.Command {
 		},
 	}
 	editFlags.register(edit)
-	environmentFlags.register(edit.Flags())
 
 	var explainOn string
 	var explainJSON bool

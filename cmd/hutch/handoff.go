@@ -100,7 +100,7 @@ func moveToBox(ctx context.Context, sess *yamux.Session, dir string, o cloudOpts
 	if err != nil {
 		return res, err
 	}
-	if cfg, err = applyGrants(ctx, sess, cfg); err != nil {
+	if cfg, err = applyGrants(ctx, sess, cfg, func() (*config.Config, error) { return loadConfigIn(ctx, sess, "", dir) }); err != nil {
 		return res, err
 	}
 	ensureGitIdentity(ctx, sess)

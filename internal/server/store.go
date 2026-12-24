@@ -74,13 +74,11 @@ CREATE TABLE IF NOT EXISTS environments (
 	id             TEXT PRIMARY KEY, -- immutable, env_<12 hex>
 	slug           TEXT NOT NULL UNIQUE,
 	name           TEXT NOT NULL DEFAULT '',
-	recipe_source  TEXT NOT NULL DEFAULT 'hutch', -- 'hutch' or 'repo'
 	config_version INTEGER NOT NULL DEFAULT 1,
 	isolated       INTEGER NOT NULL DEFAULT 0,
 	profile        TEXT NOT NULL DEFAULT '',
 	github         TEXT NOT NULL DEFAULT '',
 	peaks          TEXT NOT NULL DEFAULT '',
-	confirmed      TEXT NOT NULL DEFAULT '',
 	created        TIMESTAMP NOT NULL
 );
 CREATE TABLE IF NOT EXISTS environment_repos (
@@ -92,14 +90,21 @@ CREATE TABLE IF NOT EXISTS environment_repos (
 	PRIMARY KEY (environment_id, path),
 	UNIQUE (environment_id, seq)
 );
--- Recipe files kept here, for environments whose recipe_source is 'hutch'.
-CREATE TABLE IF NOT EXISTS environment_recipe (
+-- Every save of an environment's recipe; the newest is the one builds use.
+CREATE TABLE IF NOT EXISTS recipe_revisions (
 	environment_id TEXT NOT NULL REFERENCES environments(id) ON DELETE CASCADE,
-	path           TEXT NOT NULL,
-	content        BLOB NOT NULL,
+	revision       INTEGER NOT NULL,
+	note           TEXT NOT NULL,
+	digest         TEXT NOT NULL, -- of all its files, as templates.recipe_digest
+	files          TEXT NOT NULL, -- path to content digest, as JSON
+	created        TIMESTAMP NOT NULL,
+	PRIMARY KEY (environment_id, revision)
+);
+CREATE TABLE IF NOT EXISTS recipe_contents (
+	environment_id TEXT NOT NULL REFERENCES environments(id) ON DELETE CASCADE,
 	digest         TEXT NOT NULL,
-	updated        TIMESTAMP NOT NULL,
-	PRIMARY KEY (environment_id, path)
+	content        BLOB NOT NULL,
+	PRIMARY KEY (environment_id, digest)
 );
 CREATE TABLE IF NOT EXISTS templates (
 	environment_id TEXT NOT NULL REFERENCES environments(id),
@@ -191,7 +196,7 @@ CREATE TABLE IF NOT EXISTS version_copies (
 	worker_id TEXT NOT NULL,
 	PRIMARY KEY (box_id, worker_id)
 );
--- Files from an environment's .hutch/uploads.txt, encrypted with the server's secrets key.
+-- An environment's secret files, encrypted with the server's secrets key.
 CREATE TABLE IF NOT EXISTS environment_secrets (
 	environment_id TEXT PRIMARY KEY REFERENCES environments(id) ON DELETE CASCADE,
 	digest     TEXT NOT NULL,
@@ -346,7 +351,6 @@ func (s *store) changed() {
 
 // migrations add columns to tables from earlier versions; each may already be done.
 var migrations = []string{
-	`ALTER TABLE box_meta ADD COLUMN recipe_source TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE box_meta ADD COLUMN secrets TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE templates ADD COLUMN secrets TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE box_meta ADD COLUMN version INTEGER NOT NULL DEFAULT 0`,
@@ -793,7 +797,6 @@ type boxMeta struct {
 	environment   string
 	commits       map[string]string // the commit of each repository, by path
 	recipeDigest  string
-	recipeSource  string // the recipe source a template box was built with
 	configVersion int
 	kind          api.BoxKind
 	uid           string // the box's name in the bucket; set once
@@ -806,13 +809,13 @@ type boxMeta struct {
 }
 
 func (s *store) putMeta(box string, m boxMeta) error {
-	_, err := s.exec(`INSERT INTO box_meta (box_id, environment_id, kind, commits, recipe_digest, config_version, verified, secrets, version, uid, recipe_source, isolated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := s.exec(`INSERT INTO box_meta (box_id, environment_id, kind, commits, recipe_digest, config_version, verified, secrets, version, uid, isolated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(box_id) DO UPDATE SET environment_id = excluded.environment_id, kind = excluded.kind,
 			commits = excluded.commits, recipe_digest = excluded.recipe_digest, config_version = excluded.config_version,
 			verified = excluded.verified, secrets = excluded.secrets, version = excluded.version,
-			recipe_source = excluded.recipe_source, isolated = excluded.isolated,
+			isolated = excluded.isolated,
 			uid = CASE WHEN box_meta.uid = '' THEN excluded.uid ELSE box_meta.uid END`,
-		box, m.environment, m.kind, encodeCommits(m.commits), m.recipeDigest, m.configVersion, m.verified, m.secrets, m.version, m.uid, m.recipeSource, m.isolated)
+		box, m.environment, m.kind, encodeCommits(m.commits), m.recipeDigest, m.configVersion, m.verified, m.secrets, m.version, m.uid, m.isolated)
 	return err
 }
 
@@ -930,8 +933,8 @@ func (s *store) setAgents(box, key string) error {
 func (s *store) meta(box string) (boxMeta, error) {
 	var m boxMeta
 	var commits string
-	err := s.db.QueryRow(`SELECT environment_id, kind, commits, recipe_digest, config_version, verified, secrets, image, agents, uid, version, recipe_source, isolated FROM box_meta WHERE box_id = ?`, box).
-		Scan(&m.environment, &m.kind, &commits, &m.recipeDigest, &m.configVersion, &m.verified, &m.secrets, &m.image, &m.agents, &m.uid, &m.version, &m.recipeSource, &m.isolated)
+	err := s.db.QueryRow(`SELECT environment_id, kind, commits, recipe_digest, config_version, verified, secrets, image, agents, uid, version, isolated FROM box_meta WHERE box_id = ?`, box).
+		Scan(&m.environment, &m.kind, &commits, &m.recipeDigest, &m.configVersion, &m.verified, &m.secrets, &m.image, &m.agents, &m.uid, &m.version, &m.isolated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, nil
 	}
@@ -969,8 +972,8 @@ func (s *store) environmentBySlug(slug string) (api.Environment, error) {
 func (s *store) environmentWhere(where, value string) (api.Environment, error) {
 	var e api.Environment
 	var peaks string
-	err := s.db.QueryRow(`SELECT id, slug, name, recipe_source, config_version, isolated, peaks, confirmed, profile, github FROM environments WHERE `+where, value).
-		Scan(&e.ID, &e.Slug, &e.Name, &e.RecipeSource, &e.ConfigVersion, &e.Isolated, &peaks, &e.Confirmed, &e.Profile, &e.GitHub)
+	err := s.db.QueryRow(`SELECT id, slug, name, config_version, isolated, peaks, profile, github FROM environments WHERE `+where, value).
+		Scan(&e.ID, &e.Slug, &e.Name, &e.ConfigVersion, &e.Isolated, &peaks, &e.Profile, &e.GitHub)
 	if err != nil {
 		return api.Environment{}, err
 	}
@@ -1101,11 +1104,6 @@ func (s *store) repoUsers() (users map[string][]string, roots map[string]bool, e
 	return users, roots, rows.Err()
 }
 
-func (s *store) setConfirmed(id, settings string) error {
-	_, err := s.exec(`UPDATE environments SET confirmed = ? WHERE id = ?`, settings, id)
-	return err
-}
-
 // setEnvironmentProfile sets the credential profile an environment's boxes take; ""
 // is its GitHub account's, else the default profile.
 func (s *store) setEnvironmentProfile(id, profile string) error {
@@ -1219,12 +1217,6 @@ func (s *store) addEnvironment(e api.Environment) (api.Environment, error) {
 		e.ID = "env_" + randomHex(6)
 	}
 	e.ConfigVersion = 1
-	if e.RecipeSource == "" {
-		e.RecipeSource = api.RecipeHutch
-		if e.RootRepo() != "" {
-			e.RecipeSource = api.RecipeRepo
-		}
-	}
 	base := e.Slug
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -1239,8 +1231,8 @@ func (s *store) addEnvironment(e api.Environment) (api.Environment, error) {
 		if name == "" {
 			name = e.Slug
 		}
-		_, err = tx.Exec(`INSERT INTO environments (id, slug, name, recipe_source, config_version, isolated, created) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			e.ID, e.Slug, name, e.RecipeSource, e.ConfigVersion, e.Isolated, time.Now().UTC())
+		_, err = tx.Exec(`INSERT INTO environments (id, slug, name, config_version, isolated, created) VALUES (?, ?, ?, ?, ?, ?)`,
+			e.ID, e.Slug, name, e.ConfigVersion, e.Isolated, time.Now().UTC())
 		if err == nil {
 			e.Name = name
 			break
@@ -1267,27 +1259,24 @@ func (s *store) resetConfigVersion(id string) error {
 }
 
 // updateEnvironment writes the settings an edit of an environment can change,
-// and counts a change of recipe source or isolation. An isolated one has no
+// and counts a change of isolation. An isolated one has no
 // GitHub account or credential profile.
 func (s *store) updateEnvironment(e api.Environment) error {
 	err := s.editEnvironment(e.ID, func(tx *sql.Tx) ([]string, error) {
-		var source, profile, github string
+		var profile, github string
 		var isolated bool
-		if err := tx.QueryRow(`SELECT recipe_source, isolated, profile, github FROM environments WHERE id = ?`, e.ID).Scan(&source, &isolated, &profile, &github); err != nil {
+		if err := tx.QueryRow(`SELECT isolated, profile, github FROM environments WHERE id = ?`, e.ID).Scan(&isolated, &profile, &github); err != nil {
 			return nil, err
 		}
 		var changed []string
-		if source != e.RecipeSource {
-			changed = append(changed, changedRecipe)
-		}
 		if isolated != e.Isolated {
 			changed = append(changed, changedSettings)
 		}
 		if e.Isolated {
 			profile, github = "", ""
 		}
-		_, err := tx.Exec(`UPDATE environments SET name = ?, slug = ?, recipe_source = ?, isolated = ?, profile = ?, github = ? WHERE id = ?`,
-			e.Name, e.Slug, e.RecipeSource, e.Isolated, profile, github, e.ID)
+		_, err := tx.Exec(`UPDATE environments SET name = ?, slug = ?, isolated = ?, profile = ?, github = ? WHERE id = ?`,
+			e.Name, e.Slug, e.Isolated, profile, github, e.ID)
 		return changed, err
 	})
 	var se *sqlite.Error
@@ -1314,11 +1303,13 @@ func (s *store) latestTemplate(environment string) (api.Template, error) {
 
 // templates lists an environment's versions, newest first.
 func (s *store) templates(environment string) ([]api.Template, error) {
-	return queryAll(s.db, `SELECT version, commits, recipe_digest, config_version, box_id, vcpus, mem_mib, created, secrets, image, agents FROM templates WHERE environment_id = ? ORDER BY version DESC`,
+	return queryAll(s.db, `SELECT version, commits, recipe_digest, config_version, box_id, vcpus, mem_mib, created, secrets, image, agents,
+		(SELECT COALESCE(MAX(revision), 0) FROM recipe_revisions r WHERE r.environment_id = t.environment_id AND r.digest = t.recipe_digest AND r.created <= t.created)
+		FROM templates t WHERE environment_id = ? ORDER BY version DESC`,
 		func(rows *sql.Rows) (api.Template, error) {
 			t := api.Template{Environment: environment}
 			var commits string
-			err := rows.Scan(&t.Version, &commits, &t.RecipeDigest, &t.ConfigVersion, &t.Box, &t.VCPUs, &t.MemMiB, &t.Created, &t.Secrets, &t.Image, &t.Agents)
+			err := rows.Scan(&t.Version, &commits, &t.RecipeDigest, &t.ConfigVersion, &t.Box, &t.VCPUs, &t.MemMiB, &t.Created, &t.Secrets, &t.Image, &t.Agents, &t.RecipeRevision)
 			if err == nil {
 				err = json.Unmarshal([]byte(commits), &t.Commits)
 			}
@@ -1816,107 +1807,4 @@ func (s *store) putFinish(box string, n int, f api.Finished) error {
 func (s *store) deleteFinish(box string, n int) error {
 	_, err := s.exec(`DELETE FROM thread_finishes WHERE box_id = ? AND n = ?`, box, n)
 	return err
-}
-
-// recipeDigest identifies a recipe's files; "" for none.
-func recipeDigest(files map[string][]byte) string {
-	if len(files) == 0 {
-		return ""
-	}
-	h := sha256.New()
-	for _, name := range slices.Sorted(maps.Keys(files)) {
-		fmt.Fprintf(h, "%s\x00%d\x00", name, len(files[name]))
-		h.Write(files[name])
-	}
-	return hex.EncodeToString(h.Sum(nil))
-}
-
-func (s *store) listRecipeFiles(environment string) ([]string, error) {
-	return queryAll(s.db, `SELECT path FROM environment_recipe WHERE environment_id = ? ORDER BY path`,
-		func(rows *sql.Rows) (string, error) {
-			var p string
-			return p, rows.Scan(&p)
-		}, environment)
-}
-
-// getRecipeFile is a stored recipe file and its digest; both empty when it isn't there.
-func (s *store) getRecipeFile(environment, path string) (content []byte, digest string, err error) {
-	err = s.db.QueryRow(`SELECT content, digest FROM environment_recipe WHERE environment_id = ? AND path = ?`, environment, path).Scan(&content, &digest)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = nil
-	}
-	return content, digest, err
-}
-
-func (s *store) allRecipeFiles(environment string) (map[string][]byte, string, error) {
-	names, err := s.listRecipeFiles(environment)
-	if err != nil {
-		return nil, "", err
-	}
-	files := map[string][]byte{}
-	for _, name := range names {
-		if files[name], _, err = s.getRecipeFile(environment, name); err != nil {
-			return nil, "", err
-		}
-	}
-	return files, recipeDigest(files), nil
-}
-
-// putRecipeFile saves a recipe file whose digest was expected ("" for a new
-// one), counts the change and returns the new digest.
-func (s *store) putRecipeFile(environment, path string, content []byte, expected string) (string, error) {
-	digest := fmt.Sprintf("%x", sha256.Sum256(content))
-	return digest, s.editRecipe(environment, func(tx *sql.Tx) error {
-		var have string
-		err := tx.QueryRow(`SELECT digest FROM environment_recipe WHERE environment_id = ? AND path = ?`, environment, path).Scan(&have)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		if have != expected {
-			return rpc.Errorf(rpc.Conflict, "%s has changed since it was read", path)
-		}
-		return writeRecipeFile(tx, environment, path, content)
-	})
-}
-
-func writeRecipeFile(tx *sql.Tx, environment, path string, content []byte) error {
-	_, err := tx.Exec(`INSERT INTO environment_recipe (environment_id, path, content, digest, updated) VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT(environment_id, path) DO UPDATE SET content = excluded.content, digest = excluded.digest, updated = excluded.updated`,
-		environment, path, content, fmt.Sprintf("%x", sha256.Sum256(content)), time.Now().UTC())
-	return err
-}
-
-// replaceRecipe makes files all of the stored recipe.
-func (s *store) replaceRecipe(environment string, files map[string][]byte) error {
-	return s.editRecipe(environment, func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`DELETE FROM environment_recipe WHERE environment_id = ?`, environment); err != nil {
-			return err
-		}
-		for name, content := range files {
-			if err := writeRecipeFile(tx, environment, name, content); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
-func (s *store) deleteRecipeFile(environment, path string) error {
-	return s.editRecipe(environment, func(tx *sql.Tx) error {
-		res, err := tx.Exec(`DELETE FROM environment_recipe WHERE environment_id = ? AND path = ?`, environment, path)
-		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return rpc.Errorf(rpc.NotFound, "the recipe has no %s", path)
-		}
-		return nil
-	})
-}
-
-// editRecipe runs edit and counts the change, or does neither.
-func (s *store) editRecipe(environment string, edit func(*sql.Tx) error) error {
-	return s.editEnvironment(environment, func(tx *sql.Tx) ([]string, error) {
-		return []string{changedRecipe}, edit(tx)
-	})
 }

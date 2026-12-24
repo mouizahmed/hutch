@@ -170,7 +170,7 @@ func TestHTTPEnvironmentsCRUDTemplateBoxAndSecrets(t *testing.T) {
 	_ = json.Unmarshal([]byte(body), &createResp)
 	demo := createResp.Environment
 	if !regexp.MustCompile(`^env_[0-9a-f]{12}$`).MatchString(demo.ID) || demo.Slug != "demo" || demo.Name != "demo" ||
-		demo.RecipeSource != api.RecipeHutch || demo.ConfigVersion != 1 ||
+		demo.ConfigVersion != 1 ||
 		!slices.Equal(demo.Repos, []api.EnvironmentRepo{{Repo: "github.com/acme/demo", Path: api.RootPath}}) {
 		t.Fatalf("unexpected environment: %+v", demo)
 	}
@@ -442,8 +442,7 @@ func TestHTTPTemplateBoxStartsSetupAgent(t *testing.T) {
 		resp := doHTTPJSON(t, http.MethodPost, ts.URL+path, admin.Secret, body)
 		return string(wantStatus(t, resp, resp.StatusCode, path))
 	}
-	// The prompt hutch init writes for an environment is setupprompt.Render of its slug.
-	want, err := setupprompt.Render("demo", true)
+	want, err := setupprompt.Render(api.Environment{Slug: "demo", Repos: []api.EnvironmentRepo{{Repo: "github.com/acme/demo", Path: "."}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -451,9 +450,6 @@ func TestHTTPTemplateBoxStartsSetupAgent(t *testing.T) {
 		t.Helper()
 		mu.Lock()
 		defer mu.Unlock()
-		if got := writes["/workspace/.hutch/SETUP_PROMPT.md"]; got != want {
-			t.Fatalf("%s: prompt written into the box differs from hutch init's:\n%q", when, got)
-		}
 		if len(ops) != wantOps {
 			t.Fatalf("%s: thread ops = %d, want %d", when, len(ops), wantOps)
 		}
@@ -469,14 +465,12 @@ func TestHTTPTemplateBoxStartsSetupAgent(t *testing.T) {
 		t.Fatalf("register & boot: %s", body)
 	}
 	checkStarted("register & boot", 1)
-	if e, err := s.store.environmentBySlug("demo"); err != nil || e.RecipeSource != api.RecipeRepo {
-		t.Fatalf("a template box's recipe source = %+v, %v", e, err)
-	}
-	// A recipe Hutch keeps has no repository for a setup agent to write it in.
-	post("/v1/environments", map[string]any{"name": "sandbox", "mode": "template_box"})
+	// One with a recipe needs no agent, and an isolated one has no logins for it.
+	post("/v1/environments", map[string]any{"name": "ready", "mode": "template_box", "recipe": map[string]string{"verify.sh": "true"}})
+	post("/v1/environments", map[string]any{"name": "locked", "mode": "template_box", "isolated": true})
 	mu.Lock()
 	if len(ops) != 1 {
-		t.Fatalf("a sandbox's template box started an agent: %d ops", len(ops))
+		t.Fatalf("a template box that needs no agent started one: %d ops", len(ops))
 	}
 	mu.Unlock()
 

@@ -46,19 +46,14 @@ In your checkout:
 hutch init
 ```
 
-Init creates an [environment](templates.md) for the repository, starts its template box and writes `.hutch/SETUP_PROMPT.md`. Give it to your agent, in your checkout:
+Init creates an [environment](templates.md) for the repository and starts its template box, where your default agent writes a recipe: a Dockerfile, the services, and scripts that install dependencies and check the project works. Follow it with the `hutch attach` command init prints. When it's done, review the recipe like any code you'd run and save it, then build and snapshot it, with the environment's name in place of `my-app`:
 
 ```sh
-claude "$(cat .hutch/SETUP_PROMPT.md)"
-```
-
-The agent writes the recipe in `.hutch/`: a Dockerfile, the services, and scripts that install dependencies and check the project works. Review it like any code you'd run, then build and snapshot it:
-
-```sh
+hutch env recipe import my-app --template-box
 hutch template snapshot
 ```
 
-The first time, a form asks you to confirm the box size. The build commits and pushes `.hutch/` if you haven't, after asking. It shows each step, then `Built and verified …` and `Template v1`. A failing step leaves the template box running so you can look: `hutch template shell`. See [environments and templates](templates.md).
+The build shows each step, then `Built and verified …` and `Template v1`. A failing step leaves the template box running so you can look: `hutch template shell`. See [environments and templates](templates.md).
 
 ## Start an agent
 

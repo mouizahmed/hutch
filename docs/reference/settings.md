@@ -2,7 +2,7 @@
 
 Every setting Hutch reads, generated from its schema. See [configuration](../configuration.md) for the layers, and how to set them.
 
-Durations are like `30s`, `10m`, `8h`, or `30d`. Sizes are like `512M`, `8G`, or `1T`. **Layers** are where a setting can be set: `machine` (`hutch config set --machine`, or `--on <machine>`), `user` (your config), and `environment` (`.hutch/hutch.toml`). `hutch config explain` shows each setting's value for the current environment, and where it comes from.
+Durations are like `30s`, `10m`, `8h`, or `30d`. Sizes are like `512M`, `8G`, or `1T`. **Layers** are where a setting can be set: `machine` (`hutch config set --machine`, or `--on <machine>`), `user` (your config), and `environment` (`hutch.toml` in its recipe). `hutch config explain` shows each setting's value for the current environment, and where it comes from.
 
 ## Boxes
 
@@ -43,11 +43,11 @@ What boxes may use. An environment can only request these: see [grants](../confi
 
 ## Verification
 
-What happens when an agent finishes a turn: `.hutch/verify.sh`, then the checks of its branch's pull request.
+What happens when an agent finishes a turn: the recipe's `verify.sh`, then the checks of its branch's pull request.
 
 | Setting | Default | Layers | |
 | --- | --- | --- | --- |
-| `verify.attempts` | `3` | user, environment | When an agent finishes a turn unwatched, a failure of .hutch/verify.sh or of its pull request's checks goes back to the agent, this many times in all before you're told; 0 turns it off. *whole number, 0 to 20.* |
+| `verify.attempts` | `3` | user, environment | When an agent finishes a turn unwatched, a failure of verify.sh or of its pull request's checks goes back to the agent, this many times in all before you're told; 0 turns it off. *whole number, 0 to 20.* |
 | `verify.timeout` | `10m` | user, environment | How long verify.sh may run after an agent's turn before it counts as failed. *duration, 10s to 2h.* |
 | `verify.ci` | `true` | user, environment | After verify.sh, wait for the checks of the branch's open pull request (through gh in the box) and send a failure back to the agent, from the same verify.attempts. *true or false.* |
 | `verify.ci_timeout` | `30m` | user, environment | How long a round waits for a pull request's checks to finish before telling you they're still running. *duration, 1m to 6h.* |
@@ -68,8 +68,8 @@ Tasks the lead starts on a schedule; see [scheduled tasks](../configuration.md#s
 | Setting | Default | Layers | |
 | --- | --- | --- | --- |
 | `template.build_timeout` | `1h` | environment | A template build that runs longer fails. *duration, 1m to 24h.* |
-| `template.quiet_timeout` | `2m` | environment | How long a snapshot waits for the services in .hutch/services to be up. *duration, 1s to 1h.* |
-| `image` | none | environment | A published image (like node:22) the template is built from, instead of .hutch/Dockerfile. *text.* |
+| `template.quiet_timeout` | `2m` | environment | How long a snapshot waits for the environment's services to be up. *duration, 1s to 1h.* |
+| `image` | none | environment | A published image (like node:22) the template is built from, instead of the recipe's Dockerfile. *text.* |
 | `retention.template_versions` | `2` | machine | Template versions kept per environment, besides those boxes were forked from. *whole number, 1 to 100.* |
 
 ## The machine

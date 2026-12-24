@@ -104,8 +104,7 @@ func (s *Server) resetVerify(box string, n int) {
 }
 
 // verifySettings resolves verify.* for a box: machine and user settings, with
-// the environment's hutch.toml over them: the box's checkout's, or the one it
-// was built with for a recipe Hutch keeps.
+// the hutch.toml the box was built with over them.
 func (s *Server) verifySettings(ctx context.Context, w *workerConn, box, dir string) (*config.Config, error) {
 	base, err := s.settings()
 	if err != nil {
@@ -113,28 +112,15 @@ func (s *Server) verifySettings(ctx context.Context, w *workerConn, box, dir str
 	}
 	var out bytes.Buffer
 	code, err := rpc.Exec(ctx, w.sess, api.BoxExec, api.ExecParams{ID: box, Dir: dir,
-		Argv: []string{"sh", "-c", `cat "$1" 2>/dev/null || true`, "sh", recipeScript(s.boxRecipeSource(box), "hutch.toml")}}, &out, &bytes.Buffer{})
+		Argv: []string{"sh", "-c", `cat "$1" 2>/dev/null || true`, "sh", recipeDir + "/hutch.toml"}}, &out, &bytes.Buffer{})
 	if err != nil || code != 0 || out.Len() == 0 {
 		return base, nil
 	}
-	pdoc, err := config.Parse(config.Environment, ".hutch/hutch.toml", out.Bytes())
+	pdoc, err := config.Parse(config.Environment, "hutch.toml", out.Bytes())
 	if err != nil {
 		return base, nil // a broken environment file is the template build's to report
 	}
 	return config.New(base.Doc(config.Machine), base.Doc(config.User), pdoc), nil
-}
-
-// boxRecipeSource is where box's recipe is.
-func (s *Server) boxRecipeSource(box string) string {
-	// What the box was built with, whatever the environment has since.
-	if m, err := s.store.meta(box); err == nil && m.recipeSource != "" {
-		return m.recipeSource
-	}
-	e, err := s.boxEnvironment(box)
-	if err != nil {
-		return api.RecipeRepo
-	}
-	return e.RecipeSource
 }
 
 // verifyDir is where a thread's checkout is: its worktree, or /workspace.
@@ -181,7 +167,7 @@ func (s *Server) runVerify(t api.Thread) {
 		return
 	}
 	attempts, timeout := int(cfg.Int("verify.attempts")), cfg.Duration("verify.timeout")
-	script := recipeScript(s.boxRecipeSource(t.Box), "verify.sh")
+	script := recipeDir + "/verify.sh"
 	var fp bytes.Buffer
 	code, err := rpc.Exec(ctx, w.sess, api.BoxExec, api.ExecParams{ID: t.Box, Dir: dir,
 		Argv: []string{"bash", "-c", fingerprintScript, "bash", script}}, &fp, &bytes.Buffer{})

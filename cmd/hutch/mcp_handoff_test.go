@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net"
+	"net/http"
 	"os/exec"
 	"strings"
 	"sync"
@@ -16,6 +19,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/mcpserver"
 	"github.com/mouizahmed/hutch/internal/rpc"
+	"github.com/mouizahmed/hutch/internal/wire"
 )
 
 // hutch mcp serves hutch cloud and hutch local itself: they're listed with
@@ -106,4 +110,20 @@ func TestMCPHandoffTools(t *testing.T) {
 	if len(forwarded) != 1 || !strings.Contains(forwarded[0], "tools/list") {
 		t.Fatalf("forwarded to hutchd: %v", forwarded)
 	}
+}
+
+// environmentStream answers /v1 with one environment, whatever was asked.
+func environmentStream(e api.Environment) rpc.Streams {
+	return rpc.Streams{api.V1: func(_ context.Context, _ json.RawMessage, conn net.Conn) error {
+		defer conn.Close()
+		if err := wire.WriteMax(conn, rpc.Frame{Type: rpc.FrameResult}, wire.MaxRPCFrame); err != nil {
+			return err
+		}
+		if _, err := http.ReadRequest(bufio.NewReader(conn)); err != nil {
+			return err
+		}
+		body, _ := json.Marshal(map[string]any{"environment": e})
+		_, err := fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
+		return err
+	}}
 }

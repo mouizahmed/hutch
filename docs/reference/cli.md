@@ -449,7 +449,7 @@ A repository is written `<url>`[:`<path>`][@`<ref>`]. The URL is any remote one:
 
 A lone repository is checked out at /workspace. Of several, one without a path goes to /workspace if it is the first, else to a directory named after it.
 
-`--image` starts the recipe Hutch keeps with a hutch.toml that names the image, so it can't be used with `--recipe-source` repo.
+`--image` starts its recipe with a hutch.toml that names the image.
 
 ```text
 hutch env create <name> [flags]
@@ -462,7 +462,6 @@ hutch env create <name> [flags]
 | `--isolated` | for untrusted code: no logins or accounts, and no network unless its hutch.toml says so |
 | `--json` | print as JSON |
 | `--profile <string>` | credential profile its boxes take |
-| `--recipe-source <string>` | where the recipe is kept: hutch or repo (default: repo if the repository at . has a .hutch/, else hutch) |
 | `--repo <stringArray>` | a repository to check out, `<url>`[:`<path>`][@`<ref>`] (repeatable) |
 | `--slug <string>` | handle that names its boxes (default: from the name) |
 
@@ -520,7 +519,7 @@ hutch env profile [<profile>] [flags]
 
 ### hutch env recipe
 
-Read and change an environment's recipe: Dockerfile, services, on-create.sh, verify.sh and hutch.toml, kept by Hutch or in the repository's .hutch/.
+Read and change an environment's recipe: Dockerfile, services, on-create.sh, verify.sh, hutch.toml, and any files the Dockerfile copies. Every change is a revision, which history lists and restore brings back.
 
 ### hutch env recipe get
 
@@ -532,12 +531,39 @@ hutch env recipe get <environment> <file> [flags]
 
 | Flag | |
 | --- | --- |
-| `--branch <string>` | branch to read from the repository (default: the default branch) |
 | `--json` | print as JSON, with the sha to save over it |
+| `--revision <int>` | the revision to read (default: the newest) |
+
+### hutch env recipe history
+
+List the recipe's revisions, newest first.
+
+```text
+hutch env recipe history <environment> [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--json` | print as JSON |
+
+### hutch env recipe import
+
+Copy recipe files into an environment's recipe: those in a local folder, in the .hutch/ folder of a GitHub repository (`--repo`), or in the template box, where the setup agent writes them (`--template-box`). Whole files are added or replaced; it asks before it replaces any, and leaves the recipe's other files as they are.
+
+```text
+hutch env recipe import <environment> [<folder>] [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--ref <string>` | with `--repo`, the branch, tag or commit to read (default: the default branch) |
+| `--repo <string>` | the GitHub repository whose .hutch/ to copy |
+| `--template-box` | copy the recipe in the environment's template box |
+| `--yes` | replace changed files without asking |
 
 ### hutch env recipe ls
 
-List the recipe files and where they are kept.
+List the recipe's files.
 
 ```text
 hutch env recipe ls <environment> [flags]
@@ -549,22 +575,17 @@ Also: `list`.
 | --- | --- |
 | `--json` | print as JSON |
 
-### hutch env recipe promote
+### hutch env recipe restore
 
-Commit the recipe Hutch keeps to .hutch/ of the repository at /workspace, which becomes where it is kept. It opens a pull request unless `--direct`.
+Use an older revision again, as a new one.
 
 ```text
-hutch env recipe promote <environment> [flags]
+hutch env recipe restore <environment> <revision>
 ```
-
-| Flag | |
-| --- | --- |
-| `--branch <string>` | branch to change (default: the default branch) |
-| `--direct` | commit to the branch itself instead of opening a pull request |
 
 ### hutch env recipe rm
 
-Delete a recipe file Hutch keeps.
+Delete a recipe file.
 
 ```text
 hutch env recipe rm <environment> <file>
@@ -572,19 +593,14 @@ hutch env recipe rm <environment> <file>
 
 ### hutch env recipe set
 
-Save a recipe file from a local file (also `--file`), or from stdin with -.
-
-A recipe kept by Hutch is saved at once. In a repository it opens a pull request unless `--direct`. A file changed since it was read is refused; `--sha` is the version your edit started from (hutch env recipe get `--json`), else the one there now.
+Save a recipe file from a local file, or from stdin with -. A file changed since it was read is refused; `--sha` is the version your edit started from (hutch env recipe get `--json`), else the one there now.
 
 ```text
-hutch env recipe set <environment> <file> [<local-file> | -] [flags]
+hutch env recipe set <environment> <file> <local-file> [flags]
 ```
 
 | Flag | |
 | --- | --- |
-| `--branch <string>` | branch to change in the repository (default: the default branch) |
-| `--direct` | commit to the branch itself instead of opening a pull request |
-| `--file <string>` | local file to save |
 | `--sha <string>` | the version the edit started from |
 
 ### hutch env repo
@@ -642,9 +658,39 @@ hutch env rm [<environment>] [flags]
 | --- | --- |
 | `--yes` | don't ask |
 
+### hutch env secrets
+
+List and change an environment's secret files, such as .env.local: files its boxes need under /workspace but Git must never have. They are encrypted on the machine.
+
+### hutch env secrets ls
+
+List the secret files.
+
+```text
+hutch env secrets ls <environment>
+```
+
+Also: `list`.
+
+### hutch env secrets rm
+
+Delete a secret file.
+
+```text
+hutch env secrets rm <environment> <path>
+```
+
+### hutch env secrets set
+
+Save the secret file at a path under /workspace from a local file, or from stdin with -. New template builds have it; hutch env apply gives it to running boxes.
+
+```text
+hutch env secrets set <environment> <path> <local-file>
+```
+
 ### hutch init
 
-Set up this repository: a template box and a prompt for your agent.
+Make an environment of this repository and boot its template box, where your default agent writes and tries out a recipe. Nothing is written to the checkout, and nothing is saved until you import the recipe.
 
 ```text
 hutch init [flags]
@@ -652,7 +698,7 @@ hutch init [flags]
 
 | Flag | |
 | --- | --- |
-| `--profile <string>` | credential profile the environment's boxes take (default: its GitHub account's, else the default profile; unchanged for an environment already set up) |
+| `--profile <string>` | credential profile the environment's boxes take (default: its GitHub account's, else the default profile) |
 
 ### hutch sizes
 
@@ -668,11 +714,11 @@ hutch sizes [flags]
 
 ### hutch template
 
-Build and manage this environment's template.
+Build and manage an environment's template.
 
 ### hutch template build
 
-Run the committed recipe in a fresh VM and verify it.
+Run the environment's recipe in a fresh VM and verify it.
 
 ```text
 hutch template build [flags]
@@ -680,13 +726,11 @@ hutch template build [flags]
 
 | Flag | |
 | --- | --- |
-| `--commit` | commit .hutch/ changes, merge the template box's work, and push without asking |
-| `--cpu <int>` | vCPUs of every box (skips the environment form) |
-| `--disk <string>` | disk of every box, like 50G (skips the environment form) |
-| `--env <string>` | environment ID or slug, to work without a checkout (default: this repository) |
-| `--idle <string>` | idle timeout, like 10m (skips the environment form) |
-| `--memory <string>` | memory of every box, like 8G (skips the environment form) |
-| `--yes` | accept the environment settings as they are |
+| `--cpu <int>` | vCPUs of the template and its boxes, instead of hutch.toml's |
+| `--disk <string>` | disk of the template and its boxes, like 50G, instead of hutch.toml's |
+| `--env <string>` | environment ID or slug (default: this repository) |
+| `--memory <string>` | memory of the template and its boxes, like 8G, instead of hutch.toml's |
+| `--ref <string>` | branch, tag or commit of the repository at /workspace to build (default: the environment's) |
 
 ### hutch template rm
 
@@ -698,7 +742,7 @@ hutch template rm <version> [flags]
 
 | Flag | |
 | --- | --- |
-| `--env <string>` | environment ID or slug, to work without a checkout (default: this repository) |
+| `--env <string>` | environment ID or slug (default: this repository) |
 | `--force` | remove it even if boxes were forked from it |
 
 ### hutch template shell
@@ -711,11 +755,11 @@ hutch template shell [flags]
 
 | Flag | |
 | --- | --- |
-| `--env <string>` | environment ID or slug, to work without a checkout (default: this repository) |
+| `--env <string>` | environment ID or slug (default: this repository) |
 
 ### hutch template snapshot
 
-Freeze the recipe at HEAD as a new template version (builds it if needed).
+Freeze the environment as a new template version (builds it if needed).
 
 ```text
 hutch template snapshot [flags]
@@ -723,13 +767,11 @@ hutch template snapshot [flags]
 
 | Flag | |
 | --- | --- |
-| `--commit` | commit .hutch/ changes, merge the template box's work, and push without asking |
-| `--cpu <int>` | vCPUs of every box (skips the environment form) |
-| `--disk <string>` | disk of every box, like 50G (skips the environment form) |
-| `--env <string>` | environment ID or slug, to work without a checkout (default: this repository) |
-| `--idle <string>` | idle timeout, like 10m (skips the environment form) |
-| `--memory <string>` | memory of every box, like 8G (skips the environment form) |
-| `--yes` | accept the environment settings as they are |
+| `--cpu <int>` | vCPUs of the template and its boxes, instead of hutch.toml's |
+| `--disk <string>` | disk of the template and its boxes, like 50G, instead of hutch.toml's |
+| `--env <string>` | environment ID or slug (default: this repository) |
+| `--memory <string>` | memory of the template and its boxes, like 8G, instead of hutch.toml's |
+| `--ref <string>` | branch, tag or commit of the repository at /workspace to build (default: the environment's) |
 
 ### hutch template versions
 
@@ -743,7 +785,7 @@ Also: `ls`, `list`.
 
 | Flag | |
 | --- | --- |
-| `--env <string>` | environment ID or slug, to work without a checkout (default: this repository) |
+| `--env <string>` | environment ID or slug (default: this repository) |
 | `--json` | print as JSON, newest (the one new boxes start from) first |
 
 ## Setup
@@ -1014,7 +1056,7 @@ Show and change settings.
 
 ### hutch config edit
 
-Edit one layer in your editor (`--env` opens the environment form).
+Edit one layer in your editor.
 
 ```text
 hutch config edit [flags]
@@ -1022,15 +1064,10 @@ hutch config edit [flags]
 
 | Flag | |
 | --- | --- |
-| `--cpu <int>` | vCPUs of every box (skips the environment form) |
-| `--disk <string>` | disk of every box, like 50G (skips the environment form) |
-| `--env` | the environment's .hutch/hutch.toml |
-| `--idle <string>` | idle timeout, like 10m (skips the environment form) |
+| `--env` | hutch.toml in the recipe of this repository's environment |
 | `--machine` | the machine config, for every machine |
-| `--memory <string>` | memory of every box, like 8G (skips the environment form) |
 | `--on <string>` | one machine's own machine config, over every machine's |
 | `--user` | your config (the default) |
-| `--yes` | accept the environment settings as they are |
 
 ### hutch config explain
 
@@ -1080,7 +1117,7 @@ hutch config set <key> <value> [flags]
 
 | Flag | |
 | --- | --- |
-| `--env` | the environment's .hutch/hutch.toml |
+| `--env` | hutch.toml in the recipe of this repository's environment |
 | `--machine` | the machine config, for every machine |
 | `--on <string>` | one machine's own machine config, over every machine's |
 | `--user` | your config (the default) |
@@ -1108,7 +1145,7 @@ hutch config unset <key> [flags]
 
 | Flag | |
 | --- | --- |
-| `--env` | the environment's .hutch/hutch.toml |
+| `--env` | hutch.toml in the recipe of this repository's environment |
 | `--machine` | the machine config, for every machine |
 | `--on <string>` | one machine's own machine config, over every machine's |
 | `--user` | your config (the default) |
@@ -1131,8 +1168,8 @@ hutch doctor [flags]
 
 | Flag | |
 | --- | --- |
-| `--env <string>` | with `--template`, check this environment, ID or slug, without a checkout |
-| `--template` | build the committed environment twice in temporary boxes, compare fingerprints, and check declared MCP servers |
+| `--env <string>` | with `--template`, the environment to check, ID or slug (default: this repository) |
+| `--template` | build the environment twice in temporary boxes, compare fingerprints, and check declared MCP servers |
 
 ### hutch github
 

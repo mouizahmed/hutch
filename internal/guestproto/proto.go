@@ -261,6 +261,9 @@ const HiddenAway = "away"
 // its init; a SIGHUP to PID 1 applies changes.
 const ServicesPath = "/etc/hutch/services"
 
+// RecipeDir is where a box has its environment's recipe.
+const RecipeDir = "/var/lib/hutch/recipe"
+
 // EnvPath holds KEY=VALUE lines every process in the box gets: the machine's keys
 // proxy and its CA. hutchd writes it.
 const EnvPath = "/etc/hutch/env"

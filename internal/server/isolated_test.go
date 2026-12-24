@@ -309,35 +309,6 @@ func TestConfigDriftAndApply(t *testing.T) {
 	apply(map[string]any{"boxes": []string{"work"}})
 }
 
-// A box keeps the recipe source it was built with when the environment's moves.
-func TestForksKeepTheirTemplatesRecipeSource(t *testing.T) {
-	v := newRepoVM(t, "app")
-	e := v.environment("app", map[string]string{".": "app"})
-	v.call(http.MethodPut, "/v1/environments/app/recipe/file", map[string]any{"path": "on-create.sh", "text": "echo run >> runs\n"}, http.StatusOK)
-	v.snapshot("app", map[string]any{})
-	v.call(http.MethodPatch, "/v1/environments/app", map[string]any{"recipe_source": "repo"}, http.StatusOK)
-	v.fork(e.ID, "work")
-	if got := readFile(t, v.ws("work")+"/runs"); got != "run\nrun\n" {
-		t.Fatalf("on-create ran %q", got)
-	}
-	w, err := v.s.worker("w1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	src, err := v.s.store.box("work")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := v.s.forkEnvironmentBox(t.Context(), w, src, api.ForkParams{Source: "work", ID: "disk"}, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	for _, box := range []string{"work", "disk"} {
-		if got := v.s.boxRecipeSource(box); got != api.RecipeHutch {
-			t.Errorf("%s: recipe source %q", box, got)
-		}
-	}
-}
-
 // Secrets are stored for an isolated environment, with a warning that its code
 // can read them.
 func TestIsolatedSecretsWarn(t *testing.T) {

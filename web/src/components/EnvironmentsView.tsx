@@ -374,7 +374,14 @@ export function EnvironmentDetailPage({
       </div>
 
       <ReposCard environment={environment} onChanged={changed} onNotify={onNotify} />
-      <RecipeCard key={`${environmentId} ${root}`} environment={environment} onBuild={(ref) => snapshot(ref ? { ref } : {})} onChanged={changed} />
+      <RecipeCard
+        key={environmentId}
+        environment={environment}
+        hasTemplateBox={!!box}
+        refreshSeq={refreshSeq}
+        onBuild={() => snapshot({})}
+        onChanged={changed}
+      />
       <SecretsCard environmentId={environmentId} isolated={!!environment.isolated} files={detail.secrets_files} onChanged={changed} onNotify={onNotify} />
       <SettingsCard environment={environment} refreshSeq={refreshSeq} onChanged={changed} onNotify={onNotify} />
       <TemplateVersionsCard environmentId={environmentId} templates={templates} onChanged={changed} onNotify={onNotify} />

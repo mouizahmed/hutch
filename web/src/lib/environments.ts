@@ -89,11 +89,11 @@ export function olderConfig(box: { config_version?: number | undefined }, env: {
   return !!env && box.config_version !== undefined && box.config_version < env.config_version;
 }
 
-/** A template version's source in one line: its commits, else its recipe's digest. */
-export function commitSummary(t: { commits?: Record<string, string> | undefined; recipe_digest?: string | undefined }): string {
+/** The commits a template version was built from, in one line. */
+export function commitSummary(t: { commits?: Record<string, string> | undefined }): string {
   const entries = Object.entries(t.commits ?? {});
   const [first] = entries;
-  if (!first) return t.recipe_digest ? `recipe ${t.recipe_digest.slice(0, 12)}` : "—";
+  if (!first) return "—";
   if (entries.length === 1 && first[0] === ".") return first[1].slice(0, 12);
   return entries.map(([path, sha]) => (path === "." ? sha.slice(0, 7) : `${path} ${sha.slice(0, 7)}`)).join(", ");
 }
@@ -134,9 +134,9 @@ export function gitURL(repo: GitRepo, sub: string, query: Record<string, string>
 
 export const environmentURL = (id: string, sub = "") => `/v1/environments/${encodeURIComponent(id)}${sub}`;
 
-export function recipeFileURL(id: string, path: string, branch = "") {
+export function recipeFileURL(id: string, path: string, revision = 0) {
   const q = new URLSearchParams({ path });
-  if (branch) q.set("branch", branch);
+  if (revision) q.set("revision", String(revision));
   return environmentURL(id, `/recipe/file?${q}`);
 }
 

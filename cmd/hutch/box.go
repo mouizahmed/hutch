@@ -128,20 +128,22 @@ checkout is unchanged.`,
 				return err
 			}
 			var environment api.Environment
+			load := func() (*config.Config, error) { return loadConfig(ctx, sess) }
 			if envRef != "" {
 				if environment, err = environmentFor(ctx, sess, envRef); err != nil {
 					return err
 				}
+				load = func() (*config.Config, error) { return loadConfigFor(ctx, sess, "", &environment) }
 				// Another repository's checkout has no say in this environment's box.
 				if repo != nil && !strings.EqualFold(repo.ID, environment.RootRepo()) {
 					repo = nil
 				}
 			}
-			cfg, err := loadConfigFor(ctx, sess, "", repo)
+			cfg, err := load()
 			if err != nil {
 				return err
 			}
-			if cfg, err = applyGrants(ctx, sess, cfg); err != nil {
+			if cfg, err = applyGrants(ctx, sess, cfg, load); err != nil {
 				return err
 			}
 			if agent.provider != "" {

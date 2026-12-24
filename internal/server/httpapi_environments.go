@@ -25,8 +25,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/setupprompt"
 )
 
-const maxWebRecipeBytes = 8 << 20
-
 const templateRemovalBoxScopeError = "forbidden: removing a template version requires a token without a box allowlist"
 
 type httpGitRepo struct {
@@ -56,7 +54,6 @@ type httpEnvironmentSummary struct {
 	Slug             string                `json:"slug"`
 	Name             string                `json:"name"`
 	Repos            []api.EnvironmentRepo `json:"repos"`
-	RecipeSource     string                `json:"recipe_source"`
 	ConfigVersion    int                   `json:"config_version"`
 	TemplateStale    bool                  `json:"template_stale,omitempty"`
 	OutdatedBoxes    int                   `json:"outdated_boxes,omitempty" doc:"Boxes set up with older config"`
@@ -88,19 +85,18 @@ type httpEnvironmentDetailResp struct {
 }
 
 type environmentCreateHTTPRequest struct {
-	Name         string                `json:"name,omitempty" doc:"Display name; the slug without one"`
-	Slug         string                `json:"slug,omitempty" doc:"URL-safe handle that names its boxes; made from the name or repository without one"`
-	Repos        []api.EnvironmentRepo `json:"repos,omitempty" doc:"Its repositories. A single one may leave path out, which is /workspace itself"`
-	RecipeSource string                `json:"recipe_source,omitempty" doc:"hutch or repo; without it, repo when the repository at . has a .hutch/ and no recipe is given, else hutch"`
-	Recipe       map[string]string     `json:"recipe,omitempty" doc:"Recipe files Hutch keeps, name to content, for recipe_source hutch"`
-	Refs         map[string]string     `json:"refs,omitempty" doc:"The ref to build of each repository, by path"`
-	Isolated     bool                  `json:"isolated,omitempty"`
-	Mode         string                `json:"mode,omitempty"` // "register" (default), "template_box", "build_snapshot"
-	Ref          string                `json:"ref,omitempty"`  // "", "remote", "head", or git ref/branch/SHA
-	VCPUs        int                   `json:"vcpus,omitempty"`
-	MemMiB       int                   `json:"mem_mib,omitempty"`
-	DiskGB       int                   `json:"disk_gb,omitempty"`
-	Image        string                `json:"image,omitempty"`
+	Name     string                `json:"name,omitempty" doc:"Display name; the slug without one"`
+	Slug     string                `json:"slug,omitempty" doc:"URL-safe handle that names its boxes; made from the name or repository without one"`
+	Repos    []api.EnvironmentRepo `json:"repos,omitempty" doc:"Its repositories. A single one may leave path out, which is /workspace itself"`
+	Recipe   map[string]string     `json:"recipe,omitempty" doc:"Its recipe files, path to content"`
+	Refs     map[string]string     `json:"refs,omitempty" doc:"The ref to build of each repository, by path"`
+	Isolated bool                  `json:"isolated,omitempty"`
+	Mode     string                `json:"mode,omitempty"` // "register" (default), "template_box", "build_snapshot"
+	Ref      string                `json:"ref,omitempty"`  // "", "remote", "head", or git ref/branch/SHA
+	VCPUs    int                   `json:"vcpus,omitempty"`
+	MemMiB   int                   `json:"mem_mib,omitempty"`
+	DiskGB   int                   `json:"disk_gb,omitempty"`
+	Image    string                `json:"image,omitempty"`
 	// Profile is the credential profile the environment's boxes take.
 	Profile string `json:"profile,omitempty" doc:"Credential profile the environment's boxes and template builds take; empty is its GitHub account's, else the default profile"`
 	// GitHub is the account its boxes use.
@@ -109,12 +105,11 @@ type environmentCreateHTTPRequest struct {
 
 // environmentUpdateHTTPRequest changes the fields it has.
 type environmentUpdateHTTPRequest struct {
-	Name         *string `json:"name,omitempty"`
-	Slug         *string `json:"slug,omitempty" doc:"Refused while the environment has boxes, which are named after it"`
-	RecipeSource *string `json:"recipe_source,omitempty" doc:"hutch or repo. Changing to hutch copies the recipe files in the repository's .hutch/, when GitHub can be read, over those Hutch kept"`
-	Isolated     *bool   `json:"isolated,omitempty"`
-	Profile      *string `json:"profile,omitempty" doc:"Credential profile its boxes take; empty is its GitHub account's, else the default profile"`
-	GitHub       *string `json:"github,omitempty" doc:"Username of the GitHub account its boxes use, one that can see its repository; empty is none. Running boxes switch at once, sleeping ones when they wake"`
+	Name     *string `json:"name,omitempty"`
+	Slug     *string `json:"slug,omitempty" doc:"Refused while the environment has boxes, which are named after it"`
+	Isolated *bool   `json:"isolated,omitempty"`
+	Profile  *string `json:"profile,omitempty" doc:"Credential profile its boxes take; empty is its GitHub account's, else the default profile"`
+	GitHub   *string `json:"github,omitempty" doc:"Username of the GitHub account its boxes use, one that can see its repository; empty is none. Running boxes switch at once, sleeping ones when they wake"`
 }
 
 type environmentTemplateHTTPRequest struct {
@@ -422,7 +417,6 @@ func (s *Server) environmentSummaries(ctx context.Context, tok *api.APIToken) ([
 			Slug:          p.Slug,
 			Name:          p.Name,
 			Repos:         p.Repos,
-			RecipeSource:  p.RecipeSource,
 			ConfigVersion: p.ConfigVersion,
 			Isolated:      p.Isolated,
 			Peaks:         p.Peaks,
@@ -606,7 +600,7 @@ func (s *Server) planEnvironment(ctx context.Context, req environmentCreateHTTPR
 	default:
 		return none, rpc.Errorf(rpc.Invalid, "invalid mode %q: expected register, template_box, or build_snapshot", mode)
 	}
-	add := api.EnvironmentParams{Slug: req.Slug, Name: req.Name, Repos: req.Repos, RecipeSource: req.RecipeSource, Isolated: req.Isolated,
+	add := api.EnvironmentParams{Slug: req.Slug, Name: req.Name, Repos: req.Repos, Isolated: req.Isolated,
 		Profile: strings.TrimSpace(req.Profile), GitHub: strings.TrimSpace(req.GitHub)}
 	spec, err := s.newEnvironment(add)
 	if err != nil {
@@ -622,10 +616,12 @@ func (s *Server) planEnvironment(ctx context.Context, req environmentCreateHTTPR
 			return none, rpc.Errorf(rpc.Conflict, "environment %s already has %s: give a name or slug to add another", s.environmentSlugs(ids)[0], repo)
 		}
 	}
+	files := map[string][]byte{}
 	for name, text := range req.Recipe {
-		if err := checkRecipeContent(name, text); err != nil {
-			return none, err
-		}
+		files[name] = []byte(text)
+	}
+	if err := checkRecipe(files); err != nil {
+		return none, err
 	}
 	if req.Profile = strings.TrimSpace(req.Profile); req.Profile != "" {
 		_, err := s.resolveProfile(req.Profile)
@@ -647,26 +643,16 @@ func (s *Server) planEnvironment(ctx context.Context, req environmentCreateHTTPR
 		}
 	}
 	add.Profile, add.GitHub = req.Profile, req.GitHub
-	if spec.RecipeSource == "" {
-		spec.RecipeSource = api.RecipeHutch
-		// A template box's setup agent writes the recipe into the repository.
-		if len(req.Recipe) == 0 && (mode == "template_box" && spec.RootRepo() != "" || len(s.repoRecipe(ctx, spec, req.GitHub)) > 0) {
-			spec.RecipeSource = api.RecipeRepo
-		}
-		add.RecipeSource = spec.RecipeSource
-	}
-	if spec.RecipeSource != api.RecipeHutch && len(req.Recipe) > 0 {
-		return none, rpc.Errorf(rpc.Invalid, "recipe needs recipe_source \"hutch\": this environment reads its repository's .hutch/")
-	}
 	register := func(ctx context.Context) (api.Environment, error) {
 		environment, err := s.addEnvironment(ctx, add)
 		if err != nil || len(req.Recipe) == 0 {
 			return environment, err
 		}
-		for name, text := range req.Recipe {
-			if _, err := s.store.putRecipeFile(environment.ID, name, []byte(text), ""); err != nil {
-				return environment, err
-			}
+		if _, err := s.store.editRecipe(environment.ID, "Added with the environment", func(have map[string][]byte) error {
+			maps.Copy(have, files)
+			return nil
+		}); err != nil {
+			return environment, err
 		}
 		if err := s.store.resetConfigVersion(environment.ID); err != nil {
 			return environment, err
@@ -683,11 +669,7 @@ func (s *Server) planEnvironment(ctx context.Context, req environmentCreateHTTPR
 
 	// A template box the token may not give logins is refused before the environment
 	// is there. The repository's own credentials setting can only ask for fewer.
-	var toml []byte
-	if text, ok := req.Recipe["hutch.toml"]; ok {
-		toml = []byte(text)
-	}
-	tp, err := s.baseWebTemplateParams(spec, environmentTemplateHTTPRequest{Refs: req.Refs}, toml)
+	tp, err := s.templateParamsWith(spec, environmentTemplateHTTPRequest{Refs: req.Refs}, recipe{files: files})
 	if err == nil && len(tp.Credentials) > 0 {
 		err = needLogins(ctx)
 	}
@@ -706,7 +688,7 @@ func (s *Server) planEnvironment(ctx context.Context, req environmentCreateHTTPR
 		}
 
 		if mode == "template_box" {
-			tp, err := s.baseWebTemplateParams(environment, tplReq, nil)
+			tp, err := s.baseWebTemplateParams(environment, tplReq)
 			if err != nil {
 				return opDoneHTTPResponse{}, err
 			}
@@ -722,7 +704,7 @@ func (s *Server) planEnvironment(ctx context.Context, req environmentCreateHTTPR
 			return done, nil
 		}
 
-		// mode == "build_snapshot": clone via template box, inspect .hutch/ recipe at remote HEAD, build & snapshot v1.
+		// mode == "build_snapshot"
 		tp, err := s.resolveWebTemplateParams(ctx, environment, tplReq, out)
 		if err != nil {
 			return opDoneHTTPResponse{}, err
@@ -795,15 +777,6 @@ func (s *Server) updateEnvironment(ctx context.Context, e api.Environment, req e
 	if req.Name != nil {
 		next.Name = cmp.Or(strings.TrimSpace(*req.Name), next.Slug)
 	}
-	if req.RecipeSource != nil {
-		next.RecipeSource = *req.RecipeSource
-		if next.RecipeSource == "" {
-			return e, rpc.Errorf(rpc.Invalid, "recipe_source is empty")
-		}
-		if err := checkRecipeSource(next); err != nil {
-			return e, err
-		}
-	}
 	if req.Isolated != nil {
 		next.Isolated = *req.Isolated
 	}
@@ -832,11 +805,6 @@ func (s *Server) updateEnvironment(ctx context.Context, e api.Environment, req e
 		}
 		if err != nil {
 			return e, err
-		}
-	}
-	if e.RecipeSource == api.RecipeRepo && next.RecipeSource == api.RecipeHutch {
-		if err := s.copyRecipe(ctx, e); err != nil {
-			return e, fmt.Errorf("copy the repository's recipe: %w", err)
 		}
 	}
 	// First, so the account and profile are set on the environment as it will be.
@@ -952,9 +920,6 @@ func (s *Server) changeRepos(ctx context.Context, id string, edit repoEdit) (api
 	if e.Repos, err = normalizeRepos(repos); err != nil {
 		return e, err
 	}
-	if err := checkRecipeSource(e); err != nil {
-		return e, err
-	}
 	if err := s.accountSees(ctx, e.Repos, e.GitHub); err != nil {
 		return e, err
 	}
@@ -975,7 +940,7 @@ func (s *Server) httpEnvironmentTemplateBox(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	s.runOp(w, r, api.OpTemplateBox, templateBoxID(environment), http.StatusOK, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
-		tp, err := s.baseWebTemplateParams(environment, req, nil)
+		tp, err := s.baseWebTemplateParams(environment, req)
 		if err != nil {
 			return opDoneHTTPResponse{}, err
 		}
@@ -1003,18 +968,14 @@ func (s *Server) httpEnvironmentTemplateBox(w http.ResponseWriter, r *http.Reque
 	})
 }
 
-// startSetupAgent writes the setup prompt into a template box that was just
-// booted and starts the default agent on it, as hutch init leaves it to the user
-// to do in their checkout. A failure is reported in done, not fatal: the box is usable.
+// startSetupAgent starts the default agent on a template box that was just booted,
+// to write a recipe for an environment without one. A failure is reported in
+// done, not fatal: the box is usable. An isolated environment has no logins for it.
 func (s *Server) startSetupAgent(ctx context.Context, environment api.Environment, box string, done *opDoneHTTPResponse) {
-	// The agent writes .hutch/ in the repository, which a recipe Hutch keeps isn't in.
-	if environment.RecipeSource == api.RecipeHutch {
+	if have, err := s.store.recipe(environment.ID, 0); err != nil || have.revision > 0 || environment.Isolated {
 		return
 	}
-	prompt, err := setupprompt.Render(environment.Slug, true)
-	if err == nil {
-		_, _, err = s.writeBoxFile(ctx, box, setupprompt.Path, prompt)
-	}
+	prompt, err := setupprompt.Render(environment)
 	if err == nil {
 		var th api.Thread
 		if th, err = s.startCreatedThread(ctx, box, createThreadOpts{Prompt: prompt}); err == nil {
@@ -1255,21 +1216,17 @@ func (s *Server) httpEnvironmentSecretDelete(w http.ResponseWriter, r *http.Requ
 	})
 }
 
-// baseWebTemplateParams constructs TemplateParams from server settings, an
-// optional environment hutch.toml, and explicit request overrides. A recipe
-// Hutch keeps comes with it, its hutch.toml the default environmentTOML.
-func (s *Server) baseWebTemplateParams(environment api.Environment, req environmentTemplateHTTPRequest, environmentTOML []byte) (api.TemplateParams, error) {
-	var recipe map[string][]byte
-	var digest string
-	if environment.RecipeSource == api.RecipeHutch && environment.ID != "" {
-		var err error
-		if recipe, digest, err = s.store.allRecipeFiles(environment.ID); err != nil {
-			return api.TemplateParams{}, err
-		}
-		if environmentTOML == nil {
-			environmentTOML = recipe["hutch.toml"]
-		}
+// baseWebTemplateParams constructs TemplateParams from server settings, the
+// environment's recipe and its hutch.toml, and explicit request overrides.
+func (s *Server) baseWebTemplateParams(environment api.Environment, req environmentTemplateHTTPRequest) (api.TemplateParams, error) {
+	r, err := s.store.recipe(environment.ID, 0)
+	if err != nil {
+		return api.TemplateParams{}, err
 	}
+	return s.templateParamsWith(environment, req, r)
+}
+
+func (s *Server) templateParamsWith(environment api.Environment, req environmentTemplateHTTPRequest, r recipe) (api.TemplateParams, error) {
 	s.mu.Lock()
 	local := s.local
 	s.mu.Unlock()
@@ -1296,8 +1253,8 @@ func (s *Server) baseWebTemplateParams(environment api.Environment, req environm
 		}
 		docs = append(docs, doc)
 	}
-	if len(environmentTOML) > 0 {
-		pdoc, err := config.Parse(config.Environment, ".hutch/hutch.toml", environmentTOML)
+	if text := r.files["hutch.toml"]; len(text) > 0 {
+		pdoc, err := config.Parse(config.Environment, "hutch.toml", text)
 		if err != nil {
 			return api.TemplateParams{}, err
 		}
@@ -1324,9 +1281,8 @@ func (s *Server) baseWebTemplateParams(environment api.Environment, req environm
 		Refs:         req.Refs,
 		Environment:  environment.ID,
 		Repos:        environment.Repos,
-		RecipeSource: environment.RecipeSource,
-		Recipe:       recipe,
-		RecipeDigest: digest,
+		Recipe:       r.files,
+		RecipeDigest: r.digest,
 		CloneURL:     cloneURL,
 		Image:        cfg.String("image"),
 		VCPUs:        int(cfg.Int("size.cpu")),
@@ -1356,13 +1312,12 @@ func (s *Server) baseWebTemplateParams(environment api.Environment, req environm
 }
 
 // resolveWebTemplateParams ensures the environment's template box has its
-// repositories cloned, fetches each and resolves the target pushed commits. For
-// recipe_source repo it reads .hutch/ at the root's and merges its hutch.toml.
+// repositories cloned, fetches each and resolves the target pushed commits.
 // An isolated environment's template box has no network to fetch with, so its
 // commits are read in a box of their own, cloned fresh and removed again.
 func (s *Server) resolveWebTemplateParams(ctx context.Context, environment api.Environment, req environmentTemplateHTTPRequest, out *rpc.Out) (api.TemplateParams, error) {
 	stdout, stderr := out.Writers()
-	base, err := s.baseWebTemplateParams(environment, req, nil)
+	base, err := s.baseWebTemplateParams(environment, req)
 	if err != nil || len(environment.Repos) == 0 {
 		return base, err
 	}
@@ -1421,23 +1376,8 @@ func (s *Server) resolveWebTemplateParams(ctx context.Context, environment api.E
 		return api.TemplateParams{}, err
 	}
 
-	if environment.RecipeSource == api.RecipeHutch {
-		base.Commits = commits
-		return base, nil
-	}
-	recipe := map[string][]byte{}
-	if root := commits[api.RootPath]; root != "" {
-		if recipe, err = s.readRecipeInBox(ctx, w, id, root); err != nil {
-			return api.TemplateParams{}, err
-		}
-	}
-	tp, err := s.baseWebTemplateParams(environment, req, recipe["hutch.toml"])
-	if err != nil {
-		return api.TemplateParams{}, err
-	}
-	tp.Commits = commits
-	tp.Recipe = recipe
-	return tp, nil
+	base.Commits = commits
+	return base, nil
 }
 
 // resolveCommits is have plus a commit for each of repos it lacks: the one its
@@ -1532,44 +1472,4 @@ fi`
 		return "", errors.New("could not resolve a commit to build")
 	}
 	return commit, nil
-}
-
-func (s *Server) readRecipeInBox(ctx context.Context, w *workerConn, id, commit string) (map[string][]byte, error) {
-	listOut, errOut, code, err := s.execCaptureInBox(ctx, w, id, workspace, []string{"git", "ls-tree", "-r", "--name-only", commit, "--", ".hutch"})
-	if err != nil {
-		return nil, err
-	}
-	if code != 0 {
-		msg := strings.TrimSpace(errOut)
-		if msg == "" {
-			msg = fmt.Sprintf("git ls-tree exited %d", code)
-		}
-		return nil, errors.New(msg)
-	}
-	recipe := map[string][]byte{}
-	total := 0
-	for _, p := range strings.Split(strings.TrimSpace(listOut), "\n") {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			continue
-		}
-		var fileBuf, errBuf bytes.Buffer
-		c, err := rpc.Exec(ctx, w.sess, api.BoxExec, api.ExecParams{
-			ID:   id,
-			Dir:  workspace,
-			Argv: []string{"git", "show", commit + ":" + p},
-		}, &fileBuf, &errBuf)
-		if err != nil {
-			return nil, fmt.Errorf("git show %s: %w", p, err)
-		}
-		if c != 0 {
-			return nil, fmt.Errorf("git show %s: %s", p, strings.TrimSpace(errBuf.String()))
-		}
-		total += fileBuf.Len()
-		if total > maxWebRecipeBytes {
-			return nil, fmt.Errorf(".hutch/ is over %d MB; keep large files out of it", maxWebRecipeBytes>>20)
-		}
-		recipe[strings.TrimPrefix(p, ".hutch/")] = fileBuf.Bytes()
-	}
-	return recipe, nil
 }
