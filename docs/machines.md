@@ -1,4 +1,7 @@
-# Several machines
+---
+title: "Several machines"
+description: "Add workers, place and move boxes, and handle a lead that is unreachable."
+---
 
 See [Sandbox benchmarks and soak](sandbox-benchmarks.md) for create-to-first-exec timings, placement density, and lifecycle leak checks.
 
@@ -17,7 +20,7 @@ The new machine dials the lead over mutual TLS on port 7443 (`machine.link_port`
 
 Machines are named by the SSH host you set them up or add them as, like `hutch-vps2`; for an IP address, by their hostname. `--name` chooses another for an added machine.
 
-### When a worker can't reach the lead
+### When a worker loses the lead
 
 `hutch machine add` installs the worker, then waits for it to connect. If it can't, it says so: the lead's port 7443 isn't reachable from the worker.
 

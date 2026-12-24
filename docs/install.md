@@ -1,4 +1,8 @@
-# Install and requirements
+---
+title: "Install and requirements"
+sidebarTitle: "Install"
+description: "Install the hutch command, and check what your Linux machine needs."
+---
 
 Hutch has two parts: the `hutch` command on your computer, and `hutchd` on the Linux machine that runs your boxes. You install the command; `hutch setup` installs the daemon over SSH, matched to the command's version.
 
@@ -88,6 +92,6 @@ A box runs the `hutch-guest` (its init) it started with, so a guest fix reaches 
 
 ## Building from source
 
-To build the CLI and daemon yourself, see [contributing](../CONTRIBUTING.md).
+To build the CLI and daemon yourself, see [contributing](https://github.com/mouizahmed/hutch/blob/main/CONTRIBUTING.md).
 
 Next: [your first box](quickstart.md).

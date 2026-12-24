@@ -1,6 +1,9 @@
-# Security model
+---
+title: "Security model"
+description: "What Hutch protects, what it trusts, and the limits to know about."
+---
 
-Hutch is early software and has not completed independent security review. Use a machine and development accounts whose access you intend to give the workloads you run. Report vulnerabilities through the [security policy](../SECURITY.md).
+Hutch is early software and has not completed independent security review. Use a machine and development accounts whose access you intend to give the workloads you run. Report vulnerabilities through the [security policy](https://github.com/mouizahmed/hutch/blob/main/SECURITY.md).
 
 ## Boundaries
 
@@ -49,7 +52,7 @@ hutch machine identity > hutch-identity.json
 
 Give the output's issuer and public JWKS to your service. Verify EdDSA signatures and `kid`, pin the issuer, require an exact `aud` matching the service host, validate `exp`/`nbf`, and authorize the `sub` (box) and `environment` (the environment's `env_` ID) claims. Tokens have unique `jti` values; a service requiring stronger replay protection must enforce it itself.
 
-The [independent Node verifier example](../examples/identity/README.md) implements these checks with the standard library and an explicit authorization callback.
+The [independent Node verifier example](https://github.com/mouizahmed/hutch/blob/main/examples/identity/README.md) implements these checks with the standard library and an explicit authorization callback.
 
 Hutch replaces a spoofed header, adds it only for exact configured hosts over HTTPS on port 443, and preserves the service's normal `Authorization`. No extra public machine port is opened. The signing key derives separately from the machine master key and is never written into boxes. Removing a host stops new tokens; already issued tokens remain valid until expiry. Identity proves which box made a request, not that its code or intent is trustworthy.
 

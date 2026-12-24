@@ -1,0 +1,132 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "theme": "maple",
+  "name": "Hutch",
+  "description": "Hutch gives every coding agent its own computer, on a Linux machine you rent or own.",
+  "colors": {
+    "primary": "#2d4fe0",
+    "light": "#5a7bff",
+    "dark": "#2d4fe0"
+  },
+  "background": {
+    "color": {
+      "light": "#ffffff",
+      "dark": "#000000"
+    }
+  },
+  "fonts": {
+    "heading": {
+      "family": "JetBrains Mono",
+      "weight": 600
+    },
+    "body": {
+      "family": "Inter"
+    }
+  },
+  "styling": {
+    "eyebrows": "section",
+    "codeblocks": {
+      "theme": {
+        "light": "github-light",
+        "dark": "github-dark-default"
+      }
+    }
+  },
+  "navigation": {
+    "groups": [
+      {
+        "group": "Start here",
+        "pages": [
+          "index",
+          "install",
+          "quickstart",
+          "concepts"
+        ]
+      },
+      {
+        "group": "Work with Hutch",
+        "pages": [
+          "templates",
+          "boxes",
+          "console",
+          "handoff",
+          "git",
+          "networking",
+          "agents",
+          "integrations"
+        ]
+      },
+      {
+        "group": "Operate Hutch",
+        "pages": [
+          "configuration",
+          "machines",
+          "backups",
+          "troubleshooting"
+        ]
+      },
+      {
+        "group": "Reference",
+        "pages": [
+          "reference/cli",
+          "reference/settings",
+          "reference/recipe",
+          "api-and-mcp",
+          "security"
+        ]
+      },
+      {
+        "group": "Release notes",
+        "pages": [
+          "changelog",
+          "releases/v0.2.5",
+          "releases/v0.2.4",
+          "releases/v0.2.3",
+          "releases/v0.2.2",
+          "releases/v0.2.1",
+          "releases/v0.2.0",
+          "releases/v0.1.0"
+        ]
+      },
+      {
+        "group": "Contribute",
+        "pages": [
+          "architecture",
+          "releases",
+          "sandbox-benchmarks"
+        ]
+      }
+    ]
+  },
+  "logo": {
+    "light": "/logo/light.svg",
+    "dark": "/logo/dark.svg",
+    "href": "https://usehutch.dev"
+  },
+  "favicon": {
+    "light": "/logo/icon-light.svg",
+    "dark": "/logo/icon-dark.svg"
+  },
+  "navbar": {
+    "links": [
+      {
+        "type": "github",
+        "href": "https://github.com/mouizahmed/hutch"
+      }
+    ]
+  },
+  "footer": {
+    "socials": {
+      "github": "https://github.com/mouizahmed/hutch",
+      "website": "https://usehutch.dev"
+    }
+  },
+  "contextual": {
+    "options": [
+      "copy",
+      "view",
+      "chatgpt",
+      "claude"
+    ]
+  }
+}

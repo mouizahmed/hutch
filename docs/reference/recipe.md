@@ -1,4 +1,8 @@
-# Recipe reference
+---
+title: "Recipe reference"
+sidebarTitle: "Recipe"
+description: "The exact behavior of each file in an environment's recipe."
+---
 
 An environment's recipe is the files its template is built from, kept by Hutch in numbered revisions. This page gives each file's exact behavior; for writing one, see [environments and templates](../templates.md).
 

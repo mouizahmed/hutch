@@ -1,4 +1,8 @@
-# Move between local and cloud
+---
+title: "Move between local and cloud"
+sidebarTitle: "Local and cloud"
+description: "Move work and its conversation between your computer and a box."
+---
 
 You can start work on your computer and move it into a box, or bring a box's work back to your checkout, with the agent's conversation coming along both ways. This page covers `hutch cloud` and `hutch local`.
 
@@ -26,11 +30,11 @@ Last, it stashes your local changes, as `hutch cloud <box>`, since the box has t
 | `--name <box>` | Name the box. |
 | `<dir>` | Move from this directory instead of the current one; agents record the directory they ran in. |
 
-Ignored files, like `node_modules` or `.env`, don't move: the box has the template's. Files a box needs but Git mustn't have are the environment's [secret files](templates.md#files-that-arent-in-git). Changes and conversations are limited to 32 MB; commit and push large files first.
+Ignored files, like `node_modules` or `.env`, don't move: the box has the template's. Files a box needs but Git mustn't have are the environment's [secret files](templates.md#files-outside-git). Changes and conversations are limited to 32 MB; commit and push large files first.
 
 `hutch cloud` requires an environment with a built template. Set one up first with `hutch init` in the Git repository, then `hutch template build`, as in [environments and templates](templates.md). Outside an environment or before its first template build, it stops with those steps to follow.
 
-## Bring a box's work back
+## Bring work back from a box
 
 In a checkout of the box's repository:
 

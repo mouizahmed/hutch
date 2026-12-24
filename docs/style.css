@@ -1,0 +1,68 @@
+/* The console's look (web/src/styles/tokens.css) on Mintlify's maple theme:
+   square corners, flat grey surfaces, monospace navigation. */
+/* Room for the reference tables. */
+:root {
+  --content-width: 46rem;
+  --docs-surface: #f4f4f5;
+  --docs-line: #e2e2e6;
+  --docs-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+html.dark {
+  --docs-surface: #141414;
+  --docs-line: #242424;
+}
+
+.code-block,
+.code-block *,
+.code-group,
+.card,
+.callout,
+#content code,
+[data-search-item],
+[aria-label="Theme preference"],
+[aria-label="Theme preference"] *,
+[data-layout-item="sidebar"] button,
+[data-layout-item="page-header"] button,
+[data-layout-item="pagination"] a {
+  border-radius: 2px !important;
+}
+
+[data-layout-item="sidebar"],
+[data-layout-item="toc"],
+[data-layout-item="pagination"],
+#content code {
+  font-family: var(--docs-mono);
+}
+
+[data-layout-item="sidebar"],
+[data-layout-item="toc"] {
+  font-size: 13px;
+}
+
+[data-layout-item="sidebar"] a,
+[data-layout-item="toc"] a {
+  font-size: inherit;
+}
+
+.code-block,
+.code-block [data-component-part="code-block-root"] {
+  background: var(--docs-surface) !important;
+  border-color: var(--docs-line) !important;
+}
+
+#content :not(pre) > code {
+  background: var(--docs-surface);
+}
+
+/* The fade behind the copy button, in the block's own grey. */
+.code-block [data-fade-overlay="true"] {
+  background: linear-gradient(to right, transparent, var(--docs-surface) 40%) !important;
+}
+
+/* The syntax theme paints its own background over the block's. */
+.code-block pre,
+.code-block pre > code,
+.code-block [data-component-part="code-block-root"] > * {
+  background: transparent !important;
+}

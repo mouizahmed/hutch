@@ -11,11 +11,8 @@ export async function getStaticPaths() {
 
 const { entry } = Astro.props;
 const nav = sidebar((await getCollection('docs')).map((d) => d.id));
-const { Content, headings } = await render(entry);
-const title = headings.find((h) => h.depth === 1)?.text ?? entry.id;
-// The first paragraph, as plain text, describes the page.
-const lede = (entry.body ?? '').split(/\n\s*\n/).map((p) => p.trim()).find((p) => p && !/^[#|`>-]/.test(p)) ?? '';
-const description = lede.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[`*_]/g, '').replace(/\s+/g, ' ').slice(0, 200);
+const { Content } = await render(entry);
+const { title, description } = entry.data;
 const page = (id: string) => (id === 'index' ? '/docs/' : `/docs/${id}/`);
 const here = page(entry.id);
 const source = `${repo}/blob/main/docs/${entry.id}.md`;
@@ -47,7 +44,7 @@ const source = `${repo}/blob/main/docs/${entry.id}.md`;
       if (matchMedia('(max-width: 800px)').matches) document.querySelector('.docs .menu').open = false;
     </script>
     <main>
-      <article><Content /></article>
+      <article><h1>{title}</h1><Content /></article>
       <footer><a href={source}>Edit this page on GitHub ↗</a></footer>
     </main>
   </div>

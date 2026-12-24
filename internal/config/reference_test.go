@@ -69,7 +69,7 @@ func referenceGroup(k *Key) int {
 
 func settingsReference() string {
 	var b strings.Builder
-	b.WriteString("# Settings reference\n\n")
+	b.WriteString("---\ntitle: \"Settings reference\"\nsidebarTitle: \"Settings\"\ndescription: \"Each setting's default, and where you can set it.\"\n---\n\n")
 	b.WriteString("Every setting Hutch reads, generated from its schema. See [configuration](../configuration.md) for the layers, and how to set them.\n\n")
 	b.WriteString("Durations are like `30s`, `10m`, `8h`, or `30d`. Sizes are like `512M`, `8G`, or `1T`. **Layers** are where a setting can be set: `machine` (`hutch config set --machine`, or `--on <machine>`), `user` (your config), and `environment` (`hutch.toml` in its recipe). `hutch config explain` shows each setting's value for the current environment, and where it comes from.\n")
 	groups := make([][]*Key, len(referenceGroups))
