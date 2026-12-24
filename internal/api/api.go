@@ -789,9 +789,12 @@ type Secrets struct {
 // TemplateParams describes a build: the recipe at Commit, cloned from CloneURL,
 // in a fresh VM of the project's size.
 type TemplateParams struct {
-	Project      string          `json:"project"`
-	CloneURL     string          `json:"clone_url"`
-	Commit       string          `json:"commit"`
+	Project  string `json:"project"`
+	CloneURL string `json:"clone_url"`
+	Commit   string `json:"commit"`
+	// Ref is where a new template box's branch starts: a branch, tag or commit
+	// on origin. Empty is the default branch. Builds use Commit.
+	Ref          string          `json:"ref,omitempty"`
 	VCPUs        int             `json:"vcpus"`
 	MemMiB       int             `json:"mem_mib"`
 	DiskBytes    int64           `json:"disk_bytes"`

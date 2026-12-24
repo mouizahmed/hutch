@@ -17,7 +17,7 @@ import keyRound from "pixelarticons/svg/key.svg?raw";
 import keyboard from "pixelarticons/svg/keyboard-sharp.svg?raw";
 import list from "pixelarticons/svg/list-box-sharp.svg?raw";
 import lock from "pixelarticons/svg/lock-sharp.svg?raw";
-import logOut from "pixelarticons/svg/logout-sharp.svg?raw";
+import logOut from "pixelarticons/svg/logout.svg?raw";
 import menu from "pixelarticons/svg/menu.svg?raw";
 import moon from "pixelarticons/svg/moon.svg?raw";
 import pencil from "pixelarticons/svg/pen-square.svg?raw";
@@ -26,9 +26,11 @@ import play from "pixelarticons/svg/play.svg?raw";
 import plug from "pixelarticons/svg/plug.svg?raw";
 import plus from "pixelarticons/svg/plus.svg?raw";
 import refresh from "pixelarticons/svg/refresh-sharp.svg?raw";
+import robot from "pixelarticons/svg/robot.svg?raw";
 import search from "pixelarticons/svg/search.svg?raw";
 import send from "pixelarticons/svg/send.svg?raw";
 import server from "pixelarticons/svg/server-sharp.svg?raw";
+import settingsCog from "pixelarticons/svg/settings-cog.svg?raw";
 import shield from "pixelarticons/svg/shield-sharp.svg?raw";
 import signal from "pixelarticons/svg/signal.svg?raw";
 import sliders from "pixelarticons/svg/sliders-horizontal.svg?raw";
@@ -90,6 +92,7 @@ export const PixelPlug = makePixelIcon(plug);
 export const PixelPencil = makePixelIcon(pencil);
 export const PixelPlus = makePixelIcon(plus);
 export const PixelRefresh = makePixelIcon(refresh);
+export const PixelRobot = makePixelIcon(robot);
 export const PixelSearch = makePixelIcon(search);
 export const PixelSend = makePixelIcon(send);
 export const PixelServer = makePixelIcon(server);
@@ -102,6 +105,7 @@ export const PixelStar = makePixelIcon(star);
 export const PixelStarFilled = makePixelIcon(
   '<svg><path d="M11 1H13V3H15V7H23V11H21V13H19V16H21V22H16V20H14V18H10V20H8V22H3V16H5V13H3V11H1V7H9V3H11Z"/></svg>',
 );
+export const PixelSettingsCog = makePixelIcon(settingsCog);
 export const PixelStop = makePixelIcon(stop);
 export const PixelSun = makePixelIcon(sun);
 export const PixelTerminal = makePixelIcon(terminal);
@@ -111,7 +115,7 @@ export const PixelWarning = makePixelIcon(warning);
 // Brand pixel icons (24x24 integer pixel grid):
 // - Anthropic, OpenAI, GitHub from hackernoon/pixel-icon-library (MIT)
 // - OpenCode, pi, Antigravity custom pixel marks matching the same 24x24 grid
-// - Claude Code, Codex, Gemini, DeepSeek, OpenRouter, xAI, Vercel: each logo drawn onto the
+// - Claude Code, Codex, Gemini, DeepSeek, OpenRouter, Vercel: each logo drawn onto the
 //   24x24 grid and kept where at least a third to a half of a pixel is covered
 const anthropicBrand = `<svg viewBox="0 0 24 24"><path d="M16,17V15H15V12H14V10H13V8H12V6H11V4H7V6H6V8H5v2H4v2H3v3H2v2H1v2H4V17H5V15h8v2h1v2h3V17Zm-5-5H7V10H8V8h2v2h1Z"/><polygon points="23 17 23 19 20 19 20 17 19 17 19 15 18 15 18 13 17 13 17 10 16 10 16 8 15 8 15 6 14 6 14 4 17 4 17 6 18 6 18 8 19 8 19 10 20 10 20 13 21 13 21 15 22 15 22 17 23 17"/></svg>`;
 const openAIBrand = `<svg viewBox="0 0 24 24"><path d="M22,8V7H21V6H19V4H18V3H17V2H16V1H11V2H10V3H9V2H6V3H4V4H3V6H2v5H1v5H2v1H3v1H5v2H6v1H7v1H8v1h5V22h1V21h1v1h3V21h2V20h1V18h1V13h1V8ZM9,6h1V4h1V3h5V4h1V5H12V6H11V7H10V9H9v2H8V8H9ZM5,17V16H4V15H3V11H4v2H5v2h8v1H12v1Zm10,1H14v2H13v1H8V20H7V19h5V18h1V17h1V15h1V13h1v3H15Zm5,0H19v1H18v1H16V18h1V16h1V14H17V12H16V11H15v1H14v2H10V13H9v1H7V13H6V12H5V10H4V6H5V5H6V4H8V6H7V8H6v2H7v2H8v1H9V12h1V10h4v1h1V10h2v1h1v1h1v2h1Zm1-5H20V11H19V9H11V8h1V7h7V8h1V9h1Z"/></svg>`;
@@ -119,7 +123,6 @@ const openCodeBrand = `<svg viewBox="0 0 24 24"><path d="M16 6H8v12h8V6zm4 16H4V
 const piBrand = `<svg viewBox="0 0 24 24"><path d="M2 2h15v5H2zM2 7h5v15H2zM12 7h5v5h-5zM7 12h5v5H7zM17 12h5v10h-5z"/></svg>`;
 const antigravityBrand = `<svg viewBox="0 0 24 24"><path d="M10 1H14V2H15V3H16V4H17V7H18V10H19V13H20V17H21V19H22V20H23V22H21V21H19V20H18V18H17V16H16V15H15V14H14V13H10V14H9V15H8V16H7V18H6V20H5V21H3V22H1V20H2V19H3V17H4V13H5V10H6V7H7V4H8V3H9V2H10Z"/></svg>`;
 const vercelBrand = `<svg viewBox="0 0 24 24"><path d="M11 1h2v1h-2zM10 2h4v1h-4zM10 3h4v1h-4zM9 4h6v1h-6zM9 5h6v1h-6zM8 6h8v1h-8zM8 7h8v1h-8zM7 8h10v1h-10zM6 9h12v1h-12zM6 10h12v1h-12zM5 11h14v1h-14zM5 12h14v1h-14zM4 13h16v1h-16zM4 14h16v1h-16zM3 15h18v1h-18zM2 16h20v1h-20zM2 17h20v1h-20zM1 18h22v1h-22zM1 19h22v1h-22zM0 20h24v1h-24z"/></svg>`;
-const xaiBrand = `<svg viewBox="0 0 24 24"><path d="M17 1h5v1h-5zM16 2h5v1h-5zM16 3h4v1h-4zM21 3h1v1h-1zM15 4h7v1h-7zM14 5h5v1h-5zM20 5h2v1h-2zM14 6h4v1h-4zM19 6h3v1h-3zM13 7h9v1h-9zM12 8h5v1h-5zM18 8h4v1h-4zM2 9h5v1h-5zM11 9h5v1h-5zM18 9h4v1h-4zM3 10h5v1h-5zM11 10h4v1h-4zM18 10h4v1h-4zM4 11h5v1h-5zM10 11h5v1h-5zM18 11h4v1h-4zM4 12h5v1h-5zM10 12h4v1h-4zM18 12h4v1h-4zM5 13h5v1h-5zM11 13h2v1h-2zM18 13h4v1h-4zM6 14h7v1h-7zM18 14h4v1h-4zM7 15h4v1h-4zM18 15h4v1h-4zM7 16h5v1h-5zM18 16h4v1h-4zM6 17h1v1h-1zM8 17h5v1h-5zM18 17h4v1h-4zM5 18h3v1h-3zM9 18h4v1h-4zM18 18h4v1h-4zM4 19h10v1h-10zM18 19h4v1h-4zM4 20h4v1h-4zM10 20h5v1h-5zM18 20h4v1h-4zM3 21h5v1h-5zM11 21h5v1h-5zM18 21h4v1h-4zM2 22h5v1h-5zM12 22h4v1h-4zM18 22h4v1h-4z"/></svg>`;
 const openrouterBrand = `<svg viewBox="0 0 24 24"><path d="M5 4h16v1h-16zM3 5h19v1h-19zM2 6h21v1h-21zM2 7h5v1h-5zM10 7h14v1h-14zM1 8h4v1h-4zM12 8h12v1h-12zM0 9h4v1h-4zM13 9h11v1h-11zM0 10h4v1h-4zM13 10h10v1h-10zM0 11h3v1h-3zM13 11h10v1h-10zM0 12h3v1h-3zM14 12h8v1h-8zM0 13h4v1h-4zM13 13h8v1h-8zM0 14h4v1h-4zM13 14h6v1h-6zM1 15h4v1h-4zM12 15h8v1h-8zM1 16h5v1h-5zM11 16h10v1h-10zM2 17h20v1h-20zM3 18h20v1h-20zM4 19h20v1h-20zM6 20h18v1h-18z"/></svg>`;
 const deepseekBrand = `<svg viewBox="0 0 24 24"><path d="M11 3h1v1h-1zM16 3h1v1h-1zM4 4h8v1h-8zM16 4h2v1h-2zM3 5h9v1h-9zM16 5h3v1h-3zM21 5h3v1h-3zM2 6h12v1h-12zM16 6h8v1h-8zM1 7h14v1h-14zM17 7h6v1h-6zM0 8h16v1h-16zM18 8h4v1h-4zM0 9h2v1h-2zM4 9h16v1h-16zM0 10h2v1h-2zM7 10h6v1h-6zM14 10h6v1h-6zM0 11h2v1h-2zM8 11h6v1h-6zM15 11h5v1h-5zM0 12h2v1h-2zM9 12h5v1h-5zM16 12h4v1h-4zM0 13h3v1h-3zM10 13h9v1h-9zM1 14h2v1h-2zM11 14h8v1h-8zM1 15h3v1h-3zM11 15h7v1h-7zM2 16h3v1h-3zM8 16h2v1h-2zM12 16h5v1h-5zM2 17h4v1h-4zM8 17h3v1h-3zM13 17h5v1h-5zM3 18h10v1h-10zM14 18h5v1h-5zM5 19h9v1h-9zM7 20h5v1h-5z"/></svg>`;
 const geminiBrand = `<svg viewBox="0 0 24 24"><path d="M11 1h2v1h-2zM11 2h2v1h-2zM11 3h2v1h-2zM10 4h4v1h-4zM10 5h4v1h-4zM9 6h6v1h-6zM8 7h8v1h-8zM7 8h10v1h-10zM6 9h12v1h-12zM4 10h16v1h-16zM1 11h22v1h-22zM1 12h22v1h-22zM4 13h16v1h-16zM6 14h12v1h-12zM7 15h10v1h-10zM8 16h8v1h-8zM9 17h6v1h-6zM10 18h4v1h-4zM10 19h4v1h-4zM11 20h2v1h-2zM11 21h2v1h-2zM11 22h2v1h-2z"/></svg>`;
@@ -134,7 +137,6 @@ export const PixelPi = makePixelIcon(piBrand);
 export const PixelAntigravity = makePixelIcon(antigravityBrand);
 export const PixelGitHub = makePixelIcon(githubBrand);
 export const PixelVercel = makePixelIcon(vercelBrand);
-export const PixelXAI = makePixelIcon(xaiBrand);
 export const PixelOpenRouter = makePixelIcon(openrouterBrand);
 export const PixelDeepSeek = makePixelIcon(deepseekBrand);
 export const PixelGemini = makePixelIcon(geminiBrand);
@@ -154,8 +156,6 @@ export function AgentIcon({ agent, className = "h-5 w-5" }: { agent?: string | u
       return <PixelOpenAI className={className} />;
     case "google":
       return <PixelAntigravity className={className} />;
-    case "xai":
-      return <PixelXAI className={className} />;
     case "deepseek":
       return <PixelDeepSeek className={className} />;
     case "openrouter":

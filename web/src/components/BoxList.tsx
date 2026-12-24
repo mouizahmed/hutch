@@ -42,7 +42,7 @@ export function BoxList({ loaded, boxes, onOpen }: { loaded: boolean; boxes: Box
           <div className="mb-2.5 flex h-[18px] items-center">
             <SkeletonLine width="88px" className="h-[11px]" />
           </div>
-          <ul className="divide-y divide-line overflow-hidden rounded-[2px] border border-line bg-surface">
+          <ul className="divide-y-2 divide-bg overflow-hidden rounded-[2px] bg-surface">
             {[
               ["140px", "220px"],
               ["116px", "184px"],
@@ -68,7 +68,7 @@ export function BoxList({ loaded, boxes, onOpen }: { loaded: boolean; boxes: Box
   }
   if (boxes.length === 0) {
     return (
-      <div className="rounded-[2px] border border-line bg-surface px-5 py-10 text-center text-ui-body text-ink-3">
+      <div className="rounded-[2px] bg-surface px-5 py-10 text-center text-ui-body text-ink-3">
         No boxes match. Click <strong className="text-ink">New</strong> to boot one.
       </div>
     );
@@ -85,7 +85,7 @@ export function BoxList({ loaded, boxes, onOpen }: { loaded: boolean; boxes: Box
               {label}
               <span className="font-mono text-ink-3">{list.length}</span>
             </h2>
-            <ul className="divide-y divide-line overflow-hidden rounded-[2px] border border-line bg-surface">
+            <ul className="divide-y-2 divide-bg overflow-hidden rounded-[2px] bg-surface">
               {list.map((b) => (
                 <li key={b.id}>
                   <BoxRow box={b} onOpen={() => onOpen(b.id)} />
@@ -136,9 +136,9 @@ function BoxRow({ box: b, onOpen }: { box: Box; onOpen: () => void }) {
         {urgent.map((t) => (
           <div key={t.n} className="mt-1.5 flex min-w-0 items-center gap-2 text-ui-body">
             {t.agent ? (
-              <AgentIcon agent={t.agent} className="h-5 w-5 shrink-0 text-ink-2" />
+              <AgentIcon agent={t.agent} className="h-6 w-6 shrink-0 text-ink-2" />
             ) : (
-              <Terminal className="h-5 w-5 shrink-0 text-ink-3" />
+              <Terminal className="h-6 w-6 shrink-0 text-ink-3" />
             )}
             <span className="shrink-0 font-medium text-accent-ink">
               {t.state === "waiting" ? "waiting on you" : "finished"}

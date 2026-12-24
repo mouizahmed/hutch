@@ -288,6 +288,16 @@ type WaitResult struct {
 	TimedOut bool         `json:"timed_out,omitempty"`
 }
 
+// WriteRecipeFileRequest saves one file of a repository's .hutch/ on GitHub.
+type WriteRecipeFileRequest struct {
+	Repo   string `json:"repo"`
+	Path   string `json:"path"`
+	Text   string `json:"text"`
+	SHA    string `json:"sha"`
+	Branch string `json:"branch"`
+	Direct bool   `json:"direct"`
+}
+
 // Backend abstracts Hutch operations exposed by the MCP server.
 type Backend interface {
 	ListMachines(ctx context.Context) ([]MachineInfo, error)
@@ -310,6 +320,9 @@ type Backend interface {
 	SleepBox(ctx context.Context, id string) (BoxInfo, error)
 	RemoveBox(ctx context.Context, id string, force bool) error
 	RemoveTemplateVersion(ctx context.Context, project string, version int, force bool) error
+	// ReadRecipeFile and WriteRecipeFile are GET and PUT /v1/projects/recipe/file.
+	ReadRecipeFile(ctx context.Context, repo, path, branch string) (any, error)
+	WriteRecipeFile(ctx context.Context, req WriteRecipeFileRequest) (any, error)
 	Exec(ctx context.Context, req ExecRequest) (ExecResult, error)
 	StartCommand(ctx context.Context, req ExecRequest) (CommandInfo, error)
 	GetCommand(ctx context.Context, box, id string) (CommandInfo, error)

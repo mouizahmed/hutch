@@ -42,6 +42,8 @@ func toolDefinitions() []toolDefinition {
 		"required":             []string{"id"},
 		"additionalProperties": false,
 	}
+	recipeRepo := map[string]any{"type": "string", "description": "Repository, such as github.com/owner/repo."}
+	recipePath := map[string]any{"type": "string", "enum": []string{"on-create.sh", "verify.sh", "services", "Dockerfile", "hutch.toml"}, "description": "The file's name in .hutch/."}
 	return []toolDefinition{
 		{
 			Name:        "hutch_list_machines",
@@ -622,6 +624,37 @@ func toolDefinitions() []toolDefinition {
 				"additionalProperties": false,
 			},
 		},
+		{
+			Name:        "hutch_read_recipe_file",
+			Description: "Read a file of a GitHub repository's .hutch/ recipe, such as on-create.sh, the project's setup script. An empty sha means the file isn't there. Requires admin scope.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"repo":   recipeRepo,
+					"path":   recipePath,
+					"branch": map[string]any{"type": "string", "description": "The branch to read. Omit for the default branch."},
+				},
+				"required":             []string{"repo", "path"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "hutch_write_recipe_file",
+			Description: "Save a file of a GitHub repository's .hutch/ recipe. Opens a pull request unless direct is true. Read it first and pass its sha; a file changed since is refused. New boxes and template builds use it; existing boxes don't change. Requires admin scope.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"repo":   recipeRepo,
+					"path":   recipePath,
+					"text":   map[string]any{"type": "string", "description": "The whole file."},
+					"sha":    map[string]any{"type": "string", "description": "The sha hutch_read_recipe_file returned. Omit for a new file."},
+					"branch": map[string]any{"type": "string", "description": "The branch to change. Omit for the default branch."},
+					"direct": map[string]any{"type": "boolean", "description": "Commit to the branch itself instead of opening a pull request."},
+				},
+				"required":             []string{"repo", "path", "text"},
+				"additionalProperties": false,
+			},
+		},
 	}
 }
 
@@ -689,6 +722,10 @@ func (s *Server) handleToolCall(ctx context.Context, rawParams json.RawMessage) 
 		return s.toolRemoveBox(ctx, args)
 	case "hutch_remove_template_version":
 		return s.toolRemoveTemplateVersion(ctx, args)
+	case "hutch_read_recipe_file":
+		return s.toolReadRecipeFile(ctx, args)
+	case "hutch_write_recipe_file":
+		return s.toolWriteRecipeFile(ctx, args)
 	case "hutch_fork_box":
 		return s.toolForkBox(ctx, args)
 	case "hutch_wait":
@@ -1233,6 +1270,46 @@ func (s *Server) toolRemoveTemplateVersion(ctx context.Context, raw json.RawMess
 		return toolErrorResult(err), nil
 	}
 	out := map[string]any{"ok": true, "project": args.Project, "version": args.Version}
+	return toolJSONResult(out, out, false), nil
+}
+
+func (s *Server) toolReadRecipeFile(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var args struct {
+		Repo   string `json:"repo"`
+		Path   string `json:"path"`
+		Branch string `json:"branch"`
+	}
+	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if args.Repo == "" || args.Path == "" {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "repo and path are required"}
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	out, err := s.backend.ReadRecipeFile(ctx, args.Repo, args.Path, args.Branch)
+	if err != nil {
+		return toolErrorResult(err), nil
+	}
+	return toolJSONResult(out, out, false), nil
+}
+
+func (s *Server) toolWriteRecipeFile(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
+	var req WriteRecipeFileRequest
+	if rpcErr := decodeToolArgs(raw, &req); rpcErr != nil {
+		return nil, rpcErr
+	}
+	if req.Repo == "" || req.Path == "" || req.Text == "" {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "repo, path and text are required"}
+	}
+	if errRes := s.ensureBackend(); errRes != nil {
+		return errRes, nil
+	}
+	out, err := s.backend.WriteRecipeFile(ctx, req)
+	if err != nil {
+		return toolErrorResult(err), nil
+	}
 	return toolJSONResult(out, out, false), nil
 }
 

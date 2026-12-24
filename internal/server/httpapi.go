@@ -80,6 +80,10 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("DELETE /v1/tailnet", s.withMachineAuth("admin", s.httpTailnetDown))
 	mux.HandleFunc("GET /v1/projects", s.withAuth("boxes:read", s.httpProjects))
 	mux.HandleFunc("GET /v1/projects/repos", s.withMachineAuth("boxes:read", s.httpProjectRepos))
+	mux.HandleFunc("GET /v1/projects/branches", s.withMachineAuth("boxes:read", s.httpProjectBranches))
+	mux.HandleFunc("GET /v1/projects/recipe", s.withMachineAuth("boxes:read", s.httpProjectRecipe))
+	mux.HandleFunc("GET /v1/projects/recipe/file", s.withMachineAuth("admin", s.httpRecipeFile))
+	mux.HandleFunc("PUT /v1/projects/recipe/file", s.withMachineAuth("admin", s.httpRecipeFileSave))
 	mux.HandleFunc("POST /v1/projects", s.withMachineAuth("boxes:write", s.httpProjectCreate))
 	mux.HandleFunc("DELETE /v1/projects", s.withMachineAuth("admin", s.httpProjectDelete))
 	mux.HandleFunc("GET /v1/projects/detail", s.withAuth("boxes:read", s.httpProjectDetail))
@@ -1994,6 +1998,29 @@ func (b *tokenMCPBackend) RemoveTemplateVersion(ctx context.Context, project str
 		project = proj
 	}
 	return b.s.removeTemplateVersion(ctx, api.TemplateRmParams{Project: project, Version: version, Force: force})
+}
+
+func (b *tokenMCPBackend) ReadRecipeFile(ctx context.Context, repo, path, branch string) (any, error) {
+	if err := b.checkRecipe(); err != nil {
+		return nil, err
+	}
+	return b.s.readRecipeFile(ctx, repo, path, branch, "")
+}
+
+func (b *tokenMCPBackend) WriteRecipeFile(ctx context.Context, req mcpserver.WriteRecipeFileRequest) (any, error) {
+	if err := b.checkRecipe(); err != nil {
+		return nil, err
+	}
+	return b.s.saveRecipeFile(ctx, recipeFileHTTPRequest{Repo: req.Repo, Path: req.Path, Text: req.Text, SHA: req.SHA, Branch: req.Branch, Direct: req.Direct})
+}
+
+// checkRecipe allows what /v1/projects/recipe/file does: an admin token for the
+// whole machine, since it acts as the operator's GitHub account.
+func (b *tokenMCPBackend) checkRecipe() error {
+	if err := b.checkScope("admin"); err != nil {
+		return err
+	}
+	return b.checkMachine()
 }
 
 func mcpExecRequest(req mcpserver.ExecRequest) (execHTTPRequest, error) {

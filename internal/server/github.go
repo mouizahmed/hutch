@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -310,9 +311,23 @@ func (s *Server) usesGitHub(login string) (func(api.Box) bool, error) {
 // githubGet asks GitHub for path as token and decodes its answer into v. status
 // is 0 when GitHub couldn't be reached.
 func githubGet(ctx context.Context, token, path string, v any) (status int, header http.Header, err error) {
+	return githubDo(ctx, token, http.MethodGet, path, nil, v)
+}
+
+// githubSend changes something on GitHub, sending body as JSON; v may be nil.
+func githubSend(ctx context.Context, token, method, path string, body, v any) (status int, err error) {
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return 0, err
+	}
+	status, _, err = githubDo(ctx, token, method, path, raw, v)
+	return status, err
+}
+
+func githubDo(ctx context.Context, token, method, path string, body []byte, v any) (status int, header http.Header, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(githubAPIBase, "/")+path, nil)
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(githubAPIBase, "/")+path, bytes.NewReader(body))
 	if err != nil {
 		return 0, nil, err
 	}
@@ -324,12 +339,23 @@ func githubGet(ctx context.Context, token, path string, v any) (status int, head
 		return 0, nil, errors.New("GitHub can't be reached")
 	}
 	defer resp.Body.Close()
-	switch resp.StatusCode {
-	case http.StatusOK:
-	case http.StatusUnauthorized:
+	switch {
+	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+	case resp.StatusCode == http.StatusUnauthorized:
 		return resp.StatusCode, resp.Header, errors.New("GitHub rejected this login; sign in again")
 	default:
-		return resp.StatusCode, resp.Header, fmt.Errorf("GitHub answered %s", resp.Status)
+		err := fmt.Errorf("GitHub answered %s", resp.Status)
+		// Why a change was refused, such as a protected branch.
+		var why struct {
+			Message string `json:"message"`
+		}
+		if method != http.MethodGet && json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&why) == nil && why.Message != "" {
+			err = fmt.Errorf("%w: %s", err, why.Message)
+		}
+		return resp.StatusCode, resp.Header, err
+	}
+	if v == nil {
+		return resp.StatusCode, resp.Header, nil
 	}
 	if err := json.NewDecoder(resp.Body).Decode(v); err != nil {
 		return resp.StatusCode, resp.Header, errors.New("GitHub's answer can't be read")
@@ -350,13 +376,20 @@ const (
 
 // githubRepoAccess is what a token's account can do with owner/name on GitHub.
 func githubRepoAccess(ctx context.Context, token, repo string) (repoAccess, error) {
+	access, _, err := githubRepoInfo(ctx, token, repo)
+	return access, err
+}
+
+// githubRepoInfo is githubRepoAccess with the repository's default branch.
+func githubRepoInfo(ctx context.Context, token, repo string) (access repoAccess, branch string, err error) {
 	owner, name, ok := strings.Cut(repo, "/")
 	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
-		return "", errors.New("not a GitHub owner/repository")
+		return "", "", errors.New("not a GitHub owner/repository")
 	}
 	var r struct {
-		Private     bool `json:"private"`
-		Permissions struct {
+		Private       bool   `json:"private"`
+		DefaultBranch string `json:"default_branch"`
+		Permissions   struct {
 			Push bool `json:"push"`
 		} `json:"permissions"`
 	}
@@ -364,17 +397,17 @@ func githubRepoAccess(ctx context.Context, token, repo string) (repoAccess, erro
 	if status == http.StatusNotFound {
 		// GitHub answers the same for a repository the account can't see and
 		// one that doesn't exist.
-		return accessNone, nil
+		return accessNone, "", nil
 	}
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	// permissions is the account's role. A classic token or an OAuth login also
 	// needs a scope to push, and lists its scopes; other tokens send no header.
 	if r.Permissions.Push && pushScope(header, r.Private) {
-		return accessPush, nil
+		return accessPush, r.DefaultBranch, nil
 	}
-	return accessRead, nil
+	return accessRead, r.DefaultBranch, nil
 }
 
 func pushScope(h http.Header, private bool) bool {
@@ -940,4 +973,67 @@ func (s *Server) httpProjectRepos(w http.ResponseWriter, r *http.Request, _ *api
 	slices.SortStableFunc(out.Repos, func(a, b httpGitRepo) int { return strings.Compare(b.PushedAt, a.PushedAt) })
 	out.Error = strings.Join(slices.DeleteFunc(errs, func(e string) bool { return e == "" }), "; ")
 	writeJSON(w, http.StatusOK, out)
+}
+
+type projectRecipeHTTPResponse struct {
+	Checked bool     `json:"checked" doc:"Whether GitHub could be asked; without it, files says nothing"`
+	Files   []string `json:"files" doc:"The recipe files in .hutch/, such as Dockerfile and on-create.sh; empty when the repository has no recipe"`
+	Note    string   `json:"note,omitempty" doc:"Why it wasn't checked"`
+}
+
+// httpProjectRecipe says which recipe files a repository has, so a project
+// without any can be set up in a template box rather than built from nothing.
+func (s *Server) httpProjectRecipe(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	q := r.URL.Query()
+	id, err := normalizeProjectRepo(q.Get("repo"))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	files, err := s.recipeOnGitHub(r.Context(), id, strings.TrimSpace(q.Get("ref")), strings.TrimSpace(q.Get("github")))
+	out := projectRecipeHTTPResponse{Checked: err == nil, Files: files}
+	if err != nil {
+		out.Files, out.Note = []string{}, err.Error()
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// recipeOnGitHub lists the recipe files in a repository's .hutch/ at ref. It
+// asks as reachRepo says: GitHub answers 404 for a repository the account can't
+// see, a ref that isn't there and a missing .hutch/ alike, so the first two are
+// ruled out before.
+func (s *Server) recipeOnGitHub(ctx context.Context, project, ref, login string) ([]string, error) {
+	r, err := s.reachRepo(ctx, project, login)
+	if err != nil {
+		return nil, err
+	}
+	token, path := r.account.Secret.Real, r.path
+	query := ""
+	if ref != "" {
+		var commit struct{}
+		switch status, _, err := githubGet(ctx, token, path+"/commits/"+url.PathEscape(ref), &commit); {
+		case status == http.StatusNotFound || status == http.StatusUnprocessableEntity:
+			return nil, fmt.Errorf("the repository has no branch, tag or commit %q", ref)
+		case err != nil:
+			return nil, err
+		}
+		query = "?ref=" + url.QueryEscape(ref)
+	}
+	var entries []struct {
+		Name string `json:"name"`
+	}
+	files := []string{}
+	status, _, err := githubGet(ctx, token, path+"/contents/.hutch"+query, &entries)
+	if status == http.StatusNotFound {
+		return files, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range entries {
+		if slices.Contains(recipeFiles, e.Name) {
+			files = append(files, e.Name)
+		}
+	}
+	return files, nil
 }

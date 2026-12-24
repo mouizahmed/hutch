@@ -28,7 +28,7 @@ interface ConsoleDrawerProps {
 }
 
 const AGENT_LABELS: Record<string, string> = {
-  claude: "Claude",
+  claude: "Claude Code",
   codex: "Codex",
   opencode: "OpenCode",
 };
@@ -510,7 +510,7 @@ function TerminalPane({
               onClick={() => setLocalReconnect((n) => n + 1)}
               className="mt-4 inline-flex h-8.5 items-center gap-1.5 rounded-[2px] bg-cta px-3.5 text-ui-meta font-medium text-cta-ink hover:bg-cta-hover"
             >
-              <RefreshCw className="h-5 w-5" />
+              <RefreshCw className="h-4 w-4" />
               Reconnect
             </button>
           </div>
@@ -859,7 +859,7 @@ export function ConsoleDrawer({
                       }}
                       className="flex h-9 w-full items-center gap-2.5 px-3 text-left font-mono text-ui-meta text-ink hover:bg-surface-2 disabled:opacity-45"
                     >
-                      <TerminalIcon className="h-5 w-5 text-ink-2" />
+                      <TerminalIcon className="h-4 w-4 text-ink-2" />
                       <span>Shell</span>
                       <span className="ml-auto text-ui-caption text-ink-3">bash</span>
                     </button>
@@ -949,7 +949,7 @@ export function ConsoleDrawer({
                   onClick={() => void handleWakeAttach()}
                   className="inline-flex ui-button-primary items-center justify-center gap-2 px-4 disabled:opacity-50"
                 >
-                  {waking ? <LineSpinner /> : <Play className="h-5 w-5" />}
+                  {waking ? <LineSpinner /> : <Play className="h-4 w-4" />}
                   {waking ? "Waking..." : "Wake & attach"}
                 </button>
               </div>
@@ -981,7 +981,7 @@ export function ConsoleDrawer({
                   onClick={() => void handleCreate()}
                   className="inline-flex ui-button items-center gap-1.5 border border-line-2 px-3.5 text-ink hover:bg-surface-2 disabled:opacity-45"
                 >
-                  <TerminalIcon className="h-5 w-5" />
+                  <TerminalIcon className="h-4 w-4" />
                   Shell
                 </button>
               </div>
@@ -1048,7 +1048,7 @@ export function ConsoleDrawer({
                 type="submit"
                 className="inline-flex h-8 items-center gap-1 rounded-[2px] bg-cta px-3 text-ui-meta font-medium text-cta-ink hover:bg-cta-hover"
               >
-                <Send className="h-5 w-5" />
+                <Send className="h-4 w-4" />
                 Send
               </button>
             </form>

@@ -5,15 +5,15 @@
 :root {
   --console-font: "JetBrains Mono", "Adwaita Mono", "Liberation Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* Light — pure #ffffff white, crisp #000000 ink, hairline borders */
+  /* Light — two-tone: pure #ffffff canvas, #f4f4f5 cards, #e9e9ec row hover */
   --bg: #ffffff;
-  --bg-side: #ffffff;
-  --surface: #ffffff;
-  --surface-2: #f7f7f7;
-  --surface-3: #eeeeee;
-  --line: #e5e5e5;
-  --line-2: #d4d4d4;
-  --line-strong: #a3a3a3;
+  --bg-side: #f7f7f7;
+  --surface: #f4f4f5;
+  --surface-2: #e9e9ec;
+  --surface-3: #dedee3;
+  --line: #e2e2e6;
+  --line-2: #d0d0d6;
+  --line-strong: #9ca3af;
 
   --text: #000000;
   --text-2: #404040;
@@ -62,15 +62,15 @@
 }
 
 :root[data-theme="dark"] {
-  /* Dark — pure #000000 black, crisp #ffffff ink, hairline borders */
+  /* Dark — two-tone: pure #000000 canvas, #141414 cards, #1f1f1f row hover */
   --bg: #000000;
-  --bg-side: #000000;
-  --surface: #000000;
-  --surface-2: #0a0a0a;
-  --surface-3: #141414;
-  --line: #222222;
-  --line-2: #303030;
-  --line-strong: #4a4a4a;
+  --bg-side: #0a0a0a;
+  --surface: #141414;
+  --surface-2: #1f1f1f;
+  --surface-3: #2a2a2a;
+  --line: #242424;
+  --line-2: #333333;
+  --line-strong: #525252;
 
   --text: #ffffff;
   --text-2: #a3a3a3;
@@ -170,7 +170,7 @@
 }
 
 @utility ui-button-secondary {
-  @apply ui-button border border-line-2 text-ink hover:border-line-strong hover:bg-surface-2;
+  @apply ui-button border border-line-2 bg-bg text-ink hover:border-line-strong hover:bg-surface-2;
 }
 
 @utility ui-field {
@@ -329,4 +329,8 @@ body,
 }
 .animate-working {
   animation: hutch-pulse 1.6s ease-in-out infinite;
+}
+
+@utility ui-card-header {
+  @apply flex min-h-[60px] flex-wrap items-center justify-between gap-2 border-b-2 border-bg bg-surface px-5 py-2;
 }

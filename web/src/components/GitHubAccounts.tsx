@@ -15,7 +15,7 @@ import {
 
 const field = "ui-input w-full";
 const iconButton =
-  "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-surface-2 hover:text-ink disabled:opacity-45";
+  "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-bg hover:text-ink disabled:opacity-45";
 
 /**
  * GitHubAccounts is the Agents page's list of GitHub accounts, apart from the
@@ -42,7 +42,7 @@ export function GitHubAccounts({
     void onChanged();
   };
   return (
-    <div className="overflow-hidden rounded-[2px] border border-line bg-surface">
+    <div className="overflow-hidden rounded-[2px] bg-surface">
       {signingIn && (
         <OAuthLoginModal
           initialAdapter="gh"
@@ -53,7 +53,7 @@ export function GitHubAccounts({
           }}
         />
       )}
-      <div className="flex min-h-[48px] flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-2">
+      <div className="ui-card-header">
         <h2 className="text-ui-section font-medium text-ink">GitHub accounts</h2>
         <div className="flex items-center gap-2">
           <button
@@ -70,7 +70,7 @@ export function GitHubAccounts({
           />
         </div>
       </div>
-      <div className="divide-y divide-line">
+      <div className="divide-y-2 divide-bg">
         {accounts.length === 0 ? (
           <div className="px-5 py-2 text-ui-body text-ink-3">
             No GitHub account signed in: boxes can&apos;t push or clone private repositories.
@@ -133,8 +133,8 @@ function AccountRow({
   };
 
   return (
-    <div className="px-5 py-2">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-2 transition-colors hover:bg-surface-2">
         <button
           type="button"
           aria-expanded={open}
@@ -142,7 +142,7 @@ function AccountRow({
           className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
         >
           <ChevronRight className={`h-5 w-5 shrink-0 text-ink-3 transition-transform ${open ? "rotate-90" : ""}`} />
-          <AgentIcon agent="gh" className="h-5 w-5 shrink-0 text-ink-2" />
+          <AgentIcon agent="gh" className="h-6 w-6 shrink-0 text-ink-2" />
           <span className="text-ui-body font-medium text-ink">{account.login}</span>
           <span className="truncate text-ui-meta text-ink-3">
             commits as {account.git_name} &lt;{account.git_email}&gt;
@@ -163,7 +163,7 @@ function AccountRow({
             }
             className={`${iconButton} ${account.main ? "cursor-default disabled:opacity-100" : ""}`}
           >
-            {account.main ? <StarFilled className="h-5 w-5 text-accent" /> : <Star className="h-5 w-5" />}
+            {account.main ? <StarFilled className="h-6 w-6 text-accent" /> : <Star className="h-6 w-6" />}
           </button>
           <button
             type="button"
@@ -173,13 +173,13 @@ function AccountRow({
             onClick={remove}
             className={`${iconButton} hover:border-err-line hover:bg-err-bg hover:text-err`}
           >
-            <Trash2 className="h-5 w-5" />
+            <Trash2 className="h-6 w-6" />
           </button>
         </div>
       </div>
-      {error && <div className="mt-1 text-ui-meta text-err">{error}</div>}
+      {error && <div className="px-5 pb-2 text-ui-meta text-err">{error}</div>}
       {open && (
-        <form onSubmit={save} className="space-y-3 pt-3 pb-2" autoComplete="off">
+        <form onSubmit={save} className="space-y-3 border-t border-line px-5 pt-3 pb-3" autoComplete="off">
           <div className="grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
             <label className="block space-y-1 text-ui-meta text-ink-3">
               <span>Commit name</span>
@@ -232,24 +232,24 @@ function AccountRow({
 /** What the GitHub tab looks like while its accounts load. */
 export function GitHubSkeleton() {
   return (
-    <div role="status" aria-label="Loading GitHub accounts" className="rounded-[2px] border border-line bg-surface">
-      <div className="flex min-h-[48px] items-center justify-between gap-2 border-b border-line px-5 py-2">
+    <div role="status" aria-label="Loading GitHub accounts" className="rounded-[2px] bg-surface">
+      <div className="ui-card-header">
         <SkeletonLine width="116px" className="h-[14px]" />
         <div className="flex items-center gap-2">
           <SkeletonLine width="72px" className="h-11" />
           <SkeletonLine width="38.5px" className="h-11" />
         </div>
       </div>
-      <div className="divide-y divide-line">
+      <div className="divide-y-2 divide-bg">
         {[0, 1].map((i) => (
           <div key={i} className="flex items-center justify-between gap-3 px-5 py-2">
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
-              <SkeletonLine width="20px" className="h-5" />
-              <SkeletonLine width="20px" className="h-5" />
+              <SkeletonLine width="24px" className="h-6" />
+              <SkeletonLine width="24px" className="h-6" />
               <SkeletonLine width={i ? "132px" : "88px"} className="h-[13px]" />
               <SkeletonLine width="240px" className="h-[11px] opacity-60 max-sm:hidden" />
             </div>
-            <SkeletonLine width="60px" className="h-8" />
+            <SkeletonLine width="88px" className="h-11" />
           </div>
         ))}
       </div>

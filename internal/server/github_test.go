@@ -33,6 +33,8 @@ type fakeGitHub struct {
 	users  map[string]string            // token → its GET /user answer
 	access map[string]map[string]string // owner/name → token → access
 	asked  []string                     // "token path", in order
+	// recipes is the names in .hutch/, by owner/name@ref ("" for the default branch).
+	recipes map[string][]string
 }
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
@@ -87,8 +89,24 @@ func (g *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "["+strings.Join(repos, ",")+"]")
 		return
 	}
-	access := g.access[strings.TrimPrefix(r.URL.Path, "/repos/")][token]
-	if access == "" {
+	repo, rest := strings.TrimPrefix(r.URL.Path, "/repos/"), ""
+	if parts := strings.SplitN(repo, "/", 3); len(parts) == 3 {
+		repo, rest = parts[0]+"/"+parts[1], parts[2]
+	}
+	access := g.access[repo][token]
+	if access != "" && rest == "commits/dev/x" {
+		_, _ = io.WriteString(w, `{"sha":"abc"}`)
+		return
+	}
+	if names, ok := g.recipes[repo+"@"+r.URL.Query().Get("ref")]; access != "" && rest == "contents/.hutch" && ok {
+		entries := []string{}
+		for _, n := range names {
+			entries = append(entries, fmt.Sprintf(`{"name":%q,"type":"file"}`, n))
+		}
+		_, _ = io.WriteString(w, "["+strings.Join(entries, ",")+"]")
+		return
+	}
+	if access == "" || rest != "" {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
@@ -1022,5 +1040,42 @@ func TestProjectGitHubAccess(t *testing.T) {
 	}
 	if code, body := set("Bob-Work"); code != http.StatusOK {
 		t.Fatalf("with GitHub away = %d %s", code, body)
+	}
+}
+
+func TestRecipeOnGitHub(t *testing.T) {
+	s, g, _ := githubServer(t)
+	signIn(t, s, aliceToken)
+	signIn(t, s, bobToken)
+	g.allow("bob/app", bobToken, "push")
+	g.allow("bob/bare", bobToken, "pull")
+	g.mu.Lock()
+	g.recipes = map[string][]string{
+		"bob/app@":      {"Dockerfile", "SETUP_PROMPT.md", "on-create.sh"},
+		"bob/app@dev/x": {"SETUP_PROMPT.md"},
+	}
+	g.mu.Unlock()
+	for _, tc := range []struct {
+		project, ref, login string
+		want                []string
+		err                 string
+	}{
+		{"github.com/bob/app", "", "", []string{"Dockerfile", "on-create.sh"}, ""},
+		{"github.com/bob/app", "dev/x", "", []string{}, ""}, // a setup prompt is no recipe
+		{"github.com/bob/app", "gone", "", nil, "no branch, tag or commit"},
+		{"github.com/bob/bare", "", "Bob-Work", []string{}, ""},
+		{"github.com/bob/app", "", "alice", nil, "can see github.com/bob/app"},
+		{"gitlab.com/bob/app", "", "", nil, "isn't on github.com"},
+	} {
+		got, err := s.recipeOnGitHub(t.Context(), tc.project, tc.ref, tc.login)
+		if tc.err != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.err) {
+				t.Errorf("%s@%s as %q: error %v, want %q", tc.project, tc.ref, tc.login, err, tc.err)
+			}
+			continue
+		}
+		if err != nil || got == nil || !slices.Equal(got, tc.want) {
+			t.Errorf("%s@%s as %q = %v, %v; want %v", tc.project, tc.ref, tc.login, got, err, tc.want)
+		}
 	}
 }

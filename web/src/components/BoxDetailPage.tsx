@@ -204,7 +204,7 @@ export function BoxDetailPage({
         onClick={onBack}
         className="mb-5 inline-flex items-center gap-2 text-ui-body text-ink-2 hover:text-ink"
       >
-        <ArrowLeft className="h-5 w-5" />
+        <ArrowLeft className="h-4 w-4" />
         Boxes
       </button>
 
@@ -305,14 +305,14 @@ export function BoxDetailPage({
           onClick={onOpenDelete}
           className="inline-flex h-11 items-center gap-2.5 rounded-[2px] px-4 text-ui-body text-ink-2 hover:bg-err-bg hover:text-err"
         >
-          <Trash2 className="h-5 w-5" />
+          <Trash2 className="h-4 w-4" />
           Delete permanently...
         </button>
       </div>
 
       {/* Asleep state banner (non-waking) */}
       {!isRunning && (
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-[2px] border border-line-2 bg-sleep-bg px-4 py-3">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-[2px] bg-sleep-bg px-4 py-3">
           <div className="text-ui-body text-ink">
             <span className="font-medium">Box is {box.state}.</span>{" "}
             <span className="text-ink-2">
@@ -332,7 +332,7 @@ export function BoxDetailPage({
       )}
 
       {/* 2-row 5-column metadata summary grid */}
-      <div className="mb-5 rounded-[2px] border border-line bg-surface p-5">
+      <div className="mb-5 rounded-[2px] bg-surface p-5">
         <div className="grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-3 lg:grid-cols-5">
           <MetaItem label="State">
             <span className="inline-flex items-center gap-1.5">
@@ -425,7 +425,7 @@ export function BoxDetailPage({
                 type="button"
                 disabled={busy !== null}
                 onClick={() => void restartThread(th)}
-                className="inline-flex ui-button shrink-0 items-center border border-line-2 px-4 text-ink hover:border-line-strong disabled:opacity-45"
+                className="inline-flex ui-button-secondary shrink-0 items-center px-4 disabled:opacity-45"
               >
                 {busy === `restart-${th.n}` ? "Restarting..." : "Restart"}
               </button>
@@ -435,9 +435,9 @@ export function BoxDetailPage({
       )}
 
       {/* Threads card */}
-      <div className="mb-5 rounded-[2px] border border-line bg-surface">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
-          <div className="flex items-center gap-2 text-ui-body font-medium">
+      <div className="mb-5 rounded-[2px] bg-surface">
+        <div className="ui-card-header">
+          <div className="flex items-center gap-2 text-ui-section font-medium">
             <Terminal className="h-5 w-5 text-ink-2" />
             Threads
           </div>
@@ -450,9 +450,9 @@ export function BoxDetailPage({
                   const th = await onNewThread(ag);
                   if (th) onOpenConsole({ thread: th.n, shell: false });
                 })()}
-                className="inline-flex ui-button-secondary items-center gap-1.5 px-4"
+                className="inline-flex ui-button-secondary items-center gap-1.5 bg-bg px-3.5"
               >
-                <AgentIcon agent={ag} className="h-5 w-5 text-ink-2" />
+                <AgentIcon agent={ag} className="h-4 w-4 text-ink-2" />
                 {agentNames[ag] || ag}
               </button>
             ))}
@@ -462,14 +462,14 @@ export function BoxDetailPage({
                 const th = await onNewThread();
                 if (th) onOpenConsole({ thread: th.n, shell: false });
               })()}
-              className="inline-flex ui-button-secondary items-center gap-1.5 px-4"
+              className="inline-flex ui-button-secondary items-center gap-1.5 px-3.5"
             >
               <Terminal className="h-5 w-5 text-ink-2" />
               Shell
             </button>
           </div>
         </div>
-        <div className="divide-y divide-line">
+        <div className="divide-y-2 divide-bg">
           {threads.length === 0 ? (
             <div className="flex items-center justify-between px-5 py-3.5 text-ui-body text-ink-3">
               <span>No active threads yet.</span>
@@ -496,9 +496,9 @@ export function BoxDetailPage({
                 <div className="flex min-w-0 items-center gap-3">
                   <span className="font-mono text-ui-meta text-ink-3">#{th.n}</span>
                   {th.agent ? (
-                    <AgentIcon agent={th.agent} className="h-5 w-5 text-ink-2" />
+                    <AgentIcon agent={th.agent} className="h-6 w-6 text-ink-2" />
                   ) : (
-                    <Terminal className="h-5 w-5 text-ink-3" />
+                    <Terminal className="h-6 w-6 text-ink-3" />
                   )}
                   <div className="min-w-0">
                     <div className="truncate text-ui-body font-medium text-ink">
@@ -539,7 +539,7 @@ export function BoxDetailPage({
                       : "border-line-2 text-ink hover:border-line-strong"
                   }`}
                 >
-                  <Send className="h-5 w-5 text-ink-2" />
+                  <Send className="h-4 w-4 text-ink-2" />
                   Reply
                 </button>
               )}
@@ -560,9 +560,9 @@ export function BoxDetailPage({
 
       {/* Listening ports + Box-scoped API keys side by side */}
       <div className="mb-5 grid grid-cols-1 gap-5 lg:grid-cols-2">
-        <div className="flex flex-col rounded-[2px] border border-line bg-surface">
-          <div className="flex items-center justify-between border-b border-line px-5 py-3">
-            <div className="flex items-center gap-2 text-ui-body font-medium">
+        <div className="flex flex-col rounded-[2px] bg-surface">
+          <div className="ui-card-header">
+            <div className="flex items-center gap-2 text-ui-section font-medium">
               <Plug className="h-5 w-5 text-ink-2" />
               Listening ports
             </div>
@@ -570,7 +570,7 @@ export function BoxDetailPage({
               {isRunning ? `${ports.length} open` : "asleep"}
             </span>
           </div>
-          <div className="flex-1 divide-y divide-line">
+          <div className="flex-1 divide-y-2 divide-bg">
             {ports.length === 0 ? (
               <div className="px-5 py-5 text-ui-body text-ink-3">
                 {isRunning ? "No listening TCP ports detected." : "Wake the box to inspect listening ports."}
@@ -592,7 +592,7 @@ export function BoxDetailPage({
                         onClick={() => void copyCommand(`hutch forward ${box.id} ${p.port}`)}
                         className="inline-flex ui-button-secondary items-center gap-1.5 px-4"
                       >
-                        <Copy className="h-5 w-5" />
+                        <Copy className="h-4 w-4" />
                         Copy forward
                       </button>
                       <button
@@ -601,7 +601,7 @@ export function BoxDetailPage({
                         onClick={() => void handleOpenPreview(p.port)}
                         className="inline-flex ui-button-secondary items-center gap-1.5 px-4 disabled:opacity-40"
                       >
-                        <ExternalLink className="h-5 w-5" />
+                        <ExternalLink className="h-4 w-4" />
                         Preview
                       </button>
                       <button
@@ -612,7 +612,7 @@ export function BoxDetailPage({
                         onClick={() => setSharing(sharing === p.port ? null : p.port)}
                         className="inline-flex ui-button-secondary items-center gap-1.5 px-4 disabled:opacity-40"
                       >
-                        <Send className="h-5 w-5" />
+                        <Send className="h-4 w-4" />
                         Share
                       </button>
                     </div>
@@ -643,22 +643,22 @@ export function BoxDetailPage({
           </div>
         </div>
 
-        <div className="flex flex-col rounded-[2px] border border-line bg-surface">
-          <div className="flex items-center justify-between border-b border-line px-5 py-3">
-            <div className="flex items-center gap-2 text-ui-body font-medium">
+        <div className="flex flex-col rounded-[2px] bg-surface">
+          <div className="ui-card-header">
+            <div className="flex items-center gap-2 text-ui-section font-medium">
               <KeyRound className="h-5 w-5 text-ink-2" />
               API keys for this box
             </div>
             <button
               type="button"
               onClick={onOpenCreateKey}
-              className="inline-flex ui-button-secondary items-center gap-1 px-4"
+              className="inline-flex ui-button-secondary items-center gap-1.5 bg-bg px-3.5"
             >
-              <Plus className="h-5 w-5" />
+              <Plus className="h-4 w-4" />
               Create
             </button>
           </div>
-          <div className="flex-1 divide-y divide-line">
+          <div className="flex-1 divide-y-2 divide-bg">
             {boxKeys.length === 0 ? (
               <div className="px-5 py-5 text-ui-body text-ink-3">
                 No keys scoped exclusively to <span className="font-mono">{box.id}</span>.
@@ -695,8 +695,8 @@ export function BoxDetailPage({
 
       {/* Asleep-only cached console card */}
       {!isRunning && (
-        <div className="rounded-[2px] border border-line bg-surface">
-          <div className="flex items-center justify-between border-b border-line px-5 py-3 text-ui-body font-medium">
+        <div className="rounded-[2px] bg-surface">
+          <div className="ui-card-header text-ui-section font-medium">
             <span>Last console output (cached)</span>
             <span className="font-mono text-ui-meta text-ink-3">non-waking read</span>
           </div>
@@ -762,7 +762,7 @@ function OpenInEditor({ host, onCopySshConfig }: { host: string; onCopySshConfig
             onClick={onCopySshConfig}
             className="flex min-h-11 w-full items-center gap-1.5 border-t border-line px-4 text-left font-mono text-ui-meta text-ink-2 hover:bg-surface-2"
           >
-            <Copy className="h-5 w-5" />
+            <Copy className="h-4 w-4" />
             Copy hutch ssh-config
           </button>
         </div>

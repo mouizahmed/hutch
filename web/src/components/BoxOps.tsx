@@ -19,7 +19,7 @@ const labelCls = "mb-1.5 block text-ui-meta font-medium text-ink-2";
 const primaryBtn =
   "ui-button-primary px-4 disabled:opacity-45";
 const secondaryBtn =
-  "ui-button border border-line-2 px-4 text-ink-2 hover:border-line-strong hover:text-ink";
+  "ui-button-secondary px-4";
 
 function ErrorNote({ msg }: { msg: string | null }) {
   if (!msg) return null;
@@ -288,7 +288,7 @@ export function OpenPRModal({
               onClick={() => void copyText(url).then(() => onNotify("Copied pull request URL"))}
               className={`${secondaryBtn} inline-flex items-center gap-1.5`}
             >
-              <Copy className="h-5 w-5" />
+              <Copy className="h-4 w-4" />
               Copy
             </button>
             <button type="button" onClick={onClose} className={primaryBtn}>
@@ -579,7 +579,7 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
       }}
     >
       <div className="flex h-full w-full flex-col border-l border-line bg-bg md:w-[min(920px,80vw)]">
-        <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
+        <div className="ui-card-header">
           <div className="min-w-0">
             <h2 className="text-ui-section font-medium text-ink">Run a command</h2>
             <div className="font-mono text-ui-meta text-ink-3">
@@ -590,9 +590,9 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
             type="button"
             aria-label="Close"
             onClick={onClose}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] text-ink-2 hover:bg-surface-2 hover:text-ink"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-bg hover:text-ink"
           >
-            <X className="h-5 w-5" />
+            <X className="h-6 w-6" />
           </button>
         </div>
         <div className="flex-1 space-y-4 overflow-y-auto p-5">
@@ -605,7 +605,7 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
             </div>
           )}
           {runs.map((r, i) => (
-            <div key={i} className="rounded-[2px] border border-line bg-surface">
+            <div key={i} className="rounded-[2px] bg-surface">
               <div className="flex items-center justify-between gap-3 border-b border-line px-3.5 py-2 font-mono text-ui-meta">
                 <span className="min-w-0 truncate text-ink">
                   <span className="text-ink-3">{r.dir || "~"} $</span> {r.command}
@@ -752,7 +752,7 @@ export function ThreadReply({
           onClick={() => void send()}
           className="inline-flex items-center gap-1.5 self-end rounded-[2px] bg-cta px-3 py-2 text-ui-meta font-medium text-cta-ink hover:bg-cta-hover disabled:opacity-45"
         >
-          <Send className="h-5 w-5" />
+          <Send className="h-4 w-4" />
           {busy ? "Sending" : "Send"}
         </button>
       </div>

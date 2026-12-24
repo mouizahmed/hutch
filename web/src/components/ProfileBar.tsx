@@ -13,7 +13,7 @@ import {
 } from "./PixelIcons";
 
 const iconButton =
-  "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-surface-2 hover:text-ink disabled:opacity-45";
+  "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-bg hover:text-ink disabled:opacity-45";
 const field = "ui-input w-full";
 
 /**
@@ -87,10 +87,10 @@ export function ProfileBar({
   };
 
   return (
-    <div className="space-y-3 rounded-[2px] border border-line bg-surface px-5 py-3.5">
+    <div className="space-y-3 rounded-[2px] bg-surface px-5 py-3.5">
       {mode === "view" ? (
         <div className="flex flex-wrap items-center gap-2">
-          <span className="mr-1 text-ui-body font-medium text-ink">Profile</span>
+          <span className="mr-1 text-ui-section font-medium text-ink">Profile</span>
           <PixelSelect
             ariaLabel="Credential profile"
             value={selected}
@@ -107,7 +107,7 @@ export function ProfileBar({
             onClick={() => void makeDefault()}
             className={`${iconButton} ${current?.default ? "cursor-default disabled:opacity-100" : ""}`}
           >
-            {current?.default ? <StarFilled className="h-5 w-5 text-accent" /> : <Star className="h-5 w-5" />}
+            {current?.default ? <StarFilled className="h-6 w-6 text-accent" /> : <Star className="h-6 w-6" />}
           </button>
           <button
             type="button"
@@ -119,7 +119,7 @@ export function ProfileBar({
             }}
             className={iconButton}
           >
-            <Pencil className="h-5 w-5" />
+            <Pencil className="h-6 w-6" />
           </button>
           <button
             type="button"
@@ -128,7 +128,7 @@ export function ProfileBar({
             onClick={() => setMode("new")}
             className={iconButton}
           >
-            <Plus className="h-5 w-5" />
+            <Plus className="h-6 w-6" />
           </button>
           <button
             type="button"
@@ -138,7 +138,7 @@ export function ProfileBar({
             onClick={() => void remove()}
             className={`${iconButton} hover:border-err-line hover:bg-err-bg hover:text-err`}
           >
-            <Trash2 className="h-5 w-5" />
+            <Trash2 className="h-6 w-6" />
           </button>
         </div>
       ) : (
@@ -169,10 +169,10 @@ export function ProfileBar({
             />
           )}
           <button type="submit" disabled={!name.trim() || busy} aria-label="Save" title="Save" className={iconButton}>
-            <Check className="h-5 w-5" />
+            <Check className="h-6 w-6" />
           </button>
           <button type="button" onClick={reset} aria-label="Cancel" title="Cancel" className={iconButton}>
-            <Close className="h-5 w-5" />
+            <Close className="h-6 w-6" />
           </button>
           {mode === "new" && copyFrom && (
             <span className="basis-full text-ui-meta text-ink-3">

@@ -166,7 +166,7 @@ export function SealAuthModal({
           <button
             type="button"
             onClick={onClose}
-            className="ui-button border border-line-2 px-4 text-ink-2 hover:border-line-strong hover:text-ink"
+            className="ui-button-secondary px-4"
           >
             Cancel
           </button>
@@ -223,9 +223,9 @@ export function InlineKeyInput<T = AuthEntry>({
         onClick={() => setOpen(true)}
         aria-label={`Add ${what}`}
         title={`Add ${what}`}
-        className="inline-flex h-11 w-11 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-surface-2 hover:text-ink"
+        className="inline-flex h-11 w-11 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-bg hover:text-ink"
       >
-        <Plus className="h-5 w-5" />
+        <Plus className="h-6 w-6" />
       </button>
     );
   }
@@ -239,7 +239,7 @@ export function InlineKeyInput<T = AuthEntry>({
     });
   };
   const iconButton =
-    "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-surface-2 hover:text-ink disabled:opacity-45";
+    "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-bg hover:text-ink disabled:opacity-45";
   return (
     <form onSubmit={(e) => void submit(e)} className={`flex flex-col items-end gap-1 max-sm:w-full ${fill ? "w-full" : ""}`} autoComplete="off">
       <div className={`flex items-center gap-1.5 max-sm:w-full ${fill ? "w-full" : ""}`}>
@@ -258,10 +258,10 @@ export function InlineKeyInput<T = AuthEntry>({
           className={`ui-input max-sm:min-w-0 max-sm:flex-1 ${fill ? "min-w-0 flex-1" : "w-[220px]"}`}
         />
         <button type="submit" disabled={!key.trim() || busy} aria-label={`Seal ${what}`} title="Seal" className={iconButton}>
-          {busy ? <LineSpinner /> : <Check className="h-5 w-5" />}
+          {busy ? <LineSpinner /> : <Check className="h-6 w-6" />}
         </button>
         <button type="button" onClick={close} aria-label="Cancel" title="Cancel" className={iconButton}>
-          <Close className="h-5 w-5" />
+          <Close className="h-6 w-6" />
         </button>
       </div>
       {error && <span className="max-w-[300px] text-right text-ui-meta text-err">{error}</span>}

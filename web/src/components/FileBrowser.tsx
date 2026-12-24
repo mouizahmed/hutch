@@ -479,7 +479,7 @@ export function FileBrowser({
             })()}
             className="mt-4 inline-flex ui-button-primary items-center gap-2 px-4 disabled:opacity-50"
           >
-            {waking ? <LineSpinner /> : <Play className="h-5 w-5" />}
+            {waking ? <LineSpinner /> : <Play className="h-4 w-4" />}
             {waking ? "Waking..." : "Wake to open files"}
           </button>
         </div>
@@ -495,7 +495,7 @@ export function FileBrowser({
           onClick={() => setTreeOpen((v) => !v)}
           className="inline-flex ui-button items-center gap-1.5 border border-line-2 px-4 text-ink hover:bg-surface-2 md:hidden"
         >
-          <ListIcon className="h-5 w-5" />
+          <ListIcon className="h-4 w-4" />
           {treeOpen ? "Editor" : "Files"}
         </button>
       </Header>
@@ -1083,7 +1083,7 @@ function NameDialog({
           <button
             type="button"
             onClick={onClose}
-            className="ui-button border border-line-2 px-4 text-ink-2 hover:border-line-strong hover:text-ink"
+            className="ui-button-secondary px-4"
           >
             Cancel
           </button>
