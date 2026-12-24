@@ -537,18 +537,15 @@ func (s *Server) boxPlan(ctx context.Context, params json.RawMessage, _ *rpc.Out
 	if plan.GitHub, err = s.environmentLogin(p.Environment, creds); err != nil {
 		return nil, err
 	}
-	if s.isolatedEnvironment(p.Environment) {
-		e, err := s.store.environment(p.Environment)
-		if err != nil {
-			return nil, err
-		}
-		plan.Isolated, plan.IsolatedEgress, plan.IsolatedDomains = true, p.Egress, p.Domains
-		if p.Egress == "" {
-			if plan.IsolatedEgress, plan.IsolatedDomains, err = s.isolatedNetwork(e); err != nil {
-				return nil, err
-			}
-		}
+	e, err := s.store.environment(p.Environment)
+	if err != nil {
+		return nil, err
 	}
+	want, allow, err := s.newNetwork(ctx, e, p.Egress, p.Domains)
+	if err != nil {
+		return nil, err
+	}
+	plan.Isolated, plan.Egress, plan.Domains, plan.Allow = e.Isolated, want.Mode, want.Domains, allow
 	if err := s.checkFits(n, p.Worker); err != nil {
 		return nil, err
 	}

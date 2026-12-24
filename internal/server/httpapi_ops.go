@@ -400,8 +400,6 @@ type boxPlanHTTPResponse struct {
 	Provider    string          `json:"provider,omitempty"`
 	Autonomy    agents.Autonomy `json:"autonomy,omitempty"`
 	Logins      []string        `json:"logins"`
-	Egress      keys.EgressMode `json:"egress"`
-	Domains     []string        `json:"domains,omitempty"`
 }
 
 func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req createBoxHTTPRequest) (boxPlanHTTPResponse, int, error) {
@@ -455,17 +453,8 @@ func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req crea
 		}
 		return boxPlanHTTPResponse{}, 0, err
 	}
-	out := boxPlanHTTPResponse{Environment: req.Environment, Branch: req.Branch, Logins: unqualifiedGrants(logins), Egress: egressMode, Domains: domains}
+	out := boxPlanHTTPResponse{Environment: req.Environment, Branch: req.Branch, Logins: unqualifiedGrants(logins)}
 	out.Plan = res.(api.Plan)
-	if out.Plan.Isolated {
-		out.Egress, out.Domains = out.Plan.IsolatedEgress, out.Plan.IsolatedDomains
-	}
-	if out.Egress == "" {
-		out.Egress = keys.EgressOpen
-		if cfg, err := s.settings(); err == nil && cfg.String("network.egress") != "" {
-			out.Egress = keys.EgressMode(cfg.String("network.egress"))
-		}
-	}
 	if req.Thread != nil {
 		tp := s.createThreadParams("", *req.Thread)
 		if tp.Agent == "" && tp.Cmd == "" {

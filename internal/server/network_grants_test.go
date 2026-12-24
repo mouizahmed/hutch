@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/keys"
 )
 
@@ -45,7 +46,8 @@ func TestServerHoldsNetworkRequestsToGrants(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		mode, domains, err := s.isolatedNetwork(e)
+		want, _, err := s.newNetwork(t.Context(), api.Environment{ID: e.ID, Repos: e.Repos, Isolated: true}, "", nil)
+		mode, domains := want.Mode, want.Domains
 		if err != nil {
 			t.Fatal(err)
 		}

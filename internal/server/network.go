@@ -3,7 +3,9 @@ package server
 import (
 	"cmp"
 	"context"
+	"net"
 	"slices"
+	"strconv"
 
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/config"
@@ -15,7 +17,7 @@ import (
 // a looser network than it would get on its own.
 type noAdminKey struct{}
 
-var errLooserNetwork = rpc.Errorf(rpc.Forbidden, "forbidden: a token without admin can ask for a stricter network than the copy would get, not a looser one")
+var errLooserNetwork = rpc.Errorf(rpc.Forbidden, "forbidden: a token without admin can ask for a stricter network than the box would get, not a looser one")
 
 // copyNetwork gives p, a copy of box src, its network policy. Unasked, that's
 // src's, and no looser than its environment e (zero outside one) is now. A
@@ -36,35 +38,116 @@ func (s *Server) copyNetwork(ctx context.Context, src api.Box, e api.Environment
 			have = stricter(have, now)
 		}
 	}
-	want := have
-	if p.Egress != "" || len(p.Domains) > 0 {
-		want = keys.EgressPolicy{Mode: cmp.Or(p.Egress, have.Mode), Domains: p.Domains}
-		if len(want.Domains) == 0 && want.Mode == keys.EgressAllowlist && have.Mode == keys.EgressAllowlist {
-			want.Domains = have.Domains
-		}
-		var err error
-		if want.Mode, want.Domains, err = validateEgressRequest(string(want.Mode), want.Domains); err != nil {
-			return rpc.Errorf(rpc.Invalid, "%v", err)
-		}
-		if limited, _ := ctx.Value(noAdminKey{}).(bool); limited && !within(want, have) {
-			return errLooserNetwork
-		}
+	want, err := askedNetwork(ctx, have, p.Egress, p.Domains)
+	if err != nil {
+		return err
 	}
 	p.Egress, p.Domains = want.Mode, want.Domains
 	p.Allow, p.Inbound = s.store.boxAllow(src.ID), inbound
 	return nil
 }
 
-// environmentNetwork is the policy environment e asks of its boxes now; a zero
-// mode when it asks none. An isolated one asks deny unless it says otherwise.
-func (s *Server) environmentNetwork(e api.Environment) (p keys.EgressPolicy, err error) {
-	if e.Isolated {
-		p.Mode, p.Domains, err = s.isolatedNetwork(e)
-		return p, err
+// newNetwork is the policy and network.allow of a new box of environment e
+// (zero outside one) that isn't a copy of a box: settledNetwork's, as far as
+// egress and domains, what the request asks for, don't change it.
+func (s *Server) newNetwork(ctx context.Context, e api.Environment, egress keys.EgressMode, domains []string) (keys.EgressPolicy, []string, error) {
+	var text []byte
+	if e.ID != "" {
+		var err error
+		if text, err = s.environmentTOML(e); err != nil {
+			return keys.EgressPolicy{}, nil, err
+		}
 	}
+	have, allow, _, err := s.settledNetwork(e, text)
+	if err != nil {
+		return keys.EgressPolicy{}, nil, err
+	}
+	want, err := askedNetwork(ctx, have, egress, domains)
+	return want, allow, err
+}
+
+// settledNetwork is what a new box of environment e (zero outside one) reaches
+// unasked: what e's hutch.toml text asks for, as far as your settings and grants
+// allow, and else your settings'. An isolated environment's box is denied
+// unless text says otherwise. named says text picks the mode. Other settings a
+// box takes from these files can be resolved here too.
+func (s *Server) settledNetwork(e api.Environment, text []byte) (p keys.EgressPolicy, allow []string, named bool, err error) {
+	base, err := s.settings()
+	if err != nil {
+		return p, nil, false, err
+	}
+	docs := []*config.Doc{base.Doc(config.Machine), base.Doc(config.User)}
+	if len(text) > 0 {
+		doc, err := config.Parse(config.Environment, "hutch.toml", text)
+		if err != nil {
+			return p, nil, false, err
+		}
+		docs = append(docs, doc)
+	}
+	cfg := config.New(docs...)
+	if e.ID != "" {
+		cfg.EnvironmentID = grantsID(e)
+	}
+	set, err := cfg.Get("network.egress")
+	if err != nil {
+		return p, nil, false, err
+	}
+	named = set.Layer == config.Environment
+	p.Mode = keys.EgressMode(cfg.String("network.egress"))
+	if e.Isolated && !named {
+		p.Mode = keys.EgressDeny
+	}
+	if p.Mode == keys.EgressAllowlist {
+		p.Domains = cfg.List("network.domains")
+	}
+	allow = cfg.List("network.allow")
+	return p, allow, named, checkAllow(allow)
+}
+
+// checkAllow checks network.allow entries are host:port.
+func checkAllow(allow []string) error {
+	for _, a := range allow {
+		host, port, err := net.SplitHostPort(a)
+		if n, perr := strconv.Atoi(port); err != nil || host == "" || perr != nil || n < 1 || n > 65535 {
+			return rpc.Errorf(rpc.Invalid, "network.allow %q: want host:port", a)
+		}
+	}
+	return nil
+}
+
+// askedNetwork is have as a request for egress or domains changes it. One of
+// the two it leaves out stays. A token without admin can only be stricter.
+func askedNetwork(ctx context.Context, have keys.EgressPolicy, egress keys.EgressMode, domains []string) (keys.EgressPolicy, error) {
+	if egress == "" && len(domains) == 0 {
+		return have, nil
+	}
+	want := keys.EgressPolicy{Mode: cmp.Or(egress, have.Mode), Domains: domains}
+	if len(want.Domains) == 0 && want.Mode == keys.EgressAllowlist && have.Mode == keys.EgressAllowlist {
+		want.Domains = have.Domains
+	}
+	var err error
+	if want.Mode, want.Domains, err = validateEgressRequest(string(want.Mode), want.Domains); err != nil {
+		return want, rpc.Errorf(rpc.Invalid, "%v", err)
+	}
+	if want.Mode != keys.EgressAllowlist {
+		want.Domains = nil // only an allowlist uses them
+	}
+	if limited, _ := ctx.Value(noAdminKey{}).(bool); limited && !within(want, have) {
+		return want, errLooserNetwork
+	}
+	return want, nil
+}
+
+// environmentNetwork is the policy environment e asks of its boxes now; a zero
+// mode when it asks none, which an isolated one never does.
+func (s *Server) environmentNetwork(e api.Environment) (keys.EgressPolicy, error) {
 	text, err := s.environmentTOML(e)
-	if err == nil {
-		p.Mode, p.Domains, err = s.environmentEgress(e, text)
+	if err != nil {
+		return keys.EgressPolicy{}, err
+	}
+	p, _, named, err := s.settledNetwork(e, text)
+	if !named && !e.Isolated {
+		p = keys.EgressPolicy{}
 	}
 	return p, err
 }

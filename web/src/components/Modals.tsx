@@ -132,7 +132,10 @@ export function CreateBoxModal({
   const [branch, setBranch] = useState("");
   const [vcpus, setVcpus] = useState("4");
   const [memMib, setMemMib] = useState("4096");
-  const [egress, setEgress] = useState<"open" | "deny" | "allowlist">("open");
+  // "" asks for nothing: the box gets its environment's, its source box's or
+  // your setting's.
+  const [egress, setEgress] = useState<"" | "open" | "deny" | "allowlist">("");
+  const [environmentEgress, setEnvironmentEgress] = useState({ of: "", egress: "" });
   const [domainsRaw, setDomainsRaw] = useState("");
   const [startChoice, setStart] = useState<"none" | "agent" | "cmd">("agent");
   const [agentChoice, setAgent] = useState("");
@@ -183,6 +186,24 @@ export function CreateBoxModal({
   const worktree = liveWorktrees.some((w) => w.branch === worktreePicked) ? worktreePicked : "";
   const canPlan = sourceType === "environment" || (sourceType === "live" && liveBoxAvailable);
 
+  // What the box gets unasked: hutchd's plan says for an environment's, and a
+  // fork takes its source box's.
+  const planned = sourceType === "environment" ? environment : canPlan ? liveBox : "";
+  useEffect(() => {
+    if (!planned) return;
+    let live = true;
+    api.planBox(sourceType === "environment" ? { environment: planned } : { from_box: planned }).then(
+      (p) => live && setEnvironmentEgress({ of: planned, egress: p.egress }),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [sourceType, planned]);
+  const inherited =
+    sourceType === "box" ? boxes.find((b) => b.id === fromBox)?.egress : environmentEgress.of === planned && planned ? (environmentEgress.egress as keyof typeof EGRESS) : undefined;
+  const shownEgress = egress || inherited;
+
   const buildRequest = (): CreateBoxRequest => {
     const domains = domainsRaw
       .split(",")
@@ -209,7 +230,7 @@ export function CreateBoxModal({
       branch: sourceType === "environment" ? branch.trim() || undefined : undefined,
       vcpus: sourceType === "image" ? Number.parseInt(vcpus, 10) || undefined : undefined,
       mem_mib: sourceType === "image" ? Number.parseInt(memMib, 10) || undefined : undefined,
-      egress,
+      egress: egress || undefined,
       domains: egress === "allowlist" && domains.length > 0 ? domains : undefined,
       ttl: ttl.trim() || undefined,
       profile: profile || undefined,
@@ -485,10 +506,10 @@ export function CreateBoxModal({
                   <p className="text-ui-meta text-ink-3">Its logins, keys, providers, default agent and models.</p>
                 </Section>
               )}
-              <Section id="network" title={`Outbound network · ${EGRESS[egress].toLowerCase()}`}>
+              <Section id="network" title={`Outbound network · ${egress ? EGRESS[egress].toLowerCase() : inherited ? `${EGRESS[inherited].toLowerCase()} (default)` : "default"}`}>
                 <div className="grid grid-cols-3 gap-2">
                   {(["open", "deny", "allowlist"] as const).map((m) => (
-                    <button key={m} type="button" onClick={() => setEgress(m)} className={seg(egress === m)}>
+                    <button key={m} type="button" onClick={() => setEgress(egress === m ? "" : m)} className={seg(shownEgress === m)}>
                       {EGRESS[m]}
                     </button>
                   ))}

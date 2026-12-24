@@ -173,7 +173,7 @@ func (s *Server) writeRecipe(ctx context.Context, w *workerConn, box string, p a
 func (s *Server) buildBox(ctx context.Context, environment api.Environment, p api.TemplateParams, id string, stdout, stderr io.Writer, diagnostic bool) (api.Box, error) {
 	ctx, cancel := context.WithTimeout(ctx, p.BuildTimeout)
 	defer cancel()
-	if err := s.isolate(environment, &p); err != nil {
+	if err := s.setTemplateNetwork(environment, &p); err != nil {
 		return api.Box{}, err
 	}
 	// A build the token may not make leaves the template box there was.
@@ -923,7 +923,7 @@ func (s *Server) templateBox(ctx context.Context, params json.RawMessage, out *r
 	if b, err := s.store.box(id); err == nil {
 		return b, nil
 	}
-	if err := s.isolate(environment, &p); err != nil {
+	if err := s.setTemplateNetwork(environment, &p); err != nil {
 		return nil, err
 	}
 	v, unpin, err := s.selectTemplate(environment.ID)
@@ -1068,9 +1068,11 @@ func (s *Server) forkEnvironment(ctx context.Context, p api.ForkParams, liveSour
 			return api.Box{}, err
 		}
 	}
-	if err := s.isolateFork(environment, &p); err != nil {
+	want, allow, err := s.newNetwork(ctx, environment, p.Egress, p.Domains)
+	if err != nil {
 		return api.Box{}, err
 	}
+	p.Egress, p.Domains, p.Allow = want.Mode, want.Domains, allow
 	if err := s.forkLogins(v.Box, p.Credentials); err != nil {
 		return api.Box{}, err
 	}

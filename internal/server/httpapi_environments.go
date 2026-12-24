@@ -21,7 +21,6 @@ import (
 	"github.com/mouizahmed/hutch/internal/api"
 	"github.com/mouizahmed/hutch/internal/config"
 	"github.com/mouizahmed/hutch/internal/guestproto"
-	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 	"github.com/mouizahmed/hutch/internal/setupprompt"
 )
@@ -1306,9 +1305,6 @@ func (s *Server) templateParamsWith(environment api.Environment, req environment
 		DiskBytes:    cfg.Size("disk.size"),
 		Idle:         api.Idle{Timeout: cfg.Duration("idle_timeout"), CPUThreshold: cfg.Percent("idle.cpu_threshold")},
 		Credentials:  cfg.List("credentials"),
-		Allow:        cfg.List("network.allow"),
-		Egress:       keys.EgressMode(cfg.String("network.egress")),
-		Domains:      cfg.List("network.domains"),
 		BuildTimeout: cfg.Duration("template.build_timeout"),
 		QuietTimeout: cfg.Duration("template.quiet_timeout"),
 	}
@@ -1324,7 +1320,7 @@ func (s *Server) templateParamsWith(environment api.Environment, req environment
 	if strings.TrimSpace(req.Image) != "" {
 		p.Image = strings.TrimSpace(req.Image)
 	}
-	return p, s.isolate(environment, &p)
+	return p, s.setTemplateNetwork(environment, &p)
 }
 
 // resolveWebTemplateParams ensures the environment's template box has its

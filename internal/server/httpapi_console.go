@@ -570,12 +570,25 @@ func (s *Server) httpBoxNetworkGet(w http.ResponseWriter, r *http.Request, _ *ap
 	}
 	egress, domains, inbound := s.store.boxNetwork(id)
 	source := map[string]string{"egress": "default", "domains": "default", "inbound": "default"}
-	// Every new box has its policy recorded, so open is still the default.
+	// Every box has its policy recorded: it's the box's own where it differs
+	// from what a new box like it would get.
 	egress = cmp.Or(egress, keys.EgressOpen)
-	if egress != keys.EgressOpen {
+	var e api.Environment
+	if b.Environment != "" {
+		if e, err = s.store.environment(b.Environment); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
+	def, _, err := s.newNetwork(r.Context(), e, "", nil)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if egress != def.Mode {
 		source["egress"] = "box"
 	}
-	if len(domains) > 0 {
+	if len(domains) > 0 && !slices.Equal(domains, def.Domains) {
 		source["domains"] = "box"
 	}
 	if inbound != api.InboundProxy {

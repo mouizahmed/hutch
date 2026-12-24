@@ -4,14 +4,12 @@ import (
 	"cmp"
 
 	"github.com/mouizahmed/hutch/internal/api"
-	"github.com/mouizahmed/hutch/internal/config"
-	"github.com/mouizahmed/hutch/internal/keys"
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
 // An isolated environment is for third-party code: its boxes get none of the
 // operator's logins, user layer, GitHub account or credential profile, and
-// reach nothing outward unless its hutch.toml or the request says so.
+// reach nothing outward unless its hutch.toml or an admin's request says so.
 
 var errIsolatedAccounts = rpc.Errorf(rpc.Invalid, "isolated environments cannot use a GitHub account or credential profile")
 
@@ -34,31 +32,6 @@ func (s *Server) isolatedBox(box string) bool {
 	return err == nil && s.isolatedEnvironment(b.Environment)
 }
 
-// environmentEgress is the egress mode and domains environment e's hutch.toml
-// text asks for, as far as your settings and grants allow, "" when it names no
-// mode.
-func (s *Server) environmentEgress(e api.Environment, text []byte) (keys.EgressMode, []string, error) {
-	base, err := s.settings()
-	if err != nil || len(text) == 0 {
-		return "", nil, err
-	}
-	doc, err := config.Parse(config.Environment, "hutch.toml", text)
-	if err != nil {
-		return "", nil, err
-	}
-	cfg := config.New(base.Doc(config.Machine), base.Doc(config.User), doc)
-	cfg.EnvironmentID = grantsID(e)
-	set, err := cfg.Get("network.egress")
-	if err != nil || set.Layer != config.Environment {
-		return "", nil, err
-	}
-	mode := keys.EgressMode(cfg.String("network.egress"))
-	if mode != keys.EgressAllowlist {
-		return mode, nil, nil
-	}
-	return mode, cfg.List("network.domains"), nil
-}
-
 // grantsID names environment e in the user's grants, as the CLI does.
 func grantsID(e api.Environment) string { return cmp.Or(e.RootRepo(), e.ID) }
 
@@ -68,34 +41,14 @@ func (s *Server) environmentTOML(e api.Environment) ([]byte, error) {
 	return r.files["hutch.toml"], err
 }
 
-// isolatedNetwork is the egress policy of an isolated environment's boxes.
-func (s *Server) isolatedNetwork(e api.Environment) (keys.EgressMode, []string, error) {
-	text, err := s.environmentTOML(e)
-	if err != nil {
-		return "", nil, err
+// setTemplateNetwork gives a build or template box of e the network its recipe
+// and your settings ask for, and takes an isolated one's logins.
+func (s *Server) setTemplateNetwork(e api.Environment, p *api.TemplateParams) error {
+	if e.Isolated {
+		p.Credentials, p.Profile = []string{}, ""
 	}
-	mode, domains, err := s.environmentEgress(e, text)
-	return cmp.Or(mode, keys.EgressDeny), domains, err
-}
-
-// isolateFork gives a new box of an isolated environment its network policy,
-// unless the request has its own.
-func (s *Server) isolateFork(e api.Environment, p *api.ForkParams) (err error) {
-	if e.Isolated && p.Egress == "" {
-		p.Egress, p.Domains, err = s.isolatedNetwork(e)
-	}
-	return err
-}
-
-// isolate takes the logins and, unless the recipe asks, the network from a
-// build or template box of an isolated environment.
-func (s *Server) isolate(e api.Environment, p *api.TemplateParams) error {
-	if !e.Isolated {
-		return nil
-	}
-	p.Credentials, p.Profile = []string{}, ""
-	mode, domains, err := s.environmentEgress(e, p.Recipe["hutch.toml"])
-	p.Egress, p.Domains = cmp.Or(mode, keys.EgressDeny), domains
+	want, allow, _, err := s.settledNetwork(e, p.Recipe["hutch.toml"])
+	p.Egress, p.Domains, p.Allow = want.Mode, want.Domains, allow
 	return err
 }
 
