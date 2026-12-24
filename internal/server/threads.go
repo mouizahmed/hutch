@@ -329,5 +329,5 @@ func (s *Server) threadSend(ctx context.Context, params json.RawMessage, _ *rpc.
 }
 
 func notInstalled(agent, box string) error {
-	return fmt.Errorf("%s isn't installed in box %s: use a project template that installs it, or start a shell with hutch terminal %s --cmd bash", agent, box, box)
+	return fmt.Errorf("%s isn't installed in box %s: use an environment template that installs it, or start a shell with hutch terminal %s --cmd bash", agent, box, box)
 }

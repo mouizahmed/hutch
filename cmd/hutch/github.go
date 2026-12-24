@@ -19,14 +19,14 @@ import (
 func githubCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "github",
-		Short:   "Manage the GitHub accounts your projects use",
+		Short:   "Manage the GitHub accounts your environments use",
 		GroupID: "setup",
-		Long: `Manage the GitHub accounts your projects use.
+		Long: `Manage the GitHub accounts your environments use.
 
 Each account is known by its GitHub username, and holds a login and the name and
-email its commits carry. A project is linked to one account (hutch project
+email its commits carry. An environment is linked to one account (hutch env
 github), and its boxes clone, push, run gh and commit as that account. Boxes
-without a project use the main account, starred in the list.`,
+without an environment use the main account, starred in the list.`,
 	}
 
 	var lsJSON bool
@@ -67,7 +67,7 @@ without a project use the main account, starred in the list.`,
 		Long: `Sign in to a GitHub account, or replace its login (same as hutch login gh).
 
 It opens GitHub's own sign-in, so sign in there as the account you want first.
-Projects without an account are linked to this one if it can push to them.`,
+Environments without an account are linked to this one if it can push to them.`,
 		Args: cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			ensureGitIdentity(ctx, sess)
@@ -87,7 +87,7 @@ Projects without an account are linked to this one if it can push to them.`,
 	var set *cobra.Command
 	set = &cobra.Command{
 		Use:   "set <account>",
-		Short: "Set the name and email of an account's commits, or the credential profile its projects take",
+		Short: "Set the name and email of an account's commits, or the credential profile its environments take",
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			p := api.GitHubParams{Login: args[0]}
@@ -108,11 +108,11 @@ Projects without an account are linked to this one if it can push to them.`,
 	}
 	set.Flags().StringVar(&gitName, "git-name", "", "author name of commits in its boxes")
 	set.Flags().StringVar(&gitEmail, "git-email", "", "author email of commits in its boxes")
-	set.Flags().StringVar(&profile, "profile", "", "credential profile its projects take when they name none (empty: the default profile)")
+	set.Flags().StringVar(&profile, "profile", "", "credential profile its environments take when they name none (empty: the default profile)")
 
 	main := &cobra.Command{
 		Use:   "main <account>",
-		Short: "Make an account the main one, which boxes without a project use",
+		Short: "Make an account the main one, which boxes without an environment use",
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			var res api.GitHubAccounts
@@ -127,7 +127,7 @@ Projects without an account are linked to this one if it can push to them.`,
 	rm := &cobra.Command{
 		Use:   "rm <account>",
 		Short: "Sign out of a GitHub account",
-		Long:  "Sign out of a GitHub account. One that projects use can't be removed, nor the main one while there are others.",
+		Long:  "Sign out of a GitHub account. One that environments use can't be removed, nor the main one while there are others.",
 		Args:  cobra.ExactArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			if err := rpc.Call(ctx, sess, api.GitHubRm, api.GitHubParams{Login: args[0]}, nil); err != nil {
@@ -158,47 +158,47 @@ func printGitHubSignIn(login string, linked []string) {
 	}
 }
 
-// projectGitHubCommand shows, sets or clears the GitHub account a project's
+// environmentGitHubCommand shows, sets or clears the GitHub account an environment's
 // boxes use.
-func projectGitHubCommand() *cobra.Command {
+func environmentGitHubCommand() *cobra.Command {
 	var ref string
 	var unset bool
 	cmd := &cobra.Command{
 		Use:   "github [<account>]",
-		Short: "Show or set the GitHub account a project's boxes use (default: this repository)",
-		Long: "Show or set the GitHub account a project's boxes use (default: this repository).\n\n" +
+		Short: "Show or set the GitHub account an environment's boxes use (default: this repository)",
+		Long: "Show or set the GitHub account an environment's boxes use (default: this repository).\n\n" +
 			"They clone, push, run gh and commit as that account. Running boxes switch at once, and\n" +
-			"sleeping ones when they wake. --unset leaves the project without one.",
+			"sleeping ones when they wake. --unset leaves the environment without one.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			if unset && len(args) > 0 {
 				return errors.New("pass an account or --unset, not both")
 			}
 			if len(args) == 1 && strings.TrimSpace(args[0]) == "" {
-				return errors.New("the account is empty; --unset leaves the project without one")
+				return errors.New("the account is empty; --unset leaves the environment without one")
 			}
-			p, err := projectFor(ctx, sess, ref)
+			p, err := environmentFor(ctx, sess, ref)
 			if err != nil {
 				return err
 			}
 			if unset || len(args) == 1 {
-				params := api.ProjectParams{Project: p.ID}
+				params := api.EnvironmentParams{Environment: p.ID}
 				if !unset {
 					params.GitHub = args[0]
 				}
-				if err := rpc.Call(ctx, sess, api.ProjectGitHub, params, &p); err != nil {
+				if err := rpc.Call(ctx, sess, api.EnvironmentGitHub, params, &p); err != nil {
 					return err
 				}
 			}
 			if p.GitHub == "" {
-				fmt.Println(p.ID, "has no GitHub account")
+				fmt.Println(p.Slug, "has no GitHub account")
 			} else {
-				fmt.Println(p.ID, "uses the GitHub account", p.GitHub)
+				fmt.Println(p.Slug, "uses the GitHub account", p.GitHub)
 			}
 			return nil
 		}),
 	}
-	cmd.Flags().StringVar(&ref, "project", "", "project ID or slug (default: this repository)")
-	cmd.Flags().BoolVar(&unset, "unset", false, "leave the project without a GitHub account")
+	cmd.Flags().StringVar(&ref, "env", "", "environment ID or slug (default: this repository)")
+	cmd.Flags().BoolVar(&unset, "unset", false, "leave the environment without a GitHub account")
 	return cmd
 }

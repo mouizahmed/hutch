@@ -28,8 +28,8 @@ import (
 	"github.com/mouizahmed/hutch/internal/setupprompt"
 )
 
-// project resolves the repository in the current directory and its config.
-func project(ctx context.Context, sess *yamux.Session) (*config.Repo, *config.Config, error) {
+// repoConfig resolves the repository in the current directory and its config.
+func repoConfig(ctx context.Context, sess *yamux.Session) (*config.Repo, *config.Config, error) {
 	repo, err := config.FindRepo(".")
 	if err != nil {
 		return nil, nil, err
@@ -62,7 +62,8 @@ func templateParams(repo *config.Repo, cfg *config.Config, needCommit bool) (api
 		return api.TemplateParams{}, err
 	}
 	p := api.TemplateParams{
-		Project:      repo.ID,
+		Environment:  repo.ID,
+		Repos:        []api.EnvironmentRepo{{Repo: repo.ID, Path: api.RootPath}},
 		CloneURL:     "https://" + repo.ID + ".git",
 		VCPUs:        int(cfg.Int("size.cpu")),
 		MemMiB:       int(cfg.Size("size.memory") >> 20),
@@ -81,7 +82,7 @@ func templateParams(repo *config.Repo, cfg *config.Config, needCommit bool) (api
 	if !needCommit {
 		return p, nil
 	}
-	// hutch.toml is read here, not in the VM, so the project form may have just changed it.
+	// hutch.toml is read here, not in the VM, so the environment form may have just changed it.
 	if dirty, err := git(repo.Root, "status", "--porcelain", "--", ".hutch", ":!.hutch/hutch.toml"); err != nil {
 		return p, err
 	} else if dirty != "" {
@@ -94,7 +95,7 @@ func templateParams(repo *config.Repo, cfg *config.Config, needCommit bool) (api
 	if remote, _ := git(repo.Root, "branch", "-r", "--contains", commit); remote == "" {
 		return p, fmt.Errorf("HEAD (%.12s) is not on the remote; push it first", commit)
 	}
-	p.Commit = commit
+	p.Commits = map[string]string{api.RootPath: commit}
 	p.Image = cfg.String("image")
 	if p.Recipe, err = recipeAt(repo.Root, commit); err != nil {
 		return p, err
@@ -133,10 +134,10 @@ func initCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "init",
 		Short:   "Set up this repository: a template box and a prompt for your agent",
-		GroupID: "projects",
+		GroupID: "environments",
 		Args:    cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
-			repo, cfg, err := project(ctx, sess)
+			repo, cfg, err := repoConfig(ctx, sess)
 			if err != nil {
 				return err
 			}
@@ -144,11 +145,11 @@ func initCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var proj api.Project
-			if err := rpc.Call(ctx, sess, api.ProjectInit, api.ProjectParams{Project: repo.ID, Profile: profile}, &proj); err != nil {
+			var environment api.Environment
+			if err := rpc.Call(ctx, sess, api.EnvironmentInit, api.EnvironmentParams{Repos: p.Repos, Profile: profile}, &environment); err != nil {
 				return err
 			}
-			printGitHubNote(proj)
+			printGitHubNote(environment)
 			var b api.Box
 			boxErr := callOperation(ctx, sess, api.TemplateBox, p, &b, os.Stdout, os.Stderr)
 
@@ -164,28 +165,28 @@ func initCommand() *cobra.Command {
 					"  move them to .hutch/on-create.sh, which runs as dev in /workspace after checkout.\n" +
 					"  Steps that enable systemd services: put the service's command in .hutch/services.")
 			}
-			if err := writeSetupPrompt(dir, proj.Slug); err != nil {
+			if err := writeSetupPrompt(dir, environment.Slug); err != nil {
 				return err
 			}
-			fmt.Printf("\nProject %s (boxes named %s-…)\n", repo.ID, proj.Slug)
+			fmt.Printf("\nEnvironment %s (boxes named %s-…)\n", repo.ID, environment.Slug)
 			if boxErr != nil {
 				fmt.Fprintf(os.Stderr, "warning: the template box isn't ready: %v\n", boxErr)
 			} else {
-				fmt.Printf("Template box %s is running.\n", proj.Slug+"-template")
+				fmt.Printf("Template box %s is running.\n", environment.Slug+"-template")
 			}
 			fmt.Printf("\nNext:\n  1. Give .hutch/SETUP_PROMPT.md to Claude Code or Codex in this repository.\n" +
 				"  2. Review, commit, and push what it writes in .hutch/.\n  3. hutch template build\n")
 			return nil
 		}),
 	}
-	cmd.Flags().StringVar(&profile, "profile", "", "credential profile the project's boxes take (default: its GitHub account's, else the default profile; unchanged for a project already set up)")
+	cmd.Flags().StringVar(&profile, "profile", "", "credential profile the environment's boxes take (default: its GitHub account's, else the default profile; unchanged for an environment already set up)")
 	return cmd
 }
 
-// printGitHubNote says which GitHub account a project just added was linked to.
-func printGitHubNote(p api.Project) {
+// printGitHubNote says which GitHub account an environment just added was linked to.
+func printGitHubNote(p api.Environment) {
 	if p.GitHubNote != "" {
-		fmt.Println(p.ID, p.GitHubNote)
+		fmt.Println(p.Slug, p.GitHubNote)
 	}
 }
 
@@ -198,10 +199,10 @@ func writeSetupPrompt(dir, slug string) error {
 	return os.WriteFile(filepath.Join(dir, "SETUP_PROMPT.md"), []byte(prompt), 0o644)
 }
 
-// convertedDockerfile runs a project's old setup.sh as an image build step.
+// convertedDockerfile runs an environment's old setup.sh as an image build step.
 const convertedDockerfile = `FROM ` + api.DefaultImageRef + `
 # Converted from setup.sh by hutch init. It runs without the repository: install
-# the project's own dependencies in on-create.sh.
+# the environment's own dependencies in on-create.sh.
 COPY setup.sh /tmp/hutch-setup.sh
 RUN cd /tmp && DEBIAN_FRONTEND=noninteractive bash -eo pipefail /tmp/hutch-setup.sh && rm /tmp/hutch-setup.sh
 `
@@ -218,65 +219,76 @@ func convertSetup(dir string) (bool, error) {
 	return true, os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte(convertedDockerfile), 0o644)
 }
 
-// projectIDFor maps a slug from hutch project ls to its project ID. An ID, or
-// anything unknown, comes back as it is.
-func projectIDFor(ps []api.Project, ref string) string {
-	if slices.ContainsFunc(ps, func(p api.Project) bool { return p.ID == ref }) {
-		return ref
+// findEnvironment is the one ref names: its ID, its slug, or the repository at
+// /workspace of only one.
+func findEnvironment(ps []api.Environment, ref string) (api.Environment, error) {
+	if i := slices.IndexFunc(ps, func(p api.Environment) bool { return p.ID == ref }); i >= 0 {
+		return ps[i], nil
 	}
-	if i := slices.IndexFunc(ps, func(p api.Project) bool { return p.Slug == ref }); i >= 0 {
-		return ps[i].ID
+	if i := slices.IndexFunc(ps, func(p api.Environment) bool { return p.Slug == ref }); i >= 0 {
+		return ps[i], nil
 	}
-	return ref
+	var found []api.Environment
+	for _, p := range ps {
+		if strings.EqualFold(p.RootRepo(), ref) {
+			found = append(found, p)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return api.Environment{}, fmt.Errorf("no environment %s on the machine (run hutch init)", ref)
+	case 1:
+		return found[0], nil
+	}
+	slugs := make([]string, len(found))
+	for i, p := range found {
+		slugs[i] = p.Slug
+	}
+	return api.Environment{}, fmt.Errorf("%s is the repository of more than one environment (%s): name one with --env", ref, strings.Join(slugs, ", "))
 }
 
-// projectFor is the project ref names, or this repository's without one.
-func projectFor(ctx context.Context, sess *yamux.Session, ref string) (api.Project, error) {
+// environmentFor is the environment ref names, or this repository's without one.
+func environmentFor(ctx context.Context, sess *yamux.Session, ref string) (api.Environment, error) {
 	if ref == "" {
 		repo, err := config.FindRepo(".")
 		if err != nil {
-			return api.Project{}, err
+			return api.Environment{}, err
 		}
 		if repo == nil {
-			return api.Project{}, errors.New("which project? pass --project <project>")
+			return api.Environment{}, errors.New("which environment? pass --env <environment>")
 		}
 		ref = repo.ID
 	}
-	var ps []api.Project
-	if err := rpc.Call(ctx, sess, api.ProjectList, struct{}{}, &ps); err != nil {
-		return api.Project{}, err
+	var ps []api.Environment
+	if err := rpc.Call(ctx, sess, api.EnvironmentList, struct{}{}, &ps); err != nil {
+		return api.Environment{}, err
 	}
-	id := projectIDFor(ps, ref)
-	i := slices.IndexFunc(ps, func(p api.Project) bool { return p.ID == id })
-	if i < 0 {
-		return api.Project{}, fmt.Errorf("no project %s on the machine (run hutch init)", ref)
-	}
-	return ps[i], nil
+	return findEnvironment(ps, ref)
 }
 
-// profileSource says where a project's credential profile comes from.
-func profileSource(p api.Project) string {
+// profileSource says where an environment's credential profile comes from.
+func profileSource(p api.Environment) string {
 	switch p.ProfileFrom {
 	case api.ProfileFromGitHub:
 		return "from its GitHub account"
 	case api.ProfileFromDefault:
 		return "the default"
-	case api.ProfileFromProject:
+	case api.ProfileFromEnvironment:
 	}
 	return "its own"
 }
 
-// projectProfileCommand shows, sets or clears the credential profile a
-// project's boxes take.
-func projectProfileCommand() *cobra.Command {
+// environmentProfileCommand shows, sets or clears the credential profile a
+// environment's boxes take.
+func environmentProfileCommand() *cobra.Command {
 	var ref string
 	var unset bool
 	cmd := &cobra.Command{
 		Use:   "profile [<profile>]",
-		Short: "Show or set the credential profile a project's boxes take (default: this repository)",
-		Long: "Show or set the credential profile a project's boxes take (default: this repository).\n\n" +
+		Short: "Show or set the credential profile an environment's boxes take (default: this repository)",
+		Long: "Show or set the credential profile an environment's boxes take (default: this repository).\n\n" +
 			"New boxes and template builds use the change; existing boxes keep the profile they\n" +
-			"have (hutch profile moves one). --unset makes the project follow its GitHub account's\n" +
+			"have (hutch profile moves one). --unset makes the environment follow its GitHub account's\n" +
 			"profile, else the default one, whichever that is.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
@@ -284,36 +296,36 @@ func projectProfileCommand() *cobra.Command {
 				return errors.New("pass a profile or --unset, not both")
 			}
 			if len(args) == 1 && strings.TrimSpace(args[0]) == "" {
-				return errors.New("the profile is empty; --unset clears the project's own")
+				return errors.New("the profile is empty; --unset clears the environment's own")
 			}
-			p, err := projectFor(ctx, sess, ref)
+			p, err := environmentFor(ctx, sess, ref)
 			if err != nil {
 				return err
 			}
 			if unset || len(args) == 1 {
-				params := api.ProjectParams{Project: p.ID}
+				params := api.EnvironmentParams{Environment: p.ID}
 				if !unset {
 					params.Profile = args[0]
 				}
-				if err := rpc.Call(ctx, sess, api.ProjectProfile, params, &p); err != nil {
+				if err := rpc.Call(ctx, sess, api.EnvironmentProfile, params, &p); err != nil {
 					return err
 				}
 			}
-			fmt.Printf("%s takes the profile %s (%s)\n", p.ID, p.BoxProfile, profileSource(p))
+			fmt.Printf("%s takes the profile %s (%s)\n", p.Slug, p.BoxProfile, profileSource(p))
 			return nil
 		}),
 	}
-	cmd.Flags().StringVar(&ref, "project", "", "project ID or slug (default: this repository)")
+	cmd.Flags().StringVar(&ref, "env", "", "environment ID or slug (default: this repository)")
 	cmd.Flags().BoolVar(&unset, "unset", false, "follow its GitHub account's profile, else the default one")
 	return cmd
 }
 
-func projectCommands() *cobra.Command {
-	proj := &cobra.Command{Use: "project", Short: "Manage projects on the machine", GroupID: "projects"}
+func environmentCommands() *cobra.Command {
+	environment := &cobra.Command{Use: "env", Short: "Manage environments on the machine", GroupID: "environments"}
 	var yes bool
 	rm := &cobra.Command{
-		Use:   "rm [<project>]",
-		Short: "Remove a project's templates and secrets from the machine (default: this repository)",
+		Use:   "rm [<environment>]",
+		Short: "Remove an environment's templates and secrets from the machine (default: this repository)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			id := ""
@@ -325,17 +337,12 @@ func projectCommands() *cobra.Command {
 				id = repo.ID
 			}
 			if id == "" {
-				return errors.New("which project? hutch project rm <project>")
+				return errors.New("which environment? hutch env rm <environment>")
 			}
 			if !yes && !(term.IsTerminal(int(os.Stdin.Fd())) && confirm("Remove "+id+" and all its template versions from the machine?")) {
 				return errors.New("not removed (pass --yes to skip the question)")
 			}
-			// ls shows slugs, so take one as well as the ID.
-			var ps []api.Project
-			if err := rpc.Call(ctx, sess, api.ProjectList, struct{}{}, &ps); err != nil {
-				return err
-			}
-			if err := rpc.Call(ctx, sess, api.ProjectRm, api.ProjectParams{Project: projectIDFor(ps, id)}, nil); err != nil {
+			if err := rpc.Call(ctx, sess, api.EnvironmentRm, api.EnvironmentParams{Environment: id}, nil); err != nil {
 				return err
 			}
 			fmt.Println(id, "removed")
@@ -347,44 +354,44 @@ func projectCommands() *cobra.Command {
 	ls := &cobra.Command{
 		Use:     "ls",
 		Aliases: []string{"list"},
-		Short:   "List projects on the machine",
+		Short:   "List environments on the machine",
 		Args:    cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
-			var ps []api.Project
-			if err := rpc.Call(ctx, sess, api.ProjectList, struct{}{}, &ps); err != nil {
+			var ps []api.Environment
+			if err := rpc.Call(ctx, sess, api.EnvironmentList, struct{}{}, &ps); err != nil {
 				return err
 			}
 			if lsJSON {
 				if ps == nil {
-					ps = []api.Project{}
+					ps = []api.Environment{}
 				}
 				enc := json.NewEncoder(os.Stdout)
 				enc.SetIndent("", "  ")
 				return enc.Encode(ps)
 			}
 			if len(ps) == 0 {
-				fmt.Println("No projects yet. Run `hutch init` in a repository.")
+				fmt.Println("No environments yet. Run `hutch init` in a repository.")
 				return nil
 			}
-			return writeTable("PROJECT\tSLUG\tGITHUB\tPROFILE", func(tw io.Writer) {
+			return writeTable("ENVIRONMENT\tREPOSITORY\tGITHUB\tPROFILE\tID", func(tw io.Writer) {
 				for _, p := range ps {
-					fmt.Fprintf(tw, "%s\t%s\t%s\t%s (%s)\n", p.ID, p.Slug, cmp.Or(p.GitHub, "-"), p.BoxProfile, profileSource(p))
+					fmt.Fprintf(tw, "%s\t%s\t%s\t%s (%s)\t%s\n", p.Slug, cmp.Or(p.RootRepo(), "-"), cmp.Or(p.GitHub, "-"), p.BoxProfile, profileSource(p), p.ID)
 				}
 			})
 		}),
 	}
 	ls.Flags().BoolVar(&lsJSON, "json", false, "print as JSON")
-	proj.AddCommand(ls, rm, projectProfileCommand(), projectGitHubCommand())
-	return proj
+	environment.AddCommand(ls, rm, environmentProfileCommand(), environmentGitHubCommand())
+	return environment
 }
 
 func templateCommands() *cobra.Command {
-	tmpl := &cobra.Command{Use: "template", Short: "Build and manage this project's template", GroupID: "projects"}
+	tmpl := &cobra.Command{Use: "template", Short: "Build and manage this environment's template", GroupID: "environments"}
 
 	var buildFlags, snapFlags formFlags
 	var commit bool
 	prepareTemplate := func(ctx context.Context, sess *yamux.Session, flags formFlags) (api.TemplateParams, error) {
-		repo, cfg, err := project(ctx, sess)
+		repo, cfg, err := repoConfig(ctx, sess)
 		if err != nil {
 			return api.TemplateParams{}, err
 		}
@@ -431,7 +438,7 @@ func templateCommands() *cobra.Command {
 			if err := callOperation(ctx, sess, api.TemplateSnapshot, p, &t, os.Stdout, os.Stderr); err != nil {
 				return err
 			}
-			fmt.Printf("New boxes in this project start from v%d: hutch new \"<prompt>\"\n", t.Version)
+			fmt.Printf("New boxes in this environment start from v%d: hutch new \"<prompt>\"\n", t.Version)
 			return nil
 		}),
 	}
@@ -441,7 +448,7 @@ func templateCommands() *cobra.Command {
 		Short: "Open a shell on the template box",
 		Args:  cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
-			repo, cfg, err := project(ctx, sess)
+			repo, cfg, err := repoConfig(ctx, sess)
 			if err != nil {
 				return err
 			}
@@ -471,7 +478,7 @@ func templateCommands() *cobra.Command {
 				return errors.New("not in a Git repository")
 			}
 			var ts []api.Template
-			if err := rpc.Call(ctx, sess, api.TemplateList, api.ProjectParams{Project: repo.ID}, &ts); err != nil {
+			if err := rpc.Call(ctx, sess, api.TemplateList, api.EnvironmentParams{Environment: repo.ID}, &ts); err != nil {
 				return err
 			}
 			if versionsJSON {
@@ -492,7 +499,7 @@ func templateCommands() *cobra.Command {
 					if i == 0 {
 						mark = "  (new boxes)"
 					}
-					fmt.Fprintf(tw, "v%d\t%.12s\t%s\t%d vCPU, %s\t%s%s\n", t.Version, t.Commit, shortImage(t.Image), t.VCPUs, mib(t.MemMiB), ago(t.Created), mark)
+					fmt.Fprintf(tw, "v%d\t%.12s\t%s\t%d vCPU, %s\t%s%s\n", t.Version, t.RootCommit(), shortImage(t.Image), t.VCPUs, mib(t.MemMiB), ago(t.Created), mark)
 				}
 			})
 		}),
@@ -521,7 +528,7 @@ removes that anyway.`,
 			if repo == nil {
 				return errors.New("not in a Git repository")
 			}
-			p := api.TemplateRmParams{Project: repo.ID, Version: n, Force: rmForce}
+			p := api.TemplateRmParams{Environment: repo.ID, Version: n, Force: rmForce}
 			if err := rpc.Call(ctx, sess, api.TemplateRm, p, nil); err != nil {
 				return err
 			}
@@ -541,11 +548,11 @@ removes that anyway.`,
 }
 
 // templatePrompt tells an agent on the template box what its changes are for.
-const templatePrompt = `You are in this project's template box. Hutch builds every box of the project from the recipe in .hutch/: an image from .hutch/Dockerfile (its build context is .hutch/), services from .hutch/services, then on-create.sh and verify.sh as dev in /workspace; on-create.sh also runs in each new box. Make this change in the recipe, try the commands here, and commit it with git (a detached HEAD is fine; don't push). When the user builds the template, Hutch commits any recipe changes you left uncommitted, brings your commits into their checkout, merges them into their branch after they review them, and builds that commit in a fresh VM. Anything changed outside the recipe is thrown away at that build.
+const templatePrompt = `You are in this environment's template box. Hutch builds every box of the environment from the recipe in .hutch/: an image from .hutch/Dockerfile (its build context is .hutch/), services from .hutch/services, then on-create.sh and verify.sh as dev in /workspace; on-create.sh also runs in each new box. Make this change in the recipe, try the commands here, and commit it with git (a detached HEAD is fine; don't push). When the user builds the template, Hutch commits any recipe changes you left uncommitted, brings your commits into their checkout, merges them into their branch after they review them, and builds that commit in a fresh VM. Anything changed outside the recipe is thrown away at that build.
 
 `
 
-// templateThread starts a thread on the project's template box, starting the box if needed.
+// templateThread starts a thread on the environment's template box, starting the box if needed.
 func templateThread(ctx context.Context, sess *yamux.Session, cfg *config.Config, agent agentFlags, args []string) error {
 	repo, err := config.FindRepo(".")
 	if err != nil {
@@ -590,19 +597,27 @@ if ! git diff --cached --quiet; then
 fi
 git rev-parse HEAD`
 
-// templateWork brings the project's template box's recipe work into the
+// templateWork brings the environment's template box's recipe work into the
 // repository at root, without touching the checkout: recipe changes left
 // uncommitted in the box are committed there, and its HEAD lands on the local
 // branch hutch/template. It returns the commits that branch has and HEAD
 // doesn't, one line each; none without a template box.
-func templateWork(ctx context.Context, sess *yamux.Session, project, root string) ([]string, error) {
+func templateWork(ctx context.Context, sess *yamux.Session, environment, root string) ([]string, error) {
 	boxes, err := listBoxes(ctx, sess)
 	if err != nil {
 		return nil, err
 	}
+	// Boxes carry the environment's ID.
+	var ps []api.Environment
+	if err := rpc.Call(ctx, sess, api.EnvironmentList, struct{}{}, &ps); err != nil {
+		return nil, err
+	}
+	if e, err := findEnvironment(ps, environment); err == nil {
+		environment = e.ID
+	}
 	// Not a box hutchd builds a version in (<slug>-v<n>-refresh, <slug>-v<n>-<class>-build).
 	i := slices.IndexFunc(boxes, func(b api.Box) bool {
-		return b.Kind == api.BoxTemplate && b.Project == project && strings.HasSuffix(b.ID, "-template")
+		return b.Kind == api.BoxTemplate && b.Environment == environment && strings.HasSuffix(b.ID, "-template")
 	})
 	// A failed one never ran or died before a snapshot: there's nothing to read,
 	// and the build replaces it.
@@ -655,14 +670,14 @@ type recipe struct {
 
 // readRecipe reads the checkout and brings the template box's work onto
 // hutch/template, changing nothing else.
-func readRecipe(ctx context.Context, sess *yamux.Session, project, root string) (recipe, error) {
+func readRecipe(ctx context.Context, sess *yamux.Session, environment, root string) (recipe, error) {
 	r := recipe{root: root}
 	branch, err := git(root, "symbolic-ref", "--short", "-q", "HEAD")
 	if err != nil || branch == "" {
 		return r, fmt.Errorf("%s is on a detached HEAD; check out a branch to build from", root)
 	}
 	r.branch = branch
-	if r.commits, err = templateWork(ctx, sess, project, root); err != nil {
+	if r.commits, err = templateWork(ctx, sess, environment, root); err != nil {
 		return r, err
 	}
 	changed, err := git(root, append([]string{"status", "--porcelain", "--"}, recipePaths...)...)
@@ -755,11 +770,11 @@ var recipePaths = []string{".hutch", ":!.hutch/hutch.toml"}
 const templateCommit = "Update the Hutch template"
 
 // syncSecrets uploads the files .hutch/uploads.txt lists when they differ from the
-// project's stored copy. A file missing here is fine if the server has it: rebuilds
+// environment's stored copy. A file missing here is fine if the server has it: rebuilds
 // don't need the machine that uploaded it.
 func syncSecrets(ctx context.Context, sess *yamux.Session, repo *config.Repo) error {
 	var stored api.Secrets
-	if err := rpc.Call(ctx, sess, api.SecretsGet, api.ProjectParams{Project: repo.ID}, &stored); err != nil {
+	if err := rpc.Call(ctx, sess, api.SecretsGet, api.EnvironmentParams{Environment: repo.ID}, &stored); err != nil {
 		return err
 	}
 	list, err := os.ReadFile(filepath.Join(repo.Root, ".hutch", "uploads.txt"))
@@ -768,8 +783,8 @@ func syncSecrets(ctx context.Context, sess *yamux.Session, repo *config.Repo) er
 			return nil
 		}
 		// No list means no secrets: don't put old ones into this build.
-		fmt.Println("No .hutch/uploads.txt; removing the stored project secrets.")
-		return rpc.Call(ctx, sess, api.SecretsPut, api.Secrets{Project: repo.ID}, nil)
+		fmt.Println("No .hutch/uploads.txt; removing the stored environment secrets.")
+		return rpc.Call(ctx, sess, api.SecretsPut, api.Secrets{Environment: repo.ID}, nil)
 	}
 	if err != nil {
 		return err
@@ -799,7 +814,7 @@ func syncSecrets(ctx context.Context, sess *yamux.Session, repo *config.Repo) er
 		if stored.Digest == "" {
 			return fmt.Errorf("uploads.txt lists files that aren't here: %s", strings.Join(missing, ", "))
 		}
-		fmt.Fprintf(os.Stderr, "Not here: %s; using the machine's copy of the project secrets.\n", strings.Join(missing, ", "))
+		fmt.Fprintf(os.Stderr, "Not here: %s; using the machine's copy of the environment secrets.\n", strings.Join(missing, ", "))
 		return nil
 	}
 	if api.SecretsDigest(files) == stored.Digest {
@@ -809,8 +824,8 @@ func syncSecrets(ctx context.Context, sess *yamux.Session, repo *config.Repo) er
 	for i, f := range files {
 		names[i] = f.Path
 	}
-	fmt.Printf("Uploading project secrets: %s\n", strings.Join(names, ", "))
-	return rpc.Call(ctx, sess, api.SecretsPut, api.Secrets{Project: repo.ID, Files: files}, nil)
+	fmt.Printf("Uploading environment secrets: %s\n", strings.Join(names, ", "))
+	return rpc.Call(ctx, sess, api.SecretsPut, api.Secrets{Environment: repo.ID, Files: files}, nil)
 }
 
 // checkAllow checks network.allow entries are host:port.
@@ -829,7 +844,7 @@ func sizesCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "sizes",
 		Short:   "Box size options and how many more fit on each machine",
-		GroupID: "projects",
+		GroupID: "environments",
 		Args:    cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			cfg, err := loadConfig(ctx, sess)
@@ -858,7 +873,7 @@ func sizesCommand() *cobra.Command {
 					}
 					mark := ""
 					if o.Current {
-						mark = "(this project)"
+						mark = "(this environment)"
 					}
 					fmt.Fprintf(tw, "%d vCPU, %s\t%s\t%s\n", o.CPU, o.Memory, strings.Join(fits, ", "), mark)
 				}

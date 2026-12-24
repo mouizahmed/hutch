@@ -36,7 +36,7 @@ func cliReference(root *cobra.Command) string {
 	var b strings.Builder
 	b.WriteString("# CLI reference\n\n")
 	b.WriteString("Every `hutch` command and flag, generated from the commands themselves. `hutch <command> --help` shows the same for the version you have installed.\n")
-	groups := []struct{ id, title string }{{"boxes", "Boxes"}, {"projects", "Projects and templates"}, {"setup", "Setup"}, {"", "Other"}}
+	groups := []struct{ id, title string }{{"boxes", "Boxes"}, {"environments", "Environments and templates"}, {"setup", "Setup"}, {"", "Other"}}
 	for _, g := range groups {
 		var cmds []*cobra.Command
 		for _, c := range root.Commands() {

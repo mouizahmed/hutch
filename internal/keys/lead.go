@@ -79,10 +79,10 @@ func (p *Proxy) SignCert(host string, pub []byte) ([]byte, error) {
 // SignIdentity signs box's identity for host.
 func (p *Proxy) SignIdentity(box, host string) (Token, error) {
 	p.mu.Lock()
-	seed, project := p.table.IdentitySeed, p.table.Projects[box]
+	seed, environment := p.table.IdentitySeed, p.table.Environments[box]
 	p.mu.Unlock()
 	now := time.Now()
-	token, err := identityToken(seed, box, project, host, now)
+	token, err := identityToken(seed, box, environment, host, now)
 	return Token{Token: token, Expires: now.Add(identityTTL)}, err
 }
 
@@ -126,6 +126,6 @@ func (t Table) Intercepts(host string) bool {
 
 // Identifies reports whether box's requests to host carry its identity.
 func (t Table) Identifies(box, host string) bool {
-	_, exists := t.Projects[box]
+	_, exists := t.Environments[box]
 	return exists && identityHost(t.IdentityHosts, host)
 }

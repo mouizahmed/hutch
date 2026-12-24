@@ -21,7 +21,7 @@ func TestOwnersNeverCollide(t *testing.T) {
 	s.vault.Store(&vault{bucket: mem})
 	st := &durable.Store{Bucket: mem}
 	store := s.boxStore("p1", "web", "")
-	k := s.master.ProjectKey("p1")
+	k := s.master.EnvironmentKey("p1")
 	put := func(owner string, gen int, image string) {
 		t.Helper()
 		m := &durable.Manifest{Created: time.Now(), Box: &durable.BoxInfo{Image: image}, Files: map[string]*durable.File{}}

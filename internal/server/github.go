@@ -23,8 +23,8 @@ import (
 
 // GitHub accounts. Each is known by its GitHub username and holds its login,
 // the name and email its commits carry, and optionally the credential profile
-// its projects take. A project is linked to one account. A box's account is
-// looked up from its project each time, the main one without a project, and is
+// its environments take. An environment is linked to one account. A box's account is
+// looked up from its environment each time, the main one without an environment, and is
 // never kept on the box: the keys proxy's table grants a box that account's
 // login and no other's.
 const (
@@ -71,13 +71,13 @@ func (c *githubAccounts) named(login string) (*githubAccount, error) {
 	return nil, rpc.Errorf(rpc.NotFound, "no GitHub account %q (hutch github ls)", login)
 }
 
-// forBox is the account a box of project uses: the one the project is linked
-// to, or the main one without a project. nil is none.
-func (c *githubAccounts) forBox(project string, links map[string]string) *githubAccount {
-	if project == "" {
+// forBox is the account a box of environment uses: the one the environment is linked
+// to, or the main one without an environment. nil is none.
+func (c *githubAccounts) forBox(environment string, links map[string]string) *githubAccount {
+	if environment == "" {
 		return c.find(c.Main)
 	}
-	return c.find(links[project])
+	return c.find(links[environment])
 }
 
 func (c *githubAccounts) encode() []byte {
@@ -116,23 +116,23 @@ func grantsGitHub(creds []string) bool {
 	return prof != "" && granted(creds, profLogin(prof, githubAdapter))
 }
 
-// projectAccount is the account a project's boxes use, nil for none.
-func (s *Server) projectAccount(project string) (*githubAccount, error) {
+// environmentAccount is the account an environment's boxes use, nil for none.
+func (s *Server) environmentAccount(environment string) (*githubAccount, error) {
 	c, err := s.githubAccounts()
 	if err != nil {
 		return nil, err
 	}
-	links, err := s.store.projectAccounts()
+	links, err := s.store.environmentAccounts()
 	if err != nil {
 		return nil, err
 	}
-	return c.forBox(project, links), nil
+	return c.forBox(environment, links), nil
 }
 
-// projectLogin names the account whose login a project's box granted creds
+// environmentLogin names the account whose login an environment's box granted creds
 // gets, "" for none.
-func (s *Server) projectLogin(project string, creds []string) (string, error) {
-	a, err := s.projectAccount(project)
+func (s *Server) environmentLogin(environment string, creds []string) (string, error) {
+	a, err := s.environmentAccount(environment)
 	if a == nil || !grantsGitHub(creds) {
 		return "", err
 	}
@@ -149,7 +149,7 @@ func (s *Server) boxGitHub(box string) (*githubAccount, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	a, err := s.projectAccount(b.Project)
+	a, err := s.environmentAccount(b.Environment)
 	return a, grantsGitHub(creds), err
 }
 
@@ -161,7 +161,7 @@ func (s *Server) githubLogins(t *keys.Table, boxes []api.Box) error {
 		return err
 	}
 	set := agents.Builtin()
-	links, err := s.store.projectAccounts()
+	links, err := s.store.environmentAccounts()
 	if err != nil {
 		return err
 	}
@@ -169,7 +169,7 @@ func (s *Server) githubLogins(t *keys.Table, boxes []api.Box) error {
 		t.Logins = append(t.Logins, keys.Login{Name: a.loginName(), Adapter: a.grant(), Hosts: set[githubAdapter].Hosts, Secrets: []keys.Secret{a.Secret}})
 	}
 	for _, b := range boxes {
-		if a := c.forBox(b.Project, links); a != nil && grantsGitHub(t.Grants[b.ID]) {
+		if a := c.forBox(b.Environment, links); a != nil && grantsGitHub(t.Grants[b.ID]) {
 			t.Grants[b.ID] = append(t.Grants[b.ID], a.grant())
 		}
 	}
@@ -298,12 +298,12 @@ func (s *Server) usesGitHub(login string) (func(api.Box) bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	links, err := s.store.projectAccounts()
+	links, err := s.store.environmentAccounts()
 	if err != nil {
 		return nil, err
 	}
 	return func(b api.Box) bool {
-		a := c.forBox(b.Project, links)
+		a := c.forBox(b.Environment, links)
 		return a != nil && a.Login == login
 	}, nil
 }
@@ -422,15 +422,15 @@ func pushScope(h http.Header, private bool) bool {
 	return slices.Contains(scopes, "repo") || (!private && slices.Contains(scopes, "public_repo"))
 }
 
-// githubRepo is a project's owner/name on GitHub; ok is false for other hosts.
-func githubRepo(project string) (repo string, ok bool) {
-	return strings.CutPrefix(project, "github.com/")
+// githubRepo is an environment's owner/name on GitHub; ok is false for other hosts.
+func githubRepo(environment string) (repo string, ok bool) {
+	return strings.CutPrefix(environment, "github.com/")
 }
 
-// accountForRepo picks the account a new project is linked to: one that can push
+// accountForRepo picks the account a new environment is linked to: one that can push
 // to its repository, the main one first. note says which, or why none.
-func (s *Server) accountForRepo(ctx context.Context, project string) (login, note string, err error) {
-	repo, ok := githubRepo(project)
+func (s *Server) accountForRepo(ctx context.Context, environment string) (login, note string, err error) {
+	repo, ok := githubRepo(environment)
 	if !ok {
 		return "", "", nil
 	}
@@ -461,11 +461,11 @@ func (s *Server) accountForRepo(ctx context.Context, project string) (login, not
 			return a.Login, fmt.Sprintf("linked to the GitHub account %s, which can push to it%s", a.Login, failed), nil
 		}
 	}
-	return "", fmt.Sprintf("no signed-in GitHub account can push to it, so its boxes get no GitHub login%s; choose one with hutch project github <account>", failed), nil
+	return "", fmt.Sprintf("no signed-in GitHub account can push to it, so its boxes get no GitHub login%s; choose one with hutch env github <account>", failed), nil
 }
 
 // addGitHubAccount signs in to the account token belongs to, or replaces its
-// login, and links the projects without an account that it can push to.
+// login, and links the environments without an account that it can push to.
 func (s *Server) addGitHubAccount(ctx context.Context, token string) (api.GitHubSignIn, error) {
 	token = strings.TrimSpace(token)
 	if err := validateAPIKeyValue(token); err != nil {
@@ -519,7 +519,7 @@ func (s *Server) addGitHubAccount(ctx context.Context, token string) (api.GitHub
 	if err != nil {
 		return api.GitHubSignIn{}, err
 	}
-	if out.Linked, err = s.linkProjects(ctx, out.Login, token); err != nil {
+	if out.Linked, err = s.linkEnvironments(ctx, out.Login, token); err != nil {
 		return out, err
 	}
 	which, err := s.usesGitHub(out.Login)
@@ -534,10 +534,10 @@ func (s *Server) addGitHubAccount(ctx context.Context, token string) (api.GitHub
 // gitLine is a name safe for one line of git's config.
 func gitLine(v string) string { return strings.Join(strings.Fields(v), " ") }
 
-// linkProjects links every project without an account whose repository login's
+// linkEnvironments links every environment without an account whose repository login's
 // account can push to, and returns them.
-func (s *Server) linkProjects(ctx context.Context, login, token string) ([]string, error) {
-	links, err := s.store.projectAccounts()
+func (s *Server) linkEnvironments(ctx context.Context, login, token string) ([]string, error) {
+	links, err := s.store.environmentAccounts()
 	if err != nil {
 		return nil, err
 	}
@@ -547,8 +547,12 @@ func (s *Server) linkProjects(ctx context.Context, login, token string) ([]strin
 		linked = []string{}
 		sem    = make(chan struct{}, 8)
 	)
-	for project, has := range links {
-		repo, ok := githubRepo(project)
+	repos, err := s.store.rootRepos()
+	if err != nil {
+		return nil, err
+	}
+	for environment, has := range links {
+		repo, ok := githubRepo(repos[environment])
 		if has != "" || !ok {
 			continue
 		}
@@ -562,11 +566,11 @@ func (s *Server) linkProjects(ctx context.Context, login, token string) ([]strin
 			if access != accessPush {
 				return
 			}
-			if done, err := s.linkProject(project, login); err != nil {
-				log.Printf("github: link %s to %s: %v", project, login, err)
+			if done, err := s.linkEnvironment(environment, login); err != nil {
+				log.Printf("github: link %s to %s: %v", environment, login, err)
 			} else if done {
 				mu.Lock()
-				linked = append(linked, project)
+				linked = append(linked, s.environmentSlugs([]string{environment})...)
 				mu.Unlock()
 			}
 		})
@@ -576,21 +580,21 @@ func (s *Server) linkProjects(ctx context.Context, login, token string) ([]strin
 	return linked, nil
 }
 
-// linkProject links a project that has no account to login, if it's still signed in.
-func (s *Server) linkProject(project, login string) (bool, error) {
+// linkEnvironment links an environment that has no account to login, if it's still signed in.
+func (s *Server) linkEnvironment(environment, login string) (bool, error) {
 	s.keysMu.Lock()
 	defer s.keysMu.Unlock()
 	c, err := s.githubAccounts()
 	if err != nil || c.find(login) == nil {
 		return false, err
 	}
-	return s.store.linkProject(project, login)
+	return s.store.linkEnvironment(environment, login)
 }
 
-// accountSees refuses an account ("" for none) that can't see a project's
+// accountSees refuses an account ("" for none) that can't see an environment's
 // repository. One GitHub can't be asked about is let through.
-func (s *Server) accountSees(ctx context.Context, project, login string) error {
-	repo, ok := githubRepo(project)
+func (s *Server) accountSees(ctx context.Context, remote, login string) error {
+	repo, ok := githubRepo(remote)
 	if strings.TrimSpace(login) == "" || !ok {
 		return nil
 	}
@@ -603,22 +607,26 @@ func (s *Server) accountSees(ctx context.Context, project, login string) error {
 		return err
 	}
 	if access, err := githubRepoAccess(ctx, a.Secret.Real, repo); err == nil && access == accessNone {
-		return rpc.Errorf(rpc.Invalid, "the GitHub account %s can't see %s", a.Login, project)
+		return rpc.Errorf(rpc.Invalid, "the GitHub account %s can't see %s", a.Login, remote)
 	}
 	return nil
 }
 
-// setProjectGitHub links a project to an account that can see its repository
+// setEnvironmentGitHub links an environment to an account that can see its repository
 // ("" for none) and switches its running boxes to it.
-func (s *Server) setProjectGitHub(ctx context.Context, project, login string) (api.Project, error) {
-	if err := s.accountSees(ctx, project, login); err != nil {
-		return api.Project{}, err
+func (s *Server) setEnvironmentGitHub(ctx context.Context, environment, login string) (api.Environment, error) {
+	e, err := s.store.environment(environment)
+	if err != nil {
+		return api.Environment{}, err
 	}
-	return s.useGitHub(ctx, project, login)
+	if err := s.accountSees(ctx, e.RootRepo(), login); err != nil {
+		return api.Environment{}, err
+	}
+	return s.useGitHub(ctx, environment, login)
 }
 
-// useGitHub is setProjectGitHub for an account already checked.
-func (s *Server) useGitHub(ctx context.Context, project, login string) (api.Project, error) {
+// useGitHub is setEnvironmentGitHub for an account already checked.
+func (s *Server) useGitHub(ctx context.Context, environment, login string) (api.Environment, error) {
 	err := func() error {
 		// So the account can't be removed in between.
 		s.keysMu.Lock()
@@ -634,19 +642,23 @@ func (s *Server) useGitHub(ctx context.Context, project, login string) (api.Proj
 			}
 			login = a.Login
 		}
-		return s.store.setProjectGitHub(project, login)
+		return s.store.setEnvironmentGitHub(environment, login)
 	}()
 	if err != nil {
-		return api.Project{}, err
+		return api.Environment{}, err
 	}
 	// The old account's login stops working before the new one is written.
 	s.pushKeys(context.WithoutCancel(ctx), nil)
-	s.pushGitHub(ctx, func(b api.Box) bool { return b.Project == project })
-	return s.project(project)
+	s.pushGitHub(ctx, func(b api.Box) bool { return b.Environment == environment })
+	return s.environment(environment)
 }
 
-func (s *Server) projectGitHub(ctx context.Context, p api.ProjectParams, _ *rpc.Out) (any, error) {
-	return s.setProjectGitHub(ctx, s.resolveProjectRef(p.Project), p.GitHub)
+func (s *Server) environmentGitHub(ctx context.Context, p api.EnvironmentParams, _ *rpc.Out) (any, error) {
+	id, err := s.resolveEnvironmentRef(p.Environment)
+	if err != nil {
+		return nil, err
+	}
+	return s.setEnvironmentGitHub(ctx, id, p.GitHub)
 }
 
 func (s *Server) githubList(_ context.Context, _ api.GitHubParams, _ *rpc.Out) (any, error) {
@@ -671,7 +683,7 @@ func (s *Server) githubAdd(ctx context.Context, p api.GitHubParams, _ *rpc.Out) 
 }
 
 // githubUpdate edits an account's commit name and email, and the credential
-// profile its projects take.
+// profile its environments take.
 func (s *Server) githubUpdate(ctx context.Context, p api.GitHubParams, _ *rpc.Out) (any, error) {
 	if err := validGitIdentity(p.GitName, p.GitEmail); err != nil {
 		return nil, err
@@ -717,7 +729,7 @@ func (s *Server) githubUpdate(ctx context.Context, p api.GitHubParams, _ *rpc.Ou
 	return out, nil
 }
 
-// githubMain chooses the main account, which boxes without a project use.
+// githubMain chooses the main account, which boxes without an environment use.
 func (s *Server) githubMain(ctx context.Context, p api.GitHubParams, _ *rpc.Out) (any, error) {
 	err := s.changeGitHub(func(c *githubAccounts) error {
 		a, err := c.named(p.Login)
@@ -730,11 +742,11 @@ func (s *Server) githubMain(ctx context.Context, p api.GitHubParams, _ *rpc.Out)
 		return nil, err
 	}
 	s.pushKeys(context.WithoutCancel(ctx), nil)
-	s.pushGitHub(ctx, func(b api.Box) bool { return b.Project == "" })
+	s.pushGitHub(ctx, func(b api.Box) bool { return b.Environment == "" })
 	return s.listGitHub()
 }
 
-// githubRm signs out of an account. One that projects use stays, and so does the
+// githubRm signs out of an account. One that environments use stays, and so does the
 // main one while there are others.
 func (s *Server) githubRm(ctx context.Context, p api.GitHubParams, _ *rpc.Out) (any, error) {
 	err := s.changeGitHub(func(c *githubAccounts) error {
@@ -743,19 +755,19 @@ func (s *Server) githubRm(ctx context.Context, p api.GitHubParams, _ *rpc.Out) (
 			return err
 		}
 		login := a.Login
-		links, err := s.store.projectAccounts()
+		links, err := s.store.environmentAccounts()
 		if err != nil {
 			return err
 		}
 		var users []string
-		for project, l := range links {
+		for environment, l := range links {
 			if l == login {
-				users = append(users, project)
+				users = append(users, s.environmentSlugs([]string{environment})...)
 			}
 		}
 		if len(users) > 0 {
 			slices.Sort(users)
-			return rpc.Errorf(rpc.Conflict, "the GitHub account %s is used by %s; give them another first (hutch project github <account> --project <project>)", login, strings.Join(users, ", "))
+			return rpc.Errorf(rpc.Conflict, "the GitHub account %s is used by %s; give them another first (hutch env github <account> --env <environment>)", login, strings.Join(users, ", "))
 		}
 		if login == c.Main && len(c.Accounts) > 1 {
 			return rpc.Errorf(rpc.Conflict, "%s is the main GitHub account; make another the main one first (hutch github main <account>)", login)
@@ -770,7 +782,7 @@ func (s *Server) githubRm(ctx context.Context, p api.GitHubParams, _ *rpc.Out) (
 		return nil, err
 	}
 	s.pushKeys(context.WithoutCancel(ctx), nil)
-	s.pushGitHub(ctx, func(b api.Box) bool { return b.Project == "" })
+	s.pushGitHub(ctx, func(b api.Box) bool { return b.Environment == "" })
 	return nil, nil
 }
 
@@ -783,8 +795,11 @@ func (s *Server) registerGitHubRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /v1/github/accounts/{login}", s.withMachineAuth("admin", s.httpGitHubUpdate))
 	mux.HandleFunc("DELETE /v1/github/accounts/{login}", s.withMachineAuth("admin", s.httpGitHubRm))
 	mux.HandleFunc("POST /v1/github/accounts/{login}/main", s.withMachineAuth("admin", s.httpGitHubMain))
-	mux.HandleFunc("GET /v1/projects/github", s.withMachineAuth("admin", s.httpProjectGitHubList))
-	mux.HandleFunc("PUT /v1/projects/github", s.withMachineAuth("admin", s.httpProjectGitHub))
+	mux.HandleFunc("GET /v1/github/repos", s.withMachineAuth("boxes:read", s.httpEnvironmentRepos))
+	mux.HandleFunc("GET /v1/github/branches", s.withMachineAuth("boxes:read", s.httpEnvironmentBranches))
+	mux.HandleFunc("GET /v1/github/recipe", s.withMachineAuth("boxes:read", s.httpEnvironmentRecipe))
+	mux.HandleFunc("GET /v1/github/recipe/file", s.withMachineAuth("admin", s.httpRecipeFile))
+	mux.HandleFunc("PUT /v1/github/recipe/file", s.withMachineAuth("admin", s.httpRecipeFileSave))
 }
 
 func (s *Server) httpGitHubOAuth(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -814,7 +829,7 @@ func (s *Server) httpGitHubAdd(w http.ResponseWriter, r *http.Request, _ *api.AP
 type githubUpdateHTTPRequest struct {
 	GitName  *string `json:"git_name,omitempty" doc:"Author name of commits in its boxes"`
 	GitEmail *string `json:"git_email,omitempty" doc:"Author email of commits in its boxes"`
-	Profile  *string `json:"profile,omitempty" doc:"Credential profile its projects take when they name none; empty is the default profile"`
+	Profile  *string `json:"profile,omitempty" doc:"Credential profile its environments take when they name none; empty is the default profile"`
 }
 
 func (s *Server) httpGitHubUpdate(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
@@ -842,25 +857,20 @@ func (s *Server) httpGitHubMain(w http.ResponseWriter, r *http.Request, _ *api.A
 	writeResult(w, http.StatusOK, res, err)
 }
 
-type projectGitHubHTTPRequest struct {
-	Project string `json:"project" doc:"Project ID or slug"`
-	GitHub  string `json:"github" doc:"Username of the GitHub account its boxes use; empty is none"`
-}
-
-type projectGitHubAccount struct {
+type environmentGitHubAccount struct {
 	Login  string     `json:"login"`
 	Main   bool       `json:"main,omitempty"`
-	Access repoAccess `json:"access" doc:"What it can do with the project's repository: push, read, none (it can't see it), or unknown (GitHub couldn't be asked)"`
+	Access repoAccess `json:"access" doc:"What it can do with the environment's repository: push, read, none (it can't see it), or unknown (GitHub couldn't be asked)"`
 }
 
-type projectGitHubHTTPResponse struct {
-	Accounts []projectGitHubAccount `json:"accounts"`
+type environmentGitHubHTTPResponse struct {
+	Accounts []environmentGitHubAccount `json:"accounts"`
 }
 
-// httpProjectGitHubList lists every account with what it can do with a
-// project's repository, so a client offers only those that can see it.
-func (s *Server) httpProjectGitHubList(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	proj, err := s.store.project(s.resolveProjectRef(r.URL.Query().Get("id")))
+// httpEnvironmentGitHubList lists every account with what it can do with a
+// environment's repository, so a client offers only those that can see it.
+func (s *Server) httpEnvironmentGitHubList(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+	environment, err := s.lookupEnvironment(r.PathValue("id"))
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -870,11 +880,11 @@ func (s *Server) httpProjectGitHubList(w http.ResponseWriter, r *http.Request, _
 		writeErr(w, err)
 		return
 	}
-	out := projectGitHubHTTPResponse{Accounts: make([]projectGitHubAccount, len(c.Accounts))}
-	repo, ok := githubRepo(proj.ID)
+	out := environmentGitHubHTTPResponse{Accounts: make([]environmentGitHubAccount, len(c.Accounts))}
+	repo, ok := githubRepo(environment.RootRepo())
 	var wg sync.WaitGroup
 	for i, a := range c.Accounts {
-		out.Accounts[i] = projectGitHubAccount{Login: a.Login, Main: a.Login == c.Main, Access: accessUnknown}
+		out.Accounts[i] = environmentGitHubAccount{Login: a.Login, Main: a.Login == c.Main, Access: accessUnknown}
 		if !ok {
 			continue
 		}
@@ -886,16 +896,6 @@ func (s *Server) httpProjectGitHubList(w http.ResponseWriter, r *http.Request, _
 	}
 	wg.Wait()
 	writeJSON(w, http.StatusOK, out)
-}
-
-func (s *Server) httpProjectGitHub(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
-	p, err := decodeBody[projectGitHubHTTPRequest](r, false)
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	res, err := s.setProjectGitHub(r.Context(), s.resolveProjectRef(p.Project), p.GitHub)
-	writeResult(w, http.StatusOK, res, err)
 }
 
 func writeResult(w http.ResponseWriter, status int, v any, err error) {
@@ -936,18 +936,18 @@ func (a githubAccount) repos(ctx context.Context) ([]httpGitRepo, error) {
 	return out, nil
 }
 
-// httpProjectRepos lists every account's repositories in one list. One that two
+// httpEnvironmentRepos lists every account's repositories in one list. One that two
 // accounts can see is there twice, once for each.
-func (s *Server) httpProjectRepos(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+func (s *Server) httpEnvironmentRepos(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	c, err := s.githubAccounts()
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	existing := map[string]bool{}
-	if ids, err := s.store.projects(); err == nil {
-		for _, id := range ids {
-			existing[strings.ToLower(id)] = true
+	if repos, err := s.store.rootRepos(); err == nil {
+		for _, repo := range repos {
+			existing[strings.ToLower(repo)] = true
 		}
 	}
 	lists, errs := make([][]httpGitRepo, len(c.Accounts)), make([]string, len(c.Accounts))
@@ -975,23 +975,23 @@ func (s *Server) httpProjectRepos(w http.ResponseWriter, r *http.Request, _ *api
 	writeJSON(w, http.StatusOK, out)
 }
 
-type projectRecipeHTTPResponse struct {
+type environmentRecipeHTTPResponse struct {
 	Checked bool     `json:"checked" doc:"Whether GitHub could be asked; without it, files says nothing"`
 	Files   []string `json:"files" doc:"The recipe files in .hutch/, such as Dockerfile and on-create.sh; empty when the repository has no recipe"`
 	Note    string   `json:"note,omitempty" doc:"Why it wasn't checked"`
 }
 
-// httpProjectRecipe says which recipe files a repository has, so a project
+// httpEnvironmentRecipe says which recipe files a repository has, so an environment
 // without any can be set up in a template box rather than built from nothing.
-func (s *Server) httpProjectRecipe(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
+func (s *Server) httpEnvironmentRecipe(w http.ResponseWriter, r *http.Request, _ *api.APIToken) {
 	q := r.URL.Query()
-	id, err := normalizeProjectRepo(q.Get("repo"))
+	id, err := normalizeEnvironmentRepo(q.Get("repo"))
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	files, err := s.recipeOnGitHub(r.Context(), id, strings.TrimSpace(q.Get("ref")), strings.TrimSpace(q.Get("github")))
-	out := projectRecipeHTTPResponse{Checked: err == nil, Files: files}
+	out := environmentRecipeHTTPResponse{Checked: err == nil, Files: files}
 	if err != nil {
 		out.Files, out.Note = []string{}, err.Error()
 	}
@@ -1002,8 +1002,8 @@ func (s *Server) httpProjectRecipe(w http.ResponseWriter, r *http.Request, _ *ap
 // asks as reachRepo says: GitHub answers 404 for a repository the account can't
 // see, a ref that isn't there and a missing .hutch/ alike, so the first two are
 // ruled out before.
-func (s *Server) recipeOnGitHub(ctx context.Context, project, ref, login string) ([]string, error) {
-	r, err := s.reachRepo(ctx, project, login)
+func (s *Server) recipeOnGitHub(ctx context.Context, environment, ref, login string) ([]string, error) {
+	r, err := s.reachRepo(ctx, environment, login)
 	if err != nil {
 		return nil, err
 	}

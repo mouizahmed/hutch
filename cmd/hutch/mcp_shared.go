@@ -37,16 +37,16 @@ func parseKVPairs(pairs []string, flag string) (map[string]string, error) {
 
 func mcpAddCommand() *cobra.Command {
 	var (
-		profile    string
-		transport  string
-		rawURL     string
-		command    string
-		args       []string
-		headers    []string
-		env        []string
-		keyHosts   []string
-		keyHeaders []string
-		project    string
+		profile     string
+		transport   string
+		rawURL      string
+		command     string
+		args        []string
+		headers     []string
+		env         []string
+		keyHosts    []string
+		keyHeaders  []string
+		environment string
 	)
 	cmd := &cobra.Command{
 		Use:   "add <name>",
@@ -63,23 +63,23 @@ func mcpAddCommand() *cobra.Command {
 			}
 			var out api.MCPServer
 			if err := rpc.Call(ctx, sess, api.MCPPut, api.MCPPutParams{
-				Profile:    profile,
-				Name:       cmdArgs[0],
-				Transport:  transport,
-				URL:        rawURL,
-				Command:    command,
-				Args:       args,
-				Headers:    hdrMap,
-				Env:        envMap,
-				KeyHosts:   keyHosts,
-				KeyHeaders: keyHeaders,
-				Project:    project,
+				Profile:     profile,
+				Name:        cmdArgs[0],
+				Transport:   transport,
+				URL:         rawURL,
+				Command:     command,
+				Args:        args,
+				Headers:     hdrMap,
+				Env:         envMap,
+				KeyHosts:    keyHosts,
+				KeyHeaders:  keyHeaders,
+				Environment: environment,
 			}, &out); err != nil {
 				return err
 			}
-			scope := "all projects"
-			if out.Project != "" {
-				scope = "project " + out.Project
+			scope := "all environments"
+			if out.Environment != "" {
+				scope = "environment " + out.Environment
 			}
 			fmt.Printf("Saved shared MCP server %s (%s, profile %s, grant %s, %s).\n", out.Name, out.Transport, out.Profile, out.Grant, scope)
 			return nil
@@ -94,15 +94,15 @@ func mcpAddCommand() *cobra.Command {
 	cmd.Flags().StringArrayVar(&env, "env", nil, "sealed env var KEY=VALUE for stdio (repeatable)")
 	cmd.Flags().StringArrayVar(&keyHosts, "key-host", nil, "HTTPS host[:port] a stdio server sends its keys to (repeatable)")
 	cmd.Flags().StringArrayVar(&keyHeaders, "key-header", nil, "HTTP header a stdio server sends its keys in (repeatable)")
-	cmd.Flags().StringVar(&project, "project", "", "optional project scope (default: all projects)")
+	cmd.Flags().StringVar(&environment, "environment", "", "optional environment scope (default: all environments)")
 	return cmd
 }
 
 func mcpListCommand() *cobra.Command {
 	var (
-		profile string
-		project string
-		asJSON  bool
+		profile     string
+		environment string
+		asJSON      bool
 	)
 	cmd := &cobra.Command{
 		Use:   "list",
@@ -110,7 +110,7 @@ func mcpListCommand() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			var res api.MCPListResult
-			if err := rpc.Call(ctx, sess, api.MCPList, api.MCPListParams{Profile: profile, Project: project}, &res); err != nil {
+			if err := rpc.Call(ctx, sess, api.MCPList, api.MCPListParams{Profile: profile, Environment: environment}, &res); err != nil {
 				return err
 			}
 			if asJSON {
@@ -124,8 +124,8 @@ func mcpListCommand() *cobra.Command {
 				target := mcpTarget(s.URL, s.Command, s.Args)
 				var tags []string
 				tags = append(tags, s.Transport)
-				if s.Project != "" {
-					tags = append(tags, "project:"+s.Project)
+				if s.Environment != "" {
+					tags = append(tags, "environment:"+s.Environment)
 				}
 				if s.SignIn != nil {
 					tags = append(tags, "oauth:"+s.SignIn.Health)
@@ -148,7 +148,7 @@ func mcpListCommand() *cobra.Command {
 		}),
 	}
 	cmd.Flags().StringVar(&profile, "profile", "", "credential profile (default: the default profile)")
-	cmd.Flags().StringVar(&project, "project", "", "filter to servers applying to this project")
+	cmd.Flags().StringVar(&environment, "environment", "", "filter to servers applying to this environment")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "output JSON")
 	return cmd
 }
@@ -173,12 +173,12 @@ func mcpRmCommand() *cobra.Command {
 
 func mcpImportCommand() *cobra.Command {
 	var (
-		profile string
-		agent   string
-		name    string
-		project string
-		all     bool
-		asJSON  bool
+		profile     string
+		agent       string
+		name        string
+		environment string
+		all         bool
+		asJSON      bool
 	)
 	cmd := &cobra.Command{
 		Use:   "import",
@@ -221,11 +221,11 @@ func mcpImportCommand() *cobra.Command {
 				}
 				var res api.MCPPromoteResult
 				if err := rpc.Call(ctx, sess, api.MCPPromote, api.MCPPromoteParams{
-					Profile: found.Profile,
-					Agent:   s.Agent,
-					Name:    s.Name,
-					File:    s.File,
-					Project: project,
+					Profile:     found.Profile,
+					Agent:       s.Agent,
+					Name:        s.Name,
+					File:        s.File,
+					Environment: environment,
 				}, &res); err != nil {
 					return err
 				}
@@ -251,7 +251,7 @@ func mcpImportCommand() *cobra.Command {
 	cmd.Flags().StringVar(&profile, "profile", "", "credential profile (default: the default profile)")
 	cmd.Flags().StringVar(&agent, "agent", "", "filter to servers from this agent")
 	cmd.Flags().StringVar(&name, "name", "", "promote the named server")
-	cmd.Flags().StringVar(&project, "project", "", "optional project scope for promoted server(s)")
+	cmd.Flags().StringVar(&environment, "environment", "", "optional environment scope for promoted server(s)")
 	cmd.Flags().BoolVar(&all, "all", false, "promote all found servers not yet added")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "output JSON when listing")
 	return cmd

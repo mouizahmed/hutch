@@ -17,16 +17,16 @@ import (
 	"github.com/mouizahmed/hutch/internal/version"
 )
 
-// A box that isn't from a project starts from its machine's default template:
+// A box that isn't from an environment starts from its machine's default template:
 // the base image with every agent installed, asleep, so a new box is a warm
-// fork with everything there. Like a project template it holds no logins or
+// fork with everything there. Like an environment template it holds no logins or
 // config of its own; each fork gets the user layer. It's rebuilt when hutchd,
 // the agents or user-setup.sh change, and a fork doesn't depend on it after.
 
-// defaultTemplateSize is 2 vCPU and 4 GB, the size project templates have
+// defaultTemplateSize is 2 vCPU and 4 GB, the size environment templates have
 // by default, or on a machine too small for that, the biggest smaller size
-// that fits. (size.cpu and size.memory are project settings; a box without a
-// project has none.) Its memory snapshot takes that much disk.
+// that fits. (size.cpu and size.memory are environment settings; a box without a
+// environment has none.) Its memory snapshot takes that much disk.
 func (s *Server) defaultTemplateSize() need {
 	sizes := []need{{memMiB: 4096, vcpus: 2}, {memMiB: 2048, vcpus: 2}, {memMiB: 1024, vcpus: 1}}
 	for _, n := range sizes {
@@ -95,7 +95,7 @@ func (s *Server) ensureDefaultTemplate(ctx context.Context, w *workerConn, out i
 		return "", err
 	}
 	if b, err := s.store.box(id); err == nil {
-		if m, err := s.store.meta(id); err == nil && m.commit == key && b.State == api.BoxAsleep {
+		if m, err := s.store.meta(id); err == nil && m.commits[api.RootPath] == key && b.State == api.BoxAsleep {
 			return id, nil
 		}
 		step(out, "rebuild the default template")
@@ -139,7 +139,7 @@ func (s *Server) buildDefaultTemplate(ctx context.Context, w *workerConn, id, ke
 	if err := s.store.setBoxCredentials(id, []string{}); err != nil {
 		return err
 	}
-	if err := s.store.putMeta(id, boxMeta{kind: api.BoxDefault, commit: key}); err != nil {
+	if err := s.store.putMeta(id, boxMeta{kind: api.BoxDefault, commits: map[string]string{api.RootPath: key}}); err != nil {
 		return err
 	}
 	if err := s.installAgents(ctx, w, id, out, out); err != nil {
@@ -152,7 +152,7 @@ func (s *Server) buildDefaultTemplate(ctx context.Context, w *workerConn, id, ke
 	return err
 }
 
-// forkDefault starts a box that isn't from a project: a fork of its machine's
+// forkDefault starts a box that isn't from an environment: a fork of its machine's
 // default template, given the user layer and its logins, then resized when
 // it asked for a size other than the template's. The template's memory
 // snapshot only restores at its own size, so another size costs a cold boot
@@ -178,10 +178,10 @@ func (s *Server) forkDefault(ctx context.Context, p api.BootParams, creds []stri
 		release()
 		return api.Box{}, err
 	}
-	// Outside a project, a box has a place in the bucket of its own.
+	// Outside an environment, a box has a place in the bucket of its own.
 	uid := "b-" + randomHex(8)
 	store := s.boxStore("", uid, "")
-	s.hostProject(ctx, w, store.Project)
+	s.hostEnvironment(ctx, w, store.Environment)
 	b, err := s.callForBox(ctx, w, api.BoxFork, api.ForkParams{Source: tid, ID: p.ID, Idle: p.Idle, Allow: p.Allow, Egress: p.Egress, Domains: p.Domains, Store: store})
 	release()
 	if err != nil {
@@ -224,7 +224,7 @@ func (s *Server) forkDefault(ctx context.Context, p api.BootParams, creds []stri
 // warmDefaultTemplate rebuilds a machine's default template in the
 // background when it connects, if it has one that an upgrade made out of date,
 // so the next box doesn't wait. A machine that never made one (one only used
-// for projects, or CI's) doesn't start now: the first box asking builds it.
+// for environments, or CI's) doesn't start now: the first box asking builds it.
 func (s *Server) warmDefaultTemplate(ctx context.Context, w *workerConn) {
 	if b, err := s.store.box(defaultTemplateID(w)); err != nil || b.Kind != api.BoxDefault {
 		return

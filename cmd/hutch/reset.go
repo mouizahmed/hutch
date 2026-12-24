@@ -12,7 +12,7 @@ func machineResetCommand() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "reset <ssh-host>",
 		Short: "Delete a machine's boxes and setup state, ready for setup again",
-		Long: `Delete every local box, snapshot, project, login, setting, and machine
+		Long: `Delete every local box, snapshot, environment, login, setting, and machine
 identity on the SSH host. This permanently deletes work kept only there.
 Installed runtimes, images, build cache, and the storage mount are kept; the
 bucket is untouched. The daemon is stopped and disabled until setup runs again.

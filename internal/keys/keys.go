@@ -49,7 +49,7 @@ type Table struct {
 	IdentityHosts []string `json:"identity_hosts,omitempty"`
 	// IdentityRenew: a token from the lead is renewed this long before it expires.
 	IdentityRenew time.Duration     `json:"identity_renew,omitempty"`
-	Projects      map[string]string `json:"projects,omitempty"` // box → project
+	Environments  map[string]string `json:"environments,omitempty"` // box → environment
 }
 
 // Login is a set of secrets and the hosts they're for: an adapter's login (Name

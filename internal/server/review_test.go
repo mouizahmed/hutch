@@ -48,7 +48,7 @@ func serveWorker(t *testing.T, s *Server, id string, info api.Worker, mux rpc.Mu
 		t.Fatal(err)
 	}
 	s.mu.Lock()
-	s.workers[id] = &workerConn{id: id, sess: sess, info: info, projects: map[string]bool{}}
+	s.workers[id] = &workerConn{id: id, sess: sess, info: info, environments: map[string]bool{}}
 	s.mu.Unlock()
 }
 
@@ -58,12 +58,12 @@ func storedBox(t *testing.T, s *Server, mem *bucket.Mem, id, worker string, gen 
 	if err := s.store.putBox(api.Box{ID: id, Worker: worker, State: "asleep", Generation: gen, VCPUs: 2, MemMiB: 4096, Class: "intel", Created: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.putMeta(id, boxMeta{project: "p", uid: "b-" + id}); err != nil {
+	if err := s.store.putMeta(id, boxMeta{environment: "p", uid: "b-" + id}); err != nil {
 		t.Fatal(err)
 	}
 	store := s.boxStore("p", "b-"+id, "")
 	m := &durable.Manifest{Created: time.Now(), Files: map[string]*durable.File{}}
-	if err := (&durable.Store{Bucket: mem}).PutManifest(t.Context(), s.master.ProjectKey("p"), durable.ManifestName(store.Prefix, "", gen), m); err != nil {
+	if err := (&durable.Store{Bucket: mem}).PutManifest(t.Context(), s.master.EnvironmentKey("p"), durable.ManifestName(store.Prefix, "", gen), m); err != nil {
 		t.Fatal(err)
 	}
 	return store

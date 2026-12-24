@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -22,7 +24,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/wire"
 )
 
-func TestNormalizeProjectRepoAndSecretPath(t *testing.T) {
+func TestNormalizeEnvironmentRepoAndSecretPath(t *testing.T) {
 	valid := map[string]string{
 		"https://github.com/MouizAhmed/hutch.git": "github.com/MouizAhmed/hutch",
 		"https://GitHub.com/me/app/":              "github.com/me/app",
@@ -31,12 +33,12 @@ func TestNormalizeProjectRepoAndSecretPath(t *testing.T) {
 		"ssh://git@gitlab.com/org/sub/repo.git":   "gitlab.com/org/sub/repo",
 	}
 	for in, want := range valid {
-		got, err := normalizeProjectRepo(in)
+		got, err := normalizeEnvironmentRepo(in)
 		if err != nil {
-			t.Fatalf("normalizeProjectRepo(%q) error = %v", in, err)
+			t.Fatalf("normalizeEnvironmentRepo(%q) error = %v", in, err)
 		}
 		if got != want {
-			t.Fatalf("normalizeProjectRepo(%q) = %q, want %q", in, got, want)
+			t.Fatalf("normalizeEnvironmentRepo(%q) = %q, want %q", in, got, want)
 		}
 	}
 
@@ -52,8 +54,8 @@ func TestNormalizeProjectRepoAndSecretPath(t *testing.T) {
 		"https://github.com/me/my repo",
 	}
 	for _, in := range invalid {
-		if got, err := normalizeProjectRepo(in); err == nil {
-			t.Fatalf("normalizeProjectRepo(%q) = %q, want error", in, got)
+		if got, err := normalizeEnvironmentRepo(in); err == nil {
+			t.Fatalf("normalizeEnvironmentRepo(%q) = %q, want error", in, got)
 		}
 	}
 
@@ -70,7 +72,7 @@ func TestNormalizeProjectRepoAndSecretPath(t *testing.T) {
 	}
 }
 
-func TestHTTPProjectsCRUDTemplateBoxAndSecrets(t *testing.T) {
+func TestHTTPEnvironmentsCRUDTemplateBoxAndSecrets(t *testing.T) {
 	s, err := New(Config{Dir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
@@ -154,44 +156,46 @@ func TestHTTPProjectsCRUDTemplateBoxAndSecrets(t *testing.T) {
 		return resp, string(b)
 	}
 
-	// 1. Register project via HTTPS URL.
-	r, body := doReq("POST", "/v1/projects", adminTok.Secret, map[string]any{
-		"repo": "https://github.com/acme/demo.git",
-		"mode": "register",
+	// 1. Register environment via HTTPS URL.
+	r, body := doReq("POST", "/v1/environments", adminTok.Secret, map[string]any{
+		"repos": []map[string]any{{"repo": "https://github.com/acme/demo.git"}},
+		"mode":  "register",
 	}, nil)
 	if r.StatusCode != http.StatusCreated {
-		t.Fatalf("POST /v1/projects = %d %s", r.StatusCode, body)
+		t.Fatalf("POST /v1/environments = %d %s", r.StatusCode, body)
 	}
 	var createResp struct {
-		Project api.Project `json:"project"`
+		Environment api.Environment `json:"environment"`
 	}
 	_ = json.Unmarshal([]byte(body), &createResp)
-	if createResp.Project.ID != "github.com/acme/demo" || createResp.Project.Slug != "demo" {
-		t.Fatalf("unexpected project: %+v", createResp.Project)
+	demo := createResp.Environment
+	if !regexp.MustCompile(`^env_[0-9a-f]{12}$`).MatchString(demo.ID) || demo.Slug != "demo" || demo.Name != "demo" ||
+		demo.RecipeSource != api.RecipeRepo || demo.ConfigVersion != 1 ||
+		!slices.Equal(demo.Repos, []api.EnvironmentRepo{{Repo: "github.com/acme/demo", Path: api.RootPath}}) {
+		t.Fatalf("unexpected environment: %+v", demo)
 	}
+	demoURL := "/v1/environments/" + demo.ID
 
 	// Duplicate returns 409.
-	rDup, _ := doReq("POST", "/v1/projects", adminTok.Secret, map[string]any{
-		"repo": "git@github.com:acme/demo.git",
+	rDup, _ := doReq("POST", "/v1/environments", adminTok.Secret, map[string]any{
+		"repos": []map[string]any{{"repo": "git@github.com:acme/demo.git"}},
 	}, nil)
 	if rDup.StatusCode != http.StatusConflict {
-		t.Fatalf("duplicate POST /v1/projects = %d, want 409", rDup.StatusCode)
+		t.Fatalf("duplicate POST /v1/environments = %d, want 409", rDup.StatusCode)
 	}
 
 	// 2. Secrets upsert / get / delete + scope check.
-	rForbid, _ := doReq("POST", "/v1/projects/secrets/file", writerTok.Secret, map[string]any{
-		"project": "github.com/acme/demo",
-		"path":    ".env",
-		"text":    "SECRET=1",
+	rForbid, _ := doReq("POST", demoURL+"/secrets/file", writerTok.Secret, map[string]any{
+		"path": ".env",
+		"text": "SECRET=1",
 	}, nil)
 	if rForbid.StatusCode != http.StatusForbidden {
 		t.Fatalf("non-admin secrets upsert = %d, want 403", rForbid.StatusCode)
 	}
 
-	rSec1, bodySec1 := doReq("POST", "/v1/projects/secrets/file", adminTok.Secret, map[string]any{
-		"project": "github.com/acme/demo",
-		"path":    ".env",
-		"text":    "API_KEY=supersecret",
+	rSec1, bodySec1 := doReq("POST", demoURL+"/secrets/file", adminTok.Secret, map[string]any{
+		"path": ".env",
+		"text": "API_KEY=supersecret",
 	}, nil)
 	if rSec1.StatusCode != http.StatusOK {
 		t.Fatalf("POST secret 1 = %d %s", rSec1.StatusCode, bodySec1)
@@ -200,11 +204,10 @@ func TestHTTPProjectsCRUDTemplateBoxAndSecrets(t *testing.T) {
 		t.Fatalf("secret plaintext leaked in response: %s", bodySec1)
 	}
 
-	rSec2, bodySec2 := doReq("POST", "/v1/projects/secrets/file", adminTok.Secret, map[string]any{
-		"project": "github.com/acme/demo",
-		"path":    "config/local.env",
-		"mode":    0o640,
-		"text":    "DB_PASS=hidden",
+	rSec2, bodySec2 := doReq("POST", demoURL+"/secrets/file", adminTok.Secret, map[string]any{
+		"path": "config/local.env",
+		"mode": 0o640,
+		"text": "DB_PASS=hidden",
 	}, nil)
 	if rSec2.StatusCode != http.StatusOK {
 		t.Fatalf("POST secret 2 = %d %s", rSec2.StatusCode, bodySec2)
@@ -216,47 +219,47 @@ func TestHTTPProjectsCRUDTemplateBoxAndSecrets(t *testing.T) {
 	}
 
 	// Verify stored plaintext has both files intact.
-	storedFiles, _, err := s.projectSecretFiles("github.com/acme/demo")
+	storedFiles, _, err := s.environmentSecretFiles(demo.ID)
 	if err != nil || len(storedFiles) != 2 || string(storedFiles[0].Data) != "API_KEY=supersecret" {
 		t.Fatalf("stored secrets unexpected: %+v err=%v", storedFiles, err)
 	}
 
 	// Delete one secret file while preserving the other.
-	rDelSec, bodyDelSec := doReq("DELETE", "/v1/projects/secrets/file?id="+url.QueryEscape("github.com/acme/demo")+"&path="+url.QueryEscape(".env"), adminTok.Secret, nil, nil)
+	rDelSec, bodyDelSec := doReq("DELETE", "/v1/environments/demo/secrets/file?path="+url.QueryEscape(".env"), adminTok.Secret, nil, nil)
 	if rDelSec.StatusCode != http.StatusOK {
 		t.Fatalf("DELETE secret = %d %s", rDelSec.StatusCode, bodyDelSec)
 	}
-	storedFiles, _, _ = s.projectSecretFiles("github.com/acme/demo")
+	storedFiles, _, _ = s.environmentSecretFiles(demo.ID)
 	if len(storedFiles) != 1 || storedFiles[0].Path != "config/local.env" || string(storedFiles[0].Data) != "DB_PASS=hidden" {
 		t.Fatalf("after delete, stored secrets = %+v", storedFiles)
 	}
 
-	// 3. GET /v1/projects returns enriched summary & detail returns full view.
-	rList, bodyList := doReq("GET", "/v1/projects", writerTok.Secret, nil, nil)
+	// 3. GET /v1/environments returns enriched summary & detail returns full view.
+	rList, bodyList := doReq("GET", "/v1/environments", writerTok.Secret, nil, nil)
 	if rList.StatusCode != http.StatusOK {
-		t.Fatalf("GET /v1/projects = %d %s", rList.StatusCode, bodyList)
+		t.Fatalf("GET /v1/environments = %d %s", rList.StatusCode, bodyList)
 	}
-	var summaries []httpProjectSummary
+	var summaries []httpEnvironmentSummary
 	_ = json.Unmarshal([]byte(bodyList), &summaries)
 	if len(summaries) != 1 || summaries[0].SecretsCount != 1 {
 		t.Fatalf("unexpected summaries: %+v", summaries)
 	}
 
-	rDet, bodyDet := doReq("GET", "/v1/projects/detail?id="+url.QueryEscape("github.com/acme/demo"), writerTok.Secret, nil, nil)
+	rDet, bodyDet := doReq("GET", "/v1/environments/"+url.PathEscape("github.com/acme/demo"), writerTok.Secret, nil, nil)
 	if rDet.StatusCode != http.StatusOK {
-		t.Fatalf("GET /v1/projects/detail = %d %s", rDet.StatusCode, bodyDet)
+		t.Fatalf("GET /v1/environments/{id} = %d %s", rDet.StatusCode, bodyDet)
 	}
 	if strings.Contains(bodyDet, "hidden") {
 		t.Fatalf("secret leaked in detail response: %s", bodyDet)
 	}
 
 	// 4. Register + boot template box with SSE log stream.
-	rSSE, bodySSE := doReq("POST", "/v1/projects", adminTok.Secret, map[string]any{
-		"repo": "github.com/acme/streamed",
-		"mode": "template_box",
+	rSSE, bodySSE := doReq("POST", "/v1/environments", adminTok.Secret, map[string]any{
+		"repos": []map[string]any{{"repo": "github.com/acme/streamed"}},
+		"mode":  "template_box",
 	}, map[string]string{"Accept": "text/event-stream"})
 	if rSSE.StatusCode != http.StatusOK {
-		t.Fatalf("SSE POST /v1/projects = %d %s", rSSE.StatusCode, bodySSE)
+		t.Fatalf("SSE POST /v1/environments = %d %s", rSSE.StatusCode, bodySSE)
 	}
 	if !strings.Contains(bodySSE, `"type":"log"`) || !strings.Contains(bodySSE, `"type":"done"`) {
 		t.Fatalf("expected SSE log and done events, got:\n%s", bodySSE)
@@ -265,25 +268,44 @@ func TestHTTPProjectsCRUDTemplateBoxAndSecrets(t *testing.T) {
 		t.Fatalf("expected template box ID in SSE done event, got:\n%s", bodySSE)
 	}
 
-	// 5. Deleting project with active non-template box returns 409 Conflict; without works.
+	// 5. Deleting environment with active non-template box returns 409 Conflict; without works.
 	if err := s.store.putBox(api.Box{ID: "demo-work", Worker: "w1", State: "running", Created: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.putMeta("demo-work", boxMeta{project: "github.com/acme/demo"}); err != nil {
+	if err := s.store.putMeta("demo-work", boxMeta{environment: demo.ID}); err != nil {
 		t.Fatal(err)
 	}
-	rConflict, bodyConflict := doReq("DELETE", "/v1/projects?id="+url.QueryEscape("github.com/acme/demo"), adminTok.Secret, nil, nil)
+	rPatch, bodyPatch := doReq("PATCH", demoURL, adminTok.Secret, map[string]any{"slug": "renamed"}, nil)
+	if rPatch.StatusCode != http.StatusConflict {
+		t.Fatalf("changing the slug of an environment with boxes = %d %s, want 409", rPatch.StatusCode, bodyPatch)
+	}
+	rPatch, bodyPatch = doReq("PATCH", demoURL, adminTok.Secret, map[string]any{"name": "Demo app", "isolated": true}, nil)
+	var patched api.Environment
+	_ = json.Unmarshal([]byte(bodyPatch), &patched)
+	if rPatch.StatusCode != http.StatusOK || patched.Name != "Demo app" || !patched.Isolated || patched.ConfigVersion != 2 || patched.Slug != "demo" {
+		t.Fatalf("PATCH = %d %s", rPatch.StatusCode, bodyPatch)
+	}
+	rSame, bodySame := doReq("POST", "/v1/environments", adminTok.Secret, map[string]any{"slug": "demo-two", "repos": []map[string]any{{"repo": "github.com/acme/demo"}}}, nil)
+	if rSame.StatusCode != http.StatusCreated {
+		t.Fatalf("second environment of a repository = %d %s", rSame.StatusCode, bodySame)
+	}
+	rBoth, bodyBoth := doReq("GET", "/v1/environments/"+url.PathEscape("github.com/acme/demo"), writerTok.Secret, nil, nil)
+	if rBoth.StatusCode != http.StatusConflict || !strings.Contains(bodyBoth, "demo, demo-two") && !strings.Contains(bodyBoth, "demo-two, demo") {
+		t.Fatalf("ambiguous repository = %d %s", rBoth.StatusCode, bodyBoth)
+	}
+
+	rConflict, bodyConflict := doReq("DELETE", demoURL, adminTok.Secret, nil, nil)
 	if rConflict.StatusCode != http.StatusConflict {
-		t.Fatalf("DELETE project with active box = %d %s, want 409", rConflict.StatusCode, bodyConflict)
+		t.Fatalf("DELETE environment with active box = %d %s, want 409", rConflict.StatusCode, bodyConflict)
 	}
 	_ = s.store.deleteBox("demo-work", "test")
-	rDel, bodyDel := doReq("DELETE", "/v1/projects?id="+url.QueryEscape("github.com/acme/demo"), adminTok.Secret, nil, nil)
+	rDel, bodyDel := doReq("DELETE", demoURL, adminTok.Secret, nil, nil)
 	if rDel.StatusCode != http.StatusOK {
-		t.Fatalf("DELETE project = %d %s", rDel.StatusCode, bodyDel)
+		t.Fatalf("DELETE environment = %d %s", rDel.StatusCode, bodyDel)
 	}
 }
 
-func TestHTTPProjectGitHubRepos(t *testing.T) {
+func TestHTTPEnvironmentGitHubRepos(t *testing.T) {
 	s, err := New(Config{Dir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
@@ -292,7 +314,7 @@ func TestHTTPProjectGitHubRepos(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.store.addProject("github.com/acme/already", "already"); err != nil {
+	if _, err := s.store.addTestEnvironment("github.com/acme/already", "already"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -300,7 +322,7 @@ func TestHTTPProjectGitHubRepos(t *testing.T) {
 	defer ts.Close()
 
 	// Without gh login: connected=false.
-	resp := doHTTPJSON(t, "GET", ts.URL+"/v1/projects/repos", tok.Secret, nil)
+	resp := doHTTPJSON(t, "GET", ts.URL+"/v1/github/repos", tok.Secret, nil)
 	var out httpGitReposResp
 	_ = json.NewDecoder(resp.Body).Decode(&out)
 	resp.Body.Close()
@@ -332,7 +354,7 @@ func TestHTTPProjectGitHubRepos(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	resp2 := doHTTPJSON(t, "GET", ts.URL+"/v1/projects/repos", tok.Secret, nil)
+	resp2 := doHTTPJSON(t, "GET", ts.URL+"/v1/github/repos", tok.Secret, nil)
 	var out2 httpGitReposResp
 	_ = json.NewDecoder(resp2.Body).Decode(&out2)
 	resp2.Body.Close()
@@ -420,7 +442,7 @@ func TestHTTPTemplateBoxStartsSetupAgent(t *testing.T) {
 		resp := doHTTPJSON(t, http.MethodPost, ts.URL+path, admin.Secret, body)
 		return string(wantStatus(t, resp, resp.StatusCode, path))
 	}
-	// The prompt hutch init writes for a project is setupprompt.Render of its slug.
+	// The prompt hutch init writes for an environment is setupprompt.Render of its slug.
 	want, err := setupprompt.Render("demo", true)
 	if err != nil {
 		t.Fatal(err)
@@ -442,7 +464,7 @@ func TestHTTPTemplateBoxStartsSetupAgent(t *testing.T) {
 	}
 
 	// Register & boot: the new template box gets the prompt and the default agent on it.
-	body := post("/v1/projects", map[string]any{"repo": "github.com/acme/demo", "mode": "template_box"})
+	body := post("/v1/environments", map[string]any{"repos": []map[string]any{{"repo": "github.com/acme/demo"}}, "mode": "template_box"})
 	if strings.Contains(body, "thread_error") {
 		t.Fatalf("register & boot: %s", body)
 	}
@@ -450,7 +472,7 @@ func TestHTTPTemplateBoxStartsSetupAgent(t *testing.T) {
 
 	// Booting the same box again keeps its work: no second agent. Removing it and
 	// booting again starts one.
-	post("/v1/projects/template-box", map[string]any{"id": "github.com/acme/demo"})
+	post("/v1/environments/demo/template-box", map[string]any{})
 	mu.Lock()
 	if len(ops) != 1 {
 		t.Fatalf("booting an existing template box started another agent: %d ops", len(ops))
@@ -459,7 +481,7 @@ func TestHTTPTemplateBoxStartsSetupAgent(t *testing.T) {
 	if err := s.store.deleteBox("demo-template", "test"); err != nil {
 		t.Fatal(err)
 	}
-	body = post("/v1/projects/template-box", map[string]any{"id": "github.com/acme/demo"})
+	body = post("/v1/environments/demo/template-box", map[string]any{})
 	if !strings.Contains(body, `"thread"`) || strings.Contains(body, "thread_error") {
 		t.Fatalf("template-box: %s", body)
 	}

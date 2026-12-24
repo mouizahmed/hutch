@@ -21,12 +21,12 @@ import (
 )
 
 const (
-	limitProject = "github.com/acme/app"
-	limitCommit  = "0123456789abcdef0123456789abcdef01234567" // origin's HEAD
+	limitEnvironment = "github.com/acme/app"
+	limitCommit      = "0123456789abcdef0123456789abcdef01234567" // origin's HEAD
 )
 
 // limitServer is a machine with the credential profiles default and work, a
-// project with a template version, and for each of the two a box and a project
+// environment with a template version, and for each of the two a box and an environment
 // box on it ("on-work", "live-work"), next to "bare" with no logins.
 type limitServer struct {
 	*Server
@@ -94,7 +94,7 @@ func newLimitServer(t *testing.T) *limitServer {
 	if _, err := s.createProfile(t.Context(), api.ProfileParams{Name: "work"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.store.addProject(limitProject, "app"); err != nil {
+	if _, err := s.store.addTestEnvironment(limitEnvironment, "app"); err != nil {
 		t.Fatal(err)
 	}
 	put := func(id string, state api.BoxState, meta boxMeta, creds ...string) {
@@ -110,14 +110,14 @@ func newLimitServer(t *testing.T) *limitServer {
 			t.Fatal(err)
 		}
 	}
-	put("app-v1", api.BoxAsleep, boxMeta{project: limitProject, kind: api.BoxVersion}, "default:*")
-	put("app-template", api.BoxAsleep, boxMeta{project: limitProject, kind: api.BoxTemplate}, "default:*")
+	put("app-v1", api.BoxAsleep, boxMeta{environment: limitEnvironment, kind: api.BoxVersion}, "default:*")
+	put("app-template", api.BoxAsleep, boxMeta{environment: limitEnvironment, kind: api.BoxTemplate}, "default:*")
 	put("bare", api.BoxAsleep, boxMeta{})
 	for _, p := range []string{"default", "work"} {
 		put("on-"+p, api.BoxAsleep, boxMeta{}, p+":*")
-		put("live-"+p, api.BoxRunning, boxMeta{project: limitProject}, p+":*")
+		put("live-"+p, api.BoxRunning, boxMeta{environment: limitEnvironment}, p+":*")
 	}
-	if err := s.store.addTemplate(api.Template{Project: limitProject, Version: 1, Box: "app-v1", VCPUs: 1, MemMiB: 512, Created: time.Now().UTC()}); err != nil {
+	if err := s.store.addTemplate(api.Template{Environment: limitEnvironment, Version: 1, Box: "app-v1", VCPUs: 1, MemMiB: 512, Created: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(s.HTTPHandler())
@@ -201,7 +201,7 @@ func TestTokenProfileLimitRefusals(t *testing.T) {
 			dry[k] = v
 		}
 		out := []request{{path: "/v1/boxes", body: body, tool: "hutch_create_box"}}
-		if body["project"] != nil || body["from_box"] != nil {
+		if body["environment"] != nil || body["from_box"] != nil {
 			out = append(out, request{path: "/v1/boxes", body: dry, tool: "hutch_create_box"})
 		}
 		return out
@@ -222,10 +222,10 @@ func TestTokenProfileLimitRefusals(t *testing.T) {
 	}
 	scratch := slices.Concat(create(m{"image": "ubuntu", "credentials": all}), create(m{"credentials": []string{"claude"}}),
 		[]request{run(m{"image": "ubuntu", "credentials": all})})
-	inProject := slices.Concat(create(m{"project": limitProject, "credentials": all}), []request{
-		{path: "/v1/projects/template-box", body: m{"id": limitProject}},
-		{path: "/v1/projects/template-build", body: m{"id": limitProject}},
-		{path: "/v1/projects/template-snapshot", body: m{"id": limitProject}},
+	inEnvironment := slices.Concat(create(m{"environment": limitEnvironment, "credentials": all}), []request{
+		{path: "/v1/environments/app/template-box", body: m{}},
+		{path: "/v1/environments/app/template-build", body: m{}},
+		{path: "/v1/environments/app/template-snapshot", body: m{}},
 	})
 
 	for _, tc := range []struct {
@@ -235,14 +235,14 @@ func TestTokenProfileLimitRefusals(t *testing.T) {
 	}{
 		{"named", nil, slices.Concat(
 			create(m{"image": "ubuntu", "credentials": all, "profile": "work"}),
-			create(m{"project": limitProject, "credentials": all, "profile": "work"}),
+			create(m{"environment": limitEnvironment, "credentials": all, "profile": "work"}),
 			create(m{"from": "on-default", "credentials": all, "profile": "work"}),
 			create(m{"from_box": "live-default", "credentials": all, "profile": "work"}),
 			[]request{run(m{"image": "ubuntu", "credentials": all, "profile": "work"})},
 			fork("on-default", m{"credentials": all, "profile": "work"}),
 			// The box is granted the provider its thread names.
 			create(m{"image": "ubuntu", "profile": "work", "thread": m{"agent": "claude", "provider": "gw"}}),
-			[]request{{path: "/v1/projects", body: m{"repo": "github.com/acme/new", "profile": "work"}}},
+			[]request{{path: "/v1/environments", body: m{"repos": []map[string]any{{"repo": "github.com/acme/new"}}, "profile": "work"}}},
 		)},
 		{"fork source", nil, slices.Concat(
 			create(m{"from": "on-work", "credentials": all}),
@@ -251,22 +251,22 @@ func TestTokenProfileLimitRefusals(t *testing.T) {
 			fork("on-work", m{"credentials": all}),
 			fork("live-work", m{"credentials": all}),
 		)},
-		{"project", func(s *limitServer) error {
-			_, err := s.setProjectProfile(limitProject, "work")
+		{"environment", func(s *limitServer) error {
+			_, err := s.setEnvironmentProfile(limitEnvironment, "work")
 			return err
-		}, inProject},
+		}, inEnvironment},
 		{"GitHub account", func(s *limitServer) error {
 			return s.changeGitHub(func(c *githubAccounts) error {
 				c.Main = "acme-bot"
 				c.Accounts = []githubAccount{{GitHubAccount: api.GitHubAccount{Login: "acme-bot", Profile: "work"}}}
-				_, err := s.store.db.Exec(`UPDATE projects SET github = 'acme-bot'`)
+				_, err := s.store.db.Exec(`UPDATE environments SET github = 'acme-bot'`)
 				return err
 			})
-		}, slices.Concat(scratch, inProject)},
+		}, slices.Concat(scratch, inEnvironment)},
 		{"default", func(s *limitServer) error {
 			_, err := s.setDefaultProfile("work")
 			return err
-		}, slices.Concat(scratch, inProject, []request{
+		}, slices.Concat(scratch, inEnvironment, []request{
 			// A box with no logins gets its provider from the default profile.
 			{path: "/v1/boxes/bare/threads", body: m{"agent": "claude", "provider": "gw"}},
 			{path: "/v1/boxes/bare/run", body: m{"agent": "claude", "provider": "gw", "prompt": "hi"}, tool: "hutch_run_agent",
@@ -317,12 +317,12 @@ func TestTokenProfileLimitRefusals(t *testing.T) {
 // A refused template build leaves the template box there was.
 func TestTokenProfileLimitKeepsTemplateBox(t *testing.T) {
 	s := newLimitServer(t)
-	if _, err := s.setProjectProfile(limitProject, "work"); err != nil {
+	if _, err := s.setEnvironmentProfile(limitEnvironment, "work"); err != nil {
 		t.Fatal(err)
 	}
 	tok := s.token(t, []string{"default"}).Token
 	ctx := limitLogins(t.Context(), &tok)
-	raw, _ := json.Marshal(api.TemplateParams{Project: limitProject, Credentials: []string{"*"}, BuildTimeout: time.Minute})
+	raw, _ := json.Marshal(api.TemplateParams{Environment: limitEnvironment, Credentials: []string{"*"}, BuildTimeout: time.Minute})
 	if _, err := s.templateBuild(ctx, raw, nil); rpc.KindOf(err) != rpc.Forbidden {
 		t.Fatalf("build = %v", err)
 	}

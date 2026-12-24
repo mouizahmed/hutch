@@ -72,10 +72,10 @@ func (s *Server) doctorTemplate(ctx context.Context, params json.RawMessage, out
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	if p.Commit == "" || p.BuildTimeout <= 0 {
+	if p.RootCommit() == "" || p.BuildTimeout <= 0 {
 		return nil, fmt.Errorf("doctor needs a committed recipe and a build timeout")
 	}
-	proj, err := s.store.project(p.Project)
+	environment, err := s.store.environment(p.Environment)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +90,7 @@ func (s *Server) doctorTemplate(ctx context.Context, params json.RawMessage, out
 		checks = append(checks, api.Check{Area: "template", Name: name, Status: status, Detail: detail, Fix: fix})
 	}
 	if p.Recipe["verify.sh"] == nil {
-		add("verification", "warn", "no .hutch/verify.sh; project behavior is not checked", "add a deterministic .hutch/verify.sh")
+		add("verification", "warn", "no .hutch/verify.sh; environment behavior is not checked", "add a deterministic .hutch/verify.sh")
 	}
 	var first map[string]string
 	for n := 1; n <= 2; n++ {
@@ -103,7 +103,7 @@ func (s *Server) doctorTemplate(ctx context.Context, params json.RawMessage, out
 		if _, err := s.store.box(id); err == nil {
 			return nil, fmt.Errorf("diagnostic identifier collision")
 		}
-		fmt.Fprintf(stdout, "\nDiagnostic build %d of 2 (%.12s)\n", n, p.Commit)
+		fmt.Fprintf(stdout, "\nDiagnostic build %d of 2 (%.12s)\n", n, p.RootCommit())
 		buildErr := func() error {
 			defer func() {
 				cleanup, cancel := context.WithTimeout(context.Background(), cfg.Duration("doctor.cleanup_timeout"))
@@ -139,7 +139,7 @@ func (s *Server) doctorTemplate(ctx context.Context, params json.RawMessage, out
 					add("image cleanup "+id, "warn", "diagnostic image cleanup could not reach "+strings.Join(missed, ", "), "check the machine's diagnostic image directory")
 				}
 			}()
-			if _, err := s.buildBox(ctx, proj, p, id, stdout, stderr, true); err != nil {
+			if _, err := s.buildBox(ctx, environment, p, id, stdout, stderr, true); err != nil {
 				return err
 			}
 			w, err := s.workerFor(id)

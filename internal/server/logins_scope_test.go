@@ -29,7 +29,7 @@ func (s *limitServer) builtTemplateBox(t *testing.T, creds []string) {
 		err = s.store.putBox(b)
 	}
 	if err == nil {
-		err = s.store.putMeta(b.ID, boxMeta{project: limitProject, kind: api.BoxTemplate, commit: limitCommit, verified: true})
+		err = s.store.putMeta(b.ID, boxMeta{environment: limitEnvironment, kind: api.BoxTemplate, commits: map[string]string{api.RootPath: limitCommit}, verified: true})
 	}
 	if err == nil {
 		err = s.store.setBoxCredentials(b.ID, creds)
@@ -74,13 +74,13 @@ func TestGrantsNeedLoginsScope(t *testing.T) {
 		{"fork", nil, "/v1/boxes/on-default/fork", m{"name": "n1", "credentials": []string{"*"}}, "n1", all},
 		{"fork a snapshot", nil, "/v1/snapshots/on-default@1/fork", m{"name": "n1", "credentials": []string{"*"}}, "n1", all},
 		{"fork tool", nil, "hutch_fork_box", m{"box": "on-default", "name": "n1", "credentials": []string{"*"}}, "n1", all},
-		{"template box", noBox, "/v1/projects/template-box", m{"id": limitProject}, "app-template", all},
-		{"first template build", noBox, "/v1/projects/template-build", m{"id": limitProject}, "app-template", all},
-		{"template build", nil, "/v1/projects/template-build", m{"id": limitProject}, "app-template", all},
-		{"template snapshot", nil, "/v1/projects/template-snapshot", m{"id": limitProject}, "app-v2", all},
-		{"template snapshot of a build", built, "/v1/projects/template-snapshot", m{"id": limitProject}, "app-v2", all},
-		{"project with a template box", nil, "/v1/projects", m{"repo": "github.com/acme/new", "mode": "template_box"}, "new-template", all},
-		{"project with a template", nil, "/v1/projects", m{"repo": "github.com/acme/new", "mode": "build_snapshot"}, "new-v1", all},
+		{"template box", noBox, "/v1/environments/app/template-box", m{}, "app-template", all},
+		{"first template build", noBox, "/v1/environments/app/template-build", m{}, "app-template", all},
+		{"template build", nil, "/v1/environments/app/template-build", m{}, "app-template", all},
+		{"template snapshot", nil, "/v1/environments/app/template-snapshot", m{}, "app-v2", all},
+		{"template snapshot of a build", built, "/v1/environments/app/template-snapshot", m{}, "app-v2", all},
+		{"environment with a template box", nil, "/v1/environments", m{"repos": []map[string]any{{"repo": "github.com/acme/new"}}, "mode": "template_box"}, "new-template", all},
+		{"environment with a template", nil, "/v1/environments", m{"repos": []map[string]any{{"repo": "github.com/acme/new"}}, "mode": "build_snapshot"}, "new-v1", all},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newScopeServer(t)
@@ -109,8 +109,8 @@ func TestGrantsNeedLoginsScope(t *testing.T) {
 			if len(s.made) > 0 || s.grants(t) != before {
 				t.Errorf("a refused request touched %v; grants %s, were %s", s.made, s.grants(t), before)
 			}
-			if _, err := s.store.project("github.com/acme/new"); err == nil {
-				t.Error("a refused request registered the project")
+			if _, err := s.store.environment("github.com/acme/new"); err == nil {
+				t.Error("a refused request registered the environment")
 			}
 
 			if text, failed := send(s.token(t, nil, "boxes:read", "boxes:write", "exec", "run", "logins").Secret); failed || strings.Contains(text, "thread_error") {
@@ -172,15 +172,15 @@ func TestNoGrantNeedsNoLoginsScope(t *testing.T) {
 		{"run tool with a provider it has", provider, "hutch_run_agent", m{"box": "bare", "agent": "claude", "provider": "gw", "prompt": "hi"}, "bare", []string{"default:provider/gw"}},
 		{"thread without a provider", nil, "/v1/boxes/bare/threads", m{"agent": "claude"}, "bare", []string{}},
 		{"create", nil, "/v1/boxes", m{"id": "n1", "image": "ubuntu"}, "n1", []string{}},
-		{"template box that's there", nil, "/v1/projects/template-box", m{"id": limitProject}, "app-template", []string{"default:*"}},
-		{"first template build", noneNoBox, "/v1/projects/template-build", m{"id": limitProject}, "app-template", []string{}},
-		{"template build", recipe, "/v1/projects/template-build", m{"id": limitProject}, "app-template", []string{}},
-		{"template snapshot", recipe, "/v1/projects/template-snapshot", m{"id": limitProject}, "app-v2", []string{}},
+		{"template box that's there", nil, "/v1/environments/app/template-box", m{}, "app-template", []string{"default:*"}},
+		{"first template build", noneNoBox, "/v1/environments/app/template-build", m{}, "app-template", []string{}},
+		{"template build", recipe, "/v1/environments/app/template-build", m{}, "app-template", []string{}},
+		{"template snapshot", recipe, "/v1/environments/app/template-snapshot", m{}, "app-v2", []string{}},
 		{"template snapshot of a build", func(t *testing.T, s *limitServer) { s.builtTemplateBox(t, []string{}) },
-			"/v1/projects/template-snapshot", m{"id": limitProject}, "app-v2", []string{}},
-		{"project", nil, "/v1/projects", m{"repo": "github.com/acme/new"}, "", nil},
-		{"project with a template box", none, "/v1/projects", m{"repo": "github.com/acme/new", "mode": "template_box"}, "new-template", []string{}},
-		{"project with a template", none, "/v1/projects", m{"repo": "github.com/acme/new", "mode": "build_snapshot"}, "new-v1", []string{}},
+			"/v1/environments/app/template-snapshot", m{}, "app-v2", []string{}},
+		{"environment", nil, "/v1/environments", m{"repos": []m{{"repo": "github.com/acme/new"}}}, "", nil},
+		{"environment with a template box", none, "/v1/environments", m{"repos": []map[string]any{{"repo": "github.com/acme/new"}}, "mode": "template_box"}, "new-template", []string{}},
+		{"environment with a template", none, "/v1/environments", m{"repos": []map[string]any{{"repo": "github.com/acme/new"}}, "mode": "build_snapshot"}, "new-v1", []string{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newScopeServer(t)

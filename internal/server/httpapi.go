@@ -64,7 +64,7 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("GET /v1/session", s.withAuth("", s.httpSessionGet))
 	mux.HandleFunc("DELETE /v1/session", s.httpSessionDelete)
 
-	// Workers, projects, snapshots, agents.
+	// Workers, environments, snapshots, agents.
 	mux.HandleFunc("GET /v1/sizes", s.withMachineAuth("boxes:read", s.httpSizes))
 	mux.HandleFunc("GET /v1/workers", s.withMachineAuth("boxes:read", s.httpWorkers))
 	mux.HandleFunc("POST /v1/workers/enroll", s.withMachineAuth("admin", s.httpWorkerEnroll))
@@ -78,24 +78,23 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("GET /v1/tailnet", s.withMachineAuth("admin", s.httpTailnetGet))
 	mux.HandleFunc("POST /v1/tailnet", s.withMachineAuth("admin", s.httpTailnetUp))
 	mux.HandleFunc("DELETE /v1/tailnet", s.withMachineAuth("admin", s.httpTailnetDown))
-	mux.HandleFunc("GET /v1/projects", s.withAuth("boxes:read", s.httpProjects))
-	mux.HandleFunc("GET /v1/projects/repos", s.withMachineAuth("boxes:read", s.httpProjectRepos))
-	mux.HandleFunc("GET /v1/projects/branches", s.withMachineAuth("boxes:read", s.httpProjectBranches))
-	mux.HandleFunc("GET /v1/projects/recipe", s.withMachineAuth("boxes:read", s.httpProjectRecipe))
-	mux.HandleFunc("GET /v1/projects/recipe/file", s.withMachineAuth("admin", s.httpRecipeFile))
-	mux.HandleFunc("PUT /v1/projects/recipe/file", s.withMachineAuth("admin", s.httpRecipeFileSave))
-	mux.HandleFunc("POST /v1/projects", s.withMachineAuth("boxes:write", s.httpProjectCreate))
-	mux.HandleFunc("DELETE /v1/projects", s.withMachineAuth("admin", s.httpProjectDelete))
-	mux.HandleFunc("GET /v1/projects/detail", s.withAuth("boxes:read", s.httpProjectDetail))
-	mux.HandleFunc("POST /v1/projects/template-box", s.withAuth("boxes:write", s.httpProjectTemplateBox))
-	mux.HandleFunc("POST /v1/projects/template-build", s.withAuth("boxes:write", s.httpProjectTemplateBuild))
-	mux.HandleFunc("POST /v1/projects/template-snapshot", s.withAuth("boxes:write", s.httpProjectTemplateSnapshot))
-	mux.HandleFunc("DELETE /v1/projects/templates/{version}", s.withAuth("boxes:write", s.httpRemoveTemplateVersion))
-	mux.HandleFunc("POST /v1/projects/doctor", s.withAuth("admin", s.httpProjectDoctor))
-	mux.HandleFunc("GET /v1/projects/secrets", s.withAuth("admin", s.httpProjectSecretsGet))
-	mux.HandleFunc("PUT /v1/projects/secrets", s.withAuth("admin", s.httpProjectSecretsPut))
-	mux.HandleFunc("POST /v1/projects/secrets/file", s.withAuth("admin", s.httpProjectSecretUpsert))
-	mux.HandleFunc("DELETE /v1/projects/secrets/file", s.withAuth("admin", s.httpProjectSecretDelete))
+	mux.HandleFunc("GET /v1/environments", s.withAuth("boxes:read", s.httpEnvironments))
+	mux.HandleFunc("POST /v1/environments", s.withMachineAuth("boxes:write", s.httpEnvironmentCreate))
+	mux.HandleFunc("GET /v1/environments/{id}", s.withAuth("boxes:read", s.httpEnvironmentDetail))
+	mux.HandleFunc("PATCH /v1/environments/{id}", s.withMachineAuth("admin", s.httpEnvironmentUpdate))
+	mux.HandleFunc("DELETE /v1/environments/{id}", s.withMachineAuth("admin", s.httpEnvironmentDelete))
+	mux.HandleFunc("POST /v1/environments/{id}/template-box", s.withAuth("boxes:write", s.httpEnvironmentTemplateBox))
+	mux.HandleFunc("POST /v1/environments/{id}/template-build", s.withAuth("boxes:write", s.httpEnvironmentTemplateBuild))
+	mux.HandleFunc("POST /v1/environments/{id}/template-snapshot", s.withAuth("boxes:write", s.httpEnvironmentTemplateSnapshot))
+	mux.HandleFunc("DELETE /v1/environments/{id}/templates/{version}", s.withAuth("boxes:write", s.httpRemoveTemplateVersion))
+	mux.HandleFunc("POST /v1/environments/{id}/doctor", s.withAuth("admin", s.httpEnvironmentDoctor))
+	mux.HandleFunc("GET /v1/environments/{id}/secrets", s.withAuth("admin", s.httpEnvironmentSecretsGet))
+	mux.HandleFunc("PUT /v1/environments/{id}/secrets", s.withAuth("admin", s.httpEnvironmentSecretsPut))
+	mux.HandleFunc("POST /v1/environments/{id}/secrets/file", s.withAuth("admin", s.httpEnvironmentSecretUpsert))
+	mux.HandleFunc("DELETE /v1/environments/{id}/secrets/file", s.withAuth("admin", s.httpEnvironmentSecretDelete))
+	mux.HandleFunc("GET /v1/environments/{id}/recipe/file", s.withMachineAuth("admin", s.httpEnvironmentRecipeFile))
+	mux.HandleFunc("PUT /v1/environments/{id}/recipe/file", s.withMachineAuth("admin", s.httpEnvironmentRecipeFileSave))
+	mux.HandleFunc("GET /v1/environments/{id}/github", s.withMachineAuth("admin", s.httpEnvironmentGitHubList))
 	mux.HandleFunc("GET /v1/agents", s.withMachineAuth("boxes:read", s.httpListAgents))
 	mux.HandleFunc("GET /v1/models", s.withMachineAuth("boxes:read", s.httpListModels))
 	mux.HandleFunc("GET /v1/snapshots", s.withAuth("boxes:read", s.httpListSnapshots))
@@ -142,7 +141,7 @@ func (s *Server) HTTPHandler() http.Handler {
 	// Live SSE event stream.
 	mux.HandleFunc("GET /v1/events", s.withAuth("events", s.httpEvents))
 
-	// Config, bucket, garbage collection, auth health, and token management (admin only, never project-scoped).
+	// Config, bucket, garbage collection, auth health, and token management (admin only, never environment-scoped).
 	mux.HandleFunc("GET /v1/bucket", s.withMachineAuth("admin", s.httpBucketGet))
 	mux.HandleFunc("POST /v1/gc", s.withMachineAuth("admin", s.httpGC))
 	mux.HandleFunc("GET /v1/config", s.withMachineAuth("admin", s.httpConfigGet))
@@ -393,7 +392,7 @@ func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request, query bool)
 type authedHandler func(w http.ResponseWriter, r *http.Request, tok *api.APIToken)
 
 // auth wraps fn with requireAuth and a scope check; with box, the token must
-// also allow the {id} box (and its project when project-scoped).
+// also allow the {id} box (and its environment when environment-scoped).
 func (s *Server) auth(scope string, box, query bool, fn authedHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tok := s.requireAuth(w, r, query)
@@ -410,8 +409,8 @@ func (s *Server) auth(scope string, box, query bool, fn authedHandler) http.Hand
 				writeJSONError(w, http.StatusForbidden, "forbidden")
 				return
 			}
-			if tok.Project != "" {
-				if b, err := s.store.box(id); err != nil || !tok.AllowsProject(b.Project) {
+			if tok.Environment != "" {
+				if b, err := s.store.box(id); err != nil || !tok.AllowsEnvironment(b.Environment) {
 					writeJSONError(w, http.StatusForbidden, "forbidden")
 					return
 				}
@@ -427,8 +426,8 @@ func (s *Server) withAuth(scope string, fn authedHandler) http.HandlerFunc {
 
 func (s *Server) withMachineAuth(scope string, fn authedHandler) http.HandlerFunc {
 	return s.auth(scope, false, false, func(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-		if tok.Project != "" {
-			writeJSONError(w, http.StatusForbidden, "forbidden: project-scoped tokens cannot access machine endpoints")
+		if tok.Environment != "" {
+			writeJSONError(w, http.StatusForbidden, "forbidden: environment-scoped tokens cannot access machine endpoints")
 			return
 		}
 		fn(w, r, tok)
@@ -492,7 +491,7 @@ func (s *Server) listBoxesForToken(ctx context.Context, tok *api.APIToken) ([]ap
 		if b.Kind == api.BoxVersion {
 			continue
 		}
-		if tok.AllowsBox(b.ID) && tok.AllowsProject(b.Project) {
+		if tok.AllowsBox(b.ID) && tok.AllowsEnvironment(b.Environment) {
 			out = append(out, b)
 		}
 	}
@@ -525,27 +524,27 @@ func (s *Server) httpListBoxes(w http.ResponseWriter, r *http.Request, tok *api.
 }
 
 type createBoxHTTPRequest struct {
-	ID        string   `json:"id"`
-	Project   string   `json:"project"`
-	Image     string   `json:"image"`
-	Branch    string   `json:"branch"`
-	Worker    string   `json:"worker"`
-	VCPUs     int      `json:"vcpus"`
-	MemMiB    int      `json:"mem_mib"`
-	DiskBytes int64    `json:"disk_bytes"`
-	From      string   `json:"from"`
-	FromBox   string   `json:"from_box,omitempty" doc:"Start from a running project box's branch, commits, and uncommitted Git work. Selects the project template and branch."`
-	Egress    string   `json:"egress"`
-	Domains   []string `json:"domains"`
+	ID          string   `json:"id"`
+	Environment string   `json:"environment"`
+	Image       string   `json:"image"`
+	Branch      string   `json:"branch"`
+	Worker      string   `json:"worker"`
+	VCPUs       int      `json:"vcpus"`
+	MemMiB      int      `json:"mem_mib"`
+	DiskBytes   int64    `json:"disk_bytes"`
+	From        string   `json:"from"`
+	FromBox     string   `json:"from_box,omitempty" doc:"Start from a running environment box's branch, commits, and uncommitted Git work. Selects the environment template and branch."`
+	Egress      string   `json:"egress"`
+	Domains     []string `json:"domains"`
 	// Credentials are the logins the box is granted; defaults depend on the token.
 	Credentials []string `json:"credentials" doc:"Logins the box is granted, like [\"gh\"]. Unset grants none for non-admin tokens; explicit grants (including *) require logins scope. Admins and console sessions default to all (a fork keeps its source's); [] grants none, so egress deny then reaches nothing. A fork can't be granted a login its source lacks."`
 	// Profile is the credential profile the logins come from.
-	Profile string `json:"profile,omitempty" doc:"Credential profile the box's logins, API keys, providers, default agent and model come from. Empty keeps a fork's source's, else takes the project's, else its GitHub account's (the main one's without a project), else the default profile. A box takes one profile's logins, never a mix."`
+	Profile string `json:"profile,omitempty" doc:"Credential profile the box's logins, API keys, providers, default agent and model come from. Empty keeps a fork's source's, else takes the environment's, else its GitHub account's (the main one's without an environment), else the default profile. A box takes one profile's logins, never a mix."`
 	// TTL, like "1h", is how long the box lives before the lead removes it.
 	TTL string `json:"ttl" doc:"How long the box lives, like 1h or 2d. The lead removes it, running or asleep, with its snapshots, when that passes; the box's expires field says when."`
 	// Thread starts a terminal (an agent or a command) once the box exists.
 	Thread *createThreadOpts `json:"thread,omitempty"`
-	// DryRun returns the placement plan for a project box and starts nothing.
+	// DryRun returns the placement plan for an environment box and starts nothing.
 	DryRun bool `json:"dry_run,omitempty"`
 }
 
@@ -587,36 +586,36 @@ func (s *Server) authorizeFromBox(tok *api.APIToken, req createBoxHTTPRequest) (
 	if !tok.HasScope("boxes:read") || !tok.AllowsBox(req.FromBox) {
 		return http.StatusForbidden, fmt.Errorf("forbidden: this token can't reach %s", req.FromBox)
 	}
-	if tok.Project != "" {
-		if src, err := s.liveBoxSource(req.FromBox); err != nil || !tok.AllowsProject(src.Project) {
-			return http.StatusForbidden, fmt.Errorf("forbidden: %s belongs to another project", req.FromBox)
+	if tok.Environment != "" {
+		if src, err := s.liveBoxSource(req.FromBox); err != nil || !tok.AllowsEnvironment(src.Environment) {
+			return http.StatusForbidden, fmt.Errorf("forbidden: %s belongs to another environment", req.FromBox)
 		}
 	}
 	if len(tok.Boxes) > 0 {
-		return http.StatusForbidden, errors.New("forbidden: a token limited to some boxes can't start project boxes, which hold the project's secrets")
+		return http.StatusForbidden, errors.New("forbidden: a token limited to some boxes can't start environment boxes, which hold the environment's secrets")
 	}
-	if req.Project != "" || req.Branch != "" || req.Image != "" || req.From != "" {
-		return http.StatusBadRequest, errors.New("from_box selects the project and branch and can't be combined with project, branch, image, or from")
+	if req.Environment != "" || req.Branch != "" || req.Image != "" || req.From != "" {
+		return http.StatusBadRequest, errors.New("from_box selects the environment and branch and can't be combined with environment, branch, image, or from")
 	}
 	return 0, nil
 }
 
 // forkSource is the box whose grants a fork starts from: the named source, or
-// the project's newest template version. Empty when there is none to check.
+// the environment's newest template version. Empty when there is none to check.
 func (req createBoxHTTPRequest) forkSource(s *Server) string {
 	if req.From != "" {
 		return req.From
 	}
-	project := req.Project
+	environment := req.Environment
 	if req.FromBox != "" {
 		if b, err := s.liveBoxSource(req.FromBox); err == nil {
-			project = b.Project
+			environment = b.Environment
 		}
 	}
-	if project == "" {
+	if environment == "" {
 		return ""
 	}
-	if versions, err := s.store.templates(project); err == nil && len(versions) > 0 {
+	if versions, err := s.store.templates(environment); err == nil && len(versions) > 0 {
 		return versions[0].Box
 	}
 	return ""
@@ -648,7 +647,7 @@ func (s *Server) requestLogins(tok *api.APIToken, requested []string, source str
 			return []string{"*"}, 0, nil // its history is unknown, so all
 		}
 		// Without its profile: the box takes the one asked for, its source
-		// box's or its project's (grantsFor), not the one a template was built in.
+		// box's or its environment's (grantsFor), not the one a template was built in.
 		return unqualifiedGrants(had), 0, nil
 	}
 	if had != nil {
@@ -676,15 +675,15 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 		return api.Box{}, http.StatusForbidden, errors.New("forbidden")
 	}
 	// A fork copies its source's files and logins, so the token must reach the
-	// source too. A project box carries the project's secret files, which only
+	// source too. An environment box carries the environment's secret files, which only
 	// a token for every box (as admin's are) may read.
 	if req.From != "" {
 		if !tok.AllowsBox(req.From) {
 			return api.Box{}, http.StatusForbidden, fmt.Errorf("forbidden: this token can't reach %s", req.From)
 		}
-		if tok.Project != "" {
-			if src, err := s.store.box(req.From); err != nil || !tok.AllowsProject(src.Project) {
-				return api.Box{}, http.StatusForbidden, fmt.Errorf("forbidden: %s belongs to another project", req.From)
+		if tok.Environment != "" {
+			if src, err := s.store.box(req.From); err != nil || !tok.AllowsEnvironment(src.Environment) {
+				return api.Box{}, http.StatusForbidden, fmt.Errorf("forbidden: %s belongs to another environment", req.From)
 			}
 		}
 	}
@@ -693,32 +692,35 @@ func (s *Server) createBoxFromReq(ctx context.Context, tok *api.APIToken, req cr
 			return api.Box{}, status, err
 		}
 	}
-	if tok.Project != "" {
-		if req.Project != "" {
-			proj := s.resolveProjectRef(req.Project)
-			if !tok.AllowsProject(proj) {
-				return api.Box{}, http.StatusForbidden, fmt.Errorf("forbidden: token is scoped to project %s", tok.Project)
+	environment, refErr := s.resolveEnvironmentRef(req.Environment)
+	if tok.Environment != "" {
+		if req.Environment != "" {
+			if !tok.AllowsEnvironment(environment) {
+				return api.Box{}, http.StatusForbidden, fmt.Errorf("forbidden: token is scoped to environment %s", tok.Environment)
 			}
-			req.Project = proj
 		} else if req.FromBox == "" && req.From == "" {
-			return api.Box{}, http.StatusForbidden, fmt.Errorf("forbidden: token is scoped to project %s", tok.Project)
+			return api.Box{}, http.StatusForbidden, fmt.Errorf("forbidden: token is scoped to environment %s", tok.Environment)
 		}
 	}
-	if req.Project != "" && len(tok.Boxes) > 0 {
-		return api.Box{}, http.StatusForbidden, errors.New("forbidden: a token limited to some boxes can't start project boxes, which hold the project's secrets")
+	if refErr != nil {
+		return api.Box{}, 0, refErr
+	}
+	req.Environment = environment
+	if req.Environment != "" && len(tok.Boxes) > 0 {
+		return api.Box{}, http.StatusForbidden, errors.New("forbidden: a token limited to some boxes can't start environment boxes, which hold the environment's secrets")
 	}
 	egressMode, domains, err := validateEgressRequest(req.Egress, req.Domains)
 	if err != nil {
 		return api.Box{}, http.StatusBadRequest, err
 	}
-	if req.Project != "" || req.From != "" || req.FromBox != "" {
+	if req.Environment != "" || req.From != "" || req.FromBox != "" {
 		logins, status, err := s.requestLogins(tok, req.Credentials, req.forkSource(s))
 		if err != nil {
 			return api.Box{}, status, err
 		}
 		raw, err := json.Marshal(api.ForkParams{
 			ID:          id,
-			Project:     req.Project,
+			Environment: req.Environment,
 			Source:      req.From,
 			FromBox:     req.FromBox,
 			Base:        req.Branch,
@@ -832,7 +834,7 @@ func (s *Server) httpCreateBox(w http.ResponseWriter, r *http.Request, tok *api.
 // key gets its result.
 func (s *Server) createBoxIdempotent(ctx context.Context, tok *api.APIToken, key string, req createBoxHTTPRequest) (createBoxHTTPResponse, int, bool, error) {
 	kind := api.OpBoot
-	if req.Project != "" || req.From != "" || req.FromBox != "" {
+	if req.Environment != "" || req.From != "" || req.FromBox != "" {
 		kind = api.OpFork
 	}
 	return idempotentOp(ctx, s, kind, strings.TrimSpace(req.ID), func(ctx context.Context) (createBoxHTTPResponse, int, bool, error) {
@@ -1484,15 +1486,15 @@ func (s *Server) httpCreateThread(w http.ResponseWriter, r *http.Request, _ *api
 	writeJSON(w, http.StatusCreated, res)
 }
 
-func (s *Server) boxProjectAllowed(tok *api.APIToken, boxID string) bool {
-	if tok.Project == "" {
+func (s *Server) boxEnvironmentAllowed(tok *api.APIToken, boxID string) bool {
+	if tok.Environment == "" {
 		return true
 	}
 	if b, err := s.store.box(boxID); err == nil {
-		return tok.AllowsProject(b.Project)
+		return tok.AllowsEnvironment(b.Environment)
 	}
-	if proj, ok := s.events.boxProject(boxID); ok {
-		return tok.AllowsProject(proj)
+	if environment, ok := s.events.boxEnvironment(boxID); ok {
+		return tok.AllowsEnvironment(environment)
 	}
 	return false
 }
@@ -1501,24 +1503,24 @@ func (s *Server) eventAllowed(e api.Event, tok *api.APIToken) bool {
 	if !eventAllowedForToken(e, tok) {
 		return false
 	}
-	if tok.Project == "" {
+	if tok.Environment == "" {
 		return true
 	}
 	switch e.Type {
 	case api.EventBox:
-		return e.Box != nil && tok.AllowsProject(e.Box.Project)
+		return e.Box != nil && tok.AllowsEnvironment(e.Box.Environment)
 	case api.EventBoxRemoved:
-		return s.boxProjectAllowed(tok, e.ID)
+		return s.boxEnvironmentAllowed(tok, e.ID)
 	case api.EventThread:
-		return e.Thread != nil && s.boxProjectAllowed(tok, e.Thread.Box)
+		return e.Thread != nil && s.boxEnvironmentAllowed(tok, e.Thread.Box)
 	case api.EventThreadRemoved:
-		return s.boxProjectAllowed(tok, e.ID)
+		return s.boxEnvironmentAllowed(tok, e.ID)
 	case api.EventAlert:
-		return e.Thread != nil && s.boxProjectAllowed(tok, e.Thread.Box)
+		return e.Thread != nil && s.boxEnvironmentAllowed(tok, e.Thread.Box)
 	case api.EventFinished:
-		return e.Thread != nil && s.boxProjectAllowed(tok, e.Thread.Box)
+		return e.Thread != nil && s.boxEnvironmentAllowed(tok, e.Thread.Box)
 	case api.EventUsage:
-		return s.boxProjectAllowed(tok, e.ID)
+		return s.boxEnvironmentAllowed(tok, e.ID)
 	case api.EventOperation:
 		return e.Operation != nil && s.opVisibleForToken(tok, *e.Operation)
 	case api.EventMachineThreshold:
@@ -1686,20 +1688,20 @@ type tokenMCPBackend struct {
 
 func boxToMCPInfo(b api.Box) mcpserver.BoxInfo {
 	return mcpserver.BoxInfo{
-		ID:       b.ID,
-		State:    string(b.State),
-		Machine:  b.Machine,
-		Worker:   b.Worker,
-		Image:    b.Image,
-		Project:  b.Project,
-		Profile:  b.Profile,
-		GitHub:   b.GitHub,
-		Branch:   b.Branch,
-		VCPUs:    b.VCPUs,
-		MemMiB:   b.MemMiB,
-		Changes:  b.Changes,
-		Unpushed: b.Unpushed,
-		Expires:  b.Expires,
+		ID:          b.ID,
+		State:       string(b.State),
+		Machine:     b.Machine,
+		Worker:      b.Worker,
+		Image:       b.Image,
+		Environment: b.Environment,
+		Profile:     b.Profile,
+		GitHub:      b.GitHub,
+		Branch:      b.Branch,
+		VCPUs:       b.VCPUs,
+		MemMiB:      b.MemMiB,
+		Changes:     b.Changes,
+		Unpushed:    b.Unpushed,
+		Expires:     b.Expires,
 	}
 }
 
@@ -1717,8 +1719,8 @@ func (b *tokenMCPBackend) checkBox(scope, id string) error {
 	if !b.tok.AllowsBox(id) {
 		return fmt.Errorf("forbidden: token is not allowed to access box %q", id)
 	}
-	if b.tok.Project != "" {
-		if box, err := b.s.store.box(id); err != nil || !b.tok.AllowsProject(box.Project) {
+	if b.tok.Environment != "" {
+		if box, err := b.s.store.box(id); err != nil || !b.tok.AllowsEnvironment(box.Environment) {
 			return fmt.Errorf("forbidden: token is not allowed to access box %q", id)
 		}
 	}
@@ -1726,8 +1728,8 @@ func (b *tokenMCPBackend) checkBox(scope, id string) error {
 }
 
 func (b *tokenMCPBackend) checkMachine() error {
-	if b.tok.Project != "" {
-		return errors.New("forbidden: project-scoped tokens cannot access machine endpoints")
+	if b.tok.Environment != "" {
+		return errors.New("forbidden: environment-scoped tokens cannot access machine endpoints")
 	}
 	return nil
 }
@@ -1759,7 +1761,7 @@ func (b *tokenMCPBackend) ListProviders(ctx context.Context, profile string) (an
 	return b.s.providerStatus(prof)
 }
 
-func (b *tokenMCPBackend) ListMCPServers(ctx context.Context, profile, project string) (any, error) {
+func (b *tokenMCPBackend) ListMCPServers(ctx context.Context, profile, environment string) (any, error) {
 	if err := b.checkScope("admin"); err != nil {
 		return nil, err
 	}
@@ -1773,7 +1775,7 @@ func (b *tokenMCPBackend) ListMCPServers(ctx context.Context, profile, project s
 	if err := b.s.allowProfile(ctx, prof); err != nil {
 		return nil, err
 	}
-	return b.s.mcpSharedList(prof, project)
+	return b.s.mcpSharedList(prof, environment)
 }
 
 func (b *tokenMCPBackend) ListProfiles(ctx context.Context) ([]mcpserver.ProfileInfo, error) {
@@ -1915,7 +1917,7 @@ func (b *tokenMCPBackend) CreateBox(ctx context.Context, req mcpserver.CreateBox
 	}
 	hreq := createBoxHTTPRequest{
 		ID:          req.ID,
-		Project:     req.Project,
+		Environment: req.Environment,
 		Image:       req.Image,
 		Branch:      req.Branch,
 		Worker:      req.Worker,
@@ -1983,21 +1985,21 @@ func (b *tokenMCPBackend) RemoveBox(ctx context.Context, id string, force bool) 
 	return err
 }
 
-func (b *tokenMCPBackend) RemoveTemplateVersion(ctx context.Context, project string, version int, force bool) error {
+func (b *tokenMCPBackend) RemoveTemplateVersion(ctx context.Context, environment string, version int, force bool) error {
 	if err := b.checkScope("boxes:write"); err != nil {
 		return err
 	}
 	if len(b.tok.Boxes) > 0 {
 		return errors.New(templateRemovalBoxScopeError)
 	}
-	if b.tok.Project != "" {
-		proj := b.s.resolveProjectRef(project)
-		if !b.tok.AllowsProject(proj) {
-			return fmt.Errorf("forbidden: token is not allowed to access project %q", project)
+	if b.tok.Environment != "" {
+		id, err := b.s.resolveEnvironmentRef(environment)
+		if err != nil || !b.tok.AllowsEnvironment(id) {
+			return fmt.Errorf("forbidden: token is not allowed to access environment %q", environment)
 		}
-		project = proj
+		environment = id
 	}
-	return b.s.removeTemplateVersion(ctx, api.TemplateRmParams{Project: project, Version: version, Force: force})
+	return b.s.removeTemplateVersion(ctx, api.TemplateRmParams{Environment: environment, Version: version, Force: force})
 }
 
 func (b *tokenMCPBackend) ReadRecipeFile(ctx context.Context, repo, path, branch string) (any, error) {
@@ -2014,7 +2016,7 @@ func (b *tokenMCPBackend) WriteRecipeFile(ctx context.Context, req mcpserver.Wri
 	return b.s.saveRecipeFile(ctx, recipeFileHTTPRequest{Repo: req.Repo, Path: req.Path, Text: req.Text, SHA: req.SHA, Branch: req.Branch, Direct: req.Direct})
 }
 
-// checkRecipe allows what /v1/projects/recipe/file does: an admin token for the
+// checkRecipe allows what /v1/github/recipe/file does: an admin token for the
 // whole machine, since it acts as the operator's GitHub account.
 func (b *tokenMCPBackend) checkRecipe() error {
 	if err := b.checkScope("admin"); err != nil {

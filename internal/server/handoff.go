@@ -106,7 +106,7 @@ echo "$branch $base"`, "sh", p.Branch, p.Commit, box}}, &out, stderr); err != ni
 	return branch, base, s.store.setBoxGit(box, branch, base)
 }
 
-// extractFiles unpacks a delta's tar into /workspace: a directory outside a project.
+// extractFiles unpacks a delta's tar into /workspace: a directory outside an environment.
 func (s *Server) extractFiles(ctx context.Context, w *workerConn, box string, d *api.Delta, stderr io.Writer) error {
 	if err := s.writeDelta(ctx, w, box, d); err != nil {
 		return err

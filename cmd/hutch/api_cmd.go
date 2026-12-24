@@ -56,12 +56,12 @@ func apiCommands() *cobra.Command {
 	}
 
 	var (
-		createScopes   []string
-		createBoxes    []string
-		createProject  string
-		createProfiles []string
-		createTTL      string
-		createJSON     bool
+		createScopes      []string
+		createBoxes       []string
+		createEnvironment string
+		createProfiles    []string
+		createTTL         string
+		createJSON        bool
 	)
 	tokenCreateCmd := &cobra.Command{
 		Use:   "create <name>",
@@ -70,12 +70,12 @@ func apiCommands() *cobra.Command {
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			var res api.TokenCreateResult
 			err := rpc.Call(ctx, sess, api.TokenCreate, api.TokenCreateParams{
-				Name:     args[0],
-				Scopes:   createScopes,
-				Boxes:    createBoxes,
-				Project:  createProject,
-				Profiles: createProfiles,
-				TTL:      createTTL,
+				Name:        args[0],
+				Scopes:      createScopes,
+				Boxes:       createBoxes,
+				Environment: createEnvironment,
+				Profiles:    createProfiles,
+				TTL:         createTTL,
 			}, &res)
 			if err != nil {
 				return err
@@ -86,10 +86,10 @@ func apiCommands() *cobra.Command {
 			fmt.Printf("Created token %s (%s)\n", res.Token.Name, res.Token.ID)
 			fmt.Printf("  Secret:  %s\n", res.Secret)
 			fmt.Printf("  Scopes:  %s\n", strings.Join(res.Token.Scopes, ", "))
-			if res.Token.Project != "" {
-				fmt.Printf("  Project: %s\n", res.Token.Project)
+			if res.Token.Environment != "" {
+				fmt.Printf("  Environment: %s\n", res.Token.Environment)
 			} else {
-				fmt.Println("  Project: all")
+				fmt.Println("  Environment: all")
 			}
 			if len(res.Token.Boxes) > 0 {
 				fmt.Printf("  Boxes:   %s\n", strings.Join(res.Token.Boxes, ", "))
@@ -106,7 +106,7 @@ func apiCommands() *cobra.Command {
 	}
 	tokenCreateCmd.Flags().StringSliceVar(&createScopes, "scopes", []string{"admin"}, "comma-separated scopes: admin, boxes:read, boxes:write, exec, run, events, logins")
 	tokenCreateCmd.Flags().StringSliceVar(&createBoxes, "boxes", nil, "optional box ID allowlist (default: all boxes)")
-	tokenCreateCmd.Flags().StringVar(&createProject, "project", "", "optional project slug or repo (default: all projects)")
+	tokenCreateCmd.Flags().StringVar(&createEnvironment, "env", "", "optional environment slug or repo (default: all environments)")
 	tokenCreateCmd.Flags().StringSliceVar(&createProfiles, "profiles", nil, "optional credential profiles whose logins it may give boxes; not for admin tokens (default: all profiles)")
 	tokenCreateCmd.Flags().StringVar(&createTTL, "ttl", "", "optional expiration duration, like 24h or 720h")
 	tokenCreateCmd.Flags().BoolVar(&createJSON, "json", false, "print as JSON")
@@ -132,11 +132,11 @@ func apiCommands() *cobra.Command {
 				fmt.Println("No API tokens configured. Create one with: hutch api token create <name>")
 				return nil
 			}
-			return writeTable("ID\tNAME\tSCOPES\tPROJECT\tBOXES\tPROFILES\tEXPIRES\tLAST USED", func(w io.Writer) {
+			return writeTable("ID\tNAME\tSCOPES\tENVIRONMENT\tBOXES\tPROFILES\tEXPIRES\tLAST USED", func(w io.Writer) {
 				for _, t := range tokens {
-					project := "*"
-					if t.Project != "" {
-						project = t.Project
+					environment := "*"
+					if t.Environment != "" {
+						environment = t.Environment
 					}
 					boxes := "*"
 					if len(t.Boxes) > 0 {
@@ -155,7 +155,7 @@ func apiCommands() *cobra.Command {
 						lastUsed = ago(*t.LastUsed)
 					}
 					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-						t.ID, t.Name, strings.Join(t.Scopes, ","), project, boxes, tokenProfiles(t.Profiles, "*", ","), exp, lastUsed)
+						t.ID, t.Name, strings.Join(t.Scopes, ","), environment, boxes, tokenProfiles(t.Profiles, "*", ","), exp, lastUsed)
 				}
 			})
 		}),

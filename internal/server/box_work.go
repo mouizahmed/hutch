@@ -17,8 +17,8 @@ func (s *Server) liveBoxSource(id string) (api.Box, error) {
 	if err != nil {
 		return api.Box{}, err
 	}
-	if box.Kind != api.BoxWork || box.Project == "" {
-		return api.Box{}, rpc.Errorf(rpc.Invalid, "%s is not a project box", id)
+	if box.Kind != api.BoxWork || box.Environment == "" {
+		return api.Box{}, rpc.Errorf(rpc.Invalid, "%s is not an environment box", id)
 	}
 	if box.State != api.BoxRunning {
 		return api.Box{}, rpc.Errorf(rpc.Conflict, "%s must be running to copy its Git work", id)

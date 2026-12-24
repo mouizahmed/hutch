@@ -1,5 +1,5 @@
 // Package setupprompt renders the prompt that walks an agent through writing a
-// project's .hutch/ recipe. hutch init writes it to the checkout and the server
+// environment's .hutch/ recipe. hutch init writes it to the checkout and the server
 // writes it into the template box it boots for the console.
 package setupprompt
 
@@ -17,7 +17,7 @@ var text string
 // Path is where the prompt lives, relative to the repository root.
 const Path = ".hutch/SETUP_PROMPT.md"
 
-// Render fills the prompt in for the project with this slug. inBox is for an
+// Render fills the prompt in for the environment with this slug. inBox is for an
 // agent running inside the template box, which works there directly instead of
 // through hutch exec.
 func Render(slug string, inBox bool) (string, error) {

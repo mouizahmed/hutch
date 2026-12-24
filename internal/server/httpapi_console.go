@@ -851,19 +851,19 @@ func boxSnapshotView(b api.Box) api.Snapshot {
 		workerName = b.Worker
 	}
 	return api.Snapshot{
-		ID:         id,
-		Kind:       kind,
-		Box:        b.ID,
-		Project:    b.Project,
-		Generation: b.Generation,
-		Branch:     b.Branch,
-		Created:    b.Created,
-		Class:      b.Class,
-		Worker:     workerName,
-		Local:      b.Worker != "",
-		Bucket:     bucketState,
-		VCPUs:      b.VCPUs,
-		MemMiB:     b.MemMiB,
+		ID:          id,
+		Kind:        kind,
+		Box:         b.ID,
+		Environment: b.Environment,
+		Generation:  b.Generation,
+		Branch:      b.Branch,
+		Created:     b.Created,
+		Class:       b.Class,
+		Worker:      workerName,
+		Local:       b.Worker != "",
+		Bucket:      bucketState,
+		VCPUs:       b.VCPUs,
+		MemMiB:      b.MemMiB,
 	}
 }
 
@@ -888,7 +888,7 @@ func (s *Server) httpSnapshotBox(w http.ResponseWriter, r *http.Request, _ *api.
 		writeErr(w, err)
 		return
 	}
-	updated.Worker, updated.Project = wk.id, userProject(updated.Project)
+	updated.Worker, updated.Environment = wk.id, userEnvironment(updated.Environment)
 	_ = s.store.putBox(updated)
 	writeJSON(w, http.StatusCreated, boxSnapshotView(updated))
 }
@@ -901,12 +901,12 @@ func (s *Server) httpListSnapshots(w http.ResponseWriter, r *http.Request, tok *
 	}
 	boxFilter := strings.TrimSpace(r.URL.Query().Get("box"))
 	kindFilter := strings.TrimSpace(r.URL.Query().Get("kind"))
-	projectFilter := strings.TrimSpace(r.URL.Query().Get("project"))
+	environmentFilter := s.environmentRefOr(r.URL.Query().Get("environment"))
 
 	boxes := res.([]api.Box)
 	out := make([]api.Snapshot, 0)
 	for _, b := range boxes {
-		if !tok.AllowsBox(b.ID) || !tok.AllowsProject(b.Project) {
+		if !tok.AllowsBox(b.ID) || !tok.AllowsEnvironment(b.Environment) {
 			continue
 		}
 		if b.Kind == api.BoxTemplate || b.Kind == api.BoxDefault {
@@ -922,7 +922,7 @@ func (s *Server) httpListSnapshots(w http.ResponseWriter, r *http.Request, tok *
 		if kindFilter != "" && snap.Kind != kindFilter {
 			continue
 		}
-		if projectFilter != "" && snap.Project != projectFilter {
+		if environmentFilter != "" && snap.Environment != environmentFilter {
 			continue
 		}
 		out = append(out, snap)
@@ -944,8 +944,8 @@ func (s *Server) httpForkSnapshot(w http.ResponseWriter, r *http.Request, tok *a
 		writeJSONErrorCode(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
-	if tok.Project != "" {
-		if b, err := s.store.box(boxID); err != nil || !tok.AllowsProject(b.Project) {
+	if tok.Environment != "" {
+		if b, err := s.store.box(boxID); err != nil || !tok.AllowsEnvironment(b.Environment) {
 			writeJSONErrorCode(w, http.StatusForbidden, "forbidden", "forbidden")
 			return
 		}
@@ -968,8 +968,8 @@ func (s *Server) httpRestoreSnapshot(w http.ResponseWriter, r *http.Request, tok
 		writeJSONErrorCode(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
-	if tok.Project != "" {
-		if b, err := s.store.box(boxID); err != nil || !tok.AllowsProject(b.Project) {
+	if tok.Environment != "" {
+		if b, err := s.store.box(boxID); err != nil || !tok.AllowsEnvironment(b.Environment) {
 			writeJSONErrorCode(w, http.StatusForbidden, "forbidden", "forbidden")
 			return
 		}

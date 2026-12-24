@@ -67,8 +67,8 @@ export function MCPServersCards({ profile }: { profile: string }) {
   const [url, setUrl] = useState("");
   const [command, setCommand] = useState("");
   const [args, setArgs] = useState("");
-  const [project, setProject] = useState("");
-  const [projects, setProjects] = useState<Array<{ id: string; slug: string }>>([]);
+  const [environment, setEnvironment] = useState("");
+  const [environments, setEnvironments] = useState<Array<{ id: string; slug: string }>>([]);
   const [secretsText, setSecretsText] = useState("");
   const [keyHostsText, setKeyHostsText] = useState("");
   const [keyHeadersText, setKeyHeadersText] = useState("");
@@ -84,7 +84,7 @@ export function MCPServersCards({ profile }: { profile: string }) {
     setUrl(s?.url ?? "");
     setCommand(s?.command ?? "");
     setArgs(joinArgs(s?.args ?? []));
-    setProject(s?.project ?? "");
+    setEnvironment(s?.environment ?? "");
     // Secrets are write-only: list the saved names, and a blank value keeps the saved one.
     setSecretsText([...(s?.header_names ?? []), ...(s?.env_names ?? [])].map((n) => `${n}=`).join("\n"));
     setKeyHostsText((s?.key_hosts ?? []).join(", "));
@@ -114,13 +114,13 @@ export function MCPServersCards({ profile }: { profile: string }) {
 
   useEffect(() => {
     if (!adding) return;
-    api.listProjects().then(
+    api.listEnvironments().then(
       (ps) => {
-        setProjects(ps.sort((a, b) => a.slug.localeCompare(b.slug)));
-        // Servers saved before projects were resolved to IDs hold a slug.
-        setProject((cur) => ps.find((p) => p.slug === cur)?.id ?? cur);
+        setEnvironments(ps.sort((a, b) => a.slug.localeCompare(b.slug)));
+        // Servers saved before environments were resolved to IDs hold a slug.
+        setEnvironment((cur) => ps.find((p) => p.slug === cur)?.id ?? cur);
       },
-      () => setProjects([]),
+      () => setEnvironments([]),
     );
   }, [adding]);
 
@@ -187,7 +187,7 @@ export function MCPServersCards({ profile }: { profile: string }) {
     setError(null);
     try {
       const body: Parameters<typeof api.putMCPServer>[1] = { transport, profile };
-      if (project.trim()) body.project = project.trim();
+      if (environment.trim()) body.environment = environment.trim();
       // An edit always sends the lists, so removing a line removes it from the server.
       const secrets = parseLines(secretsText) ?? (editing ? {} : undefined);
       if (transport === "stdio") {
@@ -364,12 +364,12 @@ export function MCPServersCards({ profile }: { profile: string }) {
               </label>
             )}
             <label className="space-y-1 text-ui-meta text-ink-2 sm:col-span-2">
-              <span>Project</span>
+              <span>Environment</span>
               <PixelSelect
-                ariaLabel="Project"
-                value={project}
-                onChange={setProject}
-                options={[{ value: "", label: "All projects" }, ...projects.map((p) => ({ value: p.id, label: p.slug }))]}
+                ariaLabel="Environment"
+                value={environment}
+                onChange={setEnvironment}
+                options={[{ value: "", label: "All environments" }, ...environments.map((p) => ({ value: p.id, label: p.slug }))]}
               />
             </label>
             <label className="space-y-1 text-ui-meta text-ink-2 sm:col-span-2">
@@ -442,9 +442,9 @@ export function MCPServersCards({ profile }: { profile: string }) {
                       <span className="rounded-[2px] border border-line-2 bg-bg px-1.5 py-0.5 font-mono text-ui-meta text-ink-2">
                         {s.transport}
                       </span>
-                      {s.project && (
+                      {s.environment && (
                         <span className="rounded-[2px] border border-line-2 bg-bg px-1.5 py-0.5 font-mono text-ui-meta text-ink-2">
-                          {s.project}
+                          {environments.find((p) => p.id === s.environment)?.slug ?? s.environment}
                         </span>
                       )}
                       {s.sign_in && (

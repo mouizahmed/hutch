@@ -10,7 +10,7 @@ import (
 )
 
 // MaxFrame bounds frames from guests, which are untrusted. MaxRPCFrame bounds calls
-// between the CLI, server, and workers, which carry user layers and project secrets.
+// between the CLI, server, and workers, which carry user layers and environment secrets.
 const (
 	MaxFrame    = 4 << 20
 	MaxRPCFrame = 64 << 20

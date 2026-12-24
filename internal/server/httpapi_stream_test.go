@@ -68,7 +68,7 @@ func TestHTTPAttachWebSocketAndPortPreviewProxy(t *testing.T) {
 	)
 
 	mux := rpc.Mux{
-		// A box without a project is a fork of the default template.
+		// A box without an environment is a fork of the default template.
 		api.BoxFork: func(_ context.Context, raw json.RawMessage, _ *rpc.Out) (any, error) {
 			var p api.ForkParams
 			_ = json.Unmarshal(raw, &p)

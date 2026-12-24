@@ -90,23 +90,23 @@ type Box struct {
 
 // CreateBoxRequest specifies parameters for POST /v1/boxes.
 type CreateBoxRequest struct {
-	ID        string   `json:"id,omitempty"`
-	Project   string   `json:"project,omitempty"`
-	Image     string   `json:"image,omitempty"`
-	Branch    string   `json:"branch,omitempty"`
-	Worker    string   `json:"worker,omitempty"`
-	VCPUs     int      `json:"vcpus,omitempty"`
-	MemMiB    int      `json:"mem_mib,omitempty"`
-	DiskBytes int64    `json:"disk_bytes,omitempty"`
-	From      string   `json:"from,omitempty"`
-	FromBox   string   `json:"from_box,omitempty"`
-	Egress    string   `json:"egress,omitempty"`
-	Domains   []string `json:"domains,omitempty"`
+	ID          string   `json:"id,omitempty"`
+	Environment string   `json:"environment,omitempty"`
+	Image       string   `json:"image,omitempty"`
+	Branch      string   `json:"branch,omitempty"`
+	Worker      string   `json:"worker,omitempty"`
+	VCPUs       int      `json:"vcpus,omitempty"`
+	MemMiB      int      `json:"mem_mib,omitempty"`
+	DiskBytes   int64    `json:"disk_bytes,omitempty"`
+	From        string   `json:"from,omitempty"`
+	FromBox     string   `json:"from_box,omitempty"`
+	Egress      string   `json:"egress,omitempty"`
+	Domains     []string `json:"domains,omitempty"`
 	// Credentials are the logins to grant: nil grants all (a fork keeps its
 	// source's), an empty list none.
 	Credentials []string `json:"credentials"`
 	// Profile is the credential profile they come from: empty keeps a fork
-	// source's, else takes the project's, else the default profile.
+	// source's, else takes the environment's, else the default profile.
 	Profile string `json:"profile,omitempty"`
 }
 

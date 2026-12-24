@@ -38,11 +38,12 @@ import {
   api,
   type Box,
   type DoctorCheck,
-  type ProjectGitHubAccount,
+  type EnvironmentGitHubAccount,
   type GitHubRepo,
   type OpStreamEvent,
-  type Project,
-  type ProjectDetail,
+  type Environment,
+  type EnvironmentDetail,
+  rootRepo,
   errText,
 } from "../lib/api";
 import { DataTable } from "./DataTable";
@@ -286,10 +287,10 @@ const SETUP_MODES = [
     label: "Boot template box",
     desc: "Register and clone into <slug>-template so you can open Console to customize .hutch/ before snapshotting.",
   },
-  { value: "register", label: "Register only", desc: "Add the project record without booting a VM yet." },
+  { value: "register", label: "Register only", desc: "Add the environment record without booting a VM yet." },
 ] as const;
 
-export function AddProjectModal({
+export function AddEnvironmentModal({
   onClose,
   onStartCreate,
 }: {
@@ -304,7 +305,7 @@ export function AddProjectModal({
     image?: string | undefined;
     profile?: string | undefined;
     github?: string | undefined;
-    /** A file sealed into the project before anything is built. */
+    /** A file sealed into the environment before anything is built. */
     secret?: { path: string; text: string } | undefined;
     /** The setup script, committed to a branch the first build uses. */
     setup?: string | undefined;
@@ -314,7 +315,7 @@ export function AddProjectModal({
   // The GitHub account the repository was picked from; "" for a pasted URL,
   // which hutchd links to one that can push.
   const [account, setAccount] = useState("");
-  // The project's own credential profile; "" takes its GitHub account's, else
+  // The environment's own credential profile; "" takes its GitHub account's, else
   // the default one.
   const [profile, setProfile] = useState("");
   const profiles = useProfiles();
@@ -382,7 +383,7 @@ export function AddProjectModal({
   }, [checkable, normalized, ref, account, recipeKey]);
   const found = checkable && recipe?.key === recipeKey ? recipe : null;
   const noRecipe = !!found?.checked && found.files.length === 0;
-  // Without a recipe a build installs nothing of the project's, so an agent
+  // Without a recipe a build installs nothing of the environment's, so an agent
   // writing one comes first, unless a mode was chosen by hand.
   const hasScript = !!found?.files.includes(SETUP_SCRIPT);
   // In a template box the agent writes the script, so none is taken here.
@@ -450,7 +451,7 @@ export function AddProjectModal({
     >
       <div className="max-h-[90dvh] w-full max-w-[600px] overflow-y-auto rounded-[2px] border border-line-2 bg-surface">
         <div className="ui-card-header">
-          <h2 className="text-ui-section font-medium text-ink">Add project</h2>
+          <h2 className="text-ui-section font-medium text-ink">Add environment</h2>
           <button
             type="button"
             disabled={busy}
@@ -629,7 +630,7 @@ export function AddProjectModal({
               />
               {normalized && (
                 <div className="mt-1.5 font-mono text-ui-meta text-ink-3">
-                  Project ID: <span className="text-ink-2">{normalized}</span>
+                  Environment ID: <span className="text-ink-2">{normalized}</span>
                 </div>
               )}
               {ghConnected && !account && (
@@ -677,7 +678,7 @@ export function AddProjectModal({
                       : mode === "template_box"
                         ? "No .hutch/ recipe: your default agent will write one in the box."
                         : mode === "build_snapshot"
-                          ? "No .hutch/ recipe: the project's dependencies won't be installed."
+                          ? "No .hutch/ recipe: the environment's dependencies won't be installed."
                           : "No .hutch/ recipe."}
               </p>
             )}
@@ -837,7 +838,7 @@ export function AddProjectModal({
               {busy
                 ? "Starting..."
                 : mode === "register"
-                  ? "Register project"
+                  ? "Register environment"
                   : mode === "template_box"
                     ? "Register & boot template"
                     : "Register, build & snapshot"}
@@ -849,21 +850,21 @@ export function AddProjectModal({
   );
 }
 
-export function ProjectsPage({
+export function EnvironmentsPage({
   loaded,
-  projects,
+  environments,
   boxes,
-  onAddProject,
-  onOpenProject,
-  onNewBoxForProject,
+  onAddEnvironment,
+  onOpenEnvironment,
+  onNewBoxForEnvironment,
 }: {
   /** The first fleet load has come back; until then the list is a skeleton. */
   loaded: boolean;
-  projects: Project[];
+  environments: Environment[];
   boxes: Box[];
-  onAddProject: () => void;
-  onOpenProject: (projectId: string) => void;
-  onNewBoxForProject: (projectId: string) => void;
+  onAddEnvironment: () => void;
+  onOpenEnvironment: (environmentId: string) => void;
+  onNewBoxForEnvironment: (environmentId: string) => void;
 }) {
   const profiles = useProfiles();
   const [profileFilter, setProfileFilter] = useState("");
@@ -872,16 +873,16 @@ export function ProjectsPage({
   // A filter whose profile was deleted or renamed shows everything.
   const filter = showProfiles && profiles.some((p) => p.name === profileFilter) ? profileFilter : "";
   const [githubFilter, setGitHubFilter] = useState("");
-  const accounts = [...new Set(projects.flatMap((p) => (p.github ? [p.github] : [])))].sort();
-  // A filter whose account no project uses any more shows everything.
-  // "-" is the projects with no account; a GitHub login can't start with a hyphen.
+  const accounts = [...new Set(environments.flatMap((p) => (p.github ? [p.github] : [])))].sort();
+  // A filter whose account no environment uses any more shows everything.
+  // "-" is the environments with no account; a GitHub login can't start with a hyphen.
   const github = githubFilter === "-" || accounts.includes(githubFilter) ? githubFilter : "";
-  const shown = projects.filter((p) => (!filter || p.box_profile === filter) && (!github || (p.github || "-") === github));
+  const shown = environments.filter((p) => (!filter || p.box_profile === filter) && (!github || (p.github || "-") === github));
   return (
     <div className="w-full">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-ui-title font-medium tracking-[-0.01em]">Projects</h1>
+          <h1 className="text-ui-title font-medium tracking-[-0.01em]">Environments</h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {accounts.length > 0 && (
@@ -909,19 +910,19 @@ export function ProjectsPage({
           )}
           <button
             type="button"
-            onClick={onAddProject}
+            onClick={onAddEnvironment}
             className="inline-flex ui-button-primary items-center gap-2 border border-cta px-4"
           >
             <Plus className="h-4 w-4" />
-            Add project
+            Add environment
           </button>
         </div>
       </div>
 
       <DataTable
         columns={[
-          { header: "Project" },
-          { header: "Slug" },
+          { header: "Environment" },
+          { header: "Repository" },
           { header: "GitHub" },
         ...(showProfiles ? [{ header: "Profile" }] : []),
           { header: "Template" },
@@ -931,33 +932,33 @@ export function ProjectsPage({
         ]}
         loading={!loaded}
         empty={
-        projects.length === 0 ? (
+        environments.length === 0 ? (
         <>
-        No projects registered yet. Click{" "}
-        <button type="button" onClick={onAddProject} className="text-ink underline underline-offset-4">
-        Add project
+        No environments registered yet. Click{" "}
+        <button type="button" onClick={onAddEnvironment} className="text-ink underline underline-offset-4">
+        Add environment
         </button>{" "}
         or run <span className="font-mono">hutch init</span> inside a repo.
         </>
         ) : shown.length === 0 ? (
-        <>No projects match these filters.</>
+        <>No environments match these filters.</>
         ) : null
         }
       >
         {shown.map((p) => {
           const count =
             p.active_boxes ??
-            boxes.filter((b) => b.project === p.id && b.kind !== "version" && b.kind !== "template")
+            boxes.filter((b) => b.environment === p.id && b.kind !== "version" && b.kind !== "template")
               .length;
           const hasTemplate = (p.latest_version ?? 0) > 0;
           return (
             <tr
               key={p.id}
-              onClick={() => onOpenProject(p.id)}
+              onClick={() => onOpenEnvironment(p.id)}
               className="cursor-pointer hover:bg-surface-2"
             >
-              <td className="font-mono font-medium text-ink">{p.id}</td>
-              <td className="font-mono text-ui-body text-ink-2">{p.slug}</td>
+              <td className="font-mono font-medium text-ink">{p.name || p.slug}</td>
+              <td className="font-mono text-ui-body text-ink-2">{rootRepo(p) || "—"}</td>
               <td className="font-mono text-ui-body whitespace-nowrap text-ink-2">{p.github || "—"}</td>
               {showProfiles && (
                 <td className="font-mono text-ui-meta">
@@ -999,7 +1000,7 @@ export function ProjectsPage({
                   {hasTemplate ? (
                     <button
                       type="button"
-                      onClick={() => onNewBoxForProject(p.id)}
+                      onClick={() => onNewBoxForEnvironment(p.id)}
                       className="inline-flex ui-button-secondary items-center gap-1 px-4"
                     >
                       <Plus className="h-4 w-4" />
@@ -1008,7 +1009,7 @@ export function ProjectsPage({
                   ) : (
                     <button
                       type="button"
-                      onClick={() => onOpenProject(p.id)}
+                      onClick={() => onOpenEnvironment(p.id)}
                       className="inline-flex ui-button-secondary items-center gap-1 px-4"
                     >
                       <SettingsCog className="h-4 w-4" />
@@ -1026,41 +1027,41 @@ export function ProjectsPage({
 }
 
 /**
- * ProjectGitHubCard shows and changes the GitHub account a project's boxes use.
+ * EnvironmentGitHubCard shows and changes the GitHub account an environment's boxes use.
  */
-function ProjectGitHubCard({
-  project,
+function EnvironmentGitHubCard({
+  environment,
   refreshSeq,
   onChanged,
   onNotify,
 }: {
-  project: Project;
+  environment: Environment;
   refreshSeq: number;
   onChanged: () => Promise<void>;
   onNotify: (msg: string) => void;
 }) {
-  const [accounts, setAccounts] = useState<ProjectGitHubAccount[] | null>(null);
+  const [accounts, setAccounts] = useState<EnvironmentGitHubAccount[] | null>(null);
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     let live = true;
-    api.projectGitHubAccounts(project.id).then(
+    api.environmentGitHubAccounts(environment.id).then(
       (res) => live && setAccounts(res.accounts),
       () => live && setAccounts([]),
     );
     return () => {
       live = false;
     };
-  }, [project.id, refreshSeq]);
+  }, [environment.id, refreshSeq]);
   // Those that can see the repository, and the one it has.
-  const usable = (accounts ?? []).filter((a) => a.access !== "none" || a.login === project.github);
-  const current = accounts?.find((a) => a.login === project.github);
+  const usable = (accounts ?? []).filter((a) => a.access !== "none" || a.login === environment.github);
+  const current = accounts?.find((a) => a.login === environment.github);
 
   const change = async (next: string) => {
-    if (saving || next === (project.github ?? "")) return;
+    if (saving || next === (environment.github ?? "")) return;
     setSaving(true);
     try {
-      await api.setProjectGitHub(project.id, next);
-      onNotify(next ? `${project.slug} uses the GitHub account ${next}` : `${project.slug} has no GitHub account`);
+      await api.setEnvironmentGitHub(environment.id, next);
+      onNotify(next ? `${environment.slug} uses the GitHub account ${next}` : `${environment.slug} has no GitHub account`);
       await onChanged();
     } catch (e) {
       onNotify(errText(e));
@@ -1076,7 +1077,7 @@ function ProjectGitHubCard({
         <p className="mt-1 text-ui-meta text-ink-3">
           Its boxes clone, push and commit as this account. Running boxes switch at once, sleeping ones when they wake.
         </p>
-        {!project.github && (
+        {!environment.github && (
           <p className="mt-1 text-ui-meta text-warn">
             Without one, its boxes can&apos;t push or clone private repositories.
           </p>
@@ -1090,12 +1091,12 @@ function ProjectGitHubCard({
       <div className="w-[280px] max-w-full">
         <PixelSelect
           ariaLabel="GitHub account"
-          value={project.github ?? ""}
+          value={environment.github ?? ""}
           onChange={(v) => void change(v)}
           options={[
             { value: "", label: accounts?.length === 0 ? "None signed in" : "None" },
             // Until they load, the one it has.
-            ...(accounts === null && project.github ? [{ value: project.github, label: project.github }] : []),
+            ...(accounts === null && environment.github ? [{ value: environment.github, label: environment.github }] : []),
             ...usable.map((a) => ({
               value: a.login,
               label: `${a.login}${a.main ? " ★" : ""}${a.access === "read" ? " (read only)" : ""}`,
@@ -1108,16 +1109,16 @@ function ProjectGitHubCard({
 }
 
 /**
- * ProjectProfileCard shows and changes the credential profile a project's
+ * EnvironmentProfileCard shows and changes the credential profile an environment's
  * boxes take. It's hidden while there is only one profile to take.
  */
-function ProjectProfileCard({
-  project,
+function EnvironmentProfileCard({
+  environment,
   refreshSeq,
   onChanged,
   onNotify,
 }: {
-  project: Project;
+  environment: Environment;
   refreshSeq: number;
   onChanged: () => Promise<void>;
   onNotify: (msg: string) => void;
@@ -1127,11 +1128,11 @@ function ProjectProfileCard({
   if (profiles.length <= 1) return null;
 
   const change = async (next: string) => {
-    if (saving || next === (project.profile ?? "")) return;
+    if (saving || next === (environment.profile ?? "")) return;
     setSaving(true);
     try {
-      await api.setProjectProfile(project.id, next);
-      onNotify(next ? `${project.slug} takes the profile ${next}` : `${project.slug} has no profile of its own`);
+      await api.setEnvironmentProfile(environment.id, next);
+      onNotify(next ? `${environment.slug} takes the profile ${next}` : `${environment.slug} has no profile of its own`);
       await onChanged();
     } catch (e) {
       onNotify(errText(e));
@@ -1147,17 +1148,17 @@ function ProjectProfileCard({
         <p className="mt-1 text-ui-meta text-ink-3">
           New boxes and template builds take this profile&apos;s logins. Existing boxes keep theirs.
         </p>
-        {!project.profile && (
+        {!environment.profile && (
           <p className="mt-1 text-ui-meta text-ink-3">
-            They take {project.box_profile},{" "}
-            {project.profile_from === "github" ? `from its GitHub account ${project.github}` : "the default"}.
+            They take {environment.box_profile},{" "}
+            {environment.profile_from === "github" ? `from its GitHub account ${environment.github}` : "the default"}.
           </p>
         )}
       </div>
       <div className="w-[280px] max-w-full">
         <PixelSelect
           ariaLabel="Credential profile"
-          value={project.profile ?? ""}
+          value={environment.profile ?? ""}
           onChange={(v) => void change(v)}
           options={[
             { value: "", label: "None of its own" },
@@ -1173,23 +1174,23 @@ function ProjectProfileCard({
 const refLabel = (ref: string) =>
   !ref || ref === "remote" ? "default branch" : ref === "head" ? "template box's commit" : ref;
 
-export function ProjectDetailPage({
-  projectId,
+export function EnvironmentDetailPage({
+  environmentId,
   onBack,
   onOpenBox,
   onOpenBoxConsole,
-  onNewBoxForProject,
+  onNewBoxForEnvironment,
   onRunOperation,
   onDeleted,
-  onProjectChanged,
+  onEnvironmentChanged,
   onNotify,
   refreshSeq,
 }: {
-  projectId: string;
+  environmentId: string;
   onBack: () => void;
   onOpenBox: (boxId: string) => void;
   onOpenBoxConsole: (box: Box) => void;
-  onNewBoxForProject: (projectId: string) => void;
+  onNewBoxForEnvironment: (environmentId: string) => void;
   onRunOperation: (
     title: string,
     subtitle: string,
@@ -1198,12 +1199,12 @@ export function ProjectDetailPage({
     opts?: { onDone?: ((ev: OpStreamEvent) => void) | undefined},
   ) => void;
   onDeleted: () => void;
-  /** The project's settings changed: reload the projects list. */
-  onProjectChanged: () => void;
+  /** The environment's settings changed: reload the environments list. */
+  onEnvironmentChanged: () => void;
   onNotify: (msg: string) => void;
   refreshSeq: number;
 }) {
-  const [detail, setDetail] = useState<ProjectDetail | null>(null);
+  const [detail, setDetail] = useState<EnvironmentDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refTarget, setRefTarget] = useState<"remote" | "head" | "custom">("remote");
@@ -1224,14 +1225,14 @@ export function ProjectDetailPage({
     setLoading(true);
     setError(null);
     try {
-      const d = await api.getProjectDetail(projectId);
+      const d = await api.getEnvironmentDetail(environmentId);
       setDetail(d);
     } catch (e) {
       setError(errText(e));
     } finally {
       setLoading(false);
     }
-  }, [projectId]);
+  }, [environmentId]);
 
   useEffect(() => {
     void load();
@@ -1239,6 +1240,8 @@ export function ProjectDetailPage({
 
   const effectiveRef =
     refTarget === "remote" ? "remote" : refTarget === "head" ? "head" : customRef.trim();
+  const label = detail?.environment.slug ?? environmentId;
+  const endpoint = `/v1/environments/${encodeURIComponent(environmentId)}`;
 
   const handleOpenTemplateShell = () => {
     if (detail?.template_box && detail.template_box.state === "running") {
@@ -1247,9 +1250,9 @@ export function ProjectDetailPage({
     }
     onRunOperation(
       "Boot template box",
-      projectId,
-      "/v1/projects/template-box",
-      { id: projectId },
+      label,
+      `${endpoint}/template-box`,
+      {},
       {
         onDone: (ev) => {
           void load();
@@ -1264,9 +1267,9 @@ export function ProjectDetailPage({
   const handleBuild = () => {
     onRunOperation(
       "Build template",
-      `${projectId} (${refLabel(effectiveRef)})`,
-      "/v1/projects/template-build",
-      { id: projectId, ref: effectiveRef || undefined },
+      `${label} (${refLabel(effectiveRef)})`,
+      `${endpoint}/template-build`,
+      { ref: effectiveRef || undefined },
       {
         onDone: () => {
           void load();
@@ -1278,9 +1281,9 @@ export function ProjectDetailPage({
   const handleSnapshot = (ref = effectiveRef) => {
     onRunOperation(
       "Snapshot template",
-      `${projectId} (${refLabel(ref)})`,
-      "/v1/projects/template-snapshot",
-      { id: projectId, ref: ref || undefined },
+      `${label} (${refLabel(ref)})`,
+      `${endpoint}/template-snapshot`,
+      { ref: ref || undefined },
       {
         onDone: () => {
           void load();
@@ -1292,9 +1295,9 @@ export function ProjectDetailPage({
   const handleDoctor = () => {
     onRunOperation(
       "Template doctor",
-      `${projectId} (${refLabel(effectiveRef)})`,
-      "/v1/projects/doctor",
-      { id: projectId, ref: effectiveRef || undefined },
+      `${label} (${refLabel(effectiveRef)})`,
+      `${endpoint}/doctor`,
+      { ref: effectiveRef || undefined },
       {
         onDone: () => {
           void load();
@@ -1303,11 +1306,11 @@ export function ProjectDetailPage({
     );
   };
 
-  const handleDeleteProject = async () => {
+  const handleDeleteEnvironment = async () => {
     setDeleting(true);
     try {
-      await api.deleteProject(projectId);
-      onNotify(`Removed ${projectId}`);
+      await api.deleteEnvironment(environmentId);
+      onNotify(`Removed ${label}`);
       onDeleted();
     } catch (e) {
       onNotify(errText(e));
@@ -1337,8 +1340,8 @@ export function ProjectDetailPage({
     setSecretSaving(true);
     try {
       const parsedMode = parseInt(secretMode.trim(), 8);
-      await api.upsertProjectSecret({
-        project: projectId,
+      await api.upsertEnvironmentSecret({
+        environment: environmentId,
         path: secretPath.trim(),
         mode: Number.isFinite(parsedMode) && parsedMode > 0 ? parsedMode : 0o600,
         text: secretBase64 ? undefined : secretText,
@@ -1359,7 +1362,7 @@ export function ProjectDetailPage({
 
   const handleDeleteSecret = async (filePath: string) => {
     try {
-      await api.deleteProjectSecret(projectId, filePath);
+      await api.deleteEnvironmentSecret(environmentId, filePath);
       onNotify(`Removed secret ${filePath}`);
       await load();
     } catch (e) {
@@ -1377,9 +1380,9 @@ export function ProjectDetailPage({
             className="mb-3 inline-flex items-center gap-1.5 text-ui-body text-ink-2 hover:text-ink"
           >
             <ArrowLeft className="h-4 w-4" />
-            Projects
+            Environments
           </button>
-          <div role="status" aria-label="Loading project" className="flex flex-wrap items-start justify-between gap-4">
+          <div role="status" aria-label="Loading environment" className="flex flex-wrap items-start justify-between gap-4">
             <div className="min-w-0 flex-1">
               <div className="flex h-[30px] items-center gap-2.5">
                 <SkeletonLine width="260px" className="h-[18px]" />
@@ -1419,17 +1422,17 @@ export function ProjectDetailPage({
           className="mb-4 inline-flex items-center gap-1.5 text-ui-body text-ink-2 hover:text-ink"
         >
           <ArrowLeft className="h-4 w-4" />
-          Projects
+          Environments
         </button>
         <div className="rounded-[2px] border border-err-line bg-err-bg p-6 text-ui-body text-err">
-          {error || `Project ${projectId} not found.`}
+          {error || `Environment ${environmentId} not found.`}
         </div>
       </div>
     );
   }
 
   const latest = detail.templates.at(0);
-  const peaks = detail.project.peaks;
+  const peaks = detail.environment.peaks;
 
   return (
     <div className="w-full space-y-6">
@@ -1440,20 +1443,20 @@ export function ProjectDetailPage({
           className="mb-3 inline-flex items-center gap-1.5 text-ui-body text-ink-2 hover:text-ink"
         >
           <ArrowLeft className="h-4 w-4" />
-          Projects
+          Environments
         </button>
 
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="break-all font-mono text-ui-title font-medium leading-none tracking-[-0.01em] text-ink">
-                {detail.project.id}
+                {detail.environment.name || detail.environment.slug}
               </h1>
               <span className="rounded-[2px] border border-line-2 px-2 py-0.5 font-mono text-ui-meta text-ink-2">
-                {detail.project.slug}
+                {rootRepo(detail.environment) || detail.environment.slug}
               </span>
               <a
-                href={`https://${detail.project.id}`}
+                href={`https://${rootRepo(detail.environment)}`}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 text-ui-meta text-ink-3 hover:text-ink"
@@ -1468,8 +1471,8 @@ export function ProjectDetailPage({
             <button
               type="button"
               disabled={!latest}
-              onClick={() => onNewBoxForProject(projectId)}
-              title={!latest ? "Snapshot a template version first" : "Create a new box from this project"}
+              onClick={() => onNewBoxForEnvironment(environmentId)}
+              title={!latest ? "Snapshot a template version first" : "Create a new box from this environment"}
               className="inline-flex ui-button-primary items-center gap-1.5 border border-cta pl-3.5 pr-4 leading-none disabled:opacity-40"
             >
               <Plus className="h-4 w-4 shrink-0" />
@@ -1547,7 +1550,7 @@ export function ProjectDetailPage({
           </div>
           {/* Always there, so its list is loaded by the time it's shown. */}
           <div className={refTarget === "custom" ? "mt-2" : "hidden"}>
-            <RefPicker key={projectId} ariaLabel="Build from" repo={projectId} value={customRef} onChange={setCustomRef} />
+            <RefPicker key={environmentId} ariaLabel="Build from" repo={rootRepo(detail.environment)} value={customRef} onChange={setCustomRef} />
           </div>
         </div>
 
@@ -1604,20 +1607,20 @@ export function ProjectDetailPage({
         </div>
       </div>
 
-      <ProjectGitHubCard
-        project={detail.project}
+      <EnvironmentGitHubCard
+        environment={detail.environment}
         refreshSeq={refreshSeq}
         onChanged={async () => {
-          onProjectChanged();
+          onEnvironmentChanged();
           await load();
         }}
         onNotify={onNotify}
       />
-      <ProjectProfileCard
-        project={detail.project}
+      <EnvironmentProfileCard
+        environment={detail.environment}
         refreshSeq={refreshSeq}
         onChanged={async () => {
-          onProjectChanged();
+          onEnvironmentChanged();
           await load();
         }}
         onNotify={onNotify}
@@ -1660,7 +1663,7 @@ export function ProjectDetailPage({
                 )}
               </td>
               <td className="font-mono text-ui-meta text-ink-2">
-                {t.commit ? t.commit.slice(0, 12) : "—"}
+                {t.commits?.["."] ? t.commits["."].slice(0, 12) : "—"}
               </td>
               <td className="font-mono text-ui-meta text-ink-2">
                 {t.vcpus} vCPU / {(t.mem_mib / 1024).toFixed(0)} GB
@@ -1696,13 +1699,13 @@ export function ProjectDetailPage({
         </DataTable>
       </div>
 
-      <SetupScriptCard key={projectId} projectId={projectId} onBuild={handleSnapshot} />
+      <SetupScriptCard key={environmentId} repo={rootRepo(detail.environment)} onBuild={handleSnapshot} />
 
-      {/* Sealed Project Secrets */}
+      {/* Sealed Environment Secrets */}
       <div>
         <div className="rounded-[2px] bg-surface">
           <div className="ui-card-header">
-            <h2 className="text-ui-section font-medium text-ink">Project secrets</h2>
+            <h2 className="text-ui-section font-medium text-ink">Environment secrets</h2>
             <button
               type="button"
               onClick={() => setShowAddSecret((v) => !v)}
@@ -1801,7 +1804,7 @@ export function ProjectDetailPage({
         <div className="divide-y-2 divide-bg">
           {detail.secrets_files.length === 0 ? (
             <div className="px-5 py-6 text-center text-ui-body text-ink-3">
-              No project secrets sealed yet.
+              No environment secrets sealed yet.
             </div>
           ) : (
             detail.secrets_files.map((f) => (
@@ -1831,7 +1834,7 @@ export function ProjectDetailPage({
         </p>
       </div>
 
-      {/* Active Boxes for this project */}
+      {/* Active Boxes for this environment */}
       <div className="rounded-[2px] bg-surface">
         <div className="ui-card-header">
           <h2 className="text-ui-section font-medium text-ink">Boxes</h2>
@@ -1841,7 +1844,7 @@ export function ProjectDetailPage({
         </div>
         {detail.active_boxes.length === 0 ? (
           <div className="px-5 py-6 text-center text-ui-body text-ink-3">
-            No boxes created for this project yet.
+            No boxes created for this environment yet.
           </div>
         ) : (
           <div className="divide-y-2 divide-bg">
@@ -1873,7 +1876,7 @@ export function ProjectDetailPage({
 
       {versionToRemove !== null && (
         <RemoveTemplateVersionModal
-          project={projectId}
+          environment={environmentId}
           version={versionToRemove}
           onClose={() => setVersionToRemove(null)}
           onRemoved={() => {
@@ -1883,7 +1886,7 @@ export function ProjectDetailPage({
         />
       )}
 
-      {/* Delete Project Confirmation Modal */}
+      {/* Delete Environment Confirmation Modal */}
       {confirmDelete && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
@@ -1892,10 +1895,10 @@ export function ProjectDetailPage({
           }}
         >
           <div className="w-full max-w-[440px] rounded-[2px] border border-line-2 bg-surface p-5">
-            <h3 className="text-ui-section font-medium text-ink">Remove project?</h3>
+            <h3 className="text-ui-section font-medium text-ink">Remove environment?</h3>
             <p className="mt-2 text-ui-body text-ink-2">
-              This permanently removes <span className="font-mono text-ink">{projectId}</span>, its
-              template box, all template snapshots, and sealed project secrets.
+              This permanently removes <span className="font-mono text-ink">{label}</span>, its
+              template box, all template snapshots, and sealed environment secrets.
               {detail.active_boxes.length > 0 && (
                 <span className="mt-2 block text-err">
                   Remove its {detail.active_boxes.length} active box
@@ -1915,10 +1918,10 @@ export function ProjectDetailPage({
               <button
                 type="button"
                 disabled={deleting || detail.active_boxes.length > 0}
-                onClick={() => void handleDeleteProject()}
+                onClick={() => void handleDeleteEnvironment()}
                 className="ui-button border border-err-line bg-err-bg px-4 text-err hover:opacity-90 disabled:opacity-40"
               >
-                {deleting ? "Removing..." : "Remove project"}
+                {deleting ? "Removing..." : "Remove environment"}
               </button>
             </div>
           </div>
@@ -1929,12 +1932,12 @@ export function ProjectDetailPage({
 }
 
 function RemoveTemplateVersionModal({
-  project,
+  environment,
   version,
   onClose,
   onRemoved,
 }: {
-  project: string;
+  environment: string;
   version: number;
   onClose: () => void;
   onRemoved: () => void;
@@ -1948,7 +1951,7 @@ function RemoveTemplateVersionModal({
     setSubmitting(true);
     setError(null);
     try {
-      await api.removeTemplateVersion(project, version, force);
+      await api.removeTemplateVersion(environment, version, force);
       onRemoved();
       onClose();
     } catch (err) {

@@ -10,11 +10,11 @@ import (
 	"strings"
 )
 
-// request resolves a key that a project may only request: the project gets what it
+// request resolves a key that an environment may only request: the environment gets what it
 // asks for up to the user's own value plus what the user granted it.
 func (c *Config) request(name string, k *Key) Setting {
 	base := c.plain(name, k, User)
-	pd := c.docs[Project]
+	pd := c.docs[Environment]
 	if pd == nil {
 		return base
 	}
@@ -23,12 +23,12 @@ func (c *Config) request(name string, k *Key) Setting {
 		return base
 	}
 	var grant any
-	if c.ProjectID != "" && c.docs[User] != nil {
-		if g, ok := c.docs[User].values[FormatPath(append([]string{"grants", c.ProjectID}, req.path...))]; ok {
+	if c.EnvironmentID != "" && c.docs[User] != nil {
+		if g, ok := c.docs[User].values[FormatPath(append([]string{"grants", c.EnvironmentID}, req.path...))]; ok {
 			grant = g.parsed
 		}
 	}
-	s := Setting{Path: name, Key: k, Layer: Project, Source: pd.Source, Requested: req.raw}
+	s := Setting{Path: name, Key: k, Layer: Environment, Source: pd.Source, Requested: req.raw}
 	switch k.Kind {
 	case Enum:
 		allowed := slices.Index(k.Enum, asString(base.Value))
@@ -102,7 +102,7 @@ func anyList(l []string) []any {
 
 // Unsupported reports settings boxes can't start with: credentials that name a
 // credential profile. A repository's config could then choose whose logins its
-// boxes get; only you do, with the project's profile or --profile.
+// boxes get; only you do, with the environment's profile or --profile.
 func (c *Config) Unsupported() error {
 	logins := c.List("credentials")
 	for _, s := range c.Withheld() {
@@ -115,13 +115,13 @@ func (c *Config) Unsupported() error {
 	}
 	for _, l := range logins {
 		if prof, login, ok := strings.Cut(l, ":"); ok {
-			return fmt.Errorf("credentials: %q names a credential profile; list only the login (%q), and choose the profile with hutch project profile %s, or --profile for one box", l, login, prof)
+			return fmt.Errorf("credentials: %q names a credential profile; list only the login (%q), and choose the profile with hutch env profile %s, or --profile for one box", l, login, prof)
 		}
 	}
 	return nil
 }
 
-// Withheld lists the project's requests that its grants don't cover.
+// Withheld lists the environment's requests that its grants don't cover.
 func (c *Config) Withheld() []Setting {
 	var out []Setting
 	for _, k := range Keys {
@@ -136,11 +136,11 @@ func (c *Config) Withheld() []Setting {
 
 // Grant adds grants covering the given withheld requests to the user config text.
 func (c *Config) Grant(userText []byte, withheld []Setting) ([]byte, error) {
-	if c.ProjectID == "" {
-		return nil, errors.New("no project to grant to")
+	if c.EnvironmentID == "" {
+		return nil, errors.New("no environment to grant to")
 	}
 	for _, s := range withheld {
-		path := append([]string{"grants", c.ProjectID}, strings.Split(s.Key.Path, ".")...)
+		path := append([]string{"grants", c.EnvironmentID}, strings.Split(s.Key.Path, ".")...)
 		raw := s.Requested
 		if s.Key.Kind == List {
 			merged := anyList(asList(c.grantValue(path)))
@@ -168,10 +168,10 @@ func (c *Config) grantValue(path []string) any {
 	return nil
 }
 
-// Repo is the project repository a command runs in.
+// Repo is the environment repository a command runs in.
 type Repo struct {
 	Root string
-	// ID names the project in grants: its origin remote without scheme, user, or
+	// ID names the environment in grants: its origin remote without scheme, user, or
 	// ".git", like "github.com/me/my-app", or "local:<root>" without a remote.
 	ID string
 }
@@ -186,7 +186,7 @@ func FindRepo(dir string) (*Repo, error) {
 	}
 	for d := dir; ; d = filepath.Dir(d) {
 		if _, err := os.Stat(filepath.Join(d, ".git")); err == nil {
-			return &Repo{Root: d, ID: projectID(d)}, nil
+			return &Repo{Root: d, ID: environmentID(d)}, nil
 		}
 		if filepath.Dir(d) == d {
 			return nil, nil
@@ -194,7 +194,7 @@ func FindRepo(dir string) (*Repo, error) {
 	}
 }
 
-func projectID(root string) string {
+func environmentID(root string) string {
 	out, err := exec.Command("git", "-C", root, "config", "--get", "remote.origin.url").Output()
 	if url := strings.TrimSpace(string(out)); err == nil && url != "" {
 		return NormalizeRemote(url)

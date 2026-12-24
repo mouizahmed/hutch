@@ -20,30 +20,30 @@ func TestHTTPConfigExplain(t *testing.T) {
 	serveWorkerWithStreams(t, s, "w1", api.Worker{ID: "w1", Name: "alpha", Online: true, CPUs: 4, MemMiB: 8192}, rpc.Mux{}, nil)
 	serveWorkerWithStreams(t, s, "w2", api.Worker{ID: "w2", Name: "beta", Online: true, CPUs: 8, MemMiB: 16384}, rpc.Mux{}, nil)
 
-	proj, err := s.store.addProject("github.com/acme/demo", "demo")
+	environment, err := s.store.addTestEnvironment("github.com/acme/demo", "demo")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := s.store.addTemplate(api.Template{
-		Project: proj.ID,
-		Version: 1,
-		Commit:  "abc123",
-		Box:     "demo-v1",
-		VCPUs:   2,
-		MemMiB:  2048,
-		Created: time.Now().UTC(),
+		Environment: environment.ID,
+		Version:     1,
+		Commits:     map[string]string{api.RootPath: "abc123"},
+		Box:         "demo-v1",
+		VCPUs:       2,
+		MemMiB:      2048,
+		Created:     time.Now().UTC(),
 	}); err != nil {
 		t.Fatal(err)
 	}
 	projTOML := "version = 1\nsize.cpu = 2\nidle_timeout = \"25m\"\nautonomy = \"full\"\n"
 	tpRaw, err := json.Marshal(api.TemplateParams{
-		Project: proj.ID,
-		Recipe:  map[string][]byte{"hutch.toml": []byte(projTOML)},
+		Environment: environment.ID,
+		Recipe:      map[string][]byte{"hutch.toml": []byte(projTOML)},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.setTemplateParams(proj.ID, 1, string(tpRaw)); err != nil {
+	if err := s.store.setTemplateParams(environment.ID, 1, string(tpRaw)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -58,15 +58,15 @@ func TestHTTPConfigExplain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	projAdmin, err := s.createToken(api.TokenCreateParams{Name: "proj-admin", Scopes: []string{"admin"}, Project: proj.ID})
+	projAdmin, err := s.createToken(api.TokenCreateParams{Name: "environment-admin", Scopes: []string{"admin"}, Environment: environment.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// Non-admin and project-scoped tokens must be rejected with 403.
+	// Non-admin and environment-scoped tokens must be rejected with 403.
 	for name, secret := range map[string]string{
-		"non-admin":     nonAdmin.Secret,
-		"project-admin": projAdmin.Secret,
+		"non-admin":         nonAdmin.Secret,
+		"environment-admin": projAdmin.Secret,
 	} {
 		resp := doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/config/explain", secret, nil)
 		resp.Body.Close()
@@ -110,10 +110,10 @@ func TestHTTPConfigExplain(t *testing.T) {
 		return m
 	}
 
-	// Fleet-level (no project, no machine): shared machine + user + defaults.
+	// Fleet-level (no environment, no machine): shared machine + user + defaults.
 	base := explain("")
-	if base.Project != "" || base.Machine != "" {
-		t.Fatalf("base project=%q machine=%q, want empty", base.Project, base.Machine)
+	if base.Environment != "" || base.Machine != "" {
+		t.Fatalf("base environment=%q machine=%q, want empty", base.Environment, base.Machine)
 	}
 	baseMap := byKey(base)
 	if st := baseMap["placement.order"]; st.Display != "spread" || st.Layer != "machine" || st.Source != "machine config" {
@@ -129,23 +129,23 @@ func TestHTTPConfigExplain(t *testing.T) {
 		t.Fatalf("size.cpu = %+v", st)
 	}
 
-	// Project (by slug) + machine alpha (with override): project + withheld + per-machine source.
-	scoped := explain("?project=" + proj.Slug + "&machine=alpha")
-	if scoped.Project != proj.ID || scoped.Machine != "alpha" {
-		t.Fatalf("scoped project=%q machine=%q, want %q / alpha", scoped.Project, scoped.Machine, proj.ID)
+	// Environment (by slug) + machine alpha (with override): environment + withheld + per-machine source.
+	scoped := explain("?environment=" + environment.Slug + "&machine=alpha")
+	if scoped.Environment != environment.ID || scoped.Machine != "alpha" {
+		t.Fatalf("scoped environment=%q machine=%q, want %q / alpha", scoped.Environment, scoped.Machine, environment.ID)
 	}
 	scopedMap := byKey(scoped)
 	if st := scopedMap["machine.memory_margin"]; st.Display != "25%" || st.Layer != "machine" || st.Source != "alpha's machine config" {
 		t.Fatalf("alpha machine.memory_margin = %+v", st)
 	}
-	if st := scopedMap["size.cpu"]; st.Display != "2" || st.Layer != "project" || st.Source != ".hutch/hutch.toml" {
-		t.Fatalf("project size.cpu = %+v", st)
+	if st := scopedMap["size.cpu"]; st.Display != "2" || st.Layer != "environment" || st.Source != ".hutch/hutch.toml" {
+		t.Fatalf("environment size.cpu = %+v", st)
 	}
-	if st := scopedMap["idle_timeout"]; st.Display != "25m" || st.Layer != "project" || st.Source != ".hutch/hutch.toml" {
-		t.Fatalf("project idle_timeout = %+v", st)
+	if st := scopedMap["idle_timeout"]; st.Display != "25m" || st.Layer != "environment" || st.Source != ".hutch/hutch.toml" {
+		t.Fatalf("environment idle_timeout = %+v", st)
 	}
-	if st := scopedMap["autonomy"]; st.Display != "ask" || st.Layer != "project" || st.Withheld != "full" {
-		t.Fatalf("project autonomy = %+v, want ask with withheld=full", st)
+	if st := scopedMap["autonomy"]; st.Display != "ask" || st.Layer != "environment" || st.Withheld != "full" {
+		t.Fatalf("environment autonomy = %+v, want ask with withheld=full", st)
 	}
 
 	// Machine beta has no override yet, so it falls back to shared machine config.
@@ -157,8 +157,8 @@ func TestHTTPConfigExplain(t *testing.T) {
 		t.Fatalf("beta machine.memory_margin = %+v", st)
 	}
 
-	// Unknown project or machine -> 404.
-	for _, q := range []string{"?project=nope", "?machine=nope"} {
+	// Unknown environment or machine -> 404.
+	for _, q := range []string{"?environment=nope", "?machine=nope"} {
 		resp := doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/config/explain"+q, admin.Secret, nil)
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusNotFound {

@@ -15,7 +15,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-const refreshProject = "github.com/me/app"
+const refreshEnvironment = "github.com/me/app"
 
 // refreshWorker is a worker on which every fork of app-v1 is stale. It records
 // the boxes each call touched; hold, when set, is called with a call's method
@@ -96,17 +96,17 @@ func serveRefreshWorker(t *testing.T, s *Server, memMiB int, hold func(method, b
 	return rw
 }
 
-// setupStaleTemplate gives the project v1, built at c1 with secrets d1 and the
+// setupStaleTemplate gives the environment v1, built at c1 with secrets d1 and the
 // claude login, and a template box holding hand changes.
 func setupStaleTemplate(t *testing.T, s *Server) api.TemplateParams {
 	t.Helper()
-	if _, err := s.store.addProject(refreshProject, "app"); err != nil {
+	if _, err := s.store.addTestEnvironment(refreshEnvironment, "app"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.store.putBox(api.Box{ID: "app-v1", Worker: "w1", State: api.BoxAsleep, VCPUs: 1, MemMiB: 1024, Created: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.putMeta("app-v1", boxMeta{project: refreshProject, kind: api.BoxVersion, commit: "c1", secrets: "d1"}); err != nil {
+	if err := s.store.putMeta("app-v1", boxMeta{environment: refreshEnvironment, kind: api.BoxVersion, commits: map[string]string{api.RootPath: "c1"}, secrets: "d1"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.store.setBoxCredentials("app-v1", []string{"default:claude"}); err != nil {
@@ -116,28 +116,28 @@ func setupStaleTemplate(t *testing.T, s *Server) api.TemplateParams {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.addTemplate(api.Template{Project: refreshProject, Version: 1, Commit: "c1", Box: "app-v1", VCPUs: 1, MemMiB: 1024, Created: time.Now(), Secrets: "d1", Image: "ubuntu@sha256:1", Agents: agents}); err != nil {
+	if err := s.store.addTemplate(api.Template{Environment: refreshEnvironment, Version: 1, Commits: map[string]string{api.RootPath: "c1"}, Box: "app-v1", VCPUs: 1, MemMiB: 1024, Created: time.Now(), Secrets: "d1", Image: "ubuntu@sha256:1", Agents: agents}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.addTemplateBuild(refreshProject, 1, "c1", "app-v1"); err != nil {
+	if err := s.store.addTemplateBuild(refreshEnvironment, 1, "c1", "app-v1"); err != nil {
 		t.Fatal(err)
 	}
-	p := api.TemplateParams{Project: refreshProject, Commit: "c1", QuietTimeout: time.Second, Credentials: []string{"claude"}}
+	p := api.TemplateParams{Environment: refreshEnvironment, Commits: map[string]string{api.RootPath: "c1"}, QuietTimeout: time.Second, Credentials: []string{"claude"}}
 	raw, _ := json.Marshal(p)
-	if err := s.store.setTemplateParams(refreshProject, 1, string(raw)); err != nil {
+	if err := s.store.setTemplateParams(refreshEnvironment, 1, string(raw)); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.store.putBox(api.Box{ID: "app-template", Worker: "w1", State: api.BoxRunning, VCPUs: 1, MemMiB: 1024, Created: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.putMeta("app-template", boxMeta{project: refreshProject, kind: api.BoxTemplate, commit: "c2", verified: true}); err != nil {
+	if err := s.store.putMeta("app-template", boxMeta{environment: refreshEnvironment, kind: api.BoxTemplate, commits: map[string]string{api.RootPath: "c2"}, verified: true}); err != nil {
 		t.Fatal(err)
 	}
 	return p
 }
 
 func forkStale(ctx context.Context, s *Server, id string) error {
-	b, err := s.forkProject(ctx, api.ForkParams{ID: id, Project: refreshProject, Credentials: []string{"*"}}, api.Box{}, io.Discard, io.Discard)
+	b, err := s.forkEnvironment(ctx, api.ForkParams{ID: id, Environment: refreshEnvironment, Credentials: []string{"*"}}, api.Box{}, io.Discard, io.Discard)
 	if err == nil && b.StaleGuest {
 		return fmt.Errorf("%s: the fork result still says stale_guest", id)
 	}
@@ -148,7 +148,7 @@ func waitRefreshed(t *testing.T, s *Server) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		if _, busy := s.refreshing.Load(refreshProject); !busy {
+		if _, busy := s.refreshing.Load(refreshEnvironment); !busy {
 			return
 		}
 		if time.Now().After(deadline) {
@@ -191,21 +191,21 @@ func TestStaleForkRefreshesTemplateOnce(t *testing.T) {
 	if n := rw.refreshForks(); n != 1 {
 		t.Fatalf("refresh forks = %d, want 1", n)
 	}
-	versions, err := s.store.templates(refreshProject)
+	versions, err := s.store.templates(refreshEnvironment)
 	if err != nil || len(versions) != 2 {
 		t.Fatalf("versions = %+v, %v", versions, err)
 	}
 	v2 := versions[0]
-	if v2.Version != 2 || v2.Box != "app-v2" || v2.Commit != "c1" || v2.Secrets != "d1" || v2.Image != "ubuntu@sha256:1" {
+	if v2.Version != 2 || v2.Box != "app-v2" || v2.RootCommit() != "c1" || v2.Secrets != "d1" || v2.Image != "ubuntu@sha256:1" {
 		t.Fatalf("v2 = %+v", v2)
 	}
-	if raw, _ := s.store.templateParams(refreshProject, 2); raw != func() string { b, _ := json.Marshal(p); return string(b) }() {
+	if raw, _ := s.store.templateParams(refreshEnvironment, 2); raw != func() string { b, _ := json.Marshal(p); return string(b) }() {
 		t.Errorf("v2 params = %s", raw)
 	}
 	if logins, _ := s.store.boxCredentials("app-v2"); !slices.Equal(logins, []string{"default:claude"}) {
 		t.Errorf("v2 logins = %v", logins)
 	}
-	if m, err := s.store.meta("app-v2"); err != nil || m.kind != api.BoxVersion || m.commit != "c1" || m.secrets != "d1" {
+	if m, err := s.store.meta("app-v2"); err != nil || m.kind != api.BoxVersion || m.commits[api.RootPath] != "c1" || m.secrets != "d1" {
 		t.Errorf("v2 meta = %+v, %v", m, err)
 	}
 	if _, err := s.store.box("app-v1-refresh"); err == nil {
@@ -258,7 +258,7 @@ func TestRefreshRacesSnapshot(t *testing.T) {
 
 			snap := make(chan error, 1)
 			go func() {
-				raw, _ := json.Marshal(api.TemplateParams{Project: refreshProject, Commit: "c2", QuietTimeout: time.Second})
+				raw, _ := json.Marshal(api.TemplateParams{Environment: refreshEnvironment, Commits: map[string]string{api.RootPath: "c2"}, QuietTimeout: time.Second})
 				_, err := s.templateSnapshot(ctx, raw, rpc.NewOutWriters(io.Discard, io.Discard))
 				snap <- err
 			}()
@@ -267,7 +267,7 @@ func TestRefreshRacesSnapshot(t *testing.T) {
 			}
 			// Let the second through once the first has published v2.
 			for {
-				if vs, _ := s.store.templates(refreshProject); len(vs) == 2 {
+				if vs, _ := s.store.templates(refreshEnvironment); len(vs) == 2 {
 					break
 				}
 				select {
@@ -282,13 +282,13 @@ func TestRefreshRacesSnapshot(t *testing.T) {
 			}
 			waitRefreshed(t, s)
 
-			versions, err := s.store.templates(refreshProject)
+			versions, err := s.store.templates(refreshEnvironment)
 			if err != nil {
 				t.Fatal(err)
 			}
 			var got []string
 			for _, v := range versions {
-				got = append(got, fmt.Sprintf("v%d@%s", v.Version, v.Commit))
+				got = append(got, fmt.Sprintf("v%d@%s", v.Version, v.RootCommit()))
 			}
 			want := []string{"v3@c2", "v2@c1", "v1@c1"} // the refresh first, then the snapshot
 			if snapshotFirst {
@@ -310,16 +310,16 @@ func TestRefreshRacesSnapshot(t *testing.T) {
 	}
 }
 
-// waitForVersions waits until the project has n template versions.
+// waitForVersions waits until the environment has n template versions.
 func waitForVersions(t *testing.T, s *Server, n int) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		if vs, _ := s.store.templates(refreshProject); len(vs) == n {
+		if vs, _ := s.store.templates(refreshEnvironment); len(vs) == n {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the project never had %d versions", n)
+			t.Fatalf("the environment never had %d versions", n)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -350,7 +350,7 @@ func TestRefreshWaitsForRoom(t *testing.T) {
 	if n := rw.refreshForks(); n != 0 {
 		t.Fatalf("refresh forks without room = %d", n)
 	}
-	if _, busy := s.refreshing.Load(refreshProject); !busy {
+	if _, busy := s.refreshing.Load(refreshEnvironment); !busy {
 		t.Fatal("the refresh gave up instead of waiting")
 	}
 	var queued int
@@ -451,7 +451,7 @@ func TestWaitingRefreshGivesWayToNewerVersion(t *testing.T) {
 	if err := forkStale(ctx, s, "work1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.addTemplate(api.Template{Project: refreshProject, Version: 2, Commit: "c2", Box: "app-v2", VCPUs: 1, MemMiB: 1024, Created: time.Now()}); err != nil {
+	if err := s.store.addTemplate(api.Template{Environment: refreshEnvironment, Version: 2, Commits: map[string]string{api.RootPath: "c2"}, Box: "app-v2", VCPUs: 1, MemMiB: 1024, Created: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	waitRefreshed(t, s)
@@ -488,7 +488,7 @@ func TestOutdatedAgentsRefreshTemplate(t *testing.T) {
 	}
 
 	for _, old := range []string{"", "other"} { // built before this was recorded, or with other agents
-		if _, err := s.store.db.Exec(`UPDATE templates SET agents = ? WHERE project_id = ? AND version = 1`, old, refreshProject); err != nil {
+		if _, err := s.store.db.Exec(`UPDATE templates SET agents = ? WHERE environment_id = ? AND version = 1`, old, refreshEnvironment); err != nil {
 			t.Fatal(err)
 		}
 		rw.mu.Lock()
@@ -498,7 +498,7 @@ func TestOutdatedAgentsRefreshTemplate(t *testing.T) {
 			t.Fatal(err)
 		}
 		waitRefreshed(t, s)
-		versions, _ := s.store.templates(refreshProject)
+		versions, _ := s.store.templates(refreshEnvironment)
 		if n := rw.refreshForks(); n != 1 || versions[0].Agents != key {
 			t.Fatalf("agents %q: refresh forks = %d, newest = %+v", old, n, versions[0])
 		}
@@ -522,7 +522,7 @@ func TestOutdatedAgentsRefreshTemplate(t *testing.T) {
 		}
 		// Reset to v1 as newest for the next round.
 		for _, v := range versions[:len(versions)-1] {
-			s.store.db.Exec(`DELETE FROM templates WHERE project_id = ? AND version = ?`, refreshProject, v.Version)
+			s.store.db.Exec(`DELETE FROM templates WHERE environment_id = ? AND version = ?`, refreshEnvironment, v.Version)
 		}
 	}
 }

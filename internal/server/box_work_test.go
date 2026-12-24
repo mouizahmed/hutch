@@ -141,7 +141,7 @@ func TestCreateFromBoxAccess(t *testing.T) {
 
 	both := &api.APIToken{Scopes: scoped.Scopes, Boxes: []string{"source", "copy"}}
 	req := createBoxHTTPRequest{ID: "copy", FromBox: "source"}
-	if _, status, err := s.createBoxFromReq(t.Context(), both, req); status != 403 || !strings.Contains(err.Error(), "can't start project boxes") {
+	if _, status, err := s.createBoxFromReq(t.Context(), both, req); status != 403 || !strings.Contains(err.Error(), "can't start environment boxes") {
 		t.Fatalf("box-scoped creation status=%d err=%v", status, err)
 	}
 
@@ -155,10 +155,10 @@ func TestCreateFromBoxAccess(t *testing.T) {
 	if err := s.store.putBox(api.Box{ID: "source", Worker: "w1", State: api.BoxAsleep}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.store.addProject("test/project", "project"); err != nil {
+	if _, err := s.store.addTestEnvironment("test/environment", "environment"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.putMeta("source", boxMeta{project: "test/project"}); err != nil {
+	if err := s.store.putMeta("source", boxMeta{environment: "test/environment"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := s.createBoxFromReq(t.Context(), admin, req); rpc.KindOf(err) != rpc.Conflict {

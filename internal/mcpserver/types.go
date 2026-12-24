@@ -26,19 +26,19 @@ type MachineInfo struct {
 
 // BoxInfo describes a Hutch sandbox.
 type BoxInfo struct {
-	ID       string `json:"id"`
-	State    string `json:"state"`
-	Machine  string `json:"machine,omitempty"`
-	Worker   string `json:"worker,omitempty"`
-	Image    string `json:"image,omitempty"`
-	Project  string `json:"project,omitempty"`
-	Profile  string `json:"profile,omitempty"` // the credential profile its logins come from
-	GitHub   string `json:"github,omitempty"`  // the GitHub account it uses
-	Branch   string `json:"branch,omitempty"`
-	VCPUs    int    `json:"vcpus,omitempty"`
-	MemMiB   int    `json:"mem_mib,omitempty"`
-	Changes  int    `json:"changes,omitempty"`
-	Unpushed int    `json:"unpushed,omitempty"`
+	ID          string `json:"id"`
+	State       string `json:"state"`
+	Machine     string `json:"machine,omitempty"`
+	Worker      string `json:"worker,omitempty"`
+	Image       string `json:"image,omitempty"`
+	Environment string `json:"environment,omitempty"`
+	Profile     string `json:"profile,omitempty"` // the credential profile its logins come from
+	GitHub      string `json:"github,omitempty"`  // the GitHub account it uses
+	Branch      string `json:"branch,omitempty"`
+	VCPUs       int    `json:"vcpus,omitempty"`
+	MemMiB      int    `json:"mem_mib,omitempty"`
+	Changes     int    `json:"changes,omitempty"`
+	Unpushed    int    `json:"unpushed,omitempty"`
 	// Expires is when the box is removed, for one created with a ttl.
 	Expires *time.Time `json:"expires,omitempty"`
 }
@@ -68,13 +68,13 @@ type OperationInfo struct {
 
 // CreateBoxRequest specifies parameters for creating a new sandbox.
 type CreateBoxRequest struct {
-	ID      string `json:"id,omitempty"`
-	Project string `json:"project,omitempty"`
-	Image   string `json:"image,omitempty"`
-	Branch  string `json:"branch,omitempty"`
-	Worker  string `json:"worker,omitempty"`
-	VCPUs   int    `json:"vcpus,omitempty"`
-	MemMiB  int    `json:"mem_mib,omitempty"`
+	ID          string `json:"id,omitempty"`
+	Environment string `json:"environment,omitempty"`
+	Image       string `json:"image,omitempty"`
+	Branch      string `json:"branch,omitempty"`
+	Worker      string `json:"worker,omitempty"`
+	VCPUs       int    `json:"vcpus,omitempty"`
+	MemMiB      int    `json:"mem_mib,omitempty"`
 	// DiskBytes, From, FromBox, Egress, Domains, Thread and DryRun are POST /v1/boxes's
 	// fields of the same names.
 	DiskBytes int64    `json:"disk_bytes,omitempty"`
@@ -305,7 +305,7 @@ type Backend interface {
 	// ("" is the default).
 	ListModels(ctx context.Context, profile string) (any, error)
 	ListProviders(ctx context.Context, profile string) (any, error)
-	ListMCPServers(ctx context.Context, profile, project string) (any, error)
+	ListMCPServers(ctx context.Context, profile, environment string) (any, error)
 	// ListProfiles is the credential profiles a box can take.
 	ListProfiles(ctx context.Context) ([]ProfileInfo, error)
 	SetMachineDraining(ctx context.Context, id string, draining bool) error
@@ -319,8 +319,8 @@ type Backend interface {
 	WakeBox(ctx context.Context, id string) (BoxInfo, error)
 	SleepBox(ctx context.Context, id string) (BoxInfo, error)
 	RemoveBox(ctx context.Context, id string, force bool) error
-	RemoveTemplateVersion(ctx context.Context, project string, version int, force bool) error
-	// ReadRecipeFile and WriteRecipeFile are GET and PUT /v1/projects/recipe/file.
+	RemoveTemplateVersion(ctx context.Context, environment string, version int, force bool) error
+	// ReadRecipeFile and WriteRecipeFile are GET and PUT /v1/github/recipe/file.
 	ReadRecipeFile(ctx context.Context, repo, path, branch string) (any, error)
 	WriteRecipeFile(ctx context.Context, req WriteRecipeFileRequest) (any, error)
 	Exec(ctx context.Context, req ExecRequest) (ExecResult, error)

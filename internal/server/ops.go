@@ -331,12 +331,12 @@ func boxIDParam(params json.RawMessage) string {
 	return p.ID
 }
 
-// templateBoxParam is the template box of the "project" in a call's params.
+// templateBoxParam is the template box of the "environment" in a call's params.
 func (s *Server) templateBoxParam(params json.RawMessage) string {
 	var p api.TemplateParams
 	_ = json.Unmarshal(params, &p)
-	if proj, err := s.store.project(p.Project); err == nil {
-		return templateBoxID(proj)
+	if environment, err := s.lookupEnvironment(p.Environment); err == nil {
+		return templateBoxID(environment)
 	}
 	return ""
 }

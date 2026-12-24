@@ -235,7 +235,7 @@ func (s *Server) httpBoxPR(w http.ResponseWriter, r *http.Request, _ *api.APITok
 		base = b.Base
 	}
 	if base == "" {
-		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("%s has no repository: only boxes created in a project have one", id))
+		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("%s has no repository: only boxes created in an environment have one", id))
 		return
 	}
 	if strings.HasPrefix(base, "-") {
@@ -389,20 +389,20 @@ func (s *Server) startCreatedThread(ctx context.Context, box string, o createThr
 	return res.(api.Thread), nil
 }
 
-// boxPlanHTTPResponse is hutch new --dry-run: where a project box would start
+// boxPlanHTTPResponse is hutch new --dry-run: where an environment box would start
 // and with what, without starting anything.
 type boxPlanHTTPResponse struct {
 	api.Plan
-	Project  string          `json:"project"`
-	Branch   string          `json:"branch,omitempty"`
-	Agent    string          `json:"agent,omitempty"`
-	Cmd      string          `json:"cmd,omitempty"`
-	Model    string          `json:"model,omitempty"`
-	Provider string          `json:"provider,omitempty"`
-	Autonomy agents.Autonomy `json:"autonomy,omitempty"`
-	Logins   []string        `json:"logins"`
-	Egress   keys.EgressMode `json:"egress"`
-	Domains  []string        `json:"domains,omitempty"`
+	Environment string          `json:"environment"`
+	Branch      string          `json:"branch,omitempty"`
+	Agent       string          `json:"agent,omitempty"`
+	Cmd         string          `json:"cmd,omitempty"`
+	Model       string          `json:"model,omitempty"`
+	Provider    string          `json:"provider,omitempty"`
+	Autonomy    agents.Autonomy `json:"autonomy,omitempty"`
+	Logins      []string        `json:"logins"`
+	Egress      keys.EgressMode `json:"egress"`
+	Domains     []string        `json:"domains,omitempty"`
 }
 
 func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req createBoxHTTPRequest) (boxPlanHTTPResponse, int, error) {
@@ -414,21 +414,24 @@ func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req crea
 		if err != nil {
 			return boxPlanHTTPResponse{}, 0, err
 		}
-		req.Project = source.Project
+		req.Environment = source.Environment
 	}
-	if strings.TrimSpace(req.Project) == "" {
-		if tok.Project != "" {
-			return boxPlanHTTPResponse{}, http.StatusForbidden, fmt.Errorf("forbidden: token is scoped to project %s", tok.Project)
+	if strings.TrimSpace(req.Environment) == "" {
+		if tok.Environment != "" {
+			return boxPlanHTTPResponse{}, http.StatusForbidden, fmt.Errorf("forbidden: token is scoped to environment %s", tok.Environment)
 		}
-		return boxPlanHTTPResponse{}, http.StatusBadRequest, errors.New("a dry run needs a project: forks and image boots start where the source box or image is")
+		return boxPlanHTTPResponse{}, http.StatusBadRequest, errors.New("a dry run needs an environment: forks and image boots start where the source box or image is")
 	}
-	if tok.Project != "" {
-		proj := s.resolveProjectRef(req.Project)
-		if !tok.AllowsProject(proj) {
-			return boxPlanHTTPResponse{}, http.StatusForbidden, fmt.Errorf("forbidden: token is scoped to project %s", tok.Project)
+	environment, refErr := s.resolveEnvironmentRef(req.Environment)
+	if tok.Environment != "" {
+		if !tok.AllowsEnvironment(environment) {
+			return boxPlanHTTPResponse{}, http.StatusForbidden, fmt.Errorf("forbidden: token is scoped to environment %s", tok.Environment)
 		}
-		req.Project = proj
 	}
+	if refErr != nil {
+		return boxPlanHTTPResponse{}, 0, refErr
+	}
+	req.Environment = environment
 	egressMode, domains, err := validateEgressRequest(req.Egress, req.Domains)
 	if err != nil {
 		return boxPlanHTTPResponse{}, http.StatusBadRequest, err
@@ -440,10 +443,10 @@ func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req crea
 	if err != nil {
 		return boxPlanHTTPResponse{}, status, err
 	}
-	if logins, err = s.grantsFor(ctx, logins, req.Profile, cmp.Or(req.FromBox, req.From), req.Project); err != nil {
+	if logins, err = s.grantsFor(ctx, logins, req.Profile, cmp.Or(req.FromBox, req.From), req.Environment); err != nil {
 		return boxPlanHTTPResponse{}, 0, err
 	}
-	raw, _ := json.Marshal(api.ForkParams{Project: req.Project, Base: req.Branch, Worker: req.Worker, Credentials: logins, Profile: keys.GrantProfile(logins), Egress: egressMode, Domains: domains})
+	raw, _ := json.Marshal(api.ForkParams{Environment: req.Environment, Base: req.Branch, Worker: req.Worker, Credentials: logins, Profile: keys.GrantProfile(logins), Egress: egressMode, Domains: domains})
 	res, err := s.boxPlan(ctx, raw, nil)
 	if err != nil {
 		if errors.Is(err, errNoTemplate) {
@@ -451,7 +454,7 @@ func (s *Server) planBoxFromReq(ctx context.Context, tok *api.APIToken, req crea
 		}
 		return boxPlanHTTPResponse{}, 0, err
 	}
-	out := boxPlanHTTPResponse{Project: req.Project, Branch: req.Branch, Logins: unqualifiedGrants(logins), Egress: egressMode, Domains: domains}
+	out := boxPlanHTTPResponse{Environment: req.Environment, Branch: req.Branch, Logins: unqualifiedGrants(logins), Egress: egressMode, Domains: domains}
 	out.Plan = res.(api.Plan)
 	if out.Egress == "" {
 		out.Egress = keys.EgressOpen

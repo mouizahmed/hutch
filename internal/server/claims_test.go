@@ -45,7 +45,7 @@ func stoppedClaim(t *testing.T) (s *Server, mem *bucket.Mem, store, claimed *api
 	}
 	s.vault.Store(&vault{bucket: mem})
 	m := &durable.Manifest{Created: time.Now(), Files: map[string]*durable.File{}}
-	if err := (&durable.Store{Bucket: mem}).PutManifest(ctx, s.master.ProjectKey("p"), durable.ManifestName(store.Prefix, "", 4), m); err != nil {
+	if err := (&durable.Store{Bucket: mem}).PutManifest(ctx, s.master.EnvironmentKey("p"), durable.ManifestName(store.Prefix, "", 4), m); err != nil {
 		t.Fatal(err)
 	}
 	return s, mem, store, claimed
@@ -132,7 +132,7 @@ func TestStoppedClaimIsTakenBackWhenTheDestinationReconnectsEmpty(t *testing.T) 
 func TestStoppedClaimStaysWhenTheDestinationHasTheBox(t *testing.T) {
 	ctx := t.Context()
 	s, mem, store, claimed := stoppedClaim(t)
-	connect(t, s, "w-dst", []api.Box{{ID: "x", State: "asleep", Owner: claimed.Owner, Project: "p", UID: "b-x", Generation: 3}})
+	connect(t, s, "w-dst", []api.Box{{ID: "x", State: "asleep", Owner: claimed.Owner, Environment: "p", UID: "b-x", Generation: 3}})
 	eventually(t, "the claim wasn't cleared", func() bool { return claimRows(t, s) == 0 })
 	if !hasManifest(t, mem, store, claimed.Owner, 3) {
 		t.Fatal("the copy of the box the destination holds was deleted")

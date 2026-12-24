@@ -25,7 +25,7 @@ func TestRestoreNeverRollsBack(t *testing.T) {
 	}
 	store := storedBox(t, s, mem, "x", "w1", 2)
 	m := &durable.Manifest{Created: time.Now(), Files: map[string]*durable.File{}}
-	if err := (&durable.Store{Bucket: mem}).PutManifest(ctx, s.master.ProjectKey("p"), durable.ManifestName(store.Prefix, "", 3), m); err != nil {
+	if err := (&durable.Store{Bucket: mem}).PutManifest(ctx, s.master.EnvironmentKey("p"), durable.ManifestName(store.Prefix, "", 3), m); err != nil {
 		t.Fatal(err)
 	}
 	if _, gen, err := s.latestSnapshot(ctx, store); err != nil || gen != 3 {
@@ -55,8 +55,8 @@ func TestRestoreNeverRollsBack(t *testing.T) {
 	}
 
 	// Removing the box forgets it.
-	s.deletePrefix(ctx, s.projectPrefix("p"))
+	s.deletePrefix(ctx, s.environmentPrefix("p"))
 	if _, _, ok, _ := s.store.anchor(store.Prefix); ok {
-		t.Fatal("a removed project's boxes are still recorded")
+		t.Fatal("a removed environment's boxes are still recorded")
 	}
 }

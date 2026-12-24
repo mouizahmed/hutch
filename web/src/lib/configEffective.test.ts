@@ -48,7 +48,7 @@ test("filterEffectiveSettings distinguishes per-machine overrides and filters ro
       key: "autonomy",
       value: "ask",
       display: "ask",
-      layer: "project",
+      layer: "environment",
       source: ".hutch/hutch.toml",
       withheld: "full",
     },

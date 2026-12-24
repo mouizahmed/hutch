@@ -169,8 +169,11 @@ func TestHTTPWorkerMetricsAndEventsAuth(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	makeTok := func(name string, scopes []string, project string) string {
-		raw, _ := json.Marshal(api.TokenCreateParams{Name: name, Scopes: scopes, Project: project})
+	if _, err := s.store.addTestEnvironment("github.com/acme/alpha", "alpha"); err != nil {
+		t.Fatal(err)
+	}
+	makeTok := func(name string, scopes []string, environment string) string {
+		raw, _ := json.Marshal(api.TokenCreateParams{Name: name, Scopes: scopes, Environment: environment})
 		res, err := s.tokenCreate(t.Context(), raw, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -178,7 +181,7 @@ func TestHTTPWorkerMetricsAndEventsAuth(t *testing.T) {
 		return res.(api.TokenCreateResult).Secret
 	}
 	readerTok := makeTok("reader", []string{"boxes:read", "events"}, "")
-	projAdminTok := makeTok("proj-admin", []string{"admin"}, "github.com/acme/alpha")
+	projAdminTok := makeTok("environment-admin", []string{"admin"}, "github.com/acme/alpha")
 
 	ts := httptest.NewServer(s.HTTPHandler())
 	defer ts.Close()
@@ -200,7 +203,7 @@ func TestHTTPWorkerMetricsAndEventsAuth(t *testing.T) {
 		t.Fatalf("worker memory/disk = used:%d disk:%+v", workers[0].UsedMiB, workers[0].Disk)
 	}
 
-	// GET /v1/workers/w1/metrics succeeds for boxes:read non-project token.
+	// GET /v1/workers/w1/metrics succeeds for boxes:read non-environment token.
 	resp = doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/workers/w1/metrics", readerTok, nil)
 	var mresp api.WorkerMetricsResponse
 	if err := json.NewDecoder(resp.Body).Decode(&mresp); err != nil {
@@ -211,11 +214,11 @@ func TestHTTPWorkerMetricsAndEventsAuth(t *testing.T) {
 		t.Fatalf("GET /v1/workers/w1/metrics = %d %+v", resp.StatusCode, mresp)
 	}
 
-	// Project-scoped token (even admin) is refused with 403.
+	// Environment-scoped token (even admin) is refused with 403.
 	resp = doHTTPJSON(t, http.MethodGet, ts.URL+"/v1/workers/w1/metrics", projAdminTok, nil)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("project token GET /v1/workers/w1/metrics = %d, want 403", resp.StatusCode)
+		t.Fatalf("environment token GET /v1/workers/w1/metrics = %d, want 403", resp.StatusCode)
 	}
 
 	// Unknown worker returns 404.
@@ -225,7 +228,7 @@ func TestHTTPWorkerMetricsAndEventsAuth(t *testing.T) {
 		t.Fatalf("unknown worker GET /v1/workers/unknown/metrics = %d, want 404", resp.StatusCode)
 	}
 
-	// Subscribe to /v1/events with machine token vs project token and trigger a threshold crossing.
+	// Subscribe to /v1/events with machine token vs environment token and trigger a threshold crossing.
 	openSSE := func(tok string) (*http.Response, func()) {
 		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/v1/events", nil)
 		req.Header.Set("Authorization", "Bearer "+tok)
@@ -298,7 +301,7 @@ synced:
 	select {
 	case ev := <-projEvs:
 		if ev == string(api.EventMachineThreshold) || ev == string(api.EventWorker) {
-			t.Fatalf("project-scoped token leaked machine event %q", ev)
+			t.Fatalf("environment-scoped token leaked machine event %q", ev)
 		}
 	case <-time.After(150 * time.Millisecond):
 	}

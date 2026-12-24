@@ -834,14 +834,14 @@ func TestToolsCallAllTools(t *testing.T) {
 		{
 			name:        "hutch_remove_template_version",
 			op:          "RemoveTemplateVersion",
-			validArgs:   `{"project":"github.com/acme/demo","version":2,"force":true}`,
-			invalidArgs: `{"project":"github.com/acme/demo","version":0}`,
+			validArgs:   `{"environment":"github.com/acme/demo","version":2,"force":true}`,
+			invalidArgs: `{"environment":"github.com/acme/demo","version":0}`,
 			check: func(t *testing.T, res toolCallResult) {
 				var out map[string]any
 				if err := json.Unmarshal([]byte(res.Content[0].Text), &out); err != nil {
 					t.Fatalf("unmarshal remove version result: %v", err)
 				}
-				if out["ok"] != true || out["project"] != "github.com/acme/demo" || out["version"] != float64(2) {
+				if out["ok"] != true || out["environment"] != "github.com/acme/demo" || out["version"] != float64(2) {
 					t.Fatalf("unexpected remove version result: %+v", out)
 				}
 			},

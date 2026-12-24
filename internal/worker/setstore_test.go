@@ -18,7 +18,7 @@ func TestSetStore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	existing := &Store{Project: "p", Prefix: "projects/x/boxes/b-1"}
+	existing := &Store{Environment: "p", Prefix: "environments/x/boxes/b-1"}
 	for _, b := range []*Box{
 		{ID: "plain", State: Asleep, Generation: 3},
 		{ID: "awake", State: Running, Generation: 1},
@@ -28,7 +28,7 @@ func TestSetStore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	store := &Store{Project: "box:b-2", Prefix: "projects/y/boxes/b-2"}
+	store := &Store{Environment: "box:b-2", Prefix: "environments/y/boxes/b-2"}
 
 	if b, err := w.load("plain"); err != nil || b.Pending() {
 		t.Fatalf("before: %+v, %v", b, err)
@@ -40,7 +40,7 @@ func TestSetStore(t *testing.T) {
 	if b, err := w.load("plain"); err != nil || b.Store == nil || *b.Store != *store || b.Uploaded != 0 {
 		t.Fatalf("saved box = %+v, %v", b, err)
 	}
-	other := &Store{Project: "box:b-3", Prefix: "projects/z/boxes/b-3"}
+	other := &Store{Environment: "box:b-3", Prefix: "environments/z/boxes/b-3"}
 	if _, err := w.SetStore("plain", other); err == nil || !strings.Contains(err.Error(), "already stored") {
 		t.Fatalf("second SetStore: %v", err)
 	}
@@ -48,7 +48,7 @@ func TestSetStore(t *testing.T) {
 		t.Fatalf("second SetStore replaced the store: %+v", b.Store)
 	}
 	if _, err := w.SetStore("stored", other); err == nil {
-		t.Fatal("a box with a project's place got another")
+		t.Fatal("a box with an environment's place got another")
 	}
 	if b, _ := w.load("stored"); *b.Store != *existing || b.Uploaded != 2 {
 		t.Fatalf("a refused SetStore changed the box: %+v", b)

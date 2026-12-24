@@ -53,7 +53,7 @@ func newRoot() *cobra.Command {
 		SilenceErrors: true,
 	}
 
-	root.AddGroup(&cobra.Group{ID: "boxes", Title: "Boxes:"}, &cobra.Group{ID: "projects", Title: "Projects and templates:"},
+	root.AddGroup(&cobra.Group{ID: "boxes", Title: "Boxes:"}, &cobra.Group{ID: "environments", Title: "Environments and templates:"},
 		&cobra.Group{ID: "setup", Title: "Setup:"})
 	root.AddCommand(boxCommands()...)
 	root.AddCommand(headlessRunCommand())
@@ -66,7 +66,7 @@ func newRoot() *cobra.Command {
 	root.AddCommand(statusCommand(), eventsCommand())
 	root.AddCommand(setupCommands()...)
 	root.AddCommand(moveCommand(), resizeCommand(), boxProfileCommand(), operationsCommand(), doctorCommand())
-	root.AddCommand(configCommands(), initCommand(), templateCommands(), projectCommands(), sizesCommand(), userCommands(), loginCommand(), githubCommand(), authCommands(), modelsCommand(), apiCommands(), notifyCommand(), webhookCommand(), webCommand(), mcpCommand())
+	root.AddCommand(configCommands(), initCommand(), templateCommands(), environmentCommands(), sizesCommand(), userCommands(), loginCommand(), githubCommand(), authCommands(), modelsCommand(), apiCommands(), notifyCommand(), webhookCommand(), webCommand(), mcpCommand())
 
 	setHelp(root)
 	return root

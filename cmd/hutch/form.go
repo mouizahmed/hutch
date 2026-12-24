@@ -20,10 +20,10 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// The keys the project form sets.
+// The keys the environment form sets.
 var formKeys = []string{"size.cpu", "size.memory", "disk.size", "default_agent", "idle_timeout", "network.allow"}
 
-// settingsDigest identifies the effective project settings the form covers.
+// settingsDigest identifies the effective environment settings the form covers.
 func settingsDigest(cfg *config.Config) string {
 	h := sha256.New()
 	for _, k := range formKeys {
@@ -33,7 +33,7 @@ func settingsDigest(cfg *config.Config) string {
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
-// formFlags set project settings without the form.
+// formFlags set environment settings without the form.
 type formFlags struct {
 	cpu        int
 	memory     string
@@ -46,11 +46,11 @@ func (f *formFlags) register(flags interface {
 	StringVar(*string, string, string, string)
 	BoolVar(*bool, string, bool, string)
 }) {
-	flags.IntVar(&f.cpu, "cpu", 0, "vCPUs of every box (skips the project form)")
-	flags.StringVar(&f.memory, "memory", "", "memory of every box, like 8G (skips the project form)")
-	flags.StringVar(&f.disk, "disk", "", "disk of every box, like 50G (skips the project form)")
-	flags.StringVar(&f.idle, "idle", "", "idle timeout, like 10m (skips the project form)")
-	flags.BoolVar(&f.yes, "yes", false, "accept the project settings as they are")
+	flags.IntVar(&f.cpu, "cpu", 0, "vCPUs of every box (skips the environment form)")
+	flags.StringVar(&f.memory, "memory", "", "memory of every box, like 8G (skips the environment form)")
+	flags.StringVar(&f.disk, "disk", "", "disk of every box, like 50G (skips the environment form)")
+	flags.StringVar(&f.idle, "idle", "", "idle timeout, like 10m (skips the environment form)")
+	flags.BoolVar(&f.yes, "yes", false, "accept the environment settings as they are")
 }
 
 func (f *formFlags) set() map[string]any {
@@ -70,15 +70,15 @@ func (f *formFlags) set() map[string]any {
 	return m
 }
 
-// confirmSettings makes sure the project settings were confirmed: flags are written
-// as given; otherwise the project form opens when the settings changed since they
+// confirmSettings makes sure the environment settings were confirmed: flags are written
+// as given; otherwise the environment form opens when the settings changed since they
 // were last confirmed (or always, with force). It returns the config to build with.
 func confirmSettings(ctx context.Context, sess *yamux.Session, repo *config.Repo, cfg *config.Config, flags formFlags, force bool) (*config.Config, error) {
-	var proj api.Project
-	if err := rpc.Call(ctx, sess, api.ProjectInit, api.ProjectParams{Project: repo.ID}, &proj); err != nil {
+	var environment api.Environment
+	if err := rpc.Call(ctx, sess, api.EnvironmentInit, api.EnvironmentParams{Repos: []api.EnvironmentRepo{{Repo: repo.ID, Path: api.RootPath}}}, &environment); err != nil {
 		return nil, err
 	}
-	printGitHubNote(proj)
+	printGitHubNote(environment)
 	path := repo.ConfigPath()
 	text, err := readOptional(path)
 	if err != nil {
@@ -89,10 +89,10 @@ func confirmSettings(ctx context.Context, sess *yamux.Session, repo *config.Repo
 	case len(changes) > 0, flags.yes:
 	case !term.IsTerminal(int(os.Stdin.Fd())):
 		if force {
-			return nil, fmt.Errorf("the project form needs a terminal; set values with --cpu, --memory, --disk, --idle")
+			return nil, fmt.Errorf("the environment form needs a terminal; set values with --cpu, --memory, --disk, --idle")
 		}
-	case force || settingsDigest(cfg) != proj.Confirmed:
-		if changes, err = projectForm(ctx, sess, cfg, text, proj); err != nil {
+	case force || settingsDigest(cfg) != environment.Confirmed:
+		if changes, err = environmentForm(ctx, sess, cfg, text, environment); err != nil {
 			return nil, err
 		}
 	}
@@ -111,7 +111,7 @@ func confirmSettings(ctx context.Context, sess *yamux.Session, repo *config.Repo
 				return nil, err
 			}
 		}
-		if _, err := config.Parse(config.Project, path, text); err != nil {
+		if _, err := config.Parse(config.Environment, path, text); err != nil {
 			return nil, err
 		}
 		if err := writeFileAtomic(path, text); err != nil {
@@ -122,12 +122,12 @@ func confirmSettings(ctx context.Context, sess *yamux.Session, repo *config.Repo
 			return nil, err
 		}
 	}
-	return cfg, rpc.Call(ctx, sess, api.ProjectConfirm, api.ConfirmParams{Project: repo.ID, Settings: settingsDigest(cfg)}, nil)
+	return cfg, rpc.Call(ctx, sess, api.EnvironmentConfirm, api.ConfirmParams{Environment: repo.ID, Settings: settingsDigest(cfg)}, nil)
 }
 
-// projectForm asks for the project settings, preselecting the current values (the
+// environmentForm asks for the environment settings, preselecting the current values (the
 // agent's proposals) with its reasons, and returns the keys that changed.
-func projectForm(ctx context.Context, sess *yamux.Session, cfg *config.Config, text []byte, proj api.Project) (map[string]any, error) {
+func environmentForm(ctx context.Context, sess *yamux.Session, cfg *config.Config, text []byte, environment api.Environment) (map[string]any, error) {
 	targets, err := fitTargets(ctx, sess)
 	if err != nil {
 		return nil, err
@@ -174,11 +174,11 @@ func projectForm(ctx context.Context, sess *yamux.Session, cfg *config.Config, t
 		}
 		sizeChoices = append(sizeChoices, huh.NewOption(label, value))
 	}
-	sizeDesc := []string{"Every box in this project gets this size; changing it later rebuilds the template snapshot."}
+	sizeDesc := []string{"Every box in this environment gets this size; changing it later rebuilds the template snapshot."}
 	if r := reason("size.cpu"); r != "" {
 		sizeDesc = append(sizeDesc, r)
 	}
-	if pk := proj.Peaks; pk != nil {
+	if pk := environment.Peaks; pk != nil {
 		sizeDesc = append(sizeDesc, fmt.Sprintf("The last build peaked at %.1f GB and %.1f vCPUs (in %d vCPU, %s).",
 			float64(pk.MemMiB)/1024, pk.CPUs, pk.OfVCPUs, mib(pk.OfMiB)))
 	}

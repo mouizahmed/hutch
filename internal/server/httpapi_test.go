@@ -47,7 +47,7 @@ func serveWorkerWithStreams(t *testing.T, s *Server, id string, info api.Worker,
 			mux[m] = ok
 		}
 	}
-	// A box without a project forks the machine's default template, built
+	// A box without an environment forks the machine's default template, built
 	// once: booted, given the agents (already "there" here), then put to sleep.
 	if mux[api.BoxExec] == nil {
 		mux[api.BoxExec] = func(context.Context, json.RawMessage, *rpc.Out) (any, error) { return rpc.ExitCode(0), nil }
@@ -100,7 +100,7 @@ func serveWorkerWithStreams(t *testing.T, s *Server, id string, info api.Worker,
 		t.Fatal(err)
 	}
 	s.mu.Lock()
-	s.workers[id] = &workerConn{id: id, sess: sess, info: info, projects: map[string]bool{}}
+	s.workers[id] = &workerConn{id: id, sess: sess, info: info, environments: map[string]bool{}}
 	s.mu.Unlock()
 }
 
@@ -1011,7 +1011,7 @@ func TestImageBootGetsUserLayer(t *testing.T) {
 	}
 }
 
-// TestDefaultTemplate: boxes without a project fork their machine's default
+// TestDefaultTemplate: boxes without an environment fork their machine's default
 // template, built once and rebuilt only when what it holds changes. It's no
 // one's box: hidden from lists and refused to hand operations.
 func TestDefaultTemplate(t *testing.T) {
@@ -1137,14 +1137,14 @@ func TestDefaultTemplate(t *testing.T) {
 	}
 }
 
-// A token limited to some boxes can't fork another box, or start a project box
-// (which holds the project's secret files). Audit 2026-12-09 S1/S6.
+// A token limited to some boxes can't fork another box, or start an environment box
+// (which holds the environment's secret files). Audit 2026-12-09 S1/S6.
 func TestCreateBoxScopedTokenSources(t *testing.T) {
 	s := newTestServer(t)
 	mine := &api.APIToken{Scopes: []string{"boxes:write"}, Boxes: []string{"mine"}}
 	for _, req := range []createBoxHTTPRequest{
 		{ID: "mine", From: "victim"},
-		{ID: "mine", Project: "github.com/me/app"},
+		{ID: "mine", Environment: "github.com/me/app"},
 	} {
 		if _, status, err := s.createBoxFromReq(t.Context(), mine, req); status != http.StatusForbidden {
 			t.Fatalf("%+v: status=%d err=%v; want 403", req, status, err)

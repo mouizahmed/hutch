@@ -23,7 +23,7 @@ func TestStoreIndexesExist(t *testing.T) {
 	for _, idx := range []string{
 		"events_box_id",
 		"boxes_worker_id",
-		"box_meta_project_id",
+		"box_meta_environment_id",
 		"template_builds_box_id",
 	} {
 		var name string
@@ -113,26 +113,26 @@ func TestStoreDeleteBoxSingleNotify(t *testing.T) {
 	}
 }
 
-func TestStoreDeleteProjectDeletesTemplateBuilds(t *testing.T) {
+func TestStoreDeleteEnvironmentDeletesTemplateBuilds(t *testing.T) {
 	st, err := openStore(filepath.Join(t.TempDir(), "state.db"), durable.NewKey())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.db.Close()
-	if _, err := st.addProject("p1", "proj"); err != nil {
+	if _, err := st.addTestEnvironment("p1", "environment"); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.addTemplate(api.Template{Project: "p1", Version: 1, Box: "tb1", Created: time.Now().UTC()}); err != nil {
+	if err := st.addTemplate(api.Template{Environment: "p1", Version: 1, Box: "tb1", Created: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.addTemplateBuild("p1", 1, "fc-2", "tb2"); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.deleteProject("p1"); err != nil {
+	if err := st.deleteEnvironment("p1"); err != nil {
 		t.Fatal(err)
 	}
 	var n int
-	if err := st.db.QueryRow(`SELECT COUNT(*) FROM template_builds WHERE project_id = 'p1'`).Scan(&n); err != nil {
+	if err := st.db.QueryRow(`SELECT COUNT(*) FROM template_builds WHERE environment_id = 'p1'`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 0 {
@@ -186,13 +186,13 @@ func TestStoreMetaReadsUIDAndVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := boxMeta{
-		project:  "p1",
-		kind:     api.BoxTemplate,
-		commit:   "abc123",
-		uid:      "uid-999",
-		verified: true,
-		secrets:  "sec-digest",
-		version:  7,
+		environment: "p1",
+		kind:        api.BoxTemplate,
+		commits:     map[string]string{api.RootPath: "abc123"},
+		uid:         "uid-999",
+		verified:    true,
+		secrets:     "sec-digest",
+		version:     7,
 	}
 	if err := st.putMeta("b1", want); err != nil {
 		t.Fatal(err)
@@ -201,7 +201,7 @@ func TestStoreMetaReadsUIDAndVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.uid != want.uid || got.version != want.version || got.project != want.project {
+	if got.uid != want.uid || got.version != want.version || got.environment != want.environment {
 		t.Fatalf("meta() = %+v; want uid=%q version=%d", got, want.uid, want.version)
 	}
 }

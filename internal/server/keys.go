@@ -388,13 +388,13 @@ func (s *Server) keysTable() (keys.Table, error) {
 	t := keys.Table{Grants: grants, CACert: cert, CAKey: key, Reuse: c.Duration("keys.refresh_reuse"),
 		RefreshTimeout: c.Duration("keys.refresh_timeout"), IdentityHosts: c.List("keys.identity_hosts")}
 	t.IdentitySeed, t.IdentityRenew = s.identitySeed(), c.Duration("keys.identity_renew")
-	t.Projects = map[string]string{}
+	t.Environments = map[string]string{}
 	boxes, err := s.store.boxes()
 	if err != nil {
 		return t, err
 	}
 	for _, b := range boxes {
-		t.Projects[b.ID] = b.Project
+		t.Environments[b.ID] = b.Environment
 	}
 	profiles, err := s.profileNames()
 	if err != nil {
@@ -537,14 +537,14 @@ func (s *Server) pushKeys(ctx context.Context, only *workerConn) {
 }
 
 // workerTable is the part of t a worker gets: the boxes it has or hosts the
-// projects of, and the logins they're granted, without the CA's key or the
+// environments of, and the logins they're granted, without the CA's key or the
 // identity seed. Called with mu held.
 func workerTable(t keys.Table, boxes []api.Box, w *workerConn) keys.Table {
 	out := keys.Table{CACert: t.CACert, Reuse: t.Reuse, RefreshTimeout: t.RefreshTimeout, IdentityHosts: t.IdentityHosts,
-		IdentityRenew: t.IdentityRenew, Grants: map[string][]string{}, Projects: map[string]string{}}
+		IdentityRenew: t.IdentityRenew, Grants: map[string][]string{}, Environments: map[string]string{}}
 	for _, b := range boxes {
-		if b.Worker == w.id || w.projects[b.Project] {
-			out.Projects[b.ID] = t.Projects[b.ID]
+		if b.Worker == w.id || w.environments[b.Environment] {
+			out.Environments[b.ID] = t.Environments[b.ID]
 			if g, ok := t.Grants[b.ID]; ok {
 				out.Grants[b.ID] = g
 			}

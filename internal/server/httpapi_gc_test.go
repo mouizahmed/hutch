@@ -24,8 +24,8 @@ func TestHTTPGCMatchesCLI(t *testing.T) {
 				t.Fatal(err)
 			}
 			st := &durable.Store{Bucket: b}
-			prefix := s.projectPrefix("p")
-			key := s.master.ProjectKey("p")
+			prefix := s.environmentPrefix("p")
+			key := s.master.EnvironmentKey("p")
 			put := func(gen int, age time.Duration) (string, string) {
 				t.Helper()
 				data := fmt.Appendf(nil, "disk generation %d", gen)
@@ -131,10 +131,10 @@ func TestHTTPGCMatchesCLI(t *testing.T) {
 }
 
 func TestHTTPGCRefusesRestrictedTokens(t *testing.T) {
-	s, ts := setupProjectTokenTestServer(t)
+	s, ts := setupEnvironmentTokenTestServer(t)
 	for _, p := range []api.TokenCreateParams{
 		{Name: "non-admin", Scopes: []string{"boxes:write"}},
-		{Name: "project-admin", Scopes: []string{"admin"}, Project: "github.com/acme/alpha"},
+		{Name: "environment-admin", Scopes: []string{"admin"}, Environment: "github.com/acme/alpha"},
 	} {
 		t.Run(p.Name, func(t *testing.T) {
 			token, err := s.createToken(p)

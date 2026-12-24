@@ -12,9 +12,9 @@ import (
 
 func TestClaudePluginUserScope(t *testing.T) {
 	plugins, err := claudePluginInstalls([]byte(`{"version":2,"plugins":{
-		"user@fixture":[{"scope":"project"},{"scope":"user"}],
+		"user@fixture":[{"scope":"environment"},{"scope":"user"}],
 		"local@fixture":[{"scope":"local"}],
-		"project@fixture":[{"scope":"project"}],
+		"environment@fixture":[{"scope":"environment"}],
 		"old@fixture":{"version":"1.0.0"}
 	}}`))
 	if err != nil {

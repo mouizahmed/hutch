@@ -23,7 +23,7 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// loadConfig resolves every layer for the project in the current directory.
+// loadConfig resolves every layer for the environment in the current directory.
 func loadConfig(ctx context.Context, sess *yamux.Session) (*config.Config, error) {
 	return loadConfigIn(ctx, sess, "", ".")
 }
@@ -64,17 +64,17 @@ func loadConfigIn(ctx context.Context, sess *yamux.Session, on, dir string) (*co
 	}
 	c := config.New(srv, usr)
 	if repo != nil {
-		proj, err := config.ReadFile(config.Project, repo.ConfigPath())
+		environment, err := config.ReadFile(config.Environment, repo.ConfigPath())
 		if err != nil {
 			return nil, err
 		}
-		c = config.New(srv, usr, proj)
-		c.ProjectID = repo.ID
+		c = config.New(srv, usr, environment)
+		c.EnvironmentID = repo.ID
 	}
 	return c, nil
 }
 
-// applyGrants asks about project requests beyond the user's grants. Declined or
+// applyGrants asks about environment requests beyond the user's grants. Declined or
 // unattended, the box gets the granted subset and the user is told what was withheld.
 func applyGrants(ctx context.Context, sess *yamux.Session, c *config.Config) (*config.Config, error) {
 	if err := c.Unsupported(); err != nil {
@@ -84,7 +84,7 @@ func applyGrants(ctx context.Context, sess *yamux.Session, c *config.Config) (*c
 	if len(withheld) == 0 {
 		return c, nil
 	}
-	fmt.Fprintf(os.Stderr, "%s requests more than you have granted it:\n", c.ProjectID)
+	fmt.Fprintf(os.Stderr, "%s requests more than you have granted it:\n", c.EnvironmentID)
 	for _, s := range withheld {
 		fmt.Fprintf(os.Stderr, "  %s: %s (granted: %s)\n", s.Path, config.Display(s.Withheld), s)
 	}
@@ -294,24 +294,24 @@ func lineDiff(machine, local string) string {
 }
 
 type layerFlags struct {
-	project, user, machine bool
-	on                     string
+	environment, user, machine bool
+	on                         string
 }
 
 func (f *layerFlags) register(c *cobra.Command) {
-	c.Flags().BoolVar(&f.project, "project", false, "the project's .hutch/hutch.toml")
+	c.Flags().BoolVar(&f.environment, "env", false, "the environment's .hutch/hutch.toml")
 	c.Flags().BoolVar(&f.user, "user", false, "your config (the default)")
 	c.Flags().BoolVar(&f.machine, "machine", false, "the machine config, for every machine")
 	c.Flags().StringVar(&f.on, "on", "", "one machine's own machine config, over every machine's")
-	c.MarkFlagsMutuallyExclusive("project", "user", "machine", "on")
+	c.MarkFlagsMutuallyExclusive("env", "user", "machine", "on")
 }
 
 // layer picks the layer to edit: the flag, else user if the key allows it, else the
 // key's only layer.
 func (f *layerFlags) layer(k *config.Key) config.Layer {
 	switch {
-	case f.project:
-		return config.Project
+	case f.environment:
+		return config.Environment
 	case f.machine || f.on != "":
 		return config.Machine
 	case f.user || k == nil:
@@ -381,7 +381,7 @@ func editLayer(ctx context.Context, sess *yamux.Session, layer config.Layer, on 
 		if text, err = change(text); err != nil {
 			return err
 		}
-		if _, err := config.Parse(config.Project, path, text); err != nil {
+		if _, err := config.Parse(config.Environment, path, text); err != nil {
 			return err
 		}
 		return writeFileAtomic(path, text)
@@ -455,7 +455,7 @@ func configCommands() *cobra.Command {
 			}
 			fmt.Printf("%s\t(%s)\n", s, from(s))
 			if s.Withheld != nil {
-				fmt.Printf("withheld: %s (not granted to %s)\n", config.Display(s.Withheld), c.ProjectID)
+				fmt.Printf("withheld: %s (not granted to %s)\n", config.Display(s.Withheld), c.EnvironmentID)
 			}
 			return nil
 		}),
@@ -542,20 +542,20 @@ func configCommands() *cobra.Command {
 	unsetLayer.register(unset)
 
 	var editFlags layerFlags
-	var projectFlags formFlags
+	var environmentFlags formFlags
 	edit := &cobra.Command{
 		Use:   "edit",
-		Short: "Edit one layer in your editor (--project opens the project form)",
+		Short: "Edit one layer in your editor (--env opens the environment form)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			layer := editFlags.layer(nil)
-			if layer == config.Project {
+			if layer == config.Environment {
 				return withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
-					repo, cfg, err := project(ctx, sess)
+					repo, cfg, err := repoConfig(ctx, sess)
 					if err != nil {
 						return err
 					}
-					_, err = confirmSettings(ctx, sess, repo, cfg, projectFlags, true)
+					_, err = confirmSettings(ctx, sess, repo, cfg, environmentFlags, true)
 					return err
 				})(cmd, nil)
 			}
@@ -585,13 +585,13 @@ func configCommands() *cobra.Command {
 		},
 	}
 	editFlags.register(edit)
-	projectFlags.register(edit.Flags())
+	environmentFlags.register(edit.Flags())
 
 	var explainOn string
 	var explainJSON bool
 	explain := &cobra.Command{
 		Use:   "explain",
-		Short: "Print the effective config for this project, with sources",
+		Short: "Print the effective config for this environment, with sources",
 		Args:  cobra.NoArgs,
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, _ []string) error {
 			c, err := loadConfigOn(ctx, sess, explainOn)
@@ -601,13 +601,13 @@ func configCommands() *cobra.Command {
 			if explainJSON {
 				return printJSON(api.ExplainConfig(c, explainOn))
 			}
-			if c.ProjectID != "" {
-				fmt.Printf("project %s\n", c.ProjectID)
+			if c.EnvironmentID != "" {
+				fmt.Printf("environment %s\n", c.EnvironmentID)
 			}
 			if explainOn != "" {
 				fmt.Printf("machine %s\n", explainOn)
 			}
-			if c.ProjectID != "" || explainOn != "" {
+			if c.EnvironmentID != "" || explainOn != "" {
 				fmt.Println()
 			}
 			return writeTable("KEY\tVALUE\tFROM", func(tw io.Writer) {
@@ -634,7 +634,7 @@ func configCommands() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			for l := config.Machine; l <= config.Project; l++ {
+			for l := config.Machine; l <= config.Environment; l++ {
 				if d := c.Doc(l); d != nil {
 					fmt.Printf("%-8s ok  %s\n", l, d.Source)
 				}
@@ -645,13 +645,13 @@ func configCommands() *cobra.Command {
 
 	var revoke bool
 	grants := &cobra.Command{
-		Use:   "grants [<project>]",
-		Short: "Show what you've granted projects, or revoke it",
+		Use:   "grants [<environment>]",
+		Short: "Show what you've granted environments, or revoke it",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: withServer(func(ctx context.Context, sess *yamux.Session, args []string) error {
 			if revoke {
 				if len(args) == 0 {
-					return errors.New("which project? hutch config grants <project> --revoke")
+					return errors.New("which environment? hutch config grants <environment> --revoke")
 				}
 				return editLayer(ctx, sess, config.User, "", func(text []byte) ([]byte, error) {
 					return config.Remove(text, []string{"grants", args[0]})
@@ -661,29 +661,29 @@ func configCommands() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			byProject := map[string][]string{}
+			byEnvironment := map[string][]string{}
 			for _, s := range c.All() {
 				p, _ := config.SplitPath(s.Path)
 				if len(p) > 2 && p[0] == "grants" && (len(args) == 0 || p[1] == args[0]) {
-					byProject[p[1]] = append(byProject[p[1]], fmt.Sprintf("  %s = %s", config.FormatPath(p[2:]), s))
+					byEnvironment[p[1]] = append(byEnvironment[p[1]], fmt.Sprintf("  %s = %s", config.FormatPath(p[2:]), s))
 				}
 			}
-			if len(byProject) == 0 {
+			if len(byEnvironment) == 0 {
 				fmt.Println("no grants")
 			}
-			projects := make([]string, 0, len(byProject))
-			for p := range byProject {
-				projects = append(projects, p)
+			environments := make([]string, 0, len(byEnvironment))
+			for p := range byEnvironment {
+				environments = append(environments, p)
 			}
-			sort.Strings(projects)
-			for _, p := range projects {
+			sort.Strings(environments)
+			for _, p := range environments {
 				fmt.Println(p)
-				fmt.Println(strings.Join(byProject[p], "\n"))
+				fmt.Println(strings.Join(byEnvironment[p], "\n"))
 			}
 			return nil
 		}),
 	}
-	grants.Flags().BoolVar(&revoke, "revoke", false, "remove everything granted to the project")
+	grants.Flags().BoolVar(&revoke, "revoke", false, "remove everything granted to the environment")
 
 	var mine, theirs bool
 	syncCmd := &cobra.Command{

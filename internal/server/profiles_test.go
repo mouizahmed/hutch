@@ -104,14 +104,14 @@ func TestProfileRenameAndRemove(t *testing.T) {
 	if err := s.store.setBoxCredentials("b1", []string{"work:*"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.store.addProject("github.com/me/app", "app"); err != nil {
+	if _, err := s.store.addTestEnvironment("github.com/me/app", "app"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.setProjectProfile("github.com/me/app", "work"); err != nil {
+	if _, err := s.setEnvironmentProfile("github.com/me/app", "work"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.setProjectProfile("github.com/me/app", "nope"); rpc.KindOf(err) != rpc.NotFound {
-		t.Fatalf("project profile nope = %v", err)
+	if _, err := s.setEnvironmentProfile("github.com/me/app", "nope"); rpc.KindOf(err) != rpc.NotFound {
+		t.Fatalf("environment profile nope = %v", err)
 	}
 
 	if _, err := s.updateProfile(ctx, api.ProfileParams{Name: "work", Rename: "default"}); rpc.KindOf(err) != rpc.Conflict {
@@ -130,22 +130,22 @@ func TestProfileRenameAndRemove(t *testing.T) {
 	if got, _ := s.store.boxCredentials("b1"); !slices.Equal(got, []string{"job:*"}) {
 		t.Fatalf("b1's grants = %v, want job:*", got)
 	}
-	if p, _ := s.store.project("github.com/me/app"); p.Profile != "job" {
-		t.Fatalf("project's profile = %q, want job", p.Profile)
+	if p, _ := s.store.environment("github.com/me/app"); p.Profile != "job" {
+		t.Fatalf("environment's profile = %q, want job", p.Profile)
 	}
 	if env := boxEnv(t, s, "job:*"); len(env) != 1 {
 		t.Fatalf("job's env = %v", env)
 	}
 
-	// A profile boxes or projects take stays.
+	// A profile boxes or environments take stays.
 	if err := s.removeProfile(ctx, "job"); rpc.KindOf(err) != rpc.Conflict {
 		t.Fatalf("remove job in use = %v", err)
 	}
 	if err := s.store.setBoxCredentials("b1", []string{"default:*"}); err != nil {
 		t.Fatal(err)
 	}
-	if p, err := s.projectProfile(ctx, api.ProjectParams{Project: "app"}, nil); err != nil || p.(api.Project).Profile != "" {
-		t.Fatalf("clear the project's profile by slug = %+v, %v", p, err)
+	if p, err := s.environmentProfile(ctx, api.EnvironmentParams{Environment: "app"}, nil); err != nil || p.(api.Environment).Profile != "" {
+		t.Fatalf("clear the environment's profile by slug = %+v, %v", p, err)
 	}
 	if err := s.removeProfile(ctx, "job"); err != nil {
 		t.Fatal(err)
@@ -159,7 +159,7 @@ func TestProfileRenameAndRemove(t *testing.T) {
 }
 
 // A box takes one profile: the one it asks for, else its fork source's, else
-// its project's, else the default.
+// its environment's, else the default.
 func TestGrantsFor(t *testing.T) {
 	s := newTestServer(t)
 	ctx := t.Context()
@@ -177,22 +177,22 @@ func TestGrantsFor(t *testing.T) {
 	if err := s.store.setBoxCredentials("src", []string{"ci:*"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.store.addProject("github.com/me/app", "app"); err != nil {
+	if _, err := s.store.addTestEnvironment("github.com/me/app", "app"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.setProjectProfile("github.com/me/app", "work"); err != nil {
+	if _, err := s.setEnvironmentProfile("github.com/me/app", "work"); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name                     string
-		creds                    []string
-		profile, source, project string
-		want                     []string
-		ok                       bool
+		name                         string
+		creds                        []string
+		profile, source, environment string
+		want                         []string
+		ok                           bool
 	}{
 		{"default", []string{"*"}, "", "", "", []string{"default:*"}, true},
 		{"named", []string{"gh", "claude"}, "work", "", "", []string{"work:gh", "work:claude"}, true},
-		{"project's", []string{"*"}, "", "", "github.com/me/app", []string{"work:*"}, true},
+		{"environment's", []string{"*"}, "", "", "github.com/me/app", []string{"work:*"}, true},
 		{"source's", []string{"*"}, "", "src", "github.com/me/app", []string{"ci:*"}, true},
 		{"named beats source's", []string{"ci:*"}, "work", "src", "", []string{"work:*"}, true},
 		{"none stays none", []string{}, "work", "", "", []string{}, true},
@@ -200,7 +200,7 @@ func TestGrantsFor(t *testing.T) {
 		{"missing profile", []string{"*"}, "nope", "", "", nil, false},
 		{"mixed profiles", []string{"work:gh", "ci:claude"}, "", "", "", nil, false},
 	} {
-		got, err := s.grantsFor(t.Context(), tc.creds, tc.profile, tc.source, tc.project)
+		got, err := s.grantsFor(t.Context(), tc.creds, tc.profile, tc.source, tc.environment)
 		if (err == nil) != tc.ok || !slices.Equal(got, tc.want) || (got == nil) != (tc.want == nil) {
 			t.Errorf("%s: grantsFor = %#v, %v; want %#v ok=%v", tc.name, got, err, tc.want, tc.ok)
 		}

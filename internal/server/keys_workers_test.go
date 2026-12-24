@@ -80,14 +80,14 @@ func TestWorkerKeysScoped(t *testing.T) {
 			return nil, err
 		}}, nil)
 		s.mu.Lock()
-		s.workers[id] = &workerConn{id: id, sess: client, projects: map[string]bool{}}
+		s.workers[id] = &workerConn{id: id, sess: client, environments: map[string]bool{}}
 		s.mu.Unlock()
 	}
-	for _, b := range []struct{ id, worker, project, login string }{{"a1", "w-a", "p-a", "default:claude"}, {"b1", "w-b", "p-b", "default:codex"}} {
-		if err := s.store.putBox(api.Box{ID: b.id, Worker: b.worker, Project: b.project, State: "running", Created: time.Now()}); err != nil {
+	for _, b := range []struct{ id, worker, environment, login string }{{"a1", "w-a", "p-a", "default:claude"}, {"b1", "w-b", "p-b", "default:codex"}} {
+		if err := s.store.putBox(api.Box{ID: b.id, Worker: b.worker, Environment: b.environment, State: "running", Created: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.store.putMeta(b.id, boxMeta{project: b.project}); err != nil {
+		if err := s.store.putMeta(b.id, boxMeta{environment: b.environment}); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.store.setBoxCredentials(b.id, []string{b.login}); err != nil {
@@ -102,16 +102,16 @@ func TestWorkerKeysScoped(t *testing.T) {
 	if len(a.CAKey) != 0 || len(a.IdentitySeed) != 0 || len(a.CACert) == 0 {
 		t.Fatal("a worker got the CA's key or the identity seed")
 	}
-	if len(a.Logins) != 1 || a.Logins[0].Name != "default:claude" || len(a.Grants) != 1 || a.Projects["a1"] != "p-a" || len(a.Projects) != 1 {
-		t.Fatalf("w-a got logins %v, grants %v, boxes %v; want claude for a1 only", a.Logins, a.Grants, a.Projects)
+	if len(a.Logins) != 1 || a.Logins[0].Name != "default:claude" || len(a.Grants) != 1 || a.Environments["a1"] != "p-a" || len(a.Environments) != 1 {
+		t.Fatalf("w-a got logins %v, grants %v, boxes %v; want claude for a1 only", a.Logins, a.Grants, a.Environments)
 	}
-	// Hosting p-b's project brings its boxes' logins.
-	s.hostProject(ctx, s.workers["w-a"], "p-b")
+	// Hosting p-b's environment brings its boxes' logins.
+	s.hostEnvironment(ctx, s.workers["w-a"], "p-b")
 	mu.Lock()
 	a = got["w-a"]
 	mu.Unlock()
-	if len(a.Logins) != 2 || a.Projects["b1"] != "p-b" {
-		t.Fatalf("after hosting p-b, w-a got logins %v, boxes %v", a.Logins, a.Projects)
+	if len(a.Logins) != 2 || a.Environments["b1"] != "p-b" {
+		t.Fatalf("after hosting p-b, w-a got logins %v, boxes %v", a.Logins, a.Environments)
 	}
 
 	call := func(worker, method string, params, out any) error {

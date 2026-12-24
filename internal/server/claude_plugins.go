@@ -58,7 +58,7 @@ func (m claudeMarketplace) installArgs() []string {
 	return args
 }
 
-// A project or local install belongs to its original checkout. User-scoped
+// An environment or local install belongs to its original checkout. User-scoped
 // installs can be recreated in the shared template.
 func claudePluginInstalls(data []byte) ([]string, error) {
 	type installation struct {

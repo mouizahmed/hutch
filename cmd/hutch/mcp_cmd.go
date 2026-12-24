@@ -177,14 +177,14 @@ func handoffTools(c *mcpConn) []mcpserver.LocalTool {
 		{
 			Name: "hutch_move_to_box",
 			Description: "Move the work in a local Git checkout into a new Hutch sandbox, like hutch cloud: its branch, commits not on origin, uncommitted and untracked files, " +
-				"and the newest agent session recorded for the directory, resumed in a thread there. Local changes are stashed afterwards. Needs the project's template (hutch init, hutch template build).",
+				"and the newest agent session recorded for the directory, resumed in a thread there. Local changes are stashed afterwards. Needs the environment's template (hutch init, hutch template build).",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"dir":        str("Directory in the checkout (default: where hutch mcp runs)."),
 					"name":       str("Optional ID for the new sandbox."),
 					"agent":      str("Only hand over this agent's session."),
-					"profile":    str("Credential profile the sandbox's logins, default agent and model come from, as hutch_list_profiles names them. Omit for the project's, else its GitHub account's, else the default profile."),
+					"profile":    str("Credential profile the sandbox's logins, default agent and model come from, as hutch_list_profiles names them. Omit for the environment's, else its GitHub account's, else the default profile."),
 					"no_session": map[string]any{"type": "boolean", "description": "Move only the code; the sandbox starts a new agent."},
 				},
 				"additionalProperties": false,

@@ -122,11 +122,11 @@ func TestParseNumstat(t *testing.T) {
 }
 
 func TestSettingJSON(t *testing.T) {
-	b, err := json.Marshal(api.ConfigSettingOf(config.Setting{Path: "size.cpu", Raw: int64(4), Layer: config.Project, Source: ".hutch/config.toml", Withheld: int64(2)}))
+	b, err := json.Marshal(api.ConfigSettingOf(config.Setting{Path: "size.cpu", Raw: int64(4), Layer: config.Environment, Source: ".hutch/config.toml", Withheld: int64(2)}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(b) != `{"key":"size.cpu","value":4,"display":"4","layer":"project","source":".hutch/config.toml","withheld":2}` {
+	if string(b) != `{"key":"size.cpu","value":4,"display":"4","layer":"environment","source":".hutch/config.toml","withheld":2}` {
 		t.Fatalf("got %s", b)
 	}
 }

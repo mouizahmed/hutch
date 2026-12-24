@@ -44,7 +44,7 @@ func TestPlaceAcrossMachines(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.mu.Lock()
-		s.workers[m.id] = &workerConn{id: m.id, info: info, projects: map[string]bool{}}
+		s.workers[m.id] = &workerConn{id: m.id, info: info, environments: map[string]bool{}}
 		s.mu.Unlock()
 	}
 	// third has a box awake, so it's the fullest that fits.

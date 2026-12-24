@@ -25,7 +25,7 @@ hutch cloud [<dir>] [flags]
 | `--agent <string>` | only hand over this agent's session |
 | `--name <string>` | box name (default: generated) |
 | `--no-session` | move only the code; start a new agent |
-| `--profile <string>` | credential profile the box's logins, default agent and model come from (default: the project's, else its GitHub account's, else the default profile) |
+| `--profile <string>` | credential profile the box's logins, default agent and model come from (default: the environment's, else its GitHub account's, else the default profile) |
 
 ### hutch command
 
@@ -115,7 +115,7 @@ hutch exec <box> -- <command> [args...] [flags]
 
 ### hutch fork
 
-Copy a box into a new one. A running box is checkpointed and forked with its memory as it is now, and runs on; a sleeping box is forked from its snapshot. The copy is named `--name` (default: the box's name, -fork-, and four hex digits); in a project it starts a new branch, `--branch` (default: hutch/ and the copy's name). The copy is made on the machine the box is on.
+Copy a box into a new one. A running box is checkpointed and forked with its memory as it is now, and runs on; a sleeping box is forked from its snapshot. The copy is named `--name` (default: the box's name, -fork-, and four hex digits); in an environment it starts a new branch, `--branch` (default: hutch/ and the copy's name). The copy is made on the machine the box is on.
 
 ```text
 hutch fork <box> [flags]
@@ -123,7 +123,7 @@ hutch fork <box> [flags]
 
 | Flag | |
 | --- | --- |
-| `--branch <string>` | the copy's branch in a project (default: hutch/ and its name) |
+| `--branch <string>` | the copy's branch in an environment (default: hutch/ and its name) |
 | `--json` | print as JSON |
 | `--name <string>` | the copy's name (default: the box's name plus -fork- and four hex digits) |
 | `--on <string>` | the machine to make it on; only the one the box is on |
@@ -174,7 +174,7 @@ hutch move <box> [flags]
 
 Create a box and start an agent in it.
 
-With `--from-box`, start from the running source box's project template. The new box gets the source's checked-out branch, commits, staged and unstaged changes, and untracked files that Git doesn't ignore. The source stays running and its checkout is unchanged.
+With `--from-box`, start from the running source box's environment template. The new box gets the source's checked-out branch, commits, staged and unstaged changes, and untracked files that Git doesn't ignore. The source stays running and its checkout is unchanged.
 
 ```text
 hutch new ["<prompt>"] [flags]
@@ -182,18 +182,18 @@ hutch new ["<prompt>"] [flags]
 
 | Flag | |
 | --- | --- |
-| `--agent <string>` | agent to run: agy, claude, codex, opencode, pi (default: the project's default_agent, else the credential profile's) |
+| `--agent <string>` | agent to run: agy, claude, codex, opencode, pi (default: the environment's default_agent, else the credential profile's) |
 | `--cmd <string>` | run any terminal command instead of an agent |
 | `--cpus <int>` | vCPUs (with `--image`; default: size.cpu) |
 | `--dry-run` | print what would happen (template, logins, network) and start nothing |
-| `--from <string>` | sleeping box to fork from (default: this project's template; outside a project, the base image) |
-| `--from-box <string>` | running project box whose branch and uncommitted Git work the new box starts with |
+| `--from <string>` | sleeping box to fork from (default: this environment's template; outside an environment, the base image) |
+| `--from-box <string>` | running environment box whose branch and uncommitted Git work the new box starts with |
 | `--image <string>` | cold boot from this image on the machine instead of forking |
 | `--mem <int>` | memory in MiB (with `--image`; default: size.memory) |
 | `--model <string>` | the agent's model, like opus or gpt-6.1-sol (default: the credential profile's for the agent, else the agent's own) |
 | `--name <string>` | box name (default: generated, like quiet-fox) |
 | `--on <string>` | the machine to start it on (hutch machine lists them); it queues there while that machine is full |
-| `--profile <string>` | credential profile the box's logins, default agent and model come from (default: a fork's source's, else the project's, else its GitHub account's, else the default profile) |
+| `--profile <string>` | credential profile the box's logins, default agent and model come from (default: a fork's source's, else the environment's, else its GitHub account's, else the default profile) |
 | `--provider <string>` | built-in or custom provider (see hutch auth status) |
 | `--ttl <string>` | remove the box after this long, running or asleep, with its snapshots (like 1h or 2d) |
 
@@ -230,7 +230,7 @@ hutch pr <box> [-- <gh pr create flags>]
 
 Show a box's credential profile, or move the box to another.
 
-The box keeps its name, files, branch and snapshots. The first profile's logins stop working in it at once, and it gets the new one's; a sleeping box isn't woken, and gets them when it wakes. Its GitHub account is its project's, so that doesn't change.
+The box keeps its name, files, branch and snapshots. The first profile's logins stop working in it at once, and it gets the new one's; a sleeping box isn't woken, and gets them when it wakes. Its GitHub account is its environment's, so that doesn't change.
 
 An agent that's already running keeps the login it started with, which no longer works, until it's restarted. Those terminals are listed, and you're asked whether to restart each one on its agent's conversation picker. `--restart` restarts them all without asking, waking a sleeping box.
 
@@ -388,7 +388,7 @@ Also: `thread`.
 
 | Flag | |
 | --- | --- |
-| `--agent <string>` | agent to run: agy, claude, codex, opencode, pi (default: the project's default_agent, else the credential profile's) |
+| `--agent <string>` | agent to run: agy, claude, codex, opencode, pi (default: the environment's default_agent, else the credential profile's) |
 | `--cmd <string>` | run any terminal command instead of an agent |
 | `--model <string>` | the agent's model, like opus or gpt-6.1-sol (default: the credential profile's for the agent, else the agent's own) |
 | `--provider <string>` | built-in or custom provider (see hutch auth status) |
@@ -417,7 +417,67 @@ Restore a sleeping box.
 hutch wake <box>
 ```
 
-## Projects and templates
+## Environments and templates
+
+### hutch env
+
+Manage environments on the machine.
+
+### hutch env github
+
+Show or set the GitHub account an environment's boxes use (default: this repository).
+
+They clone, push, run gh and commit as that account. Running boxes switch at once, and sleeping ones when they wake. `--unset` leaves the environment without one.
+
+```text
+hutch env github [<account>] [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--env <string>` | environment ID or slug (default: this repository) |
+| `--unset` | leave the environment without a GitHub account |
+
+### hutch env ls
+
+List environments on the machine.
+
+```text
+hutch env ls [flags]
+```
+
+Also: `list`.
+
+| Flag | |
+| --- | --- |
+| `--json` | print as JSON |
+
+### hutch env profile
+
+Show or set the credential profile an environment's boxes take (default: this repository).
+
+New boxes and template builds use the change; existing boxes keep the profile they have (hutch profile moves one). `--unset` makes the environment follow its GitHub account's profile, else the default one, whichever that is.
+
+```text
+hutch env profile [<profile>] [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--env <string>` | environment ID or slug (default: this repository) |
+| `--unset` | follow its GitHub account's profile, else the default one |
+
+### hutch env rm
+
+Remove an environment's templates and secrets from the machine (default: this repository).
+
+```text
+hutch env rm [<environment>] [flags]
+```
+
+| Flag | |
+| --- | --- |
+| `--yes` | don't ask |
 
 ### hutch init
 
@@ -429,67 +489,7 @@ hutch init [flags]
 
 | Flag | |
 | --- | --- |
-| `--profile <string>` | credential profile the project's boxes take (default: its GitHub account's, else the default profile; unchanged for a project already set up) |
-
-### hutch project
-
-Manage projects on the machine.
-
-### hutch project github
-
-Show or set the GitHub account a project's boxes use (default: this repository).
-
-They clone, push, run gh and commit as that account. Running boxes switch at once, and sleeping ones when they wake. `--unset` leaves the project without one.
-
-```text
-hutch project github [<account>] [flags]
-```
-
-| Flag | |
-| --- | --- |
-| `--project <string>` | project ID or slug (default: this repository) |
-| `--unset` | leave the project without a GitHub account |
-
-### hutch project ls
-
-List projects on the machine.
-
-```text
-hutch project ls [flags]
-```
-
-Also: `list`.
-
-| Flag | |
-| --- | --- |
-| `--json` | print as JSON |
-
-### hutch project profile
-
-Show or set the credential profile a project's boxes take (default: this repository).
-
-New boxes and template builds use the change; existing boxes keep the profile they have (hutch profile moves one). `--unset` makes the project follow its GitHub account's profile, else the default one, whichever that is.
-
-```text
-hutch project profile [<profile>] [flags]
-```
-
-| Flag | |
-| --- | --- |
-| `--project <string>` | project ID or slug (default: this repository) |
-| `--unset` | follow its GitHub account's profile, else the default one |
-
-### hutch project rm
-
-Remove a project's templates and secrets from the machine (default: this repository).
-
-```text
-hutch project rm [<project>] [flags]
-```
-
-| Flag | |
-| --- | --- |
-| `--yes` | don't ask |
+| `--profile <string>` | credential profile the environment's boxes take (default: its GitHub account's, else the default profile; unchanged for an environment already set up) |
 
 ### hutch sizes
 
@@ -505,7 +505,7 @@ hutch sizes [flags]
 
 ### hutch template
 
-Build and manage this project's template.
+Build and manage this environment's template.
 
 ### hutch template build
 
@@ -518,11 +518,11 @@ hutch template build [flags]
 | Flag | |
 | --- | --- |
 | `--commit` | commit .hutch/ changes, merge the template box's work, and push without asking |
-| `--cpu <int>` | vCPUs of every box (skips the project form) |
-| `--disk <string>` | disk of every box, like 50G (skips the project form) |
-| `--idle <string>` | idle timeout, like 10m (skips the project form) |
-| `--memory <string>` | memory of every box, like 8G (skips the project form) |
-| `--yes` | accept the project settings as they are |
+| `--cpu <int>` | vCPUs of every box (skips the environment form) |
+| `--disk <string>` | disk of every box, like 50G (skips the environment form) |
+| `--idle <string>` | idle timeout, like 10m (skips the environment form) |
+| `--memory <string>` | memory of every box, like 8G (skips the environment form) |
+| `--yes` | accept the environment settings as they are |
 
 ### hutch template rm
 
@@ -555,11 +555,11 @@ hutch template snapshot [flags]
 | Flag | |
 | --- | --- |
 | `--commit` | commit .hutch/ changes, merge the template box's work, and push without asking |
-| `--cpu <int>` | vCPUs of every box (skips the project form) |
-| `--disk <string>` | disk of every box, like 50G (skips the project form) |
-| `--idle <string>` | idle timeout, like 10m (skips the project form) |
-| `--memory <string>` | memory of every box, like 8G (skips the project form) |
-| `--yes` | accept the project settings as they are |
+| `--cpu <int>` | vCPUs of every box (skips the environment form) |
+| `--disk <string>` | disk of every box, like 50G (skips the environment form) |
+| `--idle <string>` | idle timeout, like 10m (skips the environment form) |
+| `--memory <string>` | memory of every box, like 8G (skips the environment form) |
+| `--yes` | accept the environment settings as they are |
 
 ### hutch template versions
 
@@ -606,9 +606,9 @@ hutch api token create <name> [flags]
 | Flag | |
 | --- | --- |
 | `--boxes <stringSlice>` | optional box ID allowlist (default: all boxes) |
+| `--env <string>` | optional environment slug or repo (default: all environments) |
 | `--json` | print as JSON |
 | `--profiles <stringSlice>` | optional credential profiles whose logins it may give boxes; not for admin tokens (default: all profiles) |
-| `--project <string>` | optional project slug or repo (default: all projects) |
 | `--scopes <stringSlice>` | comma-separated scopes: admin, boxes:read, boxes:write, exec, run, events, logins (default `[admin]`) |
 | `--ttl <string>` | optional expiration duration, like 24h or 720h |
 
@@ -666,7 +666,7 @@ Each profile holds its own agent logins, API keys and custom providers, and opti
 
 ### hutch auth profile default
 
-Make a credential profile the default, for boxes and projects that name none.
+Make a credential profile the default, for boxes and environments that name none.
 
 ```text
 hutch auth profile default <name>
@@ -702,7 +702,7 @@ hutch auth profile new <name> [flags]
 
 ### hutch auth profile rename
 
-Rename a credential profile; boxes, projects and GitHub accounts that take it move with it.
+Rename a credential profile; boxes, environments and GitHub accounts that take it move with it.
 
 ```text
 hutch auth profile rename <name> <new-name>
@@ -710,7 +710,7 @@ hutch auth profile rename <name> <new-name>
 
 ### hutch auth profile rm
 
-Delete a credential profile and every login in it. The default profile, and one boxes, projects or GitHub accounts still take, can't be deleted.
+Delete a credential profile and every login in it. The default profile, and one boxes, environments or GitHub accounts still take, can't be deleted.
 
 ```text
 hutch auth profile rm <name>
@@ -841,7 +841,7 @@ Show and change settings.
 
 ### hutch config edit
 
-Edit one layer in your editor (`--project` opens the project form).
+Edit one layer in your editor (`--env` opens the environment form).
 
 ```text
 hutch config edit [flags]
@@ -849,19 +849,19 @@ hutch config edit [flags]
 
 | Flag | |
 | --- | --- |
-| `--cpu <int>` | vCPUs of every box (skips the project form) |
-| `--disk <string>` | disk of every box, like 50G (skips the project form) |
-| `--idle <string>` | idle timeout, like 10m (skips the project form) |
+| `--cpu <int>` | vCPUs of every box (skips the environment form) |
+| `--disk <string>` | disk of every box, like 50G (skips the environment form) |
+| `--env` | the environment's .hutch/hutch.toml |
+| `--idle <string>` | idle timeout, like 10m (skips the environment form) |
 | `--machine` | the machine config, for every machine |
-| `--memory <string>` | memory of every box, like 8G (skips the project form) |
+| `--memory <string>` | memory of every box, like 8G (skips the environment form) |
 | `--on <string>` | one machine's own machine config, over every machine's |
-| `--project` | the project's .hutch/hutch.toml |
 | `--user` | your config (the default) |
-| `--yes` | accept the project settings as they are |
+| `--yes` | accept the environment settings as they are |
 
 ### hutch config explain
 
-Print the effective config for this project, with sources.
+Print the effective config for this environment, with sources.
 
 ```text
 hutch config explain [flags]
@@ -887,15 +887,15 @@ hutch config get <key> [flags]
 
 ### hutch config grants
 
-Show what you've granted projects, or revoke it.
+Show what you've granted environments, or revoke it.
 
 ```text
-hutch config grants [<project>] [flags]
+hutch config grants [<environment>] [flags]
 ```
 
 | Flag | |
 | --- | --- |
-| `--revoke` | remove everything granted to the project |
+| `--revoke` | remove everything granted to the environment |
 
 ### hutch config set
 
@@ -907,9 +907,9 @@ hutch config set <key> <value> [flags]
 
 | Flag | |
 | --- | --- |
+| `--env` | the environment's .hutch/hutch.toml |
 | `--machine` | the machine config, for every machine |
 | `--on <string>` | one machine's own machine config, over every machine's |
-| `--project` | the project's .hutch/hutch.toml |
 | `--user` | your config (the default) |
 
 ### hutch config sync
@@ -935,9 +935,9 @@ hutch config unset <key> [flags]
 
 | Flag | |
 | --- | --- |
+| `--env` | the environment's .hutch/hutch.toml |
 | `--machine` | the machine config, for every machine |
 | `--on <string>` | one machine's own machine config, over every machine's |
-| `--project` | the project's .hutch/hutch.toml |
 | `--user` | your config (the default) |
 
 ### hutch config validate
@@ -958,19 +958,19 @@ hutch doctor [flags]
 
 | Flag | |
 | --- | --- |
-| `--template` | build the committed project twice in temporary boxes, compare fingerprints, and check declared MCP servers |
+| `--template` | build the committed environment twice in temporary boxes, compare fingerprints, and check declared MCP servers |
 
 ### hutch github
 
-Manage the GitHub accounts your projects use.
+Manage the GitHub accounts your environments use.
 
-Each account is known by its GitHub username, and holds a login and the name and email its commits carry. A project is linked to one account (hutch project github), and its boxes clone, push, run gh and commit as that account. Boxes without a project use the main account, starred in the list.
+Each account is known by its GitHub username, and holds a login and the name and email its commits carry. An environment is linked to one account (hutch env github), and its boxes clone, push, run gh and commit as that account. Boxes without an environment use the main account, starred in the list.
 
 ### hutch github login
 
 Sign in to a GitHub account, or replace its login (same as hutch login gh).
 
-It opens GitHub's own sign-in, so sign in there as the account you want first. Projects without an account are linked to this one if it can push to them.
+It opens GitHub's own sign-in, so sign in there as the account you want first. Environments without an account are linked to this one if it can push to them.
 
 ```text
 hutch github login [flags]
@@ -996,7 +996,7 @@ Also: `list`.
 
 ### hutch github main
 
-Make an account the main one, which boxes without a project use.
+Make an account the main one, which boxes without an environment use.
 
 ```text
 hutch github main <account>
@@ -1004,7 +1004,7 @@ hutch github main <account>
 
 ### hutch github rm
 
-Sign out of a GitHub account. One that projects use can't be removed, nor the main one while there are others.
+Sign out of a GitHub account. One that environments use can't be removed, nor the main one while there are others.
 
 ```text
 hutch github rm <account>
@@ -1012,7 +1012,7 @@ hutch github rm <account>
 
 ### hutch github set
 
-Set the name and email of an account's commits, or the credential profile its projects take.
+Set the name and email of an account's commits, or the credential profile its environments take.
 
 ```text
 hutch github set <account> [flags]
@@ -1022,7 +1022,7 @@ hutch github set <account> [flags]
 | --- | --- |
 | `--git-email <string>` | author email of commits in its boxes |
 | `--git-name <string>` | author name of commits in its boxes |
-| `--profile <string>` | credential profile its projects take when they name none (empty: the default profile) |
+| `--profile <string>` | credential profile its environments take when they name none (empty: the default profile) |
 
 ### hutch login
 
@@ -1159,7 +1159,7 @@ hutch machine logs <name> [flags]
 
 ### hutch machine reset
 
-Delete every local box, snapshot, project, login, setting, and machine identity on the SSH host. This permanently deletes work kept only there. Installed runtimes, images, build cache, and the storage mount are kept; the bucket is untouched. The daemon is stopped and disabled until setup runs again.
+Delete every local box, snapshot, environment, login, setting, and machine identity on the SSH host. This permanently deletes work kept only there. Installed runtimes, images, build cache, and the storage mount are kept; the bucket is untouched. The daemon is stopped and disabled until setup runs again.
 
 Remove a worker with hutch machine rm first. A lead with enrolled workers must hand over the lead or remove its workers before it can be reset. Requires `--yes`; the SSH host is always explicit, even for your configured machine.
 
@@ -1295,11 +1295,11 @@ hutch mcp add <name> [flags]
 | `--arg <stringArray>` | argument for local stdio command (repeatable) |
 | `--command <string>` | local stdio MCP server command |
 | `--env <stringArray>` | sealed env var KEY=VALUE for stdio (repeatable) |
+| `--environment <string>` | optional environment scope (default: all environments) |
 | `--header <stringArray>` | sealed HTTP header KEY=VALUE (repeatable) |
 | `--key-header <stringArray>` | HTTP header a stdio server sends its keys in (repeatable) |
 | `--key-host <stringArray>` | HTTPS host[:port] a stdio server sends its keys to (repeatable) |
 | `--profile <string>` | credential profile (default: the default profile) |
-| `--project <string>` | optional project scope (default: all projects) |
 | `--transport <string>` | transport: http, sse, or stdio (default: inferred from `--url` or `--command`) |
 | `--url <string>` | remote MCP server URL (http:// or https://) |
 
@@ -1315,10 +1315,10 @@ hutch mcp import [flags]
 | --- | --- |
 | `--agent <string>` | filter to servers from this agent |
 | `--all` | promote all found servers not yet added |
+| `--environment <string>` | optional environment scope for promoted server(s) |
 | `--json` | output JSON when listing |
 | `--name <string>` | promote the named server |
 | `--profile <string>` | credential profile (default: the default profile) |
-| `--project <string>` | optional project scope for promoted server(s) |
 
 ### hutch mcp list
 
@@ -1330,9 +1330,9 @@ hutch mcp list [flags]
 
 | Flag | |
 | --- | --- |
+| `--environment <string>` | filter to servers applying to this environment |
 | `--json` | output JSON |
 | `--profile <string>` | credential profile (default: the default profile) |
-| `--project <string>` | filter to servers applying to this project |
 
 ### hutch mcp login
 

@@ -129,11 +129,11 @@ type Box struct {
 }
 
 // Store places a box's snapshots in the bucket: manifests <Prefix>/<Owner>-<generation>
-// (durable.ManifestName), encrypted with Project's key.
+// (durable.ManifestName), encrypted with Environment's key.
 type Store struct {
-	Project string `json:"project"`
-	Prefix  string `json:"prefix"`
-	Owner   string `json:"owner,omitempty"`
+	Environment string `json:"environment"`
+	Prefix      string `json:"prefix"`
+	Owner       string `json:"owner,omitempty"`
 }
 
 // Idle is a box's idle policy; zero values mean the defaults.

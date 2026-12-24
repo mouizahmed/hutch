@@ -31,11 +31,11 @@ func findBox(ctx context.Context, sess *yamux.Session, id string) (api.Box, erro
 	return api.Box{}, fmt.Errorf("no box %q", id)
 }
 
-// boxBranch returns a box with a git repository: one created in a project.
+// boxBranch returns a box with a git repository: one created in an environment.
 func boxBranch(ctx context.Context, sess *yamux.Session, id string) (api.Box, error) {
 	b, err := findBox(ctx, sess, id)
 	if err == nil && b.Base == "" {
-		err = fmt.Errorf("%s has no repository: only boxes created in a project have one", id)
+		err = fmt.Errorf("%s has no repository: only boxes created in an environment have one", id)
 	}
 	return b, err
 }

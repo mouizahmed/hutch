@@ -133,7 +133,7 @@ func (s *Server) readSharedSignIn(profile, agent string, in *storedLogin) error 
 	return err
 }
 
-// refreshSharedSignIn applies a refresh to the account both adapters project.
+// refreshSharedSignIn applies a refresh to the account both adapters environment.
 func (s *Server) refreshSharedSignIn(profile, account, agent string, changes []keys.Change, expires time.Time) error {
 	cred, err := s.chatGPTCredential(profile, account)
 	if err != nil || len(cred.Secrets) == 0 || len(changes) > 0 && !refreshes(cred.Secrets, changes) {

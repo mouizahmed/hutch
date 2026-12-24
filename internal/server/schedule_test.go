@@ -40,15 +40,15 @@ func TestScheduleTasksFromConfig(t *testing.T) {
 	tasks, problems := scheduleTasks(scheduleConfig(t, `
 [schedules.nightly]
 cron = "0 2 * * *"
-project = "github.com/me/app"
+environment = "github.com/me/app"
 agent = "codex"
 prompt = "bump the dependencies"
 
 [schedules.broken]
 cron = "@hourly"
-project = "github.com/me/app"
+environment = "github.com/me/app"
 `))
-	if len(tasks) != 1 || tasks[0].Name != "nightly" || tasks[0].Project != "github.com/me/app" || tasks[0].Agent != "codex" || tasks[0].Prompt != "bump the dependencies" {
+	if len(tasks) != 1 || tasks[0].Name != "nightly" || tasks[0].Environment != "github.com/me/app" || tasks[0].Agent != "codex" || tasks[0].Prompt != "bump the dependencies" {
 		t.Fatalf("tasks = %+v", tasks)
 	}
 	if len(problems) != 1 || problems[0] != "schedules.broken has no prompt" {
@@ -60,7 +60,7 @@ func everyFive(t *testing.T) []scheduleTask {
 	tasks, _ := scheduleTasks(scheduleConfig(t, `
 [schedules.often]
 cron = "*/5 * * * *"
-project = "p"
+environment = "p"
 prompt = "go"
 `))
 	return tasks
@@ -135,7 +135,7 @@ func TestScheduleConfigChanges(t *testing.T) {
 
 func mustCron(t *testing.T, expr string) *cron.Schedule {
 	t.Helper()
-	tasks, problems := scheduleTasks(scheduleConfig(t, "[schedules.x]\ncron = \""+expr+"\"\nproject = \"p\"\nprompt = \"go\"\n"))
+	tasks, problems := scheduleTasks(scheduleConfig(t, "[schedules.x]\ncron = \""+expr+"\"\nenvironment = \"p\"\nprompt = \"go\"\n"))
 	if len(problems) > 0 {
 		t.Fatal(problems)
 	}
@@ -156,14 +156,14 @@ func TestScheduledBoxID(t *testing.T) {
 	}
 }
 
-// At each tick the lead starts a project box with the task's agent and prompt,
+// At each tick the lead starts an environment box with the task's agent and prompt,
 // through the same code as POST /v1/boxes, and records why it started.
 func TestScheduleStartsBoxAtEachTick(t *testing.T) {
 	s, err := New(Config{Dir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	const project = "github.com/me/app"
+	const environment = "github.com/me/app"
 	var (
 		mu    sync.Mutex
 		forks []api.ForkParams
@@ -193,22 +193,22 @@ func TestScheduleStartsBoxAtEachTick(t *testing.T) {
 			return &guestproto.ThreadStatus{N: 1}, nil
 		},
 	}, rpc.Streams{})
-	if _, err := s.store.addProject(project, "app"); err != nil {
+	if _, err := s.store.addTestEnvironment(environment, "app"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.addTemplate(api.Template{Project: project, Version: 1, Commit: "abc", Box: "tpl", VCPUs: 2, MemMiB: 2048, Created: time.Now()}); err != nil {
+	if err := s.store.addTemplate(api.Template{Environment: environment, Version: 1, Commits: map[string]string{api.RootPath: "abc"}, Box: "tpl", VCPUs: 2, MemMiB: 2048, Created: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.store.putBox(api.Box{ID: "tpl", Worker: "w1", State: "asleep", Created: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.addTemplateBuild(project, 1, "c1", "tpl"); err != nil {
+	if err := s.store.addTemplateBuild(environment, 1, "c1", "tpl"); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := s.store.putConfig("user", 0, `version = 1
 [schedules.often]
 cron = "*/5 * * * *"
-project = "`+project+`"
+environment = "`+environment+`"
 agent = "codex"
 prompt = "hunt flaky tests"
 `); err != nil {
@@ -235,8 +235,8 @@ prompt = "hunt flaky tests"
 	var forked []string
 	for _, p := range forks {
 		forked = append(forked, p.ID)
-		if p.Store == nil || p.Store.Project != project {
-			t.Errorf("fork %s store = %+v, want project %s", p.ID, p.Store, project)
+		if p.Store == nil || p.Store.Environment != environment {
+			t.Errorf("fork %s store = %+v, want environment %s", p.ID, p.Store, environment)
 		}
 	}
 	slices.Sort(forked)
@@ -253,7 +253,7 @@ prompt = "hunt flaky tests"
 	}
 	for _, id := range want {
 		b, err := s.store.box(id)
-		if err != nil || b.Project != project {
+		if err != nil || b.Environment != environment {
 			t.Errorf("box %s = %+v, %v", id, b, err)
 		}
 		waitEvent(t, s, id, "scheduled", "started by schedules.often (*/5 * * * *): codex in "+id+"/1")
@@ -271,7 +271,7 @@ func TestScheduleFailureNotifies(t *testing.T) {
 notify.command = 'echo "$HUTCH_EVENT $HUTCH_BOX $HUTCH_MESSAGE" >> `+out+`'
 [schedules.nightly]
 cron = "0 2 * * *"
-project = "github.com/me/none"
+environment = "github.com/me/none"
 prompt = "bump"
 `); err != nil {
 		t.Fatal(err)
@@ -305,7 +305,7 @@ func TestScheduleNotWhenSuperseded(t *testing.T) {
 	if _, _, err := s.store.putConfig("user", 0, `version = 1
 [schedules.nightly]
 cron = "0 2 * * *"
-project = "github.com/me/none"
+environment = "github.com/me/none"
 prompt = "bump"
 `); err != nil {
 		t.Fatal(err)

@@ -40,7 +40,10 @@ func TestMCPHandoffTools(t *testing.T) {
 	var forwarded []string
 	mux := rpc.Mux{
 		api.BoxList: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
-			return []api.Box{{ID: "far", Project: "github.com/acme/other", Base: "main"}}, nil
+			return []api.Box{{ID: "far", Environment: "env_000000000001", Base: "main"}}, nil
+		},
+		api.EnvironmentList: func(context.Context, json.RawMessage, *rpc.Out) (any, error) {
+			return []api.Environment{{ID: "env_000000000001", Slug: "other", Repos: []api.EnvironmentRepo{{Repo: "github.com/acme/other", Path: api.RootPath}}}}, nil
 		},
 		api.MCPMessage: func(_ context.Context, msg json.RawMessage, _ *rpc.Out) (any, error) {
 			mu.Lock()

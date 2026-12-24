@@ -162,9 +162,9 @@ func (s *Server) configSetUser(ctx context.Context, key string, value *string) (
 }
 
 // configExplain resolves the effective configuration across machine, optional
-// per-machine override, user, and optional project layers, using the same
+// per-machine override, user, and optional environment layers, using the same
 // resolution and output shape as `hutch config explain --json`.
-func (s *Server) configExplain(project, machine string) (api.ConfigExplainResult, error) {
+func (s *Server) configExplain(environment, machine string) (api.ConfigExplainResult, error) {
 	mDoc, err := s.store.config("machine")
 	if err != nil {
 		return api.ConfigExplainResult{}, err
@@ -199,21 +199,19 @@ func (s *Server) configExplain(project, machine string) (api.ConfigExplainResult
 		return api.ConfigExplainResult{}, err
 	}
 	docs := []*config.Doc{srv, usr}
-	projectID := ""
-	if project != "" {
-		proj, err := s.store.project(project)
+	environmentID := ""
+	if environment != "" {
+		e, err := s.lookupEnvironment(environment)
 		if err != nil {
-			proj, err = s.store.projectBySlug(project)
-			if err != nil {
-				return api.ConfigExplainResult{}, err
-			}
+			return api.ConfigExplainResult{}, err
 		}
-		projectID = proj.ID
-		if tmpls, err := s.store.templates(proj.ID); err == nil && len(tmpls) > 0 {
-			if raw, err := s.store.templateParams(proj.ID, tmpls[0].Version); err == nil && raw != "" {
+		// Grants are kept under the repository, as a checkout names it.
+		environmentID = e.RootRepo()
+		if tmpls, err := s.store.templates(e.ID); err == nil && len(tmpls) > 0 {
+			if raw, err := s.store.templateParams(e.ID, tmpls[0].Version); err == nil && raw != "" {
 				var tp api.TemplateParams
 				if json.Unmarshal([]byte(raw), &tp) == nil && len(tp.Recipe["hutch.toml"]) > 0 {
-					pdoc, err := config.Parse(config.Project, ".hutch/hutch.toml", tp.Recipe["hutch.toml"])
+					pdoc, err := config.Parse(config.Environment, ".hutch/hutch.toml", tp.Recipe["hutch.toml"])
 					if err != nil {
 						return api.ConfigExplainResult{}, err
 					}
@@ -223,7 +221,7 @@ func (s *Server) configExplain(project, machine string) (api.ConfigExplainResult
 		}
 	}
 	c := config.New(docs...)
-	c.ProjectID = projectID
+	c.EnvironmentID = environmentID
 	return api.ExplainConfig(c, machineName), nil
 }
 
@@ -348,7 +346,7 @@ func (s *Server) readSettings(workerID string) (*config.Config, error) {
 }
 
 // sendWorkerSettings sends a worker the server settings it uses, the bucket, and
-// the keys of the projects whose boxes it hosts.
+// the keys of the environments whose boxes it hosts.
 func (s *Server) sendWorkerSettings(ctx context.Context, w *workerConn) {
 	p, err := s.workerSettings(ctx, w)
 	if err != nil {
@@ -389,48 +387,48 @@ func (s *Server) workerSettings(ctx context.Context, w *workerConn) (api.WorkerS
 		}
 		p.Keys = map[string][]byte{}
 		s.mu.Lock()
-		projects := maps.Clone(w.projects)
+		environments := maps.Clone(w.environments)
 		s.mu.Unlock()
-		for project := range projects {
-			k := s.master.ProjectKey(project)
-			p.Keys[project] = k[:]
-			s.projectRecord(ctx, project)
+		for environment := range environments {
+			k := s.master.EnvironmentKey(environment)
+			p.Keys[environment] = k[:]
+			s.environmentRecord(ctx, environment)
 		}
 	}
 	return p, nil
 }
 
-type hostProjectKey struct {
-	w       *workerConn
-	project string
+type hostEnvironmentKey struct {
+	w           *workerConn
+	environment string
 }
 
-var hostProjectInFlight sync.Map // hostProjectKey -> chan struct{}
+var hostEnvironmentInFlight sync.Map // hostEnvironmentKey -> chan struct{}
 
-// hostProject gives a worker a project's key, and its boxes' logins, before it
-// gets the project's boxes. Concurrent callers for the same worker and project
+// hostEnvironment gives a worker an environment's key, and its boxes' logins, before it
+// gets the environment's boxes. Concurrent callers for the same worker and environment
 // wait until the key RPCs finish.
-func (s *Server) hostProject(ctx context.Context, w *workerConn, project string) {
-	if project == "" {
+func (s *Server) hostEnvironment(ctx context.Context, w *workerConn, environment string) {
+	if environment == "" {
 		return
 	}
-	key := hostProjectKey{w: w, project: project}
+	key := hostEnvironmentKey{w: w, environment: environment}
 	s.mu.Lock()
-	known := w.projects[project]
+	known := w.environments[environment]
 	if !known {
-		w.projects[project] = true
+		w.environments[environment] = true
 		done := make(chan struct{})
-		hostProjectInFlight.Store(key, done)
+		hostEnvironmentInFlight.Store(key, done)
 		s.mu.Unlock()
 		defer func() {
-			hostProjectInFlight.Delete(key)
+			hostEnvironmentInFlight.Delete(key)
 			close(done)
 		}()
 		s.sendWorkerSettings(ctx, w)
 		s.pushKeys(ctx, w)
 		return
 	}
-	ch, waiting := hostProjectInFlight.Load(key)
+	ch, waiting := hostEnvironmentInFlight.Load(key)
 	s.mu.Unlock()
 	if waiting {
 		select {

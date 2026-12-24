@@ -47,7 +47,7 @@ func TestBootMissingImage(t *testing.T) {
 	}
 }
 
-// Both default and project templates must recover a disk left by a boot that
+// Both default and environment templates must recover a disk left by a boot that
 // stopped before saving box.json. Recorded boxes and corrupt records stay put.
 func TestBootInterruptedDisk(t *testing.T) {
 	for _, record := range []string{"", `{"id":"probe","state":"asleep"}`, "broken"} {
@@ -372,12 +372,12 @@ func TestCheckpointAsleepIsNotRunning(t *testing.T) {
 }
 
 // A running box forks from its newest checkpoint generation, disk and memory,
-// and keeps running (HUTCH-150). A project box's fork also takes its stored
+// and keeps running (HUTCH-150). An environment box's fork also takes its stored
 // chunks as the reference for its first upload.
 func TestForkCopiesRunningBoxCheckpoint(t *testing.T) {
 	for _, gvisor := range []bool{false, true} {
-		for _, project := range []bool{false, true} {
-			name := map[bool]string{false: "firecracker", true: "gvisor"}[gvisor] + map[bool]string{false: "", true: "/project"}[project]
+		for _, environment := range []bool{false, true} {
+			name := map[bool]string{false: "firecracker", true: "gvisor"}[gvisor] + map[bool]string{false: "", true: "/environment"}[environment]
 			t.Run(name, func(t *testing.T) {
 				w := &Worker{Root: t.TempDir(), vendor: "amd"}
 				bin := filepath.Join(w.Root, "firecracker", "v1.17.0", "firecracker")
@@ -412,8 +412,8 @@ func TestForkCopiesRunningBoxCheckpoint(t *testing.T) {
 					t.Skipf("needs a filesystem with reflink (run with TMPDIR on XFS or btrfs): %v", err)
 				}
 				src := &Box{ID: "src", State: Running, Generation: 2, Class: w.Class(), GVisor: w.GVisor}
-				if project {
-					src.Store, src.Uploaded = &Store{Project: "p1", Prefix: "p1/boxes/b-src"}, 2
+				if environment {
+					src.Store, src.Uploaded = &Store{Environment: "p1", Prefix: "p1/boxes/b-src"}, 2
 				}
 				if err := w.save(src); err != nil {
 					t.Fatal(err)
@@ -422,7 +422,7 @@ func TestForkCopiesRunningBoxCheckpoint(t *testing.T) {
 					t.Fatalf("fork of a running box: %v", err)
 				}
 				want := append(base, "rootfs.ext4")
-				if project {
+				if environment {
 					want = append(want, "ref/manifest.json")
 				}
 				for _, f := range want {

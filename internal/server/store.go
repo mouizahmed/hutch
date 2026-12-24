@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS owners (
 	term INTEGER PRIMARY KEY,
 	n    INTEGER NOT NULL
 );
--- Removed project boxes: their bucket ID and last ownership number, so a copy
+-- Removed environment boxes: their bucket ID and last ownership number, so a copy
 -- reported later is known as stale. Kept for retention.backups.
 CREATE TABLE IF NOT EXISTS deleted_boxes (
 	uid     TEXT PRIMARY KEY,
@@ -70,28 +70,58 @@ CREATE TABLE IF NOT EXISTS boxes (
 	created    TIMESTAMP NOT NULL,
 	updated    TIMESTAMP NOT NULL
 );
-CREATE TABLE IF NOT EXISTS projects (
-	id      TEXT PRIMARY KEY,
-	slug    TEXT NOT NULL UNIQUE,
-	created TIMESTAMP NOT NULL
+CREATE TABLE IF NOT EXISTS environments (
+	id             TEXT PRIMARY KEY, -- immutable, env_<12 hex>
+	slug           TEXT NOT NULL UNIQUE,
+	name           TEXT NOT NULL DEFAULT '',
+	recipe_source  TEXT NOT NULL DEFAULT 'hutch', -- 'hutch' or 'repo'
+	config_version INTEGER NOT NULL DEFAULT 1,
+	isolated       INTEGER NOT NULL DEFAULT 0,
+	profile        TEXT NOT NULL DEFAULT '',
+	github         TEXT NOT NULL DEFAULT '',
+	peaks          TEXT NOT NULL DEFAULT '',
+	confirmed      TEXT NOT NULL DEFAULT '',
+	created        TIMESTAMP NOT NULL
+);
+CREATE TABLE IF NOT EXISTS environment_repos (
+	environment_id TEXT NOT NULL REFERENCES environments(id) ON DELETE CASCADE,
+	seq            INTEGER NOT NULL,
+	repo           TEXT NOT NULL, -- host/owner/name
+	path           TEXT NOT NULL, -- '.' or a subdirectory of /workspace
+	ref            TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (environment_id, path),
+	UNIQUE (environment_id, seq)
+);
+-- Recipe files kept here, for environments whose recipe_source is 'hutch'.
+CREATE TABLE IF NOT EXISTS environment_recipe (
+	environment_id TEXT NOT NULL REFERENCES environments(id) ON DELETE CASCADE,
+	path           TEXT NOT NULL,
+	content        BLOB NOT NULL,
+	digest         TEXT NOT NULL,
+	updated        TIMESTAMP NOT NULL,
+	PRIMARY KEY (environment_id, path)
 );
 CREATE TABLE IF NOT EXISTS templates (
-	project_id TEXT NOT NULL REFERENCES projects(id),
-	version    INTEGER NOT NULL,
-	commit_sha TEXT NOT NULL,
-	box_id     TEXT NOT NULL,
-	vcpus      INTEGER NOT NULL,
-	mem_mib    INTEGER NOT NULL,
-	created    TIMESTAMP NOT NULL,
-	PRIMARY KEY (project_id, version)
+	environment_id TEXT NOT NULL REFERENCES environments(id),
+	version        INTEGER NOT NULL,
+	commits        TEXT NOT NULL DEFAULT '{}', -- repository path to commit, as JSON
+	recipe_digest  TEXT NOT NULL DEFAULT '',
+	config_version INTEGER NOT NULL DEFAULT 0,
+	box_id         TEXT NOT NULL,
+	vcpus          INTEGER NOT NULL,
+	mem_mib        INTEGER NOT NULL,
+	created        TIMESTAMP NOT NULL,
+	PRIMARY KEY (environment_id, version)
 );
 -- What the server knows about a box beyond the worker's report.
 CREATE TABLE IF NOT EXISTS box_meta (
 	box_id     TEXT PRIMARY KEY REFERENCES boxes(id) ON DELETE CASCADE,
-	project_id TEXT NOT NULL,
-	kind       TEXT NOT NULL DEFAULT '',
-	commit_sha TEXT NOT NULL DEFAULT '',
-	verified   INTEGER NOT NULL DEFAULT 0
+	environment_id TEXT NOT NULL,
+	kind           TEXT NOT NULL DEFAULT '',
+	commits        TEXT NOT NULL DEFAULT '{}',
+	recipe_digest  TEXT NOT NULL DEFAULT '',
+	config_version INTEGER NOT NULL DEFAULT 0,
+	verified       INTEGER NOT NULL DEFAULT 0
 );
 -- The user layer: "config" and one "credentials/<adapter>[/mcp]" part per login.
 CREATE TABLE IF NOT EXISTS user_layer (
@@ -149,11 +179,11 @@ CREATE TABLE IF NOT EXISTS box_expiry (
 );
 -- A template version built again for another snapshot class, as its own box.
 CREATE TABLE IF NOT EXISTS template_builds (
-	project_id TEXT NOT NULL,
+	environment_id TEXT NOT NULL,
 	version    INTEGER NOT NULL,
 	class      TEXT NOT NULL,
 	box_id     TEXT NOT NULL,
-	PRIMARY KEY (project_id, version, class)
+	PRIMARY KEY (environment_id, version, class)
 );
 -- Workers holding a template version besides the one in boxes (boxes.worker_id).
 CREATE TABLE IF NOT EXISTS version_copies (
@@ -161,9 +191,9 @@ CREATE TABLE IF NOT EXISTS version_copies (
 	worker_id TEXT NOT NULL,
 	PRIMARY KEY (box_id, worker_id)
 );
--- Files from a project's .hutch/uploads.txt, encrypted with the server's secrets key.
-CREATE TABLE IF NOT EXISTS project_secrets (
-	project_id TEXT PRIMARY KEY REFERENCES projects(id),
+-- Files from an environment's .hutch/uploads.txt, encrypted with the server's secrets key.
+CREATE TABLE IF NOT EXISTS environment_secrets (
+	environment_id TEXT PRIMARY KEY REFERENCES environments(id) ON DELETE CASCADE,
 	digest     TEXT NOT NULL,
 	content    BLOB NOT NULL,
 	updated    TIMESTAMP NOT NULL
@@ -187,7 +217,7 @@ CREATE TABLE IF NOT EXISTS api_tokens (
 	hash      TEXT NOT NULL UNIQUE,
 	scopes    TEXT NOT NULL DEFAULT '[]',
 	boxes     TEXT NOT NULL DEFAULT '[]',
-	project   TEXT NOT NULL DEFAULT '',
+	environment TEXT NOT NULL DEFAULT '',
 	profiles  TEXT NOT NULL DEFAULT '', -- credential profiles it may use, as JSON; '' is all, '[]' none
 	created   TIMESTAMP NOT NULL,
 	expires   TIMESTAMP,
@@ -275,7 +305,7 @@ CREATE TABLE IF NOT EXISTS push_devices (
 );
 CREATE INDEX IF NOT EXISTS events_box_id ON events(box_id, id DESC);
 CREATE INDEX IF NOT EXISTS boxes_worker_id ON boxes(worker_id);
-CREATE INDEX IF NOT EXISTS box_meta_project_id ON box_meta(project_id);
+CREATE INDEX IF NOT EXISTS box_meta_environment_id ON box_meta(environment_id);
 CREATE INDEX IF NOT EXISTS template_builds_box_id ON template_builds(box_id);
 CREATE INDEX IF NOT EXISTS port_shares_box_id ON port_shares(box_id);
 CREATE INDEX IF NOT EXISTS share_grants_share_id ON share_grants(share_id);
@@ -318,10 +348,6 @@ func (s *store) changed() {
 var migrations = []string{
 	`ALTER TABLE box_meta ADD COLUMN secrets TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE templates ADD COLUMN secrets TEXT NOT NULL DEFAULT ''`,
-	`ALTER TABLE projects ADD COLUMN peaks TEXT NOT NULL DEFAULT ''`,
-	`ALTER TABLE projects ADD COLUMN confirmed TEXT NOT NULL DEFAULT ''`,
-	`ALTER TABLE projects ADD COLUMN profile TEXT NOT NULL DEFAULT ''`,
-	`ALTER TABLE projects ADD COLUMN github TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE box_meta ADD COLUMN version INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE boxes ADD COLUMN state_since TIMESTAMP`,
 	`UPDATE boxes SET state_since = updated WHERE state_since IS NULL`,
@@ -347,7 +373,6 @@ var migrations = []string{
 	`ALTER TABLE link_tokens ADD COLUMN ssh TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE workers ADD COLUMN ssh TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE api_tokens ADD COLUMN session INTEGER NOT NULL DEFAULT 0`,
-	`ALTER TABLE api_tokens ADD COLUMN project TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE api_tokens ADD COLUMN profiles TEXT NOT NULL DEFAULT ''`,
 	// A box's last git report (guestproto.GitStatus as JSON), so a sleeping box's
 	// unpushed work is still known after hutchd restarts.
@@ -567,7 +592,7 @@ func (s *store) deleteBox(id, why string) error {
 }
 
 const boxSelect = `SELECT id, worker_id, state, boxes.image, vcpus, mem_mib, generation, uploaded, class, reach_ip, created,
-	COALESCE(m.project_id, ''), COALESCE(m.kind, ''), COALESCE(g.branch, ''), COALESCE(g.base, ''), path, threads,
+	COALESCE(m.environment_id, ''), COALESCE(m.kind, ''), COALESCE(g.branch, ''), COALESCE(g.base, ''), path, threads,
 	COALESCE(m.uid, ''), COALESCE(m.owner, ''), x.expires
 	FROM boxes LEFT JOIN box_meta m ON m.box_id = boxes.id LEFT JOIN box_git g ON g.box_id = boxes.id
 	LEFT JOIN box_expiry x ON x.box_id = boxes.id`
@@ -579,7 +604,7 @@ type rowScanner interface {
 func scanBox(s rowScanner) (api.Box, error) {
 	var b api.Box
 	var expires sql.NullTime
-	err := s.Scan(&b.ID, &b.Worker, &b.State, &b.Image, &b.VCPUs, &b.MemMiB, &b.Generation, &b.Uploaded, &b.Class, &b.ReachIP, &b.Created, &b.Project, &b.Kind, &b.Branch, &b.Base, &b.Path, threadsJSON{&b.Threads}, &b.UID, &b.Owner, &expires)
+	err := s.Scan(&b.ID, &b.Worker, &b.State, &b.Image, &b.VCPUs, &b.MemMiB, &b.Generation, &b.Uploaded, &b.Class, &b.ReachIP, &b.Created, &b.Environment, &b.Kind, &b.Branch, &b.Base, &b.Path, threadsJSON{&b.Threads}, &b.UID, &b.Owner, &expires)
 	if expires.Valid {
 		t := expires.Time.UTC()
 		b.Expires = &t
@@ -760,22 +785,26 @@ func (s *store) putConfig(name string, base int64, content string) (api.ConfigDo
 }
 
 type boxMeta struct {
-	project, commit string
-	kind            api.BoxKind
-	uid             string // the box's name in the bucket; set once
-	verified        bool
-	secrets         string // digest of the project secrets a template box was built with
-	version         int    // the template version a box was forked from
-	image           string // a template box's image: what it was built from, pinned
-	agents          string // a template box's agent set key: what it was installed with
+	environment   string
+	commits       map[string]string // the commit of each repository, by path
+	recipeDigest  string
+	configVersion int
+	kind          api.BoxKind
+	uid           string // the box's name in the bucket; set once
+	verified      bool
+	secrets       string // digest of the environment secrets a template box was built with
+	version       int    // the template version a box was forked from
+	image         string // a template box's image: what it was built from, pinned
+	agents        string // a template box's agent set key: what it was installed with
 }
 
 func (s *store) putMeta(box string, m boxMeta) error {
-	_, err := s.exec(`INSERT INTO box_meta (box_id, project_id, kind, commit_sha, verified, secrets, version, uid) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(box_id) DO UPDATE SET project_id = excluded.project_id, kind = excluded.kind,
-			commit_sha = excluded.commit_sha, verified = excluded.verified, secrets = excluded.secrets, version = excluded.version,
+	_, err := s.exec(`INSERT INTO box_meta (box_id, environment_id, kind, commits, recipe_digest, config_version, verified, secrets, version, uid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(box_id) DO UPDATE SET environment_id = excluded.environment_id, kind = excluded.kind,
+			commits = excluded.commits, recipe_digest = excluded.recipe_digest, config_version = excluded.config_version,
+			verified = excluded.verified, secrets = excluded.secrets, version = excluded.version,
 			uid = CASE WHEN box_meta.uid = '' THEN excluded.uid ELSE box_meta.uid END`,
-		box, m.project, m.kind, m.commit, m.verified, m.secrets, m.version, m.uid)
+		box, m.environment, m.kind, encodeCommits(m.commits), m.recipeDigest, m.configVersion, m.verified, m.secrets, m.version, m.uid)
 	return err
 }
 
@@ -833,7 +862,7 @@ func (s *store) dropClaim(prefix, owner string) error {
 }
 
 // dropClaims forgets the claims at prefix and under it: a removed box's, or a
-// removed project's. Their copies go with the prefix.
+// removed environment's. Their copies go with the prefix.
 func (s *store) dropClaims(prefix string) error {
 	_, err := s.exec(`DELETE FROM claims WHERE prefix = ? OR substr(prefix, 1, ?) = ?`, prefix, len(prefix)+1, prefix+"/")
 	return err
@@ -892,72 +921,127 @@ func (s *store) setAgents(box, key string) error {
 
 func (s *store) meta(box string) (boxMeta, error) {
 	var m boxMeta
-	err := s.db.QueryRow(`SELECT project_id, kind, commit_sha, verified, secrets, image, agents, uid, version FROM box_meta WHERE box_id = ?`, box).
-		Scan(&m.project, &m.kind, &m.commit, &m.verified, &m.secrets, &m.image, &m.agents, &m.uid, &m.version)
+	var commits string
+	err := s.db.QueryRow(`SELECT environment_id, kind, commits, recipe_digest, config_version, verified, secrets, image, agents, uid, version FROM box_meta WHERE box_id = ?`, box).
+		Scan(&m.environment, &m.kind, &commits, &m.recipeDigest, &m.configVersion, &m.verified, &m.secrets, &m.image, &m.agents, &m.uid, &m.version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, nil
+	}
+	if err == nil {
+		err = json.Unmarshal([]byte(commits), &m.commits)
 	}
 	return m, err
 }
 
-func (s *store) project(id string) (api.Project, error) {
-	p := api.Project{ID: id}
-	var peaks string
-	err := s.db.QueryRow(`SELECT slug, peaks, confirmed, profile, github FROM projects WHERE id = ?`, id).Scan(&p.Slug, &peaks, &p.Confirmed, &p.Profile, &p.GitHub)
-	if errors.Is(err, sql.ErrNoRows) {
-		return p, rpc.Errorf(rpc.NotFound, "no project %s on the machine (run hutch init)", id)
+// encodeCommits is a commit per repository path as the database keeps it.
+func encodeCommits(c map[string]string) string {
+	if len(c) == 0 {
+		return "{}"
 	}
-	if err == nil && peaks != "" {
-		p.Peaks = &api.Peaks{}
-		err = json.Unmarshal([]byte(peaks), p.Peaks)
-	}
-	return p, err
+	data, _ := json.Marshal(c)
+	return string(data)
 }
 
-func (s *store) projectBySlug(slug string) (api.Project, error) {
-	p := api.Project{Slug: slug}
-	var peaks string
-	err := s.db.QueryRow(`SELECT id, peaks, confirmed, profile, github FROM projects WHERE slug = ?`, slug).Scan(&p.ID, &peaks, &p.Confirmed, &p.Profile, &p.GitHub)
+func (s *store) environment(id string) (api.Environment, error) {
+	e, err := s.environmentWhere(`id = ?`, id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return p, rpc.Errorf(rpc.NotFound, "no project %q on the machine (run hutch init)", slug)
+		err = rpc.Errorf(rpc.NotFound, "no environment %s on the machine (run hutch init)", id)
 	}
-	if err == nil && peaks != "" {
-		p.Peaks = &api.Peaks{}
-		err = json.Unmarshal([]byte(peaks), p.Peaks)
+	return e, err
+}
+
+func (s *store) environmentBySlug(slug string) (api.Environment, error) {
+	e, err := s.environmentWhere(`slug = ?`, slug)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = rpc.Errorf(rpc.NotFound, "no environment %q on the machine (run hutch init)", slug)
 	}
-	return p, err
+	return e, err
+}
+
+func (s *store) environmentWhere(where, value string) (api.Environment, error) {
+	var e api.Environment
+	var peaks string
+	err := s.db.QueryRow(`SELECT id, slug, name, recipe_source, config_version, isolated, peaks, confirmed, profile, github FROM environments WHERE `+where, value).
+		Scan(&e.ID, &e.Slug, &e.Name, &e.RecipeSource, &e.ConfigVersion, &e.Isolated, &peaks, &e.Confirmed, &e.Profile, &e.GitHub)
+	if err != nil {
+		return api.Environment{}, err
+	}
+	if peaks != "" {
+		e.Peaks = &api.Peaks{}
+		if err := json.Unmarshal([]byte(peaks), e.Peaks); err != nil {
+			return e, err
+		}
+	}
+	e.Repos, err = queryAll(s.db, `SELECT repo, path, ref FROM environment_repos WHERE environment_id = ? ORDER BY seq`,
+		func(rows *sql.Rows) (api.EnvironmentRepo, error) {
+			var r api.EnvironmentRepo
+			return r, rows.Scan(&r.Repo, &r.Path, &r.Ref)
+		}, e.ID)
+	return e, err
+}
+
+// environmentsWithRoot lists the environments whose /workspace is repo.
+func (s *store) environmentsWithRoot(repo string) ([]string, error) {
+	return queryAll(s.db, `SELECT environment_id FROM environment_repos WHERE path = ? AND repo = ? COLLATE NOCASE ORDER BY environment_id`,
+		func(rows *sql.Rows) (string, error) {
+			var id string
+			return id, rows.Scan(&id)
+		}, api.RootPath, repo)
+}
+
+// rootRepos is every environment's root repository, "" for none.
+func (s *store) rootRepos() (map[string]string, error) {
+	return s.stringsByID(`SELECT e.id, COALESCE(r.repo, '') FROM environments e
+		LEFT JOIN environment_repos r ON r.environment_id = e.id AND r.path = '.'`)
+}
+
+func (s *store) stringsByID(query string) (map[string]string, error) {
+	rows, err := s.db.Query(query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var id, v string
+		if err := rows.Scan(&id, &v); err != nil {
+			return nil, err
+		}
+		out[id] = v
+	}
+	return out, rows.Err()
 }
 
 func (s *store) setConfirmed(id, settings string) error {
-	_, err := s.exec(`UPDATE projects SET confirmed = ? WHERE id = ?`, settings, id)
+	_, err := s.exec(`UPDATE environments SET confirmed = ? WHERE id = ?`, settings, id)
 	return err
 }
 
-// setProjectProfile sets the credential profile a project's boxes take; ""
+// setEnvironmentProfile sets the credential profile an environment's boxes take; ""
 // is its GitHub account's, else the default profile.
-func (s *store) setProjectProfile(id, profile string) error {
-	return s.setProject(id, `UPDATE projects SET profile = ? WHERE id = ?`, profile)
+func (s *store) setEnvironmentProfile(id, profile string) error {
+	return s.setEnvironment(id, `UPDATE environments SET profile = ? WHERE id = ?`, profile)
 }
 
-// setProjectGitHub sets the GitHub account a project's boxes use; "" is none.
-func (s *store) setProjectGitHub(id, login string) error {
-	return s.setProject(id, `UPDATE projects SET github = ? WHERE id = ?`, login)
+// setEnvironmentGitHub sets the GitHub account an environment's boxes use; "" is none.
+func (s *store) setEnvironmentGitHub(id, login string) error {
+	return s.setEnvironment(id, `UPDATE environments SET github = ? WHERE id = ?`, login)
 }
 
-func (s *store) setProject(id, query, value string) error {
+func (s *store) setEnvironment(id, query, value string) error {
 	res, err := s.exec(query, value, id)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return rpc.Errorf(rpc.NotFound, "no project %s on the machine (run hutch init)", id)
+		return rpc.Errorf(rpc.NotFound, "no environment %s on the machine (run hutch init)", id)
 	}
 	return nil
 }
 
-// linkProject links a project to a GitHub account unless it has one.
-func (s *store) linkProject(id, login string) (bool, error) {
-	res, err := s.exec(`UPDATE projects SET github = ? WHERE id = ? AND github = ''`, login, id)
+// linkEnvironment links an environment to a GitHub account unless it has one.
+func (s *store) linkEnvironment(id, login string) (bool, error) {
+	res, err := s.exec(`UPDATE environments SET github = ? WHERE id = ? AND github = ''`, login, id)
 	if err != nil {
 		return false, err
 	}
@@ -965,26 +1049,13 @@ func (s *store) linkProject(id, login string) (bool, error) {
 	return n > 0, err
 }
 
-// projectAccounts is every project's GitHub account, "" for none.
-func (s *store) projectAccounts() (map[string]string, error) {
-	rows, err := s.db.Query(`SELECT id, github FROM projects`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]string{}
-	for rows.Next() {
-		var id, login string
-		if err := rows.Scan(&id, &login); err != nil {
-			return nil, err
-		}
-		out[id] = login
-	}
-	return out, rows.Err()
+// environmentAccounts is every environment's GitHub account, "" for none.
+func (s *store) environmentAccounts() (map[string]string, error) {
+	return s.stringsByID(`SELECT id, github FROM environments`)
 }
 
 // renameProfile moves a profile's parts (put and del), the grants of its boxes,
-// its projects and the API tokens limited to it to its new name, all or nothing.
+// its environments and the API tokens limited to it to its new name, all or nothing.
 func (s *store) renameProfile(from, to string, put map[string][]byte, del []string, grants map[string][]string) error {
 	return s.moveLayerParts(put, del, func(tx *sql.Tx) error {
 		for box, creds := range grants {
@@ -993,7 +1064,7 @@ func (s *store) renameProfile(from, to string, put map[string][]byte, del []stri
 				return err
 			}
 		}
-		if _, err := tx.Exec(`UPDATE projects SET profile = ? WHERE profile = ?`, to, from); err != nil {
+		if _, err := tx.Exec(`UPDATE environments SET profile = ? WHERE profile = ?`, to, from); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`UPDATE api_tokens SET profiles =
@@ -1015,9 +1086,9 @@ func (s *store) removeProfile(name string, catalog []byte, del []string) error {
 	})
 }
 
-// projectsWithProfile lists the projects that take profile.
-func (s *store) projectsWithProfile(profile string) ([]string, error) {
-	return queryAll(s.db, `SELECT id FROM projects WHERE profile = ?`, func(rows *sql.Rows) (string, error) {
+// environmentsWithProfile lists the environments that take profile.
+func (s *store) environmentsWithProfile(profile string) ([]string, error) {
+	return queryAll(s.db, `SELECT id FROM environments WHERE profile = ?`, func(rows *sql.Rows) (string, error) {
 		var id string
 		return id, rows.Scan(&id)
 	}, profile)
@@ -1025,45 +1096,89 @@ func (s *store) projectsWithProfile(profile string) ([]string, error) {
 
 func (s *store) setPeaks(id string, p api.Peaks) error {
 	data, _ := json.Marshal(p)
-	_, err := s.exec(`UPDATE projects SET peaks = ? WHERE id = ?`, string(data), id)
+	_, err := s.exec(`UPDATE environments SET peaks = ? WHERE id = ?`, string(data), id)
 	return err
 }
 
-// addProject registers a project under the first free slug from base, base-2, ...
-func (s *store) addProject(id, base string) (api.Project, error) {
-	if p, err := s.project(id); err == nil {
-		return p, nil
+// addEnvironment registers e under a new ID and the first free slug from
+// e.Slug, e.Slug-2, ...
+func (s *store) addEnvironment(e api.Environment) (api.Environment, error) {
+	if e.ID == "" { // tests name their own
+		e.ID = "env_" + randomHex(6)
 	}
-	for n := 1; ; n++ {
-		slug := base
-		if n > 1 {
-			slug = fmt.Sprintf("%s-%d", base, n)
+	e.ConfigVersion = 1
+	if e.RecipeSource == "" {
+		e.RecipeSource = api.RecipeHutch
+		if e.RootRepo() != "" {
+			e.RecipeSource = api.RecipeRepo
 		}
-		_, err := s.exec(`INSERT INTO projects (id, slug, created) VALUES (?, ?, ?)`, id, slug, time.Now().UTC())
+	}
+	base := e.Slug
+	tx, err := s.db.Begin()
+	if err != nil {
+		return api.Environment{}, err
+	}
+	defer tx.Rollback()
+	for n := 1; ; n++ {
+		if n > 1 {
+			e.Slug = fmt.Sprintf("%s-%d", base, n)
+		}
+		name := e.Name
+		if name == "" {
+			name = e.Slug
+		}
+		_, err = tx.Exec(`INSERT INTO environments (id, slug, name, recipe_source, config_version, isolated, created) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			e.ID, e.Slug, name, e.RecipeSource, e.ConfigVersion, e.Isolated, time.Now().UTC())
 		if err == nil {
-			return api.Project{ID: id, Slug: slug}, nil
+			e.Name = name
+			break
 		}
 		var se *sqlite.Error
 		if !errors.As(err, &se) || se.Code() != sqlite3.SQLITE_CONSTRAINT_UNIQUE || n > 100 {
-			return api.Project{}, err
+			return api.Environment{}, err
 		}
 	}
+	for i, r := range e.Repos {
+		if _, err := tx.Exec(`INSERT INTO environment_repos (environment_id, seq, repo, path, ref) VALUES (?, ?, ?, ?, ?)`, e.ID, i, r.Repo, r.Path, r.Ref); err != nil {
+			return api.Environment{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return api.Environment{}, err
+	}
+	s.changed()
+	return e, nil
 }
 
-func (s *store) addTemplate(t api.Template) error {
-	_, err := s.exec(`INSERT INTO templates (project_id, version, commit_sha, box_id, vcpus, mem_mib, created, secrets, image, agents) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		t.Project, t.Version, t.Commit, t.Box, t.VCPUs, t.MemMiB, t.Created, t.Secrets, t.Image, t.Agents)
+// updateEnvironment writes the settings an edit of an environment can change.
+func (s *store) updateEnvironment(e api.Environment) error {
+	_, err := s.exec(`UPDATE environments SET name = ?, slug = ?, recipe_source = ?, isolated = ?, config_version = ? WHERE id = ?`,
+		e.Name, e.Slug, e.RecipeSource, e.Isolated, e.ConfigVersion, e.ID)
+	var se *sqlite.Error
+	if errors.As(err, &se) && se.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE {
+		return rpc.Errorf(rpc.Conflict, "the slug %q is taken", e.Slug)
+	}
 	return err
 }
 
-// templates lists a project's versions, newest first.
-func (s *store) templates(project string) ([]api.Template, error) {
-	return queryAll(s.db, `SELECT version, commit_sha, box_id, vcpus, mem_mib, created, secrets, image, agents FROM templates WHERE project_id = ? ORDER BY version DESC`,
+func (s *store) addTemplate(t api.Template) error {
+	_, err := s.exec(`INSERT INTO templates (environment_id, version, commits, recipe_digest, config_version, box_id, vcpus, mem_mib, created, secrets, image, agents) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		t.Environment, t.Version, encodeCommits(t.Commits), t.RecipeDigest, t.ConfigVersion, t.Box, t.VCPUs, t.MemMiB, t.Created, t.Secrets, t.Image, t.Agents)
+	return err
+}
+
+// templates lists an environment's versions, newest first.
+func (s *store) templates(environment string) ([]api.Template, error) {
+	return queryAll(s.db, `SELECT version, commits, recipe_digest, config_version, box_id, vcpus, mem_mib, created, secrets, image, agents FROM templates WHERE environment_id = ? ORDER BY version DESC`,
 		func(rows *sql.Rows) (api.Template, error) {
-			t := api.Template{Project: project}
-			err := rows.Scan(&t.Version, &t.Commit, &t.Box, &t.VCPUs, &t.MemMiB, &t.Created, &t.Secrets, &t.Image, &t.Agents)
+			t := api.Template{Environment: environment}
+			var commits string
+			err := rows.Scan(&t.Version, &commits, &t.RecipeDigest, &t.ConfigVersion, &t.Box, &t.VCPUs, &t.MemMiB, &t.Created, &t.Secrets, &t.Image, &t.Agents)
+			if err == nil {
+				err = json.Unmarshal([]byte(commits), &t.Commits)
+			}
 			return t, err
-		}, project)
+		}, environment)
 }
 
 type layerPart struct {
@@ -1332,109 +1447,104 @@ func (s *store) gitStatuses() (map[string]guestproto.GitStatus, error) {
 	return out, rows.Err()
 }
 
-func (s *store) projectSecrets(project string) (digest string, content []byte, err error) {
-	err = s.db.QueryRow(`SELECT digest, content FROM project_secrets WHERE project_id = ?`, project).Scan(&digest, &content)
+func (s *store) environmentSecrets(environment string) (digest string, content []byte, err error) {
+	err = s.db.QueryRow(`SELECT digest, content FROM environment_secrets WHERE environment_id = ?`, environment).Scan(&digest, &content)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil, nil
 	}
 	return digest, content, err
 }
 
-func (s *store) putProjectSecrets(project, digest string, content []byte) error {
-	_, err := s.exec(`INSERT INTO project_secrets (project_id, digest, content, updated) VALUES (?, ?, ?, ?)
-		ON CONFLICT(project_id) DO UPDATE SET digest = excluded.digest, content = excluded.content, updated = excluded.updated`,
-		project, digest, content, time.Now().UTC())
+func (s *store) putEnvironmentSecrets(environment, digest string, content []byte) error {
+	_, err := s.exec(`INSERT INTO environment_secrets (environment_id, digest, content, updated) VALUES (?, ?, ?, ?)
+		ON CONFLICT(environment_id) DO UPDATE SET digest = excluded.digest, content = excluded.content, updated = excluded.updated`,
+		environment, digest, content, time.Now().UTC())
 	return err
 }
 
-// versionsInUse returns the boxes forked from each of a project's template
-// versions, and by commit those forked before versions were recorded.
-func (s *store) versionsInUse(project string) (map[int][]string, map[string][]string, error) {
-	rows, err := s.db.Query(`SELECT box_id, version, commit_sha FROM box_meta WHERE project_id = ? AND kind != ? ORDER BY box_id`, project, api.BoxVersion)
+// versionsInUse returns the boxes forked from each of an environment's
+// template versions.
+func (s *store) versionsInUse(environment string) (map[int][]string, error) {
+	rows, err := s.db.Query(`SELECT box_id, version FROM box_meta WHERE environment_id = ? AND kind != ? AND version > 0 ORDER BY box_id`, environment, api.BoxVersion)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer rows.Close()
-	versions, commits := map[int][]string{}, map[string][]string{}
+	versions := map[int][]string{}
 	for rows.Next() {
-		var id, c string
+		var id string
 		var v int
-		if err := rows.Scan(&id, &v, &c); err != nil {
-			return nil, nil, err
+		if err := rows.Scan(&id, &v); err != nil {
+			return nil, err
 		}
-		if v > 0 {
-			versions[v] = append(versions[v], id)
-		} else if c != "" {
-			commits[c] = append(commits[c], id)
-		}
+		versions[v] = append(versions[v], id)
 	}
-	return versions, commits, rows.Err()
+	return versions, rows.Err()
 }
 
-func (s *store) deleteTemplate(project string, version int) error {
-	if _, err := s.exec(`DELETE FROM template_builds WHERE project_id = ? AND version = ?`, project, version); err != nil {
+func (s *store) deleteTemplate(environment string, version int) error {
+	if _, err := s.exec(`DELETE FROM template_builds WHERE environment_id = ? AND version = ?`, environment, version); err != nil {
 		return err
 	}
-	_, err := s.exec(`DELETE FROM templates WHERE project_id = ? AND version = ?`, project, version)
+	_, err := s.exec(`DELETE FROM templates WHERE environment_id = ? AND version = ?`, environment, version)
 	return err
 }
 
 // setTemplateParams keeps how a version was built, to build it again for another class.
-func (s *store) setTemplateParams(project string, version int, params string) error {
-	_, err := s.exec(`UPDATE templates SET params = ? WHERE project_id = ? AND version = ?`, params, project, version)
+func (s *store) setTemplateParams(environment string, version int, params string) error {
+	_, err := s.exec(`UPDATE templates SET params = ? WHERE environment_id = ? AND version = ?`, params, environment, version)
 	return err
 }
 
-func (s *store) templateParams(project string, version int) (string, error) {
+func (s *store) templateParams(environment string, version int) (string, error) {
 	var p string
-	err := s.db.QueryRow(`SELECT params FROM templates WHERE project_id = ? AND version = ?`, project, version).Scan(&p)
+	err := s.db.QueryRow(`SELECT params FROM templates WHERE environment_id = ? AND version = ?`, environment, version).Scan(&p)
 	return p, err
 }
 
 type templateBuild struct{ class, box string }
 
 // templateBuilds lists a version's builds: the original and any for other classes.
-func (s *store) templateBuilds(project string, version int) ([]templateBuild, error) {
-	return queryAll(s.db, `SELECT b.class, t.box_id FROM templates t JOIN boxes b ON b.id = t.box_id WHERE t.project_id = ? AND t.version = ?
-		UNION ALL SELECT class, box_id FROM template_builds WHERE project_id = ? AND version = ?`,
+func (s *store) templateBuilds(environment string, version int) ([]templateBuild, error) {
+	return queryAll(s.db, `SELECT b.class, t.box_id FROM templates t JOIN boxes b ON b.id = t.box_id WHERE t.environment_id = ? AND t.version = ?
+		UNION ALL SELECT class, box_id FROM template_builds WHERE environment_id = ? AND version = ?`,
 		func(rows *sql.Rows) (templateBuild, error) {
 			var b templateBuild
 			err := rows.Scan(&b.class, &b.box)
 			return b, err
-		}, project, version, project, version)
+		}, environment, version, environment, version)
 }
 
-func (s *store) addTemplateBuild(project string, version int, class, box string) error {
-	_, err := s.exec(`INSERT OR REPLACE INTO template_builds (project_id, version, class, box_id) VALUES (?, ?, ?, ?)`, project, version, class, box)
+func (s *store) addTemplateBuild(environment string, version int, class, box string) error {
+	_, err := s.exec(`INSERT OR REPLACE INTO template_builds (environment_id, version, class, box_id) VALUES (?, ?, ?, ?)`, environment, version, class, box)
 	return err
 }
 
 // buildVersion finds which version and class a per-class build box is.
-func (s *store) buildVersion(box string) (project string, version int, class string, err error) {
-	err = s.db.QueryRow(`SELECT project_id, version, class FROM template_builds WHERE box_id = ?`, box).Scan(&project, &version, &class)
+func (s *store) buildVersion(box string) (environment string, version int, class string, err error) {
+	err = s.db.QueryRow(`SELECT environment_id, version, class FROM template_builds WHERE box_id = ?`, box).Scan(&environment, &version, &class)
 	return
 }
 
-func (s *store) projects() ([]string, error) {
-	return queryAll(s.db, `SELECT id FROM projects`, func(rows *sql.Rows) (string, error) {
+func (s *store) environments() ([]string, error) {
+	return queryAll(s.db, `SELECT id FROM environments`, func(rows *sql.Rows) (string, error) {
 		var id string
 		err := rows.Scan(&id)
 		return id, err
 	})
 }
 
-// deleteProject forgets a project and its templates and secrets.
-func (s *store) deleteProject(id string) error {
+// deleteEnvironment forgets an environment and its templates and secrets.
+func (s *store) deleteEnvironment(id string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	for _, q := range []string{
-		`DELETE FROM template_builds WHERE project_id = ?`,
-		`DELETE FROM templates WHERE project_id = ?`,
-		`DELETE FROM project_secrets WHERE project_id = ?`,
-		`DELETE FROM projects WHERE id = ?`,
+		`DELETE FROM template_builds WHERE environment_id = ?`,
+		`DELETE FROM templates WHERE environment_id = ?`,
+		`DELETE FROM environments WHERE id = ?`,
 	} {
 		if _, err := tx.Exec(q, id); err != nil {
 			return err
@@ -1512,7 +1622,7 @@ func (s *store) anchor(prefix string) (owner string, gen int, ok bool, err error
 }
 
 // dropAnchors forgets the snapshots recorded at prefix and under it: a removed
-// box's, or a removed project's.
+// box's, or a removed environment's.
 func (s *store) dropAnchors(prefix string) error {
 	_, err := s.exec(`DELETE FROM box_anchor WHERE prefix = ? OR substr(prefix, 1, ?) = ?`, prefix, len(prefix)+1, prefix+"/")
 	return err

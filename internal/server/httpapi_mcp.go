@@ -21,7 +21,7 @@ func (s *Server) httpMCPList(w http.ResponseWriter, r *http.Request, _ *api.APIT
 		writeErr(w, err)
 		return
 	}
-	res, err := s.mcpSharedList(prof, r.URL.Query().Get("project"))
+	res, err := s.mcpSharedList(prof, r.URL.Query().Get("environment"))
 	if err != nil {
 		writeErr(w, err)
 		return

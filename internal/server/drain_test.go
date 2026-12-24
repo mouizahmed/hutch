@@ -32,12 +32,12 @@ func TestRmStopsAtABoxThatCantMove(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.mu.Lock()
-	s.workers["w-a"] = &workerConn{id: "w-a", sess: sess, info: api.Worker{Name: "a"}, projects: map[string]bool{}}
+	s.workers["w-a"] = &workerConn{id: "w-a", sess: sess, info: api.Worker{Name: "a"}, environments: map[string]bool{}}
 	s.mu.Unlock()
 	if err := s.store.putBox(api.Box{ID: "tmpl", Worker: "w-a", State: "asleep", Created: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.putMeta("tmpl", boxMeta{project: "p", kind: api.BoxTemplate}); err != nil {
+	if err := s.store.putMeta("tmpl", boxMeta{environment: "p", kind: api.BoxTemplate}); err != nil {
 		t.Fatal(err)
 	}
 	rm := func() error {

@@ -78,7 +78,7 @@ func toolDefinitions() []toolDefinition {
 		{
 			Name:        "hutch_list_mcp_servers",
 			Description: "List shared MCP servers configured for a credential profile. Never returns secret values. Requires admin scope.",
-			InputSchema: map[string]any{"type": "object", "properties": map[string]any{"profile": map[string]any{"type": "string", "description": "Credential profile; omit for the default profile."}, "project": map[string]any{"type": "string", "description": "Optional project filter."}}, "additionalProperties": false},
+			InputSchema: map[string]any{"type": "object", "properties": map[string]any{"profile": map[string]any{"type": "string", "description": "Credential profile; omit for the default profile."}, "environment": map[string]any{"type": "string", "description": "Optional environment filter."}}, "additionalProperties": false},
 		},
 		{
 			Name:        "hutch_list_profiles",
@@ -152,9 +152,9 @@ func toolDefinitions() []toolDefinition {
 						"type":        "string",
 						"description": "Optional sandbox ID.",
 					},
-					"project": map[string]any{
+					"environment": map[string]any{
 						"type":        "string",
-						"description": "Optional project name or path.",
+						"description": "Optional environment name or path.",
 					},
 					"image": map[string]any{
 						"type":        "string",
@@ -194,7 +194,7 @@ func toolDefinitions() []toolDefinition {
 					},
 					"from_box": map[string]any{
 						"type":        "string",
-						"description": "Optional running project box ID. Use its project template and copy its current branch, commits, and uncommitted Git work.",
+						"description": "Optional running environment box ID. Use its environment template and copy its current branch, commits, and uncommitted Git work.",
 					},
 					"egress": map[string]any{
 						"type":        "string",
@@ -213,7 +213,7 @@ func toolDefinitions() []toolDefinition {
 					},
 					"profile": map[string]any{
 						"type":        "string",
-						"description": "Credential profile the box's logins, API keys, providers, default agent and model come from, as hutch_list_profiles names them. Omit for a fork source's, else the project's, else its GitHub account's (the main one's without a project), else the default profile. A box takes one profile's logins, never a mix.",
+						"description": "Credential profile the box's logins, API keys, providers, default agent and model come from, as hutch_list_profiles names them. Omit for a fork source's, else the environment's, else its GitHub account's (the main one's without an environment), else the default profile. A box takes one profile's logins, never a mix.",
 					},
 					"thread": map[string]any{
 						"type":        "object",
@@ -229,7 +229,7 @@ func toolDefinitions() []toolDefinition {
 					},
 					"dry_run": map[string]any{
 						"type":        "boolean",
-						"description": "Return the placement plan for a project box and create nothing.",
+						"description": "Return the placement plan for an environment box and create nothing.",
 					},
 					"ttl": map[string]any{
 						"type":        "string",
@@ -354,7 +354,7 @@ func toolDefinitions() []toolDefinition {
 					},
 					"profile": map[string]any{
 						"type":        "string",
-						"description": "Credential profile the box's logins, API keys, providers, default agent and model come from, as hutch_list_profiles names them. Omit for a fork source's, else the project's, else its GitHub account's (the main one's without a project), else the default profile. A box takes one profile's logins, never a mix.",
+						"description": "Credential profile the box's logins, API keys, providers, default agent and model come from, as hutch_list_profiles names them. Omit for a fork source's, else the environment's, else its GitHub account's (the main one's without an environment), else the default profile. A box takes one profile's logins, never a mix.",
 					},
 				},
 				"additionalProperties": false,
@@ -609,24 +609,24 @@ func toolDefinitions() []toolDefinition {
 		},
 		{
 			Name:        "hutch_remove_template_version",
-			Description: "Remove a project's template version. The newest version is protected. The tool refuses a version used by boxes unless force is true.",
+			Description: "Remove an environment's template version. The newest version is protected. The tool refuses a version used by boxes unless force is true.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"project": map[string]any{"type": "string", "description": "Project ID, such as github.com/owner/repo."},
-					"version": map[string]any{"type": "integer", "minimum": 1, "description": "Template version number."},
+					"environment": map[string]any{"type": "string", "description": "Environment ID, slug or repository."},
+					"version":     map[string]any{"type": "integer", "minimum": 1, "description": "Template version number."},
 					"force": map[string]any{
 						"type":        "boolean",
 						"description": "Remove a version in use. Moving or handing off boxes based on it later may fail.",
 					},
 				},
-				"required":             []string{"project", "version"},
+				"required":             []string{"environment", "version"},
 				"additionalProperties": false,
 			},
 		},
 		{
 			Name:        "hutch_read_recipe_file",
-			Description: "Read a file of a GitHub repository's .hutch/ recipe, such as on-create.sh, the project's setup script. An empty sha means the file isn't there. Requires admin scope.",
+			Description: "Read a file of a GitHub repository's .hutch/ recipe, such as on-create.sh, the environment's setup script. An empty sha means the file isn't there. Requires admin scope.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -856,8 +856,8 @@ func (s *Server) toolListMCPSignIns(ctx context.Context, raw json.RawMessage) (*
 
 func (s *Server) toolListMCPServers(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
 	var args struct {
-		Profile string `json:"profile"`
-		Project string `json:"project"`
+		Profile     string `json:"profile"`
+		Environment string `json:"environment"`
 	}
 	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
 		return nil, rpcErr
@@ -865,7 +865,7 @@ func (s *Server) toolListMCPServers(ctx context.Context, raw json.RawMessage) (*
 	if errRes := s.ensureBackend(); errRes != nil {
 		return errRes, nil
 	}
-	res, err := s.backend.ListMCPServers(ctx, args.Profile, args.Project)
+	res, err := s.backend.ListMCPServers(ctx, args.Profile, args.Environment)
 	if err != nil {
 		return toolErrorResult(err), nil
 	}
@@ -1252,24 +1252,24 @@ func (s *Server) toolRemoveBox(ctx context.Context, raw json.RawMessage) (*toolC
 
 func (s *Server) toolRemoveTemplateVersion(ctx context.Context, raw json.RawMessage) (*toolCallResult, *rpcError) {
 	var args struct {
-		Project string `json:"project"`
-		Version int    `json:"version"`
-		Force   bool   `json:"force"`
+		Environment string `json:"environment"`
+		Version     int    `json:"version"`
+		Force       bool   `json:"force"`
 	}
 	if rpcErr := decodeToolArgs(raw, &args); rpcErr != nil {
 		return nil, rpcErr
 	}
-	args.Project = strings.TrimSpace(args.Project)
-	if args.Project == "" || args.Version <= 0 {
-		return nil, &rpcError{Code: errCodeInvalidParams, Message: "project and a positive version number are required"}
+	args.Environment = strings.TrimSpace(args.Environment)
+	if args.Environment == "" || args.Version <= 0 {
+		return nil, &rpcError{Code: errCodeInvalidParams, Message: "environment and a positive version number are required"}
 	}
 	if errRes := s.ensureBackend(); errRes != nil {
 		return errRes, nil
 	}
-	if err := s.backend.RemoveTemplateVersion(ctx, args.Project, args.Version, args.Force); err != nil {
+	if err := s.backend.RemoveTemplateVersion(ctx, args.Environment, args.Version, args.Force); err != nil {
 		return toolErrorResult(err), nil
 	}
-	out := map[string]any{"ok": true, "project": args.Project, "version": args.Version}
+	out := map[string]any{"ok": true, "environment": args.Environment, "version": args.Version}
 	return toolJSONResult(out, out, false), nil
 }
 

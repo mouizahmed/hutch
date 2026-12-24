@@ -36,13 +36,13 @@ export interface Box {
   uid?: string;
   /** The credential profile its logins come from. */
   profile?: string;
-  /** The GitHub account it uses: its project's, or the main one without a project. */
+  /** The GitHub account it uses: its environment's, or the main one without an environment. */
   github?: string;
   state: BoxState;
   machine?: string;
   worker?: string;
   image?: string;
-  project?: string;
+  environment?: string;
   kind?: string;
   branch?: string;
   base?: string;
@@ -144,7 +144,7 @@ export interface MachineThresholdEvent {
   detail: string;
 }
 
-export interface ProjectPeaks {
+export interface EnvironmentPeaks {
   mem_mib?: number;
   cpus?: number;
   of_vcpus?: number;
@@ -152,10 +152,44 @@ export interface ProjectPeaks {
   at?: string;
 }
 
-export interface Project {
+export interface EnvironmentRepo {
+  repo: string;
+  /** Under /workspace; "." is /workspace itself. */
+  path?: string;
+  ref?: string;
+}
+
+/** The repository checked out at /workspace, "" without one. */
+export function rootRepo(e: { repos?: EnvironmentRepo[] } | undefined): string {
+  return e?.repos?.find((r) => r.path === ".")?.repo ?? "";
+}
+
+export interface CreateEnvironment {
+  repo: string;
+  mode?: "register" | "template_box" | "build_snapshot" | undefined;
+  ref?: string | undefined;
+  vcpus?: number | undefined;
+  mem_mib?: number | undefined;
+  disk_gb?: number | undefined;
+  image?: string | undefined;
+  profile?: string | undefined;
+  github?: string | undefined;
+}
+
+/** The body of POST /v1/environments for one repository. */
+export function createEnvironmentBody({ repo, ...rest }: CreateEnvironment) {
+  return { ...rest, repos: [{ repo }] };
+}
+
+export interface Environment {
   id: string;
   slug: string;
-  peaks?: ProjectPeaks;
+  name?: string;
+  repos?: EnvironmentRepo[];
+  recipe_source?: "hutch" | "repo";
+  config_version?: number;
+  isolated?: boolean;
+  peaks?: EnvironmentPeaks;
   latest_version?: number;
   latest_commit?: string;
   versions_count?: number;
@@ -167,17 +201,18 @@ export interface Project {
   profile?: string;
   /** The profile that comes to, which its boxes take, and where it's from. */
   box_profile?: string;
-  profile_from?: "project" | "github" | "default";
+  profile_from?: "environment" | "github" | "default";
   /** The GitHub account its boxes use; empty is none. */
   github?: string;
-  /** How that account was chosen, when the project was just added. */
+  /** How that account was chosen, when the environment was just added. */
   github_note?: string;
 }
 
-export interface ProjectTemplate {
-  project: string;
+export interface EnvironmentTemplate {
+  environment: string;
   version: number;
-  commit?: string;
+  /** The commit of each repository it was built from, by path. */
+  commits?: Record<string, string>;
   box: string;
   vcpus: number;
   mem_mib: number;
@@ -186,16 +221,16 @@ export interface ProjectTemplate {
   image?: string;
 }
 
-export interface ProjectSecretFile {
+export interface EnvironmentSecretFile {
   path: string;
   mode?: number;
 }
 
-export interface ProjectDetail {
-  project: Project;
-  templates: ProjectTemplate[];
+export interface EnvironmentDetail {
+  environment: Environment;
+  templates: EnvironmentTemplate[];
   template_box?: Box;
-  secrets_files: ProjectSecretFile[];
+  secrets_files: EnvironmentSecretFile[];
   secrets_digest?: string;
   active_boxes: Box[];
 }
@@ -256,14 +291,14 @@ export interface GitHubAccount {
   main?: boolean;
   git_name: string;
   git_email: string;
-  /** The credential profile its projects take when they name none. */
+  /** The credential profile its environments take when they name none. */
   profile?: string;
   created: string;
   updated: string;
 }
 
-/** A sign-in's account, and the projects without one that it linked. */
-export interface ProjectGitHubAccount {
+/** A sign-in's account, and the environments without one that it linked. */
+export interface EnvironmentGitHubAccount {
   login: string;
   main?: boolean;
   /** none: it can't see the repository; unknown: GitHub couldn't be asked. */
@@ -328,9 +363,9 @@ export interface OpStreamEvent {
   stream?: "stdout" | "stderr";
   text?: string;
   error?: string;
-  project?: Project;
+  environment?: Environment;
   box?: Box;
-  template?: ProjectTemplate;
+  template?: EnvironmentTemplate;
   commit?: string;
   checks?: DoctorCheck[];
   result?: { from: string; to: string; kind: string };
@@ -364,7 +399,7 @@ export interface CreateThreadOptions {
 
 export interface CreateBoxRequest {
   id?: string | undefined;
-  project?: string | undefined;
+  environment?: string | undefined;
   image?: string | undefined;
   from?: string | undefined;
   from_box?: string | undefined;
@@ -392,7 +427,7 @@ export interface BoxPlan {
   why: string;
   class?: string;
   warnings?: string[];
-  project: string;
+  environment: string;
   branch?: string;
   agent?: string;
   cmd?: string;
@@ -646,7 +681,7 @@ export interface Snapshot {
   id: string;
   kind: "sleep" | "checkpoint" | "template";
   box?: string;
-  project?: string;
+  environment?: string;
   generation: number;
   branch?: string;
   created: string;
@@ -702,7 +737,7 @@ export interface ConfigSetting {
 }
 
 export interface ConfigExplainResult {
-  project?: string;
+  environment?: string;
   machine?: string;
   settings: ConfigSetting[];
 }
@@ -737,7 +772,7 @@ export interface AuthEntry {
   detail?: string;
   /** The sign-in's account label. */
   account?: string;
-  /** The projects a GitHub sign-in linked to its account. */
+  /** The environments a GitHub sign-in linked to its account. */
   linked?: string[];
 }
 
@@ -775,7 +810,7 @@ export interface SharedMCPServer {
   env_names?: string[];
   key_hosts?: string[];
   key_headers?: string[];
-  project?: string;
+  environment?: string;
   sign_in?: MCPOAuthSignIn;
   created?: string;
   updated?: string;
@@ -805,7 +840,7 @@ export interface SharedMCPPutBody {
   env?: Record<string, string>;
   key_hosts?: string[];
   key_headers?: string[];
-  project?: string;
+  environment?: string;
 }
 
 export interface Provider {
@@ -943,7 +978,7 @@ export interface APIToken {
   name: string;
   scopes: string[];
   boxes?: string[];
-  project?: string;
+  environment?: string;
   /** Credential profiles whose logins it may give boxes: absent is all of them, and empty none. */
   profiles?: string[];
   session?: boolean;
@@ -1546,31 +1581,31 @@ export class HutchAPI {
       { method: "DELETE" },
     );
   }
-  listProjects() {
-    return this.request<Project[]>("/v1/projects");
+  listEnvironments() {
+    return this.request<Environment[]>("/v1/environments");
   }
   /** Every GitHub account's repositories, in one list. */
   listGitHubRepos() {
-    return this.request<GitHubReposResponse>("/v1/projects/repos");
+    return this.request<GitHubReposResponse>("/v1/github/repos");
   }
   /** Which .hutch/ recipe files a GitHub repository has. */
   checkRecipe(repo: string, ref: string, github: string) {
     const query = new URLSearchParams({ repo });
     if (ref) query.set("ref", ref);
     if (github) query.set("github", github);
-    return this.request<{ checked: boolean; files: string[]; note?: string }>(`/v1/projects/recipe?${query}`);
+    return this.request<{ checked: boolean; files: string[]; note?: string }>(`/v1/github/recipe?${query}`);
   }
   /** A GitHub repository's branches, the default one first, and its tags. */
   listBranches(repo: string, github = "") {
     const query = new URLSearchParams({ repo });
     if (github) query.set("github", github);
-    return this.request<{ default: string; branches: string[]; tags: string[] }>(`/v1/projects/branches?${query}`);
+    return this.request<{ default: string; branches: string[]; tags: string[] }>(`/v1/github/branches?${query}`);
   }
   getRecipeFile(repo: string, path: string, branch = "", github = "") {
     const query = new URLSearchParams({ repo, path });
     if (branch) query.set("branch", branch);
     if (github) query.set("github", github);
-    return this.request<RecipeFile>(`/v1/projects/recipe/file?${query}`);
+    return this.request<RecipeFile>(`/v1/github/recipe/file?${query}`);
   }
   /** Commits a recipe file, in a pull request unless direct. sha is the version it was edited from. */
   saveRecipeFile(body: {
@@ -1582,7 +1617,7 @@ export class HutchAPI {
     github?: string | undefined;
     direct?: boolean | undefined;
   }) {
-    return this.request<RecipeSaved>("/v1/projects/recipe/file", { method: "PUT", body: JSON.stringify(body) });
+    return this.request<RecipeSaved>("/v1/github/recipe/file", { method: "PUT", body: JSON.stringify(body) });
   }
   listGitHubAccounts() {
     return this.request<{ main: string; accounts: GitHubAccount[] }>("/v1/github/accounts");
@@ -1609,66 +1644,58 @@ export class HutchAPI {
       { method: "POST" },
     );
   }
-  /** Every GitHub account, with what it can do with a project's repository. */
-  projectGitHubAccounts(project: string) {
-    return this.request<{ accounts: ProjectGitHubAccount[] }>(`/v1/projects/github?${new URLSearchParams({ id: project })}`);
+  /** Every GitHub account, with what it can do with an environment's repository. */
+  environmentGitHubAccounts(environment: string) {
+    return this.request<{ accounts: EnvironmentGitHubAccount[] }>(`/v1/environments/${encodeURIComponent(environment)}/github`);
   }
-  /** Links a project to a GitHub account ("" for none); its running boxes switch at once. */
-  setProjectGitHub(project: string, github: string) {
-    return this.request<Project>("/v1/projects/github", { method: "PUT", body: JSON.stringify({ project, github }) });
+  /** Links an environment to a GitHub account ("" for none); its running boxes switch at once. */
+  setEnvironmentGitHub(environment: string, github: string) {
+    return this.updateEnvironment(environment, { github });
   }
-  setProjectProfile(project: string, profile: string) {
-    return this.request<Project>("/v1/projects/profile", {
-      method: "PUT",
-      body: JSON.stringify({ project, profile }),
-    });
+  setEnvironmentProfile(environment: string, profile: string) {
+    return this.updateEnvironment(environment, { profile });
   }
-  getProjectDetail(id: string) {
-    return this.request<ProjectDetail>(`/v1/projects/detail?id=${encodeURIComponent(id)}`);
-  }
-  createProject(body: {
-    repo: string;
-    mode?: "register" | "template_box" | "build_snapshot" | undefined;
-    ref?: string | undefined;
-    vcpus?: number | undefined;
-    mem_mib?: number | undefined;
-    disk_gb?: number | undefined;
-    image?: string | undefined;
-    profile?: string | undefined;
-    github?: string | undefined;
-  }) {
-    return this.request<{ project: Project; box?: Box; template?: ProjectTemplate }>("/v1/projects", {
-      method: "POST",
+  updateEnvironment(id: string, body: { name?: string; github?: string; profile?: string }) {
+    return this.request<Environment>(`/v1/environments/${encodeURIComponent(id)}`, {
+      method: "PATCH",
       body: JSON.stringify(body),
     });
   }
-  deleteProject(id: string) {
-    return this.request<{ deleted: string }>(`/v1/projects?id=${encodeURIComponent(id)}`, {
+  getEnvironmentDetail(id: string) {
+    return this.request<EnvironmentDetail>(`/v1/environments/${encodeURIComponent(id)}`);
+  }
+  createEnvironment(body: CreateEnvironment) {
+    return this.request<{ environment: Environment; box?: Box; template?: EnvironmentTemplate }>("/v1/environments", {
+      method: "POST",
+      body: JSON.stringify(createEnvironmentBody(body)),
+    });
+  }
+  deleteEnvironment(id: string) {
+    return this.request<{ deleted: string }>(`/v1/environments/${encodeURIComponent(id)}`, {
       method: "DELETE",
     });
   }
-  removeTemplateVersion(project: string, version: number, force: boolean) {
-    const query = new URLSearchParams({ project });
-    if (force) query.set("force", "true");
-    return this.request<{ deleted: boolean }>(`/v1/projects/templates/${version}?${query}`, {
+  removeTemplateVersion(environment: string, version: number, force: boolean) {
+    const query = force ? "?force=true" : "";
+    return this.request<{ deleted: boolean }>(`/v1/environments/${encodeURIComponent(environment)}/templates/${version}${query}`, {
       method: "DELETE",
     });
   }
-  upsertProjectSecret(body: {
-    project: string;
+  upsertEnvironmentSecret({ environment, ...body }: {
+    environment: string;
     path: string;
     mode?: number | undefined;
     text?: string | undefined;
     data_base64?: string | undefined;
   }) {
-    return this.request<{ project: string; digest: string; files: ProjectSecretFile[] }>(
-      "/v1/projects/secrets/file",
+    return this.request<{ environment: string; digest: string; files: EnvironmentSecretFile[] }>(
+      `/v1/environments/${encodeURIComponent(environment)}/secrets/file`,
       { method: "POST", body: JSON.stringify(body) },
     );
   }
-  deleteProjectSecret(projectId: string, filePath: string) {
-    return this.request<{ project: string; digest: string; files: ProjectSecretFile[] }>(
-      `/v1/projects/secrets/file?id=${encodeURIComponent(projectId)}&path=${encodeURIComponent(filePath)}`,
+  deleteEnvironmentSecret(environmentId: string, filePath: string) {
+    return this.request<{ environment: string; digest: string; files: EnvironmentSecretFile[] }>(
+      `/v1/environments/${encodeURIComponent(environmentId)}/secrets/file?path=${encodeURIComponent(filePath)}`,
       { method: "DELETE" },
     );
   }
@@ -1708,9 +1735,9 @@ export class HutchAPI {
   getConfig() {
     return this.request<Configs>("/v1/config");
   }
-  explainConfig(opts?: { project?: string; machine?: string }) {
+  explainConfig(opts?: { environment?: string; machine?: string }) {
     const params = new URLSearchParams();
-    if (opts?.project) params.set("project", opts.project);
+    if (opts?.environment) params.set("environment", opts.environment);
     if (opts?.machine) params.set("machine", opts.machine);
     const qs = params.toString();
     return this.request<ConfigExplainResult>(`/v1/config/explain${qs ? `?${qs}` : ""}`);
@@ -1759,10 +1786,10 @@ export class HutchAPI {
       method: "DELETE",
     });
   }
-  listMCPServers(profile = "", project = "") {
+  listMCPServers(profile = "", environment = "") {
     const qs = new URLSearchParams();
     if (profile) qs.set("profile", profile);
-    if (project) qs.set("project", project);
+    if (environment) qs.set("environment", environment);
     const q = qs.toString();
     return this.request<{ profile: string; servers: SharedMCPServer[] }>(`/v1/mcp${q ? `?${q}` : ""}`);
   }
@@ -1784,7 +1811,7 @@ export class HutchAPI {
     const q = qs.toString();
     return this.request<{ profile: string; servers: FoundMCPServer[] }>(`/v1/mcp/found${q ? `?${q}` : ""}`);
   }
-  promoteFoundMCPServer(body: { profile?: string; agent: string; name: string; file?: string; project?: string }) {
+  promoteFoundMCPServer(body: { profile?: string; agent: string; name: string; file?: string; environment?: string }) {
     return this.request<{ server: SharedMCPServer; oauth_hint?: boolean }>("/v1/mcp/found/promote", {
       method: "POST",
       body: JSON.stringify(body),

@@ -11,19 +11,19 @@ import (
 	"github.com/mouizahmed/hutch/internal/rpc"
 )
 
-// Project secrets are sealed with the project's key, so a copy of the database alone
+// Environment secrets are sealed with the environment's key, so a copy of the database alone
 // doesn't expose them.
-func (s *Server) secretsKey(project string) (durable.Key, string) {
-	return s.master.ProjectKey(project), "secrets/" + project
+func (s *Server) secretsKey(environment string) (durable.Key, string) {
+	return s.master.EnvironmentKey(environment), "secrets/" + environment
 }
 
-// projectSecretFiles returns the stored secrets of a project and their digest.
-func (s *Server) projectSecretFiles(project string) ([]guestproto.File, string, error) {
-	digest, sealed, err := s.store.projectSecrets(project)
+// environmentSecretFiles returns the stored secrets of an environment and their digest.
+func (s *Server) environmentSecretFiles(environment string) ([]guestproto.File, string, error) {
+	digest, sealed, err := s.store.environmentSecrets(environment)
 	if err != nil || sealed == nil {
 		return nil, digest, err
 	}
-	k, aad := s.secretsKey(project)
+	k, aad := s.secretsKey(environment)
 	plain, err := k.Open(aad, sealed)
 	if err != nil {
 		return nil, "", err
@@ -36,18 +36,22 @@ func (s *Server) projectSecretFiles(project string) ([]guestproto.File, string, 
 }
 
 func (s *Server) secretsGet(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
-	var p api.ProjectParams
+	var p api.EnvironmentParams
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	files, digest, err := s.projectSecretFiles(p.Project)
+	var err error
+	if p.Environment, err = s.resolveEnvironmentRef(p.Environment); err != nil {
+		return nil, err
+	}
+	files, digest, err := s.environmentSecretFiles(p.Environment)
 	if err != nil {
 		return nil, err
 	}
 	for i := range files {
 		files[i].Data = nil
 	}
-	return api.Secrets{Project: p.Project, Digest: digest, Files: files}, nil
+	return api.Secrets{Environment: p.Environment, Digest: digest, Files: files}, nil
 }
 
 func (s *Server) secretsPut(ctx context.Context, params json.RawMessage, _ *rpc.Out) (any, error) {
@@ -55,9 +59,11 @@ func (s *Server) secretsPut(ctx context.Context, params json.RawMessage, _ *rpc.
 	if err := rpc.Decode(params, &p); err != nil {
 		return nil, err
 	}
-	if _, err := s.store.project(p.Project); err != nil {
+	e, err := s.lookupEnvironment(p.Environment)
+	if err != nil {
 		return nil, err
 	}
+	p.Environment = e.ID
 	seen := make(map[string]bool, len(p.Files))
 	for _, f := range p.Files {
 		if seen[f.Path] {
@@ -69,8 +75,8 @@ func (s *Server) secretsPut(ctx context.Context, params json.RawMessage, _ *rpc.
 	if err != nil {
 		return nil, err
 	}
-	k, aad := s.secretsKey(p.Project)
+	k, aad := s.secretsKey(p.Environment)
 	sealed := k.Seal(aad, plain)
 	digest := api.SecretsDigest(p.Files)
-	return api.Secrets{Project: p.Project, Digest: digest}, s.store.putProjectSecrets(p.Project, digest, sealed)
+	return api.Secrets{Environment: p.Environment, Digest: digest}, s.store.putEnvironmentSecrets(p.Environment, digest, sealed)
 }

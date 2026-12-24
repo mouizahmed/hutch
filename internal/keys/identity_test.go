@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-func verifyIdentity(t *testing.T, token string, seed []byte, box, project, host string, now time.Time) {
+func verifyIdentity(t *testing.T, token string, seed []byte, box, environment, host string, now time.Time) {
 	t.Helper()
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
@@ -33,19 +33,19 @@ func verifyIdentity(t *testing.T, token string, seed []byte, box, project, host 
 	}
 	body, _ := base64.RawURLEncoding.DecodeString(parts[1])
 	var claims struct {
-		Issuer  string `json:"iss"`
-		Subject string `json:"sub"`
-		Project string `json:"project"`
-		Host    string `json:"aud"`
-		Expiry  int64  `json:"exp"`
-		Issued  int64  `json:"iat"`
-		NotYet  int64  `json:"nbf"`
-		ID      string `json:"jti"`
+		Issuer      string `json:"iss"`
+		Subject     string `json:"sub"`
+		Environment string `json:"environment"`
+		Host        string `json:"aud"`
+		Expiry      int64  `json:"exp"`
+		Issued      int64  `json:"iat"`
+		NotYet      int64  `json:"nbf"`
+		ID          string `json:"jti"`
 	}
 	if err := json.Unmarshal(body, &claims); err != nil {
 		t.Fatal(err)
 	}
-	if claims.Issuer != pub.Issuer || claims.Subject != box || claims.Project != project || claims.Host != host ||
+	if claims.Issuer != pub.Issuer || claims.Subject != box || claims.Environment != environment || claims.Host != host ||
 		claims.Issued != now.Unix() || claims.NotYet != now.Unix() || claims.Expiry != now.Add(5*time.Minute).Unix() || claims.ID == "" {
 		t.Fatalf("claims: %+v", claims)
 	}
@@ -55,13 +55,13 @@ func TestBoxIdentity(t *testing.T) {
 	seed := []byte(strings.Repeat("s", 32))
 	now := time.Unix(1000, 0)
 	p := NewProxy()
-	p.table = Table{IdentitySeed: seed, IdentityHosts: []string{"service.example"}, Projects: map[string]string{"box-a": "project-a", "box-b": "project-b"}}
+	p.table = Table{IdentitySeed: seed, IdentityHosts: []string{"service.example"}, Environments: map[string]string{"box-a": "environment-a", "box-b": "environment-b"}}
 	for _, box := range []string{"box-a", "box-b"} {
 		h := http.Header{IdentityHeader: {"pretend-to-be-another-box"}, "Authorization": {"Bearer service-key"}}
 		if err := p.addIdentity(t.Context(), h, box, "service.example", now); err != nil {
 			t.Fatal(err)
 		}
-		verifyIdentity(t, h.Get(IdentityHeader), seed, box, p.table.Projects[box], "service.example", now)
+		verifyIdentity(t, h.Get(IdentityHeader), seed, box, p.table.Environments[box], "service.example", now)
 		if h.Get("Authorization") != "Bearer service-key" {
 			t.Fatal("changed the service's authentication")
 		}
@@ -76,8 +76,8 @@ func TestBoxIdentity(t *testing.T) {
 	if err := p.addIdentity(t.Context(), h, "unknown", "service.example", now); err != nil || h.Get(IdentityHeader) != "" {
 		t.Fatal("unknown box got an identity")
 	}
-	first, _ := identityToken(seed, "box-a", "project-a", "service.example", now)
-	second, _ := identityToken(seed, "box-a", "project-a", "service.example", now)
+	first, _ := identityToken(seed, "box-a", "environment-a", "service.example", now)
+	second, _ := identityToken(seed, "box-a", "environment-a", "service.example", now)
 	if first == second {
 		t.Fatal("reused token ID")
 	}
@@ -98,7 +98,7 @@ func TestProxyLiveGrantsAndIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	table := Table{CACert: cert, CAKey: key, IdentitySeed: seed, IdentityHosts: []string{"service.example"}, Projects: map[string]string{"box": "project"},
+	table := Table{CACert: cert, CAKey: key, IdentitySeed: seed, IdentityHosts: []string{"service.example"}, Environments: map[string]string{"box": "environment"},
 		Grants: map[string][]string{"box": {"agent"}},
 		Logins: []Login{{Name: "agent", Adapter: "agent", Hosts: []string{"service.example"}, Secrets: []Secret{{Real: "real-one", Placeholders: []string{"placeholder"}}}}}}
 	if err := p.Set(table); err != nil {
@@ -161,7 +161,7 @@ func TestProxyLiveGrantsAndIdentity(t *testing.T) {
 		if claims.Iat < before || claims.Iat > time.Now().Unix() {
 			t.Fatal("identity is not fresh")
 		}
-		verifyIdentity(t, h.Get(IdentityHeader), seed, "box", "project", "service.example", time.Unix(claims.Iat, 0))
+		verifyIdentity(t, h.Get(IdentityHeader), seed, "box", "environment", "service.example", time.Unix(claims.Iat, 0))
 	}
 	if dials != 1 {
 		t.Fatalf("test needs one TLS connection, got %d", dials)
