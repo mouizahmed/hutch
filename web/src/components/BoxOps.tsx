@@ -7,6 +7,7 @@ import {
   PixelWarning as AlertTriangle,
 } from "./PixelIcons";
 import { ModalFrame } from "./Modals";
+import { SidePanel } from "./SidePanel";
 import { PixelServer as Server } from "./PixelIcons";
 import { PixelSelect } from "./PixelSelect";
 import { copyText } from "../lib/clipboard";
@@ -35,7 +36,7 @@ function ErrorNote({ msg }: { msg: string | null }) {
 function WakeNote({ box }: { box: Box }) {
   if (box.state === "running") return null;
   return (
-    <div className="rounded-[2px] border border-line-2 bg-sleep-bg px-3 py-2 text-ui-meta text-ink-2">
+    <div className="rounded-[2px] bg-sleep-bg px-3 py-2 text-ui-meta text-ink-2">
       <span className="font-mono text-ink">{box.id}</span> is {box.state}; this wakes it.
     </div>
   );
@@ -171,7 +172,7 @@ export function MoveModal({
           their sessions when you open them, and shells and commands don't come back. A move waits while no machine has room.
         </p>
         {others.length === 0 && (
-          <div className="flex items-center gap-2 rounded-[2px] border border-line-2 px-3 py-2 text-ui-meta text-ink-2">
+          <div className="flex items-center gap-2 rounded-[2px] bg-bg px-3 py-2 text-ui-meta text-ink-2">
             <AlertTriangle className="h-5 w-5 text-warn" />
             There is no other machine. Add one under Machines first.
           </div>
@@ -314,7 +315,7 @@ export function OpenPRModal({
         <ErrorNote msg={error} />
         <WakeNote box={box} />
         {(dirty > 0 || onDefault || git?.detached) && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[2px] border border-line-2 bg-surface-2 px-3 py-2 text-ui-meta text-ink">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[2px] bg-bg px-3 py-2 text-ui-meta text-ink">
             <span>
               {git?.detached
                 ? "HEAD is detached; create a branch first."
@@ -513,13 +514,6 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
     }, 2000);
     return () => clearInterval(t);
   }, [pending, box.id]);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   const run = async (e: React.SyntheticEvent) => {
     e.preventDefault();
@@ -580,120 +574,113 @@ export function ExecDrawer({ box, onClose }: { box: Box; onClose: () => void }) 
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end bg-[var(--scrim)]"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="flex h-full w-full flex-col border-l border-line bg-bg md:w-[min(920px,80vw)]">
-        <div className="ui-card-header">
-          <div className="min-w-0">
-            <h2 className="text-ui-section font-medium text-ink">Run a command</h2>
-            <div className="font-mono text-ui-meta text-ink-3">
-              {box.id} · one-shot, no TTY · POST /v1/boxes/{"{id}"}/exec
-            </div>
+    <SidePanel label={`Run a command in ${box.id}`} onClose={onClose} className="w-full md:w-[min(920px,80vw)]">
+      <div className="ui-card-header">
+        <div className="min-w-0">
+          <h2 className="text-ui-section font-medium text-ink">Run a command</h2>
+          <div className="font-mono text-ui-meta text-ink-3">
+            {box.id} · one-shot, no TTY · POST /v1/boxes/{"{id}"}/exec
           </div>
-          <button
-            type="button"
-            aria-label="Close"
-            onClick={onClose}
-            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-bg hover:text-ink"
-          >
-            <X className="h-6 w-6" />
-          </button>
         </div>
-        <div className="flex-1 space-y-4 overflow-y-auto p-5">
-          {runs.length === 0 && !error && (
-            <div className="text-ui-body text-ink-3">
-              Runs with <span className="font-mono">sh -lc</span>; stdout, stderr and the exit code come back when it
-              finishes. A command is killed after its timeout (default 300 s, at most 3600). A detached run returns at
-              once and keeps its output, which you can read again here later. Environment values are sent with the
-              command and never stored. For interactive programs open a terminal instead.
-            </div>
-          )}
-          {runs.map((r, i) => (
-            <div key={i} className="rounded-[2px] bg-surface">
-              <div className="flex items-center justify-between gap-3 border-b border-line px-3.5 py-2 font-mono text-ui-meta">
-                <span className="min-w-0 truncate text-ink">
-                  <span className="text-ink-3">{r.dir || "~"} $</span> {r.command}
-                </span>
-                <span className={`shrink-0 ${r.status === "running" ? "text-ink-3" : r.exit_code === 0 && !r.timed_out && r.status !== "failed" ? "text-ok" : "text-err"}`}>
-                  {runLabel(r)}
-                </span>
-              </div>
-              <pre className="max-h-[50vh] overflow-auto p-3.5 font-mono text-ui-meta leading-5 whitespace-pre-wrap break-words">
-                {r.stdout && <span className="text-ink">{r.stdout}</span>}
-                {r.stderr && <span className="text-warn">{r.stderr}</span>}
-                {!r.stdout && !r.stderr && !r.note && <span className="text-ink-3">(no output)</span>}
-                {r.note && <span className="text-ink-3">{"\n"}{r.note}</span>}
-              </pre>
-            </div>
-          ))}
-          <ErrorNote msg={error} />
-          <div ref={endRef} />
-        </div>
-        <form onSubmit={(e) => void run(e)} className="space-y-2 border-t border-line p-3.5">
-          {box.state !== "running" && <WakeNote box={box} />}
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              value={dir}
-              onChange={(e) => setDir(e.target.value)}
-              aria-label="Working directory"
-              className="ui-input w-[180px]"
-            />
-            <label className="flex items-center gap-1.5 text-ui-meta text-ink-2">
-              <input type="checkbox" checked={asRoot} onChange={(e) => setAsRoot(e.target.checked)} />
-              root
-            </label>
-            <input
-              value={timeout}
-              onChange={(e) => setTimeoutSecs(e.target.value)}
-              inputMode="numeric"
-              placeholder="timeout s"
-              aria-label="Timeout in seconds"
-              className="ui-input w-[110px]"
-            />
-            <label className="flex items-center gap-1.5 text-ui-meta text-ink-2">
-              <input type="checkbox" checked={detach} onChange={(e) => setDetach(e.target.checked)} />
-              detach
-            </label>
+        <button
+          type="button"
+          aria-label="Close"
+          onClick={onClose}
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-ink-2 transition-colors hover:border-line-2 hover:bg-bg hover:text-ink"
+        >
+          <X className="h-6 w-6" />
+        </button>
+      </div>
+      <div className="flex-1 space-y-4 overflow-y-auto p-5">
+        {runs.length === 0 && !error && (
+          <div className="text-ui-body text-ink-3">
+            Runs with <span className="font-mono">sh -lc</span>; stdout, stderr and the exit code come back when it
+            finishes. A command is killed after its timeout (default 300 s, at most 3600). A detached run returns at
+            once and keeps its output, which you can read again here later. Environment values are sent with the
+            command and never stored. For interactive programs open a terminal instead.
           </div>
-          <textarea
-            value={envText}
-            onChange={(e) => setEnvText(e.target.value)}
-            aria-label="Environment, one KEY=VALUE per line"
-            placeholder={"Environment, one KEY=VALUE per line (not stored)"}
-            rows={2}
+        )}
+        {runs.map((r, i) => (
+          <div key={i} className="rounded-[2px] bg-surface">
+            <div className="flex items-center justify-between gap-3 border-b border-line px-3.5 py-2 font-mono text-ui-meta">
+              <span className="min-w-0 truncate text-ink">
+                <span className="text-ink-3">{r.dir || "~"} $</span> {r.command}
+              </span>
+              <span className={`shrink-0 ${r.status === "running" ? "text-ink-3" : r.exit_code === 0 && !r.timed_out && r.status !== "failed" ? "text-ok" : "text-err"}`}>
+                {runLabel(r)}
+              </span>
+            </div>
+            <pre className="max-h-[50vh] overflow-auto p-3.5 font-mono text-ui-meta leading-5 whitespace-pre-wrap break-words">
+              {r.stdout && <span className="text-ink">{r.stdout}</span>}
+              {r.stderr && <span className="text-warn">{r.stderr}</span>}
+              {!r.stdout && !r.stderr && !r.note && <span className="text-ink-3">(no output)</span>}
+              {r.note && <span className="text-ink-3">{"\n"}{r.note}</span>}
+            </pre>
+          </div>
+        ))}
+        <ErrorNote msg={error} />
+        <div ref={endRef} />
+      </div>
+      <form onSubmit={(e) => void run(e)} className="space-y-2 border-t border-line p-3.5">
+        {box.state !== "running" && <WakeNote box={box} />}
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            value={dir}
+            onChange={(e) => setDir(e.target.value)}
+            aria-label="Working directory"
+            className="ui-input w-[180px]"
+          />
+          <label className="flex items-center gap-1.5 text-ui-meta text-ink-2">
+            <input type="checkbox" checked={asRoot} onChange={(e) => setAsRoot(e.target.checked)} />
+            root
+          </label>
+          <input
+            value={timeout}
+            onChange={(e) => setTimeoutSecs(e.target.value)}
+            inputMode="numeric"
+            placeholder="timeout s"
+            aria-label="Timeout in seconds"
+            className="ui-input w-[110px]"
+          />
+          <label className="flex items-center gap-1.5 text-ui-meta text-ink-2">
+            <input type="checkbox" checked={detach} onChange={(e) => setDetach(e.target.checked)} />
+            detach
+          </label>
+        </div>
+        <textarea
+          value={envText}
+          onChange={(e) => setEnvText(e.target.value)}
+          aria-label="Environment, one KEY=VALUE per line"
+          placeholder={"Environment, one KEY=VALUE per line (not stored)"}
+          rows={2}
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          className="ui-textarea w-full"
+        />
+        <div className="flex gap-2">
+          <input
+            ref={inputRef}
+            value={command}
+            onChange={(e) => setCommand(e.target.value)}
+            onKeyDown={onHistoryKey}
+            placeholder="go test ./..."
             autoCapitalize="off"
             autoCorrect="off"
             spellCheck={false}
-            className="ui-textarea w-full"
+            className="ui-input flex-1"
           />
-          <div className="flex gap-2">
-            <input
-              ref={inputRef}
-              value={command}
-              onChange={(e) => setCommand(e.target.value)}
-              onKeyDown={onHistoryKey}
-              placeholder="go test ./..."
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              className="ui-input flex-1"
-            />
-            <button
-              type="submit"
-              disabled={busy || !command.trim()}
-              className={`${primaryBtn} inline-flex items-center gap-2`}
-            >
-              {busy && <LineSpinner />}
-              {busy ? "Running..." : "Run"}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+          <button
+            type="submit"
+            disabled={busy || !command.trim()}
+            className={`${primaryBtn} inline-flex items-center gap-2`}
+          >
+            {busy && <LineSpinner />}
+            {busy ? "Running..." : "Run"}
+          </button>
+        </div>
+      </form>
+    </SidePanel>
   );
 }
 

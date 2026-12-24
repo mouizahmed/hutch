@@ -401,7 +401,7 @@ export interface OpStreamEvent {
   box?: Box;
   template?: EnvironmentTemplate;
   commit?: string;
-  checks?: DoctorCheck[];
+  checks?: DoctorResult;
   result?: { from: string; to: string; kind: string };
   upgrade?: UpgradeResult;
 }
@@ -1108,6 +1108,8 @@ export type SSEEvent =
   | { type: "upgrade"; upgrade: UpgradeEvent }
   /** Machine crossed or recovered from a memory pressure or disk threshold. */
   | { type: "machine_threshold"; machine_threshold: MachineThresholdEvent }
+  /** A long operation started or ended. */
+  | { type: "operation"; operation: OperationInfo }
   /** The current state has been sent. */
   | { type: "synced" };
 
@@ -1129,6 +1131,8 @@ export function parseSSE(data: string): SSEEvent | null {
       return has("upgrade") ? (ev as SSEEvent) : null;
     case "machine_threshold":
       return has("machine_threshold") ? (ev as SSEEvent) : null;
+    case "operation":
+      return has("operation") ? (ev as SSEEvent) : null;
     case "box_removed":
     case "worker_removed":
       return id ? (ev as SSEEvent) : null;
@@ -2103,7 +2107,7 @@ export class HutchAPI {
 }
 
 /** The event names /v1/events sends (internal/api's Event* constants). */
-const sseEventTypes: SSEEvent["type"][] = ["box", "box_removed", "thread", "thread_removed", "worker", "worker_removed", "alert", "upgrade", "machine_threshold", "synced"];
+const sseEventTypes: SSEEvent["type"][] = ["box", "box_removed", "thread", "thread_removed", "worker", "worker_removed", "alert", "upgrade", "machine_threshold", "operation", "synced"];
 
 export const api = new HutchAPI();
 

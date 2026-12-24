@@ -94,11 +94,11 @@ func (s *Server) applyEnvironmentConfig(ctx context.Context, tok *api.APIToken, 
 			return none, rpc.Errorf(rpc.Invalid, "%s is not a box of %s", id, e.Slug)
 		}
 	}
-	changed, err := s.store.configChanged(e.ID)
+	latest, err := s.store.latestTemplate(e.ID)
 	if err != nil {
 		return none, err
 	}
-	latest, err := s.store.latestTemplate(e.ID)
+	changed, err := s.store.configChangedFor(e.ID, latest)
 	if err != nil {
 		return none, err
 	}

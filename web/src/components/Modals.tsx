@@ -8,6 +8,7 @@ import {
 } from "./PixelIcons";
 import { AgentIcon, PixelBox as BoxIcon, PixelFolder as Folder } from "./PixelIcons";
 import { PixelSelect } from "./PixelSelect";
+import { Section, Sections } from "./Sections";
 import { copyText } from "../lib/clipboard";
 import {
   api,
@@ -26,15 +27,10 @@ import {
   type Worker,
   errText,
 } from "../lib/api";
-import { useAction, useProfileAgents } from "../lib/hooks";
+import { useAction, useOpenModal, useProfileAgents } from "../lib/hooks";
 import { consoleAfterHandover } from "../lib/fleet";
-import { modalKeyDown, openModal } from "../lib/modals";
 import { Spinner } from "./Loading";
 import { useEnvironmentName } from "../lib/environmentNames";
-
-// One listener for every modal, ahead of the page's own (capture), so Escape
-// closes the newest modal and nothing underneath.
-window.addEventListener("keydown", modalKeyDown, true);
 
 export function ModalFrame({
   title,
@@ -53,12 +49,10 @@ export function ModalFrame({
   onClose: () => void;
   children: React.ReactNode;
 }) {
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
   // Escape goes through the shared modal stack (closing only the newest, ahead
   // of drawers and page shortcuts); react-aria traps focus, makes the page
   // underneath inert, and closes on a click outside.
-  useEffect(() => openModal(() => closeRef.current()), []);
+  useOpenModal(onClose);
   return (
     <ModalOverlay
       isOpen
@@ -69,9 +63,9 @@ export function ModalFrame({
       }}
       className="fixed inset-0 z-50 flex items-end justify-center bg-[var(--scrim)] p-0 sm:items-center sm:p-4"
     >
-      <Modal className={`max-h-[92%] w-full overflow-auto rounded-t-[2px] border border-line-2 bg-bg text-ink outline-none ${wide ? "sm:max-w-[900px]" : "sm:max-w-[520px]"} sm:rounded-[2px]`}>
+      <Modal className={`max-h-[92%] w-full overflow-auto rounded-t-[2px] bg-surface text-ink outline-none ${wide ? "sm:max-w-[900px]" : "sm:max-w-[520px]"} sm:rounded-[2px]`}>
         <Dialog className="outline-none">
-          <div className="flex min-h-[60px] items-center justify-between border-b border-line px-5 py-2">
+          <div className="ui-card-header flex-nowrap">
             <Heading slot="title" className="text-ui-section font-medium">
               {title}
             </Heading>
@@ -86,7 +80,7 @@ export function ModalFrame({
           </div>
           <div className="p-5">{children}</div>
           {footerHint && (
-            <div className="border-t border-line px-5 py-2.5 font-mono text-ui-caption text-ink-3">
+            <div className="border-t-2 border-bg px-5 py-2.5 font-mono text-ui-caption text-ink-3">
               {footerHint}
             </div>
           )}
@@ -95,6 +89,14 @@ export function ModalFrame({
     </ModalOverlay>
   );
 }
+
+/** One of a few choices side by side. */
+const seg = (on: boolean) =>
+  `h-11 rounded-[2px] border text-ui-body ${
+    on ? "border-accent-line bg-accent-bg font-medium text-ink" : "border-line-2 bg-bg text-ink-2 hover:border-line-strong hover:text-ink"
+  } disabled:opacity-40`;
+
+const EGRESS = { open: "Open", deny: "Deny all", allowlist: "Allow list" };
 
 export function CreateBoxModal({
   environments,
@@ -176,16 +178,12 @@ export function CreateBoxModal({
     .filter((l) => l.kind === "provider" && l.agents.includes(agent))
     .map((l) => l.name.replace(/^provider\//, ""));
 
-  const selectSource = (source: typeof sourceType) => {
-    setSourceType(source);
-    setPlan(null);
-  };
   const liveBoxAvailable = liveSources.some((b) => b.id === liveBox);
   const canPlan = sourceType === "environment" || (sourceType === "live" && liveBoxAvailable);
 
   const buildRequest = (): CreateBoxRequest => {
     const domains = domainsRaw
-      .split(/[,\n]/)
+      .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
     let thread: CreateThreadOptions | undefined;
@@ -222,7 +220,6 @@ export function CreateBoxModal({
     try {
       setPlan(await api.planBox(buildRequest()));
     } catch (err) {
-      setPlan(null);
       setError(errText(err, "Failed to plan"));
     } finally {
       setPlanning(false);
@@ -244,253 +241,21 @@ export function CreateBoxModal({
     }
   };
 
-  const seg = (on: boolean) =>
-    `h-11 rounded-[2px] border text-ui-body ${
-      on ? "border-accent-line bg-accent-bg font-medium text-ink" : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
-    } disabled:opacity-40`;
   const field = "ui-input w-full";
   const label = "mb-1.5 block text-ui-meta font-medium text-ink-2";
 
   return (
     <ModalFrame title="New box" footerHint="POST /v1/boxes" onClose={onClose}>
-      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3">
         {error && (
           <div className="rounded-[2px] border border-err-line bg-err-bg px-3 py-2 text-ui-meta text-err">
             {error}
           </div>
         )}
 
-        <div>
-          <label className={label}>Source</label>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <button type="button" disabled={environments.length === 0} onClick={() => selectSource("environment")} className={seg(sourceType === "environment")}>
-              Environment template
-            </button>
-            <button type="button" disabled={forkable.length === 0} onClick={() => selectSource("box")} className={seg(sourceType === "box")}>
-              Fork a box
-            </button>
-            <button type="button" disabled={liveSources.length === 0} onClick={() => selectSource("live")} className={seg(sourceType === "live")}>
-              Copy Git work
-            </button>
-            <button type="button" onClick={() => selectSource("image")} className={seg(sourceType === "image")}>
-              Base image
-            </button>
-          </div>
-        </div>
-
-        {sourceType === "environment" && (
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className={label}>Environment</label>
-              <PixelSelect
-                ariaLabel="Environment"
-                value={environment}
-                onChange={(v) => {
-                  setEnvironment(v);
-                  setPlan(null);
-                }}
-                icon={<Folder />}
-                options={environments.map((p) => ({ value: p.id, label: p.slug }))}
-              />
-            </div>
-            <div>
-              <label className={label}>Base branch (optional)</label>
-              <input type="text" value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="default branch" className={field} />
-            </div>
-          </div>
-        )}
-        {sourceType === "box" && (
-          <div>
-            <label className={label}>Box to fork (hutch new --from)</label>
-            <PixelSelect
-              ariaLabel="Box to fork"
-              value={fromBox}
-              onChange={setFromBox}
-              icon={<BoxIcon />}
-              options={forkable.map((b) => ({ value: b.id, label: `${b.id} · ${b.state}${b.environment ? ` · ${environmentName(b.environment)}` : ""}` }))}
-            />
-            <p className="mt-1.5 text-ui-meta text-ink-3">The copy starts from the box's latest snapshot. Put an awake box to sleep first to include its recent work.</p>
-          </div>
-        )}
-        {sourceType === "live" && (
-          <div>
-            <label className={label}>Running environment box</label>
-            <PixelSelect
-              ariaLabel="Running environment box"
-              value={liveBox}
-              onChange={(v) => {
-                setLiveBox(v);
-                setPlan(null);
-              }}
-              icon={<BoxIcon />}
-              options={liveSources.map((b) => ({ value: b.id, label: `${b.id} · ${environmentName(b.environment ?? "")}` }))}
-            />
-            <p className="mt-1.5 text-ui-meta text-ink-3">Starts from the environment template with this box’s branch and uncommitted Git work. The source keeps running.</p>
-          </div>
-        )}
-        {sourceType === "image" && (
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className={label}>Image</label>
-              <input type="text" value={image} onChange={(e) => setImage(e.target.value)} className={field} />
-            </div>
-            <div>
-              <label className={label}>vCPUs</label>
-              <input type="number" min={1} max={64} value={vcpus} onChange={(e) => setVcpus(e.target.value)} className={field} />
-            </div>
-            <div>
-              <label className={label}>Memory (MiB)</label>
-              <input type="number" min={512} step={512} value={memMib} onChange={(e) => setMemMib(e.target.value)} className={field} />
-            </div>
-          </div>
-        )}
-
-        <div>
-          <label className={label}>Name (optional)</label>
-          <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="auto-generated" className={field} />
-        </div>
-
-        {profiles.length > 1 && (
-          <div>
-            <label className={label}>Credential profile (hutch new --profile)</label>
-            <PixelSelect
-              ariaLabel="Credential profile"
-              value={profile}
-              onChange={(v) => {
-                setProfile(v);
-                // Models and custom providers are the profile's own.
-                setModel("");
-                setProvider("");
-                setPlan(null);
-              }}
-              options={[
-                {
-                  value: "",
-                  label:
-                    sourceType === "box" || sourceType === "live"
-                      ? `The source box's${sourceProfile ? ` (${sourceProfile})` : ""}`
-                      : environmentProfile
-                        ? `The ${sourceType === "environment" ? "environment" : "main GitHub account"}'s (${environmentProfile})`
-                        : `The default (${profiles.find((p) => p.default)?.name ?? "default"})`,
-                },
-                ...profiles.map((p) => ({ value: p.name, label: p.default ? `${p.name} ★` : p.name })),
-              ]}
-            />
-            <p className="mt-1.5 text-ui-meta text-ink-3">
-              The box gets this profile&apos;s logins, keys and providers, and its default agent and models; never another&apos;s.
-            </p>
-          </div>
-        )}
-
-        <div>
-          <label className={label}>Remove after (optional)</label>
-          <input type="text" value={ttl} onChange={(e) => setTtl(e.target.value)} placeholder="never; like 1h or 2d" className={field} />
-        </div>
-
-        <div>
-          <label className={label}>Start in it</label>
-          <div className="grid grid-cols-3 gap-2">
-            <button type="button" onClick={() => setStart("agent")} disabled={agents.length === 0} className={seg(start === "agent")}>
-              Agent
-            </button>
-            <button type="button" onClick={() => setStart("cmd")} className={seg(start === "cmd")}>
-              Command
-            </button>
-            <button type="button" onClick={() => setStart("none")} className={seg(start === "none")}>
-              Nothing
-            </button>
-          </div>
-        </div>
-        {start === "agent" && (
-          <div className="space-y-3">
-            <div className="grid grid-cols-3 gap-3">
-              <div>
-                <label className={label}>Agent</label>
-                <PixelSelect
-                  ariaLabel="Agent"
-                  value={agent}
-                  onChange={setAgent}
-                  icon={<AgentIcon agent={agent} />}
-                  options={agents.map((a) => ({ value: a, label: a }))}
-                />
-              </div>
-              <div>
-                <label className={label}>Model</label>
-                <input
-                  value={model}
-                  onChange={(e) => setModel(e.target.value)}
-                  placeholder="agent default"
-                  list="new-box-models"
-                  className={field}
-                />
-                <datalist id="new-box-models">
-                  {modelOptions.map((id) => (
-                    <option key={id} value={id} />
-                  ))}
-                </datalist>
-              </div>
-              <div>
-                <label className={label}>Provider</label>
-                <input
-                  value={provider}
-                  onChange={(e) => setProvider(e.target.value)}
-                  placeholder="none"
-                  list="new-box-providers"
-                  className={field}
-                />
-                <datalist id="new-box-providers">
-                  {providerOptions.map((name) => (
-                    <option key={name} value={name} />
-                  ))}
-                </datalist>
-              </div>
-            </div>
-            <div>
-              <label className={label}>Prompt (optional)</label>
-              <textarea
-                rows={3}
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                placeholder="What should the agent do?"
-                className="ui-textarea w-full"
-              />
-            </div>
-          </div>
-        )}
-        {start === "cmd" && (
-          <div>
-            <label className={label}>Command (hutch new --cmd)</label>
-            <input value={cmd} onChange={(e) => setCmd(e.target.value)} placeholder="bash" className={field} />
-          </div>
-        )}
-
-        <div>
-          <label className={label}>Outbound network</label>
-          <div className="grid grid-cols-3 gap-2">
-            {(["open", "deny", "allowlist"] as const).map((m) => (
-              <button key={m} type="button" onClick={() => setEgress(m)} className={seg(egress === m)}>
-                {m === "open" ? "Open" : m === "deny" ? "Deny all" : "Allow list"}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {egress === "allowlist" && (
-          <div>
-            <label className={label}>Allowed domains</label>
-            <textarea
-              rows={2}
-              value={domainsRaw}
-              onChange={(e) => setDomainsRaw(e.target.value)}
-              placeholder="github.com, *.npmjs.org, proxy.golang.org"
-              className="ui-textarea w-full"
-            />
-          </div>
-        )}
-
-        {plan && (
-          <div className="rounded-[2px] border border-line bg-surface-2">
-            <div className="border-b border-line px-3 py-2 text-ui-meta font-medium text-ink-2">Plan (nothing started)</div>
+        {plan ? (
+          <div className="divide-y-2 divide-surface rounded-[2px] bg-bg">
+            <div className="px-3 py-2 text-ui-meta font-medium text-ink-2">Plan (nothing started)</div>
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 px-3 py-2.5 font-mono text-ui-meta">
               {[
                 ["Machine", plan.worker || "-"],
@@ -512,20 +277,237 @@ export function CreateBoxModal({
               ))}
             </dl>
             {plan.warnings && plan.warnings.length > 0 && (
-              <div className="border-t border-line px-3 py-2 text-ui-meta text-warn">{plan.warnings.join("; ")}</div>
+              <div className="px-3 py-2 text-ui-meta text-warn">{plan.warnings.join("; ")}</div>
             )}
           </div>
+        ) : (
+          <>
+            <div>
+              <label className={label}>Source</label>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <button type="button" disabled={environments.length === 0} onClick={() => setSourceType("environment")} className={seg(sourceType === "environment")}>
+                  Environment template
+                </button>
+                <button type="button" disabled={forkable.length === 0} onClick={() => setSourceType("box")} className={seg(sourceType === "box")}>
+                  Fork a box
+                </button>
+                <button type="button" disabled={liveSources.length === 0} onClick={() => setSourceType("live")} className={seg(sourceType === "live")}>
+                  Copy Git work
+                </button>
+                <button type="button" onClick={() => setSourceType("image")} className={seg(sourceType === "image")}>
+                  Base image
+                </button>
+              </div>
+            </div>
+
+            {sourceType === "environment" && (
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className={label}>Environment</label>
+                  <PixelSelect
+                    ariaLabel="Environment"
+                    value={environment}
+                    onChange={setEnvironment}
+                    icon={<Folder />}
+                    options={environments.map((p) => ({ value: p.id, label: p.slug }))}
+                  />
+                </div>
+                <div>
+                  <label className={label}>Base branch (optional)</label>
+                  <input type="text" value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="default branch" className={field} />
+                </div>
+              </div>
+            )}
+            {sourceType === "box" && (
+              <div>
+                <label className={label}>Box to fork (hutch new --from)</label>
+                <PixelSelect
+                  ariaLabel="Box to fork"
+                  value={fromBox}
+                  onChange={setFromBox}
+                  icon={<BoxIcon />}
+                  options={forkable.map((b) => ({ value: b.id, label: `${b.id} · ${b.state}${b.environment ? ` · ${environmentName(b.environment)}` : ""}` }))}
+                />
+                <p className="mt-1.5 text-ui-meta text-ink-3">Copies the latest snapshot; sleep an awake box to refresh it.</p>
+              </div>
+            )}
+            {sourceType === "live" && (
+              <div>
+                <label className={label}>Running environment box</label>
+                <PixelSelect
+                  ariaLabel="Running environment box"
+                  value={liveBox}
+                  onChange={setLiveBox}
+                  icon={<BoxIcon />}
+                  options={liveSources.map((b) => ({ value: b.id, label: `${b.id} · ${environmentName(b.environment ?? "")}` }))}
+                />
+                <p className="mt-1.5 text-ui-meta text-ink-3">Its branch and uncommitted work, on a fresh copy of the template.</p>
+              </div>
+            )}
+            {sourceType === "image" && (
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className={label}>Image</label>
+                  <input type="text" value={image} onChange={(e) => setImage(e.target.value)} className={field} />
+                </div>
+                <div>
+                  <label className={label}>vCPUs</label>
+                  <input type="number" min={1} max={64} value={vcpus} onChange={(e) => setVcpus(e.target.value)} className={field} />
+                </div>
+                <div>
+                  <label className={label}>Memory (MiB)</label>
+                  <input type="number" min={512} step={512} value={memMib} onChange={(e) => setMemMib(e.target.value)} className={field} />
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label className={label}>Start in it</label>
+              <div className="grid grid-cols-3 gap-2">
+                <button type="button" onClick={() => setStart("agent")} disabled={agents.length === 0} className={seg(start === "agent")}>
+                  Agent
+                </button>
+                <button type="button" onClick={() => setStart("cmd")} className={seg(start === "cmd")}>
+                  Command
+                </button>
+                <button type="button" onClick={() => setStart("none")} className={seg(start === "none")}>
+                  Nothing
+                </button>
+              </div>
+            </div>
+            {start === "agent" && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-3 gap-3">
+                  <div>
+                    <label className={label}>Agent</label>
+                    <PixelSelect
+                      ariaLabel="Agent"
+                      value={agent}
+                      onChange={setAgent}
+                      icon={<AgentIcon agent={agent} />}
+                      options={agents.map((a) => ({ value: a, label: a }))}
+                    />
+                  </div>
+                  <div>
+                    <label className={label}>Model</label>
+                    <input
+                      value={model}
+                      onChange={(e) => setModel(e.target.value)}
+                      placeholder="agent default"
+                      list="new-box-models"
+                      className={field}
+                    />
+                    <datalist id="new-box-models">
+                      {modelOptions.map((id) => (
+                        <option key={id} value={id} />
+                      ))}
+                    </datalist>
+                  </div>
+                  <div>
+                    <label className={label}>Provider</label>
+                    <input
+                      value={provider}
+                      onChange={(e) => setProvider(e.target.value)}
+                      placeholder="none"
+                      list="new-box-providers"
+                      className={field}
+                    />
+                    <datalist id="new-box-providers">
+                      {providerOptions.map((name) => (
+                        <option key={name} value={name} />
+                      ))}
+                    </datalist>
+                  </div>
+                </div>
+                <textarea
+                  rows={2}
+                  aria-label="Prompt"
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                  placeholder="What should the agent do? (optional)"
+                  className="ui-textarea block w-full"
+                />
+              </div>
+            )}
+            {start === "cmd" && (
+              <div>
+                <label className={label}>Command (hutch new --cmd)</label>
+                <input value={cmd} onChange={(e) => setCmd(e.target.value)} placeholder="bash" className={field} />
+              </div>
+            )}
+
+            <Sections>
+              <Section id="name" title={["Name and lifetime", name.trim(), ttl.trim() && `removed after ${ttl.trim()}`].filter(Boolean).join(" · ")}>
+                <div className="grid grid-cols-2 gap-3">
+                  <label>
+                    <span className={label}>Name</span>
+                    <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="auto-generated" className={field} />
+                  </label>
+                  <label>
+                    <span className={label}>Remove after</span>
+                    <input type="text" value={ttl} onChange={(e) => setTtl(e.target.value)} placeholder="never; like 1h or 2d" className={field} />
+                  </label>
+                </div>
+              </Section>
+              {profiles.length > 1 && (
+                <Section id="profile" title={`Credential profile${profile && ` · ${profile}`}`}>
+                  <PixelSelect
+                    ariaLabel="Credential profile"
+                    value={profile}
+                    onChange={(v) => {
+                      setProfile(v);
+                      // Models and custom providers are the profile's own.
+                      setModel("");
+                      setProvider("");
+                    }}
+                    options={[
+                      {
+                        value: "",
+                        label:
+                          sourceType === "box" || sourceType === "live"
+                            ? `The source box's${sourceProfile ? ` (${sourceProfile})` : ""}`
+                            : environmentProfile
+                              ? `The ${sourceType === "environment" ? "environment" : "main GitHub account"}'s (${environmentProfile})`
+                              : `The default (${profiles.find((p) => p.default)?.name ?? "default"})`,
+                      },
+                      ...profiles.map((p) => ({ value: p.name, label: p.default ? `${p.name} ★` : p.name })),
+                    ]}
+                  />
+                  <p className="text-ui-meta text-ink-3">Its logins, keys, providers, default agent and models.</p>
+                </Section>
+              )}
+              <Section id="network" title={`Outbound network · ${EGRESS[egress].toLowerCase()}`}>
+                <div className="grid grid-cols-3 gap-2">
+                  {(["open", "deny", "allowlist"] as const).map((m) => (
+                    <button key={m} type="button" onClick={() => setEgress(m)} className={seg(egress === m)}>
+                      {EGRESS[m]}
+                    </button>
+                  ))}
+                </div>
+                {egress === "allowlist" && (
+                  <input
+                    type="text"
+                    aria-label="Allowed domains"
+                    value={domainsRaw}
+                    onChange={(e) => setDomainsRaw(e.target.value)}
+                    placeholder="github.com, *.npmjs.org, proxy.golang.org"
+                    className={field}
+                  />
+                )}
+              </Section>
+            </Sections>
+          </>
         )}
 
         <div className="flex items-center justify-between gap-2 pt-2">
           <button
             type="button"
-            onClick={() => void handlePlan()}
+            onClick={() => (plan ? setPlan(null) : void handlePlan())}
             disabled={!canPlan || planning}
-            title={!canPlan ? "Plans are for environment boxes" : "hutch new --dry-run"}
+            title={plan ? undefined : canPlan ? "hutch new --dry-run" : "Plans are for environment boxes"}
             className="ui-button-secondary px-4 disabled:opacity-40"
           >
-            {planning ? "Planning..." : "Dry run"}
+            {plan ? "Back" : planning ? "Planning..." : "Dry run"}
           </button>
           <div className="flex gap-2">
             <button
@@ -629,22 +611,14 @@ export function ForkModal({
               type="button"
               disabled={box.state !== "running"}
               onClick={() => setFrom("now")}
-              className={`h-11 rounded-[2px] border text-ui-body ${
-                from === "now"
-                  ? "border-accent-line bg-accent-bg font-medium text-ink"
-                  : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
-              } disabled:opacity-40`}
+              className={seg(from === "now")}
             >
               Now (checkpoint first)
             </button>
             <button
               type="button"
               onClick={() => setFrom("snapshot")}
-              className={`h-11 rounded-[2px] border text-ui-body ${
-                from === "snapshot"
-                  ? "border-accent-line bg-accent-bg font-medium text-ink"
-                  : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
-              }`}
+              className={seg(from === "snapshot")}
             >
               Last snapshot {box.generation ? `(gen ${box.generation})` : ""}
             </button>
@@ -775,11 +749,7 @@ export function RestoreSnapshotModal({
           <button
             type="button"
             onClick={() => setMode("new_box")}
-            className={`h-11 rounded-[2px] border text-ui-body ${
-              mode === "new_box"
-                ? "border-accent-line bg-accent-bg font-medium text-ink"
-                : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
-            }`}
+            className={seg(mode === "new_box")}
           >
             As a new box
           </button>
@@ -787,11 +757,7 @@ export function RestoreSnapshotModal({
             type="button"
             disabled={snapshot.kind === "template"}
             onClick={() => setMode("in_place")}
-            className={`h-11 rounded-[2px] border text-ui-body ${
-              mode === "in_place"
-                ? "border-accent-line bg-accent-bg font-medium text-ink"
-                : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
-            } disabled:opacity-40`}
+            className={seg(mode === "in_place")}
           >
             In place (asleep box)
           </button>
@@ -930,7 +896,7 @@ function KeyChip({ label, on, disabled, onClick }: { label: string; on: boolean;
       disabled={disabled}
       onClick={onClick}
       className={`rounded-[2px] border px-2.5 py-1 font-mono text-ui-meta ${
-        on ? "border-accent-line bg-accent-bg text-ink" : "border-line-2 text-ink-2 hover:border-line-strong hover:text-ink"
+        on ? "border-accent-line bg-accent-bg text-ink" : "border-line-2 bg-bg text-ink-2 hover:border-line-strong hover:text-ink"
       } disabled:opacity-35`}
     >
       {label}
@@ -1008,7 +974,7 @@ export function CreateKeyModal({
     >
       {minted ? (
         <div className="space-y-4">
-          <div className="rounded-[2px] border border-line-2 bg-surface-2 p-3.5 text-ui-meta text-ink-2">
+          <div className="rounded-[2px] bg-bg p-3.5 text-ui-meta text-ink-2">
             Key <span className="font-medium text-ink">{minted.token.name}</span> created. Copy this secret now — hutchd stores only its SHA-256 hash.
           </div>
           <div className="flex items-center gap-2 rounded-[2px] border border-line-2 bg-bg p-2.5">
@@ -1177,7 +1143,7 @@ export function AddMachineModal({
       {result ? (
         <div className="space-y-4">
           {connectedWorker ? (
-            <div className="flex items-center gap-2 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2.5 text-ui-body text-ok">
+            <div className="flex items-center gap-2 rounded-[2px] bg-bg px-3.5 py-2.5 text-ui-body text-ok">
               <Check className="h-5 w-5" />
               <span>
                 Machine <span className="font-mono font-medium">{connectedWorker.name}</span> connected (
@@ -1185,7 +1151,7 @@ export function AddMachineModal({
               </span>
             </div>
           ) : (
-            <div className="flex items-center gap-2.5 rounded-[2px] border border-line-2 bg-surface-2 px-3.5 py-2.5 text-ui-meta text-ink-2">
+            <div className="flex items-center gap-2.5 rounded-[2px] bg-bg px-3.5 py-2.5 text-ui-meta text-ink-2">
               <Spinner className="text-warn-dot" />
               <span>
                 Waiting for <span className="font-mono text-ink">{result.name}</span> to dial{" "}
@@ -1330,9 +1296,9 @@ export function ShortcutsModal({ onClose }: { onClose: () => void }) {
   ];
   return (
     <ModalFrame title="Keyboard shortcuts" onClose={onClose}>
-      <div className="divide-y divide-line">
+      <div className="-m-5 divide-y-2 divide-bg">
         {rows.map(([keys, desc]) => (
-          <div key={keys} className="flex items-center justify-between py-2 text-ui-body">
+          <div key={keys} className="flex items-center justify-between px-5 py-2 text-ui-body">
             <span className="text-ink-2">{desc}</span>
             <kbd className="rounded-[2px] border border-line-2 bg-surface-2 px-2 py-0.5 font-mono text-ui-meta text-ink">
               {keys}

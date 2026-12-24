@@ -92,9 +92,9 @@ export function ImportRecipeModal({
         )}
         {nothingNew && <p className="text-ui-body text-ink-2">Everything there is in the recipe already.</p>}
         {shown && !shown.error && !nothingNew && (
-          <div className="max-h-[260px] divide-y divide-line overflow-y-auto rounded-[2px] border border-line-2">
+          <div className="-mx-5 max-h-[260px] divide-y-2 divide-bg overflow-y-auto border-y-2 border-bg">
             {shown.files.map((f) => (
-              <label key={f.path} className="flex items-center gap-2.5 px-3 py-2 font-mono text-ui-meta text-ink">
+              <label key={f.path} className="flex items-center gap-2.5 px-5 py-2 font-mono text-ui-meta text-ink">
                 <input
                   type="checkbox"
                   disabled={f.status === "same"}

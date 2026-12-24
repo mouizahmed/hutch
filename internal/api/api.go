@@ -176,7 +176,7 @@ const (
 	BucketGet      = "bucket.get"
 	BucketKey      = "bucket.key"      // replace the lead's access key for its bucket
 	Doctor         = "doctor"          // the server's checks
-	DoctorTemplate = "doctor.template" // two diagnostic builds of a committed recipe
+	DoctorTemplate = "doctor.template" // diagnostic builds of a recipe, from scratch
 	KeysIdentity   = "keys.identity"   // public box identity verification keys
 	WorkerDoctor   = "worker.doctor"   // hutchd only
 	WorkerUpgrade  = "worker.upgrade"  // stream a release bundle to a worker, checkpoint, install, and restart
@@ -852,6 +852,8 @@ type TemplateParams struct {
 	Pins []string `json:"pins,omitempty"`
 	// Worker pins the build to one worker: a template built for its snapshot class.
 	Worker string `json:"worker,omitempty"`
+	// Twice makes doctor build again and compare the two.
+	Twice bool `json:"twice,omitempty"`
 }
 
 // RootCommit is the commit to build of the repository at /workspace.

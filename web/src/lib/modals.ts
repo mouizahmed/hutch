@@ -12,13 +12,13 @@ export function openModal(close: () => void): () => void {
 
 /** modalKeyDown closes the newest modal on Escape, and keeps the key from other
  * handlers (a drawer underneath, the page's shortcuts). Escape in an open list
- * or menu (a dropdown inside the modal) is left to it, to close just that. */
+ * or menu, or the text box of one, is left to it, to close just that. */
 export function modalKeyDown(
   e: Pick<KeyboardEvent, "key" | "stopPropagation" | "preventDefault"> & { target?: EventTarget | null },
 ): void {
   const close = open.at(-1);
   if (e.key !== "Escape" || !close) return;
-  if (typeof Element !== "undefined" && e.target instanceof Element && e.target.closest('[role="listbox"], [role="menu"]')) return;
+  if (typeof Element !== "undefined" && e.target instanceof Element && e.target.closest('[role="listbox"], [role="menu"], [role="combobox"][aria-expanded="true"]')) return;
   e.preventDefault();
   e.stopPropagation();
   close();

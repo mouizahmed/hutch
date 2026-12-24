@@ -316,7 +316,17 @@ type recipeSaved struct {
 	Revision int `json:"revision"`
 }
 
-func (r recipeSaved) print(e api.Environment) {
+// print says so, and whether the template lacks it: one built from the same files doesn't.
+func (r recipeSaved) print(ctx context.Context, sess *yamux.Session, e api.Environment) {
+	var now struct {
+		Templates     []api.Template `json:"templates"`
+		TemplateStale bool           `json:"template_stale"`
+	}
+	err := v1Do(ctx, sess, http.MethodGet, environmentPath(e.ID), nil, &now)
+	if err == nil && len(now.Templates) > 0 && !now.TemplateStale {
+		fmt.Printf("%s's recipe is at r%d, which its template has.\n", e.Slug, r.Revision)
+		return
+	}
 	fmt.Printf("%s's recipe is at r%d; build its template for new boxes to have it.\n", e.Slug, r.Revision)
 }
 
@@ -325,7 +335,7 @@ func saveRecipeFile(ctx context.Context, sess *yamux.Session, e api.Environment,
 	if err := v1Do(ctx, sess, http.MethodPut, environmentPath(e.ID, "recipe", "file"), f, &saved); err != nil {
 		return err
 	}
-	saved.print(e)
+	saved.print(ctx, sess, e)
 	return nil
 }
 
@@ -480,7 +490,7 @@ func environmentRecipeCommands() *cobra.Command {
 			if err := v1Do(ctx, sess, http.MethodPost, environmentPath(e.ID, "recipe", "restore"), recipeSaved{n}, &saved); err != nil {
 				return err
 			}
-			saved.print(e)
+			saved.print(ctx, sess, e)
 			return nil
 		}),
 	}
@@ -553,7 +563,7 @@ func recipeImportCommand() *cobra.Command {
 			if err := v1Do(ctx, sess, http.MethodPost, environmentPath(e.ID, "recipe", "import"), from, &found); err != nil {
 				return err
 			}
-			found.print(e)
+			found.print(ctx, sess, e)
 			return nil
 		}),
 	}

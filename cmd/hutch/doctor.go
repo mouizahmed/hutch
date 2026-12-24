@@ -23,7 +23,7 @@ func doctorCommand() *cobra.Command {
 }
 
 func doctorCommandFor(target string, fresh bool) *cobra.Command {
-	var template bool
+	var template, twice bool
 	var envRef string
 	c := &cobra.Command{
 		Use:     "doctor",
@@ -31,6 +31,7 @@ func doctorCommandFor(target string, fresh bool) *cobra.Command {
 		GroupID: "setup",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			template = template || twice
 			if envRef != "" && !template {
 				return errors.New("--env names the environment --template checks: add --template")
 			}
@@ -80,7 +81,7 @@ func doctorCommandFor(target string, fresh bool) *cobra.Command {
 						var done struct {
 							Checks api.DoctorResult `json:"checks"`
 						}
-						err = v1Operation(cmd.Context(), sess, environmentPath(e.ID, "doctor"), struct{}{}, &done, os.Stdout)
+						err = v1Operation(cmd.Context(), sess, environmentPath(e.ID, "doctor"), map[string]bool{"twice": twice}, &done, os.Stdout)
 						result = done.Checks
 						return err
 					}()
@@ -115,7 +116,8 @@ func doctorCommandFor(target string, fresh bool) *cobra.Command {
 			return nil
 		},
 	}
-	c.Flags().BoolVar(&template, "template", false, "build the environment twice in temporary boxes, compare fingerprints, and check declared MCP servers")
+	c.Flags().BoolVar(&template, "template", false, "build the environment from scratch in a temporary box, run its verify.sh and check its MCP servers")
+	c.Flags().BoolVar(&twice, "twice", false, "do --template twice and compare the builds, to find what isn't pinned")
 	c.Flags().StringVar(&envRef, "env", "", "with --template, the environment to check, ID or slug (default: this repository)")
 	return c
 }

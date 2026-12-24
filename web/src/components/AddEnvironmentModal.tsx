@@ -1,15 +1,16 @@
-import { useState, type ReactNode } from "react";
-import { Button, Disclosure, DisclosureGroup, DisclosurePanel, Heading, type Key } from "react-aria-components";
+import { useState } from "react";
+import type { Key } from "react-aria-components";
 import { errText, type CreateEnvironment, type Environment } from "../lib/api";
 import { cleanPath, freeSlug, remoteRepo, repoName, reposProblem, setupExample, slugify } from "../lib/environments";
 import { useProfiles } from "../lib/hooks";
 import { IsolatedSecretWarning } from "./EnvironmentSecrets";
 import { ModalFrame } from "./Modals";
-import { AgentIcon, PixelChevronRight as ChevronRight, PixelClose as X, PixelPlus as Plus } from "./PixelIcons";
+import { AgentIcon, PixelClose as X, PixelPlus as Plus } from "./PixelIcons";
 import { PixelSelect } from "./PixelSelect";
 import { asFile, SETUP_SCRIPT } from "./RecipeCard";
 import { RefPicker } from "./RefPicker";
 import { FolderInput, RepoInput, useGitHubRepos } from "./RepoPicker";
+import { Section, Sections } from "./Sections";
 
 export interface NewEnvironment extends CreateEnvironment {
   /** A file sealed into the environment before anything is built. */
@@ -30,25 +31,6 @@ interface Row {
 }
 
 const fieldLabel = "mb-1 block text-ui-meta text-ink-3";
-
-function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
-  return (
-    <Disclosure id={id}>
-      <Heading>
-        <Button
-          slot="trigger"
-          className="group inset-focus flex h-11 w-full cursor-pointer items-center gap-2 px-3 text-left text-ui-meta text-ink-2 outline-none hover:bg-surface-2 hover:text-ink"
-        >
-          <ChevronRight className="h-4 w-4 shrink-0 transition-transform group-aria-expanded:rotate-90" />
-          <span className="truncate">{title}</span>
-        </Button>
-      </Heading>
-      <DisclosurePanel>
-        <div className="space-y-2 p-3 pt-1">{children}</div>
-      </DisclosurePanel>
-    </Disclosure>
-  );
-}
 
 export function AddEnvironmentModal({
   environments,
@@ -129,7 +111,7 @@ export function AddEnvironmentModal({
   return (
     <ModalFrame title="Add environment" onClose={() => !busy && onClose()}>
       <div className="space-y-2.5">
-        <div className="grid grid-cols-2 divide-x divide-line overflow-hidden rounded-[2px] border border-line-2">
+        <div className="grid grid-cols-2 divide-x divide-line overflow-hidden rounded-[2px] border border-line-2 bg-bg">
           {[true, false].map((on) => (
             <button
               key={String(on)}
@@ -203,8 +185,7 @@ export function AddEnvironmentModal({
           <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder={name ? "" : slug} className="ui-input w-full" />
         </label>
 
-        {/* One section open at a time, so the dialog stays short. */}
-        <DisclosureGroup expandedKeys={open} onExpandedChange={setOpen} className="divide-y divide-line rounded-[2px] border border-line-2">
+        <Sections expandedKeys={open} onExpandedChange={setOpen}>
           <Section id="setup" title="Setup commands">
             <textarea
               rows={3}
@@ -282,7 +263,7 @@ export function AddEnvironmentModal({
               </span>
             </label>
           </Section>
-        </DisclosureGroup>
+        </Sections>
 
         <div>
           <span className={fieldLabel}>After adding it</span>

@@ -239,6 +239,16 @@ body,
   outline-offset: -2px;
 }
 
+/* A box that isn't all text field: the ring goes around the box, over the one it's joined to. */
+.focus-box:has(:focus-visible) {
+  position: relative;
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.focus-box :focus-visible {
+  outline: none;
+}
+
 /* react-aria-components focuses its popovers and menus when they open; their
    items show focus with a highlight, so the container needs no ring. */
 [data-rac][role="menu"]:focus-visible,

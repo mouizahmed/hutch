@@ -33,7 +33,7 @@ import {
 } from "./lib/api";
 import { applyTheme, loadTheme, type Theme } from "./lib/theme";
 import { tailscaleName } from "./lib/tailnet";
-import { applyBoxEvent, applyWorkerEvent, describeEvent, liveWorkers } from "./lib/fleet";
+import { applyBoxEvent, applyOperationEvent, applyWorkerEvent, describeEvent, liveWorkers } from "./lib/fleet";
 import { MCP_OAUTH_SESSION_KEY } from "./components/MCPServersCards";
 import { UserLayerPage } from "./components/UserLayerPage";
 import { BoxDetailPage } from "./components/BoxDetailPage";
@@ -57,6 +57,7 @@ import { AddEnvironmentModal } from "./components/AddEnvironmentModal";
 import { PromptDrawer } from "./components/PromptDrawer";
 import { parseLocation, routeToPath, type Route } from "./lib/routes";
 import { EnvironmentDetailPage, EnvironmentsPage } from "./components/EnvironmentsView";
+import { SidePanel } from "./components/SidePanel";
 import { OperationLogDrawer, type ActiveOperation } from "./components/OperationLog";
 import {
   AgentsPage,
@@ -142,12 +143,14 @@ function HutchWordmark({ className = "h-7 w-auto" }: { className?: string | unde
   );
 }
 
-/** What the dialog says when an operation is done. */
+const TEMPLATE_WORK = new Set(["environment_create", "template_box", "template_build", "template_snapshot"]);
+
+/** What the log says when an operation is done. */
 function doneMessage(ev: OpStreamEvent): string {
   if (ev.template) return `Snapshotted template v${ev.template.version} (${ev.template.box})`;
   if (ev.checks) {
-    const fails = ev.checks.filter((c) => c.status === "fail").length;
-    return fails > 0 ? `Doctor finished with ${fails} failure(s).` : "Template doctor checks passed.";
+    const fails = ev.checks.checks.filter((c) => c.status === "fail").length;
+    return fails > 0 ? `Doctor found ${fails} ${fails === 1 ? "problem" : "problems"}.` : "Template doctor checks passed.";
   }
   if (ev.result) return `Moved ${ev.result.kind} from ${ev.result.from} to ${ev.result.to}.`;
   if (ev.upgrade) {
@@ -211,6 +214,8 @@ export function App() {
   const [consoleState, setConsoleState] = useState<{ open: boolean; box?: Box | undefined; thread?: number | undefined }>({ open: false });
   const [promptOpen, setPromptOpen] = useState(false);
   const [activeOp, setActiveOp] = useState<ActiveOperation | null>(null);
+  // What is running on hutchd, whoever started it and whether or not its log is open.
+  const [operations, setOperations] = useState<OperationInfo[]>([]);
   // The one dialog or drawer open over the page, if any.
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const close = () => setOverlay(null);
@@ -346,32 +351,36 @@ export function App() {
     }
   }, [canLoadFleet]);
 
+  /** Runs endpoint and shows its log, or shows that of an operation already running. */
   const runStreamingOp = useCallback(
     (
       title: string,
       subtitle: string,
-      endpoint: string,
-      body: Record<string, unknown>,
+      endpoint: string | OperationInfo,
+      body: Record<string, unknown> = {},
       opts?: { onDone?: ((ev: OpStreamEvent) => void) | undefined},
     ) => {
       function run() {
         const controller = new AbortController();
         const { signal } = controller;
         const stopped = () => signal.aborted;
-        let opId = "";
+        let opId = typeof endpoint === "string" ? "" : endpoint.id;
         let settled = false as boolean;
-        let following = false; // reattached: the stream replays the kept output from its start
+        let following = typeof endpoint !== "string"; // reattached: the stream replays the kept output from its start
         const update = (patch: Partial<ActiveOperation>) => setActiveOp((prev) => (prev ? { ...prev, ...patch } : prev));
-        const addLog = (stream: "stdout" | "stderr", text: string) =>
-          setActiveOp((prev) => (prev ? { ...prev, logs: [...prev.logs, { stream, text }] } : prev));
+        let replayed = 0; // when a kept output's replay began: it comes at once, so its times aren't the steps'
+        const addLog = (text: string) => {
+          const at = Date.now() - replayed < 1000 ? undefined : Date.now();
+          setActiveOp((prev) => (prev ? { ...prev, logs: [...prev.logs, { text, at }] } : prev));
+        };
 
         // Cancel stops the operation on hutchd; closing the dialog only stops following.
         const cancel = async () => {
-          update({ onCancel: undefined });
+          update({ onCancel: undefined, canceling: true });
           try {
             await api.cancelOperation(opId);
           } catch (e) {
-            if (!(e instanceof APIError && e.status === 409)) addLog("stderr", `Cancel failed: ${errText(e)}\n`);
+            if (!(e instanceof APIError && e.status === 409)) addLog(`Cancel failed: ${errText(e)}\n`);
           }
           const info = await api.getOperation(opId).catch(() => null);
           if (settled) return;
@@ -379,20 +388,21 @@ export function App() {
             controller.abort();
             await settle(info.state === "done" ? { type: "done", ...info.result } : { type: "error", error: info.error || info.state }, info);
           } else {
-            update({ onCancel: () => void cancel() });
+            update({ onCancel: () => void cancel(), canceling: false });
           }
         };
 
         const onEvent = (ev: OpStreamEvent) => {
           if (ev.type === "operation" && ev.id) {
             opId = ev.id;
+            if (following) replayed = Date.now();
             setActiveOp((prev) =>
               prev
                 ? { ...prev, opId, reconnecting: false, logs: following ? [] : prev.logs, onCancel: () => void cancel() }
                 : prev,
             );
           } else if (ev.type === "log" && ev.text) {
-            addLog(ev.stream === "stderr" ? "stderr" : "stdout", ev.text);
+            addLog(ev.text);
           }
         };
 
@@ -450,7 +460,7 @@ export function App() {
               reconnecting: false,
               onCancel: undefined,
               doneMessage: doneMessage(ev),
-              checks: ev.checks,
+              checks: ev.checks?.checks,
               resultBox: ev.box,
             });
           } else {
@@ -463,10 +473,17 @@ export function App() {
                 onCancel: undefined,
                 error: "hutchd restarted before this finished.",
                 boxNote: box ? `${box.id} is ${box.state}${box.machine ? ` on ${box.machine}` : ""}.` : null,
-                onRetry: run,
+                onRetry: typeof endpoint === "string" ? run : undefined,
               });
             } else {
               update({ running: false, reconnecting: false, onCancel: undefined, error: ev.error || info?.error || "Operation failed" });
+              // Template work that fails leaves its box up, to look into.
+              if (info?.box && TEMPLATE_WORK.has(info.kind)) {
+                void api.getBox(info.box).then(
+                  (box) => box.state === "running" && setActiveOp((prev) => (prev?.opId === opId ? { ...prev, resultBox: box } : prev)),
+                  () => undefined,
+                );
+              }
             }
           }
           await loadFleet();
@@ -482,12 +499,15 @@ export function App() {
           error: null,
           doneMessage: null,
           onDetach: () => controller.abort(),
+          ...(following && { reopened: true, opId, onCancel: () => void cancel() }),
         });
         void (async () => {
           try {
             let ev: OpStreamEvent | null = null;
             try {
-              ev = await api.streamOperation(endpoint, body, { signal, onEvent });
+              ev = await (typeof endpoint === "string"
+                ? api.streamOperation(endpoint, body, { signal, onEvent })
+                : api.followOperation(opId, { signal, onEvent }));
             } catch (e) {
               // A refusal (hutchd restarting, bad request) is the answer; a dropped connection is not.
               if (signal.aborted || e instanceof APIError) throw e;
@@ -543,8 +563,18 @@ export function App() {
       }
       setBoxes((prev) => applyBoxEvent(prev, ev));
       setWorkers((prev) => applyWorkerEvent(prev, ev));
-    }, setSseLive);
-  }, [session?.authenticated, eventsSeq]);
+      setOperations((prev) => applyOperationEvent(prev, ev));
+      // What it made shows whether or not its log was still open.
+      if (ev.type === "operation" && ev.operation.state !== "running") {
+        void loadFleet();
+        setEnvironmentRefreshSeq((n) => n + 1);
+      }
+    }, (live) => {
+      setSseLive(live);
+      // The stream starts with the ones still running.
+      if (live) setOperations([]);
+    });
+  }, [session?.authenticated, eventsSeq, loadFleet]);
 
   const activeBox = useMemo(() => {
     if (route.page === "box" || route.page === "git" || route.page === "files") {
@@ -553,13 +583,22 @@ export function App() {
     return null;
   }, [boxes, route]);
 
+  // The menu is for narrow windows; in a wider one the sidebar is back.
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const wide = window.matchMedia("(min-width: 768px)");
+    const close = () => setMobileNavOpen(false);
+    wide.addEventListener("change", close);
+    return () => wide.removeEventListener("change", close);
+  }, [mobileNavOpen]);
+
   // Global keyboard shortcuts (ignored when typing or when overlays are open).
   useEffect(() => {
     let gPrefix = false;
     let gTimer: number | null = null;
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (consoleState.open || promptOpen || (overlay && overlay.kind !== "shortcuts")) return;
+      if (consoleState.open || promptOpen || activeOp || (overlay && overlay.kind !== "shortcuts")) return;
       const tag = (document.activeElement?.tagName ?? "").toLowerCase();
       if (tag === "input" || tag === "textarea" || tag === "select") return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -571,7 +610,6 @@ export function App() {
       }
       if (e.key === "Escape") {
         setOverlay((o) => (o?.kind === "shortcuts" ? null : o));
-        setMobileNavOpen(false);
         return;
       }
       if (gPrefix) {
@@ -621,7 +659,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeBox, route.page, consoleState.open, promptOpen, overlay, navigate]);
+  }, [activeBox, route.page, consoleState.open, promptOpen, activeOp, overlay, navigate]);
 
   const handleTokenLogin = async (e: React.SubmitEvent) => {
     e.preventDefault();
@@ -710,19 +748,25 @@ export function App() {
     }
   };
 
+  /** Opens the terminal in place of the log, if it came from one. */
+  const openConsole = (at: { box: Box; thread?: number | undefined }) => {
+    setActiveOp(null);
+    setConsoleState({ open: true, ...at });
+  };
+
   const openBoxWithShell = async (box: Box) => {
     const live = boxes.find((b) => b.id === box.id) ?? box;
     if (live.state !== "running") {
-      setConsoleState({ open: true, box: live });
+      openConsole({ box: live });
       return;
     }
     const existing = (live.threads ?? []).at(0);
     if (existing) {
-      setConsoleState({ open: true, box: live, thread: existing.n });
+      openConsole({ box: live, thread: existing.n });
       return;
     }
     const th = await handleNewThread(live);
-    setConsoleState({ open: true, box: th ? { ...live, threads: [th] } : live, thread: th?.n });
+    openConsole({ box: th ? { ...live, threads: [th] } : live, thread: th?.n });
   };
 
   // Sign-in Gate (pure black / pure white)
@@ -957,16 +1001,9 @@ export function App() {
 
       {/* Mobile off-canvas sidebar */}
       {mobileNavOpen && (
-        <div
-          className="fixed inset-0 z-40 flex bg-[var(--scrim)] md:hidden"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setMobileNavOpen(false);
-          }}
-        >
-          <aside className="h-full w-[248px] overflow-y-auto border-r border-line bg-side pt-5">
-            {sidebarContent}
-          </aside>
-        </div>
+        <SidePanel label="Menu" side="left" onClose={() => setMobileNavOpen(false)} className="w-[248px] overflow-y-auto bg-side! pt-5">
+          {sidebarContent}
+        </SidePanel>
       )}
 
       <div className="flex min-w-0 flex-col">
@@ -1179,6 +1216,7 @@ export function App() {
             <EnvironmentsPage
               loaded={fleetLoaded}
               environments={environments}
+              operations={operations}
               onAddEnvironment={() => setOverlay({ kind: "addEnvironment" })}
               onOpenEnvironment={(pid) => navigate({ page: "environment", id: pid })}
               onNewBoxForEnvironment={(pid) => {
@@ -1191,6 +1229,13 @@ export function App() {
             <EnvironmentDetailPage
               environmentId={route.id}
               refreshSeq={environmentRefreshSeq}
+              operations={operations}
+              onFollowOperation={(title, subtitle, op) =>
+                // A template box is booted for its shell.
+                runStreamingOp(title, subtitle, op, {}, {
+                  onDone: (ev) => op.kind === "template_box" && ev.box && void openBoxWithShell(ev.box),
+                })
+              }
               onBack={() => navigate({ page: "environments" })}
               onOpenBox={(boxId) => navigate({ page: "box", id: boxId })}
               onOpenBoxConsole={(box) => void openBoxWithShell(box)}
@@ -1294,14 +1339,12 @@ export function App() {
       {activeOp && (
         <OperationLogDrawer
           op={activeOp}
+          theme={theme}
           onClose={() => {
             if (activeOp.running) activeOp.onDetach?.();
             setActiveOp(null);
           }}
-          onOpenBoxConsole={(b) => {
-            setActiveOp(null);
-            void openBoxWithShell(b);
-          }}
+          onOpenBoxConsole={(b) => void openBoxWithShell(b)}
         />
       )}
 

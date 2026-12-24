@@ -522,3 +522,45 @@ func TestIdempotentOpOutlivesItsCaller(t *testing.T) {
 		t.Fatalf("got %d, %v; want 403 and the error", status, err)
 	}
 }
+
+// Only one operation at a time sets up a template box: a second is refused by
+// name, until the first ends.
+func TestOneTemplateOperationAtATime(t *testing.T) {
+	s := newOpsServer(t)
+	release := make(chan struct{})
+	wait := func(context.Context, *rpc.Out) (any, error) { <-release; return nil, nil }
+	start := func(kind, box string) (*operation, error) { return s.startOp(kind, box, wait) }
+	first, err := start(api.OpTemplateSnapshot, "app-template")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{api.OpTemplateSnapshot, api.OpTemplateBuild, api.OpTemplateBox} {
+		_, err := start(kind, "app-template")
+		if rpc.KindOf(err) != rpc.Conflict || !strings.Contains(err.Error(), "a snapshot of app is already running") || !strings.Contains(err.Error(), first.info.ID) {
+			t.Fatalf("%s: %v", kind, err)
+		}
+	}
+	if err := s.store.ensureWorker("w1", "host"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.putBox(api.Box{ID: "app-template", Worker: "w1", State: api.BoxRunning, Created: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	ops := []*operation{first}
+	for _, o := range [][2]string{{api.OpTemplateBuild, "lib-template"}, {api.OpTemplateDoctor, "app-template"}, {api.OpTemplateBox, "app-template"}} {
+		op, err := start(o[0], o[1])
+		if err != nil {
+			t.Fatalf("%v: %v", o, err)
+		}
+		ops = append(ops, op)
+	}
+	close(release)
+	for _, op := range ops {
+		waitState(t, op, api.OperationDone)
+	}
+	again, err := start(api.OpTemplateSnapshot, "app-template")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, again, api.OperationDone)
+}

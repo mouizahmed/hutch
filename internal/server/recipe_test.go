@@ -309,3 +309,17 @@ func TestGitWithoutRepository(t *testing.T) {
 		t.Fatalf("status = %s", body)
 	}
 }
+
+// The operation that sets up a new environment names its template box, so a
+// client can tell which environment it's for while it runs.
+func TestEnvironmentCreateOperationNamesItsBox(t *testing.T) {
+	v := newRepoVM(t)
+	v.call(http.MethodPost, "/v1/environments", map[string]any{"name": "sand", "mode": "template_box"}, http.StatusCreated)
+	var ops []api.Operation
+	if err := json.Unmarshal(v.call(http.MethodGet, "/v1/operations?all=1", nil, http.StatusOK), &ops); err != nil {
+		t.Fatal(err)
+	}
+	if len(ops) != 1 || ops[0].Kind != api.OpEnvironmentCreate || ops[0].Box != "sand-template" {
+		t.Fatalf("operations = %+v", ops)
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -90,6 +91,10 @@ func (s *Server) startOp(kind, box string, fn opFunc) (*operation, error) {
 		r.mu.Unlock()
 		return nil, rpc.Errorf(rpc.Unavailable, "hutchd is restarting; try again in a moment")
 	}
+	if err := s.templateBusy(kind, box); err != nil {
+		r.mu.Unlock()
+		return nil, err
+	}
 	// A handover waits for the operations under way, as for any changing call.
 	if !s.gate.enter() {
 		r.mu.Unlock()
@@ -119,6 +124,33 @@ func (s *Server) startOp(kind, box string, fn opFunc) (*operation, error) {
 		s.finishOp(o, ctx, res, err)
 	}()
 	return o, nil
+}
+
+// templateWork is the operations that set up a template box, which only one at a
+// time can.
+var templateWork = map[string]string{
+	api.OpEnvironmentCreate: "setup",
+	api.OpTemplateBox:       "boot",
+	api.OpTemplateBuild:     "build",
+	api.OpTemplateSnapshot:  "snapshot",
+}
+
+// templateBusy refuses template work on a box that has some running. Opening a
+// box that's up is fine: it's how to look into a build. s.ops.mu is held.
+func (s *Server) templateBusy(kind, box string) error {
+	if templateWork[kind] == "" {
+		return nil
+	}
+	if b, err := s.store.box(box); kind == api.OpTemplateBox && err == nil && b.State == api.BoxRunning {
+		return nil
+	}
+	for _, o := range s.ops.ops {
+		if was := o.snapshot(); was.Box == box && was.State == api.OperationRunning && templateWork[was.Kind] != "" {
+			return rpc.Errorf(rpc.Conflict, "a %s of %s is already running: wait for it, or stop it with hutch operations cancel %s",
+				templateWork[was.Kind], strings.TrimSuffix(box, "-template"), was.ID)
+		}
+	}
+	return nil
 }
 
 type opWriter struct {

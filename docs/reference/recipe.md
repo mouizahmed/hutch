@@ -81,4 +81,4 @@ idle_timeout = "10m"
 
 ## fingerprint.sh
 
-Used only by `hutch doctor --template`, which builds the recipe twice from scratch and compares: installed packages, the versions of `go`, `node`, `npm`, `python3`, `rustc`, and `cargo`, and the project's files that Git doesn't ignore. `fingerprint.sh`'s output is compared too, so print anything else that should be the same in every build, like a hash of generated files Git ignores. It runs with `bash -eo pipefail`, and its output is limited to 2 MB.
+Used only by `hutch doctor --twice`, which builds the recipe twice from scratch and compares: installed packages, the versions of `go`, `node`, `npm`, `python3`, `rustc`, and `cargo`, and the project's files that Git doesn't ignore. `fingerprint.sh`'s output is compared too, so print anything else that should be the same in every build, like a hash of generated files Git ignores. It runs with `bash -eo pipefail`, and its output is limited to 2 MB.

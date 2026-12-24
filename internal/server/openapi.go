@@ -267,7 +267,7 @@ var apiOps = map[string]map[string]apiOp{
 		},
 	},
 	"/v1/environments/{id}/doctor": {
-		"post": {summary: "Check an environment's template (admin)", query: []apiParam{streamParam}, body: ty[environmentTemplateHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
+		"post": {summary: "Check an environment's recipe by building it from scratch (admin)", query: []apiParam{streamParam}, body: ty[environmentDoctorHTTPRequest](), resp: ty[opDoneHTTPResponse](), media: mediaSSE, events: opEvents, event: ty[opStreamEvent]()},
 	},
 	"/v1/environments/{id}/apply-config": {
 		"post": {summary: "Bring running boxes up to the environment's secrets, logins and network policy (admin)", description: "Without boxes, every one with older config. Sleeping boxes are reported and left as they are. needs_rebuild names what only a rebuilt template has.", body: ty[applyConfigHTTPRequest](), resp: ty[applyConfigHTTPResponse]()},

@@ -214,7 +214,7 @@ function RepoSearch({
 /** Where a repository goes: a folder under /workspace, or empty for /workspace itself. */
 export function FolderInput({ value, onChange, className = "" }: { value: string; onChange: (folder: string) => void; className?: string }) {
   return (
-    <span className={`ui-input flex w-full items-center focus-within:border-accent-line ${className}`}>
+    <span className={`ui-input focus-box flex w-full items-center ${className}`}>
       <span className="text-ink-3">/workspace/</span>
       <input
         type="text"
@@ -222,7 +222,7 @@ export function FolderInput({ value, onChange, className = "" }: { value: string
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder="folder (optional)"
-        className="h-full min-w-0 flex-1 bg-transparent placeholder-ink-3 outline-none"
+        className="h-full min-w-0 flex-1 bg-transparent placeholder-ink-3"
       />
     </span>
   );

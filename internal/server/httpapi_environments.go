@@ -122,6 +122,11 @@ type environmentTemplateHTTPRequest struct {
 	Image  string            `json:"image,omitempty"`
 }
 
+type environmentDoctorHTTPRequest struct {
+	environmentTemplateHTTPRequest
+	Twice bool `json:"twice,omitempty" doc:"Build it twice and compare the two, to find what isn't pinned"`
+}
+
 type environmentSecretFileHTTPRequest struct {
 	Path       string `json:"path"`
 	Mode       uint32 `json:"mode,omitempty"`
@@ -529,7 +534,7 @@ func (s *Server) environmentDetail(ctx context.Context, tok *api.APIToken, id st
 	template, active, outdated := environmentBoxes(environment, allBoxes)
 	var stale []string
 	if templateStale(environment, tmpls) {
-		changed, err := s.store.configChanged(environment.ID)
+		changed, err := s.store.configChangedFor(environment.ID, tmpls[0])
 		if err != nil {
 			return none, err
 		}
@@ -559,21 +564,17 @@ func (s *Server) httpEnvironmentCreate(w http.ResponseWriter, r *http.Request, _
 		writeErr(w, err)
 		return
 	}
+	environment, err := create.register(r.Context())
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	if create.setUp == nil {
-		environment, err := create.register(r.Context())
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
 		writeJSON(w, http.StatusCreated, opDoneHTTPResponse{Environment: &environment})
 		return
 	}
-	s.runOp(w, r, api.OpEnvironmentCreate, "", http.StatusCreated, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
+	s.runOp(w, r, api.OpEnvironmentCreate, templateBoxID(environment), http.StatusCreated, func(ctx context.Context, out *rpc.Out) (opDoneHTTPResponse, error) {
 		stdout, _ := out.Writers()
-		environment, err := create.register(ctx)
-		if err != nil {
-			return opDoneHTTPResponse{}, err
-		}
 		fmt.Fprintf(stdout, "==> Registered %s (%s)\n", environment.Slug, environment.ID)
 		if environment.GitHubNote != "" {
 			fmt.Fprintln(stdout, environment.Slug, environment.GitHubNote)
@@ -1011,7 +1012,14 @@ func (s *Server) httpEnvironmentTemplateSnapshot(w http.ResponseWriter, r *http.
 }
 
 func (s *Server) httpEnvironmentDoctor(w http.ResponseWriter, r *http.Request, tok *api.APIToken) {
-	s.templateOp(w, r, tok, api.OpTemplateDoctor, func(ctx context.Context, tp api.TemplateParams, raw json.RawMessage, out *rpc.Out) (opDoneHTTPResponse, error) {
+	req, err := decodeBody[environmentDoctorHTTPRequest](r, false)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.runTemplateOp(w, r, tok, api.OpTemplateDoctor, req.environmentTemplateHTTPRequest, func(ctx context.Context, tp api.TemplateParams, _ json.RawMessage, out *rpc.Out) (opDoneHTTPResponse, error) {
+		tp.Twice = req.Twice
+		raw, _ := json.Marshal(tp)
 		res, err := s.doctorTemplate(ctx, raw, out)
 		if err != nil {
 			return opDoneHTTPResponse{}, err
@@ -1029,6 +1037,10 @@ func (s *Server) templateOp(w http.ResponseWriter, r *http.Request, tok *api.API
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.runTemplateOp(w, r, tok, kind, req, fn)
+}
+
+func (s *Server) runTemplateOp(w http.ResponseWriter, r *http.Request, tok *api.APIToken, kind string, req environmentTemplateHTTPRequest, fn func(context.Context, api.TemplateParams, json.RawMessage, *rpc.Out) (opDoneHTTPResponse, error)) {
 	environment, ok := s.pathEnvironment(w, r, tok)
 	if !ok {
 		return

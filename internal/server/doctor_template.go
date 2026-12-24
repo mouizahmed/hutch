@@ -89,7 +89,44 @@ func (s *Server) doctorTemplate(ctx context.Context, params json.RawMessage, out
 		add("verification", "warn", "the recipe has no verify.sh; environment behavior is not checked", "add a deterministic verify.sh to the recipe")
 	}
 	var first map[string]string
-	for n := 1; n <= 2; n++ {
+	// compare fingerprints build n in box id, and the second against the first.
+	compare := func(n int, id string, w *workerConn) error {
+		timeout := cfg.Duration("doctor.fingerprint_timeout")
+		cctx, cancel := context.WithTimeout(ctx, 2*timeout)
+		defer cancel()
+		manifest, err := s.diagnosticOutput(cctx, w, id, []string{"/usr/local/bin/hutch-guest", "fingerprint", "--timeout", timeout.String()}, 64<<10)
+		if err != nil {
+			return fmt.Errorf("fingerprint: %w", err)
+		}
+		fingerprint, err := decodeFingerprint(manifest)
+		if err != nil {
+			return err
+		}
+		meta, err := s.store.meta(id)
+		if err != nil {
+			return err
+		}
+		// Both builds take what the first one resolved.
+		if len(meta.commits) > 0 {
+			p.Commits = meta.commits
+		}
+		sources := strings.Split(meta.image, ", ")
+		slices.Sort(sources)
+		fingerprint["image sources"] = fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(sources, "\n"))))
+		if n == 1 {
+			first = fingerprint
+		} else if changes := changedFingerprints(first, fingerprint); len(changes) > 0 {
+			add("reproducibility", "fail", "fresh builds differ: "+strings.Join(changes, ", "), "pin dependencies and installers; add a fingerprint.sh to the recipe for additional deterministic checks")
+		} else {
+			add("reproducibility", "ok", "two builds passed; package/tool versions and working-file fingerprints match", "")
+		}
+		return nil
+	}
+	builds := 1
+	if p.Twice {
+		builds = 2
+	}
+	for n := 1; n <= builds; n++ {
 		nonce := make([]byte, 8)
 		if _, err := rand.Read(nonce); err != nil {
 			return nil, err
@@ -99,7 +136,11 @@ func (s *Server) doctorTemplate(ctx context.Context, params json.RawMessage, out
 		if _, err := s.store.box(id); err == nil {
 			return nil, fmt.Errorf("diagnostic identifier collision")
 		}
-		fmt.Fprintf(stdout, "\nDiagnostic build %d of 2 (%s)\n", n, commitsLabel(p.Commits))
+		name := "build"
+		if p.Twice {
+			name = fmt.Sprintf("build %d of 2", n)
+		}
+		step(stdout, "%s from scratch (%s)", name, commitsLabel(p.Commits))
 		buildErr := func() error {
 			defer func() {
 				cleanup, cancel := context.WithTimeout(context.Background(), cfg.Duration("doctor.cleanup_timeout"))
@@ -142,35 +183,12 @@ func (s *Server) doctorTemplate(ctx context.Context, params json.RawMessage, out
 			if err != nil {
 				return err
 			}
-			timeout := cfg.Duration("doctor.fingerprint_timeout")
-			cctx, cancel := context.WithTimeout(ctx, 2*timeout)
-			defer cancel()
-			manifest, err := s.diagnosticOutput(cctx, w, id, []string{"/usr/local/bin/hutch-guest", "fingerprint", "--timeout", timeout.String()}, 64<<10)
-			if err != nil {
-				return fmt.Errorf("fingerprint: %w", err)
+			if p.Twice {
+				if err := compare(n, id, w); err != nil {
+					return err
+				}
 			}
-			fingerprint, err := decodeFingerprint(manifest)
-			if err != nil {
-				return err
-			}
-			meta, err := s.store.meta(id)
-			if err != nil {
-				return err
-			}
-			// Both builds take what the first one resolved.
-			if len(meta.commits) > 0 {
-				p.Commits = meta.commits
-			}
-			sources := strings.Split(meta.image, ", ")
-			slices.Sort(sources)
-			fingerprint["image sources"] = fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(sources, "\n"))))
-			if n == 1 {
-				first = fingerprint
-			} else if changes := changedFingerprints(first, fingerprint); len(changes) > 0 {
-				add("reproducibility", "fail", "fresh builds differ: "+strings.Join(changes, ", "), "pin dependencies and installers; add a fingerprint.sh to the recipe for additional deterministic checks")
-			} else {
-				add("reproducibility", "ok", "two builds passed; package/tool versions and working-file fingerprints match", "")
-			}
+			add(name, "ok", "builds from scratch", "")
 			// MCP servers are checked once, in the first build: the user's and the
 			// repository's, as dev. Only initialization and inventory are
 			// requested; no model turn or tool is executed.
@@ -213,7 +231,7 @@ func (s *Server) doctorTemplate(ctx context.Context, params json.RawMessage, out
 			return nil
 		}()
 		if buildErr != nil {
-			add(fmt.Sprintf("build %d", n), "fail", buildErr.Error(), "fix the recipe, verification, or missing tools, then rerun hutch doctor --template")
+			add(name, "fail", buildErr.Error(), "fix the recipe, verification, or missing tools, then rerun hutch doctor --template")
 			break
 		}
 	}

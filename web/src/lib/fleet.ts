@@ -1,4 +1,4 @@
-import type { Box, SSEEvent, Worker } from "./api";
+import type { Box, OperationInfo, SSEEvent, Worker } from "./api";
 
 /** applyBoxEvent is boxes after ev; the same array when ev doesn't change them. */
 export function applyBoxEvent(boxes: Box[], ev: SSEEvent): Box[] {
@@ -34,6 +34,7 @@ export function applyBoxEvent(boxes: Box[], ev: SSEEvent): Box[] {
     case "alert":
     case "upgrade":
     case "machine_threshold":
+    case "operation":
     case "synced":
       return boxes;
   }
@@ -62,9 +63,34 @@ export function applyWorkerEvent(workers: Worker[], ev: SSEEvent): Worker[] {
     case "alert":
     case "upgrade":
     case "machine_threshold":
+    case "operation":
     case "synced":
       return workers;
   }
+}
+
+/** applyOperationEvent is the running operations after ev; the same array when ev doesn't change them. */
+export function applyOperationEvent(ops: OperationInfo[], ev: SSEEvent): OperationInfo[] {
+  if (ev.type !== "operation") return ops;
+  const others = ops.filter((o) => o.id !== ev.operation.id);
+  return ev.operation.state === "running" ? [...others, ev.operation] : others;
+}
+
+const TEMPLATE_OPS: Partial<Record<string, string>> = {
+  environment_create: "Setting up",
+  template_box: "Booting template box",
+  template_build: "Building template",
+  template_snapshot: "Snapshotting template",
+  template_doctor: "Checking template",
+};
+
+/** The operation running on an environment's template, and what to call it. */
+export function templateOperation(ops: OperationInfo[], slug: string): { op: OperationInfo; title: string } | null {
+  for (const op of ops) {
+    const title = TEMPLATE_OPS[op.kind];
+    if (title && op.box === `${slug}-template`) return { op, title };
+  }
+  return null;
 }
 
 /** describeEvent is what the events page shows for ev. */
@@ -97,6 +123,8 @@ export function describeEvent(ev: SSEEvent): { type: string; subject: string; de
     case "thread_removed":
     case "worker_removed":
       return { type: ev.type, subject: ev.id, detail: ev.type };
+    case "operation":
+      return { type: ev.type, subject: ev.operation.box || ev.operation.id, detail: `${ev.operation.kind} ${ev.operation.state}` };
     case "synced":
       return { type: ev.type, subject: "fleet", detail: ev.type };
   }

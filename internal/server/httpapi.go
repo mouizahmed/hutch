@@ -2071,7 +2071,7 @@ func (b *tokenMCPBackend) CreateEnvironment(ctx context.Context, req mcpserver.C
 	if create.setUp == nil {
 		return out, nil
 	}
-	op, err := b.s.startOp(api.OpEnvironmentCreate, "", func(opCtx context.Context, o *rpc.Out) (any, error) {
+	op, err := b.s.startOp(api.OpEnvironmentCreate, templateBoxID(environment), func(opCtx context.Context, o *rpc.Out) (any, error) {
 		return create.setUp(keepLoginLimit(opCtx, ctx), environment, o)
 	})
 	if err != nil {
